@@ -351,14 +351,21 @@ START_EPOCH=$(date +%s.%N)
     export XDG_CACHE_HOME="$FAKE_HOME/.cache"
     export XDG_CONFIG_HOME="$FAKE_HOME/.config"
     live_isolate "$RUN_TAG"
+    # A Vulkan layer a measuring run asks for goes to the client alone: loaded into gamescope too, the layer chain
+    # recursed through Mesa's device_select until gamescope overflowed its stack and never started an Xwayland.
+    CLIENT_ENV=(env)
+    for v in VK_ADD_LAYER_PATH VK_INSTANCE_LAYERS; do
+        [ -n "${!v:-}" ] && CLIENT_ENV+=("$v=${!v}")
+        unset "$v"
+    done
     if [ "$MENU" = 1 ]; then
         exec gamescope --backend headless -W "$WIDTH" -H "$HEIGHT" -w "$WIDTH" -h "$HEIGHT" -- \
-            "$STAGE/cx-launch" ./nwmain-linux -userdirectory "$USER_DIR" ${CONNECT:++connect "$CONNECT"}
+            "${CLIENT_ENV[@]}" "$STAGE/cx-launch" ./nwmain-linux -userdirectory "$USER_DIR" ${CONNECT:++connect "$CONNECT"}
     fi
     LAUNCH=("$STAGE/cx-launch" ./nwmain-linux)
     [ "$STOCK" = 1 ] && LAUNCH=(./nwmain-linux)
     exec gamescope --backend headless -W "$WIDTH" -H "$HEIGHT" -w "$WIDTH" -h "$HEIGHT" -- \
-        "${LAUNCH[@]}" -userdirectory "$USER_DIR" \
+        "${CLIENT_ENV[@]}" "${LAUNCH[@]}" -userdirectory "$USER_DIR" \
         +TestNewModule "$MODULE"
 ) > "$GS_LOG" 2>&1 &
 GS_PID=$!
