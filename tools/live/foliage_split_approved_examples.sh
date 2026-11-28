@@ -44,7 +44,7 @@ if [ "$ONLY" != 7 ]; then
     python3 -I "$ROOT/tools/live/leaves_grade.py" "$OUT/alloy/shots" "$OUT/vanilla/shots"
     rc=$?
     note $rc
-    [ "$rc" = 2 ] && echo "foliage-split: a leaves run made no shots (see $OUT/*.log)" >&2
+    [ "$rc" = 2 ] && echo "foliage-split: a leaves run made no shots, or its trees did not overlap (the grader's line above; see $OUT/*.log)" >&2
     echo "  shots in $OUT"
 fi
 exit $worst
