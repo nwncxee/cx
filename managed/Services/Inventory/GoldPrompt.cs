@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using CX.Engine;
 using CX.Framework;
 using CX.Ui;
 using static CX.Ui.PanelChrome;
@@ -17,7 +18,6 @@ internal sealed class GoldPrompt
     private const float WDesign = 300f, HDesign = 184f, TitleH = 24f, Pad = 10f, Row = 26f, Btn = 22f, ChipGap = 4f,
                         ActionW = 84f, CloseW = 20f, IconSize = 32f;
     private const int ButtonLeft = 1;
-    private const int KmodCtrl = 0x00C0, KmodShift = 0x0003;                                                // not-an-offset: SDL KMOD_CTRL / KMOD_SHIFT
     private const uint KeyEscape = 0x1B, KeyReturn = 0x0D, KeyBackspace = 0x08, KeyDelete = 0x7F;          // not-an-offset: SDL keycodes
     private const uint KeyUp = 0x40000052, KeyDown = 0x40000051, KeyPageUp = 0x4000004B, KeyPageDown = 0x4000004E;   // not-an-offset: SDL keycodes
     private const uint KeyHome = 0x4000004A, KeyEnd = 0x4000004D, KeyKpEnter = 0x40000058;                          // not-an-offset: SDL keycodes
@@ -109,7 +109,7 @@ internal sealed class GoldPrompt
         Set(Max <= 1 ? Max : 1 + (int)MathF.Round(t * (Max - 1)));
     }
 
-    private static int Step(int mods) => (mods & KmodCtrl) != 0 ? 100 : (mods & KmodShift) != 0 ? 10 : 1;
+    private static int Step(int mods) => (mods & SdlKeymod.Ctrl) != 0 ? 100 : (mods & SdlKeymod.Shift) != 0 ? 10 : 1;
 
     // ---- input ----
 
@@ -278,7 +278,7 @@ internal sealed class GoldPrompt
         check.Expect(p.Amount == 1234, "typing past the purse clamps to it");
         p.Key(KeyBackspace, 0);
         check.Expect(p.Amount == 123, "Backspace drops the last digit");
-        p.Key(KeyUp, 0); p.Key(KeyUp, KmodShift); p.Key(KeyDown, KmodCtrl);
+        p.Key(KeyUp, 0); p.Key(KeyUp, SdlKeymod.Shift); p.Key(KeyDown, SdlKeymod.Ctrl);
         check.Expect(p.Amount == 34, "Up +1, Shift+Up +10, Ctrl+Down -100");
         p.Key(KeyEnd, 0);
         check.Expect(p.Amount == 1234, "End = all");
@@ -296,7 +296,7 @@ internal sealed class GoldPrompt
         p.MouseMove(Cx(TrackX0 - 50f), Cy(SliderY));
         check.Expect(p.Amount == 1, "sliding past the left end is 1");
         p.MouseButton(false, ButtonLeft, 0, 0, 0);
-        p.MouseButton(true, ButtonLeft, Cx(PlusX0 + 2f), Cy(SliderY + 2f), KmodShift); p.MouseButton(false, ButtonLeft, 0, 0, 0);
+        p.MouseButton(true, ButtonLeft, Cx(PlusX0 + 2f), Cy(SliderY + 2f), SdlKeymod.Shift); p.MouseButton(false, ButtonLeft, 0, 0, 0);
         check.Expect(p.Amount == 11, "Shift+click on + steps 10");
         p.MouseButton(true, ButtonLeft, Cx(DropX0 + 2f), Cy(ActionY + 2f), 0);
         check.Expect(dropped == 11 && !p.Open, "Drop confirms the amount and closes");

@@ -143,6 +143,7 @@ the cleanup that earned it. Adding a rule means adding its gate in the same chan
 - `depth-confined.sh`: a file named in CX0006's `Allowed` that is not in the tree fails. The RULE -- GL's depth test and
   clear only in the files that keep GL depth (casters, shadow cascades, the GUI), and no depth test without its
   comparison -- is CX0006 (`tools/analyzers/DepthConvention.cs`); its approved examples need the SDK, so `build.sh` runs them.
+- `sdl-keymod.sh`: a `Kmod` constant declared outside `SdlKeymod` fails; the SDL modifier masks live once (#398).
 - `sampler-regex.sh`: a file named in CX0008's `Allowed` that is not in the tree fails. The RULE -- no regex reads
   a GLSL sampler or image declaration -- is CX0008 (`tools/analyzers/SamplerRegex.cs`), which the compiler checks
   because it can tell a regex pattern argument from any other string and can fold a pattern held in a `const`: a

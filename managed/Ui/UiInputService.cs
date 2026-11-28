@@ -88,8 +88,7 @@ public sealed unsafe class UiInputService : IExtenderService
     /// moving. Edge-gated so a re-sync doesn't re-hit the HUD on every key.</summary>
     private static void KbGate(bool on)
     {
-        if (_exoInputGlobal == IntPtr.Zero) return;
-        IntPtr inst = *(IntPtr*)_exoInputGlobal;   // g_pExoInput may be null early in-game
+        IntPtr inst = ExoInput();
         if (inst == IntPtr.Zero) return;
         if (on)
         {
@@ -142,17 +141,18 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         if (ev != IntPtr.Zero)
         {
+            if (EngineModifiers.BarStale) EngineModifiers.OnIdle(KeyboardModeActive());
             switch (*(uint*)ev)
             {
                 case SdlWindowEvent:
                     if (WindowNotes.Of(((SdlEvent*)ev)->WindowKind) is { } note) _log?.Always($"window: {note}");
                     break;
                 case SdlKeyDown:
-                    EngineModifiers.OnKey(((SdlEvent*)ev)->Mod);
+                    EngineModifiers.OnKey(((SdlEvent*)ev)->Mod, KeyboardModeActive());
                     if (PumpKeyDown(((SdlEvent*)ev)->SymU, RawMods())) return 0;
                     break;
                 case SdlKeyUp:
-                    EngineModifiers.OnKey(((SdlEvent*)ev)->Mod);
+                    EngineModifiers.OnKey(((SdlEvent*)ev)->Mod, KeyboardModeActive());
                     _keysDown.Remove(((SdlEvent*)ev)->SymU);
                     break;
                 case SdlTextInput:
@@ -182,7 +182,7 @@ public sealed unsafe class UiInputService : IExtenderService
                 }
                 case SdlMouseDown:
                 {
-                    EngineModifiers.OnPress(RawMods());
+                    EngineModifiers.OnButton(RawMods(), KeyboardModeActive());
                     byte btn = ((SdlEvent*)ev)->Button;
                     UiHost.Clicks = ((SdlEvent*)ev)->Clicks;
                     int mx = ((SdlEvent*)ev)->X, my = ((SdlEvent*)ev)->Y;
@@ -197,7 +197,7 @@ public sealed unsafe class UiInputService : IExtenderService
                 }
                 case SdlMouseUp:
                 {
-                    EngineModifiers.OnPress(RawMods());
+                    EngineModifiers.OnButton(RawMods(), KeyboardModeActive());
                     CX.Alloy.Db.EditSelect.MouseUp();
                     if (((SdlEvent*)ev)->Button == SdlButtonLeft) { CX.Services.Nui.NuiModelView.OnRelease(); CX.Services.NuiItems.ItemDragService.OnRelease(); }
                     byte btn = ((SdlEvent*)ev)->Button;
@@ -519,10 +519,12 @@ public sealed unsafe class UiInputService : IExtenderService
 
     private static bool KeyboardModeActive()
     {
-        if (_exoInputGlobal == IntPtr.Zero || EngineFn.GetKeyboardMode == null) return false;
-        IntPtr inst = *(IntPtr*)_exoInputGlobal;
-        return inst != IntPtr.Zero && EngineFn.GetKeyboardMode(inst) != 0;
+        IntPtr inst = ExoInput();
+        return inst != IntPtr.Zero && EngineFn.GetKeyboardMode != null && EngineFn.GetKeyboardMode(inst) != 0;
     }
+
+    /// <summary>The engine's <c>CExoInput</c>, or Zero before it exists (it is null early in-game).</summary>
+    internal static IntPtr ExoInput() => _exoInputGlobal != IntPtr.Zero ? *(IntPtr*)_exoInputGlobal : IntPtr.Zero;
 
     private static bool NativeDialogOpen()
     {

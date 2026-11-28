@@ -459,7 +459,7 @@ public sealed unsafe class UiHostService : IExtenderService
     }
 
     /// <summary>The live <c>CClientExoAppInternal</c>, two guarded hops off <c>g_pAppManager</c>, or null.</summary>
-    private static CClientExoAppInternal LiveInternal()
+    internal static CClientExoAppInternal LiveInternal()
     {
         IntPtr mgr = _appMgr != IntPtr.Zero ? *(IntPtr*)_appMgr : IntPtr.Zero;
         IntPtr app = mgr != IntPtr.Zero ? *(IntPtr*)mgr : IntPtr.Zero;

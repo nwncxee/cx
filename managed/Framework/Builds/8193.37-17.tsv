@@ -759,6 +759,7 @@ rva	_ZN20CGuiInGameChatPrompt9HandleEscEv	0x87b390	# ChatHandleEsc
 rva	_ZN20CGuiInGameChatPrompt24HandleLMouseDownGuiEventEv	0x87b450	# ChatHandleLMouseDown
 rva	_ZN20CGuiInGameChatPrompt41HandleLoseKeyboardFocusLMouseDownGuiEventEv	0x87b4b0	# ChatHandleLoseFocus
 rva	_Z20TurnOffKeyboardModalv	0x6e5d80	# TurnOffKeyboardModal
+rva	_ZN21CClientExoAppInternal24UpdateQuickBarAppearanceEv	0x6f35d0	# UpdateQuickBarAppearance
 rva	_Znwm	0xc10324	# OperatorNew
 rva	_ZdlPv	0xc10370	# OperatorDelete
 rva	_ZN21CClientExoAppInternal17WalkPlayerToPointEfffiji	0x6f3650	# WalkPlayerToPoint
