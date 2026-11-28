@@ -218,12 +218,34 @@ internal static class ActionCam
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<string> Key;
+    /// <summary>Hidden: set once <see cref="Migrate"/> has run, so a key the player clears stays cleared.</summary>
+    internal static readonly Knob<bool> Migrated;
+
+    /// <summary>The per-mode toggle keys this group replaced, in the order an upgrade takes them: Top Down is the game's default mode.</summary>
+    internal static readonly string[] OldToggleKeys = ["topdown.actionkey", "chase.actionkey", "driving.actionkey"];
+
+    /// <summary>What the old CX bound when its cx.cfg named no toggle key.</summary>
+    private const string OldDefault = "]";
 
     static ActionCam()
     {
         G = KnobGroup.Declare("actioncam", "Controls", "Camera", order: 513, title: "Action camera");
-        Key = G.Text("key", "Action camera toggle key", "]", changed: MouseLookService.ActionKeyChanged, keys: KeyNames.Binds,
-                     help: "Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing.");
+        Key = G.KeyBind("key", "Action camera toggle key", changed: MouseLookService.ActionKeyChanged,
+                        help: "Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. Unbound at first; Backspace while it waits clears it.");
+        Migrated = G.Toggle("migrated", "migrated", false, Tier.Hidden);
+        Migrate(Settings.Existed);
+    }
+
+    /// <summary>Once per cx.cfg: an upgrade keeps the toggle it had (an old per-mode key, else <see cref="OldDefault"/>),
+    /// a new install keeps it unbound. A key already set here wins.</summary>
+    internal static void Migrate(bool existed)
+    {
+        if (Migrated.V) return;
+        Migrated.Set(true);
+        if (!existed || Settings.Raw(Key.Key) != null) return;
+        string? old = null;
+        foreach (string k in OldToggleKeys) old ??= Settings.Retired(k);
+        Key.Set(old ?? OldDefault);
     }
 }
 
@@ -308,14 +330,14 @@ internal static class TabTarget
         Enabled = G.Master!;
         Cast = G.Dropdown("cast", "Cast mode", new[] { 0, 1, 2 }, (int)TabTargetCore.CastMode.Quick, new[] { "Normal", "Quick", "Quick with preview" },
                           help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once -- at your target, or with none at what the cursor points at; a ground spell lands at the cursor. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.");
-        CycleKey = G.Text("cyclekey", "Cycle key", "Tab", changed: TabTargetService.KeysChanged, keys: KeyNames.Binds,
-                          help: "Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back. An SDL key name (Tab, F8, Z...).");
-        ClearKey = G.Text("clearkey", "Clear key", "Backspace", changed: TabTargetService.KeysChanged, keys: KeyNames.Binds,
-                          help: "Drops the lock. Blank binds nothing.");
+        CycleKey = G.KeyBind("cyclekey", "Cycle key", changed: TabTargetService.KeysChanged, def: "Tab", buttons: false,
+                             help: "Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back.");
+        ClearKey = G.KeyBind("clearkey", "Clear key", changed: TabTargetService.KeysChanged, def: "Backspace", buttons: false,
+                             help: "Drops the lock.");
         Camera = G.Dropdown("camera", "After picking a target", new[] { 0, 1, 2 }, 1, new[] { "Nothing", "Turn the camera to it", "Lock the camera on it" },
                             help: "Turn: the camera swings once to look at the new target (in tilt too, when the target sits off the middle of the view). Lock on: it keeps looking at the target as you both move, until you press the lock key (or pick nothing); the mouse cannot pull it off, and the turn and strafe keys run you sideways around the target instead of orbiting or strafing.");
-        LockKey = G.Text("lockkey", "Lock-on key", "F", changed: TabTargetService.KeysChanged, keys: KeyNames.Binds,
-                         help: "Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go. An SDL key name.");
+        LockKey = G.KeyBind("lockkey", "Lock-on key", changed: TabTargetService.KeysChanged, def: "F", buttons: false,
+                            help: "Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go.");
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
                         help: "The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it the camera tilts just enough to bring it back -- flatter for a far or raised target, steeper for one below. 0 always puts the target dead centre.");
         Filter = G.Dropdown("filter", "Tab cycles", new[] { 0, 1 }, 0, new[] { "Hostile creatures", "All creatures" },

@@ -135,8 +135,8 @@ public sealed partial class KnobPanel
             // When the player binds ] to Interact
             // Then the row warns that ] already toggles the action camera, and binds it only when the player confirms
             {
-                ActionCam.Key.Set("]");
                 var (p, _) = Fresh();
+                ActionCam.Key.Set("]");
                 Row r = Wait(p, InteractKnobs.Key);
                 p.Key(']');
                 string? warn = p.KeyWarning;
@@ -188,8 +188,8 @@ public sealed partial class KnobPanel
             // When the player declines
             // Then the Interact row keeps the key it had, and ] still toggles the action camera
             {
-                ActionCam.Key.Set("]");
                 var (p, _) = Fresh();
+                ActionCam.Key.Set("]");
                 InteractKnobs.Key.Set("F");
                 Wait(p, InteractKnobs.Key);
                 p.Key(']');
@@ -202,8 +202,8 @@ public sealed partial class KnobPanel
             // When the player confirms
             // Then the Interact row reads ], and pressing ] in play runs Interact and does not toggle the action camera
             {
-                ActionCam.Key.Set("]");
                 var (p, w) = Fresh();
+                ActionCam.Key.Set("]");
                 uint bag = w.Bag(3f);
                 bool action = MouseLook.Action.V;
                 Wait(p, InteractKnobs.Key);
@@ -221,10 +221,10 @@ public sealed partial class KnobPanel
             // When the player presses ]
             // Then only the row takes it, and the action camera does not toggle
             {
-                ActionCam.Key.Set("]");
                 var w = InteractWorldDouble.Install();
                 bool action = MouseLook.Action.V;
                 var (p, win) = Live();
+                ActionCam.Key.Set("]");
                 Row r = Press(p, InteractKnobs.Key, out _, out _);
                 check.Expect(p.Waiting(r), "E71 the row waits for a key");
                 bool took = w.PressUi(']');

@@ -322,4 +322,4 @@ health ?bar	CX-740	no health bar|went with the health bar
 # The action camera's Alt-only cursor hold, replaced by a cursor key each camera mode binds (Alt by default).
 alt toggles the cursor	CX-767
 # The per-mode action camera toggle keys, folded into the one actioncam.key every camera mode shares.
-\b(chase|topdown|driving)\.actionkey\b	CX-604	RetiredKeys|"chase\.actionkey"
+\b(chase|topdown|driving)\.actionkey\b	CX-604	RetiredKeys|OldToggleKeys|\.actionkey=

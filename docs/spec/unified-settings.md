@@ -939,7 +939,8 @@ The same submenu holds group `actioncam` (513, *Action camera*), no master: the 
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
-| actioncam.key | Action camera toggle key | X | `]` | U | L | — | Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing. |
+| actioncam.key | Action camera toggle key | K | Unbound | U | L | — | Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. A key or Mouse4 / Mouse5. An upgrade keeps the key the old per-mode `actionkey` held (Top Down's, else Chase Cam's, else Driving's, else `]`), once. |
+| actioncam.migrated | — | T | off | H | L | — | Set once that upgrade has run, so a key the player clears stays cleared. |
 
 **Targeting** — group `tabtarget` (520). Master = the whole mode; off = stock Tab and stock
 clicks, the lock and any pending preview cast dropped on the off edge. With it on, its cast
@@ -950,10 +951,10 @@ target; the walk, attack or talk a click used to start is not sent. …"
 |---|---|---|---|---|---|---|---|
 | tabtarget.enabled | Enable tab-target mode | T | **off** | U | L | — | MMO-style targeting: pick one target with Tab or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones. |
 | tabtarget.cast | Cast mode | D | Normal / Quick / Quick with preview · Quick | U | L | — | Normal: press the button, then click a target, as the game always did. Quick: the button fires at once -- at your target, or with none at what the cursor points at; a ground spell lands at the cursor. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels. |
-| tabtarget.cyclekey | Cycle key | X | Tab | U | L | — | Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back. An SDL key name. |
-| tabtarget.clearkey | Clear key | X | Backspace | U | L | — | Drops the lock. Blank binds nothing. |
+| tabtarget.cyclekey | Cycle key | K | Tab | U | L | — | Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back. Keys only, no thumb button. |
+| tabtarget.clearkey | Clear key | K | Backspace | U | L | — | Drops the lock. Keys only. |
 | tabtarget.camera | After picking a target | D | Nothing / Turn the camera to it / Lock the camera on it · Turn | U | L | — | Turn: the camera swings once to look at the new target. Lock on: it keeps looking at the target as you both move, until you press the lock key; the turn and strafe keys then run you sideways around the target. |
-| tabtarget.lockkey | Lock-on key | X | F | U | L | — | Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go. |
+| tabtarget.lockkey | Lock-on key | K | F | U | L | — | Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go. Keys only. |
 | tabtarget.filter | Tab cycles | D | Hostile creatures / All creatures · Hostile creatures | U | L | — | Hostile only keeps allies and townsfolk out of a fight; all creatures lets you lock an ally for a heal. |
 | tabtarget.objects | Include placeables and doors | T | off | U | L | — | Tab can also lock a lever, chest or door. |
 | tabtarget.range | Maximum range | S | 5–80 m step 1 · 30 | U | L | — | Tab ignores anything farther from you than this. |

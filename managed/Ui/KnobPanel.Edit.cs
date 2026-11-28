@@ -37,7 +37,7 @@ public sealed partial class KnobPanel
     /// <summary>Commit: a searching list accepts its top match; a consumer text row hands the text to
     /// <see cref="CommitLabel"/> and a consumer slider parses it for <see cref="ApplyValue"/>; a knob's text goes
     /// through its own Parse (a slider clamps, a swatch wants rrggbbaa, a channel row takes 0–255); a list item
-    /// replaces, appends or is removed by an empty commit, and so is a key row's key. Else the old value stands.</summary>
+    /// replaces its entry, appends from the add box, or is removed by an empty commit. Else the old value stands.</summary>
     public void CommitEdit() => Commit();
 
     /// <summary><see cref="CommitEdit"/>; true when a list gained or lost an item, so every row below it moved.</summary>
@@ -54,7 +54,7 @@ public sealed partial class KnobPanel
         _editRow = null; _editText = "";
         if (r == null) return false;
         if (r.Kind == RowKind.Item) return CommitItem(r, t.Trim());
-        if (t.Length == 0 && r.K?.BindsKey == null) return false;
+        if (t.Length == 0) return false;
         if (r.K == null)
         {
             if (r.Ctl == KnobKind.Text) CommitLabel?.Invoke(r, t);

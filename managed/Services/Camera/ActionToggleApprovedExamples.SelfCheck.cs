@@ -49,6 +49,7 @@ public sealed unsafe partial class MouseLookService
             // Then nothing happens, and an action camera left on there stays out of the way
             {
                 Fresh();
+                ActionCam.Key.Set("]");
                 CameraModes.Chase.Enabled.Set(false);
                 CameraModes.Chase.Action.Set(true);
                 CameraModes.TopDown.Action.Set(true);
