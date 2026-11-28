@@ -128,9 +128,9 @@ public sealed unsafe partial class QuickbarService : IExtenderService
 
         ApplyCompass();
 
-        bool gridOn = UiKnobs.Snap.V; int gridPx = UiKnobs.GridPx.V;
+        bool gridOn = GridShown; int gridPx = UiKnobs.GridPx.V;
         if (gridOn != _gridOn || gridPx != _gridPx) { _gridOn = gridOn; _gridPx = gridPx; _dirty = true; }
-        if (gridOn && gridPx > 0)
+        if (UiKnobs.Snap.V && gridPx > 0)
         {
             Chat.Core.ChatWindow.SnapPx = gridPx;
             Chat.Core.ChatWindow.SnapCX = vpW / 2f;
@@ -154,6 +154,10 @@ public sealed unsafe partial class QuickbarService : IExtenderService
 
         if (_dirty) { _dirty = false; RepositionQuickbar(); RebuildChrome(); ChatService.RequestRebuild(); }
     }
+
+    /// <summary>True when the snap grid draws over the screen.</summary>
+    internal static bool GridShown => UiKnobs.Snap.V && UiKnobs.GridPx.V > 0
+        && (Chat.ChatService.AnyWindowPlacing() || Dialog.DialogService.Placing);
 
     /// <summary>Go dormant off-module.</summary>
     private static void Sleep()

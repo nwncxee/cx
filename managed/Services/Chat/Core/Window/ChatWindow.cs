@@ -496,6 +496,9 @@ public sealed partial class ChatWindow
     /// pointer-motion only then.</summary>
     public bool Dragging => _grab != Grab.None;
 
+    /// <summary>True while the window is being moved or resized, the drags that snap to the grid.</summary>
+    public bool Placing => _grab is Grab.Move or Grab.Resize;
+
     /// <summary>True while the scrollbar thumb is being dragged (the shell resets the fade clock as it moves).</summary>
     public bool ScrollDragging => _grab == Grab.Scroll;
 
