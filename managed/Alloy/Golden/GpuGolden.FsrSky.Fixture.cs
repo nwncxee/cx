@@ -139,7 +139,7 @@ internal static partial class GpuGolden
                 bool fogged = PostStack.SkyFogVk(vk, cl, color, depth, SkyRw, SkyRh, dome, log);
                 cl.Upscale(Fsr.Command(color, depth, vel, default, up, SkyRw, SkyRh, jx, jy, 16.6f, 0.1f, 100f, 1f, n == 0));
                 PostChainVk.SkyInput cover = PostStack.FsrSkyVk(vk, cl, depth, vel, SkyRw, SkyRh, SkyDw, SkyDh, n == 0, log) with { Fogged = fogged };
-                if (!PostChainVk.Record(vk, cl, up, cover, default, into, false, full, full, default, log) || !vk.Submit(cl)) return null;
+                if (!PostChainVk.Record(vk, cl, up, cover, PostChainVk.GlowInput.None, into, false, full, full, default, log) || !vk.Submit(cl)) return null;
                 int k = n - (SkyFrames - SkyKept);
                 if (k < 0) continue;
                 byte[]? got = PostRead(vk, log, into, SkyDw, SkyDh, 4, rb);
@@ -153,7 +153,7 @@ internal static partial class GpuGolden
             int* big = stackalloc int[4] { 0, 0, sw, sh };
             var tl = new CommandList("golden sky truth", 1 << 14, log);
             PostChainVk.BeginFrame();
-            if (!PostChainVk.Record(vk, tl, sColor, new PostChainVk.SkyInput(sDepth), default, sInto, false, big, big, default, log) || !vk.Submit(tl))
+            if (!PostChainVk.Record(vk, tl, sColor, new PostChainVk.SkyInput(sDepth), PostChainVk.GlowInput.None, sInto, false, big, big, default, log) || !vk.Submit(tl))
                 return null;
             byte[]? big8 = PostRead(vk, log, sInto, sw, sh, 4, rb);
             if (big8 == null) return null;

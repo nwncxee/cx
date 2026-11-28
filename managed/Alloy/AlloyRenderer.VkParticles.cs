@@ -164,7 +164,7 @@ public sealed unsafe partial class AlloyRenderer
             UploadFog(p.F);
             LooseBlock.Set(s.Cut, g.Cls == Particles.VkPunch ? Particles.VkPunchCut : Particles.VkNoCut);
             LooseBlock.Set(s.Add, Particles.VkInGlow(g.Cls) ? 1 : 0);
-            LooseBlock.Set(s.React, Particles.VkFeedsUpscaler(g.Cls, Fsr.On) ? 1 : 0);
+            LooseBlock.Set(s.React, Particles.VkFeedsUpscaler(g.Cls, PostChain.Jittered) ? 1 : 0);
             LooseBlock.Set(s.Lit, lit ? 1 : 0);
             LooseBlock.Set(s.Emis, g.Emissive);
             LooseBlock.Set(s.Viz, Particles.VizMode);

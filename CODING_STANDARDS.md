@@ -45,6 +45,10 @@ rule and the gates.
   takes a `ref BufferId` and calls `CreateBuffer` is refused, and so is a `HeldBuffer` call whose size field another
   buffer in the method shares, or a buffer array's element held to anything but the same element of a size array. A
   grow flag or a shared capacity remakes a late buffer at the size another was given, and the GPU reads past it.
+- **A layer joins the composite resolved over frames or shifted by the jitter (CX0012).** A type marked
+  `[ComposedLayer]`, such as `PostChainVk.GlowInput`, is built only by its own factories (`Resolved`, `Shifted`, `None`):
+  a `new`, a `with` or a `default` of it anywhere else is refused. A layer drawn on a jittered frame and laid over
+  as it is moves by the jitter every frame, and a still view shimmers under FSR and TAA.
 - **A Framework container holds layout, not logic.** No Framework method takes a layout offset, a stride or a
   header size as a parameter: the offset comes from the type (a field, `sizeof(T)`, a view row). An offset the
   memory itself stores, such as nuklear's command `next`, is data and may be passed.

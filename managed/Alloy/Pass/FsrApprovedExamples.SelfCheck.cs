@@ -63,7 +63,9 @@ internal static partial class Fsr
         Refuse(why, log);
         try
         {
+            PostStack.StockGettersFixture(true);
             check.Expect(!On && PostChain.TaaOn, "E6: a refused FSR does not draw, and the frame draws with TAA");
+            PostStack.StockGettersFixture(false);
             string panel = Post.G.PanelStatus?.Invoke() ?? "";
             check.Expect(panel.Contains("FSR", StringComparison.Ordinal) && panel.Contains(why, StringComparison.Ordinal),
                 $"E6: the settings panel says FSR is off for the session, and why (got \"{panel}\")");

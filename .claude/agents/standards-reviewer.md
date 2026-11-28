@@ -19,6 +19,19 @@ the standards name. Read them each run; they change. The rules live there, not h
 List every changed file and open each one. A file you did not open is a file you did not review. Check each
 against every rule in the law. Skip what the build and the gates already refuse.
 
+## Step 2b -- the jitter walk
+
+FSR and TAA move the projection by a sub-pixel jitter every frame, and a still view shimmers wherever one part
+forgets it. For each changed file under `managed/Alloy/` that draws, reads or composes a frame, answer each
+question with a `file:line`, and report every "no" or "can't tell" as a finding:
+
+- Is everything drawn into the upscaler's or TAA's input drawn with the frame's jitter (`PostChain.Jittered`)?
+- Is everything laid over the resolved frame resolved over frames or shifted by the jitter? CX0012 holds this for
+  a `[ComposedLayer]` type; a new layer input the composite takes without that marker is a finding.
+- Does each new reactive, mask or velocity write leave a still pixel's history in charge?
+- Does the change behave the same when TAA or FSR is on but the stage it relies on is off (`PostStack.StagesDraw`)?
+- Does a still-frame golden (`GpuGolden.StillFrame`) cover the new kind of thing drawn, under FSR and TAA?
+
 ## Step 3 -- ask for the ban
 
 For every finding of the kind "this should have gone through X" or "this should never appear", name the
