@@ -1,7 +1,8 @@
 //::///////////////////////////////////////////////
 //:: perf-forest -- a forest of base-game trees for the CX-775 foliage cost (CX775-7): the PC jumps to the module's
-//:: first outdoor area, noon, clear weather, the camera snapped to look east into thirty trees whose leaves blend for
-//:: their soft alpha, as vanilla draws them. Markers are "CXSHOW:" lines.
+//:: first outdoor area, noon, clear weather, the camera snapped to look east into 120 trees whose leaves blend for
+//:: their soft alpha, as vanilla draws them: dense enough that the leaves, not the present, bound the frame (thirty
+//:: trees left the GPU mostly idle on 2026-11-28). Markers are "CXSHOW:" lines.
 //:://////////////////////////////////////////////
 #include "inc_tree"
 
@@ -19,11 +20,11 @@ void Settle(object oPC)
     vector vPC = GetPosition(oPC);
     int nTree = 0;
     int nRow; int nCol;
-    for (nRow = 0; nRow < 5; nRow++)
-        for (nCol = 0; nCol < 6; nCol++)
+    for (nRow = 0; nRow < 12; nRow++)
+        for (nCol = 0; nCol < 10; nCol++)
         {
-            float fAhead = 7.0 + 4.5 * IntToFloat(nRow);
-            float fSide = -11.0 + 4.4 * IntToFloat(nCol) + IntToFloat(nRow % 2) * 2.2;
+            float fAhead = 5.0 + 3.0 * IntToFloat(nRow);
+            float fSide = -15.0 + 3.0 * IntToFloat(nCol) + IntToFloat(nRow % 2) * 1.5;
             PutTree(GetArea(oPC), ForestRow(nTree), Vector(vPC.x + fAhead, vPC.y + fSide, vPC.z), IntToFloat(nTree * 37 % 360));
             nTree++;
         }
