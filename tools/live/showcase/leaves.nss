@@ -7,17 +7,20 @@
 #include "inc_tree"
 
 const float LEAVES_PHASE = 12.0;
-// "new:Tree 0, Large" (tno01_treefol02) in front, the large birch (tno01_treefol04) behind
+// "new:Tree 0, Large" in front and "new:Tree 1, Large" behind, both tno01_treefol02 leaves
 const int LEAVES_FRONT = 552;
-const int LEAVES_BACK = 537;
+const int LEAVES_BACK = 555;
 
 void Plant(object oPC, string sKey)
 {
     vector vPC = GetPosition(oPC);
     int bFront = sKey == "front";
-    vector vAt = bFront ? Vector(vPC.x + 7.0, vPC.y + 0.8, vPC.z) : Vector(vPC.x + 12.0, vPC.y - 0.8, vPC.z);
+    vector vAt = bFront ? Vector(vPC.x + 14.0, vPC.y + 0.6, vPC.z) : Vector(vPC.x + 21.0, vPC.y - 0.6, vPC.z);
     object o = PutTree(GetArea(oPC), bFront ? LEAVES_FRONT : LEAVES_BACK, vAt, 90.0);
     SetLocalObject(GetModule(), "CXLEAVES_" + sKey, o);
+    vector vGot = GetPosition(o);
+    ShowMark("planted " + sKey + " " + GetTag(o) + " at " + FloatToString(vGot.x, 0, 1) + "," + FloatToString(vGot.y, 0, 1)
+             + " PC at " + FloatToString(vPC.x, 0, 1) + "," + FloatToString(vPC.y, 0, 1) + " facing " + FloatToString(GetFacing(oPC), 0, 0));
 }
 
 void Phase(object oPC, string sPhase)
@@ -27,15 +30,15 @@ void Phase(object oPC, string sPhase)
     if (sPhase == "front") DestroyObject(oBack);
     else if (sPhase == "back") { DestroyObject(oFront); Plant(oPC, "back"); }
     else if (sPhase == "none") DestroyObject(oBack);
-    TreeLight(oPC);
     ShowMark("phase " + sPhase);
 }
 
+// SetTime moves the clock DelayCommand runs on, so it comes once, before the phases are queued.
 void Settle(object oPC)
 {
+    TreeLight(oPC);
     Plant(oPC, "front");
     Plant(oPC, "back");
-    TreeLight(oPC);
     ShowMark("phase both");
     DelayCommand(LEAVES_PHASE, Phase(oPC, "front"));
     DelayCommand(LEAVES_PHASE * 2.0, Phase(oPC, "back"));
