@@ -19,7 +19,7 @@ public sealed unsafe partial class MouseLookService
         foreach (KnobGroup g in KnobGroup.All)
             foreach (Knob k in g.Knobs)
                 if (k.Label == Label && k is Knob<string> s) keyRows.Add(s);
-        var rows = new List<Knob>(keyRows) { TabTarget.Enabled, TabTarget.CycleKey, TabTarget.ClearKey, TabTarget.LockKey };
+        var rows = new List<Knob>(keyRows) { ActionCam.Migrated, TabTarget.Enabled, TabTarget.CycleKey, TabTarget.ClearKey, TabTarget.LockKey };
         foreach (CameraModeKnobs m in CameraModes.ByMode) { rows.Add(m.Enabled); rows.Add(m.Action); }
         Knob[] touched = rows.ToArray();
         string[] stored = Array.ConvertAll(touched, k => k.FormatStored());
@@ -58,32 +58,86 @@ public sealed unsafe partial class MouseLookService
                 check.Expect(topDown, "E3 control: Top Down, whose CX camera is on, keeps its action camera and its ] toggle");
             }
 
-            // Given the toggle key row in the settings panel holds ] (or a targeting key row holds its default)
-            // When the player clears the field and presses Enter
-            // Then the row is blank and binds nothing
-            var cleared = new List<Knob<string>>(keyRows) { TabTarget.CycleKey, TabTarget.ClearKey, TabTarget.LockKey };
-            foreach (Knob<string> key in cleared)
+            // Given the action camera toggle key row, or a targeting key row (Cycle, Clear, Lock-on)
+            // When the player clicks it, presses #, then clicks it again and presses Backspace
+            // Then the row waits for a key like the Interact rows, binds #, and Backspace leaves it binding nothing
+            var rowsToBind = new List<Knob<string>>(keyRows) { TabTarget.CycleKey, TabTarget.ClearKey, TabTarget.LockKey };
+            foreach (Knob<string> key in rowsToBind)
             {
                 Fresh();
                 TabTarget.Enabled.Set(true);
                 KnobPanel p = Panel();
                 p.Show(key.Group);
                 p.LayoutRows();
-                KnobPanel.Row? r = null;
-                foreach (KnobPanel.Row row in p.Rows) if (row.Kind == KnobPanel.RowKind.Knob && ReferenceEquals(row.K, key)) r = row;
-                check.Expect(r != null, $"E4 the {key.Key} row is on its page");
-                if (r != null)
-                {
-                    p.List.Offset = r.Top - 0.4f * p.Em; p.List.Clamp();
-                    p.BoxRect(r, p.List.ToScreen(r.Top), out float x0, out float x1, out float y0, out float y1);
-                    p.MouseDown((x0 + x1) * 0.5f, (y0 + y1) * 0.5f); p.MouseUp();
-                    bool editing = p.Editing;
-                    for (int n = p.EditText.Length; n > 0; n--) p.Key(0x08);
-                    p.Key(0x0D);
-                    bool toggleFree = !ReferenceEquals(key, keyRows.Count > 0 ? keyRows[0] : null) || ToggleCodeIn(1) == 0;
-                    check.Expect(editing && key.V == "" && toggleFree,
-                        $"E4 a cleared {key.Key} field commits blank and binds nothing: editing {editing}, value '{key.V}', top-down toggle {ToggleCodeIn(1)}");
-                }
+                bool waited = Click(p, key);
+                p.Key('#');
+                bool bound = key.V == "#";
+                bool waitedAgain = Click(p, key);
+                p.Key(0x08);
+                check.Expect(waited && bound && waitedAgain && key.V == "",
+                    $"E4 the {key.Key} row waits for a key ({waited}, again {waitedAgain}), binds # ({bound}) and Backspace clears it ('{key.V}')");
+                if (key != TabTarget.CycleKey && key != TabTarget.ClearKey && key != TabTarget.LockKey)
+                    check.Expect(ToggleCodeIn(1) == 0, $"E4 a cleared toggle key binds nothing: top-down toggle {ToggleCodeIn(1)}");
+            }
+
+            // Given a targeting key row waiting for a key
+            // When the player presses a thumb button
+            // Then the row keeps waiting, since no targeting key reads a mouse button
+            {
+                Fresh();
+                TabTarget.Enabled.Set(true);
+                KnobPanel p = Panel();
+                p.Show(TabTarget.G);
+                p.LayoutRows();
+                bool waited = Click(p, TabTarget.LockKey);
+                bool took = p.KeyButton(-4);
+                check.Expect(waited && !took && TabTarget.LockKey.V == "F", $"E5 a thumb button on the Lock-on row binds nothing: took {took}, '{TabTarget.LockKey.V}'");
+                p.Key(0x1B);
+            }
+
+            // Given a new player whose game has no cx.cfg yet
+            // When they start the game
+            // Then no key toggles the action camera until they bind one
+            {
+                Fresh();
+                ActionCam.Migrated.Set(false);
+                ActionCam.Migrate(existed: false);
+                check.Expect(ActionCam.Key.V == "" && ToggleCodeIn(1) == 0 && ActionCam.Migrated.V,
+                    $"E6 a new install starts with the toggle unbound: '{ActionCam.Key.V}', top-down toggle {ToggleCodeIn(1)}");
+            }
+
+            // Given a player upgrading with a cx.cfg from the old CX
+            // When they start the game
+            // Then the toggle is the key they set: Top Down's, else Chase Cam's, else Driving's, else the ] they had
+            (string cfg, string want)[] upgrades =
+            {
+                ("topdown.actionkey=F8\nchase.actionkey=#\n", "F8"),
+                ("chase.actionkey=#\n", "#"),
+                ("driving.actionkey=Mouse4\n", "Mouse4"),
+                ("chase.zoom=12\n", "]"),
+            };
+            foreach ((string cfg, string want) in upgrades)
+            {
+                Fresh();
+                ActionCam.Migrated.Set(false);
+                Settings.Read(cfg);
+                ActionCam.Migrate(existed: true);
+                foreach (string old in ActionCam.OldToggleKeys) Settings.Forget(old);
+                Settings.Forget("chase.zoom");
+                check.Expect(ActionCam.Key.V == want && ActionCam.Migrated.V, $"E7 an upgrade from '{cfg.Replace('\n', ' ').Trim()}' binds {want}: '{ActionCam.Key.V}'");
+            }
+
+            // Given an upgraded player who then clears the toggle key
+            // When they start the game again
+            // Then it stays unbound: the upgrade runs once
+            {
+                Fresh();
+                ActionCam.Migrated.Set(false);
+                ActionCam.Migrate(existed: true);
+                bool first = ActionCam.Key.V == "]";
+                ActionCam.Key.Set("");
+                ActionCam.Migrate(existed: true);
+                check.Expect(first && ActionCam.Key.V == "", $"E8 a cleared key stays cleared on the next start (first upgrade bound ] {first}, now '{ActionCam.Key.V}')");
             }
         }
         finally
@@ -99,5 +153,17 @@ public sealed unsafe partial class MouseLookService
         }
         log.Info(check.Ok ? "ActionToggleApprovedExamples.SelfCheck: passed" : "ActionToggleApprovedExamples.SelfCheck: FAILED");
         return check.Ok;
+    }
+
+    /// <summary>A click on <paramref name="key"/>'s box, scrolled into view; true when the row then waits for a key.</summary>
+    private static bool Click(KnobPanel p, Knob<string> key)
+    {
+        KnobPanel.Row? r = null;
+        foreach (KnobPanel.Row row in p.Rows) if (row.Kind == KnobPanel.RowKind.Knob && ReferenceEquals(row.K, key)) r = row;
+        if (r == null) return false;
+        p.List.Offset = r.Top - 0.4f * p.Em; p.List.Clamp();
+        p.BoxRect(r, p.List.ToScreen(r.Top), out float x0, out float x1, out float y0, out float y1);
+        p.MouseDown((x0 + x1) * 0.5f, (y0 + y1) * 0.5f); p.MouseUp();
+        return p.Waiting(r);
     }
 }

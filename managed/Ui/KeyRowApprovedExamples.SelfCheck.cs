@@ -291,7 +291,7 @@ public sealed partial class KnobPanel
 
             // Given the settings panel
             // When the player opens the action camera toggle key row
-            // Then it is the text field it is today
+            // Then it waits for a key like the Interact rows
             {
                 var (ip, _) = Fresh();
                 bool keyRowWaits = ip.Waiting(Wait(ip, InteractKnobs.Key));
@@ -300,8 +300,8 @@ public sealed partial class KnobPanel
                 p.OpenAt(1280f, 720f, FacePx, body, small);
                 p.Show(action.Group);
                 Row r = Wait(p, action);
-                check.Expect(keyRowWaits && p.Editing && !p.Waiting(r),
-                    $"E75 beside a press-to-bind key row (it waits: {keyRowWaits}), a press on the action camera toggle key row opens it as a text field: editing {p.Editing}, waiting {p.Waiting(r)}");
+                check.Expect(keyRowWaits && !p.Editing && p.Waiting(r),
+                    $"E75 like a press-to-bind key row (it waits: {keyRowWaits}), a press on the action camera toggle key row waits for a key: editing {p.Editing}, waiting {p.Waiting(r)}");
             }
             // Given any key row, an Interact row or a Cursor key row
             // When the player presses a modifier key alone: Shift, Ctrl, Alt or Gui, left or right
