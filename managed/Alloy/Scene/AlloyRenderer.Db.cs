@@ -85,24 +85,32 @@ public sealed unsafe partial class AlloyRenderer
     /// draws solid with the cutouts and whose graded rest blends.</summary>
     internal const byte WashWhole = 1, WashSplit = 2;
 
-    /// <summary>Not a wash: a palette part wearing a graded colour (<see cref="PltClass"/>), split like
-    /// <see cref="WashSplit"/> -- solid interior, blended rest -- but a body, so it keeps its depth and its test.</summary>
-    internal const byte WashGradedPlt = 3;
+    /// <summary>Not a wash: a blended body (<see cref="BodySplits"/>), split like <see cref="WashSplit"/> -- solid
+    /// interior, blended rest -- but kept at its depth and under its test.</summary>
+    internal const byte WashBody = 3;
 
     /// <summary>Is an <c>_oWash</c> value a wash, pulled toward the eye and maybe drawn without the depth test?</summary>
     internal static bool WashPulls(byte wash) => wash is WashWhole or WashSplit;
 
     /// <summary>Does an <c>_oWash</c> value draw its fully covered texels solid ahead of a blended rest?</summary>
-    internal static bool WashSplits(byte wash) => wash is WashSplit or WashGradedPlt;
+    internal static bool WashSplits(byte wash) => wash is WashSplit or WashBody;
 
-    /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, or <see cref="WashGradedPlt"/> for a
-    /// palette part that blends.</summary>
+    /// <summary>Does a blended body that is no wash or decal draw its fully covered texels solid, deferred-lit and writing
+    /// depth? A palette part wearing a graded colour does, and so does a texture whose own alpha blends it (vanilla's
+    /// <c>HasAlpha</c>): only its edges pay the blend. Never an env-mapped one, whose alpha is reflectivity, nor a
+    /// soft texture under a content stage, which owns its alpha.</summary>
+    internal static bool BodySplits(bool plt, bool softAlpha, bool env, bool content) => !env && (plt || softAlpha && !content);
+
+    /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, or <see cref="WashBody"/> where
+    /// <see cref="BodySplits"/> says so.</summary>
     private static byte DbWashOf(int part, int recipe, bool washes, byte cls, bool decal)
     {
         byte w = DbWashMode(washes, cls, decal);
         if (w != 0 || decal || cls != (byte)AlloyClass.Blended) return w;
         TexId diffuse = DbTexOf(part, recipe, 0);
-        return TexRegistry.KindOf(diffuse) == TexKind.Plt && !DbEnvMapped(part, diffuse) ? WashGradedPlt : w;
+        bool soft = (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0;
+        return BodySplits(TexRegistry.KindOf(diffuse) == TexKind.Plt, soft, DbEnvMapped(part, diffuse),
+                          ShaderFeatures.IsContent(DrawRecipe.Feat(recipe))) ? WashBody : w;
     }
 
     /// <summary>Name a slot's wash in the log once its diffuse is measured -- before that its class is the
