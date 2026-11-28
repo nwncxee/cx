@@ -54,11 +54,9 @@ def changed(a, b, i):
     return abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > DIFF
 
 
-def front_tree(front, none, w, h):
-    """The pixels of the largest connected patch the front tree changes. The area's ground mist drifts between shots,
-    and its patches never touch the tree, so they fall outside it."""
-    on = bytearray(1 if changed(front, none, p * 3) else 0 for p in range(w * h))
-    best, seen = [], bytearray(w * h)
+def parts(on, w, h):
+    """The connected patches of the pixels set in on, four-neighbour."""
+    seen = bytearray(w * h)
     for start in range(w * h):
         if not on[start] or seen[start]:
             continue
@@ -71,9 +69,16 @@ def front_tree(front, none, w, h):
                 if 0 <= q < w * h and on[q] and not seen[q]:
                     seen[q] = 1
                     todo.append(q)
-        if len(part) > len(best):
-            best = part
-    return best
+        yield part
+
+
+def front_tree(front, none, w, h):
+    """The pixels of the largest patch the front tree changes over the empty shot that reaches the frame's top edge: the
+    showcase's camera puts the crown past it, and the area's ground mist, which drifts between shots, lies below the
+    horizon. On 2026-11-28 a drift changed a mist patch larger than the tree, so size alone picked the mist."""
+    on = bytearray(1 if changed(front, none, p * 3) else 0 for p in range(w * h))
+    tops = [part for part in parts(on, w, h) if min(part) < w]
+    return max(tops, key=len) if tops else []
 
 
 def see_through(d):
