@@ -30,7 +30,8 @@ public sealed unsafe class UiHostService : IExtenderService
         EngineModifiers.SelfCheck(log);   // held Shift/Ctrl follow the keys the engine missed (off-device)
         Dropdown.SelfCheck(log);        // dropdown list: 27 entries, scroll, pick, outside press (off-device)
         Tooltip.SelfCheck(log);         // tooltip: dwell, tick, wrap, zero-alloc draw (off-device)
-        CascadeMenu.SelfCheck(log);     // cascade menu: nesting, flip/clamp, keys, dwell, icons, zero-alloc draw (off-device)
+        CascadeMenu.SelfCheck(log);
+        CascadeMenu.ScaleSelfCheck(log);     // cascade menu: nesting, flip/clamp, keys, dwell, icons, zero-alloc draw (off-device)
         MenuGear.SelfCheck(log);        // main-menu gear: anchor, hover animation, zero-alloc emit (off-device)
         UiDrawList.SelfCheck(log);      // the recorded draw list: merging, ranges, rows, growth (off-device)
         TextRig.Init(log);   // the one glyph atlas every window draws from (null under run-demo: stbtt absent)

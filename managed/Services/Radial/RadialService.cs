@@ -72,6 +72,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         { (RootKind.Creature, "Creatures"), (RootKind.Placeable, "Placeables"), (RootKind.Door, "Doors"), (RootKind.Plain, "Ground") };
     private static VertexBatch? _batch, _ctxBatch;
     private static int _epoch;
+    /// <summary>Room left round a menu shrunk to fit the screen, in px.</summary>
+    private const float FitMarginPx = 8f;
     /// <summary>A press was consumed, so its release is ours too (else the engine sees an orphan up).</summary>
     private static bool _pressOwned;
     /// <summary>The dwell request <see cref="Draw"/> saw, served at PostPresent; -1 when none.</summary>
@@ -113,6 +115,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         KeysApprovedExamples(log);
         KeysRegressions(log);
         SizeApprovedExamples(log);
+        SizeRegressions(log);
 
         if (!SymbolMap.Require(log, "RadialService", RequiredSymbols)) return;
         if (!EngineLayout.Require(log, "RadialService", "CRadialMenu", "CGuiCallback", "CClientSpellMenu", "CGuiCreatureMenu", "CGuiIcon", "CGuiTextBubble", "StringGob", "CGuiMan")) return;
@@ -257,8 +260,15 @@ public sealed unsafe partial class RadialService : IExtenderService
     /// False, every level handle dropped, when there is no window or no face.</summary>
     private static bool OpenRows(CascadeItem[] items, float x, float y, int vpW, int vpH, Func<float, GlyphAtlas?> faceAt)
     {
-        GlyphAtlas? atlas = faceAt(RadialKnobs.Font.Px);
+        float size = RadialKnobs.MenuSize.V;
+        GlyphAtlas? atlas = faceAt(MenuPx(size));
+        if (atlas != null && size > 1f)
+        {
+            float fit = FitSize(atlas.LineHeight / size, vpW, vpH);
+            if (fit < size) { size = MathF.Max(1f, fit); atlas = faceAt(MenuPx(size)); }
+        }
         if (_window == null || atlas == null) { Array.Clear(_levelMenu); Array.Clear(_levelFolder); return false; }
+        _menu.Scale = size; _ctx.Scale = size;
         _atlas = atlas; _vpW = vpW; _vpH = vpH;
         _epoch = TextRig.AtlasEpoch;
         _pressOwned = false; _deferLevel = _deferRow = -1; _deferClose = null;
@@ -268,8 +278,28 @@ public sealed unsafe partial class RadialService : IExtenderService
         return true;
     }
 
-    /// <summary>The menu face at <paramref name="px"/>: its own text style's, baked here when missing. Cold.</summary>
-    private static GlyphAtlas? MenuFace(float px) => RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+    /// <summary>The open menu's text outline: its style's outline at the px its face was asked at.</summary>
+    private static float MenuHalo() => TextStyle.HaloOf(RadialKnobs.Font.Outline.V, MenuPx(_menu.Scale));
+
+    /// <summary>The menu text px at <paramref name="size"/>: its own Text size times the size, inside the sizes a face bakes at.</summary>
+    private static float MenuPx(float size) => Math.Clamp(RadialKnobs.Font.Px * size, TextRig.MinFontPx, TextRig.AtlasMaxPx);
+
+    /// <summary>The largest size at which a full level (its most rows, its widest) fits a <paramref name="vpW"/>×<paramref name="vpH"/>
+    /// viewport with a margin, for a face whose line height is <paramref name="lineH"/> per unit of size; the inventory fits the same way.</summary>
+    private static float FitSize(float lineH, int vpW, int vpH)
+    {
+        float rowH = lineH + 2f * 4f * Metrics.Scale, wideW = 360f * Metrics.Scale;   // CascadeMenu's row and widest level at size 1
+        return MathF.Min((vpH - FitMarginPx) / (CascadeMenu.MaxVisible * rowH), (vpW - FitMarginPx) / wideW);
+    }
+
+    /// <summary>The menu face at <paramref name="px"/>: its own text style's at its own px, else that typeface baked at
+    /// <paramref name="px"/> here, else the UI face. Cold.</summary>
+    private static GlyphAtlas? MenuFace(float px)
+    {
+        if (px == RadialKnobs.Font.Px) return RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+        string name = RadialKnobs.Font.FaceName;
+        return TextRig.BakedFace(name, px) ?? TextRig.Face(name, px) ?? RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+    }
 
 
     /// <summary>Close the cascade, drop the modal gate and every per-level handle, tear the held tree down. Idempotent;
@@ -950,7 +980,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         if (_deferClose != null) return;
         VertexBatch b = _batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
-        b.Outline = RadialKnobs.Font.HaloPx;
+        b.Outline = MenuHalo();
         _style = CascadeStyle.Current;
         _style.Alpha = RadialKnobs.Opacity.V;
         _style.AnimMs = RadialKnobs.Anim.V ? RadialKnobs.AnimMs.V : 0; _style.NowMs = Environment.TickCount64;

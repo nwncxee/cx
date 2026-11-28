@@ -40,7 +40,7 @@ public sealed partial class CascadeMenu
         float ih = m.ItemH;
         var l0 = m.Level(0);
         check.Expect(m.Open && m.Depth == 1 && l0.X == 100f && l0.Y == 100f && l0.H == 8 * ih && !l0.List.Overflows, "8 rows open at the point, no scroll");
-        check.Expect(ih == atlas.LineHeight + 2f * Pad && l0.HasIcons && l0.Mark == '>' && l0.W > ih + 30f && l0.W <= MaxW, "row height from the face, icon column, '>' fallback mark, measured width");
+        check.Expect(ih == atlas.LineHeight + 2f * m.Pad && l0.HasIcons && l0.Mark == '>' && l0.W > ih + 30f && l0.W <= m.MaxW, "row height from the face, icon column, '>' fallback mark, measured width");
         check.Expect(m.Contains(110f, 101f) && !m.Contains(99f, 101f) && m.LevelAt(110f, 101f) == 0, "contains + level hit-test");
         check.Expect(m.ItemAt(0, 110f, 100f + ih * 2f + 1f) == 2 && m.RowTop(0, 2) == 100f + 2f * ih, "row hit-test and row top");
         check.Expect(m.MouseMove(110f, 100f + ih * 2f + 1f) && l0.Hover == 2 && !m.MouseMove(111f, 100f + ih * 2f + 1f), "hover tracks the row; same row reports no change");
@@ -99,7 +99,7 @@ public sealed partial class CascadeMenu
         check.Expect(rel.Kind == CascadeActionKind.Activate && rel.Level == 0 && rel.Row == 3 && m.Open, "the release on the same leaf activates it");
         check.Expect(m.MouseUp().Kind == CascadeActionKind.None, "a second release is nothing");
         m.MouseDown(110f, m.RowTop(0, 3) + 1f, 1);
-        m.MouseMove(110f + DragPx - 1f, m.RowTop(0, 3) + DragPx);
+        m.MouseMove(110f + m.DragPx - 1f, m.RowTop(0, 3) + m.DragPx);
         check.Expect(!m.RowDrag && m.MouseUp().Kind == CascadeActionKind.Activate, "jitter under DragPx is still a click");
         m.OpenChild(0, 2, child);
         check.Expect(m.MouseDown(5f, 5f, 1).Kind == CascadeActionKind.CloseAll && !m.Open, "press outside every level closes all");
@@ -110,7 +110,7 @@ public sealed partial class CascadeMenu
         m.OpenChild(0, 2, child);
         float r4 = m.RowTop(0, 4) + 1f;
         check.Expect(m.MouseDown(110f, r4, 1).Kind == CascadeActionKind.None && !m.RowDrag && m.Depth == 1, "a left press arms, does not drag; the child closed");
-        check.Expect(m.MouseMove(110f + DragPx, r4) && !m.RowDrag && m.MouseMove(110f + DragPx + 1f, r4) && m.RowDrag, "the drag starts one past DragPx");
+        check.Expect(m.MouseMove(110f + m.DragPx, r4) && !m.RowDrag && m.MouseMove(110f + m.DragPx + 1f, r4) && m.RowDrag, "the drag starts one past DragPx");
         check.Expect(m.DropLevel == 0 && m.DropIndex == 4 && m.MouseMove(110f, m.RowTop(0, 1) + ih / 2f + 1f) && m.DropIndex == 2, "the gap rounds to the nearest row edge");
         check.Expect(l0.Hover == 4 && m.Tick(100).Kind == CascadeActionKind.None && m.Tick(100 + DefaultDwellMs).Kind == CascadeActionKind.None, "hover and the dwell hold while dragging");
         m.MouseMove(110f, m.RowTop(0, 2) + 1f);
@@ -118,12 +118,12 @@ public sealed partial class CascadeMenu
         check.Expect(m.MouseMove(110f, m.RowTop(0, 0) - 5f) && m.DropLevel == -1 && m.MouseMove(110f, m.RowTop(0, 7) + ih - 1f) && m.DropIndex == 8, "off the level = no target; below the last row = gap n");
         var drop = m.MouseUp();
         check.Expect(drop.Kind == CascadeActionKind.Drop && drop.Level == 0 && drop.Row == 4 && drop.ToLevel == 0 && drop.ToIndex == 8 && !m.RowDrag && m.Open, "the release drops into the gap");
-        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * DragPx);
+        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * m.DragPx);
         check.Expect(m.RowDrag && m.MouseMove(5f, 5f) && m.DropLevel == -1 && m.MouseUp().Kind == CascadeActionKind.None && !m.RowDrag, "a release off every level cancels");
-        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * DragPx);
+        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * m.DragPx);
         check.Expect(m.RowDrag && m.Key(KeyEscape).Kind == CascadeActionKind.None && !m.RowDrag && m.Open && m.MouseUp().Kind == CascadeActionKind.None, "Esc cancels the drag, the menu stays");
         m.OpenChild(0, 2, child);
-        m.MouseDown(l1.X + 10f, m.RowTop(1, 3) + 1f, 1); m.MouseMove(l1.X + 10f, m.RowTop(1, 3) + 2f * DragPx);
+        m.MouseDown(l1.X + 10f, m.RowTop(1, 3) + 1f, 1); m.MouseMove(l1.X + 10f, m.RowTop(1, 3) + 2f * m.DragPx);
         check.Expect(m.RowDrag && m.Depth == 2 && m.MouseMove(110f, m.RowTop(0, 1) + 1f) && m.Depth == 2 && m.DropLevel == 0 && m.DropIndex == 1, "dragging from the child over the root keeps the child open, targets the root gap");
         check.Expect(m.OpenChild(1, 0, grand) && m.MouseMove(m.Level(2).X + 5f, m.Level(2).Y + 1f) && m.DropLevel == -1 && m.MouseMove(l1.X + 5f, l1.Y + 1f) && m.DropLevel == 1, "a level that is neither the source nor the root is no target");
         m.Level(2).DropTarget = true;
@@ -136,7 +136,7 @@ public sealed partial class CascadeMenu
         m.OpenChild(0, 2, child);
         m.Level(1).DropTarget = true;
         m.MouseDown(110f, r4, 1);
-        check.Expect(m.Depth == 2 && m.RowDrag == false && m.MouseMove(110f, r4 + 2f * DragPx) && m.RowDrag && m.MouseMove(l1.X + 5f, l1.Y + 1f) && m.DropLevel == 1,
+        check.Expect(m.Depth == 2 && m.RowDrag == false && m.MouseMove(110f, r4 + 2f * m.DragPx) && m.RowDrag && m.MouseMove(l1.X + 5f, l1.Y + 1f) && m.DropLevel == 1,
             "a press on another row keeps a drop-target child open, so the drag can land in it");
         drop = m.MouseUp();
         check.Expect(drop.Kind == CascadeActionKind.Drop && drop.Level == 0 && drop.Row == 4 && drop.ToLevel == 1, "and the drop reports the child as its end");
@@ -150,12 +150,12 @@ public sealed partial class CascadeMenu
         check.Expect(m.MouseMove(110f, r4) && m.Tick(1).Kind == CascadeActionKind.None && m.Depth == 2, "resting on a leaf beside a drop-target child keeps it open");
         check.Expect(m.MouseMove(110f, m.RowTop(0, 7) + 1f) && m.Tick(2).Kind == CascadeActionKind.RequestChildren && m.Depth == 1, "resting on another submenu row still replaces it");
         m.DwellMs = DefaultDwellMs;
-        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * DragPx);
+        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * m.DragPx);
         m.Close();
         check.Expect(!m.RowDrag && m.DropLevel == -1, "Close drops the drag");
         m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
         m.DragEnabled = false;
-        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * DragPx);
+        m.MouseDown(110f, r4, 1); m.MouseMove(110f, r4 + 2f * m.DragPx);
         check.Expect(!m.RowDrag && m.MouseUp().Kind == CascadeActionKind.Activate, "drag disabled: a moved press never drags, the release on the row still activates");
         m.DragEnabled = true;
         m.Close();
@@ -261,8 +261,8 @@ public sealed partial class CascadeMenu
         var st = CascadeStyle.Current;
         m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
         m.Draw(b, atlas, 15f, in st);
-        check.Expect(m.Icons.Length == 1 && m.Icons[0].Resref == "ir_x" && m.Icons[0].X == l0.X + IconInset && m.Icons[0].Y == m.RowTop(0, 1) + IconInset
-          && m.Icons[0].Size == ih - 2f * IconInset && m.Icons[0].Alpha == 1f, "one icon rect, on row 1, inset in its square");
+        check.Expect(m.Icons.Length == 1 && m.Icons[0].Resref == "ir_x" && m.Icons[0].X == l0.X + m.IconInset && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset
+          && m.Icons[0].Size == ih - 2f * m.IconInset && m.Icons[0].Alpha == 1f, "one icon rect, on row 1, inset in its square");
         // Frame: the bg quad first, then four 1 px strips outside it -- nothing opaque paints under a translucent bg.
         float[] fv = b.ToArray();
         const int QuadFloats = 6 * VertexBatch.Floats;
@@ -277,7 +277,7 @@ public sealed partial class CascadeMenu
         m.MouseMove(m.Level(2).X + 10f, m.Level(2).Y + 1f);
         b.Clear(); m.Draw(b, atlas, 15f, in st);
         check.Expect(m.Icons.Length == 3 && m.Icons[1].Resref == "ir_g" && m.Icons[1].Handle == IntPtr.Zero && !m.Level(1).HasIcons, "icon rects across levels; a level without icons has no column");
-        check.Expect(m.Icons[2].Handle == (IntPtr)0x7f01 && m.Icons[2].Resref == "" && m.Icons[2].Y == m.RowTop(2, 1) + IconInset, "a handle-only row is an icon row and its quad carries the handle");
+        check.Expect(m.Icons[2].Handle == (IntPtr)0x7f01 && m.Icons[2].Resref == "" && m.Icons[2].Y == m.RowTop(2, 1) + m.IconInset, "a handle-only row is an icon row and its quad carries the handle");
         check.Expect(b.VertexCount > 0, "the draw emitted geometry");
         var wide = new[] { new CascadeItem("leaf", count: new string('x', 200)) };
         m.OpenAt(wide, 100f, 100f, atlas, vpW, vpH);
@@ -299,12 +299,12 @@ public sealed partial class CascadeMenu
         m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
         check.Expect(l0.OpenedMs == -1, "unstamped before the first draw");
         b.Clear(); m.Draw(b, atlas, 15f, in st);
-        check.Expect(l0.OpenedMs == 5000 && m.Icons.Length == 1 && m.Icons[0].Alpha == 0f && m.Icons[0].Y == m.RowTop(0, 1) + IconInset - SlidePx, "the first draw stamps the level: alpha 0, slid up by SlidePx");
+        check.Expect(l0.OpenedMs == 5000 && m.Icons.Length == 1 && m.Icons[0].Alpha == 0f && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset - m.SlidePx, "the first draw stamps the level: alpha 0, slid up by SlidePx");
         check.Expect(m.ItemAt(0, 110f, m.RowTop(0, 1) + 1f) == 1, "the hit rect does not slide");
         st.NowMs = 5050; b.Clear(); m.Draw(b, atlas, 15f, in st);
-        check.Expect(m.Icons[0].Alpha > 0.7f && m.Icons[0].Alpha < 0.8f && m.Icons[0].Y > m.RowTop(0, 1) + IconInset - SlidePx && m.Icons[0].Y < m.RowTop(0, 1) + IconInset, "half-way: eased-out alpha, part-way slid");
+        check.Expect(m.Icons[0].Alpha > 0.7f && m.Icons[0].Alpha < 0.8f && m.Icons[0].Y > m.RowTop(0, 1) + m.IconInset - m.SlidePx && m.Icons[0].Y < m.RowTop(0, 1) + m.IconInset, "half-way: eased-out alpha, part-way slid");
         st.NowMs = 5100; b.Clear(); m.Draw(b, atlas, 15f, in st);
-        check.Expect(m.Icons[0].Alpha == 1f && m.Icons[0].Y == m.RowTop(0, 1) + IconInset, "at AnimMs: settled");
+        check.Expect(m.Icons[0].Alpha == 1f && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset, "at AnimMs: settled");
         m.OpenChild(0, 2, child);
         check.Expect(l1.OpenedMs == -1, "a new child is unstamped");
         st.NowMs = 5200; b.Clear(); m.Draw(b, atlas, 15f, in st);
@@ -317,7 +317,7 @@ public sealed partial class CascadeMenu
         check.Expect(l1.OpenedMs == -1, "a sibling child is a fresh open");
         st.AnimMs = 0; m.Close(); m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
         b.Clear(); m.Draw(b, atlas, 15f, in st);
-        check.Expect(m.Icons[0].Alpha == 1f && m.Icons[0].Y == m.RowTop(0, 1) + IconInset, "AnimMs 0 draws settled at once");
+        check.Expect(m.Icons[0].Alpha == 1f && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset, "AnimMs 0 draws settled at once");
         m.Close();
 
         log.Info(check.Ok ? "CascadeMenu.SelfCheck: passed" : "CascadeMenu.SelfCheck: FAILED");
