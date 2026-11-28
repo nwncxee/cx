@@ -218,6 +218,8 @@ internal static unsafe class SceneSlots
         // per-frame tile work in DB mode and it is change-driven: a settled tile marks nothing.
         if (!lastCam.IsNull && TileBuild.FadeTarget(s, lastCam, out Vector3 fadeTarget))
             TileBuild.TickFade(s, fadeTarget, DbCamera.PosOf(lastCam), dt, SceneDb.GeomFade, lastCam);
+        if (!lastCam.IsNull && SceneDb.SceneIsWorld[s.Index])
+            DoorFade.Tick(s, DbCamera.PosOf(lastCam), SceneDb.SceneFocus[s.Index], dt);
     }
 
     /// <summary>Slots 26/27. One flag, the way the engine has one: <c>Scene+0xb9</c>, ctor default 1, written
