@@ -112,12 +112,12 @@ internal static unsafe class EngineModifiers
 
         // Given no key event has arrived since the client started
         // When the player clicks with Shift held
-        // Then SDL's own state decides
+        // Then the click is a Shift-click
         check.Expect(Current(-1, 0x0001) == 0x0001, $"before any key event the mods were {Current(-1, 0x0001)}, not SDL's 0x1");
 
         // Given the last key event let Shift go, and SDL's state already counts a Shift press still in the queue
         // When a click queued before that press arrives
-        // Then the last key event decides
+        // Then the click is not a Shift-click
         check.Expect(Current(0x0000, 0x0001) == 0x0000, $"a click before a queued Shift press read {Current(0x0000, 0x0001)}, not 0");
 
         // Given Shift was held when chat opened, so the bar shows its Shift row
@@ -147,7 +147,7 @@ internal static unsafe class EngineModifiers
 
         // Given Shift was let go in chat, and SDL still counts a Shift press queued behind the click
         // When chat closes and the player clicks a creature
-        // Then the engine does not hold Shift, so the player talks
+        // Then the click is not a Shift-click, so the player talks
         var s4 = new KeyModsState();
         shift = 1; ctrl = 0;
         Key(s4, ref shift, ref ctrl, 0x0000, dropped: true);
