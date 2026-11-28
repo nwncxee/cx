@@ -33,9 +33,31 @@ void Phase(object oPC, string sPhase)
     ShowMark("phase " + sPhase);
 }
 
+// Drifting mist, fireflies and swaying grass change the frame between shots as much as a tree does.
+void Calm(object oPC)
+{
+    object oArea = GetArea(oPC);
+    SetAreaWind(oArea, Vector(1.0, 0.0, 0.0), 0.0, 0.0, 0.0);
+    int n = 0;
+    object o = GetFirstObjectInArea(oArea);
+    while (GetIsObjectValid(o))
+    {
+        int nType = GetObjectType(o);
+        if (o != oPC && GetTag(o) != "CXSHOW_tree"
+            && (nType == OBJECT_TYPE_PLACEABLE || nType == OBJECT_TYPE_AREA_OF_EFFECT || nType == OBJECT_TYPE_CREATURE))
+        {
+            DestroyObject(o);
+            n++;
+        }
+        o = GetNextObjectInArea(oArea);
+    }
+    ShowMark("calmed: wind off, " + IntToString(n) + " objects removed");
+}
+
 // SetTime moves the clock DelayCommand runs on, so it comes once, before the phases are queued.
 void Settle(object oPC)
 {
+    Calm(oPC);
     TreeLight(oPC);
     Plant(oPC, "front");
     Plant(oPC, "back");
