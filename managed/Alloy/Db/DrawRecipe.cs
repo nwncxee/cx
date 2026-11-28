@@ -529,16 +529,12 @@ internal static partial class DrawRecipe
         TexCoverage cov = TexRegistry.Coverage(diffuse);
         bool opaque = cov == TexCoverage.Opaque;
         bool water = _declWater[r] || (PartTable.BumpyWaterOn && TexRegistry.BumpyShiny(diffuse));
-        // MEASURED alpha decides opaque-or-not and NOTHING else. Blending is a DECLARED thing: the engine's
-        // Material::GetIsOpaque @0x4c6190 reads the material's own `transparency`, an env map and a
-        // non-default destination blend, and only then asks the diffuse whether it has alpha at all -- and
-        // the answer to that last question lands a part in the alpha-TESTED bucket, which is also where the
-        // engine path puts it (AlloyCensus passes the material's transparency keyword and the part's alpha,
-        // never a texture measurement). Reading "this texture has fractional alpha" as "blend it" made every
-        // equipped weapon and shield translucent: an NWN weapon's diffuse alpha is a REFLECTIVITY mask for
-        // its environment map (w_metal_tex.txi: `envmaptexture TTR01__ref01`, 80% of its texels graded;
-        // ashlw_031: a tenth of them at 164), and vanilla answers OPAQUE for an env-mapped material outright
-        // -- GetIsOpaque returns the HasEnvMap flag itself and never looks at the texture.
+        // ADR-0065: a soft-alpha diffuse blends, as CAurTexture::HasAlpha @0x484630 (alpha mean below 1) has
+        // Material::GetIsOpaque @0x4c6190 answer. An env map's alpha is REFLECTIVITY (w_metal_tex.txi:
+        // envmaptexture TTR01__ref01), and GetIsOpaque answers opaque for an env-mapped material without asking
+        // the texture -- reading it as coverage once made every equipped weapon translucent. The instance's own
+        // env map is the slot's half: AlloyRenderer.DbClsOf.
+        bool soft = cov == TexCoverage.Blended && !TexRegistry.EnvMapped(diffuse);
         // CX-189: NWN_ALPHA_MODE 2 is the author saying "coverage, not blending" -- a declared transparency
         // on the same material is the vanilla fallback for clients without it, so it does not make this
         // blended. CX-224: nor does the measured diffuse make it opaque -- the classifier's own coverage term.
@@ -546,7 +542,7 @@ internal static partial class DrawRecipe
         // whatever class the material lands in, and its depth twin makes the same one in the prepass.
         return AlloyClasses.Of(water: water, additive: additive, opaque: opaque,
                                declaredTransparent: declared,
-                               alphaBelowOne: false, coverage: _coverage[r], stageBlends: _stageBlend[r]);
+                               alphaBelowOne: soft, coverage: _coverage[r], stageBlends: _stageBlend[r]);
     }
 
     /// <summary>Does this material blend an alpha its own stage writes? The <c>.mtr</c> declares <c>transparency</c>,
@@ -637,6 +633,8 @@ internal static partial class DrawRecipe
         if (hintAdditive || TexRegistry.TxiDecal(d)) _flags[r] &= ~RecipeFlag.Lit;
         else _flags[r] |= RecipeFlag.Lit;
         _cls[r] = (byte)ClassOf(r, additive, false);
+        if (AlloyClasses.SoftAlphaOnly((AlloyClass)_cls[r], _stageBlend[r])) _flags[r] |= RecipeFlag.SoftAlpha;
+        else _flags[r] &= ~RecipeFlag.SoftAlpha;
         if (hinted && ClassOf(r, additive, true) == AlloyClass.Blended) _flags[r] |= RecipeFlag.HintBlended;
         else _flags[r] &= ~RecipeFlag.HintBlended;
         if (AlloyClasses.Covers(_cls[r], _coverage[r])) _flags[r] |= RecipeFlag.Coverage;
@@ -968,6 +966,9 @@ internal enum RecipeFlag : ushort
     None = 0,
     /// <summary>The engine would draw this part LIT (it is not lightmapped into its own vertices).</summary>
     Lit = 1 << 0,
+    /// <summary>The recipe blends for its diffuse's soft alpha alone (ADR-0065), so an env map the game names on the
+    /// instance makes that part solid again (<c>AlloyRenderer.DbClsOf</c>).</summary>
+    SoftAlpha = 1 << 1,
     /// <summary>The part draws its back faces too, with face culling off (<see cref="DrawRecipe.DrawsBackFaces"/>).</summary>
     TwoSided = 1 << 2,
     /// <summary>The mesh is a sheet (<see cref="DrawRecipe.IsSheet"/>): drawn see-through, it is a wash laid over

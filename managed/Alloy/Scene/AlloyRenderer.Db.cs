@@ -301,13 +301,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="ChartVaoBit"/> so it cannot collide with either engine-mode arena bit.</summary>
     internal const int DbArenaVaoBit = 1 << 22;
 
-    /// <summary>The slot's class: <see cref="DbClass"/>'s, except that an opaque PLT on an instance with no env map
-    /// is a cutout, or blended where it wears a graded colour (<see cref="PltClass"/>). <c>Material::GetIsOpaque</c> @0x4c6190 answers opaque for an env-mapped gob without asking the
-    /// texture; without one it asks <c>HasAlpha</c>, which every PLT answers yes (alpha mean 0.5), so the palette
-    /// alpha is coverage there -- palette row 61 is alpha 0 throughout, the "ragged cloak" colour.</summary>
+    /// <summary>The slot's class: <see cref="DbClass"/>'s, but an env-mapped instance takes <see cref="AlloyClasses.EnvClass"/>, and an
+    /// opaque PLT with no env map cuts, or blends where it wears a graded colour (<see cref="PltClass"/>). <c>Material::GetIsOpaque</c>
+    /// @0x4c6190 answers opaque for an env-mapped gob unasked; else it asks <c>HasAlpha</c>, which every PLT answers yes
+    /// (alpha mean 0.5), so the palette alpha is coverage -- palette row 61 is alpha 0 throughout, the "ragged cloak" colour.</summary>
     private static byte DbClsOf(int part, int recipe, bool wash, bool decal)
     {
         byte cls = DbClass(recipe, wash, decal);
+        if (!wash && !decal)
+            cls = AlloyClasses.EnvClass(cls, (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0, SceneDb.PartEnvMapped(part));
         if (cls != (byte)AlloyClass.Opaque) return cls;
         TexId diffuse = DbTexOf(part, recipe, 0);
         // ponytail: the shadow keeps the solid silhouette -- the caster cut samples the pair texture, whose alpha
