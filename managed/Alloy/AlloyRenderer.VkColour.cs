@@ -239,7 +239,7 @@ public sealed unsafe partial class AlloyRenderer
             s.G3 = VkTarget(vk, Format.R8, w, h, "vk g-buffer standing water");
             // cleared once a frame outside any pass, which is a transfer
             s.React = VkTarget(vk, Format.R8, w, h, "vk reactive mask", ImageUse.CopyDst);
-            s.Glow = VkTarget(vk, Format.Rgba8, w, h, "vk glow layer");
+            s.Glow = VkTarget(vk, Format.Rgba8, w, h, "vk glow layer", ImageUse.CopyDst);
             s.GlowSeq = -1;
             s.DepthRead = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, 1,
                                                        ImageUse.Sampled | ImageUse.CopyDst, "vk scene depth copy"));

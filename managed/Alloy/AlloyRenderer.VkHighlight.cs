@@ -193,7 +193,7 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(s.Target);
         vk.Destroy(s.Hist0);
         vk.Destroy(s.Hist1);
-        s.Target = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk highlight mask");
+        s.Target = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk highlight mask", ImageUse.CopyDst);
         s.Hist0 = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk highlight history a");
         s.Hist1 = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk highlight history b");
         s.W = w; s.H = h;

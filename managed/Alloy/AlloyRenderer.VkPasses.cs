@@ -27,6 +27,22 @@ public sealed unsafe partial class AlloyRenderer
     private readonly record struct VkRange(bool MatchDepth, bool DepthMask, bool Interior, bool SplitRan, VkTargets Targets,
                                            bool Gbuf, int Decal = DecalLayer.ModeNone, VkOitPart Oit = VkOitPart.All);
 
+/// <summary>The frame's tail after the scene, as every frame and the still-frame golden run it: the post chain and
+    /// stack from <paramref name="hdr"/> into <paramref name="screen"/>, then the outline, the vanilla glow and the trigger
+    /// highlight over it. False (logged) when the frame has no way to the screen.</summary>
+    internal static bool VkPostTail(VkBackend vk, CommandList cl, ImageId hdr, ImageId depth, ImageId screen, Matrix4x4* vp,
+                                    Matrix4x4* vpClean, in Matrix4x4 view, in Matrix4x4 proj, int* viewport, int* display,
+                                    float near, float far, ExtenderLog log)
+    {
+        cl.BeginLabel("post"u8);
+        if (!PostStack.RecordVk(vk, cl, hdr, depth, vp, vpClean, viewport, display, near, far, proj.M34 != 0f ? 2f * MathF.Atan(1f / proj.M22) : 0f, log)) return false;
+        VkHighlightComposite(cl, screen, depth, *vpClean, display, log);
+        if (!VkGlowPass(vk, cl, _vkc, screen, view, proj, display, log)) return false;
+        TriggerHighlight.DrawVk(vk, cl, screen, depth, *vpClean, display, log);
+        cl.EndLabel();
+        return true;
+    }
+
     /// <summary>Which blended batches a range draws under OIT: all of them, the accumulation's (counting the rest), or
     /// only the ones that sat it out (<see cref="Issue.SitsOitOut"/>).</summary>
     private enum VkOitPart : byte { All, Accum, Hosted }
@@ -286,12 +302,7 @@ public sealed unsafe partial class AlloyRenderer
         Matrix4x4 vpJ = vp, vpC = vpClean, pj = proj, vw = view;
         ToonStage.SetProj(&pj);
         FbPostStage.SetCamera(&vw, &pj);
-        cl.BeginLabel("post"u8);
-        if (!PostStack.RecordVk(vk, cl, s.Hdr, s.Depth, &vpJ, &vpC, viewport, display, near, far, proj.M34 != 0f ? 2f * MathF.Atan(1f / proj.M22) : 0f, log)) return false;
-        VkHighlightComposite(cl, screen, s.Depth, vpClean, display, log);
-        if (!VkGlowPass(vk, cl, s, screen, view, proj, display, log)) return false;
-        TriggerHighlight.DrawVk(vk, cl, screen, s.Depth, vpClean, display, log);
-        cl.EndLabel();
+        if (!VkPostTail(vk, cl, s.Hdr, s.Depth, screen, &vpJ, &vpC, view, proj, viewport, display, near, far, log)) return false;
         // the probe last: this frame's lit stages read the cube as it stood, and its faces reuse the frame's side list
         cl.BeginLabel("probe"u8);
         VkProbeCapture(vk, cl, s, far, lightingOn && perspective, log);
