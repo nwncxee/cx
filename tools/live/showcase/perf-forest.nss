@@ -29,6 +29,8 @@ void Settle(object oPC)
             nTree++;
         }
     TreeLight(oPC);
+    // from above, as a player looks over a forest area: the crowns, not the trunks, fill the screen
+    AssignCommand(oPC, SetCameraFacing(0.0, 20.0, 50.0, CAMERA_TRANSITION_TYPE_SNAP));
     ShowMark("forest of " + IntToString(nTree) + " in " + GetName(GetArea(oPC)));
 }
 
