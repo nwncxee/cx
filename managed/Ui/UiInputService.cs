@@ -148,9 +148,11 @@ public sealed unsafe class UiInputService : IExtenderService
                     if (WindowNotes.Of(((SdlEvent*)ev)->WindowKind) is { } note) _log?.Always($"window: {note}");
                     break;
                 case SdlKeyDown:
+                    EngineModifiers.OnKey(((SdlEvent*)ev)->Mod);
                     if (PumpKeyDown(((SdlEvent*)ev)->SymU, RawMods())) return 0;
                     break;
                 case SdlKeyUp:
+                    EngineModifiers.OnKey(((SdlEvent*)ev)->Mod);
                     _keysDown.Remove(((SdlEvent*)ev)->SymU);
                     break;
                 case SdlTextInput:
@@ -180,13 +182,14 @@ public sealed unsafe class UiInputService : IExtenderService
                 }
                 case SdlMouseDown:
                 {
+                    EngineModifiers.OnPress(RawMods());
                     byte btn = ((SdlEvent*)ev)->Button;
                     UiHost.Clicks = ((SdlEvent*)ev)->Clicks;
                     int mx = ((SdlEvent*)ev)->X, my = ((SdlEvent*)ev)->Y;
                     IntPtr gui = VanillaGuiAt(GuiPressMask);
                     bool ours = MenuWindowAt(mx, my);
                     if (KeyDiag)
-                        _log?.Info($"[keydiag] mouse btn={btn} at ({mx},{my}) owner={UiHost.AnyKeyboardOwner} kbmode={KeyboardModeActive()} gui=0x{gui:x} ({GuiTag(gui)}) menuOurs={ours}");
+                        _log?.Info($"[keydiag] mouse btn={btn} at ({mx},{my}) owner={UiHost.AnyKeyboardOwner} kbmode={KeyboardModeActive()} held={EngineModifiers.Describe()} gui=0x{gui:x} ({GuiTag(gui)}) menuOurs={ours}");
                     PointerOutcome press = RoutePress(btn, mx, my, new PressUnder(gui != IntPtr.Zero, ours));
                     if (press == PointerOutcome.Taken) return 0;
                     if (press == PointerOutcome.Unclaimed && ChordGateClear()) UiHost.FireMouseChords(btn, RawMods());
@@ -194,6 +197,7 @@ public sealed unsafe class UiInputService : IExtenderService
                 }
                 case SdlMouseUp:
                 {
+                    EngineModifiers.OnPress(RawMods());
                     CX.Alloy.Db.EditSelect.MouseUp();
                     if (((SdlEvent*)ev)->Button == SdlButtonLeft) { CX.Services.Nui.NuiModelView.OnRelease(); CX.Services.NuiItems.ItemDragService.OnRelease(); }
                     byte btn = ((SdlEvent*)ev)->Button;

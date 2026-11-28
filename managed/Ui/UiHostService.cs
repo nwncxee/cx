@@ -27,6 +27,7 @@ public sealed unsafe class UiHostService : IExtenderService
         GuiFrameSelfCheck.SelfCheck(log);   // the frame's 2D order, CX windows against the game's panels (off-device)
         FrameZones.SelfCheck(log);   // frame-split instrument (off-device)
         ScrollColumn.SelfCheck(log);    // scroll column: offset, thumb, wheel, zero-alloc draw (off-device)
+        EngineModifiers.SelfCheck(log);   // held Shift/Ctrl follow the keys the engine missed (off-device)
         Dropdown.SelfCheck(log);        // dropdown list: 27 entries, scroll, pick, outside press (off-device)
         Tooltip.SelfCheck(log);         // tooltip: dwell, tick, wrap, zero-alloc draw (off-device)
         CascadeMenu.SelfCheck(log);     // cascade menu: nesting, flip/clamp, keys, dwell, icons, zero-alloc draw (off-device)

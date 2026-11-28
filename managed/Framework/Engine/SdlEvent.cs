@@ -20,6 +20,8 @@ public unsafe struct SdlEvent
     [FieldOffset(0x14)] public int Sym;
     /// <summary>A key event's keysym, unsigned.</summary>
     [FieldOffset(0x14)] public uint SymU;
+    /// <summary>A key event's modifiers (SDL_Keymod), as they stand once this key went down or up.</summary>
+    [FieldOffset(0x18)] public ushort Mod;
     /// <summary>A mouse button event's button.</summary>
     [FieldOffset(0x10)] public byte Button;
     /// <summary>A mouse button event's click count: 2 for the second click of a double-click at the system's speed.</summary>

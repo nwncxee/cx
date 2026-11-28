@@ -58,6 +58,11 @@ public static unsafe partial class EngineLayout
     /// <summary>CExoInputInternal -&gt; the engine's key table: entry i is the SDL scancode of engine key i. AddEvent
     /// looks a key-down's scancode up in entries 10 to 0x69, the keyboard's keys.</summary>
     public static readonly int ExoInputKeyScancodes = Field<int>("CExoInputInternal", "keyScancodes", count: 0x6a);
+    /// <summary>CExoInputInternal -&gt; Shift held (int), the modal slot GetModalKeys()[2] points at. Only the hotkey handler
+    /// writes it, from a Shift key's down and up, and IsModalKeyDown_Shift reads it: a click with it set walks.</summary>
+    public static readonly int ExoInputShiftHeld = Field<int>("CExoInputInternal", "shiftHeld", Expect.Byte01);
+    /// <summary>CExoInputInternal -&gt; Ctrl held (int), GetModalKeys()[3], written and read as <see cref="ExoInputShiftHeld"/> is.</summary>
+    public static readonly int ExoInputCtrlHeld = Field<int>("CExoInputInternal", "ctrlHeld", Expect.Byte01);
     /// <summary>CExoInputEventDesc -&gt; the action it runs (uint): 37 to 108 are keymap.2da's rows Action37 to Action108.</summary>
     public static readonly int InputDescAction = Field<uint>("CExoInputEventDesc", "action");
     /// <summary>CExoInputEventDesc -&gt; its key (uint): the engine key in the low byte, the modifier above it (0 none).</summary>

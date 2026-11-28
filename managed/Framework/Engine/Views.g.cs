@@ -1217,10 +1217,14 @@ public readonly unsafe partial struct CExoInputInternal(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ExoInputCtrlHeld"/>
+    public ref int CtrlHeld => ref *(int*)(Ptr + EngineLayout.ExoInputCtrlHeld);
     /// <inheritdoc cref="EngineLayout.ExoInputDescLists"/>
     public ref CExoInputDescLists DescLists => ref *(CExoInputDescLists*)(Ptr + EngineLayout.ExoInputDescLists);
     /// <inheritdoc cref="EngineLayout.ExoInputKeyScancodes"/>
     public Span<int> KeyScancodes { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.ExoInputKeyScancodes), 106); }
+    /// <inheritdoc cref="EngineLayout.ExoInputShiftHeld"/>
+    public ref int ShiftHeld => ref *(int*)(Ptr + EngineLayout.ExoInputShiftHeld);
 }
 
 /// <summary>Typed view of an engine <c>CExoKeyTable*</c>.</summary>
