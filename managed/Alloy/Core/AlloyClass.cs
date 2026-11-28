@@ -70,6 +70,10 @@ internal static class AlloyClasses
     /// stamps depth punches sky-coloured holes through foliage. Graded foliage is blended, not cutout (ADR-0065).</summary>
     internal static bool Blends(int cls) => cls != (int)AlloyClass.Opaque && cls != (int)AlloyClass.Cutout;
 
+    /// <summary>The coverage at which a split body's texel is solid (<c>CX_SOLID_ALPHA</c> in cx_ownlit_head): the depth
+    /// prepass lays the interior with this as its cut, so it keeps no texel the colour pass's solid test drops.</summary>
+    internal const float SolidCut = 0.99f;
+
     /// <summary>The engine's <c>fAlphaDiscardValue</c> for this class (<c>GLRender::SetUniforms</c> @0x4ccbf0:
     /// 0.2 under <c>Enable(1)</c>, -1.0 otherwise). Cutout and blended get the test -- a fading tile is a
     /// bucket-8 part, drawn under <c>Enable(1)</c> -- while opaque, additive and water get none: water's alpha

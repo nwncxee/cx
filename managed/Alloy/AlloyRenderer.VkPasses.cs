@@ -97,7 +97,7 @@ public sealed unsafe partial class AlloyRenderer
 
         VkIdBegin(vk, w, h, log);
         cl.BeginLabel("prepass"u8);
-        if (!VkPrepass(cl, s, _gOpaqueEnd, vp, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
+        if (!VkPrepass(cl, s, _gBlendEnd, vp, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
         cl.EndLabel();
         if (indirect && _depthPrepass)
         {
@@ -108,7 +108,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 cl.BeginLabel("retest"u8);
                 CullPassVk.RecordRetest(cl);
-                if (!VkPrepass(cl, s, _gOpaqueEnd, vp, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
+                if (!VkPrepass(cl, s, _gBlendEnd, vp, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
                 cl.EndLabel();
             }
         }
@@ -150,7 +150,7 @@ public sealed unsafe partial class AlloyRenderer
         bool cover = VkCoverArm(vk, vp, viewport, log);
         if (!cover) ok &= VkIssue(side, ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
         bool washes = _gOpaqueEnd < _gBlendEnd;
-        if (washes) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, plain with { MatchDepth = false, Interior = true }, vp, viewport, near, far, indirect);
+        if (washes) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
         if (!ok) return false;
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         Vector3 c = PostChain.LastClear;
@@ -477,10 +477,11 @@ public sealed unsafe partial class AlloyRenderer
             VkProg plain = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
             for (int g = 0; g < groups; g++)
             {
-                if (!FeatPrepassable(g) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
+                bool solid = SolidPrepassable(g);
+                if (!(solid || FeatPrepassable(g)) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
                 VkProg? p = ContentPrograms.OwnDepth(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
                 if (p == null) continue;
-                push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
+                push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_gCls[g]);
                 if (!VkBatch(side, ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, ref push, vp,
                              viewport, near, far, phase, indirect)) continue;
                 _gPrepassed[g] = true;
