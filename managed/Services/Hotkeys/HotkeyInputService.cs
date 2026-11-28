@@ -21,13 +21,6 @@ public sealed unsafe class HotkeyInputService : IExtenderService
     private static volatile bool _typing;   // the vanilla chat prompt has focus (chat master off); input thread
     private static readonly Dictionary<int, long> _lastSent = new();
 
-    // SDL_Keymod bits. Ctrl/Shift take both sides; Alt is LALT ONLY -- RALT is AltGr (accented
-    // chars; on Windows AltGr = LCTRL+RALT), so binding it would hijack normal typing.
-    // ponytail: expose RAlt only if someone genuinely wants an AltGr chord.
-    private const int KmodShift = 0x0003;   // not-an-offset: SDL key/event code; LSHIFT | RSHIFT
-    private const int KmodCtrl  = 0x00C0;   // not-an-offset: SDL key/event code; LCTRL | RCTRL
-    private const int KmodLAlt  = 0x0100;   // not-an-offset: SDL key/event code; LALT only
-
     // Vanilla chat-focus trampolines (chat master off only).
     private static SetFocusChatPromptFn _chatOnOrig;
     private static ChatHandleLMouseDownFn _clickOrig;
@@ -70,9 +63,9 @@ public sealed unsafe class HotkeyInputService : IExtenderService
     private static int ModsFrom(int m)
     {
         int bits = 0;
-        if ((m & KmodCtrl)  != 0) bits |= HotkeyProtocol.ModCtrl;
-        if ((m & KmodShift) != 0) bits |= HotkeyProtocol.ModShift;
-        if ((m & KmodLAlt)  != 0) bits |= HotkeyProtocol.ModAlt;
+        if ((m & SdlKeymod.Ctrl)  != 0) bits |= HotkeyProtocol.ModCtrl;
+        if ((m & SdlKeymod.Shift) != 0) bits |= HotkeyProtocol.ModShift;
+        if ((m & SdlKeymod.LAlt)  != 0) bits |= HotkeyProtocol.ModAlt;
         return bits;
     }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Engine;
 using CX.Framework;
 using CX.Services.Chat.Core;
 using CX.Services.Chat.Render;
@@ -92,9 +93,8 @@ public sealed unsafe partial class ChatService
     /// command line. Priority 1, so a hotkey bound to the same key (Priority 2) wins it.</summary>
     private sealed class SlashChord : IChordConsumer
     {
-        /// <summary>SDL keycode for <c>/</c> (SDLK_SLASH), and the raw SDL modifier masks
-        /// (KMOD_SHIFT / KMOD_CTRL) that mean the player meant something else.</summary>
-        private const int KeySlash = 47, KmodShift = 0x0003, KmodCtrl = 0x00C0;  // not-an-offset: SDL key/event code
+        /// <summary>SDL keycode for <c>/</c> (SDLK_SLASH).</summary>
+        private const int KeySlash = 47;  // not-an-offset: SDL key/event code
 
         public int Priority => 1;
 
@@ -103,7 +103,7 @@ public sealed unsafe partial class ChatService
         public void Fire(uint key, int sdlMods)
         {
             // Any modifier means the player meant something else (shift+/ = "?", ctrl+/ = a bind).
-            if (key != KeySlash || (sdlMods & (KmodShift | KmodCtrl)) != 0) return;
+            if (key != KeySlash || (sdlMods & (SdlKeymod.Shift | SdlKeymod.Ctrl)) != 0) return;
             OpenWith('/');
         }
 

@@ -26,8 +26,6 @@ public sealed unsafe partial class TabTargetService : IExtenderService
     /// <summary>Between the mouse-look layer (100) and the framework input layer (0).</summary>
     private const int ChainPriority = 50;
     private const uint SdlKeyDown = 0x300, SdlKeyUp = 0x301;  // not-an-offset: SDL key/event code
-    /// <summary>SDL_KeyboardEvent: <c>repeat</c>, <c>keysym.scancode</c>, <c>keysym.sym</c>.</summary>
-    private const int KmodShift = 0x0003;  // not-an-offset: SDL key/event code
     /// <summary>SDL scancode range of the modifier keys, never a "release fires" key.</summary>
     private const int ScancodeLCtrl = 0xE0, ScancodeRGui = 0xE7;  // not-an-offset: SDL key/event code
     /// <summary>The lock's hilite channel: above hover/Tab (2) and VFX (3), so those show through.</summary>
@@ -117,7 +115,7 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         int sym = ((SdlEvent*)ev)->Sym;
         if (_cycleCode != 0 && sym == _cycleCode)
         {
-            Cycle((EngineFn.SdlGetModState() & KmodShift) != 0);
+            Cycle((EngineFn.SdlGetModState() & SdlKeymod.Shift) != 0);
             return 0;
         }
         if (_clearCode != 0 && sym == _clearCode && Lock != 0)

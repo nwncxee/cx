@@ -24,6 +24,7 @@ global using unsafe KeyboardModeOffFn = delegate* unmanaged<nint, void>;
 global using unsafe GetKeyboardModeFn = delegate* unmanaged<nint, int>;
 global using unsafe GetGuiScaleFn = delegate* unmanaged<float>;
 global using unsafe TurnOffKeyboardModalFn = delegate* unmanaged<void>;
+global using unsafe UpdateQuickBarAppearanceFn = delegate* unmanaged<nint, void>;
 global using unsafe SdlStartTextInputFn = delegate* unmanaged<void>;
 global using unsafe SdlGetClipboardTextFn = delegate* unmanaged<nint>;
 global using unsafe SdlSetClipboardTextFn = delegate* unmanaged<byte*, int>;
@@ -1074,6 +1075,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public void UpdateDriveMode() => EngineFn.UpdateDriveMode(Ptr);
     /// <inheritdoc cref="SymbolMap.UpdateMouseCursorAppearance"/>
     public void UpdateMouseCursorAppearance(int param1) => EngineFn.UpdateMouseCursorAppearance(Ptr, param1);
+    /// <inheritdoc cref="SymbolMap.UpdateQuickBarAppearance"/>
+    public void UpdateQuickBarAppearance() => EngineFn.UpdateQuickBarAppearance(Ptr);
     /// <inheritdoc cref="SymbolMap.WalkPlayerToPoint"/>
     public int WalkPlayerToPoint(float x, float y, float z, int flags, uint obj, int extra) => EngineFn.WalkPlayerToPoint(Ptr, x, y, z, flags, obj, extra);
 }
@@ -1217,10 +1220,14 @@ public readonly unsafe partial struct CExoInputInternal(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ExoInputCtrlHeld"/>
+    public ref int CtrlHeld => ref *(int*)(Ptr + EngineLayout.ExoInputCtrlHeld);
     /// <inheritdoc cref="EngineLayout.ExoInputDescLists"/>
     public ref CExoInputDescLists DescLists => ref *(CExoInputDescLists*)(Ptr + EngineLayout.ExoInputDescLists);
     /// <inheritdoc cref="EngineLayout.ExoInputKeyScancodes"/>
     public Span<int> KeyScancodes { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.ExoInputKeyScancodes), 106); }
+    /// <inheritdoc cref="EngineLayout.ExoInputShiftHeld"/>
+    public ref int ShiftHeld => ref *(int*)(Ptr + EngineLayout.ExoInputShiftHeld);
 }
 
 /// <summary>Typed view of an engine <c>CExoKeyTable*</c>.</summary>
@@ -4229,6 +4236,10 @@ public static unsafe class EngineFn
     private static bool _TurnOffKeyboardModalDone;
     /// <inheritdoc cref="SymbolMap.TurnOffKeyboardModal"/>
     public static TurnOffKeyboardModalFn TurnOffKeyboardModal => (TurnOffKeyboardModalFn)(_TurnOffKeyboardModalDone ? _TurnOffKeyboardModal : Resolve(ref _TurnOffKeyboardModal, ref _TurnOffKeyboardModalDone, SymbolMap.TurnOffKeyboardModal));
+    private static IntPtr _UpdateQuickBarAppearance;
+    private static bool _UpdateQuickBarAppearanceDone;
+    /// <inheritdoc cref="SymbolMap.UpdateQuickBarAppearance"/>
+    public static UpdateQuickBarAppearanceFn UpdateQuickBarAppearance => (UpdateQuickBarAppearanceFn)(_UpdateQuickBarAppearanceDone ? _UpdateQuickBarAppearance : Resolve(ref _UpdateQuickBarAppearance, ref _UpdateQuickBarAppearanceDone, SymbolMap.UpdateQuickBarAppearance));
     private static IntPtr _SdlStartTextInput;
     private static bool _SdlStartTextInputDone;
     /// <inheritdoc cref="SymbolMap.SdlStartTextInput"/>
@@ -6227,6 +6238,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.TurnOffKeyboardModal"/>; returns the slot holding the next layer, or null.</summary>
     public static TurnOffKeyboardModalFn* ChainTurnOffKeyboardModal(this HookService h, TurnOffKeyboardModalFn handler, int priority) =>
         (TurnOffKeyboardModalFn*)h.Chain(SymbolMap.TurnOffKeyboardModal, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.UpdateQuickBarAppearance"/>; returns the original, or null.</summary>
+    public static UpdateQuickBarAppearanceFn InstallUpdateQuickBarAppearance(this HookService h, UpdateQuickBarAppearanceFn handler) =>
+        (UpdateQuickBarAppearanceFn)h.Install(SymbolMap.UpdateQuickBarAppearance, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.UpdateQuickBarAppearance"/>; returns the slot holding the next layer, or null.</summary>
+    public static UpdateQuickBarAppearanceFn* ChainUpdateQuickBarAppearance(this HookService h, UpdateQuickBarAppearanceFn handler, int priority) =>
+        (UpdateQuickBarAppearanceFn*)h.Chain(SymbolMap.UpdateQuickBarAppearance, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SdlStartTextInput"/>; returns the original, or null.</summary>
     public static SdlStartTextInputFn InstallSdlStartTextInput(this HookService h, SdlStartTextInputFn handler) =>
         (SdlStartTextInputFn)h.Install(SymbolMap.SdlStartTextInput, (IntPtr)handler);

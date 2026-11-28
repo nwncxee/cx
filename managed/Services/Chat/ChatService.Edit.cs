@@ -56,10 +56,6 @@ public sealed unsafe partial class ChatService
     private static readonly Func<string, string?> ShortcutLookup = Snippets.Lookup;
 
 
-    // SDL_Keymod bits (match HotkeyInputService): Ctrl/Shift both sides.
-    private const int KmodShift = 0x0003;  // not-an-offset: SDL key/event code
-    private const int KmodCtrl  = 0x00C0;  // not-an-offset: SDL key/event code
-
     // SDL keycodes. Printable ones are their codepoint; nav keys carry SDLK_SCANCODE_MASK (0x40000000).
     private const uint KeyReturn = 0x0D, KeyEsc = 0x1B, KeyBackspace = 0x08, KeyDelete = 0x7F;  // not-an-offset: SDL key/event code
     private const uint KeyA = 0x61, KeyC = 0x63, KeyV = 0x76, KeyX = 0x78, KeyY = 0x79, KeyZ = 0x7A, KeyTab = 0x09;  // not-an-offset: SDL key/event code
@@ -336,8 +332,8 @@ public sealed unsafe partial class ChatService
             if (key == KeyEsc) { if (_settings.Panel.Drop.Open) _settings.Panel.Drop.Close(); else _settings.Reset(); Rebuild(); }
             return;
         }
-        bool shift = (mods & KmodShift) != 0;
-        bool ctrl  = (mods & KmodCtrl) != 0;
+        bool shift = (mods & SdlKeymod.Shift) != 0;
+        bool ctrl  = (mods & SdlKeymod.Ctrl) != 0;
         if (key != KeyTab) _completer.Reset();
         if (ctrl)
         {

@@ -106,6 +106,10 @@ internal static unsafe class SymbolMap
     /// sticks when chat grabs the keyboard mid-walk. Takes no args -- it walks g_pAppManager itself.</summary>
     [Fn("void()")]
     public const string TurnOffKeyboardModal = "_Z20TurnOffKeyboardModalv";
+    /// <summary>CClientExoAppInternal::UpdateQuickBarAppearance() -- shows the stock quickbar's row for the held Shift
+    /// and Ctrl the engine keeps (Shift's row, else Ctrl's, else the first).</summary>
+    [Fn("void(CClientExoAppInternal this)")]
+    public const string UpdateQuickBarAppearance = "_ZN21CClientExoAppInternal24UpdateQuickBarAppearanceEv";
     [Fn("void()")]
     public const string SdlStartTextInput   = "SDL_StartTextInput";
     [Fn("IntPtr()")]
@@ -2813,6 +2817,7 @@ internal static unsafe class SymbolMap
         [ChatHandleLMouseDown]        = At(),   // Notify event enum 1
         [ChatHandleLoseFocus]         = At(),   // Notify event enum 2
         [TurnOffKeyboardModal]        = At(),   // anchored via CGuiEdit::SetFocus (call after KeyboardModeOn)
+        [UpdateQuickBarAppearance]    = At(),   // anchored via a caller of CExoInput::GetModalKeys that sets the bar's row
         // Footgun: nwmain.exe statically links the CRT, so the panel frees via the game's own
         // operator delete -- allocate from the game's own operator new (build-locked RVA) or the
         // cross-heap free corrupts. Scalar operator new(size_t), VS2017/2019 release.
