@@ -39,7 +39,7 @@ run() {
 import re, statistics, sys
 try: lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 except OSError: sys.exit(0)
-g = [float(m.group(1).replace(",", ".")) for l in lines if (m := re.search(r"\[vkgpu\] ([\d,]+) ms GPU per frame", l))]
+g = [float(m.group(1).replace(",", ".")) for l in lines if (m := re.search(r"\[vkgpu\] ([\d.,]+) ms GPU per frame", l))]
 g = g[-max(1, min(len(g) - 2, 8)):] if g else []
 if g: print(f"{statistics.median(g):.3f}")
 PY
