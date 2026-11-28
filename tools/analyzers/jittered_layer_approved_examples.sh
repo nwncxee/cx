@@ -44,6 +44,7 @@ internal static class PostChainVk
     {
         internal static GlowInput Resolved(ImageId held) => new(held);
         internal static GlowInput Shifted(ImageId raw) => new(raw, PostChain.JitterUv);
+        internal static GlowInput None => default;
     }
     internal static bool Record(VkBackend vk, GlowInput glow, ImageId into) => vk != null && !glow.Layer.IsNull && !into.IsNull;
 }
@@ -59,6 +60,22 @@ internal static class E28
 {
     internal static bool Draw(VkBackend vk, ImageId sparks, ImageId into) =>
         PostChainVk.Record(vk, new PostChainVk.GlowInput(sparks), into);
+}
+EOF
+cat > "$tmp/planted/E28With.cs" <<'EOF'
+namespace Planted;
+internal static class E28With
+{
+    internal static bool Draw(VkBackend vk, ImageId sparks, ImageId into) =>
+        PostChainVk.Record(vk, PostChainVk.GlowInput.Resolved(sparks) with { Uv = default }, into);
+}
+EOF
+cat > "$tmp/planted/E28Default.cs" <<'EOF'
+namespace Planted;
+internal static class E28Default
+{
+    internal static bool Draw(VkBackend vk, ImageId into) =>
+        PostChainVk.Record(vk, default, into);
 }
 EOF
 
@@ -85,6 +102,9 @@ if [ -n "$other" ] || printf '%s\n' "$out" | grep -q 'MSB9008'; then
 fi
 printf '%s\n' "$cx" | grep -q "^E28.cs(5,.*resolve the layer over frames or shift it by the jitter" \
   || { echo "!! E28: no CX0012 at E28.cs line 5 saying to resolve the layer over frames or shift it by the jitter -- the compiler printed: ${cx:-no CX0012 at all}"; rc=1; }
+for f in E28With E28Default; do
+  printf '%s\n' "$cx" | grep -q "^$f.cs(5," || { echo "!! E28: no CX0012 at $f.cs line 5 -- the compiler printed: ${cx:-no CX0012 at all}"; rc=1; }
+done
 ! printf '%s\n' "$cx" | grep -q "^E29.cs(" || { echo "!! E29: CX0012 refused the resolved or shifted layer -- $cx"; rc=1; }
 ! printf '%s\n' "$cx" | grep -q "^Shim.cs(" || { echo "!! the layer's own factories were refused -- $cx"; rc=1; }
 

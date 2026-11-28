@@ -173,12 +173,12 @@ internal static unsafe partial class PostStack
         if (!AlloyRenderer.VkWeatherLate(vk, cl, over ? wx : hdr, over, wide ? dw : viewport[2], wide ? dh : viewport[3], near, far, log))
             return false;
         ImageId vel = taa || fsr ? s.Vel : default;
-        PostChainVk.GlowInput glow = new(AlloyRenderer.VkGlowLayer);
-        if ((fsr || taa) && !glow.Layer.IsNull)
-        {
-            ImageId held = AlloyRenderer.VkGlowResolve(vk, cl, glow.Layer, depth, depthW, depthH, *vpClean, fsr ? s.FsrReset : !s.HistValid, log);
-            glow = held.IsNull ? glow with { Uv = PostChain.JitterUv } : new(held);
-        }
+        ImageId layer = AlloyRenderer.VkGlowLayer;
+        ImageId held = (fsr || taa) && !layer.IsNull
+            ? AlloyRenderer.VkGlowResolve(vk, cl, layer, depth, depthW, depthH, *vpClean, fsr ? s.FsrReset : !s.HistValid, log)
+            : default;
+        PostChainVk.GlowInput glow = !held.IsNull ? PostChainVk.GlowInput.Resolved(held)
+                                   : taa ? PostChainVk.GlowInput.Resolved(layer) : PostChainVk.GlowInput.Shifted(layer);
         PostChainVk.SkyInput sky = (fsr ? FsrSkyVk(vk, cl, depth, s.Vel, depthW, depthH, dw, dh, s.FsrReset, log)
                                         : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
         if (live == 0)

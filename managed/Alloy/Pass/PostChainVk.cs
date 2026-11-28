@@ -138,8 +138,19 @@ internal static unsafe partial class PostChainVk
     internal readonly record struct SkyInput(ImageId Image, bool Cover = false, bool Fogged = false);
 
     /// <summary>The additive layer the resolve adds on top, and where it holds a pixel: <paramref name="Uv"/> ahead of the
-    /// frame's own uv, a jitter on FSR's unjittered frame when the layer went in raw, 0 once it is resolved or under TAA.</summary>
-    internal readonly record struct GlowInput(ImageId Layer, Vector2 Uv = default);
+    /// frame's own uv. Built only by its two factories, which say how the layer's jitter was undone.</summary>
+    [ComposedLayer]
+    internal readonly record struct GlowInput(ImageId Layer, Vector2 Uv = default)
+    {
+        /// <summary>A layer resolved over frames: by its own resolve, or by the TAA resolve the frame meets after it.</summary>
+        internal static GlowInput Resolved(ImageId layer) => new(layer);
+
+        /// <summary>A raw layer, shifted by the frame's jitter onto the unjittered frame it joins (no shift on a still one).</summary>
+        internal static GlowInput Shifted(ImageId raw) => new(raw, PostChain.JitterUv);
+
+        /// <summary>No layer: a frame with nothing to add on top.</summary>
+        internal static GlowInput None => default;
+    }
 
     /// <summary>How a post draw meets its target: replacing it, adding to it, alpha-over it, or (<see cref="Fog"/>) scaling it
     /// by the draw's alpha and adding its colour.</summary>
