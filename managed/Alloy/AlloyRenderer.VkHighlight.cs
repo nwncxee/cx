@@ -23,7 +23,7 @@ public sealed unsafe partial class AlloyRenderer
         public VkProg? Mask;
         public GuiVkProg? Comp, Resolve;
         public int Color = -1, Fill = -1, Radius = -1;
-        public int RUnjitter = -1, RInvVp = -1, RPrevVp = -1, RKeep = -1;
+        public int RUnjitter = -1, RInvVp = -1, RPrevVp = -1, RKeep = -1, RVelOn = -1;
         public bool Tried, Live;
         public ImageId Target;
         /// <summary>The resolved mask, two frames' worth: <see cref="Cur"/> is this frame's, the other last frame's.</summary>
@@ -152,8 +152,8 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>This frame's mask into the history it keeps, unjittered: last frame's resolve reprojected through the
-    /// camera and clamped to this frame's neighbourhood. The resolved image, or none when the pass was refused.</summary>
+    /// <summary>This frame's mask into the history it keeps, unjittered: last frame's resolve reprojected along this frame's
+    /// velocity (through the camera where none was painted) and clamped to this frame's neighbourhood. The resolved image, or none when the pass was refused.</summary>
     private static ImageId VkHighlightResolve(CommandList cl, VkHlState s, ImageId depth, in Matrix4x4 vpClean, ExtenderLog log)
     {
         GuiVkProg p = s.Resolve!;
@@ -164,9 +164,11 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Set(s.RInvVp, inv);
         LooseBlock.Set(s.RPrevVp, s.HadHist ? s.PrevVp : vpClean);
         LooseBlock.Set(s.RKeep, s.HadHist ? Highlight.VkHistoryKeep : 0f);
+        ImageId vel = PostStack.VkVelocity;
+        LooseBlock.Set(s.RVelOn, vel.IsNull ? 0 : 1);
         int at = PostChainVk.Close(cl, p);
         bool drew = PostChainVk.Draw(cl, p, Format.Rgba8, PostChainVk.Blend.None, into, LoadOp.DontCare, new Rect(0, 0, s.W, s.H), at,
-                                     new PostChainVk.Inputs(default, Depth: depth, Hist: last, HistLinear: true, Mask: s.Target), log);
+                                     new PostChainVk.Inputs(default, Depth: depth, Hist: last, Vel: vel, HistLinear: true, Mask: s.Target), log);
         s.HadHist = drew;
         s.PrevVp = vpClean;
         if (!drew) return default;
@@ -233,7 +235,7 @@ public sealed unsafe partial class AlloyRenderer
             }, log);
             s.Resolve = PostChainVk.Program(vk, PostChain.FullscreenVs, Highlight.HighlightResolveFs, "highlight resolve", q =>
             {
-                s.RUnjitter = q.Loc("uUnjitter"); s.RInvVp = q.Loc("uInvVP"); s.RPrevVp = q.Loc("uPrevVP"); s.RKeep = q.Loc("uKeep");
+                s.RUnjitter = q.Loc("uUnjitter"); s.RInvVp = q.Loc("uInvVP"); s.RPrevVp = q.Loc("uPrevVP"); s.RKeep = q.Loc("uKeep"); s.RVelOn = q.Loc("uVelOn");
             }, log);
             if (s.Mask == null || s.Comp == null || s.Resolve == null)
             {

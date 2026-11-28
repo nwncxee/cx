@@ -19,7 +19,7 @@ internal static unsafe partial class PostChainVk
     /// scalars are <see cref="ResolvePush"/>'s.</summary>
     private sealed class ResolveLocs
     {
-        public int SkyBand = -1, InvVp = -1, Eye = -1, VFog = -1, VFogVp = -1;
+        public int SkyBand = -1, InvVp = -1, Eye = -1, VFog = -1, VFogVp = -1, GlowUv = -1;
     }
 
     /// <summary>The resolve's per-pass scalars, pushed rather than staged: the sky's gates and what tells it, the bloom strength,
@@ -142,10 +142,10 @@ internal static unsafe partial class PostChainVk
     internal enum Blend : byte { None, Add, Over, Fog }
 
     /// <summary>Bloom, then the resolve of <paramref name="hdr"/> into <paramref name="into"/> at
-    /// <paramref name="rect"/>, telling sky from scene by <paramref name="sky"/>, dithered only when it is the frame's last write; <c>/post viz 4</c> paints <paramref name="vel"/>
+    /// <paramref name="rect"/>, telling sky from scene by <paramref name="sky"/>, with the additive layer <paramref name="glow"/> on top, dithered only when it is the frame's last write; <c>/post viz 4</c> paints <paramref name="vel"/>
     /// instead. False (logged) when a program or target was refused: the frame has no other way to the screen.
     /// <paramref name="load"/> is <see cref="LoadOp.DontCare"/> only where <paramref name="rect"/> is the whole of <paramref name="into"/>: a rect inside a larger target needs the clear for its margin.</summary>
-    internal static bool Record(VkBackend vk, CommandList cl, ImageId hdr, SkyInput sky, ImageId into, bool last,
+    internal static bool Record(VkBackend vk, CommandList cl, ImageId hdr, SkyInput sky, ImageId glow, ImageId into, bool last,
                                 int* viewport, int* rect, ImageId vel, ExtenderLog log, LoadOp load = LoadOp.Clear)
     {
         if (!Ensure(vk, log)) return false;
@@ -172,7 +172,8 @@ internal static unsafe partial class PostChainVk
         LooseBlock.Set(r.InvVp, invVp);
         LooseBlock.Set(r.Eye, [eye.X, eye.Y, eye.Z]);
         FogVolume.Upload(r.VFog, r.VFogVp, capture: false);
-        ImageId glow = AlloyRenderer.VkGlowLayer;
+        // FSR's frame (a coverage sky) is rebuilt unjittered, and the glow layer beside it never went through FSR
+        LooseBlock.Set(r.GlowUv, sky.Cover ? PostChain.JitterUv : Vector2.Zero);
         var push = new ResolvePush
         {
             SkyRaw = Post.SkyRaw.V && invVp != default ? 1 : 0,
@@ -621,7 +622,7 @@ internal static unsafe partial class PostChainVk
         {
             ResolveLocs r = s.R;
             r.SkyBand = p.Loc("uSkyBand"); r.InvVp = p.Loc("uInvVP"); r.Eye = p.Loc("uEyePos");
-            r.VFog = p.Loc("uVFog"); r.VFogVp = p.Loc("uVFogVp");
+            r.VFog = p.Loc("uVFog"); r.VFogVp = p.Loc("uVFogVp"); r.GlowUv = p.Loc("uGlowUv");
         }, log, ResolveTail());
         s.Failed = s.Down == null || s.Up == null || s.Resolve == null || s.Ubo.IsNull;
         if (s.Failed) log.Always("PostChainVk: a post program or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");

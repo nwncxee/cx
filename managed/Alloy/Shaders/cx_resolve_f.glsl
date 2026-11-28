@@ -32,6 +32,9 @@ uniform int uOverlayOn;
 // The additive particles, display-encoded as the stock client draws them (cx_glow): laid on after the encode.
 uniform sampler2D uGlow;
 uniform int uGlowOn;
+// Where the glow layer holds this pixel: a jitter ahead on FSR's unjittered frame, as the layer is drawn jittered and
+// never reaches FSR; 0 where the resolve reads the jittered frame itself.
+uniform vec2 uGlowUv;
 #include "cx_postcolor.glsl"
 #include "cx_glow.glsl"
 #include "cx_postdither.glsl"
@@ -71,7 +74,7 @@ void main()
     float graded = 1.0;
     vec3 raw = vec3(0.0);
     vec3 overlay = uOverlayOn != 0 ? max(textureLod(uOverlay, vUV, 0.0).rgb, vec3(0.0)) : vec3(0.0);
-    vec3 glow = uGlowOn != 0 ? textureLod(uGlow, vUV, 0.0).rgb : vec3(0.0);
+    vec3 glow = uGlowOn != 0 ? textureLod(uGlow, vUV + uGlowUv, 0.0).rgb : vec3(0.0);
     if (uSkyRaw != 0 && sky > 0.0)
     {
         vec4 p = uInvVP * vec4(vUV * 2.0 - 1.0, 0.0, 1.0);

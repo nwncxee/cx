@@ -36,6 +36,8 @@ internal static unsafe partial class PostStack
         /// <summary>The history images' move-back count the resolve last saw: a move starts their contents over.</summary>
         public int HistMoves;
         public int W, H, VelW, VelH, HistW, HistH, Cur, FsrW, FsrH;
+        /// <summary>The frame whose velocity <see cref="Vel"/> holds; -1 before the first.</summary>
+        public int VelSeq = -1;
         /// <summary>The exposure last written into <see cref="FsrExposure"/>; NaN before the first.</summary>
         public float FsrExposureSet = float.NaN;
         public bool HistValid, Up;
@@ -94,6 +96,9 @@ internal static unsafe partial class PostStack
         _vk.Stages[Array.IndexOf(_stages, _fbpost)] = new StageVk();
         FbPostStage.DropProgram();
     }
+
+    /// <summary>This frame's velocity, render size, with the movers in it; null on a frame neither TAA nor FSR painted one.</summary>
+    internal static ImageId VkVelocity => _vk.VelSeq == AlloyRenderer.FrameSeq ? _vk.Vel : default;
 
     /// <summary>Is the Vulkan taa stage refused on this device? The frame then draws unjittered.</summary>
     internal static bool TaaVkFailed => (_vk.TaaTried && _vk.Taa == null) || (_vk.MotionTried && _vk.Motion == null);
@@ -169,11 +174,11 @@ internal static unsafe partial class PostStack
         if (live == 0)
         {
             if (fsr) MotionVectors.RollHistory();
-            return PostChainVk.Record(vk, cl, hdr, sky, vk.Screen(), true, viewport, display, vel, log);
+            return PostChainVk.Record(vk, cl, hdr, sky, AlloyRenderer.VkGlowLayer, vk.Screen(), true, viewport, display, vel, log);
         }
         int* pair = stackalloc int[4] { 0, 0, s.W, s.H };
         // the pair is exactly s.W x s.H and the resolve draws all of it, so nothing of the clear would survive
-        if (!PostChainVk.Record(vk, cl, hdr, sky, s.A, false, viewport, pair, vel, log, LoadOp.DontCare)) return false;
+        if (!PostChainVk.Record(vk, cl, hdr, sky, AlloyRenderer.VkGlowLayer, s.A, false, viewport, pair, vel, log, LoadOp.DontCare)) return false;
         ImageId read = s.A, write = s.B;
         int left = System.Numerics.BitOperations.PopCount((uint)live);
         for (int i = 0; i < _stages.Length; i++)
@@ -346,6 +351,7 @@ internal static unsafe partial class PostStack
         AlloyRenderer.VkWeatherMotion(vk, cl, s.Vel, w, h, vp, prev, log);
         AlloyRenderer.VkParticleMotion(vk, cl, s.Vel, w, h, prev, log);
         cl.EndLabel();
+        s.VelSeq = AlloyRenderer.FrameSeq;
         return true;
     }
 
