@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Grades CX775-8 from two leaves-showcase runs, one with Alloy and one with it off. Each run's shots are both.png,
-front.png, back.png and none.png. Where both trees cover a pixel (each tree's own shot differs from the empty one
-there), the see-through share is how many of those pixels change when the back tree is added behind the front one.
+front.png, back.png and none.png. Where both trees cover a pixel (the front tree's own pixels, and the back tree's
+shot differs from the empty one there), the see-through share is how many of those pixels change when the back tree is added behind the front one.
 Solid front leaves hide the back tree, so that share is small, and the soft edges still let some of it through.
-PASS when Alloy's share is no more than Alloy-off's plus 0.05, and at least half of it less 0.01.
+PASS when Alloy's share is no more than a quarter above Alloy-off's (plus 0.01), and at least half of it less 0.01.
 
     tools/live/leaves_grade.py ALLOY_SHOTS_DIR VANILLA_SHOTS_DIR
 Exit 0 PASS, 1 FAIL, 2 when the shots are missing or the scene did not come out (no overlap to measure)."""
@@ -54,6 +54,28 @@ def changed(a, b, i):
     return abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > DIFF
 
 
+def front_tree(front, none, w, h):
+    """The pixels of the largest connected patch the front tree changes. The area's ground mist drifts between shots,
+    and its patches never touch the tree, so they fall outside it."""
+    on = bytearray(1 if changed(front, none, p * 3) else 0 for p in range(w * h))
+    best, seen = [], bytearray(w * h)
+    for start in range(w * h):
+        if not on[start] or seen[start]:
+            continue
+        seen[start], part, todo = 1, [], [start]
+        while todo:
+            p = todo.pop()
+            part.append(p)
+            x = p % w
+            for q in ((p - 1) if x else -1, (p + 1) if x + 1 < w else -1, p - w, p + w):
+                if 0 <= q < w * h and on[q] and not seen[q]:
+                    seen[q] = 1
+                    todo.append(q)
+        if len(part) > len(best):
+            best = part
+    return best
+
+
 def see_through(d):
     shots = {}
     for k in ("both", "front", "back", "none"):
@@ -66,12 +88,13 @@ def see_through(d):
     if len(sizes) != 1:
         print(f"leaves-grade: {d}: the shots differ in size {sizes}", file=sys.stderr)
         sys.exit(2)
+    w, h = shots["none"][:2]
     both, front, back, none = (shots[k][2] for k in ("both", "front", "back", "none"))
     overlap = through = 0
-    for i in range(0, len(none), 3):
-        if changed(front, none, i) and changed(back, none, i):
+    for p in front_tree(front, none, w, h):
+        if changed(back, none, p * 3):
             overlap += 1
-            through += changed(both, front, i)
+            through += changed(both, front, p * 3)
     if overlap < MIN_OVERLAP:
         print(f"leaves-grade: {d}: only {overlap} pixels hold both trees -- the scene did not come out", file=sys.stderr)
         sys.exit(2)
@@ -80,7 +103,7 @@ def see_through(d):
 
 alloy, a_n = see_through(sys.argv[1])
 vanilla, v_n = see_through(sys.argv[2])
-ok = alloy <= vanilla + 0.05 and alloy >= vanilla / 2 - 0.01
+ok = alloy <= vanilla * 1.25 + 0.01 and alloy >= vanilla / 2 - 0.01
 print(f"{'PASS' if ok else 'FAIL'}: the back tree shows through {alloy:.1%} of the {a_n} pixels both trees cover with Alloy, "
       f"{vanilla:.1%} of {v_n} with Alloy off")
 sys.exit(0 if ok else 1)
