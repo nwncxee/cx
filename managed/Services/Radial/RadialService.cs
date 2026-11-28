@@ -237,8 +237,7 @@ public sealed unsafe partial class RadialService : IExtenderService
     /// through the same viewport height. False when nothing can show it (no window or atlas, an empty ring).</summary>
     private static bool OpenCascade(IntPtr menu)
     {
-        GlyphAtlas? atlas = RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
-        if (_window == null || atlas == null) return false;
+        if (_window == null) return false;
         RadialPins.Load(_log, PlayerIdentity.Key());
         _kind = RadialTree.Classify(menu);
         Array.Clear(_levelMenu); Array.Clear(_levelPath); Array.Clear(_levelFolder);
@@ -249,14 +248,27 @@ public sealed unsafe partial class RadialService : IExtenderService
         int vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
         IntPtr gm = _guiMan != IntPtr.Zero ? *(IntPtr*)_guiMan : IntPtr.Zero;
         if (gm != IntPtr.Zero) { vpW = new CGuiMan(gm).VpWidth; vpH = new CGuiMan(gm).VpHeight; }
+        return OpenRows(items, mx, vpH - my, vpW, vpH, MenuFace);
+    }
+
+    /// <summary>Open the cascade on <paramref name="items"/> with its top-left at a screen point, in a viewport of
+    /// <paramref name="vpW"/>×<paramref name="vpH"/>; <paramref name="faceAt"/> hands back the menu face baked at a px.
+    /// False, every level handle dropped, when there is no window or no face.</summary>
+    private static bool OpenRows(CascadeItem[] items, float x, float y, int vpW, int vpH, Func<float, GlyphAtlas?> faceAt)
+    {
+        GlyphAtlas? atlas = faceAt(RadialKnobs.Font.Px);
+        if (_window == null || atlas == null) { Array.Clear(_levelMenu); Array.Clear(_levelFolder); return false; }
         _atlas = atlas; _vpW = vpW; _vpH = vpH;
         _epoch = TextRig.AtlasEpoch;
         _pressOwned = false; _deferLevel = _deferRow = -1; _deferClose = null;
         _menu.DragEnabled = !RadialKnobs.Lock.V; _menu.DwellMs = RadialKnobs.Dwell.V; _menu.Drill = RadialKnobs.Mode.V == RadialKnobs.ModeDrill;
-        _menu.OpenAt(items, mx, vpH - my, atlas, vpW, vpH);
+        _menu.OpenAt(items, x, y, atlas, vpW, vpH);
         _window.SuppressChords = true;
         return true;
     }
+
+    /// <summary>The menu face at <paramref name="px"/>: its own text style's, baked here when missing. Cold.</summary>
+    private static GlyphAtlas? MenuFace(float px) => RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
 
 
     /// <summary>Close the cascade, drop the modal gate and every per-level handle, tear the held tree down. Idempotent;
