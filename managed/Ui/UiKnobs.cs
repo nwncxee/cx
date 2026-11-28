@@ -58,7 +58,7 @@ internal static class UiKnobs
         HoverFocus = G.Toggle("hoverfocus", "Focus a window by hovering", false, Tier.Advanced,
                               help: "A CX window takes the keyboard when the pointer rests on it, without a click.");
         Snap = G.Toggle("snap", "Snap windows to a grid", false, Tier.Advanced,
-                        help: "Dragged windows land on grid points.");
+                        help: "Shows a grid while you move or resize a window, and the window lands on its points.");
         GridPx = G.Dropdown("gridpx", "Grid size", new[] { 25, 50, 75, 100, 150, 200 }, 50, tier: Tier.Advanced,
                             help: "Spacing of the grid points, in screen px.");
         EdgeSnap = G.Toggle("edgesnap", "Snap to screen edges", true,

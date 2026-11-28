@@ -230,6 +230,17 @@ public sealed unsafe partial class ChatService : IExtenderService
     /// <summary>Swap the layout the hit-test and input read, handing back the one it replaces: a self-check's fixture seam.</summary>
     internal static ChatLayout? UseLayout(ChatLayout? layout) { ChatLayout? was = _layout; _layout = layout; return was; }
 
+    /// <summary>True while any chat window is being moved or resized. Hot: read every frame, allocates nothing.</summary>
+    internal static bool AnyWindowPlacing()
+    {
+        ChatLayout? layout = _layout;
+        if (layout == null) return false;
+        ChatWindow[] wins = layout.Windows;
+        int n = System.Math.Min(layout.Count, wins.Length);
+        for (int i = 0; i < n; i++) if (wins[i]?.Placing == true) return true;
+        return false;
+    }
+
     /// <summary>The chat settings window (opened from the gear icon). Edits
     /// <see cref="ChatWindow.Toggles"/>; holds no option state of its own.</summary>
     private static readonly SettingsWindow _settings = new();

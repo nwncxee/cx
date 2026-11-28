@@ -89,6 +89,9 @@ public sealed unsafe partial class DialogService : IExtenderService
     // ---- grab / pointer (input thread) ----
     private enum Grab { None, Move, Resize, Scroll, SelectText }
     private static Grab _grab;
+
+    /// <summary>True while the dialog window is being moved or resized, the drags that snap to the grid.</summary>
+    internal static bool Placing => _grab is Grab.Move or Grab.Resize;
     private static float _gx, _gy, _gw, _gh, _gScroll;
     private static bool _pressConsumed;
     private static int _lastMx, _lastMy;

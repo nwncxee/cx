@@ -156,7 +156,8 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     }
 
     /// <summary>True when the snap grid draws over the screen.</summary>
-    internal static bool GridShown => UiKnobs.Snap.V && UiKnobs.GridPx.V > 0;
+    internal static bool GridShown => UiKnobs.Snap.V && UiKnobs.GridPx.V > 0
+        && (Chat.ChatService.AnyWindowPlacing() || Dialog.DialogService.Placing);
 
     /// <summary>Go dormant off-module.</summary>
     private static void Sleep()

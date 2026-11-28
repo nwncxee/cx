@@ -79,6 +79,14 @@ public sealed unsafe partial class QuickbarService
             off.MouseUp(297, 28);
         });
 
+        // No chat layout yet (before the first frame): no grid.
+        WithSnapGrid(GridTestWindow(), () =>
+        {
+            ChatLayout? was = ChatService.UseLayout(null);
+            check.Expect(!GridShown, "with no chat layout, no grid is drawn");
+            ChatService.UseLayout(was);
+        });
+
         if (check.Ok) log.Info("QuickbarService.SnapGrid.SelfCheck: passed");
     }
 }
