@@ -90,18 +90,16 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The spell-targeting shape's terms, straight out of the engine's global-constant tables, under
-    /// the ENGINE's own uniform names (which <see cref="TargetFs"/> keeps) so a content override of that
-    /// library reads the same contract. Only what the shape reads goes up, and nothing is converted: the
-    /// colour is the engine's display-space vec4, mixed inside the same encode bracket the fog uses.</summary>
+    /// the ENGINE's own uniform names, so a content <c>inc_target.shd</c> reads the contract it reads under vanilla.
+    /// The whole set goes up, though Alloy's own shape reads only part of it. Nothing is converted: the colour is
+    /// the engine's display-space vec4, mixed inside the same encode bracket the fog uses.</summary>
     private static void UploadTargetShape(in FeatLoc loc)
     {
         // The shape's own "nothing to draw" answer is targetShape 0 AND range 0; the object type is the
         // other half of it, and 0 there is what the engine writes when the cursor is over nothing.
         if (_shaderConstI == null || _shaderConstV == null || _shaderConstV4 == null || _shaderConstF == null)
-        { LooseBlock.Set(loc.TgtObjL, 0); LooseBlock.Set(loc.TgtShapeL, 0); return; }
-        LooseBlock.Set(loc.TgtShapeL, _shaderConstI[TgtShape]);
-        LooseBlock.Set(loc.TgtSelfL, _shaderConstI[TgtOnSelf]);
-        LooseBlock.Set(loc.TgtObjL, _shaderConstI[TgtObjType]);
+        { LooseBlock.Set(loc.TgtInt[TgtObjType - TgtShape], 0); LooseBlock.Set(loc.TgtInt[0], 0); return; }
+        for (int i = 0; i < TgtInts; i++) LooseBlock.Set(loc.TgtInt[i], _shaderConstI[TgtShape + i]);
         LooseBlock.Set(loc.TgtSizeXL, _shaderConstF[TgtSizeX]);
         LooseBlock.Set(loc.TgtSizeYL, _shaderConstF[TgtSizeY]);
         LooseBlock.Set(loc.TgtRangeL, _shaderConstF[TgtRange]);

@@ -553,14 +553,17 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary>One uniform location per scriptable slot of one kind.</summary>
     [System.Runtime.CompilerServices.InlineArray(ScriptableSlots)]
     internal struct ScriptableLocs { private int _e; }
+    [System.Runtime.CompilerServices.InlineArray(TgtInts)]
+    internal struct TargetIntLocs { private int _e; }
 
     /// <summary>Every location the shared feature terms upload to, the eye and the four fog-target terms
     /// included: the fog colour is direction-dependent, so every stage that fogs uploads the same five values
     /// through <see cref="UploadFog"/>.</summary>
     internal unsafe struct FeatLoc { internal int Time, Wind, Flags, Cam, CamFocus, Player, Fog, FogColor, KhDia, KhCam,
                                        Pixel, ShaderQuality, Eye, FogSky, FogSkyColor, FogSun, FogSunColor, FogOrigin, VFog, VFogVp, LodBias,
-                                       TgtShapeL, TgtSelfL, TgtObjL, TgtSizeXL, TgtSizeYL, TgtRangeL,
-                                       TgtColL, TgtWorldL, Now;
+                                       TgtSizeXL, TgtSizeYL, TgtRangeL, TgtColL, TgtWorldL, Now;
+        /// <summary>The engine's target ints, slots <see cref="TgtShape"/> to <see cref="TgtObjType"/>, by location.</summary>
+        internal TargetIntLocs TgtInt;
         /// <summary>The WHOLE scriptable block, by location. Picking entries one feature at a time was a
         /// standing bug: a content shader that starts reading a new slot compiles, links and reads zero --
         /// a feature that silently does nothing under Alloy and works under the engine. Filled at program
@@ -595,7 +598,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <c>SetUniforms</c>/<c>ConnectShaderData</c> pairing and confirmed against the setters
     /// (<c>SpellTargeting::UpdateSpellTargetingStaticData</c> @0x958790, and
     /// <c>CClientExoAppInternal::MainLoop</c> @0x658c13 for the object type and world point).</summary>
-    internal const int TgtShape = 27, TgtOnSelf = 32, TgtObjType = 35,
+    internal const int TgtShape = 27, TgtObjType = 35, TgtInts = TgtObjType - TgtShape + 1,
                        TgtSizeX = 40, TgtSizeY = 41, TgtRange = 42, TgtColour = 16;
     /// <summary>The scriptable block is 16 of each, and the engine's own tables hold them at these bases:
     /// <c>scriptableInt(n)</c> is <c>m_globalShaderConstantsi[10 + n]</c>, <c>scriptableFloat(n)</c> is

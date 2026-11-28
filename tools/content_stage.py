@@ -961,6 +961,32 @@ FIXTURE = {
                        "#ifdef CX_ALLOY\n    FragmentColor.a = clamp(FragmentColor.a, 0.0, 1.0);\n#else\n    FragmentColor.rgb *= 2.0;\n#endif\n"
                        "    gl_FragColor = FragmentColor;\n}\n"),
 }
+# Content inc_target copies, each with the inc_standard it runs under and the entry points Alloy's adapter must call, in
+# order: the engine's own on the working colour (a comment naming the split must not pick it), and the split pair, with
+# precision qualifiers, on display colour.
+TARGET_HEAD = ('#ifndef INC_TARGET\n#define INC_TARGET\n#include "inc_uniforms"\nuniform int targetShape;\nuniform int targetObjectType;\n'
+               "uniform vec3 targetWorldCoords;\nuniform vec4 targetShapeColour;\n#if POSITION_WORLD == 1 || POSITION_VIEW == 1\n"
+               "float FixTargetWeight()\n{\n    if (targetObjectType == 0 || targetShape == 0) return 0.0;\n"
+               "    return distance(vPosWorld, targetWorldCoords) < 2.0 ? targetShapeColour.a : 0.0;\n}\n")
+TARGET_FIXTURE = {
+    "stock entry point": ({
+        "inc_target": (TARGET_HEAD + "// a split would be GetTargetGroundHighlightStrength() and ApplyTargetGroundHighlight(c, s)\n"
+                       "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor)\n{\n"
+                       "    FragmentColor.rgb = mix(FragmentColor.rgb, COLOR_WHITE.rgb, targetShapeColour.rgb * FixTargetWeight());\n"
+                       "}\n#endif\n#endif\n"),
+        "inc_standard": ("void ApplyStandardShader()\n{\n    // not GetTargetGroundHighlightStrength() here\n"
+                         "    ApplyTargetGroundHighlighting(FragmentColor);\n    FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);\n}\n"),
+    }, ("ApplyColorSpace", "ApplyTargetGroundHighlighting", "RevertColorSpace")),
+    "split pair": ({
+        "inc_target": (TARGET_HEAD + "float GetTargetGroundHighlightStrength()\n{\n    return FixTargetWeight();\n}\n"
+                       "void ApplyTargetGroundHighlight(inout highp vec4 FragmentColor, in mediump float fStrength)\n{\n"
+                       "    FragmentColor.rgb = mix(FragmentColor.rgb, COLOR_WHITE.rgb, targetShapeColour.rgb * fStrength);\n"
+                       "}\n#endif\n#endif\n"),
+        "inc_standard": ("void ApplyStandardShader()\n{\n    float fTargetHighlight = GetTargetGroundHighlightStrength();\n"
+                         "    FragmentColor.rgb = RevertColorSpace(FragmentColor.rgb);\n"
+                         "    ApplyTargetGroundHighlight(FragmentColor, fTargetHighlight);\n}\n"),
+    }, ("ApplyTargetGroundHighlight",)),
+}
 # Mirrors ContentStage.SelfCheck's AlloyBranch case: CX_ALLOY conditionals nested in a dead branch, an #else, an #elif
 # that opens a plain conditional, and the lines that survive.
 ALLOY_NEST = ("a\n#ifndef CX_ALLOY\n#ifdef CX_ALLOY\nb\n#else\nc\n#endif\n#if X\nd\n#endif\n#else\ne\n"

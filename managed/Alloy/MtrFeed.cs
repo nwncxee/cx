@@ -19,8 +19,6 @@ internal static unsafe class MtrFeed
     /// <summary>The <c>.mtr</c> restype, measured: scanning <c>nwn_base.key</c> for a resource whose bytes are
     /// <c>.mtr</c> text lands on 2072 and nothing else; 2069 is the neighbouring <c>.shd</c>.</summary>
     private const ushort MtrResType = 2072;   // not-an-offset: a resource type id
-    /// <summary>The <c>.shd</c> restype (<c>CResHelper&lt;CResSHD, 2069&gt;</c>, <see cref="ShaderResource"/>'s own).</summary>
-    private const ushort ShdResType = 2069;   // not-an-offset: a resource type id
     /// <summary>Materials resolved per pump: the game thread is doing a model read anyway, and a
     /// <c>.mtr</c> is a few hundred bytes.</summary>
     private const int Budget = 32;
@@ -248,7 +246,7 @@ internal static unsafe class MtrFeed
         string? text = null;
         try
         {
-            byte[]? b = TexRegistry.ReadResourceBytes(name, ShdResType, out _);
+            byte[]? b = TexRegistry.ReadResourceBytes(name, ShaderResource.ResTypeShd, out _);
             if (b is { Length: > 0 }) text = System.Text.Encoding.UTF8.GetString(b);
         }
         catch (Exception e)
