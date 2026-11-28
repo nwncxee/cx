@@ -141,7 +141,7 @@ internal static unsafe class PostChain
         LooseBlock.Set(l.AcesMix, g.AcesMix);
     }
 
-    internal static bool TaaOn => !PostStack.TaaVkFailed && Post.Aa.V == Post.AaFsr && !Fsr.On;
+    internal static bool TaaOn => PostStack.StagesDraw && !PostStack.TaaVkFailed && Post.Aa.V == Post.AaFsr && !Fsr.On;
     /// <summary>The projection jitters this frame: TAA or FSR reconstructs from it.</summary>
     internal static bool Jittered => TaaOn || Fsr.On;
     internal static float TaaBlend => Post.TaaBlend.V;
@@ -316,7 +316,9 @@ internal static unsafe class PostChain
             // post.aa picks one anti-aliaser. The jitter sequence is centred, one render pixel wide, and
             // repeats -- and is exactly zero-width at no size.
             Post.Viz.V = 0;
+            PostStack.StockGettersFixture(true);
             check.Expect(TaaOn && Jittered && !Fsr.On && !SmaaStage.Active, "post.aa fsr above render scale 1: TAA draws in FSR's place, jittered, and SMAA does not");
+            PostStack.StockGettersFixture(false);
             Post.Aa.V = Post.AaSmaa; check.Expect(!TaaOn && !Jittered, "post.aa smaa: no TAA and no jitter");
             Post.Aa.V = Post.AaOff; check.Expect(!TaaOn && !Jittered && !SmaaStage.Active, "post.aa off: no anti-aliaser draws");
             check.Expect(!Post.Aa.TryParse("taa", out _), "TAA is no choice of post.aa: it draws only where FSR cannot");

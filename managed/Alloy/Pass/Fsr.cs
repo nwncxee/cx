@@ -126,7 +126,9 @@ internal static partial class Fsr
         try
         {
             check.Expect(!On, "E3: FSR refused, FSR does not draw");
+            PostStack.StockGettersFixture(true);
             check.Expect(PostChain.TaaOn, "E3: FSR refused, TAA runs in the post stack");
+            PostStack.StockGettersFixture(false);
             check.Expect(PostChain.JitterPhases(2560) == 8, $"E3: FSR refused, the jitter repeats after 8 (got {PostChain.JitterPhases(2560)})");
         }
         finally { _s = keep; }

@@ -132,6 +132,7 @@ internal static partial class GpuGolden
         BufferId rb = vk.CreateBuffer(new BufferDesc(StillDw * StillDh * 4, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden still read"));
         try
         {
+            PostStack.StockGettersFixture(true);
             string? why = Fsr.On ? FsrReadyHeld(vk, rw, rh, StillDw, StillDh) : null;
             bool made = why == null && vk.Resize(StillDw, StillDh) && AlloyRenderer.VkFixtureEnsure(vk, rw, rh, log)
                         && !hdr.IsNull && !depth.IsNull && !rb.IsNull;
@@ -151,7 +152,7 @@ internal static partial class GpuGolden
             var mask = new byte[rw * rh * 4];
             var raw = new Vector3[rawSparks ? rw * rh : 0];
             var run = new StillRun();
-            bool reacts = Particles.VkFeedsUpscaler(Particles.VkAdd, Fsr.On);
+            bool reacts = Particles.VkFeedsUpscaler(Particles.VkAdd, PostChain.Jittered);
             Vector3[]? prev = null;
             for (int n = 0; n < StillSettle + StillMeasure; n++)
             {
@@ -221,6 +222,7 @@ internal static partial class GpuGolden
         }
         finally
         {
+            PostStack.StockGettersFixture(false);
             AlloyRenderer.VkMaskFixture(vk, 0, 0, default, log);
             if (keepScreen.W > 0) vk.Resize(keepScreen.W, keepScreen.H);
             vk.Destroy(rb); vk.Destroy(depth); vk.Destroy(hdr);

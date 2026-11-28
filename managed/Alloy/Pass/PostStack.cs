@@ -336,7 +336,9 @@ internal static unsafe partial class PostStack
             // #389: ...and TAA is exclusive with it, so it is last whenever it is live -- its stage draw is
             // the dithered write and the history never carries the dither.
             check.Expect(_stages[^2].Name == "taa", "taa sits right before aa, and the two are never live together");
+            StockGettersFixture(true);
             check.Expect(!SmaaStage.Active && _stages[^2].Active(), "with TAA in FSR's place the aa stage is idle and the taa stage live");
+            StockGettersFixture(false);
         }
         finally { _log = quiet; Post.Stack.V = true; Post.Aa.V = aa; Post.Scale.V = scale; }
         log.Info(check.Ok ? $"PostStack.SelfCheck: passed ({_stages.Length} stage(s))" : "PostStack.SelfCheck: FAILED");

@@ -6,8 +6,8 @@ namespace CX.Alloy;
 
 /// <summary>
 /// E25, E27 and E30 as regression checks: a still view already held under FSR 3.1 and a passing glow left no smear when they
-/// were written, and E27, the golden's positive control, holds once the golden exists, so none could go red first.
-/// Oracle: the same view under SMAA, which draws no jitter.
+/// were written, and E27, the golden's positive control, holds once the golden exists, so none could go red first. With them,
+/// the same two under TAA and with the game's post-effects off. Oracle: the same view under SMAA, which draws no jitter.
 /// </summary>
 internal static partial class GpuGolden
 {
@@ -52,6 +52,23 @@ internal static partial class GpuGolden
         // Then the wall behind it shows no smear, as it does with SMAA
         check.Expect(fsrTrail <= smaaTrail + StillTrailTol,
                      FormattableString.Invariant($"E30: the wall behind a passing fireball shows {fsrTrail:F2} levels of smear under FSR 3.1, against {smaaTrail:F2} under SMAA (at most {StillTrailTol} more)"));
+
+        StillRun? taaMoving = StillDraw(vk, check, log, Post.AaFsr, StillTaaScale, fireStep: StillFireStep);
+        StillRun? taaBare = StillDraw(vk, check, log, Post.AaFsr, StillTaaScale, fireStep: float.NaN);
+        if (taaMoving == null || taaBare == null) return;
+        float taaTrail = StillTrail(taaMoving, taaBare);
+        check.Expect(taaTrail <= smaaTrail + StillTrailTol,
+                     FormattableString.Invariant($"the wall behind a passing fireball shows {taaTrail:F2} levels of smear under TAA, against {smaaTrail:F2} under SMAA (at most {StillTrailTol} more)"));
+
+        bool keepStack = Post.Stack.V;
+        Post.Stack.V = false;
+        StillRun? bare;
+        try { bare = StillDraw(vk, check, log, Post.AaFsr, StillTaaScale); }
+        finally { Post.Stack.V = keepStack; }
+        if (bare == null) return;
+        log.Info($"GpuGolden: still frame, at TAA's settings with the game's post-effects off: {StillSteps(bare)}");
+        string bareBad = StillVerdict(bare, smaa, StillTol);
+        check.Expect(bareBad.Length == 0, $"with the game's post-effects off at TAA's settings, every kind holds still as it does with SMAA ({(bareBad.Length == 0 ? "it does" : bareBad)})");
     }
 
     /// <summary>The mean difference between two runs' last frames along the fireball's trail: the wall it crossed, behind it.</summary>
