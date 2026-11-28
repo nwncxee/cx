@@ -62,6 +62,8 @@ public abstract class Knob
     /// <summary>Key rows sharing one non-null name bind one key between them with no clash: each camera mode's cursor
     /// key, as only the mode in use reads its own.</summary>
     internal string? KeyPeers;
+    /// <summary>A press-to-bind row that takes keys only: a thumb button leaves it waiting, for a reader that reads no mouse button.</summary>
+    internal bool KeysOnly;
     /// <summary>A row that exists but cannot be edited yet: the panel
     /// greys it and ignores its presses; chat and the file still read it.</summary>
     public bool Disabled;

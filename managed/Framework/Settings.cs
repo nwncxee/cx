@@ -17,6 +17,7 @@ public static class Settings
     public const string FileName = "cx.cfg";
 
     private static readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string> _retired = new(StringComparer.OrdinalIgnoreCase);
     private static string _path = "";
 
     /// <summary>The file <see cref="Load"/> actually read, resolved at that one pre-main moment. Reported
@@ -28,6 +29,9 @@ public static class Settings
     /// bug rather than a user error -- hence the log line.</summary>
     public static bool Loaded { get; private set; }
 
+    /// <summary>Whether <see cref="Load"/> found a <c>cx.cfg</c>: the player upgraded CX rather than installed it.</summary>
+    public static bool Existed { get; private set; }
+
     /// <summary>Read the file. Once, from the host, before any service is constructed. Missing or unreadable
     /// file means "every default stands", and a missing one is created by the next <see cref="KnobFile"/> write;
     /// a malformed line is skipped, per <see cref="ConfigFile.ForEachPair"/>.</summary>
@@ -38,23 +42,28 @@ public static class Settings
         // ReadTextNow, ungated: waiting for the engine user dir here would mean the capability gates never
         // see their own settings.
         Read(ConfigFile.ReadTextNow(FileName, log, out _path));
+        Existed = File.Exists(_path);
         if (_values.Count > 0) log?.Info($"settings: {_values.Count} key(s) from {_path}");
         // On-device only: off-device the path is the real user's, and the demo never writes it.
         if (!File.Exists(_path) && EngineLink.InClient()) KnobFile.ArmFirstRun();
     }
 
     /// <summary>Keys an older CX wrote for a setting that is gone: dropped on read, so the next write leaves them out.</summary>
-    private static readonly string[] RetiredKeys = ["general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius"];
+    private static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius"];
 
     /// <summary>Take every pair of <paramref name="text"/>, in <c>cx.cfg</c>'s own format, into the loaded table,
-    /// less the <see cref="RetiredKeys"/>.</summary>
+    /// less the <see cref="RetiredKeys"/>, which go aside for <see cref="Retired"/>.</summary>
     internal static void Read(string text) => ConfigFile.ForEachPair(text, (k, v) =>
     {
         if (Array.FindIndex(RetiredKeys, r => string.Equals(r, k, StringComparison.OrdinalIgnoreCase)) < 0) _values[k] = v;
+        else _retired[k] = v;
     });
 
+    /// <summary>A retired key's value as the file held it, or null: what a setting that replaced it carries over once.</summary>
+    internal static string? Retired(string key) => _retired.TryGetValue(key, out string? v) ? v : null;
+
     /// <summary>Drop <paramref name="key"/> from the loaded table: a self-check takes back what it fed <see cref="Read"/>.</summary>
-    internal static void Forget(string key) => _values.Remove(key);
+    internal static void Forget(string key) { _values.Remove(key); _retired.Remove(key); }
 
     /// <summary>One key straight from the file, before <see cref="Load"/>: what the host's first line reads.</summary>
     public static string? Peek(string key)

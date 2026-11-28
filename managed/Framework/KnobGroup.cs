@@ -127,11 +127,11 @@ public sealed partial class KnobGroup
                                 def, "", "", "", "", null, null, null, null) { BindsKey = keys }, changed);
 
     /// <summary>A press-to-bind key row: the stored value is the key's SDL name or Mouse4 / Mouse5, "" unbound, and
-    /// <paramref name="def"/> the key it starts with.</summary>
+    /// <paramref name="def"/> the key it starts with. <paramref name="buttons"/> false: it takes no thumb button.</summary>
     public Knob<string> KeyBind(string key, string label, Tier tier = Tier.User, string? help = null, Action? changed = null,
-                                string def = "")
+                                string def = "", bool buttons = true)
         => Add(new Knob<string>(this, key, label, KnobKind.Key, tier, Effect.Live, _section, help ?? "", false,
-                                def, "", "", "", "", null, null, null, null), changed);
+                                def, "", "", "", "", null, null, null, null) { KeysOnly = !buttons }, changed);
 
     /// <summary>Whether the group's master, or its parent's, is off.</summary>
     internal bool SwitchedOff => Master is { V: false } || Parent is { V: false };
