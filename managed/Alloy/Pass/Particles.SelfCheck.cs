@@ -129,6 +129,12 @@ internal static unsafe partial class Particles
         // 8-bit target, and the other two draw into the linear scene
         check.Expect(VkInGlow(VkAdd) && !VkInGlow(VkBlend) && !VkInGlow(VkPunch),
           "glow G6: the additive class alone draws into the glow layer");
+        // Given FSR, which upscales the scene before the glow layer joins it
+        // When the particle groups write the reactive mask and the velocity
+        // Then the additive sprites write neither, as their colour never reaches FSR, and under TAA every class writes both
+        check.Expect(!VkFeedsUpscaler(VkAdd, true) && VkFeedsUpscaler(VkBlend, true) && VkFeedsUpscaler(VkPunch, true)
+                     && VkFeedsUpscaler(VkAdd, false),
+          "glow G7: under FSR the additive class feeds the upscaler no reactive and no velocity; every other case does");
         // ...and the decode, by layer and never by lighting: the scene is linear and the glow layer is display
         // space, so what CxPartAlbedo answers per layer (the glow golden runs it) is the only decode there is.
         check.Expect(ParticleFsMain.Contains("vec3 albedo = CxPartAlbedo(c.rgb, uAdditive);")

@@ -169,16 +169,22 @@ internal static unsafe partial class PostStack
         if (!AlloyRenderer.VkWeatherLate(vk, cl, over ? wx : hdr, over, wide ? dw : viewport[2], wide ? dh : viewport[3], near, far, log))
             return false;
         ImageId vel = taa || fsr ? s.Vel : default;
+        PostChainVk.GlowInput glow = new(AlloyRenderer.VkGlowLayer);
+        if (fsr && !glow.Layer.IsNull)
+        {
+            ImageId held = AlloyRenderer.VkGlowResolve(vk, cl, glow.Layer, depth, depthW, depthH, *vpClean, s.FsrReset, log);
+            glow = held.IsNull ? glow with { Uv = PostChain.JitterUv } : new(held);
+        }
         PostChainVk.SkyInput sky = (fsr ? FsrSkyVk(vk, cl, depth, s.Vel, depthW, depthH, dw, dh, s.FsrReset, log)
                                         : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
         if (live == 0)
         {
             if (fsr) MotionVectors.RollHistory();
-            return PostChainVk.Record(vk, cl, hdr, sky, AlloyRenderer.VkGlowLayer, vk.Screen(), true, viewport, display, vel, log);
+            return PostChainVk.Record(vk, cl, hdr, sky, glow, vk.Screen(), true, viewport, display, vel, log);
         }
         int* pair = stackalloc int[4] { 0, 0, s.W, s.H };
         // the pair is exactly s.W x s.H and the resolve draws all of it, so nothing of the clear would survive
-        if (!PostChainVk.Record(vk, cl, hdr, sky, AlloyRenderer.VkGlowLayer, s.A, false, viewport, pair, vel, log, LoadOp.DontCare)) return false;
+        if (!PostChainVk.Record(vk, cl, hdr, sky, glow, s.A, false, viewport, pair, vel, log, LoadOp.DontCare)) return false;
         ImageId read = s.A, write = s.B;
         int left = System.Numerics.BitOperations.PopCount((uint)live);
         for (int i = 0; i < _stages.Length; i++)

@@ -62,5 +62,5 @@ void main()
     if (uAdditive != 0) c.a *= 1.0 - f;
     else c.rgb = CxFog(c.rgb, vWorld, vViewZ);
     frag = c;
-    fragReact = CxReactive(CxReactiveShare(c.rgb, c.a, uAdditive != 0));
+    fragReact = uReactOn != 0 ? CxReactive(CxReactiveShare(c.rgb, c.a, uAdditive != 0)) : 0.0;
 }

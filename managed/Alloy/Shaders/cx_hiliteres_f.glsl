@@ -2,7 +2,8 @@
 // jittered camera at the render size, so a single frame's edge steps by up to a render texel between jitter
 // phases. Each pixel keeps last frame's resolved coverage, reprojected along the nearest surface's velocity around
 // it (through the camera alone on a frame with no velocity) and clamped to this frame's 3x3 neighbourhood, and
-// blends this frame's in. The composite reads the result instead of the mask.
+// blends this frame's in. The composite reads the result instead of the mask. On an FSR frame the glow layer, drawn
+// the same way and joining after the upscale, takes this resolve too.
 #version 460 core
 in vec2 vUV;
 uniform sampler2D uMask;   // this frame's mask, jittered, render size

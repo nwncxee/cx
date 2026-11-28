@@ -137,6 +137,10 @@ internal static unsafe partial class PostChainVk
     /// a sky coverage from 0 to 1 laid on the colour it grades. <paramref name="Fogged"/>: the fog already lies on bare sky.</summary>
     internal readonly record struct SkyInput(ImageId Image, bool Cover = false, bool Fogged = false);
 
+    /// <summary>The additive layer the resolve adds on top, and where it holds a pixel: <paramref name="Uv"/> ahead of the
+    /// frame's own uv, a jitter on FSR's unjittered frame when the layer went in raw, 0 once it is resolved or under TAA.</summary>
+    internal readonly record struct GlowInput(ImageId Layer, Vector2 Uv = default);
+
     /// <summary>How a post draw meets its target: replacing it, adding to it, alpha-over it, or (<see cref="Fog"/>) scaling it
     /// by the draw's alpha and adding its colour.</summary>
     internal enum Blend : byte { None, Add, Over, Fog }
@@ -145,7 +149,7 @@ internal static unsafe partial class PostChainVk
     /// <paramref name="rect"/>, telling sky from scene by <paramref name="sky"/>, with the additive layer <paramref name="glow"/> on top, dithered only when it is the frame's last write; <c>/post viz 4</c> paints <paramref name="vel"/>
     /// instead. False (logged) when a program or target was refused: the frame has no other way to the screen.
     /// <paramref name="load"/> is <see cref="LoadOp.DontCare"/> only where <paramref name="rect"/> is the whole of <paramref name="into"/>: a rect inside a larger target needs the clear for its margin.</summary>
-    internal static bool Record(VkBackend vk, CommandList cl, ImageId hdr, SkyInput sky, ImageId glow, ImageId into, bool last,
+    internal static bool Record(VkBackend vk, CommandList cl, ImageId hdr, SkyInput sky, GlowInput glow, ImageId into, bool last,
                                 int* viewport, int* rect, ImageId vel, ExtenderLog log, LoadOp load = LoadOp.Clear)
     {
         if (!Ensure(vk, log)) return false;
@@ -172,8 +176,7 @@ internal static unsafe partial class PostChainVk
         LooseBlock.Set(r.InvVp, invVp);
         LooseBlock.Set(r.Eye, [eye.X, eye.Y, eye.Z]);
         FogVolume.Upload(r.VFog, r.VFogVp, capture: false);
-        // FSR's frame (a coverage sky) is rebuilt unjittered, and the glow layer beside it never went through FSR
-        LooseBlock.Set(r.GlowUv, sky.Cover ? PostChain.JitterUv : Vector2.Zero);
+        LooseBlock.Set(r.GlowUv, glow.Uv);
         var push = new ResolvePush
         {
             SkyRaw = Post.SkyRaw.V && invVp != default ? 1 : 0,
@@ -181,7 +184,7 @@ internal static unsafe partial class PostChainVk
             SkyCover = sky.Cover ? 1 : 0,
             SkyFogged = sky.Fogged ? 1 : 0,
             OverlayOn = StageResources.VkOverlay.IsNull ? 0 : 1,
-            GlowOn = glow.IsNull ? 0 : 1,
+            GlowOn = glow.Layer.IsNull ? 0 : 1,
             Strength = bloom ? Post.Bloom.V : 0f,
             Grade = PostChain.GradeTerms.Now,
             Dither = last ? PostChain.DitherLsb : 0f,
@@ -200,7 +203,7 @@ internal static unsafe partial class PostChainVk
         cl.PushConstants(VkGlsl.PushTailAt, System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<ResolvePush>(in push)));
         // the velocity viz rides the bloom input: the two views are exclusive by construction
         Draw(cl, s.Resolve!, FormatOf(into), Blend.None, into, load, new Rect(rect[0], rect[1], rect[2], rect[3]), at,
-             new Inputs(hdr, motion && !vel.IsNull ? vel : bloom ? s.Bloom[0] : default, sky.Image, Glow: glow), log);
+             new Inputs(hdr, motion && !vel.IsNull ? vel : bloom ? s.Bloom[0] : default, sky.Image, Glow: glow.Layer), log);
         cl.EndLabel();
         if (!s.Said)
         {
