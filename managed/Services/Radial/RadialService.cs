@@ -112,6 +112,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         SelfCheck(log);
         KeysApprovedExamples(log);
         KeysRegressions(log);
+        SizeApprovedExamples(log);
 
         if (!SymbolMap.Require(log, "RadialService", RequiredSymbols)) return;
         if (!EngineLayout.Require(log, "RadialService", "CRadialMenu", "CGuiCallback", "CClientSpellMenu", "CGuiCreatureMenu", "CGuiIcon", "CGuiTextBubble", "StringGob", "CGuiMan")) return;
