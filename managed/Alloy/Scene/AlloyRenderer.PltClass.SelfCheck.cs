@@ -58,11 +58,13 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(WashSplits(WashSplit) && !WashSplits(WashWhole) && !WashSplits(0), "a split wash stopped splitting, or a whole one started");
 
         const int SA = Issue.AuroraSrcAlpha, ISA = Issue.AuroraOneMinusSrcAlpha;
-        check.Expect(BodyPrepasses(WashBody, hosted: false, SA, ISA), "a blended leaf's solid interior is not laid in the depth prepass");
-        check.Expect(!BodyPrepasses(WashSplit, hosted: false, SA, ISA), "a pulled split wash lays an unpulled depth its rest blends behind");
-        check.Expect(!BodyPrepasses(WashBody, hosted: true, SA, ISA), "a content pair's body is laid by the plain depth program");
-        check.Expect(!BodyPrepasses(WashBody, hosted: false, SA, Issue.AuroraOne), "an additive body is laid in the depth prepass");
-        check.Expect(!BodyPrepasses(0, hosted: false, SA, ISA), "a blended part that does not split is laid in the depth prepass");
+        const byte BL = (byte)AlloyClass.Blended;
+        check.Expect(BodyPrepasses(BL, WashBody, hosted: false, SA, ISA), "a blended leaf's solid interior is not laid in the depth prepass");
+        check.Expect(!BodyPrepasses(BL, WashSplit, hosted: false, SA, ISA), "a pulled split wash lays an unpulled depth its rest blends behind");
+        check.Expect(!BodyPrepasses(BL, WashBody, hosted: true, SA, ISA), "a content pair's body is laid by the plain depth program");
+        check.Expect(!BodyPrepasses(BL, WashBody, hosted: false, SA, Issue.AuroraOne), "an additive body is laid in the depth prepass");
+        check.Expect(!BodyPrepasses(BL, 0, hosted: false, SA, ISA), "a blended part that does not split is laid in the depth prepass");
+        check.Expect(!BodyPrepasses((byte)AlloyClass.Cutout, WashBody, hosted: false, SA, ISA), "a cutout batch still holding a body wash is laid at the solid cut, holing its soft texels");
         check.Expect(ShaderSource.Get("cx_ownlit_head.glsl").Contains(
                          $"CX_SOLID_ALPHA = {AlloyClasses.SolidCut.ToString(System.Globalization.CultureInfo.InvariantCulture)};"),
                      "the prepass's solid cut differs from the colour pass's CX_SOLID_ALPHA, so its Equal draw finds holes");

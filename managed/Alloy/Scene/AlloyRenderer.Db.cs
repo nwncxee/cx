@@ -102,10 +102,11 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool BodySplits(bool plt, bool softAlpha, bool env, bool content) => !env && (plt || softAlpha && !content);
 
     /// <summary>Does the depth prepass lay a split's solid interior, so its G-buffer draw shades each pixel once where
-    /// leaves overlap? A blended body of the plain program does; a pulled wash does not, its blended rest drawn
-    /// nearer than an unpulled depth, nor a content pair, whose depth is its own.</summary>
-    internal static bool BodyPrepasses(byte wash, bool hosted, int src, int dst)
-        => !hosted && !WashPulls(wash) && Issue.SplitsSolid(wash, twin: false, decal: false, src, dst);
+    /// leaves overlap? A blended body of the plain program does; a pulled wash, a content pair, and a batch drawn
+    /// in another class (a slot reclassified mid-frame keeps its wash for that frame) do not.</summary>
+    internal static bool BodyPrepasses(byte cls, byte wash, bool hosted, int src, int dst)
+        => cls == (byte)AlloyClass.Blended && !hosted && !WashPulls(wash)
+           && Issue.SplitsSolid(wash, twin: false, decal: false, src, dst);
 
     /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, or <see cref="WashBody"/> where
     /// <see cref="BodySplits"/> says so.</summary>
