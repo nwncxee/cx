@@ -5,7 +5,7 @@ namespace CX.Alloy;
 
 /// <summary>
 /// Regression checks beside the FSR sky golden: E16, which held before FSR's sky coverage, open sky through FSR 3.1
-/// keeping the shade SMAA gives it, and the same over a coverage history of NaN; E17, E19 and E20, which held when written. Oracle:
+/// keeping the shade SMAA gives it, and the same over a coverage history of NaN; E17, E19 and E20, which held when written; E21, which failed before the coverage history was held to this frame's neighbourhood. Oracle:
 /// the same scene supersampled 4x4 through the resolve and averaged, pinned to the sky's colour encoded by hand, and in the fog
 /// the same scene through FSR against a clear sky as bright as the fogged one.
 /// </summary>
@@ -17,6 +17,9 @@ internal static partial class GpuGolden
     /// <summary>The fixture's sky, 0.20 0.22 0.17, at gamma 2.2 in 8-bit levels: what raw open sky must come out as.</summary>
     /// <summary>A slow turn: the scene slides this many display pixels a frame.</summary>
     private const float SkyTurn = 0.37f;
+
+    /// <summary>A figure's walk: the mast's edge crosses this many display pixels of still sky a frame.</summary>
+    private const float SkyWalk = 2f;
 
     /// <summary>How far either side of a turning rope a dark trail is looked for, in display pixels.</summary>
     private const float SkyTrail = 4f;
@@ -61,6 +64,20 @@ internal static partial class GpuGolden
         // Then the rigging leaves no darker trail than FSR leaves where no dome is drawn
         check.Expect(tDarker <= bareDarker + SkyOpenTol,
             $"E19: turning under a dome, a pixel draws up to {tDarker:F1} levels darker than the reference, with no dome {bareDarker:F1} (at most {SkyOpenTol} more)");
+
+        Func<int, int, bool> uncovered = (x, y) => x >= 230 && x <= 300 && y >= 10 && y <= 150;
+        SkyRun? w = SkyRunScene(vk, check, log, fog: false, dome: true, pan: -SkyWalk);
+        SkyRun? wBare = SkyRunScene(vk, check, log, fog: false, dome: false, pan: -SkyWalk);
+        check.Expect(w != null && wBare != null, "FSR sky: a walking run was refused (logged above)");
+        if (w == null || wBare == null) return;
+        (_, float wWorst, _, _) = SkyAgainstTruth(w, uncovered);
+        (_, float wBareWorst, _, _) = SkyAgainstTruth(wBare, uncovered);
+        log.Info($"GpuGolden: FSR sky behind a walking figure differs from the reference by up to {wWorst:F1} levels, with no dome {wBareWorst:F1}");
+        // Given FSR 3.1 at render scale 0.9 and a sky dome
+        // When a creature walks across the sky, uncovering it as it goes
+        // Then the sky it leaves is the sky's own shade, as close as FSR comes where no dome is drawn
+        check.Expect(wWorst <= wBareWorst + SkyOpenTol,
+            $"E21: behind a walking figure the sky differs from the reference by up to {wWorst:F1} levels, with no dome {wBareWorst:F1} (at most {SkyOpenTol} more)");
 
         SkyRun? fs = SkyRunScene(vk, check, log, fog: true, dome: false, truth: false);
         SkyRun? ps = SkyRunScene(vk, check, log, fog: false, dome: false, truth: false, sky: SkyFogged);

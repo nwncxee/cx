@@ -29,7 +29,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly PipelineId[] Pipes = new PipelineId[3];
         public SamplerId Samp;
         public CommandList? Side;
-        public int View = -1, Proj = -1, Eye = -1, Cut = -1, Add = -1, Lit = -1, Emis = -1, Viz = -1, Soft = -1;
+        public int View = -1, Proj = -1, Eye = -1, Cut = -1, Add = -1, React = -1, Lit = -1, Emis = -1, Viz = -1, Soft = -1;
         public int SunMedia = -1, LocalMedia = -1, Cubes = -1;
         /// <summary>The velocity arm: the same stages with the motion define, re-issuing this frame's groups.</summary>
         public VkProg? Motion;
@@ -164,6 +164,7 @@ public sealed unsafe partial class AlloyRenderer
             UploadFog(p.F);
             LooseBlock.Set(s.Cut, g.Cls == Particles.VkPunch ? Particles.VkPunchCut : Particles.VkNoCut);
             LooseBlock.Set(s.Add, Particles.VkInGlow(g.Cls) ? 1 : 0);
+            LooseBlock.Set(s.React, Particles.VkFeedsUpscaler(g.Cls, Fsr.On) ? 1 : 0);
             LooseBlock.Set(s.Lit, lit ? 1 : 0);
             LooseBlock.Set(s.Emis, g.Emissive);
             LooseBlock.Set(s.Viz, Particles.VizMode);
@@ -264,7 +265,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Resolve(p.Names, () =>
             {
                 s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Eye = LooseBlock.Loc("uEye");
-                s.Cut = LooseBlock.Loc("uAlphaCut"); s.Add = LooseBlock.Loc("uAdditive"); s.Lit = LooseBlock.Loc("uLit");
+                s.Cut = LooseBlock.Loc("uAlphaCut"); s.Add = LooseBlock.Loc("uAdditive"); s.React = LooseBlock.Loc("uReactOn"); s.Lit = LooseBlock.Loc("uLit");
                 s.Emis = LooseBlock.Loc("uEmissive"); s.Viz = LooseBlock.Loc("uViz"); s.Soft = LooseBlock.Loc("uSoftOn");
                 s.SunMedia = LooseBlock.Loc("uSunMedia"); s.LocalMedia = LooseBlock.Loc("uLocalMedia");
                 s.Cubes = LooseBlock.Loc("uLocalCubes");

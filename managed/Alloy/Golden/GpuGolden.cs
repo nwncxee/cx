@@ -97,6 +97,7 @@ internal static partial class GpuGolden
         FsrSelfCheck(vk, check, log);
         FsrResolveApprovedSelfCheck(vk, check, log);
         FsrSkyRegressionSelfCheck(vk, check, log);
+        FsrGlowSelfCheck(vk, check, log);
         WetSelfCheck(vk, check, log);
         WetNearLamp(vk, check, log);
         HaloFadeSelfCheck(vk, check, log);
@@ -134,6 +135,7 @@ internal static partial class GpuGolden
         DisplacementFadeApprovedSelfCheck(vk, check, log);
         ColourFilterApprovedSelfCheck(vk, check, log);
         HighlightResolveSelfCheck(vk, check, log);
+        HighlightWalkSelfCheck(vk, check, log);
         BlendedReactiveSelfCheck(vk, check, log);
         AoContactSelfCheck(vk, check, log);
         AoAccumSelfCheck(vk, check, log);

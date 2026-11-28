@@ -35,7 +35,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int gi = 0; gi < s.DrewGroups; gi++)
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
-            if (g.Parts == 0) continue;
+            if (g.Parts == 0 || !Particles.VkFeedsUpscaler(g.Cls, Fsr.On)) continue;
             if (cull != g.Cull)
             {
                 cull = g.Cull;
