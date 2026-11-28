@@ -53,10 +53,19 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     private static FeedbackHitCheckHostileFn _pickHostileOrig;
     private static FeedbackHitCheckNonHostileFn _pickNonHostileOrig;
     private static int _walksRefused, _selfHidden;
-    /// <summary>The toggle bind per camera mode: an SDL keycode, or a mouse button carried negative (-4 = X1,
-    /// -5 = X2); 0 = none. Indexed by the engine's camera mode byte, like <see cref="CameraModes.ByMode"/>.</summary>
-    private static readonly int[] _toggleCodes = new int[3];
-    private static int ToggleCode => CameraService.Mode is >= 0 and < 3 ? _toggleCodes[CameraService.Mode] : 0;
+    /// <summary>The toggle bind, one for every camera mode: an SDL keycode, or a mouse button carried negative (-4 = X1,
+    /// -5 = X2); 0 = none.</summary>
+    private static int _toggleCode;
+    private static int ToggleCode => ToggleCodeIn(CameraService.Mode);
+
+    /// <summary>The press the action camera's toggle answers in camera mode <paramref name="mode"/>; 0 for none, as in a
+    /// mode whose CX camera is off, where the panel greys the action camera's rows.</summary>
+    internal static int ToggleCodeIn(int mode) => mode is >= 0 and < 3 && CameraModes.ByMode[mode].Enabled.V ? _toggleCode : 0;
+
+    /// <summary>Whether camera mode <paramref name="mode"/>'s settings let the action camera run there: its CX camera and
+    /// its action camera both on.</summary>
+    internal static bool ActionAllowedIn(int mode)
+        => mode is >= 0 and < 3 && CameraModes.ByMode[mode].Enabled.V && CameraModes.ByMode[mode].Action.V;
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -183,7 +192,7 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     /// <summary>Everything the action camera needs except the cursor key itself -- the gate the cursor key works in, so
     /// the key pressed out of game, in a dialog or while anything owns the keyboard is just a key.</summary>
     private static bool ActionGateOpen()
-        => MouseLook.Action.V && GameGate.InGame && CameraService.Mode >= 0 && !CameraService.GateUp && !FreeCameraService.Active
+        => ActionAllowedIn(CameraService.Mode) && GameGate.InGame && !CameraService.GateUp && !FreeCameraService.Active
            && KeyboardFree();
 
     /// <summary>No window owns the keyboard and none is modal: a key typed into chat or a dialog is never the cursor key.</summary>
@@ -269,12 +278,9 @@ public sealed unsafe partial class MouseLookService : IExtenderService
         return 0;
     }
 
-    /// <summary>Re-parse every mode's <c>actionkey</c>: "MouseN" is a button, anything else goes through SDL's own
-    /// key-name table (cold: a chord edit, not a hot hook).</summary>
-    internal static void ActionKeyChanged()
-    {
-        for (int i = 0; i < _toggleCodes.Length; i++) _toggleCodes[i] = ParseKey(CameraModes.ByMode[i].ActionKey.V);
-    }
+    /// <summary>Re-parse <c>actioncam.key</c>: "MouseN" is a button, anything else goes through SDL's own key-name table
+    /// (cold: a chord edit, not a hot hook).</summary>
+    internal static void ActionKeyChanged() => _toggleCode = ParseKey(ActionCam.Key.V);
 
     /// <summary>Every mode's <c>cursorkey</c>'s <c>changed:</c>.</summary>
     internal static void CursorKeysChanged() => _cursor.KeysChanged();
@@ -282,12 +288,12 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     private static int ParseKey(string? name)
     {
         int code = KeyNames.Code(name);
-        if (code == 0 && !string.IsNullOrWhiteSpace(name)) _log?.Info($"MouseLook: actionkey '{name}' is not an SDL key name; nothing bound");
+        if (code == 0 && !string.IsNullOrWhiteSpace(name)) _log?.Info($"MouseLook: actioncam.key '{name}' is not an SDL key name; nothing bound");
         return code;
     }
 
-    /// <summary>The chord that flips the live mode's <c>action</c>: the key or mouse button named by its
-    /// <c>actionkey</c>, fired when no window consumed it and no chord ranked above it (Interact's) wants it.</summary>
+    /// <summary>The chord that flips the live mode's <c>action</c>: the key or mouse button named by
+    /// <c>actioncam.key</c>, fired when no window consumed it and no chord ranked above it (Interact's) wants it.</summary>
     private sealed class ActionToggle : IChordConsumer
     {
         public int Priority => 1;

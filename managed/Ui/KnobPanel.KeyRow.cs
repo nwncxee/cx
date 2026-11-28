@@ -88,7 +88,7 @@ public sealed partial class KnobPanel
     /// <summary>A mouse button while a key row waits: -4 / -5 for the thumb buttons. True when the row took it.</summary>
     public bool KeyButton(int code)
     {
-        if (_keyKnob == null || code is not (-4 or -5)) return false;
+        if (_keyKnob == null || _keyKnob.KeysOnly || code is not (-4 or -5)) return false;
         Choose(KeyNames.Name(code));
         return true;
     }

@@ -135,8 +135,8 @@ public sealed partial class KnobPanel
             // When the player binds ] to Interact
             // Then the row warns that ] already toggles the action camera, and binds it only when the player confirms
             {
-                CameraModes.Chase.ActionKey.Set("]");
                 var (p, _) = Fresh();
+                ActionCam.Key.Set("]");
                 Row r = Wait(p, InteractKnobs.Key);
                 p.Key(']');
                 string? warn = p.KeyWarning;
@@ -188,22 +188,22 @@ public sealed partial class KnobPanel
             // When the player declines
             // Then the Interact row keeps the key it had, and ] still toggles the action camera
             {
-                CameraModes.Chase.ActionKey.Set("]");
                 var (p, _) = Fresh();
+                ActionCam.Key.Set("]");
                 InteractKnobs.Key.Set("F");
                 Wait(p, InteractKnobs.Key);
                 p.Key(']');
                 check.Expect(p.KeyWarning != null, "E69 the ] warning shows");
                 p.DeclineKey();
-                check.Expect(p.KeyWarning == null && InteractKnobs.Key.V == "F" && CameraModes.Chase.ActionKey.V == "]", $"E69 the row keeps F and ] still toggles the action camera ({InteractKnobs.Key.V}, {CameraModes.Chase.ActionKey.V})");
+                check.Expect(p.KeyWarning == null && InteractKnobs.Key.V == "F" && ActionCam.Key.V == "]", $"E69 the row keeps F and ] still toggles the action camera ({InteractKnobs.Key.V}, {ActionCam.Key.V})");
             }
 
             // Given the ] warning is showing
             // When the player confirms
             // Then the Interact row reads ], and pressing ] in play runs Interact and does not toggle the action camera
             {
-                CameraModes.Chase.ActionKey.Set("]");
                 var (p, w) = Fresh();
+                ActionCam.Key.Set("]");
                 uint bag = w.Bag(3f);
                 bool action = MouseLook.Action.V;
                 Wait(p, InteractKnobs.Key);
@@ -221,10 +221,10 @@ public sealed partial class KnobPanel
             // When the player presses ]
             // Then only the row takes it, and the action camera does not toggle
             {
-                CameraModes.Chase.ActionKey.Set("]");
                 var w = InteractWorldDouble.Install();
                 bool action = MouseLook.Action.V;
                 var (p, win) = Live();
+                ActionCam.Key.Set("]");
                 Row r = Press(p, InteractKnobs.Key, out _, out _);
                 check.Expect(p.Waiting(r), "E71 the row waits for a key");
                 bool took = w.PressUi(']');
@@ -291,17 +291,17 @@ public sealed partial class KnobPanel
 
             // Given the settings panel
             // When the player opens the action camera toggle key row
-            // Then it is the text field it is today
+            // Then it waits for a key like the Interact rows
             {
                 var (ip, _) = Fresh();
                 bool keyRowWaits = ip.Waiting(Wait(ip, InteractKnobs.Key));
-                Knob<string> action = CameraModes.Chase.ActionKey;
+                Knob<string> action = ActionCam.Key;
                 var p = new KnobPanel { Category = Array.IndexOf(KnobCategories, action.Group.Category) };
                 p.OpenAt(1280f, 720f, FacePx, body, small);
                 p.Show(action.Group);
                 Row r = Wait(p, action);
-                check.Expect(keyRowWaits && p.Editing && !p.Waiting(r),
-                    $"E75 beside a press-to-bind key row (it waits: {keyRowWaits}), a press on the action camera toggle key row opens it as a text field: editing {p.Editing}, waiting {p.Waiting(r)}");
+                check.Expect(keyRowWaits && !p.Editing && p.Waiting(r),
+                    $"E75 like a press-to-bind key row (it waits: {keyRowWaits}), a press on the action camera toggle key row waits for a key: editing {p.Editing}, waiting {p.Waiting(r)}");
             }
             // Given any key row, an Interact row or a Cursor key row
             // When the player presses a modifier key alone: Shift, Ctrl, Alt or Gui, left or right
