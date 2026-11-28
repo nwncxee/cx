@@ -905,8 +905,7 @@ between Driving and the other one you picked. Each mode keeps its own settings h
 | `<mode>.right` | Right-drag looks around | T | off | U | L | Mouse-look | Hold the right button and drag to orbit; a still right-click still opens the radial menu. |
 | `<mode>.sens` | Sensitivity | S | 0.05–20 × step 0.05 · 1 | U | L | Mouse-look | 1 matches the stock middle-drag. |
 | `<mode>.invert` | Invert vertical | T | off | U | L | Mouse-look | Dragging up tilts the view down. |
-| `<mode>.action` | Action camera | T | off | U | L | Action camera | Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click. Left-click acts on it, a right-click opens its menu. The cursor key frees the cursor; the toggle key switches the camera on and off. |
-| `<mode>.actionkey` | Action camera toggle key | X | `]` | U | L | Action camera | An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing. |
+| `<mode>.action` | Action camera | T | off | U | L | Action camera | Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click. Left-click acts on it, a right-click opens its menu. The cursor key frees the cursor; the toggle key (`actioncam.key`) switches it on and off in whichever mode you are in. |
 | `<mode>.pitchcurve` | Tilt down when zoomed out | S | −10–10 °/m step 0.5 · 0 | A | L | View | Degrees of extra tilt per metre of zoom past the reference distance. Negative lowers the angle instead. 0 leaves the tilt where you put it. |
 | `<mode>.siderun` | Turn keys run sideways | T | off | A | L | Movement | With *Face where the camera looks* on: the turn keys run you sideways instead of turning you and the camera. Locked on a target this is always so. |
 | `<mode>.rate` | Recenter speed | S | 1–720 °/s step 5 · 360 | A | L | Movement | Fastest swing behind your movement; it eases in near the target. |
@@ -935,6 +934,12 @@ mode's master is on. Mouse-look is a per-mode toggle, not a group of its own.
 | free.roll | Roll on entry | S | −180–180 ° step 5 · 0 | A | L | Feel | |
 
 `Leave()` restores FOV when `free.fov` was set.
+
+The same submenu holds group `actioncam` (513, *Action camera*), no master: the one toggle key for every camera mode. It flips the live mode's `<mode>.action` and binds nothing in a mode whose `<mode>.enabled` is off, where that mode's action camera stays off too.
+
+| key | label | kind | range · default | tier | eff | section | help |
+|---|---|---|---|---|---|---|---|
+| actioncam.key | Action camera toggle key | X | `]` | U | L | — | Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing. |
 
 **Targeting** — group `tabtarget` (520). Master = the whole mode; off = stock Tab and stock
 clicks, the lock and any pending preview cast dropped on the off edge. With it on, its cast

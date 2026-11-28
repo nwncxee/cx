@@ -135,7 +135,7 @@ public sealed partial class KnobPanel
             // When the player binds ] to Interact
             // Then the row warns that ] already toggles the action camera, and binds it only when the player confirms
             {
-                CameraModes.Chase.ActionKey.Set("]");
+                ActionCam.Key.Set("]");
                 var (p, _) = Fresh();
                 Row r = Wait(p, InteractKnobs.Key);
                 p.Key(']');
@@ -188,21 +188,21 @@ public sealed partial class KnobPanel
             // When the player declines
             // Then the Interact row keeps the key it had, and ] still toggles the action camera
             {
-                CameraModes.Chase.ActionKey.Set("]");
+                ActionCam.Key.Set("]");
                 var (p, _) = Fresh();
                 InteractKnobs.Key.Set("F");
                 Wait(p, InteractKnobs.Key);
                 p.Key(']');
                 check.Expect(p.KeyWarning != null, "E69 the ] warning shows");
                 p.DeclineKey();
-                check.Expect(p.KeyWarning == null && InteractKnobs.Key.V == "F" && CameraModes.Chase.ActionKey.V == "]", $"E69 the row keeps F and ] still toggles the action camera ({InteractKnobs.Key.V}, {CameraModes.Chase.ActionKey.V})");
+                check.Expect(p.KeyWarning == null && InteractKnobs.Key.V == "F" && ActionCam.Key.V == "]", $"E69 the row keeps F and ] still toggles the action camera ({InteractKnobs.Key.V}, {ActionCam.Key.V})");
             }
 
             // Given the ] warning is showing
             // When the player confirms
             // Then the Interact row reads ], and pressing ] in play runs Interact and does not toggle the action camera
             {
-                CameraModes.Chase.ActionKey.Set("]");
+                ActionCam.Key.Set("]");
                 var (p, w) = Fresh();
                 uint bag = w.Bag(3f);
                 bool action = MouseLook.Action.V;
@@ -221,7 +221,7 @@ public sealed partial class KnobPanel
             // When the player presses ]
             // Then only the row takes it, and the action camera does not toggle
             {
-                CameraModes.Chase.ActionKey.Set("]");
+                ActionCam.Key.Set("]");
                 var w = InteractWorldDouble.Install();
                 bool action = MouseLook.Action.V;
                 var (p, win) = Live();
@@ -295,7 +295,7 @@ public sealed partial class KnobPanel
             {
                 var (ip, _) = Fresh();
                 bool keyRowWaits = ip.Waiting(Wait(ip, InteractKnobs.Key));
-                Knob<string> action = CameraModes.Chase.ActionKey;
+                Knob<string> action = ActionCam.Key;
                 var p = new KnobPanel { Category = Array.IndexOf(KnobCategories, action.Group.Category) };
                 p.OpenAt(1280f, 720f, FacePx, body, small);
                 p.Show(action.Group);

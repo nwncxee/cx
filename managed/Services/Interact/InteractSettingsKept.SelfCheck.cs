@@ -20,7 +20,7 @@ internal static class InteractSettingsKept
         Knob[] knobs =
         {
             InteractKnobs.Key, InteractKnobs.LootKey, InteractKnobs.Loot, InteractKnobs.Sound,
-            CameraModes.Chase.ActionKey, TabTarget.Enabled, DialogKnobs.Enabled,
+            ActionCam.Key, TabTarget.Enabled, DialogKnobs.Enabled,
         };
         string[] were = Array.ConvertAll(knobs, k => k.FormatStored());
         string[] saved = { "G", "H", "0", "gui_select", "[", Flip(were[5]), Flip(were[6]) };

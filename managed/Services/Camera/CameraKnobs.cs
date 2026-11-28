@@ -9,7 +9,7 @@ internal static class CameraKnobs
 {
     internal static void Declare()
     {
-        _ = CameraModes.ByMode; _ = FreeCam.G; _ = TabTarget.G;
+        _ = CameraModes.ByMode; _ = FreeCam.G; _ = ActionCam.G; _ = TabTarget.G;
     }
 
     internal const float FovMin = 10f, FovMax = 120f;
@@ -21,7 +21,7 @@ internal static class CameraKnobs
     {
         var check = new Checker(log);
         Declare();
-        string[] order = { "chase", "topdown", "driving", "free", "tabtarget" };
+        string[] order = { "chase", "topdown", "driving", "free", "actioncam", "tabtarget" };
         int at = -1;
         foreach (string g in order)
         {
@@ -76,7 +76,7 @@ public sealed class CameraModeKnobs
     public readonly KnobGroup G;
     public readonly Knob<bool> Enabled, Drive, Face, SideRun, Recenter;
     /// <summary><see cref="Smooth"/> is <see cref="LagPos"/>, the one panel row for the feel; a set carries the rotation
-    /// and zoom lag along. The mode's User rows are exactly <see cref="KnobGroup.MaxUserRows"/>: a new one must replace one, or show only
+    /// and zoom lag along. The mode's User rows are one under <see cref="KnobGroup.MaxUserRows"/>: a new one fills the last, or shows only
     /// while its switch is on, as Cursor key does under the action camera.</summary>
     public readonly Knob<float> PinYaw, PinPitch, PinDist, Fov, Smooth, LagPos, LagRot, LagZoom, PitchCurve, PitchRef, OffsetX, OffsetY;
     /// <summary>The Movement tuning for the drive and the recenter, per mode: every mode has its own toggles.</summary>
@@ -85,7 +85,7 @@ public sealed class CameraModeKnobs
     public readonly Knob<bool> Look, Right, Invert, Action, AltToggle, HeadTrack, Assist, AutoTarget, Feedback;
     public readonly Knob<float> Sens, HeadYaw, HeadPitch;
     public readonly Knob<int> Threshold, AssistPx;
-    public readonly Knob<string> ActionKey, CursorKey;
+    public readonly Knob<string> CursorKey;
 
     internal CameraModeKnobs(string name, string submenu, int mode, int order, bool moveDefault, bool faceDefault = false)
     {
@@ -153,9 +153,7 @@ public sealed class CameraModeKnobs
                              help: "Pixels of movement before a right press becomes a look instead of a click.");
         G.Section("Action camera");
         Action = G.Toggle("action", "Action camera", false, changed: MouseLookService.ActionChanged,
-                          help: "Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click, so aiming replaces pointing. Left-click acts on it, a right-click opens its menu. Clicking the ground does not walk you there (use the movement keys) and the crosshair never picks your own character. The cursor key (Alt unless you change it) frees the cursor for the game's panels: held, or a tap with the toggle option below. The toggle key switches the camera on and off.");
-        ActionKey = G.Text("actionkey", "Action camera toggle key", "]", changed: MouseLookService.ActionKeyChanged, keys: KeyNames.Binds,
-                           help: "An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing.");
+                          help: "Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click, so aiming replaces pointing. Left-click acts on it, a right-click opens its menu. Clicking the ground does not walk you there (use the movement keys) and the crosshair never picks your own character. The cursor key (Alt unless you change it) frees the cursor for the game's panels: held, or a tap with the toggle option below. The toggle key, under Controls » Camera, switches it on and off in whichever camera mode you are in.");
         CursorKey = G.KeyBind("cursorkey", "Cursor key", changed: MouseLookService.CursorKeysChanged, def: "Alt",
                               help: "Under the action camera, hold this key to free the cursor for the game's panels. Either Alt by default; press a key or thumb button on the row to change it, or clear it to bind nothing.");
         CursorKey.ShowIf = () => Action.V;
@@ -211,6 +209,21 @@ internal static class CameraModes
         TopDown = new CameraModeKnobs("topdown", "Top-down", 1, 501, moveDefault: false);
         Driving = new CameraModeKnobs("driving", "Driving", 2, 502, moveDefault: true);
         ByMode = new[] { Chase, TopDown, Driving };
+    }
+}
+
+/// <summary>The <c>actioncam</c> group, beside the free camera: the one key that switches the action camera of the camera
+/// mode the player is in, so a key set here works in Top Down, the game's default, as well as in Chase Cam.</summary>
+internal static class ActionCam
+{
+    internal static readonly KnobGroup G;
+    internal static readonly Knob<string> Key;
+
+    static ActionCam()
+    {
+        G = KnobGroup.Declare("actioncam", "Controls", "Camera", order: 513, title: "Action camera");
+        Key = G.Text("key", "Action camera toggle key", "]", changed: MouseLookService.ActionKeyChanged, keys: KeyNames.Binds,
+                     help: "Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. An SDL key name (F8, Tab, Backspace, Z...) or Mouse4 / Mouse5 for the thumb buttons. Blank binds nothing.");
     }
 }
 

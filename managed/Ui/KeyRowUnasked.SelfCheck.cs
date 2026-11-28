@@ -41,7 +41,7 @@ public sealed partial class KnobPanel
                 check.Expect(!p.Waiting(r) && InteractKnobs.Key.V == "G", $"U1 G after it binds G ({InteractKnobs.Key.V})");
             }
             {
-                CameraModes.Chase.ActionKey.Set("]");
+                ActionCam.Key.Set("]");
                 KnobPanel p = Fresh();
                 Wait(p, InteractKnobs.Key);
                 p.Key(']');
@@ -56,7 +56,7 @@ public sealed partial class KnobPanel
                     $"U2 Enter binds ] and the row's help is back ({InteractKnobs.Key.V}, '{(after == null ? "" : string.Join(" ", after.Help))}')");
             }
             {
-                CameraModes.Chase.ActionKey.Set("]");
+                ActionCam.Key.Set("]");
                 KnobPanel p = Fresh();
                 Row r = Wait(p, InteractKnobs.Key);
                 p.Key(']');
@@ -66,7 +66,7 @@ public sealed partial class KnobPanel
                 check.Expect(p.KeyBoxText(again) == WaitText, $"U3 the next wait reads '{WaitText}', not the declined ] ('{p.KeyBoxText(again)}')");
             }
             {
-                CameraModes.Chase.ActionKey.Set("]");
+                ActionCam.Key.Set("]");
                 KnobPanel p = Fresh();
                 Row r = Wait(p, InteractKnobs.Key);
                 p.Key(']');
@@ -113,7 +113,7 @@ public sealed partial class KnobPanel
             }
             {
                 InteractWorldDouble.Install();
-                CameraModes.Chase.ActionKey.Set("");
+                ActionCam.Key.Set("");
                 string? clash = KeyClash(InteractKnobs.Key, "Nonesuch");
                 check.Expect(clash == null, $"U7 a name with no key code clashes with nothing, not with an unbound camera toggle ('{clash}')");
             }
