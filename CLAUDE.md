@@ -81,8 +81,7 @@ the cleanup that earned it. Adding a rule means adding its gate in the same chan
 
 - **No decompiled code in the repository, ever.** Read the dump on your own
   machine; write what it shows as prose, symbol names, addresses and constants. A quoted listing,
-  pseudo-C or Ghidra's `param_N`/`iVarN` names in a doc or a comment is the violation, and
-  `tools/no-decompiled.sh` refuses the usual shapes in CI.
+  pseudo-C or Ghidra's `param_N`/`iVarN` names in a doc or a comment is the violation.
 - **Research lives on its work item**: post the findings as a comment on the `CX` item it
   answers, or file one titled "Research: ..." and close it. Never a `docs/` note, never a branch.
 - **A retired name goes on the retired list in the same change.** Retiring a pipeline stage, a mode or a
