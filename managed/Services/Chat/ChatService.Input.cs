@@ -49,6 +49,7 @@ public sealed unsafe partial class ChatService
     /// moves typing to another tab or window swaps the unsent lines (<c>chat.drafts</c>).</summary>
     public static bool OnMouseButton(bool down, int button, int x, int y)
     {
+        if (down && VoiceMenu.Covers(x, y)) return false;
         bool consumed = MouseButton(down, button, x, y);
         if (down) SyncDraftTab();
         return consumed;
@@ -361,7 +362,7 @@ public sealed unsafe partial class ChatService
     /// on others it snaps.</summary>
     public static bool OnMouseWheel(int dy)
     {
-        if (_layout == null || !GameGate.InGame) return false;
+        if (_layout == null || !GameGate.InGame || VoiceMenu.Covers(_lastMx, _lastMy)) return false;
         if (_settings.Open) { _settings.MouseWheel(dy); return true; }   // the panel / its open list scrolls; it draws itself
         GlyphAtlas? atlas = TextRig.Atlas;
         int hitIdx = Wheel(_layout, _lastMx, _lastMy, dy, w => atlas == null ? 0f : WindowAtlas(w, atlas).LineHeight, out float applied);

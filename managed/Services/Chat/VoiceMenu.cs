@@ -8,7 +8,7 @@ using CX.Ui;
 
 namespace CX.Services.Chat;
 
-/// <summary>The voice command menu V opens, drawn by the chatbox: the engine's menu keeps running (its letters,
+/// <summary>The voice command menu (V unless the player rebinds it), drawn by the chatbox: the engine's menu keeps running (its letters,
 /// selection and voice lines), its stock panel is hidden after <c>CQuickChat::Activate</c> and <c>UnHide</c>, and a
 /// <see cref="VoicePanel"/> shows the current category's rows and sends a click to <c>HandleGuiMouseSelection</c>.</summary>
 internal static unsafe class VoiceMenu
@@ -63,9 +63,13 @@ internal static unsafe class VoiceMenu
                                                            && (down ? S.Panel.Press(x, y) : S.Panel.Release(x, y)),
             OnMouseMotion = static (x, y) => S.Panel.Motion(x, y),
             OnMouseWheel = static dy => S.Panel.Wheel(dy),
-            HitTestOverride = static (x, y) => S.Panel.Dragging || S.Panel.Resizing || S.Panel.Hit(x, y),
+            HitTestOverride = static (x, y) => Covers(x, y),
         };
     }
+
+    /// <summary>Whether the menu takes the pointer at the point: over it, or holding a drag or a resize. The chat surfaces,
+    /// walked before it, leave such a press or notch to it.</summary>
+    internal static bool Covers(float x, float y) => S.Panel.Dragging || S.Panel.Resizing || S.Panel.Hit(x, y);
 
     [UnmanagedCallersOnly]
     private static void OnActivate(nint self)

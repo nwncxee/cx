@@ -80,7 +80,7 @@ internal static unsafe class SymbolMap
     /// keyboard capture stays. CX hides the stock voice command panel with it.</summary>
     [Fn("void(CGuiPanel this)")]
     public const string GuiPanelHide = "_ZN9CGuiPanel4HideEv";
-    /// <summary>CQuickChat::Activate() -- V opens the voice command menu at its root and activates its panel. Hooked after,
+    /// <summary>CQuickChat::Activate() -- the quick chat key (V unless rebound) opens the voice command menu at its root and activates its panel. Hooked after,
     /// to hide that panel while the CX chatbox draws the menu.</summary>
     [Fn("void(CQuickChat this)")]
     public const string QuickChatActivate = "_ZN10CQuickChat8ActivateEv";

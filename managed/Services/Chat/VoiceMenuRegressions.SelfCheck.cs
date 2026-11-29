@@ -7,10 +7,10 @@ using static CX.Services.Chat.ChatExamplesKit;
 
 namespace CX.Services.Chat;
 
-/// <summary>The voice command menu's regressions: approved examples QC14, which held before the menu was built (the chat
-/// bar owns the keyboard while the player types), and QC27 and QC32, which held before the dimming and the scroll were
-/// built; a panel the engine deactivated while a category stays set; a resize of the floating window across frames; and a
-/// click on the menu over a stock GUI object.</summary>
+/// <summary>The voice command menu's regressions: approved examples QC14, QC27 and QC32, which held before the menu, the
+/// dimming and the scroll were built; a panel the engine deactivated while a category stays set; a resize across frames;
+/// a click over a stock GUI object; and a click, a wheel notch and a drag let go on the menu over the chat window, with
+/// the chatbox's surfaces registered beneath it as the game registers them.</summary>
 internal static class VoiceMenuRegressions
 {
     private const uint KeyV = 0x76;   // not-an-offset: SDL key code
@@ -29,6 +29,9 @@ internal static class VoiceMenuRegressions
             VoiceMenuKit.Run(check, "notches", NotchesInOneFrame);
             VoiceMenuKit.Run(check, "scrolled", ScrolledMenuEdges);
             VoiceMenuKit.Run(check, "overgui", PressOverStockGui);
+            VoiceMenuKit.Run(check, "overchat", PressOverChatWindow);
+            VoiceMenuKit.Run(check, "wheelchat", WheelOverChatWindow);
+            VoiceMenuKit.Run(check, "dragchat", DragOntoChatWindow);
         }
         finally { ChatService.UseLayout(was); }
         log.Info(check.Ok ? "VoiceMenuRegressions.SelfCheck: passed" : "VoiceMenuRegressions.SelfCheck: FAILED");
@@ -214,6 +217,102 @@ internal static class VoiceMenuRegressions
                      $"a click on a line over a stock GUI object speaks it (outcome {on}, picked {picked})");
         check.Expect(beside == UiInputService.PointerOutcome.Engine && kit.Selected.Count == 1,
                      $"a click beside the menu over a stock GUI object is the game's (outcome {beside})");
+    }
+
+    // Given the voice menu open over the chat window, the chatbox's surfaces registered as the game registers them
+    // When the player clicks one of its lines, and then the chat window beside the menu
+    // Then the line is spoken, and the click beside the menu is the chat window's
+    private static void PressOverChatWindow(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        bool inGame = GameGate.InGame;
+        GameGate.InGame = true;
+        try
+        {
+            ChatService.NewSurfaces();
+            VoiceMenu.NewWindow();
+            kit.PressV();
+            kit.Frames(atlas, 0, 400);
+            kit.Enter(kit.Social);
+            kit.Frame(416, atlas);
+            VoicePanel p = VoiceMenu.Panel;
+            ChatWindow m = ChatService.MainWindow!;
+            var bare = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+            int x = (int)(m.X + m.W / 2f), y = (int)(p.Y + p.H / 2f);
+            bool both = p.Hit(x, y) && x >= m.X && x < m.X + m.W && y >= m.Y && y < m.Y + m.H;
+            UiInputService.PointerOutcome on = UiInputService.RoutePress(UiInputService.SdlButtonLeft, x, y, bare);
+            UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, x, y);
+            int picked = kit.Selected.Count;
+            int bx = (int)(m.X + 2f), by = (int)(m.Y + 2f);
+            bool menuThere = p.Hit(bx, by);
+            UiInputService.PointerOutcome beside = UiInputService.RoutePress(UiInputService.SdlButtonLeft, bx, by, bare);
+            UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, bx, by);
+            check.Expect(both && on == UiInputService.PointerOutcome.Taken && picked == 1,
+                         $"a click on a line over the chat window speaks it (on both {both}, outcome {on}, picked {picked})");
+            check.Expect(!menuThere && beside == UiInputService.PointerOutcome.Taken && kit.Selected.Count == 1,
+                         $"a click on the chat window beside the menu is the chat's (menu there {menuThere}, outcome {beside}, picked {kit.Selected.Count})");
+        }
+        finally { GameGate.InGame = inGame; }
+    }
+
+    // Given the voice menu over the chat window on a short screen, its list longer than it shows, the chatbox's surfaces registered
+    // When the wheel turns down a notch over the menu
+    // Then the menu scrolls
+    private static void WheelOverChatWindow(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        const float vpH = 52f;   // the screen holds two lines
+        bool inGame = GameGate.InGame;
+        GameGate.InGame = true;
+        ChatWindow m = ChatService.MainWindow!;
+        var was = (m.X, m.Y, m.W, m.H);
+        try
+        {
+            ChatService.NewSurfaces();
+            VoiceMenu.NewWindow();
+            m.X = 0f; m.Y = 0f; m.W = 1900f; m.H = 40f;
+            kit.PressV();
+            kit.Frames(atlas, 0, 400, vpH: vpH);
+            kit.Enter(kit.Social);
+            kit.Frame(416, atlas, vpH: vpH);
+            VoicePanel p = VoiceMenu.Panel;
+            UiHost.DispatchMouseMotion((int)(p.X + 40f), (int)(p.Y + p.H / 2f));
+            string before = string.Join(",", VoiceMenuKit.Rows(atlas));
+            UiHost.DispatchMouseWheel(-1);
+            kit.Frame(432, atlas, vpH: vpH);
+            string after = string.Join(",", VoiceMenuKit.Rows(atlas));
+            check.Expect(after != before, $"a wheel notch over the menu on the chat window scrolls the menu (before {before}, after {after})");
+        }
+        finally { (m.X, m.Y, m.W, m.H) = was; GameGate.InGame = inGame; }
+    }
+
+    // Given the voice menu in its own window away from the chat window, the chatbox's surfaces registered
+    // When the player drags it by its title and lets go over the chat window
+    // Then the window stays where it was let go
+    private static void DragOntoChatWindow(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        bool inGame = GameGate.InGame;
+        GameGate.InGame = true;
+        try
+        {
+            ChatService.NewSurfaces();
+            VoiceMenu.NewWindow();
+            ChatKnobs.Voice.Parse("1");
+            ChatKnobs.VoicePlaced.Parse("1");
+            ChatKnobs.VoiceX.Parse("900");
+            ChatKnobs.VoiceY.Parse("40");
+            kit.PressV();
+            kit.Frames(atlas, 0, 400);
+            VoicePanel p = VoiceMenu.Panel;
+            ChatWindow m = ChatService.MainWindow!;
+            int x = (int)(p.X + 20f), y = (int)(p.Y + 2f);
+            int tx = (int)(m.X + m.W / 2f), ty = (int)(m.Y + m.H / 2f);
+            var bare = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+            UiInputService.RoutePress(UiInputService.SdlButtonLeft, x, y, bare);
+            UiHost.DispatchMouseMotion(tx, ty);
+            UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, tx, ty);
+            check.Expect(!p.Dragging && ChatKnobs.VoiceX.V != 900f,
+                         $"a drag let go over the chat window ends there (dragging {p.Dragging}, placed at {ChatKnobs.VoiceX.V})");
+        }
+        finally { GameGate.InGame = inGame; }
     }
 
     private static string Spans(GlyphAtlas atlas)

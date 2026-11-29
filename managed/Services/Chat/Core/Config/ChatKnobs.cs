@@ -36,7 +36,7 @@ internal static class ChatKnobs
                           help: "While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do.");
         Voice = G.Dropdown("voicemenu", "Voice command menu", new[] { VoiceOverlay, VoiceFloating }, VoiceOverlay,
                            new[] { "over the chat window", "in its own window" },
-                           help: "Where the menu V opens shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on.");
+                           help: "Where the voice command menu shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on.");
         VoiceGrow = G.Dropdown("voicegrow", "Voice command menu grows", new[] { VoiceDown, VoiceUp }, VoiceDown,
                                new[] { "down", "up" },
                                help: "In its own window, which way the menu grows when a longer list opens. Up keeps its bottom edge where you put it.");

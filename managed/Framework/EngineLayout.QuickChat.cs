@@ -1,10 +1,10 @@
 namespace CX.Framework;
 
-/// <summary>Rows of <see cref="EngineLayout"/> for the voice command menu V opens: where the client keeps it, the
+/// <summary>Rows of <see cref="EngineLayout"/> for the voice command menu: where the client keeps it, the
 /// category it shows, its panel, and each category's letter, line and children. Alike on both programs.</summary>
 public static unsafe partial class EngineLayout
 {
-    /// <summary>CClientExoAppInternal -&gt; CQuickChat*, the voice command menu V opens. <c>QuickChatActivate</c>
+    /// <summary>CClientExoAppInternal -&gt; CQuickChat*, the voice command menu. <c>QuickChatActivate</c>
     /// (Windows rva 0x6ac600) and <c>UnHideQuickChat</c> (0x6acda0) load it here on both builds.</summary>
     public static readonly int InternalQuickChat = Field<CX.Engine.CQuickChat>("CClientExoAppInternal", "quickChat");
     /// <summary>CQuickChat -&gt; the category the menu shows, null once closed: <c>Activate</c> stores the root,
