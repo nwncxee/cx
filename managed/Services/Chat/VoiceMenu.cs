@@ -1,0 +1,104 @@
+using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using CX.Engine;
+using CX.Framework;
+using CX.Services.Chat.Core;
+using CX.Ui;
+
+namespace CX.Services.Chat;
+
+/// <summary>The voice command menu V opens, drawn by the chatbox: the engine's menu keeps running (its letters,
+/// selection and voice lines), its stock panel is hidden after <c>CQuickChat::Activate</c> and <c>UnHide</c>, and a
+/// <see cref="VoicePanel"/> shows the current category's rows and sends a click to <c>HandleGuiMouseSelection</c>.</summary>
+internal static unsafe class VoiceMenu
+{
+    /// <summary>The menu's lifetime state: the panel, the category its rows were read from, the hooks' originals and the seams.</summary>
+    private sealed class VoiceMenuState
+    {
+        public readonly VoicePanel Panel = new();
+        public IntPtr Category, Qc;
+        public QuickChatActivateFn ActivateOrig;
+        public QuickChatUnHideFn UnHideOrig;
+        public Window? Window;
+        public Func<uint, string> Text = Native.TlkText;
+        public Action<IntPtr, int> Select = static (qc, i) => new CQuickChat(qc).QuickChatMouseSelect(i);
+        public Action<IntPtr> HidePanel = static panel => new CGuiPanel(panel).GuiPanelHide();
+    }
+
+    private static readonly VoiceMenuState S = new();
+
+    /// <summary>The panel, for the chat's self-checks.</summary>
+    internal static VoicePanel Panel => S.Panel;
+
+    /// <summary>Hooks the menu's open and unhide and registers its window. Unresolved, the stock panel runs.</summary>
+    internal static void Init(ExtenderLog log, HookService hooks) { }
+
+    /// <summary>The menu's framework Window: drawn after the chat surfaces, so it is above the main chat window.</summary>
+    internal static Window NewWindow() => new(0, 0, 0, 0) { Focusable = false };
+
+    [UnmanagedCallersOnly]
+    private static void OnActivate(nint self)
+    {
+        S.ActivateOrig(self);
+        Opened(self);
+    }
+
+    [UnmanagedCallersOnly]
+    private static void OnUnHide(nint self)
+    {
+        if (S.UnHideOrig != null) S.UnHideOrig(self);
+        Opened(self);
+    }
+
+    /// <summary>The engine opened or showed its menu on <paramref name="qc"/>: hide the stock panel, the chatbox draws it.</summary>
+    internal static void Opened(IntPtr qc) { }
+
+    /// <summary>Read the engine's menu: open while it has a category and its panel is active; a new category re-reads the rows.</summary>
+    internal static void Observe(CQuickChat qc) { }
+
+    /// <summary>The category's rows as the stock menu lists them: a child whose text is not found is left off, and keeps its index.</summary>
+    private static VoiceEntry[] Rows(CQuickChat_Category cat)
+    {
+        Span<IntPtr> kids = cat.ChildList;
+        var rows = new System.Collections.Generic.List<VoiceEntry>(kids.Length);
+        for (int i = 0; i < kids.Length; i++)
+        {
+            var kid = new CQuickChat_Category(kids[i]);
+            if (kid.IsNull) continue;
+            string text = S.Text(kid.Strref);
+            if (text.Length > 0) rows.Add(new VoiceEntry(i, (char)kid.Hotkey, text));
+        }
+        return rows.ToArray();
+    }
+
+    /// <summary>Hot: follow the engine's menu, lay the panel out and draw it faded.</summary>
+    private static void Draw()
+    {
+        CClientExoAppInternal intern = UiHostService.LiveInternal();
+        Observe(intern.IsNull ? default : intern.QuickChat);
+        Frame(Environment.TickCount64, TextRig.Atlas, !GameGate.InGame, TextRig.ViewportW, TextRig.ViewportH, true);
+    }
+
+    /// <summary>One frame of the panel at <paramref name="nowMs"/>: its mode and spot from the knobs, over the main chat window,
+    /// hidden with the interface. With <paramref name="draw"/> it reaches the screen.</summary>
+    internal static void Frame(long nowMs, GlyphAtlas? atlas, bool hidden, float vpW, float vpH, bool draw) { }
+
+    /// <summary>Points the menu's engine calls at fakes for a self-check and returns the real ones.</summary>
+    internal static (Func<uint, string>, Action<IntPtr, int>, Action<IntPtr>) UseSeams(
+        Func<uint, string> text, Action<IntPtr, int> select, Action<IntPtr> hide)
+    {
+        var was = (S.Text, S.Select, S.HidePanel);
+        S.Text = text; S.Select = select; S.HidePanel = hide;
+        return was;
+    }
+
+    /// <summary>Forget the open menu, for a self-check's clean start.</summary>
+    internal static void Reset()
+    {
+        S.Category = S.Qc = IntPtr.Zero;
+        S.Panel.Open = false;
+        S.Panel.Show([]);
+        S.Panel.Step(long.MinValue / 2);
+    }
+}

@@ -148,6 +148,13 @@ offset	CGuiInGame	dialog	0x70	0x70	# InGameGuiDialog
 offset	CGuiInGame	chatWindow	0x8	0x8	# InGameGuiChatWindow
 offset	CGuiInGame	optionsPanel	0xd8	0xd8	# InGameGuiOptionsPanel
 offset	CGuiPanel	state	0xb8	0xb0	# GuiPanelState
+offset	CClientExoAppInternal	quickChat	0x178	0x178	# InternalQuickChat (CX-780)
+offset	CQuickChat	current	0x8	0x8	# QuickChatCurrent
+offset	CQuickChat	panel	0x10	0x10	# QuickChatPanel
+offset	CQuickChat_Category	hotkey	0x0	0x0	# QuickCatHotkey
+offset	CQuickChat_Category	strref	0x4	0x4	# QuickCatStrref
+offset	CQuickChat_Category	children	0x8	0x8	# QuickCatChildren
+offset	CQuickChat_Category	childCount	0x10	0x10	# QuickCatChildCount
 offset	CGuiMan	vpWidth	0xb8	0xb8	# GuiManVpW
 offset	CGuiMan	vpHeight	0xbc	0xbc	# GuiManVpH
 offset	CGuiMan	mouseX	0xd4	0xd4	# GuiManMouseX
@@ -788,6 +795,9 @@ rva	_ZN20CGuiInGameChatPrompt4ShowEv	0x87cc00	# ChatPromptShow
 rva	_ZN20CGuiInGameChatPrompt8SetFocusE10CExoString	0x87cb30	# ChatPromptSetFocus
 rva	_ZN20CGuiInGameChatPromptC1Ev	0x87abb0	# ChatPromptCtor
 rva	_ZN20CGuiInGameChatWindow13DoSplitScreenEi	0x879560	# ChatWindowDoSplitScreen
+rva	_ZN10CQuickChat8ActivateEv	0x836680	# QuickChatActivate (CX-780)
+rva	_ZN10CQuickChat6UnHideEv	0x836f10	# QuickChatUnHide
+rva	_ZN10CQuickChat23HandleGuiMouseSelectionEi	0x8369e0	# QuickChatMouseSelect
 rva	_ZN10CGuiInGame14ShowChatPromptEv	0x6fb480	# ShowChatPrompt
 rva	_ZN10CGuiInGame29PrepChatPromptForTellToPlayerEP10CNWCPlayer	0x6f9ec0	# PrepChatPromptForTell
 rva	_ZN10CGuiInGame25NotifyServerAboutGuiEventEiijRK6Vector	0x6f9bd0	# NotifyServerGuiEvent

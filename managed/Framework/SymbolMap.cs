@@ -76,6 +76,21 @@ internal static unsafe class SymbolMap
     /// <summary>CGuiPanel::Deactivate(int) -- what vanilla Hide pairs with Activate; undoes the ctor-inlined Show.</summary>
     [Fn("void(CGuiPanel this, int arg)")]
     public const string GuiPanelDeactivate = "_ZN9CGuiPanel10DeactivateEi";
+    /// <summary>CGuiPanel::Hide() -- takes an active panel's model out of its scene and sets the hidden bit; the
+    /// keyboard capture stays. CX hides the stock voice command panel with it.</summary>
+    [Fn("void(CGuiPanel this)")]
+    public const string GuiPanelHide = "_ZN9CGuiPanel4HideEv";
+    /// <summary>CQuickChat::Activate() -- V opens the voice command menu at its root and activates its panel. Hooked after,
+    /// to hide that panel while the CX chatbox draws the menu.</summary>
+    [Fn("void(CQuickChat this)")]
+    public const string QuickChatActivate = "_ZN10CQuickChat8ActivateEv";
+    /// <summary>CQuickChat::UnHide() -- the interface coming back shows the panel again. Hooked after, to hide it again.</summary>
+    [Fn("void(CQuickChat this)")]
+    public const string QuickChatUnHide = "_ZN10CQuickChat6UnHideEv";
+    /// <summary>CQuickChat::HandleGuiMouseSelection(int) -- the stock panel's click: selects the current category's child
+    /// at that index, exactly as its letter does.</summary>
+    [Fn("void(CQuickChat this, int index)")]
+    public const string QuickChatMouseSelect = "_ZN10CQuickChat23HandleGuiMouseSelectionEi";
     /// <summary>CGuiModalPanel::Deactivate(int) -- the panel's Deactivate plus <c>CGuiMan::UnSetModal</c>; all the in-game
     /// Options panel's Resume button (and its Esc key) runs.</summary>
     [Fn("void(IntPtr panel, int arg)")]
@@ -2924,6 +2939,7 @@ internal static unsafe class SymbolMap
         [RiCheckUniformData]         = Nm("?CheckAndUpdateUniformDirtyDataForFrame@RenderInterface@@SAXM@Z"),
         [RiBindBuffer]               = Nm("?BindBuffer@RenderInterface@@SAXII@Z"),
         [GuiPanelDeactivate]         = Nm("?Deactivate@CGuiPanel@@QEAAXH@Z"),
+        [GuiPanelHide]               = Nm("?Hide@CGuiPanel@@QEAAXXZ"),
         [GuiModalPanelDeactivate]    = Nm("?Deactivate@CGuiModalPanel@@QEAAXH@Z"),
         [GuiPanelUnToggleOff]        = Nm("?UnToggleOff@CGuiPanel@@QEAAXXZ"),
         // Portraits: the texture guard keys on the two vftables. Not exported; RVAs from the RTTI type descriptors
@@ -2944,6 +2960,9 @@ internal static unsafe class SymbolMap
         [ChatPromptSetFocus]     = At(),
         [ChatPromptCtor]         = At(),
         [ChatWindowDoSplitScreen]= At(),
+        [QuickChatActivate]      = At(),   // not exported; CQuickChat is client-only (CX-780)
+        [QuickChatUnHide]        = At(),
+        [QuickChatMouseSelect]   = At(),
         [ShowChatPrompt]         = At(),
         [PrepChatPromptForTell]  = At(),
         [NotifyServerGuiEvent]   = At(),

@@ -247,7 +247,7 @@ public sealed unsafe partial class ChatService
 
     /// <summary>Put a line in the local chat store without touching the wire -- command feedback the player
     /// can read while standing in the scene they are tuning. Talk channel so it lands in the default tab.</summary>
-    private static void EchoLocal(string text)
+    internal static void EchoLocal(string text)
     {
         _store.Append(new ChatLine(0x001, "", 0, "", ColorRunParser.Parse(text, engine: false), DateTime.UtcNow, text, GameNow()));
     }
