@@ -63,10 +63,11 @@ public sealed unsafe partial class ChatService
         OnMouseButton = OnMouseButton,
         OnMouseMotion = OnMouseMotion,
         OnMouseWheel = OnMouseWheel,
-        OnKey = OnChatKey,
+        OnKey = (key, mods) => OnChatKey(above, key, mods),
         OnText = InsertUtf8,
         HitTestOverride = (px, py) => MouseOverUi((int)px, (int)py, above),
         PopupOpen = () => PopupOpen(above),
+        EscArea = () => _settings.Open && SettingsAbove() == above ? (_settings.X, _settings.Y, _settings.W, _settings.H) : null,
     };
 
     /// <summary>The above-NUI chat surface's content draw: the frames and settings panel of the windows set above NUI.

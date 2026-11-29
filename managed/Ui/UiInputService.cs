@@ -171,11 +171,11 @@ public sealed unsafe class UiInputService : IExtenderService
                     if (UiHost.HoverToFocus) HoverMoved(mx, my, new AtPointer(GuiPressMask));
                     if (UiHost.DispatchMouseMotion(mx, my))
                     {
-                        // Swallowing motion (a settings panel open, a drag in progress) starves nuklear's own
-                        // feed, which hangs off CExoInput::AddEvent below us -- its mouse position would freeze
-                        // and NuiHovered() would then answer from wherever the pointer last was NOT over us.
-                        // Hand it the motion directly; it is state, not an action, so nothing acts twice.
+                        // Swallowing motion starves both nuklear's feed and CGuiMan's tracked cursor, which hang
+                        // off CExoInput::AddEvent below us: sync both directly so NuiHovered, VanillaGuiAt and the
+                        // software cursor keep tracking while edge-scroll / camera motion stay blocked.
                         if (EngineFn.NkSdlCopyEvent != null) EngineFn.NkSdlCopyEvent(ev);
+                        SyncGuiPointer(mx, my);
                         return 0;
                     }
                     break;
@@ -230,8 +230,9 @@ public sealed unsafe class UiInputService : IExtenderService
             CX.Services.NuiItems.ItemDragService.OnCancel();
             return true;
         }
-        if (key == SdlEscape && !UiHost.AnyKeyboardOwner && !under.NuiEdit && EscClosesNui(under.Nuklear)) return true;
-        return !UiHost.AnyKeyboardOwner && UiHost.DispatchKeyPumpSwallow(key, mods);
+        if (UiHost.AnyKeyboardOwner || under.NuiEdit) return false;
+        if (key == SdlEscape && EscClosesNui(under.Nuklear)) return true;
+        return UiHost.DispatchKeyPumpSwallow(key, mods);
     }
 
     /// <summary>The key-down step at <c>HandleWMKeyDownMessage</c>: CX's windows, then a game edit box's selection keys,
@@ -242,12 +243,14 @@ public sealed unsafe class UiInputService : IExtenderService
     internal static bool RouteKeyDown<T>(uint key, int mods, bool nuiEdit, in T under) where T : struct, IEscUnder
     {
         if (nuiEdit) return false;
-        if (key == SdlEscape && StockFirst(under)) return false;
+        if (key == SdlEscape && StockFirst(under)) return CX.Alloy.Db.EditSelect.OnKey(key, mods);
         return UiHost.DispatchKey(key, mods) || CX.Alloy.Db.EditSelect.OnKey(key, mods);
     }
 
-    /// <summary>Esc is the engine's while a stock modal panel is up or a cutscene plays: the stock client answers it there.</summary>
-    private static bool StockFirst<T>(in T under) where T : struct, IEscUnder => under.StockModal || under.Cutscene;
+    /// <summary>Esc is the engine's while a stock modal panel is up, a cutscene plays, or the engine itself owns
+    /// keyboard mode (voice menu, debug console, vanilla text field) while no CX window owns the keyboard.</summary>
+    private static bool StockFirst<T>(in T under) where T : struct, IEscUnder
+        => under.StockModal || under.Cutscene || (!UiHost.AnyKeyboardOwner && under.EngineKeyboard);
 
     /// <summary>Esc closes the server NUI window drawn over the topmost CX window Esc would close, when that window
     /// draws under NUI. True when one closed; the CX window is left open.</summary>
@@ -260,18 +263,19 @@ public sealed unsafe class UiInputService : IExtenderService
         return top != null && top.Band < UiLayer.AboveNui && EscNui.CloseOver(nuklear, area.X, area.Y, area.W, area.H);
     }
 
-    /// <summary>What an Esc press finds on the engine's side: a stock modal panel up, a cutscene playing, a NUI edit
-    /// box holding the keyboard, and the nuklear context whose NUI windows may draw over CX's. Each is read when asked.</summary>
+    /// <summary>What an Esc press finds on the engine's side: a stock modal panel, a cutscene, engine keyboard mode,
+    /// a NUI edit box holding the keyboard, and the nuklear context. Each is read when asked.</summary>
     internal interface IEscUnder
     {
         bool StockModal { get; }
         bool Cutscene { get; }
         IntPtr Nuklear { get; }
         bool NuiEdit { get; }
+        bool EngineKeyboard { get; }
     }
 
     /// <summary>The engine's answers, settled in advance.</summary>
-    internal readonly record struct EscUnder(bool StockModal, bool Cutscene, IntPtr Nuklear, bool NuiEdit = false) : IEscUnder;
+    internal readonly record struct EscUnder(bool StockModal, bool Cutscene, IntPtr Nuklear, bool NuiEdit = false, bool EngineKeyboard = false) : IEscUnder;
 
     /// <summary>The engine's answers, read from the live client.</summary>
     private readonly struct LiveEsc : IEscUnder
@@ -287,6 +291,7 @@ public sealed unsafe class UiInputService : IExtenderService
         }
         public IntPtr Nuklear => _nuklearGlobal != IntPtr.Zero ? *(IntPtr*)_nuklearGlobal : IntPtr.Zero;
         public bool NuiEdit => NuiEditFocused();
+        public bool EngineKeyboard => KeyboardModeActive();
     }
 
     /// <summary>What the engine's probes find under the pointer at a press, a wheel notch or a motion: a NUI window, a
@@ -470,10 +475,24 @@ public sealed unsafe class UiInputService : IExtenderService
         return UiHost.HitTest(mx, my) != null;
     }
 
+    /// <summary>Map an SDL window-pixel pointer (<paramref name="mx"/>, <paramref name="my"/>) into <c>CGuiMan</c>'s
+    /// bottom-up pixel space, clamped to <c>[0, vp-1]</c> as <c>HandleInputEvent</c> clamps it.</summary>
+    internal static (int X, int Y) GuiPointer(int mx, int my, int vpW, int vpH)
+        => (Math.Clamp(mx, 0, vpW - 1), Math.Clamp(vpH - my, 0, vpH - 1));
+
+    /// <summary>Push a swallowed <c>SDL_MOUSEMOTION</c> straight into <c>CGuiMan::HandleMouseMove</c> so NWN's
+    /// software cursor keeps moving and <see cref="VanillaGuiAt"/> reads the live position.</summary>
+    private static void SyncGuiPointer(int mx, int my)
+    {
+        if (_guiManGlobal == IntPtr.Zero || EngineFn.GuiManHandleMouseMove == null) return;
+        var man = new CGuiMan(*(IntPtr*)_guiManGlobal);
+        if (man.IsNull || man.VpWidth <= 0 || man.VpHeight <= 0) return;
+        (int gx, int gy) = GuiPointer(mx, my, man.VpWidth, man.VpHeight);
+        EngineFn.GuiManHandleMouseMove(man.Ptr, gx, gy);
+    }
+
     /// <summary>The vanilla GUI object under the engine's tracked pointer, or null. Exactly the call the engine's own
-    /// press/wheel handler is about to make, so "would the engine find something" is answered by the engine.
-    /// Acquisition edges only, like <see cref="NuiHovered"/>. ponytail: while our motion handler swallows motion the
-    /// tracked position goes stale; if that bites live, pass fresh=1 with the SDL coords (Y flipped via GuiManVpH).</summary>
+    /// press/wheel handler is about to make, so "would the engine find something" is answered by the engine.</summary>
     private static IntPtr VanillaGuiAt(int mask)
     {
         if (_guiManGlobal == IntPtr.Zero || EngineFn.GuiObjectHitCheck == null) return IntPtr.Zero;

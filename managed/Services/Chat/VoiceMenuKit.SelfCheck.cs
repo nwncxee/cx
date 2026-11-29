@@ -44,6 +44,8 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
     public readonly List<int> Selected = new();
     /// <summary>The panels the stock-panel hide was asked for.</summary>
     public readonly List<IntPtr> HiddenPanels = new();
+    /// <summary>Times <c>CQuickChat::UnHide</c> saw the hidden bit set and turned on engine keyboard mode.</summary>
+    public int UnHideKeyboardOns;
     private readonly (Func<uint, string>, Action<IntPtr, int>, Action<IntPtr>) _was;
 
     public VoiceMenuKit()
@@ -53,7 +55,10 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
         Combat = Category('c', 10, Category('a', 20), Category('h', 21));
         Social = Category('s', 11, Category('g', 30), Category('b', 31), Category('y', 32), Category('n', 33));
         Root = Category('\0', 0, Missing, Combat, Social);
-        _was = VoiceMenu.UseSeams(s => Tlk.TryGetValue(s, out string? t) ? t : "", (_, i) => Selected.Add(i), p => HiddenPanels.Add(p));
+        _was = VoiceMenu.UseSeams(
+            s => Tlk.TryGetValue(s, out string? t) ? t : "",
+            (_, i) => Selected.Add(i),
+            p => { HiddenPanels.Add(p); new CGuiPanel(p).FakeHide(); });
         VoiceMenu.Reset();
     }
 
@@ -78,21 +83,38 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
         Qc.Current = Root;
         SetState(1u);
         VoiceMenu.Opened(Qc.Ptr);
-        SetState(3u);   // what CGuiPanel::Hide leaves on an active panel
     }
 
     /// <summary>The engine picked category <paramref name="c"/>: its letter or a click on it.</summary>
     public void Enter(CQuickChat_Category c) => Qc.Current = c;
 
-    /// <summary>The engine closed the menu: a voice line spoken, or a key that is no entry's letter.</summary>
+    /// <summary>The engine closed the menu: clears Current and runs <c>CGuiPanel::Deactivate</c> (bit 1 only).</summary>
     public void Close()
     {
         Qc.Current = default;
-        SetState(0u);
+        Qc.Panel.FakeDeactivate();
     }
 
     /// <summary>Another screen deactivated the menu's panel (CGuiPanel::Deactivate), leaving its category in place.</summary>
-    public void DeactivatePanel() => SetState(0u);
+    public void DeactivatePanel() => Qc.Panel.FakeDeactivate();
+
+    /// <summary>The engine's <c>CQuickChat::Hide</c> on <c>ToggleOff</c>: hides the panel only while active.</summary>
+    public void EngineHide()
+    {
+        if (Qc.Panel.Active) Qc.Panel.FakeHide();
+    }
+
+    /// <summary>The engine's <c>CQuickChat::UnHide</c> on <c>UnToggleOff</c> (closing Options / HUD toggle / cutscene),
+    /// followed by CX's after-hook: if the hidden bit is set, the engine clears it and turns on keyboard mode.</summary>
+    public void EngineUnHide()
+    {
+        if (Qc.Panel.Hidden)
+        {
+            Qc.Panel.ClearHiddenBit();
+            UnHideKeyboardOns++;
+        }
+        VoiceMenu.Opened(Qc.Ptr);
+    }
 
     private void SetState(uint s) => Qc.Panel.FakeState(s);
 

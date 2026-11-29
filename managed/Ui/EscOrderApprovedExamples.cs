@@ -81,12 +81,16 @@ internal static class EscOrderApprovedExamples
     /// <summary>Whether nuklear would report the window hidden and closed.</summary>
     internal static bool Closed(IntPtr win) => (Flags(win) & HiddenClosed) == HiddenClosed;
 
-    /// <summary>One Esc press in the live order, the pump's step then the key-down hook's, no NUI edit box focused, over
-    /// the nuklear context <paramref name="nui"/>, a stock modal and a cutscene as given. True when CX took it.</summary>
+    /// <summary>One Esc press in the live order: the pump step ahead of <c>CExoInput::AddEvent</c>, then the key-down
+    /// hook when the pump passed it on. True when the engine never receives Esc (swallowed at the pump, or at key-down
+    /// while a CX keyboard owner holds <c>KeyboardMode</c> so <c>AddEvent</c> drops keybinds).</summary>
     internal static bool Press(IntPtr nui = default, bool modal = false, bool cutscene = false)
     {
         var under = new UiInputService.EscUnder(modal, cutscene, nui);
-        return UiInputService.PumpKeyDown(Esc, 0, under) || UiInputService.RouteKeyDown(Esc, 0, false, under);
+        bool owner = UiHost.AnyKeyboardOwner;
+        if (UiInputService.PumpKeyDown(Esc, 0, under)) return true;
+        bool routed = UiInputService.RouteKeyDown(Esc, 0, false, under);
+        return owner && routed;
     }
 
     [SelfCheckSuite(SuitePhase.AfterServices)]
