@@ -211,7 +211,7 @@ public sealed unsafe partial class AlloyRenderer
                      "a blended material on an unfaded object, creature or static, composites every layer");
         check.Expect(OitGrouped(objAlpha: 1f, decal: true, wash: WashWhole), "a ground decal keeps its object");
         check.Expect(OitGrouped(objAlpha: 1f, decal: false, wash: WashSplit), "a split wash's rest keeps its object");
-        check.Expect(OitGrouped(objAlpha: 1f, decal: false, wash: WashGradedPlt), "a graded cloak's rest keeps its object");
+        check.Expect(OitGrouped(objAlpha: 1f, decal: false, wash: WashBody), "a blended body's rest keeps its object");
         check.Expect(!OitGrouped(objAlpha: 1f, decal: false, wash: WashWhole), "a whole wash on a fading tile does not");
         check.Expect(GhostCurve(0.5f, 2f) == 0.75f && GhostCurve(0.25f, 1f) == 0.25f,
                      "a ghost draws as n layers of itself: half at two layers is three quarters, one layer is unchanged");
@@ -869,7 +869,8 @@ public sealed unsafe partial class AlloyRenderer
             // #242: the record this draw reads lives at the OWNERSHIP slot and outlives the frame; the draw
             // order does not, so the draw carries the slot rather than the record.
             _dSlot[n] = i;
-            if (row.Moved && MoverJoins(cls, ShaderFeatures.OutOfPrepass(feat), ContentPrograms.MayMove(feat), Issue.HostedBody(lit, feat)))
+            if (row.Moved && MoverJoins(cls, ShaderFeatures.OutOfPrepass(feat), ContentPrograms.MayMove(feat),
+                                        Issue.HostedBody(lit, feat), _blendDepth && _prepassFeat && lit && !ContentPrograms.OwnDepth(feat)))
                 NoteMoverDraw(n, row.Posed, row.Dangly, MoverDepthOf(cls, ContentPrograms.Cuts(feat)));
             // #287: and the same draw as the cull's source record -- the batch is the one the cut just
             // opened or extended, and its output base is where its compacted run starts.

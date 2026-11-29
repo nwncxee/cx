@@ -170,13 +170,14 @@ internal static class VkTextures
     }
 
     /// <summary>Free about <paramref name="bytes"/> of idle mirrors, least recently drawn first: each one's levels are
-    /// read back to system RAM, and it waits there until a draw asks for it. A name a live record holds is never idle.
+    /// read back to system RAM, and it waits there until a draw asks for it. A name a live record or emitter holds is never idle.
     /// False, every image kept, when nothing was idle or the readback did not land.</summary>
     private static bool EvictIdle(VkTexState t, long bytes)
     {
         VkBackend? vk = t.Dev;
         if (vk == null) return false;
         AlloyRenderer.HoldRecordTextures();
+        EmitterSim.HoldTextures();
         long idleBefore = vk.Frame - 1, freed = 0, at = 0;
         var batch = new List<(Entry E, long At)>();
         while (freed < bytes)

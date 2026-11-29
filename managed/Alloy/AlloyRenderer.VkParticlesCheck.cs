@@ -42,6 +42,20 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(VkPartSampler(true, pass, own) == pass, "particles.sampler on reads every one through the pass's clamp sampler");
         check.Expect(VkPartSampler(false, pass, default) == pass, "the stand-in, which has no sampler of its own, takes the pass's");
 
+        bool? cull = null;
+        check.Expect(VkPartCullMoves(ref cull, true, rebound: true), "the first group sets its cull");
+        check.Expect(!VkPartCullMoves(ref cull, true, rebound: false), "a culled group after a culled group of its class sets nothing");
+        check.Expect(VkPartCullMoves(ref cull, true, rebound: true),
+            "a culled group of the next class sets its cull again: that class's pipeline bind left culling off");
+        check.Expect(VkPartCullMoves(ref cull, false, rebound: false) && cull == false, "a group that draws both faces turns culling off");
+
+        var tLoose = new List<string>();
+        foreach (VkLoose u in t.Loose) tLoose.Add(u.Name);
+        check.Expect(!tLoose.Contains("uAlphaCut") && t.Fs.Contains("layout(push_constant)") && t.Fs.Contains(" float uAlphaCut;"),
+            "the particle stages read their cut from the push block, which the pass pushes per group, not from the loose block");
+        check.Expect(VkPartCut(Particles.VkPunch) == 0.2f && VkPartCut(Particles.VkBlend) < 0f && VkPartCut(Particles.VkAdd) < 0f,
+            "a punch-through group cuts at vanilla's 0.2 and a blended or additive one cuts nothing, so soft smoke keeps its edge");
+
         VkProgramText m = VkPartMotionText();
         check.Expect(m.Error == null, $"the particle velocity stages translate -- {m.Error}");
         check.Expect(m.Vs.Contains("#define CX_MOTION 1\n") && m.Fs.Contains("#define CX_MOTION 1\n")

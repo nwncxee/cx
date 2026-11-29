@@ -92,11 +92,12 @@ public sealed unsafe partial class AlloyRenderer
         return s < _boneSlots && PaletteMoved(in _boneStage.Span[s], in _bonePrevStage.Span[s]);
     }
 
-    /// <summary>Does a moved draw join the sweep: it writes depth -- a blended one only as a content pair's plain blend
-    /// (<paramref name="hosted"/>) -- and no content vertex half of its own (<paramref name="ownVertex"/>) places it
-    /// where the sweep's stock skinning would not.</summary>
-    private static bool MoverJoins(int cls, bool ownDepth, bool ownVertex, bool hosted = false)
-        => (cls == (int)AlloyClass.Opaque || cls == (int)AlloyClass.Cutout || cls == (int)AlloyClass.Blended && hosted)
+    /// <summary>Does a moved draw join the sweep: it writes depth -- a blended one as a content pair's plain blend
+    /// (<paramref name="hosted"/>) or through <see cref="VkBlendDepth"/> (<paramref name="blendDepth"/>) -- and no
+    /// content vertex half of its own (<paramref name="ownVertex"/>) places it where stock skinning would not.</summary>
+    private static bool MoverJoins(int cls, bool ownDepth, bool ownVertex, bool hosted = false, bool blendDepth = false)
+        => (cls == (int)AlloyClass.Opaque || cls == (int)AlloyClass.Cutout
+            || cls == (int)AlloyClass.Blended && (hosted || blendDepth && !ownDepth))
            && !(ownDepth && ownVertex);
 
     /// <summary>The sweep's depth test for a mover of class <paramref name="cls"/> whose content pair may cut its own
@@ -144,6 +145,8 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(MoverJoins((int)AlloyClass.Opaque, ownDepth: false, ownVertex: false), "an opaque part joins the sweep");
         check.Expect(MoverJoins((int)AlloyClass.Cutout, ownDepth: false, ownVertex: false), "a cutout part joins the sweep");
         check.Expect(!MoverJoins((int)AlloyClass.Blended, ownDepth: false, ownVertex: false), "a blended part writes no depth and stays out");
+        check.Expect(MoverJoins((int)AlloyClass.Blended, ownDepth: false, ownVertex: false, blendDepth: true),
+                     "a depth-writing lit blended mover joins the sweep under VkBlendDepth");
         check.Expect(MoverJoins((int)AlloyClass.Blended, ownDepth: true, ownVertex: false, hosted: true),
                      "a content pair's plain blend writes depth and joins the sweep");
         check.Expect(MoverDepthOf((int)AlloyClass.Blended, ownCoverage: false) == CompareOp.Equal, "a blended mover tests EQUAL");

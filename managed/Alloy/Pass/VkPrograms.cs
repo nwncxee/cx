@@ -17,7 +17,7 @@ internal static class VkPrograms
     /// that pass down rather than failing the frame.</summary>
     internal enum Id
     {
-        Fullbright, Lit, LitDeferred, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, Decal, Water, HighlightMask, Motion, Grass,
+        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, Decal, Water, HighlightMask, Motion, Grass,
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
@@ -25,7 +25,7 @@ internal static class VkPrograms
     private const string GlowWrite = "CX_GLOW_WRITE 1";
 
     internal static readonly Id[] All =
-        [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.Depth, Id.DepthKey, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.SkyDome];
+        [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitBlended, Id.Depth, Id.DepthKey, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.SkyDome];
 
     /// <summary>The glow-layer twin of a colour program: the additive class draws through it into the 8-bit
     /// display-space layer.</summary>
@@ -98,10 +98,15 @@ internal static class VkPrograms
                 if (id == Id.FullbrightGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 return (Final(v, log, what, true), Final(f, log, what, true));
             }
-            case Id.Lit or Id.LitDeferred or Id.LitGlow or Id.Decal:
+            case Id.Lit or Id.LitDeferred or Id.LitBlended or Id.LitGlow or Id.Decal:
             {
                 (string v, string f) = LitTexts(log, what);
                 if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
+                else if (id == Id.LitBlended)
+                {
+                    f = Programs.WithoutSunSoft(f);
+                    f = ShaderStages.WithDefine(ShaderStages.WithDefine(f, "CX_NO_HOT 1"), "CX_BLENDED_LIT 1");
+                }
                 else if (id == Id.Decal) f = ShaderStages.WithDefine(f, "CX_DECAL_WRITE 1");
                 else if (id == Id.LitGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 return (Final(v, log, what, false), Final(f, log, what, false));
@@ -150,8 +155,9 @@ internal static class VkPrograms
     }
 
     /// <summary>Does program <paramref name="id"/> draw wash batches, and so take <see cref="WorldDepth.Pull"/>? The
-    /// colour phase's programs and the highlight mask, which tests against their depth; the prepass pushes no pull.</summary>
-    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
+    /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), and the highlight
+    /// mask; the prepass pushes zero pull.</summary>
+    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitBlended or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
 
     /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program translated for Vulkan, from the text
     /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
@@ -248,8 +254,8 @@ internal static class VkPrograms
     }
 
     /// <summary>The programs whose vertex stage takes the wash's pull, written out from the spec: those that draw a
-    /// wash's colour, and the highlight mask that tests against its depth.</summary>
-    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
+    /// wash's colour or blended depth, and the highlight mask that tests against its depth.</summary>
+    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitBlended, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
 
     /// <summary>Every program here, translated and compiled for Vulkan 1.3, its loose block reflected. Oracles:
     /// shaderc's verdict on each stage; the push block's offsets against the hand-written 0, 4 .. 28 its eight

@@ -47,9 +47,27 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(PltClass(O, plt: false, envMapped: false, graded: true) == O, "a plain texture is not opaque");
         check.Expect(PltClass(A, plt: true, envMapped: false, graded: true) == A, "an additive recipe lost its class");
 
-        check.Expect(!WashPulls(WashGradedPlt) && WashSplits(WashGradedPlt), "a graded cloak is pulled toward the eye, or does not split");
+        check.Expect(!WashPulls(WashBody) && WashSplits(WashBody), "a blended body is pulled toward the eye, or does not split");
         check.Expect(WashPulls(WashWhole) && WashPulls(WashSplit) && !WashPulls(0), "a wash stopped pulling, or a body started");
+        check.Expect(BodySplits(plt: false, softAlpha: true, env: false, content: false), "a soft-alpha leaf blends whole, its solid texels lit forward");
+        check.Expect(BodySplits(plt: true, softAlpha: false, env: false, content: false), "a cloak in a graded colour does not split");
+        check.Expect(BodySplits(plt: true, softAlpha: false, env: false, content: true), "a content stage stopped a graded cloak splitting");
+        check.Expect(!BodySplits(plt: false, softAlpha: false, env: false, content: false), "a body with neither a palette nor soft alpha splits");
+        check.Expect(!BodySplits(plt: true, softAlpha: true, env: true, content: false), "an env-mapped body, whose alpha is reflectivity, splits");
+        check.Expect(!BodySplits(plt: false, softAlpha: true, env: false, content: true), "a soft texture under a content stage, which owns its alpha, splits");
         check.Expect(WashSplits(WashSplit) && !WashSplits(WashWhole) && !WashSplits(0), "a split wash stopped splitting, or a whole one started");
+
+        const int SA = Issue.AuroraSrcAlpha, ISA = Issue.AuroraOneMinusSrcAlpha;
+        const byte BL = (byte)AlloyClass.Blended;
+        check.Expect(BodyPrepasses(BL, WashBody, hosted: false, SA, ISA), "a blended leaf's solid interior is not laid in the depth prepass");
+        check.Expect(!BodyPrepasses(BL, WashSplit, hosted: false, SA, ISA), "a pulled split wash lays an unpulled depth its rest blends behind");
+        check.Expect(!BodyPrepasses(BL, WashBody, hosted: true, SA, ISA), "a content pair's body is laid by the plain depth program");
+        check.Expect(!BodyPrepasses(BL, WashBody, hosted: false, SA, Issue.AuroraOne), "an additive body is laid in the depth prepass");
+        check.Expect(!BodyPrepasses(BL, 0, hosted: false, SA, ISA), "a blended part that does not split is laid in the depth prepass");
+        check.Expect(!BodyPrepasses((byte)AlloyClass.Cutout, WashBody, hosted: false, SA, ISA), "a cutout batch still holding a body wash is laid at the solid cut, holing its soft texels");
+        check.Expect(ShaderSource.Get("cx_ownlit_head.glsl").Contains(
+                         $"CX_SOLID_ALPHA = {AlloyClasses.SolidCut.ToString(System.Globalization.CultureInfo.InvariantCulture)};"),
+                     "the prepass's solid cut differs from the colour pass's CX_SOLID_ALPHA, so its Equal draw finds holes");
         return check.Ok;
     }
 }

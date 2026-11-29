@@ -4,6 +4,7 @@ out vec4 frag;
 uniform sampler2D uAccum;
 uniform sampler2D uReveal;
 uniform int uViz;
+uniform int uBlendDepth;
 void main()
 {
     ivec2 p = ivec2(gl_FragCoord.xy);
@@ -18,5 +19,9 @@ void main()
     vec3 c = accum.rgb / max(accum.a, 1e-5);
     if (any(isinf(c)) || any(isnan(c))) c = vec3(0.0);
     frag = vec4(c, reveal);
-    fragReact = CxReactiveAlpha(1.0 - reveal);
+    float cov = clamp(1.0 - reveal, 0.0, 1.0);
+    // With VkBlendDepth active, dense coverage owns the pixel's depth and motion vector, so only semi-transparent
+    // fringes suppress FSR/TAA temporal history.
+    float reactCov = uBlendDepth != 0 ? min(cov, (1.0 - cov) * 2.0) : cov;
+    fragReact = CxReactiveAlpha(reactCov);
 }

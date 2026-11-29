@@ -97,7 +97,7 @@ public sealed unsafe partial class AlloyRenderer
 
         VkIdBegin(vk, w, h, log);
         cl.BeginLabel("prepass"u8);
-        if (!VkPrepass(cl, s, _gOpaqueEnd, vp, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
+        if (!VkPrepass(cl, s, _gBlendEnd, vp, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
         cl.EndLabel();
         if (indirect && _depthPrepass)
         {
@@ -108,7 +108,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 cl.BeginLabel("retest"u8);
                 CullPassVk.RecordRetest(cl);
-                if (!VkPrepass(cl, s, _gOpaqueEnd, vp, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
+                if (!VkPrepass(cl, s, _gBlendEnd, vp, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
                 cl.EndLabel();
             }
         }
@@ -150,7 +150,7 @@ public sealed unsafe partial class AlloyRenderer
         bool cover = VkCoverArm(vk, vp, viewport, log);
         if (!cover) ok &= VkIssue(side, ref b, _gA2cStart, _gOpaqueEnd, plain with { MatchDepth = false }, vp, viewport, near, far, indirect);
         bool washes = _gOpaqueEnd < _gBlendEnd;
-        if (washes) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, plain with { MatchDepth = false, Interior = true }, vp, viewport, near, far, indirect);
+        if (washes) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, plain with { Interior = true }, vp, viewport, near, far, indirect);
         if (!ok) return false;
         Span<ColorAttachment> colors = stackalloc ColorAttachment[ColourTargets];
         Vector3 c = PostChain.LastClear;
@@ -211,11 +211,17 @@ public sealed unsafe partial class AlloyRenderer
 
         cl.BeginLabel("blended"u8);
         bool oit = VkOitArm(vk, w, h, log);
+        VkHandOverReads(cl, s);
+        if (oit)
+        {
+            cl.BeginLabel("oit front depth"u8);
+            VkOitFrontDepth(cl, side, s, w, h, vp, viewport, near, far, indirect);
+            cl.EndLabel();
+        }
         side.Reset();
         arena0 = s.ArenaUsed;
         b = new VkBound { Fmt = -1, Tex = -1 };
         VkPassStart(side, w, h);
-        VkHandOverReads(cl, s);
         var fwd = new VkRange(false, true, false, washes, VkTargets.Forward, false, VkDecalSkip);
         // the layer's readers are done with the blended range: additive takes it as GL does after DecalLayer.End
         VkRange add = fwd with { DepthMask = false, Decal = DecalLayer.ModeNone };
@@ -227,8 +233,12 @@ public sealed unsafe partial class AlloyRenderer
                           vp, viewport, near, far, indirect);
             s.Oit = false;
             if (!ok) return false;
+            cl.BeginLabel("oit accum"u8);
             VkOitFlush(cl, side, s, arena0);
+            cl.EndLabel();
+            cl.BeginLabel("oit resolve"u8);
             if (!VkOitResolve(cl, side, s, w, h, log)) return false;
+            cl.EndLabel();
             side.Reset();
             arena0 = s.ArenaUsed;
             b = new VkBound { Fmt = -1, Tex = -1 };
@@ -248,7 +258,9 @@ public sealed unsafe partial class AlloyRenderer
         if (!ok) return false;
         colors[0] = new ColorAttachment(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default);
         var forward = new RenderPassDesc(colors[..1], new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear));
+        cl.BeginLabel("hosted and depth"u8);
         VkFlushPass(cl, side, arena0, in forward);
+        cl.EndLabel();
         cl.EndLabel();
         if (water)
         {
@@ -477,10 +489,11 @@ public sealed unsafe partial class AlloyRenderer
             VkProg plain = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
             for (int g = 0; g < groups; g++)
             {
-                if (!FeatPrepassable(g) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
+                bool solid = SolidPrepassable(g);
+                if (!(solid || FeatPrepassable(g)) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
                 VkProg? p = ContentPrograms.OwnDepth(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
                 if (p == null) continue;
-                push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
+                push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_gCls[g]);
                 if (!VkBatch(side, ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, ref push, vp,
                              viewport, near, far, phase, indirect)) continue;
                 _gPrepassed[g] = true;
@@ -533,10 +546,10 @@ public sealed unsafe partial class AlloyRenderer
             if (r.Interior && !split) continue;
             bool deferred = lit && r.Gbuf && (!content || ContentPrograms.HasDeferred(_gFeat[g])) && (viz == 0 || viz == VizLightFrom)
                             && !_capturing && (g < _gOpaqueEnd || r.Interior);
+            bool blend = AlloyClasses.Blends(cls) && !r.Interior;
             // ponytail: a content pair's additive batch writes its linear colour into the glow layer; a glow variant of the pair is the upgrade
             VkProg p = (content ? VkContent(_gFeat[g], deferred ? ContentVariant.Deferred : ContentVariant.Forward) : null)
-                       ?? s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow)]!;
-            bool blend = AlloyClasses.Blends(cls) && !r.Interior;
+                       ?? s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!;
             int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
             bool equal = r.MatchDepth && _gPrepassed[g];
             bool wash = WashPulls(_gWash[g]) && !equal;
@@ -559,10 +572,14 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The colour program a batch with no content pair draws through: the glow layer's twin there.</summary>
-    private static VkPrograms.Id VkPlainProgram(bool lit, bool deferred, bool glow)
+    /// <summary>The colour program a batch with no content pair draws through: the glow layer's twin there, and the lean
+    /// blended variant on the blended pass.</summary>
+    private static VkPrograms.Id VkPlainProgram(bool lit, bool deferred, bool glow, bool blended = false)
     {
-        VkPrograms.Id id = lit ? deferred ? VkPrograms.Id.LitDeferred : VkPrograms.Id.Lit : VkPrograms.Id.Fullbright;
+        VkPrograms.Id id = !lit ? VkPrograms.Id.Fullbright
+                         : deferred ? VkPrograms.Id.LitDeferred
+                         : blended && !glow ? VkPrograms.Id.LitBlended
+                         : VkPrograms.Id.Lit;
         return glow ? VkPrograms.Glow(id) : id;
     }
 

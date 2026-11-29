@@ -297,6 +297,7 @@ internal static unsafe partial class EmitterSim
         ParticleUploadExamples(log);
         DetonateExamples(log);
         NoTextureSelfCheck(log);
+        HoldSelfCheck(log);
 
         Reset();
         log.Info(check.Ok ? "EmitterSim.SelfCheck: passed" : "EmitterSim.SelfCheck: FAILED");

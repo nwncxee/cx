@@ -53,8 +53,8 @@ public sealed unsafe partial class AlloyRenderer
     /// decal folds its plain albedo, and the surface it lies on runs its own body over it.</summary>
     internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env)
         => (rf & RecipeFlag.HintBlended) != 0
-           && (rf & (RecipeFlag.Lit | RecipeFlag.FacesUp)) == (RecipeFlag.Lit | RecipeFlag.FacesUp)
-           && (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh)) == 0
+           && (rf & (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)) == (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)
+           && (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh | RecipeFlag.Fades)) == 0
            && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static
            && DrawRecipe.Src(recipe) == DrawRecipe.BlendSrcAlpha && DrawRecipe.Dst(recipe) == DrawRecipe.BlendInvSrcAlpha
            && (DrawRecipe.Slots(recipe) & IllumBit) == 0 && !env
@@ -85,24 +85,39 @@ public sealed unsafe partial class AlloyRenderer
     /// draws solid with the cutouts and whose graded rest blends.</summary>
     internal const byte WashWhole = 1, WashSplit = 2;
 
-    /// <summary>Not a wash: a palette part wearing a graded colour (<see cref="PltClass"/>), split like
-    /// <see cref="WashSplit"/> -- solid interior, blended rest -- but a body, so it keeps its depth and its test.</summary>
-    internal const byte WashGradedPlt = 3;
+    /// <summary>Not a wash: a blended body (<see cref="BodySplits"/>), split like <see cref="WashSplit"/> -- solid
+    /// interior, blended rest -- but kept at its depth and under its test.</summary>
+    internal const byte WashBody = 3;
 
     /// <summary>Is an <c>_oWash</c> value a wash, pulled toward the eye and maybe drawn without the depth test?</summary>
     internal static bool WashPulls(byte wash) => wash is WashWhole or WashSplit;
 
     /// <summary>Does an <c>_oWash</c> value draw its fully covered texels solid ahead of a blended rest?</summary>
-    internal static bool WashSplits(byte wash) => wash is WashSplit or WashGradedPlt;
+    internal static bool WashSplits(byte wash) => wash is WashSplit or WashBody;
 
-    /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, or <see cref="WashGradedPlt"/> for a
-    /// palette part that blends.</summary>
+    /// <summary>Does a blended body that is no wash or decal draw its fully covered texels solid, deferred-lit and writing
+    /// depth? A palette part wearing a graded colour does, and so does a texture whose own alpha blends it (vanilla's
+    /// <c>HasAlpha</c>): only its edges pay the blend. Never an env-mapped one, whose alpha is reflectivity, nor a
+    /// soft texture under a content stage, which owns its alpha.</summary>
+    internal static bool BodySplits(bool plt, bool softAlpha, bool env, bool content) => !env && (plt || softAlpha && !content);
+
+    /// <summary>Does the depth prepass lay a split's solid interior, so its G-buffer draw shades each pixel once where
+    /// leaves overlap? A blended body of the plain program does; a pulled wash, a content pair, and a batch drawn
+    /// in another class (a slot reclassified mid-frame keeps its wash for that frame) do not.</summary>
+    internal static bool BodyPrepasses(byte cls, byte wash, bool hosted, int src, int dst)
+        => cls == (byte)AlloyClass.Blended && !hosted && !WashPulls(wash)
+           && Issue.SplitsSolid(wash, twin: false, decal: false, src, dst);
+
+    /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, or <see cref="WashBody"/> where
+    /// <see cref="BodySplits"/> says so.</summary>
     private static byte DbWashOf(int part, int recipe, bool washes, byte cls, bool decal)
     {
         byte w = DbWashMode(washes, cls, decal);
         if (w != 0 || decal || cls != (byte)AlloyClass.Blended) return w;
         TexId diffuse = DbTexOf(part, recipe, 0);
-        return TexRegistry.KindOf(diffuse) == TexKind.Plt && !DbEnvMapped(part, diffuse) ? WashGradedPlt : w;
+        bool soft = (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0;
+        return BodySplits(TexRegistry.KindOf(diffuse) == TexKind.Plt, soft, DbEnvMapped(part, diffuse),
+                          ShaderFeatures.IsContent(DrawRecipe.Feat(recipe))) ? WashBody : w;
     }
 
     /// <summary>Name a slot's wash in the log once its diffuse is measured -- before that its class is the
@@ -117,6 +132,8 @@ public sealed unsafe partial class AlloyRenderer
     private static string DbDecalWhyNot(int recipe, RecipeFlag rf, ObjFlag of, bool lit, bool env)
         => (rf & RecipeFlag.HintBlended) == 0 ? "no transparencyhint that would blend it"
          : (rf & RecipeFlag.FacesUp) == 0 ? "its normals do not face up"
+         : (rf & RecipeFlag.Wash) == 0 ? "not a single sheet"
+         : (rf & RecipeFlag.Fades) != 0 ? "tilefades"
          : !lit || (rf & RecipeFlag.Lit) == 0 ? "unlit"
          : (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh)) != 0 ? "posed or morphed"
          : (of & (ObjFlag.Static | ObjFlag.Sky)) != ObjFlag.Static ? "not a static object"
@@ -301,13 +318,15 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="ChartVaoBit"/> so it cannot collide with either engine-mode arena bit.</summary>
     internal const int DbArenaVaoBit = 1 << 22;
 
-    /// <summary>The slot's class: <see cref="DbClass"/>'s, except that an opaque PLT on an instance with no env map
-    /// is a cutout, or blended where it wears a graded colour (<see cref="PltClass"/>). <c>Material::GetIsOpaque</c> @0x4c6190 answers opaque for an env-mapped gob without asking the
-    /// texture; without one it asks <c>HasAlpha</c>, which every PLT answers yes (alpha mean 0.5), so the palette
-    /// alpha is coverage there -- palette row 61 is alpha 0 throughout, the "ragged cloak" colour.</summary>
+    /// <summary>The slot's class: <see cref="DbClass"/>'s, but an env-mapped instance takes <see cref="AlloyClasses.EnvClass"/>, and an
+    /// opaque PLT with no env map cuts, or blends where it wears a graded colour (<see cref="PltClass"/>). <c>Material::GetIsOpaque</c>
+    /// @0x4c6190 answers opaque for an env-mapped gob unasked; else it asks <c>HasAlpha</c>, which every PLT answers yes
+    /// (alpha mean 0.5), so the palette alpha is coverage -- palette row 61 is alpha 0 throughout, the "ragged cloak" colour.</summary>
     private static byte DbClsOf(int part, int recipe, bool wash, bool decal)
     {
         byte cls = DbClass(recipe, wash, decal);
+        if (!wash && !decal)
+            cls = AlloyClasses.EnvClass(cls, (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0, SceneDb.PartEnvMapped(part));
         if (cls != (byte)AlloyClass.Opaque) return cls;
         TexId diffuse = DbTexOf(part, recipe, 0);
         // ponytail: the shadow keeps the solid silhouette -- the caster cut samples the pair texture, whose alpha
@@ -581,7 +600,7 @@ public sealed unsafe partial class AlloyRenderer
         switch (TexRegistry.Coverage(id))
         {
             case TexCoverage.Opaque: break;                             // a slab: the solid stage
-            case TexCoverage.Blended: holes = 1f; graded = 1f; break;    // #363's glass, through the dither
+            case TexCoverage.Blended when !TexRegistry.TxiPunchthrough(id): holes = 1f; graded = 1f; break;    // #363's glass, through the dither
             default: holes = 1f; break;                                 // Cutout, and Unknown taken as one
         }
         return true;

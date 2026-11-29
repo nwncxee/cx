@@ -1,0 +1,1 @@
+sleep:12000;shot:@SHOTS@/both.png;sleep:12000;shot:@SHOTS@/front.png;sleep:12000;shot:@SHOTS@/back.png;sleep:12000;shot:@SHOTS@/none.png

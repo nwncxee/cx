@@ -29,7 +29,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly PipelineId[] Pipes = new PipelineId[3];
         public SamplerId Samp;
         public CommandList? Side;
-        public int View = -1, Proj = -1, Eye = -1, Cut = -1, Add = -1, React = -1, Lit = -1, Emis = -1, Viz = -1, Soft = -1;
+        public int View = -1, Proj = -1, Eye = -1, Add = -1, React = -1, Lit = -1, Emis = -1, Viz = -1, Soft = -1;
         public int SunMedia = -1, LocalMedia = -1, Cubes = -1;
         /// <summary>The velocity arm: the same stages with the motion define, re-issuing this frame's groups.</summary>
         public VkProg? Motion;
@@ -125,17 +125,16 @@ public sealed unsafe partial class AlloyRenderer
             if (g.Parts == 0 || Particles.VkInGlow(g.Cls) != additive) continue;
             PipelineId pipe = s.Pipes[g.Cls];
             if (pipe.IsNull) continue;
-            if (g.Cls != cls)
+            bool rebound = g.Cls != cls;
+            if (rebound)
             {
                 cls = g.Cls;
                 side.SetPipeline(pipe);
                 side.SetDepthState(VkPartDepth(cls));
             }
-            if (cull != g.Cull)
-            {
-                cull = g.Cull;
+            if (VkPartCullMoves(ref cull, g.Cull, rebound))
                 side.SetRasterState(new RasterState(g.Cull ? CullMode.Back : CullMode.None));
-            }
+            VkPartPushCut(side, cls);
             bool groupLit = lit && cls == Particles.VkBlend;
             int loose = VkPartBlock(s, v, p, eye, g, groupLit, soft, viewport, near, far);
             int pass = groupLit ? VkArenaPass() : -1;
@@ -146,6 +145,27 @@ public sealed unsafe partial class AlloyRenderer
             drew++;
         }
         return drew;
+    }
+
+    /// <summary>A class's alpha cut: GL's fAlphaDiscardValue, 0.2 for punch-through and off for every other.</summary>
+    internal static float VkPartCut(int cls) => cls == Particles.VkPunch ? Particles.VkPunchCut : Particles.VkNoCut;
+
+    /// <summary>A group's cut into the push block, where the translation puts uAlphaCut: a loose-block write would land
+    /// nowhere, and the stage would discard by whatever cut the frame's last batch pushed (0.2 hard-cuts soft smoke).</summary>
+    private static void VkPartPushCut(CommandList side, int cls)
+    {
+        var push = new VkBatchPush { AlphaCut = VkPartCut(cls) };
+        side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
+    }
+
+    /// <summary>Does a group set its cull? When it differs from the one last set, and after every pipeline bind: the bind
+    /// restates the pipeline's own raster state, which culls nothing, so the cull set before it is gone.</summary>
+    internal static bool VkPartCullMoves(ref bool? cull, bool groupCull, bool rebound)
+    {
+        if (rebound) cull = null;
+        if (cull == groupCull) return false;
+        cull = groupCull;
+        return true;
     }
 
     /// <summary>One group's loose block, as GL's pass sets its terms: the camera, the fog, the class's cut and blend
@@ -162,7 +182,6 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(s.Proj, *proj);
             LooseBlock.Set(s.Eye, [eye.X, eye.Y, eye.Z]);
             UploadFog(p.F);
-            LooseBlock.Set(s.Cut, g.Cls == Particles.VkPunch ? Particles.VkPunchCut : Particles.VkNoCut);
             LooseBlock.Set(s.Add, Particles.VkInGlow(g.Cls) ? 1 : 0);
             LooseBlock.Set(s.React, Particles.VkFeedsUpscaler(g.Cls, PostChain.Jittered) ? 1 : 0);
             LooseBlock.Set(s.Lit, lit ? 1 : 0);
@@ -265,7 +284,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Resolve(p.Names, () =>
             {
                 s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Eye = LooseBlock.Loc("uEye");
-                s.Cut = LooseBlock.Loc("uAlphaCut"); s.Add = LooseBlock.Loc("uAdditive"); s.React = LooseBlock.Loc("uReactOn"); s.Lit = LooseBlock.Loc("uLit");
+                s.Add = LooseBlock.Loc("uAdditive"); s.React = LooseBlock.Loc("uReactOn"); s.Lit = LooseBlock.Loc("uLit");
                 s.Emis = LooseBlock.Loc("uEmissive"); s.Viz = LooseBlock.Loc("uViz"); s.Soft = LooseBlock.Loc("uSoftOn");
                 s.SunMedia = LooseBlock.Loc("uSunMedia"); s.LocalMedia = LooseBlock.Loc("uLocalMedia");
                 s.Cubes = LooseBlock.Loc("uLocalCubes");

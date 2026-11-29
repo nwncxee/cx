@@ -93,14 +93,13 @@ internal static unsafe class MipChain
     private static void Build(ReadOnlySpan<byte> rgba, int w, int h, Span<byte> chain)
     {
         ReadOnlySpan<Rgba8> top = MemoryMarshal.Cast<byte, Rgba8>(rgba);
-        int kept = 0;
-        bool binary = true;
+        int kept = 0, soft = 0;
         foreach (Rgba8 t in top)
         {
-            if (t.A <= Hole) continue;
-            kept++;
-            if (t.A < TexCoverageOf.OpaqueAt) binary = false;
+            if (t.A > Hole) kept++;
+            if (t.A > TexCoverageOf.CutoutAt && t.A < TexCoverageOf.OpaqueAt) soft++;
         }
+        bool binary = !TexCoverageOf.IsSoft(soft, top.Length);
         double share = (double)kept / top.Length;
         int* lw = stackalloc int[MaxLevels], lh = stackalloc int[MaxLevels];
         long* off = stackalloc long[MaxLevels];

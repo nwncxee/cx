@@ -410,8 +410,8 @@ internal static partial class DrawRecipe
     /// <summary>Is recipe <paramref name="r"/> water by its content: a declared water mesh or a bumpy-shiny diffuse,
     /// whether or not <c>g_nEnableBumpyWater</c> has the renderer draw it as water?</summary>
     internal static bool WaterContent(int r) => _declWater[r] || TexRegistry.BumpyShiny(Tex(r, 0));
-    /// <summary>The diffuse measured GRADED alpha (<see cref="TexCoverage.Blended"/>): a soft edge, not a punch-through.</summary>
-    internal static bool Graded(int r) => TexRegistry.Coverage(new TexId(_texId[r * TexSlots])) == TexCoverage.Blended;
+    /// <summary>The diffuse's alpha blends (<see cref="TexRegistry.Graded"/>): a soft edge, not a punch-through.</summary>
+    internal static bool Graded(int r) => TexRegistry.Graded(new TexId(_texId[r * TexSlots]));
     /// <summary>The diffuse's coverage is measured, so <see cref="Cls"/> is no longer the conservative guess.</summary>
     internal static bool Measured(int r) => TexRegistry.Coverage(new TexId(_texId[r * TexSlots])) != TexCoverage.Unknown;
     internal static RecipeFlag Flags(int r) => _flags[r];
@@ -529,16 +529,12 @@ internal static partial class DrawRecipe
         TexCoverage cov = TexRegistry.Coverage(diffuse);
         bool opaque = cov == TexCoverage.Opaque;
         bool water = _declWater[r] || (PartTable.BumpyWaterOn && TexRegistry.BumpyShiny(diffuse));
-        // MEASURED alpha decides opaque-or-not and NOTHING else. Blending is a DECLARED thing: the engine's
-        // Material::GetIsOpaque @0x4c6190 reads the material's own `transparency`, an env map and a
-        // non-default destination blend, and only then asks the diffuse whether it has alpha at all -- and
-        // the answer to that last question lands a part in the alpha-TESTED bucket, which is also where the
-        // engine path puts it (AlloyCensus passes the material's transparency keyword and the part's alpha,
-        // never a texture measurement). Reading "this texture has fractional alpha" as "blend it" made every
-        // equipped weapon and shield translucent: an NWN weapon's diffuse alpha is a REFLECTIVITY mask for
-        // its environment map (w_metal_tex.txi: `envmaptexture TTR01__ref01`, 80% of its texels graded;
-        // ashlw_031: a tenth of them at 164), and vanilla answers OPAQUE for an env-mapped material outright
-        // -- GetIsOpaque returns the HasEnvMap flag itself and never looks at the texture.
+        // ADR-0065: a soft-alpha diffuse blends, as CAurTexture::HasAlpha @0x484630 (alpha mean below 1) has
+        // Material::GetIsOpaque @0x4c6190 answer. An env map's alpha is REFLECTIVITY (w_metal_tex.txi:
+        // envmaptexture TTR01__ref01), and GetIsOpaque answers opaque for an env-mapped material without asking
+        // the texture -- reading it as coverage once made every equipped weapon translucent. The instance's own
+        // env map is the slot's half: AlloyRenderer.DbClsOf. A .txi blending punchthrough draws unblended: a cutout.
+        bool soft = TexRegistry.Graded(diffuse) && !TexRegistry.EnvMapped(diffuse);
         // CX-189: NWN_ALPHA_MODE 2 is the author saying "coverage, not blending" -- a declared transparency
         // on the same material is the vanilla fallback for clients without it, so it does not make this
         // blended. CX-224: nor does the measured diffuse make it opaque -- the classifier's own coverage term.
@@ -546,7 +542,7 @@ internal static partial class DrawRecipe
         // whatever class the material lands in, and its depth twin makes the same one in the prepass.
         return AlloyClasses.Of(water: water, additive: additive, opaque: opaque,
                                declaredTransparent: declared,
-                               alphaBelowOne: false, coverage: _coverage[r], stageBlends: _stageBlend[r]);
+                               alphaBelowOne: soft, coverage: _coverage[r], stageBlends: _stageBlend[r]);
     }
 
     /// <summary>Does this material blend an alpha its own stage writes? The <c>.mtr</c> declares <c>transparency</c>,
@@ -637,6 +633,8 @@ internal static partial class DrawRecipe
         if (hintAdditive || TexRegistry.TxiDecal(d)) _flags[r] &= ~RecipeFlag.Lit;
         else _flags[r] |= RecipeFlag.Lit;
         _cls[r] = (byte)ClassOf(r, additive, false);
+        if (AlloyClasses.SoftAlphaOnly((AlloyClass)_cls[r], _stageBlend[r])) _flags[r] |= RecipeFlag.SoftAlpha;
+        else _flags[r] &= ~RecipeFlag.SoftAlpha;
         if (hinted && ClassOf(r, additive, true) == AlloyClass.Blended) _flags[r] |= RecipeFlag.HintBlended;
         else _flags[r] &= ~RecipeFlag.HintBlended;
         if (AlloyClasses.Covers(_cls[r], _coverage[r])) _flags[r] |= RecipeFlag.Coverage;
@@ -912,10 +910,65 @@ internal static partial class DrawRecipe
         return true;
     }
 
-    /// <summary>A sheet laid over another surface, judged off the triangles whatever their authored normals say:
-    /// every triangle within <see cref="UpCos"/> of horizontal, or of the first triangle's plane -- a decal hung
-    /// on a wall is as much a sheet as one on the floor, and a merged static has its node orientation baked in.</summary>
-    internal static bool IsSheet(MeshDef mesh) => Within(mesh, Vector3.UnitZ) || Within(mesh, FirstAxis(mesh));
+    /// <summary>A single sheet laid over another surface, judged off the triangles whatever their authored normals say:
+    /// every triangle within <see cref="UpCos"/> of horizontal, or of the first triangle's plane, and not stacked in
+    /// vertical layers as a tree crown is.</summary>
+    internal static bool IsSheet(MeshDef mesh)
+        => (Within(mesh, Vector3.UnitZ) || Within(mesh, FirstAxis(mesh))) && !Layered(mesh);
+
+    /// <summary>Vertical gap (metres) above which two XY-overlapping triangles read as stacked canopy layers rather
+    /// than a single draped surface.</summary>
+    private const float LayerGap = 0.20f;
+
+    /// <summary>Does <paramref name="mesh"/> stack triangles vertically over one another in XY (e.g. a multi-tier tree
+    /// crown whose normals all face up)? A single draped ground decal, even over a hill, has no triangle sitting above
+    /// another at the same XY.</summary>
+    internal static bool Layered(MeshDef mesh)
+    {
+        uint[] ix = mesh.Indices;
+        Vector3[] p = mesh.Positions;
+        if (ix.Length < 6 || p.Length < 3) return false;
+        float minZ = float.MaxValue, maxZ = float.MinValue;
+        for (int i = 0; i < p.Length; i++)
+        {
+            float z = p[i].Z;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
+        }
+        if (maxZ - minZ <= LayerGap) return false;
+        int tris = ix.Length / 3;
+        int stride = (tris > 128 ? tris / 128 : 1) * 3;
+        for (int a = 0; a + 2 < ix.Length; a += stride)
+        {
+            uint i0 = ix[a], i1 = ix[a + 1], i2 = ix[a + 2];
+            if (i0 >= p.Length || i1 >= p.Length || i2 >= p.Length) continue;
+            Vector3 p0 = p[i0], p1 = p[i1], p2 = p[i2];
+            float cx = (p0.X + p1.X + p2.X) * (1f / 3f);
+            float cy = (p0.Y + p1.Y + p2.Y) * (1f / 3f);
+            float cz = (p0.Z + p1.Z + p2.Z) * (1f / 3f);
+            for (int b = 0; b + 2 < ix.Length; b += stride)
+            {
+                if (a == b) continue;
+                uint j0 = ix[b], j1 = ix[b + 1], j2 = ix[b + 2];
+                if (j0 >= p.Length || j1 >= p.Length || j2 >= p.Length) continue;
+                Vector3 q0 = p[j0], q1 = p[j1], q2 = p[j2];
+                float qzMin = MathF.Min(q0.Z, MathF.Min(q1.Z, q2.Z));
+                float qzMax = MathF.Max(q0.Z, MathF.Max(q1.Z, q2.Z));
+                if (cz >= qzMin - LayerGap && cz <= qzMax + LayerGap) continue;
+                float d1 = (cx - q1.X) * (q0.Y - q1.Y) - (q0.X - q1.X) * (cy - q1.Y);
+                float d2 = (cx - q2.X) * (q1.Y - q2.Y) - (q1.X - q2.X) * (cy - q2.Y);
+                float d3 = (cx - q0.X) * (q2.Y - q0.Y) - (q2.X - q0.X) * (cy - q0.Y);
+                if ((d1 < 0f || d2 < 0f || d3 < 0f) && (d1 > 0f || d2 > 0f || d3 > 0f)) continue;
+                float denom = (q1.Y - q2.Y) * (q0.X - q2.X) + (q2.X - q1.X) * (q0.Y - q2.Y);
+                if (MathF.Abs(denom) <= 1e-8f) continue;
+                float w0 = ((q1.Y - q2.Y) * (cx - q2.X) + (q2.X - q1.X) * (cy - q2.Y)) / denom;
+                float w1 = ((q2.Y - q0.Y) * (cx - q2.X) + (q0.X - q2.X) * (cy - q2.Y)) / denom;
+                float qz = w0 * q0.Z + w1 * q1.Z + (1f - w0 - w1) * q2.Z;
+                if (MathF.Abs(cz - qz) > LayerGap) return true;
+            }
+        }
+        return false;
+    }
 
     /// <summary>The unit normal of the mesh's first non-degenerate triangle, zero for none.</summary>
     private static Vector3 FirstAxis(MeshDef mesh)
@@ -968,6 +1021,9 @@ internal enum RecipeFlag : ushort
     None = 0,
     /// <summary>The engine would draw this part LIT (it is not lightmapped into its own vertices).</summary>
     Lit = 1 << 0,
+    /// <summary>The recipe blends for its diffuse's soft alpha alone (ADR-0065), so an env map the game names on the
+    /// instance makes that part solid again (<c>AlloyRenderer.DbClsOf</c>).</summary>
+    SoftAlpha = 1 << 1,
     /// <summary>The part draws its back faces too, with face culling off (<see cref="DrawRecipe.DrawsBackFaces"/>).</summary>
     TwoSided = 1 << 2,
     /// <summary>The mesh is a sheet (<see cref="DrawRecipe.IsSheet"/>): drawn see-through, it is a wash laid over

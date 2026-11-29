@@ -18,12 +18,12 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class VkOitState
     {
         public VkBackend? Dev;
-        public ImageId Accum, Reveal;
+        public ImageId Accum, Reveal, FrontDepth;
         public int W, H;
         public GuiVkProg? Resolve;
         /// <summary>The composite's blend, and the plain one a <c>/alloy oitviz</c> view draws with.</summary>
         public PipelineId Blended, Plain;
-        public int Viz = -1;
+        public int Viz = -1, BlendDepth = -1;
         public bool Tried, Live;
     }
 
@@ -42,6 +42,7 @@ public sealed unsafe partial class AlloyRenderer
             o.Resolve = PostChainVk.Program(vk, PostChain.FullscreenVs, OitPass.OitResolveFs, "oit resolve", q =>
             {
                 o.Viz = q.Loc("uViz");
+                o.BlendDepth = q.Loc("uBlendDepth");
             }, log);
             if (o.Resolve != null)
             {
@@ -58,15 +59,17 @@ public sealed unsafe partial class AlloyRenderer
         if (o.Resolve == null) return false;
         if (o.Accum.IsNull || o.W != w || o.H != h)
         {
-            vk.Destroy(o.Accum); vk.Destroy(o.Reveal);
-            // 32-bit accumulation: stacked emissive layers overflow fp16 to inf, as OitPass measured on GL
-            o.Accum = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32F, w, h, 1, 1, 1, 1,
+            vk.Destroy(o.Accum); vk.Destroy(o.Reveal); vk.Destroy(o.FrontDepth);
+            o.Accum = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1,
                                                    ImageUse.Sampled | ImageUse.ColorTarget, "vk oit accum", AliasLanes.Wide));
             o.Reveal = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R16F, w, h, 1, 1, 1, 1,
                                                     ImageUse.Sampled | ImageUse.ColorTarget, "vk oit reveal", AliasLanes.Second));
+            o.FrontDepth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, 1,
+                                                        ImageUse.Sampled | ImageUse.DepthTarget | ImageUse.CopyDst,
+                                                        "vk oit front depth"));
             o.W = w; o.H = h;
         }
-        return !o.Accum.IsNull && !o.Reveal.IsNull;
+        return !o.Accum.IsNull && !o.Reveal.IsNull && !o.FrontDepth.IsNull;
     }
 
     /// <summary>The resolve into the scene colour (weighted mean under ONE_MINUS_SRC_ALPHA / SRC_ALPHA, or unblended)
@@ -107,6 +110,7 @@ public sealed unsafe partial class AlloyRenderer
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
         LooseBlock.Set(o.Viz, OitPass.Viz);
+        LooseBlock.Set(o.BlendDepth, _blendDepth && _prepassFeat ? 1 : 0);
         LooseBlock.EndCapture();
         int at = p.Block.Length == 0 ? 0 : VkArena(p.Block);
         if (at < 0) return false;
@@ -140,6 +144,45 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>Alpha floor for the OIT front-depth anchor: dense foliage interiors above it anchor the exponential
+    /// depth decay in <c>cx_oitout.glsl</c>, while soft fringes and translucent veils below it leave layers behind
+    /// them free to blend.</summary>
+    private const float OitFrontDepthCut = 0.50f;
+
+    /// <summary>Nearest dense blended depth ahead of OIT accumulation, sampled through <c>uOitDepth</c> so lower
+    /// crown layers behind a dense upper leaf cannot bleed through it. Seeded with the scene depth, so foliage behind a wall
+    /// fails early: a blended fragment that passes the scene test lies nearer than that depth, so the decay sees no change.</summary>
+    private static void VkOitFrontDepth(CommandList cl, CommandList side, VkColourState s, int w, int h,
+                                        in Matrix4x4 vp, int* viewport, float near, float far, bool indirect)
+    {
+        VkOitState o = _vkOit;
+        cl.CopyImage(new CopyImageCmd(s.Depth, new ImageRegion(0, 0, 0, 0), o.FrontDepth, new ImageRegion(0, 0, 0, 0), w, h, 1));
+        side.Reset();
+        int arena0 = s.ArenaUsed;
+        var b = new VkBound { Fmt = -1, Tex = -1 };
+        VkPassStart(side, w, h);
+        if (_prepassFeat)
+        {
+            VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
+            BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
+            var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
+            float pull = WorldDepth.Pull(near, far);
+            var push = new VkBatchPush { AlphaCut = OitFrontDepthCut };
+            for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
+            {
+                if (!BlendLaysDepth(g)) continue;
+                bool content = Issue.HostedBody(_gLit[g], _gFeat[g]);
+                if (Issue.SitsOitOut(content, _gSrc[g], _gDst[g])) continue;
+                push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
+                VkBatch(side, ref b, p, g, VkTargets.OitDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
+                        near, far, CullPassVk.PhaseColour, indirect);
+            }
+        }
+        VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(o.FrontDepth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+        ReadOnlySpan<ImageId> read = [o.FrontDepth];
+        cl.ReadImages(read);
+    }
+
     /// <summary>The depth the blended class lays once the composite is down, as GL's sweep lays it: the colour phase's
     /// draws through the depth-feature program, colour masked, inside the forward pass.</summary>
     private static void VkBlendDepth(CommandList side, ref VkBound b, in Matrix4x4 vp, int* viewport, float near, float far,
@@ -150,11 +193,13 @@ public sealed unsafe partial class AlloyRenderer
         VkProg p = s.Progs[(int)VkPrograms.Id.DepthFeat]!;
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
         var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
+        float pull = WorldDepth.Pull(near, far);
         var push = new VkBatchPush();
         for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
         {
             if (!BlendLaysDepth(g)) continue;
             push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
+            push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
             VkBatch(side, ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
                     near, far, CullPassVk.PhaseColour, indirect);
         }

@@ -51,6 +51,15 @@ internal static class AlloyClasses
          : declaredTransparent || alphaBelowOne ? AlloyClass.Blended
          : AlloyClass.Cutout;
 
+    /// <summary>Does a part of this class blend for its diffuse's soft alpha alone (ADR-0065)? Blended by no stage of its
+    /// own: <see cref="Of"/>'s only other blended terms are the stage's and a declared transparency, never the recipe's.</summary>
+    internal static bool SoftAlphaOnly(AlloyClass cls, bool stageBlends) => cls == AlloyClass.Blended && !stageBlends;
+
+    /// <summary>A slot's class once its instance's env map is known: a part blended for its soft alpha alone is a cutout
+    /// again, as <c>Material::GetIsOpaque</c> @0x4c6190 answers opaque for an env-mapped gob without asking the texture.</summary>
+    internal static byte EnvClass(byte cls, bool softAlphaOnly, bool envMapped)
+        => cls == (byte)AlloyClass.Blended && softAlphaOnly && envMapped ? (byte)AlloyClass.Cutout : cls;
+
     /// <summary>Does this part draw through <see cref="CoverageLayer"/>? A declared coverage material, and
     /// only in the cutout class: water and additive keep their own passes, where the alpha is not coverage
     /// at all. The one answer the layer's batch range, the prepass exclusion and the caster all read.</summary>
@@ -58,9 +67,12 @@ internal static class AlloyClasses
 
     /// <summary>Does this class draw with <c>GL_BLEND</c> on, using the material's own blend pair? The three
     /// sorted classes, and NOT cutout: a cutout keeps its depth write, and a graded texel that both blends and
-    /// stamps depth punches sky-coloured holes through foliage. ponytail: hard edges on graded foliage, which
-    /// look right live; a blended second pass over the graded band cost ~10 ms on foliage and changed nothing.</summary>
+    /// stamps depth punches sky-coloured holes through foliage. Graded foliage is blended, not cutout (ADR-0065).</summary>
     internal static bool Blends(int cls) => cls != (int)AlloyClass.Opaque && cls != (int)AlloyClass.Cutout;
+
+    /// <summary>The coverage at which a split body's texel is solid (<c>CX_SOLID_ALPHA</c> in cx_ownlit_head): the depth
+    /// prepass lays the interior with this as its cut, so it keeps no texel the colour pass's solid test drops.</summary>
+    internal const float SolidCut = 0.99f;
 
     /// <summary>The engine's <c>fAlphaDiscardValue</c> for this class (<c>GLRender::SetUniforms</c> @0x4ccbf0:
     /// 0.2 under <c>Enable(1)</c>, -1.0 otherwise). Cutout and blended get the test -- a fading tile is a
@@ -77,7 +89,7 @@ internal static class AlloyClasses
            ? (byte)AlloyClass.Blended : (byte)recipeCls;
 
     /// <summary>Off-device: the classifier's precedence (additive beats opacity, opacity beats both transparency
-    /// terms, texture alpha alone is a cutout) and the slot rule. Oracle: hand-written tables of expected classes,
+    /// terms, binary texture alpha alone is a cutout) and the slot rule. Oracle: hand-written tables of expected classes,
     /// never a call to the rule under test.</summary>
     internal static void SelfCheck(ExtenderLog log)
     {
@@ -98,7 +110,7 @@ internal static class AlloyClasses
           "an opaque part is opaque whatever it declares");
         check.Expect(Row(declaredTransparent: true) == AlloyClass.Blended, "declared transparency blends");
         check.Expect(Row(alphaBelowOne: true) == AlloyClass.Blended, "a sub-1 part alpha blends");
-        check.Expect(Row() == AlloyClass.Cutout, "texture alpha alone is a cutout");
+        check.Expect(Row() == AlloyClass.Cutout, "binary texture alpha alone is a cutout");
 
         // The coverage table, expected classes written out by hand: a declared NWN_ALPHA_MODE 2 reaches the
         // layer off ANY diffuse, nothing else does, and a material that declares nothing is unchanged.
@@ -108,7 +120,7 @@ internal static class AlloyClasses
         check.Expect(Row(opaque: true) == AlloyClass.Opaque && !Covers((int)AlloyClass.Opaque, false),
           "an opaque diffuse with no mode 2 is a plain opaque part");
         check.Expect(Row() == AlloyClass.Cutout && !Covers((int)AlloyClass.Cutout, false),
-          "a graded diffuse with no mode 2 stays the plain 0.2 cutout -- an unknown material never becomes coverage");
+          "a binary-alpha diffuse with no mode 2 stays the plain 0.2 cutout -- an unknown material never becomes coverage");
         check.Expect(Row(declaredTransparent: true, coverage: true) == AlloyClass.Cutout,
           "mode 2 beats a declared transparency: the keyword is the vanilla fallback for clients without the layer");
         check.Expect(!Covers((int)AlloyClass.Water, true) && !Covers((int)AlloyClass.Additive, true)
@@ -146,7 +158,7 @@ internal static class AlloyClasses
         static AlloyClass Slot(AlloyClass cls, bool hint = false, bool graded = false, bool wash = false, bool decal = false)
             => (AlloyClass)SlotClass((int)cls, hintBlended: hint, graded: graded, wash: wash, decal: decal);
 
-        check.Expect(Slot(AlloyClass.Cutout, hint: true, graded: true) == AlloyClass.Cutout, "a hinted tree is a cutout");
+        check.Expect(Slot(AlloyClass.Cutout, hint: true, graded: true) == AlloyClass.Cutout, "a hinted cutout recipe is not blended for its hint, graded or not");
         check.Expect(Slot(AlloyClass.Cutout, hint: true) == AlloyClass.Cutout, "and so is a hinted binary-alpha part");
         check.Expect(Slot(AlloyClass.Cutout, hint: true, graded: true, decal: true) == AlloyClass.Blended,
           "a ground decal blends: the decal layer takes its batches from the blended range");
@@ -157,6 +169,18 @@ internal static class AlloyClasses
         check.Expect(Slot(AlloyClass.Cutout, wash: true) == AlloyClass.Cutout, "an unhinted binary wash stays a cutout");
         check.Expect(Slot(AlloyClass.Cutout, graded: true) == AlloyClass.Cutout, "a plain graded cutout stays a cutout");
         check.Expect(Slot(AlloyClass.Opaque) == AlloyClass.Opaque, "an opaque part stays opaque");
+
+        // ADR-0065's env-map half, expected classes written out by hand: only a part blended for its soft alpha alone
+        // is solid again under an env map the game names on the instance.
+        check.Expect(SoftAlphaOnly(AlloyClass.Blended, stageBlends: false), "a blended recipe with no stage of its own blends for its alpha");
+        check.Expect(!SoftAlphaOnly(AlloyClass.Blended, stageBlends: true), "a stage that writes its alpha blends for the stage, not the texture");
+        check.Expect(!SoftAlphaOnly(AlloyClass.Cutout, stageBlends: false) && !SoftAlphaOnly(AlloyClass.Additive, stageBlends: false),
+          "a part that does not blend does not blend for its alpha");
+        const byte B = (byte)AlloyClass.Blended, C = (byte)AlloyClass.Cutout, O = (byte)AlloyClass.Opaque;
+        check.Expect(EnvClass(B, softAlphaOnly: true, envMapped: true) == C, "a soft-alpha part on an env-mapped instance is a cutout");
+        check.Expect(EnvClass(B, softAlphaOnly: true, envMapped: false) == B, "and blends with no env map");
+        check.Expect(EnvClass(B, softAlphaOnly: false, envMapped: true) == B, "a stage-blended part keeps blending under an env map");
+        check.Expect(EnvClass(O, softAlphaOnly: true, envMapped: true) == O, "an opaque part is not made a cutout by an env map");
 
         log.Info(check.Ok ? "AlloyClasses.SelfCheck: passed" : "AlloyClasses.SelfCheck: FAILED");
     }

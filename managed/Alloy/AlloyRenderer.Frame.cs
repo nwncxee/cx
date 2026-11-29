@@ -433,6 +433,12 @@ public sealed unsafe partial class AlloyRenderer
         return _gCls[g] == (byte)AlloyClass.Cutout;
     }
 
+    /// <summary>Does the feature sweep lay batch <paramref name="g"/>'s solid interior (<see cref="BodyPrepasses"/>), cut at
+    /// <see cref="AlloyClasses.SolidCut"/>, for its G-buffer draw to match?</summary>
+    private static bool SolidPrepassable(int g)
+        => _gLit[g] && !ShaderFeatures.OutOfPrepass(_gFeat[g])
+           && BodyPrepasses(_gCls[g], _gWash[g], Issue.HostedBody(true, _gFeat[g]), _gSrc[g], _gDst[g]);
+
     /// <summary>The viewport-space rectangle the coverage tail's bounding spheres project into, padded a pixel.
     /// A part with no cull sphere of its own (skinned, dangly, a displacing feature -- most hair) takes its
     /// object's world sphere, whose radius the exporter wrote over the animated geometry. ponytail: a part with

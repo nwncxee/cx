@@ -99,9 +99,23 @@ internal static partial class DbSelfCheck
         MeshDef crossed = Quad("t");
         crossed.Positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1), new Vector3(0, 1, 0) };
         crossed.Indices = new uint[] { 0, 1, 2, 0, 3, 2 };
+        MeshDef stacked = new()
+        {
+            Positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 1, 0),
+                new Vector3(0, 0, 1), new Vector3(1, 0, 1), new Vector3(1, 1, 1), new Vector3(0, 1, 1),
+            },
+            Normals = new[]
+            {
+                Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ,
+                Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ,
+            },
+            Indices = new uint[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 },
+        };
         return DrawRecipe.IsSheet(down) && !DrawRecipe.FacesUp(down) && DrawRecipe.IsSheet(under)
             && DrawRecipe.IsSheet(Quad("t")) && DrawRecipe.FacesUp(Quad("t"))
-            && DrawRecipe.IsSheet(wall) && !DrawRecipe.IsSheet(crossed);
+            && DrawRecipe.IsSheet(wall) && !DrawRecipe.IsSheet(crossed) && !DrawRecipe.IsSheet(stacked);
     }
 
     // ---------------------------------------------------------------- fixtures
@@ -945,23 +959,27 @@ internal static partial class DbSelfCheck
         Reset();
         MtrDef.Forget();
         MtrDef.Bytes = _ => null;
-        int Sheet(string name, int hint, out ModelDef model)
+        int Sheet(string name, int hint, int fade, out ModelDef model)
         {
             MeshDef mesh = Quad("cx_sc_hintdecal");
             mesh.TransparencyHint = hint;
+            mesh.TileFade = fade;
             model = Model(name, new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh }, new MeshDef?[] { null, mesh });
             return DrawRecipe.Intern(model, 1, plan: false);
         }
-        int hinted = Sheet("cx_sc_hintdecal_h", 1, out ModelDef hm), plain = Sheet("cx_sc_hintdecal_p", 0, out ModelDef pm);
-        bool ok = hinted >= 0 && plain >= 0
+        int hinted = Sheet("cx_sc_hintdecal_h", 1, 0, out ModelDef hm), plain = Sheet("cx_sc_hintdecal_p", 0, 0, out ModelDef pm);
+        int canopy = Sheet("cx_sc_hintdecal_f", 1, 1, out ModelDef fm);
+        bool ok = hinted >= 0 && plain >= 0 && canopy >= 0
                && DrawRecipe.Cls(hinted) == (int)AlloyClass.Cutout && DrawRecipe.Cls(plain) == (int)AlloyClass.Cutout
                && AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(plain, DrawRecipe.Flags(plain), ObjFlag.Static, env: false)
+               && !AlloyRenderer.DbDecal(canopy, DrawRecipe.Flags(canopy), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.None, env: false)
                // an env-mapped instance is refused: its diffuse alpha is reflectivity, not a sheet's edge
                && !AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.Static, env: true);
         DrawRecipe.Forget(hm);
         DrawRecipe.Forget(pm);
+        DrawRecipe.Forget(fm);
         DrawRecipe.Pump();
         DrawRecipe.Pump();
         return ok;
