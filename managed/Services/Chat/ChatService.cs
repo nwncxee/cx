@@ -70,6 +70,7 @@ public sealed unsafe partial class ChatService : IExtenderService
         ClickThroughApprovedExamples.SelfCheck(log);
         WindowPickerApprovedExamples.SelfCheck(log);
         VoiceMenuRegressions.SelfCheck(log);
+        ChatSaveRegressions.SelfCheck(log);
         if (!Enabled)   // chat.enabled=0 at boot: install nothing -> the stock chat window runs
         {
             log.Info("ChatService: chat.enabled=0 -- standing down, vanilla chat left intact (/chat enabled 1 + relaunch)");
@@ -230,6 +231,12 @@ public sealed unsafe partial class ChatService : IExtenderService
 
     /// <summary>Swap the layout the hit-test and input read, handing back the one it replaces: a self-check's fixture seam.</summary>
     internal static ChatLayout? UseLayout(ChatLayout? layout) { ChatLayout? was = _layout; _layout = layout; return was; }
+
+    /// <summary>The lines the live chat holds, tells included.</summary>
+    internal static int LineCount => _store.Count;
+
+    /// <summary>Empty the live chat, as a session edge does: a self-check that sent lines through it takes them back.</summary>
+    internal static void DropLines() => _store.Clear();
 
     /// <summary>The main chat window, which the voice command menu sits over; null before the chatbox is built.</summary>
     internal static ChatWindow? MainWindow => _layout?.Main;

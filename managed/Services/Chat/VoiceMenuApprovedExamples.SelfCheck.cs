@@ -61,6 +61,7 @@ internal static class VoiceMenuApprovedExamples
         finally
         {
             ChatService.UseLayout(was);
+            ChatService.DropLines();
         }
         log.Info(check.Ok ? "VoiceMenuApprovedExamples.SelfCheck: passed" : "VoiceMenuApprovedExamples.SelfCheck: FAILED");
     }

@@ -87,6 +87,7 @@ public static class ServiceHost
         SelfCheckUnits.RunAll(SelfCheckUnits.Discover(SuitePhase.AfterServices), log);
         CX.Alloy.Db.DbFeed.SessionBegins();
         CX.Alloy.Db.DbSceneSelfCheck.NoFixtureOutlived(log);   // the game has made no scene yet, so one still live is a suite's
+        CX.Services.Chat.ChatSaveRegressions.NoFixtureOutlived(log);   // nor a chat line, so one in the chat is a suite's
 
         // the frame walk must be immutable before the present hook can fire. Sealing here is the
         // happens-before -- a registration after this point is refused, not silently dropped.

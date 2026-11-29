@@ -26,7 +26,7 @@ public sealed unsafe partial class ChatService
         _layout = new ChatLayout(new ChatWindow(60, 40, 520, 300,
         [
             new Tab("All",  0xffffffff),
-        ]));
+        ])) { Persists = true };
         LoadConfig();   // the bag bound pre-main: rects, toggles, tabs are there at Initialize
         _store.AddObserver(OnIngest);  // new line -> slide-in/hold + rebuild (cold network thread)
         // The chatbox is the extender's one text surface, so it is where any service's on-screen notice

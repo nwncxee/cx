@@ -147,10 +147,10 @@ public sealed unsafe partial class ChatService
     }
 
     /// <summary>Sync every window-owned field into the <c>chat</c> group's Hidden bag (a whole replace, so a
-    /// closed window's keys leave the file) and arm the <c>cx.cfg</c> writer.</summary>
+    /// closed window's keys leave the file) and arm the <c>cx.cfg</c> writer. Only the player's own layout saves.</summary>
     private static void SaveConfig()
     {
-        if (_layout == null) return;
+        if (_layout is not { Persists: true }) return;
         ChatKnobs.Windows.Replace(BuildConfig(_layout).Pairs());
     }
 }
