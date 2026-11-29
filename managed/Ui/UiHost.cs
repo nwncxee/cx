@@ -216,15 +216,18 @@ public static partial class UiHost
         }
     }
 
-    /// <summary>Pump-level swallow: a modal <see cref="Window.SuppressChords"/> window that consumes a key at the
-    /// SDL pump, before the engine queues its scancode keybind (<c>CExoInput::AddEvent</c> runs pre-HandleWMKeyDown
-    /// with no modifier check, so Ctrl+C would still fire the plain-C keybind). Only SuppressChords windows swallow
-    /// here; the keyboard owner suppresses keybinds via the keyboard-mode gate. Topmost-first.</summary>
+    /// <summary>SDL keycode for Escape, swallowed at the pump by any window that consumes it.</summary>
+    private const uint SdlEscape = 0x1B;  // not-an-offset: SDL key code
+
+    /// <summary>Pump-level swallow ahead of <c>CExoInput::AddEvent</c>: modal (<see cref="Window.SuppressChords"/>)
+    /// windows take any key they handle here, and on Escape any selective window takes Escape here too so the engine
+    /// does not also enqueue its Escape keybind. Topmost-first.</summary>
     public static bool DispatchKeyPumpSwallow(uint key, int sdlMods)
     {
+        bool esc = key == SdlEscape;
         foreach (Window next in TopmostFirst())
         {
-            if (next.SuppressChords && next.OnKey != null && next.OnKey(key, sdlMods)) return true;
+            if ((next.SuppressChords || esc) && next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
         return false;
     }

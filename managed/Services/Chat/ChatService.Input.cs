@@ -217,7 +217,9 @@ public sealed unsafe partial class ChatService
             float scale = Metrics.GameUiScale < 1f ? 1f : Metrics.GameUiScale;
             _panelPx = MathF.Round(KnobPanel.FacePx * scale); _panelSmallPx = MathF.Round(KnobPanel.SmallPx * scale);
             GlyphAtlas? body = TextRig.Face(_panelPx) ?? TextRig.Atlas;   // cold: a miss bakes, on the input thread
-            _settings.OpenAt(win, TextRig.ViewportW, TextRig.ViewportH, _panelPx, body, TextRig.Face(_panelSmallPx) ?? body,
+            float vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280f;
+            float vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720f;
+            _settings.OpenAt(win, vw, vh, _panelPx, body, TextRig.Face(_panelSmallPx) ?? body,
                              winIndex: index, windows: _layout.Windows);
             Rebuild(); return true;
         }

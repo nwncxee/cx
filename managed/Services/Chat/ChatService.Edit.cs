@@ -293,11 +293,11 @@ public sealed unsafe partial class ChatService
         Rebuild();   // reflect the new text in the footer
     }
 
-    /// <summary>The framework key delegate: route the key to the edit line only while chat owns the
-    /// keyboard (typing or editing a settings field), consuming it; otherwise decline so it falls to gameplay.
-    /// The arbiter routes here first via the keyboard-owner path when <see cref="WantsKey"/> is set.</summary>
-    private static bool OnChatKey(uint key, int mods)
+    /// <summary>The framework key delegate: route the key while chat owns the keyboard (typing or editing a settings
+    /// field), or on Esc for the gear panel on <paramref name="above"/>'s side of NUI so band order holds.</summary>
+    private static bool OnChatKey(bool above, uint key, int mods)
     {
+        if (!Owns(IsTyping, _settings) && SettingsAbove() != above) return false;
         if (!TakesKey(key, IsTyping, _settings)) return false;
         RouteKey(key, mods);
         return true;
