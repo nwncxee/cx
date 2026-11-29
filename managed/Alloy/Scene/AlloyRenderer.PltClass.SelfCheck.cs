@@ -68,6 +68,10 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(ShaderSource.Get("cx_ownlit_head.glsl").Contains(
                          $"CX_SOLID_ALPHA = {AlloyClasses.SolidCut.ToString(System.Globalization.CultureInfo.InvariantCulture)};"),
                      "the prepass's solid cut differs from the colour pass's CX_SOLID_ALPHA, so its Equal draw finds holes");
+        check.Expect(PrepassBatchEnd(CullPassVk.PhasePrepass, 10, 14) == 14,
+                     "phase one of the depth prepass stopped taking solid-interior blended batches");
+        check.Expect(PrepassBatchEnd(CullPassVk.PhaseRetest, 10, 14) == 10,
+                     "the hi-Z retest walks past opaqueEnd into sorted blended batches whose retest commands are never written");
         return check.Ok;
     }
 }

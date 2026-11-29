@@ -97,7 +97,7 @@ public sealed unsafe partial class AlloyRenderer
 
         VkIdBegin(vk, w, h, log);
         cl.BeginLabel("prepass"u8);
-        if (!VkPrepass(cl, s, _gBlendEnd, vp, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
+        if (!VkPrepass(cl, s, vp, viewport, near, far, indirect, CullPassVk.PhasePrepass)) return false;
         cl.EndLabel();
         if (indirect && _depthPrepass)
         {
@@ -108,7 +108,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 cl.BeginLabel("retest"u8);
                 CullPassVk.RecordRetest(cl);
-                if (!VkPrepass(cl, s, _gBlendEnd, vp, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
+                if (!VkPrepass(cl, s, vp, viewport, near, far, indirect, CullPassVk.PhaseRetest)) return false;
                 cl.EndLabel();
             }
         }
@@ -456,12 +456,20 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
+    /// <summary>Upper batch bound of a prepass phase: <see cref="CullPassVk.PhasePrepass"/> takes solid-interior
+    /// blended batches up to <paramref name="blendEnd"/>, while <see cref="CullPassVk.PhaseRetest"/> stops at
+    /// <paramref name="opaqueEnd"/> (<see cref="CullPassVk.CompactBelow"/>) -- sorted batches are never hi-Z tested in
+    /// phase one and <c>RecordRetest</c> writes neither their commands nor their slots.</summary>
+    internal static int PrepassBatchEnd(int phase, int opaqueEnd, int blendEnd)
+        => phase == CullPassVk.PhaseRetest ? opaqueEnd : blendEnd;
+
     /// <summary>The depth prepass as <see cref="DepthPrepassPass"/> walks it -- plain, keyhole, then the feature sweep --
     /// with <see cref="_gPrepassed"/> measured as it draws, into a depth-only pass that clears the scene depth.</summary>
-    private static bool VkPrepass(CommandList cl, VkColourState s, int groups, in Matrix4x4 vp, int* viewport, float near,
+    private static bool VkPrepass(CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport, float near,
                                   float far, bool indirect, int phase)
     {
         bool retest = phase == CullPassVk.PhaseRetest;
+        int groups = PrepassBatchEnd(phase, _gOpaqueEnd, _gBlendEnd);
         if (!retest) Array.Clear(_gPrepassed, 0, groups);
         CommandList side = s.Side!;
         side.Reset();
