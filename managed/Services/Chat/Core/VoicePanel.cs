@@ -6,11 +6,14 @@ namespace CX.Services.Chat.Core;
 /// <summary>One line of the voice command menu: the child index a click selects, the letter that picks it and its text.</summary>
 internal readonly record struct VoiceEntry(int Index, char Key, string Text);
 
-/// <summary>The voice command menu the chatbox draws in place of the stock panel: its rows, fade, place (over the main
-/// chat window, or a floating window dragged by its title) and pointer handling. Engine-free; <c>VoiceMenu</c> feeds it.</summary>
+/// <summary>The voice command menu the chatbox draws in place of the stock panel: its rows, fade, place (centred on the main
+/// chat window, dimmed behind it, or a floating window dragged by its title), scroll and pointer handling. Engine-free;
+/// <c>VoiceMenu</c> feeds it.</summary>
 internal sealed class VoicePanel
 {
     internal const float Pad = 6f, KeyGap = 8f, MinW = 180f, EdgeW = 6f, FadeInMs = 180f, FadeOutMs = 140f;
+    /// <summary>The share of the main chat window's width and height the menu takes over it, and the dimming's alpha there.</summary>
+    internal const float Share = 0.8f, DimA = 0.5f;
     /// <summary>The longest frame step the fade takes, so a stall does not jump it.</summary>
     private const long MaxStepMs = 250;
 
@@ -41,12 +44,13 @@ internal sealed class VoicePanel
     public bool Resizing { get; private set; }
 
     private readonly VertexBatch _batch = new(0f, 0f);
-    private float _lineH = 20f, _keyW, _textW, _dx, _dy, _vpW, _vpH, _fit, _want;
+    private float _lineH = 20f, _keyW, _textW, _dx, _dy, _vpW, _vpH, _fit, _want, _scroll, _mx, _my;
+    private (float X, float Y, float W, float H) _chat;
     private bool _measured;
     private long _last = -1;
 
     /// <summary>Show <paramref name="entries"/> in place of the current rows.</summary>
-    public void Show(VoiceEntry[] entries) { Entries = entries; Hover = -1; _measured = false; }
+    public void Show(VoiceEntry[] entries) { Entries = entries; Hover = -1; _scroll = 0f; _measured = false; }
 
     /// <summary>The height of the floating window's title band; none over the chat window.</summary>
     public float TitleH => Floating ? _lineH + 2f * Pad : 0f;
@@ -61,23 +65,53 @@ internal sealed class VoicePanel
         Alpha = goal > Alpha ? MathF.Min(goal, Alpha + dt / FadeInMs) : MathF.Max(goal, Alpha - dt / FadeOutMs);
     }
 
-    /// <summary>Lay the menu out: over the top of the main chat window <paramref name="chat"/>, or in its own window at
-    /// <paramref name="spot"/> (the screen's middle when null), as wide as <paramref name="userW"/> or its longest line, its
-    /// bottom edge kept when it <paramref name="growUp"/>s, on the <paramref name="vpW"/> x <paramref name="vpH"/> screen.</summary>
+    /// <summary>Lay the menu out: centred on the main chat window <paramref name="chat"/> at <see cref="Share"/> of its size, or in
+    /// its own window at <paramref name="spot"/> (the screen's middle when null), as wide as <paramref name="userW"/>, its bottom
+    /// edge kept when it <paramref name="growUp"/>s; never narrower than its longest line, nor taller than the
+    /// <paramref name="vpW"/> x <paramref name="vpH"/> screen, which a longer list scrolls in.</summary>
     public void Layout(GlyphAtlas atlas, (float X, float Y, float W, float H) chat, (float X, float Y, float Bottom)? spot,
                        float userW, bool growUp, float vpW, float vpH)
     {
         Measure(atlas);
         _vpW = vpW; _vpH = vpH;
-        H = TitleH + 2f * Pad + Entries.Length * _lineH;
-        if (!Floating) { X = chat.X; Y = chat.Y; W = chat.W; return; }
-        _fit = MathF.Max(MinW, MathF.Ceiling(2f * Pad + _keyW + KeyGap + MathF.Max(_textW, UiText.Measure(atlas, Title))));
+        _chat = chat;
+        float need = TitleH + 2f * Pad + RowsH, titleW = Floating ? UiText.Measure(atlas, Title) : 0f;
+        _fit = MathF.Max(MinW, MathF.Ceiling(2f * Pad + _keyW + KeyGap + MathF.Max(_textW, titleW)));
+        if (!Floating)
+        {
+            W = MathF.Max(_fit, MathF.Round(chat.W * Share));
+            H = Fit(MathF.Max(need, MathF.Round(chat.H * Share)));
+            X = MathF.Round(chat.X + (chat.W - W) / 2f);
+            Y = MathF.Round(chat.Y + (chat.H - H) / 2f);
+            Clamp();
+            return;
+        }
+        H = Fit(need);
         W = MathF.Max(_fit, Resizing ? _want : userW);
         if (Dragging || Resizing) { Clamp(); return; }
         if (spot is { } s) { X = s.X; Y = growUp ? s.Bottom - H : s.Y; }
         else { X = MathF.Round((vpW - W) / 2f); Y = MathF.Round((vpH - H) / 2f); }
         Clamp();
     }
+
+    /// <summary>A height kept to the screen, the scroll kept inside the rows it then shows.</summary>
+    private float Fit(float h)
+    {
+        if (_vpH > 0f) h = MathF.Min(h, _vpH);
+        _scroll = Math.Clamp(_scroll, 0f, MathF.Max(0f, RowsH - (h - TitleH - 2f * Pad)));
+        return h;
+    }
+
+    private float RowsH => Entries.Length * _lineH;
+
+    /// <summary>The top of the rows' clip band, under the title.</summary>
+    private float BandTop => Y + TitleH + Pad;
+
+    /// <summary>The first row's top: under the title, scrolled; over the chat window, centred in the box while the rows fit.</summary>
+    private float RowsTop => Floating || RowsH > H - 2f * Pad ? BandTop - _scroll : Y + MathF.Round((H - RowsH) / 2f);
+
+    /// <summary>The rows' left edge: past the padding, or over the chat window the key and text columns centred in the box.</summary>
+    private float RowsLeft => Floating ? X + Pad : X + MathF.Max(Pad, MathF.Round((W - _keyW - KeyGap - _textW) / 2f));
 
     private void Measure(GlyphAtlas atlas)
     {
@@ -108,8 +142,8 @@ internal sealed class VoicePanel
     /// <summary>The row under <paramref name="y"/>, or -1.</summary>
     public int RowAt(float y)
     {
-        float top = Y + TitleH + Pad;
-        if (y < top) return -1;
+        float top = RowsTop;
+        if (y < top || y < BandTop || y >= Y + H - Pad) return -1;
         int i = (int)((y - top) / _lineH);
         return i < Entries.Length ? i : -1;
     }
@@ -128,11 +162,22 @@ internal sealed class VoicePanel
     /// <summary>The pointer moved: a drag or a resize follows it, otherwise the row under it lights. True when the menu took it.</summary>
     public bool Motion(float x, float y)
     {
+        _mx = x; _my = y;
         if (Dragging) { X = x - _dx; Y = y - _dy; Clamp(); return true; }
         if (Resizing) { W = _want = Math.Clamp(x - _dx - X, _fit, MathF.Max(_fit, _vpW - X)); return true; }
         bool hit = Hit(x, y);
         Hover = hit ? RowAt(y) : -1;
         return hit;
+    }
+
+    /// <summary>The wheel turned <paramref name="dy"/> notches, up when positive: over the menu, a list taller than it scrolls a
+    /// line a notch, kept between its first and last line. True when the pointer is over the menu.</summary>
+    public bool Wheel(int dy)
+    {
+        if (!Hit(_mx, _my)) return false;
+        _scroll = Math.Clamp(_scroll - dy * _lineH, 0f, MathF.Max(0f, RowsH - (H - TitleH - 2f * Pad)));
+        Hover = RowAt(_my);
+        return true;
     }
 
     /// <summary>A release: a drag ends and its spot goes to <see cref="Placed"/>, a resize and its width to <see cref="Resized"/>.
@@ -146,10 +191,12 @@ internal sealed class VoicePanel
         return true;
     }
 
-    /// <summary>The menu's quads for this frame, in a batch reused frame to frame; valid until the next build.</summary>
+    /// <summary>The menu's quads for this frame, in a batch reused frame to frame; valid until the next build. Over the chat
+    /// window the dimming comes first, so the menu draws over it undimmed and fades with it.</summary>
     public ReadOnlySpan<float> Build(GlyphAtlas atlas)
     {
         _batch.Reset(atlas.SolidU, atlas.SolidV);
+        if (!Floating) Rect(_chat.X, _chat.Y, _chat.X + _chat.W, _chat.Y + _chat.H, 0x000000u, DimA);
         Rect(X, Y, X + W, Y + H, Theme.Rgb(Role.PanelBg), 0.92f);
         if (Floating)
         {
@@ -157,14 +204,15 @@ internal sealed class VoicePanel
             UiText.Draw(_batch, atlas, Title, X + Pad, Y + Pad + atlas.Ascent, Theme.Rgb(Role.Tx), X + W - Pad);
         }
         _batch.ClipX(X, X + W);
-        float top = Y + TitleH + Pad;
+        _batch.ClipY(BandTop, Y + H - Pad);
+        float top = RowsTop, left = RowsLeft;
         for (int i = 0; i < Entries.Length; i++)
         {
             float rowY = top + i * _lineH;
             if (i == Hover) Rect(X, rowY, X + W, rowY + _lineH, Theme.Rgb(Role.Hi), 0.35f);
             float baseline = rowY + atlas.Ascent;
-            UiText.Draw(_batch, atlas, KeyLabel(Entries[i].Key), X + Pad, baseline, Theme.Rgb(Role.Accent), X + W);
-            UiText.Draw(_batch, atlas, Entries[i].Text, X + Pad + _keyW + KeyGap, baseline, Theme.Rgb(Role.Tx), X + W - Pad);
+            UiText.Draw(_batch, atlas, KeyLabel(Entries[i].Key), left, baseline, Theme.Rgb(Role.Accent), X + W);
+            UiText.Draw(_batch, atlas, Entries[i].Text, left + _keyW + KeyGap, baseline, Theme.Rgb(Role.Tx), X + W - Pad);
         }
         _batch.ClearClip();
         return _batch.AsSpan();

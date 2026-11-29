@@ -25,6 +25,8 @@ internal static class VoiceMenuRegressions
             VoiceMenuKit.Run(check, "resize", ResizeHoldsAcrossFrames);
             VoiceMenuKit.Run(check, "QC27", OwnWindowDimsNothing);
             VoiceMenuKit.Run(check, "QC32", FittingListStill);
+            VoiceMenuKit.Run(check, "notches", NotchesInOneFrame);
+            VoiceMenuKit.Run(check, "scrolled", ScrolledMenuEdges);
         }
         finally { ChatService.UseLayout(was); }
         log.Info(check.Ok ? "VoiceMenuRegressions.SelfCheck: passed" : "VoiceMenuRegressions.SelfCheck: FAILED");
@@ -122,6 +124,71 @@ internal static class VoiceMenuRegressions
             kit.Frames(atlas, 432, 800);
         }
         check.Expect(still, "QC32 a list that fits does not move under the wheel, over the chat window or in its own window");
+    }
+
+    // Given the voice menu is scrolled to its last line
+    // When the wheel turns down five notches and then up one before the next frame draws
+    // Then the menu shows one line above its last
+    private static void NotchesInOneFrame(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        const float vpH = 52f;   // the screen holds two lines
+        ChatWindow m = ChatService.MainWindow!;
+        var was = (m.X, m.Y, m.W, m.H);
+        m.X = 0f; m.Y = 0f; m.W = 1900f; m.H = 40f;
+        kit.PressV();
+        kit.Frames(atlas, 0, 400, vpH: vpH);
+        kit.Enter(kit.Social);
+        kit.Frame(416, atlas, vpH: vpH);
+        VoicePanel p = VoiceMenu.Panel;
+        UiHost.DispatchMouseMotion((int)(p.X + 40f), (int)(p.Y + p.H / 2f));
+        foreach (int dy in new[] { -1, -1, -1, -1, -1, 1 }) UiHost.DispatchMouseWheel(dy);
+        kit.Frame(432, atlas, vpH: vpH);
+        var rows = VoiceMenuKit.Rows(atlas);
+        (m.X, m.Y, m.W, m.H) = was;
+        check.Expect(rows.Count == 2 && rows[0] == "bgoodbyeeveryoneandfarewelltoallofyouhere" && rows[1] == "yyes",
+                     $"wheel notches between frames stop at the last line ({string.Join(",", rows)})");
+    }
+
+    // Given the voice menu over the chat window is scrolled down a line on a short screen
+    // When the pointer rests on it, the player clicks its top edge, turns the wheel away from it, and the screen grows
+    // Then the line under the pointer lights, the click picks no hidden line, the wheel away is the game's, and the
+    // screen grown by a line shows one more line, still ending at the last
+    private static void ScrolledMenuEdges(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        const float vpH = 52f;   // the screen holds two lines
+        ChatWindow m = ChatService.MainWindow!;
+        var was = (m.X, m.Y, m.W, m.H);
+        m.X = 0f; m.Y = 0f; m.W = 1900f; m.H = 40f;
+        kit.PressV();
+        kit.Frames(atlas, 0, 400, vpH: vpH);
+        kit.Enter(kit.Social);
+        kit.Frame(416, atlas, vpH: vpH);
+        VoicePanel p = VoiceMenu.Panel;
+        int x = (int)(p.X + 40f), y = (int)(p.Y + p.H / 2f);
+        UiHost.DispatchMouseMotion(x, y);
+        int lit0 = p.Hover;
+        UiHost.DispatchMouseWheel(-1);
+        kit.Frame(432, atlas, vpH: vpH);
+        int lit1 = p.Hover;
+        UiHost.DispatchMouseButton(true, UiInputService.SdlButtonLeft, x, (int)p.Y + 2);
+        UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, x, (int)p.Y + 2);
+        int picked = kit.Selected.Count;
+        UiHost.DispatchMouseMotion(x, (int)(p.Y + p.H) + 200);
+        bool away = UiHost.DispatchMouseWheel(-1);
+        UiHost.DispatchMouseMotion(x, y);
+        kit.Frame(448, atlas, vpH: vpH);
+        var afterAway = VoiceMenuKit.Rows(atlas);
+        UiHost.DispatchMouseWheel(-1);
+        kit.Frame(464, atlas, vpH: vpH);
+        kit.Frame(480, atlas, vpH: vpH + 20f);
+        var grown = VoiceMenuKit.Rows(atlas);
+        (m.X, m.Y, m.W, m.H) = was;
+        check.Expect(lit0 == 1 && lit1 == 2, $"a scrolled menu lights the line under the pointer (before {lit0}, after {lit1})");
+        check.Expect(picked == 0, $"a click on a scrolled menu's top edge picks no hidden line (picked {picked})");
+        check.Expect(!away && afterAway.Count == 2 && afterAway[0] == "bgoodbyeeveryoneandfarewelltoallofyouhere",
+                     $"the wheel away from the menu is the game's (taken {away}, lines {string.Join(",", afterAway)})");
+        check.Expect(grown.Count == 3 && grown[0] == "bgoodbyeeveryoneandfarewelltoallofyouhere" && grown[2] == "nno",
+                     $"a screen grown by a line shows one line more above the last ({string.Join(",", grown)})");
     }
 
     private static string Spans(GlyphAtlas atlas)

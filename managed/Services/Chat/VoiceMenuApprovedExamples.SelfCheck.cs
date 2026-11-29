@@ -146,7 +146,7 @@ internal static class VoiceMenuApprovedExamples
         kit.PressV();
         kit.Frames(atlas, 0, 400);
         VoicePanel p = VoiceMenu.Panel;
-        int x = (int)(p.X + 40f), y = (int)(p.Y + p.H - 10f);
+        int x = (int)(p.X + 40f), y = (int)(p.Y + p.H / 2f + 10f);
         bool took = UiHost.DispatchMouseButton(true, UiInputService.SdlButtonLeft, x, y);
         UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, x, y);
         check.Expect(took && kit.Selected.Count == 1 && kit.Selected[0] == 2,
@@ -516,9 +516,11 @@ internal static class VoiceMenuApprovedExamples
         var glyphs = Quads(p.Build(atlas)).FindAll(q => Letter(q) != '\0');
         float top = float.MaxValue, bottom = float.MinValue, left = float.MaxValue, right = float.MinValue;
         foreach (var q in glyphs) { top = MathF.Min(top, q.Y0); bottom = MathF.Max(bottom, q.Y1); left = MathF.Min(left, q.X0); right = MathF.Max(right, q.X1); }
+        float end = float.MinValue;   // the last letter's advance ends the line: the kit atlas advances every letter 40
+        foreach (var q in glyphs) end = MathF.Max(end, q.X0 + 40f);
         bool middle = spans.Count == 2 && MathF.Abs(top - p.Y - (p.Y + p.H - bottom)) <= atlas.LineHeight
-                      && MathF.Abs(left - p.X - (p.X + p.W - right)) <= 40f;
-        check.Expect(middle, $"QC23 the lines sit in the middle of the box (rows {top}..{bottom}, {left}..{right} in {p.X},{p.Y} {p.W}x{p.H})");
+                      && MathF.Abs(left - p.X - (p.X + p.W - end)) <= 1f;
+        check.Expect(middle, $"QC23 the lines sit in the middle of the box (rows {top}..{bottom}, {left}..{end} in {p.X},{p.Y} {p.W}x{p.H})");
     }
 
     // Given a main chat window so small that 80% of it cannot hold the list

@@ -61,6 +61,7 @@ internal static unsafe class VoiceMenu
             OnMouseButton = static (down, button, x, y) => button == UiInputService.SdlButtonLeft
                                                            && (down ? S.Panel.Press(x, y) : S.Panel.Release(x, y)),
             OnMouseMotion = static (x, y) => S.Panel.Motion(x, y),
+            OnMouseWheel = static dy => S.Panel.Wheel(dy),
             HitTestOverride = static (x, y) => S.Panel.Dragging || S.Panel.Resizing || S.Panel.Hit(x, y),
         };
     }
