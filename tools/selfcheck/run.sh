@@ -3,7 +3,7 @@
 # booted in a JIT host that carries a known client build-id, as ./run-demo.sh's stub does. It ends on the verdict
 # run-demo.sh ends on (tools/selfcheck/verdict.sh). An addition to ./run-demo.sh, never a replacement: CI and the
 # shipped image run the AOT build, so a change is proven there before it merges. Linux-only, like the rest of
-# the developer tooling. Run it inside `nix develop`, and under cap.sh on a shared machine.
+# the developer tooling. Run it inside `nix develop`, and under a memory cap on a shared machine.
 #
 #   tools/selfcheck/run.sh [--out DIR] [--overlay DIR]
 #   --out      the build folder (default build/selfcheck); the mutant runner gives each run its own

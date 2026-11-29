@@ -27,19 +27,6 @@ weekend of work going the wrong way.
 You may write your change by hand, with an AI agent, or by vibe-coding. We judge the change, not the tool.
 Whatever wrote it, you should understand your change and be able to explain how it works.
 
-## We recommend vicky-skills
-
-If you use Claude Code, we strongly recommend [vicky-skills](https://github.com/vickydotbat/vicky-skills). It is
-how this repository is built. It plans the work, has you approve examples before any code is written, and
-reviews the branch before you open a pull request. Install it with:
-
-```
-/plugin marketplace add vickydotbat/vicky-skills
-/plugin install vicky-skills@vicky-skills
-```
-
-Then type `/lay-course` to plan an agreed feature, or `/power-word-fix <what's broken>` for a bug.
-
 ## Quality
 
 A pull request follows the repository's standards, or improves them in the same change:
