@@ -125,17 +125,15 @@ public sealed unsafe partial class AlloyRenderer
             if (g.Parts == 0 || Particles.VkInGlow(g.Cls) != additive) continue;
             PipelineId pipe = s.Pipes[g.Cls];
             if (pipe.IsNull) continue;
-            if (g.Cls != cls)
+            bool rebound = g.Cls != cls;
+            if (rebound)
             {
                 cls = g.Cls;
                 side.SetPipeline(pipe);
                 side.SetDepthState(VkPartDepth(cls));
             }
-            if (cull != g.Cull)
-            {
-                cull = g.Cull;
+            if (VkPartCullMoves(ref cull, g.Cull, rebound))
                 side.SetRasterState(new RasterState(g.Cull ? CullMode.Back : CullMode.None));
-            }
             bool groupLit = lit && cls == Particles.VkBlend;
             int loose = VkPartBlock(s, v, p, eye, g, groupLit, soft, viewport, near, far);
             int pass = groupLit ? VkArenaPass() : -1;
@@ -146,6 +144,16 @@ public sealed unsafe partial class AlloyRenderer
             drew++;
         }
         return drew;
+    }
+
+    /// <summary>Does a group set its cull? When it differs from the one last set, and after every pipeline bind: the bind
+    /// restates the pipeline's own raster state, which culls nothing, so the cull set before it is gone.</summary>
+    internal static bool VkPartCullMoves(ref bool? cull, bool groupCull, bool rebound)
+    {
+        if (rebound) cull = null;
+        if (cull == groupCull) return false;
+        cull = groupCull;
+        return true;
     }
 
     /// <summary>One group's loose block, as GL's pass sets its terms: the camera, the fog, the class's cut and blend
