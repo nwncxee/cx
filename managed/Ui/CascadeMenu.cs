@@ -153,22 +153,28 @@ public sealed partial class CascadeMenu
     private const float GapLinePx = 1f;
     private const int LeftButton = 1;
     /// <summary>How far a list slides as it fades in: the root from above, a child from its parent's edge.</summary>
-    public static float SlidePx => 8f * Metrics.Scale;
+    public float SlidePx => 8f * S;
     private const uint KeyRight = 0x4000004F, KeyLeft = 0x40000050, KeyDown = 0x40000051, KeyUp = 0x40000052;  // not-an-offset: SDL key/event code
     private const uint KeyEscape = 0x1B, KeyReturn = 0x0D, KeyKpEnter = 0x40000058;  // not-an-offset: SDL key/event code
     /// <summary>Back mark: U+2039, or '&lt;' when the face lacks it.</summary>
     private const int BackMark = 0x2039;  // not-an-offset: a Unicode codepoint
     private const int RightButton = 3;
 
-    public static float Pad => 4f * Metrics.Scale;
+    /// <summary>This menu's size over the UI scale (the radial menu's Size setting); 1 for every other menu. Set before
+    /// <see cref="OpenAt"/>: it scales the pads, insets, widths and travel, and the face it is handed carries the text.</summary>
+    public float Scale = 1f;
+    /// <summary>The design px multiplier: the UI scale times <see cref="Scale"/>.</summary>
+    private float S => Metrics.Scale * Scale;
+
+    public float Pad => 4f * S;
     /// <summary>Pointer travel from a left press that turns it into a row drag.</summary>
-    public static float DragPx => 4f * Metrics.Scale;
+    public float DragPx => 4f * S;
     /// <summary>The dragged row's ghost label sits this far right of the pointer.</summary>
-    private static float GhostDx => 12f * Metrics.Scale;
+    private float GhostDx => 12f * S;
     /// <summary>Widest level; longer labels clip.</summary>
-    public static float MaxW => 360f * Metrics.Scale;
+    public float MaxW => 360f * S;
     /// <summary>Inset of the icon square inside its row-height cell.</summary>
-    public static float IconInset => 2f * Metrics.Scale;
+    public float IconInset => 2f * S;
     /// <summary>Narrowest level, in row heights, so a list of one-letter labels still reads as a menu.</summary>
     private const float MinWRows = 4f;
 
@@ -645,7 +651,7 @@ public sealed partial class CascadeMenu
             }
             if (RowDrag && i == DropLevel)
             {
-                float gy = lv.List.ToScreen(DropIndex * ItemH) + oy, line = GapLinePx * Metrics.Scale;
+                float gy = lv.List.ToScreen(DropIndex * ItemH) + oy, line = GapLinePx * S;
                 if (gy >= y0 - line && gy <= y1 + line) b.Rect(x0, gy - line, fillR, gy + line, tr, tg, tb, st.TextAlpha * alpha);
             }
             b.ClearClip();

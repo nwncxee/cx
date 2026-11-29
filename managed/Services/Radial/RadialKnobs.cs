@@ -13,6 +13,8 @@ internal static class RadialKnobs
     internal static readonly Knob<bool> Enabled, Lock, Anim;
     internal static readonly Knob<int> Dwell, AnimMs;
     internal static readonly Knob<float> Opacity;
+    /// <summary>The whole menu's size over the UI scale, as the inventory Size is; 1 draws it as the UI scale alone does.</summary>
+    internal static readonly Knob<float> MenuSize;
     internal static readonly Knob<string> Mode;
     /// <summary>The menu's own text size / typeface / outline (<c>radial.font</c>, <c>radial.typeface</c>, <c>radial.outline</c>).</summary>
     internal static readonly TextStyle Font;
@@ -31,6 +33,8 @@ internal static class RadialKnobs
         Dwell = G.Slider("dwell", "Submenu delay", 0, 600, 10, (int)CascadeMenu.DefaultDwellMs, "ms", Tier.Advanced, help: "Cascade only: how long the pointer rests on a row before its submenu opens; 0 opens it at once.");
         G.Section("Look");
         Opacity = G.Slider("opacity", "Opacity", 0.2f, 1f, 0.05f, 1f, help: "The whole menu's opacity. Its colours follow Interface > Look.");
+        MenuSize = G.Slider("size", "Size", 0.75f, 3f, 0.05f, 1f, "x",
+            help: "Scale over the UI scale for the whole menu: rows, icons, text and margins. The menu shrinks itself to fit the screen.");
         G.Section("Text");
         Font = new TextStyle(G, "the menu", tier: Tier.ChatOnly);
         G.Section("Animation");
