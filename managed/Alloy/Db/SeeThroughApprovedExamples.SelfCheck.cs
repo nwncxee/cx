@@ -73,9 +73,10 @@ internal static partial class DbSelfCheck
 
     /// <summary>A one-quad placeable on <paramref name="tex"/>, landed with <paramref name="cov"/>, its recipe
     /// re-asked as the arrival re-asks it. <paramref name="objEnv"/> names an env map on the object, as
-    /// <c>Gob::SetEnvironmentMap</c> does.</summary>
+    /// <c>Gob::SetEnvironmentMap</c> does; <paramref name="txi"/> is the diffuse's <c>.txi</c> text.</summary>
     private static (ModelDef Model, int Part, int Recipe) SeeThroughPart(string tex, TexCoverage cov,
-                                                                       bool texEnv = false, string? objEnv = null)
+                                                                       bool texEnv = false, string? objEnv = null,
+                                                                       string? txi = null)
     {
         Reset();
         var model = Model(tex + "_mdl", new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh },
@@ -88,6 +89,7 @@ internal static partial class DbSelfCheck
         DrawRecipe.Assign(p, r);
         SceneDb.ObjEnvMap[o.Index] = objEnv;
         TexRegistry.Land(DrawRecipe.Tex(r, 0), StName, 16, StHandle, cov, envMap: texEnv);
+        if (txi != null) TexRegistry.TxiForCheck(DrawRecipe.Tex(r, 0), txi);
         DrawRecipe.Reclassify();
         return (model, p, r);
     }

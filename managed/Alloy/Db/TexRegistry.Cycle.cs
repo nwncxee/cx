@@ -14,8 +14,9 @@ namespace CX.Alloy.Db;
 internal static unsafe partial class TexRegistry
 {
     /// <summary><c>blending</c> as <c>Material::ParseField</c> @0x5c5850 stores it: <c>additive</c> is the pair
-    /// (SRC_ALPHA, ONE); <c>punchthrough</c> and <c>default</c> are not read here.</summary>
-    private const byte TxiBlendAdditive = 1;
+    /// (SRC_ALPHA, ONE) and <c>punchthrough</c> the pair (ONE, ZERO), indices 0,2 and 2,3 of
+    /// <c>blendTranslationTable</c>; <c>default</c> and any other word leave the material's (SRC_ALPHA, ONE_MINUS_SRC_ALPHA).</summary>
+    private const byte TxiBlendAdditive = 1, TxiBlendPunchthrough = 2;
 
     /// <summary>One cycling grid: the whole decoded image kept on the CPU and the step state of the engine's controller.</summary>
     private sealed class Cycle
@@ -40,6 +41,15 @@ internal static unsafe partial class TexRegistry
     /// (SRC_ALPHA, ONE), which is the additive class: no depth write, no shadow.</summary>
     internal static bool TxiAdditive(TexId id) => Valid(id) && _txiBlend[id.Index] == TxiBlendAdditive;
 
+    /// <summary>Does this texture's <c>.txi</c> say <c>blending punchthrough</c>? The engine's material then writes
+    /// (ONE, ZERO) with its depth mask on (<c>Material::SetBlendingMode</c> @0x5c5c50) under the 0.2 test: a cut-out,
+    /// however soft the alpha.</summary>
+    internal static bool TxiPunchthrough(TexId id) => Valid(id) && _txiBlend[id.Index] == TxiBlendPunchthrough;
+
+    /// <summary>Does this texture's alpha blend: measured <see cref="TexCoverage.Blended"/> and not overruled by a
+    /// <c>blending punchthrough</c>, which the engine draws unblended whatever the alpha holds.</summary>
+    internal static bool Graded(TexId id) => Coverage(id) == TexCoverage.Blended && !TxiPunchthrough(id);
+
     /// <summary>Does this texture's <c>.txi</c> say <c>decal 1</c>? The material's +0x98 flag, which makes the
     /// engine draw the part fullbright.</summary>
     internal static bool TxiDecal(TexId id) => Valid(id) && _txiDecal[id.Index];
@@ -61,7 +71,8 @@ internal static unsafe partial class TexRegistry
             int vsp = val.IndexOfAny(' ', '\t');
             if (vsp >= 0) val = val[..vsp];
             if (key.Equals("blending", StringComparison.OrdinalIgnoreCase))
-                blend = val.SequenceEqual("additive") ? TxiBlendAdditive : (byte)0;   // the value compare is byte-exact, unlike the key's
+                blend = val.SequenceEqual("additive") ? TxiBlendAdditive   // the value compare is byte-exact, unlike the key's
+                      : val.SequenceEqual("punchthrough") ? TxiBlendPunchthrough : (byte)0;
             else if (key.Equals("decal", StringComparison.OrdinalIgnoreCase)) decal = int.TryParse(val, out int d) && d != 0;
             else if (key.Equals("data", StringComparison.OrdinalIgnoreCase)) data = int.TryParse(val, out int d) && d != 0;
             else if (key.Equals("numx", StringComparison.OrdinalIgnoreCase)) { if (int.TryParse(val, out int n)) numX = n; }
@@ -72,6 +83,12 @@ internal static unsafe partial class TexRegistry
                      && float.TryParse(val, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float f))
                 fps = f;
         }
+    }
+
+    /// <summary>Off-device: file <paramref name="txi"/>'s material words on a landed stand-in, as its offer would.</summary>
+    internal static void TxiForCheck(TexId id, string? txi)
+    {
+        if (Valid(id)) TxiMaterial(id.Index, txi, new Job());
     }
 
     /// <summary>GAME thread, at the offer: file the material words on the slot and hand the grid to the job.</summary>
@@ -185,6 +202,10 @@ internal static unsafe partial class TexRegistry
         check.Expect(b == 0 && !d && nx == 1 && ny == 8 && cy && fps == 1f, "a # line and an fps before the controller exists are nothing");
         ParseTxi("proceduretype cycle\nfps 8\nproceduretype arturo\n", out _, out _, out _, out _, out cy, out _, out _);
         check.Expect(!cy, "a later proceduretype replaces the cycle");
+        ParseTxi("blending punchthrough\nmipmap 1\n", out b, out _, out _, out _, out _, out _, out _);
+        check.Expect(b == TxiBlendPunchthrough, "nwp_bush01.txi reads as punchthrough");
+        ParseTxi("BLENDING Punchthrough\n", out b, out _, out _, out _, out _, out _, out _);
+        check.Expect(b == 0, "the blending value is byte-exact: Punchthrough is not punchthrough");
         ParseTxi("mipmap 0\nDATA 1\n", out _, out _, out _, out _, out _, out _, out bool data);
         check.Expect(data, "a data 1 line marks the texture as data, whatever the key's case");
         ParseTxi("data 0\n# data 1\n", out _, out _, out _, out _, out _, out _, out data);

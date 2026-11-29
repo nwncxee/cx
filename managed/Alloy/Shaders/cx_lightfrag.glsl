@@ -525,6 +525,67 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     spec *= uDayDim;
     return acc * uDayDim;
 }
+#elif defined(CX_BLENDED_LIT)
+// Lean forward walk for blended/OIT surfaces: keeps baked static-light skipping, ambient-class separation
+// (cxAmbWalk) and backlit translucency, while compiling out hot movers, mirror candidates and the 2-slot PCSS
+// cap (using one hardware PCF tap per shadowing light, as CX_LIGHT_LITE does).
+vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float onMover,
+                        float rough, float specularity, float baked, float lmTexel, vec4 lmMover, vec4 lmPick, out vec3 spec, out vec3 lmSub)
+{
+    spec = vec3(0.0); lmSub = vec3(0.0);
+    uint cl = CxCluster(viewDepth);
+    uint n = baked > 0.5 ? CxListLive(cl) : CxListWalk(cl);
+    cxWalkN = n;
+    vec3 acc = vec3(0.0);
+    cxAmbWalk = vec3(0.0);
+    float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
+    bool farSh = dfade <= 0.0;
+    float relMax = 0.0;
+    if (uRelevance.x > 0.0 || uFullModel > 0.0)
+    {
+#ifdef CX_CLUSTER_FRAG
+        if (uBounds > 0.5)
+        {
+            for (uint k = 0u, e = CxClusterLiveCand(cl); k < e; k++) relMax = max(relMax, CxLightImportance(CxClusterAt(cl, k), worldPos));
+            for (uint k = CxClusterLive(cl), e = CxClusterColdCand(cl); k < e; k++) relMax = max(relMax, CxLightImportance(CxClusterAt(cl, k), worldPos));
+        }
+        else
+#endif
+        for (uint k = 0u, nAll = CxClusterN(cl); k < nAll; k++) relMax = max(relMax, CxLightImportance(CxClusterAt(cl, k), worldPos));
+    }
+    for (uint k = 0u; k < n; k++)
+    {
+        uint li = CxListIdx(cl, k);
+        float share = uRelevance.x > 0.0 || uFullModel > 0.0 ? CxLightImportance(li, worldPos) / max(relMax, 1e-8) : 1.0;
+        float relW = uRelevance.x > 0.0 ? smoothstep(uRelevance.x, uRelevance.y, share) : 1.0;
+        if (relW <= 0.0) continue;
+        cxLod = uFullModel > 0.0 ? smoothstep(uFullModel * 0.5, uFullModel, share) : 1.0;
+        vec4 pr = uLights[li * 2u];
+        vec4 cs = uLights[li * 2u + 1u];
+        int w = int(cs.w);
+        if (baked > 0.5 && CxLightIsStatic(w)) continue;
+        int slot = CxLightSlot(w);
+        vec3 c, L; float att, f2, ndlRaw, ndl;
+        if (!CxPointLight(pr, cs.rgb, worldPos, N, c, L, att, f2, ndlRaw, ndl)) continue;
+        c *= relW;
+        if (slot == -2) { acc += c * att; cxAmbWalk += c * att; continue; }
+        acc += CxTranslucent(c, att, ndlRaw);
+        if (ndl <= 0.0) continue;
+        vec3 dif = c * (att * ndl);
+        float spread = CxSrcSpread(sqrt(f2) * pr.w) * cxLod;
+        float lobe = CxSpecLobe(N, V, L, rough, specularity, spread);
+        vec3 spc = dif * CX_LOOP_SPEC(lobe, N, V, L, spread);
+        vec3 unsh = CxPointDiffuse(c, att, ndlRaw, ndl);
+        if (slot < 0 || farSh) { acc += unsh; spec += spc; continue; }
+        float sh = mix(1.0, CxLocalShadowQ(slot, worldPos, N, ndlRaw, onMover, viewDepth, false), dfade);
+        acc += unsh * mix(uLocalFloor, 1.0, sh);
+        spec += spc * sh;
+    }
+    cxLod = 1.0;
+    spec *= uDayDim;
+    cxAmbWalk *= uDayDim;
+    return acc * uDayDim;
+}
 #else
 // Diffuse AND specular contribution of every light binned into this fragment's cluster, in ONE walk:
 // both terms want the same per-light colour, attenuation, N.L and cube-shadow fetch, and running the

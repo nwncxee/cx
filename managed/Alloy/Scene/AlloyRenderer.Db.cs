@@ -53,8 +53,8 @@ public sealed unsafe partial class AlloyRenderer
     /// decal folds its plain albedo, and the surface it lies on runs its own body over it.</summary>
     internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env)
         => (rf & RecipeFlag.HintBlended) != 0
-           && (rf & (RecipeFlag.Lit | RecipeFlag.FacesUp)) == (RecipeFlag.Lit | RecipeFlag.FacesUp)
-           && (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh)) == 0
+           && (rf & (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)) == (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)
+           && (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh | RecipeFlag.Fades)) == 0
            && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static
            && DrawRecipe.Src(recipe) == DrawRecipe.BlendSrcAlpha && DrawRecipe.Dst(recipe) == DrawRecipe.BlendInvSrcAlpha
            && (DrawRecipe.Slots(recipe) & IllumBit) == 0 && !env
@@ -132,6 +132,8 @@ public sealed unsafe partial class AlloyRenderer
     private static string DbDecalWhyNot(int recipe, RecipeFlag rf, ObjFlag of, bool lit, bool env)
         => (rf & RecipeFlag.HintBlended) == 0 ? "no transparencyhint that would blend it"
          : (rf & RecipeFlag.FacesUp) == 0 ? "its normals do not face up"
+         : (rf & RecipeFlag.Wash) == 0 ? "not a single sheet"
+         : (rf & RecipeFlag.Fades) != 0 ? "tilefades"
          : !lit || (rf & RecipeFlag.Lit) == 0 ? "unlit"
          : (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh)) != 0 ? "posed or morphed"
          : (of & (ObjFlag.Static | ObjFlag.Sky)) != ObjFlag.Static ? "not a static object"
@@ -598,7 +600,7 @@ public sealed unsafe partial class AlloyRenderer
         switch (TexRegistry.Coverage(id))
         {
             case TexCoverage.Opaque: break;                             // a slab: the solid stage
-            case TexCoverage.Blended: holes = 1f; graded = 1f; break;    // #363's glass, through the dither
+            case TexCoverage.Blended when !TexRegistry.TxiPunchthrough(id): holes = 1f; graded = 1f; break;    // #363's glass, through the dither
             default: holes = 1f; break;                                 // Cutout, and Unknown taken as one
         }
         return true;

@@ -146,7 +146,7 @@
     // walks every static with the coat in its lobe, so it takes none here.
     // CX-188: compiled out of the twin with the walk, for the same reason -- the compute pass adds the film's
     // own highlights back through specT, which is the same weight pointSpec takes (both ride dirOcc).
-#ifndef CX_DEFERRED
+#if !defined(CX_DEFERRED) && !defined(CX_BLENDED_LIT)
     if (wxFilm > 0.0 && baked && cxCoat > 0.0 && uCapture != 2 && !CxGlossy(rough))
         specLight += CxFilmStatics(vWorld, N, V, vDepth, cxCoat, cxCoatRough, onMover) * dirOcc;
 #endif

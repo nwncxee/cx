@@ -22,6 +22,7 @@ public sealed unsafe partial class AlloyRenderer
         (true, VkPrograms.Id.Lit or VkPrograms.Id.Fullbright, _) or (false, _, ContentVariant.Forward) =>
             LitSets,
         (true, VkPrograms.Id.LitDeferred, _) or (false, _, ContentVariant.Deferred) => GbufSets,
+        (true, VkPrograms.Id.LitBlended, _) => BlendedLitSets,
         (true, VkPrograms.Id.FullbrightGlow or VkPrograms.Id.LitGlow, _) => GlowSets,
         (true, VkPrograms.Id.Depth or VkPrograms.Id.DepthKey, _) => PrepassSets,
         (false, _, ContentVariant.Depth) => ContentDepthSets,
@@ -35,9 +36,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The sets, made once: the switch above runs every frame the hold is up.</summary>
     private static readonly VkTargets[] LitSets =
         [VkTargets.Colour, VkTargets.ColourRefl, VkTargets.Forward, VkTargets.Oit, VkTargets.Cover, VkTargets.Probe],
-        GbufSets = [VkTargets.Colour, VkTargets.ColourRefl], PrepassSets = [VkTargets.Prepass],
+        GbufSets = [VkTargets.Colour, VkTargets.ColourRefl], BlendedLitSets = [VkTargets.Oit, VkTargets.Forward],
+        PrepassSets = [VkTargets.Prepass],
         ContentDepthSets = [VkTargets.Prepass, VkTargets.Mask],
-        FeatDepthSets = [VkTargets.Prepass, VkTargets.ForwardDepth], DecalSets = [VkTargets.Decal], MaskSets = [VkTargets.Mask],
+        FeatDepthSets = [VkTargets.Prepass, VkTargets.ForwardDepth, VkTargets.OitDepth], DecalSets = [VkTargets.Decal], MaskSets = [VkTargets.Mask],
         VelocitySets = [VkTargets.Velocity], GlowSets = [VkTargets.Glow];
 
     /// <summary>Every pipeline the hold should leave built, under the hold: the materials' and the shadow casters' for

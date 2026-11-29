@@ -34,6 +34,13 @@ internal static unsafe class TexCoverageOf
     /// a plain cutout blended and sorting the whole creature.</summary>
     internal const int CutoutAt = 2, OpaqueAt = 253;
 
+    /// <summary>A texture is <see cref="TexCoverage.Blended"/> only once more than <c>1 / SoftDenom</c> (0.5%) of its
+    /// texels carry fractional alpha, so a BC3 binary cutout with a few ramp-artifact texels stays a cutout.</summary>
+    internal const int SoftDenom = 200;
+
+    /// <summary>Does <paramref name="soft"/> fractional texels out of <paramref name="total"/> cross the soft-alpha floor?</summary>
+    internal static bool IsSoft(long soft, long total) => soft > total / SoftDenom;
+
     /// <summary>The verdict for an RGBA8 image, read off the alpha channel at <paramref name="stride"/>-byte
     /// intervals. <paramref name="stride"/> 1 or 3 means there is no alpha channel at all.</summary>
     internal static TexCoverage OfRaster(ReadOnlySpan<byte> px, int w, int h, int stride)
@@ -42,11 +49,12 @@ internal static unsafe class TexCoverageOf
         long n = (long)w * h;
         if (n <= 0 || px.Length < n * stride) return TexCoverage.Unknown;
         bool anyOut = false;
+        long soft = 0, limit = n / SoftDenom;
         for (long i = 0; i < n; i++)
         {
             int a = px[(int)(i * stride + 3)];
             if (a >= OpaqueAt) continue;
-            if (a > CutoutAt) return TexCoverage.Blended;   // one fractional texel settles it
+            if (a > CutoutAt) { if (++soft > limit) return TexCoverage.Blended; continue; }
             anyOut = true;
         }
         return anyOut ? TexCoverage.Cutout : TexCoverage.Opaque;
@@ -86,6 +94,7 @@ internal static unsafe class TexCoverageOf
         int bw = (w + 3) / 4, bh = (h + 3) / 4;
         Span<byte> alpha = stackalloc byte[8];
         bool anyOut = false;
+        long soft = 0, limit = (long)w * h / SoftDenom;
         for (int by = 0; by < bh; by++)
             for (int bx = 0; bx < bw; bx++)
             {
@@ -96,7 +105,7 @@ internal static unsafe class TexCoverageOf
                     if (bx * 4 + (t & 3) >= w || by * 4 + (t >> 2) >= h) continue;
                     int a = BcnDecode.AlphaAt(alpha, bits, t);
                     if (a >= OpaqueAt) continue;
-                    if (a > CutoutAt) return TexCoverage.Blended;   // one fractional texel settles it
+                    if (a > CutoutAt) { if (++soft > limit) return TexCoverage.Blended; continue; }
                     anyOut = true;
                 }
             }
@@ -141,6 +150,14 @@ internal static unsafe class TexCoverageOf
             $"alpha {OpaqueAt - 1} must be fractional");
         Expect(OfRaster(Rgba(3, 3, 3, 3), 2, 2, 4) == TexCoverage.Blended,
             $"alpha {CutoutAt + 1} must be fractional");
+        var noisyA = new byte[32 * 32];
+        noisyA.AsSpan(512).Fill(255);
+        noisyA[0] = 128;
+        Expect(OfRaster(Rgba(noisyA), 32, 32, 4) == TexCoverage.Cutout,
+            "a binary cutout with a single fractional texel (below 1/SoftDenom) stays Cutout");
+        noisyA.AsSpan(0, 10).Fill(128);
+        Expect(OfRaster(Rgba(noisyA), 32, 32, 4) == TexCoverage.Blended,
+            "a sheet above the fractional-texel floor becomes Blended");
         Expect(OfRaster(new byte[4], 2, 2, 1) == TexCoverage.Opaque, "a one-byte raster has no alpha to read");
         Expect(OfRaster(new byte[12], 2, 2, 3) == TexCoverage.Opaque, "a three-byte raster has no alpha to read");
         Expect(OfRaster(Rgba(255), 4, 4, 4) == TexCoverage.Unknown, "a short raster was not refused");

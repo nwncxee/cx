@@ -133,13 +133,32 @@ void main()
     // mip from undefined quad derivatives, the colour taps read a finer footprint off the pixel's centre, and either
     // drops edge texels the prepass kept, which leaves the clear colour in their holes.
     float earlyA = -1.0;
+    vec4 earlyTex = vec4(-1.0);
     if ((uAlphaCut >= 0.0 || uOit != 0 || uSolid != 0) && (slots & CX_SLOT_ENV) == 0 && !CxPltOn(vDraw))
     {
+#ifdef CX_BLENDED_LIT
+        earlyTex = texture(uTex, vUV, uLodBias);
+        earlyA = earlyTex.a;
+#ifndef CX_CONTENT_PROGRAM
+        if (CxCoverCut(earlyA, d.rot.w)) discard;
+#endif
+#else
         earlyA = texture(uTex, vUV, uLodBias).a;
 #ifndef CX_CONTENT_PROGRAM
         if (CxCoverCut(earlyA, d.rot.w)) discard;
 #endif
+#endif
     }
+#if defined(CX_BLENDED_LIT) && !defined(CX_CONTENT_PROGRAM)
+    // A layer lying past 0.55 behind the front blended surface (uOitDepth) takes under 0.14% of CxOitOut's weight,
+    // so its lit colour cannot show: it hands over its revealage at the alpha the tail would write, and nothing else.
+    if (uOit != 0 && uViz == 0 && earlyA >= 0.0)
+    {
+        float fd = texelFetch(uOitDepth, ivec2(gl_FragCoord.xy), 0).r;
+        float dz = fd > gl_FragCoord.z && fd > 1e-6 ? (1.0 - gl_FragCoord.z / fd) / max(gl_FragCoord.w, 1e-5) : 0.0;
+        if (dz > CX_OIT_BURIED) { frag = CxOitOut(vec4(vec3(0.0), earlyA * d.rot.w)); return; }
+    }
+#endif
     vec2 uv = vUV;
     // A displaced coordinate's derivatives jump with the relief, so every material tap takes the surface's footprint
     vec2 tapDx = du1 * exp2(uLodBias), tapDy = du2 * exp2(uLodBias);
@@ -153,7 +172,7 @@ void main()
     // stands behind it. #119 makes the two passes agree on gl_Position character-for-character, so
     // for a prepassed fragment this equality is exact and the epsilon is only for the depth encode. A coarse
     // fragment's z sits at its area's centre, half a pixel off the texel it fetches: half its own slope covers that.
-    float aoDepth = texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r;
+    float aoDepth = uSsaoOn > 0 ? texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r : 0.0;
     float aoDz = abs(aoDepth - gl_FragCoord.z);
     bool aoMine = uSsaoOn > 0 && aoDz < CX_AO_DEPTH_EPS + 0.5 * aoSlope;
     if (aoMine) screenAo = mix(1.0, CxSsaoAt(ivec2(gl_FragCoord.xy), aoDepth, aoSlope), uAlphaCut >= 0.0 ? uAoCutout : 1.0);
@@ -301,9 +320,16 @@ void main()
     // three samples.
     bool plt = CxPltOn(vDraw);
     float arriveBias = uLodBias + (1.0 - arrive) * (1.0 - arrive) * CX_ARRIVE_MIPS;
+#ifdef CX_BLENDED_LIT
+    vec4 texel = plt ? CxPltResolve(uTex, uv, arriveBias, vDraw)
+               : arrive < 1.0 ? textureGrad(uTex, uv, du1 * exp2(arriveBias), du2 * exp2(arriveBias))
+               : earlyTex.a >= 0.0 && (slots & CX_SLOT_HEIGHT) == 0 ? earlyTex
+               : textureGrad(uTex, uv, tapDx, tapDy);
+#else
     vec4 texel = plt ? CxPltResolve(uTex, uv, arriveBias, vDraw)
                : arrive < 1.0 ? textureGrad(uTex, uv, du1 * exp2(arriveBias), du2 * exp2(arriveBias))
                : CxColourTap(uv, tapDx, tapDy);
+#endif
     if (arrive < 1.0)
     {
         // A PLT's alpha comes out of the palette, not out of a mip of the pair texture, so the sharp-alpha

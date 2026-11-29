@@ -19,6 +19,7 @@ internal static partial class DbSelfCheck
         {
             ReflectiveBladeStaysSolid(check);
             HardCutoutUnchanged(check);
+            PunchthroughCuts(check);
         }
         finally
         {
@@ -55,6 +56,19 @@ internal static partial class DbSelfCheck
         check.Expect(r >= 0 && DrawRecipe.Cls(r) == (int)AlloyClass.Cutout
                      && AlloyRenderer.SelfCheckSlotClass(p) == AlloyClass.Cutout,
                      "CX775-6: a hard-edged cut-out no longer draws as a cut-out");
+        ForgetSeeThrough(model, p);
+    }
+
+    /// <summary>A soft-alpha diffuse whose <c>.txi</c> says <c>blending punchthrough</c> (Golarion's <c>nwp_bush01</c>)
+    /// is the depth-writing 0.2 cut-out, as the engine's (ONE, ZERO) material draws it, and is not soft alpha.</summary>
+    private static void PunchthroughCuts(Checker check)
+    {
+        (ModelDef model, int p, int r) = SeeThroughPart("cx_st_bush", TexCoverage.Blended, txi: "blending punchthrough\n");
+        check.Expect(r >= 0 && DrawRecipe.Cls(r) == (int)AlloyClass.Cutout && !DrawRecipe.Graded(r)
+                     && (DrawRecipe.Flags(r) & RecipeFlag.SoftAlpha) == 0
+                     && AlloyRenderer.SelfCheckSlotClass(p) == AlloyClass.Cutout,
+                     "a soft-alpha diffuse with blending punchthrough does not draw as a cut-out");
+        if (r >= 0) TexRegistry.TxiForCheck(DrawRecipe.Tex(r, 0), null);
         ForgetSeeThrough(model, p);
     }
 }
