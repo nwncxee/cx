@@ -37,8 +37,8 @@ public sealed class WindowConfig
     /// <summary>The window draws above NUI; off unless the player switched it on.</summary>
     public bool AboveNui;
 
-    /// <summary>Persisted tabs: (label, channel mask as hex, pinned player name, kept). Empty = use the hardcoded defaults.</summary>
-    public readonly List<(string Label, uint Mask, string Pin, bool Kept)> Tabs = new();
+    /// <summary>Persisted tabs: (label, channel mask as hex). Empty = use the hardcoded defaults.</summary>
+    public readonly List<(string Label, uint Mask)> Tabs = new();
 
     /// <summary>The window's persisted fields, tabs aside: the caller adds the tabs it keeps.</summary>
     public static WindowConfig Capture(ChatWindow win)

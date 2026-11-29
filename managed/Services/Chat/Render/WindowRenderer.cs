@@ -216,19 +216,14 @@ public static partial class WindowRenderer
                     blinkEnd = b.VertexCount;
                 }
                 bool closeX = eph && tabs.Count > 1;
-                float btns = (closeX ? ChatWindow.TabBtnW : 0f) + (eph ? ChatWindow.TabBtnW : 0f);
+                float btns = closeX ? ChatWindow.TabBtnW : 0f;
                 float avail = tabW - 2f * ChatWindow.Pad - btns;
                 float lw = UiText.Measure(chrome, tabs[i].Label);
                 float lx = lw < avail ? tx + ChatWindow.Pad + (avail - lw) * 0.5f : tx + ChatWindow.Pad;   // centred when it fits
                 UiText.Draw(b, chrome, tabs[i].Label, lx, win.Y + chromeBase, unread ? UnreadRgb : p.TabTextRgb,
                             tx + ChatWindow.Pad + avail, on || unread ? 1f : 0.62f);
-                if (eph)
-                {
-                    float pinX = tx + tabW - btns;
-                    UiText.Draw(b, chrome, "▪", pinX, win.Y + chromeBase, Tx2, pinX + ChatWindow.TabBtnW);
-                    if (closeX)
-                        UiText.Draw(b, chrome, "×", tx + tabW - ChatWindow.TabBtnW, win.Y + chromeBase, Tx2, tx + tabW);
-                }
+                if (closeX)
+                    UiText.Draw(b, chrome, "×", tx + tabW - ChatWindow.TabBtnW, win.Y + chromeBase, Tx2, tx + tabW);
             }
         }
 

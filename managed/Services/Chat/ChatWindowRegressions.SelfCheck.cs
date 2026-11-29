@@ -219,6 +219,32 @@ internal static class ChatWindowRegressions
             finally { ChatService.UseLayout(was); GameGate.InGame = inGame; ChatService.IsTyping = typing; }
         }
 
+        // Tell tabs never persist across launches, and Tell tabs/windows saved by an older cx.cfg are dropped on load.
+        {
+            var main = new ChatWindow(60, 40, 520, 300, new[] { new Tab("All", 0xffffffff), new Tab("T:Alice", 0x002) { PinnedName = "Alice" } });
+            var layout = new ChatLayout(main);
+            layout.AddWindow(new ChatWindow(90, 70, 520, 300, new[] { new Tab("T:Bob", 0x002) { PinnedName = "Bob" } }));
+            layout.AddWindow(new ChatWindow(120, 100, 520, 300, new[] { new Tab("Party", 0x040), new Tab("T:Carol", 0x002) { PinnedName = "Carol" } }));
+            ChatConfig saved = ChatService.BuildConfig(layout);
+            var pairs = saved.Pairs();
+            check.Expect(saved.Windows.Count == 2, $"saving drops a solo Tell window (got {saved.Windows.Count} windows)");
+            check.Expect(saved.Windows[0].Tabs.Count == 1 && saved.Windows[0].Tabs[0].Label == "All", "saving excludes Tell tabs from Main");
+            check.Expect(saved.Windows[1].Tabs.Count == 1 && saved.Windows[1].Tabs[0].Label == "Party", "saving excludes Tell tabs from other windows");
+            check.Expect(pairs.TrueForAll(kv => !kv.Key.EndsWith(".pin") && !kv.Key.EndsWith(".kept")), "saving writes no pin or kept keys");
+
+            var legacyPairs = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, string>>();
+            ConfigFile.ForEachPair(
+                "w0.x=60\nw0.y=40\nw0.w=520\nw0.h=300\nw0.t0.label=All\nw0.t0.mask=ffffffff\nw0.t1.label=T:Alice\nw0.t1.mask=00000002\nw0.t1.pin=Alice\nw0.t1.kept=1\n"
+                + "w1.x=90\nw1.y=70\nw1.w=520\nw1.h=300\nw1.t0.label=T:Bob\nw1.t0.mask=00000002\nw1.t0.pin=Bob\nw1.t0.kept=1\n"
+                + "w2.x=120\nw2.y=100\nw2.w=520\nw2.h=300\nw2.t0.label=Party\nw2.t0.mask=00000040\n",
+                (k, v) => legacyPairs.Add(new(k, v)));
+            var loaded = new ChatLayout(new ChatWindow(60, 40, 520, 300, new[] { new Tab("All", 0xffffffff) }));
+            ChatService.ApplyConfig(loaded, ChatConfig.From(legacyPairs));
+            check.Expect(loaded.Count == 2, $"loading an older cx.cfg drops a previously-kept Tell window (got {loaded.Count} windows)");
+            check.Expect(loaded.Main.Tabs.Count == 1 && loaded.Main.Tabs[0].Label == "All", "loading an older cx.cfg drops a previously-kept Tell tab from Main");
+            check.Expect(loaded.Windows[1].Tabs.Count == 1 && loaded.Windows[1].Tabs[0].Label == "Party", "loading preserves real windows past a dropped Tell window");
+        }
+
         if (check.Ok) log.Info("ChatWindowRegressions.SelfCheck: passed");
     }
 }

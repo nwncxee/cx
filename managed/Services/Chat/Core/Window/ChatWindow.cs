@@ -538,7 +538,7 @@ public sealed partial class ChatWindow
     public bool OverGear(float mx, float my)
         => mx >= X + W - GearW && mx < X + W && my >= Y && my <= Y + TabBarH;
 
-    /// <summary>Width of each ephemeral tab button (pin, close) at the right edge.</summary>
+    /// <summary>Width of the ephemeral tab close button at the right edge.</summary>
     public static float TabBtnW => 16f * Metrics.Scale;
 
     /// <summary>True when <paramref name="mx"/> is in the close-X zone of tab <paramref name="i"/>.</summary>
@@ -547,14 +547,6 @@ public sealed partial class ChatWindow
         float tw = TabWFor(_tabs.Length);
         float right = X + (i + 1) * tw;
         return mx >= right - TabBtnW && mx < right;
-    }
-
-    /// <summary>True when <paramref name="mx"/> is in the pin zone of tab <paramref name="i"/> (left of close).</summary>
-    public bool TabPinHit(int i, float mx)
-    {
-        float tw = TabWFor(_tabs.Length);
-        float right = X + (i + 1) * tw;
-        return mx >= right - 2f * TabBtnW && mx < right - TabBtnW;
     }
 
     /// <summary>Record the tab under the pointer for the hover plate; true when it changed (a rebuild is due).</summary>
@@ -612,21 +604,10 @@ public sealed partial class ChatWindow
         int tab = TabAt(mx, my);
         if (tab >= 0)
         {
-            if (_tabs[tab].Ephemeral)
+            if (_tabs[tab].Ephemeral && _tabs.Length > 1 && TabCloseHit(tab, mx))
             {
-                // Close-X: right edge. Not on the last tab (window [×] is the dismiss).
-                if (_tabs.Length > 1 && TabCloseHit(tab, mx))
-                {
-                    RemoveTab(tab);
-                    return true;
-                }
-                // Pin: left of close. Keeps the tab (clears ephemeral).
-                if (TabPinHit(tab, mx))
-                {
-                    _tabs[tab].Kept = true;
-                    _pressConsumed = true;
-                    return true;
-                }
+                RemoveTab(tab);
+                return true;
             }
             _tabs[tab].Unread = false; SelectTab(tab);
             if (!Locked) { _grab = Grab.TabHold; _dragTabIdx = tab; _gx = mx; _gy = my; }

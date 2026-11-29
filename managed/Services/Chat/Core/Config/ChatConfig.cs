@@ -77,12 +77,10 @@ public sealed class ChatConfig
             if (w.AboveNui) Put(p + "abovenui", "1");
             for (int ti = 0; ti < w.Tabs.Count; ti++)
             {
-                var (label, mask, pin, kept) = w.Tabs[ti];
+                var (label, mask) = w.Tabs[ti];
                 string tp = p + "t" + ti.ToString(ci) + ".";
                 Put(tp + "label", label.Replace("\n", "").Replace("\r", ""));
                 Put(tp + "mask", mask.ToString("x8", ci));
-                if (pin.Length > 0) Put(tp + "pin", pin.Replace("\n", "").Replace("\r", ""));
-                if (kept) Put(tp + "kept", "1");
             }
         }
         return o;
@@ -116,17 +114,15 @@ public sealed class ChatConfig
             if (!int.TryParse(rest.Substring(1, dot2 - 1), out int ti)) return;
             if (ti < 0 || ti >= MaxIndex) return;
             string field = rest.Substring(dot2 + 1);
-            if (field != "label" && field != "mask" && field != "pin" && field != "kept") return;
-            while (w.Tabs.Count <= ti) w.Tabs.Add(("", 0xffffffff, "", false));
-            var (label, mask, pin, kept) = w.Tabs[ti];
+            if (field != "label" && field != "mask") return;
+            while (w.Tabs.Count <= ti) w.Tabs.Add(("", 0xffffffff));
+            var (label, mask) = w.Tabs[ti];
             switch (field)
             {
-                case "label": w.Tabs[ti] = (val, mask, pin, kept); break;
+                case "label": w.Tabs[ti] = (val, mask); break;
                 case "mask":
-                    if (uint.TryParse(val, NumberStyles.HexNumber, ci, out uint m)) w.Tabs[ti] = (label, m, pin, kept);
+                    if (uint.TryParse(val, NumberStyles.HexNumber, ci, out uint m)) w.Tabs[ti] = (label, m);
                     break;
-                case "pin": w.Tabs[ti] = (label, mask, val, kept); break;
-                case "kept": w.Tabs[ti] = (label, mask, pin, val != "0"); break;
             }
             return;
         }
@@ -194,8 +190,8 @@ public sealed class ChatConfig
         w0.AutoHideHeader = false;
         w0.Locked = true;
         w0.TellsHere = true;
-        w0.Tabs.Add(("All channels", 0xffffffff, "", false));
-        w0.Tabs.Add(("mask=test", 0x00000002, "Alice", true));
+        w0.Tabs.Add(("All channels", 0xffffffff));
+        w0.Tabs.Add(("mask=test", 0x00000040));
 
         var b = From(a.Pairs());
         check.Expect(b.Windows.Count >= 1, "window 0 present");
@@ -216,8 +212,8 @@ public sealed class ChatConfig
         check.Expect(From(new[] { new KeyValuePair<string, string>("w0.clickthrough", "1"), new KeyValuePair<string, string>("w1.clickthrough", "1") })
                      is { } ct && !ct.Windows[0].ClickThrough && ct.Windows[1].ClickThrough, "a hand-edited click-through on Main is refused, window 2 keeps it");
         check.Expect(bw0.Tabs.Count == 2, "two tabs round-trip");
-        check.Expect(bw0.Tabs[0].Label == "All channels" && bw0.Tabs[0].Mask == 0xffffffff && bw0.Tabs[0].Pin == "" && !bw0.Tabs[0].Kept, "tab 0 round-trips (label with space, no pin, not kept)");
-        check.Expect(bw0.Tabs[1].Label == "mask=test" && bw0.Tabs[1].Mask == 0x00000002 && bw0.Tabs[1].Pin == "Alice" && bw0.Tabs[1].Kept, "tab 1 round-trips (label with =, pin, kept)");
+        check.Expect(bw0.Tabs[0].Label == "All channels" && bw0.Tabs[0].Mask == 0xffffffff, "tab 0 round-trips (label with space)");
+        check.Expect(bw0.Tabs[1].Label == "mask=test" && bw0.Tabs[1].Mask == 0x00000040, "tab 1 round-trips (label with =)");
         check.Expect(a.Pairs().TrueForAll(kv => kv.Key.StartsWith("w0.")), "every pair sits under its window prefix");
 
         // Nullable fields: absent = null (new windows get hardcoded defaults, not stale zeros).
@@ -258,20 +254,15 @@ public sealed class ChatConfig
         // ---- newline in label stripped on write ----
         var nl = new ChatConfig();
         var nlw = nl.EnsureWindow(0)!;
-        nlw.Tabs.Add(("line\none", 1, "pin\nbreak", false));
+        nlw.Tabs.Add(("line\none", 1));
         check.Expect(nl.Pairs().TrueForAll(kv => !kv.Value.Contains('\n')), "newline stripped from label on write");
         var nlr = From(nl.Pairs());
         check.Expect(nlr.Windows[0].Tabs[0].Label == "lineone", "stripped label round-trips");
-        check.Expect(nlr.Windows[0].Tabs[0].Pin == "pinbreak", "stripped pin round-trips");
 
-        // Pin with special chars (space, =) round-trips
-        var pc = new ChatConfig();
-        var pcw = pc.EnsureWindow(0)!;
-        pcw.Tabs.Add(("Tell", 2, "Name With Spaces", false));
-        pcw.Tabs.Add(("Tell2", 2, "name=equals", false));
-        var pcr = From(pc.Pairs());
-        check.Expect(pcr.Windows[0].Tabs[0].Pin == "Name With Spaces", "pin with spaces round-trips");
-        check.Expect(pcr.Windows[0].Tabs[1].Pin == "name=equals", "pin with = round-trips");
+        // ---- retired pin/kept tab fields from an older cx.cfg are ignored and never written back ----
+        var legacy = Text("w0.t0.label=All\nw0.t0.mask=ffffffff\nw0.t1.pin=Alice\nw0.t1.kept=1\n");
+        check.Expect(legacy.Windows[0].Tabs.Count == 1, "legacy pin/kept fields alone do not create a phantom tab");
+        check.Expect(legacy.Pairs().TrueForAll(kv => !kv.Key.EndsWith(".pin") && !kv.Key.EndsWith(".kept")), "pin and kept keys are never written back");
 
         log.Info(check.Ok ? "ChatConfig.SelfCheck: passed" : "ChatConfig.SelfCheck: FAILED");
     }

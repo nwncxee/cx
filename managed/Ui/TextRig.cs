@@ -43,7 +43,6 @@ public static unsafe partial class TextRig
         (0x2013, 0x2014, "– — dashes", false),
         (0x2026, 0x2026, "… ellipsis", false),
         (0x21BB, 0x21BB, "↻ restart", true),
-        (0x25AA, 0x25AA, "▪ pin", true),
         (0x25B8, 0x25B8, "▸ disclosure", true),
         (0x25BE, 0x25BE, "▾ arrow", true),
         (0x25CF, 0x25CF, "● badge", true),
