@@ -104,9 +104,9 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
     }
 
     /// <summary>Frames from <paramref name="from"/> to <paramref name="to"/> ms, 16 ms apart.</summary>
-    public void Frames(GlyphAtlas atlas, long from, long to, bool hidden = false)
+    public void Frames(GlyphAtlas atlas, long from, long to, bool hidden = false, float vpW = 1920f, float vpH = 1080f)
     {
-        for (long t = from; t <= to; t += 16) Frame(t, atlas, hidden);
+        for (long t = from; t <= to; t += 16) Frame(t, atlas, hidden, vpW, vpH);
     }
 
     /// <summary>One example on a fresh fake menu, overlay mode and never placed, in a registry of the menu's window alone.</summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Services.Chat.Core;
 using CX.Ui;
@@ -7,7 +8,7 @@ using static CX.Services.Chat.ChatExamplesKit;
 
 namespace CX.Services.Chat;
 
-/// <summary>Approved examples QC1 to QC12 of the voice command menu V opens, driven through the menu's frame, the
+/// <summary>Approved examples QC1 to QC31 of the voice command menu V opens, driven through the menu's frame, the
 /// framework's pointer and key routes and a fake of the engine's menu (<see cref="VoiceMenuKit"/>). Oracle: the fake
 /// menu's hand-written rows, a main chat window at 100,400 sized 400 x 300, and a 1920 x 1080 screen.</summary>
 internal static class VoiceMenuApprovedExamples
@@ -47,6 +48,15 @@ internal static class VoiceMenuApprovedExamples
             VoiceMenuKit.Run(check, "QC19", WidthIsKept);
             VoiceMenuKit.Run(check, "QC20", GrowsUp);
             VoiceMenuKit.Run(check, "QC21", GrowingUpStaysOnScreen);
+            VoiceMenuKit.Run(check, "QC22", OverChatIgnoresOwnWindow);
+            VoiceMenuKit.Run(check, "QC23", EightyPercent);
+            VoiceMenuKit.Run(check, "QC24", SmallChatShowsWhole);
+            VoiceMenuKit.Run(check, "QC25", ChatBehindDimmed);
+            VoiceMenuKit.Run(check, "QC26", DimFadesWithMenu);
+            VoiceMenuKit.Run(check, "QC28", DimHidesWithInterface);
+            VoiceMenuKit.Run(check, "QC29", TallListScrolls);
+            VoiceMenuKit.Run(check, "QC30", ScrollStopsAtEnds);
+            VoiceMenuKit.Run(check, "QC31", NewListAtTop);
         }
         finally
         {
@@ -64,11 +74,23 @@ internal static class VoiceMenuApprovedExamples
         return true;
     }
 
-    private static bool OverChat(VoicePanel p) => p.X == ChatX && p.Y == ChatY && p.W == ChatW;
+    /// <summary>The menu's middle is the main chat window's middle.</summary>
+    private static bool Centred(VoicePanel p)
+    {
+        ChatWindow m = ChatService.MainWindow!;
+        return MathF.Abs(p.X + p.W / 2f - (m.X + m.W / 2f)) <= 0.5f && MathF.Abs(p.Y + p.H / 2f - (m.Y + m.H / 2f)) <= 0.5f;
+    }
+
+    /// <summary>Centred on the main chat window at 80% of its width and height.</summary>
+    private static bool OverChat(VoicePanel p)
+    {
+        ChatWindow m = ChatService.MainWindow!;
+        return Centred(p) && p.W == MathF.Round(m.W * 0.8f) && p.H == MathF.Round(m.H * 0.8f);
+    }
 
     // Given the CX chatbox is on and the voice menu is set to over the chat window
     // When the player presses V in an area
-    // Then the voice command list, each entry with its letter, fades in over the top of the main chat window
+    // Then the voice command list, each entry with its letter, fades in centred on the main chat window
     // And the stock voice panel does not show
     private static void OpensOverChat(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
     {
@@ -81,7 +103,7 @@ internal static class VoiceMenuApprovedExamples
         var rows = VoiceMenuKit.Rows(atlas);
         check.Expect(Same(rows, RootRows), $"QC1 the list shows each entry with its letter {Show(rows)}");
         check.Expect(first > 0f && first < 1f && p.Alpha == 1f, $"QC1 the list fades in (first frame {first}, later {p.Alpha})");
-        check.Expect(OverChat(p) && p.Y + p.H <= ChatY + ChatH, $"QC1 the list sits over the top of the main chat window ({p.X},{p.Y} {p.W}x{p.H})");
+        check.Expect(Centred(p), $"QC1 the list sits centred on the main chat window ({p.X},{p.Y} {p.W}x{p.H})");
         check.Expect(kit.HiddenPanels.Count == 1 && kit.HiddenPanels[0] == kit.Qc.Panel.Ptr, "QC1 the stock voice panel is hidden");
     }
 
@@ -150,7 +172,7 @@ internal static class VoiceMenuApprovedExamples
 
     // Given the voice menu is open over the chat window
     // When the player moves or resizes the main chat window
-    // Then the menu stays over the top of the main chat window
+    // Then the menu stays centred on the main chat window and keeps its size in proportion to it
     private static void FollowsMainWindow(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
     {
         kit.PressV();
@@ -159,7 +181,8 @@ internal static class VoiceMenuApprovedExamples
         main.X = 700f; main.Y = 120f; main.W = 520f; main.H = 380f;
         kit.Frame(416, atlas);
         VoicePanel p = VoiceMenu.Panel;
-        check.Expect(p.X == 700f && p.Y == 120f && p.W == 520f, $"QC6 the menu follows the main chat window ({p.X},{p.Y} {p.W})");
+        bool kept = Centred(p) && p.W / main.W == 0.8f && p.H / main.H == 0.8f;
+        check.Expect(kept, $"QC6 the menu stays centred and in proportion ({p.X},{p.Y} {p.W}x{p.H} on 700,120 520x380)");
         main.X = ChatX; main.Y = ChatY; main.W = ChatW; main.H = ChatH;
     }
 
@@ -443,5 +466,235 @@ internal static class VoiceMenuApprovedExamples
         kit.Enter(kit.Social);
         kit.Frame(432, atlas);
         check.Expect(y0 == 20f && p.H - h0 > y0 && p.Y == 0f, $"QC21 the window moves down only to the screen's top ({y0} to {p.Y}, height {h0} to {p.H})");
+    }
+
+    /// <summary>Open the menu over the chat window and let it fade in.</summary>
+    private static VoicePanel OpenOver(VoiceMenuKit kit, GlyphAtlas atlas, float vpH = ScreenH)
+    {
+        kit.PressV();
+        kit.Frames(atlas, 0, 400, vpH: vpH);
+        return VoiceMenu.Panel;
+    }
+
+    /// <summary>Move the main chat window and keep the frame that follows it.</summary>
+    private static void PlaceMain(float x, float y, float w, float h)
+    {
+        ChatWindow m = ChatService.MainWindow!;
+        m.X = x; m.Y = y; m.W = w; m.H = h;
+    }
+
+    private static void RestoreMain() => PlaceMain(ChatX, ChatY, ChatW, ChatH);
+
+    // Given the menu is set to show over the chat window, with a width and the grow-up choice set for its own window
+    // When the player presses V
+    // Then it takes its size from the chat window and stays centred on it, and its edge cannot be dragged
+    private static void OverChatIgnoresOwnWindow(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        ChatKnobs.VoiceW.Parse("812");
+        ChatKnobs.VoiceGrow.Parse("1");
+        ChatKnobs.VoicePlaced.Parse("1");
+        ChatKnobs.VoiceX.Parse("50");
+        ChatKnobs.VoiceY.Parse("60");
+        ChatKnobs.VoiceBottom.Parse("900");
+        VoicePanel p = OpenOver(kit, atlas);
+        bool sized = OverChat(p);
+        float w0 = p.W;
+        EdgeDrag(p, 200);
+        kit.Frame(416, atlas);
+        check.Expect(sized && OverChat(p) && p.W == w0 && ChatKnobs.VoiceW.V == 812f,
+                     $"QC22 its size is the chat window's and its edge does not drag ({p.X},{p.Y} {w0} to {p.W}, saved {ChatKnobs.VoiceW.V})");
+    }
+
+    // Given a main chat window big enough for the list
+    // When the player presses V
+    // Then the menu is 80% of the chat window's width and 80% of its height
+    private static void EightyPercent(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenOver(kit, atlas);
+        check.Expect(p.W == ChatW * 0.8f && p.H == ChatH * 0.8f && Centred(p), $"QC23 the menu is 80% of the chat window ({p.W}x{p.H} of {ChatW}x{ChatH})");
+        var spans = RowSpans(atlas);
+        var glyphs = Quads(p.Build(atlas)).FindAll(q => Letter(q) != '\0');
+        float top = float.MaxValue, bottom = float.MinValue, left = float.MaxValue, right = float.MinValue;
+        foreach (var q in glyphs) { top = MathF.Min(top, q.Y0); bottom = MathF.Max(bottom, q.Y1); left = MathF.Min(left, q.X0); right = MathF.Max(right, q.X1); }
+        bool middle = spans.Count == 2 && MathF.Abs(top - p.Y - (p.Y + p.H - bottom)) <= atlas.LineHeight
+                      && MathF.Abs(left - p.X - (p.X + p.W - right)) <= 40f;
+        check.Expect(middle, $"QC23 the lines sit in the middle of the box (rows {top}..{bottom}, {left}..{right} in {p.X},{p.Y} {p.W}x{p.H})");
+    }
+
+    // Given a main chat window so small that 80% of it cannot hold the list
+    // When the player presses V
+    // Then the menu grows until every line shows whole, still centred on the chat window and still on the screen
+    private static void SmallChatShowsWhole(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        PlaceMain(900f, 500f, 100f, 40f);
+        VoicePanel p = OpenOver(kit, atlas);
+        var rows = VoiceMenuKit.Rows(atlas);
+        bool root = Same(rows, RootRows) && Inside(p, RowSpans(atlas)) && p.W > 80f && p.H > 32f && Centred(p);
+        kit.Enter(kit.Social);
+        kit.Frame(416, atlas);
+        bool social = VoiceMenuKit.Rows(atlas).Count == 4 && Inside(p, RowSpans(atlas)) && Centred(p);
+        check.Expect(root && social, $"QC24 the menu grows to show every line, centred ({p.X},{p.Y} {p.W}x{p.H}, root {root}, social {social})");
+        kit.Close();
+        kit.Frames(atlas, 432, 800);
+        PlaceMain(1880f, 1060f, 40f, 20f);
+        kit.PressV();
+        kit.Frames(atlas, 816, 1200);
+        bool onScreen = p.X >= 0f && p.Y >= 0f && p.X + p.W <= ScreenW && p.Y + p.H <= ScreenH && Inside(p, RowSpans(atlas));
+        check.Expect(onScreen, $"QC24 near the screen's corner it stays on the screen ({p.X},{p.Y} {p.W}x{p.H})");
+        RestoreMain();
+    }
+
+    /// <summary>The quads the menu builds this frame, in draw order, each with its colour and alpha.</summary>
+    internal static List<(Quad Q, float R, float G, float B, float A)> Painted(GlyphAtlas atlas)
+    {
+        ReadOnlySpan<float> v = VoiceMenu.Panel.Build(atlas);
+        List<Quad> quads = Quads(v);
+        ReadOnlySpan<QuadVerts> verts = MemoryMarshal.Cast<float, QuadVerts>(v);
+        var painted = new List<(Quad, float, float, float, float)>(quads.Count);
+        for (int i = 0; i < quads.Count; i++) { ShadedVertex s = verts[i][0]; painted.Add((quads[i], s.R, s.G, s.B, s.A)); }
+        return painted;
+    }
+
+    /// <summary>The index of the dark see-through quad over the whole main chat window, or -1; its alpha in <paramref name="a"/>.</summary>
+    internal static int DimAt(List<(Quad Q, float R, float G, float B, float A)> painted, out float a)
+    {
+        ChatWindow m = ChatService.MainWindow!;
+        for (int i = 0; i < painted.Count; i++)
+        {
+            var (q, r, g, b, al) = painted[i];
+            if (!q.Glyph && q.X0 <= m.X && q.Y0 <= m.Y && q.X1 >= m.X + m.W && q.Y1 >= m.Y + m.H && r + g + b < 0.6f && al > 0f && al < 1f)
+            { a = al; return i; }
+        }
+        a = 0f;
+        return -1;
+    }
+
+    // Given the voice menu is set to over the chat window
+    // When the menu opens
+    // Then the main chat window behind it is dimmed, and the menu itself is not
+    private static void ChatBehindDimmed(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenOver(kit, atlas);
+        var painted = Painted(atlas);
+        int dim = DimAt(painted, out float a);
+        int bg = painted.FindIndex(x => !x.Q.Glyph && x.Q.X0 == p.X && x.Q.Y0 == p.Y && x.Q.X1 == p.X + p.W && x.Q.Y1 == p.Y + p.H);
+        check.Expect(dim >= 0 && bg > dim, $"QC25 the chat window is dimmed under the menu (dim quad {dim} at alpha {a}, menu {bg})");
+    }
+
+    // Given the voice menu is open over the chat window
+    // When it fades out
+    // Then the dimming fades out with it and the chat window looks as it did before V
+    private static void DimFadesWithMenu(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        float before = VoiceMenu.Panel.Alpha;
+        VoicePanel p = OpenOver(kit, atlas);
+        DimAt(Painted(atlas), out float full);
+        kit.Close();
+        kit.Frame(432, atlas);
+        bool mid = DimAt(Painted(atlas), out float a) >= 0 && p.Alpha > 0f && p.Alpha < 1f;
+        float shown = a * p.Alpha;
+        kit.Frames(atlas, 448, 800);
+        check.Expect(before == 0f && full > 0f && mid && shown > 0f && shown < full && p.Alpha == 0f,
+                     $"QC26 the dimming fades with the menu (full {full}, mid {shown}, menu {p.Alpha})");
+    }
+
+    // Given the voice menu is open over the chat window
+    // When the player hides the interface with H
+    // Then the dimming goes with the menu, and both are back when the interface shows again
+    private static void DimHidesWithInterface(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenOver(kit, atlas);
+        bool dimmed = DimAt(Painted(atlas), out _) >= 0;
+        kit.Frame(416, atlas, hidden: true);
+        bool gone = p.Alpha == 0f;
+        kit.Frames(atlas, 432, 800);
+        bool back = p.Alpha == 1f && DimAt(Painted(atlas), out _) >= 0 && Same(VoiceMenuKit.Rows(atlas), RootRows);
+        check.Expect(dimmed && gone && back, $"QC28 the dimming hides with the menu and comes back (dimmed {dimmed}, gone {gone}, back {back})");
+    }
+
+    /// <summary>Turn the wheel <paramref name="notches"/> times over the menu, down when negative, with a frame after each.</summary>
+    private static void Wheel(VoiceMenuKit kit, GlyphAtlas atlas, int notches, long ms, float vpH)
+    {
+        VoicePanel p = VoiceMenu.Panel;
+        UiHost.DispatchMouseMotion((int)(p.X + 40f), (int)(p.Y + p.H / 2f));
+        for (int i = 0; i < Math.Abs(notches); i++)
+        {
+            UiHost.DispatchMouseWheel(Math.Sign(notches));
+            kit.Frame(ms + 16 * i, atlas, vpH: vpH);
+        }
+    }
+
+    private const string Hello = "ghello", Goodbye = "bgoodbyeeveryoneandfarewelltoallofyouhere", Yes = "yyes", No = "nno";
+
+    // Given the voice menu holds more lines than fit on the screen, over the chat window or in its own window
+    // When the player turns the mouse wheel over the menu
+    // Then its lines scroll to show the rest, and the menu itself stays where it is
+    private static void TallListScrolls(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        const float overH = 52f, ownH = 84f;   // the screen holds two lines, over the chat window and in its own window
+        PlaceMain(0f, 0f, 1900f, 40f);
+        VoicePanel p = OpenOver(kit, atlas, overH);
+        kit.Enter(kit.Social);
+        kit.Frame(416, atlas, vpH: overH);
+        var first = VoiceMenuKit.Rows(atlas);
+        var at = (p.X, p.Y, p.W, p.H);
+        Wheel(kit, atlas, -1, 432, overH);
+        var next = VoiceMenuKit.Rows(atlas);
+        check.Expect(Same(first, Hello, Goodbye) && Same(next, Goodbye, Yes) && (p.X, p.Y, p.W, p.H) == at,
+                     $"QC29 over the chat window the lines scroll ({Show(first)} to {Show(next)}) and the menu stays ({at} to {p.X},{p.Y},{p.W},{p.H})");
+        kit.Close();
+        kit.Frames(atlas, 448, 800, vpH: overH);
+        RestoreMain();
+        ChatKnobs.Voice.Parse("1");
+        kit.PressV();
+        kit.Frames(atlas, 816, 1200, vpH: ownH);
+        kit.Enter(kit.Social);
+        kit.Frame(1216, atlas, vpH: ownH);
+        first = VoiceMenuKit.Rows(atlas);
+        at = (p.X, p.Y, p.W, p.H);
+        Wheel(kit, atlas, -1, 1232, ownH);
+        next = VoiceMenuKit.Rows(atlas);
+        check.Expect(Same(first, TitleRow, Hello, Goodbye) && Same(next, TitleRow, Goodbye, Yes) && (p.X, p.Y, p.W, p.H) == at,
+                     $"QC29 in its own window the lines scroll ({Show(first)} to {Show(next)}) and the menu stays ({at} to {p.X},{p.Y},{p.W},{p.H})");
+    }
+
+    // Given the voice menu is scrolled to its last line
+    // When the player keeps turning the wheel down
+    // Then it stays at its last line, and turned up past the first line it stays at the first
+    private static void ScrollStopsAtEnds(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        const float vpH = 52f;
+        PlaceMain(0f, 0f, 1900f, 40f);
+        OpenOver(kit, atlas, vpH);
+        kit.Enter(kit.Social);
+        kit.Frame(416, atlas, vpH: vpH);
+        Wheel(kit, atlas, -2, 432, vpH);
+        var last = VoiceMenuKit.Rows(atlas);
+        Wheel(kit, atlas, -5, 480, vpH);
+        var past = VoiceMenuKit.Rows(atlas);
+        Wheel(kit, atlas, 9, 600, vpH);
+        var top = VoiceMenuKit.Rows(atlas);
+        check.Expect(Same(last, Yes, No) && Same(past, Yes, No) && Same(top, Hello, Goodbye),
+                     $"QC30 the scroll stops at the last and the first line ({Show(last)}, {Show(past)}, {Show(top)})");
+        RestoreMain();
+    }
+
+    // Given the voice menu is scrolled down
+    // When the player opens a category
+    // Then its list shows from its first line
+    private static void NewListAtTop(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        const float vpH = 32f;   // the screen holds one line, so the next list scrolls too
+        PlaceMain(0f, 0f, 1900f, 40f);
+        OpenOver(kit, atlas, vpH);
+        kit.Enter(kit.Social);
+        kit.Frame(416, atlas, vpH: vpH);
+        Wheel(kit, atlas, -2, 432, vpH);
+        var scrolled = VoiceMenuKit.Rows(atlas);
+        kit.Enter(kit.Combat);
+        kit.Frame(480, atlas, vpH: vpH);
+        var opened = VoiceMenuKit.Rows(atlas);
+        check.Expect(Same(scrolled, Yes) && Same(opened, "aattack"), $"QC31 the new list shows from its first line ({Show(scrolled)} then {Show(opened)})");
+        RestoreMain();
     }
 }
