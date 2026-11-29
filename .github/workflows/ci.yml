@@ -2,7 +2,7 @@
 # (run-demo.sh, no game needed); there is no unit-test project yet, so the build + load smoke is the gate.
 # `windows` builds the Windows leg with build-win-native.sh, the script release.yml ships, beside `ci`.
 # tools/ci-changes.sh maps the changed paths to the jobs they reach; a draft runs none of them.
-# `gates` runs the rule gates and checks the decision records on every pull request. Releases are built by release.yml on a v* tag.
+# `gates` runs the rule gates on every pull request. Releases are built by release.yml on a v* tag.
 name: ci
 
 # ready_for_review starts the run a draft never had; the other three are the default set.
@@ -148,10 +148,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # Every decision record keeps decision-record's format (docs/adr). Plain bash, so it runs before Nix installs.
-      - name: Decision records
-        run: bash bin/check-adr docs/adr/*.md
 
       - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
 

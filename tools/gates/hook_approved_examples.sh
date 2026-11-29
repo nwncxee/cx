@@ -20,7 +20,6 @@ listed=$(bash tools/gates/run.sh --list | sort)
 [ "$listed" = "$all" ] || fail "E8: run.sh no longer runs every gate: $(diff <(echo "$all") <(echo "$listed") | head -5)"
 mine=$(bash tools/gates/run.sh --list --for managed/Framework/HexColour.cs)
 grep -qx tools/gates/alias-lanes.sh <<< "$mine" || fail "E8: an edit under managed/ skips alias-lanes, which reads managed/"
-grep -qx tools/gates/adr.sh <<< "$mine" && fail "E8: an edit under managed/ runs adr, which reads only docs/adr/"
 
 [ $rc = 0 ] && echo "hook approved examples: E8 passes"
 exit $rc
