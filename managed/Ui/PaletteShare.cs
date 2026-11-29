@@ -122,13 +122,7 @@ internal static unsafe class PaletteShare
     /// <summary>The resref's winning copy is a hak's, the module's or NWSync's -- not a loose file, which the disk read
     /// already covered (and which may be older than the file a save just wrote).</summary>
     private static bool FromServer(string resref)
-    {
-        byte* name = stackalloc byte[17];
-        for (int i = 0; i < 17; i++) name[i] = i < resref.Length ? (byte)resref[i] : (byte)0;
-        if (!CX.Alloy.ResLocate.Find(name, ResTypeTxt, out _, out IntPtr entry)) return false;
-        byte kind = (byte)new CKeyTableEntry(entry).ResId[0];
-        return kind is CX.Alloy.TexLoadRead.KindErf or CX.Alloy.TexLoadRead.KindNwSync;
-    }
+        => CX.Alloy.ResLocate.WinningKind(resref, ResTypeTxt) is CX.Alloy.TexLoadRead.KindErf or CX.Alloy.TexLoadRead.KindNwSync;
 
     /// <summary>The loose-file folder the engine reads: its <c>OVERRIDE</c> alias (which <c>nwn.ini</c> may move), else
     /// the default under the user directory.</summary>

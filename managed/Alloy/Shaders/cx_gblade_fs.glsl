@@ -5,6 +5,7 @@
 #include "cx_wx_edge.glsl"
 #include "cx_keyfog.glsl"
 #include "cx_vanenv_f.glsl"
-#include "cx_hook_f.glsl"
 #include "cx_target.glsl"
+#include "cx_hook_f.glsl"
+#include "cx_overlays.glsl"
 #include "cx_gblade_fmain.glsl"

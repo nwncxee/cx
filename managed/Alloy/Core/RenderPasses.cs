@@ -326,7 +326,7 @@ internal static class RenderPasses
         {
             Name = "draw",
             ContextLost = AlloyRenderer.ContextLost,
-            SelfCheck = l => { CullPass.SelfCheck(l); AlloyRenderer.EnrollSelfCheck(l); TargetShape.SelfCheck(l); },
+            SelfCheck = l => { CullPass.SelfCheck(l); AlloyRenderer.EnrollSelfCheck(l); TargetShape.SelfCheck(l); TargetOverride.SelfCheck(l); },
         }, log);
         // CX-54 step 3: not a pass either -- the NWSync store, read by Alloy so a worker can fetch a manifest
         // resource without the main-thread resource manager. It wants the same four slots: a boot gate, the two
