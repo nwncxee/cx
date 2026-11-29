@@ -70,6 +70,7 @@ public sealed unsafe partial class ChatService : IExtenderService
         ClickThroughApprovedExamples.SelfCheck(log);
         WindowPickerApprovedExamples.SelfCheck(log);
         VoiceMenuRegressions.SelfCheck(log);
+        ChatSaveRegressions.SelfCheck(log);
         if (!Enabled)   // chat.enabled=0 at boot: install nothing -> the stock chat window runs
         {
             log.Info("ChatService: chat.enabled=0 -- standing down, vanilla chat left intact (/chat enabled 1 + relaunch)");

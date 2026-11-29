@@ -21,6 +21,10 @@ public sealed class ChatLayout
 
     public ChatLayout(ChatWindow main) { _windows = new[] { main }; }
 
+    /// <summary>The player's own layout, the one <c>cx.cfg</c> keeps. A self-check's fixture layout is not, so driving it
+    /// through the chat's input never saves it over the player's windows.</summary>
+    public bool Persists { get; init; }
+
     /// <summary>The undeletable Main window (index 0). Always present; always &gt;=1 tab.</summary>
     public ChatWindow Main => _windows[0];
 
