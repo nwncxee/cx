@@ -200,13 +200,22 @@ entry can carry. `ShaderSource.SelfCheck` refuses a longer name.
   libraries with a log line, the same way a broken stage override does.
 - The guards below read the text that actually ran, library overrides included. A stage
   they refuse is rebuilt from embedded stages **and** embedded libraries.
-- **`cx_target` is the spell-targeting ground shape** (CX-93). It used to be the engine's own
-  `inc_target.shd`, spliced in from the resource chain; it is Alloy's code now, so a content repo that
-  wants a different shape — a different outline, a wider cone, a metamagic-aware range — ships
-  `cx_target.shd` rather than forking a stock resref. Its uniform names are still the engine's
-  (`targetShape`, `targetShapeSizeX`, `targetShapeSpellRange`, `targetShapeColour`, …), because the values
-  are the engine's own global shader constants; `CxTargetStrength()` and `CxTargetApply()` are what the
-  stages call.
+- **`cx_target` is the spell-targeting ground shape** (CX-93). With only the game's own
+  `inc_target.shd` in play, Alloy draws its own version, with an outline that stays visible at any camera
+  distance. **A content `inc_target.shd` wins** (#452): a server that ships one (from a hak, the module,
+  NWSync or the override folder), to draw red danger zones or a metamagic-aware range, gets that copy in
+  Alloy's lit stages, the same as it gets it under the stock renderer. Alloy calls what the winning
+  `inc_standard.shd` calls. When it calls the split pair `GetTargetGroundHighlightStrength()` and
+  `ApplyTargetGroundHighlight(inout vec4, float)`, Alloy calls that pair on display colour. Otherwise it calls the
+  engine's `ApplyTargetGroundHighlighting(inout vec4)` on linear colour, as the stock `inc_standard.shd` does.
+  Comments don't count, in either file. A copy that does not define what `inc_standard.shd` calls is ignored,
+  with a log line. A copy that does not compile in Alloy's stages (one that defines its entry point only for
+  `POSITION_VIEW`, say) gets a log line, and Alloy's own shape draws until the module changes. Every uniform
+  the engine sets for the shape is uploaded under the engine's name (`targetShape`,
+  `targetShapeHarmsEnemies`, `targetShapeSpellId`, `targetShapeColour`, …). Shipping `cx_target.shd` instead
+  replaces Alloy's version outright. A `cx_target.shd` made for an earlier build must drop its
+  `CxDisplayOverlays` and `CxDisplayContent` and must not call `CxDisplayHook`: Alloy's overlay stage defines
+  those now.
 
 ### The silhouette look
 

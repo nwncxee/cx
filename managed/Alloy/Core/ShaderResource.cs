@@ -13,7 +13,7 @@ namespace CX.Alloy;
 internal static unsafe class ShaderResource
 {
     /// <summary>Resource type of a .shd, read off the client's own <c>CResHelper&lt;CResSHD, 2069&gt;</c>.</summary>
-    private const ushort ResTypeShd = 2069;
+    internal const ushort ResTypeShd = 2069;
     /// <summary>A CResRef is 16 bytes of null-padded ASCII; longer names cannot address a resource.</summary>
     internal const int ResRefBytes = 16;
 

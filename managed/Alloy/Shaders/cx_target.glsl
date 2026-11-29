@@ -1,12 +1,8 @@
 
-/// CX-93: the SPELL-TARGETING GROUND SHAPE -- the circle (or cone, or rectangle) a caster sees on the
-/// ground while picking a target. Vanilla draws it as arithmetic in a fragment stage rather than as a
-/// draw call, and Alloy used to splice the engine's own `inc_target.shd` here; this is Alloy's, from
-/// analytic SDFs in the shape's own frame, with an outline at least a pixel and a half wide instead of
-/// the stock 5cm band that vanishes at any camera distance.
-/// The uniform NAMES are still the engine's: `AlloyRenderer.UploadTargetShape` writes the engine's own
-/// global shader constants into them, so the values are the ones vanilla's own copy would have read.
-/// This file is a cx_* library, so a content repo restyles the shape by shipping `cx_target.shd`.
+/// The SPELL-TARGETING GROUND SHAPE a caster sees while picking a target: analytic SDFs in the shape's own frame,
+/// with an outline at least a pixel and a half wide. The region is an override: a content `inc_target.shd`
+/// replaces it, the game's own copy does not. The uniform names are the engine's, and
+/// `AlloyRenderer.UploadTargetShape` writes the engine's own global shader constants into them.
 
 #define CX_TGT_NONE    0
 #define CX_TGT_SPHERE  1
@@ -26,7 +22,14 @@
 #define CX_TGT_DASH_W 0.025
 #define CX_TGT_DASH_P 1.0
 
+// $VANILLA-OVERRIDE inc_target
 uniform int targetShape;               // CX_TGT_*
+uniform int targetShapeHarmsEnemies;   // the rest of the engine's set: unread here, read by content copies
+uniform int targetShapeHarmsAllies;
+uniform int targetShapeHelpsAllies;
+uniform int targetShapeIgnoresSelf;
+uniform int targetShapeSpellId;
+uniform int targetShapeFeatId;
 uniform int targetShapeOriginOnSelf;   // 1 = the shape grows from the caster, not from the cursor
 uniform int targetObjectType;          // CX_TGT_OBJ_NONE = the cursor is over nothing
 uniform float targetShapeSizeX;        // radius / length / slant height, by shape
@@ -139,32 +142,4 @@ void CxTargetApply(inout vec4 FragmentColor, float fStrength)
     if (fStrength <= 0.0) return;
     FragmentColor.rgb = mix(FragmentColor.rgb, vec3(1.0), targetShapeColour.rgb * fStrength * targetShapeColour.a);
 }
-
-/// #346/#347: the three display-space overlays, in ONE encode bracket and in inc_standard.shd's own
-/// order -- noir desat, then racial vision, then the targeting shape. The engine applies all three
-/// after RevertColorSpace; the same arithmetic on linear values is a different, stronger effect
-/// (#222's trap), and bracketing them together costs one encode instead of three.
-/// <para>The shape goes last on purpose, and the content says why: it is UI drawn on the ground, and
-/// a caster has to read its colour over a monochrome scene.</para>
-vec3 CxDisplayOverlays(vec3 lin)
-{
-    float strength = CxTargetStrength();
-    vec4 c = vec4(pow(max(lin, vec3(0.0)), vec3(1.0 / $SRGB$)), 1.0);
-    // The content's display-space passes first (content puts desaturation and racial vision here),
-    // then the targeting shape last -- inc_standard.shd's own order, and its own reason: the shape is
-    // UI drawn on the ground, and a caster has to read its colour over a monochrome scene.
-    c.rgb = CxDisplayHook(c.rgb);
-    CxTargetApply(c, strength);
-    return pow(max(c.rgb, vec3(0.0)), vec3($SRGB$));
-}
-
-/// #347: the CONTENT half alone, for a stage whose stock counterpart runs the hooks but not the
-/// targeting shape. `fswater.shd` is the case and the reason: its tail calls ApplyNoirDesat and
-/// ApplyRacialVision and stops there, so adding the shape to Alloy's water would paint a reticle
-/// vanilla never painted. Same encode bracket, one term short.
-vec3 CxDisplayContent(vec3 lin)
-{
-    vec3 c = pow(max(lin, vec3(0.0)), vec3(1.0 / $SRGB$));
-    c = CxDisplayHook(c);
-    return pow(max(c, vec3(0.0)), vec3($SRGB$));
-}
+// $VANILLA-END

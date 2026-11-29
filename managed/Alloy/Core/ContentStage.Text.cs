@@ -426,7 +426,8 @@ internal static partial class ContentStage
     /// <summary><c>#version</c> and <c>#extension</c> lines: the engine prepends its own version, and an extension
     /// directive is illegal past the first declaration, which is where the region sits.</summary>
     private static readonly Regex Directive = new(@"(?m)^[ \t]*#[ \t]*(?:version|extension)\b[^\n]*", RegexOptions.Compiled);
-    private static readonly Regex Comments = new(@"//[^\n]*|/\*.*?\*/", RegexOptions.Compiled | RegexOptions.Singleline);
+    /// <summary>A GLSL comment, line or block: what a match against a stage's code blanks out first.</summary>
+    internal static readonly Regex Comments = new(@"//[^\n]*|/\*.*?\*/", RegexOptions.Compiled | RegexOptions.Singleline);
     private const string Prec = @"(?:(?:lowp|mediump|highp)\s+)?";
     private const string Layout = @"(?:layout\s*\([^)]*\)\s*)?";
     private const string InterpQ = @"(?:(?:flat|smooth|noperspective|centroid|invariant)\s+)*";

@@ -342,11 +342,26 @@ public sealed unsafe partial class AlloyRenderer
         return img;
     }
 
-    /// <summary>Named program <paramref name="id"/>, built by <see cref="VkBuild(VkBackend, VkProgramText, string, bool, ExtenderLog)"/>.</summary>
+    /// <summary>Named program <paramref name="id"/>, built by <see cref="VkBuild(VkBackend, VkProgramText, string, bool, ExtenderLog)"/>.
+    /// One that does not compile with a content copy in an override region is built again with every such region's
+    /// stub, and the stub stays for the rest of the module (<see cref="Programs.ProgramsState.OverrideStub"/>).</summary>
     private static VkProg? VkBuild(VkBackend vk, VkPrograms.Id id, ExtenderLog log)
     {
         bool lit = id is VkPrograms.Id.Lit or VkPrograms.Id.LitDeferred or VkPrograms.Id.LitGlow or VkPrograms.Id.Decal;
-        VkProg? p = VkBuild(vk, VkPrograms.Text(id, log), $"{id}", lit, log);
+        VkProgramText t = VkPrograms.Text(id, log);
+        VkProg? p = VkBuild(vk, t, $"{id}", lit, log);
+        if (p == null && !Programs.State.OverrideStub)
+        {
+            Programs.State.OverrideStub = true;
+            VkProgramText stub = VkPrograms.Text(id, log);
+            if (stub.Vs == t.Vs && stub.Fs == t.Fs) Programs.State.OverrideStub = false;
+            else
+            {
+                log.Always($"AlloyRenderer: the server's inc_target.shd does not compile in Alloy's {id} program -- Alloy's "
+                         + "target shape draws until the module changes");
+                p = VkBuild(vk, stub, $"{id}", lit, log);
+            }
+        }
         if (p != null) { p.Id = id; p.Deferred = id == VkPrograms.Id.LitDeferred; }
         return p;
     }
