@@ -40,6 +40,13 @@ internal static class VoiceMenuApprovedExamples
             VoiceMenuKit.Run(check, "QC10", FloatingFadesLikeOverlay);
             VoiceMenuKit.Run(check, "QC11", SpotSurvivesModeSwitch);
             VoiceMenuKit.Run(check, "QC12", HidesWithInterface);
+            VoiceMenuKit.Run(check, "QC15", EdgeWidens);
+            VoiceMenuKit.Run(check, "QC16", NarrowsToLongestLine);
+            VoiceMenuKit.Run(check, "QC17", LongerListShowsWhole);
+            VoiceMenuKit.Run(check, "QC18", WidensToScreenEdge);
+            VoiceMenuKit.Run(check, "QC19", WidthIsKept);
+            VoiceMenuKit.Run(check, "QC20", GrowsUp);
+            VoiceMenuKit.Run(check, "QC21", GrowingUpStaysOnScreen);
         }
         finally
         {
@@ -289,5 +296,152 @@ internal static class VoiceMenuApprovedExamples
         var rows = VoiceMenuKit.Rows(atlas);
         check.Expect(gone, $"QC12 the menu hides with the interface (alpha {p.Alpha})");
         check.Expect(p.Alpha == 1f && Same(rows, RootRows) && UiHost.HitTest(x, y) != null, $"QC12 it is back, still open {Show(rows)}");
+    }
+
+    /// <summary>Each drawn row's left and right edge, top to bottom.</summary>
+    private static List<(float X0, float X1)> RowSpans(GlyphAtlas atlas)
+    {
+        var rows = new SortedDictionary<float, (float, float)>();
+        foreach (var q in Quads(VoiceMenu.Panel.Build(atlas)))
+        {
+            if (Letter(q) == '\0') continue;
+            rows[q.Y1] = rows.TryGetValue(q.Y1, out var s) ? (MathF.Min(s.Item1, q.X0), MathF.Max(s.Item2, q.X1)) : (q.X0, q.X1);
+        }
+        return new List<(float, float)>(rows.Values);
+    }
+
+    /// <summary>Drag the floating menu's right edge by <paramref name="dx"/> through the pointer route.</summary>
+    private static bool EdgeDrag(VoicePanel p, int dx)
+    {
+        int x = (int)(p.X + p.W) - 2, y = (int)(p.Y + p.H / 2f);
+        bool took = UiHost.DispatchMouseButton(true, UiInputService.SdlButtonLeft, x, y);
+        UiHost.DispatchMouseMotion(x + dx / 2, y);
+        UiHost.DispatchMouseMotion(x + dx, y);
+        UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, x + dx, y);
+        return took;
+    }
+
+    /// <summary>Open the menu in its own window and let it fade in.</summary>
+    private static VoicePanel OpenFloating(VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        ChatKnobs.Voice.Parse("1");
+        kit.PressV();
+        kit.Frames(atlas, 0, 400);
+        return VoiceMenu.Panel;
+    }
+
+    private static bool Inside(VoicePanel p, List<(float X0, float X1)> spans) => spans.TrueForAll(s => s.X0 >= p.X && s.X1 <= p.X + p.W);
+
+    // Given the voice menu is open in its own window
+    // When the player drags its right edge outward
+    // Then the window gets wider and its lines stay where they were
+    private static void EdgeWidens(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenFloating(kit, atlas);
+        float x0 = p.X, w0 = p.W;
+        var before = RowSpans(atlas);
+        bool took = EdgeDrag(p, 200);
+        kit.Frame(416, atlas);
+        var after = RowSpans(atlas);
+        bool still = before.Count == after.Count && before.TrueForAll(s => after.Contains(s));
+        check.Expect(took && p.X == x0 && p.W == w0 + 200f && still && kit.Selected.Count == 0,
+                     $"QC15 the window widens by the drag and its lines stay ({w0} to {p.W}, x {x0} to {p.X}, lines kept {still})");
+    }
+
+    // Given the voice menu is open in its own window
+    // When the player drags its right edge in past its longest line
+    // Then the window stops where that line still shows whole
+    private static void NarrowsToLongestLine(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenFloating(kit, atlas);
+        float w0 = p.W;
+        EdgeDrag(p, 200);
+        kit.Frame(416, atlas);
+        float wide = p.W;
+        EdgeDrag(p, -1000);
+        kit.Frame(432, atlas);
+        check.Expect(wide == w0 + 200f && p.W == w0 && Inside(p, RowSpans(atlas)), $"QC16 the window stops at its longest line ({wide} to {p.W}, fit {w0})");
+    }
+
+    // Given the player narrowed the window to fit the top list
+    // When they open a category with a longer line
+    // Then the window widens to show that line whole, and the next list is back at the player's width
+    private static void LongerListShowsWhole(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenFloating(kit, atlas);
+        EdgeDrag(p, 200);
+        kit.Frame(416, atlas);
+        EdgeDrag(p, -1000);
+        kit.Frame(432, atlas);
+        float mine = p.W;
+        kit.Enter(kit.Social);
+        kit.Frame(448, atlas);
+        bool whole = p.W > mine && Inside(p, RowSpans(atlas));
+        float social = p.W;
+        kit.Enter(kit.Combat);
+        kit.Frame(464, atlas);
+        check.Expect(whole, $"QC17 the longer line shows whole ({mine} to {social})");
+        check.Expect(p.W == mine && ChatKnobs.VoiceW.V == mine, $"QC17 the next list is back at the player's width ({p.W}, saved {ChatKnobs.VoiceW.V}, theirs {mine})");
+    }
+
+    // Given the voice menu is open in its own window
+    // When the player drags its right edge past the edge of the screen
+    // Then the window stops at the edge of the screen
+    private static void WidensToScreenEdge(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenFloating(kit, atlas);
+        float x0 = p.X;
+        EdgeDrag(p, 5000);
+        kit.Frame(416, atlas);
+        check.Expect(p.X == x0 && p.X + p.W == ScreenW, $"QC18 the window stops at the screen edge ({p.X} + {p.W})");
+    }
+
+    // Given the player widened the window
+    // When they restart the game and press V
+    // Then the menu opens at that width
+    private static void WidthIsKept(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        VoicePanel p = OpenFloating(kit, atlas);
+        EdgeDrag(p, 150);
+        kit.Frame(416, atlas);
+        float wide = p.W;
+        bool saved = ChatKnobs.VoiceW.Persisted && ChatKnobs.VoiceW.V == wide;
+        kit.Close();
+        kit.Frames(atlas, 432, 800);
+        VoiceMenu.Reset();
+        ChatKnobs.VoiceW.Parse(ChatKnobs.VoiceW.FormatStored());
+        kit.PressV();
+        kit.Frames(atlas, 816, 1200);
+        check.Expect(saved && p.W == wide && p.Alpha == 1f, $"QC19 the menu opens at the width it was given ({wide}, now {p.W}, saved {saved})");
+    }
+
+    // Given the menu is set to grow up and the player placed it low on the screen
+    // When they open a category with more lines than the list before
+    // Then its bottom edge stays where it was and the window grows upward
+    private static void GrowsUp(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        ChatKnobs.VoiceGrow.Parse("1");
+        VoicePanel p = OpenFloating(kit, atlas);
+        Drag(p, 0, (int)(1000f - (p.Y + p.H)));
+        kit.Frame(416, atlas);
+        float bottom = p.Y + p.H, h0 = p.H;
+        kit.Enter(kit.Social);
+        kit.Frame(432, atlas);
+        check.Expect(p.H > h0 && p.Y + p.H == bottom, $"QC20 the bottom edge stays and the window grows up (bottom {bottom} to {p.Y + p.H}, height {h0} to {p.H})");
+    }
+
+    // Given the menu is set to grow up and the player placed it near the top of the screen
+    // When a list too tall to fit above opens
+    // Then the window moves down only as far as it must to stay on screen
+    private static void GrowingUpStaysOnScreen(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        ChatKnobs.VoiceGrow.Parse("1");
+        VoicePanel p = OpenFloating(kit, atlas);
+        Drag(p, 0, (int)(20f - p.Y));
+        kit.Frame(416, atlas);
+        float y0 = p.Y, h0 = p.H;
+        kit.Enter(kit.Social);
+        kit.Frame(432, atlas);
+        check.Expect(y0 == 20f && p.H - h0 > y0 && p.Y == 0f, $"QC21 the window moves down only to the screen's top ({y0} to {p.Y}, height {h0} to {p.H})");
     }
 }
