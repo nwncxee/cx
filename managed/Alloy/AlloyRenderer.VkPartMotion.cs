@@ -41,6 +41,7 @@ public sealed unsafe partial class AlloyRenderer
                 cull = g.Cull;
                 side.SetRasterState(new RasterState(g.Cull ? CullMode.Back : CullMode.None));
             }
+            VkPartPushCut(side, g.Cls);
             int loose = VkPartMotionBlock(s, p, g.Cls == Particles.VkAdd, prevVp, w, h);
             if (loose < 0) return;
             VkPartBind(side, s, p, c, loose, -1, g.Tex, false);
