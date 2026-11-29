@@ -201,7 +201,7 @@ public sealed class Dropdown
             else b.Rect(x0, Y, x1, y0, active.r, active.g, active.b, active.a * 0.25f);
             b.Rect(x0, y0 - 1f, x1, y0, fr, fg, fb, FrameA);
             bool hint = Filter.Length == 0;
-            float pen = UiText.Draw(b, atlas, hint ? SearchHint : Filter, x0 + 4f, Y + baseDrop + vpad, textRgb, x1 - 4f, hint ? 0.45f : 1f);
+            float pen = UiText.DrawTyped(b, atlas, hint ? SearchHint : Filter, 0, x0 + 4f, Y + baseDrop + vpad, textRgb, x1 - 4f, hint ? 0.45f : 1f);
             if (!hint) UiText.Draw(b, atlas, "_", pen, Y + baseDrop + vpad, textRgb, x1 - 4f);
         }
         b.ClipY(y0, y1);

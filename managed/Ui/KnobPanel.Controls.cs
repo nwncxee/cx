@@ -29,7 +29,7 @@ public sealed partial class KnobPanel
         float tx0 = x0 + 0.4f * em, clip = x1 - 0.3f * em, baseY = (y0 + y1) * 0.5f - body.LineHeight * 0.5f + body.Ascent;
         if (editing)
         {
-            float end = UiText.Draw(b, body, _editText, UiText.TailFrom(body, _editText, clip - tx0 - 2f), tx0, baseY, Tx, clip, a);
+            float end = UiText.DrawTyped(b, body, _editText, UiText.TailFrom(body, _editText, clip - tx0 - 2f), tx0, baseY, Tx, clip, a);
             Fill(b, end, y0 + 0.2f * em, end + 1.5f, y1 - 0.2f * em, Hi);
         }
         else if (r.Value.Length > 0) UiText.Draw(b, body, r.Value, tx0, baseY, Tx, clip, a);
