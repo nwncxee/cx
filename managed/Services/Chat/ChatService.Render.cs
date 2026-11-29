@@ -40,6 +40,7 @@ public sealed unsafe partial class ChatService
         // stays one framework Window with a hit-test override (its UI extends outside any single rect -- channel
         // lists) and self-manages focus; WantsKeyboard is driven via KeyboardMode -> RequestKeyboard.
         _uiWindow = NewSurfaces().Below;
+        VoiceMenu.Init(log, hooks);   // after the chat surfaces: the menu draws above the main chat window
         UiHost.AddChordConsumer(new SlashChord());   // "/" opens a command line
         log.Info("ChatService: registered as a framework Window (content-draw + routed input), \"/\" opens a command line");
     }

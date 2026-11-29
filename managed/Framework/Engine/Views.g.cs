@@ -17,6 +17,10 @@ global using unsafe ShowChatPromptFn = delegate* unmanaged<nint, void>;
 global using unsafe ChatPromptCtorFn = delegate* unmanaged<nint, nint>;
 global using unsafe ChatWindowDoSplitScreenFn = delegate* unmanaged<nint, int, void>;
 global using unsafe GuiPanelDeactivateFn = delegate* unmanaged<nint, int, void>;
+global using unsafe GuiPanelHideFn = delegate* unmanaged<nint, void>;
+global using unsafe QuickChatActivateFn = delegate* unmanaged<nint, void>;
+global using unsafe QuickChatUnHideFn = delegate* unmanaged<nint, void>;
+global using unsafe QuickChatMouseSelectFn = delegate* unmanaged<nint, int, void>;
 global using unsafe GuiModalPanelDeactivateFn = delegate* unmanaged<nint, int, void>;
 global using unsafe PrepChatPromptForTellFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe KeyboardModeOnFn = delegate* unmanaged<nint, void>;
@@ -1069,6 +1073,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public ref uint PlayerCreatureId => ref *(uint*)(Ptr + EngineLayout.InternalPlayerCreatureId);
     /// <inheritdoc cref="EngineLayout.InternalPlayers"/>
     public ref IntPtr Players => ref *(IntPtr*)(Ptr + EngineLayout.InternalPlayers);
+    /// <inheritdoc cref="EngineLayout.InternalQuickChat"/>
+    public ref CQuickChat QuickChat => ref *(CQuickChat*)(Ptr + EngineLayout.InternalQuickChat);
     /// <inheritdoc cref="EngineLayout.InternalReachedMainMenu"/>
     public ref int ReachedMainMenu => ref *(int*)(Ptr + EngineLayout.InternalReachedMainMenu);
     /// <inheritdoc cref="SymbolMap.UpdateDriveMode"/>
@@ -1717,6 +1723,8 @@ public readonly unsafe partial struct CGuiPanel(IntPtr ptr)
     public CGuiCallback CloseCallback => new(Ptr + EngineLayout.GuiPanelCloseCallback);
     /// <inheritdoc cref="SymbolMap.GuiPanelDeactivate"/>
     public void GuiPanelDeactivate(int arg) => EngineFn.GuiPanelDeactivate(Ptr, arg);
+    /// <inheritdoc cref="SymbolMap.GuiPanelHide"/>
+    public void GuiPanelHide() => EngineFn.GuiPanelHide(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiPanelUnToggleOff"/>
     public void GuiPanelUnToggleOff() => EngineFn.GuiPanelUnToggleOff(Ptr);
     /// <inheritdoc cref="SymbolMap.SetPositionScreen"/>
@@ -2636,6 +2644,42 @@ public readonly unsafe partial struct CPathfindInformation(IntPtr ptr)
     public ref ushort Appearance => ref *(ushort*)(Ptr + EngineLayout.PathfindAppearance);
     /// <inheritdoc cref="EngineLayout.PathfindSpaceArgs"/>
     public Span<float> SpaceArgs { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.PathfindSpaceArgs), 2); }
+}
+
+/// <summary>Typed view of an engine <c>CQuickChat*</c>.</summary>
+public readonly unsafe partial struct CQuickChat(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.QuickChatCurrent"/>
+    public ref CQuickChat_Category Current => ref *(CQuickChat_Category*)(Ptr + EngineLayout.QuickChatCurrent);
+    /// <inheritdoc cref="EngineLayout.QuickChatPanel"/>
+    public CGuiPanel Panel => new(Ptr + EngineLayout.QuickChatPanel);
+    /// <inheritdoc cref="SymbolMap.QuickChatActivate"/>
+    public void QuickChatActivate() => EngineFn.QuickChatActivate(Ptr);
+    /// <inheritdoc cref="SymbolMap.QuickChatMouseSelect"/>
+    public void QuickChatMouseSelect(int index) => EngineFn.QuickChatMouseSelect(Ptr, index);
+    /// <inheritdoc cref="SymbolMap.QuickChatUnHide"/>
+    public void QuickChatUnHide() => EngineFn.QuickChatUnHide(Ptr);
+}
+
+/// <summary>Typed view of an engine <c>CQuickChat_Category*</c>.</summary>
+public readonly unsafe partial struct CQuickChat_Category(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.QuickCatChildCount"/>
+    public ref ushort ChildCount => ref *(ushort*)(Ptr + EngineLayout.QuickCatChildCount);
+    /// <inheritdoc cref="EngineLayout.QuickCatChildren"/>
+    public ref IntPtr Children => ref *(IntPtr*)(Ptr + EngineLayout.QuickCatChildren);
+    /// <inheritdoc cref="EngineLayout.QuickCatHotkey"/>
+    public ref byte Hotkey => ref *(byte*)(Ptr + EngineLayout.QuickCatHotkey);
+    /// <inheritdoc cref="EngineLayout.QuickCatStrref"/>
+    public ref uint Strref => ref *(uint*)(Ptr + EngineLayout.QuickCatStrref);
 }
 
 /// <summary>Typed view of an engine <c>CRadialMenu*</c>.</summary>
@@ -4208,6 +4252,22 @@ public static unsafe class EngineFn
     private static bool _GuiPanelDeactivateDone;
     /// <inheritdoc cref="SymbolMap.GuiPanelDeactivate"/>
     public static GuiPanelDeactivateFn GuiPanelDeactivate => (GuiPanelDeactivateFn)(_GuiPanelDeactivateDone ? _GuiPanelDeactivate : Resolve(ref _GuiPanelDeactivate, ref _GuiPanelDeactivateDone, SymbolMap.GuiPanelDeactivate));
+    private static IntPtr _GuiPanelHide;
+    private static bool _GuiPanelHideDone;
+    /// <inheritdoc cref="SymbolMap.GuiPanelHide"/>
+    public static GuiPanelHideFn GuiPanelHide => (GuiPanelHideFn)(_GuiPanelHideDone ? _GuiPanelHide : Resolve(ref _GuiPanelHide, ref _GuiPanelHideDone, SymbolMap.GuiPanelHide));
+    private static IntPtr _QuickChatActivate;
+    private static bool _QuickChatActivateDone;
+    /// <inheritdoc cref="SymbolMap.QuickChatActivate"/>
+    public static QuickChatActivateFn QuickChatActivate => (QuickChatActivateFn)(_QuickChatActivateDone ? _QuickChatActivate : Resolve(ref _QuickChatActivate, ref _QuickChatActivateDone, SymbolMap.QuickChatActivate));
+    private static IntPtr _QuickChatUnHide;
+    private static bool _QuickChatUnHideDone;
+    /// <inheritdoc cref="SymbolMap.QuickChatUnHide"/>
+    public static QuickChatUnHideFn QuickChatUnHide => (QuickChatUnHideFn)(_QuickChatUnHideDone ? _QuickChatUnHide : Resolve(ref _QuickChatUnHide, ref _QuickChatUnHideDone, SymbolMap.QuickChatUnHide));
+    private static IntPtr _QuickChatMouseSelect;
+    private static bool _QuickChatMouseSelectDone;
+    /// <inheritdoc cref="SymbolMap.QuickChatMouseSelect"/>
+    public static QuickChatMouseSelectFn QuickChatMouseSelect => (QuickChatMouseSelectFn)(_QuickChatMouseSelectDone ? _QuickChatMouseSelect : Resolve(ref _QuickChatMouseSelect, ref _QuickChatMouseSelectDone, SymbolMap.QuickChatMouseSelect));
     private static IntPtr _GuiModalPanelDeactivate;
     private static bool _GuiModalPanelDeactivateDone;
     /// <inheritdoc cref="SymbolMap.GuiModalPanelDeactivate"/>
@@ -6196,6 +6256,30 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GuiPanelDeactivate"/>; returns the slot holding the next layer, or null.</summary>
     public static GuiPanelDeactivateFn* ChainGuiPanelDeactivate(this HookService h, GuiPanelDeactivateFn handler, int priority) =>
         (GuiPanelDeactivateFn*)h.Chain(SymbolMap.GuiPanelDeactivate, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiPanelHide"/>; returns the original, or null.</summary>
+    public static GuiPanelHideFn InstallGuiPanelHide(this HookService h, GuiPanelHideFn handler) =>
+        (GuiPanelHideFn)h.Install(SymbolMap.GuiPanelHide, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiPanelHide"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiPanelHideFn* ChainGuiPanelHide(this HookService h, GuiPanelHideFn handler, int priority) =>
+        (GuiPanelHideFn*)h.Chain(SymbolMap.GuiPanelHide, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.QuickChatActivate"/>; returns the original, or null.</summary>
+    public static QuickChatActivateFn InstallQuickChatActivate(this HookService h, QuickChatActivateFn handler) =>
+        (QuickChatActivateFn)h.Install(SymbolMap.QuickChatActivate, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.QuickChatActivate"/>; returns the slot holding the next layer, or null.</summary>
+    public static QuickChatActivateFn* ChainQuickChatActivate(this HookService h, QuickChatActivateFn handler, int priority) =>
+        (QuickChatActivateFn*)h.Chain(SymbolMap.QuickChatActivate, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.QuickChatUnHide"/>; returns the original, or null.</summary>
+    public static QuickChatUnHideFn InstallQuickChatUnHide(this HookService h, QuickChatUnHideFn handler) =>
+        (QuickChatUnHideFn)h.Install(SymbolMap.QuickChatUnHide, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.QuickChatUnHide"/>; returns the slot holding the next layer, or null.</summary>
+    public static QuickChatUnHideFn* ChainQuickChatUnHide(this HookService h, QuickChatUnHideFn handler, int priority) =>
+        (QuickChatUnHideFn*)h.Chain(SymbolMap.QuickChatUnHide, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.QuickChatMouseSelect"/>; returns the original, or null.</summary>
+    public static QuickChatMouseSelectFn InstallQuickChatMouseSelect(this HookService h, QuickChatMouseSelectFn handler) =>
+        (QuickChatMouseSelectFn)h.Install(SymbolMap.QuickChatMouseSelect, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.QuickChatMouseSelect"/>; returns the slot holding the next layer, or null.</summary>
+    public static QuickChatMouseSelectFn* ChainQuickChatMouseSelect(this HookService h, QuickChatMouseSelectFn handler, int priority) =>
+        (QuickChatMouseSelectFn*)h.Chain(SymbolMap.QuickChatMouseSelect, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GuiModalPanelDeactivate"/>; returns the original, or null.</summary>
     public static GuiModalPanelDeactivateFn InstallGuiModalPanelDeactivate(this HookService h, GuiModalPanelDeactivateFn handler) =>
         (GuiModalPanelDeactivateFn)h.Install(SymbolMap.GuiModalPanelDeactivate, (IntPtr)handler);

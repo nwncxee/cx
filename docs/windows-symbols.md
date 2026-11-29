@@ -298,6 +298,17 @@ against the Linux decompile; the two ctors were already paired above. `anchors.t
 | `CClientSpellMenu::RadialMenuCast(long)` @0x6efb10 | `0x9a4540` | as before (the `PerformCastSpell` unpack) |
 | `CClientSpellMenu::RadialMenuCastSpellLikeAbility(long)` @0x6efbc0 | `0x9a4610` | next function; `SetButtonSpellLikeAbility` twin on `+0x890`, `PerformCastSpellLikeAbility(spell & 0xffff, level)` |
 | `CClientSpellMenu::RadialMenuUseFeat(long)` @0x6f0050 | `0x9a4770` | `"RadialMenuUseFeat"` / `guispellmenu.cpp:0x7eb`; `+0x88c` / `+0x880` |
+
+### Voice command menu -- the quick chat hooks, build `0x68e408bc`
+
+None of these is exported. The quick chat class sits in one block after its constructor, which is the
+only cross-reference to the string `"QUICKCHAT"` (`0x835cf0`); each method was confirmed by body against Linux.
+
+| Linux | Windows rva | Evidence |
+|---|---|---|
+| `CQuickChat::Activate()` @0x841330 | `0x836680` | the one callee of `CClientExoAppInternal::QuickChatActivate` (`0x6de350`) on `internal+0x178`; same calls as Linux |
+| `CQuickChat::UnHide()` @0x8414b0 | `0x836f10` | called from `UnHideQuickChat` (`0x6acda0`); tests the panel's hidden bit, then `CGuiPanel::UnHide` and keyboard capture |
+| `CQuickChat::HandleGuiMouseSelection(int)` @0x841050 | `0x8369e0` | the constructor stores it in the panel's mouse callback slot (`+0x510`; Linux `+0x5b0`) |
 | `CClientSpellMenu::TargetIsValid(uint)` @0x6f0450 | `0x9a4910` | `GetSpell`, `+0x898 & spell+0x50`, the type-byte ladder 5 / 6 / 0xa / 9 / 7 |
 | `CGuiCreatureMenu::CGuiCreatureMenu(CNWCCreature*, Vector)` @0x73f110 | `0x98e140` | `(this, creature, Vector*)`; `sizeof` `0x840` from `operator_new` at its caller |
 | `CClientSpellMenu::CClientSpellMenu(Vector, uint, CGuiQuickButton*, int)` @0x6f1650 | `0x9a10e0` | `(this, Vector*, target, btn, build)`; stores `+0x880/+0x888/+0x88c/+0x890` after the player-creature-with-stats guard |

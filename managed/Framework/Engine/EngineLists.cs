@@ -9,6 +9,12 @@ public readonly unsafe partial struct CExoKeyTable
     public IntPtr FileAt(uint bif) => ((IntPtr*)Files)[bif];
 }
 
+public readonly unsafe partial struct CQuickChat_Category
+{
+    /// <summary>The child category pointers, as many as <see cref="ChildCount"/> says; a child's index is what a click selects.</summary>
+    public Span<IntPtr> ChildList => new((void*)Children, ChildCount);
+}
+
 public readonly unsafe partial struct CAurBehavior
 {
     /// <summary>The dependency pointers, as many as <see cref="DepCount"/> says now; each points at a

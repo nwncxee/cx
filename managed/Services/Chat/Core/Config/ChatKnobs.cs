@@ -16,6 +16,9 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> DelWord, Undo, Mouse, Drafts;
     internal static readonly Knob<bool> HistSearch, HistSave;
     internal static readonly Knob<uint> EmoteCol, SpeechCol, OocCol;
+    internal static readonly Knob<int> Voice, VoiceGrow;
+    internal static readonly Knob<float> VoiceX, VoiceY, VoiceBottom, VoiceW;
+    internal static readonly Knob<bool> VoicePlaced;
     internal static readonly KnobBag Windows;
 
     static ChatKnobs()
@@ -31,6 +34,12 @@ internal static class ChatKnobs
                               help: "Where a tell from someone new lands: nowhere special, a new tab in the main window, or its own window.");
         Notify = G.Toggle("notify", "Desktop notification when a player speaks", false,
                           help: "While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do.");
+        Voice = G.Dropdown("voicemenu", "Voice command menu", new[] { VoiceOverlay, VoiceFloating }, VoiceOverlay,
+                           new[] { "over the chat window", "in its own window" },
+                           help: "Where the voice command menu shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on.");
+        VoiceGrow = G.Dropdown("voicegrow", "Voice command menu grows", new[] { VoiceDown, VoiceUp }, VoiceDown,
+                               new[] { "down", "up" },
+                               help: "In its own window, which way the menu grows when a longer list opens. Up keeps its bottom edge where you put it.");
 
         G.Section("Typing");
         Pairs = G.Toggle("pairs", "Close brackets and quotes", true, Tier.Advanced,
@@ -63,8 +72,21 @@ internal static class ChatKnobs
         SpeechCol = G.Swatch("speechcol", "Speech colour", 0xf2f2e6ff, Tier.Advanced);
         OocCol = G.Swatch("ooccol", "OOC colour", 0x8c96a0ff, Tier.Advanced);
 
+        VoiceX = G.Slider("voicex", "voicex", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
+        VoiceY = G.Slider("voicey", "voicey", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
+        VoiceBottom = G.Slider("voicebottom", "voicebottom", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
+        VoiceW = G.Slider("voicew", "voicew", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
+        VoicePlaced = G.Toggle("voiceplaced", "voiceplaced", false, Tier.Hidden);
+
         Windows = G.Bag("w");
     }
+
+    /// <summary>The values <see cref="Voice"/> stores: the menu over the main chat window, or in its own window.</summary>
+    internal const int VoiceOverlay = 0, VoiceFloating = 1;
+    /// <summary>The values <see cref="VoiceGrow"/> stores: the floating menu keeps its top edge, or its bottom edge.</summary>
+    internal const int VoiceDown = 0, VoiceUp = 1;
+    /// <summary>The floating voice menu's spot is screen px; the menu clamps itself on-screen when it opens.</summary>
+    private const float RectMax = 16384f;
 
     /// <summary>The tell routing mode <see cref="TellOpen"/> stores.</summary>
     internal static TellAutoOpen TellMode => (TellAutoOpen)TellOpen.V;

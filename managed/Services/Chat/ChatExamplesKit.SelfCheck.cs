@@ -49,10 +49,13 @@ internal static class ChatExamplesKit
     }
 
     /// <summary>The frame's quads, read through the batch's own vertex record.</summary>
-    internal static List<Quad> Quads(RenderFrame f)
+    internal static List<Quad> Quads(RenderFrame f) => Quads(f.Verts.AsSpan(0, f.Count * VertexBatch.Floats));
+
+    /// <summary>The quads of a vertex record, as <see cref="VertexBatch"/> lays them.</summary>
+    internal static List<Quad> Quads(System.ReadOnlySpan<float> verts)
     {
         var q = new List<Quad>();
-        foreach (QuadVerts quad in MemoryMarshal.Cast<float, QuadVerts>(f.Verts.AsSpan(0, f.Count * VertexBatch.Floats)))
+        foreach (QuadVerts quad in MemoryMarshal.Cast<float, QuadVerts>(verts))
         {
             float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
             bool glyph = false;
