@@ -195,6 +195,8 @@ public sealed unsafe partial class AlloyRenderer
         int tid = _recTid[i];
         if (_recTexStamp[i] != _stageTexSerial)
         {
+            // a worker may not move the class, so a slot whose class moved (an env map named since the seat) waits for main
+            if (!main && DbClsOf(part, recipe, WashPulls(_oWash[i]), _oDecal[i] != 0) != _oCls[i]) { c = snap; return Deferred; }
             bool env = DbEnvMapped(part, diffuse);
             if (env != ((slots & EnvSlot) != 0))
             {

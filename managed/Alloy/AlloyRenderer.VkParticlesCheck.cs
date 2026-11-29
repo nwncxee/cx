@@ -42,6 +42,13 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(VkPartSampler(true, pass, own) == pass, "particles.sampler on reads every one through the pass's clamp sampler");
         check.Expect(VkPartSampler(false, pass, default) == pass, "the stand-in, which has no sampler of its own, takes the pass's");
 
+        bool? cull = null;
+        check.Expect(VkPartCullMoves(ref cull, true, rebound: true), "the first group sets its cull");
+        check.Expect(!VkPartCullMoves(ref cull, true, rebound: false), "a culled group after a culled group of its class sets nothing");
+        check.Expect(VkPartCullMoves(ref cull, true, rebound: true),
+            "a culled group of the next class sets its cull again: that class's pipeline bind left culling off");
+        check.Expect(VkPartCullMoves(ref cull, false, rebound: false) && cull == false, "a group that draws both faces turns culling off");
+
         VkProgramText m = VkPartMotionText();
         check.Expect(m.Error == null, $"the particle velocity stages translate -- {m.Error}");
         check.Expect(m.Vs.Contains("#define CX_MOTION 1\n") && m.Fs.Contains("#define CX_MOTION 1\n")
