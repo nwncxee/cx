@@ -168,6 +168,25 @@ public static partial class WindowRenderer
             check.Expect(RenderFrame.HoverT(t0.AddMilliseconds(RenderFrame.HoverMs * 0.5), t0) == 0.5f && RenderFrame.HoverT(t0.AddSeconds(1), t0) == 1f, "HoverT eases over HoverMs then clamps");
         }
 
+        // Ephemeral Tell tabs draw only the close-X (when >1 tab), never a pin glyph.
+        {
+            var tabAtlas = new GlyphAtlas { LineHeight = 20, Ascent = 15 };
+            tabAtlas.SetTestGlyph('×', 10f, 8, 10);
+            tabAtlas.SetTestGlyph(0x25AA, 10f, 9, 10);
+            var fs = new SettingsWindow();
+            var empty = new ChatStore();
+            var two = new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff), new Tab("T:ALICE", 0x002) { PinnedName = "Alice" } }) { AutoHideHeader = false };
+            var fTwo = Build(two, fs, empty, tabAtlas, showFooter: false, editText: "", caret: 0, showGrip: false);
+            var solo = new ChatWindow(0, 0, 400, 300, new[] { new Tab("T:ALICE", 0x002) { PinnedName = "Alice" } }) { AutoHideHeader = false };
+            var fSolo = Build(solo, fs, empty, tabAtlas, showFooter: false, editText: "", caret: 0, showGrip: false);
+            var normal = new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff), new Tab("PARTY", 0x040) }) { AutoHideHeader = false };
+            var fNorm = Build(normal, fs, empty, tabAtlas, showFooter: false, editText: "", caret: 0, showGrip: false);
+            check.Expect(fTwo.Count - fNorm.Count == 6, "ephemeral Tell tab draws one glyph quad (close-X only, no pin)");
+            check.Expect(fSolo.Count == Build(new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff) }) { AutoHideHeader = false },
+                                              fs, empty, tabAtlas, showFooter: false, editText: "", caret: 0, showGrip: false).Count,
+                         "solo Tell tab draws neither close-X nor pin");
+        }
+
         log.Info(check.Ok ? "WindowRenderer.SelfCheck: passed" : "WindowRenderer.SelfCheck: FAILED");
     }
 }

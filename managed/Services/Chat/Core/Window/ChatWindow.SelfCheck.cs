@@ -362,19 +362,20 @@ public sealed partial class ChatWindow
         SnapToRects(ref fx, ref fy, 400f, 300f, obst);
         check.Expect(fx == 50f && fy == 600f, "winsnap: distant window does not pull");
 
-        // Ephemeral: Tell-only tab is structurally ephemeral.
+        // Ephemeral: Tell-only and player-pinned tabs are always ephemeral and cannot be made permanent.
         var ew = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Tell:X", 0x002) });
         check.Expect(ew.Tabs[1].Ephemeral, "Tell-only tab is ephemeral");
+        check.Expect(new Tab("Mixed", 0x003) { PinnedName = "Alice" }.Ephemeral, "player-pinned tab is always ephemeral");
         check.Expect(!ew.Tabs[0].Ephemeral, "non-Tell tab is not ephemeral");
         ew.MouseDown(ew.TabW + 5, 5);
         check.Expect(ew.ActiveTab == 1 && ew.Tabs[1].Ephemeral, "tab click keeps ephemeral (X stays)");
         ew.MouseUp(0, 0);
-        // Pin button: clicking the pin zone sets Kept, clears ephemeral.
-        float pinX = ew.TabW * 2 - 2 * TabBtnW + 2;
-        ew.MouseDown(pinX, 5);
-        check.Expect(ew.Tabs[1].Kept && !ew.Tabs[1].Ephemeral, "pin click sets Kept, clears ephemeral");
+        // Clicking left of close-X (where the pin button used to be) switches to the tab and leaves it ephemeral.
+        ew.SelectTab(0);
+        float oldPinX = ew.TabW * 2 - 2 * TabBtnW + 2;
+        ew.MouseDown(oldPinX, 5);
+        check.Expect(ew.ActiveTab == 1 && ew.Tabs[1].Ephemeral, "click left of close-X switches tab and stays ephemeral");
         ew.MouseUp(0, 0);
-        ew.Tabs[1].Kept = false;
 
         // Ephemeral close-X: clicking the right edge removes the tab.
         var xw = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Tell:Y", 0x002) });
@@ -382,12 +383,12 @@ public sealed partial class ChatWindow
         check.Expect(xw.MouseDown(xTabRight - 2, 5), "close-X press consumed");
         check.Expect(xw.Tabs.Count == 1, "close-X removes the ephemeral tab");
         xw.MouseUp(0, 0);
-        // Kept tab: same click region is a normal tab switch, not a close.
-        var nw = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Tell:Z", 0x002) { Kept = true } });
+        // Non-ephemeral tab: same click region is a normal tab switch, not a close.
+        var nw = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Party", 0x040) });
         nw.MouseDown(nw.TabW * 2 - 2, 5);
-        check.Expect(nw.Tabs.Count == 2 && nw.ActiveTab == 1, "kept: right-edge click switches, not closes");
+        check.Expect(nw.Tabs.Count == 2 && nw.ActiveTab == 1, "non-ephemeral: right-edge click switches, not closes");
         nw.MouseUp(0, 0);
-        // Solo ephemeral tab: close-X is dead (can't remove the last tab; window [×] is the dismiss).
+        // Solo ephemeral tab: close-X is dead (can't remove the last tab; window close is the dismiss).
         var sw2 = new ChatWindow(0, 0, 400, 300, new[] { new Tab("Tell:Solo", 0x002) });
         sw2.MouseDown(sw2.TabW - 2, 5);
         check.Expect(sw2.Tabs.Count == 1, "solo ephemeral: close-X does not remove the last tab");

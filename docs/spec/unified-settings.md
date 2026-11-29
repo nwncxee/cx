@@ -422,7 +422,7 @@ an item escaped with `\`.
 
 `/newwin` / `/closewin` stay (actions). Chat's `SettingsWindow` survives as the per-window
 editor: since CX-696 it *is* `KnobPanel` (a row `Source` + `Publish`, `SubFrac = 0`, `Modal`)
-with ONE category column -- *Window settings*, one entry per kept tab, *Add new tab...* -- and
+with ONE category column -- *Window settings*, one entry per tab (ephemeral Tell tabs stay hidden), *Add new tab...* -- and
 the font rows are the window's own (`w<N>.font` / `w<N>.typeface`, absent = follow `ui.font` /
 `ui.typeface`; `w<N>.outline` off / thin / thick), drawn from a face of its own on the shared
 sheet. Its *Background* section holds only the fill's shape — `bgmode`, and for a gradient the

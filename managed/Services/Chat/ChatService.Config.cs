@@ -76,13 +76,32 @@ public sealed unsafe partial class ChatService
     {
         if (_layout == null) return;
         ChatConfig config = ChatConfig.From(ChatKnobs.Windows.Pairs);
-        for (int i = 0; i < config.Windows.Count && i < ChatLayout.MaxWindows; i++)
+        ApplyConfig(_layout, config);
+        if (config.RetiredColorKeys > 0)
+            _log?.Info($"[chat] {config.RetiredColorKeys} retired per-window colour key(s) in cx.cfg ignored "
+                     + "-- chat follows the shared look (ui.look / ui.palette); they leave the file on the next save");
+    }
+
+    /// <summary>Apply a parsed <see cref="ChatConfig"/> onto <paramref name="layout"/>: restores window rects,
+    /// look fields and non-ephemeral tabs. Any Tell-only tab (or non-Main window holding only Tell tabs) left by
+    /// an older <c>cx.cfg</c> is dropped on load.</summary>
+    internal static void ApplyConfig(ChatLayout layout, ChatConfig config)
+    {
+        for (int i = 0; i < config.Windows.Count; i++)
         {
             var wc = config.Windows[i];
-            ChatWindow win;
-            if (i < _layout.Count)
+            var kept = new System.Collections.Generic.List<Tab>(wc.Tabs.Count);
+            for (int j = 0; j < wc.Tabs.Count; j++)
             {
-                win = _layout.Windows[i];
+                var tab = new Tab(wc.Tabs[j].Label, wc.Tabs[j].Mask);
+                if (!tab.Ephemeral) kept.Add(tab);
+            }
+            if (i > 0 && wc.Tabs.Count > 0 && kept.Count == 0) continue;
+
+            ChatWindow win;
+            if (i == 0)
+            {
+                win = layout.Main;
             }
             else
             {
@@ -91,36 +110,24 @@ public sealed unsafe partial class ChatService
                 win = new ChatWindow(wc.X, wc.Y,
                     System.Math.Max(wc.W, ChatWindow.MinW), System.Math.Max(wc.H, ChatWindow.MinH),
                     new[] { new Tab("All", 0xffffffff) });
-                if (_layout.AddWindow(win) == null) break;
+                if (layout.AddWindow(win) == null) break;
             }
             if (wc.W >= ChatWindow.MinW && wc.H >= ChatWindow.MinH)
             { win.X = wc.X; win.Y = wc.Y; win.W = wc.W; win.H = wc.H; }
             wc.ApplyTo(win);
-            if (wc.Tabs.Count > 0)
-            {
-                var tabs = new Tab[wc.Tabs.Count];
-                for (int j = 0; j < wc.Tabs.Count; j++)
-                    tabs[j] = new Tab(wc.Tabs[j].Label, wc.Tabs[j].Mask) { PinnedName = wc.Tabs[j].Pin, Kept = wc.Tabs[j].Kept };
-                win.SetTabs(tabs);
-            }
+            if (kept.Count > 0) win.SetTabs(kept.ToArray());
         }
-        if (config.RetiredColorKeys > 0)
-            _log?.Info($"[chat] {config.RetiredColorKeys} retired per-window colour key(s) in cx.cfg ignored "
-                     + "-- chat follows the shared look (ui.look / ui.palette); they leave the file on the next save");
     }
 
-    /// <summary>Sync every window-owned field into the <c>chat</c> group's Hidden bag (a whole replace, so a
-    /// closed window's keys leave the file) and arm the <c>cx.cfg</c> writer. AC4: ephemeral (auto-created,
-    /// unkept) tabs are excluded; a non-Main window whose tabs are ALL ephemeral is dropped entirely.</summary>
-    private static void SaveConfig()
+    /// <summary>Build the persisted <see cref="ChatConfig"/> from <paramref name="layout"/>. Ephemeral Tell tabs
+    /// are always excluded, and a non-Main window whose tabs are all ephemeral is dropped entirely.</summary>
+    internal static ChatConfig BuildConfig(ChatLayout layout)
     {
-        if (_layout == null) return;
         var config = new ChatConfig();
-        ChatWindow[] wins = _layout.Windows;
+        ChatWindow[] wins = layout.Windows;
         for (int i = 0; i < wins.Length; i++)
         {
             ChatWindow win = wins[i];
-            // AC4: skip non-Main windows where every tab is ephemeral (no kept content).
             if (i > 0)
             {
                 bool allEph = true;
@@ -131,11 +138,19 @@ public sealed unsafe partial class ChatService
             var wc = WindowConfig.Capture(win);
             for (int j = 0; j < win.Tabs.Count; j++)
             {
-                if (win.Tabs[j].Ephemeral) continue; // AC4: unkept tabs excluded
-                wc.Tabs.Add((win.Tabs[j].Label, win.Tabs[j].ChannelMask, win.Tabs[j].PinnedName, win.Tabs[j].Kept));
+                if (win.Tabs[j].Ephemeral) continue;
+                wc.Tabs.Add((win.Tabs[j].Label, win.Tabs[j].ChannelMask));
             }
             config.Windows.Add(wc);
         }
-        ChatKnobs.Windows.Replace(config.Pairs());
+        return config;
+    }
+
+    /// <summary>Sync every window-owned field into the <c>chat</c> group's Hidden bag (a whole replace, so a
+    /// closed window's keys leave the file) and arm the <c>cx.cfg</c> writer.</summary>
+    private static void SaveConfig()
+    {
+        if (_layout == null) return;
+        ChatKnobs.Windows.Replace(BuildConfig(_layout).Pairs());
     }
 }

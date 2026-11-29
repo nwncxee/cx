@@ -233,7 +233,7 @@ public sealed partial class SettingsWindow
         }
     }
 
-    /// <summary>The tab editor: label, the channel filter, remove. The tell pin is the tab bar's own affordance, not a setting.</summary>
+    /// <summary>The tab editor: label, the channel filter, remove. Tell tabs are ephemeral and hidden from settings.</summary>
     private static void LayoutTab(List<Row> rows, ChatWindow win, int ti)
     {
         Tab tab = win.Tabs[ti];
