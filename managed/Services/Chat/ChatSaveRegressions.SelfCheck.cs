@@ -42,6 +42,14 @@ internal static class ChatSaveRegressions
         log.Info(check.Ok ? "ChatSaveRegressions.SelfCheck: passed" : "ChatSaveRegressions.SelfCheck: FAILED");
     }
 
+    /// <summary>After every suite and before the hooks commit: the game has sent no chat line yet, so a line in the live
+    /// chat is a suite's, and the player would see it on the main menu and in the first module.</summary>
+    internal static void NoFixtureOutlived(ExtenderLog log)
+    {
+        var check = new Checker(log, "ChatSaveRegressions.SelfCheck");
+        check.Expect(ChatService.LineCount == 0, $"no self-check's line is left in the live chat ({ChatService.LineCount} left)");
+    }
+
     /// <summary>A player's two windows as cx.cfg holds them: Main on All, a second on Party.</summary>
     private static readonly System.Collections.Generic.KeyValuePair<string, string>[] Player =
     [
