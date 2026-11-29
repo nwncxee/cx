@@ -29,6 +29,8 @@ public sealed unsafe class UiHostService : IExtenderService
         ScrollColumn.SelfCheck(log);    // scroll column: offset, thumb, wheel, zero-alloc draw (off-device)
         EngineModifiers.SelfCheck(log);   // held Shift/Ctrl follow the keys the engine missed (off-device)
         Dropdown.SelfCheck(log);        // dropdown list: 27 entries, scroll, pick, outside press (off-device)
+        UiText.SelfCheck(log);          // one-line text: colour tokens drawn, measured, kept in typed text (off-device)
+        ColorTokens.SelfCheck(log);     // the colour-token grammar and its nesting (off-device)
         Tooltip.SelfCheck(log);         // tooltip: dwell, tick, wrap, zero-alloc draw (off-device)
         CascadeMenu.SelfCheck(log);
         CascadeMenu.ScaleSelfCheck(log);     // cascade menu: nesting, flip/clamp, keys, dwell, icons, zero-alloc draw (off-device)

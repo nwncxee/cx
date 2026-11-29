@@ -144,17 +144,19 @@ public sealed class Tooltip
     }
 
     /// <summary>Greedy word wrap: one pass counts lines and the widest line (no batch), the same pass with a
-    /// batch draws them. Breaks at spaces; a word wider than the box is cut at the box.</summary>
+    /// batch draws them. Breaks at spaces; a word wider than the box is cut at the box. Colour tokens take no room,
+    /// and a colour carries on to the next line.</summary>
     private static void Wrap(GlyphAtlas atlas, string s, float maxW, VertexBatch? b, float x, float baseline, float lh,
                              uint rgb, ref int lines, ref float widest, float alpha = 1f)
     {
-        float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
+        var pen = new ColorTokens.Pen(stackalloc uint[ColorTokens.MaxDepth], rgb);
         float lineW = 0f, wordW = 0f;
         int lineStart = 0, wordStart = 0, i = 0;
-        // Walk runes; a line is [lineStart, i) in char indices, committed when the next word would overflow.
-        foreach (Rune ru in s.EnumerateRunes())
+        while (i < s.Length)
         {
-            int len = ru.Utf16SequenceLength;
+            int token = ColorTokens.At(s, i, out _, out _);
+            if (token > 0) { i += token; continue; }
+            Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int len);
             float adv = atlas.AdvanceOf(ru);
             if (ru.Value == ' ')
             {
@@ -164,13 +166,13 @@ public sealed class Tooltip
             {
                 if (lineW + wordW + adv > maxW && lineW > 0f)
                 {
-                    Emit(atlas, s, lineStart, wordStart, b, x, baseline + lines * lh, r, g, bl, alpha, ref widest, lineW);
+                    Emit(atlas, s, lineStart, wordStart, b, x, baseline + lines * lh, ref pen, alpha, ref widest, lineW);
                     lines++;
                     lineStart = wordStart; lineW = 0f;
                 }
                 else if (lineW + wordW + adv > maxW)
                 {
-                    Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, r, g, bl, alpha, ref widest, wordW);
+                    Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, ref pen, alpha, ref widest, wordW);
                     lines++;
                     lineStart = i; wordStart = i; wordW = 0f;
                 }
@@ -180,22 +182,32 @@ public sealed class Tooltip
         }
         if (i > lineStart)
         {
-            Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, r, g, bl, alpha, ref widest, lineW + wordW);
+            Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, ref pen, alpha, ref widest, lineW + wordW);
             lines++;
         }
     }
 
     private static void Emit(GlyphAtlas atlas, string s, int from, int to, VertexBatch? b, float x, float baseline,
-                             float r, float g, float bl, float a, ref float widest, float w)
+                             ref ColorTokens.Pen pen, float a, ref float widest, float w)
     {
         while (to > from && s[to - 1] == ' ') { w -= atlas.SpaceAdvance; to--; }
         if (w > widest) widest = w;
         if (b == null) return;
-        float pen = x;
-        foreach (Rune ru in s.AsSpan(from, to - from).EnumerateRunes())
+        float px = x;
+        int i = from;
+        while (i < to)
         {
-            if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, pen, baseline, r, g, bl, a); pen += gl.Advance; }
-            else pen += atlas.AdvanceOf(ru);
+            int token = pen.Step(s, i);
+            if (token > 0) { i += token; continue; }
+            Rune.DecodeFromUtf16(s.AsSpan(i, to - i), out Rune ru, out int used);
+            i += used;
+            uint c = pen.Rgb;
+            if (atlas.TryGet(ru.Value, out Glyph gl))
+            {
+                b.Glyph(gl, px, baseline, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, a);
+                px += gl.Advance;
+            }
+            else px += atlas.AdvanceOf(ru);
         }
     }
 

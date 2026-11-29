@@ -28,7 +28,7 @@ internal static class FeedbackLine
     internal const float Hold = 2.5f, Fade = 0.6f;
     /// <summary>The text size, the box's top and height and the shadow's offset, at GUI scale 1.</summary>
     private const float Px = 24f, Top = 250f, BoxH = 44f, Shadow = 1f;
-    private const float Red = 1f, Green = 0x30 / 255f, Blue = 0x30 / 255f;
+    private const uint FaceRgb = 0xFF3030;   // not-an-offset: a colour
     /// <summary>The game's main text face, the family name fnt_maintext.ttf in the base game's data holds; the default
     /// typeface when this install has no such face.</summary>
     private const string Typeface = "NWN_Main_Text";
@@ -75,16 +75,28 @@ internal static class FeedbackLine
         S.Batch.Reset(atlas.SolidU, atlas.SolidV);
         float x0 = (w - UiText.Measure(atlas, text)) * 0.5f, off = Shadow * scale;
         float baseline = Top * scale + (BoxH * scale - atlas.LineHeight) * 0.5f + atlas.Ascent;
-        Run(atlas, text, x0 + off, baseline + off, 0f, 0f, 0f);
-        Run(atlas, text, x0, baseline, Red, Green, Blue);
+        Run(atlas, text, x0 + off, baseline + off, shadow: true);
+        Run(atlas, text, x0, baseline, shadow: false);
     }
 
-    private static void Run(GlyphAtlas atlas, string text, float x, float baseline, float r, float g, float b)
+    /// <summary>One pass of the line: the shadow all black, the face red under its colour tokens.</summary>
+    private static void Run(GlyphAtlas atlas, string text, float x, float baseline, bool shadow)
     {
-        for (int i = 0; i < text.Length; i++)
+        var pen = new ColorTokens.Pen(stackalloc uint[ColorTokens.MaxDepth], FaceRgb);
+        int i = 0;
+        while (i < text.Length)
         {
-            if (atlas.TryGet(text[i], out Glyph gl)) { S.Batch.Glyph(gl, x, baseline, r, g, b, 1f); x += gl.Advance; }
-            else x += atlas.AdvanceOf(new System.Text.Rune(text[i]));
+            int token = pen.Step(text, i);
+            if (token > 0) { i += token; continue; }
+            System.Text.Rune.DecodeFromUtf16(text.AsSpan(i), out System.Text.Rune ru, out int used);
+            i += used;
+            uint c = shadow ? 0u : pen.Rgb;
+            if (atlas.TryGet(ru.Value, out Glyph gl))
+            {
+                S.Batch.Glyph(gl, x, baseline, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, 1f);
+                x += gl.Advance;
+            }
+            else x += atlas.AdvanceOf(ru);
         }
     }
 }

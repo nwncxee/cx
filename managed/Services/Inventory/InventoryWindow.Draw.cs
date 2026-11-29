@@ -115,7 +115,7 @@ internal sealed partial class InventoryWindow
             if (skin != null) skin.Draw(NativeChrome.Edit, sx0, sy0, sx1, sy1);
             else { Fill(under, sx0, sy0, sx1, sy1, Input); Outline(under, sx0, sy0, sx1, sy1, SearchFocused ? Accent2 : Frame); }
             float base_ = sy0 + (sy1 - sy0 - slh) / 2f + small.Ascent;
-            float end = Search.Length > 0 ? UiText.Draw(under, small, Search, sx0 + 4f * s, base_, Tx, sx1 - 4f * s)
+            float end = Search.Length > 0 ? UiText.DrawTyped(under, small, Search, 0, sx0 + 4f * s, base_, Tx, sx1 - 4f * s)
                                           : UiText.Draw(under, small, _search.Label, sx0 + 4f * s, base_, Tx3, sx1 - 4f * s);
             if (SearchFocused)
             {

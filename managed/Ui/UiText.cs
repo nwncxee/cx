@@ -4,19 +4,20 @@ using System.Text;
 namespace CX.Ui;
 
 /// <summary>One-line string draw + measure over a <see cref="GlyphAtlas"/>, shared by the settings panel and the
-/// primitives (scroll column, dropdown, tooltip). Zero-alloc: a rune walk over the string, no LINQ, no buffers --
-/// safe on the render thread.</summary>
+/// primitives (scroll column, dropdown, tooltip). Text reads NWN's colour tokens (<see cref="ColorTokens"/>) the way the
+/// game's does; typed text (<see cref="DrawTyped"/>) shows them as typed. Zero-alloc: safe on the render thread.</summary>
 public static class UiText
 {
-    /// <summary>Draw one string clipped at <paramref name="clipX"/>, returning the pen x it ended at.</summary>
+    /// <summary>Draw one string clipped at <paramref name="clipX"/>, its colour tokens applied over
+    /// <paramref name="rgb"/>, returning the pen x it ended at.</summary>
     public static float Draw(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline,
                              uint rgb, float clipX, float alpha = 1f)
-        => Draw(b, atlas, s, 0, startX, baseline, rgb, clipX, alpha);
+        => Draw(b, atlas, s, startX, baseline, rgb, clipX, alpha, false, 0f);
 
-    /// <summary>As <see cref="Draw(VertexBatch, GlyphAtlas, string, float, float, uint, float, float)"/>, from the
-    /// UTF-16 index <paramref name="from"/> on: a text box shows the tail it is typing into.</summary>
-    public static float Draw(VertexBatch b, GlyphAtlas atlas, string s, int from, float startX, float baseline,
-                             uint rgb, float clipX, float alpha = 1f)
+    /// <summary>Typed text from the UTF-16 index <paramref name="from"/> on, colour tokens and all, as an edit field
+    /// shows it: a text box draws the tail it is typing into.</summary>
+    public static float DrawTyped(VertexBatch b, GlyphAtlas atlas, string s, int from, float startX, float baseline,
+                                  uint rgb, float clipX, float alpha = 1f)
     {
         float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
         float penX = startX;
@@ -37,28 +38,46 @@ public static class UiText
     public static float Draw(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline, uint rgb, float clipX,
                              float alpha, bool snap, float spacing)
     {
-        float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
+        var pen = new ColorTokens.Pen(stackalloc uint[ColorTokens.MaxDepth], rgb);
         float penX = startX, y = snap ? MathF.Round(baseline) : baseline;
-        foreach (Rune ru in s.EnumerateRunes())
+        int i = 0;
+        while (i < s.Length && penX < clipX)
         {
-            if (penX >= clipX) break;
-            if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, snap ? MathF.Round(penX) : penX, y, r, g, bl, alpha); penX += gl.Advance; }
+            int token = pen.Step(s, i);
+            if (token > 0) { i += token; continue; }
+            Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int used);
+            i += used;
+            uint c = pen.Rgb;
+            if (atlas.TryGet(ru.Value, out Glyph gl))
+            {
+                b.Glyph(gl, snap ? MathF.Round(penX) : penX, y, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, alpha);
+                penX += gl.Advance;
+            }
             else penX += atlas.AdvanceOf(ru);
             penX += spacing;
         }
         return penX;
     }
 
-    /// <summary>Advance width of a string with <paramref name="spacing"/> extra px after each glyph (no draw).</summary>
+    /// <summary>Advance width of a string with <paramref name="spacing"/> extra px after each glyph (no draw); its
+    /// colour tokens take no room.</summary>
     public static float Measure(GlyphAtlas atlas, string s, float spacing)
     {
         float w = 0f;
-        foreach (Rune ru in s.EnumerateRunes()) w += atlas.AdvanceOf(ru) + spacing;
+        int i = 0;
+        while (i < s.Length)
+        {
+            int token = ColorTokens.At(s, i, out _, out _);
+            if (token > 0) { i += token; continue; }
+            Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int used);
+            i += used;
+            w += atlas.AdvanceOf(ru) + spacing;
+        }
         return w;
     }
 
-    /// <summary>The first UTF-16 index of the longest tail of <paramref name="s"/> that fits in <paramref name="width"/>
-    /// (0 when all of it fits); never splits a surrogate pair.</summary>
+    /// <summary>The first UTF-16 index of the longest tail of typed <paramref name="s"/> that fits in
+    /// <paramref name="width"/> (0 when all of it fits); never splits a surrogate pair.</summary>
     public static int TailFrom(GlyphAtlas atlas, string s, float width)
     {
         float w = 0f;
@@ -74,11 +93,37 @@ public static class UiText
         return i;
     }
 
-    /// <summary>Advance width of a string (no draw).</summary>
-    public static float Measure(GlyphAtlas atlas, string s)
+    /// <summary>Advance width of a string (no draw); its colour tokens take no room.</summary>
+    public static float Measure(GlyphAtlas atlas, string s) => Measure(atlas, s, 0f);
+
+    /// <summary>Off-device. Oracle: a hand-built face of 10 px glyphs and a token string worked out by hand -- the
+    /// tokens take no room and no quad, each glyph's vertices carry its token's colour, typed text keeps them.</summary>
+    internal static void SelfCheck(CX.Framework.ExtenderLog log)
     {
-        float w = 0f;
-        foreach (Rune ru in s.EnumerateRunes()) w += atlas.AdvanceOf(ru);
-        return w;
+        var check = new CX.Framework.Checker(log);
+        var atlas = new GlyphAtlas { LineHeight = 20, Ascent = 15 };
+        foreach (char ch in "<>/cAB\u00ff\u0080\u0001") atlas.SetTestGlyph(ch, 10f, 8, 12);
+        string s = "A<c\u00ff\u0080\u0001>B</c>A";
+        check.Expect(Measure(atlas, s) == 30f, $"three glyphs measure 30 px, the tokens none ({Measure(atlas, s)})");
+        var b = new VertexBatch(atlas.SolidU, atlas.SolidV);
+        float end = Draw(b, atlas, s, 0f, 15f, 0x336699, float.MaxValue);
+        float[] v = b.ToArray();
+        check.Expect(end == 30f && b.VertexCount == 18, $"three quads, pen at 30 ({b.VertexCount} vertices, pen {end})");
+        static bool Col(float[] v, int quad, float r, float g, float bl) =>
+            v.Length >= (quad + 1) * 6 * VertexBatch.Floats && v[quad * 6 * VertexBatch.Floats + 4] == r
+            && v[quad * 6 * VertexBatch.Floats + 5] == g && v[quad * 6 * VertexBatch.Floats + 6] == bl;
+        check.Expect(Col(v, 0, 0x33 / 255f, 0x66 / 255f, 0x99 / 255f), "text before a token keeps the caller's colour");
+        check.Expect(Col(v, 1, 1f, 0x80 / 255f, 1f / 255f), "the token's three bytes colour the glyph inside it");
+        check.Expect(Col(v, 2, 0x33 / 255f, 0x66 / 255f, 0x99 / 255f), "the close goes back to the caller's colour");
+        check.Expect(v.Length >= 3 * 6 * VertexBatch.Floats && v[2 * 6 * VertexBatch.Floats] == 20f, "the last glyph sits at 20 px");
+        b.Clear();
+        check.Expect(DrawTyped(b, atlas, s, 0, 0f, 15f, 0x336699, float.MaxValue) == 130f, "typed text draws its tokens as typed");
+        b.Clear();
+        Draw(b, atlas, s, 0f, 15f, 0x336699, float.MaxValue);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int k = 0; k < 100; k++) { b.Clear(); Draw(b, atlas, s, 0f, 15f, 0x336699, float.MaxValue); Measure(atlas, s); }
+        long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        check.Expect(delta == 0, $"100 token draws allocate nothing ({delta} bytes)");
+        log.Info(check.Ok ? "UiText.SelfCheck: passed" : "UiText.SelfCheck: FAILED");
     }
 }
