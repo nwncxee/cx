@@ -9,7 +9,8 @@ namespace CX.Services.Chat;
 
 /// <summary>The voice command menu's regressions: approved examples QC14, which held before the menu was built (the chat
 /// bar owns the keyboard while the player types), and QC27 and QC32, which held before the dimming and the scroll were
-/// built; a panel the engine deactivated while a category stays set; and a resize of the floating window across frames.</summary>
+/// built; a panel the engine deactivated while a category stays set; a resize of the floating window across frames; and a
+/// click on the menu over a stock GUI object.</summary>
 internal static class VoiceMenuRegressions
 {
     private const uint KeyV = 0x76;   // not-an-offset: SDL key code
@@ -27,6 +28,7 @@ internal static class VoiceMenuRegressions
             VoiceMenuKit.Run(check, "QC32", FittingListStill);
             VoiceMenuKit.Run(check, "notches", NotchesInOneFrame);
             VoiceMenuKit.Run(check, "scrolled", ScrolledMenuEdges);
+            VoiceMenuKit.Run(check, "overgui", PressOverStockGui);
         }
         finally { ChatService.UseLayout(was); }
         log.Info(check.Ok ? "VoiceMenuRegressions.SelfCheck: passed" : "VoiceMenuRegressions.SelfCheck: FAILED");
@@ -189,6 +191,29 @@ internal static class VoiceMenuRegressions
                      $"the wheel away from the menu is the game's (taken {away}, lines {string.Join(",", afterAway)})");
         check.Expect(grown.Count == 3 && grown[0] == "bgoodbyeeveryoneandfarewelltoallofyouhere" && grown[2] == "nno",
                      $"a screen grown by a line shows one line more above the last ({string.Join(",", grown)})");
+    }
+
+    // Given the voice menu open over the chat window, with a stock GUI object beneath it
+    // When the player clicks one of its lines, and then beside the menu
+    // Then the line is spoken, and the click beside the menu is the game's
+    private static void PressOverStockGui(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        kit.PressV();
+        kit.Frames(atlas, 0, 400);
+        kit.Enter(kit.Social);
+        kit.Frame(416, atlas);
+        VoicePanel p = VoiceMenu.Panel;
+        var stock = new UiInputService.PointerUnder(Nui: false, Gui: true, MenuOurs: false);
+        int x = (int)(p.X + 40f), y = (int)(p.Y + p.H / 2f);
+        UiInputService.PointerOutcome on = UiInputService.RoutePress(UiInputService.SdlButtonLeft, x, y, stock);
+        UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, x, y);
+        int picked = kit.Selected.Count;
+        UiInputService.PointerOutcome beside = UiInputService.RoutePress(UiInputService.SdlButtonLeft, x, (int)(p.Y + p.H) + 200, stock);
+        UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, x, (int)(p.Y + p.H) + 200);
+        check.Expect(on == UiInputService.PointerOutcome.Taken && picked == 1,
+                     $"a click on a line over a stock GUI object speaks it (outcome {on}, picked {picked})");
+        check.Expect(beside == UiInputService.PointerOutcome.Engine && kit.Selected.Count == 1,
+                     $"a click beside the menu over a stock GUI object is the game's (outcome {beside})");
     }
 
     private static string Spans(GlyphAtlas atlas)
