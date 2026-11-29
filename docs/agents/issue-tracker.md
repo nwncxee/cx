@@ -50,15 +50,13 @@ Numbering restarted at `CX-1` on 2026-09-22. A `CX-<n>` or `#<n>` in a commit, A
 
 - **Star chart**: a work item labelled `starchart:chart`.
 - **Ticket**: a direct child of the chart through Plane's parent field, labelled `starchart:<kind>` unless it is a star. Keep tickets one level deep, because a frontier query reads children only. A ticket has one parent, and a chart and its tickets share one project.
-- **Blocking**: Write the order as a `Waits on: <KEY> (<why>)` line in the later ticket's body: `make-it-so`'s SETTLE.md and the waiting list read it. Plane's `blocked_by` relation is the exception, because its public API can add one but never remove one, so removing is a person's job in the interface. Write one only when the work calls code or needs an answer the blocker produces, and will need it until the blocker closes. A dependency that may reverse or be met partway is a `Waits on:` line. A real block ends the command with `# hard: <what of the blocker's work it needs>`. The `plane-block-guard` hook refuses a block without it.
-- **Frontier**: the chart's open, unassigned children with no open blocker.
-- **List charts ready to warp**: the open work items labelled both `starchart:chart` and `starchart:afk`.
+- **Blocking**: Write the order as a `Waits on: <KEY> (<why>)` line in the later ticket's body: the waiting list reads it. Plane's `blocked_by` relation is the exception, because its public API can add one but never remove one, so removing is a person's job in the interface. Write one only when the work calls code or needs an answer the blocker produces, and will need it until the blocker closes. A dependency that may reverse or be met partway is a `Waits on:` line. A real block ends the command with `# hard: <what of the blocker's work it needs>`.- **Frontier**: the chart's open, unassigned children with no open blocker.
 - **Chart**: `bin/plane draw CX-<chart>` draws it from its tickets and shows the drawing under the chart's Chart heading.
 - **Claim**: assign the work item to yourself before any other write.
 
 ## Waiting work
 
-A waiting ticket can't go on until the thing its `Waits on:` line names is done. It waits on you when that line names you: your decision, answer or merge. Every agent acts as your account, so the assignee can't tell your move from an agent's. `make-it-so`'s SETTLE.md parks one, and `gamma-shift` works through them.
+A waiting ticket can't go on until the thing its `Waits on:` line names is done. It waits on you when that line names you: your decision, answer or merge. Every agent acts as your account, so the assignee can't tell your move from an agent's. "Park a ticket" below parks one.
 
 - **List waiting tickets**: the open work items whose body has a `Waits on:` line.
 - **List tickets waiting on you**: `bin/plane waiting CX`.
@@ -67,37 +65,3 @@ A waiting ticket can't go on until the thing its `Waits on:` line names is done.
 - **List items closed since <time>**: `bin/plane since CX <time> --closed`. Give the count.
 - **Park a ticket**: assign it to the user, move it to the not-started state, and add a `Waits on: <who or what>` line to the body.
 - **Claim a waiting ticket**: move it to In Progress and delete its `Waits on:` line, before any other write.
-
-## Ticket drift
-
-Ticket drift: on
-
-Change `on` to `off` to stop the `ticket-drift` check in this repo.
-
-## Pull request bodies
-
-PR template: on
-
-Change `on` to `off` to stop `pr-guard` refusing a pull request body that lacks `ship-it`'s Status, Summary, Proof and Risk sections in this repo.
-
-PR drafts: on
-
-Change `on` to `off` to stop `draft-guard` refusing a pull request opened ready for review, or marked ready before `make-it-so` starts, in this repo.
-
-## Pull request claims
-
-Claim voice: Borg
-
-Change `Borg` to `plain` to have `assimilate` claim another person's pull request in this repo without its Borg line.
-
-## Review cause
-
-Review cause: on
-
-Change `on` to `off` to stop `review` adding a Cause section for a branch that claims a fix in this repo.
-
-## Familiar
-
-Familiar: on
-
-Change `on` to `off` to stop `familiar` watching sessions in this repo.

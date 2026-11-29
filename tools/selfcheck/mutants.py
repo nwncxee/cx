@@ -32,7 +32,7 @@ Prints one line per mutant: `killed <name> <the first FAIL line>`, with every ot
 `also <line>`, `SURVIVED <name>`, or `UNTESTED <name>` when a mutant survives and no unit ran its site, with the
 suites that SKIPPED on this host. Exit 0 when every mutant was
 killed, 1 when one survived or went untested, 2 when the list is refused or the unmutated tree fails. Run it inside nix develop, and
-under cap.sh on a shared machine. A mutant whose boot runs past 1.5 times the unmutated one plus 3 seconds is booted
+under a memory cap on a shared machine. A mutant whose boot runs past 1.5 times the unmutated one plus 3 seconds is booted
 again with four times that bound, and is killed by a hang only when it runs past that too; one that finishes is judged
 by that boot. Linux-only, like the rest of the developer tooling.
 """

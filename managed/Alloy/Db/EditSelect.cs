@@ -25,7 +25,6 @@ internal static unsafe class EditSelect
     /// <summary><c>CGuiEdit::HandleKeyPress</c> @0x592c60's backspace: caret left one, then delete at the caret.</summary>
     private const int EngineBackspace = 0x87;  // not-an-offset: engine key code
 
-    private const int KmodShift = 0x0003, KmodCtrl = 0x00C0;  // not-an-offset: SDL key/event code
     private const uint KeyReturn = 0x0D, KeyEsc = 0x1B, KeyBackspace = 0x08, KeyDelete = 0x7F, KeyTab = 0x09;  // not-an-offset: SDL key/event code
     private const uint KeyA = 0x61, KeyC = 0x63, KeyV = 0x76, KeyX = 0x78;  // not-an-offset: SDL key/event code
     private const uint KeyRight = 0x4000004F, KeyLeft = 0x40000050, KeyDown = 0x40000051, KeyUp = 0x40000052;  // not-an-offset: SDL key/event code
@@ -96,7 +95,7 @@ internal static unsafe class EditSelect
             Anchor(id, d, a);
             return;
         }
-        if (oldCaret >= 0 && (Mods() & KmodShift) != 0) { Anchor(id, d, oldAnchor >= 0 ? oldAnchor : oldCaret); return; }
+        if (oldCaret >= 0 && (Mods() & SdlKeymod.Shift) != 0) { Anchor(id, d, oldAnchor >= 0 ? oldAnchor : oldCaret); return; }
         Anchor(id, d, caret);
         _dragging = true;
     }
@@ -133,7 +132,7 @@ internal static unsafe class EditSelect
     internal static bool OnKey(uint key, int mods)
     {
         if (!Active(out DbId id, out TextDoc d)) return false;
-        bool shift = (mods & KmodShift) != 0, ctrl = (mods & KmodCtrl) != 0;
+        bool shift = (mods & SdlKeymod.Shift) != 0, ctrl = (mods & SdlKeymod.Ctrl) != 0;
         int caret = CaretAt(d);
         int anchor = Math.Min(d.SelAnchor, Total(d));
         bool has = anchor >= 0 && anchor != caret;

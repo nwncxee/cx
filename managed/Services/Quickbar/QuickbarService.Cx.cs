@@ -65,8 +65,6 @@ public sealed unsafe partial class QuickbarService
     private const uint EquipLine = 0x5fd35f, ModeLine = 0xe8c060;  // not-an-offset: a colour
     /// <summary>The alpha of the wash over a hovered button.</summary>
     private const byte HoverAlpha = 0x26;  // not-an-offset: an alpha
-    /// <summary>SDL_Keymod bits: Ctrl and Shift either side, Alt the left one only (right Alt is AltGr).</summary>
-    private const int KmodShift = 0x0003, KmodCtrl = 0x00C0, KmodLAlt = 0x0100;  // not-an-offset: SDL key/event code
     /// <summary>SDL keycodes the bind mode reads: Esc finishes, Backspace / Delete clear; the modifier keys alone bind nothing.</summary>
     private const int SdlkEscape = 27, SdlkBackspace = 8, SdlkDelete = 127;  // not-an-offset: SDL key/event code
     private const string BindHelp = "Hover a button and press a key to bind it  -  Backspace clears  -  Esc or a click elsewhere finishes";
@@ -247,8 +245,8 @@ public sealed unsafe partial class QuickbarService
         return true;
     }
 
-    private static int ModsOf(int sdlMods) => ((sdlMods & KmodCtrl) != 0 ? QuickbarKeys.Ctrl : 0) | ((sdlMods & KmodShift) != 0 ? QuickbarKeys.Shift : 0)
-                                            | ((sdlMods & KmodLAlt) != 0 ? QuickbarKeys.Alt : 0);
+    private static int ModsOf(int sdlMods) => ((sdlMods & SdlKeymod.Ctrl) != 0 ? QuickbarKeys.Ctrl : 0) | ((sdlMods & SdlKeymod.Shift) != 0 ? QuickbarKeys.Shift : 0)
+                                            | ((sdlMods & SdlKeymod.LAlt) != 0 ? QuickbarKeys.Alt : 0);
 
     /// <summary>The settings row's press: every set back to the game's F1..F12. Cold.</summary>
     internal static void ResetKeys()
@@ -291,7 +289,7 @@ public sealed unsafe partial class QuickbarService
     private static int HeldSet()
     {
         int m = EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
-        return (m & KmodShift) != 0 ? 1 : (m & KmodCtrl) != 0 ? 2 : 0;
+        return (m & SdlKeymod.Shift) != 0 ? 1 : (m & SdlKeymod.Ctrl) != 0 ? 2 : 0;
     }
 
     private static void DrawBar()

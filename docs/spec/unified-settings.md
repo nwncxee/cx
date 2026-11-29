@@ -491,6 +491,7 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 | radial.lock | Lock the layout | T | off | U | L | — | Rows cannot be dragged and right-clicking one opens no edit popup. Turn off to rearrange again. |
 | radial.mode | Submenus | D | Cascade beside the row / Drill down in place · cascade | U | L | — | Cascade: a submenu opens beside its row, on hover. Drill down: it replaces the list where it is, on click, with a Back row on top -- the pointer never travels. |
 | radial.opacity | Opacity | S | 0.2–1 step 0.05 · 1 | U | L | Look | The whole menu's opacity. Its colours follow Interface > Look. |
+| radial.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | Look | Scale over the UI scale for the whole menu: rows, icons, text and margins. The menu shrinks itself to fit the screen. |
 | radial.anim | Animate | T | on | U | L | Animation | Lists fade and slide in as they open. |
 | radial.dwell | Submenu delay | S | 0–600 ms step 10 · 250 | A | L | — | Cascade only: how long the pointer rests on a row before its submenu opens; 0 opens it at once. |
 | radial.animms | Animation length | S | 40–400 ms step 10 · 120 | A | L | Animation | How long a list takes to appear. |

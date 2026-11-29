@@ -625,16 +625,17 @@ internal static class RendererContract
                   && ShdLitFs.Length <= ShaderResource.ResRefBytes
                   && ShdWaterVs.Length <= ShaderResource.ResRefBytes
                   && ShdWaterFs.Length <= ShaderResource.ResRefBytes
-                  // CX-93: the targeting shape is ALLOY's, not a spliced stock include -- the library declares
-                  // the shape uniforms itself, computes the weight and lays it on. Asserted here rather than
-                  // discovered as a compile failure, because that failure stands the LIT program down and
-                  // reverts the world to engine drawing. The absence of a splice is part of the contract: a
-                  // $VANILLA region back in this file is the engine dependency this ticket removed.
-                  && !VanillaShader.HasSplice(TargetFs)
+                  // the targeting shape is ALLOY's unless CONTENT ships inc_target.shd, so the
+                  // whole shape is one override region whose stub declares the uniforms and both entry points.
+                  // Asserted here rather than discovered as a compile failure, because that failure stands the
+                  // LIT program down and reverts the world to engine drawing.
+                  && TargetFs.Contains(VanillaShader.Override + TargetOverride.Resref + "\n")
                   && TargetFs.Contains("float CxTargetStrength()")
                   && TargetFs.Contains("void CxTargetApply(inout vec4")
                   && TargetFs.Contains("uniform int targetShape;")
-                  && TargetFs.Contains("CxDisplayOverlays")
+                  && TargetFs.Contains("uniform int targetShapeSpellId;")
+                  && VanillaShader.Splice(TargetFs, null, "selfcheck", false) == TargetFs
+                  && ShaderSource.Get("cx_overlays.glsl").Contains("CxTargetApply(c, strength);")
                   // #347/#348: the CONTENT hook region, and the two signatures that are its whole contract.
                   // A missing one is not a missing feature -- it is a lit program that does not link, which
                   // takes the world with it.

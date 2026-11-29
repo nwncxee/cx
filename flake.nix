@@ -35,7 +35,7 @@
         assert expect "Python" "3.14" pythonBase.version;
         true;
 
-      # tools/gates/run.sh and tools/no-decompiled*.sh
+      # tools/gates/run.sh
       gatesPackages = [
         pythonBase
         pkgs.git

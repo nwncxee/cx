@@ -105,6 +105,16 @@ internal static unsafe class ResLocate
         return Find(&rr, resType, out table, out entry);
     }
 
+    /// <summary>The kind of file the winning copy of <paramref name="resref"/> sits in (<see cref="KindBif"/> and on),
+    /// or 0 when nothing in the chain holds it or the name is too long to address one.</summary>
+    internal static byte WinningKind(string resref, ushort resType)
+    {
+        if (resref.Length > ShaderResource.ResRefBytes) return 0;
+        byte* name = stackalloc byte[ShaderResource.ResRefBytes + 1];
+        for (int i = 0; i <= ShaderResource.ResRefBytes; i++) name[i] = i < resref.Length ? (byte)resref[i] : (byte)0;
+        return Find(name, resType, out _, out IntPtr entry) ? (byte)new CKeyTableEntry(entry).ResId[0] : (byte)0;
+    }
+
     /// <summary><see cref="Find(byte*, ushort, out IntPtr, out IntPtr)"/> for a name already in the engine's shape.</summary>
     internal static bool Find(ResRef* name, ushort resType, out IntPtr table, out IntPtr entry)
     {

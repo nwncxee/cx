@@ -20,6 +20,10 @@ internal static unsafe class Programs
         /// keeps the first server's display hooks running on the next one. Set on the module-unload edge (outside
         /// the bracket), acted on by <see cref="DropSpliced"/> inside it.</summary>
         public bool SpliceStale;
+
+        /// <summary>Override regions keep their stub: a content copy spliced into one made a program fail to compile,
+        /// so every program built for the rest of this module draws Alloy's own in its place.</summary>
+        public bool OverrideStub;
     }
 
     /// <summary>The program build's one lifetime owner.</summary>
@@ -147,9 +151,6 @@ internal static unsafe class Programs
         VFogVp = LooseBlock.Loc("uVFogVp"),
         // #346: the ENGINE's own uniform names, because the stage compiles the engine's own file. Renaming
         // any of these means editing spliced content.
-        TgtShapeL = LooseBlock.Loc("targetShape"),
-        TgtSelfL = LooseBlock.Loc("targetShapeOriginOnSelf"),
-        TgtObjL = LooseBlock.Loc("targetObjectType"),
         TgtSizeXL = LooseBlock.Loc("targetShapeSizeX"),
         TgtSizeYL = LooseBlock.Loc("targetShapeSizeY"),
         TgtRangeL = LooseBlock.Loc("targetShapeSpellRange"),
@@ -157,10 +158,16 @@ internal static unsafe class Programs
         TgtWorldL = LooseBlock.Loc("targetWorldCoords"),
     });
 
+    /// <summary>The engine's names for its target ints, slot 27 on (<c>SpellTargeting::UpdateSpellTargetingStaticData</c>).</summary>
+    private static readonly string[] TgtIntNames = { "targetShape", "targetShapeHarmsEnemies", "targetShapeHarmsAllies",
+        "targetShapeHelpsAllies", "targetShapeIgnoresSelf", "targetShapeOriginOnSelf", "targetShapeSpellId",
+        "targetShapeFeatId", "targetObjectType" };
+
     /// <summary>The scriptable block's locations, filled after the struct so the fixed buffers can be
     /// written. Cold -- once per program, at build.</summary>
     private static FeatLoc WithScriptables(FeatLoc loc)
     {
+        for (int i = 0; i < TgtInts; i++) loc.TgtInt[i] = LooseBlock.Loc(TgtIntNames[i]);
         for (int i = 0; i < ScriptableSlots; i++)
         {
             loc.SInt[i] = LooseBlock.Loc($"scriptableInt{i + 1}");

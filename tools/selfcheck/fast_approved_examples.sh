@@ -14,7 +14,7 @@ case "$(bash tools/where.sh)" in *"build     CURRENT"*) ;; *) echo ">> the stage
 command -v dotnet >/dev/null || { echo ">> run this inside nix develop" >&2; exit 2; }
 systemd-run --user --scope -q true 2>/dev/null || { echo ">> no systemd user manager to cap the run under" >&2; exit 2; }
 
-# The cap a deathmatch opponent runs under: a user scope with 2G and no swap, as cap.sh makes one.
+# The cap for a run on a shared machine: a user scope with 2G and no swap.
 capped() { systemd-run --user --scope -q -p MemoryMax=2G -p MemorySwapMax=0 -- "$@"; }
 
 # The suites a log ran, one per line: the name before ".SelfCheck", with how many lines it wrote.
@@ -33,9 +33,9 @@ demo_line=$(grep -E '^>> [0-9]+ SelfCheck lines, none failed' "$tmp/demo.out")
 # And it ends with the same line run-demo.sh ends with: >> <n> SelfCheck lines, none failed
 # And it finishes in under 2 minutes on this machine, against about 7 for build.sh then run-demo.sh
 # E4
-# Given a deathmatch opponent running under cap.sh with a 2G memory cap
+# Given a run in a user scope capped at 2G with no swap
 # When it runs the fast self-check command
-# Then the run finishes inside the cap, so an opponent can prove a finding itself instead of handing a mutant back
+# Then the run finishes inside the cap, so a review on a shared machine can run it
 touch managed/Framework/HexColour.cs
 start=$(date +%s)
 capped tools/selfcheck/run.sh > "$tmp/fast.out" 2>&1

@@ -225,8 +225,9 @@ def stock_tree():
 # which the runtime resolves off the resource chain and a content checkout never carries. Set CX_STOCK_SHD to
 # resolve them from another tree; missing files drop those includes, as an absent chain file would.
 STOCK_SHD = os.environ.get("CX_STOCK_SHD") or stock_tree()
-# group 2 is the WHOLE-STAGE marker (VanillaShader.Main); a resref spelled as a token ($SKYFS$) is not matched
-VANILLA = re.compile(r"^([ \t]*)// \$VANILLA(-MAIN)? (\w+)\n(.*?)^[ \t]*// \$VANILLA-END[ \t]*$",
+# group 2 is the WHOLE-STAGE marker (VanillaShader.Main) or the OVERRIDE one (VanillaShader.Override); a resref spelled as
+# a token ($SKYFS$) is not matched
+VANILLA = re.compile(r"^([ \t]*)// \$VANILLA(-MAIN|-OVERRIDE)? (\w+)\n(.*?)^[ \t]*// \$VANILLA-END[ \t]*$",
                      re.S | re.M)
 # Mirrors VanillaShader.Skip: includes the stage's own environment stands in for, never followed.
 SKIP = re.compile(r"^[ \t]*// \$VANILLA-SKIP (.*)$", re.M)
@@ -240,8 +241,8 @@ SUPPLIED = {"inc_common", "inc_uniforms"}
 SUBSTITUTED, STANDARD, WHOLE_STANDARD = "inc_standard", "cx_vanstd_f", "cx_vanwhole_f"
 
 
-def find_shd(name):
-    for base in (CONTENT_SHD, STOCK_SHD):
+def find_shd(name, bases=None):
+    for base in bases or (CONTENT_SHD, STOCK_SHD):
         if not os.path.isdir(base):
             continue
         for root, _, files in os.walk(base):
@@ -309,15 +310,78 @@ STUB_FN = re.compile(r"^\s*(?:\w+\s+)+(\w+)\s*\([^)]*\)\s*\{", re.M)
 OWN_DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(\w+)", re.M)
 
 
-def splice(src, seen, g, done=None, read=None):
+# Mirrors TargetOverride.Adapter: the two-line bridge from Alloy's entry points to a content inc_target's own, picked
+# by what the winning inc_standard calls, as vanilla's stage does.
+TGT_PREC = r"(?:(?:lowp|mediump|highp)\s+)?"
+TGT_STOCK = re.compile(r"\bvoid\s+ApplyTargetGroundHighlighting\s*\(\s*inout\s+" + TGT_PREC + r"vec4\s+\w+\s*\)")
+TGT_STRENGTH = re.compile(r"\bfloat\s+GetTargetGroundHighlightStrength\s*\(\s*(?:void)?\s*\)")
+TGT_APPLY = re.compile(r"\bvoid\s+ApplyTargetGroundHighlight\s*\(\s*inout\s+" + TGT_PREC + r"vec4\s+\w+\s*,\s*(?:in\s+)?"
+                       + TGT_PREC + r"float\s+\w+\s*\)")
+TGT_CALLS_SPLIT = re.compile(r"\bGetTargetGroundHighlightStrength\s*\(")
+
+
+def target_adapter(text, standard):
+    code = COMMENTS_RE.sub(" ", text)
+    if standard is not None and TGT_CALLS_SPLIT.search(COMMENTS_RE.sub(" ", standard)):
+        if TGT_STRENGTH.search(code) and TGT_APPLY.search(code):
+            return ("float CxTargetStrength() { return GetTargetGroundHighlightStrength(); }\n"
+                    "void CxTargetApply(inout vec4 c, float s) { ApplyTargetGroundHighlight(c, s); }\n")
+        return None
+    if TGT_STOCK.search(code):
+        # stock inc_standard runs it on the working colour; CxTargetApply is handed display colour
+        return ("float CxTargetStrength() { return 1.0; }\n"
+                "void CxTargetApply(inout vec4 c, float s) { c.rgb = ApplyColorSpace(c.rgb); ApplyTargetGroundHighlighting(c); "
+                "c.rgb = RevertColorSpace(c.rgb); }\n")
+    return None
+
+
+def content_shd(name):
+    """Mirrors VanillaShader.FromContent: the content checkout's own copy, never the game's (STOCK_SHD)."""
+    hit = find_shd(name, (CONTENT_SHD,))
+    return open(hit).read() if hit else None
+
+
+# A spliced override region keeps an end line of its own, so a program that does not compile with the content copy can
+# be rebuilt with the stub, as AlloyRenderer.VkBuild does; the plain end line would be spliced again.
+OVERRIDE_SPLICED = re.compile(r"^([ \t]*)// \$VANILLA-OVERRIDE (\w+)\n.*?^[ \t]*// \$VANILLA-END \2[ \t]*$", re.S | re.M)
+OVERRIDE_STUBS = {}
+
+
+def with_override_stubs(stages):
+    """Mirrors Programs.ProgramsState.OverrideStub: every spliced override region back at its stub."""
+    return tuple(OVERRIDE_SPLICED.sub(lambda m: f"{m.group(1)}// $VANILLA-OVERRIDE {m.group(2)}\n"
+                                      + OVERRIDE_STUBS[m.group(2)] + f"{m.group(1)}// $VANILLA-END", s) for s in stages)
+
+
+def splice(src, seen, g, done=None, read=None, content=None):
     """Replace each marked region with the content repo's copy of that .shd, where one exists -- or, given `read`, with
     that resource chain's. `done` collects the files spliced, which a later content region of the same program treats
-    as already included."""
+    as already included. Given `content` (a reader of content copies), only the override regions are spliced, from it."""
     done = set() if done is None else done
     for m in SKIP.finditer(src):
         done.update(m.group(1).split())
     def one(m):
         indent, hosted, resref, stub = m.group(1), m.group(2), m.group(3), m.group(4)
+        if hosted == "-OVERRIDE":
+            # Mirrors VanillaShader.Splice's override region: content's copy adapted, else the stub; included either way.
+            OVERRIDE_STUBS[resref] = stub
+            own = None if read is not None else (content or content_shd)(resref)
+            seen.setdefault(resref, None)
+            if resref in done:
+                return indent + f"// $VANILLA{hosted} {resref}"
+            done.add(resref)
+            if own is None:
+                return m.group(0)
+            body = "\n".join(expand(own, done, g, read=read_shd))
+            standard = (content or content_shd)(SUBSTITUTED) or read_shd(SUBSTITUTED)
+            adapter = target_adapter(body, standard) if resref == "inc_target" else None
+            if adapter is None:
+                print(f"vanilla bridge: {resref}.shd does not define the entry point inc_standard.shd calls -- Alloy's stands")
+                return m.group(0)
+            seen[resref] = find_shd(resref, (CONTENT_SHD,)) if content is None else "a fixture"
+            return indent + f"// $VANILLA{hosted} {resref}\n" + body + "\n" + adapter + f"{indent}// $VANILLA-END {resref}"
+        if content is not None:
+            return m.group(0)
         hit = find_shd(resref) if read is None else ("the chain" if read(resref) is not None else None)
         if hit is None:
             seen.setdefault(resref, None)
@@ -344,7 +408,7 @@ def splice(src, seen, g, done=None, read=None):
             return m.group(0)
         return (indent + f"// $VANILLA{hosted or ''} {resref}\n"
                 + "\n".join(indent + l if l.strip() else "" for l in body.split("\n")))
-    return VANILLA.sub(one, src) if read is not None or os.path.isdir(CONTENT_SHD) else src
+    return VANILLA.sub(one, src) if read is not None or content is not None or os.path.isdir(CONTENT_SHD) else src
 
 
 def spliced(g):
@@ -566,18 +630,25 @@ def check_material(g):
     # The real lit stage minus its main, so the folds see whatever C# actually splices into the chain.
     # The cut is the stage's own `void main()` -- wherever in the #include chain it comes from -- because
     # every declaration the folds need is above it and the whole body below it belongs to that one function.
-    lit = g["cx_ownlit_fs"]
-    m = MAIN_FN.search(lit)
-    if m is None:
-        sys.exit("cx_ownlit_fs has no void main() -- the material prelude broke")
-    prelude = lit[: m.start()]
-    for tok, val in TOKENS.items():
-        prelude = prelude.replace(tok, val)
-    prelude = re.sub(r"(layout\(location = 0\) )?out vec4 frag;", "", prelude)   # our own probe output replaces it
+    def cut(lit):
+        m = MAIN_FN.search(lit)
+        if m is None:
+            sys.exit("cx_ownlit_fs has no void main() -- the material prelude broke")
+        prelude = lit[: m.start()]
+        for tok, val in TOKENS.items():
+            prelude = prelude.replace(tok, val)
+        return re.sub(r"(layout\(location = 0\) )?out vec4 frag;", "", prelude)   # our own probe output replaces it
+    prelude, stub = cut(g["cx_ownlit_fs"]), cut(with_override_stubs((g["cx_ownlit_fs"],))[0])
     bad = 0
     with tempfile.TemporaryDirectory() as tmp:
         for label, expr, want in material_cases():
             got, err = fold(prelude, expr, tmp)
+            if err is not None and stub != prelude:
+                got, err = fold(stub, expr, tmp)
+                if err is None:
+                    print("material synthesis: fallback -- the content inc_target.shd does not compile here, "
+                          "so the folds read Alloy's shape, as at runtime")
+                    prelude = stub
             if err is not None:
                 print(f"material: {label}: FAILED -- {err.strip().splitlines()[0]}")
                 bad = 1
@@ -1414,6 +1485,24 @@ def check_native_grammar():
     return bad
 
 
+def target_fixtures(raw):
+    """Every program Alloy's targeting shape reaches, with each content_stage.TARGET_FIXTURE inc_target spliced under
+    its own inc_standard: it must compile with the copy (no stub fallback), and CxTargetApply must call the entry
+    points the fixture names, in order, and nothing else. Returns the programs and whether every adapter held."""
+    progs, bad, plain = {}, 0, programs(raw)
+    for case, (files, calls) in content_stage.TARGET_FIXTURE.items():
+        fix = programs({k: splice(v, {}, raw, content=files.get) for k, v in raw.items()})
+        reached = {n: st for n, st in fix.items() if st != plain[n]}
+        apply = re.search(r"void CxTargetApply\(inout vec4 c, float s\) \{([^\n]*)", "\n".join(next(iter(reached.values()), ())))
+        if apply is None or tuple(re.findall(r"\b(\w+)\s*\(", apply.group(1))) != calls:
+            print(f"inc_target fixture ({case}): FAILED -- the adapter does not call {', '.join(calls)}, in that order: "
+                  + (apply.group(0) if apply else "no adapter, Alloy's stub stands"))
+            bad = 1
+        progs.update({f"{n} (inc_target fixture: {case})": st for n, st in reached.items()})
+    print(f"inc_target fixture: {len(content_stage.TARGET_FIXTURE)} copies, {len(progs)} program(s)" + (" -- ok" if not bad else ""))
+    return progs, bad
+
+
 def main():
     raw = shaders()
     g = spliced(raw)
@@ -1426,6 +1515,8 @@ def main():
     progs.update(post_programs(raw, g))
     native, bad_native = native_programs(raw, g)
     progs.update(native)
+    strict, bad_target = target_fixtures(raw)
+    progs.update(strict)
 
     bad = 0
     validate = shutil.which("spirv-val") is not None
@@ -1434,6 +1525,11 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         for name, stages in progs.items():
             err = check_program(name, stages, tmp, validate)
+            stub = with_override_stubs(stages) if err is not None and name not in strict else stages
+            if stub != stages and check_program(name, stub, tmp, validate) is None:
+                print(f"{name}: ok (fallback: the content inc_target.shd does not compile here, so Alloy's shape draws, "
+                      f"as at runtime) -- {next((l for l in err.splitlines() if 'ERROR' in l), err.splitlines()[0]).strip()}")
+                continue
             print(f"{name}: {'ok' if err is None else 'FAILED'}")
             if err is not None:
                 bad = 1
@@ -1443,6 +1539,7 @@ def main():
              + (" and validates" if validate else ", unvalidated")))
     bad |= bad_content
     bad |= bad_native
+    bad |= bad_target
     bad |= check_native_grammar()
     bad |= check_ssbo(progs)
     bad |= check_early_z(progs)

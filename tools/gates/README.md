@@ -131,10 +131,6 @@ the cleanup that earned it. Adding a rule means adding its gate in the same chan
 - `pipe-features.sh`: a string literal under `managed/` that starts with a pipeline feature prefix the tally counts by
   (`vk grass `, `vk particles `, `vk probe `, `vk CX window `, `CX window `) fails outside `Rhi/PipeFeatures.cs`;
   a label takes its prefix from `PipeFeatures`, so a rename cannot leave the by-feature count at zero.
-- `adr.sh`: a decision record under `docs/adr/` that `bin/check-adr` refuses (its shape, backticks, its word limit) fails, and so does
-  a record numbered past ADR-0060 in an older shape: a new record takes decision-record's current one. A Superseded
-  line must name a record that exists or one a Retires line names, since a kept record is never edited.
-  Proven by: tools/adr_regression.sh
 - `world-depth.sh`: a world depth read decoded as GL's (`d * 2.0 - 1.0`) or tested against GL's far plane (1.0) fails --
   in a `.glsl` under `managed/Alloy/Shaders/`, in a helper a world depth reaches through a parameter, or in a GLSL string
   in C# -- and so does a `.glsl` linearisation written anywhere but `cx_depthlin.glsl`'s `CxDepthViewZ`, or C# working the decode's
@@ -143,6 +139,7 @@ the cleanup that earned it. Adding a rule means adding its gate in the same chan
 - `depth-confined.sh`: a file named in CX0006's `Allowed` that is not in the tree fails. The RULE -- GL's depth test and
   clear only in the files that keep GL depth (casters, shadow cascades, the GUI), and no depth test without its
   comparison -- is CX0006 (`tools/analyzers/DepthConvention.cs`); its approved examples need the SDK, so `build.sh` runs them.
+- `sdl-keymod.sh`: a `Kmod` constant declared outside `SdlKeymod` fails; the SDL modifier masks live once (#398).
 - `sampler-regex.sh`: a file named in CX0008's `Allowed` that is not in the tree fails. The RULE -- no regex reads
   a GLSL sampler or image declaration -- is CX0008 (`tools/analyzers/SamplerRegex.cs`), which the compiler checks
   because it can tell a regex pattern argument from any other string and can fold a pattern held in a `const`: a

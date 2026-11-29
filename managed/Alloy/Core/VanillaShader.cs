@@ -67,8 +67,13 @@ internal static unsafe class VanillaShader
     /// <summary>The SKIP marker. <c>// $VANILLA-SKIP a b c</c> names includes the stage's own environment
     /// stands in for, so the resolver never follows them -- per stage, where <see cref="Supplied"/> is every
     /// stage's: <c>inc_postpr</c>'s <c>inc_lighting</c>/<c>inc_fog</c> in the post stage (the forward pipeline,
-    /// not a post term), <c>inc_target</c> in the lit hooks, whose stage declares the shape uniforms itself.</summary>
+    /// not a post term).</summary>
     private const string Skip = "// $VANILLA-SKIP ";
+
+    /// <summary>The OVERRIDE marker: a region the stage's stub owns unless CONTENT replaced the resref (a hak, the
+    /// module, NWSync, the override folder). The game's own copy keeps the stub, which is Alloy's better take on it;
+    /// a content copy is spliced and then adapted (<see cref="TargetOverride"/>). Either way the resref is included.</summary>
+    internal const string Override = "// $VANILLA-OVERRIDE ";
 
     /// <summary>The common prefix of all three markers -- what the region scan searches for, so a plain and
     /// a host region are found in document order by one search.</summary>
@@ -92,7 +97,8 @@ internal static unsafe class VanillaShader
             bool contentVs = string.CompareOrdinal(src, at, ContentVsMark, 0, ContentVsMark.Length) == 0;
             bool content = contentVs || string.CompareOrdinal(src, at, ContentMark, 0, ContentMark.Length) == 0;
             bool whole = !content && string.CompareOrdinal(src, at, Main, 0, Main.Length) == 0;
-            if (!content && !whole && string.CompareOrdinal(src, at, Begin, 0, Begin.Length) != 0)
+            bool over = !content && !whole && string.CompareOrdinal(src, at, Override, 0, Override.Length) == 0;
+            if (!content && !whole && !over && string.CompareOrdinal(src, at, Begin, 0, Begin.Length) != 0)
             {
                 if (string.CompareOrdinal(src, at, Skip, 0, Skip.Length) == 0)
                 {
@@ -103,7 +109,8 @@ internal static unsafe class VanillaShader
                 at = src.IndexOf(Marker, at + Marker.Length, StringComparison.Ordinal);
                 continue;
             }
-            int nameAt = at + (contentVs ? ContentVsMark.Length : content ? ContentMark.Length : whole ? Main.Length : Begin.Length);
+            int nameAt = at + (contentVs ? ContentVsMark.Length : content ? ContentMark.Length : whole ? Main.Length
+                             : over ? Override.Length : Begin.Length);
             int eol = src.IndexOf('\n', nameAt);
             int end = src.IndexOf(End, nameAt, StringComparison.Ordinal);
             if (eol < 0 || end < 0) break;
@@ -122,11 +129,14 @@ internal static unsafe class VanillaShader
                 at = src.IndexOf(Marker, end + End.Length, StringComparison.Ordinal);
                 continue;
             }
-            string? stock = ask ? EngineText(resref, log) : null;
+            bool game = over && ask && !FromContent(resref);
+            bool held = over && ask && !game && Programs.State.OverrideStub;
+            string? stock = ask && !game && !held ? EngineText(resref, log) : null;
             string? body = stock == null ? null
                          : content ? CX.Alloy.ContentStage.Region(!contentVs, contentVs ? resref : partner,
                                                                   contentVs ? partner : resref, log, what, seen, src[..at])
                          : whole ? MainText(stock, resref, log, what, seen, src[..at])
+                         : over ? Adapted(resref, Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs), log, what)
                          : Validate(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs), stub, resref, log, what);
             if (body != null && !content) body = GlDepth(body);
             if (body != null)
@@ -139,7 +149,13 @@ internal static unsafe class VanillaShader
             else
             {
                 sb.Append(stub);                                // the stub, unchanged
-                if (fromContent && stock == null)
+                if (over) seen.Add(resref);
+                if (game)
+                    log?.Info($"{what}: {resref}.shd is the game's own copy -- compiling Alloy's");
+                else if (held)
+                    log?.Info($"{what}: {resref}.shd from content is off until the module changes -- a program it was "
+                            + "spliced into did not compile, so this compiles Alloy's");
+                else if (fromContent && stock == null)
                     log?.Info($"{what}: {resref}.shd " + (!_armed ? "not asked for (alloy.vanillabridge=0)" : ask ? "not in the resource chain" : !_hostArmed ? "not translated (alloy.hostfs=0)" : "not translated on this retry")
                             + " -- compiling the fallback stub, so whatever it carried is off");
             }
@@ -166,6 +182,22 @@ internal static unsafe class VanillaShader
         }
         return text;
     }
+
+    /// <summary>An override region's content text with the adapter its resref needs, or null for the stub. Only
+    /// <c>inc_target</c> has one, chosen by what the winning <c>inc_standard.shd</c> calls; any other resref keeps its stub.</summary>
+    private static string? Adapted(string resref, string text, ExtenderLog? log, string what)
+    {
+        if (resref != TargetOverride.Resref) return null;
+        string? adapter = TargetOverride.Adapter(text, EngineText(Substituted, null));
+        if (adapter == null)
+            log?.Info($"{what}: {resref}.shd from content does not define the entry point inc_standard.shd calls -- compiling Alloy's");
+        return adapter == null ? null : text + "\n" + adapter;
+    }
+
+    /// <summary>Is the winning copy of <paramref name="resref"/><c>.shd</c> CONTENT's -- a hak's, the module's,
+    /// NWSync's or a loose file's -- rather than the game's own key-table copy?</summary>
+    internal static bool FromContent(string resref)
+        => CX.Alloy.ResLocate.WinningKind(resref, ShaderResource.ResTypeShd) is not (0 or CX.Alloy.TexLoadRead.KindBif);
 
     private static readonly Regex FbDepthRead = new(@"\b(texture2D|texture|textureLod|texelFetch)\s*\(\s*texFBDepth\s*,", RegexOptions.Compiled);
     private static readonly Regex FragZ = new(@"\bgl_FragCoord\s*\.\s*z\b", RegexOptions.Compiled);
@@ -278,6 +310,7 @@ internal static unsafe class VanillaShader
     /// <summary>Does this source carry a marked region at all? The question a failed compile asks before it
     /// decides whether there is a stub to retry with.</summary>
     internal static bool HasSplice(string src) => src.Contains(Begin, StringComparison.Ordinal)
+                                               || src.Contains(Override, StringComparison.Ordinal)
                                                || src.Contains(Main, StringComparison.Ordinal)
                                                || src.Contains(ContentMark, StringComparison.Ordinal)
                                                || src.Contains(ContentVsMark, StringComparison.Ordinal);
@@ -291,7 +324,7 @@ internal static unsafe class VanillaShader
     /// <summary>Includes the ENVIRONMENT supplies, and which must therefore never be followed.
     /// <c>inc_common</c>/<c>inc_uniforms</c> are the engine's whole uniform and varying interface, so pulling
     /// them into an Alloy stage would redeclare hundreds of names against a different vertex layout. A stage that
-    /// declares more of it skips that per stage (the lit hooks skip <c>inc_target</c>). Everything else is followed.</summary>
+    /// declares more of it skips that per stage (the post stage skips its lighting). Everything else is followed.</summary>
     private static readonly string[] Supplied = { "inc_common", "inc_uniforms" };
 
     /// <summary>The one include the environment SUBSTITUTES rather than drops. A content stage's

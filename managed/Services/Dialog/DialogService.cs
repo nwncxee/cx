@@ -89,6 +89,9 @@ public sealed unsafe partial class DialogService : IExtenderService
     // ---- grab / pointer (input thread) ----
     private enum Grab { None, Move, Resize, Scroll, SelectText }
     private static Grab _grab;
+
+    /// <summary>True while the dialog window is being moved or resized, the drags that snap to the grid.</summary>
+    internal static bool Placing => _grab is Grab.Move or Grab.Resize;
     private static float _gx, _gy, _gw, _gh, _gScroll;
     private static bool _pressConsumed;
     private static int _lastMx, _lastMy;
@@ -442,9 +445,6 @@ public sealed unsafe partial class DialogService : IExtenderService
         return true;
     }
 
-    /// <summary>SDL_Keymod LCTRL | RCTRL (matches HotkeyInputService), for the Ctrl+C copy chord.</summary>
-    private const int KmodCtrl = 0x00C0;  // not-an-offset: SDL key/event code
-
     /// <summary>The SDL keycode Escape arrives as.</summary>
     private const uint EscapeKey = 0x1B;   // not-an-offset: SDL key/event code
 
@@ -455,7 +455,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         if (!_visible) return false;
         if (sdlKey == EscapeKey) { if (_open) SendEscape(); SoftClose(); return true; }
-        if ((mods & KmodCtrl) != 0 && sdlKey == 0x63) { Copy(); return true; }   // Ctrl+C: selection, else whole node text
+        if ((mods & SdlKeymod.Ctrl) != 0 && sdlKey == 0x63) { Copy(); return true; }   // Ctrl+C: selection, else whole node text
         if (!_open) return true;                                  // await-node gap: swallow digits (no selection yet)
         if (sdlKey == 0x30) { Select(9); return true; }
         if (sdlKey >= 0x31 && sdlKey <= 0x39) { Select((int)sdlKey - 0x31); return true; }

@@ -20,6 +20,8 @@ public unsafe struct SdlEvent
     [FieldOffset(0x14)] public int Sym;
     /// <summary>A key event's keysym, unsigned.</summary>
     [FieldOffset(0x14)] public uint SymU;
+    /// <summary>A key event's modifiers (SDL_Keymod), as they stand once this key went down or up.</summary>
+    [FieldOffset(0x18)] public ushort Mod;
     /// <summary>A mouse button event's button.</summary>
     [FieldOffset(0x10)] public byte Button;
     /// <summary>A mouse button event's click count: 2 for the second click of a double-click at the system's speed.</summary>
@@ -36,6 +38,18 @@ public unsafe struct SdlEvent
     [FieldOffset(0x14)] public int WheelY;
     /// <summary>A text-input event's UTF-8 text.</summary>
     [FieldOffset(0xc)] public SdlText Text;
+}
+
+/// <summary>The SDL_Keymod bits the extender tests, from SDL_keycode.h: either side's Shift or Ctrl, and left Alt.</summary>
+public static class SdlKeymod
+{
+    /// <summary>KMOD_LSHIFT | KMOD_RSHIFT.</summary>
+    public const int Shift = 0x0003;   // not-an-offset: SDL key/event code
+    /// <summary>KMOD_LCTRL | KMOD_RCTRL.</summary>
+    public const int Ctrl = 0x00C0;    // not-an-offset: SDL key/event code
+    /// <summary>KMOD_LALT only: right Alt is AltGr (accented letters; on Windows AltGr is LCTRL+RALT), so a chord on it
+    /// would take normal typing.</summary>
+    public const int LAlt = 0x0100;    // not-an-offset: SDL key/event code
 }
 
 /// <summary>The 32 bytes an <c>SDL_TextInputEvent</c> carries its UTF-8 text in.</summary>

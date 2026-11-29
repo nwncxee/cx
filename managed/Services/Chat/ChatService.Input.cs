@@ -192,7 +192,7 @@ public sealed unsafe partial class ChatService
         string text = Edit.Text;
         if (_clicks == 1)
         {
-            bool shift = EngineFn.SdlGetModState != null && (EngineFn.SdlGetModState() & KmodShift) != 0;
+            bool shift = EngineFn.SdlGetModState != null && (EngineFn.SdlGetModState() & SdlKeymod.Shift) != 0;
             Edit.SetCaret(InputStripLayout.HitTest(win, atlas, text, x), shift);
             _editDrag = true;
         }
