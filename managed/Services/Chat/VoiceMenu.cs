@@ -103,7 +103,7 @@ internal static unsafe class VoiceMenu
         CQuickChat_Category cur = qc.IsNull ? default : qc.Current;
         bool open = !cur.IsNull && qc.Panel.Active;
         S.Panel.Open = open;
-        if (!open) { S.Category = IntPtr.Zero; return; }
+        if (!open) { S.Category = IntPtr.Zero; S.Panel.CancelGrab(); return; }
         S.Qc = qc.Ptr;
         if (cur.Ptr == S.Category) return;
         S.Category = cur.Ptr;
@@ -163,6 +163,7 @@ internal static unsafe class VoiceMenu
     {
         S.Category = S.Qc = IntPtr.Zero;
         S.Panel.Open = false;
+        S.Panel.CancelGrab();
         S.Panel.Show([]);
         S.Panel.Hidden = true;   // a hidden step snaps the fade to gone
         S.Panel.Step(long.MinValue / 2);

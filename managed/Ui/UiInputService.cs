@@ -359,7 +359,7 @@ public sealed unsafe class UiInputService : IExtenderService
     // ---- focus edges ----------------------------------------------------------------------------
     // self is CClientExoApp* -- cache it so the player resolver can walk to the live in-game GUI.
     [UnmanagedCallersOnly] private static void OnGain(IntPtr self) { _focused = true;  ClientApi.LiveExoApp = self; if (_gainOrig != null) _gainOrig(self); }
-    [UnmanagedCallersOnly] private static void OnLost(IntPtr self) { _focused = false; ClientApi.LiveExoApp = self; _keysDown.Clear(); if (_lostOrig != null) _lostOrig(self); }
+    [UnmanagedCallersOnly] private static void OnLost(IntPtr self) { _focused = false; ClientApi.LiveExoApp = self; _keysDown.Clear(); EngineModifiers.OnFocusLost(); if (_lostOrig != null) _lostOrig(self); }
 
     // ---- cursor fold (was CursorService) --------------------------------------------------------
     private static bool _forceDefault, _prevOverUi, _cursorFoldActive;

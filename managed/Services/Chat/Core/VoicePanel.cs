@@ -55,11 +55,15 @@ internal sealed class VoicePanel
     /// <summary>The height of the floating window's title band; none over the chat window.</summary>
     public float TitleH => Floating ? _lineH + 2f * Pad : 0f;
 
+    /// <summary>Drop any active title drag or edge resize, as when the menu closes or hides mid-drag.</summary>
+    public void CancelGrab() { Dragging = false; Resizing = false; }
+
     /// <summary>Advance the fade to <paramref name="nowMs"/>: toward shown while open, toward gone after; hidden, it is gone at once.</summary>
     public void Step(long nowMs)
     {
         long dt = _last < 0 ? 0 : Math.Clamp(nowMs - _last, 0, MaxStepMs);
         _last = nowMs;
+        if (!Open || Hidden) CancelGrab();
         if (Hidden) { Alpha = 0f; return; }
         float goal = Open ? 1f : 0f;
         Alpha = goal > Alpha ? MathF.Min(goal, Alpha + dt / FadeInMs) : MathF.Max(goal, Alpha - dt / FadeOutMs);
