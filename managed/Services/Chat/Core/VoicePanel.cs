@@ -97,7 +97,7 @@ internal sealed class VoicePanel
     }
 
     /// <summary>The menu shows at all and takes the pointer at (<paramref name="x"/>, <paramref name="y"/>).</summary>
-    public bool Hit(float x, float y) => Open && !Hidden && Alpha > 0f && x >= X && x < X + W && y >= Y && y < Y + H;
+    public bool Hit(float x, float y) => Open && Alpha > 0f && x >= X && x < X + W && y >= Y && y < Y + H;
 
     /// <summary>The row under <paramref name="y"/>, or -1.</summary>
     public int RowAt(float y)

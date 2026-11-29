@@ -32,10 +32,34 @@ internal static unsafe class VoiceMenu
     internal static VoicePanel Panel => S.Panel;
 
     /// <summary>Hooks the menu's open and unhide and registers its window. Unresolved, the stock panel runs.</summary>
-    internal static void Init(ExtenderLog log, HookService hooks) { }
+    internal static void Init(ExtenderLog log, HookService hooks)
+    {
+        if (!SymbolMap.Require(log, "Voice command menu", SymbolMap.QuickChatActivate, SymbolMap.QuickChatUnHide,
+                               SymbolMap.QuickChatMouseSelect, SymbolMap.GuiPanelHide)) return;
+        if (!EngineLayout.Require(log, "Voice command menu", "CQuickChat", "CQuickChat_Category")) return;
+        S.ActivateOrig = hooks.InstallQuickChatActivate(&OnActivate);
+        if (S.ActivateOrig == null) return;
+        S.UnHideOrig = hooks.InstallQuickChatUnHide(&OnUnHide);
+        S.Window = NewWindow();
+        log.Info("ChatService: the voice command menu draws in the chatbox; the stock panel stays hidden");
+    }
 
     /// <summary>The menu's framework Window: drawn after the chat surfaces, so it is above the main chat window.</summary>
-    internal static Window NewWindow() => new(0, 0, 0, 0) { Focusable = false };
+    internal static Window NewWindow()
+    {
+        S.Panel.Select = static i => S.Select(S.Qc, i);
+        S.Panel.Placed = static (x, y) => { ChatKnobs.VoiceX.Set(x); ChatKnobs.VoiceY.Set(y); ChatKnobs.VoicePlaced.Set(true); };
+        return new Window(0, 0, 0, 0)
+        {
+            Focusable = false,
+            RaiseAboveNui = static () => !S.Panel.Floating && (ChatService.MainWindow?.AboveNui ?? false),
+            DrawContent = Draw,
+            OnMouseButton = static (down, button, x, y) => button == UiInputService.SdlButtonLeft
+                                                           && (down ? S.Panel.Press(x, y) : S.Panel.Release(x, y)),
+            OnMouseMotion = static (x, y) => S.Panel.Motion(x, y),
+            HitTestOverride = static (x, y) => S.Panel.Dragging || S.Panel.Hit(x, y),
+        };
+    }
 
     [UnmanagedCallersOnly]
     private static void OnActivate(nint self)
@@ -52,10 +76,24 @@ internal static unsafe class VoiceMenu
     }
 
     /// <summary>The engine opened or showed its menu on <paramref name="qc"/>: hide the stock panel, the chatbox draws it.</summary>
-    internal static void Opened(IntPtr qc) { }
+    internal static void Opened(IntPtr qc)
+    {
+        S.Qc = qc;
+        S.HidePanel(new CQuickChat(qc).Panel.Ptr);
+    }
 
     /// <summary>Read the engine's menu: open while it has a category and its panel is active; a new category re-reads the rows.</summary>
-    internal static void Observe(CQuickChat qc) { }
+    internal static void Observe(CQuickChat qc)
+    {
+        CQuickChat_Category cur = qc.IsNull ? default : qc.Current;
+        bool open = !cur.IsNull && qc.Panel.Active;
+        S.Panel.Open = open;
+        if (!open) { S.Category = IntPtr.Zero; return; }
+        S.Qc = qc.Ptr;
+        if (cur.Ptr == S.Category) return;
+        S.Category = cur.Ptr;
+        S.Panel.Show(Rows(cur));   // a category edge: one key press or click, never a frame
+    }
 
     /// <summary>The category's rows as the stock menu lists them: a child whose text is not found is left off, and keeps its index.</summary>
     private static VoiceEntry[] Rows(CQuickChat_Category cat)
@@ -82,7 +120,19 @@ internal static unsafe class VoiceMenu
 
     /// <summary>One frame of the panel at <paramref name="nowMs"/>: its mode and spot from the knobs, over the main chat window,
     /// hidden with the interface. With <paramref name="draw"/> it reaches the screen.</summary>
-    internal static void Frame(long nowMs, GlyphAtlas? atlas, bool hidden, float vpW, float vpH, bool draw) { }
+    internal static void Frame(long nowMs, GlyphAtlas? atlas, bool hidden, float vpW, float vpH, bool draw)
+    {
+        VoicePanel p = S.Panel;
+        p.Floating = ChatKnobs.Voice.V == ChatKnobs.VoiceFloating;
+        p.Hidden = hidden;
+        p.Step(nowMs);
+        ChatWindow? main = ChatService.MainWindow;
+        if (atlas == null || main == null || p.Alpha <= 0f) return;
+        (float, float)? spot = ChatKnobs.VoicePlaced.V ? (ChatKnobs.VoiceX.V, ChatKnobs.VoiceY.V) : null;
+        p.Layout(atlas, (main.X, main.Y, main.W, main.H), spot, vpW, vpH);
+        ReadOnlySpan<float> verts = p.Build(atlas);
+        if (draw) TextRig.DrawBatch(verts, verts.Length / VertexBatch.Floats, p.Alpha);
+    }
 
     /// <summary>Points the menu's engine calls at fakes for a self-check and returns the real ones.</summary>
     internal static (Func<uint, string>, Action<IntPtr, int>, Action<IntPtr>) UseSeams(
@@ -99,6 +149,8 @@ internal static unsafe class VoiceMenu
         S.Category = S.Qc = IntPtr.Zero;
         S.Panel.Open = false;
         S.Panel.Show([]);
+        S.Panel.Hidden = true;   // a hidden step snaps the fade to gone
         S.Panel.Step(long.MinValue / 2);
+        S.Panel.Hidden = false;
     }
 }

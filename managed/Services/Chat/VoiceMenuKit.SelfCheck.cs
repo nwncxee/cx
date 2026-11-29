@@ -91,6 +91,9 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
         SetState(0u);
     }
 
+    /// <summary>Another screen deactivated the menu's panel (CGuiPanel::Deactivate), leaving its category in place.</summary>
+    public void DeactivatePanel() => SetState(0u);
+
     private void SetState(uint s) => Qc.Panel.FakeState(s);
 
     /// <summary>One frame at <paramref name="ms"/>: the menu reads the engine, then lays out and builds.</summary>
