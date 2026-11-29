@@ -84,6 +84,10 @@ public static class TileBuildCheck
         int ka = TileBuild.LightAt(a, 0);
         check.Expect(Near(SceneDb.LitPos[ka], new Vector3(c.X + 2f, c.Y, c.Z + 3f)),
             $"the light node at (2,0,3) in model space lands at the placed point (got {SceneDb.LitPos[ka]})");
+        check.Expect(Near(SceneDb.LitColour[ka], new Vector3(1f, 0.9f, 0.8f))
+                     && MathF.Abs(SceneDb.LitRange[ka] - 9f) < 1e-4f
+                     && MathF.Abs(SceneDb.LitMultiplier[ka] - 1f) < 1e-4f,
+            $"a light node's rest controllers reach SceneDb.Lights (col={SceneDb.LitColour[ka]}, r={SceneDb.LitRange[ka]})");
         int kb = TileBuild.LightAt(b, 0);
         check.Expect(Near(SceneDb.LitPos[kb], new Vector3(c2.X, c2.Y + 2f, c2.Z + 3f)),
             $"the same node turns with its placement (got {SceneDb.LitPos[kb]})");
@@ -162,6 +166,7 @@ public static class TileBuildCheck
         LifoCheck(check, def);
         BorderCheck(check, def);
         SceneMoveCheck(check, def);
+        ParsedLightCheck(check);
 
         TileBuild.ResetAll();
         TileBuild.Forget(def);
@@ -595,6 +600,135 @@ public static class TileBuildCheck
         return def;
     }
 
+    /// <summary>Lights parsed by <see cref="MdlParser"/> keep their colour, radius, shadow radius and multiplier
+    /// through <see cref="TileBuild.PlaceStatic"/> and <see cref="TileBuild.Place"/>, reach <see cref="DbLights.Walk"/>,
+    /// and a pure-white <c>ml1</c> is not skipped by <see cref="TileBuild.SetTileLights"/>. Oracle: hand-written ASCII MDLs.</summary>
+    private static void ParsedLightCheck(Checker check)
+    {
+        ModelDef? candle = MdlParser.Parse(
+            """
+            newmodel cxtest_candle
+            classification effect
+            beginmodelgeom cxtest_candle
+            node dummy cxtest_candle
+              parent NULL
+            endnode
+            node light auroralight01
+              parent cxtest_candle
+              position 0.0 0.0 0.5
+              color 1.0 0.8 0.5
+              radius 4.0
+              shadowradius 5.0
+              multiplier 1.5
+              ambientonly 0
+              shadow 0
+              isdynamic 1
+            endnode
+            endmodelgeom cxtest_candle
+            donemodel cxtest_candle
+            """u8, "cxtest_candle", out string? candleErr);
+        ModelDef? tile = MdlParser.Parse(
+            """
+            newmodel cxtest_ltile
+            classification tile
+            beginmodelgeom cxtest_ltile
+            node dummy cxtest_ltile
+              parent NULL
+            endnode
+            node light cxtest_ltileml1
+              parent cxtest_ltile
+              position 0.0 0.0 5.0
+              color 0.0 0.0 0.0
+              radius 14.0
+              multiplier 1.0
+              ambientonly 0
+              shadow 0
+              isdynamic 0
+            endnode
+            node light sconce01
+              parent cxtest_ltile
+              position 2.0 0.0 2.0
+              color 0.9 0.7 0.4
+              radius 6.0
+              multiplier 1.2
+              ambientonly 0
+              shadow 0
+              isdynamic 0
+            endnode
+            endmodelgeom cxtest_ltile
+            donemodel cxtest_ltile
+            """u8, "cxtest_ltile", out string? tileErr);
+        check.Expect(candle != null && candleErr == null && tile != null && tileErr == null,
+            $"ASCII candle and tile light fixtures parse cleanly ({candleErr ?? tileErr})");
+        if (candle == null || tile == null) return;
+
+        int fadeWas = Lighting.Fadeout.V;
+        Lighting.Fadeout.V = 0;
+        TileBuild.ResetAll();
+        DbInputs.Reset();
+        DbId scene = SceneDb.Scenes.Alloc();
+        TileBuild.InitGrid(scene, 8, 8, 0, 10f);
+        TileBuild.SetTileset(Height);
+
+        Vector3 candlePos = new(15f, 55f, 1f);
+        DbId obj = TileBuild.PlaceStatic(scene, candle, candlePos, Quaternion.Identity);
+        check.Expect(!obj.IsNull, "a static candle placeable spawns into the scene");
+        int kCandle = -1;
+        for (int i = 1; i < SceneDb.Lights.High; i++)
+            if (SceneDb.Lights.LiveAt(i) && SceneDb.LitObj[i] == obj) { kCandle = i; break; }
+        check.Expect(kCandle >= 0, "the static candle registers a SceneDb.Lights row");
+        if (kCandle >= 0)
+        {
+            check.Expect(Near(SceneDb.LitColour[kCandle], new Vector3(1f, 0.8f, 0.5f)),
+                $"static candle colour matches its parsed light node (got {SceneDb.LitColour[kCandle]})");
+            check.Expect(MathF.Abs(SceneDb.LitRange[kCandle] - 4f) < 1e-4f
+                         && MathF.Abs(SceneDb.LitRangeAlt[kCandle] - 5f) < 1e-4f
+                         && MathF.Abs(SceneDb.LitMultiplier[kCandle] - 1.5f) < 1e-4f,
+                $"static candle radius/shadowradius/multiplier match parsed values (r={SceneDb.LitRange[kCandle]}, alt={SceneDb.LitRangeAlt[kCandle]}, mul={SceneDb.LitMultiplier[kCandle]})");
+        }
+
+        var noArea = new FrameHoist { RadiusMult = 1f };
+        DbLights.Walk(scene, in noArea);
+        check.Expect(FrameInputs.LightCount == 1
+                     && MathF.Abs(FrameInputs.AreaLightPosRange[0].W - 6f) < 1e-3f
+                     && Near(FrameInputs.AreaLightColor[0], new Vector3(1f, 0.8f, 0.5f)),
+            $"DbLights.Walk admits the static candle with radius 4x1.5=6 (count={FrameInputs.LightCount}, r={(FrameInputs.LightCount > 0 ? FrameInputs.AreaLightPosRange[0].W : 0f)})");
+
+        Vector3 cell = TileBuild.CellPos(2, 2, 0);
+        int t = TileBuild.Place(scene, tile, cell, 0, 0);
+        check.Expect(t >= 0, "the parsed tile places into the scene");
+        if (t >= 0)
+        {
+            int kMl1 = -1, kSconce = -1;
+            for (int q = 0; q < SceneDb.TileLightCount[t]; q++)
+            {
+                int kk = TileBuild.LightAt(t, q);
+                if (SceneDb.LitMainSlot[kk] == 0) kMl1 = kk; else kSconce = kk;
+            }
+            check.Expect(kMl1 >= 0 && kSconce >= 0, "both the tile's ml1 and its non-main sconce light register");
+            if (kSconce >= 0)
+                check.Expect(Near(SceneDb.LitColour[kSconce], new Vector3(0.9f, 0.7f, 0.4f))
+                             && MathF.Abs(SceneDb.LitRange[kSconce] - 6f) < 1e-4f
+                             && MathF.Abs(SceneDb.LitMultiplier[kSconce] - 1.2f) < 1e-4f,
+                    $"non-main tile light keeps its parsed colour, radius and multiplier (col={SceneDb.LitColour[kSconce]}, r={SceneDb.LitRange[kSconce]}, mul={SceneDb.LitMultiplier[kSconce]})");
+            TileBuild.SetTileLights(scene, cell, Vector3.One, Vector3.Zero);
+            if (kMl1 >= 0)
+                check.Expect(Near(SceneDb.LitColour[kMl1], Vector3.One)
+                             && MathF.Abs(SceneDb.LitRange[kMl1] - 10f) < 1e-4f,
+                    $"a pure-white ml1 updates its range to 10 instead of matching a bogus white fallback (col={SceneDb.LitColour[kMl1]}, r={SceneDb.LitRange[kMl1]})");
+        }
+
+        TileBuild.ResetAll();
+        TileBuild.Forget(candle);
+        TileBuild.Forget(tile);
+        DbInputs.Reset();
+        SceneDb.Scenes.Free(scene);
+        SceneDb.Lights.TakeDirty(); SceneDb.Objects.TakeDirty(); SceneDb.Scenes.TakeDirty();
+        FrameInputs.BeginAreaLights(0);
+        FrameInputs.ResetLocalLights(0);
+        Lighting.Fadeout.V = fadeWas;
+    }
+
     private static NodeDef Light(string name, int index, Vector3 pos)
     {
         var n = new NodeDef
@@ -604,9 +738,9 @@ public static class TileBuildCheck
         };
         n.Controllers =
         [
-            new ControllerTrack { Type = 100, Columns = 3, Times = [0f], Values = [1f, 0.9f, 0.8f] },
-            new ControllerTrack { Type = 112, Columns = 1, Times = [0f], Values = [9f] },
-            new ControllerTrack { Type = 164, Columns = 1, Times = [0f], Values = [1f] },
+            new ControllerTrack { Type = Ctl.LightColor, Columns = 3, Times = [0f], Values = [1f, 0.9f, 0.8f] },
+            new ControllerTrack { Type = Ctl.LightRadius, Columns = 1, Times = [0f], Values = [9f] },
+            new ControllerTrack { Type = Ctl.LightMultiplier, Columns = 1, Times = [0f], Values = [1f] },
         ];
         return n;
     }
