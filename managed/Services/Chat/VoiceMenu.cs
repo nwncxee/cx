@@ -48,7 +48,11 @@ internal static unsafe class VoiceMenu
     internal static Window NewWindow()
     {
         S.Panel.Select = static i => S.Select(S.Qc, i);
-        S.Panel.Placed = static (x, y) => { ChatKnobs.VoiceX.Set(x); ChatKnobs.VoiceY.Set(y); ChatKnobs.VoicePlaced.Set(true); };
+        S.Panel.Placed = static (x, y, bottom) =>
+        {
+            ChatKnobs.VoiceX.Set(x); ChatKnobs.VoiceY.Set(y); ChatKnobs.VoiceBottom.Set(bottom); ChatKnobs.VoicePlaced.Set(true);
+        };
+        S.Panel.Resized = static w => ChatKnobs.VoiceW.Set(w);
         return new Window(0, 0, 0, 0)
         {
             Focusable = false,
@@ -57,7 +61,7 @@ internal static unsafe class VoiceMenu
             OnMouseButton = static (down, button, x, y) => button == UiInputService.SdlButtonLeft
                                                            && (down ? S.Panel.Press(x, y) : S.Panel.Release(x, y)),
             OnMouseMotion = static (x, y) => S.Panel.Motion(x, y),
-            HitTestOverride = static (x, y) => S.Panel.Dragging || S.Panel.Hit(x, y),
+            HitTestOverride = static (x, y) => S.Panel.Dragging || S.Panel.Resizing || S.Panel.Hit(x, y),
         };
     }
 
@@ -128,8 +132,8 @@ internal static unsafe class VoiceMenu
         p.Step(nowMs);
         ChatWindow? main = ChatService.MainWindow;
         if (atlas == null || main == null || p.Alpha <= 0f) return;
-        (float, float)? spot = ChatKnobs.VoicePlaced.V ? (ChatKnobs.VoiceX.V, ChatKnobs.VoiceY.V) : null;
-        p.Layout(atlas, (main.X, main.Y, main.W, main.H), spot, vpW, vpH);
+        (float, float, float)? spot = ChatKnobs.VoicePlaced.V ? (ChatKnobs.VoiceX.V, ChatKnobs.VoiceY.V, ChatKnobs.VoiceBottom.V) : null;
+        p.Layout(atlas, (main.X, main.Y, main.W, main.H), spot, ChatKnobs.VoiceW.V, ChatKnobs.VoiceGrow.V == ChatKnobs.VoiceUp, vpW, vpH);
         ReadOnlySpan<float> verts = p.Build(atlas);
         if (draw) TextRig.DrawBatch(verts, verts.Length / VertexBatch.Floats, p.Alpha);
     }

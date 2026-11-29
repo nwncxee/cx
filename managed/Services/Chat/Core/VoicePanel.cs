@@ -10,7 +10,7 @@ internal readonly record struct VoiceEntry(int Index, char Key, string Text);
 /// chat window, or a floating window dragged by its title) and pointer handling. Engine-free; <c>VoiceMenu</c> feeds it.</summary>
 internal sealed class VoicePanel
 {
-    internal const float Pad = 6f, KeyGap = 8f, MinW = 180f, FadeInMs = 180f, FadeOutMs = 140f;
+    internal const float Pad = 6f, KeyGap = 8f, MinW = 180f, EdgeW = 6f, FadeInMs = 180f, FadeOutMs = 140f;
     /// <summary>The longest frame step the fade takes, so a stall does not jump it.</summary>
     private const long MaxStepMs = 250;
 
@@ -26,8 +26,10 @@ internal sealed class VoicePanel
     public string Title = "Voice commands";
     /// <summary>Where a click on a row goes: the row's child index.</summary>
     public Action<int>? Select;
-    /// <summary>Where a finished drag goes: the floating window's new top-left.</summary>
-    public Action<float, float>? Placed;
+    /// <summary>Where a finished drag goes: the floating window's new left, top and bottom edge.</summary>
+    public Action<float, float, float>? Placed;
+    /// <summary>Where a finished drag of the floating window's right edge goes: the width the player gave it.</summary>
+    public Action<float>? Resized;
 
     public float Alpha { get; private set; }
     public float X { get; private set; }
@@ -36,9 +38,10 @@ internal sealed class VoicePanel
     public float H { get; private set; }
     public int Hover { get; private set; } = -1;
     public bool Dragging { get; private set; }
+    public bool Resizing { get; private set; }
 
     private readonly VertexBatch _batch = new(0f, 0f);
-    private float _lineH = 20f, _keyW, _textW, _dx, _dy, _vpW, _vpH;
+    private float _lineH = 20f, _keyW, _textW, _dx, _dy, _vpW, _vpH, _fit, _want;
     private bool _measured;
     private long _last = -1;
 
@@ -59,17 +62,20 @@ internal sealed class VoicePanel
     }
 
     /// <summary>Lay the menu out: over the top of the main chat window <paramref name="chat"/>, or in its own window at
-    /// <paramref name="spot"/> (the screen's middle when null), kept on the <paramref name="vpW"/> x <paramref name="vpH"/> screen.</summary>
-    public void Layout(GlyphAtlas atlas, (float X, float Y, float W, float H) chat, (float X, float Y)? spot, float vpW, float vpH)
+    /// <paramref name="spot"/> (the screen's middle when null), as wide as <paramref name="userW"/> or its longest line, its
+    /// bottom edge kept when it <paramref name="growUp"/>s, on the <paramref name="vpW"/> x <paramref name="vpH"/> screen.</summary>
+    public void Layout(GlyphAtlas atlas, (float X, float Y, float W, float H) chat, (float X, float Y, float Bottom)? spot,
+                       float userW, bool growUp, float vpW, float vpH)
     {
         Measure(atlas);
         _vpW = vpW; _vpH = vpH;
         H = TitleH + 2f * Pad + Entries.Length * _lineH;
         if (!Floating) { X = chat.X; Y = chat.Y; W = chat.W; return; }
-        W = MathF.Max(MinW, MathF.Ceiling(2f * Pad + _keyW + KeyGap + MathF.Max(_textW, UiText.Measure(atlas, Title))));
-        if (Dragging) { Clamp(); return; }
-        (float x, float y) = spot ?? (MathF.Round((vpW - W) / 2f), MathF.Round((vpH - H) / 2f));
-        X = x; Y = y;
+        _fit = MathF.Max(MinW, MathF.Ceiling(2f * Pad + _keyW + KeyGap + MathF.Max(_textW, UiText.Measure(atlas, Title))));
+        W = MathF.Max(_fit, Resizing ? _want : userW);
+        if (Dragging || Resizing) { Clamp(); return; }
+        if (spot is { } s) { X = s.X; Y = growUp ? s.Bottom - H : s.Y; }
+        else { X = MathF.Round((vpW - W) / 2f); Y = MathF.Round((vpH - H) / 2f); }
         Clamp();
     }
 
@@ -108,31 +114,35 @@ internal sealed class VoicePanel
         return i < Entries.Length ? i : -1;
     }
 
-    /// <summary>A press: on the floating title it starts a drag, on a row it selects it. True when the menu took it.</summary>
+    /// <summary>A press: on the floating title it starts a drag, on its right edge a resize, on a row it selects it. True when the menu took it.</summary>
     public bool Press(float x, float y)
     {
         if (!Hit(x, y)) return false;
         if (Floating && y < Y + TitleH) { Dragging = true; _dx = x - X; _dy = y - Y; return true; }
+        if (Floating && x >= X + W - EdgeW) { Resizing = true; _dx = x - (X + W); _want = W; return true; }
         int row = RowAt(y);
         if (row >= 0) Select?.Invoke(Entries[row].Index);
         return true;
     }
 
-    /// <summary>The pointer moved: a drag follows it, otherwise the row under it lights. True when the menu took it.</summary>
+    /// <summary>The pointer moved: a drag or a resize follows it, otherwise the row under it lights. True when the menu took it.</summary>
     public bool Motion(float x, float y)
     {
         if (Dragging) { X = x - _dx; Y = y - _dy; Clamp(); return true; }
+        if (Resizing) { W = _want = Math.Clamp(x - _dx - X, _fit, MathF.Max(_fit, _vpW - X)); return true; }
         bool hit = Hit(x, y);
         Hover = hit ? RowAt(y) : -1;
         return hit;
     }
 
-    /// <summary>A release: a drag ends and its spot is handed to <see cref="Placed"/>. True when the menu took it.</summary>
+    /// <summary>A release: a drag ends and its spot goes to <see cref="Placed"/>, a resize and its width to <see cref="Resized"/>.
+    /// True when the menu took it.</summary>
     public bool Release(float x, float y)
     {
+        if (Resizing) { Resizing = false; Resized?.Invoke(_want); Placed?.Invoke(X, Y, Y + H); return true; }
         if (!Dragging) return Hit(x, y);
         Dragging = false;
-        Placed?.Invoke(X, Y);
+        Placed?.Invoke(X, Y, Y + H);
         return true;
     }
 
