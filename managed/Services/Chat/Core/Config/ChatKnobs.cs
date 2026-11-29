@@ -16,8 +16,8 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> DelWord, Undo, Mouse, Drafts;
     internal static readonly Knob<bool> HistSearch, HistSave;
     internal static readonly Knob<uint> EmoteCol, SpeechCol, OocCol;
-    internal static readonly Knob<int> Voice;
-    internal static readonly Knob<float> VoiceX, VoiceY;
+    internal static readonly Knob<int> Voice, VoiceGrow;
+    internal static readonly Knob<float> VoiceX, VoiceY, VoiceBottom, VoiceW;
     internal static readonly Knob<bool> VoicePlaced;
     internal static readonly KnobBag Windows;
 
@@ -37,6 +37,9 @@ internal static class ChatKnobs
         Voice = G.Dropdown("voicemenu", "Voice command menu", new[] { VoiceOverlay, VoiceFloating }, VoiceOverlay,
                            new[] { "over the chat window", "in its own window" },
                            help: "Where the menu V opens shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on.");
+        VoiceGrow = G.Dropdown("voicegrow", "Voice command menu grows", new[] { VoiceDown, VoiceUp }, VoiceDown,
+                               new[] { "down", "up" },
+                               help: "In its own window, which way the menu grows when a longer list opens. Up keeps its bottom edge where you put it.");
 
         G.Section("Typing");
         Pairs = G.Toggle("pairs", "Close brackets and quotes", true, Tier.Advanced,
@@ -71,6 +74,8 @@ internal static class ChatKnobs
 
         VoiceX = G.Slider("voicex", "voicex", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
         VoiceY = G.Slider("voicey", "voicey", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
+        VoiceBottom = G.Slider("voicebottom", "voicebottom", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
+        VoiceW = G.Slider("voicew", "voicew", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
         VoicePlaced = G.Toggle("voiceplaced", "voiceplaced", false, Tier.Hidden);
 
         Windows = G.Bag("w");
@@ -78,6 +83,8 @@ internal static class ChatKnobs
 
     /// <summary>The values <see cref="Voice"/> stores: the menu over the main chat window, or in its own window.</summary>
     internal const int VoiceOverlay = 0, VoiceFloating = 1;
+    /// <summary>The values <see cref="VoiceGrow"/> stores: the floating menu keeps its top edge, or its bottom edge.</summary>
+    internal const int VoiceDown = 0, VoiceUp = 1;
     /// <summary>The floating voice menu's spot is screen px; the menu clamps itself on-screen when it opens.</summary>
     private const float RectMax = 16384f;
 

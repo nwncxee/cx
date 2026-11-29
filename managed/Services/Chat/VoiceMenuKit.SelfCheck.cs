@@ -16,7 +16,7 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
     /// <summary>The talk table the fake menu's strrefs read from; 12 is not in it.</summary>
     internal static readonly Dictionary<uint, string> Tlk = new()
     {
-        [10] = "combat", [11] = "social", [20] = "attack", [21] = "heal", [30] = "hello",
+        [10] = "combat", [11] = "social", [20] = "attack", [21] = "heal", [30] = "hello", [31] = "goodbyeeveryoneandfarewelltoallofyouhere", [32] = "yes", [33] = "no",
     };
 
     /// <summary>A setting's value and its loaded line, put back after an example.</summary>
@@ -51,7 +51,7 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
         Qc = new CQuickChat(_mem.Block(MenuBytes));
         Missing = Category('x', 12);
         Combat = Category('c', 10, Category('a', 20), Category('h', 21));
-        Social = Category('s', 11, Category('g', 30));
+        Social = Category('s', 11, Category('g', 30), Category('b', 31), Category('y', 32), Category('n', 33));
         Root = Category('\0', 0, Missing, Combat, Social);
         _was = VoiceMenu.UseSeams(s => Tlk.TryGetValue(s, out string? t) ? t : "", (_, i) => Selected.Add(i), p => HiddenPanels.Add(p));
         VoiceMenu.Reset();
@@ -112,7 +112,8 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
     /// <summary>One example on a fresh fake menu, overlay mode and never placed, in a registry of the menu's window alone.</summary>
     internal static void Run(Checker check, string code, Action<Checker, VoiceMenuKit, GlyphAtlas> body)
     {
-        Held[] held = { Held.Of("chat.voicemenu"), Held.Of("chat.voicex"), Held.Of("chat.voicey"), Held.Of("chat.voiceplaced") };
+        Held[] held = { Held.Of("chat.voicemenu"), Held.Of("chat.voicex"), Held.Of("chat.voicey"), Held.Of("chat.voiceplaced"),
+                         Held.Of("chat.voicegrow"), Held.Of("chat.voicebottom"), Held.Of("chat.voicew") };
         try { RunHeld(check, code, body); }
         finally { foreach (Held h in held) h.Restore(); }
     }
@@ -123,6 +124,9 @@ internal sealed unsafe class VoiceMenuKit : IDisposable
         ChatKnobs.VoicePlaced.Parse("0");
         ChatKnobs.VoiceX.Parse("0");
         ChatKnobs.VoiceY.Parse("0");
+        ChatKnobs.VoiceGrow.Parse("0");
+        ChatKnobs.VoiceBottom.Parse("0");
+        ChatKnobs.VoiceW.Parse("0");
         UiHost.Alone(() =>
         {
             using var kit = new VoiceMenuKit();
