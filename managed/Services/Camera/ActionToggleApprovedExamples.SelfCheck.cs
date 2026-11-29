@@ -24,6 +24,8 @@ public sealed unsafe partial class MouseLookService
         Knob[] touched = rows.ToArray();
         string[] stored = Array.ConvertAll(touched, k => k.FormatStored());
         string?[] raw = Array.ConvertAll(touched, k => Settings.Raw(k.Key));
+        string? chaseZoomRaw = Settings.Raw("chase.zoom");
+        string?[] oldRetired = Array.ConvertAll(ActionCam.OldToggleKeys, Settings.Retired);
         void Fresh() { foreach (Knob k in touched) k.Reset(); ActionKeyChanged(); }
         try
         {
@@ -149,6 +151,14 @@ public sealed unsafe partial class MouseLookService
                 if (k.FormatStored() != stored[i]) k.Parse(stored[i]);
                 if (raw[i] is { } v) Settings.Read($"{k.Key}={v}\n");
                 else Settings.Forget(k.Key);
+            }
+            if (chaseZoomRaw != null) Settings.Read($"chase.zoom={chaseZoomRaw}\n");
+            else Settings.Forget("chase.zoom");
+            for (int i = 0; i < ActionCam.OldToggleKeys.Length; i++)
+            {
+                string old = ActionCam.OldToggleKeys[i];
+                if (oldRetired[i] is { } v) Settings.Read($"{old}={v}\n");
+                else Settings.Forget(old);
             }
             ActionKeyChanged();
         }

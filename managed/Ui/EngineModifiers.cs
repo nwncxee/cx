@@ -37,6 +37,13 @@ internal static unsafe class EngineModifiers
         if (Owe(_seen, false, keyboardMode)) RedrawBar();
     }
 
+    /// <summary>The game window lost focus: any key-up while unfocused never reaches us, so forget the last key
+    /// event's modifiers and let the next click read SDL's live modifier state.</summary>
+    public static void OnFocusLost() => FocusLost(_seen);
+
+    /// <summary>Forget the last seen key-event modifiers so <see cref="Current"/> falls back to SDL's live state.</summary>
+    public static void FocusLost(KeyModsState s) => s.Mods = -1;
+
     /// <summary>One key event: notes its modifiers, and writes them only when the engine drops the event. Otherwise the
     /// engine sets them itself, in turn with the clicks it has queued. True when the bar draws its row now.</summary>
     public static bool Key(KeyModsState s, ref int shift, ref int ctrl, int mods, bool dropped)
@@ -162,6 +169,16 @@ internal static unsafe class EngineModifiers
         shift = 1; ctrl = 0;
         check.Expect(!Button(s5, ref shift, ref ctrl, 0x0000, keyboardMode: true) && shift == 0 && s5.BarStale,
             $"a click in chat: shift={shift}, bar owed={s5.BarStale}");
+
+        // Given Shift was held when the game window lost focus (e.g. Shift+Alt+Tab), and released outside the game
+        // When the player clicks back into the game with SDL reporting no modifiers held
+        // Then the click uses SDL's live state and clears Shift instead of re-injecting the stale pre-blur Shift
+        var s6 = new KeyModsState();
+        shift = 1; ctrl = 0;
+        Key(s6, ref shift, ref ctrl, 0x0001, dropped: false);
+        FocusLost(s6);
+        check.Expect(Button(s6, ref shift, ref ctrl, 0x0000, keyboardMode: false) && shift == 0 && ctrl == 0,
+            $"a click after focus loss with Shift released outside left shift={shift} ctrl={ctrl}");
 
         log.Info(check.Ok ? "EngineModifiers.SelfCheck: passed" : "EngineModifiers.SelfCheck: FAILED");
     }

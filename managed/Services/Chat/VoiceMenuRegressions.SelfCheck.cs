@@ -35,6 +35,7 @@ internal static class VoiceMenuRegressions
             VoiceMenuKit.Run(check, "unhide-idle", UnHideWhileInactiveNeverLocksKeyboard);
             VoiceMenuKit.Run(check, "unhide-after-close", UnHideAfterCloseNeverLocksKeyboard);
             VoiceMenuKit.Run(check, "unhide-while-open", UnHideWhileOpenRestoresAndStaysClean);
+            VoiceMenuKit.Run(check, "close-mid-drag", CloseMidDragCancelsGrab);
         }
         finally { ChatService.UseLayout(was); }
         log.Info(check.Ok ? "VoiceMenuRegressions.SelfCheck: passed" : "VoiceMenuRegressions.SelfCheck: FAILED");
@@ -361,6 +362,45 @@ internal static class VoiceMenuRegressions
         kit.EngineUnHide();
         check.Expect(kbAfterRestore == 1 && hidesAfterRestore == 2 && !hiddenWhileOpen && kit.UnHideKeyboardOns == 1 && !kit.Qc.Panel.Hidden,
                      $"an open menu hidden by ToggleOff restores cleanly and never locks after close (restore kb {kbAfterRestore}, hides {hidesAfterRestore}, hidden {hiddenWhileOpen}, final kb {kit.UnHideKeyboardOns})");
+    }
+
+    // Given the floating voice menu is being dragged by its title or resized by its edge
+    // When the engine closes the menu before the mouse button is released
+    // Then Dragging and Resizing clear immediately, Covers drops to false, and mouse-up saves nothing
+    private static void CloseMidDragCancelsGrab(Checker check, VoiceMenuKit kit, GlyphAtlas atlas)
+    {
+        ChatKnobs.Voice.Parse("1");
+        ChatKnobs.VoicePlaced.Parse("1");
+        ChatKnobs.VoiceX.Parse("900");
+        ChatKnobs.VoiceY.Parse("40");
+        ChatKnobs.VoiceW.Parse("400");
+        kit.PressV();
+        kit.Frames(atlas, 0, 400);
+        VoicePanel p = VoiceMenu.Panel;
+        int dx = (int)(p.X + 20f), dy = (int)(p.Y + 2f);
+        UiHost.DispatchMouseButton(true, UiInputService.SdlButtonLeft, dx, dy);
+        UiHost.DispatchMouseMotion(dx + 120, dy + 80);
+        bool wasDragging = p.Dragging;
+        kit.Close();
+        kit.Frame(416, atlas);
+        bool dragCleared = !p.Dragging && !VoiceMenu.Covers(dx + 120, dy + 80);
+        UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, dx + 120, dy + 80);
+        bool spotKept = ChatKnobs.VoiceX.V == 900f && ChatKnobs.VoiceY.V == 40f;
+
+        kit.PressV();
+        kit.Frames(atlas, 432, 832);
+        int rx = (int)(p.X + p.W) - 2, ry = (int)(p.Y + p.H / 2f);
+        UiHost.DispatchMouseButton(true, UiInputService.SdlButtonLeft, rx, ry);
+        UiHost.DispatchMouseMotion(rx + 150, ry);
+        bool wasResizing = p.Resizing;
+        kit.Close();
+        kit.Frame(848, atlas);
+        bool resizeCleared = !p.Resizing && !VoiceMenu.Covers(rx + 150, ry);
+        UiHost.DispatchMouseButton(false, UiInputService.SdlButtonLeft, rx + 150, ry);
+        bool widthKept = ChatKnobs.VoiceW.V == 400f;
+
+        check.Expect(wasDragging && dragCleared && spotKept && wasResizing && resizeCleared && widthKept,
+                     $"closing mid-drag/resize drops the grab and saves nothing (drag {wasDragging}/{dragCleared}/{spotKept}, resize {wasResizing}/{resizeCleared}/{widthKept})");
     }
 
     private static string Spans(GlyphAtlas atlas)
