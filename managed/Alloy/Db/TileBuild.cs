@@ -27,11 +27,10 @@ public static partial class TileBuild
     /// no-shadow class; <c>ProcessStaticParts</c> files those two in side lists instead.</summary>
     private const int TileFadeFades = 1;
 
-    /// <summary>The light-node controller ids, MEASURED off <c>MdlNodeLight::InternalParseField</c> @0x54baf0:
-    /// the id the parser passes is the Linux <c>PartLight</c> field offset the sample lands in, which is why
-    /// each one matches its <c>EngineLayout</c> row (<c>colour</c> 0x64, <c>range</c> 0x70, <c>rangeAlt</c>
-    /// 0x78, <c>intensity</c> 0xa4).</summary>
-    private const int CtlColour = 100, CtlRadius = 112, CtlShadowRadius = 120, CtlMultiplier = 164;
+    /// <summary>The light-node controller ids from <see cref="Ctl"/>: the parser stores binary file ids in
+    /// <see cref="ControllerTrack.Type"/>, not the engine's remapped <c>PartLight</c> field offsets.</summary>
+    private const int CtlColour = Ctl.LightColor, CtlRadius = Ctl.LightRadius,
+                      CtlShadowRadius = Ctl.LightShadowRadius, CtlMultiplier = Ctl.LightMultiplier;
 
     /// <summary>What <c>Scene::SetTileLights</c> @0x55edf0 writes beside the colour, for each of the two main
     /// lights: <c>range</c>, <c>rangeAlt</c>, <c>castShadows</c> = 1 and <c>priority</c> = 4. Main light 1 gets
