@@ -1101,14 +1101,22 @@ public sealed unsafe partial class DialogService : IExtenderService
     private static void DrawPlain(VertexBatch b, GlyphAtlas atlas, string s, float x, float baseline, uint rgb)
         => DrawPlainClipped(b, atlas, s, x, baseline, rgb, float.MaxValue);
 
-    /// <summary>Draw a plain string, stopping (with an ellipsis) once the pen would pass <paramref name="maxX"/>.</summary>
+    /// <summary>Draw one line, its colour tokens applied over <paramref name="rgb"/>, stopping (with an ellipsis) once
+    /// the pen would pass <paramref name="maxX"/>.</summary>
     private static void DrawPlainClipped(VertexBatch b, GlyphAtlas atlas, string s, float x, float baseline,
                                          uint rgb, float maxX)
     {
-        float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
+        var pen = new ColorTokens.Pen(stackalloc uint[ColorTokens.MaxDepth], rgb);
         float penX = x;
-        foreach (System.Text.Rune ru in s.EnumerateRunes())
+        int i = 0;
+        while (i < s.Length)
         {
+            int token = pen.Step(s, i);
+            if (token > 0) { i += token; continue; }
+            System.Text.Rune.DecodeFromUtf16(s.AsSpan(i), out System.Text.Rune ru, out int used);
+            i += used;
+            uint c = pen.Rgb;
+            float r = ((c >> 16) & 0xFF) / 255f, g = ((c >> 8) & 0xFF) / 255f, bl = (c & 0xFF) / 255f;
             float adv = atlas.TryGet(ru.Value, out Glyph gl) ? gl.Advance : atlas.AdvanceOf(ru);
             if (penX + adv > maxX)
             {

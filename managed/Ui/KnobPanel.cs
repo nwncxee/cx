@@ -1384,7 +1384,7 @@ public sealed partial class KnobPanel
                     string t = editing ? _editText : r.Value;
                     float tx0 = bx0 + 0.4f * em, tclip = bx1 - 0.3f * em;
                     int from = editing ? UiText.TailFrom(body, t, tclip - tx0 - 2f) : 0;
-                    float tend = UiText.Draw(b, body, t, from, tx0, cy - body.LineHeight * 0.5f + body.Ascent, Tx, tclip, alpha);
+                    float tend = UiText.DrawTyped(b, body, t, from, tx0, cy - body.LineHeight * 0.5f + body.Ascent, Tx, tclip, alpha);
                     if (editing) Fill(b, tend, by0 + 0.2f * em, tend + 1.5f, by1 - 0.2f * em, Hi);
                     break;
                 }

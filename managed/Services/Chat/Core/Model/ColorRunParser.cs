@@ -1,19 +1,19 @@
 using System.Text;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Chat.Core;
 
 /// <summary>
-/// Parses the Aurora inline color grammar into <see cref="ColorRun"/>s once at ingest.
-/// Grammar (live-confirmed): <c>&lt;c</c> + 3 raw RGB bytes + <c>&gt;</c> opens a color;
-/// <c>&lt;/c&gt;</c> closes. Colors nest on a fixed stack; channel value = byte / 255.
+/// Parses the Aurora inline color grammar (<see cref="ColorTokens"/>) into <see cref="ColorRun"/>s once at ingest.
+/// Colors nest on a fixed stack; channel value = byte / 255.
 /// Input is a Latin1-decoded string, so each char's low byte is the original raw byte.
 /// </summary>
 public static class ColorRunParser
 {
     /// <summary>Aurora nests colors this deep. ponytail: deeper opens are ignored (push+color skipped
     /// together so pops stay paired); lift by growing the stack if a real line ever exceeds it.</summary>
-    internal const int MaxDepth = 16;
+    internal const int MaxDepth = ColorTokens.MaxDepth;
 
     private const float DefaultR = 1f, DefaultG = 1f, DefaultB = 1f;
 
@@ -39,22 +39,20 @@ public static class ColorRunParser
         int i = 0, len = s.Length;
         while (i < len)
         {
-            // open: '<' 'c' r g b '>'  (6 chars, RGB bytes are opaque -- match positionally, not by '>')
-            if (i + 5 < len && s[i] == '<' && s[i + 1] == 'c' && s[i + 5] == '>')
+            int token = ColorTokens.At(s, i, out bool open, out uint rgb);
+            if (token == 0) { sb.Append(s[i]); i++; continue; }
+            Flush();
+            if (open)
             {
-                Flush();
-                float r = s[i + 2] / 255f, g = s[i + 3] / 255f, b = s[i + 4] / 255f;
+                float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, b = (rgb & 0xFF) / 255f;
                 if (depth < MaxDepth) { stack[depth++] = (r, g, b); cr = r; cg = g; cb = b; }
-                i += 6;
             }
-            else if (i + 3 < len && s[i] == '<' && s[i + 1] == '/' && s[i + 2] == 'c' && s[i + 3] == '>')
+            else
             {
-                Flush();
                 if (depth > 0) depth--;
                 (cr, cg, cb) = depth > 0 ? stack[depth - 1] : (DefaultR, DefaultG, DefaultB);
-                i += 4;
             }
-            else { sb.Append(s[i]); i++; }
+            i += token;
         }
         Flush();
         return runs.ToArray();
