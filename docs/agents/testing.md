@@ -2,4 +2,4 @@
 
 Testing standards: TESTING_STANDARDS.md
 
-Check: tools/gates/run.sh
+Run the gates with `tools/gates/run.sh`.

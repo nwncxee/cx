@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Copied from vicky-skills, plugins/vicky-skills/skills/planning/decision-record/scripts/check-adr.sh.
-# CI runs it without the plugin, so the repo keeps this copy. Fix a bug upstream, then copy it here.
-# Checks decision records against decision-record's FORMAT.md: the current shape and the two older ones.
+# Checks the decision records in docs/adr/: the current shape and the two older ones.
 # Prints one line per problem, exits 1 on any.
-# shellcheck disable=SC2013 # the loops read single tokens, kept as upstream wrote them
+# shellcheck disable=SC2013 # the loops read single tokens, kept as written
 set -u
 # --template: the record follows a repo's own template, so check only the
 # rules that hold in any shape.
@@ -12,7 +10,7 @@ tpl=0; [ "${1:-}" = "--template" ] && { tpl=1; shift; }
 categories='Architecture|Data|Interface|Infrastructure|Security|Dependencies|Tooling|Process|Other'
 ref='([a-z0-9][a-z0-9-]* )?ADR-[0-9]{4}'
 date='[0-9]{4}-[0-9]{2}-[0-9]{2}'
-# Records accepted before the date rule landed keep their undated forces, as FORMAT.md's Context rule says.
+# Records accepted before the date rule landed keep their undated forces.
 dated_since=2026-11-19
 fail=0
 for f in "$@"; do
