@@ -14,5 +14,8 @@ public static class HostEnv
 
     /// <summary>The path the native bootstrap loaded <c>cx_managed</c> from, or null outside the launcher.</summary>
     public static string? ManagedLibrary => Environment.GetEnvironmentVariable("CX_MANAGED");
+
+    /// <summary>True when the launch opted into running self-checks inside a real game client (<c>CX_SELFCHECK=1</c>).</summary>
+    public static bool SelfChecksRequested => Environment.GetEnvironmentVariable("CX_SELFCHECK") == "1";
 #pragma warning restore RS0030
 }

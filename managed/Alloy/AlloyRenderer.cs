@@ -245,7 +245,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // Up here with the other unconditional checks, ahead of every stand-down: the scenery predicate and
         // the record contract every path submits from are ours and depend on no engine symbol, so a build
         // that never arms still reports whether the arithmetic it ships is right.
-        StaticSelfCheck(log);
+        SelfCheckGuard.Run("AlloyRenderer.StaticSelfCheck", log, () => StaticSelfCheck(log));
         // #170: ahead of every stand-down, matching the host's unconditional calls. The verdict must
         // outlive a renderer that never armed -- /alloy is the report it drives.
         AlloyGate.Arm(log);
@@ -272,7 +272,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // because #129's asserts that the ownable-bucket list AGREES with whether Alloy water can draw -- and
         // water.enabled off is exactly the case where it must, so water's knobs have to be read first.
         RenderPasses.Register(log);
-        PassRegistry.SelfCheck(log);
+        SelfCheckGuard.Run("PassRegistry.SelfCheck", log, () => PassRegistry.SelfCheck(log));
         PassRegistry.Global.Attach(log);
         // #211/#212: the retired texture and geometry deletes need a point in the frame, not a draw. Hung on
         // the present's deferred work so they still happen while Alloy is stood down (main menu, the disarm
@@ -295,26 +295,23 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         };
         // #117: ahead of every stand-down -- a broken pass order is a misrender in BOTH bracket sites, so the
         // one service that happens to host the check must not be able to opt the check out.
-        if (!FrameGraph.SelfCheck(log)) return;
-        // #126: log-only. A wrong classification is a wrong-looking frame, not a wrong-drawing one -- the
-        // one-owner invariant is upheld by the bucket list, which the pass checks assert against.
-        AlloyClasses.SelfCheck(log);
-        // #215: here rather than at the shim's own install, which a client without the engine symbols never
-        // reaches -- the two things it checks are ours and are wrong in the same way on every client.
-        RspShim.SelfCheck(log);
-        // CX-85: the ported light-fade integrator, up here for the same reason -- pure arithmetic, wrong in
-        // the same way on every client, and the shim's install is not reached without the engine symbols.
-        ShaderStages.SelfCheck(log);
-        ShaderSource.SelfCheck(log);
-        TriggerHighlight.SelfCheck(log);
-        GobGlow.SelfCheck(log);
-        GuiCapture.SelfCheck(log);
-        GuiModelSolve.SelfCheck(log);
-        Quality.SelfCheck(log);
-        GuiStream.SelfCheck(log);
-        NuiFlush.SelfCheck(log);
-        Issue.UploadSelfCheck(log);
-        RecordUploads.SelfCheck(log);
+        if (!SelfCheckGuard.Isolate("FrameGraph.SelfCheck", log, () => FrameGraph.SelfCheck(log))) return;
+        SelfCheckGuard.Run("AlloyRenderer.Advisory", log, () =>
+        {
+            AlloyClasses.SelfCheck(log);
+            RspShim.SelfCheck(log);
+            ShaderStages.SelfCheck(log);
+            ShaderSource.SelfCheck(log);
+            TriggerHighlight.SelfCheck(log);
+            GobGlow.SelfCheck(log);
+            GuiCapture.SelfCheck(log);
+            GuiModelSolve.SelfCheck(log);
+            Quality.SelfCheck(log);
+            GuiStream.SelfCheck(log);
+            NuiFlush.SelfCheck(log);
+            Issue.UploadSelfCheck(log);
+            RecordUploads.SelfCheck(log);
+        });
         // ADR 0012: the dump is how a customizer gets a current starting point. Ahead of every stand-down
         // below, so a session that owns nothing can still produce one.
         ShaderStages.DumpIfConfigured(log);
@@ -329,26 +326,26 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // #571: the stock-settings reader forges a std::string for the engine; a header packed wrong is a
         // crash on the first world frame, not a misrender, so it joins the gating chain.
         StockConfig.Attach(log);
-        if (!CutCensusSelfCheck(log) || !CasterBoundSelfCheck(log) || !RecipeBoneSwapSelfCheck(log) || !SortSelfCheck(log) || !OitOrderSelfCheck(log) || !BatchMergeSelfCheck(log) || !CullSortSelfCheck(log) || !SplitSelfCheck(log) || !GradedPltSelfCheck(log) || !MotionSelfCheck(log) || !Highlight.SelfCheck(log) || !MtrParams.SelfCheck(log) || !Db.MapGateApprovedExamples.SelfCheck(log) || !PeriodLineSelfCheck(log) || !PassBlockSelfCheck(log) || !PassBlockEdgesSelfCheck(log) || !LooseStagingSelfCheck(log) || !ChaseSelfCheck(log) || !KeyholeBoxSelfCheck(log) || !SphereRectSelfCheck(log)
-            || !AreaGrid.SelfCheck(log)
-            || !DbSelfChecks(log)
-            || !RendererContract.SelfCheck(log)
-            || !StockConfig.SelfCheck(log)) return;
-        // NOT in the chain above: those two guard what reaches the screen, and this one guards a debug dump.
-        // A regression in the canonicaliser should cost /alloy framedump, not drop every user back to vanilla.
-        FrameDump.SelfCheck(log);
-        // Nor this: the bind tally is a census on the period line, so a wrong count costs a number and no pixel.
-        VkBindTally.SelfCheck(log);
-        // Nor this: a knob's shipped default moves the look a player starts from, and they can set it back.
-        WrapDefaultApprovedExamples.SelfCheck(log);
+        if (!SelfCheckGuard.Isolate("AlloyRenderer.ContractGates", log, () =>
+            CutCensusSelfCheck(log) && CasterBoundSelfCheck(log) && RecipeBoneSwapSelfCheck(log) && SortSelfCheck(log) && OitOrderSelfCheck(log) && BatchMergeSelfCheck(log) && CullSortSelfCheck(log) && SplitSelfCheck(log) && GradedPltSelfCheck(log) && MotionSelfCheck(log) && Highlight.SelfCheck(log) && MtrParams.SelfCheck(log) && Db.MapGateApprovedExamples.SelfCheck(log) && PeriodLineSelfCheck(log) && PassBlockSelfCheck(log) && PassBlockEdgesSelfCheck(log) && LooseStagingSelfCheck(log) && ChaseSelfCheck(log) && KeyholeBoxSelfCheck(log) && SphereRectSelfCheck(log)
+            && AreaGrid.SelfCheck(log)
+            && DbSelfChecks(log)
+            && RendererContract.SelfCheck(log)
+            && StockConfig.SelfCheck(log))) return;
+        SelfCheckGuard.Run("AlloyRenderer.PostGates", log, () =>
+        {
+            FrameDump.SelfCheck(log);
+            VkBindTally.SelfCheck(log);
+            WrapDefaultApprovedExamples.SelfCheck(log);
+        });
         // #128: same rule. A wrong gob offset draws a creature at the wrong alpha and a leaky refused-gob set
         // half-owns one -- both misrenders, neither of which errors.
-        if (!AlloyCensus.SelfCheck(log)) return;
+        if (!SelfCheckGuard.Isolate("AlloyCensus.SelfCheck", log, () => AlloyCensus.SelfCheck(log))) return;
         // CX-89: same rule, and the failure is worse than a misrender -- a wrong door fade freezes Gob+0x10c and
         // Gob::HitCheck then refuses the click. A failed check keeps the engine's own FadeDoors by keeping the
         // whole Alloy path down.
-        if (!DoorFade.SelfCheck(log)) return;
-        if (PlaceableHold.SelfCheck(log)) PlaceableHold.Install(log, hooks);   // failed: placeables fade as vanilla
+        if (!SelfCheckGuard.Isolate("DoorFade.SelfCheck", log, () => DoorFade.SelfCheck(log))) return;
+        if (SelfCheckGuard.Isolate("PlaceableHold.SelfCheck", log, () => PlaceableHold.SelfCheck(log))) PlaceableHold.Install(log, hooks);   // failed: placeables fade as vanilla
         log.Info(Db.DrawRecipe.FaultKeysLine);
         _primTable = (uint*)Native.Sym(SymbolMap.PrimTypeTranslationTable);
         _mtxStacks = (byte*)Native.Sym(SymbolMap.MAurMtxStack);

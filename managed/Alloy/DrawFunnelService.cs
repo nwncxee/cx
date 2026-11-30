@@ -25,7 +25,7 @@ public sealed class DrawFunnelService : IExtenderService
         { log.Info($"DrawFunnels: standing down (cx.cfg alloy.drawhooks={mode})"); return; }
         // The StringGob/CAurFont layout port is pure arithmetic over synthetic and real font metrics, so a
         // headless run is the only place it is ever checked.
-        Db.TextObjectsSelfCheck.SelfCheck(log);
+        SelfCheckGuard.Run("TextObjectsSelfCheck", log, () => Db.TextObjectsSelfCheck.SelfCheck(log));
         // The engine reads the frame still makes: the keyhole dissolve, the bumpy-water gate, material accessors.
         if (!PartTable.Resolve())
         { log.Info("DrawFunnels: engine symbols unresolved -- Alloy unavailable (headless/Windows?)"); return; }

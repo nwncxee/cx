@@ -20,6 +20,7 @@
     <CxCoreSource Include="Framework/KnobGroup.SelfCheck.cs" />
     <CxCoreSource Include="Framework/KnobGroup.cs" />
     <CxCoreSource Include="Framework/LogParts.cs" />
+    <CxCoreSource Include="Framework/SelfCheckGuard.cs" />
     <CxCoreSource Include="Framework/SelfCheckSuite.cs" />
     <CxCoreSource Include="Framework/Settings.cs" />
     <CxCoreSource Include="Framework/TextList.cs" />

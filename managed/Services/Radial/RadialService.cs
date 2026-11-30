@@ -108,14 +108,17 @@ public sealed unsafe partial class RadialService : IExtenderService
         _log = log;
         UiCategory.Declare();   // the UI groups (radial among them) declare in panel order whether or not the hook arms
         _ = RadialKnobs.G;
-        RadialTree.SelfCheck(log);
-        RadialPins.SelfCheck(log);
-        SelfActions.SelfCheck(log);
-        SelfCheck(log);
-        KeysApprovedExamples(log);
-        KeysRegressions(log);
-        SizeApprovedExamples(log);
-        SizeRegressions(log);
+        SelfCheckGuard.Run("RadialService", log, () =>
+        {
+            RadialTree.SelfCheck(log);
+            RadialPins.SelfCheck(log);
+            SelfActions.SelfCheck(log);
+            SelfCheck(log);
+            KeysApprovedExamples(log);
+            KeysRegressions(log);
+            SizeApprovedExamples(log);
+            SizeRegressions(log);
+        });
 
         if (!SymbolMap.Require(log, "RadialService", RequiredSymbols)) return;
         if (!EngineLayout.Require(log, "RadialService", "CRadialMenu", "CGuiCallback", "CClientSpellMenu", "CGuiCreatureMenu", "CGuiIcon", "CGuiTextBubble", "StringGob", "CGuiMan")) return;

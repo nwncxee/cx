@@ -13,17 +13,20 @@ public sealed class NuiItemsService : IExtenderService
     {
         ItemMenuService.Init(log);
         ItemDragService.Init(log);
-        ItemMenuSelfCheck.Run(log);
-        ItemDragSelfCheck.Run(log);
-        NuiItemStockRegressions.Run(log);
-        NuiItemMenuApprovedExamples.Run(log);
-        CX.Services.Radial.ItemMenuKeysApprovedExamples.Run(log);
-        CX.Services.Radial.ItemMenuKeysRegressions.Run(log);
-        NuiItemDragApprovedExamples.Run(log);
-        NuiItemDragRegressions.Run(log);
-        NuiItemDragPickRegressions.Run(log);
-        NuiItemKnobRegressions.Run(log);
-        NuiSkinFontSelfCheck.Run(log);
-        NuiItemTargetHeldApprovedExamples.Run(log);
+        SelfCheckGuard.Run("NuiItemsService", log, () =>
+        {
+            ItemMenuSelfCheck.Run(log);
+            ItemDragSelfCheck.Run(log);
+            NuiItemStockRegressions.Run(log);
+            NuiItemMenuApprovedExamples.Run(log);
+            CX.Services.Radial.ItemMenuKeysApprovedExamples.Run(log);
+            CX.Services.Radial.ItemMenuKeysRegressions.Run(log);
+            NuiItemDragApprovedExamples.Run(log);
+            NuiItemDragRegressions.Run(log);
+            NuiItemDragPickRegressions.Run(log);
+            NuiItemKnobRegressions.Run(log);
+            NuiSkinFontSelfCheck.Run(log);
+            NuiItemTargetHeldApprovedExamples.Run(log);
+        });
     }
 }

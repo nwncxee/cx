@@ -35,7 +35,7 @@ public sealed unsafe class SoundService : IExtenderService
     {
         _log = log;
         _ = SoundKnobs.G;
-        SoundCore.SelfCheck(log);
+        SelfCheckGuard.Run("SoundCore.SelfCheck", log, () => SoundCore.SelfCheck(log));
         // armed whatever else stands down: the engine floods its log with contextless AL calls at exit on its own
         SoundExit.Install(log, hooks);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 40, Tick, "SoundService", log);

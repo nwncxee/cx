@@ -44,7 +44,7 @@ public sealed unsafe class SeamService : IExtenderService
             log.Info("seam: alloy.enabled=0, or Vulkan cannot start -- vanilla, no seam installed");
             return;
         }
-        if (!FacadeSelfCheck.Run(log))
+        if (!SelfCheckGuard.Isolate("FacadeSelfCheck", log, () => FacadeSelfCheck.Run(log)))
         {
             log.Always("seam: the facade self-check FAILED -- the seam will not install and Alloy stands down. The shell layout, "
                      + "the per-OS slot order or the quarantine is wrong on this build, and a seam built on a "

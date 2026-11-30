@@ -39,7 +39,7 @@ public sealed class CardService : IExtenderService
         var s = _s;
         s.Log = log;
         CardRegistry.Init(log);
-        CardSelfCheck.Run(log);
+        SelfCheckGuard.Run("CardSelfCheck", log, () => CardSelfCheck.Run(log));
         s.Presenter.SubjectOf = Subject;
         Capabilities.Register("card", 9, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.Cards.V && NuiHitTest.Armed);
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;

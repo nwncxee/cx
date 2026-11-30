@@ -111,8 +111,12 @@ public sealed unsafe class CameraService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        CameraKnobs.SelfCheck(log);
-        SelfCheck(log);
+        CameraKnobs.Declare();
+        SelfCheckGuard.Run("CameraService", log, () =>
+        {
+            CameraKnobs.SelfCheck(log);
+            SelfCheck(log);
+        });
         if (!EngineLayout.Require(log, "CameraService", "CAurBehavior", "CAurBehaviorCameraFollow", "CNWCModule",
                                   "CClientExoAppInternal", "CClientOptions", "Camera", "CNWCObject")) return;
         if (!SymbolMap.Require(log, "CameraService", SymbolMap.CameraFollowControl, SymbolMap.AppManager,

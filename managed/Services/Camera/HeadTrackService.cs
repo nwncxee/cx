@@ -47,7 +47,7 @@ public sealed unsafe class HeadTrackService : IExtenderService
     {
         _log = log;
         CameraKnobs.Declare();
-        SelfCheck(log);
+        SelfCheckGuard.Run("HeadTrack.SelfCheck", log, () => SelfCheck(log));
         RigMap.Init(log);
         if (!EngineLayout.Require(log, "HeadTrack", "CNWCCreature", "LookAtAnimation", "Part")) return;
         if (!SymbolMap.Require(log, "HeadTrack", SymbolMap.UpdateLookAt, SymbolMap.LookAtControl,

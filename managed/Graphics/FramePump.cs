@@ -30,7 +30,7 @@ public sealed class FramePump : IExtenderService
         _debug = CX.Alloy.Renderer.GpuDebug.Boot;
         if (_debug) ExtenderLog.Synchronous = true;   // a debug session's log must end where the crash is
         log.Info("FramePump: armed -- the frame's deferred work runs at the present");
-        SelfCheck(log);
+        SelfCheckGuard.Run("FramePump.SelfCheck", log, () => SelfCheck(log));
     }
 
     /// <summary>Is <see cref="Deferred"/>'s work still owed this frame? It tracks the WORK, not a visit: a

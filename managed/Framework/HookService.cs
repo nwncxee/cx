@@ -28,7 +28,7 @@ public sealed class HookService : IDisposable
         _log = log;
         FollowLogs();
         _fh = funchook_create();
-        SelfCheck(log);
+        SelfCheckGuard.Run("HookService.SelfCheck", log, () => SelfCheck(log));
     }
 
     /// <summary>Point funchook's trace (a hook that faults at first call) at funchook.log in the pre-main logs folder, when

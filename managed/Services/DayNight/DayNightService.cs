@@ -22,7 +22,7 @@ public sealed unsafe class DayNightService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _s.Log = log;
-        DayNightSelfCheck.Run(log);
+        SelfCheckGuard.Run("DayNightSelfCheck", log, () => DayNightSelfCheck.Run(log));
         if (!EngineLayout.Require(log, "DayNight", "CNWCArea", "CNWCModule", "CClientExoApp")
             || !SymbolMap.Require(log, "DayNight", SymbolMap.AreaUpdateDayNightCycle, SymbolMap.AreaLoadArea,
                    SymbolMap.AreaSetAsDawn, SymbolMap.AreaSetAsDusk, SymbolMap.AreaSetAsDay, SymbolMap.AreaSetAsNight,

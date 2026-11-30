@@ -29,7 +29,7 @@ public sealed class StreamingBarService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         UiCategory.Declare();
-        SelfCheck(log);
+        SelfCheckGuard.Run("StreamingBar.SelfCheck", log, () => SelfCheck(log));
         new Window(0, 0, 0, 0) { Focusable = false, DrawContent = Draw };
         log.Info($"StreamingBarService: registered ({(UiKnobs.Streaming.V ? "on" : "off")}; ui.streaming)");
     }

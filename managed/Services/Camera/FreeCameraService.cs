@@ -49,7 +49,7 @@ public sealed unsafe class FreeCameraService : IExtenderService
         _log = log;
         CameraKnobs.Declare();
         FreeCam.G.Status = Report;
-        SelfCheck(log);
+        SelfCheckGuard.Run("FreeCamera.SelfCheck", log, () => SelfCheck(log));
         if (!EngineLayout.Require(log, "FreeCamera", "CNWCCreature", "CNWCObject", "CNWCModule", "CClientExoAppInternal", "CGuiInGame", "Camera")) return;
         if (!SymbolMap.Require(log, "FreeCamera", SymbolMap.WinMessageHandler, SymbolMap.GuiInGameToggleOff, SymbolMap.GuiInGameUnToggleOff,
                                SymbolMap.SdlSetRelativeMouseMode, SymbolMap.SdlWarpMouseInWindow, SymbolMap.SdlShowCursor,

@@ -18,7 +18,7 @@ public sealed unsafe class HotkeyHandshakeService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        Capabilities.SelfCheck(log);
+        SelfCheckGuard.Run("Capabilities.SelfCheck", log, () => Capabilities.SelfCheck(log));
         if (!SymbolMap.Require(log, "HotkeyHandshakeService", HotkeyProtocol.RequiredSymbols)) return;
         _loginOrig = hooks.InstallHandleServerToPlayerLogin(&OnLogin);
     }

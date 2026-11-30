@@ -211,7 +211,7 @@ public sealed unsafe class PoseService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _ = AnimKnobs.G;
-        SelfCheck(log);
+        SelfCheckGuard.Run("Pose.SelfCheck", log, () => SelfCheck(log));
         RigMap.Init(log);
         GaitClips.Init(log);
         if (!EngineLayout.Require(log, "Pose", "Gob", "Part", "MdlNode", "Model", "AnimRun", "Animation", "CHitInfo", "Scene")) return;

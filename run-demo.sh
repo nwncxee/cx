@@ -85,6 +85,51 @@ if [ "$(cat "$OFFLOGS/cx.1.log" 2>/dev/null)" != "the last launch" ] || grep -q 
 fi
 echo ">> old general.logs=0: the launch wrote cx.log and rotated the last one."
 
+# Given a player's cx.cfg with non-default settings, hidden layout state, KnobBag pairs and an unknown key
+# When every self-check boots under SelfCheckGuard
+# Then every self-check passes with no leaked configuration and cx.cfg on disk is byte-for-byte unchanged
+CFGHOME="${TMPDIR:-/tmp}/cx-demo-cfg"
+rm -rf "$CFGHOME"; mkdir -p "$CFGHOME/.local/share/Neverwinter Nights"
+CFGFILE="$CFGHOME/.local/share/Neverwinter Nights/cx.cfg"
+cat > "$CFGFILE" <<'EOF'
+# player settings
+actioncam.migrated=1
+chat.w0.h=300
+chat.w0.t0.label=All
+chat.w0.t0.mask=ffffffff
+chat.w0.w=520
+chat.w0.x=60
+chat.w0.y=40
+chat.w1.h=280
+chat.w1.t0.label=Party
+chat.w1.t0.mask=00000040
+chat.w1.w=400
+chat.w1.x=600
+chat.w1.y=40
+chase.zoom=12
+custom.unknown=keep_verbatim
+dialog.maxheight=420
+dialog.placed=1
+dialog.w=640
+dialog.x=150
+dialog.y=200
+interact.key=G
+interact.lootkey=H
+radial.p0=custom_pin
+EOF
+cp "$CFGFILE" "$CFGHOME/cx.cfg.before"
+HOME="$CFGHOME" XDG_DATA_HOME="$CFGHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
+CFGLOG="$(logs_of "$CFGHOME")/cx.log"
+if ! diff -u "$CFGHOME/cx.cfg.before" "$CFGFILE"; then
+  echo ">> FAIL: self-checks modified cx.cfg on disk ($CFGFILE)"; exit 1
+fi
+if ! sh tools/selfcheck/verdict.sh "$CFGLOG" >/dev/null; then
+  echo ">> FAIL: self-checks failed or leaked configuration with a populated cx.cfg ($CFGLOG):"
+  sh tools/selfcheck/verdict.sh "$CFGLOG" || true
+  exit 1
+fi
+echo ">> populated cx.cfg: self-checks passed and user config survived unchanged."
+
 echo
 echo "Attach to the real client with the launcher:"
 echo "  NWN_BIN=/path/to/bin/linux-x86/nwmain-linux $B/cx-launch"

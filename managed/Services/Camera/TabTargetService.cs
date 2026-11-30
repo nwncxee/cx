@@ -65,7 +65,7 @@ public sealed unsafe partial class TabTargetService : IExtenderService
     {
         _log = log;
         CameraKnobs.Declare();
-        TabTargetCore.SelfCheck(log);
+        SelfCheckGuard.Run("TabTargetCore.SelfCheck", log, () => TabTargetCore.SelfCheck(log));
         TabTarget.G.Status = Report;
         if (EngineFn.GetGameObject == null) return;
         if (!EngineLayout.Require(log, "TabTarget", "CNWCObject", "CNWCArea", "CNWCCreature", "CGameObject", "CClientExoAppInternal",

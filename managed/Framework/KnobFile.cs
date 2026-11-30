@@ -38,10 +38,10 @@ public static class KnobFile
     /// from.</summary>
     public static int HeldArms => _hold.HeldArms;
 
-    /// <summary>Restart the debounce. Cold: called once per set on the setter's thread. Held during boot.</summary>
+    /// <summary>Restart the debounce. Cold: called once per set on the setter's thread. Held during boot and self-checks.</summary>
     public static void Arm()
     {
-        if (_hold.Arm()) _clk.Alarm.Set(DebounceMs);
+        if (_hold.Arm() && !SelfCheckGuard.Active) _clk.Alarm.Set(DebounceMs);
     }
 
     /// <summary>What cx.log calls the clock the debounce runs on.</summary>

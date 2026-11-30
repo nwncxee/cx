@@ -139,8 +139,11 @@ public sealed unsafe partial class DialogService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        SelfCheck(log);
-        SelectableText.SelfCheck(log);
+        SelfCheckGuard.Run("DialogService", log, () =>
+        {
+            SelfCheck(log);
+            SelectableText.SelfCheck(log);
+        });
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hooks arm
 
         if (!SymbolMap.Require(log, "DialogService", RequiredSymbols)) return;   // whole or nothing

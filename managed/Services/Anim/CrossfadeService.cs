@@ -21,9 +21,12 @@ public sealed unsafe class CrossfadeService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _ = AnimKnobs.G;
-        var check = new Checker(log);
-        check.Expect(SelfCheck(), "a crossfade weight eases in and out: 0 and 1 kept, rising, level at both ends, anything outside (0, 1) untouched");
-        log.Info(check.Ok ? "CrossfadeService.SelfCheck: passed" : "CrossfadeService.SelfCheck: FAILED");
+        SelfCheckGuard.Run("CrossfadeService.SelfCheck", log, () =>
+        {
+            var check = new Checker(log);
+            check.Expect(SelfCheck(), "a crossfade weight eases in and out: 0 and 1 kept, rising, level at both ends, anything outside (0, 1) untouched");
+            log.Info(check.Ok ? "CrossfadeService.SelfCheck: passed" : "CrossfadeService.SelfCheck: FAILED");
+        });
         if (!SymbolMap.Require(log, "Crossfade", SymbolMap.AnimateHierarchy)) return;
         _next = hooks.ChainAnimateHierarchy(&OnAnimateHierarchy, 50);
         log.Info(_next == null ? "Crossfade: AnimateHierarchy chain refused -- crossfades stay linear"

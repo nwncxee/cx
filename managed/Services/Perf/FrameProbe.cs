@@ -25,7 +25,7 @@ public sealed class FrameProbe : IExtenderService
 
     private static ProbeState _s = new();
 
-    public void Initialize(ExtenderLog log, HookService hooks) { _s.Log = log; SelfCheck(log); }
+    public void Initialize(ExtenderLog log, HookService hooks) { _s.Log = log; SelfCheckGuard.Run("FrameProbe.SelfCheck", log, () => SelfCheck(log)); }
 
     /// <summary>Is the recorder on? The brackets below read the clock only then.</summary>
     internal static bool On => General.FrameTimes.V;

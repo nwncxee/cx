@@ -73,10 +73,13 @@ public sealed unsafe class NameplateService : IExtenderService
         _log = log;
         NameplateNative.UseLog(log);
         // Every pure piece self-checks BEFORE any stand-down return -- run-demo's only gate.
-        PlateLayout.SelfCheck(log);
-        PlateOptionsApprovedExamples.SelfCheck(log);
-        NameplateNative.SelfCheck(log);
-        PlateTable.SelfCheck(log);
+        SelfCheckGuard.Run("NameplateService", log, () =>
+        {
+            PlateLayout.SelfCheck(log);
+            PlateOptionsApprovedExamples.SelfCheck(log);
+            NameplateNative.SelfCheck(log);
+            PlateTable.SelfCheck(log);
+        });
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hooks arm
 
         if (!SymbolMap.Require(log, "NameplateService", RequiredSymbols)) return;   // whole or nothing

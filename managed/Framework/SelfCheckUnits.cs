@@ -44,10 +44,11 @@ public static partial class SelfCheckUnits
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
 
-    /// <summary>Runs each of <paramref name="suites"/> this boot admits, as its own unit.</summary>
+    /// <summary>Runs each of <paramref name="suites"/> this boot admits, as its own isolated unit.</summary>
     public static void RunAll(List<Suite> suites, ExtenderLog log)
     {
+        if (!SelfCheckGuard.Enabled) return;
         foreach (Suite s in suites)
-            if (Admits(s.Name)) Run(s.Name, () => s.Method.Invoke(null, [log]));
+            if (Admits(s.Name)) Run(s.Name, () => SelfCheckGuard.Isolate(s.Name, log, () => s.Method.Invoke(null, [log])));
     }
 }
