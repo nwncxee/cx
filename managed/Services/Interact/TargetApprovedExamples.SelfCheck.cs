@@ -90,15 +90,15 @@ internal static class TargetApprovedExamples
                 check.Expect(w.Acts.Count == 0 && w.Lines.Count == 1 && w.Lines[0] == InteractWorldDouble.Refused, $"E46 the Loot key refuses a creature target: {w.Seen}");
             }
 
-            // Given the action camera is on, its crosshair is on a chest, and a body bag is 2m away
+            // Given the action camera is on, its crosshair is on a useable chest, and a body bag is 2m away
             // When the player presses Interact
-            // Then neither opens, and the feedback line shows
+            // Then the chest opens, not the body bag
             {
                 var w = InteractWorldDouble.Install();
                 uint chest = w.Chest(4f); w.Bag(2f);
                 w.Crosshair = chest;
                 w.Press('F');
-                check.Expect(w.Acts.Count == 0 && w.Lines.Count == 1 && w.Lines[0] == InteractWorldDouble.Refused, $"E117 a chest target is refused: {w.Seen}");
+                check.Expect(w.Did(chest), $"E117 a useable chest target under the crosshair opens: {w.Seen}");
             }
 
             // Given tab-target is locked on a hostile creature 5m away, and a body bag is 2m away

@@ -13,7 +13,7 @@ internal sealed class InteractState
     /// <summary>The press code each key setting binds, by <see cref="InteractKey"/>, read at a setting's edit; 0 unbound.</summary>
     internal readonly int[] Codes = new int[Bindable];
     /// <summary>The keys with a row in <see cref="Codes"/>: Interact and each rule's own.</summary>
-    internal const int Bindable = (int)InteractKey.Talk + 1;
+    internal const int Bindable = (int)InteractKey.Activatable + 1;
     /// <summary>The locked objects, items and creatures an Interact press tried: a locked one is passed over until it
     /// reads unlocked, an item while it lies on the ground, a creature until it opens a conversation.</summary>
     internal readonly HashSet<uint> Tried = new();
@@ -42,7 +42,7 @@ internal static class InteractInput
     private static readonly string[] Lines =
     {
         "Nothing to interact with here.", "No way out within reach.", "Nothing to loot.", "Nothing to pick up.",
-        "No door to open.", "No one to talk to.",
+        "No door to open.", "No one to talk to.", "Nothing to activate here.",
     };
 
     /// <summary>Installs the world presses read and act on, and forgets what the last one tried and whether it had the

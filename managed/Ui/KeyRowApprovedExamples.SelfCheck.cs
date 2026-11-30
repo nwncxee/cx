@@ -71,8 +71,8 @@ public sealed partial class KnobPanel
                     if (p.Waiting(Wait(p, k))) waits++;
                     p.Key(KeyEscape);
                 }
-                check.Expect(master != null && keys == 6 && waits == 6,
-                    $"E19 the submenu shows its own master toggle and six key rows, each waiting for a key when pressed: master {master != null}, {keys} key rows, {waits} waited");
+                check.Expect(master != null && keys == 7 && waits == 7,
+                    $"E19 the submenu shows its own master toggle and seven key rows, each waiting for a key when pressed: master {master != null}, {keys} key rows, {waits} waited");
             }
 
             // Given the Interact key row in the settings panel

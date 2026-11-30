@@ -994,19 +994,21 @@ key row: a press waits for a key or a thumb button, Backspace unbinds, a key in 
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
-| interact.enabled | Enable the Interact keys | T | on | U | L | — | One key acts on the nearest thing worth acting on: an exit, loot, an item, a door or someone to talk to, as clicking it would. Off, every Interact key reaches the game. |
+| interact.enabled | Enable the Interact keys | T | on | U | L | — | One key acts on the nearest thing worth acting on: an exit, loot, an item, a door, someone to talk to or an activatable, as clicking it would. Off, every Interact key reaches the game. |
 | interact.key | Interact | K | Unbound | U | L | Keys | Runs every rule below in order and acts on the first thing that qualifies. |
 | interact.transitionkey | Transition | K | Unbound | U | L | Keys | Takes an area transition within 2m. |
 | interact.lootkey | Loot | K | Unbound | U | L | Keys | Opens the nearest corpse or body bag within 10m. |
 | interact.pickupkey | Pick up | K | Unbound | U | L | Keys | Picks up the nearest item on the ground within 10m. |
 | interact.doorkey | Door | K | Unbound | U | L | Keys | Opens the nearest closed door within 10m. |
 | interact.talkkey | Talk | K | Unbound | U | L | Keys | Talks to the nearest friendly or neutral creature within 10m. |
+| interact.activatablekey | Activatable | K | Unbound | U | L | Keys | Activates the nearest usable placeable within 10m. |
 | interact.transition | Area transitions | T | on | U | L | The Interact key runs | An exit within 2m comes before everything else. |
 | interact.loot | Loot | T | on | U | L | The Interact key runs | A corpse or body bag you can loot, within 10m. |
 | interact.pickup | Pick up | T | on | U | L | The Interact key runs | An item on the ground, within 10m. |
 | interact.door | Doors | T | on | U | L | The Interact key runs | A closed door, within 10m. |
 | interact.talk | Talk | T | on | U | L | The Interact key runs | A friendly or neutral creature outside your party, within 10m. |
-| interact.feedbacktext | Show a line | T | on | U | L | When nothing qualifies | A short line at the top of the screen says why nothing happened. |
+| interact.activatable | Activatables | T | on | A | L | The Interact key runs | A usable, unlocked, untrapped placeable, within 10m. |
+| interact.feedbacktext | Show a line | T | on | A | L | When nothing qualifies | A short line at the top of the screen says why nothing happened. |
 | interact.feedbacksound | Play a sound | T | on | U | L | When nothing qualifies | A quiet sound plays. |
 | interact.sound | Sound | X | gui_nowalk | U | L | When nothing qualifies | The sound's resref. The default is the one the game plays when it refuses a move. The row shows only while `interact.feedbacksound` is on (`Knob.ShowIf`); chat reaches it either way. |
 

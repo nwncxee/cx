@@ -31,6 +31,7 @@ internal static class InteractSettingsKept
             ("PickUpApprovedExamples", PickUpApprovedExamples.SelfCheck), ("PickUpEdges", PickUpEdges.SelfCheck),
             ("DoorApprovedExamples", DoorApprovedExamples.SelfCheck), ("DoorEdges", DoorEdges.SelfCheck),
             ("TalkApprovedExamples", TalkApprovedExamples.SelfCheck), ("TalkEdges", TalkEdges.SelfCheck),
+            ("ActivatableEdges", ActivatableEdges.SelfCheck),
             ("TargetApprovedExamples", TargetApprovedExamples.SelfCheck), ("TargetEdges", TargetEdges.SelfCheck),
             ("FeedbackApprovedExamples", FeedbackApprovedExamples.SelfCheck), ("FeedbackEdges", FeedbackEdges.SelfCheck),
             ("KeyRowApprovedExamples", KnobPanel.KeyRowApprovedExamples), ("KeyRowUnasked", KnobPanel.KeyRowUnasked),

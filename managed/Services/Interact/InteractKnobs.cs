@@ -8,10 +8,10 @@ internal static class InteractKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled;
-    internal static readonly Knob<string> Key, TransitionKey, LootKey, PickUpKey, DoorKey, TalkKey;
+    internal static readonly Knob<string> Key, TransitionKey, LootKey, PickUpKey, DoorKey, TalkKey, ActivatableKey;
     /// <summary>The key settings by <see cref="InteractKey"/>.</summary>
     internal static readonly Knob<string>[] Keys;
-    internal static readonly Knob<bool> Transitions, Loot, PickUp, Doors, Talk;
+    internal static readonly Knob<bool> Transitions, Loot, PickUp, Doors, Talk, Activatables;
     internal static readonly Knob<bool> FeedbackText, FeedbackSound;
     internal static readonly Knob<string> Sound;
 
@@ -23,8 +23,8 @@ internal static class InteractKnobs
     static InteractKnobs()
     {
         G = KnobGroup.Declare("interact", "Controls", "Interact", order: 545, master: "Enable the Interact keys",
-            masterHelp: "One key acts on the nearest thing worth acting on: an exit, loot, an item, a door or someone to "
-                      + "talk to, as clicking it would. Off, every Interact key reaches the game.");
+            masterHelp: "One key acts on the nearest thing worth acting on: an exit, loot, an item, a door, someone to "
+                      + "talk to or an activatable, as clicking it would. Off, every Interact key reaches the game.");
         Enabled = G.Master!;
         G.Section("Keys");
         Key = G.KeyBind("key", "Interact", help: "Runs every rule below in order and acts on the first thing that qualifies.",
@@ -37,15 +37,18 @@ internal static class InteractKnobs
         DoorKey = G.KeyBind("doorkey", "Door", help: $"Opens the nearest closed door within {Far}.", changed: InteractInput.KeysChanged);
         TalkKey = G.KeyBind("talkkey", "Talk", help: $"Talks to the nearest friendly or neutral creature within {Far}.",
                            changed: InteractInput.KeysChanged);
-        Keys = new[] { Key, TransitionKey, LootKey, PickUpKey, DoorKey, TalkKey };
+        ActivatableKey = G.KeyBind("activatablekey", "Activatable", help: $"Activates the nearest usable placeable within {Far}.",
+                                   changed: InteractInput.KeysChanged);
+        Keys = new[] { Key, TransitionKey, LootKey, PickUpKey, DoorKey, TalkKey, ActivatableKey };
         G.Section("The Interact key runs");
         Transitions = G.Toggle("transition", "Area transitions", true, help: $"An exit within {Near} comes before everything else.");
         Loot = G.Toggle("loot", "Loot", true, help: $"A corpse or body bag you can loot, within {Far}.");
         PickUp = G.Toggle("pickup", "Pick up", true, help: $"An item on the ground, within {Far}.");
         Doors = G.Toggle("door", "Doors", true, help: $"A closed door, within {Far}.");
         Talk = G.Toggle("talk", "Talk", true, help: $"A friendly or neutral creature outside your party, within {Far}.");
+        Activatables = G.Toggle("activatable", "Activatables", true, Tier.Advanced, help: $"A usable, unlocked, untrapped placeable, within {Far}.");
         G.Section("When nothing qualifies");
-        FeedbackText = G.Toggle("feedbacktext", "Show a line", true, help: "A short line at the top of the screen says why nothing happened.");
+        FeedbackText = G.Toggle("feedbacktext", "Show a line", true, Tier.Advanced, help: "A short line at the top of the screen says why nothing happened.");
         FeedbackSound = G.Toggle("feedbacksound", "Play a sound", true, help: "A quiet sound plays.");
         Sound = G.Text("sound", "Sound", "gui_nowalk", help: "The sound's resref. The default is the one the game plays when it refuses a move.",
                        changed: InteractInput.SoundChanged);

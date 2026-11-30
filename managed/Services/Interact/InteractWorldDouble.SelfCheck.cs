@@ -18,7 +18,7 @@ internal sealed class InteractWorldDouble : IInteractWorld
     internal const string Nothing = "Nothing to interact with here.", Refused = "You can't do that with your target.";
     /// <summary>The lines each single-rule key shows when its rule finds nothing.</summary>
     internal const string NoLoot = "Nothing to loot.", NoWayOut = "No way out within reach.", NoPickUp = "Nothing to pick up.",
-                          NoDoor = "No door to open.", NoTalk = "No one to talk to.";
+                          NoDoor = "No door to open.", NoTalk = "No one to talk to.", NoActivatable = "Nothing to activate here.";
 
     private readonly List<Thing> _things = new();
     private readonly List<(Vector2 A, Vector2 B)> _walls = new();
@@ -195,8 +195,10 @@ internal sealed class InteractWorldDouble : IInteractWorld
     internal uint Corpse(float m, bool lootable = true, Attitude attitude = Attitude.Hostile)
         => Add(new Thing { Kind = ThingKind.Creature, Dead = true, Lootable = lootable, Attitude = attitude }, m);
     internal uint Item(float m) => Add(new Thing { Kind = ThingKind.Item }, m);
-    internal uint Chest(float m, bool locked = false) => Add(new Thing { Kind = ThingKind.Placeable, Locked = locked }, m);
-    internal uint Lever(float m) => Add(new Thing { Kind = ThingKind.Placeable }, m);
+    internal uint Chest(float m, bool locked = false, bool usable = true, bool trap = false, bool unfoundTrap = false)
+        => Add(new Thing { Kind = ThingKind.Placeable, Usable = usable, Locked = locked, TrapFound = trap, TrapUnfound = unfoundTrap }, m);
+    internal uint Lever(float m, bool usable = true)
+        => Add(new Thing { Kind = ThingKind.Placeable, Usable = usable }, m);
     internal uint Door(float m, bool locked = false, bool open = false, bool trap = false, bool destroyed = false, bool leadsAway = false)
         => Add(new Thing { Kind = ThingKind.Door, Locked = locked, Open = open, TrapFound = trap, Destroyed = destroyed, LeadsAway = leadsAway }, m);
     internal uint Creature(float m, Attitude attitude = Attitude.Friend, bool talks = true, bool party = false, bool otherPlayer = false)

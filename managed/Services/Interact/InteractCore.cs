@@ -6,7 +6,7 @@ using CX.Services.Chat.Core;
 namespace CX.Services.Interact;
 
 /// <summary>The key a press came in on: Interact runs every rule in its fixed order, each other key its one rule.</summary>
-internal enum InteractKey { Interact, Transition, Loot, PickUp, Door, Talk }
+internal enum InteractKey { Interact, Transition, Loot, PickUp, Door, Talk, Activatable }
 
 /// <summary>What a nearby object is, as far as Interact's rules tell objects apart. A lootable corpse is a dead
 /// <see cref="Creature"/>; a chest or a lever is a <see cref="Placeable"/>.</summary>
@@ -24,7 +24,7 @@ internal struct Thing
     public Vector3 Pos;
     /// <summary>A trigger's outline on the ground, measured by its nearest edge; null measures from <see cref="Pos"/>.</summary>
     public Vector3[]? Outline;
-    public bool Locked, TrapFound, Open, Destroyed, Dead, Lootable;
+    public bool Locked, TrapFound, Open, Destroyed, Dead, Lootable, Usable;
     /// <summary>A trap on it the player has not found: what the player cannot know.</summary>
     public bool TrapUnfound;
     /// <summary>A door or trigger that leads to another area.</summary>
@@ -74,7 +74,7 @@ internal static class InteractCore
     internal const float TransitionReach = 2f;
 
     /// <summary>The rules in the fixed order the Interact key runs them.</summary>
-    private static readonly InteractKey[] Rules = { InteractKey.Transition, InteractKey.Loot, InteractKey.PickUp, InteractKey.Door, InteractKey.Talk };
+    private static readonly InteractKey[] Rules = { InteractKey.Transition, InteractKey.Loot, InteractKey.PickUp, InteractKey.Door, InteractKey.Talk, InteractKey.Activatable };
 
     /// <summary>The object <paramref name="key"/> acts on in <paramref name="world"/>, or null. An object under the
     /// crosshair, else a tab-target lock, in the area is the only object the press may act on, and
@@ -132,6 +132,7 @@ internal static class InteractCore
         InteractKey.PickUp => InteractKnobs.PickUp.V,
         InteractKey.Door => InteractKnobs.Doors.V,
         InteractKey.Talk => InteractKnobs.Talk.V,
+        InteractKey.Activatable => InteractKnobs.Activatables.V,
         _ => false,
     };
 
@@ -224,6 +225,7 @@ internal static class InteractCore
         InteractKey.Loot => (t.Kind == ThingKind.BodyBag || (t.Kind == ThingKind.Creature && t.Dead)) && t.Lootable && !t.TrapFound,
         InteractKey.PickUp => t.Kind == ThingKind.Item,
         InteractKey.Door => t.Kind == ThingKind.Door && !t.LeadsAway && !t.Open && !t.Destroyed && !t.TrapFound,
+        InteractKey.Activatable => t.Kind == ThingKind.Placeable && t.Usable && !t.TrapFound && !t.Locked,
         _ => false,
     };
 }
