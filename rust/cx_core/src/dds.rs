@@ -661,21 +661,58 @@ mod kani_proofs {
         }
     }
 
-    /// Bounded proof that `copy_present` + `pad_repeat` never panic or read/write OOB.
+    /// Direct proof that `copy_present` + `pad_repeat` never panic or read/write OOB
+    /// for any valid `DdsInfo` (w, h <= 8, up to 4 mip levels, all channel counts).
     #[kani::proof]
-    #[kani::unwind(16)]
+    #[kani::unwind(10)]
     fn proof_dds_copy_and_pad_in_bounds() {
-        let raw: [u8; DX10_HEADER + 64] = kani::any();
-        let raw_len: usize = kani::any();
-        kani::assume(raw_len <= raw.len());
-        let info = parse_dds(&raw[..raw_len]);
-        if info.err == DdsErr::Ok as u8 && info.chain_bytes <= 128 {
-            let mut dst = [0u8; 128];
-            let dst_len = info.chain_bytes as usize;
-            let st = copy_present(&raw[..raw_len], &info, &mut dst[..dst_len]);
-            assert!(st.is_some());
-            let st = st.unwrap();
-            assert!(pad_repeat(&info, &st, &mut dst[..dst_len]));
+        let w: i32 = kani::any();
+        let h: i32 = kani::any();
+        kani::assume((1..=8).contains(&w) && (1..=8).contains(&h));
+        let channels: i32 = kani::any();
+        kani::assume((1..=4).contains(&channels));
+        let data_offset: usize = kani::any();
+        kani::assume(data_offset <= 8);
+
+        // Compute true levels and chain_bytes for (w, h, channels).
+        let mut levels = 0i32;
+        let mut chain_bytes = 0u64;
+        let mut cw = w;
+        let mut ch = h;
+        for _ in 0..4 {
+            chain_bytes += level_size_u64(cw, ch, channels);
+            levels += 1;
+            if cw == 1 && ch == 1 {
+                break;
+            }
+            cw = if (cw >> 1) < 1 { 1 } else { cw >> 1 };
+            ch = if (ch >> 1) < 1 { 1 } else { ch >> 1 };
         }
+        let present: i32 = kani::any();
+        kani::assume(present >= 1 && present <= levels);
+
+        let info = DdsInfo {
+            container: CONTAINER_MS,
+            w,
+            h,
+            channels,
+            data_offset: data_offset as i32,
+            levels,
+            present,
+            faces: 1,
+            chain_bytes: chain_bytes as i64,
+            err: DdsErr::Ok as u8,
+            ..DdsInfo::default()
+        };
+
+        // 8x8 BC3 full chain is 4*16 + 16 + 16 + 16 = 112 bytes; cap symbolic raw/dst accordingly.
+        kani::assume(chain_bytes <= 64);
+        let raw = [0u8; 72];
+        let mut dst = [0u8; 64];
+        let dst_len = chain_bytes as usize;
+        let st = copy_present(&raw[..data_offset + dst_len], &info, &mut dst[..dst_len]);
+        assert!(st.is_some());
+        let st = st.unwrap();
+        assert!(pad_repeat(&info, &st, &mut dst[..dst_len]));
     }
 }

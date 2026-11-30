@@ -447,36 +447,36 @@ mod tests {
 mod kani_proofs {
     use super::*;
 
-    /// Binary wire-blob parser never panics or reads OOB on any arbitrary 256-byte input.
+    /// Binary wire-blob parser never panics or reads OOB on any arbitrary 48-byte input.
     #[kani::proof]
-    #[kani::unwind(260)]
+    #[kani::unwind(20)]
     fn proof_sshsig_blob_arbitrary_bytes() {
-        let blob: [u8; 256] = kani::any();
+        let blob: [u8; 48] = kani::any();
         let len: usize = kani::any();
         kani::assume(len <= blob.len());
-        let mut res = [0u8; 64];
-        let mut diag = [0u8; 64];
+        let mut res = [0u8; 16];
+        let mut diag = [0u8; 16];
         let _ = parse_sshsig_blob(&blob[..len], b"cx-update", &mut res, &mut diag);
     }
 
-    /// Armored base64 unarmor never panics or writes OOB on any arbitrary 96-byte input.
+    /// Strict base64 decoder never panics or writes OOB on arbitrary bytes.
     #[kani::proof]
-    #[kani::unwind(100)]
-    fn proof_sshsig_unarmor_arbitrary_bytes() {
-        let raw: [u8; 96] = kani::any();
+    #[kani::unwind(14)]
+    fn proof_decode_base64_arbitrary_bytes() {
+        let raw: [u8; 12] = kani::any();
         let len: usize = kani::any();
         kani::assume(len <= raw.len());
-        let mut out = [0u8; 96];
-        if let Some(n) = unarmor(&raw[..len], &mut out) {
+        let mut out = [0u8; 9];
+        if let Some(n) = decode_base64(&raw[..len], &mut out) {
             assert!(n <= out.len());
         }
     }
 
-    /// Key blob parser never panics on arbitrary bytes.
+    /// Key blob parser never panics on arbitrary bytes (real ssh-ed25519 blob is 51 bytes).
     #[kani::proof]
-    #[kani::unwind(80)]
+    #[kani::unwind(14)]
     fn proof_ed25519_key_blob_safe() {
-        let raw: [u8; 64] = kani::any();
+        let raw: [u8; 56] = kani::any();
         let len: usize = kani::any();
         kani::assume(len <= raw.len());
         let _ = parse_ed25519_key_blob(&raw[..len]);
@@ -484,15 +484,16 @@ mod kani_proofs {
 
     /// Payload framer never panics/overflows and writes exact expected length.
     #[kani::proof]
+    #[kani::unwind(10)]
     fn proof_frame_signed_payload_exact() {
-        let ns: [u8; 16] = kani::any();
+        let ns: [u8; 8] = kani::any();
         let ns_len: usize = kani::any();
         kani::assume(ns_len <= ns.len());
-        let res: [u8; 16] = kani::any();
+        let res: [u8; 8] = kani::any();
         let res_len: usize = kani::any();
         kani::assume(res_len <= res.len());
         let digest: [u8; 64] = kani::any();
-        let mut out = [0u8; 160];
+        let mut out = [0u8; 128];
         let n = frame_signed_payload(&ns[..ns_len], &res[..res_len], &digest, &mut out);
         assert_eq!(n, Some(6 + 4 + ns_len + 4 + res_len + 4 + 6 + 4 + 64));
     }

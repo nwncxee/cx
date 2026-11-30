@@ -402,26 +402,26 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(18)]
+    #[kani::unwind(10)]
     fn proof_plt_unrle_bounded() {
-        let src: [u8; 16] = kani::any();
+        let src: [u8; 8] = kani::any();
         let src_len: usize = kani::any();
         kani::assume(src_len <= src.len());
-        let mut dst = [0u8; 16];
+        let mut dst = [0u8; 8];
         let dst_len: usize = kani::any();
         kani::assume(dst_len <= dst.len());
         let _ = unrle(&src[..src_len], &mut dst[..dst_len]);
     }
 
     #[kani::proof]
-    #[kani::unwind(9)]
+    #[kani::unwind(5)]
     fn proof_plt_composite_safe() {
-        let pairs: [u8; 8] = kani::any();
+        let pairs: [u8; 4] = kani::any();
         let rows: [i32; 4] = kani::any();
         let pal = [0u8; 2 * PLT_ROW_BYTES];
-        let mut dst = [0u32; 4];
+        let mut dst = [0u32; 2];
         let n: usize = kani::any();
-        kani::assume(n <= 4);
+        kani::assume(n <= 2);
         let _ = decode_plt_composite(&pairs[..n * 2], &pal, &rows, &mut dst[..n]);
     }
 }

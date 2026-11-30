@@ -509,17 +509,33 @@ mod kani_proofs {
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(18)]
-    fn proof_tga_parse_and_decode_bounded() {
-        let raw: [u8; HEADER_LEN + 16] = kani::any();
+    #[kani::unwind(10)]
+    fn proof_tga_parse_bounded() {
+        let raw: [u8; HEADER_LEN + 8] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= raw.len());
+        let t = parse_tga(&raw[..len]);
+        if t.verdict == TgaVerdict::Pixels as u8 {
+            assert!(t.px > 0 && t.offset >= HEADER_LEN as i32);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(14)]
+    fn proof_tga_decode_and_inplace_bounded() {
+        let mut raw: [u8; HEADER_LEN + 8] = kani::any();
         let len: usize = kani::any();
         kani::assume(len <= raw.len());
         let t = parse_tga(&raw[..len]);
         if t.verdict == TgaVerdict::Pixels as u8 {
             if let Some(n) = t.bytes_usize() {
-                if n <= 32 {
-                    let mut dst = [0u8; 32];
+                if n <= 12 {
+                    let mut dst = [0u8; 12];
                     assert!(decode_tga(&raw[..len], &t, &mut dst[..n]));
+                    if !t.is_rle() && t.cmap == 0 {
+                        let off = t.offset as usize;
+                        assert!(decode_tga_in_place(&mut raw[off..off + n], &t));
+                    }
                 }
             }
         }

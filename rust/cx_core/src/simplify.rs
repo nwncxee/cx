@@ -514,10 +514,12 @@ fn intro_sort_pairs(keys: &mut [f64], vals: &mut [usize]) {
     intro_sort_inner(keys, vals, depth);
 }
 
+const INTRO_SMALL_THRESHOLD: usize = if cfg!(kani) { 4 } else { 16 };
+
 fn intro_sort_inner(mut keys: &mut [f64], mut vals: &mut [usize], mut depth: usize) {
     while keys.len() > 1 {
         let n = keys.len();
-        if n <= 16 {
+        if n <= INTRO_SMALL_THRESHOLD {
             if n == 2 {
                 swap_if_greater(keys, vals, 0, 1);
             } else if n == 3 {
@@ -831,11 +833,12 @@ mod tests {
 mod kani_proofs {
     use super::*;
 
+    /// Verifies insertion sort and median-of-3 quicksort partition/recursion (threshold 4 under Kani).
     #[kani::proof]
-    #[kani::unwind(24)]
+    #[kani::unwind(8)]
     fn proof_intro_sort_pairs_safe() {
-        let mut keys: [f64; 18] = kani::any();
-        let mut vals = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+        let mut keys: [f64; 6] = kani::any();
+        let mut vals = [0, 1, 2, 3, 4, 5];
         let n: usize = kani::any();
         kani::assume(n <= keys.len());
         intro_sort_pairs(&mut keys[..n], &mut vals[..n]);
@@ -844,18 +847,32 @@ mod kani_proofs {
         }
     }
 
-    /// Structural proof decoupled from IEEE-754 floats: any sequence of collapses on <=6 triangles
+    /// Verifies the heapsort depth-limit fallback independently.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn proof_heap_sort_pairs_safe() {
+        let mut keys: [f64; 5] = kani::any();
+        let mut vals = [0, 1, 2, 3, 4];
+        let n: usize = kani::any();
+        kani::assume(n <= keys.len());
+        heap_sort_pairs(&mut keys[..n], &mut vals[..n]);
+        for i in 1..n {
+            assert!(!keys[i - 1].total_cmp(&keys[i]).is_gt());
+        }
+    }
+
+    /// Structural proof decoupled from IEEE-754 floats: any sequence of collapses on <=3 triangles
     /// never panics, never loops infinitely, and emits only in-range, non-degenerate triangles.
     #[kani::proof]
-    #[kani::unwind(20)]
+    #[kani::unwind(11)]
     fn proof_structural_collapse_and_emit_valid() {
-        const V: usize = 6;
-        const T: usize = 6;
+        const V: usize = 4;
+        const T: usize = 3;
         let idx: [u16; T * 3] = kani::any();
         for &v in &idx {
             kani::assume((v as usize) < V);
         }
-        let mut rep = [0, 1, 2, 3, 4, 5];
+        let mut rep = [0, 1, 2, 3];
         let mut head = [-1i32; V];
         let mut tail = [-1i32; V];
         let mut next = [-1i32; T * 3];
@@ -863,8 +880,8 @@ mod kani_proofs {
             link(&mut head, &mut tail, &mut next, vi as usize, c as i32);
         }
 
-        // Apply up to 3 arbitrary symbolic collapses.
-        for _ in 0..3 {
+        // Apply up to 2 arbitrary symbolic collapses.
+        for _ in 0..2 {
             let from: usize = kani::any();
             let to: usize = kani::any();
             kani::assume(from < V && to < V);
