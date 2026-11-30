@@ -79,7 +79,10 @@ public sealed unsafe partial class AlloyRenderer
             // A slot's palette is a column seam-anim's pose step wrote on the game thread, so there is no part
             // chain to chase -- the slot carries the bone base it was given. A part whose pose step has not run
             // yet draws rigid, which is its rest pose, and `skin-nopose` on the period line says how often.
-            int given = SceneDb.PartBoneBase[_oDbPart[i]];
+            int rec = _oDbRecipe[i];
+            int given = rec >= 0 && (DrawRecipe.Flags(rec) & RecipeFlag.Skinned) != 0
+                        && MeshArena.IsSkinned(MeshArena.PubFormat(DrawRecipe.Range(rec)))
+                      ? SceneDb.PartBoneBase[_oDbPart[i]] : -1;
             // Both are ABSOLUTE bone indices: the slot they name is what a reclaim could free, and a DB slot
             // refuses that by owner anyway (it is seam-anim's to release).
             if (given < 0) { Counters._skinNoPose++; if (prev >= 0) FreeBoneSlot(prev / BoneCount); continue; }
