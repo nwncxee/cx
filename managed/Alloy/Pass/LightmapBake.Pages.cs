@@ -13,12 +13,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>Pure: pool pages for a budget of <paramref name="vramMib"/>, at most a quarter of the card and what
     /// its free memory leaves past <see cref="VramReserveMiB"/> (either 0 = unknown), 1..<see cref="MaxPages"/>.</summary>
     internal static int PoolPages(int vramMib, long totalMib, long freeMib)
-    {
-        long mib = vramMib;
-        if (totalMib > 0) mib = Math.Min(mib, totalMib / 4);
-        if (freeMib > 0) mib = Math.Min(mib, freeMib - Math.Max(VramReserveMiB, totalMib / 8));
-        return (int)Math.Clamp(mib / PageMiB, 1, MaxPages);
-    }
+        => cxrs_lm_pool_pages(vramMib, totalMib, freeMib);
 
     /// <summary>Free VRAM, MiB, the pool must leave for what streams in after it: a high-asset server's textures
     /// arrive with each creature, long after the bake. The larger of this and an eighth of the card.</summary>
@@ -34,10 +29,7 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Pages up to the last one holding a placed rect (an evicted fine page leaves a hole below it).</summary>
-    private static int PagesUsed
-    {
-        get { int n = MaxPages; while (n > 0 && _pageClass[n - 1] == 0) n--; return n; }
-    }
+    private static int PagesUsed => cxrs_lm_packer_pages_used(_packer);
 
     // ---------------------------------------------------------------------------------------------------
     // The pass's own frame accounting.

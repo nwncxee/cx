@@ -3,9 +3,12 @@
 extern crate alloc;
 
 pub mod content_pool;
+pub mod db_table;
 #[cfg(not(verus_keep_ghost))]
 pub mod dds;
 pub mod dirty_spans;
+pub mod lightmap_pack;
+pub mod model_cache;
 #[cfg(not(verus_keep_ghost))]
 pub mod plt;
 #[cfg(not(verus_keep_ghost))]

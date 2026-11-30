@@ -131,7 +131,10 @@ public static partial class ModelCache
     /// <summary>Every fixture model's recipes and the cache let go, and every fixture texture's idle slot retired.</summary>
     private static void Reset(List<string> tex)
     {
-        foreach (Slot s in _table.ToArray()) DrawRecipe.Forget(s.Def);
+        int n = Resident;
+        var defs = new ModelDef[n];
+        for (int i = 0; i < n; i++) defs[i] = SortedDef(i);
+        foreach (ModelDef d in defs) DrawRecipe.Forget(d);
         Clear();
         DrawRecipe.Pump();
         DrawRecipe.Pump();

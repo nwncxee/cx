@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 
 namespace CX.Alloy.Db;
@@ -88,58 +89,91 @@ public enum SeamFlag : uint
     Composed = 1 << 17,
 }
 
-/// <summary>The generation/free-list core every <see cref="SceneDb"/> table shares. Index 0 is reserved so a
-/// zero handle is null; a freed slot's generation is bumped at free, never at reuse, so a handle taken before
-/// the free is dead the moment it happens.</summary>
-public sealed class DbTable
+/// <summary>The generation/free-list core every <see cref="SceneDb"/> table shares (backed by Verus-verified
+/// <c>cxrs</c>). Index 0 is reserved so a zero handle is null; generations advance on free, and single slots share
+/// the high-water cursor with power-of-two ranges so neither can overlap the other.</summary>
+public sealed unsafe class DbTable : IDisposable
 {
-    private uint[] _gen;
-    private int[] _freeNext;
-    private int _freeHead = -1, _high = 1;
-    private Dirty[] _dirty;
-    private int[] _dirtyList;
-    private int _dirtyN;
-    private long[] _markAt;
-    private long _markClock;
+    [DllImport("cxrs")]
+    private static extern IntPtr cxrs_db_table_new(int cap);
+    [DllImport("cxrs")]
+    private static extern void cxrs_db_table_free(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_high(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_live(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_range_held(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern uint cxrs_db_table_gen_at(IntPtr t, int i);
+    [DllImport("cxrs")]
+    private static extern uint cxrs_db_table_alloc(IntPtr t, uint* genOut);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_free_id(IntPtr t, uint id, uint* genOut);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_alloc_range(IntPtr t, int count, int* firstOut, uint* gensOut);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_free_range(IntPtr t, int first, uint* gensOut, int gensCap);
+    [DllImport("cxrs")]
+    private static extern void cxrs_db_table_trim_ranges(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern void cxrs_db_table_mark(IntPtr t, int i, uint d);
+    [DllImport("cxrs")]
+    private static extern long cxrs_db_table_mark_clock(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern long cxrs_db_table_mark_at(IntPtr t, int i);
+    [DllImport("cxrs")]
+    private static extern uint cxrs_db_table_dirty_at(IntPtr t, int i);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_dirty_count(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_dirty_index(IntPtr t, int k);
+    [DllImport("cxrs")]
+    private static extern int cxrs_db_table_dirty_takes(IntPtr t);
+    [DllImport("cxrs")]
+    private static extern void cxrs_db_table_take_dirty(IntPtr t);
+
+    private readonly uint[] _gen;
+    private IntPtr _tbl;
 
     public DbTable(int capacity)
     {
         _gen = new uint[capacity];
-        _freeNext = new int[capacity];
-        _dirty = new Dirty[capacity];
-        _dirtyList = new int[capacity];
-        _markAt = new long[capacity];
+        _tbl = cxrs_db_table_new(capacity);
+    }
+
+    ~DbTable() => Dispose();
+
+    /// <summary>Release the native table backing this instance.</summary>
+    public void Dispose()
+    {
+        IntPtr p = _tbl;
+        if (p == IntPtr.Zero) return;
+        _tbl = IntPtr.Zero;
+        cxrs_db_table_free(p);
+        GC.SuppressFinalize(this);
     }
 
     public int Capacity => _gen.Length;
     /// <summary>One past the highest index ever handed out: a dense walk's bound.</summary>
-    public int High => _high;
-    public int Live { get; private set; }
+    public int High => cxrs_db_table_high(_tbl);
+    public int Live => cxrs_db_table_live(_tbl);
 
     /// <summary>Allocate a slot, or null when the table is full (the caller logs and refuses; never a quiet drop).</summary>
     public DbId Alloc()
     {
-        int i;
-        if (_freeHead >= 0) { i = _freeHead; _freeHead = _freeNext[i]; }
-        else if (_high < _gen.Length) i = _high++;
-        else return default;
-        _gen[i] |= 1u << 31;
-        Live++;
-        Mark(i, Dirty.Created);
-        return DbId.Make(i, _gen[i] & 0xFFF);
+        uint g;
+        uint id = cxrs_db_table_alloc(_tbl, &g);
+        if (id == 0) return default;
+        _gen[(int)(id & DbId.IndexMask)] = g;
+        return new DbId(id);
     }
 
     /// <summary>Free a live slot: the generation moves on now, so every outstanding handle to it is dead.</summary>
     public void Free(DbId id)
     {
-        if (!Valid(id)) return;
-        int i = id.Index;
-        _gen[i] = (_gen[i] + 1) & 0xFFF;
-        if ((_gen[i] & 0xFFF) == 0) _gen[i] = 1;
-        _freeNext[i] = _freeHead;
-        _freeHead = i;
-        Live--;
-        Mark(i, Dirty.Destroyed);
+        uint g;
+        if (cxrs_db_table_free_id(_tbl, id.Value, &g) != 0) _gen[id.Index] = g;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -150,122 +184,34 @@ public sealed class DbTable
         return i != 0 && (g & (1u << 31)) != 0 && (g & 0xFFF) == id.Gen;
     }
 
-    // ---- contiguous ranges ----
-    // A table whose records are allocated as a RANGE (the part table: SceneDb.PartParent is an absolute
-    // index by contract) allocates them HERE, from the same _high cursor Alloc() uses. That is the whole
-    // point: when the range allocator kept its own cursor, Alloc() handed out _high++ indices inside chunks
-    // the range allocator would later hand out again, and the second claim failed -- "the part table already
-    // holds 8884..8885" at the first GUI build. One table, one cursor, no overlap by construction.
-
-    /// <summary>Size classes for a chunk: 1, 2, 4 ... 65536 slots. ponytail: a model with more nodes than
-    /// that does not exist; a run past it is a refusal the caller logs, not a clamp.</summary>
-    private const int RangeClasses = 17;
-    private List<int>[]? _rangeFree;
-    /// <summary>Chunk capacity by first index; 0 for an index that is not a chunk head.</summary>
-    private int[]? _rangeCap;
-    private int _rangeHeld;
-
-    /// <summary>Allocate <paramref name="count"/> CONTIGUOUS live slots and hand back the first index. The
-    /// chunk is rounded up to a power of two (at most 2x waste) and comes from a size-class free list or from
-    /// this table's own cursor, so it can never overlap a slot <see cref="Alloc"/> handed out.
-    /// <para>False = the table is full or the run is past the biggest class; the caller logs and refuses.</para></summary>
+    /// <summary>Allocate <paramref name="count"/> contiguous live slots from a power-of-two chunk sharing the
+    /// single-slot cursor. False when the table is full or the run is past the biggest size class.</summary>
     public bool AllocRange(int count, out int first)
     {
         first = 0;
         if (count <= 0) return false;
-        _rangeFree ??= NewRangeBins();
-        _rangeCap ??= new int[_gen.Length];
-        int c = ClassOf(count);
-        if (c >= RangeClasses) return false;
-        int cap = 1 << c;
-        List<int> bin = _rangeFree[c];
-        if (bin.Count > 0)
-        {
-            first = bin[^1];
-            bin.RemoveAt(bin.Count - 1);
-        }
-        else
-        {
-            if (_high + cap > _gen.Length) return false;
-            first = _high;
-            _high += cap;
-            _rangeCap[first] = cap;
-        }
-        for (int i = first; i < first + count; i++)
-        {
-            _gen[i] |= 1u << 31;
-            if ((_gen[i] & 0xFFF) == 0) _gen[i] |= 1;
-            Live++;
-            Mark(i, Dirty.Created);
-        }
-        _rangeHeld += cap;
+        int f;
+        if (cxrs_db_table_alloc_range(_tbl, count, &f, null) == 0) return false;
+        first = f;
+        for (int i = f; i < f + count; i++) _gen[i] = cxrs_db_table_gen_at(_tbl, i);
         return true;
     }
 
-    /// <summary>Release a run from <see cref="AllocRange"/>: every slot's generation moves on NOW, so a
-    /// handle taken before this is dead, each is marked destroyed for the consumers' dirty walk, and the
-    /// chunk goes back to its size class.</summary>
+    /// <summary>Release a run from <see cref="AllocRange"/>: every slot's generation advances now, each is marked
+    /// destroyed, and the chunk returns to <see cref="High"/> or its size-class bin.</summary>
     public void FreeRange(int first, int count)
     {
-        if (_rangeCap == null || first <= 0 || first >= _rangeCap.Length) return;
-        int cap = _rangeCap[first];
+        int cap = cxrs_db_table_free_range(_tbl, first, null, 0);
         if (cap <= 0) return;
-        for (int i = first; i < first + count && i < _gen.Length; i++)
-        {
-            if ((_gen[i] & (1u << 31)) == 0) continue;
-            Mark(i, Dirty.Destroyed);
-            _gen[i] = (_gen[i] + 1) & 0xFFF;
-            if ((_gen[i] & 0xFFF) == 0) _gen[i] = 1;
-            Live--;
-        }
-        _rangeHeld -= cap;
-        // a chunk at the very top goes straight back to the cursor, so a build/free cycle at one size never
-        // walks it up
-        if (first + cap == _high) { _high = first; _rangeCap[first] = 0; return; }
-        _rangeFree![ClassOf(cap)].Add(first);
+        for (int i = first; i < first + cap; i++) _gen[i] = cxrs_db_table_gen_at(_tbl, i);
     }
 
     /// <summary>Give every free chunk that touches the top back to the cursor, repeatedly. The area edge;
     /// it moves nothing.</summary>
-    public void TrimRanges()
-    {
-        if (_rangeFree == null || _rangeCap == null) return;
-        bool again = true;
-        while (again)
-        {
-            again = false;
-            for (int c = 0; c < RangeClasses; c++)
-            {
-                List<int> bin = _rangeFree[c];
-                for (int k = bin.Count - 1; k >= 0; k--)
-                    if (bin[k] + (1 << c) == _high)
-                    {
-                        _high = bin[k];
-                        _rangeCap[bin[k]] = 0;
-                        bin.RemoveAt(k);
-                        again = true;
-                    }
-            }
-        }
-    }
+    public void TrimRanges() => cxrs_db_table_trim_ranges(_tbl);
 
     /// <summary>Slots held by live chunks, including each chunk's rounding waste.</summary>
-    public int RangeHeld => _rangeHeld;
-
-    private static List<int>[] NewRangeBins()
-    {
-        var a = new List<int>[RangeClasses];
-        for (int i = 0; i < RangeClasses; i++) a[i] = new List<int>();
-        return a;
-    }
-
-    /// <summary>Smallest power of two at or above <paramref name="n"/>, as its class index.</summary>
-    private static int ClassOf(int n)
-    {
-        int c = 0;
-        while (c < RangeClasses && (1 << c) < n) c++;
-        return c;
-    }
+    public int RangeHeld => cxrs_db_table_range_held(_tbl);
 
     /// <summary>True for an allocated slot (a dense walk's test).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -276,39 +222,24 @@ public sealed class DbTable
     /// <summary>OR <paramref name="d"/> into slot <paramref name="i"/>'s dirty set; the first bit since the last
     /// <see cref="TakeDirty"/> appends it to the dirty list.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Mark(int i, Dirty d)
-    {
-        if (_dirty[i] == Dirty.None) _dirtyList[_dirtyN++] = i;
-        _dirty[i] |= d;
-        _markAt[i] = ++_markClock;
-    }
+    public void Mark(int i, Dirty d) => cxrs_db_table_mark(_tbl, i, (uint)d);
 
-    /// <summary>A monotonic stamp per MARK, so "was this slot marked since I last looked at it" is one compare:
-    /// the dirty BITS do not change when an already-set bit is re-OR'd and the list does not grow, so neither
-    /// answers it. The clock is the TABLE's, so one reader stamp is valid against every slot. GAME THREAD ONLY
-    /// (ADR 0028 section 5): the increment is a plain <c>++</c>, and every reader runs on that thread too.</summary>
-    public long MarkClock => _markClock;
+    /// <summary>A monotonic stamp per mark on the game thread so readers can test change with one compare.</summary>
+    public long MarkClock => cxrs_db_table_mark_clock(_tbl);
     /// <inheritdoc cref="MarkClock"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public long MarkAt(int i) => _markAt[i];
+    public long MarkAt(int i) => cxrs_db_table_mark_at(_tbl, i);
 
-    public Dirty DirtyAt(int i) => _dirty[i];
-    public int DirtyCount => _dirtyN;
-    public int DirtyIndex(int k) => _dirtyList[k];
-    /// <summary>How many times <see cref="TakeDirty"/> has run: a reader's cursor into the list is only good while
-    /// this is unchanged, because the list can refill past its old length between two reads.</summary>
-    public int DirtyTakes => _takes;
+    public Dirty DirtyAt(int i) => (Dirty)cxrs_db_table_dirty_at(_tbl, i);
+    public int DirtyCount => cxrs_db_table_dirty_count(_tbl);
+    public int DirtyIndex(int k) => cxrs_db_table_dirty_index(_tbl, k);
+    /// <summary>How many times <see cref="TakeDirty"/> has run: a reader's cursor is valid while unchanged.</summary>
+    public int DirtyTakes => cxrs_db_table_dirty_takes(_tbl);
     /// <summary>The list's position as one value (takes, length): equal means nothing was marked since.</summary>
-    public long DirtyMark => ((long)_takes << 32) | (uint)_dirtyN;
-    private int _takes;
+    public long DirtyMark => ((long)DirtyTakes << 32) | (uint)DirtyCount;
 
     /// <summary>Close the frame's dirty set: the consumer has visited <see cref="DirtyIndex"/>(0..<see cref="DirtyCount"/>).</summary>
-    public void TakeDirty()
-    {
-        for (int k = 0; k < _dirtyN; k++) _dirty[_dirtyList[k]] = Dirty.None;
-        _dirtyN = 0;
-        _takes++;
-    }
+    public void TakeDirty() => cxrs_db_table_take_dirty(_tbl);
 }
 
 /// <summary>ADR 0028: <b>CX's scene database</b> -- struct-of-arrays tables indexed by <see cref="DbId"/>,

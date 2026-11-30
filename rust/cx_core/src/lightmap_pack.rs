@@ -1,0 +1,835 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PAGE_SIZE: i32 = 4096;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_PAGES: usize = 32;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GUTTER: i32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const BLOCK: i32 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const PAGE_MIB: i64 = 96;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const VRAM_RESERVE_MIB: i64 = 1024;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_AREA_HALVE: i32 = 4;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CLASS_NONE: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CLASS_BASE: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CLASS_FINE: u8 = 2;
+
+/// Output of a successful `ShelfPacker::place` call.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceOutcome {
+    pub placed: u8,
+    pub page: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Verified 2D shelf-packer state over `MAX_PAGES` atlas pages with strict baseline/fine class
+/// separation and 4x4 compressed-block alignment.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShelfPacker {
+    pub shelf_x: [i32; MAX_PAGES],
+    pub shelf_y: [i32; MAX_PAGES],
+    pub shelf_h: [i32; MAX_PAGES],
+    pub page_class: [u8; MAX_PAGES],
+    pub pack_page: i32,
+    pub fine_page: i32,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    #[verifier::external_type_specification]
+    pub struct ExPlaceOutcome(PlaceOutcome);
+
+    #[verifier::external_type_specification]
+    pub struct ExShelfPacker(ShelfPacker);
+
+    /// Ghost representation of a live rect cell placed by `ShelfPacker`.
+    pub ghost struct SpecPlacedRect {
+        pub page: int,
+        pub cls: u8,
+        pub cx: int,
+        pub cy: int,
+        pub cw: int,
+        pub ch: int,
+    }
+
+    pub open spec fn rect_valid_in_page(r: SpecPlacedRect) -> bool {
+        0 <= r.page < MAX_PAGES as int
+        && (r.cls == CLASS_BASE || r.cls == CLASS_FINE)
+        && 0 <= r.cx && r.cw > 0 && r.cx + r.cw <= PAGE_SIZE as int
+        && 0 <= r.cy && r.ch > 0 && r.cy + r.ch <= PAGE_SIZE as int
+        && r.cx % (BLOCK as int) == 0
+        && r.cy % (BLOCK as int) == 0
+        && r.cw % (BLOCK as int) == 0
+        && r.ch % (BLOCK as int) == 0
+    }
+
+    pub open spec fn rects_disjoint(a: SpecPlacedRect, b: SpecPlacedRect) -> bool {
+        a.page != b.page
+        || a.cx + a.cw <= b.cx
+        || b.cx + b.cw <= a.cx
+        || a.cy + a.ch <= b.cy
+        || b.cy + b.ch <= a.cy
+    }
+
+    pub open spec fn rect_in_consumed_region(p: &ShelfPacker, r: SpecPlacedRect) -> bool {
+        rect_valid_in_page(r)
+        && p.page_class@[r.page] == r.cls
+        && (
+            (r.cy + r.ch <= p.shelf_y@[r.page] as int)
+            || (
+                r.cy == p.shelf_y@[r.page] as int
+                && r.ch <= p.shelf_h@[r.page] as int
+                && r.cx + r.cw <= p.shelf_x@[r.page] as int
+            )
+        )
+    }
+
+    pub open spec fn packer_wf(p: &ShelfPacker) -> bool {
+        0 <= p.pack_page <= MAX_PAGES as i32
+        && 0 <= p.fine_page <= MAX_PAGES as i32
+        && (forall|i: int|
+            #![trigger p.page_class@[i]]
+            #![trigger p.shelf_x@[i]]
+            #![trigger p.shelf_y@[i]]
+            #![trigger p.shelf_h@[i]]
+            0 <= i < MAX_PAGES as int ==> {
+                let sx = p.shelf_x@[i] as int;
+                let sy = p.shelf_y@[i] as int;
+                let sh = p.shelf_h@[i] as int;
+                let cls = p.page_class@[i];
+                (cls == CLASS_NONE || cls == CLASS_BASE || cls == CLASS_FINE)
+                && 0 <= sx <= PAGE_SIZE as int
+                && 0 <= sy
+                && 0 <= sh
+                && sy + sh <= PAGE_SIZE as int
+                && sx % (BLOCK as int) == 0
+                && sy % (BLOCK as int) == 0
+                && sh % (BLOCK as int) == 0
+                && (cls == CLASS_NONE ==> sx == 0 && sy == 0 && sh == 0)
+            })
+    }
+
+    /// Inductive 2D geometric invariant over all currently live placed rects:
+    /// every rect is valid, block-aligned, matches its page's class, sits in the page's consumed
+    /// shelf region, and is pairwise 2D disjoint from every other live rect.
+    pub open spec fn placed_rects_wf(p: &ShelfPacker, rects: Seq<SpecPlacedRect>) -> bool {
+        packer_wf(p)
+        && (forall|i: int| 0 <= i < rects.len() ==> rect_in_consumed_region(p, #[trigger] rects[i]))
+        && (forall|i: int, j: int| 0 <= i < j < rects.len() ==> rects_disjoint(rects[i], rects[j]))
+    }
+
+    pub open spec fn spec_cell(n: int) -> int {
+        ((n + 2 * (GUTTER as int) + (BLOCK as int) - 1) / (BLOCK as int)) * (BLOCK as int)
+    }
+
+    pub open spec fn spec_halve_divisor(h: int) -> int
+        decreases h,
+    {
+        if h <= 0 {
+            1
+        } else {
+            4 * spec_halve_divisor(h - 1)
+        }
+    }
+}
+
+/// Side of a rect's block-aligned cell: the rect plus a 2-texel gutter on each side, rounded up
+/// to a multiple of `BLOCK` (4).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= n <= PAGE_SIZE - 2 * GUTTER,
+    ensures
+        r as int == spec_cell(n as int),
+        r >= n + 2 * GUTTER,
+        r < n + 2 * GUTTER + BLOCK,
+        r % BLOCK == 0,
+        r >= BLOCK,
+        r <= PAGE_SIZE,
+))]
+pub fn cell(n: i32) -> i32 {
+    ((n + 2 * GUTTER + BLOCK - 1) / BLOCK) * BLOCK
+}
+
+/// Pool page count for a budget of `vram_mib`, capped at a quarter of `total_mib` and what
+/// `free_mib` leaves past `max(VRAM_RESERVE_MIB, total_mib / 8)` (0 = unknown), clamped to
+/// `1..=MAX_PAGES`. Overflow-free for all `i32`/`i64`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        1 <= r <= MAX_PAGES as i32,
+        total_mib > 0 && ((total_mib as int) / 4) / (PAGE_MIB as int) >= 1 ==> (r as int) <= ((total_mib as int) / 4) / (PAGE_MIB as int),
+        vram_mib >= PAGE_MIB as i32 && total_mib <= 0 && free_mib <= 0 ==> (
+            r as int == if (vram_mib as int) / (PAGE_MIB as int) > MAX_PAGES as int {
+                MAX_PAGES as int
+            } else {
+                (vram_mib as int) / (PAGE_MIB as int)
+            }
+        ),
+))]
+pub fn pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64) -> i32 {
+    let mut mib: i64 = vram_mib as i64;
+    if total_mib > 0 {
+        let quarter = total_mib / 4;
+        if quarter < mib {
+            mib = quarter;
+        }
+    }
+    if free_mib > 0 {
+        let eighth = total_mib / 8;
+        let reserve = if VRAM_RESERVE_MIB > eighth {
+            VRAM_RESERVE_MIB
+        } else {
+            eighth
+        };
+        let avail = free_mib - reserve;
+        if avail < mib {
+            mib = avail;
+        }
+    }
+    let pages = mib / PAGE_MIB;
+    if pages < 1 {
+        1
+    } else if pages > MAX_PAGES as i64 {
+        MAX_PAGES as i32
+    } else {
+        pages as i32
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        0 <= h <= MAX_AREA_HALVE,
+    ensures
+        r as int == spec_halve_divisor(h as int),
+        1 <= r <= 256,
+))]
+fn halve_divisor(h: i32) -> i64 {
+    let r = match h {
+        0 => 1,
+        1 => 4,
+        2 => 16,
+        3 => 64,
+        _ => 256,
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal_with_fuel(spec_halve_divisor, 6);
+    }
+    r
+}
+
+/// Halvings (0..=MAX_AREA_HALVE - area_halve) needed to fit the area's baseline texel demand under
+/// `cap`. When `placed > 0`, both placed and new rects repack together so `(placed + demand)`
+/// shrinks together. Overflow-free for all non-negative inputs.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        placed >= 0,
+        demand >= 0,
+        0 <= area_halve <= MAX_AREA_HALVE,
+    ensures
+        0 <= r <= MAX_AREA_HALVE - area_halve,
+        area_halve + r < MAX_AREA_HALVE ==> ({
+            let total: int = if placed > 0 {
+                if (placed as int) + (demand as int) > i64::MAX as int {
+                    i64::MAX as int
+                } else {
+                    (placed as int) + (demand as int)
+                }
+            } else {
+                demand as int
+            };
+            total / spec_halve_divisor(r as int) <= cap as int
+        }),
+))]
+pub fn halves(placed: i64, demand: i64, cap: i64, area_halve: i32) -> i32 {
+    let total: i64 = if placed > 0 {
+        if demand > i64::MAX - placed {
+            i64::MAX
+        } else {
+            placed + demand
+        }
+    } else {
+        demand
+    };
+    let mut halve: i32 = 0;
+    while area_halve + halve < MAX_AREA_HALVE {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                0 <= area_halve <= MAX_AREA_HALVE,
+                0 <= halve,
+                halve <= MAX_AREA_HALVE - area_halve,
+                total >= 0,
+                total as int == if placed > 0 {
+                    if (placed as int) + (demand as int) > i64::MAX as int {
+                        i64::MAX as int
+                    } else {
+                        (placed as int) + (demand as int)
+                    }
+                } else {
+                    demand as int
+                },
+            ]);
+            verus_builtin::decreases(MAX_AREA_HALVE - area_halve - halve);
+        });
+        if total / halve_divisor(halve) <= cap {
+            return halve;
+        }
+        halve += 1;
+    }
+    halve
+}
+
+/// Construct a fresh, empty `ShelfPacker`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(p =>
+    ensures
+        packer_wf(&p),
+        placed_rects_wf(&p, Seq::empty()),
+        p.pack_page == 0,
+        p.fine_page == 0,
+        forall|i: int| 0 <= i < MAX_PAGES as int ==> p.page_class@[i] == CLASS_NONE,
+))]
+pub fn new_shelf_packer() -> ShelfPacker {
+    ShelfPacker {
+        shelf_x: [0; MAX_PAGES],
+        shelf_y: [0; MAX_PAGES],
+        shelf_h: [0; MAX_PAGES],
+        page_class: [CLASS_NONE; MAX_PAGES],
+        pack_page: 0,
+        fine_page: 0,
+    }
+}
+
+impl ShelfPacker {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn new() -> Self {
+        new_shelf_packer()
+    }
+
+    /// Clear all pages and cursors back to empty.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        ensures
+            packer_wf(final(self)),
+            placed_rects_wf(final(self), Seq::empty()),
+            final(self).pack_page == 0,
+            final(self).fine_page == 0,
+            forall|i: int| 0 <= i < MAX_PAGES as int ==> final(self).page_class@[i] == CLASS_NONE,
+    ))]
+    pub fn clear(&mut self) {
+        let mut i: usize = 0;
+        while i < MAX_PAGES {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    i <= MAX_PAGES,
+                    forall|j: int| 0 <= j < i as int ==> (
+                        self.shelf_x@[j] == 0
+                        && self.shelf_y@[j] == 0
+                        && self.shelf_h@[j] == 0
+                        && self.page_class@[j] == CLASS_NONE
+                    ),
+                ]);
+                verus_builtin::decreases(MAX_PAGES - i);
+            });
+            self.shelf_x[i] = 0;
+            self.shelf_y[i] = 0;
+            self.shelf_h[i] = 0;
+            self.page_class[i] = CLASS_NONE;
+            i += 1;
+        }
+        self.pack_page = 0;
+        self.fine_page = 0;
+    }
+
+    /// Validate and load a snapshot (e.g. from an on-disk `AreaPlan`). Rejects malformed state so
+    /// untrusted files can never violate `packer_wf`.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+        requires
+            packer_wf(old(self)),
+        ensures
+            packer_wf(final(self)),
+            !ok ==> *final(self) == *old(self),
+            ok ==> *final(self) == *src,
+    ))]
+    pub fn restore_checked(&mut self, src: &ShelfPacker) -> bool {
+        if src.pack_page < 0
+            || src.pack_page > MAX_PAGES as i32
+            || src.fine_page < 0
+            || src.fine_page > MAX_PAGES as i32
+        {
+            return false;
+        }
+        let mut i: usize = 0;
+        while i < MAX_PAGES {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    packer_wf(self),
+                    *self == *old(self),
+                    i <= MAX_PAGES,
+                    0 <= src.pack_page <= MAX_PAGES as i32,
+                    0 <= src.fine_page <= MAX_PAGES as i32,
+                    forall|j: int|
+                        #![trigger src.page_class@[j]]
+                        #![trigger src.shelf_x@[j]]
+                        #![trigger src.shelf_y@[j]]
+                        #![trigger src.shelf_h@[j]]
+                        0 <= j < i as int ==> {
+                        let sx = src.shelf_x@[j] as int;
+                        let sy = src.shelf_y@[j] as int;
+                        let sh = src.shelf_h@[j] as int;
+                        let cls = src.page_class@[j];
+                        (cls == CLASS_NONE || cls == CLASS_BASE || cls == CLASS_FINE)
+                        && 0 <= sx <= PAGE_SIZE as int
+                        && 0 <= sy
+                        && 0 <= sh
+                        && sy + sh <= PAGE_SIZE as int
+                        && sx % (BLOCK as int) == 0
+                        && sy % (BLOCK as int) == 0
+                        && sh % (BLOCK as int) == 0
+                        && (cls == CLASS_NONE ==> sx == 0 && sy == 0 && sh == 0)
+                    },
+                ]);
+                verus_builtin::decreases(MAX_PAGES - i);
+            });
+            let cls = src.page_class[i];
+            let sx = src.shelf_x[i];
+            let sy = src.shelf_y[i];
+            let sh = src.shelf_h[i];
+            if cls != CLASS_NONE && cls != CLASS_BASE && cls != CLASS_FINE {
+                return false;
+            }
+            if sx < 0 || sx > PAGE_SIZE || sy < 0 || sh < 0 || sy > PAGE_SIZE - sh {
+                return false;
+            }
+            if sx % BLOCK != 0 || sy % BLOCK != 0 || sh % BLOCK != 0 {
+                return false;
+            }
+            if cls == CLASS_NONE && (sx != 0 || sy != 0 || sh != 0) {
+                return false;
+            }
+            i += 1;
+        }
+        *self = *src;
+        true
+    }
+
+    /// Re-open an evicted page `p` and pull both cursors back to `min(cursor, p)` so either class
+    /// can claim it next. Preserves `placed_rects_wf` for all rects on other pages.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        requires
+            packer_wf(old(self)),
+            0 <= page < MAX_PAGES as i32,
+        ensures
+            packer_wf(final(self)),
+            final(self).page_class@[page as int] == CLASS_NONE,
+            final(self).shelf_x@[page as int] == 0,
+            final(self).shelf_y@[page as int] == 0,
+            final(self).shelf_h@[page as int] == 0,
+            final(self).pack_page <= page,
+            final(self).fine_page <= page,
+            forall|i: int| 0 <= i < MAX_PAGES as int && i != page as int ==> (
+                final(self).page_class@[i] == old(self).page_class@[i]
+                && final(self).shelf_x@[i] == old(self).shelf_x@[i]
+                && final(self).shelf_y@[i] == old(self).shelf_y@[i]
+                && final(self).shelf_h@[i] == old(self).shelf_h@[i]
+            ),
+            forall|rects: Seq<SpecPlacedRect>|
+                placed_rects_wf(old(self), rects) ==>
+                    placed_rects_wf(final(self), rects.filter(|r: SpecPlacedRect| r.page != page as int)),
+    ))]
+    pub fn evict_page(&mut self, page: i32) {
+        let p = page as usize;
+        self.shelf_y[p] = 0;
+        self.shelf_h[p] = 0;
+        self.shelf_x[p] = 0;
+        self.page_class[p] = CLASS_NONE;
+        if page < self.fine_page {
+            self.fine_page = page;
+        }
+        if page < self.pack_page {
+            self.pack_page = page;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert forall|rects: Seq<SpecPlacedRect>|
+                placed_rects_wf(old(self), rects) implies
+                    placed_rects_wf(self, rects.filter(|r: SpecPlacedRect| r.page != page as int)) by {
+                let pred = |r: SpecPlacedRect| r.page != page as int;
+                let kept = rects.filter(pred);
+                assert forall|i: int| 0 <= i < kept.len() implies rect_in_consumed_region(self, kept[i]) by {
+                    lemma_filter_elem_in_orig(rects, pred, i);
+                    let orig = choose|k: int| 0 <= k < rects.len() && rects[k] == kept[i] && pred(rects[k]);
+                    assert(rect_in_consumed_region(old(self), rects[orig]));
+                }
+                assert forall|i: int, j: int| 0 <= i < j < kept.len() implies rects_disjoint(kept[i], kept[j]) by {
+                    lemma_filter_pair_distinct(rects, pred, i, j);
+                }
+            }
+        }
+    }
+
+    /// Number of pages up to the last non-empty page (`0..=MAX_PAGES`).
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(n =>
+        requires
+            packer_wf(self),
+        ensures
+            0 <= n <= MAX_PAGES as i32,
+            forall|i: int| n as int <= i < MAX_PAGES as int ==> self.page_class@[i] == CLASS_NONE,
+            n > 0 ==> self.page_class@[n as int - 1] != CLASS_NONE,
+    ))]
+    pub fn pages_used(&self) -> i32 {
+        let mut n: usize = MAX_PAGES;
+        while n > 0 && self.page_class[n - 1] == CLASS_NONE {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    n <= MAX_PAGES,
+                    forall|i: int| n as int <= i < MAX_PAGES as int ==> self.page_class@[i] == CLASS_NONE,
+                ]);
+                verus_builtin::decreases(n);
+            });
+            n -= 1;
+        }
+        n as i32
+    }
+
+    /// Place a rect of texel size `(w, h)` and page class `cls` (`CLASS_BASE` or `CLASS_FINE`)
+    /// within `0..layers`. Proves that any placed cell is 4x4 block-aligned, strictly inside
+    /// `[0, PAGE_SIZE)^2`, matches `page_class[page] == cls`, and is 2D disjoint from every
+    /// previously placed live rect.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(out =>
+        requires
+            packer_wf(old(self)),
+            cls == CLASS_BASE || cls == CLASS_FINE,
+            0 <= layers <= MAX_PAGES as i32,
+            0 <= w <= PAGE_SIZE - 2 * GUTTER,
+            0 <= h <= PAGE_SIZE - 2 * GUTTER,
+        ensures
+            packer_wf(final(self)),
+            out.placed == 0u8 || out.placed == 1u8,
+            out.placed == 1u8 ==> ({
+                let cw = spec_cell(w as int);
+                let ch = spec_cell(h as int);
+                let nr = SpecPlacedRect {
+                    page: out.page as int,
+                    cls,
+                    cx: (out.x as int) - (GUTTER as int),
+                    cy: (out.y as int) - (GUTTER as int),
+                    cw,
+                    ch,
+                };
+                0 <= out.page < layers
+                && final(self).page_class@[out.page as int] == cls
+                && rect_in_consumed_region(final(self), nr)
+                && (forall|rects: Seq<SpecPlacedRect>|
+                    placed_rects_wf(old(self), rects) ==>
+                        placed_rects_wf(final(self), rects.push(nr)))
+            }),
+            out.placed == 0u8 ==> (
+                forall|rects: Seq<SpecPlacedRect>|
+                    placed_rects_wf(old(self), rects) ==>
+                        placed_rects_wf(final(self), rects)
+            ),
+    ))]
+    pub fn place(&mut self, w: i32, h: i32, cls: u8, layers: i32) -> PlaceOutcome {
+        let cw = cell(w);
+        let ch = cell(h);
+        let mut cursor = if cls == CLASS_FINE {
+            self.fine_page
+        } else {
+            self.pack_page
+        };
+        while cursor < layers {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    packer_wf(self),
+                    *self == *old(self),
+                    0 <= cursor <= MAX_PAGES as i32,
+                    0 <= layers <= MAX_PAGES as i32,
+                    cls == CLASS_BASE || cls == CLASS_FINE,
+                    BLOCK <= cw <= PAGE_SIZE,
+                    BLOCK <= ch <= PAGE_SIZE,
+                    cw as int == spec_cell(w as int),
+                    ch as int == spec_cell(h as int),
+                    cw % BLOCK == 0,
+                    ch % BLOCK == 0,
+                ]);
+                verus_builtin::decreases(layers - cursor);
+            });
+            let p = cursor as usize;
+            let pc = self.page_class[p];
+            if pc != CLASS_NONE && pc != cls {
+                cursor += 1;
+                continue;
+            }
+            let sx = self.shelf_x[p];
+            let sy = self.shelf_y[p];
+            let sh = self.shelf_h[p];
+            if sx <= PAGE_SIZE - cw && ch <= sh {
+                self.page_class[p] = cls;
+                self.shelf_x[p] = sx + cw;
+                if cls == CLASS_FINE {
+                    self.fine_page = cursor;
+                } else {
+                    self.pack_page = cursor;
+                }
+                let out = PlaceOutcome {
+                    placed: 1,
+                    page: cursor,
+                    x: sx + GUTTER,
+                    y: sy + GUTTER,
+                };
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    let nr = SpecPlacedRect {
+                        page: cursor as int,
+                        cls,
+                        cx: sx as int,
+                        cy: sy as int,
+                        cw: cw as int,
+                        ch: ch as int,
+                    };
+                    assert(rect_in_consumed_region(self, nr));
+                    assert forall|rects: Seq<SpecPlacedRect>|
+                        placed_rects_wf(old(self), rects) implies
+                            placed_rects_wf(self, rects.push(nr)) by {
+                        let next = rects.push(nr);
+                        assert forall|i: int| 0 <= i < next.len() implies rect_in_consumed_region(self, next[i]) by {
+                            if i < rects.len() {
+                                assert(rect_in_consumed_region(old(self), rects[i]));
+                            }
+                        }
+                        assert forall|i: int, j: int| 0 <= i < j < next.len() implies rects_disjoint(next[i], next[j]) by {
+                            if j == rects.len() {
+                                let r = rects[i];
+                                assert(rect_in_consumed_region(old(self), r));
+                                if r.page == nr.page {
+                                    if r.cy + r.ch <= sy as int {
+                                        assert(r.cy + r.ch <= nr.cy);
+                                    } else {
+                                        assert(r.cx + r.cw <= sx as int);
+                                        assert(r.cx + r.cw <= nr.cx);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return out;
+            }
+            let ny = sy + sh;
+            if ny <= PAGE_SIZE - ch && cw <= PAGE_SIZE {
+                self.page_class[p] = cls;
+                self.shelf_y[p] = ny;
+                self.shelf_h[p] = ch;
+                self.shelf_x[p] = cw;
+                if cls == CLASS_FINE {
+                    self.fine_page = cursor;
+                } else {
+                    self.pack_page = cursor;
+                }
+                let out = PlaceOutcome {
+                    placed: 1,
+                    page: cursor,
+                    x: GUTTER,
+                    y: ny + GUTTER,
+                };
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    let nr = SpecPlacedRect {
+                        page: cursor as int,
+                        cls,
+                        cx: 0int,
+                        cy: ny as int,
+                        cw: cw as int,
+                        ch: ch as int,
+                    };
+                    assert(rect_in_consumed_region(self, nr));
+                    assert forall|rects: Seq<SpecPlacedRect>|
+                        placed_rects_wf(old(self), rects) implies
+                            placed_rects_wf(self, rects.push(nr)) by {
+                        let next = rects.push(nr);
+                        assert forall|i: int| 0 <= i < next.len() implies rect_in_consumed_region(self, next[i]) by {
+                            if i < rects.len() {
+                                let r = rects[i];
+                                assert(rect_in_consumed_region(old(self), r));
+                                if r.page == nr.page {
+                                    assert(r.cy + r.ch <= ny as int);
+                                }
+                            }
+                        }
+                        assert forall|i: int, j: int| 0 <= i < j < next.len() implies rects_disjoint(next[i], next[j]) by {
+                            if j == rects.len() {
+                                let r = rects[i];
+                                assert(rect_in_consumed_region(old(self), r));
+                                if r.page == nr.page {
+                                    assert(r.cy + r.ch <= ny as int);
+                                    assert(r.cy + r.ch <= nr.cy);
+                                }
+                            }
+                        }
+                    }
+                }
+                return out;
+            }
+            cursor += 1;
+        }
+        if cls == CLASS_FINE {
+            self.fine_page = cursor;
+        } else {
+            self.pack_page = cursor;
+        }
+        PlaceOutcome {
+            placed: 0,
+            page: -1,
+            x: 0,
+            y: 0,
+        }
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    proof fn lemma_filter_elem_in_orig(
+        s: Seq<SpecPlacedRect>,
+        pred: spec_fn(SpecPlacedRect) -> bool,
+        i: int,
+    )
+        requires
+            0 <= i < s.filter(pred).len(),
+        ensures
+            exists|k: int| 0 <= k < s.len() && s[k] == s.filter(pred)[i] && pred(s[k]),
+        decreases s.len(),
+    {
+        if s.len() == 0 {
+        } else {
+            let init = s.drop_last();
+            let last = s.last();
+            reveal(Seq::filter);
+            if pred(last) {
+                let fp = init.filter(pred);
+                assert(s.filter(pred) == fp.push(last));
+                if i < fp.len() {
+                    lemma_filter_elem_in_orig(init, pred, i);
+                    let k = choose|k: int| 0 <= k < init.len() && init[k] == fp[i] && pred(init[k]);
+                    assert(0 <= k < s.len() && s[k] == s.filter(pred)[i] && pred(s[k]));
+                } else {
+                    assert(i == fp.len());
+                    let k = s.len() - 1;
+                    assert(0 <= k < s.len() && s[k] == s.filter(pred)[i] && pred(s[k]));
+                }
+            } else {
+                assert(s.filter(pred) == init.filter(pred));
+                lemma_filter_elem_in_orig(init, pred, i);
+                let k = choose|k: int| 0 <= k < init.len() && init[k] == init.filter(pred)[i] && pred(init[k]);
+                assert(0 <= k < s.len() && s[k] == s.filter(pred)[i] && pred(s[k]));
+            }
+        }
+    }
+
+    /// Any two distinct positions in `s.filter(pred)` come from two distinct positions in `s`,
+    /// preserving pairwise disjointness.
+    proof fn lemma_filter_pair_distinct(
+        s: Seq<SpecPlacedRect>,
+        pred: spec_fn(SpecPlacedRect) -> bool,
+        i: int,
+        j: int,
+    )
+        requires
+            0 <= i < j < s.filter(pred).len(),
+            forall|a: int, b: int| 0 <= a < b < s.len() ==> rects_disjoint(s[a], s[b]),
+        ensures
+            rects_disjoint(s.filter(pred)[i], s.filter(pred)[j]),
+        decreases s.len(),
+    {
+        if s.len() == 0 {
+        } else {
+            let init = s.drop_last();
+            let last = s.last();
+            reveal(Seq::filter);
+            if pred(last) {
+                let fp = init.filter(pred);
+                assert(s.filter(pred) == fp.push(last));
+                if j < fp.len() {
+                    lemma_filter_pair_distinct(init, pred, i, j);
+                } else {
+                    assert(j == fp.len());
+                    assert(s.filter(pred)[j] == last);
+                    lemma_filter_elem_in_orig(init, pred, i);
+                    let orig = choose|k: int| 0 <= k < init.len() && init[k] == fp[i] && pred(init[k]);
+                    assert(0 <= orig < s.len() - 1);
+                    assert(rects_disjoint(s[orig], s[s.len() - 1]));
+                }
+            } else {
+                assert(s.filter(pred) == init.filter(pred));
+                lemma_filter_pair_distinct(init, pred, i, j);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cell_and_budget_oracles_match_selfcheck() {
+        assert_eq!(cell(1), 8);
+        assert_eq!(cell(4), 8);
+        assert_eq!(cell(5), 12);
+        assert_eq!(cell(100), 104);
+        assert_eq!(cell(50), 56);
+
+        assert_eq!(pool_pages(960, 8192, 0), 10);
+        assert_eq!(pool_pages(960, 2048, 0), 5);
+        assert_eq!(pool_pages(960, 0, 0), 10);
+        assert_eq!(pool_pages(960, 8192, 1504), 5);
+        assert_eq!(pool_pages(960, 0, 1500), 4);
+        assert_eq!(pool_pages(3072, 0, 0), 32);
+        assert_eq!(pool_pages(9999, 0, 0), 32);
+        assert_eq!(pool_pages(100, 0, 0), 1);
+
+        assert_eq!(halves(100, 12, 107, 0), 1);
+        assert_eq!(halves(0, 112, 107, 0), 1);
+        assert_eq!(halves(0, 50, 107, 0), 0);
+        assert_eq!(halves(0, 1i64 << 40, 107, 2), 2);
+    }
+
+    #[test]
+    fn shelf_packer_matches_selfcheck_and_separates_classes() {
+        let mut p = ShelfPacker::new();
+        let a = p.place(100, 50, CLASS_BASE, 1);
+        let b = p.place(100, 40, CLASS_BASE, 1);
+        assert_eq!((a.placed, a.page, a.x, a.y), (1, 0, 2, 2));
+        assert_eq!((b.placed, b.page, b.x, b.y), (1, 0, 106, 2));
+        let c = p.place(4000, 60, CLASS_BASE, 1);
+        assert_eq!((c.placed, c.page, c.x, c.y), (1, 0, 2, 58));
+        let big = p.place(4000, 4000, CLASS_BASE, 1);
+        assert_eq!(big.placed, 0);
+
+        // Class separation & eviction reuse.
+        p.clear();
+        let rb = p.place(100, 50, CLASS_BASE, 2);
+        let rf = p.place(100, 50, CLASS_FINE, 2);
+        assert_eq!(rb.page, 0);
+        assert_eq!(rf.page, 1);
+        assert_eq!(p.pages_used(), 2);
+        p.evict_page(1);
+        assert_eq!(p.pages_used(), 1);
+        let fill = p.place(4000, 4080, CLASS_FINE, 2);
+        assert_eq!((fill.placed, fill.page), (1, 1));
+    }
+}

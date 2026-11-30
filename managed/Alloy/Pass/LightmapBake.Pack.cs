@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
 
@@ -53,14 +55,82 @@ internal static unsafe partial class LightmapBake
     private static readonly Dictionary<ulong, int> _byKey = new();
     private static readonly List<int> _toPack = new();
 
-    /// <summary>The shelf packer, per page: the open shelf's top, height and cursor.</summary>
-    private static readonly int[] _shelfY = new int[MaxPages], _shelfH = new int[MaxPages], _shelfX = new int[MaxPages];
-    private static int _packPage;
-    /// <summary>Pages belong to one class -- 0 unopened, 1 baseline (the area's, never evicted inside it),
-    /// 2 fine (the walk's: dropped whole when the pack needs the space). The fine cursor is its own.</summary>
-    private static readonly byte[] _pageClass = new byte[MaxPages];
+    [InlineArray(MaxPages)]
+    private struct Int32x32 { private int _e0; }
+    [InlineArray(MaxPages)]
+    private struct Byte32 { private byte _e0; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PlaceOutcome { public byte Placed; public int Page, X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePacker
+    {
+        public Int32x32 ShelfX, ShelfY, ShelfH;
+        public Byte32 PageClass;
+        public int PackPage, FinePage;
+    }
+
+    [DllImport("cxrs")] private static extern int cxrs_lm_cell(int n);
+    [DllImport("cxrs")] private static extern int cxrs_lm_pool_pages(int vramMib, long totalMib, long freeMib);
+    [DllImport("cxrs")] private static extern int cxrs_lm_halves(long placed, long demand, long cap, int areaHalve);
+    [DllImport("cxrs")] private static extern IntPtr cxrs_lm_packer_new();
+    [DllImport("cxrs")] private static extern void cxrs_lm_packer_clear(IntPtr p);
+    [DllImport("cxrs")] private static extern void cxrs_lm_packer_place(IntPtr p, int w, int h, byte cls, int layers, PlaceOutcome* outRes);
+    [DllImport("cxrs")] private static extern void cxrs_lm_packer_evict_page(IntPtr p, int page);
+    [DllImport("cxrs")] private static extern int cxrs_lm_packer_pages_used(IntPtr p);
+    [DllImport("cxrs")] private static extern byte cxrs_lm_packer_page_class(IntPtr p, int page);
+    [DllImport("cxrs")] private static extern int cxrs_lm_packer_pack_page(IntPtr p);
+    [DllImport("cxrs")] private static extern void cxrs_lm_packer_snapshot(IntPtr p, NativePacker* outSnap);
+    [DllImport("cxrs")] private static extern int cxrs_lm_packer_restore(IntPtr p, NativePacker* src);
+
+    /// <summary>Verus-verified 2D shelf packer with strict baseline/fine class separation and 4x4 alignment.</summary>
+    private static readonly IntPtr _packer = cxrs_lm_packer_new();
     private const byte ClassBase = 1, ClassFine = 2;
-    private static int _finePage;
+
+    private static NativePacker SnapshotPacker()
+    {
+        NativePacker snap;
+        cxrs_lm_packer_snapshot(_packer, &snap);
+        return snap;
+    }
+
+    private static bool RestorePacker(NativePacker snap) => cxrs_lm_packer_restore(_packer, &snap) != 0;
+
+    private static void ExportPacker(out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage)
+    {
+        NativePacker snap = SnapshotPacker();
+        pageClass = new byte[MaxPages];
+        shelfX = new int[MaxPages];
+        shelfY = new int[MaxPages];
+        shelfH = new int[MaxPages];
+        for (int i = 0; i < MaxPages; i++)
+        {
+            pageClass[i] = snap.PageClass[i];
+            shelfX[i] = snap.ShelfX[i];
+            shelfY[i] = snap.ShelfY[i];
+            shelfH[i] = snap.ShelfH[i];
+        }
+        packPage = snap.PackPage;
+        finePage = snap.FinePage;
+    }
+
+    private static bool TryRestorePacker(byte[] pageClass, int[] shelfX, int[] shelfY, int[] shelfH, int packPage, int finePage)
+    {
+        if (pageClass.Length < MaxPages || shelfX.Length < MaxPages || shelfY.Length < MaxPages || shelfH.Length < MaxPages)
+            return false;
+        NativePacker snap = default;
+        for (int i = 0; i < MaxPages; i++)
+        {
+            snap.PageClass[i] = pageClass[i];
+            snap.ShelfX[i] = shelfX[i];
+            snap.ShelfY[i] = shelfY[i];
+            snap.ShelfH[i] = shelfH[i];
+        }
+        snap.PackPage = packPage;
+        snap.FinePage = finePage;
+        return cxrs_lm_packer_restore(_packer, &snap) != 0;
+    }
     /// <summary>The refine sweep's cursor over the rects, and the frame it may run from.</summary>
     private static int _refineAt, _refineCursor;
     /// <summary>Fine rects evicted this period.</summary>
@@ -166,7 +236,7 @@ internal static unsafe partial class LightmapBake
     {
         Vector3 p = _win.On ? _win.C : AlloyRenderer.PlayerPos;
         float* score = stackalloc float[MaxPages];
-        for (int i = 0; i < MaxPages; i++) score[i] = _pageClass[i] != 0 && i != _bakePage ? float.MaxValue : -1f;
+        for (int i = 0; i < MaxPages; i++) score[i] = cxrs_lm_packer_page_class(_packer, i) != 0 && i != _bakePage ? float.MaxValue : -1f;
         for (int ri = 0; ri < _rectN; ri++)
         {
             ref Rect r = ref _rects[ri];
@@ -176,7 +246,7 @@ internal static unsafe partial class LightmapBake
         }
         int best = -1, n = 0; float bs = 0f;
         for (int i = 0; i < MaxPages; i++)
-            if (score[i] >= (_pageClass[i] == ClassBase ? MathF.Max(margin, 1f) : margin) && (best < 0 || score[i] > bs)) { bs = score[i]; best = i; }
+            if (score[i] >= (cxrs_lm_packer_page_class(_packer, i) == ClassBase ? MathF.Max(margin, 1f) : margin) && (best < 0 || score[i] > bs)) { bs = score[i]; best = i; }
         if (best < 0) return -1;
         for (int ri = 0; ri < _rectN; ri++)
         {
@@ -204,8 +274,7 @@ internal static unsafe partial class LightmapBake
         // and the plan's unions on it describe texels the next tenants overwrite
         for (int u = _areaUnions.Count - 1; u >= 0; u--) if (_areaUnions[u].Page == best) _areaUnions.RemoveAt(u);
         for (int u = _areaSnapUnions.Count - 1; u >= 0; u--) if (_areaSnapUnions[u].Page == best) _areaSnapUnions.RemoveAt(u);
-        _shelfY[best] = _shelfH[best] = _shelfX[best] = 0; _pageClass[best] = 0;
-        _finePage = Math.Min(_finePage, best); _packPage = Math.Min(_packPage, best);   // either cursor must reach the re-opened page
+        cxrs_lm_packer_evict_page(_packer, best);
         if (_logLeft > 0) _log?.Info($"LightmapBake: page {best} evicted -- {n} rects, {bs:F1}x past their reach");
         return best;
     }
@@ -247,7 +316,7 @@ internal static unsafe partial class LightmapBake
         Array.Fill(_slotRect, -1);
         for (int i = 0; i < _rec.Length; i += RecFloats) if (_rec[i] >= 0f) { _rec[i] = -1f; _dirtyLo = 0; _dirtyHi = _slotRect.Length - 1; }
         _rectN = 0; _byKey.Clear(); _toPack.Clear(); _free.Clear(); _pending = 0; _placedArea = 0;
-        Array.Clear(_shelfY); Array.Clear(_shelfH); Array.Clear(_shelfX); Array.Clear(_pageClass); _packPage = 0; _finePage = 0; _refineCursor = 0;
+        cxrs_lm_packer_clear(_packer); _refineCursor = 0;
         AbortBake();
         AreaSnapAbandon();   // the packing goes here: a plan waiting on one more readback is written as it stands
         if (_vkb.Layers > 0) _vkb.ClearDue = true;
@@ -361,42 +430,21 @@ internal static unsafe partial class LightmapBake
     /// repack at the new density, so the placed area shrinks too -- holding it fixed ran a 5% overflow to the
     /// floor (1/16) and rebaked the whole area at it.</summary>
     internal static int Halves(long placed, long demand, long cap, int areaHalve)
-    {
-        int halve = 0;
-        while ((placed > 0 ? (placed + demand) >> (2 * halve) : demand >> (2 * halve)) > cap && areaHalve + halve < MaxAreaHalve) halve++;
-        return halve;
-    }
+        => cxrs_lm_halves(placed, demand, cap, areaHalve);
 
     private static bool Place(ref Rect r)
     {
         byte cls = r.Tier < Baseline ? ClassFine : ClassBase;
-        ref int cursor = ref (cls == ClassFine ? ref _finePage : ref _packPage);
-        int cw = Cell(r.W), ch = Cell(r.H);
-        while (true)
-        {
-            if (cursor >= Layers) return false;
-            int p = cursor;
-            if (_pageClass[p] != 0 && _pageClass[p] != cls) { cursor++; continue; }
-            if (_shelfX[p] + cw <= PageSize && ch <= _shelfH[p])
-            {
-                _pageClass[p] = cls;   // only once a rect is on it: PagesUsed is what the area plan says it needs
-                r.Page = p; r.X = _shelfX[p] + Gutter; r.Y = _shelfY[p] + Gutter;
-                _shelfX[p] += cw;
-                return true;
-            }
-            int ny = _shelfY[p] + _shelfH[p];
-            if (ny + ch <= PageSize && cw <= PageSize)
-            {
-                _shelfY[p] = ny; _shelfH[p] = ch; _shelfX[p] = 0;
-                continue;
-            }
-            cursor++;
-        }
+        PlaceOutcome res;
+        cxrs_lm_packer_place(_packer, r.W, r.H, cls, Layers, &res);
+        if (res.Placed == 0) return false;
+        r.Page = res.Page; r.X = res.X; r.Y = res.Y;
+        return true;
     }
 
     /// <summary>Pure: the side of a rect's cell -- the rect and a gutter each side, rounded up to whole
     /// blocks, so no compressed block of a page ever holds two rects.</summary>
-    internal static int Cell(int n) => (n + 2 * Gutter + Block - 1) & ~(Block - 1);
+    internal static int Cell(int n) => cxrs_lm_cell(n);
 
     /// <summary>A rect's cell on its page: block-aligned, the rect <see cref="Gutter"/> texels in.</summary>
     private static void CellOf(in Rect r, out int x, out int y, out int w, out int h)

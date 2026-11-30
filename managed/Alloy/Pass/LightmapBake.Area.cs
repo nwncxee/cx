@@ -317,6 +317,12 @@ internal static unsafe partial class LightmapBake
             _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- {no}; the area packs and probes its rects as on a first visit");
             return;
         }
+        if (!TryRestorePacker(plan.PageClass, plan.ShelfX, plan.ShelfY, plan.ShelfH, plan.PackPage, plan.FinePage))
+        {
+            _areaLate++;
+            _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- invalid packer state; the area packs and probes its rects as on a first visit");
+            return;
+        }
         AdoptPlan(plan);
         if (confirmed) { _areaSetOk = true; _log?.Info($"LightmapBake: area bake cache confirmed -- the edge walk had already closed on the plan's static set {SetHash:x16}"); }
     }
@@ -330,9 +336,6 @@ internal static unsafe partial class LightmapBake
         _setPosR = plan.SetPosR; _setCol = plan.SetCol; _setN = plan.SetPosR.Length;
         SetHash = plan.SetHash;
         _areaHalve = plan.AreaHalve; _placedArea = plan.PlacedArea;
-        Array.Copy(plan.PageClass, _pageClass, MaxPages);
-        Array.Copy(plan.ShelfX, _shelfX, MaxPages); Array.Copy(plan.ShelfY, _shelfY, MaxPages); Array.Copy(plan.ShelfH, _shelfH, MaxPages);
-        _packPage = plan.PackPage; _finePage = plan.FinePage;
         for (int k = 0; k < plan.Rects.Length; k++)
         {
             ref LightmapAreaPlan.Rec p = ref plan.Rects[k];
@@ -620,12 +623,13 @@ internal static unsafe partial class LightmapBake
                    : _pending > 0 || _toPack.Count > 0 ? "rects are still pending"
                    : _bakeSkips > 0 ? $"{_bakeSkips} bake step(s) were skipped" : null;
         if (no != null) { _log?.Info($"LightmapBake: the area bake cache for {_areaKey:x16} is NOT written -- {no}"); return; }
+        ExportPacker(out byte[] pageClass, out int[] shelfX, out int[] shelfY, out int[] shelfH, out int packPage, out int finePage);
         var plan = new LightmapAreaPlan
         {
             Key = _areaKey, Settings = AreaSettingsHash(), SetHash = SetHash,
             SetPosR = new Vector4[_setN], SetCol = new Vector3[_setN],
-            Layers = PagesUsed, AreaHalve = _areaHalve, PackPage = _packPage, FinePage = _finePage, PlacedArea = _placedArea,
-            PageClass = (byte[])_pageClass.Clone(), ShelfX = (int[])_shelfX.Clone(), ShelfY = (int[])_shelfY.Clone(), ShelfH = (int[])_shelfH.Clone(),
+            Layers = PagesUsed, AreaHalve = _areaHalve, PackPage = packPage, FinePage = finePage, PlacedArea = _placedArea,
+            PageClass = pageClass, ShelfX = shelfX, ShelfY = shelfY, ShelfH = shelfH,
             Unions = _areaUnions.ToArray(),
         };
         _areaWritten = true;
