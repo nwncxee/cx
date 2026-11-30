@@ -101,7 +101,7 @@ internal static unsafe class GuiPass
     {
         int n = GuiCapture.LayerN;
         int mid = Math.Clamp(panels, 0, n);
-        bool drawn = !_failed && Draw(0, mid, Math.Clamp(front, mid, n), n, true);
+        bool drawn = _armed && !_failed && Draw(0, mid, Math.Clamp(front, mid, n), n, true);
         UiScene.Spent();
         GuiCapture.Reset();
         if (drawn) return;
@@ -117,7 +117,7 @@ internal static unsafe class GuiPass
     private static void Flush()
     {
         if (GuiCapture.LayerN == 0) return;
-        if (_failed || !Draw(0, GuiCapture.LayerN, GuiCapture.LayerN, GuiCapture.LayerN, false)) Dropped();
+        if (!_armed || _failed || !Draw(0, GuiCapture.LayerN, GuiCapture.LayerN, GuiCapture.LayerN, false)) Dropped();
         GuiCapture.Reset();
     }
 
@@ -142,7 +142,7 @@ internal static unsafe class GuiPass
     /// <paramref name="front"/>..<paramref name="to"/>: one Vulkan flush.</summary>
     private static bool Draw(int from, int mid, int front, int to, bool windows)
     {
-        int w = *_screenW, h = *_screenH;
+        if (!Screen(out int w, out int h)) return false;
         if (PresentTarget.Width != w || PresentTarget.Height != h) PresentTarget.Ensure(w, h);
         if (!PresentTarget.Composed) { if (FramePump.WorkDue) FramePump.RunDeferred(); Db.MeshArena.Pump(); }
         return VulkanFlush(from, mid, front, to, windows);
@@ -168,6 +168,18 @@ internal static unsafe class GuiPass
         UiScene.ContextLost();
         TextAtlas.ContextLost();   // every font atlas went with the device
         GuiPassVk.ContextLost();   // the Vulkan device went with the context, and every image and program on it
+    }
+
+    /// <summary>Unarmed safety: flushing before <see cref="Install"/> runs returns cleanly without dereferencing null
+    /// screen globals. Oracle: hand-written unarmed state.</summary>
+    internal static void SelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "GuiPass.SelfCheck");
+        check.Expect(!_armed && !Screen(out _, out _), "unarmed GuiPass reports no screen");
+        check.Expect(!Draw(0, 0, 0, 0, false), "Draw refuses cleanly when screen globals are unset");
+        FlushWithWindows(0, 0);
+        check.Expect(!_armed, "FlushWithWindows does not fault or arm when GuiPass never installed");
+        log.Info(check.Ok ? "GuiPass.SelfCheck: passed" : "GuiPass.SelfCheck: FAILED");
     }
 
     internal static string Stats() => !_armed ? "gui: not armed" : _failed ? "gui: NOT DRAWN (FAILED)"
