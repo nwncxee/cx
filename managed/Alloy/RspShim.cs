@@ -36,11 +36,22 @@ internal static unsafe class RspShim
     /// suppressed with nothing of ours replacing them.</summary>
     internal static bool Armed { get; private set; }
 
-    private static bool _checkOk;
-
     /// <summary>Last period's refusal totals, so the period line can report the CHANGE. See <see cref="Period"/>.</summary>
     private static int _lastRefTex;
     private static long _swallowed, _passed, _frames;
+
+    /// <summary>Chain placement and Scene vtable displacement invariants required before installing draw-funnel hooks.</summary>
+    internal static bool InvariantsOk(out int slotCount)
+    {
+        // A duplicated displacement is a silent wrong virtual, which reads as a rendering oddity, not a typo.
+        ReadOnlySpan<int> slots = stackalloc int[] { EngineLayout.SceneDoBinBucketSlot, EngineLayout.SceneDoEmitterBucketSlot };
+        slotCount = slots.Length;
+        if (SwallowPriority <= DrawStatsService.DrawPriority) return false;
+        for (int i = 0; i < slots.Length; i++)
+            for (int j = i + 1; j < slots.Length; j++)
+                if (slots[i] == slots[j]) return false;
+        return true;
+    }
 
     /// <summary>The invariants the shim cannot discover at runtime and would fail silently on:
     /// <see cref="SwallowPriority"/> must sit above DrawStatsService's, or the draw histogram counts draws that
@@ -48,16 +59,10 @@ internal static unsafe class RspShim
     /// read as a wrong-looking session.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
-        bool ok = SwallowPriority > DrawStatsService.DrawPriority;
-        // A duplicated displacement is a silent wrong virtual, which reads as a rendering oddity, not a typo.
-        ReadOnlySpan<int> slots = stackalloc int[] { EngineLayout.SceneDoBinBucketSlot, EngineLayout.SceneDoEmitterBucketSlot };
-        for (int i = 0; i < slots.Length && ok; i++)
-            for (int j = i + 1; j < slots.Length; j++)
-                if (slots[i] == slots[j]) { ok = false; break; }
-        _checkOk = ok;
+        bool ok = InvariantsOk(out int slotCount);
         log.Info(ok ? $"RspShim.SelfCheck: passed (swallow at {SwallowPriority}, "
                     + $"above {DrawStatsService.DrawPriority}; "
-                    + $"{slots.Length} distinct Scene vtable slots)"
+                    + $"{slotCount} distinct Scene vtable slots)"
                     : "RspShim.SelfCheck: FAILED -- chain placement or a vtable displacement is wrong; the "
                     + "cutover would miscount or call the wrong virtual");
         return ok;
@@ -66,7 +71,11 @@ internal static unsafe class RspShim
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        if (!_checkOk) return;   // SelfCheck runs unconditionally, early in AlloyRenderer.Initialize
+        if (!InvariantsOk(out _))
+        {
+            log.Always("RspShim: chain placement or a Scene vtable displacement is wrong -- standing down");
+            return;
+        }
         // The engine's frame delta: every ported integrator steps on it, so a gap shows up in the one
         // refusal line below.
         FrameDelta.Resolve(log);
@@ -113,7 +122,7 @@ internal static unsafe class RspShim
     [UnmanagedCallersOnly]
     private static void OnVdoDraw(IntPtr vdo, uint item, uint prim, uint size, uint offset)
     {
-        if (EngineOwnsDraw)
+        if (!Armed || EngineOwnsDraw)
         {
             GlRenderVertexDataFn next = *_vdoSlot;
             if (next != null) next(vdo, item, prim, size, offset);
@@ -143,7 +152,7 @@ internal static unsafe class RspShim
     [UnmanagedCallersOnly]
     private static void OnStreamDraw(IntPtr vsdo, uint prim, uint size, uint offset)
     {
-        if (EngineOwnsDraw && _origStream != null) { _origStream(vsdo, prim, size, offset); return; }
+        if ((!Armed || EngineOwnsDraw) && _origStream != null) { _origStream(vsdo, prim, size, offset); return; }
         CountSwallowed();
     }
 
