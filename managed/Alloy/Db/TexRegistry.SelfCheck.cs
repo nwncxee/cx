@@ -207,16 +207,28 @@ internal static unsafe partial class TexRegistry
         (long sv_acq, long sv_hits, long sv_up, long sv_fail, long sv_evict, long sv_marks, long sv_full) =
             (_acquires, _hits, _uploads, _failed, _evicted, _marks, _full);
         long sv_cov = _covUnknown;
-        long sv_res = _residentBytes, sv_idle = _idleBytes, sv_peak = _peakBytes;
         var sv_loud = new List<string>(_loudOnce);
-        // ...and the whole allocator, not just the watermark. Restoring _high while leaving the free list
-        // holding indices >= _high handed the first real Acquire a slot past the dense bound, where
-        // EvictPastBudget and ContextLost never walk: a stale GL name and a stale RESIDENT bindless handle
-        // outliving a context loss (review r1 finding 4).
-        int sv_high = _high, sv_freeHead = _freeHead, sv_live = _live;
-        int sv_idleHead = _idleHead, sv_idleTail = _idleTail, sv_mints = (int)_mints;
-        var sv_hash = (int[])_hash.Clone();
-        var sv_freeNext = (int[])_freeNext.Clone();
+        // Snapshot the whole Rust state machine plus the C# mirror arrays before the check runs.
+        IntPtr sv_tbl;
+        int sv_high;
+        uint[] sv_gen;
+        TexState[] sv_state;
+        uint[] sv_name;
+        ulong[] sv_handle;
+        bool[] sv_preview;
+        string?[] sv_resref;
+        int sv_mints = (int)_mints;
+        lock (_lock)
+        {
+            sv_tbl = cxrs_tex_table_clone(_tbl);
+            sv_high = cxrs_tex_high(_tbl);
+            sv_gen = (uint[])_gen.Clone();
+            sv_state = (TexState[])_state.Clone();
+            sv_name = (uint[])_name.Clone();
+            sv_handle = (ulong[])_handle.Clone();
+            sv_preview = (bool[])_preview.Clone();
+            sv_resref = (string?[])_resref.Clone();
+        }
         var sv_grave = new List<uint>(_graveyard);
         var sv_dying = new List<ulong>(_dyingHandles);
         long sv_dropped = _handlesDropped;
@@ -239,10 +251,10 @@ internal static unsafe partial class TexRegistry
 
         // Drive the table with no engine and no GL: Acquire would reach the resource manager, so the slots
         // are made by hand through the same paths the loader uses.
-        int save = _high;
+        int save = Watermark;
         TexId a = Insert("cx_selfcheck_a", TexKind.Plain);
         TexId b = Insert("cx_selfcheck_a", TexKind.Plain);
-        Expect(a.Index == b.Index && _refs[a.Index] == 2, "two acquires of one resref are not one slot with two references");
+        Expect(a.Index == b.Index && cxrs_tex_slot_refs(_tbl, a.Index) == 2, "two acquires of one resref are not one slot with two references");
         TexId c = Insert("cx_selfcheck_b", TexKind.Plt);
         Expect(c.Index != a.Index, "two different resrefs share a slot");
         // One resref is one slot whatever kind is ASKED: the kind is a property of the resource, resolved at
@@ -305,15 +317,15 @@ internal static unsafe partial class TexRegistry
         // goes Idle with no name, and re-acquiring it has to re-OFFER it. Before the fix it was set back to
         // Loading and never offered again -- white for ever, with nothing logged.
         TexId d = Insert("cx_selfcheck_c", TexKind.Auto);
-        Expect(_pend[d.Index] == PendNone, "the hand-built slot should not claim to be in flight");
-        _pend[d.Index] = PendFlight;                       // pretend the worker has it
+        Expect(cxrs_tex_get_pend(_tbl, d.Index) == PendNone, "the hand-built slot should not claim to be in flight");
+        cxrs_tex_set_pend(_tbl, d.Index, PendFlight);       // pretend the worker has it
         Release(d);
         Expect(StateOf(d) == TexState.Idle && _name[d.Index] == 0,
             "a release during a load did not leave the slot idle-with-no-name");
         TexId d2 = Alloc("cx_selfcheck_c", TexKind.Auto, 0, out bool offer2);
         Expect(d2.Index == d.Index, "re-acquiring the released slot did not find it");
         Expect(!offer2, "a slot still IN FLIGHT was offered a second time");
-        _pend[d.Index] = PendNone;                          // the job came back and settled nothing
+        cxrs_tex_set_pend(_tbl, d.Index, PendNone);         // the job came back and settled nothing
         TexId d3 = Alloc("cx_selfcheck_c", TexKind.Auto, 0, out bool offer3);
         Expect(d3.Index == d.Index && offer3 && StateOf(d3) == TexState.Loading,
             "a nameless, idle, not-in-flight slot was not re-offered -- that is the forever-white bug");
@@ -337,11 +349,13 @@ internal static unsafe partial class TexRegistry
         int dyingBefore = _dyingHandles.Count;
         TexId h1 = Insert("cx_selfcheck_h1", TexKind.Plain);
         _handle[h1.Index] = fakeIdle;
+        cxrs_tex_set_handle_flag_for_check(_tbl, h1.Index, 1);
         Release(h1);
         Expect(_dyingHandles.Count == dyingBefore + 1 && _handle[h1.Index] == 0,
             "a last release did not queue its bindless handle -- every record still holding it samples a dead one");
         TexId h2 = Insert("cx_selfcheck_h2", TexKind.Plain);
         _handle[h2.Index] = fakeRetire;
+        cxrs_tex_set_handle_flag_for_check(_tbl, h2.Index, 1);
         Retire(h2.Index);
         Expect(_dyingHandles.Count == dyingBefore + 2, "a retire did not queue its bindless handle");
         Expect(_dyingHandles.Contains(fakeIdle) && _dyingHandles.Contains(fakeRetire),
@@ -371,6 +385,7 @@ internal static unsafe partial class TexRegistry
         Expect(!Final(t1), "a RESIDENT slot is final -- only a null id and a failed load are");
         serial0 = TableSerial;
         _handle[t1.Index] = 0xC0FFEE03u;   // not-an-offset: a stand-in handle value, never dereferenced
+        cxrs_tex_set_handle_flag_for_check(_tbl, t1.Index, 1);
         DropHandle(t1.Index);
         Expect(TableSerial != serial0, "a dropped handle did not move TableSerial");
         serial0 = TableSerial;
@@ -432,15 +447,23 @@ internal static unsafe partial class TexRegistry
         Retire(a.Index);
         Expect(!Valid(a) && !Valid(b) && !TryResident(a, out _, out _),
             "a handle to an evicted slot still resolves -- the generation did not move on");
-        for (int i = save; i < _high; i++) if (_state[i] != TexState.Free) Retire(i);
+        int endHigh = Watermark;
+        for (int i = save; i < endHigh; i++) if (_state[i] != TexState.Free) Retire(i);
 
-        // No byte-tally assertion here, either side of this restore: after it the saved values are simply
-        // back, and before it the suite's own Alloc/Retire traffic legitimately drives them negative
-        // (Retire subtracts bytes the direct allocator never added). It needs the GL upload path.
-        _high = sv_high; _freeHead = sv_freeHead; _live = sv_live;
-        _idleHead = sv_idleHead; _idleTail = sv_idleTail; _mints = sv_mints;
-        sv_hash.CopyTo(_hash, 0);
-        sv_freeNext.CopyTo(_freeNext, 0);
+        // Restore the cloned Rust table and C# mirror arrays.
+        lock (_lock)
+        {
+            cxrs_tex_table_restore(_tbl, sv_tbl);
+            cxrs_tex_table_free(sv_tbl);
+            sv_gen.CopyTo(_gen, 0);
+            sv_state.CopyTo(_state, 0);
+            sv_name.CopyTo(_name, 0);
+            sv_handle.CopyTo(_handle, 0);
+            sv_preview.CopyTo(_preview, 0);
+            sv_resref.CopyTo(_resref, 0);
+            SyncTableLocked();
+        }
+        _mints = sv_mints;
         _graveyard.Clear();
         foreach (uint n in sv_grave) _graveyard.Enqueue(n);
         // The check's own retires must not leave a dying handle for the next bracket to hunt through the
@@ -448,11 +471,10 @@ internal static unsafe partial class TexRegistry
         _dyingHandles.Clear();
         foreach (ulong v in sv_dying) _dyingHandles.Enqueue(v);
         _handlesDropped = sv_dropped;
-        for (int i = sv_high; i < MaxSlots && _resref[i] != null; i++) { _resref[i] = null; _pend[i] = PendNone; }
+        for (int i = sv_high; i < MaxSlots && _resref[i] != null; i++) _resref[i] = null;
         (_acquires, _hits, _uploads, _failed, _evicted, _marks, _full) =
             (sv_acq, sv_hits, sv_up, sv_fail, sv_evict, sv_marks, sv_full);
         _covUnknown = sv_cov;
-        _residentBytes = sv_res; _idleBytes = sv_idle; _peakBytes = sv_peak;
         _loudOnce.Clear();
         foreach (string cause in sv_loud) _loudOnce.Add(cause);
         return ok;
@@ -476,15 +498,15 @@ internal static unsafe partial class TexRegistry
         Land(alias, 12, 64);
         Release(idleCell);
         var waiting = _waiting.ToArray();
-        long resident = _residentBytes, idle = _idleBytes;
-        uint oldRevision = _imageRevision[floor.Index];
+        long resident = cxrs_tex_resident_bytes(_tbl), idle = cxrs_tex_idle_bytes(_tbl);
+        uint oldRevision = cxrs_tex_slot_revision(_tbl, floor.Index);
         var late = new Landed(floor, oldRevision, 40, 41, 64, TexCoverage.Opaque, false, false, null);
         QueueReset("CX_RESET_FLOOR");
         QueueReset(source);
         ApplyResets();
         check.Expect(Valid(floor) && !TryDrawable(floor, out _, out _) && Coverage(floor) == TexCoverage.Unknown,
                      "a live floor still draws its old image, or its material lost its TexId");
-        check.Expect(!Valid(idleCell) && _idleBytes == idle - 64 && _residentBytes == resident - 64,
+        check.Expect(!Valid(idleCell) && cxrs_tex_idle_bytes(_tbl) == idle - 64 && cxrs_tex_resident_bytes(_tbl) == resident - 64,
                      "the idle atlas cell or its bytes survived the source reset");
         check.Expect(TryResident(alias, out uint other, out _) && other == 12,
                      "a different source lost its image in the same reset");
@@ -494,14 +516,14 @@ internal static unsafe partial class TexRegistry
         check.Expect(StateOf(floor) == TexState.Loading && !TryDrawable(floor, out _, out _)
                      && _graveyard.Contains(40) && _dyingHandles.Contains(41),
                      "a stale upload or failure took over the slot, or its GPU allocation leaked");
-        FileArrival(late with { Revision = _imageRevision[floor.Index], Name = 20, Handle = 0, Cov = TexCoverage.Cutout });
+        FileArrival(late with { Revision = cxrs_tex_slot_revision(_tbl, floor.Index), Name = 20, Handle = 0, Cov = TexCoverage.Cutout });
         check.Expect(TryResident(floor, out uint replacement, out _) && replacement == 20
                      && Coverage(floor) == TexCoverage.Cutout, "the original TexId did not draw the replacement");
         QueueReset(source);
         ApplyResets();
         Release(floor);
-        FileArrival(late with { Revision = _imageRevision[floor.Index], Why = "missing replacement", Name = 0, Handle = 0 });
-        check.Expect(!Valid(floor) && _idleHead != floor.Index && _idleTail != floor.Index,
+        FileArrival(late with { Revision = cxrs_tex_slot_revision(_tbl, floor.Index), Why = "missing replacement", Name = 0, Handle = 0 });
+        check.Expect(!Valid(floor) && cxrs_tex_idle_head(_tbl) != floor.Index && cxrs_tex_idle_tail(_tbl) != floor.Index,
                      "a failed reload left an unreferenced texture in the idle list");
         _waiting.Clear();
         foreach (int slot in waiting) _waiting.Enqueue(slot);

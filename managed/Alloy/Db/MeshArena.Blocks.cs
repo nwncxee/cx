@@ -1,4 +1,6 @@
 using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Graphics;
 using Vortice.Vulkan;
 
@@ -82,54 +84,53 @@ public static unsafe partial class MeshArena
         _idx.Block = VmaVirtualBlock.Null;
     }
 
-    /// <summary>The element spans of one store the next pump must send, half-open. A new span is merged into
-    /// the FIRST it touches, so two may still overlap and send the same bytes twice, and past <see cref="Cap"/>
-    /// of them one covers the rest: more bytes than needed, never fewer. Allocates nothing.</summary>
+    /// <summary>The element spans of one store the next pump must send, half-open. Coalescing and overflow
+    /// collapse run in <c>cxrs</c> (Verus-verified): more bytes than needed, never fewer. Allocates nothing.</summary>
     private sealed class Spans
     {
         private const int Cap = 32;
-        private readonly int[] _from = new int[Cap], _to = new int[Cap];
-        private int _n;
 
-        internal int Count => _n;
+        [InlineArray(Cap)]
+        private struct Int32x32 { private int _e0; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeSpans
+        {
+            public Int32x32 From;
+            public Int32x32 To;
+            public uint N;
+        }
+
+        [DllImport("cxrs")]
+        private static extern void cxrs_spans_add(NativeSpans* s, int from, int to);
+        [DllImport("cxrs")]
+        private static extern void cxrs_spans_all(NativeSpans* s, int high);
+        [DllImport("cxrs")]
+        private static extern void cxrs_spans_clear(NativeSpans* s);
+        [DllImport("cxrs")]
+        private static extern void cxrs_spans_keep(NativeSpans* s, int dst, int src);
+        [DllImport("cxrs")]
+        private static extern void cxrs_spans_cut(NativeSpans* s, int kept);
+
+        private NativeSpans _s;
+
+        internal int Count => (int)_s.N;
 
         /// <summary>Span <paramref name="i"/>, as the half-open element range <c>[From, To)</c>.</summary>
-        internal (int From, int To) At(int i) => (_from[i], _to[i]);
+        internal (int From, int To) At(int i) => (_s.From[i], _s.To[i]);
 
-        internal void Add(int from, int to)
-        {
-            if (to <= from) return;
-            for (int i = 0; i < _n; i++)
-                if (from <= _to[i] && to >= _from[i])
-                {
-                    _from[i] = Math.Min(_from[i], from);
-                    _to[i] = Math.Max(_to[i], to);
-                    return;
-                }
-            if (_n < Cap) { _from[_n] = from; _to[_n] = to; _n++; return; }
-            int lo = from, hi = to;
-            for (int i = 0; i < _n; i++) { lo = Math.Min(lo, _from[i]); hi = Math.Max(hi, _to[i]); }
-            _from[0] = lo; _to[0] = hi; _n = 1;
-        }
+        internal void Add(int from, int to) { fixed (NativeSpans* p = &_s) cxrs_spans_add(p, from, to); }
 
         /// <summary>Everything up to <paramref name="high"/> is dirty: a new device buffer, or a lost context.</summary>
-        internal void All(int high)
-        {
-            _n = 0;
-            Add(0, high);
-        }
+        internal void All(int high) { fixed (NativeSpans* p = &_s) cxrs_spans_all(p, high); }
 
-        internal void Clear() => _n = 0;
+        internal void Clear() { fixed (NativeSpans* p = &_s) cxrs_spans_clear(p); }
 
         /// <summary>A pump's walk: span <paramref name="from"/> stays dirty as span <paramref name="to"/>, which
         /// is never past it, so a refused upload is sent again by the next pump.</summary>
-        internal void Keep(int to, int from)
-        {
-            _from[to] = _from[from];
-            _to[to] = _to[from];
-        }
+        internal void Keep(int to, int from) { fixed (NativeSpans* p = &_s) cxrs_spans_keep(p, to, from); }
 
         /// <summary>The walk is over: only the first <paramref name="kept"/> spans are still dirty.</summary>
-        internal void Cut(int kept) => _n = kept;
+        internal void Cut(int kept) { fixed (NativeSpans* p = &_s) cxrs_spans_cut(p, kept); }
     }
 }

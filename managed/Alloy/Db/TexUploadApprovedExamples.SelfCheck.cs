@@ -110,10 +110,10 @@ internal static unsafe partial class TexRegistry
         List<string> heard = Listen();
         TexId id = FailUpload("cx_e7");
         int offers = 0;
-        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; _pend[id.Index] = PendFlight; } }
+        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; lock (_lock) cxrs_tex_set_pend(_tbl, id.Index, PendFlight); } }
         check.Expect(offers == 0, $"E7: a failed upload was offered again {offers} times inside its first second");
         _clk.Clock.Step(RetryWaitMs);
-        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; _pend[id.Index] = PendFlight; } }
+        for (int k = 0; k < 1000; k++) { Alloc("cx_e7", TexKind.Plain, 0, out bool o); if (o) { offers++; lock (_lock) cxrs_tex_set_pend(_tbl, id.Index, PendFlight); } }
         check.Expect(offers == 1, $"E7: a second on, a thousand asks offered the failed upload {offers} times, not once");
         FinishFailed(id);
         check.Expect(Reports(heard, "cx_e7") == 1, $"E7: an upload failing twice was reported {Reports(heard, "cx_e7")} times, not once");
@@ -148,7 +148,7 @@ internal static unsafe partial class TexRegistry
     /// <summary>Upload <paramref name="id"/>'s job the way the drain does, and land the failure on the game thread.</summary>
     private static void FinishFailed(TexId id)
     {
-        _pend[id.Index] = PendFlight;
+        lock (_lock) cxrs_tex_set_pend(_tbl, id.Index, PendFlight);
         Finish(UploadJob(id.Index, id.Gen, ResrefOf(id)));
         Tick();
     }

@@ -52,7 +52,7 @@ jobs:
           files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
             --jq '.[] | .filename, (.previous_filename // empty)')
           printf '%s\n' "$files" | bash tools/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
-          if printf '%s\n' "$files" | grep -qE '^(rust/|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(rust/|tools/verify-verus\.sh$|\.github/workflows/ci\.yml$)'; then
             echo "rust=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "rust=false" | tee -a "$GITHUB_OUTPUT"
@@ -146,6 +146,9 @@ jobs:
           set -euo pipefail
           rustup toolchain install nightly-2026-04-14 --component miri,rust-src --profile minimal --no-self-update
           cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml --target-dir build/rust-target
+
+      - name: Verus (state-machine proofs)
+        run: bash tools/verify-verus.sh
 
   # The rules' and build checks' own approved examples need the SDK but not the build, so they run beside it.
   examples:

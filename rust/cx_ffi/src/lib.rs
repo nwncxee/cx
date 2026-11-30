@@ -2,10 +2,14 @@
 
 extern crate alloc;
 
+pub mod content_pool;
 pub mod dds;
+pub mod dirty_spans;
 pub mod plt;
 pub mod simplify;
 pub mod sshsig;
+pub mod tex_budget;
+pub mod tex_table;
 pub mod tga;
 
 #[cfg(not(any(test, debug_assertions)))]
