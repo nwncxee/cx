@@ -1,0 +1,104 @@
+#![cfg_attr(not(any(test, debug_assertions)), no_std)]
+
+extern crate alloc;
+
+pub mod dds;
+pub mod plt;
+pub mod simplify;
+pub mod sshsig;
+pub mod tga;
+
+#[cfg(not(any(test, debug_assertions)))]
+mod runtime {
+    use core::alloc::{GlobalAlloc, Layout};
+    use core::panic::PanicInfo;
+
+    #[cfg_attr(target_os = "linux", link(name = "c"))]
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut u8;
+        fn free(ptr: *mut u8);
+        fn abort() -> !;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rust_eh_personality() {}
+
+    /// Minimal allocator over the host C runtime (`glibc` on Linux, static UCRT `/MT` on Windows).
+    /// Over-aligns with a pointer header when `layout.align() > 16`.
+    struct CAllocator;
+
+    unsafe impl GlobalAlloc for CAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let align = layout.align();
+            let size = layout.size().max(1);
+            if align <= 16 {
+                return unsafe { malloc(size) };
+            }
+            let total = match size
+                .checked_add(align)
+                .and_then(|n| n.checked_add(core::mem::size_of::<usize>()))
+            {
+                Some(n) => n,
+                None => return core::ptr::null_mut(),
+            };
+            let raw = unsafe { malloc(total) };
+            if raw.is_null() {
+                return core::ptr::null_mut();
+            }
+            let start = (raw as usize) + core::mem::size_of::<usize>();
+            let aligned = (start + align - 1) & !(align - 1);
+            unsafe {
+                *((aligned - core::mem::size_of::<usize>()) as *mut *mut u8) = raw;
+            }
+            aligned as *mut u8
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            if ptr.is_null() {
+                return;
+            }
+            if layout.align() <= 16 {
+                unsafe { free(ptr) };
+                return;
+            }
+            let raw = unsafe { *((ptr as usize - core::mem::size_of::<usize>()) as *const *mut u8) };
+            unsafe { free(raw) };
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: CAllocator = CAllocator;
+
+    #[panic_handler]
+    fn panic(_info: &PanicInfo) -> ! {
+        unsafe { abort() }
+    }
+}
+
+/// Convert a C `(ptr, len)` pair into a byte slice, mapping `len == 0` to `&[]` even if `ptr` is null
+/// (C# `fixed (byte* p = ReadOnlySpan<byte>.Empty)` passes a null pointer).
+///
+/// # Safety
+/// When `len > 0`, `ptr` must be non-null and valid for reads of `len` bytes for `'a`.
+#[inline]
+pub(crate) unsafe fn bytes_from_raw<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if len == 0 || ptr.is_null() {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(ptr, len) }
+    }
+}
+
+/// Convert a C `(ptr, len)` pair into a mutable byte slice, mapping `len == 0` to `&mut []`.
+///
+/// # Safety
+/// When `len > 0`, `ptr` must be non-null, unaliased, and valid for reads and writes of `len` bytes for `'a`.
+#[inline]
+pub(crate) unsafe fn bytes_from_raw_mut<'a>(ptr: *mut u8, len: usize) -> &'a mut [u8] {
+    if len == 0 || ptr.is_null() {
+        &mut []
+    } else {
+        unsafe { core::slice::from_raw_parts_mut(ptr, len) }
+    }
+}

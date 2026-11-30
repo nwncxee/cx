@@ -65,6 +65,10 @@ shim cxatlas libcxatlas.a
 shim cxthunk libcxthunk.a
 shim cxsig libcxsig.a
 shim cxaudio libcxaudio.a
+[ -f "$repo/build/libcxrs.so" ] || { echo ">> no build/libcxrs.so: run ./build.sh once in this checkout for the native libraries" >&2; exit 2; }
+if [ ! -f "$native/libcxrs.so" ] || [ "$repo/build/libcxrs.so" -nt "$native/libcxrs.so" ]; then
+  cp "$repo/build/libcxrs.so" "$native/libcxrs.so"
+fi
 # FSR's objects are compiled with their symbols hidden, its C API too: that one file is rebuilt visible and linked
 # beside the rest, whose symbols only it calls.
 if [ ! -f "$native/libcxfsr.so" ] || [ "$repo/build/libcxfsr.a" -nt "$native/libcxfsr.so" ]; then

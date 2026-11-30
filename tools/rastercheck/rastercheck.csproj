@@ -14,4 +14,11 @@
     <Compile Include="../../managed/Alloy/BcnDecode.cs" />
     <Compile Include="../../managed/Alloy/Core/Texel.cs" />
   </ItemGroup>
+  <Target Name="EnsureCxRs" BeforeTargets="Build" Condition="!Exists('../../build/libcxrs.so')">
+    <Exec Command="cargo rustc --manifest-path ../../rust/Cargo.toml --target-dir ../../build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib" />
+    <Copy SourceFiles="../../build/rust-target/release/libcx_rs.so" DestinationFiles="../../build/libcxrs.so" />
+  </Target>
+  <ItemGroup>
+    <None Include="../../build/libcxrs.so" Link="libcxrs.so" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

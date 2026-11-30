@@ -29,6 +29,10 @@ cl -nologo -c -O2 -MT -GS- native/cxthunk.c -Fobuild/cxthunk_win.obj   # the thr
 cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monocypher.c -Fobuild/monocypher_win.obj
 cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monocypher-ed25519.c -Fobuild/monocypher-ed25519_win.obj
 lib -nologo -out:build/cxsig.lib build/monocypher_win.obj build/monocypher-ed25519_win.obj
+# Verified Rust worker core (rust/cx_ffi): static CRT (/MT) to match NativeAOT.
+echo ">> building Rust core (cx_rs.lib, MSVC)..."
+RUSTFLAGS="-C target-feature=+crt-static" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+cp build/rust-target/release/cx_rs.lib build/cx_rs.lib
 # #673: xatlas for version.dll (see build.sh for the flags' reasons); /MT to match NativeAOT's static CRT.
 if [ ! -f build/cxatlas.lib ] || [ native/xatlas/xatlas.cpp -nt build/cxatlas.lib ] || [ native/cxatlas.cpp -nt build/cxatlas.lib ]; then
   echo ">> building xatlas (cxatlas.lib, MSVC)..."

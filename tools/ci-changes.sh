@@ -8,6 +8,7 @@ set -euo pipefail
 both=(
   'managed/*'
   'native/*'
+  'rust/*'
   'third_party/*'
   'tools/analyzers/*'
   'tools/ffx/*'

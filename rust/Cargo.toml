@@ -1,0 +1,10 @@
+[workspace]
+members = ["cx_core", "cx_ffi"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+panic = "abort"
+lto = false
+debug = false

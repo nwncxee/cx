@@ -32,6 +32,7 @@
         # against libstdc++ 15.
         assert expect "gcc" "15" pkgs.stdenv.cc.cc.version;
         assert expect "clang" "21" llvm.clang.version;
+        assert expect "rustc" "1.95" pkgs.rustc.version;
         assert expect "Python" "3.14" pythonBase.version;
         true;
 
@@ -48,6 +49,8 @@
       # OpenAL Soft's PipeWire, PulseAudio and ALSA backends, and the run-demo stub links sqlite and zstd.
       ciPackages = [
         pkgs.dotnet-sdk_10
+        pkgs.rustc
+        pkgs.cargo
         llvm.clang
         llvm.lld
         pkgs.cmake
@@ -124,6 +127,30 @@
         dontFixup = true;
       };
 
+      # Minimal no_std+alloc Windows MSVC sysroot built once per rustc pin for build-win.sh (no crates.io access).
+      rustWinStd = pkgs.stdenvNoCC.mkDerivation {
+        name = "cx-rust-win-std-${pkgs.rustc.version}";
+        nativeBuildInputs = [ pkgs.rustc ];
+        dontUnpack = true;
+        buildPhase = ''
+          outlib="$out/lib/rustlib/x86_64-pc-windows-msvc/lib"
+          mkdir -p "$outlib"
+          ln -s "${pkgs.rustc}/lib/rustlib/x86_64-unknown-linux-gnu" "$out/lib/rustlib/x86_64-unknown-linux-gnu"
+          flags="--edition=2024 --crate-type=rlib --target=x86_64-pc-windows-msvc -C opt-level=3 -C panic=abort -C target-feature=+crt-static"
+          RUSTC_BOOTSTRAP=1 rustc --crate-name core $flags "${pkgs.rustPlatform.rustLibSrc}/core/src/lib.rs" -o "$outlib/libcore.rlib"
+          RUSTC_BOOTSTRAP=1 rustc --crate-name compiler_builtins $flags \
+            --cfg 'feature="compiler-builtins"' --cfg 'feature="mem"' --cfg f16_enabled --cfg f128_enabled \
+            --extern core="$outlib/libcore.rlib" \
+            "${pkgs.rustPlatform.rustLibSrc}/compiler-builtins/compiler-builtins/src/lib.rs" -o "$outlib/libcompiler_builtins.rlib"
+          RUSTC_BOOTSTRAP=1 rustc --crate-name alloc $flags \
+            --extern core="$outlib/libcore.rlib" \
+            --extern compiler_builtins="$outlib/libcompiler_builtins.rlib" \
+            "${pkgs.rustPlatform.rustLibSrc}/alloc/src/lib.rs" -o "$outlib/liballoc.rlib"
+        '';
+        dontInstall = true;
+        dontFixup = true;
+      };
+
       # build-win.sh's Windows 10 SDK and MSVC libraries, fetched from Microsoft by xwin and pinned by hash.
       # Building it accepts Microsoft's licence for whoever builds it, so it stays out of the binary cache.
       winSdkVersion = "10.0.19041";
@@ -150,6 +177,7 @@
         DOTNET_CLI_TELEMETRY_OPTOUT = "1";
         DOTNET_NOLOGO = "1";
         DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1";
+        RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
       };
 
       devShell = shellEnv // {
@@ -189,6 +217,7 @@
           // {
             # run-proton.sh's Proton when Steam has none installed; on NixOS it runs under the system's steam-run.
             PROTON_GE = "${pkgs.proton-ge-bin.steamcompattool}/proton";
+            RUST_WIN_SYSROOT = "${rustWinStd}";
             SDK = "${winsdk}/Windows Kits/10";
             SDKVER = winSdkVersion;
             MSVC = "${winsdk}/VC/Tools/MSVC/${winMsvcVersion}";
