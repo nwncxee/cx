@@ -3,6 +3,8 @@
 extern crate alloc;
 
 pub mod dds;
+pub mod plt;
+pub mod tga;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {
