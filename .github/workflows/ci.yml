@@ -135,7 +135,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,15 +146,6 @@ jobs:
           set -euo pipefail
           rustup toolchain install nightly-2026-04-14 --component miri,rust-src --profile minimal --no-self-update
           cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml --target-dir build/rust-target
-
-      - name: Kani (bounded formal verification)
-        run: |
-          set -euo pipefail
-          rustup toolchain install 1.95.0 --profile minimal --no-self-update
-          rustup default 1.95.0
-          cargo install --locked kani-verifier --version 0.67.0
-          cargo kani setup
-          cargo kani -j --output-format=terse --solver cadical --manifest-path rust/Cargo.toml --target-dir build/rust-target -p cx_core
 
   # The rules' and build checks' own approved examples need the SDK but not the build, so they run beside it.
   examples:

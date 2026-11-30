@@ -1,0 +1,40 @@
+# On-demand Kani formal verification for rust/cx_core.
+# Kept off pull-request CI so PR checks stay under 5 minutes; run manually when touching verified modules
+# or before a release, optionally narrowed to a single harness or module prefix.
+name: kani
+
+on:
+  workflow_dispatch:
+    inputs:
+      harness:
+        description: 'Optional harness name or module substring (empty runs all cx_core harnesses)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  kani:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install and run Kani
+        env:
+          HARNESS: ${{ inputs.harness }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup default 1.95.0
+          cargo install --locked kani-verifier --version 0.67.0
+          cargo kani setup
+          args=(-j --output-format=terse --solver cadical --manifest-path rust/Cargo.toml --target-dir build/rust-target -p cx_core)
+          if [ -n "$HARNESS" ]; then
+            args+=(--harness "$HARNESS")
+          fi
+          cargo kani "${args[@]}"
