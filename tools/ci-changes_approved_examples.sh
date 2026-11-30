@@ -13,6 +13,7 @@ row() { # <path> <build> <windows>
 # Then it starts the Linux build and the Windows build
 row managed/Alloy/AlloyRenderer.cs true true
 row native/bootstrap.c true true
+row rust/cx_core/src/dds.rs true true
 row third_party/funchook/LICENSE true true
 row build-win-native.sh true true
 row tools/ffx/prepare.sh true true

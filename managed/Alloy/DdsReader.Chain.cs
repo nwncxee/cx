@@ -15,24 +15,15 @@ internal static unsafe partial class DdsReader
     /// format repeats that level's first block, so the engine's unbounded walk still reads memory we own.</summary>
     internal static void CopyChain(ReadOnlySpan<byte> raw, in Info info, Span<byte> dst)
     {
-        int bb = BlockBytes(info.Channels);
-        long off = 0, lastOff = 0;
-        int lastW = info.W, lastH = info.H, lv = 0;
-        for (int w = info.W, h = info.H; lv < info.Present; lv++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
+        NativeDdsInfo n = ToNative(in info);
+        NativeCopyState st = default;
+        fixed (byte* rp = raw, dp = dst)
         {
-            int sz = LevelSize(w, h, info.Channels);
-            raw.Slice(info.DataOffset + (int)off, sz).CopyTo(dst.Slice((int)off, sz));
-            lastOff = off; lastW = w; lastH = h;
-            off += sz;
+            if (cxrs_dds_copy_present(rp, (nuint)raw.Length, &n, dp, (nuint)dst.Length, &st) == 0) return;
         }
-        if (lv == info.Levels) return;
-        if (info.Faces == 1 && (info.Format is Fmt.Bc1 or Fmt.Bc3) && Downsample(dst, info.Format, lastOff, lastW, lastH)) return;
-        for (int w = Math.Max(1, lastW >> 1), h = Math.Max(1, lastH >> 1); lv < info.Levels; lv++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
-        {
-            int sz = LevelSize(w, h, info.Channels);
-            for (int b = 0; b < sz; b += bb) dst.Slice((int)lastOff, bb).CopyTo(dst.Slice((int)off + b, bb));
-            off += sz;
-        }
+        if (st.CopiedLevels == info.Levels) return;
+        if (info.Faces == 1 && (info.Format is Fmt.Bc1 or Fmt.Bc3) && Downsample(dst, info.Format, st.LastOff, st.LastW, st.LastH)) return;
+        fixed (byte* dp = dst) cxrs_dds_pad_repeat(&n, &st, dp, (nuint)dst.Length);
     }
 
     /// <summary>Every level below the one at <paramref name="at"/> (<paramref name="w"/> x <paramref name="h"/>), written

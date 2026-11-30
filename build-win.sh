@@ -76,6 +76,13 @@ clang-cl -c -O2 -MT -GS- $WINC native/cxthunk.c -Fo:build/cxthunk_win.obj
 clang-cl -c -O2 -MT -GS- $WINC -Ithird_party/monocypher third_party/monocypher/monocypher.c -Fo:build/monocypher_win.obj
 clang-cl -c -O2 -MT -GS- $WINC -Ithird_party/monocypher third_party/monocypher/monocypher-ed25519.c -Fo:build/monocypher-ed25519_win.obj
 llvm-lib -out:build/cxsig.lib build/monocypher_win.obj build/monocypher-ed25519_win.obj
+# Verified Rust worker core (rust/cx_ffi): static CRT (/MT) to match NativeAOT, offline sysroot from nix develop .#win.
+[ -n "${RUST_WIN_SYSROOT:-}" ] || { echo "!! RUST_WIN_SYSROOT is unset -- run inside nix develop .#win" >&2; exit 1; }
+echo ">> building Rust core (cx_rs.lib, x86_64-pc-windows-msvc cross)..."
+RUSTFLAGS="--sysroot $RUST_WIN_SYSROOT -C target-feature=+crt-static" \
+  cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet \
+    --target x86_64-pc-windows-msvc -p cx_ffi
+cp build/rust-target/x86_64-pc-windows-msvc/release/cx_rs.lib build/cx_rs.lib
 # #673: xatlas for version.dll, the same flags as build.sh's (see there); /MT to match NativeAOT's static CRT.
 if [ ! -f build/cxatlas.lib ] || [ native/xatlas/xatlas.cpp -nt build/cxatlas.lib ] || [ native/cxatlas.cpp -nt build/cxatlas.lib ]; then
   echo ">> building xatlas (cxatlas.lib, clang-cl cross)..."

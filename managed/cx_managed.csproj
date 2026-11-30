@@ -138,6 +138,11 @@
     <DirectPInvoke Include="cxsig" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxsig.a" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxsig.lib" />
+    <!-- Verified Rust worker core (rust/cx_ffi): zero-crate no_std+alloc staticlib; symbols stay hidden from RTLD_GLOBAL. -->
+    <DirectPInvoke Include="cxrs" />
+    <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcx_rs.a" />
+    <LinkerArg Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="-Wl,--exclude-libs,libcx_rs.a" />
+    <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cx_rs.lib" />
     <!-- native/cxthunk.c: C wrappers for engine functions that throw C++ exceptions, so no managed frame is unwound. -->
     <DirectPInvoke Include="cxthunk" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxthunk.a" />

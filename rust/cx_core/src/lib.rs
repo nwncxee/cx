@@ -1,0 +1,5 @@
+#![cfg_attr(not(any(test, kani)), no_std)]
+
+extern crate alloc;
+
+pub mod dds;

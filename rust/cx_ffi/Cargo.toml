@@ -1,0 +1,14 @@
+[package]
+name = "cx_ffi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "cx_rs"
+path = "src/lib.rs"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+cx_core = { path = "../cx_core" }

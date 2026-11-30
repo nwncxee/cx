@@ -92,6 +92,15 @@ if [ ! -f build/libcxsig.a ] || [ $MC/monocypher.c -nt build/libcxsig.a ] || [ $
   rm -f build/libcxsig.a && ar rcs build/libcxsig.a build/monocypher.o build/monocypher-ed25519.o
 fi
 
+# Verified Rust worker decoders and compute cores (rust/, DirectPInvoke "cxrs"). Cargo targets live under build/
+# so tools/codehash.py never hashes build outputs; cdylib feeds tools/selfcheck/run.sh and tools/rastercheck.
+echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
+cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target --offline --quiet
+cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
+cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
+cp build/rust-target/release/libcx_rs.so build/libcxrs.so
+
 # CX-57: the pinned audio runtime (tools/deps.json, fetched by tools/deps.py: sha256-checked, cached in
 # ~/.cache/cx-deps). OpenAL Soft is built from its release source into its own shared object -- LGPL-2.1, so it
 # ships beside us rather than inside us -- by tools/build-openal.sh. Steam Audio's libphonon.so is Valve's
