@@ -78,12 +78,31 @@ internal static unsafe class ContentTable
     /// <summary>Bytes of the header array, which the GPU declares at its full <see cref="MaxRows"/>.</summary>
     internal static int HeaderBytes => MaxRows * RowBytes;
 
+    [DllImport("cxrs")]
+    private static extern int cxrs_content_span_of(int lanes);
+    [DllImport("cxrs")]
+    private static extern IntPtr cxrs_content_pool_new();
+    [DllImport("cxrs")]
+    private static extern void cxrs_content_pool_free(IntPtr pool);
+    [DllImport("cxrs")]
+    private static extern int cxrs_content_pool_take_span(IntPtr pool, int row, int len, uint* atOut);
+    [DllImport("cxrs")]
+    private static extern void cxrs_content_pool_release_span(IntPtr pool, int row);
+    [DllImport("cxrs")]
+    private static extern int cxrs_content_pool_top(IntPtr pool);
+    [DllImport("cxrs")]
+    private static extern int cxrs_content_pool_free_count(IntPtr pool);
+    [DllImport("cxrs")]
+    private static extern int cxrs_content_pool_row_len(IntPtr pool, int row);
+    [DllImport("cxrs")]
+    private static extern void cxrs_content_pool_freeze_limit(IntPtr pool);
+
     /// <summary>Pool entries a row of <paramref name="lanes"/> lanes takes: its on-mask, then its lanes.</summary>
-    internal static int SpanOf(int lanes) => lanes <= 0 ? 0 : (lanes + LanesPerMask - 1) / LanesPerMask + lanes;
+    internal static int SpanOf(int lanes) => cxrs_content_span_of(lanes);
 
     /// <summary>Everything mutable, in one owner: context loss replaces the device half and a fresh session
     /// the rest, so no name from a dead device survives as a field nobody remembered to zero.</summary>
-    private sealed class TableState
+    private sealed class TableState : IDisposable
     {
         public readonly Row[] Rows = new Row[MaxRows];
         /// <summary>Which recipe owns each row, or -1. A row's palette handles are re-read off it at every
@@ -94,13 +113,10 @@ internal static unsafe class ContentTable
         public readonly uint[] Obj = new uint[MaxRows];
         /// <summary>The content layout generation a row's lanes were filled against, -1 = fill it.</summary>
         public readonly int[] Filled = new int[MaxRows];
-        /// <summary>The pool span each row holds, in entries; 0 = none.</summary>
-        public readonly int[] SpanLen = new int[MaxRows];
         /// <summary>The lane pool: each row's on-mask entries, then its lanes.</summary>
         public PoolEntry[] Pool = new PoolEntry[256];
-        /// <summary>Entries in use from the pool's start, and the spans freed below that.</summary>
-        public int PoolTop;
-        public readonly List<(int At, int Len)> FreeSpans = new();
+        /// <summary>Verus-verified span allocator handle in <c>cxrs</c> owning each row's pool range and free list.</summary>
+        public IntPtr PoolAlloc;
         public long PoolSpilled;
         /// <summary>The materials whose first filled object row has been logged, by lane and by palette map.</summary>
         public readonly HashSet<string> Said = new(StringComparer.Ordinal), SaidPal = new(StringComparer.Ordinal);
@@ -112,7 +128,22 @@ internal static unsafe class ContentTable
         public long Short;
         public ExtenderLog? Log;
 
-        public TableState() { Array.Fill(Owner, -1); }
+        public TableState()
+        {
+            Array.Fill(Owner, -1);
+            PoolAlloc = cxrs_content_pool_new();
+        }
+
+        public int PoolTop => cxrs_content_pool_top(PoolAlloc);
+        public int FreeSpanCount => cxrs_content_pool_free_count(PoolAlloc);
+        public int SpanLen(int row) => cxrs_content_pool_row_len(PoolAlloc, row);
+
+        public void Dispose()
+        {
+            if (PoolAlloc == IntPtr.Zero) return;
+            cxrs_content_pool_free(PoolAlloc);
+            PoolAlloc = IntPtr.Zero;
+        }
     }
 
     private static TableState _st = new();
@@ -211,33 +242,7 @@ internal static unsafe class ContentTable
     /// <summary>Row <paramref name="row"/>'s pool span goes back, for a later row of that size or less.</summary>
     private static void ReleaseSpan(int row)
     {
-        TableState s = _st;
-        if (s.SpanLen[row] > 0) ReturnSpan((int)s.Rows[row].CpAt, s.SpanLen[row]);
-        s.SpanLen[row] = 0;
-    }
-
-    /// <summary>A span back on the free list, which stays sorted by start: merged with the neighbours it touches, and
-    /// taken off the pool's top when it ends there, so the block the GPU copies shrinks with the rows it holds.</summary>
-    private static void ReturnSpan(int at, int len)
-    {
-        TableState s = _st;
-        List<(int At, int Len)> free = s.FreeSpans;
-        int i = 0;
-        while (i < free.Count && free[i].At < at) i++;
-        if (i > 0 && free[i - 1].At + free[i - 1].Len == at)
-        {
-            i--;
-            at = free[i].At;
-            len += free[i].Len;
-            free.RemoveAt(i);
-        }
-        if (i < free.Count && at + len == free[i].At)
-        {
-            len += free[i].Len;
-            free.RemoveAt(i);
-        }
-        if (at + len == s.PoolTop) s.PoolTop = at;
-        else free.Insert(i, (at, len));
+        cxrs_content_pool_release_span(_st.PoolAlloc, row);
     }
 
     /// <summary>A pool span of <paramref name="len"/> entries for row <paramref name="row"/>: a freed one that fits, else
@@ -245,33 +250,17 @@ internal static unsafe class ContentTable
     private static bool TakeSpan(int row, int len)
     {
         TableState s = _st;
-        if (s.SpanLen[row] >= len) return true;
-        ReleaseSpan(row);
-        int at = -1;
-        for (int i = 0; i < s.FreeSpans.Count; i++)
-            if (s.FreeSpans[i].Len >= len)
-            {
-                (int fa, int fl) = s.FreeSpans[i];
-                at = fa;
-                if (fl == len) s.FreeSpans.RemoveAt(i);
-                else s.FreeSpans[i] = (fa + len, fl - len);
-                break;
-            }
-        if (at < 0)
+        uint at = 0;
+        if (cxrs_content_pool_take_span(s.PoolAlloc, row, len, &at) == 0)
         {
-            if (s.PoolTop + len > MaxPool)
-            {
-                if (s.PoolSpilled++ == 0)
-                    s.Log?.Always($"ContentTable: the pool's {MaxPool} entries are spent -- a further content row reads "
-                                + "its uniforms' defaults");
-                return false;
-            }
-            at = s.PoolTop;
-            s.PoolTop += len;
-            if (s.Pool.Length < s.PoolTop) Array.Resize(ref s.Pool, Math.Max(s.PoolTop, 2 * s.Pool.Length));
+            if (s.PoolSpilled++ == 0)
+                s.Log?.Always($"ContentTable: the pool's {MaxPool} entries are spent -- a further content row reads "
+                            + "its uniforms' defaults");
+            return false;
         }
-        s.SpanLen[row] = len;
-        s.Rows[row].CpAt = (uint)at;
+        int top = s.PoolTop;
+        if (s.Pool.Length < top) Array.Resize(ref s.Pool, Math.Max(top, 2 * s.Pool.Length));
+        s.Rows[row].CpAt = at;
         return true;
     }
 
@@ -519,8 +508,8 @@ internal static unsafe class ContentTable
                 check.Expect(s.PoolTop == 20, $"freeing the top span left the pool's top at {s.PoolTop}, not 20");
                 ReleaseSpan(5);
                 ReleaseSpan(4);
-                check.Expect(s.PoolTop == 0 && s.FreeSpans.Count == 0,
-                             $"an empty table holds a pool of {s.PoolTop} entries and {s.FreeSpans.Count} free spans");
+                check.Expect(s.PoolTop == 0 && s.FreeSpanCount == 0,
+                             $"an empty table holds a pool of {s.PoolTop} entries and {s.FreeSpanCount} free spans");
 
                 for (int r = 0; r < 4; r++) TakeSpan(r, 82);
                 ReleaseSpan(2);
@@ -540,13 +529,13 @@ internal static unsafe class ContentTable
                              $"a pool that outgrew the copy took {into.Length} bytes, which grows again at the next row");
                 check.Expect(MemoryMarshal.Read<float>(into.AsSpan(49152 + 16)) == 1f, "the copy's lanes do not follow the 1024 headers");
 
-                s.PoolTop = MaxPool;
+                cxrs_content_pool_freeze_limit(s.PoolAlloc);
                 s.Rows[6].CpN = 3;
                 FillRow(6, null, [new("p2", ContentStage.ParamKind.Float, 2)], null);
-                check.Expect(s.PoolSpilled == 1 && s.Rows[6].CpN == 0 && s.SpanLen[6] == 0 && !LaneAt(6, 2).On,
+                check.Expect(s.PoolSpilled == 1 && s.Rows[6].CpN == 0 && s.SpanLen(6) == 0 && !LaneAt(6, 2).On,
                              "a row past the pool's limit is not counted and off");
             }
-            finally { _st = live; }
+            finally { _st.Dispose(); _st = live; }
         }
     }
 }

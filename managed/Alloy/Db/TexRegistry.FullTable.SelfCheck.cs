@@ -7,7 +7,7 @@ namespace CX.Alloy.Db;
 internal static unsafe partial class TexRegistry
 {
     /// <summary>The first slot no texture has taken yet, for a check to hand back with <see cref="RewindTo"/>.</summary>
-    internal static int Watermark => System.Threading.Volatile.Read(ref _high);
+    internal static int Watermark => System.Threading.Volatile.Read(ref _highCache);
 
     /// <summary>How many once-per-cause lines the registry has said this session.</summary>
     internal static int LoudKeys { get { lock (_loudOnce) return _loudOnce.Count; } }
@@ -19,19 +19,8 @@ internal static unsafe partial class TexRegistry
     {
         lock (_lock)
         {
-            if (high < 1 || high > _high) return false;
-            for (int i = high; i < _high; i++)
-                if (_state[i] != TexState.Free) return false;
-            int head = -1, tail = -1;
-            for (int k = _freeHead; k >= 0; k = _freeNext[k])
-            {
-                if (k >= high) continue;
-                if (tail < 0) head = k; else _freeNext[tail] = k;
-                tail = k;
-            }
-            if (tail >= 0) _freeNext[tail] = -1;
-            _freeHead = head;
-            _high = high;
+            if (cxrs_tex_rewind_to(_tbl, high) == 0) return false;
+            SyncTableLocked();
             return true;
         }
     }
@@ -66,7 +55,7 @@ internal static unsafe partial class TexRegistry
         try
         {
             TexBudget.BeginPeriod(new TexBudgetInputs(1 << 20, 5169 * ResidencyMiB, 0));
-            while (_freeHead >= 0 || _high < MaxSlots)
+            while (cxrs_tex_has_free(_tbl) != 0 || cxrs_tex_high(_tbl) < MaxSlots)
             {
                 string n = $"cx_tfull_{names.Count}";
                 names.Add(n);
@@ -109,7 +98,7 @@ internal static unsafe partial class TexRegistry
         try
         {
             TexBudget.BeginPeriod(new TexBudgetInputs(1 << 20, 5169 * ResidencyMiB, 0));
-            while (_freeHead >= 0 || _high < MaxSlots || _idleHead >= 0)
+            while (cxrs_tex_has_free(_tbl) != 0 || cxrs_tex_high(_tbl) < MaxSlots || cxrs_tex_idle_head(_tbl) >= 0)
             {
                 string n = $"cx_tshort_{names.Count}";
                 names.Add(n);
