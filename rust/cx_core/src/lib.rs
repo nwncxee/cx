@@ -4,4 +4,5 @@ extern crate alloc;
 
 pub mod dds;
 pub mod plt;
+pub mod simplify;
 pub mod tga;

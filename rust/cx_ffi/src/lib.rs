@@ -4,6 +4,7 @@ extern crate alloc;
 
 pub mod dds;
 pub mod plt;
+pub mod simplify;
 pub mod tga;
 
 #[cfg(not(any(test, debug_assertions)))]
@@ -11,11 +12,16 @@ mod runtime {
     use core::alloc::{GlobalAlloc, Layout};
     use core::panic::PanicInfo;
 
+    #[cfg_attr(target_os = "linux", link(name = "c"))]
     unsafe extern "C" {
         fn malloc(size: usize) -> *mut u8;
         fn free(ptr: *mut u8);
         fn abort() -> !;
     }
+
+    #[cfg(target_os = "linux")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rust_eh_personality() {}
 
     /// Minimal allocator over the host C runtime (`glibc` on Linux, static UCRT `/MT` on Windows).
     /// Over-aligns with a pointer header when `layout.align() > 16`.
