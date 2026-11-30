@@ -498,7 +498,14 @@ internal static partial class DrawRecipe
         {
             int r = _rangeWait[k];
             if (_mesh[r] == null) { _rangeQueued[r] = false; continue; }
-            if (_range[r] < 0) _range[r] = MeshArena.Acquire(_mesh[r]!);
+            if (_range[r] < 0)
+            {
+                ModelDef? m = _model[r];
+                int node = _node[r];
+                SkinDef? skin = m != null && (uint)node < (uint)m.Nodes.Length && ReferenceEquals(_mesh[r], m.Nodes[node].Mesh)
+                              ? m.Nodes[node].Skin ?? m.Nodes[node].Rig?.Skin : null;
+                _range[r] = MeshArena.Acquire(_mesh[r]!, skin);
+            }
             if (_range[r] >= 0) { _rangeQueued[r] = false; landed++; continue; }
             _rangeWait[w++] = r;
         }
@@ -688,7 +695,8 @@ internal static partial class DrawRecipe
         Vector3 ex = hi - lo;
         _radius[r] = 0.5f * ex.Length();
         _box[r] = new Box { Min = lo, Max = hi };
-        _range[r] = MeshArena.Acquire(mesh);
+        SkinDef? skin = ReferenceEquals(mesh, nd.Mesh) ? nd.Skin ?? nd.Rig?.Skin : null;
+        _range[r] = MeshArena.Acquire(mesh, skin);
         if (_range[r] < 0 && !_rangeQueued[r] && _rangeWaitN < _rangeWait.Length)
         { _rangeWait[_rangeWaitN++] = r; _rangeQueued[r] = true; }
     }

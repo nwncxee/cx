@@ -346,13 +346,18 @@ public static unsafe partial class MeshArena
                                     && skin.Weights.Length >= mesh.Positions.Length;
         lock (_gate)
         {
-            if (_byMesh.TryGetValue(mesh, out (int Range, int Gen) have)
-                && Alive(have.Range) && _ranges[have.Range].Gen == have.Gen)
+            if (_byMesh.TryGetValue(mesh, out (int Range, int Gen) have))
             {
-                Take(have.Range, mesh);
-                return have.Range;
+                if (Alive(have.Range) && _ranges[have.Range].Gen == have.Gen)
+                {
+                    if (IsSkinned(_ranges[have.Range].Format) == skinned)
+                    {
+                        Take(have.Range, mesh);
+                        return have.Range;
+                    }
+                }
+                else _byMesh.Remove(mesh);
             }
-            _byMesh.Remove(mesh);
             if (mesh.Indices.Length < 3 || mesh.Positions.Length == 0) return Refuse(Refusal.Empty);
             if (mesh.Positions.Length > MaxMeshVerts) return Refuse(Refusal.TooManyVerts);
             // the feed re-asks a refused part every frame; skip the allocating hash + LOD cut until the arena changes

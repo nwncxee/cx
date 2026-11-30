@@ -67,6 +67,8 @@ internal static unsafe class DoorFade
             if (!SceneDb.Objects.Valid(id)) continue;
             int o = id.Index;
             if (!SceneDb.ObjVisible[o] || (SceneDb.HitObjClass[o] & HitTest.ClassDoor) == 0) continue;
+            // Scene::FadeDoors walks dynamic gobbucket gobs only; tiles/static placeables live in BSP TileData (tno01_m50_11 carries ClassDoor).
+            if (SceneDb.HitObjStatic[o] || (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != 0) continue;
             if (!LocalBounds(o, out Vector3 bmin, out Vector3 bmax, out Vector3 pos, out Quaternion rot)) continue;
             bool opaque = Opaque(bmin, bmax, pos, rot, camPos, focus);
             StepDb(id, step, opaque, floor);
@@ -344,6 +346,7 @@ internal static unsafe class DoorFade
         };
 
         DbId door = default, behind = default, sideDoor = default, hiddenDoor = default, guiDoor = default;
+        DbId staticTile = default, staticProp = default;
         float savedMin = HitTest.MinDoorAlpha;
         try
         {
@@ -354,12 +357,18 @@ internal static unsafe class DoorFade
             sideDoor = MakeObj(world, doorModel, new Vector3(20f, 0f, 0f), yaw90, 1f, visible: true);
             hiddenDoor = MakeObj(world, doorModel, new Vector3(10f, 0f, 0f), yaw90, 1f, visible: false);
             guiDoor = MakeObj(gui, doorModel, new Vector3(10f, 0f, 0f), yaw90, 1f, visible: true);
+            staticTile = MakeObj(world, doorModel, new Vector3(10f, 0f, 0f), yaw90, 2f, visible: true,
+                                 flags: ObjFlag.Tile | ObjFlag.Static, isStatic: true);
+            staticProp = MakeObj(world, doorModel, new Vector3(10f, 0f, 0f), yaw90, 2f, visible: true,
+                                 flags: ObjFlag.Static, isStatic: true);
 
             int dp = SceneDb.ObjPartFirst[door.Index];
             int bp = SceneDb.ObjPartFirst[behind.Index];
             int sp = SceneDb.ObjPartFirst[sideDoor.Index];
             int hp = SceneDb.ObjPartFirst[hiddenDoor.Index];
             int gp = SceneDb.ObjPartFirst[guiDoor.Index];
+            int tp = SceneDb.ObjPartFirst[staticTile.Index];
+            int pp = SceneDb.ObjPartFirst[staticProp.Index];
 
             bool okBounds = LocalBounds(door.Index, out Vector3 bmin, out Vector3 bmax, out Vector3 dpos, out Quaternion drot);
             check.Expect(okBounds
@@ -391,6 +400,10 @@ internal static unsafe class DoorFade
                          "a door not between camera and focus stays opaque");
             check.Expect(SceneDb.HitObjFadeAlpha[hiddenDoor.Index] == 1f && SceneDb.PartFade[hp] == 1f,
                          "a hidden door is skipped");
+            check.Expect(SceneDb.HitObjFadeAlpha[staticTile.Index] == 1f && SceneDb.PartFade[tp] == 1f,
+                         "a static tile misclassified as ClassDoor is never faded");
+            check.Expect(SceneDb.HitObjFadeAlpha[staticProp.Index] == 1f && SceneDb.PartFade[pp] == 1f,
+                         "a static placeable misclassified as ClassDoor is never faded");
 
             Tick(gui, camFront, focus, 0.3f, 0.25f);
             check.Expect(SceneDb.HitObjFadeAlpha[guiDoor.Index] == 1f && SceneDb.PartFade[gp] == 1f,
@@ -425,6 +438,7 @@ internal static unsafe class DoorFade
         {
             HitTest.MinDoorAlpha = savedMin;
             FreeObj(door); FreeObj(behind); FreeObj(sideDoor); FreeObj(hiddenDoor); FreeObj(guiDoor);
+            FreeObj(staticTile); FreeObj(staticProp);
             SceneDb.SceneObjects[world.Index]?.Clear();
             SceneDb.SceneObjects[gui.Index]?.Clear();
             SceneDb.Scenes.Free(world);
@@ -435,7 +449,8 @@ internal static unsafe class DoorFade
         }
     }
 
-    private static DbId MakeObj(DbId scene, ModelDef model, Vector3 pos, Quaternion rot, float scale, bool visible)
+    private static DbId MakeObj(DbId scene, ModelDef model, Vector3 pos, Quaternion rot, float scale, bool visible,
+                                ObjFlag flags = ObjFlag.None, bool isStatic = false)
     {
         DbId o = SceneDb.Objects.Alloc();
         int i = o.Index;
@@ -443,6 +458,7 @@ internal static unsafe class DoorFade
         SceneDb.ObjKindOf[i] = ObjKind.Model;
         SceneDb.ObjModel[i] = model;
         SceneDb.ObjScene[i] = scene;
+        SceneDb.ObjFlags[i] = flags;
         DbScene.Members(scene).Add(o);
         SceneDb.ObjPos[i] = pos;
         SceneDb.ObjRot[i] = rot;
@@ -466,7 +482,7 @@ internal static unsafe class DoorFade
         SceneDb.PartEnabled[pi] = true;
         SceneDb.PartMerged[pi] = false;
         SceneDb.PartMesh[pi] = -1;
-        HitFeed.NoteObject(o, false);
+        HitFeed.NoteObject(o, isStatic);
         HitBounds.Refresh(i);
         return o;
     }

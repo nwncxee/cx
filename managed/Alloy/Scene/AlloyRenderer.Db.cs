@@ -163,7 +163,17 @@ public sealed unsafe partial class AlloyRenderer
         // resend per moving part per frame, which is exactly the delta scheme #242 exists to avoid.
         if (held >= 0 && _oDbPart[held] == part)
         {
-            if (_oDbRecipe[held] != recipe) DbWriteColumns(held, part, recipe);
+            if (_oDbRecipe[held] != recipe)
+            {
+                // A recipe swap (e.g. rigged dangly -> stock dynamic) can drop RecipeFlag.Skinned before PoseSkinned
+                // runs, stranding _oBone on a Fmt.Static draw; clear it and rebuild order/casters.
+                int b = _oBone[held];
+                if ((uint)b < (uint)_boneTop && _boneOwner[b] == held) FreeBoneSlot(b);
+                _oBone[held] = -1;
+                DbWriteColumns(held, part, recipe);
+                DbSetGen++;
+                CasterGen++;
+            }
             return held;
         }
         if (_ownLive >= MaxOwned) { _capacitySpill++; return -1; }
@@ -801,6 +811,147 @@ public sealed unsafe partial class AlloyRenderer
             log.Info($"AlloyRenderer.CasterBoundSelfCheck: FAILED -- a part with a degenerate box takes radius {degenR:F3} "
                    + $"instead of the one-tile stand-in {DegenerateCasterRadius:F3}, so it admits at infinite reach");
         return inside && tight && framed && degen;
+    }
+
+    /// <summary>Off-device: a rigged dangly part swapping between its shared skinned recipe and a stock
+    /// dynamic recipe clears its bone slot, updates the draw order and caster list, and never poses a static
+    /// arena range. Oracle: hand-built 3-vertex rigged dangly fixture and explicit bone bases 128/160.</summary>
+    private static bool RecipeBoneSwapSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "AlloyRenderer.RecipeBoneSwapSelfCheck");
+        bool wasSkinning = SelfCheckSkinning(true);
+        DbSnapshot snap = DbTableSnapshot();
+        int wasBoneSlots = _boneSlots;
+        DbId obj = default, part = default;
+        int dynRange = -1, dynRecipe = -1, badRecipe = -1;
+        uint dynGen = 0;
+        Mdl.ModelDef? model = null;
+        try
+        {
+            var mesh = new Mdl.MeshDef
+            {
+                Positions = new[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY },
+                Indices = new uint[] { 0, 1, 2 },
+                BMin = Vector3.Zero, BMax = new Vector3(1f, 1f, 0.1f),
+                Textures = new[] { "", "", "", "" },
+            };
+            var skin = new Mdl.SkinDef
+            {
+                Bones = new uint[] { 0u, 1u, 1u },
+                Weights = new[] { Vector4.UnitX, Vector4.UnitX, Vector4.UnitX },
+            };
+            model = new Mdl.ModelDef { Name = "cx_bone_swap_check", ContentHash = 0xB04E_50A9UL };
+            var node = new Mdl.NodeDef
+            {
+                Name = "cloth", Index = 1, Parent = 0, Kind = Mdl.NodeKind.Dangly, Mesh = mesh,
+                Rig = new Physics.DanglyRig { Skin = skin, BoneJoint = new[] { -1, 0 } },
+            };
+            model.Nodes = new[] { new Mdl.NodeDef { Name = "root", Index = 0, Kind = Mdl.NodeKind.Dummy }, node };
+
+            int shared = DrawRecipe.Intern(model, 1, plan: false);
+            check.Expect(shared >= 0 && MeshArena.SkinnedRange(DrawRecipe.Range(shared)),
+                         "DrawRecipe.Intern acquires a skinned arena range for a rigged dangly node on its own");
+
+            obj = SceneDb.Objects.Alloc();
+            part = SceneDb.Parts.Alloc();
+            int oi = obj.Index, pi = part.Index;
+            DbFeed.InitObject(oi);
+            DbFeed.InitPart(pi);
+            SceneDb.ObjKindOf[oi] = ObjKind.Model;
+            SceneDb.ObjModel[oi] = model;
+            SceneDb.ObjWorld[oi] = Matrix4x4.Identity;
+            SceneDb.ObjTint[oi] = Vector4.One;
+            SceneDb.ObjVisible[oi] = true;
+            SceneDb.ObjPartFirst[oi] = pi;
+            SceneDb.ObjPartCount[oi] = 1;
+            SceneDb.PartObj[pi] = obj;
+            SceneDb.PartModel[pi] = model;
+            SceneDb.PartNode[pi] = 1;
+            SceneDb.PartWorld[pi] = Matrix4x4.Identity;
+            SceneDb.PartEnabled[pi] = true;
+
+            DrawRecipe.Assign(pi, shared);
+            int slot = DbSeat(pi, shared);
+            check.Expect(slot >= 0, "the rigged dangly part seats");
+            SceneDb.PartBoneBase[pi] = 128;
+            DbOrder();
+            PoseSkinned();
+            check.Expect(slot >= 0 && _oBone[slot] == 128 && SlotSkinned(slot)
+                         && TryCasterGeom(slot, out CasterFacts cfRig) && cfRig.Skinned,
+                         "on the shared skinned recipe, PoseSkinned latches bone base 128 for colour and casters");
+
+            dynRange = MeshArena.AcquireDynamic(mesh, 0xB04E_50A9_0000_0001UL);
+            dynRecipe = DrawRecipe.InternDynamic(model, 1, dynRange);
+            dynGen = dynRecipe >= 0 ? DrawRecipe.Gen(dynRecipe) : 0;
+            check.Expect(dynRecipe >= 0 && !MeshArena.SkinnedRange(DrawRecipe.Range(dynRecipe)),
+                         "the stock dynamic dangly recipe uses an unskinned Fmt.Static arena range");
+
+            SceneDb.PartBoneBase[pi] = -1;
+            DrawRecipe.Assign(pi, dynRecipe);
+            int setBefore = DbSetGen, castBefore = CasterGen;
+            int slot2 = DbSeat(pi, dynRecipe);
+            check.Expect(slot2 == slot && DbSetGen != setBefore && CasterGen != castBefore,
+                         "switching a seated part's recipe keeps its slot and bumps both DbSetGen and CasterGen");
+            check.Expect(slot >= 0 && _oBone[slot] == -1 && !SlotSkinned(slot),
+                         "switching to the unskinned stock recipe immediately clears _oBone");
+
+            DbOrder();
+            PoseSkinned();
+            DbStage(slot);
+            check.Expect(slot >= 0 && _oBone[slot] == -1 && _dData[slot].FeatX == 0f
+                         && TryCasterGeom(slot, out CasterFacts cfDyn) && !cfDyn.Skinned,
+                         "after RebuildOrder + PoseSkinned on the stock recipe, neither colour nor casters skin it");
+
+            SceneDb.PartBoneBase[pi] = 160;
+            DrawRecipe.Assign(pi, shared);
+            DbSeat(pi, shared);
+            DbOrder();
+            PoseSkinned();
+            check.Expect(slot >= 0 && _oBone[slot] == 160 && SlotSkinned(slot),
+                         "switching back to the shared skinned recipe re-enrols the slot and latches bone base 160");
+
+            badRecipe = DrawRecipe.FlagsForCheck(RecipeFlag.Skinned | RecipeFlag.Dangly);
+            DrawRecipe.RangeForCheck(badRecipe, dynRange);
+            _oDbRecipe[slot] = badRecipe;
+            SceneDb.PartBoneBase[pi] = 128;
+            DbSetGen++;
+            DbOrder();
+            PoseSkinned();
+            check.Expect(slot >= 0 && _oBone[slot] == -1,
+                         "PoseSkinned refuses to latch a bone base onto a recipe whose arena range is not skinned");
+            DrawRecipe.RangeForCheck(badRecipe, -1);
+            _oDbRecipe[slot] = shared;
+
+            DrawRecipe.Assign(pi, -1);
+            DbRelease(pi);
+        }
+        finally
+        {
+            if (badRecipe >= 0) { DrawRecipe.RangeForCheck(badRecipe, -1); DrawRecipe.ReleaseForCheck(badRecipe); }
+            if (part.Value != 0 && SceneDb.Parts.Valid(part))
+            {
+                DrawRecipe.Assign(part.Index, -1);
+                DbRelease(part.Index);
+                SceneDb.PartBoneBase[part.Index] = -1;
+                SceneDb.Parts.Free(part);
+            }
+            if (obj.Value != 0 && SceneDb.Objects.Valid(obj)) SceneDb.Objects.Free(obj);
+            if (dynRecipe >= 0) DrawRecipe.RetireDynamic(dynRecipe, dynGen);
+            if (model != null) DrawRecipe.Forget(model);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MeshArena.FrameEdgeForCheck();
+            DbTableRestore(snap);
+            DbSetGen++;
+            DbOrder();
+            _boneSlots = wasBoneSlots;
+            SelfCheckSkinning(wasSkinning);
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
+        log.Info(check.Ok ? "AlloyRenderer.RecipeBoneSwapSelfCheck: passed"
+                          : "AlloyRenderer.RecipeBoneSwapSelfCheck: FAILED -- a recipe swap stranded a bone base on an unskinned draw");
+        return check.Ok;
     }
 
     /// <summary>The slot-table bookkeeping a self-check has to put back, so exercising the DB path at
