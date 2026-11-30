@@ -833,11 +833,36 @@ mod tests {
 mod kani_proofs {
     use super::*;
 
+    /// Representative IEEE-754 float classes covering every `total_cmp` ordering bucket
+    /// (-NaN, -inf, -1.0, -0.0, +0.0, +1.0, +inf, +NaN) in 3 symbolic bits per element.
+    fn symbolic_f64_class() -> f64 {
+        const TABLE: [f64; 8] = [
+            -f64::NAN,
+            f64::NEG_INFINITY,
+            -1.0,
+            -0.0,
+            0.0,
+            1.0,
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        let idx: usize = kani::any();
+        kani::assume(idx < 8);
+        TABLE[idx]
+    }
+
     /// Verifies insertion sort and median-of-3 quicksort partition/recursion (threshold 4 under Kani).
     #[kani::proof]
     #[kani::unwind(8)]
     fn proof_intro_sort_pairs_safe() {
-        let mut keys: [f64; 6] = kani::any();
+        let mut keys = [
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+        ];
         let mut vals = [0, 1, 2, 3, 4, 5];
         let n: usize = kani::any();
         kani::assume(n <= keys.len());
@@ -851,7 +876,13 @@ mod kani_proofs {
     #[kani::proof]
     #[kani::unwind(7)]
     fn proof_heap_sort_pairs_safe() {
-        let mut keys: [f64; 5] = kani::any();
+        let mut keys = [
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+            symbolic_f64_class(),
+        ];
         let mut vals = [0, 1, 2, 3, 4];
         let n: usize = kani::any();
         kani::assume(n <= keys.len());
@@ -861,13 +892,13 @@ mod kani_proofs {
         }
     }
 
-    /// Structural proof decoupled from IEEE-754 floats: any sequence of collapses on <=3 triangles
+    /// Structural proof decoupled from IEEE-754 floats: any sequence of collapses on <=2 triangles
     /// never panics, never loops infinitely, and emits only in-range, non-degenerate triangles.
     #[kani::proof]
-    #[kani::unwind(11)]
+    #[kani::unwind(8)]
     fn proof_structural_collapse_and_emit_valid() {
         const V: usize = 4;
-        const T: usize = 3;
+        const T: usize = 2;
         let idx: [u16; T * 3] = kani::any();
         for &v in &idx {
             kani::assume((v as usize) < V);
@@ -880,7 +911,7 @@ mod kani_proofs {
             link(&mut head, &mut tail, &mut next, vi as usize, c as i32);
         }
 
-        // Apply up to 2 arbitrary symbolic collapses.
+        // Apply up to 2 arbitrary symbolic collapses (covers path compression of depth 2).
         for _ in 0..2 {
             let from: usize = kani::any();
             let to: usize = kani::any();

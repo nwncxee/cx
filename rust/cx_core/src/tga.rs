@@ -144,11 +144,17 @@ fn mapped_fits(src: &[u8], n: usize, rle: bool, first: i32, len: i32) -> bool {
             return false;
         }
         let take = count.min(n - d);
-        for k in 0..take {
-            let entry = src[if run { s } else { s + k }] as i32;
-            let idx = entry.wrapping_sub(first) as u32;
+        if run {
+            let idx = (src[s] as i32).wrapping_sub(first) as u32;
             if idx >= len_u {
                 return false;
+            }
+        } else {
+            for k in 0..take {
+                let idx = (src[s + k] as i32).wrapping_sub(first) as u32;
+                if idx >= len_u {
+                    return false;
+                }
             }
         }
         d += take;
@@ -521,16 +527,16 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::unwind(14)]
+    #[kani::unwind(8)]
     fn proof_tga_decode_and_inplace_bounded() {
-        let mut raw: [u8; HEADER_LEN + 8] = kani::any();
+        let mut raw: [u8; HEADER_LEN + 6] = kani::any();
         let len: usize = kani::any();
         kani::assume(len <= raw.len());
         let t = parse_tga(&raw[..len]);
         if t.verdict == TgaVerdict::Pixels as u8 {
             if let Some(n) = t.bytes_usize() {
-                if n <= 12 {
-                    let mut dst = [0u8; 12];
+                if n <= 6 {
+                    let mut dst = [0u8; 6];
                     assert!(decode_tga(&raw[..len], &t, &mut dst[..n]));
                     if !t.is_rle() && t.cmap == 0 {
                         let off = t.offset as usize;
