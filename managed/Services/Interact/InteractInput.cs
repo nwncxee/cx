@@ -89,7 +89,8 @@ internal static class InteractInput
         bool took = !KeyNames.IsModifier(code);
         if (repeat || code == S.HeldThroughLoad) return took;
         if (code > 0) S.Held = code;
-        Thing? picked = InteractCore.Pick(key, world, S, out bool refused);
+        Thing? picked = InteractCore.Pick(key, world, S, out bool refused, out bool alreadyQueued);
+        if (alreadyQueued) return took;
         if (picked is not { } t) { Feedback(world, refused ? RefusedLine : Lines[(int)key]); return took; }
         Act(world, t);
         return took;
@@ -105,9 +106,14 @@ internal static class InteractInput
         if (S.SoundFound == true) world.PlaySound(InteractKnobs.Sound.V);
     }
 
-    /// <summary>Runs the act a press picked: a walk into an area transition, else the object's default action.</summary>
+    /// <summary>Cancels any queued actions of the same type, then runs the act a press picked: a walk into an area
+    /// transition, else the object's default action.</summary>
     private static void Act(IInteractWorld world, in Thing t)
     {
+        ushort aq = InteractCore.ActionType(t);
+        IReadOnlyList<QueuedAction> queued = world.QueuedActions;
+        for (int i = queued.Count - 1; i >= 0; i--)
+            if (queued[i].ActionType == aq) world.CancelAction(aq, queued[i].GroupId);
         if (t.LeadsAway && (t.Kind != ThingKind.Door || t.Open)) world.WalkTo(t.Id, InteractCore.WalkPoint(t, world.Player));
         else world.DefaultAction(t.Id);
     }

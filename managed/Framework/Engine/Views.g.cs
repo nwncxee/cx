@@ -448,6 +448,7 @@ global using unsafe SendGuiInvSelectPanelFn = delegate* unmanaged<nint, byte, in
 global using unsafe SendInputUseObjectFn = delegate* unmanaged<nint, uint, int, int, void>;
 global using unsafe SendInputSplitItemFn = delegate* unmanaged<nint, uint, int, void>;
 global using unsafe SendInputMergeItemFn = delegate* unmanaged<nint, uint, uint, void>;
+global using unsafe SendInputCancelActionFn = delegate* unmanaged<nint, ushort, ushort, void>;
 global using unsafe AurPrintStringFn = delegate* unmanaged<byte*, int, int, float, float, float, float, byte*, void>;
 global using unsafe CameraRenderSceneFn = delegate* unmanaged<nint, void>;
 global using unsafe CameraUpscaleViewportFn = delegate* unmanaged<nint, float*, float*, float*, byte>;
@@ -2564,6 +2565,23 @@ public readonly unsafe partial struct CPanelActionQueue(IntPtr ptr)
     public ref IntPtr Current => ref *(IntPtr*)(Ptr + EngineLayout.ActionQueueCurrent);
     /// <inheritdoc cref="EngineLayout.ActionQueueCount"/>
     public ref int QueuedCount => ref *(int*)(Ptr + EngineLayout.ActionQueueCount);
+    /// <inheritdoc cref="EngineLayout.ActionQueueQueued"/>
+    public ref IntPtr QueuedItems => ref *(IntPtr*)(Ptr + EngineLayout.ActionQueueQueued);
+}
+
+/// <summary>Typed view of an engine <c>CPanelActionQueueButton*</c>.</summary>
+public readonly unsafe partial struct CPanelActionQueueButton(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ActionQueueBtnType"/>
+    public ref ushort ActionType => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnType);
+    /// <inheritdoc cref="EngineLayout.ActionQueueBtnGroup"/>
+    public ref ushort GroupId => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnGroup);
+    /// <inheritdoc cref="EngineLayout.ActionQueueBtnTarget"/>
+    public ref uint TargetId => ref *(uint*)(Ptr + EngineLayout.ActionQueueBtnTarget);
 }
 
 /// <summary>Typed view of an engine <c>CPanelInvEquip*</c>.</summary>
@@ -6030,6 +6048,10 @@ public static unsafe class EngineFn
     private static bool _SendInputMergeItemDone;
     /// <inheritdoc cref="SymbolMap.SendInputMergeItem"/>
     public static SendInputMergeItemFn SendInputMergeItem => (SendInputMergeItemFn)(_SendInputMergeItemDone ? _SendInputMergeItem : Resolve(ref _SendInputMergeItem, ref _SendInputMergeItemDone, SymbolMap.SendInputMergeItem));
+    private static IntPtr _SendInputCancelAction;
+    private static bool _SendInputCancelActionDone;
+    /// <inheritdoc cref="SymbolMap.SendInputCancelAction"/>
+    public static SendInputCancelActionFn SendInputCancelAction => (SendInputCancelActionFn)(_SendInputCancelActionDone ? _SendInputCancelAction : Resolve(ref _SendInputCancelAction, ref _SendInputCancelActionDone, SymbolMap.SendInputCancelAction));
     private static IntPtr _AurPrintString;
     private static bool _AurPrintStringDone;
     /// <inheritdoc cref="SymbolMap.AurPrintString"/>
@@ -8842,6 +8864,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendInputMergeItem"/>; returns the slot holding the next layer, or null.</summary>
     public static SendInputMergeItemFn* ChainSendInputMergeItem(this HookService h, SendInputMergeItemFn handler, int priority) =>
         (SendInputMergeItemFn*)h.Chain(SymbolMap.SendInputMergeItem, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SendInputCancelAction"/>; returns the original, or null.</summary>
+    public static SendInputCancelActionFn InstallSendInputCancelAction(this HookService h, SendInputCancelActionFn handler) =>
+        (SendInputCancelActionFn)h.Install(SymbolMap.SendInputCancelAction, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SendInputCancelAction"/>; returns the slot holding the next layer, or null.</summary>
+    public static SendInputCancelActionFn* ChainSendInputCancelAction(this HookService h, SendInputCancelActionFn handler, int priority) =>
+        (SendInputCancelActionFn*)h.Chain(SymbolMap.SendInputCancelAction, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AurPrintString"/>; returns the original, or null.</summary>
     public static AurPrintStringFn InstallAurPrintString(this HookService h, AurPrintStringFn handler) =>
         (AurPrintStringFn)h.Install(SymbolMap.AurPrintString, (IntPtr)handler);

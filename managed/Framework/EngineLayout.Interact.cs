@@ -70,4 +70,17 @@ public static unsafe partial class EngineLayout
     /// <summary>The 2DA table -&gt; keymap.2da, the table SetEventDescriptions and the Key Mapping panel read a
     /// remappable action's default key and its name strref from, the same hop on both builds.</summary>
     public static readonly int TwoDimKeymap = Field<IntPtr>("CTwoDimArrays", "keymap");
+
+    /// <summary>CPanelActionQueue -&gt; the queued-button pointer array (<c>CPanelActionQueueButton**</c>),
+    /// 8 bytes before <see cref="ActionQueueCount"/> (Linux +0xf8, Windows +0xf0).</summary>
+    public static readonly int ActionQueueQueued = Field<IntPtr>("CPanelActionQueue", "queuedItems");
+    /// <summary>CPanelActionQueueButton -&gt; target object id (uint), written in <c>AddAction</c>
+    /// (Linux +0x104, Windows +0xe4).</summary>
+    public static readonly int ActionQueueBtnTarget = Field<uint>("CPanelActionQueueButton", "targetId");
+    /// <summary>CPanelActionQueueButton -&gt; action-queue type id (ushort), matched in <c>DeleteAction</c>
+    /// and sent by <c>HandleActionClick</c> (Linux +0x10c, Windows +0xec).</summary>
+    public static readonly int ActionQueueBtnType = Field<ushort>("CPanelActionQueueButton", "actionType");
+    /// <summary>CPanelActionQueueButton -&gt; action group id (ushort), matched in <c>DeleteAction</c>
+    /// and sent by <c>HandleActionClick</c> (Linux +0x10e, Windows +0xee).</summary>
+    public static readonly int ActionQueueBtnGroup = Field<ushort>("CPanelActionQueueButton", "groupId");
 }
