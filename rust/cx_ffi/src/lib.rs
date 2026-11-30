@@ -5,6 +5,7 @@ extern crate alloc;
 pub mod dds;
 pub mod plt;
 pub mod simplify;
+pub mod sshsig;
 pub mod tga;
 
 #[cfg(not(any(test, debug_assertions)))]
