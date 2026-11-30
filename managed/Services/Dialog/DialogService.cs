@@ -88,7 +88,11 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     // ---- grab / pointer (input thread) ----
     private enum Grab { None, Move, Resize, Scroll, SelectText }
+    [System.Flags]
+    private enum ResizeAxis { None = 0, Left = 1, Right = 2, Bottom = 4 }
+    private sealed class ResizeState { public ResizeAxis Axis; public float StartX; }
     private static Grab _grab;
+    private static readonly ResizeState _resize = new();
 
     /// <summary>True while the dialog window is being moved or resized, the drags that snap to the grid.</summary>
     internal static bool Placing => _grab is Grab.Move or Grab.Resize;
@@ -326,18 +330,42 @@ public sealed unsafe partial class DialogService : IExtenderService
             case Grab.Resize:
             {
                 float wx = DialogKnobs.X.V, wy = DialogKnobs.Y.V;
-                float ww = System.Math.Max(MinW, _gw + (x - _gx));
-                float mh = System.Math.Max(DialogKnobs.MaxHMin, _gh + (y - _gy));
+                float ww = DialogKnobs.W.V, mh = DialogKnobs.MaxHeight.V;
                 float sp = Chat.Core.ChatWindow.SnapPx;
-                if (sp > 0)   // grid-snap the bottom-right corner to the same lattice the move uses
+                float cx = Chat.Core.ChatWindow.SnapCX, cy = Chat.Core.ChatWindow.SnapCY;
+                if ((_resize.Axis & ResizeAxis.Right) != 0)
                 {
-                    float cx = Chat.Core.ChatWindow.SnapCX, cy = Chat.Core.ChatWindow.SnapCY;
-                    float rx = cx + (float)System.Math.Round((wx + ww - cx) / sp) * sp;
-                    float ry = cy + (float)System.Math.Round((wy + mh - cy) / sp) * sp;
-                    ww = System.Math.Max(MinW, rx - wx);
-                    mh = System.Math.Max(DialogKnobs.MaxHMin, ry - wy);
+                    ww = System.Math.Max(MinW, _gw + (x - _gx));
+                    if (sp > 0)
+                    {
+                        float rx = cx + (float)System.Math.Round((wx + ww - cx) / sp) * sp;
+                        ww = System.Math.Max(MinW, rx - wx);
+                    }
                 }
-                DialogKnobs.W.V = ww; DialogKnobs.MaxHeight.V = System.Math.Min((int)MathF.Round(mh), DialogKnobs.MaxHMax);
+                else if ((_resize.Axis & ResizeAxis.Left) != 0)
+                {
+                    float right = _resize.StartX + _gw;
+                    float nx = System.Math.Min(right - MinW, _resize.StartX + (x - _gx));
+                    if (sp > 0)
+                    {
+                        nx = cx + (float)System.Math.Round((nx - cx) / sp) * sp;
+                        nx = System.Math.Min(right - MinW, nx);
+                    }
+                    if (nx < 0f) nx = 0f;
+                    wx = nx;
+                    ww = right - nx;
+                }
+                if ((_resize.Axis & ResizeAxis.Bottom) != 0)
+                {
+                    mh = System.Math.Max(DialogKnobs.MaxHMin, _gh + (y - _gy));
+                    if (sp > 0)
+                    {
+                        float ry = cy + (float)System.Math.Round((wy + mh - cy) / sp) * sp;
+                        mh = System.Math.Max(DialogKnobs.MaxHMin, ry - wy);
+                    }
+                }
+                DialogKnobs.X.V = wx; DialogKnobs.W.V = ww;
+                DialogKnobs.MaxHeight.V = System.Math.Min((int)MathF.Round(mh), DialogKnobs.MaxHMax);
                 Rebuild(); return true;
             }
             case Grab.SelectText:
@@ -393,8 +421,12 @@ public sealed unsafe partial class DialogService : IExtenderService
                     float max = System.Math.Max(0f, f.ContentH - _bodyHPub);
                     _scroll = System.Math.Clamp(_scroll + step, 0f, max); _pressConsumed = true; return true;
                 }
-                if (!locked && OverGrip(f, x, y))
-                { _pressConsumed = true; SeedRect(f); _grab = Grab.Resize; _gx = x; _gy = y; _gw = DialogKnobs.W.V; _gh = DialogKnobs.MaxHeight.V; return true; }
+                if (!locked && ResizeHit(f, x, y) is var axis and not ResizeAxis.None)
+                {
+                    _pressConsumed = true; SeedRect(f); _grab = Grab.Resize; _resize.Axis = axis;
+                    _gx = x; _gy = y; _resize.StartX = DialogKnobs.X.V; _gw = DialogKnobs.W.V; _gh = DialogKnobs.MaxHeight.V;
+                    return true;
+                }
                 if (!locked && In(f.PanelX, f.PanelY, f.PanelW, titleH, x, y))
                 {
                     _pressConsumed = true; SeedRect(f); _grab = Grab.Move; _gx = x - DialogKnobs.X.V; _gy = y - DialogKnobs.Y.V;
@@ -422,6 +454,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         bool wasWinDrag = _grab == Grab.Move || _grab == Grab.Resize;
         bool wasSelect = _grab == Grab.SelectText;
         _grab = Grab.None;
+        _resize.Axis = ResizeAxis.None;
         bool consumed = _pressConsumed; _pressConsumed = false;
         if (wasWinDrag) CommitRect();
         if (wasSelect && _sel.Anchor == _sel.Cursor) { _sel.Clear(); Rebuild(); }   // click, not drag
@@ -496,14 +529,22 @@ public sealed unsafe partial class DialogService : IExtenderService
     private static bool In(float x, float y, float w, float h, float px, float py)
         => px >= x && px < x + w && py >= y && py < y + h;
 
+    /// <summary>True when the player has a valid saved placement; ignores a bare <c>dialog.placed=1</c> with no width.</summary>
+    private static bool HasPlacement => DialogKnobs.Placed.V && DialogKnobs.W.V > 0f;
+
     /// <summary>On the first move/resize (window not yet placed), seed the user rect from the drawn panel so the
     /// drag starts exactly where the auto-laid panel is.</summary>
     private static void SeedRect(DialogFrame f)
     {
-        if (DialogKnobs.Placed.V) return;
+        if (HasPlacement) return;
         DialogKnobs.X.V = f.PanelX; DialogKnobs.Y.V = f.PanelY; DialogKnobs.W.V = f.PanelW;
         DialogKnobs.Placed.V = true;
     }
+
+    /// <summary>Scrollbar track height: the full body when locked, else stopping one <see cref="ResizeGrip"/> above
+    /// the bottom so the grip corner stays clear of the scrollbar thumb and down-arrow.</summary>
+    private static float ScrollTrackH(float bodyH)
+        => System.Math.Max(0f, bodyH - (DialogKnobs.Lock.V ? 0f : ResizeGrip));
 
     /// <summary>Scrollbar geometry (screen px), or false when nothing scrolls. Shared by draw + hit-test.</summary>
     private static bool ScrollGeom(DialogFrame f, out float thumbTop, out float thumbH, out float maxScroll)
@@ -511,27 +552,30 @@ public sealed unsafe partial class DialogService : IExtenderService
         thumbTop = 0f; thumbH = 0f; maxScroll = 0f;
         float bodyH = _bodyHPub, contentH = f.ContentH;
         if (contentH <= DialogKnobs.MaxHeight.V + 0.5f || bodyH <= 0f) return false;   // only scroll past the breakpoint
+        float trackH = ScrollTrackH(bodyH);
+        if (trackH <= 0f) return false;
         maxScroll = contentH - bodyH; if (maxScroll < 0f) maxScroll = 0f;
         float bodyTop = f.PanelY + f.TitleH;
         if (Theme.IsNative)
         {
             float sx = f.PanelX + f.PanelW - ScrollbarW;
-            if (!NativeChrome.ThumbRect(sx, bodyTop, f.PanelX + f.PanelW, bodyTop + bodyH, _scroll, bodyH, contentH,
+            if (!NativeChrome.ThumbRect(sx, bodyTop, f.PanelX + f.PanelW, bodyTop + trackH, _scroll, bodyH, contentH,
                                         out _, out float ny0, out _, out float ny1)) return false;
             thumbTop = ny0; thumbH = ny1 - ny0;
             return true;
         }
-        thumbH = System.Math.Max(SbMinThumb, bodyH * bodyH / contentH);
+        thumbH = System.Math.Min(trackH, System.Math.Max(SbMinThumb, trackH * bodyH / contentH));
         float frac = maxScroll > 0f ? _scroll / maxScroll : 0f;
-        thumbTop = bodyTop + frac * (bodyH - thumbH);
+        thumbTop = bodyTop + frac * (trackH - thumbH);
         return true;
     }
 
-    /// <summary>Thumb travel for a <paramref name="thumbH"/>-tall thumb: the body less both arrows and the thumb's
-    /// own padding in the game-art look, else the plain body.</summary>
+    /// <summary>Thumb travel for a <paramref name="thumbH"/>-tall thumb: the track less both arrows and the thumb's
+    /// own padding in the game-art look, else the plain track.</summary>
     private static float ScrollTravel(float thumbH)
     {
-        float t = Theme.IsNative ? _bodyHPub - 2f * ScrollbarW - 2f * NativeChrome.PadY - thumbH : _bodyHPub - thumbH;
+        float trackH = ScrollTrackH(_bodyHPub);
+        float t = Theme.IsNative ? trackH - 2f * ScrollbarW - 2f * NativeChrome.PadY - thumbH : trackH - thumbH;
         return t > 0f ? t : 0f;
     }
 
@@ -539,22 +583,41 @@ public sealed unsafe partial class DialogService : IExtenderService
     private static float ArrowStep(DialogFrame f, float x, float y)
     {
         if (!Theme.IsNative || !ScrollGeom(f, out _, out _, out _)) return 0f;
+        float trackH = ScrollTrackH(_bodyHPub);
         float x1 = f.PanelX + f.PanelW, y0 = f.PanelY + f.TitleH;
-        if (x < x1 - ScrollbarW || x >= x1 || y < y0 || y >= y0 + _bodyHPub) return 0f;
-        return NativeChrome.Arrow(y0, y0 + _bodyHPub, ScrollbarW, y) * _bodyHPub * NativeChrome.ArrowStep;
+        if (x < x1 - ScrollbarW || x >= x1 || y < y0 || y >= y0 + trackH) return 0f;
+        return NativeChrome.Arrow(y0, y0 + trackH, ScrollbarW, y) * _bodyHPub * NativeChrome.ArrowStep;
     }
 
     private static bool OverThumb(DialogFrame f, float x, float y)
     {
         if (!ScrollGeom(f, out float top, out float h, out _)) return false;
         float sx = f.PanelX + f.PanelW - ScrollbarW;
-        return x >= sx && x <= f.PanelX + f.PanelW && y >= top && y <= top + h;
+        return x >= sx && x <= f.PanelX + f.PanelW && y >= top && y < top + h;
     }
 
-    private static bool OverGrip(DialogFrame f, float x, float y)
+    private static bool OverScrollbarTrack(DialogFrame f, float x, float y)
     {
-        float bx = f.PanelX + f.PanelW - ResizeGripPx, by = f.PanelY + f.TitleH + _bodyHPub - ResizeGripPx;
-        return x >= bx && x <= f.PanelX + f.PanelW && y >= by && y <= f.PanelY + f.TitleH + _bodyHPub;
+        if (!ScrollGeom(f, out _, out _, out _)) return false;
+        float y0 = f.PanelY + f.TitleH, trackH = ScrollTrackH(_bodyHPub);
+        return x >= f.PanelX + f.PanelW - ScrollbarW && x <= f.PanelX + f.PanelW && y >= y0 && y < y0 + trackH;
+    }
+
+    /// <summary>Which resize edges or corners the point sits on. The bottom-right grip always wins over the scrollbar
+    /// (which stops above it); left and bottom edges always resize; the right edge resizes except over a visible scrollbar.</summary>
+    private static ResizeAxis ResizeHit(DialogFrame f, float x, float y)
+    {
+        float x0 = f.PanelX, x1 = x0 + f.PanelW;
+        float bodyTop = f.PanelY + f.TitleH, y1 = bodyTop + _bodyHPub;
+        if (x < x0 || x > x1 || y < bodyTop || y > y1) return ResizeAxis.None;
+        float g = ResizeGrip, e = ResizeEdge;
+        if (x >= x1 - g && y >= y1 - g) return ResizeAxis.Right | ResizeAxis.Bottom;
+        if (x <= x0 + g && y >= y1 - g) return ResizeAxis.Left | ResizeAxis.Bottom;
+        ResizeAxis a = ResizeAxis.None;
+        if (x <= x0 + e) a |= ResizeAxis.Left;
+        else if (x >= x1 - e && !OverScrollbarTrack(f, x, y)) a |= ResizeAxis.Right;
+        if (y >= y1 - e) a |= ResizeAxis.Bottom;
+        return a;
     }
 
     /// <summary>Reply row under the pointer, or -1. Transforms the screen pointer into content coords (the hit
@@ -624,6 +687,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         _open = false;
         _hover = -1;
         _grab = Grab.None;
+        _resize.Axis = ResizeAxis.None;
         _contentAlphaTarget = 0f;
     }
 
@@ -678,6 +742,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         _hover = -1;
         _sel.Clear();
         _grab = Grab.None;
+        _resize.Axis = ResizeAxis.None;
     }
 
     /// <summary>Hard close: drop all state and hide immediately (no fade). Called at a session boundary
@@ -690,7 +755,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         _replies = System.Array.Empty<Reply>();
         _npcText = ""; _speakerName = ""; _portraitResref = "";
         _hover = -1; _scroll = 0f; _sel.Clear();
-        _grab = Grab.None; _pressConsumed = false;
+        _grab = Grab.None; _resize.Axis = ResizeAxis.None; _pressConsumed = false;
         _frame = null;
         _windowAlpha = 0f; _winAlphaTarget = 0f; _contentAlpha = 1f; _contentAlphaTarget = 1f;
         _bodyH = 0f; _animPrimed = false;
@@ -784,6 +849,13 @@ public sealed unsafe partial class DialogService : IExtenderService
         int n = 0;
         float su = atlas.SolidU, sv = atlas.SolidV;
         float panelH = titleH + bodyH;
+        if (_window != null)
+        {
+            _window.X = panelX; _window.Y = panelY; _window.W = panelW; _window.H = panelH;
+            bool unlocked = !DialogKnobs.Lock.V;
+            _window.Draggable = unlocked;
+            _window.Resizable = unlocked;
+        }
         Skin? skin = Theme.IsNative && _skin.Arm(_log, "") ? _skin : null;
         skin?.Begin();
         uint tint = NativeChrome.White(chromeA);
@@ -805,21 +877,17 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (scrollable && ScrollGeom(f, out float thumbTop, out float thumbH, out _))
         {
             float sx = panelX + panelW - ScrollbarW;
-            if (skin != null) NativeChrome.Scrollbar(skin, sx, bodyTop, panelX + panelW, bodyTop + bodyH, scroll, bodyH, contentH, _grab == Grab.Scroll);
+            float sbBottom = bodyTop + ScrollTrackH(bodyH);
+            if (skin != null) NativeChrome.Scrollbar(skin, sx, bodyTop, panelX + panelW, sbBottom, scroll, bodyH, contentH, _grab == Grab.Scroll);
             else
             {
-                EmitRect(ref n, su, sv, sx, bodyTop, panelX + panelW, bodyTop + bodyH, TrackBgCol);
+                EmitRect(ref n, su, sv, sx, bodyTop, panelX + panelW, sbBottom, TrackBgCol);
                 EmitRect(ref n, su, sv, sx, thumbTop, panelX + panelW, thumbTop + thumbH, KnobCol);
             }
         }
         // resize grip
         if (!DialogKnobs.Lock.V)
-            for (int i = 1; i <= 2; i++)
-            {
-                float o = i * (ResizeGripPx / 3f);
-                EmitRect(ref n, su, sv, panelX + panelW - o - 1f, panelY + panelH - ResizeGripPx + o,
-                         panelX + panelW - o, panelY + panelH - o, GripCol);
-            }
+            EmitGrip(ref n, su, sv, panelX + panelW - 3f * Metrics.Scale, panelY + panelH - 3f * Metrics.Scale);
         skin?.Flush();
         TextRig.DrawBatch(_chrome, n / VertexBatch.Floats, chromeA);
 
@@ -859,11 +927,29 @@ public sealed unsafe partial class DialogService : IExtenderService
         EmitRect(ref n, su, sv, x + w - BorderW, y, x + w, y + h, BorderCol);
     }
 
+    /// <summary>Three nested 45° diagonal gripper lines in the bottom-right corner, kept inside the reserved grip box.</summary>
+    private static void EmitGrip(ref int n, float su, float sv, float cx, float cy)
+    {
+        float s = Metrics.Scale, step = 2f * s;
+        ReadOnlySpan<float> lens = [3f, 7f, 11f];
+        for (int i = 0; i < lens.Length; i++)
+        {
+            float len = lens[i] * s;
+            for (float t = 0f; t <= len; t += step)
+            {
+                float x = cx - len + t, y = cy - t;
+                EmitRect(ref n, su, sv, x, y - step, x + step, y, GripCol);
+            }
+        }
+    }
+
     // Layout constants (design px; the atlas is baked at the game's UI scale, so glyph metrics already scale).
     private const float PanelPad = 14f, ReplyGap = 6f, SepGap = 10f, BottomMargin = 90f, BorderW = 1f;
-    private const float ResizeGripPx = 16f, SbMinThumb = 24f, TitlePadY = 3f;
+    private const float ResizeGripPx = 16f, ResizeEdgePx = 6f, SbMinThumb = 24f, TitlePadY = 3f;
     private const float FlatBarPx = 9f;
     private const float PortraitRows = 4.2f;
+    private static float ResizeGrip => ResizeGripPx * Metrics.Scale;
+    private static float ResizeEdge => ResizeEdgePx * Metrics.Scale;
 
     /// <summary>The scrollbar gutter: NUI's bar in the game-art look, else the flat one. Layout, draw and
     /// hit-test all read it, so the three never disagree.</summary>
@@ -913,7 +999,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         float lh = atlas.LineHeight;
         float titleH = lh + 2f * TitlePadY + 2f;
 
-        bool placed = DialogKnobs.Placed.V, justify = DialogKnobs.Justify.V;
+        bool placed = HasPlacement, justify = DialogKnobs.Justify.V;
         float maxBodyH = DialogKnobs.MaxHeight.V;
         float panelW, panelX;
         if (placed)
