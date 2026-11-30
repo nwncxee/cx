@@ -36,7 +36,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
     {
         _log = log;
         _panel.Log = log;
-        KnobPanel.SelfCheck(log);
+        SelfCheckGuard.Run("KnobPanel.SelfCheck", log, () => KnobPanel.SelfCheck(log));
         // Focusable = false like every CX window: the panel self-manages the keyboard (a framework focus change
         // clears WantsKeyboard silently, which would leave the engine gate up with nobody to drop it). Registered
         // after Chat and Dialog by discovery order, so it paints above them; SuppressChords while open puts it in

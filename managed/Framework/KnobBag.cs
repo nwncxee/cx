@@ -47,4 +47,18 @@ public sealed class KnobBag
         }
         if (Group.Registered) KnobFile.Arm();
     }
+
+    /// <summary>Compares against <paramref name="saved"/>; restores silently without arming the writer and names any drift.</summary>
+    internal string? RestoreIfChanged(KeyValuePair<string, string>[] saved)
+    {
+        KeyValuePair<string, string>[] now = Pairs;
+        string? diff = SelfCheckGuard.DescribePairDiff(KeyPrefix + "*", saved, now);
+        if (diff == null) return null;
+        lock (_pairs)
+        {
+            _pairs.Clear();
+            foreach (var kv in saved) _pairs[kv.Key] = kv.Value;
+        }
+        return diff;
+    }
 }

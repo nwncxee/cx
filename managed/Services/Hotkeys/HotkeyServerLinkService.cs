@@ -25,7 +25,7 @@ public sealed unsafe class HotkeyServerLinkService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        SelfCheck(log);   // before the symbol gate, so the stub host runs it too
+        SelfCheckGuard.Run("ServerLink.SelfCheck", log, () => SelfCheck(log));
         if (!SymbolMap.Require(log, "HotkeyServerLinkService", HotkeyProtocol.RequiredSymbols)) return;
         HotkeyConsent.Init(_log!);
         ServerPolicy.Log = log;

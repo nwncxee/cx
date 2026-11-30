@@ -88,7 +88,11 @@ internal sealed class PassRegistry
     /// <summary>Run every registered pass's own check. Named apart from <see cref="SelfCheck"/> below,
     /// which is the REGISTRY's check rather than the passes'.</summary>
     internal void RunSelfChecks(ExtenderLog log)
-    { for (int i = 0; i < _sealed.Length; i++) _sealed[i].SelfCheck?.Invoke(log); }
+    {
+        if (!SelfCheckGuard.Enabled) return;
+        for (int i = 0; i < _sealed.Length; i++)
+            if (_sealed[i].SelfCheck is { } check) SelfCheckGuard.Isolate($"PassRegistry.{_sealed[i].Name}", log, () => check(log));
+    }
 
     /// <summary>Every registered pass drops its device names. The whole reason the registry exists: a pass
     /// that forgets to stand down on context loss keeps stale ids and draws through them.</summary>

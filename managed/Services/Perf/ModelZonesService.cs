@@ -25,7 +25,7 @@ public sealed unsafe class ModelZonesService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        SelfCheck(log);
+        SelfCheckGuard.Run("ModelZones.SelfCheck", log, () => SelfCheck(log));
         _findModel = hooks.ChainFindModel(&OnFindModel, Priority);
         _readSync = hooks.ChainIoReadSync(&OnReadSync, Priority);
         _getResource = hooks.ChainAuroraGetResource(&OnGetResource, Priority);

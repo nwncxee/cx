@@ -21,9 +21,12 @@ public sealed class HitTestService : IExtenderService
         // Ahead of every symbol gate: the cast is pure logic over the DB columns, and the stub host is the
         // only place it is ever checked. It builds and frees records in the real tables, which is safe HERE
         // and nowhere else -- see HitTestCheck.Run's own precondition.
-        HitTestCheck.Run(log);
-        MeshBvhWorkerApprovedExamples.SelfCheck(log);
-        MeshBvhWorkerApprovedExamples.FoundSelfCheck(log);
+        SelfCheckGuard.Run("HitTestService", log, () =>
+        {
+            HitTestCheck.Run(log);
+            MeshBvhWorkerApprovedExamples.SelfCheck(log);
+            MeshBvhWorkerApprovedExamples.FoundSelfCheck(log);
+        });
         HitProbe.Install(log, hooks);
         TooltipProbe.Install(log, hooks);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 35, Period, "HitTest.period", log);

@@ -54,7 +54,7 @@ public sealed unsafe class SceneWalkService : IExtenderService
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
-        SelfCheck(log);
+        SelfCheckGuard.Run("SceneWalk.SelfCheck", log, () => SelfCheck(log));
         var s = new SceneWalkState();
         var d = Decide(Alloy.Renderer.SkipBuckets.Boot);
         s.SkipBsp = d.SkipBsp;

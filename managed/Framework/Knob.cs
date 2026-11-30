@@ -129,6 +129,10 @@ public abstract class Knob
     /// <summary>The SelfCheck's witness that <c>Boot</c> never moved: it is a public field by the spec's
     /// shape, so "immutable after a set" is checked rather than enforced.</summary>
     internal abstract bool BootIntact { get; }
+    /// <summary>Captures this knob's live and persisted state for <see cref="SelfCheckGuard"/>.</summary>
+    internal abstract object? CaptureState();
+    /// <summary>Compares against <paramref name="saved"/>; restores silently and names any drift.</summary>
+    internal abstract string? RestoreIfChanged(object? saved);
 
     /// <summary>The <c>/knobs</c> line: <c>key=value (default d) [tier] [restart]</c>, <c>(boot b)</c> when
     /// the boot value differs from the live one.</summary>
@@ -298,6 +302,47 @@ public sealed class Knob<T> : Knob
     public override bool IsDefault => EqualityComparer<T>.Default.Equals(V, Default);
     public override bool BootMoved => !EqualityComparer<T>.Default.Equals(V, Boot);
     internal override bool BootIntact => EqualityComparer<T>.Default.Equals(Boot, _bound);
+
+    private sealed record SavedState(T V, T User, bool Enforced, T Boot, T Default, bool Disabled, string[] Choices, T[] Values);
+
+    internal override object CaptureState() => new SavedState(V, _user, Enforced, Boot, Default, Disabled, Choices, Values);
+
+    internal override string? RestoreIfChanged(object? saved)
+    {
+        if (saved is not SavedState s) return null;
+        var eq = EqualityComparer<T>.Default;
+        bool vChanged = !eq.Equals(V, s.V);
+        bool enfChanged = Enforced != s.Enforced;
+        bool userChanged = (Enforced || s.Enforced) && !eq.Equals(_user, s.User);
+        bool bootChanged = !eq.Equals(Boot, s.Boot);
+        bool defChanged = !eq.Equals(Default, s.Default);
+        bool disChanged = Disabled != s.Disabled;
+        bool choicesChanged = !ReferenceEquals(Choices, s.Choices) && !Choices.AsSpan().SequenceEqual(s.Choices);
+        bool valuesChanged = !ReferenceEquals(Values, s.Values) && !Values.AsSpan().SequenceEqual(s.Values);
+        if (!vChanged && !enfChanged && !userChanged && !bootChanged && !defChanged && !disChanged && !choicesChanged && !valuesChanged)
+            return null;
+
+        var parts = new List<string>(4);
+        if (vChanged) parts.Add($"V={FormatSafe(V)} (was {FormatSafe(s.V)})");
+        if (enfChanged) parts.Add($"Enforced={Enforced} (was {s.Enforced})");
+        if (userChanged) parts.Add($"User={FormatSafe(_user)} (was {FormatSafe(s.User)})");
+        if (bootChanged) parts.Add($"Boot={FormatSafe(Boot)} (was {FormatSafe(s.Boot)})");
+        if (defChanged) parts.Add($"Default={FormatSafe(Default)} (was {FormatSafe(s.Default)})");
+        if (disChanged) parts.Add($"Disabled={Disabled} (was {s.Disabled})");
+        if (choicesChanged || valuesChanged) parts.Add($"Choices={Choices.Length} (was {s.Choices.Length})");
+
+        V = s.V;
+        _user = s.User;
+        Enforced = s.Enforced;
+        Boot = s.Boot;
+        Default = s.Default;
+        Disabled = s.Disabled;
+        Choices = s.Choices;
+        Values = s.Values;
+        return $"{Key}: {string.Join(", ", parts)}";
+    }
+
+    private string FormatSafe(T v) => v == null ? "<null>" : _fmt(v);
     public override void Reset() => Set(Default);
     public override int ChoiceIndex => Array.IndexOf(Values, V);
 
@@ -380,6 +425,14 @@ public abstract class ValuelessKnob : Knob
     public override string RangeText() => "";
     public override int ChoiceIndex => -1;
     internal override bool BootIntact => true;
+    internal override object CaptureState() => Disabled;
+    internal override string? RestoreIfChanged(object? saved)
+    {
+        if (saved is not bool was || Disabled == was) return null;
+        bool now = Disabled;
+        Disabled = was;
+        return $"{Key}: Disabled={now} (was {was})";
+    }
     public override bool Enforce(string raw) => false;
     public override void Release() { }
     public override string FormatStored() => Format();

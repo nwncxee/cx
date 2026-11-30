@@ -48,8 +48,11 @@ internal static unsafe partial class ModelLoad
     internal static void InstallTiles(ExtenderLog log, HookService hooks)
     {
         _tileLog = log;
-        SelfCheckTiles(log);
-        SelfCheckAreaKey(log);
+        SelfCheckGuard.Run("ModelLoad.Tiles.SelfCheck", log, () =>
+        {
+            SelfCheckTiles(log);
+            SelfCheckAreaKey(log);
+        });
         if (!SymbolMap.Require(log, "ModelLoad.Tiles", SymbolMap.TileSetGetTileData)
             || !EngineLayout.Require(log, "ModelLoad.Tiles", "CNWMessage", "CNWCArea", "CNWTileSet"))
             return;

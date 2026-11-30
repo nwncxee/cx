@@ -44,7 +44,7 @@ public sealed unsafe partial class MovieService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        SelfCheck(log);
+        SelfCheckGuard.Run("MovieService.SelfCheck", log, () => SelfCheck(log));
         // Read off the knob, not asked of AlloyGate, so this does not depend on service discovery order --
         // and so vanilla installs nothing.
         if (!Renderer.On)

@@ -57,7 +57,7 @@ public sealed unsafe class MaterialExtraSlots : IExtenderService
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
-        SelfCheck(log);
+        SelfCheckGuard.Run("MaterialExtraSlots.SelfCheck", log, () => SelfCheck(log));
         _loadTexture = EngineFn.LoadTexture;
         _release = EngineFn.AurTextureRelease;
         if (_loadTexture == null || _release == null)

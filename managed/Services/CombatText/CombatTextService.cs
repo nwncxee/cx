@@ -82,9 +82,12 @@ public sealed unsafe class CombatTextService : IExtenderService
     {
         _log = log;
         // Every pure piece self-checks BEFORE any stand-down return -- run-demo's only gate.
-        FloatyAnim.SelfCheck(log);
-        FloatyTable.SelfCheck(log);
-        CombatTextNative.SelfCheck(log);
+        SelfCheckGuard.Run("CombatTextService", log, () =>
+        {
+            FloatyAnim.SelfCheck(log);
+            FloatyTable.SelfCheck(log);
+            CombatTextNative.SelfCheck(log);
+        });
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hook arms
 
         if (!SymbolMap.Require(log, "CombatTextService", RequiredSymbols)) return;   // whole or nothing

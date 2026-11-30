@@ -35,7 +35,7 @@ public sealed class FpsOverlayService : IExtenderService
         _log = log;
         UiCategory.Declare();
         FpsKnobs.G.Status = () => $"{FpsKnobs.G.Report()} (typeface -> {FontRegistry.Effective(FpsKnobs.Text.Typeface.V)})";
-        ServerPing.SelfCheck(log);
+        SelfCheckGuard.Run("ServerPing.SelfCheck", log, () => ServerPing.SelfCheck(log));
         new Window(0, 0, 0, 0) { Focusable = false, DrawContent = Draw };
         MigrateFont(log);
         if (FpsKnobs.Enabled.V) FpsKnobs.Text.Face(TextRig.Atlas, cold: true);

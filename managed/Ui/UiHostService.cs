@@ -17,25 +17,29 @@ public sealed unsafe class UiHostService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        UiCategory.SelfCheck(log);   // declares the UI groups in panel order, then checks their rows
+        UiCategory.Declare();
+        SelfCheckGuard.Run("UiCategory.SelfCheck", log, () => UiCategory.SelfCheck(log));
         FrameRegistry.Global.Register(FramePhase.PostPresent, 70, PaletteShare.Tick, "Palettes.scan", log);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 71, FontContent.Tick, "Fonts.content", log);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 72, TypefaceTick, "Fonts.typeface", log);
         Capabilities.Register("palette", 1, static () => true);
-        UiHost.SelfCheck(log);   // arbiter + draw roll-call proof (off-device)
-        WorldLayerApprovedExamples.SelfCheck(log);   // plates and damage numbers under the game's panels (off-device)
-        GuiFrameSelfCheck.SelfCheck(log);   // the frame's 2D order, CX windows against the game's panels (off-device)
-        FrameZones.SelfCheck(log);   // frame-split instrument (off-device)
-        ScrollColumn.SelfCheck(log);    // scroll column: offset, thumb, wheel, zero-alloc draw (off-device)
-        EngineModifiers.SelfCheck(log);   // held Shift/Ctrl follow the keys the engine missed (off-device)
-        Dropdown.SelfCheck(log);        // dropdown list: 27 entries, scroll, pick, outside press (off-device)
-        UiText.SelfCheck(log);          // one-line text: colour tokens drawn, measured, kept in typed text (off-device)
-        ColorTokens.SelfCheck(log);     // the colour-token grammar and its nesting (off-device)
-        Tooltip.SelfCheck(log);         // tooltip: dwell, tick, wrap, zero-alloc draw (off-device)
-        CascadeMenu.SelfCheck(log);
-        CascadeMenu.ScaleSelfCheck(log);     // cascade menu: nesting, flip/clamp, keys, dwell, icons, zero-alloc draw (off-device)
-        MenuGear.SelfCheck(log);        // main-menu gear: anchor, hover animation, zero-alloc emit (off-device)
-        UiDrawList.SelfCheck(log);      // the recorded draw list: merging, ranges, rows, growth (off-device)
+        SelfCheckGuard.Run("UiHostService", log, () =>
+        {
+            UiHost.SelfCheck(log);
+            WorldLayerApprovedExamples.SelfCheck(log);
+            GuiFrameSelfCheck.SelfCheck(log);
+            FrameZones.SelfCheck(log);
+            ScrollColumn.SelfCheck(log);
+            EngineModifiers.SelfCheck(log);
+            Dropdown.SelfCheck(log);
+            UiText.SelfCheck(log);
+            ColorTokens.SelfCheck(log);
+            Tooltip.SelfCheck(log);
+            CascadeMenu.SelfCheck(log);
+            CascadeMenu.ScaleSelfCheck(log);
+            MenuGear.SelfCheck(log);
+            UiDrawList.SelfCheck(log);
+        });
         TextRig.Init(log);   // the one glyph atlas every window draws from (null under run-demo: stbtt absent)
         ApplyFont();         // ...baked at ui.font x GUI scale; declares the ui group
         ApplyTypeface();     // the persisted ui.typeface, a no-op at default

@@ -12,7 +12,10 @@ public sealed class BehaviorService : IExtenderService
 {
     public void Initialize(ExtenderLog log, HookService hooks)
     {
-        BehaviorMath.SelfCheck(log);
-        BehaviorSolvers.SelfCheck(log);
+        SelfCheckGuard.Run("BehaviorService", log, () =>
+        {
+            BehaviorMath.SelfCheck(log);
+            BehaviorSolvers.SelfCheck(log);
+        });
     }
 }

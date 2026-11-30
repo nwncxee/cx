@@ -57,7 +57,7 @@ public sealed unsafe class DebugStringService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
-        SelfCheck(log);
+        SelfCheckGuard.Run("DebugStringService.SelfCheck", log, () => SelfCheck(log));
 
         _orig = hooks.InstallAurPrintString(&OnAurPrintString);
         if (_orig == null)

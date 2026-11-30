@@ -57,7 +57,7 @@ internal static unsafe partial class ModelLoad
     internal static void InstallObjects(ExtenderLog log, HookService hooks)
     {
         _objLog = log;
-        SelfCheckObjects(log);
+        SelfCheckGuard.Run("ModelLoad.Objects.SelfCheck", log, () => SelfCheckObjects(log));
         if (!SymbolMap.Require(log, "ModelLoad.Objects", SymbolMap.AreaAddPlaceableStatic,
                                SymbolMap.C2DAGetCExoStringEntry, SymbolMap.Rules,
                                SymbolMap.ExoStringInit, SymbolMap.ExoStringDtor)

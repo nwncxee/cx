@@ -117,7 +117,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         _log = log;
         if (!Shadows.Casters.Boot)
         { log.Info("CasterPass: stood down (shadow.casters=0)"); return; }
-        if (!SelfCheck(log)) return;
+        if (!SelfCheckGuard.Isolate("CasterPass.SelfCheck", log, () => SelfCheck(log))) return;
 
         // Restart knobs, read through Boot: every one of these sizes an allocation or gates the arming, so
         // it is a boot decision. The look knobs -- cascade distance and friends -- are the group's Live rows.

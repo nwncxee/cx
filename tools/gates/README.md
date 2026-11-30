@@ -71,6 +71,10 @@ the cleanup that earned it. Adding a rule means adding its gate in the same chan
   instances are `selfcheck.baseline`, which may only shrink; every other shape fails outright.
 
   The independent-oracle rule and the rest of the testing rules live in `TESTING_STANDARDS.md`.
+- `selfcheck-isolation.sh`: an unguarded `*SelfCheck*`, `*ApprovedExamples*`, `*Regressions*` or `*Check.Run` call inside an
+  `IExtenderService`'s `Initialize`/`Init*` method fails; every test runs through `[SelfCheckSuite]` or `SelfCheckGuard.Run`
+  (skipped on real player launches unless `CX_SELFCHECK=1`, isolated by a config snapshot) and boot safety gates through
+  `SelfCheckGuard.Isolate`. Proven by: `tools/selfcheck_isolation_regression.sh`.
 - `server-neutral.sh`: `managed/` naming a specific server or its content (SoW, Westgate, Arelith) fails;
   describe it generically. `Framework/Product.cs` (the hosting URLs) is exempt.
 - `media-size.sh`: a file under `media/` over 300 KB fails; compress it to WebP (a clip to animated WebP: GitHub cannot show a WebM).

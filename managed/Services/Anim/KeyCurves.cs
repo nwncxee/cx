@@ -27,7 +27,7 @@ public sealed unsafe class KeyCurveService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _ = AnimKnobs.G;
-        SelfCheck(log);
+        SelfCheckGuard.Run("KeyCurves.SelfCheck", log, () => SelfCheck(log));
         if (!EngineLayout.Require(log, "KeyCurves", "NewController", "MdlNode")) return;
         if (!SymbolMap.Require(log, "KeyCurves", SymbolMap.CtrlGetVector, SymbolMap.CtrlGetQuaternion, SymbolMap.PositionScaleFactor)) return;
         _positionScale = (float*)Native.Sym(SymbolMap.PositionScaleFactor);

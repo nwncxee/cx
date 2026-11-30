@@ -59,7 +59,7 @@ public sealed unsafe partial class NullGl : IExtenderService
             || s.OrigDrawable == null)
             log.Always("NullGl: SDL_CreateWindow / SDL_GL_CreateContext / the swap-interval or drawable calls did not hook -- "
                      + "a Vulkan session keeps the engine's GL context");
-        SelfCheck(log);
+        SelfCheckGuard.Run("NullGl.SelfCheck", log, () => SelfCheck(log));
     }
 
     /// <summary>The one decision: Vulkan with Alloy on and a device that passed the probe takes the engine's GL away.

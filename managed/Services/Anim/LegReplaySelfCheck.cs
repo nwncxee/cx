@@ -16,16 +16,19 @@ public sealed class LegReplaySelfCheck : IExtenderService
         LegRecorder.Attach(log);
         if (!FrameRegistry.Global.Register(FramePhase.PostPresent, 90, LegRecorder.Tick, "LegRecorder.tick", log))
             log.Info("LegRecorder: no frame tick -- a recording closes only when a corrected body next arrives");
-        var check = new Checker(log);
-        check.Expect(NotRecording(), "with recording not switched on, a run of frames asks for no folder, writes no recording file and buffers nothing");
-        check.Expect(TicksAndTotals(), "recording: a tick with the knob off writes what is buffered and closes the file, a tick on an old buffer writes it, a second recording is a new file and the total runs across both");
-        check.Expect(HeaderRefused(), "recording: a stream that takes no header is closed, its file removed and the refusal latched");
-        check.Expect(Refusals(), "recording: a folder that cannot be made is asked once, not on every frame, and switching off clears it; a failing write stops the recording without throwing");
-        check.Expect(RecordsAndReads(), "a recording made through the recorder reads back as the frames put in, grouped by body, and a file of another frame layout is refused");
-        check.Expect(Graded(), "grades: a leg raised 0.25 is 0.25 shorter and a pelvis move alone shortens nothing; a foot in contact that moves 1 in half a second slides at 2; 0.1 rad of hip turn in half a second is 11.459 deg/s; a teleport, the frame after one and a foot in the air count for neither");
-        check.Expect(Replayed(), "replay: the fixture's walk, and the same walk entered mid-stride by a tracked body, grade 0 on all three and its step case grades 0.1/0.77 of the leg, 0.5 units/s and no turn, the same on a second replay");
-        foreach (string name in ScratchNames) Scratch(name);
-        log.Info(check.Ok ? "LegReplay.SelfCheck: passed" : "LegReplay.SelfCheck: FAILED");
+        SelfCheckGuard.Run("LegReplay.SelfCheck", log, () =>
+        {
+            var check = new Checker(log);
+            check.Expect(NotRecording(), "with recording not switched on, a run of frames asks for no folder, writes no recording file and buffers nothing");
+            check.Expect(TicksAndTotals(), "recording: a tick with the knob off writes what is buffered and closes the file, a tick on an old buffer writes it, a second recording is a new file and the total runs across both");
+            check.Expect(HeaderRefused(), "recording: a stream that takes no header is closed, its file removed and the refusal latched");
+            check.Expect(Refusals(), "recording: a folder that cannot be made is asked once, not on every frame, and switching off clears it; a failing write stops the recording without throwing");
+            check.Expect(RecordsAndReads(), "a recording made through the recorder reads back as the frames put in, grouped by body, and a file of another frame layout is refused");
+            check.Expect(Graded(), "grades: a leg raised 0.25 is 0.25 shorter and a pelvis move alone shortens nothing; a foot in contact that moves 1 in half a second slides at 2; 0.1 rad of hip turn in half a second is 11.459 deg/s; a teleport, the frame after one and a foot in the air count for neither");
+            check.Expect(Replayed(), "replay: the fixture's walk, and the same walk entered mid-stride by a tracked body, grade 0 on all three and its step case grades 0.1/0.77 of the leg, 0.5 units/s and no turn, the same on a second replay");
+            foreach (string name in ScratchNames) Scratch(name);
+            log.Info(check.Ok ? "LegReplay.SelfCheck: passed" : "LegReplay.SelfCheck: FAILED");
+        });
     }
 
     private static bool Near(float a, float b, float eps) => MathF.Abs(a - b) <= eps;

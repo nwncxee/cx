@@ -21,7 +21,7 @@ public sealed unsafe class AreaSettingsService : IExtenderService
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _s.Log = log;
-        Framework.AreaSettings.SelfCheck(log);
+        SelfCheckGuard.Run("AreaSettings.SelfCheck", log, () => Framework.AreaSettings.SelfCheck(log));
         if (!EngineLayout.Require(log, "AreaSettings", "CNWCArea") || !SymbolMap.Require(log, "AreaSettings", SymbolMap.AreaLoadArea)) return;
         _s.Load = hooks.ChainAreaLoadArea(&OnLoadArea, ChainPriority);
         if (_s.Load == null) log.Always("AreaSettings: the LoadArea chain was refused -- areas' cx.* variables hold nothing");

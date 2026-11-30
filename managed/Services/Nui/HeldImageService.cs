@@ -67,8 +67,11 @@ public sealed unsafe class HeldImageService : IExtenderService
     {
         _s.Log = log;
         HeldPicks.Init();
-        HeldImageModel.SelfCheck(log);
-        HeldPickSelfCheck.Run(log);
+        SelfCheckGuard.Run("HeldImageService", log, () =>
+        {
+            HeldImageModel.SelfCheck(log);
+            HeldPickSelfCheck.Run(log);
+        });
         if (!RadialIcons.Init(log) || EngineFn.SdlGetMouseState == null)
         {
             log.Always("HeldImage: the item icons or the pointer read did not resolve -- no held image");

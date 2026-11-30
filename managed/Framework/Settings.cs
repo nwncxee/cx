@@ -49,7 +49,7 @@ public static class Settings
     }
 
     /// <summary>Keys an older CX wrote for a setting that is gone: dropped on read, so the next write leaves them out.</summary>
-    private static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius"];
+    internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius"];
 
     /// <summary>Take every pair of <paramref name="text"/>, in <c>cx.cfg</c>'s own format, into the loaded table,
     /// less the <see cref="RetiredKeys"/>, which go aside for <see cref="Retired"/>.</summary>
@@ -64,6 +64,34 @@ public static class Settings
 
     /// <summary>Drop <paramref name="key"/> from the loaded table: a self-check takes back what it fed <see cref="Read"/>.</summary>
     internal static void Forget(string key) { _values.Remove(key); _retired.Remove(key); }
+
+    /// <summary>Snapshot of the loaded and retired tables, for <see cref="SelfCheckGuard"/>.</summary>
+    internal sealed record TableSnapshot(KeyValuePair<string, string>[] Values, KeyValuePair<string, string>[] Retired);
+
+    /// <summary>Captures both the loaded and retired key tables.</summary>
+    internal static TableSnapshot CaptureTables() => new(CopyPairs(_values), CopyPairs(_retired));
+
+    /// <summary>Compares against <paramref name="saved"/>; restores both tables silently and names any drift.</summary>
+    internal static string? RestoreTablesIfChanged(TableSnapshot saved)
+    {
+        string? vDiff = SelfCheckGuard.DescribePairDiff("Settings.Values", saved.Values, CopyPairs(_values));
+        string? rDiff = SelfCheckGuard.DescribePairDiff("Settings.Retired", saved.Retired, CopyPairs(_retired));
+        if (vDiff == null && rDiff == null) return null;
+        _values.Clear();
+        foreach (var kv in saved.Values) _values[kv.Key] = kv.Value;
+        _retired.Clear();
+        foreach (var kv in saved.Retired) _retired[kv.Key] = kv.Value;
+        return vDiff != null && rDiff != null ? vDiff + "; " + rDiff : vDiff ?? rDiff;
+    }
+
+    private static KeyValuePair<string, string>[] CopyPairs(Dictionary<string, string> src)
+    {
+        if (src.Count == 0) return Array.Empty<KeyValuePair<string, string>>();
+        var a = new KeyValuePair<string, string>[src.Count];
+        int i = 0;
+        foreach (var kv in src) a[i++] = kv;
+        return a;
+    }
 
     /// <summary>One key straight from the file, before <see cref="Load"/>: what the host's first line reads.</summary>
     public static string? Peek(string key)

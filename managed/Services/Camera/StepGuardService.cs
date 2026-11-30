@@ -43,7 +43,7 @@ public sealed unsafe class StepGuardService : IExtenderService
     {
         _log = log;
         CameraKnobs.Declare();
-        SelfCheck(log);
+        SelfCheckGuard.Run("StepGuard.SelfCheck", log, () => SelfCheck(log));
         if (!EngineLayout.Require(log, "StepGuard", "CClientExoApp", "CClientExoAppInternal", "CNWCObject", "CNWCCreature", "CNWCModule", "CPathfindInformation")) return;
         if (!SymbolMap.Require(log, "StepGuard", SymbolMap.WalkUpdateLocation, SymbolMap.TestDirectLine, SymbolMap.AppManager, SymbolMap.GetModule)) return;
         _testLine = EngineFn.TestDirectLine;

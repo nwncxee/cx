@@ -185,7 +185,7 @@ internal static class AlloyGate
             ? "[alloygate] Alloy is off (alloy.enabled=0, or Vulkan cannot start) -- the engine renders everything "
               + "this session"
             : "[alloygate] Alloy requested (alloy.enabled=0 in cx.cfg and restart for the engine renderer)");
-        SelfCheck(log);
+        SelfCheckGuard.Run("AlloyGate.SelfCheck", log, () => SelfCheck(log));
         FrameRegistry.Global.Register(FramePhase.Start, 1, OnFrameStart, "AlloyGate.verdict", log);
     }
 

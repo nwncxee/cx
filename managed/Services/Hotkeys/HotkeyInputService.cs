@@ -38,7 +38,7 @@ public sealed unsafe class HotkeyInputService : IExtenderService
         Hotkeys.Init(log);   // declares the group (and applies hotkeys.keydiag) whether or not the unit arms below
         // No HotkeyStore.Load here: our loader runs pre-main, so the engine user dir (where the cfg lives)
         // isn't resolvable yet. The store lazy-loads on the first login-path call. SelfCheck is in-memory.
-        HotkeyStore.SelfCheck(log);   // before the symbol gate, so the stub host runs it too
+        SelfCheckGuard.Run("HotkeyStore.SelfCheck", log, () => HotkeyStore.SelfCheck(log));
         if (!SymbolMap.Require(log, "HotkeyInputService", HotkeyProtocol.RequiredSymbols)) return;
 
         // the framework input layer owns raw capture. Hotkeys are a chord consumer at tier 2 -- fired only

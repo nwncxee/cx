@@ -64,7 +64,7 @@ public sealed unsafe class CameraDriveService : IExtenderService
     {
         _log = log;
         CameraKnobs.Declare();
-        SelfCheck(log);
+        SelfCheckGuard.Run("CameraDrive.SelfCheck", log, () => SelfCheck(log));
         if (!EngineLayout.Require(log, "CameraDrive", "CClientExoAppInternal", "CNWCObject", "CNWCCreature", "CNWCModule", "Camera")) return;
         if (!SymbolMap.Require(log, "CameraDrive", SymbolMap.UpdateDriveMode, SymbolMap.AppManager, SymbolMap.GetGameObject,
                                SymbolMap.GetModule, SymbolMap.SendPlayerToServerMessage)) return;

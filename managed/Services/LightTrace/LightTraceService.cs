@@ -21,7 +21,7 @@ public sealed unsafe partial class LightTraceService : IExtenderService
     {
         St.Log = log;
         LightTraceKnobs.Declare();
-        LightTraceLines.SelfCheck(log);
+        SelfCheckGuard.Run("LightTraceLines.SelfCheck", log, () => LightTraceLines.SelfCheck(log));
         LightTraceKnobs.G.Status = Status;
         LightTraceKnobs.On.Changed = Armed;
         FrameRegistry.Global.Register(FramePhase.PostPresent, 90, Sample, "LightTrace.sample", log);
