@@ -3,8 +3,11 @@
 extern crate alloc;
 
 pub mod content_pool;
+pub mod db_table;
 pub mod dds;
 pub mod dirty_spans;
+pub mod lightmap_pack;
+pub mod model_cache;
 pub mod plt;
 pub mod simplify;
 pub mod sshsig;

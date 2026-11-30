@@ -566,7 +566,11 @@ internal static unsafe partial class LightmapBake
         Span<int> per = stackalloc int[MaxTiers]; per.Clear();
         for (int ri = 0; ri < _rectN; ri++) if (_rects[ri].State == RState.Landed) per[_rects[ri].Tier]++;
         int fine = 0, basePages = 0;
-        for (int p = 0; p < Layers; p++) { if (_pageClass[p] == ClassFine) fine++; else if (_pageClass[p] == ClassBase) basePages++; }
+        for (int p = 0; p < Layers; p++)
+        {
+            byte cls = cxrs_lm_packer_page_class(_packer, p);
+            if (cls == ClassFine) fine++; else if (cls == ClassBase) basePages++;
+        }
         var sb = new System.Text.StringBuilder(", tiers");
         for (int t = 0; t <= Baseline; t++) sb.Append(t == 0 ? " " : " / ").Append(per[t]);
         sb.Append($" rects landed, pages {basePages} baseline + {fine} fine");

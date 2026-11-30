@@ -137,13 +137,13 @@ public static partial class ModelCache
         foreach (string n in names) fx.Models[n] = Fix(n, "", 1f, []);
         foreach (string n in names) check.Expect(Acquire(n) != null, $"{n} did not load");
         bool sorted = true;
-        for (int i = 1; i < _table.Count; i++) if (Strcasecmp(_table[i - 1].Def.Name, _table[i].Def.Name) >= 0) sorted = false;
+        for (int i = 1; i < Resident; i++) if (Strcasecmp(SortedDef(i - 1).Name, SortedDef(i).Name) >= 0) sorted = false;
         check.Expect(sorted, "the model table is not sorted by the engine's key");
-        check.Expect(_table.Count == names.Length, $"the table holds {_table.Count} of {names.Length} models");
+        check.Expect(Resident == names.Length, $"the table holds {Resident} of {names.Length} models");
         foreach (string n in names)
-            check.Expect(BinarySearchModel(n.ToUpperInvariant(), 0, _table.Count - 1) >= 0,
+            check.Expect(BinarySearchModel(n.ToUpperInvariant(), 0, Resident - 1) >= 0,
                          $"{n} is not findable case-insensitively");
-        check.Expect(BinarySearchModel("no_such", 0, _table.Count - 1) < 0, "the search found a model that is not there");
+        check.Expect(BinarySearchModel("no_such", 0, Resident - 1) < 0, "the search found a model that is not there");
         check.Expect(Parsed == names.Length && Misses == names.Length, "the cold loads were not all misses");
         long parsedCold = Parsed;
         foreach (string n in names) Release(Acquire(n)!);
