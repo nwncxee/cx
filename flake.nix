@@ -139,7 +139,7 @@
           flags="--edition=2024 --crate-type=rlib --target=x86_64-pc-windows-msvc -C opt-level=3 -C panic=abort -C target-feature=+crt-static"
           RUSTC_BOOTSTRAP=1 rustc --crate-name core $flags "${pkgs.rustPlatform.rustLibSrc}/core/src/lib.rs" -o "$outlib/libcore.rlib"
           RUSTC_BOOTSTRAP=1 rustc --crate-name compiler_builtins $flags \
-            --cfg 'feature="compiler-builtins"' --cfg 'feature="mem"' \
+            --cfg 'feature="compiler-builtins"' --cfg 'feature="mem"' --cfg f16_enabled --cfg f128_enabled \
             --extern core="$outlib/libcore.rlib" \
             "${pkgs.rustPlatform.rustLibSrc}/compiler-builtins/compiler-builtins/src/lib.rs" -o "$outlib/libcompiler_builtins.rlib"
           RUSTC_BOOTSTRAP=1 rustc --crate-name alloc $flags \
