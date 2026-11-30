@@ -329,7 +329,7 @@ internal static class TabTarget
             header: "Clicking a creature only picks it as your target; the walk, attack or talk a click used to start is not sent. Empty ground keeps your target. The target loses its lock when it dies, leaves the area or the screen, or you change area. With the action camera held, the crosshair wins and the lock waits.");
         Enabled = G.Master!;
         Cast = G.Dropdown("cast", "Cast mode", new[] { 0, 1, 2 }, (int)TabTargetCore.CastMode.Quick, new[] { "Normal", "Quick", "Quick with preview" },
-                          help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once -- at your target, or with none at what the cursor points at; a ground spell lands at the cursor. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.");
+                          help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-targeted spell, the normal targeting cursor stays up. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.");
         CycleKey = G.KeyBind("cyclekey", "Cycle key", changed: TabTargetService.KeysChanged, def: "Tab", buttons: false,
                              help: "Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back.");
         ClearKey = G.KeyBind("clearkey", "Clear key", changed: TabTargetService.KeysChanged, def: "Backspace", buttons: false,

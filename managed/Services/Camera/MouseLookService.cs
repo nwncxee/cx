@@ -108,7 +108,12 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     private static int OnWinMessage(IntPtr ev)
     {
         if (ev == IntPtr.Zero) return Forward(ev);
-        if (!MouseLook.Enabled.V) { if (_state != State.Idle) Release(); return Forward(ev); }
+        if (!MouseLook.Enabled.V)
+        {
+            if (_state != State.Idle) Release();
+            if (_action) { _cursor.Reset(); SetAction(false); }
+            return Forward(ev);
+        }
         bool took = _cursor.Feed((SdlEvent*)ev, ActionGateOpen(), CameraService.Mode);
         bool want = ActionWanted();
         if (want != _action) SetAction(want);
@@ -210,7 +215,7 @@ public sealed unsafe partial class MouseLookService : IExtenderService
         else
         {
             PointerCapture.End();
-            EngineFn.SdlWarpMouseInWindow(IntPtr.Zero, _cx, _cy);   // the cursor appears where the engine believes it is
+            if (EngineFn.SdlWarpMouseInWindow != null) EngineFn.SdlWarpMouseInWindow(IntPtr.Zero, _cx, _cy);   // the cursor appears where the engine believes it is
         }
         _action = on;
         Crosshair.Visible = on;
@@ -313,7 +318,14 @@ public sealed unsafe partial class MouseLookService : IExtenderService
     /// <summary>The master's <c>changed:</c>: the off edge releases a look or a held press at once, so the
     /// cursor is never left captured waiting for the next mouse event. Nothing on the on edge -- the next press
     /// reads <c>MouseLook.Enabled.V</c>.</summary>
-    internal static void MasterChanged() { if (!MouseLook.Enabled.V) { Release(); if (_action) SetAction(false); } }
+    internal static void MasterChanged() { if (!MouseLook.Enabled.V) { Release(); if (_action) { _cursor.Reset(); SetAction(false); } } }
+
+    /// <summary>Called on the camera tick after the mode or gate updates: drops a live action camera at once if the
+    /// live mode's mouse-look is off or the action gate closed, without waiting for the next input event.</summary>
+    internal static void SyncAction()
+    {
+        if (_action && (!MouseLook.Enabled.V || !ActionWanted())) { _cursor.Reset(); SetAction(false); }
+    }
 
     /// <summary>End a look or a held press: cursor back where the drag began and shown again, state idle.</summary>
     private static void Release()

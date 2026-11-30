@@ -2558,6 +2558,10 @@ internal static unsafe class SymbolMap
     /// <summary><c>..._MergeItem(uint dst, uint src)</c> @0x804850 (rva 0x7bfd90), major 6 minor 22.</summary>
     [Fn("void(IntPtr msg, uint dst, uint src)")]
     public const string SendInputMergeItem = "_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj";
+    /// <summary><c>..._CancelAction(ushort actionType, ushort groupId)</c> @0x8042f0 (rva 0x7bf390), major 6 minor 20.
+    /// What <c>CPanelActionQueue::HandleActionClick</c> sends when a player cancels an action-queue icon.</summary>
+    [Fn("void(IntPtr msg, ushort actionType, ushort groupId)")]
+    public const string SendInputCancelAction = "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt";
 
     // ---- the engine's debug string layer ----
     /// <summary><c>AurPrintString(const char* text, int col, int row, float r, float g, float b, float a, const char*
@@ -3481,6 +3485,7 @@ internal static unsafe class SymbolMap
         [SendInputUseObject]     = At(),   // 6 / 11
         [SendInputSplitItem]     = At(),   // 6 / 23
         [SendInputMergeItem]     = At(),   // 6 / 22
+        [SendInputCancelAction]  = At(),   // 6 / 20
 
         // ---- the camera seam ---- both name-exported (Camera and CNWTileSet are in nwmain.exe's export table,
         // confirmed against it: ?RenderScene@Camera@@UEAAXXZ and ?GetEnvMapResRef@CNWTileSet@@QEAA?AVCResRef@@XZ).

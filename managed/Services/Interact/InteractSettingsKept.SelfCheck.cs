@@ -19,11 +19,11 @@ internal static class InteractSettingsKept
         if (!KnobFile.Holding) { log.Info("InteractSettingsKept.SelfCheck: FAILED"); return false; }
         Knob[] knobs =
         {
-            InteractKnobs.Key, InteractKnobs.LootKey, InteractKnobs.Loot, InteractKnobs.Sound,
+            InteractKnobs.Key, InteractKnobs.LootKey, InteractKnobs.Loot, InteractKnobs.Range, InteractKnobs.Sound,
             ActionCam.Key, TabTarget.Enabled, DialogKnobs.Enabled,
         };
         string[] were = Array.ConvertAll(knobs, k => k.FormatStored());
-        string[] saved = { "G", "H", "0", "gui_select", "[", Flip(were[5]), Flip(were[6]) };
+        string[] saved = { "G", "H", "0", "4.5", "gui_select", "[", Flip(were[6]), Flip(were[7]) };
         (string Name, Func<ExtenderLog, bool> Run)[] suites =
         {
             ("LootApprovedExamples", LootApprovedExamples.SelfCheck), ("LootEdges", LootEdges.SelfCheck),
@@ -31,6 +31,7 @@ internal static class InteractSettingsKept
             ("PickUpApprovedExamples", PickUpApprovedExamples.SelfCheck), ("PickUpEdges", PickUpEdges.SelfCheck),
             ("DoorApprovedExamples", DoorApprovedExamples.SelfCheck), ("DoorEdges", DoorEdges.SelfCheck),
             ("TalkApprovedExamples", TalkApprovedExamples.SelfCheck), ("TalkEdges", TalkEdges.SelfCheck),
+            ("ActivatableEdges", ActivatableEdges.SelfCheck),
             ("TargetApprovedExamples", TargetApprovedExamples.SelfCheck), ("TargetEdges", TargetEdges.SelfCheck),
             ("FeedbackApprovedExamples", FeedbackApprovedExamples.SelfCheck), ("FeedbackEdges", FeedbackEdges.SelfCheck),
             ("KeyRowApprovedExamples", KnobPanel.KeyRowApprovedExamples), ("KeyRowUnasked", KnobPanel.KeyRowUnasked),

@@ -34,19 +34,16 @@ internal static class TabTargetCore
     internal enum CastVerdict { LeaveUp, FireAtLock, FireAtCursor, Cancel }
 
     /// <summary>What a target mode does at <paramref name="ev"/>. Normal never fires for us; Quick fires on
-    /// open; Preview leaves the mode up (the engine draws its own preview) and fires on release. A firing
-    /// verdict goes to the lock when there is one and the mode takes an object, else to the cursor pick.</summary>
+    /// open at the lock when one is held and the mode takes an object, else leaves the target cursor up for normal
+    /// aiming; Preview leaves the mode up on open and fires on release (at the lock when held, else at the cursor).</summary>
     internal static CastVerdict Decide(CastMode mode, bool hasLock, bool takesObject, CastEvent ev)
     {
         if (ev == CastEvent.Cancel) return CastVerdict.Cancel;
-        bool fire = mode switch
-        {
-            CastMode.Quick => ev == CastEvent.Open,
-            CastMode.Preview => ev == CastEvent.Release,
-            _ => false,
-        };
-        if (!fire) return CastVerdict.LeaveUp;
-        return hasLock && takesObject ? CastVerdict.FireAtLock : CastVerdict.FireAtCursor;
+        if (mode == CastMode.Quick)
+            return ev == CastEvent.Open && hasLock && takesObject ? CastVerdict.FireAtLock : CastVerdict.LeaveUp;
+        if (mode == CastMode.Preview && ev == CastEvent.Release)
+            return hasLock && takesObject ? CastVerdict.FireAtLock : CastVerdict.FireAtCursor;
+        return CastVerdict.LeaveUp;
     }
 
     /// <summary>Does <paramref name="c"/> pass the knobs? Creatures always by type; placeables and doors only
@@ -155,8 +152,9 @@ internal static class TabTargetCore
         check.Expect(Decide(CastMode.Normal, true, true, CastEvent.Open) == CastVerdict.LeaveUp
           && Decide(CastMode.Normal, false, false, CastEvent.Open) == CastVerdict.LeaveUp, "Normal leaves every mode up");
         check.Expect(Decide(CastMode.Quick, true, true, CastEvent.Open) == CastVerdict.FireAtLock, "Quick + lock + object mode fires at the lock");
-        check.Expect(Decide(CastMode.Quick, false, true, CastEvent.Open) == CastVerdict.FireAtCursor, "Quick without a lock fires at the cursor");
-        check.Expect(Decide(CastMode.Quick, true, false, CastEvent.Open) == CastVerdict.FireAtCursor, "Quick + ground-only mode lands at the cursor even with a lock");
+        check.Expect(Decide(CastMode.Quick, false, true, CastEvent.Open) == CastVerdict.LeaveUp, "Quick without a lock leaves normal targeting up");
+        check.Expect(Decide(CastMode.Quick, true, false, CastEvent.Open) == CastVerdict.LeaveUp, "Quick + ground-only mode leaves normal targeting up even with a lock");
+        check.Expect(Decide(CastMode.Quick, false, false, CastEvent.Open) == CastVerdict.LeaveUp, "Quick + ground-only without a lock leaves normal targeting up");
         check.Expect(Decide(CastMode.Preview, true, true, CastEvent.Open) == CastVerdict.LeaveUp, "Preview leaves the mode up on open");
         check.Expect(Decide(CastMode.Preview, true, true, CastEvent.Release) == CastVerdict.FireAtLock, "Preview fires at the lock on release");
         check.Expect(Decide(CastMode.Preview, false, false, CastEvent.Release) == CastVerdict.FireAtCursor, "Preview + ground mode fires at the cursor on release");

@@ -531,7 +531,8 @@ them** -- each decompiled on both programs rather than shifted by a class delta
 | Class | Rows | Anchor |
 |---|---|---|
 | `CGuiInGame` | `actionQueuePanel 0xa8` | both `HandleServerToPlayerUpdate_PlayerInfo` bodies (Linux `0x8a9f90`, Windows rva `0x7b4f70`) null-check `GetInGameGui()+0xa8` and hand exactly that to `ClearAllActions` / `AddAction` |
-| `CPanelActionQueue` | `current 0x158 / 0x150`, `queuedCount 0x100 / 0xf8` | `AddAction` (Linux `0x7761b0`, rva `0x873df0`) fills the Current slot first and only then overflows into the list; `ClearAllActions` / `DeleteAction` (Linux `0x776100` / `0x776020`, rva `0x874670` / `0x8748b0`) drain `while (0 < count)` and early-out on `count < 1` |
+| `CPanelActionQueue` | `current 0x158 / 0x150`, `queuedItems 0xf8 / 0xf0`, `queuedCount 0x100 / 0xf8` | `AddAction` (Linux `0x7761b0`, rva `0x873df0`) fills the Current slot first and only then overflows into the list; `ClearAllActions` / `DeleteAction` (Linux `0x776100` / `0x776020`, rva `0x874670` / `0x8748b0`) drain `while (0 < count)` and early-out on `count < 1` |
+| `CPanelActionQueueButton` | `targetId 0x104 / 0xe4`, `actionType 0x10c / 0xec`, `groupId 0x10e / 0xee` | `AddAction` / `DeleteAction` / `HandleActionClick` (Linux `0x774f20`, Windows rva `0x874a00`, calling `SendPlayerToServerInput_CancelAction` Linux `0x8042f0` / Windows rva `0x7bf390`) |
 | `CNWCCreature` | `aiState 0x39e / 0x37e`, `aiTarget 0x3a4 / 0x384` | two independent call sites per build: `WalkPlayerToPoint` (Linux `0x763950`, rva `0x6f3650`) gates its "already close to my target" test on `aiState == 2` and resolves `GetGameObject(aiTarget)` inside that branch, and `CPanelQuickBar::UpdateAttackButtons` paints IR_DISENGAGE on the same `== 2`. Only **2 = attacking** is established; the rest of the enumeration is not |
 
 ### The 38 DecompOne rows (#448)

@@ -143,12 +143,12 @@ internal static class LootApprovedExamples
 
             // Given a useable lever 2m away and nothing else within reach
             // When the player presses Interact
-            // Then the lever is not pulled
+            // Then the lever is pulled, as clicking it would
             {
                 var w = InteractWorldDouble.Install();
-                w.Lever(2f);
+                uint lever = w.Lever(2f);
                 bool took = w.Press('F');
-                check.Expect(took && w.Acts.Count == 0, $"E61 Interact takes the press and the lever is not pulled: took {took}, {w.Seen}");
+                check.Expect(took && w.Did(lever), $"E61 Interact takes the press and pulls the useable lever: took {took}, {w.Seen}");
             }
 
             // Given a useable chest 3m away and a body bag 6m away

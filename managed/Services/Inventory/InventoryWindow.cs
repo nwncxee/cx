@@ -308,6 +308,12 @@ internal sealed partial class InventoryWindow
     /// <summary>A new login: the worn slots wait for the server again.</summary>
     public void WornUnsent() => _wornSent = false;
 
+    /// <summary>Whether the server has sent the worn slots this module session.</summary>
+    public bool WornSent => _wornSent;
+
+    /// <summary>Record that the server has sent the worn slots (from the silent warm-up).</summary>
+    public void MarkWornSent() => _wornSent = true;
+
     /// <summary>The backpack pages with a row on screen.</summary>
     public void BagView(out int first, out int last)
     {

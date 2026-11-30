@@ -30,7 +30,8 @@ public sealed unsafe class InteractService : IExtenderService
     {
         if (!EngineLayout.Require(log, "Interact", "CNWCObject", "CNWCArea", "CNWCCreature", "CNWCPlaceable", "CNWCDoor",
                                   "CNWCTrigger", "CNWCItem", "CGameObject", "CClientExoAppInternal", "CNWCModule", "CClientExoApp",
-                                  "CExoInput", "CExoInputInternal", "CExoInputDescLists", "CExoInputEventDesc", "CNWRules", "CTwoDimArrays")) return;
+                                  "CExoInput", "CExoInputInternal", "CExoInputDescLists", "CExoInputEventDesc", "CNWRules", "CTwoDimArrays",
+                                  "CGuiInGame", "CPanelActionQueue", "CPanelActionQueueButton")) return;
         if (!SymbolMap.Require(log, "Interact", SymbolMap.WinMessageHandler, SymbolMap.PerformDefaultActionOnObject,
                                SymbolMap.ClearLineOfSightOneWay, SymbolMap.GetGameObject, SymbolMap.GetModule,
                                SymbolMap.AppManager, SymbolMap.WalkPlayerToPoint)) return;
@@ -81,8 +82,11 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
     private const int WalkByRunSetting = 0;
     /// <summary>WalkPlayerToPoint's last argument: show the walk-to ring at the point (ShowWalkToRingVFX).</summary>
     private const int ShowRing = 1;
+    /// <summary>Sanity cap on buttons read from the client action-queue list.</summary>
+    private const int MaxActionQueue = 64;
 
     private readonly List<Thing> _things = new(256);
+    private readonly List<QueuedAction> _queued = new(16);
 
     public Vector3 Player
     {
@@ -94,6 +98,8 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
     }
 
     public IReadOnlyList<Thing> Things { get { Refresh(); return _things; } }
+
+    public IReadOnlyList<QueuedAction> QueuedActions { get { RefreshQueue(); return _queued; } }
 
     /// <summary>The object the engine's hover pick last found, which under the action camera is the crosshair's (or the
     /// aim assist's) point; nothing while the camera is off, when the hover is the free mouse cursor's.</summary>
@@ -134,6 +140,13 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
 
     public string? GameKeyAction(int code) => GameKeymap.Action(code);
 
+    public void CancelAction(ushort actionType, ushort groupId)
+    {
+        IntPtr msg = ClientApi.Message();
+        if (msg != IntPtr.Zero && EngineFn.SendInputCancelAction != null)
+            EngineFn.SendInputCancelAction(msg, actionType, groupId);
+    }
+
     public void DefaultAction(uint id)
     {
         IntPtr app = CameraService.App();
@@ -166,6 +179,33 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
     {
         IntPtr module = CameraService.Module();
         return module == IntPtr.Zero ? IntPtr.Zero : new CNWCModule(module).CurrentArea.Ptr;
+    }
+
+    /// <summary>Reads the client's action queue (<c>CPanelActionQueue</c> current slot plus queued list).</summary>
+    private void RefreshQueue()
+    {
+        _queued.Clear();
+        IntPtr gui = GameGate.InGameGui;
+        if (gui == IntPtr.Zero) return;
+        CPanelActionQueue panel = new CGuiInGame(gui).ActionQueuePanel;
+        if (panel.IsNull) return;
+        IntPtr cur = panel.Current;
+        if (cur != IntPtr.Zero)
+        {
+            var btn = new CPanelActionQueueButton(cur);
+            _queued.Add(new QueuedAction(btn.ActionType, btn.GroupId, btn.TargetId));
+        }
+        int count = panel.QueuedCount;
+        IntPtr* items = (IntPtr*)panel.QueuedItems;
+        if (count <= 0 || items == null) return;
+        if (count > MaxActionQueue) count = MaxActionQueue;
+        for (int i = 0; i < count; i++)
+        {
+            IntPtr p = items[i];
+            if (p == IntPtr.Zero) continue;
+            var btn = new CPanelActionQueueButton(p);
+            _queued.Add(new QueuedAction(btn.ActionType, btn.GroupId, btn.TargetId));
+        }
     }
 
     /// <summary>Reads the current area's objects into <see cref="_things"/>: what is on screen and every trigger, which
@@ -254,7 +294,8 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
                 t.Kind = p.BodyBag != 0 ? ThingKind.BodyBag : ThingKind.Placeable;
                 t.Locked = p.Locked != 0;
                 t.TrapFound = p.TrapShown != 0;
-                t.Lootable = t.Kind == ThingKind.BodyBag && cast.Highlightable != 0;
+                t.Usable = cast.Highlightable != 0;
+                t.Lootable = t.Kind == ThingKind.BodyBag && t.Usable;
                 return t;
             }
             case TabTargetCore.TypeDoor:

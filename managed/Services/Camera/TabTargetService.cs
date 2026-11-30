@@ -256,7 +256,7 @@ public sealed unsafe partial class TabTargetService : IExtenderService
     /// <summary>The camera reached the target: a one-shot turn is done.</summary>
     internal static void AimSettled() { if (_aim == Aim.Once) _aim = Aim.None; }
 
-    private static void Clear() => SetLock(0, IntPtr.Zero);
+    private static void Clear() { _pending = IntPtr.Zero; _pendingKey = 0; SetLock(0, IntPtr.Zero); }
 
     // ---- the frame tick: validity + indicator ----
 
@@ -346,13 +346,14 @@ public sealed unsafe partial class TabTargetService : IExtenderService
     // ---- the fire ----
 
     /// <summary>From the <c>ActivateTargetMode</c> post-hook: true when tab-target took the decision (the
-    /// legacy auto-target must then stay out). With the action camera held the crosshair is the aim point, so
-    /// the lock is presented as absent and the cursor pick (pinned to the crosshair) resolves it.</summary>
+    /// legacy auto-target must then stay out). With the action camera held under Quick mode, returns false so
+    /// <see cref="AimAssist"/> handles crosshair targeting and leaves ground spells up.</summary>
     internal static bool OnActivate(IntPtr self)
     {
         if (!On) return false;
         _pending = IntPtr.Zero;
         var mode = (TabTargetCore.CastMode)TabTarget.Cast.V;
+        if (MouseLookService.ActionHeld && mode == TabTargetCore.CastMode.Quick) return false;
         bool hasLock = Lock != 0 && !MouseLookService.ActionHeld;
         bool takesObject = AimAssist.TakesAnObject(self);
         switch (TabTargetCore.Decide(mode, hasLock, takesObject, TabTargetCore.CastEvent.Open))
@@ -365,8 +366,8 @@ public sealed unsafe partial class TabTargetService : IExtenderService
     }
 
     /// <summary>Preview: remember the mode and the key that opened it -- the last key pressed, if it is still
-    /// down. Not down (a mouse click on the button, or a tap already released) = the release already happened,
-    /// so fire now.</summary>
+    /// down. Not down (a mouse click on the button, or a tap already released) fires immediately only when a lock
+    /// is held for an object-taking spell, else leaves normal targeting up.</summary>
     private static void Arm(IntPtr self)
     {
         int n = 0;
@@ -374,7 +375,11 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         int key = _lastKeyDown;
         _pendingKey = key > 0 && key < n && state[key] != 0 ? key : 0;
         _pending = self;
-        if (_pendingKey == 0) ResolvePending();
+        if (_pendingKey == 0)
+        {
+            if (Lock != 0 && !MouseLookService.ActionHeld && AimAssist.TakesAnObject(self)) ResolvePending();
+            else _pending = IntPtr.Zero;
+        }
     }
 
     /// <summary>The release: only if the engine still has this mode registered (Escape / right-click cancelled
@@ -396,12 +401,12 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         }
     }
 
-    /// <summary>Resolve the mode at the lock, as a click on it would; at the cursor when the lock is gone.</summary>
+    /// <summary>Resolve the mode at the lock, as a click on it would; leave normal targeting up if the lock vanished.</summary>
     private static void FireAtLock(IntPtr self)
     {
         IntPtr app = CameraService.App();
         CNWCObject obj = app != IntPtr.Zero ? Resolve(app, Lock, out _) : default;
-        if (obj.IsNull) { _cursorFires++; AimAssist.Resolve(self); return; }
+        if (obj.IsNull) return;
         _lockFires++;
         TargetFire.Fire(self, obj.Ptr);
     }

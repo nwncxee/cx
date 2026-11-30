@@ -6,7 +6,7 @@ using CX.Services.Chat.Core;
 namespace CX.Services.Interact;
 
 /// <summary>The key a press came in on: Interact runs every rule in its fixed order, each other key its one rule.</summary>
-internal enum InteractKey { Interact, Transition, Loot, PickUp, Door, Talk }
+internal enum InteractKey { Interact, Transition, Loot, PickUp, Door, Talk, Activatable }
 
 /// <summary>What a nearby object is, as far as Interact's rules tell objects apart. A lootable corpse is a dead
 /// <see cref="Creature"/>; a chest or a lever is a <see cref="Placeable"/>.</summary>
@@ -24,7 +24,7 @@ internal struct Thing
     public Vector3 Pos;
     /// <summary>A trigger's outline on the ground, measured by its nearest edge; null measures from <see cref="Pos"/>.</summary>
     public Vector3[]? Outline;
-    public bool Locked, TrapFound, Open, Destroyed, Dead, Lootable;
+    public bool Locked, TrapFound, Open, Destroyed, Dead, Lootable, Usable;
     /// <summary>A trap on it the player has not found: what the player cannot know.</summary>
     public bool TrapUnfound;
     /// <summary>A door or trigger that leads to another area.</summary>
@@ -39,12 +39,22 @@ internal struct Thing
     public bool Pending;
 }
 
+/// <summary>One entry in the player's action queue (<c>CPanelActionQueue</c>).</summary>
+internal readonly struct QueuedAction(ushort actionType, ushort groupId, uint targetId)
+{
+    public readonly ushort ActionType = actionType;
+    public readonly ushort GroupId = groupId;
+    public readonly uint TargetId = targetId;
+}
+
 /// <summary>Everything a press reads and does, so the same entry runs on the engine and on a self-check's double.
 /// Reads happen at the press; the acts are the engine's own.</summary>
 internal interface IInteractWorld
 {
     Vector3 Player { get; }
     IReadOnlyList<Thing> Things { get; }
+    /// <summary>Actions currently in the player's action queue (current slot plus queued buttons).</summary>
+    IReadOnlyList<QueuedAction> QueuedActions { get; }
     /// <summary>The object under the action camera's crosshair, <see cref="TypingSignal.ObjectInvalid"/> when none or off.</summary>
     uint Crosshair { get; }
     /// <summary>The tab-target lock, <see cref="TypingSignal.ObjectInvalid"/> when none.</summary>
@@ -56,6 +66,8 @@ internal interface IInteractWorld
     bool SoundExists(string resref);
     /// <summary>The game's Key Mapping action bound to <paramref name="code"/>, by its Key Mapping name; null when none.</summary>
     string? GameKeyAction(int code);
+    /// <summary>Cancels one queued action on the server by its action-queue type and group id.</summary>
+    void CancelAction(ushort actionType, ushort groupId);
     /// <summary>The object's own default action, as a click on it runs it.</summary>
     void DefaultAction(uint id);
     /// <summary>Walks the player to <paramref name="point"/> with <paramref name="id"/> as the walk's target, as a click
@@ -72,29 +84,83 @@ internal static class InteractCore
     internal const float Reach = 10f;
     /// <summary>How far, in metres, the Transition rule reaches.</summary>
     internal const float TransitionReach = 2f;
+    /// <summary>Engine <c>CPanelActionQueue</c> action-type ids (from <c>CNWSObject::GetAQActionIDByID</c>).</summary>
+    internal const ushort AqMove = 0, AqPickUp = 1, AqOpenDoor = 5, AqDialog = 7, AqUseObject = 15;
 
     /// <summary>The rules in the fixed order the Interact key runs them.</summary>
-    private static readonly InteractKey[] Rules = { InteractKey.Transition, InteractKey.Loot, InteractKey.PickUp, InteractKey.Door, InteractKey.Talk };
+    private static readonly InteractKey[] Rules = { InteractKey.Transition, InteractKey.Loot, InteractKey.PickUp, InteractKey.Door, InteractKey.Talk, InteractKey.Activatable };
+
+    /// <summary>The engine action-queue type id that acting on <paramref name="t"/> queues.</summary>
+    internal static ushort ActionType(in Thing t)
+    {
+        if (t.LeadsAway && (t.Kind != ThingKind.Door || t.Open)) return AqMove;
+        return t.Kind switch
+        {
+            ThingKind.Item => AqPickUp,
+            ThingKind.Door => AqOpenDoor,
+            ThingKind.Creature when !t.Dead => AqDialog,
+            _ => AqUseObject,
+        };
+    }
+
+    /// <summary>Whether <paramref name="t"/> already has its matching action queued in <paramref name="queued"/>.</summary>
+    private static bool IsQueued(in Thing t, IReadOnlyList<QueuedAction> queued)
+    {
+        ushort aq = ActionType(t);
+        for (int i = 0; i < queued.Count; i++)
+            if (queued[i].ActionType == aq && queued[i].TargetId == t.Id) return true;
+        return false;
+    }
 
     /// <summary>The object <paramref name="key"/> acts on in <paramref name="world"/>, or null. An object under the
     /// crosshair, else a tab-target lock, in the area is the only object the press may act on, and
-    /// <paramref name="refused"/> says it qualified under no rule. A tried object no longer listed is forgotten.</summary>
-    internal static Thing? Pick(InteractKey key, IInteractWorld world, InteractState state, out bool refused)
+    /// <paramref name="refused"/> says it qualified under no rule. <paramref name="alreadyQueued"/> is set when the
+    /// only qualifying target already has that action queued.</summary>
+    internal static Thing? Pick(InteractKey key, IInteractWorld world, InteractState state, out bool refused, out bool alreadyQueued)
     {
         IReadOnlyList<Thing> things = world.Things;
+        IReadOnlyList<QueuedAction> queued = world.QueuedActions;
         state.Tried.RemoveWhere(id => Find(things, id) == null);
+        state.Cycled.RemoveWhere(id => Find(things, id) == null);
+        if (state.LastPicked != TypingSignal.ObjectInvalid && Find(things, state.LastPicked) == null)
+            state.LastPicked = TypingSignal.ObjectInvalid;
         refused = false;
+        alreadyQueued = false;
         if ((Find(things, world.Crosshair) ?? Find(things, world.Lock)) is { } pointed)
         {
             Thing? taken = PassedOver(pointed, state) ? null : Pointed(key, pointed, world.Player);
+            if (taken is { } pt && IsQueued(pt, queued)) { alreadyQueued = true; return null; }
             refused = taken == null;
-            if (taken is { } t) Record(t, state);
+            if (taken is { } t) Record(t, state, cycle: false);
             return taken;
         }
+        if (Scan(key, things, queued, world, state, skipCycled: true, skipQueued: true, skipId: TypingSignal.ObjectInvalid) is { } fresh)
+        {
+            Record(fresh, state, cycle: true);
+            return fresh;
+        }
+        if (state.Cycled.Count > 0)
+        {
+            Thing? wrapped = Scan(key, things, queued, world, state, skipCycled: false, skipQueued: true, skipId: state.LastPicked)
+                             ?? Scan(key, things, queued, world, state, skipCycled: false, skipQueued: true, skipId: TypingSignal.ObjectInvalid);
+            if (wrapped is { } next)
+            {
+                state.Cycled.Clear();
+                Record(next, state, cycle: true);
+                return next;
+            }
+        }
+        if (queued.Count > 0 && Scan(key, things, queued, world, state, skipCycled: false, skipQueued: false, skipId: TypingSignal.ObjectInvalid) != null)
+            alreadyQueued = true;
+        return null;
+    }
+
+    private static Thing? Scan(InteractKey key, IReadOnlyList<Thing> things, IReadOnlyList<QueuedAction> queued, IInteractWorld world, InteractState state, bool skipCycled, bool skipQueued, uint skipId)
+    {
         foreach (InteractKey rule in Rules)
         {
             if (key == InteractKey.Interact ? !InInteract(rule) : key != rule) continue;
-            if (Nearest(rule, things, world, state) is { } t) return t;
+            if (Nearest(rule, things, queued, world, state, skipCycled, skipQueued, skipId) is { } t) return t;
         }
         return null;
     }
@@ -132,12 +198,13 @@ internal static class InteractCore
         InteractKey.PickUp => InteractKnobs.PickUp.V,
         InteractKey.Door => InteractKnobs.Doors.V,
         InteractKey.Talk => InteractKnobs.Talk.V,
+        InteractKey.Activatable => InteractKnobs.Activatables.V,
         _ => false,
     };
 
-    /// <summary>The nearest object of <paramref name="things"/> in reach and in sight that <paramref name="rule"/> takes. A locked winner, an
-    /// item or a creature asked to talk is recorded as tried and passed over after that.</summary>
-    private static Thing? Nearest(InteractKey rule, IReadOnlyList<Thing> things, IInteractWorld world, InteractState state)
+    /// <summary>The nearest object of <paramref name="things"/> in reach and in sight that <paramref name="rule"/> takes,
+    /// optionally skipping objects already acted on in the current cycle, already queued or <paramref name="skipId"/>.</summary>
+    private static Thing? Nearest(InteractKey rule, IReadOnlyList<Thing> things, IReadOnlyList<QueuedAction> queued, IInteractWorld world, InteractState state, bool skipCycled, bool skipQueued, uint skipId)
     {
         int best = -1;
         float bestDist = float.MaxValue;
@@ -145,31 +212,38 @@ internal static class InteractCore
         {
             Thing t = things[i];
             if (PassedOver(t, state)) continue;
+            if (t.Id == skipId || (skipCycled && state.Cycled.Contains(t.Id))) continue;
             if (!Qualifies(rule, t)) continue;
+            if (skipQueued && IsQueued(t, queued)) continue;
             Vector3 at = MeasuredAt(t, world.Player);
             float dist = Vector3.Distance(at, world.Player);
-            if (dist > (rule == InteractKey.Transition ? TransitionReach : Reach) || dist >= bestDist || !world.Sees(world.Player, at)) continue;
+            float reach = rule == InteractKey.Transition ? TransitionReach : InteractKnobs.Range.V;
+            if (dist > reach || dist >= bestDist || !world.Sees(world.Player, at)) continue;
             best = i; bestDist = dist;
         }
-        if (best < 0) return null;
-        Record(things[best], state);
-        return things[best];
+        return best < 0 ? null : things[best];
     }
 
-    /// <summary>Records <paramref name="t"/>, which a press acts on, as tried when it is locked, an item or a creature.</summary>
-    private static void Record(in Thing t, InteractState state)
+    /// <summary>Records <paramref name="t"/>, which a press acts on, as tried when it is locked, an item or a creature,
+    /// and in the current nearby cycle when <paramref name="cycle"/> is set.</summary>
+    private static void Record(in Thing t, InteractState state, bool cycle)
     {
         if (t.Locked || t.Kind is ThingKind.Item or ThingKind.Creature) state.Tried.Add(t.Id);
+        if (cycle) { state.Cycled.Add(t.Id); state.LastPicked = t.Id; }
     }
 
     /// <summary>Whether a press passes over <paramref name="t"/> as tried: a locked object tried while locked, an item
     /// tried once, still on the ground and no longer pending, or a living creature asked to talk that opened no
-    /// conversation. An object read unlocked leaves the tried memory.</summary>
+    /// conversation. An object read unlocked leaves the tried memory and cycle.</summary>
     private static bool PassedOver(in Thing t, InteractState state)
     {
         if (t.Kind == ThingKind.Item) return !t.Pending && state.Tried.Contains(t.Id);
         if (t.Kind == ThingKind.Creature && !t.Dead) return state.Tried.Contains(t.Id);
-        if (!t.Locked) state.Tried.Remove(t.Id);
+        if (!t.Locked && state.Tried.Remove(t.Id))
+        {
+            state.Cycled.Remove(t.Id);
+            if (state.LastPicked == t.Id) state.LastPicked = TypingSignal.ObjectInvalid;
+        }
         return t.Locked && state.Tried.Contains(t.Id);
     }
 
@@ -224,6 +298,7 @@ internal static class InteractCore
         InteractKey.Loot => (t.Kind == ThingKind.BodyBag || (t.Kind == ThingKind.Creature && t.Dead)) && t.Lootable && !t.TrapFound,
         InteractKey.PickUp => t.Kind == ThingKind.Item,
         InteractKey.Door => t.Kind == ThingKind.Door && !t.LeadsAway && !t.Open && !t.Destroyed && !t.TrapFound,
+        InteractKey.Activatable => t.Kind == ThingKind.Placeable && t.Usable && !t.TrapFound && !t.Locked,
         _ => false,
     };
 }

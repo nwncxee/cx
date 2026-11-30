@@ -18,14 +18,17 @@ internal sealed class InteractWorldDouble : IInteractWorld
     internal const string Nothing = "Nothing to interact with here.", Refused = "You can't do that with your target.";
     /// <summary>The lines each single-rule key shows when its rule finds nothing.</summary>
     internal const string NoLoot = "Nothing to loot.", NoWayOut = "No way out within reach.", NoPickUp = "Nothing to pick up.",
-                          NoDoor = "No door to open.", NoTalk = "No one to talk to.";
+                          NoDoor = "No door to open.", NoTalk = "No one to talk to.", NoActivatable = "Nothing to activate here.";
 
     private readonly List<Thing> _things = new();
+    private readonly List<QueuedAction> _queued = new();
     private readonly List<(Vector2 A, Vector2 B)> _walls = new();
     private uint _next = 0x100;  // not-an-offset: a made-up object id
+    private ushort _nextGroup = 1;
     private float _angle;
 
     internal readonly List<uint> Acts = new();
+    internal readonly List<(ushort ActionType, ushort GroupId)> Cancelled = new();
     internal readonly List<string> Lines = new();
     /// <summary>Every point a walk into an area transition headed for, in order.</summary>
     internal readonly List<Vector3> Walks = new();
@@ -48,9 +51,13 @@ internal sealed class InteractWorldDouble : IInteractWorld
 
     public Vector3 Player { get; set; }
     public IReadOnlyList<Thing> Things => _things;
+    public IReadOnlyList<QueuedAction> QueuedActions => _queued;
     public uint Crosshair { get; set; } = TypingSignal.ObjectInvalid;
     public uint Lock { get; set; } = TypingSignal.ObjectInvalid;
     public bool KeysFree { get; set; } = true;
+    /// <summary>When true, each <see cref="DefaultAction"/> or <see cref="WalkTo"/> appends a matching entry to
+    /// <see cref="QueuedActions"/> so suites can simulate an in-flight action queue.</summary>
+    internal bool TrackQueue;
 
     public bool Sees(Vector3 from, Vector3 to)
     {
@@ -61,12 +68,31 @@ internal sealed class InteractWorldDouble : IInteractWorld
 
     public bool SoundExists(string resref) => Known.Contains(resref);
     public string? GameKeyAction(int code) => GameKeys.TryGetValue(code, out string? n) ? n : null;
+    public void CancelAction(ushort actionType, ushort groupId)
+    {
+        Cancelled.Add((actionType, groupId));
+        for (int i = _queued.Count - 1; i >= 0; i--)
+            if (_queued[i].ActionType == actionType && _queued[i].GroupId == groupId) _queued.RemoveAt(i);
+    }
     public void DefaultAction(uint id)
     {
         Acts.Add(id);
+        if (TrackQueue) _queued.Add(new QueuedAction(InteractCore.ActionType(Of(id)), _nextGroup++, id));
         if (PossessedBarred) ServerRefused.Add(id);
     }
-    public void WalkTo(uint id, Vector3 point) { Acts.Add(id); Walks.Add(point); }
+    public void WalkTo(uint id, Vector3 point)
+    {
+        Acts.Add(id);
+        Walks.Add(point);
+        if (TrackQueue) _queued.Add(new QueuedAction(InteractCore.AqMove, _nextGroup++, id));
+    }
+    internal ushort Queue(ushort actionType, uint targetId)
+    {
+        ushort g = _nextGroup++;
+        _queued.Add(new QueuedAction(actionType, g, targetId));
+        return g;
+    }
+    internal void ClearQueue() => _queued.Clear();
     public void ShowLine(string text) => Lines.Add(text);
     public void PlaySound(string resref) => Sounds.Add(resref);
 
@@ -195,8 +221,10 @@ internal sealed class InteractWorldDouble : IInteractWorld
     internal uint Corpse(float m, bool lootable = true, Attitude attitude = Attitude.Hostile)
         => Add(new Thing { Kind = ThingKind.Creature, Dead = true, Lootable = lootable, Attitude = attitude }, m);
     internal uint Item(float m) => Add(new Thing { Kind = ThingKind.Item }, m);
-    internal uint Chest(float m, bool locked = false) => Add(new Thing { Kind = ThingKind.Placeable, Locked = locked }, m);
-    internal uint Lever(float m) => Add(new Thing { Kind = ThingKind.Placeable }, m);
+    internal uint Chest(float m, bool locked = false, bool usable = true, bool trap = false, bool unfoundTrap = false)
+        => Add(new Thing { Kind = ThingKind.Placeable, Usable = usable, Locked = locked, TrapFound = trap, TrapUnfound = unfoundTrap }, m);
+    internal uint Lever(float m, bool usable = true)
+        => Add(new Thing { Kind = ThingKind.Placeable, Usable = usable }, m);
     internal uint Door(float m, bool locked = false, bool open = false, bool trap = false, bool destroyed = false, bool leadsAway = false)
         => Add(new Thing { Kind = ThingKind.Door, Locked = locked, Open = open, TrapFound = trap, Destroyed = destroyed, LeadsAway = leadsAway }, m);
     internal uint Creature(float m, Attitude attitude = Attitude.Friend, bool talks = true, bool party = false, bool otherPlayer = false)

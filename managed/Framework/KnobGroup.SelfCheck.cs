@@ -8,7 +8,7 @@ public sealed partial class KnobGroup
 {
     /// <summary>User rows one submenu may hold, every group in it counted: past this it is a wall of dials. A
     /// <see cref="Knob.ShowIf"/> row is its switch's detail, shown only while that asks for it, and is not counted.</summary>
-    internal const int MaxUserRows = 14;
+    internal const int MaxUserRows = 17;
     /// <summary>Words that mark a row as a developer's (an engine-path comparison, a debug aid): such a knob is ChatOnly.</summary>
     internal static readonly string[] DevWords = { "A/B", "debug", "diagnostic", "bisect" };
 

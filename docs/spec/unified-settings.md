@@ -145,7 +145,7 @@ The suite walks every LIVE declaration, not a throwaway group only, so a real kn
 rule fails `run-demo.sh` (ADR 0030 §5):
 
 - the three constraints above, over every declared knob;
-- **`MaxUserRows = 14`**: User rows one submenu may hold, every group in it counted (link rows
+- **`MaxUserRows = 17`**: User rows one submenu may hold, every group in it counted (link rows
   and `ShowIf` rows excepted: a row shown only while its switch asks for it is that switch's detail).
   Past that it is a wall of dials -- merge, or move tuning to Advanced.
 - **`DevWords = { "A/B", "debug", "diagnostic", "bisect" }`**: no User or Advanced row's label or
@@ -954,7 +954,7 @@ target; the walk, attack or talk a click used to start is not sent. …"
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | tabtarget.enabled | Enable tab-target mode | T | **off** | U | L | — | MMO-style targeting: pick one target with Tab or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones. |
-| tabtarget.cast | Cast mode | D | Normal / Quick / Quick with preview · Quick | U | L | — | Normal: press the button, then click a target, as the game always did. Quick: the button fires at once -- at your target, or with none at what the cursor points at; a ground spell lands at the cursor. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels. |
+| tabtarget.cast | Cast mode | D | Normal / Quick / Quick with preview · Quick | U | L | — | Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-targeted spell, the normal targeting cursor stays up. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels. |
 | tabtarget.cyclekey | Cycle key | K | Tab | U | L | — | Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back. Keys only, no thumb button. |
 | tabtarget.clearkey | Clear key | K | Backspace | U | L | — | Drops the lock. Keys only. |
 | tabtarget.camera | After picking a target | D | Nothing / Turn the camera to it / Lock the camera on it · Turn | U | L | — | Turn: the camera swings once to look at the new target. Lock on: it keeps looking at the target as you both move, until you press the lock key; the turn and strafe keys then run you sideways around the target. |
@@ -994,18 +994,21 @@ key row: a press waits for a key or a thumb button, Backspace unbinds, a key in 
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
-| interact.enabled | Enable the Interact keys | T | on | U | L | — | One key acts on the nearest thing worth acting on: an exit, loot, an item, a door or someone to talk to, as clicking it would. Off, every Interact key reaches the game. |
+| interact.enabled | Enable the Interact keys | T | on | U | L | — | One key acts on the nearest thing worth acting on: an exit, loot, an item, a door, someone to talk to or an activatable, as clicking it would. Off, every Interact key reaches the game. |
 | interact.key | Interact | K | Unbound | U | L | Keys | Runs every rule below in order and acts on the first thing that qualifies. |
 | interact.transitionkey | Transition | K | Unbound | U | L | Keys | Takes an area transition within 2m. |
-| interact.lootkey | Loot | K | Unbound | U | L | Keys | Opens the nearest corpse or body bag within 10m. |
-| interact.pickupkey | Pick up | K | Unbound | U | L | Keys | Picks up the nearest item on the ground within 10m. |
-| interact.doorkey | Door | K | Unbound | U | L | Keys | Opens the nearest closed door within 10m. |
-| interact.talkkey | Talk | K | Unbound | U | L | Keys | Talks to the nearest friendly or neutral creature within 10m. |
+| interact.lootkey | Loot | K | Unbound | U | L | Keys | Opens the nearest corpse or body bag within range. |
+| interact.pickupkey | Pick up | K | Unbound | U | L | Keys | Picks up the nearest item on the ground within range. |
+| interact.doorkey | Door | K | Unbound | U | L | Keys | Opens the nearest closed door within range. |
+| interact.talkkey | Talk | K | Unbound | U | L | Keys | Talks to the nearest friendly or neutral creature within range. |
+| interact.activatablekey | Activatable | K | Unbound | U | L | Keys | Activates the nearest usable placeable within range. |
 | interact.transition | Area transitions | T | on | U | L | The Interact key runs | An exit within 2m comes before everything else. |
-| interact.loot | Loot | T | on | U | L | The Interact key runs | A corpse or body bag you can loot, within 10m. |
-| interact.pickup | Pick up | T | on | U | L | The Interact key runs | An item on the ground, within 10m. |
-| interact.door | Doors | T | on | U | L | The Interact key runs | A closed door, within 10m. |
-| interact.talk | Talk | T | on | U | L | The Interact key runs | A friendly or neutral creature outside your party, within 10m. |
+| interact.loot | Loot | T | on | U | L | The Interact key runs | A corpse or body bag you can loot, within range. |
+| interact.pickup | Pick up | T | on | U | L | The Interact key runs | An item on the ground, within range. |
+| interact.door | Doors | T | on | U | L | The Interact key runs | A closed door, within range. |
+| interact.talk | Talk | T | on | U | L | The Interact key runs | A friendly or neutral creature outside your party, within range. |
+| interact.activatable | Activatables | T | on | U | L | The Interact key runs | A usable, unlocked, untrapped placeable, within range. |
+| interact.range | Range | S | 0–10 m step 0.5 · 10 | U | L | The Interact key runs | How far Interact and its single-rule keys reach, except Transition (always 2m). |
 | interact.feedbacktext | Show a line | T | on | U | L | When nothing qualifies | A short line at the top of the screen says why nothing happened. |
 | interact.feedbacksound | Play a sound | T | on | U | L | When nothing qualifies | A quiet sound plays. |
 | interact.sound | Sound | X | gui_nowalk | U | L | When nothing qualifies | The sound's resref. The default is the one the game plays when it refuses a move. The row shows only while `interact.feedbacksound` is on (`Knob.ShowIf`); chat reaches it either way. |
