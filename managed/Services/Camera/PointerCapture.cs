@@ -64,7 +64,7 @@ internal static unsafe class PointerCapture
     /// <summary>Give the cursor back: shown or hidden as the engine last asked, the window's grab as it was.</summary>
     internal static void End()
     {
-        if (!OwnTrack) { EngineFn.SdlSetRelativeMouseMode(0); return; }
+        if (!OwnTrack) { if (EngineFn.SdlSetRelativeMouseMode != null) EngineFn.SdlSetRelativeMouseMode(0); return; }
         if (!_s.Active) return;
         _s.Active = false;
         ShowRaw(_s.Hold.End());

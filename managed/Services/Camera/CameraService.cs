@@ -319,6 +319,7 @@ public sealed unsafe class CameraService : IExtenderService
         }
         Gate g = Check(self, cam, out int mode);
         _gate = g; _mode = mode;
+        MouseLookService.SyncAction();
         _yaw = b.Yaw; _pitch = b.Pitch; _dist = b.Dist;
         _fovRead = c.ViewAngle;
         _pos = c.Pos;
