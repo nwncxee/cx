@@ -154,7 +154,7 @@ jobs:
           rustup default 1.95.0
           cargo install --locked kani-verifier --version 0.67.0
           cargo kani setup
-          cargo kani -j --solver cadical --manifest-path rust/Cargo.toml --target-dir build/rust-target -p cx_core
+          cargo kani -j --output-format=terse --solver cadical --manifest-path rust/Cargo.toml --target-dir build/rust-target -p cx_core
 
   # The rules' and build checks' own approved examples need the SDK but not the build, so they run beside it.
   examples:
