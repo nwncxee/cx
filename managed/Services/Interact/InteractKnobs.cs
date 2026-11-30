@@ -47,11 +47,11 @@ internal static class InteractKnobs
         PickUp = G.Toggle("pickup", "Pick up", true, help: "An item on the ground, within range.");
         Doors = G.Toggle("door", "Doors", true, help: "A closed door, within range.");
         Talk = G.Toggle("talk", "Talk", true, help: "A friendly or neutral creature outside your party, within range.");
-        Activatables = G.Toggle("activatable", "Activatables", true, Tier.Advanced, help: "A usable, unlocked, untrapped placeable, within range.");
-        Range = G.Slider("range", "Range", 0f, InteractCore.Reach, 0.5f, InteractCore.Reach, "m", Tier.Advanced,
+        Activatables = G.Toggle("activatable", "Activatables", true, help: "A usable, unlocked, untrapped placeable, within range.");
+        Range = G.Slider("range", "Range", 0f, InteractCore.Reach, 0.5f, InteractCore.Reach, "m",
                          help: $"How far Interact and its single-rule keys reach, except Transition (always {Near}).");
         G.Section("When nothing qualifies");
-        FeedbackText = G.Toggle("feedbacktext", "Show a line", true, Tier.Advanced, help: "A short line at the top of the screen says why nothing happened.");
+        FeedbackText = G.Toggle("feedbacktext", "Show a line", true, help: "A short line at the top of the screen says why nothing happened.");
         FeedbackSound = G.Toggle("feedbacksound", "Play a sound", true, help: "A quiet sound plays.");
         Sound = G.Text("sound", "Sound", "gui_nowalk", help: "The sound's resref. The default is the one the game plays when it refuses a move.",
                        changed: InteractInput.SoundChanged);

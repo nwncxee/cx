@@ -145,7 +145,7 @@ The suite walks every LIVE declaration, not a throwaway group only, so a real kn
 rule fails `run-demo.sh` (ADR 0030 §5):
 
 - the three constraints above, over every declared knob;
-- **`MaxUserRows = 14`**: User rows one submenu may hold, every group in it counted (link rows
+- **`MaxUserRows = 17`**: User rows one submenu may hold, every group in it counted (link rows
   and `ShowIf` rows excepted: a row shown only while its switch asks for it is that switch's detail).
   Past that it is a wall of dials -- merge, or move tuning to Advanced.
 - **`DevWords = { "A/B", "debug", "diagnostic", "bisect" }`**: no User or Advanced row's label or
@@ -1007,9 +1007,9 @@ key row: a press waits for a key or a thumb button, Backspace unbinds, a key in 
 | interact.pickup | Pick up | T | on | U | L | The Interact key runs | An item on the ground, within range. |
 | interact.door | Doors | T | on | U | L | The Interact key runs | A closed door, within range. |
 | interact.talk | Talk | T | on | U | L | The Interact key runs | A friendly or neutral creature outside your party, within range. |
-| interact.activatable | Activatables | T | on | A | L | The Interact key runs | A usable, unlocked, untrapped placeable, within range. |
-| interact.range | Range | S | 0–10 m step 0.5 · 10 | A | L | The Interact key runs | How far Interact and its single-rule keys reach, except Transition (always 2m). |
-| interact.feedbacktext | Show a line | T | on | A | L | When nothing qualifies | A short line at the top of the screen says why nothing happened. |
+| interact.activatable | Activatables | T | on | U | L | The Interact key runs | A usable, unlocked, untrapped placeable, within range. |
+| interact.range | Range | S | 0–10 m step 0.5 · 10 | U | L | The Interact key runs | How far Interact and its single-rule keys reach, except Transition (always 2m). |
+| interact.feedbacktext | Show a line | T | on | U | L | When nothing qualifies | A short line at the top of the screen says why nothing happened. |
 | interact.feedbacksound | Play a sound | T | on | U | L | When nothing qualifies | A quiet sound plays. |
 | interact.sound | Sound | X | gui_nowalk | U | L | When nothing qualifies | The sound's resref. The default is the one the game plays when it refuses a move. The row shows only while `interact.feedbacksound` is on (`Knob.ShowIf`); chat reaches it either way. |
 

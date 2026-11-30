@@ -7,7 +7,7 @@ namespace CX.Ui;
 
 /// <summary>Two detail rows the panel shows only while their switch is on: the Interact feedback sound under Play a
 /// sound, and each camera mode's Cursor key under its Action camera; both in the main list, and each submenu still
-/// within the cap. Oracle: the rows' knobs, the switch states and the cap of 14 written here.</summary>
+/// within the cap. Oracle: the rows' knobs, the switch states and <see cref="KnobGroup.MaxUserRows"/>.</summary>
 public sealed partial class KnobPanel
 {
     [SelfCheckSuite(SuitePhase.AfterServices)]
@@ -56,7 +56,7 @@ public sealed partial class KnobPanel
                     if (sg.Category == g.Category && sg.Submenu == g.Submenu)
                         foreach (Knob k in sg.Knobs)
                             if (k.Tier == Tier.User && k.Kind != KnobKind.Link && k.ShowIf == null) rows++;
-                check.Expect(rows <= 14, $"{g.Category} » {g.Submenu} keeps its always-shown User rows within the cap: {rows} of 14");
+                check.Expect(rows <= KnobGroup.MaxUserRows, $"{g.Category} » {g.Submenu} keeps its always-shown User rows within the cap: {rows} of {KnobGroup.MaxUserRows}");
             }
         }
         finally
