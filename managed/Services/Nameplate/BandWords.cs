@@ -20,6 +20,7 @@ internal static unsafe class BandWords
     private sealed class BandWordsState
     {
         public string[] Words = [];
+        public BandCaption[] Captions = [];
         /// <summary>Bumped by every invalidation; the cache is current when <see cref="SeenGeneration"/> matches it.</summary>
         public int Generation;
         public int SeenGeneration = -1;
@@ -41,6 +42,9 @@ internal static unsafe class BandWords
 
     /// <summary>The captions to draw, one per table row. Empty until the first resolve succeeds.</summary>
     public static string[] Current => _state.Words;
+
+    /// <summary>The stripped captions with per-char colour arrays, one per table row.</summary>
+    public static BandCaption[] CurrentCaptions => _state.Captions;
 
     /// <summary>Hook every TLK entry point that can change what a strref resolves to, and the rules reload that
     /// can replace the table (a hak re-attached mid-session). A server sends overrides at login and can send more
@@ -94,7 +98,11 @@ internal static unsafe class BandWords
         if (_state.SeenGeneration == _state.Generation) return;
         string?[]? resolved = Read();
         if (resolved == null) return;
-        _state.Words = PlateLayout.BandCaptions(resolved);
+        BandCaption[] captions = PlateLayout.BandCaptionEntries(resolved);
+        var words = new string[captions.Length];
+        for (int i = 0; i < captions.Length; i++) words[i] = captions[i].Text;
+        _state.Captions = captions;
+        _state.Words = words;
         _state.SeenGeneration = _state.Generation;
     }
 

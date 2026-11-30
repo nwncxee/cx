@@ -734,7 +734,7 @@ public sealed unsafe class NameplateService : IExtenderService
     /// zero.</summary>
     private static void EmitNameLine(ref int n, GlyphAtlas atlas, ReadOnlySpan<char> s, uint[]? colours,
                                      int offset, float penX, float baseline,
-                                     float r, float g, float b, float a)
+                                     float r, float g, float b, float a, uint plain = PlateLayout.Plain)
     {
         if (colours == null) { EmitString(ref n, atlas, s, penX, baseline, r, g, b, a, 0f); return; }
         int ci = 0;
@@ -742,9 +742,9 @@ public sealed unsafe class NameplateService : IExtenderService
         {
             Rune.DecodeFromUtf16(s.Slice(ci), out Rune ru, out int used);
             int at = offset + ci;
-            uint c = at < colours.Length ? colours[at] : PlateLayout.Plain;
+            uint c = at < colours.Length ? colours[at] : plain;
             float cr = r, cg = g, cb = b;
-            if (c != PlateLayout.Plain)
+            if (c != plain)
             { cr = ((c >> 16) & 0xFF) / 255f; cg = ((c >> 8) & 0xFF) / 255f; cb = (c & 0xFF) / 255f; }
             ci += used;
             if (!atlas.TryGet(ru.Value, out Glyph gl)) { penX += atlas.AdvanceOf(ru); continue; }
@@ -903,8 +903,8 @@ public sealed unsafe class NameplateService : IExtenderService
     {
         bool band = NameplateKnobs.HealthBand.V && e.Damage >= 0;
         float nameW = MeasureName(e, atlas, TextMaxW(scale), out int nameLines);
-        string bandText = band ? PlateLayout.BandText(BandWords.Current, e.Damage) : "";
-        float bandW = band ? MeasureRunes(atlas, bandText) : 0f;
+        BandCaption bandCap = band ? PlateLayout.BandEntry(BandWords.CurrentCaptions, e.Damage) : new BandCaption("", null);
+        float bandW = band ? MeasureRunes(atlas, bandCap.Text) : 0f;
         bool portrait = portraits && e.PortraitResref.Length != 0;
         OverrideLayout ov = LayoutOverride(e, atlas, scale, nameLines, band, bandW);
         band = ov.ShowBand;
@@ -951,7 +951,7 @@ public sealed unsafe class NameplateService : IExtenderService
             float bx = PlateLayout.LineX(x + m.BandX, m.TextW, bandW + (spliced ? ov.SpliceW : 0f));
             // A prepend that has no name line to run into runs into the band instead -- in FRONT of it.
             if (ov.Target == PlateSplice.BandFirst) { EmitSplice(ref n, atlas, e, ov, bx, by, a); bx += ov.SpliceW; }
-            EmitString(ref n, atlas, bandText, bx, by, bc.r, bc.g, bc.b, a, 0f);
+            EmitNameLine(ref n, atlas, bandCap.Text, bandCap.Colours, 0, bx, by, bc.r, bc.g, bc.b, a, PlateLayout.BandUntagged);
             if (ov.Target == PlateSplice.BandLast) EmitSplice(ref n, atlas, e, ov, bx + bandW, by, a);
         }
 

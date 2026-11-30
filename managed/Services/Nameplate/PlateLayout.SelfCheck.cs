@@ -489,6 +489,30 @@ public static partial class PlateLayout
         check.Expect(BandColor(7) == BandColor(5), "a row past the vanilla six takes the colour vanilla gives row 5 and above");
         check.Expect(ReferenceEquals(BandText(got, 0), BandText(got, 0)), "band text is a cached string, not built per call");
 
+        BandCaption[] coloured = BandCaptionEntries(new string?[]
+        {
+            "<c\u00f8y\u00a3>Alive</c>",
+            "Pre <c\u00ff\u00ff\u00ff>White</c> Post",
+            "Plain",
+            "<c\u0010\u0020\u0030>A<c\u0040\u0050\u0060>B</c>C</c>",
+        });
+        BandCaption alive = BandEntry(coloured, 0);
+        check.Expect(alive.Text == "Alive" && alive.Colours != null && alive.Colours.Length == 5
+                     && alive.Colours[0] == 0xf879a3u && alive.Colours[4] == 0xf879a3u,
+                     $"a coloured custom damage level strips its tokens and keeps its RGB ({alive.Text})");
+        BandCaption white = BandEntry(coloured, 1);
+        check.Expect(white.Text == "Pre White Post" && white.Colours != null
+                     && white.Colours[0] == BandUntagged && white.Colours[4] == 0xffffffu && white.Colours[10] == BandUntagged,
+                     "untagged band chars keep the default band colour while explicit white overrides it");
+        BandCaption plainBand = BandEntry(coloured, 2);
+        check.Expect(plainBand.Text == "Plain" && plainBand.Colours == null, "an untagged band allocates no colour array");
+        BandCaption nested = BandEntry(coloured, 3);
+        check.Expect(nested.Text == "ABC" && nested.Colours != null
+                     && nested.Colours[0] == 0x102030u && nested.Colours[1] == 0x405060u && nested.Colours[2] == 0x102030u,
+                     "nested band colour tokens pop back to the outer colour");
+        check.Expect(BandEntry(coloured, -1).Text == "Alive" && BandEntry(coloured, 99).Text == "",
+                     "BandEntry clamps negative to row 0 and returns empty past the table");
+
         // ---- A blank caption measures no width ----
         PlateMetrics withBlank = Measure(40f, 1, 0f, false, true, 10f, 1f);
         PlateMetrics noBand = Measure(40f, 1, 0f, false, false, 10f, 1f);

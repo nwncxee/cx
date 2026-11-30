@@ -45,6 +45,10 @@ public readonly struct CardMetrics
 /// (append). <c>None</c> = the plate has no such line and every segment stands on its own.</summary>
 public enum PlateSplice { None, NameFirst, NameLast, BandFirst, BandLast }
 
+/// <summary>One damage-level caption stripped of inline colour tokens, with optional per-char packed RGB
+/// (<see cref="PlateLayout.BandUntagged"/> for untagged chars that take the default band colour).</summary>
+public readonly record struct BandCaption(string Text, uint[]? Colours);
+
 /// <summary>Pure layout + fade math for the overhead plate and bubble. No GL, no native reads, and no
 /// allocation on the frame: every method here but one is called per entry per frame from the hot draw, and the
 /// string/colour tables are static. The exception is <see cref="BreakName"/>, which runs COLD (once per name
@@ -633,12 +637,62 @@ public static partial class PlateLayout
         return (BandRgb[o] / 255f, BandRgb[o + 1] / 255f, BandRgb[o + 2] / 255f);
     }
 
+    /// <summary>Sentinel colour meaning a band-caption char carried no <c>&lt;cRGB&gt;</c> tag and should use
+    /// <see cref="BandColor"/>. Distinct from explicit white (<c>0x00ffffff</c>).</summary>
+    public const uint BandUntagged = 0x01000000u;  // not-an-offset: a colour sentinel
+
+    /// <summary>Strip inline <c>&lt;cRGB&gt;</c> colour tokens from a trimmed band caption into visible text and
+    /// per-char RGB colours (null when every char is untagged). Cold: runs once per TLK / 2da refresh.</summary>
+    public static BandCaption StripBandColours(string raw)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.Length == 0 || trimmed.IndexOf('<') < 0) return new BandCaption(trimmed, null);
+        System.Span<uint> stack = stackalloc uint[ColorTokens.MaxDepth];
+        var pen = new ColorTokens.Pen(stack, BandUntagged);
+        var sb = new System.Text.StringBuilder(trimmed.Length);
+        uint[] buf = new uint[trimmed.Length];
+        int n = 0;
+        bool anyTagged = false;
+        for (int i = 0; i < trimmed.Length;)
+        {
+            int tok = pen.Step(trimmed, i);
+            if (tok > 0) { i += tok; continue; }
+            sb.Append(trimmed[i]);
+            uint rgb = pen.Rgb;
+            buf[n++] = rgb;
+            if (rgb != BandUntagged) anyTagged = true;
+            i++;
+        }
+        if (n == 0) return new BandCaption("", null);
+        uint[]? colours = null;
+        if (anyTagged) { colours = new uint[n]; System.Array.Copy(buf, colours, n); }
+        return new BandCaption(sb.ToString(), colours);
+    }
+
+    /// <summary>One stripped, coloured caption per table row from what the client's table resolved to. Cold.</summary>
+    public static BandCaption[] BandCaptionEntries(string?[] resolved)
+    {
+        var entries = new BandCaption[resolved.Length];
+        for (int i = 0; i < resolved.Length; i++)
+            entries[i] = resolved[i] == null ? new BandCaption("", null) : StripBandColours(resolved[i]!);
+        return entries;
+    }
+
+    /// <summary>The stripped caption and optional per-char colours of damage level <paramref name="band"/>; negative
+    /// reads row 0, past the last row returns empty. Hot path, allocates nothing.</summary>
+    public static BandCaption BandEntry(BandCaption[] captions, int band)
+    {
+        int i = band < 0 ? 0 : band;
+        return i < captions.Length ? captions[i] : new BandCaption("", null);
+    }
+
     /// <summary>One caption per table row from what the client's table resolved to, trimmed: a null entry (the cell
     /// did not parse) or a blank one is <c>""</c>, no caption. Cold: allocates the array once per resolve.</summary>
     public static string[] BandCaptions(string?[] resolved)
     {
         var captions = new string[resolved.Length];
-        for (int i = 0; i < resolved.Length; i++) captions[i] = resolved[i]?.Trim() ?? "";
+        for (int i = 0; i < resolved.Length; i++)
+            captions[i] = resolved[i] == null ? "" : StripBandColours(resolved[i]!).Text;
         return captions;
     }
 
