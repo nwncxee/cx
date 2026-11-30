@@ -37,6 +37,7 @@ internal static unsafe class InventoryNative
         public InvContainerPagenumFn PagenumOrig;
         public NwcCreatureEquipFn* EquipSlot;
         public bool KeyDown, LevelingUp;
+        public int EquipSeq;
     }
 
     private static readonly HookState _hooks = new();
@@ -110,6 +111,7 @@ internal static unsafe class InventoryNative
     [UnmanagedCallersOnly]
     private static void OnEquipToSlot(IntPtr creature, uint slot, IntPtr item)
     {
+        _hooks.EquipSeq++;
         if (InventoryKnobs.Enabled.V) WornSlot.Stamp(item, slot);
         (*_hooks.EquipSlot)(creature, slot, item);
     }
@@ -227,6 +229,15 @@ internal static unsafe class InventoryNative
 
     /// <summary>The backpack add counter: taken when a page is asked for, it tells what came after.</summary>
     public static int BagSeq => _bagSeq;
+
+    /// <summary>The equip-slot update counter: bumped on every <c>EquipToInventorySlot</c> call.</summary>
+    public static int EquipSeq => _hooks.EquipSeq;
+
+    /// <summary>Whether the player panel is idle and safe for a silent worn-slot warm-up.</summary>
+    public static bool CanWarmup(IntPtr panel)
+        => panel != IntPtr.Zero && !new CGuiPanel(panel).Shown && !ContainerMode(panel)
+           && PlayerId() != InventoryModel.Invalid && Creature(PlayerId()) != IntPtr.Zero
+           && ClientApi.Message() != IntPtr.Zero && !FamiliarRefused();
 
     /// <summary>Has the server sent an item on backpack page <paramref name="page"/> since <paramref name="since"/>? It
     /// streams only the selected page, whole in one update pass, so one add after a select means that page arrived. An

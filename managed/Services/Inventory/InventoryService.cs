@@ -19,6 +19,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static ExtenderLog? _log;
     private static Window? _window;
     private static readonly InventoryWindow _inv = new();
+    private static readonly WornWarmup _warmup = new();
     private static readonly Skin _skin = InventoryWindow.NewSkin();
     private static VertexBatch? _under, _over, _gridUnder, _gridOver, _lootUnder, _lootOver;
     /// <summary>Icons a frame draws at most: every backpack item and slot, and the loot pane's visible cells.</summary>
@@ -59,6 +60,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
             GoldPrompt.SelfCheck(log);
             WornSlotCheck.SelfCheck(log);
             WornIdsCheck.SelfCheck(log);
+            WornWarmup.SelfCheck(log);
             InventoryWindow.StockActsSelfCheck(log);
         });
         if (!InventoryNative.Attach(log, hooks)) { log.Info("InventoryService: stood down -- the stock inventory runs"); return; }
@@ -145,6 +147,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     private static void Open()
     {
+        _warmup.Abort();
         _layoutDirty = true;
         _skin.Rearm();
         if (!InventoryKnobs.Placed.V) { _inv.X = -1f; _inv.Y = -1f; }
@@ -324,10 +327,40 @@ public sealed unsafe partial class InventoryService : IExtenderService
         m.Ask(want, now);
     }
 
+    /// <summary>Advance the silent worn-slot warm-up while the CX window is closed so equipped slots arrive before
+    /// the player opens a container.</summary>
+    private static void WarmupTick()
+    {
+        IntPtr panel = InventoryNative.MyPanel();
+        bool inGame = GameGate.InGame;
+        bool container = inGame && InventoryNative.ContainerMode(panel);
+        bool canStart = inGame && InventoryKnobs.Enabled.V && InventoryNative.CanWarmup(panel);
+        bool arrived = InventoryNative.EquipSeq > _warmup.EquipSeqAt || InventoryNative.BagSeq > _warmup.BagSeqAt;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        switch (_warmup.Step(canStart, inGame, _inv.Open, container, _inv.WornSent, arrived, now, Ticks(QuietSec)))
+        {
+            case WarmupAction.Start:
+                _warmup.EquipSeqAt = InventoryNative.EquipSeq;
+                _warmup.BagSeqAt = InventoryNative.BagSeq;
+                InventoryNative.Adopt();
+                InventoryNative.Status(true);
+                _log?.Info("[inv] worn warmup: requested slots");
+                break;
+            case WarmupAction.Finish:
+                _inv.MarkWornSent();
+                InventoryNative.Status(false);
+                _log?.Info($"[inv] worn warmup: done (arrived={arrived})");
+                break;
+            case WarmupAction.CancelAndClose:
+                InventoryNative.Status(false);
+                break;
+        }
+    }
+
     private static void Draw()
     {
-        if (!GameGate.InModule) _inv.WornUnsent();
-        if (!_inv.Open) return;
+        if (!GameGate.InModule) { _inv.WornUnsent(); _warmup.Reset(); }
+        if (!_inv.Open) { WarmupTick(); return; }
         if (!GameGate.InGame) { Close(notify: false); return; }
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
         IntPtr panel = InventoryNative.MyPanel();
