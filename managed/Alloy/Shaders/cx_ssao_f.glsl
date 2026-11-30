@@ -10,10 +10,19 @@ const float PI = 3.14159265, HALF_PI = 1.57079633;
 // 4x4 ordered pattern (Bayer), so the blur's 4x4 window sees every slice and step phase once.
 const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 
-vec3 CxViewNormal(vec2 uv, vec3 P)
+vec3 CxViewPosFast(vec2 uv, float depth, vec2 invProj)
 {
-    vec3 Pr = CxViewPos(uv + vec2(uRt.x, 0.0)), Pl = CxViewPos(uv - vec2(uRt.x, 0.0));
-    vec3 Pu = CxViewPos(uv + vec2(0.0, uRt.y)), Pd = CxViewPos(uv - vec2(0.0, uRt.y));
+    float dist = CxViewDist(depth);
+    vec2 n = uv * 2.0 - 1.0;
+    return vec3(n * invProj * dist, -dist);
+}
+
+vec3 CxViewNormal(vec2 uv, vec3 P, vec2 invProj)
+{
+    vec3 Pr = CxViewPosFast(uv + vec2(uRt.x, 0.0), textureLod(uDepth, uv + vec2(uRt.x, 0.0), 0.0).r, invProj);
+    vec3 Pl = CxViewPosFast(uv - vec2(uRt.x, 0.0), textureLod(uDepth, uv - vec2(uRt.x, 0.0), 0.0).r, invProj);
+    vec3 Pu = CxViewPosFast(uv + vec2(0.0, uRt.y), textureLod(uDepth, uv + vec2(0.0, uRt.y), 0.0).r, invProj);
+    vec3 Pd = CxViewPosFast(uv - vec2(0.0, uRt.y), textureLod(uDepth, uv - vec2(0.0, uRt.y), 0.0).r, invProj);
     vec3 dx = abs(Pr.z - P.z) < abs(P.z - Pl.z) ? Pr - P : P - Pl;
     vec3 dy = abs(Pu.z - P.z) < abs(P.z - Pd.z) ? Pu - P : P - Pd;
     return normalize(cross(dx, dy));
@@ -23,14 +32,17 @@ float CxSliceOpen(float projLen, float cosN, float n) { return projLen * (cosN +
 
 // One slice's unoccluded estimate swings with its angle to the normal's tilt, and clamping it per pixel greys an angled
 // flat surface: this is that grey, the mean of the clamped estimate over the slice angles, with no pattern in it.
+// Algebraic identity: for s >= 0, cosT >= 0, L = length(vec2(s, cosT)), n = atan(s, cosT),
+// L * (cos(n) + n * sin(n)) == cosT + n * s.
+const float CX_FLAT_COS[4] = float[4](0.98078528, 0.83146961, 0.55557023, 0.19509032);
 float CxFlatGrey(float cosT)
 {
     float sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), sum = 0.0;
     for (int i = 0; i < 4; i++)
     {
-        float s = sinT * cos((float(i) + 0.5) * PI / 8.0);
+        float s = sinT * CX_FLAT_COS[i];
         float n = atan(s, cosT);
-        sum += pow(min(CxSliceOpen(length(vec2(s, cosT)), cos(n), n), 1.0), uPower);
+        sum += pow(min(cosT + n * s, 1.0), uPower);
     }
     return sum * 0.25;
 }
@@ -39,8 +51,9 @@ void main()
 {
     float depth = textureLod(uDepth, vUV, 0.0).r;
     if (depth <= 0.0) { frag = 1.0; return; }
-    vec3 P = CxViewPos(vUV);
-    vec3 N = CxViewNormal(vUV, P);
+    vec2 invProj = vec2(1.0 / uProj[0].x, 1.0 / uProj[1].y);
+    vec3 P = CxViewPosFast(vUV, depth, invProj);
+    vec3 N = CxViewNormal(vUV, P, invProj);
     vec3 V = normalize(-P);
     float dist = -P.z;
     // world radius -> pixels: ndc spans 2 over h pixels, and x_ndc = x_v * M11 / dist
@@ -70,7 +83,8 @@ void main()
         float signN = sign(dot(ortho, projN));
         float cosN = clamp(dot(projN, V) / max(projLen, 1e-5), 0.0, 1.0);
         float n = signN * acos(cosN);
-        float low0 = cos(n + HALF_PI), low1 = cos(n - HALF_PI);
+        float sinN = signN * sqrt(max(1.0 - cosN * cosN, 0.0));
+        float low0 = -sinN, low1 = sinN;
         float hc0 = low0, hc1 = low1;
         for (int j = 0; j < uSteps; j++)
         {
@@ -78,19 +92,22 @@ void main()
             t = t * t + minS;
             // on a pixel centre: the position comes from this uv and the depth from a whole texel, so anything between them leaves the surface
             vec2 off = round(omega * (t * rPx)) * uRt.xy;
-            vec3 S0 = CxViewPos(vUV + off) - P, S1 = CxViewPos(vUV - off) - P;
+            vec2 uv0 = vUV + off, uv1 = vUV - off;
+            vec3 S0 = CxViewPosFast(uv0, textureLod(uDepth, uv0, 0.0).r, invProj) - P;
+            vec3 S1 = CxViewPosFast(uv1, textureLod(uDepth, uv1, 0.0).r, invProj) - P;
             float l0 = max(length(S0), 1e-5), l1 = max(length(S1), 1e-5);
+            float invL0 = 1.0 / l0, invL1 = 1.0 / l1;
             float w0 = clamp(l0 * falloffMul + falloffAdd, 0.0, 1.0), w1 = clamp(l1 * falloffMul + falloffAdd, 0.0, 1.0);
             // only what stands above this surface's own plane occludes it
-            hc0 = max(hc0, mix(low0, dot(S0, V) / l0, w0 * smoothstep(0.0, 0.05, dot(S0, N) / l0)));
-            hc1 = max(hc1, mix(low1, dot(S1, V) / l1, w1 * smoothstep(0.0, 0.05, dot(S1, N) / l1)));
+            hc0 = max(hc0, mix(low0, dot(S0, V) * invL0, w0 * smoothstep(0.0, 0.05, dot(S0, N) * invL0)));
+            hc1 = max(hc1, mix(low1, dot(S1, V) * invL1, w1 * smoothstep(0.0, 0.05, dot(S1, N) * invL1)));
         }
         float h0 = n + clamp(-acos(hc1) - n, -HALF_PI, HALF_PI);
         float h1 = n + clamp(acos(hc0) - n, -HALF_PI, HALF_PI);
-        float a0 = (cosN + 2.0 * h0 * sin(n) - cos(2.0 * h0 - n)) * 0.25;
-        float a1 = (cosN + 2.0 * h1 * sin(n) - cos(2.0 * h1 - n)) * 0.25;
+        float a0 = (cosN + 2.0 * h0 * sinN - cos(2.0 * h0 - n)) * 0.25;
+        float a1 = (cosN + 2.0 * h1 * sinN - cos(2.0 * h1 - n)) * 0.25;
         vis += projLen * (a0 + a1);
-        open += CxSliceOpen(projLen, cosN, n);
+        open += projLen * (cosN + n * sinN);
     }
     // occlusion as a share of what these slices see unoccluded, so an occluder counts in every slice angle
     vis = clamp(vis / max(open, 1e-4), 0.0, 1.0);

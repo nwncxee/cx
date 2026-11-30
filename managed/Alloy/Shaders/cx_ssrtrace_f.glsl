@@ -30,8 +30,8 @@ const float CX_SSR_THICK = 0.15, CX_SSR_THICKREL = 0.015;
 /// recorded surface knows its normal; an unrecorded one (grass, a hosted draw) is taken as facing.
 bool Behind(ivec2 p, vec3 r)
 {
-    vec3 n, w; float rough;
-    return CxRecRead(uRecN, uRecW, uHiZ, p, n, rough, w) && dot(mat3(uView) * n, r) >= 0.0;
+    vec3 n;
+    return CxRecNormal(uRecN, uHiZ, p, n) && dot(mat3(uView) * n, r) >= 0.0;
 }
 
 /// Where view-space ray r from view position o meets the screen's surface, in pixels; false = it does not.
@@ -97,7 +97,7 @@ void main()
         int c = (first + j) % cells;
         ivec2 q = min(base + ivec2(c % blk, c / blk), lim);
         vec3 qn, qw; float qr;
-        if (!CxRecRead(uRecN, uRecW, uHiZ, q, qn, qr, qw)) continue;
+        if (!CxRecReadCapped(uRecN, uRecW, uHiZ, q, uSsr.x, qn, qr, qw)) continue;
         if (CxSsrGate(max(qw.r, max(qw.g, qw.b)), qr, uSsr.x) <= 0.0) continue;
         px = q; n = qn; rough = qr;
         break;

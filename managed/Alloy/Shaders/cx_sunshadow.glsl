@@ -29,6 +29,8 @@ const float CX_SUN_DISC_MIN = 0.5;
 // a stored depth, not a verdict. uSunPenum is 0 where that sampler is absent, which stands the search down.
 layout(binding = 29) uniform sampler2DArray uSunShadowRaw;
 layout(binding = 30) uniform sampler2DArray uSunDynShadowRaw;
+// Search verdict carried into CxSunTaps: 0 = mixed/none, 1 = all search taps lit, 2 = all search taps blocked.
+int cxSunState = 0;
 #endif
 
 // Cascade edge kept clear of the PCF kernel: a fragment whose taps would straddle the border falls
@@ -87,6 +89,17 @@ float CxSunTaps(int i, vec3 ndc, float slope, vec2 texel)
     vec2 uv = ndc.xy * 0.5 + 0.5;
     float layer = float(i);
     float ref = ndc.z * 0.5 + 0.5 - uSunBias[i] * (1.0 + slope);
+#ifdef CX_SUN_SOFT
+    if (cxSunState == 1)
+    {
+        float v0 = texture(uSunShadow, vec4(uv, layer, ref));
+        if (v0 >= 1.0 && (uSunDyn[i] <= 0.5 || texture(uSunDynShadow, vec4(uv, layer, ref)) >= 1.0)) return 1.0;
+    }
+    else if (cxSunState == 2)
+    {
+        if (texture(uSunShadow, vec4(uv, layer, ref)) <= 0.0) return 0.0;
+    }
+#endif
     vec2 o = texel * 0.5;
     float vs = 0.25 * (texture(uSunShadow, vec4(uv + vec2(-o.x, -o.y), layer, ref))
                      + texture(uSunShadow, vec4(uv + vec2( o.x, -o.y), layer, ref))
@@ -94,10 +107,11 @@ float CxSunTaps(int i, vec3 ndc, float slope, vec2 texel)
                      + texture(uSunShadow, vec4(uv + vec2( o.x,  o.y), layer, ref)));
     float vd = 1.0;
     if (uSunDyn[i] > 0.5)
-        vd = 0.25 * (texture(uSunDynShadow, vec4(uv + vec2(-o.x, -o.y), layer, ref))
-                   + texture(uSunDynShadow, vec4(uv + vec2( o.x, -o.y), layer, ref))
-                   + texture(uSunDynShadow, vec4(uv + vec2(-o.x,  o.y), layer, ref))
-                   + texture(uSunDynShadow, vec4(uv + vec2( o.x,  o.y), layer, ref)));
+        if (vs > 0.0)
+            vd = 0.25 * (texture(uSunDynShadow, vec4(uv + vec2(-o.x, -o.y), layer, ref))
+                       + texture(uSunDynShadow, vec4(uv + vec2( o.x, -o.y), layer, ref))
+                       + texture(uSunDynShadow, vec4(uv + vec2(-o.x,  o.y), layer, ref))
+                       + texture(uSunDynShadow, vec4(uv + vec2( o.x,  o.y), layer, ref)));
     return min(vs, vd);
 }
 
@@ -134,8 +148,10 @@ float CxSunPenumbra(vec2 uv, float layer, float ref, vec2 texel, bool dyn, out b
         if (dyn) zk = min(zk, texture(uSunDynShadowRaw, vec3(t, layer)).r);
         if (zk < ref) { sum += zk; n += 1.0; }
     }
+    cxSunState = 1;
     if (n <= 0.0) return 0.0;
     full = n >= float(ns);
+    cxSunState = full ? 2 : 0;
     return clamp((ref - sum / n) * uSunPenum, 0.0, uLocalSoft.x);
 }
 
@@ -232,6 +248,9 @@ float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
     {
         vec3 ndc = CxSunNdc(i, worldPos, N, slope);
         if (any(greaterThan(abs(ndc.xy), vec2(CX_SUN_BORDER))) || abs(ndc.z) > 1.0) continue;
+#ifdef CX_SUN_SOFT
+        cxSunState = 0;
+#endif
         float rs = CxSunRadius(i, ndc, slope, texel);
         float v = CxSunFilter(i, ndc, worldPos, slope, texel, rs);
         // The handoff gradient: fade toward the next cascade's answer over a world-space band tied
@@ -245,10 +264,15 @@ float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
         {
             vec3 n2 = CxSunNdc(i + 1, worldPos, N, slope);
             if (all(lessThan(abs(n2.xy), vec2(CX_SUN_BORDER))) && abs(n2.z) <= 1.0)
+            {
+#ifdef CX_SUN_SOFT
+                cxSunState = 0;
+#endif
                 // the SAME filter on both sides of the handoff, at the same estimate carried into the next
                 // cascade's texels (CxSunCarry): fading a disc into a cross would draw the cascade boundary
                 // as a softness step, which is the line #308's cross-fade exists to remove
                 v = mix(v, CxSunFilter(i + 1, n2, worldPos, slope, texel, CxSunCarry(i, rs)), f);
+            }
         }
         return v;
     }

@@ -56,15 +56,44 @@ float CxSsrJoinGap(float k, float tw, vec2 g, vec2 reach)
     return max(abs(tw - k) - dot(g, reach), 0.0) / max(k, 1e-12);
 }
 
+/// The record's world normal at full-res texel p, if it belongs to what the frame shows there (no weight fetch).
+bool CxRecNormal(sampler2D recN, sampler2D hiZ, ivec2 p, out vec3 n)
+{
+    vec4 r = texelFetch(recN, p, 0);
+    n = vec3(0.0);
+    if (!(r.w > 0.0)) return false;
+    float k = texelFetch(hiZ, p, 0).r;
+    float e = abs(r.w * k - 1.0);
+    if (!(e < CX_SSR_RECORD) && !(e < CX_SSR_RECORD + CxHiZSlack(hiZ, p, k))) return false;
+    n = CxOctDecode(r.xy);
+    return true;
+}
+
 /// The record at full-res texel p, if it belongs to what the frame shows there (NaN-safe: garbage fails). hiZ level 0
 /// is 1 / view depth.
 bool CxRecRead(sampler2D recN, sampler2D recW, sampler2D hiZ, ivec2 p, out vec3 n, out float rough, out vec3 w)
 {
     vec4 r = texelFetch(recN, p, 0);
     n = vec3(0.0); rough = 1.0; w = vec3(0.0);
+    if (!(r.w > 0.0)) return false;
     float k = texelFetch(hiZ, p, 0).r;
     float e = abs(r.w * k - 1.0);
     // the neighbours only where the plain test fails: the trace's march calls this once per candidate hit
+    if (!(e < CX_SSR_RECORD) && !(e < CX_SSR_RECORD + CxHiZSlack(hiZ, p, k))) return false;
+    n = CxOctDecode(r.xy);
+    rough = r.z;
+    w = texelFetch(recW, p, 0).rgb;
+    return true;
+}
+
+/// As <see cref="CxRecRead"/>, rejecting matte records (rough >= cap) before touching hiZ or recW.
+bool CxRecReadCapped(sampler2D recN, sampler2D recW, sampler2D hiZ, ivec2 p, float cap, out vec3 n, out float rough, out vec3 w)
+{
+    vec4 r = texelFetch(recN, p, 0);
+    n = vec3(0.0); rough = 1.0; w = vec3(0.0);
+    if (!(r.w > 0.0) || !(r.z < cap)) return false;
+    float k = texelFetch(hiZ, p, 0).r;
+    float e = abs(r.w * k - 1.0);
     if (!(e < CX_SSR_RECORD) && !(e < CX_SSR_RECORD + CxHiZSlack(hiZ, p, k))) return false;
     n = CxOctDecode(r.xy);
     rough = r.z;

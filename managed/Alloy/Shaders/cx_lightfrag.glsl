@@ -468,6 +468,7 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     spec = vec3(0.0); lmSub = vec3(0.0);
     uint cl = CxCluster(viewDepth);
     uint n = CxListWalk(cl);
+    if (n == 0u) return vec3(0.0);
     vec3 acc = vec3(0.0);
     // shadow.cubedist, as above: a far fragment pays no cube fetch at all, the last quarter fades the cut out
     float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
@@ -536,8 +537,9 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     uint cl = CxCluster(viewDepth);
     uint n = baked > 0.5 ? CxListLive(cl) : CxListWalk(cl);
     cxWalkN = n;
-    vec3 acc = vec3(0.0);
     cxAmbWalk = vec3(0.0);
+    if (n == 0u) return vec3(0.0);
+    vec3 acc = vec3(0.0);
     float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
     bool farSh = dfade <= 0.0;
     float relMax = 0.0;
@@ -606,8 +608,9 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     // a baked receiver with no mirror to take skips every cold static outright -- they trail the list
     uint n = baked > 0.5 && !glossy ? CxListLive(cl) : CxListWalk(cl);
     cxWalkN = n;
-    vec3 acc = vec3(0.0);
     cxAmbWalk = vec3(0.0);
+    if (n == 0u) return vec3(0.0);
+    vec3 acc = vec3(0.0);
     // #336: /shadow cap -- the cube taps a fragment may pay, chosen PER FRAGMENT by its CONTRIBUTION there
     // (CxLightRank, the unshadowed diffuse's luminance): the capN lights lighting this fragment most strongly
     // get a cube fetch, the rest draw unshadowed. Per fragment, never per froxel -- a per-froxel choice put the

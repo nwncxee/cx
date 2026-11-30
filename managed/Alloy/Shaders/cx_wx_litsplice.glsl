@@ -124,7 +124,7 @@
                         if ((slots & CX_SLOT_HEIGHT) != 0) wxFine = textureGrad(uHeightTex, uv, du1, du2).r;
                         else if (!wxKnown && !CxPltOn(vDraw))
                         {
-                            wxFine = CxWxFineLum(dot(textureGrad(uTex, uv, du1, du2).rgb, CX_WX_SOAK_LUMA),
+                            wxFine = CxWxFineLum(dot(texel.rgb, CX_WX_SOAK_LUMA),
                                                  dot(textureGrad(uTex, uv, du1 * CX_WX_NEAR_GRAD, du2 * CX_WX_NEAR_GRAD).rgb, CX_WX_SOAK_LUMA));
                         }
                         float wxMicro = CxWxMicro(uWxMapP.x, uWxMapP.w, n1, wxFine, wxPoro);

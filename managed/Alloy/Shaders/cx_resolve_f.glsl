@@ -64,7 +64,8 @@ void main()
     // geometry and standing still paints flat grey.
     if (uViz == 4) { frag = vec4(0.5 + textureLod(uBloom, vUV, 0.0).rg / 64.0, 0.5, 1.0); return; }
 
-    vec3 c = texture(uHdr, vUV).rgb;
+    vec4 hdr = texture(uHdr, vUV);
+    vec3 c = hdr.rgb;
     float sky = CxSky();
     if (uSkyBare != 0 && uSkyFogged == 0 && CxVFogOn() && sky > 0.0) { vec4 v = CxVFogSkyUv(vUV); c = mix(c, c * v.a + v.rgb, sky); }
     vec3 b = uStrength > 0.0 ? textureLod(uBloom, vUV, 0.0).rgb * uStrength : vec3(0.0);
@@ -90,7 +91,7 @@ void main()
         raw = CxGlowOver(CxEncode(c + g + overlay), glow);
         if (graded <= 0.0)
         {
-            frag = vec4(CxDither(raw, gl_FragCoord.xy, uDither), texture(uHdr, vUV).a);
+            frag = vec4(CxDither(raw, gl_FragCoord.xy, uDither), hdr.a);
             return;
         }
     }
@@ -106,5 +107,5 @@ void main()
     outc = CxDither(outc, gl_FragCoord.xy, uDither);
     // The alpha channel passes through untouched: the Alloy blended classes wrote real coverage
     // there and the engine's own later passes are entitled to find it, tonemapping or not.
-    frag = vec4(outc, texture(uHdr, vUV).a);
+    frag = vec4(outc, hdr.a);
 }

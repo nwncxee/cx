@@ -132,6 +132,7 @@
     // the display overlays never reach the swapped-in reflection. Exact = Ssr refogging, if a foggy puddle shows it.
     // R4: where the water film dominates, the record carries the FILM's roughness and the film's weight --
     // the screen march must trace the mirror the film is, not the matte bed the base roughness describes.
+    CxVFogPrime(vWorld);
     CxReflOut(N, mix(rough, cxCoatRough, wxFilm), max(reflW * ((1.0 - envMix) * reflShade), reflFilm) * (kh * (1.0 - CxFogFactor(vWorld, vDepth))));
 #ifdef CX_DEFERRED
     // CX-188 (ADR 0029): the record the deferred compute pass lights from, written on the uCapture == 0 path

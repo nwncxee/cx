@@ -128,12 +128,20 @@ public sealed unsafe partial class AlloyRenderer
         // one frame in VkDefStatsPeriod counts from zero and is copied out for the period line
         bool sample = ++d.Frames % VkDefStatsPeriod == 0 && d.StatsGen == 0;
         bool debt = VkDefSlotLights(rig);
-        int arena0 = s.ArenaUsed, pass = -1, looseFilm = 0, looseDebt = 0, looseApply = 0;
-        if (!VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, rw, rh, div, out int looseSh, ref pass)
-            || !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, rw, rh, div, out int looseWalk, ref pass, sample)
-            || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, rw, rh, div, out looseFilm, ref pass)
-            || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, rw, rh, div, out looseDebt, ref pass)
-            || debt && !VkDefBlocks(d.DebtApply!, false, viewport, near, far, in invVp, in proj, rw, rh, div, out looseApply, ref pass))
+        int lights = AlloyLights.UploadedLights;
+        if (lights <= 0 && !debt && !film)
+        {
+            if (sample) d.WalkPx = d.WalkSum = d.WalkMax = 0;
+            return;
+        }
+        bool shadowOn = CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
+        int shRes = shadowOn ? div : 0;
+        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseFilm = 0, looseDebt = 0, looseApply = 0;
+        if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, rw, rh, div, out looseSh, ref pass)
+            || !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out int looseWalk, ref pass, sample)
+            || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseFilm, ref pass)
+            || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseDebt, ref pass)
+            || debt && !VkDefBlocks(d.DebtApply!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseApply, ref pass))
             return;
 
         ref DeferredBlock b = ref d.Blk;
@@ -144,10 +152,10 @@ public sealed unsafe partial class AlloyRenderer
         b.EyePos = eye;
         // light.deferredtiles: each tile's list gathered off the froxel table by default, each pixel's own froxel
         // list when the knob says 0 -- and a frame with no table tests every light per tile instead
-        b.LightCount = AlloyLights.UploadedLights;
+        b.LightCount = lights;
         b.Tiles = VkDefTiles(Lighting.DeferredTiles.V, !VkClusterCounts.IsNull, b.LightCount);
         b.ShSize = new Int2(rw, rh);
-        b.ShRes = div;
+        b.ShRes = shRes;
         Span<byte> blk = stackalloc byte[Std140.BlockBytes<DeferredBlock>()];
         blk.Clear();
         MemoryMarshal.Write(blk, in b);
@@ -156,11 +164,14 @@ public sealed unsafe partial class AlloyRenderer
         if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
 
         if (sample) cl.ZeroBuffer(d.Stats);
-        cl.BeginLabel("shadow record"u8);
-        cl.SetPipeline(d.Shadow!.Pipe);
-        VkDefBindSet(cl, d.Shadow, d.ShVis, d.ShKey, looseSh, pass, slots);
-        cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
-        cl.EndLabel();
+        if (shadowOn)
+        {
+            cl.BeginLabel("shadow record"u8);
+            cl.SetPipeline(d.Shadow!.Pipe);
+            VkDefBindSet(cl, d.Shadow, d.ShVis, d.ShKey, looseSh, pass, slots);
+            cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
+            cl.EndLabel();
+        }
         cl.BeginLabel("walk"u8);
         cl.SetPipeline(walk.Pipe);
         VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots);
@@ -468,7 +479,7 @@ public sealed unsafe partial class AlloyRenderer
                     images[ni++] = new ImageBinding(o.Binding, o.Binding == 0 ? img0 : img1, default, 0);
                     break;
                 default:
-                    sampled[nt++] = o.Name == "uMoverOcc" ? new ImageBinding(o.Binding, d.MoverOcc) : o.Binding switch
+                    sampled[nt++] = o.Name == "uMoverOcc" ? new ImageBinding(o.Binding, d.MoverOcc, s.Raw) : o.Binding switch
                     {
                         TextureSlots.Gbuf0 => new ImageBinding(o.Binding, s.G0),
                         TextureSlots.Gbuf1 => new ImageBinding(o.Binding, s.G1),
