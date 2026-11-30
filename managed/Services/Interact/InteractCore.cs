@@ -149,7 +149,8 @@ internal static class InteractCore
             if (!Qualifies(rule, t)) continue;
             Vector3 at = MeasuredAt(t, world.Player);
             float dist = Vector3.Distance(at, world.Player);
-            if (dist > (rule == InteractKey.Transition ? TransitionReach : Reach) || dist >= bestDist || !world.Sees(world.Player, at)) continue;
+            float reach = rule == InteractKey.Transition ? TransitionReach : InteractKnobs.Range.V;
+            if (dist > reach || dist >= bestDist || !world.Sees(world.Player, at)) continue;
             best = i; bestDist = dist;
         }
         if (best < 0) return null;

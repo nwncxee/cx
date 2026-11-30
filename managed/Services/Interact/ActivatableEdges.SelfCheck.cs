@@ -98,6 +98,39 @@ internal static class ActivatableEdges
                 w.Press('F');
                 check.Expect(w.Did(friend), $"Talk comes before Activatable: the friendly creature 5m away wins over the chest 2m away: {w.Seen}");
             }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Range.Set(4f);
+                w.Chest(5f);
+                w.Press('F');
+                check.Expect(w.Acts.Count == 0 && w.Lines.Count == 1 && w.Lines[0] == InteractWorldDouble.Nothing,
+                    $"an activatable past the adjusted 4m range is skipped: {w.Seen}");
+                uint near = w.Chest(4f);
+                w.Press('F');
+                check.Expect(w.Did(near), $"an activatable at the adjusted 4m range opens: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Range.Set(0f);
+                InteractKnobs.TransitionKey.Set("T");
+                uint bag = w.Bag(1f);
+                w.Press('F');
+                check.Expect(w.Acts.Count == 0, $"at 0m range, nearby scan skips an object 1m away: {w.Seen}");
+                w.Crosshair = bag;
+                w.Press('F');
+                check.Expect(w.Did(bag), $"at 0m range, a pointed target under crosshair still acts: {w.Seen}");
+                w.Crosshair = CX.Services.Chat.Core.TypingSignal.ObjectInvalid;
+                uint exit = w.Transition(1.5f);
+                w.Press('T');
+                check.Expect(w.Did(bag, exit), $"the 2m Transition hotkey ignores 0m range: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Range.Set(25f);
+                check.Expect(InteractKnobs.Range.V == InteractCore.Reach, $"range clamps at 10m max ({InteractKnobs.Range.V})");
+                InteractKnobs.Range.Set(-3f);
+                check.Expect(InteractKnobs.Range.V == 0f, $"range clamps at 0m min ({InteractKnobs.Range.V})");
+            }
         }
         finally
         {
