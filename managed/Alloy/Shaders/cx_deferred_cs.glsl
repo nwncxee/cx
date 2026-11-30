@@ -182,7 +182,7 @@ shared vec4 sShV[CX_SH_WIN * CX_SH_WIN];
 /// texel alone). Every lane calls it, ahead of a barrier.
 void CxShLoad(uint lane)
 {
-    if (uShRes != 2 || lane >= uint(CX_SH_WIN * CX_SH_WIN)) return;
+    if (uShRes != 2 || uLocalCubes <= 0 || lane >= uint(CX_SH_WIN * CX_SH_WIN)) return;
     ivec2 q = ivec2(gl_WorkGroupID.xy) * (CX_SH_WIN - 2) - 1 + ivec2(int(lane) % CX_SH_WIN, int(lane) / CX_SH_WIN);
     float rd = 0.0; vec3 rn = vec3(0.0); uint sl = 0u; vec4 vi = vec4(1.0);
     if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, uShSize)))
@@ -446,7 +446,12 @@ void main()
             ndcZ = texelFetch(uGbDepth, p, 0).r;
             // the forward stage's vDepth: gl_Position.w, which for a perspective projection IS the linear view depth
             viewDepth = CxDepthViewZ(ndcZ, uProj);
+#ifdef CX_NO_HOT
+            mine = CxGbufReadHead(g0, viewDepth, uGbDepth, p, uProj, g);
+            g.lmTexel = 0.0; g.lmMover = vec4(0.0); g.lmPick = vec4(-1.0);
+#else
             mine = CxGbufReadWalk(g0, texelFetch(uGb1, p, 0).w, viewDepth, uGbDepth, p, uProj, g);
+#endif
         }
     }
 #ifndef CX_FILM_PASS
@@ -498,88 +503,131 @@ void main()
     vec4 h = mine ? uInvVp * vec4(2.0 * (cxPixel - vec2(uRect.xy)) / vec2(uRect.zw) - 1.0, ndcZ, 1.0) : vec4(0.0);
     if (mine && abs(h.w) > 1e-6)
     {
-        vec3 worldPos = h.xyz / h.w;
-        vec3 V = normalize(uEyePos - worldPos);
-
-        // The per-fragment material state CxLoopSpec and CxSpecLobe read, as the lit main set it before its first
-        // light. cxSpecScale is rebuilt by the lit main's own CxSpecScaleOf, on this V; the sheen comes off the
-        // draw's record by slot, through the lit main's own CxSheenOf.
-        // g.rough is a unorm8 round-trip, so a fragment whose roughness sits within 1/255 of the light.hidden
-        // ceiling can land on the other side of CxGlossy/CxGlossW here than it did forward. A lane's precision,
-        // stated in the spec; not for this stage to paper over.
-        cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
-        cxF0 = g.specC; cxSpec = g.spec;
-        cxCoat = g.coat; cxCoatRough = g.coatRough;
-        CxSheenOf(uDraw[g.slot].ext1, cxSheen, cxSheenRough);
-        cxFresnel = g.fresnel;
-        cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
-        cxRecvShadow = (g.flags & CX_GB_NOSHADOW) != 0u ? 0.0 : 1.0;
-        cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;
-        cxTransl = 1.0 - clamp(uDraw[g.slot].rot.w, 0.0, 1.0);
-        CxGbufFade(texelFetch(uGb2, p, 0).r, g);
-        cxSurfFade = g.surfFade;
-
         float baked = (g.flags & CX_GB_BAKED) != 0u ? 1.0 : 0.0;
         float onMover = (g.flags & CX_GB_ONMOVER) != 0u ? 1.0 : 0.0;
 #ifdef CX_FILM_PASS
         // R4, the film pass: the water film's highlights from the baked statics the walk skips. The gate is the
         // twin's (wxFilm > 0 && baked && cxCoat > 0 && !CxGlossy(rough)), decided there and carried as a flag; every other pixel
         // leaves the target untouched.
-        if ((g.flags & CX_GB_FILM) == 0u) mine = false;
+        if ((g.flags & CX_GB_FILM) == 0u || (uTiles != 0 && sN <= sLive)) mine = false;
         else
         {
-            CxGbufWeights(texelFetch(uGb1, p, 0), g);
-            vec3 add = g.specT * CxFilmStatics(worldPos, g.N, V, viewDepth, g.coat, g.coatRough, onMover);
-#else
-        // CX-188 step 3: the pixel's shadows, chosen and filtered once before the walk. A live record that
-        // answers nothing here is a fallback to the hardware tap, which is counted rather than left silent.
-        CxShGather(ivec2(gl_GlobalInvocationID.xy), viewDepth, g.N);
-        // CX-188 budget: the walk's fallback switch. With a record, the record IS the pixel's shadow budget and
-        // a light it does not hold is lit unshadowed; with none, every shadowing light takes the hardware tap,
-        // as it did before the budget -- a pixel the record missed must not lose its shadows outright.
-        cxShMiss = cxShHave ? 0.0 : 1.0;
-        // the record pass's own gate (shadow.cubedist, the receiver flag, shadow.cap), so a pixel that was
-        // never owed a record is not counted as having missed one
-        if (uShRes > 0 && !cxShHave && uLocalSoft.w > 0.0 && cxRecvShadow > 0.0
-            && (uLocalPcss.w <= 0.0 || viewDepth < uLocalPcss.w)) miss = 1u;
-#ifndef CX_SH_INLOOP
-        // A pixel the record missed fills its own before the walk, so the walk never taps a cube in its loop: the
-        // nearest texel's lights, one hardware tap each at this pixel. Borrowing that texel's answer instead (no
-        // tap) only moved the cost onto the mirror tap below, 1.4 ms -- the first cube tap in this program pays.
-        if (miss != 0u)
-        {
-            cxShSlot = cxShNear;
-            cxShVis = vec4(CxShHard(cxShNear.x, worldPos, g.N, onMover, viewDepth),
-                           CxShHard(cxShNear.y, worldPos, g.N, onMover, viewDepth),
-                           CxShHard(cxShNear.z, worldPos, g.N, onMover, viewDepth),
-                           CxShHard(cxShNear.w, worldPos, g.N, onMover, viewDepth));
-            cxShHave = true;
-            cxShMiss = 0.0;
+            vec3 worldPos = h.xyz / h.w;
+            vec3 V = normalize(uEyePos - worldPos);
+            cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
+            cxF0 = g.specC; cxSpec = g.spec;
+            cxCoat = g.coat; cxCoatRough = g.coatRough;
+            CxSheenOf(uDraw[g.slot].ext1, cxSheen, cxSheenRough);
+            cxFresnel = g.fresnel;
+            cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
+            cxRecvShadow = (g.flags & CX_GB_NOSHADOW) != 0u ? 0.0 : 1.0;
+            cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;
+            cxTransl = 1.0 - clamp(uDraw[g.slot].rot.w, 0.0, 1.0);
+            CxGbufFade(texelFetch(uGb2, p, 0).r, g);
+            cxSurfFade = g.surfFade;
+            vec3 filmSpec = CxFilmStatics(worldPos, g.N, V, viewDepth, g.coat, g.coatRough, onMover);
+            if (filmSpec != vec3(0.0))
+            {
+                CxGbufWeights(texelFetch(uGb1, p, 0), g);
+                vec3 add = g.specT * filmSpec;
+                vec4 hdr = imageLoad(uHdr, p);
+                imageStore(uHdr, p, vec4(CxLitFloor(hdr.rgb + add), hdr.a));
+            }
         }
+#else
+        bool skipWalk = uTiles != 0 && (baked > 0.5 && !CxGlossy(g.rough) ? sLive == 0u : sN == 0u);
+        if (skipWalk)
+        {
+            walking = true;
+            imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
+        }
+        else
+        {
+            vec3 worldPos = h.xyz / h.w;
+            vec3 V = normalize(uEyePos - worldPos);
+
+            // The per-fragment material state CxLoopSpec and CxSpecLobe read, as the lit main set it before its first
+            // light. cxSpecScale is rebuilt by the lit main's own CxSpecScaleOf, on this V; the sheen comes off the
+            // draw's record by slot, through the lit main's own CxSheenOf.
+            // g.rough is a unorm8 round-trip, so a fragment whose roughness sits within 1/255 of the light.hidden
+            // ceiling can land on the other side of CxGlossy/CxGlossW here than it did forward. A lane's precision,
+            // stated in the spec; not for this stage to paper over.
+            cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
+            cxF0 = g.specC; cxSpec = g.spec;
+            cxCoat = g.coat; cxCoatRough = g.coatRough;
+            CxSheenOf(uDraw[g.slot].ext1, cxSheen, cxSheenRough);
+            cxFresnel = g.fresnel;
+            cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
+            cxRecvShadow = (g.flags & CX_GB_NOSHADOW) != 0u ? 0.0 : 1.0;
+            cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;
+            cxTransl = 1.0 - clamp(uDraw[g.slot].rot.w, 0.0, 1.0);
+            CxGbufFade(texelFetch(uGb2, p, 0).r, g);
+            cxSurfFade = g.surfFade;
+
+            // CX-188 step 3: the pixel's shadows, chosen and filtered once before the walk. A live record that
+            // answers nothing here is a fallback to the hardware tap, which is counted rather than left silent.
+            if (uLocalCubes > 0)
+            {
+                CxShGather(ivec2(gl_GlobalInvocationID.xy), viewDepth, g.N);
+                // CX-188 budget: the walk's fallback switch. With a record, the record IS the pixel's shadow budget and
+                // a light it does not hold is lit unshadowed; with none, every shadowing light takes the hardware tap,
+                // as it did before the budget -- a pixel the record missed must not lose its shadows outright.
+                cxShMiss = cxShHave ? 0.0 : 1.0;
+                // the record pass's own gate (shadow.cubedist, the receiver flag, shadow.cap), so a pixel that was
+                // never owed a record is not counted as having missed one
+                if (uShRes > 0 && !cxShHave && uLocalSoft.w > 0.0 && cxRecvShadow > 0.0
+                    && (uLocalPcss.w <= 0.0 || viewDepth < uLocalPcss.w)) miss = 1u;
+#ifndef CX_SH_INLOOP
+                // A pixel the record missed fills its own before the walk, so the walk never taps a cube in its loop: the
+                // nearest texel's lights, one hardware tap each at this pixel. Borrowing that texel's answer instead (no
+                // tap) only moved the cost onto the mirror tap below, 1.4 ms -- the first cube tap in this program pays.
+                if (miss != 0u)
+                {
+                    cxShSlot = cxShNear;
+                    cxShVis = vec4(CxShHard(cxShNear.x, worldPos, g.N, onMover, viewDepth),
+                                   CxShHard(cxShNear.y, worldPos, g.N, onMover, viewDepth),
+                                   CxShHard(cxShNear.z, worldPos, g.N, onMover, viewDepth),
+                                   CxShHard(cxShNear.w, worldPos, g.N, onMover, viewDepth));
+                    cxShHave = true;
+                    cxShMiss = 0.0;
+                }
 #endif
-        vec3 spec, lmSub;
-        vec3 acc = CxClusteredLightLm(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked,
-                                      g.lmTexel, g.lmMover, g.lmPick, spec, lmSub);
-        walking = true;
-        walked = cxWalkN;
-        // the weights are fetched again here, after the walk; the offset (0, since a view depth's sign bit is
-        // clear) is one the compiler cannot prove, so it cannot merge this fetch with the top one and hold G1 live
-        CxGbufWeights(texelFetch(uGb1, p + ivec2(int(sMaxZ >> 31u), 0), 0), g);
-        // The exact linear correction the twin's weights were written for (docs/spec/deferred-lighting.md). The
-        // film's own term, g.specT x CxFilmStatics, is the CX_FILM_PASS dispatch's: linear, so it adds exactly.
-        float owe = min(lmSub.x / max(g.lmLum, 1e-5) + lmSub.y, 1.0);
-        // the ambient class leaves the diffuse weight for its own (Wa), as stock's AmbientLight does
-        vec3 add = g.diffT * (acc - cxAmbWalk) + g.specT * spec - g.lmShare * owe
-                 + CxGbufAmbT(texelFetch(uGb2, p + ivec2(int(sMaxZ >> 31u), 0), 0).g) * cxAmbWalk;
-        // stored the moment it exists: carried to the end of main, its four words sat live across the whole walk
-        // and the mirror tap's rung went from 0.0 to 2.2 ms (82b7b4e)
-        imageStore(uLightRec, p, CxLightRecPack(acc, spec, viewDepth, baked > 0.5, owe));
-#endif
-        vec4 hdr = imageLoad(uHdr, p);
-        // alpha is the probe capture's 1 / distance, which this pass never runs for: hand it back untouched
-        // a negative light's `add` is below zero: the pixel takes it and stops at black, as the framebuffer does
-        imageStore(uHdr, p, vec4(CxLitFloor(hdr.rgb + add), hdr.a));
-#ifdef CX_FILM_PASS
+            }
+            else
+            {
+                cxShHave = false;
+                cxShMiss = 0.0;
+            }
+            vec3 spec, lmSub;
+            vec3 acc = CxClusteredLightLm(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked,
+                                          g.lmTexel, g.lmMover, g.lmPick, spec, lmSub);
+            walking = true;
+            walked = cxWalkN;
+            if (acc == vec3(0.0) && spec == vec3(0.0) && lmSub == vec3(0.0))
+            {
+                imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
+            }
+            else
+            {
+                // the weights are fetched again here, after the walk; the offset (0, since a view depth's sign bit is
+                // clear) is one the compiler cannot prove, so it cannot merge this fetch with the top one and hold G1 live
+                CxGbufWeights(texelFetch(uGb1, p + ivec2(int(sMaxZ >> 31u), 0), 0), g);
+                // The exact linear correction the twin's weights were written for (docs/spec/deferred-lighting.md). The
+                // film's own term, g.specT x CxFilmStatics, is the CX_FILM_PASS dispatch's: linear, so it adds exactly.
+                float owe = min(lmSub.x / max(g.lmLum, 1e-5) + lmSub.y, 1.0);
+                // the ambient class leaves the diffuse weight for its own (Wa), as stock's AmbientLight does
+                vec3 ambAdd = cxAmbWalk != vec3(0.0)
+                            ? CxGbufAmbT(texelFetch(uGb2, p + ivec2(int(sMaxZ >> 31u), 0), 0).g) * cxAmbWalk
+                            : vec3(0.0);
+                vec3 add = g.diffT * (acc - cxAmbWalk) + g.specT * spec - g.lmShare * owe + ambAdd;
+                // stored the moment it exists: carried to the end of main, its four words sat live across the whole walk
+                // and the mirror tap's rung went from 0.0 to 2.2 ms (82b7b4e)
+                imageStore(uLightRec, p, CxLightRecPack(acc, spec, viewDepth, baked > 0.5, owe));
+                vec4 hdr = imageLoad(uHdr, p);
+                // alpha is the probe capture's 1 / distance, which this pass never runs for: hand it back untouched
+                // a negative light's `add` is below zero: the pixel takes it and stops at black, as the framebuffer does
+                imageStore(uHdr, p, vec4(CxLitFloor(hdr.rgb + add), hdr.a));
+            }
         }
 #endif
     }

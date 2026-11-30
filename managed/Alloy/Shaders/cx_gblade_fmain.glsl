@@ -13,18 +13,25 @@ void main()
     // cover-map shelter test the cards and the lit stage read -- a blade under a roof is dry now. The soak
     // is bounded (cx_wx_soak): the linear scale this line used to be went NEGATIVE past a darkening knob
     // of 1 at full wetness, which is the black grass.
-    vec4 bWx = CxWetMap(vWorld.xy);
-    bool bMapped = CxWetMapped(bWx);
-    float bWet = clamp((bMapped ? bWx.x * uWxMapXf.w : uLook.z)
-                     * CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), bMapped ? CxWetShelter(bWx, vWorld.z) : 1.0), 0.0, 1.0);
-    albedo = CxWetSoak(albedo, uLook.w * bWet * CX_WX_LEAF_SOAK);
+    float bWet = 0.0;
+    if (uWxMapXf.w > 0.0 || uLook.z > 0.0)
+    {
+        vec4 bWx = CxWetMap(vWorld.xy);
+        bool bMapped = CxWetMapped(bWx);
+        float bWetBase = bMapped ? bWx.x * uWxMapXf.w : uLook.z;
+        if (bWetBase > 0.0)
+        {
+            bWet = clamp(bWetBase * CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), bMapped ? CxWetShelter(bWx, vWorld.z) : 1.0), 0.0, 1.0);
+            albedo = CxWetSoak(albedo, uLook.w * bWet * CX_WX_LEAF_SOAK);
+        }
+    }
     vec3 N = normalize(vNrm);
     vec3 V = normalize(uEyePos - vWorld);
     float ndlRaw = dot(N, uAreaDir);
     float ndl = clamp(ndlRaw, 0.0, 1.0);
     bool near = vDist <= uShade;
     // a blade is two-sided: shadow it on its sun-facing side, never skip it as back-facing (lit)
-    float sh = near ? CxSunShadow(vWorld, faceforward(N, -uAreaDir, N), 1.0, abs(dot(N, uAreaDir))) : 1.0;
+    float sh = near ? CxSunShadow(vWorld, faceforward(N, -uAreaDir, N), 1.0, abs(ndlRaw)) : 1.0;
     if (uViz == 3) { frag = vec4(vec3(sh), 1.0); return; }
     // a little wrap: a blade is thin, light reaches past its terminator
     vec3 sun = uAreaDiffuse * clamp((ndlRaw + 0.3) / 1.3, 0.0, 1.0) * sh;

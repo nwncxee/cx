@@ -19,7 +19,8 @@ float CxSharpLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
 vec4 CxStage(vec4 c)
 {
-    vec2 px = 1.0 / vec2(textureSize(uSrc, 0));
+    ivec2 sz = textureSize(uSrc, 0), last = sz - 1;
+    ivec2 pix = clamp(ivec2(vUV * vec2(sz)), ivec2(0), last);
     float l = CxSharpLuma(c.rgb);
     // The strongest luma STEP to a neighbour over the four axes, diagonals at 1/sqrt(2). The opposite
     // side's magnitude is subtracted from the winner: a pair that is brighter on both sides is a thin
@@ -27,10 +28,10 @@ vec4 CxStage(vec4 c)
     float best = 0.0;
     for (int i = 0; i < 4; i++)
     {
-        vec2 o = i == 0 ? vec2(px.x, 0.0) : i == 1 ? vec2(0.0, px.y)
-               : i == 2 ? vec2(-px.x, px.y) : -px;
-        float a = CxSharpLuma(texture(uSrc, vUV + o).rgb) - l;
-        float b = CxSharpLuma(texture(uSrc, vUV - o).rgb) - l;
+        ivec2 o = i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(0, 1)
+                : i == 2 ? ivec2(-1, 1) : ivec2(-1, -1);
+        float a = CxSharpLuma(texelFetch(uSrc, clamp(pix + o, ivec2(0), last), 0).rgb) - l;
+        float b = CxSharpLuma(texelFetch(uSrc, clamp(pix - o, ivec2(0), last), 0).rgb) - l;
         best = max(best, (a > b ? a - abs(b) : b - abs(a)) * (i > 1 ? 0.707 : 1.0));
     }
     float m = CX_SH_LIFT;

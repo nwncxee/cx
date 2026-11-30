@@ -11,27 +11,29 @@ uniform vec2 uRenderSize;   // the render size, pixels
 uniform vec2 uJitterPx;     // this frame's jitter, render pixels
 uniform float uBlend;       // this frame's share: 1 starts the history over
 
-float CxSkyAt(ivec2 p)
-{
-    return texelFetch(uDepth, clamp(p, ivec2(0), ivec2(uRenderSize) - 1), 0).r <= 0.0 ? 1.0 : 0.0;
-}
-
 void main()
 {
     // a render texel holds the scene a jitter's width behind its centre, so the unjittered point sits a jitter ahead
     vec2 p = vUV * uRenderSize + uJitterPx - 0.5;
-    ivec2 i = ivec2(floor(p));
-    vec2 f = p - vec2(i);
-    float cur = mix(mix(CxSkyAt(i), CxSkyAt(i + ivec2(1, 0)), f.x),
-                    mix(CxSkyAt(i + ivec2(0, 1)), CxSkyAt(i + ivec2(1, 1)), f.x), f.y);
-    float lo = 1.0, hi = 0.0;
-    for (int y = -1; y <= 2; y++)
-        for (int x = -1; x <= 2; x++)
-        {
-            float s = CxSkyAt(i + ivec2(x, y));
-            lo = min(lo, s); hi = max(hi, s);
-        }
-    float hist = clamp(texture(uHist, vUV + texture(uVel, vUV).rg / uRenderSize).r, lo, hi);
-    // a fresh start never reads the history: an image no frame wrote can hold NaN, which a zero weight keeps
-    frag = uBlend >= 1.0 ? cur : mix(hist, cur, uBlend);
+    vec2 fi = floor(p);
+    vec2 f = p - fi;
+    vec2 inv = 1.0 / uRenderSize;
+    if (uBlend >= 1.0)
+    {
+        vec4 sC = vec4(lessThanEqual(textureGather(uDepth, (fi + 1.0) * inv, 0), vec4(0.0)));
+        frag = mix(mix(sC.w, sC.z, f.x), mix(sC.x, sC.y, f.x), f.y);
+        return;
+    }
+    vec4 q00 = vec4(lessThanEqual(textureGather(uDepth, fi * inv, 0), vec4(0.0)));
+    vec4 q10 = vec4(lessThanEqual(textureGather(uDepth, (fi + vec2(2.0, 0.0)) * inv, 0), vec4(0.0)));
+    vec4 q01 = vec4(lessThanEqual(textureGather(uDepth, (fi + vec2(0.0, 2.0)) * inv, 0), vec4(0.0)));
+    vec4 q11 = vec4(lessThanEqual(textureGather(uDepth, (fi + 2.0) * inv, 0), vec4(0.0)));
+    vec4 mn = min(min(q00, q10), min(q01, q11));
+    vec4 mx = max(max(q00, q10), max(q01, q11));
+    float lo = min(min(mn.x, mn.y), min(mn.z, mn.w));
+    float hi = max(max(mx.x, mx.y), max(mx.z, mx.w));
+    if (lo == hi) { frag = lo; return; }
+    float cur = mix(mix(q00.y, q10.x, f.x), mix(q01.z, q11.w, f.x), f.y);
+    float hist = clamp(texture(uHist, vUV + texture(uVel, vUV).rg * inv).r, lo, hi);
+    frag = mix(hist, cur, uBlend);
 }

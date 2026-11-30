@@ -43,7 +43,7 @@ public sealed unsafe partial class AlloyRenderer
         public PipelineId TracePipe, ResPipe, HistPipe;
         public int TProj = -1, TInvProj = -1, TView = -1, TNf = -1, TSsr = -1, TFrame = -1;
         public int RInvProj = -1, RView = -1, RInvView = -1, RCap = -1, RProbeMips = -1, RShift = -1, RPlane = -1, RColShift = -1, RFrame = -1;
-        public int PInvProj = -1, PInvView = -1, PPrevVp = -1, PHistOn = -1;
+        public int PInvProj = -1, PPrevVpView = -1, PHistOn = -1;
     }
 
     private static VkSsrState _vkSsr = new();
@@ -127,8 +127,7 @@ public sealed unsafe partial class AlloyRenderer
         Array.Clear(hs.Block);
         LooseBlock.Capture(hs.Members, hs.Block);
         LooseBlock.Set(s.PInvProj, invProj);
-        LooseBlock.Set(s.PInvView, invView);
-        LooseBlock.Set(s.PPrevVp, s.PrevVp);
+        LooseBlock.Set(s.PPrevVpView, invView * s.PrevVp);
         LooseBlock.Set(s.PHistOn, s.HistValid ? 1 : 0);
         LooseBlock.EndCapture();
         int hsAt = VkArena(hs.Block);
@@ -237,7 +236,7 @@ public sealed unsafe partial class AlloyRenderer
         }, log);
         s.Hist = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_ssrhist_f.glsl"), "ssr history", p =>
         {
-            s.PInvProj = p.Loc("uInvProj"); s.PInvView = p.Loc("uInvView"); s.PPrevVp = p.Loc("uPrevVp"); s.PHistOn = p.Loc("uHistOn");
+            s.PInvProj = p.Loc("uInvProj"); s.PPrevVpView = p.Loc("uPrevVpView"); s.PHistOn = p.Loc("uHistOn");
         }, log);
         s.Point = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
         s.Trilinear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));

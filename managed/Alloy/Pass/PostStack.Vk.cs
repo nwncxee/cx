@@ -32,6 +32,9 @@ internal static unsafe partial class PostStack
     {
         public VkBackend? Dev;
         public readonly StageVk[] Stages = NewStages();
+        /// <summary>Fused sharpen+vibrance stage used when both are active and neither is overridden by content.</summary>
+        public StageVk SharpVib = new();
+        public bool SharpVibStock;
         public ImageId A, B, Vel, Hist0, Hist1, FsrOut, FsrExposure;
         /// <summary>The history images' move-back count the resolve last saw: a move starts their contents over.</summary>
         public int HistMoves;
@@ -60,7 +63,7 @@ internal static unsafe partial class PostStack
         public int CRender = -1, CJitter = -1, CBlend = -1;
         public GuiVkProg? Motion, Taa;
         public bool MotionTried, TaaTried;
-        public int MInvVp = -1, MPrevVp = -1, MSize = -1, MJitter = -1;
+        public int MReproj = -1, MSize = -1, MJitter = -1;
         public int TBlend = -1, TJitterPx = -1, TUpsample = -1;
         /// <summary>The live stages Vulkan cannot draw yet, as last said; null before the first frame.</summary>
         public string? Missing;
@@ -94,6 +97,7 @@ internal static unsafe partial class PostStack
     private static void DropSplicedVk()
     {
         _vk.Stages[Array.IndexOf(_stages, _fbpost)] = new StageVk();
+        _vk.SharpVib = new StageVk();
         FbPostStage.DropProgram();
     }
 
@@ -190,21 +194,26 @@ internal static unsafe partial class PostStack
         // the pair is exactly s.W x s.H and the resolve draws all of it, so nothing of the clear would survive
         if (!PostChainVk.Record(vk, cl, hdr, sky, glow, s.A, false, viewport, pair, vel, log, LoadOp.DontCare)) return false;
         ImageId read = s.A, write = s.B;
-        int left = System.Numerics.BitOperations.PopCount((uint)live);
+        int sharpVibMask = (1 << SharpenAt) | (1 << VibranceAt);
+        bool fuseSharpVib = (live & sharpVibMask) == sharpVibMask && SharpVibReady(vk, s, log);
+        int left = System.Numerics.BitOperations.PopCount((uint)live) - (fuseSharpVib ? 1 : 0);
         for (int i = 0; i < _stages.Length; i++)
         {
             if ((live & 1 << i) == 0) continue;
+            if (fuseSharpVib && i == VibranceAt) continue;
             Stage st = _stages[i];
-            StageVk v = s.Stages[i];
+            bool fused = fuseSharpVib && i == SharpenAt;
+            StageVk v = fused ? s.SharpVib : s.Stages[i];
             bool last = --left == 0;
             ImageId into = last ? vk.Screen() : write;
-            cl.BeginLabel(st.Label ??= System.Text.Encoding.UTF8.GetBytes("stage " + st.Name));
+            cl.BeginLabel(fused ? "stage sharpen+vibrance"u8 : st.Label ??= System.Text.Encoding.UTF8.GetBytes("stage " + st.Name));
             ImageId hist = st.Name == "taa" ? TaaResolve(cl, s, read, depth, log) : default;
             bool aa = st.Name == "aa";
             if (aa) SmaaStage.PassesVk(cl, read, log);
             PostChainVk.Open(v.P!);
             LooseBlock.Set(v.Dither, last ? PostChain.DitherLsb : 0f);
-            if (st.Value != null) LooseBlock.Set(v.Param, st.Value());
+            if (fused) LooseBlock.Set(v.Param, _stages[VibranceAt].Value!());
+            else if (st.Value != null) LooseBlock.Set(v.Param, st.Value());
             if (st == _fbpost) FbPostStage.WriteVk(in v.Fb, last ? display : pair);
             if (v.P!.Stage >= 0)
             {
@@ -226,6 +235,29 @@ internal static unsafe partial class PostStack
         if (taa || fsr) MotionVectors.RollHistory();
         _runs++;
         return true;
+    }
+
+    /// <summary>Build the fused stock sharpen+vibrance stage once per device/module when neither stage is overridden.</summary>
+    private static bool SharpVibReady(VkBackend vk, StackVkState s, ExtenderLog log)
+    {
+        StageVk v = s.SharpVib;
+        if (v.Tried) return s.SharpVibStock && v.P != null;
+        v.Tried = true;
+        s.SharpVibStock = ShaderResource.Override(ShdSharpenFs, null) == null
+                       && ShaderResource.Override(ShdVibranceFs, null) == null
+                       && ShaderResource.Override(PostChain.ShdPostVs, null) == null;
+        if (!s.SharpVibStock) return false;
+        string fs = PostStageHead + "\n"
+                  + SharpenStageFs.Replace("vec4 CxStage(", "vec4 CxSharpStage(", StringComparison.Ordinal) + "\n"
+                  + VibranceStageFs.Replace("vec4 CxStage(", "vec4 CxVibStage(", StringComparison.Ordinal) + "\n"
+                  + "vec4 CxStage(vec4 c) { return CxVibStage(CxSharpStage(c)); }\n"
+                  + PostStageMain;
+        v.P = PostChainVk.Program(vk, PostChain.FullscreenVs, fs, "stack sharpen+vibrance", p =>
+        {
+            v.Dither = p.Loc("uDither");
+            v.Param = p.Loc("uVibrance");
+        }, log);
+        return v.P != null;
     }
 
     /// <summary>Stage <paramref name="st"/>'s program as GL builds it: the overridable pair, or the embedded text when
@@ -329,7 +361,7 @@ internal static unsafe partial class PostStack
             s.MotionTried = true;
             s.Motion = PostChainVk.Program(vk, PostChain.FullscreenVs, MotionVectors.CameraFs, "camera velocity", p =>
             {
-                s.MInvVp = p.Loc("uInvVP"); s.MPrevVp = p.Loc("uPrevVP"); s.MSize = p.Loc("uSize"); s.MJitter = p.Loc("uJitter");
+                s.MReproj = p.Loc("uReproj"); s.MSize = p.Loc("uSize"); s.MJitter = p.Loc("uJitter");
             }, log);
             if (s.Motion == null)
                 log.Always("PostStack: the Vulkan velocity pass did not build (logged above) -- TAA and FSR sit the session out "
@@ -349,8 +381,7 @@ internal static unsafe partial class PostStack
         Matrix4x4 prev = MotionVectors.NoteVk(vpClean, AlloyRenderer.FrameSeq);
         cl.BeginLabel("velocity"u8);
         PostChainVk.Open(s.Motion);
-        LooseBlock.Set(s.MInvVp, inv);
-        LooseBlock.Set(s.MPrevVp, prev);
+        LooseBlock.Set(s.MReproj, inv * prev);
         LooseBlock.Set(s.MSize, [(float)w, h]);
         LooseBlock.Set(s.MJitter, [PostChain.JitterX, PostChain.JitterY]);
         int at = PostChainVk.Close(cl, s.Motion);

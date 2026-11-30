@@ -17,22 +17,38 @@ void main()
     float keep = (uMsaa != 0 || uSoftEdge != 0) ? vFade : cov * vFade;
     if (keep <= 0.0 || cov <= 0.0) discard;
     if (keep < 1.0 && CxGrassDither() > keep) discard;
+    // vanilla grass runs fsgrass, which is the stock lit shader with KEYHOLING 1 and FOG 1 -- hoist the
+    // dissolve before lighting so keyholed blades skip sun shadows, clustering, skyview and probe fetches.
+    float kh = 1.0;
+    if (uViz == 0)
+    {
+        kh = CxKeyhole(1.0, vWorld, vDepth);
+        if (kh < 0.0) discard;
+    }
 
     vec3 N = normalize(vNrm);
     vec3 albedo = CxLinear(texel.rgb);
     // R2: rain darkens the field as it darkens the ground under it, off the SAME area wetness map the lit
     // stage reads -- so a blade under a roof is dry, which the old hard-coded copy could not tell. Where
     // the map has not reached, uLook.z is the global integrator, as CX-51 shipped it.
-    vec4 gWx = CxWetMap(vWorld.xy);
-    bool gMapped = CxWetMapped(gWx);
-    // R5: the shelter test is the lit stage's own -- the cover map at its own resolution, not the wetness
-    // map's texel. The blade stands on the ground, so the test is made against the ground's up.
-    float gOpen = CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), gMapped ? CxWetShelter(gWx, vWorld.z) : 1.0);
-    float gWet = clamp((gMapped ? gWx.x * uWxMapXf.w : uLook.z) * gOpen, 0.0, 1.0);
-    // R3: Lagarde's soak -- the albedo is raised to a power, so the green deepens instead of greying, and
-    // CX_WX_LEAF_SOAK holds a waxy blade well short of the exponent porous stone takes. Bounded in
-    // CxWetSoak: the bare pow here was the black grass at the top of the darkening knob.
-    albedo = CxWetSoak(albedo, uLook.w * gWet * CX_WX_LEAF_SOAK);
+    float gWet = 0.0;
+    if (uWxMapXf.w > 0.0 || uLook.z > 0.0)
+    {
+        vec4 gWx = CxWetMap(vWorld.xy);
+        bool gMapped = CxWetMapped(gWx);
+        float gWetBase = gMapped ? gWx.x * uWxMapXf.w : uLook.z;
+        if (gWetBase > 0.0)
+        {
+            // R5: the shelter test is the lit stage's own -- the cover map at its own resolution, not the wetness
+            // map's texel. The blade stands on the ground, so the test is made against the ground's up.
+            float gOpen = CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), gMapped ? CxWetShelter(gWx, vWorld.z) : 1.0);
+            gWet = clamp(gWetBase * gOpen, 0.0, 1.0);
+            // R3: Lagarde's soak -- the albedo is raised to a power, so the green deepens instead of greying, and
+            // CX_WX_LEAF_SOAK holds a waxy blade well short of the exponent porous stone takes. Bounded in
+            // CxWetSoak: the bare pow here was the black grass at the top of the darkening knob.
+            albedo = CxWetSoak(albedo, uLook.w * gWet * CX_WX_LEAF_SOAK);
+        }
+    }
     if (uSnow.y > 0.0)
     {
         // winter: the green drains to straw (luminance under a warm tint), and the upper blade takes
@@ -41,13 +57,14 @@ void main()
         albedo = mix(albedo, lum * vec3(1.15, 0.95, 0.6), uSnow.y * 0.8);
         albedo = mix(albedo, vec3(0.85), uSnow.y * smoothstep(0.45, 0.9, vRoot) * 0.85);
     }
-    float ndl = clamp(dot(N, uAreaDir), 0.0, 1.0);
+    float ndlRaw = dot(N, uAreaDir);
+    float ndl = clamp(ndlRaw, 0.0, 1.0);
     // #355: a far blade is a few pixels; the cascade and cluster taps (the frame's costliest term)
     // cannot be seen on it and are not taken. Divergent, but blades cluster by distance.
     bool near = vDist <= uShade;
     // the one cascade tap: the direct sun, the transmitted sun and the glint all take it -- on the blade's
     // sun-facing side, since a back-facing normal would read as lit and the transmission would glow in shade
-    float sh = near ? CxSunShadow(vWorld, faceforward(N, -uAreaDir, N), 1.0, abs(dot(N, uAreaDir))) : 1.0;
+    float sh = near ? CxSunShadow(vWorld, faceforward(N, -uAreaDir, N), 1.0, abs(ndlRaw)) : 1.0;
     if (uViz == 3) { frag = vec4(vec3(sh), 1.0); return; }
     vec3 sunpoint = uAreaDiffuse * ndl * sh
                   + (uVLit != 0 ? vLight : ((uLit != 0 && near) ? CxClusteredDiffuse(vWorld, N, vDepth) : vec3(0.0)));
@@ -60,7 +77,8 @@ void main()
     // occlusion is whatever stands behind the blade, and it read as the scene showing through the
     // field; the ground tint is what grounds a blade now. A root ramp on everything.
     if (uViz == 9) { frag = vec4(ambient + sunpoint * uMatDiffuse, 1.0); return; }
-    vec3 lit = albedo * CxLitFloor(ambient + sunpoint * uMatDiffuse) * mix(1.0 - uRootAo, 1.0, vRoot);
+    float rootAo = mix(1.0 - uRootAo, 1.0, vRoot);
+    vec3 lit = albedo * CxLitFloor(ambient + sunpoint * uMatDiffuse) * rootAo;
     // CX-24: the sun behind the field shines THROUGH it, tinted by the blade and strongest toward the tips,
     // and a faint glint rides the rounded normal.
     vec3 V = normalize(uEyePos - vWorld);
@@ -80,13 +98,13 @@ void main()
         float gW = min((CX_DIELECTRIC_F0 * gAb.x + gAb.y) * uProbeGain, 1.0);
         vec3 gEnv = CxProbeFetch(uProbe, vWorld, R, sqrt(gRough) * (uProbeMips - 1.0));
         float gShade = CxReflShade(uAreaAmbient * skyView + uAreaDiffuse * ndl * sh, uAreaAmbient + uAreaDiffuse);
-        lit += gEnv * (gW * gShade * mix(1.0 - uRootAo, 1.0, vRoot));
+        lit += gEnv * (gW * gShade * rootAo);
     }
-    // vanilla grass runs fsgrass, which is the stock lit shader with KEYHOLING 1 and FOG 1 -- so the
-    // camera dissolve and the scene fog both apply, and dropping them would fill a low camera shot
-    // with undissolved grass. Grass always dissolves: it has no per-part CanDissolve to read.
-    float kh = CxKeyhole(1.0, vWorld, vDepth);
-    if (kh < 0.0) discard;
+    if (uViz != 0)
+    {
+        kh = CxKeyhole(1.0, vWorld, vDepth);
+        if (kh < 0.0) discard;
+    }
     CxReflNone();   // the trace leaves a blade alone: the record under it is the ground it covers
     vec3 col = CxFog(lit * kh, vWorld, vDepth);
     // Sprouting from the ground: the blade's base takes the colour the frame already has BEHIND

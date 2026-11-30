@@ -53,7 +53,7 @@ void main()
     frag = vec4(0.0);
     ivec2 px = ivec2(gl_FragCoord.xy);
     vec3 n, w; float rough;
-    if (!CxRecRead(uRecN, uRecW, uHiZ, px, n, rough, w)) return;
+    if (!CxRecReadCapped(uRecN, uRecW, uHiZ, px, uCap, n, rough, w)) return;
     float gate = CxSsrGate(max(w.r, max(w.g, w.b)), rough, uCap);
     if (gate <= 0.0) return;
     vec2 size = vec2(textureSize(uHiZ, 0)), uv0 = (vec2(px) + 0.5) / size;
@@ -122,13 +122,20 @@ void main()
     }
     vec3 P = (uInvView * vec4(o, 1.0)).xyz;
     // the mirrored draw where this is the plane: exact, no holes behind figures, undersides included
-    vec2 puv = uv0 + (mat3(uView) * vec3(n.xy, 0.0)).xy * CX_PLANE_WARP;
-    vec4 pl = uPlane.y > 0.0 ? textureLod(uPlanar, puv, perceptual * CX_PLANE_LOD) : vec4(0.0);
-    // min() hands back its other operand for a NaN on NVIDIA: the cap below would paint one CX_SSR_MAX white
-    if (any(isnan(pl)) || any(isinf(pl))) pl = vec4(0.0);
-    pl.rgb = min(pl.rgb, vec3(CX_SSR_MAX));
-    float pa = clamp(pl.a, 0.0, 1.0) * smoothstep(CX_PLANE_FLAT.x, CX_PLANE_FLAT.y, n.z)
-             * (1.0 - smoothstep(CX_PLANE_TOL.x, CX_PLANE_TOL.y, abs(P.z - uPlane.x)));
+    float paBase = uPlane.y > 0.0
+                 ? smoothstep(CX_PLANE_FLAT.x, CX_PLANE_FLAT.y, n.z)
+                   * (1.0 - smoothstep(CX_PLANE_TOL.x, CX_PLANE_TOL.y, abs(P.z - uPlane.x)))
+                 : 0.0;
+    vec4 pl = vec4(0.0);
+    if (paBase > 0.0)
+    {
+        vec2 puv = uv0 + (mat3(uView) * vec3(n.xy, 0.0)).xy * CX_PLANE_WARP;
+        pl = textureLod(uPlanar, puv, perceptual * CX_PLANE_LOD);
+        // min() hands back its other operand for a NaN on NVIDIA: the cap below would paint one CX_SSR_MAX white
+        if (any(isnan(pl)) || any(isinf(pl))) pl = vec4(0.0);
+        pl.rgb = min(pl.rgb, vec3(CX_SSR_MAX));
+    }
+    float pa = clamp(pl.a, 0.0, 1.0) * paBase;
     // the lit stage's own fetch, exactly: R in world space, its roughness on the prefilter's mip ladder
     vec3 R = mat3(uInvView) * reflect(-V, N);
     vec3 env = uProbeMips > 0.0 ? CxProbeFetch(uProbe, P, R, perceptual * (uProbeMips - 1.0)) : vec3(0.0);

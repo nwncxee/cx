@@ -31,13 +31,12 @@ void main()
     float raw = textureLod(uSrc, vUV, 0.0).r;
     float worldDepth = textureLod(uDepth, vUV, 0.0).r;
     // the world's depth is reversed, so nothing at all (the sky) reads 0 and has no distance to test
-    float dist = worldDepth <= 0.0 ? 0.0 : CxViewDist(worldDepth);
-    vec2 huv = CxAoPrevUv(vUV, worldDepth);
+    if (worldDepth <= 0.0) { frag = vec2(raw, 0.0); return; }
+    float dist = CxViewDist(worldDepth);
     float w = uWeight;
-    if (dist <= 0.0 || any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) w = 0.0;
-    // the pair holds whatever the allocation held until a frame writes it: a zero share must not even fetch it,
-    // since one NaN texel carries through the blend and back into the history
-    if (w <= 0.0) { frag = vec2(raw, dist); return; }
+    if (w <= 0.0 || dist <= 0.0) { frag = vec2(raw, dist); return; }
+    vec2 huv = CxAoPrevUv(vUV, worldDepth);
+    if (any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) { frag = vec2(raw, dist); return; }
     ivec2 hsz = textureSize(uHist, 0);
     vec2 h = textureLod(uHist, huv, 0.0).rg;
     // the depth test reads the NEAREST texel: LINEAR blends near and far at a silhouette and would reject
@@ -46,12 +45,13 @@ void main()
     w *= 1.0 - clamp(abs(hd - dist) / (CX_AO_DISOCCLUDE * max(dist, 1e-3)), 0.0, 1.0);
     // by uv like every other term here: a viewport origin the pass inherits is not in the texel grid
     ivec2 sz = textureSize(uSrc, 0), pix = ivec2(vUV * vec2(sz));
-    float mn = raw, mx = raw;
-    for (int y = -1; y <= 1; y++)
-        for (int x = -1; x <= 1; x++)
-        {
-            float n = texelFetch(uSrc, clamp(pix + ivec2(x, y), ivec2(0), sz - 1), 0).r;
-            mn = min(mn, n); mx = max(mx, n);
-        }
+    vec2 inv = 1.0 / vec2(sz);
+    vec4 g0 = textureGather(uSrc, vec2(pix) * inv, 0);
+    vec4 g1 = textureGather(uSrc, (vec2(pix) + 1.0) * inv, 0);
+    float c0 = texelFetch(uSrc, clamp(pix + ivec2(-1, 1), ivec2(0), sz - 1), 0).r;
+    float c1 = texelFetch(uSrc, clamp(pix + ivec2( 1,-1), ivec2(0), sz - 1), 0).r;
+    vec4 lo = min(g0, g1), hi = max(g0, g1);
+    float mn = min(min(raw, min(c0, c1)), min(min(lo.x, lo.y), min(lo.z, lo.w)));
+    float mx = max(max(raw, max(c0, c1)), max(max(hi.x, hi.y), max(hi.z, hi.w)));
     frag = vec2(mix(raw, clamp(h.r, mn - CX_AO_CLAMP_PAD, mx + CX_AO_CLAMP_PAD), w), dist);
 }
