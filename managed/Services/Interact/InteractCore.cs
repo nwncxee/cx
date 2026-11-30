@@ -83,18 +83,37 @@ internal static class InteractCore
     {
         IReadOnlyList<Thing> things = world.Things;
         state.Tried.RemoveWhere(id => Find(things, id) == null);
+        state.Cycled.RemoveWhere(id => Find(things, id) == null);
+        if (state.LastPicked != TypingSignal.ObjectInvalid && Find(things, state.LastPicked) == null)
+            state.LastPicked = TypingSignal.ObjectInvalid;
         refused = false;
         if ((Find(things, world.Crosshair) ?? Find(things, world.Lock)) is { } pointed)
         {
             Thing? taken = PassedOver(pointed, state) ? null : Pointed(key, pointed, world.Player);
             refused = taken == null;
-            if (taken is { } t) Record(t, state);
+            if (taken is { } t) Record(t, state, cycle: false);
             return taken;
         }
+        if (Scan(key, things, world, state, skipCycled: true, skipId: TypingSignal.ObjectInvalid) is { } fresh)
+        {
+            Record(fresh, state, cycle: true);
+            return fresh;
+        }
+        if (state.Cycled.Count == 0) return null;
+        Thing? wrapped = Scan(key, things, world, state, skipCycled: false, skipId: state.LastPicked)
+                         ?? Scan(key, things, world, state, skipCycled: false, skipId: TypingSignal.ObjectInvalid);
+        if (wrapped is not { } next) return null;
+        state.Cycled.Clear();
+        Record(next, state, cycle: true);
+        return next;
+    }
+
+    private static Thing? Scan(InteractKey key, IReadOnlyList<Thing> things, IInteractWorld world, InteractState state, bool skipCycled, uint skipId)
+    {
         foreach (InteractKey rule in Rules)
         {
             if (key == InteractKey.Interact ? !InInteract(rule) : key != rule) continue;
-            if (Nearest(rule, things, world, state) is { } t) return t;
+            if (Nearest(rule, things, world, state, skipCycled, skipId) is { } t) return t;
         }
         return null;
     }
@@ -136,9 +155,9 @@ internal static class InteractCore
         _ => false,
     };
 
-    /// <summary>The nearest object of <paramref name="things"/> in reach and in sight that <paramref name="rule"/> takes. A locked winner, an
-    /// item or a creature asked to talk is recorded as tried and passed over after that.</summary>
-    private static Thing? Nearest(InteractKey rule, IReadOnlyList<Thing> things, IInteractWorld world, InteractState state)
+    /// <summary>The nearest object of <paramref name="things"/> in reach and in sight that <paramref name="rule"/> takes,
+    /// optionally skipping objects already acted on in the current cycle or <paramref name="skipId"/>.</summary>
+    private static Thing? Nearest(InteractKey rule, IReadOnlyList<Thing> things, IInteractWorld world, InteractState state, bool skipCycled, uint skipId)
     {
         int best = -1;
         float bestDist = float.MaxValue;
@@ -146,6 +165,7 @@ internal static class InteractCore
         {
             Thing t = things[i];
             if (PassedOver(t, state)) continue;
+            if (t.Id == skipId || (skipCycled && state.Cycled.Contains(t.Id))) continue;
             if (!Qualifies(rule, t)) continue;
             Vector3 at = MeasuredAt(t, world.Player);
             float dist = Vector3.Distance(at, world.Player);
@@ -153,25 +173,29 @@ internal static class InteractCore
             if (dist > reach || dist >= bestDist || !world.Sees(world.Player, at)) continue;
             best = i; bestDist = dist;
         }
-        if (best < 0) return null;
-        Record(things[best], state);
-        return things[best];
+        return best < 0 ? null : things[best];
     }
 
-    /// <summary>Records <paramref name="t"/>, which a press acts on, as tried when it is locked, an item or a creature.</summary>
-    private static void Record(in Thing t, InteractState state)
+    /// <summary>Records <paramref name="t"/>, which a press acts on, as tried when it is locked, an item or a creature,
+    /// and in the current nearby cycle when <paramref name="cycle"/> is set.</summary>
+    private static void Record(in Thing t, InteractState state, bool cycle)
     {
         if (t.Locked || t.Kind is ThingKind.Item or ThingKind.Creature) state.Tried.Add(t.Id);
+        if (cycle) { state.Cycled.Add(t.Id); state.LastPicked = t.Id; }
     }
 
     /// <summary>Whether a press passes over <paramref name="t"/> as tried: a locked object tried while locked, an item
     /// tried once, still on the ground and no longer pending, or a living creature asked to talk that opened no
-    /// conversation. An object read unlocked leaves the tried memory.</summary>
+    /// conversation. An object read unlocked leaves the tried memory and cycle.</summary>
     private static bool PassedOver(in Thing t, InteractState state)
     {
         if (t.Kind == ThingKind.Item) return !t.Pending && state.Tried.Contains(t.Id);
         if (t.Kind == ThingKind.Creature && !t.Dead) return state.Tried.Contains(t.Id);
-        if (!t.Locked) state.Tried.Remove(t.Id);
+        if (!t.Locked && state.Tried.Remove(t.Id))
+        {
+            state.Cycled.Remove(t.Id);
+            if (state.LastPicked == t.Id) state.LastPicked = TypingSignal.ObjectInvalid;
+        }
         return t.Locked && state.Tried.Contains(t.Id);
     }
 

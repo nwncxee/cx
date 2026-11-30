@@ -17,6 +17,11 @@ internal sealed class InteractState
     /// <summary>The locked objects, items and creatures an Interact press tried: a locked one is passed over until it
     /// reads unlocked, an item while it lies on the ground, a creature until it opens a conversation.</summary>
     internal readonly HashSet<uint> Tried = new();
+    /// <summary>Objects already acted on in the current nearby cycle, so repeated presses move on to other objects
+    /// in range before wrapping around.</summary>
+    internal readonly HashSet<uint> Cycled = new();
+    /// <summary>The last object picked by a nearby scan, avoided on wrap-around when another object qualifies.</summary>
+    internal uint LastPicked = TypingSignal.ObjectInvalid;
     /// <summary>Whether the world has the feedback sound's resref, as the last edit or press found it; null until one
     /// looked.</summary>
     internal bool? SoundFound;
@@ -52,6 +57,8 @@ internal static class InteractInput
         IInteractWorld? was = S.World;
         S.World = world;
         S.Tried.Clear();
+        S.Cycled.Clear();
+        S.LastPicked = TypingSignal.ObjectInvalid;
         S.SoundFound = null;
         S.Held = S.HeldThroughLoad = 0;
         if (world != null) { KeysChanged(); UiHost.AddChordConsumer(Chord); }
@@ -120,10 +127,20 @@ internal static class InteractInput
 
     /// <summary>A conversation opened with <paramref name="id"/>, in CX's window or the game's own: it is no longer passed
     /// over. A creature that only speaks a line over its head opens none, so it stays tried.</summary>
-    internal static void ConversationOpened(uint id) => S.Tried.Remove(id);
+    internal static void ConversationOpened(uint id)
+    {
+        S.Tried.Remove(id);
+        S.Cycled.Remove(id);
+        if (S.LastPicked == id) S.LastPicked = TypingSignal.ObjectInvalid;
+    }
 
     /// <summary>The player arrived in an area and it finished loading.</summary>
-    internal static void AreaLoaded() => S.HeldThroughLoad = S.Held;
+    internal static void AreaLoaded()
+    {
+        S.HeldThroughLoad = S.Held;
+        S.Cycled.Clear();
+        S.LastPicked = TypingSignal.ObjectInvalid;
+    }
 
     /// <summary>A key came up: an SDL key code from WinMessageHandler.</summary>
     internal static void KeyUp(int code)

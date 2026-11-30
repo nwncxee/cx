@@ -43,13 +43,15 @@ internal static class LootEdges
             }
             {
                 var w = InteractWorldDouble.Install();
-                uint bag = w.Bag(3f, locked: true); w.Corpse(6f);
+                uint bag = w.Bag(3f, locked: true);
                 w.Press('F');
                 w.Change(bag, t => { t.Locked = false; return t; });
                 w.Press('F');
                 w.Change(bag, t => { t.Locked = true; return t; });
                 w.Press('F');
-                check.Expect(w.Did(bag, bag, bag), $"a bag read unlocked leaves the tried memory, so relocked it is tried afresh: {w.Seen}");            }
+                w.Press('F');
+                check.Expect(w.Did(bag, bag, bag), $"a bag read unlocked leaves the tried memory, so relocked it is tried once afresh: {w.Seen}");
+            }
             {
                 var w = InteractWorldDouble.Install();
                 uint bag = w.Bag(10f);

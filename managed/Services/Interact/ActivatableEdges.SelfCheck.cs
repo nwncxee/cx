@@ -131,6 +131,43 @@ internal static class ActivatableEdges
                 InteractKnobs.Range.Set(-3f);
                 check.Expect(InteractKnobs.Range.V == 0f, $"range clamps at 0m min ({InteractKnobs.Range.V})");
             }
+            {
+                var w = InteractWorldDouble.Install();
+                uint a = w.Chest(2f), b = w.Chest(4f), c = w.Chest(6f);
+                w.Press('F'); w.Press('F'); w.Press('F'); w.Press('F');
+                check.Expect(w.Did(a, b, c, a), $"repeated presses cycle through new activatables before wrapping: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                uint a = w.Chest(2f), b = w.Chest(4f);
+                w.Press('F');
+                w.Press('F');
+                w.Change(a, t => { t.Pos = new System.Numerics.Vector3(5f, 0f, 0f); return t; });
+                w.Change(b, t => { t.Pos = new System.Numerics.Vector3(1f, 0f, 0f); return t; });
+                w.Press('F');
+                check.Expect(w.Did(a, b, a), $"wrap-around avoids re-queuing the last object even when it is now closer: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                uint bag = w.Bag(2f), door = w.Door(4f), chest = w.Chest(6f);
+                w.Press('F'); w.Press('F'); w.Press('F'); w.Press('F');
+                check.Expect(w.Did(bag, door, chest, bag), $"repeated presses cycle across rules before wrapping: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                uint only = w.Chest(2f);
+                w.Press('F'); w.Press('F');
+                check.Expect(w.Did(only, only), $"when nothing else is in range, a second press acts on the same object: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.DoorKey.Set("O");
+                uint a = w.Chest(2f), b = w.Chest(4f);
+                w.Press('F');
+                w.Press('O');
+                w.Press('F');
+                check.Expect(w.Did(a, b), $"a single-rule press that finds nothing does not reset the cycle: {w.Seen}");
+            }
         }
         finally
         {
