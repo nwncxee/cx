@@ -1,0 +1,298 @@
+//! Embedded client-build table loader, active-build lock, and O(1) layout/symbol offset cache.
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
+
+use cx_core::client_builds::{ParsedBuild, find_build_index, parse_build_tsv};
+
+use crate::engine_gen::{EMBEDDED_BUILDS, LAYOUT_META, LayoutId, SYM_META, SymId};
+use crate::platform::{ImageIdentity, detect_image_identity};
+
+/// Resolved offset, RVA, LVA, and build-rot table for the running client binary.
+pub struct BuildRegistry {
+    pub builds: Vec<ParsedBuild>,
+    pub current_index: Option<usize>,
+    pub identity: ImageIdentity,
+    offsets: Vec<i32>,
+    offsets_opt: Vec<(Option<i32>, Option<i32>)>,
+    rvas: Vec<i32>,
+    lvas: Vec<i32>,
+    pub unresolved_win_count: usize,
+    pub missing_os_count: usize,
+}
+
+impl BuildRegistry {
+    /// Load all embedded `Builds/*.tsv` tables and resolve against `identity`.
+    pub fn from_embedded_with_id(identity: ImageIdentity) -> Self {
+        Self::from_sources_with_id(EMBEDDED_BUILDS, identity)
+    }
+
+    /// Load build TSVs from `(resource_name, content)` pairs and resolve against `identity`.
+    pub fn from_sources_with_id(sources: &[(&str, &str)], identity: ImageIdentity) -> Self {
+        let mut builds: Vec<ParsedBuild> = sources
+            .iter()
+            .map(|(res, text)| parse_build_tsv(text.as_bytes(), res.as_bytes()))
+            .collect();
+        builds.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let is_win = cfg!(target_os = "windows");
+        let current_index = find_build_index(&builds, is_win, identity.key.as_bytes());
+
+        let mut offsets = vec![0i32; LayoutId::COUNT];
+        let mut offsets_opt = vec![(None, None); LayoutId::COUNT];
+        let mut rvas = vec![0i32; SymId::COUNT];
+        let mut lvas = vec![0i32; SymId::COUNT];
+        let mut unresolved_win_count = 0usize;
+        let mut missing_os_count = 0usize;
+
+        if let Some(b) = current_index.map(|idx| &builds[idx]) {
+            let mut off_idx: Vec<usize> = (0..b.offsets.len()).collect();
+            off_idx.sort_by(|&a, &c| {
+                b.offsets[a]
+                    .class_name
+                    .cmp(&b.offsets[c].class_name)
+                    .then_with(|| b.offsets[a].field_name.cmp(&b.offsets[c].field_name))
+            });
+
+            for (i, meta) in LAYOUT_META.iter().enumerate() {
+                let target = (meta.class_name.as_bytes(), meta.field_name.as_bytes());
+                let found = off_idx
+                    .binary_search_by(|&idx| {
+                        let e = &b.offsets[idx];
+                        (e.class_name.as_slice(), e.field_name.as_slice()).cmp(&target)
+                    })
+                    .ok()
+                    .map(|pos| &b.offsets[off_idx[pos]]);
+                let (lin, win) = found.map(|e| (e.linux, e.windows)).unwrap_or((None, None));
+                offsets_opt[i] = (lin, win);
+                let mine = if is_win { win } else { lin };
+                if win.is_none() {
+                    unresolved_win_count += 1;
+                }
+                if mine.is_none() {
+                    missing_os_count += 1;
+                }
+                offsets[i] = mine.unwrap_or(0);
+            }
+
+            let mut rva_idx: Vec<usize> = (0..b.rvas.len()).collect();
+            rva_idx.sort_by(|&a, &c| b.rvas[a].name.cmp(&b.rvas[c].name));
+            let mut lva_idx: Vec<usize> = (0..b.lvas.len()).collect();
+            lva_idx.sort_by(|&a, &c| b.lvas[a].name.cmp(&b.lvas[c].name));
+
+            for (i, meta) in SYM_META.iter().enumerate() {
+                let lname = meta.linux_name.as_bytes();
+                if let Ok(pos) = rva_idx.binary_search_by(|&idx| b.rvas[idx].name.as_slice().cmp(lname)) {
+                    rvas[i] = b.rvas[rva_idx[pos]].value;
+                }
+                if let Ok(pos) = lva_idx.binary_search_by(|&idx| b.lvas[idx].name.as_slice().cmp(lname)) {
+                    lvas[i] = b.lvas[lva_idx[pos]].value;
+                }
+            }
+        } else {
+            if is_win {
+                missing_os_count = LAYOUT_META.len();
+            } else {
+                missing_os_count = LAYOUT_META.len();
+            }
+            unresolved_win_count = LAYOUT_META.len();
+        }
+
+        Self {
+            builds,
+            current_index,
+            identity,
+            offsets,
+            offsets_opt,
+            rvas,
+            lvas,
+            unresolved_win_count,
+            missing_os_count,
+        }
+    }
+
+    #[inline]
+    pub fn current(&self) -> Option<&ParsedBuild> {
+        self.current_index.map(|idx| &self.builds[idx])
+    }
+
+    #[inline]
+    pub fn is_key_ok(&self) -> bool {
+        self.current_index.is_some()
+    }
+
+    #[inline]
+    pub fn offset(&self, id: LayoutId) -> isize {
+        self.offsets[id as usize] as isize
+    }
+
+    #[inline]
+    pub fn offset_pair(&self, id: LayoutId) -> (Option<i32>, Option<i32>) {
+        self.offsets_opt[id as usize]
+    }
+
+    #[inline]
+    pub fn rva(&self, id: SymId) -> i32 {
+        self.rvas[id as usize]
+    }
+
+    #[inline]
+    pub fn lva(&self, id: SymId) -> i32 {
+        self.lvas[id as usize]
+    }
+
+    /// Look up raw active-OS offset by `(class_name, field_name)` matching `ClientBuilds.Offset`.
+    pub fn offset_by_name(&self, cls: &[u8], field: &[u8]) -> (Option<i32>, Option<i32>) {
+        let Some(b) = self.current() else {
+            return (None, None);
+        };
+        for e in &b.offsets {
+            if e.class_name.as_slice() == cls && e.field_name.as_slice() == field {
+                return (e.linux, e.windows);
+            }
+        }
+        (None, None)
+    }
+
+    pub fn rva_by_name(&self, linux: &[u8]) -> i32 {
+        let Some(b) = self.current() else {
+            return 0;
+        };
+        for e in &b.rvas {
+            if e.name.as_slice() == linux {
+                return e.value;
+            }
+        }
+        0
+    }
+
+    pub fn lva_by_name(&self, linux: &[u8]) -> i32 {
+        let Some(b) = self.current() else {
+            return 0;
+        };
+        for e in &b.lvas {
+            if e.name.as_slice() == linux {
+                return e.value;
+            }
+        }
+        0
+    }
+
+    pub fn known_summary(&self) -> String {
+        if self.builds.is_empty() {
+            return String::from("none");
+        }
+        let is_win = cfg!(target_os = "windows");
+        let mut out = String::new();
+        for (idx, b) in self.builds.iter().enumerate() {
+            if idx > 0 {
+                out.push_str(", ");
+            }
+            let name = core::str::from_utf8(&b.name).unwrap_or("");
+            let key_bytes = if is_win { &b.windows_key } else { &b.linux_key };
+            let key = core::str::from_utf8(key_bytes).unwrap_or("");
+            out.push_str(name);
+            out.push_str(" (");
+            out.push_str(key);
+            out.push(')');
+        }
+        out
+    }
+
+    pub fn current_name(&self) -> &str {
+        self.current()
+            .and_then(|b| core::str::from_utf8(&b.name).ok())
+            .unwrap_or("")
+    }
+
+    pub fn current_stamp(&self) -> u32 {
+        self.current().map(|b| b.stamp).unwrap_or(0)
+    }
+}
+
+static GLOBAL_STATE: AtomicU8 = AtomicU8::new(0);
+static GLOBAL_PTR: AtomicPtr<BuildRegistry> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Lazily initialized singleton build registry safe before `ServiceHost.Run()`.
+pub fn global() -> &'static BuildRegistry {
+    if GLOBAL_STATE.load(Ordering::Acquire) == 2 {
+        return unsafe { &*GLOBAL_PTR.load(Ordering::Acquire) };
+    }
+    if GLOBAL_STATE
+        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        let reg = Box::into_raw(Box::new(BuildRegistry::from_embedded_with_id(
+            detect_image_identity(),
+        )));
+        GLOBAL_PTR.store(reg, Ordering::Release);
+        GLOBAL_STATE.store(2, Ordering::Release);
+        return unsafe { &*reg };
+    }
+    while GLOBAL_STATE.load(Ordering::Acquire) != 2 {
+        core::hint::spin_loop();
+    }
+    unsafe { &*GLOBAL_PTR.load(Ordering::Acquire) }
+}
+
+/// Active-OS byte offset of `id`, or `0` if unresolved or no matching build.
+#[inline]
+pub fn offset(id: LayoutId) -> isize {
+    global().offset(id)
+}
+
+#[inline]
+pub fn rva(id: SymId) -> i32 {
+    global().rva(id)
+}
+
+#[inline]
+pub fn lva(id: SymId) -> i32 {
+    global().lva(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_embedded_build_tables_and_matches_key() {
+        assert!(!EMBEDDED_BUILDS.is_empty());
+        let id = ImageIdentity {
+            key: String::from(if cfg!(target_os = "windows") {
+                "29431F05E0F2461A8BECCFC9E80D8F271"
+            } else {
+                "3e2500a82e0c32008d24c3e74bbff3021da5e1b7"
+            }),
+            image_lo: 0x0040_0000,
+            image_hi: 0x0400_0000,
+            pe_stamp: 0x68E4_08BC,
+            base: 0x0040_0000,
+        };
+        #[cfg(not(miri))]
+        let reg = BuildRegistry::from_embedded_with_id(id);
+        #[cfg(miri)]
+        let reg = BuildRegistry::from_sources_with_id(
+            &[(
+                "builds/8193.37-17.tsv",
+                "name\t8193.37-17\n\
+                 linux\t3e2500a82e0c32008d24c3e74bbff3021da5e1b7\n\
+                 windows\t29431F05E0F2461A8BECCFC9E80D8F271\n\
+                 stamp\t0x68e408bc\n\
+                 offset\tCClientExoApp\tinternal\t0x8\t0x8\n",
+            )],
+            id,
+        );
+        assert!(reg.is_key_ok());
+        assert_eq!(reg.current_name(), "8193.37-17");
+        assert_eq!(reg.current_stamp(), 0x68E4_08BC);
+        assert!(reg.current().unwrap().errors.is_empty());
+        let app_off = reg.offset(LayoutId::ExoAppInternal);
+        assert!(app_off > 0);
+        #[cfg(not(miri))]
+        assert_eq!(reg.missing_os_count, 0);
+    }
+}

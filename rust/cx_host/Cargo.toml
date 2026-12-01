@@ -1,0 +1,19 @@
+[package]
+name = "cx_host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "cx_host"
+path = "src/lib.rs"
+
+[features]
+native-funchook = []
+
+[dependencies]
+cx_core = { path = "../cx_core" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(miri)'] }

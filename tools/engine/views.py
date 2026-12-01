@@ -245,6 +245,9 @@ def main():
         OUT.write_text(text)
         print(f'>> wrote {OUT.relative_to(ROOT)} ({len(classes)} views, {len(fns)} functions)')
 
+    import rust_views
+    rust_views.generate(ROOT)
+
 
 if __name__ == '__main__':
     main()

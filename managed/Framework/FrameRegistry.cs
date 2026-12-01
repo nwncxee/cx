@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
@@ -16,84 +18,92 @@ public enum FramePhase
 }
 
 /// <summary>
-/// The frame roll-call (ADR 0014): a service joins the frame at <c>Initialize</c> instead of the host hardcoding a
-/// call, so the framework names no service. Zero-alloc per frame, because this runs inside the present where a GC
-/// pause is a visible stutter: <see cref="Seal"/> flattens the lists to arrays once and nothing after it allocates.
-/// Priority orders the walk (low first, ties by registration), and a registration after Seal is refused and logged.
+/// The 3-phase frame roll-call backed by the verified Rust host frame planner, flattening managed
+/// delegates at <see cref="Seal"/> so native and managed participants run with zero per-frame allocation.
 /// </summary>
-public sealed class FrameRegistry
+public sealed unsafe class FrameRegistry
 {
     /// <summary>The live registry the frame host walks. Services register onto this one.</summary>
     public static readonly FrameRegistry Global = new();
 
-    private const int PhaseCount = 3;
-    private readonly List<(int Priority, int Seq, Action Run, string Name)>[] _pending =
-        new List<(int, int, Action, string)>[PhaseCount];
-    private readonly Action[][] _sealed = new Action[PhaseCount][];
-    private int _seq;
-    private bool _isSealed;
+    private nint _rust = RustHost.FrameCreate();
+    private readonly List<Action> _managed = new();
+    private Action[] _managedArr = Array.Empty<Action>();
 
-    public FrameRegistry()
+    [ThreadStatic]
+    private static Action[]? _activeCallbacks;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void DispatchManaged(nuint slot) => _activeCallbacks![(int)slot]();
+
+    ~FrameRegistry()
     {
-        for (int i = 0; i < PhaseCount; i++) _pending[i] = new List<(int, int, Action, string)>();
+        if (_rust != 0)
+        {
+            RustHost.FrameDestroy(_rust);
+            _rust = 0;
+        }
     }
 
     /// <summary>True once <see cref="Seal"/> has run and the walk is live.</summary>
-    public bool Sealed => _isSealed;
+    public bool Sealed => _rust != 0 && RustHost.FrameIsSealed(_rust);
 
     /// <summary>Join the frame. <paramref name="priority"/> orders the phase, low first; ties keep registration
-    /// order. Returns false (and logs) if the registry is already sealed -- the frame is running by then and a
-    /// late join would either race the walk or be silently ignored.</summary>
+    /// order. Returns false (and logs) if already sealed.</summary>
     public bool Register(FramePhase phase, int priority, Action run, string name, ExtenderLog? log = null)
     {
-        if (_isSealed)
+        if (Sealed)
         {
             log?.Info($"FrameRegistry: '{name}' registered after Seal -- refused (the frame is already live)");
             return false;
         }
-        _pending[(int)phase].Add((priority, _seq++, run, name));
+        nuint slot = (nuint)_managed.Count;
+        if (!RustHost.FrameRegisterManaged(_rust, (nuint)phase, priority, slot, name))
+            return false;
+        _managed.Add(run);
         return true;
     }
 
-    /// <summary>Flatten the registrations to the arrays <see cref="Run"/> walks. Called once, before the
-    /// present hook is committed. Sorting allocates; that is init-time and deliberate.</summary>
+    /// <summary>Register a native unmanaged participant onto the frame scheduler.</summary>
+    internal bool RegisterNative(FramePhase phase, int priority, nint fnPtr, nuint ctx, string name, ExtenderLog? log = null)
+    {
+        if (Sealed)
+        {
+            log?.Info($"FrameRegistry: '{name}' registered after Seal -- refused (the frame is already live)");
+            return false;
+        }
+        return RustHost.FrameRegisterNative(_rust, (nuint)phase, priority, fnPtr, ctx, name);
+    }
+
+    /// <summary>Flatten registrations to immutable sealed buffers so subsequent walks allocate nothing.</summary>
     public void Seal()
     {
-        for (int p = 0; p < PhaseCount; p++)
-        {
-            var list = _pending[p];
-            list.Sort((a, b) => a.Priority != b.Priority ? a.Priority.CompareTo(b.Priority) : a.Seq.CompareTo(b.Seq));
-            var arr = new Action[list.Count];
-            for (int i = 0; i < arr.Length; i++) arr[i] = list[i].Run;
-            _sealed[p] = arr;
-        }
-        _isSealed = true;
+        if (Sealed) return;
+        _managedArr = _managed.ToArray();
+        RustHost.FrameSeal(_rust);
     }
 
-    /// <summary>Run a phase. Hot: indexed walk over cached delegates, no enumerator, no closure, no allocation.
-    /// A participant that throws would take the present down, so participants own their own guards -- the walk
-    /// deliberately does not try/catch per call (that is a per-frame cost for an init-time bug).</summary>
+    /// <summary>Run a phase with zero per-frame allocation across native and managed entries.</summary>
     public void Run(FramePhase phase)
     {
-        Action[]? a = _sealed[(int)phase];
-        if (a == null) return;
-        for (int i = 0; i < a.Length; i++) a[i]();
+        if (_rust == 0) return;
+        Action[]? prev = _activeCallbacks;
+        _activeCallbacks = _managedArr;
+        try
+        {
+            RustHost.FrameRun(_rust, (nuint)phase, (nint)(delegate* unmanaged[Cdecl]<nuint, void>)&DispatchManaged);
+        }
+        finally
+        {
+            _activeCallbacks = prev;
+        }
     }
 
-    /// <summary>The registered participants of a phase, in walk order. For diagnostics and
-    /// <see cref="SelfCheck"/>; allocates, so never call it from a frame.</summary>
+    /// <summary>The registered participants of a phase, in walk order. For diagnostics and <see cref="SelfCheck"/>.</summary>
     public IReadOnlyList<string> Names(FramePhase phase)
-    {
-        var list = _pending[(int)phase];
-        var outp = new List<string>(list.Count);
-        var sorted = new List<(int Priority, int Seq, Action Run, string Name)>(list);
-        sorted.Sort((a, b) => a.Priority != b.Priority ? a.Priority.CompareTo(b.Priority) : a.Seq.CompareTo(b.Seq));
-        foreach (var e in sorted) outp.Add(e.Name);
-        return outp;
-    }
+        => _rust == 0 ? Array.Empty<string>() : RustHost.FrameOrderedNames(_rust, (nuint)phase);
 
-    /// <summary>Walk order under priority and ties, the post-seal refusal, and the acceptance criterion the
-    /// ticket states but nothing else can prove off-device: the sealed walk allocates nothing.</summary>
+    /// <summary>Walk order under priority and ties, the post-seal refusal, and zero-alloc sealed walk.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     public static void SelfCheck(ExtenderLog log)
     {
@@ -101,11 +111,10 @@ public sealed class FrameRegistry
 
         var r = new FrameRegistry();
         var order = new List<string>();
-        // Registered out of order on purpose: alphabetical service discovery is exactly what priority fixes.
         r.Register(FramePhase.PostPresent, 20, () => order.Add("c"), "c");
         r.Register(FramePhase.PostPresent, 0, () => order.Add("a"), "a");
         r.Register(FramePhase.PostPresent, 10, () => order.Add("b"), "b");
-        r.Register(FramePhase.PostPresent, 10, () => order.Add("b2"), "b2");   // tie -> registration order
+        r.Register(FramePhase.PostPresent, 10, () => order.Add("b2"), "b2");
         r.Register(FramePhase.Start, 0, () => order.Add("start"), "start");
         r.Register(FramePhase.PrePresent, 0, () => order.Add("pre"), "pre");
 
@@ -122,16 +131,13 @@ public sealed class FrameRegistry
         r.Run(FramePhase.Start);
         check.Expect(string.Join(",", order) == "start", "and the refused participant never runs");
 
-        // An empty phase on an unsealed registry must be a no-op, not a null deref.
         var empty = new FrameRegistry();
         empty.Run(FramePhase.Start);
 
-        // AC: "nothing allocates in the per-frame walk". Participants that themselves allocate would mask this,
-        // so the measured walk uses do-nothing statics.
         var quiet = new FrameRegistry();
         for (int i = 0; i < 4; i++) quiet.Register(FramePhase.PrePresent, i, Nop, "nop");
         quiet.Seal();
-        quiet.Run(FramePhase.PrePresent);   // JIT/first-call warmup outside the measurement
+        quiet.Run(FramePhase.PrePresent);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++) quiet.Run(FramePhase.PrePresent);
         long delta = GC.GetAllocatedBytesForCurrentThread() - before;

@@ -11,4 +11,12 @@ name = "cx_ffi"
 version = "0.1.0"
 dependencies = [
  "cx_core",
+ "cx_host",
+]
+
+[[package]]
+name = "cx_host"
+version = "0.1.0"
+dependencies = [
+ "cx_core",
 ]

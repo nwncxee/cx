@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace CX.Framework;
@@ -8,7 +8,7 @@ namespace CX.Framework;
 /// calls <see cref="Commit"/> once, after all services are up. Pass the LINUX (Itanium)
 /// mangled name (<c>./sym.sh -m &lt;name&gt;</c>); SymbolMap maps it to the running client.
 /// </summary>
-public sealed class HookService : IDisposable
+public sealed unsafe class HookService : IDisposable
 {
     private const string Lib = "funchook";
 
@@ -19,15 +19,47 @@ public sealed class HookService : IDisposable
     [DllImport(Lib)] private static extern int funchook_destroy(IntPtr fh);
     [DllImport(Lib)] private static extern int funchook_set_debug_file([MarshalAs(UnmanagedType.LPStr)] string name);
 
+    private const int ErrDuplicateTarget = -3; // not-an-offset: HookPlanErr::DuplicateTarget
+    private const int ErrSingleOwnerConflict = -4; // not-an-offset: HookPlanErr::SingleOwnerConflict
+
     private readonly ExtenderLog _log;
-    private readonly IntPtr _fh;
+    private nint _rust;
     private bool _committed;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static nint FhCreate() => funchook_create();
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static int FhPrepare(nint fh, nuint* target, nuint hook)
+    {
+        IntPtr t = (IntPtr)(long)*target;
+        int rc = funchook_prepare(fh, ref t, (IntPtr)(long)hook);
+        *target = (nuint)(long)t;
+        return rc;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static int FhInstall(nint fh, int flags) => funchook_install(fh, flags);
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static int FhUninstall(nint fh, int flags) => funchook_uninstall(fh, flags);
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static int FhDestroy(nint fh) => funchook_destroy(fh);
 
     public HookService(ExtenderLog log)
     {
         _log = log;
         FollowLogs();
-        _fh = funchook_create();
+        var api = new RustHost.FunchookApi
+        {
+            Create = (nint)(delegate* unmanaged[Cdecl]<nint>)&FhCreate,
+            Prepare = (nint)(delegate* unmanaged[Cdecl]<nint, nuint*, nuint, int>)&FhPrepare,
+            Install = (nint)(delegate* unmanaged[Cdecl]<nint, int, int>)&FhInstall,
+            Uninstall = (nint)(delegate* unmanaged[Cdecl]<nint, int, int>)&FhUninstall,
+            Destroy = (nint)(delegate* unmanaged[Cdecl]<nint, int>)&FhDestroy,
+        };
+        _rust = RustHost.HooksCreate(in api);
         SelfCheckGuard.Run("HookService.SelfCheck", log, () => SelfCheck(log));
     }
 
@@ -42,41 +74,22 @@ public sealed class HookService : IDisposable
         funchook_set_debug_file(Path.Combine(logs, "funchook.log"));
     }
 
-    private readonly Dictionary<IntPtr, string> _prepared = new();
-    private readonly Dictionary<IntPtr, List<Link>> _chains = new();
-    private int _seq;
-
-    /// <summary>One subscriber of a chained target. <see cref="Slot"/> holds the pointer that
-    /// subscriber calls through: the next-lower handler, or the trampoline for the bottom layer.</summary>
-    private readonly struct Link(int priority, int seq, IntPtr handler, IntPtr slot)
-    {
-        public readonly int Priority = priority;
-        public readonly int Seq = seq;
-        public readonly IntPtr Handler = handler;
-        public readonly IntPtr Slot = slot;
-    }
-
     /// <summary>
     /// Hooks <paramref name="linux"/> with <paramref name="handler"/> (a pointer to an
     /// [UnmanagedCallersOnly] static matching the target ABI) as its ONLY owner. Returns the trampoline
-    /// (the original) to call through, or Zero if the symbol didn't resolve or is already taken.
-    /// Symbols with more than one consumer use <see cref="Chain"/>.
     /// </summary>
     public IntPtr Install(string linux, IntPtr handler)
     {
         IntPtr target = SymbolMap.Resolve(linux, _log);
         if (target == IntPtr.Zero) return IntPtr.Zero;
 
-        // funchook does NOT detect duplicate targets: a second prepare's install overwrites the first
-        // patch and silently orphans the first handler (this once killed the part-draw capture). One
-        // owner per function; co-consumers use Chain instead.
-        if (_chains.ContainsKey(target) || !_prepared.TryAdd(target, linux))
+        nint res = RustHost.HooksInstallAt(_rust, target, handler, out int rc);
+        if ((long)res < 0)
         {
-            _log.Info($"hook: DUPLICATE target refused for {linux} -- already prepared; use Chain instead");
+            if ((long)res == ErrDuplicateTarget)
+                _log.Info($"hook: DUPLICATE target refused for {linux} -- already prepared; use Chain instead");
             return IntPtr.Zero;
         }
-
-        int rc = funchook_prepare(_fh, ref target, handler); // target -> trampoline on success
         if (rc != 0)
         {
             _log.Info($"hook: prepare failed (rc={rc}): {linux}");
@@ -84,7 +97,7 @@ public sealed class HookService : IDisposable
         }
 
         _log.Info($"hook: prepared {linux}");
-        return target;
+        return res;
     }
 
     /// <summary>
@@ -94,105 +107,73 @@ public sealed class HookService : IDisposable
     public IntPtr InstallAt(IntPtr target, IntPtr handler, string label)
     {
         if (target == IntPtr.Zero) return IntPtr.Zero;
-        if (_chains.ContainsKey(target) || !_prepared.TryAdd(target, label))
+        nint res = RustHost.HooksInstallAt(_rust, target, handler, out int rc);
+        if ((long)res < 0)
         {
-            _log.Info($"hook: DUPLICATE target refused for {label} -- already prepared");
+            if ((long)res == ErrDuplicateTarget)
+                _log.Info($"hook: DUPLICATE target refused for {label} -- already prepared");
             return IntPtr.Zero;
         }
-        int rc = funchook_prepare(_fh, ref target, handler);
         if (rc != 0)
         {
             _log.Info($"hook: prepare failed (rc={rc}): {label}");
             return IntPtr.Zero;
         }
         _log.Info($"hook: prepared {label}");
-        return target;
+        return res;
     }
 
     /// <summary>
     /// Subscribes <paramref name="handler"/> to <paramref name="linux"/> alongside other subscribers, highest
-    /// <paramref name="priority"/> outermost. Returns a slot the caller keeps and calls through at runtime
-    /// (<c>*slot</c> = the next-lower subscriber, or the original at the bottom); not calling it swallows the call
-    /// below. Null if the symbol did not resolve. The slot is filled at <see cref="Commit"/>: never deref it before.
+    /// <paramref name="priority"/> outermost. Returns a slot the caller calls through at runtime.
     /// </summary>
-    public unsafe IntPtr* Chain(string linux, IntPtr handler, int priority)
+    public IntPtr* Chain(string linux, IntPtr handler, int priority)
     {
         IntPtr target = SymbolMap.Resolve(linux, _log);
         if (target == IntPtr.Zero) return null;
 
-        if (_prepared.ContainsKey(target))
+        IntPtr* slot = RustHost.HooksChainAt(_rust, target, handler, priority, out int layer);
+        if (slot == null)
         {
-            _log.Info($"hook: chain refused for {linux} -- target already has a single Install() owner");
+            if (layer == ErrSingleOwnerConflict)
+                _log.Info($"hook: chain refused for {linux} -- target already has a single Install() owner");
             return null;
         }
-
-        if (!_chains.TryGetValue(target, out var links)) _chains[target] = links = new List<Link>();
-        // Never freed: slots live as long as the hooks do, and hot handlers deref them every frame.
-        IntPtr* slot = (IntPtr*)NativeMemory.AllocZeroed((nuint)sizeof(IntPtr));
-        links.Add(new Link(priority, _seq++, handler, (IntPtr)slot));
-        _log.Info($"hook: chained {linux} at priority {priority} (layer {links.Count})");
+        _log.Info($"hook: chained {linux} at priority {priority} (layer {layer})");
         return slot;
     }
 
-    /// <summary>Highest priority first; equal priorities keep subscription order.</summary>
-    private static void Order(List<Link> links) =>
-        links.Sort((a, b) => a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority)
-                                                      : a.Seq.CompareTo(b.Seq));
-
-    /// <summary>Each layer's slot points at the next layer down; the bottom one at the trampoline.</summary>
-    private static unsafe void Wire(List<Link> links, IntPtr tramp)
-    {
-        for (int i = 0; i < links.Count; i++)
-            *(IntPtr*)links[i].Slot = i + 1 < links.Count ? links[i + 1].Handler : tramp;
-    }
-
     /// <summary>Order + slot wiring check (the part that has no runtime symbol to lean on).</summary>
-    public static unsafe void SelfCheck(ExtenderLog log)
+    public static void SelfCheck(ExtenderLog log)
     {
         IntPtr* slots = stackalloc IntPtr[3];
-        var links = new List<Link>
-        {
-            new(10, 0, (IntPtr)0xA0, (IntPtr)(slots + 0)),
-            new(90, 1, (IntPtr)0xB0, (IntPtr)(slots + 1)),
-            new(90, 2, (IntPtr)0xC0, (IntPtr)(slots + 2)),
-        };
-        Order(links);
-        Wire(links, (IntPtr)0xEE);
+        RustHost.ChainLink* links = stackalloc RustHost.ChainLink[3];
+        links[0] = new RustHost.ChainLink { Priority = 10, Seq = 0, Handler = 0xA0, SlotAddr = (ulong)(slots + 0) };
+        links[1] = new RustHost.ChainLink { Priority = 90, Seq = 1, Handler = 0xB0, SlotAddr = (ulong)(slots + 1) };
+        links[2] = new RustHost.ChainLink { Priority = 90, Seq = 2, Handler = 0xC0, SlotAddr = (ulong)(slots + 2) };
+        _ = RustHost.HooksOrderAndWire(links, 3, 0xEE);
         bool ok = links[0].Handler == 0xB0 && links[1].Handler == 0xC0 && links[2].Handler == 0xA0
-                  && slots[1] == 0xC0    // 0xB0 (top) calls 0xC0
-                  && slots[2] == 0xA0    // 0xC0 calls 0xA0
-                  && slots[0] == 0xEE;   // 0xA0 (bottom) calls the original
+                  && slots[1] == 0xC0
+                  && slots[2] == 0xA0
+                  && slots[0] == 0xEE;
         log.Info(ok ? "HookService.SelfCheck: passed" : "HookService.SelfCheck: FAILED -- chain order/wiring wrong");
     }
 
     /// <summary>Installs every prepared hook at once. Idempotent.</summary>
-    public unsafe void Commit()
+    public void Commit()
     {
         if (_committed) return;
         _committed = true;
-
-        foreach (var (target, links) in _chains)
-        {
-            Order(links);
-            // One funchook patch per target, pointing at the outermost handler; the rest of the chain is
-            // just slot wiring -- layer i calls layer i+1, and the last one calls the trampoline.
-            IntPtr tramp = target;
-            int prc = funchook_prepare(_fh, ref tramp, links[0].Handler);
-            if (prc != 0)
-            {
-                _log.Info($"hook: chain prepare failed (rc={prc}) for {links.Count} subscribers");
-                continue;
-            }
-            Wire(links, tramp);
-        }
-
-        int rc = funchook_install(_fh, 0);
+        int rc = RustHost.HooksCommit(_rust);
         _log.Info($"hook: install rc={rc}");
     }
 
     public void Dispose()
     {
-        funchook_uninstall(_fh, 0);
-        funchook_destroy(_fh);
+        if (_rust != 0)
+        {
+            RustHost.HooksDestroy(_rust);
+            _rust = 0;
+        }
     }
 }

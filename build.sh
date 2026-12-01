@@ -92,6 +92,10 @@ if [ ! -f build/libcxsig.a ] || [ $MC/monocypher.c -nt build/libcxsig.a ] || [ $
   rm -f build/libcxsig.a && ar rcs build/libcxsig.a build/monocypher.o build/monocypher-ed25519.o
 fi
 
+# Typed engine views (managed/Framework/Engine/Views.g.cs) and Rust host engine codegen (rust/cx_host/src/engine_gen.rs)
+# are generated from EngineLayout*/SymbolMap/Builds BEFORE Cargo builds cx_host.
+python3 tools/engine/views.py
+
 # Verified Rust worker decoders and compute cores (rust/, DirectPInvoke "cxrs"). Cargo targets live under build/
 # so tools/codehash.py never hashes build outputs; cdylib feeds tools/selfcheck/run.sh and tools/rastercheck.
 echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
@@ -134,9 +138,7 @@ fi
 bash tools/ffx/prepare.sh python3 glslang
 bash tools/ffx/build-lib.sh
 
-# The typed engine views (managed/Framework/Engine/Views.g.cs) are generated from EngineLayout's rows;
-# checked in because the Windows builds compile it without running python.
-python3 tools/engine/views.py
+# Typed engine views (Views.g.cs + engine_gen.rs) were already regenerated before the Rust build above.
 
 # CX-192: every rule a script can check is a gate under tools/gates/ (after views.py: the
 # engine-views gate reads the generated members). CI and the Claude Code hook run the same runner.
