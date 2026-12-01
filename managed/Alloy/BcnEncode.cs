@@ -4,122 +4,33 @@ using CX.Framework;
 
 namespace CX.Alloy;
 
-/// <summary>
-/// CPU BC1/BC3 block encoders for the transcode of the engine's uncompressed texture path: bounding-box
-/// endpoints with a 1/16 inset and nearest-palette indices, the stb_dxt family's baseline. BC1 is two RGB565
-/// endpoints little-endian then sixteen 2-bit indices LSB-first; BC3 prepends an eight-byte BC4 alpha block, and
-/// a partial edge block clamp-samples. Cold load path, whatever thread the upload funnel fired on, no allocation.
-/// </summary>
-internal static class BcnEncode
+/// <summary>CPU BC1/BC3 block encoders backed by <c>cxrs</c>: bounding-box endpoints with a 1/16 inset, matte-alpha
+/// exclusion, and nearest-palette indices. Cold load path, no allocation.</summary>
+internal static unsafe class BcnEncode
 {
+    /// <summary>Texels at or below the engine's <c>fAlphaDiscardValue</c> (0.2) stay out of BC1 endpoint fitting.</summary>
+    private const int MatteAlpha = 51;
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_bcn_level_size(uint w, uint h, byte bc3);
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_bcn_encode_level(byte* src, nuint srcLen, uint w, uint h, byte bc3, byte* dst, nuint dstLen);
+
     /// <summary>Encoded byte size of one level: ceil-to-block grid times 8 (BC1) or 16 (BC3).</summary>
     internal static int LevelSize(int w, int h, bool bc3)
-        => ((w + 3) / 4) * ((h + 3) / 4) * (bc3 ? 16 : 8);
+        => w <= 0 || h <= 0 ? 0 : cxrs_bcn_level_size((uint)w, (uint)h, (byte)(bc3 ? 1 : 0));
 
     /// <summary>Encode one RGBA8 level into <paramref name="out"/> (sized by <see cref="LevelSize"/>).</summary>
     internal static void EncodeLevel(ReadOnlySpan<byte> src, int w, int h, bool bc3, Span<byte> @out)
     {
-        ReadOnlySpan<Rgba8> image = MemoryMarshal.Cast<byte, Rgba8>(src);
-        Span<Rgba8> px = stackalloc Rgba8[16];
-        int o = 0;
-        for (int by = 0; by < h; by += 4)
-        for (int bx = 0; bx < w; bx += 4)
-        {
-            for (int y = 0; y < 4; y++)
-            for (int x = 0; x < 4; x++)
-            {
-                // clamp-sample: an edge block repeats its last row/column
-                int sx = bx + x >= w ? w - 1 : bx + x, sy = by + y >= h ? h - 1 : by + y;
-                int at = sy * w + sx, into = y * 4 + x;
-                px[into] = image[at];
-            }
-            if (bc3) { Bc4Block(px, @out.Slice(o)); o += 8; }
-            Bc1Block(px, @out.Slice(o)); o += 8;
-        }
+        if (w <= 0 || h <= 0) return;
+        fixed (byte* s = src, d = @out)
+            cxrs_bcn_encode_level(s, (nuint)src.Length, (uint)w, (uint)h, (byte)(bc3 ? 1 : 0), d, (nuint)@out.Length);
     }
 
-    /// <summary>Texels at or below the engine's own <c>fAlphaDiscardValue</c> (0.2) stay out of the
-    /// colour-endpoint fit. Their RGB is the matte an artist left behind the alpha -- white on most NWN foliage --
-    /// and no cutout fragment they produce is shaded, but a bounding box that includes them drags an endpoint to
-    /// white and every SURVIVING texel decodes along that line: a white rim on every transcoded alpha edge.</summary>
-    private const int MatteAlpha = 51;
-
-    /// <summary>One 4x4 colour block -&gt; 8 bytes of BC1, always in 4-colour mode (c0 &gt; c1, or equal
-    /// endpoints with every index 0, whose palette is degenerate either way).</summary>
-    private static void Bc1Block(ReadOnlySpan<Rgba8> px, Span<byte> dst)
-    {
-        int rMin = 255, gMin = 255, bMin = 255, rMax = 0, gMax = 0, bMax = 0;
-        // Two attempts: the visible texels alone, then -- only if the block has none -- all sixteen, whose
-        // colour is never sampled anyway and is encoded purely so the block is well-formed.
-        for (int pass = 0; pass < 2; pass++)
-        {
-            int seen = 0;
-            for (int i = 0; i < 16; i++)
-            {
-                Rgba8 p = px[i];
-                if (pass == 0 && p.A <= MatteAlpha) continue;
-                seen++;
-                if (p.R < rMin) rMin = p.R; if (p.R > rMax) rMax = p.R;
-                if (p.G < gMin) gMin = p.G; if (p.G > gMax) gMax = p.G;
-                if (p.B < bMin) bMin = p.B; if (p.B > bMax) bMax = p.B;
-            }
-            if (seen > 0) break;
-        }
-        // stb_dxt's inset: pull the box in 1/16th so outliers stop owning the endpoints
-        int ir = (rMax - rMin) >> 4, ig = (gMax - gMin) >> 4, ib = (bMax - bMin) >> 4;
-        rMin += ir; gMin += ig; bMin += ib; rMax -= ir; gMax -= ig; bMax -= ib;
-        ushort c0 = To565(rMax, gMax, bMax), c1 = To565(rMin, gMin, bMin);
-        if (c0 < c1) { (c0, c1) = (c1, c0); (rMin, rMax) = (rMax, rMin); (gMin, gMax) = (gMax, gMin); (bMin, bMax) = (bMax, bMin); }
-        dst[0] = (byte)c0; dst[1] = (byte)(c0 >> 8);
-        dst[2] = (byte)c1; dst[3] = (byte)(c1 >> 8);
-        uint idx = 0;
-        if (c0 != c1)
-        {
-            int dr = rMax - rMin, dg = gMax - gMin, db = bMax - bMin;
-            int len = dr * dr + dg * dg + db * db;
-            for (int i = 0; i < 16; i++)
-            {
-                Rgba8 p = px[i];
-                int dot = (p.R - rMin) * dr + (p.G - gMin) * dg + (p.B - bMin) * db;
-                int t = (dot * 3 + len / 2) / len;               // 0..3 along c1->c0
-                t = t < 0 ? 0 : t > 3 ? 3 : t;
-                // palette order for rising t: c1, (c0+2c1)/3, (2c0+c1)/3, c0 = indices 1,3,2,0
-                idx |= (uint)(t == 0 ? 1 : t == 1 ? 3 : t == 2 ? 2 : 0) << (i * 2);
-            }
-        }
-        dst[4] = (byte)idx; dst[5] = (byte)(idx >> 8); dst[6] = (byte)(idx >> 16); dst[7] = (byte)(idx >> 24);
-    }
-
-    /// <summary>One 4x4 alpha block -&gt; 8 bytes of BC4, always in the 8-value (a0 &gt; a1) mode.</summary>
-    private static void Bc4Block(ReadOnlySpan<Rgba8> px, Span<byte> dst)
-    {
-        int aMin = 255, aMax = 0;
-        for (int i = 0; i < 16; i++)
-        {
-            byte a = px[i].A;
-            if (a < aMin) aMin = a; if (a > aMax) aMax = a;
-        }
-        dst[0] = (byte)aMax; dst[1] = (byte)aMin;
-        ulong idx = 0;
-        if (aMax != aMin)
-        {
-            int d = aMax - aMin;
-            for (int i = 0; i < 16; i++)
-            {
-                int t = ((px[i].A - aMin) * 7 + d / 2) / d;   // 0..7 along a1->a0
-                // palette: idx0=a0, idx1=a1, idx2..7 descend from a0 -- rising t maps 1,7,6,5,4,3,2,0
-                idx |= (ulong)(t == 0 ? 1 : t == 7 ? 0 : 8 - t) << (i * 3);
-            }
-        }
-        for (int b = 0; b < 6; b++) dst[2 + b] = (byte)(idx >> (b * 8));
-    }
-
-    private static ushort To565(int r, int g, int b)
-        => (ushort)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
-
-    /// <summary>Off-device: round-trip the encoders through a spec-faithful decode. Solid blocks must come
-    /// back EXACT at 565/8-bit precision; a gradient must come back within one quantization step of the
-    /// endpoint line. Fails if the index mapping, palette order, or bit packing drifts.</summary>
+    /// <summary>Off-device: round-trip the encoders through a spec-faithful decode. Solid blocks come back exact
+    /// at 565/8-bit precision; gradients stay within one quantization step.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         Span<Rgba8> rgba = stackalloc Rgba8[16];

@@ -1,13 +1,12 @@
 using System;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using static CX.Alloy.DdsReader;
 
 namespace CX.Alloy.Db;
 
-/// <summary>What a texture's alpha channel MEANS, which is what decides whether a draw is opaque, alpha-tested
-/// or blended. Asked by <c>DrawRecipe</c>, answered once per texture at its decode on the <c>cx-tex</c> worker,
-/// and re-asked through the registry's dependents edge -- so a recipe that classified against
-/// <see cref="Unknown"/> is re-classified when the texture lands.</summary>
+/// <summary>What a texture's alpha channel means for draw classification (opaque, alpha-tested cutout, or blended).
+/// Answered once per texture at decode on <c>cx-tex</c> and propagated to dependent recipes.</summary>
 internal enum TexCoverage : byte
 {
     /// <summary>Not decided yet (still loading), or the decode could not answer. A caller keeps its own
@@ -22,21 +21,23 @@ internal enum TexCoverage : byte
     Blended,
 }
 
-/// <summary>The coverage verdict, derived from the DECODED pixels and nothing else: the engine's
-/// <c>GetIsOpaque</c> memoises verdicts nobody checked a texel for and the GL internal format lies too (DXT1
-/// encoders emit punchthrough blocks for opaque black), so only the sampler's answer counts. BC1 is the measured
-/// exception -- uploaded as <c>COMPRESSED_RGB_S3TC_DXT1</c>, its sampler alpha is never below 1.0, so Opaque.</summary>
+/// <summary>The coverage verdict derived from decoded pixels via the Verus-verified Rust core (<c>cxrs</c>).
+/// Zero heap allocation across raster and every BCn format.</summary>
 internal static unsafe class TexCoverageOf
 {
-    /// <summary>Alpha at or below this is "out", at or above <see cref="OpaqueAt"/> is "in", anything between
-    /// makes the texture <see cref="TexCoverage.Blended"/>. A tolerance rather than exact 0 and 255 because a
-    /// BCn alpha block's endpoint interpolation lands a nominal 255 on 254; the cost of no tolerance is calling
-    /// a plain cutout blended and sorting the whole creature.</summary>
+    /// <summary>Alpha &lt;= <see cref="CutoutAt"/> is out, &gt;= <see cref="OpaqueAt"/> is in, anything between
+    /// is fractional (tolerance absorbs BCn alpha-ramp quantization).</summary>
     internal const int CutoutAt = 2, OpaqueAt = 253;
 
     /// <summary>A texture is <see cref="TexCoverage.Blended"/> only once more than <c>1 / SoftDenom</c> (0.5%) of its
     /// texels carry fractional alpha, so a BC3 binary cutout with a few ramp-artifact texels stays a cutout.</summary>
     internal const int SoftDenom = 200;
+
+    [DllImport("cxrs")]
+    private static extern byte cxrs_tex_cov_raster(byte* px, nuint pxLen, uint w, uint h, uint stride);
+
+    [DllImport("cxrs")]
+    private static extern byte cxrs_tex_cov_bcn(byte* blocks, nuint blocksLen, uint w, uint h, byte fmt);
 
     /// <summary>Does <paramref name="soft"/> fractional texels out of <paramref name="total"/> cross the soft-alpha floor?</summary>
     internal static bool IsSoft(long soft, long total) => soft > total / SoftDenom;
@@ -46,78 +47,22 @@ internal static unsafe class TexCoverageOf
     internal static TexCoverage OfRaster(ReadOnlySpan<byte> px, int w, int h, int stride)
     {
         if (stride < 4) return TexCoverage.Opaque;
-        long n = (long)w * h;
-        if (n <= 0 || px.Length < n * stride) return TexCoverage.Unknown;
-        bool anyOut = false;
-        long soft = 0, limit = n / SoftDenom;
-        for (long i = 0; i < n; i++)
-        {
-            int a = px[(int)(i * stride + 3)];
-            if (a >= OpaqueAt) continue;
-            if (a > CutoutAt) { if (++soft > limit) return TexCoverage.Blended; continue; }
-            anyOut = true;
-        }
-        return anyOut ? TexCoverage.Cutout : TexCoverage.Opaque;
+        if (w <= 0 || h <= 0) return TexCoverage.Unknown;
+        fixed (byte* p = px)
+            return (TexCoverage)cxrs_tex_cov_raster(p, (nuint)px.Length, (uint)w, (uint)h, (uint)stride);
     }
 
-    /// <summary>The verdict for a BCn level 0. BC1 and the single/two-channel and HDR formats carry no alpha
-    /// the sampler will return; BC3 is read off its alpha blocks alone, BC2 and BC7 are decoded and read.</summary>
+    /// <summary>The verdict for a BCn level 0. Streaming in Rust for every format (zero scratch allocation).</summary>
     internal static TexCoverage OfBcn(ReadOnlySpan<byte> blocks, int w, int h, Fmt f, ref byte[] scratch)
     {
-        switch (f)
-        {
-            // No alpha in what the sampler answers -- see the class remarks for BC1 in particular.
-            case Fmt.Bc1:
-            case Fmt.Bc4: case Fmt.Bc4S:
-            case Fmt.Bc5: case Fmt.Bc5S:
-            case Fmt.Bc6U: case Fmt.Bc6S:
-                return TexCoverage.Opaque;
-            case Fmt.Bc2: case Fmt.Bc3: case Fmt.Bc7:
-                break;
-            default:
-                return TexCoverage.Unknown;
-        }
-        long want = (long)w * h * 4;
-        if (w <= 0 || h <= 0 || want > int.MaxValue) return TexCoverage.Unknown;
-        if (blocks.Length < LevelSize(w, h, Channels(f))) return TexCoverage.Unknown;
-        if (f == Fmt.Bc3) return OfBc3(blocks, w, h);
-        if (scratch.Length < want) scratch = new byte[want];
-        BcnDecode.Unpack(blocks, w, h, f, scratch.AsSpan(0, (int)want));
-        return OfRaster(scratch.AsSpan(0, (int)want), w, h, 4);
+        _ = scratch;
+        uint uw = w > 0 ? (uint)w : 0u;
+        uint uh = h > 0 ? (uint)h : 0u;
+        fixed (byte* p = blocks)
+            return (TexCoverage)cxrs_tex_cov_bcn(p, (nuint)blocks.Length, uw, uh, (byte)f);
     }
 
-    /// <summary>A BC3 level's verdict off its alpha blocks: the colour half of a block says nothing about what
-    /// alpha means, so this reads neither it nor a decode buffer. Each block carries two endpoints and sixteen
-    /// 3-bit indices into the ramp they name.</summary>
-    private static TexCoverage OfBc3(ReadOnlySpan<byte> blocks, int w, int h)
-    {
-        int bw = (w + 3) / 4, bh = (h + 3) / 4;
-        Span<byte> alpha = stackalloc byte[8];
-        bool anyOut = false;
-        long soft = 0, limit = (long)w * h / SoftDenom;
-        for (int by = 0; by < bh; by++)
-            for (int bx = 0; bx < bw; bx++)
-            {
-                ReadOnlySpan<byte> b = blocks.Slice((by * bw + bx) * BcnDecode.BlockBytes, BcnDecode.BlockBytes);
-                BcnDecode.AlphaBlock(b, alpha, out ulong bits);
-                for (int t = 0; t < 16; t++)
-                {
-                    if (bx * 4 + (t & 3) >= w || by * 4 + (t >> 2) >= h) continue;
-                    int a = BcnDecode.AlphaAt(alpha, bits, t);
-                    if (a >= OpaqueAt) continue;
-                    if (a > CutoutAt) { if (++soft > limit) return TexCoverage.Blended; continue; }
-                    anyOut = true;
-                }
-            }
-        return anyOut ? TexCoverage.Cutout : TexCoverage.Opaque;
-    }
-
-    /// <summary>The engine's own channel count for a format, which is what <see cref="LevelSize"/> wants.</summary>
-    private static int Channels(Fmt f) => f is Fmt.Bc1 ? 3 : f is Fmt.Bc4 or Fmt.Bc4S ? 1 : 4;
-
-    /// <summary>The <c>texcov:</c> note's text: which decode answered, and -- for the two verdicts that take a
-    /// texture OUT of the 0.2 cutout -- what that costs the draw. <paramref name="route"/> names the container
-    /// and format, which is what makes a texture that draws solid findable in <c>cx.log</c>.</summary>
+    /// <summary>The <c>texcov:</c> note's text naming the decode route and its cutout impact.</summary>
     internal static string Why(string route, TexCoverage cov) => cov switch
     {
         TexCoverage.Opaque => $"{route} -> Opaque: the cutout test is off for it, so nothing is discarded",
@@ -187,14 +132,10 @@ internal static unsafe class TexCoverageOf
         Expect(OfBcn(bc3, 4, 4, Fmt.Bc3, ref scratch) == TexCoverage.Opaque,
             "a BC3 block with both alpha endpoints at 255 is not Opaque");
         bc3[0] = 255; bc3[1] = 0;
-        // The sixteen 3-bit indices pack LSB-first across six bytes, so "every index = 1" is the 48-bit value
-        // 0x249249249249, little-endian. With a0 > a1 the table is the six-interpolation one and index 1 is
-        // a1 itself, so every texel reads alpha 0.
         byte[] idx1 = { 0x49, 0x92, 0x24, 0x49, 0x92, 0x24 };   // not-an-offset: packed 3-bit index fields
         idx1.CopyTo(bc3, 2);
         Expect(OfBcn(bc3, 4, 4, Fmt.Bc3, ref scratch) == TexCoverage.Cutout,
             "a BC3 block of 255/0 endpoints read at index 1 is not Cutout");
-        // The same block read at index 2, which the a0 > a1 ramp puts at (6*255 + 0)/7 = 218: fractional.
         byte[] idx2 = { 0x92, 0x24, 0x49, 0x92, 0x24, 0x49 };   // not-an-offset: packed 3-bit index fields
         idx2.CopyTo(bc3, 2);
         var noDecode = Array.Empty<byte>();
@@ -204,9 +145,6 @@ internal static unsafe class TexCoverageOf
         Expect(OfBcn(new byte[4], 4, 4, Fmt.Bc3, ref scratch) == TexCoverage.Unknown, "a short BC3 block was not refused");
         Expect(OfBcn(new byte[16], 4, 4, Fmt.None, ref scratch) == TexCoverage.Unknown, "an unknown format answered");
 
-        // The texcov: note. Oracle: the two verdicts the 0.2 cutout cannot reach are written out here by
-        // hand, so a route that stops naming the format -- the only thing that makes a solid-drawing texture
-        // findable in cx.log -- fails rather than printing a bare enum name.
         const string route = "DDS Bc1, 3 channel(s)";
         Expect(Why(route, TexCoverage.Opaque).StartsWith(route, StringComparison.Ordinal)
                && Why(route, TexCoverage.Opaque).Contains("the cutout test is off", StringComparison.Ordinal),
