@@ -18,7 +18,7 @@ public enum PolicyRoute { Engine, Deny, Server }
 /// </summary>
 public static class ServerPolicy
 {
-    /// <summary>The CX device major (the hotkeys family's; CLAUDE.md: reuse an opcode).</summary>
+    /// <summary>The CX device major (the hotkeys family's; AGENTS.md: reuse an opcode).</summary>
     public const byte DeviceMajor = 0x36;   // not-an-offset: a message opcode
     /// <summary>Server to client: the policy lines.</summary>
     public const byte PolicyMinor = 0x47;   // not-an-offset: a message opcode

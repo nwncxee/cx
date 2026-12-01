@@ -1,31 +1,25 @@
 # Testing standards
 
-How testing is done in this repo.
+Test rules and verification surfaces; build & run commands live in [`AGENTS.md`](AGENTS.md) and [`BUILDING.md`](BUILDING.md).
 
-Test surface: the stub host that `./run-demo.sh` boots, with no GPU and no engine, for every self-check. The real client, run headless by `tools/live/run-live.sh` from a worktree's staged `cx-linux-x64/`, for anything only the game can show. The user's own client, saves and settings are never a test surface
-Boot command: `./build.sh`, then `./run-demo.sh`. It worked when it ends with `>> <n> SelfCheck lines, none failed` and lists any SKIPPED suite. The fast path, `tools/selfcheck/run.sh` inside `nix develop`, compiles `managed/` to IL and boots the same self-checks in a JIT host, inside a 2G cap, and ends on the same line; it adds to `./run-demo.sh` and never replaces it, since CI and the client run the AOT image. Its examples are `tools/selfcheck/fast_approved_examples.sh`, run by hand. `tools/live/run-live.sh` boots the real client and exits 0 for PASS, 1 for FAIL and 2 for a setup problem
-Test harness: `tools/live/run-live.sh`, which boots the real client headless into a playable area, grades the session PASS or FAIL and saves screenshots
-Test props: fixtures a self-check needs are embedded beside it under `managed/`. A throwaway script or capture goes in `.scratch/`, which git ignores
-Never holds test props: `managed/` outside a self-check's own fixtures, `media/`, and the staged `cx-linux-x64/` and `cx-windows-x64/` folders, which ship
-Test kinds: self-checks, `SelfCheck` methods run by `./run-demo.sh` and `tools/selfcheck/run.sh` in the stub host, skipped on normal client launches unless `CX_SELFCHECK=1`, and isolated by `SelfCheckGuard` whenever they run (any leaked knob, bag or `Settings` table fails the suite and is restored). Gates, `tools/gates/run.sh`, which `build.sh` runs too. Approved examples and regression tests in shell, `tools/approved-examples.sh`, which `build.sh` runs. Live, `tools/live/run-live.sh` (`--ladder` for the scripted ladder, `--stock` for a client without CX), one client at a time; its limits are in `docs/live-harness.md`. Windows, `./run-proton.sh` and `tools/live/run-proton-live.sh` under Proton
-Validation: the Vulkan validation passes, `tools/vk/validate.sh` -- synchronization validation and GPU-assisted validation over the goldens, one GPU at a time. "No findings" and "the layer never ran" read alike, so each pass has its positive controls: `tools/vk/report.py` holds the log to the layer's own Active notice and the feature the pass asked for, and `tools/vk/mutants.sh` changes one line of the transfer or bindless path at a time to show the pass still sees a real fault. Both are by hand, outside CI; their runbook is `docs/live-harness.md`
-Mutation: `tools/selfcheck/mutants.py <list>` takes hand mutants in the changed lines (a flipped comparison, a deleted statement, a changed constant), one tab-separated line each, and runs them against the self-checks with one IL compile for the lot, never editing the tree; a mutant is killed when a self-check fails; `--check <name>` judges that one self-check alone, so a branch whose other red tests still fail can mutate its own. For the engine-free core (`managed/Core/core.files.props`), `tools/stryker.sh` runs Stryker.NET over the core lines changed since the merge-base, with one xUnit test per core self-check (`managed/Core/Tests`); it runs by hand, never as a CI gate. A mutant it cannot switch (a declaration) is compiled on its own. By hand, the old way still holds where the runner does not reach: one mutant at a time, `./run-demo.sh`, which rebuilds. A gate script is mutated the same way and run with `tools/gates/run.sh`. Revert each mutant before the next, and rebuild once after the last: the staged runtime holds the last mutant until then, and a live run on it grades the mutant. The one scripted sweep is `tools/vk/mutants.sh`, whose mutants are a fixed list of lines and whose oracle is a validation pass, not a self-check
-Metrics: none
-Live checks: 1. Run `./build.sh` in your worktree. 2. Run `tools/live/run-live.sh` with the `--module`, `--cfg` and `--keys` the change needs. 3. Read the PASS or FAIL line, `cx.log` and the screenshots it saves. 4. For a look or a feel, start the real client with `cx-launch` and check by hand.
+## Rust core (`rust/`)
+
+- **Unit & boundary tests:** `cargo test --manifest-path rust/Cargo.toml --offline` (also run by `./build.sh`). Back FFI boundaries, decoders, and parsers with real fixtures or byte-level roundtrips.
+- **Miri (UB & FFI safety):** Runs in CI (`ci.yml`'s `rust-verify` job) when `rust/` changes using pinned nightly `rustup` toolchain `nightly-2026-04-14` (`flake.nix` ships stable `1.95`); run `cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml` when changing `unsafe`/FFI.
+- **Verus & Kani:** `tools/verify-verus.sh` verifies deductive proofs in `rust/cx_core` (`cfg(verus_keep_ghost)`), also run in `rust-verify`. Kani bounded model checking runs on demand via `.github/workflows/kani.yml` (`cargo kani -p cx_core`) when touching verified core modules or before a release.
+- **Non-vacuous specs:** Keep `requires` / `ensures` clauses readable and meaningful — never write vacuous preconditions (`requires false`), over-constrained `assume()`s, or trivial postconditions that don't actually constrain the output.
+
+## C#, native, and Alloy
+
+- **Test surface:** The stub host that `./run-demo.sh` boots (no GPU, no engine) for every self-check; the real client run headless by `tools/live/run-live.sh` from a staged `cx-linux-x64/` for anything only the game can show. The user's own client, saves, and settings are never a test surface.
+- **AOT & fast JIT self-checks:** Passing `./run-demo.sh` ends with `>> <n> SelfCheck lines, none failed` and lists any `SKIPPED` suite. `tools/selfcheck/run.sh` boots the same self-checks from an IL compile in a JIT host to speed up iteration; it adds to `./run-demo.sh` and never replaces NativeAOT verification.
+- **Shaders & CI regression scripts:** Run `./check-shaders.py` after shader changes, and `tools/approved-examples.sh` when changing `tools/` or `tools/analyzers/` (CI runs `tools/gates/run.sh` and `tools/approved-examples.sh` in separate jobs).
+- **Live & Windows:** See [`docs/live-harness.md`](docs/live-harness.md) for `tools/live/run-live.sh` (`--ladder`, `--stock`), and [`BUILDING.md`](BUILDING.md) for `./build-win.sh`, `./run-proton.sh`, and `tools/live/run-proton-live.sh`.
+- **Vulkan validation:** `tools/vk/validate.sh` runs synchronization and GPU-assisted validation over the goldens (`tools/vk/report.py` confirms the validation layer actually loaded; `tools/vk/mutants.sh` holds positive controls proving the validation layers still catch real hazards).
+- **Test props:** Fixtures a self-check needs live beside it under `managed/`. Throwaway scripts or captures go in `.scratch/` (gitignored) — never leave test props in `media/`, `cx-linux-x64/`, or `cx-windows-x64/`.
+
 ## Self-checks
 
-A self-check's `Expect` must be able to fail. `tools/gates/selfcheck.sh` refuses the shapes that cannot (see `tools/gates/README.md`).
-
-**The independent-oracle rule.** A self-check's expected value comes from an independent oracle: a
-hand-written literal, golden data or a fixture, or a second artifact (the embedded GLSL text, a build
-`.tsv`, engine bytes). Never from a call to the code under test, a copy of it, or the declaration it
-restates -- an assertion that cannot fail is worse than none, because it adds to the "passed" count and
-suggests coverage that does not exist. A guard that can skip assertions `Expect`s its precondition first;
-a suite that cannot run on this host calls `Checker.Skip`, which logs `SKIPPED` and counts it, and never
-goes on to log "passed". A self-check Claude writes names its oracle in the check's `<summary>`.
-
-No test reads source text. A rule a test would grep for is a ban line in `managed/BannedSymbols.txt` or an analyzer rule in `tools/analyzers/` instead.
-
-## Approved examples
-
-A test built from approved Given / When / Then examples carries each example's lines as comments above it. The guard locks only those lines, so the code under them can change without a new sign-off.
+- **The independent-oracle rule:** A self-check's expected value comes from an independent oracle — a hand-written literal, golden data/fixture, or a second artifact (embedded GLSL text, build `.tsv`, engine bytes) — never from calling or copying the code under test.
+- **Never fake a pass:** Check preconditions with `Expect` before skipping; suites that cannot run on a host (e.g., no Vulkan GPU) call `Checker.Skip`, which logs `SKIPPED` and counts it, never "passed". Name the oracle in the check's `<summary>` when non-obvious.
+- **No source-text tests:** No test reads `.cs` source text; structural rules belong in `managed/BannedSymbols.txt` or `tools/analyzers/`.

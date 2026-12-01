@@ -2,11 +2,12 @@
 
 
     nix develop         # flake.nix: the pinned toolchain (.#ci is what CI builds in, .#gates the gate jobs)
-    ./build.sh          # enters `nix develop` itself where nix exists; sizes the AOT threads to free memory. Else needs: .NET 10 SDK, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config, audio headers, glslang, ssh-keygen
+    ./build.sh          # enters `nix develop` itself where nix exists; sizes the AOT threads to free memory. Else needs: .NET 10 SDK, rustc 1.95 / cargo, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config, audio headers, glslang
     ./run-demo.sh       # boots the framework in a stub host + proves the rot refusal (no game needed)
-    tools/selfcheck/run.sh  # the same self-checks from an IL compile in a JIT host, inside a 2G cap; adds to
-                            # run-demo.sh, never replaces it. tools/selfcheck/mutants.py: hand mutants, one compile
-    tools/stryker.sh        # Stryker.NET over the core lines changed since the merge-base; by hand, never a CI gate
+    tools/selfcheck/run.sh  # the same self-checks from an IL compile in a JIT host; adds to
+                            # run-demo.sh, never replaces it
+    cargo test --manifest-path rust/Cargo.toml --offline  # Rust unit tests (.cargo/config.toml sets target-dir to build/rust-target; CI also runs Miri over rust/)
+    tools/verify-verus.sh   # Verus deductive proofs over rust/cx_core (Kani runs on demand via kani.yml)
     ./sym.sh [-m] <pat> # search client symbols; -m = mangled (for Install)
     tools/live/run-live.sh  # boots the REAL client headless into a playable area and grades the session
                             # PASS/FAIL + screenshots; nothing reaches the desktop, nothing of the user's
@@ -31,7 +32,7 @@ its own folder, so the check is `tools/no-loaded-runtime.sh` and not "is a clien
 Launch the real client:  `NWN_BIN=/path/to/nwmain-linux ./cx-linux-x64/cx-launch`
 (Steam: put `"<abs>/cx-launch" %command%` in the game Launch Options.)
 A tree whose code fingerprint (`tools/codehash.py`: comments lexed out of C#, Markdown outside `third_party/` left out) matches the staged
-build's keeps it after the gates and approved examples, and `where.sh` calls it CURRENT, so a comment-only commit
+build's keeps it after the gates, and `where.sh` calls it CURRENT, so a comment-only commit
 skips the AOT publish.
 Every report of work that sits in a worktree or a branch the user has not checked out ends with the output of
 `tools/where.sh <checkout>`: its absolute path, whether its `cx-linux-x64/` is the build of that commit

@@ -23,6 +23,7 @@ row packaging/README-win.txt true true
 row packaging/allowed_signers true true
 row LICENSE true true
 row .github/workflows/ci.yml true true
+row .cargo/config.toml true true
 row tools/ci-changes.sh true true
 # Given a pull request that changes a path only the Linux build reads
 # When tools/ci-changes.sh maps its changed paths
@@ -38,13 +39,16 @@ row tools/live/step_guard_fixtures/branch/cx.log true false
 row tools/live/step_guard_grade_regression.sh true false
 row tools/selfcheck/run.sh true false
 row tools/release/sign.sh true false
-row tools/gates/comments.sh true false
+row tools/gates/local-paths.sh true false
 row packaging/cx-launch true false
-row docs/spec/unified-settings.md true false
+row packaging/README.txt true false
+row bin/discord-reports true false
+row tools/discord_reports_test.py true false
 row README.md true false
 # Given a pull request that changes a path no build reads
 # When tools/ci-changes.sh maps its changed paths
 # Then it starts neither build
+row docs/spec/unified-settings.md false false
 row docs/adr/0031-coding-standards.md false false
 row .github/workflows/ffx-cache.yml false false
 row media/shot.webp false false

@@ -141,25 +141,22 @@ bash tools/ffx/build-lib.sh
 # Typed engine views (Views.g.cs + engine_gen.rs) were already regenerated before the Rust build above.
 
 # CX-192: every rule a script can check is a gate under tools/gates/ (after views.py: the
-# engine-views gate reads the generated members). CI and the Claude Code hook run the same runner.
+# engine-views gate reads the generated members). CI runs the same runner.
 # --no-gates: the release build, whose tagged tree already passed them on its pull request, and the pull-request
-# build, whose gates and approved examples run in jobs of their own beside it.
-# The rules' own approved examples plant trees and, for the compiler rules, compile them, which needs the SDK the gates
-# job does not carry; the build that has it runs them.
+# build, whose gates and regression tests run in jobs of their own beside it.
 # They run once per exact tree: ./run-demo.sh starts with a ./build.sh of its own, and the tree it passed on is recorded.
 if [ "$1" != --no-gates ]; then
   TREE=$(python3 tools/codehash.py --tree)
   if [ "$(cat build/CHECKED 2>/dev/null)" = "$TREE" ]; then
-    echo ">> the gates and approved examples already passed on this exact tree"
+    echo ">> the gates already passed on this exact tree"
   else
     bash tools/gates/run.sh
-    bash tools/approved-examples.sh
     echo "$TREE" > build/CHECKED
   fi
 fi
 
 # A tree whose code is the staged build's -- only comments in .cs files or Markdown moved -- keeps that build,
-# after the gates and the approved examples (some read comments: tools/vk/mutants.sh anchors on whole lines). Taken
+# after the gates. Taken
 # before the publish, so an edit made while it runs is not stamped as built.
 CODE=$(python3 tools/codehash.py)
 bash tools/keep-staged.sh "$CODE" && exit 0

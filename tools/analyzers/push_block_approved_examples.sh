@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The push-block compiler rule's approved examples (CX-391): planted pushes compiled against the real
 # CX.Rhi.CommandList and tools/analyzers/, the CX0007 lines the compiler printed read back. Oracle: the planted
-# files and the lines written by hand below. Needs the .NET SDK, so build.sh runs it, not tools/gates/run.sh.
+# files and the lines written by hand below. Needs the .NET SDK, so tools/approved-examples.sh (CI's examples job) runs it, not tools/gates/run.sh.
 cd "$(dirname "$0")/../.."
 repo=$PWD
 rc=0
