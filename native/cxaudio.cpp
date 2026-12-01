@@ -1238,22 +1238,26 @@ static ALsizei AL_APIENTRY bus_callback(ALvoid* user, ALvoid* data, ALsizei byte
     return bytes;
 }
 
-/// Renders until the ring holds its lead. A frame that starts with less than one mix pass left is a near miss.
-static void ring_fill(unsigned gen)
+/// Renders until the ring holds its lead, at most a ring's worth of frames a call, so a render slower than real time
+/// still comes back to the stop latch and the wait. A frame that starts with less than one mix pass left is a near
+/// miss. True when the ring holds its lead; false when the render could not keep up.
+static int ring_fill(unsigned gen)
 {
     Sa& s = g_sa;
     const int64_t N = s.frame;
     int64_t w = s.ringW;
-    for (;;)
+    int kept = 0;
+    for (int made = 0; made < RingFrames; made++)
     {
         int64_t level = w - cxa_ld(&s.ringR);
-        if (level >= cxa_ld(&s.lead) * N) break;
+        if (level >= cxa_ld(&s.lead) * N) { kept = 1; break; }
         if (s.primed && level < MixPass) s.pendLate++;
         render_frame(gen, s.ring + (size_t)(w % (N * RingFrames)) * s.busCh);
         w += N;
         cxa_st(&s.ringW, w);
     }
     s.primed = 1;
+    return kept;
 }
 
 struct PrioTier { const char* name; int (*raise)(void); };
@@ -1268,18 +1272,32 @@ static const char* prio_walk(const PrioTier* tiers, int n)
 
 #ifdef _WIN32
 typedef HANDLE (WINAPI* AvSetMmFn)(LPCWSTR, LPDWORD);
+typedef BOOL (WINAPI* AvRevertMmFn)(HANDLE);
+/// The MMCSS registration and its revert, kept so prio_drop can hand the thread back.
+static HANDLE g_mmcss;
+static AvRevertMmFn g_mmcssRevert;
 /// What OpenAL's own WASAPI mixer does, with its task name for a period of 10 ms or more (wasapi.cpp:1259-1276, 1.25.2).
 static int raise_mmcss(void)
 {
     HMODULE avrt = LoadLibraryW(L"avrt.dll");
     AvSetMmFn set = avrt ? (AvSetMmFn)GetProcAddress(avrt, "AvSetMmThreadCharacteristicsW") : NULL;
     DWORD index = 0;
-    if (!set || !set(L"Audio", &index)) { if (avrt) FreeLibrary(avrt); return 0; }
+    HANDLE h = set ? set(L"Audio", &index) : NULL;
+    if (!h) { if (avrt) FreeLibrary(avrt); return 0; }
+    g_mmcss = h;
+    g_mmcssRevert = (AvRevertMmFn)GetProcAddress(avrt, "AvRevertMmThreadCharacteristics");
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     return 1;
 }
 static int raise_critical(void) { return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0; }
 static const PrioTier g_prioTiers[] = { { "MMCSS", raise_mmcss }, { "time-critical", raise_critical } };
+/// Back to an ordinary thread: out of MMCSS, at normal priority.
+static void prio_drop(void)
+{
+    if (g_mmcss && g_mmcssRevert) g_mmcssRevert(g_mmcss);
+    g_mmcss = NULL;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+}
 #else
 /// The niceness asked of the kernel or of RTKit when SCHED_FIFO is refused; RTKit's stock floor is -15.
 static const int NiceBoost = -10;
@@ -1327,23 +1345,45 @@ static int raise_rtkit(void)
     return ok;
 }
 static const PrioTier g_prioTiers[] = { { "SCHED_FIFO", raise_fifo }, { "nice", raise_nice }, { "RTKit nice", raise_rtkit } };
+/// Back to an ordinary thread: SCHED_OTHER at nice 0. Lowering its own priority needs no privilege, whichever tier
+/// raised it (RTKit's grant included).
+static void prio_drop(void)
+{
+    struct sched_param p;
+    memset(&p, 0, sizeof p);
+    pthread_setschedparam(pthread_self(), SCHED_OTHER, &p);
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 0);
+}
 #endif
+
+/// How long the render may stay behind real time at a raised priority before it gives the raise back: a raised
+/// thread that cannot keep up would otherwise hold a core the desktop needs, and the sound is broken anyway.
+static const double BehindSeconds = 2.0;
 
 /// "CX sound render": keeps the ring its lead ahead of the callback, until the exit latch. It raises itself after the
 /// first fill: RTKit's round trip can block, and OpenAL is already reading the ring.
 static void render_main()
 {
-    int raised = 0;
+    int raised = 0, dropped = 0;
+    double behindSince = 0.0;
     while (!cxa_ld(&g_stop))
     {
         cxa_inc(&g_inside);
-        ring_fill(cxa_ld(&g_busGen));
+        int kept = ring_fill(cxa_ld(&g_busGen));
         refl_answer();
         cxa_dec(&g_inside);
         if (!raised)
         {
             raised = 1;
             g_renderPrio = prio_walk(g_prioTiers, (int)(sizeof g_prioTiers / sizeof g_prioTiers[0]));
+        }
+        if (kept) behindSince = 0.0;
+        else if (behindSince == 0.0) behindSince = cxa_now();
+        else if (!dropped && cxa_now() - behindSince > BehindSeconds)
+        {
+            dropped = 1;
+            prio_drop();
+            g_renderPrio = "default priority (raise given back: the render fell behind real time)";
         }
         g_wake.wait(5);
     }

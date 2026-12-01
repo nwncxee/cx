@@ -103,6 +103,10 @@ public sealed partial class KnobGroup
         z.Status = () => "four\nlines";
         check.Expect(z.Knobs.Count == 0 && z.Command("") == "[cx-selfcheck-zero] four\nlines" && z.Command("reset") == z.Command("")
           && z.Command("nosuch 1") == z.Command(""), "a zero-knob group answers every form with its status line");
+        var sg = new KnobGroup("cx-selfcheck-session", "Test", "Session", null, null, true, Effect.Live, null, null, "", register: false);
+        var once = sg.Toggle("rec", "Rec", false, tier: Tier.ChatOnly).Session();
+        check.Expect(once.SessionOnly && !once.Persisted && !once.V && !once.Enforce("1") && once.Parse("1") && once.V,
+                     "a session knob is never persisted nor held by a server, and chat still sets it");
 
         // Ladders: a preset driver moves every member to its rung; a deviation survives until the next pick.
         var lq = new KnobGroup("cx-selfcheck-ladder", "Test", "Ladder", null, null, true, Effect.Live, null, null, "", register: false);

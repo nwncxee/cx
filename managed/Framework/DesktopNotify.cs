@@ -15,11 +15,36 @@ public static unsafe class DesktopNotify
 {
     private const string AppName = "Neverwinter Nights";
 
+    /// <summary>The most notifications one second raises; a line past it raises none, so a busy shout channel cannot
+    /// flood the desktop or grow the queue.</summary>
+    internal const int PerSecond = 3;
+
+    /// <summary>A sliding one-second window over the last <see cref="PerSecond"/> notifications let through.</summary>
+    internal sealed class RateWindow
+    {
+        private readonly long[] _at = new long[PerSecond];
+        private int _next, _count;
+
+        /// <summary>Let one through at <paramref name="now"/> when fewer than <see cref="PerSecond"/> went in the
+        /// <paramref name="second"/> before it (both in one clock's ticks); false drops it.</summary>
+        internal bool Take(long now, long second)
+        {
+            if (_count == PerSecond && now - _at[_next] < second) return false;
+            _at[_next] = now;
+            _next = (_next + 1) % PerSecond;
+            if (_count < PerSecond) _count++;
+            return true;
+        }
+    }
+
     /// <summary>The worker's queue, the OS handles it opens on first use, and the Windows icon's hand-off flags.</summary>
     private sealed class NotifyState
     {
         public readonly ConcurrentQueue<(string Title, string Body)> Queue = new();
         public readonly AutoResetEvent Wake = new(false);
+        public readonly RateWindow Rate = new();
+        /// <summary>Notifications dropped over the cap since the last one let through, said once in cx.log.</summary>
+        public int Dropped;
         public Thread? Worker;
         public ExtenderLog? Log;
         /// <summary>Why delivery stood down, set once by the worker; null while it works.</summary>
@@ -49,6 +74,12 @@ public static unsafe class DesktopNotify
             if (!_s.Reported) { _s.Reported = true; Notice.Show(log, $"Desktop notifications are unavailable: {why}"); }
             return;
         }
+        if (!_s.Rate.Take(System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency))
+        {
+            _s.Dropped++;
+            return;
+        }
+        if (_s.Dropped > 0) { log?.Info($"[notify] dropped {_s.Dropped} over the {PerSecond}/s cap"); _s.Dropped = 0; }
         log?.Info($"[notify] queued \"{title}\"");
         _s.Queue.Enqueue((title.Length > 0 ? title : AppName, body));
         if (_s.Worker == null)

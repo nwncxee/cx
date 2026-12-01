@@ -168,8 +168,25 @@ static DWORD WINAPI cx_start(LPVOID unused)
     return 0;
 }
 
+/// Only a process whose executable is named nwmain* is the client, as bootstrap.c decides on Linux. Any other program
+/// that loads version.dll from this folder gets the plain forwards and nothing else: no import patched, no SDL_Init
+/// held, no extender started to write the game's cx.log.
+static int cx_is_client(void)
+{
+    unsigned short path[1024];
+    DWORD n = GetModuleFileNameW(0, path, 1024);
+    if (n == 0 || n >= 1024) return 0;
+    DWORD at = n;
+    while (at > 0 && path[at - 1] != '\\' && path[at - 1] != '/') at--;
+    const char *want = "nwmain";
+    for (int i = 0; want[i]; i++)
+        if (at + i >= n || (path[at + i] | 0x20) != want[i]) return 0;
+    return 1;
+}
+
 static int cx_boot(void)
 {
+    if (!cx_is_client()) return 0;
     cx_redirect_openal();
     cx_gate_sdl_init();
     HANDLE t = CreateThread(0, 0, cx_start, 0, 0, 0);

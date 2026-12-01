@@ -127,6 +127,9 @@ ladder.
 - Constructing a knob binds it: look up its key, `Parse` per T, clamp to `[Min,Max]`, set `V` and
   `Boot`. Unparseable → `Default`. A static field is therefore correct on first touch.
 - Keys no declaration claims this session (a Windows-only knob on Linux) are preserved on write.
+- `.Session()` makes a knob session-only: it binds to its `Default` whatever the file says, is never
+  written (nor held by a server policy), and a line an older build saved for it is dropped at the next write.
+  For a switch whose effect must not outlive the launch that asked, such as `anim.record`.
 
 ### Constraints the registry enforces
 
@@ -397,7 +400,7 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 |---|---|---|---|---|---|---|---|
 | chat.enabled | Enable the CX chatbox | T | on | U | **R** | — | CX's own chat: multiple windows, tabs, portraits, tells routing. Off, the stock chat window runs. Takes effect at the next launch. |
 | chat.tellopen | When a tell arrives | D | nothing / open a tab / open a window · nothing | U | L | — | Where a tell from someone new lands: nowhere special, a new tab in the main window, or its own window. |
-| chat.notify | Desktop notification when a player speaks | T | **off** | U | L | — | While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. |
+| chat.notify | Desktop notification when a player speaks | T | **off** | U | L | — | While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. At most three a second; lines past that raise none. |
 | chat.voicemenu | Voice command menu | D | over the chat window / in its own window · over the chat window | U | L | — | Where the menu V opens shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on. |
 | chat.voicegrow | Voice command menu grows | D | down / up · down | U | L | — | In its own window, which way the menu grows when a longer list opens. Up keeps its bottom edge where you put it. |
 | chat.voicex / voicey / voicebottom / voicew / voiceplaced | — | S, T | 0 / 0 / 0 / 0 / off | H | L | — | where the player dragged the voice command menu's own window, its bottom edge and the width they gave it, and whether they ever did |
@@ -840,7 +843,7 @@ ChatOnly master alone, so it has no submenu.
 |---|---|---|---|---|---|---|---|
 | anim.enabled | Procedural animations | T | on | U | L | — | Corrections on top of the game's own animation: feet that stand on the floor that is drawn, strides that match the pace, leaning, body weight and hit reactions. Off, every correction below reads off and characters animate exactly as the stock game plays them. |
 | anim.distance / footik / footik_max / footik_tilt / footik_lift / stride / footsteps / syncattach / lookbody / diagonal / pivot / blend / crossfade / curves / lean / mass / follow / aim / hitreact | — | T, S | each defaults on / at its tuned value | C | L | Feet, Body | the individual corrections; one reads on only while both it and the master are |
-| anim.record | Record leg frames | T | off | C | L | Developer | Writes each frame's leg-solve inputs to a `cx-legs-<time>.cxlegs` file in the logs folder, for `tools/anim/replay.sh` to grade offline. Only characters the procedural animations are correcting are recorded: it needs Procedural animations on, and a character in range. Switching it off, or Procedural animations off, closes the file. |
+| anim.record | Record leg frames | T | off | C | L | Developer | Writes each frame's leg-solve inputs to a `cx-legs-<time>.cxlegs` file in the logs folder, for `tools/anim/replay.sh` to grade offline. Only characters the procedural animations are correcting are recorded: it needs Procedural animations on, and a character in range. Off at every launch and never saved to `cx.cfg`. Switching it off, or Procedural animations off, closes the file. A session stops recording at 512 MiB. |
 | dangly.enabled | Swaying cloaks and hair | T | on | **C** | L | — | cfg-only: cloaks, hair, banners and other swaying parts move with wind and their own weight. Off, they go rigid -- nothing else sways them. |
 | dangly.motion | Motion | D | automatic / stock · automatic | U | L | — | Automatic moves each part the way its own model asks to be moved -- leaves and cloth sway and ring, cloaks swing, hair jiggles. Stock moves every part the way the unmodified game does. |
 | dangly.windgain | Wind response | S | 0–3 step 0.05 · 1 | U | L | Forces | How hard moving air pushes a part -- the wind, and the air a moving character runs through. 0 = none. |

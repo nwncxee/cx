@@ -102,8 +102,10 @@ public abstract class Knob
     public abstract string FormatStored();
     /// <summary>The player's value equals the default: its key is absent from the file.</summary>
     public abstract bool StoredIsDefault { get; }
-    /// <summary>Persisted to <c>cx.cfg</c>: everything but a Button or a Link.</summary>
-    public bool Persisted => Kind != KnobKind.Button && Kind != KnobKind.Link;
+    /// <summary>Persisted to <c>cx.cfg</c>: everything but a Button, a Link or a <see cref="SessionOnly"/> knob.</summary>
+    public bool Persisted => Kind != KnobKind.Button && Kind != KnobKind.Link && !SessionOnly;
+    /// <summary>Lives for one launch only (<see cref="Knob{T}.Session"/>): it starts at its default and is never saved.</summary>
+    public bool SessionOnly { get; private protected set; }
     /// <summary>Human-readable range / choices for a usage line, "" when none.</summary>
     public abstract string RangeText();
     /// <summary>Index of the live value in a Dropdown's <c>Values</c>, -1 when it is none of them (or the knob has no
@@ -371,6 +373,15 @@ public sealed class Knob<T> : Knob
             Default = rungs[ix];
             if (Settings.Raw(Key) is not string raw || !TryParse(raw, out _)) V = Boot = _bound = Default;
         }
+        return this;
+    }
+
+    /// <summary>Keep this knob out of <c>cx.cfg</c>: every launch starts at the default, and a line an older build saved
+    /// is ignored and dropped at the next write. For a switch whose effect must not outlive the session that asked.</summary>
+    public Knob<T> Session()
+    {
+        SessionOnly = true;
+        V = Boot = _bound = Default;
         return this;
     }
 

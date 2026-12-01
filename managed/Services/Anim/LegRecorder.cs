@@ -44,6 +44,8 @@ internal static class LegRecorder
     internal const int BufferFrames = 1024;
     /// <summary>The longest a frame waits in the buffer: two seconds of the stopwatch's ticks.</summary>
     internal static long FlushTicks => System.Diagnostics.Stopwatch.Frequency * 2;
+    /// <summary>The most one session writes across all its recordings: a developer switch left on must not fill the disk.</summary>
+    internal const long MaxSessionBytes = 512L << 20;
     /// <summary>The attempts at a file name within one second before a start gives up.</summary>
     private const int NameTries = 100;
 
@@ -101,6 +103,12 @@ internal static class LegRecorder
     /// suffix when that name is taken.</summary>
     internal static RecorderState Start(RecorderState old, Func<string> folder, long now, Func<string, Stream>? open = null)
     {
+        if (Full(old.Total, 1))
+        {
+            old.Log?.Info($"LegRecorder: no recording, this session already wrote the {MaxSessionBytes >> 20} MiB it may");
+            old.Failed = true;
+            return old;
+        }
         var st = new RecorderState(old.Log, old.Total);
         try
         {
@@ -176,6 +184,14 @@ internal static class LegRecorder
     {
         st.FlushedAt = now;
         if (st.Out == null || st.Count == 0) return;
+        if (Full(st.Total, st.Count))
+        {
+            st.Log?.Info($"LegRecorder: recording stopped at the session's {MaxSessionBytes >> 20} MiB, {st.Total} frames in {st.Path}");
+            st.Failed = true;
+            st.Count = 0;
+            Close(st);
+            return;
+        }
         try
         {
             st.Out.Write(LegRecording.Bytes<LegRec>(st.Buffer.AsSpan(0, st.Count)));
@@ -190,6 +206,11 @@ internal static class LegRecorder
         }
         st.Count = 0;
     }
+
+    /// <summary>Whether <paramref name="adding"/> more frames on top of <paramref name="written"/> would take the session past
+    /// <see cref="MaxSessionBytes"/>.</summary>
+    internal static bool Full(long written, int adding) =>
+        (written + adding) * System.Runtime.CompilerServices.Unsafe.SizeOf<LegRec>() > MaxSessionBytes;
 
     /// <summary>Writes what is left and closes the file, logging the count.</summary>
     internal static void Stop(RecorderState st)
