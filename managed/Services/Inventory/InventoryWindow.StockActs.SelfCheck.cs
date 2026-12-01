@@ -31,6 +31,12 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.BagRefreshApprovedExamples.DragBuyStack", DragBuyStack);
         Suite(log, "InventoryWindow.BagRefreshApprovedExamples.LoadoutSwap", LoadoutSwap);
         Suite(log, "InventoryWindow.BagRefreshSelfCheck", WeightlessBuy);
+        Suite(log, "InventoryWindow.PageRetrySelfCheck.RefreshButton", RefreshButton);
+        Suite(log, "InventoryWindow.PageRetrySelfCheck.ForgetStreamed", ForgetStreamed);
+        Suite(log, "InventoryWindow.PageRetrySelfCheck.UnansweredMove", UnansweredMove);
+        Suite(log, "InventoryWindow.PageRetrySelfCheck.UnansweredSale", UnansweredSale);
+        Suite(log, "InventoryWindow.PageRetrySelfCheck.BuyPage", BuyPage);
+        Suite(log, "InventoryWindow.PageRetrySelfCheck.LootRetry", LootRetry);
     }
 
     private static void Suite(ExtenderLog log, string name, Action<Checker, Bench> run)

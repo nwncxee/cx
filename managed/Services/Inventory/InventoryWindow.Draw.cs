@@ -106,9 +106,11 @@ internal sealed partial class InventoryWindow
         {
             if (skin != null) skin.Draw(NativeChrome.Header, Sx(_title.X0), Sy(_title.Y0), Sx(_title.X1), Sy(_title.Y1));
             else Fill(under, Sx(_title.X0) + 1f, Sy(_title.Y0) + 1f, Sx(_title.X1) - 1f, Sy(_title.Y1), HeaderBg);
-            UiText.Draw(under, text, _title.Label, Sx(_title.X0 + Pad), Mid(_title, lh, text.Ascent), Tx, SearchOn && _search.On ? Sx(_search.X0) : Sx(_close.X0));
+            UiText.Draw(under, text, _title.Label, Sx(_title.X0 + Pad), Mid(_title, lh, text.Ascent), Tx,
+                        SearchOn && _search.On ? Sx(_search.X0) : _refresh.On ? Sx(_refresh.X0) : Sx(_close.X0));
         }
         if (_close.On) CloseButton(under, skin, text, Sx(_close.X0), Sy(_close.Y0), Sx(_close.X1), Sy(_close.Y1));
+        if (_refresh.On) TextButton(under, skin, small, _refresh.Label, Sx(_refresh.X0), Sy(_refresh.Y0), Sx(_refresh.X1), Sy(_refresh.Y1), RefreshDown);
         if (SearchOn && _search.On)
         {
             float sx0 = Sx(_search.X0), sy0 = Sy(_search.Y0), sx1 = Sx(_search.X1), sy1 = Sy(_search.Y1);
@@ -254,6 +256,17 @@ internal sealed partial class InventoryWindow
         if (skin != null) { skin.Draw(NativeChrome.Close, x0 + FrameInset, y0 + FrameInset, x1 - FrameInset, y1 - FrameInset, ArtTint(hot)); return; }
         if (hot) Fill(under, x0, y0, x1, y1, Accent);
         UiText.Draw(under, text, "x", (x0 + x1 - UiText.Measure(text, "x")) / 2f, y0 + (y1 - y0 - text.LineHeight) / 2f + text.Ascent, Hi, float.MaxValue);
+    }
+
+    /// <summary>A labelled button over the rect: the native button face (pressed while <paramref name="on"/>, lit when hot), or
+    /// the flat fill and frame, its label centred.</summary>
+    private void TextButton(VertexBatch under, Skin? skin, GlyphAtlas small, string label, float x0, float y0, float x1, float y1, bool on)
+    {
+        bool hot = _mx >= x0 && _mx < x1 && _my >= y0 && _my < y1;
+        if (skin != null) skin.Draw(ButtonFace(on, hot), x0, y0, x1, y1);
+        else { Fill(under, x0, y0, x1, y1, on ? NavOn : hot ? Frame2 : CatBg); Outline(under, x0, y0, x1, y1, ColBorder); }
+        UiText.Draw(under, small, label, (x0 + x1 - UiText.Measure(small, label)) / 2f, y0 + (y1 - y0 - small.LineHeight) / 2f + small.Ascent,
+                    on ? Hi : Tx2, x1);
     }
 
     /// <summary>A vertical scrollbar over the rect: the native bar NUI draws (trough, arrows, tiled thumb), or the flat

@@ -236,12 +236,8 @@ internal sealed partial class InventoryWindow
         CloseButton(under, skin, text, bx0, Ly(2f), Lx(LootWDesign - Pad), Ly(2f + CloseW));
         if (TakeAllOn)
         {
-            float tx0 = Lx(TakeAllX0), ty0 = Ly(2f), tx1 = Lx(TakeAllX1), ty1 = Ly(2f + CloseW);
-            bool on = _takeFrom != InventoryModel.Invalid, hot = _mx >= tx0 && _mx < tx1 && _my >= ty0 && _my < ty1;
-            if (skin != null) skin.Draw(ButtonFace(on, hot), tx0, ty0, tx1, ty1);
-            else { Fill(under, tx0, ty0, tx1, ty1, on ? NavOn : hot ? Frame2 : CatBg); Outline(under, tx0, ty0, tx1, ty1, ColBorder); }
-            UiText.Draw(under, small, TakeAllText, (tx0 + tx1 - UiText.Measure(small, TakeAllText)) / 2f, ty0 + (ty1 - ty0 - small.LineHeight) / 2f + small.Ascent,
-                        on ? Hi : Tx2, tx1);
+            float tx0 = Lx(TakeAllX0);
+            TextButton(under, skin, small, TakeAllText, tx0, Ly(2f), Lx(TakeAllX1), Ly(2f + CloseW), _takeFrom != InventoryModel.Invalid);
             bx0 = tx0;
         }
         string title = LootTitle();
