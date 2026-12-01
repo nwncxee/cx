@@ -106,6 +106,7 @@ public readonly unsafe struct Gff
 
     /// <summary>The four-character file type, <c>"GIT "</c> for a <c>.git</c>.</summary>
     public string FileType => Encoding.ASCII.GetString(_b, 0, 4);
+    internal byte[] RawBytes => _b;
 
     /// <summary>The top-level struct.</summary>
     public GffStruct Top => Struct(0);

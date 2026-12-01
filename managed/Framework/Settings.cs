@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace CX.Framework;
 
@@ -48,6 +50,15 @@ public static class Settings
         if (!File.Exists(_path) && EngineLink.InClient()) KnobFile.ArmFirstRun();
     }
 
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern unsafe byte cxrs_settings_is_retired_key(byte* ptr, nuint len);
+
+    private static unsafe bool IsRetiredKey(string key)
+    {
+        byte[] kb = Encoding.UTF8.GetBytes(key);
+        fixed (byte* p = kb) return cxrs_settings_is_retired_key(p, (nuint)kb.Length) != 0;
+    }
+
     /// <summary>Keys an older CX wrote for a setting that is gone: dropped on read, so the next write leaves them out.</summary>
     internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius"];
 
@@ -55,7 +66,7 @@ public static class Settings
     /// less the <see cref="RetiredKeys"/>, which go aside for <see cref="Retired"/>.</summary>
     internal static void Read(string text) => ConfigFile.ForEachPair(text, (k, v) =>
     {
-        if (Array.FindIndex(RetiredKeys, r => string.Equals(r, k, StringComparison.OrdinalIgnoreCase)) < 0) _values[k] = v;
+        if (!IsRetiredKey(k)) _values[k] = v;
         else _retired[k] = v;
     });
 

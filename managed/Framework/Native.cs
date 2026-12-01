@@ -82,18 +82,7 @@ public static unsafe class Native
     /// heap iff ptr is not the inline buffer; MSVC: <c>{sso|ptr@0, len@0x10, cap@0x18}</c>, heap iff cap >= 16.
     /// <c>Heap</c> is the block for <see cref="SymbolMap.OperatorDelete"/>, which on MSVC differs from
     /// <c>Buf</c> at 4096+ bytes: the raw pointer is parked at <c>ptr[-1]</c> there.</summary>
-    internal static (IntPtr Buf, uint Len, IntPtr Heap) StdString(byte* s)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            ulong cap = *(ulong*)(s + 0x18);
-            if (cap < 16) return ((IntPtr)s, (uint)*(ulong*)(s + 0x10), IntPtr.Zero);
-            byte* p = *(byte**)s;
-            return ((IntPtr)p, (uint)*(ulong*)(s + 0x10), (IntPtr)(cap + 1 >= 4096 ? ((byte**)p)[-1] : p));
-        }
-        byte* q = *(byte**)s;
-        return ((IntPtr)q, (uint)*(ulong*)(s + 8), q == s + 0x10 ? IntPtr.Zero : (IntPtr)q);
-    }
+    internal static (IntPtr Buf, uint Len, IntPtr Heap) StdString(byte* s) => RustHost.NativeStdString(s);
 
     /// <summary>Longest engine string <see cref="ReadExo"/> and <see cref="Chars"/> return, 10 MiB: past any text a
     /// player reads, and a bound on what a wild length makes them allocate. Longer text is cut to it.</summary>

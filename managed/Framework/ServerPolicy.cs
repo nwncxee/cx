@@ -29,18 +29,14 @@ public static class ServerPolicy
     /// <summary>The most component properties held at once; a new key past it is refused.</summary>
     public const int MaxProps = 4096;
 
-    private static readonly Dictionary<string, string> _props = new(StringComparer.OrdinalIgnoreCase);
     private static readonly List<Knob> _held = new();
-    private static readonly List<string> _holdable = new();
     private static readonly object _lock = new();
-    private static int _epoch, _session;
-    private static readonly Dictionary<string, int> _stamp = new(StringComparer.OrdinalIgnoreCase);
     private static readonly List<(string Prefix, Func<string, string, bool> Set, Action<string> Release, Func<string> Report)> _handlers = new();
 
     /// <summary>Bumps on every change; a window re-reads its properties when it moves (a field compare per frame).</summary>
-    public static int Epoch => _epoch;
+    public static int Epoch => RustHost.PolicyEpoch;
     /// <summary>Bumps at every <see cref="Clear"/>, a new session: a cache of one server's content starts over when it moves.</summary>
-    public static int Session => _session;
+    public static int Session => RustHost.PolicySession;
     /// <summary>Refusals and applications go here.</summary>
     public static ExtenderLog? Log;
     /// <summary>The outbound half, set by the service owning the wire: <c>(minor, ascii)</c>. Null off-session.</summary>
@@ -48,16 +44,10 @@ public static class ServerPolicy
 
     /// <summary>Let a server hold the knobs under <paramref name="prefix"/> (<c>inventory.</c>). A feature opts in; every
     /// other knob -- the renderer, audio, the hotkeys consent -- stays the player's alone.</summary>
-    public static void AllowKnobs(string prefix)
-    {
-        lock (_lock) if (!_holdable.Contains(prefix)) _holdable.Add(prefix);
-    }
+    public static void AllowKnobs(string prefix) => RustHost.PolicyAllowKnobs(prefix);
 
     /// <summary>Undo <see cref="AllowKnobs"/>: a self-check's throwaway prefix leaves no trace in the session.</summary>
-    internal static void ForbidKnobs(string prefix)
-    {
-        lock (_lock) _holdable.Remove(prefix);
-    }
+    internal static void ForbidKnobs(string prefix) => RustHost.PolicyForbidKnobs(prefix);
 
     /// <summary>Hands every key under <paramref name="prefix"/> to a feature that parses its own values (<c>card.</c>). <paramref name="set"/>
     /// gets the rest of the key and the value, an empty value meaning release, and returns false when it refused; <paramref name="release"/>
@@ -68,26 +58,32 @@ public static class ServerPolicy
     }
 
     /// <summary>May a policy hold <paramref name="key"/>: a feature opted its prefix in with <see cref="AllowKnobs"/>.</summary>
-    internal static bool Holdable(string key)
-    {
-        foreach (string p in _holdable) if (key.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
-    }
+    internal static bool Holdable(string key) => RustHost.PolicyIsHoldable(key);
 
     /// <summary>Apply one policy message: lines of <c>key=value</c>. An empty value releases the key, <c>prefix.*=</c>
     /// releases every key under the prefix, <c>*=</c> releases everything. Returns the lines applied.</summary>
     public static int Apply(string payload)
     {
-        string[] lines = payload.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (lines.Length > MaxLines) { Refuse(RefusalKind.Line, "(whole message)", $"{lines.Length} lines", $"more than {MaxLines} lines"); return 0; }
-        int n = 0;
-        foreach (string line in lines)
+        byte[] utf8 = Encoding.UTF8.GetBytes(payload);
+        if (!RustHost.PolicyScanLines(utf8, out var spans, out int total))
         {
-            int eq = line.IndexOf('=');
-            if (eq <= 0) { Refuse(RefusalKind.Line, line, "", "no '=' in the line"); continue; }
-            if (Set(line[..eq].Trim(), line[(eq + 1)..].Trim())) n++;
+            Refuse(RefusalKind.Line, "(whole message)", $"{total} lines", $"more than {MaxLines} lines");
+            return 0;
         }
-        Log?.Info($"ServerPolicy: applied {n}/{lines.Length} line(s); {Count} key(s) held");
+        int n = 0;
+        foreach (var s in spans)
+        {
+            if (s.HasEq == 0)
+            {
+                string line = Encoding.UTF8.GetString(utf8, (int)s.LineStart, (int)s.LineLen);
+                Refuse(RefusalKind.Line, line, "", "no '=' in the line");
+                continue;
+            }
+            string key = Encoding.UTF8.GetString(utf8, (int)s.KeyStart, (int)s.KeyLen);
+            string val = Encoding.UTF8.GetString(utf8, (int)s.ValStart, (int)s.ValLen);
+            if (Set(key, val)) n++;
+        }
+        Log?.Info($"ServerPolicy: applied {n}/{spans.Length} line(s); {Count} key(s) held");
         return n;
     }
 
@@ -114,18 +110,15 @@ public static class ServerPolicy
                 if (value.Length == 0) { k.Release(); _held.Remove(k); }
                 else if (!k.Enforce(value)) return Refuse(RefusalKind.Knob, key, value, "the knob does not take that value");
                 else if (!_held.Contains(k)) _held.Add(k);
-                _epoch++;
+                RustHost.PolicyBumpEpoch();
             }
             PolicyRefusals.Forget(key);
             return true;
         }
         lock (_lock)
         {
-            if (value.Length > 0 && _props.Count >= MaxProps && !_props.ContainsKey(key))
+            if (!RustHost.PolicySetProp(key, value))
                 return Refuse(RefusalKind.Property, key, value, $"{MaxProps} properties are held already");
-            if (value.Length == 0) _props.Remove(key); else _props[key] = value;
-            _stamp[key] = ++_epoch;
-            if (_stamp.Count > 2 * MaxProps) ForgetStamps();
         }
         PolicyRefusals.Forget(key);
         return true;
@@ -139,30 +132,17 @@ public static class ServerPolicy
         return false;
     }
 
-    /// <summary>Drops the stamps of keys no longer held, once they outnumber the properties a server may hold twice over.
-    /// A reader waiting on a released key that a server has since flooded past sees its answer as never sent.</summary>
-    private static void ForgetStamps()
-    {
-        var drop = new List<string>();
-        foreach (string k in _stamp.Keys) if (!_props.ContainsKey(k)) drop.Add(k);
-        foreach (string k in drop) _stamp.Remove(k);
-    }
-
     /// <summary>Stamps kept now, held keys and released ones. For the self-check only.</summary>
-    internal static int Stamps { get { lock (_lock) return _stamp.Count; } }
+    internal static int Stamps => RustHost.PolicyStampCount;
 
     private static void ReleasePrefix(string prefix)
     {
         foreach (var h in _handlers) h.Release(prefix);
-        PolicyRefusals.ForgetPrefix(prefix);
         lock (_lock)
         {
             for (int i = _held.Count - 1; i >= 0; i--)
                 if (_held[i].Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { _held[i].Release(); _held.RemoveAt(i); }
-            var drop = new List<string>();
-            foreach (string k in _props.Keys) if (k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) drop.Add(k);
-            foreach (string k in drop) { _props.Remove(k); _stamp[k] = _epoch + 1; }
-            _epoch++;
+            RustHost.PolicyReleasePrefix(prefix);
         }
     }
 
@@ -170,33 +150,20 @@ public static class ServerPolicy
     public static void Clear()
     {
         ReleasePrefix("");
-        Interlocked.Increment(ref _session);
+        RustHost.PolicyBumpSession();
     }
 
     /// <summary>Keys held right now (knobs and properties).</summary>
-    public static int Count { get { lock (_lock) return _held.Count + _props.Count; } }
+    public static int Count { get { lock (_lock) return _held.Count + RustHost.PolicyPropCount; } }
 
     /// <summary>Does any component property start with <paramref name="prefix"/>? Cold: a scan of the held properties.</summary>
-    public static bool HasPrefix(string prefix)
-    {
-        lock (_lock)
-        {
-            foreach (string k in _props.Keys) if (k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
-            return false;
-        }
-    }
+    public static bool HasPrefix(string prefix) => RustHost.PolicyHasPrefix(prefix);
 
-    public static bool TryGet(string key, out string value)
-    {
-        lock (_lock) return _props.TryGetValue(key, out value!);
-    }
+    public static bool TryGet(string key, out string value) => RustHost.PolicyTryGetProp(key, out value);
 
     /// <summary>The <see cref="Epoch"/> at which a line last set or released the property <paramref name="key"/>, or 0 when none ever has.
     /// A reader that waits on one key compares it, so another key's change does not look like an answer.</summary>
-    public static int Stamp(string key)
-    {
-        lock (_lock) return _stamp.TryGetValue(key, out int e) ? e : 0;
-    }
+    public static int Stamp(string key) => RustHost.PolicyStamp(key);
 
     /// <summary>The whole number at <paramref name="key"/>, or <paramref name="def"/> when it is absent or not one.</summary>
     public static int Int(string key, int def)
@@ -207,11 +174,7 @@ public static class ServerPolicy
 
     public static string Str(string key, string def) => TryGet(key, out string v) ? v : def;
 
-    public static bool Bool(string key, bool def)
-    {
-        if (!TryGet(key, out string v)) return def;
-        return v.ToLowerInvariant() switch { "1" or "true" or "on" or "yes" => true, "0" or "false" or "off" or "no" => false, _ => Bad(key, v, "not 1/0, true/false, on/off or yes/no", def) };
-    }
+    public static bool Bool(string key, bool def) => RustHost.PolicyBool(key, def);
 
     public static float Float(string key, float def)
         => TryGet(key, out string v) ? float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && float.IsFinite(f) ? f : Bad(key, v, "not a number", def) : def;
@@ -227,8 +190,7 @@ public static class ServerPolicy
     }
 
     /// <summary>The route for <paramref name="action"/> (<c>&lt;action&gt;.route</c> = engine | deny | server).</summary>
-    public static PolicyRoute Route(string action)
-        => Str(action + ".route", "engine").ToLowerInvariant() switch { "deny" => PolicyRoute.Deny, "server" => PolicyRoute.Server, _ => PolicyRoute.Engine };
+    public static PolicyRoute Route(string action) => RustHost.PolicyParseRoute(Str(action + ".route", "engine"));
 
     /// <summary>Hand an action to the server (<see cref="EventMinor"/>). False when no wire is up.</summary>
     public static bool Emit(string action, params string[] args)
@@ -246,9 +208,9 @@ public static class ServerPolicy
         var sb = new StringBuilder();
         lock (_lock)
         {
-            sb.Append($"server policy: {_held.Count} knob(s) held, {_props.Count} propert(ies)");
+            sb.Append($"server policy: {_held.Count} knob(s) held, {RustHost.PolicyPropCount} propert(ies)");
             foreach (Knob k in _held) sb.Append('\n').Append("  ").Append(k.Key).Append('=').Append(k.Format()).Append(" (yours ").Append(k.FormatStored()).Append(')');
-            foreach (var kv in _props) sb.Append('\n').Append("  ").Append(kv.Key).Append('=').Append(kv.Value);
+            RustHost.PolicyAppendPropsReport(sb);
             foreach (var h in _handlers) sb.Append('\n').Append("  ").Append(h.Report());
             PolicyRefusals.Report(sb);
         }
@@ -271,7 +233,7 @@ public static class ServerPolicy
         check.Expect(t.V && !t.Enforced, "release restores the player's value");
         check.Expect(!t.Enforce("banana") && !t.Enforced, "a bad value is refused");
 
-        lock (_lock) { _props.Clear(); _epoch = 0; }
+        lock (_lock) { RustHost.PolicyResetPropsAndEpoch(); }
         int n = Apply("inv.gold.visible=0\ninv.title=Pack\nbad line\nother.x=2.5\n");
         check.Expect(n == 3 && Epoch > 0, "three lines applied, the malformed one skipped");
         check.Expect(!Bool("inv.gold.visible", true) && Str("inv.title", "") == "Pack" && Float("other.x", 0f) == 2.5f, "typed reads");

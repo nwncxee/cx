@@ -3,9 +3,14 @@
 use alloc::boxed::Box;
 
 use cx_core::client_builds::{ParsedBuild, parse_build_tsv};
+use cx_core::cmd_registry::{CmdRegistry, cmd_registry_new, normalize_cmd_name};
 use cx_core::config_text::CfgSpan;
 use cx_core::hook_plan::{ChainLink, order_and_wire};
 use cx_core::image_id::is_anonymous_maps_line;
+use cx_core::knob_core::{
+    clamp_f32, clamp_i32, is_retired_key, parse_hex_colour, parse_knob_bool, parse_swatch_hex8,
+    rgba_channels, text_list_format, text_list_parse,
+};
 
 use cx_host::builds;
 use cx_host::frame::{FrameHost, ManagedFrameDispatchFn, NativeFrameFn};
@@ -585,6 +590,351 @@ pub unsafe extern "C" fn cxrs_host_init(log_cb: usize, log_ctx: usize) -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_native_std_string(
+    s: *const u8,
+    is_windows: u8,
+    out: *mut cx_host::native::StdStringParts,
+) -> u8 {
+    if out.is_null() {
+        return 0;
+    }
+    let parts = unsafe { cx_host::native::std_string_parts(s, is_windows != 0) };
+    unsafe { core::ptr::write_unaligned(out, parts) };
+    u8::from(!parts.buf.is_null())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_get_live_message() -> *mut core::ffi::c_void {
+    cx_host::client_api::live_message()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_set_live_message(ptr: *mut core::ffi::c_void) {
+    cx_host::client_api::set_live_message(ptr);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_get_live_exo_app() -> *mut core::ffi::c_void {
+    cx_host::client_api::live_exo_app()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_set_live_exo_app(ptr: *mut core::ffi::c_void) {
+    cx_host::client_api::set_live_exo_app(ptr);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_get_flags() -> u8 {
+    u8::from(cx_host::game_gate::in_game())
+        | (u8::from(cx_host::game_gate::in_module()) << 1)
+        | (u8::from(cx_host::game_gate::at_main_menu()) << 2)
+        | (u8::from(cx_host::game_gate::options_open()) << 3)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_set_flag(which: u8, val: u8) {
+    let b = val != 0;
+    match which {
+        0 => cx_host::game_gate::set_in_game(b),
+        1 => cx_host::game_gate::set_in_module(b),
+        2 => cx_host::game_gate::set_at_main_menu(b),
+        3 => cx_host::game_gate::set_options_open(b),
+        _ => {}
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_get_in_game_gui() -> *mut core::ffi::c_void {
+    cx_host::game_gate::in_game_gui()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_set_in_game_gui(ptr: *mut core::ffi::c_void) {
+    cx_host::game_gate::set_in_game_gui(ptr);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_cmd_create() -> *mut CmdRegistry {
+    Box::into_raw(Box::new(cmd_registry_new()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_cmd_destroy(h: *mut CmdRegistry) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_cmd_norm(
+    raw_ptr: *const u8,
+    raw_len: usize,
+    out_buf: *mut u8,
+    cap: usize,
+) -> usize {
+    let raw = unsafe { slice_or_empty(raw_ptr, raw_len) };
+    if raw.len() == usize::MAX {
+        return 0;
+    }
+    let norm = normalize_cmd_name(raw);
+    unsafe { copy_bytes_out(&norm, out_buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_cmd_register(
+    h: *mut CmdRegistry,
+    name_ptr: *const u8,
+    name_len: usize,
+    aliases_packed_ptr: *const u8,
+    aliases_packed_len: usize,
+    exempt: u8,
+    out_slot: *mut usize,
+    conflict_taken_buf: *mut u8,
+    taken_cap: usize,
+    out_taken_len: *mut usize,
+    conflict_owner_buf: *mut u8,
+    owner_cap: usize,
+    out_owner_len: *mut usize,
+) -> u8 {
+    if h.is_null() || name_len == usize::MAX {
+        return 0;
+    }
+    let name = unsafe { slice_or_empty(name_ptr, name_len) };
+    let packed = unsafe { slice_or_empty(aliases_packed_ptr, aliases_packed_len) };
+    let mut aliases: alloc::vec::Vec<&[u8]> = alloc::vec::Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= packed.len() {
+        let len = u32::from_le_bytes([packed[pos], packed[pos + 1], packed[pos + 2], packed[pos + 3]]) as usize;
+        pos += 4;
+        if pos + len > packed.len() || len == usize::MAX {
+            break;
+        }
+        aliases.push(&packed[pos..pos + len]);
+        pos += len;
+    }
+    match unsafe { &mut *h }.register(name, &aliases, exempt != 0) {
+        Ok(slot) => {
+            if !out_slot.is_null() {
+                unsafe { *out_slot = slot };
+            }
+            1
+        }
+        Err(conflict) => {
+            if !out_taken_len.is_null() {
+                unsafe { *out_taken_len = conflict.taken.len() };
+            }
+            if !out_owner_len.is_null() {
+                unsafe { *out_owner_len = conflict.owner.len() };
+            }
+            let _ = unsafe { copy_bytes_out(&conflict.taken, conflict_taken_buf, taken_cap) };
+            let _ = unsafe { copy_bytes_out(&conflict.owner, conflict_owner_buf, owner_cap) };
+            0
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_cmd_lookup(
+    h: *const CmdRegistry,
+    line_ptr: *const u8,
+    line_len: usize,
+    gate_open: u8,
+    out_slot: *mut usize,
+    out_full_buf: *mut u8,
+    full_cap: usize,
+    out_full_len: *mut usize,
+    out_args_start: *mut usize,
+    out_has_space: *mut u8,
+) -> u8 {
+    if h.is_null() {
+        return 0;
+    }
+    let line = unsafe { slice_or_empty(line_ptr, line_len) };
+    let Some(m) = unsafe { &*h }.lookup(line, gate_open != 0) else {
+        return 0;
+    };
+    if !out_slot.is_null() {
+        unsafe { *out_slot = m.slot };
+    }
+    if !out_args_start.is_null() {
+        unsafe { *out_args_start = m.args_start };
+    }
+    if !out_has_space.is_null() {
+        unsafe { *out_has_space = u8::from(m.has_space) };
+    }
+    if !out_full_len.is_null() {
+        unsafe { *out_full_len = m.full.len() };
+    }
+    let _ = unsafe { copy_bytes_out(&m.full, out_full_buf, full_cap) };
+    1
+}
+
+#[repr(C)]
+pub struct BootHoldRaw {
+    pub holding: core::sync::atomic::AtomicU8,
+    pub first_run_pending: core::sync::atomic::AtomicU8,
+    pub _pad: u16,
+    pub held_arms: core::sync::atomic::AtomicI32,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_boot_hold_arm(s: *mut BootHoldRaw) -> u8 {
+    use core::sync::atomic::Ordering;
+    if s.is_null() {
+        return 1;
+    }
+    let st = unsafe { &*s };
+    if st.holding.load(Ordering::Acquire) == 0 {
+        return 1;
+    }
+    st.held_arms.fetch_add(1, Ordering::AcqRel);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_boot_hold_arm_first_run(s: *mut BootHoldRaw) {
+    if !s.is_null() {
+        unsafe { &*s }
+            .first_run_pending
+            .store(1, core::sync::atomic::Ordering::Release);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_boot_hold_end(s: *mut BootHoldRaw) -> u8 {
+    use core::sync::atomic::Ordering;
+    if s.is_null() {
+        return 0;
+    }
+    let st = unsafe { &*s };
+    if st
+        .holding
+        .compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return 0;
+    }
+    u8::from(st.first_run_pending.load(Ordering::Acquire) != 0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hex_colour_parse(
+    ptr: *const u8,
+    len: usize,
+    out_rgba: *mut u32,
+) -> u8 {
+    let bytes = unsafe { slice_or_empty(ptr, len) };
+    if !out_rgba.is_null() {
+        unsafe { *out_rgba = 0 };
+    }
+    let Some(c) = parse_hex_colour(bytes) else {
+        return 0;
+    };
+    if !out_rgba.is_null() {
+        unsafe { *out_rgba = c };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hex_colour_channels(rgba: u32, out_rgba: *mut f32) {
+    if out_rgba.is_null() {
+        return;
+    }
+    let ch = rgba_channels(rgba);
+    unsafe { core::ptr::copy_nonoverlapping(ch.as_ptr(), out_rgba, 4) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_text_list_format(
+    packed_ptr: *const u8,
+    packed_len: usize,
+    out_buf: *mut u8,
+    cap: usize,
+) -> usize {
+    let packed = unsafe { slice_or_empty(packed_ptr, packed_len) };
+    let mut items: alloc::vec::Vec<&[u8]> = alloc::vec::Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= packed.len() {
+        let len = u32::from_le_bytes([packed[pos], packed[pos + 1], packed[pos + 2], packed[pos + 3]]) as usize;
+        pos += 4;
+        if pos + len > packed.len() {
+            break;
+        }
+        items.push(&packed[pos..pos + len]);
+        pos += len;
+    }
+    let formatted = text_list_format(&items);
+    unsafe { copy_bytes_out(&formatted, out_buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_text_list_parse(
+    raw_ptr: *const u8,
+    raw_len: usize,
+    out_packed: *mut u8,
+    cap: usize,
+) -> usize {
+    let raw = unsafe { slice_or_empty(raw_ptr, raw_len) };
+    let parsed = text_list_parse(raw);
+    let mut packed: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    for item in parsed {
+        let len = (item.len() as u32).to_le_bytes();
+        packed.extend_from_slice(&len);
+        packed.extend_from_slice(&item);
+    }
+    unsafe { copy_bytes_out(&packed, out_packed, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_settings_is_retired_key(ptr: *const u8, len: usize) -> u8 {
+    let bytes = unsafe { slice_or_empty(ptr, len) };
+    u8::from(is_retired_key(bytes))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_knob_parse_bool(ptr: *const u8, len: usize, out_val: *mut u8) -> u8 {
+    let bytes = unsafe { slice_or_empty(ptr, len) };
+    let Some(b) = parse_knob_bool(bytes) else {
+        return 0;
+    };
+    if !out_val.is_null() {
+        unsafe { *out_val = u8::from(b) };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_knob_parse_swatch_hex8(
+    ptr: *const u8,
+    len: usize,
+    out_rgba: *mut u32,
+) -> u8 {
+    let bytes = unsafe { slice_or_empty(ptr, len) };
+    let Some(c) = parse_swatch_hex8(bytes) else {
+        return 0;
+    };
+    if !out_rgba.is_null() {
+        unsafe { *out_rgba = c };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_knob_clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if lo <= hi {
+        clamp_i32(v, lo, hi)
+    } else {
+        v
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_knob_clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    clamp_f32(v, lo, hi)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_host_selfcheck() -> u8 {
     u8::from(HostRuntime::selfcheck())
 }
@@ -672,7 +1022,84 @@ mod tests {
             assert_eq!(FRAME_ACC.load(Ordering::Relaxed), 33);
             cxrs_frame_destroy(fh);
 
+            assert_eq!(cxrs_native_std_string(core::ptr::null(), 0, core::ptr::null_mut()), 0);
+            let mut sbuf = [0u8; 32];
+            let inline_ptr = sbuf.as_mut_ptr().add(0x10);
+            core::ptr::write_unaligned(sbuf.as_mut_ptr().cast::<*mut u8>(), inline_ptr);
+            core::ptr::write_unaligned(sbuf.as_mut_ptr().add(8).cast::<u64>(), 3);
+            let mut parts = cx_host::native::StdStringParts {
+                buf: core::ptr::null(),
+                len: 0,
+                _pad: 0,
+                heap: core::ptr::null_mut(),
+            };
+            assert_eq!(cxrs_native_std_string(sbuf.as_ptr(), 0, &mut parts), 1);
+            assert_eq!(parts.len, 3);
+            assert!(parts.heap.is_null());
+
+            let mut msg_dummy = 1u8;
+            let msg_ptr = (&raw mut msg_dummy).cast::<core::ffi::c_void>();
+            cxrs_client_api_set_live_message(msg_ptr);
+            assert_eq!(cxrs_client_api_get_live_message(), msg_ptr);
+            cxrs_client_api_set_live_message(core::ptr::null_mut());
+            cxrs_client_api_set_live_exo_app(msg_ptr);
+            assert_eq!(cxrs_client_api_get_live_exo_app(), msg_ptr);
+            cxrs_client_api_set_live_exo_app(core::ptr::null_mut());
+
+            cxrs_game_gate_set_flag(0, 1);
+            cxrs_game_gate_set_flag(3, 1);
+            assert_eq!(cxrs_game_gate_get_flags(), 0b1001);
+            cxrs_game_gate_set_flag(0, 0);
+            cxrs_game_gate_set_flag(3, 0);
+            cxrs_game_gate_set_in_game_gui(msg_ptr);
+            assert_eq!(cxrs_game_gate_get_in_game_gui(), msg_ptr);
+            cxrs_game_gate_set_in_game_gui(core::ptr::null_mut());
+
             assert_eq!(cxrs_host_selfcheck(), 1);
+        }
+    }
+
+    #[test]
+    fn cmd_and_knob_ffi_roundtrip_and_null_safe() {
+        unsafe {
+            assert_eq!(cxrs_cmd_lookup(core::ptr::null(), b"/x".as_ptr(), 2, 1, core::ptr::null_mut(), core::ptr::null_mut(), 0, core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null_mut()), 0);
+            let cr = cxrs_cmd_create();
+            let mut slot = 0usize;
+            let mut packed = alloc::vec::Vec::new();
+            packed.extend_from_slice(&2u32.to_le_bytes());
+            packed.extend_from_slice(b"pb");
+            assert_eq!(
+                cxrs_cmd_register(
+                    cr, b"Probe".as_ptr(), 5, packed.as_ptr(), packed.len(), 0,
+                    &mut slot, core::ptr::null_mut(), 0, core::ptr::null_mut(), core::ptr::null_mut(), 0, core::ptr::null_mut()
+                ),
+                1
+            );
+            let mut full = [0u8; 32];
+            let (mut flen, mut astart, mut hsp) = (0, 0, 0);
+            assert_eq!(cxrs_cmd_lookup(cr, b"/PB hi".as_ptr(), 6, 0, &mut slot, full.as_mut_ptr(), 32, &mut flen, &mut astart, &mut hsp), 0);
+            assert_eq!(cxrs_cmd_lookup(cr, b"/PB hi".as_ptr(), 6, 1, &mut slot, full.as_mut_ptr(), 32, &mut flen, &mut astart, &mut hsp), 1);
+            assert_eq!((slot, &full[astart..flen], hsp), (0, b"hi".as_slice(), 1));
+            cxrs_cmd_destroy(cr);
+
+            let mut bh = BootHoldRaw {
+                holding: core::sync::atomic::AtomicU8::new(1),
+                first_run_pending: core::sync::atomic::AtomicU8::new(0),
+                _pad: 0,
+                held_arms: core::sync::atomic::AtomicI32::new(0),
+            };
+            assert_eq!(cxrs_boot_hold_arm(&mut bh), 0);
+            cxrs_boot_hold_arm_first_run(&mut bh);
+            assert_eq!(cxrs_boot_hold_end(&mut bh), 1);
+            assert_eq!(cxrs_boot_hold_end(&mut bh), 0);
+            assert_eq!(cxrs_boot_hold_arm(&mut bh), 1);
+
+            let mut rgba = 0u32;
+            assert_eq!(cxrs_hex_colour_parse(b"#112233".as_ptr(), 7, &mut rgba), 1);
+            assert_eq!(rgba, 0x112233FF);
+            assert_eq!(cxrs_settings_is_retired_key(b"Walls.Radius".as_ptr(), 12), 1);
+            assert_eq!(cxrs_knob_clamp_i32(5, 0, 3), 3);
+            assert_eq!(cxrs_knob_clamp_f32(-1.0, 0.0, 2.0), 0.0);
         }
     }
 }

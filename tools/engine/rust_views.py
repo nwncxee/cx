@@ -524,7 +524,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
         hook_impl_lines.append(
             f'    pub unsafe fn {inst_name}(&mut self, handler: fns::{fn_type}) -> Option<fns::{fn_type}> {{\n'
             f'        let t = self.install_sym(SymId::{sym_variant}, handler as *const () as usize as isize);\n'
-            f'        if t == 0 {{ None }} else {{ Some(unsafe {{ core::mem::transmute::<*const (), fns::{fn_type}>(core::ptr::with_exposed_provenance::<()>(t as usize)) }}) }}\n'
+            f'        if t <= 0 {{ None }} else {{ Some(unsafe {{ core::mem::transmute::<*const (), fns::{fn_type}>(core::ptr::with_exposed_provenance::<()>(t as usize)) }}) }}\n'
             f'    }}\n'
             f'    pub unsafe fn {chain_name}(&mut self, handler: fns::{fn_type}, priority: i32) -> *mut fns::{fn_type} {{\n'
             f'        self.chain_sym(SymId::{sym_variant}, handler as *const () as usize as isize, priority) as *mut fns::{fn_type}\n'

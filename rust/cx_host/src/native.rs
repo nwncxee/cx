@@ -1,0 +1,259 @@
+//! Native engine C++/CRT data structure bridges (mirrors `managed/Framework/Native.cs`).
+
+use alloc::vec::Vec;
+use core::ffi::c_void;
+
+/// Decoded parts of a callee-allocated C++ `std::string` (`sret` buffer).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StdStringParts {
+    pub buf: *const u8,
+    pub len: u32,
+    pub _pad: u32,
+    pub heap: *mut u8,
+}
+
+/// Unpack an MSVC x64 `std::string` (`{sso|ptr@0, len@0x10, cap@0x18}`, big blocks >= 4096 park raw at `ptr[-1]`).
+///
+/// # Safety
+/// `s` must point to an initialized 32-byte MSVC `std::string` representation.
+pub unsafe fn std_string_parts_msvc(s: *const u8) -> StdStringParts {
+    if s.is_null() {
+        return StdStringParts {
+            buf: core::ptr::null(),
+            len: 0,
+            _pad: 0,
+            heap: core::ptr::null_mut(),
+        };
+    }
+    // SAFETY: Caller guarantees `s` points to a valid 32-byte MSVC std::string.
+    let cap = unsafe { core::ptr::read_unaligned(s.add(0x18).cast::<u64>()) };
+    let len = unsafe { core::ptr::read_unaligned(s.add(0x10).cast::<u64>()) } as u32;
+    if cap < 16 {
+        return StdStringParts {
+            buf: s,
+            len,
+            _pad: 0,
+            heap: core::ptr::null_mut(),
+        };
+    }
+    // SAFETY: Non-SSO MSVC string stores data pointer at offset 0.
+    let p = unsafe { core::ptr::read_unaligned(s.cast::<*mut u8>()) };
+    let heap = if cap.saturating_add(1) >= 4096 && !p.is_null() {
+        // SAFETY: MSVC big-block allocations (>4095) store the base allocation pointer at `p[-1]`.
+        unsafe { core::ptr::read_unaligned(p.cast::<*mut u8>().sub(1)) }
+    } else {
+        p
+    };
+    StdStringParts {
+        buf: p,
+        len,
+        _pad: 0,
+        heap,
+    }
+}
+
+/// Unpack a libstdc++ x64 `std::string` (`{ptr@0, len@8, sso@0x10}`).
+///
+/// # Safety
+/// `s` must point to an initialized 32-byte libstdc++ `std::string` representation.
+pub unsafe fn std_string_parts_libstdcxx(s: *const u8) -> StdStringParts {
+    if s.is_null() {
+        return StdStringParts {
+            buf: core::ptr::null(),
+            len: 0,
+            _pad: 0,
+            heap: core::ptr::null_mut(),
+        };
+    }
+    // SAFETY: Caller guarantees `s` points to a valid 32-byte libstdc++ std::string.
+    let q = unsafe { core::ptr::read_unaligned(s.cast::<*mut u8>()) };
+    let len = unsafe { core::ptr::read_unaligned(s.add(8).cast::<u64>()) } as u32;
+    let inline_buf = unsafe { s.add(0x10) };
+    let heap = if q == inline_buf as *mut u8 {
+        core::ptr::null_mut()
+    } else {
+        q
+    };
+    StdStringParts {
+        buf: q,
+        len,
+        _pad: 0,
+        heap,
+    }
+}
+
+/// Unpack a target-native `std::string` using MSVC layout on Windows and libstdc++ elsewhere.
+///
+/// # Safety
+/// `s` must point to an initialized 32-byte `std::string` matching `is_windows`.
+pub unsafe fn std_string_parts(s: *const u8, is_windows: bool) -> StdStringParts {
+    if is_windows {
+        unsafe { std_string_parts_msvc(s) }
+    } else {
+        unsafe { std_string_parts_libstdcxx(s) }
+    }
+}
+
+/// Default `MaxExoLen` bound (10 MiB) matching `Native.cs`.
+pub const MAX_EXO_LEN: usize = 10 * 1024 * 1024;
+
+/// Bounded NUL-terminated engine char reader (`slice`, `was_cut`).
+///
+/// # Safety
+/// If `text` is non-null, it must be readable up to its first NUL byte or `max_len` bytes.
+pub unsafe fn c_chars<'a>(text: *const u8, max_len: usize) -> (&'a [u8], bool) {
+    if text.is_null() {
+        return (&[], false);
+    }
+    let mut n = 0usize;
+    // SAFETY: Caller guarantees readable bytes up to NUL or `max_len`.
+    while n < max_len && unsafe { *text.add(n) } != 0 {
+        n += 1;
+    }
+    // SAFETY: Measured `n` non-NUL readable bytes.
+    (unsafe { core::slice::from_raw_parts(text, n) }, n == max_len)
+}
+
+/// Read the raw codepage bytes of a `CExoString` `{char* buf@0; u32 len@8}`, clamped at `max_len`.
+///
+/// # Safety
+/// If `exo` is non-null, it must point to a readable `CExoString` whose buffer covers `min(len, max_len)`.
+pub unsafe fn read_exo_bytes<'a>(exo: *const u8, max_len: usize) -> (&'a [u8], bool) {
+    if exo.is_null() {
+        return (&[], false);
+    }
+    // SAFETY: CExoString stores buf pointer at 0 and u32 length at 8.
+    let buf = unsafe { core::ptr::read_unaligned(exo.cast::<*const u8>()) };
+    let raw_len = unsafe { core::ptr::read_unaligned(exo.add(8).cast::<u32>()) } as usize;
+    if buf.is_null() || raw_len == 0 {
+        return (&[], false);
+    }
+    let was_cut = raw_len > max_len;
+    let clamped = if was_cut { max_len } else { raw_len };
+    // SAFETY: Caller guarantees `buf` is valid for `clamped` bytes.
+    (unsafe { core::slice::from_raw_parts(buf, clamped) }, was_cut)
+}
+
+/// Trim trailing NUL bytes from a fixed-width engine char field (`CResRef`, GFF label).
+pub fn fixed_text_bytes(field: &[u8]) -> &[u8] {
+    match field.iter().position(|&b| b == 0) {
+        Some(n) => &field[..n],
+        None => field,
+    }
+}
+
+/// Transcode UTF-8 bytes into the engine's active codepage via `Encoding::FromUTF8` when resolved.
+pub fn engine_bytes(utf8: &[u8]) -> Vec<u8> {
+    let Some(from_utf8) = crate::engine_gen::fns::encoding_from_utf8() else {
+        return utf8.to_vec();
+    };
+    let Some(op_delete) = crate::engine_gen::fns::operator_delete() else {
+        return utf8.to_vec();
+    };
+    let mut nul = Vec::with_capacity(utf8.len() + 1);
+    nul.extend_from_slice(utf8);
+    nul.push(0);
+    let mut s = [0u8; 32];
+    unsafe { from_utf8(s.as_mut_ptr(), nul.as_mut_ptr(), 0) };
+    let parts = unsafe { std_string_parts(s.as_ptr(), cfg!(target_os = "windows")) };
+    let out = if !parts.buf.is_null() && parts.len > 0 {
+        unsafe { core::slice::from_raw_parts(parts.buf, parts.len as usize) }.to_vec()
+    } else {
+        Vec::new()
+    };
+    if !parts.heap.is_null() {
+        unsafe { op_delete(parts.heap as usize as isize) };
+    }
+    out
+}
+
+/// Destroy an engine-allocated `CExoString` and zero its 16-byte shell.
+///
+/// # Safety
+/// `exo` must be null or point to a valid 16-byte `CExoString`.
+pub unsafe fn destroy_exo_string(exo: *mut c_void) {
+    if exo.is_null() {
+        return;
+    }
+    if let Some(dtor) = crate::engine_gen::fns::exo_string_dtor() {
+        unsafe { dtor(exo as usize as isize) };
+        unsafe { core::ptr::write_bytes(exo.cast::<u8>(), 0, 16) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn msvc_and_libstdcxx_std_string_layouts_work_under_miri() {
+        assert_eq!(core::mem::size_of::<StdStringParts>(), 24);
+        unsafe {
+            let mut s = [0u8; 32];
+            // MSVC SSO
+            s[0] = b'a';
+            s[1] = b'b';
+            core::ptr::write_unaligned(s.as_mut_ptr().add(0x10).cast::<u64>(), 2);
+            core::ptr::write_unaligned(s.as_mut_ptr().add(0x18).cast::<u64>(), 15);
+            let p = std_string_parts(s.as_ptr(), true);
+            assert_eq!(p.buf, s.as_ptr());
+            assert_eq!(p.len, 2);
+            assert!(p.heap.is_null());
+
+            // MSVC normal heap
+            let mut heap_buf = [0u8; 24];
+            let heap_ptr = (&raw mut heap_buf).cast::<u8>();
+            let s_ptr = (&raw mut s).cast::<u8>();
+            core::ptr::write_unaligned(s_ptr.cast::<*mut u8>(), heap_ptr);
+            core::ptr::write_unaligned(s_ptr.add(0x10).cast::<u64>(), 20);
+            core::ptr::write_unaligned(s_ptr.add(0x18).cast::<u64>(), 31);
+            let p = std_string_parts(s_ptr, true);
+            assert_eq!(p.buf, heap_ptr);
+            assert_eq!(p.len, 20);
+            assert_eq!(p.heap, heap_ptr);
+
+            // MSVC >= 4096 un-adjusts base pointer via ptr[-1]
+            let mut raw = [0u8; 16];
+            let raw_ptr = (&raw mut raw).cast::<u8>();
+            let mut big = [0u8; 16];
+            let big_ptr = (&raw mut big).cast::<u8>();
+            let adj = big_ptr.add(8);
+            core::ptr::write_unaligned(big_ptr.cast::<*mut u8>(), raw_ptr);
+            core::ptr::write_unaligned(s_ptr.cast::<*mut u8>(), adj);
+            core::ptr::write_unaligned(s_ptr.add(0x10).cast::<u64>(), 4095);
+            core::ptr::write_unaligned(s_ptr.add(0x18).cast::<u64>(), 4095);
+            let p = std_string_parts(s_ptr, true);
+            assert_eq!(p.buf, adj);
+            assert_eq!(p.len, 4095);
+            assert_eq!(p.heap, raw_ptr);
+
+            // libstdc++ SSO
+            let inline_ptr = s_ptr.add(0x10);
+            core::ptr::write_unaligned(s_ptr.cast::<*mut u8>(), inline_ptr);
+            core::ptr::write_unaligned(s_ptr.add(8).cast::<u64>(), 2);
+            *inline_ptr = b'a';
+            *inline_ptr.add(1) = b'b';
+            let p = std_string_parts(s_ptr, false);
+            assert_eq!(p.buf, inline_ptr);
+            assert_eq!(p.len, 2);
+            assert!(p.heap.is_null());
+
+            // libstdc++ heap
+            core::ptr::write_unaligned(s_ptr.cast::<*mut u8>(), heap_ptr);
+            core::ptr::write_unaligned(s_ptr.add(8).cast::<u64>(), 20);
+            let p = std_string_parts(s_ptr, false);
+            assert_eq!(p.buf, heap_ptr);
+            assert_eq!(p.len, 20);
+            assert_eq!(p.heap, heap_ptr);
+
+            // C strings + CExoString clamp
+            let nul = *b"NWN\0!";
+            let (slice, cut) = c_chars(nul.as_ptr(), MAX_EXO_LEN);
+            assert_eq!(slice, b"NWN");
+            assert!(!cut);
+            let (_, cut2) = c_chars(nul.as_ptr(), 2);
+            assert!(cut2);
+        }
+    }
+}

@@ -24,6 +24,7 @@ public sealed unsafe class HookService : IDisposable
 
     private readonly ExtenderLog _log;
     private nint _rust;
+    internal nint RustHandle => _rust;
     private bool _committed;
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]

@@ -10,7 +10,7 @@ namespace CX.Framework;
 /// Managed-to-Rust host foundation bridge (`rust/cx_ffi/src/host.rs`), exposing build identity,
 /// TSV parsing, symbol resolution, hook planning/chains, and the 3-phase mixed frame scheduler.
 /// </summary>
-public static unsafe class RustHost
+public static unsafe partial class RustHost
 {
     private const string Lib = "cxrs";
 

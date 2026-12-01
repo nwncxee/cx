@@ -107,8 +107,7 @@ internal sealed class UpdateNotice
 
     /// <summary>Whether <paramref name="found"/>'s X.Y.Z is past <paramref name="running"/>'s. A version either side
     /// cannot read (a build with no tag) is never newer, so it raises nothing.</summary>
-    public static bool Newer(string found, string running)
-        => UpdateManifest.Parse3(found) is { } f && UpdateManifest.Parse3(running) is { } r && f.CompareTo(r) > 0;
+    public static bool Newer(string found, string running) => RustHost.UpdateNewer(found, running);
 
     /// <summary>cx.log's first line: the running build, and a newer release a previous session found.</summary>
     public static string BuildLine(string running, string? found)
