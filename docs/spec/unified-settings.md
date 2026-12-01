@@ -952,8 +952,9 @@ The same submenu holds group `actioncam` (513, *Action camera*), no master: the 
 
 **Targeting** — group `tabtarget` (520). Master = the whole mode; off = stock Tab and stock
 clicks, the lock and any pending preview cast dropped on the off edge. With it on, its cast
-mode supersedes the mode's `autotarget`. Header: "Clicking a creature only picks it as your
-target; the walk, attack or talk a click used to start is not sent. …"
+mode supersedes the mode's `autotarget`. Header: "Clicking a matching target picks it without
+sending its default action; under the Hostile filter friendly and neutral NPCs still open
+dialogue on a left-click…"
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
@@ -963,10 +964,15 @@ target; the walk, attack or talk a click used to start is not sent. …"
 | tabtarget.clearkey | Clear key | K | Backspace | U | L | — | Drops the lock. Keys only. |
 | tabtarget.camera | After picking a target | D | Nothing / Turn the camera to it / Lock the camera on it · Turn | U | L | — | Turn: the camera swings once to look at the new target. Lock on: it keeps looking at the target as you both move, until you press the lock key; the turn and strafe keys then run you sideways around the target. |
 | tabtarget.lockkey | Lock-on key | K | F | U | L | — | Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go. Keys only. |
-| tabtarget.filter | Tab cycles | D | Hostile creatures / All creatures · Hostile creatures | U | L | — | Hostile only keeps allies and townsfolk out of a fight; all creatures lets you lock an ally for a heal. |
-| tabtarget.objects | Include placeables and doors | T | off | U | L | — | Tab can also lock a lever, chest or door. |
+| tabtarget.filter | Target filter | D | Hostile creatures / All creatures · Hostile creatures | U | L | — | Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; all creatures lets you lock an ally for a heal. |
+| tabtarget.objects | Include placeables and doors | T | off | U | L | — | Tab and clicks can also lock a lever, chest or door. |
 | tabtarget.range | Maximum range | S | 5–80 m step 1 · 30 | U | L | — | Tab ignores anything farther from you than this. |
 | tabtarget.tilt | Target within | S | 0–25 ° of the centre step 1 · 12 | A | L | — | The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it it tilts just enough to bring it back. 0 always puts the target dead centre. |
+| tabtarget.clearafter | Drop lock out of combat | S | 0–60 s step 1 · 5 | U | L | — | Seconds out of combat with no casts before the lock clears on its own, so the next encounter starts fresh. 0 keeps the lock until you clear it or the target leaves. |
+| tabtarget.frame | Show target frame | T | on | U | L | — | Shows a movable frame with the locked target's portrait, name and condition while a target is locked. Drag it to move; click the close button to drop the lock. |
+| tabtarget.framex | — | S | 0–16384 · 0 | H | L | — | Saved target frame X position (screen px). |
+| tabtarget.framey | — | S | 0–16384 · 0 | H | L | — | Saved target frame Y position (screen px). |
+| tabtarget.frameplaced | — | T | off | H | L | — | Whether the player has dragged the target frame from its default top-centre position. |
 
 **Movement** — group `walk` (530). Master = the client step guard. Header: "The stock client
 tests only where a walk starts, not each step along the server's path, which is how a character

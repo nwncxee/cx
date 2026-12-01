@@ -61,6 +61,17 @@ public sealed unsafe partial class TabTargetService : IExtenderService
 
     private static int _cycles, _clicks, _clears, _drops, _lockFires, _cursorFires, _releaseFires;
 
+    /// <summary>Out-of-combat auto-clear clock and HUD status; held in one state object per lifetime.</summary>
+    private sealed class TabTargetWatchState
+    {
+        public long LastActiveMs;
+        public int OutOfCombatDrops;
+        public float Remaining = 1f;
+        public bool InCombat;
+    }
+
+    private static readonly TabTargetWatchState Watch = new();
+
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
@@ -86,12 +97,21 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         if (_defaultActionOrig == null || _next == null)
         { log.Info("TabTarget: standing down (a hook install was refused)"); return; }
         KeysChanged();
+        TabTargetFrame.Init(log);
         FrameRegistry.Global.Register(FramePhase.PostPresent, 61, Tick, "TabTarget", log);
         _ready = true;
         log.Info($"TabTarget: ready ({(TabTarget.Enabled.V ? "on" : "off")}); hooks PerformDefaultActionOnObject, chained on WinMessageHandler");
     }
 
     private static bool On => _ready && TabTarget.Enabled.V && GameGate.InGame;
+    /// <summary>Tab-target is armed, enabled, and in game. Read by <see cref="TabTargetFrame"/>.</summary>
+    internal static bool Active => On;
+    /// <summary>Fraction of the out-of-combat lock grace remaining (0..1); 1 in combat or with auto-clear off.</summary>
+    internal static float IdleRemaining => Watch.Remaining;
+    /// <summary>Drop the lock from UI chrome (the target frame's close button).</summary>
+    internal static void ClearFromUi() { if (Lock != 0) { Clear(); _clears++; } }
+    /// <summary>Resolve a locked id to its live engine object; shared with <see cref="TabTargetFrame"/>.</summary>
+    internal static CNWCObject ResolveTarget(IntPtr app, uint id, out byte kind) => Resolve(app, id, out kind);
 
     // ---- keys ----
 
@@ -137,6 +157,7 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         uint next = Pick(Lock, reverse, out IntPtr area);
         _cycles++;
         if (next != 0 && next != Lock) SetLock(next, area);
+        else if (next != 0) Watch.LastActiveMs = Environment.TickCount64;
     }
 
     /// <summary>The lock key: locked on, it lets go (the target stays); otherwise it locks the camera on the
@@ -146,7 +167,7 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         if (_aim == Aim.Locked) { _aim = Aim.None; return; }
         uint next = Pick(0, false, out IntPtr area);
         if (next != 0 && next != Lock) SetLock(next, area);
-        if (Lock != 0) _aim = Aim.Locked;
+        if (Lock != 0) { _aim = Aim.Locked; Watch.LastActiveMs = Environment.TickCount64; }
     }
 
     /// <summary>Walk the area once, project, hand the in-view candidates to the Core: the id it lands on after
@@ -229,7 +250,9 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         if (Lock != 0 && Lock != id) UnHilite();
         Volatile.Write(ref _lock, id);
         _lockArea = area;
-        if (id == 0) { _ringCount = 0; _aim = Aim.None; return; }
+        if (id == 0) { _ringCount = 0; _aim = Aim.None; Watch.Remaining = 1f; Watch.InCombat = false; return; }
+        Watch.LastActiveMs = Environment.TickCount64;
+        Watch.Remaining = 1f;
         _aim = TabTarget.Camera.V switch { CameraTurn => Aim.Once, CameraLock => Aim.Locked, _ => Aim.None };
     }
 
@@ -268,8 +291,27 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         IntPtr app = CameraService.App();
         if (!On || module == IntPtr.Zero || app == IntPtr.Zero || new CNWCModule(module).CurrentArea.Ptr != _lockArea) { Clear(); return; }
         CNWCObject obj = Resolve(app, id, out byte kind);
-        if (obj.IsNull || (kind == TabTargetCore.TypeCreature && Dead(obj))) { Clear(); return; }
-        if (!InView(module, obj)) { Clear(); _drops++; return; }
+        if (obj.IsNull) { Clear(); return; }
+        bool isCre = kind == TabTargetCore.TypeCreature;
+        bool dead = isCre && Dead(obj);
+        bool hostile = isCre && Hostile(obj);
+        IntPtr player = CameraService.PlayerCreature();
+        bool inCombat = (player != IntPtr.Zero && new CNWCCreature(player).CombatState != 0)
+                        || (isCre && new CNWCCreature(obj.Ptr).CombatState != 0);
+        long now = Environment.TickCount64;
+        if (inCombat || TabTargetFrame.Dragging) Watch.LastActiveMs = now;
+        long idleMs = now - Watch.LastActiveMs;
+        float clearAfter = TabTarget.ClearAfter.V;
+        if (TabTargetCore.ShouldDrop(kind, dead, hostile, TabTarget.Filter.V == 0, InView(module, obj),
+                                     inCombat || TabTargetFrame.Dragging, idleMs, clearAfter, out TabTargetCore.DropReason reason))
+        {
+            if (reason == TabTargetCore.DropReason.OffScreen) _drops++;
+            else if (reason == TabTargetCore.DropReason.OutOfCombat) Watch.OutOfCombatDrops++;
+            Clear();
+            return;
+        }
+        Watch.InCombat = inCombat;
+        Watch.Remaining = TabTargetCore.IdleRemaining(inCombat || TabTargetFrame.Dragging, idleMs, clearAfter);
         Hilite(obj, kind);
         // The Tab plate: MouseOver(1) is a no-op while the plate is already up, so per frame is free.
         obj.MouseOver(1);
@@ -332,15 +374,15 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         uint id = target.Id;
         if (intern.IsNull || id == intern.PlayerCreatureId) return _defaultActionOrig(self, obj);
         byte kind = target.Type;
-        // A corpse is loot, not a target: its click keeps the vanilla UseObject.
-        bool lockable = (kind == TabTargetCore.TypeCreature && !Dead(target))
-                        || (TabTarget.Objects.V && kind is TabTargetCore.TypePlaceable or TabTargetCore.TypeDoor);
-        if (!lockable) return _defaultActionOrig(self, obj);
+        bool isCre = kind == TabTargetCore.TypeCreature;
+        var verdict = TabTargetCore.Click(kind, isCre && Dead(target), isCre && Hostile(target),
+                                          TabTarget.Filter.V == 0, TabTarget.Objects.V,
+                                          id == Lock, MouseLookService.ActionHeld);
+        if (verdict == TabTargetCore.ClickVerdict.Vanilla) return _defaultActionOrig(self, obj);
         IntPtr module = CameraService.Module();
         SetLock(id, module != IntPtr.Zero ? new CNWCModule(module).CurrentArea.Ptr : IntPtr.Zero);
         _clicks++;
-        // The crosshair wins while the action camera is held: the click keeps its vanilla action as well.
-        return MouseLookService.ActionHeld ? _defaultActionOrig(self, obj) : 1;
+        return verdict == TabTargetCore.ClickVerdict.LockAndVanilla ? _defaultActionOrig(self, obj) : 1;
     }
 
     // ---- the fire ----
@@ -407,6 +449,8 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         IntPtr app = CameraService.App();
         CNWCObject obj = app != IntPtr.Zero ? Resolve(app, Lock, out _) : default;
         if (obj.IsNull) return;
+        Watch.LastActiveMs = Environment.TickCount64;
+        Watch.Remaining = 1f;
         _lockFires++;
         TargetFire.Fire(self, obj.Ptr);
     }
@@ -440,5 +484,5 @@ public sealed unsafe partial class TabTargetService : IExtenderService
     private static int Forward(IntPtr ev) => (*_next)(ev);
 
     private static string Report() => !_ready ? "stood down"
-        : FormattableString.Invariant($"{(TabTarget.Enabled.V ? "on" : "off")}, cast {TabTarget.Cast.Choices[Math.Max(0, TabTarget.Cast.ChoiceIndex)]}; lock {(Lock == 0 ? "none" : $"0x{Lock:x}")}, camera {_aim}, pending {(_pending == IntPtr.Zero ? "no" : "yes")}; {_cycles} cycle(s), {_clicks} click-lock(s), {_clears} clear(s), {_drops} dropped off-screen; fired {_lockFires} at the lock, {_cursorFires} at the cursor, {_releaseFires} on release");
+        : FormattableString.Invariant($"{(TabTarget.Enabled.V ? "on" : "off")}, cast {TabTarget.Cast.Choices[Math.Max(0, TabTarget.Cast.ChoiceIndex)]}; lock {(Lock == 0 ? "none" : $"0x{Lock:x}")}, camera {_aim}, pending {(_pending == IntPtr.Zero ? "no" : "yes")}; {_cycles} cycle(s), {_clicks} click-lock(s), {_clears} clear(s), {_drops} dropped off-screen, {Watch.OutOfCombatDrops} cleared out of combat; fired {_lockFires} at the lock, {_cursorFires} at the cursor, {_releaseFires} on release");
 }
