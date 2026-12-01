@@ -95,16 +95,7 @@ public sealed unsafe class HotkeyServerLinkService : IExtenderService
     /// </summary>
     private static (bool rejected, HashSet<int> capture, HashSet<int> additions) Plan(
         HashSet<int> consented, HashSet<int> proposed, int cap)
-    {
-        if (proposed.Count > cap) return (true, new HashSet<int>(), new HashSet<int>());
-
-        var capture = new HashSet<int>(proposed);
-        capture.IntersectWith(consented);           // never capture a key the player did not allow
-        var additions = new HashSet<int>(proposed);
-        additions.ExceptWith(consented);            // proposed minus what is already consented
-
-        return (false, capture, additions);
-    }
+        => RustHost.HotkeyPlanArmSet(consented, proposed, cap);
 
     /// <summary>
     /// The server presents the token it was granted last time (payload = hex). Recognised -> the
@@ -119,13 +110,7 @@ public sealed unsafe class HotkeyServerLinkService : IExtenderService
     }
 
     private static HashSet<int> Parse(byte* data, uint size)
-    {
-        var set = new HashSet<int>();
-        foreach (string part in AsciiPayload(data, size).Split(new[] { ',', ';', ' ', '\n', '\r', '\t' },
-                                                               StringSplitOptions.RemoveEmptyEntries))
-            if (int.TryParse(part, out int vk)) set.Add(vk);
-        return set;
-    }
+        => RustHost.HotkeyParseArmSet(AsciiPayload(data, size));
 
     /// <summary>The ASCII payload after the 3-byte ['P'][major][minor] header, trimmed.</summary>
     private static string AsciiPayload(byte* data, uint size)

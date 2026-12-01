@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace CX.Framework;
 
 /// <summary>
@@ -28,18 +26,7 @@ public static class Capabilities
     public static void Register(string name, int version, Func<bool> live) => _s.Entries.Add((name, version, live));
 
     /// <summary>Packs <c>v0.7.0-12-gabc</c> or <c>0.7.0</c> into <c>7000</c>; anything unparsable is 0.</summary>
-    public static int PackVersion(string v)
-    {
-        string[] parts = v.TrimStart('v', 'V').Split('-')[0].Split('.');
-        int total = 0, mul = 1_000_000;
-        for (int i = 0; i < 3; i++, mul /= 1000)
-        {
-            if (i >= parts.Length) break;
-            if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out int n) || n > 999) return 0;
-            total += n * mul;
-        }
-        return total;
-    }
+    public static int PackVersion(string v) => RustHost.CapabilitiesPackVersion(v);
 
     /// <summary>The properties a login sends: the version, then each live capability. A stood-down one is absent.</summary>
     public static List<(string Name, int Value)> Collect(string version) => Build(version, false);

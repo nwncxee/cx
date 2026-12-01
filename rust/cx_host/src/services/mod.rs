@@ -2,3 +2,4 @@
 
 pub mod area_settings;
 pub mod day_night;
+pub mod hotkey_handshake;

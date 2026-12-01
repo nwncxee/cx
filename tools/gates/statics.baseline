@@ -256,11 +256,10 @@
 1 managed/Services/CrashReport.cs
 47 managed/Services/Dialog/DialogService.cs
 5 managed/Services/Hotkeys/HotkeyConsent.cs
-2 managed/Services/Hotkeys/HotkeyHandshakeService.cs
 7 managed/Services/Hotkeys/HotkeyInputService.cs
 1 managed/Services/Hotkeys/Hotkeys.cs
 2 managed/Services/Hotkeys/HotkeyServerLinkService.cs
-4 managed/Services/Hotkeys/HotkeyStore.cs
+3 managed/Services/Hotkeys/HotkeyStore.cs
 17 managed/Services/Inventory/InventoryNative.cs
 23 managed/Services/Inventory/InventoryService.cs
 4 managed/Services/Inventory/InventoryService.Gold.cs

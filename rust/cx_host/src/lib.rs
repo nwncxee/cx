@@ -9,6 +9,7 @@ pub mod engine_gen;
 pub mod frame;
 pub mod game_gate;
 pub mod hooks;
+pub mod hotkey_store;
 pub mod log;
 pub mod native;
 pub mod platform;
