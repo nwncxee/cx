@@ -101,56 +101,7 @@ public static class ClientBuilds
 
     /// <summary>One build file. Malformed lines are recorded in <see cref="Build.Errors"/>, never thrown:
     /// this runs inside <see cref="EngineLayout"/>'s type initializer.</summary>
-    public static Build Parse(string text, string resource)
-    {
-        var b = new Build();
-        int n = 0;
-        foreach (string raw in text.Split('\n'))
-        {
-            n++;
-            int hash = raw.IndexOf('#');
-            string line = (hash < 0 ? raw : raw[..hash]).Trim();
-            if (line.Length == 0) continue;
-            string[] f = line.Split('\t', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            bool ok = (f[0], f.Length) switch
-            {
-                ("name", 2) => Set(ref b.Name, f[1]),
-                ("linux", 2) => Set(ref b.LinuxKey, f[1]),
-                ("windows", 2) => Set(ref b.WindowsKey, f[1]),
-                ("stamp", 2) => uint.TryParse(Bare(f[1]), NumberStyles.HexNumber, null, out b.Stamp),
-                ("offset", 5) => Value(f[3], out int? lin) && Value(f[4], out int? win)
-                                 && b.Offsets.TryAdd(f[1] + "." + f[2], (lin, win)),
-                ("rva", 3) => Hex(f[2], out int rva) && rva > 0 && b.Rvas.TryAdd(f[1], rva),
-                ("lva", 3) => Hex(f[2], out int lva) && lva > 0 && b.Lvas.TryAdd(f[1], lva),
-                _ => false,
-            };
-            if (!ok) b.Errors.Add($"{resource}:{n}: bad or duplicate line '{line}'");
-        }
-        if (b.Name.Length == 0) b.Errors.Add($"{resource}: no name");
-        if (b.LinuxKey.Length == 0 && b.WindowsKey.Length == 0) b.Errors.Add($"{resource}: no build key");
-        return b;
-    }
-
-    private static bool Set(ref string slot, string v)
-    {
-        if (slot.Length > 0) return false;
-        slot = v;
-        return true;
-    }
-
-    private static string Bare(string s) => s.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? s[2..] : s;
-
-    private static bool Hex(string s, out int v) => int.TryParse(Bare(s), NumberStyles.HexNumber, null, out v);
-
-    /// <summary>An offset cell: hex, or <c>-</c> for "never measured on this OS".</summary>
-    private static bool Value(string s, out int? v)
-    {
-        v = null;
-        if (s == "-") return true;
-        if (!Hex(s, out int x)) return false;
-        v = x;
-        return true;
-    }
+    public static Build Parse(string text, string resource) => RustHost.ParseBuildTsv(text, resource);
 
     /// <summary>
     /// The parser on a synthetic file, then every embedded file against the declarations: one line per

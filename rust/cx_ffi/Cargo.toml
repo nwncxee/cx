@@ -12,3 +12,4 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 cx_core = { path = "../cx_core" }
+cx_host = { path = "../cx_host" }

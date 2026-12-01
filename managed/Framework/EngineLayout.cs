@@ -1726,7 +1726,7 @@ public static unsafe partial class EngineLayout
 
     /// <summary>The running client's build key, whatever it is -- logged even on mismatch, so the stand-down
     /// line can name what was actually loaded.</summary>
-    public static string BuildKey => _key ??= OperatingSystem.IsWindows() ? WindowsKey() : LinuxKey();
+    public static string BuildKey => _key ??= RustHost.DetectImageIdentity(out _imageLo, out _imageHi, out _);
 
     /// <summary>Where the client image is loaded: the module base on Windows; on Linux the exe's lowest mapping (its
     /// first PT_LOAD sits at vaddr 0, so nm addresses are offsets from it), which the build-key read takes from
@@ -1988,96 +1988,8 @@ public static unsafe partial class EngineLayout
 
     private static ulong _imageLo, _imageHi;
 
-    /// <summary>PE CodeView GUID + age, read from the loaded image: e_lfanew -> DataDirectory[6] ->
-    /// IMAGE_DEBUG_DIRECTORY entries -> the type-2 (CODEVIEW) one -> "RSDS" + GUID + age.</summary>
-    private static string WindowsKey()
-    {
-        byte* b = (byte*)Registry.Base;
-        int lfanew = *(int*)(b + 0x3c);
-        byte* opt = b + lfanew + 24;
-        _imageLo = (ulong)Registry.Base;
-        _imageHi = _imageLo + *(uint*)(opt + 56);            // SizeOfImage (PE32+)
-        uint dbgRva = *(uint*)(opt + 112 + 6 * 8), dbgSize = *(uint*)(opt + 112 + 6 * 8 + 4);
-        for (uint i = 0; i + 28 <= dbgSize; i += 28)
-        {
-            byte* e = b + dbgRva + i;
-            if (*(uint*)(e + 12) != 2) continue;             // IMAGE_DEBUG_TYPE_CODEVIEW
-            byte* cv = b + *(uint*)(e + 20);                 // AddressOfRawData
-            if (cv[0] != 'R' || cv[1] != 'S' || cv[2] != 'D' || cv[3] != 'S') continue;
-            var sb = new StringBuilder(33);
-            sb.Append((*(uint*)(cv + 4)).ToString("X8"))
-              .Append((*(ushort*)(cv + 8)).ToString("X4"))
-              .Append((*(ushort*)(cv + 10)).ToString("X4"));
-            for (int k = 12; k < 20; k++) sb.Append(cv[k].ToString("X2"));
-            sb.Append(*(uint*)(cv + 20));                    // age
-            return sb.ToString();
-        }
-        return "no-codeview";
-    }
-
-    /// <summary>ELF NT_GNU_BUILD_ID of the running program. Read from <c>/proc/self/exe</c> -- under
-    /// LD_PRELOAD that is the client, and <see cref="Registry.Base"/> is a dlopen handle rather than a load address,
-    /// so the in-memory shortcut the Windows reader takes is not available here.</summary>
-    private static string LinuxKey()
-    {
-        try
-        {
-            ImageRangeFromMaps();
-            using var fs = File.OpenRead("/proc/self/exe");
-            var hdr = new byte[64];
-            if (fs.Read(hdr, 0, 64) != 64) return "no-elf-header";
-            long phoff = BitConverter.ToInt64(hdr, 0x20);
-            int phentsize = BitConverter.ToUInt16(hdr, 0x36), phnum = BitConverter.ToUInt16(hdr, 0x38);
-            var ph = new byte[phentsize];
-            for (int i = 0; i < phnum; i++)
-            {
-                fs.Position = phoff + (long)i * phentsize;
-                if (fs.Read(ph, 0, phentsize) != phentsize) break;
-                if (BitConverter.ToUInt32(ph, 0) != 4) continue;                 // PT_NOTE
-                long off = BitConverter.ToInt64(ph, 0x08), size = BitConverter.ToInt64(ph, 0x20);
-                var notes = new byte[size];
-                fs.Position = off;
-                if (fs.Read(notes, 0, notes.Length) != notes.Length) continue;
-                for (int p = 0; p + 12 <= notes.Length; )
-                {
-                    int namesz = BitConverter.ToInt32(notes, p);
-                    int descsz = BitConverter.ToInt32(notes, p + 4);
-                    int type = BitConverter.ToInt32(notes, p + 8);
-                    int name = p + 12, desc = name + ((namesz + 3) & ~3);
-                    if (type == 3 && namesz == 4 && notes[name] == 'G' && notes[name + 1] == 'N')
-                        return Convert.ToHexString(notes, desc, descsz).ToLowerInvariant();
-                    p = desc + ((descsz + 3) & ~3);
-                }
-            }
-            return "no-build-id";
-        }
-        catch (Exception e) { return "unreadable:" + e.GetType().Name; }
-    }
-
-    /// <summary>Image extent of the main program, for the vtable-slot probe. From <c>/proc/self/maps</c>:
-    /// the lines whose path is the exe, plus the nameless mapping that directly follows them -- the RW segment's
-    /// <c>.bss</c> tail past its file size (nuklear's <c>nk_sdl.ogl.cmds</c> lives there), which the kernel maps
-    /// anonymously.</summary>
-    private static void ImageRangeFromMaps()
-    {
-        string exe = File.ResolveLinkTarget("/proc/self/exe", true)?.FullName ?? "";
-        if (exe.Length == 0) return;
-        foreach (string line in File.ReadLines("/proc/self/maps"))
-        {
-            bool mine = line.EndsWith(exe, StringComparison.Ordinal);
-            if (!mine && (_imageHi == 0 || !IsAnonymous(line))) continue;
-            int dash = line.IndexOf('-'), sp = line.IndexOf(' ');
-            if (dash < 0 || sp < dash) continue;
-            ulong lo = Convert.ToUInt64(line[..dash], 16), hi = Convert.ToUInt64(line[(dash + 1)..sp], 16);
-            if (!mine) { if (lo == _imageHi) _imageHi = hi; continue; }
-            if (_imageLo == 0 || lo < _imageLo) _imageLo = lo;
-            if (hi > _imageHi) _imageHi = hi;
-        }
-    }
-
     /// <summary>A <c>/proc/self/maps</c> line with no path: address, perms, offset, device, inode, nothing else.</summary>
-    internal static bool IsAnonymous(string line)
-        => line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length == 5;
+    internal static bool IsAnonymous(string line) => RustHost.IsAnonymousMapsLine(line);
 
     // ---- CX-109/110 ----
 

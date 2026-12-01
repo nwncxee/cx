@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace CX.Framework;
 
@@ -42,19 +44,52 @@ public static class ConfigFile
         return legacy;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CfgSpan
+    {
+        public uint KeyStart, KeyLen, ValStart, ValLen;
+    }
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern unsafe nuint cxrs_cfg_scan_pairs(byte* textPtr, nuint textLen, CfgSpan* outSpans, nuint cap);
+
     /// <summary>
     /// Walk a flat <c>key=value</c> file: per line, trim, split at the FIRST <c>=</c>, trim both halves, hand
     /// them to <paramref name="onPair"/>. Lines with no <c>=</c>, an empty key, or nothing but whitespace are
     /// skipped -- malformed input degrades to "fewer keys applied", never an exception.
     /// </summary>
-    public static void ForEachPair(string text, Action<string, string> onPair)
+    public static unsafe void ForEachPair(string text, Action<string, string> onPair)
     {
-        foreach (string raw in text.Split('\n'))
+        if (string.IsNullOrEmpty(text)) return;
+        byte[] utf8 = Encoding.UTF8.GetBytes(text);
+        if (utf8.Length == 0) return;
+        const int StackCap = 64; // not-an-offset: stack buffer count for cfg pairs
+        CfgSpan* stackSpans = stackalloc CfgSpan[StackCap];
+        fixed (byte* p = utf8)
         {
-            string line = raw.Trim();
-            int eq = line.IndexOf('=');
-            if (eq < 1) continue;   // -1 = no separator, 0 = empty key; both malformed
-            onPair(line.Substring(0, eq).TrimEnd(), line.Substring(eq + 1).TrimStart());
+            int count = checked((int)cxrs_cfg_scan_pairs(p, (nuint)utf8.Length, stackSpans, (nuint)StackCap));
+            if (count == 0) return;
+            if (count <= StackCap)
+            {
+                EmitPairs(p, stackSpans, count, onPair);
+                return;
+            }
+            var heap = new CfgSpan[count];
+            fixed (CfgSpan* hp = heap)
+            {
+                int actual = checked((int)cxrs_cfg_scan_pairs(p, (nuint)utf8.Length, hp, (nuint)count));
+                EmitPairs(p, hp, actual, onPair);
+            }
+        }
+    }
+
+    private static unsafe void EmitPairs(byte* p, CfgSpan* spans, int count, Action<string, string> onPair)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            string k = Encoding.UTF8.GetString(p + spans[i].KeyStart, (int)spans[i].KeyLen);
+            string v = Encoding.UTF8.GetString(p + spans[i].ValStart, (int)spans[i].ValLen);
+            onPair(k, v);
         }
     }
 

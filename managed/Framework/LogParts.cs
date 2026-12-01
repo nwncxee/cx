@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace CX.Framework;
@@ -7,6 +8,11 @@ namespace CX.Framework;
 /// holds the lock.</summary>
 internal sealed class LogParts(string dir, long cap = LogParts.MaxPartBytes)
 {
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern unsafe nuint cxrs_log_utf8_trunc_len(byte* ptr, nuint len, nuint cap);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern unsafe nuint cxrs_log_keep_tail_start(byte* ptr, nuint len);
     /// <summary>The still copy of cx.log a bug report attaches, beside it.</summary>
     internal const string ReportName = "cx-report.log";
 
@@ -66,10 +72,17 @@ internal sealed class LogParts(string dir, long cap = LogParts.MaxPartBytes)
         int bytes = Encoding.UTF8.GetByteCount(line) + 1;
         if (bytes > cap)
         {
-            var fit = new byte[cap - 1];
-            Encoding.UTF8.GetEncoder().Convert(line, fit, flush: true, out int chars, out int used, out _);
-            line = line[..chars];
-            bytes = used + 1;
+            byte[] utf8 = Encoding.UTF8.GetBytes(line);
+            int max = cap > 1 ? (int)Math.Min(cap - 1, int.MaxValue) : 0;
+            int cut;
+            unsafe
+            {
+                fixed (byte* p = utf8)
+                    cut = checked((int)cxrs_log_utf8_trunc_len(p, (nuint)utf8.Length, (nuint)max));
+                fixed (byte* p = utf8)
+                    line = cut > 0 ? Encoding.UTF8.GetString(p, cut) : "";
+            }
+            bytes = cut + 1;
         }
         if (_written + bytes > cap) Close();
         if (_file == null && !Open()) return;
@@ -174,8 +187,12 @@ internal sealed class LogParts(string dir, long cap = LogParts.MaxPartBytes)
         var tail = new byte[cap + 1];
         f.Seek(-tail.Length, SeekOrigin.End);
         f.ReadExactly(tail);
-        int start = Array.IndexOf(tail, (byte)'\n') + 1;
-        if (start == 0) start = 1;
+        int start;
+        unsafe
+        {
+            fixed (byte* p = tail)
+                start = checked((int)cxrs_log_keep_tail_start(p, (nuint)tail.Length));
+        }
         f.SetLength(0);
         f.Write(tail, start, tail.Length - start);
     }

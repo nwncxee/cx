@@ -1,0 +1,678 @@
+//! C ABI exports bridging `cx_core` + `cx_host` to managed framework shims (`RustHost`, `ConfigFile`, `LogParts`).
+
+use alloc::boxed::Box;
+
+use cx_core::client_builds::{ParsedBuild, parse_build_tsv};
+use cx_core::config_text::CfgSpan;
+use cx_core::hook_plan::{ChainLink, order_and_wire};
+use cx_core::image_id::is_anonymous_maps_line;
+
+use cx_host::builds;
+use cx_host::frame::{FrameHost, ManagedFrameDispatchFn, NativeFrameFn};
+use cx_host::hooks::{FunchookApi, HookManager};
+use cx_host::log::{FfiLogCb, keep_tail_start, set_global_log, utf8_trunc_len};
+use cx_host::service::HostRuntime;
+use cx_host::symbols;
+
+use crate::bytes_from_raw;
+
+#[inline]
+unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        unsafe { bytes_from_raw(ptr, len) }
+    }
+}
+
+#[inline]
+unsafe fn copy_bytes_out(src: &[u8], dst: *mut u8, cap: usize) -> usize {
+    if !dst.is_null() && cap > 0 && !src.is_empty() {
+        let n = src.len().min(cap);
+        unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), dst, n) };
+    }
+    src.len()
+}
+
+// ---- Config & Log (cx_core.csproj P/Invokes) ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_cfg_scan_pairs(
+    text_ptr: *const u8,
+    text_len: usize,
+    out_spans: *mut CfgSpan,
+    cap: usize,
+) -> usize {
+    let bytes = unsafe { slice_or_empty(text_ptr, text_len) };
+    if bytes.is_empty() {
+        return 0;
+    }
+    let spans = cx_core::config_text::scan_cfg_pairs(bytes);
+    if !out_spans.is_null() && cap > 0 && !spans.is_empty() {
+        let count = spans.len().min(cap);
+        unsafe { core::ptr::copy_nonoverlapping(spans.as_ptr(), out_spans, count) };
+    }
+    spans.len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_log_utf8_trunc_len(ptr: *const u8, len: usize, cap: usize) -> usize {
+    let bytes = unsafe { slice_or_empty(ptr, len) };
+    utf8_trunc_len(bytes, cap)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_log_keep_tail_start(ptr: *const u8, len: usize) -> usize {
+    let bytes = unsafe { slice_or_empty(ptr, len) };
+    keep_tail_start(bytes)
+}
+
+// ---- Image Identity ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_image_detect(
+    out_key: *mut u8,
+    key_cap: usize,
+    out_lo: *mut u64,
+    out_hi: *mut u64,
+    out_stamp: *mut u32,
+    out_base: *mut usize,
+) -> usize {
+    let id = &builds::global().identity;
+    if !out_lo.is_null() {
+        unsafe { *out_lo = id.image_lo };
+    }
+    if !out_hi.is_null() {
+        unsafe { *out_hi = id.image_hi };
+    }
+    if !out_stamp.is_null() {
+        unsafe { *out_stamp = id.pe_stamp };
+    }
+    if !out_base.is_null() {
+        unsafe { *out_base = id.base };
+    }
+    unsafe { copy_bytes_out(id.key.as_bytes(), out_key, key_cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_image_is_anon_maps(ptr: *const u8, len: usize) -> u8 {
+    let bytes = unsafe { slice_or_empty(ptr, len) };
+    u8::from(is_anonymous_maps_line(bytes))
+}
+
+// ---- Build Table Parsing & Current Build Parity ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_parse_tsv(
+    text_ptr: *const u8,
+    text_len: usize,
+    res_ptr: *const u8,
+    res_len: usize,
+) -> *mut ParsedBuild {
+    let text = unsafe { slice_or_empty(text_ptr, text_len) };
+    let res = unsafe { slice_or_empty(res_ptr, res_len) };
+    Box::into_raw(Box::new(parse_build_tsv(text, res)))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_free(h: *mut ParsedBuild) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_meta(
+    h: *const ParsedBuild,
+    out_stamp: *mut u32,
+    out_off_count: *mut usize,
+    out_rva_count: *mut usize,
+    out_lva_count: *mut usize,
+    out_err_count: *mut usize,
+) -> i32 {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    if !out_stamp.is_null() {
+        unsafe { *out_stamp = b.stamp };
+    }
+    if !out_off_count.is_null() {
+        unsafe { *out_off_count = b.offsets.len() };
+    }
+    if !out_rva_count.is_null() {
+        unsafe { *out_rva_count = b.rvas.len() };
+    }
+    if !out_lva_count.is_null() {
+        unsafe { *out_lva_count = b.lvas.len() };
+    }
+    if !out_err_count.is_null() {
+        unsafe { *out_err_count = b.errors.len() };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_name(h: *const ParsedBuild, buf: *mut u8, cap: usize) -> usize {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    unsafe { copy_bytes_out(&b.name, buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_linux_key(h: *const ParsedBuild, buf: *mut u8, cap: usize) -> usize {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    unsafe { copy_bytes_out(&b.linux_key, buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_windows_key(h: *const ParsedBuild, buf: *mut u8, cap: usize) -> usize {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    unsafe { copy_bytes_out(&b.windows_key, buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_offset_at(
+    h: *const ParsedBuild,
+    idx: usize,
+    cls_buf: *mut u8,
+    cls_cap: usize,
+    cls_len: *mut usize,
+    fld_buf: *mut u8,
+    fld_cap: usize,
+    fld_len: *mut usize,
+    out_has_lin: *mut u8,
+    out_lin: *mut i32,
+    out_has_win: *mut u8,
+    out_win: *mut i32,
+) -> i32 {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    let Some(e) = b.offsets.get(idx) else {
+        return 0;
+    };
+    let cl = unsafe { copy_bytes_out(&e.class_name, cls_buf, cls_cap) };
+    let fl = unsafe { copy_bytes_out(&e.field_name, fld_buf, fld_cap) };
+    if !cls_len.is_null() {
+        unsafe { *cls_len = cl };
+    }
+    if !fld_len.is_null() {
+        unsafe { *fld_len = fl };
+    }
+    if !out_has_lin.is_null() {
+        unsafe { *out_has_lin = u8::from(e.linux.is_some()) };
+    }
+    if !out_lin.is_null() {
+        unsafe { *out_lin = e.linux.unwrap_or(0) };
+    }
+    if !out_has_win.is_null() {
+        unsafe { *out_has_win = u8::from(e.windows.is_some()) };
+    }
+    if !out_win.is_null() {
+        unsafe { *out_win = e.windows.unwrap_or(0) };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_rva_at(
+    h: *const ParsedBuild,
+    idx: usize,
+    name_buf: *mut u8,
+    cap: usize,
+    name_len: *mut usize,
+    out_val: *mut i32,
+) -> i32 {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    let Some(e) = b.rvas.get(idx) else {
+        return 0;
+    };
+    let nl = unsafe { copy_bytes_out(&e.name, name_buf, cap) };
+    if !name_len.is_null() {
+        unsafe { *name_len = nl };
+    }
+    if !out_val.is_null() {
+        unsafe { *out_val = e.value };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_lva_at(
+    h: *const ParsedBuild,
+    idx: usize,
+    name_buf: *mut u8,
+    cap: usize,
+    name_len: *mut usize,
+    out_val: *mut i32,
+) -> i32 {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    let Some(e) = b.lvas.get(idx) else {
+        return 0;
+    };
+    let nl = unsafe { copy_bytes_out(&e.name, name_buf, cap) };
+    if !name_len.is_null() {
+        unsafe { *name_len = nl };
+    }
+    if !out_val.is_null() {
+        unsafe { *out_val = e.value };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_error_at(
+    h: *const ParsedBuild,
+    idx: usize,
+    buf: *mut u8,
+    cap: usize,
+) -> usize {
+    if h.is_null() {
+        return 0;
+    }
+    let b = unsafe { &*h };
+    let Some(msg) = b.errors.get(idx) else {
+        return 0;
+    };
+    unsafe { copy_bytes_out(msg, buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_builds_embedded_count() -> usize {
+    cx_host::engine_gen::EMBEDDED_BUILDS.len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_current_meta(
+    out_ok: *mut u8,
+    out_stamp: *mut u32,
+    out_unresolved_win: *mut usize,
+    out_missing_os: *mut usize,
+    name_buf: *mut u8,
+    name_cap: usize,
+) -> usize {
+    let reg = builds::global();
+    if !out_ok.is_null() {
+        unsafe { *out_ok = u8::from(reg.is_key_ok()) };
+    }
+    if !out_stamp.is_null() {
+        unsafe { *out_stamp = reg.current_stamp() };
+    }
+    if !out_unresolved_win.is_null() {
+        unsafe { *out_unresolved_win = reg.unresolved_win_count };
+    }
+    if !out_missing_os.is_null() {
+        unsafe { *out_missing_os = reg.missing_os_count };
+    }
+    unsafe { copy_bytes_out(reg.current_name().as_bytes(), name_buf, name_cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_offset_by_name(
+    cls_ptr: *const u8,
+    cls_len: usize,
+    fld_ptr: *const u8,
+    fld_len: usize,
+    out_has_lin: *mut u8,
+    out_lin: *mut i32,
+    out_has_win: *mut u8,
+    out_win: *mut i32,
+) -> i32 {
+    let cls = unsafe { slice_or_empty(cls_ptr, cls_len) };
+    let fld = unsafe { slice_or_empty(fld_ptr, fld_len) };
+    let (lin, win) = builds::global().offset_by_name(cls, fld);
+    if !out_has_lin.is_null() {
+        unsafe { *out_has_lin = u8::from(lin.is_some()) };
+    }
+    if !out_lin.is_null() {
+        unsafe { *out_lin = lin.unwrap_or(0) };
+    }
+    if !out_has_win.is_null() {
+        unsafe { *out_has_win = u8::from(win.is_some()) };
+    }
+    if !out_win.is_null() {
+        unsafe { *out_win = win.unwrap_or(0) };
+    }
+    i32::from(lin.is_some() || win.is_some())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_rva_by_name(sym_ptr: *const u8, sym_len: usize) -> i32 {
+    let sym = unsafe { slice_or_empty(sym_ptr, sym_len) };
+    builds::global().rva_by_name(sym)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_builds_lva_by_name(sym_ptr: *const u8, sym_len: usize) -> i32 {
+    let sym = unsafe { slice_or_empty(sym_ptr, sym_len) };
+    builds::global().lva_by_name(sym)
+}
+
+// ---- Symbols ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_host_resolve_symbol(name_ptr: *const u8, name_len: usize) -> isize {
+    let bytes = unsafe { slice_or_empty(name_ptr, name_len) };
+    if bytes.is_empty() {
+        return 0;
+    }
+    match core::str::from_utf8(bytes) {
+        Ok(s) => symbols::resolve_by_name(s),
+        Err(_) => 0,
+    }
+}
+
+// ---- Hooks ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hooks_create(api: *const FunchookApi) -> *mut HookManager {
+    let table = if api.is_null() {
+        FunchookApi::default()
+    } else {
+        unsafe { *api }
+    };
+    Box::into_raw(Box::new(HookManager::new(table)))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hooks_destroy(h: *mut HookManager) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hooks_install_at(
+    h: *mut HookManager,
+    target: isize,
+    handler: isize,
+    out_rc: *mut i32,
+) -> isize {
+    if h.is_null() {
+        return 0;
+    }
+    let mut rc = 0;
+    let tramp = unsafe { &mut *h }.install_at(target, handler, &mut rc);
+    if !out_rc.is_null() {
+        unsafe { *out_rc = rc };
+    }
+    tramp
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hooks_chain_at(
+    h: *mut HookManager,
+    target: isize,
+    handler: isize,
+    priority: i32,
+    out_layer: *mut i32,
+) -> *mut isize {
+    if h.is_null() {
+        return core::ptr::null_mut();
+    }
+    let mut layer = 0;
+    let slot = unsafe { &mut *h }.chain_at(target, handler, priority, &mut layer);
+    if !out_layer.is_null() {
+        unsafe { *out_layer = layer };
+    }
+    slot
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hooks_commit(h: *mut HookManager) -> i32 {
+    if h.is_null() {
+        return 0;
+    }
+    unsafe { &mut *h }.commit()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_hooks_order_and_wire(
+    links: *mut ChainLink,
+    count: usize,
+    tramp: u64,
+) -> usize {
+    if links.is_null() || count == 0 {
+        return 0;
+    }
+    let slice = unsafe { core::slice::from_raw_parts_mut(links, count) };
+    let steps = order_and_wire(slice, tramp);
+    for st in &steps {
+        if st.slot_addr != 0 {
+            unsafe {
+                *core::ptr::with_exposed_provenance_mut::<isize>(st.slot_addr as usize) =
+                    st.next_target as usize as isize;
+            }
+        }
+    }
+    steps.len()
+}
+
+// ---- Frame Host ----
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_frame_create() -> *mut FrameHost {
+    Box::into_raw(Box::new(FrameHost::new()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_destroy(h: *mut FrameHost) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_is_sealed(h: *const FrameHost) -> u8 {
+    if h.is_null() {
+        return 0;
+    }
+    u8::from(unsafe { &*h }.is_sealed())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_register_native(
+    h: *mut FrameHost,
+    phase: usize,
+    priority: i32,
+    fn_ptr: usize,
+    ctx: usize,
+    name_ptr: *const u8,
+    name_len: usize,
+) -> u8 {
+    if h.is_null() || fn_ptr == 0 {
+        return 0;
+    }
+    let name_bytes = unsafe { slice_or_empty(name_ptr, name_len) };
+    let name = core::str::from_utf8(name_bytes).unwrap_or("");
+    let fp = core::ptr::with_exposed_provenance::<()>(fn_ptr);
+    let f: NativeFrameFn = unsafe { core::mem::transmute::<*const (), NativeFrameFn>(fp) };
+    u8::from(unsafe { &mut *h }.register_native(phase, priority, f, ctx, name))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_register_managed(
+    h: *mut FrameHost,
+    phase: usize,
+    priority: i32,
+    slot: usize,
+    name_ptr: *const u8,
+    name_len: usize,
+) -> u8 {
+    if h.is_null() {
+        return 0;
+    }
+    let name_bytes = unsafe { slice_or_empty(name_ptr, name_len) };
+    let name = core::str::from_utf8(name_bytes).unwrap_or("");
+    u8::from(unsafe { &mut *h }.register_managed(phase, priority, slot, name))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_seal(h: *mut FrameHost) {
+    if !h.is_null() {
+        unsafe { &mut *h }.seal();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_run(h: *const FrameHost, phase: usize, managed_dispatch: usize) {
+    if h.is_null() {
+        return;
+    }
+    let dispatch = if managed_dispatch == 0 {
+        None
+    } else {
+        let fp = core::ptr::with_exposed_provenance::<()>(managed_dispatch);
+        Some(unsafe { core::mem::transmute::<*const (), ManagedFrameDispatchFn>(fp) })
+    };
+    unsafe { &*h }.run_phase(phase, dispatch);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_ordered_count(h: *const FrameHost, phase: usize) -> usize {
+    if h.is_null() {
+        return 0;
+    }
+    unsafe { &*h }.ordered_entries(phase).len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_frame_ordered_name_at(
+    h: *const FrameHost,
+    phase: usize,
+    idx: usize,
+    buf: *mut u8,
+    cap: usize,
+) -> usize {
+    if h.is_null() {
+        return 0;
+    }
+    let names = unsafe { &*h }.ordered_names(phase);
+    let Some(name) = names.get(idx) else {
+        return 0;
+    };
+    unsafe { copy_bytes_out(name.as_bytes(), buf, cap) }
+}
+
+// ---- Lifecycle ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_host_init(log_cb: usize, log_ctx: usize) -> u8 {
+    if log_cb == 0 {
+        set_global_log(None, 0);
+    } else {
+        let fp = core::ptr::with_exposed_provenance::<()>(log_cb);
+        let cb: FfiLogCb = unsafe { core::mem::transmute::<*const (), FfiLogCb>(fp) };
+        set_global_log(Some(cb), log_ctx);
+    }
+    u8::from(builds::global().is_key_ok())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_host_selfcheck() -> u8 {
+    u8::from(HostRuntime::selfcheck())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::ffi::c_void;
+    use core::sync::atomic::{AtomicI32, Ordering};
+
+    static FRAME_ACC: AtomicI32 = AtomicI32::new(0);
+
+    unsafe extern "C" fn nat_tick(ctx: usize) {
+        FRAME_ACC.fetch_add(ctx as i32 * 10, Ordering::Relaxed);
+    }
+
+    unsafe extern "C" fn mgr_tick(slot: usize) {
+        FRAME_ACC.fetch_add(slot as i32 + 1, Ordering::Relaxed);
+    }
+
+    unsafe extern "C" fn fake_create() -> *mut c_void {
+        0x42usize as *mut c_void
+    }
+
+    unsafe extern "C" fn fake_prepare(_fh: *mut c_void, target: *mut usize, _hook: usize) -> i32 {
+        unsafe { *target = (*target).wrapping_add(1) };
+        0
+    }
+
+    #[test]
+    fn host_ffi_handles_are_null_safe_and_miri_clean() {
+        unsafe {
+            assert_eq!(cxrs_cfg_scan_pairs(core::ptr::null(), 5, core::ptr::null_mut(), 0), 0);
+            let cfg = b"a=1\n  b  = two \nnosep\n";
+            let mut spans = [CfgSpan::default(); 4];
+            assert_eq!(cxrs_cfg_scan_pairs(cfg.as_ptr(), cfg.len(), spans.as_mut_ptr(), 4), 2);
+            assert_eq!(&cfg[spans[0].key_start as usize..(spans[0].key_start + spans[0].key_len) as usize], b"a");
+            assert_eq!(&cfg[spans[1].val_start as usize..(spans[1].val_start + spans[1].val_len) as usize], b"two");
+
+            assert_eq!(cxrs_log_utf8_trunc_len("x😀".as_bytes().as_ptr(), 5, 4), 1);
+            assert_eq!(cxrs_log_keep_tail_start(b"abc\ndef".as_ptr(), 7), 4);
+            assert_eq!(cxrs_image_is_anon_maps(b"0040-0050 r-xp 00 00:00 0".as_ptr(), 25), 1);
+
+            let tsv = b"name\tt\nlinux\tk1\noffset\tC\tf\t0x10\t-\nrva\t_Zsym\t0x20\nlva\tnk_x\t0x40\n";
+            let res = b"builds/t.tsv";
+            let hb = cxrs_builds_parse_tsv(tsv.as_ptr(), tsv.len(), res.as_ptr(), res.len());
+            assert!(!hb.is_null());
+            let mut stamp = 0;
+            let (mut offc, mut rvac, mut lvac, mut errc) = (0, 0, 0, 0);
+            assert_eq!(cxrs_builds_meta(hb, &mut stamp, &mut offc, &mut rvac, &mut lvac, &mut errc), 1);
+            assert_eq!((offc, rvac, lvac, errc), (1, 1, 1, 0));
+            cxrs_builds_free(hb);
+
+            let mut slots = [0isize; 2];
+            let mut links = [
+                ChainLink { priority: 10, _pad: 0, seq: 0, handler: 0xA0, slot_addr: (&raw mut slots[0]) as usize as u64 },
+                ChainLink { priority: 90, _pad: 0, seq: 1, handler: 0xB0, slot_addr: (&raw mut slots[1]) as usize as u64 },
+            ];
+            assert_eq!(cxrs_hooks_order_and_wire(links.as_mut_ptr(), 2, 0xEE), 2);
+            assert_eq!((links[0].handler, slots[1], slots[0]), (0xB0, 0xA0, 0xEE));
+
+            let api = FunchookApi { create: Some(fake_create), prepare: Some(fake_prepare), ..Default::default() };
+            let hh = cxrs_hooks_create(&api);
+            let mut rc = 0;
+            assert_eq!(cxrs_hooks_install_at(hh, 0x1000, 0x2000, &mut rc), 0x1001);
+            let mut layer = 0;
+            let sl = cxrs_hooks_chain_at(hh, 0x3000, 0x4000, 5, &mut layer);
+            assert!(!sl.is_null() && layer == 1);
+            assert_eq!(cxrs_hooks_commit(hh), 0);
+            assert_eq!(*sl, 0x3001);
+            cxrs_hooks_destroy(hh);
+
+            FRAME_ACC.store(0, Ordering::Relaxed);
+            let fh = cxrs_frame_create();
+            assert_eq!(cxrs_frame_is_sealed(fh), 0);
+            assert_eq!(cxrs_frame_register_native(fh, 1, 5, nat_tick as *const () as usize, 3, b"nat".as_ptr(), 3), 1);
+            assert_eq!(cxrs_frame_register_managed(fh, 1, 1, 2, b"mgr".as_ptr(), 3), 1);
+            cxrs_frame_seal(fh);
+            assert_eq!(cxrs_frame_is_sealed(fh), 1);
+            assert_eq!(cxrs_frame_ordered_count(fh, 1), 2);
+            let mut nbuf = [0u8; 16];
+            assert_eq!(cxrs_frame_ordered_name_at(fh, 1, 0, nbuf.as_mut_ptr(), 16), 3);
+            assert_eq!(&nbuf[..3], b"mgr");
+            cxrs_frame_run(fh, 1, mgr_tick as *const () as usize);
+            assert_eq!(FRAME_ACC.load(Ordering::Relaxed), 33);
+            cxrs_frame_destroy(fh);
+
+            assert_eq!(cxrs_host_selfcheck(), 1);
+        }
+    }
+}

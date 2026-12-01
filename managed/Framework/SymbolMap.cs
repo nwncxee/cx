@@ -3561,32 +3561,10 @@ internal static unsafe class SymbolMap
     /// Linux: the Itanium name directly. Windows: name export, build-locked RVA, or skip.
     /// Zero = unresolved (already logged).
     /// </summary>
-    [DllImport("libdl.so.2", EntryPoint = "dlsym")]
-    private static extern IntPtr Dlsym(IntPtr handle, [MarshalAs(UnmanagedType.LPStr)] string symbol);
-    [DllImport("libdl.so.2", EntryPoint = "dlopen")]
-    private static extern IntPtr Dlopen(IntPtr path, int flags);
-
     public static IntPtr Resolve(string linux, ExtenderLog? log)
     {
         if (!OperatingSystem.IsWindows())
-        {
-            if (LinuxAnchored.Contains(linux))
-            {
-                int lva = ClientBuilds.Lva(linux);   // build-locked: Current is the build whose build-id is running
-                IntPtr at = EngineLayout.ImageBase + lva;
-                return lva != 0 && EngineLayout.ImageBase != IntPtr.Zero && EngineLayout.InImage(at) ? at : IntPtr.Zero;
-            }
-            if (NativeLibrary.TryGetExport(Base, linux, out IntPtr p)) return p;
-            // ponytail: TryGetExport misses symbols under NativeAOT + LD_PRELOAD; dlsym(NULL) searches
-            // the global scope. macOS needs "libdl.dylib" — cross that bridge when hardened-runtime unblocks.
-            IntPtr alt = Dlsym(Dlopen(IntPtr.Zero, 1), linux);
-            if (alt != IntPtr.Zero)
-            {
-                log?.Info($"resolve: TryGetExport missed {linux}, dlsym hit");
-                return alt;
-            }
-            return IntPtr.Zero;
-        }
+            return RustHost.ResolveSymbol(linux);
 
         if (!_win.TryGetValue(linux, out Win w) || (w.Name is null && !w.At))
         {
@@ -3595,12 +3573,12 @@ internal static unsafe class SymbolMap
         }
         if (w.Name is not null)
         {
-            if (NativeLibrary.TryGetExport(Base, w.Name, out IntPtr p)) return p;
+            IntPtr p = RustHost.ResolveSymbol(linux);
+            if (p != IntPtr.Zero) return p;
             log?.Info($"symbol: Windows export not found: {w.Name}");
             return IntPtr.Zero;
         }
-        int rva = ClientBuilds.Rva(linux);
-        return BuildMatches(log) && rva != 0 ? Base + rva : IntPtr.Zero;   // RVA path is build-locked
+        return BuildMatches(log) ? RustHost.ResolveSymbol(linux) : IntPtr.Zero;   // RVA path is build-locked
     }
 
     /// <summary>
@@ -3633,9 +3611,8 @@ internal static unsafe class SymbolMap
     private static bool BuildMatches(ExtenderLog? log)
     {
         if (_buildOk is bool cached) return cached;
-        byte* b = (byte*)Base;
-        int lfanew = *(int*)(b + 0x3c);                 // DOS header e_lfanew
-        _stamp = *(uint*)(b + lfanew + 4 + 4);          // PE sig(4) + COFF: TimeDateStamp at +4
+        _ = EngineLayout.BuildKey;
+        _stamp = RustHost.PeStamp;
         uint want = ClientBuilds.Current?.Stamp ?? 0;
         bool ok = _stamp == want;
         if (!ok)
