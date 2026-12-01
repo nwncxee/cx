@@ -35,6 +35,9 @@ internal static unsafe class RadialIcons
     /// stack-allocated tid span already has.</summary>
     private static readonly int[] _cxRows = new int[MaxLayers * PltRows];
     private static readonly bool[] _cxPlt = new bool[MaxLayers];
+    /// <summary>Built PLT/armour <c>CGuiIcon*</c> pointers this session, capped to bound memory.</summary>
+    private static readonly System.Collections.Generic.HashSet<IntPtr> _builtIcons = new();
+    private const int MaxBuiltIcons = 1024;
     /// <summary>Rows a PLT icon carries -- the ten the game layer can ever pass (<c>PltImage.Layers</c>).</summary>
     internal const int PltRows = 10;
 
@@ -100,13 +103,18 @@ internal static unsafe class RadialIcons
     }
 
     /// <summary>Have the engine build the item's own icon model when the icon is PLT-tinted (layered or armour), so its
-    /// textures exist whatever page the stock grid holds (<see cref="SymbolMap.GuiIconGetIconModel"/>); a no-op once built.
-    /// Outside any draw: the model load is engine work, not ours to interleave with a GL batch.</summary>
-    public static void BuildModel(uint oid)
+    /// textures exist whatever page the stock grid holds (<see cref="SymbolMap.GuiIconGetIconModel"/>); returns true when a
+    /// new icon model was built so callers can budget builds per frame. Outside any draw.</summary>
+    public static bool BuildModel(uint oid)
     {
-        if (!_ready) return;
+        if (!_ready) return false;
         IntPtr icon = ItemIcon((IntPtr)oid);
-        if (Classify(icon) is IconKind.Layered or IconKind.Armor) _getIconModel(icon);
+        if (icon == IntPtr.Zero || Classify(icon) is not (IconKind.Layered or IconKind.Armor)) return false;
+        if (_builtIcons.Contains(icon)) return false;
+        if (_builtIcons.Count >= MaxBuiltIcons) _builtIcons.Clear();
+        _builtIcons.Add(icon);
+        _getIconModel(icon);
+        return true;
     }
 
     /// <summary>Per frame, from the owner's icon pass: every layer of the item's icon as it stands now, bottom to top.

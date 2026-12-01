@@ -106,7 +106,7 @@ public sealed class Skin
         x0 = MathF.Round(x0); y0 = MathF.Round(y0); x1 = MathF.Round(x1); y1 = MathF.Round(y1);
         SkinPart p = _parts[part];
         float r = ((rgba >> 24) & 0xFF) / 255f, g = ((rgba >> 16) & 0xFF) / 255f, b = ((rgba >> 8) & 0xFF) / 255f, a = (rgba & 0xFF) / 255f;
-        if (p.SrcW > 0 && _w[part] > 0 && _h[part] > 0)
+        if (p.SrcW > 0 && p.SrcH > 0 && _w[part] >= p.SrcX + p.SrcW && _h[part] >= p.SrcY + p.SrcH)
             Cut(_b[part], x0, y0, x1, y1, _w[part], _h[part], p, r, g, b, a);
         else if (p.L + p.T + p.R + p.B == 0) _b[part].Tex(x0, y0, x1, y1, 0f, 1f, 1f, 0f, r, g, b, a);
         else _b[part].NineSlice(x0, y0, x1, y1, _w[part], _h[part], p.L, p.T, p.R, p.B, 1f, r, g, b, a);
@@ -126,8 +126,15 @@ public sealed class Skin
         }
     }
 
-    /// <summary>The part's texture width over height this frame, 0 when unresolved.</summary>
-    public float Aspect(int part) => (uint)part < (uint)_parts.Length && _h[part] > 0 ? (float)_w[part] / _h[part] : 0f;
+    /// <summary>The part's visible width over height this frame (its sub-rect when cropped and in bounds, else the whole
+    /// texture), 0 when unresolved.</summary>
+    public float Aspect(int part)
+    {
+        if ((uint)part >= (uint)_parts.Length || _h[part] <= 0) return 0f;
+        SkinPart p = _parts[part];
+        return p.SrcW > 0 && p.SrcH > 0 && _w[part] >= p.SrcX + p.SrcW && _h[part] >= p.SrcY + p.SrcH
+            ? (float)p.SrcW / p.SrcH : (float)_w[part] / _h[part];
+    }
 
     /// <summary>One draw per part holding geometry, in declaration order (declare backgrounds first); <paramref name="skip"/>
     /// and <paramref name="skip2"/> are left for <see cref="FlushClipped"/>.</summary>

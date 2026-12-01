@@ -34,16 +34,21 @@ public sealed class Window
     /// Compared within a layer only: <see cref="Order"/> is the whole-screen order.</summary>
     public int Z { get; internal set; }
 
-    /// <summary>Which side of the vanilla GUI and of NUI this window draws on: <see cref="UiLayer.AboveNui"/> while
-    /// <see cref="RaiseAboveNui"/> says so, else the layer it was given. The window keeps its <see cref="Z"/> order
-    /// inside that layer, and a higher layer is above every lower one for draw, hit-test and input alike.</summary>
+    /// <summary>Which side of the vanilla GUI and of NUI this window draws on: <see cref="UiLayer.UnderGui"/> while
+    /// <see cref="DropUnderGui"/> says so, else <see cref="UiLayer.AboveNui"/> while <see cref="RaiseAboveNui"/> says so,
+    /// else the layer it was given. A higher layer is above every lower one for draw, hit-test and input alike.</summary>
     public UiLayer Layer
     {
-        get => RaiseAboveNui != null && RaiseAboveNui() ? UiLayer.AboveNui : _layer;
+        get => DropUnderGui != null && DropUnderGui() ? UiLayer.UnderGui
+             : RaiseAboveNui != null && RaiseAboveNui() ? UiLayer.AboveNui : _layer;
         set => _layer = value;
     }
 
     private UiLayer _layer = UiLayer.BelowNui;
+
+    /// <summary>When true, this window drops to <see cref="UiLayer.UnderGui"/> so a stock engine modal panel (Examine,
+    /// purchase confirmation) draws over it rather than behind it. Null when the window stays in its own layer.</summary>
+    public Func<bool>? DropUnderGui;
 
     /// <summary>The player's Draw above NUI setting for this window, read every frame so a change moves it at once.
     /// Null for a window with no such setting.</summary>

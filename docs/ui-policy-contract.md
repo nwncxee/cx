@@ -733,7 +733,7 @@ while the client's cloak option is on, so a doll shows none with it off.
 ## The inventory window's keys
 
 Knobs (all holdable): `inventory.enabled`, `inventory.size`, `inventory.mode`, `inventory.kilograms` (a kilograms tooltip on the weight)
-(`tabbed`/`scrolled`), `inventory.search`, `inventory.dropground`.
+(`tabbed`/`scrolled`), `inventory.search`, `inventory.dragscroll`, `inventory.dropground`.
 
 Components, each with `.visible` (bool), `.label` (string), `.dx` / `.dy` (design px, the vanilla panel's scale:
 one backpack cell is 33):
@@ -742,6 +742,7 @@ one backpack cell is 33):
 |---|---|
 | `title` | title bar and its text |
 | `close` | the close button |
+| `refresh` | the refresh button left of the close button: every backpack and container page in view, and the worn slots when no container is open, are asked of the server again (one press a second) |
 | `search` | the search box |
 | `equip` | the whole equipment area (hiding it hides every slot) |
 | `slot.<id>` | one equip slot: `head chest boots arms righthand lefthand cloak leftring rightring neck belt arrows bullets bolts` |

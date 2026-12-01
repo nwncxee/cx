@@ -22,6 +22,10 @@ internal struct InvItem
     public bool Container;
     /// <summary>The item carries a cast-spell property: a double-click raises that spell's target cursor.</summary>
     public bool CastSpell;
+    /// <summary>The server's <c>CanUseItem</c> check refused this item for the player: drawn with a red tint and red equip highlights.</summary>
+    public bool Unusable;
+    /// <summary>The item is not yet identified (<c>CNWCItem+0x1e0 == 0</c>): drawn with a blue tint (ahead of <see cref="Unusable"/>).</summary>
+    public bool Unidentified;
 }
 
 /// <summary>One equip slot of the vanilla panel: its policy id, label (the TLK's word at <c>StrRef</c>, else
@@ -49,6 +53,9 @@ internal class ItemGrid
     /// <summary>A page an item action touched while the server streams another: asked for next, ahead of the view, or
     /// the action's result never shows (the server sends only its page).</summary>
     public int Focus = -1;
+    /// <summary>A page asked for again even when the server streams it already -- a refresh, a request that never arrived, or
+    /// an action the server never answered -- ahead of everything else; -1 for none.</summary>
+    private int _again = -1;
     private int _viewFirst = -1, _viewLast = -1;
     private long _restAt;
 
@@ -61,7 +68,25 @@ internal class ItemGrid
     public void Restart(int selected)
     {
         Array.Clear(Fresh);
-        Selected = selected; Awaiting = Focus = _viewFirst = _viewLast = -1;
+        Selected = selected; Awaiting = Focus = _again = _viewFirst = _viewLast = -1;
+    }
+
+    /// <summary>Ask for page <paramref name="page"/> again, the streamed one included: it is no longer fresh, and a request
+    /// for it still in flight is given up, since its answer is what went missing.</summary>
+    public void Again(int page)
+    {
+        if ((uint)page >= (uint)Fresh.Length) return;
+        Fresh[page] = false;
+        _again = page;
+        if (Awaiting == page) Awaiting = -1;
+    }
+
+    /// <summary>Forget what the server sent of every page, the streamed one too: each page in view is asked for again.</summary>
+    public void Forget()
+    {
+        Array.Clear(Fresh);
+        Awaiting = Focus = _viewFirst = _viewLast = -1;
+        _again = Selected;
     }
 
     /// <summary>Page <paramref name="page"/> was asked for at <paramref name="now"/>; the server streams it from here on.</summary>
@@ -91,12 +116,13 @@ internal class ItemGrid
         if ((uint)page < (uint)Fresh.Length && page != Selected) Focus = page;
     }
 
-    /// <summary>The page to ask for now, -1 for none: nothing while a request is in flight; else the touched page; else,
-    /// once the view has shown pages <paramref name="first"/>..<paramref name="last"/> for <paramref name="dwell"/> ticks,
-    /// the first of them not fresh. A view sweeping past asks for nothing.</summary>
+    /// <summary>The page to ask for now, -1 for none: nothing while a request is in flight; else the page asked for again;
+    /// else the touched page; else, once the view has shown pages <paramref name="first"/>..<paramref name="last"/> for
+    /// <paramref name="dwell"/> ticks, the first of them not fresh. A view sweeping past asks for nothing.</summary>
     public int Want(int first, int last, long now, long dwell)
     {
         if (Awaiting >= 0) return -1;
+        if (_again >= 0) { int again = _again; _again = -1; return again; }
         if (Focus == Selected) Focus = -1;
         if (Focus >= 0) return Focus;
         if (first != _viewFirst || last != _viewLast) { _viewFirst = first; _viewLast = last; _restAt = now; }

@@ -10,7 +10,7 @@ namespace CX.Services.Inventory;
 internal static class InventoryKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll;
+    internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, DragScroll;
     internal static readonly Knob<string> Mode;
     internal static readonly Knob<float> Size, X, Y;
     internal static readonly TextStyle Text;
@@ -32,6 +32,9 @@ internal static class InventoryKnobs
                           changed: InventoryService.Relayout);
         Search = G.Toggle("search", "Search box", true, help: "A box in the title bar that dims every item whose name doesn't match.",
                           changed: InventoryService.Relayout);
+        DragScroll = G.Toggle("dragscroll", "Scroll while dragging", false,
+                              help: "In Scroll mode, holding a dragged item at the top or bottom edge of the backpack or a container scrolls it. Off, the view stays put while you drag; the mouse wheel still scrolls it.",
+                              changed: InventoryService.Relayout);
         TakeAll = G.Toggle("takeall", "Take all button", true,
                            help: "A Take all button in an open container's title bar: it takes every item into the backpack one at a time, each after the server confirms the last, no faster than a player clicking.",
                            changed: InventoryService.Relayout);

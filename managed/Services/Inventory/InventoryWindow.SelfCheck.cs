@@ -264,8 +264,13 @@ internal sealed partial class InventoryWindow
             w.SetPage(1); Frames(60);
             w.MouseButton(true, 1, Cx(4), Cy(0), 0); w.MouseMove(Cx(4), Cy(2));
             w.MouseMove(Cx(4), (234f + 1f) * w.S);
+            w.DragScroll = false;
             Frames(15);
-            check.Expect(w.Dragging && w.Top > 3.5f && w.Top < 4.5f, "a drag at the top edge runs the view up, 8 rows a second");
+            check.Expect(w.Dragging && w.Top == 6f, $"with Scroll while dragging off, a drag at the top edge leaves the view on row 6 (top {w.Top})");
+            w.DragScroll = true;
+            Frames(15);
+            check.Expect(w.Dragging && w.Top > 3.5f && w.Top < 4.5f, "with it on, a drag at the top edge runs the view up, 8 rows a second");
+            w.DragScroll = false;
             w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
             w.Layout(1f, false, true, 4000, 4000);
             w.SetPage(0);

@@ -10,7 +10,7 @@ namespace CX.Services.Inventory;
 
 /// <summary>What the player asked the inventory to do; the service turns each into an engine send (or a
 /// <see cref="ServerPolicy"/> route).</summary>
-internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy }
+internal enum InvActKind { Equip, Unequip, Move, Merge, Split, Drop, Use, Radial, Close, Refused, Gold, Take, Put, CloseLoot, Target, Aim, Buy, Refresh }
 
 /// <summary>One request out of the window. <see cref="Mask"/>: an equip-slot bitmask (a Drop's source slot, 0 from the
 /// backpack); <see cref="X"/>/<see cref="Y"/>: a cell (global row; <see cref="InventoryWindow.AutoCell"/> when the server
@@ -24,7 +24,7 @@ internal readonly record struct InvAction(InvActKind Kind, uint Oid = 0, uint Ma
 internal readonly record struct InvIcon(uint Oid, float X, float Y, float W, float H, float Alpha, int CellsW, int CellsH, int Clip);
 
 /// <summary>What a point in the window is. The <c>Loot*</c> kinds are the loot pane's.</summary>
-internal enum InvHitKind { None, Title, Close, Search, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll }
+internal enum InvHitKind { None, Title, Close, Search, Tab, Scroll, Cell, Slot, Gold, Chrome, Loot, LootTitle, LootClose, LootTakeAll, LootCell, LootScroll, Refresh }
 
 internal readonly record struct InvHit(InvHitKind Kind, int Index = -1, int X = -1, int Y = -1);
 
@@ -111,13 +111,16 @@ internal sealed partial class InventoryWindow
     public bool Moving => _moving;
     public string Search { get; private set; } = "";
     public bool SearchFocused { get; private set; }
+    /// <summary>A drag held at the top or bottom edge of a scrolled grid scrolls it (<c>inventory.dragscroll</c>); off, only
+    /// the wheel moves the view mid-drag.</summary>
+    public bool DragScroll { get; set; }
 
     private float _hDesign, _wDesign = Pad + EquipW + Pad;
     private int _policyEpoch = -1;
 
     // ---- components (design rects before scale; policy-adjusted) ----
     private struct Box { public float X0, Y0, X1, Y1; public bool On; public string Label; }
-    private Box _title, _close, _search, _equip, _grid, _tabs, _scroll, _ac, _gold, _goldButton, _weight;
+    private Box _title, _close, _refresh, _search, _equip, _grid, _tabs, _scroll, _ac, _gold, _goldButton, _weight;
     private static readonly int Chest = Array.FindIndex(InventoryModel.Slots, d => d.Id == "chest");
     private readonly Box[] _slots = new Box[InventoryModel.Slots.Length];
 
@@ -171,6 +174,7 @@ internal sealed partial class InventoryWindow
         ReadOnly = ServerPolicy.Bool("inventory.readonly", false);
         SearchOn = search && ServerPolicy.Bool("inventory.search.visible", true);
         TakeAllOn = InventoryKnobs.TakeAll.V && !ReadOnly;
+        DragScroll = InventoryKnobs.DragScroll.V;
         if (!SearchOn) { Search = ""; SearchFocused = false; }
 
         float gridW = Cell * InventoryModel.Cols, gridH = ViewRows * Cell;
@@ -183,7 +187,9 @@ internal sealed partial class InventoryWindow
 
         _title = Comp("title", 0f, 0f, _wDesign, TitleH, Word(InventoryStrRef));
         _close = Comp("close", _wDesign - Pad - CloseW, 2f, _wDesign - Pad, 2f + CloseW, "");
-        _search = SearchOn ? Comp("search", 120f, 3f, _wDesign - Pad - CloseW - Gap, TitleH - 3f, Word(SearchStrRef)) : default;
+        float refreshX1 = _wDesign - Pad - CloseW - Gap;
+        _refresh = Comp("refresh", refreshX1 - RefreshW, 2f, refreshX1, 2f + CloseW, RefreshText);
+        _search = SearchOn ? Comp("search", 120f, 3f, _refresh.On ? _refresh.X0 - Gap : refreshX1, TitleH - 3f, Word(SearchStrRef)) : default;
         _equip = Comp("equip", Pad, TitleH + Pad, Pad + EquipW, TitleH + Pad + EquipH, "");
         for (int i = 0; i < _slots.Length; i++)
         {
@@ -273,6 +279,7 @@ internal sealed partial class InventoryWindow
         if (InLootPane(px, py)) return LootHit(px, py);
         if (!Open || px < X || py < Y || px >= X + W || py >= Y + H) return default;
         if (In(_close, px, py)) return new(InvHitKind.Close);
+        if (In(_refresh, px, py)) return new(InvHitKind.Refresh);
         if (SearchOn && In(_search, px, py)) return new(InvHitKind.Search);
         if (In(_title, px, py)) return new(InvHitKind.Title);
         if (In(_goldButton, px, py)) return new(InvHitKind.Gold);
@@ -325,8 +332,8 @@ internal sealed partial class InventoryWindow
     private void ScrollTo(float py)
         => Top = _target = ScrollAt(py, Sy(_scroll.Y0), Sy(_scroll.Y1), ViewRows, PageLimit * InventoryModel.Rows);
 
-    /// <summary>Per frame, before the emit: the scrolled view glides toward its target and runs while a drag hovers its top
-    /// or bottom edge; the loot pane's view does the same (<see cref="LootTick"/>). Alloc-free.</summary>
+    /// <summary>Per frame, before the emit: the scrolled view glides toward its target and, with <see cref="DragScroll"/>, runs
+    /// while a drag hovers its top or bottom edge; the loot pane's view does the same (<see cref="LootTick"/>). Alloc-free.</summary>
     public void Tick()
     {
         long now = Clock();
@@ -338,7 +345,7 @@ internal sealed partial class InventoryWindow
         TakeAllTick(now);
         LootTick(dt);
         if (!Scrolled) return;
-        if (_drag && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1))
+        if (DragScroll && _drag && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1))
         {
             float edge = Cell * S / 2f;
             int run = _my < Sy(_grid.Y0) + edge ? -1 : _my > Sy(_grid.Y1) - edge ? 1 : 0;
@@ -418,6 +425,7 @@ internal sealed partial class InventoryWindow
             case InvHitKind.Close: Act?.Invoke(new InvAction(InvActKind.Close)); return true;
             case InvHitKind.LootClose: Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true;
             case InvHitKind.LootTakeAll: StartTakeAll(); return true;
+            case InvHitKind.Refresh: PressRefresh(); return true;
             case InvHitKind.Search: SearchFocused = true; return true;
             case InvHitKind.Tab: SetPage(h.Index); return true;
             case InvHitKind.Scroll:
@@ -747,6 +755,7 @@ internal sealed partial class InventoryWindow
                            or InvActKind.Drop or InvActKind.Take or InvActKind.Put)) return;
         uint oid = a.Kind == InvActKind.Merge ? a.Other : a.Oid;
         InvItem it = Info(oid);
+        if (a.Kind == InvActKind.Equip && it.Unusable) return;
         byte to = a.Kind switch
         {
             _ when a.X == AutoCell => AtNone,
@@ -760,15 +769,17 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>The server sends each grid's streamed page only, so an action whose result shows on another page touches that
-    /// page (asked for next): a move's target, the loot page a take empties, the stack a merge grows, the page a use,
-    /// split, drop or radial changes. An item the server places itself (a Take it picks the cell for, the new half of a
-    /// split) may land on any page, so every other backpack page goes stale.</summary>
+    /// page (asked for next): a move's or a buy's target, the loot page a take empties, the stack a merge grows, the page a
+    /// use, split, drop or radial changes. An item the server places itself (a Take it picks the cell for, the new half of a
+    /// split, a store's buy) may land on any page, so every other backpack page goes stale.</summary>
     private void Touch(in InvAction a)
     {
         switch (a.Kind)
         {
             case InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Put when a.X == AutoCell:
                 TouchAt(a.Oid); Model.Stale(); return;
+            case InvActKind.Buy when a.X == AutoCell: Model.Stale(); return;
+            case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(); return;
             case InvActKind.Move or InvActKind.Unequip: Model.Touch(a.Y / InventoryModel.Rows); return;
             case InvActKind.Put: Loot.Touch(a.Y / LootModel.Rows); return;
             case InvActKind.Take: TouchAt(a.Oid); Model.Touch(a.Y / InventoryModel.Rows); return;
@@ -788,7 +799,9 @@ internal sealed partial class InventoryWindow
 
     private byte Where(uint oid) => Model.Find(oid) >= 0 ? AtBag : Model.SlotOf(oid) >= 0 ? AtSlot : Loot.Find(oid) >= 0 ? AtLoot : AtNone;
 
-    /// <summary>Lay the in-flight moves over freshly filled models. Render thread, alloc-free.</summary>
+    /// <summary>Lay the in-flight moves over freshly filled models. A move the server leaves unanswered past
+    /// <see cref="PendingSec"/> asks for its item's page again, the streamed one too: the page's truth replaces the guess.
+    /// Render thread, alloc-free.</summary>
     public void ApplyPending()
     {
         long now = Clock(), ttl = (long)(PendingSec * Stopwatch.Frequency);
@@ -801,6 +814,7 @@ internal sealed partial class InventoryWindow
                          : gi < 0 || g!.Items[gi].X != p.FromX || g.Items[gi].Y != p.FromY || g.Items[gi].Stack != p.FromStack;
             if (settled || now - p.At > ttl)
             {
+                if (!settled && gi >= 0) g!.Again(p.FromY / g.GridRows);
                 Array.Copy(_pending, i + 1, _pending, i, --_pendingCount - i);
                 continue;
             }

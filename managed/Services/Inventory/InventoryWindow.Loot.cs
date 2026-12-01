@@ -107,7 +107,7 @@ internal sealed partial class InventoryWindow
     private void LootTick(float dt)
     {
         if (!LootShown) return;
-        if (_drag && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
+        if (DragScroll && _drag && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
         {
             float edge = Cell * S / 2f, gy0 = Ly(LootGridY), gy1 = Ly(LootGridY + LootViewRows * Cell);
             int run = _my >= gy0 - edge && _my < gy0 + edge ? -1 : _my > gy1 - edge && _my <= gy1 + edge ? 1 : 0;
@@ -236,12 +236,8 @@ internal sealed partial class InventoryWindow
         CloseButton(under, skin, text, bx0, Ly(2f), Lx(LootWDesign - Pad), Ly(2f + CloseW));
         if (TakeAllOn)
         {
-            float tx0 = Lx(TakeAllX0), ty0 = Ly(2f), tx1 = Lx(TakeAllX1), ty1 = Ly(2f + CloseW);
-            bool on = _takeFrom != InventoryModel.Invalid, hot = _mx >= tx0 && _mx < tx1 && _my >= ty0 && _my < ty1;
-            if (skin != null) skin.Draw(ButtonFace(on, hot), tx0, ty0, tx1, ty1);
-            else { Fill(under, tx0, ty0, tx1, ty1, on ? NavOn : hot ? Frame2 : CatBg); Outline(under, tx0, ty0, tx1, ty1, ColBorder); }
-            UiText.Draw(under, small, TakeAllText, (tx0 + tx1 - UiText.Measure(small, TakeAllText)) / 2f, ty0 + (ty1 - ty0 - small.LineHeight) / 2f + small.Ascent,
-                        on ? Hi : Tx2, tx1);
+            float tx0 = Lx(TakeAllX0);
+            TextButton(under, skin, small, TakeAllText, tx0, Ly(2f), Lx(TakeAllX1), Ly(2f + CloseW), _takeFrom != InventoryModel.Invalid);
             bx0 = tx0;
         }
         string title = LootTitle();
@@ -276,6 +272,7 @@ internal sealed partial class InventoryWindow
             if (_drag && it.Oid == _dragOid) continue;
             if (!LootCellRect(it.X, it.Y, out float ix, out float iy, it.H)) continue;
             float iw = Math.Max(1, it.W) * c, ih = Math.Max(1, it.H) * c;
+            if (ItemTint(it) is uint tint and not 0) Fill(lu, ix + 1f, iy + 1f, ix + iw, iy + ih, tint, 0.32f);
             icons[n++] = new InvIcon(it.Oid, ix, iy, iw, ih, ItemAlpha(it), it.W, it.H, ClipLoot);
             StackCount(lo, small, it, ix + iw, iy + ih, s);
         }

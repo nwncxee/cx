@@ -5,6 +5,7 @@ using CX.Alloy;
 using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Radial;
 
@@ -36,6 +37,8 @@ internal static unsafe partial class IconFrames
     private const int MaxSide = 1024;
     /// <summary>Frames the cache holds; a full cache is emptied and refilled by the next asks.</summary>
     private const int MaxCached = 4096;
+    /// <summary>Uncached icon sheets decoded per live frame so opening a full inventory never stalls on disk/BCn scans.</summary>
+    private const int MaxLoadsPerFrame = 4;
 
     /// <summary>Every frame read this session, keyed by resref, misses included.</summary>
     private sealed class IconFramesState
@@ -43,6 +46,7 @@ internal static unsafe partial class IconFrames
         public readonly Dictionary<ulong, Frame> ByName = new();
         public ExtenderLog? Log;
         public long Edge;
+        public int FrameNo, FrameLoads;
     }
 
     private static readonly IconFramesState _s = new();
@@ -85,6 +89,13 @@ internal static unsafe partial class IconFrames
         long edge = NwSyncReader.ContentEdge;
         if (edge != s.Edge) { s.ByName.Clear(); s.Edge = edge; }
         if (s.ByName.TryGetValue(key, out Frame f)) return f;
+        int frame = UiHost.DrawFrameNo;
+        if (frame > 0)
+        {
+            if (s.FrameNo != frame) { s.FrameNo = frame; s.FrameLoads = 0; }
+            if (s.FrameLoads >= MaxLoadsPerFrame) return default;
+            s.FrameLoads++;
+        }
         string n = Marshal.PtrToStringAnsi((IntPtr)name) ?? "";
         f = Load(name, n, plt, out string? why);
         if (!f.Known && !ResLocate.Ready) return f;

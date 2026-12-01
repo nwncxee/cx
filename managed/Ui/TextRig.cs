@@ -95,6 +95,37 @@ public static unsafe partial class TextRig
         }
     }
 
+    /// <summary>Queue <paramref name="typeface"/> at <paramref name="px"/> for the next sheet bake (<see cref="WarmStyles"/>
+    /// or <see cref="Init"/>) without baking now. Safe before or after <see cref="Init"/>.</summary>
+    public static void DeferFace(string typeface, float px)
+    {
+        lock (_bakeLock) _early.Add((typeface, px, SessionOwner));
+    }
+
+    /// <summary>Ensure <paramref name="typeface"/> at both <paramref name="px1"/> and <paramref name="px2"/> are baked,
+    /// using at most one sheet re-bake for the pair. Cold: run on the thread pool, never on the present thread.</summary>
+    public static void Faces(string typeface, float px1, float px2)
+    {
+        lock (_bakeLock)
+        {
+            if (_log == null) { _early.Add((typeface, px1, SessionOwner)); _early.Add((typeface, px2, SessionOwner)); return; }
+            if (_sheet == null) return;
+            string eff = FontRegistry.Effective(typeface);
+            byte[]? bytes = FontRegistry.Bytes(eff);
+            if (bytes == null) return;
+            int added = 0;
+            foreach (float px in new[] { px1, px2 })
+            {
+                if (_sheet.TryFace(eff, px, out _) || Requested(eff, px)) continue;
+                _requests.Add(new FaceRequest(eff, bytes, px, Index: FontRegistry.Index(eff)));
+                added++;
+            }
+            if (added == 0) return;
+            if (!Rebake()) _requests.RemoveRange(_requests.Count - added, added);
+            else { AddHolder(eff, px1, SessionOwner); AddHolder(eff, px2, SessionOwner); }
+        }
+    }
+
     /// <summary>Holds <paramref name="typeface"/> at <paramref name="px"/> for <paramref name="owner"/>, as
     /// <see cref="Face(string, float, string)"/> does: true when the face is baked, or asked ahead of the sheet and so in its
     /// first bake; false when headless or refused. Cold, a miss bakes.</summary>
@@ -260,6 +291,9 @@ public static unsafe partial class TextRig
         lock (_bakeLock)
         {
             if (_sheet == null || _log == null) return;
+            int before = _requests.Count;
+            AddEarlyFaces();
+            if (_requests.Count > before) { Rebake(); return; }
             var want = new List<(string Typeface, float Px)>();
             TextStyle.Wanted(want);
             foreach (var (typeface, px) in want)
