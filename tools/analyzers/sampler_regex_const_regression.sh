@@ -2,7 +2,7 @@
 # CX0008 reads the FOLDED pattern, not the text at the call: a pattern held in a const named at the call site
 # reached the rule as the name "Decl", which names no declaration and read clean. Planted files compiled against
 # tools/analyzers/, the CX0008 lines the compiler printed read back. Oracle: the lines written by hand below.
-# Needs the .NET SDK, so build.sh runs it (through tools/approved-examples.sh), not tools/gates/run.sh.
+# Needs the .NET SDK, so tools/approved-examples.sh (CI's examples job) runs it, not tools/gates/run.sh.
 cd "$(dirname "$0")/../.."
 repo=$PWD
 rc=0

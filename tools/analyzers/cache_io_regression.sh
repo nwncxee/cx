@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CX0009: under managed/Alloy and managed/Graphics a file read whole or written goes through CacheFile. Planted files
 # compiled against tools/analyzers/, the CX0009 lines the compiler printed read back. Oracle: the lines written by hand
-# below. Needs the .NET SDK, so build.sh runs it (through tools/approved-examples.sh), not tools/gates/run.sh.
+# below. Needs the .NET SDK, so tools/approved-examples.sh (CI's examples job) runs it, not tools/gates/run.sh.
 cd "$(dirname "$0")/../.."
 repo=$PWD
 rc=0

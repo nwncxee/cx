@@ -176,7 +176,7 @@ internal static class AlloyGate
         // #456: the EMPTY class set -- every row in the table, not the classes Alloy names. An explicit list
         // would be a second copy of the table that drifts. The consequence, said out loud because the next
         // person to hit it will not be an Alloy dev: a future Unresolved row ANYWHERE, a 2D class included,
-        // stands Alloy down on Windows. Sound only because CLAUDE.md makes Unresolved a transient state.
+        // stands Alloy down on Windows. Sound only because AGENTS.md makes Unresolved a transient state.
         _terms.LayoutOk = EngineLayout.Require(log, "Alloy");
         // Restart knob: Boot, not V -- the verdict is frozen for the session whatever the panel says later.
         _terms.OptedOut = !Renderer.Requested;

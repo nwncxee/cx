@@ -5,7 +5,7 @@ Usage: codehash.py [--tree] [checkout]     (default: the checkout this script li
        --tree: the exact tree's fingerprint instead, every file whole, for build.sh's record of what its checks passed on
 
 Every tracked or untracked file the repo's .gitignore files do not ignore counts, and so does every file under
-managed/ but the bin/ and obj/ of its projects (cx_managed, the core and its tests), which MSBuild compiles whatever a .gitignore says. Markdown is left out, except under
+managed/ but the bin/ and obj/ of its project (cx_managed), which MSBuild compiles whatever a .gitignore says. Markdown is left out, except under
 third_party/ (whose notices packaging/licenses.sh ships). A submodule counts by its checked-out commit, and a .cs
 file counts with its comments removed and its blank lines dropped. Everything inside a C# string literal counts, a `//` line
 held in a raw string being shader text rather than a comment, so this lexes C# instead of matching lines. A .glsl
@@ -57,10 +57,9 @@ def _string_end(s, i, quotes, verbatim, dollars):
     return n
 
 
-def _code(s, i, out, stop=None, spans=None):
+def _code(s, i, out, stop=None):
     """Lexes C# code from ``i``, appending what is not a comment to ``out`` (None: discard), and returns
-    (out, index). With ``stop`` it returns at that character at brace depth zero, just past it. ``spans`` collects
-    the (start, end) of each comment and literal it passes."""
+    (out, index). With ``stop`` it returns at that character at brace depth zero, just past it."""
     n = len(s)
     depth = 0
     while i < n:
@@ -76,15 +75,11 @@ def _code(s, i, out, stop=None, spans=None):
         if s.startswith('//', i):
             j = s.find('\n', i)
             j = n if j < 0 else j
-            if spans is not None:
-                spans.append((i, j))
             i = j
             continue
         if s.startswith('/*', i):
             j = s.find('*/', i + 2)
             j = n if j < 0 else j + 2
-            if spans is not None:
-                spans.append((i, j))
             if out is not None and 0 < i and j < n and not s[i - 1].isspace() and not s[j].isspace():
                 out.append(' ')  # it kept two tokens apart: -/**/-x is not --x
             i = j
@@ -94,8 +89,6 @@ def _code(s, i, out, stop=None, spans=None):
             while j < n and s[j] != "'" and s[j] != '\n':
                 j += 2 if s[j] == '\\' else 1
             j = min(j + 1, n)
-            if spans is not None:
-                spans.append((i, j))
             if out is not None:
                 out.append((s[i:j],))
             i = j
@@ -123,8 +116,6 @@ def _code(s, i, out, stop=None, spans=None):
             if verbatim or quotes == 2:  # a verbatim string is never raw, and "" is the empty string
                 quotes = 1
             end = _string_end(s, j, quotes, verbatim, dollars)
-            if spans is not None:
-                spans.append((i, end))
             if out is not None:
                 out.append((s[i:end],))
             i = end
@@ -135,16 +126,6 @@ def _code(s, i, out, stop=None, spans=None):
             out.append(s[i:k])
         i = k
     return out, i
-
-
-def spans(text):
-    """The (start, end) of every comment and every string or char literal in C# ``text``."""
-    found = []
-    try:
-        _code(text, 0, None, spans=found)
-    except RecursionError:  # interpolation nested past Python's stack: call it all literal, which switches nothing
-        return [(0, len(text))]
-    return found
 
 
 def _tidy(code):
@@ -176,9 +157,9 @@ def files(root):
     listed = subprocess.run(['git', '-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-per-directory=.gitignore'],
                             check=True, capture_output=True).stdout.split(b'\0')
     found = {p.decode() for p in listed if p}
-    # MSBuild compiles every file under managed/ but each project's own bin/ and obj/, whatever a .gitignore says of it.
+    # MSBuild compiles every file under managed/ but the project's own bin/ and obj/, whatever a .gitignore says of it.
     managed = os.path.join(root, 'managed')
-    projects = {managed, os.path.join(managed, 'Core'), os.path.join(managed, 'Core', 'Tests')}
+    projects = {managed}
     for top, dirs, names in os.walk(managed):
         if top in projects:
             dirs[:] = [d for d in dirs if d not in ('bin', 'obj')]

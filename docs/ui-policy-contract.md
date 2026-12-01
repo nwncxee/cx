@@ -63,7 +63,7 @@ is refused when the window opens. A setting it reads later, such as a `zoom` tha
 
 ## Wire
 
-One message family, the existing CX device major (CLAUDE.md: reuse an opcode; a stock client discards an unknown
+One message family, the existing CX device major (AGENTS.md: reuse an opcode; a stock client discards an unknown
 minor with one trace line, the research on CX-152 §6.6).
 
 | direction | major | minor | payload (at offset 3) |

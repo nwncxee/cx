@@ -61,7 +61,8 @@ def main():
     outdir = Path(tempfile.mkdtemp()) / "att"
     with tempfile.NamedTemporaryFile("w", delete=False) as tok:
         tok.write("test-token\n")
-    env = dict(os.environ, DISCORD_API=f"http://127.0.0.1:{srv.server_port}/api", DISCORD_TOKEN_FILE=tok.name)
+    env = {k: v for k, v in os.environ.items() if k != "DISCORD_TOKEN"}
+    env.update(DISCORD_API=f"http://127.0.0.1:{srv.server_port}/api", DISCORD_TOKEN_FILE=tok.name)
     r = subprocess.run([sys.executable, str(ROOT / "bin/discord-reports"), "--out", str(outdir)], env=env,
                        capture_output=True, text=True)
     out = r.stdout
@@ -96,9 +97,14 @@ def main():
                           env=dict(env, DISCORD_TOKEN_FILE=tok.name + ".missing"))
     if gone.returncode == 0 or "on purpose" not in gone.stderr or "Don't propose persisting" not in gone.stderr:
         fails.append(f"a missing token must say it is unpersisted on purpose: {gone.stderr.strip()!r}")
-    doc = (ROOT / "docs/agents/issue-tracker.md").read_text()
+    by_env = subprocess.run([sys.executable, str(ROOT / "bin/discord-reports"), "--no-attachments"],
+                            capture_output=True, text=True,
+                            env=dict(env, DISCORD_TOKEN="test-token", DISCORD_TOKEN_FILE=tok.name + ".missing"))
+    if by_env.returncode != 0 or "Open post | open" not in by_env.stdout:
+        fails.append(f"DISCORD_TOKEN env var must work without DISCORD_TOKEN_FILE: rc={by_env.returncode} {by_env.stderr.strip()!r}")
+    doc = (ROOT / "docs/agents/workflow.md").read_text()
     if "can't read Discord" in doc or "bin/discord-reports" not in doc:
-        fails.append("issue-tracker.md must send Discord bug reports to bin/discord-reports")
+        fails.append("workflow.md must send Discord bug reports to bin/discord-reports")
     os.unlink(tok.name)
     srv.shutdown()
     for f in fails:

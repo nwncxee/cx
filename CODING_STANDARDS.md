@@ -1,20 +1,17 @@
 # Coding standards
 
 The rules every change to `managed/` follows. A rule the compiler can check is a build error (ADR 0031), and the
-rest are checked in review. `CLAUDE.md` holds the workflow, the hard rules and the Windows
-rule and the gates.
+rest are checked in review. `AGENTS.md` holds the workflow, the hard rules, the Windows
+rule, and the gates.
 
 ## A bad pattern fails the build
 
 - **A rule the compiler can check is a compiler error.** A call that must go through one helper is a line in
   `managed/BannedSymbols.txt` (RS0030). A pattern that is no single symbol is a rule in `tools/analyzers/`.
   `managed/.editorconfig` makes both errors. A gate is for what the compiler cannot see.
-- **Ban a call the day its helper exists.** A helper meant to be the only way to make a call adds its ban line in
-  the same change and moves every caller onto it.
-- **A review finding gets its ban.** A finding of the kind "this should have gone through X" or "this should
-  never appear" gets a ban line or an analyzer rule in the change that fixes it.
-- **Prove a new ban once.** A planted call fails the build in the change that adds the line or the rule. A member
-  line with no parameter list bans one overload only, so ban each overload, or the type.
+- **Ban recurring footguns where helpers exist.** When a helper is meant to be the single choke point for a risky call
+  or a review catches a recurring bug-prone pattern, consider adding a `BannedSymbols.txt` line or analyzer rule and
+  moving existing callers onto the helper.
 - **One legal home.** Only the helper a ban names disables RS0030, under `managed/Framework/`, with
   `#pragma warning disable RS0030 // <why>`. CX rules are never switched off.
 - **Tests follow `TESTING_STANDARDS.md`**, which holds the testing rules, among them that no test reads source text.
@@ -97,14 +94,10 @@ rule and the gates.
 
 ## Comments and file size
 
+Keep XML `<summary>` comments concise (typically 1–3 lines) describing the current contract, not ticket history.
+Inside method bodies, avoid noisy comments; reserve inline comments for genuine footguns — a magic offset/opcode,
+a non-obvious ABI requirement, or an ordering hazard. Prefer promoting a magic number to a named `const` with an XML
+doc over an inline comment. `ponytail:` markers may note a known ceiling and its upgrade path.
 
-Every declaration that needs explaining gets a concise XML `<summary>` (one--three
-lines). No prose banners. Inside method bodies, no comments EXCEPT a single terse
-line where omitting it is a footgun -- a magic offset/opcode, a non-obvious ABI
-requirement, or an ordering hazard. Prefer promoting a magic number to a named
-`const` with an XML doc over an inline comment. `ponytail:` markers are allowed and
-name a known ceiling + its upgrade path. A doc comment states the current contract, never its
-history or a ticket number; `tools/gates/comments.sh` refuses a `///` block over 4 text lines or citing a ticket.
-
-Past 1,500 lines a `.cs` file is split by responsibility -- `partial` files or sibling
-classes, one job each, the way `AlloyRenderer`'s are; `tools/gates/file-size.sh` refuses otherwise.
+Keep `.cs` files focused by responsibility; split overgrown files into `partial` files or sibling classes (the way
+`AlloyRenderer` is split) when a single file starts mixing distinct jobs.

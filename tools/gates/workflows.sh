@@ -6,7 +6,7 @@
 # too, which actionlint does not read.
 cd "$(dirname "$0")/../.." || exit 1
 if ! command -v actionlint >/dev/null || ! command -v shellcheck >/dev/null || ! command -v zizmor >/dev/null; then
-  # Outside nix develop (the Claude Code hook), borrow flake.nix's pinned gates shell once.
+  # Outside nix develop, borrow flake.nix's pinned gates shell once.
   [ -z "$GATES_IN_SHELL" ] && command -v nix >/dev/null &&
     GATES_IN_SHELL=1 exec nix develop .#gates --command bash tools/gates/workflows.sh
   echo "!! workflows: actionlint, shellcheck and zizmor must be on PATH; run inside nix develop" >&2

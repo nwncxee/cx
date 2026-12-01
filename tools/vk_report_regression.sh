@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regression check, not an approved test: tools/vk/report.py reads a validation-layer log, and these held before the
-# change that reuses its parser for message ids. Fixture logs only -- no GPU, no layer, no client -- so build.sh runs
+# change that reuses its parser for message ids. Fixture logs only -- no GPU, no layer, no client -- so tools/approved-examples.sh (CI's examples job) runs
 # it. Exit 0 PASS, 1 FAIL.
 #
 # The first case is the one that cost a run: a layer log carries object names out of the engine and is not text, so

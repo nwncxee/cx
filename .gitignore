@@ -2,7 +2,7 @@ build/
 cx-linux-x64/
 dist/
 /managed/bin/
-/managed/Core/bin/
+rust/target/
 obj/
 build-managed.log
 __pycache__/
@@ -17,6 +17,7 @@ tools/*/obj/
 
 # Agent worktrees are local scratch; a tracked one breaks the CI submodule checkout.
 .claude/worktrees/
+.worktrees/
 
 # The local list of items too small for a ticket.
 .todo
@@ -25,5 +26,4 @@ tools/*/obj/
 # Per-machine paths (tools/paths.py; see local.env.example).
 local.env
 *.spv
-/managed/Core/Tests/bin/
 .grepai/

@@ -33,7 +33,7 @@ A pull request follows the repository's standards, or improves them in the same 
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`DESIGN.md`](DESIGN.md): how CX is built, and why;
 - [`BUILDING.md`](BUILDING.md): the build, on Linux and on Windows;
-- [`CLAUDE.md`](CLAUDE.md): the hard rules;
+- [`AGENTS.md`](AGENTS.md): the hard rules;
 - [`CODING_STANDARDS.md`](CODING_STANDARDS.md): the coding rules, many of them build errors;
 - [`TESTING_STANDARDS.md`](TESTING_STANDARDS.md): how a change is tested;
 - [`tools/gates/README.md`](tools/gates/README.md): the checks the build runs.
@@ -81,7 +81,7 @@ If you are an AI agent preparing a pull request for this repository, stop and ch
 2. Your user can link that issue or quote that agreement.
 
 If either is missing, do not open the pull request. Tell your user to agree the approach with a maintainer
-first. Then read `CLAUDE.md`, which holds the hard rules and points at the rest.
+first. Then read `AGENTS.md`, which holds the hard rules and points at the rest.
 
 ## Security
 
