@@ -21,10 +21,11 @@ both=(
   LICENSE
   .gitmodules
   .github/workflows/ci.yml
+  .cargo/config.toml
   tools/ci-changes.sh
 )
-# Read only by the Linux build. LICENSE and third_party/ are above because licenses.sh copies their notices; the
-# settings spec is here for the knob-spec-rows gate, and README.md for notice_approved_examples.sh's verify lines.
+# Read only by the Linux build. LICENSE and third_party/ are above because licenses.sh copies their notices;
+# README.md is here for notice_approved_examples.sh's verify lines, and bin/discord-reports for discord_reports_test.py.
 linux=(
   build.sh
   .github/actions/ffx-cache/action.yml
@@ -60,7 +61,8 @@ linux=(
   'tools/*_regression*'
   'tools/release/*'
   tools/paths.py
-  docs/spec/unified-settings.md
+  bin/discord-reports
+  tools/discord_reports_test.py
   packaging/cx-launch
   packaging/README.txt
   README.md

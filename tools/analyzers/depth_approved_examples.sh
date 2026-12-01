@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The world depth compiler rule's approved examples (approved-spec, CX-405 E5 to E7): planted passes compiled against
 # tools/analyzers/, the CX0006 lines the compiler printed read back. Oracle: the planted files and the lines written
-# by hand below. Needs the .NET SDK, so build.sh runs it, not tools/gates/run.sh.
+# by hand below. Needs the .NET SDK, so tools/approved-examples.sh (CI's examples job) runs it, not tools/gates/run.sh.
 cd "$(dirname "$0")/../.."
 repo=$PWD
 rc=0

@@ -73,15 +73,11 @@ public static class ServiceHost
         KnobSurface.Register();
         EngineLayout.Register();
         SymbolMap.Register();
-        List<IExtenderService> admitted = all.Where(s => SelfCheckUnits.Admits(s.GetType().Name)).ToList();
-        log.Info($"host: initializing {admitted.Count} service(s)");
-        foreach (IExtenderService service in admitted)
+        log.Info($"host: initializing {all.Count} service(s)");
+        foreach (IExtenderService service in all)
         {
-            SelfCheckUnits.Run(service.GetType().Name, () =>
-            {
-                try { service.Initialize(log, hooks); }
-                catch (Exception e) { log.Info($"host: {service.GetType().Name} init threw: {e}"); }
-            });
+            try { service.Initialize(log, hooks); }
+            catch (Exception e) { log.Info($"host: {service.GetType().Name} init threw: {e}"); }
         }
         CX.Ui.TextRig.WarmStyles();   // after every Initialize: the styles are declared in the services' knob groups
 

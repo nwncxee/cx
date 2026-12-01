@@ -35,8 +35,23 @@ class SymMatch:
     status: str
 
 
+def _build_sort_key(name: str) -> tuple[int, tuple[tuple[int, int | str], ...]]:
+    is_targeted = 1 if name.endswith("-targeted") else 0
+    parts = tuple(
+        (0, int(tok)) if tok.isdigit() else (1, tok.lower())
+        for tok in re.split(r"(\d+)", name)
+        if tok
+    )
+    return (is_targeted, parts)
+
+
 def resolve_decomp_root(cli_dir: str | None) -> str:
-    base = cli_dir or os.environ.get("NWN_DECOMP") or _repo_path("NWN_DECOMP")
+    base = (
+        cli_dir
+        or os.environ.get("NWN_DECOMP")
+        or _repo_path("NWN_DECOMP")
+        or os.path.expanduser("~/nwn-decomp")
+    )
     if not base:
         raise FileNotFoundError(
             "NWN_DECOMP is not set (pass --decomp-dir, export NWN_DECOMP, or set NWN_DECOMP= in local.env)"
@@ -48,16 +63,19 @@ def resolve_decomp_root(cli_dir: str | None) -> str:
         )
     if os.path.isfile(os.path.join(base, "symbols.tsv")) or os.path.isdir(os.path.join(base, "src")):
         return base
-    # Auto-pick latest build subdirectory (e.g., 8193.37-17).
+    # Auto-pick latest build subdirectory (e.g., 8193.37-17), preferring non-targeted dumps.
     candidates = []
-    for name in sorted(os.listdir(base)):
+    for name in os.listdir(base):
         sub = os.path.join(base, name)
         if os.path.isdir(sub) and (
             os.path.isfile(os.path.join(sub, "symbols.tsv")) or os.path.isdir(os.path.join(sub, "src"))
         ):
-            candidates.append(sub)
+            candidates.append((_build_sort_key(name), sub))
     if candidates:
-        return candidates[-1]
+        non_targeted = [c for c in candidates if c[0][0] == 0]
+        pool = non_targeted if non_targeted else candidates
+        pool.sort(key=lambda item: item[0])
+        return pool[-1][1]
     return base
 
 

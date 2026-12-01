@@ -89,16 +89,6 @@ python3 .agents/skills/nwn-cx-forensics/scripts/decomp-fn.py --callers --callees
 2. Inspect the source asset with `inspect-nwsync-tex.py <resref>` (`.mtr`, `.txi`, format, alpha histogram).
 3. Verify vanilla client behavior with `decomp-fn.py` (and check Windows parity in `nwmain.exe` / build files when touching hooks or offsets).
 
-## CX Build & Verification Quick Reference
+## Build & Verification
 
-Run from the CX repository root:
-
-| Command | Purpose |
-| :--- | :--- |
-| `./check-shaders.py` | Offline GLSL -> SPIR-V compile (`glslangValidator`), `spirv-val`, and `ShaderSource.Get` audit |
-| `tools/gates/run.sh` | Run repo safety gates in parallel (`--for <path>` to filter, `--list` to inspect) |
-| `cargo test --manifest-path rust/Cargo.toml --offline` | Rust unit tests (`rust/cx_core`, `rust/cx_ffi`, `rust/cx_host`) |
-| `tools/verify-verus.sh` | Verus deductive proofs over `rust/cx_core` |
-| `tools/selfcheck/run.sh` | Fast IL/JIT self-check suite (adds to `./run-demo.sh`, never replaces AOT verification) |
-| `./build.sh` | Full Rust + NativeAOT + native build (auto-enters `nix develop` when Nix is available) |
-| `./run-demo.sh` | Boots staged NativeAOT extender in stub host + rot-gate check (`CX_NO_BUILD=1` skips rebuild) |
+See `AGENTS.md` and `BUILDING.md` at the repository root for build, test, shader, and gate commands.

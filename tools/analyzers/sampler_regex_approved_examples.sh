@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The sampler-regex compiler rule's approved examples: planted files compiled against tools/analyzers/, the CX0008
 # lines the compiler printed read back. Oracle: the planted files and the lines written by hand below.
-# Needs the .NET SDK, so build.sh runs it, not tools/gates/run.sh.
+# Needs the .NET SDK, so tools/approved-examples.sh (CI's examples job) runs it, not tools/gates/run.sh.
 cd "$(dirname "$0")/../.."
 repo=$PWD
 rc=0

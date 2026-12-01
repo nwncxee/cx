@@ -143,7 +143,7 @@ cd cx
 ./run-demo.sh    # boots the framework without the game
 ```
 
-Without Nix, install the .NET 10 SDK, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config and the
+Without Nix, install the .NET 10 SDK, rustc 1.95 / cargo, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config and the
 PipeWire, PulseAudio and ALSA headers yourself. `flake.nix` has the full list.
 
 The Windows build is cross-compiled on Linux with `nix develop .#win -c ./build-win.sh`. That shell

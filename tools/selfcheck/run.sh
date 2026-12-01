@@ -28,7 +28,7 @@ dotnet_root=$(dirname "$(readlink -f "$(command -v dotnet)")")
 fxr=$(printf '%s\n' "$dotnet_root"/host/fxr/*/libhostfxr.so | sort -V | tail -1)
 [ -f "$fxr" ] || { echo ">> no libhostfxr.so under $dotnet_root/host/fxr" >&2; exit 2; }
 bin=$out/bin/Release/net10.0/linux-x64
-# Shared by every --out, so a mutant run's own build folders do not rebuild funchook and FSR each time.
+# Shared by every --out, so separate output folders do not rebuild funchook and FSR each time.
 native=$repo/build/selfcheck-native
 mkdir -p "$native" "$out"
 

@@ -1,8 +1,9 @@
 # Pull-request validation. `ci` builds the extender and proves it loads C# into a foreign process
-# (run-demo.sh, no game needed); there is no unit-test project yet, so the build + load smoke is the gate.
-# `windows` builds the Windows leg with build-win-native.sh, the script release.yml ships, beside `ci`.
-# tools/ci-changes.sh maps the changed paths to the jobs they reach; a draft runs none of them.
-# `gates` runs the rule gates on every pull request. Releases are built by release.yml on a v* tag.
+# (run-demo.sh + tools/selfcheck/run.sh, no game needed). `windows` builds the Windows leg with
+# build-win-native.sh, the script release.yml ships, beside `ci`. `rust-verify` runs Miri and Verus over
+# rust/. `examples` runs tools/approved-examples.sh, and `gates` runs tools/gates/run.sh on every PR.
+# tools/ci-changes.sh maps changed paths to jobs; a draft PR runs none of them. Releases are built by
+# release.yml on a v* tag.
 name: ci
 
 # ready_for_review starts the run a draft never had; the other three are the default set.
@@ -52,7 +53,7 @@ jobs:
           files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
             --jq '.[] | .filename, (.previous_filename // empty)')
           printf '%s\n' "$files" | bash tools/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
-          if printf '%s\n' "$files" | grep -qE '^(rust/|tools/verify-verus\.sh$|\.github/workflows/ci\.yml$)'; then
+          if printf '%s\n' "$files" | grep -qE '^(rust/|tools/verify-verus\.sh$|\.cargo/config\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "rust=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "rust=false" | tee -a "$GITHUB_OUTPUT"

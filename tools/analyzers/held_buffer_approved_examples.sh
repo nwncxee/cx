@@ -2,7 +2,7 @@
 # The held-buffer compiler rule's approved examples: planted grow helpers compiled against tools/analyzers/, the
 # CX0011 lines the compiler printed read back. The backend, the buffer id and HeldBuffer are planted stand-ins with
 # the real names, which is all the rule reads. Oracle: the planted files and the lines written by hand below. Needs
-# the .NET SDK, so build.sh runs it, not tools/gates/run.sh.
+# the .NET SDK, so tools/approved-examples.sh (CI's examples job) runs it, not tools/gates/run.sh.
 cd "$(dirname "$0")/../.."
 repo=$PWD
 rc=0

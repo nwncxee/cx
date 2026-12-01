@@ -102,9 +102,9 @@ def main():
                             env=dict(env, DISCORD_TOKEN="test-token", DISCORD_TOKEN_FILE=tok.name + ".missing"))
     if by_env.returncode != 0 or "Open post | open" not in by_env.stdout:
         fails.append(f"DISCORD_TOKEN env var must work without DISCORD_TOKEN_FILE: rc={by_env.returncode} {by_env.stderr.strip()!r}")
-    doc = (ROOT / "docs/agents/issue-tracker.md").read_text()
+    doc = (ROOT / "docs/agents/workflow.md").read_text()
     if "can't read Discord" in doc or "bin/discord-reports" not in doc:
-        fails.append("issue-tracker.md must send Discord bug reports to bin/discord-reports")
+        fails.append("workflow.md must send Discord bug reports to bin/discord-reports")
     os.unlink(tok.name)
     srv.shutdown()
     for f in fails:

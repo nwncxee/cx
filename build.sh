@@ -156,7 +156,7 @@ if [ "$1" != --no-gates ]; then
 fi
 
 # A tree whose code is the staged build's -- only comments in .cs files or Markdown moved -- keeps that build,
-# after the gates and the approved examples (some read comments: tools/vk/mutants.sh anchors on whole lines). Taken
+# after the gates. Taken
 # before the publish, so an edit made while it runs is not stamped as built.
 CODE=$(python3 tools/codehash.py)
 bash tools/keep-staged.sh "$CODE" && exit 0

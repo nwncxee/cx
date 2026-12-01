@@ -74,7 +74,7 @@ public sealed class ChatStore
         _next = 0;
         _size = 0;
         _tellCount = 0;
-        Array.Clear(_tells, 0, _tells.Length);  // mutant-ok: only lets the GC take the last session's tells
+        Array.Clear(_tells, 0, _tells.Length);  // only lets the GC take the last session's tells
         _version++;
     }
 
@@ -97,7 +97,7 @@ public sealed class ChatStore
         int n = 0, skipped = 0;
         bool hasPin = tellPinName != null && tellPinName.Length > 0;
         Kept[] tells = _tells;
-        int t = Math.Min(_tellCount, tells.Length) - 1;  // mutant-ok: a list grown after the read above is longer still
+        int t = Math.Min(_tellCount, tells.Length) - 1;  // a list grown after the read above is longer still
         int seen = 0;
         while (n < dest.Length)
         {
@@ -108,7 +108,7 @@ public sealed class ChatStore
             if (t >= 0 && (!ring || tells[t].Mark > _written - 1 - seen)) line = tells[t--].Line;
             else if (ring) { line = _ring[idx]; seen++; }
             else break;
-            if (line is null) continue;  // mutant-ok: only a Clear racing ingest leaves a counted slot empty
+            if (line is null) continue;  // only a Clear racing ingest leaves a counted slot empty
 
             if ((channelMask & line.Channel) == 0) continue;
             if (playerId.HasValue && line.PlayerId != playerId.Value

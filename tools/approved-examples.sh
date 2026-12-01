@@ -13,4 +13,5 @@ tests=(tools/*_approved_examples* tools/gates/*_approved_examples* tools/analyze
 for t in "${tests[@]}"; do
   bash "$t" || { echo "!! approved examples failed: $t" >&2; rc=1; }
 done
+python3 tools/discord_reports_test.py || { echo "!! approved examples failed: tools/discord_reports_test.py" >&2; rc=1; }
 exit $rc

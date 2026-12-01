@@ -2,7 +2,7 @@
 # The jittered-layer compiler rule's approved examples: planted passes that hand the final composite a layer, compiled
 # against tools/analyzers/, the CX0012 lines the compiler printed read back. The composite, its layer input and the
 # marker on it are planted stand-ins with the real names, which is all the rule reads. Oracle: the planted files and
-# the lines written by hand below. Needs the .NET SDK, so build.sh runs it, not tools/gates/run.sh.
+# the lines written by hand below. Needs the .NET SDK, so tools/approved-examples.sh (CI's examples job) runs it, not tools/gates/run.sh.
 cd "$(dirname "$0")/../.."
 repo=$PWD
 rc=0
