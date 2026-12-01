@@ -20471,3332 +20471,3332 @@ pub mod fns {
 impl crate::hooks::HookManager {
     pub unsafe fn install_handle_wm_key_down(&mut self, handler: fns::HandleWMKeyDownFn) -> Option<fns::HandleWMKeyDownFn> {
         let t = self.install_sym(SymId::HandleWMKeyDown, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleWMKeyDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleWMKeyDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_handle_wm_key_down(&mut self, handler: fns::HandleWMKeyDownFn, priority: i32) -> *mut fns::HandleWMKeyDownFn {
         self.chain_sym(SymId::HandleWMKeyDown, handler as *const () as usize as isize, priority) as *mut fns::HandleWMKeyDownFn
     }
     pub unsafe fn install_win_message_handler(&mut self, handler: fns::WinMessageHandlerFn) -> Option<fns::WinMessageHandlerFn> {
         let t = self.install_sym(SymId::WinMessageHandler, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WinMessageHandlerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WinMessageHandlerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_win_message_handler(&mut self, handler: fns::WinMessageHandlerFn, priority: i32) -> *mut fns::WinMessageHandlerFn {
         self.chain_sym(SymId::WinMessageHandler, handler as *const () as usize as isize, priority) as *mut fns::WinMessageHandlerFn
     }
     pub unsafe fn install_swap_buffers(&mut self, handler: fns::SwapBuffersFn) -> Option<fns::SwapBuffersFn> {
         let t = self.install_sym(SymId::SwapBuffers, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SwapBuffersFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SwapBuffersFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_swap_buffers(&mut self, handler: fns::SwapBuffersFn, priority: i32) -> *mut fns::SwapBuffersFn {
         self.chain_sym(SymId::SwapBuffers, handler as *const () as usize as isize, priority) as *mut fns::SwapBuffersFn
     }
     pub unsafe fn install_net_process_received_frames(&mut self, handler: fns::NetProcessReceivedFramesFn) -> Option<fns::NetProcessReceivedFramesFn> {
         let t = self.install_sym(SymId::NetProcessReceivedFrames, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NetProcessReceivedFramesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NetProcessReceivedFramesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_net_process_received_frames(&mut self, handler: fns::NetProcessReceivedFramesFn, priority: i32) -> *mut fns::NetProcessReceivedFramesFn {
         self.chain_sym(SymId::NetProcessReceivedFrames, handler as *const () as usize as isize, priority) as *mut fns::NetProcessReceivedFramesFn
     }
     pub unsafe fn install_res_man_update(&mut self, handler: fns::ResManUpdateFn) -> Option<fns::ResManUpdateFn> {
         let t = self.install_sym(SymId::ResManUpdate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_update(&mut self, handler: fns::ResManUpdateFn, priority: i32) -> *mut fns::ResManUpdateFn {
         self.chain_sym(SymId::ResManUpdate, handler as *const () as usize as isize, priority) as *mut fns::ResManUpdateFn
     }
     pub unsafe fn install_client_ai_update_state(&mut self, handler: fns::ClientAiUpdateStateFn) -> Option<fns::ClientAiUpdateStateFn> {
         let t = self.install_sym(SymId::ClientAiUpdateState, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ClientAiUpdateStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ClientAiUpdateStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_client_ai_update_state(&mut self, handler: fns::ClientAiUpdateStateFn, priority: i32) -> *mut fns::ClientAiUpdateStateFn {
         self.chain_sym(SymId::ClientAiUpdateState, handler as *const () as usize as isize, priority) as *mut fns::ClientAiUpdateStateFn
     }
     pub unsafe fn install_gui_update_and_render(&mut self, handler: fns::GuiUpdateAndRenderFn) -> Option<fns::GuiUpdateAndRenderFn> {
         let t = self.install_sym(SymId::GuiUpdateAndRender, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiUpdateAndRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiUpdateAndRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_update_and_render(&mut self, handler: fns::GuiUpdateAndRenderFn, priority: i32) -> *mut fns::GuiUpdateAndRenderFn {
         self.chain_sym(SymId::GuiUpdateAndRender, handler as *const () as usize as isize, priority) as *mut fns::GuiUpdateAndRenderFn
     }
     pub unsafe fn install_on_gain_focus(&mut self, handler: fns::OnGainFocusFn) -> Option<fns::OnGainFocusFn> {
         let t = self.install_sym(SymId::OnGainFocus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OnGainFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OnGainFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_on_gain_focus(&mut self, handler: fns::OnGainFocusFn, priority: i32) -> *mut fns::OnGainFocusFn {
         self.chain_sym(SymId::OnGainFocus, handler as *const () as usize as isize, priority) as *mut fns::OnGainFocusFn
     }
     pub unsafe fn install_on_lost_focus(&mut self, handler: fns::OnLostFocusFn) -> Option<fns::OnLostFocusFn> {
         let t = self.install_sym(SymId::OnLostFocus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OnLostFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OnLostFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_on_lost_focus(&mut self, handler: fns::OnLostFocusFn, priority: i32) -> *mut fns::OnLostFocusFn {
         self.chain_sym(SymId::OnLostFocus, handler as *const () as usize as isize, priority) as *mut fns::OnLostFocusFn
     }
     pub unsafe fn install_set_focus_chat_prompt(&mut self, handler: fns::SetFocusChatPromptFn) -> Option<fns::SetFocusChatPromptFn> {
         let t = self.install_sym(SymId::SetFocusChatPrompt, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetFocusChatPromptFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetFocusChatPromptFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_set_focus_chat_prompt(&mut self, handler: fns::SetFocusChatPromptFn, priority: i32) -> *mut fns::SetFocusChatPromptFn {
         self.chain_sym(SymId::SetFocusChatPrompt, handler as *const () as usize as isize, priority) as *mut fns::SetFocusChatPromptFn
     }
     pub unsafe fn install_chat_handle_l_mouse_down(&mut self, handler: fns::ChatHandleLMouseDownFn) -> Option<fns::ChatHandleLMouseDownFn> {
         let t = self.install_sym(SymId::ChatHandleLMouseDown, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_handle_l_mouse_down(&mut self, handler: fns::ChatHandleLMouseDownFn, priority: i32) -> *mut fns::ChatHandleLMouseDownFn {
         self.chain_sym(SymId::ChatHandleLMouseDown, handler as *const () as usize as isize, priority) as *mut fns::ChatHandleLMouseDownFn
     }
     pub unsafe fn install_chat_handle_enter(&mut self, handler: fns::ChatHandleEnterFn) -> Option<fns::ChatHandleEnterFn> {
         let t = self.install_sym(SymId::ChatHandleEnter, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleEnterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleEnterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_handle_enter(&mut self, handler: fns::ChatHandleEnterFn, priority: i32) -> *mut fns::ChatHandleEnterFn {
         self.chain_sym(SymId::ChatHandleEnter, handler as *const () as usize as isize, priority) as *mut fns::ChatHandleEnterFn
     }
     pub unsafe fn install_chat_handle_esc(&mut self, handler: fns::ChatHandleEscFn) -> Option<fns::ChatHandleEscFn> {
         let t = self.install_sym(SymId::ChatHandleEsc, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleEscFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleEscFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_handle_esc(&mut self, handler: fns::ChatHandleEscFn, priority: i32) -> *mut fns::ChatHandleEscFn {
         self.chain_sym(SymId::ChatHandleEsc, handler as *const () as usize as isize, priority) as *mut fns::ChatHandleEscFn
     }
     pub unsafe fn install_chat_handle_lose_focus(&mut self, handler: fns::ChatHandleLoseFocusFn) -> Option<fns::ChatHandleLoseFocusFn> {
         let t = self.install_sym(SymId::ChatHandleLoseFocus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleLoseFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatHandleLoseFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_handle_lose_focus(&mut self, handler: fns::ChatHandleLoseFocusFn, priority: i32) -> *mut fns::ChatHandleLoseFocusFn {
         self.chain_sym(SymId::ChatHandleLoseFocus, handler as *const () as usize as isize, priority) as *mut fns::ChatHandleLoseFocusFn
     }
     pub unsafe fn install_show_chat_prompt(&mut self, handler: fns::ShowChatPromptFn) -> Option<fns::ShowChatPromptFn> {
         let t = self.install_sym(SymId::ShowChatPrompt, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowChatPromptFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowChatPromptFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_show_chat_prompt(&mut self, handler: fns::ShowChatPromptFn, priority: i32) -> *mut fns::ShowChatPromptFn {
         self.chain_sym(SymId::ShowChatPrompt, handler as *const () as usize as isize, priority) as *mut fns::ShowChatPromptFn
     }
     pub unsafe fn install_chat_prompt_ctor(&mut self, handler: fns::ChatPromptCtorFn) -> Option<fns::ChatPromptCtorFn> {
         let t = self.install_sym(SymId::ChatPromptCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatPromptCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatPromptCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_prompt_ctor(&mut self, handler: fns::ChatPromptCtorFn, priority: i32) -> *mut fns::ChatPromptCtorFn {
         self.chain_sym(SymId::ChatPromptCtor, handler as *const () as usize as isize, priority) as *mut fns::ChatPromptCtorFn
     }
     pub unsafe fn install_chat_window_do_split_screen(&mut self, handler: fns::ChatWindowDoSplitScreenFn) -> Option<fns::ChatWindowDoSplitScreenFn> {
         let t = self.install_sym(SymId::ChatWindowDoSplitScreen, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatWindowDoSplitScreenFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatWindowDoSplitScreenFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_window_do_split_screen(&mut self, handler: fns::ChatWindowDoSplitScreenFn, priority: i32) -> *mut fns::ChatWindowDoSplitScreenFn {
         self.chain_sym(SymId::ChatWindowDoSplitScreen, handler as *const () as usize as isize, priority) as *mut fns::ChatWindowDoSplitScreenFn
     }
     pub unsafe fn install_gui_panel_deactivate(&mut self, handler: fns::GuiPanelDeactivateFn) -> Option<fns::GuiPanelDeactivateFn> {
         let t = self.install_sym(SymId::GuiPanelDeactivate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiPanelDeactivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiPanelDeactivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_panel_deactivate(&mut self, handler: fns::GuiPanelDeactivateFn, priority: i32) -> *mut fns::GuiPanelDeactivateFn {
         self.chain_sym(SymId::GuiPanelDeactivate, handler as *const () as usize as isize, priority) as *mut fns::GuiPanelDeactivateFn
     }
     pub unsafe fn install_gui_panel_hide(&mut self, handler: fns::GuiPanelHideFn) -> Option<fns::GuiPanelHideFn> {
         let t = self.install_sym(SymId::GuiPanelHide, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiPanelHideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiPanelHideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_panel_hide(&mut self, handler: fns::GuiPanelHideFn, priority: i32) -> *mut fns::GuiPanelHideFn {
         self.chain_sym(SymId::GuiPanelHide, handler as *const () as usize as isize, priority) as *mut fns::GuiPanelHideFn
     }
     pub unsafe fn install_quick_chat_activate(&mut self, handler: fns::QuickChatActivateFn) -> Option<fns::QuickChatActivateFn> {
         let t = self.install_sym(SymId::QuickChatActivate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickChatActivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickChatActivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quick_chat_activate(&mut self, handler: fns::QuickChatActivateFn, priority: i32) -> *mut fns::QuickChatActivateFn {
         self.chain_sym(SymId::QuickChatActivate, handler as *const () as usize as isize, priority) as *mut fns::QuickChatActivateFn
     }
     pub unsafe fn install_quick_chat_un_hide(&mut self, handler: fns::QuickChatUnHideFn) -> Option<fns::QuickChatUnHideFn> {
         let t = self.install_sym(SymId::QuickChatUnHide, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickChatUnHideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickChatUnHideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quick_chat_un_hide(&mut self, handler: fns::QuickChatUnHideFn, priority: i32) -> *mut fns::QuickChatUnHideFn {
         self.chain_sym(SymId::QuickChatUnHide, handler as *const () as usize as isize, priority) as *mut fns::QuickChatUnHideFn
     }
     pub unsafe fn install_quick_chat_mouse_select(&mut self, handler: fns::QuickChatMouseSelectFn) -> Option<fns::QuickChatMouseSelectFn> {
         let t = self.install_sym(SymId::QuickChatMouseSelect, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickChatMouseSelectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickChatMouseSelectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quick_chat_mouse_select(&mut self, handler: fns::QuickChatMouseSelectFn, priority: i32) -> *mut fns::QuickChatMouseSelectFn {
         self.chain_sym(SymId::QuickChatMouseSelect, handler as *const () as usize as isize, priority) as *mut fns::QuickChatMouseSelectFn
     }
     pub unsafe fn install_gui_modal_panel_deactivate(&mut self, handler: fns::GuiModalPanelDeactivateFn) -> Option<fns::GuiModalPanelDeactivateFn> {
         let t = self.install_sym(SymId::GuiModalPanelDeactivate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiModalPanelDeactivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiModalPanelDeactivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_modal_panel_deactivate(&mut self, handler: fns::GuiModalPanelDeactivateFn, priority: i32) -> *mut fns::GuiModalPanelDeactivateFn {
         self.chain_sym(SymId::GuiModalPanelDeactivate, handler as *const () as usize as isize, priority) as *mut fns::GuiModalPanelDeactivateFn
     }
     pub unsafe fn install_prep_chat_prompt_for_tell(&mut self, handler: fns::PrepChatPromptForTellFn) -> Option<fns::PrepChatPromptForTellFn> {
         let t = self.install_sym(SymId::PrepChatPromptForTell, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PrepChatPromptForTellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PrepChatPromptForTellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_prep_chat_prompt_for_tell(&mut self, handler: fns::PrepChatPromptForTellFn, priority: i32) -> *mut fns::PrepChatPromptForTellFn {
         self.chain_sym(SymId::PrepChatPromptForTell, handler as *const () as usize as isize, priority) as *mut fns::PrepChatPromptForTellFn
     }
     pub unsafe fn install_keyboard_mode_on(&mut self, handler: fns::KeyboardModeOnFn) -> Option<fns::KeyboardModeOnFn> {
         let t = self.install_sym(SymId::KeyboardModeOn, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyboardModeOnFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyboardModeOnFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_keyboard_mode_on(&mut self, handler: fns::KeyboardModeOnFn, priority: i32) -> *mut fns::KeyboardModeOnFn {
         self.chain_sym(SymId::KeyboardModeOn, handler as *const () as usize as isize, priority) as *mut fns::KeyboardModeOnFn
     }
     pub unsafe fn install_keyboard_mode_off(&mut self, handler: fns::KeyboardModeOffFn) -> Option<fns::KeyboardModeOffFn> {
         let t = self.install_sym(SymId::KeyboardModeOff, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyboardModeOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyboardModeOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_keyboard_mode_off(&mut self, handler: fns::KeyboardModeOffFn, priority: i32) -> *mut fns::KeyboardModeOffFn {
         self.chain_sym(SymId::KeyboardModeOff, handler as *const () as usize as isize, priority) as *mut fns::KeyboardModeOffFn
     }
     pub unsafe fn install_get_keyboard_mode(&mut self, handler: fns::GetKeyboardModeFn) -> Option<fns::GetKeyboardModeFn> {
         let t = self.install_sym(SymId::GetKeyboardMode, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetKeyboardModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetKeyboardModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_keyboard_mode(&mut self, handler: fns::GetKeyboardModeFn, priority: i32) -> *mut fns::GetKeyboardModeFn {
         self.chain_sym(SymId::GetKeyboardMode, handler as *const () as usize as isize, priority) as *mut fns::GetKeyboardModeFn
     }
     pub unsafe fn install_get_gui_scale(&mut self, handler: fns::GetGuiScaleFn) -> Option<fns::GetGuiScaleFn> {
         let t = self.install_sym(SymId::GetGuiScale, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGuiScaleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGuiScaleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_gui_scale(&mut self, handler: fns::GetGuiScaleFn, priority: i32) -> *mut fns::GetGuiScaleFn {
         self.chain_sym(SymId::GetGuiScale, handler as *const () as usize as isize, priority) as *mut fns::GetGuiScaleFn
     }
     pub unsafe fn install_turn_off_keyboard_modal(&mut self, handler: fns::TurnOffKeyboardModalFn) -> Option<fns::TurnOffKeyboardModalFn> {
         let t = self.install_sym(SymId::TurnOffKeyboardModal, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TurnOffKeyboardModalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TurnOffKeyboardModalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_turn_off_keyboard_modal(&mut self, handler: fns::TurnOffKeyboardModalFn, priority: i32) -> *mut fns::TurnOffKeyboardModalFn {
         self.chain_sym(SymId::TurnOffKeyboardModal, handler as *const () as usize as isize, priority) as *mut fns::TurnOffKeyboardModalFn
     }
     pub unsafe fn install_update_quick_bar_appearance(&mut self, handler: fns::UpdateQuickBarAppearanceFn) -> Option<fns::UpdateQuickBarAppearanceFn> {
         let t = self.install_sym(SymId::UpdateQuickBarAppearance, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateQuickBarAppearanceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateQuickBarAppearanceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_update_quick_bar_appearance(&mut self, handler: fns::UpdateQuickBarAppearanceFn, priority: i32) -> *mut fns::UpdateQuickBarAppearanceFn {
         self.chain_sym(SymId::UpdateQuickBarAppearance, handler as *const () as usize as isize, priority) as *mut fns::UpdateQuickBarAppearanceFn
     }
     pub unsafe fn install_sdl_start_text_input(&mut self, handler: fns::SdlStartTextInputFn) -> Option<fns::SdlStartTextInputFn> {
         let t = self.install_sym(SymId::SdlStartTextInput, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlStartTextInputFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlStartTextInputFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_start_text_input(&mut self, handler: fns::SdlStartTextInputFn, priority: i32) -> *mut fns::SdlStartTextInputFn {
         self.chain_sym(SymId::SdlStartTextInput, handler as *const () as usize as isize, priority) as *mut fns::SdlStartTextInputFn
     }
     pub unsafe fn install_sdl_get_clipboard_text(&mut self, handler: fns::SdlGetClipboardTextFn) -> Option<fns::SdlGetClipboardTextFn> {
         let t = self.install_sym(SymId::SdlGetClipboardText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetClipboardTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetClipboardTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_clipboard_text(&mut self, handler: fns::SdlGetClipboardTextFn, priority: i32) -> *mut fns::SdlGetClipboardTextFn {
         self.chain_sym(SymId::SdlGetClipboardText, handler as *const () as usize as isize, priority) as *mut fns::SdlGetClipboardTextFn
     }
     pub unsafe fn install_sdl_set_clipboard_text(&mut self, handler: fns::SdlSetClipboardTextFn) -> Option<fns::SdlSetClipboardTextFn> {
         let t = self.install_sym(SymId::SdlSetClipboardText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetClipboardTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetClipboardTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_set_clipboard_text(&mut self, handler: fns::SdlSetClipboardTextFn, priority: i32) -> *mut fns::SdlSetClipboardTextFn {
         self.chain_sym(SymId::SdlSetClipboardText, handler as *const () as usize as isize, priority) as *mut fns::SdlSetClipboardTextFn
     }
     pub unsafe fn install_sdl_free(&mut self, handler: fns::SdlFreeFn) -> Option<fns::SdlFreeFn> {
         let t = self.install_sym(SymId::SdlFree, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlFreeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlFreeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_free(&mut self, handler: fns::SdlFreeFn, priority: i32) -> *mut fns::SdlFreeFn {
         self.chain_sym(SymId::SdlFree, handler as *const () as usize as isize, priority) as *mut fns::SdlFreeFn
     }
     pub unsafe fn install_handle_server_to_player_message(&mut self, handler: fns::HandleServerToPlayerMessageFn) -> Option<fns::HandleServerToPlayerMessageFn> {
         let t = self.install_sym(SymId::HandleServerToPlayerMessage, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_handle_server_to_player_message(&mut self, handler: fns::HandleServerToPlayerMessageFn, priority: i32) -> *mut fns::HandleServerToPlayerMessageFn {
         self.chain_sym(SymId::HandleServerToPlayerMessage, handler as *const () as usize as isize, priority) as *mut fns::HandleServerToPlayerMessageFn
     }
     pub unsafe fn install_handle_server_to_player_login(&mut self, handler: fns::HandleServerToPlayerLoginFn) -> Option<fns::HandleServerToPlayerLoginFn> {
         let t = self.install_sym(SymId::HandleServerToPlayerLogin, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerLoginFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerLoginFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_handle_server_to_player_login(&mut self, handler: fns::HandleServerToPlayerLoginFn, priority: i32) -> *mut fns::HandleServerToPlayerLoginFn {
         self.chain_sym(SymId::HandleServerToPlayerLogin, handler as *const () as usize as isize, priority) as *mut fns::HandleServerToPlayerLoginFn
     }
     pub unsafe fn install_send_player_to_server_message(&mut self, handler: fns::SendPlayerToServerMessageFn) -> Option<fns::SendPlayerToServerMessageFn> {
         let t = self.install_sym(SymId::SendPlayerToServerMessage, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendPlayerToServerMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendPlayerToServerMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_player_to_server_message(&mut self, handler: fns::SendPlayerToServerMessageFn, priority: i32) -> *mut fns::SendPlayerToServerMessageFn {
         self.chain_sym(SymId::SendPlayerToServerMessage, handler as *const () as usize as isize, priority) as *mut fns::SendPlayerToServerMessageFn
     }
     pub unsafe fn install_send_device_advertise_property(&mut self, handler: fns::SendDeviceAdvertisePropertyFn) -> Option<fns::SendDeviceAdvertisePropertyFn> {
         let t = self.install_sym(SymId::SendDeviceAdvertiseProperty, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendDeviceAdvertisePropertyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendDeviceAdvertisePropertyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_device_advertise_property(&mut self, handler: fns::SendDeviceAdvertisePropertyFn, priority: i32) -> *mut fns::SendDeviceAdvertisePropertyFn {
         self.chain_sym(SymId::SendDeviceAdvertiseProperty, handler as *const () as usize as isize, priority) as *mut fns::SendDeviceAdvertisePropertyFn
     }
     pub unsafe fn install_send_area_loaded(&mut self, handler: fns::SendAreaLoadedFn) -> Option<fns::SendAreaLoadedFn> {
         let t = self.install_sym(SymId::SendAreaLoaded, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendAreaLoadedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendAreaLoadedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_area_loaded(&mut self, handler: fns::SendAreaLoadedFn, priority: i32) -> *mut fns::SendAreaLoadedFn {
         self.chain_sym(SymId::SendAreaLoaded, handler as *const () as usize as isize, priority) as *mut fns::SendAreaLoadedFn
     }
     pub unsafe fn install_area_set_tile(&mut self, handler: fns::AreaSetTileFn) -> Option<fns::AreaSetTileFn> {
         let t = self.install_sym(SymId::AreaSetTile, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetTileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetTileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_tile(&mut self, handler: fns::AreaSetTileFn, priority: i32) -> *mut fns::AreaSetTileFn {
         self.chain_sym(SymId::AreaSetTile, handler as *const () as usize as isize, priority) as *mut fns::AreaSetTileFn
     }
     pub unsafe fn install_start_load_bar(&mut self, handler: fns::StartLoadBarFn) -> Option<fns::StartLoadBarFn> {
         let t = self.install_sym(SymId::StartLoadBar, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StartLoadBarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StartLoadBarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_start_load_bar(&mut self, handler: fns::StartLoadBarFn, priority: i32) -> *mut fns::StartLoadBarFn {
         self.chain_sym(SymId::StartLoadBar, handler as *const () as usize as isize, priority) as *mut fns::StartLoadBarFn
     }
     pub unsafe fn install_append_to_chat_buffer(&mut self, handler: fns::AppendToChatBufferFn) -> Option<fns::AppendToChatBufferFn> {
         let t = self.install_sym(SymId::AppendToChatBuffer, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AppendToChatBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AppendToChatBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_append_to_chat_buffer(&mut self, handler: fns::AppendToChatBufferFn, priority: i32) -> *mut fns::AppendToChatBufferFn {
         self.chain_sym(SymId::AppendToChatBuffer, handler as *const () as usize as isize, priority) as *mut fns::AppendToChatBufferFn
     }
     pub unsafe fn install_chat_window_set_filter(&mut self, handler: fns::ChatWindowSetFilterFn) -> Option<fns::ChatWindowSetFilterFn> {
         let t = self.install_sym(SymId::ChatWindowSetFilter, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatWindowSetFilterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatWindowSetFilterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_window_set_filter(&mut self, handler: fns::ChatWindowSetFilterFn, priority: i32) -> *mut fns::ChatWindowSetFilterFn {
         self.chain_sym(SymId::ChatWindowSetFilter, handler as *const () as usize as isize, priority) as *mut fns::ChatWindowSetFilterFn
     }
     pub unsafe fn install_chat_window_show(&mut self, handler: fns::ChatWindowShowFn) -> Option<fns::ChatWindowShowFn> {
         let t = self.install_sym(SymId::ChatWindowShow, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatWindowShowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatWindowShowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_window_show(&mut self, handler: fns::ChatWindowShowFn, priority: i32) -> *mut fns::ChatWindowShowFn {
         self.chain_sym(SymId::ChatWindowShow, handler as *const () as usize as isize, priority) as *mut fns::ChatWindowShowFn
     }
     pub unsafe fn install_chat_prompt_show(&mut self, handler: fns::ChatPromptShowFn) -> Option<fns::ChatPromptShowFn> {
         let t = self.install_sym(SymId::ChatPromptShow, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatPromptShowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatPromptShowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_prompt_show(&mut self, handler: fns::ChatPromptShowFn, priority: i32) -> *mut fns::ChatPromptShowFn {
         self.chain_sym(SymId::ChatPromptShow, handler as *const () as usize as isize, priority) as *mut fns::ChatPromptShowFn
     }
     pub unsafe fn install_show_dialog_entry(&mut self, handler: fns::ShowDialogEntryFn) -> Option<fns::ShowDialogEntryFn> {
         let t = self.install_sym(SymId::ShowDialogEntry, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowDialogEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowDialogEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_show_dialog_entry(&mut self, handler: fns::ShowDialogEntryFn, priority: i32) -> *mut fns::ShowDialogEntryFn {
         self.chain_sym(SymId::ShowDialogEntry, handler as *const () as usize as isize, priority) as *mut fns::ShowDialogEntryFn
     }
     pub unsafe fn install_show_dialog_replies(&mut self, handler: fns::ShowDialogRepliesFn) -> Option<fns::ShowDialogRepliesFn> {
         let t = self.install_sym(SymId::ShowDialogReplies, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowDialogRepliesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowDialogRepliesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_show_dialog_replies(&mut self, handler: fns::ShowDialogRepliesFn, priority: i32) -> *mut fns::ShowDialogRepliesFn {
         self.chain_sym(SymId::ShowDialogReplies, handler as *const () as usize as isize, priority) as *mut fns::ShowDialogRepliesFn
     }
     pub unsafe fn install_show_reply_chosen(&mut self, handler: fns::ShowReplyChosenFn) -> Option<fns::ShowReplyChosenFn> {
         let t = self.install_sym(SymId::ShowReplyChosen, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowReplyChosenFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowReplyChosenFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_show_reply_chosen(&mut self, handler: fns::ShowReplyChosenFn, priority: i32) -> *mut fns::ShowReplyChosenFn {
         self.chain_sym(SymId::ShowReplyChosen, handler as *const () as usize as isize, priority) as *mut fns::ShowReplyChosenFn
     }
     pub unsafe fn install_close_dialog(&mut self, handler: fns::CloseDialogFn) -> Option<fns::CloseDialogFn> {
         let t = self.install_sym(SymId::CloseDialog, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CloseDialogFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CloseDialogFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_close_dialog(&mut self, handler: fns::CloseDialogFn, priority: i32) -> *mut fns::CloseDialogFn {
         self.chain_sym(SymId::CloseDialog, handler as *const () as usize as isize, priority) as *mut fns::CloseDialogFn
     }
     pub unsafe fn install_send_dialog_reply(&mut self, handler: fns::SendDialogReplyFn) -> Option<fns::SendDialogReplyFn> {
         let t = self.install_sym(SymId::SendDialogReply, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendDialogReplyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendDialogReplyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_dialog_reply(&mut self, handler: fns::SendDialogReplyFn, priority: i32) -> *mut fns::SendDialogReplyFn {
         self.chain_sym(SymId::SendDialogReply, handler as *const () as usize as isize, priority) as *mut fns::SendDialogReplyFn
     }
     pub unsafe fn install_force_dialog_visible(&mut self, handler: fns::ForceDialogVisibleFn) -> Option<fns::ForceDialogVisibleFn> {
         let t = self.install_sym(SymId::ForceDialogVisible, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ForceDialogVisibleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ForceDialogVisibleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_force_dialog_visible(&mut self, handler: fns::ForceDialogVisibleFn, priority: i32) -> *mut fns::ForceDialogVisibleFn {
         self.chain_sym(SymId::ForceDialogVisible, handler as *const () as usize as isize, priority) as *mut fns::ForceDialogVisibleFn
     }
     pub unsafe fn install_get_game_object(&mut self, handler: fns::GetGameObjectFn) -> Option<fns::GetGameObjectFn> {
         let t = self.install_sym(SymId::GetGameObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGameObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGameObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_game_object(&mut self, handler: fns::GetGameObjectFn, priority: i32) -> *mut fns::GetGameObjectFn {
         self.chain_sym(SymId::GetGameObject, handler as *const () as usize as isize, priority) as *mut fns::GetGameObjectFn
     }
     pub unsafe fn install_get_object_name(&mut self, handler: fns::GetObjectNameFn) -> Option<fns::GetObjectNameFn> {
         let t = self.install_sym(SymId::GetObjectName, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetObjectNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetObjectNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_object_name(&mut self, handler: fns::GetObjectNameFn, priority: i32) -> *mut fns::GetObjectNameFn {
         self.chain_sym(SymId::GetObjectName, handler as *const () as usize as isize, priority) as *mut fns::GetObjectNameFn
     }
     pub unsafe fn install_chat_prompt_set_focus(&mut self, handler: fns::ChatPromptSetFocusFn) -> Option<fns::ChatPromptSetFocusFn> {
         let t = self.install_sym(SymId::ChatPromptSetFocus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatPromptSetFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ChatPromptSetFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_chat_prompt_set_focus(&mut self, handler: fns::ChatPromptSetFocusFn, priority: i32) -> *mut fns::ChatPromptSetFocusFn {
         self.chain_sym(SymId::ChatPromptSetFocus, handler as *const () as usize as isize, priority) as *mut fns::ChatPromptSetFocusFn
     }
     pub unsafe fn install_send_chat_talk(&mut self, handler: fns::SendChatTalkFn) -> Option<fns::SendChatTalkFn> {
         let t = self.install_sym(SymId::SendChatTalk, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatTalkFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatTalkFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_chat_talk(&mut self, handler: fns::SendChatTalkFn, priority: i32) -> *mut fns::SendChatTalkFn {
         self.chain_sym(SymId::SendChatTalk, handler as *const () as usize as isize, priority) as *mut fns::SendChatTalkFn
     }
     pub unsafe fn install_notify_server_gui_event(&mut self, handler: fns::NotifyServerGuiEventFn) -> Option<fns::NotifyServerGuiEventFn> {
         let t = self.install_sym(SymId::NotifyServerGuiEvent, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NotifyServerGuiEventFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NotifyServerGuiEventFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_notify_server_gui_event(&mut self, handler: fns::NotifyServerGuiEventFn, priority: i32) -> *mut fns::NotifyServerGuiEventFn {
         self.chain_sym(SymId::NotifyServerGuiEvent, handler as *const () as usize as isize, priority) as *mut fns::NotifyServerGuiEventFn
     }
     pub unsafe fn install_send_chat_shout(&mut self, handler: fns::SendChatShoutFn) -> Option<fns::SendChatShoutFn> {
         let t = self.install_sym(SymId::SendChatShout, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatShoutFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatShoutFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_chat_shout(&mut self, handler: fns::SendChatShoutFn, priority: i32) -> *mut fns::SendChatShoutFn {
         self.chain_sym(SymId::SendChatShout, handler as *const () as usize as isize, priority) as *mut fns::SendChatShoutFn
     }
     pub unsafe fn install_send_chat_whisper(&mut self, handler: fns::SendChatWhisperFn) -> Option<fns::SendChatWhisperFn> {
         let t = self.install_sym(SymId::SendChatWhisper, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatWhisperFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatWhisperFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_chat_whisper(&mut self, handler: fns::SendChatWhisperFn, priority: i32) -> *mut fns::SendChatWhisperFn {
         self.chain_sym(SymId::SendChatWhisper, handler as *const () as usize as isize, priority) as *mut fns::SendChatWhisperFn
     }
     pub unsafe fn install_send_chat_tell(&mut self, handler: fns::SendChatTellFn) -> Option<fns::SendChatTellFn> {
         let t = self.install_sym(SymId::SendChatTell, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatTellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatTellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_chat_tell(&mut self, handler: fns::SendChatTellFn, priority: i32) -> *mut fns::SendChatTellFn {
         self.chain_sym(SymId::SendChatTell, handler as *const () as usize as isize, priority) as *mut fns::SendChatTellFn
     }
     pub unsafe fn install_send_chat_tell_id(&mut self, handler: fns::SendChatTellIdFn) -> Option<fns::SendChatTellIdFn> {
         let t = self.install_sym(SymId::SendChatTellId, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatTellIdFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatTellIdFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_chat_tell_id(&mut self, handler: fns::SendChatTellIdFn, priority: i32) -> *mut fns::SendChatTellIdFn {
         self.chain_sym(SymId::SendChatTellId, handler as *const () as usize as isize, priority) as *mut fns::SendChatTellIdFn
     }
     pub unsafe fn install_send_chat_party(&mut self, handler: fns::SendChatPartyFn) -> Option<fns::SendChatPartyFn> {
         let t = self.install_sym(SymId::SendChatParty, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatPartyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatPartyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_chat_party(&mut self, handler: fns::SendChatPartyFn, priority: i32) -> *mut fns::SendChatPartyFn {
         self.chain_sym(SymId::SendChatParty, handler as *const () as usize as isize, priority) as *mut fns::SendChatPartyFn
     }
     pub unsafe fn install_send_chat_dm(&mut self, handler: fns::SendChatDMFn) -> Option<fns::SendChatDMFn> {
         let t = self.install_sym(SymId::SendChatDM, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatDMFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendChatDMFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_chat_dm(&mut self, handler: fns::SendChatDMFn, priority: i32) -> *mut fns::SendChatDMFn {
         self.chain_sym(SymId::SendChatDM, handler as *const () as usize as isize, priority) as *mut fns::SendChatDMFn
     }
     pub unsafe fn install_get_player_by_player_name(&mut self, handler: fns::GetPlayerByPlayerNameFn) -> Option<fns::GetPlayerByPlayerNameFn> {
         let t = self.install_sym(SymId::GetPlayerByPlayerName, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetPlayerByPlayerNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetPlayerByPlayerNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_player_by_player_name(&mut self, handler: fns::GetPlayerByPlayerNameFn, priority: i32) -> *mut fns::GetPlayerByPlayerNameFn {
         self.chain_sym(SymId::GetPlayerByPlayerName, handler as *const () as usize as isize, priority) as *mut fns::GetPlayerByPlayerNameFn
     }
     pub unsafe fn install_get_player_by_creature_name(&mut self, handler: fns::GetPlayerByCreatureNameFn) -> Option<fns::GetPlayerByCreatureNameFn> {
         let t = self.install_sym(SymId::GetPlayerByCreatureName, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetPlayerByCreatureNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetPlayerByCreatureNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_player_by_creature_name(&mut self, handler: fns::GetPlayerByCreatureNameFn, priority: i32) -> *mut fns::GetPlayerByCreatureNameFn {
         self.chain_sym(SymId::GetPlayerByCreatureName, handler as *const () as usize as isize, priority) as *mut fns::GetPlayerByCreatureNameFn
     }
     pub unsafe fn install_update_mouse_cursor_appearance(&mut self, handler: fns::UpdateMouseCursorAppearanceFn) -> Option<fns::UpdateMouseCursorAppearanceFn> {
         let t = self.install_sym(SymId::UpdateMouseCursorAppearance, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateMouseCursorAppearanceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateMouseCursorAppearanceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_update_mouse_cursor_appearance(&mut self, handler: fns::UpdateMouseCursorAppearanceFn, priority: i32) -> *mut fns::UpdateMouseCursorAppearanceFn {
         self.chain_sym(SymId::UpdateMouseCursorAppearance, handler as *const () as usize as isize, priority) as *mut fns::UpdateMouseCursorAppearanceFn
     }
     pub unsafe fn install_set_mouse_cursor(&mut self, handler: fns::SetMouseCursorFn) -> Option<fns::SetMouseCursorFn> {
         let t = self.install_sym(SymId::SetMouseCursor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetMouseCursorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetMouseCursorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_set_mouse_cursor(&mut self, handler: fns::SetMouseCursorFn, priority: i32) -> *mut fns::SetMouseCursorFn {
         self.chain_sym(SymId::SetMouseCursor, handler as *const () as usize as isize, priority) as *mut fns::SetMouseCursorFn
     }
     pub unsafe fn install_quickbar_reposition(&mut self, handler: fns::QuickbarRepositionFn) -> Option<fns::QuickbarRepositionFn> {
         let t = self.install_sym(SymId::QuickbarReposition, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarRepositionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarRepositionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_reposition(&mut self, handler: fns::QuickbarRepositionFn, priority: i32) -> *mut fns::QuickbarRepositionFn {
         self.chain_sym(SymId::QuickbarReposition, handler as *const () as usize as isize, priority) as *mut fns::QuickbarRepositionFn
     }
     pub unsafe fn install_set_position_screen(&mut self, handler: fns::SetPositionScreenFn) -> Option<fns::SetPositionScreenFn> {
         let t = self.install_sym(SymId::SetPositionScreen, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetPositionScreenFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetPositionScreenFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_set_position_screen(&mut self, handler: fns::SetPositionScreenFn, priority: i32) -> *mut fns::SetPositionScreenFn {
         self.chain_sym(SymId::SetPositionScreen, handler as *const () as usize as isize, priority) as *mut fns::SetPositionScreenFn
     }
     pub unsafe fn install_hide_compass(&mut self, handler: fns::HideCompassFn) -> Option<fns::HideCompassFn> {
         let t = self.install_sym(SymId::HideCompass, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HideCompassFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HideCompassFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_hide_compass(&mut self, handler: fns::HideCompassFn, priority: i32) -> *mut fns::HideCompassFn {
         self.chain_sym(SymId::HideCompass, handler as *const () as usize as isize, priority) as *mut fns::HideCompassFn
     }
     pub unsafe fn install_show_compass(&mut self, handler: fns::ShowCompassFn) -> Option<fns::ShowCompassFn> {
         let t = self.install_sym(SymId::ShowCompass, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowCompassFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowCompassFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_show_compass(&mut self, handler: fns::ShowCompassFn, priority: i32) -> *mut fns::ShowCompassFn {
         self.chain_sym(SymId::ShowCompass, handler as *const () as usize as isize, priority) as *mut fns::ShowCompassFn
     }
     pub unsafe fn install_get_nwc_message(&mut self, handler: fns::GetNWCMessageFn) -> Option<fns::GetNWCMessageFn> {
         let t = self.install_sym(SymId::GetNWCMessage, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetNWCMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetNWCMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_nwc_message(&mut self, handler: fns::GetNWCMessageFn, priority: i32) -> *mut fns::GetNWCMessageFn {
         self.chain_sym(SymId::GetNWCMessage, handler as *const () as usize as isize, priority) as *mut fns::GetNWCMessageFn
     }
     pub unsafe fn install_exo_string_init(&mut self, handler: fns::ExoStringInitFn) -> Option<fns::ExoStringInitFn> {
         let t = self.install_sym(SymId::ExoStringInit, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringInitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringInitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_string_init(&mut self, handler: fns::ExoStringInitFn, priority: i32) -> *mut fns::ExoStringInitFn {
         self.chain_sym(SymId::ExoStringInit, handler as *const () as usize as isize, priority) as *mut fns::ExoStringInitFn
     }
     pub unsafe fn install_exo_string_dtor(&mut self, handler: fns::ExoStringDtorFn) -> Option<fns::ExoStringDtorFn> {
         let t = self.install_sym(SymId::ExoStringDtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_string_dtor(&mut self, handler: fns::ExoStringDtorFn, priority: i32) -> *mut fns::ExoStringDtorFn {
         self.chain_sym(SymId::ExoStringDtor, handler as *const () as usize as isize, priority) as *mut fns::ExoStringDtorFn
     }
     pub unsafe fn install_encoding_from_utf8(&mut self, handler: fns::EncodingFromUtf8Fn) -> Option<fns::EncodingFromUtf8Fn> {
         let t = self.install_sym(SymId::EncodingFromUtf8, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EncodingFromUtf8Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EncodingFromUtf8Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_encoding_from_utf8(&mut self, handler: fns::EncodingFromUtf8Fn, priority: i32) -> *mut fns::EncodingFromUtf8Fn {
         self.chain_sym(SymId::EncodingFromUtf8, handler as *const () as usize as isize, priority) as *mut fns::EncodingFromUtf8Fn
     }
     pub unsafe fn install_operator_delete(&mut self, handler: fns::OperatorDeleteFn) -> Option<fns::OperatorDeleteFn> {
         let t = self.install_sym(SymId::OperatorDelete, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OperatorDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OperatorDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_operator_delete(&mut self, handler: fns::OperatorDeleteFn, priority: i32) -> *mut fns::OperatorDeleteFn {
         self.chain_sym(SymId::OperatorDelete, handler as *const () as usize as isize, priority) as *mut fns::OperatorDeleteFn
     }
     pub unsafe fn install_operator_new(&mut self, handler: fns::OperatorNewFn) -> Option<fns::OperatorNewFn> {
         let t = self.install_sym(SymId::OperatorNew, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OperatorNewFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OperatorNewFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_operator_new(&mut self, handler: fns::OperatorNewFn, priority: i32) -> *mut fns::OperatorNewFn {
         self.chain_sym(SymId::OperatorNew, handler as *const () as usize as isize, priority) as *mut fns::OperatorNewFn
     }
     pub unsafe fn install_ok_cancel_ctor(&mut self, handler: fns::OkCancelCtorFn) -> Option<fns::OkCancelCtorFn> {
         let t = self.install_sym(SymId::OkCancelCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OkCancelCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OkCancelCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ok_cancel_ctor(&mut self, handler: fns::OkCancelCtorFn, priority: i32) -> *mut fns::OkCancelCtorFn {
         self.chain_sym(SymId::OkCancelCtor, handler as *const () as usize as isize, priority) as *mut fns::OkCancelCtorFn
     }
     pub unsafe fn install_ok_cancel_activate(&mut self, handler: fns::OkCancelActivateFn) -> Option<fns::OkCancelActivateFn> {
         let t = self.install_sym(SymId::OkCancelActivate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OkCancelActivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OkCancelActivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ok_cancel_activate(&mut self, handler: fns::OkCancelActivateFn, priority: i32) -> *mut fns::OkCancelActivateFn {
         self.chain_sym(SymId::OkCancelActivate, handler as *const () as usize as isize, priority) as *mut fns::OkCancelActivateFn
     }
     pub unsafe fn install_sdl_get_key_name(&mut self, handler: fns::SdlGetKeyNameFn) -> Option<fns::SdlGetKeyNameFn> {
         let t = self.install_sym(SymId::SdlGetKeyName, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_key_name(&mut self, handler: fns::SdlGetKeyNameFn, priority: i32) -> *mut fns::SdlGetKeyNameFn {
         self.chain_sym(SymId::SdlGetKeyName, handler as *const () as usize as isize, priority) as *mut fns::SdlGetKeyNameFn
     }
     pub unsafe fn install_sdl_get_key_from_name(&mut self, handler: fns::SdlGetKeyFromNameFn) -> Option<fns::SdlGetKeyFromNameFn> {
         let t = self.install_sym(SymId::SdlGetKeyFromName, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyFromNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyFromNameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_key_from_name(&mut self, handler: fns::SdlGetKeyFromNameFn, priority: i32) -> *mut fns::SdlGetKeyFromNameFn {
         self.chain_sym(SymId::SdlGetKeyFromName, handler as *const () as usize as isize, priority) as *mut fns::SdlGetKeyFromNameFn
     }
     pub unsafe fn install_sdl_get_scancode_from_key(&mut self, handler: fns::SdlGetScancodeFromKeyFn) -> Option<fns::SdlGetScancodeFromKeyFn> {
         let t = self.install_sym(SymId::SdlGetScancodeFromKey, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetScancodeFromKeyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetScancodeFromKeyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_scancode_from_key(&mut self, handler: fns::SdlGetScancodeFromKeyFn, priority: i32) -> *mut fns::SdlGetScancodeFromKeyFn {
         self.chain_sym(SymId::SdlGetScancodeFromKey, handler as *const () as usize as isize, priority) as *mut fns::SdlGetScancodeFromKeyFn
     }
     pub unsafe fn install_walk_player_to_point(&mut self, handler: fns::WalkPlayerToPointFn) -> Option<fns::WalkPlayerToPointFn> {
         let t = self.install_sym(SymId::WalkPlayerToPoint, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkPlayerToPointFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkPlayerToPointFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_walk_player_to_point(&mut self, handler: fns::WalkPlayerToPointFn, priority: i32) -> *mut fns::WalkPlayerToPointFn {
         self.chain_sym(SymId::WalkPlayerToPoint, handler as *const () as usize as isize, priority) as *mut fns::WalkPlayerToPointFn
     }
     pub unsafe fn install_feedback_hit_check_hostile(&mut self, handler: fns::FeedbackHitCheckHostileFn) -> Option<fns::FeedbackHitCheckHostileFn> {
         let t = self.install_sym(SymId::FeedbackHitCheckHostile, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FeedbackHitCheckHostileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FeedbackHitCheckHostileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_feedback_hit_check_hostile(&mut self, handler: fns::FeedbackHitCheckHostileFn, priority: i32) -> *mut fns::FeedbackHitCheckHostileFn {
         self.chain_sym(SymId::FeedbackHitCheckHostile, handler as *const () as usize as isize, priority) as *mut fns::FeedbackHitCheckHostileFn
     }
     pub unsafe fn install_feedback_hit_check_non_hostile(&mut self, handler: fns::FeedbackHitCheckNonHostileFn) -> Option<fns::FeedbackHitCheckNonHostileFn> {
         let t = self.install_sym(SymId::FeedbackHitCheckNonHostile, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FeedbackHitCheckNonHostileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FeedbackHitCheckNonHostileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_feedback_hit_check_non_hostile(&mut self, handler: fns::FeedbackHitCheckNonHostileFn, priority: i32) -> *mut fns::FeedbackHitCheckNonHostileFn {
         self.chain_sym(SymId::FeedbackHitCheckNonHostile, handler as *const () as usize as isize, priority) as *mut fns::FeedbackHitCheckNonHostileFn
     }
     pub unsafe fn install_sdl_get_mod_state(&mut self, handler: fns::SdlGetModStateFn) -> Option<fns::SdlGetModStateFn> {
         let t = self.install_sym(SymId::SdlGetModState, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetModStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetModStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_mod_state(&mut self, handler: fns::SdlGetModStateFn, priority: i32) -> *mut fns::SdlGetModStateFn {
         self.chain_sym(SymId::SdlGetModState, handler as *const () as usize as isize, priority) as *mut fns::SdlGetModStateFn
     }
     pub unsafe fn install_sdl_get_keyboard_focus(&mut self, handler: fns::SdlGetKeyboardFocusFn) -> Option<fns::SdlGetKeyboardFocusFn> {
         let t = self.install_sym(SymId::SdlGetKeyboardFocus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyboardFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyboardFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_keyboard_focus(&mut self, handler: fns::SdlGetKeyboardFocusFn, priority: i32) -> *mut fns::SdlGetKeyboardFocusFn {
         self.chain_sym(SymId::SdlGetKeyboardFocus, handler as *const () as usize as isize, priority) as *mut fns::SdlGetKeyboardFocusFn
     }
     pub unsafe fn install_sdl_get_mouse_state(&mut self, handler: fns::SdlGetMouseStateFn) -> Option<fns::SdlGetMouseStateFn> {
         let t = self.install_sym(SymId::SdlGetMouseState, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetMouseStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetMouseStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_mouse_state(&mut self, handler: fns::SdlGetMouseStateFn, priority: i32) -> *mut fns::SdlGetMouseStateFn {
         self.chain_sym(SymId::SdlGetMouseState, handler as *const () as usize as isize, priority) as *mut fns::SdlGetMouseStateFn
     }
     pub unsafe fn install_sdl_capture_mouse(&mut self, handler: fns::SdlCaptureMouseFn) -> Option<fns::SdlCaptureMouseFn> {
         let t = self.install_sym(SymId::SdlCaptureMouse, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlCaptureMouseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlCaptureMouseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_capture_mouse(&mut self, handler: fns::SdlCaptureMouseFn, priority: i32) -> *mut fns::SdlCaptureMouseFn {
         self.chain_sym(SymId::SdlCaptureMouse, handler as *const () as usize as isize, priority) as *mut fns::SdlCaptureMouseFn
     }
     pub unsafe fn install_sdl_set_window_size(&mut self, handler: fns::SdlSetWindowSizeFn) -> Option<fns::SdlSetWindowSizeFn> {
         let t = self.install_sym(SymId::SdlSetWindowSize, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetWindowSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetWindowSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_set_window_size(&mut self, handler: fns::SdlSetWindowSizeFn, priority: i32) -> *mut fns::SdlSetWindowSizeFn {
         self.chain_sym(SymId::SdlSetWindowSize, handler as *const () as usize as isize, priority) as *mut fns::SdlSetWindowSizeFn
     }
     pub unsafe fn install_sdl_get_window_size(&mut self, handler: fns::SdlGetWindowSizeFn) -> Option<fns::SdlGetWindowSizeFn> {
         let t = self.install_sym(SymId::SdlGetWindowSize, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetWindowSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetWindowSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_window_size(&mut self, handler: fns::SdlGetWindowSizeFn, priority: i32) -> *mut fns::SdlGetWindowSizeFn {
         self.chain_sym(SymId::SdlGetWindowSize, handler as *const () as usize as isize, priority) as *mut fns::SdlGetWindowSizeFn
     }
     pub unsafe fn install_activate_target_mode(&mut self, handler: fns::ActivateTargetModeFn) -> Option<fns::ActivateTargetModeFn> {
         let t = self.install_sym(SymId::ActivateTargetMode, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActivateTargetModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActivateTargetModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_activate_target_mode(&mut self, handler: fns::ActivateTargetModeFn, priority: i32) -> *mut fns::ActivateTargetModeFn {
         self.chain_sym(SymId::ActivateTargetMode, handler as *const () as usize as isize, priority) as *mut fns::ActivateTargetModeFn
     }
     pub unsafe fn install_action_target_l_mouse_down(&mut self, handler: fns::ActionTargetLMouseDownFn) -> Option<fns::ActionTargetLMouseDownFn> {
         let t = self.install_sym(SymId::ActionTargetLMouseDown, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActionTargetLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActionTargetLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_action_target_l_mouse_down(&mut self, handler: fns::ActionTargetLMouseDownFn, priority: i32) -> *mut fns::ActionTargetLMouseDownFn {
         self.chain_sym(SymId::ActionTargetLMouseDown, handler as *const () as usize as isize, priority) as *mut fns::ActionTargetLMouseDownFn
     }
     pub unsafe fn install_action_target_update(&mut self, handler: fns::ActionTargetUpdateFn) -> Option<fns::ActionTargetUpdateFn> {
         let t = self.install_sym(SymId::ActionTargetUpdate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActionTargetUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ActionTargetUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_action_target_update(&mut self, handler: fns::ActionTargetUpdateFn, priority: i32) -> *mut fns::ActionTargetUpdateFn {
         self.chain_sym(SymId::ActionTargetUpdate, handler as *const () as usize as isize, priority) as *mut fns::ActionTargetUpdateFn
     }
     pub unsafe fn install_perform_default_action_on_object(&mut self, handler: fns::PerformDefaultActionOnObjectFn) -> Option<fns::PerformDefaultActionOnObjectFn> {
         let t = self.install_sym(SymId::PerformDefaultActionOnObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PerformDefaultActionOnObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PerformDefaultActionOnObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_perform_default_action_on_object(&mut self, handler: fns::PerformDefaultActionOnObjectFn, priority: i32) -> *mut fns::PerformDefaultActionOnObjectFn {
         self.chain_sym(SymId::PerformDefaultActionOnObject, handler as *const () as usize as isize, priority) as *mut fns::PerformDefaultActionOnObjectFn
     }
     pub unsafe fn install_sdl_get_keyboard_state(&mut self, handler: fns::SdlGetKeyboardStateFn) -> Option<fns::SdlGetKeyboardStateFn> {
         let t = self.install_sym(SymId::SdlGetKeyboardState, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyboardStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetKeyboardStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_keyboard_state(&mut self, handler: fns::SdlGetKeyboardStateFn, priority: i32) -> *mut fns::SdlGetKeyboardStateFn {
         self.chain_sym(SymId::SdlGetKeyboardState, handler as *const () as usize as isize, priority) as *mut fns::SdlGetKeyboardStateFn
     }
     pub unsafe fn install_movie_show_frame(&mut self, handler: fns::MovieShowFrameFn) -> Option<fns::MovieShowFrameFn> {
         let t = self.install_sym(SymId::MovieShowFrame, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MovieShowFrameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MovieShowFrameFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_movie_show_frame(&mut self, handler: fns::MovieShowFrameFn, priority: i32) -> *mut fns::MovieShowFrameFn {
         self.chain_sym(SymId::MovieShowFrame, handler as *const () as usize as isize, priority) as *mut fns::MovieShowFrameFn
     }
     pub unsafe fn install_nk_sdl_render(&mut self, handler: fns::NkSdlRenderFn) -> Option<fns::NkSdlRenderFn> {
         let t = self.install_sym(SymId::NkSdlRender, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkSdlRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkSdlRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_sdl_render(&mut self, handler: fns::NkSdlRenderFn, priority: i32) -> *mut fns::NkSdlRenderFn {
         self.chain_sym(SymId::NkSdlRender, handler as *const () as usize as isize, priority) as *mut fns::NkSdlRenderFn
     }
     pub unsafe fn install_nk_window_is_any_hovered(&mut self, handler: fns::NkWindowIsAnyHoveredFn) -> Option<fns::NkWindowIsAnyHoveredFn> {
         let t = self.install_sym(SymId::NkWindowIsAnyHovered, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkWindowIsAnyHoveredFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkWindowIsAnyHoveredFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_window_is_any_hovered(&mut self, handler: fns::NkWindowIsAnyHoveredFn, priority: i32) -> *mut fns::NkWindowIsAnyHoveredFn {
         self.chain_sym(SymId::NkWindowIsAnyHovered, handler as *const () as usize as isize, priority) as *mut fns::NkWindowIsAnyHoveredFn
     }
     pub unsafe fn install_nk_sdl_copy_event(&mut self, handler: fns::NkSdlCopyEventFn) -> Option<fns::NkSdlCopyEventFn> {
         let t = self.install_sym(SymId::NkSdlCopyEvent, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkSdlCopyEventFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkSdlCopyEventFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_sdl_copy_event(&mut self, handler: fns::NkSdlCopyEventFn, priority: i32) -> *mut fns::NkSdlCopyEventFn {
         self.chain_sym(SymId::NkSdlCopyEvent, handler as *const () as usize as isize, priority) as *mut fns::NkSdlCopyEventFn
     }
     pub unsafe fn install_nui_widget_render(&mut self, handler: fns::NuiWidgetRenderFn) -> Option<fns::NuiWidgetRenderFn> {
         let t = self.install_sym(SymId::NuiWidgetRender, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiWidgetRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiWidgetRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_widget_render(&mut self, handler: fns::NuiWidgetRenderFn, priority: i32) -> *mut fns::NuiWidgetRenderFn {
         self.chain_sym(SymId::NuiWidgetRender, handler as *const () as usize as isize, priority) as *mut fns::NuiWidgetRenderFn
     }
     pub unsafe fn install_nui_json_window_render(&mut self, handler: fns::NuiJsonWindowRenderFn) -> Option<fns::NuiJsonWindowRenderFn> {
         let t = self.install_sym(SymId::NuiJsonWindowRender, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiJsonWindowRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiJsonWindowRenderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_json_window_render(&mut self, handler: fns::NuiJsonWindowRenderFn, priority: i32) -> *mut fns::NuiJsonWindowRenderFn {
         self.chain_sym(SymId::NuiJsonWindowRender, handler as *const () as usize as isize, priority) as *mut fns::NuiJsonWindowRenderFn
     }
     pub unsafe fn install_get_module(&mut self, handler: fns::GetModuleFn) -> Option<fns::GetModuleFn> {
         let t = self.install_sym(SymId::GetModule, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetModuleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetModuleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_module(&mut self, handler: fns::GetModuleFn, priority: i32) -> *mut fns::GetModuleFn {
         self.chain_sym(SymId::GetModule, handler as *const () as usize as isize, priority) as *mut fns::GetModuleFn
     }
     pub unsafe fn install_set_chat_bubble_mode(&mut self, handler: fns::SetChatBubbleModeFn) -> Option<fns::SetChatBubbleModeFn> {
         let t = self.install_sym(SymId::SetChatBubbleMode, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetChatBubbleModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetChatBubbleModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_set_chat_bubble_mode(&mut self, handler: fns::SetChatBubbleModeFn, priority: i32) -> *mut fns::SetChatBubbleModeFn {
         self.chain_sym(SymId::SetChatBubbleMode, handler as *const () as usize as isize, priority) as *mut fns::SetChatBubbleModeFn
     }
     pub unsafe fn install_creature_show_feedback_bubble_text(&mut self, handler: fns::CreatureShowFeedbackBubbleTextFn) -> Option<fns::CreatureShowFeedbackBubbleTextFn> {
         let t = self.install_sym(SymId::CreatureShowFeedbackBubbleText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CreatureShowFeedbackBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CreatureShowFeedbackBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_creature_show_feedback_bubble_text(&mut self, handler: fns::CreatureShowFeedbackBubbleTextFn, priority: i32) -> *mut fns::CreatureShowFeedbackBubbleTextFn {
         self.chain_sym(SymId::CreatureShowFeedbackBubbleText, handler as *const () as usize as isize, priority) as *mut fns::CreatureShowFeedbackBubbleTextFn
     }
     pub unsafe fn install_placeable_show_feedback_bubble_text(&mut self, handler: fns::PlaceableShowFeedbackBubbleTextFn) -> Option<fns::PlaceableShowFeedbackBubbleTextFn> {
         let t = self.install_sym(SymId::PlaceableShowFeedbackBubbleText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlaceableShowFeedbackBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlaceableShowFeedbackBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_placeable_show_feedback_bubble_text(&mut self, handler: fns::PlaceableShowFeedbackBubbleTextFn, priority: i32) -> *mut fns::PlaceableShowFeedbackBubbleTextFn {
         self.chain_sym(SymId::PlaceableShowFeedbackBubbleText, handler as *const () as usize as isize, priority) as *mut fns::PlaceableShowFeedbackBubbleTextFn
     }
     pub unsafe fn install_item_show_feedback_bubble_text(&mut self, handler: fns::ItemShowFeedbackBubbleTextFn) -> Option<fns::ItemShowFeedbackBubbleTextFn> {
         let t = self.install_sym(SymId::ItemShowFeedbackBubbleText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ItemShowFeedbackBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ItemShowFeedbackBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_item_show_feedback_bubble_text(&mut self, handler: fns::ItemShowFeedbackBubbleTextFn, priority: i32) -> *mut fns::ItemShowFeedbackBubbleTextFn {
         self.chain_sym(SymId::ItemShowFeedbackBubbleText, handler as *const () as usize as isize, priority) as *mut fns::ItemShowFeedbackBubbleTextFn
     }
     pub unsafe fn install_set_pop_up_bubble_text(&mut self, handler: fns::SetPopUpBubbleTextFn) -> Option<fns::SetPopUpBubbleTextFn> {
         let t = self.install_sym(SymId::SetPopUpBubbleText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetPopUpBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetPopUpBubbleTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_set_pop_up_bubble_text(&mut self, handler: fns::SetPopUpBubbleTextFn, priority: i32) -> *mut fns::SetPopUpBubbleTextFn {
         self.chain_sym(SymId::SetPopUpBubbleText, handler as *const () as usize as isize, priority) as *mut fns::SetPopUpBubbleTextFn
     }
     pub unsafe fn install_gui_panel_un_toggle_off(&mut self, handler: fns::GuiPanelUnToggleOffFn) -> Option<fns::GuiPanelUnToggleOffFn> {
         let t = self.install_sym(SymId::GuiPanelUnToggleOff, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiPanelUnToggleOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiPanelUnToggleOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_panel_un_toggle_off(&mut self, handler: fns::GuiPanelUnToggleOffFn, priority: i32) -> *mut fns::GuiPanelUnToggleOffFn {
         self.chain_sym(SymId::GuiPanelUnToggleOff, handler as *const () as usize as isize, priority) as *mut fns::GuiPanelUnToggleOffFn
     }
     pub unsafe fn install_handle_server_to_player_chat(&mut self, handler: fns::HandleServerToPlayerChatFn) -> Option<fns::HandleServerToPlayerChatFn> {
         let t = self.install_sym(SymId::HandleServerToPlayerChat, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerChatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerChatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_handle_server_to_player_chat(&mut self, handler: fns::HandleServerToPlayerChatFn, priority: i32) -> *mut fns::HandleServerToPlayerChatFn {
         self.chain_sym(SymId::HandleServerToPlayerChat, handler as *const () as usize as isize, priority) as *mut fns::HandleServerToPlayerChatFn
     }
     pub unsafe fn install_placeable_update_delete(&mut self, handler: fns::PlaceableUpdateDeleteFn) -> Option<fns::PlaceableUpdateDeleteFn> {
         let t = self.install_sym(SymId::PlaceableUpdateDelete, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlaceableUpdateDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlaceableUpdateDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_placeable_update_delete(&mut self, handler: fns::PlaceableUpdateDeleteFn, priority: i32) -> *mut fns::PlaceableUpdateDeleteFn {
         self.chain_sym(SymId::PlaceableUpdateDelete, handler as *const () as usize as isize, priority) as *mut fns::PlaceableUpdateDeleteFn
     }
     pub unsafe fn install_show_floaty_text(&mut self, handler: fns::ShowFloatyTextFn) -> Option<fns::ShowFloatyTextFn> {
         let t = self.install_sym(SymId::ShowFloatyText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowFloatyTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ShowFloatyTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_show_floaty_text(&mut self, handler: fns::ShowFloatyTextFn, priority: i32) -> *mut fns::ShowFloatyTextFn {
         self.chain_sym(SymId::ShowFloatyText, handler as *const () as usize as isize, priority) as *mut fns::ShowFloatyTextFn
     }
     pub unsafe fn install_tlk_set_override(&mut self, handler: fns::TlkSetOverrideFn) -> Option<fns::TlkSetOverrideFn> {
         let t = self.install_sym(SymId::TlkSetOverride, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkSetOverrideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkSetOverrideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tlk_set_override(&mut self, handler: fns::TlkSetOverrideFn, priority: i32) -> *mut fns::TlkSetOverrideFn {
         self.chain_sym(SymId::TlkSetOverride, handler as *const () as usize as isize, priority) as *mut fns::TlkSetOverrideFn
     }
     pub unsafe fn install_tlk_clear_overrides(&mut self, handler: fns::TlkClearOverridesFn) -> Option<fns::TlkClearOverridesFn> {
         let t = self.install_sym(SymId::TlkClearOverrides, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkClearOverridesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkClearOverridesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tlk_clear_overrides(&mut self, handler: fns::TlkClearOverridesFn, priority: i32) -> *mut fns::TlkClearOverridesFn {
         self.chain_sym(SymId::TlkClearOverrides, handler as *const () as usize as isize, priority) as *mut fns::TlkClearOverridesFn
     }
     pub unsafe fn install_tlk_open_file_alternate(&mut self, handler: fns::TlkOpenFileAlternateFn) -> Option<fns::TlkOpenFileAlternateFn> {
         let t = self.install_sym(SymId::TlkOpenFileAlternate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkOpenFileAlternateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkOpenFileAlternateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tlk_open_file_alternate(&mut self, handler: fns::TlkOpenFileAlternateFn, priority: i32) -> *mut fns::TlkOpenFileAlternateFn {
         self.chain_sym(SymId::TlkOpenFileAlternate, handler as *const () as usize as isize, priority) as *mut fns::TlkOpenFileAlternateFn
     }
     pub unsafe fn install_tlk_close_file_alternate(&mut self, handler: fns::TlkCloseFileAlternateFn) -> Option<fns::TlkCloseFileAlternateFn> {
         let t = self.install_sym(SymId::TlkCloseFileAlternate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkCloseFileAlternateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkCloseFileAlternateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tlk_close_file_alternate(&mut self, handler: fns::TlkCloseFileAlternateFn, priority: i32) -> *mut fns::TlkCloseFileAlternateFn {
         self.chain_sym(SymId::TlkCloseFileAlternate, handler as *const () as usize as isize, priority) as *mut fns::TlkCloseFileAlternateFn
     }
     pub unsafe fn install_tlk_reload(&mut self, handler: fns::TlkReloadFn) -> Option<fns::TlkReloadFn> {
         let t = self.install_sym(SymId::TlkReload, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkReloadFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkReloadFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tlk_reload(&mut self, handler: fns::TlkReloadFn, priority: i32) -> *mut fns::TlkReloadFn {
         self.chain_sym(SymId::TlkReload, handler as *const () as usize as isize, priority) as *mut fns::TlkReloadFn
     }
     pub unsafe fn install_rules_reload_all(&mut self, handler: fns::RulesReloadAllFn) -> Option<fns::RulesReloadAllFn> {
         let t = self.install_sym(SymId::RulesReloadAll, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RulesReloadAllFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RulesReloadAllFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_rules_reload_all(&mut self, handler: fns::RulesReloadAllFn, priority: i32) -> *mut fns::RulesReloadAllFn {
         self.chain_sym(SymId::RulesReloadAll, handler as *const () as usize as isize, priority) as *mut fns::RulesReloadAllFn
     }
     pub unsafe fn install_get_view_port(&mut self, handler: fns::GetViewPortFn) -> Option<fns::GetViewPortFn> {
         let t = self.install_sym(SymId::GetViewPort, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetViewPortFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetViewPortFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_view_port(&mut self, handler: fns::GetViewPortFn, priority: i32) -> *mut fns::GetViewPortFn {
         self.chain_sym(SymId::GetViewPort, handler as *const () as usize as isize, priority) as *mut fns::GetViewPortFn
     }
     pub unsafe fn install_gui_object_hit_check(&mut self, handler: fns::GuiObjectHitCheckFn) -> Option<fns::GuiObjectHitCheckFn> {
         let t = self.install_sym(SymId::GuiObjectHitCheck, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiObjectHitCheckFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiObjectHitCheckFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_object_hit_check(&mut self, handler: fns::GuiObjectHitCheckFn, priority: i32) -> *mut fns::GuiObjectHitCheckFn {
         self.chain_sym(SymId::GuiObjectHitCheck, handler as *const () as usize as isize, priority) as *mut fns::GuiObjectHitCheckFn
     }
     pub unsafe fn install_gui_man_handle_gui_timer(&mut self, handler: fns::GuiManHandleGuiTimerFn) -> Option<fns::GuiManHandleGuiTimerFn> {
         let t = self.install_sym(SymId::GuiManHandleGuiTimer, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleGuiTimerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleGuiTimerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_man_handle_gui_timer(&mut self, handler: fns::GuiManHandleGuiTimerFn, priority: i32) -> *mut fns::GuiManHandleGuiTimerFn {
         self.chain_sym(SymId::GuiManHandleGuiTimer, handler as *const () as usize as isize, priority) as *mut fns::GuiManHandleGuiTimerFn
     }
     pub unsafe fn install_gui_man_show_tooltip_text(&mut self, handler: fns::GuiManShowTooltipTextFn) -> Option<fns::GuiManShowTooltipTextFn> {
         let t = self.install_sym(SymId::GuiManShowTooltipText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManShowTooltipTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManShowTooltipTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_man_show_tooltip_text(&mut self, handler: fns::GuiManShowTooltipTextFn, priority: i32) -> *mut fns::GuiManShowTooltipTextFn {
         self.chain_sym(SymId::GuiManShowTooltipText, handler as *const () as usize as isize, priority) as *mut fns::GuiManShowTooltipTextFn
     }
     pub unsafe fn install_gui_man_handle_key_press(&mut self, handler: fns::GuiManHandleKeyPressFn) -> Option<fns::GuiManHandleKeyPressFn> {
         let t = self.install_sym(SymId::GuiManHandleKeyPress, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleKeyPressFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleKeyPressFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_man_handle_key_press(&mut self, handler: fns::GuiManHandleKeyPressFn, priority: i32) -> *mut fns::GuiManHandleKeyPressFn {
         self.chain_sym(SymId::GuiManHandleKeyPress, handler as *const () as usize as isize, priority) as *mut fns::GuiManHandleKeyPressFn
     }
     pub unsafe fn install_gui_man_handle_mouse_move(&mut self, handler: fns::GuiManHandleMouseMoveFn) -> Option<fns::GuiManHandleMouseMoveFn> {
         let t = self.install_sym(SymId::GuiManHandleMouseMove, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleMouseMoveFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHandleMouseMoveFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_man_handle_mouse_move(&mut self, handler: fns::GuiManHandleMouseMoveFn, priority: i32) -> *mut fns::GuiManHandleMouseMoveFn {
         self.chain_sym(SymId::GuiManHandleMouseMove, handler as *const () as usize as isize, priority) as *mut fns::GuiManHandleMouseMoveFn
     }
     pub unsafe fn install_gui_edit_handle_l_mouse_down(&mut self, handler: fns::GuiEditHandleLMouseDownFn) -> Option<fns::GuiEditHandleLMouseDownFn> {
         let t = self.install_sym(SymId::GuiEditHandleLMouseDown, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiEditHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiEditHandleLMouseDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_edit_handle_l_mouse_down(&mut self, handler: fns::GuiEditHandleLMouseDownFn, priority: i32) -> *mut fns::GuiEditHandleLMouseDownFn {
         self.chain_sym(SymId::GuiEditHandleLMouseDown, handler as *const () as usize as isize, priority) as *mut fns::GuiEditHandleLMouseDownFn
     }
     pub unsafe fn install_gui_edit_set_focus(&mut self, handler: fns::GuiEditSetFocusFn) -> Option<fns::GuiEditSetFocusFn> {
         let t = self.install_sym(SymId::GuiEditSetFocus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiEditSetFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiEditSetFocusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_edit_set_focus(&mut self, handler: fns::GuiEditSetFocusFn, priority: i32) -> *mut fns::GuiEditSetFocusFn {
         self.chain_sym(SymId::GuiEditSetFocus, handler as *const () as usize as isize, priority) as *mut fns::GuiEditSetFocusFn
     }
     pub unsafe fn install_nk_sdl_refresh_config(&mut self, handler: fns::NkSdlRefreshConfigFn) -> Option<fns::NkSdlRefreshConfigFn> {
         let t = self.install_sym(SymId::NkSdlRefreshConfig, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkSdlRefreshConfigFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkSdlRefreshConfigFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_sdl_refresh_config(&mut self, handler: fns::NkSdlRefreshConfigFn, priority: i32) -> *mut fns::NkSdlRefreshConfigFn {
         self.chain_sym(SymId::NkSdlRefreshConfig, handler as *const () as usize as isize, priority) as *mut fns::NkSdlRefreshConfigFn
     }
     pub unsafe fn install_nk_convert(&mut self, handler: fns::NkConvertFn) -> Option<fns::NkConvertFn> {
         let t = self.install_sym(SymId::NkConvert, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkConvertFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkConvertFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_convert(&mut self, handler: fns::NkConvertFn, priority: i32) -> *mut fns::NkConvertFn {
         self.chain_sym(SymId::NkConvert, handler as *const () as usize as isize, priority) as *mut fns::NkConvertFn
     }
     pub unsafe fn install_nk_clear(&mut self, handler: fns::NkClearFn) -> Option<fns::NkClearFn> {
         let t = self.install_sym(SymId::NkClear, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkClearFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkClearFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_clear(&mut self, handler: fns::NkClearFn, priority: i32) -> *mut fns::NkClearFn {
         self.chain_sym(SymId::NkClear, handler as *const () as usize as isize, priority) as *mut fns::NkClearFn
     }
     pub unsafe fn install_exo_config_get_bool(&mut self, handler: fns::ExoConfigGetBoolFn) -> Option<fns::ExoConfigGetBoolFn> {
         let t = self.install_sym(SymId::ExoConfigGetBool, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoConfigGetBoolFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoConfigGetBoolFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_config_get_bool(&mut self, handler: fns::ExoConfigGetBoolFn, priority: i32) -> *mut fns::ExoConfigGetBoolFn {
         self.chain_sym(SymId::ExoConfigGetBool, handler as *const () as usize as isize, priority) as *mut fns::ExoConfigGetBoolFn
     }
     pub unsafe fn install_exo_config_get_long(&mut self, handler: fns::ExoConfigGetLongFn) -> Option<fns::ExoConfigGetLongFn> {
         let t = self.install_sym(SymId::ExoConfigGetLong, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoConfigGetLongFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoConfigGetLongFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_config_get_long(&mut self, handler: fns::ExoConfigGetLongFn, priority: i32) -> *mut fns::ExoConfigGetLongFn {
         self.chain_sym(SymId::ExoConfigGetLong, handler as *const () as usize as isize, priority) as *mut fns::ExoConfigGetLongFn
     }
     pub unsafe fn install_exo_config_get_double(&mut self, handler: fns::ExoConfigGetDoubleFn) -> Option<fns::ExoConfigGetDoubleFn> {
         let t = self.install_sym(SymId::ExoConfigGetDouble, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoConfigGetDoubleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoConfigGetDoubleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_config_get_double(&mut self, handler: fns::ExoConfigGetDoubleFn, priority: i32) -> *mut fns::ExoConfigGetDoubleFn {
         self.chain_sym(SymId::ExoConfigGetDouble, handler as *const () as usize as isize, priority) as *mut fns::ExoConfigGetDoubleFn
     }
     pub unsafe fn install_stbtt_init_font(&mut self, handler: fns::StbttInitFontFn) -> Option<fns::StbttInitFontFn> {
         let t = self.install_sym(SymId::StbttInitFont, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttInitFontFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttInitFontFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_init_font(&mut self, handler: fns::StbttInitFontFn, priority: i32) -> *mut fns::StbttInitFontFn {
         self.chain_sym(SymId::StbttInitFont, handler as *const () as usize as isize, priority) as *mut fns::StbttInitFontFn
     }
     pub unsafe fn install_stbtt_get_font_offset_for_index(&mut self, handler: fns::StbttGetFontOffsetForIndexFn) -> Option<fns::StbttGetFontOffsetForIndexFn> {
         let t = self.install_sym(SymId::StbttGetFontOffsetForIndex, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetFontOffsetForIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetFontOffsetForIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_get_font_offset_for_index(&mut self, handler: fns::StbttGetFontOffsetForIndexFn, priority: i32) -> *mut fns::StbttGetFontOffsetForIndexFn {
         self.chain_sym(SymId::StbttGetFontOffsetForIndex, handler as *const () as usize as isize, priority) as *mut fns::StbttGetFontOffsetForIndexFn
     }
     pub unsafe fn install_stbtt_scale_for_pixel_height(&mut self, handler: fns::StbttScaleForPixelHeightFn) -> Option<fns::StbttScaleForPixelHeightFn> {
         let t = self.install_sym(SymId::StbttScaleForPixelHeight, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttScaleForPixelHeightFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttScaleForPixelHeightFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_scale_for_pixel_height(&mut self, handler: fns::StbttScaleForPixelHeightFn, priority: i32) -> *mut fns::StbttScaleForPixelHeightFn {
         self.chain_sym(SymId::StbttScaleForPixelHeight, handler as *const () as usize as isize, priority) as *mut fns::StbttScaleForPixelHeightFn
     }
     pub unsafe fn install_stbtt_get_font_v_metrics(&mut self, handler: fns::StbttGetFontVMetricsFn) -> Option<fns::StbttGetFontVMetricsFn> {
         let t = self.install_sym(SymId::StbttGetFontVMetrics, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetFontVMetricsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetFontVMetricsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_get_font_v_metrics(&mut self, handler: fns::StbttGetFontVMetricsFn, priority: i32) -> *mut fns::StbttGetFontVMetricsFn {
         self.chain_sym(SymId::StbttGetFontVMetrics, handler as *const () as usize as isize, priority) as *mut fns::StbttGetFontVMetricsFn
     }
     pub unsafe fn install_stbtt_get_codepoint_h_metrics(&mut self, handler: fns::StbttGetCodepointHMetricsFn) -> Option<fns::StbttGetCodepointHMetricsFn> {
         let t = self.install_sym(SymId::StbttGetCodepointHMetrics, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetCodepointHMetricsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetCodepointHMetricsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_get_codepoint_h_metrics(&mut self, handler: fns::StbttGetCodepointHMetricsFn, priority: i32) -> *mut fns::StbttGetCodepointHMetricsFn {
         self.chain_sym(SymId::StbttGetCodepointHMetrics, handler as *const () as usize as isize, priority) as *mut fns::StbttGetCodepointHMetricsFn
     }
     pub unsafe fn install_stbtt_find_glyph_index(&mut self, handler: fns::StbttFindGlyphIndexFn) -> Option<fns::StbttFindGlyphIndexFn> {
         let t = self.install_sym(SymId::StbttFindGlyphIndex, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttFindGlyphIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttFindGlyphIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_find_glyph_index(&mut self, handler: fns::StbttFindGlyphIndexFn, priority: i32) -> *mut fns::StbttFindGlyphIndexFn {
         self.chain_sym(SymId::StbttFindGlyphIndex, handler as *const () as usize as isize, priority) as *mut fns::StbttFindGlyphIndexFn
     }
     pub unsafe fn install_stbtt_get_codepoint_bitmap_box(&mut self, handler: fns::StbttGetCodepointBitmapBoxFn) -> Option<fns::StbttGetCodepointBitmapBoxFn> {
         let t = self.install_sym(SymId::StbttGetCodepointBitmapBox, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetCodepointBitmapBoxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetCodepointBitmapBoxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_get_codepoint_bitmap_box(&mut self, handler: fns::StbttGetCodepointBitmapBoxFn, priority: i32) -> *mut fns::StbttGetCodepointBitmapBoxFn {
         self.chain_sym(SymId::StbttGetCodepointBitmapBox, handler as *const () as usize as isize, priority) as *mut fns::StbttGetCodepointBitmapBoxFn
     }
     pub unsafe fn install_stbtt_make_codepoint_bitmap(&mut self, handler: fns::StbttMakeCodepointBitmapFn) -> Option<fns::StbttMakeCodepointBitmapFn> {
         let t = self.install_sym(SymId::StbttMakeCodepointBitmap, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttMakeCodepointBitmapFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttMakeCodepointBitmapFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_make_codepoint_bitmap(&mut self, handler: fns::StbttMakeCodepointBitmapFn, priority: i32) -> *mut fns::StbttMakeCodepointBitmapFn {
         self.chain_sym(SymId::StbttMakeCodepointBitmap, handler as *const () as usize as isize, priority) as *mut fns::StbttMakeCodepointBitmapFn
     }
     pub unsafe fn install_stbtt_get_codepoint_sdf(&mut self, handler: fns::StbttGetCodepointSDFFn) -> Option<fns::StbttGetCodepointSDFFn> {
         let t = self.install_sym(SymId::StbttGetCodepointSDF, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetCodepointSDFFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttGetCodepointSDFFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_get_codepoint_sdf(&mut self, handler: fns::StbttGetCodepointSDFFn, priority: i32) -> *mut fns::StbttGetCodepointSDFFn {
         self.chain_sym(SymId::StbttGetCodepointSDF, handler as *const () as usize as isize, priority) as *mut fns::StbttGetCodepointSDFFn
     }
     pub unsafe fn install_stbtt_free_sdf(&mut self, handler: fns::StbttFreeSDFFn) -> Option<fns::StbttFreeSDFFn> {
         let t = self.install_sym(SymId::StbttFreeSDF, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttFreeSDFFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttFreeSDFFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_free_sdf(&mut self, handler: fns::StbttFreeSDFFn, priority: i32) -> *mut fns::StbttFreeSDFFn {
         self.chain_sym(SymId::StbttFreeSDF, handler as *const () as usize as isize, priority) as *mut fns::StbttFreeSDFFn
     }
     pub unsafe fn install_stbtt_pack_begin(&mut self, handler: fns::StbttPackBeginFn) -> Option<fns::StbttPackBeginFn> {
         let t = self.install_sym(SymId::StbttPackBegin, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackBeginFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackBeginFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_pack_begin(&mut self, handler: fns::StbttPackBeginFn, priority: i32) -> *mut fns::StbttPackBeginFn {
         self.chain_sym(SymId::StbttPackBegin, handler as *const () as usize as isize, priority) as *mut fns::StbttPackBeginFn
     }
     pub unsafe fn install_stbtt_pack_end(&mut self, handler: fns::StbttPackEndFn) -> Option<fns::StbttPackEndFn> {
         let t = self.install_sym(SymId::StbttPackEnd, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackEndFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackEndFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_pack_end(&mut self, handler: fns::StbttPackEndFn, priority: i32) -> *mut fns::StbttPackEndFn {
         self.chain_sym(SymId::StbttPackEnd, handler as *const () as usize as isize, priority) as *mut fns::StbttPackEndFn
     }
     pub unsafe fn install_stbtt_pack_set_oversampling(&mut self, handler: fns::StbttPackSetOversamplingFn) -> Option<fns::StbttPackSetOversamplingFn> {
         let t = self.install_sym(SymId::StbttPackSetOversampling, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackSetOversamplingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackSetOversamplingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_pack_set_oversampling(&mut self, handler: fns::StbttPackSetOversamplingFn, priority: i32) -> *mut fns::StbttPackSetOversamplingFn {
         self.chain_sym(SymId::StbttPackSetOversampling, handler as *const () as usize as isize, priority) as *mut fns::StbttPackSetOversamplingFn
     }
     pub unsafe fn install_stbtt_pack_font_ranges(&mut self, handler: fns::StbttPackFontRangesFn) -> Option<fns::StbttPackFontRangesFn> {
         let t = self.install_sym(SymId::StbttPackFontRanges, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackFontRangesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StbttPackFontRangesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stbtt_pack_font_ranges(&mut self, handler: fns::StbttPackFontRangesFn, priority: i32) -> *mut fns::StbttPackFontRangesFn {
         self.chain_sym(SymId::StbttPackFontRanges, handler as *const () as usize as isize, priority) as *mut fns::StbttPackFontRangesFn
     }
     pub unsafe fn install_encoding_single_char_to_utf8(&mut self, handler: fns::EncodingSingleCharToUtf8Fn) -> Option<fns::EncodingSingleCharToUtf8Fn> {
         let t = self.install_sym(SymId::EncodingSingleCharToUtf8, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EncodingSingleCharToUtf8Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EncodingSingleCharToUtf8Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_encoding_single_char_to_utf8(&mut self, handler: fns::EncodingSingleCharToUtf8Fn, priority: i32) -> *mut fns::EncodingSingleCharToUtf8Fn {
         self.chain_sym(SymId::EncodingSingleCharToUtf8, handler as *const () as usize as isize, priority) as *mut fns::EncodingSingleCharToUtf8Fn
     }
     pub unsafe fn install_ri_enable(&mut self, handler: fns::RiEnableFn) -> Option<fns::RiEnableFn> {
         let t = self.install_sym(SymId::RiEnable, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiEnableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiEnableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_enable(&mut self, handler: fns::RiEnableFn, priority: i32) -> *mut fns::RiEnableFn {
         self.chain_sym(SymId::RiEnable, handler as *const () as usize as isize, priority) as *mut fns::RiEnableFn
     }
     pub unsafe fn install_ri_disable(&mut self, handler: fns::RiDisableFn) -> Option<fns::RiDisableFn> {
         let t = self.install_sym(SymId::RiDisable, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiDisableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiDisableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_disable(&mut self, handler: fns::RiDisableFn, priority: i32) -> *mut fns::RiDisableFn {
         self.chain_sym(SymId::RiDisable, handler as *const () as usize as isize, priority) as *mut fns::RiDisableFn
     }
     pub unsafe fn install_ri_is_enabled(&mut self, handler: fns::RiIsEnabledFn) -> Option<fns::RiIsEnabledFn> {
         let t = self.install_sym(SymId::RiIsEnabled, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiIsEnabledFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiIsEnabledFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_is_enabled(&mut self, handler: fns::RiIsEnabledFn, priority: i32) -> *mut fns::RiIsEnabledFn {
         self.chain_sym(SymId::RiIsEnabled, handler as *const () as usize as isize, priority) as *mut fns::RiIsEnabledFn
     }
     pub unsafe fn install_ri_reset_render_states(&mut self, handler: fns::RiResetRenderStatesFn) -> Option<fns::RiResetRenderStatesFn> {
         let t = self.install_sym(SymId::RiResetRenderStates, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiResetRenderStatesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiResetRenderStatesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_reset_render_states(&mut self, handler: fns::RiResetRenderStatesFn, priority: i32) -> *mut fns::RiResetRenderStatesFn {
         self.chain_sym(SymId::RiResetRenderStates, handler as *const () as usize as isize, priority) as *mut fns::RiResetRenderStatesFn
     }
     pub unsafe fn install_ri_check_uniform_data(&mut self, handler: fns::RiCheckUniformDataFn) -> Option<fns::RiCheckUniformDataFn> {
         let t = self.install_sym(SymId::RiCheckUniformData, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiCheckUniformDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiCheckUniformDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_check_uniform_data(&mut self, handler: fns::RiCheckUniformDataFn, priority: i32) -> *mut fns::RiCheckUniformDataFn {
         self.chain_sym(SymId::RiCheckUniformData, handler as *const () as usize as isize, priority) as *mut fns::RiCheckUniformDataFn
     }
     pub unsafe fn install_ri_bind_buffer(&mut self, handler: fns::RiBindBufferFn) -> Option<fns::RiBindBufferFn> {
         let t = self.install_sym(SymId::RiBindBuffer, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiBindBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiBindBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_bind_buffer(&mut self, handler: fns::RiBindBufferFn, priority: i32) -> *mut fns::RiBindBufferFn {
         self.chain_sym(SymId::RiBindBuffer, handler as *const () as usize as isize, priority) as *mut fns::RiBindBufferFn
     }
     pub unsafe fn install_scene_render_only_gobs(&mut self, handler: fns::SceneRenderOnlyGobsFn) -> Option<fns::SceneRenderOnlyGobsFn> {
         let t = self.install_sym(SymId::SceneRenderOnlyGobs, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SceneRenderOnlyGobsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SceneRenderOnlyGobsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_scene_render_only_gobs(&mut self, handler: fns::SceneRenderOnlyGobsFn, priority: i32) -> *mut fns::SceneRenderOnlyGobsFn {
         self.chain_sym(SymId::SceneRenderOnlyGobs, handler as *const () as usize as isize, priority) as *mut fns::SceneRenderOnlyGobsFn
     }
     pub unsafe fn install_status_bar_set_status(&mut self, handler: fns::StatusBarSetStatusFn) -> Option<fns::StatusBarSetStatusFn> {
         let t = self.install_sym(SymId::StatusBarSetStatus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StatusBarSetStatusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StatusBarSetStatusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_status_bar_set_status(&mut self, handler: fns::StatusBarSetStatusFn, priority: i32) -> *mut fns::StatusBarSetStatusFn {
         self.chain_sym(SymId::StatusBarSetStatus, handler as *const () as usize as isize, priority) as *mut fns::StatusBarSetStatusFn
     }
     pub unsafe fn install_sdl_gl_swap_window(&mut self, handler: fns::SdlGlSwapWindowFn) -> Option<fns::SdlGlSwapWindowFn> {
         let t = self.install_sym(SymId::SdlGlSwapWindow, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlSwapWindowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlSwapWindowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_gl_swap_window(&mut self, handler: fns::SdlGlSwapWindowFn, priority: i32) -> *mut fns::SdlGlSwapWindowFn {
         self.chain_sym(SymId::SdlGlSwapWindow, handler as *const () as usize as isize, priority) as *mut fns::SdlGlSwapWindowFn
     }
     pub unsafe fn install_sdl_gl_get_swap_interval(&mut self, handler: fns::SdlGlGetSwapIntervalFn) -> Option<fns::SdlGlGetSwapIntervalFn> {
         let t = self.install_sym(SymId::SdlGlGetSwapInterval, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlGetSwapIntervalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlGetSwapIntervalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_gl_get_swap_interval(&mut self, handler: fns::SdlGlGetSwapIntervalFn, priority: i32) -> *mut fns::SdlGlGetSwapIntervalFn {
         self.chain_sym(SymId::SdlGlGetSwapInterval, handler as *const () as usize as isize, priority) as *mut fns::SdlGlGetSwapIntervalFn
     }
     pub unsafe fn install_sdl_get_version(&mut self, handler: fns::SdlGetVersionFn) -> Option<fns::SdlGetVersionFn> {
         let t = self.install_sym(SymId::SdlGetVersion, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetVersionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetVersionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_version(&mut self, handler: fns::SdlGetVersionFn, priority: i32) -> *mut fns::SdlGetVersionFn {
         self.chain_sym(SymId::SdlGetVersion, handler as *const () as usize as isize, priority) as *mut fns::SdlGetVersionFn
     }
     pub unsafe fn install_sdl_get_window_wm_info(&mut self, handler: fns::SdlGetWindowWmInfoFn) -> Option<fns::SdlGetWindowWmInfoFn> {
         let t = self.install_sym(SymId::SdlGetWindowWmInfo, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetWindowWmInfoFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetWindowWmInfoFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_window_wm_info(&mut self, handler: fns::SdlGetWindowWmInfoFn, priority: i32) -> *mut fns::SdlGetWindowWmInfoFn {
         self.chain_sym(SymId::SdlGetWindowWmInfo, handler as *const () as usize as isize, priority) as *mut fns::SdlGetWindowWmInfoFn
     }
     pub unsafe fn install_sdl_create_window(&mut self, handler: fns::SdlCreateWindowFn) -> Option<fns::SdlCreateWindowFn> {
         let t = self.install_sym(SymId::SdlCreateWindow, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlCreateWindowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlCreateWindowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_create_window(&mut self, handler: fns::SdlCreateWindowFn, priority: i32) -> *mut fns::SdlCreateWindowFn {
         self.chain_sym(SymId::SdlCreateWindow, handler as *const () as usize as isize, priority) as *mut fns::SdlCreateWindowFn
     }
     pub unsafe fn install_ri_shutdown(&mut self, handler: fns::RiShutdownFn) -> Option<fns::RiShutdownFn> {
         let t = self.install_sym(SymId::RiShutdown, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiShutdownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiShutdownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_shutdown(&mut self, handler: fns::RiShutdownFn, priority: i32) -> *mut fns::RiShutdownFn {
         self.chain_sym(SymId::RiShutdown, handler as *const () as usize as isize, priority) as *mut fns::RiShutdownFn
     }
     pub unsafe fn install_sdl_gl_create_context(&mut self, handler: fns::SdlGlCreateContextFn) -> Option<fns::SdlGlCreateContextFn> {
         let t = self.install_sym(SymId::SdlGlCreateContext, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlCreateContextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlCreateContextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_gl_create_context(&mut self, handler: fns::SdlGlCreateContextFn, priority: i32) -> *mut fns::SdlGlCreateContextFn {
         self.chain_sym(SymId::SdlGlCreateContext, handler as *const () as usize as isize, priority) as *mut fns::SdlGlCreateContextFn
     }
     pub unsafe fn install_sdl_gl_set_swap_interval(&mut self, handler: fns::SdlGlSetSwapIntervalFn) -> Option<fns::SdlGlSetSwapIntervalFn> {
         let t = self.install_sym(SymId::SdlGlSetSwapInterval, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlSetSwapIntervalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlSetSwapIntervalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_gl_set_swap_interval(&mut self, handler: fns::SdlGlSetSwapIntervalFn, priority: i32) -> *mut fns::SdlGlSetSwapIntervalFn {
         self.chain_sym(SymId::SdlGlSetSwapInterval, handler as *const () as usize as isize, priority) as *mut fns::SdlGlSetSwapIntervalFn
     }
     pub unsafe fn install_sdl_gl_get_drawable_size(&mut self, handler: fns::SdlGlGetDrawableSizeFn) -> Option<fns::SdlGlGetDrawableSizeFn> {
         let t = self.install_sym(SymId::SdlGlGetDrawableSize, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlGetDrawableSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGlGetDrawableSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_gl_get_drawable_size(&mut self, handler: fns::SdlGlGetDrawableSizeFn, priority: i32) -> *mut fns::SdlGlGetDrawableSizeFn {
         self.chain_sym(SymId::SdlGlGetDrawableSize, handler as *const () as usize as isize, priority) as *mut fns::SdlGlGetDrawableSizeFn
     }
     pub unsafe fn install_sdl_vulkan_get_drawable_size(&mut self, handler: fns::SdlVulkanGetDrawableSizeFn) -> Option<fns::SdlVulkanGetDrawableSizeFn> {
         let t = self.install_sym(SymId::SdlVulkanGetDrawableSize, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlVulkanGetDrawableSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlVulkanGetDrawableSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_vulkan_get_drawable_size(&mut self, handler: fns::SdlVulkanGetDrawableSizeFn, priority: i32) -> *mut fns::SdlVulkanGetDrawableSizeFn {
         self.chain_sym(SymId::SdlVulkanGetDrawableSize, handler as *const () as usize as isize, priority) as *mut fns::SdlVulkanGetDrawableSizeFn
     }
     pub unsafe fn install_ri_read_pixels_from_buffer(&mut self, handler: fns::RiReadPixelsFromBufferFn) -> Option<fns::RiReadPixelsFromBufferFn> {
         let t = self.install_sym(SymId::RiReadPixelsFromBuffer, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiReadPixelsFromBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiReadPixelsFromBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_read_pixels_from_buffer(&mut self, handler: fns::RiReadPixelsFromBufferFn, priority: i32) -> *mut fns::RiReadPixelsFromBufferFn {
         self.chain_sym(SymId::RiReadPixelsFromBuffer, handler as *const () as usize as isize, priority) as *mut fns::RiReadPixelsFromBufferFn
     }
     pub unsafe fn install_aur_snapshot(&mut self, handler: fns::AurSnapshotFn) -> Option<fns::AurSnapshotFn> {
         let t = self.install_sym(SymId::AurSnapshot, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurSnapshotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurSnapshotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_snapshot(&mut self, handler: fns::AurSnapshotFn, priority: i32) -> *mut fns::AurSnapshotFn {
         self.chain_sym(SymId::AurSnapshot, handler as *const () as usize as isize, priority) as *mut fns::AurSnapshotFn
     }
     pub unsafe fn install_ri_clear(&mut self, handler: fns::RiClearFn) -> Option<fns::RiClearFn> {
         let t = self.install_sym(SymId::RiClear, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiClearFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiClearFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_clear(&mut self, handler: fns::RiClearFn, priority: i32) -> *mut fns::RiClearFn {
         self.chain_sym(SymId::RiClear, handler as *const () as usize as isize, priority) as *mut fns::RiClearFn
     }
     pub unsafe fn install_ri_set_clear_color(&mut self, handler: fns::RiSetClearColorFn) -> Option<fns::RiSetClearColorFn> {
         let t = self.install_sym(SymId::RiSetClearColor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiSetClearColorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiSetClearColorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_set_clear_color(&mut self, handler: fns::RiSetClearColorFn, priority: i32) -> *mut fns::RiSetClearColorFn {
         self.chain_sym(SymId::RiSetClearColor, handler as *const () as usize as isize, priority) as *mut fns::RiSetClearColorFn
     }
     pub unsafe fn install_ri_delete_textures(&mut self, handler: fns::RiDeleteTexturesFn) -> Option<fns::RiDeleteTexturesFn> {
         let t = self.install_sym(SymId::RiDeleteTextures, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiDeleteTexturesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiDeleteTexturesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_delete_textures(&mut self, handler: fns::RiDeleteTexturesFn, priority: i32) -> *mut fns::RiDeleteTexturesFn {
         self.chain_sym(SymId::RiDeleteTextures, handler as *const () as usize as isize, priority) as *mut fns::RiDeleteTexturesFn
     }
     pub unsafe fn install_ri_create_texture(&mut self, handler: fns::RiCreateTextureFn) -> Option<fns::RiCreateTextureFn> {
         let t = self.install_sym(SymId::RiCreateTexture, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiCreateTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiCreateTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_create_texture(&mut self, handler: fns::RiCreateTextureFn, priority: i32) -> *mut fns::RiCreateTextureFn {
         self.chain_sym(SymId::RiCreateTexture, handler as *const () as usize as isize, priority) as *mut fns::RiCreateTextureFn
     }
     pub unsafe fn install_gl_direct_create_sub_texture(&mut self, handler: fns::GlDirectCreateSubTextureFn) -> Option<fns::GlDirectCreateSubTextureFn> {
         let t = self.install_sym(SymId::GlDirectCreateSubTexture, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlDirectCreateSubTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlDirectCreateSubTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gl_direct_create_sub_texture(&mut self, handler: fns::GlDirectCreateSubTextureFn, priority: i32) -> *mut fns::GlDirectCreateSubTextureFn {
         self.chain_sym(SymId::GlDirectCreateSubTexture, handler as *const () as usize as isize, priority) as *mut fns::GlDirectCreateSubTextureFn
     }
     pub unsafe fn install_ri_create_cube_texture(&mut self, handler: fns::RiCreateCubeTextureFn) -> Option<fns::RiCreateCubeTextureFn> {
         let t = self.install_sym(SymId::RiCreateCubeTexture, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiCreateCubeTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiCreateCubeTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_create_cube_texture(&mut self, handler: fns::RiCreateCubeTextureFn, priority: i32) -> *mut fns::RiCreateCubeTextureFn {
         self.chain_sym(SymId::RiCreateCubeTexture, handler as *const () as usize as isize, priority) as *mut fns::RiCreateCubeTextureFn
     }
     pub unsafe fn install_aur_texture_construct_image(&mut self, handler: fns::AurTextureConstructImageFn) -> Option<fns::AurTextureConstructImageFn> {
         let t = self.install_sym(SymId::AurTextureConstructImage, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureConstructImageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureConstructImageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_construct_image(&mut self, handler: fns::AurTextureConstructImageFn, priority: i32) -> *mut fns::AurTextureConstructImageFn {
         self.chain_sym(SymId::AurTextureConstructImage, handler as *const () as usize as isize, priority) as *mut fns::AurTextureConstructImageFn
     }
     pub unsafe fn install_aur_texture_build_and_store_texture(&mut self, handler: fns::AurTextureBuildAndStoreTextureFn) -> Option<fns::AurTextureBuildAndStoreTextureFn> {
         let t = self.install_sym(SymId::AurTextureBuildAndStoreTexture, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureBuildAndStoreTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureBuildAndStoreTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_build_and_store_texture(&mut self, handler: fns::AurTextureBuildAndStoreTextureFn, priority: i32) -> *mut fns::AurTextureBuildAndStoreTextureFn {
         self.chain_sym(SymId::AurTextureBuildAndStoreTexture, handler as *const () as usize as isize, priority) as *mut fns::AurTextureBuildAndStoreTextureFn
     }
     pub unsafe fn install_aur_texture_build_and_store_all(&mut self, handler: fns::AurTextureBuildAndStoreAllFn) -> Option<fns::AurTextureBuildAndStoreAllFn> {
         let t = self.install_sym(SymId::AurTextureBuildAndStoreAll, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureBuildAndStoreAllFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureBuildAndStoreAllFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_build_and_store_all(&mut self, handler: fns::AurTextureBuildAndStoreAllFn, priority: i32) -> *mut fns::AurTextureBuildAndStoreAllFn {
         self.chain_sym(SymId::AurTextureBuildAndStoreAll, handler as *const () as usize as isize, priority) as *mut fns::AurTextureBuildAndStoreAllFn
     }
     pub unsafe fn install_aur_reset_texture(&mut self, handler: fns::AurResetTextureFn) -> Option<fns::AurResetTextureFn> {
         let t = self.install_sym(SymId::AurResetTexture, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResetTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResetTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_reset_texture(&mut self, handler: fns::AurResetTextureFn, priority: i32) -> *mut fns::AurResetTextureFn {
         self.chain_sym(SymId::AurResetTexture, handler as *const () as usize as isize, priority) as *mut fns::AurResetTextureFn
     }
     pub unsafe fn install_aur_texture_refresh_all(&mut self, handler: fns::AurTextureRefreshAllFn) -> Option<fns::AurTextureRefreshAllFn> {
         let t = self.install_sym(SymId::AurTextureRefreshAll, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureRefreshAllFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureRefreshAllFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_refresh_all(&mut self, handler: fns::AurTextureRefreshAllFn, priority: i32) -> *mut fns::AurTextureRefreshAllFn {
         self.chain_sym(SymId::AurTextureRefreshAll, handler as *const () as usize as isize, priority) as *mut fns::AurTextureRefreshAllFn
     }
     pub unsafe fn install_area_load_area(&mut self, handler: fns::AreaLoadAreaFn) -> Option<fns::AreaLoadAreaFn> {
         let t = self.install_sym(SymId::AreaLoadArea, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaLoadAreaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaLoadAreaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_load_area(&mut self, handler: fns::AreaLoadAreaFn, priority: i32) -> *mut fns::AreaLoadAreaFn {
         self.chain_sym(SymId::AreaLoadArea, handler as *const () as usize as isize, priority) as *mut fns::AreaLoadAreaFn
     }
     pub unsafe fn install_area_add_placeable_static(&mut self, handler: fns::AreaAddPlaceableStaticFn) -> Option<fns::AreaAddPlaceableStaticFn> {
         let t = self.install_sym(SymId::AreaAddPlaceableStatic, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaAddPlaceableStaticFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaAddPlaceableStaticFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_add_placeable_static(&mut self, handler: fns::AreaAddPlaceableStaticFn, priority: i32) -> *mut fns::AreaAddPlaceableStaticFn {
         self.chain_sym(SymId::AreaAddPlaceableStatic, handler as *const () as usize as isize, priority) as *mut fns::AreaAddPlaceableStaticFn
     }
     pub unsafe fn install_c2_da_get_c_exo_string_entry(&mut self, handler: fns::C2DAGetCExoStringEntryFn) -> Option<fns::C2DAGetCExoStringEntryFn> {
         let t = self.install_sym(SymId::C2DAGetCExoStringEntry, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetCExoStringEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetCExoStringEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_c2_da_get_c_exo_string_entry(&mut self, handler: fns::C2DAGetCExoStringEntryFn, priority: i32) -> *mut fns::C2DAGetCExoStringEntryFn {
         self.chain_sym(SymId::C2DAGetCExoStringEntry, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetCExoStringEntryFn
     }
     pub unsafe fn install_c2_da_get_int_entry(&mut self, handler: fns::C2DAGetINTEntryFn) -> Option<fns::C2DAGetINTEntryFn> {
         let t = self.install_sym(SymId::C2DAGetINTEntry, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetINTEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetINTEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_c2_da_get_int_entry(&mut self, handler: fns::C2DAGetINTEntryFn, priority: i32) -> *mut fns::C2DAGetINTEntryFn {
         self.chain_sym(SymId::C2DAGetINTEntry, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetINTEntryFn
     }
     pub unsafe fn install_c2_da_get_int_entry_by_label(&mut self, handler: fns::C2DAGetINTEntryByLabelFn) -> Option<fns::C2DAGetINTEntryByLabelFn> {
         let t = self.install_sym(SymId::C2DAGetINTEntryByLabel, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetINTEntryByLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetINTEntryByLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_c2_da_get_int_entry_by_label(&mut self, handler: fns::C2DAGetINTEntryByLabelFn, priority: i32) -> *mut fns::C2DAGetINTEntryByLabelFn {
         self.chain_sym(SymId::C2DAGetINTEntryByLabel, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetINTEntryByLabelFn
     }
     pub unsafe fn install_two_dim_get_cached2_da(&mut self, handler: fns::TwoDimGetCached2DAFn) -> Option<fns::TwoDimGetCached2DAFn> {
         let t = self.install_sym(SymId::TwoDimGetCached2DA, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TwoDimGetCached2DAFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TwoDimGetCached2DAFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_two_dim_get_cached2_da(&mut self, handler: fns::TwoDimGetCached2DAFn, priority: i32) -> *mut fns::TwoDimGetCached2DAFn {
         self.chain_sym(SymId::TwoDimGetCached2DA, handler as *const () as usize as isize, priority) as *mut fns::TwoDimGetCached2DAFn
     }
     pub unsafe fn install_area_get_surface_material(&mut self, handler: fns::AreaGetSurfaceMaterialFn) -> Option<fns::AreaGetSurfaceMaterialFn> {
         let t = self.install_sym(SymId::AreaGetSurfaceMaterial, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaGetSurfaceMaterialFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaGetSurfaceMaterialFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_get_surface_material(&mut self, handler: fns::AreaGetSurfaceMaterialFn, priority: i32) -> *mut fns::AreaGetSurfaceMaterialFn {
         self.chain_sym(SymId::AreaGetSurfaceMaterial, handler as *const () as usize as isize, priority) as *mut fns::AreaGetSurfaceMaterialFn
     }
     pub unsafe fn install_sound_play3_d_one_shot(&mut self, handler: fns::SoundPlay3DOneShotFn) -> Option<fns::SoundPlay3DOneShotFn> {
         let t = self.install_sym(SymId::SoundPlay3DOneShot, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlay3DOneShotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlay3DOneShotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_play3_d_one_shot(&mut self, handler: fns::SoundPlay3DOneShotFn, priority: i32) -> *mut fns::SoundPlay3DOneShotFn {
         self.chain_sym(SymId::SoundPlay3DOneShot, handler as *const () as usize as isize, priority) as *mut fns::SoundPlay3DOneShotFn
     }
     pub unsafe fn install_sound_play_one_shot(&mut self, handler: fns::SoundPlayOneShotFn) -> Option<fns::SoundPlayOneShotFn> {
         let t = self.install_sym(SymId::SoundPlayOneShot, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlayOneShotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlayOneShotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_play_one_shot(&mut self, handler: fns::SoundPlayOneShotFn, priority: i32) -> *mut fns::SoundPlayOneShotFn {
         self.chain_sym(SymId::SoundPlayOneShot, handler as *const () as usize as isize, priority) as *mut fns::SoundPlayOneShotFn
     }
     pub unsafe fn install_material_initialize_textures(&mut self, handler: fns::MaterialInitializeTexturesFn) -> Option<fns::MaterialInitializeTexturesFn> {
         let t = self.install_sym(SymId::MaterialInitializeTextures, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MaterialInitializeTexturesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MaterialInitializeTexturesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_material_initialize_textures(&mut self, handler: fns::MaterialInitializeTexturesFn, priority: i32) -> *mut fns::MaterialInitializeTexturesFn {
         self.chain_sym(SymId::MaterialInitializeTextures, handler as *const () as usize as isize, priority) as *mut fns::MaterialInitializeTexturesFn
     }
     pub unsafe fn install_aur_texture_gl_image_basic(&mut self, handler: fns::AurTextureGlImageBasicFn) -> Option<fns::AurTextureGlImageBasicFn> {
         let t = self.install_sym(SymId::AurTextureGlImageBasic, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureGlImageBasicFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureGlImageBasicFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_gl_image_basic(&mut self, handler: fns::AurTextureGlImageBasicFn, priority: i32) -> *mut fns::AurTextureGlImageBasicFn {
         self.chain_sym(SymId::AurTextureGlImageBasic, handler as *const () as usize as isize, priority) as *mut fns::AurTextureGlImageBasicFn
     }
     pub unsafe fn install_operator_new_array(&mut self, handler: fns::OperatorNewArrayFn) -> Option<fns::OperatorNewArrayFn> {
         let t = self.install_sym(SymId::OperatorNewArray, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OperatorNewArrayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::OperatorNewArrayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_operator_new_array(&mut self, handler: fns::OperatorNewArrayFn, priority: i32) -> *mut fns::OperatorNewArrayFn {
         self.chain_sym(SymId::OperatorNewArray, handler as *const () as usize as isize, priority) as *mut fns::OperatorNewArrayFn
     }
     pub unsafe fn install_compute_static_lighting(&mut self, handler: fns::ComputeStaticLightingFn) -> Option<fns::ComputeStaticLightingFn> {
         let t = self.install_sym(SymId::ComputeStaticLighting, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ComputeStaticLightingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ComputeStaticLightingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_compute_static_lighting(&mut self, handler: fns::ComputeStaticLightingFn, priority: i32) -> *mut fns::ComputeStaticLightingFn {
         self.chain_sym(SymId::ComputeStaticLighting, handler as *const () as usize as isize, priority) as *mut fns::ComputeStaticLightingFn
     }
     pub unsafe fn install_render_draw_bucket(&mut self, handler: fns::RenderDrawBucketFn) -> Option<fns::RenderDrawBucketFn> {
         let t = self.install_sym(SymId::RenderDrawBucket, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RenderDrawBucketFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RenderDrawBucketFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_render_draw_bucket(&mut self, handler: fns::RenderDrawBucketFn, priority: i32) -> *mut fns::RenderDrawBucketFn {
         self.chain_sym(SymId::RenderDrawBucket, handler as *const () as usize as isize, priority) as *mut fns::RenderDrawBucketFn
     }
     pub unsafe fn install_gl_render_vertex_data(&mut self, handler: fns::GlRenderVertexDataFn) -> Option<fns::GlRenderVertexDataFn> {
         let t = self.install_sym(SymId::GlRenderVertexData, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlRenderVertexDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlRenderVertexDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gl_render_vertex_data(&mut self, handler: fns::GlRenderVertexDataFn, priority: i32) -> *mut fns::GlRenderVertexDataFn {
         self.chain_sym(SymId::GlRenderVertexData, handler as *const () as usize as isize, priority) as *mut fns::GlRenderVertexDataFn
     }
     pub unsafe fn install_gl_render_vertex_stream_data(&mut self, handler: fns::GlRenderVertexStreamDataFn) -> Option<fns::GlRenderVertexStreamDataFn> {
         let t = self.install_sym(SymId::GlRenderVertexStreamData, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlRenderVertexStreamDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlRenderVertexStreamDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gl_render_vertex_stream_data(&mut self, handler: fns::GlRenderVertexStreamDataFn, priority: i32) -> *mut fns::GlRenderVertexStreamDataFn {
         self.chain_sym(SymId::GlRenderVertexStreamData, handler as *const () as usize as isize, priority) as *mut fns::GlRenderVertexStreamDataFn
     }
     pub unsafe fn install_aur_part_trigger_create(&mut self, handler: fns::AurPartTriggerCreateFn) -> Option<fns::AurPartTriggerCreateFn> {
         let t = self.install_sym(SymId::AurPartTriggerCreate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerCreateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerCreateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_part_trigger_create(&mut self, handler: fns::AurPartTriggerCreateFn, priority: i32) -> *mut fns::AurPartTriggerCreateFn {
         self.chain_sym(SymId::AurPartTriggerCreate, handler as *const () as usize as isize, priority) as *mut fns::AurPartTriggerCreateFn
     }
     pub unsafe fn install_aur_part_trigger_delete(&mut self, handler: fns::AurPartTriggerDeleteFn) -> Option<fns::AurPartTriggerDeleteFn> {
         let t = self.install_sym(SymId::AurPartTriggerDelete, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_part_trigger_delete(&mut self, handler: fns::AurPartTriggerDeleteFn, priority: i32) -> *mut fns::AurPartTriggerDeleteFn {
         self.chain_sym(SymId::AurPartTriggerDelete, handler as *const () as usize as isize, priority) as *mut fns::AurPartTriggerDeleteFn
     }
     pub unsafe fn install_aur_part_trigger_release_memory(&mut self, handler: fns::AurPartTriggerReleaseMemoryFn) -> Option<fns::AurPartTriggerReleaseMemoryFn> {
         let t = self.install_sym(SymId::AurPartTriggerReleaseMemory, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerReleaseMemoryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerReleaseMemoryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_part_trigger_release_memory(&mut self, handler: fns::AurPartTriggerReleaseMemoryFn, priority: i32) -> *mut fns::AurPartTriggerReleaseMemoryFn {
         self.chain_sym(SymId::AurPartTriggerReleaseMemory, handler as *const () as usize as isize, priority) as *mut fns::AurPartTriggerReleaseMemoryFn
     }
     pub unsafe fn install_aur_part_trigger_set_highlight(&mut self, handler: fns::AurPartTriggerSetHighlightFn) -> Option<fns::AurPartTriggerSetHighlightFn> {
         let t = self.install_sym(SymId::AurPartTriggerSetHighlight, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerSetHighlightFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerSetHighlightFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_part_trigger_set_highlight(&mut self, handler: fns::AurPartTriggerSetHighlightFn, priority: i32) -> *mut fns::AurPartTriggerSetHighlightFn {
         self.chain_sym(SymId::AurPartTriggerSetHighlight, handler as *const () as usize as isize, priority) as *mut fns::AurPartTriggerSetHighlightFn
     }
     pub unsafe fn install_aur_part_trigger_set_highlight_params(&mut self, handler: fns::AurPartTriggerSetHighlightParamsFn) -> Option<fns::AurPartTriggerSetHighlightParamsFn> {
         let t = self.install_sym(SymId::AurPartTriggerSetHighlightParams, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerSetHighlightParamsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPartTriggerSetHighlightParamsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_part_trigger_set_highlight_params(&mut self, handler: fns::AurPartTriggerSetHighlightParamsFn, priority: i32) -> *mut fns::AurPartTriggerSetHighlightParamsFn {
         self.chain_sym(SymId::AurPartTriggerSetHighlightParams, handler as *const () as usize as isize, priority) as *mut fns::AurPartTriggerSetHighlightParamsFn
     }
     pub unsafe fn install_refresh_hilite(&mut self, handler: fns::RefreshHiliteFn) -> Option<fns::RefreshHiliteFn> {
         let t = self.install_sym(SymId::RefreshHilite, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RefreshHiliteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RefreshHiliteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_refresh_hilite(&mut self, handler: fns::RefreshHiliteFn, priority: i32) -> *mut fns::RefreshHiliteFn {
         self.chain_sym(SymId::RefreshHilite, handler as *const () as usize as isize, priority) as *mut fns::RefreshHiliteFn
     }
     pub unsafe fn install_part_get_world(&mut self, handler: fns::PartGetWorldFn) -> Option<fns::PartGetWorldFn> {
         let t = self.install_sym(SymId::PartGetWorld, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PartGetWorldFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PartGetWorldFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_part_get_world(&mut self, handler: fns::PartGetWorldFn, priority: i32) -> *mut fns::PartGetWorldFn {
         self.chain_sym(SymId::PartGetWorld, handler as *const () as usize as isize, priority) as *mut fns::PartGetWorldFn
     }
     pub unsafe fn install_gob_get_adjusted_scale(&mut self, handler: fns::GobGetAdjustedScaleFn) -> Option<fns::GobGetAdjustedScaleFn> {
         let t = self.install_sym(SymId::GobGetAdjustedScale, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GobGetAdjustedScaleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GobGetAdjustedScaleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gob_get_adjusted_scale(&mut self, handler: fns::GobGetAdjustedScaleFn, priority: i32) -> *mut fns::GobGetAdjustedScaleFn {
         self.chain_sym(SymId::GobGetAdjustedScale, handler as *const () as usize as isize, priority) as *mut fns::GobGetAdjustedScaleFn
     }
     pub unsafe fn install_animate_particles(&mut self, handler: fns::AnimateParticlesFn) -> Option<fns::AnimateParticlesFn> {
         let t = self.install_sym(SymId::AnimateParticles, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AnimateParticlesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AnimateParticlesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_animate_particles(&mut self, handler: fns::AnimateParticlesFn, priority: i32) -> *mut fns::AnimateParticlesFn {
         self.chain_sym(SymId::AnimateParticles, handler as *const () as usize as isize, priority) as *mut fns::AnimateParticlesFn
     }
     pub unsafe fn install_render_nothing(&mut self, handler: fns::RenderNothingFn) -> Option<fns::RenderNothingFn> {
         let t = self.install_sym(SymId::RenderNothing, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RenderNothingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RenderNothingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_render_nothing(&mut self, handler: fns::RenderNothingFn, priority: i32) -> *mut fns::RenderNothingFn {
         self.chain_sym(SymId::RenderNothing, handler as *const () as usize as isize, priority) as *mut fns::RenderNothingFn
     }
     pub unsafe fn install_emitter_get_tile_alpha(&mut self, handler: fns::EmitterGetTileAlphaFn) -> Option<fns::EmitterGetTileAlphaFn> {
         let t = self.install_sym(SymId::EmitterGetTileAlpha, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterGetTileAlphaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterGetTileAlphaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_emitter_get_tile_alpha(&mut self, handler: fns::EmitterGetTileAlphaFn, priority: i32) -> *mut fns::EmitterGetTileAlphaFn {
         self.chain_sym(SymId::EmitterGetTileAlpha, handler as *const () as usize as isize, priority) as *mut fns::EmitterGetTileAlphaFn
     }
     pub unsafe fn install_emitter_get_gob_alpha(&mut self, handler: fns::EmitterGetGobAlphaFn) -> Option<fns::EmitterGetGobAlphaFn> {
         let t = self.install_sym(SymId::EmitterGetGobAlpha, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterGetGobAlphaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterGetGobAlphaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_emitter_get_gob_alpha(&mut self, handler: fns::EmitterGetGobAlphaFn, priority: i32) -> *mut fns::EmitterGetGobAlphaFn {
         self.chain_sym(SymId::EmitterGetGobAlpha, handler as *const () as usize as isize, priority) as *mut fns::EmitterGetGobAlphaFn
     }
     pub unsafe fn install_emitter_is_splat(&mut self, handler: fns::EmitterIsSplatFn) -> Option<fns::EmitterIsSplatFn> {
         let t = self.install_sym(SymId::EmitterIsSplat, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterIsSplatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterIsSplatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_emitter_is_splat(&mut self, handler: fns::EmitterIsSplatFn, priority: i32) -> *mut fns::EmitterIsSplatFn {
         self.chain_sym(SymId::EmitterIsSplat, handler as *const () as usize as isize, priority) as *mut fns::EmitterIsSplatFn
     }
     pub unsafe fn install_emitter_is_tinted(&mut self, handler: fns::EmitterIsTintedFn) -> Option<fns::EmitterIsTintedFn> {
         let t = self.install_sym(SymId::EmitterIsTinted, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterIsTintedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::EmitterIsTintedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_emitter_is_tinted(&mut self, handler: fns::EmitterIsTintedFn, priority: i32) -> *mut fns::EmitterIsTintedFn {
         self.chain_sym(SymId::EmitterIsTinted, handler as *const () as usize as isize, priority) as *mut fns::EmitterIsTintedFn
     }
     pub unsafe fn install_compute_z_value(&mut self, handler: fns::ComputeZValueFn) -> Option<fns::ComputeZValueFn> {
         let t = self.install_sym(SymId::ComputeZValue, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ComputeZValueFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ComputeZValueFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_compute_z_value(&mut self, handler: fns::ComputeZValueFn, priority: i32) -> *mut fns::ComputeZValueFn {
         self.chain_sym(SymId::ComputeZValue, handler as *const () as usize as isize, priority) as *mut fns::ComputeZValueFn
     }
     pub unsafe fn install_area_get_tile(&mut self, handler: fns::AreaGetTileFn) -> Option<fns::AreaGetTileFn> {
         let t = self.install_sym(SymId::AreaGetTile, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaGetTileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaGetTileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_get_tile(&mut self, handler: fns::AreaGetTileFn, priority: i32) -> *mut fns::AreaGetTileFn {
         self.chain_sym(SymId::AreaGetTile, handler as *const () as usize as isize, priority) as *mut fns::AreaGetTileFn
     }
     pub unsafe fn install_safe_pointer_object_assign(&mut self, handler: fns::SafePointerObjectAssignFn) -> Option<fns::SafePointerObjectAssignFn> {
         let t = self.install_sym(SymId::SafePointerObjectAssign, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SafePointerObjectAssignFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SafePointerObjectAssignFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_safe_pointer_object_assign(&mut self, handler: fns::SafePointerObjectAssignFn, priority: i32) -> *mut fns::SafePointerObjectAssignFn {
         self.chain_sym(SymId::SafePointerObjectAssign, handler as *const () as usize as isize, priority) as *mut fns::SafePointerObjectAssignFn
     }
     pub unsafe fn install_aur_texture_bind_in_unit(&mut self, handler: fns::AurTextureBindInUnitFn) -> Option<fns::AurTextureBindInUnitFn> {
         let t = self.install_sym(SymId::AurTextureBindInUnit, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureBindInUnitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureBindInUnitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_bind_in_unit(&mut self, handler: fns::AurTextureBindInUnitFn, priority: i32) -> *mut fns::AurTextureBindInUnitFn {
         self.chain_sym(SymId::AurTextureBindInUnit, handler as *const () as usize as isize, priority) as *mut fns::AurTextureBindInUnitFn
     }
     pub unsafe fn install_reload_grass(&mut self, handler: fns::ReloadGrassFn) -> Option<fns::ReloadGrassFn> {
         let t = self.install_sym(SymId::ReloadGrass, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ReloadGrassFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ReloadGrassFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_reload_grass(&mut self, handler: fns::ReloadGrassFn, priority: i32) -> *mut fns::ReloadGrassFn {
         self.chain_sym(SymId::ReloadGrass, handler as *const () as usize as isize, priority) as *mut fns::ReloadGrassFn
     }
     pub unsafe fn install_area_load_border(&mut self, handler: fns::AreaLoadBorderFn) -> Option<fns::AreaLoadBorderFn> {
         let t = self.install_sym(SymId::AreaLoadBorder, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaLoadBorderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaLoadBorderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_load_border(&mut self, handler: fns::AreaLoadBorderFn, priority: i32) -> *mut fns::AreaLoadBorderFn {
         self.chain_sym(SymId::AreaLoadBorder, handler as *const () as usize as isize, priority) as *mut fns::AreaLoadBorderFn
     }
     pub unsafe fn install_area_reload_border(&mut self, handler: fns::AreaReloadBorderFn) -> Option<fns::AreaReloadBorderFn> {
         let t = self.install_sym(SymId::AreaReloadBorder, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaReloadBorderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaReloadBorderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_reload_border(&mut self, handler: fns::AreaReloadBorderFn, priority: i32) -> *mut fns::AreaReloadBorderFn {
         self.chain_sym(SymId::AreaReloadBorder, handler as *const () as usize as isize, priority) as *mut fns::AreaReloadBorderFn
     }
     pub unsafe fn install_area_set_weather(&mut self, handler: fns::AreaSetWeatherFn) -> Option<fns::AreaSetWeatherFn> {
         let t = self.install_sym(SymId::AreaSetWeather, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetWeatherFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetWeatherFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_weather(&mut self, handler: fns::AreaSetWeatherFn, priority: i32) -> *mut fns::AreaSetWeatherFn {
         self.chain_sym(SymId::AreaSetWeather, handler as *const () as usize as isize, priority) as *mut fns::AreaSetWeatherFn
     }
     pub unsafe fn install_area_start_weather(&mut self, handler: fns::AreaStartWeatherFn) -> Option<fns::AreaStartWeatherFn> {
         let t = self.install_sym(SymId::AreaStartWeather, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaStartWeatherFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaStartWeatherFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_start_weather(&mut self, handler: fns::AreaStartWeatherFn, priority: i32) -> *mut fns::AreaStartWeatherFn {
         self.chain_sym(SymId::AreaStartWeather, handler as *const () as usize as isize, priority) as *mut fns::AreaStartWeatherFn
     }
     pub unsafe fn install_tile_set_get(&mut self, handler: fns::TileSetGetFn) -> Option<fns::TileSetGetFn> {
         let t = self.install_sym(SymId::TileSetGet, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TileSetGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TileSetGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tile_set_get(&mut self, handler: fns::TileSetGetFn, priority: i32) -> *mut fns::TileSetGetFn {
         self.chain_sym(SymId::TileSetGet, handler as *const () as usize as isize, priority) as *mut fns::TileSetGetFn
     }
     pub unsafe fn install_area_stop_weather(&mut self, handler: fns::AreaStopWeatherFn) -> Option<fns::AreaStopWeatherFn> {
         let t = self.install_sym(SymId::AreaStopWeather, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaStopWeatherFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaStopWeatherFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_stop_weather(&mut self, handler: fns::AreaStopWeatherFn, priority: i32) -> *mut fns::AreaStopWeatherFn {
         self.chain_sym(SymId::AreaStopWeather, handler as *const () as usize as isize, priority) as *mut fns::AreaStopWeatherFn
     }
     pub unsafe fn install_module_set_time_of_day_state(&mut self, handler: fns::ModuleSetTimeOfDayStateFn) -> Option<fns::ModuleSetTimeOfDayStateFn> {
         let t = self.install_sym(SymId::ModuleSetTimeOfDayState, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ModuleSetTimeOfDayStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ModuleSetTimeOfDayStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_module_set_time_of_day_state(&mut self, handler: fns::ModuleSetTimeOfDayStateFn, priority: i32) -> *mut fns::ModuleSetTimeOfDayStateFn {
         self.chain_sym(SymId::ModuleSetTimeOfDayState, handler as *const () as usize as isize, priority) as *mut fns::ModuleSetTimeOfDayStateFn
     }
     pub unsafe fn install_area_set_as_dawn(&mut self, handler: fns::AreaSetAsDawnFn) -> Option<fns::AreaSetAsDawnFn> {
         let t = self.install_sym(SymId::AreaSetAsDawn, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsDawnFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsDawnFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_as_dawn(&mut self, handler: fns::AreaSetAsDawnFn, priority: i32) -> *mut fns::AreaSetAsDawnFn {
         self.chain_sym(SymId::AreaSetAsDawn, handler as *const () as usize as isize, priority) as *mut fns::AreaSetAsDawnFn
     }
     pub unsafe fn install_area_set_as_dusk(&mut self, handler: fns::AreaSetAsDuskFn) -> Option<fns::AreaSetAsDuskFn> {
         let t = self.install_sym(SymId::AreaSetAsDusk, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsDuskFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsDuskFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_as_dusk(&mut self, handler: fns::AreaSetAsDuskFn, priority: i32) -> *mut fns::AreaSetAsDuskFn {
         self.chain_sym(SymId::AreaSetAsDusk, handler as *const () as usize as isize, priority) as *mut fns::AreaSetAsDuskFn
     }
     pub unsafe fn install_area_set_as_day(&mut self, handler: fns::AreaSetAsDayFn) -> Option<fns::AreaSetAsDayFn> {
         let t = self.install_sym(SymId::AreaSetAsDay, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsDayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsDayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_as_day(&mut self, handler: fns::AreaSetAsDayFn, priority: i32) -> *mut fns::AreaSetAsDayFn {
         self.chain_sym(SymId::AreaSetAsDay, handler as *const () as usize as isize, priority) as *mut fns::AreaSetAsDayFn
     }
     pub unsafe fn install_area_set_as_night(&mut self, handler: fns::AreaSetAsNightFn) -> Option<fns::AreaSetAsNightFn> {
         let t = self.install_sym(SymId::AreaSetAsNight, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsNightFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAsNightFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_as_night(&mut self, handler: fns::AreaSetAsNightFn, priority: i32) -> *mut fns::AreaSetAsNightFn {
         self.chain_sym(SymId::AreaSetAsNight, handler as *const () as usize as isize, priority) as *mut fns::AreaSetAsNightFn
     }
     pub unsafe fn install_area_update_day_night_cycle(&mut self, handler: fns::AreaUpdateDayNightCycleFn) -> Option<fns::AreaUpdateDayNightCycleFn> {
         let t = self.install_sym(SymId::AreaUpdateDayNightCycle, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaUpdateDayNightCycleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaUpdateDayNightCycleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_update_day_night_cycle(&mut self, handler: fns::AreaUpdateDayNightCycleFn, priority: i32) -> *mut fns::AreaUpdateDayNightCycleFn {
         self.chain_sym(SymId::AreaUpdateDayNightCycle, handler as *const () as usize as isize, priority) as *mut fns::AreaUpdateDayNightCycleFn
     }
     pub unsafe fn install_area_set_global_light_ambient(&mut self, handler: fns::AreaSetGlobalLightAmbientFn) -> Option<fns::AreaSetGlobalLightAmbientFn> {
         let t = self.install_sym(SymId::AreaSetGlobalLightAmbient, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetGlobalLightAmbientFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetGlobalLightAmbientFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_global_light_ambient(&mut self, handler: fns::AreaSetGlobalLightAmbientFn, priority: i32) -> *mut fns::AreaSetGlobalLightAmbientFn {
         self.chain_sym(SymId::AreaSetGlobalLightAmbient, handler as *const () as usize as isize, priority) as *mut fns::AreaSetGlobalLightAmbientFn
     }
     pub unsafe fn install_area_set_global_light_diffuse(&mut self, handler: fns::AreaSetGlobalLightDiffuseFn) -> Option<fns::AreaSetGlobalLightDiffuseFn> {
         let t = self.install_sym(SymId::AreaSetGlobalLightDiffuse, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetGlobalLightDiffuseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetGlobalLightDiffuseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_global_light_diffuse(&mut self, handler: fns::AreaSetGlobalLightDiffuseFn, priority: i32) -> *mut fns::AreaSetGlobalLightDiffuseFn {
         self.chain_sym(SymId::AreaSetGlobalLightDiffuse, handler as *const () as usize as isize, priority) as *mut fns::AreaSetGlobalLightDiffuseFn
     }
     pub unsafe fn install_area_set_global_light_direction(&mut self, handler: fns::AreaSetGlobalLightDirectionFn) -> Option<fns::AreaSetGlobalLightDirectionFn> {
         let t = self.install_sym(SymId::AreaSetGlobalLightDirection, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetGlobalLightDirectionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetGlobalLightDirectionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_global_light_direction(&mut self, handler: fns::AreaSetGlobalLightDirectionFn, priority: i32) -> *mut fns::AreaSetGlobalLightDirectionFn {
         self.chain_sym(SymId::AreaSetGlobalLightDirection, handler as *const () as usize as isize, priority) as *mut fns::AreaSetGlobalLightDirectionFn
     }
     pub unsafe fn install_area_set_area_light_color(&mut self, handler: fns::AreaSetAreaLightColorFn) -> Option<fns::AreaSetAreaLightColorFn> {
         let t = self.install_sym(SymId::AreaSetAreaLightColor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAreaLightColorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAreaLightColorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_area_light_color(&mut self, handler: fns::AreaSetAreaLightColorFn, priority: i32) -> *mut fns::AreaSetAreaLightColorFn {
         self.chain_sym(SymId::AreaSetAreaLightColor, handler as *const () as usize as isize, priority) as *mut fns::AreaSetAreaLightColorFn
     }
     pub unsafe fn install_area_set_area_light_direction(&mut self, handler: fns::AreaSetAreaLightDirectionFn) -> Option<fns::AreaSetAreaLightDirectionFn> {
         let t = self.install_sym(SymId::AreaSetAreaLightDirection, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAreaLightDirectionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetAreaLightDirectionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_area_light_direction(&mut self, handler: fns::AreaSetAreaLightDirectionFn, priority: i32) -> *mut fns::AreaSetAreaLightDirectionFn {
         self.chain_sym(SymId::AreaSetAreaLightDirection, handler as *const () as usize as isize, priority) as *mut fns::AreaSetAreaLightDirectionFn
     }
     pub unsafe fn install_area_set_fog_colors(&mut self, handler: fns::AreaSetFogColorsFn) -> Option<fns::AreaSetFogColorsFn> {
         let t = self.install_sym(SymId::AreaSetFogColors, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetFogColorsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetFogColorsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_fog_colors(&mut self, handler: fns::AreaSetFogColorsFn, priority: i32) -> *mut fns::AreaSetFogColorsFn {
         self.chain_sym(SymId::AreaSetFogColors, handler as *const () as usize as isize, priority) as *mut fns::AreaSetFogColorsFn
     }
     pub unsafe fn install_area_set_fog_amount(&mut self, handler: fns::AreaSetFogAmountFn) -> Option<fns::AreaSetFogAmountFn> {
         let t = self.install_sym(SymId::AreaSetFogAmount, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetFogAmountFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetFogAmountFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_fog_amount(&mut self, handler: fns::AreaSetFogAmountFn, priority: i32) -> *mut fns::AreaSetFogAmountFn {
         self.chain_sym(SymId::AreaSetFogAmount, handler as *const () as usize as isize, priority) as *mut fns::AreaSetFogAmountFn
     }
     pub unsafe fn install_area_set_fog(&mut self, handler: fns::AreaSetFogFn) -> Option<fns::AreaSetFogFn> {
         let t = self.install_sym(SymId::AreaSetFog, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetFogFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaSetFogFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_set_fog(&mut self, handler: fns::AreaSetFogFn, priority: i32) -> *mut fns::AreaSetFogFn {
         self.chain_sym(SymId::AreaSetFog, handler as *const () as usize as isize, priority) as *mut fns::AreaSetFogFn
     }
     pub unsafe fn install_area_update(&mut self, handler: fns::AreaUpdateFn) -> Option<fns::AreaUpdateFn> {
         let t = self.install_sym(SymId::AreaUpdate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_area_update(&mut self, handler: fns::AreaUpdateFn, priority: i32) -> *mut fns::AreaUpdateFn {
         self.chain_sym(SymId::AreaUpdate, handler as *const () as usize as isize, priority) as *mut fns::AreaUpdateFn
     }
     pub unsafe fn install_handle_server_to_player_area(&mut self, handler: fns::HandleServerToPlayerAreaFn) -> Option<fns::HandleServerToPlayerAreaFn> {
         let t = self.install_sym(SymId::HandleServerToPlayerArea, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerAreaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerAreaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_handle_server_to_player_area(&mut self, handler: fns::HandleServerToPlayerAreaFn, priority: i32) -> *mut fns::HandleServerToPlayerAreaFn {
         self.chain_sym(SymId::HandleServerToPlayerArea, handler as *const () as usize as isize, priority) as *mut fns::HandleServerToPlayerAreaFn
     }
     pub unsafe fn install_scene_hit_check(&mut self, handler: fns::SceneHitCheckFn) -> Option<fns::SceneHitCheckFn> {
         let t = self.install_sym(SymId::SceneHitCheck, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SceneHitCheckFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SceneHitCheckFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_scene_hit_check(&mut self, handler: fns::SceneHitCheckFn, priority: i32) -> *mut fns::SceneHitCheckFn {
         self.chain_sym(SymId::SceneHitCheck, handler as *const () as usize as isize, priority) as *mut fns::SceneHitCheckFn
     }
     pub unsafe fn install_hit_info_reset(&mut self, handler: fns::HitInfoResetFn) -> Option<fns::HitInfoResetFn> {
         let t = self.install_sym(SymId::HitInfoReset, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HitInfoResetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HitInfoResetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_hit_info_reset(&mut self, handler: fns::HitInfoResetFn, priority: i32) -> *mut fns::HitInfoResetFn {
         self.chain_sym(SymId::HitInfoReset, handler as *const () as usize as isize, priority) as *mut fns::HitInfoResetFn
     }
     pub unsafe fn install_mat_has_bumpy_shiny_map(&mut self, handler: fns::MatHasBumpyShinyMapFn) -> Option<fns::MatHasBumpyShinyMapFn> {
         let t = self.install_sym(SymId::MatHasBumpyShinyMap, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MatHasBumpyShinyMapFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MatHasBumpyShinyMapFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_mat_has_bumpy_shiny_map(&mut self, handler: fns::MatHasBumpyShinyMapFn, priority: i32) -> *mut fns::MatHasBumpyShinyMapFn {
         self.chain_sym(SymId::MatHasBumpyShinyMap, handler as *const () as usize as isize, priority) as *mut fns::MatHasBumpyShinyMapFn
     }
     pub unsafe fn install_shared_material_parse_field(&mut self, handler: fns::SharedMaterialParseFieldFn) -> Option<fns::SharedMaterialParseFieldFn> {
         let t = self.install_sym(SymId::SharedMaterialParseField, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SharedMaterialParseFieldFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SharedMaterialParseFieldFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_shared_material_parse_field(&mut self, handler: fns::SharedMaterialParseFieldFn, priority: i32) -> *mut fns::SharedMaterialParseFieldFn {
         self.chain_sym(SymId::SharedMaterialParseField, handler as *const () as usize as isize, priority) as *mut fns::SharedMaterialParseFieldFn
     }
     pub unsafe fn install_shared_material_init(&mut self, handler: fns::SharedMaterialInitFn) -> Option<fns::SharedMaterialInitFn> {
         let t = self.install_sym(SymId::SharedMaterialInit, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SharedMaterialInitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SharedMaterialInitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_shared_material_init(&mut self, handler: fns::SharedMaterialInitFn, priority: i32) -> *mut fns::SharedMaterialInitFn {
         self.chain_sym(SymId::SharedMaterialInit, handler as *const () as usize as isize, priority) as *mut fns::SharedMaterialInitFn
     }
     pub unsafe fn install_shared_material_dtor(&mut self, handler: fns::SharedMaterialDtorFn) -> Option<fns::SharedMaterialDtorFn> {
         let t = self.install_sym(SymId::SharedMaterialDtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SharedMaterialDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SharedMaterialDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_shared_material_dtor(&mut self, handler: fns::SharedMaterialDtorFn, priority: i32) -> *mut fns::SharedMaterialDtorFn {
         self.chain_sym(SymId::SharedMaterialDtor, handler as *const () as usize as isize, priority) as *mut fns::SharedMaterialDtorFn
     }
     pub unsafe fn install_load_texture(&mut self, handler: fns::LoadTextureFn) -> Option<fns::LoadTextureFn> {
         let t = self.install_sym(SymId::LoadTexture, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LoadTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LoadTextureFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_load_texture(&mut self, handler: fns::LoadTextureFn, priority: i32) -> *mut fns::LoadTextureFn {
         self.chain_sym(SymId::LoadTexture, handler as *const () as usize as isize, priority) as *mut fns::LoadTextureFn
     }
     pub unsafe fn install_aur_texture_release(&mut self, handler: fns::AurTextureReleaseFn) -> Option<fns::AurTextureReleaseFn> {
         let t = self.install_sym(SymId::AurTextureRelease, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureReleaseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureReleaseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_release(&mut self, handler: fns::AurTextureReleaseFn, priority: i32) -> *mut fns::AurTextureReleaseFn {
         self.chain_sym(SymId::AurTextureRelease, handler as *const () as usize as isize, priority) as *mut fns::AurTextureReleaseFn
     }
     pub unsafe fn install_gob_set_scene(&mut self, handler: fns::GobSetSceneFn) -> Option<fns::GobSetSceneFn> {
         let t = self.install_sym(SymId::GobSetScene, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GobSetSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GobSetSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gob_set_scene(&mut self, handler: fns::GobSetSceneFn, priority: i32) -> *mut fns::GobSetSceneFn {
         self.chain_sym(SymId::GobSetScene, handler as *const () as usize as isize, priority) as *mut fns::GobSetSceneFn
     }
     pub unsafe fn install_vdo_repack(&mut self, handler: fns::VdoRepackFn) -> Option<fns::VdoRepackFn> {
         let t = self.install_sym(SymId::VdoRepack, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::VdoRepackFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::VdoRepackFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_vdo_repack(&mut self, handler: fns::VdoRepackFn, priority: i32) -> *mut fns::VdoRepackFn {
         self.chain_sym(SymId::VdoRepack, handler as *const () as usize as isize, priority) as *mut fns::VdoRepackFn
     }
     pub unsafe fn install_gl_max_element_vertices(&mut self, handler: fns::GlMaxElementVerticesFn) -> Option<fns::GlMaxElementVerticesFn> {
         let t = self.install_sym(SymId::GlMaxElementVertices, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlMaxElementVerticesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlMaxElementVerticesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gl_max_element_vertices(&mut self, handler: fns::GlMaxElementVerticesFn, priority: i32) -> *mut fns::GlMaxElementVerticesFn {
         self.chain_sym(SymId::GlMaxElementVertices, handler as *const () as usize as isize, priority) as *mut fns::GlMaxElementVerticesFn
     }
     pub unsafe fn install_gl_max_element_indices(&mut self, handler: fns::GlMaxElementIndicesFn) -> Option<fns::GlMaxElementIndicesFn> {
         let t = self.install_sym(SymId::GlMaxElementIndices, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlMaxElementIndicesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlMaxElementIndicesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gl_max_element_indices(&mut self, handler: fns::GlMaxElementIndicesFn, priority: i32) -> *mut fns::GlMaxElementIndicesFn {
         self.chain_sym(SymId::GlMaxElementIndices, handler as *const () as usize as isize, priority) as *mut fns::GlMaxElementIndicesFn
     }
     pub unsafe fn install_gl_set_vertex_data_object(&mut self, handler: fns::GlSetVertexDataObjectFn) -> Option<fns::GlSetVertexDataObjectFn> {
         let t = self.install_sym(SymId::GlSetVertexDataObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlSetVertexDataObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GlSetVertexDataObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gl_set_vertex_data_object(&mut self, handler: fns::GlSetVertexDataObjectFn, priority: i32) -> *mut fns::GlSetVertexDataObjectFn {
         self.chain_sym(SymId::GlSetVertexDataObject, handler as *const () as usize as isize, priority) as *mut fns::GlSetVertexDataObjectFn
     }
     pub unsafe fn install_ri_get_global_shader_paramf(&mut self, handler: fns::RiGetGlobalShaderParamfFn) -> Option<fns::RiGetGlobalShaderParamfFn> {
         let t = self.install_sym(SymId::RiGetGlobalShaderParamf, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiGetGlobalShaderParamfFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiGetGlobalShaderParamfFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_get_global_shader_paramf(&mut self, handler: fns::RiGetGlobalShaderParamfFn, priority: i32) -> *mut fns::RiGetGlobalShaderParamfFn {
         self.chain_sym(SymId::RiGetGlobalShaderParamf, handler as *const () as usize as isize, priority) as *mut fns::RiGetGlobalShaderParamfFn
     }
     pub unsafe fn install_ri_get_global_shader_parami(&mut self, handler: fns::RiGetGlobalShaderParamiFn) -> Option<fns::RiGetGlobalShaderParamiFn> {
         let t = self.install_sym(SymId::RiGetGlobalShaderParami, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiGetGlobalShaderParamiFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RiGetGlobalShaderParamiFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ri_get_global_shader_parami(&mut self, handler: fns::RiGetGlobalShaderParamiFn, priority: i32) -> *mut fns::RiGetGlobalShaderParamiFn {
         self.chain_sym(SymId::RiGetGlobalShaderParami, handler as *const () as usize as isize, priority) as *mut fns::RiGetGlobalShaderParamiFn
     }
     pub unsafe fn install_part_get_is_opaque(&mut self, handler: fns::PartGetIsOpaqueFn) -> Option<fns::PartGetIsOpaqueFn> {
         let t = self.install_sym(SymId::PartGetIsOpaque, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PartGetIsOpaqueFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PartGetIsOpaqueFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_part_get_is_opaque(&mut self, handler: fns::PartGetIsOpaqueFn, priority: i32) -> *mut fns::PartGetIsOpaqueFn {
         self.chain_sym(SymId::PartGetIsOpaque, handler as *const () as usize as isize, priority) as *mut fns::PartGetIsOpaqueFn
     }
     pub unsafe fn install_camera_follow_control(&mut self, handler: fns::CameraFollowControlFn) -> Option<fns::CameraFollowControlFn> {
         let t = self.install_sym(SymId::CameraFollowControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraFollowControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraFollowControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_camera_follow_control(&mut self, handler: fns::CameraFollowControlFn, priority: i32) -> *mut fns::CameraFollowControlFn {
         self.chain_sym(SymId::CameraFollowControl, handler as *const () as usize as isize, priority) as *mut fns::CameraFollowControlFn
     }
     pub unsafe fn install_camera_follow_ctor(&mut self, handler: fns::CameraFollowCtorFn) -> Option<fns::CameraFollowCtorFn> {
         let t = self.install_sym(SymId::CameraFollowCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraFollowCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraFollowCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_camera_follow_ctor(&mut self, handler: fns::CameraFollowCtorFn, priority: i32) -> *mut fns::CameraFollowCtorFn {
         self.chain_sym(SymId::CameraFollowCtor, handler as *const () as usize as isize, priority) as *mut fns::CameraFollowCtorFn
     }
     pub unsafe fn install_turn_camera(&mut self, handler: fns::TurnCameraFn) -> Option<fns::TurnCameraFn> {
         let t = self.install_sym(SymId::TurnCamera, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TurnCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TurnCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_turn_camera(&mut self, handler: fns::TurnCameraFn, priority: i32) -> *mut fns::TurnCameraFn {
         self.chain_sym(SymId::TurnCamera, handler as *const () as usize as isize, priority) as *mut fns::TurnCameraFn
     }
     pub unsafe fn install_tilt_camera(&mut self, handler: fns::TiltCameraFn) -> Option<fns::TiltCameraFn> {
         let t = self.install_sym(SymId::TiltCamera, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TiltCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TiltCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tilt_camera(&mut self, handler: fns::TiltCameraFn, priority: i32) -> *mut fns::TiltCameraFn {
         self.chain_sym(SymId::TiltCamera, handler as *const () as usize as isize, priority) as *mut fns::TiltCameraFn
     }
     pub unsafe fn install_update_drive_mode(&mut self, handler: fns::UpdateDriveModeFn) -> Option<fns::UpdateDriveModeFn> {
         let t = self.install_sym(SymId::UpdateDriveMode, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateDriveModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateDriveModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_update_drive_mode(&mut self, handler: fns::UpdateDriveModeFn, priority: i32) -> *mut fns::UpdateDriveModeFn {
         self.chain_sym(SymId::UpdateDriveMode, handler as *const () as usize as isize, priority) as *mut fns::UpdateDriveModeFn
     }
     pub unsafe fn install_walk_update_location(&mut self, handler: fns::WalkUpdateLocationFn) -> Option<fns::WalkUpdateLocationFn> {
         let t = self.install_sym(SymId::WalkUpdateLocation, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkUpdateLocationFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkUpdateLocationFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_walk_update_location(&mut self, handler: fns::WalkUpdateLocationFn, priority: i32) -> *mut fns::WalkUpdateLocationFn {
         self.chain_sym(SymId::WalkUpdateLocation, handler as *const () as usize as isize, priority) as *mut fns::WalkUpdateLocationFn
     }
     pub unsafe fn install_test_direct_line(&mut self, handler: fns::TestDirectLineFn) -> Option<fns::TestDirectLineFn> {
         let t = self.install_sym(SymId::TestDirectLine, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TestDirectLineFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TestDirectLineFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_test_direct_line(&mut self, handler: fns::TestDirectLineFn, priority: i32) -> *mut fns::TestDirectLineFn {
         self.chain_sym(SymId::TestDirectLine, handler as *const () as usize as isize, priority) as *mut fns::TestDirectLineFn
     }
     pub unsafe fn install_clear_line_of_sight_one_way(&mut self, handler: fns::ClearLineOfSightOneWayFn) -> Option<fns::ClearLineOfSightOneWayFn> {
         let t = self.install_sym(SymId::ClearLineOfSightOneWay, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ClearLineOfSightOneWayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ClearLineOfSightOneWayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_clear_line_of_sight_one_way(&mut self, handler: fns::ClearLineOfSightOneWayFn, priority: i32) -> *mut fns::ClearLineOfSightOneWayFn {
         self.chain_sym(SymId::ClearLineOfSightOneWay, handler as *const () as usize as isize, priority) as *mut fns::ClearLineOfSightOneWayFn
     }
     pub unsafe fn install_sdl_set_relative_mouse_mode(&mut self, handler: fns::SdlSetRelativeMouseModeFn) -> Option<fns::SdlSetRelativeMouseModeFn> {
         let t = self.install_sym(SymId::SdlSetRelativeMouseMode, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetRelativeMouseModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetRelativeMouseModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_set_relative_mouse_mode(&mut self, handler: fns::SdlSetRelativeMouseModeFn, priority: i32) -> *mut fns::SdlSetRelativeMouseModeFn {
         self.chain_sym(SymId::SdlSetRelativeMouseMode, handler as *const () as usize as isize, priority) as *mut fns::SdlSetRelativeMouseModeFn
     }
     pub unsafe fn install_sdl_warp_mouse_in_window(&mut self, handler: fns::SdlWarpMouseInWindowFn) -> Option<fns::SdlWarpMouseInWindowFn> {
         let t = self.install_sym(SymId::SdlWarpMouseInWindow, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlWarpMouseInWindowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlWarpMouseInWindowFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_warp_mouse_in_window(&mut self, handler: fns::SdlWarpMouseInWindowFn, priority: i32) -> *mut fns::SdlWarpMouseInWindowFn {
         self.chain_sym(SymId::SdlWarpMouseInWindow, handler as *const () as usize as isize, priority) as *mut fns::SdlWarpMouseInWindowFn
     }
     pub unsafe fn install_sdl_show_cursor(&mut self, handler: fns::SdlShowCursorFn) -> Option<fns::SdlShowCursorFn> {
         let t = self.install_sym(SymId::SdlShowCursor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlShowCursorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlShowCursorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_show_cursor(&mut self, handler: fns::SdlShowCursorFn, priority: i32) -> *mut fns::SdlShowCursorFn {
         self.chain_sym(SymId::SdlShowCursor, handler as *const () as usize as isize, priority) as *mut fns::SdlShowCursorFn
     }
     pub unsafe fn install_sdl_set_window_grab(&mut self, handler: fns::SdlSetWindowGrabFn) -> Option<fns::SdlSetWindowGrabFn> {
         let t = self.install_sym(SymId::SdlSetWindowGrab, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetWindowGrabFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlSetWindowGrabFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_set_window_grab(&mut self, handler: fns::SdlSetWindowGrabFn, priority: i32) -> *mut fns::SdlSetWindowGrabFn {
         self.chain_sym(SymId::SdlSetWindowGrab, handler as *const () as usize as isize, priority) as *mut fns::SdlSetWindowGrabFn
     }
     pub unsafe fn install_sdl_get_window_grab(&mut self, handler: fns::SdlGetWindowGrabFn) -> Option<fns::SdlGetWindowGrabFn> {
         let t = self.install_sym(SymId::SdlGetWindowGrab, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetWindowGrabFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetWindowGrabFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sdl_get_window_grab(&mut self, handler: fns::SdlGetWindowGrabFn, priority: i32) -> *mut fns::SdlGetWindowGrabFn {
         self.chain_sym(SymId::SdlGetWindowGrab, handler as *const () as usize as isize, priority) as *mut fns::SdlGetWindowGrabFn
     }
     pub unsafe fn install_gui_in_game_toggle_off(&mut self, handler: fns::GuiInGameToggleOffFn) -> Option<fns::GuiInGameToggleOffFn> {
         let t = self.install_sym(SymId::GuiInGameToggleOff, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiInGameToggleOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiInGameToggleOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_in_game_toggle_off(&mut self, handler: fns::GuiInGameToggleOffFn, priority: i32) -> *mut fns::GuiInGameToggleOffFn {
         self.chain_sym(SymId::GuiInGameToggleOff, handler as *const () as usize as isize, priority) as *mut fns::GuiInGameToggleOffFn
     }
     pub unsafe fn install_gui_in_game_un_toggle_off(&mut self, handler: fns::GuiInGameUnToggleOffFn) -> Option<fns::GuiInGameUnToggleOffFn> {
         let t = self.install_sym(SymId::GuiInGameUnToggleOff, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiInGameUnToggleOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiInGameUnToggleOffFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_in_game_un_toggle_off(&mut self, handler: fns::GuiInGameUnToggleOffFn, priority: i32) -> *mut fns::GuiInGameUnToggleOffFn {
         self.chain_sym(SymId::GuiInGameUnToggleOff, handler as *const () as usize as isize, priority) as *mut fns::GuiInGameUnToggleOffFn
     }
     pub unsafe fn install_update_look_at(&mut self, handler: fns::UpdateLookAtFn) -> Option<fns::UpdateLookAtFn> {
         let t = self.install_sym(SymId::UpdateLookAt, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateLookAtFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateLookAtFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_update_look_at(&mut self, handler: fns::UpdateLookAtFn, priority: i32) -> *mut fns::UpdateLookAtFn {
         self.chain_sym(SymId::UpdateLookAt, handler as *const () as usize as isize, priority) as *mut fns::UpdateLookAtFn
     }
     pub unsafe fn install_play_footstep(&mut self, handler: fns::PlayFootstepFn) -> Option<fns::PlayFootstepFn> {
         let t = self.install_sym(SymId::PlayFootstep, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlayFootstepFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlayFootstepFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_play_footstep(&mut self, handler: fns::PlayFootstepFn, priority: i32) -> *mut fns::PlayFootstepFn {
         self.chain_sym(SymId::PlayFootstep, handler as *const () as usize as isize, priority) as *mut fns::PlayFootstepFn
     }
     pub unsafe fn install_begin_look_at_animate(&mut self, handler: fns::BeginLookAtAnimateFn) -> Option<fns::BeginLookAtAnimateFn> {
         let t = self.install_sym(SymId::BeginLookAtAnimate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::BeginLookAtAnimateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::BeginLookAtAnimateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_begin_look_at_animate(&mut self, handler: fns::BeginLookAtAnimateFn, priority: i32) -> *mut fns::BeginLookAtAnimateFn {
         self.chain_sym(SymId::BeginLookAtAnimate, handler as *const () as usize as isize, priority) as *mut fns::BeginLookAtAnimateFn
     }
     pub unsafe fn install_look_at_control(&mut self, handler: fns::LookAtControlFn) -> Option<fns::LookAtControlFn> {
         let t = self.install_sym(SymId::LookAtControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LookAtControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LookAtControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_look_at_control(&mut self, handler: fns::LookAtControlFn, priority: i32) -> *mut fns::LookAtControlFn {
         self.chain_sym(SymId::LookAtControl, handler as *const () as usize as isize, priority) as *mut fns::LookAtControlFn
     }
     pub unsafe fn install_gob_animate(&mut self, handler: fns::GobAnimateFn) -> Option<fns::GobAnimateFn> {
         let t = self.install_sym(SymId::GobAnimate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GobAnimateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GobAnimateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gob_animate(&mut self, handler: fns::GobAnimateFn, priority: i32) -> *mut fns::GobAnimateFn {
         self.chain_sym(SymId::GobAnimate, handler as *const () as usize as isize, priority) as *mut fns::GobAnimateFn
     }
     pub unsafe fn install_animate_hierarchy(&mut self, handler: fns::AnimateHierarchyFn) -> Option<fns::AnimateHierarchyFn> {
         let t = self.install_sym(SymId::AnimateHierarchy, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AnimateHierarchyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AnimateHierarchyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_animate_hierarchy(&mut self, handler: fns::AnimateHierarchyFn, priority: i32) -> *mut fns::AnimateHierarchyFn {
         self.chain_sym(SymId::AnimateHierarchy, handler as *const () as usize as isize, priority) as *mut fns::AnimateHierarchyFn
     }
     pub unsafe fn install_ctrl_get_quaternion(&mut self, handler: fns::CtrlGetQuaternionFn) -> Option<fns::CtrlGetQuaternionFn> {
         let t = self.install_sym(SymId::CtrlGetQuaternion, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CtrlGetQuaternionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CtrlGetQuaternionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ctrl_get_quaternion(&mut self, handler: fns::CtrlGetQuaternionFn, priority: i32) -> *mut fns::CtrlGetQuaternionFn {
         self.chain_sym(SymId::CtrlGetQuaternion, handler as *const () as usize as isize, priority) as *mut fns::CtrlGetQuaternionFn
     }
     pub unsafe fn install_ctrl_get_vector(&mut self, handler: fns::CtrlGetVectorFn) -> Option<fns::CtrlGetVectorFn> {
         let t = self.install_sym(SymId::CtrlGetVector, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CtrlGetVectorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CtrlGetVectorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ctrl_get_vector(&mut self, handler: fns::CtrlGetVectorFn, priority: i32) -> *mut fns::CtrlGetVectorFn {
         self.chain_sym(SymId::CtrlGetVector, handler as *const () as usize as isize, priority) as *mut fns::CtrlGetVectorFn
     }
     pub unsafe fn install_spawn_hit_visuals(&mut self, handler: fns::SpawnHitVisualsFn) -> Option<fns::SpawnHitVisualsFn> {
         let t = self.install_sym(SymId::SpawnHitVisuals, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpawnHitVisualsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpawnHitVisualsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_spawn_hit_visuals(&mut self, handler: fns::SpawnHitVisualsFn, priority: i32) -> *mut fns::SpawnHitVisualsFn {
         self.chain_sym(SymId::SpawnHitVisuals, handler as *const () as usize as isize, priority) as *mut fns::SpawnHitVisualsFn
     }
     pub unsafe fn install_aur_texture_get(&mut self, handler: fns::AurTextureGetFn) -> Option<fns::AurTextureGetFn> {
         let t = self.install_sym(SymId::AurTextureGet, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_get(&mut self, handler: fns::AurTextureGetFn, priority: i32) -> *mut fns::AurTextureGetFn {
         self.chain_sym(SymId::AurTextureGet, handler as *const () as usize as isize, priority) as *mut fns::AurTextureGetFn
     }
     pub unsafe fn install_aur_texture_get_tid(&mut self, handler: fns::AurTextureGetTIDFn) -> Option<fns::AurTextureGetTIDFn> {
         let t = self.install_sym(SymId::AurTextureGetTID, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureGetTIDFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureGetTIDFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_get_tid(&mut self, handler: fns::AurTextureGetTIDFn, priority: i32) -> *mut fns::AurTextureGetTIDFn {
         self.chain_sym(SymId::AurTextureGetTID, handler as *const () as usize as isize, priority) as *mut fns::AurTextureGetTIDFn
     }
     pub unsafe fn install_res_man_exists(&mut self, handler: fns::ResManExistsFn) -> Option<fns::ResManExistsFn> {
         let t = self.install_sym(SymId::ResManExists, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManExistsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManExistsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_exists(&mut self, handler: fns::ResManExistsFn, priority: i32) -> *mut fns::ResManExistsFn {
         self.chain_sym(SymId::ResManExists, handler as *const () as usize as isize, priority) as *mut fns::ResManExistsFn
     }
     pub unsafe fn install_res_man_get_res_object(&mut self, handler: fns::ResManGetResObjectFn) -> Option<fns::ResManGetResObjectFn> {
         let t = self.install_sym(SymId::ResManGetResObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManGetResObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManGetResObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_get_res_object(&mut self, handler: fns::ResManGetResObjectFn, priority: i32) -> *mut fns::ResManGetResObjectFn {
         self.chain_sym(SymId::ResManGetResObject, handler as *const () as usize as isize, priority) as *mut fns::ResManGetResObjectFn
     }
     pub unsafe fn install_res_man_set_res_object(&mut self, handler: fns::ResManSetResObjectFn) -> Option<fns::ResManSetResObjectFn> {
         let t = self.install_sym(SymId::ResManSetResObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManSetResObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManSetResObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_set_res_object(&mut self, handler: fns::ResManSetResObjectFn, priority: i32) -> *mut fns::ResManSetResObjectFn {
         self.chain_sym(SymId::ResManSetResObject, handler as *const () as usize as isize, priority) as *mut fns::ResManSetResObjectFn
     }
     pub unsafe fn install_res_man_demand(&mut self, handler: fns::ResManDemandFn) -> Option<fns::ResManDemandFn> {
         let t = self.install_sym(SymId::ResManDemand, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManDemandFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManDemandFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_demand(&mut self, handler: fns::ResManDemandFn, priority: i32) -> *mut fns::ResManDemandFn {
         self.chain_sym(SymId::ResManDemand, handler as *const () as usize as isize, priority) as *mut fns::ResManDemandFn
     }
     pub unsafe fn install_res_man_get_key_entry(&mut self, handler: fns::ResManGetKeyEntryFn) -> Option<fns::ResManGetKeyEntryFn> {
         let t = self.install_sym(SymId::ResManGetKeyEntry, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManGetKeyEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManGetKeyEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_get_key_entry(&mut self, handler: fns::ResManGetKeyEntryFn, priority: i32) -> *mut fns::ResManGetKeyEntryFn {
         self.chain_sym(SymId::ResManGetKeyEntry, handler as *const () as usize as isize, priority) as *mut fns::ResManGetKeyEntryFn
     }
     pub unsafe fn install_res_man_get_res_of_type(&mut self, handler: fns::ResManGetResOfTypeFn) -> Option<fns::ResManGetResOfTypeFn> {
         let t = self.install_sym(SymId::ResManGetResOfType, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManGetResOfTypeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManGetResOfTypeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_get_res_of_type(&mut self, handler: fns::ResManGetResOfTypeFn, priority: i32) -> *mut fns::ResManGetResOfTypeFn {
         self.chain_sym(SymId::ResManGetResOfType, handler as *const () as usize as isize, priority) as *mut fns::ResManGetResOfTypeFn
     }
     pub unsafe fn install_exo_string_list_count(&mut self, handler: fns::ExoStringListCountFn) -> Option<fns::ExoStringListCountFn> {
         let t = self.install_sym(SymId::ExoStringListCount, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringListCountFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringListCountFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_string_list_count(&mut self, handler: fns::ExoStringListCountFn, priority: i32) -> *mut fns::ExoStringListCountFn {
         self.chain_sym(SymId::ExoStringListCount, handler as *const () as usize as isize, priority) as *mut fns::ExoStringListCountFn
     }
     pub unsafe fn install_exo_string_list_get(&mut self, handler: fns::ExoStringListGetFn) -> Option<fns::ExoStringListGetFn> {
         let t = self.install_sym(SymId::ExoStringListGet, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringListGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringListGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_string_list_get(&mut self, handler: fns::ExoStringListGetFn, priority: i32) -> *mut fns::ExoStringListGetFn {
         self.chain_sym(SymId::ExoStringListGet, handler as *const () as usize as isize, priority) as *mut fns::ExoStringListGetFn
     }
     pub unsafe fn install_exo_string_list_dtor(&mut self, handler: fns::ExoStringListDtorFn) -> Option<fns::ExoStringListDtorFn> {
         let t = self.install_sym(SymId::ExoStringListDtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringListDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoStringListDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_string_list_dtor(&mut self, handler: fns::ExoStringListDtorFn, priority: i32) -> *mut fns::ExoStringListDtorFn {
         self.chain_sym(SymId::ExoStringListDtor, handler as *const () as usize as isize, priority) as *mut fns::ExoStringListDtorFn
     }
     pub unsafe fn install_alias_get_path(&mut self, handler: fns::AliasGetPathFn) -> Option<fns::AliasGetPathFn> {
         let t = self.install_sym(SymId::AliasGetPath, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AliasGetPathFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AliasGetPathFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_alias_get_path(&mut self, handler: fns::AliasGetPathFn, priority: i32) -> *mut fns::AliasGetPathFn {
         self.chain_sym(SymId::AliasGetPath, handler as *const () as usize as isize, priority) as *mut fns::AliasGetPathFn
     }
     pub unsafe fn install_aur_get_image_wrapper(&mut self, handler: fns::AurGetImageWrapperFn) -> Option<fns::AurGetImageWrapperFn> {
         let t = self.install_sym(SymId::AurGetImageWrapper, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurGetImageWrapperFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurGetImageWrapperFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_get_image_wrapper(&mut self, handler: fns::AurGetImageWrapperFn, priority: i32) -> *mut fns::AurGetImageWrapperFn {
         self.chain_sym(SymId::AurGetImageWrapper, handler as *const () as usize as isize, priority) as *mut fns::AurGetImageWrapperFn
     }
     pub unsafe fn install_tga_serviced(&mut self, handler: fns::TgaServicedFn) -> Option<fns::TgaServicedFn> {
         let t = self.install_sym(SymId::TgaServiced, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TgaServicedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TgaServicedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tga_serviced(&mut self, handler: fns::TgaServicedFn, priority: i32) -> *mut fns::TgaServicedFn {
         self.chain_sym(SymId::TgaServiced, handler as *const () as usize as isize, priority) as *mut fns::TgaServicedFn
     }
     pub unsafe fn install_image_decode(&mut self, handler: fns::ImageDecodeFn) -> Option<fns::ImageDecodeFn> {
         let t = self.install_sym(SymId::ImageDecode, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ImageDecodeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ImageDecodeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_image_decode(&mut self, handler: fns::ImageDecodeFn, priority: i32) -> *mut fns::ImageDecodeFn {
         self.chain_sym(SymId::ImageDecode, handler as *const () as usize as isize, priority) as *mut fns::ImageDecodeFn
     }
     pub unsafe fn install_nk_scrollbar_behavior(&mut self, handler: fns::NkScrollbarBehaviorFn) -> Option<fns::NkScrollbarBehaviorFn> {
         let t = self.install_sym(SymId::NkScrollbarBehavior, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkScrollbarBehaviorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkScrollbarBehaviorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_scrollbar_behavior(&mut self, handler: fns::NkScrollbarBehaviorFn, priority: i32) -> *mut fns::NkScrollbarBehaviorFn {
         self.chain_sym(SymId::NkScrollbarBehavior, handler as *const () as usize as isize, priority) as *mut fns::NkScrollbarBehaviorFn
     }
     pub unsafe fn install_nk_draw_scrollbar(&mut self, handler: fns::NkDrawScrollbarFn) -> Option<fns::NkDrawScrollbarFn> {
         let t = self.install_sym(SymId::NkDrawScrollbar, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkDrawScrollbarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkDrawScrollbarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_draw_scrollbar(&mut self, handler: fns::NkDrawScrollbarFn, priority: i32) -> *mut fns::NkDrawScrollbarFn {
         self.chain_sym(SymId::NkDrawScrollbar, handler as *const () as usize as isize, priority) as *mut fns::NkDrawScrollbarFn
     }
     pub unsafe fn install_aur_get_layered_raster_wrapper(&mut self, handler: fns::AurGetLayeredRasterWrapperFn) -> Option<fns::AurGetLayeredRasterWrapperFn> {
         let t = self.install_sym(SymId::AurGetLayeredRasterWrapper, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurGetLayeredRasterWrapperFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurGetLayeredRasterWrapperFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_get_layered_raster_wrapper(&mut self, handler: fns::AurGetLayeredRasterWrapperFn, priority: i32) -> *mut fns::AurGetLayeredRasterWrapperFn {
         self.chain_sym(SymId::AurGetLayeredRasterWrapper, handler as *const () as usize as isize, priority) as *mut fns::AurGetLayeredRasterWrapperFn
     }
     pub unsafe fn install_nk_load_img(&mut self, handler: fns::NkLoadImgFn) -> Option<fns::NkLoadImgFn> {
         let t = self.install_sym(SymId::NkLoadImg, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkLoadImgFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkLoadImgFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_load_img(&mut self, handler: fns::NkLoadImgFn, priority: i32) -> *mut fns::NkLoadImgFn {
         self.chain_sym(SymId::NkLoadImg, handler as *const () as usize as isize, priority) as *mut fns::NkLoadImgFn
     }
     pub unsafe fn install_nk_font_text_width(&mut self, handler: fns::NkFontTextWidthFn) -> Option<fns::NkFontTextWidthFn> {
         let t = self.install_sym(SymId::NkFontTextWidth, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkFontTextWidthFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkFontTextWidthFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_font_text_width(&mut self, handler: fns::NkFontTextWidthFn, priority: i32) -> *mut fns::NkFontTextWidthFn {
         self.chain_sym(SymId::NkFontTextWidth, handler as *const () as usize as isize, priority) as *mut fns::NkFontTextWidthFn
     }
     pub unsafe fn install_nk_draw_list_add_text(&mut self, handler: fns::NkDrawListAddTextFn) -> Option<fns::NkDrawListAddTextFn> {
         let t = self.install_sym(SymId::NkDrawListAddText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkDrawListAddTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkDrawListAddTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_draw_list_add_text(&mut self, handler: fns::NkDrawListAddTextFn, priority: i32) -> *mut fns::NkDrawListAddTextFn {
         self.chain_sym(SymId::NkDrawListAddText, handler as *const () as usize as isize, priority) as *mut fns::NkDrawListAddTextFn
     }
     pub unsafe fn install_nk_edit_buffer(&mut self, handler: fns::NkEditBufferFn) -> Option<fns::NkEditBufferFn> {
         let t = self.install_sym(SymId::NkEditBuffer, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkEditBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkEditBufferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nk_edit_buffer(&mut self, handler: fns::NkEditBufferFn, priority: i32) -> *mut fns::NkEditBufferFn {
         self.chain_sym(SymId::NkEditBuffer, handler as *const () as usize as isize, priority) as *mut fns::NkEditBufferFn
     }
     pub unsafe fn install_nui_text_widget_draw(&mut self, handler: fns::NuiTextWidgetDrawFn) -> Option<fns::NuiTextWidgetDrawFn> {
         let t = self.install_sym(SymId::NuiTextWidgetDraw, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiTextWidgetDrawFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiTextWidgetDrawFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_text_widget_draw(&mut self, handler: fns::NuiTextWidgetDrawFn, priority: i32) -> *mut fns::NuiTextWidgetDrawFn {
         self.chain_sym(SymId::NuiTextWidgetDraw, handler as *const () as usize as isize, priority) as *mut fns::NuiTextWidgetDrawFn
     }
     pub unsafe fn install_data_block_from_base64(&mut self, handler: fns::DataBlockFromBase64Fn) -> Option<fns::DataBlockFromBase64Fn> {
         let t = self.install_sym(SymId::DataBlockFromBase64, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::DataBlockFromBase64Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::DataBlockFromBase64Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_data_block_from_base64(&mut self, handler: fns::DataBlockFromBase64Fn, priority: i32) -> *mut fns::DataBlockFromBase64Fn {
         self.chain_sym(SymId::DataBlockFromBase64, handler as *const () as usize as isize, priority) as *mut fns::DataBlockFromBase64Fn
     }
     pub unsafe fn install_nwc_create_item(&mut self, handler: fns::NwcCreateItemFn) -> Option<fns::NwcCreateItemFn> {
         let t = self.install_sym(SymId::NwcCreateItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreateItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreateItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nwc_create_item(&mut self, handler: fns::NwcCreateItemFn, priority: i32) -> *mut fns::NwcCreateItemFn {
         self.chain_sym(SymId::NwcCreateItem, handler as *const () as usize as isize, priority) as *mut fns::NwcCreateItemFn
     }
     pub unsafe fn install_nwc_creature_ctor(&mut self, handler: fns::NwcCreatureCtorFn) -> Option<fns::NwcCreatureCtorFn> {
         let t = self.install_sym(SymId::NwcCreatureCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreatureCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreatureCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nwc_creature_ctor(&mut self, handler: fns::NwcCreatureCtorFn, priority: i32) -> *mut fns::NwcCreatureCtorFn {
         self.chain_sym(SymId::NwcCreatureCtor, handler as *const () as usize as isize, priority) as *mut fns::NwcCreatureCtorFn
     }
     pub unsafe fn install_nwc_creature_set_appearance(&mut self, handler: fns::NwcCreatureSetAppearanceFn) -> Option<fns::NwcCreatureSetAppearanceFn> {
         let t = self.install_sym(SymId::NwcCreatureSetAppearance, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreatureSetAppearanceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreatureSetAppearanceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nwc_creature_set_appearance(&mut self, handler: fns::NwcCreatureSetAppearanceFn, priority: i32) -> *mut fns::NwcCreatureSetAppearanceFn {
         self.chain_sym(SymId::NwcCreatureSetAppearance, handler as *const () as usize as isize, priority) as *mut fns::NwcCreatureSetAppearanceFn
     }
     pub unsafe fn install_nwc_creature_equip(&mut self, handler: fns::NwcCreatureEquipFn) -> Option<fns::NwcCreatureEquipFn> {
         let t = self.install_sym(SymId::NwcCreatureEquip, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreatureEquipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NwcCreatureEquipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nwc_creature_equip(&mut self, handler: fns::NwcCreatureEquipFn, priority: i32) -> *mut fns::NwcCreatureEquipFn {
         self.chain_sym(SymId::NwcCreatureEquip, handler as *const () as usize as isize, priority) as *mut fns::NwcCreatureEquipFn
     }
     pub unsafe fn install_obj_add_visual_effect(&mut self, handler: fns::ObjAddVisualEffectFn) -> Option<fns::ObjAddVisualEffectFn> {
         let t = self.install_sym(SymId::ObjAddVisualEffect, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjAddVisualEffectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjAddVisualEffectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_obj_add_visual_effect(&mut self, handler: fns::ObjAddVisualEffectFn, priority: i32) -> *mut fns::ObjAddVisualEffectFn {
         self.chain_sym(SymId::ObjAddVisualEffect, handler as *const () as usize as isize, priority) as *mut fns::ObjAddVisualEffectFn
     }
     pub unsafe fn install_obj_kill_all_visual_effects(&mut self, handler: fns::ObjKillAllVisualEffectsFn) -> Option<fns::ObjKillAllVisualEffectsFn> {
         let t = self.install_sym(SymId::ObjKillAllVisualEffects, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjKillAllVisualEffectsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjKillAllVisualEffectsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_obj_kill_all_visual_effects(&mut self, handler: fns::ObjKillAllVisualEffectsFn, priority: i32) -> *mut fns::ObjKillAllVisualEffectsFn {
         self.chain_sym(SymId::ObjKillAllVisualEffects, handler as *const () as usize as isize, priority) as *mut fns::ObjKillAllVisualEffectsFn
     }
     pub unsafe fn install_transform_copy(&mut self, handler: fns::TransformCopyFn) -> Option<fns::TransformCopyFn> {
         let t = self.install_sym(SymId::TransformCopy, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TransformCopyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TransformCopyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_transform_copy(&mut self, handler: fns::TransformCopyFn, priority: i32) -> *mut fns::TransformCopyFn {
         self.chain_sym(SymId::TransformCopy, handler as *const () as usize as isize, priority) as *mut fns::TransformCopyFn
     }
     pub unsafe fn install_exo_sound_play3_d_one_shot(&mut self, handler: fns::ExoSoundPlay3DOneShotFn) -> Option<fns::ExoSoundPlay3DOneShotFn> {
         let t = self.install_sym(SymId::ExoSoundPlay3DOneShot, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoSoundPlay3DOneShotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoSoundPlay3DOneShotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_sound_play3_d_one_shot(&mut self, handler: fns::ExoSoundPlay3DOneShotFn, priority: i32) -> *mut fns::ExoSoundPlay3DOneShotFn {
         self.chain_sym(SymId::ExoSoundPlay3DOneShot, handler as *const () as usize as isize, priority) as *mut fns::ExoSoundPlay3DOneShotFn
     }
     pub unsafe fn install_exo_sound_source_play(&mut self, handler: fns::ExoSoundSourcePlayFn) -> Option<fns::ExoSoundSourcePlayFn> {
         let t = self.install_sym(SymId::ExoSoundSourcePlay, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoSoundSourcePlayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoSoundSourcePlayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_exo_sound_source_play(&mut self, handler: fns::ExoSoundSourcePlayFn, priority: i32) -> *mut fns::ExoSoundSourcePlayFn {
         self.chain_sym(SymId::ExoSoundSourcePlay, handler as *const () as usize as isize, priority) as *mut fns::ExoSoundSourcePlayFn
     }
     pub unsafe fn install_obj_set_fade_state(&mut self, handler: fns::ObjSetFadeStateFn) -> Option<fns::ObjSetFadeStateFn> {
         let t = self.install_sym(SymId::ObjSetFadeState, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjSetFadeStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjSetFadeStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_obj_set_fade_state(&mut self, handler: fns::ObjSetFadeStateFn, priority: i32) -> *mut fns::ObjSetFadeStateFn {
         self.chain_sym(SymId::ObjSetFadeState, handler as *const () as usize as isize, priority) as *mut fns::ObjSetFadeStateFn
     }
     pub unsafe fn install_obj_set_material_param_list(&mut self, handler: fns::ObjSetMaterialParamListFn) -> Option<fns::ObjSetMaterialParamListFn> {
         let t = self.install_sym(SymId::ObjSetMaterialParamList, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjSetMaterialParamListFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjSetMaterialParamListFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_obj_set_material_param_list(&mut self, handler: fns::ObjSetMaterialParamListFn, priority: i32) -> *mut fns::ObjSetMaterialParamListFn {
         self.chain_sym(SymId::ObjSetMaterialParamList, handler as *const () as usize as isize, priority) as *mut fns::ObjSetMaterialParamListFn
     }
     pub unsafe fn install_get_game_object_array(&mut self, handler: fns::GetGameObjectArrayFn) -> Option<fns::GetGameObjectArrayFn> {
         let t = self.install_sym(SymId::GetGameObjectArray, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGameObjectArrayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGameObjectArrayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_game_object_array(&mut self, handler: fns::GetGameObjectArrayFn, priority: i32) -> *mut fns::GetGameObjectArrayFn {
         self.chain_sym(SymId::GetGameObjectArray, handler as *const () as usize as isize, priority) as *mut fns::GetGameObjectArrayFn
     }
     pub unsafe fn install_get_client_ai_master(&mut self, handler: fns::GetClientAIMasterFn) -> Option<fns::GetClientAIMasterFn> {
         let t = self.install_sym(SymId::GetClientAIMaster, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetClientAIMasterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetClientAIMasterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_client_ai_master(&mut self, handler: fns::GetClientAIMasterFn, priority: i32) -> *mut fns::GetClientAIMasterFn {
         self.chain_sym(SymId::GetClientAIMaster, handler as *const () as usize as isize, priority) as *mut fns::GetClientAIMasterFn
     }
     pub unsafe fn install_ai_master_add_object(&mut self, handler: fns::AiMasterAddObjectFn) -> Option<fns::AiMasterAddObjectFn> {
         let t = self.install_sym(SymId::AiMasterAddObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AiMasterAddObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AiMasterAddObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ai_master_add_object(&mut self, handler: fns::AiMasterAddObjectFn, priority: i32) -> *mut fns::AiMasterAddObjectFn {
         self.chain_sym(SymId::AiMasterAddObject, handler as *const () as usize as isize, priority) as *mut fns::AiMasterAddObjectFn
     }
     pub unsafe fn install_game_object_array_add(&mut self, handler: fns::GameObjectArrayAddFn) -> Option<fns::GameObjectArrayAddFn> {
         let t = self.install_sym(SymId::GameObjectArrayAdd, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayAddFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayAddFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_game_object_array_add(&mut self, handler: fns::GameObjectArrayAddFn, priority: i32) -> *mut fns::GameObjectArrayAddFn {
         self.chain_sym(SymId::GameObjectArrayAdd, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayAddFn
     }
     pub unsafe fn install_game_object_array_delete(&mut self, handler: fns::GameObjectArrayDeleteFn) -> Option<fns::GameObjectArrayDeleteFn> {
         let t = self.install_sym(SymId::GameObjectArrayDelete, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_game_object_array_delete(&mut self, handler: fns::GameObjectArrayDeleteFn, priority: i32) -> *mut fns::GameObjectArrayDeleteFn {
         self.chain_sym(SymId::GameObjectArrayDelete, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayDeleteFn
     }
     pub unsafe fn install_gui_viewport_ctor(&mut self, handler: fns::GuiViewportCtorFn) -> Option<fns::GuiViewportCtorFn> {
         let t = self.install_sym(SymId::GuiViewportCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_viewport_ctor(&mut self, handler: fns::GuiViewportCtorFn, priority: i32) -> *mut fns::GuiViewportCtorFn {
         self.chain_sym(SymId::GuiViewportCtor, handler as *const () as usize as isize, priority) as *mut fns::GuiViewportCtorFn
     }
     pub unsafe fn install_gui_viewport_dtor(&mut self, handler: fns::GuiViewportDtorFn) -> Option<fns::GuiViewportDtorFn> {
         let t = self.install_sym(SymId::GuiViewportDtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_viewport_dtor(&mut self, handler: fns::GuiViewportDtorFn, priority: i32) -> *mut fns::GuiViewportDtorFn {
         self.chain_sym(SymId::GuiViewportDtor, handler as *const () as usize as isize, priority) as *mut fns::GuiViewportDtorFn
     }
     pub unsafe fn install_gui_viewport_enable(&mut self, handler: fns::GuiViewportEnableFn) -> Option<fns::GuiViewportEnableFn> {
         let t = self.install_sym(SymId::GuiViewportEnable, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportEnableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportEnableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_viewport_enable(&mut self, handler: fns::GuiViewportEnableFn, priority: i32) -> *mut fns::GuiViewportEnableFn {
         self.chain_sym(SymId::GuiViewportEnable, handler as *const () as usize as isize, priority) as *mut fns::GuiViewportEnableFn
     }
     pub unsafe fn install_gui_viewport_disable(&mut self, handler: fns::GuiViewportDisableFn) -> Option<fns::GuiViewportDisableFn> {
         let t = self.install_sym(SymId::GuiViewportDisable, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportDisableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportDisableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_viewport_disable(&mut self, handler: fns::GuiViewportDisableFn, priority: i32) -> *mut fns::GuiViewportDisableFn {
         self.chain_sym(SymId::GuiViewportDisable, handler as *const () as usize as isize, priority) as *mut fns::GuiViewportDisableFn
     }
     pub unsafe fn install_gui_viewport_set_viewport(&mut self, handler: fns::GuiViewportSetViewportFn) -> Option<fns::GuiViewportSetViewportFn> {
         let t = self.install_sym(SymId::GuiViewportSetViewport, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportSetViewportFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportSetViewportFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_viewport_set_viewport(&mut self, handler: fns::GuiViewportSetViewportFn, priority: i32) -> *mut fns::GuiViewportSetViewportFn {
         self.chain_sym(SymId::GuiViewportSetViewport, handler as *const () as usize as isize, priority) as *mut fns::GuiViewportSetViewportFn
     }
     pub unsafe fn install_gui_viewport_take_model(&mut self, handler: fns::GuiViewportTakeModelFn) -> Option<fns::GuiViewportTakeModelFn> {
         let t = self.install_sym(SymId::GuiViewportTakeModel, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportTakeModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportTakeModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_viewport_take_model(&mut self, handler: fns::GuiViewportTakeModelFn, priority: i32) -> *mut fns::GuiViewportTakeModelFn {
         self.chain_sym(SymId::GuiViewportTakeModel, handler as *const () as usize as isize, priority) as *mut fns::GuiViewportTakeModelFn
     }
     pub unsafe fn install_gui_viewport_get_camera(&mut self, handler: fns::GuiViewportGetCameraFn) -> Option<fns::GuiViewportGetCameraFn> {
         let t = self.install_sym(SymId::GuiViewportGetCamera, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportGetCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiViewportGetCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_viewport_get_camera(&mut self, handler: fns::GuiViewportGetCameraFn, priority: i32) -> *mut fns::GuiViewportGetCameraFn {
         self.chain_sym(SymId::GuiViewportGetCamera, handler as *const () as usize as isize, priority) as *mut fns::GuiViewportGetCameraFn
     }
     pub unsafe fn install_new_aur_object(&mut self, handler: fns::NewAurObjectFn) -> Option<fns::NewAurObjectFn> {
         let t = self.install_sym(SymId::NewAurObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NewAurObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NewAurObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_new_aur_object(&mut self, handler: fns::NewAurObjectFn, priority: i32) -> *mut fns::NewAurObjectFn {
         self.chain_sym(SymId::NewAurObject, handler as *const () as usize as isize, priority) as *mut fns::NewAurObjectFn
     }
     pub unsafe fn install_kiwi_substitute(&mut self, handler: fns::KiwiSubstituteFn) -> Option<fns::KiwiSubstituteFn> {
         let t = self.install_sym(SymId::KiwiSubstitute, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiSubstituteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiSubstituteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_kiwi_substitute(&mut self, handler: fns::KiwiSubstituteFn, priority: i32) -> *mut fns::KiwiSubstituteFn {
         self.chain_sym(SymId::KiwiSubstitute, handler as *const () as usize as isize, priority) as *mut fns::KiwiSubstituteFn
     }
     pub unsafe fn install_kiwi_optimize(&mut self, handler: fns::KiwiOptimizeFn) -> Option<fns::KiwiOptimizeFn> {
         let t = self.install_sym(SymId::KiwiOptimize, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiOptimizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiOptimizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_kiwi_optimize(&mut self, handler: fns::KiwiOptimizeFn, priority: i32) -> *mut fns::KiwiOptimizeFn {
         self.chain_sym(SymId::KiwiOptimize, handler as *const () as usize as isize, priority) as *mut fns::KiwiOptimizeFn
     }
     pub unsafe fn install_report_crash_to_user(&mut self, handler: fns::ReportCrashToUserFn) -> Option<fns::ReportCrashToUserFn> {
         let t = self.install_sym(SymId::ReportCrashToUser, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ReportCrashToUserFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ReportCrashToUserFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_report_crash_to_user(&mut self, handler: fns::ReportCrashToUserFn, priority: i32) -> *mut fns::ReportCrashToUserFn {
         self.chain_sym(SymId::ReportCrashToUser, handler as *const () as usize as isize, priority) as *mut fns::ReportCrashToUserFn
     }
     pub unsafe fn install_crash_handler_expose(&mut self, handler: fns::CrashHandlerExposeFn) -> Option<fns::CrashHandlerExposeFn> {
         let t = self.install_sym(SymId::CrashHandlerExpose, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrashHandlerExposeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrashHandlerExposeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_crash_handler_expose(&mut self, handler: fns::CrashHandlerExposeFn, priority: i32) -> *mut fns::CrashHandlerExposeFn {
         self.chain_sym(SymId::CrashHandlerExpose, handler as *const () as usize as isize, priority) as *mut fns::CrashHandlerExposeFn
     }
     pub unsafe fn install_crash_handler_linux(&mut self, handler: fns::CrashHandlerLinuxFn) -> Option<fns::CrashHandlerLinuxFn> {
         let t = self.install_sym(SymId::CrashHandlerLinux, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrashHandlerLinuxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrashHandlerLinuxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_crash_handler_linux(&mut self, handler: fns::CrashHandlerLinuxFn, priority: i32) -> *mut fns::CrashHandlerLinuxFn {
         self.chain_sym(SymId::CrashHandlerLinux, handler as *const () as usize as isize, priority) as *mut fns::CrashHandlerLinuxFn
     }
     pub unsafe fn install_nui_handle_error(&mut self, handler: fns::NuiHandleErrorFn) -> Option<fns::NuiHandleErrorFn> {
         let t = self.install_sym(SymId::NuiHandleError, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiHandleErrorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiHandleErrorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_handle_error(&mut self, handler: fns::NuiHandleErrorFn, priority: i32) -> *mut fns::NuiHandleErrorFn {
         self.chain_sym(SymId::NuiHandleError, handler as *const () as usize as isize, priority) as *mut fns::NuiHandleErrorFn
     }
     pub unsafe fn install_nui_json_window_ctor(&mut self, handler: fns::NuiJsonWindowCtorFn) -> Option<fns::NuiJsonWindowCtorFn> {
         let t = self.install_sym(SymId::NuiJsonWindowCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiJsonWindowCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiJsonWindowCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_json_window_ctor(&mut self, handler: fns::NuiJsonWindowCtorFn, priority: i32) -> *mut fns::NuiJsonWindowCtorFn {
         self.chain_sym(SymId::NuiJsonWindowCtor, handler as *const () as usize as isize, priority) as *mut fns::NuiJsonWindowCtorFn
     }
     pub unsafe fn install_nui_json_window_update(&mut self, handler: fns::NuiJsonWindowUpdateFn) -> Option<fns::NuiJsonWindowUpdateFn> {
         let t = self.install_sym(SymId::NuiJsonWindowUpdate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiJsonWindowUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiJsonWindowUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_json_window_update(&mut self, handler: fns::NuiJsonWindowUpdateFn, priority: i32) -> *mut fns::NuiJsonWindowUpdateFn {
         self.chain_sym(SymId::NuiJsonWindowUpdate, handler as *const () as usize as isize, priority) as *mut fns::NuiJsonWindowUpdateFn
     }
     pub unsafe fn install_nui_event_push(&mut self, handler: fns::NuiEventPushFn) -> Option<fns::NuiEventPushFn> {
         let t = self.install_sym(SymId::NuiEventPush, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiEventPushFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiEventPushFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_event_push(&mut self, handler: fns::NuiEventPushFn, priority: i32) -> *mut fns::NuiEventPushFn {
         self.chain_sym(SymId::NuiEventPush, handler as *const () as usize as isize, priority) as *mut fns::NuiEventPushFn
     }
     pub unsafe fn install_nui_dynamic_binding_dtor(&mut self, handler: fns::NuiDynamicBindingDtorFn) -> Option<fns::NuiDynamicBindingDtorFn> {
         let t = self.install_sym(SymId::NuiDynamicBindingDtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiDynamicBindingDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiDynamicBindingDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_nui_dynamic_binding_dtor(&mut self, handler: fns::NuiDynamicBindingDtorFn, priority: i32) -> *mut fns::NuiDynamicBindingDtorFn {
         self.chain_sym(SymId::NuiDynamicBindingDtor, handler as *const () as usize as isize, priority) as *mut fns::NuiDynamicBindingDtorFn
     }
     pub unsafe fn install_manage_scene_bsp(&mut self, handler: fns::ManageSceneBSPFn) -> Option<fns::ManageSceneBSPFn> {
         let t = self.install_sym(SymId::ManageSceneBSP, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ManageSceneBSPFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ManageSceneBSPFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_manage_scene_bsp(&mut self, handler: fns::ManageSceneBSPFn, priority: i32) -> *mut fns::ManageSceneBSPFn {
         self.chain_sym(SymId::ManageSceneBSP, handler as *const () as usize as isize, priority) as *mut fns::ManageSceneBSPFn
     }
     pub unsafe fn install_add_parts_to_draw_buckets(&mut self, handler: fns::AddPartsToDrawBucketsFn) -> Option<fns::AddPartsToDrawBucketsFn> {
         let t = self.install_sym(SymId::AddPartsToDrawBuckets, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AddPartsToDrawBucketsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AddPartsToDrawBucketsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_add_parts_to_draw_buckets(&mut self, handler: fns::AddPartsToDrawBucketsFn, priority: i32) -> *mut fns::AddPartsToDrawBucketsFn {
         self.chain_sym(SymId::AddPartsToDrawBuckets, handler as *const () as usize as isize, priority) as *mut fns::AddPartsToDrawBucketsFn
     }
     pub unsafe fn install_lerp_float_lerped(&mut self, handler: fns::LerpFloatLerpedFn) -> Option<fns::LerpFloatLerpedFn> {
         let t = self.install_sym(SymId::LerpFloatLerped, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LerpFloatLerpedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LerpFloatLerpedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_lerp_float_lerped(&mut self, handler: fns::LerpFloatLerpedFn, priority: i32) -> *mut fns::LerpFloatLerpedFn {
         self.chain_sym(SymId::LerpFloatLerped, handler as *const () as usize as isize, priority) as *mut fns::LerpFloatLerpedFn
     }
     pub unsafe fn install_res_man_release(&mut self, handler: fns::ResManReleaseFn) -> Option<fns::ResManReleaseFn> {
         let t = self.install_sym(SymId::ResManRelease, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManReleaseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManReleaseFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_release(&mut self, handler: fns::ResManReleaseFn, priority: i32) -> *mut fns::ResManReleaseFn {
         self.chain_sym(SymId::ResManRelease, handler as *const () as usize as isize, priority) as *mut fns::ResManReleaseFn
     }
     pub unsafe fn install_res_man_release_obj(&mut self, handler: fns::ResManReleaseObjFn) -> Option<fns::ResManReleaseObjFn> {
         let t = self.install_sym(SymId::ResManReleaseObj, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManReleaseObjFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManReleaseObjFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_release_obj(&mut self, handler: fns::ResManReleaseObjFn, priority: i32) -> *mut fns::ResManReleaseObjFn {
         self.chain_sym(SymId::ResManReleaseObj, handler as *const () as usize as isize, priority) as *mut fns::ResManReleaseObjFn
     }
     pub unsafe fn install_aur_res_get(&mut self, handler: fns::AurResGetFn) -> Option<fns::AurResGetFn> {
         let t = self.install_sym(SymId::AurResGet, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResGetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_res_get(&mut self, handler: fns::AurResGetFn, priority: i32) -> *mut fns::AurResGetFn {
         self.chain_sym(SymId::AurResGet, handler as *const () as usize as isize, priority) as *mut fns::AurResGetFn
     }
     pub unsafe fn install_aur_res_get_data(&mut self, handler: fns::AurResGetDataFn) -> Option<fns::AurResGetDataFn> {
         let t = self.install_sym(SymId::AurResGetData, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResGetDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResGetDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_res_get_data(&mut self, handler: fns::AurResGetDataFn, priority: i32) -> *mut fns::AurResGetDataFn {
         self.chain_sym(SymId::AurResGetData, handler as *const () as usize as isize, priority) as *mut fns::AurResGetDataFn
     }
     pub unsafe fn install_aur_res_free(&mut self, handler: fns::AurResFreeFn) -> Option<fns::AurResFreeFn> {
         let t = self.install_sym(SymId::AurResFree, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResFreeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurResFreeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_res_free(&mut self, handler: fns::AurResFreeFn, priority: i32) -> *mut fns::AurResFreeFn {
         self.chain_sym(SymId::AurResFree, handler as *const () as usize as isize, priority) as *mut fns::AurResFreeFn
     }
     pub unsafe fn install_c_res_ctor(&mut self, handler: fns::CResCtorFn) -> Option<fns::CResCtorFn> {
         let t = self.install_sym(SymId::CResCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CResCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CResCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_c_res_ctor(&mut self, handler: fns::CResCtorFn, priority: i32) -> *mut fns::CResCtorFn {
         self.chain_sym(SymId::CResCtor, handler as *const () as usize as isize, priority) as *mut fns::CResCtorFn
     }
     pub unsafe fn install_find_model(&mut self, handler: fns::FindModelFn) -> Option<fns::FindModelFn> {
         let t = self.install_sym(SymId::FindModel, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_find_model(&mut self, handler: fns::FindModelFn, priority: i32) -> *mut fns::FindModelFn {
         self.chain_sym(SymId::FindModel, handler as *const () as usize as isize, priority) as *mut fns::FindModelFn
     }
     pub unsafe fn install_io_read_sync(&mut self, handler: fns::IoReadSyncFn) -> Option<fns::IoReadSyncFn> {
         let t = self.install_sym(SymId::IoReadSync, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::IoReadSyncFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::IoReadSyncFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_io_read_sync(&mut self, handler: fns::IoReadSyncFn, priority: i32) -> *mut fns::IoReadSyncFn {
         self.chain_sym(SymId::IoReadSync, handler as *const () as usize as isize, priority) as *mut fns::IoReadSyncFn
     }
     pub unsafe fn install_aurora_get_resource(&mut self, handler: fns::AuroraGetResourceFn) -> Option<fns::AuroraGetResourceFn> {
         let t = self.install_sym(SymId::AuroraGetResource, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AuroraGetResourceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AuroraGetResourceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aurora_get_resource(&mut self, handler: fns::AuroraGetResourceFn, priority: i32) -> *mut fns::AuroraGetResourceFn {
         self.chain_sym(SymId::AuroraGetResource, handler as *const () as usize as isize, priority) as *mut fns::AuroraGetResourceFn
     }
     pub unsafe fn install_spawn_parts_for_tile(&mut self, handler: fns::SpawnPartsForTileFn) -> Option<fns::SpawnPartsForTileFn> {
         let t = self.install_sym(SymId::SpawnPartsForTile, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpawnPartsForTileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpawnPartsForTileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_spawn_parts_for_tile(&mut self, handler: fns::SpawnPartsForTileFn, priority: i32) -> *mut fns::SpawnPartsForTileFn {
         self.chain_sym(SymId::SpawnPartsForTile, handler as *const () as usize as isize, priority) as *mut fns::SpawnPartsForTileFn
     }
     pub unsafe fn install_aurora_release_resource(&mut self, handler: fns::AuroraReleaseResourceFn) -> Option<fns::AuroraReleaseResourceFn> {
         let t = self.install_sym(SymId::AuroraReleaseResource, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AuroraReleaseResourceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AuroraReleaseResourceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aurora_release_resource(&mut self, handler: fns::AuroraReleaseResourceFn, priority: i32) -> *mut fns::AuroraReleaseResourceFn {
         self.chain_sym(SymId::AuroraReleaseResource, handler as *const () as usize as isize, priority) as *mut fns::AuroraReleaseResourceFn
     }
     pub unsafe fn install_find_animation(&mut self, handler: fns::FindAnimationFn) -> Option<fns::FindAnimationFn> {
         let t = self.install_sym(SymId::FindAnimation, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindAnimationFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindAnimationFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_find_animation(&mut self, handler: fns::FindAnimationFn, priority: i32) -> *mut fns::FindAnimationFn {
         self.chain_sym(SymId::FindAnimation, handler as *const () as usize as isize, priority) as *mut fns::FindAnimationFn
     }
     pub unsafe fn install_find_anim_scale(&mut self, handler: fns::FindAnimScaleFn) -> Option<fns::FindAnimScaleFn> {
         let t = self.install_sym(SymId::FindAnimScale, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindAnimScaleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindAnimScaleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_find_anim_scale(&mut self, handler: fns::FindAnimScaleFn, priority: i32) -> *mut fns::FindAnimScaleFn {
         self.chain_sym(SymId::FindAnimScale, handler as *const () as usize as isize, priority) as *mut fns::FindAnimScaleFn
     }
     pub unsafe fn install_binary_find_model(&mut self, handler: fns::BinaryFindModelFn) -> Option<fns::BinaryFindModelFn> {
         let t = self.install_sym(SymId::BinaryFindModel, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::BinaryFindModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::BinaryFindModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_binary_find_model(&mut self, handler: fns::BinaryFindModelFn, priority: i32) -> *mut fns::BinaryFindModelFn {
         self.chain_sym(SymId::BinaryFindModel, handler as *const () as usize as isize, priority) as *mut fns::BinaryFindModelFn
     }
     pub unsafe fn install_tile_set_get_tile_data(&mut self, handler: fns::TileSetGetTileDataFn) -> Option<fns::TileSetGetTileDataFn> {
         let t = self.install_sym(SymId::TileSetGetTileData, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TileSetGetTileDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TileSetGetTileDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_tile_set_get_tile_data(&mut self, handler: fns::TileSetGetTileDataFn, priority: i32) -> *mut fns::TileSetGetTileDataFn {
         self.chain_sym(SymId::TileSetGetTileData, handler as *const () as usize as isize, priority) as *mut fns::TileSetGetTileDataFn
     }
     pub unsafe fn install_radial_activate_internal(&mut self, handler: fns::RadialActivateInternalFn) -> Option<fns::RadialActivateInternalFn> {
         let t = self.install_sym(SymId::RadialActivateInternal, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RadialActivateInternalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RadialActivateInternalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_radial_activate_internal(&mut self, handler: fns::RadialActivateInternalFn, priority: i32) -> *mut fns::RadialActivateInternalFn {
         self.chain_sym(SymId::RadialActivateInternal, handler as *const () as usize as isize, priority) as *mut fns::RadialActivateInternalFn
     }
     pub unsafe fn install_radial_create_sub_menu(&mut self, handler: fns::RadialCreateSubMenuFn) -> Option<fns::RadialCreateSubMenuFn> {
         let t = self.install_sym(SymId::RadialCreateSubMenu, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RadialCreateSubMenuFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RadialCreateSubMenuFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_radial_create_sub_menu(&mut self, handler: fns::RadialCreateSubMenuFn, priority: i32) -> *mut fns::RadialCreateSubMenuFn {
         self.chain_sym(SymId::RadialCreateSubMenu, handler as *const () as usize as isize, priority) as *mut fns::RadialCreateSubMenuFn
     }
     pub unsafe fn install_radial_recursive_auto_delete(&mut self, handler: fns::RadialRecursiveAutoDeleteFn) -> Option<fns::RadialRecursiveAutoDeleteFn> {
         let t = self.install_sym(SymId::RadialRecursiveAutoDelete, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RadialRecursiveAutoDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RadialRecursiveAutoDeleteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_radial_recursive_auto_delete(&mut self, handler: fns::RadialRecursiveAutoDeleteFn, priority: i32) -> *mut fns::RadialRecursiveAutoDeleteFn {
         self.chain_sym(SymId::RadialRecursiveAutoDelete, handler as *const () as usize as isize, priority) as *mut fns::RadialRecursiveAutoDeleteFn
     }
     pub unsafe fn install_spell_menu_target_is_valid(&mut self, handler: fns::SpellMenuTargetIsValidFn) -> Option<fns::SpellMenuTargetIsValidFn> {
         let t = self.install_sym(SymId::SpellMenuTargetIsValid, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpellMenuTargetIsValidFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpellMenuTargetIsValidFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_spell_menu_target_is_valid(&mut self, handler: fns::SpellMenuTargetIsValidFn, priority: i32) -> *mut fns::SpellMenuTargetIsValidFn {
         self.chain_sym(SymId::SpellMenuTargetIsValid, handler as *const () as usize as isize, priority) as *mut fns::SpellMenuTargetIsValidFn
     }
     pub unsafe fn install_aur_texture_find(&mut self, handler: fns::AurTextureFindFn) -> Option<fns::AurTextureFindFn> {
         let t = self.install_sym(SymId::AurTextureFind, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureFindFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurTextureFindFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_texture_find(&mut self, handler: fns::AurTextureFindFn, priority: i32) -> *mut fns::AurTextureFindFn {
         self.chain_sym(SymId::AurTextureFind, handler as *const () as usize as isize, priority) as *mut fns::AurTextureFindFn
     }
     pub unsafe fn install_gui_icon_get_icon_model(&mut self, handler: fns::GuiIconGetIconModelFn) -> Option<fns::GuiIconGetIconModelFn> {
         let t = self.install_sym(SymId::GuiIconGetIconModel, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiIconGetIconModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiIconGetIconModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_gui_icon_get_icon_model(&mut self, handler: fns::GuiIconGetIconModelFn, priority: i32) -> *mut fns::GuiIconGetIconModelFn {
         self.chain_sym(SymId::GuiIconGetIconModel, handler as *const () as usize as isize, priority) as *mut fns::GuiIconGetIconModelFn
     }
     pub unsafe fn install_res_man_add_manifest(&mut self, handler: fns::ResManAddManifestFn) -> Option<fns::ResManAddManifestFn> {
         let t = self.install_sym(SymId::ResManAddManifest, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManAddManifestFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManAddManifestFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_add_manifest(&mut self, handler: fns::ResManAddManifestFn, priority: i32) -> *mut fns::ResManAddManifestFn {
         self.chain_sym(SymId::ResManAddManifest, handler as *const () as usize as isize, priority) as *mut fns::ResManAddManifestFn
     }
     pub unsafe fn install_res_man_remove_manifest(&mut self, handler: fns::ResManRemoveManifestFn) -> Option<fns::ResManRemoveManifestFn> {
         let t = self.install_sym(SymId::ResManRemoveManifest, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManRemoveManifestFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManRemoveManifestFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_res_man_remove_manifest(&mut self, handler: fns::ResManRemoveManifestFn, priority: i32) -> *mut fns::ResManRemoveManifestFn {
         self.chain_sym(SymId::ResManRemoveManifest, handler as *const () as usize as isize, priority) as *mut fns::ResManRemoveManifestFn
     }
     pub unsafe fn install_sqlite3_open_v2(&mut self, handler: fns::Sqlite3OpenV2Fn) -> Option<fns::Sqlite3OpenV2Fn> {
         let t = self.install_sym(SymId::Sqlite3OpenV2, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3OpenV2Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3OpenV2Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_open_v2(&mut self, handler: fns::Sqlite3OpenV2Fn, priority: i32) -> *mut fns::Sqlite3OpenV2Fn {
         self.chain_sym(SymId::Sqlite3OpenV2, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3OpenV2Fn
     }
     pub unsafe fn install_sqlite3_close_v2(&mut self, handler: fns::Sqlite3CloseV2Fn) -> Option<fns::Sqlite3CloseV2Fn> {
         let t = self.install_sym(SymId::Sqlite3CloseV2, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3CloseV2Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3CloseV2Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_close_v2(&mut self, handler: fns::Sqlite3CloseV2Fn, priority: i32) -> *mut fns::Sqlite3CloseV2Fn {
         self.chain_sym(SymId::Sqlite3CloseV2, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3CloseV2Fn
     }
     pub unsafe fn install_sqlite3_prepare_v2(&mut self, handler: fns::Sqlite3PrepareV2Fn) -> Option<fns::Sqlite3PrepareV2Fn> {
         let t = self.install_sym(SymId::Sqlite3PrepareV2, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3PrepareV2Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3PrepareV2Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_prepare_v2(&mut self, handler: fns::Sqlite3PrepareV2Fn, priority: i32) -> *mut fns::Sqlite3PrepareV2Fn {
         self.chain_sym(SymId::Sqlite3PrepareV2, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3PrepareV2Fn
     }
     pub unsafe fn install_sqlite3_exec(&mut self, handler: fns::Sqlite3ExecFn) -> Option<fns::Sqlite3ExecFn> {
         let t = self.install_sym(SymId::Sqlite3Exec, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ExecFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ExecFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_exec(&mut self, handler: fns::Sqlite3ExecFn, priority: i32) -> *mut fns::Sqlite3ExecFn {
         self.chain_sym(SymId::Sqlite3Exec, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ExecFn
     }
     pub unsafe fn install_sqlite3_busy_timeout(&mut self, handler: fns::Sqlite3BusyTimeoutFn) -> Option<fns::Sqlite3BusyTimeoutFn> {
         let t = self.install_sym(SymId::Sqlite3BusyTimeout, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3BusyTimeoutFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3BusyTimeoutFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_busy_timeout(&mut self, handler: fns::Sqlite3BusyTimeoutFn, priority: i32) -> *mut fns::Sqlite3BusyTimeoutFn {
         self.chain_sym(SymId::Sqlite3BusyTimeout, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3BusyTimeoutFn
     }
     pub unsafe fn install_sqlite3_bind_text(&mut self, handler: fns::Sqlite3BindTextFn) -> Option<fns::Sqlite3BindTextFn> {
         let t = self.install_sym(SymId::Sqlite3BindText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3BindTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3BindTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_bind_text(&mut self, handler: fns::Sqlite3BindTextFn, priority: i32) -> *mut fns::Sqlite3BindTextFn {
         self.chain_sym(SymId::Sqlite3BindText, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3BindTextFn
     }
     pub unsafe fn install_sqlite3_bind_int(&mut self, handler: fns::Sqlite3BindIntFn) -> Option<fns::Sqlite3BindIntFn> {
         let t = self.install_sym(SymId::Sqlite3BindInt, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3BindIntFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3BindIntFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_bind_int(&mut self, handler: fns::Sqlite3BindIntFn, priority: i32) -> *mut fns::Sqlite3BindIntFn {
         self.chain_sym(SymId::Sqlite3BindInt, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3BindIntFn
     }
     pub unsafe fn install_sqlite3_step(&mut self, handler: fns::Sqlite3StepFn) -> Option<fns::Sqlite3StepFn> {
         let t = self.install_sym(SymId::Sqlite3Step, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3StepFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3StepFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_step(&mut self, handler: fns::Sqlite3StepFn, priority: i32) -> *mut fns::Sqlite3StepFn {
         self.chain_sym(SymId::Sqlite3Step, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3StepFn
     }
     pub unsafe fn install_sqlite3_reset(&mut self, handler: fns::Sqlite3ResetFn) -> Option<fns::Sqlite3ResetFn> {
         let t = self.install_sym(SymId::Sqlite3Reset, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ResetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ResetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_reset(&mut self, handler: fns::Sqlite3ResetFn, priority: i32) -> *mut fns::Sqlite3ResetFn {
         self.chain_sym(SymId::Sqlite3Reset, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ResetFn
     }
     pub unsafe fn install_sqlite3_finalize(&mut self, handler: fns::Sqlite3FinalizeFn) -> Option<fns::Sqlite3FinalizeFn> {
         let t = self.install_sym(SymId::Sqlite3Finalize, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3FinalizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3FinalizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_finalize(&mut self, handler: fns::Sqlite3FinalizeFn, priority: i32) -> *mut fns::Sqlite3FinalizeFn {
         self.chain_sym(SymId::Sqlite3Finalize, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3FinalizeFn
     }
     pub unsafe fn install_sqlite3_column_text(&mut self, handler: fns::Sqlite3ColumnTextFn) -> Option<fns::Sqlite3ColumnTextFn> {
         let t = self.install_sym(SymId::Sqlite3ColumnText, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ColumnTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ColumnTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_column_text(&mut self, handler: fns::Sqlite3ColumnTextFn, priority: i32) -> *mut fns::Sqlite3ColumnTextFn {
         self.chain_sym(SymId::Sqlite3ColumnText, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ColumnTextFn
     }
     pub unsafe fn install_sqlite3_column_blob(&mut self, handler: fns::Sqlite3ColumnBlobFn) -> Option<fns::Sqlite3ColumnBlobFn> {
         let t = self.install_sym(SymId::Sqlite3ColumnBlob, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ColumnBlobFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ColumnBlobFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_column_blob(&mut self, handler: fns::Sqlite3ColumnBlobFn, priority: i32) -> *mut fns::Sqlite3ColumnBlobFn {
         self.chain_sym(SymId::Sqlite3ColumnBlob, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ColumnBlobFn
     }
     pub unsafe fn install_sqlite3_column_bytes(&mut self, handler: fns::Sqlite3ColumnBytesFn) -> Option<fns::Sqlite3ColumnBytesFn> {
         let t = self.install_sym(SymId::Sqlite3ColumnBytes, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ColumnBytesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ColumnBytesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_column_bytes(&mut self, handler: fns::Sqlite3ColumnBytesFn, priority: i32) -> *mut fns::Sqlite3ColumnBytesFn {
         self.chain_sym(SymId::Sqlite3ColumnBytes, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ColumnBytesFn
     }
     pub unsafe fn install_sqlite3_thread_safe(&mut self, handler: fns::Sqlite3ThreadSafeFn) -> Option<fns::Sqlite3ThreadSafeFn> {
         let t = self.install_sym(SymId::Sqlite3ThreadSafe, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ThreadSafeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ThreadSafeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_thread_safe(&mut self, handler: fns::Sqlite3ThreadSafeFn, priority: i32) -> *mut fns::Sqlite3ThreadSafeFn {
         self.chain_sym(SymId::Sqlite3ThreadSafe, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ThreadSafeFn
     }
     pub unsafe fn install_sqlite3_err_msg(&mut self, handler: fns::Sqlite3ErrMsgFn) -> Option<fns::Sqlite3ErrMsgFn> {
         let t = self.install_sym(SymId::Sqlite3ErrMsg, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ErrMsgFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ErrMsgFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sqlite3_err_msg(&mut self, handler: fns::Sqlite3ErrMsgFn, priority: i32) -> *mut fns::Sqlite3ErrMsgFn {
         self.chain_sym(SymId::Sqlite3ErrMsg, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ErrMsgFn
     }
     pub unsafe fn install_zstd_create_d_ctx(&mut self, handler: fns::ZstdCreateDCtxFn) -> Option<fns::ZstdCreateDCtxFn> {
         let t = self.install_sym(SymId::ZstdCreateDCtx, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ZstdCreateDCtxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ZstdCreateDCtxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_zstd_create_d_ctx(&mut self, handler: fns::ZstdCreateDCtxFn, priority: i32) -> *mut fns::ZstdCreateDCtxFn {
         self.chain_sym(SymId::ZstdCreateDCtx, handler as *const () as usize as isize, priority) as *mut fns::ZstdCreateDCtxFn
     }
     pub unsafe fn install_zstd_decompress_d_ctx(&mut self, handler: fns::ZstdDecompressDCtxFn) -> Option<fns::ZstdDecompressDCtxFn> {
         let t = self.install_sym(SymId::ZstdDecompressDCtx, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ZstdDecompressDCtxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ZstdDecompressDCtxFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_zstd_decompress_d_ctx(&mut self, handler: fns::ZstdDecompressDCtxFn, priority: i32) -> *mut fns::ZstdDecompressDCtxFn {
         self.chain_sym(SymId::ZstdDecompressDCtx, handler as *const () as usize as isize, priority) as *mut fns::ZstdDecompressDCtxFn
     }
     pub unsafe fn install_sound_play_on3_d_voice(&mut self, handler: fns::SoundPlayOn3DVoiceFn) -> Option<fns::SoundPlayOn3DVoiceFn> {
         let t = self.install_sym(SymId::SoundPlayOn3DVoice, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlayOn3DVoiceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlayOn3DVoiceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_play_on3_d_voice(&mut self, handler: fns::SoundPlayOn3DVoiceFn, priority: i32) -> *mut fns::SoundPlayOn3DVoiceFn {
         self.chain_sym(SymId::SoundPlayOn3DVoice, handler as *const () as usize as isize, priority) as *mut fns::SoundPlayOn3DVoiceFn
     }
     pub unsafe fn install_sound_play_on2_d_voice(&mut self, handler: fns::SoundPlayOn2DVoiceFn) -> Option<fns::SoundPlayOn2DVoiceFn> {
         let t = self.install_sym(SymId::SoundPlayOn2DVoice, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlayOn2DVoiceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundPlayOn2DVoiceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_play_on2_d_voice(&mut self, handler: fns::SoundPlayOn2DVoiceFn, priority: i32) -> *mut fns::SoundPlayOn2DVoiceFn {
         self.chain_sym(SymId::SoundPlayOn2DVoice, handler as *const () as usize as isize, priority) as *mut fns::SoundPlayOn2DVoiceFn
     }
     pub unsafe fn install_sound_source_set_position(&mut self, handler: fns::SoundSourceSetPositionFn) -> Option<fns::SoundSourceSetPositionFn> {
         let t = self.install_sym(SymId::SoundSourceSetPosition, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundSourceSetPositionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundSourceSetPositionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_source_set_position(&mut self, handler: fns::SoundSourceSetPositionFn, priority: i32) -> *mut fns::SoundSourceSetPositionFn {
         self.chain_sym(SymId::SoundSourceSetPosition, handler as *const () as usize as isize, priority) as *mut fns::SoundSourceSetPositionFn
     }
     pub unsafe fn install_sound_set_environment(&mut self, handler: fns::SoundSetEnvironmentFn) -> Option<fns::SoundSetEnvironmentFn> {
         let t = self.install_sym(SymId::SoundSetEnvironment, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundSetEnvironmentFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundSetEnvironmentFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_set_environment(&mut self, handler: fns::SoundSetEnvironmentFn, priority: i32) -> *mut fns::SoundSetEnvironmentFn {
         self.chain_sym(SymId::SoundSetEnvironment, handler as *const () as usize as isize, priority) as *mut fns::SoundSetEnvironmentFn
     }
     pub unsafe fn install_sound_initialize(&mut self, handler: fns::SoundInitializeFn) -> Option<fns::SoundInitializeFn> {
         let t = self.install_sym(SymId::SoundInitialize, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundInitializeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundInitializeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_initialize(&mut self, handler: fns::SoundInitializeFn, priority: i32) -> *mut fns::SoundInitializeFn {
         self.chain_sym(SymId::SoundInitialize, handler as *const () as usize as isize, priority) as *mut fns::SoundInitializeFn
     }
     pub unsafe fn install_stream_fade_and_stop(&mut self, handler: fns::StreamFadeAndStopFn) -> Option<fns::StreamFadeAndStopFn> {
         let t = self.install_sym(SymId::StreamFadeAndStop, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamFadeAndStopFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamFadeAndStopFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_fade_and_stop(&mut self, handler: fns::StreamFadeAndStopFn, priority: i32) -> *mut fns::StreamFadeAndStopFn {
         self.chain_sym(SymId::StreamFadeAndStop, handler as *const () as usize as isize, priority) as *mut fns::StreamFadeAndStopFn
     }
     pub unsafe fn install_stream_ctor(&mut self, handler: fns::StreamCtorFn) -> Option<fns::StreamCtorFn> {
         let t = self.install_sym(SymId::StreamCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_ctor(&mut self, handler: fns::StreamCtorFn, priority: i32) -> *mut fns::StreamCtorFn {
         self.chain_sym(SymId::StreamCtor, handler as *const () as usize as isize, priority) as *mut fns::StreamCtorFn
     }
     pub unsafe fn install_stream_reset(&mut self, handler: fns::StreamResetFn) -> Option<fns::StreamResetFn> {
         let t = self.install_sym(SymId::StreamReset, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamResetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamResetFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_reset(&mut self, handler: fns::StreamResetFn, priority: i32) -> *mut fns::StreamResetFn {
         self.chain_sym(SymId::StreamReset, handler as *const () as usize as isize, priority) as *mut fns::StreamResetFn
     }
     pub unsafe fn install_stream_start_fade(&mut self, handler: fns::StreamStartFadeFn) -> Option<fns::StreamStartFadeFn> {
         let t = self.install_sym(SymId::StreamStartFade, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamStartFadeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamStartFadeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_start_fade(&mut self, handler: fns::StreamStartFadeFn, priority: i32) -> *mut fns::StreamStartFadeFn {
         self.chain_sym(SymId::StreamStartFade, handler as *const () as usize as isize, priority) as *mut fns::StreamStartFadeFn
     }
     pub unsafe fn install_stream_is_playing(&mut self, handler: fns::StreamIsPlayingFn) -> Option<fns::StreamIsPlayingFn> {
         let t = self.install_sym(SymId::StreamIsPlaying, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamIsPlayingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamIsPlayingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_is_playing(&mut self, handler: fns::StreamIsPlayingFn, priority: i32) -> *mut fns::StreamIsPlayingFn {
         self.chain_sym(SymId::StreamIsPlaying, handler as *const () as usize as isize, priority) as *mut fns::StreamIsPlayingFn
     }
     pub unsafe fn install_stream_stop(&mut self, handler: fns::StreamStopFn) -> Option<fns::StreamStopFn> {
         let t = self.install_sym(SymId::StreamStop, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamStopFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamStopFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_stop(&mut self, handler: fns::StreamStopFn, priority: i32) -> *mut fns::StreamStopFn {
         self.chain_sym(SymId::StreamStop, handler as *const () as usize as isize, priority) as *mut fns::StreamStopFn
     }
     pub unsafe fn install_stream_get_volume(&mut self, handler: fns::StreamGetVolumeFn) -> Option<fns::StreamGetVolumeFn> {
         let t = self.install_sym(SymId::StreamGetVolume, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamGetVolumeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamGetVolumeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_get_volume(&mut self, handler: fns::StreamGetVolumeFn, priority: i32) -> *mut fns::StreamGetVolumeFn {
         self.chain_sym(SymId::StreamGetVolume, handler as *const () as usize as isize, priority) as *mut fns::StreamGetVolumeFn
     }
     pub unsafe fn install_stream_set_looping(&mut self, handler: fns::StreamSetLoopingFn) -> Option<fns::StreamSetLoopingFn> {
         let t = self.install_sym(SymId::StreamSetLooping, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamSetLoopingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StreamSetLoopingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_stream_set_looping(&mut self, handler: fns::StreamSetLoopingFn, priority: i32) -> *mut fns::StreamSetLoopingFn {
         self.chain_sym(SymId::StreamSetLooping, handler as *const () as usize as isize, priority) as *mut fns::StreamSetLoopingFn
     }
     pub unsafe fn install_sound_shut_down(&mut self, handler: fns::SoundShutDownFn) -> Option<fns::SoundShutDownFn> {
         let t = self.install_sym(SymId::SoundShutDown, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundShutDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SoundShutDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_sound_shut_down(&mut self, handler: fns::SoundShutDownFn, priority: i32) -> *mut fns::SoundShutDownFn {
         self.chain_sym(SymId::SoundShutDown, handler as *const () as usize as isize, priority) as *mut fns::SoundShutDownFn
     }
     pub unsafe fn install_inv_set_inventory_visible(&mut self, handler: fns::InvSetInventoryVisibleFn) -> Option<fns::InvSetInventoryVisibleFn> {
         let t = self.install_sym(SymId::InvSetInventoryVisible, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvSetInventoryVisibleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvSetInventoryVisibleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_set_inventory_visible(&mut self, handler: fns::InvSetInventoryVisibleFn, priority: i32) -> *mut fns::InvSetInventoryVisibleFn {
         self.chain_sym(SymId::InvSetInventoryVisible, handler as *const () as usize as isize, priority) as *mut fns::InvSetInventoryVisibleFn
     }
     pub unsafe fn install_inv_toggle_display(&mut self, handler: fns::InvToggleDisplayFn) -> Option<fns::InvToggleDisplayFn> {
         let t = self.install_sym(SymId::InvToggleDisplay, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvToggleDisplayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvToggleDisplayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_toggle_display(&mut self, handler: fns::InvToggleDisplayFn, priority: i32) -> *mut fns::InvToggleDisplayFn {
         self.chain_sym(SymId::InvToggleDisplay, handler as *const () as usize as isize, priority) as *mut fns::InvToggleDisplayFn
     }
     pub unsafe fn install_inv_handle_inv_button(&mut self, handler: fns::InvHandleInvButtonFn) -> Option<fns::InvHandleInvButtonFn> {
         let t = self.install_sym(SymId::InvHandleInvButton, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvHandleInvButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvHandleInvButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_handle_inv_button(&mut self, handler: fns::InvHandleInvButtonFn, priority: i32) -> *mut fns::InvHandleInvButtonFn {
         self.chain_sym(SymId::InvHandleInvButton, handler as *const () as usize as isize, priority) as *mut fns::InvHandleInvButtonFn
     }
     pub unsafe fn install_inv_close_for_levelup(&mut self, handler: fns::InvCloseForLevelupFn) -> Option<fns::InvCloseForLevelupFn> {
         let t = self.install_sym(SymId::InvCloseForLevelup, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvCloseForLevelupFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvCloseForLevelupFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_close_for_levelup(&mut self, handler: fns::InvCloseForLevelupFn, priority: i32) -> *mut fns::InvCloseForLevelupFn {
         self.chain_sym(SymId::InvCloseForLevelup, handler as *const () as usize as isize, priority) as *mut fns::InvCloseForLevelupFn
     }
     pub unsafe fn install_send_possess_familiar(&mut self, handler: fns::SendPossessFamiliarFn) -> Option<fns::SendPossessFamiliarFn> {
         let t = self.install_sym(SymId::SendPossessFamiliar, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendPossessFamiliarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendPossessFamiliarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_possess_familiar(&mut self, handler: fns::SendPossessFamiliarFn, priority: i32) -> *mut fns::SendPossessFamiliarFn {
         self.chain_sym(SymId::SendPossessFamiliar, handler as *const () as usize as isize, priority) as *mut fns::SendPossessFamiliarFn
     }
     pub unsafe fn install_ruleset_int_entry(&mut self, handler: fns::RulesetIntEntryFn) -> Option<fns::RulesetIntEntryFn> {
         let t = self.install_sym(SymId::RulesetIntEntry, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RulesetIntEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RulesetIntEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_ruleset_int_entry(&mut self, handler: fns::RulesetIntEntryFn, priority: i32) -> *mut fns::RulesetIntEntryFn {
         self.chain_sym(SymId::RulesetIntEntry, handler as *const () as usize as isize, priority) as *mut fns::RulesetIntEntryFn
     }
     pub unsafe fn install_inv_set_character_data(&mut self, handler: fns::InvSetCharacterDataFn) -> Option<fns::InvSetCharacterDataFn> {
         let t = self.install_sym(SymId::InvSetCharacterData, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvSetCharacterDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvSetCharacterDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_set_character_data(&mut self, handler: fns::InvSetCharacterDataFn, priority: i32) -> *mut fns::InvSetCharacterDataFn {
         self.chain_sym(SymId::InvSetCharacterData, handler as *const () as usize as isize, priority) as *mut fns::InvSetCharacterDataFn
     }
     pub unsafe fn install_inv_get_equip_slot(&mut self, handler: fns::InvGetEquipSlotFn) -> Option<fns::InvGetEquipSlotFn> {
         let t = self.install_sym(SymId::InvGetEquipSlot, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvGetEquipSlotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvGetEquipSlotFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_get_equip_slot(&mut self, handler: fns::InvGetEquipSlotFn, priority: i32) -> *mut fns::InvGetEquipSlotFn {
         self.chain_sym(SymId::InvGetEquipSlot, handler as *const () as usize as isize, priority) as *mut fns::InvGetEquipSlotFn
     }
     pub unsafe fn install_play_gui_sound(&mut self, handler: fns::PlayGuiSoundFn) -> Option<fns::PlayGuiSoundFn> {
         let t = self.install_sym(SymId::PlayGuiSound, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlayGuiSoundFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PlayGuiSoundFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_play_gui_sound(&mut self, handler: fns::PlayGuiSoundFn, priority: i32) -> *mut fns::PlayGuiSoundFn {
         self.chain_sym(SymId::PlayGuiSound, handler as *const () as usize as isize, priority) as *mut fns::PlayGuiSoundFn
     }
     pub unsafe fn install_invbox_handle_double_click(&mut self, handler: fns::InvboxHandleDoubleClickFn) -> Option<fns::InvboxHandleDoubleClickFn> {
         let t = self.install_sym(SymId::InvboxHandleDoubleClick, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvboxHandleDoubleClickFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvboxHandleDoubleClickFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_invbox_handle_double_click(&mut self, handler: fns::InvboxHandleDoubleClickFn, priority: i32) -> *mut fns::InvboxHandleDoubleClickFn {
         self.chain_sym(SymId::InvboxHandleDoubleClick, handler as *const () as usize as isize, priority) as *mut fns::InvboxHandleDoubleClickFn
     }
     pub unsafe fn install_game_camera_hit_check(&mut self, handler: fns::GameCameraHitCheckFn) -> Option<fns::GameCameraHitCheckFn> {
         let t = self.install_sym(SymId::GameCameraHitCheck, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameCameraHitCheckFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameCameraHitCheckFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_game_camera_hit_check(&mut self, handler: fns::GameCameraHitCheckFn, priority: i32) -> *mut fns::GameCameraHitCheckFn {
         self.chain_sym(SymId::GameCameraHitCheck, handler as *const () as usize as isize, priority) as *mut fns::GameCameraHitCheckFn
     }
     pub unsafe fn install_get_gameobject_hit(&mut self, handler: fns::GetGameobjectHitFn) -> Option<fns::GetGameobjectHitFn> {
         let t = self.install_sym(SymId::GetGameobjectHit, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGameobjectHitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGameobjectHitFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_gameobject_hit(&mut self, handler: fns::GetGameobjectHitFn, priority: i32) -> *mut fns::GetGameobjectHitFn {
         self.chain_sym(SymId::GetGameobjectHit, handler as *const () as usize as isize, priority) as *mut fns::GetGameobjectHitFn
     }
     pub unsafe fn install_send_barter_start(&mut self, handler: fns::SendBarterStartFn) -> Option<fns::SendBarterStartFn> {
         let t = self.install_sym(SymId::SendBarterStart, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendBarterStartFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendBarterStartFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_barter_start(&mut self, handler: fns::SendBarterStartFn, priority: i32) -> *mut fns::SendBarterStartFn {
         self.chain_sym(SymId::SendBarterStart, handler as *const () as usize as isize, priority) as *mut fns::SendBarterStartFn
     }
     pub unsafe fn install_send_barter_add_item(&mut self, handler: fns::SendBarterAddItemFn) -> Option<fns::SendBarterAddItemFn> {
         let t = self.install_sym(SymId::SendBarterAddItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendBarterAddItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendBarterAddItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_barter_add_item(&mut self, handler: fns::SendBarterAddItemFn, priority: i32) -> *mut fns::SendBarterAddItemFn {
         self.chain_sym(SymId::SendBarterAddItem, handler as *const () as usize as isize, priority) as *mut fns::SendBarterAddItemFn
     }
     pub unsafe fn install_send_input_use_item(&mut self, handler: fns::SendInputUseItemFn) -> Option<fns::SendInputUseItemFn> {
         let t = self.install_sym(SymId::SendInputUseItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputUseItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputUseItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_input_use_item(&mut self, handler: fns::SendInputUseItemFn, priority: i32) -> *mut fns::SendInputUseItemFn {
         self.chain_sym(SymId::SendInputUseItem, handler as *const () as usize as isize, priority) as *mut fns::SendInputUseItemFn
     }
     pub unsafe fn install_send_gold_transfer(&mut self, handler: fns::SendGoldTransferFn) -> Option<fns::SendGoldTransferFn> {
         let t = self.install_sym(SymId::SendGoldTransfer, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendGoldTransferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendGoldTransferFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_gold_transfer(&mut self, handler: fns::SendGoldTransferFn, priority: i32) -> *mut fns::SendGoldTransferFn {
         self.chain_sym(SymId::SendGoldTransfer, handler as *const () as usize as isize, priority) as *mut fns::SendGoldTransferFn
     }
     pub unsafe fn install_quick_button_set_item(&mut self, handler: fns::QuickButtonSetItemFn) -> Option<fns::QuickButtonSetItemFn> {
         let t = self.install_sym(SymId::QuickButtonSetItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonSetItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonSetItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quick_button_set_item(&mut self, handler: fns::QuickButtonSetItemFn, priority: i32) -> *mut fns::QuickButtonSetItemFn {
         self.chain_sym(SymId::QuickButtonSetItem, handler as *const () as usize as isize, priority) as *mut fns::QuickButtonSetItemFn
     }
     pub unsafe fn install_quickbar_click_button(&mut self, handler: fns::QuickbarClickButtonFn) -> Option<fns::QuickbarClickButtonFn> {
         let t = self.install_sym(SymId::QuickbarClickButton, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarClickButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarClickButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_click_button(&mut self, handler: fns::QuickbarClickButtonFn, priority: i32) -> *mut fns::QuickbarClickButtonFn {
         self.chain_sym(SymId::QuickbarClickButton, handler as *const () as usize as isize, priority) as *mut fns::QuickbarClickButtonFn
     }
     pub unsafe fn install_quickbar_send_button(&mut self, handler: fns::QuickbarSendButtonFn) -> Option<fns::QuickbarSendButtonFn> {
         let t = self.install_sym(SymId::QuickbarSendButton, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSendButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSendButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_send_button(&mut self, handler: fns::QuickbarSendButtonFn, priority: i32) -> *mut fns::QuickbarSendButtonFn {
         self.chain_sym(SymId::QuickbarSendButton, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSendButtonFn
     }
     pub unsafe fn install_quickbar_set_empty(&mut self, handler: fns::QuickbarSetEmptyFn) -> Option<fns::QuickbarSetEmptyFn> {
         let t = self.install_sym(SymId::QuickbarSetEmpty, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetEmptyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetEmptyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_empty(&mut self, handler: fns::QuickbarSetEmptyFn, priority: i32) -> *mut fns::QuickbarSetEmptyFn {
         self.chain_sym(SymId::QuickbarSetEmpty, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetEmptyFn
     }
     pub unsafe fn install_quickbar_set_item(&mut self, handler: fns::QuickbarSetItemFn) -> Option<fns::QuickbarSetItemFn> {
         let t = self.install_sym(SymId::QuickbarSetItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_item(&mut self, handler: fns::QuickbarSetItemFn, priority: i32) -> *mut fns::QuickbarSetItemFn {
         self.chain_sym(SymId::QuickbarSetItem, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetItemFn
     }
     pub unsafe fn install_quickbar_set_skill(&mut self, handler: fns::QuickbarSetSkillFn) -> Option<fns::QuickbarSetSkillFn> {
         let t = self.install_sym(SymId::QuickbarSetSkill, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetSkillFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetSkillFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_skill(&mut self, handler: fns::QuickbarSetSkillFn, priority: i32) -> *mut fns::QuickbarSetSkillFn {
         self.chain_sym(SymId::QuickbarSetSkill, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetSkillFn
     }
     pub unsafe fn install_quickbar_set_feat(&mut self, handler: fns::QuickbarSetFeatFn) -> Option<fns::QuickbarSetFeatFn> {
         let t = self.install_sym(SymId::QuickbarSetFeat, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetFeatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetFeatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_feat(&mut self, handler: fns::QuickbarSetFeatFn, priority: i32) -> *mut fns::QuickbarSetFeatFn {
         self.chain_sym(SymId::QuickbarSetFeat, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetFeatFn
     }
     pub unsafe fn install_quickbar_set_dialog(&mut self, handler: fns::QuickbarSetDialogFn) -> Option<fns::QuickbarSetDialogFn> {
         let t = self.install_sym(SymId::QuickbarSetDialog, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetDialogFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetDialogFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_dialog(&mut self, handler: fns::QuickbarSetDialogFn, priority: i32) -> *mut fns::QuickbarSetDialogFn {
         self.chain_sym(SymId::QuickbarSetDialog, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetDialogFn
     }
     pub unsafe fn install_quickbar_set_attack(&mut self, handler: fns::QuickbarSetAttackFn) -> Option<fns::QuickbarSetAttackFn> {
         let t = self.install_sym(SymId::QuickbarSetAttack, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetAttackFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetAttackFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_attack(&mut self, handler: fns::QuickbarSetAttackFn, priority: i32) -> *mut fns::QuickbarSetAttackFn {
         self.chain_sym(SymId::QuickbarSetAttack, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetAttackFn
     }
     pub unsafe fn install_quickbar_set_emote(&mut self, handler: fns::QuickbarSetEmoteFn) -> Option<fns::QuickbarSetEmoteFn> {
         let t = self.install_sym(SymId::QuickbarSetEmote, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetEmoteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetEmoteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_emote(&mut self, handler: fns::QuickbarSetEmoteFn, priority: i32) -> *mut fns::QuickbarSetEmoteFn {
         self.chain_sym(SymId::QuickbarSetEmote, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetEmoteFn
     }
     pub unsafe fn install_quickbar_set_mode_toggle(&mut self, handler: fns::QuickbarSetModeToggleFn) -> Option<fns::QuickbarSetModeToggleFn> {
         let t = self.install_sym(SymId::QuickbarSetModeToggle, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetModeToggleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetModeToggleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_mode_toggle(&mut self, handler: fns::QuickbarSetModeToggleFn, priority: i32) -> *mut fns::QuickbarSetModeToggleFn {
         self.chain_sym(SymId::QuickbarSetModeToggle, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetModeToggleFn
     }
     pub unsafe fn install_quickbar_set_quick_chat(&mut self, handler: fns::QuickbarSetQuickChatFn) -> Option<fns::QuickbarSetQuickChatFn> {
         let t = self.install_sym(SymId::QuickbarSetQuickChat, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetQuickChatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetQuickChatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_quick_chat(&mut self, handler: fns::QuickbarSetQuickChatFn, priority: i32) -> *mut fns::QuickbarSetQuickChatFn {
         self.chain_sym(SymId::QuickbarSetQuickChat, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetQuickChatFn
     }
     pub unsafe fn install_quickbar_set_cancel_poly(&mut self, handler: fns::QuickbarSetCancelPolyFn) -> Option<fns::QuickbarSetCancelPolyFn> {
         let t = self.install_sym(SymId::QuickbarSetCancelPoly, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetCancelPolyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetCancelPolyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_cancel_poly(&mut self, handler: fns::QuickbarSetCancelPolyFn, priority: i32) -> *mut fns::QuickbarSetCancelPolyFn {
         self.chain_sym(SymId::QuickbarSetCancelPoly, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetCancelPolyFn
     }
     pub unsafe fn install_quickbar_set_familiar(&mut self, handler: fns::QuickbarSetFamiliarFn) -> Option<fns::QuickbarSetFamiliarFn> {
         let t = self.install_sym(SymId::QuickbarSetFamiliar, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetFamiliarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetFamiliarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_familiar(&mut self, handler: fns::QuickbarSetFamiliarFn, priority: i32) -> *mut fns::QuickbarSetFamiliarFn {
         self.chain_sym(SymId::QuickbarSetFamiliar, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetFamiliarFn
     }
     pub unsafe fn install_quickbar_set_examine(&mut self, handler: fns::QuickbarSetExamineFn) -> Option<fns::QuickbarSetExamineFn> {
         let t = self.install_sym(SymId::QuickbarSetExamine, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetExamineFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetExamineFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_examine(&mut self, handler: fns::QuickbarSetExamineFn, priority: i32) -> *mut fns::QuickbarSetExamineFn {
         self.chain_sym(SymId::QuickbarSetExamine, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetExamineFn
     }
     pub unsafe fn install_quickbar_set_barter(&mut self, handler: fns::QuickbarSetBarterFn) -> Option<fns::QuickbarSetBarterFn> {
         let t = self.install_sym(SymId::QuickbarSetBarter, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetBarterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetBarterFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_barter(&mut self, handler: fns::QuickbarSetBarterFn, priority: i32) -> *mut fns::QuickbarSetBarterFn {
         self.chain_sym(SymId::QuickbarSetBarter, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetBarterFn
     }
     pub unsafe fn install_quickbar_set_roll_die(&mut self, handler: fns::QuickbarSetRollDieFn) -> Option<fns::QuickbarSetRollDieFn> {
         let t = self.install_sym(SymId::QuickbarSetRollDie, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetRollDieFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetRollDieFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_roll_die(&mut self, handler: fns::QuickbarSetRollDieFn, priority: i32) -> *mut fns::QuickbarSetRollDieFn {
         self.chain_sym(SymId::QuickbarSetRollDie, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetRollDieFn
     }
     pub unsafe fn install_quickbar_set_associate(&mut self, handler: fns::QuickbarSetAssociateFn) -> Option<fns::QuickbarSetAssociateFn> {
         let t = self.install_sym(SymId::QuickbarSetAssociate, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetAssociateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickbarSetAssociateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quickbar_set_associate(&mut self, handler: fns::QuickbarSetAssociateFn, priority: i32) -> *mut fns::QuickbarSetAssociateFn {
         self.chain_sym(SymId::QuickbarSetAssociate, handler as *const () as usize as isize, priority) as *mut fns::QuickbarSetAssociateFn
     }
     pub unsafe fn install_quick_button_set_spell(&mut self, handler: fns::QuickButtonSetSpellFn) -> Option<fns::QuickButtonSetSpellFn> {
         let t = self.install_sym(SymId::QuickButtonSetSpell, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonSetSpellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonSetSpellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quick_button_set_spell(&mut self, handler: fns::QuickButtonSetSpellFn, priority: i32) -> *mut fns::QuickButtonSetSpellFn {
         self.chain_sym(SymId::QuickButtonSetSpell, handler as *const () as usize as isize, priority) as *mut fns::QuickButtonSetSpellFn
     }
     pub unsafe fn install_quick_button_set_sla(&mut self, handler: fns::QuickButtonSetSlaFn) -> Option<fns::QuickButtonSetSlaFn> {
         let t = self.install_sym(SymId::QuickButtonSetSla, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonSetSlaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonSetSlaFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quick_button_set_sla(&mut self, handler: fns::QuickButtonSetSlaFn, priority: i32) -> *mut fns::QuickButtonSetSlaFn {
         self.chain_sym(SymId::QuickButtonSetSla, handler as *const () as usize as isize, priority) as *mut fns::QuickButtonSetSlaFn
     }
     pub unsafe fn install_quick_button_handle_left_button(&mut self, handler: fns::QuickButtonHandleLeftButtonFn) -> Option<fns::QuickButtonHandleLeftButtonFn> {
         let t = self.install_sym(SymId::QuickButtonHandleLeftButton, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonHandleLeftButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonHandleLeftButtonFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_quick_button_handle_left_button(&mut self, handler: fns::QuickButtonHandleLeftButtonFn, priority: i32) -> *mut fns::QuickButtonHandleLeftButtonFn {
         self.chain_sym(SymId::QuickButtonHandleLeftButton, handler as *const () as usize as isize, priority) as *mut fns::QuickButtonHandleLeftButtonFn
     }
     pub unsafe fn install_item_play_drop_sound(&mut self, handler: fns::ItemPlayDropSoundFn) -> Option<fns::ItemPlayDropSoundFn> {
         let t = self.install_sym(SymId::ItemPlayDropSound, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ItemPlayDropSoundFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ItemPlayDropSoundFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_item_play_drop_sound(&mut self, handler: fns::ItemPlayDropSoundFn, priority: i32) -> *mut fns::ItemPlayDropSoundFn {
         self.chain_sym(SymId::ItemPlayDropSound, handler as *const () as usize as isize, priority) as *mut fns::ItemPlayDropSoundFn
     }
     pub unsafe fn install_get_inventory_panel(&mut self, handler: fns::GetInventoryPanelFn) -> Option<fns::GetInventoryPanelFn> {
         let t = self.install_sym(SymId::GetInventoryPanel, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetInventoryPanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetInventoryPanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_inventory_panel(&mut self, handler: fns::GetInventoryPanelFn, priority: i32) -> *mut fns::GetInventoryPanelFn {
         self.chain_sym(SymId::GetInventoryPanel, handler as *const () as usize as isize, priority) as *mut fns::GetInventoryPanelFn
     }
     pub unsafe fn install_invbox_add_item(&mut self, handler: fns::InvboxAddItemFn) -> Option<fns::InvboxAddItemFn> {
         let t = self.install_sym(SymId::InvboxAddItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvboxAddItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvboxAddItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_invbox_add_item(&mut self, handler: fns::InvboxAddItemFn, priority: i32) -> *mut fns::InvboxAddItemFn {
         self.chain_sym(SymId::InvboxAddItem, handler as *const () as usize as isize, priority) as *mut fns::InvboxAddItemFn
     }
     pub unsafe fn install_multi_invbox_add_item(&mut self, handler: fns::MultiInvboxAddItemFn) -> Option<fns::MultiInvboxAddItemFn> {
         let t = self.install_sym(SymId::MultiInvboxAddItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MultiInvboxAddItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MultiInvboxAddItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_multi_invbox_add_item(&mut self, handler: fns::MultiInvboxAddItemFn, priority: i32) -> *mut fns::MultiInvboxAddItemFn {
         self.chain_sym(SymId::MultiInvboxAddItem, handler as *const () as usize as isize, priority) as *mut fns::MultiInvboxAddItemFn
     }
     pub unsafe fn install_multi_invbox_cell_free(&mut self, handler: fns::MultiInvboxCellFreeFn) -> Option<fns::MultiInvboxCellFreeFn> {
         let t = self.install_sym(SymId::MultiInvboxCellFree, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MultiInvboxCellFreeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::MultiInvboxCellFreeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_multi_invbox_cell_free(&mut self, handler: fns::MultiInvboxCellFreeFn, priority: i32) -> *mut fns::MultiInvboxCellFreeFn {
         self.chain_sym(SymId::MultiInvboxCellFree, handler as *const () as usize as isize, priority) as *mut fns::MultiInvboxCellFreeFn
     }
     pub unsafe fn install_inv_set_container_gui_visible(&mut self, handler: fns::InvSetContainerGuiVisibleFn) -> Option<fns::InvSetContainerGuiVisibleFn> {
         let t = self.install_sym(SymId::InvSetContainerGuiVisible, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvSetContainerGuiVisibleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvSetContainerGuiVisibleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_set_container_gui_visible(&mut self, handler: fns::InvSetContainerGuiVisibleFn, priority: i32) -> *mut fns::InvSetContainerGuiVisibleFn {
         self.chain_sym(SymId::InvSetContainerGuiVisible, handler as *const () as usize as isize, priority) as *mut fns::InvSetContainerGuiVisibleFn
     }
     pub unsafe fn install_inv_container_page_up(&mut self, handler: fns::InvContainerPageUpFn) -> Option<fns::InvContainerPageUpFn> {
         let t = self.install_sym(SymId::InvContainerPageUp, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvContainerPageUpFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvContainerPageUpFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_container_page_up(&mut self, handler: fns::InvContainerPageUpFn, priority: i32) -> *mut fns::InvContainerPageUpFn {
         self.chain_sym(SymId::InvContainerPageUp, handler as *const () as usize as isize, priority) as *mut fns::InvContainerPageUpFn
     }
     pub unsafe fn install_inv_container_page_down(&mut self, handler: fns::InvContainerPageDownFn) -> Option<fns::InvContainerPageDownFn> {
         let t = self.install_sym(SymId::InvContainerPageDown, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvContainerPageDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvContainerPageDownFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_container_page_down(&mut self, handler: fns::InvContainerPageDownFn, priority: i32) -> *mut fns::InvContainerPageDownFn {
         self.chain_sym(SymId::InvContainerPageDown, handler as *const () as usize as isize, priority) as *mut fns::InvContainerPageDownFn
     }
     pub unsafe fn install_inv_container_pagenum(&mut self, handler: fns::InvContainerPagenumFn) -> Option<fns::InvContainerPagenumFn> {
         let t = self.install_sym(SymId::InvContainerPagenum, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvContainerPagenumFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::InvContainerPagenumFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_inv_container_pagenum(&mut self, handler: fns::InvContainerPagenumFn, priority: i32) -> *mut fns::InvContainerPagenumFn {
         self.chain_sym(SymId::InvContainerPagenum, handler as *const () as usize as isize, priority) as *mut fns::InvContainerPagenumFn
     }
     pub unsafe fn install_item_activate_radial_menu(&mut self, handler: fns::ItemActivateRadialMenuFn) -> Option<fns::ItemActivateRadialMenuFn> {
         let t = self.install_sym(SymId::ItemActivateRadialMenu, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ItemActivateRadialMenuFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ItemActivateRadialMenuFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_item_activate_radial_menu(&mut self, handler: fns::ItemActivateRadialMenuFn, priority: i32) -> *mut fns::ItemActivateRadialMenuFn {
         self.chain_sym(SymId::ItemActivateRadialMenu, handler as *const () as usize as isize, priority) as *mut fns::ItemActivateRadialMenuFn
     }
     pub unsafe fn install_get_base_item(&mut self, handler: fns::GetBaseItemFn) -> Option<fns::GetBaseItemFn> {
         let t = self.install_sym(SymId::GetBaseItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetBaseItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetBaseItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_get_base_item(&mut self, handler: fns::GetBaseItemFn, priority: i32) -> *mut fns::GetBaseItemFn {
         self.chain_sym(SymId::GetBaseItem, handler as *const () as usize as isize, priority) as *mut fns::GetBaseItemFn
     }
     pub unsafe fn install_send_inv_equip(&mut self, handler: fns::SendInvEquipFn) -> Option<fns::SendInvEquipFn> {
         let t = self.install_sym(SymId::SendInvEquip, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvEquipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvEquipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_inv_equip(&mut self, handler: fns::SendInvEquipFn, priority: i32) -> *mut fns::SendInvEquipFn {
         self.chain_sym(SymId::SendInvEquip, handler as *const () as usize as isize, priority) as *mut fns::SendInvEquipFn
     }
     pub unsafe fn install_send_inv_unequip(&mut self, handler: fns::SendInvUnequipFn) -> Option<fns::SendInvUnequipFn> {
         let t = self.install_sym(SymId::SendInvUnequip, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvUnequipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvUnequipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_inv_unequip(&mut self, handler: fns::SendInvUnequipFn, priority: i32) -> *mut fns::SendInvUnequipFn {
         self.chain_sym(SymId::SendInvUnequip, handler as *const () as usize as isize, priority) as *mut fns::SendInvUnequipFn
     }
     pub unsafe fn install_send_inv_repository_move(&mut self, handler: fns::SendInvRepositoryMoveFn) -> Option<fns::SendInvRepositoryMoveFn> {
         let t = self.install_sym(SymId::SendInvRepositoryMove, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvRepositoryMoveFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvRepositoryMoveFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_inv_repository_move(&mut self, handler: fns::SendInvRepositoryMoveFn, priority: i32) -> *mut fns::SendInvRepositoryMoveFn {
         self.chain_sym(SymId::SendInvRepositoryMove, handler as *const () as usize as isize, priority) as *mut fns::SendInvRepositoryMoveFn
     }
     pub unsafe fn install_send_store_request_sell(&mut self, handler: fns::SendStoreRequestSellFn) -> Option<fns::SendStoreRequestSellFn> {
         let t = self.install_sym(SymId::SendStoreRequestSell, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendStoreRequestSellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendStoreRequestSellFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_store_request_sell(&mut self, handler: fns::SendStoreRequestSellFn, priority: i32) -> *mut fns::SendStoreRequestSellFn {
         self.chain_sym(SymId::SendStoreRequestSell, handler as *const () as usize as isize, priority) as *mut fns::SendStoreRequestSellFn
     }
     pub unsafe fn install_send_store_request_buy(&mut self, handler: fns::SendStoreRequestBuyFn) -> Option<fns::SendStoreRequestBuyFn> {
         let t = self.install_sym(SymId::SendStoreRequestBuy, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendStoreRequestBuyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendStoreRequestBuyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_store_request_buy(&mut self, handler: fns::SendStoreRequestBuyFn, priority: i32) -> *mut fns::SendStoreRequestBuyFn {
         self.chain_sym(SymId::SendStoreRequestBuy, handler as *const () as usize as isize, priority) as *mut fns::SendStoreRequestBuyFn
     }
     pub unsafe fn install_store_mouseover_inventory_item(&mut self, handler: fns::StoreMouseoverInventoryItemFn) -> Option<fns::StoreMouseoverInventoryItemFn> {
         let t = self.install_sym(SymId::StoreMouseoverInventoryItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StoreMouseoverInventoryItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StoreMouseoverInventoryItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_store_mouseover_inventory_item(&mut self, handler: fns::StoreMouseoverInventoryItemFn, priority: i32) -> *mut fns::StoreMouseoverInventoryItemFn {
         self.chain_sym(SymId::StoreMouseoverInventoryItem, handler as *const () as usize as isize, priority) as *mut fns::StoreMouseoverInventoryItemFn
     }
     pub unsafe fn install_send_inv_drop(&mut self, handler: fns::SendInvDropFn) -> Option<fns::SendInvDropFn> {
         let t = self.install_sym(SymId::SendInvDrop, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvDropFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInvDropFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_inv_drop(&mut self, handler: fns::SendInvDropFn, priority: i32) -> *mut fns::SendInvDropFn {
         self.chain_sym(SymId::SendInvDrop, handler as *const () as usize as isize, priority) as *mut fns::SendInvDropFn
     }
     pub unsafe fn install_send_gui_inv_status(&mut self, handler: fns::SendGuiInvStatusFn) -> Option<fns::SendGuiInvStatusFn> {
         let t = self.install_sym(SymId::SendGuiInvStatus, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendGuiInvStatusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendGuiInvStatusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_gui_inv_status(&mut self, handler: fns::SendGuiInvStatusFn, priority: i32) -> *mut fns::SendGuiInvStatusFn {
         self.chain_sym(SymId::SendGuiInvStatus, handler as *const () as usize as isize, priority) as *mut fns::SendGuiInvStatusFn
     }
     pub unsafe fn install_send_gui_inv_select_panel(&mut self, handler: fns::SendGuiInvSelectPanelFn) -> Option<fns::SendGuiInvSelectPanelFn> {
         let t = self.install_sym(SymId::SendGuiInvSelectPanel, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendGuiInvSelectPanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendGuiInvSelectPanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_gui_inv_select_panel(&mut self, handler: fns::SendGuiInvSelectPanelFn, priority: i32) -> *mut fns::SendGuiInvSelectPanelFn {
         self.chain_sym(SymId::SendGuiInvSelectPanel, handler as *const () as usize as isize, priority) as *mut fns::SendGuiInvSelectPanelFn
     }
     pub unsafe fn install_send_input_use_object(&mut self, handler: fns::SendInputUseObjectFn) -> Option<fns::SendInputUseObjectFn> {
         let t = self.install_sym(SymId::SendInputUseObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputUseObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputUseObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_input_use_object(&mut self, handler: fns::SendInputUseObjectFn, priority: i32) -> *mut fns::SendInputUseObjectFn {
         self.chain_sym(SymId::SendInputUseObject, handler as *const () as usize as isize, priority) as *mut fns::SendInputUseObjectFn
     }
     pub unsafe fn install_send_input_split_item(&mut self, handler: fns::SendInputSplitItemFn) -> Option<fns::SendInputSplitItemFn> {
         let t = self.install_sym(SymId::SendInputSplitItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputSplitItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputSplitItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_input_split_item(&mut self, handler: fns::SendInputSplitItemFn, priority: i32) -> *mut fns::SendInputSplitItemFn {
         self.chain_sym(SymId::SendInputSplitItem, handler as *const () as usize as isize, priority) as *mut fns::SendInputSplitItemFn
     }
     pub unsafe fn install_send_input_merge_item(&mut self, handler: fns::SendInputMergeItemFn) -> Option<fns::SendInputMergeItemFn> {
         let t = self.install_sym(SymId::SendInputMergeItem, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputMergeItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputMergeItemFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_input_merge_item(&mut self, handler: fns::SendInputMergeItemFn, priority: i32) -> *mut fns::SendInputMergeItemFn {
         self.chain_sym(SymId::SendInputMergeItem, handler as *const () as usize as isize, priority) as *mut fns::SendInputMergeItemFn
     }
     pub unsafe fn install_send_input_cancel_action(&mut self, handler: fns::SendInputCancelActionFn) -> Option<fns::SendInputCancelActionFn> {
         let t = self.install_sym(SymId::SendInputCancelAction, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputCancelActionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SendInputCancelActionFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_send_input_cancel_action(&mut self, handler: fns::SendInputCancelActionFn, priority: i32) -> *mut fns::SendInputCancelActionFn {
         self.chain_sym(SymId::SendInputCancelAction, handler as *const () as usize as isize, priority) as *mut fns::SendInputCancelActionFn
     }
     pub unsafe fn install_aur_print_string(&mut self, handler: fns::AurPrintStringFn) -> Option<fns::AurPrintStringFn> {
         let t = self.install_sym(SymId::AurPrintString, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPrintStringFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurPrintStringFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aur_print_string(&mut self, handler: fns::AurPrintStringFn, priority: i32) -> *mut fns::AurPrintStringFn {
         self.chain_sym(SymId::AurPrintString, handler as *const () as usize as isize, priority) as *mut fns::AurPrintStringFn
     }
     pub unsafe fn install_camera_render_scene(&mut self, handler: fns::CameraRenderSceneFn) -> Option<fns::CameraRenderSceneFn> {
         let t = self.install_sym(SymId::CameraRenderScene, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraRenderSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraRenderSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_camera_render_scene(&mut self, handler: fns::CameraRenderSceneFn, priority: i32) -> *mut fns::CameraRenderSceneFn {
         self.chain_sym(SymId::CameraRenderScene, handler as *const () as usize as isize, priority) as *mut fns::CameraRenderSceneFn
     }
     pub unsafe fn install_camera_upscale_viewport(&mut self, handler: fns::CameraUpscaleViewportFn) -> Option<fns::CameraUpscaleViewportFn> {
         let t = self.install_sym(SymId::CameraUpscaleViewport, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraUpscaleViewportFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraUpscaleViewportFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_camera_upscale_viewport(&mut self, handler: fns::CameraUpscaleViewportFn, priority: i32) -> *mut fns::CameraUpscaleViewportFn {
         self.chain_sym(SymId::CameraUpscaleViewport, handler as *const () as usize as isize, priority) as *mut fns::CameraUpscaleViewportFn
     }
     pub unsafe fn install_wind_update_timer(&mut self, handler: fns::WindUpdateTimerFn) -> Option<fns::WindUpdateTimerFn> {
         let t = self.install_sym(SymId::WindUpdateTimer, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WindUpdateTimerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WindUpdateTimerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_wind_update_timer(&mut self, handler: fns::WindUpdateTimerFn, priority: i32) -> *mut fns::WindUpdateTimerFn {
         self.chain_sym(SymId::WindUpdateTimer, handler as *const () as usize as isize, priority) as *mut fns::WindUpdateTimerFn
     }
     pub unsafe fn install_behavior_control(&mut self, handler: fns::BehaviorControlFn) -> Option<fns::BehaviorControlFn> {
         let t = self.install_sym(SymId::BehaviorControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::BehaviorControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::BehaviorControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_behavior_control(&mut self, handler: fns::BehaviorControlFn, priority: i32) -> *mut fns::BehaviorControlFn {
         self.chain_sym(SymId::BehaviorControl, handler as *const () as usize as isize, priority) as *mut fns::BehaviorControlFn
     }
     pub unsafe fn install_attach_control(&mut self, handler: fns::AttachControlFn) -> Option<fns::AttachControlFn> {
         let t = self.install_sym(SymId::AttachControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_attach_control(&mut self, handler: fns::AttachControlFn, priority: i32) -> *mut fns::AttachControlFn {
         self.chain_sym(SymId::AttachControl, handler as *const () as usize as isize, priority) as *mut fns::AttachControlFn
     }
     pub unsafe fn install_attach_translate_control(&mut self, handler: fns::AttachTranslateControlFn) -> Option<fns::AttachTranslateControlFn> {
         let t = self.install_sym(SymId::AttachTranslateControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachTranslateControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachTranslateControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_attach_translate_control(&mut self, handler: fns::AttachTranslateControlFn, priority: i32) -> *mut fns::AttachTranslateControlFn {
         self.chain_sym(SymId::AttachTranslateControl, handler as *const () as usize as isize, priority) as *mut fns::AttachTranslateControlFn
     }
     pub unsafe fn install_attach_rotate_control(&mut self, handler: fns::AttachRotateControlFn) -> Option<fns::AttachRotateControlFn> {
         let t = self.install_sym(SymId::AttachRotateControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachRotateControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachRotateControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_attach_rotate_control(&mut self, handler: fns::AttachRotateControlFn, priority: i32) -> *mut fns::AttachRotateControlFn {
         self.chain_sym(SymId::AttachRotateControl, handler as *const () as usize as isize, priority) as *mut fns::AttachRotateControlFn
     }
     pub unsafe fn install_attach_no_orientation_control(&mut self, handler: fns::AttachNoOrientationControlFn) -> Option<fns::AttachNoOrientationControlFn> {
         let t = self.install_sym(SymId::AttachNoOrientationControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachNoOrientationControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachNoOrientationControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_attach_no_orientation_control(&mut self, handler: fns::AttachNoOrientationControlFn, priority: i32) -> *mut fns::AttachNoOrientationControlFn {
         self.chain_sym(SymId::AttachNoOrientationControl, handler as *const () as usize as isize, priority) as *mut fns::AttachNoOrientationControlFn
     }
     pub unsafe fn install_attach_gui_scale_control(&mut self, handler: fns::AttachGuiScaleControlFn) -> Option<fns::AttachGuiScaleControlFn> {
         let t = self.install_sym(SymId::AttachGuiScaleControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachGuiScaleControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AttachGuiScaleControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_attach_gui_scale_control(&mut self, handler: fns::AttachGuiScaleControlFn, priority: i32) -> *mut fns::AttachGuiScaleControlFn {
         self.chain_sym(SymId::AttachGuiScaleControl, handler as *const () as usize as isize, priority) as *mut fns::AttachGuiScaleControlFn
     }
     pub unsafe fn install_cross_scene_attach_control(&mut self, handler: fns::CrossSceneAttachControlFn) -> Option<fns::CrossSceneAttachControlFn> {
         let t = self.install_sym(SymId::CrossSceneAttachControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrossSceneAttachControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrossSceneAttachControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_cross_scene_attach_control(&mut self, handler: fns::CrossSceneAttachControlFn, priority: i32) -> *mut fns::CrossSceneAttachControlFn {
         self.chain_sym(SymId::CrossSceneAttachControl, handler as *const () as usize as isize, priority) as *mut fns::CrossSceneAttachControlFn
     }
     pub unsafe fn install_cross_scene_attach_offset_control(&mut self, handler: fns::CrossSceneAttachOffsetControlFn) -> Option<fns::CrossSceneAttachOffsetControlFn> {
         let t = self.install_sym(SymId::CrossSceneAttachOffsetControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrossSceneAttachOffsetControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CrossSceneAttachOffsetControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_cross_scene_attach_offset_control(&mut self, handler: fns::CrossSceneAttachOffsetControlFn, priority: i32) -> *mut fns::CrossSceneAttachOffsetControlFn {
         self.chain_sym(SymId::CrossSceneAttachOffsetControl, handler as *const () as usize as isize, priority) as *mut fns::CrossSceneAttachOffsetControlFn
     }
     pub unsafe fn install_subwindow_control(&mut self, handler: fns::SubwindowControlFn) -> Option<fns::SubwindowControlFn> {
         let t = self.install_sym(SymId::SubwindowControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SubwindowControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SubwindowControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_subwindow_control(&mut self, handler: fns::SubwindowControlFn, priority: i32) -> *mut fns::SubwindowControlFn {
         self.chain_sym(SymId::SubwindowControl, handler as *const () as usize as isize, priority) as *mut fns::SubwindowControlFn
     }
     pub unsafe fn install_navigate_control(&mut self, handler: fns::NavigateControlFn) -> Option<fns::NavigateControlFn> {
         let t = self.install_sym(SymId::NavigateControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NavigateControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NavigateControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_navigate_control(&mut self, handler: fns::NavigateControlFn, priority: i32) -> *mut fns::NavigateControlFn {
         self.chain_sym(SymId::NavigateControl, handler as *const () as usize as isize, priority) as *mut fns::NavigateControlFn
     }
     pub unsafe fn install_camera_loose_follow_control(&mut self, handler: fns::CameraLooseFollowControlFn) -> Option<fns::CameraLooseFollowControlFn> {
         let t = self.install_sym(SymId::CameraLooseFollowControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraLooseFollowControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraLooseFollowControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_camera_loose_follow_control(&mut self, handler: fns::CameraLooseFollowControlFn, priority: i32) -> *mut fns::CameraLooseFollowControlFn {
         self.chain_sym(SymId::CameraLooseFollowControl, handler as *const () as usize as isize, priority) as *mut fns::CameraLooseFollowControlFn
     }
     pub unsafe fn install_camera_on_a_stick_control(&mut self, handler: fns::CameraOnAStickControlFn) -> Option<fns::CameraOnAStickControlFn> {
         let t = self.install_sym(SymId::CameraOnAStickControl, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraOnAStickControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CameraOnAStickControlFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_camera_on_a_stick_control(&mut self, handler: fns::CameraOnAStickControlFn, priority: i32) -> *mut fns::CameraOnAStickControlFn {
         self.chain_sym(SymId::CameraOnAStickControl, handler as *const () as usize as isize, priority) as *mut fns::CameraOnAStickControlFn
     }
     pub unsafe fn install_new_c_aur_scene(&mut self, handler: fns::NewCAurSceneFn) -> Option<fns::NewCAurSceneFn> {
         let t = self.install_sym(SymId::NewCAurScene, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NewCAurSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NewCAurSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_new_c_aur_scene(&mut self, handler: fns::NewCAurSceneFn, priority: i32) -> *mut fns::NewCAurSceneFn {
         self.chain_sym(SymId::NewCAurScene, handler as *const () as usize as isize, priority) as *mut fns::NewCAurSceneFn
     }
     pub unsafe fn install_new_c_aur_camera(&mut self, handler: fns::NewCAurCameraFn) -> Option<fns::NewCAurCameraFn> {
         let t = self.install_sym(SymId::NewCAurCamera, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NewCAurCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NewCAurCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_new_c_aur_camera(&mut self, handler: fns::NewCAurCameraFn, priority: i32) -> *mut fns::NewCAurCameraFn {
         self.chain_sym(SymId::NewCAurCamera, handler as *const () as usize as isize, priority) as *mut fns::NewCAurCameraFn
     }
     pub unsafe fn install_c_aur_scene_set_ambient(&mut self, handler: fns::CAurSceneSetAmbientFn) -> Option<fns::CAurSceneSetAmbientFn> {
         let t = self.install_sym(SymId::CAurSceneSetAmbient, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CAurSceneSetAmbientFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CAurSceneSetAmbientFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_c_aur_scene_set_ambient(&mut self, handler: fns::CAurSceneSetAmbientFn, priority: i32) -> *mut fns::CAurSceneSetAmbientFn {
         self.chain_sym(SymId::CAurSceneSetAmbient, handler as *const () as usize as isize, priority) as *mut fns::CAurSceneSetAmbientFn
     }
     pub unsafe fn install_find_scene(&mut self, handler: fns::FindSceneFn) -> Option<fns::FindSceneFn> {
         let t = self.install_sym(SymId::FindScene, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FindSceneFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_find_scene(&mut self, handler: fns::FindSceneFn, priority: i32) -> *mut fns::FindSceneFn {
         self.chain_sym(SymId::FindScene, handler as *const () as usize as isize, priority) as *mut fns::FindSceneFn
     }
     pub unsafe fn install_wind_manager_ctor(&mut self, handler: fns::WindManagerCtorFn) -> Option<fns::WindManagerCtorFn> {
         let t = self.install_sym(SymId::WindManagerCtor, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WindManagerCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WindManagerCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_wind_manager_ctor(&mut self, handler: fns::WindManagerCtorFn, priority: i32) -> *mut fns::WindManagerCtorFn {
         self.chain_sym(SymId::WindManagerCtor, handler as *const () as usize as isize, priority) as *mut fns::WindManagerCtorFn
     }
     pub unsafe fn install_aurora_set_tile_fogged_by_war(&mut self, handler: fns::AuroraSetTileFoggedByWarFn) -> Option<fns::AuroraSetTileFoggedByWarFn> {
         let t = self.install_sym(SymId::AuroraSetTileFoggedByWar, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AuroraSetTileFoggedByWarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AuroraSetTileFoggedByWarFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_aurora_set_tile_fogged_by_war(&mut self, handler: fns::AuroraSetTileFoggedByWarFn, priority: i32) -> *mut fns::AuroraSetTileFoggedByWarFn {
         self.chain_sym(SymId::AuroraSetTileFoggedByWar, handler as *const () as usize as isize, priority) as *mut fns::AuroraSetTileFoggedByWarFn
     }
     pub unsafe fn install_set_alpha_object(&mut self, handler: fns::SetAlphaObjectFn) -> Option<fns::SetAlphaObjectFn> {
         let t = self.install_sym(SymId::SetAlphaObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetAlphaObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetAlphaObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_set_alpha_object(&mut self, handler: fns::SetAlphaObjectFn, priority: i32) -> *mut fns::SetAlphaObjectFn {
         self.chain_sym(SymId::SetAlphaObject, handler as *const () as usize as isize, priority) as *mut fns::SetAlphaObjectFn
     }
     pub unsafe fn install_lerp_float_refresh(&mut self, handler: fns::LerpFloatRefreshFn) -> Option<fns::LerpFloatRefreshFn> {
         let t = self.install_sym(SymId::LerpFloatRefresh, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LerpFloatRefreshFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LerpFloatRefreshFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_lerp_float_refresh(&mut self, handler: fns::LerpFloatRefreshFn, priority: i32) -> *mut fns::LerpFloatRefreshFn {
         self.chain_sym(SymId::LerpFloatRefresh, handler as *const () as usize as isize, priority) as *mut fns::LerpFloatRefreshFn
     }
     pub unsafe fn install_list_add_c_aur_object(&mut self, handler: fns::ListAddCAurObjectFn) -> Option<fns::ListAddCAurObjectFn> {
         let t = self.install_sym(SymId::ListAddCAurObject, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ListAddCAurObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ListAddCAurObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_list_add_c_aur_object(&mut self, handler: fns::ListAddCAurObjectFn, priority: i32) -> *mut fns::ListAddCAurObjectFn {
         self.chain_sym(SymId::ListAddCAurObject, handler as *const () as usize as isize, priority) as *mut fns::ListAddCAurObjectFn
     }
     pub unsafe fn install_list_add_c_aur_part(&mut self, handler: fns::ListAddCAurPartFn) -> Option<fns::ListAddCAurPartFn> {
         let t = self.install_sym(SymId::ListAddCAurPart, handler as *const () as usize as isize);
-        if t == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ListAddCAurPartFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ListAddCAurPartFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
     }
     pub unsafe fn chain_list_add_c_aur_part(&mut self, handler: fns::ListAddCAurPartFn, priority: i32) -> *mut fns::ListAddCAurPartFn {
         self.chain_sym(SymId::ListAddCAurPart, handler as *const () as usize as isize, priority) as *mut fns::ListAddCAurPartFn

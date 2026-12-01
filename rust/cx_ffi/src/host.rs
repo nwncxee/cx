@@ -585,6 +585,70 @@ pub unsafe extern "C" fn cxrs_host_init(log_cb: usize, log_ctx: usize) -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_native_std_string(
+    s: *const u8,
+    is_windows: u8,
+    out: *mut cx_host::native::StdStringParts,
+) -> u8 {
+    if out.is_null() {
+        return 0;
+    }
+    let parts = unsafe { cx_host::native::std_string_parts(s, is_windows != 0) };
+    unsafe { core::ptr::write_unaligned(out, parts) };
+    u8::from(!parts.buf.is_null())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_get_live_message() -> *mut core::ffi::c_void {
+    cx_host::client_api::live_message()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_set_live_message(ptr: *mut core::ffi::c_void) {
+    cx_host::client_api::set_live_message(ptr);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_get_live_exo_app() -> *mut core::ffi::c_void {
+    cx_host::client_api::live_exo_app()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_client_api_set_live_exo_app(ptr: *mut core::ffi::c_void) {
+    cx_host::client_api::set_live_exo_app(ptr);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_get_flags() -> u8 {
+    u8::from(cx_host::game_gate::in_game())
+        | (u8::from(cx_host::game_gate::in_module()) << 1)
+        | (u8::from(cx_host::game_gate::at_main_menu()) << 2)
+        | (u8::from(cx_host::game_gate::options_open()) << 3)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_set_flag(which: u8, val: u8) {
+    let b = val != 0;
+    match which {
+        0 => cx_host::game_gate::set_in_game(b),
+        1 => cx_host::game_gate::set_in_module(b),
+        2 => cx_host::game_gate::set_at_main_menu(b),
+        3 => cx_host::game_gate::set_options_open(b),
+        _ => {}
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_get_in_game_gui() -> *mut core::ffi::c_void {
+    cx_host::game_gate::in_game_gui()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_game_gate_set_in_game_gui(ptr: *mut core::ffi::c_void) {
+    cx_host::game_gate::set_in_game_gui(ptr);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_host_selfcheck() -> u8 {
     u8::from(HostRuntime::selfcheck())
 }
@@ -671,6 +735,39 @@ mod tests {
             cxrs_frame_run(fh, 1, mgr_tick as *const () as usize);
             assert_eq!(FRAME_ACC.load(Ordering::Relaxed), 33);
             cxrs_frame_destroy(fh);
+
+            assert_eq!(cxrs_native_std_string(core::ptr::null(), 0, core::ptr::null_mut()), 0);
+            let mut sbuf = [0u8; 32];
+            let inline_ptr = sbuf.as_mut_ptr().add(0x10);
+            core::ptr::write_unaligned(sbuf.as_mut_ptr().cast::<*mut u8>(), inline_ptr);
+            core::ptr::write_unaligned(sbuf.as_mut_ptr().add(8).cast::<u64>(), 3);
+            let mut parts = cx_host::native::StdStringParts {
+                buf: core::ptr::null(),
+                len: 0,
+                _pad: 0,
+                heap: core::ptr::null_mut(),
+            };
+            assert_eq!(cxrs_native_std_string(sbuf.as_ptr(), 0, &mut parts), 1);
+            assert_eq!(parts.len, 3);
+            assert!(parts.heap.is_null());
+
+            let mut msg_dummy = 1u8;
+            let msg_ptr = (&raw mut msg_dummy).cast::<core::ffi::c_void>();
+            cxrs_client_api_set_live_message(msg_ptr);
+            assert_eq!(cxrs_client_api_get_live_message(), msg_ptr);
+            cxrs_client_api_set_live_message(core::ptr::null_mut());
+            cxrs_client_api_set_live_exo_app(msg_ptr);
+            assert_eq!(cxrs_client_api_get_live_exo_app(), msg_ptr);
+            cxrs_client_api_set_live_exo_app(core::ptr::null_mut());
+
+            cxrs_game_gate_set_flag(0, 1);
+            cxrs_game_gate_set_flag(3, 1);
+            assert_eq!(cxrs_game_gate_get_flags(), 0b1001);
+            cxrs_game_gate_set_flag(0, 0);
+            cxrs_game_gate_set_flag(3, 0);
+            cxrs_game_gate_set_in_game_gui(msg_ptr);
+            assert_eq!(cxrs_game_gate_get_in_game_gui(), msg_ptr);
+            cxrs_game_gate_set_in_game_gui(core::ptr::null_mut());
 
             assert_eq!(cxrs_host_selfcheck(), 1);
         }

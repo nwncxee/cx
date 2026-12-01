@@ -27,6 +27,7 @@ public sealed unsafe class FrameRegistry
     public static readonly FrameRegistry Global = new();
 
     private nint _rust = RustHost.FrameCreate();
+    internal nint RustHandle => _rust;
     private readonly List<Action> _managed = new();
     private Action[] _managedArr = Array.Empty<Action>();
 

@@ -117,6 +117,27 @@ impl HostRuntime {
     }
 }
 
+/// Initialize one `RustService` against an external `HookManager` and `FrameHost`
+/// (used by the coexistence bridge while C# `ServiceHost` drives init order).
+pub fn init_single_service(
+    svc: &mut dyn RustService,
+    hooks: &mut HookManager,
+    frames: &mut FrameHost,
+    log: &dyn LogSink,
+) -> Result<(), &'static str> {
+    let mut ctx = HostContext {
+        builds: crate::builds::global(),
+        symbols: crate::symbols::global(),
+        hooks,
+        frames,
+        log,
+    };
+    if !ctx.builds.is_key_ok() {
+        return Err("build key mismatch");
+    }
+    svc.initialize(&mut ctx)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +196,9 @@ mod tests {
         assert_eq!(RAN.load(Ordering::Relaxed), 13);
         rt.seal_frames();
         assert_eq!(rt.commit_hooks(), 0);
+        let mut s3 = DummySvc { n: "C", order: 2, ran: &RAN };
+        let res = init_single_service(&mut s3, &mut rt.hooks, &mut rt.frames, &log);
+        let key_ok = crate::builds::global().is_key_ok();
+        assert_eq!(res.is_ok(), key_ok);
     }
 }
