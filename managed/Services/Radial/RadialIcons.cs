@@ -40,6 +40,11 @@ internal static unsafe class RadialIcons
     private const int MaxBuiltIcons = 1024;
     /// <summary>Rows a PLT icon carries -- the ten the game layer can ever pass (<c>PltImage.Layers</c>).</summary>
     internal const int PltRows = 10;
+    /// <summary>Fallback PLT resref when no armour layer exists (<c>CArmorIcon::SZ_DEFAULT_ARMOR_TEXTURE</c>).</summary>
+    internal static ReadOnlySpan<byte> DefaultArmorResRef => "ipm_chest001\0"u8;
+
+    /// <summary>Use the default armour icon only when every declared layer is confirmed absent, never while one is loading.</summary>
+    internal static bool ArmorShouldFallback(int foundLayers, bool anyLoading) => foundLayers == 0 && !anyLoading;
 
     private static AurTextureFindFn _find;
     private static AurTextureGetFn _get;
@@ -121,28 +126,36 @@ internal static unsafe class RadialIcons
     /// Zero-alloc; a vanished item, a stood-down unit or a not-yet-built texture draws nothing.</summary>
     public static void Draw(IntPtr handle, float x, float y, float size, float alpha) => Draw(handle, x, y, size, size, alpha);
 
+    /// <summary>Whether the item's icon rotates 90 deg CW in small/quickbar slots (<c>baseitems.2da CanRotateIcon</c>).</summary>
+    public static bool CanRotate(IntPtr handle)
+    {
+        if (!_ready || handle == IntPtr.Zero) return false;
+        IntPtr icon = ItemIcon(handle);
+        return icon != IntPtr.Zero && new CGuiIcon(icon).CanRotate != 0;
+    }
+
     /// <summary><see cref="Draw(IntPtr, float, float, float, float)"/> of a <paramref name="cellsW"/>×<paramref name="cellsH"/>
     /// inventory item into a <paramref name="w"/>×<paramref name="h"/> rect: the art's own frame (<see cref="IconFrames"/>) at
     /// its proportions, centred. A sheet whose frame is unknown is cropped to the cells as the engine's <c>GUI_ICON_%dX%dL</c>
     /// model crops it: u to <c>W*32/pow2(W*32)</c>, v from <c>1 - H*32/pow2(H*32)</c>.</summary>
     public static void Draw(IntPtr handle, float x, float y, float w, float h, float alpha, int cellsW, int cellsH,
-                            bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0)
+                            bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0, bool rotate = false)
     {
         if (!_ready || handle == IntPtr.Zero || !AurTex.Ready) return;
-        DrawGuiIcon(ItemIcon(handle), x, y, w, h, alpha, cellsW, cellsH, clip, cx, cy, cw, ch);
+        DrawGuiIcon(ItemIcon(handle), x, y, w, h, alpha, cellsW, cellsH, clip, cx, cy, cw, ch, rotate);
     }
 
     /// <summary>As the cell-cropped <c>Draw</c>, from an engine <c>CGuiIcon*</c> rather than an item: a dragged icon.</summary>
     public static void DrawGuiIcon(IntPtr icon, float x, float y, float w, float h, float alpha, int cellsW, int cellsH,
-                                   bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0)
+                                   bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0, bool rotate = false)
     {
         if (!_ready || icon == IntPtr.Zero || !AurTex.Ready) return;
         Span<int> tids = stackalloc int[MaxLayers];
         int n = Layers(icon, tids);
-        IconFrames.Frame f = IconFrames.Of(icon);
+        IconFrames.Frame f = IconFrames.SnapToCells(IconFrames.Of(icon), cellsW, cellsH, out _);
         float u1 = ContentFrac(cellsW), v0 = 1f - ContentFrac(cellsH);
-        if (f.Known) IconFrames.Fit(f, ref x, ref y, ref w, ref h, out u1, out v0);
-        for (int i = 0; i < n; i++) DrawLayer(i, tids[i], x, y, w, h, alpha, u1, v0, clip, cx, cy, cw, ch);
+        if (f.Known) IconFrames.Fit(f, ref x, ref y, ref w, ref h, out u1, out v0, rotate);
+        for (int i = 0; i < n; i++) DrawLayer(i, tids[i], x, y, w, h, alpha, u1, v0, clip, cx, cy, cw, ch, rotate);
     }
 
     /// <summary>Texels of one inventory cell on a stock icon sheet.</summary>
@@ -187,7 +200,7 @@ internal static unsafe class RadialIcons
             {
                 var layered = new CLayeredIcon(icon);
                 tids[0] = TidPlt(resref, (ushort*)layered.Scheme, layered.SchemeCount);
-                if (tids[0] == 0) tids[0] = CxPlt(resref, (ushort*)layered.Scheme, layered.SchemeCount, 0);
+                if (tids[0] == 0) tids[0] = CxPlt(resref, (ushort*)layered.Scheme, layered.SchemeCount, 0, out _);
                 return 1;
             }
             case IconKind.Composite:
@@ -207,6 +220,7 @@ internal static unsafe class RadialIcons
                 Span<byte> layers = armor.Resrefs;
                 Span<ushort> table = perLayer != null ? new Span<ushort>(perLayer, EngineLayout.ArmorIconLayers * count) : default;
                 int n = 0;
+                bool anyLoading = false;
                 for (int slot = 0; slot < EngineLayout.ArmorIconLayers; slot++)
                 {
                     Span<byte> name = layers.Slice(slot * EngineLayout.ArmorIconResRefStride, EngineLayout.ArmorIconResRefStride);
@@ -218,10 +232,22 @@ internal static unsafe class RadialIcons
                         int tid = tex == IntPtr.Zero ? 0 : AurTex.Tid(tex);
                         // A find MISS is the engine's own skip for a layer it never made a texture for -- except
                         // in DB mode, where it made none at all, so CX's own resolve is asked before skipping.
-                        if (tid == 0) tid = CxPlt(name, scheme, count, n);
+                        if (tid == 0)
+                        {
+                            tid = CxPlt(name, scheme, count, n, out bool absent);
+                            if (tid == 0 && tex == IntPtr.Zero && !absent) anyLoading = true;
+                        }
                         if (tid == 0 && tex == IntPtr.Zero) continue;
                         tids[n++] = tid;
                     }
+                }
+                if (ArmorShouldFallback(n, anyLoading))
+                {
+                    ushort* scheme = perLayer != null ? perLayer : shared;
+                    IntPtr tex = FindPlt(DefaultArmorResRef, scheme, count);
+                    int tid = tex == IntPtr.Zero ? 0 : AurTex.Tid(tex);
+                    if (tid == 0) tid = CxPlt(DefaultArmorResRef, scheme, count, 0, out _);
+                    if (tid != 0 || tex != IntPtr.Zero) tids[n++] = tid;
                 }
                 return n;
             }
@@ -265,14 +291,17 @@ internal static unsafe class RadialIcons
     /// <summary>The layer CX resolves itself, since the engine has no composited texture for it -- no
     /// <c>CAurTextureBasic</c> is ever built. Returns the PAIR texture's GL name and records this item's scheme as the
     /// rows the fragment stage looks up with; 0 leaves the layer skipped, as a still-loading texture does.</summary>
-    private static int CxPlt(ReadOnlySpan<byte> resref, ushort* scheme, int count, int layer)
+    private static int CxPlt(ReadOnlySpan<byte> resref, ushort* scheme, int count, int layer, out bool absent)
     {
-        if (scheme == null || (uint)count > MaxScheme || (uint)layer >= MaxLayers) return 0;
-        if (RadialIconsPlt.Palette == 0) return 0;
+        if (scheme == null || (uint)count > MaxScheme || (uint)layer >= MaxLayers || RadialIconsPlt.Palette == 0)
+        {
+            absent = true;
+            return 0;
+        }
         byte* name = stackalloc byte[ResRefLen + 1];
         int n = CName(resref, name);
-        if (n == 0) return 0;
-        uint tex = RadialIconsPlt.Pair(System.Text.Encoding.ASCII.GetString(name, n));
+        if (n == 0) { absent = true; return 0; }
+        uint tex = RadialIconsPlt.Pair(System.Text.Encoding.ASCII.GetString(name, n), out absent);
         if (tex == 0) return 0;
         int at = layer * PltRows;
         for (int i = 0; i < PltRows; i++) _cxRows[at + i] = i < count ? scheme[i] : 0;
@@ -283,13 +312,13 @@ internal static unsafe class RadialIcons
     /// <summary>One layer of a drawn icon, through CX's own PLT resolve when <see cref="CxPlt"/> supplied it.</summary>
     private static void DrawLayer(int i, int tid, float x, float y, float w, float h, float alpha,
                                   float u1 = 1f, float v0 = 0f,
-                                  bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0)
+                                  bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0, bool rotate = false)
     {
         if (i < MaxLayers && _cxPlt[i])
             TextRig.DrawIconPlt(tid, RadialIconsPlt.Palette, new ReadOnlySpan<int>(_cxRows, i * PltRows, PltRows),
-                                x, y, w, h, alpha, u1, v0, clip, cx, cy, cw, ch);
+                                x, y, w, h, alpha, u1, v0, clip, cx, cy, cw, ch, rotate);
         else
-            TextRig.DrawIconTid(tid, x, y, w, h, alpha, u1, v0, clip, cx, cy, cw, ch);
+            TextRig.DrawIconTid(tid, x, y, w, h, alpha, u1, v0, clip, cx, cy, cw, ch, rotate: rotate);
     }
 
     /// <summary>A PLT layer: <c>AurTextureFind(name, name, scheme, count, false)</c> -- the hashed (pltName, scheme)
@@ -415,6 +444,16 @@ internal static unsafe class RadialIcons
             armor.LayerSchemes = IntPtr.Zero;
             Layers((IntPtr)icon, tids);
             check.Expect(_fakeLastScheme[9] == 153, "no per-layer table: every layer takes the shared scheme");
+
+            check.Expect(ArmorShouldFallback(0, false) && !ArmorShouldFallback(0, true) && !ArmorShouldFallback(1, false),
+              "armour fallback triggers only when zero layers exist and none are still loading");
+            Put(layers[(0 * EngineLayout.ArmorIconResRefStride)..], "no_such_plt");
+            Put(layers[(3 * EngineLayout.ArmorIconResRefStride)..], "no_such_plt");
+            armor.LayerSchemes = (IntPtr)perLayer;
+            _fakeFinds = 0;
+            int bare = Layers((IntPtr)icon, tids);
+            check.Expect(bare == 1 && LastName() == "ipm_chest001" && _fakeLastScheme[0] == 100,
+              $"armour with all layers absent falls back to ipm_chest001 using slot 0 scheme (layers={bare}, name={LastName()}, row={_fakeLastScheme[0]})");
         }
         finally
         {

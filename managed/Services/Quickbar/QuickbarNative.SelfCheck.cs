@@ -22,6 +22,7 @@ internal static unsafe partial class QuickbarNative
             check.Expect(mem.Take(EngineLayout.QuickbarButtons + Buttons * EngineLayout.QuickbarButtonStride), "the stand-in panel allocates");
             Icons(check, (IntPtr)mem.Pointer);
             Counts(check, (IntPtr)mem.Pointer);
+            PairedItems(check, (IntPtr)mem.Pointer);
         }
         finally { mem.Free(); _s = keep; }
         log.Info(check.Ok ? "QuickbarNative.SelfCheck: passed" : "QuickbarNative.SelfCheck: FAILED");
@@ -112,6 +113,30 @@ internal static unsafe partial class QuickbarNative
     {
         line.Clear();
         System.Text.Encoding.ASCII.GetBytes(text, line);
+    }
+
+    /// <summary>Oracle: paired item OIDs read into <see cref="QuickSlot"/>, invalidating tooltip signatures and splitting dual weapons.</summary>
+    private static void PairedItems(Checker check, IntPtr panel)
+    {
+        const int b = 5;
+        var qb = new CGuiQuickButton(Button(panel, b));
+        qb.Type = TypeItem;
+        qb.ItemOid = 0x101u;
+        qb.ItemOid2 = Inventory.InventoryModel.Invalid;
+        QuickSlot single = Read(panel, b);
+        qb.ItemOid2 = 0x202u;
+        QuickSlot paired = Read(panel, b);
+        check.Expect(paired.Item == 0x101u && paired.Item2 == 0x202u,
+                     $"paired item slot reads both primary and secondary item OIDs ({paired.Item:x}/{paired.Item2:x})");
+        check.Expect(QuickbarService.TipSignature(single) != QuickbarService.TipSignature(paired),
+                     "adding a secondary item to an item slot invalidates the cached tooltip signature");
+
+        QuickbarService.DualSlotBands(10f, 50f, true, false, out float a0, out float a1, out float b0, out float b1);
+        check.Expect(a0 == 10f && a1 == 50f && b0 == 10f && b1 == 50f,
+                     $"weapon+shield keeps both centered on the slot ({a0}..{a1}, {b0}..{b1})");
+        QuickbarService.DualSlotBands(10f, 50f, true, true, out a0, out a1, out b0, out b1);
+        check.Expect(a0 == 10f && a1 == 36f && b0 == 24f && b1 == 50f,
+                     $"dual-wielded rotated weapons split into upper and lower bands ({a0}..{a1}, {b0}..{b1})");
     }
 
     private static void Put(CGuiQuickButton qb, string resref)

@@ -68,20 +68,26 @@ internal static unsafe partial class IconFrames
             case IconKind.Armor:
                 Span<byte> names = new CArmorIcon(icon).Resrefs;
                 Frame f = default;
+                bool deferred = false;
                 for (int slot = 0; slot < EngineLayout.ArmorIconLayers; slot++)
                 {
                     Span<byte> name = names.Slice(slot * EngineLayout.ArmorIconResRefStride, EngineLayout.ArmorIconResRefStride);
-                    if (name[0] != 0) f = Union(f, Read(name, true));
+                    if (name[0] == 0) continue;
+                    f = Union(f, Read(name, true, out bool d));
+                    deferred |= d;
                 }
-                return f;
+                return !f.Known && !deferred ? Read(RadialIcons.DefaultArmorResRef, true) : f;
             default:
                 return Read(resref, false);
         }
     }
 
     /// <summary>The frame of one plain or PLT resref, read on the first ask and cached, a miss included.</summary>
-    internal static Frame Read(ReadOnlySpan<byte> resref, bool plt)
+    internal static Frame Read(ReadOnlySpan<byte> resref, bool plt) => Read(resref, plt, out _);
+
+    private static Frame Read(ReadOnlySpan<byte> resref, bool plt, out bool deferred)
     {
+        deferred = false;
         byte* name = stackalloc byte[RadialIcons.ResRefLen + 1];
         if (RadialIcons.CName(resref, name) == 0) return default;
         ulong key = ResLocate.Key(name) ^ (plt ? PltSalt : 0);
@@ -93,12 +99,12 @@ internal static unsafe partial class IconFrames
         if (frame > 0)
         {
             if (s.FrameNo != frame) { s.FrameNo = frame; s.FrameLoads = 0; }
-            if (s.FrameLoads >= MaxLoadsPerFrame) return default;
+            if (s.FrameLoads >= MaxLoadsPerFrame) { deferred = true; return default; }
             s.FrameLoads++;
         }
         string n = Marshal.PtrToStringAnsi((IntPtr)name) ?? "";
         f = Load(name, n, plt, out string? why);
-        if (!f.Known && !ResLocate.Ready) return f;
+        if (!f.Known && !ResLocate.Ready) { deferred = true; return f; }
         Remember(s, key, f);
         if (f.Known) s.Log?.Info($"IconFrames: {n} is {f.Tw}x{f.Th}, its art fills {f.Cw}x{f.Ch}");
         else s.Log?.Info($"IconFrames: {n} -- {why ?? "no visible texel"}; it keeps its cell crop");
@@ -183,39 +189,71 @@ internal static unsafe partial class IconFrames
     }
 
     /// <summary>A <paramref name="w"/> x <paramref name="h"/> sheet whose visible texels end at column <paramref name="right"/>
-    /// and reach down to bottom-up row <paramref name="low"/>: the cells from the top-left that hold them.</summary>
+    /// and reach down to bottom-up row <paramref name="low"/>: the cells from the top-left that hold them, or the
+    /// whole axis when non-power-of-two.</summary>
     internal static Frame FromExtent(int w, int h, int right, int low)
     {
         if (right <= 0 || low >= h) return default;
-        return new Frame(w, h, Math.Min(w, Snap(right)), Math.Min(h, Snap(h - low)));
+        int cw = IsPow2(w) ? Math.Min(w, Snap(right)) : w;
+        int ch = IsPow2(h) ? Math.Min(h, Snap(h - low)) : h;
+        return new Frame(w, h, cw, ch);
     }
+
+    private static bool IsPow2(int v) => v >= CellPx && (v & (v - 1)) == 0;
 
     private static int Snap(int texels) => (texels + CellPx - 1) / CellPx * CellPx;
 
-    /// <summary>Two layers' frames as one; a layer on a sheet of another size is left out, as the composite leaves it.</summary>
+    private static int ScaleCeil(int c, int dst, int src) => (int)(((long)c * dst + src - 1) / src);
+
+    /// <summary>Two layers' frames as one; same-aspect layers at different HD/SD scales normalize into the finer
+    /// sheet, while sheets of another aspect ratio are left out.</summary>
     internal static Frame Union(Frame a, Frame b)
     {
         if (!a.Known) return b;
-        if (!b.Known || a.Tw != b.Tw || a.Th != b.Th) return a;
-        return new Frame(a.Tw, a.Th, Math.Max(a.Cw, b.Cw), Math.Max(a.Ch, b.Ch));
+        if (!b.Known) return a;
+        if (a.Tw == b.Tw && a.Th == b.Th) return new Frame(a.Tw, a.Th, Math.Max(a.Cw, b.Cw), Math.Max(a.Ch, b.Ch));
+        if ((long)a.Tw * b.Th != (long)b.Tw * a.Th) return a;
+        int tw = a.Tw >= b.Tw ? a.Tw : b.Tw, th = a.Tw >= b.Tw ? a.Th : b.Th;
+        int cw = Math.Min(tw, Math.Max(ScaleCeil(a.Cw, tw, a.Tw), ScaleCeil(b.Cw, tw, b.Tw)));
+        int ch = Math.Min(th, Math.Max(ScaleCeil(a.Ch, th, a.Th), ScaleCeil(b.Ch, th, b.Th)));
+        return new Frame(tw, th, cw, ch);
+    }
+
+    /// <summary>Align an HD-scaled sheet's frame to its scaled cell grid when its art extends past the 1x cell footprint;
+    /// <paramref name="scale"/> is the integer HD scale (1 for stock sheets or oversized sheets holding 1x art).</summary>
+    internal static Frame SnapToCells(in Frame f, int cellsW, int cellsH, out int scale)
+    {
+        scale = 1;
+        if (!f.Known || cellsW <= 0 || cellsH <= 0) return f;
+        int baseW = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(cellsW * CellPx));
+        int baseH = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(cellsH * CellPx));
+        if (f.Tw <= baseW || f.Th <= baseH || f.Tw % baseW != 0 || f.Th % baseH != 0) return f;
+        int sx = f.Tw / baseW, sy = f.Th / baseH;
+        if (sx != sy || (f.Cw <= cellsW * CellPx && f.Ch <= cellsH * CellPx)) return f;
+        scale = sx;
+        int step = CellPx * scale;
+        int cw = Math.Min(f.Tw, (f.Cw + step - 1) / step * step);
+        int ch = Math.Min(f.Th, (f.Ch + step - 1) / step * step);
+        return new Frame(f.Tw, f.Th, cw, ch);
     }
 
     /// <summary>The size of <paramref name="icon"/> drawn at <paramref name="cellPx"/> pixels a cell: the cells its art fills, or
     /// <paramref name="cellsW"/> x <paramref name="cellsH"/> when the frame is unknown.</summary>
     internal static void Size(IntPtr icon, float cellPx, int cellsW, int cellsH, out float w, out float h)
     {
-        Frame f = Of(icon);
-        w = f.Known ? cellPx * f.Cw / CellPx : cellPx * cellsW;
-        h = f.Known ? cellPx * f.Ch / CellPx : cellPx * cellsH;
+        Frame f = SnapToCells(Of(icon), cellsW, cellsH, out int scale);
+        w = f.Known ? cellPx * f.Cw / (CellPx * scale) : cellPx * cellsW;
+        h = f.Known ? cellPx * f.Ch / (CellPx * scale) : cellPx * cellsH;
     }
 
     /// <summary>The frame's art in the box at its own proportions, centred, and the UVs that crop the sheet to it
     /// (engine textures are bottom-up, so the art's top-left is v = 1). An unknown frame fills the box with the whole sheet.</summary>
-    internal static void Fit(in Frame f, ref float x, ref float y, ref float w, ref float h, out float u1, out float v0)
+    internal static void Fit(in Frame f, ref float x, ref float y, ref float w, ref float h, out float u1, out float v0, bool rotate = false)
     {
         u1 = 1f; v0 = 0f;
         if (!f.Known || w <= 0f || h <= 0f) return;
-        float scale = Math.Min(w / f.Cw, h / f.Ch), fw = f.Cw * scale, fh = f.Ch * scale;
+        float aw = rotate ? f.Ch : f.Cw, ah = rotate ? f.Cw : f.Ch;
+        float scale = Math.Min(w / aw, h / ah), fw = aw * scale, fh = ah * scale;
         x += (w - fw) / 2f; y += (h - fh) / 2f; w = fw; h = fh;
         u1 = f.Cw / (float)f.Tw;
         v0 = 1f - f.Ch / (float)f.Th;
@@ -249,12 +287,35 @@ internal static unsafe partial class IconFrames
         Frame u = Union(new Frame(64, 128, 64, 64), new Frame(64, 128, 32, 96));
         check.Expect(u.Cw == 64 && u.Ch == 96, $"two layers' frames join ({u.Cw}x{u.Ch})");
         Frame odd = Union(new Frame(64, 128, 64, 64), new Frame(32, 32, 32, 32));
-        check.Expect(odd.Tw == 64 && odd.Cw == 64 && odd.Ch == 64, "a layer of another sheet size is left out");
+        check.Expect(odd.Tw == 64 && odd.Cw == 64 && odd.Ch == 64, "a layer of another sheet aspect ratio is left out");
+        Frame mixHd = Union(new Frame(256, 512, 160, 320), new Frame(64, 128, 64, 128));
+        Frame mixSd = Union(new Frame(64, 128, 64, 128), new Frame(256, 512, 160, 320));
+        check.Expect(mixHd.Tw == 256 && mixHd.Th == 512 && mixHd.Cw == 256 && mixHd.Ch == 512
+                     && mixSd.Tw == 256 && mixSd.Th == 512 && mixSd.Cw == 256 && mixSd.Ch == 512,
+                     $"mixed-res same-aspect layers union into the finer sheet ({mixHd.Cw}x{mixHd.Ch}/{mixSd.Cw}x{mixSd.Ch})");
+
+        Frame npot = FromExtent(110, 110, 95, 14);
+        check.Expect(npot.Known && npot.Cw == 110 && npot.Ch == 110,
+                     $"non-power-of-two sheets keep full extent ({npot.Cw}x{npot.Ch})");
+
+        Frame sBook = SnapToCells(new Frame(256, 256, 224, 256), 1, 1, out int scBook);
+        Frame sHalb = SnapToCells(new Frame(256, 1024, 192, 576), 2, 5, out int scHalb);
+        Frame sCloak = SnapToCells(new Frame(128, 256, 128, 192), 2, 3, out int scCloak);
+        Frame sLowRes = SnapToCells(new Frame(64, 64, 32, 32), 1, 1, out int scLowRes);
+        check.Expect(sBook.Cw == 256 && sBook.Ch == 256 && scBook == 8
+                     && sHalb.Cw == 256 && sHalb.Ch == 640 && scHalb == 4
+                     && sCloak.Cw == 128 && sCloak.Ch == 192 && scCloak == 2
+                     && sLowRes.Cw == 32 && sLowRes.Ch == 32 && scLowRes == 1,
+                     $"SnapToCells scales HD cell grids cleanly ({scBook}:{sBook.Cw}x{sBook.Ch}, {scHalb}:{sHalb.Cw}x{sHalb.Ch}, {scCloak}:{sCloak.Cw}x{sCloak.Ch}, {scLowRes}:{sLowRes.Cw}x{sLowRes.Ch})");
 
         float x = 10f, y = 20f, w = 64f, h = 64f;
         Fit(new Frame(64, 128, 64, 96), ref x, ref y, ref w, ref h, out float u1, out float v0);
         check.Expect(Near(x, 20.6667f) && Near(y, 20f) && Near(w, 42.6667f) && Near(h, 64f) && Near(u1, 1f) && Near(v0, 0.25f),
                      $"64x96 of art into a 64x64 box is 42.7x64 centred, v from 0.25 ({x},{y} {w}x{h} u1 {u1} v0 {v0})");
+        x = 0f; y = 0f; w = 64f; h = 64f;
+        Fit(new Frame(64, 128, 32, 96), ref x, ref y, ref w, ref h, out u1, out v0, rotate: true);
+        check.Expect(Near(x, 0f) && Near(y, 21.3333f) && Near(w, 64f) && Near(h, 21.3333f) && Near(u1, 0.5f) && Near(v0, 0.25f),
+                     $"rotated 32x96 fills 64x21.3 centred vertically ({x},{y} {w}x{h} u1 {u1} v0 {v0})");
         x = 0f; y = 0f; w = 64f; h = 64f;
         Fit(new Frame(32, 64, 32, 64), ref x, ref y, ref w, ref h, out u1, out v0);
         check.Expect(Near(x, 16f) && Near(y, 0f) && Near(w, 32f) && Near(h, 64f) && Near(u1, 1f) && Near(v0, 0f),

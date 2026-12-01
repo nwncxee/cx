@@ -370,6 +370,11 @@ internal sealed partial class InventoryWindow
     internal static bool OffersOn(in InvAction drop, int boxTag)
         => boxTag == BarterBoxTag && drop.Mask == 0 && drop.Other == 0;
 
+    /// <summary>A drop released over a quickbar button assigns there: from the backpack, a worn slot or an open item bag
+    /// (<paramref name="fromItemBag"/>), refusing non-item containers as <c>CGuiQuickButton::HandleDragDropAsDest</c> does.</summary>
+    internal static bool AssignsQuickbar(in InvAction drop, bool fromItemBag)
+        => drop.Other == 0 || fromItemBag;
+
     /// <summary>One axis of the cell a drop lands in, as <c>CGuiMultiInvbox::CalculateDropPosition</c> works it in single
     /// precision: the <paramref name="size"/>-cell item centred on the hit, 33-pixel cells of 0.01 GUI units, kept inside.</summary>
     internal static int DropCell(float hit, float origin, int size, int count) => CentredCell((hit - origin) / 0.01f, size, count);

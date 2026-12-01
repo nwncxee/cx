@@ -13,10 +13,13 @@ public static class Notice
     /// <summary>Where an on-screen notice goes. Set once, by the service that owns a text surface.</summary>
     public static Action<string>? Sink;
 
+    /// <summary>Whether a notice reaches the player's UI sink: withheld while a self-check scope is active.</summary>
+    internal static bool ShouldSink(bool guardActive) => !guardActive;
+
     /// <summary>Log it and show it. Safe before any sink exists.</summary>
     public static void Show(ExtenderLog? log, string text)
     {
         log?.Info($"[notice] {text}");
-        Sink?.Invoke(text);
+        if (ShouldSink(SelfCheckGuard.Active)) Sink?.Invoke(text);
     }
 }

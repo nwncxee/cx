@@ -61,6 +61,7 @@ pub enum LayoutId {
     RadialRefCount,
     GuiIconResRef,
     GuiIconCountLabel,
+    GuiIconCanRotate,
     GuiIconCols,
     GuiIconRows,
     RadialTargetId,
@@ -910,7 +911,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 883] = [
+pub const LAYOUT_META: [LayoutMeta; 884] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -947,6 +948,7 @@ pub const LAYOUT_META: [LayoutMeta; 883] = [
     LayoutMeta { row: "RadialRefCount", class_name: "CRadialMenu", field_name: "refCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiIconResRef", class_name: "CGuiIcon", field_name: "resref", probe: ProbeKind::None, embedded: false, count: 16 },
     LayoutMeta { row: "GuiIconCountLabel", class_name: "CGuiIcon", field_name: "countLabel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiIconCanRotate", class_name: "CGuiIcon", field_name: "canRotate", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiIconCols", class_name: "CGuiIcon", field_name: "cols", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiIconRows", class_name: "CGuiIcon", field_name: "rows", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RadialTargetId", class_name: "CRadialMenu", field_name: "targetId", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1797,7 +1799,7 @@ pub const LAYOUT_META: [LayoutMeta; 883] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 883;
+    pub const COUNT: usize = 884;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -1840,6 +1842,7 @@ impl LayoutId {
             "RadialRefCount" => Some(Self::RadialRefCount),
             "GuiIconResRef" => Some(Self::GuiIconResRef),
             "GuiIconCountLabel" => Some(Self::GuiIconCountLabel),
+            "GuiIconCanRotate" => Some(Self::GuiIconCanRotate),
             "GuiIconCols" => Some(Self::GuiIconCols),
             "GuiIconRows" => Some(Self::GuiIconRows),
             "RadialTargetId" => Some(Self::RadialTargetId),
@@ -8373,6 +8376,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_count_label(&self, val_ptr: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GuiIconCountLabel)) as *mut isize, val_ptr) };
+        }
+        #[inline]
+        pub unsafe fn can_rotate(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GuiIconCanRotate)) as *const i32) }
+        }
+        #[inline]
+        pub fn can_rotate_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::GuiIconCanRotate)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_can_rotate(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GuiIconCanRotate)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn cols(&self) -> i32 {

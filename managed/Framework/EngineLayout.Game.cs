@@ -62,6 +62,8 @@ public static unsafe partial class EngineLayout
     /// @0x58d130, Windows rva 0x1e4720) tests, feeds and stores it at +0x40 on both; <c>CreateCountLabel</c> @0x58ce80
     /// makes it with <c>NewCAurString(1)</c>, so it is the same StringGob sub-object the bubble label is.</summary>
     public static readonly int GuiIconCountLabel = Field<CX.Engine.CAurString>("CGuiIcon", "countLabel");
+    /// <summary>CGuiIcon: whether small/quickbar icons rotate 90 deg CW (<c>GUI_ICON_%dX%dR</c>), read at +0x1c on both builds.</summary>
+    public static readonly int GuiIconCanRotate = Field<int>("CGuiIcon", "canRotate");
     /// <summary>CGuiIcon: its size in 32 px inventory cells, <c>Initialize</c>'s +0x20/+0x24 stores on both.</summary>
     public static readonly int GuiIconCols = Field<int>("CGuiIcon", "cols");
     public static readonly int GuiIconRows = Field<int>("CGuiIcon", "rows");

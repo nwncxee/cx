@@ -683,13 +683,21 @@ public static unsafe partial class TextRig
     /// <see cref="DrawIconTid"/>; only the resolve differs.</summary>
     public static void DrawIconPlt(int tid, uint pal, ReadOnlySpan<int> rows, float x, float y, float w, float h,
                                    float alpha = 1f, float u1 = 1f, float v0 = 0f,
-                                   bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0)
+                                   bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0, bool rotate = false)
     {
         if (tid == 0 || pal == 0 || rows.Length < PltRows || _log == null || alpha <= 0f || ViewportW <= 0) return;
         float a = alpha < 1f ? alpha : 1f, x1 = x + w, y1 = y + h;
         QuadVerts v = default;
-        v[0] = Vtx(x, y, 0, 1, a); v[1] = Vtx(x1, y, u1, 1, a); v[2] = Vtx(x1, y1, u1, v0, a);
-        v[3] = Vtx(x, y, 0, 1, a); v[4] = Vtx(x1, y1, u1, v0, a); v[5] = Vtx(x, y1, 0, v0, a);
+        if (rotate)
+        {
+            v[0] = Vtx(x, y, 0, v0, a); v[1] = Vtx(x1, y, 0, 1, a); v[2] = Vtx(x1, y1, u1, 1, a);
+            v[3] = Vtx(x, y, 0, v0, a); v[4] = Vtx(x1, y1, u1, 1, a); v[5] = Vtx(x, y1, u1, v0, a);
+        }
+        else
+        {
+            v[0] = Vtx(x, y, 0, 1, a); v[1] = Vtx(x1, y, u1, 1, a); v[2] = Vtx(x1, y1, u1, v0, a);
+            v[3] = Vtx(x, y, 0, 1, a); v[4] = Vtx(x1, y1, u1, v0, a); v[5] = Vtx(x, y1, 0, v0, a);
+        }
         Add(new UiCmd { Kind = UiDrawKind.IconPlt, Tex = (uint)tid, Pal = pal, Alpha = 1f, U1 = u1, V0 = v0,
                         Clip = clip, Cx = cx, Cy = cy, Cw = cw, Ch = ch }, Floats6(in v), 6, rows[..PltRows]);
     }
@@ -720,14 +728,22 @@ public static unsafe partial class TextRig
     /// to (<paramref name="cx"/>, <paramref name="cy"/>, <paramref name="cw"/>, <paramref name="ch"/>), y-down px.
     /// <paramref name="flipV"/>: the texture's first row is its top (a model view's).</summary>
     public static void DrawIconTid(int tid, float x, float y, float w, float h, float alpha = 1f, float u1 = 1f, float v0 = 0f,
-                                   bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0, bool flipV = false)
+                                   bool clip = false, int cx = 0, int cy = 0, int cw = 0, int ch = 0, bool flipV = false, bool rotate = false)
     {
         if (tid == 0 || _sheet == null || _log == null || alpha <= 0f || ViewportW <= 0) return;
         float a = alpha < 1f ? alpha : 1f, x1 = x + w, y1 = y + h;
         float vt = flipV ? 0f : 1f, vb = flipV ? 1f : v0;
         QuadVerts v = default;
-        v[0] = Vtx(x, y, 0, vt, a); v[1] = Vtx(x1, y, u1, vt, a); v[2] = Vtx(x1, y1, u1, vb, a);
-        v[3] = Vtx(x, y, 0, vt, a); v[4] = Vtx(x1, y1, u1, vb, a); v[5] = Vtx(x, y1, 0, vb, a);
+        if (rotate)
+        {
+            v[0] = Vtx(x, y, 0, vb, a); v[1] = Vtx(x1, y, 0, vt, a); v[2] = Vtx(x1, y1, u1, vt, a);
+            v[3] = Vtx(x, y, 0, vb, a); v[4] = Vtx(x1, y1, u1, vt, a); v[5] = Vtx(x, y1, u1, vb, a);
+        }
+        else
+        {
+            v[0] = Vtx(x, y, 0, vt, a); v[1] = Vtx(x1, y, u1, vt, a); v[2] = Vtx(x1, y1, u1, vb, a);
+            v[3] = Vtx(x, y, 0, vt, a); v[4] = Vtx(x1, y1, u1, vb, a); v[5] = Vtx(x, y1, 0, vb, a);
+        }
         Add(new UiCmd { Kind = UiDrawKind.Icon, Tex = (uint)tid, Sampler = true, Alpha = 1f,
                         Clip = clip, Cx = cx, Cy = cy, Cw = cw, Ch = ch }, Floats6(in v), 6);
     }
