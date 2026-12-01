@@ -2,18 +2,78 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace CX.Framework;
 
-/// <summary>A read-only GFF V3.2 file (BioWare's Generic File Format: <c>.git</c>, <c>.are</c>, <c>.ifo</c>, ...). Reads
-/// scalars, strings, resrefs, structs and lists; every offset is bounds-checked, so a bad file throws <see cref="FormatException"/>.</summary>
-public readonly struct Gff
+/// <summary>P/Invoke bindings for the Verus-verified BioWare GFF V3.2 parser in <c>cxrs</c>.</summary>
+internal static unsafe class GffNative
 {
-    private const int HeaderBytes = 56;
-    private const int StructBytes = 12, FieldBytes = 12, LabelBytes = 16;
-    /// <summary>Header words: six (offset, count) pairs after the type and version, in file order.</summary>
-    private const int HStructs = 8, HFields = 16, HLabels = 24, HData = 32, HFieldIdx = 40, HListIdx = 48;
+    internal const byte ErrOk = 0, ErrNotV32 = 1, ErrHeaderWord = 2, ErrBlockPastFile = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Header
+    {
+        public int Structs, StructCount, Fields, FieldCount, Labels, LabelCount;
+        public int Data, DataLen, FieldIdx, FieldIdxLen, ListIdx, ListIdxLen;
+        public byte Err, ErrField, Pad0, Pad1;
+        public ulong ErrVal;
+        public long ErrLen;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct StructInfo
+    {
+        public byte Ok, Pad0, Pad1, Pad2;
+        public uint StructType, DataOrOffset, FieldCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FieldInfo
+    {
+        public byte Ok, ErrCode, Pad0, Pad1;
+        public uint FieldType;
+        public int LabelOff;
+        public uint DataOrOffset, BadIndex;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SpanInfo
+    {
+        public byte Ok, Pad0, Pad1, Pad2;
+        public int At, Len;
+        public uint RawLen;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ListInfo
+    {
+        public byte Ok, Pad0, Pad1, Pad2;
+        public uint Count;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ListItem
+    {
+        public byte Ok, ErrCode, Pad0, Pad1;
+        public uint StructIndex;
+    }
+
+    [DllImport("cxrs")] internal static extern byte cxrs_gff_parse_header(byte* raw, nuint rawLen, out Header hdr);
+    [DllImport("cxrs")] internal static extern byte cxrs_gff_struct(byte* raw, nuint rawLen, in Header hdr, uint index, out StructInfo info);
+    [DllImport("cxrs")] internal static extern byte cxrs_gff_struct_field(byte* raw, nuint rawLen, in Header hdr, uint dataOrOff, uint fieldCount, uint k, out FieldInfo info);
+    [DllImport("cxrs")] internal static extern byte cxrs_gff_data_span(nuint rawLen, in Header hdr, uint offset, int len, out SpanInfo span);
+    [DllImport("cxrs")] internal static extern byte cxrs_gff_text_span(byte* raw, nuint rawLen, in Header hdr, uint offset, byte isResref, out SpanInfo span);
+    [DllImport("cxrs")] internal static extern byte cxrs_gff_list_count(byte* raw, nuint rawLen, in Header hdr, uint listByteOff, out ListInfo info);
+    [DllImport("cxrs")] internal static extern byte cxrs_gff_list_item(byte* raw, nuint rawLen, in Header hdr, uint listByteOff, uint k, out ListItem item);
+}
+
+/// <summary>A read-only GFF V3.2 file (BioWare's Generic File Format: <c>.git</c>, <c>.are</c>, <c>.ifo</c>, ...),
+/// backed by the Verus-verified Rust header and span resolver; every bad offset throws <see cref="FormatException"/>.</summary>
+public readonly unsafe struct Gff
+{
+    private const int LabelBytes = 16;
 
     /// <summary>GFF field types this reader names.</summary>
     public enum FieldType : uint
@@ -23,17 +83,17 @@ public readonly struct Gff
     }
 
     private readonly byte[] _b;
-    private readonly int _structs, _structCount, _fields, _fieldCount, _labels, _labelCount, _data, _dataLen, _fieldIdx, _fieldIdxLen, _listIdx, _listIdxLen;
+    private readonly GffNative.Header _h;
 
     private Gff(byte[] b)
     {
         _b = b;
-        if (b.Length < HeaderBytes || Encoding.ASCII.GetString(b, 4, 4) != "V3.2") throw new FormatException("not a GFF V3.2 file");
-        _structs = I(HStructs); _structCount = I(HStructs + 4); _fields = I(HFields); _fieldCount = I(HFields + 4);
-        _labels = I(HLabels); _labelCount = I(HLabels + 4); _data = I(HData); _dataLen = I(HData + 4);
-        _fieldIdx = I(HFieldIdx); _fieldIdxLen = I(HFieldIdx + 4); _listIdx = I(HListIdx); _listIdxLen = I(HListIdx + 4);
-        Span(_structs, (long)_structCount * StructBytes); Span(_fields, (long)_fieldCount * FieldBytes);
-        Span(_labels, (long)_labelCount * LabelBytes); Span(_data, _dataLen); Span(_fieldIdx, _fieldIdxLen); Span(_listIdx, _listIdxLen);
+        byte err;
+        fixed (byte* p = b)
+            err = GffNative.cxrs_gff_parse_header(p, (nuint)b.Length, out _h);
+        if (err == GffNative.ErrNotV32) throw new FormatException("not a GFF V3.2 file");
+        if (err == GffNative.ErrHeaderWord) throw new FormatException($"header word at {_h.ErrField} is {_h.ErrVal}");
+        if (err != GffNative.ErrOk) throw new FormatException($"block {_h.ErrVal}+{_h.ErrLen} past the file");
     }
 
     /// <summary>Parse <paramref name="bytes"/>; null, with <paramref name="why"/>, when it is no readable GFF.</summary>
@@ -52,49 +112,73 @@ public readonly struct Gff
 
     internal GffStruct Struct(uint index)
     {
-        if (index >= (uint)_structCount) throw new FormatException($"struct {index} past {_structCount}");
-        return new GffStruct(this, _structs + (int)index * StructBytes);
+        byte ok;
+        GffNative.StructInfo info;
+        fixed (byte* p = _b)
+            ok = GffNative.cxrs_gff_struct(p, (nuint)_b.Length, in _h, index, out info);
+        if (ok == 0) throw new FormatException($"struct {index} past {_h.StructCount}");
+        return new GffStruct(this, info.StructType, info.DataOrOffset, info.FieldCount);
     }
 
-    private int I(int at) => U(at) is var v && v <= int.MaxValue ? (int)v : throw new FormatException($"header word at {at} is {v}");
-    internal uint U(int at)
+    internal GffField StructField(uint dataOrOffset, uint fieldCount, uint k)
     {
-        if ((uint)at > (uint)(_b.Length - 4)) throw new FormatException($"read at {at} past the file");
-        return BinaryPrimitives.ReadUInt32LittleEndian(_b.AsSpan(at));
-    }
-
-    internal ReadOnlySpan<byte> Span(long at, long len)
-    {
-        if (at < 0 || len < 0 || at + len > _b.Length) throw new FormatException($"block {at}+{len} past the file");
-        return _b.AsSpan((int)at, (int)len);
-    }
-
-    /// <summary>Field <paramref name="i"/>'s (type, label, data-or-offset).</summary>
-    internal (FieldType Type, string Label, uint Data) Field(uint i)
-    {
-        if (i >= (uint)_fieldCount) throw new FormatException($"field {i} past {_fieldCount}");
-        int at = _fields + (int)i * FieldBytes;
-        uint label = U(at + 4);
-        if (label >= (uint)_labelCount) throw new FormatException($"label {label} past {_labelCount}");
-        return ((FieldType)U(at), Native.FixedText(Span(_labels + (long)label * LabelBytes, LabelBytes)), U(at + 8));
-    }
-
-    internal uint FieldIndex(uint byteOffset, int k)
-    {
-        if ((long)byteOffset + 4L * (k + 1) > _fieldIdxLen) throw new FormatException("field index past its block");
-        return U(_fieldIdx + (int)byteOffset + 4 * k);
+        byte ok;
+        GffNative.FieldInfo info;
+        fixed (byte* p = _b)
+            ok = GffNative.cxrs_gff_struct_field(p, (nuint)_b.Length, in _h, dataOrOffset, fieldCount, k, out info);
+        if (ok == 0)
+        {
+            if (info.ErrCode == 1) throw new FormatException($"field {info.BadIndex} past {_h.FieldCount}");
+            if (info.ErrCode == 2) throw new FormatException($"label {info.BadIndex} past {_h.LabelCount}");
+            throw new FormatException("field index past its block");
+        }
+        string label = Native.FixedText(_b.AsSpan(info.LabelOff, LabelBytes));
+        return new GffField(this, (FieldType)info.FieldType, label, info.DataOrOffset);
     }
 
     internal ReadOnlySpan<byte> Data(uint offset, int len)
     {
-        if ((long)offset + len > _dataLen) throw new FormatException("field data past its block");
-        return Span(_data + offset, len);
+        if (GffNative.cxrs_gff_data_span((nuint)_b.Length, in _h, offset, len, out var span) == 0)
+            throw new FormatException("field data past its block");
+        return _b.AsSpan(span.At, span.Len);
     }
 
-    internal uint List(uint byteOffset, int k)
+    internal string TextSpan(uint offset, bool isResref)
     {
-        if ((long)byteOffset + 4L * (k + 1) > _listIdxLen) throw new FormatException("list index past its block");
-        return U(_listIdx + (int)byteOffset + 4 * k);
+        byte ok;
+        GffNative.SpanInfo span;
+        fixed (byte* p = _b)
+            ok = GffNative.cxrs_gff_text_span(p, (nuint)_b.Length, in _h, offset, isResref ? (byte)1 : (byte)0, out span);
+        if (ok == 0)
+        {
+            if (!isResref && span.RawLen > int.MaxValue) throw new FormatException($"string of {span.RawLen} bytes");
+            throw new FormatException("field data past its block");
+        }
+        return Encoding.Latin1.GetString(_b.AsSpan(span.At, span.Len));
+    }
+
+    internal uint ListCount(uint listByteOffset)
+    {
+        byte ok;
+        GffNative.ListInfo info;
+        fixed (byte* p = _b)
+            ok = GffNative.cxrs_gff_list_count(p, (nuint)_b.Length, in _h, listByteOffset, out info);
+        if (ok == 0) throw new FormatException("list index past its block");
+        return info.Count;
+    }
+
+    internal GffStruct ListItem(uint listByteOffset, uint k)
+    {
+        byte ok;
+        GffNative.ListItem item;
+        fixed (byte* p = _b)
+            ok = GffNative.cxrs_gff_list_item(p, (nuint)_b.Length, in _h, listByteOffset, k, out item);
+        if (ok == 0)
+        {
+            if (item.ErrCode == 2) throw new FormatException($"struct {item.StructIndex} past {_h.StructCount}");
+            throw new FormatException("list index past its block");
+        }
+        return Struct(item.StructIndex);
     }
 }
 
@@ -102,25 +186,22 @@ public readonly struct Gff
 public readonly struct GffStruct
 {
     private readonly Gff _g;
-    private readonly int _at;
-
-    internal GffStruct(Gff g, int at) { _g = g; _at = at; }
+    private readonly uint _dataOrOffset, _fieldCount;
 
     /// <summary>The struct's type id (<c>0xFFFFFFFF</c> for the top struct).</summary>
-    public uint Type => _g.U(_at);
+    public uint Type { get; }
+
+    internal GffStruct(Gff g, uint type, uint dataOrOffset, uint fieldCount)
+    { _g = g; Type = type; _dataOrOffset = dataOrOffset; _fieldCount = fieldCount; }
 
     /// <summary>Every field, in file order.</summary>
     public IEnumerable<GffField> Fields
     {
         get
         {
-            uint n = _g.U(_at + 8), d = _g.U(_at + 4);
-            var all = new List<GffField>((int)Math.Min(n, 4096u));
-            for (int k = 0; k < n; k++)
-            {
-                var f = _g.Field(n == 1 ? d : _g.FieldIndex(d, k));
-                all.Add(new GffField(_g, f.Type, f.Label, f.Data));
-            }
+            var all = new List<GffField>((int)Math.Min(_fieldCount, 4096u));
+            for (uint k = 0; k < _fieldCount; k++)
+                all.Add(_g.StructField(_dataOrOffset, _fieldCount, k));
             return all;
         }
     }
@@ -162,20 +243,12 @@ public readonly struct GffField
     };
 
     /// <summary>A CExoString or ResRef field's text (single-byte, as the engine stores it); null for any other type.</summary>
-    public string? Text
+    public string? Text => Type switch
     {
-        get
-        {
-            if (Type == Gff.FieldType.ExoString)
-            {
-                uint n = BinaryPrimitives.ReadUInt32LittleEndian(_g.Data(_d, 4));
-                if (n > int.MaxValue) throw new FormatException($"string of {n} bytes");
-                return Encoding.Latin1.GetString(_g.Data(_d + 4, (int)n));
-            }
-            if (Type == Gff.FieldType.ResRef) return Encoding.Latin1.GetString(_g.Data(_d + 1, _g.Data(_d, 1)[0]));
-            return null;
-        }
-    }
+        Gff.FieldType.ExoString => _g.TextSpan(_d, isResref: false),
+        Gff.FieldType.ResRef => _g.TextSpan(_d, isResref: true),
+        _ => null,
+    };
 
     /// <summary>A scalar or text field as a knob value (<c>1</c>, <c>0.25</c>, <c>low</c>); null for a struct, list,
     /// localized string or void.</summary>
@@ -192,9 +265,9 @@ public readonly struct GffField
         get
         {
             if (Type != Gff.FieldType.List) return Array.Empty<GffStruct>();
-            uint n = _g.List(_d, 0);
+            uint n = _g.ListCount(_d);
             var all = new List<GffStruct>((int)Math.Min(n, 4096u));
-            for (int k = 0; k < n; k++) all.Add(_g.Struct(_g.List(_d, k + 1)));
+            for (uint k = 0; k < n; k++) all.Add(_g.ListItem(_d, k));
             return all;
         }
     }

@@ -2,9 +2,53 @@
 //!
 //! Splits out-of-place decoding (`decode_tga`) from in-place BGR<->RGB byte swapping
 //! (`decode_tga_in_place`) so Rust never constructs aliasing `&[u8]` / `&mut [u8]` references.
+//! Verified in Verus for panic/OOB freedom, unbounded termination, and verdict invariants.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const HEADER_LEN: usize = 18;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TGA_RLE_MAX: u64 = 0x0FFF_FFFF;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const VERDICT_PIXELS: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const VERDICT_REJECTS: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const VERDICT_UNCHECKED: u8 = 2;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_NONE: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_TOO_SHORT_HEADER: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_BAD_COLOR_MAP: u8 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_MAPPED_TOO_BIG: u8 = 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_MAPPED_INVALID: u8 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_TRUE_COLOR_TOO_NARROW: u8 = 5;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_ZERO_BPP: u8 = 6;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_TRUNCATED_PIXELS: u8 = 7;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_RLE_BAD_BPP: u8 = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_RLE_WRAPS_32: u8 = 9;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_RLE_TOO_BIG: u8 = 10;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_RLE_TRUNCATED: u8 = 11;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_GREY_RLE_BAD_BPP: u8 = 12;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_GREY_RLE_TOO_BIG: u8 = 13;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ERR_UNKNOWN_TYPE: u8 = 14;
 
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -57,13 +101,49 @@ pub struct TgaInfo {
     pub err_avail: i64,
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+    #[verifier::external_type_specification]
+    pub struct ExTgaVerdict(TgaVerdict);
+
+    #[verifier::external_type_specification]
+    pub struct ExTgaErr(TgaErr);
+
+    #[verifier::external_type_specification]
+    pub struct ExTgaInfo(TgaInfo);
+}
+
 impl TgaInfo {
     #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            r.is_some() ==> (
+                self.w >= 0 && self.h >= 0 && self.px >= 0
+                && (r.unwrap() as int) == (self.w as int) * (self.h as int) * (self.px as int)
+            ),
+    ))]
     pub const fn bytes_usize(&self) -> Option<usize> {
         if self.w < 0 || self.h < 0 || self.px < 0 {
             return None;
         }
-        let prod = (self.w as u64) * (self.h as u64) * (self.px as u64);
+        let w = self.w as u64;
+        let h = self.h as u64;
+        let px = self.px as u64;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert((w as int) * (h as int) <= (u64::MAX as int)) by (nonlinear_arith)
+                requires 0 <= w <= (i32::MAX as u64), 0 <= h <= (i32::MAX as u64);
+        }
+        let wh = w * h;
+        if px != 0 && wh > u64::MAX / px {
+            return None;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert((wh as int) * (px as int) <= (u64::MAX as int)) by (nonlinear_arith)
+                requires px == 0 || (px >= 1 && wh <= u64::MAX / px), 0 <= wh <= u64::MAX;
+        }
+        let prod = wh * px;
         if prod > usize::MAX as u64 {
             None
         } else {
@@ -72,103 +152,176 @@ impl TgaInfo {
     }
 
     #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            r == (self.img_type == 10 || self.img_type == 11),
+    ))]
     pub const fn is_rle(&self) -> bool {
         self.img_type == 10 || self.img_type == 11
     }
 }
 
 #[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        off + 2 <= b.len(),
+    ensures
+        true,
+))]
 fn read_u16_le(b: &[u8], off: usize) -> u16 {
-    u16::from_le_bytes([b[off], b[off + 1]])
+    (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
-fn rle_fits(src: &[u8], n: usize, px: usize) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        offset <= raw.len(),
+    ensures
+        true,
+))]
+fn rle_fits_from(raw: &[u8], offset: usize, n: usize, px: usize) -> bool {
     if px == 0 {
         return false;
     }
-    let mut s: usize = 0;
+    let mut s: usize = offset;
     let mut d: usize = 0;
     while d < n {
-        if s >= src.len() {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                offset <= s && s <= raw.len(),
+                d <= n,
+                px >= 1,
+            ]);
+            verus_builtin::decreases(n - d);
+        });
+        if s >= raw.len() {
             return false;
         }
-        let head = src[s];
-        let count = (head & 0x7f) as usize + 1;
-        let step = if (head & 0x80) != 0 {
-            px
+        let head = raw[s];
+        let count = ((head & 0x7f) as usize) + 1;
+        if count > usize::MAX / px {
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(1 <= (count as int) * (px as int) && (count as int) * (px as int) <= (usize::MAX as int)) by (nonlinear_arith)
+                requires 1 <= count, 1 <= px, count <= usize::MAX / px;
+        }
+        let run = count * px;
+        let step = if (head & 0x80) != 0 { px } else { run };
+        if step > raw.len() - s - 1 {
+            return false;
+        }
+        s = s + 1 + step;
+        if run >= n - d {
+            d = n;
         } else {
-            match count.checked_mul(px) {
-                Some(v) => v,
-                None => return false,
-            }
-        };
-        let Some(next_s) = s.checked_add(1).and_then(|v| v.checked_add(step)) else {
-            return false;
-        };
-        if next_s > src.len() {
-            return false;
+            d = d + run;
         }
-        s = next_s;
-        let run = match count.checked_mul(px) {
-            Some(v) => v,
-            None => return false,
-        };
-        d = d.saturating_add(run);
     }
     true
 }
 
-fn mapped_fits(src: &[u8], n: usize, rle: bool, first: i32, len: i32) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        offset <= raw.len(),
+    ensures
+        true,
+))]
+fn mapped_fits_from(raw: &[u8], offset: usize, n: usize, rle: bool, first: i32, len: i32) -> bool {
     if len < 0 {
         return false;
     }
     let len_u = len as u32;
-    let mut s: usize = 0;
+    let mut s: usize = offset;
     let mut d: usize = 0;
     while d < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                offset <= s && s <= raw.len(),
+                d <= n,
+            ]);
+            verus_builtin::decreases(n - d);
+        });
         let (count, run) = if rle {
-            if s >= src.len() {
+            if s >= raw.len() {
                 return false;
             }
-            let head = src[s];
-            s += 1;
-            ((head & 0x7f) as usize + 1, (head & 0x80) != 0)
+            let head = raw[s];
+            s = s + 1;
+            (((head & 0x7f) as usize) + 1, (head & 0x80) != 0)
         } else {
             (n - d, false)
         };
-        let used = if run { 1 } else { count };
-        let Some(end) = s.checked_add(used) else {
-            return false;
-        };
-        if end > src.len() {
+        let used = if run { 1usize } else { count };
+        if used > raw.len() - s {
             return false;
         }
-        let take = count.min(n - d);
+        let remain = n - d;
+        let take = if count < remain { count } else { remain };
         if run {
-            let idx = (src[s] as i32).wrapping_sub(first) as u32;
+            let idx = (raw[s] as i32).wrapping_sub(first) as u32;
             if idx >= len_u {
                 return false;
             }
         } else {
-            for k in 0..take {
-                let idx = (src[s + k] as i32).wrapping_sub(first) as u32;
+            let mut k: usize = 0;
+            while k < take {
+                #[cfg(verus_keep_ghost)]
+                verus_builtin_macros::verus_proof_expr!({
+                    verus_builtin::invariant([
+                        k <= take,
+                        take <= count,
+                        s + count <= raw.len(),
+                    ]);
+                    verus_builtin::decreases(take - k);
+                });
+                let idx = (raw[s + k] as i32).wrapping_sub(first) as u32;
                 if idx >= len_u {
                     return false;
                 }
+                k = k + 1;
             }
         }
-        d += take;
-        s = end;
+        d = d + take;
+        s = s + used;
     }
     true
 }
 
 /// Parse a TGA buffer and classify it identically to `RasterReader.ParseTga`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(t =>
+    ensures
+        t.verdict == VERDICT_PIXELS ==> (
+            t.px > 0
+            && t.offset >= HEADER_LEN as i32
+            && (t.offset as usize) <= raw.len()
+            && t.w >= 0 && t.h >= 0
+        ),
+))]
 pub fn parse_tga(raw: &[u8]) -> TgaInfo {
-    let mut t = TgaInfo::default();
+    let mut t = TgaInfo {
+        w: 0,
+        h: 0,
+        img_type: 0,
+        px: 0,
+        offset: 0,
+        cmap: 0,
+        cmap_first: 0,
+        cmap_len: 0,
+        cmap_at: 0,
+        verdict: VERDICT_PIXELS,
+        err: ERR_NONE,
+        cmap_type: 0,
+        cmap_bits: 0,
+        pixel_bits: 0,
+        err_detail: 0,
+        err_avail: 0,
+    };
     if raw.len() < HEADER_LEN {
-        t.verdict = TgaVerdict::Unchecked as u8;
-        t.err = TgaErr::TooShortHeader as u8;
+        t.verdict = VERDICT_UNCHECKED;
+        t.err = ERR_TOO_SHORT_HEADER;
         t.err_avail = raw.len() as i64;
         return t;
     }
@@ -191,156 +344,212 @@ pub fn parse_tga(raw: &[u8]) -> TgaInfo {
     t.cmap_bits = cmap_bits;
     t.pixel_bits = pixel_bits;
 
-    let offset = HEADER_LEN + id_len + (cmap_len as usize) * ((cmap_bits >> 3) as usize);
+    let cmap_px = (cmap_bits >> 3) as usize;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((cmap_bits >> 3u8) <= 31u8) by (bit_vector);
+        assert((pixel_bits >> 3u8) <= 31u8) by (bit_vector);
+        assert((cmap_len as int) * (cmap_px as int) <= 65535 * 31) by (nonlinear_arith)
+            requires 0 <= cmap_len <= 65535, 0 <= cmap_px <= 31;
+        assert((width as int) * (height as int) <= 65535 * 65535) by (nonlinear_arith)
+            requires 0 <= width <= 65535, 0 <= height <= 65535;
+        assert(((width as int) * (height as int)) * (t.px as int) <= 65535 * 65535 * 31) by (nonlinear_arith)
+            requires 0 <= (width as int) * (height as int) <= 65535 * 65535, 0 <= t.px <= 31;
+    }
+    let offset = HEADER_LEN + id_len + (cmap_len as usize) * cmap_px;
     t.offset = offset as i32;
     let mut bytes = (width as u64) * (height as u64) * (t.px as u64);
 
     match img_type {
         1 | 9 => {
             if cmap_type != 1 || pixel_bits != 8 || (cmap_bits != 24 && cmap_bits != 32) {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::BadColorMap as u8;
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_BAD_COLOR_MAP;
                 return t;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert((24u8 >> 3u8) == 3u8 && (32u8 >> 3u8) == 4u8) by (bit_vector);
             }
             t.cmap = (cmap_bits >> 3) as i32;
             t.px = t.cmap;
             t.cmap_first = cmap_first;
             t.cmap_len = cmap_len;
             t.cmap_at = (HEADER_LEN + id_len) as i32;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert((width as int) * (height as int) <= 65535 * 65535) by (nonlinear_arith)
+                    requires 0 <= width <= 65535, 0 <= height <= 65535;
+                assert(((width as int) * (height as int)) * (t.px as int) <= 65535 * 65535 * 4) by (nonlinear_arith)
+                    requires 0 <= (width as int) * (height as int) <= 65535 * 65535, 0 <= t.px <= 4;
+            }
             bytes = (width as u64) * (height as u64) * (t.px as u64);
             if bytes > TGA_RLE_MAX {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::MappedTooBig as u8;
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_MAPPED_TOO_BIG;
                 t.err_detail = bytes as i64;
                 return t;
             }
             let pixels_n = (width as usize) * (height as usize);
             if raw.len() < offset
-                || !mapped_fits(&raw[offset..], pixels_n, img_type == 9, cmap_first, cmap_len)
+                || !mapped_fits_from(raw, offset, pixels_n, img_type == 9, cmap_first, cmap_len)
             {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::MappedInvalid as u8;
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_MAPPED_INVALID;
                 return t;
             }
-            t.verdict = TgaVerdict::Pixels as u8;
+            t.verdict = VERDICT_PIXELS;
             t
         }
         2 | 3 => {
             if img_type != 3 && t.px < 3 {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::TrueColorTooNarrow as u8;
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_TRUE_COLOR_TOO_NARROW;
                 return t;
             }
             if t.px == 0 {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::ZeroBpp as u8;
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_ZERO_BPP;
                 return t;
             }
-            let end = (offset as u64).saturating_add(bytes);
+            let off_u64 = offset as u64;
+            let end = if bytes <= u64::MAX - off_u64 {
+                off_u64 + bytes
+            } else {
+                u64::MAX
+            };
             if (raw.len() as u64) < end {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::TruncatedPixels as u8;
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_TRUNCATED_PIXELS;
                 t.err_avail = raw.len() as i64;
                 t.err_detail = end as i64;
                 return t;
             }
-            t.verdict = TgaVerdict::Pixels as u8;
+            t.verdict = VERDICT_PIXELS;
             t
         }
         10 => {
             if t.px != 3 && t.px != 4 {
-                t.verdict = TgaVerdict::Rejects as u8;
-                t.err = TgaErr::RleBadBpp as u8;
+                t.verdict = VERDICT_REJECTS;
+                t.err = ERR_RLE_BAD_BPP;
                 return t;
             }
             if bytes > u32::MAX as u64 {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::RleWraps32 as u8;
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_RLE_WRAPS_32;
                 t.err_detail = bytes as i64;
                 return t;
             }
             if bytes > TGA_RLE_MAX {
-                t.verdict = TgaVerdict::Rejects as u8;
-                t.err = TgaErr::RleTooBig as u8;
+                t.verdict = VERDICT_REJECTS;
+                t.err = ERR_RLE_TOO_BIG;
                 t.err_detail = bytes as i64;
                 return t;
             }
-            if raw.len() < offset || !rle_fits(&raw[offset..], bytes as usize, t.px as usize) {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::RleTruncated as u8;
+            if raw.len() < offset || !rle_fits_from(raw, offset, bytes as usize, t.px as usize) {
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_RLE_TRUNCATED;
                 return t;
             }
-            t.verdict = TgaVerdict::Pixels as u8;
+            t.verdict = VERDICT_PIXELS;
             t
         }
         11 => {
             if t.px != 1 {
-                t.verdict = TgaVerdict::Rejects as u8;
-                t.err = TgaErr::GreyRleBadBpp as u8;
+                t.verdict = VERDICT_REJECTS;
+                t.err = ERR_GREY_RLE_BAD_BPP;
                 return t;
             }
             if bytes > TGA_RLE_MAX {
-                t.verdict = TgaVerdict::Rejects as u8;
-                t.err = TgaErr::GreyRleTooBig as u8;
+                t.verdict = VERDICT_REJECTS;
+                t.err = ERR_GREY_RLE_TOO_BIG;
                 t.err_detail = bytes as i64;
                 return t;
             }
-            if raw.len() < offset || !rle_fits(&raw[offset..], bytes as usize, 1) {
-                t.verdict = TgaVerdict::Unchecked as u8;
-                t.err = TgaErr::RleTruncated as u8;
+            if raw.len() < offset || !rle_fits_from(raw, offset, bytes as usize, 1) {
+                t.verdict = VERDICT_UNCHECKED;
+                t.err = ERR_RLE_TRUNCATED;
                 return t;
             }
-            t.verdict = TgaVerdict::Pixels as u8;
+            t.verdict = VERDICT_PIXELS;
             t
         }
         _ => {
-            t.verdict = TgaVerdict::Rejects as u8;
-            t.err = TgaErr::UnknownType as u8;
+            t.verdict = VERDICT_REJECTS;
+            t.err = ERR_UNKNOWN_TYPE;
             t
         }
     }
 }
 
-fn swap_rb_in_place(dst: &mut [u8], px: usize) {
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    requires
+        n <= dst.len(),
+))]
+fn swap_rb_prefix(dst: &mut [u8], n: usize, px: usize) {
     if px < 3 {
         return;
     }
-    let mut i = 0;
-    while i + 2 < dst.len() {
-        dst.swap(i, i + 2);
-        i += px;
+    let mut i: usize = 0;
+    while i < n && 2 < n - i {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                n <= dst.len(),
+                px >= 3,
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        let b0 = dst[i];
+        let b2 = dst[i + 2];
+        dst[i] = b2;
+        dst[i + 2] = b0;
+        if px > n - i {
+            break;
+        }
+        i = i + px;
     }
 }
 
 /// In-place decode for an uncompressed, non-colour-mapped TGA whose pixels already sit in `pixels`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        true,
+))]
 pub fn decode_tga_in_place(pixels: &mut [u8], t: &TgaInfo) -> bool {
-    if t.verdict != TgaVerdict::Pixels as u8 || t.cmap != 0 || t.is_rle() {
+    if t.verdict != VERDICT_PIXELS || t.cmap != 0 || t.is_rle() {
         return false;
     }
-    let Some(n) = t.bytes_usize() else {
-        return false;
+    let n = match t.bytes_usize() {
+        Some(v) => v,
+        None => return false,
     };
     if pixels.len() < n || t.px <= 0 {
         return false;
     }
     if t.img_type != 3 && t.img_type != 11 {
-        swap_rb_in_place(&mut pixels[..n], t.px as usize);
+        swap_rb_prefix(pixels, n, t.px as usize);
     }
     true
 }
 
 /// Out-of-place decode of a validated `TgaVerdict::Pixels` TGA into caller-owned `dst`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        true,
+))]
 pub fn decode_tga(raw: &[u8], t: &TgaInfo, dst: &mut [u8]) -> bool {
-    if t.verdict != TgaVerdict::Pixels as u8 || t.px <= 0 || t.offset < 0 {
+    if t.verdict != VERDICT_PIXELS || t.px <= 0 || t.offset < 0 {
         return false;
     }
-    let Some(n) = t.bytes_usize() else {
-        return false;
+    let n = match t.bytes_usize() {
+        Some(v) => v,
+        None => return false,
     };
     if dst.len() < n {
         return false;
     }
-    let dst = &mut dst[..n];
     let px = t.px as usize;
     let offset = t.offset as usize;
     if raw.len() < offset {
@@ -352,101 +561,247 @@ pub fn decode_tga(raw: &[u8], t: &TgaInfo, dst: &mut [u8]) -> bool {
             return false;
         }
         let cmap_at = t.cmap_at as usize;
-        let Some(cmap_bytes) = (t.cmap_len as usize).checked_mul(px) else {
+        let cmap_len_u = t.cmap_len as usize;
+        if cmap_len_u > usize::MAX / px {
             return false;
-        };
-        let Some(cmap_end) = cmap_at.checked_add(cmap_bytes) else {
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert((cmap_len_u as int) * (px as int) <= (usize::MAX as int)) by (nonlinear_arith)
+                requires 1 <= px, cmap_len_u <= usize::MAX / px;
+            assert((t.w as int) * (t.h as int) <= (n as int)) by (nonlinear_arith)
+                requires t.w >= 0, t.h >= 0, px >= 1, (n as int) == (t.w as int) * (t.h as int) * (px as int);
+        }
+        let cmap_bytes = cmap_len_u * px;
+        if cmap_at > raw.len() || cmap_bytes > raw.len() - cmap_at {
             return false;
-        };
-        let Some(map) = raw.get(cmap_at..cmap_end) else {
-            return false;
-        };
-        let src = &raw[offset..];
+        }
         let total_px = (t.w as usize) * (t.h as usize);
-        let mut s: usize = 0;
+        let mut s: usize = offset;
         let mut p: usize = 0;
         let mut d: usize = 0;
         while p < total_px {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    p <= total_px,
+                    d == p * px,
+                    total_px * px == n,
+                    n <= dst.len(),
+                    offset <= s && s <= raw.len(),
+                    cmap_at + cmap_len_u * px <= raw.len(),
+                    px >= 1,
+                    cmap_len_u == t.cmap_len as usize,
+                ]);
+                verus_builtin::decreases(total_px - p);
+            });
             let (count, run) = if t.img_type == 9 {
-                let Some(&head) = src.get(s) else { return false };
-                s += 1;
-                ((head & 0x7f) as usize + 1, (head & 0x80) != 0)
+                if s >= raw.len() {
+                    return false;
+                }
+                let head = raw[s];
+                s = s + 1;
+                (((head & 0x7f) as usize) + 1, (head & 0x80) != 0)
             } else {
                 (total_px - p, false)
             };
-            let take = count.min(total_px - p);
-            for k in 0..take {
-                let Some(&entry) = src.get(if run { s } else { s + k }) else {
-                    return false;
+            let remain_px = total_px - p;
+            let take = if count < remain_px { count } else { remain_px };
+            let mut k: usize = 0;
+            while k < take {
+                #[cfg(verus_keep_ghost)]
+                verus_builtin_macros::verus_proof_expr!({
+                    verus_builtin::invariant([
+                        k <= take,
+                        p <= total_px,
+                        take <= total_px - p,
+                        d == (p + k) * px,
+                        total_px * px == n,
+                        n <= dst.len(),
+                        cmap_at + cmap_len_u * px <= raw.len(),
+                        px >= 1,
+                        cmap_len_u == t.cmap_len as usize,
+                    ]);
+                    verus_builtin::decreases(take - k);
+                });
+                let src_idx = if run {
+                    s
+                } else {
+                    if k > raw.len() || s > raw.len() - k {
+                        return false;
+                    }
+                    s + k
                 };
+                if src_idx >= raw.len() {
+                    return false;
+                }
+                let entry = raw[src_idx];
                 let idx = (entry as i32).wrapping_sub(t.cmap_first);
                 if idx < 0 || idx >= t.cmap_len {
                     return false;
                 }
-                let m_at = (idx as usize) * px;
-                dst[d..d + px].copy_from_slice(&map[m_at..m_at + px]);
-                p += 1;
-                d += px;
+                let idx_u = idx as usize;
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(idx_u * px + px <= cmap_len_u * px) by (nonlinear_arith)
+                        requires idx_u < cmap_len_u, px >= 1;
+                    assert((p + k) * px + px <= total_px * px) by (nonlinear_arith)
+                        requires p + k < total_px, px >= 1;
+                }
+                let m_at = cmap_at + idx_u * px;
+                let mut b: usize = 0;
+                while b < px {
+                    #[cfg(verus_keep_ghost)]
+                    verus_builtin_macros::verus_proof_expr!({
+                        verus_builtin::invariant([
+                            b <= px,
+                            m_at + px <= raw.len(),
+                            d + px <= dst.len(),
+                            n <= dst.len(),
+                        ]);
+                        verus_builtin::decreases(px - b);
+                    });
+                    dst[d + b] = raw[m_at + b];
+                    b = b + 1;
+                }
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert((p + k) * px + px == (p + k + 1) * px) by (nonlinear_arith)
+                        requires px >= 1;
+                }
+                d = d + px;
+                k = k + 1;
             }
-            let used = if run { 1 } else { count };
-            s = match s.checked_add(used) {
-                Some(v) => v,
-                None => return false,
-            };
+            p = p + take;
+            let used = if run { 1usize } else { count };
+            if used > raw.len() - s {
+                return false;
+            }
+            s = s + used;
         }
     } else if !t.is_rle() {
-        let Some(end) = offset.checked_add(n) else {
+        if n > raw.len() - offset {
             return false;
-        };
-        let Some(src) = raw.get(offset..end) else {
-            return false;
-        };
-        dst.copy_from_slice(src);
+        }
+        let mut k: usize = 0;
+        while k < n {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    k <= n,
+                    offset + n <= raw.len(),
+                    n <= dst.len(),
+                ]);
+                verus_builtin::decreases(n - k);
+            });
+            dst[k] = raw[offset + k];
+            k = k + 1;
+        }
     } else {
-        let src = &raw[offset..];
-        let mut s: usize = 0;
+        let mut s: usize = offset;
         let mut d: usize = 0;
         while d < n {
-            let Some(&head) = src.get(s) else { return false };
-            let count = (head & 0x7f) as usize + 1;
-            let Some(run) = count.checked_mul(px) else {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    d <= n,
+                    n <= dst.len(),
+                    offset <= s && s <= raw.len(),
+                    px >= 1,
+                ]);
+                verus_builtin::decreases(n - d);
+            });
+            if s >= raw.len() {
                 return false;
-            };
+            }
+            let head = raw[s];
+            let count = ((head & 0x7f) as usize) + 1;
+            if count > usize::MAX / px {
+                return false;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(1 <= (count as int) * (px as int) && (count as int) * (px as int) <= (usize::MAX as int)) by (nonlinear_arith)
+                    requires 1 <= count, 1 <= px, count <= usize::MAX / px;
+            }
+            let run = count * px;
             if (head & 0x80) != 0 {
-                let Some(end_px) = s.checked_add(1).and_then(|v| v.checked_add(px)) else {
+                if px > raw.len() - s - 1 {
                     return false;
-                };
-                let Some(pixel) = src.get(s + 1..end_px) else {
-                    return false;
-                };
-                let mut k = 0;
-                while k < run && d < n {
-                    let c = px.min(n - d);
-                    dst[d..d + c].copy_from_slice(&pixel[..c]);
-                    k += px;
-                    d += c;
                 }
-                s = end_px;
+                let px_start = s + 1;
+                #[allow(unused_variables)]
+                let d0 = d;
+                let mut k: usize = 0;
+                while k < run && d < n {
+                    #[cfg(verus_keep_ghost)]
+                    verus_builtin_macros::verus_proof_expr!({
+                        verus_builtin::invariant([
+                            k <= run,
+                            d0 <= d && d <= n,
+                            k > 0 ==> d > d0,
+                            n <= dst.len(),
+                            px >= 1,
+                            run >= 1,
+                            px_start + px <= raw.len(),
+                        ]);
+                        verus_builtin::decreases(n - d);
+                    });
+                    let remain = n - d;
+                    let c = if px < remain { px } else { remain };
+                    let mut j: usize = 0;
+                    while j < c {
+                        #[cfg(verus_keep_ghost)]
+                        verus_builtin_macros::verus_proof_expr!({
+                            verus_builtin::invariant([
+                                j <= c,
+                                c <= px,
+                                px_start + px <= raw.len(),
+                                d + c <= dst.len(),
+                                n <= dst.len(),
+                            ]);
+                            verus_builtin::decreases(c - j);
+                        });
+                        dst[d + j] = raw[px_start + j];
+                        j = j + 1;
+                    }
+                    k = if px > run - k { run } else { k + px };
+                    d = d + c;
+                }
+                s = px_start + px;
             } else {
-                let c = run.min(n - d);
-                let Some(end_copy) = s.checked_add(1).and_then(|v| v.checked_add(c)) else {
+                let remain = n - d;
+                let c = if run < remain { run } else { remain };
+                if c > raw.len() - s - 1 {
                     return false;
-                };
-                let Some(slice) = src.get(s + 1..end_copy) else {
+                }
+                let src_start = s + 1;
+                let mut j: usize = 0;
+                while j < c {
+                    #[cfg(verus_keep_ghost)]
+                    verus_builtin_macros::verus_proof_expr!({
+                        verus_builtin::invariant([
+                            j <= c,
+                            src_start + c <= raw.len(),
+                            d + c <= dst.len(),
+                            n <= dst.len(),
+                        ]);
+                        verus_builtin::decreases(c - j);
+                    });
+                    dst[d + j] = raw[src_start + j];
+                    j = j + 1;
+                }
+                d = d + c;
+                if run > raw.len() - src_start {
                     return false;
-                };
-                dst[d..d + c].copy_from_slice(slice);
-                d += c;
-                s = match s.checked_add(1).and_then(|v| v.checked_add(run)) {
-                    Some(v) => v,
-                    None => return false,
-                };
+                }
+                s = src_start + run;
             }
         }
     }
 
     if t.img_type != 3 && t.img_type != 11 {
-        swap_rb_in_place(dst, px);
+        swap_rb_prefix(dst, n, px);
     }
     true
 }

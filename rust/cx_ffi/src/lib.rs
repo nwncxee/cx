@@ -3,18 +3,23 @@
 extern crate alloc;
 
 pub mod anim_runs;
+pub mod atlas_shelf;
+pub mod bake_cache;
 pub mod content_pool;
 pub mod db_table;
 pub mod dds;
 pub mod dirty_spans;
 pub mod draw_recipe;
 pub mod emitter_pool;
+pub mod gff;
 pub mod hit_grid;
 pub mod lightmap_pack;
+pub mod mdl_binary;
 pub mod mesh_arena;
 pub mod mesh_bvh;
 pub mod model_cache;
 pub mod plt;
+pub mod rhi_cmd;
 pub mod rhi_core;
 pub mod simplify;
 pub mod sshsig;
@@ -22,7 +27,10 @@ pub mod tex_budget;
 pub mod tex_pipeline;
 pub mod tex_table;
 pub mod tga;
+pub mod uniform_grid;
+pub mod var_font;
 pub mod vk_state;
+pub mod vram_ladder;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {
