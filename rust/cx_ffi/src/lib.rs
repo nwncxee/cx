@@ -20,6 +20,7 @@ pub mod mesh_arena;
 pub mod mesh_bvh;
 pub mod model_cache;
 pub mod plt;
+pub mod policy;
 pub mod rhi_cmd;
 pub mod rhi_core;
 pub mod simplify;

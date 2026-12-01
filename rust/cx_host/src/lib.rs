@@ -12,6 +12,7 @@ pub mod hooks;
 pub mod log;
 pub mod native;
 pub mod platform;
+pub mod policy;
 pub mod service;
 pub mod symbols;
 pub mod sync;

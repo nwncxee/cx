@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace CX.Framework;
 
@@ -292,6 +294,10 @@ public sealed class Knob<T> : Knob
     private T Clamp(T v)
     {
         if (Kind != KnobKind.Slider) return v;
+        if (typeof(T) == typeof(int))
+            return (T)(object)KnobNative.ClampInt((int)(object)v!, (int)(object)Min!, (int)(object)Max!);
+        if (typeof(T) == typeof(float))
+            return (T)(object)KnobNative.ClampFloat((float)(object)v!, (float)(object)Min!, (float)(object)Max!);
         var c = Comparer<T>.Default;
         if (c.Compare(v, Min) < 0) return Min;
         if (c.Compare(v, Max) > 0) return Max;
@@ -486,6 +492,48 @@ public sealed class KnobLink : ValuelessKnob
     public override string Format() => Url;
 }
 
+internal static unsafe class KnobNative
+{
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_knob_parse_bool(byte* ptr, nuint len, byte* outVal);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_knob_parse_swatch_hex8(byte* ptr, nuint len, uint* outRgba);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_knob_clamp_i32(int v, int lo, int hi);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_knob_clamp_f32(float v, float lo, float hi);
+
+    public static bool TryParseBool(string s, out bool val)
+    {
+        byte[] kb = Encoding.UTF8.GetBytes(s);
+        byte b = 0;
+        fixed (byte* p = kb)
+        {
+            if (cxrs_knob_parse_bool(p, (nuint)kb.Length, &b) == 0) { val = false; return false; }
+        }
+        val = b != 0;
+        return true;
+    }
+
+    public static bool TryParseSwatchHex8(string s, out uint rgba)
+    {
+        byte[] kb = Encoding.UTF8.GetBytes(s);
+        uint u = 0;
+        fixed (byte* p = kb)
+        {
+            if (cxrs_knob_parse_swatch_hex8(p, (nuint)kb.Length, &u) == 0) { rgba = 0; return false; }
+        }
+        rgba = u;
+        return true;
+    }
+
+    public static int ClampInt(int v, int lo, int hi) => cxrs_knob_clamp_i32(v, lo, hi);
+    public static float ClampFloat(float v, float lo, float hi) => cxrs_knob_clamp_f32(v, lo, hi);
+}
+
 /// <summary>The built-in Format/Parse per <typeparamref name="T"/> (spec §1 cx.cfg): Toggle <c>0/1</c>,
 /// invariant float / int, Swatch <c>rrggbbaa</c>, Text raw, List <see cref="TextList.Format"/>. Null pair = the
 /// T needs its own.</summary>
@@ -499,12 +547,7 @@ internal static class KnobCodec<T>
         if (typeof(T) == typeof(bool))
         {
             Format = v => (bool)(object)v! ? "1" : "0";
-            Parse = s => s.ToLowerInvariant() switch
-            {
-                "1" or "true" or "yes" or "on" => (true, (T)(object)true),
-                "0" or "false" or "no" or "off" => (true, (T)(object)false),
-                _ => (false, default!),
-            };
+            Parse = s => KnobNative.TryParseBool(s, out bool b) ? (true, (T)(object)b) : (false, default!);
         }
         else if (typeof(T) == typeof(int))
         {
@@ -526,8 +569,7 @@ internal static class KnobCodec<T>
         else if (typeof(T) == typeof(uint))
         {
             Format = v => ((uint)(object)v!).ToString("x8", CultureInfo.InvariantCulture);
-            Parse = s => s.Length == 8 && uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint u)
-                ? (true, (T)(object)u) : (false, default!);
+            Parse = s => KnobNative.TryParseSwatchHex8(s, out uint u) ? (true, (T)(object)u) : (false, default!);
         }
         else if (typeof(T) == typeof(TextList))
         {

@@ -25,128 +25,46 @@ public static class PolicyRefusals
     /// <summary>Longest key, value and reason kept, in characters; the rest is cut.</summary>
     public const int MaxKey = 96, MaxValue = 64, MaxReason = 160;
 
-    /// <summary>The refusals of this session and the ceiling on them. Replaced whole by a reset.</summary>
-    private sealed class PolicyRefusalState
-    {
-        public readonly List<PolicyRefusal> Entries = new();
-        public int HeldBytes;
-        public int DroppedCount;
-        public int LastSeq;
-    }
-
-    private static PolicyRefusalState _s = new();
-    private static readonly object _lock = new();
-
     /// <summary>The number of the newest refusal; it starts again from 0 in a new session.</summary>
-    internal static int LastSeq => Volatile.Read(ref _s.LastSeq);
+    internal static int LastSeq => RustHost.PolicyRefusalLastSeq;
 
     /// <summary>Appends to <paramref name="into"/> each refusal still held whose number is above <paramref name="seq"/>.</summary>
     internal static void Since(int seq, List<PolicyRefusal> into)
     {
-        lock (_lock)
-            foreach (PolicyRefusal e in _s.Entries)
-                if (e.Seq > seq) into.Add(e);
+        foreach (PolicyRefusal e in RustHost.PolicyRefusalAll())
+            if (e.Seq > seq) into.Add(e);
     }
 
     /// <summary>Entries older than the ceiling allows, gone.</summary>
-    public static int Dropped { get { lock (_lock) return _s.DroppedCount; } }
+    public static int Dropped => RustHost.PolicyRefusalDropped;
 
     /// <summary>Record that <paramref name="key"/> was refused. The same key, value and reason again changes nothing.</summary>
     public static void Add(RefusalKind kind, string key, string value, string reason)
-    {
-        PolicyRefusal add;
-        lock (_lock)
-        {
-            PolicyRefusalState s = _s;
-            for (int i = 0; i < s.Entries.Count; i++)
-            {
-                PolicyRefusal e = s.Entries[i];
-                if (!Holds(e.Key, key, MaxKey, true)) continue;
-                if (e.Kind == kind && Holds(e.Value, value, MaxValue, false) && Holds(e.Reason, reason, MaxReason, false)) return;
-                s.HeldBytes -= Size(e);
-                s.Entries.RemoveAt(i);
-                break;
-            }
-            key = Cut(key, MaxKey); value = Cut(value, MaxValue); reason = Cut(reason, MaxReason);
-            add = new PolicyRefusal(++s.LastSeq, kind, key, value, reason);
-            s.Entries.Add(add);
-            s.HeldBytes += Size(add);
-            while (s.Entries.Count > MaxEntries || s.HeldBytes > MaxBytes)
-            {
-                s.HeldBytes -= Size(s.Entries[0]);
-                s.Entries.RemoveAt(0);
-                s.DroppedCount++;
-            }
-        }
-    }
+        => RustHost.PolicyRefusalAdd(kind, key, value, reason);
 
     /// <summary>The key was set to something good or released: its refusal no longer stands.</summary>
-    public static void Forget(string key) => Remove(e => string.Equals(e.Key, key, StringComparison.OrdinalIgnoreCase));
+    public static void Forget(string key) => RustHost.PolicyRefusalForget(key);
 
     /// <summary>Drops every refusal whose key starts with <paramref name="prefix"/>; an empty prefix is a new session.</summary>
-    public static void ForgetPrefix(string prefix)
-    {
-        if (prefix.Length == 0) { lock (_lock) _s = new PolicyRefusalState(); return; }
-        Remove(e => e.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static void Remove(Func<PolicyRefusal, bool> drop)
-    {
-        lock (_lock)
-            for (int i = _s.Entries.Count - 1; i >= 0; i--)
-                if (drop(_s.Entries[i])) { _s.HeldBytes -= Size(_s.Entries[i]); _s.Entries.RemoveAt(i); }
-    }
+    public static void ForgetPrefix(string prefix) => RustHost.PolicyRefusalForgetPrefix(prefix);
 
     /// <summary>The refusals held, oldest first.</summary>
-    public static PolicyRefusal[] All()
-    {
-        lock (_lock) return _s.Entries.ToArray();
-    }
+    public static PolicyRefusal[] All() => RustHost.PolicyRefusalAll();
 
     /// <summary>The <c>/policy</c> lines for the refusals: nothing when there are none.</summary>
     public static void Report(StringBuilder sb)
     {
-        lock (_lock)
-        {
-            if (_s.Entries.Count == 0 && _s.DroppedCount == 0) return;
-            sb.Append("\nrefused: ").Append(_s.Entries.Count).Append(" line(s)");
-            if (_s.DroppedCount > 0) sb.Append(", ").Append(_s.DroppedCount).Append(" older one(s) dropped");
-            foreach (PolicyRefusal e in _s.Entries)
-                sb.Append("\n  [").Append(e.Kind.ToString().ToLowerInvariant()).Append("] ").Append(e.Key).Append('=').Append(e.Value).Append(" -- ").Append(e.Reason);
-        }
+        PolicyRefusal[] all = All();
+        int dropped = Dropped;
+        if (all.Length == 0 && dropped == 0) return;
+        sb.Append("\nrefused: ").Append(all.Length).Append(" line(s)");
+        if (dropped > 0) sb.Append(", ").Append(dropped).Append(" older one(s) dropped");
+        foreach (PolicyRefusal e in all)
+            sb.Append("\n  [").Append(e.Kind.ToString().ToLowerInvariant()).Append("] ").Append(e.Key).Append('=').Append(e.Value).Append(" -- ").Append(e.Reason);
     }
 
     /// <summary>The part of the policy a key belongs to, by its prefix.</summary>
-    public static RefusalKind KindOf(string key)
-        => key.StartsWith("model.", StringComparison.OrdinalIgnoreCase) ? RefusalKind.Model
-         : key.StartsWith("nui.", StringComparison.OrdinalIgnoreCase) ? RefusalKind.Window
-         : key.StartsWith("cardstyle", StringComparison.OrdinalIgnoreCase) ? RefusalKind.Style
-         : key.StartsWith("card.", StringComparison.OrdinalIgnoreCase) ? RefusalKind.Card
-         : key.StartsWith("held.", StringComparison.OrdinalIgnoreCase) ? RefusalKind.Held
-         : RefusalKind.Property;
-
-    /// <summary>Is <paramref name="held"/> what <see cref="Cut"/> would make of <paramref name="raw"/>? Compared in place, so a refusal that repeats allocates nothing.</summary>
-    private static bool Holds(string held, string raw, int max, bool ignoreCase)
-    {
-        int n = Math.Min(raw.Length, max);
-        if (held.Length != n) return false;
-        for (int i = 0; i < n; i++)
-        {
-            char c = raw[i] < ' ' || raw[i] == ';' ? ' ' : raw[i];
-            if (c != held[i] && !(ignoreCase && char.ToUpperInvariant(c) == char.ToUpperInvariant(held[i]))) return false;
-        }
-        return true;
-    }
-
-    private static string Cut(string s, int max)
-    {
-        if (s.Length > max) s = s[..max];
-        var sb = new StringBuilder(s.Length);
-        foreach (char c in s) sb.Append(c < ' ' || c == ';' ? ' ' : c);
-        return sb.ToString();
-    }
-
-    private static int Size(PolicyRefusal e) => Encoding.UTF8.GetByteCount(e.Key) + Encoding.UTF8.GetByteCount(e.Value) + Encoding.UTF8.GetByteCount(e.Reason);
+    public static RefusalKind KindOf(string key) => RustHost.PolicyRefusalKindOf(key);
 
     /// <summary>
     /// Oracle: hand-written expected refusals for a hand-written payload, and the ceilings as literals. Mutates and then clears the

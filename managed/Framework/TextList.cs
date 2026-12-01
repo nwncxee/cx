@@ -1,16 +1,22 @@
+using System.Buffers.Binary;
 using System.Collections;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace CX.Framework;
 
 /// <summary>
-/// An immutable list of text items with value equality: what a <see cref="KnobKind.List"/> knob holds, so an edit
-/// is a set of a new list and "is it the default" compares items, not references. Empty items are dropped. The
-/// cfg / chat form is one line: the items joined with <c>|</c>, a <c>|</c> or <c>\</c> inside an item escaped with
-/// <c>\</c>.
+/// An immutable list of text items with value equality: what a <see cref="KnobKind.List"/> knob holds. Empty items
+/// are dropped. The cfg / chat form is one line joined with <c>|</c>, escaping <c>|</c> and <c>\</c> with <c>\</c>.
 /// </summary>
-public sealed class TextList : IReadOnlyList<string>, IEquatable<TextList>
+public sealed unsafe class TextList : IReadOnlyList<string>, IEquatable<TextList>
 {
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_text_list_format(byte* packedPtr, nuint packedLen, byte* outBuf, nuint cap);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_text_list_parse(byte* rawPtr, nuint rawLen, byte* outPacked, nuint cap);
+
     public static readonly TextList Empty = new(Array.Empty<string>());
 
     private readonly string[] _items;
@@ -54,33 +60,58 @@ public sealed class TextList : IReadOnlyList<string>, IEquatable<TextList>
     /// <summary>The one-line cfg / chat form.</summary>
     public string Format()
     {
-        var sb = new StringBuilder();
-        for (int i = 0; i < _items.Length; i++)
+        if (_items.Length == 0) return "";
+        var packed = new List<byte>(_items.Length * 16);
+        Span<byte> lb = stackalloc byte[4];
+        foreach (string item in _items)
         {
-            if (i > 0) sb.Append('|');
-            foreach (char c in _items[i])
-            {
-                if (c is '|' or '\\') sb.Append('\\');
-                sb.Append(c);
-            }
+            byte[] ib = Encoding.UTF8.GetBytes(item);
+            BinaryPrimitives.WriteUInt32LittleEndian(lb, (uint)ib.Length);
+            packed.Add(lb[0]); packed.Add(lb[1]); packed.Add(lb[2]); packed.Add(lb[3]);
+            packed.AddRange(ib);
         }
-        return sb.ToString();
+        byte[] arr = packed.ToArray();
+        Span<byte> stk = stackalloc byte[512];
+        nuint need;
+        fixed (byte* ap = arr, sp = stk)
+            need = cxrs_text_list_format(ap, (nuint)arr.Length, sp, 512);
+        int len = (int)need;
+        if (len <= 512) return Encoding.UTF8.GetString(stk[..len]);
+        byte[] big = new byte[len];
+        fixed (byte* ap = arr, bp = big)
+            cxrs_text_list_format(ap, (nuint)arr.Length, bp, (nuint)len);
+        return Encoding.UTF8.GetString(big, 0, len);
     }
 
     /// <summary>The list <see cref="Format"/> wrote. Never fails: a trailing lone <c>\</c> is kept as itself.</summary>
     public static TextList Parse(string s)
     {
-        var items = new List<string>();
-        var sb = new StringBuilder();
-        for (int i = 0; i < s.Length; i++)
+        if (s.Length == 0) return Empty;
+        byte[] raw = Encoding.UTF8.GetBytes(s);
+        int initCap = Math.Max(raw.Length * 2 + 16, 256);
+        byte[] packed = new byte[initCap];
+        nuint need;
+        fixed (byte* rp = raw, pp = packed)
+            need = cxrs_text_list_parse(rp, (nuint)raw.Length, pp, (nuint)initCap);
+        int plen = (int)need;
+        if (plen == 0) return Empty;
+        if (plen > initCap)
         {
-            char c = s[i];
-            if (c == '\\' && i + 1 < s.Length) { sb.Append(s[++i]); continue; }
-            if (c == '|') { items.Add(sb.ToString()); sb.Clear(); continue; }
-            sb.Append(c);
+            packed = new byte[plen];
+            fixed (byte* rp = raw, pp = packed)
+                cxrs_text_list_parse(rp, (nuint)raw.Length, pp, (nuint)plen);
         }
-        items.Add(sb.ToString());
-        return new TextList(items);
+        var items = new List<string>();
+        int pos = 0;
+        while (pos + 4 <= plen)
+        {
+            int ilen = (int)BinaryPrimitives.ReadUInt32LittleEndian(packed.AsSpan(pos, 4));
+            pos += 4;
+            if (pos + ilen > plen) break;
+            items.Add(Encoding.UTF8.GetString(packed, pos, ilen));
+            pos += ilen;
+        }
+        return items.Count == 0 ? Empty : new TextList(items);
     }
 
     /// <summary>Off-device proof of the value semantics and the one-line form.</summary>
