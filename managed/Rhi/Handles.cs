@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace CX.Rhi;
 
@@ -25,49 +26,70 @@ public readonly record struct VertexLayoutId(uint Value) { public bool IsNull =>
 /// index zero-extended.</summary>
 public readonly record struct BindlessHandle(ulong Value);
 
-/// <summary>Handle-indexed storage for one resource kind: a 20-bit slot index under a 12-bit generation, so an id
-/// whose slot was freed and reused no longer resolves. Allocates only when the slot array grows.</summary>
-public sealed class HandleTable<T>
+/// <summary>P/Invoke bindings for the Verus-verified generational handle table in <c>cxrs</c>.</summary>
+internal static class HandleTableNative
+{
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_handle_table_new();
+    [DllImport("cxrs")] internal static extern void cxrs_handle_table_free(IntPtr t);
+    [DllImport("cxrs")] internal static extern uint cxrs_handle_table_add(IntPtr t);
+    [DllImport("cxrs")] internal static extern int cxrs_handle_table_try_get(IntPtr t, uint h);
+    [DllImport("cxrs")] internal static extern int cxrs_handle_table_remove(IntPtr t, uint h);
+    [DllImport("cxrs")] internal static extern int cxrs_handle_table_count(IntPtr t);
+    [DllImport("cxrs")] internal static extern nuint cxrs_handle_table_live_slots(IntPtr t, ref uint dst, nuint cap);
+}
+
+/// <summary>Handle-indexed storage for one resource kind: a 20-bit slot index under a 12-bit generation, backed by
+/// the Verus-verified Rust handle table so a stale id never resolves. Allocates only when the slot array grows.</summary>
+public sealed class HandleTable<T> : IDisposable
 {
     /// <summary>Bits of a handle that index the slot; the rest carry its generation.</summary>
     public const int IndexBits = 20;
     private const uint IndexMask = (1u << IndexBits) - 1;
-    private const uint GenMax = (1u << (32 - IndexBits)) - 1;
 
+    private IntPtr _rs = HandleTableNative.cxrs_handle_table_new();
     private T[] _items = new T[16];
-    private uint[] _gen = new uint[16];
-    private int[] _free = new int[16];
-    private int _freeCount, _next = 1;
+
+    ~HandleTable() => ReleaseNative();
+
+    /// <summary>Release the underlying verified handle-table state.</summary>
+    public void Dispose()
+    {
+        ReleaseNative();
+        GC.SuppressFinalize(this);
+    }
+
+    private void ReleaseNative()
+    {
+        IntPtr p = _rs;
+        if (p == IntPtr.Zero) return;
+        _rs = IntPtr.Zero;
+        HandleTableNative.cxrs_handle_table_free(p);
+    }
 
     /// <summary>Live entries.</summary>
-    public int Count { get; private set; }
+    public int Count => HandleTableNative.cxrs_handle_table_count(_rs);
 
     /// <summary>Store <paramref name="item"/> and return its handle value (never 0).</summary>
     public uint Add(T item)
     {
-        int i;
-        if (_freeCount > 0) i = _free[--_freeCount];
-        else
+        uint h = HandleTableNative.cxrs_handle_table_add(_rs);
+        if (h == 0) throw new InvalidOperationException($"HandleTable<{typeof(T).Name}>: {IndexMask} slots in use");
+        int i = (int)(h & IndexMask);
+        if (i >= _items.Length)
         {
-            if (_next > IndexMask) throw new InvalidOperationException($"HandleTable<{typeof(T).Name}>: {IndexMask} slots in use");
-            i = _next++;
-            if (i >= _items.Length)
-            {
-                Array.Resize(ref _items, _items.Length * 2);
-                Array.Resize(ref _gen, _gen.Length * 2);
-            }
+            int cap = _items.Length;
+            while (i >= cap) cap *= 2;
+            Array.Resize(ref _items, cap);
         }
-        if (_gen[i] == 0) _gen[i] = 1;
         _items[i] = item;
-        Count++;
-        return (_gen[i] << IndexBits) | (uint)i;
+        return h;
     }
 
     /// <summary>The entry <paramref name="h"/> names, or false when it is null, out of range or stale.</summary>
     public bool TryGet(uint h, out T item)
     {
-        int i = (int)(h & IndexMask);
-        if (h == 0 || i >= _next || _gen[i] != h >> IndexBits) { item = default!; return false; }
+        int i = HandleTableNative.cxrs_handle_table_try_get(_rs, h);
+        if (i < 0) { item = default!; return false; }
         item = _items[i];
         return true;
     }
@@ -75,23 +97,22 @@ public sealed class HandleTable<T>
     /// <summary>Every live entry, for a device's teardown. Cold: it allocates.</summary>
     public System.Collections.Generic.List<T> Live()
     {
-        var freed = new bool[_next];
-        for (int f = 0; f < _freeCount; f++) freed[_free[f]] = true;
-        var live = new System.Collections.Generic.List<T>(Count);
-        for (int i = 1; i < _next; i++) if (!freed[i]) live.Add(_items[i]);
+        int count = Count;
+        var live = new System.Collections.Generic.List<T>(count);
+        if (count <= 0) return live;
+        uint[] slots = new uint[count];
+        nuint n = HandleTableNative.cxrs_handle_table_live_slots(_rs, ref slots[0], (nuint)slots.Length);
+        for (int k = 0; k < (int)n; k++) live.Add(_items[(int)slots[k]]);
         return live;
     }
 
     /// <summary>Free <paramref name="h"/>'s slot and bump its generation, so every copy of the handle goes stale.</summary>
     public bool Remove(uint h, out T item)
     {
-        if (!TryGet(h, out item)) return false;
-        int i = (int)(h & IndexMask);
+        int i = HandleTableNative.cxrs_handle_table_remove(_rs, h);
+        if (i < 0) { item = default!; return false; }
+        item = _items[i];
         _items[i] = default!;
-        _gen[i] = _gen[i] == GenMax ? 1 : _gen[i] + 1;
-        if (_freeCount == _free.Length) Array.Resize(ref _free, _free.Length * 2);
-        _free[_freeCount++] = i;
-        Count--;
         return true;
     }
 }

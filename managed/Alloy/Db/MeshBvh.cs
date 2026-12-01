@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Alloy.Mdl;
 
@@ -9,14 +10,23 @@ namespace CX.Alloy.Db;
 /// <summary>One model-space BVH per distinct <see cref="MeshDef"/>, built once on the tree worker and shared by every
 /// placement of that mesh. Immutable once built, so any thread may read it. A mesh that ships an <see cref="AabbDef"/>
 /// keeps the file's own tree, because the engine walks exactly that; everything else gets a median-split tree.</summary>
-public sealed partial class MeshBvh
+public sealed unsafe partial class MeshBvh
 {
-    /// <summary>Faces in a leaf. Below this the tree costs more pointer-chasing than the triangles it
-    /// skips; measured against the self-check's synthetic meshes, not tuned live.</summary>
-    private const int LeafFaces = 4;
-    /// <summary>Traversal stack depth. A median-split tree over <see cref="MaxFaces"/> faces is ~16 deep and
-    /// an MDL's own AABB tree is bounded by its own build, but neither is guaranteed, so an overflow is
-    /// counted (<see cref="StackFull"/>) rather than silently dropping a subtree.</summary>
+    [DllImport("cxrs")]
+    private static extern int cxrs_mesh_bvh_build(
+        Vector3* positions, nuint posCount, int* faceVerts, nuint faceCount,
+        Vector3* outBmin, Vector3* outBmax, int* outLeft, int* outStart, int* outCount, int* outOrder,
+        nuint nodeCap, ulong* outDegraded);
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_mesh_bvh_overlap(
+        uint* bminRaw, uint* bmaxRaw, int* left, int* start, int* count, int* order,
+        nuint nodes, nuint faceCount,
+        float qloX, float qloY, float qloZ, float qhiX, float qhiY, float qhiZ,
+        int* outFaces, nuint outCap, byte* outFull, ulong* outStackFull);
+
+    /// <summary>Traversal stack depth for <see cref="Cast"/>; an overflow is counted (<see cref="StackFull"/>)
+    /// rather than silently dropping a subtree.</summary>
     private const int MaxDepth = 128;
     /// <summary>A mesh past this face count is left untreed, and its cast walks every face after the box reject, as
     /// the engine's own linear walk does: past it a tree's arrays cost more memory than the walk costs time.</summary>
@@ -68,69 +78,39 @@ public sealed partial class MeshBvh
         if (n == 0) return;
         if (n > MaxFaces) { Interlocked.Increment(ref _w.Refused); return; }
 
-        _order = new int[n];
-        var cx = new Vector3[n];
+        var faceVerts = new int[n * 3];
         for (int i = 0; i < n; i++)
         {
-            _order[i] = i;
             ref FaceDef f = ref mesh.Faces[i];
-            cx[i] = (mesh.Positions[f.V0] + mesh.Positions[f.V1] + mesh.Positions[f.V2]) * (1f / 3f);
+            int k = i * 3;
+            faceVerts[k] = f.V0;
+            faceVerts[k + 1] = f.V1;
+            faceVerts[k + 2] = f.V2;
         }
-        // A median split halves the face set, so a leaf holds 2..LeafFaces faces: leaves <= n/2 and nodes
-        // <= 2*leaves - 1 <= n. 2n + 2 is that with room for the odd split, and the counter below says if the
-        // bound was ever reached -- a tree that quietly degraded to linear leaves is a silent slowdown.
         int cap = 2 * n + 2;
         _bmin = new Vector3[cap]; _bmax = new Vector3[cap];
         _left = new int[cap]; _start = new int[cap]; _count = new int[cap];
-        _nodes = 1;
-        Split(0, 0, n, cx, 0);
-    }
-
-    /// <summary>Median-split <paramref name="node"/> over the widest axis of its own bounds. Recursion depth
-    /// is log2(faces) by construction; the depth cap is the degenerate case (every centroid equal).</summary>
-    private void Split(int node, int start, int count, Vector3[] cx, int depth)
-    {
-        Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
-        for (int k = start; k < start + count; k++)
+        _order = new int[n];
+        ulong degraded = 0;
+        int nodes;
+        fixed (Vector3* posPtr = mesh.Positions)
+        fixed (int* fvPtr = faceVerts)
+        fixed (Vector3* bminPtr = _bmin)
+        fixed (Vector3* bmaxPtr = _bmax)
+        fixed (int* leftPtr = _left)
+        fixed (int* startPtr = _start)
+        fixed (int* countPtr = _count)
+        fixed (int* orderPtr = _order)
         {
-            ref FaceDef f = ref Mesh.Faces[_order[k]];
-            lo = Vector3.Min(lo, Vector3.Min(Mesh.Positions[f.V0], Vector3.Min(Mesh.Positions[f.V1], Mesh.Positions[f.V2])));
-            hi = Vector3.Max(hi, Vector3.Max(Mesh.Positions[f.V0], Vector3.Max(Mesh.Positions[f.V1], Mesh.Positions[f.V2])));
+            nodes = cxrs_mesh_bvh_build(
+                posPtr, (nuint)mesh.Positions.Length, fvPtr, (nuint)n,
+                bminPtr, bmaxPtr, leftPtr, startPtr, countPtr, orderPtr,
+                (nuint)cap, &degraded);
         }
-        _bmin[node] = lo; _bmax[node] = hi; _start[node] = start; _count[node] = count;
-        if (count <= LeafFaces || depth > 48) { _left[node] = -1; return; }
-        if (_nodes + 2 > _bmin.Length) { _left[node] = -1; Interlocked.Increment(ref Degraded); return; }
-
-        Vector3 d = hi - lo;
-        int axis = d.X >= d.Y && d.X >= d.Z ? 0 : d.Y >= d.Z ? 1 : 2;
-        int mid = start + count / 2;
-        Select(start, start + count - 1, mid, axis, cx);
-        _left[node] = _nodes;
-        _nodes += 2;
-        Split(_left[node], start, mid - start, cx, depth + 1);
-        Split(_left[node] + 1, mid, start + count - mid, cx, depth + 1);
+        if (nodes < 0) throw new IndexOutOfRangeException("MeshBvh: face vertex index out of range");
+        _nodes = nodes;
+        if (degraded > 0) Interlocked.Add(ref Degraded, (long)degraded);
     }
-
-    /// <summary>Quickselect <see cref="_order"/> so that index <paramref name="k"/> holds the median centroid
-    /// on <paramref name="axis"/>. In place and allocation-free: a full sort per node would make the build
-    /// O(n log^2 n) for nothing.</summary>
-    private void Select(int lo, int hi, int k, int axis, Vector3[] cx)
-    {
-        while (lo < hi)
-        {
-            float p = Axis(cx[_order[(lo + hi) / 2]], axis);
-            int i = lo, j = hi;
-            while (i <= j)
-            {
-                while (Axis(cx[_order[i]], axis) < p) i++;
-                while (Axis(cx[_order[j]], axis) > p) j--;
-                if (i <= j) { (_order[i], _order[j]) = (_order[j], _order[i]); i++; j--; }
-            }
-            if (k <= j) hi = j; else if (k >= i) lo = i; else return;
-        }
-    }
-
-    private static float Axis(Vector3 v, int a) => a == 0 ? v.X : a == 1 ? v.Y : v.Z;
 
     /// <summary>Nearest face hit on the part-space segment <paramref name="from"/>-&gt;<paramref name="to"/>,
     /// with <paramref name="to"/> SHORTENED to the hit (the engine's own nearest-wins mechanism: every test
@@ -214,24 +194,27 @@ public sealed partial class MeshBvh
     /// of every leaf whose box touches the box, unfiltered.</summary>
     private int Overlap(Vector3 lo, Vector3 hi, Span<int> faces, out bool full)
     {
-        int n = 0;
-        full = false;
-        Span<int> stack = stackalloc int[MaxDepth];
-        int sp = 0;
-        stack[sp++] = 0;
-        while (sp > 0)
+        byte fullByte = 0;
+        ulong stackFull = 0;
+        ReadOnlySpan<uint> bminRaw = MemoryMarshal.Cast<Vector3, uint>(_bmin.AsSpan(0, _nodes));
+        ReadOnlySpan<uint> bmaxRaw = MemoryMarshal.Cast<Vector3, uint>(_bmax.AsSpan(0, _nodes));
+        int n;
+        fixed (uint* bminPtr = bminRaw)
+        fixed (uint* bmaxPtr = bmaxRaw)
+        fixed (int* leftPtr = _left)
+        fixed (int* startPtr = _start)
+        fixed (int* countPtr = _count)
+        fixed (int* orderPtr = _order)
+        fixed (int* outPtr = faces)
         {
-            int node = stack[--sp];
-            if (!Touch(_bmin[node], _bmax[node], lo, hi)) continue;
-            if (_left[node] >= 0)
-            {
-                if (sp + 2 <= stack.Length) { stack[sp++] = _left[node]; stack[sp++] = _left[node] + 1; }
-                else { StackFull++; full = true; }
-                continue;
-            }
-            if (n + _count[node] > faces.Length) { full = true; break; }
-            for (int k = _start[node]; k < _start[node] + _count[node]; k++) faces[n++] = _order[k];
+            n = cxrs_mesh_bvh_overlap(
+                bminPtr, bmaxPtr, leftPtr, startPtr, countPtr, orderPtr,
+                (nuint)_nodes, (nuint)_order.Length,
+                lo.X, lo.Y, lo.Z, hi.X, hi.Y, hi.Z,
+                outPtr, (nuint)faces.Length, &fullByte, &stackFull);
         }
+        if (stackFull > 0) StackFull += (long)stackFull;
+        full = fullByte != 0;
         return n;
     }
 

@@ -66,7 +66,13 @@ internal static unsafe class LooseBlock
            || type.StartsWith("uvec", StringComparison.Ordinal) || type.StartsWith("bvec", StringComparison.Ordinal);
 
     /// <summary>A block's bytes, rounded up to the alignment a uniform binding takes.</summary>
-    internal static byte[] Block(int bytes) => new byte[(bytes + 15) & ~15];
+    internal static byte[] Block(int bytes) => new byte[cxrs_loose_block_align(bytes)];
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_loose_block_align(int bytes);
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_loose_member_span(int offset, int bytes, int stride, byte ints, int elem, int writeBytes, int blockLen);
 
     /// <summary>A block table to resolve or fill against; build once per translated program.</summary>
     internal static Dictionary<string, int> Index(Member[] members)
@@ -188,8 +194,8 @@ internal static unsafe class LooseBlock
         LooseState s = _s;
         if (s.Block == null || (uint)loc >= (uint)s.Members.Length) { if (s.Block != null && loc >= 0) s.Dropped++; return default; }
         Member m = s.Members[loc];
-        int off = m.Offset + elem * m.Stride;
-        if (elem > 0 && m.Stride == 0 || !Bounds.Inside(off - m.Offset, bytes, Math.Max(m.Bytes, bytes)) || !Bounds.Inside(off, bytes, s.Block.Length)) { s.Dropped++; return default; }
+        int off = cxrs_loose_member_span(m.Offset, m.Bytes, m.Stride, m.Ints ? (byte)1 : (byte)0, elem, bytes, s.Block.Length);
+        if (off < 0) { s.Dropped++; return default; }
         return s.Block.AsSpan(off, bytes);
     }
 

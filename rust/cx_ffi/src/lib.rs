@@ -2,16 +2,20 @@
 
 extern crate alloc;
 
+pub mod anim_runs;
 pub mod content_pool;
 pub mod db_table;
 pub mod dds;
 pub mod dirty_spans;
 pub mod draw_recipe;
+pub mod emitter_pool;
 pub mod hit_grid;
 pub mod lightmap_pack;
 pub mod mesh_arena;
+pub mod mesh_bvh;
 pub mod model_cache;
 pub mod plt;
+pub mod rhi_core;
 pub mod simplify;
 pub mod sshsig;
 pub mod tex_budget;

@@ -16,11 +16,9 @@ public static unsafe partial class DbAnim
     /// depth, so this only has to be past any chain content can build.</summary>
     private const int MaxAttachSnap = 256;
 
-    private static int _snapDepth;
     private static long _attachSnaps, _attachDeep, _attachBadPart, _attachCycle, _behPlaced, _behForeign, _textOffsets;
-    /// <summary>This object's placement is on the stack right now: reaching it again IS the cycle, whatever
-    /// the depth.</summary>
-    private static readonly bool[] _inSnap = new bool[SceneDb.MaxObjects];
+    /// <summary>Verus-verified attach-chain cycle and depth guard.</summary>
+    private static readonly IntPtr _attachGuard = cxrs_attach_guard_new(SceneDb.MaxObjects, MaxAttachSnap);
 
     /// <summary>Text position offsets applied at compose this session.</summary>
     internal static long TextOffsetsApplied => _textOffsets;
@@ -53,18 +51,17 @@ public static unsafe partial class DbAnim
         }
         else if (!ShellAttach(i, out part, out offset)) return;
 
-        if (_inSnap[i]) { _attachCycle++; ReportDeep(i, "closes a CYCLE"); return; }
-        if (_snapDepth >= MaxAttachSnap) { _attachDeep++; ReportDeep(i, $"is deeper than {MaxAttachSnap} hops"); return; }
+        byte guard = cxrs_attach_guard_enter(_attachGuard, i);
+        if (guard == EnterCycle) { _attachCycle++; ReportDeep(i, "closes a CYCLE"); return; }
+        if (guard != EnterOk) { _attachDeep++; ReportDeep(i, $"is deeper than {MaxAttachSnap} hops"); return; }
         DbId owner = SceneDb.PartObj[part];
-        if (SceneDb.Objects.Valid(owner))
+        // try/finally, not optimism: a throw that left the flag set would refuse this object's placement
+        // for the rest of the session and report a cycle that is not there.
+        try
         {
-            _snapDepth++;
-            _inSnap[i] = true;
-            // try/finally, not optimism: a throw that left the flag set would refuse this object's placement
-            // for the rest of the session and report a cycle that is not there.
-            try { ComposeAs(ComposeCause.Parent, owner.Index); }
-            finally { _inSnap[i] = false; _snapDepth--; }
+            if (SceneDb.Objects.Valid(owner)) ComposeAs(ComposeCause.Parent, owner.Index);
         }
+        finally { cxrs_attach_guard_leave(_attachGuard, i); }
         Matrix4x4 m = SceneDb.PartWorld[part];
         var p = new Vector3(m.M41, m.M42, m.M43) + offset;
         // CAurBehaviorAttachNoOrientation::Control @0x4a2bd0 puts the object's own orientation back after the solve.
@@ -326,7 +323,7 @@ public static unsafe partial class DbAnim
                 // with this very matrix on the way back out. Carrying it again re-enters its SnapAttached,
                 // which reads the stack flag as a CYCLE and refuses -- half a million refusals a session,
                 // every one of them a placement that then happened anyway, and a real cycle lost among them.
-                if (_inSnap[c]) continue;
+                if (cxrs_attach_guard_in_snap(_attachGuard, c) != 0) continue;
                 _kidPlaced++;
                 ComposeAs(ComposeCause.Child, c);
             }
