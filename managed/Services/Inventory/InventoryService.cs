@@ -66,6 +66,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
             WornSlotCheck.SelfCheck(log);
             WornIdsCheck.SelfCheck(log);
             WornWarmup.SelfCheck(log);
+            InventoryLabelState.SelfCheck(log);
             InventoryWindow.StockActsSelfCheck(log);
         });
         if (!InventoryNative.Attach(log, hooks)) { log.Info("InventoryService: stood down -- the stock inventory runs"); return; }
@@ -306,14 +307,15 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     private static string Hex(uint v) => v.ToString("x");
 
-    /// <summary>The refresh button: every backpack and container page in view is asked for again, and with no container open
-    /// the worn slots too -- a <c>Status</c> close and open, whose <c>SetOpen(0)</c> makes the server forget what it sent.
-    /// Never with a container open: that close would close it.</summary>
+    /// <summary>The refresh button: every backpack and container page in view is asked for again, labels are
+    /// invalidated for re-read, and with no container open the worn slots too -- a <c>Status</c> close and open, whose
+    /// <c>SetOpen(0)</c> makes the server forget what it sent. Never with a container open: that close would close it.</summary>
     private static void Refresh()
     {
         bool worn = !InventoryNative.ContainerMode(InventoryNative.MyPanel());
-        _log?.Info($"[inv] refresh: pages in view asked again{(worn ? ", worn slots resent" : "")}");
+        _log?.Info($"[inv] refresh: pages in view and labels asked again{(worn ? ", worn slots resent" : "")}");
         _inv.ForgetPages();
+        InventoryNative.InvalidateLabels();
         if (!worn) return;
         InventoryNative.Status(false);
         InventoryNative.Status(true);
@@ -400,7 +402,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     private static void Draw()
     {
-        if (!GameGate.InModule) { _inv.WornUnsent(); _warmup.Reset(); }
+        if (!GameGate.InModule) { _inv.WornUnsent(); _warmup.Reset(); InventoryNative.ResetLabels(); }
         if (!_inv.Open) { WarmupTick(); return; }
         if (!GameGate.InGame) { Close(notify: false); return; }
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
