@@ -10,7 +10,7 @@ namespace CX.Alloy.Db;
 /// property of the MODEL, not of the instance -- a thousand doors of one resref share one recipe -- so a part
 /// needs only <see cref="SceneDb.PartRecipe"/>. Interned, not cached: a recipe is immutable and lives as long as
 /// its <see cref="ModelDef"/>, so its index is safe to hold across frames and threads with no identity test.</summary>
-internal static partial class DrawRecipe
+internal static unsafe partial class DrawRecipe
 {
     /// <summary>Distinct recipes held at once: a long session's worth of areas. A full table evicts idle models to
     /// make room (<see cref="MakeRoom"/>), so only what the area draws can fill it.</summary>
@@ -99,24 +99,37 @@ internal static partial class DrawRecipe
         => (uint)r < Max && (uint)k < AlloyRenderer.PalSlots ? TexHandle(r, PalRecipeSlot0 + k) : 0ul;
 
 
+    private const byte RetireIgnored = 0, RetireNotHeld = 1, RetireOrphaned = 2, RetireNow = 3;
+
+    [DllImport("cxrs")] private static extern IntPtr cxrs_recipe_slots_new();
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_high(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_count(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_cap(IntPtr s);
+    [DllImport("cxrs")] private static extern void cxrs_recipe_slots_set_cap(IntPtr s, int cap);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_is_held(IntPtr s, int r);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_is_orphan(IntPtr s, int r);
+    [DllImport("cxrs")] private static extern uint cxrs_recipe_slots_gen(IntPtr s, int r);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_users(IntPtr s, int r);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_spilled(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_retired_total(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_retired_in_use(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_double_retire(IntPtr s);
+    [DllImport("cxrs")] private static extern void cxrs_recipe_slots_reset_counts(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_take(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_assign(IntPtr s, int oldR, int newR);
+    [DllImport("cxrs")] private static extern byte cxrs_recipe_slots_request_retire(IntPtr s, int r);
+    [DllImport("cxrs")] private static extern byte cxrs_recipe_slots_retire_dynamic(IntPtr s, int r, uint expectedGen);
+    [DllImport("cxrs")] private static extern void cxrs_recipe_slots_pump_quarantine(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_range_wait_len(IntPtr s);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_enqueue_range_wait(IntPtr s, int r);
+    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_drain_range_wait(IntPtr s, uint* dst, int cap);
+
     private static readonly Dictionary<(ModelDef, int), int> _byNode = new();
-    private static int _n;
-    /// <summary>Who holds each recipe slot and the retired ones on their way back -- one owner for the ownership
-    /// rules. A retired slot waits two <see cref="Pump"/>s (<c>Retiring</c>, <c>Cooling</c>) before <c>Free</c>, so
-    /// the feed fold that releases every draw slot still seated on it runs first.</summary>
+    /// <summary>Slot lifecycle and quarantine state backed by Verus-verified <c>cxrs</c> handle, plus C# material columns.</summary>
     private sealed class SlotState
     {
-        public readonly List<int> Retiring = new(), Cooling = new();
-        public readonly Stack<int> Free = new();
-        /// <summary>Parts naming each recipe (<see cref="SceneDb.PartRecipe"/>, written only through
-        /// <see cref="Assign"/>). A slot is never retired while one does.</summary>
-        public readonly int[] Users = new int[Max];
-        /// <summary>Handed out and not yet retired: a second retire is refused, so no slot reaches two owners.</summary>
-        public readonly bool[] Held = new bool[Max];
-        /// <summary>Its model was evicted (or its dynamic owner let go) while a part still named it.</summary>
-        public readonly bool[] Orphan = new bool[Max];
-        /// <summary>Bumped at each hand-out, so a holder of (slot, gen) can tell its recipe from a later tenant's.</summary>
-        public readonly uint[] Gen = new uint[Max];
+        public readonly IntPtr Slots = cxrs_recipe_slots_new();
+        public uint[] RangeWaitBuf = Array.Empty<uint>();
         /// <summary>Each recipe's row in <see cref="ContentTable"/>, or -1 -- the value a content record carries in
         /// <c>feat.z</c>. Seeded -1, because a zero-filled column would hand the plain majority row 0 and retire it
         /// out from under whoever owns it.</summary>
@@ -144,14 +157,18 @@ internal static partial class DrawRecipe
     /// <summary>The frame line's recipe counts, one value so the session edge zeroes them all at once.</summary>
     internal record struct Tally
     {
-        public int Spilled, TwinRefused, BoxGrown, Retired, Reclassified, RetiredInUse, DoubleRetire;
+        public int TwinRefused, BoxGrown, Reclassified;
         /// <summary>Models evicted this period to make room in the table, beside the memory and texture budgets'.</summary>
         public int RoomEvicted;
         public string BoxGrownFirst;
     }
 
     /// <summary>The session's frame line starts from no recipe counts.</summary>
-    internal static void SessionBegins() => _own.Counts = new() { BoxGrownFirst = "" };
+    internal static void SessionBegins()
+    {
+        _own.Counts = new() { BoxGrownFirst = "" };
+        cxrs_recipe_slots_reset_counts(_own.Slots);
+    }
 
     /// <summary>The log the ownership refusals are said on. Set by the feed.</summary>
     internal static CX.Framework.ExtenderLog? Log { get => _own.Log; set => _own.Log = value; }
@@ -160,17 +177,11 @@ internal static partial class DrawRecipe
     internal static MtrDef? Mtr(int r) => (uint)r < Max ? _own.Mtr[r] : null;
 
     /// <summary>Slot <paramref name="r"/>'s current hand-out generation.</summary>
-    internal static uint Gen(int r) => (uint)r < Max ? _own.Gen[r] : 0;
+    internal static uint Gen(int r) => cxrs_recipe_slots_gen(_own.Slots, r);
 
     /// <summary>Is slot <paramref name="r"/> handed out? A retired slot keeps its columns until a new tenant
     /// fills them, so a walk of the whole table asks this before reading one.</summary>
-    internal static bool Held(int r) => (uint)r < Max && _own.Held[r];
-
-    /// <summary>Recipes whose arena range was not resident at their last ask, as a drained list rather than a
-    /// walk of the whole table. A range that lands leaves the list; nothing re-polls what is resident.</summary>
-    private static readonly int[] _rangeWait = new int[Max];
-    private static int _rangeWaitN;
-    private static readonly bool[] _rangeQueued = new bool[Max];
+    internal static bool Held(int r) => cxrs_recipe_slots_is_held(_own.Slots, r) != 0;
 
     // the interned columns, parallel arrays indexed by recipe
     private static readonly ModelDef?[] _model = new ModelDef?[Max];
@@ -214,25 +225,24 @@ internal static partial class DrawRecipe
     private static readonly int[] _content = new int[Max];
 
     /// <summary>Recipes in use: the slots ever handed out, less the retired ones waiting or free.</summary>
-    internal static int Count => _n - _own.Free.Count - _own.Retiring.Count - _own.Cooling.Count;
+    internal static int Count => cxrs_recipe_slots_count(_own.Slots);
 
     /// <summary>Recipes the table holds at once: <see cref="Max"/>, or a self-check's smaller
     /// <see cref="CapOverride"/>.</summary>
-    internal static int Cap => _own.CapOverride ?? Max;
+    internal static int Cap => cxrs_recipe_slots_cap(_own.Slots);
     /// <summary>A smaller table for the self-checks ONLY, so an example can fill it off-device.</summary>
-    internal static int? CapOverride { get => _own.CapOverride; set => _own.CapOverride = value; }
+    internal static int? CapOverride
+    {
+        get => _own.CapOverride;
+        set
+        {
+            _own.CapOverride = value;
+            cxrs_recipe_slots_set_cap(_own.Slots, value ?? 0);
+        }
+    }
 
     /// <summary>A slot for a new recipe: a retired one past its quarantine, else a fresh one; -1 when full.</summary>
-    private static int Take()
-    {
-        int r;
-        if (Count >= Cap) { _own.Counts.Spilled++; return -1; }
-        if (_own.Free.Count > 0) r = _own.Free.Pop();
-        else if (_n < Max) r = _n++;
-        else { _own.Counts.Spilled++; return -1; }
-        _own.Held[r] = true; _own.Orphan[r] = false; _own.Gen[r]++;
-        return r;
-    }
+    private static int Take() => cxrs_recipe_slots_take(_own.Slots);
 
     /// <summary>Point part <paramref name="p"/> at recipe <paramref name="r"/> (-1 = none). The one writer of
     /// <see cref="SceneDb.PartRecipe"/>: it keeps the per-slot user count the retire paths read.</summary>
@@ -241,27 +251,25 @@ internal static partial class DrawRecipe
         int was = SceneDb.PartRecipe[p];
         if (was == r) return;
         SceneDb.PartRecipe[p] = r;
-        if ((uint)r < Max) _own.Users[r]++;
-        if ((uint)was < Max && --_own.Users[was] <= 0)
-        {
-            _own.Users[was] = 0;
-            if (_own.Orphan[was]) Retire(was);
-        }
+        int retired = cxrs_recipe_slots_assign(_own.Slots, was, r);
+        if (retired >= 0) ReleaseSlotResources(retired);
     }
 
     /// <summary>Hand slot <paramref name="r"/> back: its range and texture references go, and it enters the
     /// quarantine. Refused, and counted, for a slot that is not held.</summary>
     private static void Retire(int r)
     {
-        if (!_own.Held[r]) { _own.Counts.DoubleRetire++; return; }
-        _own.Held[r] = false; _own.Orphan[r] = false;
+        if (cxrs_recipe_slots_request_retire(_own.Slots, r) == RetireNow)
+            ReleaseSlotResources(r);
+    }
+
+    /// <summary>Release C# resources owned by a slot that just transitioned to retiring.</summary>
+    private static void ReleaseSlotResources(int r)
+    {
         if (_range[r] >= 0) MeshArena.Release(_range[r]);
         _range[r] = -1;
         ReleaseMaterial(r);
         _model[r] = null; _mesh[r] = null;
-        _rangeQueued[r] = false;
-        _own.Retiring.Add(r);
-        _own.Counts.Retired++;
     }
 
     /// <summary>Give back what recipe <paramref name="r"/>'s material holds: its content row and its texture references.</summary>
@@ -284,12 +292,12 @@ internal static partial class DrawRecipe
     /// Answers how many did. Game thread, cold.</summary>
     internal static int Refresh(HashSet<string> names)
     {
-        int n = 0;
-        for (int r = 0; r < _n; r++)
+        int n = 0, high = High;
+        for (int r = 0; r < high; r++)
         {
             MeshDef? mesh = _mesh[r];
             ModelDef? model = _model[r];
-            if (!_own.Held[r] || mesh == null || model == null || (uint)_node[r] >= (uint)model.Nodes.Length
+            if (!Held(r) || mesh == null || model == null || (uint)_node[r] >= (uint)model.Nodes.Length
                 || !names.Contains(MtrDef.NameOf(mesh))) continue;
             // a dynamic dangly recipe draws solved vertices and carries no palette, whatever the node's rig says
             RecipeFlag skinned = _flags[r] & RecipeFlag.Skinned;
@@ -340,16 +348,16 @@ internal static partial class DrawRecipe
     }
 
     /// <summary>A retire refused because the slot was not held: it would have reached the free list twice.</summary>
-    internal static int DoubleRetire => _own.Counts.DoubleRetire;
+    internal static int DoubleRetire => cxrs_recipe_slots_double_retire(_own.Slots);
     /// <summary>Recipes whose model was evicted while a part still named them: kept until that part lets go.</summary>
-    internal static int RetiredInUse => _own.Counts.RetiredInUse;
+    internal static int RetiredInUse => cxrs_recipe_slots_retired_in_use(_own.Slots);
 
     /// <summary>How many recipes actually have a resolved diffuse, and how many are drawing the white stand-in.
     /// "Most surfaces are untextured" is a question about these two numbers and nothing else.</summary>
     internal static (int named, int resolved, int standIn) DiffuseCensus()
     {
-        int named = 0, resolved = 0, standIn = 0;
-        for (int r = 0; r < _n; r++)
+        int named = 0, resolved = 0, standIn = 0, high = High;
+        for (int r = 0; r < high; r++)
         {
             if (_mesh[r] == null) continue;
             int o = r * TexSlots;
@@ -360,7 +368,7 @@ internal static partial class DrawRecipe
         return (named, resolved, standIn);
     }
     /// <summary>Recipes refused for want of a table slot. Loud, counted, never a quiet hole.</summary>
-    internal static int Spilled => _own.Counts.Spilled;
+    internal static int Spilled => cxrs_recipe_slots_spilled(_own.Slots);
     /// <summary>Nodes not drawn because a later coincident twin covers them (<see cref="TwinShadowed"/>).</summary>
     internal static int TwinRefused => _own.Counts.TwinRefused;
     /// <summary>Recipes whose file-stated box did not hold their own vertices, and the first one's model:node.
@@ -421,7 +429,7 @@ internal static partial class DrawRecipe
     internal static int Feat(int r) => _feat[r];
     /// <summary>Slots ever handed out: the bound of a walk over the whole table, free and retired ones included
     /// (each reads as its last tenant until a new one fills it).</summary>
-    internal static int High => _n;
+    internal static int High => cxrs_recipe_slots_high(_own.Slots);
     /// <summary>Bumped whenever a CONTENT recipe is interned or reclassified, so a reader keyed on the content
     /// set walks the table only when its answer can have moved.</summary>
     internal static int ContentSerial => System.Threading.Volatile.Read(ref _own.ContentSerial);
@@ -485,36 +493,40 @@ internal static partial class DrawRecipe
     /// frame rather than on the next area change. Allocation-free.</summary>
     internal static int Pump()
     {
-        foreach (int c in _own.Cooling) _own.Free.Push(c);
-        _own.Cooling.Clear();
-        _own.Cooling.AddRange(_own.Retiring);
-        _own.Retiring.Clear();
+        cxrs_recipe_slots_pump_quarantine(_own.Slots);
         MakeRoom();
         int landed = 0;
         // R1-7: the ranges that were NOT resident, drained. The whole-table walk this replaces re-asked the
         // arena for every recipe every frame, inside the frame's own dirty fold.
-        int w = 0;
-        for (int k = 0; k < _rangeWaitN; k++)
+        int waitLen = cxrs_recipe_slots_range_wait_len(_own.Slots);
+        if (waitLen > 0)
         {
-            int r = _rangeWait[k];
-            if (_mesh[r] == null) { _rangeQueued[r] = false; continue; }
-            if (_range[r] < 0)
+            if (_own.RangeWaitBuf.Length < waitLen) _own.RangeWaitBuf = new uint[Math.Max(waitLen, 64)];
+            int drained;
+            fixed (uint* dst = _own.RangeWaitBuf)
+                drained = cxrs_recipe_slots_drain_range_wait(_own.Slots, dst, _own.RangeWaitBuf.Length);
+            for (int k = 0; k < drained; k++)
             {
-                ModelDef? m = _model[r];
-                int node = _node[r];
-                SkinDef? skin = m != null && (uint)node < (uint)m.Nodes.Length && ReferenceEquals(_mesh[r], m.Nodes[node].Mesh)
-                              ? m.Nodes[node].Skin ?? m.Nodes[node].Rig?.Skin : null;
-                _range[r] = MeshArena.Acquire(_mesh[r]!, skin);
+                int r = (int)_own.RangeWaitBuf[k];
+                if (_mesh[r] == null) continue;
+                if (_range[r] < 0)
+                {
+                    ModelDef? m = _model[r];
+                    int node = _node[r];
+                    SkinDef? skin = m != null && (uint)node < (uint)m.Nodes.Length && ReferenceEquals(_mesh[r], m.Nodes[node].Mesh)
+                                  ? m.Nodes[node].Skin ?? m.Nodes[node].Rig?.Skin : null;
+                    _range[r] = MeshArena.Acquire(_mesh[r]!, skin);
+                }
+                if (_range[r] >= 0) { landed++; continue; }
+                cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
             }
-            if (_range[r] >= 0) { _rangeQueued[r] = false; landed++; continue; }
-            _rangeWait[w++] = r;
         }
-        _rangeWaitN = w;
         if (_texPending == 0) return landed;
         // The texture half is the registry's own pending gate: a slot that is still Loading has told the
         // registry which parts depend on it (TexRegistry.AddDependent, from StageDbPart), and the arrival
         // marks those parts dirty -- so this only has to notice that the WAIT is over.
-        for (int r = 0; r < _n && _texPending > 0; r++)
+        int high = High;
+        for (int r = 0; r < high && _texPending > 0; r++)
             for (int s = 0; s < TexSlots; s++)
             {
                 int o = r * TexSlots + s;
@@ -581,8 +593,8 @@ internal static partial class DrawRecipe
         if (serial == _classSerial && PartTable.BumpyWaterOn == _classWater && !material) return 0;
         _classSerial = serial; _classWater = PartTable.BumpyWaterOn;
         _own.MtrSeen = landed;
-        int moved = 0;
-        for (int r = 0; r < _n; r++)
+        int moved = 0, high = High;
+        for (int r = 0; r < high; r++)
         {
             MeshDef? mesh = _mesh[r];
             if (mesh == null) continue;
@@ -666,8 +678,8 @@ internal static partial class DrawRecipe
     /// water shader does not run" is a question about these three and nothing else.</summary>
     internal static string WaterNote()
     {
-        int water = 0, bumpy = 0, declared = 0;
-        for (int r = 0; r < _n; r++)
+        int water = 0, bumpy = 0, declared = 0, high = High;
+        for (int r = 0; r < high; r++)
         {
             if (_mesh[r] == null) continue;
             if (_cls[r] == (byte)AlloyClass.Water) water++;
@@ -697,8 +709,7 @@ internal static partial class DrawRecipe
         _box[r] = new Box { Min = lo, Max = hi };
         SkinDef? skin = ReferenceEquals(mesh, nd.Mesh) ? nd.Skin ?? nd.Rig?.Skin : null;
         _range[r] = MeshArena.Acquire(mesh, skin);
-        if (_range[r] < 0 && !_rangeQueued[r] && _rangeWaitN < _rangeWait.Length)
-        { _rangeWait[_rangeWaitN++] = r; _rangeQueued[r] = true; }
+        if (_range[r] < 0) cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
     }
 
     /// <summary>Every term of recipe <paramref name="r"/> that comes from its material, and the texture slots it
@@ -808,20 +819,21 @@ internal static partial class DrawRecipe
     /// model cache could never actually free a model and <c>texcache_mb</c> could never evict a texture.</summary>
     internal static void Forget(ModelDef model)
     {
-        for (int r = 0; r < _n; r++)
+        int high = High;
+        for (int r = 0; r < high; r++)
         {
-            if (!ReferenceEquals(_model[r], model) || _own.Orphan[r]) continue;
+            if (!ReferenceEquals(_model[r], model) || cxrs_recipe_slots_is_orphan(_own.Slots, r) != 0) continue;
             if (_byNode.TryGetValue((model, _node[r]), out int a) && a == r) _byNode.Remove((model, _node[r]));
             if (_byNode.TryGetValue((model, ~_node[r]), out int b) && b == r) _byNode.Remove((model, ~_node[r]));
-            if (_own.Users[r] > 0)
+            byte res = cxrs_recipe_slots_request_retire(_own.Slots, r);
+            if (res == RetireOrphaned)
             {
-                _own.Orphan[r] = true;
-                if (_own.Counts.RetiredInUse++ < 8)
-                    Log?.Always($"DrawRecipe: model '{model.Name}' was evicted while {_own.Users[r]} part(s) still draw "
+                if (cxrs_recipe_slots_retired_in_use(_own.Slots) <= 8)
+                    Log?.Always($"DrawRecipe: model '{model.Name}' was evicted while {cxrs_recipe_slots_users(_own.Slots, r)} part(s) still draw "
                               + $"node {_node[r]} -- the recipe is kept until they let go (a model reference was dropped too early)");
                 continue;
             }
-            Retire(r);
+            if (res == RetireNow) ReleaseSlotResources(r);
         }
     }
 
@@ -881,13 +893,14 @@ internal static partial class DrawRecipe
     internal static void ResetPeriod() => _own.Counts.RoomEvicted = 0;
 
     /// <summary>Recipes retired with their model.</summary>
-    internal static int Retired => _own.Counts.Retired;
+    internal static int Retired => cxrs_recipe_slots_retired_total(_own.Slots);
 
     /// <summary>Bytes of the textures that only recipes of idle cached models hold: a texture a held model also draws,
     /// and one no recipe holds, count nothing. A retired recipe has no model, and an orphan's model has left the cache.</summary>
     internal static long IdleModelTextureBytes()
     {
-        for (int r = 0; r < _n; r++)
+        int high = High;
+        for (int r = 0; r < high; r++)
         {
             if (_model[r] is not ModelDef m || !ModelCache.Idle(m)) continue;
             for (int s = 0; s < TexSlots; s++) TexRegistry.Tally(Tex(r, s));

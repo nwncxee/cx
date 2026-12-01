@@ -11,13 +11,8 @@ namespace CX.Alloy.Db;
 /// in the host mirror and queues the range, which <see cref="MeshArena.Pump"/> uploads on the render thread.</summary>
 public static unsafe partial class MeshArena
 {
-    /// <summary>Ranges whose vertices changed since the last <see cref="Pump"/>. Small: one entry per dangly or
-    /// animmesh part in view, and a settled cloak does not enter it at all.</summary>
-    private static readonly int[] _dynDirty = new int[DynDirtyCap];
-    private static int _dynDirtyN;
     private const int DynDirtyCap = 4096;
     private static long _dynUploads, _dynBytes;
-    private static int _dynOverflow;
     /// <summary>Per-period counts of the dynamic half's refusals. <c>Stale</c>: cached per-instance ranges
     /// that held another mesh -- a part index re-tenanted by a different model must not draw the old run.</summary>
     private sealed class DynLedgerState { internal long Stale; }
@@ -31,11 +26,12 @@ public static unsafe partial class MeshArena
         if (mesh == null) return -1;
         lock (_gate)
         {
-            if (_byContent.TryGetValue(unique, out int have) && Alive(have))
+            int have = cxrs_arena_book_lookup_key(_book, unique);
+            if (have > 0)
             {
                 if (_ranges[have].Keys is { Count: > 0 } keys && ReferenceEquals(keys[0], mesh))
                 {
-                    _ranges[have].Refs++;
+                    cxrs_arena_book_add_ref(_book, have);
                     return have;
                 }
                 _dynLedger.Stale++;
@@ -90,45 +86,41 @@ public static unsafe partial class MeshArena
     }
 
     /// <summary>Under <see cref="_gate"/>: note the range as dirty, once.</summary>
-    private static void Queue(int range)
-    {
-        for (int i = 0; i < _dynDirtyN; i++) if (_dynDirty[i] == range) return;
-        if (_dynDirtyN >= DynDirtyCap)
-        {
-            _dynOverflow++;
-            return;
-        }
-        _dynDirty[_dynDirtyN++] = range;
-    }
+    private static void Queue(int range) => cxrs_arena_book_enqueue_dyn_dirty(_book, range);
 
     /// <summary>Inside the frame's recording, under <see cref="_gate"/> (called from
     /// <see cref="Pump"/>): send each dirty range's vertex slice. A range whose section has not reached the GPU
     /// yet is skipped -- the append upload that follows carries its bytes anyway.</summary>
     private static void DynUpload()
     {
-        for (int i = 0; i < _dynDirtyN; i++)
+        if (cxrs_arena_book_dyn_dirty_len(_book) == 0) return;
+        uint* dirty = stackalloc uint[DynDirtyCap];
+        int n = cxrs_arena_book_drain_dyn_dirty(_book, dirty, DynDirtyCap);
+        for (int i = 0; i < n; i++)
         {
-            int range = _dynDirty[i];
+            int range = (int)dirty[i];
             if (!Alive(range)) continue;
             ref Range rr = ref _ranges[range];
             int f = (int)rr.Format, stride = StrideOf[f];
-            Section s = _sect[f];
             long bytes = (long)rr.NV * stride * 4;
             if (!DynUploadVk(in rr, stride)) continue;
             _dynUploads++;
             _dynBytes += bytes;
         }
-        _dynDirtyN = 0;
     }
 
     /// <summary>One clause for the arena's period line: how much the moving vertices cost.</summary>
     internal static string DynStats()
     {
-        if (_dynUploads == 0 && _dynOverflow == 0 && _dynLedger.Stale == 0) return "";
+        int overflow;
+        lock (_gate) overflow = cxrs_arena_book_dyn_overflow(_book);
+        if (_dynUploads == 0 && overflow == 0 && _dynLedger.Stale == 0) return "";
         string s = $", dynamic: {_dynUploads} upload(s) / {_dynBytes >> 10} KiB"
-                 + (_dynOverflow == 0 ? "" : $", {_dynOverflow} DROPPED past the dirty cap (a frozen cloak)")
+                 + (overflow == 0 ? "" : $", {overflow} DROPPED past the dirty cap (a frozen cloak)")
                  + (_dynLedger.Stale == 0 ? "" : $", {_dynLedger.Stale} cached range(s) held another mesh and were rebuilt");
-        _dynUploads = 0; _dynBytes = 0; _dynOverflow = 0; _dynLedger = new();
+        _dynUploads = 0; _dynBytes = 0;
+        lock (_gate) cxrs_arena_book_reset_dyn_overflow(_book);
+        _dynLedger = new();
         return s;
     }
 }
@@ -136,16 +128,15 @@ public static unsafe partial class MeshArena
 /// <summary>A recipe whose geometry is ONE instance's: interned outside <c>DrawRecipe</c>'s per-(model, node)
 /// table so it is never handed to another part, and carrying a range the pose step owns. A dangly part draws
 /// its solved vertices with no change to the record feed -- the feed reads the part's recipe, and this is it.</summary>
-internal static partial class DrawRecipe
+internal static unsafe partial class DrawRecipe
 {
     /// <summary>Give back the private recipe <see cref="InternDynamic"/> handed out as (<paramref name="r"/>,
     /// <paramref name="gen"/>), with its range. A slot its model's eviction already retired -- or retired and
     /// handed on -- took the range with it, so nothing is released twice; one a part still names waits for it.</summary>
     internal static void RetireDynamic(int r, uint gen)
     {
-        if ((uint)r >= (uint)_n || _own.Gen[r] != gen || !_own.Held[r]) return;
-        if (_own.Users[r] > 0) { _own.Orphan[r] = true; return; }
-        Retire(r);
+        if (cxrs_recipe_slots_retire_dynamic(_own.Slots, r, gen) == RetireNow)
+            ReleaseSlotResources(r);
     }
 
     /// <summary>A private copy of node <paramref name="node"/>'s recipe pointing at <paramref name="range"/>;

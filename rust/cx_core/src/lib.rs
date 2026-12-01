@@ -7,7 +7,10 @@ pub mod db_table;
 #[cfg(not(verus_keep_ghost))]
 pub mod dds;
 pub mod dirty_spans;
+pub mod draw_recipe;
+pub mod hit_grid;
 pub mod lightmap_pack;
+pub mod mesh_arena;
 pub mod model_cache;
 #[cfg(not(verus_keep_ghost))]
 pub mod plt;
