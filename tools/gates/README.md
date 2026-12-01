@@ -22,7 +22,7 @@ the cleanup that earned it. Adding a rule means adding its gate in the same chan
   one partial class over `EngineLayout*.cs`, and every tool that reads its rows reads all of them: a new block
   of rows goes in a part of its own once `EngineLayout.cs` would grow past its baseline.
 - `retired-terms.sh`: a name listed in `tools/gates/retired-terms.txt` appearing under `managed/` or `docs/`, or in
-  `check-shaders.py`, fails. Not scanned: that file, `docs/adr/` and `docs/handoff/` -- dated records of what was true then.
+  `check-shaders.py`, fails. Not scanned: that file, `docs/adr/`, `docs/handoff/` and `docs/post-mortems/` -- dated records of what was true then.
 - `knob-refs.sh`: a `<group>.<knob>` key in a string literal under `managed/` naming no declared `Knob<T>`
   fails; a key `Settings.RetiredKeys` lists (cx.cfg drops it on read) is named on purpose and passes.
 - `knob-spec-rows.sh`: a declared knob with no row in `docs/spec/unified-settings.md`, or a key the spec rows
