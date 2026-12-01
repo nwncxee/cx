@@ -21,8 +21,13 @@ public sealed class ScrollColumn
     /// between the two arrows. The owner sets it beside the skin it armed, so a refused skin stays flat.</summary>
     public bool Native;
 
+    /// <summary>Optional per-column UI scale override (0 = follow <see cref="Metrics.Scale"/>).</summary>
+    public float Scale;
+
+    private float EffectiveScale => Scale > 0f ? Scale : Metrics.Scale;
+
     /// <summary>This column's gutter width: NUI's bar while <see cref="Native"/>, else <see cref="BarW"/>.</summary>
-    public float Width => Native ? NativeChrome.BarWidth(Metrics.Scale) : BarW;
+    public float Width => Native ? NativeChrome.BarWidth(EffectiveScale) : 8f * EffectiveScale;
 
     /// <summary>The viewport rect (absolute px).</summary>
     public float X, Y, W, H;
@@ -68,7 +73,8 @@ public sealed class ScrollColumn
             return true;
         }
         height = H * H / ContentH;
-        if (height < MinThumb) height = MinThumb;
+        float minThumb = 24f * EffectiveScale;
+        if (height < minThumb) height = minThumb;
         if (height > H) height = H;
         float max = MaxOffset;
         top = Y + (max > 0f ? Offset / max : 0f) * (H - height);

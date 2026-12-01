@@ -57,11 +57,13 @@ public sealed partial class KnobPanel
         if (skin == null || !col.Overflows) Fill(b, col.X + col.W - 1f, col.Y, col.X + col.W, col.Y + col.H, ColBorder);
     }
 
-    /// <summary>Hand the three columns the look their gutters are drawn and hit-tested at. Called from the layout
-    /// and from every draw, so geometry never disagrees with the art within a frame.</summary>
+    /// <summary>Hand the three columns the look and scale their gutters are drawn and hit-tested at. Called from the
+    /// layout and from every draw, so geometry never disagrees with the art within a frame.</summary>
     private void SyncColumnLook()
     {
         bool n = NativeArt;
+        float sc = Em > 0f ? Em / FacePx : 0f;
         Cats.Native = n; SubCol.Native = n; List.Native = n;
+        Cats.Scale = sc; SubCol.Scale = sc; List.Scale = sc;
     }
 }

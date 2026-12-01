@@ -32,20 +32,31 @@ internal static class ObjectTex
         internal string To;
         internal ReadOnlySpan<int> Rows;
         internal TexKind Kind;
+        internal bool Touched;
 
         public int At(int p, int slot)
         {
-            if (ShowsOverride(p, slot, To)) Refresh(p, slot);
             Match m = Matches(p, slot, From);
             if (m != Match.Takes) { if (m == Match.MtrKept) NoteMtrKept(p, slot, From); return 0; }
             int at = p * PartSlots.Slots + slot;
+            if (ShowsOverride(p, slot, To))
+            {
+                var cur = new TexId((uint)SceneDb.PartTexId[at]);
+                if (!TexRegistry.SourceChanged(cur, To, Kind))
+                {
+                    if (!Rows.IsEmpty) { PltColors.SetPartRows(p, Rows); Touched = true; }
+                    return 1;
+                }
+                Refresh(p, slot);
+            }
             var old = new TexId((uint)SceneDb.PartTexId[at]);
             SceneDb.PartTexId[at] = (int)TexRegistry.Swap(old, To, Kind).Value;
             if (!Rows.IsEmpty) PltColors.SetPartRows(p, Rows);
+            Touched = true;
             return 1;
         }
 
-        public void Done(DbId obj, int changed) { if (changed > 0) SceneDb.Touch(obj, Dirty.Texture); }
+        public void Done(DbId obj, int changed) { if (Touched) SceneDb.Touch(obj, Dirty.Texture); }
     }
 
     /// <summary>The step <c>Gob::ReplaceTexture</c> @0x43eb30 runs on a part that ALREADY shows the texture being

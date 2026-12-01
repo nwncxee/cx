@@ -64,10 +64,16 @@ public static unsafe partial class DbAnim
         finally { cxrs_attach_guard_leave(_attachGuard, i); }
         Matrix4x4 m = SceneDb.PartWorld[part];
         var p = new Vector3(m.M41, m.M42, m.M43) + offset;
+        byte mode = SceneDb.ObjAttachMode[i];
         // CAurBehaviorAttachNoOrientation::Control @0x4a2bd0 puts the object's own orientation back after the solve.
-        Quaternion q = SceneDb.ObjAttachMode[i] == SceneDb.AttachNoOrientation ? SceneDb.ObjRot[i] : RotOf(m);
+        Quaternion q = mode == SceneDb.AttachNoOrientation ? SceneDb.ObjRot[i] : RotOf(m);
+        if (mode == SceneDb.AttachGuiScale)
+        {
+            float s = GuiScaleNow();
+            if (s > 0f) p = new Vector3(p.X / s, p.Y / s, p.Z);
+        }
         _attachSnaps++;
-        _byMode[SceneDb.ObjAttachMode[i] & 7]++;
+        _byMode[mode & 7]++;
         p += TextOffset(i, q);
         if (SceneDb.ObjPos[i] == p && SceneDb.ObjRot[i] == q) return;
         // Through the facade, not into the columns alone: Gob::GetPosition answers the SHELL word and the
@@ -229,10 +235,27 @@ public static unsafe partial class DbAnim
 
     private static readonly System.Collections.Generic.HashSet<int> _saidDeep = new();
 
-    /// <summary>Placements by attach VARIANT (<see cref="SceneDb.ObjAttachMode"/>), so "which subclass the game
-    /// installs" is a measurement rather than a guess. <c>Gob::AttachToObject</c> @0x43e0e0's switch has five
-    /// arms; CX composes them as the plain one, plus the position offset for translate and the object's own
-    /// orientation for no-orientation.</summary>
+    private sealed class AttachGuiScaleState { public float LastScale = 1f; }
+    private static readonly AttachGuiScaleState _guiScaleFollow = new();
+
+    /// <summary>Mark every GUI-scaled attachment when the live GUI scale moves so stationary riders re-snap.</summary>
+    internal static void FollowAttachGuiScale()
+    {
+        float s = GuiScaleNow();
+        if (s == _guiScaleFollow.LastScale) return;
+        _guiScaleFollow.LastScale = s;
+        DbTable t = SceneDb.Objects;
+        int high = t.High;
+        for (int i = 1; i < high; i++)
+            if (t.LiveAt(i) && SceneDb.ObjAttachMode[i] == SceneDb.AttachGuiScale)
+            {
+                Moved(i);
+                ComposeAs(ComposeCause.DirtyList, i);
+            }
+    }
+
+    /// <summary>Placements by attach VARIANT (<see cref="SceneDb.ObjAttachMode"/>): translate adds the text
+    /// offset, no-orientation keeps the rider's own rotation, and gui-scale divides X and Y by the live GUI scale.</summary>
     private static readonly long[] _byMode = new long[8];
 
     private static string Variants()

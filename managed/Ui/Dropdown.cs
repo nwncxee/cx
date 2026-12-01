@@ -64,6 +64,16 @@ public sealed class Dropdown
         float h = shown * itemH;
         float y = anchorBottom;
         if (y + h + sh > clampBottom && anchorTop - h - sh >= 0f) y = anchorTop - h - sh;
+        else if (clampBottom < float.MaxValue && y + h + sh > clampBottom)
+        {
+            float availBelow = clampBottom - anchorBottom, availAbove = anchorTop;
+            bool useBelow = availBelow >= availAbove;
+            float best = useBelow ? availBelow : availAbove;
+            int fitRows = Math.Clamp((int)MathF.Floor((best - sh) / itemH), 1, shown);
+            h = fitRows * itemH;
+            y = useBelow ? anchorBottom : MathF.Max(0f, anchorTop - h - sh);
+            if (y + h + sh > clampBottom) y = MathF.Max(0f, clampBottom - h - sh);
+        }
         List.Reset();
         List.SetRect(anchorX, y + sh, w, h);
         Refilter();
@@ -256,6 +266,9 @@ public sealed class Dropdown
         // Short viewport: the list flips above the anchor.
         d.OpenAt(sizes, 0, "font", 100f, 200f, 220f, 120f, ih, 300f);
         check.Expect(d.Open && System.Math.Abs(d.Y - (200f - MaxVisible * ih)) < 0.01f, "the list flips above the anchor when it would run past the clamp");
+        // Mid-screen tall dropdown at scale 3x: neither below nor above fits 8 full rows -> shrinks visible rows cleanly.
+        d.OpenAt(sizes, 0, "font", 100f, 350f, 410f, 200f, 60f, 720f);
+        check.Expect(d.Open && d.Y >= 0f && d.Y + d.H <= 720f && d.List.Overflows, $"mid-screen tall dropdown shrinks rows to fit ({d.Y}..{d.Y + d.H})");
         d.Close();
 
         // Short list: no scroll, height = n rows.

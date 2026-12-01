@@ -142,21 +142,24 @@ internal static class ItemMenuService
     /// <summary>The menu draws no frame art: the server's NUI menu has none.</summary>
     internal static bool DrawsArt => false;
 
+    private const string FaceOwner = "itemmenu";
+
     /// <summary>The menu's face: the NUI skin's default font at its own size and the game's UI scale, as the server's NUI menu
     /// draws its labels. The UI face stands in when the skin's font could not be read, and until it is baked.</summary>
     private static GlyphAtlas? Face()
     {
         float skinPx = NuiSkinFontLoad.Ensure(_log);
         if (skinPx <= 0f) return TextRig.Atlas;
-        float px = MathF.Round(skinPx * Metrics.GameUiScale);
+        float px = MathF.Round(Math.Clamp(skinPx * Metrics.GameUiScale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
         return TextRig.BakedFace(NuiSkinFontLoad.FaceName, px) ?? (_s.FaceAsked == px ? TextRig.Atlas : Ask(px));
     }
 
-    /// <summary>Bakes the face once per size: the first open at a new UI scale waits for it, and every later frame finds it baked.</summary>
+    /// <summary>Bakes the face once per size: the first open at a new UI scale waits for it, releasing the previous size.</summary>
     private static GlyphAtlas? Ask(float px)
     {
+        if (_s.FaceAsked > 0f && _s.FaceAsked != px) TextRig.ReleaseFace(NuiSkinFontLoad.FaceName, _s.FaceAsked, FaceOwner);
         _s.FaceAsked = px;
-        return TextRig.Face(NuiSkinFontLoad.FaceName, px) ?? TextRig.Atlas;
+        return TextRig.Face(NuiSkinFontLoad.FaceName, px, FaceOwner) ?? TextRig.Atlas;
     }
 
     /// <summary>The window the menu draws and takes input in, for a self-check that runs it against no other window.</summary>

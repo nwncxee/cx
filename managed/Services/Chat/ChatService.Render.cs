@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -90,6 +91,17 @@ public sealed unsafe partial class ChatService
     private static float _appliedScale = float.NaN;   // Metrics.Scale we last relaid at (font / GUI-scale edge); NaN = never
     private static int _appliedEpoch = -1;        // TextRig.AtlasEpoch we last relaid at (re-bake edge: typeface, a new face)
     private static float _panelPx, _panelSmallPx; // the settings panel's face heights at the last open
+    private const string SettingsFaceOwner = "chatsettings";
+    private const string WindowFaceOwner = "chatwin";
+
+    private sealed class WindowFaceState
+    {
+        public readonly HashSet<(string Face, float Px)> Held = new();
+        public readonly HashSet<(string Face, float Px)> Next = new();
+        public readonly List<(string Face, float Px)> Stale = new();
+        public int Vw, Vh;
+    }
+    private static readonly WindowFaceState _winFaces = new();
 
     /// <summary>The chord-consumer face of chat: an unmodified "/" that has fallen past every window opens the
     /// command line. Priority 1, so a hotkey bound to the same key (Priority 2) wins it.</summary>
@@ -124,10 +136,11 @@ public sealed unsafe partial class ChatService
         for (int i = 0; i < wins.Length; i++)
         {
             ChatWindow w = wins[i];
-            float x = Window.ClampAxis(w.X, w.W, vpW), y = Window.ClampAxis(w.Y, w.H, vpH);
-            if (x == w.X && y == w.Y) continue;
-            _log?.Info($"[chat] window {i} was off-screen at ({w.X},{w.Y}) in {vpW}x{vpH} -- pulled to ({x},{y})");
-            w.X = x; w.Y = y;
+            float nw = System.Math.Min(w.W, vpW), nh = System.Math.Min(w.H, vpH);
+            float x = Window.ClampAxis(w.X, nw, vpW), y = Window.ClampAxis(w.Y, nh, vpH);
+            if (nw == w.W && nh == w.H && x == w.X && y == w.Y) continue;
+            _log?.Info($"[chat] window {i} was off-screen at ({w.X},{w.Y} {w.W}x{w.H}) in {vpW}x{vpH} -- pulled to ({x},{y} {nw}x{nh})");
+            w.W = nw; w.H = nh; w.X = x; w.Y = y;
             DirtyAll();
         }
     }
@@ -167,16 +180,24 @@ public sealed unsafe partial class ChatService
             ChatSkin.Probe(_log);
             if (ChatSkin.LookChanged()) { DirtyAll(); Rebuild(); }
             // Scale edge: the frame host re-baked the atlas (ui.font or the game's UI scale moved) -> relay the chrome.
-            if (Metrics.Scale != _appliedScale)
+            bool scaleChanged = Metrics.Scale != _appliedScale;
+            if (scaleChanged)
             {
                 _appliedScale = Metrics.Scale;
                 if (_layout != null)
                 {
                     ChatWindow[] wins = _layout.Windows;
-                    for (int i = 0; i < wins.Length; i++) { wins[i].ClampToMin(); EnsureFace(wins[i]); }   // window faces follow the GUI scale; the first in-game frame bakes the loaded ones
+                    for (int i = 0; i < wins.Length; i++) wins[i].ClampToMin();
+                    SyncWindowFaces();
                 }
                 DirtyAll();
                 Rebuild();   // re-lay the chrome at the new scale
+            }
+            int curVw = TextRig.ViewportW, curVh = TextRig.ViewportH;
+            if (_settings.Open && curVw > 0 && curVh > 0 && (scaleChanged || curVw != _winFaces.Vw || curVh != _winFaces.Vh))
+            {
+                RequestSettingsFaces(curVw, curVh, out GlyphAtlas? body, out GlyphAtlas? small);
+                _settings.Panel.Rebase(curVw, curVh, _panelPx, body, small);
             }
             // Re-bake edge: the sheet was re-baked (ui.typeface, a per-window face) -> every cached face is stale.
             if (TextRig.AtlasEpoch != _appliedEpoch)
@@ -350,17 +371,46 @@ public sealed unsafe partial class ChatService
     /// <summary>True when the window draws with the UI face: every font row of its own follows the UI.</summary>
     internal static bool FollowsUi(ChatWindow win) => win.FontPx <= 0 && win.Typeface.Length == 0 && win.Weight == 0 && win.Style == 0;
 
-    /// <summary>Bake a window's own face if it has one. COLD (a miss re-bakes the sheet): a gear pick, or the
-    /// scale edge where the frame host re-bakes the UI atlas anyway. A refused bake logs and the window draws with
-    /// the UI face. ponytail: every (typeface, px) picked stays in the sheet for the session and later picks fall
-    /// back to the UI face once it fills; upgrade = release a window's previous face when nothing shares it.</summary>
-    private static void EnsureFace(ChatWindow win)
+    private static void RequestSettingsFaces(float vw, float vh, out GlyphAtlas? body, out GlyphAtlas? small)
     {
-        if (!TextRig.Ready || FollowsUi(win)) return;
-        string face = FaceName(win);
-        if (TextRig.Face(face, WindowFacePx(win)) == null)
-            _log?.Info($"[chat] window face {face} @ {WindowFacePx(win)}px refused; drawing with the UI face");
+        _winFaces.Vw = TextRig.ViewportW;
+        _winFaces.Vh = TextRig.ViewportH;
+        _settings.Panel.FitFacePx(vw, vh, Metrics.GameUiScale, out float bodyPx, out float smallPx);
+        if (_panelPx > 0f && _panelPx != bodyPx && _panelPx != smallPx) TextRig.ReleaseFace(_panelPx, SettingsFaceOwner);
+        if (_panelSmallPx > 0f && _panelSmallPx != _panelPx && _panelSmallPx != bodyPx && _panelSmallPx != smallPx) TextRig.ReleaseFace(_panelSmallPx, SettingsFaceOwner);
+        _panelPx = bodyPx; _panelSmallPx = smallPx;
+        body = TextRig.Face(_panelPx, SettingsFaceOwner) ?? TextRig.Atlas;
+        small = TextRig.Face(_panelSmallPx, SettingsFaceOwner) ?? body;
     }
+
+    /// <summary>Reconcile every chat window's custom face under <see cref="WindowFaceOwner"/> and release stale ones. Cold.</summary>
+    private static void SyncWindowFaces()
+    {
+        if (!TextRig.Ready) return;
+        _winFaces.Next.Clear();
+        ChatWindow[]? wins = _layout?.Windows;
+        if (wins != null)
+            for (int i = 0; i < wins.Length; i++)
+                if (!FollowsUi(wins[i])) _winFaces.Next.Add((FaceName(wins[i]), WindowFacePx(wins[i])));
+        _winFaces.Stale.Clear();
+        foreach (var k in _winFaces.Held)
+            if (!_winFaces.Next.Contains(k)) _winFaces.Stale.Add(k);
+        foreach (var k in _winFaces.Stale)
+        {
+            TextRig.ReleaseFace(k.Face, k.Px, WindowFaceOwner);
+            _winFaces.Held.Remove(k);
+        }
+        foreach (var (face, px) in _winFaces.Next)
+        {
+            if (TextRig.Face(face, px, WindowFaceOwner) == null)
+                _log?.Info($"[chat] window face {face} @ {px}px refused; drawing with the UI face");
+            else
+                _winFaces.Held.Add((face, px));
+        }
+    }
+
+    /// <summary>Reconcile custom window faces after a pick, closing or removing obsolete sizes. Cold.</summary>
+    private static void EnsureFace(ChatWindow _) => SyncWindowFaces();
 
     private static RenderFrame BuildOneWindow(ChatWindow win, bool focused, GlyphAtlas atlas, int winIndex)
     {

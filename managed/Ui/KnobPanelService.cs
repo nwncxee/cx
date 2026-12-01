@@ -23,6 +23,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
     private static int _epoch = -1;
     private static float _facePx, _smallPx;
     private static GlyphAtlas? _body, _small;
+    private const string FaceOwner = "knobpanel";
 
     public static bool IsOpen => _panel.Open;
 
@@ -71,11 +72,11 @@ public sealed unsafe class KnobPanelService : IExtenderService
     public static void Open(KnobGroup? at = null)
     {
         if (_window == null) { _log?.Info("KnobPanelService: /settings -- no window (framework stood down)"); return; }
-        RequestFaces();
+        float vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280f;
+        float vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720f;
+        RequestFaces(vw, vh);
         if (!_panel.Open)
         {
-            float vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280f;
-            float vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720f;
             _panel.OpenAt(vw, vh, _facePx, _body, _small);
             _log?.Info($"KnobPanelService: opened {_panel.W}x{_panel.H} at ({_panel.X},{_panel.Y}) in {vw}x{vh}, face {_facePx}px");
         }
@@ -107,14 +108,16 @@ public sealed unsafe class KnobPanelService : IExtenderService
         SyncKeyboard(panel, window);
     }
 
-    /// <summary>The panel's faces at the current GUI scale. A miss bakes, so this runs cold only.</summary>
-    private static void RequestFaces()
+    /// <summary>The panel's faces fitted to the viewport and current GUI scale. Releases prior scale sizes.</summary>
+    private static void RequestFaces(float vpW, float vpH)
     {
-        float scale = Metrics.GameUiScale < 1f ? 1f : Metrics.GameUiScale;
-        _facePx = MathF.Round(KnobPanel.FacePx * scale);
-        _smallPx = MathF.Round(KnobPanel.SmallPx * scale);
-        _body = TextRig.Face(_facePx) ?? TextRig.Atlas;
-        _small = TextRig.Face(_smallPx) ?? _body;
+        _panel.FitFacePx(vpW, vpH, Metrics.GameUiScale, out float bodyPx, out float smallPx);
+        if (_facePx > 0f && _facePx != bodyPx && _facePx != smallPx) TextRig.ReleaseFace(_facePx, FaceOwner);
+        if (_smallPx > 0f && _smallPx != _facePx && _smallPx != bodyPx && _smallPx != smallPx) TextRig.ReleaseFace(_smallPx, FaceOwner);
+        _facePx = bodyPx;
+        _smallPx = smallPx;
+        _body = TextRig.Face(_facePx, FaceOwner) ?? TextRig.Atlas;
+        _small = TextRig.Face(_smallPx, FaceOwner) ?? _body;
         _epoch = TextRig.AtlasEpoch;
     }
 
@@ -134,18 +137,18 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (window.WantsKeyboard != own) UiHost.RequestKeyboard(window, own);
     }
 
-    /// <summary>A GUI-scale or viewport change while open: re-request the faces and re-lay out. Cold, on the
-    /// next input event; the draw meanwhile shows the old layout with whatever face is baked.</summary>
+    /// <summary>A GUI-scale or viewport change while open: re-request the fitted faces and re-lay out.</summary>
     private static void Refit()
     {
         if (!_panel.Open) return;
-        float scale = Metrics.GameUiScale < 1f ? 1f : Metrics.GameUiScale;
-        bool face = MathF.Round(KnobPanel.FacePx * scale) != _facePx;
         int vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
+        float vw = vpW > 0 ? vpW : _panel.VpW, vh = vpH > 0 ? vpH : _panel.VpH;
+        _panel.FitFacePx(vw, vh, Metrics.GameUiScale, out float wantBody, out float wantSmall);
+        bool face = wantBody != _facePx || wantSmall != _smallPx;
         bool vp = vpW > 0 && (vpW != (int)_panel.VpW || vpH != (int)_panel.VpH);
         if (!face && !vp) return;
-        if (face) RequestFaces();
-        _panel.Rebase(vpW > 0 ? vpW : _panel.VpW, vpH > 0 ? vpH : _panel.VpH, _facePx, _body, _small);
+        if (face) RequestFaces(vw, vh);
+        _panel.Rebase(vw, vh, _facePx, _body, _small);
         SyncRect(_panel, _window);
     }
 
@@ -200,6 +203,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (!_panel.Open) return;
         if (left) { Close(); return; }
         if (!Visible) return;
+        Refit();
         if (_epoch != TextRig.AtlasEpoch)
         {
             _body = TextRig.BakedFace(_facePx) ?? TextRig.Atlas;

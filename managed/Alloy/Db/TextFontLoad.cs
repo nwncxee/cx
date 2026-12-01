@@ -49,6 +49,9 @@ public static class TextFontLoad
         return new FontName(false, name, 0);
     }
 
+    /// <summary>Safe 2D atlas width cap so high UI scales fold into multiple rows instead of overflowing GPU limits.</summary>
+    public const int MaxAtlasWidth = 8192;
+
     /// <summary>The atlas for <paramref name="glyphs"/> glyphs at <paramref name="pixelSize"/>, as
     /// <c>CAuroraTTFTexture::Load</c> @0x11329d0 sizes it: height pow2((int)px + 6), width
     /// pow2(glyphs*3 + 3 + (int)(glyphs * px)) -- no square root on the taken path. Cropped by <see cref="CropWidth"/>.</summary>
@@ -56,6 +59,18 @@ public static class TextFontLoad
     {
         height = NextPow2((int)(long)pixelSize + 6);
         width = NextPow2(glyphs * 3 + 3 + (int)(long)((float)glyphs * pixelSize));
+    }
+
+    /// <summary>Fold <see cref="AtlasSize"/> into multiple rows when <paramref name="maxWidth"/> is exceeded,
+    /// preserving power-of-two sides and pixel area.</summary>
+    public static void FitAtlasSize(float pixelSize, int glyphs, int maxWidth, out int width, out int height)
+    {
+        AtlasSize(pixelSize, glyphs, out width, out height);
+        while (width > maxWidth && height < maxWidth)
+        {
+            width >>= 1;
+            height <<= 1;
+        }
     }
 
     /// <summary>The engine's doubling loop: 1 for anything below 2, else the first power of two at or above

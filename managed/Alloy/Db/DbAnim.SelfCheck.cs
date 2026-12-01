@@ -35,6 +35,7 @@ public static unsafe partial class DbAnim
             Reentrancy(check, log);
             Attach(check);
             NoOrientation(check);
+            GuiScaleAttach(check);
             Scaled(check);
             Carried(check);
             Refilled(check);
@@ -535,6 +536,60 @@ public static unsafe partial class DbAnim
         Drop(fx);
         Drop(obj);
         SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>A GUI-scale rider divides its anchor's X and Y by the GUI scale while keeping Z, follows parent
+    /// moves, and re-snaps when the GUI scale changes. Oracle: hand-divided coordinates at scales 3 and 2.</summary>
+    private static void GuiScaleAttach(Checker check)
+    {
+        ModelDef m = Chain();
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId obj = Subject(m, scene, out int first);
+        DbId icon = Subject(m, scene, out _);
+        int o = obj.Index, f = icon.Index;
+        try
+        {
+            TestGuiScale = 3f;
+            SceneDb.ObjPos[o] = new Vector3(9f, 6f, 0f);
+            SceneDb.ObjAttachTo[f] = obj;
+            SceneDb.ObjAttachPart[f] = first + 2;
+            SceneDb.ObjAttachMode[f] = SceneDb.AttachGuiScale;
+            Moved(o);
+            Moved(f);
+            ComposePending();
+            check.Expect(NearV(Translation(SceneDb.ObjWorld[f]), new Vector3(3f, 2f, 2f)),
+                         "at GUI scale 3 a gui-scale rider divides anchor X/Y by 3 and keeps Z");
+
+            SceneDb.Objects.TakeDirty();
+            _dirtyUpTo = 0;
+            _poseGen++;
+            SceneDb.ObjPos[o] = new Vector3(15f, 3f, 0f);
+            Moved(o);
+            ComposePending();
+            check.Expect(NearV(Translation(SceneDb.ObjWorld[f]), new Vector3(5f, 1f, 2f)),
+                         "...carries with its moving parent at GUI scale 3");
+
+            SceneDb.Objects.TakeDirty();
+            _dirtyUpTo = 0;
+            _poseGen++;
+            TestGuiScale = 2f;
+            ComposePending();
+            check.Expect(NearV(Translation(SceneDb.ObjWorld[f]), new Vector3(7.5f, 1.5f, 2f)),
+                         "...and re-snaps stationary riders when GUI scale moves to 2");
+        }
+        finally
+        {
+            TestGuiScale = 0f;
+            _guiScaleFollow.LastScale = 1f;
+            Drop(icon);
+            Drop(obj);
+            SceneDb.Objects.TakeDirty();
+            _dirtyUpTo = 0;
+            SceneDb.Parts.TakeDirty();
+            _partDirtyUpTo = 0;
+            _poseGen++;
+            SceneDb.Scenes.Free(scene);
+        }
     }
 
     // ================= 4b: a parent that moves carries its children =================

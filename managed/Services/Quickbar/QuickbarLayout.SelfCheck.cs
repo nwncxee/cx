@@ -56,6 +56,12 @@ internal sealed partial class QuickbarLayout
         check.Expect(l.W == 642.5f && l.H == 110f && x0 == 168.75f && y0 == 261.25f, $"6 px across, 10 down: 642.5x110, slot 13 at ({x0},{y0})");
         check.Expect(l.SlotAt(118f, 252f, 0) == 12 && l.SlotAt(118f, 258f, 0) == 0, "a wide row gap splits at its middle");
 
+        for (int strips = 1; strips <= 3; strips++)
+        {
+            l.Layout(3f, strips, sideBySide: true, maxW: 1912f, maxH: 1072f);
+            check.Expect(l.W <= 1912.01f && l.H <= 1072.01f, $"3x side-by-side {strips} strip(s) fits 1080p cap ({l.W}x{l.H})");
+        }
+
         var keys = new QuickbarKeys();
         static int Fake(string n) => n switch { "F1" => 1001, "F2" => 1002, "F12" => 1012, "1" => 49, "q" => 113, "Keypad +" => 1100, "-" => 45, _ => 0 };
         int bad = keys.Parse(0, "F1 F2 - - - - - - - - - F12", Fake);

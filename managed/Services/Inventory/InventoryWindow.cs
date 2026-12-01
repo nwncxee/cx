@@ -210,7 +210,8 @@ internal sealed partial class InventoryWindow
         _gold = Comp("gold", _wDesign / 2f, barY, _goldButton.X0 - Gap, barY + BarH, "gp");
         _goldButton.On &= _gold.On;
 
-        float fit = Math.Min(vw > 0 ? (vw - 8f) / _wDesign : scale, vh > 0 ? (vh - 8f) / _hDesign : scale);
+        float fitW = Loot.Open ? _wDesign + LootWDesign : _wDesign;
+        float fit = Math.Min(vw > 0 ? (vw - 8f) / fitW : scale, vh > 0 ? (vh - 8f) / _hDesign : scale);
         S = Math.Max(0.25f, Math.Min(scale, fit));
         ClampOnScreen(vw, vh);
         Top = _target = Scrolled ? Math.Clamp(_target, 0f, MaxTop) : Math.Min(page, PageLimit - 1) * InventoryModel.Rows;
@@ -231,6 +232,11 @@ internal sealed partial class InventoryWindow
     {
         if (vw > 0) X = Window.ClampAxis(X, W, vw);
         if (vh > 0) Y = Window.ClampAxis(Y, H, vh);
+        if (LootShown && vw > 0)
+        {
+            if (LootRight && X + W + LootW > vw) X = MathF.Max(0f, vw - W - LootW);
+            else if (!LootRight && X - LootW < 0f) X = MathF.Min(MathF.Max(0f, vw - W), LootW);
+        }
     }
 
     public bool Contains(float px, float py) => Open && (px >= X && py >= Y && px < X + W && py < Y + H || InLootPane(px, py));
@@ -345,7 +351,7 @@ internal sealed partial class InventoryWindow
         TakeAllTick(now);
         LootTick(dt);
         if (!Scrolled) return;
-        if (DragScroll && _drag && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1))
+        if (DragScroll && _drag && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1) && _my >= Sy(_grid.Y0) && _my < Sy(_grid.Y1))
         {
             float edge = Cell * S / 2f;
             int run = _my < Sy(_grid.Y0) + edge ? -1 : _my > Sy(_grid.Y1) - edge ? 1 : 0;

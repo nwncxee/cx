@@ -537,7 +537,13 @@ public sealed unsafe partial class ObjectSlots : ISeamProvider
         if (part >= 0)
         {
             Matrix4x4 w = DbAnim.PartWorld(part);
-            Facade.SetXform(id, shell, w.Translation, DbAnim.RotOf(w));
+            Vector3 pos = w.Translation;
+            if (mode == SceneDb.AttachGuiScale)
+            {
+                float s = DbAnim.GuiScaleNow();
+                if (s > 0f) pos = new Vector3(pos.X / s, pos.Y / s, pos.Z);
+            }
+            Facade.SetXform(id, shell, pos, DbAnim.RotOf(w));
         }
         SceneDb.Touch(id, Dirty.Tree | Dirty.Xform);
     }

@@ -18,11 +18,12 @@ internal static class FeedbackLine
         /// <summary>The Stopwatch timestamp of the press that showed <see cref="Text"/>; 0 while nothing shows.</summary>
         internal long ShownAt;
         internal string? BakedText;
-        internal float BakedW, BakedScale;
+        internal float BakedW, BakedScale, HeldPx;
         internal int BakedEpoch = -1;
     }
 
     private static readonly LineState S = new();
+    private const string FaceOwner = "interact";
 
     /// <summary>Seconds the line holds at full strength, then the seconds it fades over.</summary>
     internal const float Hold = 2.5f, Fade = 0.6f;
@@ -33,18 +34,30 @@ internal static class FeedbackLine
     /// typeface when this install has no such face.</summary>
     private const string Typeface = "NWN_Main_Text";
 
+    private static float ScaledPx(float scale)
+        => MathF.Round(Math.Clamp(Px * scale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
+
+    private static void EnsureFace(float px)
+    {
+        if (px == S.HeldPx) return;
+        if (S.HeldPx > 0f) TextRig.ReleaseFace(Typeface, S.HeldPx, FaceOwner);
+        S.HeldPx = px;
+        TextRig.Face(Typeface, px, FaceOwner);
+    }
+
     /// <summary>Puts the line's window in the UI layer and asks for its face. Cold: service start.</summary>
     internal static void Register()
     {
         new Window(0, 0, 0, 0) { Focusable = false, DrawContent = Draw };
-        TextRig.Face(Typeface, Px * Metrics.Scale);
+        EnsureFace(ScaledPx(Metrics.Scale));
     }
 
     /// <summary>Shows <paramref name="text"/> from now, in place of any line still up. Cold: a press.</summary>
     internal static void Show(string text)
     {
-        float px = Px * Metrics.Scale;
-        if (TextRig.BakedFace(Typeface, px) == null) TextRig.Face(Typeface, px);
+        float px = ScaledPx(Metrics.Scale);
+        EnsureFace(px);
+        if (TextRig.BakedFace(Typeface, px) == null) TextRig.Face(Typeface, px, FaceOwner);
         Volatile.Write(ref S.Text, text);
         Volatile.Write(ref S.ShownAt, Stopwatch.GetTimestamp());
     }
@@ -61,7 +74,7 @@ internal static class FeedbackLine
         if (a <= 0f) { Interlocked.CompareExchange(ref S.ShownAt, 0, at); return; }
         string? text = Volatile.Read(ref S.Text);
         float w = TextRig.ViewportW, scale = Metrics.Scale;
-        GlyphAtlas? atlas = TextRig.BakedFace(Typeface, Px * scale);
+        GlyphAtlas? atlas = TextRig.BakedFace(Typeface, ScaledPx(scale)) ?? TextRig.Atlas;
         if (text == null || atlas == null || w <= 0f) return;
         if (!ReferenceEquals(text, S.BakedText) || w != S.BakedW || scale != S.BakedScale || TextRig.AtlasEpoch != S.BakedEpoch)
             Bake(atlas, text, w, scale);
@@ -74,7 +87,8 @@ internal static class FeedbackLine
         S.BakedText = text; S.BakedW = w; S.BakedScale = scale; S.BakedEpoch = TextRig.AtlasEpoch;
         S.Batch.Reset(atlas.SolidU, atlas.SolidV);
         float x0 = (w - UiText.Measure(atlas, text)) * 0.5f, off = Shadow * scale;
-        float baseline = Top * scale + (BoxH * scale - atlas.LineHeight) * 0.5f + atlas.Ascent;
+        float top = TextRig.ViewportH > 0 ? MathF.Min(Top * scale, TextRig.ViewportH * 0.30f) : Top * scale;
+        float baseline = MathF.Max(atlas.Ascent, top + (BoxH * scale - atlas.LineHeight) * 0.5f + atlas.Ascent);
         Run(atlas, text, x0 + off, baseline + off, shadow: true);
         Run(atlas, text, x0, baseline, shadow: false);
     }

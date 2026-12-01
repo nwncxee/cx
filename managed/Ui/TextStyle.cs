@@ -23,6 +23,8 @@ public sealed class TextStyle
     public const int MaxHaloFloats = 32;
     /// <summary>Source of every style's <see cref="Stamp"/>: one counter, so no two styles ever share a key.</summary>
     private static int s_stamps;
+    private sealed class OwnerState { public int Next; }
+    private static readonly OwnerState s_owners = new();
 
     /// <summary>Null for an element that sizes its text itself (the inventory, off its window size).</summary>
     public readonly Knob<int>? Size;
@@ -37,10 +39,12 @@ public sealed class TextStyle
     /// <summary>The registry name this element's text draws with, its typeface, weight and style rows applied over the UI's.</summary>
     public string FaceName => FontRegistry.UiFace(Typeface.V, Weight.V, Style.V);
     private readonly string _what;
+    private readonly string _owner = $"style:{Interlocked.Increment(ref s_owners.Next)}";
+    private readonly object _holdLock = new();
     private GlyphAtlas? _face;
     /// <summary>The last (typeface, px) a miss asked a bake for: in flight or refused, so it is not asked again.</summary>
-    private string? _askedName;
-    private float _askedPx;
+    private string? _askedName, _heldName;
+    private float _askedPx, _heldPx;
 
     /// <summary>Moves whenever <see cref="Face"/> resolves to another face object (a pick, a re-bake): the key a
     /// cached wrap or measure of this element's text is valid under. Unique across styles.</summary>
@@ -86,6 +90,9 @@ public sealed class TextStyle
 
     /// <summary>The (typeface, px) of every declared style that draws with a face of its own, into <paramref name="into"/>.</summary>
     internal static void Wanted(List<(string Typeface, float Px)> into) { lock (s_all) Wanted(s_all, into); }
+
+    /// <summary>Temporarily include or remove a test style in <see cref="s_all"/>.</summary>
+    internal static void TrackForTest(TextStyle s, bool add) { lock (s_all) { if (add) s_all.Add(s); else s_all.Remove(s); } }
 
     private static void Wanted(List<TextStyle> styles, List<(string Typeface, float Px)> into)
     {
@@ -133,10 +140,19 @@ public sealed class TextStyle
 
     private GlyphAtlas? Resolve(GlyphAtlas? ui, bool cold)
     {
-        if (FollowsUi || !TextRig.Ready) return ui;
+        if (!TextRig.Ready) return ui;
+        if (FollowsUi)
+        {
+            if (_heldPx > 0f) DropHeld(cold);
+            return ui;
+        }
         float px = Px;
         string name = FaceName;
-        if (TextRig.BakedFace(name, px) is GlyphAtlas f) return f;
+        if (TextRig.BakedFace(name, px) is GlyphAtlas f)
+        {
+            if (_heldPx > 0f && (_heldName != name || _heldPx != px)) DropHeld(cold);
+            return f;
+        }
         if (name == _askedName && px == _askedPx) return ui;
         _askedName = name; _askedPx = px;
         if (!cold) { ThreadPool.QueueUserWorkItem(Bake, (this, name, px), preferLocal: false); return ui; }
@@ -144,11 +160,38 @@ public sealed class TextStyle
         return TextRig.BakedFace(name, px) ?? ui;
     }
 
-    /// <summary>Cold (the pool, or a cold caller): bake the asked face; the re-bake's <c>TextRig.Rebaked</c> tells the
-    /// cached-geometry owners, and the next hot lookup finds it.</summary>
+    private void DropHeld(bool cold)
+    {
+        string? oldName;
+        float oldPx;
+        lock (_holdLock)
+        {
+            oldName = _heldName; oldPx = _heldPx;
+            _heldName = null; _heldPx = 0f;
+        }
+        if (oldName == null || oldPx <= 0f) return;
+        if (cold) TextRig.ReleaseFace(oldName, oldPx, _owner);
+        else ThreadPool.QueueUserWorkItem(static a => TextRig.ReleaseFace(a.Name, a.Px, a.Owner), (Name: oldName, Px: oldPx, Owner: _owner), preferLocal: false);
+    }
+
+    /// <summary>Cold (the pool, or a cold caller): bake the asked face and release any previous one held by this
+    /// style; the next hot lookup finds the new face.</summary>
     private static void Bake((TextStyle Style, string Name, float Px) a)
     {
-        if (TextRig.Face(a.Name, a.Px) == null)
+        string? prevName;
+        float prevPx;
+        lock (a.Style._holdLock) { prevName = a.Style._heldName; prevPx = a.Style._heldPx; }
+        if (prevName != null && prevPx > 0f && (prevName != a.Name || prevPx != a.Px))
+        {
+            TextRig.ReleaseFace(prevName, prevPx, a.Style._owner);
+            lock (a.Style._holdLock)
+                if (a.Style._heldName == prevName && a.Style._heldPx == prevPx) { a.Style._heldName = null; a.Style._heldPx = 0f; }
+        }
+        if (TextRig.Face(a.Name, a.Px, a.Style._owner) != null)
+        {
+            lock (a.Style._holdLock) { a.Style._heldName = a.Name; a.Style._heldPx = a.Px; }
+        }
+        else
             TextRig.Log?.Info($"[text] {a.Style._what}: face {a.Name} @ {a.Px}px refused; drawing with the UI face");
     }
 

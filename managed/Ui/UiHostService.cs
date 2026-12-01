@@ -482,19 +482,23 @@ public sealed unsafe class UiHostService : IExtenderService
 
     /// <summary>Effective glyph px the atlas is baked at: <c>ui.font × GUI scale</c>, or 0 before the first apply.</summary>
     private static float _appliedPx;
+    private sealed class FontSyncState { public float AttemptedPx; }
+    private static readonly FontSyncState _fontSync = new();
 
     /// <summary>Bake the shared atlas at <c>ui.font × GUI scale</c> and publish <see cref="Metrics.Scale"/> from it.
-    /// Runs on a <c>ui.font</c> set (the setter's thread, so a window rebuilding right after sees the new atlas)
-    /// and once per in-game frame for the GUI-scale edge; a no-op when nothing moved, so the frame path is two
-    /// float reads. Windows react to the <see cref="Metrics.Scale"/> change on their own draw.</summary>
+    /// Runs on a <c>ui.font</c> set and once per in-game frame for the GUI-scale edge; reverts <see cref="Metrics.Scale"/>
+    /// if the bake is refused so chrome and text stay aligned.</summary>
     internal static void ApplyFont()
     {
         float px = UiKnobs.Font.V * Metrics.GameUiScale;
         px = px < TextRig.MinFontPx ? TextRig.MinFontPx : px > TextRig.AtlasMaxPx ? TextRig.AtlasMaxPx : px;
-        if (px == _appliedPx) return;
-        _appliedPx = px;
+        if (px == _appliedPx || px == _fontSync.AttemptedPx) return;
+        _fontSync.AttemptedPx = px;
+        float prevScale = Metrics.Scale;
         Metrics.Scale = px / Metrics.DesignFontPx;
-        TextRig.SetFont(px);
+        if (TextRig.SetFont(px)) { _appliedPx = px; return; }
+        Metrics.Scale = prevScale;
+        _log?.Always($"UiHostService: atlas bake refused at {px:0.#}px -- keeping {prevScale * Metrics.DesignFontPx:0.#}px");
     }
 
     /// <summary><c>ui.typeface</c>'s set: rebind <c>default</c> and re-bake (cold).</summary>

@@ -32,17 +32,23 @@ internal sealed partial class QuickbarLayout
     private float StripW => Slots * CellPx + (Slots - 1) * GapX;
 
     /// <summary>Size the bar for Size <paramref name="s"/>, <paramref name="strips"/> sets shown (clamped 1..3), their
-    /// arrangement, whether it has a grip (none while locked) and the design px between buttons across and down.</summary>
-    public void Layout(float s, int strips, bool sideBySide, bool grip = true, float gapX = GapPx, float gapY = GapPx)
+    /// arrangement, whether it has a grip (none while locked), spacing and optional viewport caps.</summary>
+    public void Layout(float s, int strips, bool sideBySide, bool grip = true, float gapX = GapPx, float gapY = GapPx,
+                       float maxW = 0f, float maxH = 0f)
     {
-        S = s * BaseScale;
         GapX = Math.Max(0f, gapX); GapY = Math.Max(0f, gapY);
         Grip = grip ? GripPx : 0f;
         Strips = Math.Clamp(strips, 1, Sets);
         SideBySide = sideBySide;
         int across = sideBySide ? Strips : 1, down = sideBySide ? 1 : Strips;
-        W = (PadPx * 2 + Grip + across * StripW + (across - 1) * StripGapPx) * S;
-        H = (PadPx * 2 + down * CellPx + (down - 1) * GapY) * S;
+        float dw = PadPx * 2 + Grip + across * StripW + (across - 1) * StripGapPx;
+        float dh = PadPx * 2 + down * CellPx + (down - 1) * GapY;
+        float rawS = s * BaseScale;
+        if (maxW > 0f && dw > 0f) rawS = MathF.Min(rawS, maxW / dw);
+        if (maxH > 0f && dh > 0f) rawS = MathF.Min(rawS, maxH / dh);
+        S = MathF.Max(0.25f, rawS);
+        W = dw * S;
+        H = dh * S;
     }
 
     /// <summary>The set strip <paramref name="k"/> shows while <paramref name="held"/> is the modifier set held: each strip

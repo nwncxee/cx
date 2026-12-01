@@ -371,6 +371,8 @@ public static partial class SceneDb
     /// <summary><see cref="ObjAttachMode"/>'s no-orientation variant: the position rides the part, the
     /// orientation stays the object's own. Every effect model on a creature is attached with it.</summary>
     public const byte AttachNoOrientation = 3;
+    /// <summary><see cref="ObjAttachMode"/>'s GUI-scale variant: rides the part with X and Y divided by the live GUI scale.</summary>
+    public const byte AttachGuiScale = 4;
     /// <summary><see cref="ObjAttachMode"/> for an attach the engine installed no behaviour for (its switch's
     /// default arm).</summary>
     public const byte AttachNone = 255;

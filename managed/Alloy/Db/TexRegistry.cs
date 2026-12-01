@@ -267,6 +267,7 @@ internal static unsafe partial class TexRegistry
             _name[i] = 0; _handle[i] = 0; _preview[i] = false;
             _resref[i] = resref; _depHead[i] = -1; _cuts[i] = false;
             _samplerOverrides[i] = default;
+            _src.Loc[i] = default; _src.LooseStamp[i] = 0;
             ResetImageProperties(i);
             SyncSlotLocked(i);
             CoverageSerial++;
@@ -306,6 +307,7 @@ internal static unsafe partial class TexRegistry
     /// sampler axis <see cref="RequestSampler"/> set keeps its value. Caller holds <see cref="_lock"/>.</summary>
     private static void ResetImageProperties(int i)
     {
+        _src.Loc[i] = default; _src.LooseStamp[i] = 0;
         _kind[i] = _requestedKind[i];
         _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _pltLayers[i] = 0;
         _bumpyShiny[i] = false; _envMap[i] = false; _txiBlend[i] = 0; _txiDecal[i] = false;

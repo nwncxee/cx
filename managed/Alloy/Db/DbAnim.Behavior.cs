@@ -293,10 +293,17 @@ public static unsafe partial class DbAnim
 
     private static int _unresolvedPart, _attachNoParent, _dyingKills, _dyingSkipped, _dyingByEvent;
 
+    private sealed class GuiScaleState { public float TestScale; }
+    private static readonly GuiScaleState _guiScaleState = new();
+
+    /// <summary>Off-device GUI scale override when positive; 0 reads the engine.</summary>
+    internal static float TestGuiScale { get => _guiScaleState.TestScale; set => _guiScaleState.TestScale = value; }
+
     /// <summary>The live GUI scale (<c>CAurora::GetGUIScale</c>), resolved on first use. 1.0 when the symbol
     /// is absent, which only affects the GUI-scaled attach.</summary>
-    private static float GuiScaleNow()
+    internal static float GuiScaleNow()
     {
+        if (_guiScaleState.TestScale > 0f) return _guiScaleState.TestScale;
         if (!_guiScaleTried)
         {
             _guiScaleTried = true;
