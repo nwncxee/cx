@@ -72,9 +72,9 @@ internal sealed unsafe partial class VkBackend
         if (_held.Slot != null) { Fault($"list {list.Name} began recording with a command buffer held for the present"); return null; }
         bool lane = list.Async && _async != null;
         if (lane && !UploadsAhead()) return null;
-        if ((lane ? TakeSlot(_async!.Slots, _async.Pool, _async.Timeline, ref _async.Completed) : TakeSlot()) is not Slot s) return null;
+        if ((lane ? TakeSlot(TimelineLane.Async, _async!.Slots, _async.SlotLane, _async.Pool, _async.Timeline) : TakeSlot()) is not Slot s) return null;
         if (!lane) ShrinkGroups();
-        if (_sets.Stale && !RetireSets()) return null;
+        if (SetsStale && !RetireSets()) return null;
         s.StageUsed = 0;
         _recording++;
         _undo.Clear();
@@ -82,8 +82,7 @@ internal sealed unsafe partial class VkBackend
         var bi = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
         _vkd.vkBeginCommandBuffer(s.Cmd, &bi);
         _cmd = s.Cmd;
-        _onAsync = lane;
-        _besideNow = beside && !lane && _unjoined != 0 && !_beside;
+        cxrs_vk_timeline_begin_recording(_tl, (byte)(lane ? 1 : 0), (byte)(beside ? 1 : 0));
         _crossed = null;
         Drop();
         _cBufN = _cImgN = 0;
@@ -143,29 +142,30 @@ internal sealed unsafe partial class VkBackend
             // uploads this recording flushed wait for the next one
             for (int i = _undo.Count - 1; i >= 0; i--)
             {
-                _undo[i].Img.Layout = _undo[i].Layout;
-                _undo[i].Img.Live = false;
-                if (_undo[i].Img.Group is AliasGroup g) g.Owner = null;
+                VkImg uimg = _undo[i].Img;
+                uimg.Layout = _undo[i].Layout;
+                if (uimg.Group is AliasGroup g) cxrs_vk_alias_on_undo(g.State, uimg.AliasMemberId);
             }
             _undo.Clear();
-            if (!lane) _scr.Touched = false;
+            if (!lane) cxrs_vk_timeline_set_acquire_touched(_tl, 0);
             if (lane) _resyncAsync = true;
             else _resync = true;
-            _onAsync = _besideNow = false;
+            cxrs_vk_timeline_end_recording_flags(_tl);
             if (!lane && !committed) _upload.Touched.Clear();
             return false;
         }
         if (!lane && !committed) CommitUploads();
 
-        bool waits = !lane && _scr.Touched;
+        bool waits = !lane && cxrs_vk_timeline_acquire_touched(_tl) != 0;
         _stall.Name = name;
         VkResult sent = lane ? AsyncSubmit(_cmd)
                       : QueueSubmit(_cmd, waits ? Acquired : default, swap >= 0 ? _swap.Ready[swap] : default, besideAsked: beside);
         if (lane && sent == VkResult.Success) _asyncRec = _recording;
         if (waits && sent == VkResult.Success) Waited();
-        _onAsync = _besideNow = false;
+        cxrs_vk_timeline_end_recording_flags(_tl);
         if (sent != VkResult.Success) return Fault("vkQueueSubmit2 refused the frame -- the device is unusable");
-        s.Done = lane ? _async!.Submits : _submits;
+        cxrs_vk_slot_lane_mark_done(lane ? _async!.SlotLane : _gfxSlots, (uint)s.Index,
+                                    lane ? cxrs_vk_timeline_async_submits(_tl) : _submits);
         DrainDead();
         return true;
     }
@@ -521,17 +521,20 @@ internal sealed unsafe partial class VkBackend
 
         ReadOnlySpan<BindingKey> written = key[..k];
         VkDescriptorSet set;
-        if (_sets.Cache.TryGet(written, out ulong held)) set = new VkDescriptorSet(held);
+        ulong held;
+        byte hit;
+        fixed (BindingKey* kp = written) hit = cxrs_vk_set_pool_cache_try_get(_setsPool, kp, (nuint)k, &held);
+        if (hit != 0) set = new VkDescriptorSet(held);
         else
         {
-            if (_sets.Left == 0 && !RetireSets()) return false;
+            if (cxrs_vk_set_pool_left(_setsPool) == 0 && !RetireSets()) return false;
             VkDescriptorSetLayout layout = _setLayout;
-            var ai = new VkDescriptorSetAllocateInfo { descriptorPool = _sets.Pool, descriptorSetCount = 1, pSetLayouts = &layout };
-            if (_vkd.vkAllocateDescriptorSets(&ai, &set) != VkResult.Success) return Fault($"the descriptor pool refused a set with {_sets.Left} of {SetsPerPool} left");
-            _sets.Left--;
+            var ai = new VkDescriptorSetAllocateInfo { descriptorPool = new VkDescriptorPool(cxrs_vk_set_pool_current(_setsPool)), descriptorSetCount = 1, pSetLayouts = &layout };
+            if (_vkd.vkAllocateDescriptorSets(&ai, &set) != VkResult.Success) return Fault($"the descriptor pool refused a set with {cxrs_vk_set_pool_left(_setsPool)} of {SetsPerPool} left");
+            cxrs_vk_set_pool_consume(_setsPool);
             for (int i = 0; i < k; i++) w[i].dstSet = set;
             _vkd.vkUpdateDescriptorSets((uint)k, w, 0, null);
-            _sets.Cache.Add(written, set.Handle);
+            fixed (BindingKey* kp = written) cxrs_vk_set_pool_cache_add(_setsPool, kp, (nuint)k, set.Handle);
             _setMadeN++;
         }
         // ponytail: every bind set lands on set 0, the one GLSL without a set qualifier reads

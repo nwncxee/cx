@@ -18,6 +18,7 @@ pub mod tex_budget;
 pub mod tex_pipeline;
 pub mod tex_table;
 pub mod tga;
+pub mod vk_state;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {

@@ -1,34 +1,14 @@
 using System;
-using System.Collections.Generic;
-using CX.Rhi;
 using Vortice.Vulkan;
 
 namespace CX.Graphics.Rhi;
 
 internal sealed unsafe partial class VkBackend
 {
-    /// <summary>The pool every bind set comes from, and the sets it holds by the bindings they were written with. It
-    /// outlives submits, so a frame that repeats the last one's binds writes no set; a destroyed buffer, image or
-    /// sampler marks it <see cref="Stale"/>, since a handle the cache names may be reused once freed.</summary>
-    private sealed class SetPoolState
-    {
-        public VkDescriptorPool Pool;
-        public readonly SetCache Cache = new();
-        public uint Left = SetsPerPool;
-        public bool Stale;
-        /// <summary>Pools retired since the last take: by a destroy, or by filling up.</summary>
-        public int Retired;
-        /// <summary>Retired pools and the timeline value each waits out, reset and reused once no submit in flight can
-        /// bind their sets.</summary>
-        public readonly List<(long At, VkDescriptorPool Pool)> Spare = new();
-    }
+    private readonly IntPtr _setsPool;
 
-    /// <summary>What one descriptor of a bind set was written with: a buffer's handle, offset and range, or an image
-    /// view's handle, its sampler and the layout it is read in.</summary>
-    private readonly record struct BindingKey(uint Binding, VkDescriptorType Type, VkImageLayout Layout, ulong Object,
-                                              ulong Sampler, ulong Offset, ulong Range);
-
-    private readonly SetPoolState _sets = new();
+    private bool SetsStale => cxrs_vk_set_pool_stale(_setsPool) != 0;
+    private void MarkSetsStale() => cxrs_vk_set_pool_mark_stale(_setsPool);
 
     private VkResult MakeSetPool(out VkDescriptorPool pool)
     {
@@ -47,78 +27,61 @@ internal sealed unsafe partial class VkBackend
         return r;
     }
 
-    /// <summary>An empty pool -- a spare past every submit in flight, reset, or a new one -- and an empty cache; the
-    /// old pool becomes a spare.</summary>
+    /// <summary>An empty pool -- a spare past every submit in flight, reset, or a new one -- and an empty cache.</summary>
     private bool RetireSets()
     {
-        List<(long At, VkDescriptorPool Pool)> spare = _sets.Spare;
-        int i = spare.Count - 1;
-        while (i >= 0 && !Passed(spare[i].At)) i--;
+        ulong spareRaw;
         VkDescriptorPool fresh;
-        if (i >= 0)
+        if (cxrs_vk_set_pool_take_spare(_setsPool, cxrs_vk_timeline_completed(_tl), &spareRaw) != 0)
         {
-            fresh = spare[i].Pool;
-            spare.RemoveAt(i);
+            fresh = new VkDescriptorPool(spareRaw);
             _vkd.vkResetDescriptorPool(fresh, 0);
         }
         else if (MakeSetPool(out fresh) != VkResult.Success) return Fault("a new descriptor pool was refused");
-        spare.Add((Next, _sets.Pool));
-        _sets.Pool = fresh;
-        _sets.Cache.Clear();
-        _sets.Left = SetsPerPool;
-        _sets.Stale = false;
-        _sets.Retired++;
+        cxrs_vk_set_pool_install_fresh(_setsPool, fresh.Handle, Next);
         return true;
     }
 
-    /// <summary>The bind sets one pool has written, by the bindings they were written with, so a bind that repeats one
-    /// rebinds it instead of allocating and writing another.</summary>
-    private sealed class SetCache
+    /// <summary>Standalone wrapper over the Verus-verified Rust <c>SetCache</c> (for off-device self-checks).</summary>
+    private sealed class SetCache : IDisposable
     {
-        private readonly record struct Entry(int At, int Len, ulong Set, int Next);
+        private IntPtr _h = cxrs_vk_set_cache_new();
 
-        /// <summary>The newest entry per hash; an entry's <see cref="Entry.Next"/> chains the older ones on it.</summary>
-        private readonly Dictionary<int, int> _head = new();
-        private readonly List<Entry> _entries = new();
-        private BindingKey[] _keys = new BindingKey[1024];
-        private int _used;
+        public bool TryGet(ReadOnlySpan<BindingKey> key, out ulong set)
+        {
+            ulong s;
+            byte ok;
+            fixed (BindingKey* p = key) ok = cxrs_vk_set_cache_try_get(_h, p, (nuint)key.Length, &s);
+            set = s;
+            return ok != 0;
+        }
 
-        public bool TryGet(ReadOnlySpan<BindingKey> key, out ulong set) => TryGetHashed(key, Hash(key), out set);
-
-        public void Add(ReadOnlySpan<BindingKey> key, ulong set) => AddHashed(key, Hash(key), set);
+        public void Add(ReadOnlySpan<BindingKey> key, ulong set)
+        {
+            fixed (BindingKey* p = key) cxrs_vk_set_cache_add(_h, p, (nuint)key.Length, set);
+        }
 
         public bool TryGetHashed(ReadOnlySpan<BindingKey> key, int hash, out ulong set)
         {
-            for (int i = _head.GetValueOrDefault(hash, -1); i >= 0; i = _entries[i].Next)
-            {
-                Entry e = _entries[i];
-                if (_keys.AsSpan(e.At, e.Len).SequenceEqual(key)) { set = e.Set; return true; }
-            }
-            set = 0;
-            return false;
+            ulong s;
+            byte ok;
+            fixed (BindingKey* p = key) ok = cxrs_vk_set_cache_try_get_hashed(_h, p, (nuint)key.Length, (uint)hash, &s);
+            set = s;
+            return ok != 0;
         }
 
         public void AddHashed(ReadOnlySpan<BindingKey> key, int hash, ulong set)
         {
-            if (!Bounds.Inside(_used, key.Length, _keys.Length)) Array.Resize(ref _keys, Math.Max(_keys.Length * 2, _used + key.Length));
-            key.CopyTo(_keys.AsSpan(_used));
-            _entries.Add(new Entry(_used, key.Length, set, _head.GetValueOrDefault(hash, -1)));
-            _head[hash] = _entries.Count - 1;
-            _used += key.Length;
+            fixed (BindingKey* p = key) cxrs_vk_set_cache_add_hashed(_h, p, (nuint)key.Length, (uint)hash, set);
         }
 
-        public void Clear()
-        {
-            _head.Clear();
-            _entries.Clear();
-            _used = 0;
-        }
+        public void Clear() => cxrs_vk_set_cache_clear(_h);
 
-        private static int Hash(ReadOnlySpan<BindingKey> key)
+        public void Dispose()
         {
-            var h = new HashCode();
-            foreach (BindingKey b in key) h.Add(b);
-            return h.ToHashCode();
+            if (_h == IntPtr.Zero) return;
+            cxrs_vk_set_cache_free(_h);
+            _h = IntPtr.Zero;
         }
     }
 }

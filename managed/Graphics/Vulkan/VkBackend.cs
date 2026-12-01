@@ -38,9 +38,6 @@ internal sealed unsafe partial class VkBackend : IDevice
         public long UndoAt = -1;
         /// <summary>A command wrote it since its last barrier: the next use in the same layout still waits on one.</summary>
         public bool Written;
-        /// <summary>An alias member written this frame and not read since, so its group's memory holds contents
-        /// another member's use would discard. A read, a claim and the frame's end clear it.</summary>
-        public bool Live;
         /// <summary>The async recording that last reached it.</summary>
         public long AsyncRec = -1;
         /// <summary>Its queued barrier's place in the batch numbered <see cref="BarBatch"/>.</summary>
@@ -48,12 +45,11 @@ internal sealed unsafe partial class VkBackend : IDevice
         public long BarBatch = -1;
         /// <summary>The alias group whose allocation it is bound into; null for an image with memory of its own.</summary>
         public AliasGroup? Group;
+        /// <summary>Member id inside <see cref="Group"/>'s verified Rust state; 0 for non-aliased images.</summary>
+        public uint AliasMemberId;
         /// <summary>The alias allocation it is bound into: its group's own, or one the group moved off while this
         /// frame was using it.</summary>
         public VmaAllocation Home;
-        /// <summary>An alias member a submit of this frame used: a move of its group's memory leaves it on its own
-        /// until the frame ends.</summary>
-        public bool InFrame;
     }
 
     private sealed class VkBuf(VkBuffer buffer, VmaAllocation alloc, BufferDesc desc)
@@ -61,9 +57,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         public readonly VkBuffer Buffer = buffer;
         public readonly VmaAllocation Alloc = alloc;
         public readonly BufferDesc Desc = desc;
-        /// <summary>The buffer epoch it was last used in, and whether that epoch wrote it.</summary>
-        public long Epoch = -1;
-        public bool Written;
+        /// <summary>Dense handle-table slot index used by the verified Rust buffer epoch tracker.</summary>
+        public uint Slot;
         /// <summary><see cref="Op.UpdateBuffer"/> bytes and calls into it since the last take.</summary>
         public long UpBytes;
         public int UpCalls;
@@ -80,7 +75,6 @@ internal sealed unsafe partial class VkBackend : IDevice
     {
         public readonly int Index = index;
         public VkCommandBuffer Cmd;
-        public long Done;
         /// <summary>Its last submit wrote a timestamp pair, read when the slot is next taken.</summary>
         public bool Timed;
         /// <summary>Host-visible staging an update too large to record inline is copied through; reused from
@@ -171,7 +165,6 @@ internal sealed unsafe partial class VkBackend : IDevice
     private readonly HandleTable<VertexLayoutDesc> _layouts = new();
     /// <summary>Deaths waiting out the timeline value of the last submit that could reach them.</summary>
     private readonly List<(long At, Action Free)> _dead = new();
-    private long _submits;
     private int _faults;
     /// <summary>The reason the last refusal gave, whether or not it still reached the log.</summary>
     private string _lastFault = "";
@@ -503,6 +496,9 @@ internal sealed unsafe partial class VkBackend : IDevice
         }
         _device = device;
         _vkd = new VkDeviceApi(_vki, in device);
+        _tl = cxrs_vk_timeline_new();
+        _gfxSlots = cxrs_vk_slot_lane_new();
+        _barriers = cxrs_vk_barriers_new((ulong)_meshStages);
         _vkd.vkGetDeviceQueue(family, 0, out _queue);
         _async = asyncFamily >= 0 ? OpenLane((uint)asyncFamily, "async") : null;
         _transfer = transferFamily >= 0 ? OpenLane((uint)transferFamily, "transfer") : null;
@@ -520,7 +516,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         ref VkPhysicalDeviceLimits l = ref props.limits;
         _dynUbos = Math.Min(UniformSlots, l.maxDescriptorSetUniformBuffersDynamic);
         _timeline = MakeTimeline();
-        Check(MakeSetPool(out _sets.Pool), "vkCreateDescriptorPool");
+        Check(MakeSetPool(out VkDescriptorPool initPool), "vkCreateDescriptorPool");
+        _setsPool = cxrs_vk_set_pool_new(initPool.Handle);
         for (int i = 0; i < AcquireRing; i++) _scr.Acquire[i] = MakeSemaphore();
 
         OpenPipelineCache(in props);
@@ -650,7 +647,11 @@ internal sealed unsafe partial class VkBackend : IDevice
                 return Refused<BufferId>($"readback buffer {d.Label}: VMA refused {d.Bytes} bytes");
             Name(VkObjectType.Buffer, hb.Handle, d.Label);
             Vma.vmaSetAllocationName(_vma, ha, d.Label);
-            return new BufferId(_buffers.Add(new VkBuf(hb, ha, d)));
+            var hbuf = new VkBuf(hb, ha, d);
+            uint hid = _buffers.Add(hbuf);
+            hbuf.Slot = hid & ((1u << HandleTable<VkBuf>.IndexBits) - 1);
+            cxrs_vk_barriers_reset_buf(_barriers, hbuf.Slot);
+            return new BufferId(hid);
         }
         var bci = new VkBufferCreateInfo { size = (ulong)d.Bytes, usage = use, sharingMode = VkSharingMode.Exclusive };
         uint* fams = stackalloc uint[3];
@@ -668,7 +669,11 @@ internal sealed unsafe partial class VkBackend : IDevice
         if (r != VkResult.Success) return Refused<BufferId>($"buffer {d.Label}: VMA refused {d.Bytes} bytes ({r})");
         Name(VkObjectType.Buffer, b.Handle, d.Label);
         Vma.vmaSetAllocationName(_vma, a, d.Label);
-        var id = new BufferId(_buffers.Add(new VkBuf(b, a, d)));
+        var dbuf = new VkBuf(b, a, d);
+        uint did = _buffers.Add(dbuf);
+        dbuf.Slot = did & ((1u << HandleTable<VkBuf>.IndexBits) - 1);
+        cxrs_vk_barriers_reset_buf(_barriers, dbuf.Slot);
+        var id = new BufferId(did);
         _upload.Zero.Add(id);
         return id;
     }
@@ -747,14 +752,14 @@ internal sealed unsafe partial class VkBackend : IDevice
     {
         uint id = b.Value;
         if (!OnThread("Destroy") || !_buffers.TryGet(id, out VkBuf? g) || !_doomedBuffers.Add(id)) return;
-        _sets.Stale = true;
+        MarkSetsStale();
         _deadBuffers[_deadBufferAt] = (id, g.Desc.Label);
         _deadBufferAt = (_deadBufferAt + 1) % DeadKept;
         Later(() =>
         {
             _doomedBuffers.Remove(id);
             _buffers.Remove(id, out _);
-            _sets.Stale = true;
+            MarkSetsStale();
             Vma.vmaDestroyBuffer(_vma, g.Buffer, g.Alloc);
         });
     }
@@ -774,7 +779,7 @@ internal sealed unsafe partial class VkBackend : IDevice
     public void Destroy(ImageId i)
     {
         if (!OnThread("Destroy") || !_images.Remove(i.Value, out VkImg g)) return;
-        _sets.Stale = true;
+        MarkSetsStale();
         if (g.Group != null) Leave(g);
         _deadImages[_deadImageAt] = (i.Value, g.Desc.Label);
         _deadImageAt = (_deadImageAt + 1) % DeadKept;
@@ -803,7 +808,7 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     public void Destroy(SamplerId s)
     {
-        if (OnThread("Destroy") && _samplers.Remove(s.Value, out VkSampler v)) { _sets.Stale = true; LaterThanBindless(() => _vkd.vkDestroySampler(v)); }
+        if (OnThread("Destroy") && _samplers.Remove(s.Value, out VkSampler v)) { MarkSetsStale(); LaterThanBindless(() => _vkd.vkDestroySampler(v)); }
     }
 
     public void Destroy(ShaderId s)
@@ -862,7 +867,12 @@ internal sealed unsafe partial class VkBackend : IDevice
         _bindless.Behind.Clear();
         // the window's images go with the swapchain below
         foreach (VkImg g in _images.Live()) if (!g.Window) Free(g);
-        foreach (AliasGroup g in _alias.Values) Vma.vmaFreeMemory(_vma, g.Alloc);
+        foreach (AliasGroup g in _alias.Values)
+        {
+            VmaAllocation ga = g.Alloc;
+            if (ga.IsNotNull) Vma.vmaFreeMemory(_vma, ga);
+            cxrs_vk_alias_free(g.State);
+        }
         foreach (VkBuf b in _buffers.Live()) Vma.vmaDestroyBuffer(_vma, b.Buffer, b.Alloc);
         foreach (VkSampler v in _samplers.Live()) _vkd.vkDestroySampler(v);
         foreach (VkShader v in _shaders.Live()) _vkd.vkDestroyShaderModule(v.Module);
@@ -884,8 +894,13 @@ internal sealed unsafe partial class VkBackend : IDevice
         _vkd.vkDestroyPipelineLayout(_pipeLayout);
         if (_pipeCache.IsNotNull) _vkd.vkDestroyPipelineCache(_pipeCache);
         if (_timePool.IsNotNull) _vkd.vkDestroyQueryPool(_timePool);
-        _vkd.vkDestroyDescriptorPool(_sets.Pool);
-        foreach ((long _, VkDescriptorPool p) in _sets.Spare) _vkd.vkDestroyDescriptorPool(p);
+        _vkd.vkDestroyDescriptorPool(new VkDescriptorPool(cxrs_vk_set_pool_current(_setsPool)));
+        ulong sparePool;
+        while (cxrs_vk_set_pool_pop_spare(_setsPool, &sparePool) != 0) _vkd.vkDestroyDescriptorPool(new VkDescriptorPool(sparePool));
+        cxrs_vk_set_pool_free(_setsPool);
+        cxrs_vk_barriers_free(_barriers);
+        cxrs_vk_slot_lane_free(_gfxSlots);
+        cxrs_vk_timeline_free(_tl);
         _vkd.vkDestroyDescriptorPool(_bindlessPool);
         _vkd.vkDestroyDescriptorSetLayout(_bindlessLayout);
         _vkd.vkDestroyDescriptorSetLayout(_setLayout);

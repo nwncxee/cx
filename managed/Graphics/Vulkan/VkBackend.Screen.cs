@@ -15,14 +15,7 @@ internal sealed unsafe partial class VkBackend
         public ImageId Now;
         /// <summary>The window image acquired this frame; -1 when none is.</summary>
         public int Index = -1;
-        /// <summary>A recording moved the acquired image out of undefined, so its submit waits on the acquire.</summary>
-        public bool Touched;
-        /// <summary>The last acquire is not yet waited on by any submit.</summary>
-        public bool Pending;
         public readonly VkSemaphore[] Acquire = new VkSemaphore[AcquireRing];
-        /// <summary>The timeline value of the submit that waited each semaphore; long.MaxValue for one waited off it.</summary>
-        public readonly long[] WaitedBy = new long[AcquireRing];
-        public int Slot;
         /// <summary>The swap interval the last present asked for, which picks the next acquire's present mode.</summary>
         public int Interval = 1;
         public Format Fmt = Format.Bgra8;
@@ -77,10 +70,11 @@ internal sealed unsafe partial class VkBackend
     private int Acquire()
     {
         ScreenState c = _scr;
-        int slot = (c.Slot + 1) % AcquireRing;
-        VkResult free = AcquireFree(slot);
+        long waitedBy;
+        uint slot = cxrs_vk_timeline_next_acquire_slot(_tl, &waitedBy);
+        VkResult free = AcquireFree(waitedBy);
         if (free != VkResult.Success) { Fault($"Present: the acquire semaphore never came free ({free})"); return -1; }
-        c.WaitedBy[slot] = 0;
+        cxrs_vk_timeline_clear_acquire_waited(_tl, slot);
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         VkResult r = AcquireNext(c.Acquire[slot], out uint idx);
         if (r == VkResult.ErrorOutOfDateKHR)
@@ -92,18 +86,13 @@ internal sealed unsafe partial class VkBackend
         _acquireTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         if (r == VkResult.Timeout) SayStall(default, 0);
         if (r != VkResult.Success && r != VkResult.SuboptimalKHR) { Fault($"Present: vkAcquireNextImageKHR returned {r}"); return -1; }
-        c.Slot = slot;
-        c.Pending = true;
+        cxrs_vk_timeline_note_acquired(_tl, slot);
         if (_images.TryGet(c.Ids[idx].Value, out VkImg img)) { img.Layout = VkImageLayout.Undefined; img.Written = false; }
         return (int)idx;
     }
 
     /// <summary>The submit just queued waited on the acquire: its timeline value frees the semaphore for reuse.</summary>
-    private void Waited()
-    {
-        _scr.Touched = _scr.Pending = false;
-        _scr.WaitedBy[_scr.Slot] = _submits;
-    }
+    private void Waited() => cxrs_vk_timeline_note_acquire_waited(_tl);
 
     /// <summary>The frame is presented or dropped: the next ask takes a fresh screen.</summary>
     private void EndScreen()
@@ -147,7 +136,7 @@ internal sealed unsafe partial class VkBackend
     {
         foreach (ImageId id in _scr.Ids)
             if (_images.Remove(id.Value, out VkImg g)) FreeViews(g.View, g.MipViews, g.LayerViews);
-        if (_scr.Ids.Length > 0) _sets.Stale = true;
+        if (_scr.Ids.Length > 0) MarkSetsStale();
         _scr.Ids = [];
         if (_scr.Index >= 0) EndScreen();
     }

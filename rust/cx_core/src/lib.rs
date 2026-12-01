@@ -26,3 +26,7 @@ pub mod tex_coverage;
 pub mod tex_table;
 #[cfg(not(verus_keep_ghost))]
 pub mod tga;
+pub mod vk_alias;
+pub mod vk_barriers;
+pub mod vk_set_cache;
+pub mod vk_sync;
