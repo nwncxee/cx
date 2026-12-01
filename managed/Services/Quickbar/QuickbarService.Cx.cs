@@ -33,7 +33,7 @@ public sealed unsafe partial class QuickbarService
         public int SlotFrom = -1;
         public float PressX, PressY;
         public bool SlotDrag, WasDown;
-        public long TipSig;
+        public (byte Type, uint First, uint Second) TipSig;
         /// <summary>One stable key per engine button: <see cref="Tooltip"/> compares keys by reference.</summary>
         public readonly object[] TipKeys = NewKeys();
         public readonly QuickbarLayout Layout = new();
@@ -281,7 +281,11 @@ public sealed unsafe partial class QuickbarService
         for (int b = 0; b < QuickbarNative.Buttons; b++)
         {
             QuickSlot q = QuickbarNative.Read(panel, b);
-            if (q.Type == QuickbarNative.TypeItem) RadialIcons.BuildModel(q.Item);
+            if (q.Type == QuickbarNative.TypeItem)
+            {
+                RadialIcons.BuildModel(q.Item);
+                if (HasItem(q.Item2)) RadialIcons.BuildModel(q.Item2);
+            }
         }
     }
 
@@ -364,7 +368,7 @@ public sealed unsafe partial class QuickbarService
             if (q.Type == 0) continue;
             l.SlotRect(i, out float x0, out float y0, out float x1, out float y1);
             float alpha = q.Disabled || (_cx.SlotDrag && l.ButtonOf(i, _cx.Held) == _cx.SlotFrom) ? GhostAlpha : 1f, inset = 2f * s;
-            if (q.Type == QuickbarNative.TypeItem) DrawItem(q.Item, x0 + inset, y0 + inset, x1 - inset, y1 - inset, alpha);
+            if (q.Type == QuickbarNative.TypeItem) DrawItemSlot(q, x0 + inset, y0 + inset, x1 - inset, y1 - inset, alpha);
             else TextRig.DrawIcon(q.Icon, x0 + inset, y0 + inset, x1 - x0 - 2f * inset, y1 - y0 - 2f * inset, alpha);
         }
         TextRig.DrawBatch(over.AsSpan(), over.VertexCount);
@@ -377,7 +381,7 @@ public sealed unsafe partial class QuickbarService
     {
         QuickSlot q = hover < 0 ? default : QuickbarNative.Read(panel, hover);
         if (q.Type == 0 || _cx.Binding || _cx.Moving || _cx.SlotDrag || QuickbarNative.EngineDragging()) { _cx.TipButton = -1; _cx.Tip.Leave(); return; }
-        long sig = ((long)q.Type << 32) | q.Item;
+        (byte Type, uint First, uint Second) sig = TipSignature(q);
         if (hover != _cx.TipButton || sig != _cx.TipSig)
         {
             _cx.TipButton = hover; _cx.TipSig = sig;
@@ -434,7 +438,7 @@ public sealed unsafe partial class QuickbarService
         if (EngineFn.SdlGetMouseState != null) EngineFn.SdlGetMouseState(&mx, &my);
         QuickSlot q = QuickbarNative.Read(QuickbarNative.Panel(), _cx.SlotFrom);
         float half = QuickbarLayout.CellPx * _cx.Layout.S / 2f;
-        if (q.Type == QuickbarNative.TypeItem) DrawItem(q.Item, mx - half, my - half, mx + half, my + half, 1f);
+        if (q.Type == QuickbarNative.TypeItem) DrawItemSlot(q, mx - half, my - half, mx + half, my + half, 1f);
         else TextRig.DrawIcon(q.Icon, mx - half, my - half, 2f * half, 2f * half, 1f);
     }
 
@@ -466,12 +470,43 @@ public sealed unsafe partial class QuickbarService
         UiText.Draw(b, text, BindHelp, x0 + pad, y0 + pad + text.Ascent, Hi, x0 + w + pad + 1f);
     }
 
-    /// <summary>An item's icon fitted into the cell, cropped to its inventory cells as the inventory draws it.</summary>
-    private static void DrawItem(uint oid, float x0, float y0, float x1, float y1, float alpha)
+    private static bool HasItem(uint oid) => oid != 0 && oid != Inventory.InventoryModel.Invalid;
+
+    /// <summary>Content signature of a quickbar slot for tooltip cache invalidation.</summary>
+    internal static (byte Type, uint First, uint Second) TipSignature(in QuickSlot q) => (q.Type, q.Item, q.Item2);
+
+    /// <summary>Vertical draw bands for a paired item slot: weapon+shield stays centred, while two horizontally rotated
+    /// weapons split slightly so the upper blade does not obscure the lower one.</summary>
+    internal static void DualSlotBands(float y0, float y1, bool rot1, bool rot2,
+                                       out float a0, out float a1, out float b0, out float b1)
+    {
+        if (rot1 && rot2)
+        {
+            float h = y1 - y0;
+            a0 = y0; a1 = y0 + h * 0.65f;
+            b0 = y0 + h * 0.35f; b1 = y1;
+        }
+        else { a0 = b0 = y0; a1 = b1 = y1; }
+    }
+
+    private static void DrawItemSlot(in QuickSlot q, float x0, float y0, float x1, float y1, float alpha)
+    {
+        bool rot1 = RadialIcons.CanRotate((IntPtr)q.Item);
+        if (!HasItem(q.Item2)) { DrawItem(q.Item, x0, y0, x1, y1, alpha, rot1); return; }
+        bool rot2 = RadialIcons.CanRotate((IntPtr)q.Item2);
+        DualSlotBands(y0, y1, rot1, rot2, out float a0, out float a1, out float b0, out float b1);
+        DrawItem(q.Item, x0, a0, x1, a1, alpha, rot1);
+        DrawItem(q.Item2, x0, b0, x1, b1, alpha, rot2);
+    }
+
+    /// <summary>An item's icon fitted into the cell, cropped to its inventory cells and rotated 90 deg CW when its base item asks.</summary>
+    private static void DrawItem(uint oid, float x0, float y0, float x1, float y1, float alpha, bool rotate)
     {
         QuickbarNative.ItemCells(oid, out int cw, out int ch);
-        float side = Math.Min(x1 - x0, y1 - y0), w = side * cw / Math.Max(cw, ch), h = side * ch / Math.Max(cw, ch);
-        RadialIcons.Draw((IntPtr)oid, (x0 + x1 - w) / 2f, (y0 + y1 - h) / 2f, w, h, alpha, cw, ch);
+        int dw = rotate ? ch : cw, dh = rotate ? cw : ch;
+        float bw = x1 - x0, bh = y1 - y0;
+        float scale = Math.Min(bw / dw, bh / dh), w = dw * scale, h = dh * scale;
+        RadialIcons.Draw((IntPtr)oid, (x0 + x1 - w) / 2f, (y0 + y1 - h) / 2f, w, h, alpha, cw, ch, rotate: rotate);
     }
 
     /// <summary>The bar's face at its scale, re-fetched when the atlas re-baked; false (and one notice) when not baked.</summary>

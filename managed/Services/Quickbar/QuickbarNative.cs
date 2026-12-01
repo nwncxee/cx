@@ -8,7 +8,7 @@ using CX.Ui;
 namespace CX.Services.Quickbar;
 
 /// <summary>What one engine quick button shows, read for the CX bar each frame.</summary>
-internal readonly record struct QuickSlot(byte Type, uint Item, bool Disabled, int Outline, string Icon, string Count);
+internal readonly record struct QuickSlot(byte Type, uint Item, uint Item2, bool Disabled, int Outline, string Icon, string Count);
 
 /// <summary>
 /// The engine side of the CX quickbar. The engine's <c>CPanelQuickBar</c> stays alive off-screen and keeps doing all of
@@ -178,7 +178,7 @@ internal static unsafe partial class QuickbarNative
         var qb = new CGuiQuickButton(p);
         IntPtr anim = new CGuiButton(p).NormalAnim;
         int outline = anim == IntPtr.Zero ? OutlineNone : NameIs(anim, AnimEquip) ? OutlineEquip : NameIs(anim, AnimMode) ? OutlineMode : OutlineNone;
-        return new QuickSlot(qb.Type, qb.ItemOid, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, Icon(qb, b), Count(qb, b));
+        return new QuickSlot(qb.Type, qb.ItemOid, qb.ItemOid2, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, Icon(qb, b), Count(qb, b));
     }
 
     /// <summary>Button <paramref name="b"/>'s icon name, lower-case: the string last decoded while the button's own resref still

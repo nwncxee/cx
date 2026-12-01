@@ -1506,6 +1506,8 @@ public readonly unsafe partial struct CGuiIcon(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GuiIconCanRotate"/>
+    public ref int CanRotate => ref *(int*)(Ptr + EngineLayout.GuiIconCanRotate);
     /// <inheritdoc cref="EngineLayout.GuiIconCols"/>
     public ref int Cols => ref *(int*)(Ptr + EngineLayout.GuiIconCols);
     /// <inheritdoc cref="EngineLayout.GuiIconCountLabel"/>

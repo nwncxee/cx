@@ -109,6 +109,21 @@ public static class SelfCheckGuardSelfCheck
         SelfCheckGuard.Isolate("probe.clean", tap, () => { k.V = !origV; k.V = origV; });
         check.Expect(lines.Count == 0, $"clean suite emits no FAIL lines (got {lines.Count})");
 
+        // Notices inside an active self-check still log to the extender log, but never reach Notice.Sink.
+        check.Expect(Notice.ShouldSink(guardActive: false) && !Notice.ShouldSink(guardActive: true),
+            "Notice.ShouldSink withholds UI chat sinks only while SelfCheckGuard is active");
+        lines.Clear();
+        Action<string>? savedSink = Notice.Sink;
+        bool sunk = false;
+        try
+        {
+            Notice.Sink = _ => sunk = true;
+            SelfCheckGuard.Isolate("probe.notice", tap, () => Notice.Show(tap, "probe notice"));
+        }
+        finally { Notice.Sink = savedSink; }
+        check.Expect(!sunk && lines.Exists(l => l.Contains("[notice] probe notice", StringComparison.Ordinal)),
+            $"Notice.Show inside an active self-check logs without firing Notice.Sink (sunk={sunk}, lines={lines.Count})");
+
         log.Info(check.Ok ? "SelfCheckGuard.SelfCheck: passed" : "SelfCheckGuard.SelfCheck: FAILED");
     }
 

@@ -264,6 +264,14 @@ internal sealed partial class InventoryWindow
         if (acts.Count == 1) w.MarkPending(acts[0]);
         int other = m.Selected == 0 ? 1 : 0;
         check.Expect(!m.Fresh[other] && m.Fresh[m.Selected], $"an unequip to a cell the server picks makes the other pages stale (page {other} fresh {m.Fresh[other]})");
+
+        // Quickbar drops are accepted from the backpack, worn slots, and open item bags, but not placeable containers.
+        bool qbBagPack = AssignsQuickbar(new InvAction(InvActKind.Drop, Dagger), fromItemBag: false);
+        bool qbWorn = AssignsQuickbar(new InvAction(InvActKind.Drop, WornSword, Mask: 0x10u), fromItemBag: false);
+        bool qbItemBag = AssignsQuickbar(new InvAction(InvActKind.Drop, Gem, Other: Pouch), fromItemBag: true);
+        bool qbChest = AssignsQuickbar(new InvAction(InvActKind.Drop, Gem, Other: LootChest), fromItemBag: false);
+        check.Expect(qbBagPack && qbWorn && qbItemBag && !qbChest,
+                     $"quickbar drops allow backpack, worn slots, and open item bags while refusing placeable containers ({qbBagPack},{qbWorn},{qbItemBag},{qbChest})");
     }
 
     /// <summary>The 'InvM' tag of the other player's side of a trade, a plain <c>CGuiMultiPageMultiInvbox</c>.</summary>

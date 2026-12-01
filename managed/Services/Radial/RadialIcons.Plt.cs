@@ -26,9 +26,13 @@ internal static partial class RadialIconsPlt
 
     /// <summary>The pair texture's GL name for <paramref name="resref"/>, or 0 while it loads (the layer is
     /// skipped and appears a frame later, exactly as a not-yet-built engine texture is).</summary>
-    internal static uint Pair(string resref)
+    internal static uint Pair(string resref) => Pair(resref, out _);
+
+    /// <summary>The pair texture's GL name for <paramref name="resref"/>, or 0 while it loads or when missing;
+    /// <paramref name="absent"/> is true only once the lookup is final, never while loading.</summary>
+    internal static uint Pair(string resref, out bool absent)
     {
-        if (string.IsNullOrEmpty(resref)) return 0;
+        if (string.IsNullOrEmpty(resref)) { absent = true; return 0; }
         long edge = NwSyncReader.ContentEdge;
         if (edge != _edge) { Forget(); _edge = edge; }
         if (!_byResref.TryGetValue(resref, out TexId id))
@@ -38,13 +42,16 @@ internal static partial class RadialIconsPlt
                 if (_said++ == 0)
                     _log?.Always($"RadialIcons: more than {MaxCached} PLT icon resrefs -- the rest draw nothing "
                                + "(the cache is a ceiling, and this says so rather than acquiring per frame)");
+                absent = true;
                 return 0;
             }
             id = TexRegistry.Acquire(resref, TexKind.Plt);
-            if (id.IsNull) return 0;
+            if (id.IsNull) { absent = true; return 0; }
             _byResref[resref] = id;
         }
-        return TexRegistry.TryResident(id, out uint name, out _) ? name : 0;
+        if (TexRegistry.TryResident(id, out uint name, out _)) { absent = false; return name; }
+        absent = TexRegistry.Final(id);
+        return 0;
     }
 
     /// <summary>The master palette, 0 before it exists.</summary>

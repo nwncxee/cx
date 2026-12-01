@@ -92,15 +92,15 @@ public sealed unsafe partial class InventoryService
     }
 
     /// <summary>An item dragged out of the window, released at the action's screen point: over another CX window, or the CX
-    /// bar away from its buttons, nothing; over a quickbar button it is assigned there (route <c>inventory.quickbar</c>, the slot 0-35 in the amount field; not
-    /// from a container, whose items the stock quickbar refuses); over the player's side of a trade it is offered (<c>inventory.offer</c>); over a store it is
+    /// bar away from its buttons, nothing; over a quickbar button it is assigned there (route <c>inventory.quickbar</c>, the slot 0-35 in the amount field; allowed from backpack, worn slots and open item bags, refused from non-item containers); over the player's side of a trade it is offered (<c>inventory.offer</c>); over a store it is
     /// sold, ghosted until the server takes it; in the world the stock drop rules (<see cref="InventoryNative.DropVerb"/>) pick drop / use / barter.</summary>
     private static void DropInWorld(InvAction a)
     {
         Window? over = UiHost.HitTest(a.X, a.Y);
         if (over != null && !Quickbar.QuickbarService.IsBar(over)) return;
         int slot = -1;
-        IntPtr button = a.Other == 0 ? InventoryNative.QuickButtonAt(a.X, a.Y, out slot) : IntPtr.Zero;
+        bool fromBag = _inv.Loot.Open && _inv.Loot.IsItem && a.Other == _inv.Loot.Oid;
+        IntPtr button = InventoryWindow.AssignsQuickbar(a, fromBag) ? InventoryNative.QuickButtonAt(a.X, a.Y, out slot) : IntPtr.Zero;
         if (button != IntPtr.Zero)
         {
             if (Routed("inventory.quickbar", a.Oid, a.Mask, slot, default)) InventoryNative.AssignQuickButton(button, a.Oid);

@@ -225,7 +225,7 @@ internal static unsafe partial class NuiItemIcons
         failed = "";
         Cells(item, out int cw, out int ch);
         float fw = RadialIcons.ContentFrac(cw), fh = RadialIcons.ContentFrac(ch);
-        IconFrames.Frame f = IconFrames.Of(icon);
+        IconFrames.Frame f = IconFrames.SnapToCells(IconFrames.Of(icon), cw, ch, out _);
         if (f.Known) { fw = f.Cw / (float)f.Tw; fh = f.Ch / (float)f.Th; }
         IconKind kind = RadialIcons.Classify(icon);
         if (kind == IconKind.Plain && fw >= 1f && fh >= 1f)
@@ -542,8 +542,9 @@ internal static unsafe partial class NuiItemIcons
                 for (int slot = 0; slot < EngineLayout.ArmorIconLayers; slot++)
                 {
                     Span<byte> name = names.Slice(slot * EngineLayout.ArmorIconResRefStride, EngineLayout.ArmorIconResRefStride);
-                    if (name[0] != 0 && perLayer != null ? AddPlt(name, perLayer, k * count, count) : AddPlt(name, shared, 0, count)) k++;
+                    if (name[0] != 0 && (perLayer != null ? AddPlt(name, perLayer, k * count, count) : AddPlt(name, shared, 0, count))) k++;
                 }
+                if (k == 0) AddPlt(RadialIcons.DefaultArmorResRef, perLayer != null ? perLayer : shared, 0, count);
                 break;
             default:
                 AddPlain(resref);
