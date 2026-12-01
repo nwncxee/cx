@@ -2222,6 +2222,8 @@ public readonly unsafe partial struct CNWCItem(IntPtr ptr)
     public ref int Ghost => ref *(int*)(Ptr + EngineLayout.ItemGhost);
     /// <inheritdoc cref="EngineLayout.ItemGuiIcon"/>
     public ref IntPtr GuiIcon => ref *(IntPtr*)(Ptr + EngineLayout.ItemGuiIcon);
+    /// <inheritdoc cref="EngineLayout.ItemIdentified"/>
+    public ref int Identified => ref *(int*)(Ptr + EngineLayout.ItemIdentified);
     /// <inheritdoc cref="EngineLayout.ItemInContainer"/>
     public ref int InContainer => ref *(int*)(Ptr + EngineLayout.ItemInContainer);
     /// <inheritdoc cref="SymbolMap.ItemActivateRadialMenu"/>

@@ -68,6 +68,10 @@ internal sealed partial class InventoryWindow
     private const uint CellLine = 0x333333;   // not-an-offset: a colour
     /// <summary>Tint of an item the player cannot equip or use, and of equip slots while dragging it.</summary>
     private const uint UnusableTint = 0xcc3333;   // not-an-offset: a colour
+    /// <summary>Tint of an unidentified item (drawn ahead of <see cref="UnusableTint"/>, as vanilla <c>gui_invm_hl_xid</c>).</summary>
+    private const uint UnidentifiedTint = 0x3366dd;   // not-an-offset: a colour
+    /// <summary>Background tint for an item's cells: blue when unidentified, else red when unusable, 0 when normal.</summary>
+    private static uint ItemTint(in InvItem it) => it.Unidentified ? UnidentifiedTint : it.Unusable ? UnusableTint : 0u;
     private static readonly string[] TabText = { "I", "II", "III", "IV", "V", "VI" };
     /// <summary>Stack counts drawn as numbers; larger ones read "999+".</summary>
     private const int MaxCountText = 999;
@@ -161,7 +165,7 @@ internal sealed partial class InventoryWindow
             }
             if (held.Oid != InventoryModel.Invalid && !(_drag && held.Oid == _dragOid) && n < icons.Length)
             {
-                if (held.Unusable) Fill(under, bx0 + 1f, by0 + 1f, bx1 - 1f, by1 - 1f, UnusableTint, 0.32f);
+                if (ItemTint(held) is uint tint and not 0) Fill(under, bx0 + 1f, by0 + 1f, bx1 - 1f, by1 - 1f, tint, 0.32f);
                 float iw = Math.Max(1, held.W) * Cell * s, ih = Math.Max(1, held.H) * Cell * s;
                 float k = Math.Min(1f, Math.Min((bx1 - bx0 - 4f * s) / iw, (by1 - by0 - 4f * s) / ih));
                 iw *= k; ih *= k;
@@ -202,7 +206,7 @@ internal sealed partial class InventoryWindow
                 if (_drag && it.Oid == _dragOid) continue;
                 if (!CellRect(it.X, it.Y, out float ix, out float iy, it.H)) continue;
                 float iw = Math.Max(1, it.W) * c, ih = Math.Max(1, it.H) * c;
-                if (it.Unusable) Fill(gridUnder, ix + 1f, iy + 1f, ix + iw, iy + ih, UnusableTint, 0.32f);
+                if (ItemTint(it) is uint tint and not 0) Fill(gridUnder, ix + 1f, iy + 1f, ix + iw, iy + ih, tint, 0.32f);
                 icons[n++] = new InvIcon(it.Oid, ix, iy, iw, ih, ItemAlpha(it), it.W, it.H, ClipGrid);
                 StackCount(gridOver, small, it, ix + iw, iy + ih, s);
             }

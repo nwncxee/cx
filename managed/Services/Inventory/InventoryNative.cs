@@ -570,7 +570,7 @@ internal static unsafe class InventoryNative
     private static InvItem Read(uint oid, IntPtr itemPtr, IntPtr baseItems, int x, int y)
     {
         var item = new CNWCItem(itemPtr);
-        var r = new InvItem { Oid = oid, X = x, Y = y, W = 1, H = 1, Stack = item.StackSize, BaseId = item.BaseItem, Ghost = item.Ghost != 0, Unusable = item.Usable == 0 };
+        var r = new InvItem { Oid = oid, X = x, Y = y, W = 1, H = 1, Stack = item.StackSize, BaseId = item.BaseItem, Ghost = item.Ghost != 0, Unusable = item.Usable == 0, Unidentified = item.Identified == 0 };
         if (baseItems != IntPtr.Zero)
         {
             var b = new CNWBaseItem(EngineFn.GetBaseItem(baseItems, item.BaseItem));

@@ -398,6 +398,10 @@ public static unsafe partial class EngineLayout
     /// <c>CanUseItem</c> check in <c>ActiveItemProperties</c>. <c>CGuiQuickButton::SetButtonItem</c> tests it on both
     /// builds (Linux nm @0x6b1270 <c>item+0x2a8</c>, Windows rva 0x867760 <c>item+0x288</c>).</summary>
     public static readonly int ItemUsable = Field<int>("CNWCItem", "usable");
+    /// <summary>CNWCItem: non-zero when the item is identified; zero draws the blue unidentified tint ahead of
+    /// <see cref="ItemUsable"/>. <c>CGuiQuickButton::SetButtonItem</c> tests it on both builds (Linux nm @0x6b1270
+    /// <c>item+0x1e0</c>, Windows rva 0x867760 <c>item+0x1c0</c>).</summary>
+    public static readonly int ItemIdentified = Field<int>("CNWCItem", "identified");
     /// <summary>CNWCItem: its active item properties, a count and an array of records. <c>CNWCItem::GetActiveProperty</c>
     /// bounds the index by the count and returns array + i * stride (Linux nm @0x7cbb40 <c>+0x214</c> / <c>+0x218</c>, Windows
     /// rva 0x83d580 <c>+0x1f4</c> / <c>+0x1f8</c>).</summary>

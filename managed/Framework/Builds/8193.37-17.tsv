@@ -613,6 +613,7 @@ offset	CNWCItem	possessor	0x284	0x264	# ItemPossessor
 offset	CNWCItem	inContainer	0x288	0x268	# ItemInContainer
 offset	CNWCItem	stackSize	0x2a4	0x284	# ItemStackSize
 offset	CNWCItem	usable	0x2a8	0x288	# ItemUsable
+offset	CNWCItem	identified	0x1e0	0x1c0	# ItemIdentified
 offset	CNWCItem	activePropertyCount	0x214	0x1f4	# ItemActivePropertyCount
 offset	CNWCItem	activeProperties	0x218	0x1f8	# ItemActiveProperties
 offset	CNWItemProperty	stride	0x30	0x30	# ItemPropertyStride

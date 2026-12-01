@@ -24,6 +24,8 @@ internal struct InvItem
     public bool CastSpell;
     /// <summary>The server's <c>CanUseItem</c> check refused this item for the player: drawn with a red tint and red equip highlights.</summary>
     public bool Unusable;
+    /// <summary>The item is not yet identified (<c>CNWCItem+0x1e0 == 0</c>): drawn with a blue tint (ahead of <see cref="Unusable"/>).</summary>
+    public bool Unidentified;
 }
 
 /// <summary>One equip slot of the vanilla panel: its policy id, label (the TLK's word at <c>StrRef</c>, else

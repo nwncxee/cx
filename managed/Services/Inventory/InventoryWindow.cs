@@ -755,6 +755,7 @@ internal sealed partial class InventoryWindow
                            or InvActKind.Drop or InvActKind.Take or InvActKind.Put)) return;
         uint oid = a.Kind == InvActKind.Merge ? a.Other : a.Oid;
         InvItem it = Info(oid);
+        if (a.Kind == InvActKind.Equip && it.Unusable) return;
         byte to = a.Kind switch
         {
             _ when a.X == AutoCell => AtNone,

@@ -127,21 +127,32 @@ internal sealed partial class InventoryWindow
         var icons = new InvIcon[32];
 
         w.Emit(under, over, gu, go, lu, lo, null, face, face, icons);
-        bool redBg = HasQuad(gu, 7f, 235f, red: true);
+        bool redBg = HasQuad(gu, 7f, 235f, 'r');
         check.Expect(redBg, "an unusable backpack item draws a red background behind its icon");
+
+        w.Model.Items[0].Unidentified = true;
+        under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear();
+        w.Emit(under, over, gu, go, lu, lo, null, face, face, icons);
+        bool blueBg = HasQuad(gu, 7f, 235f, 'b');
+        w.Model.Items[0].Unidentified = false;
+        check.Expect(blueBg, "an unidentified backpack item draws a blue background ahead of the unusable tint");
+
+        w.MarkPending(new InvAction(InvActKind.Equip, Sword, Mask: 0x10));   // not-an-offset: right-hand slot mask
+        w.ApplyPending();
+        check.Expect(!w.Info(Sword).Ghost, "attempting to equip an unusable item does not ghost or lock it");
 
         w.MouseButton(true, ButtonLeft, b.Cx(0), b.Cy(0), 0);
         w.MouseMove(b.SlotX("righthand"), b.SlotY("righthand"));
         under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear();
         w.Emit(under, over, gu, go, lu, lo, null, face, face, icons);
-        bool redSlot = HasQuad(over, b.SlotX("righthand"), b.SlotY("righthand"), red: true);
+        bool redSlot = HasQuad(over, b.SlotX("righthand"), b.SlotY("righthand"), 'r');
         w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
 
         w.MouseButton(true, ButtonLeft, b.Cx(2), b.Cy(0), 0);
         w.MouseMove(b.SlotX("head"), b.SlotY("head"));
         under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear();
         w.Emit(under, over, gu, go, lu, lo, null, face, face, icons);
-        bool greenSlot = HasQuad(over, b.SlotX("head"), b.SlotY("head"), red: false);
+        bool greenSlot = HasQuad(over, b.SlotX("head"), b.SlotY("head"), 'g');
         w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
         check.Expect(redSlot && greenSlot, $"dragging an unusable weapon tints its slot red, while a usable helm tints green (red {redSlot}, green {greenSlot})");
 
@@ -161,7 +172,7 @@ internal sealed partial class InventoryWindow
         finally { UiHost.Unregister(win); }
     }
 
-    private static bool HasQuad(VertexBatch b, float px, float py, bool red)
+    private static bool HasQuad(VertexBatch b, float px, float py, char channel)
     {
         ReadOnlySpan<float> v = b.AsSpan();
         const int Q = 6 * VertexBatch.Floats;
@@ -171,7 +182,9 @@ internal sealed partial class InventoryWindow
             float y0 = MathF.Min(v[q + 1], v[q + 2 * VertexBatch.Floats + 1]), y1 = MathF.Max(v[q + 1], v[q + 2 * VertexBatch.Floats + 1]);
             if (px < x0 || px > x1 || py < y0 || py > y1) continue;
             float r = v[q + 4], g = v[q + 5], bl = v[q + 6];
-            if (red ? r > 0.7f && g < 0.3f && bl < 0.3f : g > 0.5f && g > r) return true;
+            if (channel == 'r' ? r > 0.7f && g < 0.3f && bl < 0.3f
+              : channel == 'b' ? bl > 0.7f && r < 0.3f
+              : g > 0.5f && g > r) return true;
         }
         return false;
     }
