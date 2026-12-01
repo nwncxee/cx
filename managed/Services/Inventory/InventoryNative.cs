@@ -52,12 +52,12 @@ internal static unsafe class InventoryNative
     private static readonly uint[] _drop = new uint[InventoryModel.MaxItems];
     /// <summary><see cref="Fill"/>'s per-frame slot box ids and the ids the paper doll shows, in <see cref="InventoryModel.Slots"/> order.</summary>
     private static readonly uint[] _boxIds = new uint[InventoryModel.Slots.Length], _wornIds = new uint[InventoryModel.Slots.Length];
-    /// <summary>What <see cref="Fill"/> last saw of gold / weight / worn items: a change re-runs the stock label fill.</summary>
+    /// <summary>What <see cref="Fill"/> last saw of gold / weight / worn items (for change logging).</summary>
     private static long _statSig = long.MinValue;
     /// <summary>Order-independent digest of the backpack (ids, cells, stacks): the set's enumeration order moves on every
     /// add, so a slot-by-slot compare would bump <see cref="InventoryModel.Epoch"/> on every frame.</summary>
     private static ulong _bagSig;
-    private static bool _labelsStale = true;
+    private static readonly InventoryLabelState _labels = new();
     private const byte TypeCreature = 5, TypeItem = 6;   // not-an-offset: CGameObject type enum
     /// <summary><c>CNWCItem::ActivateRadialMenu</c> flags the stock widgets pass (§10): possessed, and possessed + equipped;
     /// a container's cell passes possessed for a bag, none (the ground menu) for a placeable.</summary>
@@ -88,7 +88,7 @@ internal static unsafe class InventoryNative
         _log = log;
         if (!SymbolMap.Require(log, "InventoryService", Needed)) return false;
         if (!EngineLayout.Require(log, "InventoryService", "CPanelInventory", "CPanelInvEquip", "CGuiLabel", "CNWCItem",
-                                  "CNWCCreature", "CNWBaseItem", "CNWRules", "CGameObject", "CNWCObject", "CGuiMan", "CHitInfo", "CPanelQuickBar", "CGuiInGame",
+                                  "CNWCCreature", "CNWCCreatureStats", "CNWBaseItem", "CNWRules", "CGameObject", "CNWCObject", "CGuiMan", "CHitInfo", "CPanelQuickBar", "CGuiInGame",
                                   "CGuiContainer", "CGuiPanel", "CGuiInvbox")) return false;
         _hooks.VisibleOrig = hooks.InstallInvSetInventoryVisible(&OnSetInventoryVisible);
         _hooks.ToggleOrig = hooks.InstallInvToggleDisplay(&OnToggleDisplay);
@@ -357,7 +357,7 @@ internal static unsafe class InventoryNative
     // ---- the per-frame copy ----
 
     /// <summary>Copy the player's inventory into <paramref name="m"/>. Render thread; allocates nothing (the label
-    /// re-read is cold, on a change of gold, weight or worn items only). The paper doll shows what <see cref="WornIds"/>
+    /// re-read is cold, on a change of AC, Strength, Expertise, creature or forced refresh). The paper doll shows what <see cref="WornIds"/>
     /// picks. A container's items reach the same <c>AddItem</c>; <see cref="EngineLayout.ItemInContainer"/> sends them away.</summary>
     public static void Fill(InventoryModel m)
     {
@@ -384,9 +384,12 @@ internal static unsafe class InventoryNative
         m.WeightTenths = c.CarriedWeight;
         if (sig != _statSig)
         {
-            _statSig = sig; _labelsStale = true;
+            _statSig = sig;
             _log?.Info($"[inv] worn/stat change gold={c.Gold} weight={c.CarriedWeight} chest=0x{worn[1]:x}");
         }
+        InventoryLabelKey labelKey = ReadLabelKey(pid, c);
+        if (_labels.Observe(in labelKey))
+            _log?.Info($"[inv] label inputs change ac={labelKey.ArmorClass} str={labelKey.Strength} exp={(labelKey.Expertise ? 1 : 0)}/{(labelKey.ImprovedExpertise ? 1 : 0)}");
 
         int n = 0, dropped = 0;
         ulong bag = 0;
@@ -597,20 +600,44 @@ internal static unsafe class InventoryNative
         return false;
     }
 
+    private static InventoryLabelKey ReadLabelKey(uint pid, CNWCCreature c)
+    {
+        CNWCCreatureStats stats = c.Stats;
+        bool hasStats = !stats.IsNull;
+        return new InventoryLabelKey(
+            pid,
+            hasStats,
+            hasStats ? stats.ArmorClass : (short)0,
+            hasStats ? stats.Strength : (byte)0,
+            c.Expertise != 0,
+            c.ImprovedExpertise != 0);
+    }
+
+    /// <summary>Mark the cached AC and max-weight labels stale so the next draw re-reads them.</summary>
+    public static void InvalidateLabels() => _labels.Invalidate();
+
+    /// <summary>Clear remembered label inputs (e.g. on module unload or relog).</summary>
+    public static void ResetLabels() => _labels.Reset();
+
     /// <summary>Run the stock <c>SetCharacterData</c> on the (never shown) player panel and read back its AC and
-    /// max-weight labels -- the engine's own text, TLK and <c>encumbrance.2da</c> included. Cold: on open, and when
-    /// <see cref="Fill"/> saw gold, weight or worn items change.</summary>
+    /// max-weight labels -- the engine's own text, TLK and <c>encumbrance.2da</c> included. Cold: on open, refresh,
+    /// and when <see cref="Fill"/> saw AC, Strength, Expertise or the creature change.</summary>
     public static void RefreshLabels(InventoryModel m, bool force = false)
     {
-        if (!force && !_labelsStale) return;
-        _labelsStale = false;
+        if (!force && !_labels.Stale) return;
         IntPtr panel = MyPanel();
         uint pid = PlayerId();
-        if (panel == IntPtr.Zero || pid == InventoryModel.Invalid || Creature(pid) == IntPtr.Zero) return;
+        IntPtr cre = Creature(pid);
+        if (panel == IntPtr.Zero || cre == IntPtr.Zero)
+        {
+            if (force) _labels.Invalidate();
+            return;
+        }
         var p = new CPanelInventory(panel);
         p.InvSetCharacterData(pid);
         m.ArmorClass = Label(p.EquipPanel.AcLabel);
         m.MaxWeight = Label(p.MaxWeightLabel);
+        _labels.Synced(ReadLabelKey(pid, new CNWCCreature(cre)));
     }
 
     /// <summary>The item's display name as the stock panel builds it (<c>CNWCItem::GetName(1)</c>, §3.4: the custom name

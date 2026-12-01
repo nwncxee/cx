@@ -601,6 +601,10 @@ offset	CPanelQuickBar	sendGate	0x72a0	0x6518	# QuickbarSendGate
 offset	CGuiObject	flags	0x8	0x8	# GuiObjectFlags
 offset	CGuiButton	normalAnim	0xe0	0xc0	# ButtonNormalAnim
 offset	CNWCCreature	carriedWeight	0x2ac	0x28c	# CreatureCarriedWeight
+offset	CNWCCreatureStats	armorClass	0x8c	0x8c	# StatsArmorClass
+offset	CNWCCreatureStats	strength	0x70	0x70	# StatsStrength
+offset	CNWCCreature	expertise	0x27c	0x25c	# CreatureExpertise
+offset	CNWCCreature	improvedExpertise	0x280	0x260	# CreatureImprovedExpertise
 offset	CNWCItem	baseItem	0x40	0x40	# ItemBaseItem
 offset	CNWCItem	ghost	0x260	0x240	# ItemGhost
 offset	CNWCItem	equipSlot	0x26c	0x24c	# ItemEquipSlot

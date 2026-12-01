@@ -355,6 +355,20 @@ public static unsafe partial class EngineLayout
     /// 0x7b3f30). The max comes from <c>encumbrance.2da</c> column "Normal" at row = STR, not from the creature.
     /// </summary>
     public static readonly int CreatureCarriedWeight = Field<int>("CNWCCreature", "carriedWeight");
+    /// <summary>CNWCCreatureStats: server-streamed armor class (<c>short</c>, <c>+0x8c</c> on both builds),
+    /// returned directly by <c>CNWCCreatureStats::GetArmorClass(0)</c> (Linux nm @0x750ee0, Windows rva 0x7ef9c0)
+    /// and updated live by <c>HandleServerToPlayerUpdate_PlayerInfo</c>.</summary>
+    public static readonly int StatsArmorClass = Field<short>("CNWCCreatureStats", "armorClass");
+    /// <summary>CNWCCreatureStats: current Strength score (<c>byte</c>, <c>+0x70</c> on both builds), read by
+    /// <c>CPanelInventory::SetCharacterData</c> (Linux nm @0x68d810, Windows rva 0x856fa0) to index
+    /// <c>encumbrance.2da</c> column "Normal" for the max-weight label.</summary>
+    public static readonly int StatsStrength = Field<byte>("CNWCCreatureStats", "strength");
+    /// <summary>CNWCCreature: non-zero while Expertise combat mode is active (Linux <c>+0x27c</c>, Windows <c>+0x25c</c>),
+    /// tested by <c>CNWCCreatureStats::GetCombatModeACModifier</c> (Linux nm @0x74d930, Windows rva 0x7f1ed0).</summary>
+    public static readonly int CreatureExpertise = Field<int>("CNWCCreature", "expertise");
+    /// <summary>CNWCCreature: non-zero while Improved Expertise combat mode is active (Linux <c>+0x280</c>, Windows <c>+0x260</c>),
+    /// tested by <c>CNWCCreatureStats::GetCombatModeACModifier</c> (Linux nm @0x74d930, Windows rva 0x7f1ed0).</summary>
+    public static readonly int CreatureImprovedExpertise = Field<int>("CNWCCreature", "improvedExpertise");
     /// <summary>CNWCItem: the base item id -- the index into <see cref="SymbolMap.GetBaseItem"/>'s array,
     /// and the same field on BOTH builds, because it sits below the class's divergence. Read by
     /// <c>CNWCItem::GetName</c> (Linux nm @0x7ce810, Windows rva 0x83d8a0) among others. Gold is base item 76;
