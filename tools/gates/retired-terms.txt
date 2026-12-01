@@ -6,8 +6,8 @@
 #   exception regex  optional: a line that ALSO matches this is allowed, because the words mean
 #                    something that is still real. Use it to disambiguate, not to grandfather drift.
 #
-# Not scanned: this file, docs/adr/ and docs/handoff/ (dated records of what was decided or handed over,
-# which have to keep saying what was true then), and tools/.
+# Not scanned: this file, docs/adr/, docs/handoff/ and docs/post-mortems/ (dated records of what was
+# decided, handed over or happened, which have to keep saying what was true then), and tools/.
 
 clustered forward\+	CX-188
 alloy\.scenedb	CX-198
