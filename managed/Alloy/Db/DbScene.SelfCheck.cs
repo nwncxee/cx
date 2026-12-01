@@ -423,11 +423,15 @@ internal static unsafe class DbSceneSelfCheck
         check.Expect(DbScene.MemberCount(scene) == 2 && m[0] == c && m[1] == a,
                      "a leave removes the member and keeps the rest in order");
         DbScene.AddHighlight(scene, a, new Vector3(1f, 0.5f, 0.25f));
+        DbScene.AddHighlight(scene, c, new Vector3(0.25f, 0.25f, 1f));
         DbScene.AddHighlight(scene, a, new Vector3(0f, 1f, 0f));
-        check.Expect(SceneFeed.HighlightCount(scene) == 1,
+        check.Expect(SceneFeed.HighlightCount(scene) == 2,
                      "re-highlighting an object replaces its colour instead of listing it twice");
         SceneFeed.HighlightAt(scene, 0, out DbId hobj, out Vector3 hcol);
-        check.Expect(hobj == a && Near1(hcol.Y, 1f), "the highlight carries the LAST colour set");
+        SceneFeed.HighlightAt(scene, 1, out DbId hobj1, out _);
+        check.Expect(hobj == a && Near1(hcol.Y, 1f) && hobj1 == c,
+                     "re-highlighting updates the colour in place without demoting the object behind later entries");
+        DbScene.RemoveHighlight(scene, c);
         DbScene.Leave(scene, a);
         check.Expect(SceneFeed.HighlightCount(scene) == 0, "leaving the scene drops the object's highlight too");
         // Highlighted by a scene it is not a member of: the leave of its own scene never reaches this list.

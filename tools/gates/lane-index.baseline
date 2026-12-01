@@ -1,12 +1,9 @@
 12 managed/Alloy/AlloyRenderer.Acoustic.cs
 5 managed/Alloy/AlloyRenderer.Batches.cs
-2 managed/Alloy/AlloyRenderer.VkPasses.cs
 1 managed/Alloy/Core/SkyMath.cs
 1 managed/Alloy/Core/SkyMath.SelfCheck.cs
 1 managed/Alloy/CreatureParity.cs
-5 managed/Alloy/Db/DbAnim.Dyn.cs
 1 managed/Alloy/Db/DbAnim.Pose.cs
-1 managed/Alloy/Db/DbAnim.Runs.cs
 1 managed/Alloy/Db/DbAnim.SelfCheck.Skin.cs
 6 managed/Alloy/Db/DbAnim.Weave.cs
 3 managed/Alloy/Db/DbEmitterChannels.cs
@@ -19,10 +16,9 @@
 14 managed/Alloy/Db/MeshArena.Host.cs
 2 managed/Alloy/Db/PartTree.cs
 7 managed/Alloy/Db/PltColors.cs
-5 managed/Alloy/Db/PltImage.cs
 4 managed/Alloy/Db/PltVerify.cs
 1 managed/Alloy/Db/SceneDb.cs
-2 managed/Alloy/Db/TexCoverage.cs
+1 managed/Alloy/Db/TexCoverage.cs
 4 managed/Alloy/Db/TextFontBake.cs
 1 managed/Alloy/Db/TextObjects.SelfCheck.cs
 8 managed/Alloy/Db/TextQuads.cs
@@ -44,7 +40,6 @@
 2 managed/Alloy/Golden/GpuGolden.ShadingParity.Fixture.cs
 6 managed/Alloy/Golden/GpuGolden.Ssr.SelfCheck.cs
 2 managed/Alloy/Golden/GpuGolden.WetApprovedExamples.SelfCheck.cs
-9 managed/Alloy/Highlight.Vk.cs
 2 managed/Alloy/Mdl/MdlAscii.cs
 4 managed/Alloy/Mdl/MdlBinaryPayload.cs
 15 managed/Alloy/Mdl/MdlPost.cs
@@ -76,7 +71,6 @@
 1 managed/Alloy/Physics/DanglyRig.SelfCheck.cs
 13 managed/Alloy/Physics/DanglySelfCheck.cs
 1 managed/Alloy/RasterReader.cs
-2 managed/Alloy/RasterReader.Decode.cs
 2 managed/Alloy/Scene/AlloyRenderer.Casters.cs
 6 managed/Alloy/Scene/AlloyRenderer.Db.cs
 5 managed/Alloy/Scene/AlloyRenderer.DbStage.cs

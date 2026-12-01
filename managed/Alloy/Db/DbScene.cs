@@ -242,14 +242,16 @@ public static unsafe class DbScene
     }
 
     /// <summary>Highlight <paramref name="obj"/> in <paramref name="colour"/> (<c>AddHighlightGob</c>): one
-    /// entry per object, the colour replaced when the game re-adds it.</summary>
+    /// entry per object, updating the colour in place so a re-highlight keeps its list position.</summary>
     public static void AddHighlight(DbId scene, DbId obj, Vector3 colour)
     {
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.Objects.Valid(obj)) return;
         int i = scene.Index;
         DbList hl = SceneDb.SceneHighlights[i] ??= new DbList();
-        hl.Remove(obj);
-        hl.Add(obj, new Vector4(colour, 1f), withAux: true);
+        var aux = new Vector4(colour, 1f);
+        int at = hl.IndexOf(obj);
+        if (at >= 0) hl.SetAux(at, aux);
+        else hl.Add(obj, aux, withAux: true);
         SceneDb.TouchScene(scene, Dirty.Material);
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Engine;
 using CX.Framework;
@@ -18,12 +19,12 @@ namespace CX.Alloy;
 internal static unsafe partial class Highlight
 {
 
-    /// <summary>Ceilings: highlighted ROOT gobs per frame, and (roots + attached children) in total.
-    /// Roots beyond the cap take the glow instead of silently vanishing.
-    /// ponytail: the per-draw match below is a linear scan over these targets; if a census ever shows
-    /// hundreds of simultaneous highlights mattering, swap it for a fixed-size open-addressed table.</summary>
-    internal const int MaxHlRoots = 128;
-    private const int MaxHlTargets = 256;
+    /// <summary>Ceiling of simultaneous highlighted ROOT gobs per frame; roots beyond it take the glow instead
+    /// of silently vanishing. Sized well above a crowded area's Tab highlight-all.</summary>
+    internal const int MaxHlRoots = 1024;
+
+    /// <summary>Maximum attachment depth walked from a highlighted root; cycle guard matching <c>Gob::GetAttachedGobs</c>.</summary>
+    private const int MaxAttachDepth = 16;
 
     /// <summary>The highlight CHANNELS as <c>CNWCAnimBase</c> lays them out: active flag at +0x9c[ch], colour
     /// at +0x60[ch] (12 bytes), "also add a glow gob" at +0xb0[ch], the winner's gob at +0xc8, and
@@ -64,6 +65,20 @@ internal static unsafe partial class Highlight
     /// boot's log cannot be read as a real ceiling hit or a real leak.</summary>
     private static string OnPurpose => Facade.InSelfCheck ? " [self-check, on purpose]" : "";
 
+    /// <summary>Decide how <c>CNWCAnimBase::RefreshHilite</c>'s channel arrays affect the outline claim. Returns
+    /// false when the winning channel has glow off, because the engine returns early without touching the scene list.</summary>
+    internal static bool ClaimDecision(ReadOnlySpan<int> active, ReadOnlySpan<int> glow, int channels, out int win, out bool claim)
+    {
+        win = -1;
+        int n = Math.Min(Math.Min(active.Length, glow.Length), HiliteChannels);
+        for (int c = 0; c < n && win < 0; c++)
+            if (active[c] != 0) win = c;
+        if (win < 0) { claim = false; return true; }
+        if (glow[win] == 0) { claim = false; return false; }
+        claim = (channels & (1 << win)) != 0;
+        return true;
+    }
+
     /// <summary><c>CNWCAnimBase::RefreshHilite</c>, after the original. The engine has just recomputed the
     /// winning channel and published (or withdrawn) the gob, so this reads the result instead of predicting
     /// it -- no duplicated priority rule to drift.</summary>
@@ -78,16 +93,12 @@ internal static unsafe partial class Highlight
         // takes the same branch), so "fired, published no gob" has to be distinguishable from "never fired".
         if (HlDiag) _log?.Info($"[hldiag] enter animBase={animBase:x} gob={gob:x}");
         if (gob == IntPtr.Zero) return;
-        int win = -1;
         Span<int> active = anim.HiliteActive, glow = anim.HiliteGlow;
-        for (int c = 0; c < HiliteChannels && win < 0; c++)
-            if (active[c] != 0) win = c;
-        // Claimed only when the winner is ours AND the engine would publish a gob for it at all.
-        bool claim = win >= 0 && (HlChannels & (1 << win)) != 0 && glow[win] != 0;
-        SetClaim(gob, claim);
+        bool update = ClaimDecision(active, glow, HlChannels, out int win, out bool claim);
+        if (update) SetClaim(gob, claim);
         if (HlDiag)
             _log?.Info($"[hldiag] gob={gob:x} channel={win} glow={(win >= 0 ? glow[win] : 0)}"
-                       + $" -> {(claim ? "OWNED outline" : "engine glow")}, {Stats()}");
+                       + $" -> {(!update ? "unchanged" : claim ? "OWNED outline" : "engine glow")}, {Stats()}");
     }
 
     internal static RefreshHiliteFn _origRefreshHilite;
@@ -184,19 +195,15 @@ internal static unsafe partial class Highlight
         return shell != 0 && Claimed(shell);
     }
 
-    /// <summary>The highlighted root's attached children, in the shape <c>Gob::GetAttachedGobs</c> hands
-    /// back. Attachment is a field ON THE CHILD, so this is one walk of the object table per highlighted
-    /// root -- cold (only while something is highlighted) and allocation-free.</summary>
-    private static int DbAttached(DbId root, byte rootIndex, IntPtr* targets, byte* targetRoot, int nT)
+    /// <summary>Does attached child <paramref name="o"/> inherit its parent's highlight? Grafted body pieces are
+    /// part of the parent gob in vanilla and always inherit; separate riders follow <c>Scene::DoHighlightGob</c>
+    /// (propagate-highlight on and not an effect-classified model).</summary>
+    internal static bool IncludeAttached(int o)
     {
-        for (int o = 1; o < SceneDb.Objects.High && nT < MaxHlTargets; o++)
-        {
-            if (!SceneDb.Objects.LiveAt(o) || SceneDb.ObjAttachTo[o] != root) continue;
-            if ((SceneDb.ObjSeamFlags[o] & (uint)SeamFlag.PropagateHighlight) == 0) continue;
-            targetRoot[nT] = rootIndex;
-            targets[nT++] = (IntPtr)SceneDb.Objects.IdAt(o).Value;
-        }
-        return nT;
+        if (DbAnim.Grafted(o)) return true;
+        if ((SceneDb.ObjSeamFlags[o] & (uint)SeamFlag.PropagateHighlight) == 0) return false;
+        ModelDef? m = SceneDb.ObjModel[o];
+        return m == null || (m.Classification & HitTest.ClassEffect) == 0;
     }
 
     /// <summary><c>/alloy hldiag 1</c>: name the winning channel and the verdict every time a highlight
