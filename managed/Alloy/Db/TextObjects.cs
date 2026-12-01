@@ -144,7 +144,7 @@ public sealed class TextLine
 /// <summary>The caret, the port of the engine's <c>CCaret</c> at <c>StringGob+0x4d8</c>.</summary>
 public struct TextCaret
 {
-    /// <summary>The caret's glyph, one byte (the engine keeps a 1-char string there).</summary>
+    /// <summary>The caret's glyph index, one byte (the engine keeps a 1-char string there; default 0).</summary>
     public byte Glyph;
     public int Line, Column;
     /// <summary>Pen offset of the caret inside its line, GUI units (the engine's <c>CAurFont::UpdateCaret</c> result).</summary>
@@ -411,7 +411,7 @@ public static class TextObjects
         d.AlignH = d.AlignV = 0f;
         ResetBlock(d.InfoBuf);
         d.SeenW = 0f; d.SeenH = d.MaxHeight; d.SeenMargin = 0f;
-        d.Caret = default; d.Caret.Glyph = (byte)'_';
+        d.Caret = default;
         d.CaretVisible = false;
         d.CaretR = 0.5f; d.CaretG = 1f; d.CaretB = 1f;
         d.SelAnchor = -1;

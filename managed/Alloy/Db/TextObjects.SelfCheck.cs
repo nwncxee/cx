@@ -82,6 +82,7 @@ public static class TextObjectsSelfCheck
         Alignment(check);
         Publication(check);
         Caret(check);
+        CaretGlyphAndTtfSlot(check);
         ListRowClick(check);
         Scrolling(check);
         ChangeDriven(check);
@@ -298,6 +299,83 @@ public static class TextObjectsSelfCheck
         c.Expect(Near(TextObjects.CaretAlpha(1000), 1f), "with a one-second period");
     }
 
+    /// <summary>Caret glyph slot 0 and TTF slot-0 mapping against <c>StringGob::StringGob</c> and
+    /// <c>CAurTextureBasic::LoadFromTTF</c> (Linux @0x4875b0, Windows rva 0xec200).</summary>
+    private static void CaretGlyphAndTtfSlot(Checker c)
+    {
+        TextFont f = Synthetic();
+        f.UlU[0] = 0.01f; f.LrU[0] = 0.03f;
+        f.UlU['_'] = 0.50f; f.LrU['_'] = 0.60f;
+        f.UlU['*'] = 0.20f; f.LrU['*'] = 0.28f;
+
+        DbId id = TextObjects.Create(default, 1);
+        TextDoc? d = TextObjects.Of(id);
+        if (d == null) { c.Expect(false, "the caret text record could not be made"); return; }
+        c.Expect(d.Caret.Glyph == 0,
+          "a newly created text doc defaults its caret to glyph 0 (StringGob::StringGob empty string)");
+
+        d.Font = f;
+        d.MaxHeight = 1.00f;
+        d.CaretVisible = true;
+        d.Caret.Line = 0; d.Caret.Column = 0; d.Caret.X = 0f;
+        TextObjects.Relayout(d);
+        TextQuads.Build(d);
+        c.Expect(d.CaretRun >= 0, "an empty box draws a caret on its post-loop path");
+        if (d.CaretRun >= 0)
+        {
+            int cv = d.Runs[d.CaretRun].First * TextQuads.VertFloats;
+            c.Expect(Near(d.Quads[cv + 3], 0.01f) && Near(d.Quads[cv + TextQuads.VertFloats + 3], 0.03f),
+              "the empty-box caret quad samples slot 0 rather than underscore");
+        }
+
+        Put(d, "ab");
+        d.Caret.Line = 0; d.Caret.Column = 2;
+        TextObjects.UpdateCaret(d, 0, 1e6f, false);
+        TextObjects.Relayout(d);
+        d.QuadsStale = true;
+        TextQuads.Build(d);
+        c.Expect(d.CaretRun >= 0, "a populated box emits a caret run");
+        if (d.CaretRun >= 0)
+        {
+            int cv = d.Runs[d.CaretRun].First * TextQuads.VertFloats;
+            c.Expect(Near(d.Quads[cv + 3], 0.01f) && Near(d.Quads[cv + TextQuads.VertFloats + 3], 0.03f),
+              "the inline caret quad samples slot 0 rather than underscore");
+        }
+
+        var pw = new TextFont { Name = "cx-selfcheck-pw" };
+        TextFonts.Mask(pw, f, (byte)'*');
+        d.Font = pw;
+        d.QuadsStale = true;
+        TextQuads.Build(d);
+        c.Expect(Near(d.Quads[3], 0.20f) && Near(d.Quads[TextQuads.VertFloats + 3], 0.28f),
+          "password masking replaces text glyphs with the mask glyph");
+        if (d.CaretRun >= 0)
+        {
+            int cv = d.Runs[d.CaretRun].First * TextQuads.VertFloats;
+            c.Expect(Near(d.Quads[cv + 3], 0.01f) && Near(d.Quads[cv + TextQuads.VertFloats + 3], 0.03f),
+              "and keeps slot 0 unmasked so the caret stays a vertical bar");
+        }
+        TextObjects.Destroy(id);
+
+        c.Expect(TextFontLoad.TtfSlotSource(0) == 0x7c, "TTF slot 0 copies packed glyph 0x7c ('|')");
+        c.Expect(TextFontLoad.TtfSlotSource(1) == 1 && TextFontLoad.TtfSlotSource('A') == 'A'
+                 && TextFontLoad.TtfSlotSource('|') == '|',
+          "every non-zero TTF slot reads its own packed glyph");
+
+        var packed = new TextFontLoad.Packed[256];
+        packed[0] = new TextFontLoad.Packed(10, 4, 24, 18, 0f, -12f, 14f, 14f, 2f);
+        packed['|'] = new TextFontLoad.Packed(100, 4, 102, 18, 1f, -12f, 4f, 3f, 2f);
+        var tf = new TextFont { Name = "ttf-caret", Ttf = true, FontHeight = 0.14f, Epoch = 1 };
+        TextFontLoad.Packed s0 = packed[TextFontLoad.TtfSlotSource(0)];
+        TextFontLoad.GlyphCoords(s0, 256, 32, 12, 14f,
+            out tf.UlU[0], out tf.UlV[0], out tf.UlZ[0], out tf.LrU[0], out tf.LrV[0], out tf.LrZ[0]);
+        TextFontLoad.Metrics(tf, 256, 12, 1f);
+        c.Expect(Near(tf.UlU[0], 99.5f / 256f) && Near(tf.LrU[0], 103.5f / 256f),
+          "TTF slot 0 carries the packed coordinates of '|', not codepoint 0");
+        c.Expect(Near(tf.CaretIndent, -0.00996f),
+          "TTF caretindent derives from '|''s narrow width rather than a wide .notdef box");
+    }
+
     /// <summary>The click that picks a list ROW. A GUI list is ONE text gob whose rows are its LINES, and the
     /// game answers a click on the list control by handing <c>StringGob::MoveCaretTo</c> @0x4926d0 the hit
     /// point IN WORLD SPACE -- the slot's first statement is the transform into the string's frame. Taking the
@@ -471,6 +549,24 @@ public static class TextObjectsSelfCheck
         h.QuadsStale = true;
         TextQuads.Build(h);
         c.Expect(h.SelRun == -1, "an unfocused box draws no selection");
+
+        c.Expect(EditSelect.BackspaceKey(false) == 0x87,
+          "Linux CGuiEdit::HandleKeyPress expects 0x87 for Backspace");
+        c.Expect(EditSelect.BackspaceKey(true) == 0x08,
+          "Windows CGuiEdit::HandleKeyPress expects 0x08 for Backspace");
+        h.SelAnchor = 1;
+        c.Expect(!EditSelect.ClearCollapsedAnchor(h) && h.SelAnchor == 1,
+          "a non-empty selection survives collapsed-anchor cleanup");
+        h.SelAnchor = 3;
+        h.QuadsStale = false;
+        c.Expect(EditSelect.ClearCollapsedAnchor(h) && h.SelAnchor == -1 && h.QuadsStale,
+          "a collapsed anchor at the caret clears and marks quads stale");
+        c.Expect(!EditSelect.ClearCollapsedAnchor(h) && h.SelAnchor == -1,
+          "clearing with no anchor is a no-op");
+        h.Caret.Column = 4;
+        h.SelAnchor = 99;
+        c.Expect(EditSelect.ClearCollapsedAnchor(h) && h.SelAnchor == -1,
+          "an anchor past the text end clamped onto the caret also clears");
     }
 
     private static void Golden(Checker c)
