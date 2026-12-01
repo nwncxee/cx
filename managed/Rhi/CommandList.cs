@@ -91,17 +91,44 @@ public readonly record struct DofCmd(ImageId Color, ImageId Depth, ImageId Outpu
 /// submit (false: it was refused, or the device went away first).</summary>
 public readonly record struct WhenDoneCall(Action<int, bool> Fn, int Arg);
 
-/// <summary>One pass's recorded commands: an 8-byte opcode word and a fixed record per command, spans copied in
-/// after it, in one reused byte arena. Recording allocates nothing once the arena reaches the pass's high water;
-/// a growth logs. With <see cref="Immediate"/> set, each command is submitted as it is recorded -- the A/B for a
-/// migrated pass.</summary>
-public sealed class CommandList
+/// <summary>P/Invoke bindings for the Verus-verified command-arena state machine in <c>cxrs</c>.</summary>
+internal static class CommandArenaNative
 {
-    /// <summary>Every record starts on this boundary, so a record read in place is aligned.</summary>
-    private const int Align = 8;
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ReservePlan
+    {
+        public byte Ok, Grew, Pad0, Pad1;
+        public int WriteOff, NewCap, NewLen;
+    }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PendingSpan
+    {
+        public int Start, Len;
+    }
+
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_cmd_arena_new(nuint initialBytes);
+    [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_free(IntPtr a);
+    [DllImport("cxrs")] internal static extern byte cxrs_cmd_arena_reserve(IntPtr a, nuint bytes, out ReservePlan plan);
+    [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_take_pending(IntPtr a, out PendingSpan span);
+    [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_reset(IntPtr a);
+    [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_set_faulted(IntPtr a, byte v);
+    [DllImport("cxrs")] internal static extern int cxrs_cmd_arena_len(IntPtr a);
+    [DllImport("cxrs")] internal static extern int cxrs_cmd_arena_cap(IntPtr a);
+    [DllImport("cxrs")] internal static extern int cxrs_cmd_arena_growths(IntPtr a);
+    [DllImport("cxrs")] internal static extern byte cxrs_cmd_arena_faulted(IntPtr a);
+    [DllImport("cxrs")] internal static extern byte cxrs_cmd_check_push_constants(int offset, int len, int maxBytes);
+    [DllImport("cxrs")] internal static extern byte cxrs_cmd_check_multi_draw(int n0, int n1, int n2);
+    [DllImport("cxrs")] internal static extern long cxrs_cmd_reader_step(nuint at, nuint bytes, nuint total);
+}
+
+/// <summary>One pass's recorded commands: an 8-byte opcode word and a fixed record per command, spans copied in
+/// after it, in one reused byte arena backed by the Verus-verified Rust arena state machine. Recording allocates
+/// nothing once the arena reaches the pass's high water; a growth logs.</summary>
+public sealed class CommandList : IDisposable
+{
+    private IntPtr _arena;
     private byte[] _buf;
-    private int _len, _sent;
     private readonly string _name;
     private readonly byte[] _nameZ;
     private readonly ExtenderLog? _log;
@@ -117,10 +144,14 @@ public sealed class CommandList
 
     /// <summary>An immediate submit was refused since the last <see cref="Reset"/>; later commands are not
     /// submitted, and the pass sits out.</summary>
-    public bool Faulted { get; private set; }
+    public bool Faulted
+    {
+        get => CommandArenaNative.cxrs_cmd_arena_faulted(_arena) != 0;
+        private set => CommandArenaNative.cxrs_cmd_arena_set_faulted(_arena, value ? (byte)1 : (byte)0);
+    }
 
     /// <summary>Times the arena grew; each is one allocation and one log line.</summary>
-    public int Growths { get; private set; }
+    public int Growths => CommandArenaNative.cxrs_cmd_arena_growths(_arena);
 
     /// <summary>The list's name, as a log line says it.</summary>
     public string Name => _name;
@@ -129,14 +160,32 @@ public sealed class CommandList
     public ReadOnlySpan<byte> NameUtf8 => _nameZ;
 
     /// <summary>Bytes recorded since the last <see cref="Reset"/>.</summary>
-    public int Length => _len;
+    public int Length => CommandArenaNative.cxrs_cmd_arena_len(_arena);
 
     public CommandList(string name, int bytes = 4096, ExtenderLog? log = null)
     {
         _name = name;
         _nameZ = Encoding.UTF8.GetBytes(name + "\0");
         _log = log;
-        _buf = new byte[Math.Max(Align, bytes)];
+        _arena = CommandArenaNative.cxrs_cmd_arena_new((nuint)Math.Max(0, bytes));
+        _buf = new byte[CommandArenaNative.cxrs_cmd_arena_cap(_arena)];
+    }
+
+    ~CommandList() => ReleaseNative();
+
+    /// <summary>Release the underlying verified arena state.</summary>
+    public void Dispose()
+    {
+        ReleaseNative();
+        GC.SuppressFinalize(this);
+    }
+
+    private void ReleaseNative()
+    {
+        IntPtr p = _arena;
+        if (p == IntPtr.Zero) return;
+        _arena = IntPtr.Zero;
+        CommandArenaNative.cxrs_cmd_arena_free(p);
     }
 
     /// <summary>Every command <paramref name="other"/> recorded since its reset, copied in after this list's own: a
@@ -144,15 +193,16 @@ public sealed class CommandList
     public void Append(CommandList other)
     {
         other.TakeWhenDone(_whenDone);
-        if (other._len == 0) return;
-        other._buf.AsSpan(0, other._len).CopyTo(Reserve(other._len));
+        int otherLen = other.Length;
+        if (otherLen == 0) return;
+        other._buf.AsSpan(0, otherLen).CopyTo(Reserve(otherLen));
         Sent();
     }
 
     /// <summary>Forget every recorded command; the arena stays. Work no submit took is told it never ran.</summary>
     public void Reset()
     {
-        _len = 0; _sent = 0; Faulted = false;
+        CommandArenaNative.cxrs_cmd_arena_reset(_arena);
         int n = _whenDone.Count;
         for (int i = 0; i < n; i++) _whenDone[i].Fn(_whenDone[i].Arg, false);
         _whenDone.RemoveRange(0, n);
@@ -174,9 +224,8 @@ public sealed class CommandList
     /// <summary>The commands recorded since the last call, for a device to execute. Each command is handed out once.</summary>
     public CommandReader TakePending()
     {
-        var r = new CommandReader(_buf.AsSpan(_sent, _len - _sent));
-        _sent = _len;
-        return r;
+        CommandArenaNative.cxrs_cmd_arena_take_pending(_arena, out var span);
+        return new CommandReader(_buf.AsSpan(span.Start, span.Len));
     }
 
     public void BeginRenderPass(in RenderPassDesc d)
@@ -212,7 +261,7 @@ public sealed class CommandList
     /// Refused past <see cref="Rhi.PushConstants.Bytes"/>: larger per-draw data belongs in a buffer the draw indexes.</summary>
     public void PushConstants(int offset, ReadOnlySpan<byte> data)
     {
-        if (offset < 0 || (offset & 3) != 0 || (data.Length & 3) != 0 || data.Length > Rhi.PushConstants.Bytes - offset)
+        if (CommandArenaNative.cxrs_cmd_check_push_constants(offset, data.Length, Rhi.PushConstants.Bytes) == 0)
         {
             _log?.Always($"CommandList {_name}: REFUSED {data.Length} push-constant bytes at {offset}, past the "
                        + $"{Rhi.PushConstants.Bytes}-byte block or off a word -- the pass draws with stale constants");
@@ -257,7 +306,7 @@ public sealed class CommandList
     /// of one arena draws with. The spans are copied; a length mismatch is refused.</summary>
     public void DrawIndexedMulti(ReadOnlySpan<int> indices, ReadOnlySpan<int> firstIndices, ReadOnlySpan<int> baseVertices)
     {
-        if (indices.Length != firstIndices.Length || indices.Length != baseVertices.Length)
+        if (CommandArenaNative.cxrs_cmd_check_multi_draw(indices.Length, firstIndices.Length, baseVertices.Length) == 0)
         {
             _log?.Always($"CommandList {_name}: REFUSED a multi-draw of {indices.Length}/{firstIndices.Length}/"
                        + $"{baseVertices.Length} -- the three spans are one per draw");
@@ -350,17 +399,14 @@ public sealed class CommandList
 
     private Span<byte> Reserve(int bytes)
     {
-        int padded = (bytes + Align - 1) & ~(Align - 1);
-        if (!Bounds.Inside(_len, padded, _buf.Length))
+        if (bytes < 0 || CommandArenaNative.cxrs_cmd_arena_reserve(_arena, (nuint)bytes, out var plan) == 0)
+            throw new InvalidOperationException($"CommandList {_name}: arena overflow reserving {bytes} bytes");
+        if (plan.Grew != 0)
         {
-            int size = Math.Max(_buf.Length * 2, _len + padded);
-            Array.Resize(ref _buf, size);
-            Growths++;
-            _log?.Always($"CommandList {_name}: arena grew to {size} bytes -- one allocation, size the list for its high water");
+            Array.Resize(ref _buf, plan.NewCap);
+            _log?.Always($"CommandList {_name}: arena grew to {plan.NewCap} bytes -- one allocation, size the list for its high water");
         }
-        Span<byte> s = _buf.AsSpan(_len, bytes);
-        _len += padded;
-        return s;
+        return _buf.AsSpan(plan.WriteOff, bytes);
     }
 
     private void Sent()
@@ -404,5 +450,10 @@ public ref struct CommandReader
         return s;
     }
 
-    private void Skip(int bytes) => _at += (bytes + Align - 1) & ~(Align - 1);
+    private void Skip(int bytes)
+    {
+        long next = CommandArenaNative.cxrs_cmd_reader_step((nuint)_at, (nuint)bytes, (nuint)_b.Length);
+        if (next < 0) throw new InvalidOperationException($"CommandReader: truncated command stream at {_at} (+{bytes} of {_b.Length})");
+        _at = (int)next;
+    }
 }

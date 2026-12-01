@@ -52,21 +52,25 @@ public sealed unsafe class AtlasSheet
     public bool TryFace(string typeface, float px, out GlyphAtlas face) => _faces.TryGetValue((typeface, px), out face!);
     public int FaceCount => _faces.Count;
 
-    /// <summary>Row-shelf packer over a <see cref="Side"/>² square. Pure: the headless self-check drives it with
-    /// synthetic boxes and the bake drives it with measured glyph boxes.</summary>
+    /// <summary>Row-shelf packer over a <see cref="Side"/>² square, backed by the Verus-verified Rust packer
+    /// proving in-bounds and padded-disjoint placement.</summary>
     internal struct Shelf
     {
-        private readonly int _side;
-        private int _x, _y, _rowH;
-        public Shelf(int side) { _side = side; _x = 0; _y = 0; _rowH = 0; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePacker { public int Side, Pad, X, Y, RowH; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativePlace { public byte Ok, Pad0, Pad1, Pad2; public int X, Y; }
+
+        [DllImport("cxrs")] private static extern byte cxrs_shelf_init(int side, int pad, out NativePacker p);
+        [DllImport("cxrs")] private static extern byte cxrs_shelf_try_place(ref NativePacker p, int w, int h, out NativePlace r);
+
+        private NativePacker _p;
+        public Shelf(int side) { cxrs_shelf_init(side, Pad, out _p); }
         public bool TryPlace(int w, int h, out int x, out int y)
         {
-            if (_x + w > _side) { _x = 0; _y += _rowH + Pad; _rowH = 0; }
-            x = _x; y = _y;
-            if (w > _side || _y + h > _side) return false;
-            _x += w + Pad;
-            if (h > _rowH) _rowH = h;
-            return true;
+            byte ok = cxrs_shelf_try_place(ref _p, w, h, out var r);
+            x = r.X; y = r.Y;
+            return ok != 0;
         }
     }
 

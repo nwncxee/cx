@@ -8,7 +8,7 @@ namespace CX.Alloy.Mdl;
 /// block, read off the engine's loader @0x5bd400 / @0x5b9290 and cross-checked against its writer, which pins
 /// the sizes and tells uninitialised padding from data. A compiled binary mesh is ALREADY post-processed --
 /// welded streams, face records with adjacency and planes -- which is what the ASCII post-process builds.</summary>
-internal static class MdlBinaryPayload
+internal static unsafe class MdlBinaryPayload
 {
     private const uint None = 0xFFFFFFFF;   // not-an-offset: the file format's "no such array" marker
 
@@ -16,14 +16,21 @@ internal static class MdlBinaryPayload
     /// per model, and each model gets its own context.</summary>
     [ThreadStatic] private static MdlBinary.Ctx? _ctx;
 
-    /// <summary>Count a bound the file declared and could not supply, and answer false so the caller drops
-    /// the array rather than reading past the block.</summary>
+    /// <summary>Count a bound the file declared and could not supply, via the Verus-verified overflow-free
+    /// span check in <c>cxrs</c>.</summary>
     private static bool Fits(long at, long count, long stride, long len)
     {
         if (count <= 0) return false;
-        if (at < 0 || at + count * stride > len) { if (_ctx != null) _ctx.Clamped++; return false; }
+        if (len < 0 || MdlBinaryNative.cxrs_mdl_fits_span(at, count, stride, (nuint)len) == 0)
+        {
+            if (_ctx != null) _ctx.Clamped++;
+            return false;
+        }
         return true;
-    }   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
+    }
+
+    private static bool FitsU32(uint off, int count, long stride, int len)
+        => len >= 0 && MdlBinaryNative.cxrs_mdl_fits_u32_span(off, count, stride, (nuint)len) != 0;
 
     // ---- trimesh (and every mesh subclass) ----
     private const int TFaces = 0x78, TFaceCount = 0x7c, TBMin = 0x84, TBMax = 0x90, TRadius = 0x9c,   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
@@ -70,22 +77,19 @@ internal static class MdlBinaryPayload
     // ---- reference ----
     private const int RefModel = 0x70, RefReattachable = 0xb0;   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
 
-    /// <summary>Read the node-type payload at <paramref name="at"/> into <paramref name="n"/>.</summary>
-    internal static void Read(ReadOnlySpan<byte> model, ReadOnlySpan<byte> raw, int at, uint type, NodeDef n,
+    /// <summary>Read the verified node-type payload blocks flagged in <paramref name="payloadMask"/> into <paramref name="n"/>.</summary>
+    internal static void Read(ReadOnlySpan<byte> model, ReadOnlySpan<byte> raw, int at, uint payloadMask, NodeDef n,
                               MdlBinary.Ctx ctx)
     {
         _ctx = ctx;
-        // The engine's tests are `(type & mask) == mask`, so a trigger (0x421) passes the mesh test too --
-        // but a trigger block is 0x70 bytes with nothing after the header, so it must be excluded by value.
-        bool isMesh = type != 0x421 && (type & 0x21) == 0x21;
-        if (isMesh) Mesh(model, raw, at, n);
-        if ((type & 0x61) == 0x61) Skin(model, raw, at, n);
-        if ((type & 0xa1) == 0xa1) AnimMesh(model, at, n);
-        if ((type & 0x121) == 0x121) Dangly(model, at, n);
-        if ((type & 0x221) == 0x221) Aabb(model, at, n);
-        if ((type & 3) == 3) Light(model, at, n);
-        if ((type & 5) == 5) Emitter(model, at, n);
-        if ((type & 0x11) == 0x11) Reference(model, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadMesh) != 0) Mesh(model, raw, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadSkin) != 0) Skin(model, raw, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadAnimMesh) != 0) AnimMesh(model, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadDangly) != 0) Dangly(model, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadAabb) != 0) Aabb(model, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadLight) != 0) Light(model, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadEmitter) != 0) Emitter(model, at, n);
+        if ((payloadMask & MdlBinaryNative.PayloadReference) != 0) Reference(model, at, n);
     }
 
     private static void Mesh(ReadOnlySpan<byte> model, ReadOnlySpan<byte> raw, int at, NodeDef n)
@@ -144,7 +148,7 @@ internal static class MdlBinaryPayload
         Span<int> uvAt = [TUv0, TUv1, TUv2, TUv3];
         for (int s = 0; s < 4; s++) m.Uv[s] = Vec2Stream(raw, U(model, at + uvAt[s]), verts);
         uint colAt = U(model, at + TColors);
-        if (colAt != None && (long)colAt + (long)verts * 4 <= raw.Length)
+        if (FitsU32(colAt, verts, 4, raw.Length))
         {
             m.Colors = new uint[verts];
             for (int i = 0; i < verts; i++) m.Colors[i] = BinaryPrimitives.ReadUInt32LittleEndian(raw[(int)(colAt + i * 4)..]);
@@ -162,7 +166,7 @@ internal static class MdlBinaryPayload
             {
                 uint off = U(model, groupsAt + g * 4);
                 int cnt = m.VertexIndexCounts[g];
-                groups[g] = off == None || cnt <= 0 || (long)off + (long)cnt * 2 > raw.Length
+                groups[g] = !FitsU32(off, cnt, 2, raw.Length)
                     ? Array.Empty<uint>()
                     : U16Array(raw, (int)off, cnt);
             }
@@ -173,7 +177,7 @@ internal static class MdlBinaryPayload
         {
             uint ib = U(model, at + TIndexBuf);
             int ic = I(model, at + TIndexCount);
-            if (ib != None && ic > 0 && (long)ib + (long)ic * 2 <= raw.Length) m.Indices = U16Array(raw, (int)ib, ic);
+            if (FitsU32(ib, ic, 2, raw.Length)) m.Indices = U16Array(raw, (int)ib, ic);
         }
         if (m.Indices.Length == 0 && m.Faces.Length > 0)
         {
@@ -196,7 +200,7 @@ internal static class MdlBinaryPayload
         var s = new SkinDef();
         n.Skin = s;
         uint wAt = U(model, at + SWeights), bAt = U(model, at + SBoneIdx);
-        if (verts > 0 && wAt != None && (long)wAt + (long)verts * 16 <= raw.Length)
+        if (FitsU32(wAt, verts, 16, raw.Length))
         {
             s.Weights = new Vector4[verts];
             for (int i = 0; i < verts; i++)
@@ -205,7 +209,7 @@ internal static class MdlBinaryPayload
                 s.Weights[i] = new Vector4(F(raw, r), F(raw, r + 4), F(raw, r + 8), F(raw, r + 12));
             }
         }
-        if (verts > 0 && bAt != None && (long)bAt + (long)verts * 8 <= raw.Length)
+        if (FitsU32(bAt, verts, 8, raw.Length))
         {
             s.BoneIndices = new ushort[verts * 4];
             s.Bones = new uint[verts];
@@ -260,7 +264,7 @@ internal static class MdlBinaryPayload
         n.AnimMesh = a;
         int vf = I(model, at + AVertFrames), tf = I(model, at + ATVertFrames);
         int flatV = I(model, at + AFlatVerts), flatT = I(model, at + AFlatTVerts);
-        if (verts > 0 && vf > 0 && flatV > 0 && flatV + (long)verts * (long)vf * 12 <= model.Length)
+        if (verts > 0 && vf > 0 && flatV > 0 && MdlBinaryNative.cxrs_mdl_fits_span(flatV, (long)verts * vf, 12, (nuint)model.Length) != 0)
         {
             a.Positions = new Vector3[vf][];
             for (int f = 0; f < vf; f++) a.Positions[f] = new Vector3[verts];
@@ -268,7 +272,7 @@ internal static class MdlBinaryPayload
                 for (int f = 0; f < vf; f++)
                     a.Positions[f][i] = V3(model, flatV + (i * vf + f) * 12);
         }
-        if (verts > 0 && tf > 0 && flatT > 0 && flatT + (long)verts * (long)tf * 8 <= model.Length)
+        if (verts > 0 && tf > 0 && flatT > 0 && MdlBinaryNative.cxrs_mdl_fits_span(flatT, (long)verts * tf, 8, (nuint)model.Length) != 0)
         {
             a.Uvs = new Vector2[tf][];
             for (int f = 0; f < tf; f++) a.Uvs[f] = new Vector2[verts];
@@ -301,32 +305,35 @@ internal static class MdlBinaryPayload
         if (n.Mesh != null) { n.Mesh.WalkMesh = true; n.Mesh.Render = false; n.Mesh.Shadow = false; }
         int root = I(model, at + BRoot);
         if (root <= 0) return;
-        var list = new System.Collections.Generic.List<AabbNode>();
-        AabbRec(model, root, list, 0);
-        a.Tree = list.ToArray();
-    }
-
-    /// <summary>One AABB record and, pre-order, its children. The depth bound is a self-check against a
-    /// cyclic file, not a real tree depth.</summary>
-    private static int AabbRec(ReadOnlySpan<byte> model, int at, System.Collections.Generic.List<AabbNode> list, int depth)
-    {
-        if (at <= 0 || at + AabbBytes > model.Length || depth > 128 || list.Count > (1 << 20)) return -1;
-        var node = new AabbNode
+        nuint count;
+        IntPtr vec;
+        fixed (byte* mp = model)
+            vec = MdlBinaryNative.cxrs_mdl_aabb_walk_new(mp, (nuint)model.Length, root, out count);
+        try
         {
-            BMin = V3(model, at + AbMin),
-            BMax = V3(model, at + AbMax),
-            Face = I(model, at + AbLeaf),
-            Plane = I(model, at + AbPlane),
-            Left = -1,
-            Right = -1,
-        };
-        int me = list.Count;
-        list.Add(node);
-        int l = I(model, at + AbLeft), r = I(model, at + AbRight);
-        if (l > 0) node.Left = AabbRec(model, l, list, depth + 1);
-        if (r > 0) node.Right = AabbRec(model, r, list, depth + 1);
-        list[me] = node;
-        return me;
+            int len = (int)count;
+            if (len == 0) return;
+            MdlBinaryNative.AabbPlan* ptr = MdlBinaryNative.cxrs_mdl_aabb_walk_ptr(vec);
+            var tree = new AabbNode[len];
+            for (int i = 0; i < len; i++)
+            {
+                MdlBinaryNative.AabbPlan rec = ptr[i];
+                tree[i] = new AabbNode
+                {
+                    BMin = V3(model, rec.At + AbMin),
+                    BMax = V3(model, rec.At + AbMax),
+                    Face = I(model, rec.At + AbLeaf),
+                    Plane = I(model, rec.At + AbPlane),
+                    Left = rec.Left,
+                    Right = rec.Right,
+                };
+            }
+            a.Tree = tree;
+        }
+        finally
+        {
+            MdlBinaryNative.cxrs_mdl_aabb_walk_free(vec);
+        }
     }
 
     private static void Light(ReadOnlySpan<byte> model, int at, NodeDef n)
@@ -392,7 +399,7 @@ internal static class MdlBinaryPayload
 
     private static Vector3[] Vec3Stream(ReadOnlySpan<byte> raw, uint off, int n)
     {
-        if (off == None || n <= 0 || (long)off + (long)n * 12 > raw.Length)
+        if (!FitsU32(off, n, 12, raw.Length))
         { if (off != None && n > 0 && _ctx != null) _ctx.Clamped++; return Array.Empty<Vector3>(); }
         var o = new Vector3[n];
         for (int i = 0; i < n; i++) o[i] = V3(raw, (int)off + i * 12);
@@ -401,7 +408,7 @@ internal static class MdlBinaryPayload
 
     private static Vector2[] Vec2Stream(ReadOnlySpan<byte> raw, uint off, int n)
     {
-        if (off == None || n <= 0 || (long)off + (long)n * 8 > raw.Length)
+        if (!FitsU32(off, n, 8, raw.Length))
         { if (off != None && n > 0 && _ctx != null) _ctx.Clamped++; return Array.Empty<Vector2>(); }
         var o = new Vector2[n];
         for (int i = 0; i < n; i++) o[i] = new Vector2(F(raw, (int)off + i * 8), F(raw, (int)off + i * 8 + 4));
@@ -411,8 +418,8 @@ internal static class MdlBinaryPayload
     /// <summary>The tangent frame is two streams: xyz in one pool and the handedness float in another.</summary>
     private static Vector4[] TangentStream(ReadOnlySpan<byte> raw, uint t, uint h, int n)
     {
-        if (t == None || n <= 0 || (long)t + (long)n * 12 > raw.Length) return Array.Empty<Vector4>();
-        bool haveH = h != None && (long)h + (long)n * 4 <= raw.Length;
+        if (!FitsU32(t, n, 12, raw.Length)) return Array.Empty<Vector4>();
+        bool haveH = FitsU32(h, n, 4, raw.Length);
         var o = new Vector4[n];
         for (int i = 0; i < n; i++)
             o[i] = new Vector4(V3(raw, (int)t + i * 12), haveH ? F(raw, (int)h + i * 4) : 1f);

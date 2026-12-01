@@ -2,24 +2,41 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Framework;
 using CX.Graphics;
 
 namespace CX.Alloy;
 
+/// <summary>P/Invoke bindings for the Verus-verified CXLP v13 header/table framing and union offset in <c>cxrs</c>.</summary>
+internal static unsafe class BakeCacheNative
+{
+    internal const byte ErrOk = 0, ErrVersion = 1, ErrTruncation = 2;
+    internal const int HeaderBytes = 32, EntryBytes = 24;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeHeader
+    {
+        public byte Err, Pad0, Pad1, Pad2;
+        public int Page, X0, Y0, Uw, Uh, EntryCount, PayloadOff, UnionBytes;
+    }
+
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_bake_parse_cxlp(byte* raw, nuint rawLen, byte validateUnion, out NativeHeader hdr);
+    [DllImport("cxrs")] internal static extern BakeCache.Entry* cxrs_bake_entries_ptr(IntPtr v);
+    [DllImport("cxrs")] internal static extern void cxrs_bake_entries_free(IntPtr v);
+    [DllImport("cxrs")] internal static extern long cxrs_bake_encode_cxlp(int page, int x0, int y0, int uw, int uh, BakeCache.Entry* entries, nuint entryCount, byte* dst, nuint dstCap);
+    [DllImport("cxrs")] internal static extern long cxrs_bake_union_offset(int plane, int x, int y, int uw, int uh);
+}
+
 /// <summary>The bake cache: one blob per page bake under <c>charts/</c> in CX's cache folder -- the bake's union readback
 /// deflated behind a table of the rects it holds (A and B as their compressed blocks, C raw) -- with an
-/// in-memory index over every blob's table, so adoption uploads straight out of the union, no allocation. Per-rect files were the
-/// load: thousands of opens behind an 18k-file sweep took ten seconds on a cold box.</summary>
-internal sealed class BakeCache
+/// in-memory index over every blob's table, so adoption uploads straight out of the union, no allocation.</summary>
+internal sealed unsafe class BakeCache
 {
     /// <summary>"CXLP" little-endian.</summary>
     private const uint Magic = 0x504c5843;   // not-an-offset: the file's first four bytes
-    /// <summary>Bumped with every change to what a baked texel holds or how the file is laid out: a file from
-    /// an older bake is stale, whatever its key. 9 = the header carries the union's page and origin, so an
-    /// area cache uploads a union whole instead of per rect; 10 = a third plane, C, the mover shares;
-    /// 11 = C by each rect's pick, not an area channel; 12 = A and B as BC6H/BC7 blocks, unions whole blocks; 13 = the softened N.L.</summary>
+    /// <summary>Bumped with every change to what a baked texel holds or how the file is laid out.</summary>
     internal const int Version = 13;
     /// <summary>Blobs written between prunes (a blob is a page: 32 is a budget's worth).</summary>
     private const int PruneEvery = 32;
@@ -28,6 +45,7 @@ internal sealed class BakeCache
     internal const string AreaExt = ".lma";
 
     /// <summary>One rect inside a blob's union: its key and place (relative to the union's origin).</summary>
+    [StructLayout(LayoutKind.Sequential)]
     internal struct Entry { internal ulong Key; internal int X, Y, W, H; }
     /// <summary>Where a blob's union sits on its page: the layer and the origin the readback was taken at.</summary>
     internal struct Union { internal string File; internal int Page, X0, Y0, W, H; }
@@ -201,14 +219,27 @@ internal sealed class BakeCache
         {
             using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
             if (!CacheFile.Framed(fs)) return null;
-            var r = new BinaryReader(fs);
-            if (r.ReadUInt32() != Magic || r.ReadInt32() != Version) return null;
-            r.ReadInt32(); r.ReadInt32(); r.ReadInt32(); r.ReadInt32(); r.ReadInt32();   // page, x0, y0, uw, uh
-            int n = r.ReadInt32();
+            var hdr = new byte[BakeCacheNative.HeaderBytes];
+            int got = 0;
+            while (got < hdr.Length) { int k = fs.Read(hdr, got, hdr.Length - got); if (k <= 0) return null; got += k; }
+            int n = BitConverter.ToInt32(hdr, 28);
             if (n <= 0 || n > 1 << 20) return null;
-            var table = new Entry[n];
-            for (int i = 0; i < n; i++) table[i] = new Entry { Key = r.ReadUInt64(), X = r.ReadInt32(), Y = r.ReadInt32(), W = r.ReadInt32(), H = r.ReadInt32() };
-            return table;
+            var buf = new byte[BakeCacheNative.HeaderBytes + n * BakeCacheNative.EntryBytes];
+            Buffer.BlockCopy(hdr, 0, buf, 0, hdr.Length);
+            while (got < buf.Length) { int k = fs.Read(buf, got, buf.Length - got); if (k <= 0) return null; got += k; }
+            IntPtr vec;
+            BakeCacheNative.NativeHeader nh;
+            fixed (byte* p = buf)
+                vec = BakeCacheNative.cxrs_bake_parse_cxlp(p, (nuint)buf.Length, 0, out nh);
+            if (vec == IntPtr.Zero || nh.Err != BakeCacheNative.ErrOk) return null;
+            try
+            {
+                var table = new Entry[nh.EntryCount];
+                Entry* src = BakeCacheNative.cxrs_bake_entries_ptr(vec);
+                for (int i = 0; i < nh.EntryCount; i++) table[i] = src[i];
+                return table;
+            }
+            finally { BakeCacheNative.cxrs_bake_entries_free(vec); }
         }
         catch (Exception) { return null; }
     }
@@ -289,10 +320,13 @@ internal sealed class BakeCache
     /// was taken at, which is what lets an area plan upload a union whole.</summary>
     internal static void SerializeTo(Stream s, int page, int x0, int y0, int uw, int uh, Entry[] table, byte[] union)
     {
-        var bw = new BinaryWriter(s);
-        bw.Write(Magic); bw.Write(Version); bw.Write(page); bw.Write(x0); bw.Write(y0); bw.Write(uw); bw.Write(uh); bw.Write(table.Length);
-        for (int i = 0; i < table.Length; i++) { bw.Write(table[i].Key); bw.Write(table[i].X); bw.Write(table[i].Y); bw.Write(table[i].W); bw.Write(table[i].H); }
-        bw.Flush();
+        var head = new byte[BakeCacheNative.HeaderBytes + table.Length * BakeCacheNative.EntryBytes];
+        long written;
+        fixed (Entry* ep = table)
+        fixed (byte* dst = head)
+            written = BakeCacheNative.cxrs_bake_encode_cxlp(page, x0, y0, uw, uh, ep, (nuint)table.Length, dst, (nuint)head.Length);
+        if (written != head.Length) throw new InvalidOperationException("BakeCache: header encode failed");
+        s.Write(head, 0, head.Length);
         using var z = new DeflateStream(s, CompressionLevel.Fastest, leaveOpen: true);
         z.Write(union, 0, uw * uh * LightmapBake.TexelBytes);
     }
@@ -304,18 +338,42 @@ internal sealed class BakeCache
         why = null; u = default; table = null;
         try
         {
-            var r = new BinaryReader(s);
-            if (r.ReadUInt32() != Magic || r.ReadInt32() != Version) { why = "version"; return null; }
-            u.Page = r.ReadInt32(); u.X0 = r.ReadInt32(); u.Y0 = r.ReadInt32(); u.W = r.ReadInt32(); u.H = r.ReadInt32();
-            int n = r.ReadInt32();
-            if (n <= 0 || n > 1 << 20 || u.W <= 0 || u.H <= 0 || u.W > LightmapBake.PageSize || u.H > LightmapBake.PageSize
-                || u.W % LightmapBake.Block != 0 || u.H % LightmapBake.Block != 0 || u.X0 % LightmapBake.Block != 0 || u.Y0 % LightmapBake.Block != 0
-                || (uint)u.Page >= LightmapBake.MaxPages || (uint)u.X0 > LightmapBake.PageSize || (uint)u.Y0 > LightmapBake.PageSize) { why = "truncation"; return null; }
-            table = new Entry[n];
-            for (int i = 0; i < n; i++) table[i] = new Entry { Key = r.ReadUInt64(), X = r.ReadInt32(), Y = r.ReadInt32(), W = r.ReadInt32(), H = r.ReadInt32() };
-            int bytes = u.W * u.H * LightmapBake.TexelBytes;
+            byte[] raw;
+            int rawOff = 0, rawLen;
+            if (s is MemoryStream ms && ms.TryGetBuffer(out ArraySegment<byte> seg))
+            {
+                raw = seg.Array!;
+                rawOff = seg.Offset + (int)ms.Position;
+                rawLen = seg.Count - (int)ms.Position;
+            }
+            else
+            {
+                using var copy = new MemoryStream();
+                s.CopyTo(copy);
+                raw = copy.ToArray();
+                rawLen = raw.Length;
+            }
+            IntPtr vec;
+            BakeCacheNative.NativeHeader nh;
+            fixed (byte* p = raw.AsSpan(rawOff, rawLen))
+                vec = BakeCacheNative.cxrs_bake_parse_cxlp(p, (nuint)rawLen, 1, out nh);
+            if (vec == IntPtr.Zero || nh.Err != BakeCacheNative.ErrOk)
+            {
+                why = nh.Err == BakeCacheNative.ErrVersion ? "version" : "truncation";
+                return null;
+            }
+            try
+            {
+                u.Page = nh.Page; u.X0 = nh.X0; u.Y0 = nh.Y0; u.W = nh.Uw; u.H = nh.Uh;
+                table = new Entry[nh.EntryCount];
+                Entry* src = BakeCacheNative.cxrs_bake_entries_ptr(vec);
+                for (int i = 0; i < nh.EntryCount; i++) table[i] = src[i];
+            }
+            finally { BakeCacheNative.cxrs_bake_entries_free(vec); }
+            int bytes = nh.UnionBytes;
             var union = new byte[bytes];
-            using var z = new DeflateStream(s, CompressionMode.Decompress, leaveOpen: true);
+            using var payload = new MemoryStream(raw, rawOff + nh.PayloadOff, rawLen - nh.PayloadOff, writable: false);
+            using var z = new DeflateStream(payload, CompressionMode.Decompress, leaveOpen: true);
             int got = 0;
             while (got < bytes) { int k = z.Read(union, got, bytes - got); if (k <= 0) break; got += k; }
             if (got != bytes) { why = "truncation"; return null; }
@@ -479,5 +537,5 @@ internal static partial class LightmapBake
     /// <summary>Byte offset of block-aligned (x, y) in a union readback: plane 0 = A and 1 = B, 16-byte blocks
     /// row-major; 2 = C, 4-byte texels row-major after both.</summary>
     internal static long UnionOffset(int plane, int x, int y, int uw, int uh)
-        => plane < 2 ? (long)plane * uw * uh + (long)y * uw + 4L * x : 2L * uw * uh + ((long)y * uw + x) * 4;
+        => BakeCacheNative.cxrs_bake_union_offset(plane, x, y, uw, uh);
 }

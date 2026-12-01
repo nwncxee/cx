@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace CX.Ui;
@@ -175,16 +176,48 @@ public sealed class FontCatalog
     }
 }
 
+/// <summary>P/Invoke bindings for the Verus-verified SFNT directory, gvar, and glyf decoders in <c>cxrs</c>.</summary>
+internal static unsafe class VarFontNative
+{
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TableRec { public uint Tag; public int Off, Len; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct CompositePart { public int Flags, Glyph, A1, A2, TransformOff, TransformLen; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HeaderParams { public ushort NumTables, SearchRange, EntrySelector, RangeShift; }
+
+    [DllImport("cxrs")] internal static extern int cxrs_sfnt_count(byte* b, nuint len);
+    [DllImport("cxrs")] internal static extern long cxrs_sfnt_font_offset(byte* b, nuint len, int index);
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_sfnt_tables_new(byte* b, nuint len, int index, out nuint count);
+    [DllImport("cxrs")] internal static extern TableRec* cxrs_sfnt_tables_ptr(IntPtr v);
+    [DllImport("cxrs")] internal static extern void cxrs_sfnt_tables_free(IntPtr v);
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_gvar_points_new(byte* b, nuint len, nuint startP, out nuint nextP, out byte isAll, out nuint count);
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_gvar_deltas_new(byte* b, nuint len, nuint startP, nuint n, out nuint nextP);
+    [DllImport("cxrs")] internal static extern int* cxrs_i32_vec_ptr(IntPtr v);
+    [DllImport("cxrs")] internal static extern void cxrs_i32_vec_free(IntPtr v);
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_glyf_simple_new(byte* b, nuint len, nuint at, int contours, out nuint pts);
+    [DllImport("cxrs")] internal static extern int* cxrs_glyf_simple_ends(IntPtr g);
+    [DllImport("cxrs")] internal static extern int* cxrs_glyf_simple_xs(IntPtr g);
+    [DllImport("cxrs")] internal static extern int* cxrs_glyf_simple_ys(IntPtr g);
+    [DllImport("cxrs")] internal static extern byte* cxrs_glyf_simple_on(IntPtr g);
+    [DllImport("cxrs")] internal static extern void cxrs_glyf_simple_free(IntPtr g);
+    [DllImport("cxrs")] internal static extern IntPtr cxrs_glyf_composite_new(byte* b, nuint len, nuint startP, out nuint count);
+    [DllImport("cxrs")] internal static extern CompositePart* cxrs_glyf_composite_ptr(IntPtr v);
+    [DllImport("cxrs")] internal static extern void cxrs_glyf_composite_free(IntPtr v);
+    [DllImport("cxrs")] internal static extern uint cxrs_sfnt_checksum(byte* table, nuint len);
+    [DllImport("cxrs")] internal static extern byte cxrs_sfnt_header_params(ushort numTables, out HeaderParams p);
+}
+
 /// <summary>What the font list reads from one sfnt font: names, OS/2 weight, width and style, its weight axis, and
 /// whether stb_truetype can draw it. Three small reads per table, never the outlines.</summary>
-internal static class Sfnt
+internal static unsafe class Sfnt
 {
     /// <summary>One font's facts; <see cref="Drawable"/> is false for a font with neither <c>glyf</c> nor <c>CFF </c>
     /// outlines, such as a CFF2 font, which stb_truetype cannot draw.</summary>
     internal sealed record Info(string? Family, string? Typographic, string? FullName, int Weight, int Width, bool Italic, int VarMin, int VarMax, bool Drawable);
 
-    /// <summary>Tags as big-endian numbers.</summary>
-    private const uint TrueType = 0x00010000, Otto = 0x4F54544F, TrueMac = 0x74727565, Ttcf = 0x74746366;   // not-an-offset: sfnt tags
     /// <summary>The weight axis's tag in <c>fvar</c>.</summary>
     internal const string WeightAxis = "wght";
     /// <summary>OS/2 fsSelection's italic and oblique bits.</summary>
@@ -193,27 +226,49 @@ internal static class Sfnt
     /// <summary>The fonts in <paramref name="b"/>: a collection's count, 1 for a single font, 0 for anything else.</summary>
     internal static int Count(byte[] b)
     {
-        if (b.Length < 12) return 0;
-        uint tag = BinaryPrimitives.ReadUInt32BigEndian(b);
-        if (tag == Ttcf) return (int)Math.Min(BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(8)), 256);
-        return tag is TrueType or Otto or TrueMac ? 1 : 0;
+        fixed (byte* p = b)
+            return VarFontNative.cxrs_sfnt_count(p, (nuint)b.Length);
     }
 
     /// <summary>Where font <paramref name="index"/> of <paramref name="b"/> starts: its offset table's position.</summary>
     internal static int Offset(byte[] b, int index)
-        => BinaryPrimitives.ReadUInt32BigEndian(b) == Ttcf ? (int)BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(12 + index * 4)) : 0;
+    {
+        fixed (byte* p = b)
+        {
+            long off = VarFontNative.cxrs_sfnt_font_offset(p, (nuint)b.Length, index);
+            if (off < 0) throw new ArgumentOutOfRangeException(nameof(index));
+            return (int)off;
+        }
+    }
 
     /// <summary>Font <paramref name="index"/>'s table directory: each table's tag, offset into the file, and length.</summary>
     internal static Dictionary<string, (int Off, int Len)> Tables(byte[] b, int index)
     {
-        int at = Offset(b, index);
-        var tables = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
-        for (int i = 0, n = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(at + 4)); i < n; i++)
+        IntPtr vec;
+        nuint count;
+        fixed (byte* p = b)
+            vec = VarFontNative.cxrs_sfnt_tables_new(p, (nuint)b.Length, index, out count);
+        if (vec == IntPtr.Zero) throw new ArgumentOutOfRangeException(nameof(index));
+        try
         {
-            int rec = at + 12 + i * 16;
-            tables[Encoding.ASCII.GetString(b, rec, 4)] = ((int)BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(rec + 8)), (int)BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(rec + 12)));
+            var tables = new Dictionary<string, (int, int)>((int)count, StringComparer.Ordinal);
+            VarFontNative.TableRec* recs = VarFontNative.cxrs_sfnt_tables_ptr(vec);
+            Span<char> tag = stackalloc char[4];
+            for (int i = 0; i < (int)count; i++)
+            {
+                uint t = recs[i].Tag;
+                tag[0] = (char)((t >> 24) & 0xFF);
+                tag[1] = (char)((t >> 16) & 0xFF);
+                tag[2] = (char)((t >> 8) & 0xFF);
+                tag[3] = (char)(t & 0xFF);
+                tables[new string(tag)] = (recs[i].Off, recs[i].Len);
+            }
+            return tables;
         }
-        return tables;
+        finally
+        {
+            VarFontNative.cxrs_sfnt_tables_free(vec);
+        }
     }
 
     /// <summary>The facts of font <paramref name="index"/> in <paramref name="b"/>, or null when it is no readable font.</summary>

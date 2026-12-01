@@ -5,7 +5,7 @@ namespace CX.Ui;
 /// <summary>A variable TrueType font made static at one weight, for the engine's stb_truetype, which reads only a
 /// font's default outlines: <c>gvar</c>'s deltas applied (untouched points interpolated, <c>avar</c> honoured), advances
 /// from its phantom points, every other axis at its default. Cold: a pick of a weight, never a frame.</summary>
-internal static class VarFont
+internal static unsafe class VarFont
 {
     /// <summary>Tables the static font leaves out: the variations themselves, and caches and hinting the new outlines
     /// would make stale.</summary>
@@ -119,56 +119,58 @@ internal static class VarFont
 
     private static void ReadSimple(Reader f, int at, Glyph gl, List<double> xs, List<double> ys)
     {
-        gl.Ends = new int[gl.Contours];
-        for (int i = 0; i < gl.Contours; i++) gl.Ends[i] = f.U16(at + 10 + i * 2);
-        int count = gl.Contours == 0 ? 0 : gl.Ends[^1] + 1;
-        int p = at + 10 + gl.Contours * 2;
-        p += 2 + f.U16(p);
-        var flags = new byte[count];
-        for (int i = 0; i < count;)
+        IntPtr g;
+        nuint pts;
+        fixed (byte* bp = f.Bytes)
+            g = VarFontNative.cxrs_glyf_simple_new(bp, (nuint)f.Bytes.Length, (nuint)at, gl.Contours, out pts);
+        if (g == IntPtr.Zero) throw new ArgumentOutOfRangeException(nameof(at));
+        try
         {
-            byte b = f.B(p++);
-            flags[i++] = b;
-            if ((b & 8) != 0) for (int r = f.B(p++); r > 0 && i < count; r--) flags[i++] = b;
-        }
-        for (int axis = 0; axis < 2; axis++)
-        {
-            int v = 0, shortBit = axis == 0 ? 2 : 4, same = axis == 0 ? 16 : 32;
+            int* ends = VarFontNative.cxrs_glyf_simple_ends(g);
+            int* rx = VarFontNative.cxrs_glyf_simple_xs(g);
+            int* ry = VarFontNative.cxrs_glyf_simple_ys(g);
+            byte* on = VarFontNative.cxrs_glyf_simple_on(g);
+            gl.Ends = new int[gl.Contours];
+            for (int i = 0; i < gl.Contours; i++) gl.Ends[i] = ends[i];
+            int count = (int)pts;
+            gl.On = new bool[count];
             for (int i = 0; i < count; i++)
             {
-                if ((flags[i] & shortBit) != 0) { int d = f.B(p++); v += (flags[i] & same) != 0 ? d : -d; }
-                else if ((flags[i] & same) == 0) { v += f.S16(p); p += 2; }
-                (axis == 0 ? xs : ys).Add(v);
+                xs.Add(rx[i]);
+                ys.Add(ry[i]);
+                gl.On[i] = on[i] != 0;
             }
         }
-        gl.On = Array.ConvertAll(flags, b => (b & 1) != 0);
+        finally
+        {
+            VarFontNative.cxrs_glyf_simple_free(g);
+        }
     }
 
     private static void ReadComposite(Reader f, int p, Glyph gl, List<double> xs, List<double> ys)
     {
-        gl.Parts = new();
-        int flags;
-        do
+        IntPtr v;
+        nuint count;
+        fixed (byte* bp = f.Bytes)
+            v = VarFontNative.cxrs_glyf_composite_new(bp, (nuint)f.Bytes.Length, (nuint)p, out count);
+        if (v == IntPtr.Zero) throw new ArgumentOutOfRangeException(nameof(p));
+        try
         {
-            flags = f.U16(p);
-            int glyph = f.U16(p + 2);
-            p += 4;
-            int a1, a2;
-            if ((flags & ArgWords) != 0)
+            VarFontNative.CompositePart* parts = VarFontNative.cxrs_glyf_composite_ptr(v);
+            int n = (int)count;
+            gl.Parts = new(n);
+            for (int i = 0; i < n; i++)
             {
-                bool signed = (flags & ArgsXy) != 0;
-                a1 = signed ? f.S16(p) : f.U16(p); a2 = signed ? f.S16(p + 2) : f.U16(p + 2); p += 4;
+                VarFontNative.CompositePart c = parts[i];
+                gl.Parts.Add((c.Flags, c.Glyph, c.A1, c.A2, f.Slice(c.TransformOff, c.TransformLen)));
+                xs.Add((c.Flags & ArgsXy) != 0 ? c.A1 : 0);
+                ys.Add((c.Flags & ArgsXy) != 0 ? c.A2 : 0);
             }
-            else
-            {
-                bool signed = (flags & ArgsXy) != 0;
-                a1 = signed ? (sbyte)f.B(p) : f.B(p); a2 = signed ? (sbyte)f.B(p + 1) : f.B(p + 1); p += 2;
-            }
-            int t = (flags & Scale) != 0 ? 2 : (flags & XyScale) != 0 ? 4 : (flags & TwoByTwo) != 0 ? 8 : 0;
-            gl.Parts.Add((flags, glyph, a1, a2, f.Slice(p, t)));
-            p += t;
-            xs.Add((flags & ArgsXy) != 0 ? a1 : 0); ys.Add((flags & ArgsXy) != 0 ? a2 : 0);
-        } while ((flags & More) != 0);
+        }
+        finally
+        {
+            VarFontNative.cxrs_glyf_composite_free(v);
+        }
     }
 
     /// <summary>Adds every tuple's deltas, scaled by how far <paramref name="at"/> sits inside its region, to each glyph.</summary>
@@ -385,28 +387,25 @@ internal static class VarFont
     /// <summary>The font file: an sfnt header, the table records sorted by tag, and each table padded to four bytes.</summary>
     private static byte[] Pack(SortedDictionary<string, byte[]> tables)
     {
-        int n = tables.Count, entry = 1, log = 0;
-        while (entry * 2 <= n) { entry *= 2; log++; }
+        int n = tables.Count;
+        if (VarFontNative.cxrs_sfnt_header_params((ushort)n, out var hp) == 0)
+            throw new ArgumentOutOfRangeException(nameof(tables));
         int at = 12 + n * 16;
         int total = at + tables.Values.Sum(t => (t.Length + 3) & ~3);
         var o = new byte[total];
         BinaryPrimitives.WriteUInt32BigEndian(o, 0x00010000);   // not-an-offset: the TrueType sfnt version
-        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(4), (ushort)n);
-        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(6), (ushort)(entry * 16));
-        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(8), (ushort)log);
-        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(10), (ushort)(n * 16 - entry * 16));
+        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(4), hp.NumTables);
+        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(6), hp.SearchRange);
+        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(8), hp.EntrySelector);
+        BinaryPrimitives.WriteUInt16BigEndian(o.AsSpan(10), hp.RangeShift);
         int rec = 12;
         foreach ((string tag, byte[] t) in tables)
         {
             for (int c = 0; c < 4; c++) o[rec + c] = (byte)tag[c];
             t.CopyTo(o, at);
-            uint sum = 0;
-            for (int i = 0; i < t.Length; i += 4)
-            {
-                uint word = 0;
-                for (int b = 0; b < 4; b++) word = (word << 8) | (i + b < t.Length ? t[i + b] : 0u);
-                sum += word;
-            }
+            uint sum;
+            fixed (byte* tp = t)
+                sum = VarFontNative.cxrs_sfnt_checksum(tp, (nuint)t.Length);
             BinaryPrimitives.WriteUInt32BigEndian(o.AsSpan(rec + 4), sum);
             BinaryPrimitives.WriteUInt32BigEndian(o.AsSpan(rec + 8), (uint)at);
             BinaryPrimitives.WriteUInt32BigEndian(o.AsSpan(rec + 12), (uint)t.Length);
@@ -435,6 +434,7 @@ internal static class VarFont
             _tables = Sfnt.Tables(b, index);
         }
 
+        public byte[] Bytes => _b;
         public bool Has(string tag) => _tables.ContainsKey(tag);
         public int Table(string tag) => _tables[tag].Off;
         public IEnumerable<(string Tag, int Off, int Len)> All() => _tables.Select(t => (t.Key, t.Value.Off, t.Value.Len));
@@ -449,41 +449,50 @@ internal static class VarFont
         /// <summary>gvar's packed point numbers at <paramref name="p"/>; null means every point.</summary>
         public int[]? Points(ref int p)
         {
-            int count = B(p++);
-            if (count == 0) return null;
-            if ((count & 0x80) != 0) count = ((count & 0x7F) << 8) | B(p++);
-            var pts = new int[count];
-            int v = 0;
-            for (int i = 0; i < count;)
+            if (p < 0) throw new ArgumentOutOfRangeException(nameof(p));
+            IntPtr v;
+            nuint nextP, count;
+            byte isAll;
+            fixed (byte* bp = _b)
+                v = VarFontNative.cxrs_gvar_points_new(bp, (nuint)_b.Length, (nuint)p, out nextP, out isAll, out count);
+            if (v == IntPtr.Zero) throw new ArgumentOutOfRangeException(nameof(p));
+            try
             {
-                int control = B(p++);
-                bool words = (control & 0x80) != 0;
-                for (int r = (control & 0x7F) + 1; r > 0 && i < count; r--)
-                {
-                    v += words ? U16(p) : B(p);
-                    p += words ? 2 : 1;
-                    pts[i++] = v;
-                }
+                p = (int)nextP;
+                if (isAll != 0) return null;
+                int n = (int)count;
+                var pts = new int[n];
+                int* src = VarFontNative.cxrs_i32_vec_ptr(v);
+                for (int i = 0; i < n; i++) pts[i] = src[i];
+                return pts;
             }
-            return pts;
+            finally
+            {
+                VarFontNative.cxrs_i32_vec_free(v);
+            }
         }
 
         /// <summary>gvar's packed deltas at <paramref name="p"/>: <paramref name="n"/> of them.</summary>
         public double[] Deltas(ref int p, int n)
         {
-            var d = new double[n];
-            for (int i = 0; i < n;)
+            if (p < 0 || n < 0) throw new ArgumentOutOfRangeException(nameof(p));
+            IntPtr v;
+            nuint nextP;
+            fixed (byte* bp = _b)
+                v = VarFontNative.cxrs_gvar_deltas_new(bp, (nuint)_b.Length, (nuint)p, (nuint)n, out nextP);
+            if (v == IntPtr.Zero) throw new ArgumentOutOfRangeException(nameof(p));
+            try
             {
-                int control = B(p++);
-                int run = (control & 0x3F) + 1;
-                for (; run > 0 && i < n; run--)
-                {
-                    if ((control & 0x80) != 0) d[i++] = 0;
-                    else if ((control & 0x40) != 0) { d[i++] = S16(p); p += 2; }
-                    else d[i++] = (sbyte)B(p++);
-                }
+                p = (int)nextP;
+                var d = new double[n];
+                int* src = VarFontNative.cxrs_i32_vec_ptr(v);
+                for (int i = 0; i < n; i++) d[i] = src[i];
+                return d;
             }
-            return d;
+            finally
+            {
+                VarFontNative.cxrs_i32_vec_free(v);
+            }
         }
 
     }
