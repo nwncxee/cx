@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 using Vortice.Vulkan;
@@ -73,33 +75,78 @@ public static unsafe partial class MeshArena
     internal enum Refusal : byte { None, Empty, TooManyVerts, Section, Elements, Table, Again, NoBlock }
     private static readonly string[] RefusalName = { "none", "empty", "verts-over-64k", "section-full", "element-full", "table-full", "again-unchanged", "no-virtual-block" };
 
-    /// <summary>One distinct mesh in the arena: where its vertices are, its three LOD index runs (BYTE offsets
-    /// into the shared element arena; a zero count means the simplifier declined that level), its own-space
-    /// bounds, how many parts hold it, and the <see cref="MeshDef"/> keys that name it.</summary>
+    private const byte ReleaseOver = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeParked
+    {
+        public long Stamp;
+        public ulong Va, Ia0, Ia1, Ia2;
+        public byte Fmt;
+        private byte _p0, _p1, _p2, _p3, _p4, _p5, _p6;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeParkOutcome
+    {
+        public byte Immediate, NeedAsk;
+        private byte _p0, _p1;
+        public int AskGen;
+    }
+
+    [DllImport("cxrs")] private static extern IntPtr cxrs_arena_book_new();
+    [DllImport("cxrs")] private static extern void cxrs_arena_book_reset(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_high(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_live_count(IntPtr b);
+    [DllImport("cxrs")] private static extern long cxrs_arena_book_holders(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_over_released(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_collisions(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_dyn_overflow(IntPtr b);
+    [DllImport("cxrs")] private static extern void cxrs_arena_book_reset_dyn_overflow(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_is_live(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_refs(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern uint cxrs_arena_book_gen(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern ulong cxrs_arena_book_content(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_lookup_content(IntPtr b, ulong c1, ulong c2, int nVerts, int nIndices);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_lookup_key(IntPtr b, ulong c1);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_add_ref(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_alloc_slot(IntPtr b, uint* genOut);
+    [DllImport("cxrs")] private static extern void cxrs_arena_book_abort_slot(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern void cxrs_arena_book_commit_content(IntPtr b, int id, ulong c1, ulong c2, int nVerts, int nIndices);
+    [DllImport("cxrs")] private static extern byte cxrs_arena_book_release(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_pending_free_len(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_drain_frees(IntPtr b, uint* dst, int cap);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_enqueue_dyn_dirty(IntPtr b, int id);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_dyn_dirty_len(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_drain_dyn_dirty(IntPtr b, uint* dst, int cap);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_parked_len(IntPtr b);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_by_hand(IntPtr b);
+    [DllImport("cxrs")] private static extern long cxrs_arena_book_flight_now(IntPtr b);
+    [DllImport("cxrs")] private static extern void cxrs_arena_book_flight_set_hand(IntPtr b, long now, long done);
+    [DllImport("cxrs")] private static extern void cxrs_arena_book_flight_clear_asks(IntPtr b);
+    [DllImport("cxrs")] private static extern void cxrs_arena_book_flight_park(
+        IntPtr b, long stamp, byte fmt, ulong va, ulong ia0, ulong ia1, ulong ia2, NativeParkOutcome* res);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_resolve_ask(IntPtr b, int gen, int ran, long* stampOut);
+    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_reclaim(IntPtr b, long done, NativeParked* dst, int cap);
+
+    /// <summary>One distinct mesh in the arena: its geometry layout, LOD index runs, own-space bounds,
+    /// <see cref="MeshDef"/> key shortcuts, and VMA placements. Liveness, refcounts, content index,
+    /// dynamic dirty queue, and in-flight retirement live in Verus-verified <see cref="_book"/>.</summary>
     private struct Range
     {
-        internal ulong Content;
-        /// <summary>Second hash and the two counts: a 64-bit content hash alone is not identity, so a HIT is
-        /// verified before two different meshes are collapsed into one range.</summary>
-        internal ulong Content2;
-        internal int NVerts, NIndices;
-        internal int Refs;
         internal Fmt Format;
         internal int Base, NV;
         internal nint Off0, Off1, Off2;
         internal int Cnt0, Cnt1, Cnt2;
         internal Vector3 BMin, BMax, Center;
         internal float Radius;
-        internal bool Live, Charted;
+        internal bool Charted;
         /// <summary>This range has been handed to the charter already -- the offer is once per mesh, not once
         /// per frame per instance that draws it.</summary>
         internal bool Offered;
         /// <summary>A seated part the bake may take (<c>AlloyRenderer.DbBakeable</c>) draws this range, so
         /// it is worth charting. Only these are offered: a creature's rigid parts never bake.</summary>
         internal bool Bake;
-        /// <summary>Bumped every time this slot is handed out: a <see cref="_byMesh"/> entry stamped with an
-        /// older one names a range since freed and REUSED, so the id must not be trusted.</summary>
-        internal int Gen;
         /// <summary>The <see cref="MeshDef"/> keys that resolve to this range, so the free can take them out
         /// of <see cref="_byMesh"/>, which would otherwise grow for the session and pin every merged mesh's
         /// CPU arrays.</summary>
@@ -107,16 +154,14 @@ public static unsafe partial class MeshArena
         /// <summary>The placements this range holds: its vertices in its section's block, and one per index
         /// run in the shared element arena's. Given back at the free, which is what reopens the gap.</summary>
         internal VmaVirtualAllocation VA, IA0, IA1, IA2;
-        internal int NextFree;
     }
 
+    private static readonly IntPtr _book = cxrs_arena_book_new();
     private static Range[] _ranges = new Range[1 << 12];
-    private static int _rangeHigh = 1, _rangeFree = -1;
-    private static readonly Dictionary<ulong, int> _byContent = new();
     /// <summary>Reference identity of a <see cref="MeshDef"/> to its range and that range's generation: a
     /// model's mesh is acquired once per instance, and this spares the content hash on every one after the
     /// first. The generation is what makes a recycled range id safe to cache.</summary>
-    private static readonly Dictionary<MeshDef, (int Range, int Gen)> _byMesh = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<MeshDef, (int Range, uint Gen)> _byMesh = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>One store the arena places in: the CPU mirror every reader and every upload reads, the
     /// virtual block that places elements in it, how far the placements reach, and the spans the next pump
@@ -158,34 +203,9 @@ public static unsafe partial class MeshArena
     private static Section[] _sect = NewSections();
     private static ElementState _idx = new() { Cap = MaxIndices };
 
-    private static readonly List<int> _pendingFree = new();
-    /// <summary>A freed range's places and the submit they must outlive: a place given back while a recorded
-    /// command buffer still draws from it is bytes the next mesh would overwrite in flight.</summary>
-    private struct Retired
-    {
-        internal long Stamp;
-        internal Fmt Format;
-        internal VmaVirtualAllocation VA, IA0, IA1, IA2;
-    }
-
-    /// <summary>The arena's in-flight clock and the places waiting on it: the Vulkan backend's free stamp on
-    /// a session, and a hand-driven pair for the off-device check, which has no device to stamp against. Each
-    /// distinct stamp parked on is asked of the backend once (<see cref="Asks"/>, by generation).</summary>
-    private sealed class FlightState
-    {
-        internal bool ByHand;
-        internal long Now;
-        internal long Done = -1;
-        internal long Asked = -1;
-        internal int AskGen;
-        internal readonly List<Retired> Parked = new();
-        internal readonly List<(int Gen, long Stamp)> Asks = new();
-    }
-
-    private static FlightState _flight = new();
     private static int _acquired, _freed, _refused, _logLeft = LogCap;
     private static readonly int[] _refusedBy = new int[RefusalName.Length];
-    private static int _overReleased, _heldPastEviction, _collisions, _staleKeys, _unqueued;
+    private static int _heldPastEviction;
     /// <summary>Meshes whose normals came from the parse (<see cref="MeshDef.Normals"/>, already welded and
     /// smoothing-group aware) and meshes that had none -- the arena's half of finding 11: the weld runs once
     /// per distinct mesh at the parse, never once per part at enrolment.</summary>
@@ -215,13 +235,13 @@ public static unsafe partial class MeshArena
         /// <summary>The vertex layout the range lives in, which is what a caller binds buffers by.</summary>
         internal readonly Fmt Format;
 
-        internal Pub(in Range r, bool resident)
+        internal Pub(in Range r, ulong content, uint gen, bool resident)
         {
-            Resident = resident; Base = r.Base; Sig = MeshArena.Sig(r.Content, (uint)r.Gen); Format = r.Format;
+            Resident = resident; Base = r.Base; Sig = MeshArena.Sig(content, gen); Format = r.Format;
             Cnt0 = r.Cnt0; Cnt1 = r.Cnt1; Cnt2 = r.Cnt2;
             Off0 = r.Off0; Off1 = r.Off1; Off2 = r.Off2;
             BMin = r.BMin; BMax = r.BMax; Center = r.Center; Radius = r.Radius;
-            Live = r.Live;
+            Live = true;
         }
     }
 
@@ -241,7 +261,9 @@ public static unsafe partial class MeshArena
             Array.Copy(_pub, grown, _pub.Length);
             _pub = grown;
         }
-        _pub[id] = _ranges[id].Live ? new Pub(in _ranges[id], _sect[(int)_ranges[id].Format].Resident) : null;
+        _pub[id] = Alive(id)
+            ? new Pub(in _ranges[id], cxrs_arena_book_content(_book, id), cxrs_arena_book_gen(_book, id), _sect[(int)_ranges[id].Format].Resident)
+            : null;
         _epoch++;
     }
 
@@ -249,14 +271,17 @@ public static unsafe partial class MeshArena
     /// loss). Under <see cref="_gate"/>.</summary>
     private static void Publish()
     {
-        if (_rangeHigh > _pub.Length)
+        int high = cxrs_arena_book_high(_book);
+        if (high > _pub.Length)
         {
             int cap = _pub.Length == 0 ? 1 << 10 : _pub.Length;
-            while (cap < _rangeHigh) cap *= 2;
+            while (cap < high) cap *= 2;
             _pub = new Pub?[cap];
         }
         for (int i = 1; i < _pub.Length; i++)
-            _pub[i] = i < _rangeHigh && _ranges[i].Live ? new Pub(in _ranges[i], _sect[(int)_ranges[i].Format].Resident) : null;
+            _pub[i] = i < high && Alive(i)
+                ? new Pub(in _ranges[i], cxrs_arena_book_content(_book, i), cxrs_arena_book_gen(_book, i), _sect[(int)_ranges[i].Format].Resident)
+                : null;
         _epoch++;
     }
 
@@ -270,31 +295,11 @@ public static unsafe partial class MeshArena
     /// context loss): a cached answer stamped with an older one must re-probe.</summary>
     internal static int Epoch => _epoch;
 
-    /// <summary>Distinct meshes RESIDENT right now. Counted over the live ranges, not over the key map: a
-    /// key whose range has been freed is not a mesh, and counting the map made the period line claim meshes
-    /// the arena no longer held.</summary>
-    internal static int MeshCount
-    {
-        get
-        {
-            int n = 0;
-            lock (_gate) for (int i = 1; i < _rangeHigh; i++) if (_ranges[i].Live) n++;
-            return n;
-        }
-    }
+    /// <summary>Distinct meshes RESIDENT right now, tracked with Verus-verified conservation.</summary>
+    internal static int MeshCount { get { lock (_gate) return cxrs_arena_book_live_count(_book); } }
 
-    /// <summary>Live holders summed over every range: the sharing factor's numerator. DERIVED, not tracked --
-    /// a counter kept in step with every acquire and release drifted on the first live area, and a number on a
-    /// report line is not worth a bookkeeping invariant.</summary>
-    internal static long Holders
-    {
-        get
-        {
-            long n = 0;
-            lock (_gate) for (int i = 1; i < _rangeHigh; i++) if (_ranges[i].Live) n += _ranges[i].Refs;
-            return n;
-        }
-    }
+    /// <summary>Live holders summed over every range, tracked with Verus-verified refcount conservation.</summary>
+    internal static long Holders { get { lock (_gate) return cxrs_arena_book_holders(_book); } }
 
     /// <summary>Arena bytes the placements occupy -- every vertex section's plus the shared element arena's,
     /// a place PARKED on a submit included, because nothing else may have it yet. A place given back is not,
@@ -346,9 +351,9 @@ public static unsafe partial class MeshArena
                                     && skin.Weights.Length >= mesh.Positions.Length;
         lock (_gate)
         {
-            if (_byMesh.TryGetValue(mesh, out (int Range, int Gen) have))
+            if (_byMesh.TryGetValue(mesh, out (int Range, uint Gen) have))
             {
-                if (Alive(have.Range) && _ranges[have.Range].Gen == have.Gen)
+                if (Alive(have.Range) && cxrs_arena_book_gen(_book, have.Range) == have.Gen)
                 {
                     if (IsSkinned(_ranges[have.Range].Format) == skinned)
                     {
@@ -369,24 +374,22 @@ public static unsafe partial class MeshArena
         ulong c1 = ContentKey(mesh, skinned ? skin : null, out ulong c2);
         lock (_gate)
         {
-            if (_byContent.TryGetValue(c1, out int r) && Alive(r))
-            {
-                if (Same(in _ranges[r], mesh, c2)) { Take(r, mesh); return r; }
-                _collisions++;   // same 64-bit hash, different mesh: it gets a range of its own
-            }
+            int r = cxrs_arena_book_lookup_content(_book, c1, c2, mesh.Positions.Length, mesh.Indices.Length);
+            if (r > 0) { Take(r, mesh); return r; }
         }
         ushort[] i0 = Indices16(mesh);
         CutLods(i0, mesh.Positions, out ushort[]? i1, out int n1, out ushort[]? i2, out int n2);
         lock (_gate)
         {
             // a second thread may have filed the same content while this one was simplifying
-            if (_byContent.TryGetValue(c1, out int r) && Alive(r) && Same(in _ranges[r], mesh, c2))
+            int r = cxrs_arena_book_lookup_content(_book, c1, c2, mesh.Positions.Length, mesh.Indices.Length);
+            if (r > 0)
             {
                 Take(r, mesh);
                 return r;
             }
             int id = Build(mesh, skinned ? skin : null, c1, c2, i0, i1, n1, i2, n2);
-            if (id >= 0) _byMesh[mesh] = (id, _ranges[id].Gen);
+            if (id >= 0) _byMesh[mesh] = (id, cxrs_arena_book_gen(_book, id));
             else mesh.ArenaRefused = _epoch;
             return id;
         }
@@ -402,26 +405,20 @@ public static unsafe partial class MeshArena
     /// <summary>One more holder, and <paramref name="mesh"/> becomes one of the keys the free takes back.</summary>
     private static void Take(int range, MeshDef mesh)
     {
-        _ranges[range].Refs++;
+        if (cxrs_arena_book_add_ref(_book, range) == 0) return;
         _unsharedBytes += (long)_ranges[range].NV * StrideOf[(int)_ranges[range].Format] * 4;
         ref List<MeshDef>? keys = ref _ranges[range].Keys;
         keys ??= new List<MeshDef>(1);
         if (!keys.Contains(mesh)) keys.Add(mesh);
-        _byMesh[mesh] = (range, _ranges[range].Gen);
+        _byMesh[mesh] = (range, cxrs_arena_book_gen(_book, range));
     }
-
-    /// <summary>Is this really the same mesh, or a 64-bit hash collision? Counts and the second hash, so two
-    /// unrelated meshes are never collapsed into one range (finding 26).</summary>
-    private static bool Same(in Range r, MeshDef m, ulong c2)
-        => r.Content2 == c2 && r.NVerts == m.Positions.Length && r.NIndices == m.Indices.Length;
 
     /// <summary>One more holder of <paramref name="range"/> (another object instanced from a placed model).</summary>
     internal static void AddRef(int range)
     {
         lock (_gate)
         {
-            if (!Alive(range)) return;
-            _ranges[range].Refs++;
+            if (cxrs_arena_book_add_ref(_book, range) == 0) return;
             _unsharedBytes += (long)_ranges[range].NV * StrideOf[(int)_ranges[range].Format] * 4;
         }
     }
@@ -432,21 +429,18 @@ public static unsafe partial class MeshArena
     {
         lock (_gate)
         {
-            if (!Alive(range)) return;
-            if (_ranges[range].Refs <= 0)
+            byte res = cxrs_arena_book_release(_book, range);
+            if (res == 0) return;
+            if (res == ReleaseOver)
             {
-                _overReleased++;
                 if (_logLeft-- > 0) _log?.Info($"MeshArena: range {range} released more times than it was taken");
-                _pendingFree.Add(range);   // nothing holds it: recover the bytes rather than leak them
                 return;
             }
             _unsharedBytes -= (long)_ranges[range].NV * StrideOf[(int)_ranges[range].Format] * 4;
-            if (--_ranges[range].Refs > 0) return;
-            _pendingFree.Add(range);
         }
     }
 
-    private static bool Alive(int r) => (uint)r < (uint)_rangeHigh && _ranges[r].Live;
+    private static bool Alive(int r) => cxrs_arena_book_is_live(_book, r) != 0;
 
     /// <summary>The model-cache eviction edge (<c>ModelCache.Evicting</c>): the model is leaving, so the
     /// reference-identity shortcuts to its meshes go with it. It holds no arena REFERENCE -- those belong to
@@ -457,11 +451,13 @@ public static unsafe partial class MeshArena
         lock (_gate)
             foreach (NodeDef n in model.Nodes)
             {
-                if (n.Mesh == null || !_byMesh.Remove(n.Mesh, out (int Range, int Gen) at)) continue;
-                if (!Alive(at.Range) || _ranges[at.Range].Gen != at.Gen || _ranges[at.Range].Refs <= 0) continue;
+                if (n.Mesh == null || !_byMesh.Remove(n.Mesh, out (int Range, uint Gen) at)) continue;
+                int refs = Alive(at.Range) && cxrs_arena_book_gen(_book, at.Range) == at.Gen
+                    ? cxrs_arena_book_refs(_book, at.Range) : 0;
+                if (refs <= 0) continue;
                 _heldPastEviction++;
                 if (_logLeft-- > 0)
-                    _log?.Info($"MeshArena: model '{model.Name}' was evicted while {_ranges[at.Range].Refs} part(s) still draw its mesh");
+                    _log?.Info($"MeshArena: model '{model.Name}' was evicted while {refs} part(s) still draw its mesh");
             }
     }
 
@@ -587,21 +583,18 @@ public static unsafe partial class MeshArena
         }
 
         ref Range rr = ref _ranges[id];
-        rr.Content = content; rr.Content2 = content2;
-        rr.NVerts = nv; rr.NIndices = mesh.Indices.Length;
-        rr.Refs = 1; rr.Format = fmt; rr.Base = at; rr.NV = nv; rr.VA = va;
+        rr.Format = fmt; rr.Base = at; rr.NV = nv; rr.VA = va;
         rr.BMin = bmin; rr.BMax = bmax;
         rr.Center = (bmin + bmax) * 0.5f;
         rr.Radius = Radius(mesh.Positions, rr.Center);
-        rr.Live = true; rr.Charted = false; rr.Offered = false; rr.Bake = false;
+        rr.Charted = false; rr.Offered = false; rr.Bake = false;
         rr.Keys = new List<MeshDef>(1) { mesh };
 
         if (!PlaceRun(i0, i0.Length, out rr.Off0, out rr.Cnt0, out rr.IA0))
         {
             Unplace(s.Block, ref rr.VA);
-            rr.Live = false;
             rr.Keys = null;
-            FreeRangeSlot(id);
+            cxrs_arena_book_abort_slot(_book, id);
             return Refuse(_idx.Block.IsNull ? Refusal.NoBlock : Refusal.Elements);
         }
         // only now that the range is really filed: an upload of a gap nothing owns is state for no mesh
@@ -610,7 +603,7 @@ public static unsafe partial class MeshArena
         if (n1 > 0 && i1 != null) PlaceRun(i1, n1, out rr.Off1, out rr.Cnt1, out rr.IA1);
         if (n2 > 0 && i2 != null) PlaceRun(i2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
 
-        _byContent[content] = id;
+        cxrs_arena_book_commit_content(_book, id, content, content2, nv, mesh.Indices.Length);
         _acquired++;
         _unsharedBytes += (long)nv * stride * 4;
         if (_logLeft-- > 0)
@@ -664,11 +657,11 @@ public static unsafe partial class MeshArena
         ulong key = content ^ 0x6368_6172_7465_6400UL;   // not-an-offset: "charted" -- the charted key namespace
         lock (_gate)
         {
-            if (_byContent.TryGetValue(key, out int have) && Alive(have)
-                && _ranges[have].Content2 == content && _ranges[have].NVerts == nv && _ranges[have].NIndices == n0)
+            int have = cxrs_arena_book_lookup_content(_book, key, content, nv, n0);
+            if (have > 0)
             {
-                _ranges[have].Refs++;
-                _unsharedBytes += (long)_ranges[have].NV * StrideOf[(int)_ranges[have].Format] * 4;
+                if (cxrs_arena_book_add_ref(_book, have) != 0)
+                    _unsharedBytes += (long)_ranges[have].NV * StrideOf[(int)_ranges[have].Format] * 4;
                 return have;
             }
             int stride = StrideOf[(int)fmt];
@@ -684,18 +677,15 @@ public static unsafe partial class MeshArena
             interleaved[..(nv * stride)].CopyTo(s.Mirror.AsSpan(at * stride));
 
             ref Range rr = ref _ranges[id];
-            rr.Content = key; rr.Content2 = content;
-            rr.NVerts = nv; rr.NIndices = n0;
-            rr.Refs = 1; rr.Format = fmt; rr.Base = at; rr.NV = nv; rr.VA = va;
+            rr.Format = fmt; rr.Base = at; rr.NV = nv; rr.VA = va;
             rr.BMin = bmin; rr.BMax = bmax; rr.Center = (bmin + bmax) * 0.5f;
             rr.Radius = Radius2(bmin, bmax);
-            rr.Live = true; rr.Charted = true; rr.Offered = true; rr.Bake = false; rr.Keys = null;
+            rr.Charted = true; rr.Offered = true; rr.Bake = false; rr.Keys = null;
 
             if (!PlaceRun(i0, n0, out rr.Off0, out rr.Cnt0, out rr.IA0))
             {
                 Unplace(s.Block, ref rr.VA);
-                rr.Live = false;
-                FreeRangeSlot(id);
+                cxrs_arena_book_abort_slot(_book, id);
                 return Refuse(_idx.Block.IsNull ? Refusal.NoBlock : Refusal.Elements);
             }
             // only now that the range is really filed: an upload of a gap nothing owns is state for no mesh
@@ -704,7 +694,7 @@ public static unsafe partial class MeshArena
             if (n1 > 0 && i1 != null) PlaceRun(i1, n1, out rr.Off1, out rr.Cnt1, out rr.IA1);
             if (n2 > 0 && i2 != null) PlaceRun(i2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
 
-            _byContent[key] = id;
+            cxrs_arena_book_commit_content(_book, id, key, content, nv, n0);
             _acquired++;
             _unsharedBytes += (long)nv * stride * 4;
             PublishOne(id);
@@ -788,7 +778,7 @@ public static unsafe partial class MeshArena
 
     /// <summary>Holders of <paramref name="range"/>: the dedup proof. Cold -- the self-checks and the report
     /// only -- so it reads the live table under the lock rather than the snapshot.</summary>
-    internal static int RefsOf(int range) { lock (_gate) return Alive(range) ? _ranges[range].Refs : 0; }
+    internal static int RefsOf(int range) { lock (_gate) return cxrs_arena_book_refs(_book, range); }
 
     /// <summary>Which vertex format <paramref name="range"/> lives in, for the draw that has to pick a VAO.</summary>
     internal static Fmt FormatOf(int range) { lock (_gate) return Alive(range) ? _ranges[range].Format : Fmt.Static; }
@@ -820,52 +810,31 @@ public static unsafe partial class MeshArena
 
     private static bool DrainFrees()
     {
-        // A LIVE range nothing references is a leak whichever way it got there: the queue is the normal path,
-        // and this is the backstop. The live area showed 177 resident meshes against 5 references for exactly
-        // this reason, so it is swept here and COUNTED -- a resource at zero holders is never allowed to stay
-        // resident quietly.
-        for (int i = 1; i < _rangeHigh; i++)
-            if (_ranges[i].Live && _ranges[i].Refs <= 0 && !_pendingFree.Contains(i))
-            {
-                _pendingFree.Add(i);
-                _unqueued++;
-            }
-        if (_pendingFree.Count == 0) return false;
-        for (int k = 0; k < _pendingFree.Count; k++)
+        if (cxrs_arena_book_pending_free_len(_book) == 0) return false;
+        uint* batch = stackalloc uint[256];
+        bool any = false;
+        while (true)
         {
-            int id = _pendingFree[k];
-            if (!Alive(id) || _ranges[id].Refs > 0) continue;
-            ref Range r = ref _ranges[id];
-            // the whole point: its vertices and its index runs go back to their blocks, so the next mesh
-            // that fits lands exactly here and nothing above it ever has to slide down
-            Retire(ref r);
-            // only when the key still names THIS range: a second mesh of the same content acquired after this
-            // one was queued owns the key now, and unmapping it would orphan a live range
-            if (_byContent.TryGetValue(r.Content, out int at) && at == id) _byContent.Remove(r.Content);
-            // and every MeshDef shortcut to it goes, or the map grows for the session and pins the CPU arrays
-            if (r.Keys != null)
+            int n = cxrs_arena_book_drain_frees(_book, batch, 256);
+            if (n == 0) break;
+            any = true;
+            for (int k = 0; k < n; k++)
             {
-                foreach (MeshDef m in r.Keys)
-                    if (_byMesh.TryGetValue(m, out (int Range, int Gen) e) && e.Range == id) _byMesh.Remove(m);
-                r.Keys.Clear();
-                r.Keys = null;
+                int id = (int)batch[k];
+                ref Range r = ref _ranges[id];
+                Retire(ref r);
+                if (r.Keys != null)
+                {
+                    foreach (MeshDef m in r.Keys)
+                        if (_byMesh.TryGetValue(m, out (int Range, uint Gen) e) && e.Range == id) _byMesh.Remove(m);
+                    r.Keys.Clear();
+                    r.Keys = null;
+                }
+                PublishOne(id);
+                _freed++;
             }
-            r.Live = false;
-            FreeRangeSlot(id);
-            PublishOne(id);
-            _freed++;
         }
-        _pendingFree.Clear();
-        // a key left pointing at a freed range is not a mesh: sweep it, or the map outlives its ranges and
-        // the period line counts meshes the arena no longer holds
-        List<ulong>? dead = null;
-        foreach (var kv in _byContent) if (!Alive(kv.Value)) (dead ??= new List<ulong>()).Add(kv.Key);
-        if (dead != null)
-        {
-            foreach (ulong k in dead) _byContent.Remove(k);
-            _staleKeys += dead.Count;
-        }
-        return true;
+        return any;
     }
 
     /// <summary>Hold <paramref name="r"/>'s places until the submit that may still draw them has finished: a
@@ -874,18 +843,21 @@ public static unsafe partial class MeshArena
     private static void Retire(ref Range r)
     {
         long stamp = FlightStamp();
-        FlightState fl = _flight;
-        if (stamp < 0 || fl.ByHand && stamp <= fl.Done)
+        NativeParkOutcome res;
+        cxrs_arena_book_flight_park(
+            _book, stamp, (byte)r.Format,
+            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.VA),
+            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.IA0),
+            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.IA1),
+            Unsafe.BitCast<VmaVirtualAllocation, ulong>(r.IA2),
+            &res);
+        if (res.Immediate != 0)
         {
             GiveBack(r.Format, ref r.VA, ref r.IA0, ref r.IA1, ref r.IA2);
             return;
         }
-        fl.Parked.Add(new Retired { Stamp = stamp, Format = r.Format, VA = r.VA, IA0 = r.IA0, IA1 = r.IA1, IA2 = r.IA2 });
         r.VA = r.IA0 = r.IA1 = r.IA2 = VmaVirtualAllocation.Null;
-        if (stamp <= fl.Asked || fl.ByHand) return;
-        fl.Asked = stamp;
-        fl.Asks.Add((++fl.AskGen, stamp));
-        VkAskPassed(stamp, fl.AskGen);
+        if (res.NeedAsk != 0) VkAskPassed(stamp, res.AskGen);
     }
 
     /// <summary>The backend's answer to ask <paramref name="gen"/>: its stamp has passed, so every place parked at or
@@ -895,12 +867,8 @@ public static unsafe partial class MeshArena
     {
         lock (_gate)
         {
-            List<(int Gen, long Stamp)> asks = _flight.Asks;
-            int at = -1;
-            for (int i = 0; i < asks.Count && at < 0; i++) if (asks[i].Gen == gen) at = i;
-            if (at < 0) return;
-            long stamp = ran ? asks[at].Stamp : long.MaxValue;
-            asks.RemoveRange(0, at + 1);
+            long stamp;
+            if (cxrs_arena_book_flight_resolve_ask(_book, gen, ran ? 1 : 0, &stamp) == 0) return;
             GiveBackUpTo(stamp);
         }
     }
@@ -909,16 +877,20 @@ public static unsafe partial class MeshArena
     /// that fits it. Under <see cref="_gate"/>.</summary>
     private static void GiveBackUpTo(long done)
     {
-        List<Retired> parked = _flight.Parked;
-        for (int i = parked.Count - 1; i >= 0; i--)
+        NativeParked* batch = stackalloc NativeParked[64];
+        while (true)
         {
-            if (parked[i].Stamp > done) continue;
-            Retired t = parked[i];
-            GiveBack(t.Format, ref t.VA, ref t.IA0, ref t.IA1, ref t.IA2);
+            int n = cxrs_arena_book_flight_reclaim(_book, done, batch, 64);
+            if (n == 0) break;
+            for (int i = 0; i < n; i++)
+            {
+                var va = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Va);
+                var ia0 = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Ia0);
+                var ia1 = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Ia1);
+                var ia2 = Unsafe.BitCast<ulong, VmaVirtualAllocation>(batch[i].Ia2);
+                GiveBack((Fmt)batch[i].Fmt, ref va, ref ia0, ref ia1, ref ia2);
+            }
         }
-        int keep = 0;
-        for (int i = 0; i < parked.Count; i++) if (parked[i].Stamp > done) parked[keep++] = parked[i];
-        parked.RemoveRange(keep, parked.Count - keep);
     }
 
     /// <summary>One range's vertex block and its three index runs back to their blocks.</summary>
@@ -932,7 +904,8 @@ public static unsafe partial class MeshArena
     }
 
     /// <summary>The submit a place given back now must outlive, -1 when nothing can be drawing from it.</summary>
-    private static long FlightStamp() => _flight.ByHand ? _flight.Now : VkFlightStamp();
+    private static long FlightStamp()
+        => cxrs_arena_book_flight_by_hand(_book) != 0 ? cxrs_arena_book_flight_now(_book) : VkFlightStamp();
 
     /// <summary>The context is gone: forget every device name, never delete. The CPU bookkeeping stands --
     /// the virtual blocks still hold every placement and both mirrors still hold the bytes -- so everything
@@ -944,7 +917,7 @@ public static unsafe partial class MeshArena
         {
             VkForget();
             GiveBackUpTo(long.MaxValue);   // the command buffers that held the retired places died with the device
-            _flight.Asks.Clear();
+            cxrs_arena_book_flight_clear_asks(_book);
             for (int f = 0; f < Formats; f++)
             {
                 Section s = _sect[f];
@@ -958,27 +931,17 @@ public static unsafe partial class MeshArena
 
     private static int NewRange()
     {
-        if (_rangeFree >= 0)
+        uint gen;
+        int id = cxrs_arena_book_alloc_slot(_book, &gen);
+        if (id <= 0) return -1;
+        if (id >= _ranges.Length)
         {
-            int i = _rangeFree;
-            _rangeFree = _ranges[i].NextFree;
-            int gen = _ranges[i].Gen;
-            _ranges[i] = default;
-            _ranges[i].Gen = gen + 1;   // a cached (range, gen) from the previous tenant is now stale
-            return i;
+            int cap = _ranges.Length;
+            while (cap <= id) cap *= 2;
+            Array.Resize(ref _ranges, cap);
         }
-        if (_rangeHigh >= _ranges.Length)
-        {
-            if (_ranges.Length >= 1 << 20) return -1;
-            Array.Resize(ref _ranges, _ranges.Length * 2);
-        }
-        return _rangeHigh++;
-    }
-
-    private static void FreeRangeSlot(int id)
-    {
-        _ranges[id].NextFree = _rangeFree;
-        _rangeFree = id;
+        _ranges[id] = default;
+        return id;
     }
 
     private static void GrowMirror(Section s, int floats, int stride)
@@ -1027,17 +990,22 @@ public static unsafe partial class MeshArena
         long placed = PlacedBytes, held = HeldBytes, unshared = _unsharedBytes;
         int meshes = MeshCount;
         float share = meshes > 0 ? (float)holders / meshes : 0f;
+        int overReleased, collisions, parked;
+        lock (_gate)
+        {
+            overReleased = cxrs_arena_book_over_released(_book);
+            collisions = cxrs_arena_book_collisions(_book);
+            parked = cxrs_arena_book_flight_parked_len(_book);
+        }
         return $"arena {meshes} meshes / {holders} holders ({share:0.0}x shared), placed {Bytes(placed)} of {Bytes(held)} held"
                + (unshared > placed ? $" against {Bytes(unshared)} one-copy-per-holder -- {Bytes(unshared - placed)} saved" : "")
                + $", normals {_weldedFromParse} from the parse" + (_noNormals > 0 ? $" / {_noNormals} WITHOUT" : "")
                + (_freed > 0 ? $", {_freed} freed" : "")
                + (_refused > 0 ? $", REFUSED{why}" : "")
-               + (_overReleased > 0 ? $", {_overReleased} OVER-RELEASED" : "")
+               + (overReleased > 0 ? $", {overReleased} OVER-RELEASED" : "")
                + (_heldPastEviction > 0 ? $", {_heldPastEviction} HELD PAST EVICTION" : "")
-               + (_collisions > 0 ? $", {_collisions} content collisions" : "")
-               + (_staleKeys > 0 ? $", {_staleKeys} stale keys swept" : "")
-               + (_unqueued > 0 ? $", {_unqueued} UNQUEUED zero-ref ranges reclaimed" : "")
-               + (_flight.Parked.Count > 0 ? $", {_flight.Parked.Count} place(s) waiting on a submit" : "")
+               + (collisions > 0 ? $", {collisions} content collisions" : "")
+               + (parked > 0 ? $", {parked} place(s) waiting on a submit" : "")
                + DynStats();
     }
 
@@ -1063,8 +1031,7 @@ public static unsafe partial class MeshArena
     {
         lock (_gate)
         {
-            long held = 0;
-            for (int i = 1; i < _rangeHigh; i++) if (_ranges[i].Live) held += _ranges[i].Refs;
+            long held = cxrs_arena_book_holders(_book);
             if (held > 0)
             {
                 _log?.Info($"MeshArena: a check asked for a reset while {held} reference(s) are held -- REFUSED");
@@ -1072,15 +1039,14 @@ public static unsafe partial class MeshArena
             }
             _ranges = new Range[1 << 12];
             _pub = Array.Empty<Pub?>();
-            _rangeHigh = 1; _rangeFree = -1;
-            _byContent.Clear(); _byMesh.Clear(); _pendingFree.Clear();
+            _byMesh.Clear();
             // the parked places go with their blocks: freeing one into a destroyed block is a native fault
-            _flight = new FlightState();
+            cxrs_arena_book_reset(_book);
             DestroyBlocks();
             _sect = NewSections();
             _idx = new ElementState { Cap = MaxIndices };
-            _acquired = _freed = _refused = _overReleased = _heldPastEviction = 0;
-            _collisions = _weldedFromParse = _noNormals = _staleKeys = _unqueued = 0;
+            _acquired = _freed = _refused = _heldPastEviction = 0;
+            _weldedFromParse = _noNormals = 0;
             _unsharedBytes = 0;
             _logLeft = LogCap;
             Array.Clear(_refusedBy);
@@ -1108,7 +1074,7 @@ public static unsafe partial class MeshArena
     internal static void FlightForCheck(long now, long done)
     {
         // the clock moves, the places waiting on it stay: a new owner would drop them on the floor
-        lock (_gate) { _flight.ByHand = true; _flight.Now = now; _flight.Done = done; GiveBackUpTo(done); }
+        lock (_gate) { cxrs_arena_book_flight_set_hand(_book, now, done); GiveBackUpTo(done); }
     }
 
     /// <summary>What the next pump would send of <paramref name="f"/>'s section: how many spans are pending

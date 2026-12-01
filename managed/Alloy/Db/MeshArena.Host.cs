@@ -53,7 +53,7 @@ public static unsafe partial class MeshArena
             ref Range r = ref _ranges[range];
             // A charted range is the chart's OWN output: charting it again would key a chart on a chart.
             if (r.Charted || r.Offered || IsSkinned(r.Format) || r.Cnt0 < 3 || r.NV <= 0) return false;
-            nv = r.NV; ni = (int)r.Cnt0; content = r.Content; gen = (uint)r.Gen; fmt = r.Format;
+            nv = r.NV; ni = (int)r.Cnt0; content = cxrs_arena_book_content(_book, range); gen = cxrs_arena_book_gen(_book, range); fmt = r.Format;
             return true;
         }
     }
@@ -121,8 +121,11 @@ public static unsafe partial class MeshArena
     internal static void ClearOfferMarks()
     {
         lock (_gate)
-            for (int i = 0; i < _ranges.Length; i++)
-                if (_ranges[i].Live && !_ranges[i].Charted) _ranges[i].Offered = false;
+        {
+            int high = cxrs_arena_book_high(_book);
+            for (int i = 1; i < high; i++)
+                if (Alive(i) && !_ranges[i].Charted) _ranges[i].Offered = false;
+        }
     }
 
     /// <summary>The next range the charter has not been offered, from <paramref name="cursor"/> onwards (the
@@ -133,14 +136,15 @@ public static unsafe partial class MeshArena
     {
         lock (_gate)
         {
-            int n = _ranges.Length;
+            int n = cxrs_arena_book_high(_book);
             if (cursor >= n) cursor = 0;
             for (int k = 0; k < n; k++)
             {
                 int i = cursor + k;
                 if (i >= n) i -= n;
+                if (!Alive(i)) continue;
                 ref Range r = ref _ranges[i];
-                if (r.Live && r.Bake && !r.Charted && !r.Offered && !IsSkinned(r.Format) && r.Cnt0 >= 3 && r.NV > 0)
+                if (r.Bake && !r.Charted && !r.Offered && !IsSkinned(r.Format) && r.Cnt0 >= 3 && r.NV > 0)
                 { cursor = i + 1; return i; }
             }
             cursor = 0;
