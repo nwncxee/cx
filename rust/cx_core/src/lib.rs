@@ -5,12 +5,14 @@ extern crate alloc;
 #[cfg(not(verus_keep_ghost))]
 pub mod bcn;
 pub mod anim_runs;
+pub mod area_settings;
 pub mod atlas_shelf;
 pub mod bake_cache;
 pub mod client_builds;
 pub mod cmd_registry;
 pub mod config_text;
 pub mod content_pool;
+pub mod day_night;
 pub mod db_table;
 pub mod dds;
 pub mod dirty_spans;

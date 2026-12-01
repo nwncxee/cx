@@ -14,5 +14,6 @@ pub mod native;
 pub mod platform;
 pub mod policy;
 pub mod service;
+pub mod services;
 pub mod symbols;
 pub mod sync;

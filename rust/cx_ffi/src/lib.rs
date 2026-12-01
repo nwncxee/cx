@@ -23,6 +23,7 @@ pub mod plt;
 pub mod policy;
 pub mod rhi_cmd;
 pub mod rhi_core;
+pub mod services;
 pub mod simplify;
 pub mod sshsig;
 pub mod tex_budget;
