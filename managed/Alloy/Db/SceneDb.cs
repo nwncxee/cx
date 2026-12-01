@@ -928,6 +928,9 @@ public sealed class DbList
     /// <summary>The per-entry extra a highlight carries (its colour); zero-length when the list has none.</summary>
     public Vector4 Aux(int i) => _aux != null ? _aux[i] : default;
 
+    /// <summary>Replace entry <paramref name="i"/>'s extra in place without reordering the list.</summary>
+    public void SetAux(int i, Vector4 aux) { _aux ??= new Vector4[_a.Length]; _aux[i] = aux; }
+
     public int IndexOf(DbId id)
     {
         for (int i = 0; i < Count; i++) if (_a[i] == id) return i;
