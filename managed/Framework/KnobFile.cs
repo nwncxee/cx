@@ -75,6 +75,7 @@ public static class KnobFile
         {
             foreach (Knob k in g.Knobs)
             {
+                if (k.SessionOnly) declared.Add(k.Key);   // an older build's saved line goes at this write
                 if (!k.Persisted) continue;
                 declared.Add(k.Key);
                 if (!k.StoredIsDefault) lines.Add(k.Key + "=" + k.FormatStored());

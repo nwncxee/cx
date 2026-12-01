@@ -82,7 +82,7 @@ internal static class AnimKnobs
             help: "A landed hit knocks the upper body away from the blow, harder for more damage and for a critical hit, on top of the engine's own flinch. 0 turns it off."), 0f);
         G.Section("Developer");
         Record = new(G.Toggle("record", "Record leg frames", false, tier: Tier.ChatOnly,
-            help: "Writes what the leg solve is given, each frame, to a cx-legs file in the logs folder, for a developer to replay offline and grade. Only characters the procedural animations are correcting are recorded: it needs Procedural animations on, and a character in range. Off by default; switching it off, or Procedural animations off, closes the file."), false);
+            help: "Writes what the leg solve is given, each frame, to a cx-legs file in the logs folder, for a developer to replay offline and grade. Only characters the procedural animations are correcting are recorded: it needs Procedural animations on, and a character in range. Off at every launch and never saved; switching it off, or Procedural animations off, closes the file. A session stops recording at 512 MiB.").Session(), false);
         G.Status = PoseService.Report;
     }
 

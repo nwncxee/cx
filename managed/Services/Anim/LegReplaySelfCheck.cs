@@ -23,6 +23,7 @@ public sealed class LegReplaySelfCheck : IExtenderService
             check.Expect(TicksAndTotals(), "recording: a tick with the knob off writes what is buffered and closes the file, a tick on an old buffer writes it, a second recording is a new file and the total runs across both");
             check.Expect(HeaderRefused(), "recording: a stream that takes no header is closed, its file removed and the refusal latched");
             check.Expect(Refusals(), "recording: a folder that cannot be made is asked once, not on every frame, and switching off clears it; a failing write stops the recording without throwing");
+            check.Expect(Capped(), "recording: a session at its byte cap starts no recording and asks for no folder, and a flush that would pass the cap closes the file unwritten");
             check.Expect(RecordsAndReads(), "a recording made through the recorder reads back as the frames put in, grouped by body, and a file of another frame layout is refused");
             check.Expect(Graded(), "grades: a leg raised 0.25 is 0.25 shorter and a pelvis move alone shortens nothing; a foot in contact that moves 1 in half a second slides at 2; 0.1 rad of hip turn in half a second is 11.459 deg/s; a teleport, the frame after one and a foot in the air count for neither");
             check.Expect(Replayed(), "replay: the fixture's walk, and the same walk entered mid-stride by a tracked body, grade 0 on all three and its step case grades 0.1/0.77 of the leg, 0.5 units/s and no turn, the same on a second replay");
@@ -44,6 +45,25 @@ public sealed class LegReplaySelfCheck : IExtenderService
 
     /// <summary>The scratch names the checks below use, removed once they ran, so a boot leaves nothing in the temp path.</summary>
     private static readonly string[] ScratchNames = ["off", "tick", "block", "header"];
+
+    /// <summary>The session cap. Oracle: the frame count that fits, worked out here from the cap and the record's size,
+    /// not read from <see cref="LegRecorder.Full"/>: one more frame fits, two do not.</summary>
+    private static bool Capped()
+    {
+        int atCap = (int)(LegRecorder.MaxSessionBytes / System.Runtime.CompilerServices.Unsafe.SizeOf<LegRec>());
+        int asked = 0;
+        Func<string> folder = () => { asked++; return Path.GetTempPath(); };
+        var full = new LegRecorder.RecorderState(null, atCap);
+        bool refused = LegRecorder.Start(full, folder, 0) == full && full.Failed && full.Out == null && asked == 0;
+
+        var near = new LegRecorder.RecorderState(null, atCap - 1);
+        LegRecorder.Begin(new MemoryStream(), near);
+        LegFrame f = LegReplayFixture.Walk(0);
+        LegRecorder.Add(near, (IntPtr)1, f, 0);
+        LegRecorder.Add(near, (IntPtr)1, f, 0);
+        LegRecorder.Flush(near, 0);
+        return refused && near.Failed && near.Out == null && near.Written == 0 && near.Count == 0;
+    }
 
     /// <summary>With recording off, a run of frames asks for no folder, opens no file and keeps no frame. Oracle: the hand-written
     /// expectation that nothing is made, and a folder that must not exist afterwards. The knob is not read: the core takes it as

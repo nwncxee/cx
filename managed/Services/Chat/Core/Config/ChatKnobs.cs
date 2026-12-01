@@ -33,7 +33,7 @@ internal static class ChatKnobs
                               new[] { "nothing", "open a tab", "open a window" },
                               help: "Where a tell from someone new lands: nowhere special, a new tab in the main window, or its own window.");
         Notify = G.Toggle("notify", "Desktop notification when a player speaks", false,
-                          help: "While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do.");
+                          help: "While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. At most three a second; lines past that raise none.");
         Voice = G.Dropdown("voicemenu", "Voice command menu", new[] { VoiceOverlay, VoiceFloating }, VoiceOverlay,
                            new[] { "over the chat window", "in its own window" },
                            help: "Where the voice command menu shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on.");

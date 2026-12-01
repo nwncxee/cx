@@ -178,7 +178,7 @@ public sealed unsafe partial class ChatService : IExtenderService
             uint engineChannel = channel;
             channel = InboundChannel.Filed(channel, _serverChat.Minor);
             if (channel != engineChannel)
-                _log?.Info($"[chat] dm-channel ingest: minor=0x{_serverChat.Minor:x} ch=0x{engineChannel:x}->0x{channel:x} text={raw}");
+                _log?.Info($"[chat] dm-channel ingest: minor=0x{_serverChat.Minor:x} ch=0x{engineChannel:x}->0x{channel:x} chars={raw.Length}");
             string portraitRef = hasPortrait != 0 ? ResRef(portrait) : "";
             // Outbound Tell echoes: the server sends back a plain tell with speaker = self and no recipient
             // anywhere in it (nwserver SendServerToPlayerChatMessage case 4), so the name comes from what we sent.
@@ -187,9 +187,10 @@ public sealed unsafe partial class ChatService : IExtenderService
             string speaker = hasPortrait != 0 || (channel & InboundChannel.Tell) != 0 ? _playerResolver?.NameOf(playerId) ?? "" : "";
             var line = new ChatLine(channel, speaker, playerId, portraitRef,
                 ColorRunParser.Parse(raw), DateTime.UtcNow, raw, GameNow(), tellRecip);
-            // Tells are rare + this path is cold: log every one unconditionally (throttle covers the rest).
+            // Tells are rare + this path is cold: log every one unconditionally (throttle covers the rest). Never the text:
+            // cx.log is what a bug report attaches, and a player's private messages are not ours to post.
             if ((channel & 0x002) != 0)
-                _log?.Info($"[chat] tell ingest: pid={playerId} local={_playerResolver?.LocalIngestId()} recip=\"{tellRecip}\" raw={raw}");
+                _log?.Info($"[chat] tell ingest: pid={playerId} local={_playerResolver?.LocalIngestId()} recip=\"{tellRecip}\" chars={raw.Length}");
             _store.Append(line);
             if (ChatKnobs.Notify.V
                 && SpeechNotify.ShouldNotify(channel, playerId, _playerResolver?.LocalIngestId(), DesktopNotify.Background))
@@ -206,7 +207,7 @@ public sealed unsafe partial class ChatService : IExtenderService
             }
             if (n == 1 || n % LogEveryNth == 0)
                 _log?.Info($"[chat] ingest #{n} ch=0x{channel:x} pid={playerId} portrait={portraitRef} " +
-                           $"runs={line.ColorRuns.Length} text={raw}");
+                           $"runs={line.ColorRuns.Length} chars={raw.Length}");
         }
         // An escaped exception aborts the NativeAOT process (the live client), so swallow ingest
         // faults -- but log the first, or a parse/append bug is permanently silent (no ingest ever).

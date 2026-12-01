@@ -54,6 +54,12 @@ public static class SpeechNotify
         string capped = Text([new ColorRun(new string('a', 300), 1, 1, 1)]);
         check.Expect(capped.Length == 200 && capped[199] == '…' && capped[198] == 'a', "a long line is cut to 200 with an ellipsis");
 
+        var rate = new DesktopNotify.RateWindow();
+        bool firstThree = rate.Take(0, 1000) && rate.Take(10, 1000) && rate.Take(20, 1000);
+        check.Expect(firstThree && !rate.Take(500, 1000) && !rate.Take(999, 1000), "three notifications a second go through, a fourth inside that second is dropped");
+        check.Expect(rate.Take(1000, 1000) && !rate.Take(1005, 1000) && rate.Take(1010, 1000),
+                     "the window slides: a second after the first, one more goes; a second after the second, another");
+
         log.Info(check.Ok ? "SpeechNotify.SelfCheck: passed" : "SpeechNotify.SelfCheck: FAILED");
     }
 }
