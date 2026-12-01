@@ -15,9 +15,11 @@ internal static unsafe partial class Highlight
     {
         public readonly int[] Draw = new int[MaxHlDraws], Root = new int[MaxHlDraws], Grp = new int[MaxHlDraws];
         public readonly bool[] Cut = new bool[MaxHlDraws];
+        public readonly int[] GlowDraw = new int[MaxHlDraws], GlowGrp = new int[MaxHlDraws];
+        public readonly bool[] GlowCut = new bool[MaxHlDraws];
         public readonly float[] Cols = new float[MaxHlRoots * 3];
         public readonly bool[] Masked = new bool[MaxHlRoots];
-        public int N, Roots;
+        public int N, GlowN, Roots;
     }
 
     private static readonly HlVkState _vkHl = new();
@@ -107,6 +109,56 @@ internal static unsafe partial class Highlight
         HlVkState s = _vkHl;
         int r = s.Root[k];
         return (s.Draw[k], s.Grp[k], new Vector3(s.Cols[r * 3], s.Cols[r * 3 + 1], s.Cols[r * 3 + 2]), s.Cut[k]);
+    }
+
+    /// <summary>Opaque and cutout draws of every highlighted root the outline did not cover (and everything riding it),
+    /// gathered off <c>0 .. _gOpaqueEnd</c> so the glow occluder mask keeps glow quads from drawing over the object's
+    /// own solid surface -- matching vanilla's <c>DoHighlightGob</c> before <c>RenderDynamicGeometry</c>. Blended draws
+    /// are left out so a fading or concealed creature still shows its glow through itself.</summary>
+    internal static int GatherGlowOcclVk(int groups)
+    {
+        HlVkState s = _vkHl;
+        s.GlowN = 0;
+        if (s.Roots == 0) return 0;
+        DbId dbScene = AlloyRenderer.DbPassScene;
+        IntPtr* roots = stackalloc IntPtr[MaxHlRoots];
+        int nR = 0;
+        for (int i = 0; i < s.Roots; i++)
+        {
+            if (s.Masked[i]) continue;
+            SceneFeed.HighlightAt(dbScene, i, out DbId o, out _);
+            if (o.Value != 0) roots[nR++] = (IntPtr)o.Value;
+        }
+        if (nR == 0) return 0;
+        int end = groups < _gOpaqueEnd ? groups : _gOpaqueEnd;
+        for (int g = 0; g < end && s.GlowN < MaxHlDraws; g++)
+        {
+            if (ShaderFeatures.OutOfPrepass(_gFeat[g]) && !AlloyRenderer.VkMaskTwinReady(_gFeat[g])) continue;
+            for (int j = _gStart[g]; j < _gStart[g] + _gLen[g] && s.GlowN < MaxHlDraws; j++)
+            {
+                int slot = _dSlot[j];
+                if (!DbSlot(slot)) continue;
+                int part = _oDbPart[slot];
+                if (SceneDb.PartAlpha[part] <= 0f || AlloyRenderer.DbUntextured(slot)) continue;
+                DbId po = SceneDb.PartObj[part];
+                if (!SceneDb.Objects.Valid(po)) continue;
+                IntPtr obj = (IntPtr)po.Value, run = (IntPtr)SceneDb.ObjRunRoot[po.Index].Value;
+                bool hit = false;
+                for (int k = 0; k < nR; k++)
+                    if (roots[k] == obj || roots[k] == run) { hit = true; break; }
+                if (!hit) continue;
+                s.GlowDraw[s.GlowN] = j; s.GlowGrp[s.GlowN] = g; s.GlowCut[s.GlowN] = _gCls[g] == (byte)AlloyClass.Cutout;
+                s.GlowN++;
+            }
+        }
+        return s.GlowN;
+    }
+
+    /// <summary>Gathered glow-occluder draw <paramref name="k"/>: its draw index, its batch and its depth rule.</summary>
+    internal static (int Draw, int Group, Vector3 Colour, bool Cutout) VkGlowOcclDraw(int k)
+    {
+        HlVkState s = _vkHl;
+        return (s.GlowDraw[k], s.GlowGrp[k], Vector3.One, s.GlowCut[k]);
     }
 
     /// <summary>The composite's terms: fill opacity, and the mask's bias toward the viewer.</summary>
