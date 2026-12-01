@@ -61,6 +61,31 @@ public sealed partial class CascadeMenu
         check.Expect(one.line > 0f && two.line == 2f * one.line, $"the drop line at Scale 2 is twice as thick ({two.line} vs {one.line})");
         check.Expect(one.ghostDx > 0f && two.ghostDx == 2f * one.ghostDx, $"the ghost label at Scale 2 sits twice as far from the pointer ({two.ghostDx} vs {one.ghostDx})");
 
+        // At UI scale 3x on a 1280x720 viewport, long 20-item menus clamp inside [0, 1280] x [0, 720] in both normal and Drill modes.
+        float savedScale = Metrics.Scale;
+        Metrics.Scale = 3f;
+        try
+        {
+            var bigAtlas = new GlyphAtlas { LineHeight = 54, Ascent = 42 };
+            for (char ch = 'a'; ch <= 'z'; ch++) bigAtlas.SetTestGlyph(ch, 18f, 15, 30);
+            var twenty = new CascadeItem[20];
+            for (int i = 0; i < twenty.Length; i++) twenty[i] = new CascadeItem(longLabel, tag: i);
+            foreach (bool drill in new[] { false, true })
+            {
+                var cm = new CascadeMenu { Drill = drill };
+                cm.OpenAt(twenty, 1100f, 650f, bigAtlas, 1280f, 720f);
+                cm.OpenChild(0, 1, twenty);
+                for (int li = 0; li < cm.Depth; li++)
+                {
+                    CascadeLevel lv = cm.Level(li);
+                    check.Expect(lv.X >= 0f && lv.X + lv.W <= 1280.01f && lv.Top(cm.ItemH) >= 0f && lv.Y + lv.H <= 720.01f,
+                        $"scale 3x drill={drill} level {li} inside 1280x720 ({lv.X},{lv.Top(cm.ItemH)} {lv.W}x{lv.H})");
+                    check.Expect(lv.List.Overflows, $"scale 3x drill={drill} level {li} scrolls");
+                }
+            }
+        }
+        finally { Metrics.Scale = savedScale; }
+
         log.Info(check.Ok ? "CascadeMenuScale.SelfCheck: passed" : "CascadeMenuScale.SelfCheck: FAILED");
     }
 }

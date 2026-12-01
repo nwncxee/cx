@@ -29,9 +29,9 @@ public sealed unsafe class AtlasSheet
     /// <summary>Side of the solid-white block chrome rects sample. Bilinear at the block centre is 1.0 with
     /// 1.5 texels of margin, so vertex rounding cannot pull in a transparent neighbour.</summary>
     private const int SolidSide = 4;
-    /// <summary>Bitmap side ceiling: GL 3.3 guarantees 1024 and every target driver gives 16384; 4096 (32 MB over both planes)
-    /// holds ~20 faces at 18px as distance fields. Above it a bake is a refusal, not a partial sheet.</summary>
-    public const int MaxSide = 4096;
+    /// <summary>Bitmap side ceiling: GL 3.3 guarantees 1024 and every target driver gives 16384; 8192 accommodates
+    /// high native UI scales (up to 3x) with distance fields. Above it a bake is a refusal, not a partial sheet.</summary>
+    public const int MaxSide = 8192;
     /// <summary>The distance field: <see cref="SdfEdge"/> on the outline, falling to 0 at <see cref="SdfPad"/> texels
     /// outside it -- padding each glyph's box carries, inside the <see cref="Pad"/> gutter.</summary>
     public const int SdfEdge = 128, SdfPad = 2;

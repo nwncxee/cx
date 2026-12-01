@@ -72,6 +72,9 @@ public sealed unsafe partial class RadialService : IExtenderService
         { (RootKind.Creature, "Creatures"), (RootKind.Placeable, "Placeables"), (RootKind.Door, "Doors"), (RootKind.Plain, "Ground") };
     private static VertexBatch? _batch, _ctxBatch;
     private static int _epoch;
+    private const string FaceOwner = "radial";
+    private sealed class RadialFaceState { public string Face = ""; public float Px; }
+    private static readonly RadialFaceState _face = new();
     /// <summary>Room left round a menu shrunk to fit the screen, in px.</summary>
     private const float FitMarginPx = 8f;
     /// <summary>A press was consumed, so its release is ours too (else the engine sees an orphan up).</summary>
@@ -265,10 +268,10 @@ public sealed unsafe partial class RadialService : IExtenderService
     {
         float size = RadialKnobs.MenuSize.V;
         GlyphAtlas? atlas = faceAt(MenuPx(size));
-        if (atlas != null && size > 1f)
+        if (atlas != null)
         {
             float fit = FitSize(atlas.LineHeight / size, vpW, vpH);
-            if (fit < size) { size = MathF.Max(1f, fit); atlas = faceAt(MenuPx(size)); }
+            if (fit < size) { size = MathF.Max(0.5f, fit); atlas = faceAt(MenuPx(size)); }
         }
         if (_window == null || atlas == null) { Array.Clear(_levelMenu); Array.Clear(_levelFolder); return false; }
         _menu.Scale = size; _ctx.Scale = size;
@@ -296,12 +299,22 @@ public sealed unsafe partial class RadialService : IExtenderService
     }
 
     /// <summary>The menu face at <paramref name="px"/>: its own text style's at its own px, else that typeface baked at
-    /// <paramref name="px"/> here, else the UI face. Cold.</summary>
+    /// <paramref name="px"/> here, releasing the previous custom height under <see cref="FaceOwner"/>. Cold.</summary>
     private static GlyphAtlas? MenuFace(float px)
     {
-        if (px == RadialKnobs.Font.Px) return RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+        if (px == RadialKnobs.Font.Px)
+        {
+            if (_face.Px > 0f) { TextRig.ReleaseFace(_face.Face, _face.Px, FaceOwner); _face.Px = 0f; }
+            return RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+        }
         string name = RadialKnobs.Font.FaceName;
-        return TextRig.BakedFace(name, px) ?? TextRig.Face(name, px) ?? RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+        if (name != _face.Face || px != _face.Px)
+        {
+            if (_face.Px > 0f) TextRig.ReleaseFace(_face.Face, _face.Px, FaceOwner);
+            _face.Face = name; _face.Px = px;
+            return TextRig.Face(name, px, FaceOwner) ?? RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+        }
+        return TextRig.BakedFace(name, px) ?? TextRig.Face(name, px, FaceOwner) ?? RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
     }
 
 

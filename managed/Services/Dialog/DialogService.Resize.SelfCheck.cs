@@ -21,6 +21,7 @@ public sealed unsafe partial class DialogService
         string sLook = UiKnobs.Look.V;
         float sScale = Metrics.Scale;
         bool sSnap = UiKnobs.Snap.V;
+        int sVw = TextRig.ViewportW, sVh = TextRig.ViewportH;
         try
         {
             Metrics.Scale = 1f;
@@ -117,10 +118,28 @@ public sealed unsafe partial class DialogService
                 check.Expect(!HasPlacement, "placed=1 with w=0 is not treated as a saved placement");
                 DialogKnobs.W.V = 400f;
                 check.Expect(HasPlacement, "placed=1 with w>0 is a saved placement");
+
+                // Unplaced dialog at UI scale 3.0 on 1920x1080 scales width/height cleanly within the viewport.
+                Metrics.Scale = 3f;
+                TextRig.ViewportW = 1920; TextRig.ViewportH = 1080;
+                DialogKnobs.Placed.V = false;
+                DialogKnobs.MaxHeight.V = DialogKnobs.MaxHeight.Default;
+                var scaledAtlas = new GlyphAtlas { LineHeight = 54f, Ascent = 42f, SpaceAdvance = 14f };
+                for (int cp = 32; cp < 127; cp++) scaledAtlas.SetTestGlyph(cp, cp == ' ' ? 14f : 26f);
+                _built.TestFace = scaledAtlas;
+                _npcText = "Greetings, traveller! Welcome to Neverwinter.";
+                Node(42, 8, new[] { "Continue.", "Farewell." }, 0);
+                DialogFrame? df = _frame;
+                float effMaxH = df != null ? EffectiveMaxBodyH(1080, df.TitleH) : 0f;
+                check.Expect(df != null && df.PanelX >= 0f && df.PanelX + df.PanelW <= 1920.01f
+                             && df.PanelY >= 0f && df.PanelY + df.TitleH + effMaxH <= 1080.01f && df.NpcW > 100f,
+                    $"scale 3.0 unplaced on 1080p fits viewport ({df?.PanelX},{df?.PanelY} {df?.PanelW}x{(df != null ? df.TitleH + effMaxH : 0f)}, npcW={df?.NpcW})");
             });
         }
         finally
         {
+            _built.TestFace = null;
+            TextRig.ViewportW = sVw; TextRig.ViewportH = sVh;
             _engineOwns = false;
             Close();
             DialogKnobs.X.V = sx; DialogKnobs.Y.V = sy; DialogKnobs.W.V = sw; DialogKnobs.MaxHeight.V = sh;

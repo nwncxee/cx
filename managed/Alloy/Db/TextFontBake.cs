@@ -130,11 +130,11 @@ public static unsafe class TextFontBake
     {
         rgba = IntPtr.Zero; width = height = 0;
         int glyphs = TextFontLoad.TtfGlyphs;
-        TextFontLoad.AtlasSize(px, glyphs, out int w, out int h);
+        TextFontLoad.FitAtlasSize(px, glyphs, TextFontLoad.MaxAtlasWidth, out int w, out int h);
 
         // stbtt keeps a pointer into the font bytes for the whole pack, so they live in native memory for it.
         IntPtr font = Marshal.AllocHGlobal(ttf.Length);
-        IntPtr cov = Marshal.AllocHGlobal(w * h);
+        IntPtr cov = IntPtr.Zero;
         IntPtr chars = Marshal.AllocHGlobal(glyphs * sizeof(StbPackedChar));
         IntPtr cps = Marshal.AllocHGlobal(glyphs * sizeof(int));
         IntPtr spc = Marshal.AllocHGlobal(PackContextBytes);
@@ -142,23 +142,32 @@ public static unsafe class TextFontBake
         try
         {
             Marshal.Copy(ttf, 0, font, ttf.Length);
-            NativeMemory.Clear((void*)cov, (nuint)(w * h));
-            NativeMemory.Clear((void*)spc, (nuint)PackContextBytes);
-            NativeMemory.Clear((void*)range, (nuint)sizeof(StbPackRange));
-
             int* cp = (int*)cps;
             for (int i = 0; i < glyphs; i++) cp[i] = Native.Codepoint((byte)i);
 
-            var r = (StbPackRange*)range;
-            r->FontSize = px;
-            r->Codepoints = cps;
-            r->NumChars = glyphs;
-            r->CharData = chars;
+            while (true)
+            {
+                cov = Marshal.AllocHGlobal(w * h);
+                NativeMemory.Clear((void*)cov, (nuint)(w * h));
+                NativeMemory.Clear((void*)chars, (nuint)(glyphs * sizeof(StbPackedChar)));
+                NativeMemory.Clear((void*)spc, (nuint)PackContextBytes);
+                NativeMemory.Clear((void*)range, (nuint)sizeof(StbPackRange));
 
-            EngineFn.StbttPackBegin((byte*)spc, (byte*)cov, w, h, 0, TextFontLoad.AtlasPadding, null);
-            EngineFn.StbttPackSetOversampling((byte*)spc, TextFontLoad.Oversample, TextFontLoad.Oversample);
-            EngineFn.StbttPackFontRanges((byte*)spc, (byte*)font, 0, (byte*)r, 1);
-            EngineFn.StbttPackEnd((byte*)spc);
+                var r = (StbPackRange*)range;
+                r->FontSize = px;
+                r->Codepoints = cps;
+                r->NumChars = glyphs;
+                r->CharData = chars;
+
+                EngineFn.StbttPackBegin((byte*)spc, (byte*)cov, w, h, 0, TextFontLoad.AtlasPadding, null);
+                EngineFn.StbttPackSetOversampling((byte*)spc, TextFontLoad.Oversample, TextFontLoad.Oversample);
+                int packedOk = EngineFn.StbttPackFontRanges((byte*)spc, (byte*)font, 0, (byte*)r, 1);
+                EngineFn.StbttPackEnd((byte*)spc);
+                if (packedOk != 0 || h >= TextFontLoad.MaxAtlasWidth) break;
+                Marshal.FreeHGlobal(cov);
+                cov = IntPtr.Zero;
+                h <<= 1;
+            }
 
             int baseline = BaseLine(font, px);
             var pc = (StbPackedChar*)chars;
@@ -215,7 +224,9 @@ public static unsafe class TextFontBake
         }
         finally
         {
-            Marshal.FreeHGlobal(font); Marshal.FreeHGlobal(cov); Marshal.FreeHGlobal(chars);
+            Marshal.FreeHGlobal(font);
+            if (cov != IntPtr.Zero) Marshal.FreeHGlobal(cov);
+            Marshal.FreeHGlobal(chars);
             Marshal.FreeHGlobal(cps); Marshal.FreeHGlobal(spc); Marshal.FreeHGlobal(range);
         }
     }

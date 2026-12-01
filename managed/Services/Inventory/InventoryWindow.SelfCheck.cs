@@ -270,6 +270,10 @@ internal sealed partial class InventoryWindow
             w.DragScroll = true;
             Frames(15);
             check.Expect(w.Dragging && w.Top > 3.5f && w.Top < 4.5f, "with it on, a drag at the top edge runs the view up, 8 rows a second");
+            float topBeforeAbove = w.Top;
+            w.MouseMove(Cx(4), (234f - 20f) * w.S);
+            Frames(15);
+            check.Expect(w.Dragging && w.Top == topBeforeAbove, "a drag above the backpack grid (over equip slots) does not auto-scroll");
             w.DragScroll = false;
             w.Key(0x1B);   // not-an-offset: SDLK_ESCAPE
             w.Layout(1f, false, true, 4000, 4000);
@@ -513,6 +517,17 @@ internal sealed partial class InventoryWindow
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 50; i++) { under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear(); w.Emit(under, over, gu, go, lu, lo, null, atlas, atlas, icons); w.Emit(under, over, gu, go, lu, lo, skin, atlas, atlas, icons); }
             check.Expect(GC.GetAllocatedBytesForCurrentThread() - before == 0, "100 emits allocate nothing");
+            // At scale 3.0 with an open loot container, both backpack and loot pane shrink and clamp inside the viewport.
+            l.Reset(0x501, now); l.Pages = 1; l.Title = "Chest";
+            foreach (var vp in new[] { (W: 1920f, H: 1080f), (W: 1280f, H: 720f) })
+            {
+                w.Layout(3f, true, true, vp.W, vp.H);
+                check.Expect(w.X >= 0f && w.X + w.W <= vp.W + 0.01f && w.Y >= 0f && w.Y + w.H <= vp.H + 0.01f,
+                    $"scale 3.0 with loot on {vp.W}x{vp.H}: backpack inside viewport ({w.X},{w.Y} {w.W}x{w.H})");
+                check.Expect(w.LootX >= 0f && w.LootX + w.LootW <= vp.W + 0.01f && w.Y + w.LootH <= vp.H + 0.01f,
+                    $"scale 3.0 with loot on {vp.W}x{vp.H}: loot pane inside viewport ({w.LootX},{w.Y} {w.LootW}x{w.LootH})");
+            }
+            l.Reset(InventoryModel.Invalid, now);
             w.Hide();
             check.Expect(w.Emit(under, over, gu, go, lu, lo, null, atlas, atlas, icons) == 0 && !w.Contains(w.X + 1f, w.Y + 1f), "a hidden window emits nothing and hits nothing");
         }

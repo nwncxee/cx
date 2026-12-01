@@ -17,7 +17,7 @@ public sealed unsafe partial class QuickbarService
     {
         public bool Armed, LayoutDirty = true, Moving, FacesMissing, Binding;
         public int Vw, Vh, AtlasEpoch = -1, Held;
-        public float GrabDx, GrabDy, TextPx;
+        public float GrabDx, GrabDy, TextPx, AppliedScale = float.NaN;
         public string Typeface = FontRegistry.DefaultName;
         public GlyphAtlas? Text;
         public Window? Window;
@@ -52,6 +52,7 @@ public sealed unsafe partial class QuickbarService
 
     /// <summary>Design px of the corner labels and counts, × the bar's scale.</summary>
     private const float LabelPx = 11f;
+    private const string FaceOwner = "quickbar";
     /// <summary>GUI px of one cell of an engine drag icon.</summary>
     private const float DragCellPx = 32f;
     /// <summary>The engine's own ghosting alpha (<c>CGuiQuickButton::SetGhosting</c>).</summary>
@@ -300,7 +301,7 @@ public sealed unsafe partial class QuickbarService
     {
         if (!CxShowing) { _cx.Moving = _cx.SlotDrag = false; _cx.SlotFrom = -1; _cx.Tip.Cut(); _cx.TipButton = -1; if (_cx.Binding) StopBinding(); return; }
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
-        if (vw != _cx.Vw || vh != _cx.Vh || _cx.LayoutDirty) LayoutBar(vw, vh);
+        if (vw != _cx.Vw || vh != _cx.Vh || _cx.LayoutDirty || Metrics.Scale != _cx.AppliedScale) LayoutBar(vw, vh);
         if (!Faces()) return;
         _cx.Held = HeldSet();
 
@@ -509,12 +510,12 @@ public sealed unsafe partial class QuickbarService
         RadialIcons.Draw((IntPtr)oid, (x0 + x1 - w) / 2f, (y0 + y1 - h) / 2f, w, h, alpha, cw, ch, rotate: rotate);
     }
 
-    /// <summary>The bar's face at its scale, re-fetched when the atlas re-baked; false (and one notice) when not baked.</summary>
+    /// <summary>The bar's face at its scale, re-fetched when the atlas re-baked; falls back to the UI atlas when unbaked.</summary>
     private static bool Faces()
     {
         if (_cx.Text != null && _cx.AtlasEpoch == TextRig.AtlasEpoch) return true;
         _cx.AtlasEpoch = TextRig.AtlasEpoch;
-        _cx.Text = TextRig.BakedFace(_cx.Typeface, _cx.TextPx);
+        _cx.Text = TextRig.BakedFace(_cx.Typeface, _cx.TextPx) ?? TextRig.Atlas;
         if (_cx.Text != null) return true;
         if (!_cx.FacesMissing) { _cx.FacesMissing = true; Notice.Show(_log, $"quickbar: the {_cx.TextPx} px face is not baked -- the CX quickbar cannot draw"); }
         return false;
@@ -524,9 +525,12 @@ public sealed unsafe partial class QuickbarService
     private static void LayoutBar(int vw, int vh)
     {
         _cx.Vw = vw; _cx.Vh = vh; _cx.LayoutDirty = false;
+        _cx.AppliedScale = Metrics.Scale;
         QuickbarLayout l = _cx.Layout;
         l.Layout(Metrics.Scale * QuickbarKnobs.Size.V, _cx.Binding ? QuickbarLayout.Sets : QuickbarKnobs.Rows.V,
-                 QuickbarKnobs.Arrange.V == QuickbarKnobs.SideBySide, grip: !QuickbarKnobs.Locked.V, QuickbarKnobs.GapX.V, QuickbarKnobs.GapY.V);
+                 QuickbarKnobs.Arrange.V == QuickbarKnobs.SideBySide, grip: !QuickbarKnobs.Locked.V,
+                 QuickbarKnobs.GapX.V, QuickbarKnobs.GapY.V,
+                 maxW: vw > 0 ? vw - 8f : 0f, maxH: vh > 0 ? vh - 8f : 0f);
         if (!QuickbarKnobs.Placed.V) { l.X = (vw - l.W) / 2f; l.Y = vh - l.H; }
         else { l.X = QuickbarKnobs.X.V; l.Y = QuickbarKnobs.Y.V; }
         l.X = Window.ClampAxis(l.X, l.W, vw); l.Y = Window.ClampAxis(l.Y, l.H, vh);
@@ -534,8 +538,9 @@ public sealed unsafe partial class QuickbarService
         string face = QuickbarKnobs.Text.Typeface.V;
         if (px != _cx.TextPx || face != _cx.Typeface)
         {
+            if (_cx.TextPx > 0f) TextRig.ReleaseFace(_cx.Typeface, _cx.TextPx, FaceOwner);
             _cx.TextPx = px; _cx.Typeface = face;
-            TextRig.Face(face, px);
+            TextRig.Face(face, px, FaceOwner);
             _cx.AtlasEpoch = -1;
         }
         ChatService.RequestRebuild();

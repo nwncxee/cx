@@ -87,7 +87,7 @@ public sealed unsafe partial class ChatService
                     int idx = _layout.FocusedIndex;
                     _settings.Reset();
                     if (IsTyping) CloseChat(false);
-                    if (_layout.CloseWindow(idx)) { SaveConfig(); _log?.Info($"[chat] window {idx} closed (settings)"); }
+                    if (_layout.CloseWindow(idx)) { SyncWindowFaces(); SaveConfig(); _log?.Info($"[chat] window {idx} closed (settings)"); }
                     Rebuild(); return true;
                 }
                 if (_settings.CopyRequested >= 0)
@@ -214,12 +214,10 @@ public sealed unsafe partial class ChatService
         {
             _layout.FocusedIndex = index;
             win.ChannelListOpen = false;
-            float scale = Metrics.GameUiScale < 1f ? 1f : Metrics.GameUiScale;
-            _panelPx = MathF.Round(KnobPanel.FacePx * scale); _panelSmallPx = MathF.Round(KnobPanel.SmallPx * scale);
-            GlyphAtlas? body = TextRig.Face(_panelPx) ?? TextRig.Atlas;   // cold: a miss bakes, on the input thread
             float vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280f;
             float vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720f;
-            _settings.OpenAt(win, vw, vh, _panelPx, body, TextRig.Face(_panelSmallPx) ?? body,
+            RequestSettingsFaces(vw, vh, out GlyphAtlas? body, out GlyphAtlas? small);
+            _settings.OpenAt(win, vw, vh, _panelPx, body, small,
                              winIndex: index, windows: _layout.Windows);
             Rebuild(); return true;
         }

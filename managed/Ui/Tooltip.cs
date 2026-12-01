@@ -122,13 +122,15 @@ public sealed class Tooltip
     {
         float alpha = Alpha;
         if (alpha <= 0f || _text.Length == 0) return;
-        float maxW = MaxW, pad = Pad, lh = atlas.LineHeight;
+        float pad = Pad, lh = atlas.LineHeight;
+        float maxW = clampRight < float.MaxValue ? MathF.Min(MaxW, MathF.Max(40f, clampRight - 2f * pad)) : MaxW;
         int lines = 0; float widest = 0f;
         Wrap(atlas, _text, maxW, null, 0f, 0f, 0f, 0, ref lines, ref widest);
         if (lines == 0) return;
         float w = widest + 2f * pad, h = lines * lh + 2f * pad;
         float x0 = _x, y0 = _bottom + 2f;
         if (y0 + h > clampBottom && _top - 2f - h >= 0f) y0 = _top - 2f - h;
+        if (clampBottom < float.MaxValue && y0 + h > clampBottom) y0 = MathF.Max(0f, clampBottom - h);
         if (x0 + w > clampRight) x0 = clampRight - w;
         if (x0 < 0f) x0 = 0f;
         if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, NativeChrome.White(alpha));
@@ -220,6 +222,7 @@ public sealed class Tooltip
         long now = 0, f = Stopwatch.Frequency;
         Func<long> real = Clock;
         var realTiming = Timing;
+        float savedScale = Metrics.Scale;
         Clock = () => now;
         Timing = () => (0.5f, 0.2f, 0.4f);
         long delay = f / 2, full = delay + f / 5;
@@ -276,9 +279,22 @@ public sealed class Tooltip
             vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f);
             v = vb.ToArray();
             check.Expect(vb.VertexCount > 0 && v[1] < 980f, "a box past the bottom clamp flips above its row");
+
+            // At scale 3x in a narrow viewport, wrap width and both axes clamp inside [0, clampRight] x [0, clampBottom].
+            Metrics.Scale = 3f;
+            t.Hover(c, help, 420f, 190f, 210f); now += full;
+            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 500f, 400f);
+            v = vb.ToArray();
+            bool inside = vb.VertexCount > 0;
+            for (int i = 0; i < vb.VertexCount; i++)
+            {
+                float vx = v[i * VertexBatch.Floats], vy = v[i * VertexBatch.Floats + 1];
+                if (vx < -1.01f || vx > 501.01f || vy < -1.01f || vy > 401.01f) { inside = false; break; }
+            }
+            check.Expect(inside, "at scale 3x a narrow viewport clamps wrap width and bottom edge cleanly");
             t.Leave();
         }
-        finally { Clock = real; Timing = realTiming; }
+        finally { Clock = real; Timing = realTiming; Metrics.Scale = savedScale; }
 
         log.Info(check.Ok ? "Tooltip.SelfCheck: passed" : "Tooltip.SelfCheck: FAILED");
     }

@@ -346,6 +346,29 @@ public sealed partial class KnobPanel
             p.OpenAt(1920f, 1080f, FacePx, body, small); p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.AdvOpen = true; p.LayoutRows();
             check.Expect(MathF.Abs(p.W - 1344f) < 0.5f && MathF.Abs(p.H - 810f) < 0.5f, "70%×75% of 1920×1080");
             FitCheck("1080p");
+
+            // 1080p at UI scale 3.0: FitFacePx caps em so every column stays legible and the panel stays on-screen; 4K keeps full 60px.
+            p.FitFacePx(1920f, 1080f, 3f, out float bpx3, out float spx3);
+            p.FitFacePx(3840f, 2160f, 3f, out float bpx4k, out _);
+            check.Expect(bpx4k == 60f && bpx3 < 60f, $"4K at 3x keeps full 60px ({bpx4k}); 1080p caps body ({bpx3})");
+            var body3 = new GlyphAtlas { LineHeight = bpx3 * 1.2f, Ascent = bpx3 * 0.95f, SpaceAdvance = bpx3 * 0.3f };
+            var small3 = new GlyphAtlas { LineHeight = spx3 * 1.2f, Ascent = spx3 * 0.95f, SpaceAdvance = spx3 * 0.3f };
+            for (int cp = 0x20; cp < 0x180; cp++) { body3.SetTestGlyph(cp, cp == ' ' ? bpx3 * 0.3f : bpx3 * 0.55f); small3.SetTestGlyph(cp, cp == ' ' ? spx3 * 0.3f : spx3 * 0.5f); }
+            foreach (int cp in new[] { 0x2014, 0x21BB, 0x25B8, 0x25BE }) { body3.SetTestGlyph(cp, bpx3 * 0.55f); small3.SetTestGlyph(cp, spx3 * 0.5f); }
+            p.OpenAt(1920f, 1080f, bpx3, body3, small3); p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.AdvOpen = false; p.LayoutRows();
+            check.Expect(p.W <= 1920f && p.H <= 1080f && p.X >= 0f && p.Y >= 0f, $"1080p@3x stays inside viewport ({p.W}x{p.H} at {p.X},{p.Y})");
+            bool labelsRoomy = true;
+            foreach (Row r in p.Rows)
+            {
+                if (r.Kind != RowKind.Knob) continue;
+                float lw = p.LabelW(r);
+                if (lw < 4f * p.Em) labelsRoomy = false;
+                foreach (string l in r.Label) check.Expect(UiText.Measure(body3, l) <= lw + 0.5f, $"1080p@3x: label '{l}' fits left of its control");
+                foreach (string l in r.Help) check.Expect(UiText.Measure(small3, l) <= lw + r.ExtraW + 0.5f, "1080p@3x: help fits left of control");
+            }
+            check.Expect(labelsRoomy, "1080p@3x keeps >= 4 em label column on every knob row");
+            // Restore 1080p@30px state for the remaining assertions below.
+            p.OpenAt(1920f, 1080f, FacePx, body, small); p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.AdvOpen = true; p.LayoutRows();
             // Escape closes; the face is the panel's own (a different Em re-lays out, nothing reads Metrics.Scale).
             check.Expect(!p.Key(0x1B) && !p.Open, "Escape closes the panel");
             p.OpenAt(1920f, 1080f, 30f, body, small); p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.LayoutRows();

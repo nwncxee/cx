@@ -247,12 +247,13 @@ public sealed partial class CascadeMenu
         var parent = _lv[level];
         parent.Hover = row;
         var child = _lv[level + 1];
-        float w = Layout(child, items);
+        float w = Layout(child, items, Drill);
         if (Drill)
         {
             string back = parent.Items[row].Label ?? "";
             float bw = Pad + (_atlas!.TryGet(BackMarkOf(_atlas), out Glyph bg) ? bg.Advance : 0f) + Pad + UiText.Measure(_atlas, back) + Pad;
             if (bw > w) w = bw > MaxW ? MaxW : bw;
+            if (_vpW > 0f && w > _vpW) w = _vpW;
             Place(child, w, parent.X, parent.Top(ItemH), row, back);
         }
         else
@@ -267,12 +268,20 @@ public sealed partial class CascadeMenu
         return true;
     }
 
+    private int MaxVisibleFor(bool hasBack)
+    {
+        if (_vpH <= 0f || ItemH <= 0f) return MaxVisible;
+        float avail = _vpH - (hasBack ? ItemH : 0f);
+        return Math.Clamp((int)MathF.Floor(avail / ItemH), 1, MaxVisible);
+    }
+
     /// <summary>Place a laid-out level with its top-left at the point, clamped into the viewport; a
     /// <paramref name="back"/> label puts a Back band above the rows.</summary>
     private void Place(CascadeLevel lv, float w, float x, float y, int parentRow, string? back = null)
     {
         int n = lv.Items.Length;
-        float h = (n < MaxVisible ? n : MaxVisible) * ItemH, band = back != null ? ItemH : 0f;
+        int maxVis = MaxVisibleFor(back != null);
+        float h = (n < maxVis ? n : maxVis) * ItemH, band = back != null ? ItemH : 0f;
         lv.List.Reset();
         lv.List.SetRect(Window.ClampAxis(x, w, _vpW), Window.ClampAxis(y, h + band, _vpH) + band, w, h);
         lv.List.ContentH = n * ItemH;
@@ -285,7 +294,7 @@ public sealed partial class CascadeMenu
     private static bool HasIcon(in CascadeItem it) => it.IconHandle != IntPtr.Zero || !string.IsNullOrEmpty(it.Icon);
 
     /// <summary>Measure a level: icon column, widest label + count + mark, the gutter when it scrolls. Cold.</summary>
-    private float Layout(CascadeLevel lv, CascadeItem[] items)
+    private float Layout(CascadeLevel lv, CascadeItem[] items, bool hasBack = false)
     {
         var atlas = _atlas!;
         lv.Items = items;
@@ -304,10 +313,11 @@ public sealed partial class CascadeMenu
             if (it.HasChildren) rw += markW + Pad;
             if (rw > w) w = rw;
         }
-        if (items.Length > MaxVisible) w += Theme.IsNative ? NativeChrome.BarWidth(Metrics.Scale) : ScrollColumn.BarW;
+        if (items.Length > MaxVisibleFor(hasBack)) w += Theme.IsNative ? NativeChrome.BarWidth(Metrics.Scale) : ScrollColumn.BarW;
         if (Row == null && w < MinWRows * ItemH) w = MinWRows * ItemH;
         if (Row != null) w = MathF.Ceiling(w);
-        return w > MaxW ? MaxW : w;
+        float cap = _vpW > 0f ? MathF.Min(MaxW, _vpW) : MaxW;
+        return w > cap ? cap : w;
     }
 
     /// <summary>Keep levels 0..<paramref name="level"/>, close the rest.</summary>

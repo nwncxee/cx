@@ -73,7 +73,11 @@ public sealed unsafe partial class DialogService : IExtenderService
     // ---- window rect: DialogKnobs.X/Y/W once Placed, else derived from the viewport each Rebuild ----
     /// <summary>Other windows' rects captured at move-drag start, for window-to-window snapping.</summary>
     private static (float X, float Y, float W, float H)[] _snapRects = System.Array.Empty<(float, float, float, float)>();
-    private const float MinW = 320f;
+    private const float MinWPx = 320f;
+    private static float MinW => TextRig.ViewportW > 0 ? System.Math.Min(TextRig.ViewportW, MinWPx * Metrics.Scale) : MinWPx * Metrics.Scale;
+
+    private sealed class BuildScaleState { public float Scale = float.NaN; public int Vw, Vh; public GlyphAtlas? TestFace; }
+    private static readonly BuildScaleState _built = new();
 
     // ---- animation ----
     private static volatile bool _visible;              // logical open state (drives the window fade)
@@ -541,6 +545,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         if (HasPlacement) return;
         DialogKnobs.X.V = f.PanelX; DialogKnobs.Y.V = f.PanelY; DialogKnobs.W.V = f.PanelW;
+        DialogKnobs.MaxHeight.V = (int)MathF.Round(EffectiveMaxBodyH(TextRig.ViewportH, f.TitleH));
         DialogKnobs.Placed.V = true;
     }
 
@@ -554,7 +559,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         thumbTop = 0f; thumbH = 0f; maxScroll = 0f;
         float bodyH = _bodyHPub, contentH = f.ContentH;
-        if (contentH <= DialogKnobs.MaxHeight.V + 0.5f || bodyH <= 0f) return false;   // only scroll past the breakpoint
+        if (contentH <= EffectiveMaxBodyH(TextRig.ViewportH, f.TitleH) + 0.5f || bodyH <= 0f) return false;   // only scroll past the breakpoint
         float trackH = ScrollTrackH(bodyH);
         if (trackH <= 0f) return false;
         maxScroll = contentH - bodyH; if (maxScroll < 0f) maxScroll = 0f;
@@ -820,10 +825,17 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (!GameGate.InGame) return;
         DialogFrame? f = _frame;
         if (f == null) return;
+        if (_open && (Metrics.Scale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh))
+        {
+            Rebuild();
+            f = _frame;
+            if (f == null) return;
+        }
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null) return;
 
-        float bodyTarget = System.Math.Min(f.ContentH, DialogKnobs.MaxHeight.V);
+        float bodyLimit = EffectiveMaxBodyH(TextRig.ViewportH, f.TitleH);
+        float bodyTarget = System.Math.Min(f.ContentH, bodyLimit);
         AdvanceAnim(Environment.TickCount64, bodyTarget);
 
         if (_windowAlpha <= 0.001f && _winAlphaTarget <= 0f && !_open)
@@ -846,7 +858,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         float maxScroll = contentH - bodyH; if (maxScroll < 0f) maxScroll = 0f;
         float scroll = _scroll; if (scroll < 0f) scroll = 0f; else if (scroll > maxScroll) scroll = maxScroll;
         _scroll = scroll;   // clamp back so input reads a consistent value
-        bool scrollable = contentH > DialogKnobs.MaxHeight.V + 0.5f;
+        bool scrollable = contentH > bodyLimit + 0.5f;
 
         // 1. chrome (per-frame, reused buffer) -> full window at the eased height.
         int n = 0;
@@ -946,17 +958,32 @@ public sealed unsafe partial class DialogService : IExtenderService
         }
     }
 
-    // Layout constants (design px; the atlas is baked at the game's UI scale, so glyph metrics already scale).
-    private const float PanelPad = 14f, ReplyGap = 6f, SepGap = 10f, BottomMargin = 90f, BorderW = 1f;
-    private const float ResizeGripPx = 16f, ResizeEdgePx = 6f, SbMinThumb = 24f, TitlePadY = 3f;
+    // Layout constants (design px; scaled by Metrics.Scale for margins and chrome while glyphs scale via TextRig).
+    private const float PanelPadPx = 14f, ReplyGapPx = 6f, SepGapPx = 10f, BottomMarginPx = 90f, BorderW = 1f;
+    private const float ResizeGripPx = 16f, ResizeEdgePx = 6f, SbMinThumbPx = 24f, TitlePadYPx = 3f;
     private const float FlatBarPx = 9f;
     private const float PortraitRows = 4.2f;
+    private static float PanelPad => PanelPadPx * Metrics.Scale;
+    private static float ReplyGap => ReplyGapPx * Metrics.Scale;
+    private static float SepGap => SepGapPx * Metrics.Scale;
+    private static float TitlePadY => TitlePadYPx * Metrics.Scale;
+    private static float SbMinThumb => SbMinThumbPx * Metrics.Scale;
     private static float ResizeGrip => ResizeGripPx * Metrics.Scale;
     private static float ResizeEdge => ResizeEdgePx * Metrics.Scale;
 
     /// <summary>The scrollbar gutter: NUI's bar in the game-art look, else the flat one. Layout, draw and
     /// hit-test all read it, so the three never disagree.</summary>
-    private static float ScrollbarW => Theme.IsNative ? NativeChrome.BarWidth(Metrics.Scale) : FlatBarPx;
+    private static float ScrollbarW => Theme.IsNative ? NativeChrome.BarWidth(Metrics.Scale) : FlatBarPx * Metrics.Scale;
+
+    private static float EffectiveMaxBodyH(int vpH, float titleH)
+    {
+        float target = DialogKnobs.MaxHeight.IsDefault && !HasPlacement
+            ? DialogKnobs.MaxHeight.V * Metrics.Scale
+            : DialogKnobs.MaxHeight.V;
+        if (vpH <= 0) return target;
+        float cap = System.Math.Max(DialogKnobs.MaxHMin, vpH - titleH - 16f);
+        return System.Math.Min(target, cap);
+    }
 
     // The window's colours by role, re-read per frame so a look or palette change shows on the next one.
     private static (float r, float g, float b, float a) BgCol => PanelChrome.C(Theme.Rgb(Role.PanelBg), 0.93f);
@@ -979,7 +1006,7 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     /// <summary>The window's text face: <c>dialog.font</c> / <c>dialog.typeface</c>, else the UI face (a miss bakes
     /// on the pool, and the re-bake rebuilds the window).</summary>
-    private static GlyphAtlas? Face() => DialogKnobs.Text.Face(TextRig.Atlas);
+    private static GlyphAtlas? Face() => _built.TestFace ?? DialogKnobs.Text.Face(TextRig.Atlas);
 
     /// <summary>Cold: rebuild the drawable snapshot from the captured content and publish it. Content geometry is
     /// content-relative (y=0 at content top); Draw offsets + clips it. Runs on the message / input threads, and on
@@ -1003,7 +1030,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         float titleH = lh + 2f * TitlePadY + 2f;
 
         bool placed = HasPlacement, justify = DialogKnobs.Justify.V;
-        float maxBodyH = DialogKnobs.MaxHeight.V;
+        float maxBodyH = EffectiveMaxBodyH(vpH, titleH);
         float panelW, panelX;
         if (placed)
         {
@@ -1012,7 +1039,8 @@ public sealed unsafe partial class DialogService : IExtenderService
         }
         else
         {
-            panelW = System.Math.Clamp(vpW * 0.52f, 420f, 820f);
+            float s = Metrics.Scale;
+            panelW = System.Math.Clamp(vpW * 0.52f, System.Math.Min(vpW, 420f * s), System.Math.Min(vpW, 820f * s));
             panelX = (vpW - panelW) * 0.5f;
         }
 
@@ -1094,9 +1122,10 @@ public sealed unsafe partial class DialogService : IExtenderService
         // right to the top (y=0) and bottom (panel bottom at vpH). A taller next node re-clamps it up to stay on
         // screen. Default = a fixed slot above the bottom margin, sized for the breakpoint so the top never jumps.
         float restPanelH = titleH + System.Math.Min(contentH, maxBodyH);
+        float bottomMargin = System.Math.Min(BottomMarginPx * Metrics.Scale, vpH * 0.15f);
         float panelY = placed
             ? Window.ClampAxis(DialogKnobs.Y.V, restPanelH, vpH)   // framework on-screen clamp
-            : System.Math.Max(0f, vpH - BottomMargin - (titleH + maxBodyH));
+            : System.Math.Max(0f, vpH - bottomMargin - (titleH + maxBodyH));
 
         // Title band: the speaker name only (nothing else), truncated at the right pad -- screen coords, fixed.
         var tb = new VertexBatch(atlas.SolidU, atlas.SolidV) { Outline = b.Outline };
@@ -1115,6 +1144,9 @@ public sealed unsafe partial class DialogService : IExtenderService
             PanelX = panelX, PanelY = panelY, PanelW = panelW, TitleH = titleH,
             NpcBlock = npc, NpcX = npcX, NpcTop = npcTop, NpcW = npcW, NpcJustify = justify,
         };
+        _built.Scale = Metrics.Scale;
+        _built.Vw = TextRig.ViewportW;
+        _built.Vh = TextRig.ViewportH;
     }
 
     private readonly struct Block

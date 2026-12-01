@@ -51,6 +51,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         {
             QuickbarLayout.SelfCheck(log);
             QuickbarNative.SelfCheck(log);
+            SelfCheck(log);
         });
         // Stand down as a UNIT: every knob here ends in one of these three symbols, so a build
         // that resolves none of them would offer rows whose every control silently does nothing.
@@ -101,19 +102,34 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     }
 
     /// <summary>The one position rule: the stock centre when the master is off, off-screen when hidden or the CX bar
-    /// stands in for it, else the aligned x at the bottom edge.</summary>
+    /// stands in for it, else the aligned x at the bottom edge (compensated for GUI scaling).</summary>
     private static void Place(IntPtr qbar, int vpW)
     {
         if (QuickbarKnobs.Enabled.V && (QuickbarKnobs.Hidden.V || CxActive)) { _setPosScreen(qbar, -9999, -9999); return; }
-        _setPosScreen(qbar, AlignedX(vpW), 0);
+        _setPosScreen(qbar, AlignedGuiX(vpW, Metrics.GameUiScale, QuickbarKnobs.Enabled.V, QuickbarKnobs.Alignment), 0);
     }
 
-    private static int AlignedX(int vpW) => !QuickbarKnobs.Enabled.V ? (vpW - QuickbarModelW) / 2 : QuickbarKnobs.Alignment switch
+    internal static float EffectiveScale(float guiScale)
+        => System.MathF.Abs(guiScale - 1f) < 0.09f || guiScale <= 0f ? 1f : guiScale;
+
+    internal static int AlignedGuiX(int vpW, float guiScale, bool enabled, QbarAlign align)
     {
-        QbarAlign.Left => 0,
-        QbarAlign.Right => vpW - QuickbarModelW,
-        _ => (vpW - QuickbarModelW) / 2,
-    };
+        if (!enabled || align == QbarAlign.Center) return (vpW - QuickbarModelW) / 2;
+        float s = EffectiveScale(guiScale);
+        float off = vpW * (1f - 1f / s) * 0.5f;
+        return align == QbarAlign.Left
+            ? (int)System.MathF.Round(off)
+            : (int)System.MathF.Round(vpW - off - QuickbarModelW);
+    }
+
+    internal static (float X, float Y, float W, float H) ScreenRect(int vpW, int vpH, float guiScale, bool enabled, QbarAlign align)
+    {
+        float s = EffectiveScale(guiScale);
+        float off = vpW * (1f - 1f / s) * 0.5f;
+        int gx = AlignedGuiX(vpW, guiScale, enabled, align);
+        float sw = QuickbarModelW * s, sh = QuickbarBaseH * s;
+        return ((gx - off) * s, vpH - sh, sw, sh);
+    }
 
     /// <summary>The in-game frame tick (this window's content-draw): refresh viewport, apply the snapping knobs,
     /// the compass, and -- when a knob or the viewport moved -- reposition the quickbar and rebuild the chrome.</summary>
@@ -171,14 +187,14 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         Chat.Core.ChatWindow.EdgeThresh = 0;
     }
 
-    /// <summary>The quickbar rect for window snapping: the CX bar's, or the stock button bar (bottom-aligned 800x36).
+    /// <summary>The quickbar rect for window snapping: the CX bar's, or the stock button bar at the active GUI scale.
     /// False when hidden or the viewport isn't known yet.</summary>
     public static bool SnapRectOut(out (float X, float Y, float W, float H) r)
     {
         if (CxActive) return CxRect(out r);
         int vpW = _vpW, vpH = _vpH;
         if ((QuickbarKnobs.Enabled.V && QuickbarKnobs.Hidden.V) || vpW <= 0 || vpH <= 0) { r = default; return false; }
-        r = (AlignedX(vpW), vpH - QuickbarBaseH, QuickbarModelW, QuickbarBaseH);
+        r = ScreenRect(vpW, vpH, Metrics.GameUiScale, QuickbarKnobs.Enabled.V, QuickbarKnobs.Alignment);
         return true;
     }
 
@@ -212,10 +228,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
 
         if (QuickbarKnobs.Enabled.V && QuickbarKnobs.Bars.V && !QuickbarKnobs.Hidden.V && !CxActive)
         {
-            float qW = QuickbarModelW;
-            float qH = QuickbarBaseH;
-            float qX = AlignedX(vpW);
-            float qY = vpH - qH;
+            var (qX, qY, qW, _) = ScreenRect(vpW, vpH, Metrics.GameUiScale, true, QuickbarKnobs.Alignment);
 
             const float barR = 0f, barG = 0f, barB = 0f, barA = 0.55f;
             if (qX > 0f)
@@ -271,5 +284,27 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         CClientExoAppInternal intern = new CClientExoApp(app).Internal;
         if (intern.IsNull) return default;
         return intern.InGameGui;
+    }
+
+    private static void SelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "QuickbarService.SelfCheck");
+        static bool Near((float X, float Y, float W, float H) a, (float X, float Y, float W, float H) b) =>
+            System.MathF.Abs(a.X - b.X) < 0.01f && System.MathF.Abs(a.Y - b.Y) < 0.01f
+            && System.MathF.Abs(a.W - b.W) < 0.01f && System.MathF.Abs(a.H - b.H) < 0.01f;
+        // Scale 1.0 (and within 0.09 epsilon): unscaled 800x36 at bottom edges.
+        var c1 = ScreenRect(1920, 1080, 1.05f, true, QbarAlign.Center);
+        check.Expect(EffectiveScale(1.05f) == 1f && c1 == (560f, 1044f, 800f, 36f), $"within 0.09 epsilon stays 1x ({c1})");
+        check.Expect(AlignedGuiX(1920, 1f, true, QbarAlign.Left) == 0 && AlignedGuiX(1920, 1f, true, QbarAlign.Right) == 1120, "1x L/R alignment");
+        // Scale 2.0 on 1920x1080: camera x-offset = 480; Left sits at screen x=0 (gui=480), Right ends at 1920 (gui=640).
+        check.Expect(AlignedGuiX(1920, 2f, true, QbarAlign.Left) == 480 && ScreenRect(1920, 1080, 2f, true, QbarAlign.Left) == (0f, 1008f, 1600f, 72f), "2x Left lands flush at screen x=0");
+        check.Expect(AlignedGuiX(1920, 2f, true, QbarAlign.Right) == 640 && ScreenRect(1920, 1080, 2f, true, QbarAlign.Right) == (320f, 1008f, 1600f, 72f), "2x Right ends flush at screen x=1920");
+        check.Expect(AlignedGuiX(1920, 2f, true, QbarAlign.Center) == 560 && ScreenRect(1920, 1080, 2f, true, QbarAlign.Center) == (160f, 1008f, 1600f, 72f), "2x Center is 1600x72 centered");
+        // Scale 3.0 on 3840x2160: camera x-offset = 1280; L/C/R all exact.
+        var l3 = ScreenRect(3840, 2160, 3f, true, QbarAlign.Left);
+        var c3 = ScreenRect(3840, 2160, 3f, true, QbarAlign.Center);
+        var r3 = ScreenRect(3840, 2160, 3f, true, QbarAlign.Right);
+        check.Expect(Near(l3, (0f, 2052f, 2400f, 108f)) && Near(c3, (720f, 2052f, 2400f, 108f)) && Near(r3, (1440f, 2052f, 2400f, 108f)), $"3x 4K L/C/R ({l3}, {c3}, {r3})");
+        if (check.Ok) log.Info("QuickbarService.SelfCheck: passed");
     }
 }

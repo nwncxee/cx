@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Framework;
@@ -185,9 +186,12 @@ internal static unsafe partial class TexRegistry
         // takes the pair decode and the shader resolve, anything else the ordinary one. The slot KEY does not
         // carry the kind, so this cannot split one file across two slots.
         j.Kind = found;
+        long stamp = j.Loc.Kind == KindLoose ? LooseStamp(j.Loc.Path) : 0;
         lock (_lock)
         {
             _kind[i] = found;
+            _src.Loc[i] = j.Loc;
+            _src.LooseStamp[i] = stamp;
             cxrs_tex_bump_serial(_tbl);
             cxrs_tex_set_pend(_tbl, i, PendFlight);
             SyncTableLocked();
@@ -242,6 +246,65 @@ internal static unsafe partial class TexRegistry
         Span<byte> name = stackalloc byte[ShaderResource.ResRefBytes + 1];
         TexRegistry.ResRef(resref, name);
         fixed (byte* p = name) return ResLocate.Find(p, PltResType, out _, out _);
+    }
+
+    private sealed class TexSourceState
+    {
+        public readonly TexLocation[] Loc = new TexLocation[MaxSlots];
+        public readonly long[] LooseStamp = new long[MaxSlots];
+        public Func<TexId, string, TexKind, bool>? Override;
+    }
+    private static readonly TexSourceState _src = new();
+
+    /// <summary>Off-device hook for <see cref="SourceChanged"/>; null runs live source checks.</summary>
+    internal static Func<TexId, string, TexKind, bool>? SourceChangedOverride
+    {
+        get => _src.Override;
+        set => _src.Override = value;
+    }
+
+    private static long LooseStamp(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return 0;
+        try
+        {
+            var fi = new FileInfo(path);
+            return fi.Exists ? unchecked(fi.LastWriteTimeUtc.Ticks * 397L ^ fi.Length) : 0;
+        }
+        catch (IOException) { return 0; }
+        catch (UnauthorizedAccessException) { return 0; }
+    }
+
+    /// <summary>True when two resolved <see cref="TexLocation"/> records name the exact same resource and stamp.</summary>
+    internal static bool SameSource(in TexLocation a, long aStamp, in TexLocation b, long bStamp)
+        => a.Kind == b.Kind
+        && a.TableId == b.TableId
+        && a.Offset == b.Offset
+        && a.StoredSize == b.StoredSize
+        && a.PlainSize == b.PlainSize
+        && a.ResType == b.ResType
+        && string.Equals(a.Path, b.Path, StringComparison.Ordinal)
+        && (a.Kind != KindLoose || aStamp == bStamp);
+
+    /// <summary>True when <paramref name="resref"/> now resolves to a different backing resource than <paramref name="id"/> loaded.</summary>
+    internal static bool SourceChanged(TexId id, string resref, TexKind kind)
+    {
+        if (_src.Override is { } fn) return fn(id, resref, kind);
+        if (!Valid(id)) return true;
+        if (!ResLocate.Ready) return false;
+        TexLocation prev;
+        long prevStamp;
+        lock (_lock)
+        {
+            if (!Valid(id)) return true;
+            prev = _src.Loc[id.Index];
+            prevStamp = _src.LooseStamp[id.Index];
+        }
+        if (prev.IsNull) return false;
+        uint* resId = stackalloc uint[ResLocate.ResIdWords];
+        if (!LocateFor(resref, kind, raw: false, resId, out TexLocation now, out _, out _)) return true;
+        long nowStamp = now.Kind == KindLoose ? LooseStamp(now.Path) : 0;
+        return !SameSource(in prev, prevStamp, in now, nowStamp);
     }
 
     /// <summary>Where this resref's bytes live, for the kind asked. A PLT slot takes the PLT restype alone --

@@ -306,10 +306,34 @@ public sealed partial class KnobPanel
         Relayout();
     }
 
+    /// <summary>Compute the largest body/small face sizes (up to the requested scale) that keep every column legible
+    /// inside <paramref name="vpW"/>×<paramref name="vpH"/>.</summary>
+    public void FitFacePx(float vpW, float vpH, float scale, out float bodyPx, out float smallPx)
+    {
+        float s = scale < 1f ? 1f : scale;
+        float maxW = vpW > 0f ? MathF.Round(vpW * MathF.Max(WFrac, 0.92f)) : float.MaxValue;
+        float maxH = vpH > 0f ? MathF.Round(vpH * MathF.Max(HFrac, 0.90f)) : float.MaxValue;
+        float listFrac = MathF.Max(0.2f, 1f - CatFrac - SubFrac);
+        float minListEm = SubFrac > 0f ? 26f : 23f;
+        float maxEm = maxW * listFrac / minListEm;
+        if (CatFrac > 0f) maxEm = MathF.Min(maxEm, maxW * CatFrac / 8f);
+        if (SubFrac > 0f) maxEm = MathF.Min(maxEm, maxW * SubFrac / 9f);
+        maxEm = MathF.Min(maxEm, maxH / 18f);
+        bodyPx = MathF.Round(Math.Clamp(MathF.Min(FacePx * s, maxEm), TextRig.MinFontPx, TextRig.AtlasMaxPx));
+        smallPx = MathF.Round(Math.Clamp(bodyPx * (SmallPx / FacePx), TextRig.MinFontPx, TextRig.AtlasMaxPx));
+    }
+
     private void Measure(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
         VpW = vpW; VpH = vpH; Em = em; Body = body; Small = small;
-        W = MathF.Round(vpW * WFrac); H = MathF.Round(vpH * HFrac);
+        float baseW = MathF.Round(vpW * WFrac), baseH = MathF.Round(vpH * HFrac);
+        float listFrac = MathF.Max(0.2f, 1f - CatFrac - SubFrac);
+        float minListEm = SubFrac > 0f ? 26f : 23f;
+        float needW = em * MathF.Max(minListEm / listFrac, CatFrac > 0f ? 8f / CatFrac : 0f);
+        if (SubFrac > 0f) needW = MathF.Max(needW, em * (9f / SubFrac));
+        float needH = em * 18f;
+        W = MathF.Round(Math.Clamp(MathF.Max(baseW, needW), baseW, MathF.Round(vpW * MathF.Max(WFrac, 0.92f))));
+        H = MathF.Round(Math.Clamp(MathF.Max(baseH, needH), baseH, MathF.Round(vpH * MathF.Max(HFrac, 0.90f))));
     }
 
     public void Close()

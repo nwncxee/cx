@@ -115,6 +115,8 @@ internal static class TabTargetCore
         float s = scale > 0f ? scale : 1f;
         float w = MathF.Round(FrameBaseW * s);
         float h = MathF.Round(FrameBaseH * s);
+        if (vw > 0f && w > vw) w = vw;
+        if (vh > 0f && h > vh) h = vh;
         float pad = MathF.Round(FramePad * s);
         float accent = MathF.Max(2f, MathF.Round(FrameAccentW * s));
         float close = MathF.Round(FrameCloseBase * s);

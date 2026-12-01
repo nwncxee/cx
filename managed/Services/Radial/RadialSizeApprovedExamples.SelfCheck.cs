@@ -150,6 +150,15 @@ public sealed unsafe partial class RadialService
         MenuShape corner = SizedShape(log, size, 3f, items: many, x: 1270f, y: 710f, vpW: 1280, vpH: 720);
         check.Expect(corner.OnScreen && corner.RowH > 0f, $"RS9 at 3x in a 1280x720 window the whole menu is on screen (box {corner.X},{corner.Y} {corner.W}x{corner.H})");
 
+        foreach (var vp in new[] { (W: 1280, H: 720), (W: 1920, H: 1080) })
+        {
+            foreach (string mode in new[] { RadialKnobs.ModeCascade, RadialKnobs.ModeDrill })
+            {
+                MenuShape ui3 = SizedShape(log, size, 1f, uiScale: 3f, mode: mode, items: many, x: vp.W - 10f, y: vp.H - 10f, vpW: vp.W, vpH: vp.H, child: true);
+                check.Expect(ui3.OnScreen && ui3.RowH > 0f, $"UI scale 3x ({mode}) at {vp.W}x{vp.H} stays on-screen ({ui3.X},{ui3.Y} {ui3.W}x{ui3.H})");
+            }
+        }
+
         log.Info(check.Ok ? "RadialSizeApprovedExamples.SelfCheck: passed" : "RadialSizeApprovedExamples.SelfCheck: FAILED");
     }
 }

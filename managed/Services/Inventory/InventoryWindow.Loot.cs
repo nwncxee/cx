@@ -110,7 +110,7 @@ internal sealed partial class InventoryWindow
         if (DragScroll && _drag && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
         {
             float edge = Cell * S / 2f, gy0 = Ly(LootGridY), gy1 = Ly(LootGridY + LootViewRows * Cell);
-            int run = _my >= gy0 - edge && _my < gy0 + edge ? -1 : _my > gy1 - edge && _my <= gy1 + edge ? 1 : 0;
+            int run = _my >= gy0 && _my < gy0 + edge ? -1 : _my > gy1 - edge && _my < gy1 ? 1 : 0;
             if (run != 0) _lootTarget = _lootTop = Math.Clamp(_lootTop + run * EdgeRowsPerSec * dt, 0f, LootMaxTop);
         }
         _lootTarget = Math.Clamp(_lootTarget, 0f, LootMaxTop);

@@ -16,7 +16,7 @@ internal static class DialogKnobs
     internal static readonly TextStyle Text;
 
     /// <summary>Breakpoint range (px): the content height past which the window stops stretching and scrolls.</summary>
-    internal const int MaxHMin = 120, MaxHMax = 800;
+    internal const int MaxHMin = 120, MaxHMax = 1600;
     /// <summary>Rect coordinates are screen px; the window clamps itself on-screen at every layout.</summary>
     private const float RectMax = 16384f;
 

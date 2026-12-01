@@ -28,6 +28,7 @@ public static unsafe partial class DbAnim
     /// still frame walks an empty tail and composes nothing.</summary>
     private static void ComposePending()
     {
+        FollowAttachGuiScale();
         DbTable t = SceneDb.Objects;
         int n = t.DirtyCount;
         // seam-feed took the list at the last present, so the tail restarted -- by the take count, not the length:

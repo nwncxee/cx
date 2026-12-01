@@ -31,6 +31,10 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static string _typeface = FontRegistry.DefaultName;
     private static int _atlasEpoch = -1, _vw, _vh;
     private static bool _layoutDirty = true, _ready, _masterOff, _facesMissing;
+    private const string FaceOwner = "inventory";
+
+    private sealed class ScaleState { public float AppliedScale = float.NaN; }
+    private static readonly ScaleState _scale = new();
 
     /// <summary>Design px of the window's two faces, × the window scale.</summary>
     private const float TextPx = 15f, SmallPx = 12f;
@@ -82,8 +86,10 @@ public sealed unsafe partial class InventoryService : IExtenderService
         {
             float s = Metrics.Scale * InventoryKnobs.Size.V;
             string face = InventoryKnobs.Text.Typeface.V;
-            TextRig.DeferFace(face, FacePx(TextPx, s));
-            TextRig.DeferFace(face, FacePx(SmallPx, s));
+            float tp = FacePx(TextPx, s), sp = FacePx(SmallPx, s);
+            TextRig.DeferFace(face, tp, FaceOwner);
+            TextRig.DeferFace(face, sp, FaceOwner);
+            _textPx = tp; _smallPx = sp; _typeface = face;
         }
         _ready = true;
         log.Info($"InventoryService: armed ({(InventoryKnobs.Enabled.V ? "replacing the stock panel" : "off -- inventory.enabled")})");
@@ -400,12 +406,14 @@ public sealed unsafe partial class InventoryService : IExtenderService
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
         IntPtr panel = InventoryNative.MyPanel();
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
-        if (vw != _vw || vh != _vh || _layoutDirty || _inv.PolicyStale) Layout(vw, vh);
+        if (vw != _vw || vh != _vh || _layoutDirty || _inv.PolicyStale || Metrics.Scale != _scale.AppliedScale) Layout(vw, vh);
         if (!Faces()) return;
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         InventoryNative.Fill(_inv.Model);
+        bool lootWas = _inv.LootShown;
         InventoryNative.FillLoot(_inv.Loot, panel, now, Ticks(QuietSec));
+        if (lootWas != _inv.LootShown) Layout(vw, vh);
         BagStream(now);
         LootStream(panel, now);
         _inv.ApplyPending();
@@ -491,6 +499,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static void Layout(int vw, int vh)
     {
         _vw = vw; _vh = vh; _layoutDirty = false;
+        _scale.AppliedScale = Metrics.Scale;
         bool centre = _inv.X < 0f;
         _inv.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled, InventoryKnobs.Search.V, vw, vh);
         if (centre) { _inv.X = (vw - _inv.W) / 2f; _inv.Y = (vh - _inv.H) / 2f; _inv.ClampOnScreen(vw, vh); }
@@ -498,10 +507,12 @@ public sealed unsafe partial class InventoryService : IExtenderService
         string face = InventoryKnobs.Text.Typeface.V;
         if (tp != _textPx || sp != _smallPx || face != _typeface)
         {
+            string oldFace = _typeface; float oldTp = _textPx, oldSp = _smallPx;
             _textPx = tp; _smallPx = sp; _typeface = face;
             _atlasEpoch = -1;
-            if (TextRig.BakedFace(face, tp) == null || TextRig.BakedFace(face, sp) == null)
-                ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp), (Face: face, Tp: tp, Sp: sp), preferLocal: false);
+            if (oldTp > 0f && (oldFace != face || (oldTp != tp && oldTp != sp))) TextRig.ReleaseFace(oldFace, oldTp, FaceOwner);
+            if (oldSp > 0f && oldSp != oldTp && (oldFace != face || (oldSp != tp && oldSp != sp))) TextRig.ReleaseFace(oldFace, oldSp, FaceOwner);
+            ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp, FaceOwner), (Face: face, Tp: tp, Sp: sp), preferLocal: false);
         }
     }
 }

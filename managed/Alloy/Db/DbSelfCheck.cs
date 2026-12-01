@@ -267,10 +267,23 @@ internal static partial class DbSelfCheck
         int p = SceneDb.ObjPartFirst[o.Index] + 1;
         try
         {
+            // Unchanged source (e.g. gui_invm_hl re-applied every drag-move frame): keeps the resident TexId alive.
+            if (Seam.ObjectTex.Replace(o, "gui_replace02", "gui_invm_hl") != 1 || Shows(p) != "gui_invm_hl") return false;
+            int keptId = SceneDb.PartTexId[p * Seam.PartSlots.Slots];
+            if (Seam.ObjectTex.Replace(o, "gui_replace02", "gui_invm_hl") != 1
+                || SceneDb.PartTexId[p * Seam.PartSlots.Slots] != keptId) return false;
+            // Mismatched `from` over a matching `to` does not disturb the active override.
+            if (Seam.ObjectTex.Replace(o, "wrong", "gui_invm_hl") != 0
+                || SceneDb.PartTexId[p * Seam.PartSlots.Slots] != keptId) return false;
+
+            // Changed backing file (e.g. CPanelLoadSave switching save directories behind "Screen"): forgets & reloads.
             if (Seam.ObjectTex.Replace(o, "gui_replace02", "Screen") != 1 || Shows(p) != "Screen") return false;
-            // The regression this pins: the part now shows "Screen", so matching "gui_replace02" against its
-            // CURRENT name found nothing and the next save's preview never arrived.
+            int firstScreenId = SceneDb.PartTexId[p * Seam.PartSlots.Slots];
+            TexRegistry.SourceChangedOverride = static (_, _, _) => true;
             if (Seam.ObjectTex.Replace(o, "gui_replace02", "Screen") != 1 || Shows(p) != "Screen") return false;
+            if (SceneDb.PartTexId[p * Seam.PartSlots.Slots] == firstScreenId) return false;
+            TexRegistry.SourceChangedOverride = null;
+
             // The match is on the MODEL's name, never the override's (AurTextureReplaceSingleReference).
             if (Seam.ObjectTex.Replace(o, "Screen", "Other") != 0 || Shows(p) != "Screen") return false;
             if (Seam.ObjectTex.Replace(o, "gui_replace02", "Other") != 1 || Shows(p) != "Other") return false;
@@ -278,9 +291,19 @@ internal static partial class DbSelfCheck
             if (Seam.ObjectTex.Replace(o, "gui_replace02", "gui_replace02") != 1
                 || Shows(p) is not ("" or "gui_replace02")) return false;
             if (Seam.ObjectTex.Restore(o) != 1 || Shows(p) != "") return false;
+
+            var bifA = new TexLoadRead.TexLocation(TexLoadRead.KindBif, 1u, "a.bif", 10, 20, 20, false, 3);
+            var erfB = new TexLoadRead.TexLocation(TexLoadRead.KindErf, 2u, "b.hak", 99, 20, 20, false, 3);
+            var erfB2 = new TexLoadRead.TexLocation(TexLoadRead.KindErf, 2u, "b.hak", 120, 20, 20, false, 3);
+            var looseA = new TexLoadRead.TexLocation(TexLoadRead.KindLoose, 3u, "/dir1/screen.tga", 0, 100, 100, false, 3);
+            var looseB = new TexLoadRead.TexLocation(TexLoadRead.KindLoose, 3u, "/dir2/screen.tga", 0, 100, 100, false, 3);
+            if (!TexRegistry.SameSource(in bifA, 0, in bifA, 999)) return false;
+            if (TexRegistry.SameSource(in erfB, 0, in erfB2, 0)) return false;
+            if (TexRegistry.SameSource(in looseA, 1, in looseB, 1)) return false;
+            if (TexRegistry.SameSource(in looseA, 1, in looseA, 2)) return false;
             return true;
         }
-        finally { Seam.ObjectTex.Restore(o); }
+        finally { TexRegistry.SourceChangedOverride = null; Seam.ObjectTex.Restore(o); }
     }
 
     /// <summary>A replace is matched against the slot's EFFECTIVE texture name. Oracle: hand-written from

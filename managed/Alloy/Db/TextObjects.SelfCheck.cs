@@ -627,6 +627,16 @@ public static class TextObjectsSelfCheck
         c.Expect(h == 32 && w == 8192, "golden: fnt_default at 14 px packs into an 8192x32 strip before cropping");
         TextFontLoad.AtlasSize(28f, 256, out w, out h);
         c.Expect(h == 64 && w == 8192, "golden: GUI scale 2 (28 px) packs into an 8192x64 strip, room for every glyph");
+        TextFontLoad.FitAtlasSize(14f, 256, TextFontLoad.MaxAtlasWidth, out int fw, out int fh);
+        c.Expect(fw == 8192 && fh == 32, "FitAtlasSize keeps widths within MaxAtlasWidth unchanged");
+        TextFontLoad.AtlasSize(72f, 256, out int rw, out int rh);
+        TextFontLoad.FitAtlasSize(72f, 256, TextFontLoad.MaxAtlasWidth, out fw, out fh);
+        c.Expect(fw <= TextFontLoad.MaxAtlasWidth && (fh & (fh - 1)) == 0 && (long)fw * fh >= (long)rw * rh,
+                 $"72px (scale 3) folds width {rw}x{rh} into {fw}x{fh} <= MaxAtlasWidth");
+        TextFontLoad.AtlasSize(96f, 256, out rw, out rh);
+        TextFontLoad.FitAtlasSize(96f, 256, TextFontLoad.MaxAtlasWidth, out fw, out fh);
+        c.Expect(fw <= TextFontLoad.MaxAtlasWidth && (fh & (fh - 1)) == 0 && (long)fw * fh >= (long)rw * rh,
+                 $"96px (scale 3) folds width {rw}x{rh} into {fw}x{fh} <= MaxAtlasWidth");
         c.Expect(TextFontLoad.AtlasPadding == 3 && TextFontLoad.Oversample == 1,
           "the bake uses the engine's 3-texel padding and NO oversampling");
         c.Expect(TextFontLoad.CropWidth(1024, 600) == 1024, "a glyph past the half mark blocks every crop step");

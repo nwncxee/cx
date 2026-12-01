@@ -50,6 +50,7 @@ public sealed unsafe class DebugStringService : IExtenderService
     private static bool _armed, _overflowed;
     /// <summary>The face px last asked of <see cref="TextRig.Face(float)"/>: a miss bakes, so it is asked once.</summary>
     private static float _askedPx;
+    private const string FaceOwner = "debugconsole";
     /// <summary>The layer draws in the system monospace face, one glyph centred per engine cell: the console's
     /// <c>_</c> cursor, posted at column len+2, then lands right after the line. False = the UI face's own advances.</summary>
     private static bool _mono;
@@ -182,9 +183,10 @@ public sealed unsafe class DebugStringService : IExtenderService
         GlyphAtlas? atlas = TextRig.BakedFace(FontRegistry.MonospaceName, px);
         if (atlas == null && px != _askedPx)
         {
+            if (_askedPx > 0f) TextRig.ReleaseFace(FontRegistry.MonospaceName, _askedPx, FaceOwner);
             _askedPx = px;   // cold: a miss bakes, and a refusal is asked once, not every frame
             _mono = FontRegistry.Effective(FontRegistry.MonospaceName) != FontRegistry.DefaultName;
-            atlas = TextRig.Face(FontRegistry.MonospaceName, px);
+            atlas = TextRig.Face(FontRegistry.MonospaceName, px, FaceOwner);
             if (atlas == null)
             {
                 _mono = false;
