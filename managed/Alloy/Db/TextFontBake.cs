@@ -172,7 +172,7 @@ public static unsafe class TextFontBake
 
             for (int i = 0; i < glyphs; i++)
             {
-                StbPackedChar g = pc[i];
+                StbPackedChar g = pc[TextFontLoad.TtfSlotSource(i)];
                 var p = new TextFontLoad.Packed(g.X0, g.Y0, g.X1, g.Y1, g.XOff, g.YOff, g.XAdvance, g.XOff2, g.YOff2);
                 TextFontLoad.GlyphCoords(p, cropW, h, baseline, px,
                     out f.UlU[i], out f.UlV[i], out f.UlZ[i], out f.LrU[i], out f.LrV[i], out f.LrZ[i]);

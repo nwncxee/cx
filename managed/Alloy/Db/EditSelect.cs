@@ -22,8 +22,11 @@ public sealed class EditSelectService : IExtenderService
 /// ponytail: no undo (vanilla has none either); add an EditBuffer-style snapshot ring if players ask.</summary>
 internal static unsafe class EditSelect
 {
-    /// <summary><c>CGuiEdit::HandleKeyPress</c> @0x592c60's backspace: caret left one, then delete at the caret.</summary>
-    private const int EngineBackspace = 0x87;  // not-an-offset: engine key code
+    /// <summary><c>CGuiEdit::HandleKeyPress</c>'s backspace: Linux @0x592c60 takes 0x87, Windows rva 0x1e99b0 takes 0x08.</summary>
+    private const int EngineBackspaceLinux = 0x87, EngineBackspaceWin = 0x08;  // not-an-offset: engine key code
+
+    /// <summary>The <c>CGuiMan::HandleKeyPress</c> code for Backspace on <paramref name="windows"/>.</summary>
+    internal static int BackspaceKey(bool windows) => windows ? EngineBackspaceWin : EngineBackspaceLinux;
 
     private const uint KeyReturn = 0x0D, KeyEsc = 0x1B, KeyBackspace = 0x08, KeyDelete = 0x7F, KeyTab = 0x09;  // not-an-offset: SDL key/event code
     private const uint KeyA = 0x61, KeyC = 0x63, KeyV = 0x76, KeyX = 0x78;  // not-an-offset: SDL key/event code
@@ -125,8 +128,24 @@ internal static unsafe class EditSelect
         TextSlots.MoveCaretTo(id, new Vector3(p[0], p[1], p[2]));
     }
 
-    /// <summary>The button came up: the drag is over. From the SDL pump.</summary>
-    internal static void MouseUp() => _dragging = false;
+    /// <summary>The button came up: the drag is over, and a plain click's collapsed anchor clears. From the SDL pump.</summary>
+    internal static void MouseUp()
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        if (Active(out _, out TextDoc d)) ClearCollapsedAnchor(d);
+    }
+
+    /// <summary>Clear <paramref name="d"/>'s anchor when it sits at the caret with no range selected, so an engine
+    /// edit (Backspace, Delete, paste) cannot leave a stale selection behind.</summary>
+    internal static bool ClearCollapsedAnchor(TextDoc d)
+    {
+        int anchor = Math.Min(d.SelAnchor, Total(d));
+        if (anchor < 0 || anchor != CaretAt(d)) return false;
+        d.SelAnchor = -1;
+        TextObjects.Stale(d);
+        return true;
+    }
 
     /// <summary>A key the CX windows did not take, before the engine sees it. True when it was consumed here.</summary>
     internal static bool OnKey(uint key, int mods)
@@ -144,7 +163,7 @@ internal static unsafe class EditSelect
                 case KeyA: SetCaret(id, d, Total(d)); Anchor(id, d, 0); return true;
                 case KeyC: if (has) Copy(d, from, to); return true;
                 case KeyX: if (has) { Copy(d, from, to); Delete(id, d, from, to); } return true;
-                case KeyV: if (has) Delete(id, d, from, to); return false;   // the engine pastes
+                case KeyV: if (has) Delete(id, d, from, to); else ClearCollapsedAnchor(d); return false;   // the engine pastes
                 case KeyBackspace: if (has) Delete(id, d, from, to); else Delete(id, d, WordLeft(Joined(d), caret), caret); return true;
                 case KeyDelete: if (has) Delete(id, d, from, to); else Delete(id, d, caret, WordRight(Joined(d), caret)); return true;
                 case KeyLeft:
@@ -159,7 +178,7 @@ internal static unsafe class EditSelect
         {
             case KeyBackspace:
             case KeyDelete:
-                if (!has) return false;
+                if (!has) { ClearCollapsedAnchor(d); return false; }
                 Delete(id, d, from, to);
                 return true;
             case KeyLeft: case KeyRight: case KeyHome: case KeyEnd: case KeyUp: case KeyDown:
@@ -181,7 +200,7 @@ internal static unsafe class EditSelect
         if (!Active(out DbId id, out TextDoc d)) return;
         int caret = CaretAt(d), anchor = Math.Min(d.SelAnchor, Total(d));
         if (anchor >= 0 && anchor != caret) Delete(id, d, Math.Min(anchor, caret), Math.Max(anchor, caret));
-        else if (anchor >= 0) Anchor(id, d, -1);
+        else ClearCollapsedAnchor(d);
     }
 
     private static void Anchor(DbId id, TextDoc d, int at)
@@ -197,7 +216,8 @@ internal static unsafe class EditSelect
         if (to <= from) { TextObjects.Stale(d); return; }
         SetCaret(id, d, to);
         nint gm = GuiMan();
-        for (int i = from; i < to; i++) EngineFn.GuiManHandleKeyPress(gm, EngineBackspace);
+        int bs = BackspaceKey(OperatingSystem.IsWindows());
+        for (int i = from; i < to; i++) EngineFn.GuiManHandleKeyPress(gm, bs);
         TextObjects.Stale(d);
     }
 
