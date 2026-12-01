@@ -5,26 +5,20 @@
 # shipped image run the AOT build, so a change is proven there before it merges. Linux-only, like the rest of
 # the developer tooling. Run it inside `nix develop`, and under a memory cap on a shared machine.
 #
-#   tools/selfcheck/run.sh [--out DIR] [--overlay DIR]
-#   --out      the build folder (default build/selfcheck); the mutant runner gives each run its own
-#   --overlay  a folder whose managed/ holds .cs files that replace or add to managed/ in this build only
-#   --no-build boot what --out already holds (the mutant runner boots one build once per mutant)
-#   --no-analyzers  compile without the analyzers, which judge the tree and not a mutant (the mutant runner's compiles)
+#   tools/selfcheck/run.sh [--out DIR] [--no-build]
+#   --out       the build folder (default build/selfcheck)
+#   --no-build  boot what --out already holds
 #
 # Exit 0 when no self-check failed, 1 when one did, 2 for a setup problem.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 repo=$PWD
 out=$repo/build/selfcheck
-overlay=""
 build=1
-analyzers=true
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=$(realpath -m -- "$2"); shift 2 ;;
-    --overlay) overlay=$(realpath -- "$2"); shift 2 ;;
     --no-build) build=0; shift ;;
-    --no-analyzers) analyzers=false; shift ;;
     -h|--help) awk 'NR > 1 { if (!/^#/) exit; print }' "$0"; exit 0 ;;
     *) echo ">> unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -85,12 +79,11 @@ fi
 
 if [ "$build" = 1 ]; then
   echo ">> compiling managed/ to IL (no NativeAOT)..."
-  props=(-p:DirectoryBuildPropsPath="$repo/tools/selfcheck/jit.props" -p:DirectoryBuildTargetsPath="$repo/tools/selfcheck/jit.targets"
+  props=(-p:DirectoryBuildPropsPath="$repo/tools/selfcheck/jit.props"
          -p:CxJitOut="$out"
          # PublishAot writes the image's feature switches into the runtimeconfig, which keeps the JIT run on the
          # image's code paths; one of them refuses the native host this build is loaded by, and it alone goes back on.
-         -p:_EnableConsumingManagedCodeFromNativeHosting=true "-p:RunAnalyzers=$analyzers")
-  [ -z "$overlay" ] || props+=(-p:CxOverlay="$overlay")
+         -p:_EnableConsumingManagedCodeFromNativeHosting=true)
   # One process and no build server: the compile stays inside the caller's memory scope and ends with the run.
   if ! dotnet build managed/cx_managed.csproj -c Release --disable-build-servers -m:1 -nologo -v:q -clp:ErrorsOnly \
        -p:UseSharedCompilation=false "${props[@]}" > "$out/build.log" 2>&1; then

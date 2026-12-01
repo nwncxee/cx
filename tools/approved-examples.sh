@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# The rules' and the build checks' own approved examples, which plant trees and, for the compiler rules, compile
-# them: they need the SDK the gates job does not carry, so build.sh runs this. build.sh calls it rather than
-# naming each script, because the approved-spec guard refuses a command whose script names an approved-examples
-# file in full -- which is why the patterns below stop short of the extension, and why this runner is runnable.
+# Runs the analyzer, build, and tool regression scripts under tools/.
+# CI's examples job runs this alongside the build; run it by hand when changing tools/ or tools/analyzers/.
 # Of tools/live/, only a grader's regression runs here: it grades recorded lines, and the others start a client.
 cd "$(dirname "$0")/.."
 shopt -s nullglob

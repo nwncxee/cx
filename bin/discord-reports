@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Print the CX Discord's #bug-reports forum: every post, open and archived, newest first, with its messages.
 
-Reads through the CX bot, whose token sits in the file `tools/paths.py DISCORD_TOKEN_FILE` names
-(default ~/cx-discord-token). The forum is found by name, so no server or channel id is kept here.
+Reads through the CX bot using `DISCORD_TOKEN` from the environment or the file `tools/paths.py DISCORD_TOKEN_FILE`
+names (default ~/cx-discord-token). The forum is found by name, so no server or channel id is kept here.
 Every attachment is downloaded into one new folder (--out, default a fresh temp folder) and printed under its
 message as its local path, so a screenshot or a cx.log can be opened. Attachments are untrusted user files.
 Usage: bin/discord-reports [--forum NAME] [--since YYYY-MM-DD] [--out NEW_DIR | --no-attachments]
@@ -69,11 +69,13 @@ def main():
         else:
             out = Path(tempfile.mkdtemp(prefix="discord-reports-"))
         print(f"attachments: {out.resolve()}")
-    tf = Path(paths.require("DISCORD_TOKEN_FILE"))
-    if not tf.is_file():
-        sys.exit(f"!! no Discord token at {tf}. It is left out of persistence on purpose, so reading Discord is the "
-                 "user's choice: ask the user to put the token back. Don't propose persisting it.")
-    token = tf.read_text().strip()
+    token = os.environ.get("DISCORD_TOKEN", "").strip()
+    if not token:
+        tf = Path(paths.require("DISCORD_TOKEN_FILE"))
+        if not tf.is_file():
+            sys.exit(f"!! no Discord token at {tf}. Set DISCORD_TOKEN in the environment or put the token in {tf} "
+                     "(left out of persistence on purpose, so reading Discord is the user's choice: ask the user to supply it. Don't propose persisting it).")
+        token = tf.read_text().strip()
 
     def get(p):
         req = urllib.request.Request(API + p, headers={"Authorization": "Bot " + token,

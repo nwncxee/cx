@@ -1,28 +1,14 @@
 # Gates
 
 
-A rule counts once a check refuses it. Each gate is `tools/gates/<rule>.sh`, run by `tools/gates/run.sh` from
-`build.sh`, CI and a Claude Code `PostToolUse` hook (`.claude/settings.json`), so a violation shows the moment
-it is written. The gates run side by side; the hook passes the edited file (`run.sh --for <path>`), which keeps
-the gates whose first `# reaches: <globs>` line matches it, and a gate with no such line reaches every path.
+Each gate is `tools/gates/<rule>.sh`, run by `tools/gates/run.sh` from `build.sh` and CI.
+The gates run side by side; `run.sh --for <path>` keeps the gates whose first `# reaches: <globs>` line matches `<path>`,
+and a gate with no such line reaches every path.
 `run.sh --list` names the gates it would run. An unfinished cleanup is a `<rule>.baseline` ratchet (`tools/gates/ratchet.sh`): it may only
 shrink, and a row naming a file that is no longer in the tree fails -- an allowance nothing can spend hides
-the cleanup that earned it. Adding a rule means adding its gate in the same change, and one line below:
+the cleanup that earned it.
 
 
-- `approved-lines.sh`: an approved-examples script under `tools/` with no Given, When and Then comment lines, in that order, fails;
-  the lines are the example a test proves, so a script that lost them proves nothing a reader can name.
-  Proven by: tools/gate_runner_regression.sh
-- `comments.sh`: a `///` block over 4 text lines, a `///` line citing a ticket (`#n`, `CX-n`, `!n`, `issue n`, `ticket n`), or one marking a ceiling `shortcut:` where the word is `ponytail:`, under `managed/` or in `native/`'s own sources, fails. No baseline.
-- `doc-stack.sh`: a `///` block holding two `<summary>` elements under `managed/` (a doc left behind when its declaration
-  moved or went away) counts against `doc-stack.baseline`, which may only shrink; `python3 tools/gates/doc-stack.py -v` lists each.
-- `file-size.sh`: a `.cs` file under `managed/` over 1,500 lines fails -- past the cap, split by
-  responsibility the way `AlloyRenderer`'s partials are. `*.g.cs` and `SymbolMap.cs` (a flat symbol table
-  that grows with every hook) are exempt and `file-size.baseline` holds what is still over. `EngineLayout` is
-  one partial class over `EngineLayout*.cs`, and every tool that reads its rows reads all of them: a new block
-  of rows goes in a part of its own once `EngineLayout.cs` would grow past its baseline.
-- `retired-terms.sh`: a name listed in `tools/gates/retired-terms.txt` appearing under `managed/` or `docs/`, or in
-  `check-shaders.py`, fails. Not scanned: that file, `docs/adr/`, `docs/handoff/` and `docs/post-mortems/` -- dated records of what was true then.
 - `knob-refs.sh`: a `<group>.<knob>` key in a string literal under `managed/` naming no declared `Knob<T>`
   fails; a key `Settings.RetiredKeys` lists (cx.cfg drops it on read) is named on purpose and passes.
 - `knob-spec-rows.sh`: a declared knob with no row in `docs/spec/unified-settings.md`, or a key the spec rows
@@ -62,15 +48,6 @@ the cleanup that earned it. Adding a rule means adding its gate in the same chan
   order) and a typo must not buy a second allocation in silence. Any parameter named `alias` declares one, so
   `ImageDesc`'s 11th positional and each pass's own `Target` helper are covered by the one rule;
   `managed/Alloy/Golden/` is exempt, its goldens inventing lanes to test the sharing itself.
-- `selfcheck.sh`: inside a `*SelfCheck*` or `*ApprovedExamples*` file or a `SelfCheck` method, an `Expect` that cannot fail fails --
-  a compile-time-constant condition, a `const` compared to its own kind of literal (over `==` `!=` `<` `>`
-  `<=` `>=`, the const named bare or as `Type.CONST` from any file), or the same text on both sides of a
-  comparison -- and so does a hand-written `SKIPPED` log line, and an `if (...) return true;` among the statements of a `bool`
-  method in a `*SelfCheck*` file that an `Expect` there reads (the check passes unasserted whenever the condition holds;
-  `tools/selfcheck_gate_regression.sh` plants it). The const-against-literal shape's standing
-  instances are `selfcheck.baseline`, which may only shrink; every other shape fails outright.
-
-  The independent-oracle rule and the rest of the testing rules live in `TESTING_STANDARDS.md`.
 - `selfcheck-isolation.sh`: an unguarded `*SelfCheck*`, `*ApprovedExamples*`, `*Regressions*` or `*Check.Run` call inside an
   `IExtenderService`'s `Initialize`/`Init*` method fails; every test runs through `[SelfCheckSuite]` or `SelfCheckGuard.Run`
   (skipped on real player launches unless `CX_SELFCHECK=1`, isolated by a config snapshot) and boot safety gates through

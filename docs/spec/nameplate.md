@@ -6,7 +6,6 @@ Two world-anchored overhead elements sharing one anchor per object, mutually exc
 - **bubble** — what the object just said, when no plate is up
 
 Vanilla is suppressed; we draw both ourselves in the CX UI. Full RE: CX-179.
-Managed seam guide: `docs/agents/nameplate-seam.md`. Both are authoritative — read them.
 
 ## Namespace / layout
 

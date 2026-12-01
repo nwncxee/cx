@@ -2765,7 +2765,7 @@ internal static unsafe class SymbolMap
     /// <c>rva</c> line in <c>Framework/Builds/*.tsv</c>), build-locked by the PE stamp.</summary>
     private static Win At() => new(null, true, null, false);
     /// <summary>A decision: this symbol is not wanted on Windows, and <paramref name="why"/> says why. Does
-    /// not count -- CLAUDE.md's rule is that the absence be DECLARED, not that it be filled.</summary>
+    /// not count -- AGENTS.md's rule is that the absence be DECLARED, not that it be filled.</summary>
     private static Win LinuxOnly(string why) => new(null, false, why, false);
     /// <summary>Not yet anchored. Counts, and is printed by <c>/knobs</c> beside EngineLayout's unresolved
     /// offsets: parity is the constraint, so a named instrument is a waypoint, never an exit.</summary>

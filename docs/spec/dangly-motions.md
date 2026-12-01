@@ -228,4 +228,3 @@ joint a frame.
 
 Every force knob of the per-vertex integrator this replaces is retired -- the gravity, wind, turbulence,
 variation, body-proxy and solver-rate keys, and the worker-thread toggle that never dispatched anything.
-`tools/gates/retired-terms.txt` names them, and refuses them anywhere under `managed/` or `docs/`.

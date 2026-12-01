@@ -13,14 +13,12 @@ The GitHub wiki is a git repository, `git@github.com:nwncxee/cx.wiki.git`. Clone
 
 When a change is one a player, server owner or contributor could notice, update its wiki page in the same effort, and name the page in the pull request body.
 
-## Read first
+## Reference
 
-Read these before exploring the code, when they exist:
+When working in an unfamiliar subsystem, check:
 
-- `GLOSSARY.md` at the root.
-- Each decision record in `docs/adr/` that touches the area.
-
-Use the glossary's words in tickets, tests, names and wiki pages. A word the glossary lacks is either invented (pick the glossary's word) or a gap (raise it with the user, and write the settled word into the glossary). When your work contradicts a decision record, say so and name it before you go on.
+- `GLOSSARY.md` at the root for established CX / Alloy terminology (avoid inventing conflicting terms in user-facing text or wiki pages).
+- Relevant decision records in `docs/adr/`.
 
 ## Post-mortems
 

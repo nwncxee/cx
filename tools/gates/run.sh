@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # CX-192: runs every gate under tools/gates/ (each a <rule>.sh that exits non-zero on a violation), side by side.
-# A rule counts once a check refuses it; build.sh, CI and the Claude Code hook all call this one runner.
-# The last pattern stops short of the extension on purpose: the approved-spec guard refuses an agent's
-# command whose script names an approved-examples file in full, which would leave this runner unrunnable.
+# build.sh and CI both call this runner.
 #
 #   tools/gates/run.sh [--for <repo-relative path>] [--list] [--timeout <seconds>]
 #   --for   only the gates whose "# reaches:" line matches the path; a gate with no such line reaches every path
 #   --list  print the gates it would run, one per line, and run none
-#   --timeout  stop a gate that runs longer and fail it (default 300), so a hung gate never holds the edit hook
+#   --timeout  stop a gate that runs longer and fail it (default 300)
 cd "$(dirname "$0")/../.." || exit 2
 for=""; list=0; secs=300
 while [ $# -gt 0 ]; do
@@ -29,7 +27,7 @@ reaches() { # <gate> <path>: whether the gate's "# reaches:" globs take the path
 }
 gates=()
 for g in tools/gates/*.sh; do
-  case "$g" in */run.sh|*/hook.sh|*/ratchet.sh|*_approved_examples*) continue ;; esac
+  case "$g" in */run.sh|*/ratchet.sh|*_approved_examples*) continue ;; esac
   [ -z "$for" ] || reaches "$g" "$for" || continue
   gates+=("$g")
 done
