@@ -598,8 +598,10 @@ internal static unsafe partial class EmitterSim
     /// <summary>Open slot 0 for this snapshot, as the walk would. Returns its index.</summary>
     private static int Slot0(in Emitter e)
     {
+        cxrs_emitter_pool_seed_slot(_emitterPool, 0, e.Part);
         _tabN = 1;
         _tab[0] = default;
+        _tab[0].Index = 0;
         _tab[0].Part = e.Part;
         _tab[0].Rng = 0x1234567u;
         Open(ref _tab[0], in e);

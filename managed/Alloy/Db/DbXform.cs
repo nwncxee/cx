@@ -15,23 +15,10 @@ public static unsafe partial class DbAnim
     /// (<see cref="Stale"/> for the object's placement, <see cref="_partClock"/> for a part pose). It stays as
     /// the one way to force a whole pass, and a recycled slot's zero stamp still reads as never composed.</summary>
     private static int _poseGen = 1;
-    /// <summary>Per object: <see cref="DbTable.MarkClock"/> of the parts table as its last compose left it. A
-    /// part whose <see cref="DbTable.MarkAt"/> is past this was marked AFTER that compose -- the one change
-    /// <see cref="Stale"/> cannot see, since a part pose is not in the object's placement. Nothing invalidates
-    /// it: the clock is monotonic, and <see cref="OnCreate"/> resets an object's stamp to -1.</summary>
-    private static readonly long[] _partClock = Unstamped();
-
-    /// <inheritdoc cref="_partClock"/>
-    private static long[] Unstamped()
-    {
-        var a = new long[SceneDb.MaxObjects];
-        Array.Fill(a, -1L);
-        return a;
-    }
-    /// <summary>How far into <see cref="DbTable.DirtyCount"/> the last compose got. The dirty list is
-    /// seam-feed's to consume at the present boundary, so this only READS it -- and an on-demand compose after
-    /// a setter walks the tail rather than the whole list.</summary>
-    private static int _dirtyUpTo, _partDirtyUpTo, _dirtyTakes, _partDirtyTakes;
+    /// <summary>Verus-verified dirty-tail cursors and per-object part mark clocks.</summary>
+    private static readonly IntPtr _dirtyCursor = cxrs_dirty_cursor_new(SceneDb.MaxObjects);
+    private static int _dirtyUpTo { set => cxrs_dirty_cursor_set_obj(_dirtyCursor, value); }
+    private static int _partDirtyUpTo { set => cxrs_dirty_cursor_set_part(_dirtyCursor, value); }
     private static int _composed, _composedParts;
     /// <summary>Per object: how many times it has been composed. <see cref="HitFeed"/> refreshes a hit box only
     /// when this moved since its last fold.</summary>
@@ -45,23 +32,23 @@ public static unsafe partial class DbAnim
         int n = t.DirtyCount;
         // seam-feed took the list at the last present, so the tail restarted -- by the take count, not the length:
         // a list refilled past the old cursor before this compose (a panel rebuilt) skipped its first entries.
-        if (t.DirtyTakes != _dirtyTakes) { _dirtyTakes = t.DirtyTakes; _dirtyUpTo = 0; }
-        for (int k = _dirtyUpTo; k < n; k++)
+        int from = cxrs_dirty_cursor_begin_obj(_dirtyCursor, t.DirtyTakes);
+        for (int k = from; k < n; k++)
         {
             int i = t.DirtyIndex(k);
             if (!t.LiveAt(i)) continue;
             if ((t.DirtyAt(i) & (Dirty.Xform | Dirty.Tree | Dirty.Anim | Dirty.Created)) == 0) continue;
             ComposeAs(ComposeCause.DirtyList, i);
         }
-        _dirtyUpTo = n;
+        cxrs_dirty_cursor_set_obj(_dirtyCursor, n);
 
         // ...and the PARTS list, because a part-only setter (a pose written by something other than this
         // runtime, a subtree enable, a merged-away bit) marks the part and not its object -- so the object's
         // own dirty entry may never appear and its part matrices would stay as they were.
         DbTable pt = SceneDb.Parts;
         int pn = pt.DirtyCount;
-        if (pt.DirtyTakes != _partDirtyTakes) { _partDirtyTakes = pt.DirtyTakes; _partDirtyUpTo = 0; }
-        for (int k = _partDirtyUpTo; k < pn; k++)
+        int pfrom = cxrs_dirty_cursor_begin_part(_dirtyCursor, pt.DirtyTakes);
+        for (int k = pfrom; k < pn; k++)
         {
             int p = pt.DirtyIndex(k);
             if (!pt.LiveAt(p)) continue;
@@ -72,14 +59,14 @@ public static unsafe partial class DbAnim
             // boundary (a part behind the cursor can be re-marked), so without this test every object holding
             // any dirty part recomposed once a frame -- and most of those marks were folded in long before, or
             // were written BY the compose itself (the static restage mark below).
-            if (pt.MarkAt(p) <= _partClock[o.Index]) continue;
+            if (cxrs_dirty_cursor_part_is_newer(_dirtyCursor, o.Index, pt.MarkAt(p)) == 0) continue;
             // The mark is the signal ComposeIndex's own staleness test cannot read, so say it in the one
             // language that test speaks. Exactly one compose per object: it re-stamps _partClock, and this
             // object's other newly marked parts are then older than the stamp.
             _flags[o.Index] |= ObjAnim.Moved;
             ComposeAs(ComposeCause.PartMark, o.Index);
         }
-        _partDirtyUpTo = pn;
+        cxrs_dirty_cursor_set_part(_dirtyCursor, pn);
     }
 
     /// <summary>A getter's compose: everything pending, then THIS object even when the dirty tail no longer
@@ -169,7 +156,7 @@ public static unsafe partial class DbAnim
         }
         // AFTER the part walk, so the restage marks it just made (and any other mark taken during this
         // compose) count as folded in rather than as a reason to compose again next pass.
-        _partClock[i] = SceneDb.Parts.MarkClock;
+        cxrs_dirty_cursor_set_part_clock(_dirtyCursor, i, SceneDb.Parts.MarkClock);
         // LAST, with this object's parts current: the attached children ride them, and the compose visits only
         // what changed -- a child is not marked by its parent's move. DbXform.Attach.cs.
         PlaceChildren(i);

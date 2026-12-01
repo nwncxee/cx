@@ -901,6 +901,12 @@ internal sealed unsafe partial class VkBackend : IDevice
         cxrs_vk_barriers_free(_barriers);
         cxrs_vk_slot_lane_free(_gfxSlots);
         cxrs_vk_timeline_free(_tl);
+        _images.Dispose();
+        _buffers.Dispose();
+        _samplers.Dispose();
+        _shaders.Dispose();
+        _pipelines.Dispose();
+        _layouts.Dispose();
         _vkd.vkDestroyDescriptorPool(_bindlessPool);
         _vkd.vkDestroyDescriptorSetLayout(_bindlessLayout);
         _vkd.vkDestroyDescriptorSetLayout(_setLayout);

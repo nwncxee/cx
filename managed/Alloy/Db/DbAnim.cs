@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
@@ -92,21 +93,48 @@ public static unsafe partial class DbAnim
     /// <summary>Carries a script visual transform (the compose folds the adjusted getters in), and one of its
     /// lerps is still travelling (recompose every frame until it lands).</summary>
     private static readonly bool[] _vt = new bool[SceneDb.MaxObjects], _vtLerp = new bool[SceneDb.MaxObjects];
-    /// <summary>The run block this object holds, or -1. Seeded to -1, never 0-filled: 0 is a VALID block
-    /// index, so a zero column reads as "this object already holds block 0" -- every object would then share
-    /// one run queue, and the first two creations would push block 0 onto the free list twice and leave it
-    /// pointing at itself, so every later take handed out block 0 as well.</summary>
-    private static readonly int[] _block = NoBlocks();
-
-    /// <inheritdoc cref="_block"/>
-    private static int[] NoBlocks()
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeInsertOutcome
     {
-        var a = new int[SceneDb.MaxObjects];
-        Array.Fill(a, -1);
-        return a;
+        public byte Ok, Overflowed, InsertAt, OldN, NewN, Pad0, Pad1, Pad2;
+        public int Block;
     }
 
-    private static readonly byte[] _runN = new byte[SceneDb.MaxObjects];
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRemoveOutcome
+    {
+        public byte Ok, OldN, NewN, Pad;
+        public int Block, FreedBlock;
+    }
+
+    private const byte EnterOk = 0, EnterCycle = 1, EnterDeep = 2;
+
+    [DllImport("cxrs")] private static extern IntPtr cxrs_anim_pool_new(int maxObjects, int maxBlocks, int maxRuns);
+    [DllImport("cxrs")] private static extern int cxrs_anim_pool_block_of(IntPtr p, int obj);
+    [DllImport("cxrs")] private static extern byte cxrs_anim_pool_run_count(IntPtr p, int obj);
+    [DllImport("cxrs")] private static extern int cxrs_anim_pool_take_block(IntPtr p, int obj);
+    [DllImport("cxrs")] private static extern int cxrs_anim_pool_give_block(IntPtr p, int obj);
+    [DllImport("cxrs")] private static extern byte cxrs_anim_pool_insert(IntPtr p, int obj, int k, NativeInsertOutcome* o);
+    [DllImport("cxrs")] private static extern byte cxrs_anim_pool_remove(IntPtr p, int obj, int k, NativeRemoveOutcome* o);
+    [DllImport("cxrs")] private static extern IntPtr cxrs_attach_guard_new(int maxObjects, int maxDepth);
+    [DllImport("cxrs")] private static extern byte cxrs_attach_guard_enter(IntPtr g, int obj);
+    [DllImport("cxrs")] private static extern void cxrs_attach_guard_leave(IntPtr g, int obj);
+    [DllImport("cxrs")] private static extern byte cxrs_attach_guard_in_snap(IntPtr g, int obj);
+    [DllImport("cxrs")] private static extern IntPtr cxrs_dirty_cursor_new(int maxObjects);
+    [DllImport("cxrs")] private static extern int cxrs_dirty_cursor_begin_obj(IntPtr c, int takes);
+    [DllImport("cxrs")] private static extern void cxrs_dirty_cursor_set_obj(IntPtr c, int upTo);
+    [DllImport("cxrs")] private static extern int cxrs_dirty_cursor_begin_part(IntPtr c, int takes);
+    [DllImport("cxrs")] private static extern void cxrs_dirty_cursor_set_part(IntPtr c, int upTo);
+    [DllImport("cxrs")] private static extern byte cxrs_dirty_cursor_part_is_newer(IntPtr c, int obj, long markAt);
+    [DllImport("cxrs")] private static extern void cxrs_dirty_cursor_set_part_clock(IntPtr c, int obj, long clock);
+
+    private readonly struct BlockView { public int this[int i] => cxrs_anim_pool_block_of(_animPool, i); }
+    private readonly struct RunCountView { public byte this[int i] => cxrs_anim_pool_run_count(_animPool, i); }
+
+    /// <summary>Verus-verified animation run-block allocator and queue-length tracker.</summary>
+    private static readonly IntPtr _animPool = cxrs_anim_pool_new(SceneDb.MaxObjects, MaxBlocks, MaxRuns);
+    private static readonly BlockView _block = default;
+    private static readonly RunCountView _runN = default;
     /// <summary>The frame this object was last animated and last composed, so a second visit in one frame is
     /// the engine's own double-step refusal and an on-demand compose is free.</summary>
     private static readonly int[] _animAt = new int[SceneDb.MaxObjects];
@@ -123,8 +151,6 @@ public static unsafe partial class DbAnim
     private static readonly float[] _rPosScale = new float[MaxBlocks * MaxRuns];
     private static readonly int[] _rFlags = new int[MaxBlocks * MaxRuns];
     private static readonly byte[] _rDone = new byte[MaxBlocks * MaxRuns];
-    private static readonly int[] _blockFree = new int[MaxBlocks];
-    private static int _blockHead = -1, _blockHigh;
 
     private static ExtenderLog? _log;
     private static int _frame = 1;
@@ -510,7 +536,7 @@ public static unsafe partial class DbAnim
         ClearQueue(i);
         _animAt[i] = 0;
         _composeAt[i] = 0;
-        _partClock[i] = -1;
+        cxrs_dirty_cursor_set_part_clock(_dirtyCursor, i, -1);
         _behavior[i] = 0;
         _behaveRan[i] = false;
         _dispSaid[i] = 0;

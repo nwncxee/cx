@@ -29,43 +29,19 @@ public static unsafe partial class DbAnim
         return true;
     }
 
-    /// <summary>Take a run block for this object, or -1 when the pool is empty (said once, counted; the play is
-    /// refused rather than quietly dropped).</summary>
-    private static int TakeBlock(int i)
+    private static void ClearBlock(int b)
     {
-        if (_block[i] >= 0) return _block[i];
-        int b;
-        if (_blockHead >= 0) { b = _blockHead; _blockHead = _blockFree[b]; }
-        else if (_blockHigh < MaxBlocks) b = _blockHigh++;
-        else
-        {
-            _noBlock++;
-            if (_noBlock == 1)
-                _log?.Always($"DbAnim: all {MaxBlocks} animation run blocks are taken -- this object will not "
-                           + "animate. Raise DbAnim.MaxBlocks; counted as REFUSED play(s) on [dbanim].");
-            return -1;
-        }
-        _block[i] = b;
-        _runN[i] = 0;
-        return b;
+        int b0 = b * MaxRuns;
+        for (int k = 0; k < MaxRuns; k++) _rAnim[b0 + k] = null;
     }
 
     private static void GiveBlock(int i)
     {
-        int b = _block[i];
-        if (b < 0) return;
-        for (int k = 0; k < MaxRuns; k++) _rAnim[b * MaxRuns + k] = null;
-        _blockFree[b] = _blockHead;
-        _blockHead = b;
-        _block[i] = -1;
-        _runN[i] = 0;
+        int b = cxrs_anim_pool_give_block(_animPool, i);
+        if (b >= 0) ClearBlock(b);
     }
 
-    private static void ClearQueue(int i)
-    {
-        _runN[i] = 0;
-        GiveBlock(i);
-    }
+    private static void ClearQueue(int i) => GiveBlock(i);
 
     /// <summary>Drop run <paramref name="k"/>, closing the gap so index 0 stays the newest
     /// (<c>CExoArrayList&lt;AnimRun*&gt;::Remove</c>, which shifts rather than swapping).
@@ -73,9 +49,10 @@ public static unsafe partial class DbAnim
     /// than dropped -- counting it there overstates the period line's drops.</summary>
     private static void Remove(int i, int k, bool count = true)
     {
-        int n = _runN[i];
-        if (k < 0 || k >= n) return;
-        int b = _block[i] * MaxRuns;
+        NativeRemoveOutcome r;
+        if (cxrs_anim_pool_remove(_animPool, i, k, &r) == 0) return;
+        int n = r.OldN;
+        int b = r.Block * MaxRuns;
         for (int j = k; j < n - 1; j++)
         {
             _rAnim[b + j] = _rAnim[b + j + 1];
@@ -85,28 +62,33 @@ public static unsafe partial class DbAnim
             _rFlags[b + j] = _rFlags[b + j + 1]; _rDone[b + j] = _rDone[b + j + 1];
         }
         _rAnim[b + n - 1] = null;
-        _runN[i] = (byte)(n - 1);
         if (count) _dropped++;
-        if (_runN[i] == 0) GiveBlock(i);
+        if (r.FreedBlock >= 0) ClearBlock(r.FreedBlock);
     }
 
     /// <summary>Open a slot at <paramref name="k"/> (<c>Insert</c>). The oldest run is dropped when the queue is
     /// already full -- counted and said once.</summary>
     private static bool Insert(int i, int k)
     {
-        if (TakeBlock(i) < 0) return false;
-        int n = _runN[i];
-        if (n >= MaxRuns)
+        NativeInsertOutcome ins;
+        if (cxrs_anim_pool_insert(_animPool, i, k, &ins) == 0)
+        {
+            _noBlock++;
+            if (_noBlock == 1)
+                _log?.Always($"DbAnim: all {MaxBlocks} animation run blocks are taken -- this object will not "
+                           + "animate. Raise DbAnim.MaxBlocks; counted as REFUSED play(s) on [dbanim].");
+            return false;
+        }
+        if (ins.Overflowed != 0)
         {
             _queueFull++;
             if (_queueFull == 1)
                 _log?.Always($"DbAnim: an object stacked more than {MaxRuns} animation runs -- the OLDEST is "
                            + "dropped (its pose contribution is gone). Counted on [dbanim] as queue overflow(s).");
-            n = MaxRuns - 1;
-            _runN[i] = (byte)n;
         }
-        int b = _block[i] * MaxRuns;
-        for (int j = n; j > k; j--)
+        int b = ins.Block * MaxRuns;
+        int at = ins.InsertAt;
+        for (int j = ins.OldN; j > at; j--)
         {
             _rAnim[b + j] = _rAnim[b + j - 1];
             _rRate[b + j] = _rRate[b + j - 1]; _rPrev[b + j] = _rPrev[b + j - 1];
@@ -114,7 +96,6 @@ public static unsafe partial class DbAnim
             _rFade[b + j] = _rFade[b + j - 1]; _rPosScale[b + j] = _rPosScale[b + j - 1];
             _rFlags[b + j] = _rFlags[b + j - 1]; _rDone[b + j] = _rDone[b + j - 1];
         }
-        _runN[i] = (byte)(n + 1);
         _flags[i] |= ObjAnim.PoseOwed;
         return true;
     }
