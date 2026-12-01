@@ -89,7 +89,7 @@ public static class TextFonts
         return f;
     }
 
-    private static void Mask(TextFont f, TextFont src, byte mask)
+    internal static void Mask(TextFont f, TextFont src, byte mask)
     {
         f.CopyFrom(src);
         for (int i = 1; i < 256; i++)

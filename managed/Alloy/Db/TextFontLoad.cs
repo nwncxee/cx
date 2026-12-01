@@ -21,6 +21,14 @@ public static class TextFontLoad
     /// <c>fontinfo.numchars = 0x100</c> before it builds the codepoint array.</summary>
     public const int TtfGlyphs = 256;
 
+    /// <summary>Packed glyph copied into TTF slot 0 for the caret (<c>CAurTextureBasic::LoadFromTTF</c> Linux
+    /// @0x4875b0, Windows rva 0xec200): <c>'|'</c> (0x7c), whose width then drives <c>caretindent</c>.</summary>
+    public const int TtfCaretSource = '|';
+
+    /// <summary>The packed glyph index that fills TTF font slot <paramref name="slot"/>: slot 0 takes
+    /// <see cref="TtfCaretSource"/> (<c>'|'</c>), every other slot takes itself.</summary>
+    public static int TtfSlotSource(int slot) => slot == 0 ? TtfCaretSource : slot;
+
     /// <summary>The ctor defaults of <c>CAurFontInfo</c> @0x485640, which a <c>.txi</c> may override. Verified
     /// against the rodata symbols <c>initContrast</c>/<c>initOutlineBrightness</c>/<c>initOutlineOpacity</c>.</summary>
     public const float DefaultContrast = 1.0f, DefaultOutlineBrightness = 0.1f, DefaultOutlineOpacity = 0.35f;
