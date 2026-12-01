@@ -4,114 +4,81 @@ using CX.Framework;
 
 namespace CX.Alloy.Db;
 
-/// <summary>The mip chain of a texture whose alpha holes cut a surface: built on the decode worker, in place of the
-/// device's alpha-blind filter and a file's stored mips. Colour never comes from under a hole; and where the alpha
-/// is binary, every level keeps level 0's share of texels past the cut, so the fragment test needs no distance
-/// term. Fractional alpha keeps its own, which is the opacity a blended draw shows.</summary>
+/// <summary>Alpha-weighted cutout mip chains backed by the Verus-verified Rust core (<c>cxrs</c>). Hole colour
+/// comes from coarser levels, and binary alpha holds level 0's coverage share across mips.</summary>
 internal static unsafe class MipChain
 {
     /// <summary>The engine's 0.2 discard as a byte: a texel at or under it is a hole.</summary>
     private const int Hole = 51;
-    private const int MaxLevels = 16;
     private const int Bpp = 4;
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_mip_has_holes(byte* rgba, nuint rgbaLen);
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_mip_build_copy(byte* rgba, nuint rgbaLen, uint w, uint h, byte* chain, nuint chainLen);
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_mip_build_inplace(byte* chain, nuint chainLen, uint w, uint h);
+
+    [DllImport("cxrs")]
+    private static extern int cxrs_mip_rewrite_bc3(byte* chain, nuint chainLen, uint w, uint h, uint levels);
+
     /// <summary>The texel at column <paramref name="x"/>, row <paramref name="y"/> of a level <paramref name="w"/> wide.</summary>
     internal static int Cell(int w, int x, int y) => y * w + x;
 
     /// <summary>The whole RGBA8 chain of a sheet with holes; null for one with none.</summary>
     internal static byte[]? Raster(ReadOnlySpan<byte> rgba, int w, int h)
     {
-        if (!HasHoles(rgba)) return null;
-        var chain = new byte[TexScan.ChainBytes(w, h, true)];
-        Build(rgba, w, h, chain);
+        if (w <= 0 || h <= 0 || !HasHoles(rgba)) return null;
+        long need = TexScan.ChainBytes(w, h, true);
+        if (need <= 0) return null;
+        var chain = new byte[need];
+        fixed (byte* src = rgba, dst = chain)
+            if (cxrs_mip_build_copy(src, (nuint)rgba.Length, (uint)w, (uint)h, dst, (nuint)chain.Length) == 0)
+                return null;
         return chain;
     }
 
     /// <summary>The mips of a chain buffer whose level 0 is already in it, rewritten alpha-weighted in place; false
-    /// for a sheet with no holes, whose levels the caller fills its own way. The buffer holds the whole chain
-    /// (<see cref="TexScan.ChainBytes"/>).</summary>
+    /// for a sheet with no holes, whose levels the caller fills its own way.</summary>
     internal static bool Chained(Span<byte> chain, int w, int h)
     {
-        int top = w * h * Bpp;
-        if (w <= 0 || h <= 0 || chain.Length < TexScan.ChainBytes(w, h, true) || !HasHoles(chain[..top])) return false;
-        Build(chain[..top], w, h, chain);
-        return true;
+        if (w <= 0 || h <= 0) return false;
+        fixed (byte* p = chain)
+            return cxrs_mip_build_inplace(p, (nuint)chain.Length, (uint)w, (uint)h) != 0;
     }
 
-    /// <summary><see cref="Raster"/> into a native allocation the caller frees, for a decoded job's data to become:
-    /// no second managed copy waits beside it for the upload. Null for a sheet with no holes.</summary>
+    /// <summary><see cref="Raster"/> into a native allocation the caller frees; null for a sheet with no holes.</summary>
     internal static byte* RasterNative(ReadOnlySpan<byte> rgba, int w, int h, out long bytes)
     {
         bytes = 0;
-        if (!HasHoles(rgba)) return null;
+        if (w <= 0 || h <= 0 || !HasHoles(rgba)) return null;
         bytes = TexScan.ChainBytes(w, h, true);
+        if (bytes <= 0) return null;
         var chain = new NativeBuffer<byte>();
         chain.Take(checked((int)bytes));
-        Build(rgba, w, h, chain.Span);
+        int ok;
+        fixed (byte* src = rgba)
+            ok = cxrs_mip_build_copy(src, (nuint)rgba.Length, (uint)w, (uint)h, chain.Pointer, (nuint)bytes);
+        if (ok == 0) { chain.Free(); bytes = 0; return null; }
         return chain.Pointer;
     }
 
     /// <summary>A stored BC3 chain with holes, its mips rewritten in place and its level 0 blocks kept; false when it
-    /// stays as stored: no mips, no holes, or another format. Its RGBA working copy is freed before this returns.
-    /// ponytail: BC1's decoder drops punch-through alpha; decode it to reach BC1 cut-outs.</summary>
+    /// stays as stored: no mips, no holes, or another format.</summary>
     internal static bool Dds(Span<byte> chain, int w, int h, int levels, DdsReader.Fmt f)
     {
-        if (levels < 2 || f != DdsReader.Fmt.Bc3) return false;
-        int top = w * h * Bpp;
-        long need = TexScan.ChainBytes(w, h, true);
-        var scratch = new NativeBuffer<byte>();
-        scratch.Take(checked((int)need));
-        try { return Rewrite(chain, w, h, levels, f, top, scratch.Span); }
-        finally { scratch.Free(); }
+        if (levels < 2 || f != DdsReader.Fmt.Bc3 || w <= 0 || h <= 0) return false;
+        fixed (byte* p = chain)
+            return cxrs_mip_rewrite_bc3(p, (nuint)chain.Length, (uint)w, (uint)h, (uint)levels) != 0;
     }
 
-    private static bool Rewrite(Span<byte> chain, int w, int h, int levels, DdsReader.Fmt f, int top, Span<byte> work)
-    {
-        BcnDecode.Unpack(chain[..BcnEncode.LevelSize(w, h, true)], w, h, f, work[..top]);
-        if (!HasHoles(work[..top])) return false;
-        Build(work[..top], w, h, work);
-        long from = top, to = BcnEncode.LevelSize(w, h, true);
-        for (int l = 1, lw = Math.Max(1, w >> 1), lh = Math.Max(1, h >> 1); l < levels; l++, lw = Math.Max(1, lw >> 1), lh = Math.Max(1, lh >> 1))
-        {
-            int size = BcnEncode.LevelSize(lw, lh, true), bytes = lw * lh * Bpp;
-            BcnEncode.EncodeLevel(work.Slice((int)from, bytes), lw, lh, true, chain.Slice((int)to, size));
-            from += bytes; to += size;
-        }
-        return true;
-    }
-
-    /// <summary>Does any texel fall at or under the cut? What makes a chain worth rebuilding, so a caller asks
-    /// before it pays for a chain-sized buffer.</summary>
+    /// <summary>Does any texel fall at or under the cut? What makes a chain worth rebuilding.</summary>
     internal static bool HasHoles(ReadOnlySpan<byte> rgba)
     {
-        foreach (Rgba8 t in MemoryMarshal.Cast<byte, Rgba8>(rgba)) if (t.A <= Hole) return true;
-        return false;
-    }
-
-    /// <summary>Level 0 from <paramref name="rgba"/> (it may already sit at the front of <paramref name="chain"/>), the
-    /// levels below alpha-weighted and their holes filled from above; a sheet whose alpha is binary also holds level
-    /// 0's share of texels past the cut in every level.</summary>
-    private static void Build(ReadOnlySpan<byte> rgba, int w, int h, Span<byte> chain)
-    {
-        ReadOnlySpan<Rgba8> top = MemoryMarshal.Cast<byte, Rgba8>(rgba);
-        int kept = 0, soft = 0;
-        foreach (Rgba8 t in top)
-        {
-            if (t.A > Hole) kept++;
-            if (t.A > TexCoverageOf.CutoutAt && t.A < TexCoverageOf.OpaqueAt) soft++;
-        }
-        bool binary = !TexCoverageOf.IsSoft(soft, top.Length);
-        double share = (double)kept / top.Length;
-        int* lw = stackalloc int[MaxLevels], lh = stackalloc int[MaxLevels];
-        long* off = stackalloc long[MaxLevels];
-        int levels = TexScan.Chain(w, h, true, MaxLevels, lw, lh, off, out _);
-        rgba.CopyTo(chain);
-        fixed (byte* px = chain) TexScan.BuildMips(px, levels, lw, lh, off);
-        for (int l = levels - 2; l >= 0; l--)
-            FillHoles(MemoryMarshal.Cast<byte, Rgba8>(chain.Slice((int)off[l], lw[l] * lh[l] * Bpp)), lw[l], lh[l],
-                      MemoryMarshal.Cast<byte, Rgba8>(chain.Slice((int)off[l + 1], lw[l + 1] * lh[l + 1] * Bpp)), lw[l + 1], lh[l + 1]);
-        if (!binary) return;
-        for (int l = 1; l < levels; l++)
-            KeepCoverage(MemoryMarshal.Cast<byte, Rgba8>(chain.Slice((int)off[l], lw[l] * lh[l] * Bpp)), share);
+        fixed (byte* p = rgba)
+            return cxrs_mip_has_holes(p, (nuint)rgba.Length) != 0;
     }
 
     /// <summary>Off-device: a sheet with no holes keeps the device's chain and a level 0 leaf keeps its texels. Oracle: hand-painted texels.</summary>
@@ -158,41 +125,5 @@ internal static unsafe class MipChain
         check.Expect(!Chained(leaf, 8, 8), "a buffer holding level 0 alone was treated as a whole chain");
         log.Info(check.Ok ? "MipChain.SelfCheck: passed" : "MipChain.SelfCheck: FAILED");
         return check.Ok;
-    }
-
-    /// <summary>A hole's colour from the coarser level above it, which holds the covered colour of its whole
-    /// neighbourhood: a filter across an edge mixes leaf with leaf, never with whatever was painted under the hole.</summary>
-    private static void FillHoles(Span<Rgba8> level, int w, int h, ReadOnlySpan<Rgba8> above, int aw, int ah)
-    {
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                int at = Cell(w, x, y);
-                if (level[at].A > Hole) continue;
-                Rgba8 p = above[Cell(aw, Math.Min(x >> 1, aw - 1), Math.Min(y >> 1, ah - 1))];
-                level[at] = new Rgba8(p.R, p.G, p.B, level[at].A);
-            }
-    }
-
-    /// <summary>Scales a level's alpha so <paramref name="share"/> of its texels stand past the cut, as they do at level
-    /// 0 (Castano, "Computing Alpha Mipmaps"). The histogram names the alpha that lands just past it; no search needed.</summary>
-    private static void KeepCoverage(Span<Rgba8> level, double share)
-    {
-        Span<int> histogram = stackalloc int[256];
-        histogram.Clear();
-        foreach (Rgba8 t in level) histogram[t.A]++;
-        int want = (int)Math.Round(share * level.Length), have = 0, edge = 256;
-        for (int a = 255; a >= 1 && have < want; a--)
-        {
-            if (want - have < have + histogram[a] - want) break;
-            have += histogram[a];
-            edge = a;
-        }
-        const int PastCut = Hole + 1;
-        for (int i = 0; i < level.Length; i++)
-        {
-            Rgba8 t = level[i];
-            level[i] = new Rgba8(t.R, t.G, t.B, (byte)Math.Min(255, t.A * PastCut / edge));
-        }
     }
 }

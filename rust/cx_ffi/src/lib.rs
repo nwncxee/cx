@@ -15,6 +15,7 @@ pub mod plt;
 pub mod simplify;
 pub mod sshsig;
 pub mod tex_budget;
+pub mod tex_pipeline;
 pub mod tex_table;
 pub mod tga;
 
