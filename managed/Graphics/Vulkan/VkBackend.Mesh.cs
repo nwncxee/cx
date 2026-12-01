@@ -27,7 +27,11 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary><paramref name="s"/> with the task and mesh stages added wherever it names the vertex stage.</summary>
     private (VkPipelineStageFlags2 Stages, VkAccessFlags2 Access) MeshScope((VkPipelineStageFlags2 Stages, VkAccessFlags2 Access) s)
-        => (s.Stages & VkPipelineStageFlags2.VertexShader) != 0 ? (s.Stages | _meshStages, s.Access) : s;
+    {
+        ulong st, ac;
+        cxrs_vk_mesh_scope((ulong)s.Stages, (ulong)s.Access, (ulong)_meshStages, &st, &ac);
+        return ((VkPipelineStageFlags2)st, (VkAccessFlags2)ac);
+    }
 
     private bool DrawMesh(DispatchCmd c)
     {

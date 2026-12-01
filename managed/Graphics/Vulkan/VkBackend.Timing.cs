@@ -90,8 +90,7 @@ internal sealed unsafe partial class VkBackend
     /// they came from. An indirect draw counts once, whatever the GPU reads out of it.</summary>
     internal double TakeTranslateMs(out int sets, out int made, out int retired, out int draws, out int lists, out int barriers)
     {
-        sets = _setN; made = _setMadeN; retired = _sets.Retired; draws = _drawN; lists = _translateN; barriers = _barrierN;
-        _sets.Retired = 0;
+        sets = _setN; made = _setMadeN; retired = cxrs_vk_set_pool_take_retired(_setsPool); draws = _drawN; lists = _translateN; barriers = _barrierN;
         double ms = _translateTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         _translateTicks = _frameTicksMark = 0; _setN = _setMadeN = _drawN = _translateN = _barrierN = 0;
         return ms;

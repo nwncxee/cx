@@ -162,7 +162,7 @@ internal sealed unsafe partial class VkBackend
     private static void CheckSetCache(Checker check)
     {
         static BindingKey K(uint binding, ulong obj = 7) => new(binding, VkDescriptorType.CombinedImageSampler, VkImageLayout.ShaderReadOnlyOptimal, obj, 3, 0, 0);
-        var c = new SetCache();
+        using var c = new SetCache();
         BindingKey[] a = [K(1), K(2), K(3), K(4)], b = [K(1), K(2), K(3), K(4, obj: 8)];
         check.Expect(!c.TryGet(a, out _), "an empty cache held a set");
         c.Add(a, 11);

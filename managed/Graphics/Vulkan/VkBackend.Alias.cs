@@ -6,10 +6,8 @@ using Vortice.Vulkan;
 namespace CX.Graphics.Rhi;
 
 /// <summary>
-/// Alias groups: the images that name one <see cref="ImageDesc.Alias"/> are bound to one VMA allocation sized to
-/// the largest of them. The group's owner is the member used last; a use of any other member starts it from layout
-/// UNDEFINED behind a barrier on everything before, so no member keeps contents past another's use. A member a submit
-/// of the frame used stays on its memory when a larger one grows the group, and moves at the frame's end.
+/// Alias groups: images naming one <see cref="ImageDesc.Alias"/> share one VMA allocation, with ownership,
+/// liveness fault detection, and <c>Behind</c> retirement backed by the Verus-verified Rust core (<c>cxrs</c>).
 /// </summary>
 internal sealed unsafe partial class VkBackend
 {
@@ -18,40 +16,35 @@ internal sealed unsafe partial class VkBackend
     {
         public readonly string Name = name;
         public readonly List<VkImg> Members = new();
-        public VmaAllocation Alloc;
-        public ulong Size;
-        /// <summary>The alignment the allocation was made for: the largest any member asked for.</summary>
-        public ulong Align;
-        public uint TypeBits;
-        /// <summary>The member used last, whose contents the memory holds; null when none is known to.</summary>
-        public VkImg? Owner;
-        /// <summary>A member was destroyed and the allocation may now be larger than the rest need.</summary>
-        public bool Shrink;
-        /// <summary>Its allocation is in system RAM and device memory has room again: the frame boundary moves it back.</summary>
-        public bool MoveBack;
-        /// <summary>Allocations the group grew off while a member this frame used was still bound into them.</summary>
-        public readonly List<VmaAllocation> Behind = new();
+        public readonly IntPtr State = cxrs_vk_alias_new();
+        public VmaAllocation Alloc => new((nint)cxrs_vk_alias_alloc(State));
+        public ulong Size => cxrs_vk_alias_size(State);
+        public uint TypeBits => cxrs_vk_alias_type_bits(State);
+        public bool Shrink => cxrs_vk_alias_shrink(State) != 0;
+        public uint BehindCount => cxrs_vk_alias_behind_count(State);
+        public bool MoveBack
+        {
+            get => cxrs_vk_alias_move_back(State) != 0;
+            set => cxrs_vk_alias_set_move_back(State, (byte)(value ? 1 : 0));
+        }
     }
 
     private readonly Dictionary<string, AliasGroup> _alias = new();
     /// <summary>A frame ended, so the next graphics submit moves the groups that lost a member.</summary>
     private bool _shrinkDue;
 
-    /// <summary>A group member of <paramref name="d"/>: a fresh image bound into its group's allocation. The group
-    /// goes with its last member, whether that member was made or refused.</summary>
+    /// <summary>A group member of <paramref name="d"/>: a fresh image bound into its group's allocation.</summary>
     private ImageId CreateAliased(in ImageDesc d, string group)
     {
         if ((d.Use & ImageUse.Async) != 0)
             return Refused<ImageId>($"image {d.Label}: alias group {group} takes no async image -- the queues would order the shared memory apart");
         if (!_alias.TryGetValue(group, out AliasGroup? g)) _alias[group] = g = new AliasGroup(group);
         ImageId id = Attach(d, g);
-        if (id.IsNull && g.Members.Count == 0) _alias.Remove(group);
+        if (id.IsNull && g.Members.Count == 0) { _alias.Remove(group); cxrs_vk_alias_free(g.State); }
         return id;
     }
 
-    /// <summary>A fresh image for <paramref name="d"/> bound into <paramref name="g"/>'s allocation, which is made,
-    /// or remade with every member rebound, when this one does not fit its size, alignment or memory types. Null id
-    /// (logged) when refused.</summary>
+    /// <summary>A fresh image for <paramref name="d"/> bound into <paramref name="g"/>'s allocation.</summary>
     private ImageId Attach(in ImageDesc d, AliasGroup g)
     {
         var img = new VkImg { Desc = d, Group = g };
@@ -59,21 +52,23 @@ internal sealed unsafe partial class VkBackend
             return Refused<ImageId>($"image {d.Label}: vkCreateImage refused {d.Kind} {d.Fmt} {d.W}x{d.H}");
         VkMemoryRequirements req;
         _vkd.vkGetImageMemoryRequirements(img.Image, &req);
-        uint bits = g.Members.Count == 0 ? req.memoryTypeBits : g.TypeBits & req.memoryTypeBits;
-        if (bits == 0)
+        NativeAttachCheck chk;
+        cxrs_vk_alias_attach_check(g.State, req.size, req.alignment, req.memoryTypeBits, &chk);
+        if (chk.NoSharedType != 0)
         {
             _vkd.vkDestroyImage(img.Image);
             return Refused<ImageId>($"image {d.Label} shares no memory type with alias group {g.Name}'s members -- "
                                   + $"give it a lane of its own, or no alias at all");
         }
+        img.AliasMemberId = cxrs_vk_alias_add_member(g.State);
         g.Members.Add(img);
-        ulong size = Math.Max(req.size, g.Size);
-        bool fits = g.Alloc.IsNotNull && req.size <= g.Size && req.alignment <= g.Align && bits == g.TypeBits;
-        if (!(fits ? BindInto(img, g) : Rehome(g, size, bits, img)))
+        if (!(chk.Fits != 0 ? BindInto(img, g) : Rehome(g, chk.NeedSize, chk.Bits, img)))
         {
             g.Members.Remove(img);
+            cxrs_vk_alias_remove_member(g.State, img.AliasMemberId);
+            img.AliasMemberId = 0;
             if (img.Image.IsNotNull) _vkd.vkDestroyImage(img.Image);
-            return Refused<ImageId>($"image {d.Label}: alias group {g.Name} could not take it at {size} bytes");
+            return Refused<ImageId>($"image {d.Label}: alias group {g.Name} could not take it at {chk.NeedSize} bytes");
         }
         if (img.Group == null)
             return Refused<ImageId>($"image {d.Label}: alias group {g.Name} dropped it rebinding its members (logged above)");
@@ -94,19 +89,18 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Bind <paramref name="img"/> at offset 0 of its group's allocation and make its view.</summary>
     private bool BindInto(VkImg img, AliasGroup g)
     {
-        if (Vma.vmaBindImageMemory(_vma, g.Alloc, img.Image) != VkResult.Success) return false;
+        VmaAllocation alloc = g.Alloc;
+        if (Vma.vmaBindImageMemory(_vma, alloc, img.Image) != VkResult.Success) return false;
         img.View = View(img.Image, img.Desc, -1);
-        img.Home = g.Alloc;
+        img.Home = alloc;
         img.Layout = VkImageLayout.Undefined;
         img.Written = false;
         img.BarBatch = -1;
+        cxrs_vk_alias_bind_member(g.State, img.AliasMemberId);
         return true;
     }
 
-    /// <summary>A new allocation of <paramref name="size"/> bytes for <paramref name="g"/>, <paramref name="fresh"/> bound
-    /// into it and every other member remade on it -- but, while <paramref name="fresh"/> grows the group mid-frame, one a
-    /// submit of this frame used, which keeps its image, layout and bytes until <see cref="ShrinkGroups"/>. A member the
-    /// device refuses an image or a binding for leaves the group (<see cref="Orphan"/>). Cold: a resize or a pass's first target.</summary>
+    /// <summary>A new allocation of <paramref name="size"/> bytes for <paramref name="g"/>, remaking members as needed.</summary>
     private bool Rehome(AliasGroup g, ulong size, uint bits, VkImg? fresh, bool deviceOnly = false)
     {
         var req = new VkMemoryRequirements { size = size, alignment = 1, memoryTypeBits = bits };
@@ -116,7 +110,6 @@ internal sealed unsafe partial class VkBackend
             _vkd.vkGetImageMemoryRequirements(m.Image, &mr);
             req.alignment = Math.Max(req.alignment, mr.alignment);
         }
-        // memory of its own: a lane slot carved out of a shared block leaves its old slot as slack the driver keeps
         var aci = new VmaAllocationCreateInfo { requiredFlags = VkMemoryPropertyFlags.DeviceLocal, flags = VmaAllocationCreateFlags.DedicatedMemory, priority = HighPriority };
         VkResult r;
         VmaAllocation a;
@@ -129,13 +122,13 @@ internal sealed unsafe partial class VkBackend
             _groupsSpilled |= OffDevice(a);
         }
         Vma.vmaSetAllocationName(_vma, a, "alias " + g.Name);
-        if (g.Alloc.IsNotNull) g.Behind.Add(g.Alloc);
-        g.Alloc = a; g.Size = size; g.Align = req.alignment; g.TypeBits = bits; g.Shrink = false;
-        _sets.Stale = true;
+        cxrs_vk_alias_rehome_install(g.State, (ulong)a.Handle, size, req.alignment, bits);
+        MarkSetsStale();
+        uint freshId = fresh?.AliasMemberId ?? 0u;
         for (int i = g.Members.Count - 1; i >= 0; i--)
         {
             VkImg m = g.Members[i];
-            if (m != fresh && fresh != null && m.InFrame) continue;
+            if (cxrs_vk_alias_rehome_should_skip(g.State, m.AliasMemberId, freshId) != 0) continue;
             if (m != fresh)
             {
                 VkImage was = m.Image;
@@ -147,39 +140,33 @@ internal sealed unsafe partial class VkBackend
             }
             if (!BindInto(m, g)) Orphan(g, i, "could not be bound");
         }
-        // a remade owner holds nothing; one left behind still holds its bytes
-        if (g.Owner?.Home == g.Alloc) g.Owner = null;
-        Release(g);
+        cxrs_vk_alias_rehome_finish(g.State);
+        DrainAliasFreed(g);
         return true;
     }
 
-    /// <summary>Every allocation <paramref name="g"/> grew off that no member is bound into any more, freed once no
-    /// submit can reach it.</summary>
-    private void Release(AliasGroup g)
+    /// <summary>Queue every unreferenced <c>Behind</c> allocation Rust drained from <paramref name="g"/> for deferred free.</summary>
+    private void DrainAliasFreed(AliasGroup g)
     {
-        for (int i = g.Behind.Count - 1; i >= 0; i--)
+        ulong raw;
+        while (cxrs_vk_alias_pop_freed(g.State, &raw) != 0)
         {
-            VmaAllocation a = g.Behind[i];
-            bool held = false;
-            foreach (VkImg m in g.Members) held |= m.Home == a;
-            if (held) continue;
-            g.Behind.RemoveAt(i);
-            LaterThanBindless(() => Vma.vmaFreeMemory(_vma, a));
+            var alloc = new VmaAllocation((nint)raw);
+            LaterThanBindless(() => Vma.vmaFreeMemory(_vma, alloc));
         }
     }
 
-    /// <summary>The member at <paramref name="at"/> leaves <paramref name="g"/> with no image and no view, loudly:
-    /// the device refused it one, and every later use of it is refused rather than reaching a null handle.</summary>
+    /// <summary>The member at <paramref name="at"/> leaves <paramref name="g"/> with no image and no view, loudly.</summary>
     private void Orphan(AliasGroup g, int at, string why)
     {
         VkImg m = g.Members[at];
         g.Members.RemoveAt(at);
+        cxrs_vk_alias_remove_member(g.State, m.AliasMemberId);
+        m.AliasMemberId = 0;
         if (m.Image.IsNotNull) _vkd.vkDestroyImage(m.Image);
-        if (g.Owner == m) g.Owner = null;
         m.Group = null;
         m.Home = default;
         m.Image = default; m.View = default; m.MipViews = null; m.LayerViews = null;
-        m.Live = false;
         Fault($"alias group {g.Name}: {m.Desc.Label} {why} -- it is out of the group, and every use of it is refused");
     }
 
@@ -196,29 +183,22 @@ internal sealed unsafe partial class VkBackend
     {
         AliasGroup g = img.Group!;
         g.Members.Remove(img);
-        if (g.Owner == img) g.Owner = null;
-        if (g.Members.Count > 0) { g.Shrink = true; Release(g); return; }
+        byte empty = cxrs_vk_alias_leave_member(g.State, img.AliasMemberId);
+        img.AliasMemberId = 0;
+        DrainAliasFreed(g);
+        if (empty == 0) return;
         _alias.Remove(g.Name);
-        if (g.Alloc.IsNotNull) g.Behind.Add(g.Alloc);
-        Release(g);
+        cxrs_vk_alias_free(g.State);
     }
 
-    /// <summary>One frame's use of the lanes is over: no member holds contents into the next frame, and a group that
-    /// lost a member moves onto the size the rest need at the next submit. A present ends a frame; a harness that
-    /// submits without showing a frame ends its own.</summary>
+    /// <summary>One frame's use of the lanes is over: no member holds contents into the next frame.</summary>
     internal void EndAliasFrame()
     {
         _shrinkDue = true;
-        foreach (AliasGroup g in _alias.Values)
-        {
-            g.Owner = null;
-            foreach (VkImg m in g.Members) m.Live = m.InFrame = false;
-        }
+        foreach (AliasGroup g in _alias.Values) cxrs_vk_alias_end_frame(g.State);
     }
 
-    /// <summary>Groups that lost a member move onto an allocation the size the rest need, so a smaller render size
-    /// gives its memory back, and groups a mid-frame grow left members behind on gather them. Only at the head of the
-    /// first graphics submit of a frame: the move remakes every member's image, which no submit of the frame used.</summary>
+    /// <summary>Groups that lost a member or left members behind move onto an allocation the rest need.</summary>
     private void ShrinkGroups()
     {
         if (!_shrinkDue) return;
@@ -227,8 +207,8 @@ internal sealed unsafe partial class VkBackend
         {
             bool back = g.MoveBack;
             g.MoveBack = false;
-            if (!g.Shrink && g.Behind.Count == 0 && !back) continue;
-            g.Shrink = false;
+            if (!g.Shrink && g.BehindCount == 0 && !back) continue;
+            cxrs_vk_alias_clear_shrink(g.State);
             ulong need = 0;
             foreach (VkImg m in g.Members)
             {
@@ -236,41 +216,36 @@ internal sealed unsafe partial class VkBackend
                 _vkd.vkGetImageMemoryRequirements(m.Image, &r);
                 need = Math.Max(need, r.size);
             }
-            if ((need < g.Size || g.Behind.Count > 0 || back) && !Rehome(g, need, g.TypeBits, null, deviceOnly: back) && !back)
+            if ((need < g.Size || g.BehindCount > 0 || back) && !Rehome(g, need, g.TypeBits, null, deviceOnly: back) && !back)
                 Fault($"alias group {g.Name}: moving onto {need} bytes was refused");
         }
     }
 
-    /// <summary>Make <paramref name="img"/> its group's owner: from a claim its contents are undefined, and the
-    /// barrier that moves it waits on everything before, whichever member it was. A member is LIVE from the use that
-    /// writes it until one that reads it or the frame's end, and two members live at once is a counted refusal -- a
-    /// claim whose use reads bytes the group no longer holds, and one that discards a live member's, are both that.</summary>
+    /// <summary>Make <paramref name="img"/> its group's owner, reporting any simultaneous-liveness hazard.</summary>
     private bool Claim(VkImg img, VkImageLayout to, bool writes)
     {
         AliasGroup? g = img.Group;
         if (g == null) return false;
-        img.InFrame = true;
-        bool overwrites = to switch
-        {
-            VkImageLayout.ShaderReadOnlyOptimal or VkImageLayout.TransferSrcOptimal => false,
-            VkImageLayout.General => writes,
-            _ => true,
-        };
-        bool claim = g.Owner != img;
-        if (claim)
-        {
-            if (!overwrites && (g.Owner != null || img.Live)) LaneFault(g, img, "is read after its memory went to", g.Owner);
-            else if (g.Owner is VkImg held && held.Live) LaneFault(g, img, "discards the unread write of", held);
-            g.Owner = img;
-            img.Layout = VkImageLayout.Undefined;
-            img.Written = false;
-        }
-        img.Live = overwrites;
-        return claim;
+        NativeClaimResult res;
+        cxrs_vk_alias_claim(g.State, img.AliasMemberId, (uint)to, (byte)(writes ? 1 : 0), &res);
+        if (res.Claimed == 0) return false;
+        if (res.Fault == ClaimFaultReadAfterLost)
+            LaneFault(g, img, "is read after its memory went to", MemberById(g, res.PrevOwner));
+        else if (res.Fault == ClaimFaultDiscardUnread)
+            LaneFault(g, img, "discards the unread write of", MemberById(g, res.PrevOwner));
+        img.Layout = VkImageLayout.Undefined;
+        img.Written = false;
+        return true;
     }
 
-    /// <summary>Two members of <paramref name="g"/> live at once, counted always and worded only while refusals are
-    /// still logged: a barrier is hot, and the message costs an interpolation.</summary>
+    private static VkImg? MemberById(AliasGroup g, uint memberId)
+    {
+        if (memberId == 0) return null;
+        foreach (VkImg m in g.Members) if (m.AliasMemberId == memberId) return m;
+        return null;
+    }
+
+    /// <summary>Two members of <paramref name="g"/> live at once, counted always and worded while refusals still log.</summary>
     private void LaneFault(AliasGroup g, VkImg img, string what, VkImg? other)
     {
         if (!Logging) { Fault(); return; }

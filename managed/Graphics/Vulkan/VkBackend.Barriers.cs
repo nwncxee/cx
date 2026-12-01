@@ -6,9 +6,8 @@ using Vortice.Vulkan;
 namespace CX.Graphics.Rhi;
 
 /// <summary>
-/// Barriers on Vulkan. Each is scoped by the layouts or uses on its two sides, never a whole-queue drain, and is
-/// queued as transitions are asked for; the queue records as one <c>vkCmdPipelineBarrier2</c> ahead of the next
-/// command that needs it. Images order by layout and a written flag, buffers by an epoch of uses.
+/// Barriers on Vulkan, backed by the Verus-verified Rust core (<c>cxrs</c>): layout scopes, async stage/access
+/// sanitization, per-batch image barrier coalescing, and the buffer epoch hazard machine.
 /// </summary>
 internal sealed unsafe partial class VkBackend
 {
@@ -18,43 +17,16 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The shader stages a draw runs.</summary>
     private const VkPipelineStageFlags2 DrawStages = VkPipelineStageFlags2.VertexShader | VkPipelineStageFlags2.GeometryShader
                                                    | VkPipelineStageFlags2.FragmentShader;
-    /// <summary>Every stage that reads or writes a buffer, and the accesses it may make: a buffer barrier's far side.</summary>
-    private const VkPipelineStageFlags2 BufferStages = ShaderStages | VkPipelineStageFlags2.DrawIndirect | VkPipelineStageFlags2.IndexInput
-                                                     | VkPipelineStageFlags2.VertexAttributeInput | VkPipelineStageFlags2.AllTransfer;
-    private const VkAccessFlags2 BufferAccess = VkAccessFlags2.IndirectCommandRead | VkAccessFlags2.IndexRead | VkAccessFlags2.VertexAttributeRead
-                                              | VkAccessFlags2.UniformRead | VkAccessFlags2.ShaderStorageRead | VkAccessFlags2.ShaderStorageWrite
-                                              | VkAccessFlags2.TransferRead | VkAccessFlags2.TransferWrite;
-    /// <summary>A storage buffer's access: read and, for all the backend knows, written. ponytail: a <c>readonly</c>
-    /// block counts as written too; the pipeline's SPIR-V NonWritable decorations would spare its readers the barrier.</summary>
+    /// <summary>A storage buffer's access: read and, for all the backend knows, written.</summary>
     private const VkAccessFlags2 StorageAccess = VkAccessFlags2.ShaderStorageRead | VkAccessFlags2.ShaderStorageWrite;
     /// <summary>The accesses that write: the only ones a barrier's source side has to make available.</summary>
     private const VkAccessFlags2 WriteAccess = VkAccessFlags2.ShaderWrite | VkAccessFlags2.ShaderStorageWrite | VkAccessFlags2.ColorAttachmentWrite
                                              | VkAccessFlags2.DepthStencilAttachmentWrite | VkAccessFlags2.TransferWrite
                                              | VkAccessFlags2.HostWrite | VkAccessFlags2.MemoryWrite;
 
-    /// <summary>The stages a compute-only queue's barrier may name: a graphics stage's half of a barrier there is the
-    /// cross-queue semaphore's, which orders everything the graphics queue did before it.</summary>
-    private const VkPipelineStageFlags2 AsyncStages = VkPipelineStageFlags2.ComputeShader | VkPipelineStageFlags2.AllTransfer
-                                                    | VkPipelineStageFlags2.AllCommands;
-    private const VkAccessFlags2 ShaderAccess = VkAccessFlags2.UniformRead | VkAccessFlags2.ShaderSampledRead
-                                              | VkAccessFlags2.ShaderStorageRead | VkAccessFlags2.ShaderStorageWrite;
-
-    /// <summary>The queued image barriers; an image's <see cref="VkImg.BarAt"/> indexes this while its
-    /// <see cref="VkImg.BarBatch"/> is <see cref="_batch"/>.</summary>
+    private readonly IntPtr _barriers;
+    private NativeImageBarrierRec[] _barScratch = new NativeImageBarrierRec[32];
     private VkImageMemoryBarrier2[] _imgBars = new VkImageMemoryBarrier2[32];
-    private int _imgBarN;
-    private long _batch;
-    /// <summary>The queued global memory barrier; a zero far side queues none.</summary>
-    private VkPipelineStageFlags2 _memSrc, _memDst;
-    private VkAccessFlags2 _memSrcAccess, _memDstAccess;
-    /// <summary>The buffer epoch: the stages that touched a buffer since the last buffer barrier, and the writes among
-    /// them. A buffer used twice in one epoch with a write on either side waits for a barrier.</summary>
-    private long _epoch;
-    private VkPipelineStageFlags2 _epochStages;
-    private VkAccessFlags2 _epochWrites;
-    /// <summary>The buffer uses since the last flush: they run after the barrier queued now, so <see cref="Order"/>
-    /// stamps them into the epoch it opens rather than the one it closes.</summary>
-    private readonly List<(VkBuf Buf, VkPipelineStageFlags2 Stages, VkAccessFlags2 Writes)> _batchUses = new(64);
     /// <summary>A refused recording queued barriers that never ran: the next one opens with a full barrier.</summary>
     private bool _resync;
     /// <summary><c>vkCmdPipelineBarrier2</c> calls in the submits' recordings since the last take.</summary>
@@ -67,53 +39,30 @@ internal sealed unsafe partial class VkBackend
     private int _cBufN, _cImgN;
 
     /// <summary>The stages that touch an image in <paramref name="l"/> and the accesses they make there.</summary>
-    private static (VkPipelineStageFlags2 Stages, VkAccessFlags2 Access) Scope(VkImageLayout l) => l switch
+    private static (VkPipelineStageFlags2 Stages, VkAccessFlags2 Access) Scope(VkImageLayout l)
     {
-        VkImageLayout.Undefined or VkImageLayout.PresentSrcKHR => (VkPipelineStageFlags2.None, VkAccessFlags2.None),
-        VkImageLayout.ColorAttachmentOptimal => (VkPipelineStageFlags2.ColorAttachmentOutput,
-                                                 VkAccessFlags2.ColorAttachmentRead | VkAccessFlags2.ColorAttachmentWrite),
-        VkImageLayout.DepthStencilAttachmentOptimal => (VkPipelineStageFlags2.EarlyFragmentTests | VkPipelineStageFlags2.LateFragmentTests,
-                                                        VkAccessFlags2.DepthStencilAttachmentRead | VkAccessFlags2.DepthStencilAttachmentWrite),
-        VkImageLayout.ShaderReadOnlyOptimal => (ShaderStages, VkAccessFlags2.ShaderSampledRead),
-        VkImageLayout.General => (ShaderStages, StorageAccess),
-        VkImageLayout.TransferSrcOptimal => (VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferRead),
-        VkImageLayout.TransferDstOptimal => (VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferWrite),
-        _ => (VkPipelineStageFlags2.AllCommands, VkAccessFlags2.MemoryRead | VkAccessFlags2.MemoryWrite),
-    };
+        ulong s, a;
+        cxrs_vk_layout_scope((uint)l, &s, &a);
+        return ((VkPipelineStageFlags2)s, (VkAccessFlags2)a);
+    }
 
-    /// <summary>Move <paramref name="img"/> into <paramref name="to"/>, or order it against a write made in that layout
-    /// already (a storage write read next, an attachment drawn again). Queued: <see cref="Flush"/> records it. GENERAL
-    /// is a storage read as much as a storage write, so a read there passes <paramref name="writes"/> false and an
-    /// alias member reading bytes another member took is refused instead of silently fresh.</summary>
+    /// <summary>Move <paramref name="img"/> into <paramref name="to"/>, or order it against a write made in that layout.</summary>
     private void Transition(VkImg img, VkImageLayout to, bool writes = true)
     {
         Remember(img);
         if (_onAsync) img.AsyncRec = _recording;
         bool claimed = Claim(img, to, writes);
-        if (img.Layout == to && !img.Written) return;
-        bool acquired = img.Window && img.Layout == VkImageLayout.Undefined;
-        if (acquired) _scr.Touched = true;
+        NativeTransitionResult res;
+        cxrs_vk_barriers_transition_image(_barriers, img.Image.Handle, (uint)Aspect(img.Desc.Fmt), (uint)img.Layout, (uint)to,
+                                          (byte)(img.Written ? 1 : 0), (byte)(img.Window ? 1 : 0), (byte)(claimed ? 1 : 0),
+                                          img.BarBatch, img.BarAt, &res);
+        if (res.Queued == 0) return;
+        if (res.Acquired != 0) cxrs_vk_timeline_set_acquire_touched(_tl, 1);
         if (_besideNow && img.AsyncRec == _asyncRec)
             _crossed ??= $"moved {img.Desc.Label}, which the async submit it runs beside reached -- hand it over ahead of both";
-        (VkPipelineStageFlags2 ds, VkAccessFlags2 da) = MeshScope(Scope(to));
-        if (img.BarBatch == _batch)
-        {
-            ref VkImageMemoryBarrier2 q = ref _imgBars[img.BarAt];
-            q.newLayout = to; q.dstStageMask = ds; q.dstAccessMask = da;
-            if (claimed) { q.oldLayout = VkImageLayout.Undefined; q.srcStageMask |= VkPipelineStageFlags2.AllCommands; q.srcAccessMask |= VkAccessFlags2.MemoryWrite; }
-        }
-        else
-        {
-            // a claimed member's memory was last written through another image of its group, in any stage
-            (VkPipelineStageFlags2 ss, VkAccessFlags2 sa) = claimed ? (VkPipelineStageFlags2.AllCommands, VkAccessFlags2.MemoryWrite)
-                : acquired ? (AcquireStages, VkAccessFlags2.None) : MeshScope(Scope(img.Layout));
-            img.BarBatch = _batch;
-            VkImageMemoryBarrier2 b = Whole(img);
-            b.srcStageMask = ss; b.srcAccessMask = sa & WriteAccess; b.dstStageMask = ds; b.dstAccessMask = da;
-            b.oldLayout = img.Layout; b.newLayout = to;
-            img.BarAt = Queue(b);
-        }
-        img.Layout = to;
+        img.BarBatch = res.NewBarBatch;
+        img.BarAt = res.NewBarAt;
+        img.Layout = (VkImageLayout)res.NewLayout;
         img.Written = false;
     }
 
@@ -130,73 +79,76 @@ internal sealed unsafe partial class VkBackend
 
     private int Queue(in VkImageMemoryBarrier2 b)
     {
-        if (_imgBarN == _imgBars.Length) Array.Resize(ref _imgBars, _imgBarN * 2);
-        _imgBars[_imgBarN] = b;
-        return _imgBarN++;
+        var rec = new NativeImageBarrierRec
+        {
+            ImageHandle = b.image.Handle,
+            SrcStage = (ulong)b.srcStageMask, SrcAccess = (ulong)b.srcAccessMask,
+            DstStage = (ulong)b.dstStageMask, DstAccess = (ulong)b.dstAccessMask,
+            OldLayout = (uint)b.oldLayout, NewLayout = (uint)b.newLayout,
+            SrcQueueFamily = b.srcQueueFamilyIndex, DstQueueFamily = b.dstQueueFamilyIndex,
+            AspectMask = (uint)b.subresourceRange.aspectMask,
+            BaseMip = b.subresourceRange.baseMipLevel, LevelCount = b.subresourceRange.levelCount,
+            BaseLayer = b.subresourceRange.baseArrayLayer, LayerCount = b.subresourceRange.layerCount,
+        };
+        return cxrs_vk_barriers_queue_raw(_barriers, &rec);
     }
 
-    /// <summary>Note <paramref name="b"/> used by <paramref name="stages"/> with <paramref name="access"/> by the next
-    /// command, queueing the buffer barrier a hazard on it needs. Inside a begun pass none can be placed and none is
-    /// needed against earlier work, which the pass's begin ordered; two of the pass's own draws stay unordered.</summary>
+    /// <summary>Note <paramref name="b"/> used by <paramref name="stages"/> with <paramref name="access"/> by the next command.</summary>
     private void Use(VkBuf b, VkPipelineStageFlags2 stages, VkAccessFlags2 access)
-    {
-        VkAccessFlags2 writes = access & WriteAccess;
-        if (_rendering) { Stamp(b, stages, writes); return; }
-        if (b.Epoch == _epoch && (writes != VkAccessFlags2.None || b.Written)) Order();
-        Stamp(b, stages, writes);
-        _batchUses.Add((b, stages, writes));
-    }
+        => cxrs_vk_barriers_use_buffer(_barriers, b.Slot, (ulong)stages, (ulong)access, (byte)(_rendering ? 1 : 0));
 
-    private void Stamp(VkBuf b, VkPipelineStageFlags2 stages, VkAccessFlags2 writes)
-    {
-        if (b.Epoch != _epoch) { b.Epoch = _epoch; b.Written = false; }
-        b.Written |= writes != VkAccessFlags2.None;
-        _epochStages |= stages;
-        _epochWrites |= writes;
-    }
-
-    /// <summary>Order every buffer access of the epoch before every one after it, and open the next epoch. Queued.</summary>
-    private void Order()
-    {
-        if (_epochStages == VkPipelineStageFlags2.None) return;
-        _memSrc |= _epochStages; _memSrcAccess |= _epochWrites;
-        _memDst |= BufferStages | _meshStages; _memDstAccess |= BufferAccess;
-        _epoch++;
-        _epochStages = VkPipelineStageFlags2.None;
-        _epochWrites = VkAccessFlags2.None;
-        foreach ((VkBuf buf, VkPipelineStageFlags2 stages, VkAccessFlags2 writes) in _batchUses) Stamp(buf, stages, writes);
-    }
+    /// <summary>Order every buffer access of the epoch before every one after it, and open the next epoch.</summary>
+    private void Order() => cxrs_vk_barriers_order(_barriers);
 
     /// <summary>Queue the host's read of what the transfers before it wrote.</summary>
-    private void HostRead()
-    {
-        _memSrc |= VkPipelineStageFlags2.AllTransfer; _memSrcAccess |= VkAccessFlags2.TransferWrite;
-        _memDst |= VkPipelineStageFlags2.Host; _memDstAccess |= VkAccessFlags2.HostRead;
-    }
+    private void HostRead() => cxrs_vk_barriers_host_read(_barriers);
 
     /// <summary>Record the queued barriers as one call; nothing when none are queued.</summary>
     private void Flush()
     {
-        if (_imgBarN == 0 && _memDst == VkPipelineStageFlags2.None) return;
-        var mb = new VkMemoryBarrier2 { srcStageMask = _memSrc, srcAccessMask = _memSrcAccess, dstStageMask = _memDst, dstAccessMask = _memDstAccess };
-        bool mem = _memDst != VkPipelineStageFlags2.None;
-        if (_onAsync)
+        NativeFlushSummary sum;
+        cxrs_vk_barriers_prepare_flush(_barriers, (byte)(_onAsync ? 1 : 0), &sum);
+        if (sum.HasAny == 0) return;
+        int imgN = (int)sum.ImgCount;
+        if (imgN > _barScratch.Length)
         {
-            ToAsync(ref mb.srcStageMask, ref mb.srcAccessMask);
-            ToAsync(ref mb.dstStageMask, ref mb.dstAccessMask);
-            for (int i = 0; i < _imgBarN; i++)
-            {
-                ToAsync(ref _imgBars[i].srcStageMask, ref _imgBars[i].srcAccessMask);
-                ToAsync(ref _imgBars[i].dstStageMask, ref _imgBars[i].dstAccessMask);
-            }
-            mem = mb.dstStageMask != VkPipelineStageFlags2.None;
+            int cap = Math.Max(imgN, _barScratch.Length * 2);
+            _barScratch = new NativeImageBarrierRec[cap];
+            _imgBars = new VkImageMemoryBarrier2[cap];
         }
+        if (imgN > 0)
+        {
+            fixed (NativeImageBarrierRec* dst = _barScratch) cxrs_vk_barriers_copy_imgs(_barriers, dst, (nuint)imgN);
+            for (int i = 0; i < imgN; i++)
+            {
+                ref readonly NativeImageBarrierRec r = ref _barScratch[i];
+                _imgBars[i] = new VkImageMemoryBarrier2
+                {
+                    srcStageMask = (VkPipelineStageFlags2)r.SrcStage, srcAccessMask = (VkAccessFlags2)r.SrcAccess,
+                    dstStageMask = (VkPipelineStageFlags2)r.DstStage, dstAccessMask = (VkAccessFlags2)r.DstAccess,
+                    oldLayout = (VkImageLayout)r.OldLayout, newLayout = (VkImageLayout)r.NewLayout,
+                    srcQueueFamilyIndex = r.SrcQueueFamily, dstQueueFamilyIndex = r.DstQueueFamily,
+                    image = new VkImage(r.ImageHandle),
+                    subresourceRange = new VkImageSubresourceRange
+                    {
+                        aspectMask = (VkImageAspectFlags)r.AspectMask,
+                        baseMipLevel = r.BaseMip, levelCount = r.LevelCount,
+                        baseArrayLayer = r.BaseLayer, layerCount = r.LayerCount,
+                    },
+                };
+            }
+        }
+        var mb = new VkMemoryBarrier2
+        {
+            srcStageMask = (VkPipelineStageFlags2)sum.MemSrc, srcAccessMask = (VkAccessFlags2)sum.MemSrcAccess,
+            dstStageMask = (VkPipelineStageFlags2)sum.MemDst, dstAccessMask = (VkAccessFlags2)sum.MemDstAccess,
+        };
         fixed (VkImageMemoryBarrier2* ib = _imgBars)
         {
             var di = new VkDependencyInfo
             {
-                memoryBarrierCount = mem ? 1u : 0u, pMemoryBarriers = &mb,
-                imageMemoryBarrierCount = (uint)_imgBarN, pImageMemoryBarriers = ib,
+                memoryBarrierCount = sum.HasMem != 0 ? 1u : 0u, pMemoryBarriers = &mb,
+                imageMemoryBarrierCount = (uint)imgN, pImageMemoryBarriers = ib,
             };
             _vkd.vkCmdPipelineBarrier2(_cmd, &di);
         }
@@ -207,26 +159,16 @@ internal sealed unsafe partial class VkBackend
     /// <summary>One side of a barrier cut to what the async queue's family runs: each access only beside a stage that makes it.</summary>
     private static void ToAsync(ref VkPipelineStageFlags2 stages, ref VkAccessFlags2 access)
     {
-        stages &= AsyncStages;
-        if ((stages & VkPipelineStageFlags2.AllCommands) != 0) return;
-        VkAccessFlags2 keep = VkAccessFlags2.None;
-        if ((stages & VkPipelineStageFlags2.ComputeShader) != 0) keep |= ShaderAccess;
-        if ((stages & VkPipelineStageFlags2.AllTransfer) != 0) keep |= VkAccessFlags2.TransferRead | VkAccessFlags2.TransferWrite;
-        access &= keep;
+        ulong s, a;
+        cxrs_vk_to_async((ulong)stages, (ulong)access, &s, &a);
+        stages = (VkPipelineStageFlags2)s;
+        access = (VkAccessFlags2)a;
     }
 
     /// <summary>Forget the queued barriers: recorded, or dropped with a refused recording.</summary>
-    private void Drop()
-    {
-        _imgBarN = 0;
-        _batch++;
-        _batchUses.Clear();
-        _memSrc = _memDst = VkPipelineStageFlags2.None;
-        _memSrcAccess = _memDstAccess = VkAccessFlags2.None;
-    }
+    private void Drop() => cxrs_vk_barriers_drop(_barriers);
 
-    /// <summary>Every write before it visible to every access after it: a refused recording's barriers never ran, so
-    /// the next recording opens with this instead of trusting the layouts' written flags and the buffer epoch.</summary>
+    /// <summary>Every write before it visible to every access after it, after a refused recording.</summary>
     private void FullBarrier()
     {
         var mb = new VkMemoryBarrier2
@@ -239,8 +181,7 @@ internal sealed unsafe partial class VkBackend
         _barrierN++;
     }
 
-    /// <summary>Note <paramref name="img"/>'s layout as this recording found it, once per recording, so a refused
-    /// recording -- whose barriers never run -- puts it back.</summary>
+    /// <summary>Note <paramref name="img"/>'s layout as this recording found it, once per recording.</summary>
     private void Remember(VkImg img)
     {
         if (img.UndoAt == _recording) return;

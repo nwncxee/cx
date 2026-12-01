@@ -25,8 +25,6 @@ internal sealed unsafe partial class VkBackend
         public bool Said;
         /// <summary>The list the next graphics submit records, for its note.</summary>
         public string Name = "";
-        /// <summary>The graphics value the last async submit waits on.</summary>
-        public long AsyncWaits;
     }
 
     private readonly StallState _stall = new();
@@ -49,15 +47,15 @@ internal sealed unsafe partial class VkBackend
         if (st.Said) return;
         st.Said = true;
         long done = Refresh();
-        long aDone = _async is QueueLane a ? Refresh(a.Timeline, ref a.Completed) : 0;
-        long tDone = _transfer is QueueLane t ? Refresh(t.Timeline, ref t.Completed) : 0;
+        long aDone = _async is QueueLane a ? RefreshLane(TimelineLane.Async, a.Timeline) : 0;
+        long tDone = _transfer is QueueLane t ? RefreshLane(TimelineLane.Transfer, t.Timeline) : 0;
         string what = sem.IsNull ? "the window's next image" : sem == _timeline ? $"graphics value {value}"
                     : _async != null && sem == _async.Timeline ? $"async value {value}" : $"transfer value {value}";
         var sb = new StringBuilder();
         sb.Append($"VkBackend: [stall] the wait for {what} timed out. graphics {done}/{_submits} finished");
-        sb.Append(_async is QueueLane al ? $", async {aDone}/{al.Submits} (last waits graphics {st.AsyncWaits}, unjoined {_unjoined}, beside {_beside})" : ", no async queue");
-        sb.Append(_transfer is QueueLane tl ? $", transfer {tDone}/{tl.Submits} (join owed {_shippedJoin})" : ", no transfer queue");
-        sb.Append($"; frame {_frames} ends [{string.Join(",", _frameEnds)}], acquire slots waited by [{string.Join(",", _scr.WaitedBy)}]");
+        sb.Append(_async != null ? $", async {aDone}/{cxrs_vk_timeline_async_submits(_tl)} (last waits graphics {cxrs_vk_timeline_async_waits(_tl)}, unjoined {cxrs_vk_timeline_unjoined(_tl)}, beside {cxrs_vk_timeline_beside(_tl) != 0})" : ", no async queue");
+        sb.Append(_transfer != null ? $", transfer {tDone}/{cxrs_vk_timeline_transfer_submits(_tl)} (join owed {cxrs_vk_timeline_shipped_join(_tl)})" : ", no transfer queue");
+        sb.Append($"; frame {_frames} ends [{cxrs_vk_timeline_frame_end(_tl, 0)},{cxrs_vk_timeline_frame_end(_tl, 1)}], acquire slots waited by [{cxrs_vk_timeline_acquire_waited_by(_tl, 0)},{cxrs_vk_timeline_acquire_waited_by(_tl, 1)},{cxrs_vk_timeline_acquire_waited_by(_tl, 2)}]");
         sb.Append($", held {(_held.Slot != null ? _held.Name : "none")}, {_swap.Presents} present(s)");
         _log.Always(sb.ToString());
         int shown = 0;
