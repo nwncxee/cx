@@ -44,7 +44,8 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkHlState _vkHl = new();
 
-    /// <summary>The mask, recorded after the colour passes against the frame's depth. Nothing when nothing is highlighted.</summary>
+    /// <summary>The mask, recorded after the colour passes against the frame's depth. Nothing when nothing is highlighted.
+    /// Also records the glow occluder mask for any highlighted root the outline did not cover.</summary>
     private static bool VkHighlightMask(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
                                         float near, float far, int groups, ExtenderLog log)
     {
@@ -52,9 +53,24 @@ public sealed unsafe partial class AlloyRenderer
         s.Drawn = false;
         if (_capturing) return true;
         int n = Highlight.GatherVk(groups);
-        if (n == 0) return true;
-        if (!VkHlEnsure(vk, s, viewport[2], viewport[3], log)) { Highlight.UnmaskVk(); return true; }
-        VkHlFollow(vk, s);
+        if (n > 0)
+        {
+            if (!VkHlEnsure(vk, s, viewport[2], viewport[3], log)) Highlight.UnmaskVk();
+            else
+            {
+                VkHlFollow(vk, s);
+                if (!VkRecordMaskPass(cl, c, s, s.Target, in vp, viewport, near, far, n, glowOccl: false, out s.Drawn)) return false;
+            }
+        }
+        return VkGlowMask(vk, cl, c, in vp, viewport, near, far, groups, log);
+    }
+
+    /// <summary>Record <paramref name="n"/> mask draws (either the outline mask or the glow occluder mask) into
+    /// <paramref name="target"/> against the frame's depth.</summary>
+    private static bool VkRecordMaskPass(CommandList cl, VkColourState c, VkHlState s, ImageId target, in Matrix4x4 vp,
+                                         int* viewport, float near, float far, int n, bool glowOccl, out bool drew)
+    {
+        drew = false;
         VkProg plain = s.Mask!;
         CommandList side = s.Side!;
         side.Reset();
@@ -69,7 +85,7 @@ public sealed unsafe partial class AlloyRenderer
         float pull = WorldDepth.Pull(near, far);
         for (int k = 0; k < n; k++)
         {
-            (int j, int g, Vector3 colour, bool cutout) = Highlight.VkDraw(k);
+            (int j, int g, Vector3 colour, bool cutout) = glowOccl ? Highlight.VkGlowOcclDraw(k) : Highlight.VkDraw(k);
             int f = _gVao[g] & ~DbArenaVaoBit;
             if ((uint)f >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) continue;
             VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
@@ -116,11 +132,11 @@ public sealed unsafe partial class AlloyRenderer
             push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
             side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
             side.DrawIndexed(_dCount[j], 1, (int)(_dOff[j] / sizeof(ushort)), _dBase[j]);
-            s.Drawn = true;
+            drew = true;
         }
         // a twin may bind the depth copy, where no barrier can move it once the pass is open
         if (c.Snapshot.Filled) cl.ReadImages([c.DepthRead]);
-        ReadOnlySpan<ColorAttachment> colors = [new(s.Target, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
+        ReadOnlySpan<ColorAttachment> colors = [new(target, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
         VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
         return true;
     }

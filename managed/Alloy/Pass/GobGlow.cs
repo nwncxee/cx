@@ -239,6 +239,8 @@ internal static unsafe class GobGlow
 
         string f = ShaderSource.Get("cx_gobglow_f.glsl");
         check.Expect(f.Contains("if (-vViewZ > CxSceneViewZ("), "the quads are depth-tested against the scene, as the engine drew them");
+        check.Expect(f.Contains("uGlowMask") && f.Contains("uMaskOn"),
+                     "the quads are masked against the glowing objects' own opaque/cutout silhouette");
         check.Expect(ShaderSource.Get("cx_gobglow_v.glsl").Contains($"binding = {SsboSlots.Glow})"),
                      "the vertex stage reads the quads on the point the pass binds them");
         log.Info(check.Ok ? "GobGlow.SelfCheck: passed" : "GobGlow.SelfCheck: FAILED");

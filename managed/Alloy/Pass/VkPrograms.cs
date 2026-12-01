@@ -64,6 +64,7 @@ internal static class VkPrograms
             ["uCover"] = TextureSlots.CoverEsm,
             ["uCoverDepth"] = TextureSlots.CoverDepth,
             ["uSsao"] = TextureSlots.Ssao,
+            ["uGlowMask"] = TextureSlots.Ssao,
             ["uSceneDepth"] = TextureSlots.SsaoDepth,
             ["uVfHist"] = TextureSlots.VFog,
             ["uSkyDepth"] = 0,
