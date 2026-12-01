@@ -107,7 +107,7 @@ internal sealed partial class InventoryWindow
     private void LootTick(float dt)
     {
         if (!LootShown) return;
-        if (_drag && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
+        if (DragScroll && _drag && _mx >= Lx(Pad) && _mx < Lx(Pad + LootGridW))
         {
             float edge = Cell * S / 2f, gy0 = Ly(LootGridY), gy1 = Ly(LootGridY + LootViewRows * Cell);
             int run = _my >= gy0 - edge && _my < gy0 + edge ? -1 : _my > gy1 - edge && _my <= gy1 + edge ? 1 : 0;
@@ -272,6 +272,7 @@ internal sealed partial class InventoryWindow
             if (_drag && it.Oid == _dragOid) continue;
             if (!LootCellRect(it.X, it.Y, out float ix, out float iy, it.H)) continue;
             float iw = Math.Max(1, it.W) * c, ih = Math.Max(1, it.H) * c;
+            if (it.Unusable) Fill(lu, ix + 1f, iy + 1f, ix + iw, iy + ih, UnusableTint, 0.32f);
             icons[n++] = new InvIcon(it.Oid, ix, iy, iw, ih, ItemAlpha(it), it.W, it.H, ClipLoot);
             StackCount(lo, small, it, ix + iw, iy + ih, s);
         }

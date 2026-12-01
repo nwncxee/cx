@@ -111,6 +111,9 @@ internal sealed partial class InventoryWindow
     public bool Moving => _moving;
     public string Search { get; private set; } = "";
     public bool SearchFocused { get; private set; }
+    /// <summary>A drag held at the top or bottom edge of a scrolled grid scrolls it (<c>inventory.dragscroll</c>); off, only
+    /// the wheel moves the view mid-drag.</summary>
+    public bool DragScroll { get; set; }
 
     private float _hDesign, _wDesign = Pad + EquipW + Pad;
     private int _policyEpoch = -1;
@@ -171,6 +174,7 @@ internal sealed partial class InventoryWindow
         ReadOnly = ServerPolicy.Bool("inventory.readonly", false);
         SearchOn = search && ServerPolicy.Bool("inventory.search.visible", true);
         TakeAllOn = InventoryKnobs.TakeAll.V && !ReadOnly;
+        DragScroll = InventoryKnobs.DragScroll.V;
         if (!SearchOn) { Search = ""; SearchFocused = false; }
 
         float gridW = Cell * InventoryModel.Cols, gridH = ViewRows * Cell;
@@ -328,8 +332,8 @@ internal sealed partial class InventoryWindow
     private void ScrollTo(float py)
         => Top = _target = ScrollAt(py, Sy(_scroll.Y0), Sy(_scroll.Y1), ViewRows, PageLimit * InventoryModel.Rows);
 
-    /// <summary>Per frame, before the emit: the scrolled view glides toward its target and runs while a drag hovers its top
-    /// or bottom edge; the loot pane's view does the same (<see cref="LootTick"/>). Alloc-free.</summary>
+    /// <summary>Per frame, before the emit: the scrolled view glides toward its target and, with <see cref="DragScroll"/>, runs
+    /// while a drag hovers its top or bottom edge; the loot pane's view does the same (<see cref="LootTick"/>). Alloc-free.</summary>
     public void Tick()
     {
         long now = Clock();
@@ -341,7 +345,7 @@ internal sealed partial class InventoryWindow
         TakeAllTick(now);
         LootTick(dt);
         if (!Scrolled) return;
-        if (_drag && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1))
+        if (DragScroll && _drag && _mx >= Sx(_grid.X0) && _mx < Sx(_grid.X1))
         {
             float edge = Cell * S / 2f;
             int run = _my < Sy(_grid.Y0) + edge ? -1 : _my > Sy(_grid.Y1) - edge ? 1 : 0;

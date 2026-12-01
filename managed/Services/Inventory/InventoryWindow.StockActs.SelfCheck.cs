@@ -37,6 +37,7 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.PageRetrySelfCheck.UnansweredSale", UnansweredSale);
         Suite(log, "InventoryWindow.PageRetrySelfCheck.BuyPage", BuyPage);
         Suite(log, "InventoryWindow.PageRetrySelfCheck.LootRetry", LootRetry);
+        Suite(log, "InventoryWindow.PageRetrySelfCheck.UnusableAndLayout", UnusableAndLayout);
     }
 
     private static void Suite(ExtenderLog log, string name, Action<Checker, Bench> run)

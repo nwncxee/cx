@@ -733,7 +733,7 @@ while the client's cloak option is on, so a doll shows none with it off.
 ## The inventory window's keys
 
 Knobs (all holdable): `inventory.enabled`, `inventory.size`, `inventory.mode`, `inventory.kilograms` (a kilograms tooltip on the weight)
-(`tabbed`/`scrolled`), `inventory.search`, `inventory.dropground`.
+(`tabbed`/`scrolled`), `inventory.search`, `inventory.dragscroll`, `inventory.dropground`.
 
 Components, each with `.visible` (bool), `.label` (string), `.dx` / `.dy` (design px, the vanilla panel's scale:
 one backpack cell is 33):

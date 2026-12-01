@@ -22,6 +22,8 @@ internal struct InvItem
     public bool Container;
     /// <summary>The item carries a cast-spell property: a double-click raises that spell's target cursor.</summary>
     public bool CastSpell;
+    /// <summary>The server's <c>CanUseItem</c> check refused this item for the player: drawn with a red tint and red equip highlights.</summary>
+    public bool Unusable;
 }
 
 /// <summary>One equip slot of the vanilla panel: its policy id, label (the TLK's word at <c>StrRef</c>, else

@@ -2246,6 +2246,8 @@ public readonly unsafe partial struct CNWCItem(IntPtr ptr)
     public ref byte RepoY => ref *(byte*)(Ptr + EngineLayout.ItemRepoY);
     /// <inheritdoc cref="EngineLayout.ItemStackSize"/>
     public ref int StackSize => ref *(int*)(Ptr + EngineLayout.ItemStackSize);
+    /// <inheritdoc cref="EngineLayout.ItemUsable"/>
+    public ref int Usable => ref *(int*)(Ptr + EngineLayout.ItemUsable);
 }
 
 /// <summary>Typed view of an engine <c>CNWCModule*</c>.</summary>

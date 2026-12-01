@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
@@ -77,6 +78,13 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _window = NewWindow();
         InitGold();
         FrameRegistry.Global.Register(FramePhase.Start, 50, BuildModels, "Inventory.models", log);
+        if (InventoryKnobs.Enabled.V)
+        {
+            float s = Metrics.Scale * InventoryKnobs.Size.V;
+            string face = InventoryKnobs.Text.Typeface.V;
+            TextRig.DeferFace(face, FacePx(TextPx, s));
+            TextRig.DeferFace(face, FacePx(SmallPx, s));
+        }
         _ready = true;
         log.Info($"InventoryService: armed ({(InventoryKnobs.Enabled.V ? "replacing the stock panel" : "off -- inventory.enabled")})");
     }
@@ -90,6 +98,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     {
         Focusable = false,
         CapturesPointer = true,
+        DropUnderGui = Native.ModalPanelUp,
         RaiseAboveNui = static () => InventoryKnobs.AboveNui.V,
         DrawContent = Draw,
         DrawOver = DrawTip,
@@ -306,16 +315,23 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
     // ---- the frame ----
 
+    /// <summary>New PLT/armour icon models built at most per frame, so opening a full inventory never stalls.</summary>
+    private const int MaxBuildsPerFrame = 4;
+
     /// <summary>Before the window roll-call, while the window is open: every held and looted item's PLT icon gets its engine
-    /// model, so cloaks and armour draw on every page, not only the one a hidden stock grid holds.</summary>
+    /// model, budgeted per frame, so cloaks and armour draw on every page without a first-open hitch.</summary>
     private static void BuildModels()
     {
         if (!_inv.Open) return;
+        int built = 0;
         InventoryModel m = _inv.Model;
-        for (int i = 0; i < m.Count; i++) RadialIcons.BuildModel(m.Items[i].Oid);
-        for (int i = 0; i < m.Equipped.Length; i++) RadialIcons.BuildModel(m.Equipped[i].Oid);
+        for (int i = 0; i < m.Equipped.Length && built < MaxBuildsPerFrame; i++)
+            if (RadialIcons.BuildModel(m.Equipped[i].Oid)) built++;
+        for (int i = 0; i < m.Count && built < MaxBuildsPerFrame; i++)
+            if (RadialIcons.BuildModel(m.Items[i].Oid)) built++;
         LootModel l = _inv.Loot;
-        for (int i = 0; i < l.Count; i++) RadialIcons.BuildModel(l.Items[i].Oid);
+        for (int i = 0; i < l.Count && built < MaxBuildsPerFrame; i++)
+            if (RadialIcons.BuildModel(l.Items[i].Oid)) built++;
     }
 
     /// <summary>The loot stream: the server streams only the container's current page and turns it a page at a time
@@ -383,7 +399,6 @@ public sealed unsafe partial class InventoryService : IExtenderService
         if (!GameGate.InGame) { Close(notify: false); return; }
         if (_masterOff) { _masterOff = false; Close(notify: true); return; }
         IntPtr panel = InventoryNative.MyPanel();
-        if (Native.ModalPanelUp()) return;
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (vw != _vw || vh != _vh || _layoutDirty || _inv.PolicyStale) Layout(vw, vh);
         if (!Faces()) return;
@@ -455,33 +470,38 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// <summary>The <c>inventory.outline</c> halo radius at the window's text size.</summary>
     private static float Halo => TextStyle.HaloOf(InventoryKnobs.Text.Outline.V, _textPx);
 
-    /// <summary>The window's two faces at its scale, re-fetched when the atlas re-baked; false (and one notice) when they
-    /// are not baked.</summary>
+    /// <summary>The window's two faces at its scale, re-fetched when the atlas re-baked; falls back to the UI atlas while a
+    /// background bake is in flight, and false (with one notice) only when no atlas exists.</summary>
     private static bool Faces()
     {
         if (_text != null && _small != null && _atlasEpoch == TextRig.AtlasEpoch) return true;
         _atlasEpoch = TextRig.AtlasEpoch;
-        _text = TextRig.BakedFace(_typeface, _textPx); _small = TextRig.BakedFace(_typeface, _smallPx);
+        _text = TextRig.BakedFace(_typeface, _textPx) ?? TextRig.Atlas;
+        _small = TextRig.BakedFace(_typeface, _smallPx) ?? _text;
         if (_text != null && _small != null) return true;
         if (!_facesMissing) { _facesMissing = true; Notice.Show(_log, $"inventory: the {_textPx}/{_smallPx} px faces are not baked -- the window cannot draw"); }
         return false;
     }
 
-    /// <summary>Re-lay out for the viewport, bake the two faces at the new scale, and centre a never-placed window. Cold.</summary>
+    private static float FacePx(float designPx, float scale)
+        => MathF.Round(Math.Clamp(designPx * scale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
+
+    /// <summary>Re-lay out for the viewport, queue any missing face pair on the thread pool (never baking on the present
+    /// thread), and centre a never-placed window. Cold.</summary>
     private static void Layout(int vw, int vh)
     {
         _vw = vw; _vh = vh; _layoutDirty = false;
         bool centre = _inv.X < 0f;
         _inv.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled, InventoryKnobs.Search.V, vw, vh);
         if (centre) { _inv.X = (vw - _inv.W) / 2f; _inv.Y = (vh - _inv.H) / 2f; _inv.ClampOnScreen(vw, vh); }
-        float tp = MathF.Round(Math.Clamp(TextPx * _inv.S, TextRig.MinFontPx, TextRig.AtlasMaxPx));
-        float sp = MathF.Round(Math.Clamp(SmallPx * _inv.S, TextRig.MinFontPx, TextRig.AtlasMaxPx));
+        float tp = FacePx(TextPx, _inv.S), sp = FacePx(SmallPx, _inv.S);
         string face = InventoryKnobs.Text.Typeface.V;
         if (tp != _textPx || sp != _smallPx || face != _typeface)
         {
             _textPx = tp; _smallPx = sp; _typeface = face;
-            TextRig.Face(face, tp); TextRig.Face(face, sp);
             _atlasEpoch = -1;
+            if (TextRig.BakedFace(face, tp) == null || TextRig.BakedFace(face, sp) == null)
+                ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp), (Face: face, Tp: tp, Sp: sp), preferLocal: false);
         }
     }
 }

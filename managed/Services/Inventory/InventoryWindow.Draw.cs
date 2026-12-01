@@ -27,9 +27,24 @@ internal sealed partial class InventoryWindow
         extra[k++] = new("goldcursor", "ir_buy");
         extra[k++] = new("lootcell", "gui_inv_bkgnd2");
         for (int i = 0; i < InventoryModel.Slots.Length; i++)
-            extra[k++] = new("sil." + InventoryModel.Slots[i].Id, InventoryModel.Slots[i].Silhouette);
+        {
+            SlotDef s = InventoryModel.Slots[i];
+            (int cw, int ch) = SilhouetteCrop(s.Silhouette);
+            extra[k++] = new("sil." + s.Id, s.Silhouette, SrcW: cw, SrcH: ch);
+        }
         return NativeChrome.NewSkin(extra);
     }
+
+    /// <summary>Content height of stock silhouette sheets whose bottom rows are blank power-of-two padding (measured off
+    /// the stock TGAs: <c>inv_slot_right</c> 64x256 holds art in y=9..162, <c>inv_slot_cloak</c> 64x128 in y=8..85,
+    /// <c>inv_slot_armor</c> 64x128 in y=13..92), so <see cref="FitDraw"/> centres the art rather than the padding.</summary>
+    internal static (int W, int H) SilhouetteCrop(string resref) => resref switch
+    {
+        "inv_slot_right" => (64, 172),
+        "inv_slot_cloak" => (64, 94),
+        "inv_slot_armor" => (64, 106),
+        _ => (0, 0),
+    };
 
     /// <summary>The cell tile's own frame in texels, drawn 1:1: what art inside a slot insets by.</summary>
     private const int SlotArtInset = 4;
@@ -51,6 +66,8 @@ internal sealed partial class InventoryWindow
     /// <summary>The line colour of the <c>gui_inv_bkgnd2</c> tile (sampled off a live frame): the tile draws only its top
     /// and left edge, so the grid's and the equip area's right and bottom edges are drawn in it.</summary>
     private const uint CellLine = 0x333333;   // not-an-offset: a colour
+    /// <summary>Tint of an item the player cannot equip or use, and of equip slots while dragging it.</summary>
+    private const uint UnusableTint = 0xcc3333;   // not-an-offset: a colour
     private static readonly string[] TabText = { "I", "II", "III", "IV", "V", "VI" };
     /// <summary>Stack counts drawn as numbers; larger ones read "999+".</summary>
     private const int MaxCountText = 999;
@@ -144,6 +161,7 @@ internal sealed partial class InventoryWindow
             }
             if (held.Oid != InventoryModel.Invalid && !(_drag && held.Oid == _dragOid) && n < icons.Length)
             {
+                if (held.Unusable) Fill(under, bx0 + 1f, by0 + 1f, bx1 - 1f, by1 - 1f, UnusableTint, 0.32f);
                 float iw = Math.Max(1, held.W) * Cell * s, ih = Math.Max(1, held.H) * Cell * s;
                 float k = Math.Min(1f, Math.Min((bx1 - bx0 - 4f * s) / iw, (by1 - by0 - 4f * s) / ih));
                 iw *= k; ih *= k;
@@ -184,6 +202,7 @@ internal sealed partial class InventoryWindow
                 if (_drag && it.Oid == _dragOid) continue;
                 if (!CellRect(it.X, it.Y, out float ix, out float iy, it.H)) continue;
                 float iw = Math.Max(1, it.W) * c, ih = Math.Max(1, it.H) * c;
+                if (it.Unusable) Fill(gridUnder, ix + 1f, iy + 1f, ix + iw, iy + ih, UnusableTint, 0.32f);
                 icons[n++] = new InvIcon(it.Oid, ix, iy, iw, ih, ItemAlpha(it), it.W, it.H, ClipGrid);
                 StackCount(gridOver, small, it, ix + iw, iy + ih, s);
             }
@@ -351,7 +370,7 @@ internal sealed partial class InventoryWindow
             InvItem it = Info(_dragOid);
             for (int i = 0; i < _slots.Length; i++)
                 if (_slots[i].On && (it.SlotMask & InventoryModel.Slots[i].Mask) != 0)
-                    Fill(over, Sx(_slots[i].X0), Sy(_slots[i].Y0), Sx(_slots[i].X1), Sy(_slots[i].Y1), Ok, 0.18f);
+                    Fill(over, Sx(_slots[i].X0), Sy(_slots[i].Y0), Sx(_slots[i].X1), Sy(_slots[i].Y1), it.Unusable ? UnusableTint : Ok, 0.22f);
             InvHit h = HitTest(_mx, _my);
             if (h.Kind == InvHitKind.LootCell) LootOver(lootOver, h);
             else if (h.Kind == InvHitKind.Cell)
@@ -363,7 +382,7 @@ internal sealed partial class InventoryWindow
             }
             else if (h.Kind == InvHitKind.Slot)
                 Outline(over, Sx(_slots[h.Index].X0), Sy(_slots[h.Index].Y0), Sx(_slots[h.Index].X1), Sy(_slots[h.Index].Y1),
-                        Drop(h, true, describe: false) is { Kind: InvActKind.Refused } ? Warn : Ok);
+                        it.Unusable || Drop(h, true, describe: false) is { Kind: InvActKind.Refused } ? UnusableTint : Ok);
             return;
         }
         if (StoreDrag() is (uint oid, int sw, int sh) && sw > 0 && StoreCell(_mx, _my, oid, sw, sh, out int bx, out int by))
