@@ -1,0 +1,298 @@
+using System;
+using System.Text;
+using CX.Engine;
+using CX.Framework;
+using CX.Services.Chat;
+using CX.Services.Nameplate;
+using CX.Ui;
+using static CX.Ui.PanelChrome;
+
+namespace CX.Services.Camera;
+
+/// <summary>
+/// Movable HUD frame showing the locked tab-target's portrait, name, attitude accent, condition caption, and
+/// out-of-combat countdown bar. Visible only while a target is locked and <see cref="TabTarget.Frame"/> is on;
+/// drag anywhere on the frame to reposition it, or click the close button to clear the lock. Hot draw allocates nothing.
+/// </summary>
+internal static unsafe class TabTargetFrame
+{
+    /// <summary>Per-session state for the target frame window, cached target metadata, and drag tracking.</summary>
+    private sealed class TabTargetFrameState
+    {
+        public ExtenderLog? Log;
+        public Window? Window;
+        public bool HasStats, HasPlaceable, Moving;
+        public float GrabDx, GrabDy, DragX, DragY;
+        public float RegionX, RegionY, RegionW, RegionH, RegionCloseX, RegionCloseY, RegionCloseS;
+        public int Vw, Vh;
+        public uint CachedId;
+        public byte CachedKind;
+        public string Name = "";
+        public string Portrait = "";
+        public TabTargetCore.FrameRects Rects;
+        public (float X, float Y, float W, float H)[] SnapRects = Array.Empty<(float, float, float, float)>();
+        public VertexBatch? Under, Over;
+        public readonly Skin Skin = NativeChrome.NewSkin();
+    }
+
+    private static readonly TabTargetFrameState S = new();
+
+    private const float CountdownBarPx = 2f;
+    private const byte PanelBgAlpha = 0xe6;  // not-an-offset: an alpha
+    private const byte HoverAlpha = 0x2a;  // not-an-offset: an alpha
+    private const uint CamLockTagRgb = 0xe8c060u;  // not-an-offset: a colour
+
+    /// <summary>Register the target-frame window at the back of the UI host. Cold: called from TabTargetService.Initialize.</summary>
+    internal static void Init(ExtenderLog log)
+    {
+        if (S.Window != null) return;
+        S.Log = log;
+        S.HasStats = EngineLayout.Require(log, "TabTarget.frame", "CNWCCreatureStats");
+        S.HasPlaceable = EngineLayout.Require(log, "TabTarget.frame", "CNWCPlaceable");
+        var w = new Window(0, 0, 0, 0)
+        {
+            Focusable = false,
+            CapturesPointer = true,
+            DrawContent = Draw,
+            OnMouseButton = OnButton,
+            OnMouseMotion = OnMotion,
+            HitTestOverride = Hit,
+        };
+        UiHost.SendToBack(w);
+        S.Window = w;
+    }
+
+    /// <summary>True while the player is dragging the target frame; pauses out-of-combat auto-clear mid-drag.</summary>
+    internal static bool Dragging => S.Moving;
+
+    private static bool Showing => TabTargetService.Active && TabTarget.Frame.V && TabTargetService.Lock != 0;
+
+    private static bool Hit(float px, float py) => Showing && S.Rects.W > 0f && S.Rects.Contains(px, py);
+
+    private static bool OnButton(bool down, int button, int x, int y)
+    {
+        if (!down)
+        {
+            if (!S.Moving) return false;
+            S.Moving = false;
+            TabTarget.FrameX.Set(S.DragX);
+            TabTarget.FrameY.Set(S.DragY);
+            if (!TabTarget.FramePlaced.V) TabTarget.FramePlaced.Set(true);
+            return true;
+        }
+        if (!Showing || button != 1 || S.Window == null || !S.Rects.Contains(x, y) || UiHost.HitTest(x, y) != S.Window)
+            return false;
+        if (S.Rects.CloseContains(x, y))
+        {
+            TabTargetService.ClearFromUi();
+            return true;
+        }
+        S.Moving = true;
+        S.GrabDx = x - S.Rects.X;
+        S.GrabDy = y - S.Rects.Y;
+        S.DragX = S.Rects.X;
+        S.DragY = S.Rects.Y;
+        S.SnapRects = Chat.Core.ChatWindow.EdgeThresh > 0 ? ChatService.GatherSnapRects(null, true)
+                                                           : Array.Empty<(float, float, float, float)>();
+        return true;
+    }
+
+    private static bool OnMotion(int x, int y)
+    {
+        if (!S.Moving) return false;
+        float nx = x - S.GrabDx, ny = y - S.GrabDy;
+        Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, S.Rects.W, S.Rects.H);
+        if (Chat.Core.ChatWindow.EdgeThresh > 0) Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, S.Rects.W, S.Rects.H, S.SnapRects);
+        S.DragX = Window.ClampAxis(nx, S.Rects.W, S.Vw);
+        S.DragY = Window.ClampAxis(ny, S.Rects.H, S.Vh);
+        return true;
+    }
+
+    /// <summary>Per-frame draw on the present thread (hot, zero-alloc while the locked target id is unchanged).</summary>
+    private static void Draw()
+    {
+        if (!Showing) { S.Moving = false; S.CachedId = 0; return; }
+        GlyphAtlas? atlas = TextRig.Atlas;
+        int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
+        if (atlas == null || vw <= 0 || vh <= 0) return;
+
+        uint id = TabTargetService.Lock;
+        IntPtr app = CameraService.App();
+        byte kind = 0;
+        CNWCObject obj = app != IntPtr.Zero ? TabTargetService.ResolveTarget(app, id, out kind) : default;
+        if (obj.IsNull) { S.Moving = false; S.CachedId = 0; return; }
+
+        if (id != S.CachedId) RefreshTarget(id, obj, kind);
+
+        S.Vw = vw;
+        S.Vh = vh;
+        float scale = Metrics.Scale;
+        bool placed = S.Moving || TabTarget.FramePlaced.V;
+        float savedX = S.Moving ? S.DragX : TabTarget.FrameX.V;
+        float savedY = S.Moving ? S.DragY : TabTarget.FrameY.V;
+        bool hasPortrait = S.Portrait.Length > 0;
+        TabTargetCore.FrameRects r = TabTargetCore.LayoutFrame(vw, vh, scale, placed, savedX, savedY, hasPortrait, TextRig.PortraitAspect);
+        S.Rects = r;
+        SyncWindow(r);
+
+        bool isCre = kind == TabTargetCore.TypeCreature;
+        byte reaction = isCre ? NameplateNative.Reaction(obj.Ptr, kind) : (byte)0;
+        int damage = isCre && S.HasStats ? NameplateNative.DamageLevel(obj.Ptr, kind) : -1;
+        if (isCre) BandWords.Refresh();
+
+        uint accentRgb = isCre ? PackRgb(PlateLayout.ReactionColor(reaction)) : Accent;
+        uint nameRgb = isCre ? accentRgb : Tx;
+
+        Skin? skin = null;
+        if (Theme.IsNative && S.Skin.Arm(S.Log, "")) { S.Skin.Begin(); skin = S.Skin; }
+        VertexBatch under = S.Under ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
+        VertexBatch over = S.Over ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
+        under.Reset(atlas.SolidU, atlas.SolidV);
+        over.Reset(atlas.SolidU, atlas.SolidV);
+
+        if (skin != null) skin.Draw(NativeChrome.Frame, r.X, r.Y, r.X + r.W, r.Y + r.H);
+        else
+        {
+            FillRgba(under, r.X, r.Y, r.X + r.W, r.Y + r.H, Theme.Rgba(Role.PanelBg, PanelBgAlpha));
+            OutlineRgba(under, r.X, r.Y, r.X + r.W, r.Y + r.H, Theme.Rgba(Role.Border));
+        }
+
+        // Reaction / object accent strip along the left inside edge.
+        Fill(under, r.AccentX0, r.Y + 3f, r.AccentX1, r.Y + r.H - 3f, accentRgb, 0.9f);
+
+        if (r.HasPortrait)
+        {
+            FillRgba(under, r.PortraitX - 1f, r.PortraitY - 1f, r.PortraitX + r.PortraitW + 1f, r.PortraitY + r.PortraitH + 1f, Theme.Rgba(Role.ListBg));
+            OutlineRgba(over, r.PortraitX - 1f, r.PortraitY - 1f, r.PortraitX + r.PortraitW + 1f, r.PortraitY + r.PortraitH + 1f, Theme.Rgba(Role.Border));
+        }
+
+        // Close button + hover feedback.
+        int mx = -1, my = -1;
+        if (EngineFn.SdlGetMouseState != null) EngineFn.SdlGetMouseState(&mx, &my);
+        bool closeHot = r.CloseContains(mx, my) && UiHost.HitTest(mx, my) == S.Window;
+        if (closeHot) FillRgba(over, r.CloseX, r.CloseY, r.CloseX + r.CloseSize, r.CloseY + r.CloseSize, Theme.Rgba(Role.Hi, HoverAlpha));
+        if (skin != null)
+            skin.Draw(NativeChrome.Close, r.CloseX, r.CloseY, r.CloseX + r.CloseSize, r.CloseY + r.CloseSize,
+                      closeHot ? 0xffffffffu : 0xc8c8c8ffu);  // not-an-offset: rgba tints
+        else
+        {
+            float cw = UiText.Measure(atlas, "x");
+            float cx = r.CloseX + (r.CloseSize - cw) * 0.5f;
+            float cy = r.CloseY + (r.CloseSize - atlas.LineHeight) * 0.5f + atlas.Ascent;
+            UiText.Draw(over, atlas, "x", cx, cy, closeHot ? Hi : Tx2, r.CloseX + r.CloseSize);
+        }
+
+        // Two lines of text: target name on top, condition / type + optional camera-lock tag below.
+        float lineH = atlas.LineHeight;
+        float gap = MathF.Round(3f * scale);
+        float blockH = lineH * 2f + gap;
+        float topY = r.Y + MathF.Round((r.H - blockH) * 0.5f);
+        float nameBase = topY + atlas.Ascent;
+        float subBase = topY + lineH + gap + atlas.Ascent;
+
+        float subRight = r.X + r.W - MathF.Round(TabTargetCore.FramePad * scale);
+        UiText.Draw(over, atlas, S.Name, r.TextX, nameBase, nameRgb, r.TextRight);
+        float subEnd = DrawSubtitle(over, atlas, kind, reaction, damage, r.TextX, subBase, subRight);
+        if (TabTargetService.LockedOn)
+            UiText.Draw(over, atlas, subEnd > r.TextX ? " - Locked" : "Locked", subEnd, subBase, CamLockTagRgb, subRight);
+
+        // Out-of-combat countdown strip along the bottom inside edge when draining.
+        float rem = TabTargetService.IdleRemaining;
+        if (rem < 0.999f)
+        {
+            float barH = MathF.Max(2f, MathF.Round(CountdownBarPx * scale));
+            float bx0 = r.AccentX1 + 1f, bx1 = r.X + r.W - 3f;
+            float by1 = r.Y + r.H - 3f, by0 = by1 - barH;
+            if (bx1 > bx0)
+            {
+                FillRgba(over, bx0, by0, bx1, by1, Theme.Rgba(Role.Track, 0x88));
+                if (rem > 0f) Fill(over, bx0, by0, bx0 + (bx1 - bx0) * rem, by1, accentRgb, 0.85f);
+            }
+        }
+
+        skin?.Flush();
+        TextRig.DrawBatch(under.AsSpan(), under.VertexCount);
+        if (r.HasPortrait) TextRig.DrawPortrait(S.Portrait, r.PortraitX, r.PortraitY, r.PortraitW, r.PortraitH, 1f);
+        TextRig.DrawBatch(over.AsSpan(), over.VertexCount);
+    }
+
+    private static float DrawSubtitle(VertexBatch b, GlyphAtlas atlas, byte kind, byte reaction, int damage,
+                                      float x, float baseline, float clipX)
+    {
+        if (kind == TabTargetCore.TypeCreature)
+        {
+            BandCaption cap = PlateLayout.BandEntry(BandWords.CurrentCaptions, damage);
+            if (cap.Text.Length > 0)
+                return DrawBandCaption(b, atlas, cap, PlateLayout.BandColor(damage), x, baseline, clipX);
+            string fallback = reaction == 2 ? "Hostile" : reaction == 1 ? "Friendly" : "Neutral";
+            return UiText.Draw(b, atlas, fallback, x, baseline, Tx2, clipX);
+        }
+        return UiText.Draw(b, atlas, kind == TabTargetCore.TypeDoor ? "Door" : "Placeable", x, baseline, Tx2, clipX);
+    }
+
+    private static float DrawBandCaption(VertexBatch b, GlyphAtlas atlas, in BandCaption cap,
+                                         (float r, float g, float b) defCol, float startX, float baseline, float clipX)
+    {
+        float penX = startX;
+        string text = cap.Text;
+        uint[]? cols = cap.Colours;
+        for (int i = 0; i < text.Length && penX < clipX;)
+        {
+            Rune.DecodeFromUtf16(text.AsSpan(i), out Rune ru, out int used);
+            float r = defCol.r, g = defCol.g, bl = defCol.b;
+            if (cols != null && i < cols.Length && cols[i] != PlateLayout.BandUntagged)
+            {
+                uint c = cols[i];
+                r = ((c >> 16) & 0xFF) / 255f; g = ((c >> 8) & 0xFF) / 255f; bl = (c & 0xFF) / 255f;
+            }
+            if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, penX, baseline, r, g, bl, 1f); penX += gl.Advance; }
+            else penX += atlas.AdvanceOf(ru);
+            i += used;
+        }
+        return penX;
+    }
+
+    /// <summary>Resolve display name and portrait resref once when the locked target id changes (cold).</summary>
+    private static void RefreshTarget(uint id, CNWCObject obj, byte kind)
+    {
+        S.CachedId = id;
+        S.CachedKind = kind;
+        string name = kind switch
+        {
+            TabTargetCore.TypeCreature when S.HasStats => NameplateNative.CreatureName(obj.Ptr, kind),
+            TabTargetCore.TypePlaceable when S.HasPlaceable => NameplateNative.PlaceableName(obj.Ptr),
+            TabTargetCore.TypeDoor => "Door",
+            _ => "",
+        };
+        if (name.Length == 0)
+            name = kind == TabTargetCore.TypeCreature ? "Creature" : kind == TabTargetCore.TypeDoor ? "Door" : "Placeable";
+        S.Name = name;
+        S.Portrait = NameplateNative.Portrait(obj.Ptr);
+    }
+
+    /// <summary>Keep the Window rect and cursor regions in sync with <paramref name="r"/> without per-frame churn.</summary>
+    private static void SyncWindow(in TabTargetCore.FrameRects r)
+    {
+        Window? w = S.Window;
+        if (w == null) return;
+        w.X = r.X; w.Y = r.Y; w.W = r.W; w.H = r.H;
+        if (r.X == S.RegionX && r.Y == S.RegionY && r.W == S.RegionW && r.H == S.RegionH
+            && r.CloseX == S.RegionCloseX && r.CloseY == S.RegionCloseY && r.CloseSize == S.RegionCloseS) return;
+        S.RegionX = r.X; S.RegionY = r.Y; S.RegionW = r.W; S.RegionH = r.H;
+        S.RegionCloseX = r.CloseX; S.RegionCloseY = r.CloseY; S.RegionCloseS = r.CloseSize;
+        w.Regions.Clear();
+        w.Regions.Add(new HitRegion(r.CloseX, r.CloseY, r.CloseSize, r.CloseSize, CursorKind.Default));
+        w.Regions.Add(new HitRegion(r.X, r.Y, r.W, r.H, CursorKind.Move));
+    }
+
+    private static uint PackRgb((float r, float g, float b) c)
+        => ((uint)Math.Clamp((int)(c.r * 255f + 0.5f), 0, 255) << 16)
+         | ((uint)Math.Clamp((int)(c.g * 255f + 0.5f), 0, 255) << 8)
+         | (uint)Math.Clamp((int)(c.b * 255f + 0.5f), 0, 255);
+
+    private static void FillRgba(VertexBatch b, float x0, float y0, float x1, float y1, uint rgba)
+        => Fill(b, x0, y0, x1, y1, rgba >> 8, (rgba & 0xFF) / 255f);
+
+    private static void OutlineRgba(VertexBatch b, float x0, float y0, float x1, float y1, uint rgba)
+        => Outline(b, x0, y0, x1, y1, rgba >> 8, (rgba & 0xFF) / 255f);
+}

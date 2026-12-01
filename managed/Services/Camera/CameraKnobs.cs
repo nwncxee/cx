@@ -54,8 +54,9 @@ internal static class CameraKnobs
         check.Expect(CameraModes.Driving.Hz.Default == 10f && CameraModes.Driving.Turn.Default == 540f && CameraModes.TopDown.KeyTurn.Default == 180f, "drive defaults are the #540 values, in every mode");
         check.Expect(KnobGroup.Find("topdown.rate") is Knob<float> && KnobGroup.Find("move.rate") == null, "movement tuning is per mode; the move group is gone");
         check.Expect(!TabTarget.Enabled.Default && TabTarget.Cast.Default == (int)TabTargetCore.CastMode.Quick && TabTarget.CycleKey.Default == "Tab"
-          && TabTarget.Filter.Default == 0 && !TabTarget.Objects.Default && TabTarget.Camera.Default == 1 && TabTarget.LockKey.Default == "F" && TabTarget.Tilt.Default == 12f,
-          "tab-target is off by default, casts Quick, cycles on Tab, hostiles only, turns the camera, locks on F");
+          && TabTarget.Filter.Default == 0 && !TabTarget.Objects.Default && TabTarget.Camera.Default == 1 && TabTarget.LockKey.Default == "F" && TabTarget.Tilt.Default == 12f
+          && TabTarget.ClearAfter.Default == 5f && TabTarget.Frame.Default,
+          "tab-target is off by default, casts Quick, cycles on Tab, hostiles only, turns the camera, locks on F, clears out of combat after 5s, and shows its target frame");
         check.Expect(KnobGroup.Find("camera.occlude") == null && KnobGroup.Find("mouselook_sens") == null, "the retired flat keys are not declared");
         check.Expect(CameraModes.Chase.Smooth == CameraModes.Chase.LagPos && CameraModes.Chase.Smooth.Default == 0f && CameraModes.Chase.Smooth.Tier == Tier.User
           && CameraModes.Chase.LagRot.Tier == Tier.ChatOnly
@@ -314,19 +315,21 @@ internal static class MouseLook
 internal static class TabTarget
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Objects;
+    internal static readonly Knob<bool> Enabled, Objects, Frame, FramePlaced;
     /// <summary><see cref="Cast"/> is the <see cref="TabTargetCore.CastMode"/> ordinal (0 Normal, 1 Quick, 2 Quick
     /// with preview); <see cref="Camera"/> is 0 nothing, 1 turn to the target once, 2 lock on until the lock key.</summary>
     internal static readonly Knob<int> Cast, Filter, Camera;
-    internal static readonly Knob<float> Range, Tilt;
+    internal static readonly Knob<float> Range, Tilt, ClearAfter, FrameX, FrameY;
     internal static readonly Knob<string> CycleKey, ClearKey, LockKey;
+
+    private const float FrameRectMax = 16384f;
 
     static TabTarget()
     {
         G = KnobGroup.Declare("tabtarget", "Controls", "Targeting", order: 520, master: "Enable tab-target mode",
             masterHelp: "MMO-style targeting: pick one target with Tab or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones.",
             masterDefault: false, masterChanged: TabTargetService.MasterChanged,
-            header: "Clicking a creature only picks it as your target; the walk, attack or talk a click used to start is not sent. Empty ground keeps your target. The target loses its lock when it dies, leaves the area or the screen, or you change area. With the action camera held, the crosshair wins and the lock waits.");
+            header: "Clicking a matching target picks it without sending its default action; under the Hostile filter friendly and neutral NPCs still open dialogue on a left-click (and under All creatures or Objects, a second click on the locked target acts on it). Empty ground keeps your target. The lock drops when the target dies, leaves the area or screen, stops matching the filter, or after you leave combat. With the action camera held, the crosshair wins and the lock waits.");
         Enabled = G.Master!;
         Cast = G.Dropdown("cast", "Cast mode", new[] { 0, 1, 2 }, (int)TabTargetCore.CastMode.Quick, new[] { "Normal", "Quick", "Quick with preview" },
                           help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-targeted spell, the normal targeting cursor stays up. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.");
@@ -340,11 +343,18 @@ internal static class TabTarget
                             help: "Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go.");
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
                         help: "The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it the camera tilts just enough to bring it back -- flatter for a far or raised target, steeper for one below. 0 always puts the target dead centre.");
-        Filter = G.Dropdown("filter", "Tab cycles", new[] { 0, 1 }, 0, new[] { "Hostile creatures", "All creatures" },
-                            help: "Hostile only keeps allies and townsfolk out of a fight; all creatures lets you lock an ally for a heal.");
+        Filter = G.Dropdown("filter", "Target filter", new[] { 0, 1 }, 0, new[] { "Hostile creatures", "All creatures" },
+                            help: "Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; all creatures lets you lock an ally for a heal.");
         Objects = G.Toggle("objects", "Include placeables and doors", false,
-                           help: "Tab can also lock a lever, chest or door.");
+                           help: "Tab and clicks can also lock a lever, chest or door.");
         Range = G.Slider("range", "Maximum range", 5f, 80f, 1f, 30f, "m", help: "Tab ignores anything farther from you than this.");
+        ClearAfter = G.Slider("clearafter", "Drop lock out of combat", 0f, 60f, 1f, 5f, "s",
+                              help: "Seconds out of combat with no casts before the lock clears on its own, so the next encounter starts fresh. 0 keeps the lock until you clear it or the target leaves.");
+        Frame = G.Toggle("frame", "Show target frame", true,
+                         help: "Shows a movable frame with the locked target's portrait, name and condition while a target is locked. Drag it to move; click the close button to drop the lock.");
+        FrameX = G.Slider("framex", "framex", 0f, FrameRectMax, 1f, 0f, tier: Tier.Hidden);
+        FrameY = G.Slider("framey", "framey", 0f, FrameRectMax, 1f, 0f, tier: Tier.Hidden);
+        FramePlaced = G.Toggle("frameplaced", "frameplaced", false, Tier.Hidden);
     }
 }
 
