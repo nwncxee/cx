@@ -1,7 +1,6 @@
 // The dust lying over a crypt's floor, sunlit forest haze, and night mist over water: marched one invocation per
 // CX_AIR_DIV-square block of the main view, domain-warped and wind-sheared by the area's wind and local walkmesh
-// flow, sculpted along vertical crests with energy conservation, lit by clustered shadowed lamps and sunlit haze,
-// and stabilized by depth-gated temporal reprojection.
+// flow, sculpted along vertical crests with energy conservation, and lit by clustered shadowed lamps and sunlit haze.
 #version 460 core
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -19,15 +18,9 @@ vec2 cxClusterXY = vec2(0.0);
 
 layout(binding = 7) uniform sampler2D uGbDepth;
 layout(rgba16f, binding = 0) uniform writeonly image2D uAirOut;
-layout(r32f, binding = 1) uniform writeonly image2D uAirDepthOut;
 layout(std430, binding = 12) readonly buffer CxAirBuf { vec4 uAirHead; vec4 uAirSlab; vec4 uAirWind; vec4 uAirCells[]; };
 layout(binding = 4) uniform sampler3D uAirNoise;
-layout(binding = 5) uniform sampler2D uAirPrev;
-layout(binding = 9) uniform sampler2D uAirPrevDepth;
 
-uniform mat4 uPrevVP;
-uniform int uAirFrame;
-uniform int uAirHistValid;
 uniform vec4 uAirWindDir;   // xy = unit wind dir, z = wind speed (m/s), w = ambient wave strength
 uniform int uAirHidden[32]; // bit x of row y set where interior tile (x, y) is dark (blank wall or fog-of-war)
 uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 1 when outside grid is dark
@@ -267,15 +260,13 @@ float CxAirPhase(vec3 dir)
 
 float CxAirJitter(ivec2 q)
 {
-    ivec2 jq = uAirHistValid != 0 ? q + ivec2(uAirFrame * 5, uAirFrame * 7) : q;
-    return fract(52.9829189 * fract(dot(vec2(jq), vec2(0.06711056, 0.00583715))));
+    return fract(52.9829189 * fract(dot(vec2(q), vec2(0.06711056, 0.00583715))));
 }
 
-vec4 CxAirMarch(ivec2 q, out float outDepth)
+vec4 CxAirMarch(ivec2 q)
 {
     ivec2 px = min(q * CX_AIR_DIV + CX_AIR_DIV / 2, uRect.zw - 1);
     float d = texelFetch(uGbDepth, px + uRect.xy, 0).r;
-    outDepth = d;
     bool indoors = uAirSlab.z > 0.5;
     if (uAirHead.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
 
@@ -304,7 +295,7 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
     float firstFloor = 0.0, lastFloor = 0.0;
     for (int k = 0; k < CX_AIR_STEPS; k++)
     {
-        vec2 at = uEyePos.xy + dir.xy * (t0 + dl * (float(k) + jitter));
+        vec2 at = uEyePos.xy + dir.xy * (t0 + dl * (float(k) + mix(0.25, 0.75, jitter)));
         float z = uEyePos.z + dir.z * (t0 + dl * (float(k) + 0.5));
         float stepFloor;
         tau[k] = CxAirAt(vec3(at, z), hz, endZ, stepFloor) * (CX_AIR_SIGMA * dl);
@@ -366,38 +357,6 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
         res = vec4(lit, clamp(keep, 0.0, 1.0));
     }
 
-    if (uAirHistValid != 0)
-    {
-        vec3 reproj = rayLen > CX_AIR_FAR ? uEyePos + dir * CX_AIR_FAR : surf;
-        vec4 prevClip = uPrevVP * vec4(reproj, 1.0);
-        if (prevClip.w > 1e-4)
-        {
-            vec2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
-            if (all(greaterThanEqual(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0))))
-            {
-                ivec2 prevSz = textureSize(uAirPrev, 0);
-                vec2 pCoord = (prevUv * vec2(uRect.zw) - (float(CX_AIR_DIV / 2) + 0.5)) / float(CX_AIR_DIV);
-                ivec2 pb = ivec2(floor(pCoord));
-                vec2 pf = clamp(pCoord - vec2(pb), vec2(0.0), vec2(1.0));
-                ivec2 p0 = clamp(pb, ivec2(0), prevSz - 1);
-                ivec2 p1 = clamp(pb + 1, ivec2(0), prevSz - 1);
-                ivec2 p2 = ivec2(p1.x, p0.y), p3 = ivec2(p0.x, p1.y);
-                vec4 pd = vec4(texelFetch(uAirPrevDepth, p0, 0).r, texelFetch(uAirPrevDepth, p2, 0).r,
-                               texelFetch(uAirPrevDepth, p3, 0).r, texelFetch(uAirPrevDepth, p1, 0).r);
-                vec4 rel = abs(pd - d) / max(max(pd, vec4(d)), vec4(1e-6));
-                vec4 bw = vec4((1.0 - pf.x) * (1.0 - pf.y), pf.x * (1.0 - pf.y),
-                               (1.0 - pf.x) * pf.y, pf.x * pf.y) * step(rel, vec4(0.025));
-                float bsum = bw.x + bw.y + bw.z + bw.w;
-                if (bsum > 1e-4)
-                {
-                    vec4 hist = (bw.x * texelFetch(uAirPrev, p0, 0) + bw.y * texelFetch(uAirPrev, p2, 0)
-                               + bw.z * texelFetch(uAirPrev, p3, 0) + bw.w * texelFetch(uAirPrev, p1, 0)) / bsum;
-                    float hWeight = 0.55 * bsum * (1.0 - smoothstep(0.03, 0.14, abs(hist.a - res.a)));
-                    res = mix(res, hist, hWeight);
-                }
-            }
-        }
-    }
     return clamp(res, vec4(0.0), vec4(vec3(64.0), 1.0));
 }
 
@@ -414,8 +373,5 @@ void main()
     barrier();
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q, imageSize(uAirOut)))) return;
-    float surfD;
-    vec4 air = CxAirMarch(q, surfD);
-    imageStore(uAirOut, q, air);
-    imageStore(uAirDepthOut, q, vec4(surfD, 0.0, 0.0, 0.0));
+    imageStore(uAirOut, q, CxAirMarch(q));
 }

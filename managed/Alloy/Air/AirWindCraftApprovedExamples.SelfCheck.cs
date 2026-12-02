@@ -121,12 +121,16 @@ internal static class AirWindCraftApprovedExamples
         string partFs = ShaderSource.Get(AirScene.PartFs + ".glsl");
         check.Expect(!partFs.Contains("rawD <= 0.0", StringComparison.Ordinal),
             "interior dust motes do not discard against bare-sky volumetric fog depth");
+        string dustCs = ShaderSource.Get(AirScene.ShdCs + ".glsl");
+        check.Expect(!dustCs.Contains("uAirFrame", StringComparison.Ordinal)
+                  && !dustCs.Contains("uAirPrev", StringComparison.Ordinal),
+            "dust march uses deterministic spatial jitter without frame-to-frame temporal history state");
         string upFs = ShaderSource.Get(AirScene.DustUpFs + ".glsl");
         check.Expect(upFs.Contains("out float fragReact;", StringComparison.Ordinal)
-                  && upFs.Contains("CxReactiveAlpha", StringComparison.Ordinal)
-                  && upFs.Contains("fragReact", StringComparison.Ordinal)
+                  && upFs.Contains("fragReact = CxReactiveAlpha(0.65 * smoothstep(0.10, 0.55, cov));", StringComparison.Ordinal)
+                  && upFs.Contains("CxAirUp3x3", StringComparison.Ordinal)
                   && !upFs.Contains("uAirIndoors", StringComparison.Ordinal),
-            "dust upsample writes FSR reactive coverage and does not cull against interior volumetric fog depth");
+            "dust upsample uses 3x3 silhouette fallback, smooth opacity-only FSR reactive coverage, and no interior vfog cull");
     }
 
     private static void AllFiveParticleKinds(Checker check)
