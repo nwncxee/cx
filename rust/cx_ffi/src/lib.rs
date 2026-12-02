@@ -6,6 +6,7 @@ pub mod anim_runs;
 pub mod atlas_shelf;
 pub mod bake_cache;
 pub mod content_pool;
+pub mod cores_p11;
 pub mod db_table;
 pub mod dds;
 pub mod dirty_spans;
