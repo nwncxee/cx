@@ -86,6 +86,18 @@ public sealed unsafe partial class AlloyRenderer
                 check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
                     $"{s.Label} reads the CxDeferred block the pass stages");
         }
+        foreach ((string Vs, string Fs, string Label) g in (ReadOnlySpan<(string, string, string)>)
+                 [(AirScene.PartVs, AirScene.PartFs, "air particles"), (AirScene.RibbonVs, AirScene.RibbonFs, "air ribbons")])
+        {
+            VkProgramText gt = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(g.Vs + ".glsl")),
+                                                    ShaderResource.Tokens(ShaderSource.Get(g.Fs + ".glsl")), VkPrograms.Units);
+            check.Expect(gt.Error == null, $"{g.Label} translates -- {gt.Error}");
+            if (gt.Error != null) continue;
+            byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderKind.VertexShader, out string ve);
+            byte[]? fsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Fs), g.Label + " fs", ShaderKind.FragmentShader, out string fe);
+            check.Expect(vsSpv != null, $"{g.Label} VS compiles for Vulkan -- {ve}");
+            check.Expect(fsSpv != null, $"{g.Label} FS compiles for Vulkan -- {fe}");
+        }
         CX.Rhi.BufferId lights = new(1), counts = new(2), idx = new(3), movers = new(4);
         check.Expect(VkLitTable(SsboSlots.Lights, false, lights, counts, idx, movers) == lights
                   && VkLitTable(SsboSlots.ClusterCount, false, lights, counts, idx, movers) == counts

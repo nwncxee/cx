@@ -7,11 +7,14 @@ rc=0
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# A fresh tree under $tmp/<case> holding the mote main and the dust's upsample as shipped, then the files given as path=text pairs.
+# A fresh tree under $tmp/<case> holding the air particles, ribbons and dust upsample as shipped, then the files given as path=text pairs.
 plant() {
   local root=$tmp/$1; shift
   mkdir -p "$root/managed/Alloy/Shaders"
-  printf '%b' '#include "cx_air.glsl"\nvoid main() { vec3 c = CxAirLit(vec3(0.0), vec3(1.0), 1.0, 5.0) + CxAirSky(vec3(0.5), vec3(1.0)); }\n' > "$root/managed/Alloy/Shaders/cx_airmote_cs.glsl"
+  printf '%b' '#include "cx_air.glsl"\nvoid main() { vec3 c = CxAirLit(vec3(0.0), vec3(1.0), 1.0, 5.0) + CxAirSky(vec3(0.5), vec3(1.0)); }\n' > "$root/managed/Alloy/Shaders/cx_airpart_v.glsl"
+  printf '%b' 'void main() { }\n' > "$root/managed/Alloy/Shaders/cx_airpart_f.glsl"
+  printf '%b' '#include "cx_air.glsl"\nvoid main() { vec3 c = CxAirLit(vec3(0.0), vec3(1.0), 1.0, 5.0) + CxAirSky(vec3(0.5), vec3(1.0)); }\n' > "$root/managed/Alloy/Shaders/cx_airribbon_v.glsl"
+  printf '%b' 'void main() { }\n' > "$root/managed/Alloy/Shaders/cx_airribbon_f.glsl"
   printf '%b' '#include "cx_defblk.glsl"\nvoid main() { }\n' > "$root/managed/Alloy/Shaders/cx_airdustup.glsl"
   while [ $# -gt 0 ]; do
     printf '%b' "${1#*=}" > "$root/${1%%=*}"

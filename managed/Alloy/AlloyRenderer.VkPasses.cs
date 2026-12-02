@@ -294,7 +294,7 @@ public sealed unsafe partial class AlloyRenderer
 
         // the air after the last pass that draws the world or writes its depth, so its march sees what every one wrote
         cl.BeginLabel("air"u8);
-        VkAirLay(cl);
+        if (!VkAirPass(vk, cl, s, in vp, in vpClean, in view, in proj, viewport, near, far, log)) return false;
         cl.EndLabel();
         VkAirOrder(log);
         cl.BeginLabel("beams"u8);

@@ -43,8 +43,9 @@ void main()
     // root-anchored (z^2, so the base never leaves the ground), and the same scale last frame's sway takes
     float bend = aPos.z * aPos.z * amp;
     float sway = CxGrassSway(t, phase) * bend;
-    p.xy += dir * sway;
-    p.z -= abs(sway) * 0.25;            // a leaning blade is shorter, or it stretches
+    vec2 gCur = CxAirGrassGust(iPos.xy, uAirGust) * (aPos.z * aPos.z * 0.30 * iParam.x * iParam.w);
+    p.xy += dir * sway + gCur;
+    p.z -= (abs(sway) + length(gCur)) * 0.25;            // a leaning blade is shorter, or it stretches
 
     // Creature and object displacement, and object culling. One fetch at the blade's ROOT -- the
     // whole blade bends as a unit, which is what a stalk does, and it means the field is sampled once
@@ -85,9 +86,10 @@ void main()
     // this frame's push field (which is not kept from frame to frame), so a blade bent by a passing
     // creature carries its sway term alone.
     float swayPrev = CxGrassSway(CxPrevClock() * uWindSpeed, phase) * bend;
+    vec2 gPrev = CxAirGrassGust(iPos.xy, uAirGustPrev) * (aPos.z * aPos.z * 0.30 * iParam.x * iParam.w);
     vec3 pPrev = p;
-    pPrev.xy += dir * (swayPrev - sway);
-    pPrev.z -= (abs(swayPrev) - abs(sway)) * 0.25;
+    pPrev.xy += dir * (swayPrev - sway) + (gPrev - gCur);
+    pPrev.z -= ((abs(swayPrev) - abs(sway)) + (length(gPrev) - length(gCur))) * 0.25;
     vCur = gl_Position;
     vPrev = uPrevVP * vec4(iPos.xyz + pPrev, 1.0);
 #endif

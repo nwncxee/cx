@@ -5,11 +5,11 @@ namespace CX.Alloy;
 public sealed partial class AlloyRenderer
 {
     /// <summary>The dust was laid over the scene colour just now, after every world pass flushed so far.</summary>
-    private static void VkAirMark() => _vkdef.AirAt = _vkc.WorldPasses;
+    private static void VkAirMark() => _vkAir.AirAt = _vkc.WorldPasses;
 
     /// <summary>World passes flushed over the scene depth since the dust was laid this frame: each drew over the mist and
     /// wrote depth its march never saw. 0 when no dust lay.</summary>
-    private static int VkAirUnder() => _vkdef.AirAt < 0 ? 0 : _vkc.WorldPasses - _vkdef.AirAt;
+    private static int VkAirUnder() => _vkAir.AirAt < 0 ? 0 : _vkc.WorldPasses - _vkAir.AirAt;
 
     /// <summary>At the end of the world's passes: say in cx.log where the dust lay the first frame it lies, and again the
     /// first frame a world pass drew over it. Allocates only the frame it speaks.</summary>
@@ -22,7 +22,7 @@ public sealed partial class AlloyRenderer
     /// <summary>Close this frame's count and give the line <see cref="VkAirOrder"/> says, or null when it says nothing.</summary>
     private static string? VkAirOrderLine()
     {
-        VkDeferredState d = _vkdef;
+        VkAirState d = _vkAir;
         if (d.AirAt < 0) return null;
         int n = VkAirUnder();
         d.AirAt = -1;

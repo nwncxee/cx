@@ -60,7 +60,9 @@ internal static partial class AirScene
             Vector3 p = g.Pos[i];
             int c = Column(s, p.X, p.Y);
             float home = c >= 0 ? (s.Floor[c] + g.HomeUp[i] - p.Z) / PollenSettle : 0f;
-            Float(g, i, air + new Vector3(0f, 0f, home), follow, fade, dt);
+            float surge = WaveSurgeAt(new Vector2(p.X, p.Y));
+            Vector3 wave = new(s.Wave.Dir * (surge * 0.65f), surge * 0.14f);
+            Float(g, i, air + wave + new Vector3(0f, 0f, home), follow, fade, dt);
             p = g.Pos[i];
             p.X = Wrap(p.X, feet.X);
             p.Y = Wrap(p.Y, feet.Y);

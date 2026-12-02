@@ -95,12 +95,16 @@ internal static partial class GroundMist
                 (float lies, float top) = dust ? AirScene.Shown(wx, wy) : (0f, 0f);
                 float wet = dust ? AirScene.MistAt(wx, wy) : 0f;
                 float floor = float.IsNaN(s.Floor[c]) ? NoFloor : s.Floor[c];
+                float lift = s.Lift[c] > 0f ? s.Lift[c] : 0f;
+                if (lies > 0f) top += lift;
                 cells[c] = new Cell(floor, wet, lies, top);
-                planes[c] = floor == NoFloor ? Unfloored : new Vector4(s.Gx[c], s.Gy[c], s.Edge[c], 0f);
+                uint flowBits = floor == NoFloor ? 0u
+                    : (uint)BitConverter.HalfToUInt16Bits((Half)s.Vx[c]) | ((uint)BitConverter.HalfToUInt16Bits((Half)s.Vy[c]) << 16);
+                planes[c] = floor == NoFloor ? Unfloored : new Vector4(s.Gx[c], s.Gy[c], s.Edge[c], BitConverter.UInt32BitsToSingle(flowBits));
                 if (floor == NoFloor || lies <= 0f && wet <= 0f) continue;
                 float rise = 0.5f * (MathF.Abs(s.Gx[c]) + MathF.Abs(s.Gy[c]));
                 lo = MathF.Min(lo, floor - rise);
-                hi = MathF.Max(hi, floor + rise + MathF.Max(lies > 0f ? top : 0f, wet > 0f ? AirScene.MistTop : 0f));
+                hi = MathF.Max(hi, floor + rise + MathF.Max(lies > 0f ? top : 0f, wet > 0f ? AirScene.MistTop + lift : 0f));
             }
         if (lo <= hi) MemoryMarshal.Write(into[SlabAt..], new Vector4(lo, hi, AirScene.Indoors ? 1f : 0f, AirScene.MistTop));
         return PackedBytes;

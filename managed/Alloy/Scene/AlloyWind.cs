@@ -241,6 +241,10 @@ internal static unsafe class AlloyWind
         _period = p > 0f ? p : DefaultPeriod;
     }
 
+    /// <summary>Sync the four game-owned tuning fields from the active scene's <c>WindManager</c> at the
+    /// frame fold, since Alloy bypasses <c>Scene::Render</c> where <c>WindManager::updateTimer</c> ran.</summary>
+    internal static void SyncTuning(IntPtr wm) => ReadTuning(wm);
+
     // ---- the field --------------------------------------------------------------------------------------
 
     /// <summary><c>WindManager::fillNoiseField</c> @0x490e20: five octaves, block sizes 16, 8, 4, 2, 1, one

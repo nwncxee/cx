@@ -1,10 +1,7 @@
-// The dust lying over a crypt's floor and the night mist over water, one invocation per CX_AIR_DIV-square block of the
-// main view after the world's last pass: it marches the eye's ray through the block's middle pixel across the heights the
-// air lies between (AirScene, packed by GroundMist.Pack), reads the dust and the mist there from the four nearest
-// columns of the field by cx_air's profile, and stores the light each scatters on the way and the share of the surface
-// it keeps -- the dust lit by the area's ambient, the mist by the ambient and, where no shadow falls on it, the sun or
-// moon outdoors and by the ambient indoors, both by the lamps where the air is, and every step fogged as a surface there
-// would be. cx_airdustup lays it over the HDR target at full resolution.
+// The dust lying over a crypt's floor, sunlit forest haze, and night mist over water: marched one invocation per
+// CX_AIR_DIV-square block of the main view, domain-warped and wind-sheared by the area's wind and local walkmesh
+// flow, sculpted along vertical crests with energy conservation, lit by clustered shadowed lamps and sunlit haze,
+// and stabilized by depth-gated temporal reprojection.
 #version 460 core
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -12,34 +9,37 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #include "cx_defblk.glsl"
 #include "cx_fogterms.glsl"
 #include "cx_fog.glsl"
+vec2 cxClusterXY = vec2(0.0);
+#define CX_CLUSTER_XY cxClusterXY
+#define CX_LIGHT_LITE 1
+#include "cx_localshadow.glsl"
+#include "cx_lightfrag.glsl"
 #include "cx_sunshadow.glsl"
 #include "cx_air.glsl"
 
 layout(binding = 7) uniform sampler2D uGbDepth;
 layout(rgba16f, binding = 0) uniform writeonly image2D uAirOut;
-layout(std430, binding = 8) readonly buffer CxLightBuf { vec4 uLights[]; };
-/// The field: its corner (x, y), its side in columns and 1 while anything shows; the lowest floor and the highest top
-/// the air reaches, 1 indoors and the mist's height; how far the air has travelled across the ground, metres, and how
-/// far its noise has turned in place; then per column its floor, its mist's depth, its dust's depth and the height that
-/// dust reaches, metres; then per column how its floor climbs along x and y, metres a metre, and how far its centre
-/// lies from its floor's edge, metres.
+layout(r32f, binding = 1) uniform writeonly image2D uAirDepthOut;
 layout(std430, binding = 12) readonly buffer CxAirBuf { vec4 uAirHead; vec4 uAirSlab; vec4 uAirWind; vec4 uAirCells[]; };
-/// The air's noise, a tiling field of smooth value noise (AirNoise), sampled with repeat: bound by name, at a G-buffer
-/// unit this stage leaves free.
 layout(binding = 4) uniform sampler3D uAirNoise;
+layout(binding = 5) uniform sampler2D uAirPrev;
+layout(binding = 9) uniform sampler2D uAirPrevDepth;
+
+uniform mat4 uPrevVP;
+uniform int uAirFrame;
+uniform int uAirHistValid;
+uniform vec4 uAirWindDir;   // xy = unit wind dir, z = wind speed (m/s), w = ambient wave strength
 
 /// Steps along the part of the ray the air lies across, and the farthest the march looks, metres.
-const int CX_AIR_STEPS = 24;
+const int CX_AIR_STEPS = 16;
 const float CX_AIR_FAR = 64.0;
-/// How strongly a metre of dust per metre of path dims and scatters, per unit of the profile: the floor 10 m off a
-/// standing eye stays in sight through the dust.
+/// How strongly a metre of dust per metre of path dims and scatters, per unit of the profile.
 const float CX_AIR_SIGMA = 0.5;
-/// The share of the light the dust, and an interior's mist, dim that they scatter back toward the eye: a dark floor stays dark.
+/// The share of the light the dust, and an interior's mist, dim that they scatter back toward the eye.
 const float CX_AIR_ALBEDO = 0.4;
-/// The share of the sun or moon a unit of outdoor mist scatters toward the eye, over the light a floor takes from it: a
-/// floor's light is the sun's irradiance over pi, a medium's 1 over 4 pi of it, times the phase.
+/// The share of the sun or moon a unit of outdoor mist scatters toward the eye.
 const float CX_AIR_SUN_SHARE = 0.25;
-/// The mist's phase: mostly forward with a little back, the volumetric fog's shape (cx_vfog_cs), its mean 1.
+/// The mist's phase: mostly forward with a little back, its mean 1.
 const float CX_AIR_PHASE_G = 0.4;
 const float CX_AIR_BACK_G = -0.3;
 const float CX_AIR_BACK_W = 0.3;
@@ -54,29 +54,27 @@ const float CX_AIR_WALL = -1e8;
 const float CX_AIR_FADE = 2.0;
 const float CX_AIR_RAGGED = 0.6;
 const float CX_AIR_LOW = 0.3;
-/// The metres one tile of the air's noise spans in its broad patches and its fine ones, and the broad's share where the
-/// two are laid together; AirScene.TravelWrap is a whole number of both.
+/// Both noise tile spans divide AirScene.TravelWrap = 72.0 evenly so wrap seams never show.
 const float CX_AIR_BROAD = 24.0;
 const float CX_AIR_FINE = 18.0;
 const float CX_AIR_BROAD_SHARE = 0.6;
-/// How far the noise thickens and thins the mist about its mean, as a share of it, and the share of its height the
-/// mist's top comes down where the noise is highest: the mist lies in patches under an uneven top.
+/// Mist and dust breakup scales, domain warp strength in metres, and sunlit forest haze scatter.
 const float CX_AIR_LUMP = 1.2;
 const float CX_AIR_VARY = 0.5;
+const float CX_AIR_WARP = 1.6;
+const float CX_AIR_DUST_LUMP = 0.55;
+const float CX_AIR_HAZE_SUN = 0.45;
 /// Points along the air a ray crosses where the lamps' light is taken, and lamps of the rig each walks.
 const int CX_AIR_PROBES = 4;
 const int CX_AIR_LAMPS = 32;
-/// The side of the block of the main view one ray stands for, pixels: AirScene.DustDiv, defined by the build and shared
-/// with cx_airdustup; an override built without it takes 4.
 #ifndef CX_AIR_DIV
 #define CX_AIR_DIV 4
 #endif
 
-/// The group's lamps: where each stands and its reach, and its colour made linear, read once for every ray of the group.
 shared vec4 sLampAt[CX_AIR_LAMPS];
 shared vec3 sLampLin[CX_AIR_LAMPS];
+shared int sLampSlot[CX_AIR_LAMPS];
 
-/// The cell of column c, or a cell with no floor off the field.
 vec4 CxAirCell(ivec2 c)
 {
     int side = int(uAirHead.z);
@@ -84,8 +82,6 @@ vec4 CxAirCell(ivec2 c)
     return uAirCells[c.y * side + c.x];
 }
 
-/// The plane of column c: how its floor climbs along x and y, and how far its centre lies from its floor's edge; a
-/// column off the field has none, half a column past the edge of the floor beside it.
 vec4 CxAirPlane(ivec2 c)
 {
     int side = int(uAirHead.z);
@@ -93,22 +89,16 @@ vec4 CxAirPlane(ivec2 c)
     return uAirCells[side * side + c.y * side + c.x];
 }
 
-/// Do neighbouring columns a and b, b one column along d from a, with planes pa and pb, blend: their floors, each run
-/// along its own slope to where the two meet, one floor; or one of them has none.
 bool CxAirBlends(vec4 a, vec4 pa, vec4 b, vec4 pb, vec2 d)
 {
     return CxAirJoined(a.x + 0.5 * dot(pa.xy, d), b.x - 0.5 * dot(pb.xy, d), CX_AIR_STEP) || min(a.x, b.x) < CX_AIR_WALL;
 }
 
-/// The dust profile's mean over heights h give or take hz, or its value at h on a level step.
 float CxAirProfile(float h, float hz, float top)
 {
     return hz > 1e-4 ? CxAirDustSpan(h, hz, top) : CxAirDust(h, top);
 }
 
-/// The dust (x) and mist (y) per metre one cell centred at centre lays at p, over heights p.z give or take hz, by
-/// its share w, along its floor's plane; the dust reaching tops.x of its height and the mist tops.y of the slab's.
-/// None on a ray that ends in a drop below it.
 vec2 CxAirLayer(vec4 cell, vec4 plane, vec2 centre, float w, vec3 p, float hz, float end, vec2 tops)
 {
     if (w <= 0.0 || end < cell.x - CX_AIR_DROP) return vec2(0.0);
@@ -116,28 +106,35 @@ vec2 CxAirLayer(vec4 cell, vec4 plane, vec2 centre, float w, vec3 p, float hz, f
     return w * vec2(cell.z * CxAirProfile(h, hz, cell.w * tops.x), cell.y * CxAirProfile(h, hz, uAirSlab.w * tops.y));
 }
 
-/// The share w of a cell when it has a floor, nothing when it has none: the floored cells' shares, which the air they
-/// lay is spread over, so the fade alone thins it toward a column with none.
 float CxAirFloored(vec4 cell, float w)
 {
     return cell.x < CX_AIR_WALL ? 0.0 : w;
 }
 
-/// The air's noise at ground point at, carried along the air's travel: its broad patches with the fine laid in (x),
-/// and the fine alone (y), each 0 to 1.
-vec2 CxAirNoise(vec2 at)
+float CxAirNoise(vec2 travelled, vec2 f1, vec2 flow, float heightAboveFloor)
 {
-    vec2 a = at - uAirWind.xy;
-    float broad = textureLod(uAirNoise, vec3(a / CX_AIR_BROAD, uAirWind.z), 0.0).r;
-    float fine = textureLod(uAirNoise, vec3(a / CX_AIR_FINE, uAirWind.z + 0.5), 0.0).r;
-    return vec2(mix(fine, broad, CX_AIR_BROAD_SHARE), fine);
+    vec2 windDir = uAirWindDir.xy;
+    float windSpeed = uAirWindDir.z;
+    // Lean upper mist/dust crests downwind with wind speed and local walkmesh flow.
+    vec2 advected = travelled - flow * 0.85 - windDir * (max(heightAboveFloor, 0.0) * clamp(windSpeed * 0.25, 0.0, 0.65));
+    vec2 warp = vec2(f1.g - 0.5, f1.r - 0.5) * CX_AIR_WARP;
+    vec2 warped = advected + warp;
+
+    // Anisotropic stretch along wind direction so wisps elongate into wind streaks.
+    vec2 stretch = warped;
+    float alongScale = 1.0 + clamp(windSpeed * 0.28, 0.0, 0.55);
+    if (dot(windDir, windDir) > 0.5)
+    {
+        float dAlong = dot(warped, windDir);
+        stretch = warped + windDir * (dAlong * (1.0 / alongScale - 1.0));
+    }
+    vec2 f2 = textureLod(uAirNoise, vec3(stretch / CX_AIR_BROAD, uAirWind.z), 0.0).rg;
+    return mix(f2.g, f2.r, CX_AIR_BROAD_SHARE);
 }
 
-/// The dust (x) and mist (y) per metre at world point p, over its heights give or take hz, on a ray that ends at height
-/// end, from the four nearest columns that have a floor, faded out over the last CX_AIR_FADE metres before its
-/// floor's edge along a line the fine noise frays, the mist's top coming down as it goes; the mist in the noise's patches.
-vec2 CxAirAt(vec3 p, float hz, float end)
+vec2 CxAirAt(vec3 p, float hz, float end, out float floorZ)
 {
+    floorZ = 0.0;
     vec2 q = p.xy - uAirHead.xy - 0.5;
     ivec2 c = ivec2(floor(q));
     vec2 f = q - vec2(c);
@@ -148,20 +145,45 @@ vec2 CxAirAt(vec3 p, float hz, float end)
     vec4 w = vec4(x0.x * y0.x, x0.y * y1.x, x1.x * y0.y, x1.y * y1.y);
     float edge = dot(w, vec4(p00.z, p10.z, p01.z, p11.z));
     if (edge <= 0.0) return vec2(0.0);
-    vec2 n = CxAirNoise(p.xy);
-    float fade = clamp((edge - CX_AIR_RAGGED * n.y) / CX_AIR_FADE, 0.0, 1.0);
-    if (fade <= 0.0) return vec2(0.0);
+
     float floored = CxAirFloored(c00, w.x) + CxAirFloored(c10, w.y) + CxAirFloored(c01, w.z) + CxAirFloored(c11, w.w);
     if (floored <= 0.0) return vec2(0.0);
-    vec2 tops = vec2(1.0, mix(CX_AIR_LOW, 1.0, fade) * (1.0 - CX_AIR_VARY * n.x));
+    if (c00.z + c10.z + c01.z + c11.z + c00.y + c10.y + c01.y + c11.y <= 0.0) return vec2(0.0);
+
+    float maxFloor = max(max(c00.x, c10.x), max(c01.x, c11.x));
+    float maxTop = max(max(max(c00.w, c10.w), max(c01.w, c11.w)), uAirSlab.w);
+    if (p.z - hz >= maxFloor + maxTop + 0.75) return vec2(0.0);
+    float minFloor = min(min(c00.x > CX_AIR_WALL ? c00.x : 1e9, c10.x > CX_AIR_WALL ? c10.x : 1e9),
+                         min(c01.x > CX_AIR_WALL ? c01.x : 1e9, c11.x > CX_AIR_WALL ? c11.x : 1e9));
+    if (p.z + hz <= minFloor - 0.75 || end < minFloor - CX_AIR_DROP) return vec2(0.0);
+
+    vec2 travelled = p.xy - uAirWind.xy;
+    vec2 f1 = textureLod(uAirNoise, vec3(travelled / CX_AIR_FINE, uAirWind.z + 0.5), 0.0).rg;
+    float fade = clamp((edge - CX_AIR_RAGGED * f1.r) / CX_AIR_FADE, 0.0, 1.0);
+    if (fade <= 0.0) return vec2(0.0);
+
+    vec2 flow = (CxAirFloored(c00, w.x) * unpackHalf2x16(floatBitsToUint(p00.w))
+               + CxAirFloored(c10, w.y) * unpackHalf2x16(floatBitsToUint(p10.w))
+               + CxAirFloored(c01, w.z) * unpackHalf2x16(floatBitsToUint(p01.w))
+               + CxAirFloored(c11, w.w) * unpackHalf2x16(floatBitsToUint(p11.w))) / floored;
+    float baseFloor = (CxAirFloored(c00, w.x) * c00.x + CxAirFloored(c10, w.y) * c10.x
+                     + CxAirFloored(c01, w.z) * c01.x + CxAirFloored(c11, w.w) * c11.x) / floored;
+    floorZ = baseFloor;
+
+    float hAbove = max(p.z - baseFloor, 0.0);
+    vec2 n = vec2(CxAirNoise(travelled, f1, flow, hAbove), f1.r);
+
+    vec2 tops = vec2(mix(0.85, 1.0, fade) * (1.0 - 0.25 * CX_AIR_VARY * n.y), mix(CX_AIR_LOW, 1.0, fade) * (1.0 - CX_AIR_VARY * n.x));
     vec2 o = uAirHead.xy + vec2(c) + 0.5;
     vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz, end, tops) + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz, end, tops)
              + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz, end, tops) + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz, end, tops);
-    return fade / floored * vec2(air.x, air.y * max(1.0 + CX_AIR_LUMP * (2.0 * n.x - 1.0), 0.0));
+
+    float scale = fade / floored;
+    float dustD = air.x * scale * max(1.0 + CX_AIR_DUST_LUMP * (2.0 * n.x - 1.0), 0.15);
+    float mistD = air.y * scale * max(1.0 + CX_AIR_LUMP * (2.0 * n.x - 1.0), 0.0);
+    return vec2(dustD, mistD);
 }
 
-/// The share of its light a lamp of reach pr.w lays at world point at: the lit stage's own falloff over the engine's
-/// attenuation pair, its master gain and light.binreach's window, with no surface to turn toward the lamp.
 float CxAirLamp(vec4 pr, vec3 at)
 {
     vec3 d = pr.xyz - at;
@@ -178,50 +200,77 @@ float CxAirLamp(vec4 pr, vec3 at)
     return uFalloff.x * fade / (pair.x + pair.y * f2);
 }
 
-/// The light the lamps of the rig lay on air at world point at, each colour made linear as the lights take it.
-vec3 CxAirLamps(vec3 at)
+vec3 CxAirLamps(vec3 at, float viewDepth)
 {
     vec3 lamps = vec3(0.0);
+    int bestSlot = -1;
+    float bestLum = 0.0;
+    vec3 bestLight = vec3(0.0);
+    vec3 bestPos = vec3(0.0);
     int n = min(uLightCount, CX_AIR_LAMPS);
-    // ponytail: no wall shades a lamp here, so a lamp past a wall lights this side's air too; a cube tap per lamp lifts it
     for (int i = 0; i < n; i++)
-        lamps += sLampLin[i] * CxAirLamp(sLampAt[i], at);
+    {
+        float att = CxAirLamp(sLampAt[i], at);
+        if (att <= 1e-4) continue;
+        vec3 contrib = sLampLin[i] * att;
+        lamps += contrib;
+        int slot = sLampSlot[i];
+        if (slot >= 0 && slot < uLocalCubes)
+        {
+            float lum = dot(contrib, vec3(0.2126, 0.7152, 0.0722));
+            if (lum > bestLum)
+            {
+                bestLum = lum;
+                bestSlot = slot;
+                bestLight = contrib;
+                bestPos = sLampAt[i].xyz;
+            }
+        }
+    }
+    if (bestSlot >= 0)
+    {
+        vec3 d = bestPos - at;
+        float l = length(d);
+        vec3 L = l > 1e-4 ? d / l : vec3(0.0, 0.0, 1.0);
+        float sh = mix(uLocalFloor, 1.0, CxLocalShadowQ(bestSlot, at, L, 1.0, 0.0, viewDepth, false));
+        lamps -= bestLight * (1.0 - sh);
+    }
     return lamps * uDayDim;
 }
 
-/// Henyey-Greenstein at cosine c, scaled so its mean over the sphere is 1.
 float CxAirHg(float c, float g)
 {
     float d = max(1.0 + g * g - 2.0 * g * c, 1e-4);
     return (1.0 - g * g) / (d * sqrt(d));
 }
 
-/// The mist's phase for the sun or moon seen along dir, the eye's ray.
 float CxAirPhase(vec3 dir)
 {
     float c = dot(uAreaDir, dir);
     return mix(CxAirHg(c, CX_AIR_PHASE_G), CxAirHg(c, CX_AIR_BACK_G), CX_AIR_BACK_W);
 }
 
-/// The step offset block q reads its columns at, 0 to 1: interleaved gradient noise, so neighbouring blocks read
-/// the floor's columns at different places along their rays and the steps' rings break into an even grain.
 float CxAirJitter(ivec2 q)
 {
-    return fract(52.9829189 * fract(dot(vec2(q), vec2(0.06711056, 0.00583715))));
+    ivec2 jq = uAirHistValid != 0 ? q + ivec2(uAirFrame * 5, uAirFrame * 7) : q;
+    return fract(52.9829189 * fract(dot(vec2(jq), vec2(0.06711056, 0.00583715))));
 }
 
-/// The air over block q: the light it adds (rgb) and the share of the surface behind it it keeps (a).
-vec4 CxAirMarch(ivec2 q)
+vec4 CxAirMarch(ivec2 q, out float outDepth)
 {
-    if (uAirHead.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
     ivec2 px = min(q * CX_AIR_DIV + CX_AIR_DIV / 2, uRect.zw - 1);
     float d = texelFetch(uGbDepth, px + uRect.xy, 0).r;
+    outDepth = d;
+    if (uAirHead.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
+
     vec4 w = uInvVp * vec4(2.0 * (vec2(px) + 0.5) / vec2(uRect.zw) - 1.0, d, 1.0);
     vec3 surf = w.xyz / w.w;
     vec3 ray = surf - uEyePos;
-    float len = min(length(ray), CX_AIR_FAR);
+    float rayLen = length(ray);
+    float len = min(rayLen, CX_AIR_FAR);
     if (len <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
-    vec3 dir = normalize(ray);
+    vec3 dir = ray / max(rayLen, 1e-6);
+
     float t0 = 0.0, t1 = len;
     if (abs(dir.z) > 1e-6)
     {
@@ -231,43 +280,96 @@ vec4 CxAirMarch(ivec2 q)
     }
     else if (uEyePos.z < uAirSlab.x || uEyePos.z > uAirSlab.y) return vec4(0.0, 0.0, 0.0, 1.0);
     if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
+
     float dl = (t1 - t0) / float(CX_AIR_STEPS), hz = 0.5 * abs(dir.z) * dl, jitter = CxAirJitter(q);
     vec2 tau[CX_AIR_STEPS];
     int first = -1, last = -1;
+    float firstFloor = 0.0, lastFloor = 0.0;
     for (int k = 0; k < CX_AIR_STEPS; k++)
     {
         vec2 at = uEyePos.xy + dir.xy * (t0 + dl * (float(k) + jitter));
         float z = uEyePos.z + dir.z * (t0 + dl * (float(k) + 0.5));
-        tau[k] = CxAirAt(vec3(at, z), hz, surf.z) * (CX_AIR_SIGMA * dl);
+        float stepFloor;
+        tau[k] = CxAirAt(vec3(at, z), hz, surf.z, stepFloor) * (CX_AIR_SIGMA * dl);
         if (tau[k].x + tau[k].y <= 0.0) continue;
-        if (first < 0) first = k;
+        if (first < 0)
+        {
+            first = k;
+            firstFloor = stepFloor;
+        }
         last = k;
+        lastFloor = stepFloor;
     }
-    if (first < 0) return vec4(0.0, 0.0, 0.0, 1.0);
-    float span = float(last - first);
-    vec3 probe[CX_AIR_PROBES];
-    for (int i = 0; i < CX_AIR_PROBES; i++)
-        probe[i] = CxAirLamps(uEyePos + dir * (t0 + dl * (float(first) + span * float(i) / float(CX_AIR_PROBES - 1) + 0.5)));
-    bool indoors = uAirSlab.z > 0.5;
-    vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
-    vec3 sun = indoors ? vec3(0.0) : uAreaDiffuse * (CX_AIR_SUN_SHARE * CxAirPhase(dir));
-    float mistAlbedo = indoors ? CX_AIR_ALBEDO : 1.0;
-    float keep = 1.0;
-    for (int k = first; k <= last; k++)
+
+    vec4 res = vec4(0.0, 0.0, 0.0, 1.0);
+    if (first >= 0)
     {
-        float all = tau[k].x + tau[k].y;
-        if (all <= 0.0) continue;
-        float s = span > 0.0 ? float(k - first) / span * float(CX_AIR_PROBES - 1) : 0.0;
-        int i = min(int(s), CX_AIR_PROBES - 2);
-        vec3 lamp = mix(probe[i], probe[i + 1], s - float(i));
-        vec3 p = uEyePos + dir * (t0 + dl * (float(k) + 0.5));
-        float shade = indoors || tau[k].y <= 0.0 ? 0.0 : CxSunShadow(p, uAreaDir, 1.0, 1.0);
-        vec3 sky = indoors ? dust : CxAirSky(uAreaAmbient, sun * shade);
-        vec3 l = (tau[k].x * CX_AIR_ALBEDO * (dust + lamp) + tau[k].y * mistAlbedo * (sky + lamp)) / all;
-        lit += keep * (1.0 - exp(-all)) * CxFog(l, p, -(uView * vec4(p, 1.0)).z);
-        keep *= exp(-all);
+        float span = float(last - first);
+        bool indoors = uAirSlab.z > 0.5;
+        vec3 probe[CX_AIR_PROBES];
+        for (int i = 0; i < CX_AIR_PROBES; i++)
+        {
+            vec3 prPos = uEyePos + dir * (t0 + dl * (float(first) + span * float(i) / float(CX_AIR_PROBES - 1) + 0.5));
+            float viewD = max(-(uView * vec4(prPos, 1.0)).z, 1e-3);
+            probe[i] = CxAirLamps(prPos, viewD);
+        }
+        vec3 p0 = uEyePos + dir * (t0 + dl * (float(first) + 0.5));
+        float sun0 = indoors ? 0.0 : CxSunShadow(p0, uAreaDir, 1.0, 1.0);
+        float sun1 = sun0;
+        if (!indoors && last > first)
+        {
+            vec3 p1 = uEyePos + dir * (t0 + dl * (float(last) + 0.5));
+            sun1 = CxSunShadow(p1, uAreaDir, 1.0, 1.0);
+        }
+        vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
+        vec3 sun = indoors ? vec3(0.0) : uAreaDiffuse * (CX_AIR_SUN_SHARE * CxAirPhase(dir));
+        float mistAlbedo = indoors ? CX_AIR_ALBEDO : 1.0;
+        float keep = 1.0;
+        for (int k = first; k <= last; k++)
+        {
+            float all = tau[k].x + tau[k].y;
+            if (all <= 0.0) continue;
+            float tFrac = span > 0.0 ? float(k - first) / span : 0.0;
+            float s = tFrac * float(CX_AIR_PROBES - 1);
+            int i = min(int(s), CX_AIR_PROBES - 2);
+            vec3 lamp = mix(probe[i], probe[i + 1], s - float(i));
+            float shade = indoors ? 0.0 : mix(sun0, sun1, tFrac);
+            vec3 p = uEyePos + dir * (t0 + dl * (float(k) + 0.5));
+            float estFloor = mix(firstFloor, lastFloor, tFrac);
+            float hf = clamp((p.z - estFloor) / max(uAirSlab.w, 0.35), 0.0, 1.0);
+            // Energy-conserving vertical crest sculpting (both terms <= 1.0).
+            float crestAmb = mix(0.84, 1.0, hf);
+            float crestDir = mix(0.60, 1.0, hf);
+            vec3 dustLit = dust * crestAmb + (indoors ? vec3(0.0) : sun * (shade * CX_AIR_HAZE_SUN * crestDir)) + lamp * crestDir;
+            vec3 sky = indoors ? dust * crestAmb : CxAirSky(uAreaAmbient * crestAmb, sun * (shade * crestDir));
+            vec3 mistLit = sky + lamp * crestDir;
+            vec3 l = (tau[k].x * CX_AIR_ALBEDO * dustLit + tau[k].y * mistAlbedo * mistLit) / all;
+            lit += keep * (1.0 - exp(-all)) * CxFog(l, p, -(uView * vec4(p, 1.0)).z);
+            keep *= exp(-all);
+        }
+        res = vec4(lit, clamp(keep, 0.0, 1.0));
     }
-    return vec4(lit, keep);
+
+    if (uAirHistValid != 0)
+    {
+        vec3 reproj = rayLen > CX_AIR_FAR ? uEyePos + dir * CX_AIR_FAR : surf;
+        vec4 prevClip = uPrevVP * vec4(reproj, 1.0);
+        if (prevClip.w > 1e-4)
+        {
+            vec2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+            if (all(greaterThanEqual(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0))))
+            {
+                float prevD = textureLod(uAirPrevDepth, prevUv, 0.0).r;
+                float rel = abs(prevD - d) / max(max(prevD, d), 1e-6);
+                if (rel < 0.04)
+                {
+                    vec4 hist = textureLod(uAirPrev, prevUv, 0.0);
+                    res = mix(res, hist, 0.80);
+                }
+            }
+        }
+    }
+    return clamp(res, vec4(0.0), vec4(vec3(64.0), 1.0));
 }
 
 void main()
@@ -276,10 +378,15 @@ void main()
     if (int(l) < min(uLightCount, CX_AIR_LAMPS))
     {
         sLampAt[l] = uLights[l * 2u];
-        sLampLin[l] = pow(max(uLights[l * 2u + 1u].rgb, vec3(0.0)), vec3($SRGB$));
+        vec4 cc = uLights[l * 2u + 1u];
+        sLampLin[l] = pow(max(cc.rgb, vec3(0.0)), vec3($SRGB$));
+        sLampSlot[l] = CxLightSlot(int(cc.w));
     }
     barrier();
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q, imageSize(uAirOut)))) return;
-    imageStore(uAirOut, q, CxAirMarch(q));
+    float surfD;
+    vec4 air = CxAirMarch(q, surfD);
+    imageStore(uAirOut, q, air);
+    imageStore(uAirDepthOut, q, vec4(surfD, 0.0, 0.0, 0.0));
 }

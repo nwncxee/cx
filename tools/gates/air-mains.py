@@ -16,8 +16,11 @@ SHADERS = os.path.join("managed", "Alloy", "Shaders")
 HOME = "cx_air.glsl"
 MAINS = {
     "cx_airdust_cs.glsl": ("CxAirDust", "CxAirLit", "CxAirSky"),
-    "cx_airmote_cs.glsl": ("CxAirLit", "CxAirSky"),
     "cx_airdustup.glsl": (),
+    "cx_airpart_v.glsl": ("CxAirLit", "CxAirSky"),
+    "cx_airpart_f.glsl": (),
+    "cx_airribbon_v.glsl": ("CxAirLit", "CxAirSky"),
+    "cx_airribbon_f.glsl": (),
 }
 MAIN_NAME = re.compile(r"^cx_air\w*\.glsl$")
 HAS_MAIN = re.compile(r"\bvoid\s+main\s*\(")

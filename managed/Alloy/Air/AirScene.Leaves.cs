@@ -8,13 +8,13 @@ namespace CX.Alloy;
 internal static partial class AirScene
 {
     /// <summary>The trunks a forest seats at most, the leaves aloft at once at most, and the records <see cref="PackLeaves"/> writes at most.</summary>
-    internal const int MaxTrunks = 4096, MaxLeaves = 128, LeavesPacked = MaxLeaves + 1;
+    internal const int MaxTrunks = 4096, MaxLeaves = 256, LeavesPacked = MaxLeaves + 1, MaxSkitter = 64;
 
     /// <summary>How near the player's feet a trunk sheds, metres, and how far the feet move before the near trunks are counted again.</summary>
     private const float LeafReach = 16f, NearMove = 2f;
 
     /// <summary>Leaves loosed a second in calm air, and how many times more for each metre a second of wind.</summary>
-    private const float LeafRate = 0.4f, LeafPerSpeed = 1.5f;
+    private const float LeafRate = 0.4f, LeafPerSpeed = 4.5f;
 
     /// <summary>How far from its trunk a crown looses a leaf, metres, and the lowest and highest it looses one over the floor.</summary>
     private const float LeafCrown = 2f, LeafLow = 3f, LeafHigh = 6f;
@@ -62,10 +62,71 @@ internal static partial class AirScene
         {
             if (l.Dark[i]) continue;
             Vector3 w = l.Rate[i] * (2f * l.Clock) + l.Phase[i];
-            Float(l, i, air + LeafSway * new Vector3(MathF.Sin(w.X), MathF.Sin(w.Y), 0.5f * MathF.Sin(w.Z)), follow, fade, dt);
+            float surge = WaveSurgeAt(new Vector2(l.Pos[i].X, l.Pos[i].Y));
+            Vector3 wave = new(s.Wave.Dir * (surge * 0.90f), surge * 0.22f);
+            Float(l, i, air + wave + LeafSway * new Vector3(MathF.Sin(w.X), MathF.Sin(w.Y), 0.5f * MathF.Sin(w.Z)), follow, fade, dt);
+            float spin = 1f + 0.8f * s.Speed + 1.5f * surge;
+            l.Yaw[i] += l.Rate[i].X * spin * 2.2f * dt;
+            l.Pitch[i] += l.Rate[i].Y * spin * 1.9f * dt;
+            l.Roll[i] += l.Rate[i].Z * spin * 2.6f * dt;
             int c = Column(s, l.Pos[i].X, l.Pos[i].Y);
             if (c < 0 || l.Pos[i].Z <= s.Floor[c]) l.Dark[i] = true;
         }
+        StepSkitter(s, l, feet, dt);
+    }
+
+    /// <summary>Advance visual-only ground-skittering fallen leaves in outdoors wind; excluded from <see cref="Particles"/>.</summary>
+    private static void StepSkitter(AirSceneState s, AirLeaves l, Vector2 feet, float dt)
+    {
+        bool active = !s.Indoors && !Air.Still && (s.Speed >= 0.45f || s.Front.Live);
+        bool any = false;
+        if (active && l.NearCount > 0)
+        {
+            float rate = 4f + 6f * s.Speed + (s.Front.Live ? 8f : 0f);
+            for (l.SkitterDue = MathF.Min(l.SkitterDue + dt * rate, 4f); l.SkitterDue >= 1f; l.SkitterDue -= 1f)
+            {
+                int slot = l.SkitterNext;
+                l.SkitterNext = (l.SkitterNext + 1) % MaxSkitter;
+                if (l.SkitterLive[slot]) continue;
+                uint key = ((uint)slot * 0x9E3779B1u ^ ++l.SkitterBirths * 0x85EBCA77u) ^ (LeafSalt ^ 0x51F7A3u);
+                float r = 1.5f + 13.5f * MathF.Sqrt(Hash(key, 0)), a = MathF.Tau * Hash(key, 1);
+                float x = feet.X + r * MathF.Cos(a), y = feet.Y + r * MathF.Sin(a);
+                int c = Column(s, x, y);
+                if (c < 0) continue;
+                l.SkitterLive[slot] = true;
+                l.SkitterPos[slot] = new Vector3(x, y, s.Floor[c] + 0.04f);
+                l.SkitterVel[slot] = new Vector3(s.Wave.Dir * (0.9f + s.Speed * 0.8f), 0f);
+                l.SkitterYaw[slot] = MathF.Tau * Hash(key, 2);
+                l.SkitterPitch[slot] = (Hash(key, 3) - 0.5f) * 0.45f;
+                l.SkitterAge[slot] = 0f;
+                l.SkitterLife[slot] = 1.4f + 1.4f * Hash(key, 4);
+                l.SkitterSeed[slot] = Hash(key, 5);
+            }
+        }
+        for (int i = 0; i < MaxSkitter; i++)
+        {
+            if (!l.SkitterLive[i]) continue;
+            float age = l.SkitterAge[i] + dt;
+            if (age >= l.SkitterLife[i] || !active) { l.SkitterLive[i] = false; continue; }
+            l.SkitterAge[i] = age;
+            Vector3 p = l.SkitterPos[i];
+            float surge = WaveSurgeAt(new Vector2(p.X, p.Y));
+            Vector2 wdir = s.Wave.Dir.LengthSquared() > 1e-4f ? s.Wave.Dir : s.Dir;
+            Vector2 lat = new(-wdir.Y, wdir.X);
+            float hop = MathF.Sin(age * (5.2f + s.Speed * 1.4f) + l.SkitterSeed[i] * 19f);
+            Vector2 move = wdir * (0.85f + 0.85f * s.Speed + 1.25f * surge) + lat * (0.55f * MathF.Cos(age * 3.1f + l.SkitterSeed[i] * 11f));
+            p.X += move.X * dt;
+            p.Y += move.Y * dt;
+            int c = Column(s, p.X, p.Y);
+            if (c < 0 || Vector2.DistanceSquared(new Vector2(p.X, p.Y), feet) > 19f * 19f) { l.SkitterLive[i] = false; continue; }
+            p.Z = s.Floor[c] + 0.03f + 0.24f * MathF.Abs(hop) * (0.4f + 0.6f * surge);
+            l.SkitterPos[i] = p;
+            l.SkitterVel[i] = new Vector3(move, 0f);
+            l.SkitterYaw[i] += (3.2f + 2.4f * s.Speed) * dt;
+            l.SkitterPitch[i] = 0.25f * hop;
+            any = true;
+        }
+        l.SkitterAny = any;
     }
 
     /// <summary>Loose one leaf from the crown of a trunk near the player into the next free place; none with no trunk near
@@ -85,12 +146,19 @@ internal static partial class AirScene
             int c = Column(s, at.X, at.Y);
             if (c < 0) return;
             Afloat(l, i, key, new Vector3(at, s.Floor[c] + LeafLow + (LeafHigh - LeafLow) * Hash(key, 9)));
+            l.Yaw[i] = MathF.Tau * Hash(key, 6);
+            l.Pitch[i] = MathF.Tau * Hash(key, 7);
+            l.Roll[i] = MathF.Tau * Hash(key, 8);
+            l.ColorSeed[i] = Hash(key, 10);
             return;
         }
     }
 
     /// <summary>Do leaves fall this frame: the air on, in a forest with a trunk seated?</summary>
     internal static bool Falling => _s.Laid && On(_s) && Falls(_s) && _s.Leaves.Trunks > 0;
+
+    /// <summary>Do visual ground-skittering leaves show outdoors in wind?</summary>
+    internal static bool HasSkitter => _s.Laid && On(_s) && Falls(_s) && _s.Leaves.SkitterAny;
 
     /// <summary>Write the leaves aloft into <paramref name="into"/> as the mote stage's sky-lit build reads them: a head
     /// holding their count, then each leaf's place and how
@@ -125,6 +193,26 @@ internal sealed class AirLeaves : AirGrains
     /// <summary>The leaves owed and not yet loosed, and the place the next one is looked for from.</summary>
     public float Due;
     public int Next;
+
+    /// <summary>Per-leaf 3D tumble angles and leaf palette seed.</summary>
+    public readonly float[] Yaw = new float[AirScene.MaxLeaves];
+    public readonly float[] Pitch = new float[AirScene.MaxLeaves];
+    public readonly float[] Roll = new float[AirScene.MaxLeaves];
+    public readonly float[] ColorSeed = new float[AirScene.MaxLeaves];
+
+    /// <summary>Visual-only ground-skittering leaves (excluded from <see cref="AirScene.Particles"/>).</summary>
+    public readonly Vector3[] SkitterPos = new Vector3[AirScene.MaxSkitter];
+    public readonly Vector3[] SkitterVel = new Vector3[AirScene.MaxSkitter];
+    public readonly float[] SkitterYaw = new float[AirScene.MaxSkitter];
+    public readonly float[] SkitterPitch = new float[AirScene.MaxSkitter];
+    public readonly float[] SkitterAge = new float[AirScene.MaxSkitter];
+    public readonly float[] SkitterLife = new float[AirScene.MaxSkitter];
+    public readonly float[] SkitterSeed = new float[AirScene.MaxSkitter];
+    public readonly bool[] SkitterLive = new bool[AirScene.MaxSkitter];
+    public float SkitterDue;
+    public int SkitterNext;
+    public uint SkitterBirths;
+    public bool SkitterAny;
 
     public AirLeaves() : base(AirScene.MaxLeaves) => Array.Fill(Dark, true);
 }

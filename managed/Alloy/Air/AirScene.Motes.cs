@@ -10,8 +10,7 @@ internal static partial class AirScene
     /// <summary>The most lamps that hold motes at once, and the motes each holds.</summary>
     internal const int MaxLamps = 16, PerLamp = 40, MaxMotes = MaxLamps * PerLamp;
 
-    /// <summary>The stage that draws the motes, and the records <see cref="PackMotes"/> writes at most: a head and one a mote.</summary>
-    internal const string MoteCs = "cx_airmote_cs";
+    /// <summary>The records <see cref="PackMotes"/> writes at most: a head and one a mote.</summary>
     internal const int MotesPacked = MaxMotes + 1;
 
     /// <summary>How long a mote takes to show once set afloat, seconds, and the share of its lamp's reach it fades out over at the edge.</summary>
@@ -129,8 +128,10 @@ internal static partial class AirScene
                 if (m.Calm >= CalmWait + MoteWait * Hash((uint)i * 0x9E3779B1u, m.Births[i] + 9u)) Seed(m, i);
                 continue;
             }
-            Float(m, i, air, follow, fade, dt);
             int l = i / PerLamp;
+            float zDiff = m.Pos[i].Z - m.LampAt[l].Z;
+            float thermal = Air.Still ? 0f : 0.022f - MathF.Max(zDiff - 0.35f * m.LampReach[l], 0f) * 0.08f;
+            Float(m, i, air + new Vector3(0f, 0f, thermal), follow, fade, dt);
             if (Vector3.DistanceSquared(m.Pos[i], m.LampAt[l]) > m.LampReach[l] * m.LampReach[l]) m.Dark[i] = true;
         }
     }
@@ -189,6 +190,7 @@ internal static partial class AirScene
         if (Glints(s)) Throw(s.Pollen, MaxPollen, at, radius, false);
         if (Falls(s)) Throw(s.Leaves, MaxLeaves, at, radius, true);
         if (s.Columns == AirLayer.Haze) Clear(s, at, radius);
+        DeflectRibbonsBlast(s, at, radius);
     }
 
     /// <summary>Clear the haze of each column within <paramref name="radius"/> of <paramref name="at"/>, most at its heart.</summary>
@@ -231,14 +233,77 @@ internal static partial class AirScene
         return new Vector3(v.X * cos - v.Y * sin, v.X * sin + v.Y * cos, v.Z);
     }
 
-    /// <summary>The area's static lights as lamps: each of the first <paramref name="count"/> that is static seats its
-    /// motes, the first <see cref="MaxLamps"/> of them.</summary>
+    /// <summary>The area's static lights as lamps: seats the static lights nearest the player when more than
+    /// <see cref="MaxLamps"/> exist in the area, preserving slot order otherwise.</summary>
     internal static void Lamps(Vector4[] posRange, bool[] isStatic, int count)
     {
-        // ponytail: the walk's first static lights hold the motes; the lamps nearest the player once an area has more than MaxLamps
+        AirSceneState s = _s;
         int n = Math.Min(count, Math.Min(posRange.Length, isStatic.Length));
-        for (int i = 0; i < n && _s.Motes.Lamps < MaxLamps; i++)
-            if (isStatic[i]) Lamp(new Vector3(posRange[i].X, posRange[i].Y, posRange[i].Z), posRange[i].W);
+        int statics = 0;
+        for (int i = 0; i < n; i++)
+            if (isStatic[i] && posRange[i].W > 0f) statics++;
+        if (statics <= MaxLamps)
+        {
+            for (int i = 0; i < n && s.Motes.Lamps < MaxLamps; i++)
+                if (isStatic[i] && posRange[i].W > 0f)
+                    Lamp(new Vector3(posRange[i].X, posRange[i].Y, posRange[i].Z), posRange[i].W);
+            return;
+        }
+        Span<int> bestIdx = stackalloc int[MaxLamps];
+        Span<float> bestD2 = stackalloc float[MaxLamps];
+        int picked = 0, worstAt = 0;
+        float worstD2 = -1f;
+        Vector2 feet = s.Feet;
+        for (int i = 0; i < n; i++)
+        {
+            if (!isStatic[i] || !(posRange[i].W > 0f)) continue;
+            float dx = posRange[i].X - feet.X, dy = posRange[i].Y - feet.Y;
+            float d2 = dx * dx + dy * dy;
+            if (picked < MaxLamps)
+            {
+                bestIdx[picked] = i;
+                bestD2[picked] = d2;
+                if (d2 > worstD2) { worstD2 = d2; worstAt = picked; }
+                picked++;
+            }
+            else if (d2 < worstD2)
+            {
+                bestIdx[worstAt] = i;
+                bestD2[worstAt] = d2;
+                worstD2 = d2;
+                for (int k = 0; k < MaxLamps; k++)
+                    if (bestD2[k] > worstD2) { worstD2 = bestD2[k]; worstAt = k; }
+            }
+        }
+        for (int k = 0; k < picked; k++)
+        {
+            Vector4 p = posRange[bestIdx[k]];
+            var at = new Vector3(p.X, p.Y, p.Z);
+            if (s.Motes.Lamps < MaxLamps) { Lamp(at, p.W); continue; }
+            AirMotes m = s.Motes;
+            bool seated = false;
+            for (int l = 0; l < m.Lamps; l++)
+                if (Vector3.DistanceSquared(m.LampAt[l], at) < SameLamp * SameLamp) { m.LampReach[l] = p.W; seated = true; break; }
+            if (seated || !(bestD2[k] < 24f * 24f)) continue;
+            int farIdx = -1;
+            float farD2 = 32f * 32f;
+            for (int l = 0; l < m.Lamps; l++)
+            {
+                float ldx = m.LampAt[l].X - feet.X, ldy = m.LampAt[l].Y - feet.Y;
+                float ld2 = ldx * ldx + ldy * ldy;
+                if (ld2 > farD2) { farD2 = ld2; farIdx = l; }
+            }
+            if (farIdx < 0) continue;
+            int col = Column(s, at.X, at.Y);
+            m.LampAt[farIdx] = at;
+            m.LampReach[farIdx] = p.W;
+            m.LampFloor[farIdx] = col >= 0 ? s.Floor[col] : at.Z - MoteCore * p.W;
+            for (int i = farIdx * PerLamp; i < (farIdx + 1) * PerLamp; i++)
+            {
+                m.Births[i] = 0;
+                Seed(m, i);
+            }
+        }
     }
 
     /// <summary>Do motes float this frame: the air on, in a place that hangs them, with a lamp seated?</summary>

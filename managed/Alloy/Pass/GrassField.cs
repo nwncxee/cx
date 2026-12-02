@@ -520,6 +520,7 @@ internal static unsafe partial class GrassField
         LooseBlock.Set(loc.Tex, 0);
         LooseBlock.Set(loc.WindGain, Grass.Wind.V);
         LooseBlock.Set(loc.WindSpeed, Grass.WindSpeed.V);
+        LooseBlock.Set(loc.AirGust, AirScene.GustUniform);
         LooseBlock.Set(loc.Msaa, msaa ? 1 : 0);
         LooseBlock.Set(loc.Edge, MathF.Max(Grass.Edge.V, 0.01f));
         LooseBlock.Set(loc.PushTex, (int)PushUnit);

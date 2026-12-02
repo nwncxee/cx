@@ -14,12 +14,12 @@ public sealed partial class AlloyRenderer
     {
         var check = new Checker(log, "AlloyRenderer.AirOrderSelfCheck");
         VkColourState keep = _vkc;
-        VkDeferredState keepDef = _vkdef;
+        VkAirState keepAir = _vkAir;
         try
         {
             var scene = new ImageId(21);
             _vkc = new VkColourState { Depth = scene, DepthRead = new ImageId(22), W = 8, H = 8 };
-            _vkdef = new VkDeferredState();
+            _vkAir = new VkAirState();
             var cl = new CommandList("vk air order self-check", 4096);
             var side = new CommandList("vk air order self-check draws", 1024);
             ReadOnlySpan<ColorAttachment> colors = [new(new ImageId(23), 0, 0, LoadOp.Load, StoreOp.Store, default)];
@@ -39,10 +39,10 @@ public sealed partial class AlloyRenderer
             string? said = VkAirOrderLine();
             check.Expect(said is not null && said.StartsWith("AlloyRenderer: 2 world pass(es)", StringComparison.Ordinal),
                 $"the frame's report said '{said}' (want the 2 passes over the dust)");
-            check.Expect(VkAirUnder() == 0 && _vkdef.AirToldUnder, "the frame's report did not close the count and note a pass over the dust");
+            check.Expect(VkAirUnder() == 0 && _vkAir.AirToldUnder, "the frame's report did not close the count and note a pass over the dust");
             check.Expect(VkAirOrderLine() is null, "a frame with no dust laid spoke again");
         }
-        finally { _vkc = keep; _vkdef = keepDef; }
+        finally { _vkc = keep; _vkAir = keepAir; }
         log.Info(check.Ok ? "AlloyRenderer.AirOrderSelfCheck: passed" : "AlloyRenderer.AirOrderSelfCheck: FAILED");
     }
 }

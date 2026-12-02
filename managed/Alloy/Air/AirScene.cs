@@ -210,6 +210,9 @@ internal static partial class AirScene
         {
             s.Stepped = s.Fresh = false;
             s.Front = default;
+            s.Wave.Reset();
+            s.Spindrift.Reset();
+            s.Ribbons.Reset();
             return;
         }
         float speed = wind.Length();
@@ -221,9 +224,12 @@ internal static partial class AirScene
         s.Speed = speed;
         if (speed > 0f) s.Dir = wind / speed;
         s.Drift = wind * DriftShare;
+        StepWindWave(s, dt, wind);
         StepMotes(s, dt);
         StepPollen(s, dt);
         StepLeaves(s, dt);
+        StepDrift(s, dt, wind);
+        StepRibbons(s, dt, wind);
         Dusk(s, dt);
         if (still) return;
         s.Gen++;
@@ -277,6 +283,7 @@ internal static partial class AirScene
             }
         s.Gen++;
         Stir(s, was, now);
+        DeflectRibbonsWalker(s, now);
     }
 
     /// <summary>Send a front along <paramref name="dir"/> for a change of <paramref name="change"/> metres a second.</summary>
@@ -417,7 +424,10 @@ internal sealed class AirSceneState
     /// <summary>The look the area took, by night or by day, and the motes in its lamps' light.</summary>
     public AirLook Look;
     public bool Night;
+    public readonly AirWindWave Wave = new();
     public readonly AirMotes Motes = new();
+    public readonly AirSpindrift Spindrift = new();
+    public readonly AirRibbons Ribbons = new();
 
     /// <summary>Whether the area is an interior, which no sky lights.</summary>
     public bool Indoors;
