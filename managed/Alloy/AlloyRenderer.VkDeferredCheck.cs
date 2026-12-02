@@ -47,16 +47,17 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(sh.Contains("layout(rgba8, binding = 0) uniform writeonly image2D uOutVis;")
                   && sh.Contains("layout(rg32ui, binding = 1) uniform writeonly uimage2D uOutKey;"),
             "the record writer stores into an rgba8 visibility lane and an rg32ui key, the formats the pass allocates");
-        string dust = ShaderStages.Source(AirScene.ShdCs), up = ShaderStages.Source(AirScene.DustUpCs);
+        string dust = ShaderStages.Source(AirScene.ShdCs), up = ShaderStages.Source(AirScene.DustUpFs);
         check.Expect(dust.Contains("layout(rgba16f, binding = 0) uniform writeonly image2D uAirOut;")
-                  && up.Contains("layout(binding = 8) uniform sampler2D uAirDust;"),
-            "the air dust stage stores into an rgba16f block image the lay-over stage samples, the format the pass allocates");
+                  && up.Contains("layout(binding = 8) uniform sampler2D uAirDust;")
+                  && up.Contains("out float fragReact;") && up.Contains("CxReactiveAlpha"),
+            "the air dust stage stores into an rgba16f block image the reactive lay-over stage samples, the format the pass allocates");
 
         foreach ((string Ref, string? Define, string Label) s in (ReadOnlySpan<(string, string?, string)>)
                  [(DeferredLights.ShdCs, null, "deferred walk"), (DeferredLights.ShdCs, "CX_FILM_PASS 1", "deferred film"),
                   (DeferredShadows.ShdCs, null, "deferred shadow record"),
                   (MoverDebt.ShdCs, null, "mover debt"), (MoverDebt.ApplyCs, null, "mover debt apply"),
-                  (AirScene.ShdCs, VkAirDiv, "air dust"), (AirScene.DustUpCs, VkAirDiv, "air dust up")])
+                  (AirScene.ShdCs, VkAirDiv, "air dust")])
         {
             if (VkDefText(s.Ref, s.Define, s.Label, log) is not ({ } t, { } src)) { check.Expect(false, $"{s.Label}: its record contract holds"); continue; }
             if (t.Error != null) { check.Expect(false, $"{s.Label} translates -- {t.Error}"); continue; }
@@ -70,8 +71,8 @@ public sealed unsafe partial class AlloyRenderer
                 check.Expect(listed != null && Array.IndexOf(listed, o.Binding) >= 0,
                     $"{s.Label}: {o.Name} declares {o.Kind} binding {o.Binding}, which VkDefBindSet has no row for");
             }
-            // the apply stage walks no light, and the air dust stages read the lamps from their own buffer, so the lighting libraries' loose terms are not theirs to carry
-            if (s.Ref is MoverDebt.ApplyCs or AirScene.ShdCs or AirScene.DustUpCs) continue;
+            // the apply stage walks no light, and the air dust stage reads the lamps from its own buffer, so the lighting libraries' loose terms are not its to carry
+            if (s.Ref is MoverDebt.ApplyCs or AirScene.ShdCs) continue;
             var names = new List<string>(t.Loose.Count);
             foreach (VkLoose u in t.Loose) names.Add(u.Name);
             var block = VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names);
@@ -86,11 +87,15 @@ public sealed unsafe partial class AlloyRenderer
                 check.Expect(t.Opaques.Exists(o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Deferred),
                     $"{s.Label} reads the CxDeferred block the pass stages");
         }
-        foreach ((string Vs, string Fs, string Label) g in (ReadOnlySpan<(string, string, string)>)
-                 [(AirScene.PartVs, AirScene.PartFs, "air particles"), (AirScene.RibbonVs, AirScene.RibbonFs, "air ribbons")])
+        foreach ((string Vs, string Fs, string? Define, string Label) g in (ReadOnlySpan<(string, string, string?, string)>)
+                 [(AirScene.PartVs, AirScene.PartFs, null, "air particles"),
+                  (AirScene.RibbonVs, AirScene.RibbonFs, null, "air ribbons"),
+                  ("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv, "air dust up")])
         {
+            string fsSrc = ShaderSource.Get(g.Fs + ".glsl");
+            if (g.Define != null) fsSrc = ShaderStages.WithDefine(fsSrc, g.Define);
             VkProgramText gt = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(g.Vs + ".glsl")),
-                                                    ShaderResource.Tokens(ShaderSource.Get(g.Fs + ".glsl")), VkPrograms.Units);
+                                                    ShaderResource.Tokens(fsSrc), VkPrograms.Units);
             check.Expect(gt.Error == null, $"{g.Label} translates -- {gt.Error}");
             if (gt.Error != null) continue;
             byte[]? vsSpv = VulkanToolchain.Compile(VkBackend.Translate(gt.Vs), g.Label + " vs", ShaderKind.VertexShader, out string ve);

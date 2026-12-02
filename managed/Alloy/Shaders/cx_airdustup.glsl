@@ -1,16 +1,16 @@
 // Lays cx_airdust_cs's air over the drawn world at full resolution:
 //     hdr.rgb = hdr.rgb * keep + lit
+// and writes mist coverage/in-scatter into the reactive mask so FSR/TAA history does not smear against mist.
 // (lit, keep) comes off the four blocks nearest each pixel, each by its bilinear share and by how near the depth its
 // ray was marched at lies to the pixel's own, so the air over a far wall does not haze a pillar in front of it.
 #version 460 core
-layout(local_size_x = 16, local_size_y = 16) in;
 
 #include "cx_defblk.glsl"
+#include "cx_reactive.glsl"
 
+out vec4 frag;
 layout(binding = 7) uniform sampler2D uGbDepth;
-layout(rgba16f, binding = 0) uniform image2D uHdr;
 layout(binding = 8) uniform sampler2D uAirDust;
-uniform int uAirIndoors;
 
 /// The side of the block of the main view one of cx_airdust_cs's rays stands for, pixels: AirScene.DustDiv, defined by
 /// the build; an override built without it takes 4.
@@ -51,21 +51,23 @@ float CxAirUpDepth(ivec2 q)
 
 void main()
 {
-    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
-    if (any(greaterThanEqual(id, uRect.zw))) return;
+    fragReact = 0.0;
+    ivec2 id = ivec2(gl_FragCoord.xy) - uRect.xy;
+    if (any(lessThan(id, ivec2(0))) || any(greaterThanEqual(id, uRect.zw))) discard;
     ivec2 last = textureSize(uAirDust, 0) - 1;
     vec2 u = (vec2(id) - float(CX_AIR_DIV / 2)) / float(CX_AIR_DIV);
     ivec2 b = ivec2(floor(u));
     ivec2 q0 = clamp(b, ivec2(0), last), q1 = clamp(b + 1, ivec2(0), last);
     ivec2 q2 = ivec2(q1.x, q0.y), q3 = ivec2(q0.x, q1.y);
     vec4 t0 = texelFetch(uAirDust, q0, 0), t1 = texelFetch(uAirDust, q2, 0), t2 = texelFetch(uAirDust, q3, 0), t3 = texelFetch(uAirDust, q1, 0);
-    if (min(min(t0.a, t1.a), min(t2.a, t3.a)) >= 1.0) return;
+    if (min(min(t0.a, t1.a), min(t2.a, t3.a)) >= 1.0) discard;
     ivec2 p = id + uRect.xy;
     float z = texelFetch(uGbDepth, p, 0).r;
-    if (uAirIndoors != 0 && z <= 0.0) return;
     vec4 zq = vec4(CxAirUpDepth(q0), CxAirUpDepth(q2), CxAirUpDepth(q3), CxAirUpDepth(q1));
     vec2 g = vec2(CxAirUpSlope(p, ivec2(1, 0), z), CxAirUpSlope(p, ivec2(0, 1), z));
     vec4 air = CxAirUp(z, zq, g, u - vec2(b), t0, t1, t2, t3);
-    vec4 hdr = imageLoad(uHdr, p);
-    imageStore(uHdr, p, vec4(hdr.rgb * air.a + air.rgb, hdr.a));
+    if (air.a >= 0.9995 && dot(air.rgb, air.rgb) <= 1e-8) discard;
+    frag = air;
+    float share = max(1.0 - air.a, max(max(air.r, air.g), air.b));
+    fragReact = CxReactiveAlpha(share);
 }

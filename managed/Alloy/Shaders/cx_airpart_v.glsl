@@ -83,8 +83,8 @@ void main()
     else
     {
         // Billboards (0 = lamp mote, 1 = golden pollen, 2 = downy seed fluff) with energy-conserving angular floor.
-        float minR = camDist * (kind == 1 ? 0.0014 : 0.0016);
-        float effR = min(max(radius, minR), radius * 2.2);
+        float minR = camDist * (kind == 0 ? 0.00095 : (kind == 1 ? 0.0014 : 0.0016));
+        float effR = min(max(radius, minR), radius * (kind == 0 ? 1.8 : 2.2));
         areaScale = (radius * radius) / max(effR * effR, 1e-8);
         world = center + (camRight * corner.x + camUp * corner.y) * effR;
         N = CxSafeNorm(viewDir + 0.35 * (camRight * corner.x + camUp * corner.y), viewDir);
@@ -103,11 +103,13 @@ void main()
     vec3 lit;
     if (kind == 0)
     {
-        // Lamp motes live off local lights; ambient only glints where lamp light actually reaches.
+        // Matte crypt dust specks: softly lit by local lamps and room ambient where light reaches,
+        // compressed under the bloom knee so bright braziers never turn dust into glowing fireflies.
         float lampLum = dot(lamps, vec3(0.2126, 0.7152, 0.0722));
-        float litGate = smoothstep(0.0, 0.06, lampLum);
-        lit = CxAirLit(uAreaAmbient * (0.20 * litGate), lamps * 1.45, 0.0, 1.0);
-        areaScale *= clamp(lampLum * 2.5, 0.0, 1.25);
+        float litGate = smoothstep(0.0, 0.05, lampLum);
+        vec3 rawLit = CxAirLit(uAreaAmbient * (0.35 * litGate), lamps * 0.78, 0.0, 1.0);
+        lit = rawLit / (vec3(1.0) + rawLit * 1.15);
+        areaScale *= clamp(0.28 * litGate + lampLum * 1.40, 0.0, 1.0);
     }
     else if (kind == 3)
     {

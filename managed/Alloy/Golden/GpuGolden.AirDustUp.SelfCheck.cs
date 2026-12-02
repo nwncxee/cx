@@ -15,7 +15,7 @@ internal static partial class GpuGolden
 {
     private static void AirDustUpSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
-        string src = ShaderSource.Get(AirScene.DustUpCs + ".glsl");
+        string src = ShaderSource.Get(AirScene.DustUpFs + ".glsl");
         string fn = Function(src, "vec4 CxAirUp("), edge = Declaration(src, "CX_AIR_EDGE");
         check.Expect(fn.Length > 0 && edge.Length > 0, "air dust up: cx_airdustup declares CxAirUp and CX_AIR_EDGE");
         if (fn.Length == 0 || edge.Length == 0) return;

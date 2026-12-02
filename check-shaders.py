@@ -790,7 +790,7 @@ def programs(g):
         "weather noise tile": (g["cx_wx_noise_c"],),
         "weather ripple tile": (g["cx_wx_ripl_c"],),
         "air dust": (g["cx_airdust_cs"],),
-        "air dust up": (g["cx_airdustup"],),
+        "air dust up": (g["cx_fullscreen_v"], g["cx_airdustup"]),
         "air particles": (g["cx_airpart_v"], g["cx_airpart_f"]),
         "air ribbons": (g["cx_airribbon_v"], g["cx_airribbon_f"]),
     }

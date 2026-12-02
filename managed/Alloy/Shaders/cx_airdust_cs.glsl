@@ -99,13 +99,6 @@ bool CxAirDarkTile(vec2 xy)
     return ((uAirHidden[tc.y] >> tc.x) & 1) != 0;
 }
 
-bool CxAirDeepDark(vec2 xy)
-{
-    return CxAirDarkTile(xy)
-        && CxAirDarkTile(xy + vec2(0.5, 0.0)) && CxAirDarkTile(xy - vec2(0.5, 0.0))
-        && CxAirDarkTile(xy + vec2(0.0, 0.5)) && CxAirDarkTile(xy - vec2(0.0, 0.5));
-}
-
 bool CxAirBlends(vec4 a, vec4 pa, vec4 b, vec4 pb, vec2 d)
 {
     return CxAirJoined(a.x + 0.5 * dot(pa.xy, d), b.x - 0.5 * dot(pb.xy, d), CX_AIR_STEP) || min(a.x, b.x) < CX_AIR_WALL;
@@ -284,11 +277,10 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
     float d = texelFetch(uGbDepth, px + uRect.xy, 0).r;
     outDepth = d;
     bool indoors = uAirSlab.z > 0.5;
-    if (uAirHead.w < 0.5 || (indoors && d <= 0.0)) return vec4(0.0, 0.0, 0.0, 1.0);
+    if (uAirHead.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
 
     vec4 w = uInvVp * vec4(2.0 * (vec2(px) + 0.5) / vec2(uRect.zw) - 1.0, d, 1.0);
     vec3 surf = w.xyz / w.w;
-    if (indoors && CxAirDeepDark(surf.xy)) return vec4(0.0, 0.0, 0.0, 1.0);
     vec3 ray = surf - uEyePos;
     float rayLen = length(ray);
     float len = min(rayLen, CX_AIR_FAR);
@@ -306,6 +298,7 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
     if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
 
     float dl = (t1 - t0) / float(CX_AIR_STEPS), hz = 0.5 * abs(dir.z) * dl, jitter = CxAirJitter(q);
+    float endZ = d > 0.0 ? surf.z : 1e9;
     vec2 tau[CX_AIR_STEPS];
     int first = -1, last = -1;
     float firstFloor = 0.0, lastFloor = 0.0;
@@ -314,7 +307,7 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
         vec2 at = uEyePos.xy + dir.xy * (t0 + dl * (float(k) + jitter));
         float z = uEyePos.z + dir.z * (t0 + dl * (float(k) + 0.5));
         float stepFloor;
-        tau[k] = CxAirAt(vec3(at, z), hz, surf.z, stepFloor) * (CX_AIR_SIGMA * dl);
+        tau[k] = CxAirAt(vec3(at, z), hz, endZ, stepFloor) * (CX_AIR_SIGMA * dl);
         if (tau[k].x + tau[k].y <= 0.0) continue;
         if (first < 0)
         {
@@ -382,12 +375,25 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
             vec2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
             if (all(greaterThanEqual(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0))))
             {
-                float prevD = textureLod(uAirPrevDepth, prevUv, 0.0).r;
-                float rel = abs(prevD - d) / max(max(prevD, d), 1e-6);
-                if (rel < 0.04)
+                ivec2 prevSz = textureSize(uAirPrev, 0);
+                vec2 pCoord = (prevUv * vec2(uRect.zw) - (float(CX_AIR_DIV / 2) + 0.5)) / float(CX_AIR_DIV);
+                ivec2 pb = ivec2(floor(pCoord));
+                vec2 pf = clamp(pCoord - vec2(pb), vec2(0.0), vec2(1.0));
+                ivec2 p0 = clamp(pb, ivec2(0), prevSz - 1);
+                ivec2 p1 = clamp(pb + 1, ivec2(0), prevSz - 1);
+                ivec2 p2 = ivec2(p1.x, p0.y), p3 = ivec2(p0.x, p1.y);
+                vec4 pd = vec4(texelFetch(uAirPrevDepth, p0, 0).r, texelFetch(uAirPrevDepth, p2, 0).r,
+                               texelFetch(uAirPrevDepth, p3, 0).r, texelFetch(uAirPrevDepth, p1, 0).r);
+                vec4 rel = abs(pd - d) / max(max(pd, vec4(d)), vec4(1e-6));
+                vec4 bw = vec4((1.0 - pf.x) * (1.0 - pf.y), pf.x * (1.0 - pf.y),
+                               (1.0 - pf.x) * pf.y, pf.x * pf.y) * step(rel, vec4(0.025));
+                float bsum = bw.x + bw.y + bw.z + bw.w;
+                if (bsum > 1e-4)
                 {
-                    vec4 hist = textureLod(uAirPrev, prevUv, 0.0);
-                    res = mix(res, hist, 0.80);
+                    vec4 hist = (bw.x * texelFetch(uAirPrev, p0, 0) + bw.y * texelFetch(uAirPrev, p2, 0)
+                               + bw.z * texelFetch(uAirPrev, p3, 0) + bw.w * texelFetch(uAirPrev, p1, 0)) / bsum;
+                    float hWeight = 0.55 * bsum * (1.0 - smoothstep(0.03, 0.14, abs(hist.a - res.a)));
+                    res = mix(res, hist, hWeight);
                 }
             }
         }

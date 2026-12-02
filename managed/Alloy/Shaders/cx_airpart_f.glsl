@@ -7,7 +7,6 @@
 
 uniform float uNow;
 uniform int uSoftOn;
-uniform int uIndoors;
 
 in vec2 vUv;
 in vec4 vColor;
@@ -25,14 +24,19 @@ void main()
 
     if (vKind == 0)
     {
-        // Warm defocused bokeh lamp mote with gentle ring halo.
+        // Fine dry dust fleck: slightly irregular, slowly tumbling speck with soft falloff and no bokeh ring.
         if (r2 >= 1.0) discard;
-        float r = sqrt(r2);
-        float core = exp(-r2 * 5.2);
-        float ring = 0.30 * exp(-pow((r - 0.62) * 5.0, 2.0));
-        float edge = 1.0 - smoothstep(0.68, 1.0, r);
-        float twinkle = 0.80 + 0.20 * sin(uNow * 3.1 + vSeed * 23.0);
-        alpha *= (core + ring) * edge * twinkle;
+        float ang = vSeed * 6.2831853 + uNow * (0.25 + 0.30 * fract(vSeed * 7.13));
+        float ca = cos(ang), sa = sin(ang);
+        vec2 p = vec2(ca * vUv.x - sa * vUv.y, sa * vUv.x + ca * vUv.y);
+        float aspect = 1.25 + 0.65 * fract(vSeed * 13.7);
+        vec2 q = vec2(p.x * aspect, p.y);
+        float d2 = dot(q, q);
+        if (d2 >= 1.0) discard;
+        float grain = 0.88 + 0.12 * sin(atan(q.y, q.x) * 3.0 + vSeed * 19.0);
+        float fleck = exp(-d2 * 3.8) * (1.0 - smoothstep(0.55, 1.0, sqrt(d2))) * grain;
+        float tumble = 0.72 + 0.28 * sin(uNow * 0.75 + vSeed * 29.0);
+        alpha *= fleck * tumble;
     }
     else if (vKind == 1)
     {
@@ -83,10 +87,7 @@ void main()
 
     if (uSoftOn != 0)
     {
-        vec2 depthUv = gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0));
-        float rawD = texture(uSceneDepth, depthUv).r;
-        if (uIndoors != 0 && rawD <= 0.0) discard;
-        float sceneZ = CxDepthViewZ(rawD, uProj);
+        float sceneZ = CxSceneViewZ(gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0)));
         float gap = sceneZ - vViewZ;
         float range = vKind == 3 ? 0.08 : 0.30;
         float soft = clamp(gap / range, 0.0, 1.0);

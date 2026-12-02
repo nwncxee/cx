@@ -15,8 +15,8 @@ internal static partial class AirScene
     /// <summary>The stage that marches the dust and the mist, one ray a block of the main view.</summary>
     internal const string ShdCs = "cx_airdust_cs";
 
-    /// <summary>The stage that lays the marched air over the lit frame at full resolution.</summary>
-    internal const string DustUpCs = "cx_airdustup";
+    /// <summary>The fullscreen fragment stage that lays marched air over the lit frame and writes its reactive coverage.</summary>
+    internal const string DustUpFs = "cx_airdustup";
 
     /// <summary>The side of the block of the main view one ray of the dust stage stands for, pixels (both stages' <c>CX_AIR_DIV</c>).</summary>
     internal const int DustDiv = 4;

@@ -22,6 +22,7 @@ internal static class AirWindCraftApprovedExamples
         WindWaveBreathing(check);
         NearestLampsSelected(check);
         InteriorWallAndVoidContainment(check);
+        InteriorVolumetricFogAndReactiveContracts(check);
         AllFiveParticleKinds(check);
         RibbonsSlopeAndWalls(check);
         NoiseRg8AndFlowPack(check);
@@ -115,17 +116,37 @@ internal static class AirWindCraftApprovedExamples
             $"interior wall cell has zero dust ({wallDust:F4}) while adjacent floor has dust ({floorDust:F4})");
     }
 
+    private static void InteriorVolumetricFogAndReactiveContracts(Checker check)
+    {
+        string partFs = ShaderSource.Get(AirScene.PartFs + ".glsl");
+        check.Expect(!partFs.Contains("rawD <= 0.0", StringComparison.Ordinal),
+            "interior dust motes do not discard against bare-sky volumetric fog depth");
+        string upFs = ShaderSource.Get(AirScene.DustUpFs + ".glsl");
+        check.Expect(upFs.Contains("out float fragReact;", StringComparison.Ordinal)
+                  && upFs.Contains("CxReactiveAlpha", StringComparison.Ordinal)
+                  && upFs.Contains("fragReact", StringComparison.Ordinal)
+                  && !upFs.Contains("uAirIndoors", StringComparison.Ordinal),
+            "dust upsample writes FSR reactive coverage and does not cull against interior volumetric fog depth");
+    }
+
     private static void AllFiveParticleKinds(Checker check)
     {
-        // Indoor crypt with lamp -> kind 0 (motes)
+        // Indoor crypt with lamp -> kind 0 (fine matte dust specks, not glowing yellow fireflies)
         EnterWith(Crypt, Room(), 0f, night: false, trunks: false, lamp: true);
         Go(1.5f, Vector2.Zero);
         Span<AirPartRec> buf = stackalloc AirPartRec[AirScene.MaxPackedParts];
         int nCrypt = AirScene.PackAllParticles(buf);
-        bool hasMote = false;
+        bool hasMote = false, fineDust = true, neutralTint = true;
         for (int i = 0; i < nCrypt; i++)
-            if ((int)MathF.Round(buf[i].VelKind.W) == 0) hasMote = true;
-        check.Expect(hasMote, $"crypt lamp packs kind 0 motes (packed {nCrypt})");
+            if ((int)MathF.Round(buf[i].VelKind.W) == 0)
+            {
+                hasMote = true;
+                if (buf[i].PosSize.W > 0.025f) fineDust = false;
+                Vector4 t = buf[i].TintAlpha;
+                if (t.X > 0.82f || MathF.Abs(t.X - t.Z) > 0.14f) neutralTint = false;
+            }
+        check.Expect(hasMote && fineDust && neutralTint,
+            $"crypt lamp packs kind 0 fine neutral dust specks (packed={nCrypt}, fine={fineDust}, neutral={neutralTint})");
 
         // Windy meadow + grove -> kind 1 (pollen), 2 (fluff), 3 (leaves + skitter), 4 (spindrift)
         List<Tile> field = Flat();

@@ -38,7 +38,7 @@ internal static partial class AirScene
         float q = QualityScale;
         int n = 0;
 
-        // 0: Warm bokeh lamp motes
+        // 0: Fine matte lamp dust specks
         if (Floats)
         {
             AirMotes m = s.Motes;
@@ -52,11 +52,13 @@ internal static partial class AirScene
                 float glow = Math.Clamp(MathF.Min((m.Clock - m.Born[i]) / MoteFadeIn, edge), 0f, 1f);
                 if (glow <= 0.005f) continue;
                 float seed = Hash((uint)i * 0x9E3779B1u ^ 0x4B1C3u, 0);
+                float tone = Hash((uint)i * 0x9E3779B1u ^ 0x4B1C3u, 1);
+                Vector3 tint = Vector3.Lerp(new Vector3(0.68f, 0.68f, 0.66f), new Vector3(0.78f, 0.74f, 0.68f), tone);
                 into[n++] = new AirPartRec
                 {
-                    PosSize = new Vector4(m.Pos[i], 0.026f + 0.024f * seed),
+                    PosSize = new Vector4(m.Pos[i], 0.008f + 0.015f * seed * seed),
                     VelKind = new Vector4(m.Vel[i] + m.Kick[i], 0f),
-                    TintAlpha = new Vector4(1.0f, 0.90f, 0.72f, (0.28f + 0.24f * seed) * glow),
+                    TintAlpha = new Vector4(tint, (0.24f + 0.22f * seed) * glow),
                     RotPhase = new Vector4(0f, 0f, seed, m.LampReach[l]),
                 };
             }

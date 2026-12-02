@@ -12,7 +12,6 @@ public sealed unsafe partial class AlloyRenderer
         (string Resref, string? Define, string Label)[] stages =
         [
             (AirScene.ShdCs, VkAirDiv, "golden air dust"),
-            (AirScene.DustUpCs, VkAirDiv, "golden air dust up"),
         ];
         foreach ((string resref, string? define, string label) in stages)
         {
@@ -20,11 +19,12 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(st != null, $"the {label} stage did not build (logged above)");
             if (st != null) vk.Destroy(st.Pipe);
         }
-        foreach ((string vs, string fs, string label) in (ReadOnlySpan<(string, string, string)>)
-                 [(AirScene.PartVs, AirScene.PartFs, "golden air particles"),
-                  (AirScene.RibbonVs, AirScene.RibbonFs, "golden air ribbons")])
+        foreach ((string vs, string fs, string? define, string label) in (ReadOnlySpan<(string, string, string?, string)>)
+                 [(AirScene.PartVs, AirScene.PartFs, null, "golden air particles"),
+                  (AirScene.RibbonVs, AirScene.RibbonFs, null, "golden air ribbons"),
+                  ("cx_fullscreen_v", AirScene.DustUpFs, VkAirDiv, "golden air dust up")])
         {
-            check.Expect(VkAirGfxBuildCheck(vk, vs, fs, label, log), $"the {label} program did not build (logged above)");
+            check.Expect(VkAirGfxBuildCheck(vk, vs, fs, label, log, define), $"the {label} program did not build (logged above)");
         }
     }
 }

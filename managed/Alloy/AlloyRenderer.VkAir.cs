@@ -33,10 +33,12 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public BufferId Def;
-        public VkDefStage? Dust, DustUp;
+        public VkDefStage? Dust;
+        public VkProg? DustUpProg;
+        public PipelineId DustUpPipe;
         public bool DustFailed;
         public int PrevVpLoc = -1, AirFrameLoc = -1, AirHistValidLoc = -1, AirWindDirLoc = -1, DustLocalMediaLoc = -1;
-        public int AirHiddenLoc = -1, AirTilesLoc = -1, DustUpIndoorsLoc = -1;
+        public int AirHiddenLoc = -1, AirTilesLoc = -1;
         public BufferId Air;
         public readonly byte[] AirBytes = new byte[GroundMist.PackedBytes];
         public int AirGen = int.MinValue;
@@ -100,6 +102,24 @@ public sealed unsafe partial class AlloyRenderer
 
         if (!dust && ribbonCount == 0 && partCount == 0) return true;
 
+        VkCopyDepth(cl, c);
+        ImageId depthTex = !c.DepthRead.IsNull ? c.DepthRead : c.Depth;
+        if (!c.DepthRead.IsNull) cl.ReadImages([c.DepthRead]);
+
+        if (ribbonCount > 0)
+        {
+            ReadOnlySpan<byte> rBytes = MemoryMarshal.AsBytes(s.RibbonData.AsSpan(0, ribbonCount * AirScene.RibbonSegs));
+            if (!HeldBuffer.Doubled(vk, ref s.Ribbons.Buf, ref s.Ribbons.Cap, Math.Max(rBytes.Length, 64), BufferUse.Storage, MemoryKind.Upload, "vk air ribbons"))
+                ribbonCount = 0;
+            else cl.UpdateBuffer(s.Ribbons.Buf, 0, rBytes);
+        }
+        if (partCount > 0)
+        {
+            ReadOnlySpan<byte> pBytes = MemoryMarshal.AsBytes(s.PartData.AsSpan(0, partCount));
+            if (!HeldBuffer.Doubled(vk, ref s.Parts.Buf, ref s.Parts.Cap, Math.Max(pBytes.Length, 64), BufferUse.Storage, MemoryKind.Upload, "vk air particles"))
+                partCount = 0;
+            else cl.UpdateBuffer(s.Parts.Buf, 0, pBytes);
+        }
         if (dust)
         {
             int lights = VkDeferredLights().IsNull ? 0 : AlloyLights.UploadedLights;
@@ -120,16 +140,6 @@ public sealed unsafe partial class AlloyRenderer
             MemoryMarshal.Write(blkBytes, in blk);
             cl.UpdateBuffer(s.Def, 0, blkBytes);
 
-            int arena0 = c.ArenaUsed, pass = -1;
-            Vector2 wdir = AirScene.WindDir.LengthSquared() > 1e-4f ? AirScene.WindDir : Vector2.UnitX;
-            var windDir = new Vector4(wdir.X, wdir.Y, AirScene.WindSpeed, AirScene.GustUniform.W);
-            if (!VkAirDustBlocks(s, s.Dust!, in s.PrevVp, windDir, viewport, near, far, out int looseDust, ref pass)
-                || !VkAirDustBlocks(s, s.DustUp!, in s.PrevVp, windDir, viewport, near, far, out int looseDustUp, ref pass))
-                return false;
-
-            int len = (c.ArenaUsed - arena0 + 3) & ~3;
-            if (len > 0) cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
-
             int air = GroundMist.Pack(ref s.AirGen, s.AirBytes);
             if (air > 0) cl.UpdateBuffer(s.Air, 0, s.AirBytes.AsSpan(0, air));
             else
@@ -137,75 +147,71 @@ public sealed unsafe partial class AlloyRenderer
                 GroundMist.PackWind(s.AirBytes);
                 cl.UpdateBuffer(s.Air, GroundMist.WindAt, s.AirBytes.AsSpan(GroundMist.WindAt, 16));
             }
+        }
 
-            int cur = s.DustPing, prev = 1 - cur;
+        int arena0 = c.ArenaUsed, pass = -1, looseDust = -1;
+        if (dust)
+        {
+            Vector2 wdir = AirScene.WindDir.LengthSquared() > 1e-4f ? AirScene.WindDir : Vector2.UnitX;
+            var windDir = new Vector4(wdir.X, wdir.Y, AirScene.WindSpeed, AirScene.GustUniform.W);
+            if (!VkAirDustBlocks(s, s.Dust!, in s.PrevVp, windDir, viewport, near, far, out looseDust, ref pass))
+                return false;
+        }
+
+        int cur = s.DustPing, prev = 1 - cur;
+        s.Side ??= new CommandList("vulkan air", 1 << 12, log);
+        CommandList side = s.Side;
+        side.Reset();
+        side.SetViewport(0, 0, w, h);
+        bool drew = false;
+        if (dust)
+        {
+            side.SetPipeline(s.DustUpPipe);
+            VkAirBindDustUp(side, s, c, s.DustUpProg!, cur, depthTex);
+            side.Draw(3);
+            drew = true;
+        }
+        if (ribbonCount > 0)
+        {
+            drew |= VkAirDrawGfx(side, s.Ribbons, c, SsboSlots.AirRibbons, in view, in proj, viewport, near, far, ref pass,
+                                 AirScene.RibbonSegs * 2, ribbonCount);
+        }
+        if (partCount > 0)
+        {
+            drew |= VkAirDrawGfx(side, s.Parts, c, SsboSlots.AirParts, in view, in proj, viewport, near, far, ref pass,
+                                 4, partCount);
+        }
+        int len = (c.ArenaUsed - arena0 + 3) & ~3;
+        if (len > 0) cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
+
+        if (dust)
+        {
             cl.BeginLabel("air dust"u8);
             cl.SetPipeline(s.Dust!.Pipe);
-            VkAirBindCompute(cl, s, c, s.Dust, s.DustLo[cur], s.DustDepth[cur], cur, prev, looseDust, pass);
+            VkAirBindCompute(cl, s, c, s.Dust, s.DustLo[cur], s.DustDepth[cur], depthTex, prev, looseDust, pass);
             cl.Dispatch((s.DustW + VkDefGroup - 1) / VkDefGroup, (s.DustH + VkDefGroup - 1) / VkDefGroup);
-            cl.BeginLabel("air dust up"u8);
-            cl.SetPipeline(s.DustUp!.Pipe);
-            VkAirBindCompute(cl, s, c, s.DustUp, c.Hdr, default, cur, prev, looseDustUp, pass);
-            cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
             cl.EndLabel();
-            cl.EndLabel();
+        }
 
+        if (drew)
+        {
+            cl.BeginLabel("air gfx"u8);
+            if (dust) cl.ReadImages(c.DepthRead.IsNull ? [s.DustLo[cur], depthTex] : [s.DustLo[cur]]);
+            ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
+            var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+            VkFlushPass(cl, side, c.ArenaUsed, new RenderPassDesc(colors, depth), writesDepth: false);
+            cl.EndLabel();
+        }
+
+        if (dust)
+        {
             s.DustPing = prev;
             s.DustHistValid = true;
             s.DustFrame++;
-            s.PrevVp = vpClean;
+            s.PrevVp = vp;
             s.PrevEye = eye;
+            VkAirMark();
         }
-
-        if (ribbonCount > 0 || partCount > 0)
-        {
-            if (ribbonCount > 0)
-            {
-                ReadOnlySpan<byte> rBytes = MemoryMarshal.AsBytes(s.RibbonData.AsSpan(0, ribbonCount * AirScene.RibbonSegs));
-                if (!HeldBuffer.Doubled(vk, ref s.Ribbons.Buf, ref s.Ribbons.Cap, Math.Max(rBytes.Length, 64), BufferUse.Storage, MemoryKind.Upload, "vk air ribbons"))
-                    ribbonCount = 0;
-                else cl.UpdateBuffer(s.Ribbons.Buf, 0, rBytes);
-            }
-            if (partCount > 0)
-            {
-                ReadOnlySpan<byte> pBytes = MemoryMarshal.AsBytes(s.PartData.AsSpan(0, partCount));
-                if (!HeldBuffer.Doubled(vk, ref s.Parts.Buf, ref s.Parts.Cap, Math.Max(pBytes.Length, 64), BufferUse.Storage, MemoryKind.Upload, "vk air particles"))
-                    partCount = 0;
-                else cl.UpdateBuffer(s.Parts.Buf, 0, pBytes);
-            }
-        }
-
-        if (ribbonCount > 0 || partCount > 0)
-        {
-            cl.BeginLabel("air gfx"u8);
-            VkCopyDepth(cl, c);
-            if (!c.DepthRead.IsNull) cl.ReadImages([c.DepthRead]);
-            s.Side ??= new CommandList("vulkan air", 1 << 12, log);
-            CommandList side = s.Side;
-            side.Reset();
-            int arena0 = c.ArenaUsed, pass = -1;
-            side.SetViewport(0, 0, w, h);
-            bool drew = false;
-            if (ribbonCount > 0)
-            {
-                drew |= VkAirDrawGfx(side, s.Ribbons, c, SsboSlots.AirRibbons, in view, in proj, viewport, near, far, ref pass,
-                                     AirScene.RibbonSegs * 2, ribbonCount);
-            }
-            if (partCount > 0)
-            {
-                drew |= VkAirDrawGfx(side, s.Parts, c, SsboSlots.AirParts, in view, in proj, viewport, near, far, ref pass,
-                                     4, partCount);
-            }
-            if (drew)
-            {
-                ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
-                var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
-                VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: false);
-            }
-            cl.EndLabel();
-        }
-
-        if (dust) VkAirMark();
         return true;
     }
 
@@ -215,7 +221,25 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dust == null)
         {
             s.Dust = VkDefBuild(vk, AirScene.ShdCs, VkAirDiv, "vk air dust", log);
-            s.DustUp = VkDefBuild(vk, AirScene.DustUpCs, VkAirDiv, "vk air dust up", log);
+            s.DustUpProg = VkAirBuildGfx(vk, "cx_fullscreen_v", AirScene.DustUpFs, "vk air dust up", log, VkAirDiv);
+            if (s.DustUpProg is VkProg up)
+            {
+                var d = new PipelineDesc
+                {
+                    Vs = up.Vs, Fs = up.Fs, Topo = Topology.Triangles,
+                    Raster = new RasterState(CullMode.None),
+                    Depth = new DepthState(false, false),
+                    Label = "vk air dust up",
+                };
+                d.Targets.ColorCount = 2;
+                d.Targets.Colors[0] = Format.Rgba16F;
+                d.Targets.Colors[1] = Format.R8;
+                d.Targets.Depth = Format.D32F;
+                d.Targets.Samples = 1;
+                d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.SrcAlpha, BlendFactor.Zero, BlendFactor.One);
+                d.Blend[1] = ReactiveBlend(up);
+                s.DustUpPipe = vk.CreatePipeline(in d);
+            }
             if (s.Dust != null)
             {
                 LooseBlock.Resolve(s.Dust.Names, () =>
@@ -227,13 +251,6 @@ public sealed unsafe partial class AlloyRenderer
                     s.DustLocalMediaLoc = LooseBlock.Loc("uLocalMedia");
                     s.AirHiddenLoc = LooseBlock.Loc("uAirHidden");
                     s.AirTilesLoc = LooseBlock.Loc("uAirTiles");
-                });
-            }
-            if (s.DustUp != null)
-            {
-                LooseBlock.Resolve(s.DustUp.Names, () =>
-                {
-                    s.DustUpIndoorsLoc = LooseBlock.Loc("uAirIndoors");
                 });
             }
             s.Air = vk.CreateBuffer(new BufferDesc(GroundMist.PackedBytes, BufferUse.Storage, MemoryKind.Device, "vk air field"));
@@ -258,10 +275,12 @@ public sealed unsafe partial class AlloyRenderer
             s.DustPing = 0;
             s.DustHistValid = false;
         }
-        if (s.Dust != null && s.DustUp != null && !s.Air.IsNull
+        if (s.Dust != null && s.DustUpProg != null && !s.DustUpPipe.IsNull && !s.Air.IsNull
             && !s.DustLo[0].IsNull && !s.DustLo[1].IsNull && !s.DustDepth[0].IsNull && !s.DustDepth[1].IsNull
             && !s.AirNoise.IsNull && !s.AirNoiseSamp.IsNull) return true;
-        s.Dust = s.DustUp = null;
+        s.Dust = null;
+        s.DustUpProg = null;
+        s.DustUpPipe = default;
         s.DustFailed = true;
         log.Always("AlloyRenderer: the air's dust stages did NOT build (logged above) -- no dust shows on this device");
         return false;
@@ -310,17 +329,19 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
-    private static VkProg? VkAirBuildGfx(VkBackend vk, string vs, string fs, string label, ExtenderLog log)
+    private static VkProg? VkAirBuildGfx(VkBackend vk, string vs, string fs, string label, ExtenderLog log, string? fsDefine = null)
     {
+        string fsSrc = ShaderSource.Get(fs + ".glsl");
+        if (fsDefine != null) fsSrc = ShaderStages.WithDefine(fsSrc, fsDefine);
         VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(vs + ".glsl")),
-                                               ShaderResource.Tokens(ShaderSource.Get(fs + ".glsl")), VkPrograms.Units);
+                                               ShaderResource.Tokens(fsSrc), VkPrograms.Units);
         return VkBuild(vk, t, label, false, log);
     }
 
     /// <summary>Device check helper for golden verification: builds an air graphics program and destroys it cleanly.</summary>
-    internal static bool VkAirGfxBuildCheck(VkBackend vk, string vs, string fs, string label, ExtenderLog log)
+    internal static bool VkAirGfxBuildCheck(VkBackend vk, string vs, string fs, string label, ExtenderLog log, string? fsDefine = null)
     {
-        VkProg? p = VkAirBuildGfx(vk, vs, fs, label, log);
+        VkProg? p = VkAirBuildGfx(vk, vs, fs, label, log, fsDefine);
         if (p == null) return false;
         vk.Destroy(p.Vs);
         vk.Destroy(p.Fs);
@@ -372,20 +393,13 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(st.L.LmMovers, LightmapBake.MoverMode);
             if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
             LooseBlock.Set(st.L.SunMedia, 1f);
-            if (st == s.Dust)
-            {
-                LooseBlock.Set(s.DustLocalMediaLoc, 1f);
-                LooseBlock.Set(s.PrevVpLoc, in prevVp);
-                LooseBlock.Set(s.AirFrameLoc, s.DustFrame);
-                LooseBlock.Set(s.AirHistValidLoc, s.DustHistValid ? 1 : 0);
-                LooseBlock.Set(s.AirWindDirLoc, in windDir);
-                LooseBlock.SetEach(s.AirHiddenLoc, AirScene.DarkRows);
-                LooseBlock.Set(s.AirTilesLoc, AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0);
-            }
-            else if (st == s.DustUp)
-            {
-                LooseBlock.Set(s.DustUpIndoorsLoc, AirScene.Indoors ? 1 : 0);
-            }
+            LooseBlock.Set(s.DustLocalMediaLoc, 1f);
+            LooseBlock.Set(s.PrevVpLoc, in prevVp);
+            LooseBlock.Set(s.AirFrameLoc, s.DustFrame);
+            LooseBlock.Set(s.AirHistValidLoc, s.DustHistValid ? 1 : 0);
+            LooseBlock.Set(s.AirWindDirLoc, in windDir);
+            LooseBlock.SetEach(s.AirHiddenLoc, AirScene.DarkRows);
+            LooseBlock.Set(s.AirTilesLoc, AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0);
         }
         finally { LooseBlock.EndCapture(); }
         loose = VkArena(st.Block);
@@ -393,8 +407,38 @@ public sealed unsafe partial class AlloyRenderer
         return loose >= 0 && pass >= 0;
     }
 
+    private static void VkAirBindDustUp(CommandList side, VkAirState s, VkColourState c, VkProg p, int cur, ImageId depthTex)
+    {
+        Span<BufferBinding> ubo = stackalloc BufferBinding[4];
+        Span<BufferBinding> ssbo = stackalloc BufferBinding[4];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[8];
+        int nu = 0, ns = 0, nt = 0;
+        foreach (VkOpaque o in p.Opaques)
+        {
+            if (o.Set != 0) continue;
+            switch (o.Kind)
+            {
+                case VkBindKind.UniformBlock:
+                    ubo[nu++] = o.Binding == UboSlots.Deferred
+                        ? new BufferBinding(o.Binding, s.Def)
+                        : new BufferBinding(o.Binding, c.ZeroUbo);
+                    break;
+                case VkBindKind.StorageBlock:
+                    ssbo[ns++] = new BufferBinding(o.Binding, c.ZeroSsbo);
+                    break;
+                default:
+                    sampled[nt++] = o.Name == "uAirDust" ? new ImageBinding(o.Binding, s.DustLo[cur], c.Raw)
+                                 : (o.Name == "uGbDepth" || o.Binding == TextureSlots.GbufDepth) ? new ImageBinding(o.Binding, depthTex, c.Raw)
+                                 : VkSampled(o, c, 0);
+                    break;
+            }
+        }
+        VkBindTally.Count(VkBindBy.Post);
+        side.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], default));
+    }
+
     private static void VkAirBindCompute(CommandList cl, VkAirState s, VkColourState c, VkDefStage st, ImageId img0, ImageId img1,
-                                         int cur, int prev, int loose, int pass)
+                                         ImageId depthTex, int prev, int loose, int pass)
     {
         BufferId lights = VkDeferredLights();
         Span<BufferBinding> ubo = stackalloc BufferBinding[8];
@@ -427,11 +471,10 @@ public sealed unsafe partial class AlloyRenderer
                     images[ni++] = new ImageBinding(o.Binding, o.Binding == 0 ? img0 : img1, default, 0);
                     break;
                 default:
-                    sampled[nt++] = o.Name == "uAirDust" ? new ImageBinding(o.Binding, s.DustLo[cur])
-                                 : o.Name == "uAirPrev" ? new ImageBinding(o.Binding, s.DustHistValid ? s.DustLo[prev] : c.Tex2D, c.Linear)
+                    sampled[nt++] = o.Name == "uAirPrev" ? new ImageBinding(o.Binding, s.DustHistValid ? s.DustLo[prev] : c.Tex2D, c.Raw)
                                  : o.Name == "uAirPrevDepth" ? new ImageBinding(o.Binding, s.DustHistValid ? s.DustDepth[prev] : c.DepthRead, c.Raw)
                                  : o.Name == "uAirNoise" ? new ImageBinding(o.Binding, s.AirNoise, s.AirNoiseSamp)
-                                 : o.Binding == TextureSlots.GbufDepth ? new ImageBinding(o.Binding, c.Depth)
+                                 : o.Binding == TextureSlots.GbufDepth ? new ImageBinding(o.Binding, depthTex)
                                  : VkSampled(o, c, 0);
                     break;
             }
