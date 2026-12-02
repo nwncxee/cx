@@ -247,22 +247,13 @@ public static class FrameZones
 
     /// <summary>Which row this thread's brackets land in. Thread-static and zero by default, so the game
     /// thread needs no call and <see cref="Add"/> stays two array writes.</summary>
-    [ThreadStatic] private static int _row;
-
     /// <summary>Attribute this thread's brackets to <paramref name="row"/> from now on. Called once, by the
     /// thread itself, as the first thing it does -- a row claimed from another thread would set that
     /// thread's.</summary>
-    public static void UseRow(int row) => _row = (uint)row < Rows ? row : RowGame;
+    public static void UseRow(int row) => RustHost.FzUseRow(row);
 
     /// <summary>The row the calling thread accumulates into.</summary>
-    public static int CurrentRow => _row;
-
-    private static readonly long[] _frame = new long[Rows * N];    // this frame's ticks, per row per zone
-    private static readonly long[] _sum = new long[Rows * N];      // the period's
-    private static readonly long[] _worst = new long[Rows * N];    // ...and the worst single frame's, snapshotted
-    private static readonly long[] _worstDrew = new long[Rows * N]; // ...and the worst that reached the scene render
-    private static long _dtSum, _dtWorst, _dtWorstDrew;
-    private static int _frames;
+    public static int CurrentRow => RustHost.FzCurrentRow();
 
     /// <summary>The HITCH LEDGER: frames past the 60Hz budget but short of a load stall -- the stutter a player
     /// feels while turning or walking -- summed separately, so the hitch row minus the average row names what a
@@ -311,73 +302,39 @@ public static class FrameZones
         VisRebuild,
         Count,
     }
-    private const int NE = (int)Ev.Count;
-    private static readonly int[] _ev = new int[NE];
-    private static readonly long[] _evSum = new long[NE], _evHitch = new long[NE];
-    private static readonly long[] _hitch = new long[Rows * N];
-    private static long _dtHitch, _dtNoStall;
-    private static int _hitchN, _framesNoStall;
     /// <summary>A hitch is a rendered frame longer than <see cref="HitchFactor"/> times the PREVIOUS period's
     /// mean frame (bootstrapped at the 60Hz budget) and short of a load stall. Relative on purpose: a plaza at
     /// 10ms dips to 14ms and a fixed 16.7 would report no hitch at all, and a weaker PC needs no retuning.</summary>
     public const float HitchFactor = 1.5f, StallMs = 100f;
-    private static float _hitchMs = 16.7f;
 
-    /// <summary>Count an event this frame. Hot: one array add.</summary>
-    public static void Count(Ev e, int n = 1) => _ev[(int)e] += n;
+    /// <summary>Count an event this frame.</summary>
+    public static void Count(Ev e, int n = 1) => RustHost.FzCount((int)e, n);
 
     /// <summary>Ticks this zone has accumulated so far THIS frame ON THIS THREAD -- the value a parent
     /// bracket samples before and after its child so it can subtract it. Per row, because a parent must
     /// subtract the child IT contains and not one another thread opened at the same moment.</summary>
-    public static long Ticks(Zone z) => _frame[_row * N + (int)z];
+    public static long Ticks(Zone z) => RustHost.FzTicks((int)z);
 
-    public static long Now => Stopwatch.GetTimestamp();
+    public static long Now => RustHost.FzNow();
 
     /// <summary>Every top-level zone's ticks this frame ON THIS THREAD, for a bracket that must subtract the
     /// ones it contains.</summary>
-    public static long TopLevelTicks()
-    {
-        long s = 0;
-        int b = _row * N;
-        for (int i = 0; i < (int)Zone.Nested; i++) s += _frame[b + i];
-        return s;
-    }
+    public static long TopLevelTicks() => RustHost.FzTopLevelTicks();
 
     /// <summary>Close a bracket opened at <paramref name="t0"/>, optionally minus ticks a nested bracket already
     /// claimed. Never accumulates negative: a child measured across a boundary this parent did not span would
     /// otherwise credit the parent time it did not spend.</summary>
-    public static void Add(Zone z, long t0, long minus = 0)
-    {
-        long dt = Stopwatch.GetTimestamp() - t0 - minus;
-        if (dt > 0) _frame[_row * N + (int)z] += dt;
-    }
+    public static void Add(Zone z, long t0, long minus = 0) => RustHost.FzAdd((int)z, t0, minus);
 
     /// <summary>Close a bracket taken on 1-in-<paramref name="every"/> iterations of a walk, credited times
     /// <paramref name="every"/>. Timestamping every part of a 14k walk would cost more than the half being
     /// measured, so the sample is the instrument.</summary>
-    public static void AddSampled(Zone z, long t0, int every)
-    {
-        long dt = Stopwatch.GetTimestamp() - t0;
-        if (dt > 0) _frame[_row * N + (int)z] += dt * every;
-    }
+    public static void AddSampled(Zone z, long t0, int every) => RustHost.FzAddSampled((int)z, t0, every);
 
     /// <summary>Drop this frame's brackets without folding them into the period -- the loading-screen and
     /// main-menu case. Without it the first in-module frame after a menu would carry the menu's ticks.
     /// Every row: a discarded frame discards the renderer's half too.</summary>
-    public static void Discard() { Array.Clear(_frame, 0, Rows * N); ReadSched(); Array.Copy(_scNow, _scLast, (int)Sc.Count); }
-
-    /// <summary>Did this frame reach the scene render at all? A frame with every renderer zone at zero spent
-    /// its time somewhere no bracket here can see -- in practice engine asset loading.
-    /// <para>Every row, not the game thread's: with a render thread live the renderer's zones are row 1, and
-    /// asking row 0 alone would call every drawn frame a stall.</para></summary>
-    private static bool Drew()
-    {
-        for (int r = 0; r < Rows; r++)
-            for (int i = 0; i < (int)Zone.Nested; i++)
-                if (i != (int)Zone.Ui && i != (int)Zone.Present && i < (int)Zone.Net && _frame[r * N + i] != 0)
-                    return true;
-        return false;
-    }
+    public static void Discard() { RustHost.FzDiscard(); ReadSched(); Array.Copy(_scNow, _scLast, (int)Sc.Count); }
 
     /// <summary>The SCHEDULER column: what the main thread got from the kernel this frame, which separates a slow
     /// thread from a slow zone. cpu ≈ wall with no switches = the core itself was slow (SMT sibling, frequency,
@@ -567,92 +524,56 @@ public static class FrameZones
     /// hitch row's average blurs away. Row 0 only, deliberately: blame answers "where did the GAME thread's frame
     /// go", and a render thread's spike reaches that frame through the publish wait, i.e. row 0's <c>Seam</c>.</summary>
     private static readonly long[] _mean = new long[N];
-    private static readonly int[] _blame = new int[(int)Zone.Nested + 1];
-    private static void Blame()
-    {
-        long total = 0, best = 0; int who = (int)Zone.Nested;
-        for (int i = 0; i < (int)Zone.Nested; i++)
-        {
-            long x = _frame[i] - _mean[i];
-            if (x <= 0) continue;
-            total += x;
-            if (x > best) { best = x; who = i; }
-        }
-        _blame[best * 2 > total ? who : (int)Zone.Nested]++;
-    }
-
     /// <summary>The frame boundary: fold this frame into the period, keep it if it is the worst one, and
     /// reset. <paramref name="dt"/> is the present-to-present time the zones are measured against.</summary>
     public static void EndFrame(long dt)
     {
-        _dtSum += dt; _frames++;
-        double msNow = dt * 1000.0 / Stopwatch.Frequency;
-        if (msNow <= StallMs) { _dtNoStall += dt; _framesNoStall++; }
-        if (dt > _dtWorst) { _dtWorst = dt; Array.Copy(_frame, _worst, Rows * N); }
-        if (dt > _dtWorstDrew && Drew()) { _dtWorstDrew = dt; Array.Copy(_frame, _worstDrew, Rows * N); }
-        if (_enrollMarked && _enrollN < _enrollTicks.Length) _enrollTicks[_enrollN++] = _frame[(int)Zone.Enroll];
-        _enrollMarked = false;
-        double ms = dt * 1000.0 / Stopwatch.Frequency;
-        bool hitch = ms > _hitchMs && ms <= StallMs && Drew();
-        if (hitch) { _hitchN++; _dtHitch += dt; Blame(); }
+        bool hitch = RustHost.FzEndFrame(dt, Stopwatch.Frequency);
         Sched(dt, hitch);
-        for (int i = 0; i < Rows * N; i++) { _sum[i] += _frame[i]; if (hitch) _hitch[i] += _frame[i]; _frame[i] = 0; }
-        for (int e = 0; e < NE; e++) { _evSum[e] += _ev[e]; if (hitch) _evHitch[e] += _ev[e]; _ev[e] = 0; }
     }
 
     /// <summary>The hitch row and the event columns; resets both.</summary>
-    private static string HitchLine()
+    private static string HitchLine(in FzSnapshotData snap)
     {
-        int frames = Math.Max(_frames, 1);
+        int frames = Math.Max(snap.Frames, 1);
         var sb = new System.Text.StringBuilder();
-        if (_hitchN == 0) sb.Append(" || hitch: none");
+        if (snap.HitchN == 0) sb.Append(" || hitch: none");
         else
         {
-            sb.Append($" || hitch {_hitchN} frames (over {_hitchMs:F1}ms, under {StallMs:F0}ms, rendered) ").Append(Row(_hitch, _dtHitch, _hitchN));
+            sb.Append($" || hitch {snap.HitchN} frames (over {snap.HitchMs:F1}ms, under {StallMs:F0}ms, rendered) ").Append(Row(snap.Hitch, snap.DtHitch, snap.HitchN));
         }
         // From the frames under the stall cap: one 1,7s transition frame in a period would otherwise lift the
         // next period's threshold past every hitch in it -- and transitions are where the stutter is looked for.
-        if (_hitchN > 0)
+        if (snap.HitchN > 0)
         {
             sb.Append(" || blame:");
             for (int i = 0; i <= (int)Zone.Nested; i++)
-                if (_blame[i] > 0) sb.Append(i == (int)Zone.Nested ? $" diffuse {_blame[i]}" : $" {(Zone)i} {_blame[i]}");
+                if (snap.Blame[i] > 0) sb.Append(i == (int)Zone.Nested ? $" diffuse {snap.Blame[i]}" : $" {(Zone)i} {snap.Blame[i]}");
         }
         double usAll = _wallAll * 1e6 / Stopwatch.Frequency, usHitch = _wallHitch * 1e6 / Stopwatch.Frequency;
         if (_wallAll > 0)
             sb.Append($" || sched all|hitch: cpu {100 * _scAll[0] / Math.Max(usAll, 1):F0}%|{100 * _scHitch[0] / Math.Max(usHitch, 1):F0}%")
               .Append($" (sys {100 * _scAll[5] / Math.Max(usAll, 1):F0}%|{100 * _scHitch[5] / Math.Max(usHitch, 1):F0}%)")
-              .Append($" rqwait {_scAll[6] / 1000.0 / frames:F2}|{(_hitchN > 0 ? _scHitch[6] / 1000.0 / _hitchN : 0):F2}ms")
-              .Append($" invol {(double)_scAll[4] / frames:F2}|{(_hitchN > 0 ? (double)_scHitch[4] / _hitchN : 0):F2}")
-              .Append($" vol {(double)_scAll[3] / frames:F2}|{(_hitchN > 0 ? (double)_scHitch[3] / _hitchN : 0):F2}")
-              .Append($" minflt {(double)_scAll[1] / frames:F1}|{(_hitchN > 0 ? (double)_scHitch[1] / _hitchN : 0):F1}")
+              .Append($" rqwait {_scAll[6] / 1000.0 / frames:F2}|{(snap.HitchN > 0 ? _scHitch[6] / 1000.0 / snap.HitchN : 0):F2}ms")
+              .Append($" invol {(double)_scAll[4] / frames:F2}|{(snap.HitchN > 0 ? (double)_scHitch[4] / snap.HitchN : 0):F2}")
+              .Append($" vol {(double)_scAll[3] / frames:F2}|{(snap.HitchN > 0 ? (double)_scHitch[3] / snap.HitchN : 0):F2}")
+              .Append($" minflt {(double)_scAll[1] / frames:F1}|{(snap.HitchN > 0 ? (double)_scHitch[1] / snap.HitchN : 0):F1}")
               .Append($" majflt {_scAll[2]}|{_scHitch[2]}");
         sb.Append(" || events/frame all|hitch:");
-        for (int e = 0; e < NE; e++)
-            sb.Append($" {(Ev)e} {(double)_evSum[e] / frames:F1}|{(_hitchN > 0 ? (double)_evHitch[e] / _hitchN : 0):F1}");
+        for (int e = 0; e < (int)Ev.Count; e++)
+            sb.Append($" {(Ev)e} {(double)snap.EvSum[e] / frames:F1}|{(snap.HitchN > 0 ? (double)snap.EvHitch[e] / snap.HitchN : 0):F1}");
         return sb.ToString();
     }
 
-    /// <summary>The Enroll ticks of every CADENCE frame this period -- a frame the enrolment walk ran on, marked
-    /// by <see cref="MarkEnrollFrame"/>. A p99 over that population is what an enrolment slot budget is judged
-    /// by; over all frames it would only be the walk's mean. The walk runs every 12-20 frames, so a 900-frame
-    /// period never fills the array.</summary>
-    private static readonly long[] _enrollTicks = new long[1024];
-    private static int _enrollN;
-    private static bool _enrollMarked;
-
     /// <summary>Call on a frame the enrolment walk ran, before <see cref="EndFrame"/>.</summary>
-    public static void MarkEnrollFrame() { _enrollMarked = true; Count(Ev.Enroll); }
+    public static void MarkEnrollFrame() => RustHost.FzMarkEnrollFrame();
 
-    private static string EnrollP99()
+    private static string EnrollP99(in FzSnapshotData snap)
     {
-        int n = _enrollN;
+        int n = snap.EnrollN;
         if (n == 0) return " || Enroll: no walk this period";
-        var s = new long[n];
-        Array.Copy(_enrollTicks, s, n);
-        Array.Sort(s);
         double k = 1000.0 / Stopwatch.Frequency;
-        return $" || Enroll walks {n}: p99 {s[(int)(n * 0.99)] * k:F1}ms p50 {s[n / 2] * k:F1}ms";
+        return $" || Enroll walks {n}: p99 {snap.EnrollP99Ticks * k:F1}ms p50 {snap.EnrollP50Ticks * k:F1}ms";
     }
 
     /// <summary>The period line, and the reset with it: the average frame's split, the worst frame's, and the worst
@@ -661,18 +582,19 @@ public static class FrameZones
     /// thread a fourth clause appears, its own row -- no residual, and a frame should cost <c>max</c> of the two.</summary>
     public static string Period(int creatures)
     {
-        int frames = Math.Max(_frames, 1);
-        string line = "FrameZones: [zones] " + Row(_sum, _dtSum, frames)
-                    + RenderClause(_sum, frames)
-                    + " || worst frame " + Row(_worst, _dtWorst, 1) + RenderClause(_worst, 1);
-        if (_dtWorstDrew != _dtWorst)
-            line += " || worst that RENDERED " + Row(_worstDrew, _dtWorstDrew, 1) + RenderClause(_worstDrew, 1);
-        line += EnrollP99();
-        line += HitchLine();
-        line += $" || over {_frames} presents";
-        line += $" || creatures {creatures}: Seam:{PerCreatureUs(_sum[(int)Zone.Seam], frames, creatures):F1} "
-              + $"Anim:{PerCreatureUs(_sum[(int)Zone.Anim], frames, creatures):F1} "
-              + $"Alloy:{PerCreatureUs(_sum[(int)Zone.Alloy], frames, creatures):F1} us each";
+        if (!RustHost.FzSnapshot(out FzSnapshotData snap)) return "";
+        int frames = Math.Max(snap.Frames, 1);
+        string line = "FrameZones: [zones] " + Row(snap.Sum, snap.DtSum, frames)
+                    + RenderClause(snap.Sum, frames)
+                    + " || worst frame " + Row(snap.Worst, snap.DtWorst, 1) + RenderClause(snap.Worst, 1);
+        if (snap.DtWorstDrew != snap.DtWorst)
+            line += " || worst that RENDERED " + Row(snap.WorstDrew, snap.DtWorstDrew, 1) + RenderClause(snap.WorstDrew, 1);
+        line += EnrollP99(in snap);
+        line += HitchLine(in snap);
+        line += $" || over {snap.Frames} presents";
+        line += $" || creatures {creatures}: Seam:{PerCreatureUs(snap.Sum[(int)Zone.Seam], frames, creatures):F1} "
+              + $"Anim:{PerCreatureUs(snap.Sum[(int)Zone.Anim], frames, creatures):F1} "
+              + $"Alloy:{PerCreatureUs(snap.Sum[(int)Zone.Alloy], frames, creatures):F1} us each";
         ResetPeriod();
         return line;
     }
@@ -685,22 +607,13 @@ public static class FrameZones
     /// roll forward from it, every period accumulator clears. <see cref="Period"/> is this plus the line.</summary>
     private static void ResetPeriod()
     {
-        int frames = Math.Max(_frames, 1);
-        if (_framesNoStall > 0) _hitchMs = MathF.Max(2f, (float)(_dtNoStall * 1000.0 / Stopwatch.Frequency / _framesNoStall) * HitchFactor);
-        _dtNoStall = 0; _framesNoStall = 0;
         Array.Clear(_scAll, 0, (int)Sc.Count); Array.Clear(_scHitch, 0, (int)Sc.Count); _wallAll = _wallHitch = 0;
-        Array.Clear(_blame, 0, _blame.Length);
-        for (int i = 0; i < N; i++) _mean[i] = _sum[i] / frames;
-        Array.Clear(_hitch, 0, Rows * N); Array.Clear(_evSum, 0, NE); Array.Clear(_evHitch, 0, NE);
-        _dtHitch = 0; _hitchN = 0;
-        _enrollN = 0;
-        Array.Clear(_sum, 0, Rows * N); Array.Clear(_worst, 0, Rows * N); Array.Clear(_worstDrew, 0, Rows * N);
-        _dtSum = 0; _dtWorst = 0; _dtWorstDrew = 0; _frames = 0;
+        RustHost.FzResetPeriod(Stopwatch.Frequency);
     }
 
     /// <summary>The render thread's row, or nothing at all when it never ran -- an empty clause is how the
     /// single-threaded reading stays byte-identical to what it was before rows existed.</summary>
-    private static string RenderClause(long[] t, int frames)
+    private static string RenderClause(ReadOnlySpan<long> t, int frames)
     {
         // The TOTAL is the top-level zones, because that is the row's wall. Whether to print at all asks the
         // WHOLE row: a render thread whose brackets are all nested ones (every zone under Alloy, with the
@@ -722,7 +635,7 @@ public static class FrameZones
 
     /// <summary>The GAME row of <paramref name="t"/> -- row 0, which is the one the frame time partitions and
     /// therefore the only one with a residual. The render row is <see cref="RenderClause"/>'s.</summary>
-    private static string Row(long[] t, long dt, int frames)
+    private static string Row(ReadOnlySpan<long> t, long dt, int frames)
     {
         double k = 1000.0 / Stopwatch.Frequency / frames;
         long claimed = 0;
@@ -746,15 +659,9 @@ public static class FrameZones
     /// fields.</summary>
     private static void ResetAll()
     {
-        Array.Clear(_frame); Array.Clear(_sum); Array.Clear(_worst); Array.Clear(_worstDrew);
-        Array.Clear(_hitch); Array.Clear(_mean); Array.Clear(_blame);
-        Array.Clear(_ev); Array.Clear(_evSum); Array.Clear(_evHitch);
         Array.Clear(_scAll); Array.Clear(_scHitch);
-        _dtSum = 0; _dtWorst = 0; _dtWorstDrew = 0; _dtHitch = 0; _dtNoStall = 0;
-        _frames = 0; _hitchN = 0; _framesNoStall = 0;
         _wallAll = 0; _wallHitch = 0;
-        _enrollN = 0; _enrollMarked = false;
-        _hitchMs = 16.7f;
+        RustHost.FzResetAll();
     }
 
     /// <summary>Off-device: the per-thread rows, on a REAL second thread (a row claimed on the calling thread
@@ -767,7 +674,7 @@ public static class FrameZones
         long f = Stopwatch.Frequency;
         long t0 = Stopwatch.GetTimestamp() - f;
         Add(Zone.Alloy, t0);                        // the game thread's row
-        long gameAlloy = _frame[(int)Zone.Alloy];
+        long gameAlloy = RustHost.FzGetFrame(0, (int)Zone.Alloy);
         check.Expect(gameAlloy >= f, "the calling thread accumulates into row 0 with no claim of its own");
 
         long childSeen = -1, rowSeen = -1;
@@ -783,11 +690,12 @@ public static class FrameZones
         t.Start(); t.Join();
         check.Expect(rowSeen == RowRender, "a thread that claims a row keeps it");
         check.Expect(childSeen == 0, "Ticks() is the CALLING thread's row, so a parent subtracts only its own child");
-        check.Expect(_frame[(int)Zone.Alloy] == gameAlloy, "the render thread's bracket did not land in the game row");
-        check.Expect(_frame[N + (int)Zone.Alloy] >= f, "...it landed in row 1");
+        check.Expect(RustHost.FzGetFrame(0, (int)Zone.Alloy) == gameAlloy, "the render thread's bracket did not land in the game row");
+        check.Expect(RustHost.FzGetFrame(1, (int)Zone.Alloy) >= f, "...it landed in row 1");
 
         EndFrame(f);
-        check.Expect(_sum[(int)Zone.Alloy] >= f && _sum[N + (int)Zone.Alloy] >= f,
+        RustHost.FzSnapshot(out FzSnapshotData snap);
+        check.Expect(snap.Sum[(int)Zone.Alloy] >= f && snap.Sum[N + (int)Zone.Alloy] >= f,
                      "EndFrame folds BOTH rows into the period");
         string line = Period(0);
         check.Expect(line.Contains("render thread ") && line.Contains("other:"),
@@ -796,8 +704,6 @@ public static class FrameZones
         Add(Zone.Alloy, Stopwatch.GetTimestamp() - f);
         EndFrame(f);
         check.Expect(!Period(0).Contains("render thread "), "no render clause on a single-threaded period");
-        Array.Clear(_frame, 0, Rows * N); Array.Clear(_sum, 0, Rows * N);
-        Array.Clear(_worst, 0, Rows * N); Array.Clear(_worstDrew, 0, Rows * N);
         // ONE place, not a list to keep in step: a term this check leaves behind is one the suite below reads
         // as a finding. The two Period() calls above re-key the BLAME baseline off this check's own synthetic
         // frames, which is how the first version of it made the real suite report its deliberate Alloy spike
@@ -827,48 +733,54 @@ public static class FrameZones
         // which would credit the parent's siblings with time nobody spent. The unsubtracted arm must still
         // record something, or the subtraction would be indistinguishable from a dead bracket.
         long t0 = Stopwatch.GetTimestamp() - f;   // a synthetic bracket one second wide
-        _frame[(int)Zone.Alloy] = 100;
+        RustHost.FzSetFrame(0, (int)Zone.Alloy, 100);
         Add(Zone.Shim, t0, f * 2);
-        bool ok = _frame[(int)Zone.Shim] == 0;
+        bool ok = RustHost.FzGetFrame(0, (int)Zone.Shim) == 0;
         Add(Zone.Shim, t0);
-        ok &= _frame[(int)Zone.Shim] >= f;
+        ok &= RustHost.FzGetFrame(0, (int)Zone.Shim) >= f;
         if (!ok) log.Info("FrameZones.SelfCheck: FAILED -- a parent bracket did not subtract its child");
         // a sampled bracket is credited `every` times over, so the split reads as a whole-walk estimate.
         AddSampled(Zone.Chase, t0, 16);
-        bool s = _frame[(int)Zone.Chase] >= f * 16 && _frame[(int)Zone.Chase] < f * 17;
+        long chaseTicks = RustHost.FzGetFrame(0, (int)Zone.Chase);
+        bool s = chaseTicks >= f * 16 && chaseTicks < f * 17;
         if (!s) log.Info("FrameZones.SelfCheck: FAILED -- the sampled bracket was not extrapolated");
 
         EndFrame(f);                      // a 1000ms frame that rendered -- the worst so far, on both latches
-        _frame[(int)Zone.Enroll] = f;
+        RustHost.FzSetFrame(0, (int)Zone.Enroll, f);
         MarkEnrollFrame();                // the one cadence frame -- the p99 population is this alone
         EndFrame(f / 2);                  // ...and a faster one, which must not displace it
-        bool w = _worst[(int)Zone.Alloy] == 100 && _worst[(int)Zone.Enroll] == 0;
+        RustHost.FzSnapshot(out FzSnapshotData wSnap);
+        bool w = wSnap.Worst[(int)Zone.Alloy] == 100 && wSnap.Worst[(int)Zone.Enroll] == 0;
         if (!w) log.Info("FrameZones.SelfCheck: FAILED -- the worst frame is not the one that was kept");
 
         // The transition stall: longer than anything else in the period, and every renderer zone at zero.
         // It must take the overall latch and must NOT take the rendered one, or one area load per period
         // blinds the instrument to the gameplay spike for the rest of it.
-        _frame[(int)Zone.Ui] = 7;
+        RustHost.FzSetFrame(0, (int)Zone.Ui, 7);
         EndFrame(f * 4);
-        bool t = _dtWorst == f * 4 && _worst[(int)Zone.Ui] == 7
-                 && _dtWorstDrew == f && _worstDrew[(int)Zone.Alloy] == 100;
+        RustHost.FzSnapshot(out FzSnapshotData tSnap);
+        bool t = tSnap.DtWorst == f * 4 && tSnap.Worst[(int)Zone.Ui] == 7
+                 && tSnap.DtWorstDrew == f && tSnap.WorstDrew[(int)Zone.Alloy] == 100;
         if (!t) log.Info("FrameZones.SelfCheck: FAILED -- a non-rendering stall claimed the rendered-frame latch");
 
         // The hitch ledger: the 1000ms, 500ms and 4000ms frames above are stalls, not hitches. One 20ms
         // rendered frame is, and only its events land in the hitch column.
-        bool h = _hitchN == 0;
-        _hitchMs = 16.7f;
-        _frame[(int)Zone.Alloy] = 100; Count(Ev.Mint, 3);
+        bool h = tSnap.HitchN == 0;
+        RustHost.FzSetHitchMs(16.7f);
+        RustHost.FzSetFrame(0, (int)Zone.Alloy, 100); Count(Ev.Mint, 3);
         EndFrame(f / 50);
-        h &= _hitchN == 1 && _hitch[(int)Zone.Alloy] == 100 && _evHitch[(int)Ev.Mint] == 3 && _evSum[(int)Ev.Mint] == 3;
+        RustHost.FzSnapshot(out FzSnapshotData hSnap);
+        h &= hSnap.HitchN == 1 && hSnap.Hitch[(int)Zone.Alloy] == 100 && hSnap.EvHitch[(int)Ev.Mint] == 3 && hSnap.EvSum[(int)Ev.Mint] == 3;
         if (!h) log.Info("FrameZones.SelfCheck: FAILED -- the hitch ledger took a stall or missed the hitch");
 
         string line = Period(0);
+        RustHost.FzSnapshot(out FzSnapshotData postSnap);
+        float postHitchMs = RustHost.FzGetHitchMs();
         bool r = line.Contains("Enroll:") && line.Contains("other:") && line.Contains("worst frame")
                  && line.Contains("worst that RENDERED") && line.Contains("Enroll walks 1: p99 1000")
                  && line.Contains("hitch 1 frames") && line.Contains("events/frame all|hitch:")
-                 && _frames == 0 && _dtWorst == 0 && _dtWorstDrew == 0 && _hitchN == 0 && _evSum[(int)Ev.Mint] == 0
-                 && _hitchMs > 25f && _hitchMs < 35f;   // the next threshold follows the NON-STALL mean: the one 20ms frame, x1,5
+                 && postSnap.Frames == 0 && postSnap.DtWorst == 0 && postSnap.DtWorstDrew == 0 && postSnap.HitchN == 0 && postSnap.EvSum[(int)Ev.Mint] == 0
+                 && postHitchMs > 25f && postHitchMs < 35f;   // the next threshold follows the NON-STALL mean: the one 20ms frame, x1,5
         if (!r) log.Info("FrameZones.SelfCheck: FAILED -- the period line or its reset drifted");
         // the scheduler column: getrusage must resolve and this thread must have run, and the hitch frame above
         // must have been blamed on the one zone it spent (Alloy) rather than read as diffuse. The scheduler,

@@ -17,13 +17,9 @@ public sealed unsafe class StepGuardService : IExtenderService
     {
         CameraKnobs.Declare();
         SelfCheckGuard.Run("StepGuard.SelfCheck", log, () => SelfCheck(log));
-        nint stepLogCb = (nint)(delegate* unmanaged[Cdecl]<byte>)&StepLogEnabled;
-        if (!RustHost.StepGuardInit(hooks, stepLogCb)) return;
+        if (!RustHost.StepGuardInit(hooks)) return;
         KnobSurface.Note(Report);
     }
-
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static byte StepLogEnabled() => General.StepLog.V ? (byte)1 : (byte)0;
 
     /// <summary>A walk step moved the desired point and by less than 4 m in the plane; anything else (unchanged, or
     /// a server rewrite) is not a step to test.</summary>

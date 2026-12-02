@@ -50,7 +50,7 @@ internal struct RustCameraDriveStats
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_step_guard_init(nint hooks, nint frames, nint stepLogCb);
+    private static extern byte cxrs_step_guard_init(nint hooks, nint frames);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_step_guard_is_step(float ax, float ay, float bx, float by);
@@ -109,8 +109,8 @@ public static unsafe partial class RustHost
     private static extern void cxrs_camera_drive_forward_slots(
         byte face, byte fPos, int run, int walk, int* outRun, int* outWalk);
 
-    internal static bool StepGuardInit(HookService hooks, nint stepLogCb)
-        => cxrs_step_guard_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, stepLogCb) != 0;
+    internal static bool StepGuardInit(HookService hooks)
+        => cxrs_step_guard_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
 
     internal static bool StepGuardIsStep(in Vector3 a, in Vector3 b)
         => cxrs_step_guard_is_step(a.X, a.Y, b.X, b.Y) != 0;

@@ -20,12 +20,9 @@ const OBJECT_TYPE_CREATURE: u8 = 5;
 const LINE_RADIUS: f32 = 0.0;
 const NO_CREATURES: i32 = 0;
 
-pub type StepLogEnabledCb = unsafe extern "C" fn() -> u8;
-
 static SLOT_WALK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static TEST_LINE_FN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static STEP_LOG_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static LIVE: AtomicBool = AtomicBool::new(false);
 static PROBE_OK: AtomicBool = AtomicBool::new(false);
@@ -49,10 +46,6 @@ const REQUIRED_CLASSES: [&str; 6] = [
     "CNWCModule",
     "CPathfindInformation",
 ];
-
-pub fn set_step_log_cb(cb: Option<StepLogEnabledCb>) {
-    super::store_opt_fn(&STEP_LOG_CB, cb);
-}
 
 pub fn ledger() -> StepLedger {
     StepLedger {
@@ -139,10 +132,10 @@ unsafe extern "C" fn on_walk_update_location(cre: isize) -> i32 {
     r
 }
 
+static STEP_LOG_KNOB: crate::knobs::KnobRef = crate::knobs::KnobRef::new(b"general.steplog");
+
 unsafe extern "C" fn on_trace_frame(_ctx: usize) {
-    let enabled = unsafe { super::read_trampoline::<StepLogEnabledCb>(&STEP_LOG_CB) }
-        .is_some_and(|cb| unsafe { cb() } != 0);
-    if !enabled {
+    if !STEP_LOG_KNOB.bool_or(false) {
         return;
     }
     let now = crate::clock::monotonic_ms();
