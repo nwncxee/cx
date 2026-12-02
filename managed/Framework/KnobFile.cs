@@ -68,9 +68,10 @@ public static class KnobFile
 
     private static string Compose(out int keys)
     {
-        var lines = new List<string>();
-        var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var bags = new List<KnobBag>();
+        var declared = new List<string>();
+        var offDefault = new List<(string Key, string Value)>();
+        var bagPrefixes = new List<string>();
+        var bagPairs = new List<(string Key, string Value)>();
         foreach (KnobGroup g in KnobGroup.All)
         {
             foreach (Knob k in g.Knobs)
@@ -78,21 +79,17 @@ public static class KnobFile
                 if (k.SessionOnly) declared.Add(k.Key);   // an older build's saved line goes at this write
                 if (!k.Persisted) continue;
                 declared.Add(k.Key);
-                if (!k.StoredIsDefault) lines.Add(k.Key + "=" + k.FormatStored());
+                if (!k.StoredIsDefault) offDefault.Add((k.Key, k.FormatStored()));
             }
             foreach (KnobBag b in g.Bags)
             {
-                bags.Add(b);
-                foreach (var kv in b.Pairs) lines.Add(g.Name + "." + kv.Key + "=" + kv.Value);
+                bagPrefixes.Add(b.KeyPrefix);
+                foreach (var kv in b.Pairs) bagPairs.Add((g.Name + "." + kv.Key, kv.Value));
             }
         }
-        foreach (var kv in Settings.Pairs)
-            if (!declared.Contains(kv.Key) && !kv.Key.StartsWith('#') && !Bagged(bags, kv.Key)) lines.Add(kv.Key + "=" + kv.Value);
-        lines.Sort(string.CompareOrdinal);
-        keys = lines.Count;
-        var sb = new StringBuilder(Header).Append('\n');
-        foreach (string l in lines) sb.Append(l).Append('\n');
-        return sb.ToString();
+        var settings = new List<(string Key, string Value)>();
+        foreach (var kv in Settings.Pairs) settings.Add((kv.Key, kv.Value));
+        return RustHost.KnobFileCompose(Header, declared, offDefault, bagPrefixes, bagPairs, settings, out keys);
     }
 
     private static bool Bagged(List<KnobBag> bags, string key)

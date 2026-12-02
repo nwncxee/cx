@@ -182,6 +182,96 @@ pub unsafe fn destroy_exo_string(exo: *mut c_void) {
     }
 }
 
+/// Scratch allocation size for one heap-allocated `CExoString` shell (`sizeof == 16` + 16 bytes slack).
+pub const EXO_SCRATCH: usize = 32;
+
+/// Build a heap-allocated `CExoString` shell initialized via `Encoding::FromUTF8` + `ExoStringInit`.
+/// Caller owns the returned pointer and must release it with [`free_exo_string`] or [`free_exo_string_shell_only`].
+pub fn new_exo_string(utf8: &[u8]) -> *mut c_void {
+    let exo = alloc::boxed::Box::into_raw(alloc::boxed::Box::new([0u8; EXO_SCRATCH])).cast::<c_void>();
+    if let Some(init) = crate::engine_gen::fns::exo_string_init() {
+        let mut bytes = engine_bytes(utf8);
+        if bytes.is_empty() {
+            let mut empty = [0u8; 1];
+            unsafe { init(exo as usize as isize, empty.as_mut_ptr(), 0) };
+        } else {
+            unsafe { init(exo as usize as isize, bytes.as_mut_ptr(), bytes.len() as u32) };
+        }
+    }
+    exo
+}
+
+/// Destroy an owned `CExoString` via `ExoStringDtor` (when resolved) and free its scratch allocation.
+///
+/// # Safety
+/// `exo` must be null or a live pointer returned by [`new_exo_string`].
+pub unsafe fn free_exo_string(exo: *mut c_void) {
+    if exo.is_null() {
+        return;
+    }
+    if let Some(dtor) = crate::engine_gen::fns::exo_string_dtor() {
+        unsafe { dtor(exo as usize as isize) };
+    }
+    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<[u8; EXO_SCRATCH]>()) });
+}
+
+/// Free only the [`new_exo_string`] shell allocation without running `ExoStringDtor`.
+///
+/// Used on Win64 after passing a `CExoString` by value to an engine callee that destroys its copy.
+///
+/// # Safety
+/// `exo` must be null or a live pointer returned by [`new_exo_string`] whose internal buffer was already freed.
+pub unsafe fn free_exo_string_shell_only(exo: *mut c_void) {
+    if exo.is_null() {
+        return;
+    }
+    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<[u8; EXO_SCRATCH]>()) });
+}
+
+/// RAII handle around a [`new_exo_string`] allocation.
+pub struct OwnedExoString(*mut c_void);
+
+impl OwnedExoString {
+    #[inline]
+    pub fn new(utf8: &[u8]) -> Self {
+        Self(new_exo_string(utf8))
+    }
+
+    #[inline]
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.0
+    }
+
+    #[inline]
+    pub fn as_isize(&self) -> isize {
+        self.0 as usize as isize
+    }
+
+    #[inline]
+    pub fn into_raw(mut self) -> *mut c_void {
+        let p = self.0;
+        self.0 = core::ptr::null_mut();
+        p
+    }
+
+    /// Drop only the shell allocation without running `ExoStringDtor`.
+    #[inline]
+    pub fn drop_shell_only(mut self) {
+        let p = self.0;
+        self.0 = core::ptr::null_mut();
+        unsafe { free_exo_string_shell_only(p) };
+    }
+}
+
+impl Drop for OwnedExoString {
+    #[inline]
+    fn drop(&mut self) {
+        let p = self.0;
+        self.0 = core::ptr::null_mut();
+        unsafe { free_exo_string(p) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +344,20 @@ mod tests {
             assert!(!cut);
             let (_, cut2) = c_chars(nul.as_ptr(), 2);
             assert!(cut2);
+
+            // OwnedExoString + shell_only drop cleanly without engine symbols resolved.
+            let exo_a = OwnedExoString::new(b"CX_ENABLED");
+            assert!(!exo_a.as_ptr().is_null());
+            assert_eq!(exo_a.as_isize(), exo_a.as_ptr() as usize as isize);
+            drop(exo_a);
+
+            let exo_b = OwnedExoString::new(b"");
+            exo_b.drop_shell_only();
+
+            let raw = new_exo_string(b"raw");
+            free_exo_string(raw);
+            free_exo_string(core::ptr::null_mut());
+            free_exo_string_shell_only(core::ptr::null_mut());
         }
     }
 }

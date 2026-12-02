@@ -5,6 +5,7 @@ extern crate alloc;
 pub mod abi;
 pub mod builds;
 pub mod client_api;
+pub mod clock;
 pub mod engine_gen;
 pub mod frame;
 pub mod game_gate;

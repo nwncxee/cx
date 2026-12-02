@@ -25,6 +25,7 @@ pub mod hook_plan;
 pub mod hotkey_store;
 pub mod image_id;
 pub mod knob_core;
+pub mod knob_file;
 pub mod lightmap_pack;
 pub mod mdl_binary;
 pub mod mesh_arena;

@@ -86,7 +86,7 @@ impl RustService for AreaSettingsRustService {
     }
 
     fn initialize(&mut self, ctx: &mut HostContext<'_>) -> Result<(), &'static str> {
-        if ctx.builds.offset(LayoutId::AreaResRef) < 0 {
+        if !ctx.builds.has_offset(LayoutId::AreaResRef) {
             return Err("AreaSettings: CNWCArea.ResRef layout offset unresolved");
         }
         if ctx.symbols.resolve(ctx.builds, SymId::AreaLoadArea) <= 0 {

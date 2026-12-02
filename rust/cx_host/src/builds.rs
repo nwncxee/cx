@@ -135,6 +135,111 @@ impl BuildRegistry {
     }
 
     #[inline]
+    fn has_offset_idx(&self, idx: usize) -> bool {
+        if !self.is_key_ok() {
+            return false;
+        }
+        let Some(&(lin, win)) = self.offsets_opt.get(idx) else {
+            return false;
+        };
+        if cfg!(target_os = "windows") {
+            win.is_some()
+        } else {
+            lin.is_some()
+        }
+    }
+
+    #[inline]
+    pub fn has_offset(&self, id: LayoutId) -> bool {
+        self.has_offset_idx(id as usize)
+    }
+
+    pub fn require_classes(&self, classes: &[&str]) -> bool {
+        if !self.is_key_ok() {
+            return false;
+        }
+        for (i, meta) in crate::engine_gen::LAYOUT_META.iter().enumerate() {
+            if !classes.is_empty() && !classes.contains(&meta.class_name) {
+                continue;
+            }
+            if !self.has_offset_idx(i) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Validate a live engine instance against every non-embedded probed layout field registered for `cls`.
+    ///
+    /// # Safety
+    /// When non-null, `base` must point to a valid instance (or readable test fixture) of `cls`.
+    pub unsafe fn probe_class_ptr(&self, cls: &str, base: *const u8) -> bool {
+        if base.is_null() || !self.is_key_ok() {
+            return false;
+        }
+        for (i, meta) in crate::engine_gen::LAYOUT_META.iter().enumerate() {
+            if meta.class_name != cls
+                || meta.embedded
+                || meta.probe == crate::engine_gen::ProbeKind::None
+            {
+                continue;
+            }
+            let Some(&(lin, win)) = self.offsets_opt.get(i) else {
+                return false;
+            };
+            let Some(off) = (if cfg!(target_os = "windows") { win } else { lin }) else {
+                return false;
+            };
+            if off < 0 {
+                return false;
+            }
+            let off = off as usize;
+            match meta.probe {
+                crate::engine_gen::ProbeKind::None => {}
+                crate::engine_gen::ProbeKind::Byte01 => {
+                    let v = unsafe { base.add(off).cast::<u32>().read_unaligned() };
+                    if (v & !1u32) != 0 {
+                        return false;
+                    }
+                }
+                crate::engine_gen::ProbeKind::Bool8 => {
+                    let b = unsafe { base.add(off).read() };
+                    if (b & !1u8) != 0 {
+                        return false;
+                    }
+                }
+                crate::engine_gen::ProbeKind::VtblSlot => {
+                    let vtbl = unsafe { base.cast::<*const u8>().read_unaligned() };
+                    if vtbl.is_null() {
+                        return false;
+                    }
+                    let slot = unsafe {
+                        vtbl.add(off).cast::<*const u8>().read_unaligned() as usize as u64
+                    };
+                    if self.identity.image_lo >= self.identity.image_hi
+                        || slot < self.identity.image_lo
+                        || slot >= self.identity.image_hi
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// Address wrapper for [`Self::probe_class_ptr`].
+    ///
+    /// # Safety
+    /// When non-zero, `obj` must point to a valid instance of `cls`.
+    pub unsafe fn probe_class(&self, cls: &str, obj: usize) -> bool {
+        if obj == 0 {
+            return false;
+        }
+        unsafe { self.probe_class_ptr(cls, core::ptr::with_exposed_provenance::<u8>(obj)) }
+    }
+
+    #[inline]
     pub fn rva(&self, id: SymId) -> i32 {
         self.rvas[id as usize]
     }
@@ -245,6 +350,16 @@ pub fn offset(id: LayoutId) -> isize {
 }
 
 #[inline]
+pub fn has_offset(id: LayoutId) -> bool {
+    global().has_offset(id)
+}
+
+#[inline]
+pub fn require_classes(classes: &[&str]) -> bool {
+    global().require_classes(classes)
+}
+
+#[inline]
 pub fn rva(id: SymId) -> i32 {
     global().rva(id)
 }
@@ -294,5 +409,94 @@ mod tests {
         assert!(app_off > 0);
         #[cfg(not(miri))]
         assert_eq!(reg.missing_os_count, 0);
+    }
+
+    #[test]
+    fn has_offset_require_classes_and_probe_class_miri_safe() {
+        let mut id = ImageIdentity {
+            key: String::from(if cfg!(target_os = "windows") {
+                "WKEY"
+            } else {
+                "lkey"
+            }),
+            image_lo: 0x0040_0000,
+            image_hi: 0x0400_0000,
+            pe_stamp: 0x1234,
+            base: 0x0040_0000,
+        };
+        let tsv = "\
+name\ttest-build\n\
+linux\tlkey\n\
+windows\tWKEY\n\
+stamp\t0x1234\n\
+offset\tCClientExoApp\tinternal\t0x0\t0x0\n\
+offset\tCNWCArea\tresRef\t-\t-\n\
+offset\tCExoInputInternal\tdescLists\t0x0\t0x0\n\
+offset\tCExoInputInternal\tkeyScancodes\t0x4\t0x4\n\
+offset\tCExoInputInternal\tshiftHeld\t0x8\t0x8\n\
+offset\tCExoInputInternal\tctrlHeld\t0xc\t0xc\n\
+offset\tGob\tvtbl.Delete\t0x0\t0x0\n\
+offset\tGob\tvtbl.SetColorShifting\t0x8\t0x8\n\
+offset\tGob\tvtbl.PlayAnimation\t0x10\t0x10\n\
+offset\tGob\twindSource\t0x8\t0x8\n";
+        let reg = BuildRegistry::from_sources_with_id(&[("builds/t.tsv", tsv)], id.clone());
+        assert!(reg.is_key_ok());
+        // Offset 0x0 is valid, `-` is missing.
+        assert!(reg.has_offset(LayoutId::ExoAppInternal));
+        assert!(!reg.has_offset(LayoutId::AreaResRef));
+        assert!(reg.require_classes(&["CClientExoApp", "CExoInputInternal"]));
+        assert!(!reg.require_classes(&["CNWCArea"]));
+        assert!(!reg.require_classes(&[]));
+
+        // Unknown build key rejects everything.
+        id.key = String::from("other");
+        id.pe_stamp = 0;
+        let bad_reg = BuildRegistry::from_sources_with_id(&[("builds/t.tsv", tsv)], id);
+        assert!(!bad_reg.is_key_ok());
+        assert!(!bad_reg.has_offset(LayoutId::ExoAppInternal));
+        assert!(!bad_reg.require_classes(&["CExoInputInternal"]));
+
+        unsafe {
+            // Byte01 probe on CExoInputInternal.
+            let mut input_ok = [0u32; 4];
+            input_ok[2] = 1;
+            input_ok[3] = 0;
+            assert!(reg.probe_class_ptr("CExoInputInternal", (&raw const input_ok).cast::<u8>()));
+            input_ok[2] = 2;
+            assert!(!reg.probe_class_ptr("CExoInputInternal", (&raw const input_ok).cast::<u8>()));
+            assert!(!reg.probe_class("CExoInputInternal", 0));
+
+            // VtblSlot + Bool8 probe on Gob (neighbouring bytes at +0x9..+0xb hold non-0/1 padding!).
+            let in_image = core::ptr::without_provenance::<u8>(0x0045_0000);
+            let vtbl: [*const u8; 3] = [in_image, in_image, in_image];
+            #[repr(C)]
+            struct FakeGob {
+                vtbl: *const *const u8,
+                pad: [u8; 4],
+            }
+            let mut gob = FakeGob {
+                vtbl: vtbl.as_ptr(),
+                pad: [1, 0xAB, 0xCD, 0xEF],
+            };
+            assert!(reg.probe_class_ptr("Gob", (&raw const gob).cast::<u8>()));
+
+            // Bool8 == 2 fails.
+            gob.pad[0] = 2;
+            assert!(!reg.probe_class_ptr("Gob", (&raw const gob).cast::<u8>()));
+            gob.pad[0] = 0;
+
+            // Out-of-image vtable slot fails.
+            let vtbl_bad = [
+                in_image,
+                core::ptr::without_provenance::<u8>(0x0500_0000),
+                in_image,
+            ];
+            gob.vtbl = vtbl_bad.as_ptr();
+            assert!(!reg.probe_class_ptr("Gob", (&raw const gob).cast::<u8>()));
+
+            // Null vtable fails.
+            gob.vtbl = core::ptr::null();
+            assert!(!reg.probe_class_ptr("Gob", (&raw const gob).cast::<u8>()));
+        }
     }
 }
