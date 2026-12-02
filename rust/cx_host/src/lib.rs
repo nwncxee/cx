@@ -17,6 +17,7 @@ pub mod log;
 pub mod native;
 pub mod platform;
 pub mod policy;
+pub mod sdl;
 pub mod service;
 pub mod services;
 pub mod symbols;

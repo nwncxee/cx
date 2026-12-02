@@ -33,6 +33,7 @@ pub mod tex_budget;
 pub mod tex_pipeline;
 pub mod tex_table;
 pub mod tga;
+pub mod ui_p12;
 pub mod uniform_grid;
 pub mod var_font;
 pub mod vk_state;

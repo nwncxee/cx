@@ -6,40 +6,27 @@ namespace CX.Ui;
 
 /// <summary>Keeps the engine's held Shift and Ctrl, and the stock quickbar's row, true to the keyboard. The engine sets
 /// both from its own key events, and drops those while a text field has the keyboard, so CX writes them then.</summary>
-internal static unsafe class EngineModifiers
+internal static class EngineModifiers
 {
     /// <summary>The modifiers the last key event carried (-1 before the first), and whether a slot changed under a text
     /// field since the stock bar last drew its row.</summary>
     internal sealed class KeyModsState { public int Mods = -1; public bool BarStale; }
-    private static readonly KeyModsState _seen = new();
 
     /// <summary>True while a slot changed under a text field waits for the stock bar to draw it.</summary>
-    public static bool BarStale => _seen.BarStale;
+    public static bool BarStale => RustHost.UiModBarStale();
 
-    /// <summary>A key event, before the engine queues it; &lt;paramref name="dropped"/&gt; when the engine will not handle it.</summary>
-    public static void OnKey(ushort mod, bool dropped)
-    {
-        CExoInputInternal engine = Engine();
-        if (engine.IsNull) { _seen.Mods = mod; return; }
-        if (Key(_seen, ref engine.ShiftHeld, ref engine.CtrlHeld, mod, dropped)) RedrawBar();
-    }
+    /// <summary>A key event, before the engine queues it; <paramref name="dropped"/> when the engine will not handle it.</summary>
+    public static void OnKey(ushort mod, bool dropped) => RustHost.UiModOnKey(mod, dropped);
 
     /// <summary>A mouse button event, before the engine queues it.</summary>
-    public static void OnButton(int sdlModsNow, bool keyboardMode)
-    {
-        CExoInputInternal engine = Engine();
-        if (!engine.IsNull && Button(_seen, ref engine.ShiftHeld, ref engine.CtrlHeld, sdlModsNow, keyboardMode)) RedrawBar();
-    }
+    public static void OnButton(int sdlModsNow, bool keyboardMode) => RustHost.UiModOnButton(sdlModsNow, keyboardMode);
 
     /// <summary>Any event: draws the bar's row once no text field has the keyboard.</summary>
-    public static void OnIdle(bool keyboardMode)
-    {
-        if (Owe(_seen, false, keyboardMode)) RedrawBar();
-    }
+    public static void OnIdle(bool keyboardMode) => RustHost.UiModOnIdle(keyboardMode);
 
     /// <summary>The game window lost focus: any key-up while unfocused never reaches us, so forget the last key
     /// event's modifiers and let the next click read SDL's live modifier state.</summary>
-    public static void OnFocusLost() => FocusLost(_seen);
+    public static void OnFocusLost() => RustHost.UiModOnFocusLost();
 
     /// <summary>Forget the last seen key-event modifiers so <see cref="Current"/> falls back to SDL's live state.</summary>
     public static void FocusLost(KeyModsState s) => s.Mods = -1;
@@ -47,39 +34,24 @@ internal static unsafe class EngineModifiers
     /// <summary>One key event: notes its modifiers, and writes them only when the engine drops the event. Otherwise the
     /// engine sets them itself, in turn with the clicks it has queued. True when the bar draws its row now.</summary>
     public static bool Key(KeyModsState s, ref int shift, ref int ctrl, int mods, bool dropped)
-    {
-        s.Mods = mods;
-        return Owe(s, dropped && Settle(ref shift, ref ctrl, mods), dropped);
-    }
+        => RustHost.UiModStateKey(ref s.Mods, ref s.BarStale, ref shift, ref ctrl, mods, dropped);
 
     /// <summary>One mouse button event: settles to the last key event's modifiers, or SDL's own state before any. True
     /// when the bar draws its row now.</summary>
     public static bool Button(KeyModsState s, ref int shift, ref int ctrl, int sdlModsNow, bool keyboardMode)
-        => Owe(s, Settle(ref shift, ref ctrl, Current(s.Mods, sdlModsNow)), keyboardMode);
+        => RustHost.UiModStateButton(s.Mods, ref s.BarStale, ref shift, ref ctrl, sdlModsNow, keyboardMode);
 
     /// <summary>Whether the bar draws its row now: a slot changed, now or under a text field, and no field has the
     /// keyboard. While one has it the bar keeps its row, as the stock one does.</summary>
     public static bool Owe(KeyModsState s, bool changed, bool keyboardMode)
-    {
-        s.BarStale |= changed;
-        if (keyboardMode || !s.BarStale) return false;
-        s.BarStale = false;
-        return true;
-    }
+        => RustHost.UiModStateOwe(ref s.BarStale, changed, keyboardMode);
 
     /// <summary>The modifiers to settle to: the last key event's, or SDL's own state before there was one.</summary>
-    public static int Current(int lastKeyMods, int sdlModsNow) => lastKeyMods >= 0 ? lastKeyMods : sdlModsNow;
+    public static int Current(int lastKeyMods, int sdlModsNow) => RustHost.UiModCurrent(lastKeyMods, sdlModsNow);
 
     /// <summary>Set the held slots to what these SDL modifiers say, either side of the keyboard counting; true when a slot
     /// was wrong.</summary>
-    public static bool Settle(ref int shift, ref int ctrl, int sdlMods)
-    {
-        int s = (sdlMods & SdlKeymod.Shift) != 0 ? 1 : 0, c = (sdlMods & SdlKeymod.Ctrl) != 0 ? 1 : 0;
-        bool stale = shift != s || ctrl != c;
-        shift = s;
-        ctrl = c;
-        return stale;
-    }
+    public static bool Settle(ref int shift, ref int ctrl, int sdlMods) => RustHost.UiModSettle(ref shift, ref ctrl, sdlMods);
 
     /// <summary>Held Shift and Ctrl follow the keys whatever the engine missed. Oracle: hand-written SDL_Keymod values
     /// from SDL_keycode.h (LSHIFT 0x1, RSHIFT 0x2, LCTRL 0x40, RCTRL 0x80, LALT 0x100) and the slots they must leave.</summary>
@@ -185,20 +157,5 @@ internal static unsafe class EngineModifiers
 
     /// <summary>The engine's held Shift and Ctrl for the key probe, or "none" before the engine's input exists.</summary>
     public static string Describe()
-    {
-        CExoInputInternal engine = Engine();
-        return engine.IsNull ? "none" : $"shift={engine.ShiftHeld} ctrl={engine.CtrlHeld}";
-    }
-
-    private static CExoInputInternal Engine()
-    {
-        IntPtr input = UiInputService.ExoInput();
-        return input == IntPtr.Zero ? default : new CExoInput(input).Internal;
-    }
-
-    private static void RedrawBar()
-    {
-        CClientExoAppInternal app = UiHostService.LiveInternal();
-        if (!app.IsNull && EngineFn.UpdateQuickBarAppearance != null) app.UpdateQuickBarAppearance();
-    }
+        => RustHost.UiModDescribe(out int shift, out int ctrl) ? $"shift={shift} ctrl={ctrl}" : "none";
 }

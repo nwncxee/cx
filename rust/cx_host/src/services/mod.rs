@@ -17,6 +17,7 @@ pub mod light_trace;
 pub mod load_bar;
 pub mod prompt_command;
 pub mod step_guard;
+pub mod ui_input;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
 ///
