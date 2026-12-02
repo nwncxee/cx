@@ -107,7 +107,8 @@
                     if (wxWantSnow && wxShel.x > 0.001)
                     {
                         float wxSlope = CxSnowSlope(up, wxGeoUp, uSnowLook.w, n1);
-                        wxPile = uSnowLook.z > 0.0 ? smoothstep(0.08, 0.65, wxShel.y) * uSnowLook.z * up : 0.0;
+                        float wxPileGate = uSnowLook.z * smoothstep(0.25, 0.85, wxShel.x) * smoothstep(0.75, 0.95, up);
+                        wxPile = wxPileGate > 0.0 ? smoothstep(0.06, 0.48, wxShel.y) * wxPileGate : 0.0;
                         wxDriftDir = wxShel.zw;
                         float wxBudget = CxSnowBudget(uWeather.y, wxShel.x, wxSlope, wxPile, uSnowLight.w, wxNz.z);
                         if (wxBudget > 0.005)
@@ -137,7 +138,7 @@
                                 else
                                 {
                                     vec2 top = vWorld.xy + pomOff;
-                                    float pileTop = wxPile > 0.01 ? smoothstep(0.08, 0.65, CxWxDriftAt(vec3(top, vWorld.z)).x) * uSnowLook.z * up : wxPile;
+                                    float pileTop = wxPile > 0.01 ? smoothstep(0.06, 0.48, CxWxDriftAt(vec3(top, vWorld.z)).x) * wxPileGate : wxPile;
                                     int steps = clamp(int(ceil(pomPx * 0.4)), 2, max(int(uSnowPom.y), 2));
                                     float fn = float(steps), prevH = 1.0, prevS = 1.0, s = 1.0;
                                     vec2 p = top;
@@ -188,7 +189,7 @@
                         vec2 wxLean = vec2(dot(uCoverVp[0].xy, wxDriftDir), dot(uCoverVp[1].xy, wxDriftDir));
                         float wxLeanLen = length(wxLean);
                         wxLean = wxLeanLen > 1e-4 ? wxLean / max(wxLeanLen, 0.35) : vec2(0.0);
-                        N = normalize(mix(N, Ng, wxThick * 0.72) - vec3(wxG * (uSnowLook.y * 3.0 * wxBumpFade), 0.0) - vec3(wxLean * (wxPile * 0.8 * wxSnow), 0.0));
+                        N = normalize(mix(N, Ng, wxThick * 0.72) - vec3(wxG * (uSnowLook.y * 3.0 * wxBumpFade), 0.0) - vec3(wxLean * (wxPile * 0.65 * wxThick), 0.0));
                         if (wxTrack.x > 0.0)
                         {
                             N = normalize(N + vec3(wxTrack.yz * (CX_WX_TRACK_DENT * wxSnow), 0.0));

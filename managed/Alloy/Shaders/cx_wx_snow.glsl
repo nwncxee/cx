@@ -34,21 +34,21 @@ float CxSnowSlope(float up, float geoUp, float cosSlope, float nMed)
 /// <c>vary</c> carves occasional wind-scoured thin patches and <c>pile</c> deepens wall drifts.
 float CxSnowBudget(float amount, float open, float slope, float pile, float vary, float nBroad)
 {
-    float scoured = 1.0 - vary * smoothstep(0.45, 0.85, nBroad) * 0.45;
-    return amount * open * slope * scoured * (1.0 + pile * 0.65);
+    float scoured = 1.0 - vary * smoothstep(0.45, 0.85, nBroad) * 0.30;
+    return amount * open * slope * scoured * (1.0 + pile * 0.25);
 }
 
-/// x = softly feathered, relief-modulated coverage 0..1 (crevices fill before protruding stones, outer
-/// rims taper through a light powder dusting instead of a binary cutout); y = thickness 0..1 for relief
-/// depth, normal smoothing and mound lean.
+/// x = softly feathered, relief-modulated coverage 0..1: linear across [0, 0.88] so shelter's smooth ramp
+/// never collapses into a binary cutout, with windowed crevice-before-crest relief modulation that vanishes
+/// at both 0 and 1; y = thickness 0..1 for relief depth, normal smoothing and mound lean.
 vec2 CxSnowMask(float budget, float surfH, float nMed, float nFine)
 {
     if (budget <= 0.001) return vec2(0.0);
-    float relief = clamp(surfH * 0.36 + nMed * 0.44 + nFine * 0.20, 0.0, 1.0);
-    float edge = budget * 1.15 - relief * 0.65;
-    float cov = smoothstep(-0.04, 0.38, edge);
-    cov = max(cov, smoothstep(0.0, 0.45, budget) * 0.22 * (1.0 - relief * 0.45));
-    float thick = smoothstep(0.14, 0.92, budget) * cov;
+    float relief = clamp(surfH * 0.55 + nMed * 0.30 + nFine * 0.15, 0.0, 1.0);
+    float base = clamp(budget / 0.88, 0.0, 1.0);
+    float win = 4.0 * base * (1.0 - base);
+    float cov = clamp(base + (0.50 - relief) * 0.55 * win, 0.0, 1.0);
+    float thick = smoothstep(0.12, 0.92, budget) * cov;
     return vec2(cov, thick);
 }
 

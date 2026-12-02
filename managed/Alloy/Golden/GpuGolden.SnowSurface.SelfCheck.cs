@@ -82,8 +82,12 @@ internal static partial class GpuGolden
             1.0f, 1.0f, cos55, 0.35f, 1.0f, 0.0f, 0.0f, 0.10f, 0.5f, 0.5f, 0.004f, 0f,
             // 7: transition edge at same budget over raised stone (surfH 0.85)
             1.0f, 1.0f, cos55, 0.35f, 1.0f, 0.0f, 0.0f, 0.85f, 0.5f, 0.5f, 0.004f, 0f,
+            // 8: outer feathered canopy edge (open 0.18, neutral relief 0.5)
+            1.0f, 1.0f, cos55, 1.0f, 0.18f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
+            // 9: mid feathered canopy edge (open 0.44, neutral relief 0.5)
+            1.0f, 1.0f, cos55, 1.0f, 0.44f, 0.0f, 0.0f, 0.5f, 0.5f, 0.5f, 0.004f, 0f,
         ];
-        const int nCases = 8;
+        const int nCases = 10;
         float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * SnowSurfOut, "golden snow surface");
         vk.Destroy(pipe);
         check.Expect(got != null, "snow surface: the stage was refused (logged above)");
@@ -112,8 +116,13 @@ internal static partial class GpuGolden
             FormattableString.Invariant($"snow surface: full open ground cov={got[o5 + 3]:F3} thick={got[o5 + 4]:F3} (want 1, 1)"));
 
         // Edge breaks by surface relief while feathering gently: crevices fill much faster than raised stones
-        check.Expect(got[o6 + 3] > 0.45f && got[o7 + 3] < 0.20f && got[o6 + 3] > got[o7 + 3] * 2.5f,
-            FormattableString.Invariant($"snow surface: edge at 0.35 budget fills crevice cov={got[o6 + 3]:F3} (>0.45) much more than raised stone cov={got[o7 + 3]:F3} (<0.20)"));
+        check.Expect(got[o6 + 3] > 0.45f && got[o7 + 3] < 0.35f && got[o6 + 3] - got[o7 + 3] > 0.15f,
+            FormattableString.Invariant($"snow surface: edge at 0.35 budget fills crevice cov={got[o6 + 3]:F3} (>0.45) more than raised stone cov={got[o7 + 3]:F3} (<0.35)"));
+
+        // Shelter edge feathers smoothly through partial openness without binary cutout collapse
+        int o8 = 8 * SnowSurfOut, o9 = 9 * SnowSurfOut;
+        check.Expect(got[o8 + 3] > 0.15f && got[o8 + 3] < 0.28f && got[o9 + 3] > 0.44f && got[o9 + 3] < 0.58f,
+            FormattableString.Invariant($"snow surface: shelter edge feathers smoothly cov(0.18)={got[o8 + 3]:F3}, cov(0.44)={got[o9 + 3]:F3}"));
 
         // Trough tint is cooler and dimmer than crest tint
         check.Expect(got[o6 + 7] > got[o6 + 5] && got[o5 + 5] > got[o6 + 5],

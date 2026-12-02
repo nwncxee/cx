@@ -65,7 +65,7 @@ void main()
     vec3 drift = vec3(0.0);
     if (uEdge.w > 0.0)
     {
-        float href = d - uHollow;
+        float pileWidthM = uEdge.w / max(uEdge.x, 1e-6);
         float wsum = 0.0;
         for (int i = 0; i < CX_WX_SHEL_TAPS; i++)
         {
@@ -74,6 +74,9 @@ void main()
             float a = float(i) * CX_WX_EDGE_GOLD;
             vec2 o = vec2(cos(a), sin(a));
             float wk = 1.0 - 0.65 * rr;
+            // Require a wall/step steeper than ~31 deg (0.12 m + 0.60 * dist; uHollow = 0.12 m in depth units)
+            // so ordinary hillsides do not register as walls while real walls, tree trunks and curbs still bank drifts.
+            float href = d - uHollow * (1.0 + 5.0 * pileWidthM * rr);
             float higher = 1.0 - CxCoverPcf(uv + o * (uEdge.w * rr), href);
             drift.x += higher * wk;
             drift.yz += o * higher * wk;

@@ -238,6 +238,10 @@ internal static unsafe partial class Weather
         string shel = ShaderSource.Get("cx_wx_shel_c.glsl");
         check.Expect(shel.Contains("open = CxWetOpenShape(open / float(CX_WX_SHEL_TAPS), p.xy, uEdge.z);")
           && shel.Contains("CxCoverPcf(")
+          && shel.Contains("float href = d - uHollow * (1.0 + 5.0 * pileWidthM * rr);")
+          && edge.Contains("const float CX_WX_TOP_UP = 0.97;")
+          && edge.Contains("float ground = smoothstep(0.15, 0.55, N.z);")
+          && edge.Contains("CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0)")
           && edge.Contains("if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0).x;")
           && edge.Contains($"layout(binding = {ShelterUnit}) uniform sampler2D uWxShelter;"),
           "the shelter cache ends in the live test's own ramp, and only a level surface the rain lands on reads it");

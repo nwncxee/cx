@@ -34,7 +34,7 @@ layout(binding = 23) uniform sampler2D uWxShelter;
 uniform float uWxCache;
 /// Up-facing enough to read the cache: the bake treats every top surface as level, so a slope keeps the
 /// live disk and its rise-over-the-kernel lift.
-const float CX_WX_TOP_UP = 0.9;
+const float CX_WX_TOP_UP = 0.97;
 
 /// How open to the rain this point is: 1 out in the open, 0 well under a roof, a ragged world-space ramp
 /// between. A Vogel disk of hardware depth compares over a radius in METRES, so the fraction of the
@@ -47,10 +47,13 @@ const float CX_WX_TOP_UP = 0.9;
 float CxWetOpen(vec3 worldPos, vec3 N, float fallback)
 {
     if (uCoverVp[3][3] == 0.0 || uWxEdge.x <= 0.0) return 1.0;
-    // the kernel spans a real distance ACROSS the surface, so a tap on a bank stands above the centre and
-    // the point shelters itself unless it is lifted by the slope's own rise over the kernel
+    // On ground slopes lift vertically by the bank rise over the kernel without shifting horizontally (avoiding
+    // a spatial jump against uWxShelter); on near-vertical walls push outward along N so the wall does not shelter itself.
     float slope = sqrt(max(1.0 - N.z * N.z, 0.0));
-    vec4 clip = uCoverVp * vec4(worldPos + N * (CX_WX_EDGE_BIAS_M + uWxEdge.y * slope), 1.0);
+    float ground = smoothstep(0.15, 0.55, N.z);
+    float outN = CX_WX_EDGE_BIAS_M * (1.0 - N.z) + uWxEdge.y * (1.0 - ground);
+    float rise = uWxEdge.y * slope * ground / max(N.z, 0.5);
+    vec4 clip = uCoverVp * vec4(worldPos + vec3(N.xy * outN, CX_WX_EDGE_BIAS_M * N.z + rise), 1.0);
     vec3 ndc = clip.xyz / clip.w;
     if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return fallback;
     vec2 uv = ndc.xy * 0.5 + 0.5;
@@ -112,7 +115,8 @@ vec4 CxWxOpenDrift(vec3 worldPos, vec3 N, float fallback, bool wantDrift)
     vec2 uv;
     if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0);
     float open = CxWetOpen(worldPos, N, fallback);
-    vec3 drift = wantDrift && open > 0.001 ? CxWxDriftAt(worldPos) : vec3(0.0);
+    // Only read cached wall drift when this fragment IS the top cover surface (never an overhead roof/leaf's texel).
+    vec3 drift = wantDrift && N.z >= 0.75 && open > 0.25 && CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0);
     return vec4(open, drift);
 }
 #endif
