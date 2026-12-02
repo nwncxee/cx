@@ -780,6 +780,8 @@ def programs(g):
         "weather map scatter": (g["cx_wx_scat_c"],),
         "weather map integrate": (g["cx_wx_int_c"],),
         "weather shelter cache": (g["cx_wx_shel_c"],),
+        "weather snow downsample": (g["cx_wx_snowdn_c"],),
+        "weather snow blur": (g["cx_wx_snowblur_c"],),
         "sky visibility bake": (g["cx_skybake"],),
         # The two sky wrappers at their STUBS -- what the retry compiles when a stage or a declared pass is
         # not spliced. The real ones go through native_programs() with the fixture's native stages hosted.

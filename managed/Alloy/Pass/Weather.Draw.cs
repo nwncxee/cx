@@ -78,6 +78,22 @@ internal static unsafe partial class Weather
 
     private static void InstallDraw(ExtenderLog log) => InstallCover(log);
 
+    /// <summary>Hysteresis latch for <see cref="CoverDir"/> so minor wind-gust fluctuations do not thrash
+    /// cover + shelter + snow-field rebakes every few frames while still reacting to real wind shifts or
+    /// <see cref="SnowAngle"/> changes.</summary>
+    private sealed class CoverDirState
+    {
+        public Vector3 SnowDir, RainDir;
+        public Vector2 SnowHoriz;
+        public float SnowTilt;
+        public bool HasSnow, HasRain;
+    }
+    private static CoverDirState _coverDir = new();
+    private const float SnowDirCosTol = 0.9659258f;   // cos 15° horizontal azimuth deadband
+    private const float RainDirCosTol = 0.9996573f;   // cos 1.5° fall vector deadband
+
+    private static void ResetCoverDir() => _coverDir = new CoverDirState();
+
     /// <summary>The cover map's bake direction: rain's wind-leaning fall vector, but a fixed small tilt into
     /// the wind while snow falls or lies -- the leaning vector snowed the lee side of every wall and left the
     /// windward roof edge bare. Settled snow sits near where the sky is overhead; the tilt is the reach under
@@ -86,12 +102,22 @@ internal static unsafe partial class Weather
     {
         get
         {
-            if (!(CurrentKind == Kind.Snow || (CurrentKind == Kind.None && _snow > 0f))) return _fall;
+            CoverDirState c = _coverDir;
+            if (!(CurrentKind == Kind.Snow || (CurrentKind == Kind.None && _snow > 0f)))
+            {
+                if (!c.HasRain || Vector3.Dot(_fall, c.RainDir) < RainDirCosTol) { c.RainDir = _fall; c.HasRain = true; }
+                return c.RainDir;
+            }
             Vector2 h = new(_fall.X, _fall.Y);
-            if (h.LengthSquared() < 1e-6f) h = Vector2.UnitX;
-            h = Vector2.Normalize(h);
-            float a = SnowAngle.V * MathF.PI / 180f;
-            return new Vector3(h.X * MathF.Sin(a), h.Y * MathF.Sin(a), -MathF.Cos(a));
+            h = h.LengthSquared() < 1e-6f ? Vector2.UnitX : Vector2.Normalize(h);
+            float tilt = SnowAngle.V;
+            if (!c.HasSnow || MathF.Abs(tilt - c.SnowTilt) > 0.01f || Vector2.Dot(h, c.SnowHoriz) < SnowDirCosTol)
+            {
+                float a = tilt * MathF.PI / 180f;
+                c.SnowHoriz = h; c.SnowTilt = tilt; c.HasSnow = true;
+                c.SnowDir = new Vector3(h.X * MathF.Sin(a), h.Y * MathF.Sin(a), -MathF.Cos(a));
+            }
+            return c.SnowDir;
         }
     }
 

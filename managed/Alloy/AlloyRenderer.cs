@@ -152,7 +152,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
                    Probe, Capture, MirrorZ,          // MirrorZ: CX-51 the planar mirror's plane
                    Weather, WeatherLook, CoverVp, CoverLayer, SnowLook, SnowLight, SnowPom, CoverEsm,
                    WxMapXf, WxMapP,                    // R2: the area wetness map's fit and look
-                   WxEdge, WxRun, WxCache,             // R5: the shelter kernel, the run-off / shoreline terms, the shelter cache flag
+                   WxEdge, WxRun, WxCache, WxTrackBounds, // R5: the shelter kernel, the run-off / shoreline terms, the shelter cache flag, live track AABB
                    LmPages, LmMovers,                  // #674
                    LightOcc,                           // light.hidden
                    SkyVp, SkyTerm,                     // CX-290: the overhead sky view's fit and look terms

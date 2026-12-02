@@ -118,7 +118,7 @@ internal static unsafe class Programs
         L.CoverVp = LooseBlock.Loc("uCoverVp"); L.CoverLayer = LooseBlock.Loc("uCoverLayer");
         L.SnowLook = LooseBlock.Loc("uSnowLook"); L.SnowLight = LooseBlock.Loc("uSnowLight"); L.CoverEsm = LooseBlock.Loc("uCoverEsmP"); L.SnowPom = LooseBlock.Loc("uSnowPom");
         L.WxMapXf = LooseBlock.Loc("uWxMapXf"); L.WxMapP = LooseBlock.Loc("uWxMapP");
-        L.WxEdge = LooseBlock.Loc("uWxEdge"); L.WxRun = LooseBlock.Loc("uWxRun"); L.WxCache = LooseBlock.Loc("uWxCache");
+        L.WxEdge = LooseBlock.Loc("uWxEdge"); L.WxRun = LooseBlock.Loc("uWxRun"); L.WxCache = LooseBlock.Loc("uWxCache"); L.WxTrackBounds = LooseBlock.Loc("uTrackBounds");
         L.Feat = FeatLocs();
         return L;
     }

@@ -4,16 +4,17 @@
 // real foot contact. x = depth 0..1, y = when it was pressed (uWxRun.z's clock), zw = which repeat of the tile the
 // print belongs to -- the texture repeats every CX_TRACK_PERIOD_M, so each texel names its own repeat and a print
 // one period away never shows through here. Needs uWxRun (cx_wx_lib): z = the clock now, w = the refill rate
-// per second, 0 = no prints.
+// per second, 0 = no prints, and uTrackBounds: live world-XY AABB so far snow skips all track fetches.
 layout(binding = 27) uniform sampler2D uWxTrack;
+uniform vec4 uTrackBounds;
 const int CX_TRACK_SIZE = 512;
 const float CX_TRACK_PERIOD_M = 12.8;
 /// Share of the cover a full-depth print packs away: the ground starts to show through a trampled path.
-const float CX_WX_TRACK_BARE = 0.3;
+const float CX_WX_TRACK_BARE = 0.28;
 /// Metres a full-depth print sinks, for the tilt of its walls.
-const float CX_WX_TRACK_DENT = 0.04;
-/// Share of its brightness a full-depth print's floor loses: packed snow is greyer than powder.
-const float CX_WX_TRACK_DARK = 0.25;
+const float CX_WX_TRACK_DENT = 0.075;
+/// Share of its brightness a full-depth print's floor loses: packed snow is cooler and deeper than loose powder.
+const float CX_WX_TRACK_DARK = 0.26;
 
 float CxTrackTexel(ivec2 g)
 {
@@ -27,7 +28,8 @@ float CxTrackTexel(ivec2 g)
 /// hand -- the tile tags must be compared per texel, never filtered -- and the gradient is the same four taps'.
 vec3 CxTrack(vec2 p)
 {
-    if (uWxRun.w <= 0.0) return vec3(0.0);
+    if (uWxRun.w <= 0.0 || p.x < uTrackBounds.x || p.y < uTrackBounds.y || p.x > uTrackBounds.z || p.y > uTrackBounds.w)
+        return vec3(0.0);
     const float tpm = float(CX_TRACK_SIZE) / CX_TRACK_PERIOD_M;
     vec2 g = p * tpm - 0.5;
     ivec2 i = ivec2(floor(g));

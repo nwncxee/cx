@@ -4,7 +4,7 @@
             // keeps the older reads whole. Every surface takes it, a hosted weather body (td_ground_fs)
             // included.
             float wxWet = 0.0, wxSnow = 0.0, wxThick = 0.0, wxFilm = 0.0, wxPile = 0.0, wxFilmRough = 0.0, wxShore = 0.0, wxPoro = 0.0, wxPx = 1.0;
-            vec2 wxDriftDir = vec2(0.0), wxP = vWorld.xy;
+            vec2 wxDriftDir = vec2(0.0);
             vec3 wxTrack = vec3(0.0);
             if (abs(uWeather.w - 4.0) < 0.5)
             {
@@ -17,9 +17,15 @@
             if (abs(uWeather.w - 3.0) < 0.5) { frag = d.emi.w < -0.5 ? vec4(1.0, 0.0, 0.0, 1.0) : d.emi.w > 0.5 ? vec4(0.0, 0.0, 1.0, 1.0) : vec4(0.0, 1.0, 0.0, 1.0); return; }
             if (uWeather.x > 0.0 || uWeather.y > 0.0 || abs(uWeather.w - 2.0) < 0.5)
             {
-                // /weather viz 2 paints the test that decides exposure -- the shelter cache where this is the
-                // surface weather lands on, the live disk (cx_wx_edge) everywhere else.
-                if (abs(uWeather.w - 2.0) < 0.5) { frag = vec4(vec3(CxWetOpenFast(vWorld, Ng, 1.0)), 1.0); return; }
+                // /weather viz 2 paints exposure: bimodal snow field when snowing, rain shelter cache otherwise.
+                if (abs(uWeather.w - 2.0) < 0.5)
+                {
+                    float vOpen = uWeather.y > 0.0 && uWeather.x <= 0.0
+                        ? CxSnowOpen(vWorld, Ng, 1.0, uOit == 0)
+                        : CxWetOpenFast(vWorld, Ng, 1.0);
+                    frag = vec4(vec3(vOpen), 1.0);
+                    return;
+                }
                 float up = clamp(Ng.z, 0.0, 1.0);
                 vec3 wxFace = cross(dp1, dp2);
                 float wxFaceL2 = dot(wxFace, wxFace);
@@ -34,17 +40,15 @@
                     float wxLod = CxWxNoiseLod(wxPx);
                     vec4 wxNz = CxWxNoise(vWorld.xy, wxLod);
                     float n1 = wxNz.x, n2 = wxNz.y;
-                    vec4 wxShel = vec4(1.0, 0.0, 0.0, 0.0);
-                    float wxWetExp = 1.0, wxLum = 0.0, wxRough0 = rough;
+                    float wxShelFb = 1.0, wxWetExp = 1.0, wxLum = 0.0, wxRough0 = rough;
                     bool wxKnown = false;
                     if (wxWantWet)
                     {
                         // the area map's record first: where it has latched, rain needs no coarse variance read at all
                         vec4 wxM = CxWetMap(vWorld.xy);
                         bool wxMapped = CxWetMapped(wxM);
-                        float wxShelFb = wxMapped ? CxWetShelter(wxM, vWorld.z) : 1.0;
-                        if (wxWantSnow) { wxShel = CxWxOpenDrift(vWorld, Ng, wxShelFb, uSnowLook.z > 0.0); wxWetExp = wxShel.x; }
-                        else wxWetExp = CxWetOpenFast(vWorld, Ng, wxShelFb);
+                        wxShelFb = wxMapped ? CxWetShelter(wxM, vWorld.z) : 1.0;
+                        wxWetExp = CxWetOpenFast(vWorld, Ng, wxShelFb);
                         // rain wets a face as much as the fall strikes it, relative to open ground: a wall parallel to the
                         // fall stays dry, a windward one takes the lean. The fall is the cover view's axis (it is baked along it).
                         vec3 wxFall = uCoverVp[3][3] == 0.0 ? vec3(0.0, 0.0, -1.0) : normalize(vec3(uCoverVp[0][2], uCoverVp[1][2], uCoverVp[2][2]));
@@ -99,101 +103,67 @@
                         wxWet = clamp(max(wxWet, wxShore * wxWetAmt), 0.0, 1.0);
                         cxWxStand = wxFilm;
                     }
-                    else if (wxWantSnow)
+                    if (wxWantSnow)
                     {
-                        wxShel = CxWxOpenDrift(vWorld, Ng, 1.0, uSnowLook.z > 0.0);
-                    }
-                    bool wxMoved = false;
-                    if (wxWantSnow && wxShel.x > 0.001)
-                    {
-                        float wxSlope = CxSnowSlope(up, wxGeoUp, uSnowLook.w, n1);
-                        float wxPileGate = uSnowLook.z * smoothstep(0.25, 0.85, wxShel.x) * smoothstep(0.75, 0.95, up);
-                        wxPile = wxPileGate > 0.0 ? smoothstep(0.06, 0.48, wxShel.y) * wxPileGate : 0.0;
-                        wxDriftDir = wxShel.zw;
-                        float wxBudget = CxSnowBudget(uWeather.y, wxShel.x, wxSlope, wxPile, uSnowLight.w, wxNz.z);
-                        if (wxBudget > 0.005)
+                        float wxSnowOpen = CxSnowOpen(vWorld, Ng, wxShelFb, uOit == 0);
+                        if (wxSnowOpen > 0.001)
                         {
-                            // Use authored surface relief when present; stock tiles without height/AO rely on smooth world noise.
-                            float wxSurfH = 0.5;
-                            if (wxBudget < CX_SNOW_EDGE_HI)
+                            float wxSlope = CxSnowSlope(up, wxGeoUp, uSnowLook.w, n1);
+                            float wxPileGate = uSnowLook.z * smoothstep(0.20, 0.75, wxSnowOpen) * smoothstep(0.72, 0.94, up);
+                            if (wxPileGate > 0.0)
                             {
-                                if ((slots & CX_SLOT_HEIGHT) != 0) wxSurfH = surfH;
-                                else if ((slots & CX_SLOT_AO) != 0) wxSurfH = orm.r;
+                                vec3 wxDr = CxWxDriftFast(vWorld);
+                                wxPile = smoothstep(0.05, 0.46, wxDr.x) * wxPileGate;
+                                wxDriftDir = wxDr.yz;
                             }
-                            vec2 wxSm = CxSnowMask(wxBudget, wxSurfH, n1, n2);
-                            wxSnow = wxSm.x; wxThick = wxSm.y;
-                            // Smooth, distance-faded, pixel-adaptive parallax relief without any edge cutoff seam.
-                            if (uSnowPom.x > 0.0 && wxThick > 0.05 && up > 0.65 && vDepth < 22.0)
+                            float wxBudget = CxSnowBudget(uWeather.y, wxSnowOpen, wxSlope, wxPile, uSnowLight.w, wxNz.z);
+                            if (wxBudget > 0.005)
                             {
-                                float pomFade = smoothstep(0.65, 0.90, up) * smoothstep(0.05, 0.55, wxThick) * (1.0 - smoothstep(10.0, 22.0, vDepth));
-                                float amp = uSnowPom.x * wxThick * pomFade;
-                                float vn = max(dot(V, Ng), 0.25);
-                                vec2 pomOff = V.xy * (amp / vn);
-                                float pomPx = length(pomOff) / max(wxPx, 1e-4);
-                                if (pomPx <= 3.0)
+                                // Use authored surface relief on feather edges; full snow skips height/AO relief reads.
+                                float wxSurfH = 0.5;
+                                if (wxBudget < CX_SNOW_EDGE_HI)
                                 {
-                                    wxP = vWorld.xy + pomOff * CxSnowHeight(wxNz, uSnowLight.w, wxPile);
-                                    wxMoved = true;
+                                    if ((slots & CX_SLOT_HEIGHT) != 0) wxSurfH = surfH;
+                                    else if ((slots & CX_SLOT_AO) != 0) wxSurfH = orm.r;
                                 }
-                                else
+                                vec2 wxSm = CxSnowMask(wxBudget, wxSurfH, n1, n2);
+                                wxSnow = wxSm.x; wxThick = wxSm.y;
+                                if (wxSnow > 0.0 && uWxRun.w > 0.0 && up > 0.5 && vDepth < 34.0)
                                 {
-                                    vec2 top = vWorld.xy + pomOff;
-                                    float pileTop = wxPile > 0.01 ? smoothstep(0.06, 0.48, CxWxDriftAt(vec3(top, vWorld.z)).x) * wxPileGate : wxPile;
-                                    int steps = clamp(int(ceil(pomPx * 0.4)), 2, max(int(uSnowPom.y), 2));
-                                    float fn = float(steps), prevH = 1.0, prevS = 1.0, s = 1.0;
-                                    vec2 p = top;
-                                    for (int i = 1; i <= steps; i++)
-                                    {
-                                        s = 1.0 - float(i) / fn;
-                                        p = mix(vWorld.xy, top, s);
-                                        float hs = CxSnowHeight(CxWxNoise(p, wxLod), uSnowLight.w, mix(wxPile, pileTop, s));
-                                        if (s <= hs)
-                                        {
-                                            float t = (prevS - prevH) / max((prevS - prevH) - (s - hs), 1e-4);
-                                            s = mix(prevS, s, t);
-                                            break;
-                                        }
-                                        prevH = hs; prevS = s;
-                                    }
-                                    wxP = mix(vWorld.xy, top, s);
-                                    wxPile = mix(wxPile, pileTop, s);
-                                    wxMoved = true;
+                                    wxTrack = CxTrack(vWorld.xy);
+                                    wxSnow *= 1.0 - CX_WX_TRACK_BARE * wxTrack.x;
+                                    wxThick *= 1.0 - CX_WX_TRACK_BARE * wxTrack.x;
                                 }
-                            }
-                            if (wxSnow > 0.0 && uWxRun.w > 0.0 && up > 0.5 && vDepth < 34.0)
-                            {
-                                wxTrack = CxTrack(wxP);
-                                wxSnow *= 1.0 - CX_WX_TRACK_BARE * wxTrack.x;
-                                wxThick *= 1.0 - CX_WX_TRACK_BARE * wxTrack.x;
                             }
                         }
                     }
                     if (wxSnow > 0.0)
                     {
-                        vec4 wxNzP = wxMoved ? CxWxNoise(wxP, wxLod) : wxNz;
-                        float wxH0 = CxSnowHeight(wxNzP, uSnowLight.w, wxPile);
+                        float wxDepthScale = clamp(uSnowPom.x / 0.25, 0.0, 2.0);
+                        float wxH0 = CxSnowHeight(wxNz, uSnowLight.w, wxPile);
                         vec2 wxG = vec2(0.0);
-                        float wxBumpFade = smoothstep(45.0, 28.0, vDepth) * wxThick;
+                        float wxBumpFade = smoothstep(45.0, 26.0, vDepth) * wxThick * wxDepthScale;
                         if (uSnowLook.y > 0.0 && wxBumpFade > 0.01)
                         {
-                            float wxStep = max(0.04, wxPx * 0.75);
-                            wxG = vec2(CxSnowHeight(CxWxNoise(wxP + vec2(wxStep, 0.0), wxLod), uSnowLight.w, wxPile) - wxH0,
-                                       CxSnowHeight(CxWxNoise(wxP + vec2(0.0, wxStep), wxLod), uSnowLight.w, wxPile) - wxH0)
-                                * (0.10 / wxStep);
+                            float wxStep = max(0.045, wxPx * 0.75);
+                            wxG = vec2(CxSnowHeight(CxWxNoise(vWorld.xy + vec2(wxStep, 0.0), wxLod), uSnowLight.w, wxPile) - wxH0,
+                                       CxSnowHeight(CxWxNoise(vWorld.xy + vec2(0.0, wxStep), wxLod), uSnowLight.w, wxPile) - wxH0)
+                                * (0.13 / wxStep);
                         }
                         albedo = mix(albedo, CxSnowTint(uWeatherLook.y, wxH0, wxPile), wxSnow);
-                        rough = mix(rough, 0.62, wxSnow); spec = mix(spec, 0.045, wxSnow);
-                        cxFresnel = max(cxFresnel, wxSnow * 0.35);
-                        occl *= mix(1.0, 0.88 + 0.14 * wxH0, wxBumpFade * uSnowLook.y);
+                        rough = mix(rough, 0.58, wxSnow); spec = mix(spec, 0.048, wxSnow);
+                        cxFresnel = max(cxFresnel, wxSnow * 0.40);
+                        occl *= mix(1.0, 0.84 + 0.20 * wxH0, clamp(wxBumpFade * uSnowLook.y, 0.0, 1.0));
                         if (wxWantWet) wxPoro = CxWxPoroOf(rough, spec, metal, wxLum, true);
                         vec2 wxLean = vec2(dot(uCoverVp[0].xy, wxDriftDir), dot(uCoverVp[1].xy, wxDriftDir));
                         float wxLeanLen = length(wxLean);
                         wxLean = wxLeanLen > 1e-4 ? wxLean / max(wxLeanLen, 0.35) : vec2(0.0);
-                        N = normalize(mix(N, Ng, wxThick * 0.72) - vec3(wxG * (uSnowLook.y * 3.0 * wxBumpFade), 0.0) - vec3(wxLean * (wxPile * 0.65 * wxThick), 0.0));
+                        N = normalize(mix(N, Ng, wxThick * 0.75) - vec3(wxG * (uSnowLook.y * 2.8 * wxBumpFade), 0.0) - vec3(wxLean * (wxPile * 0.65 * wxThick * min(wxDepthScale, 1.5)), 0.0));
                         if (wxTrack.x > 0.0)
                         {
                             N = normalize(N + vec3(wxTrack.yz * (CX_WX_TRACK_DENT * wxSnow), 0.0));
-                            albedo *= 1.0 - CX_WX_TRACK_DARK * wxTrack.x * wxSnow;
+                            albedo *= mix(vec3(1.0), vec3(0.70, 0.78, 0.90), wxTrack.x * wxSnow);
+                            rough = mix(rough, 0.42, wxTrack.x * wxSnow);
                         }
                     }
                     if (wxWet > 0.0)

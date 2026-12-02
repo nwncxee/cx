@@ -12,23 +12,25 @@ namespace CX.Alloy;
 /// </summary>
 internal static partial class GpuGolden
 {
-    private const int SnowSurfIn = 12, SnowSurfOut = 10;
+    private const int SnowSurfIn = 12, SnowSurfOut = 15;
 
     private static void SnowSurfaceSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         string snow = ShaderSource.Get("cx_wx_snow.glsl");
+        string edge = ShaderSource.Get("cx_wx_edge.glsl");
         string hash = Function(ShaderSource.Get("cx_wx_ring.glsl"), "float CxWeatherHash(");
-        bool have = hash.Length > 0
+        string fieldEval = Function(edge, "float CxSnowFieldEval(");
+        bool have = hash.Length > 0 && fieldEval.Length > 0
                  && Function(snow, "bool CxSnowSlopeZero(").Length > 0
                  && Function(snow, "float CxSnowSlope(").Length > 0
                  && Function(snow, "float CxSnowBudget(").Length > 0
                  && Function(snow, "vec2 CxSnowMask(").Length > 0
                  && Function(snow, "vec3 CxSnowTint(").Length > 0
                  && Function(snow, "float CxSnowSparkle(").Length > 0;
-        check.Expect(have, "snow surface: cx_wx_snow declares all snow surface functions and cx_wx_ring declares CxWeatherHash");
+        check.Expect(have, "snow surface: cx_wx_snow declares all snow surface functions, cx_wx_edge declares CxSnowFieldEval, and cx_wx_ring declares CxWeatherHash");
         if (!have) return;
 
-        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(SnowSurfIn, SnowSurfOut) + hash + snow + """
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(SnowSurfIn, SnowSurfOut) + hash + fieldEval + snow + """
             void main()
             {
                 uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);
@@ -45,9 +47,9 @@ internal static partial class GpuGolden
                 vec3 N = vec3(0.0, 0.0, 1.0);
                 vec3 V = normalize(vec3(0.4, 0.3, 0.85));
                 vec3 L = normalize(vec3(-0.4, -0.3, 0.85));
-                for (int y = 0; y < 8; y++)
-                    for (int x = 0; x < 8; x++)
-                        glMax = max(glMax, CxSnowSparkle(vec3(float(x) * 0.017, float(y) * 0.017, 0.0), N, V, L, px));
+                for (int y = 0; y < 24; y++)
+                    for (int x = 0; x < 24; x++)
+                        glMax = max(glMax, CxSnowSparkle(vec3(float(x) * 0.003, float(y) * 0.003, 0.0), N, V, L, px));
                 float antiGl = anti ? CxSnowSparkle(vec3(0.1, 0.2, 0.0), N, vec3(0.0, 0.0, -1.0), N, px) : 0.0;
                 uOut[o] = CxSnowSlopeZero(up, geoUp, cosSlope) ? 1.0 : 0.0;
                 uOut[o + 1u] = slope;
@@ -59,6 +61,11 @@ internal static partial class GpuGolden
                 uOut[o + 7u] = tint.b;
                 uOut[o + 8u] = glMax;
                 uOut[o + 9u] = antiGl;
+                uOut[o + 10u] = CxSnowFieldEval(vec4(0.40, 0.70, 0.35, 0.0), 0.38, 0.01);
+                uOut[o + 11u] = CxSnowFieldEval(vec4(0.40, 0.70, 0.35, 0.0), 0.55, 0.01);
+                uOut[o + 12u] = CxSnowFieldEval(vec4(0.40, 0.70, 0.35, 0.0), 0.75, 0.01);
+                uOut[o + 13u] = CxSnowFieldEval(vec4(0.55, 0.55, 1.00, 0.0), 0.53, 0.01);
+                uOut[o + 14u] = CxSnowFieldEval(vec4(0.55, 0.55, 1.00, 0.0), 0.57, 0.01);
             }
             """, "golden snow surface");
 
@@ -131,6 +138,14 @@ internal static partial class GpuGolden
         // Sparkle fades strictly to zero past far footprint, glints near, and never NaNs on V == -L
         check.Expect(got[o0 + 8] == 0f && got[o1 + 8] > 0f && float.IsFinite(got[o4 + 9]),
             FormattableString.Invariant($"snow surface: far sparkle={got[o0 + 8]:F4} (want 0), near={got[o1 + 8]:F4} (>0), antiParallel={got[o4 + 9]:F4}"));
+
+        // Bimodal snow field evaluation: roof top = 1, canopy gap = f_open, under roof = 0, single-mode above/below = 1/0
+        check.Expect(got[o0 + 10] == 1f
+                  && MathF.Abs(got[o0 + 11] - 0.35f) < 1e-4f
+                  && got[o0 + 12] == 0f
+                  && got[o0 + 13] == 1f
+                  && got[o0 + 14] == 0f,
+            FormattableString.Invariant($"snow surface: bimodal field roofTop={got[o0 + 10]:F2}, canopy={got[o0 + 11]:F3}, buried={got[o0 + 12]:F2}, open={got[o0 + 13]:F2}, under={got[o0 + 14]:F2}"));
 
         log.Info(FormattableString.Invariant(
             $"GpuGolden: snow surface: vertical cov={got[o0 + 3]:F2}, curved={got[o4 + 1]:F3}, crevice/stone cov={got[o6 + 3]:F2}/{got[o7 + 3]:F2}, sparkle far/near={got[o0 + 8]:F3}/{got[o1 + 8]:F3}"));

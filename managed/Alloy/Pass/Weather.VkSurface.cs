@@ -22,7 +22,8 @@ internal static unsafe partial class Weather
         public int MapSize;
         /// <summary>The cover bake the filtered copy holds, and the edge knob it was filtered at.</summary>
         public int FilteredBake = -1;
-        public float FilteredSoft = float.NaN;
+        public float FilteredSoft = float.NaN, FilteredRange = float.NaN;
+        public float SnowSoftZ, SnowBaseLift, SnowSlopeLift;
         /// <summary>The whole print field owes an upload: a new image holds nothing.</summary>
         public bool TrackAll = true;
         /// <summary>The rain crowns' gates as last logged (<see cref="CrownGateSay"/>); -1 = none yet.</summary>
@@ -89,26 +90,42 @@ internal static unsafe partial class Weather
                        + "under a pond wets and snows (weather.waterroof)");
         }
         int bake = CasterPass.CoverBakes;
-        return bake != _vks.FilteredBake || CoverSoft.V != _vks.FilteredSoft ? bake : -1;
+        return bake != _vks.FilteredBake || CoverSoft.V != _vks.FilteredSoft || CoverRange.V != _vks.FilteredRange ? bake : -1;
     }
 
-    /// <summary>The filter's side for a <paramref name="mapSize"/> cover map, as GL sizes it.</summary>
-    internal static int EsmSizeFor(int mapSize) => mapSize < EsmSizeMax ? mapSize : EsmSizeMax;
+    /// <summary>The bimodal snow field's side for a <paramref name="mapSize"/> cover map.</summary>
+    internal static int EsmSizeFor(int mapSize) => Math.Min(mapSize, SnowFieldMax);
 
-    /// <summary>One blur axis's terms: the first reads the depth, the second the moment pair.</summary>
-    internal static void WriteEsmVk(int locStep, int locFirst, bool first)
+    /// <summary>Pass 0 (4x4 downsample) uniforms for <c>cx_wx_snowdn_c</c>.</summary>
+    internal static void WriteSnowDownVk(Dictionary<string, int> n, int size)
     {
-        float half = CoverSoft.V * 0.25f / MathF.Max(CoverRange.V, 1f);
-        if (first) LooseBlock.Set(locStep, [half / 6f, 0f]);
-        else LooseBlock.Set(locStep, [0f, half / 6f]);
-        LooseBlock.Set(locFirst, first ? 1 : 0);
+        LooseBlock.Set(Member(n, "uSize"), [size, size]);
+        LooseBlock.Set(Member(n, "uGap"), SnowGapM / (CoverDepthRadii * MathF.Max(CoverRange.V, 1f)));
     }
 
-    /// <summary>The bake <paramref name="bake"/> was filtered (<paramref name="ok"/>) on Vulkan: the lit stage's
-    /// compare terms follow it.</summary>
+    /// <summary>Pass 1/2 separable bimodal Gaussian blur uniforms for <c>cx_wx_snowblur_c</c>.</summary>
+    internal static void WriteSnowBlurVk(Dictionary<string, int> n, int size, bool horizontal)
+    {
+        float radius = MathF.Max(CoverRange.V, 1f);
+        float sigmaM = MathF.Max(CoverSoft.V * SnowSigmaShare, SnowSigmaMinM);
+        float texM = (2f * radius) / Math.Max(size, 1);
+        float sigmaTex = sigmaM / Math.Max(texM, 1e-4f);
+        int stride = Math.Max(1, (int)MathF.Ceiling(sigmaTex / 5.0f));
+        float sigmaStep = sigmaTex / stride;
+        int r = Math.Clamp((int)MathF.Ceiling(2.4f * sigmaStep), 2, 12);
+        float inv2s2 = 0.5f / MathF.Max(sigmaStep * sigmaStep, 0.25f);
+        float gap = SnowGapM / (CoverDepthRadii * radius);
+        ReadOnlySpan<int> axis = horizontal ? [stride, 0] : [0, stride];
+        LooseBlock.Set(Member(n, "uSize"), [size, size]);
+        LooseBlock.Set(Member(n, "uAxis"), axis);
+        LooseBlock.Set(Member(n, "uParams"), [inv2s2, (float)r, gap, 0f]);
+    }
+
+    /// <summary>The bake <paramref name="bake"/> was filtered (<paramref name="ok"/>) on Vulkan: the lit and grass stages'
+    /// snow field terms follow it.</summary>
     internal static void FilteredVk(int bake, bool ok)
     {
-        _vks.FilteredBake = bake; _vks.FilteredSoft = CoverSoft.V;
+        _vks.FilteredBake = bake; _vks.FilteredSoft = CoverSoft.V; _vks.FilteredRange = CoverRange.V;
         _vks.EsmValid = ok; _vks.ShelValid = false;
         if (!ok) return;
         EsmTerms(MathF.Max(CoverRange.V, 1f));
@@ -116,12 +133,14 @@ internal static unsafe partial class Weather
         EsmBakes++;
     }
 
-    /// <summary>The compare's spread floor and receiver bias, in the cover view's depth units.</summary>
+    /// <summary>The bimodal height transition, base lift and slope compensation, in cover depth units.</summary>
     private static void EsmTerms(float radius)
     {
-        float spread = EsmMinSpreadM / (CoverDepthRadii * radius);
-        _esmC = spread * spread;
-        _esmBias = EsmBiasM / (CoverDepthRadii * radius);
+        float depthRange = CoverDepthRadii * radius;
+        float sigmaM = MathF.Max(CoverSoft.V * SnowSigmaShare, SnowSigmaMinM);
+        _vks.SnowSoftZ = SnowSoftZM / depthRange;
+        _vks.SnowBaseLift = SnowBaseLiftM / depthRange;
+        _vks.SnowSlopeLift = sigmaM * SnowSlopeLiftScale / depthRange;
     }
 
     /// <summary>The wetness map's step this frame: 0 nothing, 1 clear,

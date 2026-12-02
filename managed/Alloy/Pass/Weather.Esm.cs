@@ -6,41 +6,43 @@ using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
-/// <summary>The filtered cover map: the exposure read the lit stage makes is one bilinear fetch of a variance
-/// shadow map (depth and depth squared, Gaussian-blurred) rather than a set of compares -- fixed taps band
-/// across the feather, rotated ones grain. Shares the snapshot-depth unit, re-bound at every lit program
-/// bind; the OIT accumulate takes that unit back, so those draws fall back to a hard compare.</summary>
+/// <summary>The bimodal snow shelter field: three compute passes downsample the 2048^2 cover map to 512^2
+/// <c>(d_top, d_bot, f_open, 0)</c> and run a separable 1D bimodal Gaussian blur so roof edges, multi-height
+/// overhangs, and leaf-cutout tree canopies feather smoothly at 4 texelFetches per fragment without Chebyshev
+/// variance collapse or 8-tap cutout aliasing. Shares the snapshot-depth unit (14), re-bound at every lit
+/// and grass program bind; the OIT accumulate takes that unit back, so blended draws fall back safely.</summary>
 internal static unsafe partial class Weather
 {
-    /// <summary>Metres of height a receiver is forgiven -- the blur mixes neighbouring ground heights across the feather.</summary>
-    private const float EsmBiasM = 0.3f;
-    /// <summary>Metres of depth spread below which the variance is clamped: a flat roof's texels all agree, and a
-    /// zero variance would put the whole penumbra on one texel.</summary>
-    private const float EsmMinSpreadM = 0.1f;
-    private const int EsmSizeMax = 1024;
+    /// <summary>Metres of depth separation that splits overhead roofs/canopies from ground beneath them.</summary>
+    private const float SnowGapM = 0.75f;
+    /// <summary>Soft depth transition thickness (metres) around <c>d_top</c> and <c>d_bot</c>, strictly below
+    /// <see cref="SnowBaseLiftM"/> so open ground and roof tops read exact 1.0.</summary>
+    private const float SnowSoftZM = 0.22f;
+    /// <summary>Vertical bias (metres) lifting sample height slightly above ground/roof surfaces.</summary>
+    private const float SnowBaseLiftM = 0.30f;
+    /// <summary>Additional vertical slope compensation per tan(slope) proportional to blur sigma.</summary>
+    private const float SnowSlopeLiftScale = 1.15f;
+    /// <summary>Maps <see cref="CoverSoft"/> (metres feather) to separable Gaussian sigma (metres).</summary>
+    private const float SnowSigmaShare = 0.65f, SnowSigmaMinM = 0.20f;
+    private const int SnowFieldMax = 512;
 
-    private static float _esmC, _esmBias;
     internal static int EsmBakes;
     /// <summary>The cover map's side at its last bake: what a knob-driven shelter re-bake sizes the cache by.</summary>
     private static int _coverMapSize;
 
-    /// <summary>Per lit program bind: the filtered map on its unit (0 = none, and the stage's parameter says so).
+    /// <summary>Per lit / grass program bind: the bimodal snow field parameters on its unit (0 = none).
     /// Under OIT the unit is NOT touched: the pass bound the opaque depth there and the list program's early-Z
     /// fetches it by pixel -- a top-down map in its place discards in a screen-glued shape. Those draws take
-    /// the hard compare.</summary>
+    /// the live fallback test.</summary>
     internal static void BindEsm(int locParams, bool oit)
     {
         bool on = !oit && EsmOk && Cover.V && CasterPass.CoverFresh;
-        if (locParams >= 0) LooseBlock.Set(locParams, _esmC, _esmBias, on ? 1f : 0f, 0f);
+        if (locParams >= 0) LooseBlock.Set(locParams, _vks.SnowSoftZ, _vks.SnowBaseLift, on ? 1f : 0f, _vks.SnowSlopeLift);
     }
 
-    /// <summary>The cover map is gone with its bake (area edge, flush failure): so is the filtered copy.</summary>
+    /// <summary>The cover map is gone with its bake (area edge, flush failure): so is the snow field.</summary>
     internal static void EsmRelease() { _vks.EsmValid = false; _vks.FilteredBake = -1; ShelterRelease(); }
 
     /// <summary>A plain-depth copy of this cover bake is held, on whichever backend draws.</summary>
     private static bool CoverDepthOk => _vks.EsmValid;
-
-    /// <summary>One blur axis of the two moments, a Gaussian over 13 taps at uStep. The first axis reads the
-    /// depth view (uFirst: r is the depth, its square is made here); the second reads the moment pair.</summary>
-    internal static string EsmFs => ShaderSource.Get("cx_esm_f.glsl");
 }

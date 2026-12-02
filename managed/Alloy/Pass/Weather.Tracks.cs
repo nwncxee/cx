@@ -51,6 +51,8 @@ internal static unsafe partial class Weather
         public readonly float[] At = new float[SideBuckets];
         public ulong Bits;
         public float LastPrint = float.NegativeInfinity;
+        public float MinX = float.PositiveInfinity, MinY = float.PositiveInfinity;
+        public float MaxX = float.NegativeInfinity, MaxY = float.NegativeInfinity;
     }
     private static FootSideState _side = new();
     private const int SideBuckets = 64;
@@ -118,6 +120,11 @@ internal static unsafe partial class Weather
         Vector2 focus = FrameInputs.HasFocus ? new Vector2(FrameInputs.Focus.X, FrameInputs.Focus.Y) : at;
         if (_track == null || !Tracks.V || _snow <= TrackMinSnow || SnowStrength.V <= 0f || Vector2.Distance(at, focus) >= TrackRangeM) return false;
         Print(_track, at, h, now, 1f / TrackFill.V, focus, ref _trackLo, ref _trackHi, in shape);
+        float pad = shape.Reach + 0.10f;
+        _side.MinX = MathF.Min(_side.MinX, at.X - pad);
+        _side.MinY = MathF.Min(_side.MinY, at.Y - pad);
+        _side.MaxX = MathF.Max(_side.MaxX, at.X + pad);
+        _side.MaxY = MathF.Max(_side.MaxY, at.Y + pad);
         _side.LastPrint = now;
         return true;
     }
@@ -239,6 +246,24 @@ internal static unsafe partial class Weather
             ? new(now, 1f / fill) : default;
     }
 
+    /// <summary><c>uTrackBounds</c>: world-XY AABB enclosing all active footprints, or an inverted empty box
+    /// (<c>min &gt; max</c>) when none are active so distant snow fragments skip the 4 track texel fetches.</summary>
+    private static Vector4 TrackBoundsUniform(bool on) => TrackBoundsUniformAt(on, TrackNow);
+
+    private static Vector4 TrackBoundsUniformAt(bool on, float now)
+    {
+        float fill = MathF.Max(TrackFill.V, 1e-3f);
+        if (!on || !Tracks.V || _track == null || !float.IsFinite(_side.LastPrint) || now < _side.LastPrint || !float.IsFinite(_side.MinX))
+            return new(1f, 1f, -1f, -1f);
+        if (now - _side.LastPrint >= fill)
+        {
+            _side.MinX = float.PositiveInfinity; _side.MinY = float.PositiveInfinity;
+            _side.MaxX = float.NegativeInfinity; _side.MaxY = float.NegativeInfinity;
+            return new(1f, 1f, -1f, -1f);
+        }
+        return new(_side.MinX, _side.MinY, _side.MaxX, _side.MaxY);
+    }
+
     /// <summary>The footfalls still throwing water, compacted into <see cref="_footLive"/> with w = their age.</summary>
     private static int FootLive(float now)
     {
@@ -324,15 +349,20 @@ internal static unsafe partial class Weather
         Tracks.V = true; TrackFill.V = TrackFill.Default; FootSplash.V = FootSplash.Default; WetStrength.V = 1f; SnowStrength.V = 1f;
         _track = null; Enabled.V = true; _side = new FootSideState(); _snow = 0f; _wet = 0f; Array.Fill(_foot, new Vector4(0f, 0f, 0f, float.NegativeInfinity));
         _track = new TrackTexel[TrackSize * TrackSize];
-        check.Expect(TrackUniformAt(true, 1f) == default, "with no prints stamped, the print uniform stays inactive so the stage skips CxTrack");
+        check.Expect(TrackUniformAt(true, 1f) == default && TrackBoundsUniformAt(true, 1f).X > TrackBoundsUniformAt(true, 1f).Z,
+          "with no prints stamped, the print uniform and bounds stay inactive so the stage skips CxTrack");
         FootDown(new Vector3(20f, 20f, 0f), h, 7, 0.5f, true, in HumanSole);
         check.Expect(TrackAt(_track, new Vector2(20f + FootAhead + ToeAt, 20f - FootSide), 1f, 0.01f) == 0f
           && TrackAt(_track, new Vector2(20f + FootAhead + ToeAt, 20f + FootSide), 1f, 0.01f) == 0f && FootLive(0.6f) == 0,
           "a footfall on dry, bare ground leaves no print and throws no water");
         _snow = 1f;
         FootDown(new Vector3(20f, 20f, 0f), h, 7, 1f, true, in HumanSole);
-        check.Expect(TrackUniformAt(true, 1.5f).Y > 0f && TrackUniformAt(true, 1f + TrackFill.Default) == default,
-          "after a print stamps, the print uniform activates until it finishes refilling");
+        Vector4 tbLive = TrackBoundsUniformAt(true, 1.5f);
+        Vector4 tbExpired = TrackBoundsUniformAt(true, 1f + TrackFill.Default);
+        check.Expect(TrackUniformAt(true, 1.5f).Y > 0f && TrackUniformAt(true, 1f + TrackFill.Default) == default
+          && tbLive.X < 20f + FootAhead + ToeAt && tbLive.Z > 20f + FootAhead + ToeAt
+          && tbExpired.X > tbExpired.Z,
+          "after a print stamps, the print uniform and enclosing AABB activate until it finishes refilling");
         Vector2 first = Vector2.Zero;
         for (float y = -0.2f; y <= 0.2f; y += 0.025f)
             if (_track != null && TrackAt(_track, new Vector2(20f + FootAhead + ToeAt, 20f + y), 1f, 0.01f) > 0.5f) first = new Vector2(0f, y);

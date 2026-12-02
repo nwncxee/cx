@@ -520,7 +520,7 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
                 UploadMaterialModel(L.Material);
                 bool wxOff = _capturing;
-                Weather.UploadLit(L.Weather, L.WeatherLook, L.CoverVp, L.CoverLayer, L.SnowLook, L.SnowLight, L.SnowPom, L.WxEdge, L.WxRun, L.WxCache, wxOff);
+                Weather.UploadLit(L.Weather, L.WeatherLook, L.CoverVp, L.CoverLayer, L.SnowLook, L.SnowLight, L.SnowPom, L.WxEdge, L.WxRun, L.WxCache, L.WxTrackBounds, wxOff);
                 Weather.BindEsm(L.CoverEsm, s.Oit);
                 Weather.UploadMap(L.WxMapXf, L.WxMapP, wxOff);
                 SkyView.UploadLitVk(L.SkyVp, L.SkyTerm, VkSkyMap, _capturing && !_planar);

@@ -51,11 +51,13 @@ void main()
     }
     if (uSnow.y > 0.0)
     {
-        // winter: the green drains to straw (luminance under a warm tint), and the upper blade takes
-        // snow -- the same albedo the ground cover uses, so a field reads as one surface
+        float gSnowOpen = CxSnowOpen(vWorld, vec3(0.0, 0.0, 1.0), 1.0, uCoverEsmP.z > 0.5);
+        float gSnow = uSnow.y * gSnowOpen;
+        // winter: the green drains to straw (luminance under a warm tint), and exposed upper blades take
+        // crisp cool snow matching the bimodal ground cover boundary
         float lum = dot(albedo, vec3(0.3, 0.59, 0.11));
-        albedo = mix(albedo, lum * vec3(1.15, 0.95, 0.6), uSnow.y * 0.8);
-        albedo = mix(albedo, vec3(0.85), uSnow.y * smoothstep(0.45, 0.9, vRoot) * 0.85);
+        albedo = mix(albedo, lum * vec3(1.15, 0.95, 0.6), uSnow.y * mix(0.35, 1.0, gSnowOpen) * 0.8);
+        albedo = mix(albedo, vec3(0.88, 0.91, 0.96), gSnow * smoothstep(0.45, 0.9, vRoot) * 0.85);
     }
     float ndlRaw = dot(N, uAreaDir);
     float ndl = clamp(ndlRaw, 0.0, 1.0);

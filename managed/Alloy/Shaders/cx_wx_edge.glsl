@@ -32,9 +32,14 @@ const int CX_WX_EDGE_TAPS = 12;
 /// in zw). Baked once per cover bake; uWxCache = 1 while it belongs to the bound cover view.
 layout(binding = 23) uniform sampler2D uWxShelter;
 uniform float uWxCache;
-/// Up-facing enough to read the cache: the bake treats every top surface as level, so a slope keeps the
-/// live disk and its rise-over-the-kernel lift.
-const float CX_WX_TOP_UP = 0.97;
+/// Up-facing enough for rain to read the cache: the bake treats every top surface as level, so a slope keeps the
+/// live disk and its rise-over-the-kernel lift. Snow reads the bimodal snow field directly across all slopes.
+const float CX_WX_TOP_UP = 0.9;
+/// Bimodal snow shelter field (Weather.Esm), on the snapshot-depth unit (14):
+///   .x = d_top, .y = d_bot, .z = f_open (0..1).
+/// uCoverEsmP: x = softZ (depth units), y = baseLift (depth units), z = 1 when bound & valid, w = slopeLift (depth units).
+uniform sampler2D uCoverEsm;
+uniform vec4 uCoverEsmP;
 
 /// How open to the rain this point is: 1 out in the open, 0 well under a roof, a ragged world-space ramp
 /// between. A Vogel disk of hardware depth compares over a radius in METRES, so the fraction of the
@@ -105,6 +110,59 @@ vec3 CxWxDriftAt(vec3 worldPos)
     vec3 ndc = clip.xyz / clip.w;
     if (any(greaterThan(abs(ndc.xy), vec2(1.0)))) return vec3(0.0);
     return textureLod(uWxShelter, ndc.xy * 0.5 + 0.5, 0.0).yzw;
+}
+
+/// Cached wall drift height (x) and cover-uv direction (yz) for up-facing exposed snow surfaces.
+vec3 CxWxDriftFast(vec3 worldPos)
+{
+    vec2 uv;
+    return CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0);
+}
+
+/// Evaluates one bimodal texel <c>(d_top, d_bot, f_open)</c> at compare depth <c>ref</c>.
+float CxSnowFieldEval(vec4 q, float ref, float softZ)
+{
+    float belowTop = smoothstep(q.x - softZ, q.x + softZ, ref);
+    float belowBot = smoothstep(q.y - softZ, q.y + softZ, ref);
+    return mix(mix(1.0, q.z, belowTop), 0.0, belowBot);
+}
+
+/// Smoothly filtered snow shelter 0..1 from the separable bimodal snow field: 4 texelFetches with plain bilinear
+/// height evaluation and gentle macro wind breakup so tree canopies, roofs, awnings, and steep hills stay silky
+/// without 8-tap live shadow loops or cutout aliasing.
+float CxSnowOpen(vec3 worldPos, vec3 N, float fallback, bool useField)
+{
+    if (uCoverVp[3][3] == 0.0) return 1.0;
+    if (!useField || uCoverEsmP.z < 0.5) return CxWetOpenFast(worldPos, N, fallback);
+    vec4 clip = uCoverVp * vec4(worldPos, 1.0);
+    vec3 ndc = clip.xyz / clip.w;
+    if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return fallback;
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    float slope = sqrt(max(1.0 - N.z * N.z, 0.0));
+    float ground = smoothstep(0.15, 0.55, N.z);
+    float slopeLift = uCoverEsmP.w * slope * ground / max(N.z, 0.5);
+    float wallOut = 0.25 * (1.0 - ground);
+    if (wallOut > 0.01)
+    {
+        vec4 cWall = uCoverVp * vec4(worldPos + vec3(N.xy * wallOut, 0.0), 1.0);
+        uv = clamp((cWall.xy / cWall.w) * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+    }
+    float ref = ndc.z * 0.5 + 0.5 - uCoverEsmP.y - slopeLift;
+    float softZ = max(uCoverEsmP.x, 1e-5);
+    ivec2 sz = textureSize(uCoverEsm, 0);
+    vec2 fc = uv * vec2(sz) - 0.5;
+    ivec2 i0 = ivec2(floor(fc));
+    vec2 f = fc - vec2(i0);
+    float o00 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0, ivec2(0), sz - 1), 0), ref, softZ);
+    float o10 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 0), ivec2(0), sz - 1), 0), ref, softZ);
+    float o01 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, 1), ivec2(0), sz - 1), 0), ref, softZ);
+    float o11 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 1), ivec2(0), sz - 1), 0), ref, softZ);
+    float raw = mix(mix(o00, o10, f.x), mix(o01, o11, f.x), f.y);
+    if (raw <= 0.005) return 0.0;
+    if (raw >= 0.96) return 1.0;
+    float macro = CxWxEdgeNoise(worldPos.xy * 0.45) - 0.5;
+    float drifted = clamp(raw + macro * uWxEdge.z * 0.35 * 4.0 * raw * (1.0 - raw), 0.0, 1.0);
+    return smoothstep(0.04, 0.85, drifted);
 }
 
 /// Shelter openness (x) and cached wall drift (yzw) in one cover projection and one uWxShelter fetch when

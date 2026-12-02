@@ -3,17 +3,29 @@
                 // scatter: the terminator wraps past the sun-facing edge without blowing out sunlit mound relief
                 float wxWrap = max(dot(N, uAreaDir) + uSnowLight.x, 0.0) / (1.0 + uSnowLight.x);
                 diffuse += uAreaDiffuse * sunVis * (wxWrap * (1.0 - sunRaw * 0.5)) * (uSnowLight.x * 0.75 * wxSnow);
-                // the sky fills the shade: what makes a snow shadow blue -- never brighter than the sun it stands
-                // in for, or a pale fog sky under a low sun draws the shadow lighter than the lit snow beside it
-                vec3 wxFill = uFogSkyColor * (uSnowLight.y * occl);
+                // the sky fills the shade with alpine blue -- luminance-clamped against sunlit snow so cast
+                // shadows keep clean contrast and never wash out
                 const vec3 wxLuma = vec3(0.2126, 0.7152, 0.0722);
+                vec3 wxSkyCol = max(mix(vec3(dot(uFogSkyColor, wxLuma)), uFogSkyColor, 1.20), vec3(0.0));
+                vec3 wxFill = wxSkyCol * (uSnowLight.y * occl);
                 wxFill *= min(1.0, dot(uAreaDiffuse * matDiffuse, wxLuma) * sunNdl * dirOcc / max(dot(wxFill, wxLuma), 1e-4));
                 ambient += wxFill * (1.0 - sunVis) * wxSnow;
-                // sparkle: smooth micro-facet glints faded by pixel footprint so distant snow never crawls
+                // grazing powder rim: plush edge scatter on drifted crests and slopes
+                float wxRim = pow(clamp(1.0 - NoV, 0.0, 1.0), 3.5) * wxSnow * wxThick;
+                if (wxRim > 0.001)
+                {
+                    diffuse += uAreaDiffuse * (sunVis * 0.16 * wxRim);
+                    ambient += wxSkyCol * (0.06 * occl * wxRim * uSnowLight.y);
+                }
+                // sparkle: jittered circular crystal glints under direct sun/torch light only (never ambient dust)
                 if (uSnowLook.x > 0.0)
                 {
-                    float wxGl = CxSnowSparkle(vWorld, N, V, uAreaDir, wxPx);
-                    if (wxGl > 0.0)
-                        specLight += (uAreaDiffuse * sunVis + point * 0.75 + uAreaAmbient * 0.15) * (wxGl * uSnowLook.x * wxSnow * 5.0);
+                    vec3 wxSparkLit = uAreaDiffuse * sunVis + point * 0.85;
+                    if (dot(wxSparkLit, wxSparkLit) > 1e-6)
+                    {
+                        float wxGl = CxSnowSparkle(vWorld, N, V, uAreaDir, wxPx);
+                        if (wxGl > 0.0)
+                            specLight += wxSparkLit * (wxGl * uSnowLook.x * wxSnow * 6.5);
+                    }
                 }
             }
