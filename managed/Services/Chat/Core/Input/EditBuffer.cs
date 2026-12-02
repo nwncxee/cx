@@ -21,8 +21,11 @@ public sealed class EditBuffer
     /// this is CX's own runaway-paste guard, set far above any real chat line, not a vanilla-parity value.</summary>
     public const int MaxLength = 4000;
 
-    /// <summary>One undo/redo step: the whole line plus where the caret and the selection anchor sat.</summary>
-    private readonly record struct Snapshot(string Text, int Cursor, int Anchor);
+    /// <summary>An auto-inserted opener/closer pair tracked at its live UTF-16 indices in <see cref="_text"/>.</summary>
+    private readonly record struct AutoPair(int Open, int Close);
+
+    /// <summary>One undo/redo step: the whole line, caret, selection anchor, and live auto-inserted pairs.</summary>
+    private readonly record struct Snapshot(string Text, int Cursor, int Anchor, AutoPair[] Pairs);
 
     /// <summary>What the open undo group accepts as a continuation. <c>None</c> never continues.</summary>
     private enum Group { None, Type, Back, Del, Expand }
@@ -30,7 +33,7 @@ public sealed class EditBuffer
     private readonly StringBuilder _text = new();
     private int _cursor;
     private int _anchor = -1;                 // selection start; -1 = no selection
-    private int _pending;                     // auto-inserted closers sitting at [cursor, cursor + _pending)
+    private readonly List<AutoPair> _pairs = new();   // live auto-inserted pairs; indices shift with every text edit
     private readonly List<string> _history = new();
     private int _histIdx;                     // == _history.Count means "current (unsaved) line"
     private string _draft = string.Empty;     // the line as it was when history browsing started
@@ -75,12 +78,11 @@ public sealed class EditBuffer
     public void InsertUtf8(ReadOnlySpan<byte> utf8) => Insert(Encoding.UTF8.GetString(utf8));
 
     /// <summary>Insert text at the caret, replacing any active selection first. The paste/programmatic
-    /// path: one undo step of its own, never pairs, and it drops any pending auto-inserted closers.</summary>
+    /// path: one undo step of its own and never pairs; surrounding auto-pairs shift with it.</summary>
     public void Insert(string s)
     {
         if (string.IsNullOrEmpty(s)) return;
         Begin(Group.None);
-        _pending = 0;
         Put(s);
         _groupCaret = _cursor;
     }
@@ -88,7 +90,7 @@ public sealed class EditBuffer
     /// <summary>
     /// The typing path (SDL_TEXTINPUT): insert at the caret, coalescing consecutive chars into one undo
     /// step per word. With <paramref name="pairs"/> a lone bracket/quote/asterisk wraps the selection,
-    /// auto-closes, or types over its own auto-inserted closer.
+    /// auto-closes, or steps over a matching auto-inserted or balanced closing mark.
     /// </summary>
     public void Type(string s, bool pairs)
     {
@@ -97,38 +99,34 @@ public sealed class EditBuffer
         TypeText(s);
     }
 
-    /// <summary>Delete the char before the caret, the selection if there is one, or — right after an
-    /// auto-close — the empty pair around the caret as one.</summary>
+    /// <summary>Delete the char before the caret, the selection if there is one, or — between an empty
+    /// auto-inserted pair — both marks as one.</summary>
     public void Backspace()
     {
         if (HasSelection)
         {
             Begin(Group.None);
             DeleteSelection();
-            _pending = 0;
             _groupCaret = _cursor;
             return;
         }
-        if (_pending > 0 && _cursor > 0 && _cursor < _text.Length && Closer(_text[_cursor - 1]) == _text[_cursor])
+        if (HasEmptyAutoPairAtCaret())
         {
             Begin(Group.Back);
-            _text.Remove(_cursor - 1, 2);
+            TextRemove(_cursor - 1, 2);
             _cursor--;
-            _pending--;
             _groupCaret = _cursor;
             return;
         }
-        _pending = 0;
         if (_cursor == 0) return;
         Begin(Group.Back);
-        _text.Remove(--_cursor, 1);
+        TextRemove(--_cursor, 1);
         _groupCaret = _cursor;
     }
 
     /// <summary>Delete the char at the caret, or the selection if there is one.</summary>
     public void Delete()
     {
-        _pending = 0;
         if (HasSelection)
         {
             Begin(Group.None);
@@ -138,7 +136,7 @@ public sealed class EditBuffer
         }
         if (_cursor >= _text.Length) return;
         Begin(Group.Del);
-        _text.Remove(_cursor, 1);
+        TextRemove(_cursor, 1);
         _groupCaret = _cursor;
     }
 
@@ -171,7 +169,6 @@ public sealed class EditBuffer
     /// char before it). A run is whitespace or non-whitespace, the classes the word stops use.</summary>
     public void SelectWordAt(int index)
     {
-        _pending = 0;
         EndGroup();
         if (_text.Length == 0) { _anchor = -1; _cursor = 0; return; }
         int i = Math.Clamp(index, 0, _text.Length - 1);
@@ -184,7 +181,7 @@ public sealed class EditBuffer
     }
 
     /// <summary>Select the whole line (Ctrl+A). No-op appearance on an empty line (anchor==cursor).</summary>
-    public void SelectAll() { _anchor = 0; _cursor = _text.Length; _pending = 0; EndGroup(); }
+    public void SelectAll() { _anchor = 0; _cursor = _text.Length; EndGroup(); }
 
     /// <summary>Move the caret to line start.</summary>
     public void Home(bool extend) => MoveTo(0, extend);
@@ -198,10 +195,9 @@ public sealed class EditBuffer
         start = Math.Clamp(start, 0, _text.Length);
         end = Math.Clamp(end, start, _text.Length);
         Begin(Group.None);
-        _text.Remove(start, end - start);
+        TextRemove(start, end - start);
         _cursor = start;
         _anchor = -1;
-        _pending = 0;
         Put(with);
         _groupCaret = _cursor;
     }
@@ -220,9 +216,8 @@ public sealed class EditBuffer
         string? exp = lookup(_text.ToString(a, _cursor - a));
         if (exp == null) return false;
         Begin(Group.Expand, fresh: true);
-        _text.Remove(a, _cursor - a);
+        TextRemove(a, _cursor - a);
         _cursor = a;
-        _pending = 0;
         Put(exp);
         _groupCaret = _cursor;
         return true;
@@ -322,7 +317,6 @@ public sealed class EditBuffer
         Set(text);
         _undo.Clear();
         _redo.Clear();
-        _pending = 0;
         EndGroup();
         _histIdx = _history.Count;
         _draft = string.Empty;
@@ -370,10 +364,10 @@ public sealed class EditBuffer
             WrapSelection(c, close);
             return true;
         }
-        if (_pending > 0 && IsCloser(c) && _cursor < _text.Length && _text[_cursor] == c)
+        if (IsCloser(c) && _cursor < _text.Length && _text[_cursor] == c && TryStepOverCloser(c))
         {
             _cursor++;
-            _pending--;
+            EndGroup();
             return true;
         }
         if (close == '\0') return false;
@@ -381,10 +375,11 @@ public sealed class EditBuffer
         if (c == close && !OpensHere(c)) return false;
         if (_text.Length + 2 > MaxLength) return false;
         Begin(Group.None);
-        _text.Insert(_cursor, close);
-        _text.Insert(_cursor, c);
+        int open = _cursor;
+        TextInsert(_cursor, close);
+        TextInsert(_cursor, c);
+        _pairs.Add(new AutoPair(open, open + 1));
         _cursor++;
-        _pending++;
         _groupCaret = _cursor;
         return true;
     }
@@ -405,12 +400,124 @@ public sealed class EditBuffer
         if (_text.Length + 2 > MaxLength) return;
         int a = Math.Min(_anchor, _cursor), b = Math.Max(_anchor, _cursor);
         Begin(Group.None);
-        _text.Insert(b, close);
-        _text.Insert(a, open);
+        TextInsert(b, close);
+        TextInsert(a, open);
+        _pairs.Add(new AutoPair(a, b + 1));
         _anchor = a + 1;
         _cursor = b + 1;
-        _pending = 0;
         _groupCaret = _cursor;
+    }
+
+    /// <summary>True when the caret sits directly between an auto-inserted empty pair's opener and closer.</summary>
+    private bool HasEmptyAutoPairAtCaret()
+    {
+        if (_cursor <= 0 || _cursor >= _text.Length) return false;
+        if (Closer(_text[_cursor - 1]) != _text[_cursor]) return false;
+        for (int i = 0; i < _pairs.Count; i++)
+            if (_pairs[i].Open == _cursor - 1 && _pairs[i].Close == _cursor) return true;
+        return false;
+    }
+
+    /// <summary>True when typing closer <paramref name="c"/> at <see cref="_cursor"/> should step over the matching
+    /// closer already there: either it is a live auto-inserted closer (which is consumed) or the surrounding line
+    /// already has a balanced pair closed by this character.</summary>
+    private bool TryStepOverCloser(char c)
+    {
+        for (int i = _pairs.Count - 1; i >= 0; i--)
+        {
+            if (_pairs[i].Close == _cursor)
+            {
+                _pairs.RemoveAt(i);
+                return true;
+            }
+        }
+        return CanSkipCloser(c);
+    }
+
+    /// <summary>True when <paramref name="c"/> at <see cref="_cursor"/> closes an already-balanced pair on the line
+    /// (covering history recall, restored drafts, pasted text, and re-entered pairs after stepping out).</summary>
+    private bool CanSkipCloser(char c)
+    {
+        if (c is '"' or '*')
+        {
+            int before = 0, total = 0;
+            for (int i = 0; i < _text.Length; i++)
+            {
+                if (_text[i] != c) continue;
+                if (i < _cursor) before++;
+                total++;
+            }
+            return (before & 1) == 1 && (total & 1) == 0;
+        }
+        char open = c switch
+        {
+            ')' => '(',
+            ']' => '[',
+            _ => '\0',
+        };
+        if (open == '\0') return false;
+        int depth = 0;
+        for (int i = 0; i < _cursor; i++)
+        {
+            if (_text[i] == open) depth++;
+            else if (_text[i] == c && depth > 0) depth--;
+        }
+        if (depth == 0) return false;
+        for (int i = _cursor; i < _text.Length; i++)
+        {
+            if (_text[i] == open) depth++;
+            else if (_text[i] == c)
+            {
+                depth--;
+                if (depth == 0) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Insert <paramref name="s"/> at <paramref name="pos"/> and shift tracked auto-pair indices past it.</summary>
+    private void TextInsert(int pos, string s)
+    {
+        _text.Insert(pos, s);
+        ShiftPairsInsert(pos, s.Length);
+    }
+
+    /// <summary>Insert <paramref name="c"/> at <paramref name="pos"/> and shift tracked auto-pair indices past it.</summary>
+    private void TextInsert(int pos, char c)
+    {
+        _text.Insert(pos, c);
+        ShiftPairsInsert(pos, 1);
+    }
+
+    private void ShiftPairsInsert(int pos, int count)
+    {
+        for (int i = 0; i < _pairs.Count; i++)
+        {
+            AutoPair p = _pairs[i];
+            int open = p.Open >= pos ? p.Open + count : p.Open;
+            int close = p.Close >= pos ? p.Close + count : p.Close;
+            _pairs[i] = new AutoPair(open, close);
+        }
+    }
+
+    /// <summary>Remove [<paramref name="pos"/>, <paramref name="pos"/> + <paramref name="count"/>), dropping any
+    /// auto-pair whose opener or closer fell inside the removed range and shifting the rest left.</summary>
+    private void TextRemove(int pos, int count)
+    {
+        _text.Remove(pos, count);
+        int end = pos + count;
+        for (int i = _pairs.Count - 1; i >= 0; i--)
+        {
+            AutoPair p = _pairs[i];
+            if ((p.Open >= pos && p.Open < end) || (p.Close >= pos && p.Close < end))
+            {
+                _pairs.RemoveAt(i);
+                continue;
+            }
+            int open = p.Open >= end ? p.Open - count : p.Open;
+            int close = p.Close >= end ? p.Close - count : p.Close;
+            _pairs[i] = new AutoPair(open, close);
+        }
     }
 
     /// <summary>Insert typed text at the caret, continuing the typing group until the caret moves or a word ends.</summary>
@@ -422,7 +529,6 @@ public sealed class EditBuffer
             Begin(Group.Expand);
         else
             Begin(Group.Type, fresh: selection || breaksWord);
-        if (selection) _pending = 0;
         Put(s);
         _groupCaret = _cursor;
     }
@@ -438,12 +544,11 @@ public sealed class EditBuffer
         else
         {
             int a = Math.Min(to, _cursor), b = Math.Max(to, _cursor);
-            if (a == b) { _pending = 0; return; }
+            if (a == b) return;
             Begin(Group.None);
-            _text.Remove(a, b - a);
+            TextRemove(a, b - a);
             _cursor = a;
         }
-        _pending = 0;
         _groupCaret = _cursor;
     }
 
@@ -461,7 +566,7 @@ public sealed class EditBuffer
             s = s.Substring(0, room);
             if (s.Length == 0) return;
         }
-        _text.Insert(_cursor, s);
+        TextInsert(_cursor, s);
         _cursor += s.Length;
     }
 
@@ -482,7 +587,8 @@ public sealed class EditBuffer
 
     private void Push(List<Snapshot> stack)
     {
-        stack.Add(new Snapshot(_text.ToString(), _cursor, _anchor));
+        AutoPair[] pairs = _pairs.Count == 0 ? Array.Empty<AutoPair>() : _pairs.ToArray();
+        stack.Add(new Snapshot(_text.ToString(), _cursor, _anchor, pairs));
         if (stack.Count > UndoCap) stack.RemoveAt(0);
     }
 
@@ -499,7 +605,8 @@ public sealed class EditBuffer
         _text.Append(s.Text);
         _cursor = s.Cursor;
         _anchor = s.Anchor;
-        _pending = 0;
+        _pairs.Clear();
+        _pairs.AddRange(s.Pairs);
         EndGroup();
     }
 
@@ -513,7 +620,6 @@ public sealed class EditBuffer
         Set(s);
         _undo.Clear();
         _redo.Clear();
-        _pending = 0;
         EndGroup();
     }
 
@@ -523,6 +629,7 @@ public sealed class EditBuffer
         _text.Append(s);
         _cursor = _text.Length;
         _anchor = -1;
+        _pairs.Clear();
     }
 
     private void MoveTo(int pos, bool extend)
@@ -531,7 +638,6 @@ public sealed class EditBuffer
         if (extend) { if (_anchor < 0) _anchor = _cursor; }
         else _anchor = -1;
         _cursor = pos;
-        _pending = 0;
         EndGroup();
     }
 
@@ -540,7 +646,7 @@ public sealed class EditBuffer
     {
         if (!HasSelection) return false;
         int a = Math.Min(_anchor, _cursor), b = Math.Max(_anchor, _cursor);
-        _text.Remove(a, b - a);
+        TextRemove(a, b - a);
         _cursor = a;
         _anchor = -1;
         return true;
@@ -655,6 +761,88 @@ public sealed class EditBuffer
         check.Expect(e.Text == "**hi**" && e.SelectedText == "hi", "a second press nests the wrap");
         e.Clear(); e.Type("(", false);
         check.Expect(e.Text == "(" && e.Cursor == 1, "pairs off inserts plainly");
+
+        // closer step-over survives backspace typos, empty-pair backspace, caret moves, paste, completion, undo, wrap, and recall
+        e.Clear(); e.Type("\"", true); TypeEach(e, "hellx", true); e.Backspace(); e.Type("o", true); e.Type("\"", true);
+        check.Expect(e.Text == "\"hello\"" && e.Cursor == 7, "quote steps over after backspace typo fix");
+        e.Clear(); e.Type("[", true); TypeEach(e, "hellx", true); e.Backspace(); e.Type("o", true); e.Type("]", true);
+        check.Expect(e.Text == "[hello]" && e.Cursor == 7, "square bracket steps over after backspace typo fix");
+        e.Clear(); e.Type("(", true); TypeEach(e, "hellx", true); e.Backspace(); e.Type("o", true); e.Type(")", true);
+        check.Expect(e.Text == "(hello)" && e.Cursor == 7, "paren steps over after backspace typo fix");
+        e.Clear(); e.Type("*", true); TypeEach(e, "nodx", true); e.Backspace(); e.Type("s", true); e.Type("*", true);
+        check.Expect(e.Text == "*nods*" && e.Cursor == 6, "asterisk steps over after backspace typo fix");
+
+        e.Clear(); e.Type("\"", true); e.Type("a", true); e.Backspace(); e.Type("\"", true);
+        check.Expect(e.Text == "\"\"" && e.Cursor == 2, "backspacing to empty quote still steps over closing quote");
+        e.Clear(); e.Type("\"", true); e.Type("a", true); e.Backspace(); e.Backspace();
+        check.Expect(e.Text == "" && e.Cursor == 0, "backspacing to empty quote allows removing both quotes");
+        e.Clear(); e.Type("(", true); e.Type("(", true); e.Backspace(); e.Backspace();
+        check.Expect(e.Text == "" && e.Cursor == 0, "nested empty parens remove inner then outer on backspace");
+
+        e.Clear(); e.Type("\"", true); e.SetCaret(1, false); e.Type("\"", true);
+        check.Expect(e.Text == "\"\"" && e.Cursor == 2, "set-caret inside empty auto-pair steps over closer");
+        e.Clear(); e.Type("\"", true); TypeEach(e, "helo world", true);
+        e.SetCaret(4, false); e.Type("l", true); e.SetCaret(12, false); e.Type("\"", true);
+        check.Expect(e.Text == "\"hello world\"" && e.Cursor == 13, "mid-quote click edit preserves closer step-over");
+
+        e.Clear(); e.Type("(", true); e.Type("\"", true);
+        TypeEach(e, "type someting", true);
+        for (int i = 0; i < 4; i++) e.Backspace();
+        TypeEach(e, "thing in quotes", true);
+        e.Type("\"", true);
+        TypeEach(e, " then outside of quotes.", true);
+        e.Type(")", true);
+        check.Expect(e.Text == "(\"type something in quotes\" then outside of quotes.)" && e.Cursor == e.Length,
+                     "nested RP sentence with typo fix steps out of quotes and parens");
+
+        e.Clear(); e.Type("\"", true); TypeEach(e, "say oops", true); e.DeleteWordLeft(); TypeEach(e, "hi", true); e.Type("\"", true);
+        check.Expect(e.Text == "\"say hi\"" && e.Cursor == 8, "Ctrl+Backspace inside quotes preserves step-over");
+        e.Clear(); e.Type("\"", true); e.Insert("pasted"); e.Type("\"", true);
+        check.Expect(e.Text == "\"pasted\"" && e.Cursor == 8, "paste inside quotes preserves step-over");
+        e.Clear(); e.Type("[", true); TypeEach(e, "Bo", true); e.ReplaceRange(1, 3, "Borin"); e.Type("]", true);
+        check.Expect(e.Text == "[Borin]" && e.Cursor == 7, "range replace inside brackets preserves step-over");
+        e.Clear(); e.Type("\"", true); TypeEach(e, "hello ", true); TypeEach(e, "wrld", true); e.Undo(); e.Type("\"", true);
+        check.Expect(e.Text == "\"hello\"" && e.Cursor == 7, "undo restores auto-pair step-over");
+        e.Clear(); e.Insert("hi"); e.SelectAll(); e.Type("\"", true); e.SetCaret(3, false); e.Type("\"", true);
+        check.Expect(e.Text == "\"hi\"" && e.Cursor == 4, "selection wrap tracks closer for step-over");
+        e.Clear(); e.Insert("hi"); e.SelectAll(); e.Type("*", true); e.Type("*", true);
+        e.SetCaret(4, false); e.Type("*", true); e.Type("*", true);
+        check.Expect(e.Text == "**hi**" && e.Cursor == 6, "nested selection wrap steps over both closers");
+
+        e.Load("\"hello\""); e.SetCaret(6, false); e.Type("\"", true);
+        check.Expect(e.Text == "\"hello\"" && e.Cursor == 7, "recalled quoted line steps over balanced closing quote");
+        e.Load("((brb))"); e.SetCaret(5, false); e.Type(")", true); e.Type(")", true);
+        check.Expect(e.Text == "((brb))" && e.Cursor == 7, "recalled OOC line steps over both balanced parens");
+        e.Load("[hello]"); e.SetCaret(6, false); e.Type("]", true);
+        check.Expect(e.Text == "[hello]" && e.Cursor == 7, "recalled bracketed line steps over balanced closer");
+        e.Load("*nods*"); e.SetCaret(5, false); e.Type("*", true);
+        check.Expect(e.Text == "*nods*" && e.Cursor == 6, "recalled emote line steps over balanced asterisk");
+
+        e.Load("((brb)"); e.SetCaret(5, false); e.Type(")", true);
+        check.Expect(e.Text == "((brb))" && e.Cursor == 6, "unbalanced OOC does not step over missing paren");
+        e.Type(")", true);
+        check.Expect(e.Text == "((brb))" && e.Cursor == 7, "once balanced, next closer steps over");
+        e.Load("((a)) ("); e.SetCaret(3, false); e.Type(")", true);
+        check.Expect(e.Text == "((a)) (" && e.Cursor == 4, "balanced pair steps over despite later unclosed opener");
+        e.Load("\"foo\"\"bar\""); e.SetCaret(5, false); e.Type("\"", true);
+        check.Expect(e.Text == "\"foo\"\"\"bar\"" && e.Cursor == 6, "between adjacent quoted runs does not skip next opener");
+        e.Backspace();
+        check.Expect(e.Text == "\"foo\"\"bar\"" && e.Cursor == 5, "backspace removes only the typed quote between adjacent quotes");
+        e.Backspace();
+        check.Expect(e.Text == "\"foo\"bar\"" && e.Cursor == 4, "backspace between non-auto quotes deletes one");
+        e.Load("\"foo\"bar\""); e.SetCaret(4, false); e.Type("\"", true);
+        check.Expect(e.Text == "\"foo\"\"bar\"" && e.Cursor == 5, "unbalanced trailing quote does not skip next quote");
+        e.Load(":)"); e.SetCaret(1, false); e.Type(")", true);
+        check.Expect(e.Text == ":))" && e.Cursor == 2, "unmatched emoticon paren inserts plainly");
+
+        e.Clear(); e.Insert(":( "); e.Type("(", true); TypeEach(e, "bar", true); e.Backspace(); e.Type("r", true); e.Type(")", true);
+        check.Expect(e.Text == ":( (bar)" && e.Cursor == 8, "live auto-pair after emoticon steps over despite prior opener");
+        e.Clear(); e.Type("(", true); e.MoveLeft(false); e.Delete(); e.Type(")", true);
+        check.Expect(e.Text == "))" && e.Cursor == 1, "deleting auto-pair opener drops tracked closer");
+        e.Clear(); e.Type("(", false); e.Type(")", false); e.MoveLeft(false); e.Type(")", false);
+        check.Expect(e.Text == "())" && e.Cursor == 2, "pairs off never steps over closer");
+        e.Clear(); e.Type("(", false); e.Type(")", false); e.MoveLeft(false); e.Backspace();
+        check.Expect(e.Text == ")" && e.Cursor == 0, "pairs off never double-deletes on backspace");
 
         // undo/redo: one step per typed word, and a new edit drops the redo stack
         e.Clear(); TypeEach(e, "hello world", true);
