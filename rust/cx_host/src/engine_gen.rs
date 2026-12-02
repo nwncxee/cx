@@ -138,6 +138,10 @@ pub enum LayoutId {
     MultiInvboxRows,
     ButtonNormalAnim,
     CreatureCarriedWeight,
+    StatsArmorClass,
+    StatsStrength,
+    CreatureExpertise,
+    CreatureImprovedExpertise,
     ItemBaseItem,
     ItemGhost,
     ItemEquipSlot,
@@ -912,7 +916,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 884] = [
+pub const LAYOUT_META: [LayoutMeta; 888] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1025,6 +1029,10 @@ pub const LAYOUT_META: [LayoutMeta; 884] = [
     LayoutMeta { row: "MultiInvboxRows", class_name: "CGuiMultiInvbox", field_name: "rows", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ButtonNormalAnim", class_name: "CGuiButton", field_name: "normalAnim", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureCarriedWeight", class_name: "CNWCCreature", field_name: "carriedWeight", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StatsArmorClass", class_name: "CNWCCreatureStats", field_name: "armorClass", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StatsStrength", class_name: "CNWCCreatureStats", field_name: "strength", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "CreatureExpertise", class_name: "CNWCCreature", field_name: "expertise", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "CreatureImprovedExpertise", class_name: "CNWCCreature", field_name: "improvedExpertise", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemBaseItem", class_name: "CNWCItem", field_name: "baseItem", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemGhost", class_name: "CNWCItem", field_name: "ghost", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemEquipSlot", class_name: "CNWCItem", field_name: "equipSlot", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1800,7 +1808,7 @@ pub const LAYOUT_META: [LayoutMeta; 884] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 884;
+    pub const COUNT: usize = 888;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -1919,6 +1927,10 @@ impl LayoutId {
             "MultiInvboxRows" => Some(Self::MultiInvboxRows),
             "ButtonNormalAnim" => Some(Self::ButtonNormalAnim),
             "CreatureCarriedWeight" => Some(Self::CreatureCarriedWeight),
+            "StatsArmorClass" => Some(Self::StatsArmorClass),
+            "StatsStrength" => Some(Self::StatsStrength),
+            "CreatureExpertise" => Some(Self::CreatureExpertise),
+            "CreatureImprovedExpertise" => Some(Self::CreatureImprovedExpertise),
             "ItemBaseItem" => Some(Self::ItemBaseItem),
             "ItemGhost" => Some(Self::ItemGhost),
             "ItemEquipSlot" => Some(Self::ItemEquipSlot),
@@ -10213,6 +10225,30 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreatureCarriedWeight)) as *mut i32, val) };
         }
         #[inline]
+        pub unsafe fn expertise(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreatureExpertise)) as *const i32) }
+        }
+        #[inline]
+        pub fn expertise_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::CreatureExpertise)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_expertise(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreatureExpertise)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn improved_expertise(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreatureImprovedExpertise)) as *const i32) }
+        }
+        #[inline]
+        pub fn improved_expertise_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::CreatureImprovedExpertise)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_improved_expertise(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreatureImprovedExpertise)) as *mut i32, val) };
+        }
+        #[inline]
         pub unsafe fn lootable(&self) -> i32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreatureLootable)) as *const i32) }
         }
@@ -10653,6 +10689,30 @@ pub mod views {
         #[inline]
         pub unsafe fn set_damage(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsDamage)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn armor_class(&self) -> i16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsArmorClass)) as *const i16) }
+        }
+        #[inline]
+        pub fn armor_class_ptr(&self) -> *mut i16 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StatsArmorClass)) as *mut i16
+        }
+        #[inline]
+        pub unsafe fn set_armor_class(&self, val: i16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsArmorClass)) as *mut i16, val) };
+        }
+        #[inline]
+        pub unsafe fn strength(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsStrength)) as *const u8) }
+        }
+        #[inline]
+        pub fn strength_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StatsStrength)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_strength(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsStrength)) as *mut u8, val) };
         }
         #[inline]
         pub unsafe fn first_name(&self) -> isize {

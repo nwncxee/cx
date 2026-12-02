@@ -2087,6 +2087,8 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public ref int Driving => ref *(int*)(Ptr + EngineLayout.CreatureDriving);
     /// <inheritdoc cref="EngineLayout.CreatureEquippedItems"/>
     public Span<uint> EquippedItems { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.CreatureEquippedItems), 18); }
+    /// <inheritdoc cref="EngineLayout.CreatureExpertise"/>
+    public ref int Expertise => ref *(int*)(Ptr + EngineLayout.CreatureExpertise);
     /// <inheritdoc cref="EngineLayout.CreatureFacingTarget"/>
     public ref System.Numerics.Vector3 FacingTarget => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.CreatureFacingTarget);
     /// <inheritdoc cref="EngineLayout.CreatureFacingTargetB"/>
@@ -2101,6 +2103,8 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public ref uint Gold => ref *(uint*)(Ptr + EngineLayout.CreatureGold);
     /// <inheritdoc cref="EngineLayout.CreatureHoveredOid"/>
     public ref uint HoveredOid => ref *(uint*)(Ptr + EngineLayout.CreatureHoveredOid);
+    /// <inheritdoc cref="EngineLayout.CreatureImprovedExpertise"/>
+    public ref int ImprovedExpertise => ref *(int*)(Ptr + EngineLayout.CreatureImprovedExpertise);
     /// <inheritdoc cref="EngineLayout.CreatureIsAssociate"/>
     public ref int IsAssociate => ref *(int*)(Ptr + EngineLayout.CreatureIsAssociate);
     /// <inheritdoc cref="EngineLayout.CreatureLeftHandItem"/>
@@ -2162,6 +2166,8 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.StatsArmorClass"/>
+    public ref short ArmorClass => ref *(short*)(Ptr + EngineLayout.StatsArmorClass);
     /// <inheritdoc cref="EngineLayout.StatsDamage"/>
     public ref byte Damage => ref *(byte*)(Ptr + EngineLayout.StatsDamage);
     /// <inheritdoc cref="EngineLayout.StatsFirstName"/>
@@ -2176,6 +2182,8 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public ref IntPtr OverrideName => ref *(IntPtr*)(Ptr + EngineLayout.StatsOverrideName);
     /// <inheritdoc cref="EngineLayout.StatsOverrideNameLen"/>
     public ref uint OverrideNameLen => ref *(uint*)(Ptr + EngineLayout.StatsOverrideNameLen);
+    /// <inheritdoc cref="EngineLayout.StatsStrength"/>
+    public ref byte Strength => ref *(byte*)(Ptr + EngineLayout.StatsStrength);
 }
 
 /// <summary>Typed view of an engine <c>CNWCDoor*</c>.</summary>
