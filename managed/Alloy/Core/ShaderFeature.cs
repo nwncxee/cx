@@ -20,9 +20,9 @@ internal enum ShaderFeature
 
 internal static class ShaderFeatures
 {
-    /// <summary>Content pair ids a session may hand out. The whole corpus measured names 36 distinct pairs, stock ones
-    /// included; a pair past the last id draws the plain lit path, said once.</summary>
-    internal const int MaxContent = 128;
+    /// <summary>Sanity ceiling on content pair ids (exact in IEEE-754 float32); active registration grows dynamically
+    /// from an initial 128-pair capacity instead of capping at it.</summary>
+    internal const int MaxContent = 1 << 16;
 
     /// <summary>Every feature id the record can carry: the skin class, then the content range.</summary>
     internal const int FeatureCount = (int)ShaderFeature.Content0 + MaxContent;

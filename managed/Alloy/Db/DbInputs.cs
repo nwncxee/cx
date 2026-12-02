@@ -11,17 +11,21 @@ namespace CX.Alloy.Db;
 /// they are built from the SAME dirty fold the record feed runs, so they cannot drift from it.</para></summary>
 internal static partial class DbInputs
 {
-    /// <summary>Light parts held at once. A heavy persistent-world area measured a few hundred lights; the
-    /// ceiling is loud (<see cref="Spilled"/>) rather than silent.</summary>
-    internal const int MaxLights = 1 << 12;
+    /// <summary>Light parts held at once: initial capacity and runaway sanity ceiling; doubles on demand.</summary>
+    private const int InitialLights = 256;
+    internal const int MaxLights = SceneDb.MaxParts;
     /// <summary>Emitter parts held at once: the draw table's own cap, since an emitter past it could be fed
     /// but never drawn. A city area measured 2,880; the engine has no ceiling, so this one is loud too.</summary>
     internal const int MaxEmitters = Particles.MaxEmitters;
 
     // ---- lights ----
-    private static readonly int[] _lightPart = new int[MaxLights];
-    private static readonly LightDef?[] _lightDef = new LightDef?[MaxLights];
-    private static int _lightN;
+    private sealed class LightTableState
+    {
+        public int[] Part = new int[InitialLights];
+        public LightDef?[] Def = new LightDef?[InitialLights];
+        public int Count;
+    }
+    private static readonly LightTableState _lights = new();
     /// <summary>What a light node that states no light fields of its own falls back to: the defaults
     /// <c>MdlNodeLight</c>'s constructor leaves when the file sets none. Shared, never written.</summary>
     private static readonly LightDef DefaultLight = new();
@@ -40,7 +44,7 @@ internal static partial class DbInputs
     /// <summary>Entries a table could not hold. Counted and reported; never a quiet hole.</summary>
     internal static int Spilled { get; private set; }
 
-    internal static int LightCount => _lightN;
+    internal static int LightCount => System.Threading.Volatile.Read(ref _lights.Count);
 
     /// <summary>Bumped by every write that can change what <see cref="DbLights.Walk"/> produces -- a light
     /// registered or dropped, a tile light bound to a part, a light column animated, a light's part moving --
@@ -58,8 +62,13 @@ internal static partial class DbInputs
     internal static bool Light(int k, out DbLight light)
     {
         light = default;
-        if ((uint)k >= (uint)_lightN) return false;
-        int p = _lightPart[k];
+        LightTableState t = _lights;
+        int count = System.Threading.Volatile.Read(ref t.Count);
+        if ((uint)k >= (uint)count) return false;
+        int[] parts = System.Threading.Volatile.Read(ref t.Part);
+        LightDef?[] defs = System.Threading.Volatile.Read(ref t.Def);
+        if ((uint)k >= (uint)parts.Length || (uint)k >= (uint)defs.Length) return false;
+        int p = parts[k];
         if (!SceneDb.Parts.LiveAt(p)) return false;
         NodeDef? nd = NodeOf(p);
         if (nd == null) return false;
@@ -76,7 +85,7 @@ internal static partial class DbInputs
             Colour = DbAnim.LitColour3(p, tile ? SceneDb.LitColour[l] : Rest3(nd, CtlColor, Vector3.One)),
             Radius = DbAnim.LitRadius1(p, tile ? SceneDb.LitRange[l] : Rest1(nd, CtlRadius, 1f)),
             Multiplier = DbAnim.LitMul1(p, tile ? SceneDb.LitMultiplier[l] : Rest1(nd, CtlMultiplier, 1f)),
-            Def = _lightDef[k],
+            Def = defs[k],
             // NOT PartEnabled: a light part is no geometry, so the engine's own enable gate
             // (TreeSetGeometryFlags @0x43e620) turns it OFF -- and the engine's light walk never reads that
             // byte. Gating on it here would put out every object light in the area.
@@ -224,10 +233,24 @@ internal static partial class DbInputs
         // Part::AsPartLight answers for). Requiring NodeDef.Light left every one of those dark.
         if (nd.Kind == NodeKind.Light)
         {
-            for (int k = 0; k < _lightN; k++) if (_lightPart[k] == p) return;
-            if (_lightN >= MaxLights) { Spilled++; return; }
+            LightTableState t = _lights;
+            for (int k = 0; k < t.Count; k++) if (t.Part[k] == p) return;
+            if (t.Count >= t.Part.Length)
+            {
+                if (t.Part.Length >= MaxLights) { Spilled++; return; }
+                int next = Math.Min(MaxLights, t.Part.Length * 2);
+                var nextParts = new int[next];
+                var nextDefs = new LightDef?[next];
+                Array.Copy(t.Part, nextParts, t.Count);
+                Array.Copy(t.Def, nextDefs, t.Count);
+                System.Threading.Volatile.Write(ref t.Part, nextParts);
+                System.Threading.Volatile.Write(ref t.Def, nextDefs);
+            }
             if (nd.Light == null) _lightNoDef++;
-            _lightPart[_lightN] = p; _lightDef[_lightN] = nd.Light ?? DefaultLight; _lightN++;
+            int idx = t.Count;
+            t.Part[idx] = p;
+            t.Def[idx] = nd.Light ?? DefaultLight;
+            System.Threading.Volatile.Write(ref t.Count, idx + 1);
         }
         else if (nd.Kind == NodeKind.Emitter)
         {
@@ -243,11 +266,15 @@ internal static partial class DbInputs
     internal static void PartDestroyed(int p)
     {
         _lightRev++;
-        for (int k = 0; k < _lightN; k++)
-            if (_lightPart[k] == p)
+        LightTableState t = _lights;
+        for (int k = 0; k < t.Count; k++)
+            if (t.Part[k] == p)
             {
-                _lightPart[k] = _lightPart[--_lightN]; _lightDef[k] = _lightDef[_lightN];
-                _lightDef[_lightN] = null; break;
+                int last = t.Count - 1;
+                t.Part[k] = t.Part[last]; t.Def[k] = t.Def[last];
+                t.Def[last] = null;
+                System.Threading.Volatile.Write(ref t.Count, last);
+                break;
             }
         for (int k = 0; k < _emitN; k++)
             if (_emitPart[k] == p)
@@ -358,15 +385,17 @@ internal static partial class DbInputs
     /// <summary>Forget everything (a session edge or a self-check).</summary>
     internal static void Reset()
     {
-        for (int k = 0; k < _lightN; k++) _lightDef[k] = null;
+        LightTableState t = _lights;
+        for (int k = 0; k < t.Count; k++) t.Def[k] = null;
         // release per-part emitter state BEFORE clearing the table that names the parts, or both strand
         for (int k = 0; k < _emitN; k++) { EmitterSim.ForgetDbPart(_emitPart[k]); _emitDef[k] = null; }
         DbEmitterChannels.ForgetAll();
-        _lightN = 0; _emitN = 0; Spilled = 0; TileLights = 0; ChunkSpawnsRefused = 0;
+        System.Threading.Volatile.Write(ref t.Count, 0);
+        _emitN = 0; Spilled = 0; TileLights = 0; ChunkSpawnsRefused = 0;
     }
 
     internal static string Stats()
-        => $"dbinputs: lights {_lightN} (tile {TileLights}, nodef {_lightNoDef}) emitters {_emitN} (nodef {_emitNoDef})"
+        => $"dbinputs: lights {LightCount} (tile {TileLights}, nodef {_lightNoDef}) emitters {_emitN} (nodef {_emitNoDef})"
          + (Spilled > 0 ? $" SPILLED {Spilled}" : "")
          + (ChunkSpawnsRefused > 0 ? $" CHUNK SPAWNS REFUSED {ChunkSpawnsRefused}" : "");
 }

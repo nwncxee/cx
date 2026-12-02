@@ -25,6 +25,7 @@ public static unsafe partial class DbFeed
             Records(check);
             Recycle(check);
             ObjectValues(check);
+            ContentSpillRecovery(check);
             VisibleSet(check);
             DrawOrder(check, log);
             RecipeReuse(check);
@@ -339,6 +340,106 @@ public static unsafe partial class DbFeed
         }
     }
 
+    /// <summary>A seated part whose <see cref="ContentTable"/> row spilled recovers automatically once room
+    /// frees without a new <see cref="Dirty.Material"/> mark, siblings sharing a recovered material row all
+    /// recover together, and retiring a recipe whose material row spilled still frees its object rows.</summary>
+    private static void ContentSpillRecovery(Checker check)
+    {
+        const int MaterialRow = 7;
+        const uint Pad0 = uint.MaxValue - 1;
+        const uint Pad = uint.MaxValue - 2;
+        const uint OrphanObj = uint.MaxValue - 3;
+        AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
+        ModelDef m = OneMeshModel("cx_selfcheck_spill");
+        ModelDef retireModel = OneMeshModel("cx_selfcheck_spill_retire");
+        DbId o1 = SceneDb.Objects.Alloc(), h1 = SceneDb.Parts.Alloc();
+        DbId o2 = SceneDb.Objects.Alloc(), h2 = SceneDb.Parts.Alloc();
+        int recipe = -1;
+        try
+        {
+            SetUp(o1, h1, m, 1);
+            SetUp(o2, h2, m, 1);
+            TakeFrame();
+            int slot1 = SceneDb.PartSlot[h1.Index], slot2 = SceneDb.PartSlot[h2.Index];
+            recipe = SceneDb.PartRecipe[h1.Index];
+            check.Expect(slot1 >= 0 && slot2 >= 0 && recipe >= 0 && SceneDb.PartRecipe[h2.Index] == recipe,
+                         "the spill fixture parts are seated on the same recipe");
+            if (slot1 < 0 || slot2 < 0 || recipe < 0 || SceneDb.PartRecipe[h2.Index] != recipe) return;
+
+            int floorRow = Db.ContentTable.ObjectRow(recipe, Pad0);
+            DrawRecipe.ContentForCheck(recipe, (int)ShaderFeature.Content0, MaterialRow);
+            Db.ContentTable.CapOverride = Db.ContentTable.Used + 1;
+            int padRow = Db.ContentTable.ObjectRow(recipe, Pad);
+            check.Expect(floorRow >= 0 && padRow > 0 && !Db.ContentTable.HasRoom, "the capped table filled up to capacity");
+
+            Seam.MaterialParams.Set(o1, "rgbC0", "1.0", "", null);
+            TakeFrame();
+            check.Expect(AlloyRenderer.DbRowForSelfCheck(slot1) == MaterialRow,
+                         "an overridden part that spilled did not keep its material's fallback row");
+
+            Db.ContentTable.FreeObject(Pad);
+            TakeFrame();
+            int own = AlloyRenderer.DbRowForSelfCheck(slot1);
+            check.Expect(own > 0 && own != MaterialRow && own == Db.ContentTable.TryObjectRow(recipe, o1.Value),
+                         $"the spilled object part did not recover its own row once space freed (row {own})");
+            check.Expect(AlloyRenderer.DbRecordRowCurrentForSelfCheck(slot1),
+                         "the recovered object part's GPU record kept the stale fallback row");
+
+            Seam.MaterialParams.Forget(o1);
+            DrawRecipe.ContentForCheck(recipe, (int)ShaderFeature.Content0, -1);
+            Db.ContentTable.CapOverride = Db.ContentTable.Used + 1;
+            padRow = Db.ContentTable.ObjectRow(recipe, Pad);
+            SceneDb.Parts.Mark(h1.Index, Dirty.Material);
+            SceneDb.Parts.Mark(h2.Index, Dirty.Material);
+            TakeFrame();
+            int s1 = AlloyRenderer.DbRowForSelfCheck(slot1), s2 = AlloyRenderer.DbRowForSelfCheck(slot2);
+            check.Expect(s1 == -1 && s2 == -1,
+                         $"sibling parts on a spilled material row did not record -1 ({s1}, {s2})");
+
+            Db.ContentTable.FreeObject(Pad);
+            TakeFrame();
+            int r1 = AlloyRenderer.DbRowForSelfCheck(slot1), r2 = AlloyRenderer.DbRowForSelfCheck(slot2);
+            check.Expect(r1 > 0 && r2 == r1 && (int)DrawRecipe.FeatF(recipe, 2) == r1,
+                         $"siblings did not both recover the shared material row when one row freed ({r1}, {r2})");
+            check.Expect(AlloyRenderer.DbRecordRowCurrentForSelfCheck(slot1) && AlloyRenderer.DbRecordRowCurrentForSelfCheck(slot2),
+                         "sibling records kept -1 after recovering the shared material row");
+
+            Db.ContentTable.CapOverride = null;
+            int retireRecipe = DrawRecipe.Intern(retireModel, 1, plan: false);
+            check.Expect(retireRecipe >= 0, "the retire fixture interned a recipe");
+            if (retireRecipe >= 0)
+            {
+                int orphanRow = Db.ContentTable.ObjectRow(retireRecipe, OrphanObj);
+                check.Expect(orphanRow >= 0, "allocated an object row under a recipe with material row -1");
+                DrawRecipe.Forget(retireModel);
+                check.Expect(Db.ContentTable.TryObjectRow(retireRecipe, OrphanObj) == -1,
+                             "retiring a recipe whose material row was -1 left its object row orphaned");
+            }
+        }
+        finally
+        {
+            Db.ContentTable.FreeObject(Pad0);
+            Db.ContentTable.FreeObject(Pad);
+            Db.ContentTable.FreeObject(OrphanObj);
+            Seam.MaterialParams.Forget(o1);
+            Seam.MaterialParams.Forget(o2);
+            Db.ContentTable.CapOverride = null;
+            if (recipe >= 0) DrawRecipe.ContentForCheck(recipe, 0, 0);
+            SceneDb.Parts.Free(h1);
+            SceneDb.Parts.Free(h2);
+            SceneDb.Objects.Free(o1);
+            SceneDb.Objects.Free(o2);
+            TakeFrame();
+            DrawRecipe.Assign(h1.Index, -1);
+            DrawRecipe.Assign(h2.Index, -1);
+            DrawRecipe.Forget(m);
+            DrawRecipe.Forget(retireModel);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            AlloyRenderer.DbTableRestore(snap);
+        }
+    }
+
     /// <summary>One object with one drawable part on node <paramref name="node"/>, ready to fold.</summary>
     private static void SetUp(DbId obj, DbId part, ModelDef m, int node)
     {
@@ -358,6 +459,7 @@ public static unsafe partial class DbFeed
         SceneDb.PartParent[p] = -1;
         SceneDb.PartEnabled[p] = true;
         SceneDb.PartMerged[p] = false;
+        SceneDb.PartMeshDef[p] = null;
         SceneDb.PartWorld[p] = Matrix4x4.Identity;
         SceneDb.PartScale[p] = 1f;
     }
