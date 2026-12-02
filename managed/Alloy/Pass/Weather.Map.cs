@@ -230,12 +230,14 @@ internal static unsafe partial class Weather
         // coarse test demoted to the out-of-window fallback it is
         check.Expect(edge.Contains("float CxWetOpen(vec3 worldPos, vec3 N, float fallback)")
           && edge.Contains("open += texture(uSunShadow, vec4(uv + sqrt(t) * r * vec2(cos(a), sin(a)), uCoverLayer.x, ref));")
-          && edge.Contains("float a0 = CxWxEdgeHash(floor(worldPos.xy * CX_WX_EDGE_CELL)) * 6.2831853;")
+          && edge.Contains("float a0 = CxWxEdgeAngle(worldPos.xy);")
+          && !edge.Contains("floor(worldPos.xy * CX_WX_EDGE_CELL)")
           && edge.Contains("return CxWetOpenShape(open, worldPos.xy, uWxEdge.z);")
           && edge.Contains("return clamp(smoothstep(0.15, 0.85, open + n * breakup * 4.0 * open * (1.0 - open)), 0.0, 1.0);"),
           "the shelter test is a world-rotated disk of hardware compares on the cover layer, thresholded through a breakup");
         string shel = ShaderSource.Get("cx_wx_shel_c.glsl");
         check.Expect(shel.Contains("open = CxWetOpenShape(open / float(CX_WX_SHEL_TAPS), p.xy, uEdge.z);")
+          && shel.Contains("CxCoverPcf(")
           && edge.Contains("if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0).x;")
           && edge.Contains($"layout(binding = {ShelterUnit}) uniform sampler2D uWxShelter;"),
           "the shelter cache ends in the live test's own ramp, and only a level surface the rain lands on reads it");

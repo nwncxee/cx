@@ -38,15 +38,17 @@ float CxSnowBudget(float amount, float open, float slope, float pile, float vary
     return amount * open * slope * scoured * (1.0 + pile * 0.65);
 }
 
-/// x = crisp height-broken coverage 0..1 (crevices fill before protruding stones); y = thickness 0..1 for relief
+/// x = softly feathered, relief-modulated coverage 0..1 (crevices fill before protruding stones, outer
+/// rims taper through a light powder dusting instead of a binary cutout); y = thickness 0..1 for relief
 /// depth, normal smoothing and mound lean.
 vec2 CxSnowMask(float budget, float surfH, float nMed, float nFine)
 {
     if (budget <= 0.001) return vec2(0.0);
-    float relief = clamp(surfH * 0.52 + nMed * 0.30 + nFine * 0.18, 0.0, 1.0);
-    float edge = budget * 1.18 - relief * 0.82;
-    float cov = smoothstep(0.04, 0.26, edge);
-    float thick = clamp((budget - 0.12) * 1.15, 0.0, 1.0) * cov;
+    float relief = clamp(surfH * 0.36 + nMed * 0.44 + nFine * 0.20, 0.0, 1.0);
+    float edge = budget * 1.15 - relief * 0.65;
+    float cov = smoothstep(-0.04, 0.38, edge);
+    cov = max(cov, smoothstep(0.0, 0.45, budget) * 0.22 * (1.0 - relief * 0.45));
+    float thick = smoothstep(0.14, 0.92, budget) * cov;
     return vec2(cov, thick);
 }
 

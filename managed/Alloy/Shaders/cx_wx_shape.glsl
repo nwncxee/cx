@@ -12,12 +12,10 @@ const float CX_WX_EDGE_EPS = 0.0015;
 /// Blobs per metre in the world-space breakup. A real eave's wet line is ragged at about the scale of
 /// the tiles that shed onto it, not at the scale of the noise a shader usually reaches for.
 const float CX_WX_EDGE_FREQ = 2.2;
-/// Cells per metre the disk's rotation is hashed on. A rotation that is constant over the whole kernel
-/// leaves the tap count's own plateaus in the ramp -- the nine visible bands under an awning that sent
-/// the cover edge to a pre-filtered map in the first place. Hashing it per world CELL breaks them into a
-/// dither that is fixed in the world, so it reads as grain on the ground and never crawls with the
-/// camera; at roughly one cover texel a cell the cell itself is under the resolution being filtered.
-const float CX_WX_EDGE_CELL = 24.0;
+/// Smooth world-space rotation frequency (waves per metre) for the live shelter disk: continuous everywhere
+/// so high-contrast snow transitions never break into cell-sized square blocks, yet still world-locked
+/// (zero camera crawl) and gentle enough that outer taps do not whip across sparse tree canopies.
+const float CX_WX_EDGE_ROT_FREQ = 1.2;
 /// The golden angle: a Vogel disk stays evenly spread at any tap count, so dropping to four taps
 /// thins the disk instead of clustering it.
 const float CX_WX_EDGE_GOLD = 2.399963;
@@ -30,6 +28,12 @@ float CxWxEdgeNoise(vec2 p)
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(CxWxEdgeHash(i), CxWxEdgeHash(i + vec2(1.0, 0.0)), f.x),
                mix(CxWxEdgeHash(i + vec2(0.0, 1.0)), CxWxEdgeHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+/// Smooth world-space Vogel-disk rotation angle for <c>CxWetOpen</c>.
+float CxWxEdgeAngle(vec2 worldXY)
+{
+    return CxWxEdgeNoise(worldXY * CX_WX_EDGE_ROT_FREQ) * 2.0;
 }
 
 /// The breakup and the ramp over a disk's open fraction. The noise moves the THRESHOLD, so the ramp keeps

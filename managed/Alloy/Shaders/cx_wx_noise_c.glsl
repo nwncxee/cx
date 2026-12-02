@@ -28,6 +28,6 @@ void main()
     float mound = 0.15
                 + 0.40 * CxPNoise(p + warp, 32.0, 73.0)
                 + 0.30 * CxPNoise(p + warp * 0.5, 96.0, 89.0)
-                + 0.15 * CxPNoise(p, 240.0, 113.0);
+                + 0.15 * CxPNoise(p + warp * 0.25, 240.0, 113.0);
     imageStore(uOut, t, vec4(CxPNoise(p, 24.0, 0.0), CxPNoise(p, 100.0, 17.0), CxPNoise(p, 8.0, 41.0), mound));
 }

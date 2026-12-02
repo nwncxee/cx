@@ -111,9 +111,9 @@ internal static partial class GpuGolden
         check.Expect(got[o5 + 3] == 1f && got[o5 + 4] == 1f,
             FormattableString.Invariant($"snow surface: full open ground cov={got[o5 + 3]:F3} thick={got[o5 + 4]:F3} (want 1, 1)"));
 
-        // Edge breaks by surface relief: crevices fill while raised stones stay bare
-        check.Expect(got[o6 + 3] > 0.75f && got[o7 + 3] == 0f,
-            FormattableString.Invariant($"snow surface: edge at 0.35 budget fills crevice cov={got[o6 + 3]:F3} (>0.75) and leaves raised stone bare cov={got[o7 + 3]:F3} (want 0)"));
+        // Edge breaks by surface relief while feathering gently: crevices fill much faster than raised stones
+        check.Expect(got[o6 + 3] > 0.45f && got[o7 + 3] < 0.20f && got[o6 + 3] > got[o7 + 3] * 2.5f,
+            FormattableString.Invariant($"snow surface: edge at 0.35 budget fills crevice cov={got[o6 + 3]:F3} (>0.45) much more than raised stone cov={got[o7 + 3]:F3} (<0.20)"));
 
         // Trough tint is cooler and dimmer than crest tint
         check.Expect(got[o6 + 7] > got[o6 + 5] && got[o5 + 5] > got[o6 + 5],

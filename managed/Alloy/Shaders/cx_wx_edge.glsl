@@ -40,9 +40,10 @@ const float CX_WX_TOP_UP = 0.9;
 /// between. A Vogel disk of hardware depth compares over a radius in METRES, so the fraction of the
 /// kernel that is open IS the soft strip wind-driven rain and splash-back leave under an eave -- the same
 /// taps buy the edge and the falloff, and the ramp's width does not depend on how high the roof is.
-/// The disk is rotated by a WORLD-space hash: stable under the camera, where a per-pixel rotation is
-/// grain only TAA hides. <paramref name="fallback"/> is what a point outside the cover view's window
-/// reads -- the coarse answer its caller has out there.
+/// The disk is rotated by smooth world-space noise (<c>CxWxEdgeAngle</c>): continuous everywhere so high-contrast
+/// snow edges never tile into cell squares, and world-locked so it never crawls with the camera.
+/// <paramref name="fallback"/> is what a point outside the cover view's window reads -- the coarse answer its
+/// caller has out there.
 float CxWetOpen(vec3 worldPos, vec3 N, float fallback)
 {
     if (uCoverVp[3][3] == 0.0 || uWxEdge.x <= 0.0) return 1.0;
@@ -56,7 +57,7 @@ float CxWetOpen(vec3 worldPos, vec3 N, float fallback)
     float ref = ndc.z * 0.5 + 0.5 - CX_WX_EDGE_EPS;
     float r = uWxEdge.y * uWxEdge.x;
     int taps = clamp(int(uWxEdge.w), 1, CX_WX_EDGE_TAPS);
-    float a0 = CxWxEdgeHash(floor(worldPos.xy * CX_WX_EDGE_CELL)) * 6.2831853;
+    float a0 = CxWxEdgeAngle(worldPos.xy);
     float open = 0.0;
     for (int i = 0; i < taps; i++)
     {
