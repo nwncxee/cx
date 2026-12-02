@@ -2,7 +2,6 @@ using System;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
-using static CX.Alloy.TexLoadRead;
 
 namespace CX.Alloy.Db;
 
@@ -12,8 +11,15 @@ namespace CX.Alloy.Db;
 /// <see cref="TextFontLoad"/>; a font is baked once, on the first <c>SetFont</c> that names it.</summary>
 public static unsafe class TextFontBake
 {
+    private sealed class ContentState
+    {
+        public long Key = long.MinValue;
+        public int RefreshGen, SeenRefresh;
+        public AurTextureRefreshAllFn* RefreshSlot;
+    }
+
+    private static readonly ContentState _content = new();
     private static ExtenderLog? _log;
-    private static Handles? _handles;
     private static int _said;
 
     /// <summary>Atlases baked, bitmap fonts loaded, and fonts refused -- for <c>/alloy</c>.</summary>
@@ -39,6 +45,88 @@ public static unsafe class TextFontBake
     }
 
     public static void Install(ExtenderLog log) => _log = log;
+
+    /// <summary>Hook <c>AurTextureRefreshAll</c>, which <c>CNWCModule::ReloadAllResources(0)</c> and server
+    /// resman refreshes call when a module's haks or overrides mount, so Alloy re-bakes cached fonts right away
+    /// (including before <see cref="GameGate.InModule"/> flips, e.g. at character creation, and across direct
+    /// module-to-module loads).</summary>
+    internal static void InstallHooks(ExtenderLog log, HookService hooks)
+    {
+        _content.RefreshSlot = hooks.ChainAurTextureRefreshAll(&OnTextureRefreshAll, 20);
+        if (_content.RefreshSlot == null)
+            log.Always("TextFontBake: AurTextureRefreshAll unresolved -- module font replacers will only "
+                     + "re-bake on module-entry / NWSync edges");
+    }
+
+    [UnmanagedCallersOnly]
+    private static void OnTextureRefreshAll()
+    {
+        AurTextureRefreshAllFn next = *_content.RefreshSlot;
+        if (next != null) next();
+        RequestRefresh();
+    }
+
+    /// <summary>Note that the resource chain refreshed; <see cref="FollowContent"/> re-bakes every loaded font
+    /// on the next frame latch. Allocation-free.</summary>
+    internal static void RequestRefresh() => System.Threading.Interlocked.Increment(ref _content.RefreshGen);
+
+    /// <summary>Reset content-edge tracking for off-device self-checks.</summary>
+    internal static void ResetContentStateForCheck()
+    {
+        _content.Key = long.MinValue;
+        _content.SeenRefresh = System.Threading.Volatile.Read(ref _content.RefreshGen);
+    }
+
+    private static void AttachReplacement(TextFont target)
+    {
+        PendingAtlas added = Pending[^1];
+        added.Replaces = target;
+        for (int i = Pending.Count - 2; i >= 0; i--)
+        {
+            if (!ReferenceEquals(Pending[i].Replaces, target)) continue;
+            if (Pending[i].Pixels != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(Pending[i].Pixels);
+                Pending[i].Pixels = IntPtr.Zero;
+            }
+            Pending.RemoveAt(i);
+        }
+    }
+
+    /// <summary>Re-bake every loaded font when the active resource chain changes: module load or server resman
+    /// refresh (<c>AurTextureRefreshAll</c>), NWSync manifest change (<see cref="NwSyncReader.ContentEdge"/>),
+    /// or module entry/unload (<see cref="GameGate.InModule"/>). Game thread, once a frame: two integer compares
+    /// on every frame with no change.</summary>
+    public static void FollowContent()
+    {
+        long key = NwSyncReader.ContentEdge * 2 + (GameGate.InModule ? 1 : 0);
+        int refresh = System.Threading.Volatile.Read(ref _content.RefreshGen);
+        if (_content.Key == long.MinValue)
+        {
+            _content.Key = key;
+            _content.SeenRefresh = refresh;
+            return;
+        }
+        if (key == _content.Key && refresh == _content.SeenRefresh) return;
+        _content.Key = key;
+        _content.SeenRefresh = refresh;
+        ResLocate.ClearPaths();
+        TextAtlas.ContentEdge();
+        int rebaked = 0;
+        for (int i = 0; i < TextFonts.Count; i++)
+        {
+            TextFont? f = TextFonts.At(i);
+            if (f == null || f.Name.Contains('\u0000')) continue;
+            TextFontLoad.FontName n = TextFontLoad.ParseName(f.Name);
+            TextFont? fresh = n.Ttf ? Ttf(f.Name, n) : Bitmap(f.Name, n.Resref);
+            if (fresh == null) continue;
+            if (n.Ttf) f.BakedScale = fresh.BakedScale;
+            AttachReplacement(f);
+            rebaked++;
+        }
+        if (rebaked > 0)
+            _log?.Info($"TextFontBake: content changed -- queued re-bake for {rebaked} font(s)");
+    }
 
     /// <summary>Resolve a font name to a loaded <see cref="TextFont"/>, loading it on the first ask. Null when
     /// the font cannot be built -- said once, loudly, with the reason, and counted. Never a quiet hole and
@@ -73,7 +161,7 @@ public static unsafe class TextFontBake
             f.BakedScale = s;
             TextFont? fresh = Ttf(f.Name, TextFontLoad.ParseName(f.Name));
             if (fresh == null) continue;
-            Pending[^1].Replaces = f;
+            AttachReplacement(f);
             _log?.Info($"TextFontBake: \"{f.Name}\" re-baked for game UI scale {s:0.##}");
         }
     }
@@ -263,30 +351,20 @@ public static unsafe class TextFontBake
 
     // ---- the resource chain ----
 
-    /// <summary>One resource's bytes, read straight out of its container. Null when it is absent, or when the
-    /// engine holds it RESIDENT -- in DB mode nothing demands a font resource, because the render layer that
-    /// would is never constructed, so a resident font is a mixed-mode case and is refused loudly rather than
-    /// read through a second path that would need its own Windows resolution.</summary>
+    /// <summary>One resource's bytes, from its container (BIF, ERF/hak, loose or NWSync), or via
+    /// <c>AurResGet</c> when the engine holds it resident. Null when absent or unreadable.</summary>
     private static byte[]? Res(string resref, ushort type)
     {
-        if (!ResLocate.Ready && !ResLocate.Attach(out _)) return null;
-        Span<byte> nm = stackalloc byte[17];
-        int k = 0;
-        foreach (char c in resref) { if (k == 16) break; nm[k++] = (byte)char.ToLowerInvariant(c); }
-        nm[k] = 0;
-        fixed (byte* p = nm)
+        byte[]? bytes = TexRegistry.ReadResourceBytes(resref, type, out string? why);
+        if (bytes != null) return bytes;
+        if (why == "the engine holds it resident")
         {
-            if (!ResLocate.Find(p, type, out IntPtr table, out IntPtr entry)) return null;
-            uint* resId = stackalloc uint[ResLocate.ResIdWords];
-            if (!ResLocate.Locate(table, entry, resId, out TexLocation loc, out _, out ResLocate.Source src))
-            {
-                if (src == ResLocate.Source.Resident)
-                    Refuse(resref, "the engine holds it resident; CX reads fonts from their container only");
-                return null;
-            }
-            if (!(_handles ??= new Handles()).Read(loc, out ReadOnlySpan<byte> bytes, out _)) return null;
-            return bytes.ToArray();
+            string ext = type == TextFontLoad.ResTtf ? ".ttf" : ".txi";
+            bytes = ResLocate.EngineRead(resref, ext);
+            if (bytes != null) return bytes;
+            Refuse(resref, "the engine holds it resident and AurResGet could not read it");
         }
+        return null;
     }
 
     private static TextFont? Refuse(string what, string why)

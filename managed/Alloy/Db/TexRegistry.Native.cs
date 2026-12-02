@@ -125,7 +125,7 @@ internal static unsafe partial class TexRegistry
 
     private static void CleanupRetiredSlotLocked(int i, bool queueResources)
     {
-        _maskWatch[i] = false;
+        MaskSettled(i);
         if (queueResources)
         {
             if (_handle[i] != 0) _dyingHandles.Enqueue(_handle[i]);

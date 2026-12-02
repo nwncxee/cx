@@ -24,8 +24,8 @@ public static class TextFonts
         if (_byName.TryGetValue(f.Name, out int at))
         {
             // Re-registering a name replaces the font; its atlas would otherwise be leaked for the session.
-            uint old = _fonts[at].Atlas;
-            if (old != 0 && old != f.Atlas) Orphans.Add(old);
+            TextFont prev = _fonts[at];
+            if (prev.Ttf && prev.Atlas != 0 && prev.Atlas != f.Atlas) Orphans.Add(prev.Atlas);
             _fonts[at] = f;
             return at;
         }
@@ -49,7 +49,7 @@ public static class TextFonts
     internal static void Clear(bool orphanAtlases = true)
     {
         if (orphanAtlases)
-            foreach (TextFont f in _fonts) if (f.Atlas != 0) Orphans.Add(f.Atlas);
+            foreach (TextFont f in _fonts) if (f.Ttf && f.Atlas != 0) Orphans.Add(f.Atlas);
         _fonts.Clear();
         _byName.Clear();
     }
@@ -104,12 +104,16 @@ public static class TextFonts
     /// its old atlas is orphaned, and its password variants are re-masked off it. Cold: one UI-scale change.</summary>
     internal static void Swap(TextFont font, TextFont fresh)
     {
-        if (font.Atlas != 0 && font.Atlas != fresh.Atlas) Orphans.Add(font.Atlas);
+        if (font.Ttf && font.Atlas != 0 && font.Atlas != fresh.Atlas) Orphans.Add(font.Atlas);
         font.CopyFrom(fresh);
+        TextObjects.RelayoutFont(font);
         string prefix = font.Name + "\u0000pw";
         foreach (TextFont v in _fonts)
-            if (v.Name.Length == prefix.Length + 1 && v.Name.StartsWith(prefix, StringComparison.Ordinal))
-                Mask(v, font, (byte)v.Name[^1]);
+        {
+            if (v.Name.Length != prefix.Length + 1 || !v.Name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            Mask(v, font, (byte)v.Name[^1]);
+            TextObjects.RelayoutFont(v);
+        }
     }
 
     /// <summary>Parse a font's <c>.txi</c> the way <c>CAurTextureBasic::Init</c> @0x488940 and

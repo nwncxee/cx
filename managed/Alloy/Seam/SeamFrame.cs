@@ -63,6 +63,7 @@ internal static unsafe class SeamFrame
                 _log?.Info($"SeamFrame: game GUI scale {was:0.###} -> {_scale:0.###} at screen {ScreenW}x{ScreenH}, "
                            + $"draw rect {_vw}x{_vh}");
         }
+        TextFontBake.FollowContent();
         TextFontBake.FollowScale();
     }
 

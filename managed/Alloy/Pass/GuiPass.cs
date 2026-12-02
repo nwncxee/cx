@@ -39,6 +39,7 @@ internal static unsafe class GuiPass
         { log.Always("GuiPass: g_nScreenWidth/Height unresolved -- the game's GUI panels are NOT DRAWN"); return; }
         Db.DbGui.Install(log);
         Db.TextFontBake.Install(log);
+        Db.TextFontBake.InstallHooks(log, hooks);
         Db.TextSlots.Install(log);
         Db.TextQuads.Install(log);
         TextAtlas.Install(log);

@@ -97,6 +97,19 @@ internal static partial class TextAtlas
         return true;
     }
 
+    /// <summary>Content changed (module load/unload, NWSync manifest or <c>AurTextureRefreshAll</c>): drop
+    /// pinned bitmap-font registry references so re-baked bitmap fonts resolve their textures from the new
+    /// resource chain. If another caller still holds the slot, queue a reset on its resref.</summary>
+    internal static void ContentEdge()
+    {
+        foreach (var kv in _tex)
+        {
+            TexRegistry.Release(kv.Value);
+            if (!TexRegistry.Forget(kv.Key)) TexRegistry.QueueReset(kv.Key);
+        }
+        _tex.Clear();
+    }
+
     /// <summary>The device went: every atlas image is gone with it, so every font is re-baked on its next ask
     /// (the epoch moves, which is what invalidates every cached quad list).</summary>
     internal static void ContextLost()

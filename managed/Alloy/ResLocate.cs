@@ -33,6 +33,11 @@ internal static unsafe class ResLocate
     /// for an encapsulated file, one existence probe per extension, then never again.</summary>
     private static readonly Dictionary<(byte Kind, uint TableId, int FileIndex), string?> _paths = new();
 
+    /// <summary>Drop cached container filenames at a module or content edge: <c>CExoResMan::AddKeyTable</c>
+    /// reuses priority-band table ids across module loads, so an ERF id that named module A's hak can name
+    /// module B's next.</summary>
+    internal static void ClearPaths() => _paths.Clear();
+
     /// <summary>Every symbol the resolve needs took. False means no caller may offer anything.</summary>
     internal static bool Ready { get; private set; }
 

@@ -759,7 +759,6 @@ internal static unsafe partial class TexRegistry
     internal static void Tick()
     {
         ApplyResets();
-        OverrideReset.Tick();
         // The seven palettes, read where a resource read belongs: needed the first time a PLT record draws.
         // PltVerify loads them itself when Alloy is off, which is why this does not force it.
         if (Renderer.On && !PltPalettes.Loaded) PltPalettes.LoadDefaults();
@@ -775,6 +774,8 @@ internal static unsafe partial class TexRegistry
             lock (_gate) { if (_landed.Count == 0) break; l = _landed.Dequeue(); }
             FileArrival(l);
         }
+        // After draining arrivals so a mask landing on this tick moves CasterPass on this tick rather than a frame late.
+        OverrideReset.Tick();
         while (true)
         {
             int i;
@@ -855,6 +856,24 @@ internal static unsafe partial class TexRegistry
         }
     }
 
+    /// <summary>Queue a synthetic arrival on <see cref="_landed"/> so a self-check exercises <see cref="Tick"/>'s
+    /// drain-before-reset ordering without a worker thread.</summary>
+    internal static void QueueLandForCheck(TexId id, uint name, long bytes, ulong handle = 0,
+                                           TexCoverage cov = TexCoverage.Unknown, bool preview = false)
+    {
+        uint rev;
+        lock (_lock)
+        {
+            if (!Valid(id)) return;
+            rev = cxrs_tex_slot_revision(_tbl, id.Index);
+        }
+        lock (_gate) _landed.Enqueue(new Landed(id, rev, name, handle, bytes, cov, false, false, null, Preview: preview));
+    }
+
+    /// <summary>Allocate a loading slot through the real allocator without queuing a worker read, so an
+    /// off-device check can exercise watch/arrival/retire ordering cleanly.</summary>
+    internal static TexId AllocForCheck(string resref) => Alloc(resref, TexKind.Auto, 0, out _);
+
     /// <summary>A preview arrived: the slot draws it -- name, handle and the preview's coverage verdict, so a cutout
     /// leaf is cut out from the first frame -- while it stays <see cref="TexState.Loading"/>, and every part that
     /// was waiting is marked. They register again while it loads, so the full chain's <see cref="Land"/> reaches
@@ -874,6 +893,8 @@ internal static unsafe partial class TexRegistry
             int i = o.Slot;
             if (o.DropNewHandle != 0) { DropValue(handle); handle = 0; }
             _name[i] = name;
+            // Keep _maskWatch[i] armed until full Land() replaces the preview so both transitions restage casters.
+            if (_maskWatch[i]) _maskLanded.Landed = true;
             _handle[i] = o.KeptHandle != 0 ? handle : 0;
             _preview[i] = true;
             if (_cov[i] == TexCoverage.Unknown && cov != TexCoverage.Unknown) { _cov[i] = cov; CoverageSerial++; }

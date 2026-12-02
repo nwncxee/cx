@@ -590,11 +590,15 @@ public sealed unsafe partial class AlloyRenderer
                && ArenaLevels(DrawRecipe.Range(_oDbRecipe[slot]), out cnt1, out first1, out cnt2, out first2);
     }
 
-    /// <summary>A DB caster's alpha-mask texture: the recipe's diffuse, the same texture the colour pass binds.
-    /// <para>A <see cref="TexId"/> value -- a REGISTRY SLOT, not a GL name and not an engine tid: the mask's
-    /// identity, for a key or a counter. A stage that BINDS one wants <see cref="DbCasterMask"/>.</para></summary>
-    internal static int DbCasterTid(int slot)
-        => DbSlot(slot) ? (int)DrawRecipe.Tex(_oDbRecipe[slot], 0).Value : 0;
+    /// <summary>A DB caster's alpha-mask registry slot: the part's diffuse override when set, else its recipe's
+    /// diffuse.</summary>
+    internal static TexId DbCasterTexId(int slot)
+        => DbSlot(slot) ? SceneDb.PartTex(_oDbPart[slot], _oDbRecipe[slot], 0) : default;
+
+    /// <summary>A DB caster's alpha-mask texture: the diffuse slot's <see cref="TexId"/> value -- a REGISTRY SLOT,
+    /// not a GL name and not an engine tid: the mask's identity, for a key or a counter. A stage that BINDS one
+    /// wants <see cref="DbCasterMask"/>.</summary>
+    internal static int DbCasterTid(int slot) => (int)DbCasterTexId(slot).Value;
 
     /// <summary>A DB caster's mask as the masked DEPTH stage needs it: the GL name it binds and what the decode
     /// said that texture's alpha carries. False = nothing to alpha-test against, and the caster casts solid.
@@ -603,8 +607,9 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool DbCasterMask(int slot, out int name, out float holes, out float graded)
     {
         name = 0; holes = 0f; graded = 0f;
-        if (!DbSlot(slot)) return false;
-        TexId id = DrawRecipe.Tex(_oDbRecipe[slot], 0);
+        TexId id = DbCasterTexId(slot);
+        if (id.IsNull) return false;
+        TexRegistry.WatchMask(id);
         if (!TexRegistry.TryDrawable(id, out uint gl, out _)) return false;
         name = (int)gl;
         switch (TexRegistry.Coverage(id))
