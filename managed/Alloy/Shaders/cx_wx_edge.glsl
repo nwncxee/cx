@@ -112,13 +112,6 @@ vec3 CxWxDriftAt(vec3 worldPos)
     return textureLod(uWxShelter, ndc.xy * 0.5 + 0.5, 0.0).yzw;
 }
 
-/// Cached wall drift height (x) and cover-uv direction (yz) for up-facing exposed snow surfaces.
-vec3 CxWxDriftFast(vec3 worldPos)
-{
-    vec2 uv;
-    return CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0);
-}
-
 /// Evaluates one bimodal texel <c>(d_top, d_bot, f_open)</c> at compare depth <c>ref</c>.
 float CxSnowFieldEval(vec4 q, float ref, float softZ)
 {
@@ -127,16 +120,16 @@ float CxSnowFieldEval(vec4 q, float ref, float softZ)
     return mix(mix(1.0, q.z, belowTop), 0.0, belowBot);
 }
 
-/// Smoothly filtered snow shelter 0..1 from the separable bimodal snow field: 4 texelFetches with plain bilinear
-/// height evaluation and gentle macro wind breakup so tree canopies, roofs, awnings, and steep hills stay silky
-/// without 8-tap live shadow loops or cutout aliasing.
-float CxSnowOpen(vec3 worldPos, vec3 N, float fallback, bool useField)
+/// Smoothly filtered snow shelter (x) plus C1-continuous drift mound bank (y) and outward cover-uv
+/// drift direction (zw) evaluated solely from the separable bimodal snow field. Eliminates raw cover-texel
+/// cliffs under overhangs, walls, and canopies.
+vec4 CxSnowFieldSample(vec3 worldPos, vec3 N, float fallback, bool useField, bool wantDrift)
 {
-    if (uCoverVp[3][3] == 0.0) return 1.0;
-    if (!useField || uCoverEsmP.z < 0.5) return CxWetOpenFast(worldPos, N, fallback);
+    if (uCoverVp[3][3] == 0.0) return vec4(1.0, 0.0, 0.0, 0.0);
+    if (!useField || uCoverEsmP.z < 0.5) return vec4(CxWetOpenFast(worldPos, N, fallback), 0.0, 0.0, 0.0);
     vec4 clip = uCoverVp * vec4(worldPos, 1.0);
     vec3 ndc = clip.xyz / clip.w;
-    if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return fallback;
+    if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return vec4(fallback, 0.0, 0.0, 0.0);
     vec2 uv = ndc.xy * 0.5 + 0.5;
     float slope = sqrt(max(1.0 - N.z * N.z, 0.0));
     float ground = smoothstep(0.15, 0.55, N.z);
@@ -158,11 +151,37 @@ float CxSnowOpen(vec3 worldPos, vec3 N, float fallback, bool useField)
     float o01 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, 1), ivec2(0), sz - 1), 0), ref, softZ);
     float o11 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 1), ivec2(0), sz - 1), 0), ref, softZ);
     float raw = mix(mix(o00, o10, f.x), mix(o01, o11, f.x), f.y);
-    if (raw <= 0.005) return 0.0;
-    if (raw >= 0.96) return 1.0;
+    if (raw <= 0.005) return vec4(0.0);
+    if (raw >= 0.99) return vec4(1.0, 0.0, 0.0, 0.0);
     float macro = CxWxEdgeNoise(worldPos.xy * 0.45) - 0.5;
     float drifted = clamp(raw + macro * uWxEdge.z * 0.35 * 4.0 * raw * (1.0 - raw), 0.0, 1.0);
-    return smoothstep(0.04, 0.85, drifted);
+    float open = smoothstep(0.04, 0.85, drifted);
+    float bank = wantDrift ? smoothstep(0.22, 0.62, raw) * smoothstep(0.99, 0.62, raw) : 0.0;
+    vec2 dir = vec2(0.0);
+    if (bank > 0.005)
+    {
+        float om10 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(-1, 0), ivec2(0), sz - 1), 0), ref, softZ);
+        float op20 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(2, 0), ivec2(0), sz - 1), 0), ref, softZ);
+        float om11 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(-1, 1), ivec2(0), sz - 1), 0), ref, softZ);
+        float op21 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(2, 1), ivec2(0), sz - 1), 0), ref, softZ);
+        float o0m1 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, -1), ivec2(0), sz - 1), 0), ref, softZ);
+        float o1m1 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, -1), ivec2(0), sz - 1), 0), ref, softZ);
+        float o0p2 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, 2), ivec2(0), sz - 1), 0), ref, softZ);
+        float o1p2 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 2), ivec2(0), sz - 1), 0), ref, softZ);
+        float gx00 = 0.5 * (o10 - om10), gx10 = 0.5 * (op20 - o00);
+        float gx01 = 0.5 * (o11 - om11), gx11 = 0.5 * (op21 - o01);
+        float gy00 = 0.5 * (o01 - o0m1), gy10 = 0.5 * (o11 - o1m1);
+        float gy01 = 0.5 * (o0p2 - o00), gy11 = 0.5 * (o1p2 - o10);
+        dir = -vec2(mix(mix(gx00, gx10, f.x), mix(gx01, gx11, f.x), f.y),
+                    mix(mix(gy00, gy10, f.x), mix(gy01, gy11, f.x), f.y));
+    }
+    return vec4(open, bank, dir);
+}
+
+/// Smoothly filtered snow shelter 0..1 from the separable bimodal snow field.
+float CxSnowOpen(vec3 worldPos, vec3 N, float fallback, bool useField)
+{
+    return CxSnowFieldSample(worldPos, N, fallback, useField, false).x;
 }
 
 /// Shelter openness (x) and cached wall drift (yzw) in one cover projection and one uWxShelter fetch when

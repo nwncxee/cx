@@ -223,8 +223,15 @@ internal static unsafe partial class Weather
     /// <summary>The shelter cache's side for a <paramref name="mapSize"/> cover map, or 0 while the cache is off.</summary>
     internal static int ShelterSizeVk(int mapSize) => ShelterCache.V ? Math.Min(mapSize, ShelterSizeMax) : 0;
 
-    /// <summary>Does the held cache want a re-bake: none held, or a knob moved its parameters.</summary>
-    internal static bool ShelterStaleVk => ShelterCache.V && _vks.EsmValid && (!_vks.ShelValid || ShelterParams() != _shelBaked);
+    /// <summary>Does the held rain shelter cache want a re-bake: only needed while rain/wetness or shelter viz is active.</summary>
+    internal static bool ShelterStaleVk
+    {
+        get
+        {
+            bool rainNeed = CurrentKind == Kind.Rain || _wet > 0f || Viz.V == 2;
+            return ShelterCache.V && _vks.EsmValid && rainNeed && (!_vks.ShelValid || ShelterParams() != _shelBaked);
+        }
+    }
 
     /// <summary>The shelter stage's terms over a <paramref name="size"/>-texel cache, <see cref="ShelterBake"/>'s on GL.</summary>
     internal static bool WriteShelterVk(Dictionary<string, int> n, int size)
