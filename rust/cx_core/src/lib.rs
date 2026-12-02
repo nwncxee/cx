@@ -40,6 +40,8 @@ pub mod mesh_arena;
 pub mod mesh_bvh;
 pub mod mip_chain;
 pub mod model_cache;
+pub mod nui_solver;
+pub mod perf_cores;
 pub mod plt;
 pub mod pointer_track;
 pub mod policy_store;

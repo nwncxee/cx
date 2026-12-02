@@ -232,6 +232,7 @@ internal static unsafe class TexStream
         Array.Clear(_read); Array.Clear(_decode); Array.Clear(_upload);
         ResSources.Reset();
         _t.Active = true;
+        RustHost.ModelZonesSetInTransition(true);
         long offer0 = TexLoad.OfferTicks, busy0 = Interlocked.Read(ref TexLoad.BusyTicks), dem0 = CX.Services.Perf.EngineZonesService.DemandTicks,
              mdl0 = CX.Services.Perf.EngineZonesService.DemandMdlTicks, other0 = CX.Services.Perf.EngineZonesService.DemandOtherTicks, calls0 = CX.Services.Perf.EngineZonesService.DemandCalls;
         CX.Services.Perf.ModelZonesService.MarkLoadStart();
@@ -298,6 +299,7 @@ internal static unsafe class TexStream
     {
         var t = _t;
         _t.Active = false;
+        RustHost.ModelZonesSetInTransition(false);
         double f = Stopwatch.Frequency, ms = f / 1000;
         long end = Stopwatch.GetTimestamp();
         string Seg(int s, string what, long from, long to)
