@@ -289,7 +289,7 @@ public sealed unsafe partial class AlloyRenderer
             f.DifR = dif.X * tint.X; f.DifG = dif.Y * tint.Y; f.DifB = dif.Z * tint.Z;
             Vector3 emi = SceneDb.PartSelfIllum[part] + SceneDb.ObjEmissive[o];
             f.EmiR = emi.X; f.EmiG = emi.Y; f.EmiB = emi.Z;
-            f.Slots = Unseen.Slots(o, cls == (int)AlloyClass.Blended && DbUntextured(i) ? slots | NoShadowBit : slots);
+            f.Slots = Unseen.Slots(o, (cls == (int)AlloyClass.Blended && DbUntextured(i) ? slots | NoShadowBit : slots) | _oParam[i].SlotFlags);
         }
         int feat = (int)_oFeat[i * 4];
         f.FeatX = ShaderFeatures.WithPose(feat, _oBone[i] >= 0);

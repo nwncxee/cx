@@ -149,5 +149,98 @@ internal static partial class GpuGolden
 
         log.Info(FormattableString.Invariant(
             $"GpuGolden: snow surface: vertical cov={got[o0 + 3]:F2}, curved={got[o4 + 1]:F3}, crevice/stone cov={got[o6 + 3]:F2}/{got[o7 + 3]:F2}, sparkle far/near={got[o0 + 8]:F3}/{got[o1 + 8]:F3}"));
+
+        SnowSlotGateSelfCheck(vk, check, log);
+    }
+
+    /// <summary>Shipped <c>cx_wx_litsplice</c> snow and rain-wetness gates and <c>CxSilhouetteAmount</c> on packed float32
+    /// <c>slots</c> values: bit 21 (<c>CX_SLOT_NOSNOW</c>) and bit 8 (<c>CX_SLOT_NOSHADOW</c>) suppress snow while bit 22
+    /// (<c>CX_SLOT_NOWET</c>) independently suppresses rain wetness even with every unrelated bit (including 8-bit silhouette amount)
+    /// set, without perturbing silhouette.</summary>
+    private static void SnowSlotGateSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int SnowGateIn = 1, SnowGateOut = 3;
+        string slotBits = ShaderSource.Get("cx_slotbits.glsl");
+        string silIn = ShaderSource.Get("cx_silhouettein.glsl");
+        string splice = ShaderSource.Get("cx_wx_litsplice.glsl");
+        string snow = ShaderSource.Get("cx_wx_snow.glsl");
+
+        string noShadowDecl = Declaration(slotBits, "CX_SLOT_NOSHADOW");
+        string noSnowDecl = Declaration(slotBits, "CX_SLOT_NOSNOW");
+        string noWetDecl = Declaration(slotBits, "CX_SLOT_NOWET");
+        string silConst = Declaration(silIn, "CX_SLOT_SILHOUETTE");
+        string silFn = Function(silIn, "float CxSilhouetteAmount(");
+        string geoMinDecl = Declaration(snow, "CX_SNOW_GEO_MIN");
+        string geoSlackDecl = Declaration(snow, "CX_SNOW_GEO_SLACK");
+        string slopeZeroFn = Function(snow, "bool CxSnowSlopeZero(");
+        string wantWetStmt = Declaration(splice, "bool wxWantWet =");
+        string wantSnowStmt = Declaration(splice, "bool wxWantSnow =");
+
+        bool have = noShadowDecl.Length > 0 && noSnowDecl.Length > 0 && noWetDecl.Length > 0
+                 && silConst.Length > 0 && silFn.Length > 0
+                 && geoMinDecl.Length > 0 && geoSlackDecl.Length > 0
+                 && slopeZeroFn.Length > 0 && wantWetStmt.Length > 0 && wantSnowStmt.Length > 0;
+        check.Expect(have, "snow slot gate: shipped shaders declare CX_SLOT_NOSHADOW, CX_SLOT_NOSNOW, CX_SLOT_NOWET, CX_SLOT_SILHOUETTE, CxSilhouetteAmount, CxSnowSlopeZero, wxWantWet, and wxWantSnow");
+        if (!have) return;
+
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(SnowGateIn, SnowGateOut)
+            + noShadowDecl + noSnowDecl + noWetDecl + silConst + silFn
+            + geoMinDecl + geoSlackDecl + slopeZeroFn
+            + "struct DrawStub { vec4 emi; };\n"
+            + "void main()\n{\n"
+            + "    uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);\n"
+            + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
+            + "    int slots = int(uIn[i]);\n"
+            + "    vec4 uWeather = vec4(1.0, 1.0, 0.0, 0.0);\n"
+            + "    vec4 uSnowPom = vec4(0.0);\n"
+            + "    vec4 uSnowLook = vec4(0.0, 0.0, 0.0, 0.5);\n"
+            + "    DrawStub d;\n"
+            + "    d.emi = vec4(0.0);\n"
+            + "    float up = 1.0, wxGeoUp = 1.0;\n"
+            + wantWetStmt
+            + wantSnowStmt
+            + "    uOut[o] = wxWantSnow ? 1.0 : 0.0;\n"
+            + "    uOut[o + 1u] = wxWantWet ? 1.0 : 0.0;\n"
+            + "    uOut[o + 2u] = CxSilhouetteAmount(slots);\n"
+            + "}\n", "golden snow slot gate");
+
+        const int allOther = 255 | (15 << 9) | (255 << 13);
+        const int noSnow = 1 << 21;
+        const int noWet = 1 << 22;
+        const int noShadow = 1 << 8;
+        float[] cases =
+        [
+            0f,
+            (float)allOther,
+            (float)noSnow,
+            (float)noWet,
+            (float)(allOther | noSnow | noWet),
+            (float)(allOther | noWet),
+            (float)noShadow,
+        ];
+        const int nCases = 7;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * SnowGateOut, "golden snow slot gate");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "snow slot gate: the stage was refused (logged above)");
+        if (got == null) return;
+
+        void AssertCase(int idx, string name, float wantSnow, float wantWet, float wantSil)
+        {
+            int b = idx * SnowGateOut;
+            check.Expect(got[b] == wantSnow && got[b + 1] == wantWet && MathF.Abs(got[b + 2] - wantSil) < 1e-4f,
+                FormattableString.Invariant($"snow slot gate: {name} gave snow={got[b]}, wet={got[b + 1]}, sil={got[b + 2]:F4} (want {wantSnow}, {wantWet}, {wantSil:F0})"));
+        }
+
+        AssertCase(0, "slots=0", 1f, 1f, 0f);
+        AssertCase(1, $"allOther={allOther}", 1f, 1f, 1f);
+        AssertCase(2, $"noSnow={noSnow}", 0f, 1f, 0f);
+        AssertCase(3, $"noWet={noWet}", 1f, 0f, 0f);
+        AssertCase(4, $"allOther|noSnow|noWet={allOther | noSnow | noWet}", 0f, 0f, 1f);
+        AssertCase(5, $"allOther|noWet={allOther | noWet}", 1f, 0f, 1f);
+        AssertCase(6, $"noShadow={noShadow}", 0f, 1f, 0f);
+
+        log.Info(FormattableString.Invariant(
+            $"GpuGolden: snow slot gate: snow/wet 0=({got[0]:F0}/{got[1]:F0}), noSnow=({got[6]:F0}/{got[7]:F0}), noWet=({got[9]:F0}/{got[10]:F0}), both=({got[12]:F0}/{got[13]:F0}), sil={got[5]:F2}/{got[14]:F2}/{got[17]:F2}"));
     }
 }

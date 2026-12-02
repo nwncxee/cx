@@ -59,9 +59,13 @@ internal static class MtrParams
                 if (isInt)
                 {
                     if (Is(name, "CxOrm")) param.Ext.Ext2.Y = v[0] != 0f ? 1f : 0f;
+                    else if (Is(name, "CxSnowCover")) SetSlotFlag(ref param, AlloyRenderer.NoSnowBit, v[0] != 0f);
+                    else if (Is(name, "CxRainWetness")) SetSlotFlag(ref param, AlloyRenderer.NoWetBit, v[0] != 0f);
                     continue;
                 }
                 if (Ext(name, v, ref param.Ext)) continue;
+                if (Is(name, "CxSnowCover")) { SetSlotFlag(ref param, AlloyRenderer.NoSnowBit, v[0] >= 0.5f); continue; }
+                if (Is(name, "CxRainWetness")) { SetSlotFlag(ref param, AlloyRenderer.NoWetBit, v[0] >= 0.5f); continue; }
                 if (Is(name, "Specularity")) param.Specularity = v[0];
                 else if (Is(name, "Roughness")) param.Roughness = v[0];
                 else if (Is(name, "Metallicness")) param.Metallicness = v[0];
@@ -96,6 +100,12 @@ internal static class MtrParams
         else if (Is(name, "CxOrm")) x.Ext2.Y = p[0] > 0.5f ? 1f : 0f;
         else return false;
         return true;
+    }
+
+    private static void SetSlotFlag(ref ParamRow param, int bit, bool clear)
+    {
+        if (clear) param.SlotFlags &= ~bit;
+        else param.SlotFlags |= bit;
     }
 
     private static bool Is(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
@@ -192,6 +202,52 @@ internal static class MtrParams
         MtrDef tm = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes("texture7 pal_a\ntexture10 pal_d\n"), "palcheck");
         check.Expect(tm.Textures[7] == "pal_a" && tm.Textures[10] == "pal_d" && tm.Textures[8] == "",
                      "texture7/texture10 did not parse, or an unstated texture8 is not empty");
+
+        static ParamRow FoldOne(string mtrText)
+        {
+            MtrDef md = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes(mtrText), "snowcheck");
+            var pr = new ParamRow();
+            Span<float> ft = stackalloc float[4];
+            ft.Clear();
+            ResetExt(ref pr.Ext);
+            Fold(md, ref pr, ft);
+            return pr;
+        }
+        ParamRow snowOff = FoldOne("parameter int CxSnowCover 0\n");
+        check.Expect(snowOff.SlotFlags == AlloyRenderer.NoSnowBit
+                     && snowOff.Ext.Ext0.X == -1f && snowOff.Ext.Ext0.Y == -1f && snowOff.Ext.Ext0.Z == 0f
+                     && snowOff.Ext.Ext0.W == -1f && snowOff.Ext.Ext1.W == -1f
+                     && snowOff.Ext.Ext2.X == -1f && snowOff.Ext.Ext2.Y == 0f,
+                     "parameter int CxSnowCover 0 did not set NoSnowBit or marked a stock material physical");
+        ParamRow wetOff = FoldOne("parameter int CxRainWetness 0\n");
+        check.Expect(wetOff.SlotFlags == AlloyRenderer.NoWetBit
+                     && wetOff.Ext.Ext0.X == -1f && wetOff.Ext.Ext0.Y == -1f && wetOff.Ext.Ext0.Z == 0f
+                     && wetOff.Ext.Ext0.W == -1f && wetOff.Ext.Ext1.W == -1f
+                     && wetOff.Ext.Ext2.X == -1f && wetOff.Ext.Ext2.Y == 0f,
+                     "parameter int CxRainWetness 0 did not set NoWetBit or marked a stock material physical");
+        check.Expect(FoldOne("parameter int CxSnowCover 1\n").SlotFlags == 0
+                     && FoldOne("parameter float cxsnowcover 0\n").SlotFlags == AlloyRenderer.NoSnowBit
+                     && FoldOne("parameter float CxSnowCover 1\n").SlotFlags == 0
+                     && FoldOne("parameter int CxSnowCover 0\nparameter int CxSnowCover 1\n").SlotFlags == 0
+                     && FoldOne("parameter int CxSnowCover 1\nparameter float CxSnowCover 0\n").SlotFlags == AlloyRenderer.NoSnowBit
+                     && FoldOne("texture0 plain\n").SlotFlags == 0
+                     && FoldOne("parameter int CxSnowCoverX 0\n").SlotFlags == 0,
+                     "CxSnowCover int/float parsing, case-folding, last-line-wins or prefix guard failed");
+        check.Expect(FoldOne("parameter int CxRainWetness 1\n").SlotFlags == 0
+                     && FoldOne("parameter float cxrainwetness 0\n").SlotFlags == AlloyRenderer.NoWetBit
+                     && FoldOne("parameter float CxRainWetness 1\n").SlotFlags == 0
+                     && FoldOne("parameter int CxRainWetness 0\nparameter int CxRainWetness 1\n").SlotFlags == 0
+                     && FoldOne("parameter int CxRainWetness 1\nparameter float CxRainWetness 0\n").SlotFlags == AlloyRenderer.NoWetBit
+                     && FoldOne("parameter int CxRainWetnessX 0\n").SlotFlags == 0
+                     && FoldOne("parameter int CxSnowCover 0\nparameter int CxRainWetness 0\n").SlotFlags == (AlloyRenderer.NoSnowBit | AlloyRenderer.NoWetBit),
+                     "CxRainWetness int/float parsing, case-folding, last-line-wins, prefix guard or independence failed");
+        int allSlots = ((1 << 21) - 1) | AlloyRenderer.NoSnowBit | AlloyRenderer.NoWetBit;
+        check.Expect((int)(float)allSlots == allSlots
+                     && (allSlots & AlloyRenderer.NoSnowBit) == AlloyRenderer.NoSnowBit
+                     && (allSlots & AlloyRenderer.NoWetBit) == AlloyRenderer.NoWetBit
+                     && ((allSlots / (1 << AlloyRenderer.SilhouetteShift)) & AlloyRenderer.SilhouetteLevels) == AlloyRenderer.SilhouetteLevels,
+                     "NoSnowBit/NoWetBit do not round-trip through float32 cleanly beside all lower and silhouette bits");
+
         log.Info(check.Ok ? "MtrParams.SelfCheck: passed" : "MtrParams.SelfCheck: FAILED");
         return check.Ok;
     }

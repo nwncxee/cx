@@ -279,6 +279,8 @@ internal static class RendererContract
                   // which is what shipped content looks like today, so nothing would look wrong.
                   && OwnedLitFsHead.Contains($"CX_SLOT_AO = {AoBit};")
                   && OwnedLitFsHead.Contains($"CX_SLOT_ENV = {EnvSlot};")
+                  && OwnedLitFsHead.Contains($"CX_SLOT_NOSNOW = {NoSnowBit};")
+                  && OwnedLitFsHead.Contains($"CX_SLOT_NOWET = {NoWetBit};")
                   && OwnedLitFsMain.Contains("vec3 orm = CxMapOrm(slots, uv, tapDx, tapDy, uAoMapOff, occl);")
                   && OwnedLitFsMain.Contains("occl *= mix(orm.r, 1.0, off);")
                   && OwnedLitFsMain.Contains("float ambDir = mix(0.15, 1.0, sunRaw);")
