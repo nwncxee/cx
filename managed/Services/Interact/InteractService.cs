@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -10,79 +11,39 @@ using CX.Ui;
 
 namespace CX.Services.Interact;
 
-/// <summary>Interact's engine side: swallows a bound key at the SDL pump, so the game's own binding never sees it,
-/// and installs <see cref="InteractEngineWorld"/> for presses to read. A thumb button arrives through the chord
-/// layer instead (<see cref="InteractInput.Chord"/>).</summary>
+/// <summary>Interact's engine side: hooks hosted in <c>cx_host::services::interact</c>, with cold world reads here.</summary>
 public sealed unsafe class InteractService : IExtenderService
 {
-    /// <summary>The hook's link to the layer below, set once at install.</summary>
-    private sealed class HookState { public WinMessageHandlerFn* Next; public SendAreaLoadedFn* Loaded; }
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte OnKeyDown(int sym, byte repeat) => InteractInput.KeyDown(sym, repeat != 0) ? (byte)1 : (byte)0;
 
-    private static readonly HookState S = new();
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnKeyUp(int sym) => InteractInput.KeyUp(sym);
 
-    /// <summary>Above tab-target (50), so a key bound to both runs Interact; below mouse-look (100).</summary>
-    private const int ChainPriority = 60;
-    /// <summary>Above every other layer on the AreaLoaded send (TexStream 100), so Interact sees the engine's own send
-    /// even when the lightmap hold keeps it from the layers below.</summary>
-    private const int LoadedPriority = 110;
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnAreaLoaded() => InteractInput.AreaLoaded();
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
-        if (!EngineLayout.Require(log, "Interact", "CNWCObject", "CNWCArea", "CNWCCreature", "CNWCPlaceable", "CNWCDoor",
-                                  "CNWCTrigger", "CNWCItem", "CGameObject", "CClientExoAppInternal", "CNWCModule", "CClientExoApp",
-                                  "CExoInput", "CExoInputInternal", "CExoInputDescLists", "CExoInputEventDesc", "CNWRules", "CTwoDimArrays",
-                                  "CGuiInGame", "CPanelActionQueue", "CPanelActionQueueButton")) return;
-        if (!SymbolMap.Require(log, "Interact", SymbolMap.WinMessageHandler, SymbolMap.PerformDefaultActionOnObject,
-                               SymbolMap.ClearLineOfSightOneWay, SymbolMap.GetGameObject, SymbolMap.GetModule,
-                               SymbolMap.AppManager, SymbolMap.WalkPlayerToPoint)) return;
-        S.Next = hooks.ChainWinMessageHandler(&OnWinMessage, ChainPriority);
-        if (S.Next == null) { log.Info("Interact: standing down (the WinMessageHandler chain was refused)"); return; }
         FeedbackLine.Register();
         InteractInput.Use(new InteractEngineWorld());
-        S.Loaded = hooks.ChainSendAreaLoaded(&OnAreaLoaded, LoadedPriority);
-        log.Info(S.Loaded == null ? "Interact: ready; chained on WinMessageHandler; the AreaLoaded send is unhooked, so a key held through a load acts on arrival"
-                                  : "Interact: ready; chained on WinMessageHandler and the AreaLoaded send");
-    }
-
-    /// <summary>A bound key's press, taken ahead of WinMessageHandler's body, which on both builds hands a key-down to
-    /// CExoInput::AddEvent (the game's key bindings) and then HandleWMKeyDownMessage (the chord layer), Linux nm
-    /// @0x42f960, Windows rva 0x45490: returning 0 keeps it from both. Any other key goes on untouched.</summary>
-    [UnmanagedCallersOnly]
-    private static int OnWinMessage(IntPtr ev)
-    {
-        if (ev != IntPtr.Zero && *(uint*)ev == MouseLookService.SdlKeyDown
-            && InteractInput.KeyDown(((SdlEvent*)ev)->Sym, ((SdlEvent*)ev)->Repeat != 0)) return 0;
-        if (ev != IntPtr.Zero && *(uint*)ev == MouseLookService.SdlKeyUp) InteractInput.KeyUp(((SdlEvent*)ev)->Sym);
-        return (*S.Next)(ev);
-    }
-
-    [UnmanagedCallersOnly]
-    private static void OnAreaLoaded(IntPtr msg)
-    {
-        InteractInput.AreaLoaded();
-        (*S.Loaded)(msg);
+        RustHost.InteractInit(
+            hooks,
+            (nuint)(delegate* unmanaged[Cdecl]<int, byte, byte>)&OnKeyDown,
+            (nuint)(delegate* unmanaged[Cdecl]<int, void>)&OnKeyUp,
+            (nuint)(delegate* unmanaged[Cdecl]<void>)&OnAreaLoaded);
     }
 }
 
-/// <summary>The live area as Interact reads it at a press: the objects of the player's current area, the walkmesh
-/// sight test and the engine's own default action. Every read is cold, on the input thread.</summary>
+/// <summary>The live area as Interact reads it at a press: cold, on the input thread.</summary>
 internal sealed unsafe class InteractEngineWorld : IInteractWorld
 {
-    /// <summary>The most points a trigger outline holds: the trigger add reads the count from one byte.</summary>
     private const int MaxOutline = 255;
-    /// <summary>The height both ends of a sight line are raised by, as the server's
-    /// <c>CNWSArea::CountVisibleToPlayers</c> raises its own.</summary>
     private const float EyeHeight = 1f;
-    /// <summary>CExoSound's priority group for interface sounds, the one <c>PlayGuiSound</c> plays in.</summary>
     private const byte GuiGroup = 9;   // not-an-offset: CExoSound priority group id
-    /// <summary>CNWCDoor's state byte past 0, the closed rest: open one way or the other, and destroyed, which a generic
-    /// door with no visible model also reads.</summary>
     private const byte DoorOpened1 = 1, DoorOpened2 = 2, DoorDestroyed = 3;
-    /// <summary>WalkPlayerToPoint's flags 0: walk or run by the always-run setting and Shift, as a left click does.</summary>
     private const int WalkByRunSetting = 0;
-    /// <summary>WalkPlayerToPoint's last argument: show the walk-to ring at the point (ShowWalkToRingVFX).</summary>
     private const int ShowRing = 1;
-    /// <summary>Sanity cap on buttons read from the client action-queue list.</summary>
     private const int MaxActionQueue = 64;
 
     private readonly List<Thing> _things = new(256);
@@ -101,8 +62,6 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
 
     public IReadOnlyList<QueuedAction> QueuedActions { get { RefreshQueue(); return _queued; } }
 
-    /// <summary>The object the engine's hover pick last found, which under the action camera is the crosshair's (or the
-    /// aim assist's) point; nothing while the camera is off, when the hover is the free mouse cursor's.</summary>
     public uint Crosshair
     {
         get
@@ -181,7 +140,6 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
         return module == IntPtr.Zero ? IntPtr.Zero : new CNWCModule(module).CurrentArea.Ptr;
     }
 
-    /// <summary>Reads the client's action queue (<c>CPanelActionQueue</c> current slot plus queued list).</summary>
     private void RefreshQueue()
     {
         _queued.Clear();
@@ -208,8 +166,6 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
         }
     }
 
-    /// <summary>Reads the current area's objects into <see cref="_things"/>: what is on screen and every trigger, which
-    /// is never drawn, the player left out.</summary>
     private void Refresh()
     {
         _things.Clear();
@@ -233,7 +189,6 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
         }
     }
 
-    /// <summary>A trigger that leads to another area, with its outline; null for a trap or any other trigger.</summary>
     private static Thing? ReadTrigger(CGameObject go, Thing t)
     {
         IntPtr cast = go.AsNWCTrigger();
@@ -250,15 +205,12 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
         return t;
     }
 
-    /// <summary>Fills <paramref name="t"/>'s open and destroyed flags from CNWCDoor's state byte, what GetState returns.</summary>
     internal static void ReadDoorState(ref Thing t, byte state)
     {
         t.Open = state is DoorOpened1 or DoorOpened2;
         t.Destroyed = state == DoorDestroyed;
     }
 
-    /// <summary>One area object as a <see cref="Thing"/>, null for one no rule acts on; a creature whose master is
-    /// <paramref name="playerId"/> is the player's party.</summary>
     private static Thing? Read(CGameObject go, CNWCObject obj, uint id, uint playerId)
     {
         var t = new Thing { Id = id, Pos = obj.Position };

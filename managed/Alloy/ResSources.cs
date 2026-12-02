@@ -3,58 +3,37 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>
-/// Where an area load's resources are actually read from: every outermost <c>CExoResMan::Demand</c> is filed by
-/// the container its <c>CRes</c> names -- the kind int at <see cref="EngineLayout.CResSourceKind"/>, the one the
-/// engine's own dispatch branches on -- split texture restypes against the rest and printed once on the
-/// <see cref="TexStream"/> <c>[load]</c> line. Hot: one bucket map and one array add, no allocation.
+/// Where an area load's resources are actually read from: backed by lock-free atomic tallies in
+/// <c>cx_host::services::engine_zones</c>.
 /// </summary>
 internal static class ResSources
 {
-    /// <summary>The buckets, in report order. <see cref="Other"/> catches a <c>RESID</c> kind the engine's
-    /// dispatch does not name, which would mean the vocabulary moved under us.</summary>
     private enum Src { None, Key, Erf, Dir, NwSync, Other }
-    private const int N = (int)Src.Other + 1;
-    private static readonly long[] _tex = new long[N], _rest = new long[N];
 
-    /// <summary>The engine's <c>RESID</c> container kinds, as <c>CExoResMan::Demand</c> branches on them.</summary>
     private const int KindNone = 0, KindKey = 1, KindErf = 2, KindDir = 3, KindNwSync = 5;
 
-    /// <summary>A <c>RESID</c> kind to its bucket. Pure -- the self-check is the whole of it.</summary>
-    private static int Bucket(int kind) => kind switch
-    {
-        KindNone => (int)Src.None,
-        KindKey => (int)Src.Key,
-        KindErf => (int)Src.Erf,
-        KindDir => (int)Src.Dir,
-        KindNwSync => (int)Src.NwSync,
-        _ => (int)Src.Other,
-    };
+    private static int Bucket(int kind) => RustHost.ResSourcesBucket(kind);
 
     /// <summary>File one demand, nested ones included. <paramref name="texture"/> = its restype is DDS, TGA or PLT.</summary>
-    internal static void Note(int kind, bool texture)
-    {
-        int b = Bucket(kind);
-        if (texture) _tex[b]++; else _rest[b]++;
-    }
+    internal static void Note(int kind, bool texture) => RustHost.ResSourcesNote(kind, texture);
 
     /// <summary>Start an area load's tally over.</summary>
-    internal static void Reset()
-    {
-        for (int i = 0; i < N; i++) { _tex[i] = 0; _rest[i] = 0; }
-    }
+    internal static void Reset() => RustHost.ResSourcesReset();
 
-    /// <summary>The tally as one clause, buckets that saw nothing left out; empty when nothing was filed.
-    /// Cold: once per area transition.</summary>
+    /// <summary>The tally as one clause, buckets that saw nothing left out; empty when nothing was filed. Cold.</summary>
     internal static string Line()
     {
-        long t = 0, r = 0;
-        for (int i = 0; i < N; i++) { t += _tex[i]; r += _rest[i]; }
+        RustResSourcesSnap s = RustHost.ResSourcesSnapshot();
+        long t = s.Tex0 + s.Tex1 + s.Tex2 + s.Tex3 + s.Tex4 + s.Tex5;
+        long r = s.Rest0 + s.Rest1 + s.Rest2 + s.Rest3 + s.Rest4 + s.Rest5;
         if (t + r == 0) return "";
         var sb = new System.Text.StringBuilder($"demands {t + r} ({t} texture)");
-        for (int i = 0; i < N; i++)
+        ReadOnlySpan<long> tex = stackalloc long[] { s.Tex0, s.Tex1, s.Tex2, s.Tex3, s.Tex4, s.Tex5 };
+        ReadOnlySpan<long> rest = stackalloc long[] { s.Rest0, s.Rest1, s.Rest2, s.Rest3, s.Rest4, s.Rest5 };
+        for (int i = 0; i < 6; i++)
         {
-            if (_tex[i] + _rest[i] == 0) continue;
-            sb.Append($" {(Src)i} {_tex[i] + _rest[i]} ({_tex[i]} tex)");
+            if (tex[i] + rest[i] == 0) continue;
+            sb.Append($" {(Src)i} {tex[i] + rest[i]} ({tex[i]} tex)");
         }
         return sb.ToString();
     }

@@ -126,7 +126,8 @@ public static partial class UiHost
     /// <summary>A pointer-capturing CX window drawn over the engine's GUI panels (any layer but
     /// <see cref="UiLayer.UnderGui"/>) is the topmost window at the point: a press there is its to take or decline before
     /// any engine GUI object beneath it, since it is what the player sees on top.</summary>
-    public static bool OverGuiAt(float px, float py) => HitTest(px, py) is { Layer: not UiLayer.UnderGui, CapturesPointer: true };
+    public static bool OverGuiAt(float px, float py)
+        => HitTest(px, py) is { } w && RustHost.UiOverGuiWindow((byte)w.Layer, w.CapturesPointer);
 
     /// <summary>Offer a press over the engine GUI to the CX window under the pointer alone: one that declines it leaves it
     /// to the engine object beneath, and no other window, though it would take any press, is asked.</summary>
@@ -275,7 +276,7 @@ public static partial class UiHost
     /// <summary>Whether a window is asked ahead of the engine-GUI yield: a modal pointer-capturing window always,
     /// and one in a band over NUI while the pointer is over it -- it is drawn over NUI, so it gets the press first.</summary>
     private static bool TakesBeforeNui(Window w, float x, float y)
-        => (w.CapturesPointer && w.SuppressChords) || (w.Band >= UiLayer.AboveNui && w.Hit(x, y));
+        => RustHost.UiTakesBeforeNui(w.CapturesPointer, w.SuppressChords, (byte)w.Band, w.Hit(x, y));
 
     /// <summary>Route pointer motion to window content, topmost-first; true at the first consumer (a drag owns
     /// motion until release, so handlers self-gate on their own grab state).</summary>
@@ -432,8 +433,5 @@ public static partial class UiHost
     /// window owns the keyboard, its content eats every key and chords/keybinds are withheld. The gate is
     /// <see cref="AnyKeyboardOwner"/>, so the owner need not be the focused window (chat self-manages focus).</summary>
     public static InputLayer ResolveKey(int key)
-    {
-        if (AnyKeyboardOwner) return InputLayer.FocusedContent;
-        return ResolveChord(key) != null ? InputLayer.ChordConsumer : InputLayer.GameplayKeybind;
-    }
+        => (InputLayer)RustHost.UiResolveKeyLayer(AnyKeyboardOwner, ResolveChord(key) != null);
 }

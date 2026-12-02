@@ -46,6 +46,22 @@ pub(crate) unsafe fn init_rust_service(
     u8::from(init_single_service(svc, unsafe { &mut *hooks }, unsafe { &mut *frames }, &GlobalLogSink).is_ok())
 }
 
+pub(crate) unsafe fn with_ffi_host_ctx<T>(
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+    f: impl FnOnce(&mut cx_host::service::HostContext<'_>) -> T,
+) -> Option<T> {
+    if hooks.is_null() || frames.is_null() {
+        return None;
+    }
+    cx_host::service::with_host_context(
+        unsafe { &mut *hooks },
+        unsafe { &mut *frames },
+        &GlobalLogSink,
+        f,
+    )
+}
+
 #[inline]
 pub(crate) unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     if ptr.is_null() || len == 0 {

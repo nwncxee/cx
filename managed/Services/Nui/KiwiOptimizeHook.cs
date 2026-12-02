@@ -12,20 +12,25 @@ namespace CX.Services.Nui;
 /// </summary>
 internal static unsafe class KiwiOptimizeHook
 {
-    private static bool _tried, _hooked;
-    private static delegate* unmanaged<IntPtr, IntPtr, void> _before, _after;
+    private sealed class HookState
+    {
+        public bool Tried, Hooked;
+        public delegate* unmanaged<IntPtr, IntPtr, void> Before, After;
+    }
+
+    private static readonly HookState S = new();
 
     /// <summary>Sets a callback slot (null keeps the other's), installing the wrapper on first use. False when optimize did not hook.</summary>
     internal static bool Add(HookService hooks, delegate* unmanaged<IntPtr, IntPtr, void> before, delegate* unmanaged<IntPtr, IntPtr, void> after)
     {
-        if (before != null) _before = before;
-        if (after != null) _after = after;
-        IntPtr thunk = cx_optimize_thunk(_before, _after);
-        if (_tried) return _hooked;
-        _tried = true;
+        if (before != null) S.Before = before;
+        if (after != null) S.After = after;
+        IntPtr thunk = cx_optimize_thunk(S.Before, S.After);
+        if (S.Tried) return S.Hooked;
+        S.Tried = true;
         KiwiOptimizeFn orig = hooks.InstallKiwiOptimize((KiwiOptimizeFn)thunk);
         cx_optimize_set_orig(orig);
-        return _hooked = orig != null;
+        return S.Hooked = orig != null;
     }
 
     [DllImport("cxthunk")] private static extern IntPtr cx_optimize_thunk(delegate* unmanaged<IntPtr, IntPtr, void> before, delegate* unmanaged<IntPtr, IntPtr, void> after);

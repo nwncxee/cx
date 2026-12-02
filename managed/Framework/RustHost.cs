@@ -524,6 +524,22 @@ public static unsafe partial class RustHost
         long delta = GC.GetAllocatedBytesForCurrentThread() - before;
         check.Expect(delta == 0, $"mixed native+managed sealed walk allocates nothing (got {delta} bytes)");
 
+        check.Expect(FzFreq() == System.Diagnostics.Stopwatch.Frequency, "FzFreq matches Stopwatch.Frequency");
+        check.Expect(Math.Abs(FzNow() - System.Diagnostics.Stopwatch.GetTimestamp()) < System.Diagnostics.Stopwatch.Frequency, "FzNow tracks monotonic ticks");
+
+        bool prevStepLog = General.StepLog.V;
+        int stepSlot = KnobStoreLookup(General.StepLog.Key);
+        check.Expect(stepSlot >= 0, "general.steplog bound in Rust live knob store");
+        if (stepSlot >= 0)
+        {
+            General.StepLog.V = !prevStepLog;
+            bool okRead = KnobStoreGetLive(stepSlot, out ulong bits1);
+            check.Expect(okRead && bits1 == (!prevStepLog ? 1UL : 0UL), "Knob<bool>.V set mirrors to Rust atomics");
+            General.StepLog.V = prevStepLog;
+            bool okRest = KnobStoreGetLive(stepSlot, out ulong bits0);
+            check.Expect(okRest && bits0 == (prevStepLog ? 1UL : 0UL), "Knob<bool>.V restore syncs back to Rust");
+        }
+
         log.Info(check.Ok ? "RustHost.SelfCheck: passed" : "RustHost.SelfCheck: FAILED");
     }
 }

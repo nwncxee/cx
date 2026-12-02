@@ -60,9 +60,6 @@ public sealed class Window
     /// <summary>The help text of a window's Draw above NUI setting.</summary>
     public const string AboveNuiHelp = "Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it.";
 
-    /// <summary>The distance in <see cref="Order"/> between one layer and the next. Far past any z the counter reaches.</summary>
-    private const int LayerBias = 1 << 28;
-
     /// <summary>Whether this window has a popup open (a dropdown's list, a menu it opened): while true the whole window
     /// draws and takes input in the <see cref="UiLayer.Popup"/> band. Null for a window that opens none.</summary>
     public Func<bool>? PopupOpen;
@@ -90,10 +87,10 @@ public sealed class Window
     internal int WalkOrder = int.MinValue;
 
     /// <summary>True when a NUI window covers the point (<paramref name="nuiCovers"/>) and this window draws under NUI.</summary>
-    internal bool CoveredByNui(bool nuiCovers) => nuiCovers && Band < UiLayer.AboveNui;
+    internal bool CoveredByNui(bool nuiCovers) => CX.Framework.RustHost.UiCoveredByNui((byte)Band, nuiCovers);
 
     /// <summary>The order across bands: draw ascending, hit-test and input descending.</summary>
-    internal int Order => Z + ((int)Band - (int)UiLayer.BelowNui) * LayerBias;
+    internal int Order => (int)CX.Framework.RustHost.UiBandOrder((byte)Band, Z);
 
     /// <summary>Capability flags. A non-focusable window is skipped by focus hit-testing but still drives the
     /// cursor; draggable/resizable expose the move/resize cursor zones.
