@@ -158,12 +158,21 @@ pub enum LayoutId {
     ItemActiveProperties,
     ItemPropertyStride,
     ItemPropertyType,
+    ItemPropertySubType,
     BaseItemEquipSlots,
     BaseItemInvSlotWidth,
     BaseItemInvSlotHeight,
     BaseItemStacking,
     BaseItemContainer,
     RulesBaseItems,
+    RulesSpellArray,
+    TwoDimItemPropCastSpell,
+    SpellArrayCount,
+    SpellArraySpells,
+    SpellStride,
+    SpellIconResRef,
+    SpellSubRadialSpells,
+    SpellSubRadialSpellCount,
     InvContainerMode,
     InvShownOid,
     InvEquipPanel,
@@ -916,7 +925,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 888] = [
+pub const LAYOUT_META: [LayoutMeta; 897] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1049,12 +1058,21 @@ pub const LAYOUT_META: [LayoutMeta; 888] = [
     LayoutMeta { row: "ItemActiveProperties", class_name: "CNWCItem", field_name: "activeProperties", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemPropertyStride", class_name: "CNWItemProperty", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ItemPropertyType", class_name: "CNWItemProperty", field_name: "propertyName", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ItemPropertySubType", class_name: "CNWItemProperty", field_name: "subType", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemEquipSlots", class_name: "CNWBaseItem", field_name: "equipSlots", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemInvSlotWidth", class_name: "CNWBaseItem", field_name: "invSlotWidth", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemInvSlotHeight", class_name: "CNWBaseItem", field_name: "invSlotHeight", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemStacking", class_name: "CNWBaseItem", field_name: "stacking", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BaseItemContainer", class_name: "CNWBaseItem", field_name: "container", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RulesBaseItems", class_name: "CNWRules", field_name: "baseItems", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "RulesSpellArray", class_name: "CNWRules", field_name: "spellArray", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimItemPropCastSpell", class_name: "CTwoDimArrays", field_name: "itemPropCastSpell", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellArrayCount", class_name: "CNWSpellArray", field_name: "count", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellArraySpells", class_name: "CNWSpellArray", field_name: "spells", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellStride", class_name: "CNWSpell", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellIconResRef", class_name: "CNWSpell", field_name: "iconResRef", probe: ProbeKind::None, embedded: false, count: 16 },
+    LayoutMeta { row: "SpellSubRadialSpells", class_name: "CNWSpell", field_name: "subRadialSpells", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellSubRadialSpellCount", class_name: "CNWSpell", field_name: "subRadialSpellCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvContainerMode", class_name: "CPanelInventory", field_name: "containerMode", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvShownOid", class_name: "CPanelInventory", field_name: "shownOid", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvEquipPanel", class_name: "CPanelInventory", field_name: "equipPanel", probe: ProbeKind::None, embedded: true, count: 0 },
@@ -1808,7 +1826,7 @@ pub const LAYOUT_META: [LayoutMeta; 888] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 888;
+    pub const COUNT: usize = 897;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -1947,12 +1965,21 @@ impl LayoutId {
             "ItemActiveProperties" => Some(Self::ItemActiveProperties),
             "ItemPropertyStride" => Some(Self::ItemPropertyStride),
             "ItemPropertyType" => Some(Self::ItemPropertyType),
+            "ItemPropertySubType" => Some(Self::ItemPropertySubType),
             "BaseItemEquipSlots" => Some(Self::BaseItemEquipSlots),
             "BaseItemInvSlotWidth" => Some(Self::BaseItemInvSlotWidth),
             "BaseItemInvSlotHeight" => Some(Self::BaseItemInvSlotHeight),
             "BaseItemStacking" => Some(Self::BaseItemStacking),
             "BaseItemContainer" => Some(Self::BaseItemContainer),
             "RulesBaseItems" => Some(Self::RulesBaseItems),
+            "RulesSpellArray" => Some(Self::RulesSpellArray),
+            "TwoDimItemPropCastSpell" => Some(Self::TwoDimItemPropCastSpell),
+            "SpellArrayCount" => Some(Self::SpellArrayCount),
+            "SpellArraySpells" => Some(Self::SpellArraySpells),
+            "SpellStride" => Some(Self::SpellStride),
+            "SpellIconResRef" => Some(Self::SpellIconResRef),
+            "SpellSubRadialSpells" => Some(Self::SpellSubRadialSpells),
+            "SpellSubRadialSpellCount" => Some(Self::SpellSubRadialSpellCount),
             "InvContainerMode" => Some(Self::InvContainerMode),
             "InvShownOid" => Some(Self::InvShownOid),
             "InvEquipPanel" => Some(Self::InvEquipPanel),
@@ -11945,6 +11972,18 @@ pub mod views {
         pub unsafe fn set_property_name(&self, val: u16) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ItemPropertyType)) as *mut u16, val) };
         }
+        #[inline]
+        pub unsafe fn sub_type(&self) -> u16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ItemPropertySubType)) as *const u16) }
+        }
+        #[inline]
+        pub fn sub_type_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ItemPropertySubType)) as *mut u16
+        }
+        #[inline]
+        pub unsafe fn set_sub_type(&self, val: u16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ItemPropertySubType)) as *mut u16, val) };
+        }
     }
 
     #[repr(transparent)]
@@ -12018,6 +12057,15 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::RulesBaseItems)) as *mut isize, val) };
         }
         #[inline]
+        pub unsafe fn spell_array(&self) -> CNWSpellArray {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::RulesSpellArray)) as *const isize) };
+            CNWSpellArray::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_spell_array(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::RulesSpellArray)) as *mut isize, val_ptr) };
+        }
+        #[inline]
         pub unsafe fn two_dim_arrays(&self) -> isize {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::RulesTwoDimArrays)) as *const isize) }
         }
@@ -12032,6 +12080,85 @@ pub mod views {
         #[inline]
         pub unsafe fn ruleset_int_entry(&self, key: u64, fallback: i32) -> Option<i32> {
             super::fns::ruleset_int_entry().map(|f| unsafe { f(self.ptr, key, fallback) })
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CNWSpell {
+        pub ptr: isize,
+    }
+    impl CNWSpell {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn at(&self, i: isize) -> Self {
+            let stride = crate::builds::offset(super::LayoutId::SpellStride);
+            Self::new(self.ptr + i * stride)
+        }
+        pub const ICON_RES_REF_COUNT: usize = 16;
+        #[inline]
+        pub fn icon_res_ref_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::SpellIconResRef)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn sub_radial_spells(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellSubRadialSpells)) as *const isize) }
+        }
+        #[inline]
+        pub fn sub_radial_spells_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::SpellSubRadialSpells)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_sub_radial_spells(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellSubRadialSpells)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn sub_radial_spell_count(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellSubRadialSpellCount)) as *const u8) }
+        }
+        #[inline]
+        pub fn sub_radial_spell_count_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::SpellSubRadialSpellCount)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_sub_radial_spell_count(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellSubRadialSpellCount)) as *mut u8, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CNWSpellArray {
+        pub ptr: isize,
+    }
+    impl CNWSpellArray {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn count(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellArrayCount)) as *const i32) }
+        }
+        #[inline]
+        pub fn count_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::SpellArrayCount)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_count(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellArrayCount)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn spells(&self) -> CNWSpell {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellArraySpells)) as *const isize) };
+            CNWSpell::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_spells(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellArraySpells)) as *mut isize, val_ptr) };
         }
     }
 
@@ -12895,6 +13022,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_damage_levels(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimDamageLevels)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn item_prop_cast_spell(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimItemPropCastSpell)) as *const isize) }
+        }
+        #[inline]
+        pub fn item_prop_cast_spell_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimItemPropCastSpell)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_item_prop_cast_spell(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimItemPropCastSpell)) as *mut isize, val) };
         }
         #[inline]
         pub unsafe fn keymap(&self) -> isize {

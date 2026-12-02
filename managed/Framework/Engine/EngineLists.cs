@@ -21,3 +21,15 @@ public readonly unsafe partial struct CAurBehavior
     /// <c>SafePointer</c> whose first word is the dependency.</summary>
     public Span<IntPtr> DepList => new((void*)Deps, DepCount);
 }
+
+public readonly unsafe partial struct CNWSpellArray
+{
+    /// <summary>Spell <paramref name="id"/>, or a null view when out of range or unloaded.</summary>
+    public CNWSpell SpellAt(int id) => Spells.IsNull || Count <= 0 || (uint)id >= (uint)Count ? default : Spells[id];
+}
+
+public readonly unsafe partial struct CNWSpell
+{
+    /// <summary>The sub-radial spell ids, as many as <see cref="SubRadialSpellCount"/> says; empty when none.</summary>
+    public ReadOnlySpan<uint> SubRadialList => SubRadialSpells == IntPtr.Zero ? default : new((void*)SubRadialSpells, SubRadialSpellCount);
+}

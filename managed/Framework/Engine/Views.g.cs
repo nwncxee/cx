@@ -2480,6 +2480,8 @@ public readonly unsafe partial struct CNWItemProperty(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.ItemPropertyType"/>
     public ref ushort PropertyName => ref *(ushort*)(Ptr + EngineLayout.ItemPropertyType);
+    /// <inheritdoc cref="EngineLayout.ItemPropertySubType"/>
+    public ref ushort SubType => ref *(ushort*)(Ptr + EngineLayout.ItemPropertySubType);
     /// <inheritdoc cref="EngineLayout.ItemPropertyStride"/>
     public CNWItemProperty this[int i] => new(Ptr + i * EngineLayout.ItemPropertyStride);
 }
@@ -2510,8 +2512,40 @@ public readonly unsafe partial struct CNWRules(IntPtr ptr)
     public ref IntPtr BaseItems => ref *(IntPtr*)(Ptr + EngineLayout.RulesBaseItems);
     /// <inheritdoc cref="SymbolMap.RulesetIntEntry"/>
     public int RulesetIntEntry(ulong key, int fallback) => EngineFn.RulesetIntEntry(Ptr, key, fallback);
+    /// <inheritdoc cref="EngineLayout.RulesSpellArray"/>
+    public ref CNWSpellArray SpellArray => ref *(CNWSpellArray*)(Ptr + EngineLayout.RulesSpellArray);
     /// <inheritdoc cref="EngineLayout.RulesTwoDimArrays"/>
     public ref IntPtr TwoDimArrays => ref *(IntPtr*)(Ptr + EngineLayout.RulesTwoDimArrays);
+}
+
+/// <summary>Typed view of an engine <c>CNWSpell*</c>.</summary>
+public readonly unsafe partial struct CNWSpell(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SpellIconResRef"/>
+    public Span<byte> IconResRef { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.SpellIconResRef), 16); }
+    /// <inheritdoc cref="EngineLayout.SpellSubRadialSpellCount"/>
+    public ref byte SubRadialSpellCount => ref *(byte*)(Ptr + EngineLayout.SpellSubRadialSpellCount);
+    /// <inheritdoc cref="EngineLayout.SpellSubRadialSpells"/>
+    public ref IntPtr SubRadialSpells => ref *(IntPtr*)(Ptr + EngineLayout.SpellSubRadialSpells);
+    /// <inheritdoc cref="EngineLayout.SpellStride"/>
+    public CNWSpell this[int i] => new(Ptr + i * EngineLayout.SpellStride);
+}
+
+/// <summary>Typed view of an engine <c>CNWSpellArray*</c>.</summary>
+public readonly unsafe partial struct CNWSpellArray(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SpellArrayCount"/>
+    public ref int Count => ref *(int*)(Ptr + EngineLayout.SpellArrayCount);
+    /// <inheritdoc cref="EngineLayout.SpellArraySpells"/>
+    public ref CNWSpell Spells => ref *(CNWSpell*)(Ptr + EngineLayout.SpellArraySpells);
 }
 
 /// <summary>Typed view of an engine <c>CNWTileData*</c>.</summary>
@@ -2825,6 +2859,8 @@ public readonly unsafe partial struct CTwoDimArrays(IntPtr ptr)
     public ref IntPtr DamageLevels => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimDamageLevels);
     /// <inheritdoc cref="EngineLayout.TwoDimFootstepSounds"/>
     public ref IntPtr FootstepSounds => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimFootstepSounds);
+    /// <inheritdoc cref="EngineLayout.TwoDimItemPropCastSpell"/>
+    public ref IntPtr ItemPropCastSpell => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimItemPropCastSpell);
     /// <inheritdoc cref="EngineLayout.TwoDimItemVisualEffects"/>
     public ref IntPtr ItemVisualEffects => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimItemVisualEffects);
     /// <inheritdoc cref="EngineLayout.TwoDimKeymap"/>

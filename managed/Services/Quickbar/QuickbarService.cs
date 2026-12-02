@@ -185,6 +185,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         _extraFrames = Array.Empty<RenderFrame>();
         Chat.Core.ChatWindow.SnapPx = 0;
         Chat.Core.ChatWindow.EdgeThresh = 0;
+        QuickbarNative.ClearSpellCache();
     }
 
     /// <summary>The quickbar rect for window snapping: the CX bar's, or the stock button bar at the active GUI scale.
