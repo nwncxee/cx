@@ -34,7 +34,6 @@
 2 managed/Services/Anim/KeyCurves.cs
 2 managed/Services/Chat/ChatService.Edit.cs
 2 managed/Services/Chat/ChatService.Send.cs
-1 managed/Services/Nui/Cx/NuiJsonRead.cs
 1 managed/Services/Nui/NuiHitTest.cs
 3 managed/Services/Nui/NuiModelDoll.cs
 2 managed/Services/Nui/NuiModelHelm.cs

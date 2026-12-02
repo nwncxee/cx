@@ -97,6 +97,17 @@ pub fn find_export(_name: &str) -> isize {
 #[cfg(miri)]
 pub fn sleep_ms(_ms: u32) {}
 
+#[cfg(miri)]
+pub unsafe fn try_read_ptr(addr: isize) -> Option<isize> {
+    if addr == 0 {
+        None
+    } else {
+        Some(unsafe {
+            core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(addr as usize))
+        })
+    }
+}
+
 #[cfg(all(target_os = "linux", not(miri)))]
 mod os_impl {
     use super::*;
@@ -114,6 +125,12 @@ mod os_impl {
         tv_nsec: i64,
     }
 
+    #[repr(C)]
+    struct IoVec {
+        iov_base: *mut c_void,
+        iov_len: usize,
+    }
+
     #[link(name = "c")]
     unsafe extern "C" {
         fn open(path: *const u8, oflag: i32, ...) -> i32;
@@ -124,6 +141,36 @@ mod os_impl {
         fn dlopen(filename: *const u8, flags: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const u8) -> *mut c_void;
         fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> i32;
+        fn getpid() -> i32;
+        fn process_vm_readv(
+            pid: i32,
+            local_iov: *const IoVec,
+            liovcnt: usize,
+            remote_iov: *const IoVec,
+            riovcnt: usize,
+            flags: usize,
+        ) -> isize;
+    }
+
+    pub unsafe fn try_read_ptr(addr: isize) -> Option<isize> {
+        if addr == 0 {
+            return None;
+        }
+        let mut v: isize = 0;
+        let local = IoVec {
+            iov_base: (&mut v as *mut isize).cast::<c_void>(),
+            iov_len: core::mem::size_of::<isize>(),
+        };
+        let remote = IoVec {
+            iov_base: core::ptr::with_exposed_provenance_mut::<c_void>(addr as usize),
+            iov_len: core::mem::size_of::<isize>(),
+        };
+        let got = unsafe { process_vm_readv(getpid(), &local, 1, &remote, 1, 0) };
+        if got == core::mem::size_of::<isize>() as isize {
+            Some(v)
+        } else {
+            None
+        }
     }
 
     pub fn sleep_ms(ms: u32) {
@@ -298,11 +345,56 @@ mod os_impl {
     use super::*;
     use alloc::vec::Vec;
 
+    const MEM_COMMIT: u32 = 0x1000;
+    const PAGE_NOACCESS: u32 = 0x01;
+    const PAGE_GUARD: u32 = 0x100;
+
+    #[repr(C)]
+    struct MemoryBasicInformation {
+        base_address: usize,
+        allocation_base: usize,
+        allocation_protect: u32,
+        partition_id: u16,
+        region_size: usize,
+        state: u32,
+        protect: u32,
+        mem_type: u32,
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetModuleHandleA(lp_module_name: *const u8) -> isize;
         fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> isize;
         fn Sleep(dw_milliseconds: u32);
+        fn VirtualQuery(
+            lp_address: usize,
+            lp_buffer: *mut MemoryBasicInformation,
+            dw_length: usize,
+        ) -> usize;
+    }
+
+    pub unsafe fn try_read_ptr(addr: isize) -> Option<isize> {
+        if addr == 0 {
+            return None;
+        }
+        let mut info = core::mem::MaybeUninit::<MemoryBasicInformation>::zeroed();
+        let ret = unsafe {
+            VirtualQuery(
+                addr as usize,
+                info.as_mut_ptr(),
+                core::mem::size_of::<MemoryBasicInformation>(),
+            )
+        };
+        if ret == 0 {
+            return None;
+        }
+        let m = unsafe { info.assume_init() };
+        if m.state != MEM_COMMIT || (m.protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 {
+            return None;
+        }
+        Some(unsafe {
+            core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(addr as usize))
+        })
     }
 
     pub fn sleep_ms(ms: u32) {
@@ -392,6 +484,11 @@ pub fn find_export(name: &str) -> isize {
 #[cfg(not(miri))]
 pub fn sleep_ms(ms: u32) {
     os_impl::sleep_ms(ms);
+}
+
+#[cfg(not(miri))]
+pub unsafe fn try_read_ptr(addr: isize) -> Option<isize> {
+    unsafe { os_impl::try_read_ptr(addr) }
 }
 
 #[cfg(test)]

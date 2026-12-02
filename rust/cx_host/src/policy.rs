@@ -191,6 +191,17 @@ pub fn refusal_all() -> Vec<RefusalEntry> {
     host().lock().refusals.entries.clone()
 }
 
+pub fn refusals_since(after_seq: i32) -> Vec<RefusalEntry> {
+    host()
+        .lock()
+        .refusals
+        .entries
+        .iter()
+        .filter(|e| e.seq > after_seq)
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
