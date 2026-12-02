@@ -9,7 +9,7 @@ namespace CX.Alloy;
 internal struct AirRibbonSeg
 {
     public Vector4 PosWidth;  // xyz = world point along ribbon curve, w = half-width (metres)
-    public Vector4 TanAlpha;  // xyz = unit tangent vector, w = segment opacity (0..~0.22)
+    public Vector4 TanAlpha;  // xyz = unit tangent vector, w = segment opacity (0..~0.12)
 }
 
 /// <summary>Pool of curling low-altitude wind ribbons that hug walkmesh slopes and deflect cleanly around walls,
@@ -104,7 +104,7 @@ internal static partial class AirScene
                     rb.Life[slot] = 2.6f + 2.0f * Hash(key, 3);
                     rb.Seed[slot] = Hash(key, 4);
                     rb.Hover[slot] = hover;
-                    rb.BaseWidth[slot] = 0.085f + 0.065f * Hash(key, 5);
+                    rb.BaseWidth[slot] = 0.075f + 0.055f * Hash(key, 5);
                     rb.CurlSign[slot] = Hash(key, 6) < 0.5f ? -1f : 1f;
                     rb.DistAccum[slot] = 0f;
                     int b = slot * RibbonSegs;
@@ -255,7 +255,7 @@ internal static partial class AirScene
             if (!rb.Live[r]) continue;
             float uLife = rb.Age[r] / Math.Max(rb.Life[r], 0.01f);
             float lifeFade = Math.Clamp(uLife / 0.16f, 0f, 1f) * Math.Clamp((1f - uLife) / 0.28f, 0f, 1f);
-            float alphaBase = (0.22f + 0.12f * rb.Seed[r]) * lifeFade;
+            float alphaBase = (0.075f + 0.045f * rb.Seed[r]) * lifeFade;
             if (alphaBase <= 0.002f) continue;
 
             int srcBase = r * RibbonSegs;

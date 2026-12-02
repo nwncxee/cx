@@ -57,10 +57,10 @@ void main()
     vec3 lamps = CxClusteredDiffuse(pos, viewDir, viewZ);
     float sunVis = uIndoors != 0 ? 0.0 : CxSunShadow(pos, uAreaDir, 1.0, 1.0);
     float rim = uIndoors != 0 ? 0.0 : pow(max(dot(-viewDir, uAreaDir), 0.0), 2.5) * sunVis;
-    vec3 sun = uAreaDiffuse * (sunVis * (0.55 + 1.25 * rim));
-    vec3 sky = CxAirSky(uAreaAmbient * 1.15, sun);
+    vec3 sun = uAreaDiffuse * (sunVis * (0.35 + 0.75 * rim));
+    vec3 sky = CxAirSky(uAreaAmbient * 0.65, sun);
     vec3 airTint = mix(vec3(0.84, 0.92, 0.98), vec3(1.0, 0.97, 0.90), rim);
-    vec3 lit = CxAirLit(sky, lamps, 0.0, 1.0) * airTint;
+    vec3 lit = CxAirLit(sky, lamps * 0.55, 0.0, 1.0) * airTint;
 
     gl_Position = uProj * vp;
     vUv = vec2(float(seg) / float(CX_RIBBON_SEGS - 1), side * 0.5 + 0.5);

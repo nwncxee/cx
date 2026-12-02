@@ -21,12 +21,12 @@ void main()
     float edgeMask = sin(clamp(vUv.y, 0.0, 1.0) * 3.14159265);
     float c1 = 0.5 + 0.14 * sin(vUv.x * 9.0 - uNow * 2.2 + vSeed);
     float c2 = 0.5 - 0.16 * sin(vUv.x * 13.0 - uNow * 2.9 + vSeed * 2.1);
-    float s1 = exp(-pow((vUv.y - c1) / 0.16, 2.0));
-    float s2 = 0.65 * exp(-pow((vUv.y - c2) / 0.12, 2.0));
-    float veil = 0.22 * edgeMask;
+    float s1 = exp(-pow((vUv.y - c1) / 0.13, 2.0));
+    float s2 = 0.55 * exp(-pow((vUv.y - c2) / 0.10, 2.0));
+    float veil = 0.05 * edgeMask;
     float travel = 0.78 + 0.22 * sin(vUv.x * 18.0 - uNow * 5.2 + vSeed);
 
-    float alpha = clamp(vColor.a * along * edgeMask * (s1 + s2 + veil) * travel, 0.0, 0.32);
+    float alpha = clamp(vColor.a * along * edgeMask * (s1 + s2 + veil) * travel, 0.0, 0.11);
     if (uSoftOn != 0)
     {
         float sceneZ = CxSceneViewZ(gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0)));
@@ -34,7 +34,7 @@ void main()
         alpha *= soft * soft;
     }
 
-    alpha *= smoothstep(2.00, 4.50, vViewZ);
+    alpha *= smoothstep(2.50, 5.50, vViewZ);
     if (alpha <= 0.002) discard;
 
     vec3 fogged = CxFog(vColor.rgb, vWorld, vViewZ);

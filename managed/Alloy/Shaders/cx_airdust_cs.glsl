@@ -29,6 +29,8 @@ uniform mat4 uPrevVP;
 uniform int uAirFrame;
 uniform int uAirHistValid;
 uniform vec4 uAirWindDir;   // xy = unit wind dir, z = wind speed (m/s), w = ambient wave strength
+uniform int uAirHidden[32]; // bit x of row y set where interior tile (x, y) is dark (blank wall or fog-of-war)
+uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 1 when outside grid is dark
 
 /// Steps along the part of the ray the air lies across, and the farthest the march looks, metres.
 const int CX_AIR_STEPS = 16;
@@ -89,6 +91,21 @@ vec4 CxAirPlane(ivec2 c)
     return uAirCells[side * side + c.y * side + c.x];
 }
 
+bool CxAirDarkTile(vec2 xy)
+{
+    if (uAirTiles.x <= 0) return false;
+    ivec2 tc = ivec2(floor(xy * 0.1));
+    if (any(lessThan(tc, ivec2(0))) || any(greaterThanEqual(tc, uAirTiles.xy))) return uAirTiles.z != 0;
+    return ((uAirHidden[tc.y] >> tc.x) & 1) != 0;
+}
+
+bool CxAirDeepDark(vec2 xy)
+{
+    return CxAirDarkTile(xy)
+        && CxAirDarkTile(xy + vec2(0.5, 0.0)) && CxAirDarkTile(xy - vec2(0.5, 0.0))
+        && CxAirDarkTile(xy + vec2(0.0, 0.5)) && CxAirDarkTile(xy - vec2(0.0, 0.5));
+}
+
 bool CxAirBlends(vec4 a, vec4 pa, vec4 b, vec4 pb, vec2 d)
 {
     return CxAirJoined(a.x + 0.5 * dot(pa.xy, d), b.x - 0.5 * dot(pb.xy, d), CX_AIR_STEP) || min(a.x, b.x) < CX_AIR_WALL;
@@ -139,6 +156,11 @@ vec2 CxAirAt(vec3 p, float hz, float end, out float floorZ)
     ivec2 c = ivec2(floor(q));
     vec2 f = q - vec2(c);
     vec4 c00 = CxAirCell(c), c10 = CxAirCell(c + ivec2(1, 0)), c01 = CxAirCell(c + ivec2(0, 1)), c11 = CxAirCell(c + ivec2(1, 1));
+    if (uAirSlab.z > 0.5)
+    {
+        float hereFloor = f.y < 0.5 ? (f.x < 0.5 ? c00.x : c10.x) : (f.x < 0.5 ? c01.x : c11.x);
+        if (hereFloor < CX_AIR_WALL || CxAirDarkTile(p.xy)) return vec2(0.0);
+    }
     vec4 p00 = CxAirPlane(c), p10 = CxAirPlane(c + ivec2(1, 0)), p01 = CxAirPlane(c + ivec2(0, 1)), p11 = CxAirPlane(c + ivec2(1, 1));
     vec2 x0 = CxAirPair(f.x, CxAirBlends(c00, p00, c10, p10, vec2(1.0, 0.0))), x1 = CxAirPair(f.x, CxAirBlends(c01, p01, c11, p11, vec2(1.0, 0.0)));
     vec2 y0 = CxAirPair(f.y, CxAirBlends(c00, p00, c01, p01, vec2(0.0, 1.0))), y1 = CxAirPair(f.y, CxAirBlends(c10, p10, c11, p11, vec2(0.0, 1.0)));
@@ -261,10 +283,12 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
     ivec2 px = min(q * CX_AIR_DIV + CX_AIR_DIV / 2, uRect.zw - 1);
     float d = texelFetch(uGbDepth, px + uRect.xy, 0).r;
     outDepth = d;
-    if (uAirHead.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
+    bool indoors = uAirSlab.z > 0.5;
+    if (uAirHead.w < 0.5 || (indoors && d <= 0.0)) return vec4(0.0, 0.0, 0.0, 1.0);
 
     vec4 w = uInvVp * vec4(2.0 * (vec2(px) + 0.5) / vec2(uRect.zw) - 1.0, d, 1.0);
     vec3 surf = w.xyz / w.w;
+    if (indoors && CxAirDeepDark(surf.xy)) return vec4(0.0, 0.0, 0.0, 1.0);
     vec3 ray = surf - uEyePos;
     float rayLen = length(ray);
     float len = min(rayLen, CX_AIR_FAR);
@@ -305,7 +329,6 @@ vec4 CxAirMarch(ivec2 q, out float outDepth)
     if (first >= 0)
     {
         float span = float(last - first);
-        bool indoors = uAirSlab.z > 0.5;
         vec3 probe[CX_AIR_PROBES];
         for (int i = 0; i < CX_AIR_PROBES; i++)
         {

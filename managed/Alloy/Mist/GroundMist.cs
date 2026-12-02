@@ -631,6 +631,15 @@ internal static partial class GroundMist
         return c < 0 ? float.NaN : s.Floor[c];
     }
 
+    /// <summary>The floor height of the half-metre cell holding (<paramref name="x"/>, <paramref name="y"/>); NaN for none.</summary>
+    internal static float FineFloorAt(float x, float y)
+    {
+        GroundMistState s = _s;
+        if (!s.Laid) return float.NaN;
+        int fx = (int)MathF.Floor((x - s.Ox) * 2f), fy = (int)MathF.Floor((y - s.Oy) * 2f);
+        return (uint)fx < Side * 2 && (uint)fy < Side * 2 ? s.Fine[fy, fx] : float.NaN;
+    }
+
     /// <summary>The area's fog amount, 0 with its fog off.</summary>
     internal static float FogAmount => _s.Amount;
 

@@ -208,6 +208,11 @@ internal static class AirDustMarch
             int x = (int)MathF.Floor(qx), y = (int)MathF.Floor(qy);
             float fx = qx - x, fy = qy - y;
             GroundMist.Cell c00 = Cell(x, y), c10 = Cell(x + 1, y), c01 = Cell(x, y + 1), c11 = Cell(x + 1, y + 1);
+            if (Slab.Z > 0.5f)
+            {
+                float hereFloor = fy < 0.5f ? (fx < 0.5f ? c00.Floor : c10.Floor) : (fx < 0.5f ? c01.Floor : c11.Floor);
+                if (hereFloor < Wall) return (0f, 0f);
+            }
             Vector4 p00 = Plane(x, y), p10 = Plane(x + 1, y), p01 = Plane(x, y + 1), p11 = Plane(x + 1, y + 1);
             (float a0, float b0) = Pair(fx, Blends(c00, p00, c10, p10, 1f, 0f));
             (float a1, float b1) = Pair(fx, Blends(c01, p01, c11, p11, 1f, 0f));

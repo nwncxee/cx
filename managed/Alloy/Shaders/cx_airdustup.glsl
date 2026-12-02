@@ -10,6 +10,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 layout(binding = 7) uniform sampler2D uGbDepth;
 layout(rgba16f, binding = 0) uniform image2D uHdr;
 layout(binding = 8) uniform sampler2D uAirDust;
+uniform int uAirIndoors;
 
 /// The side of the block of the main view one of cx_airdust_cs's rays stands for, pixels: AirScene.DustDiv, defined by
 /// the build; an override built without it takes 4.
@@ -61,6 +62,7 @@ void main()
     if (min(min(t0.a, t1.a), min(t2.a, t3.a)) >= 1.0) return;
     ivec2 p = id + uRect.xy;
     float z = texelFetch(uGbDepth, p, 0).r;
+    if (uAirIndoors != 0 && z <= 0.0) return;
     vec4 zq = vec4(CxAirUpDepth(q0), CxAirUpDepth(q2), CxAirUpDepth(q3), CxAirUpDepth(q1));
     vec2 g = vec2(CxAirUpSlope(p, ivec2(1, 0), z), CxAirUpSlope(p, ivec2(0, 1), z));
     vec4 air = CxAirUp(z, zq, g, u - vec2(b), t0, t1, t2, t3);

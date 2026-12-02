@@ -46,6 +46,7 @@ internal static partial class AirScene
             for (int i = 0; i < m.Lamps * PerLamp && n < cap; i++)
             {
                 if (m.Dark[i] || (i % PerLamp) >= keepPerLamp) continue;
+                if (s.Indoors && IsDarkTile(s, m.Pos[i].X, m.Pos[i].Y)) continue;
                 int l = i / PerLamp;
                 float edge = (m.LampReach[l] - Vector3.Distance(m.Pos[i], m.LampAt[l])) / (MoteEdge * m.LampReach[l]);
                 float glow = Math.Clamp(MathF.Min((m.Clock - m.Born[i]) / MoteFadeIn, edge), 0f, 1f);
@@ -145,9 +146,9 @@ internal static partial class AirScene
                 float halfLen = 0.42f + 0.55f * seed;
                 into[n++] = new AirPartRec
                 {
-                    PosSize = new Vector4(d.Pos[i], 0.016f + 0.011f * seed),
+                    PosSize = new Vector4(d.Pos[i], 0.013f + 0.009f * seed),
                     VelKind = new Vector4(d.Vel[i], 4f),
-                    TintAlpha = new Vector4(0.88f, 0.93f, 0.99f, (0.22f + 0.14f * seed) * fade),
+                    TintAlpha = new Vector4(0.86f, 0.91f, 0.97f, (0.09f + 0.06f * seed) * fade),
                     RotPhase = new Vector4(0f, 0f, seed, halfLen),
                 };
             }

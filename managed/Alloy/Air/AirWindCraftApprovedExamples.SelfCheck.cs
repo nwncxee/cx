@@ -21,6 +21,7 @@ internal static class AirWindCraftApprovedExamples
 
         WindWaveBreathing(check);
         NearestLampsSelected(check);
+        InteriorWallAndVoidContainment(check);
         AllFiveParticleKinds(check);
         RibbonsSlopeAndWalls(check);
         NoiseRg8AndFlowPack(check);
@@ -52,7 +53,8 @@ internal static class AirWindCraftApprovedExamples
 
     private static void NearestLampsSelected(Checker check)
     {
-        Lay(Room(), Vector3.Zero, true, 0f);
+        List<Tile> hall = Ground(40f, 1f, (_, _) => 0f, (x, y) => MathF.Abs(x) < 25f && MathF.Abs(y) < 25f ? Stone : Nonwalk);
+        Lay(hall, Vector3.Zero, true, 0f);
         AirScene.Enter(Crypt, night: false, indoors: true);
         const int total = 24;
         var posRange = new Vector4[total];
@@ -73,6 +75,44 @@ internal static class AirWindCraftApprovedExamples
             if (m.Pos.X < 25f) nearMotes++;
         check.Expect(nearMotes == AirScene.MaxMotes,
             $"all {nearMotes}/{motes.Length} motes belong to the 16 nearest static lamps rather than distant slot-0 lamps");
+    }
+
+    private static void InteriorWallAndVoidContainment(Checker check)
+    {
+        // Lamp right beside room wall with large reach: motes must stay strictly inside walkable floor & below wall height.
+        Lay(Room(), Vector3.Zero, true, 0f);
+        AirScene.Enter(Crypt, night: false, indoors: true);
+        AirScene.Lamp(new Vector3(RoomHalf - 0.5f, 0f, 2.0f), 10f);
+        Go(1.5f, Strong);
+        ReadOnlySpan<AirParticle> wallMotes = AirScene.Particles(AirLayer.Motes);
+        bool allInsideFloor = wallMotes.Length > 0;
+        foreach (ref readonly AirParticle m in wallMotes)
+            if (MathF.Abs(m.Pos.X) >= RoomHalf || MathF.Abs(m.Pos.Y) >= RoomHalf || m.Pos.Z > 4.0f)
+                allInsideFloor = false;
+        check.Expect(allInsideFloor,
+            $"interior wall-adjacent lamp keeps all {wallMotes.Length} motes inside walkable room and <= 4.0 m height");
+
+        // Lamp deep inside solid unwalkable wall / empty void seeds zero motes.
+        Lay(Room(), Vector3.Zero, true, 0f);
+        AirScene.Enter(Crypt, night: false, indoors: true);
+        AirScene.Lamp(new Vector3(15f, 0f, 2f), LampReach);
+        Go(0.5f, Vector2.Zero);
+        check.Expect(AirScene.Particles(AirLayer.Motes).Length == 0,
+            $"lamp deep in interior wall/void holds 0 motes (got {AirScene.Particles(AirLayer.Motes).Length})");
+
+        // Concave interior wall corner: dust stops cleanly inside Nonwalk cells rather than bleeding across boundary.
+        List<Tile> lRoom = Ground(20f, 1f, (_, _) => 0f,
+            (x, y) => MathF.Abs(x) < RoomHalf && MathF.Abs(y) < RoomHalf && !(x >= 4f && y >= 4f) ? Stone : Nonwalk);
+        Lay(lRoom, Vector3.Zero, true, 0f);
+        AirScene.Enter(Crypt, night: false, indoors: true);
+        Go(3f, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var f = new AirDustMarch.Field(Sent, 0f);
+        float wallDust = f.At(new Vector3(4.15f, 4.15f, 0.1f), 0f).Dust;
+        float floorDust = f.At(new Vector3(3.5f, 3.5f, 0.1f), 0f).Dust;
+        check.Expect(wallDust == 0f && floorDust > 0f,
+            $"interior wall cell has zero dust ({wallDust:F4}) while adjacent floor has dust ({floorDust:F4})");
     }
 
     private static void AllFiveParticleKinds(Checker check)
@@ -128,7 +168,7 @@ internal static class AirWindCraftApprovedExamples
         Span<AirRibbonSeg> segs = stackalloc AirRibbonSeg[AirScene.MaxRibbonSegs];
         int ribCount = AirScene.PackRibbons(segs);
         check.Expect(ribCount > 0, $"packed {ribCount} live ribbons");
-        bool validTan = ribCount > 0, stayedInWalls = true;
+        bool validTan = ribCount > 0, stayedInWalls = true, gossamerAlpha = true;
         for (int r = 0; r < ribCount; r++)
         {
             for (int k = 0; k < AirScene.RibbonSegs; k++)
@@ -136,12 +176,13 @@ internal static class AirWindCraftApprovedExamples
                 AirRibbonSeg seg = segs[r * AirScene.RibbonSegs + k];
                 var tan = new Vector3(seg.TanAlpha.X, seg.TanAlpha.Y, seg.TanAlpha.Z);
                 if (tan.LengthSquared() < 0.9f || float.IsNaN(tan.X)) validTan = false;
+                if (seg.TanAlpha.W > 0.13f) gossamerAlpha = false;
                 if (k == 0 && (MathF.Abs(seg.PosWidth.X) >= 12.2f || MathF.Abs(seg.PosWidth.Y) >= 12.2f))
                     stayedInWalls = false;
             }
         }
-        check.Expect(validTan && stayedInWalls,
-            $"ribbon heads stay off walls={stayedInWalls} with unit tangents={validTan}");
+        check.Expect(validTan && stayedInWalls && gossamerAlpha,
+            $"ribbon heads stay off walls={stayedInWalls} with unit tangents={validTan} and gossamer alpha={gossamerAlpha}");
 
         AirScene.Enter(Crypt, night: false, indoors: true);
         Go(2f, Strong);

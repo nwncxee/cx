@@ -36,6 +36,7 @@ public sealed unsafe partial class AlloyRenderer
         public VkDefStage? Dust, DustUp;
         public bool DustFailed;
         public int PrevVpLoc = -1, AirFrameLoc = -1, AirHistValidLoc = -1, AirWindDirLoc = -1, DustLocalMediaLoc = -1;
+        public int AirHiddenLoc = -1, AirTilesLoc = -1, DustUpIndoorsLoc = -1;
         public BufferId Air;
         public readonly byte[] AirBytes = new byte[GroundMist.PackedBytes];
         public int AirGen = int.MinValue;
@@ -224,6 +225,15 @@ public sealed unsafe partial class AlloyRenderer
                     s.AirHistValidLoc = LooseBlock.Loc("uAirHistValid");
                     s.AirWindDirLoc = LooseBlock.Loc("uAirWindDir");
                     s.DustLocalMediaLoc = LooseBlock.Loc("uLocalMedia");
+                    s.AirHiddenLoc = LooseBlock.Loc("uAirHidden");
+                    s.AirTilesLoc = LooseBlock.Loc("uAirTiles");
+                });
+            }
+            if (s.DustUp != null)
+            {
+                LooseBlock.Resolve(s.DustUp.Names, () =>
+                {
+                    s.DustUpIndoorsLoc = LooseBlock.Loc("uAirIndoors");
                 });
             }
             s.Air = vk.CreateBuffer(new BufferDesc(GroundMist.PackedBytes, BufferUse.Storage, MemoryKind.Device, "vk air field"));
@@ -369,6 +379,12 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(s.AirFrameLoc, s.DustFrame);
                 LooseBlock.Set(s.AirHistValidLoc, s.DustHistValid ? 1 : 0);
                 LooseBlock.Set(s.AirWindDirLoc, in windDir);
+                LooseBlock.SetEach(s.AirHiddenLoc, AirScene.DarkRows);
+                LooseBlock.Set(s.AirTilesLoc, AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0);
+            }
+            else if (st == s.DustUp)
+            {
+                LooseBlock.Set(s.DustUpIndoorsLoc, AirScene.Indoors ? 1 : 0);
             }
         }
         finally { LooseBlock.EndCapture(); }

@@ -70,23 +70,58 @@ internal static partial class AirScene
         for (int i = k * PerLamp; i < (k + 1) * PerLamp; i++)
         {
             m.Births[i] = 0;
-            Seed(m, i);
+            Seed(s, m, i);
         }
     }
 
+    /// <summary>True when (<paramref name="x"/>, <paramref name="y"/>) lies on a walkable, explored interior floor.</summary>
+    private static bool IndoorFloor(AirSceneState s, float x, float y, out float floorZ)
+    {
+        floorZ = 0f;
+        int c = Column(s, x, y);
+        if (c < 0 || IsDarkTile(s, x, y)) return false;
+        float fine = GroundMist.FineFloorAt(x, y);
+        if (float.IsNaN(fine)) return false;
+        floorZ = fine;
+        return true;
+    }
+
     /// <summary>Set mote <paramref name="i"/> afloat at a fresh point in its lamp's light, on a path of its own.</summary>
-    private static void Seed(AirMotes m, int i)
+    private static void Seed(AirSceneState s, AirMotes m, int i)
     {
         int l = i / PerLamp;
         uint key = (uint)i * 0x9E3779B1u ^ m.Births[i]++ * 0x85EBCA77u;
         Vector3 at = m.LampAt[l];
         float core = MoteCore * m.LampReach[l];
-        float r = core * MathF.Cbrt(Hash(key, 0)), up = 2f * Hash(key, 1) - 1f, round = MathF.Tau * Hash(key, 2);
-        float flat = MathF.Sqrt(MathF.Max(1f - up * up, 0f));
-        Vector3 p = at + r * new Vector3(flat * MathF.Cos(round), flat * MathF.Sin(round), up);
-        float lo = m.LampFloor[l] + MoteFloorGap;
-        if (p.Z < lo) p.Z = MathF.Min(2f * lo - p.Z, at.Z + core);
-        Afloat(m, i, key, p);
+        if (!s.Indoors)
+        {
+            float r = core * MathF.Cbrt(Hash(key, 0)), up = 2f * Hash(key, 1) - 1f, round = MathF.Tau * Hash(key, 2);
+            float flat = MathF.Sqrt(MathF.Max(1f - up * up, 0f));
+            Vector3 p = at + r * new Vector3(flat * MathF.Cos(round), flat * MathF.Sin(round), up);
+            float lo = m.LampFloor[l] + MoteFloorGap;
+            if (p.Z < lo) p.Z = MathF.Min(2f * lo - p.Z, at.Z + core);
+            Afloat(m, i, key, p);
+            return;
+        }
+        float zCore = MathF.Min(core, 2.2f);
+        for (int tries = 0; tries < 24; tries++)
+        {
+            uint aKey = tries == 0 ? key : key ^ ((uint)tries * 0x9E3779B1u);
+            float r = core * MathF.Cbrt(Hash(aKey, 0)), up = 2f * Hash(aKey, 1) - 1f, round = MathF.Tau * Hash(aKey, 2);
+            float flat = MathF.Sqrt(MathF.Max(1f - up * up, 0f));
+            float px = at.X + r * flat * MathF.Cos(round);
+            float py = at.Y + r * flat * MathF.Sin(round);
+            if (!IndoorFloor(s, px, py, out float floorZ)) continue;
+            float lo = floorZ + MoteFloorGap;
+            float hi = MathF.Min(at.Z + zCore, floorZ + MathF.Max(at.Z - floorZ + 1.6f, 3.0f));
+            if (hi < lo) hi = lo;
+            float pz = at.Z + MathF.Min(r, zCore) * up;
+            if (pz < lo) pz = MathF.Min(2f * lo - pz, hi);
+            else if (pz > hi) pz = MathF.Max(2f * hi - pz, lo);
+            Afloat(m, i, aKey, new Vector3(px, py, pz));
+            return;
+        }
+        m.Dark[i] = true;
     }
 
     /// <summary>Set grain <paramref name="i"/> of <paramref name="g"/> afloat at <paramref name="p"/>, still, on the path
@@ -125,14 +160,17 @@ internal static partial class AirScene
         {
             if (m.Dark[i])
             {
-                if (m.Calm >= CalmWait + MoteWait * Hash((uint)i * 0x9E3779B1u, m.Births[i] + 9u)) Seed(m, i);
+                if (m.Calm >= CalmWait + MoteWait * Hash((uint)i * 0x9E3779B1u, m.Births[i] + 9u)) Seed(s, m, i);
                 continue;
             }
             int l = i / PerLamp;
             float zDiff = m.Pos[i].Z - m.LampAt[l].Z;
-            float thermal = Air.Still ? 0f : 0.022f - MathF.Max(zDiff - 0.35f * m.LampReach[l], 0f) * 0.08f;
+            float thermalSpan = s.Indoors ? MathF.Min(m.LampReach[l], 4f) : m.LampReach[l];
+            float thermal = Air.Still ? 0f : 0.022f - MathF.Max(zDiff - 0.35f * thermalSpan, 0f) * 0.08f;
             Float(m, i, air + new Vector3(0f, 0f, thermal), follow, fade, dt);
-            if (Vector3.DistanceSquared(m.Pos[i], m.LampAt[l]) > m.LampReach[l] * m.LampReach[l]) m.Dark[i] = true;
+            if (Vector3.DistanceSquared(m.Pos[i], m.LampAt[l]) > m.LampReach[l] * m.LampReach[l]
+                || (s.Indoors && !IndoorFloor(s, m.Pos[i].X, m.Pos[i].Y, out _)))
+                m.Dark[i] = true;
         }
     }
 
@@ -301,7 +339,7 @@ internal static partial class AirScene
             for (int i = farIdx * PerLamp; i < (farIdx + 1) * PerLamp; i++)
             {
                 m.Births[i] = 0;
-                Seed(m, i);
+                Seed(s, m, i);
             }
         }
     }

@@ -163,6 +163,7 @@ internal static partial class AirScene
             s = _s;
         }
         if (night != s.Night) Night(night);
+        UpdateDarkTiles(s, scene);
         s.Scene = scene.Value;
         s.Seq = frame;
         Step(dt, wind);
@@ -349,6 +350,34 @@ internal static partial class AirScene
     /// <summary>Is the area the air lies in an interior, its air lit by the room and not the sky?</summary>
     internal static bool Indoors => _s.Indoors;
 
+    /// <summary>Interior dark-tile bitmask rows, dimensions, and out-of-bounds flag for volumetric dust masking.</summary>
+    internal static ReadOnlySpan<int> DarkRows => _s.DarkRows;
+    internal static int DarkW => _s.DarkW;
+    internal static int DarkH => _s.DarkH;
+    internal static bool DarkOutside => _s.DarkOutside;
+
+    private static void UpdateDarkTiles(AirSceneState s, DbId scene)
+    {
+        if (!s.Indoors || scene.IsNull)
+        {
+            s.DarkW = s.DarkH = 0;
+            s.DarkOutside = false;
+            return;
+        }
+        (s.DarkW, s.DarkH) = FogVolume.DarkTiles(scene, s.DarkRows);
+        s.DarkOutside = FogVolume.OutsideDark(scene, true, out int gw, out int gh);
+        if (s.DarkOutside) (s.DarkW, s.DarkH) = (gw, gh);
+    }
+
+    /// <summary>True when (<paramref name="x"/>, <paramref name="y"/>) lies in a blank wall tile, an unexplored tile, or past an interior area's edge.</summary>
+    internal static bool IsDarkTile(AirSceneState s, float x, float y)
+    {
+        if (s.DarkW <= 0) return false;
+        int gx = (int)MathF.Floor(x / TileBuild.TileSize), gy = (int)MathF.Floor(y / TileBuild.TileSize);
+        if ((uint)gx >= (uint)s.DarkW || (uint)gy >= (uint)s.DarkH) return s.DarkOutside;
+        return ((s.DarkRows[gy] >> gx) & 1) != 0;
+    }
+
     /// <summary>How far the air has drifted since the area began and how far its noise has turned in place: where the
     /// dust stage reads its patches from.</summary>
     internal static Vector2 Travel => _s.Travel;
@@ -431,6 +460,11 @@ internal sealed class AirSceneState
 
     /// <summary>Whether the area is an interior, which no sky lights.</summary>
     public bool Indoors;
+
+    /// <summary>Interior dark-tile mask (blank wall tiles, fog-of-war tiles, and outside-area flag), refreshed per frame.</summary>
+    public readonly int[] DarkRows = new int[FogVolume.MaskEdge];
+    public int DarkW, DarkH;
+    public bool DarkOutside;
 
     /// <summary>The pollen about the player.</summary>
     public readonly AirPollen Pollen = new();

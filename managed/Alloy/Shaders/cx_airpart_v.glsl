@@ -103,11 +103,11 @@ void main()
     vec3 lit;
     if (kind == 0)
     {
-        // Lamp motes live off local lights + faint ambient floor.
-        lit = CxAirLit(uAreaAmbient * 0.25, lamps * 1.45, 0.0, 1.0);
-        // Subtle boost only where actual point light exists so dark unlit corners stay quiet.
+        // Lamp motes live off local lights; ambient only glints where lamp light actually reaches.
         float lampLum = dot(lamps, vec3(0.2126, 0.7152, 0.0722));
-        areaScale *= clamp(lampLum * 2.5, 0.15, 1.25);
+        float litGate = smoothstep(0.0, 0.06, lampLum);
+        lit = CxAirLit(uAreaAmbient * (0.20 * litGate), lamps * 1.45, 0.0, 1.0);
+        areaScale *= clamp(lampLum * 2.5, 0.0, 1.25);
     }
     else if (kind == 3)
     {
@@ -115,6 +115,12 @@ void main()
         vec3 sun = uAreaDiffuse * (sunVis * (0.20 + 0.70 * twoSided + 0.35 * mie));
         vec3 sky = CxAirSky(uAreaAmbient * 0.65, sun);
         lit = CxAirLit(sky, lamps, 0.0, 1.0);
+    }
+    else if (kind == 4)
+    {
+        vec3 sun = uAreaDiffuse * (sunVis * (0.35 + 0.75 * mie));
+        vec3 sky = CxAirSky(uAreaAmbient * 0.65, sun);
+        lit = CxAirLit(sky, lamps * 0.55, 0.0, 1.0);
     }
     else
     {

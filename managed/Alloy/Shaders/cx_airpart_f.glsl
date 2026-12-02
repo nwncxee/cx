@@ -7,6 +7,7 @@
 
 uniform float uNow;
 uniform int uSoftOn;
+uniform int uIndoors;
 
 in vec2 vUv;
 in vec4 vColor;
@@ -82,7 +83,10 @@ void main()
 
     if (uSoftOn != 0)
     {
-        float sceneZ = CxSceneViewZ(gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0)));
+        vec2 depthUv = gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0));
+        float rawD = texture(uSceneDepth, depthUv).r;
+        if (uIndoors != 0 && rawD <= 0.0) discard;
+        float sceneZ = CxDepthViewZ(rawD, uProj);
         float gap = sceneZ - vViewZ;
         float range = vKind == 3 ? 0.08 : 0.30;
         float soft = clamp(gap / range, 0.0, 1.0);
