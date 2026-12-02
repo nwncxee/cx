@@ -553,6 +553,7 @@ internal static class MaterialParams
             "cxsheenroughness" => ParamName.CxSheenRoughness,
             "cxemissivestrength" => ParamName.CxEmissiveStrength,
             "cxorm" => ParamName.CxOrm,
+            "cxsnowcover" => ParamName.CxSnowCover,
             _ => ParamName.None,
         };
 
@@ -582,6 +583,8 @@ internal static class MaterialParams
         }
         Expect(ParamOf("Roughness") == ParamName.Roughness && ParamOf("roughness") == ParamName.Roughness, "Roughness is not the roughness parameter, case-insensitively");
         Expect(ParamOf("CxRoughness") == ParamName.CxRoughness, "CxRoughness is not the extension roughness");
+        Expect(ParamOf("CxSnowCover") == ParamName.CxSnowCover && ParamOf("cxsnowcover") == ParamName.CxSnowCover,
+            "CxSnowCover is not mapped to its ParamName, case-insensitively");
         Expect(ParamOf("NotAParam") == ParamName.None, "an unknown parameter name resolved to a parameter");
 
         (long sv_s, long sv_r, long sv_u, long sv_a, long sv_f) = (_sets, _resets, _unknown, _applied, _filtered);
@@ -608,6 +611,19 @@ internal static class MaterialParams
         Apply(obj, ref p);
         Expect(p.Ext.Ext0.Y == 0f, "an empty value did not RESET the override");
         Expect(!Any, "the table kept an entry for an object with no overrides left");
+
+        Set(obj, "CxSnowCover", "0", null, null);
+        p = default;
+        Apply(obj, ref p);
+        Expect((p.SlotFlags & AlloyRenderer.NoSnowBit) == AlloyRenderer.NoSnowBit, "CxSnowCover 0 override did not set NoSnowBit");
+        Set(obj, "CxSnowCover", "1", null, null);
+        p = new ParamRow { SlotFlags = AlloyRenderer.NoSnowBit };
+        Apply(obj, ref p);
+        Expect((p.SlotFlags & AlloyRenderer.NoSnowBit) == 0, "CxSnowCover 1 override did not clear NoSnowBit");
+        Set(obj, "CxSnowCover", "", null, null);
+        p = default;
+        Apply(obj, ref p);
+        Expect(p.SlotFlags == 0 && !Any, "an empty CxSnowCover reset left an override behind");
 
         Set(obj, "Specularity", "0.9", null, null);
         Expect(Forget(obj) == 1 && !Any, "Forget did not drop the object's overrides");

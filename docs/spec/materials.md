@@ -139,6 +139,27 @@ not a player setting.
 It suits hair, fur, lace, chains and other small, detailed cut-outs. Each pixel it covers is lit outside the
 deferred path, so whole canopies in the mode will cost frame time.
 
+## Disabling snow cover: `CxSnowCover`
+
+By default, Alloy's weather system covers exposed upward-facing world surfaces in snow when it snows (tiles,
+placeables, doors, and static ground decals). Add this line to any `.mtr` to opt that material out of weather snow
+cover:
+
+```
+parameter int CxSnowCover 0
+```
+
+- `0` disables Alloy weather snow cover on surfaces using the material; `1` allows it (the default when omitted).
+- The name is case-insensitive, `parameter float CxSnowCover 0` is also accepted, and when stated more than once the
+  last line wins.
+- You can also toggle it per object at runtime via `SetMaterialShaderUniformInt(oObj, "CxSnowCover", 0)` (or `1` to
+  re-allow, or `""` to reset to the `.mtr` default).
+- It applies regardless of `light.brdf` and does not mark a stock material as physical (`Cx*` PBR).
+- Only weather snow cover on the material's own surface is disabled: rain wetness and puddles still apply, and the
+  geometry still casts shadows and shelters surfaces beneath it (`weather.cover`). Static ground decals with
+  `CxSnowCover 0` stay out of the deferred decal layer so snow on the ground underneath does not cover them.
+- Vanilla clients ignore the line.
+
 ## `texture7`..`texture10`
 
 These are the engine's own last four material stages. A content pair's shader reaches them under the engine's

@@ -32,7 +32,7 @@
                 float wxGeoUp = wxFaceL2 > 1e-16 ? abs(wxFace.z) * inversesqrt(wxFaceL2) : up;
                 bool wxWantWet = uWeather.x > 0.0;
                 bool wxWantSnow = uWeather.y > 0.0 && d.emi.w >= -0.5 && !(uSnowPom.z > 0.5 && d.emi.w > 0.5)
-                               && (slots & CX_SLOT_NOSHADOW) == 0
+                               && (slots & (CX_SLOT_NOSHADOW | CX_SLOT_NOSNOW)) == 0
                                && !CxSnowSlopeZero(up, wxGeoUp, uSnowLook.w);
                 if (wxWantWet || wxWantSnow)
                 {

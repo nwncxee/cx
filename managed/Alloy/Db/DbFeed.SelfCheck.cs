@@ -326,6 +326,16 @@ public static unsafe partial class DbFeed
             TakeFrame();
             check.Expect(AlloyRenderer.DbParamForSelfCheck(slot).Ext.Ext0.Y == 0.25f,
                          "a record's own parameter set on a seated part did not reach its slot");
+            Seam.MaterialParams.Set(o, "CxSnowCover", "0", null, null);
+            TakeFrame();
+            check.Expect((AlloyRenderer.DbParamForSelfCheck(slot).SlotFlags & AlloyRenderer.NoSnowBit) != 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) != 0,
+                         "CxSnowCover 0 set on a seated object did not reach its slot and staged record");
+            Seam.MaterialParams.Set(o, "CxSnowCover", "", null, null);
+            TakeFrame();
+            check.Expect((AlloyRenderer.DbParamForSelfCheck(slot).SlotFlags & AlloyRenderer.NoSnowBit) == 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) == 0,
+                         "resetting CxSnowCover on a seated object did not clear NoSnowBit");
         }
         finally
         {

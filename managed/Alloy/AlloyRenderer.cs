@@ -95,6 +95,9 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary>The silhouette amount's field in the mask, <c>CX_SLOT_SILHOUETTE</c>: eight bits from this one up, above
     /// the palette bits, 255 a whole silhouette. Binds nothing; <see cref="Unseen.SlotMask"/> writes it.</summary>
     internal const int SilhouetteShift = 13, SilhouetteLevels = 255;
+    /// <summary>The record takes no weather snow cover (<c>CX_SLOT_NOSNOW</c>, bit 21): set by a material's
+    /// <c>parameter int CxSnowCover 0</c> or per-object override. Binds nothing; bits 0..21 stay exact in float32.</summary>
+    internal const int NoSnowBit = 1 << 21;
     /// <summary>Mask bit of palette slot <paramref name="k"/> (<c>texture7</c> is 0).</summary>
     internal static int PalSlotBit(int k) => PalBit0 << k;
     /// <summary>Texture unit slot 1 binds on; the rest follow it. Units 0/1/2 are diffuse, sun cascades and

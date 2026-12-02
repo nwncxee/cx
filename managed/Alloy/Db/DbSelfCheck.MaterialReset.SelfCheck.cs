@@ -1,3 +1,4 @@
+using System.Numerics;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
@@ -31,6 +32,7 @@ internal static partial class DbSelfCheck
             UnreadableRetriesAreBudgeted(check);
             UnreadableRetriesTakeTurns(check);
             LateMaterialReachesRecipe(check);
+            SnowCoverOverrideReachesSeatedRecord(check);
         }
         finally
         {
@@ -412,5 +414,73 @@ internal static partial class DbSelfCheck
                      "an override of the wall rewrote the floor again, from the floor's earlier reset");
         ForgetFixture(floor);
         ForgetFixture(wallMdl);
+    }
+
+    /// <summary>An override adding <c>parameter int CxSnowCover 0</c> reaches both the draw recipe's
+    /// <see cref="ParamRow.SlotFlags"/> and the seated record's packed slot flags on the next fold, and
+    /// clearing the override restores them. Oracle: the hand-written <c>.mtr</c> text below.</summary>
+    private static void SnowCoverOverrideReachesSeatedRecord(Checker check)
+    {
+        AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
+        bool wasInCheck = DbFeed._inSelfCheck;
+        DbFeed._inSelfCheck = true;
+        ModelDef? model = null;
+        try
+        {
+            using var files = new StandInFiles();
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
+            Reset();
+            DbFeed.TakeFrame();
+            model = Model("cx_rs_snowmdl", new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh },
+                          new MeshDef?[] { null, Quad(RsFloor) });
+            MtrFeed.Warm(model);
+            DbId obj = NewObject();
+            int o = obj.Index;
+            DbFeed.InitObject(o);
+            SceneDb.ObjKindOf[o] = ObjKind.Model;
+            SceneDb.ObjModel[o] = model;
+            SceneDb.ObjFlags[o] = ObjFlag.Static;
+            SceneDb.ObjVisible[o] = true;
+            SceneDb.ObjScene[o] = DbId.Make(1, 1);
+            SceneDb.ObjSphere[o] = new Vector4(0f, 0f, 0f, 2f);
+            SceneDb.ObjWorld[o] = Matrix4x4.Identity;
+            bool built = PartTree.Build(obj, model);
+            DbFeed.TakeFrame();
+            int p = built ? SceneDb.ObjPartFirst[o] + 1 : -1;
+            int slot = p >= 0 ? SceneDb.PartSlot[p] : -1;
+            int r = p >= 0 ? SceneDb.PartRecipe[p] : -1;
+            check.Expect(built && slot >= 0 && r >= 0,
+                         "snow cover fixture built and seated on a live recipe");
+            if (slot < 0 || r < 0) return;
+
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.NoSnowBit) == 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) == 0,
+                         "a material without CxSnowCover leaves NoSnowBit clear on its recipe and seated record");
+
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter int CxSnowCover 0\n");
+            Override(RsFloor);
+            DbFeed.TakeFrame();
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.NoSnowBit) != 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) != 0,
+                         "overriding with parameter int CxSnowCover 0 sets NoSnowBit on both the recipe and seated record");
+
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
+            Override(RsFloor);
+            DbFeed.TakeFrame();
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.NoSnowBit) == 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) == 0,
+                         "clearing the CxSnowCover override clears NoSnowBit on both the recipe and seated record");
+        }
+        finally
+        {
+            Drain();
+            DbFeed.TakeFrame();
+            if (model != null) ForgetFixture(model);
+            DbFeed.ResetForSelfCheck();
+            DbGrid.Reset();
+            DbInputs.Reset();
+            AlloyRenderer.DbTableRestore(snap);
+            DbFeed._inSelfCheck = wasInCheck;
+        }
     }
 }

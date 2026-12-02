@@ -992,17 +992,36 @@ internal static partial class DbSelfCheck
         }
         int hinted = Sheet("cx_sc_hintdecal_h", 1, 0, out ModelDef hm), plain = Sheet("cx_sc_hintdecal_p", 0, 0, out ModelDef pm);
         int canopy = Sheet("cx_sc_hintdecal_f", 1, 1, out ModelDef fm);
-        bool ok = hinted >= 0 && plain >= 0 && canopy >= 0
+        MtrDef.Forget();
+        MtrDef.Bytes = n => n == "cx_sc_nosnow" ? Encoding.ASCII.GetBytes("parameter int CxSnowCover 0\n")
+                          : n == "cx_sc_allowsnow" ? Encoding.ASCII.GetBytes("parameter int CxSnowCover 1\n") : null;
+        int MtrSheet(string name, string mat, out ModelDef model)
+        {
+            MeshDef mesh = Quad("cx_sc_hintdecal");
+            mesh.TransparencyHint = 1;
+            mesh.MaterialName = mat;
+            model = Model(name, new[] { -1, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh }, new MeshDef?[] { null, mesh });
+            return DrawRecipe.Intern(model, 1, plan: false);
+        }
+        int noSnow = MtrSheet("cx_sc_hintdecal_ns", "cx_sc_nosnow", out ModelDef nsm);
+        int allowSnow = MtrSheet("cx_sc_hintdecal_as", "cx_sc_allowsnow", out ModelDef asm);
+        bool ok = hinted >= 0 && plain >= 0 && canopy >= 0 && noSnow >= 0 && allowSnow >= 0
                && DrawRecipe.Cls(hinted) == (int)AlloyClass.Cutout && DrawRecipe.Cls(plain) == (int)AlloyClass.Cutout
                && AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(plain, DrawRecipe.Flags(plain), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(canopy, DrawRecipe.Flags(canopy), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.None, env: false)
                // an env-mapped instance is refused: its diffuse alpha is reflectivity, not a sheet's edge
-               && !AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.Static, env: true);
+               && !AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.Static, env: true)
+               && !AlloyRenderer.DbDecal(noSnow, DrawRecipe.Flags(noSnow), ObjFlag.Static, env: false)
+               && AlloyRenderer.DbDecal(allowSnow, DrawRecipe.Flags(allowSnow), ObjFlag.Static, env: false);
         DrawRecipe.Forget(hm);
         DrawRecipe.Forget(pm);
         DrawRecipe.Forget(fm);
+        DrawRecipe.Forget(nsm);
+        DrawRecipe.Forget(asm);
+        MtrDef.Forget();
+        MtrDef.Bytes = _ => null;
         DrawRecipe.Pump();
         DrawRecipe.Pump();
         return ok;
