@@ -80,21 +80,21 @@ internal static partial class AirScene
             float spawnRate = 5.5f + 8f * strength;
             for (rb.Due = MathF.Min(rb.Due + dt * spawnRate, 3f); rb.Due >= 1f && alive < want; rb.Due -= 1f)
             {
-                for (int tries = 0; tries < 6; tries++)
+                for (int tries = 0; tries < 10; tries++)
                 {
                     int slot = rb.Next;
                     rb.Next = (rb.Next + 1) % MaxRibbons;
                     if (rb.Live[slot]) continue;
                     uint key = ((uint)slot * 0x9E3779B1u ^ ++rb.Births * 0x85EBCA77u) ^ RibbonSalt;
-                    float along = -14f + 22f * Hash(key, 0);
-                    float side = (Hash(key, 1) - 0.5f) * 26f;
+                    float along = -20f + 38f * Hash(key, 0);
+                    float side = (Hash(key, 1) - 0.5f) * 42f;
                     float sx = feet.X + dir.X * along + lat.X * side;
                     float sy = feet.Y + dir.Y * along + lat.Y * side;
                     float fl = SampleFloor(s, sx, sy);
                     if (float.IsNaN(fl)) continue;
                     // Reject spawning directly next to a wall edge so the trail never seeds inside rock/pillars.
                     if (IsBlocked(s, sx + dir.X * 1.2f, sy + dir.Y * 1.2f, fl)) continue;
-                    float hover = 0.55f + 2.15f * Hash(key, 2);
+                    float hover = 0.55f + 4.45f * MathF.Pow(Hash(key, 2), 1.35f);
                     var startPos = new Vector3(sx, sy, fl + hover);
                     var startVel = new Vector3(dir * MathF.Max(s.Speed * 1.35f, 1.2f), 0f);
                     rb.Live[slot] = true;
@@ -132,7 +132,7 @@ internal static partial class AirScene
 
             Vector3 head = rb.HeadPos[r];
             float curFloor = SampleFloor(s, head.X, head.Y);
-            if (float.IsNaN(curFloor) || Vector2.DistanceSquared(new Vector2(head.X, head.Y), feet) > 28f * 28f)
+            if (float.IsNaN(curFloor) || Vector2.DistanceSquared(new Vector2(head.X, head.Y), feet) > 36f * 36f)
             {
                 rb.Live[r] = false;
                 continue;
@@ -248,13 +248,15 @@ internal static partial class AirScene
         AirSceneState s = _s;
         if (!HasRibbons || into.Length < RibbonSegs) return 0;
         AirRibbons rb = s.Ribbons;
+        Vector2 feet = GroundMist.Corner(out _, out _, out Vector2 liveFeet) ? liveFeet : s.Feet;
         int maxRibs = Math.Min(MaxRibbons, into.Length / RibbonSegs);
         int packed = 0;
         for (int r = 0; r < MaxRibbons && packed < maxRibs; r++)
         {
             if (!rb.Live[r]) continue;
             float uLife = rb.Age[r] / Math.Max(rb.Life[r], 0.01f);
-            float lifeFade = Math.Clamp(uLife / 0.16f, 0f, 1f) * Math.Clamp((1f - uLife) / 0.28f, 0f, 1f);
+            float lifeFade = Math.Clamp(uLife / 0.16f, 0f, 1f) * Math.Clamp((1f - uLife) / 0.28f, 0f, 1f)
+                           * Math.Clamp((36f - Vector2.Distance(new Vector2(rb.HeadPos[r].X, rb.HeadPos[r].Y), feet)) / 10f, 0f, 1f);
             float alphaBase = (0.075f + 0.045f * rb.Seed[r]) * lifeFade;
             if (alphaBase <= 0.002f) continue;
 

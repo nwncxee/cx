@@ -203,7 +203,17 @@ internal static class AirDustMarch
         /// <summary>The mean dust and mist per metre over heights <paramref name="z"/> give or take <paramref name="hz"/>
         /// at <paramref name="p"/>'s place: a march step's own span of height, <c>CxAirAt</c>.</summary>
         internal (float Dust, float Mist) At(Vector3 p, float end, float z, float hz)
+            => AtCore(p, default, 0f, end, z, hz, slopeAware: false, allowSplit: false, out _);
+
+        /// <summary>The mean dust and mist per metre at <paramref name="p"/> across step <paramref name="dl"/> along
+        /// <paramref name="dir"/>, accounting for each corner column's slope in its height span, mirroring <c>CxAirAt</c>.</summary>
+        internal (float Dust, float Mist) At(Vector3 p, Vector3 dir, float dl, float end)
+            => AtCore(p, dir, dl, end, p.Z, 0f, slopeAware: true, allowSplit: false, out _);
+
+        private (float Dust, float Mist) AtCore(Vector3 p, Vector3 dir, float dl, float end, float z, float hz,
+                                                bool slopeAware, bool allowSplit, out bool needSplit)
         {
+            needSplit = false;
             float qx = p.X - Head.X - 0.5f, qy = p.Y - Head.Y - 0.5f;
             int x = (int)MathF.Floor(qx), y = (int)MathF.Floor(qy);
             float fx = qx - x, fy = qy - y;
@@ -213,25 +223,46 @@ internal static class AirDustMarch
                 float hereFloor = fy < 0.5f ? (fx < 0.5f ? c00.Floor : c10.Floor) : (fx < 0.5f ? c01.Floor : c11.Floor);
                 if (hereFloor < Wall) return (0f, 0f);
             }
+            if (c00.Dust + c10.Dust + c01.Dust + c11.Dust + c00.Mist + c10.Mist + c01.Mist + c11.Mist <= 0f) return (0f, 0f);
             Vector4 p00 = Plane(x, y), p10 = Plane(x + 1, y), p01 = Plane(x, y + 1), p11 = Plane(x + 1, y + 1);
-            (float a0, float b0) = Pair(fx, Blends(c00, p00, c10, p10, 1f, 0f));
-            (float a1, float b1) = Pair(fx, Blends(c01, p01, c11, p11, 1f, 0f));
-            (float l0, float u0) = Pair(fy, Blends(c00, p00, c01, p01, 0f, 1f));
-            (float l1, float u1) = Pair(fy, Blends(c10, p10, c11, p11, 0f, 1f));
+            bool jx0 = Blends(c00, p00, c10, p10, 1f, 0f), jx1 = Blends(c01, p01, c11, p11, 1f, 0f);
+            bool jy0 = Blends(c00, p00, c01, p01, 0f, 1f), jy1 = Blends(c10, p10, c11, p11, 0f, 1f);
+            (float a0, float b0) = Pair(fx, jx0);
+            (float a1, float b1) = Pair(fx, jx1);
+            (float l0, float u0) = Pair(fy, jy0);
+            (float l1, float u1) = Pair(fy, jy1);
             float w00 = a0 * l0, w10 = b0 * l1, w01 = a1 * u0, w11 = b1 * u1;
             float edge = w00 * p00.Z + w10 * p10.Z + w01 * p01.Z + w11 * p11.Z;
             if (edge <= 0f) return (0f, 0f);
+            float floored = Floored(c00, w00) + Floored(c10, w10) + Floored(c01, w01) + Floored(c11, w11);
+            if (floored <= 0f) return (0f, 0f);
+            float hz00 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p00.X * dir.X + p00.Y * dir.Y)) * dl : hz;
+            float hz10 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p10.X * dir.X + p10.Y * dir.Y)) * dl : hz;
+            float hz01 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p01.X * dir.X + p01.Y * dir.Y)) * dl : hz;
+            float hz11 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p11.X * dir.X + p11.Y * dir.Y)) * dl : hz;
+            float maxHz = MathF.Max(MathF.Max(hz00, hz10), MathF.Max(hz01, hz11));
+            float maxTilt = MathF.Max(MathF.Max(MathF.Abs(p00.X) + MathF.Abs(p00.Y), MathF.Abs(p10.X) + MathF.Abs(p10.Y)),
+                                      MathF.Max(MathF.Abs(p01.X) + MathF.Abs(p01.Y), MathF.Abs(p11.X) + MathF.Abs(p11.Y)));
+            float maxFloor = MathF.Max(MathF.Max(c00.Floor, c10.Floor), MathF.Max(c01.Floor, c11.Floor));
+            float maxTop = MathF.Max(MathF.Max(MathF.Max(c00.Top, c10.Top), MathF.Max(c01.Top, c11.Top)), Slab.W);
+            if (z - maxHz >= maxFloor + maxTop + maxTilt) return (0f, 0f);
+            float minFloor = MathF.Min(MathF.Min(c00.Floor > Wall ? c00.Floor : 1e9f, c10.Floor > Wall ? c10.Floor : 1e9f),
+                                       MathF.Min(c01.Floor > Wall ? c01.Floor : 1e9f, c11.Floor > Wall ? c11.Floor : 1e9f));
+            if (z + maxHz <= minFloor - maxTilt || end < minFloor - Drop) return (0f, 0f);
+            if (allowSplit && (maxTilt > 0.8f || !(jx0 && jx1 && jy0 && jy1)))
+            {
+                needSplit = true;
+                return (0f, 0f);
+            }
             (float lump, float fray) = Noise(p.X, p.Y);
             float fade = Math.Clamp((edge - Ragged * fray) / Fade, 0f, 1f);
             if (fade <= 0f) return (0f, 0f);
-            float floored = Floored(c00, w00) + Floored(c10, w10) + Floored(c01, w01) + Floored(c11, w11);
-            if (floored <= 0f) return (0f, 0f);
             float top = (Low + (1f - Low) * fade) * (1f - Vary * lump);
             float dust = 0f, mist = 0f, ox = Head.X + x + 0.5f, oy = Head.Y + y + 0.5f;
-            Add(c00, p00, ox, oy, w00, p, z, hz, end, 1f, top, ref dust, ref mist);
-            Add(c10, p10, ox + 1f, oy, w10, p, z, hz, end, 1f, top, ref dust, ref mist);
-            Add(c01, p01, ox, oy + 1f, w01, p, z, hz, end, 1f, top, ref dust, ref mist);
-            Add(c11, p11, ox + 1f, oy + 1f, w11, p, z, hz, end, 1f, top, ref dust, ref mist);
+            Add(c00, p00, ox, oy, w00, p, z, hz00, end, 1f, top, ref dust, ref mist);
+            Add(c10, p10, ox + 1f, oy, w10, p, z, hz10, end, 1f, top, ref dust, ref mist);
+            Add(c01, p01, ox, oy + 1f, w01, p, z, hz01, end, 1f, top, ref dust, ref mist);
+            Add(c11, p11, ox + 1f, oy + 1f, w11, p, z, hz11, end, 1f, top, ref dust, ref mist);
             return (fade / floored * dust, fade / floored * mist * MathF.Max(1f + Lump * (2f * lump - 1f), 0f));
         }
 
@@ -320,14 +351,15 @@ internal static class AirDustMarch
             return (1f - g * g) / (d * MathF.Sqrt(d));
         }
 
-        /// <summary>March the eye's ray from <paramref name="eye"/> to the surface <paramref name="surf"/>, each step reading
-        /// its columns at offset <paramref name="jitter"/> and laying its own whole span of height, lit through
-        /// <paramref name="shadow"/> and seen through <paramref name="fog"/>: what it keeps of the surface and the light the
-        /// air adds over it.</summary>
+        /// <summary>March the eye's ray from <paramref name="eye"/> to the surface <paramref name="surf"/>, using
+        /// deterministic on-ray sub-stepped midpoints with slope-aware height spans (matching <c>cx_airdust_cs</c>;
+        /// <paramref name="jitter"/> is retained for caller compatibility and ignored), lit through <paramref name="shadow"/>
+        /// and seen through <paramref name="fog"/>: what it keeps of the surface and the light the air adds over it.</summary>
         internal (float Keep, Vector3 Added) March(Vector3 eye, Vector3 surf, Shine room, ReadOnlySpan<Point> lamps, float jitter = 0.5f,
                                                    Vector2 pair = default, Func<Vector3, float>? shadow = null,
                                                    Func<Vector3, Vector3, Vector3>? fog = null)
         {
+            _ = jitter;
             Vector3 ray = surf - eye;
             float len = MathF.Min(ray.Length(), Far);
             if (Head.W < 0.5f || len <= 0f) return (1f, Vector3.Zero);
@@ -341,16 +373,33 @@ internal static class AirDustMarch
             }
             else if (eye.Z < Slab.X || eye.Z > Slab.Y) return (1f, Vector3.Zero);
             if (t1 <= t0) return (1f, Vector3.Zero);
-            float dl = (t1 - t0) / Steps, hz = 0.5f * MathF.Abs(dir.Z) * dl;
+            float dl = (t1 - t0) / Steps;
             Span<float> rd = stackalloc float[Steps], rm = stackalloc float[Steps];
             int first = -1, last = -1;
             for (int k = 0; k < Steps; k++)
             {
-                float zc = eye.Z + dir.Z * (t0 + dl * (k + 0.5f));
-                (float d, float m) = At(eye + dir * (t0 + dl * (k + jitter)), surf.Z, zc, hz);
-                rd[k] = d * Sigma * dl;
-                rm[k] = m * Sigma * dl;
-                if (rd[k] + rm[k] <= 0f) continue;
+                float sd = 0f, sm = 0f, tBase = t0 + dl * k;
+                int nSub = 1, s = 0;
+                float subDl = dl;
+                while (s < nSub)
+                {
+                    float tMid = tBase + subDl * (s + 0.5f);
+                    Vector3 pm = eye + dir * tMid;
+                    (float d, float m) = AtCore(pm, dir, subDl, surf.Z, pm.Z, 0f, slopeAware: true, allowSplit: nSub == 1 && dl > 1.2f, out bool split);
+                    if (split)
+                    {
+                        nSub = Math.Clamp((int)MathF.Ceiling(1.5f * dl), 2, 6);
+                        subDl = dl / nSub;
+                        s = 0;
+                        continue;
+                    }
+                    sd += d * Sigma * subDl;
+                    sm += m * Sigma * subDl;
+                    s++;
+                }
+                rd[k] = sd;
+                rm[k] = sm;
+                if (sd + sm <= 0f) continue;
                 if (first < 0) first = k;
                 last = k;
             }

@@ -135,8 +135,9 @@ float CxAirNoise(vec2 travelled, vec2 f1, vec2 flow, float heightAboveFloor)
     return mix(f2.g, f2.r, CX_AIR_BROAD_SHARE);
 }
 
-vec2 CxAirAt(vec3 p, float hz, float end, out float floorZ)
+vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool needSplit, out float floorZ)
 {
+    needSplit = false;
     floorZ = 0.0;
     vec2 q = p.xy - uAirHead.xy - 0.5;
     ivec2 c = ivec2(floor(q));
@@ -147,23 +148,40 @@ vec2 CxAirAt(vec3 p, float hz, float end, out float floorZ)
         float hereFloor = f.y < 0.5 ? (f.x < 0.5 ? c00.x : c10.x) : (f.x < 0.5 ? c01.x : c11.x);
         if (hereFloor < CX_AIR_WALL || CxAirDarkTile(p.xy)) return vec2(0.0);
     }
+    if (c00.z + c10.z + c01.z + c11.z + c00.y + c10.y + c01.y + c11.y <= 0.0) return vec2(0.0);
+    float minFloor = min(min(c00.x > CX_AIR_WALL ? c00.x : 1e9, c10.x > CX_AIR_WALL ? c10.x : 1e9),
+                         min(c01.x > CX_AIR_WALL ? c01.x : 1e9, c11.x > CX_AIR_WALL ? c11.x : 1e9));
+    if (end < minFloor - CX_AIR_DROP) return vec2(0.0);
     vec4 p00 = CxAirPlane(c), p10 = CxAirPlane(c + ivec2(1, 0)), p01 = CxAirPlane(c + ivec2(0, 1)), p11 = CxAirPlane(c + ivec2(1, 1));
-    vec2 x0 = CxAirPair(f.x, CxAirBlends(c00, p00, c10, p10, vec2(1.0, 0.0))), x1 = CxAirPair(f.x, CxAirBlends(c01, p01, c11, p11, vec2(1.0, 0.0)));
-    vec2 y0 = CxAirPair(f.y, CxAirBlends(c00, p00, c01, p01, vec2(0.0, 1.0))), y1 = CxAirPair(f.y, CxAirBlends(c10, p10, c11, p11, vec2(0.0, 1.0)));
+    bool jx0 = CxAirBlends(c00, p00, c10, p10, vec2(1.0, 0.0));
+    bool jx1 = CxAirBlends(c01, p01, c11, p11, vec2(1.0, 0.0));
+    bool jy0 = CxAirBlends(c00, p00, c01, p01, vec2(0.0, 1.0));
+    bool jy1 = CxAirBlends(c10, p10, c11, p11, vec2(0.0, 1.0));
+    vec2 x0 = CxAirPair(f.x, jx0), x1 = CxAirPair(f.x, jx1);
+    vec2 y0 = CxAirPair(f.y, jy0), y1 = CxAirPair(f.y, jy1);
     vec4 w = vec4(x0.x * y0.x, x0.y * y1.x, x1.x * y0.y, x1.y * y1.y);
     float edge = dot(w, vec4(p00.z, p10.z, p01.z, p11.z));
     if (edge <= 0.0) return vec2(0.0);
 
     float floored = CxAirFloored(c00, w.x) + CxAirFloored(c10, w.y) + CxAirFloored(c01, w.z) + CxAirFloored(c11, w.w);
     if (floored <= 0.0) return vec2(0.0);
-    if (c00.z + c10.z + c01.z + c11.z + c00.y + c10.y + c01.y + c11.y <= 0.0) return vec2(0.0);
 
+    float hz00 = 0.5 * abs(dir.z - dot(p00.xy, dir.xy)) * dl;
+    float hz10 = 0.5 * abs(dir.z - dot(p10.xy, dir.xy)) * dl;
+    float hz01 = 0.5 * abs(dir.z - dot(p01.xy, dir.xy)) * dl;
+    float hz11 = 0.5 * abs(dir.z - dot(p11.xy, dir.xy)) * dl;
+    float maxHz = max(max(hz00, hz10), max(hz01, hz11));
+    float maxTilt = max(max(abs(p00.x) + abs(p00.y), abs(p10.x) + abs(p10.y)),
+                        max(abs(p01.x) + abs(p01.y), abs(p11.x) + abs(p11.y)));
     float maxFloor = max(max(c00.x, c10.x), max(c01.x, c11.x));
     float maxTop = max(max(max(c00.w, c10.w), max(c01.w, c11.w)), uAirSlab.w);
-    if (p.z - hz >= maxFloor + maxTop + 0.75) return vec2(0.0);
-    float minFloor = min(min(c00.x > CX_AIR_WALL ? c00.x : 1e9, c10.x > CX_AIR_WALL ? c10.x : 1e9),
-                         min(c01.x > CX_AIR_WALL ? c01.x : 1e9, c11.x > CX_AIR_WALL ? c11.x : 1e9));
-    if (p.z + hz <= minFloor - 0.75 || end < minFloor - CX_AIR_DROP) return vec2(0.0);
+    if (p.z - maxHz >= maxFloor + maxTop + maxTilt) return vec2(0.0);
+    if (p.z + maxHz <= minFloor - maxTilt) return vec2(0.0);
+    if (allowSplit && (maxTilt > 0.8 || !(jx0 && jx1 && jy0 && jy1)))
+    {
+        needSplit = true;
+        return vec2(0.0);
+    }
 
     vec2 travelled = p.xy - uAirWind.xy;
     vec2 f1 = textureLod(uAirNoise, vec3(travelled / CX_AIR_FINE, uAirWind.z + 0.5), 0.0).rg;
@@ -183,8 +201,10 @@ vec2 CxAirAt(vec3 p, float hz, float end, out float floorZ)
 
     vec2 tops = vec2(mix(0.85, 1.0, fade) * (1.0 - 0.25 * CX_AIR_VARY * n.y), mix(CX_AIR_LOW, 1.0, fade) * (1.0 - CX_AIR_VARY * n.x));
     vec2 o = uAirHead.xy + vec2(c) + 0.5;
-    vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz, end, tops) + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz, end, tops)
-             + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz, end, tops) + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz, end, tops);
+    vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz00, end, tops)
+             + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz10, end, tops)
+             + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz01, end, tops)
+             + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz11, end, tops);
 
     float scale = fade / floored;
     float dustD = air.x * scale * max(1.0 + CX_AIR_DUST_LUMP * (2.0 * n.x - 1.0), 0.15);
@@ -258,11 +278,6 @@ float CxAirPhase(vec3 dir)
     return mix(CxAirHg(c, CX_AIR_PHASE_G), CxAirHg(c, CX_AIR_BACK_G), CX_AIR_BACK_W);
 }
 
-float CxAirJitter(ivec2 q)
-{
-    return fract(52.9829189 * fract(dot(vec2(q), vec2(0.06711056, 0.00583715))));
-}
-
 vec4 CxAirMarch(ivec2 q)
 {
     ivec2 px = min(q * CX_AIR_DIV + CX_AIR_DIV / 2, uRect.zw - 1);
@@ -288,25 +303,52 @@ vec4 CxAirMarch(ivec2 q)
     else if (uEyePos.z < uAirSlab.x || uEyePos.z > uAirSlab.y) return vec4(0.0, 0.0, 0.0, 1.0);
     if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
 
-    float dl = (t1 - t0) / float(CX_AIR_STEPS), hz = 0.5 * abs(dir.z) * dl, jitter = CxAirJitter(q);
+    float dl = (t1 - t0) / float(CX_AIR_STEPS);
     float endZ = d > 0.0 ? surf.z : 1e9;
     vec2 tau[CX_AIR_STEPS];
     int first = -1, last = -1;
     float firstFloor = 0.0, lastFloor = 0.0;
     for (int k = 0; k < CX_AIR_STEPS; k++)
     {
-        vec2 at = uEyePos.xy + dir.xy * (t0 + dl * (float(k) + mix(0.25, 0.75, jitter)));
-        float z = uEyePos.z + dir.z * (t0 + dl * (float(k) + 0.5));
-        float stepFloor;
-        tau[k] = CxAirAt(vec3(at, z), hz, endZ, stepFloor) * (CX_AIR_SIGMA * dl);
-        if (tau[k].x + tau[k].y <= 0.0) continue;
+        vec2 stepTau = vec2(0.0);
+        float stepFloor = 0.0;
+        float stepW = 0.0;
+        float tBase = t0 + dl * float(k);
+        int nSub = 1, s = 0;
+        float subDl = dl;
+        while (s < nSub)
+        {
+            float tMid = tBase + subDl * (float(s) + 0.5);
+            bool split = false;
+            float fz;
+            vec2 dAt = CxAirAt(uEyePos + dir * tMid, dir, subDl, endZ, nSub == 1 && dl > 1.2, split, fz);
+            if (split)
+            {
+                nSub = clamp(int(ceil(1.5 * dl)), 2, 6);
+                subDl = dl / float(nSub);
+                s = 0;
+                continue;
+            }
+            dAt *= (CX_AIR_SIGMA * subDl);
+            float wAt = dAt.x + dAt.y;
+            if (wAt > 0.0)
+            {
+                stepTau += dAt;
+                stepFloor += fz * wAt;
+                stepW += wAt;
+            }
+            s++;
+        }
+        tau[k] = stepTau;
+        if (stepW <= 0.0) continue;
+        float meanFloor = stepFloor / stepW;
         if (first < 0)
         {
             first = k;
-            firstFloor = stepFloor;
+            firstFloor = meanFloor;
         }
         last = k;
-        lastFloor = stepFloor;
+        lastFloor = meanFloor;
     }
 
     vec4 res = vec4(0.0, 0.0, 0.0, 1.0);

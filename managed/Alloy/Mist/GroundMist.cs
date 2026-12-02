@@ -150,7 +150,7 @@ internal static partial class GroundMist
             float det = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
             if (MathF.Abs(det) < 1e-8f) continue;
             float inv = 1f / det;
-            Vector2 slope = Slope(a, b, c, inv);
+            if (!TrySlope(a, b, c, inv, out Vector2 slope)) continue;
             Raster(s, a, b, c, inv, 1, top, water, slope);
             Raster(s, a, b, c, inv, 2, top, water, slope);
         }
@@ -214,14 +214,13 @@ internal static partial class GroundMist
         (s.Gx[c], s.Gy[c]) = len > MaxSlope ? (g.X * MaxSlope / len, g.Y * MaxSlope / len) : (g.X, g.Y);
     }
 
-    /// <summary>How face a, b, c climbs along x and y, metres a metre, no steeper than <see cref="MaxSlope"/>;
-    /// <paramref name="inv"/> is one over its doubled area across the ground.</summary>
-    private static Vector2 Slope(Vector3 a, Vector3 b, Vector3 c, float inv)
+    /// <summary>How face a, b, c climbs along x and y, metres a metre; false when steeper than <see cref="MaxSlope"/>
+    /// (a sheer cliff or wall's foot, not ground). <paramref name="inv"/> is one over its doubled area across the ground.</summary>
+    private static bool TrySlope(Vector3 a, Vector3 b, Vector3 c, float inv, out Vector2 slope)
     {
-        var g = new Vector2(((b.Z - a.Z) * (c.Y - a.Y) - (c.Z - a.Z) * (b.Y - a.Y)) * inv,
+        slope = new Vector2(((b.Z - a.Z) * (c.Y - a.Y) - (c.Z - a.Z) * (b.Y - a.Y)) * inv,
                             ((c.Z - a.Z) * (b.X - a.X) - (b.Z - a.Z) * (c.X - a.X)) * inv);
-        float len = g.Length();
-        return len > MaxSlope ? g * (MaxSlope / len) : g;
+        return slope.LengthSquared() <= MaxSlope * MaxSlope;
     }
 
     /// <summary>The farthest from its floor's edge a column is told it lies, metres: past it the air shows whole.</summary>

@@ -89,7 +89,7 @@ internal static partial class AirScene
                 l.SkitterNext = (l.SkitterNext + 1) % MaxSkitter;
                 if (l.SkitterLive[slot]) continue;
                 uint key = ((uint)slot * 0x9E3779B1u ^ ++l.SkitterBirths * 0x85EBCA77u) ^ (LeafSalt ^ 0x51F7A3u);
-                float r = 1.5f + 13.5f * MathF.Sqrt(Hash(key, 0)), a = MathF.Tau * Hash(key, 1);
+                float r = 2f + 20f * MathF.Sqrt(Hash(key, 0)), a = MathF.Tau * Hash(key, 1);
                 float x = feet.X + r * MathF.Cos(a), y = feet.Y + r * MathF.Sin(a);
                 int c = Column(s, x, y);
                 if (c < 0) continue;
@@ -118,7 +118,7 @@ internal static partial class AirScene
             p.X += move.X * dt;
             p.Y += move.Y * dt;
             int c = Column(s, p.X, p.Y);
-            if (c < 0 || Vector2.DistanceSquared(new Vector2(p.X, p.Y), feet) > 19f * 19f) { l.SkitterLive[i] = false; continue; }
+            if (c < 0 || Vector2.DistanceSquared(new Vector2(p.X, p.Y), feet) > 28f * 28f) { l.SkitterLive[i] = false; continue; }
             p.Z = s.Floor[c] + 0.03f + 0.24f * MathF.Abs(hop) * (0.4f + 0.6f * surge);
             l.SkitterPos[i] = p;
             l.SkitterVel[i] = new Vector3(move, 0f);

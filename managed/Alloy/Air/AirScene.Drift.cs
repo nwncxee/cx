@@ -52,7 +52,7 @@ internal static partial class AirScene
         float intensity = Math.Clamp((s.Speed - 0.35f) / 1.8f, 0.20f, 1.0f);
         if (s.Front.Live) intensity = Math.Max(intensity, 0.90f);
 
-        float spawnRate = 110f * intensity;
+        float spawnRate = 85f * intensity;
         for (d.Due = MathF.Min(d.Due + dt * spawnRate, 16f); d.Due >= 1f; d.Due -= 1f)
         {
             for (int tries = 0; tries < 8; tries++)
@@ -62,13 +62,13 @@ internal static partial class AirScene
                 if (d.Live[slot]) continue;
                 uint key = ((uint)slot * 0x9E3779B1u ^ ++d.Births * 0x85EBCA77u) ^ DriftSalt;
                 // Bias spawn upwind so streaks fly cleanly across the view.
-                float along = -18f + 30f * Hash(key, 0);
-                float side = (Hash(key, 1) - 0.5f) * 32f;
+                float along = -24f + 46f * Hash(key, 0);
+                float side = (Hash(key, 1) - 0.5f) * 48f;
                 float wx = feet.X + dir.X * along + lat.X * side;
                 float wy = feet.Y + dir.Y * along + lat.Y * side;
                 int c = Column(s, wx, wy);
                 if (c < 0) break;
-                float zOff = 0.25f + 3.8f * MathF.Pow(Hash(key, 2), 1.35f);
+                float zOff = 0.35f + 6.5f * MathF.Pow(Hash(key, 2), 1.35f);
                 d.Live[slot] = true;
                 d.Pos[slot] = new Vector3(wx, wy, s.Floor[c] + zOff);
                 d.Vel[slot] = new Vector3(wind * 1.4f, 0f);
@@ -95,7 +95,7 @@ internal static partial class AirScene
             d.Vel[i] += (targetVel - d.Vel[i]) * Math.Min(1f, dt * 6f);
             p += d.Vel[i] * dt;
             int c = Column(s, p.X, p.Y);
-            if (c < 0 || Vector2.DistanceSquared(new Vector2(p.X, p.Y), feet) > 26f * 26f)
+            if (c < 0 || Vector2.DistanceSquared(new Vector2(p.X, p.Y), feet) > 36f * 36f)
             {
                 d.Live[i] = false;
                 continue;

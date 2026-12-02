@@ -36,6 +36,7 @@ internal static partial class AirScene
         if (!s.Laid || !On(s) || into.Length == 0) return 0;
         int cap = Math.Min(into.Length, MaxPackedParts);
         float q = QualityScale;
+        Vector2 feet = GroundMist.Corner(out _, out _, out Vector2 liveFeet) ? liveFeet : s.Feet;
         int n = 0;
 
         // 0: Fine matte lamp dust specks
@@ -68,13 +69,12 @@ internal static partial class AirScene
         if (Glinting)
         {
             AirPollen g = s.Pollen;
-            Vector2 feet = s.Feet;
-            int bucket = (int)MathF.Round(20f * q);
+            int bucket = Math.Max(1, (int)MathF.Round(6f * q));
             for (int i = 0; i < MaxPollen && n < cap; i++)
             {
                 if (g.Dark[i] || (i % 20) >= bucket) continue;
                 Vector3 p = g.Pos[i];
-                float edge = (PollenHalf - MathF.Max(MathF.Abs(p.X - feet.X), MathF.Abs(p.Y - feet.Y))) / (PollenEdge * PollenHalf);
+                float edge = PollenFade(p, feet);
                 float glow = Math.Clamp(MathF.Min((g.Clock - g.Born[i]) / MoteFadeIn, edge), 0f, 1f);
                 if (glow <= 0.005f) continue;
                 uint key = (uint)i * 0x9E3779B1u ^ g.Births[i] * 0x85EBCA77u;
@@ -87,7 +87,7 @@ internal static partial class AirScene
                 {
                     PosSize = new Vector4(p, fluff ? 0.048f + 0.026f * Hash(key, 7) : 0.018f + 0.015f * Hash(key, 7)),
                     VelKind = new Vector4(g.Vel[i] + g.Kick[i], fluff ? 2f : 1f),
-                    TintAlpha = new Vector4(tint, (fluff ? 0.56f : 0.62f) * glow),
+                    TintAlpha = new Vector4(tint, (fluff ? 0.46f : 0.48f) * glow),
                     RotPhase = new Vector4(seed * MathF.Tau, 0f, seed, 0f),
                 };
             }
@@ -117,7 +117,8 @@ internal static partial class AirScene
                 {
                     if (!l.SkitterLive[i]) continue;
                     float u = l.SkitterAge[i] / Math.Max(l.SkitterLife[i], 0.01f);
-                    float fade = Math.Clamp(u / 0.15f, 0f, 1f) * Math.Clamp((1f - u) / 0.25f, 0f, 1f);
+                    float fade = Math.Clamp(u / 0.15f, 0f, 1f) * Math.Clamp((1f - u) / 0.25f, 0f, 1f)
+                               * Math.Clamp((28f - Vector2.Distance(new Vector2(l.SkitterPos[i].X, l.SkitterPos[i].Y), feet)) / 8f, 0f, 1f);
                     if (fade <= 0.005f) continue;
                     float seed = l.SkitterSeed[i];
                     into[n++] = new AirPartRec
@@ -142,7 +143,8 @@ internal static partial class AirScene
                 if (!d.Live[i]) continue;
                 if (stride > 1 && (i % stride) >= keepMod) continue;
                 float u = d.Age[i] / Math.Max(d.Life[i], 0.01f);
-                float fade = Math.Clamp(u / 0.18f, 0f, 1f) * Math.Clamp((1f - u) / 0.28f, 0f, 1f);
+                float fade = Math.Clamp(u / 0.18f, 0f, 1f) * Math.Clamp((1f - u) / 0.28f, 0f, 1f)
+                           * Math.Clamp((36f - Vector2.Distance(new Vector2(d.Pos[i].X, d.Pos[i].Y), feet)) / 10f, 0f, 1f);
                 if (fade <= 0.005f) continue;
                 float seed = d.Seed[i];
                 float halfLen = 0.42f + 0.55f * seed;

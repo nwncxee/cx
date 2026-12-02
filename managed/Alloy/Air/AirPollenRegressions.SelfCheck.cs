@@ -53,13 +53,15 @@ internal static class AirPollenRegressions
         Go(5f, Vector2.Zero);
     }
 
-    /// <summary>The mean height of every grain shown.</summary>
+    /// <summary>The mean height of grains within the 10 m blast radius.</summary>
     private static float MeanHeight()
     {
         float sum = 0f;
+        int count = 0;
         ReadOnlySpan<AirParticle> all = AirScene.Particles(AirLayer.Pollen);
-        foreach (AirParticle p in all) sum += p.Pos.Z;
-        return all.Length > 0 ? sum / all.Length : float.NaN;
+        foreach (AirParticle p in all)
+            if (p.Pos.X * p.Pos.X + p.Pos.Y * p.Pos.Y <= 100f) { sum += p.Pos.Z; count++; }
+        return count > 0 ? sum / count : float.NaN;
     }
 
     private static void SteadyDrifts(Checker check)

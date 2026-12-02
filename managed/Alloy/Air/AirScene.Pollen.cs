@@ -8,13 +8,13 @@ namespace CX.Alloy;
 internal static partial class AirScene
 {
     /// <summary>The grains of pollen about the player, and the records <see cref="PackPollen"/> writes at most: a head and one a grain.</summary>
-    internal const int MaxPollen = 1024, PollenPacked = MaxPollen + 1;
+    internal const int MaxPollen = 2048, PollenPacked = MaxPollen + 1;
 
-    /// <summary>How far either side of the player's feet the pollen floats, metres, and the share of that it fades out over at the edge.</summary>
-    private const float PollenHalf = 10f, PollenEdge = 0.2f;
+    /// <summary>How far either side of the player's feet the pollen floats, metres, and the share of its radius it fades out over at the edge.</summary>
+    private const float PollenHalf = 22f, PollenEdge = 0.35f;
 
     /// <summary>How high over the floor the lowest and the highest grain rests, metres.</summary>
-    private const float PollenLow = 0.3f, PollenHigh = 2.5f;
+    private const float PollenLow = 0.35f, PollenHigh = 7.0f;
 
     /// <summary>The share of the air's drift a grain takes, and how fast a grain thrown up or down drifts back to its height, seconds.</summary>
     private const float PollenShare = 1f, PollenSettle = 3f;
@@ -36,7 +36,7 @@ internal static partial class AirScene
         {
             uint key = ((uint)i * 0x9E3779B1u ^ g.Births[i]++ * 0x85EBCA77u) ^ PollenSalt;
             float x = feet.X + PollenHalf * (2f * Hash(key, 0) - 1f), y = feet.Y + PollenHalf * (2f * Hash(key, 1) - 1f);
-            g.HomeUp[i] = PollenLow + (PollenHigh - PollenLow) * Hash(key, 2);
+            g.HomeUp[i] = PollenLow + (PollenHigh - PollenLow) * MathF.Pow(Hash(key, 2), 1.45f);
             int c = Column(s, x, y);
             Afloat(g, i, key, new Vector3(x, y, (c >= 0 ? s.Floor[c] : 0f) + g.HomeUp[i]));
             g.Dark[i] = c < 0;
@@ -64,10 +64,17 @@ internal static partial class AirScene
             Vector3 wave = new(s.Wave.Dir * (surge * 0.65f), surge * 0.14f);
             Float(g, i, air + wave + new Vector3(0f, 0f, home), follow, fade, dt);
             p = g.Pos[i];
-            p.X = Wrap(p.X, feet.X);
-            p.Y = Wrap(p.Y, feet.Y);
+            float wx = Wrap(p.X, feet.X), wy = Wrap(p.Y, feet.Y);
+            bool wrapped = MathF.Abs(wx - p.X) > 1f || MathF.Abs(wy - p.Y) > 1f;
+            if (wrapped)
+            {
+                p.X = wx;
+                p.Y = wy;
+            }
+            int nc = Column(s, p.X, p.Y);
+            if (wrapped && nc >= 0) p.Z = s.Floor[nc] + g.HomeUp[i];
             g.Pos[i] = p;
-            g.Dark[i] = Column(s, p.X, p.Y) < 0;
+            g.Dark[i] = nc < 0;
         }
     }
 
@@ -78,12 +85,19 @@ internal static partial class AirScene
         return mid - PollenHalf + (off - span * MathF.Floor(off / span));
     }
 
+    /// <summary>Radial edge fade within <see cref="PollenHalf"/> of <paramref name="feet"/> so pollen dissolves smoothly with no square seam.</summary>
+    private static float PollenFade(Vector3 p, Vector2 feet)
+    {
+        float dx = p.X - feet.X, dy = p.Y - feet.Y;
+        return (PollenHalf - MathF.Sqrt(dx * dx + dy * dy)) / (PollenEdge * PollenHalf);
+    }
+
     /// <summary>Does pollen glint this frame: the air on, in a place that floats it?</summary>
     internal static bool Glinting => _s.Laid && On(_s) && Glints(_s);
 
     /// <summary>Write the lit pollen into <paramref name="into"/> as the mote stage's sky-lit build reads it: a head holding
     /// their count, then each grain's place and how brightly it
-    /// shows, fading in once set afloat and out toward the square's edge. Returns the records written, 0 when none
+    /// shows, fading in once set afloat and out toward the disc's edge. Returns the records written, 0 when none
     /// glints. Hot: allocates nothing.</summary>
     internal static int PackPollen(Span<Vector4> into)
     {
@@ -95,7 +109,7 @@ internal static partial class AirScene
         {
             if (g.Dark[i]) continue;
             Vector3 p = g.Pos[i];
-            float edge = (PollenHalf - MathF.Max(MathF.Abs(p.X - feet.X), MathF.Abs(p.Y - feet.Y))) / (PollenEdge * PollenHalf);
+            float edge = PollenFade(p, feet);
             float glow = Math.Clamp(MathF.Min((g.Clock - g.Born[i]) / MoteFadeIn, edge), 0f, 1f);
             into[++n] = new Vector4(p, glow);
         }

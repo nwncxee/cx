@@ -206,6 +206,7 @@ internal static partial class AirScene
         AirSceneState s = _s;
         if (!s.Laid) return;
         if (s.Lays != GroundMist.Lays) Recentre(s);
+        if (GroundMist.Corner(out _, out _, out Vector2 liveFeet)) s.Feet = liveFeet;
         Dial(s);
         if (!On(s))
         {

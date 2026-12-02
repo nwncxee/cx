@@ -23,6 +23,8 @@ internal static class AirWindCraftApprovedExamples
         NearestLampsSelected(check);
         InteriorWallAndVoidContainment(check);
         InteriorVolumetricFogAndReactiveContracts(check);
+        SteepSlopeAndSheerCliffStability(check);
+        WiderTallerContinuousParticleCoverage(check);
         AllFiveParticleKinds(check);
         RibbonsSlopeAndWalls(check);
         NoiseRg8AndFlowPack(check);
@@ -123,14 +125,86 @@ internal static class AirWindCraftApprovedExamples
             "interior dust motes do not discard against bare-sky volumetric fog depth");
         string dustCs = ShaderSource.Get(AirScene.ShdCs + ".glsl");
         check.Expect(!dustCs.Contains("uAirFrame", StringComparison.Ordinal)
-                  && !dustCs.Contains("uAirPrev", StringComparison.Ordinal),
-            "dust march uses deterministic spatial jitter without frame-to-frame temporal history state");
+                  && !dustCs.Contains("uAirPrev", StringComparison.Ordinal)
+                  && !dustCs.Contains("CxAirJitter", StringComparison.Ordinal)
+                  && dustCs.Contains("dot(p00.xy, dir.xy)", StringComparison.Ordinal)
+                  && dustCs.Contains("subDl", StringComparison.Ordinal),
+            "dust march uses deterministic sub-stepped on-ray midpoints and slope-aware height spans without jitter lattice or temporal history");
         string upFs = ShaderSource.Get(AirScene.DustUpFs + ".glsl");
         check.Expect(upFs.Contains("out float fragReact;", StringComparison.Ordinal)
                   && upFs.Contains("fragReact = CxReactiveAlpha(0.65 * smoothstep(0.10, 0.55, cov));", StringComparison.Ordinal)
                   && upFs.Contains("CxAirUp3x3", StringComparison.Ordinal)
                   && !upFs.Contains("uAirIndoors", StringComparison.Ordinal),
             "dust upsample uses 3x3 silhouette fallback, smooth opacity-only FSR reactive coverage, and no interior vfog cull");
+    }
+
+    private static void SteepSlopeAndSheerCliffStability(Checker check)
+    {
+        float rise = MathF.Sqrt(3f);
+        List<Tile> ridge = Ground(40f, 1f, (x, _) => MathF.Max(-10f, -rise * MathF.Abs(x)), (_, _) => MistFixture.Water);
+        Enter(City, ridge, 10f, night: true);
+        Go(Gather, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var f = new AirDustMarch.Field(Sent, 0f);
+        var nightLight = new AirDustMarch.Shine(new Vector3(0.02f, 0.02f, 0.03f), new Vector3(0.05f, 0.06f, 0.1f));
+        var eye = new Vector3(-24f, 0.5f, -1.5f);
+        float k0 = f.March(eye, new Vector3(36f, 0.5f, -0.5f), nightLight, ReadOnlySpan<AirDustMarch.Point>.Empty, 0f).Keep;
+        float k1 = f.March(eye, new Vector3(36f, 0.5f, -0.5f), nightLight, ReadOnlySpan<AirDustMarch.Point>.Empty, 0.5f).Keep;
+        float lo = 1f, maxStep = 0f, prev = float.NaN;
+        for (float z = -1.5f; z <= 2.5f + 1e-3f; z += 0.2f)
+        {
+            float keep = f.March(eye, new Vector3(36f, 0.5f, z), nightLight, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+            lo = MathF.Min(lo, keep);
+            if (!float.IsNaN(prev)) maxStep = MathF.Max(maxStep, MathF.Abs(keep - prev));
+            prev = keep;
+        }
+        check.Expect(lo < 1f && MathF.Abs(k0 - k1) < 1e-6f && maxStep <= 0.05f,
+            $"60-deg ridge grazing sweep shows mist (min keep {lo:P1}), zero jitter spread ({MathF.Abs(k0 - k1):E1}), and smooth angle steps (max {maxStep:P2})");
+
+        List<Tile> sheer = Ground(20f, 1f, (x, _) => x <= 5f ? 0f : x >= 6f ? -12f : -12f * (x - 5f), (_, _) => Stone);
+        Lay(sheer, Vector3.Zero, false, 0f);
+        float plateau = GroundMist.FloorAt(4.5f, 0.5f);
+        float wall = GroundMist.FloorAt(5.5f, 0.5f);
+        float chasm = GroundMist.FloorAt(6.5f, 0.5f);
+        check.Expect(plateau == 0f && float.IsNaN(wall) && chasm == -12f,
+            $"sheer >76-deg cliff face produces NaN floor ({wall}) while plateau ({plateau}) and chasm ({chasm}) remain floored");
+    }
+
+    private static void WiderTallerContinuousParticleCoverage(Checker check)
+    {
+        Enter(Meadow, Flat(), 0f, night: false);
+        Go(2f, Vector2.Zero);
+        Span<AirPartRec> buf = stackalloc AirPartRec[AirScene.MaxPackedParts];
+        int n0 = AirScene.PackAllParticles(buf);
+        int pollenCount = 0;
+        float maxRad = 0f, maxZ = 0f;
+        for (int i = 0; i < n0; i++)
+        {
+            int k = (int)MathF.Round(buf[i].VelKind.W);
+            if (k != 1 && k != 2) continue;
+            pollenCount++;
+            maxRad = MathF.Max(maxRad, new Vector2(buf[i].PosSize.X, buf[i].PosSize.Y).Length());
+            maxZ = MathF.Max(maxZ, buf[i].PosSize.Z);
+        }
+        check.Expect(pollenCount > 100 && pollenCount < 550 && maxRad > 16f && maxRad <= 22.01f && maxZ > 5.0f,
+            $"meadow pollen/fluff covers wide & tall softly (count={pollenCount}, maxRad={maxRad:F2}m, maxZ={maxZ:F2}m)");
+
+        GroundMist.Follow(new Vector3(8f, 0f, 0f));
+        Go(0.5f, Vector2.Zero);
+        int n1 = AirScene.PackAllParticles(buf);
+        float sumX = 0f;
+        int movedCount = 0;
+        for (int i = 0; i < n1; i++)
+        {
+            int k = (int)MathF.Round(buf[i].VelKind.W);
+            if (k != 1 && k != 2) continue;
+            sumX += buf[i].PosSize.X;
+            movedCount++;
+        }
+        float centroidX = movedCount > 0 ? sumX / movedCount : 0f;
+        check.Expect(movedCount > 100 && centroidX > 6.0f,
+            $"sub-snap 8 m movement recentered pollen continuously (count={movedCount}, centroidX={centroidX:F2}m)");
     }
 
     private static void AllFiveParticleKinds(Checker check)
