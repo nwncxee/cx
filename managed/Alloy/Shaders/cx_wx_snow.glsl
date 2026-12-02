@@ -1,0 +1,79 @@
+#ifndef CX_WX_SNOW
+#define CX_WX_SNOW
+// Snow ground-cover arithmetic: geometric vertical-plane rejection, relief-broken coverage edges, micro-shading
+// and distance-filtered crystal sparkle. Pure functions of scalar inputs and CxWeatherHash (cx_wx_ring), with
+// no sampler or uniform of its own so the snow-surface GPU golden compiles and runs them directly.
+
+/// True geometric slope cosines (|faceNormal.z|) over which snow starts and reaches full pass: a vertical wall
+/// or doorway plane (~0) takes zero snow even when its vertices carry an upward normal, while curved low-poly
+/// hills stay smooth through the vertex normal above it.
+const float CX_SNOW_GEO_MIN = 0.08;
+const float CX_SNOW_GEO_MAX = 0.26;
+/// Smoothing allowance between vertex normal and true face normal so faceted hills do not show triangle seams.
+const float CX_SNOW_GEO_SLACK = 0.22;
+/// Snow budget above which coverage reaches 1.0 even on raised surface relief, skipping edge micro-height taps.
+const float CX_SNOW_EDGE_HI = 0.92;
+
+/// True when slope alone zeroes out snow before any texture fetches run. Matches <c>CxSnowSlope</c> conservatively.
+bool CxSnowSlopeZero(float up, float geoUp, float cosSlope)
+{
+    return geoUp <= min(CX_SNOW_GEO_MIN, cosSlope * 0.5)
+        || min(up, geoUp + CX_SNOW_GEO_SLACK) <= cosSlope - 0.28;
+}
+
+/// Slope share 0..1 from interpolated vertex <c>up</c>, geometric face cosine <c>geoUp</c>, slope cutoff and noise.
+float CxSnowSlope(float up, float geoUp, float cosSlope, float nMed)
+{
+    float geoGate = smoothstep(min(CX_SNOW_GEO_MIN, cosSlope * 0.5),
+                               min(CX_SNOW_GEO_MAX, max(cosSlope, 0.10)), geoUp);
+    float effUp = min(up, geoUp + CX_SNOW_GEO_SLACK);
+    return smoothstep(cosSlope - 0.14, cosSlope + 0.14, effUp + (nMed - 0.5) * 0.28) * geoGate;
+}
+
+/// Snow supply budget before relief masking: full open cover stays near 1 instead of turning muddy grey, while
+/// <c>vary</c> carves occasional wind-scoured thin patches and <c>pile</c> deepens wall drifts.
+float CxSnowBudget(float amount, float open, float slope, float pile, float vary, float nBroad)
+{
+    float scoured = 1.0 - vary * smoothstep(0.45, 0.85, nBroad) * 0.45;
+    return amount * open * slope * scoured * (1.0 + pile * 0.65);
+}
+
+/// x = crisp height-broken coverage 0..1 (crevices fill before protruding stones); y = thickness 0..1 for relief
+/// depth, normal smoothing and mound lean.
+vec2 CxSnowMask(float budget, float surfH, float nMed, float nFine)
+{
+    if (budget <= 0.001) return vec2(0.0);
+    float relief = clamp(surfH * 0.52 + nMed * 0.30 + nFine * 0.18, 0.0, 1.0);
+    float edge = budget * 1.18 - relief * 0.82;
+    float cov = smoothstep(0.04, 0.26, edge);
+    float thick = clamp((budget - 0.12) * 1.15, 0.0, 1.0) * cov;
+    return vec2(cov, thick);
+}
+
+/// Subtle cool-trough / warm-crest tint and drift brightening so snow mounds keep depth even under flat ambient.
+vec3 CxSnowTint(float snowAlbedo, float height, float pile)
+{
+    float h = clamp(height, 0.0, 1.0);
+    vec3 tint = mix(vec3(0.90, 0.94, 1.00), vec3(1.03, 1.02, 1.00), h);
+    return vec3(snowAlbedo) * tint * (1.0 + clamp(pile, 0.0, 1.0) * 0.08);
+}
+
+/// Smooth view-aligned crystal glint faded by pixel footprint <c>px</c> so snow does not crawl under TAA/FSR or
+/// snap when turning the camera.
+float CxSnowSparkle(vec3 worldPos, vec3 N, vec3 V, vec3 lightDir, float px)
+{
+    float fade = 1.0 - smoothstep(0.008, 0.032, px);
+    if (fade <= 0.0) return 0.0;
+    vec3 cell = floor(worldPos * 125.0);
+    vec2 p = cell.xy + cell.z * vec2(0.37, 0.71);
+    float a = CxWeatherHash(p) * 6.2831853;
+    float r = 0.25 + 0.75 * CxWeatherHash(p + 17.3);
+    vec3 facet = normalize(N + vec3(cos(a) * r, sin(a) * r, 0.0));
+    vec3 hs = V + lightDir;
+    vec3 H = dot(hs, hs) > 1e-6 ? normalize(hs) : N;
+    float d = max(dot(facet, H), 0.0);
+    float glint = pow(d, 96.0);
+    float crystal = smoothstep(0.65, 1.0, CxWeatherHash(p + 43.7));
+    return glint * crystal * fade;
+}
+#endif

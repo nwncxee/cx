@@ -5,6 +5,7 @@
 #include "cx_wx_map.glsl"
 #include "cx_wx_edge.glsl"
 #include "cx_wx_look.glsl"
+#include "cx_wx_snow.glsl"
 // ---- #617/#618/#619: weather on surfaces --------------------------------------------------------
 uniform vec4 uWeather;         // x wetness, y snow, z puddle fill (all 0..1), w = /weather viz
 uniform vec4 uWeatherLook;     // x wet darkening, y snow albedo, z puddle edge, w the film alpha at its glossiest

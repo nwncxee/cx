@@ -24,6 +24,10 @@ void main()
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(t, ivec2(uSize)))) return;
     vec2 p = (vec2(t) + 0.5) / float(uSize) * CX_TILE_M;
-    imageStore(uOut, t, vec4(CxPNoise(p, 24.0, 0.0), CxPNoise(p, 100.0, 17.0), CxPNoise(p, 8.0, 41.0),
-                             0.3 + 0.45 * CxPNoise(p, 54.0, 73.0) + 0.25 * CxPNoise(p, 192.0, 97.0)));
+    vec2 warp = (vec2(CxPNoise(p, 16.0, 53.0), CxPNoise(p, 16.0, 61.0)) - 0.5) * 1.2;
+    float mound = 0.15
+                + 0.40 * CxPNoise(p + warp, 32.0, 73.0)
+                + 0.30 * CxPNoise(p + warp * 0.5, 96.0, 89.0)
+                + 0.15 * CxPNoise(p, 240.0, 113.0);
+    imageStore(uOut, t, vec4(CxPNoise(p, 24.0, 0.0), CxPNoise(p, 100.0, 17.0), CxPNoise(p, 8.0, 41.0), mound));
 }

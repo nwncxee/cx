@@ -122,6 +122,7 @@ internal static partial class GpuGolden
         RainDropletApprovedSelfCheck(vk, check, log);
         RainImpactApprovedSelfCheck(vk, check, log);
         SnowFlakeSelfCheck(vk, check, log);
+        SnowSurfaceSelfCheck(vk, check, log);
         RainMeshApprovedSelfCheck(vk, check, log);
         NearTierSelfCheck(vk, check, log);
         ShadingParitySelfCheck(vk, check, log);

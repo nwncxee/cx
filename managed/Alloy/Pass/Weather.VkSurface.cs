@@ -17,7 +17,7 @@ internal static unsafe partial class Weather
     /// <summary>What the Vulkan maps hold, replaced whole with the device.</summary>
     private sealed class WeatherVkState
     {
-        public bool EsmValid, ShelValid, NoiseDone, MapFailed, RoofSaid;
+        public bool EsmValid, ShelValid, NoiseDone, MapFailed, RoofSaid, MapWetted;
         /// <summary>The wetness map's side as made; 0 = none.</summary>
         public int MapSize;
         /// <summary>The cover bake the filtered copy holds, and the edge knob it was filtered at.</summary>
@@ -130,7 +130,10 @@ internal static unsafe partial class Weather
     {
         size = 0; dt = 0f;
         if (!Map.V || _vks.MapFailed || !SurfacesVk) return 0;
-        if (_vks.MapSize == 0 && !(CurrentKind != Kind.None && Density > 0f) && _wet <= 0f && _snow <= 0f) return 0;
+        bool rainActive = (CurrentKind == Kind.Rain && Density > 0f) || _wet > 0f || _puddle > 0f || Viz.V == 4;
+        if (rainActive) _vks.MapWetted = true;
+        if (_vks.MapSize == 0 && !rainActive) return 0;
+        if (!_vks.MapWetted && !rainActive) return 0;
         size = MapFit(FrameInputs.AreaExtent, MapRes.V, out float tpm);
         if (size <= 0) return 0;
         if (_vks.MapSize != size)
@@ -143,7 +146,7 @@ internal static unsafe partial class Weather
         long now = Stopwatch.GetTimestamp();
         if (_mapClear)
         {
-            _mapClear = false; _mapArea = FrameInputs.AreaPtr; _mapTicks = now;
+            _mapClear = false; _mapArea = FrameInputs.AreaPtr; _mapTicks = now; _vks.MapWetted = rainActive;
             return 1;
         }
         if (++_mapFrame < MapCadence.V) return 0;

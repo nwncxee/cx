@@ -66,8 +66,8 @@ internal static unsafe partial class Weather
     /// may walk them. 0 = the build and the stage run exactly as they do on a dry frame.</summary>
     internal static bool Film => Enabled.V && !_off && !FrameInputs.Interior && _wet > 0f && FilmLights.V;
 
-    /// <summary>The map is allocated, belongs to the current area and is fit to read.</summary>
-    internal static bool MapLive => MapHeld && _mapArea == FrameInputs.AreaPtr
+    /// <summary>The map is allocated, has been touched by rain, belongs to the current area and is fit to read.</summary>
+    internal static bool MapLive => MapHeld && _vks.MapWetted && _mapArea == FrameInputs.AreaPtr
                                     && !_mapClear && Map.V && !_off && !FrameInputs.Interior;
 
     /// <summary>The metres a point may stand under the latched surface and still count as open to the sky.
@@ -239,10 +239,13 @@ internal static unsafe partial class Weather
           && edge.Contains("if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0).x;")
           && edge.Contains($"layout(binding = {ShelterUnit}) uniform sampler2D uWxShelter;"),
           "the shelter cache ends in the live test's own ramp, and only a level surface the rain lands on reads it");
-        check.Expect(lit.Contains("float wxWetExp = CxWetOpenFast(vWorld, Ng, wxMapped ? CxWetShelter(wxM, vWorld.z) : wxExp);")
+        check.Expect(lit.Contains("float wxShelFb = wxMapped ? CxWetShelter(wxM, vWorld.z) : 1.0;")
+          && lit.Contains("wxShel = CxWxOpenDrift(vWorld, Ng, wxShelFb, uSnowLook.z > 0.0);")
+          && lit.Contains("wxWetExp = CxWetOpenFast(vWorld, Ng, wxShelFb);")
+          && !ShaderSource.Get("cx_wx_litsplice.glsl").Contains("CxWeatherExposure(")
           && GrassField.EmbeddedFs.Contains("float gOpen = CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), gMapped ? CxWetShelter(gWx, vWorld.z) : 1.0);")
           && GrassField.EmbeddedBladeFs.Contains("CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), bMapped ? CxWetShelter(bWx, vWorld.z) : 1.0)"),
-          "every stage that wets a surface draws ONE boundary, and the area map's texel is only the fallback past the cover window");
+          "every stage that wets or snows a surface draws ONE shelter boundary, and the area map's texel is only the fallback past the cover window");
         check.Expect(lit.Contains("wxWet = max(wxWet, wxBand * wxWetAmt * wxWetExp * uWxRun.x);")
           && lit.Contains("vec4 wxFoot = CxWetMap(vWorld.xy + Ng.xy * CX_WX_FOOT_M);")
           && lit.Contains("* smoothstep(-CX_WX_SHORE * uWxMapP.x, 0.0, wxD) * uWxRun.y;")

@@ -260,6 +260,8 @@ internal static unsafe partial class Weather
         check.Expect(lit.IndexOf("float spec = pbr.x, rough = pbr.y, metal = pbr.z;", StringComparison.Ordinal) < lit.IndexOf("float wxWet = 0.0", StringComparison.Ordinal)
           && lit.IndexOf("float wxWet = 0.0", StringComparison.Ordinal) < lit.IndexOf("vec3 base = albedo * matDiffuse;", StringComparison.Ordinal),
           "the surface splice sits after synthesis and before the lighting reads albedo/rough/spec");
+        check.Expect(!LitSplice.Contains("vec3 Ng =") && LitSplice.Contains("CX_SLOT_NOSHADOW"),
+          "the surface splice keeps the face-flipped geometric normal and rejects no-shadow transition sheets");
         check.Expect(lit.Contains("uniform vec3 uFogSkyColor;") && lit.IndexOf("float sunVis = ", StringComparison.Ordinal) < lit.IndexOf("if (wxSnow > 0.0)\n            {\n                // scatter", StringComparison.Ordinal)
           && lit.IndexOf("vec3 ambient = ", StringComparison.Ordinal) < lit.IndexOf("ambient += wxFill", StringComparison.Ordinal),
           "the snow light block sees the sky colour, the sun visibility and the ambient it adds to");

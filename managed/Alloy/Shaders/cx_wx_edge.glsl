@@ -102,4 +102,16 @@ vec3 CxWxDriftAt(vec3 worldPos)
     if (any(greaterThan(abs(ndc.xy), vec2(1.0)))) return vec3(0.0);
     return textureLod(uWxShelter, ndc.xy * 0.5 + 0.5, 0.0).yzw;
 }
+
+/// Shelter openness (x) and cached wall drift (yzw) in one cover projection and one uWxShelter fetch when
+/// this fragment is the top surface; runs the live disk on slopes/eaves and fetches drift only when exposed
+/// and drift is enabled.
+vec4 CxWxOpenDrift(vec3 worldPos, vec3 N, float fallback, bool wantDrift)
+{
+    vec2 uv;
+    if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0);
+    float open = CxWetOpen(worldPos, N, fallback);
+    vec3 drift = wantDrift && open > 0.001 ? CxWxDriftAt(worldPos) : vec3(0.0);
+    return vec4(open, drift);
+}
 #endif
