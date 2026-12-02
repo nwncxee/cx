@@ -8,12 +8,15 @@ use crate::engine_gen::views::{CClientExoApp, CClientExoAppInternal, CNWCModule}
 use crate::service::HostContext;
 
 pub mod area_settings;
+pub mod camera_drive;
 pub mod client_exit;
 pub mod day_night;
 pub mod hotkey_handshake;
 pub mod hotkey_server_link;
+pub mod light_trace;
 pub mod load_bar;
 pub mod prompt_command;
+pub mod step_guard;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
 ///
