@@ -102,6 +102,30 @@ internal static partial class GroundMist
         s.Stale = true;
     }
 
+    /// <summary>The minimum |Z| share of a visual triangle's normal to count as floor/slope rather than a sheer wall,
+    /// and the vertical tolerance between a column's walkmesh floor and its backing visual mesh, metres.</summary>
+    private const float VisMinUp = 0.35f, VisTol = 1f;
+
+    /// <summary>Take in one tile or static part's rendered visual mesh under <paramref name="world"/> so
+    /// <see cref="PruneFloating"/> can reject floating chasm walkmesh faces that have no visual floor beneath them.</summary>
+    internal static void TakeVisual(MeshDef mesh, Matrix4x4 world)
+    {
+        Vector3[] pos = mesh.Positions;
+        if (pos.Length == 0 || (mesh.Indices.Length < 3 && mesh.Faces.Length == 0)) return;
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        for (int i = 0; i < pos.Length; i++)
+        {
+            Vector3 w = Vector3.Transform(pos[i], world);
+            minX = MathF.Min(minX, w.X);
+            minY = MathF.Min(minY, w.Y);
+            maxX = MathF.Max(maxX, w.X);
+            maxY = MathF.Max(maxY, w.Y);
+        }
+        GroundMistState s = _s;
+        s.Vis.Add(new VisPart(mesh, world, new Vector2(minX, minY), new Vector2(maxX, maxY)));
+        s.Stale = true;
+    }
+
     /// <summary>Centre the field on the player's feet, laying the floor each column takes from the walkmesh.</summary>
     internal static void Follow(Vector3 feet)
     {
@@ -166,7 +190,137 @@ internal static partial class GroundMist
             Raster(s, a, b, c, 1f / det, 2, top, true, Vector2.Zero, true);
         }
         for (int c = 0; c < Side * Side; c++) Fit(s, c);
+        PruneFloating(s);
         ExtendBorder(s);
+    }
+
+    /// <summary>Drop walkmesh columns that sit over visual emptiness (for example, tileset chasms whose AABB leaves
+    /// walkable stone floating in mid-air above a deep visual pit). No-op when no visual meshes were supplied.</summary>
+    private static void PruneFloating(GroundMistState s)
+    {
+        if (s.Vis.Count == 0) return;
+        Array.Clear(s.Backed);
+        foreach (VisPart vp in s.Vis)
+            ScanVisualPart(s, vp);
+
+        if (++s.Stamp == int.MaxValue) { Array.Clear(s.Mark); s.Stamp = 1; }
+        int stamp = s.Stamp;
+        for (int start = 0; start < Side * Side; start++)
+        {
+            if (float.IsNaN(s.Floor[start]) || s.Mark[start] == stamp) continue;
+            int n = 0, head = 0, backed = 0;
+            s.Mark[start] = stamp;
+            s.Queue[n++] = start;
+            while (head < n)
+            {
+                int cur = s.Queue[head++], x = cur % Side, y = cur / Side;
+                if (s.Backed[cur]) backed++;
+                for (int k = 0; k < 4; k++)
+                {
+                    int nx = x + (k == 0 ? -1 : k == 1 ? 1 : 0), ny = y + (k == 2 ? -1 : k == 3 ? 1 : 0);
+                    if ((uint)nx >= Side || (uint)ny >= Side) continue;
+                    int to = ny * Side + nx;
+                    if (s.Mark[to] == stamp || float.IsNaN(s.Floor[to]) || !Linked(s, cur, to)) continue;
+                    s.Mark[to] = stamp;
+                    s.Queue[n++] = to;
+                }
+            }
+            bool dropWhole = backed * 4 < n;
+            for (int i = 0; i < n; i++)
+            {
+                int col = s.Queue[i];
+                if (!dropWhole && s.Backed[col]) continue;
+                ClearColumn(s, col);
+            }
+        }
+    }
+
+    /// <summary>Rasterize one visual part's floor-facing triangles into <see cref="GroundMistState.Backed"/> when its
+    /// world bounds overlap any unbacked floored column.</summary>
+    private static void ScanVisualPart(GroundMistState s, in VisPart vp)
+    {
+        int bx0 = Math.Max((int)MathF.Floor(vp.Min.X) - s.Ox, 0);
+        int bx1 = Math.Min((int)MathF.Ceiling(vp.Max.X) - s.Ox, Side - 1);
+        int by0 = Math.Max((int)MathF.Floor(vp.Min.Y) - s.Oy, 0);
+        int by1 = Math.Min((int)MathF.Ceiling(vp.Max.Y) - s.Oy, Side - 1);
+        if (!NeedsBacking(s, bx0, bx1, by0, by1)) return;
+
+        Vector3[] pos = vp.Mesh.Positions;
+        uint[] ix = vp.Mesh.Indices;
+        if (ix.Length >= 3)
+        {
+            for (int i = 0; i + 2 < ix.Length; i += 3)
+            {
+                uint i0 = ix[i], i1 = ix[i + 1], i2 = ix[i + 2];
+                if (i0 >= (uint)pos.Length || i1 >= (uint)pos.Length || i2 >= (uint)pos.Length) continue;
+                MarkVisualTri(s, Vector3.Transform(pos[i0], vp.World), Vector3.Transform(pos[i1], vp.World),
+                              Vector3.Transform(pos[i2], vp.World));
+            }
+            return;
+        }
+        foreach (FaceDef f in vp.Mesh.Faces)
+        {
+            if ((uint)f.V0 >= (uint)pos.Length || (uint)f.V1 >= (uint)pos.Length || (uint)f.V2 >= (uint)pos.Length) continue;
+            MarkVisualTri(s, Vector3.Transform(pos[f.V0], vp.World), Vector3.Transform(pos[f.V1], vp.World),
+                          Vector3.Transform(pos[f.V2], vp.World));
+        }
+    }
+
+    /// <summary>True when at least one floored column in the clamped rectangle is not yet visually backed.</summary>
+    private static bool NeedsBacking(GroundMistState s, int bx0, int bx1, int by0, int by1)
+    {
+        for (int y = by0; y <= by1; y++)
+            for (int x = bx0; x <= bx1; x++)
+            {
+                int c = y * Side + x;
+                if (!s.Backed[c] && !float.IsNaN(s.Floor[c])) return true;
+            }
+        return false;
+    }
+
+    /// <summary>Mark every floored column under non-sheer visual triangle a, b, c whose floor lies within
+    /// <see cref="VisTol"/> of the triangle (or below an overhead water surface when the column is wet).</summary>
+    private static void MarkVisualTri(GroundMistState s, Vector3 a, Vector3 b, Vector3 c)
+    {
+        Vector3 up = Vector3.Cross(b - a, c - a);
+        float len = up.Length();
+        if (len < 1e-8f || MathF.Abs(up.Z) < VisMinUp * len) return;
+        float det = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+        if (MathF.Abs(det) < 1e-8f) return;
+        float inv = 1f / det;
+        int x0 = Math.Max((int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)) - s.Ox), 0);
+        int x1 = Math.Min((int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)) - s.Ox), Side - 1);
+        int y0 = Math.Max((int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) - s.Oy), 0);
+        int y1 = Math.Min((int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) - s.Oy), Side - 1);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                int at = y * Side + x;
+                if (s.Backed[at]) continue;
+                float floor = s.Floor[at];
+                if (float.IsNaN(floor)) continue;
+                float px = s.Ox + x + 0.5f - a.X, py = s.Oy + y + 0.5f - a.Y;
+                float u = (px * (c.Y - a.Y) - (c.X - a.X) * py) * inv;
+                float v = ((b.X - a.X) * py - px * (b.Y - a.Y)) * inv;
+                const float Edge = -1e-4f;
+                if (u < Edge || v < Edge || u + v > 1f - Edge) continue;
+                float z = a.Z + u * (b.Z - a.Z) + v * (c.Z - a.Z);
+                if (MathF.Abs(z - floor) <= VisTol || (s.Wet[at] && z >= floor - VisTol)) s.Backed[at] = true;
+            }
+    }
+
+    /// <summary>Clear one pruned column and its four half-metre quarters back to unfloored.</summary>
+    private static void ClearColumn(GroundMistState s, int c)
+    {
+        s.Floor[c] = float.NaN;
+        s.Wet[c] = false;
+        s.Gx[c] = 0f;
+        s.Gy[c] = 0f;
+        int fx = c % Side * 2, fy = c / Side * 2;
+        s.Fine[fy, fx] = float.NaN;
+        s.Fine[fy, fx + 1] = float.NaN;
+        s.Fine[fy + 1, fx] = float.NaN;
+        s.Fine[fy + 1, fx + 1] = float.NaN;
     }
 
     /// <summary>Extend open perimeter floor columns straight outward into non-blank border tiles beyond the area grid,
@@ -749,6 +903,12 @@ internal sealed class GroundMistState
     /// <summary>The area's floor faces and its water's surface faces, in world space.</summary>
     public readonly List<MistFace> Tri = new(1024), Pool = new(256);
 
+    /// <summary>Rendered visual tile/static meshes with world-XY bounds, used to verify walkmesh floors.</summary>
+    public readonly List<VisPart> Vis = new(256);
+
+    /// <summary>Per column, whether a visual mesh backs its walkmesh floor.</summary>
+    public readonly bool[] Backed = new bool[GroundMist.Side * GroundMist.Side];
+
     /// <summary>Per scene part, whether its water was taken in; and the frame the parts were last looked over for water.</summary>
     public readonly bool[] Watered = new bool[SceneDb.MaxParts];
     public int WaterSeq = int.MinValue;
@@ -835,3 +995,6 @@ internal sealed class GroundMistState
 
 /// <summary>One floor face of the walkmesh, its three corners in world space, and whether it is open water.</summary>
 internal readonly record struct MistFace(Vector3 A, Vector3 B, Vector3 C, bool Wet);
+
+/// <summary>One rendered visual mesh part and its cached world-space XY bounds.</summary>
+internal readonly record struct VisPart(MeshDef Mesh, Matrix4x4 World, Vector2 Min, Vector2 Max);

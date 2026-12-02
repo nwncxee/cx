@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Framework;
 using static CX.Alloy.AirFixture;
 using static CX.Alloy.MistFixture;
@@ -25,6 +26,7 @@ internal static class AirWindCraftApprovedExamples
         InteriorWallAndVoidContainment(check);
         InteriorVolumetricFogAndReactiveContracts(check);
         SteepSlopeAndSheerCliffStability(check);
+        FloatingChasmWalkmeshPruned(check);
         AreaBorderContinuation(check);
         WiderTallerContinuousParticleCoverage(check);
         AllFiveParticleKinds(check);
@@ -203,6 +205,102 @@ internal static class AirWindCraftApprovedExamples
         float cornerOverCliff = f.At(new Vector3(0.35f, 0.1f, 0.55f), 0f).Dust;
         check.Expect(cornerAbove == 0f && cornerOn > 0f && cornerOverCliff == 0f,
             $"unjoined 60-deg ledge corner lays 0 dust at 0.55 m above plateau ({cornerAbove:F4}) and over sheer cliff ({cornerOverCliff:F4}) while plateau holds dust ({cornerOn:F4})");
+    }
+
+    private static void FloatingChasmWalkmeshPruned(Checker check)
+    {
+        // Case 1: Ledge x in [-10, -2] at Z=0, Nonwalk rim [-2, -1], and floating chasm island x in [-1, 8] at Z=0
+        // sitting 7.5 m above a visual pit at Z=-7.5, with one sloping chasm rock wall crossing Z=0 along [7, 8].
+        List<Tile> tiles = Ground(20f, 1f, (_, _) => 0f,
+            (x, _) => x >= -2f && x < -1f ? Nonwalk : x <= 8f ? Stone : Nonwalk);
+        GroundMist.Reset();
+        foreach (Tile t in tiles) GroundMist.TakeWalk(t.Mesh, t.World);
+        var visPos = new List<Vector3>();
+        var visIdx = new List<uint>();
+        AddVisQuad(visPos, visIdx, new(-20f, -20f, 0f), new(-2f, -20f, 0f), new(-2f, 20f, 0f), new(-20f, 20f, 0f));
+        AddVisQuad(visPos, visIdx, new(-2f, -20f, -7.5f), new(20f, -20f, -7.5f), new(20f, 20f, -7.5f), new(-2f, 20f, -7.5f));
+        AddVisQuad(visPos, visIdx, new(7f, -20f, -2f), new(8f, -20f, 1f), new(8f, 20f, 1f), new(7f, 20f, -2f));
+        GroundMist.TakeVisual(new MeshDef { Positions = visPos.ToArray(), Indices = visIdx.ToArray() }, Matrix4x4.Identity);
+        GroundMist.Follow(new Vector3(-5f, 0.5f, 0f));
+        GroundMist.AreaFog(false, 0f);
+        AirScene.Enter(Crypt, night: false, indoors: true);
+        Go(3f, Vector2.Zero);
+
+        float ledgeFloor = GroundMist.FloorAt(-5.5f, 0.5f);
+        float chasmCenter = GroundMist.FloorAt(2.5f, 0.5f);
+        float chasmRimWall = GroundMist.FloorAt(7.5f, 0.5f);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var field = new AirDustMarch.Field(Sent, 0f);
+        float ledgeDust = field.At(new Vector3(-5.5f, 0.5f, 0.1f), -1f).Dust;
+        float chasmDust = field.At(new Vector3(2.5f, 0.5f, 0.1f), -1f).Dust;
+        float wallGrazeDust = field.At(new Vector3(7.5f, 0.5f, 0.1f), -1f).Dust;
+        check.Expect(ledgeFloor == 0f && float.IsNaN(chasmCenter) && float.IsNaN(chasmRimWall)
+                  && ledgeDust > 0f && chasmDust == 0f && wallGrazeDust == 0f,
+            $"floating chasm walkmesh & grazed rock wall pruned (ledge={ledgeFloor}/{ledgeDust:F4}, center={chasmCenter}/{chasmDust:F4}, rim={chasmRimWall}/{wallGrazeDust:F4})");
+
+        // Case 2: Visually-backed 60-deg ramp and deep water bed under overhead water surface keep their floors.
+        float rise = MathF.Sqrt(3f);
+        float toeX = -4f / rise;
+        List<Tile> rampAndPool = Ground(20f, 1f, (x, _) => x < 0f ? MathF.Max(-4f, rise * x) : -1.5f,
+            (x, _) => x < 0f ? Stone : MistFixture.Water);
+        GroundMist.Reset();
+        foreach (Tile t in rampAndPool) GroundMist.TakeWalk(t.Mesh, t.World);
+        var rpPos = new List<Vector3>();
+        var rpIdx = new List<uint>();
+        AddVisQuad(rpPos, rpIdx, new(-20f, -20f, -4f), new(toeX, -20f, -4f), new(toeX, 20f, -4f), new(-20f, 20f, -4f));
+        AddVisQuad(rpPos, rpIdx, new(toeX, -20f, -4f), new(0f, -20f, 0f), new(0f, 20f, 0f), new(toeX, 20f, -4f));
+        AddVisQuad(rpPos, rpIdx, new(0f, -20f, 0f), new(20f, -20f, 0f), new(20f, 20f, 0f), new(0f, 20f, 0f));
+        GroundMist.TakeVisual(new MeshDef { Positions = rpPos.ToArray(), Indices = rpIdx.ToArray() }, Matrix4x4.Identity);
+        GroundMist.Follow(new Vector3(0f, 0.5f, 0f));
+        float rampFloor = GroundMist.FloorAt(-1.5f, 0.5f);
+        float bedFloor = GroundMist.FloorAt(3.5f, 0.5f);
+        check.Expect(!float.IsNaN(rampFloor) && bedFloor == -1.5f,
+            $"visually-backed 60-deg ramp ({rampFloor:F2}) and water bed under water plane ({bedFloor:F2}) keep their floors");
+
+        // Case 3: Live SceneDb visual part scan (GroundMist.Frame) prunes unbacked chasm tiles end-to-end.
+        try
+        {
+            DbId scene = HitTestCheck.Fixture.NewScene();
+            foreach (Tile t in tiles)
+            {
+                DbId wo = HitTestCheck.Fixture.Obj(scene, "chasmwok", 0, true, ObjFlag.Static, t.Mesh);
+                int wp = SceneDb.ObjPartFirst[wo.Index];
+                SceneDb.PartKindOf[wp] = PartKind.Aabb;
+                SceneDb.PartMeshDef[wp] = t.Mesh;
+                SceneDb.PartWorld[wp] = t.World;
+            }
+            var liveVisMesh = new MeshDef { Positions = visPos.ToArray(), Indices = visIdx.ToArray() };
+            DbId vo = HitTestCheck.Fixture.Obj(scene, "chasmvis", 0, true, ObjFlag.Tile | ObjFlag.Static, liveVisMesh);
+            int vp = SceneDb.ObjPartFirst[vo.Index];
+            SceneDb.PartKindOf[vp] = PartKind.Mesh;
+            SceneDb.PartMerged[vp] = false;
+            SceneDb.PartMtl[vp] = new PartMaterial { Render = true, Beaming = false };
+            SceneDb.PartMeshDef[vp] = liveVisMesh;
+            SceneDb.PartWorld[vp] = Matrix4x4.Identity;
+            SceneDb.ObjVisible[vo.Index] = true;
+
+            GroundMist.Reset();
+            GroundMist.Frame(scene, 1, new Vector3(-5f, 0.5f, 0f), false, 0f, Frame, Vector2.Zero, interior: true);
+            float liveLedge = GroundMist.FloorAt(-5.5f, 0.5f);
+            float liveChasm = GroundMist.FloorAt(2.5f, 0.5f);
+            check.Expect(liveLedge == 0f && float.IsNaN(liveChasm),
+                $"live SceneDb Frame scan keeps backed ledge ({liveLedge}) and prunes unbacked chasm ({liveChasm})");
+        }
+        finally
+        {
+            HitTestCheck.Fixture.Tear();
+            GroundMist.Reset();
+            AirScene.Reset();
+        }
+
+        static void AddVisQuad(List<Vector3> pos, List<uint> idx, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            uint v = (uint)pos.Count;
+            pos.Add(a); pos.Add(b); pos.Add(c); pos.Add(d);
+            idx.Add(v); idx.Add(v + 1); idx.Add(v + 2);
+            idx.Add(v); idx.Add(v + 2); idx.Add(v + 3);
+        }
     }
 
     private static void AreaBorderContinuation(Checker check)

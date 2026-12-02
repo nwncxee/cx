@@ -38,6 +38,7 @@ internal static partial class GroundMist
         {
             if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p]) continue;
             if (WalkMeshHas(p, scene)) TakeWalk(SceneDb.PartMeshDef[p]!, SceneDb.PartWorld[p]);
+            else if (VisualMeshHas(p, scene)) TakeVisual(SceneDb.PartMeshDef[p]!, SceneDb.PartWorld[p]);
         }
         s.Walked = high;
         if (frame - s.WaterSeq >= WaterEvery || frame < s.WaterSeq) { s.WaterSeq = frame; TakeLiveWater(scene, high); }
@@ -58,6 +59,24 @@ internal static partial class GroundMist
         if (!SceneDb.Objects.Valid(obj)) return false;
         int o = obj.Index;
         return (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != 0 && SceneDb.ObjScene[o].Value == scene.Value;
+    }
+
+    /// <summary>True when part <paramref name="p"/> carries a rendered visual mesh belonging to a tile or static
+    /// object in <paramref name="scene"/> (excluding skyboxes, merged stubs, non-rendering helpers, and beams).</summary>
+    private static bool VisualMeshHas(int p, DbId scene)
+    {
+        if (SceneDb.PartMerged[p]) return false;
+        PartKind k = SceneDb.PartKindOf[p];
+        if (k != PartKind.Mesh && k != PartKind.AnimMesh) return false;
+        if (!SceneDb.PartMtl[p].Render || SceneDb.PartMtl[p].Beaming) return false;
+        MeshDef? m = SceneDb.PartMeshDef[p];
+        if (m == null || m.Positions.Length == 0 || (m.Indices.Length < 3 && m.Faces.Length == 0)) return false;
+        DbId obj = SceneDb.PartObj[p];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        int o = obj.Index;
+        if (!SceneDb.ObjVisible[o] || SceneDb.ObjScene[o].Value != scene.Value) return false;
+        ObjFlag flags = SceneDb.ObjFlags[o];
+        return (flags & (ObjFlag.Tile | ObjFlag.Static)) != 0 && (flags & ObjFlag.Sky) == 0;
     }
 
     /// <summary>Update border-continuation bounds and immediate blank-ring masks whenever the scene's tile table or
