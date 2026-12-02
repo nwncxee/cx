@@ -30,6 +30,7 @@ internal static partial class AirScene
         LayRest(s);
         if (s.Columns == AirLayer.Haze)
             for (int t = 0; t < s.Leaves.Trunks; t++) Haze(s, s.Leaves.TrunkAt[t], false);
+        ExtendHaze(s, false);
         if (s.Wets) LayMistRest(s);
         for (int c = 0; c < s.Floor.Length; c++)
         {

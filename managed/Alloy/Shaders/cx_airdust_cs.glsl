@@ -102,10 +102,15 @@ float CxAirProfile(float h, float hz, float top)
     return hz > 1e-4 ? CxAirDustSpan(h, hz, top) : CxAirDust(h, top);
 }
 
-vec2 CxAirLayer(vec4 cell, vec4 plane, vec2 centre, float w, vec3 p, float hz, float end, vec2 tops)
+vec2 CxAirLayer(vec4 cell, vec4 plane, vec2 centre, float w, vec3 p, float hz, float end, vec2 tops, float zRef)
 {
-    if (w <= 0.0 || end < cell.x - CX_AIR_DROP) return vec2(0.0);
-    float h = p.z - (cell.x + dot(plane.xy, p.xy - centre));
+    if (w <= 0.0 || cell.x < CX_AIR_WALL || end < cell.x - CX_AIR_DROP) return vec2(0.0);
+    vec2 d = p.xy - centre;
+    float zCap = cell.x + dot(plane.xy, clamp(d, vec2(-0.5), vec2(0.5)));
+    float z = zRef >= CX_AIR_WALL
+        ? clamp(cell.x + dot(plane.xy, d), min(zCap, zRef), max(zCap, zRef))
+        : zCap;
+    float h = p.z - z;
     return w * vec2(cell.z * CxAirProfile(h, hz, cell.w * tops.x), cell.y * CxAirProfile(h, hz, uAirSlab.w * tops.y));
 }
 
@@ -166,6 +171,8 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     float floored = CxAirFloored(c00, w.x) + CxAirFloored(c10, w.y) + CxAirFloored(c01, w.z) + CxAirFloored(c11, w.w);
     if (floored <= 0.0) return vec2(0.0);
 
+    float maxFloor = max(max(c00.x, c10.x), max(c01.x, c11.x));
+    float maxTop = max(max(max(c00.w, c10.w), max(c01.w, c11.w)), uAirSlab.w);
     float hz00 = 0.5 * abs(dir.z - dot(p00.xy, dir.xy)) * dl;
     float hz10 = 0.5 * abs(dir.z - dot(p10.xy, dir.xy)) * dl;
     float hz01 = 0.5 * abs(dir.z - dot(p01.xy, dir.xy)) * dl;
@@ -173,10 +180,9 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     float maxHz = max(max(hz00, hz10), max(hz01, hz11));
     float maxTilt = max(max(abs(p00.x) + abs(p00.y), abs(p10.x) + abs(p10.y)),
                         max(abs(p01.x) + abs(p01.y), abs(p11.x) + abs(p11.y)));
-    float maxFloor = max(max(c00.x, c10.x), max(c01.x, c11.x));
-    float maxTop = max(max(max(c00.w, c10.w), max(c01.w, c11.w)), uAirSlab.w);
-    if (p.z - maxHz >= maxFloor + maxTop + maxTilt) return vec2(0.0);
-    if (p.z + maxHz <= minFloor - maxTilt) return vec2(0.0);
+    float pad = 0.5 * maxTilt;
+    if (p.z - maxHz >= maxFloor + maxTop + pad) return vec2(0.0);
+    if (p.z + maxHz <= minFloor - pad) return vec2(0.0);
     if (allowSplit && (maxTilt > 0.8 || !(jx0 && jx1 && jy0 && jy1)))
     {
         needSplit = true;
@@ -201,10 +207,17 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
 
     vec2 tops = vec2(mix(0.85, 1.0, fade) * (1.0 - 0.25 * CX_AIR_VARY * n.y), mix(CX_AIR_LOW, 1.0, fade) * (1.0 - CX_AIR_VARY * n.x));
     vec2 o = uAirHead.xy + vec2(c) + 0.5;
-    vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz00, end, tops)
-             + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz10, end, tops)
-             + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz01, end, tops)
-             + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz11, end, tops);
+    vec4 hC = f.y < 0.5 ? (f.x < 0.5 ? c00 : c10) : (f.x < 0.5 ? c01 : c11);
+    vec4 hP = f.y < 0.5 ? (f.x < 0.5 ? p00 : p10) : (f.x < 0.5 ? p01 : p11);
+    vec2 hO = o + vec2(f.x < 0.5 ? 0.0 : 1.0, f.y < 0.5 ? 0.0 : 1.0);
+    float hW = f.y < 0.5 ? (f.x < 0.5 ? w.x : w.y) : (f.x < 0.5 ? w.z : w.w);
+    float zRef = (hW > 0.0 && hC.x >= CX_AIR_WALL && end >= hC.x - CX_AIR_DROP)
+        ? hC.x + dot(hP.xy, clamp(p.xy - hO, vec2(-0.5), vec2(0.5)))
+        : -1e9;
+    vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz00, end, tops, zRef)
+             + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz10, end, tops, zRef)
+             + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz01, end, tops, zRef)
+             + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz11, end, tops, zRef);
 
     float scale = fade / floored;
     float dustD = air.x * scale * max(1.0 + CX_AIR_DUST_LUMP * (2.0 * n.x - 1.0), 0.15);

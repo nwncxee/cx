@@ -78,6 +78,10 @@ internal static partial class GroundMist
     /// surface the mist lies on.</summary>
     private const float Level = 0.9f;
 
+    /// <summary>The steepest a water face is taken to climb squared, metres a metre, matching <see cref="Level"/>:
+    /// a waterfall or chasm drop-off tagged as water or deep water is a wall, not a floor the mist lies on.</summary>
+    private const float WaterMaxSlopeSq = (1f - Level * Level) / (Level * Level);
+
     /// <summary>Take in one tile part's water surface under <paramref name="world"/>: its near-level faces, which lift
     /// the floor of each column whose own floor lies below them, so mist lies on a pool rather than its bed.</summary>
     internal static void TakeWater(MeshDef mesh, Matrix4x4 world)
@@ -150,7 +154,7 @@ internal static partial class GroundMist
             float det = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
             if (MathF.Abs(det) < 1e-8f) continue;
             float inv = 1f / det;
-            if (!TrySlope(a, b, c, inv, out Vector2 slope)) continue;
+            if (!TrySlope(a, b, c, inv, water, out Vector2 slope)) continue;
             Raster(s, a, b, c, inv, 1, top, water, slope);
             Raster(s, a, b, c, inv, 2, top, water, slope);
         }
@@ -162,6 +166,50 @@ internal static partial class GroundMist
             Raster(s, a, b, c, 1f / det, 2, top, true, Vector2.Zero, true);
         }
         for (int c = 0; c < Side * Side; c++) Fit(s, c);
+        ExtendBorder(s);
+    }
+
+    /// <summary>Extend open perimeter floor columns straight outward into non-blank border tiles beyond the area grid,
+    /// mirroring the engine's strip-replayed border terrain while leaving walled edges and blank border cells unfloored.</summary>
+    private static void ExtendBorder(GroundMistState s)
+    {
+        int aw = s.AreaW, ah = s.AreaH;
+        if (aw <= 0 || ah <= 0) return;
+        const int tileM = (int)TileBuild.TileSize;
+        int gw = aw / tileM, gh = ah / tileM;
+        for (int y = 0; y < Side; y++)
+            for (int x = 0; x < Side; x++)
+            {
+                int wx = s.Ox + x, wy = s.Oy + y;
+                bool outX = wx < 0 || wx >= aw, outY = wy < 0 || wy >= ah;
+                if (!outX && !outY) continue;
+                int c = y * Side + x;
+                if (!float.IsNaN(s.Floor[c])) continue;
+                int bx = wx < 0 ? -1 : wx >= aw ? gw : wx / tileM;
+                int by = wy < 0 ? -1 : wy >= ah ? gh : wy / tileM;
+                if ((uint)(by + 1) < (uint)s.BlankRing.Length && (uint)(bx + 1) < 64u
+                    && ((s.BlankRing[by + 1] >> (bx + 1)) & 1UL) != 0) continue;
+                int cx = outX ? (wx < 0 ? 0 : aw - 1) : wx;
+                int cy = outY ? (wy < 0 ? 0 : ah - 1) : wy;
+                int lx = cx - s.Ox, ly = cy - s.Oy;
+                if ((uint)lx >= Side || (uint)ly >= Side) continue;
+                int src = ly * Side + lx;
+                float sf = s.Floor[src];
+                if (float.IsNaN(sf)) continue;
+                int dx = wx < 0 ? -1 : wx >= aw ? 1 : 0;
+                int dy = wy < 0 ? -1 : wy >= ah ? 1 : 0;
+                float z = sf + 0.5f * (dx * s.Gx[src] + dy * s.Gy[src]);
+                float gx = outX ? 0f : s.Gx[src], gy = outY ? 0f : s.Gy[src];
+                s.Floor[c] = z;
+                s.Gx[c] = gx;
+                s.Gy[c] = gy;
+                s.Wet[c] = s.Wet[src];
+                int fx = x * 2, fy = y * 2;
+                s.Fine[fy, fx] = z - 0.25f * gx - 0.25f * gy;
+                s.Fine[fy, fx + 1] = z + 0.25f * gx - 0.25f * gy;
+                s.Fine[fy + 1, fx] = z - 0.25f * gx + 0.25f * gy;
+                s.Fine[fy + 1, fx + 1] = z + 0.25f * gx + 0.25f * gy;
+            }
     }
 
     /// <summary>Raise each column (<paramref name="per"/> 1) or half-metre cell (2) whose centre face a, b, c lies over
@@ -200,14 +248,30 @@ internal static partial class GroundMist
 
     /// <summary>Fit column <paramref name="c"/>'s plane to the floors over its four quarters when all four are ground
     /// within <see cref="MaxStep"/> of its own: a flight of steps narrower than a column then climbs as the ramp it
-    /// walks as. Otherwise the plane is the face over its centre.</summary>
+    /// walks as. Otherwise clamp the single-face slope to twice the largest surviving quarter deviation (at most
+    /// <see cref="MaxStep"/>) so a cliff-edge sliver cannot shoot above the plateau.</summary>
     private static void Fit(GroundMistState s, int c)
     {
         float f = s.Floor[c];
         if (float.IsNaN(f)) return;
         int x = c % Side * 2, y = c / Side * 2;
         float q00 = s.Fine[y, x], q10 = s.Fine[y, x + 1], q01 = s.Fine[y + 1, x], q11 = s.Fine[y + 1, x + 1];
-        if (!(MathF.Abs(q00 - f) <= MaxStep && MathF.Abs(q10 - f) <= MaxStep && MathF.Abs(q01 - f) <= MaxStep && MathF.Abs(q11 - f) <= MaxStep)) return;
+        if (!(MathF.Abs(q00 - f) <= MaxStep && MathF.Abs(q10 - f) <= MaxStep && MathF.Abs(q01 - f) <= MaxStep && MathF.Abs(q11 - f) <= MaxStep))
+        {
+            float maxDev = 0f;
+            if (MathF.Abs(q00 - f) <= MaxStep) maxDev = MathF.Max(maxDev, MathF.Abs(q00 - f));
+            if (MathF.Abs(q10 - f) <= MaxStep) maxDev = MathF.Max(maxDev, MathF.Abs(q10 - f));
+            if (MathF.Abs(q01 - f) <= MaxStep) maxDev = MathF.Max(maxDev, MathF.Abs(q01 - f));
+            if (MathF.Abs(q11 - f) <= MaxStep) maxDev = MathF.Max(maxDev, MathF.Abs(q11 - f));
+            float rise = 0.5f * (MathF.Abs(s.Gx[c]) + MathF.Abs(s.Gy[c]));
+            float cap = MathF.Min(2f * maxDev, MaxStep);
+            if (rise > cap)
+            {
+                float k = cap > 0f ? cap / rise : 0f;
+                (s.Gx[c], s.Gy[c]) = (s.Gx[c] * k, s.Gy[c] * k);
+            }
+            return;
+        }
         s.Floor[c] = 0.25f * (q00 + q10 + q01 + q11);
         var g = new Vector2(q10 + q11 - q00 - q01, q01 + q11 - q00 - q10);
         float len = g.Length();
@@ -215,12 +279,12 @@ internal static partial class GroundMist
     }
 
     /// <summary>How face a, b, c climbs along x and y, metres a metre; false when steeper than <see cref="MaxSlope"/>
-    /// (a sheer cliff or wall's foot, not ground). <paramref name="inv"/> is one over its doubled area across the ground.</summary>
-    private static bool TrySlope(Vector3 a, Vector3 b, Vector3 c, float inv, out Vector2 slope)
+    /// (or past the level limit on water/deep-water chasm banks). <paramref name="inv"/> is one over its doubled area across the ground.</summary>
+    private static bool TrySlope(Vector3 a, Vector3 b, Vector3 c, float inv, bool water, out Vector2 slope)
     {
         slope = new Vector2(((b.Z - a.Z) * (c.Y - a.Y) - (c.Z - a.Z) * (b.Y - a.Y)) * inv,
                             ((c.Z - a.Z) * (b.X - a.X) - (b.Z - a.Z) * (c.X - a.X)) * inv);
-        return slope.LengthSquared() <= MaxSlope * MaxSlope;
+        return slope.LengthSquared() <= (water ? WaterMaxSlopeSq : MaxSlope * MaxSlope);
     }
 
     /// <summary>The farthest from its floor's edge a column is told it lies, metres: past it the air shows whole.</summary>
@@ -650,6 +714,14 @@ internal static partial class GroundMist
         return s.Laid;
     }
 
+    /// <summary>Interior area extent in whole metres when border floor extension is active; false when unextended.</summary>
+    internal static bool AreaBounds(out int width, out int height)
+    {
+        GroundMistState s = _s;
+        (width, height) = (s.AreaW, s.AreaH);
+        return width > 0 && height > 0;
+    }
+
     /// <summary>Does the field hold mist this frame: the air on and an area that lays some? It marks the packed field as
     /// showing and fills each column's mist depth there.</summary>
     internal static bool Shows() => AirScene.On() && _s.Any;
@@ -752,6 +824,13 @@ internal sealed class GroundMistState
     public int[] Queue = new int[GroundMist.Side * GroundMist.Side];
     public int[] Mark = new int[GroundMist.Side * GroundMist.Side];
     public int Reached, Stamp;
+
+    /// <summary>Interior area extent in whole metres (0 when no border extension applies), last tile table high-water
+    /// and interior flag checked, and immediate border-ring blank tile mask (bit gx+1 of row gy+1).</summary>
+    public int AreaW, AreaH;
+    public int BorderTilesHigh = -1;
+    public bool BorderInterior;
+    public readonly ulong[] BlankRing = new ulong[FogVolume.MaskEdge + 2];
 }
 
 /// <summary>One floor face of the walkmesh, its three corners in world space, and whether it is open water.</summary>

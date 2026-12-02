@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Alloy.Db;
 using CX.Framework;
 using static CX.Alloy.AirFixture;
 using static CX.Alloy.MistFixture;
@@ -24,6 +25,7 @@ internal static class AirWindCraftApprovedExamples
         InteriorWallAndVoidContainment(check);
         InteriorVolumetricFogAndReactiveContracts(check);
         SteepSlopeAndSheerCliffStability(check);
+        AreaBorderContinuation(check);
         WiderTallerContinuousParticleCoverage(check);
         AllFiveParticleKinds(check);
         RibbonsSlopeAndWalls(check);
@@ -141,26 +143,26 @@ internal static class AirWindCraftApprovedExamples
     private static void SteepSlopeAndSheerCliffStability(Checker check)
     {
         float rise = MathF.Sqrt(3f);
-        List<Tile> ridge = Ground(40f, 1f, (x, _) => MathF.Max(-10f, -rise * MathF.Abs(x)), (_, _) => MistFixture.Water);
-        Enter(City, ridge, 10f, night: true);
-        Go(Gather, Vector2.Zero);
+        List<Tile> ridge = Ground(40f, 1f, (x, _) => MathF.Max(-10f, -rise * MathF.Abs(x)), (_, _) => Stone);
+        Enter(Crypt, ridge, 10f, night: false);
+        Go(3f, Vector2.Zero);
         int gen = int.MinValue;
         GroundMist.Pack(ref gen, Sent);
         var f = new AirDustMarch.Field(Sent, 0f);
-        var nightLight = new AirDustMarch.Shine(new Vector3(0.02f, 0.02f, 0.03f), new Vector3(0.05f, 0.06f, 0.1f));
+        var cryptLight = new AirDustMarch.Shine(new Vector3(0.03f, 0.03f, 0.04f), Vector3.Zero);
         var eye = new Vector3(-24f, 0.5f, -1.5f);
-        float k0 = f.March(eye, new Vector3(36f, 0.5f, -0.5f), nightLight, ReadOnlySpan<AirDustMarch.Point>.Empty, 0f).Keep;
-        float k1 = f.March(eye, new Vector3(36f, 0.5f, -0.5f), nightLight, ReadOnlySpan<AirDustMarch.Point>.Empty, 0.5f).Keep;
+        float k0 = f.March(eye, new Vector3(36f, 0.5f, -0.5f), cryptLight, ReadOnlySpan<AirDustMarch.Point>.Empty, 0f).Keep;
+        float k1 = f.March(eye, new Vector3(36f, 0.5f, -0.5f), cryptLight, ReadOnlySpan<AirDustMarch.Point>.Empty, 0.5f).Keep;
         float lo = 1f, maxStep = 0f, prev = float.NaN;
         for (float z = -1.5f; z <= 2.5f + 1e-3f; z += 0.2f)
         {
-            float keep = f.March(eye, new Vector3(36f, 0.5f, z), nightLight, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+            float keep = f.March(eye, new Vector3(36f, 0.5f, z), cryptLight, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
             lo = MathF.Min(lo, keep);
             if (!float.IsNaN(prev)) maxStep = MathF.Max(maxStep, MathF.Abs(keep - prev));
             prev = keep;
         }
         check.Expect(lo < 1f && MathF.Abs(k0 - k1) < 1e-6f && maxStep <= 0.05f,
-            $"60-deg ridge grazing sweep shows mist (min keep {lo:P1}), zero jitter spread ({MathF.Abs(k0 - k1):E1}), and smooth angle steps (max {maxStep:P2})");
+            $"60-deg ridge grazing sweep shows dust (min keep {lo:P1}), zero jitter spread ({MathF.Abs(k0 - k1):E1}), and smooth angle steps (max {maxStep:P2})");
 
         List<Tile> sheer = Ground(20f, 1f, (x, _) => x <= 5f ? 0f : x >= 6f ? -12f : -12f * (x - 5f), (_, _) => Stone);
         Lay(sheer, Vector3.Zero, false, 0f);
@@ -169,6 +171,124 @@ internal static class AirWindCraftApprovedExamples
         float chasm = GroundMist.FloorAt(6.5f, 0.5f);
         check.Expect(plateau == 0f && float.IsNaN(wall) && chasm == -12f,
             $"sheer >76-deg cliff face produces NaN floor ({wall}) while plateau ({plateau}) and chasm ({chasm}) remain floored");
+
+        List<Tile> deepChasm = Ground(20f, 1f, (x, _) => x <= 4f ? 1f : x >= 5f ? -2.4f : 1f - 3.4f * (x - 4f),
+            (x, _) => x <= 4f ? Stone : DeepWater);
+        Lay(deepChasm, new Vector3(0f, 0f, 1f), false, 0f);
+        float topFloor = GroundMist.FloorAt(3.5f, 0.5f);
+        float bankFloor = GroundMist.FloorAt(4.5f, 0.5f);
+        float pitFloor = GroundMist.FloorAt(5.5f, 0.5f);
+        check.Expect(topFloor == 1f && float.IsNaN(bankFloor) && pitFloor == -2.4f,
+            $"steep DeepWater chasm wall is skipped ({bankFloor}) while stone ledge ({topFloor}) and flat DeepWater bottom ({pitFloor}) floor normally");
+
+        List<Tile> lip = Ground(40f, 1f, (x, _) => x < 0f ? rise * x : 0f, (_, _) => Stone);
+        Enter(Crypt, lip, 0f, night: false);
+        Go(3f, Vector2.Zero);
+        gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        f = new AirDustMarch.Field(Sent, 0f);
+        float joinedAbove = f.At(new Vector3(0.35f, 0.5f, 0.55f), 0f).Dust;
+        float joinedOn = f.At(new Vector3(0.35f, 0.5f, 0.1f), 0f).Dust;
+        check.Expect(joinedAbove == 0f && joinedOn > 0f,
+            $"convex 60-deg lip lays 0 dust at 0.55 m above plateau ({joinedAbove:F4}) while plateau surface holds dust ({joinedOn:F4})");
+
+        List<Tile> corner = Ground(40f, 1f, (x, y) => y >= 1f ? -5f : (x < 0f ? rise * x : 0f), (_, _) => Stone);
+        Enter(Crypt, corner, 0f, night: false);
+        Go(3f, Vector2.Zero);
+        gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        f = new AirDustMarch.Field(Sent, 0f);
+        float cornerAbove = f.At(new Vector3(0.35f, -0.45f, 0.55f), 0f).Dust;
+        float cornerOn = f.At(new Vector3(0.35f, -0.45f, 0.1f), 0f).Dust;
+        float cornerOverCliff = f.At(new Vector3(0.35f, 0.1f, 0.55f), 0f).Dust;
+        check.Expect(cornerAbove == 0f && cornerOn > 0f && cornerOverCliff == 0f,
+            $"unjoined 60-deg ledge corner lays 0 dust at 0.55 m above plateau ({cornerAbove:F4}) and over sheer cliff ({cornerOverCliff:F4}) while plateau holds dust ({cornerOn:F4})");
+    }
+
+    private static void AreaBorderContinuation(Checker check)
+    {
+        var allocatedTiles = new List<DbId>();
+        try
+        {
+            DbId scene = HitTestCheck.Fixture.NewScene();
+            for (int ty = 0; ty < 2; ty++)
+                for (int tx = 0; tx < 2; tx++)
+                    allocatedTiles.Add(AllocTile(scene, tx, ty, border: false, blank: false));
+            DbId borderTile = AllocTile(scene, 2, 0, border: true, blank: false);
+            allocatedTiles.Add(borderTile);
+
+            List<Tile> interiorTiles = Ground(10f, 1f, (_, _) => 0f,
+                (_, y) => y < -5f ? Nonwalk : y < 2f ? Stone : MistFixture.Water);
+            Matrix4x4 shift = Matrix4x4.CreateTranslation(10f, 10f, 0f);
+            foreach (Tile t in interiorTiles)
+            {
+                Matrix4x4 world = t.World * shift;
+                DbId o = HitTestCheck.Fixture.Obj(scene, "mistwok", 0, true, ObjFlag.Static, t.Mesh);
+                int p = SceneDb.ObjPartFirst[o.Index];
+                SceneDb.PartKindOf[p] = PartKind.Aabb;
+                SceneDb.PartMeshDef[p] = t.Mesh;
+                SceneDb.PartWorld[p] = world;
+            }
+
+            GroundMist.Reset();
+            GroundMist.Frame(scene, 1, new Vector3(15f, 10f, 0f), false, 0f, Frame, Vector2.Zero, interior: true);
+            float borderStone = GroundMist.FloorAt(25.5f, 8.5f);
+            bool borderWet = GroundMist.WetAt(25.5f, 16.5f);
+            float borderWall = GroundMist.FloorAt(25.5f, 2.5f);
+            check.Expect(borderStone == 0f && borderWet && float.IsNaN(borderWall),
+                $"non-blank border extends stone ({borderStone}) and water ({borderWet}) past x=20 while walled perimeter stays NaN ({borderWall})");
+
+            AirScene.Enter(Crypt, night: false, indoors: true);
+            Go(3f, Vector2.Zero);
+            int gen = int.MinValue;
+            GroundMist.Pack(ref gen, Sent);
+            var f = new AirDustMarch.Field(Sent, 0f);
+            float dIn = f.At(new Vector3(19.5f, 8.5f, 0.1f), 0f).Dust;
+            float dOut = f.At(new Vector3(24.5f, 8.5f, 0.1f), 0f).Dust;
+            check.Expect(dIn > 0f && dOut > 0f && MathF.Abs(dIn - dOut) <= 0.1f * dIn,
+                $"crypt dust continues seamlessly past area border (inside={dIn:F4}, outside={dOut:F4})");
+
+            AirScene.Enter(Forest, night: false, indoors: false);
+            AirScene.Trunk(new Vector2(17.5f, 7.5f));
+            GroundMist.Follow(new Vector3(15f, 10f, 1.5f));
+            Go(3f, Vector2.Zero);
+            float hazeOut = AirScene.Density(AirLayer.Haze, new Vector3(24.5f, 8.5f, 1.0f));
+            check.Expect(hazeOut > 0f, $"forest haze continues beyond area border onto border terrain ({hazeOut:F5})");
+
+            SceneDb.TileBlank[borderTile.Index] = true;
+            GroundMist.Reset();
+            GroundMist.Frame(scene, 2, new Vector3(15f, 10f, 0f), false, 0f, Frame, Vector2.Zero, interior: true);
+            float blankBorder = GroundMist.FloorAt(25.5f, 8.5f);
+            check.Expect(float.IsNaN(blankBorder), $"blank-bordered interior keeps outside border unfloored ({blankBorder})");
+        }
+        finally
+        {
+            foreach (DbId tid in allocatedTiles)
+            {
+                int idx = tid.Index;
+                SceneDb.TileIsBorder[idx] = false;
+                SceneDb.TileBlank[idx] = false;
+                SceneDb.TileFogged[idx] = false;
+                SceneDb.TileScene[idx] = default;
+                SceneDb.Tiles.Free(tid);
+            }
+            HitTestCheck.Fixture.Tear();
+            GroundMist.Reset();
+            AirScene.Reset();
+        }
+
+        static DbId AllocTile(DbId scene, int gx, int gy, bool border, bool blank)
+        {
+            DbId id = SceneDb.Tiles.Alloc();
+            int t = id.Index;
+            SceneDb.TileScene[t] = scene;
+            SceneDb.TileGridX[t] = gx;
+            SceneDb.TileGridY[t] = gy;
+            SceneDb.TileIsBorder[t] = border;
+            SceneDb.TileBlank[t] = blank;
+            SceneDb.TileFogged[t] = false;
+            return id;
+        }
     }
 
     private static void WiderTallerContinuousParticleCoverage(Checker check)

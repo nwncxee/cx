@@ -160,6 +160,8 @@ internal static partial class AirScene
         {
             Enter(AirPlaces.Resolve(Loaded(interior)), night, interior);
             foreach (Vector2 t in AirArea.Trunks) Trunk(t);
+            ExtendHaze(_s, true);
+            if (_s.Columns == AirLayer.Haze) _s.Gen++;
             s = _s;
         }
         if (night != s.Night) Night(night);
@@ -167,6 +169,30 @@ internal static partial class AirScene
         s.Scene = scene.Value;
         s.Seq = frame;
         Step(dt, wind);
+    }
+
+    /// <summary>Carry forest haze from open perimeter ground outward across floored border columns beyond the area grid.</summary>
+    private static void ExtendHaze(AirSceneState s, bool now)
+    {
+        if (s.Columns != AirLayer.Haze || !GroundMist.AreaBounds(out int aw, out int ah)) return;
+        const int n = GroundMist.Side;
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                int wx = s.Ox + x, wy = s.Oy + y;
+                if ((uint)wx < (uint)aw && (uint)wy < (uint)ah) continue;
+                int c = y * n + x;
+                if (float.IsNaN(s.Floor[c])) continue;
+                int cx = Math.Clamp(wx, 0, aw - 1), cy = Math.Clamp(wy, 0, ah - 1);
+                int lx = cx - s.Ox, ly = cy - s.Oy;
+                if ((uint)lx >= n || (uint)ly >= n) continue;
+                int src = ly * n + lx;
+                float edge = s.Rest[src];
+                if (edge <= s.Rest[c]) continue;
+                float was = s.Rest[c];
+                s.Rest[c] = edge;
+                if (now) s.Dust[c] += edge - was;
+            }
     }
 
     /// <summary>A tree trunk standing at <paramref name="at"/>: in a forest it hazes the columns about it, whole within

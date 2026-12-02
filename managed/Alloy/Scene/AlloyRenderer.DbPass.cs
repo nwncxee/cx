@@ -121,7 +121,7 @@ public sealed unsafe partial class AlloyRenderer
         EmitterSim.StepDb(scene, DbFeed.FrameSeq);
         float dt = FrameDelta.Delta(0f);
         var wind = new Vector2(AlloyWind.Base.X, AlloyWind.Base.Y);
-        GroundMist.Frame(scene, DbFeed.FrameSeq, PlayerPos, FrameInputs.FogOn && h.HaveArea, h.FogAmount, dt, wind);
+        GroundMist.Frame(scene, DbFeed.FrameSeq, PlayerPos, FrameInputs.FogOn && h.HaveArea, h.FogAmount, dt, wind, h.Interior);
         AirScene.Frame(scene, DbFeed.FrameSeq, h.Interior, h.Night, dt, wind);
         AirScene.Lamps(FrameInputs.AreaLightPosRange, FrameInputs.AreaLightStatic, FrameInputs.LightCount);
         Beams.EnrollDb(scene);

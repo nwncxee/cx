@@ -36,7 +36,7 @@ internal static partial class GpuGolden
                 uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN), o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);
                 uAirSlab = vec4(0.0, 0.0, 0.0, uIn[i + 10u]);
                 vec2 a = CxAirLayer(vec4(uIn[i], uIn[i + 1u], uIn[i + 2u], uIn[i + 3u]), vec4(0.0, 0.0, 3.0, 0.0), vec2(0.0), uIn[i + 4u],
-                                    vec3(0.0, 0.0, uIn[i + 5u]), uIn[i + 6u], uIn[i + 7u], vec2(uIn[i + 8u], uIn[i + 9u]));
+                                    vec3(0.0, 0.0, uIn[i + 5u]), uIn[i + 6u], uIn[i + 7u], vec2(uIn[i + 8u], uIn[i + 9u]), -1e9);
                 uOut[o] = a.x; uOut[o + 1u] = a.y;
             }
             """, "golden air dust wall");

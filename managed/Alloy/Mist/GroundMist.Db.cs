@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 
 namespace CX.Alloy;
 
@@ -11,10 +12,12 @@ internal static partial class GroundMist
     private const float NoFloor = -1e9f;
 
     /// <summary>Frame <paramref name="frame"/> of the live field in <paramref name="scene"/>: the tile walkmeshes seated
-    /// since the last, the field recentred on <paramref name="feet"/>, the area's fog, then <paramref name="dt"/>
-    /// seconds of it. A new scene starts a fresh field that keeps the sources queued before its first frame. Once per
-    /// frame: a second view of the same frame changes nothing.</summary>
-    internal static void Frame(DbId scene, int frame, Vector3 feet, bool fogOn, float fogAmount, float dt, Vector2 wind)
+    /// since the last, area border eligibility for <paramref name="interior"/>, the field recentred on
+    /// <paramref name="feet"/>, the area's fog, then <paramref name="dt"/> seconds of it. A new scene starts a fresh
+    /// field that keeps the sources queued before its first frame. Once per frame: a second view of the same frame
+    /// changes nothing.</summary>
+    internal static void Frame(DbId scene, int frame, Vector3 feet, bool fogOn, float fogAmount, float dt, Vector2 wind,
+                               bool interior = false)
     {
         GroundMistState s = _s;
         if (s.Scene != scene.Value)
@@ -34,14 +37,64 @@ internal static partial class GroundMist
         for (int p = s.Walked; p < high; p++)
         {
             if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p]) continue;
-            GrassField.MeshDefHas(p, scene, out bool take);
-            if (take) TakeWalk(SceneDb.PartMeshDef[p]!, SceneDb.PartWorld[p]);
+            if (WalkMeshHas(p, scene)) TakeWalk(SceneDb.PartMeshDef[p]!, SceneDb.PartWorld[p]);
         }
         s.Walked = high;
         if (frame - s.WaterSeq >= WaterEvery || frame < s.WaterSeq) { s.WaterSeq = frame; TakeLiveWater(scene, high); }
+        SyncArea(s, scene, interior);
         Follow(feet);
         AreaFog(fogOn, fogAmount);
         Step(dt, wind);
+    }
+
+    /// <summary>True when part <paramref name="p"/> carries an AABB walkmesh belonging to <paramref name="scene"/>
+    /// (either embedded in a tile model or spawned separately from a <c>.wok</c> file).</summary>
+    private static bool WalkMeshHas(int p, DbId scene)
+    {
+        MeshDef? m = SceneDb.PartMeshDef[p];
+        if (m == null || m.Faces.Length == 0 || m.Positions.Length == 0) return false;
+        if (SceneDb.PartKindOf[p] != PartKind.Aabb) return false;
+        DbId obj = SceneDb.PartObj[p];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        int o = obj.Index;
+        return (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != 0 && SceneDb.ObjScene[o].Value == scene.Value;
+    }
+
+    /// <summary>Update border-continuation bounds and immediate blank-ring masks whenever the scene's tile table or
+    /// interior flag changes, marking the floor grid stale when border eligibility changes.</summary>
+    private static void SyncArea(GroundMistState s, DbId scene, bool interior)
+    {
+        int high = SceneDb.Tiles.High;
+        if (s.BorderTilesHigh == high && s.BorderInterior == interior) return;
+        s.BorderTilesHigh = high;
+        s.BorderInterior = interior;
+        int prevW = s.AreaW, prevH = s.AreaH;
+        Span<ulong> nextBlank = stackalloc ulong[FogVolume.MaskEdge + 2];
+        nextBlank.Clear();
+        int nextW = 0, nextH = 0;
+        if (!scene.IsNull && !FogVolume.OutsideDark(scene, interior, out int gw, out int gh) && gw > 0 && gh > 0)
+        {
+            nextW = gw * (int)TileBuild.TileSize;
+            nextH = gh * (int)TileBuild.TileSize;
+            for (int t = 1; t < high; t++)
+            {
+                if (!SceneDb.Tiles.LiveAt(t) || SceneDb.TileScene[t] != scene || !SceneDb.TileIsBorder[t] || !SceneDb.TileBlank[t]) continue;
+                int gx = SceneDb.TileGridX[t], gy = SceneDb.TileGridY[t];
+                if (gx >= -1 && gx <= gw && gy >= -1 && gy <= gh
+                    && (uint)(gy + 1) < (uint)nextBlank.Length && (uint)(gx + 1) < 64u)
+                    nextBlank[gy + 1] |= 1UL << (gx + 1);
+            }
+        }
+        bool blankChanged = false;
+        for (int i = 0; i < s.BlankRing.Length; i++)
+        {
+            if (s.BlankRing[i] == nextBlank[i]) continue;
+            s.BlankRing[i] = nextBlank[i];
+            blankChanged = true;
+        }
+        s.AreaW = nextW;
+        s.AreaH = nextH;
+        if (s.AreaW != prevW || s.AreaH != prevH || blankChanged) s.Stale = true;
     }
 
     /// <summary>Frames between looks over the scene's parts for water: a part's class is known only once its textures

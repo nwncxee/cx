@@ -236,6 +236,11 @@ internal static class AirDustMarch
             if (edge <= 0f) return (0f, 0f);
             float floored = Floored(c00, w00) + Floored(c10, w10) + Floored(c01, w01) + Floored(c11, w11);
             if (floored <= 0f) return (0f, 0f);
+            float minFloor = MathF.Min(MathF.Min(c00.Floor > Wall ? c00.Floor : 1e9f, c10.Floor > Wall ? c10.Floor : 1e9f),
+                                       MathF.Min(c01.Floor > Wall ? c01.Floor : 1e9f, c11.Floor > Wall ? c11.Floor : 1e9f));
+            if (end < minFloor - Drop) return (0f, 0f);
+            float maxFloor = MathF.Max(MathF.Max(c00.Floor, c10.Floor), MathF.Max(c01.Floor, c11.Floor));
+            float maxTop = MathF.Max(MathF.Max(MathF.Max(c00.Top, c10.Top), MathF.Max(c01.Top, c11.Top)), Slab.W);
             float hz00 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p00.X * dir.X + p00.Y * dir.Y)) * dl : hz;
             float hz10 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p10.X * dir.X + p10.Y * dir.Y)) * dl : hz;
             float hz01 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p01.X * dir.X + p01.Y * dir.Y)) * dl : hz;
@@ -243,12 +248,9 @@ internal static class AirDustMarch
             float maxHz = MathF.Max(MathF.Max(hz00, hz10), MathF.Max(hz01, hz11));
             float maxTilt = MathF.Max(MathF.Max(MathF.Abs(p00.X) + MathF.Abs(p00.Y), MathF.Abs(p10.X) + MathF.Abs(p10.Y)),
                                       MathF.Max(MathF.Abs(p01.X) + MathF.Abs(p01.Y), MathF.Abs(p11.X) + MathF.Abs(p11.Y)));
-            float maxFloor = MathF.Max(MathF.Max(c00.Floor, c10.Floor), MathF.Max(c01.Floor, c11.Floor));
-            float maxTop = MathF.Max(MathF.Max(MathF.Max(c00.Top, c10.Top), MathF.Max(c01.Top, c11.Top)), Slab.W);
-            if (z - maxHz >= maxFloor + maxTop + maxTilt) return (0f, 0f);
-            float minFloor = MathF.Min(MathF.Min(c00.Floor > Wall ? c00.Floor : 1e9f, c10.Floor > Wall ? c10.Floor : 1e9f),
-                                       MathF.Min(c01.Floor > Wall ? c01.Floor : 1e9f, c11.Floor > Wall ? c11.Floor : 1e9f));
-            if (z + maxHz <= minFloor - maxTilt || end < minFloor - Drop) return (0f, 0f);
+            float pad = 0.5f * maxTilt;
+            if (z - maxHz >= maxFloor + maxTop + pad) return (0f, 0f);
+            if (z + maxHz <= minFloor - pad) return (0f, 0f);
             if (allowSplit && (maxTilt > 0.8f || !(jx0 && jx1 && jy0 && jy1)))
             {
                 needSplit = true;
@@ -258,23 +260,35 @@ internal static class AirDustMarch
             float fade = Math.Clamp((edge - Ragged * fray) / Fade, 0f, 1f);
             if (fade <= 0f) return (0f, 0f);
             float top = (Low + (1f - Low) * fade) * (1f - Vary * lump);
-            float dust = 0f, mist = 0f, ox = Head.X + x + 0.5f, oy = Head.Y + y + 0.5f;
-            Add(c00, p00, ox, oy, w00, p, z, hz00, end, 1f, top, ref dust, ref mist);
-            Add(c10, p10, ox + 1f, oy, w10, p, z, hz10, end, 1f, top, ref dust, ref mist);
-            Add(c01, p01, ox, oy + 1f, w01, p, z, hz01, end, 1f, top, ref dust, ref mist);
-            Add(c11, p11, ox + 1f, oy + 1f, w11, p, z, hz11, end, 1f, top, ref dust, ref mist);
+            float dust = 0f, mist = 0f;
+            float ox = Head.X + x + 0.5f, oy = Head.Y + y + 0.5f;
+            GroundMist.Cell hC = fy < 0.5f ? (fx < 0.5f ? c00 : c10) : (fx < 0.5f ? c01 : c11);
+            Vector4 hP = fy < 0.5f ? (fx < 0.5f ? p00 : p10) : (fx < 0.5f ? p01 : p11);
+            float hOx = ox + (fx < 0.5f ? 0f : 1f), hOy = oy + (fy < 0.5f ? 0f : 1f);
+            float hW = fy < 0.5f ? (fx < 0.5f ? w00 : w10) : (fx < 0.5f ? w01 : w11);
+            float zRef = (hW > 0f && hC.Floor >= Wall && end >= hC.Floor - Drop)
+                ? hC.Floor + hP.X * Math.Clamp(p.X - hOx, -0.5f, 0.5f) + hP.Y * Math.Clamp(p.Y - hOy, -0.5f, 0.5f)
+                : -1e9f;
+            Add(c00, p00, ox, oy, w00, p, z, hz00, end, 1f, top, zRef, ref dust, ref mist);
+            Add(c10, p10, ox + 1f, oy, w10, p, z, hz10, end, 1f, top, zRef, ref dust, ref mist);
+            Add(c01, p01, ox, oy + 1f, w01, p, z, hz01, end, 1f, top, zRef, ref dust, ref mist);
+            Add(c11, p11, ox + 1f, oy + 1f, w11, p, z, hz11, end, 1f, top, zRef, ref dust, ref mist);
             return (fade / floored * dust, fade / floored * mist * MathF.Max(1f + Lump * (2f * lump - 1f), 0f));
         }
 
         private float Floored(GroundMist.Cell c, float w) => c.Floor < Wall ? 0f : w;
 
         /// <summary><c>CxAirLayer</c>: what one cell centred at (<paramref name="ox"/>, <paramref name="oy"/>) lays over
-        /// heights <paramref name="z"/> give or take <paramref name="hz"/> at <paramref name="p"/>'s place, along its plane.</summary>
+        /// heights <paramref name="z"/> give or take <paramref name="hz"/> at <paramref name="p"/>'s place, its extrapolated
+        /// plane bounded by the home column's own height <paramref name="zRef"/>.</summary>
         private void Add(GroundMist.Cell c, Vector4 plane, float ox, float oy, float w, Vector3 p, float z, float hz, float end,
-                         float dustTop, float mistTop, ref float dust, ref float mist)
+                         float dustTop, float mistTop, float zRef, ref float dust, ref float mist)
         {
-            if (w <= 0f || end < c.Floor - Drop) return;
-            float h = z - (c.Floor + plane.X * (p.X - ox) + plane.Y * (p.Y - oy));
+            if (w <= 0f || c.Floor < Wall || end < c.Floor - Drop) return;
+            float dx = p.X - ox, dy = p.Y - oy;
+            float zCap = c.Floor + plane.X * Math.Clamp(dx, -0.5f, 0.5f) + plane.Y * Math.Clamp(dy, -0.5f, 0.5f);
+            float zFloor = zRef >= Wall ? Math.Clamp(c.Floor + plane.X * dx + plane.Y * dy, MathF.Min(zCap, zRef), MathF.Max(zCap, zRef)) : zCap;
+            float h = z - zFloor;
             dust += w * c.Dust * Layer(h, hz, c.Top * dustTop);
             mist += w * c.Mist * Layer(h, hz, Slab.W * mistTop);
         }
