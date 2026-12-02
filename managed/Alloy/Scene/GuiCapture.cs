@@ -63,13 +63,13 @@ internal static unsafe class GuiCapture
         public ConMaps Maps;
     }
 
-    /// <summary>A flush's content draws. Past it a part draws through Alloy's GUI program, said once.</summary>
-    internal const int MaxConDraws = 1024;
+    /// <summary>A flush's content draws (initial capacity and runaway sanity ceiling).</summary>
+    internal const int InitConDraws = 256, MaxConDraws = 1 << 20;
 
     /// <summary>This flush's content draws and how many there are.</summary>
     internal sealed class ConState
     {
-        public readonly ConDraw[] Draws = new ConDraw[MaxConDraws];
+        public ConDraw[] Draws = new ConDraw[InitConDraws];
         public int N;
     }
 
@@ -94,19 +94,34 @@ internal static unsafe class GuiCapture
     internal const int FlagEnvMap = 256;
     /// <summary>With <see cref="FlagEnvMap"/>: a texture is bound for the part to reflect. Without it the part takes the grey bake.</summary>
     internal const int FlagEnvTex = 512;
-    /// <summary>ponytail: fixed staging. A busy screen is a few hundred draws; past any ceiling the rest is NOT
-    /// DRAWN and said once, loudly. Grow on the log line, never silently.</summary>
-    internal const int MaxDraws = 16384, MaxLayers = 1024, MaxSkins = 64;
-    internal const int VtxBytes = 8 << 20, IdxMax = 1 << 20;
+    /// <summary>Initial GUI staging sizes and runaway sanity ceilings; every array doubles on demand up to its ceiling.</summary>
+    internal const int InitDraws = 2048, MaxDraws = 1 << 22,
+                       InitLayers = 256, MaxLayers = 1 << 20,
+                       InitSkins = 64, MaxSkins = 1 << 16,
+                       InitVtxBytes = 1 << 20, MaxVtxBytes = 128 << 20,
+                       InitIdx = 1 << 16, IdxMax = 16 << 20;
     /// <summary>One <c>GLRender::m_bones</c> palette: 64 mat4.</summary>
     internal const int BoneFloats = AlloyRenderer.BoneFloats;
 
-    internal static readonly Layer[] Layers = new Layer[MaxLayers];
-    internal static readonly Draw[] Draws = new Draw[MaxDraws];
-    internal static readonly GuiRec[] Records = new GuiRec[MaxDraws];
-    internal static readonly BonePalette[] Bones = new BonePalette[MaxSkins];
-    internal static readonly byte[] Vtx = new byte[VtxBytes];
-    internal static readonly ushort[] Idx = new ushort[IdxMax];
+    private sealed class StagingState
+    {
+        public Layer[] Layers = new Layer[InitLayers];
+        public Layer[] Order = new Layer[InitLayers];
+        public Draw[] Draws = new Draw[InitDraws];
+        public GuiRec[] Records = new GuiRec[InitDraws];
+        public BonePalette[] Bones = new BonePalette[InitSkins];
+        public byte[] Vtx = new byte[InitVtxBytes];
+        public ushort[] Idx = new ushort[InitIdx];
+    }
+
+    private static readonly StagingState _st = new();
+
+    internal static Layer[] Layers => _st.Layers;
+    internal static Draw[] Draws => _st.Draws;
+    internal static GuiRec[] Records => _st.Records;
+    internal static BonePalette[] Bones => _st.Bones;
+    internal static byte[] Vtx => _st.Vtx;
+    internal static ushort[] Idx => _st.Idx;
     internal static int LayerN, DrawN, SkinN, VtxN, IdxN;
 
     private static ExtenderLog? _log;
@@ -174,13 +189,13 @@ internal static unsafe class GuiCapture
             lo = int.MaxValue; int hi = -1;
             for (int i = 0; i < count; i++) { int x = idx[i]; if (x < lo) lo = x; if (x > hi) hi = x; }
             n = hi - lo + 1;
-            if (IdxN + count > IdxMax) { Overflow("indices"); return false; }
+            if (!EnsureIdx((long)IdxN + count)) return false;
         }
         d.Arena = false; d.ArenaFmt = 0;   // Draws[] is reused across frames: a stale layout here would bind the wrong buffers
         d.Content = 0;
         int at = (VtxN + stride - 1) / stride * stride;
         long bytes = (long)n * stride;
-        if (at + bytes > VtxBytes) { Overflow("vertex bytes"); return false; }
+        if (!EnsureVtx(at + bytes)) return false;
         new ReadOnlySpan<byte>(vtx, checked((int)((long)lo * stride + bytes))).Slice(lo * stride, (int)bytes).CopyTo(Vtx.AsSpan(at));
         VtxN = at + (int)bytes;
         d.Stream = true; d.Stride = stride; d.Format = fmt; d.Prim = glPrim; d.Count = count;
@@ -199,7 +214,7 @@ internal static unsafe class GuiCapture
     /// depth clear, the full depth range: what follows is depth-test-off 2D.</summary>
     internal static bool BeginRawLayer(int x, int y, int w, int h, int sx, int sy, int sw, int sh)
     {
-        if (LayerN >= MaxLayers) { Overflow("layers"); return false; }
+        if (!EnsureLayer()) return false;
         ref Layer l = ref Layers[LayerN++];
         l.X = x; l.Y = y; l.W = w; l.H = h; l.SX = sx; l.SY = sy; l.SW = sw; l.SH = sh;
         l.First = DrawN; l.Count = 0; l.Near = 0f; l.Far = 1f; l.Clear = false; l.Overlay = false; l.Target = 0;
@@ -216,7 +231,7 @@ internal static unsafe class GuiCapture
     /// rect into <c>GLRender::m_viewport</c>, and a zero-width layer is skipped by <see cref="GuiPass"/>.</summary>
     internal static bool BeginDbLayer(int x, int y, int w, int h, float near, float far, bool clear, bool overlay)
     {
-        if (LayerN >= MaxLayers) { Overflow("layers"); return false; }
+        if (!EnsureLayer()) return false;
         ref Layer l = ref Layers[LayerN++];
         l.X = l.SX = x; l.Y = l.SY = y; l.W = l.SW = w; l.H = l.SH = h;
         l.First = DrawN; l.Count = 0; l.Near = near; l.Far = far; l.Clear = clear; l.Overlay = overlay; l.Target = 0;
@@ -270,10 +285,10 @@ internal static unsafe class GuiCapture
         ref Draw d = ref Draws[DrawN];
         d.Stream = false; d.Indexed = true; d.Stride = 0; d.Format = 0;
         d.ConAt = -1;
-        if (p.Content != 0)
+        if (p.Content != 0 && EnsureCon())
         {
-            if (Con.N < MaxConDraws) { Con.Draws[Con.N] = p.Con; d.ConAt = Con.N++; }
-            else Overflow("content draws");
+            Con.Draws[Con.N] = p.Con;
+            d.ConAt = Con.N++;
         }
         d.Arena = p.Arena; d.ArenaFmt = p.ArenaFmt; d.Content = p.Content; d.Prim = p.Prim; d.Count = p.Count; d.Offset = p.Offset; d.BaseVertex = p.BaseVertex;
         d.Blend = p.Blend; d.Src = p.Src; d.Dst = p.Dst;
@@ -306,7 +321,7 @@ internal static unsafe class GuiCapture
     /// <paramref name="at"/> is the part's absolute bone index.</summary>
     private static int DbSkin(int at, int flags)
     {
-        if (SkinN >= MaxSkins) { Overflow("skinned draws"); return flags; }
+        if (!EnsureSkin()) return flags;
         Bones[SkinN] = AlloyRenderer.DbBoneStage(at / AlloyRenderer.BoneCount);
         // The base is an ABSOLUTE bone index, so a part holding a CELL of a slot (a rigged dangly) starts that
         // many matrices -- four vec4 each -- into the copy.
@@ -377,11 +392,68 @@ internal static unsafe class GuiCapture
         _draws++;
     }
 
+    private static bool EnsureLayer()
+    {
+        Layer[] layers = _st.Layers;
+        if (LayerN < layers.Length) return true;
+        if (layers.Length >= MaxLayers) { Overflow("layers"); return false; }
+        int cap = Math.Min(MaxLayers, layers.Length * 2);
+        Array.Resize(ref _st.Layers, cap);
+        Array.Resize(ref _st.Order, cap);
+        return true;
+    }
+
     private static bool Room()
     {
-        if (DrawN < MaxDraws) return true;
-        Overflow("draws");
-        return false;
+        Draw[] draws = _st.Draws;
+        if (DrawN < draws.Length) return true;
+        if (draws.Length >= MaxDraws) { Overflow("draws"); return false; }
+        int cap = Math.Min(MaxDraws, draws.Length * 2);
+        Array.Resize(ref _st.Draws, cap);
+        Array.Resize(ref _st.Records, cap);
+        return true;
+    }
+
+    private static bool EnsureCon()
+    {
+        ConDraw[] draws = Con.Draws;
+        if (Con.N < draws.Length) return true;
+        if (draws.Length >= MaxConDraws) { Overflow("content draws"); return false; }
+        Array.Resize(ref Con.Draws, Math.Min(MaxConDraws, draws.Length * 2));
+        return true;
+    }
+
+    private static bool EnsureSkin()
+    {
+        BonePalette[] bones = _st.Bones;
+        if (SkinN < bones.Length) return true;
+        if (bones.Length >= MaxSkins) { Overflow("skinned draws"); return false; }
+        Array.Resize(ref _st.Bones, Math.Min(MaxSkins, bones.Length * 2));
+        return true;
+    }
+
+    private static bool EnsureIdx(long need)
+    {
+        long want = (need + 1) & ~1L;
+        ushort[] idx = _st.Idx;
+        if (want <= idx.Length) return true;
+        if (want > IdxMax) { Overflow("indices"); return false; }
+        long cap = idx.Length;
+        while (cap < want) cap = Math.Min(IdxMax, cap * 2);
+        Array.Resize(ref _st.Idx, (int)cap);
+        return true;
+    }
+
+    private static bool EnsureVtx(long need)
+    {
+        long want = (need + 3) & ~3L;
+        byte[] vtx = _st.Vtx;
+        if (want <= vtx.Length) return true;
+        if (want > MaxVtxBytes) { Overflow("vertex bytes"); return false; }
+        long cap = vtx.Length;
+        while (cap < want) cap = Math.Min(MaxVtxBytes, cap * 2);
+        Array.Resize(ref _st.Vtx, (int)cap);
+        return true;
     }
 
     private static void Overflow(string what)
@@ -391,10 +463,8 @@ internal static unsafe class GuiCapture
             _log?.Always($"GuiCapture: a frame's GUI ran past the {what} staging ceiling -- the rest of it is NOT DRAWN (raise the cap)");
     }
 
-    private static readonly Layer[] _order = new Layer[MaxLayers];
-
     /// <summary><see cref="Partition(Span{Layer}, int, Span{Layer}, out int)"/> over this frame's list. Hot; allocates nothing.</summary>
-    internal static int Partition(int nui, out int front) => Partition(Layers.AsSpan(0, LayerN), nui, _order, out front);
+    internal static int Partition(int nui, out int front) => Partition(Layers.AsSpan(0, LayerN), nui, _st.Order, out front);
 
     /// <summary>Order a frame's layers as the engine draws them: the views' panels, NUI (<c>[0, nui)</c>, recorded first
     /// at <c>nk_sdl_render</c>), then the views' overlay layers, order kept within each run. Returns the panels' count;
@@ -476,7 +546,40 @@ internal static unsafe class GuiCapture
         var rec = new GuiRec();
         check.Expect(sizeof(GuiRec) == 256 && (byte*)&rec.Flags - (byte*)&rec == 208 && (byte*)&rec.PltRows - (byte*)&rec == 224,
             "the GUI record is sixteen vec4: flags at float 52, the PLT rows at float 56");
+        CheckGrowth(check);
         log.Info(check.Ok ? "GuiCapture.SelfCheck: passed" : "GuiCapture.SelfCheck: FAILED");
+    }
+
+    /// <summary>Staging arrays double seamlessly past every initial cap without dropping or corrupting earlier entries.</summary>
+    private static void CheckGrowth(Checker check)
+    {
+        long wasLayers = _layers, wasDraws = _draws, wasOverflow = _overflow;
+        Reset();
+        try
+        {
+            int wantLayers = InitLayers + 17;
+            for (int i = 0; i < wantLayers; i++)
+                check.Expect(BeginDbLayer(i, i, 10, 10, 0f, 1f, false, false), $"layer {i} accepted past initial cap");
+            EndDbLayer();
+            check.Expect(LayerN == wantLayers && Layers.Length >= wantLayers && _st.Order.Length >= wantLayers && Layers[0].X == 0 && Layers[wantLayers - 1].X == wantLayers - 1,
+                         "layers doubled past initial capacity while keeping earlier layers");
+
+            int wantDraws = InitDraws + 25;
+            var d = new DbDraw { Arena = true, Count = 3, Content = 2, Con = new ConDraw { Feat = 2, Row = 9 }, Colour = Vector4.One };
+            for (int i = 0; i < wantDraws; i++) DbPart(in d);
+            check.Expect(DrawN == wantDraws && Con.N == wantDraws && Draws.Length >= wantDraws && Con.Draws.Length >= wantDraws
+                         && Draws[0].ConAt == 0 && Draws[wantDraws - 1].ConAt == wantDraws - 1 && Con.Draws[wantDraws - 1].Row == 9,
+                         "draws and content draws doubled past initial capacities cleanly");
+
+            check.Expect(EnsureIdx(InitIdx + 33) && Idx.Length >= ((InitIdx + 34) & ~1),
+                         "index staging doubled on demand past initial capacity");
+            check.Expect(_overflow == wasOverflow, "dynamic growth did not record an overflow");
+        }
+        finally
+        {
+            Reset();
+            _layers = wasLayers; _draws = wasDraws; _overflow = wasOverflow;
+        }
     }
 
     /// <summary>A frame's list as captured: two NUI layers, then the views -- a panel, the overlay, a panel, the cursor.

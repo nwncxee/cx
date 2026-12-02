@@ -209,6 +209,7 @@ public sealed unsafe partial class AlloyRenderer
         SceneDb.PartSlot[part] = -1;
         if ((uint)i >= (uint)_oDbPart.Length || _oDbPart[i] != part) return;
         _oDbPart[i] = -1; _oDbRecipe[i] = -1;
+        _contentSpill.Set(i, false);
         FreeSlot(i);
         _dbReleased++;
         DbSetChanged(_churn.Release(i, part));
@@ -273,7 +274,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>What a draw reads of its object's own material values: the record's parameters and the content row.</summary>
-    private static void DbWriteObjectTerms(int i, int part, int recipe)
+    private static void DbWriteObjectTerms(int i, int part, int recipe, bool allowAlloc = true)
     {
         int fo = i * 4;
         _oParam[i] = DrawRecipe.Params(recipe);
@@ -282,21 +283,46 @@ public sealed unsafe partial class AlloyRenderer
         if (Seam.MaterialParams.Any) Seam.MaterialParams.Apply(SceneDb.PartObj[part], ref _oParam[i]);
         for (int k = 0; k < 4; k++) _oFeat[fo + k] = DrawRecipe.FeatF(recipe, k);
         // CX-303: ...and an object carrying SetMaterialShaderUniform values reads them from a side-table row of its own
-        if (ShaderFeatures.IsContent((int)_oFeat[fo])) _oFeat[fo + 2] = DrawRecipe.ContentRowFor(recipe, SceneDb.PartObj[part]);
+        bool spilled = false;
+        if (ShaderFeatures.IsContent((int)_oFeat[fo]))
+            _oFeat[fo + 2] = DrawRecipe.ContentRowFor(recipe, SceneDb.PartObj[part], out spilled, allowAlloc);
+        _contentSpill.Set(i, spilled);
     }
 
     /// <summary>A seated part's object changed its material values: the part keeps its slot, so these terms are asked
     /// again, and the record is rebuilt only when an answer moved. A replay frees the object's row, and a part left
     /// on it reads whatever row takes its place.</summary>
-    internal static void DbObjectValuesChanged(int i)
+    internal static void DbObjectValuesChanged(int i, bool allowAlloc = true)
     {
         int fo = i * 4;
         ParamRow wasParam = _oParam[i];
         float wasRow = _oFeat[fo + 2];
-        DbWriteObjectTerms(i, _oDbPart[i], _oDbRecipe[i]);
+        DbWriteObjectTerms(i, _oDbPart[i], _oDbRecipe[i], allowAlloc);
         if (wasRow != _oFeat[fo + 2]
             || !MemoryMarshal.AsBytes(new ReadOnlySpan<ParamRow>(in wasParam)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<ParamRow>(in _oParam[i]))))
             UnstampRecord(i);
+    }
+
+    /// <summary>Re-resolve content rows for seated DB parts that spilled when <see cref="ContentTable"/> was full.</summary>
+    internal static void DbRetrySpilledContent()
+    {
+        if (_contentSpill.Count == 0) return;
+        long serial = ContentTable.FreeSerial;
+        if (serial == _contentSpill.LastFreeSerial && !ContentTable.HasRoom) return;
+        bool moved = false;
+        for (int k = _contentSpill.Count - 1; k >= 0; k--)
+        {
+            int slot = _contentSpill.Slots[k];
+            if (!DbSlot(slot)) { _contentSpill.Set(slot, false); continue; }
+            float wasRow = MemoryMarshal.Cast<float, Vector4>(_oFeat.AsSpan())[slot].Z;
+            DbObjectValuesChanged(slot, allowAlloc: ContentTable.HasRoom);
+            if (wasRow != MemoryMarshal.Cast<float, Vector4>(_oFeat.AsSpan())[slot].Z)
+            {
+                moved = true;
+                DbStage(slot);
+            }
+        }
+        if (!moved && !ContentTable.HasRoom) _contentSpill.LastFreeSerial = serial;
     }
 
     /// <summary>The slot's tile TEXTURE rotation, as the record's <c>rot.xy</c>: <c>orient * 90</c> degrees on
@@ -993,7 +1019,8 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.OwnCount || _oDbPart[i] >= 0)
-            { _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; }
+            { _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _contentSpill.Set(i, false); }
+        _contentSpill.LastFreeSerial = -1;
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
         _dbSeated = 0; _dbReleased = 0; _dbNoRange = 0;
@@ -1085,6 +1112,33 @@ public sealed unsafe partial class AlloyRenderer
          + (_capacitySpill > 0 ? $" SPILLED {_capacitySpill}" : "") + _churn.Note();
 
     private static readonly OrderChurnState _churn = new();
+    private static readonly ContentSpillState _contentSpill = new();
+
+    /// <summary>Seated DB slots whose <see cref="ContentTable"/> allocation spilled, recovered once space frees.</summary>
+    private sealed class ContentSpillState
+    {
+        public readonly int[] Index = Minus1(new int[MaxOwned]);
+        public readonly int[] Slots = new int[MaxOwned];
+        public int Count;
+        public long LastFreeSerial = -1;
+
+        public void Set(int slot, bool spilled)
+        {
+            int idx = Index[slot];
+            if (spilled)
+            {
+                if (idx >= 0) return;
+                Index[slot] = Count;
+                Slots[Count++] = slot;
+            }
+            else if (idx >= 0)
+            {
+                int last = Slots[--Count];
+                if (idx != Count) { Slots[idx] = last; Index[last] = idx; }
+                Index[slot] = -1;
+            }
+        }
+    }
 
     /// <summary>What moved the slot set this period: order rebuilds and their cost, and the seats and releases
     /// behind them split static/mover, with the objects that churned most.</summary>

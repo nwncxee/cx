@@ -121,10 +121,11 @@ public sealed unsafe partial class AlloyRenderer
     /// FIRST and then stably by (lit, VDO) leaves the order grouped by (lit, VDO) with equal textures
     /// contiguous inside each group -- i.e. exactly the batch key, in one pass over the table.</summary>
     private static readonly int[] _texSortCount = new int[MaxMats];
-    /// <summary>The third radix digit's buckets, over <see cref="FeatPrimKey"/>. The feature and the
-    /// primitive mode are both cut-key terms and neither was sorted, so a VDO's run cut on every interleave
-    /// of them -- under bindless, most of what a lit batch could still cut on.</summary>
-    private static readonly int[] _featPrimCount = new int[FeatPrimKeys];
+    private sealed class FeatSortState { public int[] Count = new int[InitialFeatPrimKeys]; }
+
+    /// <summary>The third radix digit's buckets, over <see cref="FeatPrimKey"/>, grown dynamically as content shader
+    /// pairs register.</summary>
+    private static readonly FeatSortState _featSort = new();
     /// <summary>The slot draws a part of a tile, not a placeable.</summary>
     internal static bool TileSlot(int i) => (uint)i < (uint)MaxOwned && _oTileGob[i];
 

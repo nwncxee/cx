@@ -36,6 +36,7 @@ public static unsafe partial class DbFeed
         LastSeated = 0; LastReleased = 0; LastRewritten = 0;
         FoldObjects();
         FoldParts();
+        AlloyRenderer.DbRetrySpilledContent();
         return LastSeated + LastReleased + LastRewritten;
     }
 

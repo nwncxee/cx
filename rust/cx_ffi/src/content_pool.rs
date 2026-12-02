@@ -109,6 +109,10 @@ mod tests {
             assert_eq!(at, 0);
             assert_eq!(cxrs_content_pool_top(p), 82);
             assert_eq!(cxrs_content_pool_row_len(p, 0), 82);
+            assert_eq!(cxrs_content_pool_take_span(p, 20_000, 16, &mut at), 1);
+            assert_eq!(at, 82);
+            assert_eq!(cxrs_content_pool_take_span(p, MAX_ROWS as i32, 16, &mut at), 0);
+            cxrs_content_pool_release_span(p, 20_000);
             cxrs_content_pool_freeze_limit(p);
             assert_eq!(cxrs_content_pool_take_span(p, 1, 4, &mut at), 0);
             cxrs_content_pool_release_span(p, 0);

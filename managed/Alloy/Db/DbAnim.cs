@@ -63,11 +63,9 @@ public static class RunFlags
 /// events, the behaviour solve and the look-at. The one engine-layout object it reads is <c>CAurBehavior</c>.</summary>
 public static unsafe partial class DbAnim
 {
-    /// <summary>Objects that may hold a run queue at once. An object takes a block on its first
-    /// <see cref="PlayAnimation"/> and gives it back when its queue empties, so this bounds the objects
-    /// ANIMATING at one instant, not the objects in the area (the heaviest measured area is ~3k gobs, nearly
-    /// all of them static).</summary>
-    private const int MaxBlocks = 4096;
+    /// <summary>Initial run-block table size and runaway sanity ceiling; C# run arrays double on demand up to
+    /// <see cref="MaxBlocks"/>, bounding the objects ANIMATING at one instant.</summary>
+    private const int InitialBlocks = 512, MaxBlocks = SceneDb.MaxObjects;
     /// <summary>Runs one object may stack. The engine's queue is unbounded; two is the common depth (a pose and
     /// the one fading out of it) and add-ins take the rest. An overflow drops the OLDEST run, is counted and is
     /// said once -- never a quiet hole.</summary>
@@ -142,15 +140,46 @@ public static unsafe partial class DbAnim
 
     // ---- the run pool ----
 
-    private static readonly AnimDef?[] _rAnim = new AnimDef?[MaxBlocks * MaxRuns];
-    private static readonly float[] _rRate = new float[MaxBlocks * MaxRuns];
-    private static readonly float[] _rPrev = new float[MaxBlocks * MaxRuns];
-    private static readonly float[] _rTime = new float[MaxBlocks * MaxRuns];
-    private static readonly float[] _rBlend = new float[MaxBlocks * MaxRuns];
-    private static readonly float[] _rFade = new float[MaxBlocks * MaxRuns];
-    private static readonly float[] _rPosScale = new float[MaxBlocks * MaxRuns];
-    private static readonly int[] _rFlags = new int[MaxBlocks * MaxRuns];
-    private static readonly byte[] _rDone = new byte[MaxBlocks * MaxRuns];
+    private sealed class RunPoolState
+    {
+        public AnimDef?[] Anim = new AnimDef?[InitialBlocks * MaxRuns];
+        public float[] Rate = new float[InitialBlocks * MaxRuns];
+        public float[] Prev = new float[InitialBlocks * MaxRuns];
+        public float[] Time = new float[InitialBlocks * MaxRuns];
+        public float[] Blend = new float[InitialBlocks * MaxRuns];
+        public float[] Fade = new float[InitialBlocks * MaxRuns];
+        public float[] PosScale = new float[InitialBlocks * MaxRuns];
+        public int[] Flags = new int[InitialBlocks * MaxRuns];
+        public byte[] Done = new byte[InitialBlocks * MaxRuns];
+
+        public void EnsureBlocks(int blocks)
+        {
+            int want = blocks * MaxRuns;
+            if (want <= Anim.Length) return;
+            int cap = Anim.Length, limit = MaxBlocks * MaxRuns;
+            while (cap < want && cap < limit) cap = Math.Min(limit, cap * 2);
+            Array.Resize(ref Anim, cap);
+            Array.Resize(ref Rate, cap);
+            Array.Resize(ref Prev, cap);
+            Array.Resize(ref Time, cap);
+            Array.Resize(ref Blend, cap);
+            Array.Resize(ref Fade, cap);
+            Array.Resize(ref PosScale, cap);
+            Array.Resize(ref Flags, cap);
+            Array.Resize(ref Done, cap);
+        }
+    }
+
+    private static readonly RunPoolState _runPool = new();
+    private static AnimDef?[] _rAnim => _runPool.Anim;
+    private static float[] _rRate => _runPool.Rate;
+    private static float[] _rPrev => _runPool.Prev;
+    private static float[] _rTime => _runPool.Time;
+    private static float[] _rBlend => _runPool.Blend;
+    private static float[] _rFade => _runPool.Fade;
+    private static float[] _rPosScale => _runPool.PosScale;
+    private static int[] _rFlags => _runPool.Flags;
+    private static byte[] _rDone => _runPool.Done;
 
     private static ExtenderLog? _log;
     private static int _frame = 1;
