@@ -9,6 +9,7 @@ pub const EMBEDDED_BUILDS: &[(&str, &str)] = &[
 pub enum ProbeKind {
     None,
     Byte01,
+    Bool8,
     VtblSlot,
 }
 
@@ -1718,7 +1719,7 @@ pub const LAYOUT_META: [LayoutMeta; 888] = [
     LayoutMeta { row: "GuiInGameToggledOff", class_name: "CGuiInGame", field_name: "toggledOff", probe: ProbeKind::Byte01, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureGetModelSlot", class_name: "CNWCCreature", field_name: "vtbl.GetModel", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "LookAtFinished", class_name: "LookAtAnimation", field_name: "finished", probe: ProbeKind::None, embedded: false, count: 0 },
-    LayoutMeta { row: "GobWindSource", class_name: "Gob", field_name: "windSource", probe: ProbeKind::Byte01, embedded: false, count: 0 },
+    LayoutMeta { row: "GobWindSource", class_name: "Gob", field_name: "windSource", probe: ProbeKind::Bool8, embedded: false, count: 0 },
     LayoutMeta { row: "GobWindStrength", class_name: "Gob", field_name: "windStrength", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GobSafePointers", class_name: "Gob", field_name: "safePointers", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GobCallbacks", class_name: "Gob", field_name: "callbacks", probe: ProbeKind::None, embedded: false, count: 0 },

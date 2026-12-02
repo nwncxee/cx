@@ -113,21 +113,20 @@ internal static unsafe class PointerCapture
 /// and the release gives back the last one asked for, or the state the capture began in.</summary>
 internal sealed class CursorHold
 {
-    private int _want;
+    private RustCursorHold _s;
+
+    internal CursorHold() => RustHost.CursorHoldInit(ref _s);
+
     /// <summary>A capture is hiding the cursor now.</summary>
-    internal bool Held;
+    internal bool Held => _s.Held != 0;
 
     /// <summary>The capture begins; <paramref name="shown"/> is the cursor state it found.</summary>
-    internal void Begin(int shown) { Held = true; _want = shown > 0 ? 1 : 0; }
+    internal void Begin(int shown) => RustHost.CursorHoldBegin(ref _s, shown);
 
     /// <summary>An <c>SDL_ShowCursor</c> call while held: a show or hide is kept for the release, and every call
     /// answers hidden, as the cursor is.</summary>
-    internal int Ask(int toggle)
-    {
-        if (toggle >= 0) _want = toggle > 0 ? 1 : 0;
-        return 0;
-    }
+    internal int Ask(int toggle) => RustHost.CursorHoldAsk(ref _s, toggle);
 
     /// <summary>The capture ends: the cursor state to restore.</summary>
-    internal int End() { Held = false; return _want; }
+    internal int End() => RustHost.CursorHoldEnd(ref _s);
 }

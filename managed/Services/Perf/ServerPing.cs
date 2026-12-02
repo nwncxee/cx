@@ -39,38 +39,8 @@ internal static class ServerPing
     /// <summary><see cref="PlayerIdentity.ServerAddress"/>, parsed; the address call is the one allocation.</summary>
     private static long ReadEndpoint() => Parse(PlayerIdentity.ServerAddress());
 
-    /// <summary>Parse "a.b.c.d:port" -- the decompile leaves the halves' order unreadable, so the dotted half
-    /// is taken as the address whichever side it is on. 0 = unparseable (main menu returns an empty string).</summary>
-    private static long Parse(string s)
-    {
-        int len = s.Length;
-        if (len == 0 || len > 64) return 0;
-        int colon = -1;
-        for (int i = 0; i < len; i++) if (s[i] == ':') { colon = i; break; }
-        if (colon < 0) return 0;
-        bool ipFirst = false;
-        for (int i = 0; i < colon; i++) if (s[i] == '.') { ipFirst = true; break; }
-        int ipAt = ipFirst ? 0 : colon + 1, ipEnd = ipFirst ? colon : len;
-        int portAt = ipFirst ? colon + 1 : 0, portEnd = ipFirst ? len : colon;
-
-        uint ip = 0; int octets = 0, v = -1;
-        for (int i = ipAt; i <= ipEnd; i++)
-        {
-            if (i == ipEnd || s[i] == '.') { if (v < 0 || v > 255) return 0; ip = (ip << 8) | (uint)v; octets++; v = -1; }
-            else if (s[i] >= '0' && s[i] <= '9') v = (v < 0 ? 0 : v) * 10 + (s[i] - '0');
-            else return 0;
-        }
-        if (octets != 4) return 0;
-
-        int port = 0;
-        for (int i = portAt; i < portEnd; i++)
-        {
-            if (s[i] < '0' || s[i] > '9') return 0;
-            port = port * 10 + (s[i] - '0');
-            if (port > 65535) return 0;
-        }
-        return port == 0 ? 0 : ((long)ip << 16) | (uint)port;
-    }
+    /// <summary>Parse "a.b.c.d:port" via <c>cx_core::server_ping</c>. 0 = unparseable (main menu returns an empty string).</summary>
+    private static long Parse(string s) => checked((long)RustHost.ServerPingParseEndpoint(s));
 
     /// <summary>Probe once a second for as long as the client is in a game. Background thread.</summary>
     private static void Loop()
@@ -79,7 +49,6 @@ internal static class ServerPing
         using var sock = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
         { ReceiveTimeout = TimeoutMs };
         byte[] tx = new byte[ProbeLen], rx = new byte[64];
-        tx[0] = (byte)'B'; tx[1] = (byte)'N'; tx[2] = (byte)'L'; tx[3] = (byte)'M';
         EndPoint any = new IPEndPoint(IPAddress.Any, 0);
         var sw = new Stopwatch();
         long known = 0; IPEndPoint? server = null; uint tag = 0;
@@ -102,8 +71,7 @@ internal static class ServerPing
             }
 
             tag++;
-            tx[6] = (byte)tag;
-            BitConverter.TryWriteBytes(tx.AsSpan(7), tag);
+            RustHost.ServerPingBuildProbe(tag, tx);
             sw.Restart();
             try
             {
@@ -111,8 +79,7 @@ internal static class ServerPing
                 while (true)
                 {
                     int n = sock.ReceiveFrom(rx, ref any);
-                    if (n >= ProbeLen && rx[0] == 'B' && rx[1] == 'N' && rx[2] == 'L' && rx[3] == 'R'
-                        && BitConverter.ToUInt32(rx, 7) == tag) { LastMs = (int)sw.ElapsedMilliseconds; break; }
+                    if (RustHost.ServerPingMatchReply(rx, n, tag)) { LastMs = (int)sw.ElapsedMilliseconds; break; }
                 }
             }
             catch (SocketException) { LastMs = -1; }

@@ -260,8 +260,10 @@ def generate(root: pathlib.Path = ROOT) -> None:
     slots = []
     layouts = []
     for row, typ, cls_raw, field, rest in rows:
-        pm = re.search(r'(?:Expect|Probe)\.(Byte01|VtblSlot)', rest)
+        pm = re.search(r'(?:Expect|Probe)\.(Byte01|Bool8|VtblSlot)', rest)
         probe = pm[1] if pm else 'None'
+        if probe == 'Byte01' and typ == 'byte':
+            probe = 'Bool8'
         embedded = bool(re.search(r'embedded:\s*true', rest))
         cm = re.search(r'count:\s*([^,)\s]+)', rest)
         count = 0
@@ -580,6 +582,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
         'pub enum ProbeKind {',
         '    None,',
         '    Byte01,',
+        '    Bool8,',
         '    VtblSlot,',
         '}',
         '',

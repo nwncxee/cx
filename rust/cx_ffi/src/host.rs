@@ -624,6 +624,17 @@ pub extern "C" fn cxrs_client_api_set_live_exo_app(ptr: *mut core::ffi::c_void) 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_client_api_advertise_prop(
+    msg: *mut core::ffi::c_void,
+    name_ptr: *const u8,
+    name_len: usize,
+    value: i32,
+) -> u8 {
+    let name = unsafe { slice_or_empty(name_ptr, name_len) };
+    u8::from(cx_host::client_api::advertise_device_property(msg, name, value))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_game_gate_get_flags() -> u8 {
     u8::from(cx_host::game_gate::in_game())
         | (u8::from(cx_host::game_gate::in_module()) << 1)
@@ -939,6 +950,82 @@ pub extern "C" fn cxrs_host_selfcheck() -> u8 {
     u8::from(HostRuntime::selfcheck())
 }
 
+fn unpack_vec_strings(packed: &[u8]) -> alloc::vec::Vec<alloc::vec::Vec<u8>> {
+    let mut items = alloc::vec::Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= packed.len() {
+        let len = u32::from_le_bytes([packed[pos], packed[pos + 1], packed[pos + 2], packed[pos + 3]]) as usize;
+        pos += 4;
+        if pos + len > packed.len() {
+            break;
+        }
+        items.push(packed[pos..pos + len].to_vec());
+        pos += len;
+    }
+    items
+}
+
+fn unpack_vec_pairs(packed: &[u8]) -> alloc::vec::Vec<(alloc::vec::Vec<u8>, alloc::vec::Vec<u8>)> {
+    let mut items = alloc::vec::Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= packed.len() {
+        let kl = u32::from_le_bytes([packed[pos], packed[pos + 1], packed[pos + 2], packed[pos + 3]]) as usize;
+        pos += 4;
+        if pos + kl + 4 > packed.len() {
+            break;
+        }
+        let k = packed[pos..pos + kl].to_vec();
+        pos += kl;
+        let vl = u32::from_le_bytes([packed[pos], packed[pos + 1], packed[pos + 2], packed[pos + 3]]) as usize;
+        pos += 4;
+        if pos + vl > packed.len() {
+            break;
+        }
+        let v = packed[pos..pos + vl].to_vec();
+        pos += vl;
+        items.push((k, v));
+    }
+    items
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_knob_file_compose(
+    header_ptr: *const u8,
+    header_len: usize,
+    declared_ptr: *const u8,
+    declared_len: usize,
+    off_default_ptr: *const u8,
+    off_default_len: usize,
+    bag_prefixes_ptr: *const u8,
+    bag_prefixes_len: usize,
+    bag_pairs_ptr: *const u8,
+    bag_pairs_len: usize,
+    settings_ptr: *const u8,
+    settings_len: usize,
+    out_buf: *mut u8,
+    cap: usize,
+    out_keys: *mut usize,
+) -> usize {
+    let header = unsafe { slice_or_empty(header_ptr, header_len) };
+    let declared = unpack_vec_strings(unsafe { slice_or_empty(declared_ptr, declared_len) });
+    let off_default = unpack_vec_pairs(unsafe { slice_or_empty(off_default_ptr, off_default_len) });
+    let bag_prefixes = unpack_vec_strings(unsafe { slice_or_empty(bag_prefixes_ptr, bag_prefixes_len) });
+    let bag_pairs = unpack_vec_pairs(unsafe { slice_or_empty(bag_pairs_ptr, bag_pairs_len) });
+    let settings = unpack_vec_pairs(unsafe { slice_or_empty(settings_ptr, settings_len) });
+    let (composed, count) = cx_core::knob_file::compose(
+        header,
+        &declared,
+        &off_default,
+        &bag_prefixes,
+        &bag_pairs,
+        &settings,
+    );
+    if !out_keys.is_null() {
+        unsafe { *out_keys = count };
+    }
+    unsafe { copy_bytes_out(&composed, out_buf, cap) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1045,6 +1132,10 @@ mod tests {
             cxrs_client_api_set_live_exo_app(msg_ptr);
             assert_eq!(cxrs_client_api_get_live_exo_app(), msg_ptr);
             cxrs_client_api_set_live_exo_app(core::ptr::null_mut());
+            assert_eq!(
+                cxrs_client_api_advertise_prop(core::ptr::null_mut(), b"CX".as_ptr(), 2, 1),
+                0
+            );
 
             cxrs_game_gate_set_flag(0, 1);
             cxrs_game_gate_set_flag(3, 1);
@@ -1100,6 +1191,77 @@ mod tests {
             assert_eq!(cxrs_settings_is_retired_key(b"Walls.Radius".as_ptr(), 12), 1);
             assert_eq!(cxrs_knob_clamp_i32(5, 0, 3), 3);
             assert_eq!(cxrs_knob_clamp_f32(-1.0, 0.0, 2.0), 0.0);
+
+            let mut out_keys = 99usize;
+            let mut empty_buf = [0u8; 32];
+            let need0 = cxrs_knob_file_compose(
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+                empty_buf.as_mut_ptr(),
+                empty_buf.len(),
+                &mut out_keys,
+            );
+            assert_eq!((need0, out_keys, empty_buf[0]), (1, 0, b'\n'));
+
+            let pack_s = |items: &[&[u8]]| {
+                let mut v = alloc::vec::Vec::new();
+                for &it in items {
+                    v.extend_from_slice(&(it.len() as u32).to_le_bytes());
+                    v.extend_from_slice(it);
+                }
+                v
+            };
+            let pack_p = |pairs: &[(&[u8], &[u8])]| {
+                let mut v = alloc::vec::Vec::new();
+                for &(k, val) in pairs {
+                    v.extend_from_slice(&(k.len() as u32).to_le_bytes());
+                    v.extend_from_slice(k);
+                    v.extend_from_slice(&(val.len() as u32).to_le_bytes());
+                    v.extend_from_slice(val);
+                }
+                v
+            };
+            let hdr = b"# hdr";
+            let decl = pack_s(&[b"Alpha.Beta"]);
+            let off = pack_p(&[(b"Alpha.Beta", b"1")]);
+            let bpref = pack_s(&[b"Chat.w"]);
+            let bpairs = pack_p(&[(b"Chat.w0.x", b"9")]);
+            let sets = pack_p(&[(b"alpha.beta", b"old"), (b"chat.w1.y", b"drop"), (b"Misc.Z", b"ok")]);
+            let mut small = [0u8; 4];
+            let need = cxrs_knob_file_compose(
+                hdr.as_ptr(), hdr.len(),
+                decl.as_ptr(), decl.len(),
+                off.as_ptr(), off.len(),
+                bpref.as_ptr(), bpref.len(),
+                bpairs.as_ptr(), bpairs.len(),
+                sets.as_ptr(), sets.len(),
+                small.as_mut_ptr(), small.len(),
+                &mut out_keys,
+            );
+            assert_eq!(out_keys, 3);
+            let mut full_out = alloc::vec![0u8; need];
+            let wrote = cxrs_knob_file_compose(
+                hdr.as_ptr(), hdr.len(),
+                decl.as_ptr(), decl.len(),
+                off.as_ptr(), off.len(),
+                bpref.as_ptr(), bpref.len(),
+                bpairs.as_ptr(), bpairs.len(),
+                sets.as_ptr(), sets.len(),
+                full_out.as_mut_ptr(), full_out.len(),
+                &mut out_keys,
+            );
+            assert_eq!(wrote, need);
+            assert_eq!(full_out, b"# hdr\nAlpha.Beta=1\nChat.w0.x=9\nMisc.Z=ok\n");
         }
     }
 }

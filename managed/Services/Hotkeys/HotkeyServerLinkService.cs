@@ -1,25 +1,19 @@
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using CX.Engine;
+using System.Text;
 using CX.Framework;
 
 namespace CX.Services.Hotkeys;
 
 /// <summary>
-/// Receives the armed-key set from the server (a server-authored NUI arms keys; the server
-/// sends the result here). Hooks the client's inbound dispatcher and intercepts only our
-/// ArmSet/PresentToken opcodes -- every other message passes straight through. Not gated by
-/// <c>hotkeys.enabled</c>: the set is consumed either way, so flipping the master back on needs no relog.
+/// Receives the armed-key set and policy updates from the server. Protocol ingress, framing and ArmSet planning
+/// run in <c>HotkeyServerLinkRustService</c> via <see cref="RustHost"/>; this shim bridges UI/consent/policy callbacks.
 /// </summary>
 public sealed unsafe class HotkeyServerLinkService : IExtenderService
 {
     private static ExtenderLog? _log;
-    private static HandleServerToPlayerMessageFn _inboundOrig;
 
-    /// <summary>
-    /// A server asking to track an implausible number of keys is refused wholesale, to bound a
-    /// pathological payload -- NOT to limit the player (additions require consent regardless). The
-    /// real ceiling is one key per toolbar button (~80 offered), so 256 is generous headroom.
-    /// </summary>
     private const int MaxArmed = 256;
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -31,96 +25,45 @@ public sealed unsafe class HotkeyServerLinkService : IExtenderService
         ServerPolicy.Log = log;
         ServerPolicy.Send = (minor, ascii) => ClientApi.SendAscii(ServerPolicy.DeviceMajor, minor, ascii);
         CommandRegistry.Global.Register("/policy", "list what the server's UI policy holds", _ => ServerPolicy.Report());
-        _inboundOrig = hooks.InstallHandleServerToPlayerMessage(&OnInbound);
+
+        nint presentCb = (nint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&OnPresentToken;
+        nint armCb = (nint)(delegate* unmanaged[Cdecl]<int*, nuint, void>)&OnArmSet;
+        nint policyCb = (nint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&OnPolicyApply;
+        RustHost.HotkeyServerLinkInit(hooks, presentCb, armCb, policyCb);
     }
 
-    // The engine frames every server->client message as ['P'][major][minor][payload...]
-    // (decomp-verified: HandleServerToPlayerMessage gates on data[0]=='P', reads major/minor at
-    // [1]/[2]). So we match past the 'P' marker, not from data[0].
-    private const byte FrameMarker = (byte)'P';
-    /// <summary>The engine's portal message and its one sub-command: the server sends this client on to another server.</summary>
-    private const byte PortalMajor = 0x2a, PortalActivate = 1;   // not-an-offset: message opcodes
-
-    [UnmanagedCallersOnly]
-    private static uint OnInbound(IntPtr self, byte* data, uint size)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnPresentToken(byte* tokPtr, nuint tokLen)
     {
-        ClientApi.LiveMessage = self;   // the live CNWCMessage; every outbound send goes through it
-        if (size >= 3 && data[0] == FrameMarker && data[1] == PortalMajor && data[2] == PortalActivate)
-            _log?.Always("server: portal activated -- the server sends this client on to another server");
-
-        if (size >= 3 && data[0] == FrameMarker && data[1] == HotkeyProtocol.ArmSetMajor)  // 0x36: our device major
+        string tok = tokLen == 0 ? "" : Encoding.ASCII.GetString(tokPtr, (int)tokLen);
+        if (tok.Length == 0)
         {
-            switch (data[2])
-            {
-                case HotkeyProtocol.PresentTokenMinor:   // restore this server's prior consent (sent before ArmSet)
-                    HandlePresentToken(data, size);
-                    return 1;                            // consume: ours, the stock client must not see it
-                case HotkeyProtocol.ArmSetMinor:
-                    HandleArmSet(data, size);
-                    return 1;
-                case ServerPolicy.PolicyMinor:
-                    if (size - 3 <= int.MaxValue) ServerPolicy.Apply(System.Text.Encoding.UTF8.GetString(new ReadOnlySpan<byte>(data, (int)size).Slice(3)));
-                    return 1;
-            }
-        }
-        return _inboundOrig != null ? _inboundOrig(self, data, size) : 1;
-    }
-
-    /// <summary>
-    /// Apply a proposed armed set. The set is a PROPOSAL measured against what the player has CONSENTED to,
-    /// not against what is currently captured: capture shrinks silently, but a server asking for fewer keys
-    /// never un-consents the rest -- it is the same server across a character swap, and a character with no
-    /// bindings taken as a revocation wipes the stored consent and re-prompts on the way back.
-    /// </summary>
-    private static void HandleArmSet(byte* data, uint size)
-    {
-        var proposed = Parse(data, size);
-
-        var (rejected, capture, additions) = Plan(HotkeyStore.Consented, proposed, MaxArmed);
-        if (rejected)
-        {
-            _log?.Info($"ServerLink: refusing oversized arm set ({proposed.Count} > {MaxArmed})");
+            HotkeyStore.BeginSession();
             return;
         }
-
-        HotkeyStore.Capture(capture);               // consented keys only; session state, never the file
-        if (additions.Count > 0)                    // new keys -- ask the player before arming any of them
-            HotkeyConsent.Prompt(additions);
+        HotkeyStore.Activate(tok, _log!);
     }
 
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnArmSet(int* additionsPtr, nuint additionsLen)
+    {
+        HotkeyStore.SyncSessionFromRust();
+        if (additionsLen == 0 || additionsPtr == null) return;
+        var additions = new HashSet<int>((int)additionsLen);
+        for (int i = 0; i < (int)additionsLen; i++) additions.Add(additionsPtr[i]);
+        HotkeyConsent.Prompt(additions);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnPolicyApply(byte* ptr, nuint len)
+        => ServerPolicy.Apply(len == 0 ? "" : Encoding.UTF8.GetString(ptr, (int)len));
+
     /// <summary>
-    /// Pure consent policy, isolated so <see cref="SelfCheck"/> can prove the fail-closed defaults.
-    /// rejected = over cap (arm nothing); capture = what may be armed right now (proposed keys the
-    /// player has consented to); additions = proposed keys not yet consented (these need consent).
+    /// Pure consent policy check delegating to <c>cx_core::hotkey_store::plan_arm_set</c>.
     /// </summary>
     private static (bool rejected, HashSet<int> capture, HashSet<int> additions) Plan(
         HashSet<int> consented, HashSet<int> proposed, int cap)
         => RustHost.HotkeyPlanArmSet(consented, proposed, cap);
-
-    /// <summary>
-    /// The server presents the token it was granted last time (payload = hex). Recognised -> the
-    /// armed set becomes that server's consented keys, so the following ArmSet produces no additions
-    /// and no re-prompt. Unrecognised / empty -> armed set stays empty, awaiting consent.
-    /// </summary>
-    private static void HandlePresentToken(byte* data, uint size)
-    {
-        string tok = AsciiPayload(data, size);
-        if (tok.Length == 0) { HotkeyStore.BeginSession(); return; }   // server holds no token -> nothing to restore
-        HotkeyStore.Activate(tok, _log!);
-    }
-
-    private static HashSet<int> Parse(byte* data, uint size)
-        => RustHost.HotkeyParseArmSet(AsciiPayload(data, size));
-
-    /// <summary>The ASCII payload after the 3-byte ['P'][major][minor] header, trimmed.</summary>
-    private static string AsciiPayload(byte* data, uint size)
-    {
-        if (size <= 3) return "";
-        int len = (int)size - 3;
-        var bytes = new byte[len];
-        new ReadOnlySpan<byte>(data, len + 3).Slice(3).CopyTo(bytes);
-        return System.Text.Encoding.ASCII.GetString(bytes).Trim();
-    }
 
     /// <summary>
     /// The consent policy's fail-closed bits: additions never sneak through, the cap rejects wholesale,

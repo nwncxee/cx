@@ -66,99 +66,52 @@ internal static class TabTargetCore
     /// (dialogue), and a second click on an already-locked ally or object acts on it so nothing is permanently blocked.</summary>
     internal static ClickVerdict Click(byte kind, bool dead, bool hostile, bool hostileOnly, bool objects,
                                        bool alreadyLocked, bool actionHeld)
-    {
-        if (kind == TypeCreature)
-        {
-            if (dead) return ClickVerdict.Vanilla;
-            if (hostileOnly && !hostile) return ClickVerdict.Vanilla;
-            if (!hostile && alreadyLocked) return ClickVerdict.Vanilla;
-            return actionHeld ? ClickVerdict.LockAndVanilla : ClickVerdict.LockOnly;
-        }
-        if (kind is TypePlaceable or TypeDoor)
-        {
-            if (!objects || alreadyLocked) return ClickVerdict.Vanilla;
-            return actionHeld ? ClickVerdict.LockAndVanilla : ClickVerdict.LockOnly;
-        }
-        return ClickVerdict.Vanilla;
-    }
+        => (ClickVerdict)RustHost.TabTargetClick(kind, dead, hostile, hostileOnly, objects, alreadyLocked, actionHeld);
 
     /// <summary>Whether the held lock should drop on this tick: dead creature, creature no longer matching the hostile
     /// filter, off-screen target, or idle out of combat past <paramref name="clearAfterSec"/>.</summary>
     internal static bool ShouldDrop(byte kind, bool dead, bool hostile, bool hostileOnly, bool inView,
                                     bool inCombat, long idleMs, float clearAfterSec, out DropReason reason)
     {
-        if (kind == TypeCreature && dead) { reason = DropReason.Dead; return true; }
-        if (kind == TypeCreature && hostileOnly && !hostile) { reason = DropReason.Filter; return true; }
-        if (!inView) { reason = DropReason.OffScreen; return true; }
-        if (!inCombat && clearAfterSec > 0f && idleMs >= (long)(clearAfterSec * 1000f))
-        {
-            reason = DropReason.OutOfCombat;
-            return true;
-        }
-        reason = DropReason.None;
-        return false;
+        reason = (DropReason)RustHost.TabTargetShouldDrop(
+            kind, dead, hostile, hostileOnly, inView, inCombat, idleMs, clearAfterSec);
+        return reason != DropReason.None;
     }
 
     /// <summary>Fraction of the out-of-combat lock grace remaining (1 in combat or with auto-clear off, draining to 0).</summary>
     internal static float IdleRemaining(bool inCombat, long idleMs, float clearAfterSec)
-    {
-        if (inCombat || clearAfterSec <= 0f || idleMs <= 0L) return 1f;
-        float total = clearAfterSec * 1000f;
-        return Math.Clamp(1f - idleMs / total, 0f, 1f);
-    }
+        => RustHost.TabTargetIdleRemaining(inCombat, idleMs, clearAfterSec);
 
     /// <summary>Target-frame layout in screen px, clamped inside (<paramref name="vw"/>, <paramref name="vh"/>). Defaults
     /// to top-centre when not yet placed; portrait shifts the text column right when present.</summary>
     internal static FrameRects LayoutFrame(float vw, float vh, float scale, bool placed, float savedX, float savedY,
                                            bool hasPortrait, float portraitAspect)
     {
-        float s = scale > 0f ? scale : 1f;
-        float w = MathF.Round(FrameBaseW * s);
-        float h = MathF.Round(FrameBaseH * s);
-        if (vw > 0f && w > vw) w = vw;
-        if (vh > 0f && h > vh) h = vh;
-        float pad = MathF.Round(FramePad * s);
-        float accent = MathF.Max(2f, MathF.Round(FrameAccentW * s));
-        float close = MathF.Round(FrameCloseBase * s);
-        float x = placed ? savedX : MathF.Round((vw - w) * 0.5f);
-        float y = placed ? savedY : MathF.Round(FrameDefaultTop * s);
-        x = Math.Clamp(x, 0f, Math.Max(0f, vw - w));
-        y = Math.Clamp(y, 0f, Math.Max(0f, vh - h));
-        float accentX0 = x + 3f;
-        float accentX1 = accentX0 + accent;
-        float contentLeft = accentX1 + pad;
-        float ph = MathF.Round(FramePortraitBaseH * s);
-        float pw = MathF.Round(ph * portraitAspect);
-        float px = contentLeft;
-        float py = y + MathF.Round((h - ph) * 0.5f);
-        float textX = hasPortrait ? px + pw + pad : contentLeft;
-        float closeX = x + w - pad - close;
-        float closeY = y + pad;
-        float textRight = closeX - MathF.Round(4f * s);
-        return new FrameRects(x, y, w, h, accentX0, accentX1, hasPortrait, px, py, pw, ph, textX, textRight, closeX, closeY, close);
+        RustTabFrameRects r = RustHost.TabTargetLayoutFrame(
+            vw, vh, scale, placed, savedX, savedY, hasPortrait, portraitAspect);
+        return new FrameRects(
+            r.X, r.Y, r.W, r.H, r.AccentX0, r.AccentX1, r.HasPortrait != 0,
+            r.PortraitX, r.PortraitY, r.PortraitW, r.PortraitH, r.TextX, r.TextRight,
+            r.CloseX, r.CloseY, r.CloseSize);
     }
 
     /// <summary>What a target mode does at <paramref name="ev"/>. Normal never fires for us; Quick fires on
     /// open at the lock when one is held and the mode takes an object, else leaves the target cursor up for normal
     /// aiming; Preview leaves the mode up on open and fires on release (at the lock when held, else at the cursor).</summary>
     internal static CastVerdict Decide(CastMode mode, bool hasLock, bool takesObject, CastEvent ev)
-    {
-        if (ev == CastEvent.Cancel) return CastVerdict.Cancel;
-        if (mode == CastMode.Quick)
-            return ev == CastEvent.Open && hasLock && takesObject ? CastVerdict.FireAtLock : CastVerdict.LeaveUp;
-        if (mode == CastMode.Preview && ev == CastEvent.Release)
-            return hasLock && takesObject ? CastVerdict.FireAtLock : CastVerdict.FireAtCursor;
-        return CastVerdict.LeaveUp;
-    }
+        => (CastVerdict)RustHost.TabTargetDecide((byte)mode, hasLock, takesObject, (byte)ev);
 
     /// <summary>Does <paramref name="c"/> pass the knobs? Creatures always by type; placeables and doors only
     /// with <paramref name="objects"/>; the hostility filter applies to creatures alone.</summary>
     internal static bool Passes(in Candidate c, bool hostileOnly, bool objects, float maxRange)
-    {
-        if (c.Id == 0 || c.Range > maxRange) return false;
-        if (c.Type == TypeCreature) return !hostileOnly || c.Hostile;
-        return objects && (c.Type == TypePlaceable || c.Type == TypeDoor);
-    }
+        => RustHost.TabTargetPasses(new RustTabCandidate
+        {
+            Id = c.Id,
+            ScreenDist = c.ScreenDist,
+            Range = c.Range,
+            Hostile = c.Hostile ? (byte)1 : (byte)0,
+            Kind = c.Type,
+        }, hostileOnly, objects, maxRange);
 
     /// <summary>The next lock. <paramref name="ring"/> / <paramref name="ringCount"/> are the persistent cycle
     /// order (see the class summary). Returns <paramref name="held"/> unchanged when nothing passes the filter
@@ -166,47 +119,22 @@ internal static class TabTargetCore
     internal static uint Cycle(ReadOnlySpan<Candidate> live, bool hostileOnly, bool objects, float maxRange,
                                uint held, bool reverse, Span<uint> ring, ref int ringCount)
     {
-        Span<Candidate> ok = stackalloc Candidate[MaxCandidates];
-        int n = 0;
-        for (int i = 0; i < live.Length && n < MaxCandidates; i++)
-            if (Passes(live[i], hostileOnly, objects, maxRange)) ok[n++] = live[i];
-        if (n == 0) return held;
-        for (int i = 1; i < n; i++)
+        int count = live.Length;
+        RustTabCandidate[]? heap = count > 256 ? new RustTabCandidate[count] : null;
+        Span<RustTabCandidate> buf = heap != null ? heap : stackalloc RustTabCandidate[count];
+        for (int i = 0; i < count; i++)
         {
-            Candidate c = ok[i];
-            int j = i - 1;
-            while (j >= 0 && ok[j].ScreenDist > c.ScreenDist) { ok[j + 1] = ok[j]; j--; }
-            ok[j + 1] = c;
+            ref readonly Candidate c = ref live[i];
+            buf[i] = new RustTabCandidate
+            {
+                Id = c.Id,
+                ScreenDist = c.ScreenDist,
+                Range = c.Range,
+                Hostile = c.Hostile ? (byte)1 : (byte)0,
+                Kind = c.Type,
+            };
         }
-
-        int at = IndexOf(ring, ringCount, held);
-        if (held == 0 || at < 0)
-        {
-            ringCount = 0;
-            for (int i = 0; i < n && ringCount < ring.Length; i++) ring[ringCount++] = ok[i].Id;
-            at = IndexOf(ring, ringCount, held);
-            if (at < 0) return ring[0];
-        }
-        else
-        {
-            for (int i = 0; i < n && ringCount < ring.Length; i++)
-                if (IndexOf(ring, ringCount, ok[i].Id) < 0) ring[ringCount++] = ok[i].Id;
-        }
-
-        for (int step = 1; step < ringCount; step++)
-        {
-            int idx = ((reverse ? at - step : at + step) % ringCount + ringCount) % ringCount;
-            uint id = ring[idx];
-            for (int i = 0; i < n; i++) if (ok[i].Id == id) return id;
-        }
-        return held;
-    }
-
-    private static int IndexOf(Span<uint> ring, int count, uint id)
-    {
-        if (id == 0) return -1;
-        for (int i = 0; i < count; i++) if (ring[i] == id) return i;
-        return -1;
+        return RustHost.TabTargetCycle(buf, hostileOnly, objects, maxRange, held, reverse, ring, ref ringCount);
     }
 
     /// <summary>The cycle and cast-verdict cases off-device, run from the service's Initialize.</summary>

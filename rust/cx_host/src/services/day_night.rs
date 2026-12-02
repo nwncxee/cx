@@ -396,7 +396,7 @@ impl RustService for DayNightRustService {
 
     fn initialize(&mut self, ctx: &mut HostContext<'_>) -> Result<(), &'static str> {
         for &lid in &REQUIRED_LAYOUTS {
-            if ctx.builds.offset(lid) < 0 {
+            if !ctx.builds.has_offset(lid) {
                 return Err("missing required layout offset");
             }
         }

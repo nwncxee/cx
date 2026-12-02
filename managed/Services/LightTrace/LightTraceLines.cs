@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Numerics;
 using CX.Engine;
+using CX.Framework;
 
 namespace CX.Services.LightTrace;
 
@@ -68,15 +69,15 @@ internal static partial class LightTraceLines
 
     /// <summary>The name of an area message minor that can move the area's light, or null for one that
     /// cannot -- so the trace shows a packet ARRIVING even when the area-id test then drops it.</summary>
-    internal static string? MinorName(byte minor) => minor switch
+    internal static string? MinorName(byte minor) => RustHost.LightTraceMinorCode(minor) switch
     {
-        0x01 => "area-entry",
-        0x05 => "static-lights",
-        0x06 => "change-day-night",
-        0x08 => "fog-colour",
-        0x09 => "fog-amount",
-        0x0e or 0x0f or 0x11 or 0x12 => "light-colour",
-        0x10 or 0x13 => "light-direction",
+        1 => "area-entry",
+        2 => "static-lights",
+        3 => "change-day-night",
+        4 => "fog-colour",
+        5 => "fog-amount",
+        6 => "light-colour",
+        7 => "light-direction",
         _ => null,
     };
 
@@ -135,25 +136,23 @@ internal static partial class LightTraceLines
     /// <summary>Should a sampled line go out? Never twice inside <see cref="PeriodMs"/>, and never while the
     /// values stand still; the first sample of a session always goes, so the log opens with a baseline.</summary>
     internal static bool Due(long nowMs, long lastMs, in LightTriple last, in LightTriple next)
-        => lastMs < 0 || (nowMs - lastMs >= PeriodMs && next.Differs(in last));
+        => RustHost.LightTraceDueTriple(nowMs, lastMs, in last.Ambient, in last.Diffuse, in last.Dir,
+                                        in next.Ambient, in next.Diffuse, in next.Dir);
 
     /// <summary><see cref="Due"/> for a single number: the shadow tint.</summary>
     internal static bool DueScalar(long nowMs, long lastMs, float last, float next, float eps)
-        => lastMs < 0 || (nowMs - lastMs >= PeriodMs && MathF.Abs(next - last) > eps);
+        => RustHost.LightTraceDueScalar(nowMs, lastMs, last, next, eps);
 
     /// <summary><see cref="Due"/> for the fog pair: the amount reaches the engine on a call of its own, apart
     /// from the one that carries the colour, so either of them moving is worth the line.</summary>
     internal static bool DueFog(long nowMs, long lastMs, float lastN, float nextN, Vector3 lastRgb, Vector3 nextRgb)
-        => lastMs < 0
-        || (nowMs - lastMs >= PeriodMs
-            && (MathF.Abs(nextN - lastN) > FogEps || Moved(nextRgb, lastRgb, ColourEps)));
+        => RustHost.LightTraceDueFog(nowMs, lastMs, lastN, nextN, lastRgb, nextRgb);
 
     /// <summary>Has any channel moved by more than <paramref name="eps"/>?</summary>
-    internal static bool Moved(Vector3 a, Vector3 b, float eps)
-        => MathF.Abs(a.X - b.X) > eps || MathF.Abs(a.Y - b.Y) > eps || MathF.Abs(a.Z - b.Z) > eps;
+    internal static bool Moved(Vector3 a, Vector3 b, float eps) => RustHost.LightTraceMoved(a, b, eps);
 
     /// <summary>A fog vector <c>SetFogColors</c> leaves alone carries -1e7 in all three floats.</summary>
-    internal static bool FogKept(Vector3 v) => v.X <= -1e6f && v.Y <= -1e6f && v.Z <= -1e6f;
+    internal static bool FogKept(Vector3 v) => RustHost.LightTraceFogKept(v);
 
     private static string Fog(Vector3 v) => FogKept(v) ? "keep" : V3(v);
 

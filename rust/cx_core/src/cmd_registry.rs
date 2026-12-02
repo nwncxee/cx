@@ -101,7 +101,7 @@ verus! {
             && (forall|k: int| 0 <= k < r.by_name@.len() ==> r.by_name@[k].slot < r.entries@.len())
     }
 
-    proof fn lemma_bytes_lt_trans(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+    pub(crate) proof fn lemma_bytes_lt_trans(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
         requires
             spec_bytes_lt(a, b),
             spec_bytes_lt(b, c),
@@ -189,7 +189,7 @@ verus! {
     ensures
         r == spec_ascii_lower(b),
 ))]
-const fn ascii_lower(b: u8) -> u8 {
+pub(crate) const fn ascii_lower(b: u8) -> u8 {
     if b >= b'A' && b <= b'Z' { b + 32 } else { b }
 }
 
@@ -203,7 +203,7 @@ const fn is_ws(b: u8) -> bool {
     ensures
         r@ =~= s@,
 ))]
-fn clone_bytes(s: &[u8]) -> Vec<u8> {
+pub(crate) fn clone_bytes(s: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::with_capacity(s.len());
     let mut i: usize = 0;
     while i < s.len() {
@@ -228,7 +228,7 @@ fn clone_bytes(s: &[u8]) -> Vec<u8> {
         (r > 0) <==> spec_bytes_lt(b@, a@),
         (r == 0) <==> (a@ =~= b@),
 ))]
-fn bytes_cmp(a: &[u8], b: &[u8]) -> i8 {
+pub(crate) fn bytes_cmp(a: &[u8], b: &[u8]) -> i8 {
     let min_len = if a.len() < b.len() { a.len() } else { b.len() };
     let mut i: usize = 0;
     while i < min_len {

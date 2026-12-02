@@ -51,6 +51,19 @@ pub fn send_ascii(major: u8, minor: u8, payload: &[u8]) -> bool {
     unsafe { send(major, minor, buf.as_ptr(), buf.len() as u32) }
 }
 
+/// Advertise one client device property pair `(name, value)` onto `msg` (`CNWCMessage*`).
+pub fn advertise_device_property(msg: *mut c_void, name: &[u8], value: i32) -> bool {
+    if msg.is_null() {
+        return false;
+    }
+    let Some(send_fn) = crate::engine_gen::fns::send_device_advertise_property() else {
+        return false;
+    };
+    let exo = crate::native::OwnedExoString::new(name);
+    unsafe { send_fn(msg as usize as isize, exo.as_isize(), value) };
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
