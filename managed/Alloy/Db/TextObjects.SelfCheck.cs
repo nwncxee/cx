@@ -1,5 +1,6 @@
 using System.Numerics;
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
@@ -97,6 +98,7 @@ public static class TextObjectsSelfCheck
         BlockHome(check);
         LineModel(check);
         Reviewed(check);
+        ContentEdgeFontSwap(check);
 
         TextObjects.SetGuiToPixel(grid);
         TextMarkup.ResetStack();
@@ -993,6 +995,156 @@ public static class TextObjectsSelfCheck
           "a model attached to a visible line is published with the quads");
         c.Expect(d.AttachedCount == 1 && MathF.Abs(d.Attached[0].Y + d.Lines[0].Height + d.Lines[1].Ascent - 0.001f) < 1e-4f,
           "...at the second line's pen, one line box down");
+    }
+
+    /// <summary>#417: content-edge font refresh, superseded pending dedupe, bitmap non-orphan guard, and
+    /// shrinking/growing live <see cref="TextDoc"/> relayout across TTF and bitmap swaps.</summary>
+    private static void ContentEdgeFontSwap(Checker c)
+    {
+        static string BmpTxi(float height, float baseline, float adv)
+        {
+            var sb = new StringBuilder();
+            sb.Append($"numchars 256\nfontheight {height.ToString(System.Globalization.CultureInfo.InvariantCulture)}\n"
+                    + $"baselineheight {baseline.ToString(System.Globalization.CultureInfo.InvariantCulture)}\ntexturewidth 1.0\n"
+                    + "spacingR 0.0\nspacingB 0.0\n");
+            sb.Append("upperleftcoords 256\n");
+            for (int i = 0; i < 256; i++) sb.Append("0.0 1.0 0.0\n");
+            sb.Append("endlist\nlowerrightcoords 256\n");
+            string advStr = adv.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            for (int i = 0; i < 256; i++) sb.Append($"{advStr} 0.0 0.0\n");
+            sb.Append("endlist\n");
+            return sb.ToString();
+        }
+
+        int fonts0 = TextFonts.Count, orphans0 = TextFonts.Orphans.Count;
+        long baked0 = TextFontBake.Baked, bitmaps0 = TextFontBake.Bitmaps, refused0 = TextFontBake.Refused;
+        DbId docId = default, pwId = default, bmpId = default;
+        try
+        {
+            // 1. TTF swap orphans the old atlas and relayouts live docs + password variants (including shrinking height).
+            TextFont tall = Synthetic(advance: 0.12f);
+            tall.Name = "ttf cx_sc_swap 24";
+            tall.Ttf = true;
+            tall.FontHeight = 0.24f;
+            tall.BaselineHeight = 0.20f;
+            for (int i = 0; i < 256; i++) tall.LrZ[i] = i == '*' ? 0.06f : 0.12f;
+            tall.Atlas = 101;
+            tall.Epoch = 1;
+            TextFonts.Register(tall);
+
+            docId = TextObjects.Create(default, 4);
+            TextDoc d = TextObjects.Of(docId)!;
+            TextObjects.SetFont(d, tall);
+            Put(d, "abcd");
+            d.CaretVisible = true;
+            d.Caret.Line = 0;
+            d.Caret.Column = 2;
+            TextObjects.UpdateCaret(d, 0, 1e6f, false);
+            TextQuads.Build(d);
+            c.Expect(Near(d.Lines[0].Height, 0.24f) && Near(d.Lines[0].Width, 0.48f) && Near(d.Caret.X, 0.24f),
+                     "#417: tall TTF fixture did not measure at 24 px");
+
+            TextFont? pw = TextFonts.Password(tall.Name, (byte)'*');
+            pwId = TextObjects.Create(default, 4);
+            TextDoc pd = TextObjects.Of(pwId)!;
+            TextObjects.SetFont(pd, pw);
+            Put(pd, "abcd");
+
+            TextFont compact = Synthetic(advance: 0.08f);
+            compact.Name = tall.Name;
+            compact.Ttf = true;
+            compact.FontHeight = 0.14f;
+            compact.BaselineHeight = 0.11f;
+            for (int i = 0; i < 256; i++) compact.LrZ[i] = i == '*' ? 0.05f : 0.08f;
+            compact.Atlas = 102;
+            compact.Epoch = 2;
+            TextFonts.Swap(tall, compact);
+
+            c.Expect(TextFonts.Orphans.Count == orphans0 + 1 && TextFonts.Orphans[^1] == 101u,
+                     "#417: swapping a TTF font did not orphan its previous GPU atlas");
+            c.Expect(Near(d.Lines[0].Height, 0.14f) && Near(d.Lines[0].Ascent, 0.11f) && Near(d.TotalHeight, 0.14f),
+                     $"#417: TTF swap did not shrink line box height/ascent ({d.Lines[0].Height}, {d.Lines[0].Ascent})");
+            c.Expect(Near(d.Lines[0].Width, 0.32f) && Near(d.FontHeight, 14f) && Near(d.Caret.X, 0.16f),
+                     $"#417: TTF swap did not update width/fontHeight/caret ({d.Lines[0].Width}, {d.FontHeight}, {d.Caret.X})");
+            c.Expect(d.QuadsStale && TextQuads.Build(d) && d.QuadEpoch == 2,
+                     "#417: TTF swap did not invalidate and rebuild quads at the new epoch");
+            c.Expect(pw != null && Near(pd.Lines[0].Height, 0.14f) && Near(pd.Lines[0].Width, 0.20f) && pd.QuadsStale,
+                     "#417: TTF swap did not relayout password-masked documents");
+
+            // 2. FollowContent re-bakes on refresh edge, dedupes superseded pending entries, and bitmap Swap skips Orphans.
+            using var files = new StandInFiles();
+            files.Put("cx_sc_bmpfont", StandInFiles.Txi, BmpTxi(0.20f, 0.16f, 0.10f));
+            TextFont bmp = Synthetic(advance: 0.10f);
+            bmp.Name = "cx_sc_bmpfont";
+            bmp.Ttf = false;
+            bmp.Atlas = 555;
+            bmp.Epoch = 10;
+            TextFonts.Register(bmp);
+
+            bmpId = TextObjects.Create(default, 4);
+            TextDoc bd = TextObjects.Of(bmpId)!;
+            TextObjects.SetFont(bd, bmp);
+            Put(bd, "xy");
+
+            TextFontBake.ResetContentStateForCheck();
+            TextFontBake.FollowContent();
+            int basePending = TextFontBake.Pending.Count;
+
+            files.Put("cx_sc_bmpfont", StandInFiles.Txi, BmpTxi(0.12f, 0.09f, 0.07f));
+            TextFontBake.RequestRefresh();
+            TextFontBake.FollowContent();
+            TextFontBake.PendingAtlas? p1 = null;
+            foreach (TextFontBake.PendingAtlas p in TextFontBake.Pending)
+                if (ReferenceEquals(p.Replaces, bmp)) p1 = p;
+            c.Expect(p1 != null && TextFontBake.Pending.Count == basePending + 1 && Near(p1!.Font.FontHeight, 0.12f),
+                     "#417: FollowContent did not queue replacement bake after resource refresh");
+
+            // Simulate a back-to-back refresh before upload: the superseded entry (and its native pixel buffer) must go.
+            if (p1 != null) p1.Pixels = Marshal.AllocHGlobal(4);
+            files.Put("cx_sc_bmpfont", StandInFiles.Txi, BmpTxi(0.15f, 0.12f, 0.09f));
+            TextFontBake.RequestRefresh();
+            TextFontBake.FollowContent();
+            int countForBmp = 0;
+            TextFontBake.PendingAtlas? p2 = null;
+            foreach (TextFontBake.PendingAtlas p in TextFontBake.Pending)
+                if (ReferenceEquals(p.Replaces, bmp)) { countForBmp++; p2 = p; }
+            c.Expect(countForBmp == 1 && p2 != null && !ReferenceEquals(p2, p1)
+                     && Near(p2!.Font.FontHeight, 0.15f) && (p1 == null || p1.Pixels == IntPtr.Zero),
+                     "#417: back-to-back FollowContent leaked or kept superseded pending replacement");
+
+            if (p2 != null)
+            {
+                p2.Font.Atlas = 556;
+                TextFonts.Swap(bmp, p2.Font);
+                TextFontBake.Pending.Remove(p2);
+            }
+            c.Expect(TextFonts.Orphans.Count == orphans0 + 1,
+                     "#417: swapping a bitmap font added a TexRegistry texture id to TextFonts.Orphans");
+            c.Expect(Near(bd.Lines[0].Height, 0.15f) && Near(bd.Lines[0].Width, 0.18f) && bd.QuadsStale,
+                     $"#417: bitmap font swap did not relayout live doc ({bd.Lines[0].Height}, {bd.Lines[0].Width})");
+        }
+        finally
+        {
+            if (!docId.IsNull) TextObjects.Destroy(docId);
+            if (!pwId.IsNull) TextObjects.Destroy(pwId);
+            if (!bmpId.IsNull) TextObjects.Destroy(bmpId);
+            for (int i = TextFontBake.Pending.Count - 1; i >= 0; i--)
+            {
+                TextFontBake.PendingAtlas p = TextFontBake.Pending[i];
+                if (p.Font.Name is "ttf cx_sc_swap 24" or "cx_sc_bmpfont")
+                {
+                    if (p.Pixels != IntPtr.Zero) { Marshal.FreeHGlobal(p.Pixels); p.Pixels = IntPtr.Zero; }
+                    TextFontBake.Pending.RemoveAt(i);
+                }
+            }
+            if (fonts0 == 0) { TextFonts.Clear(orphanAtlases: false); TextFonts.Orphans.Clear(); }
+            else while (TextFonts.Orphans.Count > orphans0) TextFonts.Orphans.RemoveAt(TextFonts.Orphans.Count - 1);
+            TextFontBake.Baked = baked0;
+            TextFontBake.Bitmaps = bitmaps0;
+            TextFontBake.Refused = refused0;
+            TextFontBake.ResetContentStateForCheck();
+            SceneDb.Parts.TakeDirty();
+        }
     }
 
     private static string Line(TextDoc d, int i)

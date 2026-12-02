@@ -215,6 +215,7 @@ public static partial class DbFeed
         MtrDef.Forget();
         MtrFeed.ModuleEdge();
         CX.Alloy.Seam.TexSeam.ModuleEdge();
+        ResLocate.ClearPaths();
         log?.Info($"dbfeed: module edge -- models {mEvicted} evicted, {mHeld} still held (dropped from lookup); "
                 + $"textures {tRetired} retired, {tHeld} still held (dropped from lookup); materials and txi forgotten");
     }

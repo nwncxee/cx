@@ -823,6 +823,24 @@ public static class TextObjects
         if (f != null) Relayout(d);
     }
 
+    /// <summary>Re-lay out every live text document using <paramref name="font"/> after its metrics changed
+    /// (a UI-scale re-bake or a module font replacer). Zeroes each line's height and ascent first because
+    /// <see cref="Measure"/> only grows them, so a shorter replacement font shrinks line boxes cleanly.</summary>
+    internal static void RelayoutFont(TextFont font)
+    {
+        int high = SceneDb.Objects.High;
+        for (int i = 1; i < high; i++)
+        {
+            if (SceneDb.ObjKindOf[i] != ObjKind.Text || !SceneDb.Objects.LiveAt(i)) continue;
+            TextDoc? d = Docs[i];
+            if (d == null || !ReferenceEquals(d.Font, font)) continue;
+            for (int l = 0; l < d.LineCount; l++) { d.Lines[l].Height = 0f; d.Lines[l].Ascent = 0f; }
+            SetFont(d, font);
+            if (d.CaretVisible && (uint)d.Caret.Line < (uint)d.LineCount)
+                d.Caret.X = PenAt(d, d.Caret.Line, d.Caret.Column);
+        }
+    }
+
     // ---- the caret ----
 
     /// <summary><c>CAurFont::UpdateCaret</c> @0x496ad0: walk the line's bytes, stopping at the FIRST of the
