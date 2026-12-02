@@ -1,6 +1,6 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Threading;
 using CX.Framework;
 
 namespace CX.Services.Camera;
@@ -14,7 +14,7 @@ public sealed unsafe partial class TabTargetService
     private sealed class FakeActionState { public int Calls; public IntPtr This, Obj; }
     private static readonly FakeActionState FakeAction = new();
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static int FakeDefaultAction(IntPtr self, IntPtr obj)
     {
         FakeAction.Calls++; FakeAction.This = self; FakeAction.Obj = obj; return 1;
@@ -24,13 +24,13 @@ public sealed unsafe partial class TabTargetService
     internal static bool VanillaActionSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "TabTargetVanillaAction.SelfCheck");
-        PerformDefaultActionOnObjectFn orig = _defaultActionOrig;
-        uint locked = _lock;
+        uint locked = Lock;
+        nuint fakeFn = (nuint)(delegate* unmanaged[Cdecl]<IntPtr, IntPtr, int>)&FakeDefaultAction;
+        nuint orig = RustHost.TestTabTargetSwapDefaultActionOrig(fakeFn);
         try
         {
-            _defaultActionOrig = &FakeDefaultAction;
             FakeAction.Calls = 0;
-            Volatile.Write(ref _lock, 7u);
+            RustHost.TestTabTargetSetLock(7u);
             int verdict = VanillaDefaultAction((IntPtr)0x1000, (IntPtr)0x2000);
             check.Expect(verdict == 1 && FakeAction.Calls == 1 && FakeAction.This == (IntPtr)0x1000 && FakeAction.Obj == (IntPtr)0x2000,
                 $"with the hook in, Interact's default action runs the engine's own through the trampoline, not the hooked entry: verdict {verdict}, {FakeAction.Calls} call(s), this 0x{FakeAction.This:x}, object 0x{FakeAction.Obj:x}");
@@ -38,8 +38,8 @@ public sealed unsafe partial class TabTargetService
         }
         finally
         {
-            _defaultActionOrig = orig;
-            Volatile.Write(ref _lock, locked);
+            RustHost.TestTabTargetSwapDefaultActionOrig(orig);
+            RustHost.TestTabTargetSetLock(locked);
         }
         log.Info(check.Ok ? "TabTargetVanillaAction.SelfCheck: passed" : "TabTargetVanillaAction.SelfCheck: FAILED");
         return check.Ok;

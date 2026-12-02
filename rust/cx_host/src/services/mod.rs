@@ -8,15 +8,24 @@ use crate::engine_gen::views::{CClientExoApp, CClientExoAppInternal, CNWCModule}
 use crate::service::HostContext;
 
 pub mod area_settings;
+pub mod camera;
+pub mod camera_bridge;
 pub mod camera_drive;
 pub mod client_exit;
 pub mod day_night;
+pub mod free_cam;
+pub mod head_track;
 pub mod hotkey_handshake;
+pub mod hotkey_input;
 pub mod hotkey_server_link;
+pub mod interact;
 pub mod light_trace;
 pub mod load_bar;
+pub mod mouse_look;
+pub mod pointer_capture;
 pub mod prompt_command;
 pub mod step_guard;
+pub mod tab_target;
 pub mod ui_input;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
@@ -118,7 +127,8 @@ pub(crate) fn require_syms(ctx: &mut HostContext<'_>, syms: &[SymId], tag: &str)
     for &sym in syms {
         if ctx.symbols.resolve(ctx.builds, sym) <= 0 {
             ctx.log.always(&alloc::format!(
-                "{tag}: standing down as a unit -- required engine symbol unresolved"
+                "{tag}: missing symbol '{}' -- standing down",
+                sym.meta().linux_name
             ));
             return false;
         }

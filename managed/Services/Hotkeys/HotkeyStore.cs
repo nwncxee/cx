@@ -11,8 +11,12 @@ namespace CX.Services.Hotkeys;
 public static class HotkeyStore
 {
     /// <summary>The keys captured right now: what the server last asked for, narrowed to what the
-    /// player has consented to. Read on the hot path; swapped atomically.</summary>
-    public static volatile HashSet<int> Armed = new();
+    /// player has consented to. Backed directly by Rust <c>cx_host::hotkey_store</c>.</summary>
+    public static HashSet<int> Armed
+    {
+        get => RustHost.HotkeyArmed();
+        set => RustHost.HotkeyCapture(value);
+    }
 
     /// <summary>
     /// What the player has consented to for the ACTIVE server - the persisted list, and the only
@@ -29,7 +33,6 @@ public static class HotkeyStore
     internal static void SyncSessionFromRust()
     {
         Consented = RustHost.HotkeyConsented();
-        Armed = RustHost.HotkeyArmed();
     }
 
     /// <summary>Load the cfg on first real use, gated by <see cref="ConfigFile.Ready"/>.</summary>
@@ -51,7 +54,6 @@ public static class HotkeyStore
         catch (Exception e) { log.Info($"HotkeyStore: load failed: {e.Message}"); }
 
         var (sections, legacy, malformed) = RustHost.HotkeyLoadCfg(text);
-        Armed = new HashSet<int>();
         Consented = new HashSet<int>();
 
         if (legacy > 0)
@@ -76,7 +78,6 @@ public static class HotkeyStore
     public static void BeginSession()
     {
         RustHost.HotkeyBeginSession();
-        Armed = new HashSet<int>();
         Consented = new HashSet<int>();
     }
 
@@ -130,11 +131,7 @@ public static class HotkeyStore
     }
 
     /// <summary>Session-only armed set narrowed to consented keys by the caller.</summary>
-    public static void Capture(HashSet<int> keys)
-    {
-        RustHost.HotkeyCapture(keys);
-        Armed = RustHost.HotkeyArmed();
-    }
+    public static void Capture(HashSet<int> keys) => RustHost.HotkeyCapture(keys);
 
     private static string Mint() => Guid.NewGuid().ToString("N");
 

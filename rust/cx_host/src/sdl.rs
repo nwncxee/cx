@@ -23,9 +23,26 @@ pub const SDL_MOUSEBUTTONUP: u32 = 0x402;
 pub const SDL_MOUSEWHEEL: u32 = 0x403;
 
 pub const SDL_BUTTON_LEFT: u8 = 1;
+pub const SDL_BUTTON_MIDDLE: u8 = 2;
+pub const SDL_BUTTON_RIGHT: u8 = 3;
+pub const SDL_WINDOW_FOCUS_LOST: u8 = 0x0d;
 pub const SDL_ESCAPE: u32 = 0x1B;
+pub const SDL_EVENT_SIZE: usize = 56;
 pub const GUI_PRESS_MASK: i32 = 1;
 pub const GUI_WHEEL_MASK: i32 = 8;
+
+pub const SC_ESCAPE: i32 = 41;
+pub const SC_SPACE: i32 = 44;
+pub const SC_C: i32 = 6;
+pub const SC_Z: i32 = 29;
+pub const SC_X: i32 = 27;
+pub const SC_LSHIFT: i32 = 225;
+pub const SC_RSHIFT: i32 = 229;
+pub const SC_LCTRL: i32 = 0xE0;
+pub const SC_RGUI: i32 = 0xE7;
+
+pub const FALLBACK_VIEWPORT_W: i32 = 1920;
+pub const FALLBACK_VIEWPORT_H: i32 = 1080;
 
 /// Unaligned word/field readers for `SDL_Event` matching `managed/Framework/Engine/SdlEvent.cs`.
 #[derive(Copy, Clone)]
@@ -80,6 +97,16 @@ impl SdlRawEvent {
     }
 
     #[inline]
+    unsafe fn write<T: Copy>(self, off: usize, val: T) {
+        unsafe { core::ptr::write_unaligned((self.ptr as usize + off) as *mut T, val) }
+    }
+
+    #[inline]
+    pub unsafe fn sym(self) -> i32 {
+        unsafe { self.read::<i32>(0x14) }
+    }
+
+    #[inline]
     pub unsafe fn button(self) -> u8 {
         unsafe { self.read::<u8>(0x10) }
     }
@@ -97,6 +124,36 @@ impl SdlRawEvent {
     #[inline]
     pub unsafe fn mouse_y(self) -> i32 {
         unsafe { self.read::<i32>(0x18) }
+    }
+
+    #[inline]
+    pub unsafe fn xrel(self) -> i32 {
+        unsafe { self.read::<i32>(0x1C) }
+    }
+
+    #[inline]
+    pub unsafe fn yrel(self) -> i32 {
+        unsafe { self.read::<i32>(0x20) }
+    }
+
+    #[inline]
+    pub unsafe fn set_x(self, val: i32) {
+        unsafe { self.write::<i32>(0x14, val) }
+    }
+
+    #[inline]
+    pub unsafe fn set_y(self, val: i32) {
+        unsafe { self.write::<i32>(0x18, val) }
+    }
+
+    #[inline]
+    pub unsafe fn set_xrel(self, val: i32) {
+        unsafe { self.write::<i32>(0x1C, val) }
+    }
+
+    #[inline]
+    pub unsafe fn set_yrel(self, val: i32) {
+        unsafe { self.write::<i32>(0x20, val) }
     }
 
     #[inline]
@@ -325,6 +382,11 @@ pub fn gui_tag_u32(gui: isize) -> u32 {
 }
 
 #[inline]
+pub fn engine_gui_wants_press() -> bool {
+    nui_hovered() || vanilla_gui_at(GUI_PRESS_MASK) != 0
+}
+
+#[inline]
 pub fn sync_gui_pointer(mx: i32, my: i32) {
     let man_ptr = gui_man();
     let Some(handle_move) = fns::gui_man_handle_mouse_move() else {
@@ -366,6 +428,20 @@ pub fn native_dialog_open() -> bool {
 pub fn cutscene_mode() -> bool {
     let intern = app_internal();
     !intern.is_null() && unsafe { intern.cutscene_mode() != 0 }
+}
+
+#[inline]
+pub fn viewport_size() -> (i32, i32) {
+    let man_ptr = gui_man();
+    if man_ptr != 0 {
+        let gm = CGuiMan::new(man_ptr);
+        let w = unsafe { gm.vp_width() };
+        let h = unsafe { gm.vp_height() };
+        if w > 0 && h > 0 {
+            return (w, h);
+        }
+    }
+    (FALLBACK_VIEWPORT_W, FALLBACK_VIEWPORT_H)
 }
 
 #[inline]

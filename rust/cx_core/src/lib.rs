@@ -9,6 +9,7 @@ pub mod area_settings;
 pub mod atlas_shelf;
 pub mod bake_cache;
 pub mod camera_drive;
+pub mod camera_solve;
 pub mod client_builds;
 pub mod cmd_registry;
 pub mod config_text;

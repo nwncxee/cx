@@ -5,6 +5,7 @@ extern crate alloc;
 pub mod anim_runs;
 pub mod atlas_shelf;
 pub mod bake_cache;
+pub mod camera_vertical_p12;
 pub mod content_pool;
 pub mod cores_p11;
 pub mod db_table;

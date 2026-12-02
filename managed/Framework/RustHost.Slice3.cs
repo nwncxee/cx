@@ -18,21 +18,6 @@ internal struct RustAlloySample
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct RustCameraDriveCtx
-{
-    internal byte FreeActive;
-    internal int Mode;
-    internal byte ModeEnabled;
-    internal byte ModeDrive;
-    internal byte ModeFace;
-    internal byte ModeSideRun;
-    internal byte LockedOn;
-    internal byte GateUp;
-    internal float TurnRate;
-    internal float Hz;
-}
-
-[StructLayout(LayoutKind.Sequential)]
 internal struct RustCameraDriveStats
 {
     internal byte Live;
@@ -91,7 +76,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_light_trace_fog_kept(float x, float y, float z);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_camera_drive_init(nint hooks, nint frames, nint readCtxCb);
+    private static extern byte cxrs_camera_drive_init(nint hooks, nint frames);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_camera_drive_stats(RustCameraDriveStats* @out);
@@ -186,8 +171,8 @@ public static unsafe partial class RustHost
 
     internal static bool LightTraceFogKept(Vector3 v) => cxrs_light_trace_fog_kept(v.X, v.Y, v.Z) != 0;
 
-    internal static bool CameraDriveInit(HookService hooks, nint readCtxCb)
-        => cxrs_camera_drive_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, readCtxCb) != 0;
+    internal static bool CameraDriveInit(HookService hooks)
+        => cxrs_camera_drive_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
 
     internal static RustCameraDriveStats CameraDriveStats()
     {

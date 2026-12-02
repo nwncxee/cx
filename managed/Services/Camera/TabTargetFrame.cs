@@ -75,6 +75,7 @@ internal static unsafe class TabTargetFrame
         {
             if (!S.Moving) return false;
             S.Moving = false;
+            RustHost.TabTargetSetFrameDragging(false);
             TabTarget.FrameX.Set(S.DragX);
             TabTarget.FrameY.Set(S.DragY);
             if (!TabTarget.FramePlaced.V) TabTarget.FramePlaced.Set(true);
@@ -88,6 +89,7 @@ internal static unsafe class TabTargetFrame
             return true;
         }
         S.Moving = true;
+        RustHost.TabTargetSetFrameDragging(true);
         S.GrabDx = x - S.Rects.X;
         S.GrabDy = y - S.Rects.Y;
         S.DragX = S.Rects.X;
@@ -111,7 +113,7 @@ internal static unsafe class TabTargetFrame
     /// <summary>Per-frame draw on the present thread (hot, zero-alloc while the locked target id is unchanged).</summary>
     private static void Draw()
     {
-        if (!Showing) { S.Moving = false; S.CachedId = 0; return; }
+        if (!Showing) { if (S.Moving) { S.Moving = false; RustHost.TabTargetSetFrameDragging(false); } S.CachedId = 0; return; }
         GlyphAtlas? atlas = TextRig.Atlas;
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (atlas == null || vw <= 0 || vh <= 0) return;

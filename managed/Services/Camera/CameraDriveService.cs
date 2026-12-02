@@ -20,30 +20,8 @@ public sealed unsafe class CameraDriveService : IExtenderService
     {
         CameraKnobs.Declare();
         SelfCheckGuard.Run("CameraDrive.SelfCheck", log, () => SelfCheck(log));
-        nint readCtxCb = (nint)(delegate* unmanaged[Cdecl]<RustCameraDriveCtx*, void>)&ReadCtx;
-        if (!RustHost.CameraDriveInit(hooks, readCtxCb)) return;
+        if (!RustHost.CameraDriveInit(hooks)) return;
         KnobSurface.Note(Report);
-    }
-
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void ReadCtx(RustCameraDriveCtx* o)
-    {
-        if (o == null) return;
-        int mode = CameraService.Mode;
-        o->FreeActive = FreeCameraService.Active ? (byte)1 : (byte)0;
-        o->Mode = mode;
-        o->LockedOn = TabTargetService.LockedOn ? (byte)1 : (byte)0;
-        o->GateUp = CameraService.GateUp ? (byte)1 : (byte)0;
-        if ((uint)mode < (uint)CameraModes.ByMode.Length)
-        {
-            CameraModeKnobs mk = CameraModes.ByMode[mode];
-            o->ModeEnabled = mk.Enabled.V ? (byte)1 : (byte)0;
-            o->ModeDrive = mk.Drive.V ? (byte)1 : (byte)0;
-            o->ModeFace = mk.Face.V ? (byte)1 : (byte)0;
-            o->ModeSideRun = mk.SideRun.V ? (byte)1 : (byte)0;
-            o->TurnRate = mk.Turn.V;
-            o->Hz = mk.Hz.V;
-        }
     }
 
     private static (int run, int walk) ForwardSlots(bool face, float f, int run, int walk)

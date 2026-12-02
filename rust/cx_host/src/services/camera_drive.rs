@@ -56,12 +56,9 @@ pub struct CameraDriveStats {
     pub aborts: i32,
 }
 
-pub type ReadCtxCb = unsafe extern "C" fn(out: *mut CameraDriveCtx);
-
 static ORIG_UPDATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static GET_GAME_OBJ_FN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static READ_CTX_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static LIVE: AtomicBool = AtomicBool::new(false);
 static PROBE_OK: AtomicBool = AtomicBool::new(false);
@@ -98,8 +95,19 @@ const REQUIRED_SYMS: [SymId; 5] = [
     SymId::SendPlayerToServerMessage,
 ];
 
-pub fn set_read_ctx_cb(cb: Option<ReadCtxCb>) {
-    super::store_opt_fn(&READ_CTX_CB, cb);
+#[inline]
+pub fn turn_axis() -> i32 {
+    TURN_AXIS.load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn held() -> bool {
+    HELD.load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn no_forward() -> bool {
+    NO_FORWARD.load(Ordering::Acquire)
 }
 
 #[inline]
@@ -194,10 +202,7 @@ unsafe extern "C" fn on_update_drive_mode(app: isize) {
         });
     }
 
-    let mut ctx = CameraDriveCtx::default();
-    if let Some(read_ctx) = unsafe { super::read_trampoline::<ReadCtxCb>(&READ_CTX_CB) } {
-        unsafe { read_ctx(&mut ctx) };
-    }
+    let ctx = super::camera::drive_ctx();
 
     let a = CClientExoAppInternal::new(app);
     let keys_ptr = a.drive_keys_ptr();
