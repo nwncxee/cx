@@ -256,9 +256,6 @@
 26 managed/Services/Nameplate/NameplateService.cs
 25 managed/Services/Nui/NuiItemIcons.cs
 14 managed/Services/Nui/NuiLayoutErrors.cs
-8 managed/Services/Nui/NuiScrollbarHide.cs
-9 managed/Services/Nui/NuiScrollbars.cs
-7 managed/Services/Nui/NuiService.cs
 9 managed/Services/Perf/FpsOverlayService.cs
 3 managed/Services/Perf/ServerPing.cs
 10 managed/Services/Perf/StreamingBarService.cs

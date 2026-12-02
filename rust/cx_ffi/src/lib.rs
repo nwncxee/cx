@@ -22,6 +22,7 @@ pub mod mdl_binary;
 pub mod mesh_arena;
 pub mod mesh_bvh;
 pub mod model_cache;
+pub mod nui_hot_p13;
 pub mod perf_nui_p12;
 pub mod plt;
 pub mod policy;

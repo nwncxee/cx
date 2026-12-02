@@ -1,5 +1,16 @@
 //! Engine C ABI value types mirroring `managed/Framework/Engine/*.cs`.
 
+/// Translate a raw vtable symbol address into the vtable pointer stored at offset `+0` of C++ instances
+/// (`EngineAbi.Vtbl` in `managed/Framework/Engine/EngineAbi.cs`).
+#[inline]
+pub fn vtbl(sym: isize) -> isize {
+    if sym == 0 {
+        0
+    } else {
+        sym + crate::builds::offset(crate::engine_gen::LayoutId::VtblSymbolHeader)
+    }
+}
+
 /// Three-float engine `Vector` (`Vec3` in `managed/Framework/Engine/VectorArg.cs`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
