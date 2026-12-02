@@ -82,7 +82,7 @@ internal struct RustInteractPickResult
     internal byte AlreadyQueued;
 }
 
-internal static unsafe partial class RustHost
+public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_pointer_track_init(RustPointerTrack* @out);

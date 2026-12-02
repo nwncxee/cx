@@ -4,7 +4,7 @@ using System.Text;
 
 namespace CX.Framework;
 
-internal static unsafe partial class RustHost
+public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_hotkey_server_link_init(

@@ -47,7 +47,7 @@ internal struct RustCameraDriveStats
     internal int Aborts;
 }
 
-internal static unsafe partial class RustHost
+public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_step_guard_init(nint hooks, nint frames, nint stepLogCb);
