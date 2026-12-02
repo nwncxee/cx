@@ -164,6 +164,7 @@ void main()
     vec2 tapDx = du1 * exp2(uLodBias), tapDy = du2 * exp2(uLodBias);
     vec3 V = normalize(uEyePos - vWorld);
     float surfAo = 1.0;   // the height map's own occlusion alone (stock's fAmbientOcclusionModifier)
+    float surfH = 0.5;    // the material's own height sample, shared with the weather splice
     float screenAo = 1.0; // the screen-space term alone: the one share of occl the direct terms take
     // #379: the screen-space term, a lighting input like the map (ADR 0061)
     // ...and only where the visibility at this pixel was computed from THIS surface. The buffer comes
@@ -222,7 +223,8 @@ void main()
             // IS the local self-occlusion, the blur shrinking with distance (OCCLUSION_VICINITT_RANGE 7.0
             // - log2 of the view depth), clamped to 0.9 and squared.
             float far = max(0.0, CX_OCCL_VICINITY - log2(max(vDepth, 1e-4)));
-            float o = textureGrad(uHeightTex, uv, tapDx * exp2(far), tapDy * exp2(far)).r - textureGrad(uHeightTex, uv, tapDx, tapDy).r;
+            surfH = textureGrad(uHeightTex, uv, tapDx, tapDy).r;
+            float o = textureGrad(uHeightTex, uv, tapDx * exp2(far), tapDy * exp2(far)).r - surfH;
             float a = 1.0 - clamp(o, 0.0, 0.9);
             surfAo = a * a;
             occl *= surfAo;

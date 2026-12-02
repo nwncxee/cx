@@ -15,7 +15,7 @@ internal static unsafe partial class Weather
     internal static Knob<bool> ShelterCache = null!;
 
     internal const uint ShelterUnit = 23, NoiseUnit = 24, RippleUnit = 25;
-    private const int ShelterSizeMax = 2048, NoiseSize = 1024, RippleSize = 1024;
+    private const int ShelterSizeMax = 1024, NoiseSize = 1024, RippleSize = 1024;
 
     /// <summary>The parameters the cache was baked with; a knob that moves them re-bakes it.</summary>
     private static Vector4 _shelBaked;
@@ -25,14 +25,12 @@ internal static unsafe partial class Weather
         => ShelterCache = G.Toggle("shelcache", "Cached shelter", true, Tier.ChatOnly,
                                    help: "Work out the shelter edge and the snow drift once per cover update instead of per pixel per frame. Off runs the per-pixel test everywhere (for comparing).");
 
-    /// <summary>The bake's parameters now: uv per metre, the disk radius, the breakup, the drift width in uv
-    /// (0 while no snow lies or falls).</summary>
+    /// <summary>The rain shelter bake's parameters now: uv per metre, the disk radius and the breakup (snow drift
+    /// now evaluates smoothly off the bimodal snow field).</summary>
     private static Vector4 ShelterParams()
     {
         float radius = MathF.Max(CoverRange.V, 1f);
-        bool snow = CurrentKind == Kind.Snow || _snow > 0f;
-        return new Vector4(0.5f / radius, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V,
-                           snow && SnowPile.V > 0f ? SnowPileWidth.V * 0.5f / radius : 0f);
+        return new Vector4(0.5f / radius, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V, 0f);
     }
 
     /// <summary>Per lit / grass program bind: whether the cache belongs to the cover view the stage is reading.</summary>

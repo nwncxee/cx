@@ -18,7 +18,7 @@ internal static unsafe partial class GrassField
     {
         public int Look, Segments, Width, Probe;
         public int WxMapXf, WxMapP;   // R2: the area wetness map's fit and look
-        public int CoverVp, CoverLayer, WxEdge, WxCache;   // R5: the cover map's own shelter test, shared with the lit stage
+        public int CoverVp, CoverLayer, WxEdge, WxCache, CoverEsm;   // R5: the cover map's shelter test and snow field, shared with the lit stage
         public int SkyVp, SkyTerm;   // the overhead sky view's fit and look terms, shared with the lit stage
         public int Frame, Vp, Eye, Fade, Tex, MatAmb, MatDif, Lit, WindGain, WindSpeed, Msaa, Edge, Lod, Shade, Viz, Tuft, VLit, Cast, CastWidth, RootAo, GroundTint, Ground, GroundOn, GroundViz, SoftEdge, Snow;
         public int PushTex, PushGain, PushWindow;
@@ -81,7 +81,7 @@ internal static unsafe partial class GrassField
             CubeTex = LooseBlock.Loc("uLocalShadow"), CubeDynTex = LooseBlock.Loc("uLocalDynShadow"),
             CubeCount = LooseBlock.Loc("uLocalCubes"),
             WxMapXf = LooseBlock.Loc("uWxMapXf"), WxMapP = LooseBlock.Loc("uWxMapP"),
-            CoverVp = LooseBlock.Loc("uCoverVp"), CoverLayer = LooseBlock.Loc("uCoverLayer"), WxEdge = LooseBlock.Loc("uWxEdge"), WxCache = LooseBlock.Loc("uWxCache"),
+            CoverVp = LooseBlock.Loc("uCoverVp"), CoverLayer = LooseBlock.Loc("uCoverLayer"), WxEdge = LooseBlock.Loc("uWxEdge"), WxCache = LooseBlock.Loc("uWxCache"), CoverEsm = LooseBlock.Loc("uCoverEsmP"),
             SkyVp = LooseBlock.Loc("uSkyVp"), SkyTerm = LooseBlock.Loc("uSkyTerm"),
             PrevVp = LooseBlock.Loc("uPrevVP"), PrevTime = LooseBlock.Loc("uPrevTimeOfDay"),
             Jitter = LooseBlock.Loc("uJitter"), MSize = LooseBlock.Loc("uSize"),

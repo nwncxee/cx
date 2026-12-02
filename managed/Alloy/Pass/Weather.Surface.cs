@@ -85,9 +85,9 @@ internal static unsafe partial class Weather
         SnowVary = G.Slider("snowvary", "Ground variation", 0f, 1f, 0.05f, 0.5f, tier: Tier.ChatOnly,
                             help: "Uneven depth across open ground: patches of thinner and thicker cover.");
         SnowDepth = G.Slider("snowdepth", "Snow depth", 0f, 0.6f, 0.02f, 0.25f, "m", Tier.ChatOnly,
-                             help: "Height of the mounds and drifts: the ground is marched as a relief so they stand up, self-occlude and lean. 0 = flat shading only.");
+                             help: "Height prominence of wind-sculpted drifts, mound relief and crevice shadowing. 0 = flat shading only.");
         SnowSteps = G.Slider("snowsteps", "Relief steps", 4f, 24f, 1f, 10f, tier: Tier.ChatOnly,
-                             help: "March steps through the relief. More is smoother at grazing angles and costs more per snowed pixel.")
+                             help: "Retained for preset compatibility.")
                      .Ladder(Quality.Weather, 4f, 6f, 10f, 16f);
         SnowBump = G.Slider("snowbump", "Mound relief", 0f, 1f, 0.05f, 0.5f, tier: Tier.ChatOnly,
                             help: "Soft mounds in the cover, so it lights like drifted snow rather than paint. 0 = flat.");
@@ -136,7 +136,7 @@ internal static unsafe partial class Weather
 
     /// <summary>Per lit program bind: the amounts, the look, and the cover view (zero matrix = no map, which the
     /// stage reads as fully exposed). Absent on a stale content override (location -1): the block drops it.</summary>
-    internal static void UploadLit(int locWeather, int locLook, int locCoverVp, int locCoverLayer, int locSnowLook, int locSnowLight, int locSnowPom, int locEdge, int locRun, int locCache, bool capturing)
+    internal static void UploadLit(int locWeather, int locLook, int locCoverVp, int locCoverLayer, int locSnowLook, int locSnowLight, int locSnowPom, int locEdge, int locRun, int locCache, int locTrackBounds, bool capturing)
     {
         if (locWeather < 0) return;
         TickSurface(AlloyRenderer.FrameSeq);
@@ -159,6 +159,7 @@ internal static unsafe partial class Weather
         BindTracks();
         Vector2 tk = TrackUniform(on);
         if (locRun >= 0) LooseBlock.Set(locRun, on ? RunOff.V : 0f, on ? ShoreRim.V : 0f, tk.X, tk.Y);
+        if (locTrackBounds >= 0) LooseBlock.Set(locTrackBounds, TrackBoundsUniform(on));
     }
 
     /// <summary>R5: the shelter kernel <c>cx_wx_edge</c>'s <c>CxWetOpen</c> runs -- uv per metre in the cover
@@ -201,7 +202,7 @@ internal static unsafe partial class Weather
                                           System.Globalization.CultureInfo.InvariantCulture, out float v) ? v : float.NaN;
     }
 
-    private static void ResetSurface() { _wet = _snow = _puddle = 0f; _enterTicks = Stopwatch.GetTimestamp(); _surfTick = new SurfaceTickState(); MapReset(); TrackReset(); }
+    private static void ResetSurface() { _wet = _snow = _puddle = 0f; _enterTicks = Stopwatch.GetTimestamp(); _surfTick = new SurfaceTickState(); ResetCoverDir(); MapReset(); TrackReset(); }
 
     private static string SurfaceStats() => $" wet {_wet:F2} snow {_snow:F2} puddle {_puddle:F2}{TrackStats()}";
 
@@ -260,6 +261,8 @@ internal static unsafe partial class Weather
         check.Expect(lit.IndexOf("float spec = pbr.x, rough = pbr.y, metal = pbr.z;", StringComparison.Ordinal) < lit.IndexOf("float wxWet = 0.0", StringComparison.Ordinal)
           && lit.IndexOf("float wxWet = 0.0", StringComparison.Ordinal) < lit.IndexOf("vec3 base = albedo * matDiffuse;", StringComparison.Ordinal),
           "the surface splice sits after synthesis and before the lighting reads albedo/rough/spec");
+        check.Expect(!LitSplice.Contains("vec3 Ng =") && LitSplice.Contains("CX_SLOT_NOSHADOW"),
+          "the surface splice keeps the face-flipped geometric normal and rejects no-shadow transition sheets");
         check.Expect(lit.Contains("uniform vec3 uFogSkyColor;") && lit.IndexOf("float sunVis = ", StringComparison.Ordinal) < lit.IndexOf("if (wxSnow > 0.0)\n            {\n                // scatter", StringComparison.Ordinal)
           && lit.IndexOf("vec3 ambient = ", StringComparison.Ordinal) < lit.IndexOf("ambient += wxFill", StringComparison.Ordinal),
           "the snow light block sees the sky colour, the sun visibility and the ambient it adds to");

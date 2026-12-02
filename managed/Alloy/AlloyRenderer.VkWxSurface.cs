@@ -22,16 +22,14 @@ public sealed unsafe partial class AlloyRenderer
     {
         public VkBackend? Dev;
         public bool Tried, Failed, Live;
-        public VkDefStage? Scat, Int, Shel, Noise, Rip;
-        public GuiVkProg? Esm;
-        public int EsmStep = -1, EsmFirst = -1;
+        public VkDefStage? Scat, Int, Shel, Noise, Rip, SnowDn, SnowBlur;
         public ImageId CoverDepth, Esm0, Esm1, Map, ShelTex, NoiseTex, RipTex, Track;
         public int CoverSize, EsmSize, MapSize, ShelSize;
         /// <summary>The noise tile was written last frame and owes its mips, which an upload runs ahead of the next submit.</summary>
         public bool NoiseMips;
-        /// <summary>The move-backs as last seen of the moment pair, the wetness map, the shelter cache and the noise tile.</summary>
+        /// <summary>The move-backs as last seen of the snow field pair, the wetness map, the shelter cache and the noise tile.</summary>
         public int EsmMoves, MapMoves, ShelMoves, NoiseMoves;
-        public SamplerId Clamp, Tile, Print;
+        public SamplerId Clamp, NearClamp, Tile, Print;
     }
 
     private static VkWxSurfState _vkWxs = new();
@@ -94,23 +92,21 @@ public sealed unsafe partial class AlloyRenderer
         s.Shel = VkDefBuild(vk, "cx_wx_shel_c", null, "vk weather shelter cache", log);
         s.Noise = VkDefBuild(vk, "cx_wx_noise_c", null, "vk weather noise tile", log);
         s.Rip = VkDefBuild(vk, "cx_wx_ripl_c", null, "vk weather ripple tile", log);
-        if (PostChainVk.Ensure(vk, log))
-            s.Esm = PostChainVk.Program(vk, PostChain.FullscreenVs, Weather.EsmFs, "weather cover filter", p =>
-            {
-                s.EsmStep = p.Loc("uStep"); s.EsmFirst = p.Loc("uFirst");
-            }, log);
+        s.SnowDn = VkDefBuild(vk, "cx_wx_snowdn_c", null, "vk weather snow downsample", log);
+        s.SnowBlur = VkDefBuild(vk, "cx_wx_snowblur_c", null, "vk weather snow blur", log);
         s.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
+        s.NearClamp = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
         s.Tile = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
         s.Print = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Repeat));
-        s.Failed = s.Scat == null || s.Int == null || s.Shel == null || s.Noise == null || s.Rip == null || s.Esm == null;
+        s.Failed = s.Scat == null || s.Int == null || s.Shel == null || s.Noise == null || s.Rip == null || s.SnowDn == null || s.SnowBlur == null;
         if (s.Failed)
-            log.Always("AlloyRenderer: a Vulkan weather surface stage was REFUSED (logged above) -- no filtered cover, wetness "
+            log.Always("AlloyRenderer: a Vulkan weather surface stage was REFUSED (logged above) -- no snow field, wetness "
                      + "map, shelter cache or ripples on Vulkan this session; the lit stage keeps its per-fragment fallbacks");
         return !s.Failed;
     }
 
-    /// <summary>The cover layer out of the sun array into a plain depth image, then the two blur axes of its moments --
-    /// <see cref="Weather"/>'s filter -- and the bake latched into the wetness map.</summary>
+    /// <summary>The cover layer out of the sun array into a plain depth image, then the three compute passes of the
+    /// separable bimodal snow field -- <see cref="Weather"/>'s filter -- and the bake latched into the wetness map.</summary>
     private static void VkWxFilter(VkBackend vk, CommandList cl, VkWxSurfState s, int bake, int mapSize, int layer, ExtenderLog log)
     {
         ImageId sun = CasterPass.VkCascadeMap;
@@ -125,27 +121,38 @@ public sealed unsafe partial class AlloyRenderer
         if (s.EsmSize != es || s.Esm0.IsNull)
         {
             vk.Destroy(s.Esm0); vk.Destroy(s.Esm1);
-            s.Esm0 = VkWxImage(vk, Format.Rg32F, es, ImageUse.ColorTarget, "vk weather cover moments 0");
-            s.Esm1 = VkWxImage(vk, Format.Rg32F, es, ImageUse.ColorTarget, "vk weather cover moments 1");
+            s.Esm0 = VkWxImage(vk, Format.Rgba32F, es, ImageUse.Storage, "vk weather snow field 0");
+            s.Esm1 = VkWxImage(vk, Format.Rgba32F, es, ImageUse.Storage, "vk weather snow field 1");
             s.EsmSize = es;
-            log.Info($"AlloyRenderer: the Vulkan cover filter is {es}x{es} RG32F");
+            log.Info($"AlloyRenderer: the Vulkan bimodal snow field is {es}x{es} RGBA32F");
         }
         if (sun.IsNull || s.CoverDepth.IsNull || s.Esm0.IsNull || s.Esm1.IsNull) { Weather.FilteredVk(bake, false); return; }
         cl.CopyImage(new CopyImageCmd(sun, new ImageRegion(0, 0, 0, layer), s.CoverDepth, new ImageRegion(0, 0, 0, 0), mapSize, mapSize, 1));
         ReadOnlySpan<ImageId> read = [sun, s.CoverDepth];
         cl.ReadImages(read);
-        PostChainVk.BeginFrame();
-        Rect r = new(0, 0, es, es);
-        PostChainVk.Open(s.Esm!);
-        Weather.WriteEsmVk(s.EsmStep, s.EsmFirst, true);
-        int at = PostChainVk.Close(cl, s.Esm!);
-        PostChainVk.Draw(cl, s.Esm!, Format.Rg32F, PostChainVk.Blend.None, s.Esm0, LoadOp.DontCare, r, at, new PostChainVk.Inputs(s.CoverDepth), log);
-        PostChainVk.Open(s.Esm!);
-        Weather.WriteEsmVk(s.EsmStep, s.EsmFirst, false);
-        at = PostChainVk.Close(cl, s.Esm!);
-        PostChainVk.Draw(cl, s.Esm!, Format.Rg32F, PostChainVk.Blend.None, s.Esm1, LoadOp.DontCare, r, at, new PostChainVk.Inputs(s.Esm0), log);
-        ReadOnlySpan<ImageId> esm = [s.Esm1];
-        cl.ReadImages(esm);
+        int g = (es + VkWxGroup - 1) / VkWxGroup;
+        VkDefStage dn = s.SnowDn!;
+        VkWxOpen(dn);
+        int at0;
+        try { Weather.WriteSnowDownVk(dn.Names, es); }
+        finally { at0 = VkWxClose(cl, dn); }
+        if (at0 < 0) { Weather.FilteredVk(bake, false); return; }
+        VkWxDispatch(cl, dn, at0, s.Esm1, s.CoverDepth, g, g);
+
+        VkDefStage bl = s.SnowBlur!;
+        VkWxOpen(bl);
+        int at1;
+        try { Weather.WriteSnowBlurVk(bl.Names, es, horizontal: true); }
+        finally { at1 = VkWxClose(cl, bl); }
+        if (at1 < 0) { Weather.FilteredVk(bake, false); return; }
+        VkWxDispatch(cl, bl, at1, s.Esm0, s.Esm1, g, g);
+
+        VkWxOpen(bl);
+        int at2;
+        try { Weather.WriteSnowBlurVk(bl.Names, es, horizontal: false); }
+        finally { at2 = VkWxClose(cl, bl); }
+        if (at2 < 0) { Weather.FilteredVk(bake, false); return; }
+        VkWxDispatch(cl, bl, at2, s.Esm1, s.Esm0, g, g);
         Weather.FilteredVk(bake, true);
     }
 
@@ -301,7 +308,8 @@ public sealed unsafe partial class AlloyRenderer
                 default:
                     if (nt < sampled.Length)
                         sampled[nt++] = o.Name == "uCoverDepth" && !cover.IsNull ? new ImageBinding(o.Binding, cover, s.Clamp)
-                                                                                 : new ImageBinding(o.Binding, c.Tex2D, c.Linear);
+                                      : o.Name == "uSrc" && !cover.IsNull ? new ImageBinding(o.Binding, cover, s.NearClamp)
+                                      : new ImageBinding(o.Binding, c.Tex2D, c.Linear);
                     break;
             }
         }
@@ -324,7 +332,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWxSurfState s = _vkWxs;
         (img, smp) = name switch
         {
-            "uCoverEsm" => (s.Esm1, s.Clamp),
+            "uCoverEsm" => (s.Esm1, s.NearClamp),
             "uWxMap" => (s.Map, s.Clamp),
             "uWxShelter" => (s.ShelTex, s.Clamp),
             "uWxNoise" => (Weather.NoiseOwedVk ? default : s.NoiseTex, s.Tile),

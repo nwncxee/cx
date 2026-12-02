@@ -66,8 +66,8 @@ internal static unsafe partial class Weather
     /// may walk them. 0 = the build and the stage run exactly as they do on a dry frame.</summary>
     internal static bool Film => Enabled.V && !_off && !FrameInputs.Interior && _wet > 0f && FilmLights.V;
 
-    /// <summary>The map is allocated, belongs to the current area and is fit to read.</summary>
-    internal static bool MapLive => MapHeld && _mapArea == FrameInputs.AreaPtr
+    /// <summary>The map is allocated, has been touched by rain, belongs to the current area and is fit to read.</summary>
+    internal static bool MapLive => MapHeld && _vks.MapWetted && _mapArea == FrameInputs.AreaPtr
                                     && !_mapClear && Map.V && !_off && !FrameInputs.Interior;
 
     /// <summary>The metres a point may stand under the latched surface and still count as open to the sky.
@@ -230,19 +230,34 @@ internal static unsafe partial class Weather
         // coarse test demoted to the out-of-window fallback it is
         check.Expect(edge.Contains("float CxWetOpen(vec3 worldPos, vec3 N, float fallback)")
           && edge.Contains("open += texture(uSunShadow, vec4(uv + sqrt(t) * r * vec2(cos(a), sin(a)), uCoverLayer.x, ref));")
-          && edge.Contains("float a0 = CxWxEdgeHash(floor(worldPos.xy * CX_WX_EDGE_CELL)) * 6.2831853;")
+          && edge.Contains("float a0 = CxWxEdgeAngle(worldPos.xy);")
+          && !edge.Contains("floor(worldPos.xy * CX_WX_EDGE_CELL)")
           && edge.Contains("return CxWetOpenShape(open, worldPos.xy, uWxEdge.z);")
           && edge.Contains("return clamp(smoothstep(0.15, 0.85, open + n * breakup * 4.0 * open * (1.0 - open)), 0.0, 1.0);"),
           "the shelter test is a world-rotated disk of hardware compares on the cover layer, thresholded through a breakup");
         string shel = ShaderSource.Get("cx_wx_shel_c.glsl");
         check.Expect(shel.Contains("open = CxWetOpenShape(open / float(CX_WX_SHEL_TAPS), p.xy, uEdge.z);")
+          && shel.Contains("CxCoverPcf(")
+          && shel.Contains("float href = d - uHollow * (1.0 + 5.0 * pileWidthM * rr);")
+          && edge.Contains("const float CX_WX_TOP_UP = 0.9;")
+          && edge.Contains("float ground = smoothstep(0.15, 0.55, N.z);")
+          && edge.Contains("CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0)")
           && edge.Contains("if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0).x;")
+          && edge.Contains("float CxSnowFieldEval(")
+          && edge.Contains("vec4 CxSnowFieldSample(")
+          && edge.Contains("float CxSnowOpen(")
           && edge.Contains($"layout(binding = {ShelterUnit}) uniform sampler2D uWxShelter;"),
-          "the shelter cache ends in the live test's own ramp, and only a level surface the rain lands on reads it");
-        check.Expect(lit.Contains("float wxWetExp = CxWetOpenFast(vWorld, Ng, wxMapped ? CxWetShelter(wxM, vWorld.z) : wxExp);")
+          "the shelter cache serves rain while snow and wall drift read the bimodal snow field");
+        check.Expect(lit.Contains("wxShelFb = wxMapped ? CxWetShelter(wxM, vWorld.z) : 1.0;")
+          && lit.Contains("CxSnowFieldSample(vWorld, Ng, wxShelFb, uOit == 0, uSnowLook.z > 0.0 && up > 0.72)")
+          && lit.Contains("wxWetExp = CxWetOpenFast(vWorld, Ng, wxShelFb);")
+          && !ShaderSource.Get("cx_wx_litsplice.glsl").Contains("CxWeatherExposure(")
+          && !ShaderSource.Get("cx_wx_litsplice.glsl").Contains("CxWxDriftFast(")
           && GrassField.EmbeddedFs.Contains("float gOpen = CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), gMapped ? CxWetShelter(gWx, vWorld.z) : 1.0);")
-          && GrassField.EmbeddedBladeFs.Contains("CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), bMapped ? CxWetShelter(bWx, vWorld.z) : 1.0)"),
-          "every stage that wets a surface draws ONE boundary, and the area map's texel is only the fallback past the cover window");
+          && GrassField.EmbeddedBladeFs.Contains("CxWetOpenFast(vWorld, vec3(0.0, 0.0, 1.0), bMapped ? CxWetShelter(bWx, vWorld.z) : 1.0)")
+          && GrassField.EmbeddedFs.Contains("CxSnowOpen(vWorld, vec3(0.0, 0.0, 1.0), 1.0, uCoverEsmP.z > 0.5)")
+          && GrassField.EmbeddedBladeFs.Contains("CxSnowOpen(vWorld, vec3(0.0, 0.0, 1.0), 1.0, uCoverEsmP.z > 0.5)"),
+          "wetting and snowing draw shelter consistently across lit and grass stages, with the area map only as fallback past the cover window");
         check.Expect(lit.Contains("wxWet = max(wxWet, wxBand * wxWetAmt * wxWetExp * uWxRun.x);")
           && lit.Contains("vec4 wxFoot = CxWetMap(vWorld.xy + Ng.xy * CX_WX_FOOT_M);")
           && lit.Contains("* smoothstep(-CX_WX_SHORE * uWxMapP.x, 0.0, wxD) * uWxRun.y;")
