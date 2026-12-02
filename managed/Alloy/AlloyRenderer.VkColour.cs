@@ -566,7 +566,11 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState s = _vkc;
         long version = Db.ContentTable.Version, gen = VkTextures.Generation;
-        if (!s.ContentRows.IsNull && version == s.ContentVersion && gen == s.ContentTexGen) return true;
+        if (!s.ContentRows.IsNull && version == s.ContentVersion && (gen == s.ContentTexGen || Db.ContentTable.Used == 0))
+        {
+            s.ContentTexGen = gen;
+            return true;
+        }
         int n = Db.ContentTable.Snapshot(ref s.ContentStage);
         Span<byte> rows = s.ContentStage.AsSpan(0, n);
         int rb = Db.ContentTable.RowBytes;

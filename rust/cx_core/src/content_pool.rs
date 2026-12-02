@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-pub const MAX_ROWS: usize = 1024;
+pub const MAX_ROWS: usize = 8192;
 pub const CONTENT_LANES: u32 = 1024;
 pub const LANES_PER_MASK: u32 = 128;
 pub const MAX_POOL: u32 = 1 << 20;
@@ -37,7 +37,7 @@ verus! {
     #[verifier::external_type_specification]
     pub struct ExContentPool(ContentPool);
 
-    pub spec const SPEC_MAX_ROWS: int = 1024;
+    pub spec const SPEC_MAX_ROWS: int = 8192;
     pub spec const SPEC_CONTENT_LANES: int = 1024;
     pub spec const SPEC_LANES_PER_MASK: int = 128;
     pub spec const SPEC_MAX_POOL: int = 1048576;
@@ -686,14 +686,14 @@ impl ContentPool {
                 r.wf() && r.pool_top == 0 && r.free@.len() == 0 && r.limit == 1048576
             );
         });
-        let row_at = vec![0u32; 1024];
-        let row_len = vec![0u32; 1024];
+        let row_at = vec![0u32; 8192];
+        let row_len = vec![0u32; 8192];
         let free: Vec<FreeSpan> = Vec::new();
         #[cfg(verus_keep_ghost)]
         proof! {
             lemma_free_list_empty(0);
-            assert(row_len@ =~= Seq::new(1024nat, |_i: int| 0u32));
-            lemma_sum_u32_zeros(1024nat);
+            assert(row_len@ =~= Seq::new(8192nat, |_i: int| 0u32));
+            lemma_sum_u32_zeros(8192nat);
             assert(sum_free(free@) == 0);
         }
         ContentPool {
@@ -724,7 +724,7 @@ impl ContentPool {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             self.wf(),
-            row < 1024,
+            row < 8192,
         ensures
             r == self.row_len@[row as int],
     ))]
@@ -735,7 +735,7 @@ impl ContentPool {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             self.wf(),
-            row < 1024,
+            row < 8192,
         ensures
             r == self.row_at@[row as int],
     ))]
@@ -760,7 +760,7 @@ impl ContentPool {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
         requires
             old(self).wf(),
-            row < 1024,
+            row < 8192,
         ensures
             final(self).wf(),
             final(self).row_len@[row as int] == 0,
@@ -817,7 +817,7 @@ impl ContentPool {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
         requires
             old(self).wf(),
-            row < 1024,
+            row < 8192,
             len <= 1032,
         ensures
             final(self).wf(),
@@ -848,7 +848,7 @@ impl ContentPool {
                 verus_builtin::invariant([
                     i <= n,
                     n == self.free@.len(),
-                    row < 1024,
+                    row < 8192,
                     self.wf(),
                     self.row_len@[row as int] == 0,
                     0 < len <= 1032,
@@ -1018,5 +1018,22 @@ mod tests {
         p.freeze_limit_at_top();
         assert_eq!(p.take_span(6, 4), None);
         assert_eq!(p.row_len(6), 0);
+    }
+
+    #[test]
+    fn high_row_indices_past_1024_work() {
+        let mut p = ContentPool::new();
+        assert_eq!(p.take_span(4096, 17), Some(0));
+        assert_eq!(p.take_span(MAX_ROWS - 1, 20), Some(17));
+        assert_eq!(p.row_at(4096), 0);
+        assert_eq!(p.row_len(4096), 17);
+        assert_eq!(p.row_at(MAX_ROWS - 1), 17);
+        assert_eq!(p.row_len(MAX_ROWS - 1), 20);
+        assert_eq!(p.pool_top(), 37);
+
+        p.release_span(4096);
+        p.release_span(MAX_ROWS - 1);
+        assert_eq!(p.pool_top(), 0);
+        assert_eq!(p.free_count(), 0);
     }
 }

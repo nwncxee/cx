@@ -41,15 +41,34 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The <see cref="ContentTable"/> row a part of object <paramref name="obj"/> reads on recipe
     /// <paramref name="recipe"/>: the object's own when it carries values, else the material's. -1 for no content pair,
     /// and for a full table with no material row.</summary>
-    internal static int ContentRowFor(int recipe, DbId obj)
+    internal static int ContentRowFor(int recipe, DbId obj) => ContentRowFor(recipe, obj, out _);
+
+    /// <summary>The <see cref="ContentTable"/> row a part of object <paramref name="obj"/> reads on recipe
+    /// <paramref name="recipe"/>: the object's own when it carries values, else the material's. Sets
+    /// <paramref name="spilled"/> when the full table refused the row so the caller can recover it once room frees.</summary>
+    internal static int ContentRowFor(int recipe, DbId obj, out bool spilled, bool allowAlloc = true)
     {
+        spilled = false;
         if (!ShaderFeatures.IsContent((int)FeatF(recipe, 0))) return -1;
         if (Seam.MaterialParams.HasContent(obj))
         {
-            int own = ContentTable.ObjectRow(recipe, obj.Value);
+            int own = allowAlloc ? ContentTable.ObjectRow(recipe, obj.Value) : ContentTable.TryObjectRow(recipe, obj.Value);
             if (own >= 0) return own;
+            spilled = true;
+            return (int)FeatF(recipe, 2);
         }
-        return (int)FeatF(recipe, 2);
+        int matRow = (int)FeatF(recipe, 2);
+        if (matRow < 0 && Held(recipe))
+        {
+            matRow = allowAlloc ? ContentTable.Alloc(recipe) : -1;
+            if (matRow >= 0)
+            {
+                _own.ContentRow[recipe] = matRow;
+                MemoryMarshal.Cast<float, FeatRow>(_featF.AsSpan())[recipe].Row = matRow;
+            }
+            else spilled = true;
+        }
+        return matRow;
     }
 
     /// <summary>The slot-mask bit a bound recipe slot sets: none for the diffuse, the slot-6 and the four palette
@@ -272,10 +291,12 @@ internal static unsafe partial class DrawRecipe
         _model[r] = null; _mesh[r] = null;
     }
 
-    /// <summary>Give back what recipe <paramref name="r"/>'s material holds: its content row and its texture references.</summary>
+    /// <summary>Give back what recipe <paramref name="r"/>'s material holds: its content row, any object rows under
+    /// it (even if the material row itself spilled), and its texture references.</summary>
     private static void ReleaseMaterial(int r)
     {
-        if (_own.ContentRow[r] >= 0) { ContentTable.Free(_own.ContentRow[r], r); _own.ContentRow[r] = -1; }
+        ContentTable.Free(_own.ContentRow[r], r);
+        _own.ContentRow[r] = -1;
         _own.Mtr[r] = null;
         _own.FaceTerms[r] = 0;
         for (int s = 0; s < TexSlots; s++)
@@ -842,13 +863,13 @@ internal static unsafe partial class DrawRecipe
     /// <summary>Idle models one frame evicts at most to make room: each eviction walks the table in <see cref="Forget"/>.</summary>
     private const int RoomPerFrame = 16;
 
-    /// <summary>Evict idle models, least recently used first, until a sixteenth of the table and a sixteenth of the
-    /// texture slots are free (at least one recipe), at most <see cref="RoomPerFrame"/> a frame. A model an area draws
-    /// is never idle. Game thread.</summary>
+    /// <summary>Evict idle models, least recently used first, until a sixteenth of the table, the texture slots,
+    /// and <see cref="ContentTable"/> are free (at least one recipe), at most <see cref="RoomPerFrame"/> a frame. A model
+    /// an area draws is never idle. Game thread.</summary>
     private static void MakeRoom()
     {
         int want = Math.Max(1, Cap / RoomShare);
-        for (int k = 0; k < RoomPerFrame && (Cap - Count < want || TexRegistry.SlotsShort(TexRegistry.MaxSlots / RoomShare)); k++)
+        for (int k = 0; k < RoomPerFrame && (Cap - Count < want || TexRegistry.SlotsShort(TexRegistry.MaxSlots / RoomShare) || ContentTable.Short(RoomShare)); k++)
             if (!EvictForRoom()) return;
     }
 
@@ -879,11 +900,11 @@ internal static unsafe partial class DrawRecipe
     internal const string FaultKeysLine = "dbfeed: recipe fault keys: " + SpilledKey + "|" + EvictedKey + "|" + InUseKey + "|" + TwiceKey;
 
     /// <summary>The area change: the model cache's own edge, then idle models evicted, least recently used first,
-    /// until at most a quarter of the table is in use. Runs behind the loading screen.</summary>
+    /// until at most a quarter of the table and <see cref="ContentTable"/> are in use. Runs behind the loading screen.</summary>
     internal static void AreaEdge()
     {
         ModelCache.AreaEdge();
-        while (Count > Cap / AreaKeepShare && EvictForRoom()) { }
+        while ((Count > Cap / AreaKeepShare || ContentTable.Used > ContentTable.Cap / AreaKeepShare) && EvictForRoom()) { }
     }
 
     /// <summary>Models evicted this period to make room in the table.</summary>

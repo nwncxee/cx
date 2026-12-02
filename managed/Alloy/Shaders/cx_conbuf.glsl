@@ -7,7 +7,7 @@
 //   pal01 = texture7 and texture8 as bindless handles; pal23 = texture9 and texture10
 //   cp    = x: the row's first uConLanes entry, y: its lane count, z: the entry of its lane 0
 // A row's span in uConLanes: ceil(count / 128) on-mask entries (bit n = lane n), then one entry per lane, float bits.
-#define CX_CON_ROWS 1024
+#define CX_CON_ROWS 8192
 #define CX_CP_MASK 128
 struct CxConRow { uvec4 pal01; uvec4 pal23; uvec4 cp; };
 layout(std430, binding = 15) readonly buffer CxContentBuf { CxConRow uConTab[CX_CON_ROWS]; uvec4 uConLanes[]; };
