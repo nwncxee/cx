@@ -292,6 +292,11 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
 
+        // the air after the last pass that draws the world or writes its depth, so its march sees what every one wrote
+        cl.BeginLabel("air"u8);
+        VkAirLay(cl);
+        cl.EndLabel();
+        VkAirOrder(log);
         cl.BeginLabel("beams"u8);
         if (!VkBeamPass(vk, cl, s, view, proj, viewport, log)) return false;
         cl.EndLabel();
@@ -362,6 +367,7 @@ public sealed unsafe partial class AlloyRenderer
         int len = (s.ArenaUsed - arena0 + 3) & ~3;
         if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
         if (writesDepth && rp.HasDepth && rp.Depth.Image == s.Depth) s.Snapshot.Wrote();
+        if (rp.HasDepth && rp.Depth.Image == s.Depth) s.WorldPasses++;
         cl.BeginRenderPass(in rp);
         cl.Append(side);
         cl.EndRenderPass();

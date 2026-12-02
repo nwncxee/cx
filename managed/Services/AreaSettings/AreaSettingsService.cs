@@ -39,6 +39,20 @@ public sealed unsafe class AreaSettingsService : IExtenderService
             else RustHost.LogAlways($"AreaSettings: {resref}.git is no GFF ({why}) -- it holds nothing");
         }
 
+        string said = Apply(holds, out int count);
+        if (holds.Count > 0 || bytes == null)
+            RustHost.LogInfo(bytes == null
+                ? $"AreaSettings: '{resref}' has no .git this client can read ({readWhy}; a multiplayer client never has one) -- nothing held"
+                : $"AreaSettings: '{resref}' holds {count}/{holds.Count} knob(s):{said}");
+    }
+
+    /// <summary>Release what the last area held and <paramref name="holds"/> does not, then hold each of
+    /// <paramref name="holds"/>; the held pairs, as the log names them. Cold.</summary>
+    internal static string Apply(List<(string Key, string Value)> holds) => Apply(holds, out _);
+
+    /// <inheritdoc cref="Apply(List{ValueTuple{string, string}})"/>
+    internal static string Apply(List<(string Key, string Value)> holds, out int heldCount)
+    {
         var desiredKeys = new List<string>(holds.Count);
         foreach (var (key, _) in holds) desiredKeys.Add(key);
         foreach (string staleKey in RustHost.AreaSettingsReplaceHeld(desiredKeys))
@@ -49,9 +63,7 @@ public sealed unsafe class AreaSettingsService : IExtenderService
         foreach (var (key, value) in holds)
             if (ServerPolicy.Set(key, value)) { actuallyHeld.Add(key); said.Append(' ').Append(key).Append('=').Append(value); }
         RustHost.AreaSettingsRecordHeld(actuallyHeld);
-        if (holds.Count > 0 || bytes == null)
-            RustHost.LogInfo(bytes == null
-                ? $"AreaSettings: '{resref}' has no .git this client can read ({readWhy}; a multiplayer client never has one) -- nothing held"
-                : $"AreaSettings: '{resref}' holds {actuallyHeld.Count}/{holds.Count} knob(s):{said}");
+        heldCount = actuallyHeld.Count;
+        return said.ToString();
     }
 }

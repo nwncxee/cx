@@ -28,6 +28,8 @@ public sealed unsafe partial class AlloyRenderer
         public Dictionary<string, int> Names = new();
         public byte[] Block = [];
         public VkDefLoc L;
+        /// <summary>The records an air stage reads on the air's storage point, none for every other stage.</summary>
+        public BufferId Own;
     }
 
     /// <summary>Where each loose term this path's stages read sits in its own block, resolved once at build: the
@@ -36,6 +38,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         public int Cubes, Material, LightOcc, LmMovers, Rect, InvVp, Proj, ShSize, ShRes;
         public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight;
+        /// <summary>The scene fog's terms, and the sun shadow's volume switch: the air's march fogs and shades its steps.</summary>
+        public FeatLoc Feat;
+        public int SunMedia;
     }
 
     /// <summary>The deferred path's resources on one device, replaced whole with the device.</summary>
@@ -69,6 +74,49 @@ public sealed unsafe partial class AlloyRenderer
         public ImageId LightRec, ShVis, ShKey, MoverOcc;
         public int W, H, ShW, ShH, OccW, OccH;
         public DeferredBlock Blk;
+        /// <summary>The stage that marches the air's dust a block at a time and the one that lays it over the lit frame,
+        /// built the first frame dust lies, and whether they were refused; the air's field as the march reads it, the
+        /// bytes packed for it and the change it is at.</summary>
+        public VkDefStage? Dust, DustUp;
+        public bool DustFailed;
+        public BufferId Air;
+        /// <summary>The marched air, one texel a block: the light it adds and the share it keeps, at the size it was made for.</summary>
+        public ImageId DustLo;
+        public int DustW, DustH;
+        public readonly byte[] AirBytes = new byte[GroundMist.PackedBytes];
+        public int AirGen = int.MinValue;
+        /// <summary>The air's noise the dust stage reads its patches and its frayed edges from, and the repeating sampler
+        /// it is read through, made with the dust stages.</summary>
+        public ImageId AirNoise;
+        public SamplerId AirNoiseSamp;
+        /// <summary>The stage that lays the lamplight's motes over the lit frame, built the first frame motes float, and
+        /// whether it was refused; the motes as that stage reads them, and the records packed for it.</summary>
+        public VkDefStage? Motes;
+        public bool MotesFailed;
+        public readonly Vector4[] MoteData = new Vector4[AirScene.MotesPacked];
+        /// <summary>The mote stage's sky-lit build that lays a meadow's pollen, whether it was refused, and the records packed for it.</summary>
+        public VkDefStage? Pollen;
+        public bool PollenFailed;
+        public readonly Vector4[] PollenData = new Vector4[AirScene.PollenPacked];
+        /// <summary>The mote stage's sky-lit build that lays a forest's falling leaves, whether it was refused, and the records packed for it.</summary>
+        public VkDefStage? Leaves;
+        public bool LeavesFailed;
+        public readonly Vector4[] LeafData = new Vector4[AirScene.LeavesPacked];
+        /// <summary>The scene's <see cref="VkColourState.WorldPasses"/> when the dust was laid this frame, -1 until it is; and
+        /// whether cx.log has said where the dust lay, and that a world pass drew over it.</summary>
+        public int AirAt = -1;
+        public bool AirToldOrder, AirToldUnder;
+        /// <summary>The air this frame's walk readied for <see cref="VkAirLay"/>, none until it runs.</summary>
+        public VkAirLayers Lay;
+    }
+
+    /// <summary>The air layers the deferred walk readied for <see cref="VkAirLay"/>: which of them lie, the view's size,
+    /// the pass block and each stage's loose block in the arena, and the draw order the walk bound.</summary>
+    private struct VkAirLayers
+    {
+        public bool Dust, Motes, Pollen, Leaves;
+        public int W, H, Pass, LooseDust, LooseDustUp, LooseMotes, LoosePollen, LooseLeaves;
+        public BufferId Slots;
     }
 
     private static VkDeferredState _vkdef = new();
@@ -78,6 +126,8 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Invocations per group per axis, each stage's own <c>local_size</c>.</summary>
     private const int VkDefGroup = 16, VkShGroup = 8;
+    /// <summary>Motes per group of the mote stage, its <c>local_size_x</c>.</summary>
+    private const int VkMoteGroup = 64;
     /// <summary>The code in a light record's last float at and past which the light is static.</summary>
     private const int StaticLightMin = 128;
 
@@ -109,6 +159,7 @@ public sealed unsafe partial class AlloyRenderer
         if (d.Dev != vk) _vkdef = d = new VkDeferredState { Dev = vk };
         VkColourState s = _vkc;
         d.Wrote = false;
+        d.Lay = default;
         int w = viewport[2], h = viewport[3];
         // GbufWritten is this frame's own verdict on light.deferred, the viz modes and the projection: with no
         // G-buffer there is nothing for the walk to shade
@@ -129,19 +180,29 @@ public sealed unsafe partial class AlloyRenderer
         bool sample = ++d.Frames % VkDefStatsPeriod == 0 && d.StatsGen == 0;
         bool debt = VkDefSlotLights(rig);
         int lights = AlloyLights.UploadedLights;
-        if (lights <= 0 && !debt && !film)
+        bool anyDef = lights > 0 || debt || film;
+        bool dust = AirScene.Lies && VkDefDust(vk, w, h, log);
+        bool motes = AirScene.Floats && VkDefAir(vk, ref d.Motes, ref d.MotesFailed, AirScene.MoteCs, null, AirScene.MotesPacked * sizeof(Vector4), "vk air motes", "motes", log);
+        bool pollen = AirScene.Glinting && VkDefAir(vk, ref d.Pollen, ref d.PollenFailed, AirScene.MoteCs, VkAirSky, AirScene.PollenPacked * sizeof(Vector4), "vk air pollen", "pollen", log);
+        bool leaves = AirScene.Falling && VkDefAir(vk, ref d.Leaves, ref d.LeavesFailed, AirScene.MoteCs, VkAirSky, AirScene.LeavesPacked * sizeof(Vector4), "vk air leaves", "leaves", log);
+        if (!anyDef)
         {
             if (sample) d.WalkPx = d.WalkSum = d.WalkMax = 0;
-            return;
+            if (!dust && !motes && !pollen && !leaves) return;
         }
-        bool shadowOn = CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
+        bool shadowOn = anyDef && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
         int shRes = shadowOn ? div : 0;
-        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseFilm = 0, looseDebt = 0, looseApply = 0;
+        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseWalk = 0, looseFilm = 0, looseDebt = 0, looseApply = 0, looseDust = 0, looseDustUp = 0, looseMotes = 0, loosePollen = 0, looseLeaves = 0;
         if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, rw, rh, div, out looseSh, ref pass)
-            || !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out int looseWalk, ref pass, sample)
+            || anyDef && !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseWalk, ref pass, sample)
             || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseFilm, ref pass)
             || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseDebt, ref pass)
-            || debt && !VkDefBlocks(d.DebtApply!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseApply, ref pass))
+            || debt && !VkDefBlocks(d.DebtApply!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseApply, ref pass)
+            || dust && !VkDefBlocks(d.Dust!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseDust, ref pass)
+            || dust && !VkDefBlocks(d.DustUp!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseDustUp, ref pass)
+            || motes && !VkDefBlocks(d.Motes!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseMotes, ref pass)
+            || pollen && !VkDefBlocks(d.Pollen!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out loosePollen, ref pass)
+            || leaves && !VkDefBlocks(d.Leaves!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseLeaves, ref pass))
             return;
 
         ref DeferredBlock b = ref d.Blk;
@@ -163,57 +224,171 @@ public sealed unsafe partial class AlloyRenderer
         int len = (s.ArenaUsed - arena0 + 3) & ~3;
         if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
 
-        if (sample) cl.ZeroBuffer(d.Stats);
-        if (shadowOn)
+        if (anyDef)
         {
-            cl.BeginLabel("shadow record"u8);
-            cl.SetPipeline(d.Shadow!.Pipe);
-            VkDefBindSet(cl, d.Shadow, d.ShVis, d.ShKey, looseSh, pass, slots);
-            cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
-            cl.EndLabel();
-        }
-        cl.BeginLabel("walk"u8);
-        cl.SetPipeline(walk.Pipe);
-        VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots);
-        cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
-        cl.EndLabel();
-        d.Wrote = true;
-        if (debt)
-        {
-            cl.BeginLabel("mover debt"u8);
-            cl.SetPipeline(d.Debt!.Pipe);
-            VkDefBindSet(cl, d.Debt, d.MoverOcc, default, looseDebt, pass, slots);
-            cl.Dispatch(((w + 1) / 2 + VkDefGroup - 1) / VkDefGroup, ((h + 1) / 2 + VkDefGroup - 1) / VkDefGroup);
-            cl.SetPipeline(d.DebtApply!.Pipe);
-            VkDefBindSet(cl, d.DebtApply, s.Hdr, d.LightRec, looseApply, pass, slots);
-            cl.Dispatch((w + VkShGroup - 1) / VkShGroup, (h + VkShGroup - 1) / VkShGroup);
-            cl.EndLabel();
-        }
-        if (film)
-        {
-            // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
-            cl.BeginLabel("film"u8);
-            cl.SetPipeline(filmSt!.Pipe);
-            VkDefBindSet(cl, filmSt, s.Hdr, d.LightRec, looseFilm, pass, slots);
+            if (sample) cl.ZeroBuffer(d.Stats);
+            if (shadowOn)
+            {
+                cl.BeginLabel("shadow record"u8);
+                cl.SetPipeline(d.Shadow!.Pipe);
+                VkDefBindSet(cl, d.Shadow, d.ShVis, d.ShKey, looseSh, pass, slots);
+                cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
+                cl.EndLabel();
+            }
+            cl.BeginLabel("walk"u8);
+            cl.SetPipeline(walk.Pipe);
+            VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots);
             cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
             cl.EndLabel();
+            d.Wrote = true;
+            if (debt)
+            {
+                cl.BeginLabel("mover debt"u8);
+                cl.SetPipeline(d.Debt!.Pipe);
+                VkDefBindSet(cl, d.Debt, d.MoverOcc, default, looseDebt, pass, slots);
+                cl.Dispatch(((w + 1) / 2 + VkDefGroup - 1) / VkDefGroup, ((h + 1) / 2 + VkDefGroup - 1) / VkDefGroup);
+                cl.SetPipeline(d.DebtApply!.Pipe);
+                VkDefBindSet(cl, d.DebtApply, s.Hdr, d.LightRec, looseApply, pass, slots);
+                cl.Dispatch((w + VkShGroup - 1) / VkShGroup, (h + VkShGroup - 1) / VkShGroup);
+                cl.EndLabel();
+            }
+            if (film)
+            {
+                // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
+                cl.BeginLabel("film"u8);
+                cl.SetPipeline(filmSt!.Pipe);
+                VkDefBindSet(cl, filmSt, s.Hdr, d.LightRec, looseFilm, pass, slots);
+                cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
+                cl.EndLabel();
+            }
+            if (sample)
+            {
+                cl.CopyBuffer(new CopyBufferCmd(d.Stats, 0, d.StatsRead, 0, VkDefStatsWords * sizeof(uint)));
+                d.StatsGen = d.Frames;
+                cl.WhenDone(VkDefStatsLanded, d.StatsGen);
+            }
+            if (!d.Live)
+            {
+                d.Live = true;
+                int cubes = CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
+                log.Always($"AlloyRenderer: the Vulkan deferred path is LIVE -- {b.LightCount} point lights walked "
+                         + (b.Tiles == 0 ? "off each pixel's froxel list" : "off each tile's list")
+                         + $" over the G-buffer, visibility record {rw}x{rh}" + (film ? ", film highlights on top" : "")
+                         + (cubes > 0 ? $"; {cubes} shadow cube(s) on the record's lanes"
+                                      : "; no cube map was baked for this frame, so every light here is unshadowed"));
+            }
         }
-        if (sample)
+        d.Lay = new VkAirLayers
         {
-            cl.CopyBuffer(new CopyBufferCmd(d.Stats, 0, d.StatsRead, 0, VkDefStatsWords * sizeof(uint)));
-            d.StatsGen = d.Frames;
-            cl.WhenDone(VkDefStatsLanded, d.StatsGen);
-        }
-        if (!d.Live)
+            Dust = dust, Motes = motes, Pollen = pollen, Leaves = leaves, W = w, H = h, Pass = pass, LooseDust = looseDust,
+            LooseDustUp = looseDustUp, LooseMotes = looseMotes, LoosePollen = loosePollen, LooseLeaves = looseLeaves, Slots = slots,
+        };
+    }
+
+    /// <summary>The dust stages, the air's field and the marched air's image for a <paramref name="w"/> by
+    /// <paramref name="h"/> view on this device, built the first frame dust lies. False, logged once, when one was
+    /// refused: the frame then shows no dust.</summary>
+    private static bool VkDefDust(VkBackend vk, int w, int h, ExtenderLog log)
+    {
+        VkDeferredState d = _vkdef;
+        if (d.DustFailed) return false;
+        if (d.Dust == null)
         {
-            d.Live = true;
-            int cubes = CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
-            log.Always($"AlloyRenderer: the Vulkan deferred path is LIVE -- {b.LightCount} point lights walked "
-                     + (b.Tiles == 0 ? "off each pixel's froxel list" : "off each tile's list")
-                     + $" over the G-buffer, visibility record {rw}x{rh}" + (film ? ", film highlights on top" : "")
-                     + (cubes > 0 ? $"; {cubes} shadow cube(s) on the record's lanes"
-                                  : "; no cube map was baked for this frame, so every light here is unshadowed"));
+            d.Dust = VkDefBuild(vk, AirScene.ShdCs, VkAirDiv, "vk air dust", log);
+            d.DustUp = VkDefBuild(vk, AirScene.DustUpCs, VkAirDiv, "vk air dust up", log);
+            d.Air = vk.CreateBuffer(new BufferDesc(GroundMist.PackedBytes, BufferUse.Storage, MemoryKind.Device, "vk air field"));
+            d.AirNoise = vk.CreateImage(new ImageDesc(ImageKind.Tex3D, Format.R8, AirNoise.Side, AirNoise.Side, AirNoise.Side, 1, 1, 1,
+                                                      ImageUse.Sampled | ImageUse.CopyDst, "vk air noise"));
+            if (!d.AirNoise.IsNull) vk.Upload(d.AirNoise, 0, 0, AirNoise.Bytes);
+            d.AirNoiseSamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
         }
+        int lw = (w + AirScene.DustDiv - 1) / AirScene.DustDiv, lh = (h + AirScene.DustDiv - 1) / AirScene.DustDiv;
+        if (d.Dust != null && (d.DustLo.IsNull || d.DustW != lw || d.DustH != lh))
+        {
+            vk.Destroy(d.DustLo);
+            d.DustLo = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, lw, lh, 1, 1, 1, 1,
+                                                    ImageUse.Storage | ImageUse.Sampled, "vk air dust blocks"));
+            d.DustW = lw; d.DustH = lh;
+        }
+        if (d.Dust != null && d.DustUp != null && !d.Air.IsNull && !d.DustLo.IsNull && !d.AirNoise.IsNull && !d.AirNoiseSamp.IsNull) return true;
+        d.Dust = d.DustUp = null;
+        d.DustFailed = true;
+        log.Always("AlloyRenderer: the air's dust stages did NOT build (logged above) -- no dust shows on this device");
+        return false;
+    }
+
+    /// <summary>The air the walk readied, laid over the scene colour after the world's last pass into it: the dust's march
+    /// and lay-over, which read the scene depth every earlier pass wrote, then the motes, pollen and leaves inside the air.
+    /// Nothing when the walk did not run this frame.</summary>
+    internal static void VkAirLay(CommandList cl)
+    {
+        VkDeferredState d = _vkdef;
+        VkAirLayers a = d.Lay;
+        d.Lay = default;
+        VkColourState s = _vkc;
+        if (a.Dust)
+        {
+            // ponytail: the whole field goes up each frame the air steps; a dirty-rect upload once a still crypt costs a frame
+            int air = GroundMist.Pack(ref d.AirGen, d.AirBytes);
+            if (air > 0) cl.UpdateBuffer(d.Air, 0, d.AirBytes.AsSpan(0, air));
+            else
+            {
+                GroundMist.PackWind(d.AirBytes);
+                cl.UpdateBuffer(d.Air, GroundMist.WindAt, d.AirBytes.AsSpan(GroundMist.WindAt, 16));
+            }
+            cl.BeginLabel("air dust"u8);
+            cl.SetPipeline(d.Dust!.Pipe);
+            VkDefBindSet(cl, d.Dust, d.DustLo, default, a.LooseDust, a.Pass, a.Slots);
+            cl.Dispatch((d.DustW + VkDefGroup - 1) / VkDefGroup, (d.DustH + VkDefGroup - 1) / VkDefGroup);
+            cl.BeginLabel("air dust up"u8);
+            cl.SetPipeline(d.DustUp!.Pipe);
+            VkDefBindSet(cl, d.DustUp, s.Hdr, default, a.LooseDustUp, a.Pass, a.Slots);
+            cl.Dispatch((a.W + VkDefGroup - 1) / VkDefGroup, (a.H + VkDefGroup - 1) / VkDefGroup);
+            VkAirMark();
+            cl.EndLabel();
+            cl.EndLabel();
+        }
+        if (a.Motes) VkDefAirPass(cl, d.Motes!, MemoryMarshal.AsBytes(d.MoteData.AsSpan(0, AirScene.PackMotes(d.MoteData))), "air motes"u8, s.Hdr, a.LooseMotes, a.Pass, a.Slots, 0, 0);
+        if (a.Pollen) VkDefAirPass(cl, d.Pollen!, MemoryMarshal.AsBytes(d.PollenData.AsSpan(0, AirScene.PackPollen(d.PollenData))), "air pollen"u8, s.Hdr, a.LoosePollen, a.Pass, a.Slots, 0, 0);
+        if (a.Leaves) VkDefAirPass(cl, d.Leaves!, MemoryMarshal.AsBytes(d.LeafData.AsSpan(0, AirScene.PackLeaves(d.LeafData))), "air leaves"u8, s.Hdr, a.LooseLeaves, a.Pass, a.Slots, 0, 0);
+    }
+
+    /// <summary>Send the <paramref name="data"/> an air stage packed and dispatch it over the frame: <paramref name="gx"/>
+    /// by <paramref name="gy"/> groups, or with both 0 one invocation a record past the head, none when only the head was packed.</summary>
+    private static void VkDefAirPass(CommandList cl, VkDefStage st, ReadOnlySpan<byte> data, ReadOnlySpan<byte> label, ImageId hdr,
+                                     int loose, int pass, BufferId slots, int gx, int gy)
+    {
+        int n = data.Length / sizeof(Vector4);
+        if (n <= (gx == 0 ? 1 : 0)) return;
+        cl.UpdateBuffer(st.Own, 0, data);
+        cl.BeginLabel(label);
+        cl.SetPipeline(st.Pipe);
+        VkDefBindSet(cl, st, hdr, default, loose, pass, slots);
+        if (gx == 0) cl.Dispatch((n - 1 + VkMoteGroup - 1) / VkMoteGroup, 1);
+        else cl.Dispatch(gx, gy);
+        cl.EndLabel();
+    }
+
+    /// <summary>The define that builds the mote stage lit by the sky rather than the lamps, for a meadow's pollen.</summary>
+    private const string VkAirSky = "CX_AIR_SKY 1";
+
+    /// <summary>The define that gives both dust stages the block size the pass allocates the dust image at.</summary>
+    private static readonly string VkAirDiv = $"CX_AIR_DIV {AirScene.DustDiv}";
+
+    /// <summary>One air stage and the buffer of <paramref name="bytes"/> it reads on this device, built the first frame
+    /// its layer shows. False, logged once, when either was refused: the frame then shows no <paramref name="what"/>.</summary>
+    private static bool VkDefAir(VkBackend vk, ref VkDefStage? st, ref bool failed, string resref, string? define,
+                                 int bytes, string label, string what, ExtenderLog log)
+    {
+        if (st != null) return true;
+        if (failed) return false;
+        st = VkDefBuild(vk, resref, define, label, log);
+        if (st != null) st.Own = vk.CreateBuffer(new BufferDesc(bytes, BufferUse.Storage, MemoryKind.Device, label));
+        if (st != null && !st.Own.IsNull) return true;
+        st = null;
+        failed = true;
+        log.Always($"AlloyRenderer: the air's {what} stage did NOT build (logged above) -- no {what} show on this device");
+        return false;
     }
 
     /// <summary>The walk and film pass this frame: the shipped pair, or the pair with wave lockstep while
@@ -420,6 +595,8 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(st.L.LmMovers, LightmapBake.MoverMode);
             LooseBlock.Set(st.L.WalkCount, count ? 1 : 0);
             LooseBlock.SetEach(st.L.SlotLight, _vkdef.SlotLight.AsSpan());
+            if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
+            LooseBlock.Set(st.L.SunMedia, 1f);
             if (shadow)
             {
                 // the record writer's own five, which are loose there rather than a block of their own
@@ -472,6 +649,8 @@ public sealed unsafe partial class AlloyRenderer
                         SsboSlots.ClusterIdx when !VkClusterIdx.IsNull => VkClusterIdx,
                         SsboSlots.Movers when !VkMovers.IsNull => VkMovers,
                         SsboSlots.Chart when !LightmapBake.VkChart.IsNull => LightmapBake.VkChart,
+                        SsboSlots.Air when !d.Air.IsNull => d.Air,
+                        SsboSlots.AirMotes when !st.Own.IsNull => st.Own,
                         _ => s.ZeroSsbo,
                     });
                     break;
@@ -479,7 +658,9 @@ public sealed unsafe partial class AlloyRenderer
                     images[ni++] = new ImageBinding(o.Binding, o.Binding == 0 ? img0 : img1, default, 0);
                     break;
                 default:
-                    sampled[nt++] = o.Name == "uMoverOcc" ? new ImageBinding(o.Binding, d.MoverOcc, s.Raw) : o.Binding switch
+                    sampled[nt++] = o.Name == "uMoverOcc" ? new ImageBinding(o.Binding, d.MoverOcc, s.Raw)
+                                 : o.Name == "uAirDust" ? new ImageBinding(o.Binding, d.DustLo)
+                                 : o.Name == "uAirNoise" ? new ImageBinding(o.Binding, d.AirNoise, d.AirNoiseSamp) : o.Binding switch
                     {
                         TextureSlots.Gbuf0 => new ImageBinding(o.Binding, s.G0),
                         TextureSlots.Gbuf1 => new ImageBinding(o.Binding, s.G1),
@@ -548,7 +729,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (VkDefText(resref, define, label, log, content, out fromContent, pushTail) is not ({ } t, { } src)) return null;
         // a SPIR-V stand-in is for the stage as shipped: the wave define alone leaves its contract as it was
-        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null or VkDefWave ? resref : null);
+        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null);
         if (st != null || !fromContent) return st;
         log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
         return VkDefBuild(vk, resref, define, label, log, null, out fromContent, pushTail);
@@ -602,6 +783,8 @@ public sealed unsafe partial class AlloyRenderer
             st.L.DynPage = LooseBlock.Loc("uDynPage");
             st.L.WalkCount = LooseBlock.Loc("uWalkCount");
             st.L.SlotLight = LooseBlock.Loc("uSlotLight");
+            st.L.Feat = Programs.FeatLocs();
+            st.L.SunMedia = LooseBlock.Loc("uSunMedia");
         });
         log.Info($"AlloyRenderer: {label} is built -- {st.Members.Length} loose members, {st.Opaques.Length} declarations");
         return st;

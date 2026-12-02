@@ -60,15 +60,33 @@ public static class Settings
     }
 
     /// <summary>Keys an older CX wrote for a setting that is gone: dropped on read, so the next write leaves them out.</summary>
-    internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius"];
+    internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius", "vfog.mist"];
+
+    /// <summary>Retired keys whose value carries on in a live key: an older cx.cfg's ground mist switch is the Air
+    /// switch now. A file that also sets the live key keeps its own value.</summary>
+    private static readonly (string From, string To)[] RetiredInto = [("vfog.mist", "air.enabled")];
 
     /// <summary>Take every pair of <paramref name="text"/>, in <c>cx.cfg</c>'s own format, into the loaded table,
     /// less the <see cref="RetiredKeys"/>, which go aside for <see cref="Retired"/>.</summary>
-    internal static void Read(string text) => ConfigFile.ForEachPair(text, (k, v) =>
+    internal static void Read(string text)
     {
-        if (!IsRetiredKey(k)) _values[k] = v;
-        else _retired[k] = v;
-    });
+        var carried = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ConfigFile.ForEachPair(text, (k, v) =>
+        {
+            if (!IsRetiredKey(k))
+            {
+                _values[k] = v;
+                set.Add(k);
+                return;
+            }
+            _retired[k] = v;
+            int into = Array.FindIndex(RetiredInto, r => string.Equals(r.From, k, StringComparison.OrdinalIgnoreCase));
+            if (into >= 0) carried[RetiredInto[into].To] = v;
+        });
+        foreach (var (key, v) in carried)
+            if (!set.Contains(key)) _values[key] = v;
+    }
 
     /// <summary>A retired key's value as the file held it, or null: what a setting that replaced it carries over once.</summary>
     internal static string? Retired(string key) => _retired.TryGetValue(key, out string? v) ? v : null;

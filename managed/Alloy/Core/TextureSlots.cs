@@ -275,7 +275,7 @@ internal static class TextureSlots
         // ...and every one of them under the units native stages' images stay bound on, for the whole frame.
         foreach (uint u in Claimed(litDecls))
             check.Expect(u < ResourceBase, $"unit {u} is claimed in {AlloyRenderer.ShdLitFs} at or past {ResourceBase}, where native stages' images sit");
-        check.Expect(ShaderSource.Get("cx_fogdecl.glsl").Contains($"layout(binding = {VFog}) uniform sampler3D uVFogVol;")
+        check.Expect(ShaderSource.Get("cx_fogterms.glsl").Contains($"layout(binding = {VFog}) uniform sampler3D uVFogVol;")
           && litDecls.Contains($"layout(binding = {VFog}) uniform sampler3D uVFogVol;"), $"{VFog} uVFogVol (every stage that fogs)");
         check.Expect(SkyView.Lib.Contains($"layout(binding = {SkyMap}) uniform sampler2D uSkyMap;")
           && litDecls.Contains($"layout(binding = {SkyMap}) uniform sampler2D uSkyMap;"), $"{SkyMap} uSkyMap (lit program)");
