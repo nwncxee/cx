@@ -23,6 +23,9 @@ public sealed unsafe partial class CasterPass
     private static readonly int[] _gVao = new int[MaxCasters], _gPrim = new int[MaxCasters],
                                  _gTex = new int[MaxCasters], _gStart = new int[MaxCasters],
                                  _gLen = new int[MaxCasters];
+    /// <summary>For a DB masked batch, the registry slot behind <see cref="_gTex"/> so the draw resolves the
+    /// live GPU texture rather than binding a stale name if the slot reloads or retires before a re-stage.</summary>
+    private static readonly TexId[] _gTexId = new TexId[MaxCasters];
     /// <summary>The batch's cutout threshold KIND, resolved to a number at the upload. Part of the sort key,
     /// so a batch carries one -- the same shape the colour path's <c>uAlphaCut</c> has.</summary>
     private static readonly CasterCut[] _gCut = new CasterCut[MaxCasters];
@@ -323,6 +326,7 @@ public sealed unsafe partial class CasterPass
                     g++;
                     _gStart[g] = d; _gVao[g] = _liveVao[i]; _gPrim[g] = _livePrim[i];
                     _gTex[g] = (int)(_gKey[d] & 0xffffffffL);
+                    _gTexId[g] = _gTex[g] != 0 && AlloyRenderer.DbSlot(_liveSlot[i]) ? AlloyRenderer.DbCasterTexId(_liveSlot[i]) : default;
                     _gCut[g] = _liveCut[i];
                     _gDynN[g] = 0;
                 }

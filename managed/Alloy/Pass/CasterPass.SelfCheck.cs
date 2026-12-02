@@ -21,6 +21,25 @@ public sealed unsafe partial class CasterPass
         return was;
     }
 
+    /// <summary>Drive <see cref="ResolveBatchTex"/> against a synthetic DB slot/staged-texture pair on batch 0 and
+    /// restore batch 0 afterward, so off-device checks verify live mask resolution without GL.</summary>
+    internal static int ResolveBatchTexForCheck(Db.TexId id, int stagedTex)
+    {
+        Db.TexId prevId = _gTexId[0];
+        int prevTex = _gTex[0];
+        try
+        {
+            _gTexId[0] = id;
+            _gTex[0] = stagedTex;
+            return ResolveBatchTex(0);
+        }
+        finally
+        {
+            _gTexId[0] = prevId;
+            _gTex[0] = prevTex;
+        }
+    }
+
     /// <summary>Headless check of the contracts that fail SILENTLY -- a wrong SSBO binding or record stride
     /// reads a neighbour's matrix and misplaces geometry rather than erroring, and swapping
     /// <c>gl_BaseInstance</c> for <c>gl_DrawID</c> would look correct today and break the moment M4's culling

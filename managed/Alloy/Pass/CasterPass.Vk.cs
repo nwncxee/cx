@@ -419,6 +419,15 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
+    /// <summary>The live GPU texture name for masked batch <paramref name="g"/>: a DB batch re-reads its
+    /// registry slot so a reset, preview replacement or retirement cannot submit a dead GL name.</summary>
+    internal static int ResolveBatchTex(int g)
+    {
+        TexId id = _gTexId[g];
+        if (!id.IsNull) return TexRegistry.TryDrawable(id, out uint live, out _) ? (int)live : 0;
+        return _gTex[g];
+    }
+
     /// <summary>The layered pass's batch loop: the program, its cut block and the
     /// batch's mask bound only where they changed, then one indirect-count draw per batch for all the chunk's views.</summary>
     private static void VkDrawLayered(CommandList cl, int vn, int sets, bool clamp)
@@ -435,7 +444,7 @@ public sealed unsafe partial class CasterPass
             VkCastProg p = mode == 1 ? s.Mask! : s.Plain!;
             PipelineId want = VkCastPipeline(p, fmt, clamp);
             if (want.IsNull) { _mdiSkipped++; continue; }
-            int tex = mode == 1 ? _gTex[g] : 0;
+            int tex = mode == 1 ? ResolveBatchTex(g) : 0;
             int cut = mode == 0 ? 0 : (int)_gCut[g];
             if (mode != boundMode || cut != boundCut || tex != boundTex)
             {
