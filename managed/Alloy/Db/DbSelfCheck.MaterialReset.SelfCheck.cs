@@ -453,23 +453,37 @@ internal static partial class DbSelfCheck
                          "snow cover fixture built and seated on a live recipe");
             if (slot < 0 || r < 0) return;
 
-            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.NoSnowBit) == 0
-                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) == 0,
-                         "a material without CxSnowCover leaves NoSnowBit clear on its recipe and seated record");
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.WeatherOptOutBits) == 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == 0,
+                         "a material without CxSnowCover or CxRainWetness leaves weather opt-out bits clear on its recipe and seated record");
 
             files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter int CxSnowCover 0\n");
             Override(RsFloor);
             DbFeed.TakeFrame();
-            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.NoSnowBit) != 0
-                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) != 0,
-                         "overriding with parameter int CxSnowCover 0 sets NoSnowBit on both the recipe and seated record");
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.NoSnowBit
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.NoSnowBit,
+                         "overriding with parameter int CxSnowCover 0 sets NoSnowBit alone on both the recipe and seated record");
+
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter int CxRainWetness 0\n");
+            Override(RsFloor);
+            DbFeed.TakeFrame();
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.NoWetBit
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.NoWetBit,
+                         "overriding with parameter int CxRainWetness 0 sets NoWetBit alone on both the recipe and seated record");
+
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter int CxSnowCover 0\nparameter int CxRainWetness 0\n");
+            Override(RsFloor);
+            DbFeed.TakeFrame();
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.WeatherOptOutBits
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.WeatherOptOutBits,
+                         "overriding with both CxSnowCover 0 and CxRainWetness 0 sets both bits on both the recipe and seated record");
 
             files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
             Override(RsFloor);
             DbFeed.TakeFrame();
-            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.NoSnowBit) == 0
-                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) == 0,
-                         "clearing the CxSnowCover override clears NoSnowBit on both the recipe and seated record");
+            check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.WeatherOptOutBits) == 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == 0,
+                         "clearing the weather opt-out override clears both NoSnowBit and NoWetBit on both the recipe and seated record");
         }
         finally
         {

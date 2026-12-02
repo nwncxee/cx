@@ -331,11 +331,16 @@ public static unsafe partial class DbFeed
             check.Expect((AlloyRenderer.DbParamForSelfCheck(slot).SlotFlags & AlloyRenderer.NoSnowBit) != 0
                          && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) != 0,
                          "CxSnowCover 0 set on a seated object did not reach its slot and staged record");
-            Seam.MaterialParams.Set(o, "CxSnowCover", "", null, null);
+            Seam.MaterialParams.Set(o, "CxRainWetness", "0", null, null);
             TakeFrame();
-            check.Expect((AlloyRenderer.DbParamForSelfCheck(slot).SlotFlags & AlloyRenderer.NoSnowBit) == 0
-                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.NoSnowBit) == 0,
-                         "resetting CxSnowCover on a seated object did not clear NoSnowBit");
+            check.Expect((AlloyRenderer.DbParamForSelfCheck(slot).SlotFlags & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.WeatherOptOutBits
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.WeatherOptOutBits,
+                         "CxRainWetness 0 set on a seated object did not reach its slot and staged record alongside NoSnowBit");
+            Seam.MaterialParams.Set(o, "", "", null, null);
+            TakeFrame();
+            check.Expect((AlloyRenderer.DbParamForSelfCheck(slot).SlotFlags & AlloyRenderer.WeatherOptOutBits) == 0
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == 0,
+                         "resetting CxSnowCover/CxRainWetness on a seated object did not clear NoSnowBit and NoWetBit");
         }
         finally
         {

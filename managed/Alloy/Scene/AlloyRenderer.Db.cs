@@ -48,15 +48,15 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Is this part a ground decal, folded into the surface under it (<see cref="DecalLayer"/>)? A lit
-    /// sheet facing up whose <c>transparencyhint</c> would blend it (<see cref="RecipeFlag.HintBlended"/>), on a static object, with no self-illumination, env map, snow-cover opt-out or named hosted body,
+    /// sheet facing up whose <c>transparencyhint</c> would blend it (<see cref="RecipeFlag.HintBlended"/>), on a static object, with no self-illumination, env map, weather opt-out or named hosted body,
     /// nothing posed or morphed. Never an alpha-tested cover: it hides its ground, normal and material too. A content stage's
     /// decal folds its plain albedo, and the surface it lies on runs its own body over it.</summary>
     internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env)
-        => DbDecal(recipe, rf, of, env, (DrawRecipe.Params(recipe).SlotFlags & NoSnowBit) != 0);
+        => DbDecal(recipe, rf, of, env, DrawRecipe.Params(recipe).SlotFlags);
 
     /// <inheritdoc cref="DbDecal(int, RecipeFlag, ObjFlag, bool)"/>
-    internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env, bool noSnow)
-        => !noSnow && (rf & RecipeFlag.HintBlended) != 0
+    internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env, int slotFlags)
+        => (slotFlags & WeatherOptOutBits) == 0 && (rf & RecipeFlag.HintBlended) != 0
            && (rf & (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)) == (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)
            && (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh | RecipeFlag.Fades)) == 0
            && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static
@@ -125,28 +125,29 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Derive the decal, class and wash routing for a DB part from its recipe and effective material flags.</summary>
-    private static void DbRouteOf(int part, int recipe, RecipeFlag rf, ObjFlag of, bool lit, bool noSnow,
+    private static void DbRouteOf(int part, int recipe, RecipeFlag rf, ObjFlag of, bool lit, int slotFlags,
                                   out byte decal, out byte cls, out byte wash, out bool env)
     {
         env = DbEnvMapped(part, SceneDb.PartTex(part, recipe, 0));
         bool washes = DbWash(recipe, rf, of, env);
         // before the class: a decal slot draws blended
-        decal = lit && DbDecal(recipe, rf, of, env, noSnow) ? (byte)1 : (byte)0;
+        decal = lit && DbDecal(recipe, rf, of, env, slotFlags) ? (byte)1 : (byte)0;
         cls = DbClsOf(part, recipe, washes, decal != 0);
         wash = DbWashOf(part, recipe, washes, cls, decal != 0);
     }
 
     /// <summary>Name a slot's wash in the log once its diffuse is measured -- before that its class is the
     /// conservative cutout guess, which is every tile's ground.</summary>
-    private static void DbNoteWash(int recipe, RecipeFlag rf, ObjFlag of, bool lit, byte cls, byte decal, byte wash, bool env, bool noSnow)
+    private static void DbNoteWash(int recipe, RecipeFlag rf, ObjFlag of, bool lit, byte cls, byte decal, byte wash, bool env, int slotFlags)
     {
         if (decal == 0 && WashPulls(wash) && DrawRecipe.Measured(recipe))
-            DecalLayer.NoteRefused(recipe, (AlloyClass)cls, DbDecalWhyNot(recipe, rf, of, lit, env, noSnow));
+            DecalLayer.NoteRefused(recipe, (AlloyClass)cls, DbDecalWhyNot(recipe, rf, of, lit, env, slotFlags));
     }
 
     /// <summary>The first term <see cref="DbDecal"/> refuses a flat see-through sheet on, for the log.</summary>
-    private static string DbDecalWhyNot(int recipe, RecipeFlag rf, ObjFlag of, bool lit, bool env, bool noSnow)
-        => noSnow ? "snow cover disabled"
+    private static string DbDecalWhyNot(int recipe, RecipeFlag rf, ObjFlag of, bool lit, bool env, int slotFlags)
+        => (slotFlags & NoSnowBit) != 0 ? "snow cover disabled"
+         : (slotFlags & NoWetBit) != 0 ? "rain wetness disabled"
          : (rf & RecipeFlag.HintBlended) == 0 ? "no transparencyhint that would blend it"
          : (rf & RecipeFlag.FacesUp) == 0 ? "its normals do not face up"
          : (rf & RecipeFlag.Wash) == 0 ? "not a single sheet"
@@ -261,14 +262,14 @@ public sealed unsafe partial class AlloyRenderer
         if ((rf & RecipeFlag.Lit) != 0 && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static)
             MeshArena.WantBake(DrawRecipe.Range(recipe));
         DbWriteObjectTerms(i, part, recipe);
-        bool noSnow = (_oParam[i].SlotFlags & NoSnowBit) != 0;
-        DbRouteOf(part, recipe, rf, of, _oLit[i], noSnow, out byte decal, out byte cls, out byte wash, out bool env);
+        int slotFlags = _oParam[i].SlotFlags;
+        DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
         _oDecal[i] = decal;
         _oCls[i] = cls;
         _oA2c[i] = (rf & RecipeFlag.Coverage) != 0;
         _oSrc[i] = (byte)DrawRecipe.Src(recipe); _oDst[i] = (byte)DrawRecipe.Dst(recipe);
         _oWash[i] = wash;
-        if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, noSnow);
+        if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags);
         _oNoCull[i] = (rf & RecipeFlag.TwoSided) != 0;
         _oBucket[i] = 0;
         // No gob pointer exists in DB mode; the questions it answered are columns.
@@ -315,17 +316,17 @@ public sealed unsafe partial class AlloyRenderer
         float wasRow = _oFeat[fo + 2];
         DbWriteObjectTerms(i, part, recipe, allowAlloc);
         bool routeMoved = false;
-        if (((wasParam.SlotFlags ^ _oParam[i].SlotFlags) & NoSnowBit) != 0)
+        if (((wasParam.SlotFlags ^ _oParam[i].SlotFlags) & WeatherOptOutBits) != 0)
         {
             RecipeFlag rf = DrawRecipe.Flags(recipe);
             int o = SceneDb.PartObj[part].Index;
             ObjFlag of = (uint)o < (uint)SceneDb.ObjFlags.Length ? SceneDb.ObjFlags[o] : ObjFlag.None;
-            bool noSnow = (_oParam[i].SlotFlags & NoSnowBit) != 0;
-            DbRouteOf(part, recipe, rf, of, _oLit[i], noSnow, out byte decal, out byte cls, out byte wash, out bool env);
+            int slotFlags = _oParam[i].SlotFlags;
+            DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
             if (_oDecal[i] != decal || _oCls[i] != cls || _oWash[i] != wash)
             {
                 _oDecal[i] = decal; _oCls[i] = cls; _oWash[i] = wash;
-                if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, noSnow);
+                if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags);
                 DbSetGen++;
                 routeMoved = true;
             }
@@ -450,15 +451,15 @@ public sealed unsafe partial class AlloyRenderer
             ObjFlag of = (uint)o < (uint)SceneDb.ObjFlags.Length ? SceneDb.ObjFlags[o] : ObjFlag.None;
             // ...and the two routes the class decides: a wash (see-through and flat) and a ground decal (blended)
             bool lit = (rf & RecipeFlag.Lit) != 0 && _lighting;
-            bool noSnow = (_oParam[i].SlotFlags & NoSnowBit) != 0;
-            DbRouteOf(_oDbPart[i], recipe, rf, of, lit, noSnow, out byte decal, out byte cls, out byte wash, out bool env);
+            int slotFlags = _oParam[i].SlotFlags;
+            DbRouteOf(_oDbPart[i], recipe, rf, of, lit, slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
             // ...and the texture rotation with it: the bumpy-shiny half of RecipeFlag.RotateTexture latches
             // when the diffuse's .txi lands, which is after the slot took its columns.
             float wasCos = _oCos[i], wasSin = _oSin[i];
             DbWriteTexRot(i, o, recipe, rf);
             // ...and the .txi's blend pair and fullbright flag, which an offer that waited reads late.
             bool a2c = (rf & RecipeFlag.Coverage) != 0;
-            if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, noSnow);
+            if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, slotFlags);
             if (_oCls[i] == cls && _oDecal[i] == decal && _oWash[i] == wash && _oCos[i] == wasCos && _oSin[i] == wasSin
                 && _oDst[i] == DrawRecipe.Dst(recipe) && _oLit[i] == lit && _oA2c[i] == a2c) continue;
             _oCls[i] = cls; _oLit[i] = lit; _oA2c[i] = a2c; _oDecal[i] = decal; _oWash[i] = wash;

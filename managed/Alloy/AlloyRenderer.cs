@@ -98,6 +98,11 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// <summary>The record takes no weather snow cover (<c>CX_SLOT_NOSNOW</c>, bit 21): set by a material's
     /// <c>parameter int CxSnowCover 0</c> or per-object override. Binds nothing; bits 0..21 stay exact in float32.</summary>
     internal const int NoSnowBit = 1 << 21;
+    /// <summary>The record takes no weather rain wetness or puddles (<c>CX_SLOT_NOWET</c>, bit 22): set by a material's
+    /// <c>parameter int CxRainWetness 0</c> or per-object override. Binds nothing; bits 0..22 stay exact in float32.</summary>
+    internal const int NoWetBit = 1 << 22;
+    /// <summary>Material slot-mask bits opting a surface out of Alloy weather effects.</summary>
+    internal const int WeatherOptOutBits = NoSnowBit | NoWetBit;
     /// <summary>Mask bit of palette slot <paramref name="k"/> (<c>texture7</c> is 0).</summary>
     internal static int PalSlotBit(int k) => PalBit0 << k;
     /// <summary>Texture unit slot 1 binds on; the rest follow it. Units 0/1/2 are diffuse, sun cascades and

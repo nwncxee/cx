@@ -139,26 +139,30 @@ not a player setting.
 It suits hair, fur, lace, chains and other small, detailed cut-outs. Each pixel it covers is lit outside the
 deferred path, so whole canopies in the mode will cost frame time.
 
-## Disabling snow cover: `CxSnowCover`
+## Weather surface opt-outs: `CxSnowCover` and `CxRainWetness`
 
 By default, Alloy's weather system covers exposed upward-facing world surfaces in snow when it snows (tiles,
-placeables, doors, and static ground decals). Add this line to any `.mtr` to opt that material out of weather snow
-cover:
+placeables, doors, and static ground decals) and darkens/glosses surfaces and forms puddles when it rains. Add
+either or both of these lines to a `.mtr` to opt that material out independently:
 
 ```
 parameter int CxSnowCover 0
+parameter int CxRainWetness 0
 ```
 
-- `0` disables Alloy weather snow cover on surfaces using the material; `1` allows it (the default when omitted).
-- The name is case-insensitive, `parameter float CxSnowCover 0` is also accepted, and when stated more than once the
-  last line wins.
-- You can also toggle it per object at runtime via `SetMaterialShaderUniformInt(oObj, "CxSnowCover", 0)` (or `1` to
-  re-allow, or `""` to reset to the `.mtr` default).
-- It applies regardless of `light.brdf` and does not mark a stock material as physical (`Cx*` PBR).
-- Only weather snow cover on the material's own surface is disabled: rain wetness and puddles still apply, and the
-  geometry still casts shadows and shelters surfaces beneath it (`weather.cover`). Static ground decals with
-  `CxSnowCover 0` stay out of the deferred decal layer so snow on the ground underneath does not cover them.
-- Vanilla clients ignore the line.
+- **Values:** `0` disables that weather effect on surfaces using the material; `1` allows it (the default when omitted).
+- **Syntax:** Names are case-insensitive, `parameter float CxSnowCover 0` and `parameter float CxRainWetness 0` are also
+  accepted, and when stated more than once the last line wins.
+- **NWScript override:** You can toggle either per object at runtime via
+  `SetMaterialShaderUniformInt(oObj, "CxSnowCover", 0)` or `SetMaterialShaderUniformInt(oObj, "CxRainWetness", 0)`
+  (pass `1` to re-allow, or `""` to reset overrides back to `.mtr` defaults).
+- **Lighting independence:** Both apply regardless of `light.brdf` and do not mark a stock material as physical (`Cx*` PBR).
+- **Surface-only scope:** `CxSnowCover 0` disables snow accumulation on that surface alone (rain wetness and puddles
+  still apply); `CxRainWetness 0` disables rain wetting, standing puddles, and puddle ripples on that surface alone (snow
+  cover still applies). Neither stops the geometry from casting shadows or sheltering surfaces beneath it
+  (`weather.cover`). Static ground decals with either opt-out stay out of the deferred decal layer so weather on the
+  ground underneath does not cover them.
+- **Vanilla fallback:** Vanilla clients ignore both lines.
 
 ## `texture7`..`texture10`
 

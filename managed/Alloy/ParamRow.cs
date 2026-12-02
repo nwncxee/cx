@@ -7,7 +7,7 @@ internal enum ParamName : byte
 {
     None, Specularity, Roughness, Metallicness, CustomSpecularColor,
     CxMetallic, CxRoughness, CxClearcoat, CxClearcoatRoughness, CxSheenColor, CxSheenRoughness, CxEmissiveStrength, CxOrm,
-    CxSnowCover,
+    CxSnowCover, CxRainWetness,
 }
 
 /// <summary>The material terms a recipe stages verbatim into its draw record: the two stock PBR vec4s, then
@@ -17,7 +17,7 @@ internal struct ParamRow
 {
     /// <summary>The stock PBR terms.</summary>
     public float Specularity, Roughness, Metallicness;
-    /// <summary>Material-driven slot-mask bits ORed into the record's live slot mask (e.g. <see cref="AlloyRenderer.NoSnowBit"/>).</summary>
+    /// <summary>Material-driven slot-mask bits ORed into the record's live slot mask (<see cref="AlloyRenderer.NoSnowBit"/>, <see cref="AlloyRenderer.NoWetBit"/>).</summary>
     public int SlotFlags;
     /// <summary><c>CustomSpecularColor</c>, then whether it was declared (black is the engine's "none").</summary>
     public float CustomR, CustomG, CustomB, CustomDeclared;
@@ -47,6 +47,10 @@ internal struct ParamRow
             case ParamName.CxSnowCover:
                 if (v < 0.5f) SlotFlags |= AlloyRenderer.NoSnowBit;
                 else SlotFlags &= ~AlloyRenderer.NoSnowBit;
+                break;
+            case ParamName.CxRainWetness:
+                if (v < 0.5f) SlotFlags |= AlloyRenderer.NoWetBit;
+                else SlotFlags &= ~AlloyRenderer.NoWetBit;
                 break;
         }
     }
