@@ -8,8 +8,7 @@ use cx_core::step_guard::is_step_2d;
 use cx_host::frame::FrameHost;
 use cx_host::hooks::HookManager;
 use cx_host::services::camera_drive::{
-    CameraDriveCtx, CameraDriveRustService, CameraDriveStats, ReadCtxCb, set_read_ctx_cb,
-    stats as camera_drive_stats,
+    CameraDriveRustService, CameraDriveStats, stats as camera_drive_stats,
 };
 use cx_host::services::client_exit::{
     ClientExitRustService, CrashQuittingCb, CrashSetOrigCb, QuitCb, configure as exit_configure,
@@ -31,7 +30,7 @@ use cx_host::services::prompt_command::{
     set_callbacks as prompt_callbacks,
 };
 use cx_host::services::step_guard::{
-    StepGuardRustService, StepLogEnabledCb, ledger as step_guard_ledger, set_step_log_cb,
+    StepGuardRustService, ledger as step_guard_ledger,
 };
 
 use crate::services::{init_rust_service, slice_or_empty};
@@ -221,9 +220,7 @@ pub unsafe extern "C" fn cxrs_server_ping_match_reply(
 pub unsafe extern "C" fn cxrs_step_guard_init(
     hooks: *mut HookManager,
     frames: *mut FrameHost,
-    step_log_cb: usize,
 ) -> u8 {
-    set_step_log_cb(unsafe { fn_from_usize::<StepLogEnabledCb>(step_log_cb) });
     let mut svc = StepGuardRustService;
     unsafe { init_rust_service(&mut svc, hooks, frames) }
 }
@@ -379,10 +376,7 @@ pub extern "C" fn cxrs_light_trace_fog_kept(x: f32, y: f32, z: f32) -> u8 {
 pub unsafe extern "C" fn cxrs_camera_drive_init(
     hooks: *mut HookManager,
     frames: *mut FrameHost,
-    read_ctx_cb: usize,
 ) -> u8 {
-    let _ = core::mem::size_of::<CameraDriveCtx>();
-    set_read_ctx_cb(unsafe { fn_from_usize::<ReadCtxCb>(read_ctx_cb) });
     let mut svc = CameraDriveRustService;
     unsafe { init_rust_service(&mut svc, hooks, frames) }
 }
@@ -470,7 +464,7 @@ mod tests {
     #[test]
     fn slice3_ffi_is_null_safe_and_miri_clean() {
         unsafe {
-            assert_eq!(cxrs_step_guard_init(core::ptr::null_mut(), core::ptr::null_mut(), 0), 0);
+            assert_eq!(cxrs_step_guard_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
             cxrs_step_guard_stats(
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
@@ -507,7 +501,7 @@ mod tests {
             assert_eq!(cxrs_light_trace_moved(0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.01), 1);
             assert_eq!(cxrs_light_trace_fog_kept(-1e7, -1e7, -1e7), 1);
 
-            assert_eq!(cxrs_camera_drive_init(core::ptr::null_mut(), core::ptr::null_mut(), 0), 0);
+            assert_eq!(cxrs_camera_drive_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
             cxrs_camera_drive_stats(core::ptr::null_mut());
             let mut stats = CameraDriveStats::default();
             cxrs_camera_drive_stats(&mut stats);

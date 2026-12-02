@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -13,47 +14,45 @@ public sealed unsafe partial class MouseLookService
     private sealed class ReleaseCheckState { public int Forwarded; }
     private static readonly ReleaseCheckState ReleaseCheck = new();
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static int FakeForward(IntPtr ev) { ReleaseCheck.Forwarded++; return 1; }
 
     [SelfCheckSuite(SuitePhase.AfterServices)]
     internal static bool ActionCameraReleaseSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "MouseLookService.ActionCameraReleaseSelfCheck");
-        WinMessageHandlerFn* prevNext = _next;
-        bool prevAction = _action, prevCrosshair = Crosshair.Visible;
-        State prevState = _state;
+        RustHost.TestMouseLookGetState(out bool prevAction, out bool prevCrosshair, out byte prevDrag, out int prevWalks);
         bool prevLook = MouseLook.Enabled.V;
-        var hook = (delegate* unmanaged<IntPtr, int>)&OnWinMessage;
-        WinMessageHandlerFn fakeSlot = &FakeForward;
+        nint fakeSlot = (nint)(delegate* unmanaged[Cdecl]<IntPtr, int>)&FakeForward;
+        nint* prevNext = RustHost.TestMouseLookSwapNextWin(&fakeSlot);
         try
         {
-            _next = &fakeSlot;
             ReleaseCheck.Forwarded = 0;
 
             MouseLook.Enabled.Set(false);
-            _action = true; Crosshair.Visible = true; _state = State.Idle;
+            RustHost.TestMouseLookSetState(true, true, 0, prevWalks);
             SdlEvent ev = new() { Type = SdlMouseMotion };
-            int r = hook((IntPtr)(&ev));
-            check.Expect(r == 1 && ReleaseCheck.Forwarded == 1 && !_action && !Crosshair.Visible,
-                $"OnWinMessage with mouse-look off releases action camera and hides crosshair (ret {r}, fwd {ReleaseCheck.Forwarded}, action {_action}, crosshair {Crosshair.Visible})");
+            int r = RustHost.TestMouseLookWinMsg((IntPtr)(&ev));
+            check.Expect(r == 1 && ReleaseCheck.Forwarded == 1 && !ActionHeld && !Crosshair.Visible,
+                $"OnWinMessage with mouse-look off releases action camera and hides crosshair (ret {r}, fwd {ReleaseCheck.Forwarded}, action {ActionHeld}, crosshair {Crosshair.Visible})");
 
-            _action = true; Crosshair.Visible = true;
+            RustHost.TestMouseLookSetState(true, true, 0, prevWalks);
             SyncAction();
-            check.Expect(!_action && !Crosshair.Visible,
-                $"SyncAction with mouse-look off releases action camera and hides crosshair (action {_action}, crosshair {Crosshair.Visible})");
+            check.Expect(!ActionHeld && !Crosshair.Visible,
+                $"SyncAction with mouse-look off releases action camera and hides crosshair (action {ActionHeld}, crosshair {Crosshair.Visible})");
 
             MouseLook.Enabled.Set(true);
-            _action = true; Crosshair.Visible = true;
+            RustHost.TestMouseLookSetState(true, true, 0, prevWalks);
             SyncAction();
-            check.Expect(!_action && !Crosshair.Visible,
-                $"SyncAction with action gate closed releases action camera and hides crosshair (action {_action}, crosshair {Crosshair.Visible})");
+            check.Expect(!ActionHeld && !Crosshair.Visible,
+                $"SyncAction with action gate closed releases action camera and hides crosshair (action {ActionHeld}, crosshair {Crosshair.Visible})");
         }
         finally
         {
-            _next = prevNext; _action = prevAction; Crosshair.Visible = prevCrosshair; _state = prevState;
+            RustHost.TestMouseLookSwapNextWin(prevNext);
+            RustHost.TestMouseLookSetState(prevAction, prevCrosshair, prevDrag, prevWalks);
             MouseLook.Enabled.Set(prevLook);
-            _cursor.Reset();
+            RustHost.MouseLookActionChanged();
         }
         log.Info(check.Ok ? "MouseLookService.ActionCameraReleaseSelfCheck: passed" : "MouseLookService.ActionCameraReleaseSelfCheck: FAILED");
         return check.Ok;

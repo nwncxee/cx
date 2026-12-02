@@ -330,9 +330,11 @@ pub fn global() -> &'static BuildRegistry {
         .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
-        let reg = Box::into_raw(Box::new(BuildRegistry::from_embedded_with_id(
-            detect_image_identity(),
-        )));
+        #[cfg(miri)]
+        let loaded = BuildRegistry::from_sources_with_id(&[], detect_image_identity());
+        #[cfg(not(miri))]
+        let loaded = BuildRegistry::from_embedded_with_id(detect_image_identity());
+        let reg = Box::into_raw(Box::new(loaded));
         GLOBAL_PTR.store(reg, Ordering::Release);
         GLOBAL_STATE.store(2, Ordering::Release);
         return unsafe { &*reg };

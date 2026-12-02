@@ -1,0 +1,688 @@
+//! Pure-Rust free camera service (`managed/Services/Camera/FreeCameraService.cs`).
+//!
+//! Chains `WinMessageHandler` at priority 110, moves/rolls the detached camera with the
+//! engine's own drive keys + Space/C/Z/X + right-drag look, enforces server/knob leash,
+//! and cleanly welds back on exit or gate/combat interruption.
+
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
+
+use cx_core::camera_solve::{
+    FREE_FAST_MUL, FREE_PITCH_CEIL, FREE_PITCH_FLOOR, FREE_ROLL_RATE, GATE_ACTIVE, GATE_COUNT,
+    GATE_NAMES, GATE_NOT_WORLD_CAMERA, GATE_OFF, WHY_COMBAT, WHY_COUNT, WHY_GATE, WHY_LEASH,
+    WHY_NAMES, WHY_NO_CREATURE, WHY_NONE, WHY_USER, leash_clamp, pose_roll_quat, quat_forward,
+    quat_right, wrap_deg,
+};
+
+use crate::engine_gen::views::{CClientExoApp, CNWCCreature, CNWCModule, CNWCObject, CGuiInGame};
+use crate::engine_gen::{SymId, fns};
+use crate::knobs::{self, KnobRef};
+use crate::sdl::{
+    SC_C, SC_ESCAPE, SC_LSHIFT, SC_RSHIFT, SC_SPACE, SC_X, SC_Z, SDL_BUTTON_LEFT,
+    SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_KEYDOWN, SDL_KEYUP, SDL_MOUSEBUTTONDOWN,
+    SDL_MOUSEBUTTONUP, SDL_MOUSEMOTION, SDL_MOUSEWHEEL, SDL_WINDOW_FOCUS_LOST, SDL_WINDOWEVENT,
+    SdlRawEvent, engine_gui_wants_press,
+};
+use crate::service::HostContext;
+use crate::services::camera::{CamSink, gate_name, mode_invert, mode_sens};
+use crate::services::camera_bridge::{
+    chat_wants_key, notify_camera_cut, sync_free_cam_speed, ui_hit_test,
+};
+use crate::services::{pointer_capture, read_slot, read_trampoline, store_opt_fn};
+use crate::sync::SpinMutex;
+
+const REQUIRED_CLASSES: [&str; 6] = [
+    "CNWCModule",
+    "CNWCCreature",
+    "CNWCObject",
+    "CGuiInGame",
+    "CClientExoApp",
+    "CClientExoAppInternal",
+];
+
+const PHASE_POST_PRESENT: usize = 2;
+const FWD: usize = 0;
+const BACK: usize = 1;
+const TURN_L: usize = 2;
+const TURN_R: usize = 3;
+const STRAFE_L: usize = 4;
+const STRAFE_R: usize = 5;
+
+const TURN_PER_PX: f32 = -288.0;
+const TILT_PER_PX: f32 = -121.5;
+
+static FREE_SPEED: KnobRef = KnobRef::new(b"free.speed");
+static FREE_LEASH: KnobRef = KnobRef::new(b"free.leash");
+static FREE_FOV: KnobRef = KnobRef::new(b"free.fov");
+static FREE_SENS: KnobRef = KnobRef::new(b"free.sens");
+static FREE_TURN: KnobRef = KnobRef::new(b"free.turn");
+static FREE_ROLL: KnobRef = KnobRef::new(b"free.roll");
+
+pub type NoticeCb = unsafe extern "C" fn(why: u8, leash_r: f32, server_max: f32, gate: u8);
+
+struct FreeCamState {
+    armed: bool,
+    we_hid_ui: bool,
+    looking: bool,
+    leashed: bool,
+    up: bool,
+    down: bool,
+    roll_l: bool,
+    roll_r: bool,
+    fast: bool,
+    ate: u8,
+    pos: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    roll: f32,
+    fov: f32,
+    fov_entry: f32,
+    leash_r: f32,
+    origin_x: i32,
+    origin_y: i32,
+    mx: i32,
+    my: i32,
+    entries: i32,
+    leash_hits: i32,
+}
+
+impl FreeCamState {
+    const fn new() -> Self {
+        Self {
+            armed: false,
+            we_hid_ui: false,
+            looking: false,
+            leashed: false,
+            up: false,
+            down: false,
+            roll_l: false,
+            roll_r: false,
+            fast: false,
+            ate: 0,
+            pos: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            fov: 0.0,
+            fov_entry: 0.0,
+            leash_r: 0.0,
+            origin_x: 0,
+            origin_y: 0,
+            mx: 0,
+            my: 0,
+            entries: 0,
+            leash_hits: 0,
+        }
+    }
+}
+
+static STATE: SpinMutex<FreeCamState> = SpinMutex::new(FreeCamState::new());
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static PENDING_WHY: AtomicU8 = AtomicU8::new(WHY_NONE);
+static NEXT_WIN_MSG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static NOTICE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct FreeCamStats {
+    pub active: u8,
+    pub leashed: u8,
+    pub armed: u8,
+    pub pos: [f32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub fov: f32,
+    pub leash_r: f32,
+    pub entries: i32,
+    pub leash_hits: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct FreeCamToggleResult {
+    /// 0 = turned off, 1 = entered, 2 = refused.
+    pub outcome: u8,
+    /// Refusal code when `outcome == 2`:
+    /// 0 = not armed, 1 = not live camera, 2 = camera gate up, 3 = no creature, 4 = in combat, 5 = no world camera.
+    pub refusal_kind: u8,
+    pub gate: u8,
+    pub leash_r: f32,
+    pub server_max: f32,
+}
+
+#[inline]
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+#[inline]
+fn gui_ptr() -> isize {
+    let a = super::camera::app();
+    if a == 0 {
+        0
+    } else {
+        unsafe { CClientExoApp::new(a).internal().in_game_gui().ptr }
+    }
+}
+
+fn stop_look() {
+    let (was, ox, oy) = {
+        let mut s = STATE.lock();
+        if !s.looking {
+            return;
+        }
+        s.looking = false;
+        (true, s.origin_x, s.origin_y)
+    };
+    if was {
+        pointer_capture::end();
+        if let Some(warp) = fns::sdl_warp_mouse_in_window() {
+            unsafe { warp(0, ox, oy) };
+        }
+    }
+}
+
+pub fn leave(why: u8) {
+    if !ACTIVE.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    stop_look();
+    let mod_ptr = super::camera::module();
+    let cam_ptr = if mod_ptr != 0 {
+        unsafe { CNWCModule::new(mod_ptr).camera().ptr }
+    } else {
+        0
+    };
+    let (fov_entry, hid_ui) = {
+        let mut s = STATE.lock();
+        s.up = false;
+        s.down = false;
+        s.roll_l = false;
+        s.roll_r = false;
+        s.fast = false;
+        s.ate = 0;
+        let hu = s.we_hid_ui;
+        s.we_hid_ui = false;
+        (s.fov_entry, hu)
+    };
+    if cam_ptr != 0 {
+        let sink = CamSink::of(cam_ptr);
+        if sink.ok() {
+            sink.set_view_angle(fov_entry);
+        }
+    }
+    if hid_ui {
+        let gui = gui_ptr();
+        if gui != 0 {
+            unsafe { CGuiInGame::new(gui).gui_in_game_un_toggle_off() };
+        }
+    }
+    if why != WHY_USER {
+        PENDING_WHY.store(why, Ordering::Release);
+    }
+    notify_camera_cut();
+}
+
+pub fn frame(cam: &CamSink, g: u8, dt: f32) {
+    if g == GATE_NOT_WORLD_CAMERA {
+        return;
+    }
+    if g != GATE_ACTIVE && g != GATE_OFF {
+        leave(WHY_GATE);
+        return;
+    }
+    let cre = super::camera::player_creature();
+    if cre == 0 {
+        leave(WHY_NO_CREATURE);
+        return;
+    }
+    if unsafe { CNWCCreature::new(cre).combat_state() != 0 } {
+        leave(WHY_COMBAT);
+        return;
+    }
+    let mod_ptr = super::camera::module();
+    let mod_view = CNWCModule::new(mod_ptr);
+    unsafe {
+        mod_view.set_chase_suppressed(1);
+        mod_view.set_chase_was_idle(0);
+    }
+    let a = super::camera::app();
+    let keys_ptr = if a != 0 {
+        unsafe { CClientExoApp::new(a).internal().drive_keys_ptr() }
+    } else {
+        core::ptr::null_mut()
+    };
+#[inline]
+fn bool_axis(a: bool, b: bool) -> f32 {
+    (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 })
+}
+
+    let (f, s_ax, t) = if !keys_ptr.is_null() {
+        let kf = unsafe { *keys_ptr.add(FWD) != 0 };
+        let kb = unsafe { *keys_ptr.add(BACK) != 0 };
+        let kl = unsafe { *keys_ptr.add(TURN_L) != 0 };
+        let kr = unsafe { *keys_ptr.add(TURN_R) != 0 };
+        let sl = unsafe { *keys_ptr.add(STRAFE_L) != 0 };
+        let sr = unsafe { *keys_ptr.add(STRAFE_R) != 0 };
+        (bool_axis(kf, kb), bool_axis(sr, sl), bool_axis(kl, kr))
+    } else {
+        (0.0, 0.0, 0.0)
+    };
+
+    let speed = FREE_SPEED.f32_or(8.0);
+    let knob_leash = FREE_LEASH.f32_or(80.0);
+    let turn_spd = FREE_TURN.f32_or(90.0);
+    let server_max = unsafe { mod_view.camera_max_dist() };
+    let leash_r = if server_max >= 0.0 { server_max } else { knob_leash };
+    let anchor_v = unsafe { CNWCObject::new(cre).position() };
+    let anchor = [anchor_v.x, anchor_v.y, anchor_v.z];
+
+    let (pos, q_roll, fov) = {
+        let mut st = STATE.lock();
+        let v = bool_axis(st.up, st.down);
+        let r = bool_axis(st.roll_r, st.roll_l);
+        st.yaw = wrap_deg(st.yaw + t * turn_spd * dt);
+        st.roll = wrap_deg(st.roll + r * FREE_ROLL_RATE * dt);
+        let flat = pose_roll_quat(st.yaw, st.pitch, 0.0);
+        let fwd = quat_forward(flat);
+        let right = quat_right(flat);
+        let step = speed * if st.fast { FREE_FAST_MUL } else { 1.0 } * dt;
+        let want = [
+            st.pos[0] + (-fwd[0] * f + right[0] * s_ax) * step,
+            st.pos[1] + (-fwd[1] * f + right[1] * s_ax) * step,
+            st.pos[2] + (-fwd[2] * f + right[2] * s_ax + v) * step,
+        ];
+        st.leash_r = leash_r;
+        let (clamped, hit) = leash_clamp(want, anchor, leash_r);
+        if hit {
+            if !st.leashed {
+                st.leashed = true;
+                st.leash_hits += 1;
+                let _ = PENDING_WHY.compare_exchange(
+                    WHY_NONE,
+                    WHY_LEASH,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+        } else {
+            st.leashed = false;
+        }
+        st.pos = clamped;
+        (clamped, pose_roll_quat(st.yaw, st.pitch, st.roll), st.fov)
+    };
+
+    cam.place(pos, q_roll);
+    cam.set_view_angle(fov);
+}
+
+#[inline]
+unsafe fn forward_win(ev: isize) -> i32 {
+    if let Some(next) = unsafe { read_slot::<fns::WinMessageHandlerFn>(&NEXT_WIN_MSG) } {
+        unsafe { next(ev) }
+    } else {
+        0
+    }
+}
+
+unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
+    if !active() || ev == 0 {
+        return unsafe { forward_win(ev) };
+    }
+    let raw = SdlRawEvent::new(ev);
+    let ty = unsafe { raw.ev_type() };
+    match ty {
+        SDL_KEYDOWN | SDL_KEYUP => {
+            if !chat_wants_key() {
+                let down = ty == SDL_KEYDOWN;
+                let sc = unsafe { raw.scancode() };
+                let rep = unsafe { raw.repeat() };
+                match sc {
+                    SC_ESCAPE => {
+                        if down && rep == 0 {
+                            leave(WHY_USER);
+                        }
+                        return 0;
+                    }
+                    SC_SPACE => {
+                        STATE.lock().up = down;
+                        return 0;
+                    }
+                    SC_C => {
+                        STATE.lock().down = down;
+                        return 0;
+                    }
+                    SC_Z => {
+                        STATE.lock().roll_l = down;
+                        return 0;
+                    }
+                    SC_X => {
+                        STATE.lock().roll_r = down;
+                        return 0;
+                    }
+                    SC_LSHIFT | SC_RSHIFT => {
+                        STATE.lock().fast = down;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        SDL_MOUSEBUTTONDOWN => {
+            let b = unsafe { raw.button() };
+            let mx = unsafe { raw.mouse_x() };
+            let my = unsafe { raw.mouse_y() };
+            let looking = STATE.lock().looking;
+            if (b == SDL_BUTTON_LEFT || b == SDL_BUTTON_MIDDLE || b == SDL_BUTTON_RIGHT) && !looking
+                && !engine_gui_wants_press()
+                && !ui_hit_test(mx, my)
+            {
+                let mut begin_look = false;
+                {
+                    let mut st = STATE.lock();
+                    st.ate |= 1u8 << b;
+                    if b == SDL_BUTTON_RIGHT {
+                        st.looking = true;
+                        st.origin_x = mx;
+                        st.origin_y = my;
+                        begin_look = true;
+                    }
+                }
+                if begin_look {
+                    pointer_capture::begin(mx, my, false);
+                }
+                return 0;
+            }
+        }
+        SDL_MOUSEBUTTONUP => {
+            let b = unsafe { raw.button() };
+            let mut eaten = false;
+            let mut do_stop = false;
+            {
+                let mut st = STATE.lock();
+                if (st.ate & (1u8 << b)) != 0 {
+                    st.ate &= !(1u8 << b);
+                    eaten = true;
+                    if b == SDL_BUTTON_RIGHT {
+                        do_stop = true;
+                    }
+                }
+            }
+            if eaten {
+                if do_stop {
+                    stop_look();
+                }
+                return 0;
+            }
+        }
+        SDL_MOUSEMOTION => {
+            let looking = {
+                let mut st = STATE.lock();
+                if !st.looking {
+                    st.mx = unsafe { raw.mouse_x() };
+                    st.my = unsafe { raw.mouse_y() };
+                    false
+                } else {
+                    true
+                }
+            };
+            if looking {
+                if let Some((dx, dy)) = pointer_capture::delta(ev) {
+                    let m = super::camera::mode();
+                    let free_sens = FREE_SENS.f32_or(1.0);
+                    let ml_sens = mode_sens(m);
+                    let inv = if mode_invert(m) { -1.0 } else { 1.0 };
+                    let (vw, _) = crate::sdl::viewport_size();
+                    let kx = ml_sens * free_sens / (vw.max(1) as f32);
+                    let mut st = STATE.lock();
+                    st.yaw = wrap_deg(st.yaw + (dx as f32) * TURN_PER_PX * kx);
+                    st.pitch = (st.pitch + (dy as f32) * TILT_PER_PX * kx * inv)
+                        .clamp(FREE_PITCH_FLOOR, FREE_PITCH_CEIL);
+                }
+                return 0;
+            }
+        }
+        SDL_MOUSEWHEEL => {
+            let (mx, my) = {
+                let st = STATE.lock();
+                (st.mx, st.my)
+            };
+            if !ui_hit_test(mx, my) {
+                let wy = unsafe { raw.wheel_y() };
+                let factor = if wy > 0 { 1.25 } else { 0.8 };
+                let next_speed = (FREE_SPEED.f32_or(8.0) * factor).clamp(0.1, 200.0);
+                if let Some(slot) = FREE_SPEED.slot() {
+                    knobs::set_live(slot, cx_core::knob_store::encode_f32(next_speed));
+                }
+                sync_free_cam_speed(next_speed);
+                return 0;
+            }
+        }
+        SDL_WINDOWEVENT => {
+            if unsafe { raw.window_kind() } == SDL_WINDOW_FOCUS_LOST {
+                stop_look();
+                let mut st = STATE.lock();
+                st.up = false;
+                st.down = false;
+                st.roll_l = false;
+                st.roll_r = false;
+                st.fast = false;
+            }
+        }
+        _ => {}
+    }
+    unsafe { forward_win(ev) }
+}
+
+unsafe extern "C" fn on_frame_end(_ctx: usize) {
+    let why = PENDING_WHY.swap(WHY_NONE, Ordering::AcqRel);
+    if why == WHY_NONE {
+        return;
+    }
+    let leash_r = STATE.lock().leash_r;
+    let mod_ptr = super::camera::module();
+    let server_max = if mod_ptr != 0 {
+        unsafe { CNWCModule::new(mod_ptr).camera_max_dist() }
+    } else {
+        -1.0
+    };
+    let gate = super::camera::gate();
+    if let Some(cb) = unsafe { read_trampoline::<NoticeCb>(&NOTICE_CB) } {
+        unsafe { cb(why, leash_r, server_max, gate) };
+    }
+}
+
+pub fn fov_changed() {
+    if active() {
+        let v = FREE_FOV.f32_or(0.0);
+        let mut st = STATE.lock();
+        st.fov = if v > 0.0 { v } else { st.fov_entry };
+    }
+}
+
+pub fn roll_changed() {
+    if active() {
+        let v = FREE_ROLL.f32_or(0.0);
+        STATE.lock().roll = v;
+    }
+}
+
+pub fn toggle() -> FreeCamToggleResult {
+    if active() {
+        leave(WHY_USER);
+        return FreeCamToggleResult {
+            outcome: 0,
+            ..Default::default()
+        };
+    }
+    let armed = STATE.lock().armed;
+    let g = super::camera::gate();
+    if !armed {
+        return FreeCamToggleResult {
+            outcome: 2,
+            refusal_kind: 0,
+            gate: g,
+            ..Default::default()
+        };
+    }
+    if !super::camera::live() {
+        return FreeCamToggleResult {
+            outcome: 2,
+            refusal_kind: 1,
+            gate: g,
+            ..Default::default()
+        };
+    }
+    if super::camera::gate_up() {
+        return FreeCamToggleResult {
+            outcome: 2,
+            refusal_kind: 2,
+            gate: g,
+            ..Default::default()
+        };
+    }
+    let cre = super::camera::player_creature();
+    if cre == 0 {
+        return FreeCamToggleResult {
+            outcome: 2,
+            refusal_kind: 3,
+            gate: g,
+            ..Default::default()
+        };
+    }
+    if unsafe { CNWCCreature::new(cre).combat_state() != 0 } {
+        return FreeCamToggleResult {
+            outcome: 2,
+            refusal_kind: 4,
+            gate: g,
+            ..Default::default()
+        };
+    }
+    let mod_ptr = super::camera::module();
+    if mod_ptr == 0 || unsafe { CNWCModule::new(mod_ptr).camera().is_null() } {
+        return FreeCamToggleResult {
+            outcome: 2,
+            refusal_kind: 5,
+            gate: g,
+            ..Default::default()
+        };
+    }
+    let (pos, yaw, pitch, fov_entry) = super::camera::rendered();
+    let fov_knob = FREE_FOV.f32_or(0.0);
+    let roll_knob = FREE_ROLL.f32_or(0.0);
+    let gui = gui_ptr();
+    let hid_ui = if gui != 0 && unsafe { CGuiInGame::new(gui).toggled_off() == 0 } {
+        unsafe { CGuiInGame::new(gui).gui_in_game_toggle_off() };
+        true
+    } else {
+        false
+    };
+    {
+        let mut st = STATE.lock();
+        st.pos = pos;
+        st.yaw = yaw;
+        st.pitch = pitch.clamp(FREE_PITCH_FLOOR, FREE_PITCH_CEIL);
+        st.fov_entry = fov_entry;
+        st.fov = if fov_knob > 0.0 { fov_knob } else { fov_entry };
+        st.roll = roll_knob;
+        st.leashed = false;
+        st.ate = 0;
+        st.we_hid_ui = hid_ui;
+        st.entries += 1;
+    }
+    PENDING_WHY.store(WHY_NONE, Ordering::Release);
+    ACTIVE.store(true, Ordering::Release);
+    notify_camera_cut();
+    let server_max = unsafe { CNWCModule::new(mod_ptr).camera_max_dist() };
+    let leash_r = if server_max >= 0.0 {
+        server_max
+    } else {
+        FREE_LEASH.f32_or(80.0)
+    };
+    FreeCamToggleResult {
+        outcome: 1,
+        refusal_kind: 0,
+        gate: g,
+        leash_r,
+        server_max,
+    }
+}
+
+pub fn why_name(w: u8) -> &'static str {
+    if w == WHY_GATE {
+        return gate_name(super::camera::gate().min((GATE_COUNT - 1) as u8));
+    }
+    let idx = (w as usize).min(WHY_COUNT - 1);
+    WHY_NAMES[idx]
+}
+
+pub fn gate_name_ref() -> &'static str {
+    let idx = (super::camera::gate() as usize).min(GATE_NAMES.len() - 1);
+    GATE_NAMES[idx]
+}
+
+pub fn stats() -> FreeCamStats {
+    let st = STATE.lock();
+    FreeCamStats {
+        active: u8::from(active()),
+        leashed: u8::from(st.leashed),
+        armed: u8::from(st.armed),
+        pos: st.pos,
+        yaw: st.yaw,
+        pitch: st.pitch,
+        roll: st.roll,
+        fov: st.fov,
+        leash_r: st.leash_r,
+        entries: st.entries,
+        leash_hits: st.leash_hits,
+    }
+}
+
+pub fn set_notice_cb(cb: Option<NoticeCb>) {
+    store_opt_fn(&NOTICE_CB, cb);
+}
+
+pub fn init(ctx: &mut HostContext<'_>) -> bool {
+    if !ctx.builds.require_classes(&REQUIRED_CLASSES) {
+        return false;
+    }
+    if !super::require_syms(
+        ctx,
+        &[
+            SymId::WinMessageHandler,
+            SymId::GuiInGameToggleOff,
+            SymId::GuiInGameUnToggleOff,
+        ],
+        "FreeCamera",
+    ) {
+        return false;
+    }
+    let next = ctx.hooks.chain_sym(
+        SymId::WinMessageHandler,
+        on_win_message as *const () as usize as isize,
+        110,
+    );
+    NEXT_WIN_MSG.store(next.cast::<c_void>(), Ordering::Release);
+    if next.is_null() {
+        ctx.log.info("FreeCamera: standing down (WinMessageHandler chain refused)");
+        return false;
+    }
+    let _ = ctx.frames.register_native(
+        PHASE_POST_PRESENT,
+        51,
+        on_frame_end,
+        0,
+        "FreeCamera",
+    );
+    STATE.lock().armed = true;
+    ctx.log.info("FreeCamera: ready (/free enter)");
+    true
+}
+
+pub fn reset_for_test() {
+    *STATE.lock() = FreeCamState::new();
+    ACTIVE.store(false, Ordering::Release);
+    PENDING_WHY.store(WHY_NONE, Ordering::Release);
+    NEXT_WIN_MSG.store(core::ptr::null_mut(), Ordering::Release);
+    NOTICE_CB.store(core::ptr::null_mut(), Ordering::Release);
+}

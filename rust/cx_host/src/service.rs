@@ -117,14 +117,13 @@ impl HostRuntime {
     }
 }
 
-/// Initialize one `RustService` against an external `HookManager` and `FrameHost`
-/// (used by the coexistence bridge while C# `ServiceHost` drives init order).
-pub fn init_single_service(
-    svc: &mut dyn RustService,
+/// Run `f` against a live `HostContext` when `hooks` and `frames` are paired with a matching build.
+pub fn with_host_context<T>(
     hooks: &mut HookManager,
     frames: &mut FrameHost,
     log: &dyn LogSink,
-) -> Result<(), &'static str> {
+    f: impl FnOnce(&mut HostContext<'_>) -> T,
+) -> Option<T> {
     let mut ctx = HostContext {
         builds: crate::builds::global(),
         symbols: crate::symbols::global(),
@@ -133,9 +132,23 @@ pub fn init_single_service(
         log,
     };
     if !ctx.builds.is_key_ok() {
-        return Err("build key mismatch");
+        return None;
     }
-    svc.initialize(&mut ctx)
+    Some(f(&mut ctx))
+}
+
+/// Initialize one `RustService` against an external `HookManager` and `FrameHost`
+/// (used by the coexistence bridge while C# `ServiceHost` drives init order).
+pub fn init_single_service(
+    svc: &mut dyn RustService,
+    hooks: &mut HookManager,
+    frames: &mut FrameHost,
+    log: &dyn LogSink,
+) -> Result<(), &'static str> {
+    match with_host_context(hooks, frames, log, |ctx| svc.initialize(ctx)) {
+        Some(res) => res,
+        None => Err("build key mismatch"),
+    }
 }
 
 #[cfg(test)]

@@ -148,13 +148,16 @@ internal static class AlloyGate
         {
             AlloyStand v = Evaluate(out string vWhy);
             if (Freezes(v)) { _frozen = true; _decided = v; _decidedWhy = vWhy; }
-            else { _stand = v; _why = vWhy; Report(was, wasWhy); return; }
+            else { _stand = v; _why = vWhy; SyncStand(); Report(was, wasWhy); return; }
         }
         bool idle = _decided == AlloyStand.Alloy && !GameGate.InModule;
         _stand = idle ? AlloyStand.Idle : _decided;
         _why = idle ? NoModule : _decidedWhy;
+        SyncStand();
         Report(was, wasWhy);
     }
+
+    private static void SyncStand() => RustHost.SceneWalkSetAlloy(_stand == AlloyStand.Alloy);
 
     /// <summary>Log and, for a capability verdict, tell the player. Reference compare, not value: every
     /// reason is a literal, and this runs on every frame.</summary>
@@ -252,6 +255,7 @@ internal static class AlloyGate
         finally
         {
             (_terms.OptedOut, _frozen, _decided, _decidedWhy, _failed, _stand, _why, _terms.LayoutOk, _terms.SeamUp) = saved;
+            SyncStand();
             _log = quiet; Notice.Sink = sink;
         }
 
