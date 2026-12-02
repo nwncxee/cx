@@ -35,8 +35,19 @@ impl LogSink for GlobalLogSink {
     }
 }
 
+pub(crate) unsafe fn init_rust_service(
+    svc: &mut dyn cx_host::service::RustService,
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+) -> u8 {
+    if hooks.is_null() || frames.is_null() {
+        return 0;
+    }
+    u8::from(init_single_service(svc, unsafe { &mut *hooks }, unsafe { &mut *frames }, &GlobalLogSink).is_ok())
+}
+
 #[inline]
-unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+pub(crate) unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     if ptr.is_null() || len == 0 {
         &[]
     } else {

@@ -27,6 +27,7 @@ pub mod image_id;
 pub mod knob_core;
 pub mod knob_file;
 pub mod lightmap_pack;
+pub mod load_bar;
 pub mod mdl_binary;
 pub mod mesh_arena;
 pub mod mesh_bvh;
@@ -35,6 +36,7 @@ pub mod model_cache;
 pub mod plt;
 pub mod policy_store;
 pub mod rhi_cmd;
+pub mod server_ping;
 pub mod rhi_handles;
 #[cfg(not(verus_keep_ghost))]
 pub mod simplify;

@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using CX.Engine;
 using CX.Framework;
 
 namespace CX.Services.Hotkeys;
@@ -23,21 +22,6 @@ public sealed unsafe class HotkeyHandshakeService : IExtenderService
     {
         HotkeyStore.SyncSessionFromRust();
         HotkeyConsent.Reset();
-        AdvertiseProps(msg);
-    }
-
-    private static void AdvertiseProps(nint msg)
-    {
-        if (EngineFn.SendDeviceAdvertiseProperty == null) return;
-        Adv(msg, "CX_ENABLED", 1);
-        Capabilities.Advertise((n, v) => Adv(ClientApi.LiveMessage, n, v));
-    }
-
-    private static void Adv(nint msg, string name, int value)
-    {
-        if (msg == nint.Zero || EngineFn.SendDeviceAdvertiseProperty == null) return;
-        nint s = Native.NewExoString(name);
-        EngineFn.SendDeviceAdvertiseProperty(msg, s, value);
-        Native.FreeExoString(s);
+        Capabilities.Advertise((n, v) => RustHost.ClientApiAdvertiseProp(ClientApi.LiveMessage, n, v));
     }
 }
