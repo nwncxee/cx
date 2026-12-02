@@ -6,11 +6,16 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const INITIAL_ROWS: usize = 256;
-pub const MAX_ROWS: usize = 1 << 20;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_ROWS: usize = 1_048_576; // 1 << 20
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CONTENT_LANES: u32 = 1024;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const LANES_PER_MASK: u32 = 128;
-pub const MAX_POOL: u32 = 1 << 24;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_POOL: u32 = 16_777_216; // 1 << 24
 
 /// One free half-open entry range `[at, at + len)` below `pool_top`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -804,9 +809,9 @@ impl ContentPool {
             });
             if target >= MAX_ROWS / 2 {
                 target = MAX_ROWS;
-                break;
+            } else {
+                target *= 2;
             }
-            target *= 2;
         }
         while self.row_len.len() < target {
             #[cfg(verus_keep_ghost)]
@@ -814,6 +819,7 @@ impl ContentPool {
                 verus_builtin::invariant([
                     self.wf(),
                     target <= MAX_ROWS,
+                    target >= min_rows,
                     self.row_len@.len() >= old(self).row_len@.len(),
                     self.pool_top == old(self).pool_top,
                     self.limit == old(self).limit,
@@ -827,14 +833,11 @@ impl ContentPool {
                 verus_builtin::decreases(if target > self.row_len@.len() { target - self.row_len@.len() } else { 0 });
             });
             #[cfg(verus_keep_ghost)]
-            let ghost_len = self.row_len.len();
+            proof! {
+                lemma_sum_u32_push_zero(self.row_len@);
+            }
             self.row_at.push(0);
             self.row_len.push(0);
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                let _ = ghost_len;
-                lemma_sum_u32_push_zero(self.row_len@.drop_last());
-            }
         }
     }
 
@@ -951,6 +954,7 @@ impl ContentPool {
                     i <= n,
                     n == self.free@.len(),
                     row < self.row_len@.len(),
+                    self.row_len@.len() >= old(self).row_len@.len(),
                     self.wf(),
                     self.row_len@[row as int] == 0,
                     0 < len <= 1032,
