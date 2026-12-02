@@ -19,12 +19,17 @@ public static unsafe partial class DbAnim
     /// position buffer -- same vertex count, same list slot, same arena range -- so only
     /// <see cref="DynTakeUv"/> and <see cref="DynDropAt"/> know it exists.</summary>
     private static readonly NativeBuffer<Vector2>[] _dynUv = new NativeBuffer<Vector2>[SceneDb.MaxParts];
+    /// <summary>Initial dynamic-part capacity; doubles on demand up to <see cref="SceneDb.MaxParts"/>.</summary>
+    private const int InitialDynParts = 256;
+
     /// <summary>Parts holding a dynamic buffer, so a wipe does not walk the whole part table.</summary>
-    private static readonly int[] _dynList = new int[MaxDynParts];
-    private static int _dynCount;
-    /// <summary>Parts that may hold a dynamic buffer at once (cloaks, hair, flags, morphed effects). Past this
-    /// the part draws its REST geometry, which is said once and counted -- a still cloak, not a hole.</summary>
-    private const int MaxDynParts = 2048;
+    private sealed class DynListState
+    {
+        public int[] Parts = new int[InitialDynParts];
+        public int Count;
+    }
+
+    private static readonly DynListState _dynList = new();
     private static int _dynFull;
 
     private static int _dynProduced;
@@ -60,17 +65,21 @@ public static unsafe partial class DbAnim
             DynDrop(part);
         }
         if (rest.Length == 0) return default;
-        if (_dynCount >= MaxDynParts)
+        if (_dynList.Count >= _dynList.Parts.Length)
         {
-            _dynFull++;
-            if (_dynFull == 1)
-                _log?.Always($"DbAnim: more than {MaxDynParts} parts want a dynamic vertex buffer -- the rest "
-                           + "draw their REST geometry (a still cloak, not a hole). Counted on [dbanim].");
-            return default;
+            if (_dynList.Parts.Length >= SceneDb.MaxParts)
+            {
+                _dynFull++;
+                if (_dynFull == 1)
+                    _log?.Always($"DbAnim: more than {SceneDb.MaxParts} parts want a dynamic vertex buffer -- the rest "
+                               + "draw their REST geometry (a still cloak, not a hole). Counted on [dbanim].");
+                return default;
+            }
+            Array.Resize(ref _dynList.Parts, Math.Min(SceneDb.MaxParts, _dynList.Parts.Length * 2));
         }
         if (!_dyn[part].TakeExact(rest.Length)) return default;
         rest.CopyTo(_dyn[part].Span);
-        _dynList[_dynCount++] = part;
+        _dynList.Parts[_dynList.Count++] = part;
         TakeRange(part);
         return _dyn[part].Span;
     }
@@ -143,9 +152,9 @@ public static unsafe partial class DbAnim
         int i = obj.Index;
         int first = SceneDb.ObjPartFirst[i], n = SceneDb.ObjPartCount[i];
         if (n <= 0) return;
-        for (int k = _dynCount - 1; k >= 0; k--)
+        for (int k = _dynList.Count - 1; k >= 0; k--)
         {
-            int p = _dynList[k];
+            int p = _dynList.Parts[k];
             if (p < first || p >= first + n) continue;
             DynDropAt(p, k);
         }
@@ -155,8 +164,8 @@ public static unsafe partial class DbAnim
     /// <summary>Release one part's dynamic state, wherever it sits in the live list.</summary>
     private static void DynDrop(int part)
     {
-        for (int k = _dynCount - 1; k >= 0; k--)
-            if (_dynList[k] == part) { DynDropAt(part, k); return; }
+        for (int k = _dynList.Count - 1; k >= 0; k--)
+            if (_dynList.Parts[k] == part) { DynDropAt(part, k); return; }
     }
 
     /// <summary>...and with its list index already in hand. The private RECIPE goes back too: it pins a
@@ -175,7 +184,7 @@ public static unsafe partial class DbAnim
         _dynRecipe.Recipe[part] = 0;
         _dynRange[part] = 0;
         SceneDb.PartLitAnim[part] = 0;
-        _dynList[k] = _dynList[--_dynCount];
+        _dynList.Parts[k] = _dynList.Parts[--_dynList.Count];
     }
 
     /// <summary>

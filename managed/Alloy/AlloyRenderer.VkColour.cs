@@ -571,10 +571,10 @@ public sealed unsafe partial class AlloyRenderer
             s.ContentTexGen = gen;
             return true;
         }
-        int n = Db.ContentTable.Snapshot(ref s.ContentStage);
+        int n = Db.ContentTable.Snapshot(ref s.ContentStage, out int rowCount);
         Span<byte> rows = s.ContentStage.AsSpan(0, n);
         int rb = Db.ContentTable.RowBytes;
-        for (int at = 0; at < Db.ContentTable.HeaderBytes; at += rb)
+        for (int at = Db.ContentTable.BlockHeaderBytes, end = at + rowCount * rb; at < end; at += rb)
             for (int k = 0; k < Db.ContentTable.PalSlots; k++)
             {
                 Span<byte> slot = rows.Slice(at + k * sizeof(ulong), sizeof(ulong));

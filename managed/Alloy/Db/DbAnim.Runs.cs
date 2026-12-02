@@ -79,6 +79,7 @@ public static unsafe partial class DbAnim
                            + "animate. Raise DbAnim.MaxBlocks; counted as REFUSED play(s) on [dbanim].");
             return false;
         }
+        _runPool.EnsureBlocks(ins.Block + 1);
         if (ins.Overflowed != 0)
         {
             _queueFull++;

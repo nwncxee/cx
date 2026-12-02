@@ -17,6 +17,7 @@ internal static partial class DbInputs
         try
         {
             KindsAndLifetime(check);
+            LightGrowth(check);
             LightmapKeys(check);
             SkyOrder(check);
             FlickerChecks(check);
@@ -83,6 +84,46 @@ internal static partial class DbInputs
         SceneDb.Parts.Free(hl); SceneDb.Parts.Free(he); SceneDb.Parts.Free(hm);
         SceneDb.Objects.Free(obj);
         SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty();
+    }
+
+    /// <summary>The light table grows cleanly past its initial capacity without spilling live lights.</summary>
+    private static void LightGrowth(Checker check)
+    {
+        const int Count = 600;
+        ModelDef m = KindModel();
+        DbId obj = SceneDb.Objects.Alloc();
+        DbFeed.InitObject(obj.Index);
+        SceneDb.ObjVisible[obj.Index] = true;
+        var parts = new DbId[Count];
+        try
+        {
+            for (int k = 0; k < Count; k++)
+            {
+                parts[k] = SceneDb.Parts.Alloc();
+                int p = parts[k].Index;
+                DbFeed.InitPart(p);
+                SceneDb.PartObj[p] = obj;
+                SceneDb.PartModel[p] = m;
+                SceneDb.PartNode[p] = 1;
+                SceneDb.PartEnabled[p] = true;
+                SceneDb.PartWorld[p] = Matrix4x4.Identity;
+                PartCreated(p);
+            }
+            check.Expect(LightCount == Count && Spilled == 0 && Light(Count - 1, out DbLight last) && last.Part == parts[Count - 1].Index,
+                         $"light table did not grow past initial capacity ({LightCount}/{Count}, spilled {Spilled})");
+        }
+        finally
+        {
+            for (int k = 0; k < Count; k++)
+            {
+                if (parts[k].IsNull) continue;
+                PartDestroyed(parts[k].Index);
+                SceneDb.Parts.Free(parts[k]);
+            }
+            SceneDb.Objects.Free(obj);
+            SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty();
+        }
+        check.Expect(LightCount == 0, $"light table did not drain cleanly ({LightCount})");
     }
 
     /// <summary>The bake key is CONTENT plus PLACEMENT: the same mesh at the same place keys the same across

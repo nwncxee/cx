@@ -6,10 +6,11 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-pub const MAX_ROWS: usize = 8192;
+pub const INITIAL_ROWS: usize = 256;
+pub const MAX_ROWS: usize = 1 << 20;
 pub const CONTENT_LANES: u32 = 1024;
 pub const LANES_PER_MASK: u32 = 128;
-pub const MAX_POOL: u32 = 1 << 20;
+pub const MAX_POOL: u32 = 1 << 24;
 
 /// One free half-open entry range `[at, at + len)` below `pool_top`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,10 +38,11 @@ verus! {
     #[verifier::external_type_specification]
     pub struct ExContentPool(ContentPool);
 
-    pub spec const SPEC_MAX_ROWS: int = 8192;
+    pub spec const SPEC_INITIAL_ROWS: int = 256;
+    pub spec const SPEC_MAX_ROWS: int = 1_048_576;
     pub spec const SPEC_CONTENT_LANES: int = 1024;
     pub spec const SPEC_LANES_PER_MASK: int = 128;
-    pub spec const SPEC_MAX_POOL: int = 1048576;
+    pub spec const SPEC_MAX_POOL: int = 16_777_216;
 
     pub open spec fn disjoint(a_at: int, a_len: int, b_at: int, b_len: int) -> bool {
         a_at + a_len <= b_at || b_at + b_len <= a_at
@@ -170,6 +172,15 @@ verus! {
         if s.len() > 0 {
             lemma_sum_u32_all_zero(s.drop_last());
         }
+    }
+
+    pub proof fn lemma_sum_u32_push_zero(s: Seq<u32>)
+        ensures
+            sum_u32(s.push(0u32)) == sum_u32(s),
+    {
+        let p = s.push(0u32);
+        assert(p.drop_last() =~= s);
+        assert(p.last() == 0u32);
     }
 
     pub proof fn lemma_sum_free_strict_bound(s: Seq<FreeSpan>, hi: int)
@@ -393,24 +404,24 @@ verus! {
 
     impl ContentPool {
         pub open spec fn wf(&self) -> bool {
-            &&& self.row_at@.len() == SPEC_MAX_ROWS
-            &&& self.row_len@.len() == SPEC_MAX_ROWS
+            &&& self.row_at@.len() == self.row_len@.len()
+            &&& self.row_len@.len() <= SPEC_MAX_ROWS
             &&& (self.pool_top as int) <= (self.limit as int)
             &&& (self.limit as int) <= SPEC_MAX_POOL
             &&& free_list_wf(self.free@, self.pool_top as int)
             // Live rows: strictly inside [0, pool_top].
-            &&& forall|r: int| 0 <= r < SPEC_MAX_ROWS && self.row_len@[r] > 0 ==>
+            &&& forall|r: int| 0 <= r < self.row_len@.len() && self.row_len@[r] > 0 ==>
                 (self.row_at@[r] as int) + (self.row_len@[r] as int) <= (self.pool_top as int)
             // Pairwise disjointness: live rows vs live rows, and live rows vs free spans.
             &&& forall|r1: int, r2: int|
-                0 <= r1 < SPEC_MAX_ROWS && 0 <= r2 < SPEC_MAX_ROWS && r1 != r2
+                0 <= r1 < self.row_len@.len() && 0 <= r2 < self.row_len@.len() && r1 != r2
                 && self.row_len@[r1] > 0 && self.row_len@[r2] > 0 ==>
                 disjoint(
                     self.row_at@[r1] as int, self.row_len@[r1] as int,
                     self.row_at@[r2] as int, self.row_len@[r2] as int,
                 )
             &&& forall|r: int, i: int|
-                0 <= r < SPEC_MAX_ROWS && 0 <= i < self.free@.len() && self.row_len@[r] > 0 ==>
+                0 <= r < self.row_len@.len() && 0 <= i < self.free@.len() && self.row_len@[r] > 0 ==>
                 disjoint(
                     self.row_at@[r] as int, self.row_len@[r] as int,
                     self.free@[i].at as int, self.free@[i].len as int,
@@ -423,7 +434,7 @@ verus! {
         pub proof fn lemma_empty_rows_implies_empty_pool(&self)
             requires
                 self.wf(),
-                forall|r: int| 0 <= r < SPEC_MAX_ROWS ==> self.row_len@[r] == 0,
+                forall|r: int| 0 <= r < self.row_len@.len() ==> self.row_len@[r] == 0,
             ensures
                 self.pool_top == 0,
                 self.free@.len() == 0,
@@ -683,17 +694,17 @@ impl ContentPool {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
             verus_builtin::ensures(|r: ContentPool|
-                r.wf() && r.pool_top == 0 && r.free@.len() == 0 && r.limit == 1048576
+                r.wf() && r.pool_top == 0 && r.free@.len() == 0 && r.limit == 16_777_216
             );
         });
-        let row_at = vec![0u32; 8192];
-        let row_len = vec![0u32; 8192];
+        let row_at = vec![0u32; INITIAL_ROWS];
+        let row_len = vec![0u32; INITIAL_ROWS];
         let free: Vec<FreeSpan> = Vec::new();
         #[cfg(verus_keep_ghost)]
         proof! {
             lemma_free_list_empty(0);
-            assert(row_len@ =~= Seq::new(8192nat, |_i: int| 0u32));
-            lemma_sum_u32_zeros(8192nat);
+            assert(row_len@ =~= Seq::new(SPEC_INITIAL_ROWS as nat, |_i: int| 0u32));
+            lemma_sum_u32_zeros(SPEC_INITIAL_ROWS as nat);
             assert(sum_free(free@) == 0);
         }
         ContentPool {
@@ -701,7 +712,7 @@ impl ContentPool {
             row_len,
             free,
             pool_top: 0,
-            limit: 1_048_576,
+            limit: MAX_POOL,
         }
     }
 
@@ -724,23 +735,107 @@ impl ContentPool {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             self.wf(),
-            row < 8192,
         ensures
-            r == self.row_len@[row as int],
+            row >= self.row_len@.len() ==> r == 0,
+            row < self.row_len@.len() ==> r == self.row_len@[row as int],
     ))]
     pub fn row_len(&self, row: usize) -> u32 {
-        self.row_len[row]
+        if row >= self.row_len.len() {
+            0
+        } else {
+            self.row_len[row]
+        }
     }
 
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             self.wf(),
-            row < 8192,
         ensures
-            r == self.row_at@[row as int],
+            row >= self.row_at@.len() ==> r == 0,
+            row < self.row_at@.len() ==> r == self.row_at@[row as int],
     ))]
     pub fn row_at(&self, row: usize) -> u32 {
-        self.row_at[row]
+        if row >= self.row_at.len() {
+            0
+        } else {
+            self.row_at[row]
+        }
+    }
+
+    /// Grow `row_at` / `row_len` up to at least `min_rows`, preserving `wf()`.
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+        requires
+            old(self).wf(),
+            min_rows <= MAX_ROWS,
+        ensures
+            final(self).wf(),
+            final(self).row_len@.len() >= min_rows,
+            final(self).row_len@.len() >= old(self).row_len@.len(),
+            final(self).pool_top == old(self).pool_top,
+            final(self).limit == old(self).limit,
+            final(self).free@ == old(self).free@,
+            forall|r: int| 0 <= r < old(self).row_len@.len() ==>
+                final(self).row_at@[r] == old(self).row_at@[r]
+                && final(self).row_len@[r] == old(self).row_len@[r],
+            forall|r: int| old(self).row_len@.len() <= r < final(self).row_len@.len() ==>
+                final(self).row_at@[r] == 0 && final(self).row_len@[r] == 0,
+    ))]
+    fn ensure_rows(&mut self, min_rows: usize) {
+        if self.row_len.len() >= min_rows {
+            return;
+        }
+        let mut target = if self.row_len.len() < INITIAL_ROWS {
+            INITIAL_ROWS
+        } else {
+            self.row_len.len()
+        };
+        if target > MAX_ROWS {
+            target = MAX_ROWS;
+        }
+        while target < min_rows {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    target <= MAX_ROWS,
+                    target >= 1,
+                    min_rows <= MAX_ROWS,
+                ]);
+                verus_builtin::decreases(MAX_ROWS - target);
+            });
+            if target >= MAX_ROWS / 2 {
+                target = MAX_ROWS;
+                break;
+            }
+            target *= 2;
+        }
+        while self.row_len.len() < target {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    self.wf(),
+                    target <= MAX_ROWS,
+                    self.row_len@.len() >= old(self).row_len@.len(),
+                    self.pool_top == old(self).pool_top,
+                    self.limit == old(self).limit,
+                    self.free@ == old(self).free@,
+                    forall|r: int| 0 <= r < old(self).row_len@.len() ==>
+                        self.row_at@[r] == old(self).row_at@[r]
+                        && self.row_len@[r] == old(self).row_len@[r],
+                    forall|r: int| old(self).row_len@.len() <= r < self.row_len@.len() ==>
+                        self.row_at@[r] == 0 && self.row_len@[r] == 0,
+                ]);
+                verus_builtin::decreases(if target > self.row_len@.len() { target - self.row_len@.len() } else { 0 });
+            });
+            #[cfg(verus_keep_ghost)]
+            let ghost_len = self.row_len.len();
+            self.row_at.push(0);
+            self.row_len.push(0);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let _ = ghost_len;
+                lemma_sum_u32_push_zero(self.row_len@.drop_last());
+            }
+        }
     }
 
     /// Cap the pool at its current `pool_top` (for spill self-checks without breaking pool invariants).
@@ -756,20 +851,23 @@ impl ContentPool {
         self.limit = self.pool_top;
     }
 
-    /// Release row `row`'s current pool span back to the free list (no-op if `row_len[row] == 0`).
+    /// Release row `row`'s current pool span back to the free list (no-op if out of bounds or `row_len[row] == 0`).
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
         requires
             old(self).wf(),
-            row < 8192,
         ensures
             final(self).wf(),
-            final(self).row_len@[row as int] == 0,
-            forall|r: int| 0 <= r < SPEC_MAX_ROWS && r != row as int ==>
+            final(self).row_len@.len() == old(self).row_len@.len(),
+            row < final(self).row_len@.len() ==> final(self).row_len@[row as int] == 0,
+            forall|r: int| 0 <= r < final(self).row_len@.len() && r != row as int ==>
                 final(self).row_at@[r] == old(self).row_at@[r]
                 && final(self).row_len@[r] == old(self).row_len@[r],
             final(self).limit == old(self).limit,
     ))]
     pub fn release_span(&mut self, row: usize) {
+        if row >= self.row_len.len() {
+            return;
+        }
         let len = self.row_len[row];
         if len == 0 {
             return;
@@ -789,7 +887,7 @@ impl ContentPool {
         #[cfg(verus_keep_ghost)]
         proof! {
             assert forall|r: int, k: int|
-                0 <= r < SPEC_MAX_ROWS && 0 <= k < self.free@.len() && self.row_len@[r] > 0 implies
+                0 <= r < self.row_len@.len() && 0 <= k < self.free@.len() && self.row_len@[r] > 0 implies
                 disjoint(self.row_at@[r] as int, self.row_len@[r] as int, self.free@[k].at as int, self.free@[k].len as int) by {
                 lemma_free_list_elem(self.free@, self.pool_top as int, k);
                 assert(disjoint(self.row_at@[r] as int, self.row_len@[r] as int, at as int, len as int));
@@ -800,7 +898,7 @@ impl ContentPool {
                 );
             }
             if (self.pool_top as int) < (old(self).pool_top as int) {
-                assert forall|r: int| 0 <= r < SPEC_MAX_ROWS && self.row_len@[r] > 0 implies
+                assert forall|r: int| 0 <= r < self.row_len@.len() && self.row_len@[r] > 0 implies
                     (self.row_at@[r] as int) + (self.row_len@[r] as int) <= (self.pool_top as int) by {
                     assert(disjoint(self.row_at@[r] as int, self.row_len@[r] as int, at as int, len as int));
                     lemma_disjoint_from_union(
@@ -817,11 +915,12 @@ impl ContentPool {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
         requires
             old(self).wf(),
-            row < 8192,
+            row < 1_048_576,
             len <= 1032,
         ensures
             final(self).wf(),
             final(self).limit == old(self).limit,
+            (row as int) < final(self).row_len@.len(),
             match res {
                 Some(at) => {
                     &&& final(self).row_at@[row as int] == at
@@ -830,11 +929,14 @@ impl ContentPool {
                 }
                 None => final(self).row_len@[row as int] == 0,
             },
-            forall|r: int| 0 <= r < SPEC_MAX_ROWS && r != row as int ==>
+            forall|r: int| 0 <= r < old(self).row_len@.len() && r != row as int ==>
                 final(self).row_at@[r] == old(self).row_at@[r]
                 && final(self).row_len@[r] == old(self).row_len@[r],
     ))]
     pub fn take_span(&mut self, row: usize, len: u32) -> Option<u32> {
+        if row >= self.row_len.len() {
+            self.ensure_rows(row + 1);
+        }
         if self.row_len[row] >= len {
             return Some(self.row_at[row]);
         }
@@ -848,12 +950,12 @@ impl ContentPool {
                 verus_builtin::invariant([
                     i <= n,
                     n == self.free@.len(),
-                    row < 8192,
+                    row < self.row_len@.len(),
                     self.wf(),
                     self.row_len@[row as int] == 0,
                     0 < len <= 1032,
                     self.limit == old(self).limit,
-                    forall|r: int| 0 <= r < SPEC_MAX_ROWS && r != row as int ==>
+                    forall|r: int| 0 <= r < old(self).row_len@.len() && r != row as int ==>
                         self.row_at@[r] == old(self).row_at@[r]
                         && self.row_len@[r] == old(self).row_len@[r],
                 ]);
@@ -865,7 +967,7 @@ impl ContentPool {
                 #[cfg(verus_keep_ghost)]
                 proof! {
                     lemma_free_list_elem(self.free@, self.pool_top as int, i as int);
-                    assert forall|r: int| 0 <= r < SPEC_MAX_ROWS && self.row_len@[r] > 0 implies
+                    assert forall|r: int| 0 <= r < self.row_len@.len() && self.row_len@[r] > 0 implies
                         disjoint(self.row_at@[r] as int, self.row_len@[r] as int, at as int, len as int) by {
                         assert(disjoint(self.row_at@[r] as int, self.row_len@[r] as int,
                             self.free@[i as int].at as int, self.free@[i as int].len as int));
@@ -879,7 +981,7 @@ impl ContentPool {
                         lemma_sum_free_remove(fb, i as int);
                         lemma_free_list_remove(fb, self.pool_top as int, i as int);
                         assert forall|r: int, k: int|
-                            0 <= r < SPEC_MAX_ROWS && 0 <= k < fa.len() && self.row_len@[r] > 0 implies
+                            0 <= r < self.row_len@.len() && 0 <= k < fa.len() && self.row_len@[r] > 0 implies
                             disjoint(self.row_at@[r] as int, self.row_len@[r] as int, fa[k].at as int, fa[k].len as int) by {
                             let ok = if k < i as int { k } else { k + 1 };
                             assert(fa[k] == fb[ok]);
@@ -919,7 +1021,7 @@ impl ContentPool {
                             }
                         }
                         assert forall|r: int, k: int|
-                            0 <= r < SPEC_MAX_ROWS && 0 <= k < fa.len() && self.row_len@[r] > 0 implies
+                            0 <= r < self.row_len@.len() && 0 <= k < fa.len() && self.row_len@[r] > 0 implies
                             disjoint(self.row_at@[r] as int, self.row_len@[r] as int, fa[k].at as int, fa[k].len as int) by {
                             if k == i as int {
                                 assert(disjoint(self.row_at@[r] as int, self.row_len@[r] as int,
@@ -1021,18 +1123,22 @@ mod tests {
     }
 
     #[test]
-    fn high_row_indices_past_1024_work() {
+    fn high_row_indices_grow_past_initial_and_8192() {
         let mut p = ContentPool::new();
+        assert_eq!(p.row_len(20_000), 0);
+        assert_eq!(p.row_at(20_000), 0);
+        p.release_span(20_000);
+
         assert_eq!(p.take_span(4096, 17), Some(0));
-        assert_eq!(p.take_span(MAX_ROWS - 1, 20), Some(17));
+        assert_eq!(p.take_span(20_000, 20), Some(17));
         assert_eq!(p.row_at(4096), 0);
         assert_eq!(p.row_len(4096), 17);
-        assert_eq!(p.row_at(MAX_ROWS - 1), 17);
-        assert_eq!(p.row_len(MAX_ROWS - 1), 20);
+        assert_eq!(p.row_at(20_000), 17);
+        assert_eq!(p.row_len(20_000), 20);
         assert_eq!(p.pool_top(), 37);
 
         p.release_span(4096);
-        p.release_span(MAX_ROWS - 1);
+        p.release_span(20_000);
         assert_eq!(p.pool_top(), 0);
         assert_eq!(p.free_count(), 0);
     }

@@ -24,6 +24,7 @@ public static unsafe partial class DbAnim
             LodChoice(check);
             Playing(check);
             Blocks(check);
+            DynListGrowth(check);
             UvMorph(check);
             ThumbHit(check);
             Composition(check);
@@ -1252,7 +1253,51 @@ public static unsafe partial class DbAnim
 
         Drop(c);
         Drop(b);
+
+        int count = InitialBlocks + 64, beforeNoBlock = _noBlock;
+        var crowd = new DbId[count];
+        for (int k = 0; k < count; k++)
+        {
+            crowd[k] = Subject(m, scene, out _);
+            PlayAnimation(crowd[k], "wave", 1f, RunFlags.NoFadeIn, 0f);
+        }
+        check.Expect(_noBlock == beforeNoBlock && _runPool.Anim.Length >= count * MaxRuns
+                     && !crowd[count - 1].IsNull && _block[crowd[count - 1].Index] >= InitialBlocks,
+                     $"run pool did not double seamlessly past {InitialBlocks} blocks (held {count}, len {_runPool.Anim.Length})");
+        for (int k = 0; k < count; k++) if (!crowd[k].IsNull) Drop(crowd[k]);
+
         SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>The dynamic-buffer list grows cleanly past its initial capacity without dropping geometry.</summary>
+    private static void DynListGrowth(Checker check)
+    {
+        int want = InitialDynParts + 64, beforeFull = _dynFull;
+        var parts = new DbId[want];
+        var rest = new[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY };
+        int took = 0;
+        try
+        {
+            for (int i = 0; i < want; i++)
+            {
+                parts[i] = SceneDb.Parts.Alloc();
+                if (parts[i].IsNull) break;
+                SceneDb.PartModel[parts[i].Index] = null;
+                if (!DynTake(parts[i].Index, rest).IsEmpty) took++;
+            }
+            check.Expect(took == want && _dynFull == beforeFull && _dynList.Parts.Length >= want && _dynList.Count >= want,
+                         $"dynamic part list did not grow past {InitialDynParts} ({took}/{want}, cap {_dynList.Parts.Length})");
+        }
+        finally
+        {
+            for (int i = 0; i < want; i++)
+            {
+                if (parts[i].IsNull) continue;
+                DynDrop(parts[i].Index);
+                SceneDb.Parts.Free(parts[i]);
+            }
+            SceneDb.Parts.TakeDirty();
+        }
     }
 
     /// <summary>Vertex 0 of a part's dynamic UV buffer, re-read each time so a morph that re-took the buffer

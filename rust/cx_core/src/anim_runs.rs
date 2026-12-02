@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_BLOCKS: usize = 4096;
+pub const MAX_BLOCKS: usize = 65_536;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_RUNS: u8 = 8;
@@ -835,5 +835,22 @@ mod tests {
         g.leave(2);
         g.leave(1);
         assert_eq!(g.snap_depth, 0);
+    }
+
+    #[test]
+    fn pool_scales_past_old_4096_limit() {
+        let mut p = RunBlockPool::new(8192, MAX_BLOCKS, 8);
+        for obj in 0..5000usize {
+            let r = p.insert(obj, 0);
+            assert_eq!(r.ok, 1);
+            assert_eq!(r.block, obj as i32);
+        }
+        assert_eq!(p.block_high, 5000);
+        for obj in 0..5000usize {
+            let rem = p.remove(obj, 0);
+            assert_eq!(rem.ok, 1);
+            assert_eq!(rem.freed_block, obj as i32);
+        }
+        assert_eq!(p.free.len(), 5000);
     }
 }

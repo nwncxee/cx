@@ -904,7 +904,8 @@ internal static unsafe partial class DrawRecipe
     internal static void AreaEdge()
     {
         ModelCache.AreaEdge();
-        while ((Count > Cap / AreaKeepShare || ContentTable.Used > ContentTable.Cap / AreaKeepShare) && EvictForRoom()) { }
+        int rowTarget = (ContentTable.CapOverride ?? ContentTable.SoftRowLimit) / AreaKeepShare;
+        while ((Count > Cap / AreaKeepShare || ContentTable.Used > rowTarget) && EvictForRoom()) { }
     }
 
     /// <summary>Models evicted this period to make room in the table.</summary>

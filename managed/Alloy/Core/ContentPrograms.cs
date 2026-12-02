@@ -57,10 +57,12 @@ internal static unsafe class ContentPrograms
         public bool FactsRead;
     }
 
+    private const int InitialContent = 128;
+
     /// <summary>The registry: ids live for the session (a recipe holds one), programs for the context and module.</summary>
     private sealed class RegistryState
     {
-        public readonly Stage?[] ById = new Stage?[ShaderFeatures.MaxContent];
+        public Stage?[] ById = new Stage?[InitialContent];
         public readonly Dictionary<string, int> ByName = new(StringComparer.OrdinalIgnoreCase);
         public int Count;
         public long Spilled, StockPairs;
@@ -73,6 +75,9 @@ internal static unsafe class ContentPrograms
     private static RegistryState _reg = new();
     /// <summary>Over the name table: recipes are interned on the scene feed's workers.</summary>
     private static readonly object _lock = new();
+
+    internal static int Count => System.Threading.Volatile.Read(ref _reg.Count);
+    internal static int FeatureCount => (int)ShaderFeature.Content0 + Count;
 
     internal static void Attach(ExtenderLog log) => _reg.Log = log;
 
@@ -104,8 +109,16 @@ internal static unsafe class ContentPrograms
                                 + $"\"{vs}\"/\"{fs}\" and any later one draw the plain lit path");
                 return 0;
             }
-            int feat = (int)ShaderFeature.Content0 + s.Count;
-            s.ById[s.Count++] = new Stage { Vs = vs, Fs = fs, VsStock = vsStock };
+            if (s.Count >= s.ById.Length)
+            {
+                var grown = new Stage?[Math.Min(ShaderFeatures.MaxContent, s.ById.Length * 2)];
+                Array.Copy(s.ById, grown, s.Count);
+                System.Threading.Volatile.Write(ref s.ById, grown);
+            }
+            int idx = s.Count;
+            int feat = (int)ShaderFeature.Content0 + idx;
+            s.ById[idx] = new Stage { Vs = vs, Fs = fs, VsStock = vsStock };
+            System.Threading.Volatile.Write(ref s.Count, idx + 1);
             s.ByName[key] = feat;
             return feat;
         }
@@ -131,7 +144,10 @@ internal static unsafe class ContentPrograms
     {
         if (!ShaderFeatures.IsContent(feat)) return null;
         int i = feat - (int)ShaderFeature.Content0;
-        return i < _reg.Count ? _reg.ById[i] : null;
+        RegistryState r = _reg;
+        int count = System.Threading.Volatile.Read(ref r.Count);
+        Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
+        return (uint)i < (uint)count && (uint)i < (uint)byId.Length ? byId[i] : null;
     }
 
     /// <summary>Is this pair's forward program built and its body running? Render thread. Asking is what queues the
@@ -256,8 +272,11 @@ internal static unsafe class ContentPrograms
     internal static void EnsureWanted()
     {
         RegistryState r = _reg;
-        for (int i = 0; i < r.Count; i++)
-            if (r.ById[i] is { Wanted: true } s) StartVk(s);
+        int count = System.Threading.Volatile.Read(ref r.Count);
+        Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
+        int n = Math.Min(count, byId.Length);
+        for (int i = 0; i < n; i++)
+            if (byId[i] is { Wanted: true } s) StartVk(s);
     }
 
     /// <summary>A Vulkan session's build: the pair's texts spliced from the lit stage Vulkan compiles, its halves
@@ -455,9 +474,11 @@ internal static unsafe class ContentPrograms
     internal static void DropSpliced()
     {
         RegistryState r = _reg;
-        for (int i = 0; i < r.Count; i++)
+        int count = System.Threading.Volatile.Read(ref r.Count);
+        Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
+        for (int i = 0; i < count && i < byId.Length; i++)
         {
-            if (r.ById[i] is not { } s) continue;
+            if (byId[i] is not { } s) continue;
             Drop(s);
         }
         ContentStage.Forget();
@@ -468,20 +489,24 @@ internal static unsafe class ContentPrograms
     internal static void ContextLost()
     {
         RegistryState r = _reg;
-        for (int i = 0; i < r.Count; i++)
+        int count = System.Threading.Volatile.Read(ref r.Count);
+        Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
+        for (int i = 0; i < count && i < byId.Length; i++)
             // the native stage ids too: the table they index is the dead context's, and a new one numbers afresh
-            if (r.ById[i] is { } s) { s.P = new ProgramSet(); s.Wanted = false; s.Failed = false; s.NatVs = -1; s.NatFs = -1; }
+            if (byId[i] is { } s) { s.P = new ProgramSet(); s.Wanted = false; s.Failed = false; s.NatVs = -1; s.NatFs = -1; }
     }
 
     /// <summary>The period line's clause: pairs named, running, compiling, refused.</summary>
     internal static string Note()
     {
         RegistryState r = _reg;
-        if (r.Count == 0 && r.StockPairs == 0) return "";
+        int count = System.Threading.Volatile.Read(ref r.Count);
+        if (count == 0 && r.StockPairs == 0) return "";
         int running = 0, failed = 0;
-        for (int i = 0; i < r.Count; i++)
-            if (r.ById[i] is { } s) { if (s.P.Fwd != 0) running++; if (s.Failed) failed++; }
-        return $"content pairs: {r.Count} named, {running} running, {failed} NOT RUN, {r.StockPairs} stock"
+        Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
+        for (int i = 0; i < count && i < byId.Length; i++)
+            if (byId[i] is { } s) { if (s.P.Fwd != 0) running++; if (s.Failed) failed++; }
+        return $"content pairs: {count} named, {running} running, {failed} NOT RUN, {r.StockPairs} stock"
              + (r.Spilled == 0 ? "" : $", {r.Spilled} past the id range") + "; ";
     }
 
@@ -519,6 +544,13 @@ internal static unsafe class ContentPrograms
                          "a fragment half that edits the lit colour reads as stock");
             check.Expect(!StockPair("vslit_nm", "fslit_nm", ContentStage.Stock.Vs, null),
                          "a half the chain has not answered for reads as stock, which would shade one pair two ways");
+            int lastId = 0;
+            for (int i = 0; i < 198; i++)
+                lastId = Register(Mtr($"customshadervs cx_sc_v{i}\ncustomshaderfs cx_sc_f{i}\n"));
+            check.Expect(Count == 200 && FeatureCount == (int)ShaderFeature.Content0 + 200
+                         && _reg.Spilled == 0 && lastId == (int)ShaderFeature.Content0 + 199
+                         && !AskReady(lastId) && _reg.ById[199]!.Wanted,
+                         $"registry did not grow seamlessly past initial 128 content pairs (count {Count}, last {lastId})");
         }
         finally { _reg = saved; }
         log.Info(check.Ok ? "ContentPrograms.SelfCheck: passed" : "ContentPrograms.SelfCheck: FAILED");
