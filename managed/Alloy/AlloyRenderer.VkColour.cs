@@ -520,7 +520,7 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
                 UploadMaterialModel(L.Material);
                 bool wxOff = _capturing;
-                Weather.UploadLit(L.Weather, L.WeatherLook, L.CoverVp, L.CoverLayer, L.SnowLook, L.SnowLight, L.SnowPom, L.WxEdge, L.WxRun, L.WxCache, wxOff);
+                Weather.UploadLit(L.Weather, L.WeatherLook, L.CoverVp, L.CoverLayer, L.SnowLook, L.SnowLight, L.SnowPom, L.WxEdge, L.WxRun, L.WxCache, L.WxTrackBounds, wxOff);
                 Weather.BindEsm(L.CoverEsm, s.Oit);
                 Weather.UploadMap(L.WxMapXf, L.WxMapP, wxOff);
                 SkyView.UploadLitVk(L.SkyVp, L.SkyTerm, VkSkyMap, _capturing && !_planar);
@@ -566,11 +566,15 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkColourState s = _vkc;
         long version = Db.ContentTable.Version, gen = VkTextures.Generation;
-        if (!s.ContentRows.IsNull && version == s.ContentVersion && gen == s.ContentTexGen) return true;
-        int n = Db.ContentTable.Snapshot(ref s.ContentStage);
+        if (!s.ContentRows.IsNull && version == s.ContentVersion && (gen == s.ContentTexGen || Db.ContentTable.Used == 0))
+        {
+            s.ContentTexGen = gen;
+            return true;
+        }
+        int n = Db.ContentTable.Snapshot(ref s.ContentStage, out int rowCount);
         Span<byte> rows = s.ContentStage.AsSpan(0, n);
         int rb = Db.ContentTable.RowBytes;
-        for (int at = 0; at < Db.ContentTable.HeaderBytes; at += rb)
+        for (int at = Db.ContentTable.BlockHeaderBytes, end = at + rowCount * rb; at < end; at += rb)
             for (int k = 0; k < Db.ContentTable.PalSlots; k++)
             {
                 Span<byte> slot = rows.Slice(at + k * sizeof(ulong), sizeof(ulong));

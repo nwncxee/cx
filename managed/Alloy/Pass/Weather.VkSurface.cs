@@ -17,12 +17,13 @@ internal static unsafe partial class Weather
     /// <summary>What the Vulkan maps hold, replaced whole with the device.</summary>
     private sealed class WeatherVkState
     {
-        public bool EsmValid, ShelValid, NoiseDone, MapFailed, RoofSaid;
+        public bool EsmValid, ShelValid, NoiseDone, MapFailed, RoofSaid, MapWetted;
         /// <summary>The wetness map's side as made; 0 = none.</summary>
         public int MapSize;
         /// <summary>The cover bake the filtered copy holds, and the edge knob it was filtered at.</summary>
         public int FilteredBake = -1;
-        public float FilteredSoft = float.NaN;
+        public float FilteredSoft = float.NaN, FilteredRange = float.NaN;
+        public float SnowSoftZ, SnowBaseLift, SnowSlopeLift;
         /// <summary>The whole print field owes an upload: a new image holds nothing.</summary>
         public bool TrackAll = true;
         /// <summary>The rain crowns' gates as last logged (<see cref="CrownGateSay"/>); -1 = none yet.</summary>
@@ -89,26 +90,42 @@ internal static unsafe partial class Weather
                        + "under a pond wets and snows (weather.waterroof)");
         }
         int bake = CasterPass.CoverBakes;
-        return bake != _vks.FilteredBake || CoverSoft.V != _vks.FilteredSoft ? bake : -1;
+        return bake != _vks.FilteredBake || CoverSoft.V != _vks.FilteredSoft || CoverRange.V != _vks.FilteredRange ? bake : -1;
     }
 
-    /// <summary>The filter's side for a <paramref name="mapSize"/> cover map, as GL sizes it.</summary>
-    internal static int EsmSizeFor(int mapSize) => mapSize < EsmSizeMax ? mapSize : EsmSizeMax;
+    /// <summary>The bimodal snow field's side for a <paramref name="mapSize"/> cover map.</summary>
+    internal static int EsmSizeFor(int mapSize) => Math.Min(mapSize, SnowFieldMax);
 
-    /// <summary>One blur axis's terms: the first reads the depth, the second the moment pair.</summary>
-    internal static void WriteEsmVk(int locStep, int locFirst, bool first)
+    /// <summary>Pass 0 (4x4 downsample) uniforms for <c>cx_wx_snowdn_c</c>.</summary>
+    internal static void WriteSnowDownVk(Dictionary<string, int> n, int size)
     {
-        float half = CoverSoft.V * 0.25f / MathF.Max(CoverRange.V, 1f);
-        if (first) LooseBlock.Set(locStep, [half / 6f, 0f]);
-        else LooseBlock.Set(locStep, [0f, half / 6f]);
-        LooseBlock.Set(locFirst, first ? 1 : 0);
+        LooseBlock.Set(Member(n, "uSize"), [size, size]);
+        LooseBlock.Set(Member(n, "uGap"), SnowGapM / (CoverDepthRadii * MathF.Max(CoverRange.V, 1f)));
     }
 
-    /// <summary>The bake <paramref name="bake"/> was filtered (<paramref name="ok"/>) on Vulkan: the lit stage's
-    /// compare terms follow it.</summary>
+    /// <summary>Pass 1/2 separable bimodal Gaussian blur uniforms for <c>cx_wx_snowblur_c</c>.</summary>
+    internal static void WriteSnowBlurVk(Dictionary<string, int> n, int size, bool horizontal)
+    {
+        float radius = MathF.Max(CoverRange.V, 1f);
+        float sigmaM = MathF.Max(CoverSoft.V * SnowSigmaShare, SnowSigmaMinM);
+        float texM = (2f * radius) / Math.Max(size, 1);
+        float sigmaTex = sigmaM / Math.Max(texM, 1e-4f);
+        int stride = Math.Max(1, (int)MathF.Ceiling(sigmaTex / 5.0f));
+        float sigmaStep = sigmaTex / stride;
+        int r = Math.Clamp((int)MathF.Ceiling(2.4f * sigmaStep), 2, 12);
+        float inv2s2 = 0.5f / MathF.Max(sigmaStep * sigmaStep, 0.25f);
+        float gap = SnowGapM / (CoverDepthRadii * radius);
+        ReadOnlySpan<int> axis = horizontal ? [stride, 0] : [0, stride];
+        LooseBlock.Set(Member(n, "uSize"), [size, size]);
+        LooseBlock.Set(Member(n, "uAxis"), axis);
+        LooseBlock.Set(Member(n, "uParams"), [inv2s2, (float)r, gap, 0f]);
+    }
+
+    /// <summary>The bake <paramref name="bake"/> was filtered (<paramref name="ok"/>) on Vulkan: the lit and grass stages'
+    /// snow field terms follow it.</summary>
     internal static void FilteredVk(int bake, bool ok)
     {
-        _vks.FilteredBake = bake; _vks.FilteredSoft = CoverSoft.V;
+        _vks.FilteredBake = bake; _vks.FilteredSoft = CoverSoft.V; _vks.FilteredRange = CoverRange.V;
         _vks.EsmValid = ok; _vks.ShelValid = false;
         if (!ok) return;
         EsmTerms(MathF.Max(CoverRange.V, 1f));
@@ -116,12 +133,14 @@ internal static unsafe partial class Weather
         EsmBakes++;
     }
 
-    /// <summary>The compare's spread floor and receiver bias, in the cover view's depth units.</summary>
+    /// <summary>The bimodal height transition, base lift and slope compensation, in cover depth units.</summary>
     private static void EsmTerms(float radius)
     {
-        float spread = EsmMinSpreadM / (CoverDepthRadii * radius);
-        _esmC = spread * spread;
-        _esmBias = EsmBiasM / (CoverDepthRadii * radius);
+        float depthRange = CoverDepthRadii * radius;
+        float sigmaM = MathF.Max(CoverSoft.V * SnowSigmaShare, SnowSigmaMinM);
+        _vks.SnowSoftZ = SnowSoftZM / depthRange;
+        _vks.SnowBaseLift = SnowBaseLiftM / depthRange;
+        _vks.SnowSlopeLift = sigmaM * SnowSlopeLiftScale / depthRange;
     }
 
     /// <summary>The wetness map's step this frame: 0 nothing, 1 clear,
@@ -130,7 +149,10 @@ internal static unsafe partial class Weather
     {
         size = 0; dt = 0f;
         if (!Map.V || _vks.MapFailed || !SurfacesVk) return 0;
-        if (_vks.MapSize == 0 && !(CurrentKind != Kind.None && Density > 0f) && _wet <= 0f && _snow <= 0f) return 0;
+        bool rainActive = (CurrentKind == Kind.Rain && Density > 0f) || _wet > 0f || _puddle > 0f || Viz.V == 4;
+        if (rainActive) _vks.MapWetted = true;
+        if (_vks.MapSize == 0 && !rainActive) return 0;
+        if (!_vks.MapWetted && !rainActive) return 0;
         size = MapFit(FrameInputs.AreaExtent, MapRes.V, out float tpm);
         if (size <= 0) return 0;
         if (_vks.MapSize != size)
@@ -143,7 +165,7 @@ internal static unsafe partial class Weather
         long now = Stopwatch.GetTimestamp();
         if (_mapClear)
         {
-            _mapClear = false; _mapArea = FrameInputs.AreaPtr; _mapTicks = now;
+            _mapClear = false; _mapArea = FrameInputs.AreaPtr; _mapTicks = now; _vks.MapWetted = rainActive;
             return 1;
         }
         if (++_mapFrame < MapCadence.V) return 0;
@@ -201,8 +223,15 @@ internal static unsafe partial class Weather
     /// <summary>The shelter cache's side for a <paramref name="mapSize"/> cover map, or 0 while the cache is off.</summary>
     internal static int ShelterSizeVk(int mapSize) => ShelterCache.V ? Math.Min(mapSize, ShelterSizeMax) : 0;
 
-    /// <summary>Does the held cache want a re-bake: none held, or a knob moved its parameters.</summary>
-    internal static bool ShelterStaleVk => ShelterCache.V && _vks.EsmValid && (!_vks.ShelValid || ShelterParams() != _shelBaked);
+    /// <summary>Does the held rain shelter cache want a re-bake: only needed while rain/wetness or shelter viz is active.</summary>
+    internal static bool ShelterStaleVk
+    {
+        get
+        {
+            bool rainNeed = CurrentKind == Kind.Rain || _wet > 0f || Viz.V == 2;
+            return ShelterCache.V && _vks.EsmValid && rainNeed && (!_vks.ShelValid || ShelterParams() != _shelBaked);
+        }
+    }
 
     /// <summary>The shelter stage's terms over a <paramref name="size"/>-texel cache, <see cref="ShelterBake"/>'s on GL.</summary>
     internal static bool WriteShelterVk(Dictionary<string, int> n, int size)

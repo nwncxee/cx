@@ -257,11 +257,14 @@ public sealed unsafe partial class AlloyRenderer
         int unlitCulled = SortKeyOf(false, false, 0), unlitFree = SortKeyOf(true, false, MaxVdos - 1);
         int litCulled = SortKeyOf(false, true, 0), litMax = SortKeyOf(true, true, MaxVdos - 1);
         bool ok = litMax == _sortCount.Length - 1 && unlitCulled == 0 && unlitFree < litCulled;
+        int initCeil = InitialFeatCount - 1;
         // #327: the (feature, primitive) digit fills its buckets exactly, and an out-of-table prim clamps.
-        ok &= FeatPrimKeyOf(FeatCeiling, PrimTypes - 1) == _featPrimCount.Length - 1
-              && FeatPrimKeyOf(FeatCeiling, PrimTypes + 5) == _featPrimCount.Length - 1
-              && FeatPrimKeyOf(FeatCeiling + 3, 0) == _featPrimCount.Length - PrimTypes
-              && FeatPrimKeyOf(0, -1) == 0 && FeatPrimKeyOf(0, 0) == 0;
+        ok &= FeatPrimKeyOf(initCeil, PrimTypes - 1, initCeil) == _featSort.Count.Length - 1
+              && FeatPrimKeyOf(initCeil, PrimTypes + 5, initCeil) == _featSort.Count.Length - 1
+              && FeatPrimKeyOf(initCeil + 3, 0, initCeil) == _featSort.Count.Length - PrimTypes
+              && FeatPrimKeyOf(500, PrimTypes - 1, 500) == 501 * PrimTypes - 1
+              && FeatPrimKeyOf(505, 0, 500) == 500 * PrimTypes
+              && FeatPrimKeyOf(0, -1, initCeil) == 0 && FeatPrimKeyOf(0, 0, initCeil) == 0;
         if (!ok) log.Info("AlloyRenderer.CullSortSelfCheck: FAILED -- a radix digit does not fit its " +
                           "buckets, or the cull bit outranks the lit one");
         return ok;
@@ -278,17 +281,13 @@ public sealed unsafe partial class AlloyRenderer
     /// <c>nm -S</c>, indexed by the mdl node's prim type. The key clamps rather than trusts the index: the
     /// draw path reads the table unguarded, but a sort bucket must not.</summary>
     private const int PrimTypes = 7;
-    /// <summary>The highest feature id a record carries -- the last content pair's -- named here because the sort table
-    /// below is sized from it. A feature past this ceiling walks <c>_featPrimCount</c> off its end and throws
-    /// mid-frame, so <see cref="CullSortSelfCheck"/> ties the table to it.</summary>
-    private const int FeatCeiling = ShaderFeatures.FeatureCount - 1;
-    /// <summary>Buckets for the (feature, primitive) digit.</summary>
-    private const int FeatPrimKeys = (FeatCeiling + 1) * PrimTypes;
+    /// <summary>Initial (feature, primitive) bucket sizing; grows dynamically with <see cref="Db.ContentPrograms.FeatureCount"/>.</summary>
+    private const int InitialFeatCount = 130, InitialFeatPrimKeys = InitialFeatCount * PrimTypes;
     /// <summary>Both indices are CLAMPED, not trusted: this is a sort digit, so a feature past the ceiling
     /// merely shares a bucket (one extra batch cut, never a wrong draw) where an unclamped one takes the
     /// frame down. The self-check is what makes the drift loud; the clamp is what makes it survivable.</summary>
-    private static int FeatPrimKeyOf(int feat, int prim)
-        => Math.Clamp(feat, 0, FeatCeiling) * PrimTypes + Math.Clamp(prim, 0, PrimTypes - 1);
+    private static int FeatPrimKeyOf(int feat, int prim, int featCeiling)
+        => Math.Clamp(feat, 0, featCeiling) * PrimTypes + Math.Clamp(prim, 0, PrimTypes - 1);
 
     /// <summary>Order the blended run back to front -- the farthest key first, so nearer surfaces composite
     /// over what is already behind them. Stable, which keeps parts at equal distance in their texture-grouped

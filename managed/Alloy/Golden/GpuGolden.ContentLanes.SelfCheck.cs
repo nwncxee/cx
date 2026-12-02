@@ -15,8 +15,8 @@ internal static partial class GpuGolden
     private static void ContentLanesSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
     {
         string src = ShaderSource.Get("cx_conbuf.glsl");
-        int from = src.IndexOf("#define CX_CON_ROWS", StringComparison.Ordinal);
-        const string BlockEnd = "uvec4 uConLanes[]; };\n";
+        int from = src.IndexOf("#define CX_CP_MASK", StringComparison.Ordinal);
+        const string BlockEnd = "uvec4 uConWords[]; };\n";
         int to = src.IndexOf(BlockEnd, StringComparison.Ordinal);
         string on = Function(src, "bool CxCpOn("), value = Function(src, "vec4 CxCp(");
         bool found = from >= 0 && to > from && on.Length > 0 && value.Length > 0;

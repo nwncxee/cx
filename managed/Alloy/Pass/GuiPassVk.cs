@@ -44,11 +44,11 @@ internal static unsafe partial class GuiPassVk
         public int SolveBg = -1;
         /// <summary>Content programs by <see cref="GuiContent.Key"/>; null = no program of its own, said once.</summary>
         public readonly Dictionary<int, GuiContent.VkPair?> Content = new();
-        /// <summary>The records-and-bones storage buffer, the stream vertex and index buffers, and the loose arena.</summary>
+        /// <summary>The records-and-bones storage buffer, the stream vertex and index buffers, and the growable loose arena.</summary>
         public BufferId Recs, Vtx, Idx, Loose;
-        public long RecCap, VtxCap, IdxCap;
-        public byte[] Arena = new byte[LooseCap];
-        public int ArenaUsed;
+        public long RecCap, VtxCap, IdxCap, LooseCap;
+        public byte[] Arena = new byte[LooseInit];
+        public int ArenaUsed, ArenaNeed;
         /// <summary>Alloy's GUI program's block in this flush's arena, -1 until a draw through it stages it.</summary>
         public int GuiBlockAt = -1;
         /// <summary>Where the open render pass's arena bytes start, and the attachment treatment it begins with.</summary>
@@ -70,9 +70,10 @@ internal static unsafe partial class GuiPassVk
         public ImageId StandIn, StandInCube;
         /// <summary>The size this flush's screen layers cover: the present target's, or the image they land in.</summary>
         public int W, H;
-        /// <summary>The content table as a twin reads it, its staging, and the table version it holds.</summary>
+        /// <summary>The content table as a twin reads it, its staging, sent byte size, and the table version it holds.</summary>
         public BufferId ConRows;
         public long ConCap, ConVersion = -1;
+        public int ConSentN;
         public byte[] ConStage = [];
         /// <summary>The engine block in this flush's arena, -1 until a twin stages it.</summary>
         public int EngineAt = -1;
@@ -95,9 +96,9 @@ internal static unsafe partial class GuiPassVk
 
     private static GuiVkState _s = new();
 
-    /// <summary>The loose arena: every bind's block in one flush. Past it the flush refuses (logged) rather than
-    /// reallocating under a list that names the old buffer.</summary>
-    private const int LooseCap = 1 << 20;
+    /// <summary>The loose arena: initial capacity (1 MiB) and runaway sanity ceiling (16 MiB), grown between flushes
+    /// via <see cref="HeldBuffer.Doubled"/> rather than reallocated mid-submit.</summary>
+    private const int LooseInit = 1 << 20, LooseMax = 16 << 20;
 
     /// <summary>The GUI's depth format on Vulkan. GL packs stencil beside it because its captured layers clear
     /// stencil; nothing in the pass tests it, so Vulkan carries depth alone.</summary>
@@ -257,10 +258,9 @@ internal static unsafe partial class GuiPassVk
         s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.None, Wrap.Clamp));
         s.StandIn = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, 1, 1, 1, 1, 1, 1,
                                                  ImageUse.Sampled | ImageUse.CopyDst, "vk gui stand-in"));
-        s.Loose = vk.CreateBuffer(new BufferDesc(LooseCap, BufferUse.Uniform, MemoryKind.Device, "vk gui loose arena"));
         s.StandInCube = vk.CreateImage(new ImageDesc(ImageKind.Cube, Format.Rgba8, 1, 1, 1, 1, 1, 1,
                                                      ImageUse.Sampled | ImageUse.CopyDst, "vk gui stand-in cube"));
-        if (s.Linear.IsNull || s.Nearest.IsNull || s.StandIn.IsNull || s.StandInCube.IsNull || s.Loose.IsNull)
+        if (s.Linear.IsNull || s.Nearest.IsNull || s.StandIn.IsNull || s.StandInCube.IsNull)
         {
             Fail("the Vulkan GUI pass's constant resources were refused (logged above)", log);
             return false;

@@ -19,17 +19,19 @@ internal static unsafe class ContentTable
     /// every lit program bind: nothing else in the lit bracket claims it, and its other tenants rebind it.</summary>
     internal const uint Binding = SsboSlots.Content;
 
-    /// <summary>Rows held at once: content MATERIALS, and the objects whose own uniforms a content pair reads. A retired
-    /// recipe or a released object hands its rows back. Spill is counted and named, never silent.</summary>
-    internal const int MaxRows = 1024;
+    /// <summary>Initial row capacity (64-row bitset multiple), soft limit triggering idle-model eviction, and sanity ceiling.</summary>
+    internal const int InitialRows = 256, SoftRowLimit = 4096, MaxRows = 1 << 20;
+
+    /// <summary>16-byte <c>uConHdr</c> (<c>rowCount, laneBase, 0, 0</c>) leading <c>CxContentBuf</c>, and uvec4 words per row.</summary>
+    internal const int BlockHeaderBytes = 16;
+    private const int RowWords = 3;
 
     /// <summary>Parameter lanes one content pair may take. A float parameter is one uniform component and one lane, so GL's
     /// guaranteed 1024 components per stage are 1024 lanes; a vec4-only pair reaches the guarantee at 256.</summary>
     internal const int ContentLanes = 1024;
 
-    /// <summary>Entries the pool holds across every row (16 MiB): about <see cref="MaxRows"/> rows of
-    /// <see cref="ContentLanes"/> lanes. Spill is counted and named.</summary>
-    internal const int MaxPool = 1 << 20;
+    /// <summary>Sanity ceiling for the lane pool (16M uvec4s = 256 MiB).</summary>
+    internal const int MaxPool = 1 << 24;
 
     /// <summary>Lanes one <c>uvec4</c> of a row's on-mask covers.</summary>
     private const int LanesPerMask = 128;
@@ -75,9 +77,6 @@ internal static unsafe class ContentTable
     /// <summary>Bytes per row header on the GPU.</summary>
     internal static int RowBytes => sizeof(Row);
 
-    /// <summary>Bytes of the header array, which the GPU declares at its full <see cref="MaxRows"/>.</summary>
-    internal static int HeaderBytes => MaxRows * RowBytes;
-
     [DllImport("cxrs")]
     private static extern int cxrs_content_span_of(int lanes);
     [DllImport("cxrs")]
@@ -104,15 +103,23 @@ internal static unsafe class ContentTable
     /// the rest, so no name from a dead device survives as a field nobody remembered to zero.</summary>
     private sealed class TableState : IDisposable
     {
-        public readonly Row[] Rows = new Row[MaxRows];
+        public Row[] Rows = new Row[InitialRows];
         /// <summary>Which recipe owns each row, or -1. A row's palette handles are re-read off it at every
         /// <see cref="Upload"/>: a palette map lands asynchronously, and the registry re-makes a texture under us.</summary>
-        public readonly int[] Owner = new int[MaxRows];
+        public int[] Owner = new int[InitialRows];
         /// <summary>A content row's object (<see cref="DbId.Value"/>), whose own uniforms it carries; 0 for the
         /// material's own row.</summary>
-        public readonly uint[] Obj = new uint[MaxRows];
+        public uint[] Obj = new uint[InitialRows];
         /// <summary>The content layout generation a row's lanes were filled against, -1 = fill it.</summary>
-        public readonly int[] Filled = new int[MaxRows];
+        public int[] Filled = new int[InitialRows];
+        /// <summary>Bitset of allocated rows, lowest-index scan anchor, and O(1) indexes.</summary>
+        public ulong[] LiveBits = new ulong[InitialRows / 64];
+        public int FirstFreeWord;
+        public readonly Dictionary<(int Recipe, uint Obj), int> ByObjRow = new();
+        public readonly Dictionary<uint, int> ObjHead = new();
+        public int[] ObjPrev = new int[InitialRows], ObjNext = new int[InitialRows];
+        public readonly Dictionary<int, int> RecObjHead = new();
+        public int[] RecPrev = new int[InitialRows], RecNext = new int[InitialRows];
         /// <summary>The lane pool: each row's on-mask entries, then its lanes.</summary>
         public PoolEntry[] Pool = new PoolEntry[256];
         /// <summary>Verus-verified span allocator handle in <c>cxrs</c> owning each row's pool range and free list.</summary>
@@ -120,17 +127,24 @@ internal static unsafe class ContentTable
         public long PoolSpilled;
         /// <summary>The materials whose first filled object row has been logged, by lane and by palette map.</summary>
         public readonly HashSet<string> Said = new(StringComparer.Ordinal), SaidPal = new(StringComparer.Ordinal);
-        public int Used, Sized, DirtyLo = int.MaxValue, DirtyHi = -1;
-        public long Uploads, HandleWrites, Spilled, ContentFills;
+        public int Used, Cap = MaxRows, Sized, DirtyLo = int.MaxValue, DirtyHi = -1;
+        public long Uploads, HandleWrites, Spilled, ContentFills, FreeSerial;
         /// <summary>Bumped by every row edit, so a copy of the rows knows when it is stale without comparing them.</summary>
         public long Version;
         /// <summary>Uploads whose dirty span reached past the buffer, and so were HELD rather than dropped.</summary>
         public long Short;
         public ExtenderLog? Log;
+        public int? CapOverride;
+        public long SavedSpilled;
+        public ExtenderLog? SavedLog;
 
         public TableState()
         {
             Array.Fill(Owner, -1);
+            Array.Fill(ObjPrev, -1);
+            Array.Fill(ObjNext, -1);
+            Array.Fill(RecPrev, -1);
+            Array.Fill(RecNext, -1);
             PoolAlloc = cxrs_content_pool_new();
         }
 
@@ -149,10 +163,79 @@ internal static unsafe class ContentTable
     private static TableState _st = new();
     /// <summary>One lock over the rows. A row is written where its RECIPE is interned or its record staged (the
     /// scene feed) and read where the block is uploaded (the Alloy bracket), which are not the same thread; the
-    /// writes are per material and the read walks at most <see cref="MaxRows"/> rows a frame, so neither is hot.</summary>
+    /// writes are per material and the read walks live rows via <see cref="TableState.LiveBits"/>.</summary>
     private static readonly object _lock = new();
 
     internal static void Attach(ExtenderLog log) => _st.Log = log;
+
+    internal static int Used => Volatile.Read(ref _st.Used);
+    internal static int Cap => Volatile.Read(ref _st.Cap);
+    internal static long FreeSerial => Volatile.Read(ref _st.FreeSerial);
+    internal static bool HasRoom => Used < Cap;
+
+    /// <summary>True when fewer than <c>1 / <paramref name="share"/></c> of the soft limit (or pool) remain free,
+    /// triggering idle-model eviction without blocking live allocations.</summary>
+    internal static bool Short(int share)
+    {
+        if (share <= 0) return false;
+        lock (_lock)
+        {
+            TableState s = _st;
+            int lim = s.CapOverride ?? SoftRowLimit;
+            return lim - s.Used < Math.Max(1, lim / share)
+                || MaxPool - s.PoolTop < Math.Max(1, MaxPool / share);
+        }
+    }
+
+    /// <summary>Smaller row cap for self-checks only; restores the live spill count and log on reset.</summary>
+    internal static int? CapOverride
+    {
+        get { lock (_lock) return _st.CapOverride; }
+        set
+        {
+            lock (_lock)
+            {
+                TableState s = _st;
+                if (value.HasValue && !s.CapOverride.HasValue)
+                {
+                    s.SavedSpilled = s.Spilled;
+                    s.SavedLog = s.Log;
+                    s.Log = null;
+                }
+                else if (!value.HasValue && s.CapOverride.HasValue)
+                {
+                    s.Spilled = s.SavedSpilled;
+                    s.Log = s.SavedLog;
+                    s.SavedLog = null;
+                }
+                s.CapOverride = value;
+                s.Cap = value.HasValue ? Math.Clamp(value.Value, 1, MaxRows) : MaxRows;
+                s.FirstFreeWord = 0;
+            }
+        }
+    }
+
+    private static void Link<TKey>(Dictionary<TKey, int> heads, int[] prev, int[] next, TKey key, int row)
+        where TKey : notnull
+    {
+        int head = heads.TryGetValue(key, out int h) ? h : -1;
+        prev[row] = -1;
+        next[row] = head;
+        if (head >= 0) prev[head] = row;
+        heads[key] = row;
+    }
+
+    private static void Unlink<TKey>(Dictionary<TKey, int> heads, int[] prev, int[] next, TKey key, int row)
+        where TKey : notnull
+    {
+        int p = prev[row], n = next[row];
+        if (p >= 0) next[p] = n;
+        else if (n >= 0) heads[key] = n;
+        else heads.Remove(key);
+        if (n >= 0) prev[n] = p;
+        prev[row] = -1;
+        next[row] = -1;
+    }
 
     /// <summary>A content pair's row for recipe <paramref name="recipe"/>'s material, or -1 when the table is full (the
     /// pair then reads every uniform's own default). Its lanes are filled at the next <see cref="Upload"/>.</summary>
@@ -161,52 +244,117 @@ internal static unsafe class ContentTable
         lock (_lock) return AllocLocked(recipe, 0);
     }
 
+    /// <summary>Existing row carrying object <paramref name="obj"/>'s uniforms over <paramref name="recipe"/>, or -1.</summary>
+    internal static int TryObjectRow(int recipe, uint obj)
+    {
+        if (obj == 0) return -1;
+        lock (_lock) return _st.ByObjRow.TryGetValue((recipe, obj), out int found) ? found : -1;
+    }
+
     /// <summary>The row carrying object <paramref name="obj"/>'s own uniforms over recipe <paramref name="recipe"/>'s
-    /// material: found, or made. -1 when the table is full -- the record then keeps the material's row.
-    /// ponytail: a scan of <see cref="MaxRows"/>, only for an object that sets its own uniforms and only when its
-    /// record restages; a (recipe, object) index if such objects ever number in the hundreds.</summary>
+    /// material: found, or made. -1 when the table is full -- the record then keeps the material's row.</summary>
     internal static int ObjectRow(int recipe, uint obj)
     {
         lock (_lock)
         {
             TableState s = _st;
-            for (int r = 0; r < MaxRows; r++)
-                if (s.Owner[r] == recipe && s.Obj[r] == obj) return r;
+            if (obj == 0)
+            {
+                for (int w = 0; w < s.LiveBits.Length; w++)
+                    for (ulong b = s.LiveBits[w]; b != 0; b &= b - 1)
+                    {
+                        int r = (w << 6) + BitOperations.TrailingZeroCount(b);
+                        if (s.Owner[r] == recipe && s.Obj[r] == 0) return r;
+                    }
+                return AllocLocked(recipe, 0);
+            }
+            if (s.ByObjRow.TryGetValue((recipe, obj), out int found)) return found;
             return AllocLocked(recipe, obj);
         }
     }
 
-    private static int AllocLocked(int recipe, uint obj)
+    private static void GrowRowsLocked(TableState s, int target)
     {
-        TableState s = _st;
-        for (int r = 0; r < MaxRows; r++)
+        int cap = Math.Min(MaxRows, Math.Max(s.Rows.Length, (target + 63) & ~63));
+        int oldLen = s.Rows.Length;
+        if (cap <= oldLen) return;
+        Array.Resize(ref s.Rows, cap);
+        Array.Resize(ref s.Owner, cap);
+        Array.Resize(ref s.Obj, cap);
+        Array.Resize(ref s.Filled, cap);
+        Array.Resize(ref s.ObjPrev, cap);
+        Array.Resize(ref s.ObjNext, cap);
+        Array.Resize(ref s.RecPrev, cap);
+        Array.Resize(ref s.RecNext, cap);
+        Array.Resize(ref s.LiveBits, cap >> 6);
+        Array.Fill(s.Owner, -1, oldLen, cap - oldLen);
+        Array.Fill(s.ObjPrev, -1, oldLen, cap - oldLen);
+        Array.Fill(s.ObjNext, -1, oldLen, cap - oldLen);
+        Array.Fill(s.RecPrev, -1, oldLen, cap - oldLen);
+        Array.Fill(s.RecNext, -1, oldLen, cap - oldLen);
+        s.FirstFreeWord = Math.Min(s.FirstFreeWord, oldLen >> 6);
+    }
+
+    private static int TakeFreeLocked(TableState s, int startWord, int maxWord, int recipe, uint obj)
+    {
+        for (int w = startWord; w < maxWord; w++)
         {
-            if (s.Owner[r] >= 0) continue;
+            ulong free = ~s.LiveBits[w];
+            if (free == 0) continue;
+            int r = (w << 6) + BitOperations.TrailingZeroCount(free);
+            if (r >= s.Cap) break;
+            ulong nextBits = s.LiveBits[w] | (1ul << (r & 63));
+            s.LiveBits[w] = nextBits;
+            s.FirstFreeWord = nextBits == ulong.MaxValue ? w + 1 : w;
             s.Owner[r] = recipe;
             s.Obj[r] = obj;
             s.Filled[r] = -1;
             s.Used++;
             s.Rows[r] = default;
+            if (obj != 0)
+            {
+                s.ByObjRow[(recipe, obj)] = r;
+                Link(s.ObjHead, s.ObjPrev, s.ObjNext, obj, r);
+                Link(s.RecObjHead, s.RecPrev, s.RecNext, recipe, r);
+            }
             Touch(r);
             return r;
         }
+        return -1;
+    }
+
+    private static int AllocLocked(int recipe, uint obj)
+    {
+        TableState s = _st;
+        if (s.Used < s.Cap)
+        {
+            int capWords = (s.Cap + 63) >> 6;
+            int hit = TakeFreeLocked(s, s.FirstFreeWord, Math.Min(s.LiveBits.Length, capWords), recipe, obj);
+            if (hit >= 0) return hit;
+            if (s.Rows.Length < s.Cap)
+            {
+                int prevWords = s.LiveBits.Length;
+                GrowRowsLocked(s, Math.Min(s.Cap, s.Rows.Length * 2));
+                hit = TakeFreeLocked(s, prevWords, Math.Min(s.LiveBits.Length, capWords), recipe, obj);
+                if (hit >= 0) return hit;
+            }
+        }
         if (s.Spilled++ == 0)
-            s.Log?.Always($"ContentTable: {MaxRows} rows is the table's whole capacity -- a further content material reads "
+            s.Log?.Always($"ContentTable: {s.Cap} rows is the table's whole capacity -- a further content material reads "
                         + "its uniforms' defaults and no palette maps, and a further object keeps its material's values");
         return -1;
     }
 
     /// <summary>Recipe <paramref name="recipe"/> is going: its row goes back, and so does every object row over it.
-    /// A row another recipe already holds is left alone, because the retire paths may ask twice.
-    /// ponytail: a scan of <see cref="MaxRows"/> per content recipe retired; a per-recipe row list if a module edge shows it.</summary>
+    /// A row another recipe already holds is left alone, because the retire paths may ask twice.</summary>
     internal static void Free(int row, int recipe)
     {
         lock (_lock)
         {
             TableState s = _st;
-            if ((uint)row < MaxRows && s.Owner[row] == recipe) FreeLocked(row);
-            for (int r = 0; r < MaxRows; r++)
-                if (s.Owner[r] == recipe && s.Obj[r] != 0) FreeLocked(r);
+            if (s.Used == 0) return;
+            if ((uint)row < (uint)s.Owner.Length && s.Owner[row] == recipe) FreeLocked(row);
+            while (s.RecObjHead.TryGetValue(recipe, out int r)) FreeLocked(r);
         }
     }
 
@@ -215,8 +363,7 @@ internal static unsafe class ContentTable
     {
         if (obj == 0) return;
         lock (_lock)
-            for (int r = 0; r < MaxRows; r++)
-                if (_st.Owner[r] >= 0 && _st.Obj[r] == obj) FreeLocked(r);
+            while (_st.ObjHead.TryGetValue(obj, out int r)) FreeLocked(r);
     }
 
     /// <summary>Object <paramref name="obj"/>'s uniforms changed: its rows fill again at the next upload.</summary>
@@ -224,18 +371,32 @@ internal static unsafe class ContentTable
     {
         if (obj == 0) return;
         lock (_lock)
-            for (int r = 0; r < MaxRows; r++)
-                if (_st.Owner[r] >= 0 && _st.Obj[r] == obj) _st.Filled[r] = -1;
+        {
+            TableState s = _st;
+            for (int r = s.ObjHead.TryGetValue(obj, out int h) ? h : -1; r >= 0; r = s.ObjNext[r])
+                s.Filled[r] = -1;
+        }
     }
 
     private static void FreeLocked(int row)
     {
         TableState s = _st;
+        if (s.Owner[row] < 0) return;
+        if (s.Obj[row] != 0)
+        {
+            s.ByObjRow.Remove((s.Owner[row], s.Obj[row]));
+            Unlink(s.ObjHead, s.ObjPrev, s.ObjNext, s.Obj[row], row);
+            Unlink(s.RecObjHead, s.RecPrev, s.RecNext, s.Owner[row], row);
+        }
         s.Owner[row] = -1;
         s.Obj[row] = 0;
         s.Used--;
+        int w = row >> 6;
+        s.LiveBits[w] &= ~(1ul << (row & 63));
+        if (w < s.FirstFreeWord) s.FirstFreeWord = w;
         ReleaseSpan(row);
         s.Rows[row] = default;
+        s.FreeSerial++;
         Touch(row);
     }
 
@@ -338,25 +499,27 @@ internal static unsafe class ContentTable
         {
             // a null handle is a GPU fault on AMD's driver, so every empty slot takes a stand-in's instead
             ulong nullH = AlloyRenderer.HandleFor(OwnedTextures.NullTid());
-            for (int r = 0; r < MaxRows; r++)
-            {
-                int owner = s.Owner[r];
-                if (owner < 0) continue;
-                FillIfDue(r, owner);
-                bool moved = false;
-                for (int k = 0; k < PalSlots; k++)
+            for (int w = 0; w < s.LiveBits.Length; w++)
+                for (ulong bits = s.LiveBits[w]; bits != 0; bits &= bits - 1)
                 {
-                    ulong h = DrawRecipe.PalHandle(owner, k);
-                    moved |= SetHandle(r, k, h != 0 ? h : nullH);
+                    int r = (w << 6) + BitOperations.TrailingZeroCount(bits);
+                    int owner = s.Owner[r];
+                    if (owner < 0) continue;
+                    FillIfDue(r, owner);
+                    bool moved = false;
+                    for (int k = 0; k < PalSlots; k++)
+                    {
+                        ulong h = DrawRecipe.PalHandle(owner, k);
+                        moved |= SetHandle(r, k, h != 0 ? h : nullH);
+                    }
+                    if (moved)
+                    {
+                        Touch(r);
+                        if (s.Obj[r] != 0 && DrawRecipe.Mtr(owner) is { } m && s.SaidPal.Add(m.Name))
+                            s.Log?.Always($"ContentTable: row {r} for {m.Name} palette handles texture7..10 = "
+                                        + $"{s.Rows[r].Pal[0]:x} {s.Rows[r].Pal[1]:x} {s.Rows[r].Pal[2]:x} {s.Rows[r].Pal[3]:x} (null stand-in {nullH:x})");
+                    }
                 }
-                if (moved)
-                {
-                    Touch(r);
-                    if (s.Obj[r] != 0 && DrawRecipe.Mtr(owner) is { } m && s.SaidPal.Add(m.Name))
-                        s.Log?.Always($"ContentTable: row {r} for {m.Name} palette handles texture7..10 = "
-                                    + $"{s.Rows[r].Pal[0]:x} {s.Rows[r].Pal[1]:x} {s.Rows[r].Pal[2]:x} {s.Rows[r].Pal[3]:x} (null stand-in {nullH:x})");
-                }
-            }
         }
         s.DirtyLo = int.MaxValue; s.DirtyHi = -1;   // the Vulkan frame takes the rows through Snapshot
     }
@@ -366,8 +529,16 @@ internal static unsafe class ContentTable
     internal static void FillDue()
     {
         lock (_lock)
-            for (int r = 0; r < MaxRows; r++)
-                if (_st.Owner[r] >= 0) FillIfDue(r, _st.Owner[r]);
+        {
+            TableState s = _st;
+            if (s.Used == 0) return;
+            for (int w = 0; w < s.LiveBits.Length; w++)
+                for (ulong bits = s.LiveBits[w]; bits != 0; bits &= bits - 1)
+                {
+                    int r = (w << 6) + BitOperations.TrailingZeroCount(bits);
+                    if (s.Owner[r] >= 0) FillIfDue(r, s.Owner[r]);
+                }
+        }
     }
 
     /// <summary>Row <paramref name="r"/>'s lanes, when they are older than its pair's layout. An owner past the recipe
@@ -386,16 +557,38 @@ internal static unsafe class ContentTable
 
     internal static long Version => Volatile.Read(ref _st.Version);
 
-    /// <summary>The GPU block -- every row header, then the lane pool (one zero entry when empty, so the runtime array
-    /// is never zero-length) -- copied into <paramref name="into"/> (grown to fit); its byte length. Handles are GL's.</summary>
-    internal static int Snapshot(ref byte[] into)
+    private static int LiveRowExtentLocked(TableState s)
+    {
+        if (s.Used == 0) return 0;
+        for (int w = s.LiveBits.Length - 1; w >= 0; w--)
+        {
+            ulong bits = s.LiveBits[w];
+            if (bits != 0) return (w << 6) + (64 - BitOperations.LeadingZeroCount(bits));
+        }
+        return 0;
+    }
+
+    /// <summary>The GPU block: 16-byte <c>uConHdr</c> (<c>rowCount, rowCount * 3, 0, 0</c>), the live prefix of row
+    /// headers, and the lane pool (one zero entry when empty). Copied into <paramref name="into"/>; returns byte length.</summary>
+    internal static int Snapshot(ref byte[] into) => Snapshot(ref into, out _);
+
+    /// <inheritdoc cref="Snapshot(ref byte[])"/>
+    internal static int Snapshot(ref byte[] into, out int rowCount)
     {
         lock (_lock)
         {
-            int pool = Math.Max(_st.PoolTop, 1), n = HeaderBytes + pool * sizeof(PoolEntry);
+            rowCount = LiveRowExtentLocked(_st);
+            int pool = Math.Max(_st.PoolTop, 1);
+            int rowBytes = rowCount * RowBytes;
+            int n = BlockHeaderBytes + rowBytes + pool * sizeof(PoolEntry);
             if (into.Length < n) into = new byte[Math.Max(n, 2 * into.Length)];
-            MemoryMarshal.AsBytes(_st.Rows.AsSpan()).CopyTo(into);
-            Span<byte> lanes = into.AsSpan(HeaderBytes, pool * sizeof(PoolEntry));
+            PoolEntry hdr = default;
+            hdr[0] = (uint)rowCount;
+            hdr[1] = (uint)(rowCount * RowWords);
+            MemoryMarshal.Write(into.AsSpan(0, BlockHeaderBytes), in hdr);
+            if (rowCount > 0)
+                MemoryMarshal.AsBytes(_st.Rows.AsSpan(0, rowCount)).CopyTo(into.AsSpan(BlockHeaderBytes, rowBytes));
+            Span<byte> lanes = into.AsSpan(BlockHeaderBytes + rowBytes, pool * sizeof(PoolEntry));
             if (_st.PoolTop == 0) lanes.Clear();
             else MemoryMarshal.AsBytes(_st.Pool.AsSpan(0, _st.PoolTop)).CopyTo(lanes);
             return n;
@@ -407,44 +600,41 @@ internal static unsafe class ContentTable
     internal static void ContextLost()
     {
         _st.Sized = 0;
-        _st.DirtyLo = 0; _st.DirtyHi = MaxRows - 1;
+        _st.DirtyLo = 0; _st.DirtyHi = Math.Max(0, _st.Rows.Length - 1);
     }
 
     /// <summary>Row <paramref name="row"/> as it stands, for the self-check and the live verifier.</summary>
-    internal static Row RowAt(int row) => (uint)row < MaxRows ? _st.Rows[row] : default;
+    internal static Row RowAt(int row) => (uint)row < (uint)_st.Rows.Length ? _st.Rows[row] : default;
 
     /// <summary>Row <paramref name="row"/>'s lane <paramref name="lane"/> and whether its material states it.</summary>
     internal static (bool On, Vector4 Value) LaneAt(int row, int lane)
     {
-        if ((uint)row >= MaxRows || (uint)lane >= _st.Rows[row].CpN) return (false, default);
+        if ((uint)row >= (uint)_st.Rows.Length || (uint)lane >= _st.Rows[row].CpN) return (false, default);
         bool on = (MaskWord(_st.Pool.AsSpan((int)_st.Rows[row].CpAt), lane) & MaskBit(lane)) != 0;
         return (on, MemoryMarshal.Cast<PoolEntry, Vector4>(_st.Pool.AsSpan())[(int)_st.Rows[row].CpLanes + lane]);
     }
 
     internal static string Note()
         => _st.Used == 0 && _st.Uploads == 0 ? ""
-         : $"contenttable: {_st.Used} rows, {_st.Uploads} uploads, {_st.HandleWrites} handle writes, {_st.ContentFills} content fills"
+         : $"contenttable: {_st.Used}/{_st.Rows.Length} rows, {_st.Uploads} uploads, {_st.HandleWrites} handle writes, {_st.ContentFills} content fills"
          + $", {_st.PoolTop} pool entries"
-         + (_st.Spilled == 0 ? "" : $", {_st.Spilled} SPILLED past {MaxRows}")
+         + (_st.Spilled == 0 ? "" : $", {_st.Spilled} SPILLED past {_st.Cap}")
          + (_st.PoolSpilled == 0 ? "" : $", {_st.PoolSpilled} SPILLED past the {MaxPool}-entry pool")
          + (_st.Short == 0 ? "" : $", {_st.Short} upload(s) HELD past the buffer's end");
 
     /// <summary>Off-device: the row layout against the GLSL declaration text, and the allocation contract. Oracle:
-    /// <c>cx_conbuf.glsl</c>'s own <c>CxConRow</c> declaration, its binding and lane count -- a second artifact rather
+    /// <c>cx_conbuf.glsl</c>'s own declaration, its binding and lane count -- a second artifact rather
     /// than a restatement -- plus hand-written values through a row.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
         string src = ShaderSource.Get("cx_conbuf.glsl");
-        check.Expect(src.Contains("struct CxConRow { uvec4 pal01; uvec4 pal23; uvec4 cp; };"),
-          "cx_conbuf.glsl does not declare the row header this stages (two palette uvec4s, then cp)");
-        check.Expect(src.Contains($"#define CX_CON_ROWS {MaxRows}") && src.Contains("CxConRow uConTab[CX_CON_ROWS]; uvec4 uConLanes[];"),
-          $"the GLSL's header array is not {MaxRows} rows followed by the lane pool");
-        check.Expect(src.Contains($"#define CX_CP_MASK {LanesPerMask}"), $"the GLSL's on-mask does not cover {LanesPerMask} lanes an entry");
-        check.Expect(src.Contains($"layout(std430, binding = {Binding}) readonly buffer CxContentBuf"),
+        check.Expect(src.Contains($"#define CX_CP_MASK {LanesPerMask}") && src.Contains($"#define CX_CON_ROW_WORDS {RowWords}"),
+          $"cx_conbuf.glsl does not declare CX_CP_MASK {LanesPerMask} and CX_CON_ROW_WORDS {RowWords}");
+        check.Expect(src.Contains($"layout(std430, binding = {Binding}) readonly buffer CxContentBuf {{ uvec4 uConHdr; uvec4 uConWords[]; }};"),
           $"cx_conbuf.glsl does not declare CxContentBuf at binding {Binding}");
-        // std430 over that member list, counted by hand: three 16-byte members
-        check.Expect(RowBytes == 3 * 16
+        // std430 over RowWords uvec4s: three 16-byte members
+        check.Expect(RowBytes == RowWords * 16 && BlockHeaderBytes == sizeof(PoolEntry)
                      && Marshal.OffsetOf<Row>(nameof(Row.Pal)) == 0 && Marshal.OffsetOf<Row>(nameof(Row.CpAt)) == 32
                      && Marshal.OffsetOf<Row>(nameof(Row.CpN)) == 36 && Marshal.OffsetOf<Row>(nameof(Row.CpLanes)) == 40,
           $"the row is {RowBytes} bytes, or a member is not where std430 puts it (pal 0, cp.x 32, cp.y 36, cp.z 40)");
@@ -476,9 +666,65 @@ internal static unsafe class ContentTable
           "a freed row was not cleared, its object row outlived the recipe, or the row did not come back to the next ask");
         Free(row, int.MaxValue);
         PoolSelfCheck(check);
-        log.Info(check.Ok ? $"ContentTable.SelfCheck: passed ({MaxRows} rows of {RowBytes} bytes at binding {Binding})"
+        TableScaleSelfCheck(check);
+        log.Info(check.Ok ? $"ContentTable.SelfCheck: passed ({InitialRows}..{MaxRows} rows of {RowBytes} bytes at binding {Binding})"
                           : "ContentTable.SelfCheck: FAILED");
         return check.Ok;
+    }
+
+    /// <summary>Dynamic row growth from <see cref="InitialRows"/> past 8192, snapshot header/prefix packing,
+    /// orphan cleanup on <c>Free(-1, recipe)</c>, <see cref="TouchObject"/>, and <see cref="Short"/> pressure.
+    /// Oracle: hand-computed counts, offsets, and row ranges.</summary>
+    private static void TableScaleSelfCheck(Checker check)
+    {
+        lock (_lock)
+        {
+            TableState live = _st;
+            _st = new TableState();
+            try
+            {
+                check.Expect(InitialRows % 64 == 0 && SoftRowLimit < MaxRows, "row sizes align to 64-bit LiveBits words");
+                const int Recipe = 42, Count = 9000;
+                long serial0 = FreeSerial;
+                for (int k = 0; k < Count; k++)
+                {
+                    int r = ObjectRow(Recipe, (uint)(k + 1));
+                    check.Expect(r == k, $"row {k} landed at {r}");
+                    if (r != k) break;
+                }
+                check.Expect(Used == Count && _st.Rows.Length >= Count && HasRoom,
+                             $"table grew from {InitialRows} to {_st.Rows.Length} holding {Used} rows");
+
+                byte[] snap = [];
+                int snapBytes = Snapshot(ref snap, out int rowCount);
+                ReadOnlySpan<uint> hdr = MemoryMarshal.Cast<byte, uint>(snap.AsSpan(0, BlockHeaderBytes));
+                check.Expect(rowCount == Count && hdr[0] == Count && hdr[1] == Count * RowWords
+                             && snapBytes == BlockHeaderBytes + Count * RowBytes + sizeof(PoolEntry),
+                             $"snapshot header/length mismatched on grown table ({rowCount}, {snapBytes})");
+
+                _st.Filled[10] = 5;
+                _st.Filled[8500] = 5;
+                TouchObject(8501u);
+                check.Expect(_st.Filled[8500] == -1 && _st.Filled[10] == 5,
+                             "TouchObject did not invalidate only the target object's row past 8192");
+
+                // Simulate a recipe whose material row spilled (-1) yet owns object rows past 8192.
+                Free(-1, Recipe);
+                check.Expect(Used == 0 && _st.Owner[8999] == -1 && FreeSerial == serial0 + Count,
+                             "Free(-1, recipe) did not release all object rows owned by a spilled material recipe");
+
+                CapOverride = 16;
+                for (int k = 0; k < 15; k++) Alloc(Recipe);
+                check.Expect(!Short(16), "Short(16) fired while 1 of 16 rows stayed free");
+                int last = Alloc(Recipe);
+                check.Expect(Short(16) && !HasRoom, "Short(16) did not fire on a full 16-row table");
+                Free(last, Recipe);
+                check.Expect(!Short(16) && HasRoom, "Short(16) did not clear after freeing a row");
+                Free(-1, Recipe);
+                CapOverride = null;
+            }
+            finally { _st.Dispose(); _st = live; }
+        }
     }
 
     /// <summary>The pool's books on a table of their own, so a session's rows are not in the sums; the swap needs no frame
@@ -520,14 +766,22 @@ internal static unsafe class ContentTable
                 ReleaseSpan(4);
                 ReleaseSpan(3);
 
-                byte[] into = new byte[49152 + 16];
-                check.Expect(Snapshot(ref into) == 49152 + 16 && into.Length == 49152 + 16,
-                             "an empty table is not its 1024 headers and one zero entry, in the buffer it was given");
-                check.Expect(TakeSpan(0, 82), "a span was refused on an empty pool");
+                byte[] into = new byte[32];
+                check.Expect(Snapshot(ref into, out int emptyRows) == 32 && emptyRows == 0 && into.Length == 32,
+                             "an empty table is not its 16-byte header and one zero entry, in the buffer it was given");
+                ReadOnlySpan<uint> emptyHdr = MemoryMarshal.Cast<byte, uint>(into.AsSpan(0, BlockHeaderBytes));
+                check.Expect(emptyHdr[0] == 0 && emptyHdr[1] == 0, "empty snapshot header is not zeroed");
+
+                int r0 = Alloc(1);
+                check.Expect(r0 == 0 && TakeSpan(r0, 82), "a span was refused on an empty pool");
                 s.Pool[1][0] = BitConverter.SingleToUInt32Bits(1f);
-                check.Expect(Snapshot(ref into) == 49152 + 82 * 16 && into.Length >= 2 * (49152 + 16),
+                check.Expect(Snapshot(ref into, out int oneRow) == BlockHeaderBytes + RowBytes + 82 * 16 && oneRow == 1 && into.Length >= 64,
                              $"a pool that outgrew the copy took {into.Length} bytes, which grows again at the next row");
-                check.Expect(MemoryMarshal.Read<float>(into.AsSpan(49152 + 16)) == 1f, "the copy's lanes do not follow the 1024 headers");
+                ReadOnlySpan<uint> oneHdr = MemoryMarshal.Cast<byte, uint>(into.AsSpan(0, BlockHeaderBytes));
+                check.Expect(oneHdr[0] == 1 && oneHdr[1] == RowWords, "single-row snapshot header is not (1, 3)");
+                check.Expect(MemoryMarshal.Read<float>(into.AsSpan(BlockHeaderBytes + RowBytes + 16)) == 1f,
+                             "the copy's lanes do not follow the header and the 1 live row");
+                Free(r0, 1);
 
                 cxrs_content_pool_freeze_limit(s.PoolAlloc);
                 s.Rows[6].CpN = 3;

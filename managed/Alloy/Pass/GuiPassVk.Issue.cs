@@ -38,10 +38,14 @@ internal static unsafe partial class GuiPassVk
         GuiVkState s = _s;
         long rec = (long)GuiCapture.DrawN * GuiCapture.RecFloats * sizeof(float);
         long bones = (long)GuiCapture.SkinN * GuiCapture.BoneFloats * sizeof(float);
+        long looseNeed = Math.Min(LooseMax, Math.Max(LooseInit, Math.Max((long)s.ArenaNeed, (long)(GuiCapture.Con.N + GuiCapture.LayerN + 4) * 512)));
         // the whole-word lengths the uploads below write, not the staged counts: a recorded update is words
-        return Grow(vk, ref s.Recs, ref s.RecCap, Math.Max(rec + bones, 64), BufferUse.Storage, "vk gui records", log)
+        bool ok = Grow(vk, ref s.Recs, ref s.RecCap, Math.Max(rec + bones, 64), BufferUse.Storage, "vk gui records", log)
             && Grow(vk, ref s.Vtx, ref s.VtxCap, Math.Max(VtxBytes, 64), BufferUse.Vertex, "vk gui stream vertices", log)
-            && Grow(vk, ref s.Idx, ref s.IdxCap, Math.Max(IdxBytes, 64), BufferUse.Index, "vk gui stream indices", log);
+            && Grow(vk, ref s.Idx, ref s.IdxCap, Math.Max(IdxBytes, 64), BufferUse.Index, "vk gui stream indices", log)
+            && Grow(vk, ref s.Loose, ref s.LooseCap, looseNeed, BufferUse.Uniform, "vk gui loose arena", log);
+        if (ok && s.Arena.Length < s.LooseCap) s.Arena = new byte[(int)s.LooseCap];
+        return ok;
     }
 
     /// <summary>The stream vertex and index bytes this flush uploads, each rounded up to a whole word.</summary>
@@ -226,7 +230,7 @@ internal static unsafe partial class GuiPassVk
         if (!pass.Open) return;
         GuiVkState s = _s;
         int len = (s.ArenaUsed - s.Arena0 + 3) & ~3;
-        if (len > 0) cl.UpdateBuffer(s.Loose, s.Arena0, s.Arena.AsSpan(s.Arena0, Math.Min(len, LooseCap - s.Arena0)));
+        if (len > 0) cl.UpdateBuffer(s.Loose, s.Arena0, s.Arena.AsSpan(s.Arena0, Math.Min(len, s.Arena.Length - s.Arena0)));
         Span<ColorAttachment> colors = stackalloc ColorAttachment[1];
         Vector4 clear = s.ClearColour ? s.Clear : default;
         colors[0] = new ColorAttachment(pass.Colour, 0, 0, s.ClearColour ? LoadOp.Clear : LoadOp.Load, StoreOp.Store, clear);

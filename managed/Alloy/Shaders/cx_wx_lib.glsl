@@ -5,6 +5,7 @@
 #include "cx_wx_map.glsl"
 #include "cx_wx_edge.glsl"
 #include "cx_wx_look.glsl"
+#include "cx_wx_snow.glsl"
 // ---- #617/#618/#619: weather on surfaces --------------------------------------------------------
 uniform vec4 uWeather;         // x wetness, y snow, z puddle fill (all 0..1), w = /weather viz
 uniform vec4 uWeatherLook;     // x wet darkening, y snow albedo, z puddle edge, w the film alpha at its glossiest
@@ -13,9 +14,6 @@ uniform vec4 uWeatherLook;     // x wet darkening, y snow albedo, z puddle edge,
 uniform vec4 uSnowLook;        // x sparkle, y mound relief, z drift against walls, w = cos(steepest slope snow holds to)
 uniform vec4 uSnowLight;       // x scatter wrap, y sky in the shade, z drift width in cover uv, w ground variation
 uniform vec4 uSnowPom;         // x relief height in metres (0 = off), y march steps, z = 1 when tileset parts take no cover
-
-uniform sampler2D uCoverEsm;   // the filtered cover map (Weather.Esm), on the snapshot-depth unit
-uniform vec4 uCoverEsmP;       // x = the variance floor in depth units squared, y = height bias in depth units, z = 1 when the map is bound
 // R5, the realism terms the splice reads: x = run-off down walls and the band at their foot,
 // y = the puddle shoreline's rim; zw = the footprint clock and refill rate (cx_wx_track).
 uniform vec4 uWxRun;
@@ -46,26 +44,7 @@ const float CX_WX_PORO_ROUGH = 0.85;
 
 float CxWeatherExposure(vec3 worldPos, vec3 N)
 {
-    if (uCoverVp[3][3] == 0.0) return 1.0;
-    vec4 clip = uCoverVp * vec4(worldPos + N * 0.15, 1.0);
-    vec3 ndc = clip.xyz / clip.w;
-    if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return 1.0;
-    vec2 uv = ndc.xy * 0.5 + 0.5;
-    float ref = ndc.z * 0.5 + 0.5;
-    // the filtered map: one fetch of the two moments, Chebyshev's bound on how much of the kernel
-    // stands above this point -- a ramp as wide as the feather whatever the roof's height. Under the
-    // OIT accumulate the unit holds the opaque depth instead, and a blended part takes the hard compare.
-    if (uCoverEsmP.z > 0.5 && uOit == 0)
-    {
-        vec2 m = texture(uCoverEsm, uv).rg;
-        float dd = ref - uCoverEsmP.y - m.x;
-        if (dd <= 0.0) return 1.0;
-        float var = max(m.y - m.x * m.x, uCoverEsmP.x);
-        // the bleed cut: a roof's own texels, all at one depth, must read 0 under it and not the
-        // floor's share; the ramp keeps its width
-        return smoothstep(0.2, 1.0, var / (var + dd * dd));
-    }
-    return texture(uSunShadow, vec4(uv, uCoverLayer.x, ref - 0.0015));
+    return CxSnowOpen(worldPos, N, 1.0, uCoverEsmP.z > 0.5 && uOit == 0);
 }
 
 float CxWeatherHollow(vec3 worldPos)
@@ -106,6 +85,6 @@ vec4 CxWxNoise(vec2 worldXY, float lod) { return textureLod(uWxNoise, worldXY / 
 // the drift banked against the wall (from the shelter cache, interpolated by the caller along the ray).
 float CxSnowHeight(vec4 nz, float vary, float pile)
 {
-    float m = nz.w * (1.0 - vary * smoothstep(0.35, 0.7, nz.z) * 0.6);
-    return clamp(m * 0.7 + pile * 0.6, 0.0, 1.0);
+    float m = nz.w * (1.0 - vary * smoothstep(0.35, 0.75, nz.z) * 0.55);
+    return clamp(m * 0.72 + pile * 0.58, 0.0, 1.0);
 }

@@ -86,17 +86,23 @@ public sealed unsafe partial class AlloyRenderer
     /// O(live) integer passes -- cheap enough to re-run after an incremental enrolment too.</summary>
     private static void RebuildOrder()
     {
+        int featCount = Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount);
+        int featCeiling = featCount - 1;
+        int featPrimKeys = featCount * PrimTypes;
+        if (_featSort.Count.Length < featPrimKeys)
+            _featSort.Count = new int[Math.Max(featPrimKeys, _featSort.Count.Length * 2)];
+        int[] featPrimCount = _featSort.Count;
         _litCount = 0; _skinCount = 0;
         Array.Clear(_sortCount, 0, MaxVdos * 4);
         Array.Clear(_texSortCount, 0, MaxMats);
-        Array.Clear(_featPrimCount);
+        Array.Clear(featPrimCount, 0, featPrimKeys);
         Array.Clear(_clsCount); Array.Clear(_clsStart); Array.Clear(_clsEnd);
         for (int i = 0; i < _ownCount; i++)
         {
             if (_oTri[i] == IntPtr.Zero) continue;
             _sortCount[SortKey(i)]++;
             _texSortCount[_oTexKey[i]]++;
-            _featPrimCount[FeatPrimKey(i)]++;
+            featPrimCount[FeatPrimKey(i, featCeiling)]++;
             _clsCount[_oCls[i]]++;
             if (_oLit[i]) _litCount++;
             if (DbSlot(i) && (DrawRecipe.Flags(_oDbRecipe[i]) & RecipeFlag.Skinned) != 0)
@@ -113,8 +119,8 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < _ownCount; i++) if (_oTri[i] != IntPtr.Zero) _orderTmp[_texSortCount[_oTexKey[i]]++] = i;
         int live = at;
         at = 0;
-        for (int k = 0; k < FeatPrimKeys; k++) { int n = _featPrimCount[k]; _featPrimCount[k] = at; at += n; }
-        for (int k = 0; k < live; k++) { int i = _orderTmp[k]; _order[_featPrimCount[FeatPrimKey(i)]++] = i; }
+        for (int k = 0; k < featPrimKeys; k++) { int n = featPrimCount[k]; featPrimCount[k] = at; at += n; }
+        for (int k = 0; k < live; k++) { int i = _orderTmp[k]; _order[featPrimCount[FeatPrimKey(i, featCeiling)]++] = i; }
         at = 0;
         for (int k = 0; k < MaxVdos * 4; k++) { int n = _sortCount[k]; _sortCount[k] = at; at += n; }
         for (int k = 0; k < live; k++) { int i = _order[k]; _orderTmp[_sortCount[SortKey(i)]++] = i; }
@@ -141,8 +147,8 @@ public sealed unsafe partial class AlloyRenderer
     /// (<see cref="ShaderFeatures.WithPose"/>). A fresh tenant is unposed at enrollment (its bone slot lands
     /// on the first pose after), so a skinmesh sorts under its content feature until the next enrollment --
     /// one extra cut, briefly.</summary>
-    private static int FeatPrimKey(int i)
-        => FeatPrimKeyOf(ShaderFeatures.WithPose((int)_oFeat[i * 4], _oBone[i] >= 0), _oPrim[i]);
+    private static int FeatPrimKey(int i, int featCeiling)
+        => FeatPrimKeyOf(ShaderFeatures.WithPose((int)_oFeat[i * 4], _oBone[i] >= 0), _oPrim[i], featCeiling);
 
     /// <summary>Mask bit of map slot <paramref name="s"/>: its index, except for the AO slot -- see
     /// <see cref="AoBit"/> for why that one is out of line.</summary>

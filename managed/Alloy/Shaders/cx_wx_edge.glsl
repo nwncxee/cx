@@ -32,31 +32,40 @@ const int CX_WX_EDGE_TAPS = 12;
 /// in zw). Baked once per cover bake; uWxCache = 1 while it belongs to the bound cover view.
 layout(binding = 23) uniform sampler2D uWxShelter;
 uniform float uWxCache;
-/// Up-facing enough to read the cache: the bake treats every top surface as level, so a slope keeps the
-/// live disk and its rise-over-the-kernel lift.
+/// Up-facing enough for rain to read the cache: the bake treats every top surface as level, so a slope keeps the
+/// live disk and its rise-over-the-kernel lift. Snow reads the bimodal snow field directly across all slopes.
 const float CX_WX_TOP_UP = 0.9;
+/// Bimodal snow shelter field (Weather.Esm), on the snapshot-depth unit (14):
+///   .x = d_top, .y = d_bot, .z = f_open (0..1).
+/// uCoverEsmP: x = softZ (depth units), y = baseLift (depth units), z = 1 when bound & valid, w = slopeLift (depth units).
+uniform sampler2D uCoverEsm;
+uniform vec4 uCoverEsmP;
 
 /// How open to the rain this point is: 1 out in the open, 0 well under a roof, a ragged world-space ramp
 /// between. A Vogel disk of hardware depth compares over a radius in METRES, so the fraction of the
 /// kernel that is open IS the soft strip wind-driven rain and splash-back leave under an eave -- the same
 /// taps buy the edge and the falloff, and the ramp's width does not depend on how high the roof is.
-/// The disk is rotated by a WORLD-space hash: stable under the camera, where a per-pixel rotation is
-/// grain only TAA hides. <paramref name="fallback"/> is what a point outside the cover view's window
-/// reads -- the coarse answer its caller has out there.
+/// The disk is rotated by smooth world-space noise (<c>CxWxEdgeAngle</c>): continuous everywhere so high-contrast
+/// snow edges never tile into cell squares, and world-locked so it never crawls with the camera.
+/// <paramref name="fallback"/> is what a point outside the cover view's window reads -- the coarse answer its
+/// caller has out there.
 float CxWetOpen(vec3 worldPos, vec3 N, float fallback)
 {
     if (uCoverVp[3][3] == 0.0 || uWxEdge.x <= 0.0) return 1.0;
-    // the kernel spans a real distance ACROSS the surface, so a tap on a bank stands above the centre and
-    // the point shelters itself unless it is lifted by the slope's own rise over the kernel
+    // On ground slopes lift vertically by the bank rise over the kernel without shifting horizontally (avoiding
+    // a spatial jump against uWxShelter); on near-vertical walls push outward along N so the wall does not shelter itself.
     float slope = sqrt(max(1.0 - N.z * N.z, 0.0));
-    vec4 clip = uCoverVp * vec4(worldPos + N * (CX_WX_EDGE_BIAS_M + uWxEdge.y * slope), 1.0);
+    float ground = smoothstep(0.15, 0.55, N.z);
+    float outN = CX_WX_EDGE_BIAS_M * (1.0 - N.z) + uWxEdge.y * (1.0 - ground);
+    float rise = uWxEdge.y * slope * ground / max(N.z, 0.5);
+    vec4 clip = uCoverVp * vec4(worldPos + vec3(N.xy * outN, CX_WX_EDGE_BIAS_M * N.z + rise), 1.0);
     vec3 ndc = clip.xyz / clip.w;
     if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return fallback;
     vec2 uv = ndc.xy * 0.5 + 0.5;
     float ref = ndc.z * 0.5 + 0.5 - CX_WX_EDGE_EPS;
     float r = uWxEdge.y * uWxEdge.x;
     int taps = clamp(int(uWxEdge.w), 1, CX_WX_EDGE_TAPS);
-    float a0 = CxWxEdgeHash(floor(worldPos.xy * CX_WX_EDGE_CELL)) * 6.2831853;
+    float a0 = CxWxEdgeAngle(worldPos.xy);
     float open = 0.0;
     for (int i = 0; i < taps; i++)
     {
@@ -101,5 +110,90 @@ vec3 CxWxDriftAt(vec3 worldPos)
     vec3 ndc = clip.xyz / clip.w;
     if (any(greaterThan(abs(ndc.xy), vec2(1.0)))) return vec3(0.0);
     return textureLod(uWxShelter, ndc.xy * 0.5 + 0.5, 0.0).yzw;
+}
+
+/// Evaluates one bimodal texel <c>(d_top, d_bot, f_open)</c> at compare depth <c>ref</c>.
+float CxSnowFieldEval(vec4 q, float ref, float softZ)
+{
+    float belowTop = smoothstep(q.x - softZ, q.x + softZ, ref);
+    float belowBot = smoothstep(q.y - softZ, q.y + softZ, ref);
+    return mix(mix(1.0, q.z, belowTop), 0.0, belowBot);
+}
+
+/// Smoothly filtered snow shelter (x) plus C1-continuous drift mound bank (y) and outward cover-uv
+/// drift direction (zw) evaluated solely from the separable bimodal snow field. Eliminates raw cover-texel
+/// cliffs under overhangs, walls, and canopies.
+vec4 CxSnowFieldSample(vec3 worldPos, vec3 N, float fallback, bool useField, bool wantDrift)
+{
+    if (uCoverVp[3][3] == 0.0) return vec4(1.0, 0.0, 0.0, 0.0);
+    if (!useField || uCoverEsmP.z < 0.5) return vec4(CxWetOpenFast(worldPos, N, fallback), 0.0, 0.0, 0.0);
+    vec4 clip = uCoverVp * vec4(worldPos, 1.0);
+    vec3 ndc = clip.xyz / clip.w;
+    if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return vec4(fallback, 0.0, 0.0, 0.0);
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    float slope = sqrt(max(1.0 - N.z * N.z, 0.0));
+    float ground = smoothstep(0.15, 0.55, N.z);
+    float slopeLift = uCoverEsmP.w * slope * ground / max(N.z, 0.5);
+    float wallOut = 0.25 * (1.0 - ground);
+    if (wallOut > 0.01)
+    {
+        vec4 cWall = uCoverVp * vec4(worldPos + vec3(N.xy * wallOut, 0.0), 1.0);
+        uv = clamp((cWall.xy / cWall.w) * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+    }
+    float ref = ndc.z * 0.5 + 0.5 - uCoverEsmP.y - slopeLift;
+    float softZ = max(uCoverEsmP.x, 1e-5);
+    ivec2 sz = textureSize(uCoverEsm, 0);
+    vec2 fc = uv * vec2(sz) - 0.5;
+    ivec2 i0 = ivec2(floor(fc));
+    vec2 f = fc - vec2(i0);
+    float o00 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0, ivec2(0), sz - 1), 0), ref, softZ);
+    float o10 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 0), ivec2(0), sz - 1), 0), ref, softZ);
+    float o01 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, 1), ivec2(0), sz - 1), 0), ref, softZ);
+    float o11 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 1), ivec2(0), sz - 1), 0), ref, softZ);
+    float raw = mix(mix(o00, o10, f.x), mix(o01, o11, f.x), f.y);
+    if (raw <= 0.005) return vec4(0.0);
+    if (raw >= 0.99) return vec4(1.0, 0.0, 0.0, 0.0);
+    float macro = CxWxEdgeNoise(worldPos.xy * 0.45) - 0.5;
+    float drifted = clamp(raw + macro * uWxEdge.z * 0.35 * 4.0 * raw * (1.0 - raw), 0.0, 1.0);
+    float open = smoothstep(0.04, 0.85, drifted);
+    float bank = wantDrift ? smoothstep(0.22, 0.62, raw) * smoothstep(0.99, 0.62, raw) : 0.0;
+    vec2 dir = vec2(0.0);
+    if (bank > 0.005)
+    {
+        float om10 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(-1, 0), ivec2(0), sz - 1), 0), ref, softZ);
+        float op20 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(2, 0), ivec2(0), sz - 1), 0), ref, softZ);
+        float om11 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(-1, 1), ivec2(0), sz - 1), 0), ref, softZ);
+        float op21 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(2, 1), ivec2(0), sz - 1), 0), ref, softZ);
+        float o0m1 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, -1), ivec2(0), sz - 1), 0), ref, softZ);
+        float o1m1 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, -1), ivec2(0), sz - 1), 0), ref, softZ);
+        float o0p2 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(0, 2), ivec2(0), sz - 1), 0), ref, softZ);
+        float o1p2 = CxSnowFieldEval(texelFetch(uCoverEsm, clamp(i0 + ivec2(1, 2), ivec2(0), sz - 1), 0), ref, softZ);
+        float gx00 = 0.5 * (o10 - om10), gx10 = 0.5 * (op20 - o00);
+        float gx01 = 0.5 * (o11 - om11), gx11 = 0.5 * (op21 - o01);
+        float gy00 = 0.5 * (o01 - o0m1), gy10 = 0.5 * (o11 - o1m1);
+        float gy01 = 0.5 * (o0p2 - o00), gy11 = 0.5 * (o1p2 - o10);
+        dir = -vec2(mix(mix(gx00, gx10, f.x), mix(gx01, gx11, f.x), f.y),
+                    mix(mix(gy00, gy10, f.x), mix(gy01, gy11, f.x), f.y));
+    }
+    return vec4(open, bank, dir);
+}
+
+/// Smoothly filtered snow shelter 0..1 from the separable bimodal snow field.
+float CxSnowOpen(vec3 worldPos, vec3 N, float fallback, bool useField)
+{
+    return CxSnowFieldSample(worldPos, N, fallback, useField, false).x;
+}
+
+/// Shelter openness (x) and cached wall drift (yzw) in one cover projection and one uWxShelter fetch when
+/// this fragment is the top surface; runs the live disk on slopes/eaves and fetches drift only when exposed
+/// and drift is enabled.
+vec4 CxWxOpenDrift(vec3 worldPos, vec3 N, float fallback, bool wantDrift)
+{
+    vec2 uv;
+    if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0);
+    float open = CxWetOpen(worldPos, N, fallback);
+    // Only read cached wall drift when this fragment IS the top cover surface (never an overhead roof/leaf's texel).
+    vec3 drift = wantDrift && N.z >= 0.75 && open > 0.25 && CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0);
+    return vec4(open, drift);
 }
 #endif

@@ -24,6 +24,20 @@ float CxDepth(vec2 uv)
     return texelFetch(uCoverDepth, clamp(ivec2(uv * vec2(s)), ivec2(0), s - 1), 0).r;
 }
 
+/// Hardware-equivalent 2x2 bilinear depth compare on plain uCoverDepth: 1 where the cover surface is at or
+/// below ref (open), 0 where a roof or higher wall stands above ref. Matches uSunShadow's PCF filter so
+/// cached shelter and drift have no point-sampled texel aliasing against thin branches.
+float CxCoverPcf(vec2 uv, float ref)
+{
+    vec2 s = vec2(textureSize(uCoverDepth, 0));
+    vec2 p = clamp(uv * s - 0.5, vec2(0.0), s - 1.0);
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec4 d = textureGather(uCoverDepth, (i + 1.0) / s, 0);
+    vec4 o = step(vec4(ref), d);
+    return mix(mix(o.w, o.z, f.x), mix(o.x, o.y, f.x), f.y);
+}
+
 void main()
 {
     ivec2 t = ivec2(gl_GlobalInvocationID.xy);
@@ -43,29 +57,32 @@ void main()
     {
         float s = (float(i) + 0.5) / float(CX_WX_SHEL_TAPS);
         float a = float(i) * CX_WX_EDGE_GOLD;
-        open += ref <= CxDepth(q + sqrt(s) * r * vec2(cos(a), sin(a))) ? 1.0 : 0.0;
+        open += CxCoverPcf(q + sqrt(s) * r * vec2(cos(a), sin(a)), ref);
     }
     open = CxWetOpenShape(open / float(CX_WX_SHEL_TAPS), p.xy, uEdge.z);
-    // the drift: three rings of eight asking whether the ground there stands a step higher (cx_wx_lib's
-    // old per-pixel CxSnowDrift, here once per bake)
+    // the drift: a radially weighted Vogel disk of bilinear compares asking whether higher ground stands beside
+    // this point (smooth against sparse tree canopies, rich at solid walls)
     vec3 drift = vec3(0.0);
     if (uEdge.w > 0.0)
     {
-        float href = d - uHollow;
-        for (int k = 0; k < 3; k++)
+        float pileWidthM = uEdge.w / max(uEdge.x, 1e-6);
+        float wsum = 0.0;
+        for (int i = 0; i < CX_WX_SHEL_TAPS; i++)
         {
-            float rad = uEdge.w * (0.25 + 0.375 * float(k));
-            float wk = 1.0 - 0.3 * float(k);
-            for (int i = 0; i < 8; i++)
-            {
-                float a = float(i) * 0.7853982 + float(k) * 0.3;
-                vec2 o = vec2(cos(a), sin(a));
-                float higher = href <= CxDepth(uv + o * rad) ? 0.0 : 1.0;
-                drift.x += higher * wk;
-                drift.yz += o * higher * wk;
-            }
+            float s = (float(i) + 0.5) / float(CX_WX_SHEL_TAPS);
+            float rr = sqrt(s);
+            float a = float(i) * CX_WX_EDGE_GOLD;
+            vec2 o = vec2(cos(a), sin(a));
+            float wk = 1.0 - 0.65 * rr;
+            // Require a wall/step steeper than ~31 deg (0.12 m + 0.60 * dist; uHollow = 0.12 m in depth units)
+            // so ordinary hillsides do not register as walls while real walls, tree trunks and curbs still bank drifts.
+            float href = d - uHollow * (1.0 + 5.0 * pileWidthM * rr);
+            float higher = 1.0 - CxCoverPcf(uv + o * (uEdge.w * rr), href);
+            drift.x += higher * wk;
+            drift.yz += o * higher * wk;
+            wsum += wk;
         }
-        drift.x /= 8.0 * 2.1;
+        drift /= max(wsum, 1e-4);
     }
     imageStore(uOut, t, vec4(open, drift));
 }

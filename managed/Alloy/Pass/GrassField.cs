@@ -491,6 +491,7 @@ internal static unsafe partial class GrassField
         LooseBlock.Set(loc.Look, Grass.Backlight.V, Grass.Sheen.V, Weather.WetShown, Weather.WetDark.V);
         Weather.UploadMap(loc.WxMapXf, loc.WxMapP, false);
         Weather.UploadGrassEdge(loc.CoverVp, loc.CoverLayer, loc.WxEdge, loc.WxCache);
+        Weather.BindEsm(loc.CoverEsm, false);
         SkyView.UploadLit(loc.SkyVp, loc.SkyTerm, capturing: false);
         AlloyRenderer.BindPass(loc.CubeCount, viewport, near, far);
     }
