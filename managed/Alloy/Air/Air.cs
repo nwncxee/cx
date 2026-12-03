@@ -4,7 +4,7 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>The <c>air</c> group: what hangs in an area's air and how it moves -- dust, mist, motes, pollen, haze
-/// and leaves, chosen by the area's place. On by default and drawn with Volumetric fog on or off; every key is
+/// and leaves, chosen by the area's place. Off by default and drawn with Volumetric fog on or off; every key is
 /// one a server may hold. Touched from <see cref="RenderCommands.Register"/>.</summary>
 internal static class Air
 {
@@ -23,7 +23,7 @@ internal static class Air
 
     static Air()
     {
-        G = KnobGroup.Declare("air", "Graphics", "World", master: "Air", masterDefault: true,
+        G = KnobGroup.Declare("air", "Graphics", "World", master: "Air", masterDefault: false,
             masterHelp: "What hangs in an area's air and how it moves: dust in crypts, mist by night water, motes in lamplight, "
                       + "pollen and leaves outdoors. It drifts on the wind, gusts when the wind changes and parts around walkers and blasts.",
             order: 348, title: "Air");

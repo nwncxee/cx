@@ -5,7 +5,7 @@ using static CX.Alloy.AirFixture;
 
 namespace CX.Alloy;
 
-/// <summary>The Air switch: on it lays the air, off it leaves Volumetric fog's haze as it was, and it starts on and
+/// <summary>The Air switch: on it lays the air, off it leaves Volumetric fog's haze as it was, and it starts off and
 /// stays as the player left it. Oracle, by hand: the fog stage's upload, the fog terms, the settings panel's row and
 /// the composed cx.cfg.</summary>
 internal static unsafe class AirSwitchApprovedExamples
@@ -57,25 +57,26 @@ internal static unsafe class AirSwitchApprovedExamples
 
     // Given a fresh install
     // When the player opens the Air settings
-    // Then the Air switch is on.
+    // Then the Air switch is off.
     private static void RowFollows(Checker check)
     {
-        check.Expect(Air.Enabled.Default && Air.Enabled.Tier == Tier.User && Air.Enabled.Persisted,
-                     "E20 the Air switch is on by default, a row everyone sees, kept in cx.cfg");
+        check.Expect(!Air.Enabled.Default && Air.Enabled.Tier == Tier.User && Air.Enabled.Persisted,
+                     "E20 the Air switch is off by default, a row everyone sees, kept in cx.cfg");
         check.Expect(Greyed(Air.G, Air.Enabled) == false, "E20 the Air settings show the switch, live");
     }
 
-    // Given the player turned Air off
+    // Given the player turned Air on
     // When they close the game and start it again
-    // Then Air is still off.
+    // Then Air is still on.
     private static void ChoiceKept(Checker check)
     {
-        Air.Enabled.V = false;
+        Air.Enabled.V = true;
         string stored = Air.Enabled.FormatStored();
         string written = KnobFile.Compose();
+        Air.Enabled.V = false;
+        string offForm = Air.Enabled.FormatStored();
         Air.Enabled.V = true;
-        string onForm = Air.Enabled.FormatStored();
-        check.Expect(Array.IndexOf(written.Split('\n'), $"{Air.Enabled.Key}={stored}") >= 0 && stored != onForm,
-                     $"E21 cx.cfg is written with {Air.Enabled.Key}={stored}, which the next start reads as off");
+        check.Expect(Array.IndexOf(written.Split('\n'), $"{Air.Enabled.Key}={stored}") >= 0 && stored != offForm,
+                     $"E21 cx.cfg is written with {Air.Enabled.Key}={stored}, which the next start reads as on");
     }
 }
