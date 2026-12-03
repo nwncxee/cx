@@ -147,9 +147,8 @@ internal static unsafe partial class EmitterSim
     {
         Emitter gib = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
         gib.Scene = scene; gib.Flags = FBounce; gib.Bounce = 0f; gib.SizeStartX = 0.05f;
-        int sg = Slot0(in gib);
+        int sg = Slot0(in gib, 4);
         ref Slot gSlot = ref _tab[sg];
-        gSlot.Cap = 4;
         Particle gp = Take(ref gSlot);
         Clear(gp);
         gp.Pos = new Vector3(4f, 4f, 0.25f);
@@ -164,9 +163,8 @@ internal static unsafe partial class EmitterSim
         Emitter blood = Params(ModeFountain);
         blood.Scene = scene; blood.Chunk = false; blood.Splat = true;
         blood.Flags = FBounce | FSplat; blood.Bounce = 0f; blood.SizeStartX = 0.5f;
-        int sb = Slot0(in blood);
+        int sb = Slot0(in blood, 4);
         ref Slot bSlot = ref _tab[sb];
-        bSlot.Cap = 4;
         Particle bp = Take(ref bSlot);
         Clear(bp);
         bp.Pos = new Vector3(6f, 6f, 0.25f);
@@ -187,9 +185,8 @@ internal static unsafe partial class EmitterSim
 
         Emitter e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
         e.Scene = sceneWall; e.Flags = FBounce; e.Bounce = 0.8f; e.SizeStartX = 0.15f;
-        int s = Slot0(in e);
+        int s = Slot0(in e, 4);
         ref Slot slot = ref _tab[s];
-        slot.Cap = 4;
 
         Particle fast = Take(ref slot);
         Clear(fast);
@@ -219,9 +216,8 @@ internal static unsafe partial class EmitterSim
         e.Scene = scene;
         e.Flags = 0;
         e.Bounce = 0.8f;
-        int s = Slot0(in e);
+        int s = Slot0(in e, 4);
         ref Slot slot = ref _tab[s];
-        slot.Cap = 4;
         Particle p = Take(ref slot);
         Clear(p);
         p.Pos = new Vector3(5f, 5f, 0.5f);
@@ -245,9 +241,8 @@ internal static unsafe partial class EmitterSim
 
         Emitter e = ChunkEmitter(ModeExplosion, "red_m_thigh", rate: 0f, life: 5f, scale: 1f);
         e.Scene = sc; e.Flags = FBounce; e.Bounce = 0f; e.SizeStartX = 0.08f;
-        int s = Slot0(in e);
+        int s = Slot0(in e, 4);
         ref Slot slot = ref _tab[s];
-        slot.Cap = 4;
         Particle p = Take(ref slot);
         Clear(p);
         p.Pos = new Vector3(5f, 5f, 3.2f);
@@ -308,9 +303,8 @@ internal static unsafe partial class EmitterSim
         bez.M.Pos = new Vector3(5f, 5f, 1f);
         bez.Life = 1f; bez.CombineTime = 0f; bez.Bounce = 0.1f;
 
-        int sb = Slot0(in bez);
+        int sb = Slot0(in bez, 4);
         ref Slot bSlot = ref _tab[sb];
-        bSlot.Cap = 4;
         Particle bp = Take(ref bSlot);
         Clear(bp);
         bp.Pos = new Vector3(5f, 5f, 0.5f);
@@ -330,9 +324,8 @@ internal static unsafe partial class EmitterSim
         grav.DeadSpace = 0.01f; grav.P2pDrag = 1f; grav.P2pGrav = 0f;
         grav.Bounce = 0f; grav.SizeStartX = 0.5f;
 
-        int sg = Slot0(in grav);
+        int sg = Slot0(in grav, 4);
         ref Slot gSlot = ref _tab[sg];
-        gSlot.Cap = 4;
         Particle gp = Take(ref gSlot);
         Clear(gp);
         gp.Pos = new Vector3(5f, 5f, 0.4f);

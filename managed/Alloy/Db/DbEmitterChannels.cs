@@ -11,9 +11,8 @@ namespace CX.Alloy.Db;
 /// its first write and freed with its part. Writes BLEND: <c>lerp(column, key, weight)</c> off the rest keys.</summary>
 internal static class DbEmitterChannels
 {
-    /// <summary>Emitters that may animate at once, which is every emitter part the input table can hold:
-    /// a city tileset registers thousands, so any lower ceiling is a cliff an effect falls off silently.
-    /// Past it the write is refused and named on the period line, never dropped in silence.</summary>
+    /// <summary>Emitters that may animate at once: initial block table size and ceiling; doubles on demand.</summary>
+    private const int InitialBlocks = 256;
     internal const int MaxBlocks = DbInputs.MaxEmitters;
 
     /// <summary>The controller ids this sink accepts, in order. Index into a block is the position here.</summary>
@@ -48,14 +47,18 @@ internal static class DbEmitterChannels
     internal static int ChannelOf(int type)
         => (uint)type < (uint)_index.Length ? _index[type] : -1;
 
-    private static readonly Vector4[] _value = new Vector4[MaxBlocks * Channels];
-    private static readonly int[] _blockOf = new int[SceneDb.MaxParts];
-    private static readonly int[] _partOf = new int[MaxBlocks];
-    private static readonly bool[] _explosion = new bool[MaxBlocks];
-    private static int _blockN;
+    private sealed class ChannelState
+    {
+        public Vector4[] Value = new Vector4[InitialBlocks * Channels];
+        public readonly int[] BlockOf = new int[SceneDb.MaxParts];
+        public int[] PartOf = new int[InitialBlocks];
+        public bool[] Explosion = new bool[InitialBlocks];
+        public int Count;
+    }
+    private static readonly ChannelState _st = new();
     private static long _writes, _refused, _unknown;
 
-    internal static int Blocks => _blockN;
+    internal static int Blocks => _st.Count;
 
     /// <summary>The sink seam-anim calls. Hot: a table lookup, a block index and a lerp.</summary>
     internal static void Write(int part, int type, Vector4 value, float weight)
@@ -64,12 +67,13 @@ internal static class DbEmitterChannels
         if (ch < 0) { _unknown++; return; }
         int b = BlockFor(part);
         if (b < 0) { _refused++; return; }
+        ChannelState st = _st;
         int at = b * Channels + ch;
         // An Explosion emitter's BirthRate is an integer burst count sampled only on discrete detonate frames;
         // crossfading it from rest 0 toward 1 during TransTime (as vff_explfire and vff_sumonmummy do) truncates
         // (int)rate to 0 and drops both the burst and its wind/mist shockwave.
-        bool snap = weight >= 1f || (_explosion[b] && weight > 0f && (type == Ctl.EmBirthRate || type == Ctl.EmDetonate));
-        _value[at] = snap ? value : Vector4.Lerp(_value[at], value, weight);
+        bool snap = weight >= 1f || (st.Explosion[b] && weight > 0f && (type == Ctl.EmBirthRate || type == Ctl.EmDetonate));
+        st.Value[at] = snap ? value : Vector4.Lerp(st.Value[at], value, weight);
         _writes++;
         SceneDb.TouchPart(part, Dirty.Material);
     }
@@ -81,31 +85,49 @@ internal static class DbEmitterChannels
     {
         int ch = ChannelOf(type);
         if (ch < 0 || (uint)part >= SceneDb.MaxParts) return rest;
-        int b = _blockOf[part] - 1;
-        return b < 0 ? rest : _value[b * Channels + ch];
+        ChannelState st = _st;
+        int b = st.BlockOf[part] - 1;
+        return b < 0 ? rest : st.Value[b * Channels + ch];
     }
 
     /// <summary>This part's block index, or -1 when no animation has ever written it. The fill reads about
     /// thirty channels per emitter per frame; asked once here rather than per channel in <see cref="Value"/>
     /// (3,0% of the game thread), the whole unanimated case never touches this table.</summary>
     internal static int BlockOf(int part)
-        => (uint)part < SceneDb.MaxParts ? _blockOf[part] - 1 : -1;
+        => (uint)part < SceneDb.MaxParts ? _st.BlockOf[part] - 1 : -1;
 
     /// <summary>One channel of a block <see cref="BlockOf"/> handed back, by channel INDEX -- the caller
     /// resolved the controller id once, so this is the array read with nothing in front of it. Out of range
     /// reads default, which is what a block cannot hold.</summary>
     internal static Vector4 At(int b, int ch)
-        => (uint)b < (uint)_blockN && (uint)ch < (uint)Channels ? _value[b * Channels + ch] : default;
+    {
+        ChannelState st = _st;
+        return (uint)b < (uint)st.Count && (uint)ch < (uint)Channels ? st.Value[b * Channels + ch] : default;
+    }
 
     private static int BlockFor(int part)
     {
         if ((uint)part >= SceneDb.MaxParts) return -1;
-        int b = _blockOf[part] - 1;
+        ChannelState st = _st;
+        int b = st.BlockOf[part] - 1;
         if (b >= 0) return b;
-        if (_blockN >= MaxBlocks) return -1;
-        b = _blockN++;
-        _blockOf[part] = b + 1;
-        _partOf[b] = part;
+        if (st.Count >= st.PartOf.Length)
+        {
+            if (st.PartOf.Length >= MaxBlocks) return -1;
+            int next = Math.Min(MaxBlocks, st.PartOf.Length * 2);
+            var nextValue = new Vector4[next * Channels];
+            Array.Copy(st.Value, nextValue, st.Count * Channels);
+            var nextPartOf = new int[next];
+            Array.Copy(st.PartOf, nextPartOf, st.Count);
+            var nextExplosion = new bool[next];
+            Array.Copy(st.Explosion, nextExplosion, st.Count);
+            st.Value = nextValue;
+            st.PartOf = nextPartOf;
+            st.Explosion = nextExplosion;
+        }
+        b = st.Count++;
+        st.BlockOf[part] = b + 1;
+        st.PartOf[b] = part;
         Seed(part, b);
         return b;
     }
@@ -114,15 +136,16 @@ internal static class DbEmitterChannels
     /// value the emitter actually had rather than from zero.</summary>
     private static void Seed(int part, int b)
     {
+        ChannelState st = _st;
         ModelDef? m = SceneDb.PartModel[part];
         NodeDef? nd = m != null && (uint)SceneDb.PartNode[part] < (uint)m.Nodes.Length
                     ? m.Nodes[SceneDb.PartNode[part]] : null;
-        _explosion[b] = nd?.Emitter != null
+        st.Explosion[b] = nd?.Emitter != null
             && string.Equals(nd.Emitter.Update, "Explosion", StringComparison.OrdinalIgnoreCase);
         for (int ch = 0; ch < Channels; ch++)
         {
             ControllerTrack? c = nd?.Controller(_ids[ch]);
-            _value[b * Channels + ch] = c == null || c.Values.Length == 0 ? default
+            st.Value[b * Channels + ch] = c == null || c.Values.Length == 0 ? default
                 : new Vector4(c.Values[0],
                               c.Columns > 1 && c.Values.Length > 1 ? c.Values[1] : 0f,
                               c.Columns > 2 && c.Values.Length > 2 ? c.Values[2] : 0f,
@@ -135,16 +158,17 @@ internal static class DbEmitterChannels
     internal static void Forget(int part)
     {
         if ((uint)part >= SceneDb.MaxParts) return;
-        int b = _blockOf[part] - 1;
+        ChannelState st = _st;
+        int b = st.BlockOf[part] - 1;
         if (b < 0) return;
-        _blockOf[part] = 0;
-        int last = --_blockN;
+        st.BlockOf[part] = 0;
+        int last = --st.Count;
         if (b != last)
         {
-            Array.Copy(_value, last * Channels, _value, b * Channels, Channels);
-            _partOf[b] = _partOf[last];
-            _explosion[b] = _explosion[last];
-            _blockOf[_partOf[b]] = b + 1;
+            Array.Copy(st.Value, last * Channels, st.Value, b * Channels, Channels);
+            st.PartOf[b] = st.PartOf[last];
+            st.Explosion[b] = st.Explosion[last];
+            st.BlockOf[st.PartOf[b]] = b + 1;
         }
     }
 
@@ -159,15 +183,16 @@ internal static class DbEmitterChannels
     /// a re-tenanted part index inherits.</summary>
     internal static void ForgetAll()
     {
-        for (int b = 0; b < _blockN; b++) _blockOf[_partOf[b]] = 0;
-        _blockN = 0; _writes = 0; _refused = 0; _unknown = 0;
+        ChannelState st = _st;
+        for (int b = 0; b < st.Count; b++) st.BlockOf[st.PartOf[b]] = 0;
+        st.Count = 0; _writes = 0; _refused = 0; _unknown = 0;
     }
 
     /// <summary>For the period line. A refusal is spelt out rather than counted quietly: the emitter it hit
     /// falls back to its node's rest keys, which for a VFX whose size or alpha is entirely animated is
     /// nothing drawn at all.</summary>
     internal static string Stats()
-        => $"dbemit: {_blockN} animated, {_writes} writes"
+        => $"dbemit: {_st.Count} animated, {_writes} writes"
          + (_refused > 0 ? $" REFUSED {_refused} write(s) past {MaxBlocks} blocks -- those emitters are "
                          + "drawing their REST keys" : "")
          + (_unknown > 0 ? $", {_unknown} non-emitter channel(s)" : "");

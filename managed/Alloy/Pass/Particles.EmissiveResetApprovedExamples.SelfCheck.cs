@@ -42,18 +42,18 @@ internal static unsafe partial class Particles
             files.Put(flare, StandInFiles.Mtr, "parameter float fEmissive 2\n");
             MtrFeed.Warm(m);
             slot = Capture((IntPtr)1, part, 0, none, 1, 1);
-            check.Expect(slot >= 0 && _tab[slot].Emissive == 2f, $"E7: the emitter does not start at its .mtr's 2 ({(slot >= 0 ? _tab[slot].Emissive : -1f)})");
+            check.Expect(slot >= 0 && _st.Tab[slot].Emissive == 2f, $"E7: the emitter does not start at its .mtr's 2 ({(slot >= 0 ? _st.Tab[slot].Emissive : -1f)})");
             if (slot < 0) return;
             files.Put(flare, StandInFiles.Mtr, "parameter float fEmissive 5\n");
             TexRegistry.QueueReset(flare);
             TexRegistry.Tick();
             Capture((IntPtr)1, part, 0, none, 1, 1);
-            check.Expect(_tab[slot].Emissive == 5f, $"E7: the emitter glows at {_tab[slot].Emissive} after the override, not 5");
+            check.Expect(_st.Tab[slot].Emissive == 5f, $"E7: the emitter glows at {_st.Tab[slot].Emissive} after the override, not 5");
         }
         finally
         {
-            if (slot >= 0) { _tab[slot].Ptr = IntPtr.Zero; _tab[slot].Part = -1; _tab[slot].EmissiveSettled = false; }
-            _orderN = 0;
+            if (slot >= 0) { _st.Tab[slot].Ptr = IntPtr.Zero; _st.Tab[slot].Part = -1; _st.Tab[slot].EmissiveSettled = false; }
+            _st.OrderN = 0;
             SceneDb.PartModel[part] = null;
             SceneDb.Parts.Free(ph);
             SceneDb.Parts.TakeDirty();

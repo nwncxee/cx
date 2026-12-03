@@ -84,17 +84,18 @@ internal static unsafe partial class Particles
     /// a global key sort is the upgrade, and <c>sort-skipped=</c> the trip-wire.</summary>
     private const int SortCap = 2048;
 
-    /// <summary>Emitters tracked at once. Past this an emitter is declined and, with the engine walk gone,
-    /// does not draw at all -- which is the whole cost of the cap.</summary>
-    internal const int MaxEmitters = 8192;
-    /// <summary>Draw groups per pass. One group is one <c>glDrawArrays</c>; overflowing it declines the
-    /// remaining emitters rather than merging groups that must not merge.</summary>
-    private const int MaxGroups = 4096;
+    /// <summary>Emitters tracked at once: initial table capacity and safety ceiling; doubles on demand.</summary>
+    private const int InitialEmitters = 256;
+    internal const int MaxEmitters = SceneDb.MaxParts;
+    /// <summary>Draw groups per pass: initial group table capacity and ceiling; doubles on demand.</summary>
+    private const int InitialGroups = 128;
+    private const int MaxGroups = SceneDb.MaxParts;
     /// <summary>Record-buffer growth, in records: start here and double until the frame fits.</summary>
     private const int MinRecs = 1024;
-    /// <summary>The record buffer's cap (112 bytes each, so 56MB): past it the pass stands down rather than
-    /// truncating, which also makes it the most particles the simulation behind it is worth stepping.</summary>
-    internal const int MaxRecs = 1 << 19;
+    /// <summary>The record buffer's hard sanity ceiling (~1.8 GB at 112 B/rec), never hit under normal scenes.</summary>
+    internal const int MaxRecs = 1 << 24;
+
+    private struct RecSpan { public int At, Len; }
 
     /// <summary>One captured emitter. Only the identity and the transform are held; everything the build
     /// reads is re-read off the live emitter at draw time.</summary>
@@ -139,49 +140,43 @@ internal static unsafe partial class Particles
         public ulong Hash;
     }
 
-    private static readonly Emit[] _tab = new Emit[MaxEmitters];
-    private static int _tabN;
-    /// <summary>Capture order = the engine's own back-to-front sort, which is the order the blended class
-    /// has to keep. Rebuilt each capture window.</summary>
-    private static readonly int[] _order = new int[MaxEmitters];
-    private static int _orderN, _orderGen = -1;
+    private sealed class PartTableState
+    {
+        public Emit[] Tab = new Emit[InitialEmitters];
+        public int TabN;
+        /// <summary>Capture order = the engine's own back-to-front sort, which is the order the blended class
+        /// has to keep. Rebuilt each capture window.</summary>
+        public int[] Order = new int[InitialEmitters];
+        public int OrderN;
+        public int OrderGen = -1;
 
-    // per-pass staging: resolved once in Classify, consumed by the group builder and the writer.
-    private static readonly int[] _sSlot = new int[MaxEmitters], _sTex = new int[MaxEmitters],
-                                  _sCls = new int[MaxEmitters], _sCull = new int[MaxEmitters],
-                                  _sCount = new int[MaxEmitters];
-    private static readonly float[] _sEmis = new float[MaxEmitters];
-    /// <summary>The <c>CAurTexture*</c> itself, not its GL id. It is the batch key AND what gets bound --
-    /// see <see cref="SymbolMap.AurTextureBindInUnit"/> for why the id the Material hands out is not the id
-    /// the engine draws with.</summary>
-    private static readonly IntPtr[] _sTexObj = new IntPtr[MaxEmitters];
-    private static readonly bool[] _sTaken = new bool[MaxEmitters];
-    /// <summary>Is this staged emitter's texture a <see cref="TexRegistry"/> GL name rather than a
-    /// <c>CAurTexture*</c>? The batch key is the same word either way; what differs is the bind.</summary>
-    private static readonly bool[] _sDb = new bool[MaxEmitters];
-    // _gFirst/_gCount index into _draw (emitters); _gStart/_gParts are the range of the draw-order INDEX
-    // list the writer actually produced, in particles. Two pairs on purpose: a particle array can hand back
-    // a null slot, so what is written is a result, not the product of the counts read at classify time.
-    private static readonly int[] _gFirst = new int[MaxGroups], _gCount = new int[MaxGroups],
-                                  _gStart = new int[MaxGroups], _gParts = new int[MaxGroups],
-                                  _gTex = new int[MaxGroups], _gCls = new int[MaxGroups],
-                                  _gCull = new int[MaxGroups];
-    private static readonly float[] _gEmis = new float[MaxGroups];
-    private static readonly IntPtr[] _gTexObj = new IntPtr[MaxGroups];
-    private static readonly bool[] _gDb = new bool[MaxGroups];
-    /// <summary>Vertices each entry of <see cref="_draw"/> actually wrote.</summary>
-    private static readonly int[] _wrote = new int[MaxEmitters];
-    /// <summary>One span descriptor per entry of <see cref="_draw"/> -- (record base, particles, index
-    /// offset, unused), std430 <c>uvec4</c>. This is the whole of what replaced the per-particle CPU index
-    /// loop: three numbers an emitter instead of four bytes a particle.</summary>
-    private static readonly uint[] _span = new uint[MaxEmitters * 4];
-    /// <summary>Emitters in draw order, grouped -- the permutation of <see cref="_order"/> the writer walks.
-    /// </summary>
-    private static readonly int[] _draw = new int[MaxEmitters];
-    /// <summary>How many of the classified emitters <see cref="Group"/> actually placed. It can be short of
-    /// the classified count when the group cap bites, and the difference matters: an emitter that never got
-    /// into a group is one the engine still has to draw, so it must not be stamped as issued.</summary>
-    private static int _drawN;
+        // per-pass staging: resolved once in Classify, consumed by the group builder and the writer.
+        public int[] SSlot = new int[InitialEmitters], STex = new int[InitialEmitters],
+                     SCls = new int[InitialEmitters], SCull = new int[InitialEmitters],
+                     SCount = new int[InitialEmitters];
+        public float[] SEmis = new float[InitialEmitters];
+        public IntPtr[] STexObj = new IntPtr[InitialEmitters];
+        public bool[] STaken = new bool[InitialEmitters];
+        public bool[] SDb = new bool[InitialEmitters];
+
+        public int[] GFirst = new int[InitialGroups], GCount = new int[InitialGroups],
+                     GStart = new int[InitialGroups], GParts = new int[InitialGroups],
+                     GTex = new int[InitialGroups], GCls = new int[InitialGroups],
+                     GCull = new int[InitialGroups];
+        public float[] GEmis = new float[InitialGroups];
+        public IntPtr[] GTexObj = new IntPtr[InitialGroups];
+        public bool[] GDb = new bool[InitialGroups];
+
+        public int[] Wrote = new int[InitialEmitters];
+        public uint[] Span = new uint[InitialEmitters * 4];
+        public int[] Draw = new int[InitialEmitters];
+        public int DrawN;
+
+        public RecSpan[] RecFree = new RecSpan[64];
+        public int RecFreeN;
+    }
+
+    private static readonly PartTableState _st = new();
 
     private static ExtenderLog? _log;
     private static AurTextureBindInUnitFn _bindInUnit;
@@ -205,9 +200,8 @@ internal static unsafe partial class Particles
 
     private static int _frame;
     private static int _captured, _declined, _emitters, _groups, _suppressed, _overflow;
-    /// <summary>Blocks the hash said were unchanged, and times the block allocator ran out and started
-    /// over (which costs one frame of vanilla emitters).</summary>
-    private static int _blockSkips, _recResets;
+    /// <summary>Blocks the hash said were unchanged.</summary>
+    private static int _blockSkips;
     /// <summary>Groups this period's sort ordered.</summary>
     private static int _sorted;
     // Why an emitter was declined, split -- "particles are still vanilla" has five different fixes behind
@@ -271,38 +265,35 @@ internal static unsafe partial class Particles
     /// is full -- which is not a failure, it just leaves the emitter vanilla.</summary>
     private static int Capture(IntPtr em, int part, uint dbTex, IntPtr* parts, int count, int room)
     {
+        PartTableState st = _st;
         // The capture window opens on the first emitter of a new pass: DoEmitterBucket walks the sorted list
         // in one go, so "the pass changed" is the same event as "a new walk started" without a second hook.
-        if (_orderGen != AlloyRenderer.PassGen) { _orderGen = AlloyRenderer.PassGen; _orderN = 0; }
+        if (st.OrderGen != AlloyRenderer.PassGen) { st.OrderGen = AlloyRenderer.PassGen; st.OrderN = 0; }
 
-        // One scan finds the emitter, the first tombstone, and the first slot whose emitter is alive but has
-        // not been walked for two windows. That last one is what keeps the cap from being permanent: an
-        // emitter left behind (walked away from, culled) never destructs, so without reclaiming, one busy
-        // area would fill the table and every emitter after it would stay vanilla until a transition -- the
-        // feature silently degrading to nothing with only the decline counter to say so.
         int s = -1, free = -1, stale = -1;
-        for (int i = 0; i < _tabN; i++)
+        for (int i = 0; i < st.TabN; i++)
         {
-            if (part >= 0 ? _tab[i].Part == part : _tab[i].Ptr == em && _tab[i].Part < 0) { s = i; break; }
-            if (_tab[i].Ptr == IntPtr.Zero && _tab[i].Part < 0) { if (free < 0) free = i; }
-            else if (stale < 0 && _tab[i].CapFrame < _frame - 1) stale = i;
+            if (part >= 0 ? st.Tab[i].Part == part : st.Tab[i].Ptr == em && st.Tab[i].Part < 0) { s = i; break; }
+            if (st.Tab[i].Ptr == IntPtr.Zero && st.Tab[i].Part < 0) { if (free < 0) free = i; }
+            else if (stale < 0 && st.Tab[i].CapFrame < _frame - 1) stale = i;
         }
         if (s < 0)
         {
             if (free >= 0) s = free;
-            else if (_tabN < MaxEmitters) s = _tabN++;
+            else if (st.TabN < MaxEmitters)
+            {
+                EnsureEmitterCap(st.TabN + 1);
+                s = st.TabN++;
+            }
             else if (stale >= 0) { s = stale; _reclaimed++; }
             else { _declined++; _decFull++; return -1; }
-            _tab[s].IssuedGen = -1;
-            // #261: a slot is reused after a tombstone, a stale reclaim or a Forget(), and the block
-            // allocator's bump counter is reset by the last of those. Carrying the old RecBase/RecCap into
-            // a new emitter would hand it a slice the allocator has already handed to someone else -- two
-            // emitters writing one block, with the hash layer making the wrong one sticky.
-            _tab[s].RecBase = 0; _tab[s].RecCap = 0; _tab[s].Hash = 0;
-            _tab[s].EmissiveSettled = false;
+            if (st.Tab[s].RecCap > 0) ReturnRecSpan(st.Tab[s].RecBase, st.Tab[s].RecCap);
+            st.Tab[s].IssuedGen = -1;
+            st.Tab[s].RecBase = 0; st.Tab[s].RecCap = 0; st.Tab[s].Hash = 0;
+            st.Tab[s].EmissiveSettled = false;
             _captured++;
         }
-        ref Emit e = ref _tab[s];
+        ref Emit e = ref st.Tab[s];
         if (!e.EmissiveSettled) e.Emissive = EmissiveOfPart(part, out e.EmissiveSettled);
         e.Ptr = em;
         e.Part = part;
@@ -315,7 +306,8 @@ internal static unsafe partial class Particles
         // is also the only base that would place them correctly.
         e.Model = AlloyCamera.ModelBase;
         e.Ident = e.Model.IsIdentity;
-        if (_orderN < MaxEmitters) _order[_orderN++] = s;
+        if (st.OrderN >= st.Order.Length) EnsureEmitterCap(st.OrderN + 1);
+        if (st.OrderN < st.Order.Length) st.Order[st.OrderN++] = s;
         return s;
     }
 
@@ -336,13 +328,14 @@ internal static unsafe partial class Particles
         int n = Classify();
         if (n == 0) return 0;
         groups = Group(n);
-        if (groups == 0 || _drawN == 0) return 0;
+        PartTableState st = _st;
+        if (groups == 0 || st.DrawN == 0) return 0;
 
         int parts = 0, room = 0;
-        for (int i = 0; i < _drawN; i++)
+        for (int i = 0; i < st.DrawN; i++)
         {
-            parts += _sCount[_draw[i]];
-            room += Math.Max(_sCount[_draw[i]], _tab[_sSlot[_draw[i]]].PartRoom);
+            parts += st.SCount[st.Draw[i]];
+            room += Math.Max(st.SCount[st.Draw[i]], st.Tab[st.SSlot[st.Draw[i]]].PartRoom);
         }
         if (!EnsureBuffers(parts, room)) return 0;
 
@@ -355,19 +348,19 @@ internal static unsafe partial class Particles
         // #261: build each emitter's records into its OWN persistent block. #288: what this loop stages for
         // the index list is one SPAN an emitter -- the list itself is written by the compute dispatch below.
         int at = 0;
-        for (int i = 0; i < _drawN; i++)
+        for (int i = 0; i < st.DrawN; i++)
         {
-            int k = _draw[i];
-            ref Emit e = ref _tab[_sSlot[k]];
+            int k = st.Draw[i];
+            ref Emit e = ref st.Tab[st.SSlot[k]];
             // Every entry gets a span, so an emitter that produced nothing is an EMPTY span rather than a
             // stale one -- the compute pass walks spans by group membership, not by what was written.
-            _span[i * 4] = 0; _span[i * 4 + 1] = 0; _span[i * 4 + 2] = (uint)at; _span[i * 4 + 3] = 0;
-            if (!EnsureBlock(ref e, _sCount[k])) { _wrote[i] = 0; continue; }
+            st.Span[i * 4] = 0; st.Span[i * 4 + 1] = 0; st.Span[i * 4 + 2] = (uint)at; st.Span[i * 4 + 3] = 0;
+            if (!EnsureBlock(ref e, st.SCount[k])) { st.Wrote[i] = 0; continue; }
             Span<ParticleRec> block = _recs.Span.Slice(e.RecBase, e.RecCap);
-            int wrote = BuildEmitter(ref e, block, _sCount[k],
+            int wrote = BuildEmitter(ref e, block, st.SCount[k],
                                      camFwd, camQ, axisY, axisX, eye,
-                                     lit && _sCls[k] == ClsBlend);
-            _wrote[i] = wrote;
+                                     lit && st.SCls[k] == ClsBlend);
+            st.Wrote[i] = wrote;
             if (wrote == 0) continue;
             // The delta. An emitter whose particles did not move -- a frozen splat field, an emitter the
             // simulation skipped -- costs a hash of its own memory and no bus traffic at all.
@@ -377,18 +370,18 @@ internal static unsafe partial class Particles
             _blockSkips++;
             // #288: the span, not the particles. The index list itself is filled by the compute pass below
             // -- or, under /particles sort 0, from this same descriptor on the CPU.
-            _span[i * 4] = (uint)e.RecBase; _span[i * 4 + 1] = (uint)wrote; _span[i * 4 + 2] = (uint)at;
+            st.Span[i * 4] = (uint)e.RecBase; st.Span[i * 4 + 1] = (uint)wrote; st.Span[i * 4 + 2] = (uint)at;
             at += wrote;
         }
         if (at == 0) return 0;
 
-        // groups are contiguous in _draw and written in that order, so their PARTICLE ranges follow directly
+        // groups are contiguous in st.Draw and written in that order, so their PARTICLE ranges follow directly
         int cursor = 0;
         for (int gi = 0; gi < groups; gi++)
         {
             int gn = 0;
-            for (int j = 0; j < _gCount[gi]; j++) gn += _wrote[_gFirst[gi] + j];
-            _gStart[gi] = cursor; _gParts[gi] = gn;
+            for (int j = 0; j < st.GCount[gi]; j++) gn += st.Wrote[st.GFirst[gi] + j];
+            st.GStart[gi] = cursor; st.GParts[gi] = gn;
             cursor += gn;
         }
         return at;
@@ -398,28 +391,29 @@ internal static unsafe partial class Particles
     /// ones this pass cannot build. Returns how many made it into the staging arrays.</summary>
     private static int Classify()
     {
+        PartTableState st = _st;
         bool hdr = PostChain.Armed;
         int n = 0;
-        for (int i = 0; i < _orderN; i++)
+        for (int i = 0; i < st.OrderN; i++)
         {
-            int s = _order[i];
-            if (s >= _tabN) continue;
-            ref Emit e = ref _tab[s];
+            int s = st.Order[i];
+            if (s >= st.TabN) continue;
+            ref Emit e = ref st.Tab[s];
             // A dead capture: the emitter stopped being walked (culled, finished, or its Gob went away
             // between the walk and here). Replaying it would read a particle array nobody maintains.
             if ((e.Ptr == IntPtr.Zero && e.Part < 0) || e.CapFrame < _frame - 1) continue;
             if (!Resolve(ref e, out int tex, out IntPtr texObj, out int cls,
                          out int cull, out int count))
             { _declined++; continue; }
-            _sSlot[n] = s; _sTex[n] = tex; _sCls[n] = cls; _sCull[n] = cull; _sCount[n] = count;
+            st.SSlot[n] = s; st.STex[n] = tex; st.SCls[n] = cls; st.SCull[n] = cull; st.SCount[n] = count;
             // Emissive means nothing without headroom to put it in: on an 8-bit target everything above 1.0
             // clips to white, so a declared 4.0 would turn a warm flame into a flat disc. #139 off, or
             // refusing to arm, forces the neutral value.
-            _sTexObj[n] = texObj;
-            _sDb[n] = e.Part >= 0;
-            _sEmis[n] = hdr ? _tab[s].Emissive : 1f;
-            if (_sEmis[n] != 1f) _emissive++;
-            _sTaken[n] = false;
+            st.STexObj[n] = texObj;
+            st.SDb[n] = e.Part >= 0;
+            st.SEmis[n] = hdr ? st.Tab[s].Emissive : 1f;
+            if (st.SEmis[n] != 1f) _emissive++;
+            st.STaken[n] = false;
             n++;
         }
         return n;
@@ -468,9 +462,9 @@ internal static unsafe partial class Particles
     /// <summary>Can these two staged emitters share a draw? Texture and cull are GL state; emissive is a
     /// uniform, and a uniform that varies inside a draw is one that has to cut it. Exact float compare is
     /// right here -- both values came out of the same parsed record or are both the literal 1.0.</summary>
-    private static bool SameGroup(int a, int b)
-        => _sTexObj[a] == _sTexObj[b] && _sCull[a] == _sCull[b] && _sEmis[a] == _sEmis[b]
-        && _sDb[a] == _sDb[b];
+    private static bool SameGroup(PartTableState st, int a, int b)
+        => st.STexObj[a] == st.STexObj[b] && st.SCull[a] == st.SCull[b] && st.SEmis[a] == st.SEmis[b]
+        && st.SDb[a] == st.SDb[b];
 
     /// <summary>Build the draw order and its groups. Punch-through and additive gather by (texture, cull)
     /// across the whole screen, which is legal because neither class depends on order; the blended remainder
@@ -478,62 +472,67 @@ internal static unsafe partial class Particles
     /// without changing what the frame looks like.</summary>
     private static int Group(int n)
     {
+        PartTableState st = _st;
         int g = 0, at = 0;
-        _drawN = 0;
-        // particles.batch=0 walks the capture order ONCE, merging only adjacent runs -- so the three classes
-        // interleave exactly as the engine sorted them and the additive-over-blended reorder is genuinely
-        // gone. Splitting by class here regardless of the dial would have left that reorder in place and
-        // made the A/B answer "no change" to a question it never asked.
+        st.DrawN = 0;
         if (!Batch.Boot)
         {
-            for (int i = 0; i < n && g < MaxGroups; i++)
+            for (int i = 0; i < n; i++)
             {
-                if (_sTaken[i]) continue;
+                if (st.STaken[i]) continue;
+                if (g >= st.GFirst.Length)
+                {
+                    if (g >= MaxGroups) break;
+                    EnsureGroupCap(g + 1);
+                }
                 int first0 = at;
-                _draw[at++] = i; _sTaken[i] = true;
-                for (int j = i + 1; j < n && !_sTaken[j] && _sCls[j] == _sCls[i] && SameGroup(j, i); j++)
-                { _draw[at++] = j; _sTaken[j] = true; }
-                _gFirst[g] = first0; _gCount[g] = at - first0;
-                _gTex[g] = _sTex[i]; _gTexObj[g] = _sTexObj[i]; _gDb[g] = _sDb[i];
-                _gCls[g] = _sCls[i]; _gCull[g] = _sCull[i]; _gEmis[g] = _sEmis[i];
+                st.Draw[at++] = i; st.STaken[i] = true;
+                for (int j = i + 1; j < n && !st.STaken[j] && st.SCls[j] == st.SCls[i] && SameGroup(st, j, i); j++)
+                { st.Draw[at++] = j; st.STaken[j] = true; }
+                st.GFirst[g] = first0; st.GCount[g] = at - first0;
+                st.GTex[g] = st.STex[i]; st.GTexObj[g] = st.STexObj[i]; st.GDb[g] = st.SDb[i];
+                st.GCls[g] = st.SCls[i]; st.GCull[g] = st.SCull[i]; st.GEmis[g] = st.SEmis[i];
                 g++;
             }
             if (at < n) _overflow++;
-            _drawN = at;
+            st.DrawN = at;
             return g;
         }
         for (int cls = 0; cls < ClsCount && g < MaxGroups; cls++)
         {
-            for (int i = 0; i < n && g < MaxGroups; i++)
+            for (int i = 0; i < n; i++)
             {
-                if (_sTaken[i] || _sCls[i] != cls) continue;
+                if (st.STaken[i] || st.SCls[i] != cls) continue;
+                if (g >= st.GFirst.Length)
+                {
+                    if (g >= MaxGroups) break;
+                    EnsureGroupCap(g + 1);
+                }
                 int first = at;
-                _draw[at++] = i; _sTaken[i] = true;
+                st.Draw[at++] = i; st.STaken[i] = true;
                 if (cls == ClsBlend)
                 {
                     // adjacent-run merge, in capture order
-                    for (int j = i + 1; j < n && _sCls[j] == cls && !_sTaken[j]
-                                        && SameGroup(j, i); j++)
-                    { _draw[at++] = j; _sTaken[j] = true; }
+                    for (int j = i + 1; j < n && st.SCls[j] == cls && !st.STaken[j]
+                                        && SameGroup(st, j, i); j++)
+                    { st.Draw[at++] = j; st.STaken[j] = true; }
                 }
                 else
                 {
-                    // ponytail: O(n^2) gather over a list capped at 512, run once a frame. A key-sorted
-                    // pass is the upgrade if an area ever puts hundreds of emitters on screen at once.
                     for (int j = i + 1; j < n; j++)
-                        if (!_sTaken[j] && _sCls[j] == cls && SameGroup(j, i))
-                        { _draw[at++] = j; _sTaken[j] = true; }
+                        if (!st.STaken[j] && st.SCls[j] == cls && SameGroup(st, j, i))
+                        { st.Draw[at++] = j; st.STaken[j] = true; }
                 }
-                _gFirst[g] = first; _gCount[g] = at - first;
-                _gTex[g] = _sTex[i]; _gTexObj[g] = _sTexObj[i]; _gDb[g] = _sDb[i];
-                _gCls[g] = cls; _gCull[g] = _sCull[i]; _gEmis[g] = _sEmis[i];
+                st.GFirst[g] = first; st.GCount[g] = at - first;
+                st.GTex[g] = st.STex[i]; st.GTexObj[g] = st.STexObj[i]; st.GDb[g] = st.SDb[i];
+                st.GCls[g] = cls; st.GCull[g] = st.SCull[i]; st.GEmis[g] = st.SEmis[i];
                 g++;
             }
         }
         // Only a real drop counts. Landing exactly ON the cap with every emitter placed is a full table,
         // not an overflow, and counting it would put a permanent warning on a frame that lost nothing.
         if (at < n) _overflow++;
-        _drawN = at;
+        st.DrawN = at;
         return g;
     }
 
@@ -860,8 +859,9 @@ internal static unsafe partial class Particles
     /// one asks for its <c>fEmissive</c> again at its next capture. Game thread, cold.</summary>
     internal static void MaterialsReset(System.Collections.Generic.HashSet<string> names)
     {
-        for (int i = 0; i < _tabN; i++)
-            if (_tab[i].Part >= 0 && names.Contains(MaterialOfPart(_tab[i].Part))) _tab[i].EmissiveSettled = false;
+        PartTableState st = _st;
+        for (int i = 0; i < st.TabN; i++)
+            if (st.Tab[i].Part >= 0 && names.Contains(MaterialOfPart(st.Tab[i].Part))) st.Tab[i].EmissiveSettled = false;
     }
 
     /// <summary><paramref name="mtr"/>'s float <c>fEmissive</c> (the last one stated wins), or 1.0 when it states none,
@@ -961,6 +961,100 @@ internal static unsafe partial class Particles
     /// <summary>The persistent record buffer, with room for <paramref name="room"/> more records, and the per-frame
     /// index list for <paramref name="parts"/>. Growth is by doubling and keeps every block's records, so each
     /// particle's history survives it.</summary>
+    private static T[] GrowArr<T>(T[] src, int n, int next)
+    {
+        var a = new T[next];
+        if (n > 0) Array.Copy(src, a, n);
+        return a;
+    }
+
+    private static void EnsureEmitterCap(int minCap)
+    {
+        PartTableState st = _st;
+        if (minCap <= st.Tab.Length) return;
+        int cap = st.Tab.Length;
+        while (cap < minCap && cap < MaxEmitters) cap = Math.Min(MaxEmitters, cap * 2);
+        if (cap <= st.Tab.Length) return;
+        st.Tab = GrowArr(st.Tab, st.TabN, cap);
+        st.Order = GrowArr(st.Order, st.OrderN, cap);
+        st.SSlot = new int[cap]; st.STex = new int[cap]; st.SCls = new int[cap];
+        st.SCull = new int[cap]; st.SCount = new int[cap]; st.SEmis = new float[cap];
+        st.STexObj = new IntPtr[cap]; st.STaken = new bool[cap]; st.SDb = new bool[cap];
+        st.Wrote = new int[cap]; st.Span = new uint[cap * 4]; st.Draw = new int[cap];
+    }
+
+    private static void EnsureGroupCap(int minCap)
+    {
+        PartTableState st = _st;
+        if (minCap <= st.GFirst.Length) return;
+        int cap = st.GFirst.Length;
+        while (cap < minCap && cap < MaxGroups) cap = Math.Min(MaxGroups, cap * 2);
+        if (cap <= st.GFirst.Length) return;
+        int keep = st.GFirst.Length;
+        st.GFirst = GrowArr(st.GFirst, keep, cap); st.GCount = GrowArr(st.GCount, keep, cap);
+        st.GStart = GrowArr(st.GStart, keep, cap); st.GParts = GrowArr(st.GParts, keep, cap);
+        st.GTex = GrowArr(st.GTex, keep, cap); st.GCls = GrowArr(st.GCls, keep, cap);
+        st.GCull = GrowArr(st.GCull, keep, cap); st.GEmis = GrowArr(st.GEmis, keep, cap);
+        st.GTexObj = GrowArr(st.GTexObj, keep, cap); st.GDb = GrowArr(st.GDb, keep, cap);
+    }
+
+    private static void RemoveRecFreeAt(PartTableState st, int idx)
+    {
+        int last = --st.RecFreeN;
+        for (int k = idx; k < last; k++) st.RecFree[k] = st.RecFree[k + 1];
+    }
+
+    /// <summary>Return a detached record slice to the sorted, coalesced free list (or shrink _recTop).</summary>
+    private static void ReturnRecSpan(int at, int len)
+    {
+        if (len <= 0) return;
+        PartTableState st = _st;
+        int n = st.RecFreeN;
+        int i = 0;
+        while (i < n && st.RecFree[i].At < at) i++;
+        if (i > 0 && st.RecFree[i - 1].At + st.RecFree[i - 1].Len == at)
+        {
+            at = st.RecFree[i - 1].At;
+            len += st.RecFree[i - 1].Len;
+            i--;
+            RemoveRecFreeAt(st, i);
+            n = st.RecFreeN;
+        }
+        if (i < n && at + len == st.RecFree[i].At)
+        {
+            len += st.RecFree[i].Len;
+            RemoveRecFreeAt(st, i);
+        }
+        if (at + len == _recTop)
+        {
+            _recTop = at;
+            return;
+        }
+        if (st.RecFreeN >= st.RecFree.Length)
+            st.RecFree = GrowArr(st.RecFree, st.RecFreeN, st.RecFree.Length * 2);
+        for (int k = st.RecFreeN; k > i; k--) st.RecFree[k] = st.RecFree[k - 1];
+        st.RecFree[i] = new RecSpan { At = at, Len = len };
+        st.RecFreeN++;
+    }
+
+    private static int TakeRecSpan(int want)
+    {
+        PartTableState st = _st;
+        for (int i = 0; i < st.RecFreeN; i++)
+        {
+            RecSpan f = st.RecFree[i];
+            if (f.Len < want) continue;
+            int at = f.At;
+            if (f.Len == want) RemoveRecFreeAt(st, i);
+            else st.RecFree[i] = new RecSpan { At = f.At + want, Len = f.Len - want };
+            return at;
+        }
+        return -1;
+    }
+
+    /// <summary>The persistent record buffer, with room for <paramref name="room"/> more records, and the per-frame
+    /// index list for <paramref name="parts"/>. Growth is by doubling and keeps every block's records, so each
+    /// particle's history survives it.</summary>
     private static bool EnsureBuffers(int parts, int room)
     {
         if (parts <= 0 || parts > MaxRecs) { if (parts > MaxRecs) _overflow++; return false; }
@@ -974,40 +1068,68 @@ internal static unsafe partial class Particles
         // count: blocks are persistent, so an emitter that went off screen still owns its slice.
         if (_recs.Length < _recTop + room)
         {
+            long need = (long)_recTop + room;
+            if (need > MaxRecs) { _overflow++; return false; }
             int want = _recs.Length > 0 ? _recs.Length : MinRecs;
-            while (want < _recTop + room && want < MaxRecs) want *= 2;
-            if (want < _recTop + room) { ResetBlocks(); return false; }
-            if (!_recs.Grow(want)) return false;
+            while (want < need && want < MaxRecs) want = Math.Min(MaxRecs, want * 2);
+            if (want < need || !_recs.Grow(want)) { _overflow++; return false; }
         }
         return true;   // Vulkan uploads the CPU records itself
     }
 
-    /// <summary>Give this emitter a block for <paramref name="count"/> records, sized to its enroller's room and
-    /// bump-allocated; a move carries the old block's records, so its particles keep their history. ponytail: a
-    /// move LEAKS the old block -- the room grows by doubling, so a climbing emitter moves a handful of times --
-    /// and <see cref="ResetBlocks"/> is the backstop, at one frame of no particles.</summary>
+    /// <summary>Give this emitter a block for <paramref name="count"/> records, sized to its enroller's room,
+    /// reusing coalesced free spans first; a move copies old records BEFORE returning the old slice.</summary>
     private static bool EnsureBlock(ref Emit e, int count)
     {
         if (count <= 0) return false;
         if (e.RecCap >= count) return true;
         int cap = Math.Max(count, e.PartRoom);
-        // Unreachable in practice -- EnsureBuffers already grew the store to _recTop + this frame's whole
-        // room before the loop, which bounds every bump below. A decline rather than a reset
-        // because a reset here would rebase blocks the loop has already written into the index list.
-        if (_recTop + cap > _recs.Length) { _declined++; _decFull++; return false; }
-        if (e.RecCap > 0) _recs.Span.Slice(e.RecBase, e.RecCap).CopyTo(_recs.Span.Slice(_recTop, cap));
-        e.RecBase = _recTop; e.RecCap = cap;
-        _recTop += cap;
+        int at = TakeRecSpan(cap);
+        if (at < 0)
+        {
+            if (_recTop + cap > _recs.Length)
+            {
+                long need = (long)_recTop + cap;
+                int next = _recs.Length > 0 ? _recs.Length : MinRecs;
+                while (next < need && next < MaxRecs) next = Math.Min(MaxRecs, next * 2);
+                if (need > MaxRecs || next < need || !_recs.Grow(next)) { _declined++; _decFull++; return false; }
+            }
+            at = _recTop;
+            _recTop += cap;
+        }
+        int oldBase = e.RecBase, oldCap = e.RecCap;
+        if (oldCap > 0) _recs.Span.Slice(oldBase, oldCap).CopyTo(_recs.Span.Slice(at, cap));
+        e.RecBase = at; e.RecCap = cap;
+        if (oldCap > 0) ReturnRecSpan(oldBase, oldCap);
         return true;
     }
 
-    /// <summary>The block allocator's only recovery: hand every slice back at once. Every emitter re-bumps
-    /// on its next draw, so the cost is bounded by one frame.</summary>
-    private static void ResetBlocks()
+    /// <summary>Drop any captured DB emitter slot holding <paramref name="part"/> and recycle its record span.</summary>
+    internal static void ForgetPart(int part)
     {
-        _recTop = 0;
-        _recResets++;
-        for (int i = 0; i < _tabN; i++) { _tab[i].RecBase = 0; _tab[i].RecCap = 0; _tab[i].Hash = 0; }
+        if (part < 0) return;
+        PartTableState st = _st;
+        for (int i = 0; i < st.TabN; i++)
+        {
+            if (st.Tab[i].Part != part) continue;
+            if (st.Tab[i].RecCap > 0) ReturnRecSpan(st.Tab[i].RecBase, st.Tab[i].RecCap);
+            st.Tab[i] = default;
+            st.Tab[i].Part = -1;
+            st.Tab[i].IssuedGen = -1;
+        }
+    }
+
+    /// <summary>Clear raw <see cref="Emit.Parts"/> pointers across all DB emitter slots when the simulation
+    /// arena buffer grows, while keeping each emitter's <see cref="Emit.RecBase"/> motion history intact.</summary>
+    internal static void InvalidatePtrs()
+    {
+        PartTableState st = _st;
+        for (int i = 0; i < st.TabN; i++)
+        {
+            if (st.Tab[i].Part < 0) continue;
+            st.Tab[i].Parts = null;
+            st.Tab[i].PartCount = 0;
+        }
     }
 
     /// <summary>Every captured identity is void: the emitters belong to a Scene whose unload freed them.
@@ -1015,8 +1137,15 @@ internal static unsafe partial class Particles
     /// program per area would be a stall for nothing.</summary>
     internal static void Forget()
     {
-        _tabN = 0; _orderN = 0; _orderGen = -1;
-        // The table went, so every block it named went with it. Not a reset: nothing is left to re-bump.
+        PartTableState st = _st;
+        for (int i = 0; i < st.TabN; i++)
+        {
+            st.Tab[i] = default;
+            st.Tab[i].Part = -1;
+            st.Tab[i].IssuedGen = -1;
+        }
+        st.TabN = 0; st.OrderN = 0; st.OrderGen = -1; st.DrawN = 0;
+        st.RecFreeN = 0;
         _recTop = 0;
     }
 
@@ -1044,7 +1173,7 @@ internal static unsafe partial class Particles
         for (int i = 0; i < 7; i++) _cType[i] = 0;
         for (int i = 0; i < ClsCount; i++) _cCls[i] = 0;
         _cSplat = 0; _cTinted = 0; _cGrid = 0;
-        _blockSkips = 0; _recResets = 0; _sorted = 0;
+        _blockSkips = 0; _sorted = 0;
         _tintLights = 0;
     }
 
@@ -1053,7 +1182,7 @@ internal static unsafe partial class Particles
     /// draw-call reduction the engine could not have made.</summary>
     internal static string Stats(int frames) => _off ? "no particles (Alloy pass unavailable)"
         : !Enabled.V ? "no particles (/particles enabled 0)"
-        : $"particles {_tabN} emitters ({_captured} captured), {_emitters} owned in {_groups} draws"
+        : $"particles {_st.TabN} emitters ({_captured} captured), {_emitters} owned in {_groups} draws"
           + (_emitters == 0 ? "" : $" ({(float)_emitters / MathF.Max(1, _groups):F1}x batched)")
           + $", {_suppressed} engine draws suppressed"
           + (_declined == 0 ? "" : $", {_declined} declined ({_decFade} fading, {_decEmpty} empty, " +
@@ -1063,7 +1192,7 @@ internal static unsafe partial class Particles
           + (_emissive == 0 ? "" : $", {_emissive} emissive")
           + (_reclaimed == 0 ? "" : $", {_reclaimed} table slots reclaimed from unwalked emitters")
           + (Sort.V ? $", {_sorted} groups depth-sorted" : ", index unsorted (/particles sort 0)")
-          + (_recResets == 0 ? "" : $", {_recResets} BLOCK-ALLOCATOR RESETS (see EnsureBlock)")
+          + (_st.RecFreeN == 0 ? "" : $", {_st.RecFreeN} free record span(s)")
           + (_overflow == 0 ? "" : $", {_overflow} passes OVERFLOWED (group or record cap)")
           + (_tintLights == 0 ? "" : $", tint={(float)_tintLights / MathF.Max(1, frames):F0} light samples/frame")
           + Census();

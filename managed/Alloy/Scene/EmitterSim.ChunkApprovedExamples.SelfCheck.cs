@@ -59,6 +59,8 @@ internal static unsafe partial class EmitterSim
             Reset();
             GrowAndResetFreeChunksWithoutLeak(check, scene);
             Reset();
+            StepDbChunkChildDestroyAndGrowAreReentrancySafe(check, scene, models);
+            Reset();
         }
         finally
         {
@@ -78,6 +80,7 @@ internal static unsafe partial class EmitterSim
             }
             SceneDb.Scenes.Free(scene);
             SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TrimRanges();
             SceneDb.Parts.TakeDirty();
         }
 
@@ -321,6 +324,132 @@ internal static unsafe partial class EmitterSim
         Reset();
         check.Expect(!SceneDb.Objects.Valid(live0) && !SceneDb.Objects.Valid(live1),
                      "EmitterSim.Reset() destroys every bound chunk object on area unload");
+    }
+
+    // C7: Regression for fx_rainice crash -- StepDb must survive both arena growth (without wiping live chunks)
+    // and MoveChunks -> FreeChunks destruction of pooled chunks owning live child emitter parts in DbInputs.
+    private static void StepDbChunkChildDestroyAndGrowAreReentrancySafe(
+        Checker check, DbId scene, Dictionary<string, ModelDef> models)
+    {
+        var childModel = new ModelDef { Name = "fx_child_spark", ContentHash = 0xC701 };
+        childModel.Nodes = new[]
+        {
+            new NodeDef { Name = "root", Index = 0, Parent = -1, Children = new[] { 1 }, Kind = NodeKind.Dummy },
+            new NodeDef
+            {
+                Name = "spark", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Emitter,
+                Emitter = new EmitterDef { Update = "Fountain", Render = "Normal", Blend = "Lighten", Texture = "cx_spark" },
+                Controllers = new[] { Ctl1(Ctl.EmBirthRate, 20f), Ctl1(Ctl.EmLifeExp, 2f) },
+            },
+        };
+        childModel.NodeByName["root"] = 0; childModel.NodeByName["spark"] = 1;
+        models["fx_child_spark"] = childModel;
+
+        var parentModel = new ModelDef { Name = "cx_chunk_parent", ContentHash = 0xC702 };
+        parentModel.Nodes = new[]
+        {
+            new NodeDef { Name = "root", Index = 0, Parent = -1, Children = new[] { 1 }, Kind = NodeKind.Dummy },
+            new NodeDef
+            {
+                Name = "thrower", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Emitter,
+                Emitter = new EmitterDef { Update = "Fountain", Render = "Normal", Blend = "Normal", ChunkName = "fx_child_spark" },
+                Controllers = new[] { Ctl1(Ctl.EmBirthRate, 10f), Ctl1(Ctl.EmLifeExp, 2.0f) },
+            },
+        };
+        parentModel.NodeByName["root"] = 0; parentModel.NodeByName["thrower"] = 1;
+
+        float boostRate = Math.Max(6000, _tables.ArenaCap + 1024);
+        var boostModel = new ModelDef { Name = "cx_arena_boost", ContentHash = 0xC703 };
+        boostModel.Nodes = new[]
+        {
+            new NodeDef { Name = "root", Index = 0, Parent = -1, Children = new[] { 1 }, Kind = NodeKind.Dummy },
+            new NodeDef
+            {
+                Name = "burst", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Emitter,
+                Emitter = new EmitterDef { Update = "Lightning", Render = "Normal", Blend = "Lighten", Texture = "cx_bolt" },
+                Controllers = new[] { Ctl1(Ctl.EmBirthRate, boostRate), Ctl1(Ctl.EmLifeExp, 1f) },
+            },
+        };
+        boostModel.NodeByName["root"] = 0; boostModel.NodeByName["burst"] = 1;
+
+        models["cx_chunk_parent"] = parentModel;
+        models["cx_arena_boost"] = boostModel;
+        DbId parentObj = SpawnModelChunk(models, scene, "cx_chunk_parent", Matrix4x4.Identity);
+        DbId boostObj = default;
+        int parentPart = SceneDb.ObjPartFirst[parentObj.Index] + 1;
+        int childPart = -1, boostPart = -1;
+
+        bool prevArmed = Armed;
+        float* prevDt = _dt;
+        bool prevCam = FrameInputs.HasCamera;
+        float dtVal = 0.1f;
+        var destroyed = new List<DbId>();
+        var prevDestroy = DbInputs.ChunkDestroy;
+        DbInputs.ChunkDestroy = id => { destroyed.Add(id); prevDestroy?.Invoke(id); };
+
+        try
+        {
+            Armed = true;
+            _dt = &dtVal;
+            FrameInputs.HasCamera = false;
+            DbInputs.PartCreated(parentPart);
+
+            // Step 1: parent births child chunk; enroll child's emitter part into DbInputs.
+            StepDb(scene, 1);
+            int pSlot = FindDb(parentPart, parentObj.Gen);
+            DbId chunkObj = pSlot >= 0 && _tab[pSlot].Live > 0 ? ChunkAt(ref _tab[pSlot], 0) : default;
+            check.Expect(!chunkObj.IsNull && SceneDb.Objects.Valid(chunkObj),
+                         "C7: StepDb spawns fx_rainice-like child chunk object");
+            if (chunkObj.IsNull) return;
+            childPart = SceneDb.ObjPartFirst[chunkObj.Index] + 1;
+            DbInputs.PartCreated(childPart);
+
+            // Step 2: advance both parent and child emitter in the same StepDb pass.
+            StepDb(scene, 2);
+            int cSlot = FindDb(childPart, chunkObj.Gen);
+            check.Expect(cSlot >= 0 && _tab[cSlot].Part == childPart && _tab[cSlot].Live >= 1,
+                         "C7: child emitter attached to pooled chunk steps and births particles in StepDb");
+
+            // Step 3: force arena growth beyond current ArenaCap while both live chunk and child emitter exist.
+            int capBefore = _tables.ArenaCap;
+            boostObj = SpawnModelChunk(models, scene, "cx_arena_boost", Matrix4x4.Identity);
+            boostPart = SceneDb.ObjPartFirst[boostObj.Index] + 1;
+            DbInputs.PartCreated(boostPart);
+            StepDb(scene, 3);
+            check.Expect(_tables.ArenaCap > capBefore && SceneDb.Objects.Valid(chunkObj)
+                         && _tab[cSlot].Part == childPart && _tab[cSlot].Live >= 1,
+                         $"C7: StepDb arena growth ({capBefore}->{_tables.ArenaCap}) preserves pooled chunk and child emitter");
+
+            // Step 4: retire parent's chunks to pooled dead tail (Live == 0, still bound in _chunks) while
+            // childPart stays registered, then trigger MoveChunks -> FreeChunks inside StepDb.
+            for (int i = 0; i < _tab[pSlot].Live; i++) At(ref _tab[pSlot], i).Age = 99f;
+            DbEmitterChannels.Write(parentPart, Ctl.EmBirthRate, Vector4.Zero, 1f);
+            StepDb(scene, 4);
+            check.Expect(_tab[pSlot].Live == 0 && SceneDb.Objects.Valid(chunkObj),
+                         "C7: expired chunk stays pooled until its slot reallocates");
+
+            DbEmitterChannels.Write(parentPart, Ctl.EmBirthRate, new Vector4(200f, 0f, 0f, 0f), 1f);
+            DbEmitterChannels.Write(parentPart, Ctl.EmLifeExp, new Vector4(10f, 0f, 0f, 0f), 1f);
+            StepDb(scene, 5);
+            check.Expect(destroyed.Contains(chunkObj) && !SceneDb.Objects.Valid(chunkObj)
+                         && _chunks.PendingDestroy.Count == 0 && _tab[cSlot].Part == -1,
+                         "C7: MoveChunks->FreeChunks defers ChunkDestroy safely past StepDb and cleans child slot");
+        }
+        finally
+        {
+            DbInputs.ChunkDestroy = prevDestroy;
+            Armed = prevArmed;
+            _dt = prevDt;
+            FrameInputs.HasCamera = prevCam;
+            if (childPart >= 0) DbInputs.PartDestroyed(childPart);
+            if (parentPart >= 0) DbInputs.PartDestroyed(parentPart);
+            if (boostPart >= 0) DbInputs.PartDestroyed(boostPart);
+            if (!parentObj.IsNull && SceneDb.Objects.Valid(parentObj)) Seam.ObjectSlots.DestroyRecord(parentObj);
+            if (!boostObj.IsNull && SceneDb.Objects.Valid(boostObj)) Seam.ObjectSlots.DestroyRecord(boostObj);
+            models.Remove("fx_child_spark");
+            models.Remove("cx_chunk_parent");
+            models.Remove("cx_arena_boost");
+        }
     }
 
     private static Emitter ChunkEmitter(int mode, string chunkName, float rate, float life, float scale)
