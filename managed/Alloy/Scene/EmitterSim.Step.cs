@@ -218,8 +218,12 @@ internal static unsafe partial class EmitterSim
     /// <inheritdoc cref="ExplosionAge"/>
     private static void ExplosionBirth(ref Slot slot, ref Emitter e, IntPtr scene, float dt)
     {
-        if (e.WindStrength > 0f && e.M.Seeded != 0 && Vector3.DistanceSquared(e.M.PrevPos, e.M.Pos) > 1e-4f
-            && IsProjectileBlast(in e, dt, out ModelDef? pModel))
+        float step2 = e.M.Seeded != 0 ? Vector3.DistanceSquared(e.M.Pos, e.M.PrevPos) : 0f;
+        float minStep = 7.5f * dt;
+        bool fastStep = e.M.Seeded != 0 && dt > 1e-4f && step2 > minStep * minStep && step2 <= 36f;
+        e.M.FastSteps = fastStep ? (byte)Math.Min(e.M.FastSteps + 1, 255) : (byte)0;
+
+        if (e.WindStrength > 0f && step2 > 1e-4f && IsProjectileBlast(in e, out ModelDef? pModel))
         {
             AirScene.ProjectileWake(e.M.PrevPos, e.M.Pos, BlastTint(pModel, in e, out _));
         }
@@ -236,7 +240,7 @@ internal static unsafe partial class EmitterSim
                 if (gust != 0f)
                 {
                     Gust(in e, scene, gust, e.WindFalloff);
-                    if (!IsProjectileBlast(in e, dt, out ModelDef? bModel))
+                    if (!IsProjectileBlast(in e, out ModelDef? bModel))
                     {
                         GroundMist.Blast(e.M.Pos, gust);
                         AirScene.Blast(e.M.Pos, gust, BlastTint(bModel, in e, out float glowScale), glowScale);
@@ -251,18 +255,13 @@ internal static unsafe partial class EmitterSim
         if ((uint)e.Part < (uint)SceneDb.MaxParts) SceneDb.PartDetonate[e.Part] = 0;
     }
 
-    /// <summary>True when an Explosion emitter belongs to a traveling projectile (<c>vpr_*</c> or fast-moving model)
-    /// rather than a stationary detonation; projectiles carve a smooth slipstream wake instead of a blast shockwave.</summary>
-    private static bool IsProjectileBlast(in Emitter e, float dt, out ModelDef? model)
+    /// <summary>True when an Explosion emitter belongs to a traveling projectile (<c>vpr_*</c> or sustained fast motion)
+    /// rather than a stationary detonation or one-frame spawn jump; projectiles carve a slipstream wake instead of a blast shockwave.</summary>
+    private static bool IsProjectileBlast(in Emitter e, out ModelDef? model)
     {
         model = (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartModel[e.Part] : null;
         if (model != null && model.Name.StartsWith("vpr_", StringComparison.OrdinalIgnoreCase)) return true;
-        if (e.M.Seeded != 0 && dt > 1e-4f)
-        {
-            float maxStep = 7.5f * dt;
-            if (Vector3.DistanceSquared(e.M.Pos, e.M.PrevPos) > maxStep * maxStep) return true;
-        }
-        return false;
+        return e.M.FastSteps >= 2;
     }
 
     /// <summary>Infer an elemental scatter tint from the VFX model's light, this emitter's start colour, or a sibling

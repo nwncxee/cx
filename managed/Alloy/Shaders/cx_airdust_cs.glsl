@@ -212,8 +212,8 @@ void CxAirWaveSample(vec2 pxy, float baseFloor, vec2 f1, out vec2 waveDisp, out 
         float wallHit = smoothstep(maxReach - 1.2, maxReach, rEff) * smoothstep(maxReach - 1.4, maxReach - 0.1, dist) * wallGate;
         float wisp = 0.65 + 0.70 * f1.r;
         float crestFactor = pm.z * zGate * wallGate * rimGaussian;
-        waveBoost += crestFactor * (1.45 * wisp + 0.55 * wallHit);
-        waveLift = max(waveLift, crestFactor * (1.15 * wisp + 0.30 * wallHit));
+        waveBoost += crestFactor * (1.85 * wisp + 0.60 * wallHit);
+        waveLift = max(waveLift, crestFactor * (1.35 * wisp + 0.35 * wallHit));
 
         float advBand = exp(-0.35 * cd * cd) + 0.35 * cMask;
         float pushOut = (pm.y * 1.15 + pm.z * 1.65) * zGate * wallGate * advBand;
@@ -374,7 +374,7 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     vec4 hP = f.y < 0.5 ? (f.x < 0.5 ? p00 : p10) : (f.x < 0.5 ? p01 : p11);
     vec2 hO = o + vec2(f.x < 0.5 ? 0.0 : 1.0, f.y < 0.5 ? 0.0 : 1.0);
     float hW = f.y < 0.5 ? (f.x < 0.5 ? w.x : w.y) : (f.x < 0.5 ? w.z : w.w);
-    float liftM = min(waveLift * 1.35, 2.0);
+    float liftM = min(waveLift * 1.35, 2.2);
     if (liftM > 0.0)
     {
         tops.x *= 1.0 + liftM / max(hC.w, 0.4);

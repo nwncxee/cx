@@ -106,7 +106,6 @@ internal static partial class AirScene
                 w.TargetR[i] = targetR;
                 FillReach(center, targetR + 3.5f, ref w.ReachA[i], ref w.ReachB[i]);
             }
-            w.Elapsed[i] = MathF.Min(w.Elapsed[i], 0.02f);
             float oldLum = w.GlowScale[i] * (w.Tint[i].X + w.Tint[i].Y + w.Tint[i].Z);
             float newLum = scale * (linearTint.X + linearTint.Y + linearTint.Z);
             if (hasTint && (scale > w.GlowScale[i] || newLum > oldLum))
@@ -229,7 +228,7 @@ internal static partial class AirScene
         float rampR = 0.40f + 0.60f * Math.Clamp(elapsed / 0.045f, 0f, 1f);
         crest = rampR * MathF.Exp(-elapsed / (1.05f + 0.04f * targetR));
 
-        glow = (0.65f + 0.35f * Math.Clamp(elapsed / 0.03f, 0f, 1f)) * MathF.Exp(-elapsed / 0.38f);
+        glow = (0.65f + 0.35f * Math.Clamp(elapsed / 0.03f, 0f, 1f)) * MathF.Exp(-elapsed / 0.52f);
     }
 
     /// <summary>Advance all live shockwaves and continuous wake capsules by <paramref name="dt"/> seconds. Hot: allocates nothing.</summary>
@@ -288,7 +287,7 @@ internal static partial class AirScene
             WaveEnvelope(elapsed, w.TargetR[i], out float rFront, out float cavity, out float crest, out float glow);
             pos[n] = new Vector4(w.Center[i], rFront);
             param[n] = new Vector4(w.TargetR[i], cavity, crest, w.Phase[i]);
-            tint[n] = new Vector4(w.Tint[i] * (glow * 2.4f * w.GlowScale[i]), elapsed);
+            tint[n] = new Vector4(w.Tint[i] * (glow * 3.0f * w.GlowScale[i]), elapsed);
             reachA[n] = w.ReachA[i];
             reachB[n] = w.ReachB[i];
             n++;

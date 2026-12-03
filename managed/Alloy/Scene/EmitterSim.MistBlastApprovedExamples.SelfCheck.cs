@@ -27,6 +27,8 @@ internal static unsafe partial class EmitterSim
             WindyBlast(check);
             Reset();
             ProjectileSkipsShockwave(check);
+            Reset();
+            CrossfadeAndTeleportBlast(check);
         }
         finally
         {
@@ -151,17 +153,7 @@ internal static unsafe partial class EmitterSim
             int projWaves = AirScene.ActiveWaveCount;
 
             // Stationary explosion (vff_explfire) with an AuroraLight01 tint DOES blast mist and spawn a warm glowing shockwave.
-            ModelDef expl = BlastModel("vff_explfire", false);
-            expl.Nodes[1].Emitter!.BlastRadius = 11f;
-            var lightNode = new NodeDef
-            {
-                Name = "AuroraLight01", Index = 2, Parent = 0, Kind = NodeKind.Light,
-                Controllers = new[] { Ctl3(Ctl.LightColor, 1f, 0.75f, 0f) },
-                Light = new LightDef(),
-            };
-            expl.Nodes = new[] { expl.Nodes[0], expl.Nodes[1], lightNode };
-            expl.Nodes[0].Children = new[] { 1, 2 };
-            expl.NodeByName["AuroraLight01"] = 2;
+            ModelDef expl = LitExplModel("vff_explfire", 11f, 1f);
             DbId obj = SeatBlast(expl, out int first);
             if (first >= 0)
             {
@@ -189,5 +181,134 @@ internal static unsafe partial class EmitterSim
             GroundMist.Reset();
             AirScene.Reset();
         }
+    }
+
+    private static void CrossfadeAndTeleportBlast(Checker check)
+    {
+        string wasQuality = Air.Quality.V;
+        Air.Quality.V = Air.Levels[1];
+        try
+        {
+            Span<Vector4> pos = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> param = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> tint = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> reachA = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> reachB = stackalloc Vector4[AirScene.MaxWaves];
+
+            // 1. Real vff_explfire crossfade shape: rest EmBirthRate = 0, animated to 1 under 0.008 smoothstep weight,
+            // plus a follow-up detonate 0.10 s later that coalesces without rewinding the expanding front.
+            float floor = Floor();
+            AirScene.Enter(new AirLook(AirPlace.Crypt, false, false, false), night: false, indoors: true);
+            AirScene.Step(1f, Vector2.Zero);
+
+            ModelDef ring = LitExplModel("vff_explfire", 11f, 0f);
+            DbId obj = SeatBlast(ring, out int first);
+            float afterCross = floor, r0 = 0f, rPre = 0f, rCoalesced = 0f, targetR = 0f;
+            int crossWaves = 0, coalescedWaves = 0;
+            bool warm = false;
+            if (first >= 0)
+            {
+                int blast = first + 1, s = BlastSlot(blast);
+                DbEmitterChannels.Write(blast, Ctl.EmBirthRate, new Vector4(1f, 0f, 0f, 0f), 0.008f);
+                BlastFrame(obj, blast, s, BlastAnim("detonate", "detonate"), 0f, 0.3f);
+                GroundMist.Step(Frame, Vector2.Zero);
+                afterCross = MistFixture.Near(0f, 0f, 2f);
+                crossWaves = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+                if (crossWaves > 0)
+                {
+                    r0 = pos[0].W;
+                    targetR = param[0].X;
+                    warm = tint[0].X > tint[0].Y && tint[0].Y > tint[0].Z;
+                }
+                AirScene.Step(0.10f, Vector2.Zero);
+                if (AirScene.PackWaves(pos, param, tint, reachA, reachB) > 0) rPre = pos[0].W;
+                BlastFrame(obj, blast, s, BlastAnim("detonate", "detonate"), 0.3f, 0.4f);
+                BlastFrame(obj, blast, s, BlastAnim("detonate", "detonate"), 0.4f, 0.6f);
+                coalescedWaves = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+                if (coalescedWaves > 0) rCoalesced = pos[0].W;
+                DbEmitterChannels.Forget(blast);
+                UnseatBlast(obj, first, ring.Nodes.Length);
+            }
+            check.Expect(afterCross < floor * 0.5f && crossWaves == 1 && targetR > 9f && warm,
+                $"vff_explfire crossfaded EmBirthRate still blasts mist ({afterCross:F4}) and spawns warm shockwave (waves={crossWaves}, targetR={targetR:F2})");
+            check.Expect(coalescedWaves == 1 && rPre > r0 && rCoalesced >= rPre,
+                $"repeated detonate coalesces monotonically without rewinding rFront ({r0:F2} -> {rPre:F2} -> {rCoalesced:F2})");
+
+            // 2. One-frame spawn teleport from origin to target must NOT be misclassified as a projectile.
+            Reset();
+            Floor();
+            AirScene.Enter(new AirLook(AirPlace.Crypt, false, false, false), night: false, indoors: true);
+            AirScene.Step(1f, Vector2.Zero);
+            ModelDef tp = LitExplModel("vff_explfire", 11f, 1f);
+            obj = SeatBlast(tp, out first);
+            int tpWaves = 0;
+            if (first >= 0)
+            {
+                int blast = first + 1, s = BlastSlot(blast);
+                AnimDef anim = BlastAnim("detonate", "detonate");
+                StepPlaced(obj, blast, s, Vector3.Zero, anim, 0f, 0.1f, 1f / 60f);
+                StepPlaced(obj, blast, s, new Vector3(20f, 15f, 0f), anim, 0.1f, 0.3f, 1f / 60f);
+                tpWaves = AirScene.ActiveWaveCount;
+                UnseatBlast(obj, first, tp.Nodes.Length);
+            }
+            check.Expect(tpWaves == 1, $"1-frame spawn teleport still launches shockwave (waves={tpWaves})");
+
+            // 3. Non-vpr_ sustained fast motion (25 m/s over >= 2 frames) classifies as a projectile wake instead.
+            Reset();
+            Floor();
+            AirScene.Enter(new AirLook(AirPlace.Crypt, false, false, false), night: false, indoors: true);
+            AirScene.Step(1f, Vector2.Zero);
+            ModelDef bolt = LitExplModel("cx_custom_bolt", 7f, 1f);
+            obj = SeatBlast(bolt, out first);
+            int boltWaves = -1, boltWakes = 0;
+            if (first >= 0)
+            {
+                int blast = first + 1, s = BlastSlot(blast);
+                AnimDef anim = BlastAnim("detonate", "detonate");
+                StepPlaced(obj, blast, s, new Vector3(0f, 0f, 0.5f), anim, 0f, 0.05f, 0.016f);
+                StepPlaced(obj, blast, s, new Vector3(0.4f, 0f, 0.5f), anim, 0.05f, 0.10f, 0.016f);
+                StepPlaced(obj, blast, s, new Vector3(0.8f, 0f, 0.5f), anim, 0.10f, 0.30f, 0.016f);
+                boltWaves = AirScene.ActiveWaveCount;
+                boltWakes = AirScene.ActiveWakeCount;
+                UnseatBlast(obj, first, bolt.Nodes.Length);
+            }
+            check.Expect(boltWaves == 0 && boltWakes >= 1,
+                $"sustained custom projectile skips shockwave and records wake (waves={boltWaves}, wakes={boltWakes})");
+        }
+        finally
+        {
+            Air.Quality.V = wasQuality;
+            GroundMist.Reset();
+            AirScene.Reset();
+        }
+    }
+
+    private static ModelDef LitExplModel(string name, float blastRadius, float birthRate)
+    {
+        ModelDef expl = BlastModel(name, false);
+        NodeDef emit = expl.Nodes[1];
+        emit.Emitter!.BlastRadius = blastRadius;
+        emit.Controllers = new[] { Ctl1(Ctl.EmBirthRate, birthRate), Ctl1(Ctl.EmLifeExp, 2f) };
+        var lightNode = new NodeDef
+        {
+            Name = "AuroraLight01", Index = 2, Parent = 0, Kind = NodeKind.Light,
+            Controllers = new[] { Ctl3(Ctl.LightColor, 1f, 0.75f, 0f) },
+            Light = new LightDef(),
+        };
+        expl.Nodes = new[] { expl.Nodes[0], emit, lightNode };
+        expl.Nodes[0].Children = new[] { 1, 2 };
+        expl.NodeByName["AuroraLight01"] = 2;
+        return expl;
+    }
+
+    private static void StepPlaced(DbId obj, int part, int s, Vector3 pos, AnimDef anim, float from, float to, float dt)
+    {
+        SceneDb.PartWorld[part] = Matrix4x4.CreateTranslation(pos);
+        DbAnim.FireEventsForCheck(obj, anim, from, to);
+        Emitter e = default;
+        if (!FillDb(part, ref e)) return;
+        e.M = _tab[s].Mut;
+        StepOne(ref _tab[s], ref e, dt);
+        _tab[s].Mut = e.M;
     }
 }

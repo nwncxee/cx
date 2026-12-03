@@ -37,6 +37,8 @@ internal struct EmitMut
     internal float ModeClock;
     /// <summary>Has the inherit basis been seeded, and is the emitter birthing?</summary>
     internal byte Seeded, Birthing;
+    /// <summary>Consecutive steps moving at continuous projectile speed, to separate traveling blasts from spawn jumps.</summary>
+    internal byte FastSteps;
     /// <summary>Lightning: the emitter-to-target delta and the emitter position the last fractal was built at.
     /// </summary>
     internal Vector3 BoltLastDelta, BoltLastPos;
