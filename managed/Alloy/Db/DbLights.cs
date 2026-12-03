@@ -10,7 +10,7 @@ namespace CX.Alloy.Db;
 /// the bake's static set, as <c>FrameInputs</c> calls, with the engine's lighting arithmetic ported
 /// explicitly (<see cref="Adjust"/>) and pinned by the self-check. A light's part index is the id
 /// <c>RecordAreaLight</c> stores and compares: stable for its life, unique, and never recycled.</summary>
-internal static class DbLights
+internal static partial class DbLights
 {
     /// <summary>A light at or past this range is the engine's DIRECTIONAL pair (the area's sun and ambient),
     /// not a local light: the same test the engine walk makes, through the same layout constant.</summary>
@@ -57,8 +57,8 @@ internal static class DbLights
         {
             if (!DbInputs.Light(k, out DbLight l)) continue;
             if (l.Lit >= 0) { _deduped++; continue; }
-            if (SceneDb.PartObj[l.Part].IsNull) { _skipped++; continue; }
-            if (SceneDb.ObjScene[SceneDb.PartObj[l.Part].Index].Value != scene.Value) continue;
+            if (!SceneDb.Objects.Valid(l.Obj)) { _skipped++; continue; }
+            if (SceneDb.ObjScene[l.Obj.Index].Value != scene.Value) continue;
             Admit(in l, radiusMult, in h, tile: false, only);
         }
 
@@ -70,16 +70,16 @@ internal static class DbLights
         SceneInputs.FinishWalk();
     }
 
-    /// <summary>Is this frame's rig the one <see cref="FrameInputs"/> already holds? A SIGNATURE over the
-    /// inputs the rig is a function of, not a dirty flag a writer could forget (a miss would freeze an area's
-    /// lighting); one pass over the light records, no allocation, short-circuited by the registry's revision.
-    /// <c>ponytail:</c> staleness is capped at <see cref="ResyncFrames"/>; narrow it by adding signature terms.</summary>
+    /// <summary>Is this frame's rig the one <see cref="FrameInputs"/> already holds? Skips reuse while
+    /// departed-light fadeouts or lightmap close/reopen edges are active, and validates against a per-scene
+    /// signature plus a periodic resync ceiling.</summary>
     private static bool Unchanged(DbId scene, float radiusMult, in FrameHoist h)
     {
-        if (++_sinceResync >= ResyncFrames) { _sinceResync = 0; return false; }
+        bool mustWalk = SceneInputs.HasFadingLights || LightmapBake.NeedsWalk(h.Area);
+        bool resync = ++_sinceResync >= ResyncFrames;
         ulong sig = Signature(scene, radiusMult, in h);
-        if (sig == _sig && _sigValid) return true;
-        _sig = sig; _sigValid = true;
+        if (!mustWalk && !resync && _sigValid && sig == _sig) return true;
+        _sig = sig; _sigValid = true; _sinceResync = 0;
         return false;
     }
 
@@ -117,16 +117,34 @@ internal static class DbLights
             Mix(ref h, (uint)BitConverter.SingleToInt32Bits(_sunDif[k]));
         }
         int lits = SceneDb.Lights.High;
+        uint count = 0;
         for (int lit = 1; lit < lits; lit++)
-            if (DbInputs.LitLight(lit, out DbLight l)) MixLight(ref h, in l);
+        {
+            if (!SceneDb.Lights.LiveAt(lit)) continue;
+            DbId obj = SceneDb.LitObj[lit];
+            if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index].Value != scene.Value) continue;
+            if (!DbInputs.LitLight(lit, out DbLight l)) continue;
+            MixLight(ref h, in l);
+            count++;
+        }
         int parts = DbInputs.LightCount;
         for (int k = 0; k < parts; k++)
-            if (DbInputs.Light(k, out DbLight l)) MixLight(ref h, in l);
+        {
+            int p = DbInputs.LightPart(k);
+            if (p < 0 || !SceneDb.Parts.LiveAt(p)) continue;
+            DbId obj = SceneDb.PartObj[p];
+            if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index].Value != scene.Value) continue;
+            if (!DbInputs.Light(k, out DbLight l) || l.Lit >= 0) continue;
+            MixLight(ref h, in l);
+            count++;
+        }
+        Mix(ref h, count);
         return h;
     }
 
     private static void MixLight(ref ulong h, in DbLight l)
     {
+        Mix(ref h, (uint)(long)l.Id);
         Mix(ref h, (uint)BitConverter.SingleToInt32Bits(l.Position.X));
         Mix(ref h, (uint)BitConverter.SingleToInt32Bits(l.Position.Y));
         Mix(ref h, (uint)BitConverter.SingleToInt32Bits(l.Position.Z));
@@ -135,7 +153,7 @@ internal static class DbLights
         Mix(ref h, (uint)BitConverter.SingleToInt32Bits(l.Colour.Z));
         Mix(ref h, (uint)BitConverter.SingleToInt32Bits(l.Radius));
         Mix(ref h, (uint)BitConverter.SingleToInt32Bits(l.Multiplier));
-        Mix(ref h, l.Enabled ? 1u : 0u);
+        Mix(ref h, (l.Enabled ? 1u : 0u) | (l.Static ? 2u : 0u));
     }
 
     private static void Mix(ref ulong h, uint v) { h = (h ^ v) * 1099511628211UL; }
@@ -526,6 +544,8 @@ internal static class DbLights
         Lighting.Fadeout.V = fadeWas;
         FrameInputs.BeginAreaLights(0);
         FrameInputs.ResetLocalLights(0);
+
+        RemovalChecks(check);
 
         log.Info(check.Ok ? "DbLights.SelfCheck: passed"
                           : "DbLights.SelfCheck: FAILED -- a DB-mode area would be lit wrongly or not at all");

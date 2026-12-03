@@ -55,6 +55,16 @@ internal static partial class DbInputs
 
     internal static int EmitterCount => _emitN;
 
+    /// <summary>Part index of light entry <paramref name="k"/>, or -1 if out of range.</summary>
+    internal static int LightPart(int k)
+    {
+        LightTableState t = _lights;
+        int count = System.Threading.Volatile.Read(ref t.Count);
+        if ((uint)k >= (uint)count) return -1;
+        int[] parts = System.Threading.Volatile.Read(ref t.Part);
+        return (uint)k < (uint)parts.Length ? parts[k] : -1;
+    }
+
     /// <summary>Light <paramref name="k"/>: which part carries it, its model-declared parameters, and its
     /// world placement. Colour, radius and multiplier come from the part's animated columns once an animation
     /// has written them and from the node's REST keys until then, so a guttering torch gutters and a light
@@ -143,14 +153,34 @@ internal static partial class DbInputs
         return lp < 0 || !SceneDb.Parts.LiveAt(lp) || !DbAnim.LitMoving(lp) && DbAnim.Settled(SceneDb.PartObj[lp]);
     }
 
+    /// <summary>Hops walked up <see cref="SceneDb.ObjAttachTo"/> to test creature ownership, matching the engine's chain bound.</summary>
+    private const int MaxAttachHops = 8;
+
     /// <summary>The bake's static verdict for an object light: any
-    /// light present at the close that is not carried by a creature and that no multi-key track drives, once
-    /// its object's runs have settled -- a placeable's lamp included, Static flag or not.</summary>
+    /// light present at the close that is not carried by a creature (directly or via attachment) and that no
+    /// multi-key track drives, once its object's runs have settled -- a placeable's lamp included, Static flag or not.</summary>
     private static bool ObjLitStatic(int p)
     {
         DbId o = SceneDb.PartObj[p];
-        if (!SceneDb.Objects.Valid(o) || (SceneDb.ObjFlags[o.Index] & ObjFlag.Creature) != 0) return false;
+        if (!SceneDb.Objects.Valid(o) || CarriedByCreature(o)) return false;
         return !DbAnim.LitMoving(p) && DbAnim.Settled(o);
+    }
+
+    /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a creature.</summary>
+    private static bool CarriedByCreature(DbId o)
+    {
+        DbId cur = o;
+        for (int hop = 0; hop <= MaxAttachHops && SceneDb.Objects.Valid(cur); hop++)
+        {
+            int i = cur.Index;
+            if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0
+                || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0)
+                return true;
+            DbId next = SceneDb.ObjAttachTo[i];
+            if (next.IsNull || next.Value == cur.Value) break;
+            cur = next;
+        }
+        return false;
     }
 
     /// <summary>Is this light's record ambient-only? The <see cref="SceneDb.Lights"/> table states it; a

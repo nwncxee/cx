@@ -1,5 +1,7 @@
 using System;
 using System.Numerics;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -175,7 +177,122 @@ internal static unsafe partial class LightmapBake
         check.Expect(_setN == 0 && !RecordDb(lamp, moved, Reach, white, false, false, out _),
                      $"a set light that started moving is still baked where it stood ({_setN} set lights)");
 
-        _clsArea = IntPtr.Zero; Reopen(); _drift = new(); _loadArmed = false; SetHash = 0; _setN = 0; _stN = 0;
+        // NeedsWalk tracks open/reopen/armed state so DbLights skips rig reuse whenever the bake needs a close or re-close
+        Area();
+        check.Expect(NeedsWalk(1), "an open armed area needs the light walk");
+        Walk(lamp, at, Reach, white, true);
+        check.Expect(!NeedsWalk(1), "a closed steady area does not force the light walk");
+        Empty();
+        check.Expect(NeedsWalk(1), "a static light leaving sets reopen and wakes the light walk at once");
+        Empty();
+        check.Expect(!NeedsWalk(1), "...and returns to steady once re-closed empty");
+
+        // more than MaxDriftCloses distinct static placeable removals in one area all re-close
+        const int RemoveN = 12;
+        Area();
+        void WalkRange(int count)
+        {
+            BeginWalkDb(1, 0);
+            _rekeyPending = false;
+            for (int i = 0; i < count; i++)
+                RecordDb((IntPtr)(0x2000 + i), new Vector3(15f * i, 0f, 2f), 20f, Vector3.One, false, true, out _);
+            EndWalk();
+        }
+        WalkRange(RemoveN);
+        check.Expect(_setN == RemoveN, $"closed set holds all {RemoveN} distinct static lights ({_setN})");
+        for (int rem = RemoveN - 1; rem >= 0; rem--)
+        {
+            WalkRange(rem);
+            WalkRange(rem);
+        }
+        check.Expect(_setN == 0 && _drift.RemovalCloses == RemoveN,
+                     $"removing {RemoveN} distinct static lights re-closed every time ({_setN} left, {_drift.RemovalCloses} removal closes)");
+
+        Area(); Walk(lamp, at, Reach, white, true);
+        int jumpCloses = 0;
+        for (int k = 0; k < 24; k++)
+        {
+            ulong was = SetHash;
+            Vector3 pos = k / 2 % 2 == 0 ? moved : at;
+            Walk(lamp, pos, Reach, white, true);
+            if (SetHash != was) jumpCloses++;
+        }
+        check.Expect(jumpCloses == 9 && _drift.RemovalCloses == 1 && _drift.Closes == MaxDriftCloses,
+                     $"a single light repeatedly leaving and re-entering capped at {jumpCloses} re-closes (expected 9: 1 fresh + 8 drift)");
+
+        // End-to-end with DbLights.Walk: detaching a settled placeable light re-closes the static set in two walks, not 30+
+        int fadeWas = Lighting.Fadeout.V;
+        DbId sc = default, obj = default, hPart = default;
+        try
+        {
+            Area();
+            Lighting.Fadeout.V = 0;
+            SceneInputs.Revoke();
+            DbInputs.Reset();
+            DbLights.ResetForSelfCheck();
+            sc = SceneDb.Scenes.Alloc();
+            obj = SceneDb.Objects.Alloc();
+            DbFeed.InitObject(obj.Index);
+            SceneDb.SetAttachTo(obj.Index, default);
+            SceneDb.ObjScene[obj.Index] = sc;
+            SceneDb.ObjFlags[obj.Index] = ObjFlag.None;
+            SceneDb.ObjSeamFlags[obj.Index] = 0;
+            SceneDb.ObjVisible[obj.Index] = true;
+            hPart = SceneDb.Parts.Alloc();
+            int p = hPart.Index;
+            DbFeed.InitPart(p);
+            SceneDb.PartObj[p] = obj;
+            SceneDb.PartModel[p] = new ModelDef
+            {
+                Name = "cx_drift_plc", ContentHash = 0x33F33Ful,
+                Nodes = new[]
+                {
+                    new NodeDef { Name = "root", Index = 0, Kind = NodeKind.Dummy },
+                    new NodeDef
+                    {
+                        Name = "lamp", Index = 1, Parent = 0, Kind = NodeKind.Light,
+                        Light = new LightDef { Dynamic = false, Shadow = true },
+                        Controllers = new[]
+                        {
+                            new ControllerTrack { Type = Ctl.LightColor, Columns = 3, Times = new[] { 0f }, Values = new[] { 1f, 1f, 1f } },
+                            new ControllerTrack { Type = Ctl.LightRadius, Columns = 1, Times = new[] { 0f }, Values = new[] { 8f } },
+                            new ControllerTrack { Type = Ctl.LightMultiplier, Columns = 1, Times = new[] { 0f }, Values = new[] { 1f } },
+                        },
+                    },
+                },
+            };
+            SceneDb.PartNode[p] = 1;
+            SceneDb.PartEnabled[p] = true;
+            SceneDb.PartWorld[p] = Matrix4x4.CreateTranslation(at);
+            DbInputs.PartCreated(p);
+
+            var hoist = new FrameHoist { Area = 1, RadiusMult = 1f };
+            DbLights.Walk(sc, in hoist);
+            check.Expect(_closed && _setN == 1 && SetHash != 0,
+                         $"DbLights.Walk closes static set with placeable light (closed={_closed}, setN={_setN})");
+
+            SceneDb.ObjScene[obj.Index] = default;
+            DbLights.Walk(sc, in hoist);
+            DbLights.Walk(sc, in hoist);
+            check.Expect(_setN == 0 && SetHash == 0,
+                         $"detaching the placeable re-closes the static set in two DbLights walks (setN={_setN})");
+        }
+        finally
+        {
+            if (!hPart.IsNull) { DbInputs.PartDestroyed(hPart.Index); SceneDb.Parts.Free(hPart); }
+            if (!obj.IsNull) SceneDb.Objects.Free(obj);
+            if (!sc.IsNull) SceneDb.Scenes.Free(sc);
+            SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty(); SceneDb.Scenes.TakeDirty();
+            DbInputs.Reset();
+            SceneInputs.Revoke();
+            DbLights.ResetForSelfCheck();
+            Lighting.Fadeout.V = fadeWas;
+            FrameInputs.BeginAreaLights(0);
+            FrameInputs.ResetLocalLights(0);
+        }
+
+        _clsArea = IntPtr.Zero; Reopen(); _reopen = false; _edgePending = false; _drift = new(); _loadArmed = false; SetHash = 0; _setN = 0; _stN = 0;
+        check.Expect(!NeedsWalk(0), "an unarmed null area does not force the light walk");
         _seen.Clear(); _seenPtr.Clear(); _rekeyPending = false; _rectN = rectWas;
         _log = live;
         log.Info(check.Ok ? "LightmapBake.DriftSelfCheck: passed"
