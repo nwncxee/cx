@@ -96,6 +96,22 @@ pub(crate) fn store_opt_fn<T: Copy>(slot: &AtomicPtr<c_void>, cb: Option<T>) {
     slot.store(p, Ordering::Release);
 }
 
+/// Store a `HookManager::install_*` trampoline into an [`AtomicPtr`] only when `orig > 0`;
+/// stores null on `0` (unresolved / funchook failure) or `< 0` (`-HookPlanErr`).
+#[inline]
+pub(crate) fn store_trampoline(slot: &AtomicPtr<c_void>, orig: isize) -> bool {
+    if orig > 0 {
+        slot.store(
+            core::ptr::with_exposed_provenance_mut(orig as usize),
+            Ordering::Release,
+        );
+        true
+    } else {
+        slot.store(core::ptr::null_mut(), Ordering::Release);
+        false
+    }
+}
+
 /// Walk `*g_pAppManager -> *mgr` to obtain the live `CClientExoApp*`, or `0`.
 ///
 /// # Safety
@@ -164,4 +180,33 @@ pub(crate) fn require_classes(ctx: &HostContext<'_>, classes: &[&str], tag: &str
         "{tag}: missing required layout row(s) -- standing down"
     ));
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_trampoline_rejects_zero_and_negative_error_codes() {
+        let slot = AtomicPtr::new(core::ptr::with_exposed_provenance_mut(0xDEADusize));
+        assert!(!store_trampoline(&slot, 0));
+        assert!(slot.load(Ordering::Acquire).is_null());
+
+        slot.store(
+            core::ptr::with_exposed_provenance_mut(0xDEADusize),
+            Ordering::Release,
+        );
+        assert!(!store_trampoline(&slot, -1));
+        assert!(slot.load(Ordering::Acquire).is_null());
+
+        slot.store(
+            core::ptr::with_exposed_provenance_mut(0xDEADusize),
+            Ordering::Release,
+        );
+        assert!(!store_trampoline(&slot, -4));
+        assert!(slot.load(Ordering::Acquire).is_null());
+
+        assert!(store_trampoline(&slot, 0x1234));
+        assert_eq!(slot.load(Ordering::Acquire) as usize, 0x1234);
+    }
 }

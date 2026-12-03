@@ -120,6 +120,7 @@ mod os_impl {
     const RTLD_LAZY: i32 = 1;
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Timespec {
         tv_sec: i64,
         tv_nsec: i64,
@@ -141,6 +142,7 @@ mod os_impl {
         fn dlopen(filename: *const u8, flags: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const u8) -> *mut c_void;
         fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> i32;
+        fn __errno_location() -> *mut i32;
         fn getpid() -> i32;
         fn process_vm_readv(
             pid: i32,
@@ -177,11 +179,25 @@ mod os_impl {
         if ms == 0 {
             return;
         }
-        let req = Timespec {
+        const EINTR: i32 = 4;
+        let mut req = Timespec {
             tv_sec: (ms / 1000) as i64,
             tv_nsec: ((ms % 1000) as i64) * 1_000_000,
         };
-        unsafe { nanosleep(&req, core::ptr::null_mut()) };
+        let mut rem = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        loop {
+            let rc = unsafe { nanosleep(&req, &mut rem) };
+            if rc == 0 {
+                break;
+            }
+            if unsafe { *__errno_location() } != EINTR {
+                break;
+            }
+            req = rem;
+        }
     }
 
     struct Fd(i32);
@@ -348,6 +364,7 @@ mod os_impl {
     const MEM_COMMIT: u32 = 0x1000;
     const PAGE_NOACCESS: u32 = 0x01;
     const PAGE_GUARD: u32 = 0x100;
+    const PAGE_READ_MASK: u32 = 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80;
 
     #[repr(C)]
     struct MemoryBasicInformation {
@@ -377,10 +394,12 @@ mod os_impl {
         if addr == 0 {
             return None;
         }
+        let uaddr = addr as usize;
+        let end = uaddr.checked_add(core::mem::size_of::<isize>())?;
         let mut info = core::mem::MaybeUninit::<MemoryBasicInformation>::zeroed();
         let ret = unsafe {
             VirtualQuery(
-                addr as usize,
+                uaddr,
                 info.as_mut_ptr(),
                 core::mem::size_of::<MemoryBasicInformation>(),
             )
@@ -389,11 +408,17 @@ mod os_impl {
             return None;
         }
         let m = unsafe { info.assume_init() };
-        if m.state != MEM_COMMIT || (m.protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 {
+        let region_end = m.base_address.checked_add(m.region_size)?;
+        if m.state != MEM_COMMIT
+            || (m.protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0
+            || (m.protect & PAGE_READ_MASK) == 0
+            || uaddr < m.base_address
+            || end > region_end
+        {
             return None;
         }
         Some(unsafe {
-            core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(addr as usize))
+            core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(uaddr))
         })
     }
 

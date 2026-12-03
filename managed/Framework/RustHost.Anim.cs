@@ -235,10 +235,10 @@ public static unsafe partial class RustHost
     private static extern void cxrs_anim_rig_key(byte* ptr, int len, ulong* outLo, ulong* outHi);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_anim_rig_head(int row, byte* outBuf, nuint cap);
+    private static extern nuint cxrs_anim_rig_head(int row, byte* outBuf, nuint cap, byte* outCacheable);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern nuint cxrs_anim_rig_of(nint body, int row, byte db, byte* outBuf, nuint cap);
+    private static extern nuint cxrs_anim_rig_of(nint body, int row, byte db, byte* outBuf, nuint cap, byte* outCacheable);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_anim_rig_swap_rows(
@@ -308,24 +308,30 @@ public static unsafe partial class RustHost
         return (lo, hi);
     }
 
-    internal static string AnimRigHeadText(int row)
+    internal static string AnimRigHeadText(int row, out bool cacheable)
     {
         byte* buf = stackalloc byte[128];
-        nuint n = cxrs_anim_rig_head(row, buf, 128);
+        byte c = 0;
+        nuint n = cxrs_anim_rig_head(row, buf, 128, &c);
+        cacheable = c != 0;
         if ((int)n <= 128) return Encoding.Latin1.GetString(buf, (int)n);
         byte[] big = new byte[(int)n];
-        fixed (byte* p = big) cxrs_anim_rig_head(row, p, n);
+        fixed (byte* p = big) cxrs_anim_rig_head(row, p, n, &c);
+        cacheable = c != 0;
         return Encoding.Latin1.GetString(big);
     }
 
-    internal static string AnimRigOfPacked(IntPtr body, int row, bool db)
+    internal static string AnimRigOfPacked(IntPtr body, int row, bool db, out bool cacheable)
     {
         byte dbFlag = db ? (byte)1 : (byte)0;
         byte* buf = stackalloc byte[512];
-        nuint n = cxrs_anim_rig_of(body, row, dbFlag, buf, 512);
+        byte c = 0;
+        nuint n = cxrs_anim_rig_of(body, row, dbFlag, buf, 512, &c);
+        cacheable = c != 0;
         if ((int)n <= 512) return Encoding.Latin1.GetString(buf, (int)n);
         byte[] big = new byte[(int)n];
-        fixed (byte* p = big) cxrs_anim_rig_of(body, row, dbFlag, p, n);
+        fixed (byte* p = big) cxrs_anim_rig_of(body, row, dbFlag, p, n, &c);
+        cacheable = c != 0;
         return Encoding.Latin1.GetString(big);
     }
 

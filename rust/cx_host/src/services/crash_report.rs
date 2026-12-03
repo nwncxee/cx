@@ -24,7 +24,7 @@ impl RustService for CrashReportRustService {
 
     fn initialize(&mut self, ctx: &mut HostContext<'_>) -> Result<(), &'static str> {
         let orig = ctx.hooks.install_sym(SymId::ReportCrashToUser, self.report_thunk);
-        if orig != 0 {
+        if orig > 0 {
             ctx.log
                 .info("CrashReport: crash reports name NWNCX:EE and point at its tracker");
             Ok(())
@@ -44,14 +44,15 @@ pub fn init(ctx: &mut HostContext<'_>, report_thunk: isize) -> isize {
         return 0;
     }
     let orig = ctx.hooks.install_sym(SymId::ReportCrashToUser, report_thunk);
-    if orig != 0 {
+    if orig > 0 {
         ctx.log
             .info("CrashReport: crash reports name NWNCX:EE and point at its tracker");
+        orig
     } else {
         ctx.log
             .info("CrashReport: ReportCrashToUser did not hook -- a crash report will send users to Beamdog");
+        0
     }
-    orig
 }
 
 /// File the `NWNCX:EE` crash property line once after static initialization completes.

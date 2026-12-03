@@ -106,27 +106,12 @@ pub fn init(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool {
     let a_orig = ctx
         .hooks
         .install_sym(SymId::NkDrawListAddText, on_add_text as *const () as usize as isize);
-    WIDTH_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(w_orig as usize),
-        Ordering::Release,
-    );
-    EDIT_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(e_orig as usize),
-        Ordering::Release,
-    );
-    BLOCK_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(b_orig as usize),
-        Ordering::Release,
-    );
-    CLEAR_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(c_orig as usize),
-        Ordering::Release,
-    );
-    ADD_TEXT_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(a_orig as usize),
-        Ordering::Release,
-    );
-    let ok = w_orig > 0 && e_orig > 0 && b_orig > 0 && c_orig > 0 && a_orig > 0;
+    let w_ok = super::store_trampoline(&WIDTH_ORIG, w_orig);
+    let e_ok = super::store_trampoline(&EDIT_ORIG, e_orig);
+    let b_ok = super::store_trampoline(&BLOCK_ORIG, b_orig);
+    let c_ok = super::store_trampoline(&CLEAR_ORIG, c_orig);
+    let a_ok = super::store_trampoline(&ADD_TEXT_ORIG, a_orig);
+    let ok = w_ok && e_ok && b_ok && c_ok && a_ok;
     LIVE.store(ok, Ordering::Release);
     if !ok {
         emit_fail(ctx, "a nuklear text function did not hook");

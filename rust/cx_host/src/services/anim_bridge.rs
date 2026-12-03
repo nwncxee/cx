@@ -183,15 +183,11 @@ pub fn install_diagonal(ctx: &mut HostContext<'_>) -> bool {
     let orig = ctx
         .hooks
         .install_sym(SymId::AnimGetName, on_anim_get_name as *const () as usize as isize);
-    if orig == 0 {
+    if !super::store_trampoline(&DIAG_NAME_ORIG, orig) {
         ctx.log
             .info("Diagonal: GetAnimationName did not hook -- diagonals keep the engine's animations");
         return false;
     }
-    DIAG_NAME_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(orig as usize),
-        Ordering::Release,
-    );
     true
 }
 
@@ -283,11 +279,14 @@ unsafe extern "C" fn on_spawn_hit_visuals(
     let mag = upper_magnitude(unsafe { atk.damage() as i32 }, unsafe { atk.result() == RESULT_CRIT })
         * (hit_pct / 100.0);
     if super::pose::armed() {
-        super::pose::kick_creature(creature, [px * inv, py * inv, 0.0], mag);
-        HIT_COUNT.fetch_add(1, Ordering::Relaxed);
+        if super::pose::kick_creature(creature, [px * inv, py * inv, 0.0], mag) {
+            HIT_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
     } else if let Some(cb) = unsafe { read_trampoline::<UpperHitKickCb>(&UPPER_HIT_CB) } {
-        unsafe { cb(creature, px * inv, py * inv, mag) };
-        HIT_COUNT.fetch_add(1, Ordering::Relaxed);
+        if gob_of_vanilla(creature) != 0 {
+            unsafe { cb(creature, px * inv, py * inv, mag) };
+            HIT_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 

@@ -81,6 +81,7 @@ fn scroll_lock() -> &'static SpinMutex<ScrollbarsState> {
 // --- NuiScrollbarHide ---
 static V_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static H_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static HIDE_NOTICE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static LAST_CTX: AtomicIsize = AtomicIsize::new(0);
 static WARNED_UNKNOWN_CMD: AtomicBool = AtomicBool::new(false);
 
@@ -128,6 +129,14 @@ fn emit_notice(msg: &str) {
     }
 }
 
+fn emit_hide_notice(msg: &str) {
+    if let Some(cb) = unsafe { read_trampoline::<NoticeCb>(&HIDE_NOTICE_CB) }
+        .or_else(|| unsafe { read_trampoline::<NoticeCb>(&NOTICE_CB) })
+    {
+        unsafe { cb(msg.as_ptr(), msg.len()) };
+    }
+}
+
 /// Install `nk_scrollbar_behavior` and `nk_draw_scrollbar` hooks (`NuiScrollbars.Init`).
 pub fn init_scrollbars(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool {
     store_opt_fn(&NOTICE_CB, notice_cb);
@@ -151,15 +160,9 @@ pub fn init_scrollbars(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -
         SymId::NkDrawScrollbar,
         on_draw as *const () as usize as isize,
     );
-    BEHAVIOR_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(b_orig as usize),
-        Ordering::Release,
-    );
-    DRAW_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(d_orig as usize),
-        Ordering::Release,
-    );
-    let ok = b_orig > 0 && d_orig > 0;
+    let b_ok = super::store_trampoline(&BEHAVIOR_ORIG, b_orig);
+    let d_ok = super::store_trampoline(&DRAW_ORIG, d_orig);
+    let ok = b_ok && d_ok;
     if !ok {
         let why = "nk_scrollbar_behavior or nk_draw_scrollbar did not hook";
         ctx.log
@@ -171,9 +174,7 @@ pub fn init_scrollbars(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -
 
 /// Install `nk_do_scrollbarv` and `nk_do_scrollbarh` hooks (`NuiScrollbarHide.Init`).
 pub fn init_hide(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool {
-    if NOTICE_CB.load(Ordering::Acquire).is_null() {
-        store_opt_fn(&NOTICE_CB, notice_cb);
-    }
+    store_opt_fn(&HIDE_NOTICE_CB, notice_cb);
     let _ = hide_lock();
     if !super::require_syms(
         ctx,
@@ -184,7 +185,7 @@ pub fn init_hide(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool
         ctx.log.always(&format!(
             "NuiScrollbarHide: {why} -- NUI scrollbars always show, as stock"
         ));
-        emit_notice(&format!("NUI scrollbar hiding is off: {why}"));
+        emit_hide_notice(&format!("NUI scrollbar hiding is off: {why}"));
         return false;
     }
     #[cfg(target_os = "windows")]
@@ -199,21 +200,15 @@ pub fn init_hide(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool
     );
     let v_orig = ctx.hooks.install_sym(SymId::NkDoScrollbarV, v_fn);
     let h_orig = ctx.hooks.install_sym(SymId::NkDoScrollbarH, h_fn);
-    V_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(v_orig as usize),
-        Ordering::Release,
-    );
-    H_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(h_orig as usize),
-        Ordering::Release,
-    );
-    let ok = v_orig > 0 && h_orig > 0;
+    let v_ok = super::store_trampoline(&V_ORIG, v_orig);
+    let h_ok = super::store_trampoline(&H_ORIG, h_orig);
+    let ok = v_ok && h_ok;
     if !ok {
         let why = "nk_do_scrollbarv or nk_do_scrollbarh did not hook";
         ctx.log.always(&format!(
             "NuiScrollbarHide: {why} -- NUI scrollbars always show, as stock"
         ));
-        emit_notice(&format!("NUI scrollbar hiding is off: {why}"));
+        emit_hide_notice(&format!("NUI scrollbar hiding is off: {why}"));
     }
     ok
 }

@@ -57,10 +57,10 @@ internal static unsafe partial class RigMap
         SyncGen();
         (ulong lo, ulong hi) = PoseRig.ModelKey(body);
         if (_s.Rigs.TryGetValue((lo, hi, row), out byte[][]? rig)) return rig;
-        string packed = RustHost.AnimRigOfPacked(body, row, PoseRig.Db || CX.Alloy.Renderer.On);
+        string packed = RustHost.AnimRigOfPacked(body, row, PoseRig.Db || CX.Alloy.Renderer.On, out bool cacheable);
         string[] parts = packed.Split('\n');
         rig = parts.Length == StockNames.Length ? Terminated(parts) : Stock;
-        _s.Rigs[(lo, hi, row)] = rig;
+        if (cacheable) _s.Rigs[(lo, hi, row)] = rig;
         return rig;
     }
 
@@ -68,9 +68,9 @@ internal static unsafe partial class RigMap
     {
         SyncGen();
         if (_s.Heads.TryGetValue(row, out var head)) return head;
-        string text = RustHost.AnimRigHeadText(row);
+        string text = RustHost.AnimRigHeadText(row, out bool cacheable);
         head = (Terminated(text), text);
-        _s.Heads[row] = head;
+        if (cacheable) _s.Heads[row] = head;
         return head;
     }
 

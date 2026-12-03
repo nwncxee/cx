@@ -94,6 +94,7 @@ static CACHE_GEN: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 pub fn cache_gen() -> u64 {
+    STATE.lock().edge();
     CACHE_GEN.load(Ordering::Acquire)
 }
 
@@ -155,6 +156,10 @@ pub fn init() {
         return;
     }
     s.inited = true;
+    s.rows = None;
+    s.rigs.clear();
+    s.heads.clear();
+    CACHE_GEN.fetch_add(1, Ordering::Release);
     let classes_ok = builds::global().require_classes(&[
         "CNWCCreature",
         "CPathfindInformation",
@@ -205,10 +210,19 @@ fn two_dim_arrays(rules_sym: isize) -> Option<CTwoDimArrays> {
 fn read_cell_text(table: isize, row: i32, column: &[u8]) -> Option<String> {
     let get_entry = fns::c2_da_get_c_exo_string_entry()?;
     let col = OwnedExoString::new(column);
-    let mut cell = [0u8; 16];
-    let ok = unsafe { get_entry(table, row, col.as_isize(), cell.as_mut_ptr() as usize as isize) };
+    #[repr(C, align(8))]
+    struct AlignedExoCell([u8; 16]);
+    let mut cell = AlignedExoCell([0u8; 16]);
+    let ok = unsafe {
+        get_entry(
+            table,
+            row,
+            col.as_isize(),
+            cell.0.as_mut_ptr() as usize as isize,
+        )
+    };
     let text = if ok != 0 {
-        let (bytes, _) = unsafe { read_exo_bytes(cell.as_ptr(), 256) };
+        let (bytes, _) = unsafe { read_exo_bytes(cell.0.as_ptr(), 256) };
         if bytes.is_empty() {
             None
         } else {
@@ -221,7 +235,7 @@ fn read_cell_text(table: isize, row: i32, column: &[u8]) -> Option<String> {
     } else {
         None
     };
-    unsafe { destroy_exo_string(cell.as_mut_ptr().cast()) };
+    unsafe { destroy_exo_string(cell.0.as_mut_ptr().cast()) };
     text
 }
 
@@ -273,11 +287,11 @@ fn load_rows_if_needed(s: &mut RigMapState) -> Option<()> {
     Some(())
 }
 
-pub fn head(row: i32) -> (Vec<u8>, String) {
+pub fn head_resolved(row: i32) -> ((Vec<u8>, String), bool) {
     let mut s = STATE.lock();
     s.edge();
     if let Some(h) = s.heads.get(&row) {
-        return h.clone();
+        return (h.clone(), true);
     }
     let table = if row >= 0 {
         two_dim_arrays(s.rules_sym)
@@ -288,8 +302,11 @@ pub fn head(row: i32) -> (Vec<u8>, String) {
     };
     if row >= 0 && table == 0 {
         return (
-            terminated_bytes(STOCK_NAMES[HEAD_SLOT].as_bytes()),
-            String::from(STOCK_NAMES[HEAD_SLOT]),
+            (
+                terminated_bytes(STOCK_NAMES[HEAD_SLOT].as_bytes()),
+                String::from(STOCK_NAMES[HEAD_SLOT]),
+            ),
+            false,
         );
     }
     let text = if table == 0 {
@@ -302,7 +319,11 @@ pub fn head(row: i32) -> (Vec<u8>, String) {
     let term = terminated_bytes(lower.as_bytes());
     let entry = (term, lower);
     s.heads.insert(row, entry.clone());
-    entry
+    (entry, true)
+}
+
+pub fn head(row: i32) -> (Vec<u8>, String) {
+    head_resolved(row).0
 }
 
 unsafe fn engine_model_key(gob: isize) -> (u64, u64) {
@@ -319,7 +340,11 @@ unsafe fn engine_model_key(gob: isize) -> (u64, u64) {
     if p.is_null() {
         return (0, 0);
     }
-    let bytes = unsafe { core::slice::from_raw_parts(p, 64) };
+    let mut n = 0usize;
+    while n < 16 && unsafe { *p.add(n) } != 0 {
+        n += 1;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(p, n) };
     rig_key_bytes(bytes)
 }
 
@@ -399,8 +424,8 @@ pub fn build_for_chain(chain: &[String], head_lower: &[u8], rows: &RowMap) -> Ri
     })
 }
 
-/// Resolve the 16-bone rig for `body` and `appearance` row (`-1` = none).
-pub fn rig_of(body: isize, row: i32, db: bool) -> Arc<RigNames> {
+/// Resolve the 16-bone rig for `body` and `appearance` row (`-1` = none), plus whether it is safe to cache.
+pub fn rig_of_resolved(body: isize, row: i32, db: bool) -> (Arc<RigNames>, bool) {
     let use_db = db || DB_MODE.load(Ordering::Acquire) != 0;
     let key = if use_db {
         let mut lo = 0u64;
@@ -416,25 +441,32 @@ pub fn rig_of(body: isize, row: i32, db: bool) -> Arc<RigNames> {
         let mut s = STATE.lock();
         s.edge();
         if let Some(rig) = s.rigs.get(&(key.0, key.1, row)) {
-            return Arc::clone(rig);
+            return (Arc::clone(rig), true);
         }
         if load_rows_if_needed(&mut s).is_none() {
-            return s.stock();
+            return (s.stock(), false);
         }
     }
     let (_, chain) = body_key_and_chain(body, use_db);
-    let (_, head_text) = head(row);
+    let ((_, head_text), head_ok) = head_resolved(row);
     let mut s = STATE.lock();
     s.edge();
     if let Some(rig) = s.rigs.get(&(key.0, key.1, row)) {
-        return Arc::clone(rig);
+        return (Arc::clone(rig), true);
     }
     let Some(rows) = s.rows.as_ref() else {
-        return s.stock();
+        return (s.stock(), false);
     };
     let built = Arc::new(build_for_chain(&chain, head_text.as_bytes(), rows));
-    s.rigs.insert((key.0, key.1, row), Arc::clone(&built));
-    built
+    if head_ok {
+        s.rigs.insert((key.0, key.1, row), Arc::clone(&built));
+    }
+    (built, head_ok)
+}
+
+/// Resolve the 16-bone rig for `body` and `appearance` row (`-1` = none).
+pub fn rig_of(body: isize, row: i32, db: bool) -> Arc<RigNames> {
+    rig_of_resolved(body, row, db).0
 }
 
 /// Swap the module row override table (used by SelfChecks) and return the previous boxed table token.

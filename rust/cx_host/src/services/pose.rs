@@ -844,11 +844,19 @@ fn rig_run_count(gob: isize, db: bool, v: &PoseDbVtable) -> i32 {
     }
 }
 
-unsafe fn cstr32_bytes<'a>(p: *const u8) -> &'a [u8] {
+unsafe fn cstr_with_nul_bounded<'a>(p: *const u8, max_len: usize) -> &'a [u8] {
     if p.is_null() {
         return &[];
     }
-    unsafe { core::slice::from_raw_parts(p, 64) }
+    let mut n = 0usize;
+    while n < max_len {
+        let b = unsafe { *p.add(n) };
+        n += 1;
+        if b == 0 {
+            break;
+        }
+    }
+    unsafe { core::slice::from_raw_parts(p, n) }
 }
 
 fn rig_run_info(gob: isize, idx: i32, db: bool, v: &PoseDbVtable) -> Option<RunInfo> {
@@ -900,7 +908,7 @@ fn rig_run_info(gob: isize, idx: i32, db: bool, v: &PoseDbVtable) -> Option<RunI
         let (length, denied) = if anim.is_null() {
             (0.0, false)
         } else {
-            let name = unsafe { cstr32_bytes(anim.name_ptr()) };
+            let name = unsafe { cstr_with_nul_bounded(anim.name_ptr(), 64) };
             (unsafe { anim.length() }, is_denied_name(name))
         };
         Some(RunInfo {
@@ -1056,7 +1064,9 @@ fn find_bones_vanilla_rec(
     }
     let node = unsafe { Part::new(part).node().ptr };
     if node != 0 {
-        let name = unsafe { cstr32_bytes(crate::engine_gen::views::MdlNode::new(node).name_ptr()) };
+        let name = unsafe {
+            cstr_with_nul_bounded(crate::engine_gen::views::MdlNode::new(node).name_ptr(), 32)
+        };
         let bi = bone_index(name, rig);
         if bi >= 0 && bones[bi as usize] == 0 {
             bones[bi as usize] = part;
@@ -1275,7 +1285,7 @@ fn stride_sync(
         let mut rate = br.rate;
         if let Some(bs) = body_slot {
             for k in 0..TRACKED_RUNS {
-                if bs.rates[k].id == r.id {
+                if bs.rates[k].id == br.id {
                     if rate == bs.rates[k].written {
                         rate = bs.rates[k].engine;
                     }
@@ -2788,14 +2798,16 @@ pub fn kick(gob: isize, push: [f32; 3], peak: f32) {
     s.hit_v[1] += v[1];
 }
 
-pub fn kick_creature(creature: isize, push: [f32; 3], peak: f32) {
+pub fn kick_creature(creature: isize, push: [f32; 3], peak: f32) -> bool {
     if !armed() || creature == 0 {
-        return;
+        return false;
     }
     let gob = anim_bridge::gob_of_vanilla(creature);
-    if gob != 0 {
-        kick(gob, push, peak);
+    if gob == 0 {
+        return false;
     }
+    kick(gob, push, peak);
+    true
 }
 
 pub fn stats(frames: i32, walks: i32, others: i32) -> String {
@@ -2880,5 +2892,122 @@ pub fn report() -> &'static str {
         "pose layer on"
     } else {
         "pose layer unhooked"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::{AtomicI32, AtomicU32};
+
+    #[test]
+    fn stride_sync_uses_body_run_id_not_attachment_run_id() {
+        static SET_RATE_CALLS: AtomicI32 = AtomicI32::new(0);
+        static WRITTEN_RATE_BITS: AtomicU32 = AtomicU32::new(0);
+
+        const GOB_ATTACH: isize = 0x101;
+        const GOB_BODY: isize = 0x202;
+        const ATTACH_RUN_ID: i64 = 9001;
+        const BODY_RUN_ID: i64 = 4004;
+
+        unsafe extern "C" fn fake_run_count(_gob: isize) -> i32 {
+            1
+        }
+        unsafe extern "C" fn fake_runs_same_name(
+            _a: isize,
+            _ai: i32,
+            _b: isize,
+            _bi: i32,
+        ) -> u8 {
+            1
+        }
+        unsafe extern "C" fn fake_run_info(
+            gob: isize,
+            idx: i32,
+            out_rate: *mut f32,
+            out_time: *mut f32,
+            out_blend: *mut f32,
+            out_blend_time: *mut f32,
+            out_flags: *mut u32,
+            out_length: *mut f32,
+            out_id: *mut i64,
+            out_denied: *mut u8,
+        ) -> u8 {
+            if idx != 0 {
+                return 0;
+            }
+            unsafe {
+                *out_rate = 1.5;
+                *out_time = 0.2;
+                *out_blend = 1.0;
+                *out_blend_time = 0.0;
+                *out_flags = ANIM_RUN_LOOPING;
+                *out_length = 1.0;
+                *out_id = if gob == GOB_BODY { BODY_RUN_ID } else { ATTACH_RUN_ID };
+                *out_denied = 0;
+            }
+            1
+        }
+        unsafe extern "C" fn fake_run_set_rate(_gob: isize, _idx: i32, rate: f32) {
+            WRITTEN_RATE_BITS.store(rate.to_bits(), Ordering::Release);
+            SET_RATE_CALLS.fetch_add(1, Ordering::Relaxed);
+        }
+
+        SET_RATE_CALLS.store(0, Ordering::Release);
+        WRITTEN_RATE_BITS.store(0, Ordering::Release);
+
+        let mut v = PoseDbVtable::default();
+        v.run_count = Some(fake_run_count);
+        v.run_same_name = Some(fake_runs_same_name);
+        v.run_info = Some(fake_run_info);
+        v.run_set_rate = Some(fake_run_set_rate);
+
+        let mut body_slot = PoseSlot::default();
+        body_slot.rates[0] = RunRate {
+            id: BODY_RUN_ID,
+            engine: 1.0,
+            written: 1.5,
+        };
+
+        stride_sync(GOB_ATTACH, GOB_BODY, Some(&body_slot), 1.5, 0.0, true, &v);
+
+        assert_eq!(SET_RATE_CALLS.load(Ordering::Acquire), 1);
+        let rate = f32::from_bits(WRITTEN_RATE_BITS.load(Ordering::Acquire));
+        assert!((rate - 1.5).abs() < 1e-6, "expected 1.5, got {rate}");
+    }
+
+    #[test]
+    fn cstr_with_nul_bounded_preserves_nul_without_overread() {
+        #[repr(C)]
+        struct FakeNodeName {
+            name: [u8; 32],
+            guard_non_zero: [u8; 16],
+        }
+        let mut fake = FakeNodeName {
+            name: [b'A'; 32],
+            guard_non_zero: [0x5Au8; 16],
+        };
+        fake.name[..8].copy_from_slice(b"Torso_G\0");
+
+        let slice = unsafe { cstr_with_nul_bounded(fake.name.as_ptr(), 32) };
+        assert_eq!(slice, b"Torso_G\0");
+
+        let stock: [&[u8]; BONE_COUNT] = core::array::from_fn(|i| {
+            rig_map::STOCK_NAMES[i].as_bytes()
+        });
+        let mut terminated: [Vec<u8>; BONE_COUNT] = core::array::from_fn(|i| {
+            let mut v = stock[i].to_vec();
+            v.push(0);
+            v
+        });
+        let refs: [&[u8]; BONE_COUNT] = core::array::from_fn(|i| terminated[i].as_slice());
+        assert_eq!(bone_index(slice, &refs), TORSO_BONE as i32);
+        let _ = &mut terminated;
+
+        // Unterminated 32-byte name must stop cleanly at index 32 without touching `guard_non_zero`.
+        fake.name[..32].copy_from_slice(b"sitloop_without_nul_terminator_x");
+        let bounded = unsafe { cstr_with_nul_bounded(fake.name.as_ptr(), 32) };
+        assert_eq!(bounded.len(), 32);
+        assert!(is_denied_name(bounded));
     }
 }

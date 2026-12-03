@@ -33,7 +33,7 @@ internal static unsafe class NuiScrollbars
     {
         var check = new Checker(log);
         float was = NuiKnobs.Thumb.V;
-        NuiKnobs.Thumb.Set(2f);
+        NuiKnobs.Thumb.V = 2f;
         try
         {
             float* s = stackalloc float[4], c = stackalloc float[4], e0 = stackalloc float[4], e1 = stackalloc float[4];
@@ -57,7 +57,7 @@ internal static unsafe class NuiScrollbars
                 r = RustHost.NuiScrollGlideStep(ref cur, ref dest, ref live, 1f / 60f, range);
             check.Expect(!live && r == 300f, $"a glide lands on its target ({r})");
         }
-        finally { NuiKnobs.Thumb.Set(was); }
+        finally { NuiKnobs.Thumb.V = was; }
         log.Info(check.Ok ? "NuiScrollbars.SelfCheck: passed" : "NuiScrollbars.SelfCheck: FAILED");
     }
 }

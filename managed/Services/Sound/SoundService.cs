@@ -122,11 +122,7 @@ public sealed unsafe class SoundService : IExtenderService
     }
 
     internal static void Push() => RustHost.SoundPush();
-    internal static void Master()
-    {
-        RustHost.SoundMaster();
-        PushResampler();
-    }
+    internal static void Master() => RustHost.SoundMaster();
     internal static void PushDevice() => RustHost.SoundPushDevice();
     internal static void TestTone() => _ = RustHost.SoundTestTone();
     internal static void PushResampler() => RustHost.SoundSetResampler(SoundKnobs.Resampler.V);

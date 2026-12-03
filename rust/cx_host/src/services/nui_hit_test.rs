@@ -157,17 +157,11 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
     let img_cb = on_get_image_sysv as *const () as usize as isize;
     let img_orig = ctx.hooks.install_sym(SymId::NuiGetImageWithCache, img_cb);
 
-    WINDOW_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(w_orig as usize),
-        Ordering::Release,
-    );
+    let w_ok = super::store_trampoline(&WINDOW_ORIG, w_orig);
     NK_SLOT.store(nk_slot.cast::<c_void>(), Ordering::Release);
-    IMAGE_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(img_orig as usize),
-        Ordering::Release,
-    );
+    let _ = super::store_trampoline(&IMAGE_ORIG, img_orig);
 
-    let ok = arr > 0 && space > 0 && w_orig > 0 && !nk_slot.is_null();
+    let ok = arr > 0 && space > 0 && w_ok && !nk_slot.is_null();
     ARMED.store(ok, Ordering::Release);
     if !ok {
         ctx.log.always(

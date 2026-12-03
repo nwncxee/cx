@@ -149,15 +149,9 @@ pub fn init(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool {
         SymId::NuiHandleError,
         on_handle_error as *const () as usize as isize,
     );
-    CREATE_ROW_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(cr_orig as usize),
-        Ordering::Release,
-    );
-    HANDLE_ERROR_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(he_orig as usize),
-        Ordering::Release,
-    );
-    let ok = cr_orig > 0 && he_orig > 0;
+    let cr_ok = super::store_trampoline(&CREATE_ROW_ORIG, cr_orig);
+    let he_ok = super::store_trampoline(&HANDLE_ERROR_ORIG, he_orig);
+    let ok = cr_ok && he_ok;
     if !ok {
         emit_fail(Some(ctx), "createRow or HandleError did not hook");
     }

@@ -484,12 +484,20 @@ fn rig_map_key_wrap(slice: &[u8]) -> (u64, u64) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_anim_rig_head(row: i32, out_buf: *mut u8, cap: usize) -> usize {
-    let (_, text) = rig_map::head(row);
+pub unsafe extern "C" fn cxrs_anim_rig_head(
+    row: i32,
+    out_buf: *mut u8,
+    cap: usize,
+    out_cacheable: *mut u8,
+) -> usize {
+    let ((_, text), cacheable) = rig_map::head_resolved(row);
     let bytes = text.as_bytes();
     if !out_buf.is_null() && cap > 0 {
         let n = bytes.len().min(cap);
         unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, n) };
+    }
+    if !out_cacheable.is_null() {
+        unsafe { *out_cacheable = u8::from(cacheable) };
     }
     bytes.len()
 }
@@ -501,8 +509,9 @@ pub unsafe extern "C" fn cxrs_anim_rig_of(
     db: u8,
     out_buf: *mut u8,
     cap: usize,
+    out_cacheable: *mut u8,
 ) -> usize {
-    let rig = rig_map::rig_of(body, row, db != 0);
+    let (rig, cacheable) = rig_map::rig_of_resolved(body, row, db != 0);
     let mut total = 0usize;
     for (i, entry) in rig.iter().enumerate() {
         let raw_len = if entry.is_empty() { 0 } else { entry.len() - 1 };
@@ -516,6 +525,9 @@ pub unsafe extern "C" fn cxrs_anim_rig_of(
             }
             total += 1;
         }
+    }
+    if !out_cacheable.is_null() {
+        unsafe { *out_cacheable = u8::from(cacheable) };
     }
     total
 }
@@ -2499,6 +2511,22 @@ mod tests {
         assert!((torso[0] - 0.22).abs() < 1e-5);
         assert_eq!(cxrs_anim_upper_is_attack(0xc8), 1);
         assert_eq!(unsafe { cxrs_anim_is_denied(b"Dead01\0".as_ptr()) }, 1);
+
+        // Transient fallback head when rules/appearance tables are absent must not mark cacheable,
+        // and cache_gen must advance cleanly across game_gate module edges.
+        let mut hbuf = [0u8; 32];
+        let mut cacheable = 1u8;
+        let hlen = unsafe { cxrs_anim_rig_head(5, hbuf.as_mut_ptr(), hbuf.len(), &mut cacheable) };
+        assert_eq!(&hbuf[..hlen], b"head_g");
+        assert_eq!(cacheable, 0);
+
+        let g0 = cxrs_anim_rig_cache_gen();
+        cx_host::game_gate::set_in_module(true);
+        let g1 = cxrs_anim_rig_cache_gen();
+        assert!(g1 > g0);
+        cx_host::game_gate::set_in_module(false);
+        let g2 = cxrs_anim_rig_cache_gen();
+        assert!(g2 > g1);
     }
 
     #[test]

@@ -255,7 +255,7 @@ pub fn decode_utf8_rune(t: &[u8], start: usize) -> (i32, usize, bool) {
                 | ((t[start + 2] & 0x3F) as i32);
             return (cp, 3, true);
         }
-        if rem == 2 && b1_ok {
+        if rem >= 2 && b1_ok {
             return (0xFFFD, 2, false);
         }
         return (0xFFFD, 1, false);
@@ -283,9 +283,6 @@ pub fn decode_utf8_rune(t: &[u8], start: usize) -> (i32, usize, bool) {
         }
         if rem == 2 {
             return (0xFFFD, 2, false);
-        }
-        if rem == 3 && (t[start + 2] & 0xC0) == 0x80 {
-            return (0xFFFD, 3, false);
         }
         if rem >= 3 && (t[start + 2] & 0xC0) == 0x80 {
             return (0xFFFD, 3, false);
@@ -750,4 +747,25 @@ pub fn plan_at(
         return -1;
     }
     plan(state, enabled, utf8, fg, measure, codepoint_fn, into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_utf8_rune_maximal_subpart_3byte_and_close_token() {
+        assert_eq!(decode_utf8_rune(b"\xE2\x82X", 0), (0xFFFD, 2, false));
+        assert_eq!(decode_utf8_rune(b"\xE2\x82", 0), (0xFFFD, 2, false));
+        assert_eq!(decode_utf8_rune(b"\xE0\x80X", 0), (0xFFFD, 1, false));
+
+        // Close token followed by truncated 3-byte prefix + 'X': must consume both invalid bytes (len 5)
+        let s = b"</c\xE2\x82X";
+        let cp = [0i32; 128];
+        let (at, len, _, open, needs_map) = next_token(s, 0, true, &cp);
+        assert!(!needs_map);
+        assert_eq!(at, 0);
+        assert_eq!(len, 5);
+        assert!(!open);
+    }
 }

@@ -125,15 +125,9 @@ pub fn init(ctx: &mut HostContext<'_>, policy_set_cb: Option<PolicySetCb>) -> bo
         SymId::NuiJsonWindowUpdate,
         on_update as *const () as usize as isize,
     );
-    CTOR_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(ctor_orig as usize),
-        Ordering::Release,
-    );
-    UPDATE_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(update_orig as usize),
-        Ordering::Release,
-    );
-    let armed = ctor_orig > 0 && update_orig > 0;
+    let ctor_ok = super::store_trampoline(&CTOR_ORIG, ctor_orig);
+    let update_ok = super::store_trampoline(&UPDATE_ORIG, update_orig);
+    let armed = ctor_ok && update_ok;
     ARMED.store(armed, Ordering::Release);
     if !armed {
         ctx.log.always(
@@ -148,7 +142,7 @@ unsafe extern "C" fn on_ctor(self_ptr: isize, id: i32, name: isize, json: isize)
         return self_ptr;
     };
     let r = unsafe { orig(self_ptr, id, name, json) };
-    if K_ENABLED.bool_or(true) && K_CX_JSON.bool_or(true) {
+    if ARMED.load(Ordering::Acquire) && K_ENABLED.bool_or(true) && K_CX_JSON.bool_or(true) {
         unsafe { open_window(self_ptr) };
     }
     r
@@ -236,11 +230,11 @@ unsafe fn open_window(self_ptr: isize) {
             st.owner.insert(ascii_lower(&s.key), self_ptr);
         }
         st.windows.insert(self_ptr, win_state);
-        st.late_seq = policy::last_refusal_seq();
     }
     for (k, v) in to_set {
         call_policy_set(&k, &v);
     }
+    state_lock().lock().late_seq = policy::last_refusal_seq();
     crate::log::global_info(&format!(
         "CxWindows: window '{id}' set {} key(s), {} refused, {binds_count} bound",
         plan.sets.len(),

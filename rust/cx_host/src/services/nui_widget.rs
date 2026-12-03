@@ -75,7 +75,6 @@ fn emit_fail(ctx: Option<&mut HostContext<'_>>, why: &str) {
 pub fn init(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool {
     store_opt_fn(&NOTICE_CB, notice_cb);
     if !super::require_classes(ctx, &["Nui::Layout::Layoutable"], "NuiService") {
-        emit_fail(None, "Nui::Layout::Layoutable layout rows did not resolve");
         return false;
     }
     let render = ctx.symbols.resolve(ctx.builds, SymId::NuiWidgetRender);

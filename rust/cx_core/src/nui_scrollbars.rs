@@ -314,7 +314,8 @@ pub fn glide_advance(g: &mut GlideSlot, range: f32, now_ns: u64) -> f32 {
     let dt_secs = ((now_ns.saturating_sub(g.seen_ns)) as f64) * 1e-9;
     let dt = dt_secs.clamp(0.0, 0.1);
     g.seen_ns = now_ns;
-    g.dest = g.dest.clamp(0.0, range);
+    let max_dest = if range > 0.0 { range } else { 0.0 };
+    g.dest = g.dest.clamp(0.0, max_dest);
     let factor = (1.0 - crate::sound_core::exp_f64(-dt / (GLIDE_TAU as f64))) as f32;
     g.cur += (g.dest - g.cur) * factor;
     if (g.dest - g.cur).abs() < 0.5 {
@@ -387,4 +388,26 @@ pub fn fade_advance(f: &mut FadeSlot, wanted: bool, now_ns: u64) -> f32 {
         f.alpha = (f.alpha - dt / FADE_OUT_SECS).max(0.0);
     }
     f.alpha
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glide_advance_handles_negative_range_without_panic() {
+        let mut slot = GlideSlot {
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 100.0,
+            cur: 20.0,
+            dest: 50.0,
+            axis: 1,
+            seen_ns: 0,
+            live: true,
+        };
+        let _ = glide_advance(&mut slot, -10.0, 16_000_000);
+        assert_eq!(slot.dest, 0.0);
+    }
 }

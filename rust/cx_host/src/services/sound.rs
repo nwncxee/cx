@@ -487,27 +487,33 @@ fn ensure_spare(ch: usize) -> isize {
 }
 
 unsafe extern "C" fn on_fade_and_stop(handle: isize, ms: u32) {
-    let amb = unsafe { current_ambience() };
-    let (music_ptr, bed_ptr, amb_null, truncated) = if amb.is_null() {
-        (0, 0, true, 0)
-    } else {
-        (
-            unsafe { amb.music().ptr as usize },
-            unsafe { amb.ambient().ptr as usize },
-            false,
-            unsafe { amb.truncated() },
-        )
-    };
-    let ch = stream_channel(handle as usize, music_ptr, bed_ptr, amb_null, truncated);
     let enabled = K_ENABLED.bool_or(true);
     let crossfade = K_CROSSFADE.bool_or(true);
-    let al_live = cxa_al_live_now() != 0;
     let src = CExoStreamingSoundSource::new(handle);
-    let is_playing = unsafe { src.stream_is_playing() }.unwrap_or(0) != 0;
-    let spare_ptr = if stream_should_crossfade(ms, enabled, crossfade, al_live, ch) && is_playing {
-        ensure_spare(ch as usize)
+    let (ch, spare_ptr) = if ms != 0 && enabled && crossfade {
+        let amb = unsafe { current_ambience() };
+        let (music_ptr, bed_ptr, amb_null, truncated) = if amb.is_null() {
+            (0, 0, true, 0)
+        } else {
+            (
+                unsafe { amb.music().ptr as usize },
+                unsafe { amb.ambient().ptr as usize },
+                false,
+                unsafe { amb.truncated() },
+            )
+        };
+        let ch = stream_channel(handle as usize, music_ptr, bed_ptr, amb_null, truncated);
+        let al_live = ch >= 0 && cxa_al_live_now() != 0;
+        let spare = if stream_should_crossfade(ms, enabled, crossfade, al_live, ch)
+            && unsafe { src.stream_is_playing() }.unwrap_or(0) != 0
+        {
+            ensure_spare(ch as usize)
+        } else {
+            0
+        };
+        (ch, spare)
     } else {
-        0
+        (-1, 0)
     };
     if spare_ptr == 0 {
         if let Some(orig) = unsafe { super::read_trampoline::<StreamFadeAndStopFn>(&FADE_STOP_ORIG) }
@@ -1041,7 +1047,7 @@ impl RustService for SoundBootService {
         );
         // SoundExit arms unconditionally when its symbols resolve so exit never floods AL errors.
         if super::require_syms(ctx, &REQUIRED_BOOT_SYMS, "sound teardown")
-            && ctx.builds.require_classes(&REQUIRED_BOOT_CLASSES)
+            && super::require_classes(ctx, &REQUIRED_BOOT_CLASSES, "sound teardown")
         {
             let st_addr = ctx.symbols.resolve(ctx.builds, SymId::ExoSoundStreamThread);
             STREAM_THREAD_SYM.store(
@@ -1052,10 +1058,7 @@ impl RustService for SoundBootService {
                 SymId::SoundShutDown,
                 on_shut_down as *const () as usize as isize,
             );
-            SHUTDOWN_ORIG.store(
-                core::ptr::with_exposed_provenance_mut(orig as usize),
-                Ordering::Release,
-            );
+            let _ = super::store_trampoline(&SHUTDOWN_ORIG, orig);
         }
 
         let _ = ctx
@@ -1106,7 +1109,7 @@ pub fn arm(
         let handler = unsafe { shim_cb(i as i32) };
         let mut rc = 0;
         let tramp = ctx.hooks.install_at(target, handler, &mut rc);
-        if tramp == 0 {
+        if tramp <= 0 {
             let name = al_names.get(i).copied().unwrap_or("OpenAL");
             record_failure(&format!("could not hook {name}"));
             return false;
@@ -1139,32 +1142,14 @@ pub fn arm(
         on_fade_and_stop as *const () as usize as isize,
     );
 
-    PLAY_3D_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(play3 as usize),
-        Ordering::Release,
-    );
-    PLAY_2D_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(play2 as usize),
-        Ordering::Release,
-    );
-    SET_POS_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(set_pos as usize),
-        Ordering::Release,
-    );
-    SET_ENV_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(set_env as usize),
-        Ordering::Release,
-    );
-    INIT_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(init as usize),
-        Ordering::Release,
-    );
-    FADE_STOP_ORIG.store(
-        core::ptr::with_exposed_provenance_mut(fade as usize),
-        Ordering::Release,
-    );
+    let ok_play3 = super::store_trampoline(&PLAY_3D_ORIG, play3);
+    let ok_play2 = super::store_trampoline(&PLAY_2D_ORIG, play2);
+    let ok_set_pos = super::store_trampoline(&SET_POS_ORIG, set_pos);
+    let ok_set_env = super::store_trampoline(&SET_ENV_ORIG, set_env);
+    let ok_init = super::store_trampoline(&INIT_ORIG, init);
+    let ok_fade = super::store_trampoline(&FADE_STOP_ORIG, fade);
 
-    if play3 == 0 || play2 == 0 || set_pos == 0 || set_env == 0 || init == 0 || fade == 0 {
+    if !(ok_play3 && ok_play2 && ok_set_pos && ok_set_env && ok_init && ok_fade) {
         record_failure("an exosound hook did not install");
         return false;
     }

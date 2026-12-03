@@ -59,7 +59,7 @@ internal static class Stride
             RunRef br = Match(r, body, bn, i);
             if (br.IsNull) continue;
             float rate = br.Rate;
-            long id = r.Id;
+            long id = br.Id;
             if (tracked)
             {
                 Span<PoseService.RunRate> rates = b.Rates;

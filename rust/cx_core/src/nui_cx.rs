@@ -260,6 +260,7 @@ impl JsonNode {
 }
 
 struct Parser<'a> {
+    src: &'a str,
     b: &'a [u8],
     i: usize,
 }
@@ -422,9 +423,18 @@ impl<'a> Parser<'a> {
                     }
                     _ => return Err(()),
                 }
+            } else if b < 0x80 {
+                let start = self.i;
+                while self.i < self.b.len() {
+                    let c = self.b[self.i];
+                    if c < 0x20 || c >= 0x80 || c == b'"' || c == b'\\' {
+                        break;
+                    }
+                    self.i += 1;
+                }
+                out.push_str(self.src.get(start..self.i).ok_or(())?);
             } else {
-                let s = core::str::from_utf8(&self.b[self.i..]).map_err(|_| ())?;
-                let ch = s.chars().next().ok_or(())?;
+                let ch = self.src.get(self.i..).and_then(|s| s.chars().next()).ok_or(())?;
                 out.push(ch);
                 self.i += ch.len_utf8();
             }
@@ -491,6 +501,7 @@ impl<'a> Parser<'a> {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn parse_json(src: &str) -> Result<JsonNode, ()> {
     let mut p = Parser {
+        src,
         b: src.as_bytes(),
         i: 0,
     };
@@ -846,4 +857,28 @@ pub fn translate(window_id: &str, json: &str) -> CxPlan {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn bound_text_from_json(json: &str) -> Option<String> {
     parse_json(json).ok().map(|n| n.bound_text(json))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_json_large_utf8_window_is_linear_and_exact() {
+        const TARGET: usize = if cfg!(miri) { 4_000 } else { 120_000 };
+        let mut s = String::from(r#"{"type":"window","title":"café — 日本語","cx":{"fadein":120},"text":""#);
+        let filler = "alpha beta café — 日本語 ";
+        while s.len() < TARGET {
+            s.push_str(filler);
+        }
+        s.push_str("\"}\n");
+
+        let root = parse_json(&s).expect("valid large utf8 json");
+        let title = root.get_prop("title").expect("title");
+        assert_eq!(title.bound_text(&s), "café — 日本語");
+        let text = root.get_prop("text").expect("text");
+        let text_val = text.bound_text(&s);
+        assert!(text_val.starts_with("alpha beta café — 日本語"));
+        assert!(text_val.len() >= TARGET - 1_000);
+    }
 }
