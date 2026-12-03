@@ -30,6 +30,7 @@ internal static partial class DbSelfCheck
         TreeHooks savedHooks = TreeHooks.Save();
         Func<string, byte[]?>? savedBytes = MtrDef.Bytes;
         Func<string, bool>? savedAnswered = MtrDef.Answered;
+        Action<string>? savedWarm = MtrDef.Warm;
         ExtenderLog? savedArenaLog = MeshArena.Log, savedTreeLog = PartTree.Log;
         MeshArena.Log = null;
         PartTree.Log = null;
@@ -58,20 +59,21 @@ internal static partial class DbSelfCheck
             check.Expect(Mtr(), "the .mtr parse: the eleven texture slots, the render hints ExtractRenderHint maps, the parameters and both flags");
             check.Expect(StagedHandle(), "a staged part's record carries its diffuse's handle: a row left empty is the white stand-in on every lit surface");
             check.Expect(TexReplace(), "Gob::ReplaceTexture: a part already showing the texture asked for is refreshed to the model's own first, so the SAME pair issued twice swaps again");
-            check.Expect(PltMtrDiffuse(), "a replace matches the slot's effective name: the .mtr's texture when the file supplies one, else the mesh bitmap or the graft model -- so a creature's PLT replace leaves an authored diffuse alone");
+            check.Expect(PltMtrDiffuse(), "a PLT/plain replace never overrides a .mtr slot that names a texture (1:1 vanilla parity), and a separate-name material drops on Restore and reattaches on PLT replace");
             check.Expect(LateCoverage(), "a .mtr that lands after a recipe was interned re-seeds the coverage mode, which no texture serial would move");
             MaterialFaces(check);
             check.Expect(HintDecal(), "a transparencyhint makes a flat face-up sheet on a static object a ground decal, and leaves every recipe a cutout");
             check.Expect(ContentPairRecipe(), "a material naming a content pair does not take a content id, its row and the unposed sentinel, or one naming a single half takes an id");
             check.Expect(AbsentMaterialRewritesNothing(), "a material asked for early and answered ABSENT landed nothing, yet a part built while it was asked for was rewritten");
             check.Expect(LandingSkipsRecycledSlot(), "a late .mtr landing folded a freed part's material into the slot's new tenant");
-            check.Expect(LateMaterialColumns(), "a .mtr that lands after a PART was built folds into its material columns, and a PLT replace on it then matches the file's diffuse rather than the mesh bitmap");
+            check.Expect(LateMaterialColumns(), "a .mtr that lands after a PART was built folds into its material columns, stands down PLT replaces against its texture0, and swaps cleanly to another .mtr");
         }
         finally
         {
             savedHooks.Restore();
             MtrDef.Bytes = savedBytes;
             MtrDef.Answered = savedAnswered;
+            MtrDef.Warm = savedWarm;
             MeshArena.Log = savedArenaLog;
             PartTree.Log = savedTreeLog;
             Drain();
@@ -363,10 +365,11 @@ internal static partial class DbSelfCheck
         finally { TexRegistry.SourceChangedOverride = null; Seam.ObjectTex.Restore(o); }
     }
 
-    /// <summary>A replace is matched against the slot's EFFECTIVE texture name. Oracle: hand-written from
-    /// <c>Material::ReplaceTexturePLT</c> @0x4c7a10 and <c>Material::BindAllStandardTextures</c> @0x4c6e30 --
-    /// the shared material's texture is bound over the material's own, so where the <c>.mtr</c> names slot 0
-    /// that is what draws and a replace aimed at the mesh bitmap cannot be seen.</summary>
+    /// <summary>Vanilla parity for PLT/plain replaces over <c>.mtr</c>: <c>Material::BindAllStandardTextures</c>
+    /// @0x4c6e30 binds the shared material's <c>texture0</c> over the material's own slot wherever non-null, so
+    /// neither the mesh bitmap nor a matching <c>texture0</c> lets a PLT replace take effect; <c>Gob::RestoreTexture</c>
+    /// @0x43b510 drops a separate-name <c>materialname</c>, and a PLT/subtree replace refreshes back to
+    /// <c>GetMaterialName</c>.</summary>
     private static bool PltMtrDiffuse()
     {
         Reset();
@@ -381,21 +384,23 @@ internal static partial class DbSelfCheck
         Span<int> rows = stackalloc int[SceneDb.PltLayers];
         for (int l = 0; l < SceneDb.PltLayers; l++) rows[l] = l + 1;
 
-        // the .mtr names the PLT itself: that name is the one the replace has to carry, not the mesh bitmap
+        // the .mtr declares texture0: vanilla binds SharedMaterial->tex[0] over Material->tex[0], so every PLT replace stands down
         int p = Dressed("cx_plt_mat", out DbId plt);
         if (p < 0) return false;
         if (Seam.ObjectTex.Replace(plt, "cx_chest001", "cx_chest042", rows: rows) != 0) return false;
         if (Shows(p) != "" || SceneDb.PartPltOwn[p]) return false;
-        if (Seam.ObjectTex.Replace(plt, "cx_chest003", "cx_chest042", rows: rows) != 1) return false;
-        if (Shows(p) != "cx_chest042" || !SceneDb.PartPltOwn[p]) return false;
+        if (Seam.ObjectTex.Replace(plt, "cx_chest003", "cx_chest042", rows: rows) != 0) return false;
+        if (Shows(p) != "" || SceneDb.PartPltOwn[p] || SceneDb.PartTexName(p, 0) != "cx_chest003") return false;
 
-        // a .mtr that supplies no diffuse leaves the mesh's own bitmap -- and the graft model's name -- standing
+        // a .mtr that supplies no diffuse lets the PLT replace succeed; Restore drops separate-name cx_norm_mat and PLT restores it
         p = Dressed("cx_norm_mat", out DbId norm);
         if (p < 0) return false;
         if (Seam.ObjectTex.Replace(norm, "cx_chest001", "cx_chest042", rows: rows) != 1) return false;
         if (Shows(p) != "cx_chest042") return false;
         if (Seam.ObjectTex.Restore(norm) != 1) return false;
+        if (SceneDb.PartMtr[p] != null || !SceneDb.PartMtrOverride[p]) return false;
         if (Seam.ObjectTex.Replace(norm, "cx_chest003", "cx_chest042", rows: rows) != 1) return false;
+        if (SceneDb.PartMtr[p] == null || SceneDb.PartMtrOverride[p] || Shows(p) != "cx_chest042") return false;
 
         // no .mtr at all: the ordinary replace, on the bitmap
         p = Dressed(null, out DbId bare);
@@ -1217,9 +1222,9 @@ internal static partial class DbSelfCheck
     }
 
     /// <summary>A part built while its mesh's <c>.mtr</c> was not read yet: its material columns are the mesh's alone,
-    /// and the late landing folds the file in at the next tick -- after which a PLT replace aims at the file's diffuse
-    /// and no longer at the mesh bitmap. Oracles: a hand-written <c>.mtr</c> text and the resrefs the replace must take
-    /// and must refuse.</summary>
+    /// and the late landing folds the file in at the next tick -- after which a PLT replace leaves its <c>texture0</c>
+    /// standing (1:1 vanilla parity), while a 2-arg <c>.mtr</c> replace by material name swaps to the new material.
+    /// Oracles: hand-written <c>.mtr</c> text and the resrefs the replace must take and refuse.</summary>
     private static bool LateMaterialColumns()
     {
         Reset();
@@ -1241,7 +1246,9 @@ internal static partial class DbSelfCheck
 
         // ...and the read lands, as the feed reports a material something was built without
         MtrDef.Bytes = n => n == "cx_late_mat"
-            ? Encoding.ASCII.GetBytes("texture0 cx_chest003\nrenderhint NormalAndSpecMapped\n") : null;
+            ? Encoding.ASCII.GetBytes("texture0 cx_chest003\nrenderhint NormalAndSpecMapped\n")
+            : n == "cx_late_alt"
+            ? Encoding.ASCII.GetBytes("texture0 cx_chest099\nrenderhint NormalAndSpecMapped\n") : null;
         MtrDef.Answered = _ => true;
         OverrideReset.Landed("cx_late_mat");
         TexRegistry.Tick();
@@ -1250,13 +1257,16 @@ internal static partial class DbSelfCheck
         // ...and the part is MARKED, which is what rewrites its record and re-resolves its texture slots
         ok &= (SceneDb.Parts.DirtyAt(p) & Dirty.Material) != 0;
 
-        // CX-226's rule over the freshly folded file: the mesh bitmap no longer names slot 0, the file does.
+        // Vanilla parity over the freshly folded file: texture0 stands against PLT replaces, while a .mtr swap by material name succeeds.
         Span<int> rows = stackalloc int[SceneDb.PltLayers];
         for (int l = 0; l < SceneDb.PltLayers; l++) rows[l] = l + 1;
         ok &= Seam.ObjectTex.Replace(obj, "cx_chest001", "cx_chest042", rows: rows) == 0;
         ok &= Shows(p) == "" && !SceneDb.PartPltOwn[p];
-        ok &= Seam.ObjectTex.Replace(obj, "cx_chest003", "cx_chest042", rows: rows) == 1;
-        ok &= Shows(p) == "cx_chest042" && SceneDb.PartPltOwn[p];
+        ok &= Seam.ObjectTex.Replace(obj, "cx_chest003", "cx_chest042", rows: rows) == 0;
+        ok &= Shows(p) == "" && !SceneDb.PartPltOwn[p] && SceneDb.PartTexName(p, 0) == "cx_chest003";
+        ok &= Seam.ObjectTex.Replace(obj, "cx_late_mat", "cx_late_alt") == 1;
+        ok &= SceneDb.PartMtr[p]?.Name == "cx_late_alt" && SceneDb.PartMtrOverride[p]
+              && SceneDb.PartTexName(p, 0) == "cx_chest099";
         return ok;
     }
 

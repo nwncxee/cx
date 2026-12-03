@@ -43,6 +43,7 @@ public sealed class MtrDef
         public Func<string, byte[]?>? Bytes;
         public Func<string, bool>? Answered;
         public Func<string, bool>? Reread;
+        public Action<string>? Warm;
     }
 
     private static ProviderState _provider = new();
@@ -74,6 +75,14 @@ public sealed class MtrDef
         set => _provider.Reread = value;
     }
 
+    /// <summary>Game thread: synchronously warm a single material into the cache if absent, so runtime
+    /// <c>Gob::ReplaceTexture</c> / <c>RestoreTexture</c> can resolve <c>.mtr</c> files no loaded model named.</summary>
+    public static Action<string>? Warm
+    {
+        get => _provider.Warm;
+        set => _provider.Warm = value;
+    }
+
     private static readonly Dictionary<string, MtrDef?> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The material <paramref name="name"/>, parsed once and shared; null when there is no such file
@@ -90,6 +99,15 @@ public sealed class MtrDef
             _cache[name] = m;
             return m;
         }
+    }
+
+    /// <summary>Game thread: synchronously warm and resolve <paramref name="name"/>, rejecting empty names and
+    /// <c>"null"</c> as <c>SharedMaterial::GetSharedMaterial</c> (@0x4c71d0) does.</summary>
+    public static MtrDef? ResolveImmediate(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Equals("null", StringComparison.OrdinalIgnoreCase)) return null;
+        _provider.Warm?.Invoke(name);
+        return Resolve(name);
     }
 
     /// <summary>The material a mesh draws with: <c>MdlNodeTriMesh::GetMaterialName</c> @0x53c4a0 answers

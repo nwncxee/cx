@@ -614,6 +614,10 @@ public static partial class SceneDb
     /// material; null when the mesh names none or it could not be read. Its texture names win over the
     /// mesh's.</summary>
     public static readonly MtrDef?[] PartMtr = new MtrDef?[MaxParts];
+    /// <summary>True when <see cref="PartMtr"/> carries a runtime override from <c>Gob::ReplaceTexture</c> or
+    /// <c>Gob::RestoreTexture</c> rather than the mesh's own <see cref="MtrDef.Of"/> -- distinguishing an
+    /// explicit null material (dropped separate-name <c>materialname</c>) from an un-overridden part.</summary>
+    public static readonly bool[] PartMtrOverride = new bool[MaxParts];
     /// <summary>Four texture ids per part (stride 4, slot 0 the diffuse one), for the texture registry
     /// to fill; 0 is "not resolved yet". The NAMES are not copied per part -- they live in the shared
     /// <see cref="PartMtr"/> or <see cref="PartMeshDef"/>, and <see cref="PartTexName"/> reads them.</summary>
@@ -658,7 +662,9 @@ public static partial class SceneDb
     {
         if ((uint)slot >= 4) return "";
         MtrDef? m = PartMtr[part];
-        if (m != null && m.Textures[slot].Length > 0) return m.Textures[slot];
+        if (m != null && m.Textures[slot].Length > 0
+            && !m.Textures[slot].Equals("null", StringComparison.OrdinalIgnoreCase))
+            return m.Textures[slot];
         MeshDef? mesh = PartMeshDef[part];
         return mesh != null ? mesh.Textures[slot] : "";
     }

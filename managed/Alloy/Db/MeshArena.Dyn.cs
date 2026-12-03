@@ -142,7 +142,7 @@ internal static unsafe partial class DrawRecipe
     /// <summary>A private copy of node <paramref name="node"/>'s recipe pointing at <paramref name="range"/>;
     /// -1 when the node draws nothing or the table is full. Called from the game thread like the fold, so no
     /// second writer and the fixed-size table never reallocates.</summary>
-    internal static int InternDynamic(ModelDef model, int node, int range)
+    internal static int InternDynamic(ModelDef model, int node, int range, bool mtrOverride = false, MtrDef? overrideMtr = null)
     {
         if ((uint)node >= (uint)model.Nodes.Length || range < 0) return -1;
         NodeDef nd = model.Nodes[node];
@@ -151,8 +151,11 @@ internal static unsafe partial class DrawRecipe
         int r = Take();
         if (r < 0) return -1;
         // Deliberately NOT filed in _byNode: another instance of this model must get its own.
+        _own.Dynamic[r] = true;
+        _own.MtrOverridden[r] = mtrOverride;
+        _own.MtrOverrideName[r] = mtrOverride ? (overrideMtr?.Name ?? "") : "";
         _model[r] = model; _node[r] = node; _mesh[r] = mesh;
-        Fill(r, nd, mesh);
+        Fill(r, nd, mesh, mtrOverride, overrideMtr);
         // A dangly part on a range of its own is the one drawing SOLVED vertices, which is the stock path: it
         // has no palette, whatever its node's rig would have given the shared recipe.
         if (nd.Kind == NodeKind.Dangly) _flags[r] &= ~RecipeFlag.Skinned;
@@ -160,5 +163,25 @@ internal static unsafe partial class DrawRecipe
         if (_range[r] >= 0 && _range[r] != range) MeshArena.Release(_range[r]);
         _range[r] = range;
         return r;
+    }
+
+    /// <summary>Is slot <paramref name="r"/> a per-instance dynamic recipe (<see cref="InternDynamic"/>)?</summary>
+    internal static bool IsDynamic(int r) => (uint)r < Max && _own.Dynamic[r];
+
+    /// <summary>Update a per-instance dynamic recipe's material in place (preserving its private arena range and
+    /// <see cref="RecipeFlag.Skinned"/> state). Game thread.</summary>
+    internal static void SetDynamicMaterial(int r, bool mtrOverride, MtrDef? overrideMtr)
+    {
+        if ((uint)r >= Max || !Held(r) || !_own.Dynamic[r]) return;
+        ModelDef? model = _model[r];
+        MeshDef? mesh = _mesh[r];
+        if (model == null || mesh == null || (uint)_node[r] >= (uint)model.Nodes.Length) return;
+        RecipeFlag skinned = _flags[r] & RecipeFlag.Skinned;
+        ReleaseMaterial(r);
+        _own.MtrOverridden[r] = mtrOverride;
+        _own.MtrOverrideName[r] = mtrOverride ? (overrideMtr?.Name ?? "") : "";
+        FillMaterial(r, model.Nodes[_node[r]], mesh, mtrOverride, overrideMtr);
+        _flags[r] = (_flags[r] & ~RecipeFlag.Skinned) | skinned;
+        TexRegistry.WatchMask(Tex(r, 0));
     }
 }

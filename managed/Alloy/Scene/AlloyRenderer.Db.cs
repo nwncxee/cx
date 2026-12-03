@@ -191,6 +191,10 @@ public sealed unsafe partial class AlloyRenderer
                 DbWriteColumns(held, part, recipe);
                 DbSetGen++;
                 CasterGen++;
+                CasterPass.ListChanged();
+                DbId po = SceneDb.PartObj[part];
+                if (!SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0)
+                    CasterPass.ShadowInvalidate();
             }
             return held;
         }
@@ -216,6 +220,23 @@ public sealed unsafe partial class AlloyRenderer
         _dbSeated++;
         DbSetChanged(_churn.Seat(i, part));
         return i;
+    }
+
+    /// <summary>A seated part's dynamic recipe mutated its material in place (<see cref="DrawRecipe.SetDynamicMaterial"/>):
+    /// rewrite its seat columns, dirty its texture memo, and bump order and caster generations.</summary>
+    internal static void DbRecipeChanged(int part)
+    {
+        int held = SceneDb.PartSlot[part];
+        int recipe = SceneDb.PartRecipe[part];
+        if (held < 0 || recipe < 0 || (uint)held >= (uint)_oDbPart.Length || _oDbPart[held] != part) return;
+        DbWriteColumns(held, part, recipe);
+        DbTexDirty(held);
+        DbSetGen++;
+        CasterGen++;
+        CasterPass.ListChanged();
+        DbId po = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0)
+            CasterPass.ShadowInvalidate();
     }
 
     /// <summary>Release the slot database part <paramref name="part"/> held, if any. The one destruction edge:
@@ -1052,7 +1073,7 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.OwnCount || _oDbPart[i] >= 0)
-            { _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _contentSpill.Set(i, false); }
+            { _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); }
         _contentSpill.LastFreeSerial = -1;
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
