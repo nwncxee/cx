@@ -68,7 +68,32 @@ internal static partial class AirScene
 
     /// <summary>How fast that falls off away from the wall, metres, and the furthest a wall is looked for, whole columns.</summary>
     private const float GatherFall = 1f;
-    private const int GatherReach = 3;
+    private const int GatherReach = 3, MaxWallDistSq = 2 * GatherReach * GatherReach;
+    private static readonly float[] WallExp = BuildWallExp();
+
+    private static float[] BuildWallExp()
+    {
+        var t = new float[MaxWallDistSq + 1];
+        for (int d2 = 1; d2 <= MaxWallDistSq; d2++)
+            t[d2] = MathF.Exp(-(MathF.Sqrt(d2) - 0.5f) / GatherFall);
+        return t;
+    }
+
+    private static void ClearBox(float[] a, int x0, int x1, int y0, int y1)
+    {
+        if (x0 > x1 || y0 > y1) return;
+        int w = x1 - x0 + 1;
+        for (int y = y0; y <= y1; y++)
+            Array.Clear(a, y * GroundMist.Side + x0, w);
+    }
+
+    private static void ExpandBox(ref int bx0, ref int bx1, ref int by0, ref int by1, int x, int y)
+    {
+        if (x < bx0) bx0 = x;
+        if (x > bx1) bx1 = x;
+        if (y < by0) by0 = y;
+        if (y > by1) by1 = y;
+    }
 
     /// <summary>Per unit of the area's fog amount: how much more dust lies at rest, how much less a gust or a steady
     /// wind tears, and how much faster it settles back.</summary>
@@ -95,14 +120,22 @@ internal static partial class AirScene
         s.Hold = 1f + AmountGain * amount;
         AirLayer layers = look.Layers(night);
         s.Columns = (layers & AirLayer.Dust) != 0 ? AirLayer.Dust : layers & AirLayer.Haze;
-        for (int y = 0; y < GroundMist.Side; y++)
-            for (int x = 0; x < GroundMist.Side; x++)
-                s.Floor[y * GroundMist.Side + x] = GroundMist.FloorAt(s.Ox + x + 0.5f, s.Oy + y + 0.5f);
+        GroundMist.CopyFloors(s.Floor, out s.Fx0, out s.Fx1, out s.Fy0, out s.Fy1);
         LayRest(s);
-        Array.Copy(s.Rest, s.Dust, s.Rest.Length);
+        if (s.Columns == AirLayer.Dust && s.Dx0 <= s.Dx1)
+        {
+            int w = s.Dx1 - s.Dx0 + 1;
+            for (int y = s.Dy0; y <= s.Dy1; y++)
+            {
+                int off = y * GroundMist.Side + s.Dx0;
+                Array.Copy(s.Rest, off, s.Dust, off, w);
+            }
+        }
+        s.DustAtRest = true;
         s.Wets = (look.Layers(true) & AirLayer.NightMist) != 0;
         s.Dusk = (night || look.Place == AirPlace.Swamp) && s.Wets ? 1f : 0f;
         if (s.Wets) LayMist(s);
+        else s.MistAtRest = true;
         SeedPollen(s, s.Feet);
         SeedAmbient(s, s.Feet);
     }
@@ -124,32 +157,67 @@ internal static partial class AirScene
     /// rises, none off the floor or where the columns hold haze, which each trunk lays.</summary>
     private static void LayRest(AirSceneState s)
     {
+        ClearBox(s.Rest, s.Dx0, s.Dx1, s.Dy0, s.Dy1);
+        int fx0 = s.Fx0, fx1 = s.Fx1, fy0 = s.Fy0, fy1 = s.Fy1;
+        if (s.Columns != AirLayer.Dust || fx0 > fx1)
+        {
+            (s.Dx0, s.Dx1, s.Dy0, s.Dy1) = (GroundMist.Side, -1, GroundMist.Side, -1);
+            return;
+        }
+        (s.Dx0, s.Dx1, s.Dy0, s.Dy1) = (fx0, fx1, fy0, fy1);
         GroundParams(s.Look.Place, out float dustScale, out float wallGather, out _);
         float lay = BaseDust * dustScale * s.Hold;
-        bool dust = s.Columns == AirLayer.Dust;
-        for (int y = 0; y < GroundMist.Side; y++)
-            for (int x = 0; x < GroundMist.Side; x++)
+        const int n = GroundMist.Side;
+        Span<byte> ring = stackalloc byte[8 * n];
+        int initEnd = Math.Min(fy0 + GatherReach, fy1);
+        for (int r = fy0; r <= initEnd; r++) RowWallDist(s.Floor, r, fx0, fx1, ring);
+        for (int y = fy0; y <= fy1; y++)
+        {
+            int nextRow = y + GatherReach;
+            if (nextRow > initEnd && nextRow <= fy1) RowWallDist(s.Floor, nextRow, fx0, fx1, ring);
+            int row = y * n;
+            for (int x = fx0; x <= fx1; x++)
             {
-                int c = y * GroundMist.Side + x;
-                bool floor = dust && !float.IsNaN(s.Floor[c]);
-                s.Rest[c] = floor ? lay * (1f + wallGather * MathF.Exp(-ToWall(s, x, y) / GatherFall)) : 0f;
+                int c = row + x;
+                if (float.IsNaN(s.Floor[c])) continue;
+                int best = 100;
+                for (int dy = -GatherReach; dy <= GatherReach; dy++)
+                {
+                    int ny = y + dy;
+                    int d2;
+                    if ((uint)(ny - fy0) > (uint)(fy1 - fy0))
+                        d2 = dy * dy;
+                    else
+                    {
+                        int rRow = (ny & 7) * n;
+                        d2 = dy * dy + ring[rRow + x];
+                    }
+                    if (d2 < best) best = d2;
+                }
+                s.Rest[c] = best <= MaxWallDistSq ? lay * (1f + wallGather * WallExp[best]) : lay;
             }
+        }
     }
 
-    /// <summary>How far column (<paramref name="x"/>, <paramref name="y"/>) stands from the nearest column with no floor,
-    /// metres from its edge; infinity past <see cref="GatherReach"/>.</summary>
-    private static float ToWall(AirSceneState s, int x, int y)
+    /// <summary>Fill slot <c>(y &amp; 7)</c> in <paramref name="ring"/> with clamped squared horizontal distance to the
+    /// nearest unfloored column within <see cref="GatherReach"/> for row <paramref name="y"/>.</summary>
+    private static void RowWallDist(float[] floor, int y, int fx0, int fx1, Span<byte> ring)
     {
-        float best = float.PositiveInfinity;
-        for (int dy = -GatherReach; dy <= GatherReach; dy++)
-            for (int dx = -GatherReach; dx <= GatherReach; dx++)
-            {
-                int nx = x + dx, ny = y + dy;
-                bool open = (uint)nx < GroundMist.Side && (uint)ny < GroundMist.Side && !float.IsNaN(s.Floor[ny * GroundMist.Side + nx]);
-                if (open) continue;
-                best = MathF.Min(best, MathF.Sqrt(dx * dx + dy * dy) - 0.5f);
-            }
-        return best;
+        const int n = GroundMist.Side;
+        int fRow = y * n, rRow = (y & 7) * n;
+        int dl = 0;
+        for (int x = fx0; x <= fx1; x++)
+        {
+            dl = float.IsNaN(floor[fRow + x]) ? 0 : dl + 1;
+            ring[rRow + x] = (byte)Math.Min(dl, GatherReach + 1);
+        }
+        int dr = 0;
+        for (int x = fx1; x >= fx0; x--)
+        {
+            dr = float.IsNaN(floor[fRow + x]) ? 0 : dr + 1;
+            int d = Math.Min(ring[rRow + x], dr);
+            ring[rRow + x] = (byte)(d <= GatherReach ? d * d : 100);
+        }
     }
 
     /// <summary>An area's corners and edges, none: before any area load is seen the look reads its place from the frame's
@@ -189,14 +257,16 @@ internal static partial class AirScene
     /// <summary>Carry forest haze from open perimeter ground outward across floored border columns beyond the area grid.</summary>
     private static void ExtendHaze(AirSceneState s, bool now)
     {
-        if (s.Columns != AirLayer.Haze || !GroundMist.AreaBounds(out int aw, out int ah)) return;
+        if (s.Columns != AirLayer.Haze || !GroundMist.AreaBounds(out int aw, out int ah) || s.Fx0 > s.Fx1) return;
         const int n = GroundMist.Side;
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++)
+        for (int y = s.Fy0; y <= s.Fy1; y++)
+        {
+            int row = y * n;
+            for (int x = s.Fx0; x <= s.Fx1; x++)
             {
                 int wx = s.Ox + x, wy = s.Oy + y;
                 if ((uint)wx < (uint)aw && (uint)wy < (uint)ah) continue;
-                int c = y * n + x;
+                int c = row + x;
                 if (float.IsNaN(s.Floor[c])) continue;
                 int cx = Math.Clamp(wx, 0, aw - 1), cy = Math.Clamp(wy, 0, ah - 1);
                 int lx = cx - s.Ox, ly = cy - s.Oy;
@@ -206,8 +276,15 @@ internal static partial class AirScene
                 if (edge <= s.Rest[c]) continue;
                 float was = s.Rest[c];
                 s.Rest[c] = edge;
-                if (now) s.Dust[c] += edge - was;
+                if (now)
+                {
+                    if (s.DustAtRest) s.Dust[c] = edge;
+                    else s.Dust[c] += edge - was;
+                }
+                else s.DustAtRest = false;
+                ExpandBox(ref s.Dx0, ref s.Dx1, ref s.Dy0, ref s.Dy1, x, y);
             }
+        }
     }
 
     /// <summary>A tree trunk standing at <paramref name="at"/>: in a forest it hazes the columns about it, whole within
@@ -225,19 +302,27 @@ internal static partial class AirScene
     /// <paramref name="now"/> as well.</summary>
     private static void Haze(AirSceneState s, Vector2 at, bool now)
     {
+        if (s.Fx0 > s.Fx1) return;
         float lay = BaseHaze * s.Hold;
         int r = (int)MathF.Ceiling(HazeReach);
         int cx = (int)MathF.Floor(at.X) - s.Ox, cy = (int)MathF.Floor(at.Y) - s.Oy;
-        for (int y = Math.Max(cy - r, 0); y <= Math.Min(cy + r, GroundMist.Side - 1); y++)
-            for (int x = Math.Max(cx - r, 0); x <= Math.Min(cx + r, GroundMist.Side - 1); x++)
+        for (int y = Math.Max(cy - r, s.Fy0); y <= Math.Min(cy + r, s.Fy1); y++)
+            for (int x = Math.Max(cx - r, s.Fx0); x <= Math.Min(cx + r, s.Fx1); x++)
             {
                 int c = y * GroundMist.Side + x;
                 float d = Vector2.Distance(new Vector2(s.Ox + x + 0.5f, s.Oy + y + 0.5f), at);
                 float w = Math.Clamp((HazeReach - d) / HazeFeather, 0f, 1f);
                 if (w <= 0f || float.IsNaN(s.Floor[c])) continue;
                 float was = s.Rest[c];
-                s.Rest[c] = MathF.Min(was + lay * w, lay);
-                if (now) s.Dust[c] += s.Rest[c] - was;
+                float next = MathF.Min(was + lay * w, lay);
+                s.Rest[c] = next;
+                if (now)
+                {
+                    if (s.DustAtRest) s.Dust[c] = next;
+                    else s.Dust[c] += next - was;
+                }
+                else s.DustAtRest = false;
+                ExpandBox(ref s.Dx0, ref s.Dx1, ref s.Dy0, ref s.Dy1, x, y);
             }
     }
 
@@ -283,15 +368,80 @@ internal static partial class AirScene
         s.Travel = Turn(s.Travel + s.Drift * dt, TravelWrap);
         s.Evolve = Turn(s.Evolve + dt / EvolveSeconds, 1f);
         Sweep(s, dt);
+        if (s.Fx0 > s.Fx1) return;
         float fall = MathF.Exp(-dt / LiftTau), back = Refill * s.Hold * dt, off = Scour * speed * dt / s.Hold, close = MathF.Exp(-dt / PartTau);
-        for (int c = 0; c < s.Lift.Length; c++)
+        if (s.HasLift)
         {
-            s.Lift[c] *= fall;
-            s.Gap[c] *= close;
-            s.Dust[c] += back * (s.Rest[c] - s.Dust[c]) - off * s.Dust[c];
-            s.Mist[c] += back * (s.MistRest[c] - s.Mist[c]) - off * s.Mist[c];
+            bool anyLift = false;
+            for (int y = s.Fy0; y <= s.Fy1; y++)
+            {
+                int row = y * GroundMist.Side;
+                for (int x = s.Fx0; x <= s.Fx1; x++)
+                {
+                    float v = s.Lift[row + x] * fall;
+                    if (v < 1e-7f) v = 0f;
+                    else anyLift = true;
+                    s.Lift[row + x] = v;
+                }
+            }
+            s.HasLift = anyLift;
         }
+        if (s.HasGap)
+        {
+            bool anyGap = false;
+            for (int y = s.Fy0; y <= s.Fy1; y++)
+            {
+                int row = y * GroundMist.Side;
+                for (int x = s.Fx0; x <= s.Fx1; x++)
+                {
+                    float v = s.Gap[row + x] * close;
+                    if (v < 1e-7f) v = 0f;
+                    else anyGap = true;
+                    s.Gap[row + x] = v;
+                }
+            }
+            s.HasGap = anyGap;
+        }
+        if (s.Columns != AirLayer.None && s.Dx0 <= s.Dx1 && (off > 0f || !s.DustAtRest))
+            s.DustAtRest = RelaxLayer(s.Dust, s.Rest, s.Dx0, s.Dx1, s.Dy0, s.Dy1, back, off);
+        if (s.Wets && s.Mx0 <= s.Mx1 && (off > 0f || !s.MistAtRest))
+            s.MistAtRest = RelaxLayer(s.Mist, s.MistRest, s.Mx0, s.Mx1, s.My0, s.My1, back, off);
         Carry(s, dt);
+    }
+
+    /// <summary>Advance <paramref name="cur"/> toward <paramref name="rest"/> inside [<paramref name="x0"/>..<paramref name="x1"/>,
+    /// <paramref name="y0"/>..<paramref name="y1"/>]; returns true when every column matches <paramref name="rest"/> with no scour.</summary>
+    private static bool RelaxLayer(float[] cur, float[] rest, int x0, int x1, int y0, int y1, float back, float off)
+    {
+        if (off > 0f)
+        {
+            for (int y = y0; y <= y1; y++)
+            {
+                int row = y * GroundMist.Side;
+                for (int x = x0; x <= x1; x++)
+                {
+                    int c = row + x;
+                    cur[c] += back * (rest[c] - cur[c]) - off * cur[c];
+                }
+            }
+            return false;
+        }
+        bool settled = true;
+        for (int y = y0; y <= y1; y++)
+        {
+            int row = y * GroundMist.Side;
+            for (int x = x0; x <= x1; x++)
+            {
+                int c = row + x;
+                float d = cur[c], r = rest[c];
+                if (d == r) continue;
+                float n = d + back * (r - d);
+                if (MathF.Abs(r - n) <= 1e-7f) n = r;
+                else settled = false;
+                cur[c] = n;
+            }
+        }
+        return settled;
     }
 
     /// <summary>Take the Dust dial as it stands, a hold's value while one is in force; a change shows at the next upload.</summary>
@@ -307,7 +457,27 @@ internal static partial class AirScene
     private static void Settle(AirSceneState s, float speed)
     {
         float keep = Refill * s.Hold / (Refill * s.Hold + Scour * speed / s.Hold);
-        for (int c = 0; c < s.Dust.Length; c++) (s.Dust[c], s.Mist[c]) = (s.Rest[c] * keep, s.MistRest[c] * keep);
+        if (s.Columns != AirLayer.None && s.Dx0 <= s.Dx1)
+        {
+            for (int y = s.Dy0; y <= s.Dy1; y++)
+            {
+                int row = y * GroundMist.Side;
+                for (int x = s.Dx0; x <= s.Dx1; x++)
+                    s.Dust[row + x] = s.Rest[row + x] * keep;
+            }
+            s.DustAtRest = speed == 0f;
+        }
+        if (s.Wets && s.Fx0 <= s.Fx1)
+        {
+            (s.Mx0, s.Mx1, s.My0, s.My1) = (s.Fx0, s.Fx1, s.Fy0, s.Fy1);
+            for (int y = s.Fy0; y <= s.Fy1; y++)
+            {
+                int row = y * GroundMist.Side;
+                for (int x = s.Fx0; x <= s.Fx1; x++)
+                    s.Mist[row + x] = s.MistRest[row + x] * keep;
+            }
+            s.MistAtRest = speed == 0f;
+        }
     }
 
     /// <summary>A creature that stepped from <paramref name="was"/> to <paramref name="now"/> clears the dust at its feet,
@@ -317,16 +487,22 @@ internal static partial class AirScene
         AirSceneState s = _s;
         if (!s.Laid || !On(s) || Air.Still) return;
         if (Vector2.Distance(new Vector2(was.X, was.Y), new Vector2(now.X, now.Y)) > GroundMist.MaxPartStep) return;
-        int x0 = (int)MathF.Floor(now.X - PartRadius) - s.Ox, x1 = (int)MathF.Floor(now.X + PartRadius) - s.Ox;
-        int y0 = (int)MathF.Floor(now.Y - PartRadius) - s.Oy, y1 = (int)MathF.Floor(now.Y + PartRadius) - s.Oy;
-        for (int y = Math.Max(y0, 0); y <= Math.Min(y1, GroundMist.Side - 1); y++)
-            for (int x = Math.Max(x0, 0); x <= Math.Min(x1, GroundMist.Side - 1); x++)
-            {
-                float nx = Math.Clamp(now.X, s.Ox + x, s.Ox + x + 1f) - now.X, ny = Math.Clamp(now.Y, s.Oy + y, s.Oy + y + 1f) - now.Y;
-                float reach = 1f - MathF.Sqrt(nx * nx + ny * ny) / PartRadius;
-                int c = y * GroundMist.Side + x;
-                if (reach > 0f) s.Gap[c] = MathF.Max(s.Gap[c], Parted * reach);
-            }
+        if (s.Fx0 <= s.Fx1)
+        {
+            int x0 = (int)MathF.Floor(now.X - PartRadius) - s.Ox, x1 = (int)MathF.Floor(now.X + PartRadius) - s.Ox;
+            int y0 = (int)MathF.Floor(now.Y - PartRadius) - s.Oy, y1 = (int)MathF.Floor(now.Y + PartRadius) - s.Oy;
+            for (int y = Math.Max(y0, s.Fy0); y <= Math.Min(y1, s.Fy1); y++)
+                for (int x = Math.Max(x0, s.Fx0); x <= Math.Min(x1, s.Fx1); x++)
+                {
+                    int c = y * GroundMist.Side + x;
+                    if (float.IsNaN(s.Floor[c])) continue;
+                    float nx = Math.Clamp(now.X, s.Ox + x, s.Ox + x + 1f) - now.X, ny = Math.Clamp(now.Y, s.Oy + y, s.Oy + y + 1f) - now.Y;
+                    float reach = 1f - MathF.Sqrt(nx * nx + ny * ny) / PartRadius;
+                    if (reach <= 0f) continue;
+                    s.Gap[c] = MathF.Max(s.Gap[c], Parted * reach);
+                    s.HasGap = true;
+                }
+        }
         s.Gen++;
         Stir(s, was, now);
         DeflectRibbonsWalker(s, now);
@@ -349,23 +525,36 @@ internal static partial class AirScene
         float from = s.Line, to = from + FrontSpeed * dt;
         s.Line = to;
         if (to > FrontReach) s.Front = f with { Live = false };
+        if (s.Fx0 > s.Fx1) return;
         float tear = TearPerSpeed * f.Strength;
         tear /= s.Hold;
         Vector2 across = new(-f.Dir.Y, f.Dir.X);
-        for (int y = 0; y < GroundMist.Side; y++)
-            for (int x = 0; x < GroundMist.Side; x++)
+        for (int y = s.Fy0; y <= s.Fy1; y++)
+        {
+            int row = y * GroundMist.Side;
+            for (int x = s.Fx0; x <= s.Fx1; x++)
             {
-                int c = y * GroundMist.Side + x;
-                bool dust = s.Dust[c] > 0f;
-                if (!dust && s.Mist[c] <= 0f) continue;
+                int c = row + x;
+                bool dust = s.Dust[c] > 0f, mist = s.Mist[c] > 0f;
+                if (!dust && !mist) continue;
                 Vector2 at = new Vector2(s.Ox + x + 0.5f, s.Oy + y + 0.5f) - s.Feet;
                 float along = Vector2.Dot(at, f.Dir);
                 if (along <= from || along > to) continue;
                 float torn = MathF.Min(tear * (1f + Streak * Uneven(Vector2.Dot(at, across))), 1f);
-                s.Dust[c] *= 1f - torn;
-                s.Mist[c] *= 1f - torn;
-                if (dust) s.Lift[c] += LiftPerTear * torn;
+                if (dust)
+                {
+                    s.Dust[c] *= 1f - torn;
+                    s.Lift[c] += LiftPerTear * torn;
+                    s.DustAtRest = false;
+                    s.HasLift = true;
+                }
+                if (mist)
+                {
+                    s.Mist[c] *= 1f - torn;
+                    s.MistAtRest = false;
+                }
             }
+        }
     }
 
     /// <summary>How unevenly a front tears at <paramref name="across"/> metres along its line, from -1 to 1.</summary>
@@ -470,6 +659,38 @@ internal static partial class AirScene
         return (depth, (haze ? HazeHeight : restHeight) + s.Lift[c]);
     }
 
+    /// <summary>Snapshot <see cref="AirSceneState"/> parameters once before <see cref="GroundMist.Pack"/> iterates columns.</summary>
+    internal static void BeginPack(int gmOx, int gmOy, out AirSceneState state, out bool sameGrid, out float restHeight)
+    {
+        state = _s;
+        sameGrid = state.Ox == gmOx && state.Oy == gmOy;
+        GroundParams(state.Look.Place, out _, out _, out restHeight);
+    }
+
+    /// <summary>Read dust and night-mist display values for one floored grid column during <see cref="GroundMist.Pack"/>.</summary>
+    internal static void PackColumn(AirSceneState s, bool sameGrid, int c, float wx, float wy, float restHeight, float laidMist,
+                                    out float dust, out float top, out float mist)
+    {
+        int ac = sameGrid ? (s.Laid ? c : -1) : Column(s, wx, wy);
+        if (ac < 0 || float.IsNaN(s.Floor[ac]))
+        {
+            dust = top = mist = 0f;
+            return;
+        }
+        if (s.Columns == AirLayer.None)
+        {
+            dust = top = 0f;
+        }
+        else
+        {
+            bool haze = s.Columns == AirLayer.Haze;
+            dust = (haze ? 1f : s.Dial) * s.Dust[ac] * (1f - s.Gap[ac]) * (1f + StirShare * Stir(wx, wy, s.Clock));
+            top = (haze ? HazeHeight : restHeight) + s.Lift[ac];
+        }
+        mist = (s.Wets && s.Dusk > 0f ? s.Dusk * s.Mist[ac] * (1f - s.Gap[ac]) : 0f)
+             + PlacedShare * MathF.Min(laidMist, GroundMist.SourceDepth);
+    }
+
     /// <summary>Linear scatter tint and warm ash glow (<c>w</c>) for the active place's marched ground layer.</summary>
     internal static Vector4 GroundTint => _s.Look.Place switch
     {
@@ -571,6 +792,14 @@ internal sealed class AirSceneState
 
     /// <summary>Per column, how much of its dust a passer has cleared, 0 to 1.</summary>
     public readonly float[] Gap = new float[GroundMist.Side * GroundMist.Side];
+
+    /// <summary>Inclusive column bounds of floored columns, active dust/haze columns, and active night-mist columns.</summary>
+    public int Fx0 = GroundMist.Side, Fx1 = -1, Fy0 = GroundMist.Side, Fy1 = -1;
+    public int Dx0 = GroundMist.Side, Dx1 = -1, Dy0 = GroundMist.Side, Dy1 = -1;
+    public int Mx0 = GroundMist.Side, Mx1 = -1, My0 = GroundMist.Side, My1 = -1;
+
+    /// <summary>Dirty/settled flags so <see cref="AirScene.Step"/> skips zeroed or converged buffers.</summary>
+    public bool HasLift, HasGap, DustAtRest, MistAtRest;
 
     /// <summary>The Dust dial the columns show at, as the last step read it.</summary>
     public float Dial = 1f;

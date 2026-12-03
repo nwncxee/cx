@@ -15,8 +15,12 @@ internal static partial class GroundMist
     /// <summary>The field's lifetime owner: replaced whole at an area edge.</summary>
     private static GroundMistState _s = new();
 
-    /// <summary>The columns along each side of the field, one metre each.</summary>
+    /// <summary>The columns along each side of the field, one metre each, and the half-metre grid side.</summary>
     internal const int Side = 256;
+    private const int FineSide = Side * 2;
+
+    /// <summary>Cardinal link bitmasks for <see cref="GroundMistState.Link"/>.</summary>
+    private const byte LinkNegX = 1, LinkPosX = 2, LinkNegY = 4, LinkPosY = 8, AllLinks = LinkNegX | LinkPosX | LinkNegY | LinkPosY;
 
     /// <summary>The field recentres on the feet in steps of this many metres, so the floors are laid again rarely.</summary>
     private const int Snap = 16;
@@ -69,8 +73,11 @@ internal static partial class GroundMist
             if (TileBuild.Solid(f.Surface)) continue;
             if ((uint)f.V0 >= (uint)walk.Positions.Length || (uint)f.V1 >= (uint)walk.Positions.Length
                 || (uint)f.V2 >= (uint)walk.Positions.Length) continue;
-            s.Tri.Add(new MistFace(Vector3.Transform(walk.Positions[f.V0], world), Vector3.Transform(walk.Positions[f.V1], world),
-                                    Vector3.Transform(walk.Positions[f.V2], world), TileBuild.Water(f.Surface)));
+            Vector3 a = Vector3.Transform(walk.Positions[f.V0], world);
+            Vector3 b = Vector3.Transform(walk.Positions[f.V1], world);
+            Vector3 c = Vector3.Transform(walk.Positions[f.V2], world);
+            if (TryBakeFace(a, b, c, TileBuild.Water(f.Surface), checkSlope: true, out MistFace face))
+                s.Tri.Add(face);
         }
         s.Stale = true;
     }
@@ -98,9 +105,25 @@ internal static partial class GroundMist
             Vector3 up = Vector3.Cross(b - a, c - a);
             float len = up.Length();
             if (len < 1e-8f || MathF.Abs(up.Z) < Level * len) continue;
-            s.Pool.Add(new MistFace(a, b, c, true));
+            if (TryBakeFace(a, b, c, wet: true, checkSlope: false, out MistFace face))
+                s.Pool.Add(face);
         }
         s.Stale = true;
+    }
+
+    /// <summary>Precompute inverse area determinant, slope and XY bounds for a triangle, rejecting degenerate or
+    /// overly steep faces once at intake.</summary>
+    private static bool TryBakeFace(Vector3 a, Vector3 b, Vector3 c, bool wet, bool checkSlope, out MistFace face)
+    {
+        float det = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+        if (MathF.Abs(det) < 1e-8f) { face = default; return false; }
+        float inv = 1f / det;
+        Vector2 slope = Vector2.Zero;
+        if (checkSlope && !TrySlope(a, b, c, inv, wet, out slope)) { face = default; return false; }
+        face = new MistFace(a, b, c, inv, slope,
+            MathF.Min(a.X, MathF.Min(b.X, c.X)), MathF.Max(a.X, MathF.Max(b.X, c.X)),
+            MathF.Min(a.Y, MathF.Min(b.Y, c.Y)), MathF.Max(a.Y, MathF.Max(b.Y, c.Y)), wet);
+        return true;
     }
 
     /// <summary>The minimum |Z| share of a visual triangle's normal to count as floor/slope rather than a sheer wall,
@@ -140,22 +163,49 @@ internal static partial class GroundMist
         LayFloors(s);
         Array.Clear(s.Spare);
         float area = s.AreaLevel;
-        for (int y = 0; y < Side; y++)
-            for (int x = 0; x < Side; x++)
+        bool uniform = area == 0f || area >= Trace, any = false, over = false;
+        int dx = ox - oldX, dy = oy - oldY;
+        int mx0 = Side, mx1 = -1, my0 = Side, my1 = -1;
+        if (s.Fx0 <= s.Fx1)
+        {
+            for (int y = s.Fy0; y <= s.Fy1; y++)
             {
-                int c = y * Side + x;
-                if (float.IsNaN(s.Floor[c])) continue;
-                int px = x + ox - oldX, py = y + oy - oldY, from = py * Side + px;
-                s.Spare[c] = had && (uint)px < Side && (uint)py < Side ? s.Depth[from] : area;
+                int row = y * Side;
+                int py = y + dy;
+                bool pyOk = had && (uint)py < Side;
+                int pRow = py * Side;
+                for (int x = s.Fx0; x <= s.Fx1; x++)
+                {
+                    int c = row + x;
+                    if (float.IsNaN(s.Floor[c])) continue;
+                    int px = x + dx;
+                    float val = pyOk && (uint)px < Side ? s.Depth[pRow + px] : area;
+                    s.Spare[c] = val;
+                    if (val != area) uniform = false;
+                    if (val > 0f)
+                    {
+                        any = true;
+                        if (val > area + Trace) over = true;
+                        if (x < mx0) mx0 = x;
+                        if (x > mx1) mx1 = x;
+                        if (y < my0) my0 = y;
+                        if (y > my1) my1 = y;
+                    }
+                }
             }
+        }
         (s.Depth, s.Spare) = (s.Spare, s.Depth);
+        (s.Mx0, s.Mx1, s.My0, s.My1) = (mx0, mx1, my0, my1);
+        s.Any = any;
+        s.Over = over;
+        s.UniformDepth = uniform;
         s.Gen++;
         s.Lays++;
     }
 
     /// <summary>Each column's floor: the highest face over its centre at or below the feet plus the headroom (or, when
-    /// none lies that low, the lowest face above it), whether that face is water and the slope it climbs at; then how
-    /// far each lies from the edge of its floor.</summary>
+    /// none lies that low, the lowest face above it), whether that face is water and the slope it climbs at; then the
+    /// active floor bounds, link graph, and edge distances.</summary>
     private static void LayFloors(GroundMistState s)
     {
         Array.Fill(s.Floor, float.NaN);
@@ -163,7 +213,68 @@ internal static partial class GroundMist
         Array.Clear(s.Gx);
         Array.Clear(s.Gy);
         Lay(s);
+        UpdateFloorTopology(s);
         LayEdges(s);
+    }
+
+    /// <summary>Compute the floored bounding box, cardinal link bitmask, flat-floor flag, and full-open flag.</summary>
+    private static void UpdateFloorTopology(GroundMistState s)
+    {
+        Array.Clear(s.Link);
+        int fx0 = Side, fx1 = -1, fy0 = Side, fy1 = -1, floored = 0;
+        for (int y = 0; y < Side; y++)
+        {
+            int row = y * Side;
+            for (int x = 0; x < Side; x++)
+            {
+                if (float.IsNaN(s.Floor[row + x])) continue;
+                floored++;
+                if (x < fx0) fx0 = x;
+                if (x > fx1) fx1 = x;
+                if (y < fy0) fy0 = y;
+                if (y > fy1) fy1 = y;
+            }
+        }
+        (s.Fx0, s.Fx1, s.Fy0, s.Fy1) = (fx0, fx1, fy0, fy1);
+        s.FlooredCount = floored;
+        if (fx0 > fx1) { s.FlatFloor = true; s.FullOpen = false; return; }
+
+        bool flat = true;
+        int edges = 0;
+        for (int y = fy0; y <= fy1; y++)
+        {
+            int row = y * Side;
+            for (int x = fx0; x <= fx1; x++)
+            {
+                int c = row + x;
+                float fa = s.Floor[c];
+                if (float.IsNaN(fa)) continue;
+                if (x + 1 < Side)
+                {
+                    float fb = s.Floor[c + 1];
+                    if (!float.IsNaN(fb) && MathF.Abs(fa + 0.5f * s.Gx[c] - (fb - 0.5f * s.Gx[c + 1])) <= MaxStep)
+                    {
+                        s.Link[c] |= LinkPosX;
+                        s.Link[c + 1] |= LinkNegX;
+                        edges++;
+                        if (fa != fb) flat = false;
+                    }
+                }
+                if (y + 1 < Side)
+                {
+                    float fb = s.Floor[c + Side];
+                    if (!float.IsNaN(fb) && MathF.Abs(fa + 0.5f * s.Gy[c] - (fb - 0.5f * s.Gy[c + Side])) <= MaxStep)
+                    {
+                        s.Link[c] |= LinkPosY;
+                        s.Link[c + Side] |= LinkNegY;
+                        edges++;
+                        if (fa != fb) flat = false;
+                    }
+                }
+            }
+        }
+        s.FlatFloor = flat;
+        s.FullOpen = floored == Side * Side && edges == 2 * Side * (Side - 1);
     }
 
     /// <summary>The steepest a column's floor is taken to climb, metres a metre: a face past it is a wall's foot, not ground.</summary>
@@ -174,23 +285,24 @@ internal static partial class GroundMist
     /// over each of its four quarters' centres; then fit its plane to its quarters.</summary>
     private static void Lay(GroundMistState s)
     {
-        MemoryMarshal.CreateSpan(ref s.Fine[0, 0], s.Fine.Length).Fill(float.NaN);
+        Array.Fill(s.Fine, float.NaN);
         float top = s.FeetZ + Headroom;
-        foreach ((Vector3 a, Vector3 b, Vector3 c, bool water) in s.Tri)
+        float ox = s.Ox, oxMax = s.Ox + Side, oy = s.Oy, oyMax = s.Oy + Side;
+        ReadOnlySpan<MistFace> tris = CollectionsMarshal.AsSpan(s.Tri);
+        for (int i = 0; i < tris.Length; i++)
         {
-            float det = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
-            if (MathF.Abs(det) < 1e-8f) continue;
-            float inv = 1f / det;
-            if (!TrySlope(a, b, c, inv, water, out Vector2 slope)) continue;
-            Raster(s, a, b, c, inv, 1, top, water, slope);
-            Raster(s, a, b, c, inv, 2, top, water, slope);
+            ref readonly MistFace f = ref tris[i];
+            if (f.MaxX < ox || f.MinX > oxMax || f.MaxY < oy || f.MinY > oyMax) continue;
+            Raster(s, in f, 1, top, false);
+            Raster(s, in f, 2, top, false);
         }
-        foreach ((Vector3 a, Vector3 b, Vector3 c, _) in s.Pool)
+        ReadOnlySpan<MistFace> pools = CollectionsMarshal.AsSpan(s.Pool);
+        for (int i = 0; i < pools.Length; i++)
         {
-            float det = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
-            if (MathF.Abs(det) < 1e-8f) continue;
-            Raster(s, a, b, c, 1f / det, 1, top, true, Vector2.Zero, true);
-            Raster(s, a, b, c, 1f / det, 2, top, true, Vector2.Zero, true);
+            ref readonly MistFace f = ref pools[i];
+            if (f.MaxX < ox || f.MinX > oxMax || f.MaxY < oy || f.MinY > oyMax) continue;
+            Raster(s, in f, 1, top, true);
+            Raster(s, in f, 2, top, true);
         }
         for (int c = 0; c < Side * Side; c++) Fit(s, c);
         PruneFloating(s);
@@ -319,11 +431,11 @@ internal static partial class GroundMist
         s.Wet[c] = false;
         s.Gx[c] = 0f;
         s.Gy[c] = 0f;
-        int fx = c % Side * 2, fy = c / Side * 2;
-        s.Fine[fy, fx] = float.NaN;
-        s.Fine[fy, fx + 1] = float.NaN;
-        s.Fine[fy + 1, fx] = float.NaN;
-        s.Fine[fy + 1, fx + 1] = float.NaN;
+        int fx = (c % Side) * 2, fy = (c / Side) * 2, fRow = fy * FineSide + fx;
+        s.Fine[fRow] = float.NaN;
+        s.Fine[fRow + 1] = float.NaN;
+        s.Fine[fRow + FineSide] = float.NaN;
+        s.Fine[fRow + FineSide + 1] = float.NaN;
     }
 
     /// <summary>Extend open perimeter floor columns straight outward into non-blank border tiles beyond the area grid,
@@ -361,46 +473,55 @@ internal static partial class GroundMist
                 s.Gx[c] = gx;
                 s.Gy[c] = gy;
                 s.Wet[c] = s.Wet[src];
-                int fx = x * 2, fy = y * 2;
-                s.Fine[fy, fx] = z - 0.25f * gx - 0.25f * gy;
-                s.Fine[fy, fx + 1] = z + 0.25f * gx - 0.25f * gy;
-                s.Fine[fy + 1, fx] = z - 0.25f * gx + 0.25f * gy;
-                s.Fine[fy + 1, fx + 1] = z + 0.25f * gx + 0.25f * gy;
+                int fx = x * 2, fy = y * 2, fRow = fy * FineSide + fx;
+                s.Fine[fRow] = z - 0.25f * gx - 0.25f * gy;
+                s.Fine[fRow + 1] = z + 0.25f * gx - 0.25f * gy;
+                s.Fine[fRow + FineSide] = z - 0.25f * gx + 0.25f * gy;
+                s.Fine[fRow + FineSide + 1] = z + 0.25f * gx + 0.25f * gy;
             }
     }
 
-    /// <summary>Raise each column (<paramref name="per"/> 1) or half-metre cell (2) whose centre face a, b, c lies over
-    /// to the face's height there, a column taking whether it is <paramref name="water"/> and its <paramref name="slope"/>
-    /// too; <paramref name="inv"/> is one over the face's doubled area across the ground. A <paramref name="surface"/>
-    /// (water's) raises only what already has a floor beneath it.</summary>
-    private static void Raster(GroundMistState s, Vector3 a, Vector3 b, Vector3 c, float inv, int per, float top, bool water, Vector2 slope,
-                               bool surface = false)
+    /// <summary>Raise each column (<paramref name="per"/> 1) or half-metre cell (2) whose centre <paramref name="f"/> lies over
+    /// to its height there, taking water and slope on columns. A <paramref name="surface"/> only lifts a floored column beneath it.</summary>
+    private static void Raster(GroundMistState s, in MistFace f, int per, float top, bool surface)
     {
+        Vector3 a = f.A, b = f.B, c = f.C;
+        float inv = f.Inv;
         int side = Side * per;
         float cell = 1f / per;
-        int x0 = Math.Max((int)MathF.Floor((MathF.Min(a.X, MathF.Min(b.X, c.X)) - s.Ox) * per), 0);
-        int x1 = Math.Min((int)MathF.Ceiling((MathF.Max(a.X, MathF.Max(b.X, c.X)) - s.Ox) * per), side - 1);
-        int y0 = Math.Max((int)MathF.Floor((MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) - s.Oy) * per), 0);
-        int y1 = Math.Min((int)MathF.Ceiling((MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) - s.Oy) * per), side - 1);
+        int x0 = Math.Max((int)MathF.Floor((f.MinX - s.Ox) * per), 0);
+        int x1 = Math.Min((int)MathF.Ceiling((f.MaxX - s.Ox) * per), side - 1);
+        int y0 = Math.Max((int)MathF.Floor((f.MinY - s.Oy) * per), 0);
+        int y1 = Math.Min((int)MathF.Ceiling((f.MaxY - s.Oy) * per), side - 1);
+        if (x0 > x1 || y0 > y1) return;
+        float e1x = b.X - a.X, e1y = b.Y - a.Y, e2x = c.X - a.X, e2y = c.Y - a.Y;
+        float dz1 = b.Z - a.Z, dz2 = c.Z - a.Z;
+        float px0 = s.Ox + (x0 + 0.5f) * cell - a.X;
+        float duDx = e2y * inv * cell, dvDx = -e1y * inv * cell;
         for (int y = y0; y <= y1; y++)
+        {
+            float py = s.Oy + (y + 0.5f) * cell - a.Y;
+            float u0 = (px0 * e2y - e2x * py) * inv;
+            float v0 = (e1x * py - px0 * e1y) * inv;
+            int row = y * side;
             for (int x = x0; x <= x1; x++)
             {
-                float px = s.Ox + (x + 0.5f) * cell - a.X, py = s.Oy + (y + 0.5f) * cell - a.Y;
-                float u = (px * (c.Y - a.Y) - (c.X - a.X) * py) * inv;
-                float v = ((b.X - a.X) * py - px * (b.Y - a.Y)) * inv;
+                int k = x - x0;
+                float u = u0 + k * duDx, v = v0 + k * dvDx;
                 const float Edge = -1e-4f;
                 if (u < Edge || v < Edge || u + v > 1f - Edge) continue;
-                float z = a.Z + u * (b.Z - a.Z) + v * (c.Z - a.Z);
+                float z = a.Z + u * dz1 + v * dz2;
+                int at = row + x;
                 if (per == 2)
                 {
-                    if (!surface || !float.IsNaN(s.Fine[y, x])) Raise(ref s.Fine[y, x], z, top, surface);
+                    if (!surface || !float.IsNaN(s.Fine[at])) Raise(ref s.Fine[at], z, top, surface);
                     continue;
                 }
-                int at = y * side + x;
-                if (surface && float.IsNaN(s.Floor[at]) || !Raise(ref s.Floor[at], z, top, surface)) continue;
-                s.Wet[at] = water;
-                (s.Gx[at], s.Gy[at]) = (slope.X, slope.Y);
+                if ((surface && float.IsNaN(s.Floor[at])) || !Raise(ref s.Floor[at], z, top, surface)) continue;
+                s.Wet[at] = f.Wet;
+                (s.Gx[at], s.Gy[at]) = (f.Slope.X, f.Slope.Y);
             }
+        }
     }
 
     /// <summary>Fit column <paramref name="c"/>'s plane to the floors over its four quarters when all four are ground
@@ -411,8 +532,8 @@ internal static partial class GroundMist
     {
         float f = s.Floor[c];
         if (float.IsNaN(f)) return;
-        int x = c % Side * 2, y = c / Side * 2;
-        float q00 = s.Fine[y, x], q10 = s.Fine[y, x + 1], q01 = s.Fine[y + 1, x], q11 = s.Fine[y + 1, x + 1];
+        int x = (c % Side) * 2, y = (c / Side) * 2, fRow = y * FineSide + x;
+        float q00 = s.Fine[fRow], q10 = s.Fine[fRow + 1], q01 = s.Fine[fRow + FineSide], q11 = s.Fine[fRow + FineSide + 1];
         if (!(MathF.Abs(q00 - f) <= MaxStep && MathF.Abs(q10 - f) <= MaxStep && MathF.Abs(q01 - f) <= MaxStep && MathF.Abs(q11 - f) <= MaxStep))
         {
             float maxDev = 0f;
@@ -452,26 +573,48 @@ internal static partial class GroundMist
     /// dust stage fades the air out over the last of it.</summary>
     private static void LayEdges(GroundMistState s)
     {
-        for (int y = 0; y < Side; y++)
-            for (int x = 0; x < Side; x++)
+        Array.Clear(s.Edge);
+        int x0 = s.Fx0, x1 = s.Fx1, y0 = s.Fy0, y1 = s.Fy1;
+        if (x0 > x1) return;
+        for (int y = y0; y <= y1; y++)
+        {
+            int row = y * Side;
+            for (int x = x0; x <= x1; x++)
             {
-                int c = y * Side + x;
-                s.Edge[c] = float.IsNaN(s.Floor[c]) ? 0f
-                          : Open(s, c, x - 1, y) && Open(s, c, x + 1, y) && Open(s, c, x, y - 1) && Open(s, c, x, y + 1) ? EdgeReach : 0.5f;
+                int c = row + x;
+                if (!float.IsNaN(s.Floor[c]))
+                    s.Edge[c] = s.Link[c] == AllLinks ? EdgeReach : 0.5f;
             }
+        }
         const float Diagonal = 1.41421356f;
-        for (int y = 0; y < Side; y++)
-            for (int x = 0; x < Side; x++)
+        for (int y = y0; y <= y1; y++)
+        {
+            int row = y * Side;
+            for (int x = x0; x <= x1; x++)
             {
-                int c = y * Side + x;
-                Nearer(s, c, x - 1, y, 1f); Nearer(s, c, x, y - 1, 1f); Nearer(s, c, x - 1, y - 1, Diagonal); Nearer(s, c, x + 1, y - 1, Diagonal);
+                int c = row + x;
+                if (s.Edge[c] <= 0.5f) continue;
+                byte lk = s.Link[c];
+                if ((lk & LinkNegX) != 0) s.Edge[c] = MathF.Min(s.Edge[c], s.Edge[c - 1] + 1f);
+                if ((lk & LinkNegY) != 0) s.Edge[c] = MathF.Min(s.Edge[c], s.Edge[c - Side] + 1f);
+                Nearer(s, c, x - 1, y - 1, Diagonal);
+                Nearer(s, c, x + 1, y - 1, Diagonal);
             }
-        for (int y = Side - 1; y >= 0; y--)
-            for (int x = Side - 1; x >= 0; x--)
+        }
+        for (int y = y1; y >= y0; y--)
+        {
+            int row = y * Side;
+            for (int x = x1; x >= x0; x--)
             {
-                int c = y * Side + x;
-                Nearer(s, c, x + 1, y, 1f); Nearer(s, c, x, y + 1, 1f); Nearer(s, c, x + 1, y + 1, Diagonal); Nearer(s, c, x - 1, y + 1, Diagonal);
+                int c = row + x;
+                if (s.Edge[c] <= 0.5f) continue;
+                byte lk = s.Link[c];
+                if ((lk & LinkPosX) != 0) s.Edge[c] = MathF.Min(s.Edge[c], s.Edge[c + 1] + 1f);
+                if ((lk & LinkPosY) != 0) s.Edge[c] = MathF.Min(s.Edge[c], s.Edge[c + Side] + 1f);
+                Nearer(s, c, x + 1, y + 1, Diagonal);
+                Nearer(s, c, x - 1, y + 1, Diagonal);
             }
+        }
     }
 
     /// <summary>Whether the air runs on from column <paramref name="c"/> into its neighbour at (<paramref name="x"/>, <paramref name="y"/>):
@@ -516,12 +659,29 @@ internal static partial class GroundMist
     internal static void AreaFog(bool on, float amount)
     {
         GroundMistState s = _s;
-        s.AreaLevel = on ? Math.Clamp(amount * DepthPerAmount, 0f, MaxArea) : 0f;
+        float next = on ? Math.Clamp(amount * DepthPerAmount, 0f, MaxArea) : 0f;
+        if (next != s.AreaLevel) s.UniformDepth = false;
+        s.AreaLevel = next;
         s.Amount = on ? amount : 0f;
         if (s.Stepped || !AirScene.On()) return;
-        for (int c = 0; c < s.Depth.Length; c++) s.Depth[c] = float.IsNaN(s.Floor[c]) ? 0f : s.AreaLevel;
-        s.Any = s.AreaLevel > Trace;
+        if (next == 0f)
+        {
+            ClearBox(s.Depth, s.Mx0, s.Mx1, s.My0, s.My1);
+            (s.Mx0, s.Mx1, s.My0, s.My1) = (Side, -1, Side, -1);
+        }
+        else if (s.Fx0 <= s.Fx1)
+        {
+            for (int y = s.Fy0; y <= s.Fy1; y++)
+            {
+                int row = y * Side;
+                for (int x = s.Fx0; x <= s.Fx1; x++)
+                    s.Depth[row + x] = float.IsNaN(s.Floor[row + x]) ? 0f : next;
+            }
+            (s.Mx0, s.Mx1, s.My0, s.My1) = (s.Fx0, s.Fx1, s.Fy0, s.Fy1);
+        }
+        s.Any = next > Trace && s.Fx0 <= s.Fx1;
         s.Over = false;
+        s.UniformDepth = next == 0f || next >= Trace;
         s.Gen++;
     }
 
@@ -530,9 +690,16 @@ internal static partial class GroundMist
     internal static void Place(Vector3 at, float radius, float depth)
     {
         GroundMistState s = _s;
-        if (!s.Laid || depth <= 0f) return;
-        Disc(s, at, radius, s.Depth, depth, true);
+        if (!s.Laid || depth <= 0f || s.Fx0 > s.Fx1) return;
+        int x0 = Math.Max((int)MathF.Floor(at.X - radius) - s.Ox, s.Fx0);
+        int x1 = Math.Min((int)MathF.Ceiling(at.X + radius) - s.Ox, s.Fx1);
+        int y0 = Math.Max((int)MathF.Floor(at.Y - radius) - s.Oy, s.Fy0);
+        int y1 = Math.Min((int)MathF.Ceiling(at.Y + radius) - s.Oy, s.Fy1);
+        if (x0 > x1 || y0 > y1) return;
+        DiscBox(s, at, radius, x0, x1, y0, y1, s.Depth, depth, true);
+        ExpandBox(ref s.Mx0, ref s.Mx1, ref s.My0, ref s.My1, x0, x1, y0, y1);
         s.Any = s.Over = true;
+        s.UniformDepth = false;
         s.Gen++;
     }
 
@@ -545,21 +712,63 @@ internal static partial class GroundMist
         s.Source[s.Sources++] = new MistSource(at, Math.Clamp(reach, MinReach, MaxReach));
     }
 
-    /// <summary>Into each floored column of the disc of <paramref name="radius"/> around <paramref name="at"/>, whose floor
-    /// lies no higher than a metre over it: <paramref name="value"/> added to <paramref name="into"/>, or raised to.</summary>
-    private static void Disc(GroundMistState s, Vector3 at, float radius, float[] into, float value, bool add)
+    /// <summary>Into each floored column of the disc of <paramref name="radius"/> around <paramref name="at"/> inside
+    /// [<paramref name="x0"/>..<paramref name="x1"/>, <paramref name="y0"/>..<paramref name="y1"/>] whose floor lies no
+    /// higher than a metre over it: <paramref name="value"/> added to <paramref name="into"/>, or raised to.</summary>
+    private static void DiscBox(GroundMistState s, Vector3 at, float radius, int x0, int x1, int y0, int y1,
+                                float[] into, float value, bool add)
     {
-        int x0 = Math.Max((int)MathF.Floor(at.X - radius) - s.Ox, 0), x1 = Math.Min((int)MathF.Ceiling(at.X + radius) - s.Ox, Side - 1);
-        int y0 = Math.Max((int)MathF.Floor(at.Y - radius) - s.Oy, 0), y1 = Math.Min((int)MathF.Ceiling(at.Y + radius) - s.Oy, Side - 1);
         float r2 = radius * radius;
         for (int y = y0; y <= y1; y++)
+        {
+            float dy = s.Oy + y + 0.5f - at.Y;
+            float maxDx2 = r2 - dy * dy;
+            if (maxDx2 < 0f) continue;
+            int row = y * Side;
             for (int x = x0; x <= x1; x++)
             {
-                float dx = s.Ox + x + 0.5f - at.X, dy = s.Oy + y + 0.5f - at.Y;
-                int c = y * Side + x;
-                if (dx * dx + dy * dy > r2 || float.IsNaN(s.Floor[c]) || s.Floor[c] > at.Z + 1f) continue;
+                float dx = s.Ox + x + 0.5f - at.X;
+                int c = row + x;
+                if (dx * dx > maxDx2 || float.IsNaN(s.Floor[c]) || s.Floor[c] > at.Z + 1f) continue;
                 into[c] = add ? into[c] + value : MathF.Max(into[c], value);
             }
+        }
+    }
+
+    /// <summary>Clear the active rectangle [<paramref name="x0"/>..<paramref name="x1"/>, <paramref name="y0"/>..<paramref name="y1"/>] in <paramref name="a"/>.</summary>
+    private static void ClearBox(float[] a, int x0, int x1, int y0, int y1)
+    {
+        if (x0 > x1 || y0 > y1) return;
+        int w = x1 - x0 + 1;
+        for (int y = y0; y <= y1; y++)
+            Array.Clear(a, y * Side + x0, w);
+    }
+
+    /// <summary>Fill [<paramref name="x0"/>..<paramref name="x1"/>, <paramref name="y0"/>..<paramref name="y1"/>] in <paramref name="a"/> with <paramref name="value"/>.</summary>
+    private static void FillBox(float[] a, int x0, int x1, int y0, int y1, float value)
+    {
+        if (x0 > x1 || y0 > y1) return;
+        int w = x1 - x0 + 1;
+        for (int y = y0; y <= y1; y++)
+            Array.Fill(a, value, y * Side + x0, w);
+    }
+
+    /// <summary>Expand inclusive bounds (<paramref name="bx0"/>..<paramref name="by1"/>) to cover (<paramref name="x0"/>..<paramref name="y1"/>).</summary>
+    private static void ExpandBox(ref int bx0, ref int bx1, ref int by0, ref int by1, int x0, int x1, int y0, int y1)
+    {
+        if (x0 > x1 || y0 > y1) return;
+        if (x0 < bx0) bx0 = x0;
+        if (x1 > bx1) bx1 = x1;
+        if (y0 < by0) by0 = y0;
+        if (y1 > by1) by1 = y1;
+    }
+
+    /// <summary>Clear any previously written region of <see cref="GroundMistState.Target"/> back to zero.</summary>
+    private static void ClearTarget(GroundMistState s)
+    {
+        if (s.Tx0 > s.Tx1) return;
+        ClearBox(s.Target, s.Tx0, s.Tx1, s.Ty0, s.Ty1);
+        (s.Tx0, s.Tx1, s.Ty0, s.Ty1) = (Side, -1, Side, -1);
     }
 
     /// <summary>Advance the field by <paramref name="dt"/> seconds under the area's <paramref name="wind"/>. With the mist off
@@ -576,33 +785,126 @@ internal static partial class GroundMist
         }
         if (!s.Laid || dt <= 0f) return;
         s.Stepped = true;
-        Array.Fill(s.Target, s.AreaLevel);
+        if (s.Fx0 > s.Fx1)
+        {
+            if (Air(s, dt)) s.Gen++;
+            s.Any = s.Over = false;
+            s.UniformDepth = true;
+            return;
+        }
+        float area = s.AreaLevel;
+        if (sources == 0 && s.Mx0 > s.Mx1 && area == 0f && !s.Air && !s.Lifted)
+        {
+            s.Any = s.Over = false;
+            s.UniformDepth = true;
+            return;
+        }
+        if (sources == 0 && s.UniformDepth && s.FlatFloor && (wind == Vector2.Zero || LiesStill() || s.FullOpen) && !s.Air && !s.Lifted)
+            return;
+
+        int sx0 = Side, sx1 = -1, sy0 = Side, sy1 = -1;
         for (int i = 0; i < sources; i++)
         {
             MistSource src = s.Source[i];
-            Disc(s, src.At, src.Reach, s.Target, SourceDepth, false);
+            int x0 = Math.Max((int)MathF.Floor(src.At.X - src.Reach) - s.Ox, s.Fx0);
+            int x1 = Math.Min((int)MathF.Ceiling(src.At.X + src.Reach) - s.Ox, s.Fx1);
+            int y0 = Math.Max((int)MathF.Floor(src.At.Y - src.Reach) - s.Oy, s.Fy0);
+            int y1 = Math.Min((int)MathF.Ceiling(src.At.Y + src.Reach) - s.Oy, s.Fy1);
+            ExpandBox(ref sx0, ref sx1, ref sy0, ref sy1, x0, x1, y0, y1);
         }
-        float up = 1f - MathF.Exp(-dt / RiseTau), down = 1f - MathF.Exp(-dt / SettleTau);
-        bool moved = false;
-        for (int c = 0; c < s.Depth.Length; c++)
+        bool hasSources = sx0 <= sx1;
+        if (hasSources)
         {
-            float d = s.Depth[c], t = s.Target[c];
-            float e = float.IsNaN(s.Floor[c]) ? 0f : d + (t - d) * (d < t ? up : down);
-            if (e < Trace) e = 0f;
-            moved |= e != d;
-            s.Depth[c] = e;
+            ClearTarget(s);
+            if (area != 0f) FillBox(s.Target, sx0, sx1, sy0, sy1, area);
+            for (int i = 0; i < sources; i++)
+            {
+                MistSource src = s.Source[i];
+                int x0 = Math.Max((int)MathF.Floor(src.At.X - src.Reach) - s.Ox, s.Fx0);
+                int x1 = Math.Min((int)MathF.Ceiling(src.At.X + src.Reach) - s.Ox, s.Fx1);
+                int y0 = Math.Max((int)MathF.Floor(src.At.Y - src.Reach) - s.Oy, s.Fy0);
+                int y1 = Math.Min((int)MathF.Ceiling(src.At.Y + src.Reach) - s.Oy, s.Fy1);
+                if (x0 <= x1 && y0 <= y1) DiscBox(s, src.At, src.Reach, x0, x1, y0, y1, s.Target, SourceDepth, false);
+            }
+            (s.Tx0, s.Tx1, s.Ty0, s.Ty1) = (sx0, sx1, sy0, sy1);
         }
+
+        int rx0, rx1, ry0, ry1;
+        if (area > 0f)
+        {
+            if (s.UniformDepth) (rx0, rx1, ry0, ry1) = hasSources ? (sx0, sx1, sy0, sy1) : (Side, -1, Side, -1);
+            else (rx0, rx1, ry0, ry1) = (s.Fx0, s.Fx1, s.Fy0, s.Fy1);
+        }
+        else
+        {
+            (rx0, rx1, ry0, ry1) = (s.Mx0, s.Mx1, s.My0, s.My1);
+            if (hasSources) ExpandBox(ref rx0, ref rx1, ref ry0, ref ry1, sx0, sx1, sy0, sy1);
+        }
+
+        bool moved = false;
+        if (rx0 <= rx1)
+        {
+            float up = 1f - MathF.Exp(-dt / RiseTau), down = 1f - MathF.Exp(-dt / SettleTau);
+            for (int y = ry0; y <= ry1; y++)
+            {
+                bool inY = hasSources && y >= sy0 && y <= sy1;
+                int row = y * Side;
+                for (int x = rx0; x <= rx1; x++)
+                {
+                    int c = row + x;
+                    float d = s.Depth[c];
+                    if (float.IsNaN(s.Floor[c]))
+                    {
+                        if (d != 0f) { s.Depth[c] = 0f; moved = true; }
+                        continue;
+                    }
+                    float t = inY && x >= sx0 && x <= sx1 ? s.Target[c] : area;
+                    if (d == t && (d == 0f || d >= Trace)) continue;
+                    float e = d + (t - d) * (d < t ? up : down);
+                    if (e < Trace) e = 0f;
+                    if (e == d) continue;
+                    moved = true;
+                    s.Depth[c] = e;
+                }
+            }
+            if (area > 0f || hasSources) ExpandBox(ref s.Mx0, ref s.Mx1, ref s.My0, ref s.My1, rx0, rx1, ry0, ry1);
+            s.UniformDepth = false;
+        }
+        else if (hasSources)
+            s.UniformDepth = false;
+
         moved |= Flow(s, dt);
         moved |= Drift(s, dt, wind);
         moved |= Air(s, dt);
-        bool any = false, over = false;
-        for (int c = 0; c < s.Depth.Length; c++)
+
+        bool any = false, over = false, uniform = area == 0f || area >= Trace;
+        int nx0 = Side, nx1 = -1, ny0 = Side, ny1 = -1, matched = 0;
+        if (s.Mx0 <= s.Mx1)
         {
-            if (s.Depth[c] < Trace) s.Depth[c] = 0f;
-            any |= s.Depth[c] > 0f;
-            over |= s.Depth[c] > s.AreaLevel + Trace;
+            for (int y = s.My0; y <= s.My1; y++)
+            {
+                int row = y * Side;
+                for (int x = s.Mx0; x <= s.Mx1; x++)
+                {
+                    int c = row + x;
+                    float d = s.Depth[c];
+                    if (d == 0f) continue;
+                    if (d < Trace) { s.Depth[c] = 0f; if (area != 0f) uniform = false; continue; }
+                    any = true;
+                    if (d > area + Trace) over = true;
+                    if (d != area) uniform = false;
+                    else if (!float.IsNaN(s.Floor[c])) matched++;
+                    if (x < nx0) nx0 = x;
+                    if (x > nx1) nx1 = x;
+                    if (y < ny0) ny0 = y;
+                    if (y > ny1) ny1 = y;
+                }
+            }
         }
+        if (uniform && area > 0f) uniform = matched == s.FlooredCount;
+        (s.Mx0, s.Mx1, s.My0, s.My1) = (nx0, nx1, ny0, ny1);
         (s.Any, s.Over) = (any, over);
+        s.UniformDepth = uniform;
         if (moved) s.Gen++;
     }
 
@@ -610,67 +912,111 @@ internal static partial class GroundMist
     /// difference, by its depth, every share scaled back so no column sends more than it holds. Mass is kept; true if any moved.</summary>
     private static bool Flow(GroundMistState s, float dt)
     {
-        bool sent = false;
-        float[] depth = s.Depth, scale = s.Spare, next = s.Target;
+        if (s.Mx0 > s.Mx1 || (s.FlatFloor && s.UniformDepth)) return false;
+        ClearTarget(s);
+        bool sent = false, flat = s.FlatFloor;
+        float[] depth = s.Depth, floor = s.Floor, next = s.Target;
+        byte[] link = s.Link;
         float rate = FlowRate * dt;
-        for (int y = 0; y < Side; y++)
-            for (int x = 0; x < Side; x++)
+        int x0 = s.Mx0, x1 = s.Mx1, y0 = s.My0, y1 = s.My1;
+        for (int y = y0; y <= y1; y++)
+        {
+            int row = y * Side;
+            for (int x = x0; x <= x1; x++)
             {
-                int c = y * Side + x;
+                int c = row + x;
                 float d = depth[c];
                 if (d <= 0f) continue;
-                float send = Send(s, c, x - 1, y, rate) + Send(s, c, x + 1, y, rate) + Send(s, c, x, y - 1, rate) + Send(s, c, x, y + 1, rate);
-                scale[c] = send > d ? d / send : 1f;
-                sent |= send > 0f;
-                next[c] = d - MathF.Min(send, d);
+                byte lk = link[c];
+                if (lk == 0) { next[c] += d; continue; }
+                float f = flat ? 0f : floor[c];
+                float gain = MathF.Min(rate * d, MaxShare);
+                float d0 = (lk & LinkNegX) != 0 ? (flat ? 0f : SlopeGain * (f - floor[c - 1])) + d - depth[c - 1] : 0f;
+                float d1 = (lk & LinkPosX) != 0 ? (flat ? 0f : SlopeGain * (f - floor[c + 1])) + d - depth[c + 1] : 0f;
+                float d2 = (lk & LinkNegY) != 0 ? (flat ? 0f : SlopeGain * (f - floor[c - Side])) + d - depth[c - Side] : 0f;
+                float d3 = (lk & LinkPosY) != 0 ? (flat ? 0f : SlopeGain * (f - floor[c + Side])) + d - depth[c + Side] : 0f;
+                float s0 = d0 > 0f ? gain * d0 : 0f;
+                float s1 = d1 > 0f ? gain * d1 : 0f;
+                float s2 = d2 > 0f ? gain * d2 : 0f;
+                float s3 = d3 > 0f ? gain * d3 : 0f;
+                float send = s0 + s1 + s2 + s3;
+                if (send <= 0f) { next[c] += d; continue; }
+                sent = true;
+                float sc = send > d ? d / send : 1f;
+                if (send < d) next[c] += d - send;
+                if (s0 > 0f) next[c - 1] += s0 * sc;
+                if (s1 > 0f) next[c + 1] += s1 * sc;
+                if (s2 > 0f) next[c - Side] += s2 * sc;
+                if (s3 > 0f) next[c + Side] += s3 * sc;
             }
-        for (int y = 0; y < Side; y++)
-            for (int x = 0; x < Side; x++)
-            {
-                int c = y * Side + x;
-                if (depth[c] <= 0f) next[c] = 0f;
-                next[c] += Take(s, c, x - 1, y, rate) + Take(s, c, x + 1, y, rate) + Take(s, c, x, y - 1, rate) + Take(s, c, x, y + 1, rate);
-            }
+        }
+        if (!sent)
+        {
+            (s.Tx0, s.Tx1, s.Ty0, s.Ty1) = (x0, x1, y0, y1);
+            return false;
+        }
         (s.Depth, s.Target) = (next, depth);
-        return sent;
+        (s.Tx0, s.Tx1, s.Ty0, s.Ty1) = (x0, x1, y0, y1);
+        (s.Mx0, s.Mx1, s.My0, s.My1) = (Math.Max(x0 - 1, s.Fx0), Math.Min(x1 + 1, s.Fx1), Math.Max(y0 - 1, s.Fy0), Math.Min(y1 + 1, s.Fy1));
+        return true;
     }
 
     /// <summary>One step of the area's wind carrying mist, in metres a second: each column sends its downwind neighbours a
     /// share by the wind's speed, none into a wall or across a step, and past the field's edge the area's floor blows in.</summary>
     private static bool Drift(GroundMistState s, float dt, Vector2 wind)
     {
-        if (wind == Vector2.Zero || LiesStill()) return false;
+        float area = s.AreaLevel;
+        if (wind == Vector2.Zero || LiesStill() || (s.Mx0 > s.Mx1 && area == 0f) || (s.UniformDepth && s.FullOpen)) return false;
+        int x0 = area > 0f ? s.Fx0 : Math.Max(s.Mx0 - 1, s.Fx0);
+        int x1 = area > 0f ? s.Fx1 : Math.Min(s.Mx1 + 1, s.Fx1);
+        int y0 = area > 0f ? s.Fy0 : Math.Max(s.My0 - 1, s.Fy0);
+        int y1 = area > 0f ? s.Fy1 : Math.Min(s.My1 + 1, s.Fy1);
+        if (x0 > x1 || y0 > y1) return false;
+        ClearTarget(s);
         float fx = MathF.Min(MathF.Abs(wind.X) * dt, MaxShare), fy = MathF.Min(MathF.Abs(wind.Y) * dt, MaxShare);
-        int sx = wind.X < 0f ? -1 : 1, sy = wind.Y < 0f ? -1 : 1;
-        float[] depth = s.Depth, next = s.Target;
-        bool sent = false;
-        for (int y = 0; y < Side; y++)
-            for (int x = 0; x < Side; x++)
+        int sx = wind.X < 0f ? -1 : 1, sy = wind.Y < 0f ? -1 : 1, stepY = sy * Side;
+        byte maskOutX = sx > 0 ? LinkPosX : LinkNegX, maskInX = sx > 0 ? LinkNegX : LinkPosX;
+        byte maskOutY = sy > 0 ? LinkPosY : LinkNegY, maskInY = sy > 0 ? LinkNegY : LinkPosY;
+        int edgeOutX = sx > 0 ? Side - 1 : 0, edgeInX = sx > 0 ? 0 : Side - 1;
+        int edgeOutY = sy > 0 ? Side - 1 : 0, edgeInY = sy > 0 ? 0 : Side - 1;
+        float[] depth = s.Depth, next = s.Target, floor = s.Floor;
+        byte[] link = s.Link;
+        bool hasX = fx > 0f, hasY = fy > 0f, sent = false;
+        for (int y = y0; y <= y1; y++)
+        {
+            int row = y * Side;
+            bool outY = y == edgeOutY, inY = y == edgeInY;
+            for (int x = x0; x <= x1; x++)
             {
-                int c = y * Side + x;
-                if (float.IsNaN(s.Floor[c])) { next[c] = 0f; continue; }
-                float d = depth[c];
-                float e = d - Blown(s, c, x + sx, y, fx * d) - Blown(s, c, x, y + sy, fy * d)
-                            + BlownIn(s, c, x - sx, y, fx) + BlownIn(s, c, x, y - sy, fy);
+                int c = row + x;
+                if (float.IsNaN(floor[c])) continue;
+                float d = depth[c], e = d;
+                byte lk = link[c];
+                if (hasX)
+                {
+                    if (x == edgeOutX || (lk & maskOutX) != 0) e -= fx * d;
+                    if (x == edgeInX) e += fx * area;
+                    else if ((lk & maskInX) != 0) e += fx * depth[c - sx];
+                }
+                if (hasY)
+                {
+                    if (outY || (lk & maskOutY) != 0) e -= fy * d;
+                    if (inY) e += fy * area;
+                    else if ((lk & maskInY) != 0) e += fy * depth[c - stepY];
+                }
                 sent |= e != d;
                 next[c] = e;
             }
+        }
+        if (!sent)
+        {
+            (s.Tx0, s.Tx1, s.Ty0, s.Ty1) = (x0, x1, y0, y1);
+            return false;
+        }
         (s.Depth, s.Target) = (next, depth);
-        return sent;
-    }
-
-    /// <summary>What column <paramref name="c"/> loses to its downwind neighbour at (<paramref name="x"/>, <paramref name="y"/>):
-    /// <paramref name="share"/> past the field's edge or across a linked edge, none into a wall or over a step.</summary>
-    private static float Blown(GroundMistState s, int c, int x, int y, float share)
-        => (uint)x >= Side || (uint)y >= Side || Linked(s, c, y * Side + x) ? share : 0f;
-
-    /// <summary>What column <paramref name="c"/> gains from its upwind neighbour at (<paramref name="x"/>, <paramref name="y"/>):
-    /// <paramref name="share"/> of that neighbour's depth, or of the area's floor past the field's edge.</summary>
-    private static float BlownIn(GroundMistState s, int c, int x, int y, float share)
-    {
-        if ((uint)x >= Side || (uint)y >= Side) return share * s.AreaLevel;
-        int from = y * Side + x;
-        return Linked(s, c, from) ? share * s.Depth[from] : 0f;
+        (s.Tx0, s.Tx1, s.Ty0, s.Ty1) = (s.Mx0, s.Mx1, s.My0, s.My1);
+        (s.Mx0, s.Mx1, s.My0, s.My1) = (x0, x1, y0, y1);
+        return true;
     }
 
     /// <summary>Whether mist crosses between columns <paramref name="a"/> and <paramref name="b"/>: both floored, and their
@@ -680,26 +1026,6 @@ internal static partial class GroundMist
         int dx = b % Side - a % Side, dy = b / Side - a / Side;
         float half = 0.5f * (s.Gx[a] * dx + s.Gy[a] * dy), other = 0.5f * (s.Gx[b] * dx + s.Gy[b] * dy);
         return MathF.Abs(s.Floor[a] + half - (s.Floor[b] - other)) <= MaxStep;
-    }
-
-    /// <summary>The share column <paramref name="c"/> would send to its neighbour at (<paramref name="x"/>, <paramref name="y"/>):
-    /// none past the field, to a column with no floor, across a step higher than <see cref="MaxStep"/>, or uphill.</summary>
-    private static float Send(GroundMistState s, int c, int x, int y, float rate)
-    {
-        if ((uint)x >= Side || (uint)y >= Side) return 0f;
-        int to = y * Side + x;
-        if (!Linked(s, c, to)) return 0f;
-        float drop = SlopeGain * (s.Floor[c] - s.Floor[to]) + s.Depth[c] - s.Depth[to];
-        return drop > 0f ? MathF.Min(rate * s.Depth[c], MaxShare) * drop : 0f;
-    }
-
-    /// <summary>What column <paramref name="c"/> takes from its neighbour at (<paramref name="x"/>, <paramref name="y"/>): that
-    /// neighbour's share toward it, scaled as the neighbour's own sending was.</summary>
-    private static float Take(GroundMistState s, int c, int x, int y, float rate)
-    {
-        if ((uint)x >= Side || (uint)y >= Side) return 0f;
-        int from = y * Side + x;
-        return s.Depth[from] > 0f ? Send(s, from, c % Side, c / Side, rate) * s.Spare[from] : 0f;
     }
 
     /// <summary>The radius a walker clears at its feet, and the ring out to which the mist it pushes lands.</summary>
@@ -764,15 +1090,25 @@ internal static partial class GroundMist
             if (r2 <= clear * clear) taken += s.Depth[c] * take;
             else if (r2 <= wake * wake && dx * ahead.X + dy * ahead.Y >= 0f) weight += 1f + ragged * lobes.Of(MathF.Atan2(dy, dx));
         }
-        if (weight <= 0f) return true;
+        if (weight <= 0f || taken <= 0f) return true;
         float share = taken / weight;
+        int mx0 = s.Mx0, mx1 = s.Mx1, my0 = s.My0, my1 = s.My1;
         for (int i = 0; i < s.Reached; i++)
         {
-            int c = s.Queue[i];
-            float dx = s.Ox + c % Side + 0.5f - centre.X, dy = s.Oy + c / Side + 0.5f - centre.Y, r2 = dx * dx + dy * dy;
+            int c = s.Queue[i], cx = c % Side, cy = c / Side;
+            float dx = s.Ox + cx + 0.5f - centre.X, dy = s.Oy + cy + 0.5f - centre.Y, r2 = dx * dx + dy * dy;
             if (r2 <= clear * clear) s.Depth[c] -= s.Depth[c] * take;
-            else if (r2 <= wake * wake && dx * ahead.X + dy * ahead.Y >= 0f) s.Depth[c] += share * (1f + ragged * lobes.Of(MathF.Atan2(dy, dx)));
+            else if (r2 <= wake * wake && dx * ahead.X + dy * ahead.Y >= 0f)
+            {
+                s.Depth[c] += share * (1f + ragged * lobes.Of(MathF.Atan2(dy, dx)));
+                if (cx < mx0) mx0 = cx;
+                if (cx > mx1) mx1 = cx;
+                if (cy < my0) my0 = cy;
+                if (cy > my1) my1 = cy;
+            }
         }
+        (s.Mx0, s.Mx1, s.My0, s.My1) = (mx0, mx1, my0, my1);
+        s.UniformDepth = false;
         return true;
     }
 
@@ -856,17 +1192,19 @@ internal static partial class GroundMist
         float r2 = radius * radius;
         s.Mark[from] = stamp;
         s.Queue[n++] = from;
+        byte[] link = s.Link;
         while (head < n)
         {
             int c = s.Queue[head++], x = c % Side, y = c / Side;
+            byte lk = link[c];
             for (int k = 0; k < 4; k++)
             {
+                if ((lk & (1 << k)) == 0) continue;
                 int nx = x + (k == 0 ? -1 : k == 1 ? 1 : 0), ny = y + (k == 2 ? -1 : k == 3 ? 1 : 0);
-                if ((uint)nx >= Side || (uint)ny >= Side) continue;
                 int to = ny * Side + nx;
                 if (s.Mark[to] == stamp) continue;
                 float dx = s.Ox + nx + 0.5f - centre.X, dy = s.Oy + ny + 0.5f - centre.Y;
-                if (dx * dx + dy * dy > r2 || !Linked(s, c, to)) continue;
+                if (dx * dx + dy * dy > r2) continue;
                 s.Mark[to] = stamp;
                 s.Queue[n++] = to;
             }
@@ -942,8 +1280,21 @@ internal static partial class GroundMist
         GroundMistState s = _s;
         if (!s.Laid) return float.NaN;
         int fx = (int)MathF.Floor((x - s.Ox) * 2f), fy = (int)MathF.Floor((y - s.Oy) * 2f);
-        return (uint)fx < Side * 2 && (uint)fy < Side * 2 ? s.Fine[fy, fx] : float.NaN;
+        if ((uint)fx >= FineSide || (uint)fy >= FineSide) return float.NaN;
+        int row = fy * FineSide;
+        return s.Fine[row + fx];
     }
+
+    /// <summary>Copy all column floor heights into <paramref name="dst"/> and output the inclusive floored bounds.</summary>
+    internal static void CopyFloors(float[] dst, out int fx0, out int fx1, out int fy0, out int fy1)
+    {
+        GroundMistState s = _s;
+        Array.Copy(s.Floor, dst, s.Floor.Length);
+        (fx0, fx1, fy0, fy1) = (s.Fx0, s.Fx1, s.Fy0, s.Fy1);
+    }
+
+    /// <summary>Read-only view of per-column open-water flags.</summary>
+    internal static ReadOnlySpan<bool> WetSpan() => _s.Wet;
 
     /// <summary>The area's fog amount, 0 with its fog off.</summary>
     internal static float FogAmount => _s.Amount;
@@ -1025,17 +1376,29 @@ internal sealed class GroundMistState
     public float[] Target = new float[GroundMist.Side * GroundMist.Side];
 
     /// <summary>Per column, how its floor climbs along x and y, metres a metre, and how far its centre lies from the
-    /// nearest edge of its floor, metres (0 for none).</summary>
+    /// nearest edge of its floor, metres (0 for none); cardinal link bitmask (bits 1/2/4/8 for -X/+X/-Y/+Y).</summary>
     public readonly float[] Gx = new float[GroundMist.Side * GroundMist.Side];
     public readonly float[] Gy = new float[GroundMist.Side * GroundMist.Side];
     public readonly float[] Edge = new float[GroundMist.Side * GroundMist.Side];
+    public readonly byte[] Link = new byte[GroundMist.Side * GroundMist.Side];
 
-    /// <summary>Per half-metre cell, by row then column from the corner, the floor over its centre (NaN for none): what
+    /// <summary>Per half-metre cell, row-major from the corner, the floor over its centre (NaN for none): what
     /// each column's plane is fitted to.</summary>
-    public readonly float[,] Fine = new float[GroundMist.Side * 2, GroundMist.Side * 2];
+    public readonly float[] Fine = new float[GroundMist.Side * 2 * GroundMist.Side * 2];
 
     /// <summary>Per column, whether its floor is open water.</summary>
     public readonly bool[] Wet = new bool[GroundMist.Side * GroundMist.Side];
+
+    /// <summary>Inclusive floored column bounds, total floored column count, and whether linked floors are level or full.</summary>
+    public int Fx0 = GroundMist.Side, Fx1 = -1, Fy0 = GroundMist.Side, Fy1 = -1, FlooredCount;
+    public bool FlatFloor = true, FullOpen;
+
+    /// <summary>Inclusive active bounds for nonzero <see cref="Depth"/> and dirty bounds for <see cref="Target"/>.</summary>
+    public int Mx0 = GroundMist.Side, Mx1 = -1, My0 = GroundMist.Side, My1 = -1;
+    public int Tx0 = GroundMist.Side, Tx1 = -1, Ty0 = GroundMist.Side, Ty1 = -1;
+
+    /// <summary>True when every floored column holds <see cref="AreaLevel"/> and (<see cref="AreaLevel"/> is 0 or at least Trace).</summary>
+    public bool UniformDepth = true;
 
     /// <summary>The depth the area's fog lays.</summary>
     public float AreaLevel;
@@ -1081,8 +1444,10 @@ internal sealed class GroundMistState
     public readonly ulong[] BlankRing = new ulong[FogVolume.MaskEdge + 2];
 }
 
-/// <summary>One floor face of the walkmesh, its three corners in world space, and whether it is open water.</summary>
-internal readonly record struct MistFace(Vector3 A, Vector3 B, Vector3 C, bool Wet);
+/// <summary>One floor face of the walkmesh, its three corners in world space, precomputed inverse determinant,
+/// slope, world XY bounds, and whether it is open water.</summary>
+internal readonly record struct MistFace(Vector3 A, Vector3 B, Vector3 C, float Inv, Vector2 Slope,
+                                         float MinX, float MaxX, float MinY, float MaxY, bool Wet);
 
 /// <summary>One rendered visual mesh part and its cached world-space XY bounds.</summary>
 internal readonly record struct VisPart(MeshDef Mesh, Matrix4x4 World, Vector2 Min, Vector2 Max);

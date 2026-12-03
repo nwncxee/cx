@@ -242,14 +242,18 @@ internal static partial class AirScene
     /// <summary>Clear the haze of each column within <paramref name="radius"/> of <paramref name="at"/>, most at its heart.</summary>
     private static void Clear(AirSceneState s, Vector3 at, float radius)
     {
+        if (s.Fx0 > s.Fx1) return;
         int r = (int)MathF.Ceiling(radius);
         int cx = (int)MathF.Floor(at.X) - s.Ox, cy = (int)MathF.Floor(at.Y) - s.Oy;
-        for (int y = Math.Max(cy - r, 0); y <= Math.Min(cy + r, GroundMist.Side - 1); y++)
-            for (int x = Math.Max(cx - r, 0); x <= Math.Min(cx + r, GroundMist.Side - 1); x++)
+        for (int y = Math.Max(cy - r, s.Fy0); y <= Math.Min(cy + r, s.Fy1); y++)
+            for (int x = Math.Max(cx - r, s.Fx0); x <= Math.Min(cx + r, s.Fx1); x++)
             {
-                float d = Vector2.Distance(new Vector2(s.Ox + x + 0.5f, s.Oy + y + 0.5f), new Vector2(at.X, at.Y));
                 int c = y * GroundMist.Side + x;
-                if (d < radius) s.Gap[c] = MathF.Max(s.Gap[c], BlastClears * (1f - d / radius));
+                if (float.IsNaN(s.Floor[c])) continue;
+                float d = Vector2.Distance(new Vector2(s.Ox + x + 0.5f, s.Oy + y + 0.5f), new Vector2(at.X, at.Y));
+                if (d >= radius) continue;
+                s.Gap[c] = MathF.Max(s.Gap[c], BlastClears * (1f - d / radius));
+                s.HasGap = true;
             }
         s.Gen++;
     }

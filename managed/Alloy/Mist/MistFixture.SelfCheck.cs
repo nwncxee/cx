@@ -65,8 +65,10 @@ internal static class MistFixture
         faces.Add(new FaceDef { V0 = v, V1 = v + 2, V2 = v + 3, Surface = surface, Adj0 = -1, Adj1 = -1, Adj2 = -1 });
     }
 
+    private static readonly Tile[] FlatTiles = Ground(160f, TileSize, (_, _) => 0f, (_, _) => Stone).ToArray();
+
     /// <summary>Flat stone ground at 0 m, 160 m either side.</summary>
-    internal static List<Tile> Flat() => Ground(160f, 2f, (_, _) => 0f, (_, _) => Stone);
+    internal static List<Tile> Flat() => new(FlatTiles);
 
     /// <summary>A flat deck of <paramref name="surface"/> at height <paramref name="z"/>, one more tile part on top of what is there.</summary>
     internal static void Deck(List<Tile> tiles, float x0, float y0, float x1, float y1, float z, int surface)

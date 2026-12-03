@@ -14,29 +14,60 @@ internal static partial class AirScene
         s.Lays = GroundMist.Lays;
         if (!GroundMist.Corner(out int ox, out int oy, out Vector2 feet)) return;
         int dx = ox - s.Ox, dy = oy - s.Oy;
+        bool dust = s.Columns != AirLayer.None, wets = s.Wets;
         Shift(s.Floor, dx, dy, float.NaN);
-        Shift(s.Dust, dx, dy, float.NaN);
-        Shift(s.Mist, dx, dy, float.NaN);
-        Shift(s.Lift, dx, dy, 0f);
-        Shift(s.Gap, dx, dy, 0f);
+        if (dust) Shift(s.Dust, dx, dy, float.NaN);
+        if (wets) Shift(s.Mist, dx, dy, float.NaN);
+        if (s.HasLift) Shift(s.Lift, dx, dy, 0f);
+        if (s.HasGap) Shift(s.Gap, dx, dy, 0f);
         (s.Ox, s.Oy, s.Feet) = (ox, oy, feet);
-        const int n = GroundMist.Side;
+        GroundMist.CopyFloors(s.Spare, out s.Fx0, out s.Fx1, out s.Fy0, out s.Fy1);
         for (int c = 0; c < s.Floor.Length; c++)
         {
-            float floor = GroundMist.FloorAt(ox + c % n + 0.5f, oy + c / n + 0.5f);
-            if (!(s.Floor[c] == floor)) (s.Dust[c], s.Mist[c], s.Lift[c], s.Gap[c]) = (float.NaN, float.NaN, 0f, 0f);
+            float floor = s.Spare[c];
+            if (!(s.Floor[c] == floor))
+            {
+                float clear = float.IsNaN(floor) ? 0f : float.NaN;
+                if (dust) s.Dust[c] = clear;
+                if (wets) s.Mist[c] = clear;
+                s.Lift[c] = 0f;
+                s.Gap[c] = 0f;
+            }
             s.Floor[c] = floor;
         }
+        Array.Clear(s.Spare);
         LayRest(s);
         if (s.Columns == AirLayer.Haze)
             for (int t = 0; t < s.Leaves.Trunks; t++) Haze(s, s.Leaves.TrunkAt[t], false);
         ExtendHaze(s, false);
-        if (s.Wets) LayMistRest(s);
-        for (int c = 0; c < s.Floor.Length; c++)
+        if (wets) LayMistRest(s);
+        if (s.Fx0 <= s.Fx1)
         {
-            if (float.IsNaN(s.Dust[c])) s.Dust[c] = s.Rest[c];
-            if (float.IsNaN(s.Mist[c])) s.Mist[c] = s.MistRest[c];
+            int dx0 = s.Dx0, dx1 = s.Dx1, dy0 = s.Dy0, dy1 = s.Dy1;
+            int mx0 = s.Mx0, mx1 = s.Mx1, my0 = s.My0, my1 = s.My1;
+            for (int y = s.Fy0; y <= s.Fy1; y++)
+            {
+                int row = y * GroundMist.Side;
+                for (int x = s.Fx0; x <= s.Fx1; x++)
+                {
+                    int c = row + x;
+                    if (dust)
+                    {
+                        if (float.IsNaN(s.Dust[c])) s.Dust[c] = s.Rest[c];
+                        if (s.Dust[c] > 0f || s.Rest[c] > 0f) ExpandBox(ref dx0, ref dx1, ref dy0, ref dy1, x, y);
+                    }
+                    if (wets)
+                    {
+                        if (float.IsNaN(s.Mist[c])) s.Mist[c] = s.MistRest[c];
+                        if (s.Mist[c] > 0f || s.MistRest[c] > 0f) ExpandBox(ref mx0, ref mx1, ref my0, ref my1, x, y);
+                    }
+                }
+            }
+            (s.Dx0, s.Dx1, s.Dy0, s.Dy1) = (dx0, dx1, dy0, dy1);
+            (s.Mx0, s.Mx1, s.My0, s.My1) = (mx0, mx1, my0, my1);
         }
+        s.DustAtRest = !dust;
+        s.MistAtRest = !wets;
         s.Gen++;
     }
 

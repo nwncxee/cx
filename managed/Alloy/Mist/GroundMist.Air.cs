@@ -157,8 +157,8 @@ internal static partial class GroundMist
             {
                 int c = y * Side + x;
                 if (float.IsNaN(s.Floor[c])) continue;
-                if (x < x1) Edge(s, c, c + 1, Hauls((s.Vx[c] + s.Vx[c + 1]) * 0.5f) * h, dd, dq);
-                if (y < y1) Edge(s, c, c + Side, Hauls((s.Vy[c] + s.Vy[c + Side]) * 0.5f) * h, dd, dq);
+                if (x < x1) Edge(s, c, c + 1, LinkPosX, Hauls((s.Vx[c] + s.Vx[c + 1]) * 0.5f) * h, dd, dq);
+                if (y < y1) Edge(s, c, c + Side, LinkPosY, Hauls((s.Vy[c] + s.Vy[c + Side]) * 0.5f) * h, dd, dq);
             }
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++)
@@ -166,17 +166,21 @@ internal static partial class GroundMist
                 int c = y * Side + x;
                 s.Depth[c] = MathF.Max(s.Depth[c] + dd[c], 0f);
                 s.Lift[c] = MathF.Max(s.Lift[c] + dq[c], 0f);
+                dd[c] = 0f;
+                dq[c] = 0f;
             }
+        ExpandBox(ref s.Mx0, ref s.Mx1, ref s.My0, ref s.My1, x0, x1, y0, y1);
+        s.UniformDepth = false;
     }
 
     /// <summary>The speed at which air of <paramref name="v"/> across an edge hauls the mist: what it has past <see cref="Grip"/>.</summary>
     private static float Hauls(float v) => v > Grip ? v - Grip : v < -Grip ? v + Grip : 0f;
 
     /// <summary>The mist and lift <paramref name="u"/> of an edge carries from <paramref name="a"/> toward <paramref name="b"/>
-    /// (negative: back), into <paramref name="dd"/> and <paramref name="dq"/>; none across a wall or a step.</summary>
-    private static void Edge(GroundMistState s, int a, int b, float u, float[] dd, float[] dq)
+    /// along link bit <paramref name="linkBit"/> (negative: back), into <paramref name="dd"/> and <paramref name="dq"/>.</summary>
+    private static void Edge(GroundMistState s, int a, int b, byte linkBit, float u, float[] dd, float[] dq)
     {
-        if (u == 0f || !Linked(s, a, b)) return;
+        if (u == 0f || (s.Link[a] & linkBit) == 0) return;
         u = Math.Clamp(u, -MaxCourant, MaxCourant);
         int from = u > 0f ? a : b;
         float m = MathF.Abs(u) * s.Depth[from], q = MathF.Abs(u) * s.Lift[from];

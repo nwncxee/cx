@@ -60,8 +60,10 @@ internal static partial class AirFixture
     internal static List<Tile> Room()
         => Ground(20f, 1f, (_, _) => 0f, (x, y) => MathF.Abs(x) < RoomHalf && MathF.Abs(y) < RoomHalf ? Stone : Nonwalk);
 
+    private static readonly Tile[] QuayTiles = Ground(40f, TileSize, (_, _) => 0f, (x, _) => x < 0f ? Stone : MistFixture.Water).ToArray();
+
     /// <summary>A quay: stone street west of x = 0, open water east of it.</summary>
-    internal static List<Tile> Quay() => Ground(40f, 1f, (_, _) => 0f, (x, _) => x < 0f ? Stone : MistFixture.Water);
+    internal static List<Tile> Quay() => new(QuayTiles);
 
     /// <summary>Open ground with a 2 m stream along x = 0.</summary>
     internal static List<Tile> Stream() => Ground(40f, 1f, (_, _) => 0f, (x, _) => MathF.Abs(x) < 1f ? MistFixture.Water : Stone);

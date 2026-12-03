@@ -34,29 +34,65 @@ internal static partial class AirScene
     private static void LayMist(AirSceneState s)
     {
         LayMistRest(s);
-        Array.Copy(s.MistRest, s.Mist, s.MistRest.Length);
+        if (s.Mx0 <= s.Mx1)
+        {
+            int w = s.Mx1 - s.Mx0 + 1;
+            for (int y = s.My0; y <= s.My1; y++)
+            {
+                int off = y * GroundMist.Side + s.Mx0;
+                Array.Copy(s.MistRest, off, s.Mist, off, w);
+            }
+        }
+        s.MistAtRest = true;
     }
 
     /// <summary>The mist each column holds at rest by night, as <see cref="LayMist"/> lays it, leaving what it holds now.</summary>
     private static void LayMistRest(AirSceneState s)
     {
         const int n = GroundMist.Side;
+        ClearBox(s.MistRest, s.Mx0, s.Mx1, s.My0, s.My1);
+        int fx0 = s.Fx0, fx1 = s.Fx1, fy0 = s.Fy0, fy1 = s.Fy1;
+        if (fx0 > fx1)
+        {
+            (s.Mx0, s.Mx1, s.My0, s.My1) = (n, -1, n, -1);
+            return;
+        }
+        int bx0 = Math.Max(fx0 - 1, 0), bx1 = Math.Min(fx1 + 1, n - 1);
+        int by0 = Math.Max(fy0 - 1, 0), by1 = Math.Min(fy1 + 1, n - 1);
         float[] d = s.Spare;
-        for (int c = 0; c < d.Length; c++)
-            d[c] = GroundMist.WetAt(s.Ox + c % n + 0.5f, s.Oy + c / n + 0.5f) ? 0f : float.PositiveInfinity;
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++) Reach(s, d, x, y, -1);
-        for (int y = n - 1; y >= 0; y--)
-            for (int x = n - 1; x >= 0; x--) Reach(s, d, x, y, 1);
+        ReadOnlySpan<bool> wet = GroundMist.WetSpan();
+        int bw = bx1 - bx0 + 1;
+        for (int y = by0; y <= by1; y++)
+            Array.Fill(d, float.PositiveInfinity, y * n + bx0, bw);
+        for (int y = fy0; y <= fy1; y++)
+        {
+            int row = y * n;
+            for (int x = fx0; x <= fx1; x++)
+                if (wet[row + x]) d[row + x] = 0f;
+        }
+        for (int y = fy0; y <= fy1; y++)
+            for (int x = fx0; x <= fx1; x++) Reach(s, d, x, y, -1);
+        for (int y = fy1; y >= fy0; y--)
+            for (int x = fx1; x >= fx0; x--) Reach(s, d, x, y, 1);
         bool swamp = s.Look.Place == AirPlace.Swamp;
         float lay = BaseMist * (swamp ? 1.15f : 1f) * s.Hold;
         float dry = swamp ? BaseMist * 0.48f * s.Hold : 0f;
-        for (int c = 0; c < d.Length; c++)
+        int mx0 = n, mx1 = -1, my0 = n, my1 = -1;
+        for (int y = fy0; y <= fy1; y++)
         {
-            if (float.IsNaN(s.Floor[c])) { s.MistRest[c] = 0f; continue; }
-            float near = d[c] <= CreepReach ? lay * MathF.Exp(-d[c] / Creep) : 0f;
-            s.MistRest[c] = MathF.Max(dry, near);
+            int row = y * n;
+            for (int x = fx0; x <= fx1; x++)
+            {
+                int c = row + x;
+                if (float.IsNaN(s.Floor[c])) { s.MistRest[c] = 0f; continue; }
+                float near = d[c] <= CreepReach ? lay * MathF.Exp(-d[c] / Creep) : 0f;
+                float v = MathF.Max(dry, near);
+                s.MistRest[c] = v;
+                if (v > 0f) ExpandBox(ref mx0, ref mx1, ref my0, ref my1, x, y);
+            }
         }
+        (s.Mx0, s.Mx1, s.My0, s.My1) = (mx0, mx1, my0, my1);
+        ClearBox(s.Spare, bx0, bx1, by0, by1);
     }
 
     /// <summary>One chamfer step of the distance to the water at column (<paramref name="x"/>, <paramref name="y"/>),
@@ -92,22 +128,35 @@ internal static partial class AirScene
     private static void Carry(AirSceneState s, float dt)
     {
         Vector2 by = s.Drift * dt;
-        if (!s.Wets || by == Vector2.Zero) return;
+        if (!s.Wets || by == Vector2.Zero || s.Fx0 > s.Fx1 || s.Mx0 > s.Mx1) return;
         const int n = GroundMist.Side;
         float[] from = s.Mist, to = s.Spare;
-        for (int y = 0; y < n; y++)
-            for (int x = 0; x < n; x++)
+        int fx0 = s.Fx0, fx1 = s.Fx1, fy0 = s.Fy0, fy1 = s.Fy1;
+        int nx0 = n, nx1 = -1, ny0 = n, ny1 = -1;
+        for (int y = fy0; y <= fy1; y++)
+        {
+            int row = y * n;
+            float sy = y - by.Y;
+            int y0 = (int)MathF.Floor(sy);
+            float fy = sy - y0;
+            for (int x = fx0; x <= fx1; x++)
             {
-                int c = y * n + x;
+                int c = row + x;
                 if (float.IsNaN(s.Floor[c])) { to[c] = 0f; continue; }
-                float sx = x - by.X, sy = y - by.Y;
-                int x0 = (int)MathF.Floor(sx), y0 = (int)MathF.Floor(sy);
-                float fx = sx - x0, fy = sy - y0;
+                float sx = x - by.X;
+                int x0 = (int)MathF.Floor(sx);
+                float fx = sx - x0;
                 float low = Held(s, from, x0, y0) + fx * (Held(s, from, x0 + 1, y0) - Held(s, from, x0, y0));
                 float high = Held(s, from, x0, y0 + 1) + fx * (Held(s, from, x0 + 1, y0 + 1) - Held(s, from, x0, y0 + 1));
-                to[c] = low + fy * (high - low);
+                float v = low + fy * (high - low);
+                to[c] = v;
+                if (v > 0f) ExpandBox(ref nx0, ref nx1, ref ny0, ref ny1, x, y);
             }
+        }
         (s.Mist, s.Spare) = (to, from);
+        ClearBox(s.Spare, s.Mx0, s.Mx1, s.My0, s.My1);
+        (s.Mx0, s.Mx1, s.My0, s.My1) = (nx0, nx1, ny0, ny1);
+        s.MistAtRest = false;
     }
 
     /// <summary>The mist column (<paramref name="x"/>, <paramref name="y"/>) holds, none off the grid or off the floor.</summary>
