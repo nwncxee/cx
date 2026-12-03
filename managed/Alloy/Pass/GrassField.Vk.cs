@@ -188,6 +188,7 @@ internal static unsafe partial class GrassField
         if (prevVp == null) return;
         LooseBlock.Set(v.L.PrevVp, *prevVp);
         LooseBlock.Set(v.L.PrevTime, MotionVectors.FieldPrevClock);
+        LooseBlock.Set(v.L.AirGustPrev, AirScene.GustPrevUniform);
         LooseBlock.Set(v.L.Jitter, PostChain.JitterX, PostChain.JitterY);
         LooseBlock.Set(v.L.MSize, (float)viewport[2], viewport[3]);
     }

@@ -364,6 +364,7 @@ pub fn is_retired_key(key: &[u8]) -> bool {
         || ascii_eq_ignore_case(key, b"walls.fade")
         || ascii_eq_ignore_case(key, b"walls.floor")
         || ascii_eq_ignore_case(key, b"walls.radius")
+        || ascii_eq_ignore_case(key, b"vfog.mist")
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r => ensures true))]

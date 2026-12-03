@@ -406,6 +406,12 @@ pub enum LayoutId {
     QuickCatChildren,
     QuickCatChildCount,
     StreamThreadStop,
+    AreaTileSet,
+    AreaTiles,
+    TileStride,
+    TileId,
+    TileDataCorners,
+    TileDataEdges,
     EffectTransform,
     TreeHead,
     TreeCount,
@@ -925,7 +931,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 897] = [
+pub const LAYOUT_META: [LayoutMeta; 903] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1306,6 +1312,12 @@ pub const LAYOUT_META: [LayoutMeta; 897] = [
     LayoutMeta { row: "QuickCatChildren", class_name: "CQuickChat_Category", field_name: "children", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "QuickCatChildCount", class_name: "CQuickChat_Category", field_name: "childCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "StreamThreadStop", class_name: "CExoSoundStreamThread", field_name: "stop", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AreaTileSet", class_name: "CNWCArea", field_name: "tileSet", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AreaTiles", class_name: "CNWCArea", field_name: "tiles", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TileStride", class_name: "CNWTile", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TileId", class_name: "CNWTile", field_name: "id", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TileDataCorners", class_name: "CNWTileData", field_name: "corners", probe: ProbeKind::None, embedded: false, count: 4 },
+    LayoutMeta { row: "TileDataEdges", class_name: "CNWTileData", field_name: "edges", probe: ProbeKind::None, embedded: false, count: 4 },
     LayoutMeta { row: "EffectTransform", class_name: "CNWCVisualEffectOnObject", field_name: "transform", probe: ProbeKind::None, embedded: true, count: 0 },
     LayoutMeta { row: "TreeHead", class_name: "(abi)", field_name: "tree.head", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TreeCount", class_name: "(abi)", field_name: "tree.count", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1826,7 +1838,7 @@ pub const LAYOUT_META: [LayoutMeta; 897] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 897;
+    pub const COUNT: usize = 903;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2213,6 +2225,12 @@ impl LayoutId {
             "QuickCatChildren" => Some(Self::QuickCatChildren),
             "QuickCatChildCount" => Some(Self::QuickCatChildCount),
             "StreamThreadStop" => Some(Self::StreamThreadStop),
+            "AreaTileSet" => Some(Self::AreaTileSet),
+            "AreaTiles" => Some(Self::AreaTiles),
+            "TileStride" => Some(Self::TileStride),
+            "TileId" => Some(Self::TileId),
+            "TileDataCorners" => Some(Self::TileDataCorners),
+            "TileDataEdges" => Some(Self::TileDataEdges),
             "EffectTransform" => Some(Self::EffectTransform),
             "TreeHead" => Some(Self::TreeHead),
             "TreeCount" => Some(Self::TreeCount),
@@ -9835,6 +9853,24 @@ pub mod views {
             (self.ptr + crate::builds::offset(super::LayoutId::AreaResRef)) as *mut u8
         }
         #[inline]
+        pub unsafe fn tile_set(&self) -> CNWTileSet {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaTileSet)) as *const isize) };
+            CNWTileSet::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_tile_set(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaTileSet)) as *mut isize, val_ptr) };
+        }
+        #[inline]
+        pub unsafe fn tiles(&self) -> CNWTile {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaTiles)) as *const isize) };
+            CNWTile::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_tiles(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaTiles)) as *mut isize, val_ptr) };
+        }
+        #[inline]
         pub unsafe fn flags(&self) -> u32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaFlags)) as *const u32) }
         }
@@ -12164,6 +12200,35 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CNWTile {
+        pub ptr: isize,
+    }
+    impl CNWTile {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn at(&self, i: isize) -> Self {
+            let stride = crate::builds::offset(super::LayoutId::TileStride);
+            Self::new(self.ptr + i * stride)
+        }
+        #[inline]
+        pub unsafe fn id(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TileId)) as *const i32) }
+        }
+        #[inline]
+        pub fn id_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::TileId)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_id(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TileId)) as *mut i32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CNWTileData {
         pub ptr: isize,
     }
@@ -12172,6 +12237,16 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        pub const CORNERS_COUNT: usize = 4;
+        #[inline]
+        pub fn corners_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TileDataCorners)) as *mut isize
+        }
+        pub const EDGES_COUNT: usize = 4;
+        #[inline]
+        pub fn edges_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TileDataEdges)) as *mut isize
+        }
         #[inline]
         pub unsafe fn tile_data_get_model_res_ref(&self, ret: *mut core::ffi::c_void) {
             unsafe { super::fns::tile_data_get_model_res_ref(ret, self.ptr) }
@@ -13410,6 +13485,18 @@ pub mod views {
         pub unsafe fn set_plain_size(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ErfEntryPlain)) as *mut i32, val) };
         }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct ExoStringRec {
+        pub ptr: isize,
+    }
+    impl ExoStringRec {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
     }
 
     #[repr(transparent)]

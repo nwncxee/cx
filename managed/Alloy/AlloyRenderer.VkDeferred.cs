@@ -36,6 +36,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         public int Cubes, Material, LightOcc, LmMovers, Rect, InvVp, Proj, ShSize, ShRes;
         public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight;
+        /// <summary>The scene fog's terms, and the sun shadow's volume switch: the air's march fogs and shades its steps.</summary>
+        public FeatLoc Feat;
+        public int SunMedia;
     }
 
     /// <summary>The deferred path's resources on one device, replaced whole with the device.</summary>
@@ -129,16 +132,17 @@ public sealed unsafe partial class AlloyRenderer
         bool sample = ++d.Frames % VkDefStatsPeriod == 0 && d.StatsGen == 0;
         bool debt = VkDefSlotLights(rig);
         int lights = AlloyLights.UploadedLights;
-        if (lights <= 0 && !debt && !film)
+        bool anyDef = lights > 0 || debt || film;
+        if (!anyDef)
         {
             if (sample) d.WalkPx = d.WalkSum = d.WalkMax = 0;
             return;
         }
-        bool shadowOn = CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
+        bool shadowOn = anyDef && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
         int shRes = shadowOn ? div : 0;
-        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseFilm = 0, looseDebt = 0, looseApply = 0;
+        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseWalk = 0, looseFilm = 0, looseDebt = 0, looseApply = 0;
         if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, rw, rh, div, out looseSh, ref pass)
-            || !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out int looseWalk, ref pass, sample)
+            || anyDef && !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseWalk, ref pass, sample)
             || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseFilm, ref pass)
             || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseDebt, ref pass)
             || debt && !VkDefBlocks(d.DebtApply!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseApply, ref pass))
@@ -163,56 +167,59 @@ public sealed unsafe partial class AlloyRenderer
         int len = (s.ArenaUsed - arena0 + 3) & ~3;
         if (len > 0) cl.UpdateBuffer(s.Arena, arena0, s.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
 
-        if (sample) cl.ZeroBuffer(d.Stats);
-        if (shadowOn)
+        if (anyDef)
         {
-            cl.BeginLabel("shadow record"u8);
-            cl.SetPipeline(d.Shadow!.Pipe);
-            VkDefBindSet(cl, d.Shadow, d.ShVis, d.ShKey, looseSh, pass, slots);
-            cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
-            cl.EndLabel();
-        }
-        cl.BeginLabel("walk"u8);
-        cl.SetPipeline(walk.Pipe);
-        VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots);
-        cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
-        cl.EndLabel();
-        d.Wrote = true;
-        if (debt)
-        {
-            cl.BeginLabel("mover debt"u8);
-            cl.SetPipeline(d.Debt!.Pipe);
-            VkDefBindSet(cl, d.Debt, d.MoverOcc, default, looseDebt, pass, slots);
-            cl.Dispatch(((w + 1) / 2 + VkDefGroup - 1) / VkDefGroup, ((h + 1) / 2 + VkDefGroup - 1) / VkDefGroup);
-            cl.SetPipeline(d.DebtApply!.Pipe);
-            VkDefBindSet(cl, d.DebtApply, s.Hdr, d.LightRec, looseApply, pass, slots);
-            cl.Dispatch((w + VkShGroup - 1) / VkShGroup, (h + VkShGroup - 1) / VkShGroup);
-            cl.EndLabel();
-        }
-        if (film)
-        {
-            // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
-            cl.BeginLabel("film"u8);
-            cl.SetPipeline(filmSt!.Pipe);
-            VkDefBindSet(cl, filmSt, s.Hdr, d.LightRec, looseFilm, pass, slots);
+            if (sample) cl.ZeroBuffer(d.Stats);
+            if (shadowOn)
+            {
+                cl.BeginLabel("shadow record"u8);
+                cl.SetPipeline(d.Shadow!.Pipe);
+                VkDefBindSet(cl, d.Shadow, d.ShVis, d.ShKey, looseSh, pass, slots);
+                cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
+                cl.EndLabel();
+            }
+            cl.BeginLabel("walk"u8);
+            cl.SetPipeline(walk.Pipe);
+            VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots);
             cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
             cl.EndLabel();
-        }
-        if (sample)
-        {
-            cl.CopyBuffer(new CopyBufferCmd(d.Stats, 0, d.StatsRead, 0, VkDefStatsWords * sizeof(uint)));
-            d.StatsGen = d.Frames;
-            cl.WhenDone(VkDefStatsLanded, d.StatsGen);
-        }
-        if (!d.Live)
-        {
-            d.Live = true;
-            int cubes = CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
-            log.Always($"AlloyRenderer: the Vulkan deferred path is LIVE -- {b.LightCount} point lights walked "
-                     + (b.Tiles == 0 ? "off each pixel's froxel list" : "off each tile's list")
-                     + $" over the G-buffer, visibility record {rw}x{rh}" + (film ? ", film highlights on top" : "")
-                     + (cubes > 0 ? $"; {cubes} shadow cube(s) on the record's lanes"
-                                  : "; no cube map was baked for this frame, so every light here is unshadowed"));
+            d.Wrote = true;
+            if (debt)
+            {
+                cl.BeginLabel("mover debt"u8);
+                cl.SetPipeline(d.Debt!.Pipe);
+                VkDefBindSet(cl, d.Debt, d.MoverOcc, default, looseDebt, pass, slots);
+                cl.Dispatch(((w + 1) / 2 + VkDefGroup - 1) / VkDefGroup, ((h + 1) / 2 + VkDefGroup - 1) / VkDefGroup);
+                cl.SetPipeline(d.DebtApply!.Pipe);
+                VkDefBindSet(cl, d.DebtApply, s.Hdr, d.LightRec, looseApply, pass, slots);
+                cl.Dispatch((w + VkShGroup - 1) / VkShGroup, (h + VkShGroup - 1) / VkShGroup);
+                cl.EndLabel();
+            }
+            if (film)
+            {
+                // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
+                cl.BeginLabel("film"u8);
+                cl.SetPipeline(filmSt!.Pipe);
+                VkDefBindSet(cl, filmSt, s.Hdr, d.LightRec, looseFilm, pass, slots);
+                cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
+                cl.EndLabel();
+            }
+            if (sample)
+            {
+                cl.CopyBuffer(new CopyBufferCmd(d.Stats, 0, d.StatsRead, 0, VkDefStatsWords * sizeof(uint)));
+                d.StatsGen = d.Frames;
+                cl.WhenDone(VkDefStatsLanded, d.StatsGen);
+            }
+            if (!d.Live)
+            {
+                d.Live = true;
+                int cubes = CasterPass.CubesFresh ? CasterPass.CubeCount : 0;
+                log.Always($"AlloyRenderer: the Vulkan deferred path is LIVE -- {b.LightCount} point lights walked "
+                         + (b.Tiles == 0 ? "off each pixel's froxel list" : "off each tile's list")
+                         + $" over the G-buffer, visibility record {rw}x{rh}" + (film ? ", film highlights on top" : "")
+                         + (cubes > 0 ? $"; {cubes} shadow cube(s) on the record's lanes"
+                                      : "; no cube map was baked for this frame, so every light here is unshadowed"));
+            }
         }
     }
 
@@ -420,6 +427,8 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(st.L.LmMovers, LightmapBake.MoverMode);
             LooseBlock.Set(st.L.WalkCount, count ? 1 : 0);
             LooseBlock.SetEach(st.L.SlotLight, _vkdef.SlotLight.AsSpan());
+            if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
+            LooseBlock.Set(st.L.SunMedia, 1f);
             if (shadow)
             {
                 // the record writer's own five, which are loose there rather than a block of their own
@@ -548,7 +557,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (VkDefText(resref, define, label, log, content, out fromContent, pushTail) is not ({ } t, { } src)) return null;
         // a SPIR-V stand-in is for the stage as shipped: the wave define alone leaves its contract as it was
-        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null or VkDefWave ? resref : null);
+        VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null);
         if (st != null || !fromContent) return st;
         log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
         return VkDefBuild(vk, resref, define, label, log, null, out fromContent, pushTail);
@@ -602,6 +611,8 @@ public sealed unsafe partial class AlloyRenderer
             st.L.DynPage = LooseBlock.Loc("uDynPage");
             st.L.WalkCount = LooseBlock.Loc("uWalkCount");
             st.L.SlotLight = LooseBlock.Loc("uSlotLight");
+            st.L.Feat = Programs.FeatLocs();
+            st.L.SunMedia = LooseBlock.Loc("uSunMedia");
         });
         log.Info($"AlloyRenderer: {label} is built -- {st.Members.Length} loose members, {st.Opaques.Length} declarations");
         return st;

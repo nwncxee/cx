@@ -32,6 +32,9 @@ internal static partial class SmaaStage
         return bytes;
     }
 
+    /// <summary>Pass 1: luma and depth-predicated edges of the resolved frame.</summary>
+    internal static string EdgeFs => ShaderSource.Get("cx_smaaedge_f.glsl");
+
     /// <summary>Pass 2: blend weights from the edges, through the area and search tables.</summary>
     internal static string WeightFs => ShaderSource.Get("cx_smaawgt_f.glsl");
 
@@ -52,6 +55,7 @@ internal static partial class SmaaStage
               $"{r} carries the port + library");
         foreach (string r in new[] { ShdEdgeFs, ShdWeightFs })
             check.Expect(ShaderResource.Tokens(ShaderStages.Source(r)).Contains($"#define CX_AA_LEVEL {Level}\n"), $"{r} takes the preset from $AA$");
+        check.Expect(EdgeFs.Contains("uniform sampler2D uDepth;") && EdgeFs.Contains("CxSmaaDepthEdge"), "the edge pass declares depth predication");
         check.Expect(RendererContract.SlotSafe(ShaderStages.Source(ShdWeightFs), "uEdges", "uArea", "uSearch"), "the weight pass binds its three tables");
         using (Stream? a = typeof(SmaaStage).Assembly.GetManifestResourceStream("SmaaArea"))
         using (Stream? s = typeof(SmaaStage).Assembly.GetManifestResourceStream("SmaaSearch"))

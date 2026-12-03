@@ -23,6 +23,7 @@ internal static unsafe partial class GrassField
         public int Frame, Vp, Eye, Fade, Tex, MatAmb, MatDif, Lit, WindGain, WindSpeed, Msaa, Edge, Lod, Shade, Viz, Tuft, VLit, Cast, CastWidth, RootAo, GroundTint, Ground, GroundOn, GroundViz, SoftEdge, Snow;
         public int PushTex, PushGain, PushWindow;
         public int PrevVp, PrevTime, Jitter, MSize;   // the velocity arm's last-frame camera and clock, and the field's convention
+        public int AirGust, AirGustPrev;
         public int SunTex, SunDynTex, CubeTex, CubeCount, CubeDynTex;   // CX-43: the rest of the receiver rides CxPass
     }
     /// <summary>The scatter's uniforms.</summary>
@@ -85,6 +86,7 @@ internal static unsafe partial class GrassField
             SkyVp = LooseBlock.Loc("uSkyVp"), SkyTerm = LooseBlock.Loc("uSkyTerm"),
             PrevVp = LooseBlock.Loc("uPrevVP"), PrevTime = LooseBlock.Loc("uPrevTimeOfDay"),
             Jitter = LooseBlock.Loc("uJitter"), MSize = LooseBlock.Loc("uSize"),
+            AirGust = LooseBlock.Loc("uAirGust"), AirGustPrev = LooseBlock.Loc("uAirGustPrev"),
         };
 
     // ---- shaders -----------------------------------------------------------------------------
