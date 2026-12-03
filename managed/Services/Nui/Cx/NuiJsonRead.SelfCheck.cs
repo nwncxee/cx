@@ -9,9 +9,6 @@ namespace CX.Services.Nui;
 
 internal static unsafe partial class NuiJsonRead
 {
-    /// <summary>Builds the two compilers' trees by hand and reads them back. Oracle: the literal JSON text each tree was built to
-    /// mean. The libstdc++ shape is proven against the live client by the harness run; the MSVC shape is the layout the Windows
-    /// decompile shows and is proven only by the Proton run.</summary>
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
@@ -21,6 +18,7 @@ internal static unsafe partial class NuiJsonRead
             foreach (StdAbi abi in new[] { StdAbi.Gcc, StdAbi.Msvc })
             {
                 string shape = abi.Name;
+                bool msvc = shape == "MSVC";
                 IntPtr doc = Obj(mem, abi, ("name", Str(mem, abi, "a \"quoted\" word that is longer than fifteen bytes")), ("n", Num(mem, 5, 42)),
                     ("list", Arr(mem, Num(mem, 5, 1), Str(mem, abi, "x"), Bool(mem, true))), ("zeta", Num(mem, 0, 0)),
                     ("inner", Obj(mem, abi, ("z", Num(mem, 0, 0)), ("a", Num(mem, 7, 2.5)))));
@@ -31,14 +29,15 @@ internal static unsafe partial class NuiJsonRead
                 byte* yaw = new NuiJsonValue((byte*)Str(mem, abi, "yaw")).Pointer, longer = new NuiJsonValue((byte*)Str(mem, abi, "a name past fifteen bytes")).Pointer;
                 check.Expect(StringIs(yaw, abi, "yaw"u8) && !StringIs(yaw, abi, "yaws"u8) && !StringIs(yaw, abi, "yax"u8)
                              && StringIs(longer, abi, "a name past fifteen bytes"u8), shape + ": a string matches its own bytes only, inline or not");
-                var sent = new List<IntPtr>();
+                nint arena = RustHost.NuiCxArenaNew();
                 try
                 {
                     string[] items = { "refused", "model", "model.k.zoom", "a reason that is longer than fifteen bytes" };
-                    check.Expect(Dump((IntPtr)CxEvent.NewArray(sent, abi, items), abi) == "[\"refused\",\"model\",\"model.k.zoom\",\"a reason that is longer than fifteen bytes\"]",
+                    IntPtr ev = RustHost.NuiCxArenaNewArray(arena, msvc, items);
+                    check.Expect(Dump(ev, abi) == "[\"refused\",\"model\",\"model.k.zoom\",\"a reason that is longer than fifteen bytes\"]",
                                  shape + ": the event payload CX builds reads back as the array it was given");
                 }
-                finally { foreach (IntPtr p in sent) NativeMemory.Free((void*)p); }
+                finally { RustHost.NuiCxArenaFree(arena); }
             }
             foreach (StdAbi abi in new[] { StdAbi.Gcc, StdAbi.Msvc })
             {
@@ -108,7 +107,6 @@ internal static unsafe partial class NuiJsonRead
         return (IntPtr)j.Ptr;
     }
 
-    /// <summary>An object whose map is a balanced tree of the members sorted by key, in the compiler's node shape.</summary>
     private static IntPtr Obj(List<IntPtr> mem, StdAbi abi, params (string Key, IntPtr Value)[] members)
     {
         var sorted = new List<(string Key, IntPtr Value)>(members);

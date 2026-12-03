@@ -1,0 +1,226 @@
+using System;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+
+namespace CX.Alloy;
+
+internal static partial class GroundMist
+{
+    /// <summary>A column with no floor, as the fog stage reads it: far below anything, so nothing stands over it.</summary>
+    private const float NoFloor = -1e9f;
+
+    /// <summary>Frame <paramref name="frame"/> of the live field in <paramref name="scene"/>: the tile walkmeshes seated
+    /// since the last, area border eligibility for <paramref name="interior"/>, the field recentred on
+    /// <paramref name="feet"/>, the area's fog, then <paramref name="dt"/> seconds of it. A new scene starts a fresh
+    /// field that keeps the sources queued before its first frame. Once per frame: a second view of the same frame
+    /// changes nothing.</summary>
+    internal static void Frame(DbId scene, int frame, Vector3 feet, bool fogOn, float fogAmount, float dt, Vector2 wind,
+                               bool interior = false)
+    {
+        GroundMistState s = _s;
+        if (s.Scene != scene.Value)
+        {
+            if (s.Scene != 0)
+            {
+                GroundMistState old = s;
+                Reset();
+                s = _s;
+                (s.Source, s.Sources) = (old.Source, old.Sources);
+            }
+            s.Scene = scene.Value;
+        }
+        if (s.Seq == frame) return;
+        s.Seq = frame;
+        int high = SceneDb.Parts.High;
+        for (int p = s.Walked; p < high; p++)
+        {
+            if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p]) continue;
+            if (WalkMeshHas(p, scene)) TakeWalk(SceneDb.PartMeshDef[p]!, SceneDb.PartWorld[p]);
+            else if (VisualMeshHas(p, scene)) TakeVisual(SceneDb.PartMeshDef[p]!, SceneDb.PartWorld[p]);
+        }
+        s.Walked = high;
+        if (frame - s.WaterSeq >= WaterEvery || frame < s.WaterSeq) { s.WaterSeq = frame; TakeLiveWater(scene, high); }
+        SyncArea(s, scene, interior);
+        Follow(feet);
+        AreaFog(fogOn, fogAmount);
+        Step(dt, wind);
+    }
+
+    /// <summary>True when part <paramref name="p"/> carries an AABB walkmesh belonging to <paramref name="scene"/>
+    /// (either embedded in a tile model or spawned separately from a <c>.wok</c> file).</summary>
+    private static bool WalkMeshHas(int p, DbId scene)
+    {
+        MeshDef? m = SceneDb.PartMeshDef[p];
+        if (m == null || m.Faces.Length == 0 || m.Positions.Length == 0) return false;
+        if (SceneDb.PartKindOf[p] != PartKind.Aabb) return false;
+        DbId obj = SceneDb.PartObj[p];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        int o = obj.Index;
+        return (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != 0 && SceneDb.ObjScene[o].Value == scene.Value;
+    }
+
+    /// <summary>True when part <paramref name="p"/> carries a rendered visual mesh belonging to a tile or static
+    /// object in <paramref name="scene"/> (excluding skyboxes, merged stubs, non-rendering helpers, and beams).</summary>
+    private static bool VisualMeshHas(int p, DbId scene)
+    {
+        if (SceneDb.PartMerged[p]) return false;
+        PartKind k = SceneDb.PartKindOf[p];
+        if (k != PartKind.Mesh && k != PartKind.AnimMesh) return false;
+        if (!SceneDb.PartMtl[p].Render || SceneDb.PartMtl[p].Beaming) return false;
+        MeshDef? m = SceneDb.PartMeshDef[p];
+        if (m == null || m.Positions.Length == 0 || (m.Indices.Length < 3 && m.Faces.Length == 0)) return false;
+        DbId obj = SceneDb.PartObj[p];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        int o = obj.Index;
+        if (!SceneDb.ObjVisible[o] || SceneDb.ObjScene[o].Value != scene.Value) return false;
+        ObjFlag flags = SceneDb.ObjFlags[o];
+        return (flags & (ObjFlag.Tile | ObjFlag.Static)) != 0 && (flags & ObjFlag.Sky) == 0;
+    }
+
+    /// <summary>Update border-continuation bounds and immediate blank-ring masks whenever the scene's tile table or
+    /// interior flag changes, marking the floor grid stale when border eligibility changes.</summary>
+    private static void SyncArea(GroundMistState s, DbId scene, bool interior)
+    {
+        int high = SceneDb.Tiles.High;
+        if (s.BorderTilesHigh == high && s.BorderInterior == interior) return;
+        s.BorderTilesHigh = high;
+        s.BorderInterior = interior;
+        int prevW = s.AreaW, prevH = s.AreaH;
+        Span<ulong> nextBlank = stackalloc ulong[FogVolume.MaskEdge + 2];
+        nextBlank.Clear();
+        int nextW = 0, nextH = 0;
+        if (!scene.IsNull && !FogVolume.OutsideDark(scene, interior, out int gw, out int gh) && gw > 0 && gh > 0)
+        {
+            nextW = gw * (int)TileBuild.TileSize;
+            nextH = gh * (int)TileBuild.TileSize;
+            for (int t = 1; t < high; t++)
+            {
+                if (!SceneDb.Tiles.LiveAt(t) || SceneDb.TileScene[t] != scene || !SceneDb.TileIsBorder[t] || !SceneDb.TileBlank[t]) continue;
+                int gx = SceneDb.TileGridX[t], gy = SceneDb.TileGridY[t];
+                if (gx >= -1 && gx <= gw && gy >= -1 && gy <= gh
+                    && (uint)(gy + 1) < (uint)nextBlank.Length && (uint)(gx + 1) < 64u)
+                    nextBlank[gy + 1] |= 1UL << (gx + 1);
+            }
+        }
+        bool blankChanged = false;
+        for (int i = 0; i < s.BlankRing.Length; i++)
+        {
+            if (s.BlankRing[i] == nextBlank[i]) continue;
+            s.BlankRing[i] = nextBlank[i];
+            blankChanged = true;
+        }
+        s.AreaW = nextW;
+        s.AreaH = nextH;
+        if (s.AreaW != prevW || s.AreaH != prevH || blankChanged) s.Stale = true;
+    }
+
+    /// <summary>Frames between looks over the scene's parts for water: a part's class is known only once its textures
+    /// land, so a tile's water is taken in on the first look after it.</summary>
+    private const int WaterEvery = 30;
+
+    /// <summary>Take in each live tile part of <paramref name="scene"/> below <paramref name="high"/> that draws as water
+    /// and was not taken in yet.</summary>
+    private static void TakeLiveWater(DbId scene, int high)
+    {
+        GroundMistState s = _s;
+        for (int p = 0; p < high; p++)
+        {
+            if (s.Watered[p] || !SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p]) continue;
+            CX.Alloy.Mdl.MeshDef? m = SceneDb.PartMeshDef[p];
+            int r = SceneDb.PartRecipe[p];
+            if (m == null || m.Indices.Length == 0 || r < 0 || DrawRecipe.Cls(r) != (int)AlloyClass.Water) continue;
+            DbId obj = SceneDb.PartObj[p];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            int o = obj.Index;
+            if ((SceneDb.ObjFlags[o] & ObjFlag.Tile) == 0 || SceneDb.ObjScene[o].Value != scene.Value) continue;
+            s.Watered[p] = true;
+            TakeWater(m, SceneDb.PartWorld[p]);
+        }
+    }
+
+    /// <summary>Write the field and the air's dust and mist for the fog stage into <paramref name="into"/>: a head (corner,
+    /// side, 1 while either shows; the slab; <see cref="PackWind"/>), then a <see cref="Cell"/> and a floor plane per
+    /// column. Returns the bytes written, 0 when <paramref name="gen"/> says the stage already has them; with nothing
+    /// showing, the head alone.</summary>
+    internal static int Pack(ref int gen, Span<byte> into)
+    {
+        GroundMistState s = _s;
+        bool mist = Shows() && s.Laid, dust = AirScene.Lies && s.Laid, shows = mist || dust;
+        if (dust && s.AirGen != AirScene.Gen) { s.AirGen = AirScene.Gen; s.Gen++; }
+        int now = shows ? s.Gen : -1;
+        if (now == gen) return 0;
+        gen = now;
+        MemoryMarshal.Write(into, new Vector4(s.Ox, s.Oy, Side, shows ? 1f : 0f));
+        MemoryMarshal.Write(into[SlabAt..], new Vector4(0f, -1f, 0f, AirScene.MistTop));
+        PackWind(into);
+        if (!shows) return Head;
+        Span<Cell> cells = MemoryMarshal.Cast<byte, Cell>(into[Head..PlanesAt]);
+        Span<Vector4> planes = MemoryMarshal.Cast<byte, Vector4>(into[PlanesAt..PackedBytes]);
+        float lo = float.MaxValue, hi = float.MinValue;
+        AirScene.BeginPack(s.Ox, s.Oy, out AirSceneState air, out bool sameGrid, out float restHeight);
+        bool hasOver = s.Over;
+        float area = s.AreaLevel;
+        for (int y = 0; y < Side; y++)
+        {
+            int row = y * Side;
+            float wy = s.Oy + y + 0.5f;
+            for (int x = 0; x < Side; x++)
+            {
+                int c = row + x;
+                float floor = s.Floor[c];
+                if (float.IsNaN(floor))
+                {
+                    cells[c] = new Cell(NoFloor, 0f, 0f, 0f);
+                    planes[c] = Unfloored;
+                    continue;
+                }
+                float lies = 0f, top = 0f, wet = 0f;
+                if (dust)
+                {
+                    float laid = hasOver ? s.Depth[c] - area : 0f;
+                    AirScene.PackColumn(air, sameGrid, c, s.Ox + x + 0.5f, wy, restHeight, laid > Trace ? laid : 0f,
+                                        out lies, out top, out wet);
+                }
+                float lift = s.Lift[c] > 0f ? s.Lift[c] : 0f;
+                if (lies > 0f) top += lift;
+                cells[c] = new Cell(floor, wet, lies, top);
+                uint flowBits = (uint)BitConverter.HalfToUInt16Bits((Half)s.Vx[c]) | ((uint)BitConverter.HalfToUInt16Bits((Half)s.Vy[c]) << 16);
+                planes[c] = new Vector4(s.Gx[c], s.Gy[c], s.Edge[c], BitConverter.UInt32BitsToSingle(flowBits));
+                if (lies <= 0f && wet <= 0f) continue;
+                float rise = 0.5f * (MathF.Abs(s.Gx[c]) + MathF.Abs(s.Gy[c]));
+                lo = MathF.Min(lo, floor - rise);
+                hi = MathF.Max(hi, floor + rise + MathF.Max(lies > 0f ? top : 0f, wet > 0f ? AirScene.MistTop + lift : 0f));
+            }
+        }
+        if (lo <= hi) MemoryMarshal.Write(into[SlabAt..], new Vector4(lo, hi, AirScene.Indoors ? 1f : 0f, AirScene.MistTop));
+        return PackedBytes;
+    }
+
+    /// <summary>One column as the fog stage reads it: its floor, its mist's depth, and its dust's depth and the height
+    /// that dust reaches over the floor, metres.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct Cell(float Floor, float Mist, float Dust, float Top);
+
+    /// <summary>Where the head's slab (the lowest floor and the highest top the air reaches, whether the area is indoors
+    /// and the mist's height) starts, bytes.</summary>
+    internal const int SlabAt = sizeof(float) * 4;
+
+    /// <summary>Write the air's travel across the ground and its noise's turn, which move every frame the air steps
+    /// even when no column changed, into the head of <paramref name="into"/> at <see cref="WindAt"/>.</summary>
+    internal static void PackWind(Span<byte> into)
+        => MemoryMarshal.Write(into[WindAt..], new Vector4(AirScene.Travel.X, AirScene.Travel.Y, AirScene.Evolve, 0f));
+
+    /// <summary>The plane of a column with no floor: level, and half a column past the edge of the floor beside it.</summary>
+    private static readonly Vector4 Unfloored = new(0f, 0f, -0.5f, 0f);
+
+    /// <summary>Where the head's wind (the air's travel across the ground, metres, and its noise's turn) starts, bytes.</summary>
+    internal const int WindAt = sizeof(float) * 8;
+
+    /// <summary>The bytes of the field's head and of one <see cref="Cell"/>; where the columns' planes start (per column
+    /// its floor's climb along x and y, metres a metre, and its centre's distance from its floor's edge, metres); and
+    /// the whole field as <see cref="Pack"/> writes it.</summary>
+    internal const int Head = sizeof(float) * 12, CellBytes = sizeof(float) * 4, PlanesAt = Head + Side * Side * CellBytes,
+                       PackedBytes = PlanesAt + Side * Side * sizeof(float) * 4;
+}

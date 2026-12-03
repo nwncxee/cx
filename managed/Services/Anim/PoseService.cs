@@ -4,37 +4,26 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
-using static CX.Framework.EngineLayout;
 using static CX.Services.Anim.PoseMath;
 
 namespace CX.Services.Anim;
 
 /// <summary>
-/// The procedural pose layer. Chains <c>Gob::Animate</c> (riding <c>DbAnim</c>'s step through <see cref="PoseRig"/>):
-/// after the engine has posed a humanoid creature the modules correct it in order -- <see cref="FootPlacement"/>,
+/// The procedural pose layer. Delegates runtime pose execution to Rust (<c>cx_host::services::pose</c>), chaining
+/// <c>Gob::Animate</c> or riding <c>DbAnim</c>'s step through <see cref="RustHost.PoseDbVtable"/> callbacks: after the
+/// engine has posed a humanoid creature the modules correct it in order -- <see cref="FootPlacement"/>,
 /// <see cref="Stride"/>, <see cref="UpperBody"/>, <see cref="Follow"/> -- over an animation layer of
 /// <see cref="Transition"/> and <see cref="Diagonal"/>; only <see cref="Stride.Pre"/> runs first. <b>Hot</b>, no allocation.
 /// </summary>
 public sealed unsafe class PoseService : IExtenderService
 {
-    private static GobAnimateFn* _next;
-    private static GobGetAdjustedScaleFn _scale;
-    private static bool _armed, _creatures;
-
-    /// <summary>World units between two frames past which the gob teleported: springs snap, nothing eases.</summary>
-    private const float Teleport = 2f;
     /// <summary>Part-tree recursion guard: a cycle in a torn tree must not blow the stack. Real trees are ~6 deep.</summary>
     private const int MaxDepth = 64;
-    /// <summary>Seconds the measured ground speed, yaw rate and slope average over: the engine steps a
-    /// walking gob's position once per AI update on an integer-millisecond clock, so one frame's travel is noise.</summary>
-    private const float MotionTime = 0.15f;
-    /// <summary>Seconds the acceleration averages over: it is the derivative of a speed that steps, so it wants
-    /// twice the smoothing the speed does or the lean pitch shivers.</summary>
-    private const float AccelTime = 0.3f;
     /// <summary>World units/s of travel under which the path has no heading to turn (standing, turning on the spot).</summary>
     internal const float MinTravel = 0.3f;
 
@@ -135,7 +124,7 @@ public sealed unsafe class PoseService : IExtenderService
         public RunRates Rates;
         /// <summary><see cref="StrideWarp"/>: the clip the plants were last timed by, and the walk run last put in step,
         /// so it is seeded once.</summary>
-        public CX.Alloy.Mdl.AnimDef? PlantClip;
+        public AnimDef? PlantClip;
         public long Seeded;
         /// <summary><see cref="Skating"/>: playing a combat shuffle the engine never paces.</summary>
         public bool Shuffling;
@@ -184,6 +173,7 @@ public sealed unsafe class PoseService : IExtenderService
     }
 
     /// <summary>What <see cref="Stride"/> remembers of one run it paced: its id, the engine's rate and the rate it wrote.</summary>
+    [StructLayout(LayoutKind.Sequential)]
     internal struct RunRate
     {
         public long Id;
@@ -197,314 +187,257 @@ public sealed unsafe class PoseService : IExtenderService
         private RunRate _run;
     }
 
-    /// <summary>Open-addressed, <see cref="Probe"/> slots per lookup. ponytail: a gob that leaves the scene
-    /// without dying keeps its slot until <see cref="StaleTicks"/>, and one evicted after that and later re-added
-    /// carries its last correction as a fixed offset -- the upgrade is a <c>Gob::~Gob</c> death notice.</summary>
-    private static Slot[] _slots = [];
-    /// <summary>Stands in for a body slot that does not exist, where a <c>ref</c> is required.</summary>
-    private static Slot _none;
-    private const int SlotCount = 1024, Probe = 8;
-    private static long StaleTicks => System.Diagnostics.Stopwatch.Frequency * 30;
-
-    private static int _gobs, _gated, _noSlot, _followed, _turned;
-
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _ = AnimKnobs.G;
         SelfCheckGuard.Run("Pose.SelfCheck", log, () => SelfCheck(log));
+        bool db = CX.Alloy.Renderer.On;
+        PoseRig.Db = db;
         RigMap.Init(log);
         GaitClips.Init(log);
-        if (!EngineLayout.Require(log, "Pose", "Gob", "Part", "MdlNode", "Model", "AnimRun", "Animation", "CHitInfo", "Scene")) return;
-        if (!SymbolMap.Require(log, "Pose", SymbolMap.GobAnimate, SymbolMap.PartGetWorld, SymbolMap.GobGetAdjustedScale,
-                               SymbolMap.SceneHitCheck, SymbolMap.HitInfoReset, SymbolMap.CurrentScene)) return;
         SceneRay.Init();
-        PoseRig.Db = CX.Alloy.Renderer.On;
-        if (!PoseRig.Db) log.Info("Pose: Alloy is off -- stride warping needs the clips' own keys, so the engine paces every walk");
-        GetWorld = EngineFn.PartGetWorld;
-        _scale = EngineFn.GobGetAdjustedScale;
-        if (!SceneRay.Armed || !PoseRig.Db && (GetWorld == null || _scale == null)) { log.Info("Pose: standing down (symbols unresolved)"); return; }
-        _creatures = EngineLayout.Require(log, "Pose.creature", "CNWCObject", "CNWCCreature");
-        _slots = new Slot[SlotCount];
-        _pending = new Pending[PendingCount];
-        if (PoseRig.Db)
+        RustHost.PoseDbVtable vtbl = BuildDbVtable(db);
+        if (!RustHost.AnimPoseInit(hooks, db, in vtbl)) return;
+        if (db)
         {
-            // DB mode owns Gob::Animate (the seam answers its slot), so the layer rides DbAnim's step instead
             DbAnim.PoseBefore = &DbBefore;
             DbAnim.PoseAfter = &DbAfter;
         }
-        else
-        {
-            _next = hooks.ChainGobAnimate(&OnAnimate, 50);
-            if (_next == null) { log.Info("Pose: standing down (Gob::Animate chain refused)"); return; }
-        }
-        _armed = true;
         UpperBody.Install(log, hooks);
         Footfall.Install(log, hooks);
         Diagonal.Install(log, hooks);
-        log.Info($"Pose: {(PoseRig.Db ? "riding DbAnim's step" : "chained Gob::Animate")} (blend {On(AnimKnobs.Blend.V)}, diagonal {On(AnimKnobs.Diagonal.V)}, pivot {On(AnimKnobs.Pivot.V)}, footik {On(AnimKnobs.FootIk.V)}, stride {On(AnimKnobs.Stride.V)}, footsteps {On(AnimKnobs.Footsteps.V)}, lookbody {On(AnimKnobs.LookBody.V)}, follow {On(AnimKnobs.Follow.V)}, lean {AnimKnobs.Lean.V:0}%, mass {On(AnimKnobs.Mass.V)}, aim {On(AnimKnobs.Aim.V)}, hitreact {AnimKnobs.Hit.V:0}%)");
+        string mode = db ? "riding DbAnim's step" : "chained Gob::Animate";
+        log.Info($"Pose: {mode} (blend {On(AnimKnobs.Blend.V)}, diagonal {On(AnimKnobs.Diagonal.V)}, pivot {On(AnimKnobs.Pivot.V)}, footik {On(AnimKnobs.FootIk.V)}, stride {On(AnimKnobs.Stride.V)}, footsteps {On(AnimKnobs.Footsteps.V)}, lookbody {On(AnimKnobs.LookBody.V)}, follow {On(AnimKnobs.Follow.V)}, lean {AnimKnobs.Lean.V:0}%, mass {On(AnimKnobs.Mass.V)}, aim {On(AnimKnobs.Aim.V)}, hitreact {AnimKnobs.Hit.V:0}%)");
     }
 
     private static string On(bool b) => b ? "on" : "off";
 
-    private static bool AnyOn => AnimKnobs.FootIk.V || AnimKnobs.Stride.V || AnimKnobs.Footsteps.V || AnimKnobs.SyncAttach.V
-                                 || AnimKnobs.LookBody.V || AnimKnobs.Lean.V > 0f || AnimKnobs.Aim.V || AnimKnobs.Hit.V > 0f || AnimKnobs.Diagonal.V || AnimKnobs.Blend.V || AnimKnobs.Mass.V || AnimKnobs.Pivot.V
-                                 || AnimKnobs.Follow.V;
-
-    [UnmanagedCallersOnly]
-    private static void OnAnimate(IntPtr gob, float dt)
+    private static RustHost.PoseDbVtable BuildDbVtable(bool db)
     {
-        GobAnimateFn next = *_next;
-        if (!_armed || gob == IntPtr.Zero || new Gob(gob).ExternalType != GobKindCreature) { next(gob, dt); return; }
-        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        RustHost.PoseDbVtable v = new() { RecordFrame = &DbRecordFrame };
+        if (!db) return v;
+        v.ObjectShell = &DbObjectShell;
+        v.Root = &DbRoot;
+        v.FindBones = &DbFindBones;
+        v.World = &DbWorld;
+        v.LocalRot = &DbLocalRot;
+        v.SetLocalRot = &DbSetLocalRot;
+        v.Pos = &DbPos;
+        v.SetPos = &DbSetPos;
+        v.Parent = &DbParent;
+        v.Scale = &DbScale;
+        v.Position = &DbPosition;
+        v.InView = &DbInView;
+        v.InScene = &DbInScene;
+        v.LookingAt = &DbLookingAt;
+        v.TakeWrote = &DbTakeWrote;
+        v.RunCount = &DbRunCount;
+        v.RunInfo = &DbRunInfo;
+        v.RunSetRate = &DbRunSetRate;
+        v.RunSetClock = &DbRunSetClock;
+        v.RunSameName = &DbRunSameName;
+        v.StrideGather = &DbStrideGather;
+        v.SettleStance = &DbSettleStance;
+        return v;
+    }
 
-        IntPtr root = PoseRig.Root(gob);
-        IntPtr body = Owner(gob);
+    private static bool DbBefore(DbId obj, float dt) => RustHost.AnimPoseDbBefore(obj.Value, dt);
+    private static bool DbAfter(DbId obj, float dt) => RustHost.AnimPoseDbAfter(obj.Value, dt);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static nint DbObjectShell(uint objId) => Facade.ObjectShell(new DbId(objId));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static nint DbRoot(nint gob) => PoseRig.Root(gob);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbFindBones(nint gob, byte** rigPtrs16, nint* outBones16)
+    {
+        if (rigPtrs16 == null || outBones16 == null) return;
+        for (int b = 0; b < Bones.Count; b++) outBones16[b] = 0;
+        DbId o = PoseRig.Obj(gob);
+        if (o.IsNull) return;
+        int first = SceneDb.ObjPartFirst[o.Index], n = SceneDb.ObjPartCount[o.Index];
+        byte* name = stackalloc byte[32];
+        for (int p = first; p < first + n; p++)
+        {
+            ModelDef? m = SceneDb.PartModel[p];
+            int node = SceneDb.PartNode[p];
+            if (m == null || (uint)node >= (uint)m.Nodes.Length) continue;
+            string s = m.Nodes[node].Name;
+            if (s.Length > 31) continue;
+            for (int k = 0; k < s.Length; k++) name[k] = (byte)s[k];
+            name[s.Length] = 0;
+            for (int b = 0; b < Bones.Count; b++)
+            {
+                byte* pat = rigPtrs16[b];
+                if (pat == null || *pat == 0 || outBones16[b] != 0) continue;
+                int idx = 0;
+                while (pat[idx] != 0 && Lower(name[idx]) == Lower(pat[idx])) idx++;
+                if (pat[idx] == 0 && name[idx] == 0)
+                {
+                    outBones16[b] = PoseRig.Handle(p);
+                    break;
+                }
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbWorld(nint part, float* outPos3, float* outRotXyzw4)
+    {
+        if (outPos3 == null || outRotXyzw4 == null) return;
+        DbAnim.PoseWorld(PoseRig.Index(part), out Vector3 pos, out Quaternion rot);
+        *(Vector3*)outPos3 = pos;
+        *(Quaternion*)outRotXyzw4 = rot;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbLocalRot(nint part, float* outRotXyzw4)
+    {
+        if (outRotXyzw4 != null) *(Quaternion*)outRotXyzw4 = SceneDb.PartRot[PoseRig.Index(part)];
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbSetLocalRot(nint part, float* rotXyzw4)
+    {
+        if (rotXyzw4 != null) PoseRig.SetLocal(part, *(Quaternion*)rotXyzw4);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbPos(nint part, float* outPos3)
+    {
+        if (outPos3 != null) *(Vector3*)outPos3 = SceneDb.PartPos[PoseRig.Index(part)];
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbSetPos(nint part, float* pos3)
+    {
+        if (pos3 != null) PoseRig.SetPos(part, *(Vector3*)pos3);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static nint DbParent(nint part)
+    {
+        int up = SceneDb.PartParent[PoseRig.Index(part)];
+        return up < 0 ? 0 : PoseRig.Handle(up);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static float DbScale(nint gob)
+    {
+        DbId o = PoseRig.Obj(gob);
+        return o.IsNull ? 0f : ObjectBridge.ObjectAdjustedScale?.Invoke(o) ?? SceneDb.ObjScale[o.Index];
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbPosition(nint gob, float* outPos3)
+    {
+        if (outPos3 == null) return;
+        DbId o = PoseRig.Obj(gob);
+        *(Vector3*)outPos3 = o.IsNull ? default : SceneDb.ObjPos[o.Index];
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbInView(nint gob) => (byte)(!PoseRig.Obj(gob).IsNull ? 1 : 0);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbInScene(nint gob, nint scene)
+    {
+        DbId o = PoseRig.Obj(gob), s = Facade.SceneId(scene);
+        return (byte)(!o.IsNull && !s.IsNull && SceneDb.ObjScene[o.Index].Value == s.Value ? 1 : 0);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbLookingAt(nint gob) => (byte)(DbAnim.LookingAt(PoseRig.Obj(gob)) ? 1 : 0);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbTakeWrote() => (byte)(PoseRig.TakeWrote() ? 1 : 0);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int DbRunCount(nint gob) => DbAnim.RunCount(PoseRig.Obj(gob));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbRunInfo(
+        nint gob, int idx, float* outRate, float* outTime, float* outBlend, float* outBlendTime,
+        uint* outFlags, float* outLength, long* outId, byte* outDenied)
+    {
+        RunRef r = PoseRig.Run(gob, idx);
+        if (r.IsNull) return 0;
+        *outRate = r.Rate;
+        *outTime = r.Time;
+        *outBlend = r.Blend;
+        *outBlendTime = r.BlendTime;
+        *outFlags = r.Flags;
+        *outLength = r.Length;
+        *outId = r.Id;
+        *outDenied = (byte)(r.Denied ? 1 : 0);
+        return 1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbRunSetRate(nint gob, int idx, float rate)
+    {
+        RunRef r = PoseRig.Run(gob, idx);
+        if (!r.IsNull) r.Rate = rate;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbRunSetClock(
+        nint gob, int idx, byte setTime, float time, byte setBlend, float blend, float blendTime)
+    {
+        RunRef r = PoseRig.Run(gob, idx);
+        if (r.IsNull) return;
+        if (setTime != 0) r.Time = time;
+        if (setBlend != 0)
+        {
+            r.Blend = blend;
+            r.BlendTime = blendTime;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbRunSameName(nint gobA, int idxA, nint gobB, int idxB)
+        => (byte)(PoseRig.Run(gobA, idxA).SameName(PoseRig.Run(gobB, idxB)) ? 1 : 0);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbStrideGather(
+        nint gob, nint* bones16, byte paced, float groundScale, float* mr3, float* ml3,
+        void* rates4, long* seeded, nuint* plantClip, void* outWalk, int* outMatched, int* outStarted)
+    {
+        if (bones16 == null || mr3 == null || ml3 == null || rates4 == null
+            || seeded == null || plantClip == null || outWalk == null || outMatched == null || outStarted == null) return;
         Bones bones = default;
-        if (root != IntPtr.Zero) PoseRig.FindBones(gob, root, RigOf(gob, body), ref bones);
-        bool found = bones.Legs;
-        int slot = Find(gob);
-        if (slot >= 0)
-        {
-            ref Slot s = ref _slots[slot];
-            if (s.Applied)
-            {
-                if (s.Root == root) Restore(ref s, bones);
-                s.Applied = false;
-            }
-        }
-        if (body != IntPtr.Zero) { Attached(gob, root, bones, slot, body, next, dt, t0); return; }
-        // out of the view volume the engine does not even advance the gob's time: nothing to correct
-        found &= PoseRig.InView(gob) && Near(gob);
-        if (slot >= 0 && found && _slots[slot].Root == root) Stride.Pre(ref _slots[slot], gob);
-
-        long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
-        next(gob, dt);
-        long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
-
-        if (found && AnyOn) Correct(gob, root, bones, slot, dt);
-        CopyToAttachments(gob, bones);
-        _ticks += t1 - t0 + System.Diagnostics.Stopwatch.GetTimestamp() - t2;
+        for (int i = 0; i < Bones.Count; i++) bones[i] = bones16[i];
+        var rp = (RunRate*)rates4;
+        Span<RunRate> rates = stackalloc RunRate[Stride.TrackedRuns];
+        for (int i = 0; i < Stride.TrackedRuns; i++) rates[i] = rp[i];
+        StrideWarp.GatherRaw(gob, bones, paced != 0, groundScale, *(Vector3*)mr3, *(Vector3*)ml3, rates,
+            ref *seeded, ref *plantClip, out *(LegWalk*)outWalk, out *outMatched, out *outStarted);
     }
 
-    /// <summary>DB mode's half of <see cref="OnAnimate"/>, before <c>DbAnim</c> poses <paramref name="obj"/>: the
-    /// corrections come off (a crossfade blends from the column), a body's runs are paced, an attachment's are
-    /// phase-locked to its body -- which DB mode stepped FIRST this frame, so the copied time is taken back by
-    /// this frame's step. True when a pose column was written.</summary>
-    private static bool DbBefore(DbId obj, float dt)
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbSettleStance(
+        nint gob, nint rFoot, nint lFoot, float* legsXyzw4, float* origin3, float scale, float* outR3, float* outL3)
     {
-        IntPtr gob = DbBody(obj, out IntPtr root, out Bones bones, out IntPtr body);
-        if (gob == IntPtr.Zero) return false;
-        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        int slot = Find(gob);
-        if (slot >= 0)
-        {
-            ref Slot s = ref _slots[slot];
-            if (s.Applied)
-            {
-                if (s.Root == root) Restore(ref s, bones);
-                s.Applied = false;
-            }
-        }
-        if (body != IntPtr.Zero)
-        {
-            int bs = Find(body);
-            bool tracked = bs >= 0;
-            Stride.Sync(gob, body, ref tracked ? ref _slots[bs] : ref _none, tracked, tracked ? Stride.Of(_slots[bs]) : 1f, dt);
-        }
-        else if (slot >= 0 && bones.Legs && PoseRig.InView(gob) && Near(gob) && _slots[slot].Root == root)
-            Stride.Pre(ref _slots[slot], gob);
-        _ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
-        return PoseRig.TakeWrote();
+        if (legsXyzw4 == null || origin3 == null || outR3 == null || outL3 == null) return 0;
+        Bones bones = default;
+        bones.RFoot = rFoot;
+        bones.LFoot = lFoot;
+        bool ok = Settle.Stance(gob, bones, *(Quaternion*)legsXyzw4, *(Vector3*)origin3, scale, out Vector3 sr, out Vector3 sl);
+        *(Vector3*)outR3 = sr;
+        *(Vector3*)outL3 = sl;
+        return (byte)(ok ? 1 : 0);
     }
 
-    /// <summary>DB mode's half of <see cref="OnAnimate"/>, after <c>DbAnim</c> posed <paramref name="obj"/> (and
-    /// composed it): a body is corrected; an attachment saves its own pose and takes its body's final rotation
-    /// on every bone both have -- the body already finished this frame, so it pulls rather than waits.</summary>
-    private static bool DbAfter(DbId obj, float dt)
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DbRecordFrame(nint gob, void* frame)
     {
-        IntPtr gob = DbBody(obj, out IntPtr root, out Bones bones, out IntPtr body);
-        if (gob == IntPtr.Zero) return false;
-        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        int slot = Find(gob);
-        if (body != IntPtr.Zero) DbAttached(gob, root, bones, slot, body);
-        else if (bones.Legs && PoseRig.InView(gob) && Near(gob) && AnyOn) Correct(gob, root, bones, slot, dt);
-        _ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
-        return PoseRig.TakeWrote();
+        if (frame != null) LegRecorder.Frame(gob, in *(LegFrame*)frame);
     }
 
-    /// <summary>The creature gob (facade shell) behind <paramref name="obj"/> with its root part, bones and the body
-    /// it is attached to (<see cref="Owner"/>); zero when the layer is off or the object is no creature's.</summary>
-    private static IntPtr DbBody(DbId obj, out IntPtr root, out Bones bones, out IntPtr body)
-    {
-        root = body = IntPtr.Zero;
-        bones = default;
-        if (!_armed) return IntPtr.Zero;
-        IntPtr gob = Facade.ObjectShell(obj);
-        if (gob == IntPtr.Zero || new Gob(gob).ExternalType != GobKindCreature) return IntPtr.Zero;
-        root = PoseRig.Root(gob);
-        body = Owner(gob);
-        if (root != IntPtr.Zero) PoseRig.FindBones(gob, root, RigOf(gob, body), ref bones);
-        return gob;
-    }
-
-    /// <summary>The names <paramref name="gob"/>'s bones go by: its creature's rig, read off the body (<paramref name="owner"/>
-    /// for an attachment), so an attachment matches by its body's names.</summary>
-    private static byte[][] RigOf(IntPtr gob, IntPtr owner)
-    {
-        IntPtr creature = _creatures ? new Gob(gob).ExternalData : IntPtr.Zero;
-        return RigMap.Of(owner != IntPtr.Zero ? owner : gob, creature == IntPtr.Zero ? -1 : RigMap.Appearance(creature));
-    }
-
-    /// <summary><see cref="Attached"/> and <see cref="CopyToAttachments"/> as one pull: save the attachment's
-    /// own pose (restored before its next one), then copy the body's final local rotations onto it.</summary>
-    private static void DbAttached(IntPtr gob, IntPtr root, in Bones bones, int slot, IntPtr body)
-    {
-        bool tracked = Find(body) >= 0;
-        bool copy = root != IntPtr.Zero && (AnimKnobs.SyncAttach.V || tracked) && PoseRig.InView(body);
-        if (slot < 0 && copy) slot = Claim(gob);
-        if (!copy || slot < 0) return;
-        ref Slot s = ref _slots[slot];
-        s.Stamp = System.Diagnostics.Stopwatch.GetTimestamp();
-        Save(ref s, root, bones);
-        s.Root = root;
-        s.Applied = true;
-        Bones from = default;
-        IntPtr broot = PoseRig.Root(body);
-        if (broot != IntPtr.Zero) PoseRig.FindBones(body, broot, RigOf(body, IntPtr.Zero), ref from);
-        for (int k = 0; k < Bones.Count; k++)
-            if (bones[k] != IntPtr.Zero && from[k] != IntPtr.Zero) PoseRig.SetLocal(bones[k], PoseRig.Local(from[k]));
-        _followed++;
-    }
-
-    /// <summary>Within <c>anim.distance</c> of the player's creature (always, when the player cannot be
-    /// resolved). The player's position is read once per <see cref="PlayerTicks"/>, not per creature.</summary>
-    private static bool Near(IntPtr gob)
-    {
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (now - _playerAt > PlayerTicks)
-        {
-            _playerAt = now;
-            IntPtr me = UpperBody.Ready ? CameraService.PlayerCreature() : IntPtr.Zero;
-            _hasPlayer = me != IntPtr.Zero;
-            if (_hasPlayer) _player = new CNWCObject(me).Position;
-        }
-        if (!_hasPlayer) return true;
-        float d = AnimKnobs.Distance.V;
-        return Vector3.DistanceSquared(PoseRig.Position(gob), _player) <= d * d;
-    }
-
-    /// <summary>Whether <see cref="Diagonal"/> swaps <paramref name="gob"/>'s diagonal for the straight cycle: with
-    /// <c>anim.diagonal</c> on, for a body the layer corrected within <see cref="FreshTicks"/>, so its turn follows. The
-    /// answer is kept on the slot: the gob plays whichever name it was last given, and the turn goes by that.</summary>
-    internal static bool Swaps(IntPtr gob)
-    {
-        if (!_armed || gob == IntPtr.Zero) return false;
-        int slot = Find(gob);
-        if (slot < 0) return false;
-        ref Slot s = ref _slots[slot];
-        s.Swapped = AnimKnobs.Diagonal.V && s.Hips && System.Diagnostics.Stopwatch.GetTimestamp() - s.Stamp < FreshTicks;
-        return s.Swapped;
-    }
-
-    /// <summary>How recently a body must have been corrected to count as one the layer is posing: several frames,
-    /// so a slow frame does not flip the swap.</summary>
-    private static long FreshTicks => System.Diagnostics.Stopwatch.Frequency / 4;
-    /// <summary>How recently a body must have been corrected for last frame's pose to be carried into a blend.</summary>
-    private static long TrackTicks => System.Diagnostics.Stopwatch.Frequency / 10;
-
-    private static Vector3 _player;
-    private static bool _hasPlayer;
-    private static long _playerAt;
-    private static long PlayerTicks => System.Diagnostics.Stopwatch.Frequency / 200;
-    private static long _ticks;
-
-    /// <summary>The body's corrections, when it is in the world scene and has (or gets) a slot.</summary>
-    private static void Correct(IntPtr gob, IntPtr root, in Bones bones, int slot, float dt)
-    {
-        IntPtr scene = SceneRay.WorldScene();
-        if (scene == IntPtr.Zero || !PoseRig.InScene(gob, scene)) return;
-        if (slot < 0 && (slot = Claim(gob)) < 0) { _noSlot++; return; }
-        Apply(ref _slots[slot], gob, root, bones, scene, dt);
-    }
-
-    /// <summary>The body gob a creature gob is attached to, or zero when it IS the body (or has no creature).
-    /// A cloak, robe, tail or wings carries the creature as external data too (<c>CNWCCreature::LoadModel</c>),
-    /// and ~85% of robe models have a full set of leg bones, so "has legs" does not tell a body; the creature's
-    /// own model does.</summary>
-    private static IntPtr Owner(IntPtr gob)
-    {
-        if (!_creatures) return IntPtr.Zero;
-        IntPtr creature = new Gob(gob).ExternalData;
-        if (creature == IntPtr.Zero) return IntPtr.Zero;
-        IntPtr body = GobOf(creature);
-        return body == gob ? IntPtr.Zero : body;
-    }
-
-    /// <summary>An attachment computes nothing of its own: before it animates its runs are phase-locked to the body's
-    /// (<see cref="Stride.Sync"/>: time, rate times the stride factor, blend), and after it saves its engine pose and
-    /// waits for its body (<see cref="Pending"/>) -- it animates just before the body in the same frame, as
-    /// <c>Scene::Animate</c> walks backwards -- which then copies onto it (<see cref="CopyToAttachments"/>).</summary>
-    private static void Attached(IntPtr gob, IntPtr root, in Bones bones, int slot, IntPtr body,
-                                 GobAnimateFn next, float dt, long t0)
-    {
-        int bs = Find(body);
-        bool tracked = bs >= 0;
-        Stride.Sync(gob, body, ref tracked ? ref _slots[bs] : ref _none, tracked, tracked ? Stride.Of(_slots[bs]) : 1f);
-        bool copy = root != IntPtr.Zero && (AnimKnobs.SyncAttach.V || tracked) && PoseRig.InView(body);
-        if (slot < 0 && copy) slot = Claim(gob);
-
-        long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
-        next(gob, dt);
-        _ticks += t1 - t0;
-
-        if (!copy || slot < 0) return;
-        ref Slot s = ref _slots[slot];
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        s.Stamp = now;
-        Save(ref s, root, bones);
-        s.Root = root;
-        s.Applied = true;
-        Pend(body, gob, slot, now);
-    }
-
-    /// <summary>Attachments that animated and wait for their body this frame: (body, attachment, its slot,
-    /// when). A body consumes its own; an entry older than <see cref="PendingTicks"/> (its body never animated)
-    /// is dropped unread, so a stale attachment pointer is never written through.</summary>
-    private struct Pending { public IntPtr Body, Gob; public int Slot; public long At; }
-    private static Pending[] _pending = [];
-    private static int _pendingCount;
-    private const int PendingCount = 64;
-    private static long PendingTicks => System.Diagnostics.Stopwatch.Frequency / 20;
-
-    private static void Pend(IntPtr body, IntPtr gob, int slot, long now)
-    {
-        for (int i = _pendingCount - 1; i >= 0; i--)
-            if (_pending[i].Gob == gob || now - _pending[i].At > PendingTicks) _pending[i] = _pending[--_pendingCount];
-        if (_pendingCount < PendingCount) _pending[_pendingCount++] = new Pending { Body = body, Gob = gob, Slot = slot, At = now };
-    }
-
-    /// <summary>After the body's own pose and corrections: each waiting attachment takes the body's FINAL local
-    /// rotation on every bone both have -- its skin binds to bones inside its own gob (<c>PartSkin</c>), so nothing
-    /// the body does reaches it otherwise. Only onto a part the attachment saved this frame, from a slot still its
-    /// own; the body's raise is not copied, since the attachment hangs off the body's root part already.</summary>
-    private static void CopyToAttachments(IntPtr body, in Bones bones)
-    {
-        if (_pendingCount == 0) return;
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        for (int i = _pendingCount - 1; i >= 0; i--)
-        {
-            Pending p = _pending[i];
-            if (p.Body != body) continue;
-            _pending[i] = _pending[--_pendingCount];
-            if (now - p.At > PendingTicks) continue;
-            ref Slot s = ref _slots[p.Slot];
-            if (s.Gob != p.Gob || !s.Applied) continue;
-            for (int k = 0; k < Bones.Count; k++)
-                if (s.Parts[k] != 0 && bones[k] != IntPtr.Zero)
-                    PoseRig.SetLocal((IntPtr)s.Parts[k], PoseRig.Local(bones[k]));
-            _followed++;
-        }
-    }
+    /// <summary>Whether <see cref="Diagonal"/> swaps <paramref name="gob"/>'s diagonal for the straight cycle.</summary>
+    internal static bool Swaps(IntPtr gob) => RustHost.AnimPoseSwaps(gob);
 
     /// <summary>One pass over the part tree, matching every bone name at once (first match wins).</summary>
     internal static void FindBones(IntPtr part, byte[][] rig, ref Bones bones, int depth)
@@ -539,21 +472,6 @@ public sealed unsafe class PoseService : IExtenderService
 
     internal static byte Lower(byte c) => c is >= (byte)'A' and <= (byte)'Z' ? (byte)(c | 0x20) : c;
 
-    /// <summary>True when any animation on the gob's run list is one <see cref="Denied"/> names: the one being
-    /// blended from counts as much as the one blended to, so a sit-down or a get-up never gets a correction.</summary>
-    private static bool Gated(IntPtr gob)
-    {
-        int n = PoseRig.RunCount(gob);
-        bool gated = false;
-        for (int i = 0; i < n; i++)
-        {
-            RunRef r = PoseRig.Run(gob, i);
-            if (r.IsNull) continue;
-            if (r.Denied) gated = true;
-        }
-        return gated;
-    }
-
     internal static bool IsDenied(byte* name)
     {
         ReadOnlySpan<byte> list = Denied;
@@ -572,39 +490,6 @@ public sealed unsafe class PoseService : IExtenderService
     /// <summary>The creature animation ids that walk or run (the chase drivers' test, <see cref="ObjAnimation"/>).</summary>
     internal static bool IsLocomotion(int anim) => anim is 2 or 3 or 4 or 0x4e or 0x4f or >= 0x54 and <= 0x57;
 
-    private static int Hash(IntPtr gob) => (int)(((ulong)gob >> 4 ^ (ulong)gob >> 14) & (SlotCount - 1));
-
-    private static int Find(IntPtr gob)
-    {
-        int h = Hash(gob);
-        for (int i = 0; i < Probe; i++)
-            if (_slots[(h + i) & (SlotCount - 1)].Gob == gob) return (h + i) & (SlotCount - 1);
-        return -1;
-    }
-
-    /// <summary>A free slot in the probe window, else one untouched for <see cref="StaleTicks"/>; -1 = the gob
-    /// goes uncorrected this frame (it has nothing to restore, so skipping is always safe).</summary>
-    private static int Claim(IntPtr gob)
-    {
-        int h = Hash(gob);
-        long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        for (int i = 0; i < Probe; i++)
-        {
-            ref Slot s = ref _slots[(h + i) & (SlotCount - 1)];
-            if (s.Gob != IntPtr.Zero && now - s.Stamp < StaleTicks) continue;
-            s = default;
-            s.Gob = gob;
-            s.Stamp = now;
-            s.RateNext = 1f;
-            return (h + i) & (SlotCount - 1);
-        }
-        return -1;
-    }
-
-    /// <summary>Puts the engine's own values back BEFORE it animates: a crossfade blends from the part's current local
-    /// value (<c>NewController::Control</c>) and an unkeyed part keeps whatever it holds, so a correction left in place
-    /// would leak into the next crossfade and accumulate. The root first and on its own (no animation keys it); each
-    /// rotation only onto the part it was saved from and found again this frame, as a part the tree lost may be freed.</summary>
     private static void Restore(ref Slot s, in Bones bones)
     {
         PoseRig.SetPos(s.Root, s.RootPos);
@@ -622,150 +507,11 @@ public sealed unsafe class PoseService : IExtenderService
         }
     }
 
-    private static void Apply(ref Slot s, IntPtr gob, IntPtr root, in Bones bones, IntPtr scene, float dt)
-    {
-        long now = System.Diagnostics.Stopwatch.GetTimestamp(), since = now - s.Stamp;
-        s.Stamp = now;
-        float scale = PoseRig.Scale(gob, _scale);
-        if (!(scale > 1e-4f)) return;
-        World(root, out Vector3 rootW, out Quaternion rootWq);
-        Vector3 rootL = PoseRig.Pos(root);
-        Quaternion adj = rootWq * Quaternion.Conjugate(Local(root));
-        Vector3 adjPos = rootW - Vector3.Transform(rootL * scale, adj);
-        Legs.Axes(adj, out _, out Vector3 fwdH, out Vector3 right);
-
-        bool snap = s.Root != root || Vector3.DistanceSquared(adjPos, s.LastPos) > Teleport * Teleport;
-        Vector3 moved = snap ? Vector3.Zero : adjPos - s.LastPos;
-        float weight = FootPlacement.Weight(ref s.Grade, ref s.Moving, moved, dt, scale);
-        Motion(ref s, moved, fwdH, snap, dt);
-        s.LastPos = adjPos;
-        s.Root = root;
-
-        bool gated = Gated(gob);
-        if (gated) _gated++;
-        IntPtr creature = _creatures ? new Gob(gob).ExternalData : IntPtr.Zero;
-        int anim = creature != IntPtr.Zero ? new CNWCObject(creature).Animation : 0;
-        s.Loco = !gated && s.Moving > 0f && creature != IntPtr.Zero && IsLocomotion(anim);
-        s.Shuffling = !gated && creature != IntPtr.Zero && Skating.IsShuffle(anim);
-        s.Fwd = fwdH; s.Right = right;
-
-        bool tracked = !snap && since < TrackTicks;
-        Gait.Read(ref s, creature, gob, anim, tracked);
-        Weight.Step(ref s, !tracked, dt);
-        bool blending = Transition.Begin(ref s, anim, tracked, dt);
-        s.Hips = bones.Pelvis != IntPtr.Zero;
-        LegFrame f = default;
-        f.Dt = dt; f.Snap = snap; f.Gated = gated; f.Tracked = tracked; f.Scale = scale;
-        f.Since = since / (float)System.Diagnostics.Stopwatch.Frequency;
-        f.Knobs = Knobs();
-        f.Origin = adjPos; f.Facing = adj; f.FwdH = fwdH; f.Right = right;
-        f.Anim = anim; f.Swapped = s.Swapped; f.Hips = s.Hips; f.Vel = s.Vel;
-        Legs.Turn(ref s.Leg, f, out LegPose p);
-        // the animation layer goes first, over the engine's own values: every correction below reads its pose
-        bool saved = blending || p.Turned;
-        if (saved) Save(ref s, root, bones);
-        Transition.Pose(ref s, bones, blending, tracked, dt);
-        if (p.Turned)
-        {
-            Diagonal.Write(bones, p.Turn);
-            _turned++;
-        }
-
-        World(bones.RFoot, out f.RAnkle, out _);
-        World(bones.LFoot, out f.LAnkle, out _);
-        World(bones.RThigh, out f.RThigh, out _);
-        World(bones.LThigh, out f.LThigh, out _);
-        Quaternion toModel = Quaternion.Conjugate(p.Legs);
-        Vector3 mr = Vector3.Transform(f.RAnkle - adjPos, toModel) / scale, ml = Vector3.Transform(f.LAnkle - adjPos, toModel) / scale;
-        // the engine's own speed, not the drawn step: exact where the whole-millisecond clock leaves the measured one
-        // +/-14 % a frame -- a shuffle's gap over its countdown, a path's or a drive's rate times its factor
-        f.Ground = s.Shuffling ? Skating.Speed(creature, s.Speed) : s.Gait != GaitMode.None ? s.GaitSpeed : s.Speed;
-        f.Loco = s.Loco; f.Paced = s.Loco || s.Shuffling; f.YawRate = s.YawRate;
-        StrideWarp.Gather(ref s, gob, bones, ref f, mr, ml);
-        f.Standing = s.Hips && s.Moving <= 0f && !s.Shuffling && Transition.Movement(anim) && !IsLocomotion(anim);
-        f.HasStance = Settle.Wants(s.Leg, s.Loco, f.Standing, s.YawRate)
-                      && Settle.Stance(gob, bones, p.Legs, adjPos, scale, out f.StanceR, out f.StanceL);
-        f.Fade = Settle.Fade(Gait.Driven(gob));
-        Legs.Stride(ref s.Leg, f, ref p);
-        s.RateNext = p.RateNext;
-        s.Touchdown = p.Touchdown;
-        s.Unvoiced = p.Unvoiced;
-
-        FootPlacement.Cast(ref s, scene, gob, ref f, p);
-        f.Weight = weight; f.Cue = s.Cue; f.Rise = moved.Z;
-        Legs.Place(ref s.Leg, f, ref p);
-        LegRecorder.Frame(gob, f);
-        Footfall.Step(ref s, creature, snap, dt);
-        UpperBody.Step(ref s, creature, rootW, rootW.Z - adjPos.Z, scale, s.Speed, gated, snap, dt);
-        UpperBody.Rotations(s, gated, out Vector2 torsoRot, out Vector2 neckRot);
-
-        bool upper = bones.Torso != IntPtr.Zero && torsoRot.LengthSquared() + neckRot.LengthSquared() > 1e-8f;
-        bool look = UpperBody.LookStep(ref s, bones, !gated && AnimKnobs.LookBody.V && PoseRig.LookingAt(gob), snap, dt);
-        bool follow = Follow.Step(ref s, anim, gated, !tracked, scale, dt);
-        if (!saved && MathF.Abs(p.Body) < FootPlacement.MinLift && !p.Ik && !upper && !look && !follow) return;
-
-        if (!saved) Save(ref s, root, bones);
-        s.Applied = true;
-        _gobs++;
-        PoseRig.SetPos(root, rootL + Vector3.Transform(new Vector3(0f, 0f, p.Body / scale), toModel));
-        if (p.Ik)
-        {
-            Leg(bones.RThigh, bones.RShin, bones.RFoot, p.DeltaR, p.LegFwd, p.TiltR, p.YawR);
-            Leg(bones.LThigh, bones.LShin, bones.LFoot, p.DeltaL, p.LegFwd, p.TiltL, p.YawL);
-        }
-        if (look) UpperBody.ShareLook(bones, s.Look.X, s.Look.Y);
-        if (upper) UpperBody.Write(bones.Torso, bones.Neck, fwdH, right, torsoRot, neckRot);
-        // after every torso write: the arms and head hang from it, and the measure reads what it was turned by
-        Follow.Measure(ref s, bones.Torso);
-        if (follow) Follow.Write(ref s, bones, fwdH, right, dt);
-    }
-
-    /// <summary>The knob values the leg solve reads this frame: the stride warp only on the scene database's rig, the
-    /// diagonal only with its name hook in.</summary>
-    private static LegKnobs Knobs() => new()
-    {
-        Stride = AnimKnobs.Stride.V && PoseRig.Db,
-        FootIk = AnimKnobs.FootIk.V,
-        MaxSlope = MathF.Tan(AnimKnobs.Tilt.V * (MathF.PI / 180f)),
-        Lift = AnimKnobs.Lift.V,
-        Mass = AnimKnobs.Mass.V,
-        Diagonal = AnimKnobs.Diagonal.V && Diagonal.Hooked,
-        Pivot = AnimKnobs.Pivot.V,
-    };
-
-    /// <summary>Eases the measured motion: ground speed, yaw rate and signed slope over <see cref="MotionTime"/>,
-    /// forward acceleration over <see cref="AccelTime"/>. A snap zeroes the rates rather than reading a teleport as a sprint.</summary>
+    /// <summary>Eases the measured motion, backed by Rust (<c>cx_core::legs_core::pose_motion</c>).</summary>
     internal static void Motion(ref Slot s, Vector3 moved, Vector3 fwdH, bool snap, float dt)
-    {
-        float yaw = MathF.Atan2(fwdH.Y, fwdH.X);
-        if (snap || !(dt > 0f)) { s.Yaw = yaw; s.YawRate = s.Accel = s.Speed = s.Slope = s.PathRate = 0f; s.Vel = Vector2.Zero; s.TravelKnown = false; return; }
-        float a = MathF.Min(1f, dt / MotionTime);
-        s.Vel += (new Vector2(moved.X, moved.Y) / dt - s.Vel) * a;
-        float run = MathF.Sqrt(moved.X * moved.X + moved.Y * moved.Y);
-        float speed = s.Speed + (run / dt - s.Speed) * a;
-        s.Accel += ((speed - s.Speed) / dt - s.Accel) * MathF.Min(1f, dt / AccelTime);
-        s.Speed = speed;
-        float turn = yaw - s.Yaw;
-        if (turn > MathF.PI) turn -= 2f * MathF.PI; else if (turn < -MathF.PI) turn += 2f * MathF.PI;
-        s.YawRate += (turn / dt - s.YawRate) * a;
-        s.Yaw = yaw;
-        float slow = MathF.Min(1f, dt / AccelTime), path = 0f;
-        if (s.Vel.LengthSquared() > MinTravel * MinTravel)
-        {
-            float h = MathF.Atan2(s.Vel.Y, s.Vel.X);
-            if (s.TravelKnown)
-            {
-                path = h - s.TravelYaw;
-                if (path > MathF.PI) path -= 2f * MathF.PI; else if (path < -MathF.PI) path += 2f * MathF.PI;
-                path /= dt;
-            }
-            s.TravelYaw = h;
-            s.TravelKnown = true;
-        }
-        else s.TravelKnown = false;
-        s.PathRate += (path - s.PathRate) * slow;
-        if (run > 1e-4f) s.Slope += (moved.Z / run - s.Slope) * a;
-    }
+        => RustHost.AnimPoseMotion(moved, fwdH, snap, dt,
+            ref s.Speed, ref s.Accel, ref s.Yaw, ref s.YawRate,
+            ref s.Slope, ref s.PathRate, ref s.TravelYaw, ref s.TravelKnown, ref s.Vel);
 
     /// <summary>The path turn, not the facing's: a facing snapped 90 degrees over 0.1 s on a straight 4 m/s walk
     /// leaves <see cref="Slot.PathRate"/> near 0, and a 0.5 rad/s curve settles near 0.5.</summary>
@@ -790,25 +536,11 @@ public sealed unsafe class PoseService : IExtenderService
         return straight && MathF.Abs(c.PathRate - 0.5f) < 0.05f;
     }
 
-    /// <summary>Starts a flinch on <paramref name="gob"/>: <paramref name="peak"/> radians toward
-    /// <paramref name="push"/>. Only a gob the layer already corrects has a slot; any other (no humanoid legs,
-    /// not in the world scene) is not one the flinch could be drawn on.</summary>
-    internal static void Kick(IntPtr gob, Vector3 push, float peak)
-    {
-        if (!_armed) return;
-        int slot = Find(gob);
-        if (slot < 0) return;
-        ref Slot s = ref _slots[slot];
-        s.HitV += UpperBody.Launch(push, s.Fwd, s.Right, peak);
-    }
+    /// <summary>Starts a flinch on <paramref name="gob"/>: <paramref name="peak"/> radians toward <paramref name="push"/>.</summary>
+    internal static void Kick(IntPtr gob, Vector3 push, float peak) => RustHost.AnimPoseKick(gob, push, peak);
 
-    /// <summary>A creature's Gob, through the engine's own accessor: <c>GetModel(0xff, 1)</c> forwards to the
-    /// CNWCAnimBase at +0x78 (as <see cref="HeadTrackService"/> reaches it).</summary>
-    internal static IntPtr GobOf(IntPtr creature)
-    {
-        if (*(IntPtr*)creature == IntPtr.Zero) return IntPtr.Zero;
-        return new CNWCCreature(creature).GetModel(0xff, 1);
-    }
+    /// <summary>A creature's Gob, through the engine's own accessor: <c>GetModel(0xff, 1)</c>.</summary>
+    internal static IntPtr GobOf(IntPtr creature) => creature == IntPtr.Zero ? IntPtr.Zero : RustHost.AnimPoseGobOf(creature);
 
     /// <summary>Moves one ankle by <paramref name="delta"/> world units: two-bone IK in world space, written back as
     /// locals. The foot keeps its animated world orientation, turned <paramref name="yaw"/> radians about the world
@@ -838,24 +570,15 @@ public sealed unsafe class PoseService : IExtenderService
         SetLocal(foot, Quaternion.Conjugate(qs) * tilt * qf);
     }
 
-    /// <summary>The period clause: corrected gobs, casts, what the casts landed on, the gobs refused (an
-    /// animation gate, or no slot), and each module's count. Resets its counters -- one caller, once per period.</summary>
+    /// <summary>The period clause from Rust; resets its counters -- one caller, once per period.</summary>
     internal static string Stats(int frames)
     {
-        if (!_armed || frames <= 0) return "";
-        float f = frames;
-        (float strided, float synced, float unlocked) = Stride.Period(frames);
-        string s = FormattableString.Invariant(
-            $"pose {System.Diagnostics.Stopwatch.GetElapsedTime(0, _ticks).TotalMilliseconds / f:F2} ms/f, {_gobs / f:F1} gobs/f, {FootPlacement.Rays / f:F1} rays/f, hits {FootPlacement.Tile / f:F1} tile + {FootPlacement.Placeable / f:F1} placeable/f, refused {_gated / f:F1} gated + {_noSlot / f:F1} no slot/f, {FootPlacement.Stairs / f:F1} on stairs/f, {strided:F1} strided, {StrideWarp.Period(frames)}, {synced:F1} attachment runs synced ({unlocked:F1}/f on their own clock, another length) + {_followed / f:F1} attachments posed/f, {UpperBody.Looked / f:F1} looking/f, {Follow.Trailed / f:F1} trailing/f, {UpperBody.Aimed / f:F1} aiming/f, {Mass.Loaded / f:F1} pelvis loaded/f, {UpperBody.Hits} flinches, {Footfall.Steps} footsteps on contact, {_turned / f:F1} turned into a diagonal/f + {Diagonal.Swapped} diagonal names swapped, {Transition.Blends} movement changes blended, {Settle.Steps} settle steps");
-        _gobs = _gated = _noSlot = _followed = _turned = Diagonal.Swapped = Transition.Blends = Mass.Loaded = Follow.Trailed = Settle.Steps = 0;
-        _ticks = 0;
-        FootPlacement.Rays = FootPlacement.Tile = FootPlacement.Placeable = FootPlacement.Stairs = 0;
-        UpperBody.Looked = UpperBody.Aimed = UpperBody.Hits = Footfall.Steps = 0;
-        return s;
+        (int walks, int others) = GaitClips.Count;
+        return RustHost.AnimPoseStats(frames, walks, others);
     }
 
     /// <summary>The <c>/anim</c> status line: the pose layer that post-processes the animations.</summary>
-    internal static string Report() => !_armed ? "pose layer unhooked" : "pose layer on";
+    internal static string Report() => RustHost.AnimPoseReport();
 
     /// <summary>The pure parts off-device: bone names, the animation gate, the springs, the two-bone solve, the clip
     /// sampler, the gait analysis and the stride warp, and the signs of lean, aim and flinch.</summary>
@@ -980,7 +703,41 @@ public sealed unsafe class PoseService : IExtenderService
         check.Expect(RigMapCheck(out byte[][] mapped), "rig map: a supermodel's row names the limbs, a blank cell names no bone, the appearance names the head, and a chain with no row keeps the stock names");
         check.Expect(DbRigCheck(ownNodes, mapped, out legs) && legs && DbRigCheck(ownNodes, st, out bool unmapped) && !unmapped,
                      "rig map: a skeleton with its own bone names gets foot IK when the map names its legs, and none on the stock names alone");
+        check.Expect(LegsLayoutCheck(), "leg ABI layouts match Rust #[repr(C)] structs");
         log.Info(check.Ok ? "Pose.SelfCheck: passed" : "Pose.SelfCheck: FAILED");
+    }
+
+    private static bool LegsLayoutCheck()
+    {
+        var r = RustHost.AnimLegsLayout();
+        LegFrame f = default;
+        LegPose p = default;
+        LegState s = default;
+        int offWalk = (int)Unsafe.ByteOffset(ref Unsafe.As<LegFrame, byte>(ref f), ref Unsafe.As<LegWalk, byte>(ref f.Walk));
+        int offFloorR = (int)Unsafe.ByteOffset(ref Unsafe.As<LegFrame, byte>(ref f), ref Unsafe.As<FootFloor, byte>(ref f.FloorR));
+        int offYawR = (int)Unsafe.ByteOffset(ref Unsafe.As<LegPose, byte>(ref p), ref Unsafe.As<float, byte>(ref p.YawR));
+        int offFootingR = (int)Unsafe.ByteOffset(ref Unsafe.As<LegState, byte>(ref s), ref Unsafe.As<Footing, byte>(ref s.FootingR));
+        int offSettleStage = (int)Unsafe.ByteOffset(ref Unsafe.As<LegState, byte>(ref s), ref s.SettleStage);
+        int offClimbA = (int)Unsafe.ByteOffset(ref Unsafe.As<LegState, byte>(ref s), ref Unsafe.As<float, byte>(ref s.ClimbA));
+        return Unsafe.SizeOf<LegKnobs>() == r.LegKnobsSize
+               && Unsafe.SizeOf<FloorSample>() == r.FloorSampleSize
+               && Unsafe.SizeOf<FootFloor>() == r.FootFloorSize
+               && Unsafe.SizeOf<LegWalk>() == r.LegWalkSize
+               && Unsafe.SizeOf<LegFrame>() == r.LegFrameSize
+               && Unsafe.SizeOf<StrideWarp.Ahead>() == r.AheadSize
+               && Unsafe.SizeOf<LegPose>() == r.LegPoseSize
+               && Unsafe.SizeOf<Footing>() == r.FootingSize
+               && Unsafe.SizeOf<HoldLimits>() == r.HoldLimitsSize
+               && Unsafe.SizeOf<LegState>() == r.LegStateSize
+               && Unsafe.SizeOf<FootPlacement.Feet>() == r.FeetSize
+               && Unsafe.SizeOf<GaitClipRaw>() == 736
+               && Unsafe.SizeOf<RunRate>() == 16
+               && offWalk == r.FrameWalkOff
+               && offFloorR == r.FrameFloorROff
+               && offYawR == r.PoseYawROff
+               && offFootingR == r.StateFootingROff
+               && offSettleStage == r.StateSettleStageOff
+               && offClimbA == r.StateClimbAOff;
     }
 
     /// <summary>A hand-written rig map row, as the engine's 2DA hands its cells over (bone order, blank as empty),

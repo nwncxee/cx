@@ -37,6 +37,8 @@ internal struct EmitMut
     internal float ModeClock;
     /// <summary>Has the inherit basis been seeded, and is the emitter birthing?</summary>
     internal byte Seeded, Birthing;
+    /// <summary>Consecutive steps moving at continuous projectile speed, to separate traveling blasts from spawn jumps.</summary>
+    internal byte FastSteps;
     /// <summary>Lightning: the emitter-to-target delta and the emitter position the last fractal was built at.
     /// </summary>
     internal Vector3 BoltLastDelta, BoltLastPos;
@@ -304,8 +306,8 @@ internal static unsafe partial class EmitterSim
         for (int i = 0; i < slot.Live; i++)
         {
             int r = RecIndex(_ptrs[slot.Base + i]);
-            if ((uint)r >= (uint)_chunkObj.Length || !SceneDb.Objects.Valid(_chunkObj[r])) continue;
-            Vector4 sphere = SceneDb.ObjSphere[_chunkObj[r].Index];
+            if ((uint)r >= (uint)_chunks.Obj.Length || !SceneDb.Objects.Valid(_chunks.Obj[r])) continue;
+            Vector4 sphere = SceneDb.ObjSphere[_chunks.Obj[r].Index];
             reach = MathF.Max(reach, Vector3.Distance(pos, new Vector3(sphere.X, sphere.Y, sphere.Z)) + sphere.W);
         }
         return reach;

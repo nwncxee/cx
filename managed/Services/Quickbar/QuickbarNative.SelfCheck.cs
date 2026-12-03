@@ -23,6 +23,7 @@ internal static unsafe partial class QuickbarNative
             Icons(check, (IntPtr)mem.Pointer);
             Counts(check, (IntPtr)mem.Pointer);
             PairedItems(check, (IntPtr)mem.Pointer);
+            ItemSpellBackground(check, (IntPtr)mem.Pointer);
         }
         finally { mem.Free(); _s = keep; }
         log.Info(check.Ok ? "QuickbarNative.SelfCheck: passed" : "QuickbarNative.SelfCheck: FAILED");
@@ -139,10 +140,142 @@ internal static unsafe partial class QuickbarNative
                      $"dual-wielded rotated weapons split into upper and lower bands ({a0}..{a1}, {b0}..{b1})");
     }
 
-    private static void Put(CGuiQuickButton qb, string resref)
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FakeSpellTable { public int Calls, Result; }
+
+    private static int FakeLookup(IntPtr table, ushort subType)
     {
-        Span<byte> f = qb.Icon;
-        f.Clear();
-        System.Text.Encoding.ASCII.GetBytes(resref, f);
+        var t = (FakeSpellTable*)table;
+        t->Calls++;
+        return t->Result + subType;
     }
+
+    private static void ItemSpellBackground(Checker check, IntPtr panel)
+    {
+        ReadOnlySpan<int> suppressed = [49, 54, 75, 104];
+        foreach (int b in suppressed)
+            check.Expect(SuppressesSpellBackground(b), $"base item {b} suppresses spell background");
+        ReadOnlySpan<int> allowed = [-1, 0, 48, 50, 52, 53, 55, 74, 76, 103, 105];
+        foreach (int b in allowed)
+            check.Expect(!SuppressesSpellBackground(b), $"base item {b} allows spell background");
+
+        var itemBuf = default(NativeBuffer<byte>);
+        var propsBuf = default(NativeBuffer<byte>);
+        var arrBuf = default(NativeBuffer<byte>);
+        var spellsBuf = default(NativeBuffer<byte>);
+        var subsBuf = default(NativeBuffer<uint>);
+        var tableABuf = default(NativeBuffer<FakeSpellTable>);
+        var tableBBuf = default(NativeBuffer<FakeSpellTable>);
+        try
+        {
+            int itemSize = Math.Max(EngineLayout.ItemBaseItem + sizeof(int),
+                                    Math.Max(EngineLayout.ItemActivePropertyCount + sizeof(int),
+                                             EngineLayout.ItemActiveProperties + IntPtr.Size));
+            int propStride = Math.Max(EngineLayout.ItemPropertyStride,
+                                      Math.Max(EngineLayout.ItemPropertyType, EngineLayout.ItemPropertySubType) + sizeof(ushort));
+            int arrSize = Math.Max(EngineLayout.SpellArrayCount + sizeof(int),
+                                   EngineLayout.SpellArraySpells + IntPtr.Size);
+            int spellStride = Math.Max(EngineLayout.SpellStride,
+                                       Math.Max(EngineLayout.SpellIconResRef + 16,
+                                                Math.Max(EngineLayout.SpellSubRadialSpellCount + 1,
+                                                         EngineLayout.SpellSubRadialSpells + IntPtr.Size)));
+            check.Expect(itemBuf.Take(itemSize) && propsBuf.Take(3 * propStride) && arrBuf.Take(arrSize)
+                         && spellsBuf.Take(4 * spellStride) && subsBuf.Take(2) && tableABuf.Take(1) && tableBBuf.Take(1),
+                         "stand-in item, spell array and lookup tables allocate");
+
+            var props = new CNWItemProperty((IntPtr)propsBuf.Pointer);
+            props[0].PropertyName = 15; props[0].SubType = 100;
+            props[1].PropertyName = 15; props[1].SubType = 200;
+            props[2].PropertyName = 0x37; props[2].SubType = 300;
+
+            var item = new CNWCItem((IntPtr)itemBuf.Pointer);
+            item.BaseItem = 52;
+            item.ActivePropertyCount = 3;
+            item.ActiveProperties = props;
+
+            subsBuf.Span[0] = 2u;
+            subsBuf.Span[1] = 3u;
+
+            var spells = new CNWSpell((IntPtr)spellsBuf.Pointer);
+            Put(spells[0].IconResRef, "IS_FIREBALL");
+            Put(spells[1].IconResRef, "IS_PROTALN");
+            spells[1].SubRadialSpellCount = 2;
+            spells[1].SubRadialSpells = (IntPtr)subsBuf.Pointer;
+            Put(spells[2].IconResRef, "IS_PROGOOD");
+            Put(spells[3].IconResRef, "IS_PROEVIL");
+
+            var spellArr = new CNWSpellArray((IntPtr)arrBuf.Pointer);
+            spellArr.Count = 4;
+            spellArr.Spells = spells;
+
+            check.Expect(TryReadCastSpellProp(item, 0x00ff0000, out ushort st0, out byte sr0) && st0 == 100 && sr0 == 255,
+                         "cast-spell property 0 unpacks subtype 100 and no sub-radial");
+            string fireball = DecodeIcon(SpellIconResRef(spellArr, 0, sr0), 0);
+            check.Expect(fireball == "is_fireball", $"fireball icon decodes to lower-case: '{fireball}'");
+            check.Expect(ReferenceEquals(fireball, DecodeIcon(SpellIconResRef(spellArr, 0, sr0), 0)),
+                         "repeating the same spell icon reuses the cached string");
+
+            check.Expect(!TryReadCastSpellProp(item, 0x00ff00ff, out _, out _), "equip-only param has no cast property");
+            check.Expect(!TryReadCastSpellProp(item, 0x00ff0002, out _, out _), "non-cast property does not match");
+            check.Expect(!TryReadCastSpellProp(item, 0x00ff0005, out _, out _), "out-of-range property index is ignored");
+
+            check.Expect(TryReadCastSpellProp(item, (0 << 16) | 1, out ushort st1, out byte srGood) && st1 == 200 && srGood == 0,
+                         "sub-radial 0 unpacks index 0");
+            check.Expect(DecodeIcon(SpellIconResRef(spellArr, 1, srGood), 1) == "is_progood", "sub-radial 0 resolves first child spell icon");
+            check.Expect(TryReadCastSpellProp(item, (1 << 16) | 1, out _, out byte srEvil) && srEvil == 1,
+                         "sub-radial 1 unpacks index 1");
+            check.Expect(DecodeIcon(SpellIconResRef(spellArr, 1, srEvil), 1) == "is_proevil", "sub-radial 1 resolves second child spell icon");
+            check.Expect(TryReadCastSpellProp(item, (0xff << 16) | 1, out _, out byte srNone) && srNone == 255,
+                         "0xff sub-radial uses parent spell icon");
+            check.Expect(DecodeIcon(SpellIconResRef(spellArr, 1, srNone), 1) == "is_protaln", "parent spell resolves own icon");
+            check.Expect(SpellIconResRef(spellArr, 1, 5).IsEmpty, "out-of-range sub-radial yields empty resref");
+            check.Expect(SpellIconResRef(spellArr, -1, 255).IsEmpty && SpellIconResRef(spellArr, 4, 255).IsEmpty,
+                         "out-of-range spell id yields empty resref");
+
+            foreach (int b in suppressed)
+            {
+                item.BaseItem = b;
+                check.Expect(!TryReadCastSpellProp(item, 0x00ff0000, out _, out _), $"base item {b} rejects cast-spell background");
+            }
+
+            tableABuf.Span[0] = new FakeSpellTable { Calls = 0, Result = 1000 };
+            tableBBuf.Span[0] = new FakeSpellTable { Calls = 0, Result = 2000 };
+            IntPtr tA = (IntPtr)tableABuf.Pointer;
+            IntPtr tB = (IntPtr)tableBBuf.Pointer;
+            check.Expect(CachedSpellId(2, tA, 10, &FakeLookup) == 1010 && tableABuf.Span[0].Calls == 1,
+                         "first lookup calls 2DA helper once");
+            check.Expect(CachedSpellId(2, tA, 10, &FakeLookup) == 1010 && tableABuf.Span[0].Calls == 1,
+                         "repeated lookup with same table and subtype hits cache");
+            check.Expect(CachedSpellId(2, tA, 20, &FakeLookup) == 1020 && tableABuf.Span[0].Calls == 2,
+                         "subtype change misses cache");
+            check.Expect(CachedSpellId(2, tB, 20, &FakeLookup) == 2020 && tableBBuf.Span[0].Calls == 1,
+                         "table change misses cache");
+            ClearSpellCache();
+            check.Expect(CachedSpellId(2, tB, 20, &FakeLookup) == 2020 && tableBBuf.Span[0].Calls == 2,
+                         "ClearSpellCache forces fresh lookup");
+
+            var qb = new CGuiQuickButton(Button(panel, 0));
+            qb.Type = TypeItem; qb.ItemOid = 0x1001; qb.ItemOid2 = Inventory.InventoryModel.Invalid;
+            qb.Param = 0x00ff00ff;
+            var sEquip = QuickbarService.TipSignature(Read(panel, 0));
+            qb.Param = 0x00ff0000;
+            var sProp0 = QuickbarService.TipSignature(Read(panel, 0));
+            qb.Param = 0x00010000;
+            var sSub1 = QuickbarService.TipSignature(Read(panel, 0));
+            check.Expect(sEquip != sProp0 && sProp0 != sSub1 && sEquip != sSub1,
+                         "TipSignature changes when item quickbar param changes");
+        }
+        finally
+        {
+            itemBuf.Free(); propsBuf.Free(); arrBuf.Free(); spellsBuf.Free(); subsBuf.Free(); tableABuf.Free(); tableBBuf.Free();
+        }
+    }
+
+    private static void Put(Span<byte> field, string resref)
+    {
+        field.Clear();
+        System.Text.Encoding.ASCII.GetBytes(resref, field);
+    }
+
+    private static void Put(CGuiQuickButton qb, string resref) => Put(qb.Icon, resref);
 }

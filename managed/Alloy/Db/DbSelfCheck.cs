@@ -214,7 +214,8 @@ internal static partial class DbSelfCheck
         return ok;
     }
 
-    /// <summary><c>CreateInstanceTreeR</c> @0x43c6b0: a part per node, children in order after their parent.</summary>
+    /// <summary>An earlier twin is skipped only when the later coincident sibling is opaque, static,
+    /// in the same tilefade class, and a tri-mesh.</summary>
     private static bool Twins()
     {
         var shield = Model("cx_twin", new[] { -1, 0, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh, NodeKind.TriMesh },
@@ -225,8 +226,64 @@ internal static partial class DbSelfCheck
         foreach (int i in new[] { 1, 2 })
             shield.Nodes[i].Controllers = new[] { new ControllerTrack { Type = 8, Columns = 3, Times = new[] { 0f }, Values = new float[3] },
                                                   new ControllerTrack { Type = 20, Columns = 4, Times = new[] { 0f }, Values = new float[] { 0, 0, 0, 1 } } };
-        return DrawRecipe.TwinShadowed(shield, 1) && !DrawRecipe.TwinShadowed(shield, 2)
-            && !DrawRecipe.TwinShadowed(door, 1) && !DrawRecipe.TwinShadowed(door, 2);
+        if (!DrawRecipe.TwinShadowed(shield, 1) || DrawRecipe.TwinShadowed(shield, 2)
+            || DrawRecipe.TwinShadowed(door, 1) || DrawRecipe.TwinShadowed(door, 2))
+            return false;
+
+        ModelDef TwinWith(string name, Action<ModelDef, NodeDef, MeshDef> configure, NodeKind laterKind = NodeKind.TriMesh)
+        {
+            var m = Model(name, new[] { -1, 0, 0 }, new[] { NodeKind.Dummy, NodeKind.TriMesh, laterKind },
+                          new MeshDef?[] { null, Quad("grass"), Quad("overlay") });
+            configure(m, m.Nodes[2], m.Nodes[2].Mesh!);
+            return m;
+        }
+
+        AnimDef[] AnimFor(string nodeName) => new[]
+        {
+            new AnimDef
+            {
+                Name = "anim1", Length = 1f,
+                Nodes = new[]
+                {
+                    new AnimNode
+                    {
+                        Name = nodeName,
+                        Controllers = new[] { new ControllerTrack { Type = Ctl.Orientation, Columns = 4, Times = new[] { 0f }, Values = new float[] { 0, 0, 0, 1 } } },
+                    },
+                },
+            },
+        };
+
+        ModelDef hintBlend = TwinWith("cx_twin_th", (_, _, tm) => tm.TransparencyHint = 1);
+        ModelDef alphaBlend = TwinWith("cx_twin_alpha", (_, t, _) => t.Controllers = new[]
+            { new ControllerTrack { Type = Ctl.Alpha, Columns = 1, Times = new[] { 0f }, Values = new[] { 0.5f } } });
+        ModelDef fadeDiff = TwinWith("cx_twin_fade", (_, _, tm) => tm.TileFade = 1);
+        ModelDef additive = TwinWith("cx_twin_add", (_, _, tm) => tm.RenderHint = "additive");
+        ModelDef water = TwinWith("cx_twin_water", (_, _, tm) => tm.RenderHint = "water");
+        ModelDef animLater = TwinWith("cx_twin_anim", (m, _, _) => m.Anims = AnimFor($"{m.Name}_2"));
+        ModelDef animEarlier = TwinWith("cx_twin_anim1", (m, _, _) => m.Anims = AnimFor($"{m.Name}_1"));
+        ModelDef dangly = TwinWith("cx_twin_dangly", (_, _, _) => { }, laterKind: NodeKind.Dangly);
+
+        if (DrawRecipe.TwinShadowed(hintBlend, 1) || DrawRecipe.TwinShadowed(alphaBlend, 1)
+            || DrawRecipe.TwinShadowed(fadeDiff, 1) || DrawRecipe.TwinShadowed(additive, 1)
+            || DrawRecipe.TwinShadowed(water, 1) || DrawRecipe.TwinShadowed(animLater, 1)
+            || DrawRecipe.TwinShadowed(animEarlier, 1) || DrawRecipe.TwinShadowed(dangly, 1))
+            return false;
+
+        Func<string, byte[]?>? savedBytes = MtrDef.Bytes;
+        MtrDef.Forget();
+        try
+        {
+            MtrDef.Bytes = n => n == "cx_twin_mtr" ? Encoding.ASCII.GetBytes("transparency 1\n") : null;
+            ModelDef mtrBlend = TwinWith("cx_twin_mtrblend", (_, _, tm) => tm.MaterialName = "cx_twin_mtr");
+            if (DrawRecipe.TwinShadowed(mtrBlend, 1)) return false;
+        }
+        finally
+        {
+            MtrDef.Bytes = savedBytes;
+            MtrDef.Forget();
+        }
+        return true;
     }
 
     private static bool InstanceTree()

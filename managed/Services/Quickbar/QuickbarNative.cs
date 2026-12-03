@@ -8,7 +8,7 @@ using CX.Ui;
 namespace CX.Services.Quickbar;
 
 /// <summary>What one engine quick button shows, read for the CX bar each frame.</summary>
-internal readonly record struct QuickSlot(byte Type, uint Item, uint Item2, bool Disabled, int Outline, string Icon, string Count);
+internal readonly record struct QuickSlot(byte Type, uint Item, uint Item2, int Param, bool Disabled, int Outline, string Icon, string Count);
 
 /// <summary>
 /// The engine side of the CX quickbar. The engine's <c>CPanelQuickBar</c> stays alive off-screen and keeps doing all of
@@ -28,10 +28,19 @@ internal static unsafe partial class QuickbarNative
         public bool Catching;
         /// <summary>Every setter a slot swap calls resolved; off, the bar works and its buttons stay put.</summary>
         public bool SwapReady;
+        /// <summary>Item cast-spell background icon layout and symbols resolved; off, item slots draw the item alone.</summary>
+        public bool ItemBgReady;
         public string Caught = "";
         /// <summary>The count label's text as its lines spell it (<see cref="CountRaw"/>) and as the bar shows it.</summary>
         public readonly string[] Icon = new string[Buttons], CountRaw = new string[Buttons], Count = new string[Buttons];
-        public QuickbarNativeState() { Array.Fill(Icon, ""); Array.Fill(CountRaw, ""); Array.Fill(Count, ""); }
+        /// <summary>Per-button cached <c>iprp_spells.2da</c> lookup: table pointer, property subtype (-1 empty), resolved spell id.</summary>
+        public readonly IntPtr[] SpellTable = new IntPtr[Buttons];
+        public readonly int[] SpellSubType = new int[Buttons], SpellId = new int[Buttons];
+        public QuickbarNativeState()
+        {
+            Array.Fill(Icon, ""); Array.Fill(CountRaw, ""); Array.Fill(Count, "");
+            Array.Fill(SpellSubType, -1); Array.Fill(SpellId, -1);
+        }
     }
 
     private static QuickbarNativeState _s = new();
@@ -45,8 +54,14 @@ internal static unsafe partial class QuickbarNative
     private const uint FlagDisabled = 1;
     /// <summary><see cref="QuickSlot.Type"/> of an item button (<c>HandleLeftButton</c>'s case 1).</summary>
     internal const byte TypeItem = 1;
+    /// <summary>Item property type id for Cast Spell (<c>ITEM_PROPERTY_CAST_SPELL</c>).</summary>
+    private const ushort PropertyCastSpell = 15;
+    /// <summary>Sentinel byte/low-byte for no assigned property index or no sub-radial spell index (<c>0xff</c>).</summary>
+    private const int NoProperty = 255;
+    private const byte NoSubRadial = 255;
     /// <summary><see cref="QuickSlot.Outline"/>: none, an equipped item, an active mode.</summary>
     internal const int OutlineNone = 0, OutlineEquip = 1, OutlineMode = 2;
+    private static readonly IntPtr RulesSym = Native.Sym(SymbolMap.Rules);
     private static ReadOnlySpan<byte> AnimEquip => "qbEquip\0"u8;
     private static ReadOnlySpan<byte> AnimMode => "qbMode\0"u8;
 
@@ -66,6 +81,12 @@ internal static unsafe partial class QuickbarNative
             SymbolMap.QuickbarSetModeToggle, SymbolMap.QuickbarSetQuickChat, SymbolMap.QuickbarSetCancelPoly, SymbolMap.QuickbarSetFamiliar,
             SymbolMap.QuickbarSetExamine, SymbolMap.QuickbarSetBarter, SymbolMap.QuickbarSetRollDie, SymbolMap.QuickbarSetAssociate,
             SymbolMap.QuickButtonSetSpell, SymbolMap.QuickButtonSetSla);
+        _s.ItemBgReady = SymbolMap.Require(log, "CX quickbar item spell background",
+                                           SymbolMap.Rules, SymbolMap.GetGameObject, SymbolMap.C2DAGetINTEntry,
+                                           SymbolMap.ExoStringInit, SymbolMap.ExoStringDtor)
+                      && EngineLayout.Require(log, "CX quickbar item spell background",
+                                              "CNWRules", "CTwoDimArrays", "CNWCItem", "CNWItemProperty",
+                                              "CNWSpellArray", "CNWSpell", "CGameObject");
         _s.Click = hooks.InstallQuickbarClickButton(&OnClick);
         _s.Hit = hooks.ChainGuiObjectHitCheck(&OnHit, HitPriority);
         _s.Show = hooks.ChainGuiManShowTooltipText(&OnShowTip, ShowPriority);
@@ -169,6 +190,16 @@ internal static unsafe partial class QuickbarNative
         return off < 0 || off % stride != 0 || off / stride >= Buttons ? -1 : (int)(off / stride);
     }
 
+    internal static bool HasItem(uint oid) => oid != 0 && oid != Inventory.InventoryModel.Invalid;
+
+    /// <summary>Reset per-button cached <c>iprp_spells.2da</c> lookups when leaving a module.</summary>
+    internal static void ClearSpellCache()
+    {
+        Array.Clear(_s.SpellTable);
+        Array.Fill(_s.SpellSubType, -1);
+        Array.Fill(_s.SpellId, -1);
+    }
+
     /// <summary>Button <paramref name="b"/> of <paramref name="panel"/> as it stands. The game thread, inside the present; allocates
     /// only when the button's icon or count changed since the last read.</summary>
     public static QuickSlot Read(IntPtr panel, int b)
@@ -178,20 +209,99 @@ internal static unsafe partial class QuickbarNative
         var qb = new CGuiQuickButton(p);
         IntPtr anim = new CGuiButton(p).NormalAnim;
         int outline = anim == IntPtr.Zero ? OutlineNone : NameIs(anim, AnimEquip) ? OutlineEquip : NameIs(anim, AnimMode) ? OutlineMode : OutlineNone;
-        return new QuickSlot(qb.Type, qb.ItemOid, qb.ItemOid2, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, Icon(qb, b), Count(qb, b));
+        byte type = qb.Type;
+        uint item = qb.ItemOid, item2 = qb.ItemOid2;
+        int param = qb.Param;
+        string icon = type == TypeItem ? ItemSpellIcon(item, item2, param, b) : DecodeIcon(qb.Icon, b);
+        return new QuickSlot(type, item, item2, param, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, icon, Count(qb, b));
     }
 
-    /// <summary>Button <paramref name="b"/>'s icon name, lower-case: the string last decoded while the button's own resref still
-    /// spells it, a new one only when the resref changed.</summary>
-    private static string Icon(CGuiQuickButton qb, int b)
+    /// <summary>Button <paramref name="b"/>'s icon name, lower-case: the string last decoded while <paramref name="raw"/>
+    /// still spells it, a new one only when the resref changed.</summary>
+    internal static string DecodeIcon(ReadOnlySpan<byte> raw, int b)
     {
-        ReadOnlySpan<byte> raw = qb.Icon;
         int n = raw.IndexOf((byte)0);
         if (n >= 0) raw = raw[..n];
+        if (raw.IsEmpty) return "";
         if (Ascii.EqualsIgnoreCase(raw, _s.Icon[b])) return _s.Icon[b];
         Span<char> name = stackalloc char[ResRef.Chars];
         Ascii.ToLower(raw, name, out int w);
         return _s.Icon[b] = new string(name[..w]);
+    }
+
+    /// <summary>Base item types for which vanilla <c>SetButtonItem</c> suppresses the spell background icon (bits in <c>0x80000004000021</c> from base 49, including spell scrolls at 75).</summary>
+    internal static bool SuppressesSpellBackground(int baseItem) => baseItem is 49 or 54 or 75 or 104;
+
+    /// <summary>Unpack an assigned cast-spell property subtype and optional sub-radial index from an item quickbutton's <c>param</c>.</summary>
+    internal static bool TryReadCastSpellProp(CNWCItem item, int param, out ushort subType, out byte subRadial)
+    {
+        subType = 0; subRadial = NoSubRadial;
+        if (item.IsNull || SuppressesSpellBackground(item.BaseItem)) return false;
+        int propIndex = param & NoProperty;
+        if (propIndex == NoProperty) return false;
+        int count = item.ActivePropertyCount;
+        CNWItemProperty props = item.ActiveProperties;
+        if (props.IsNull || propIndex >= count) return false;
+        CNWItemProperty prop = props[propIndex];
+        if (prop.PropertyName != PropertyCastSpell) return false;
+        subType = prop.SubType;
+        subRadial = (byte)((uint)param >> 16);
+        return true;
+    }
+
+    /// <summary>Per-button cached <c>iprp_spells.2da</c> subtype-&gt;spell id lookup; avoids per-frame native CExoString churn in steady state.</summary>
+    internal static int CachedSpellId(int b, IntPtr table, ushort subType, delegate*<IntPtr, ushort, int> lookup)
+    {
+        if (_s.SpellTable[b] == table && _s.SpellSubType[b] == subType) return _s.SpellId[b];
+        int id = lookup(table, subType);
+        _s.SpellTable[b] = table; _s.SpellSubType[b] = subType;
+        return _s.SpellId[b] = id;
+    }
+
+    private static int LookupItemPropSpellId(IntPtr table, ushort subType)
+    {
+        if (table == IntPtr.Zero || EngineFn.C2DAGetINTEntry == null || EngineFn.ExoStringInit == null || EngineFn.ExoStringDtor == null)
+            return -1;
+        ExoStringRec col = default;
+        ReadOnlySpan<byte> name = "SpellIndex\0"u8;
+        fixed (byte* p = name) EngineFn.ExoStringInit((IntPtr)(&col), p, uint.MaxValue);
+        int spellId = -1;
+        int found = EngineFn.C2DAGetINTEntry(table, subType, (IntPtr)(&col), &spellId);
+        EngineFn.ExoStringDtor((IntPtr)(&col));
+        return found != 0 ? spellId : -1;
+    }
+
+    /// <summary>Resolve a spell (and optional sub-radial variant) icon resref span, or empty when invalid.</summary>
+    internal static ReadOnlySpan<byte> SpellIconResRef(CNWSpellArray spells, int spellId, byte subRadial)
+    {
+        CNWSpell spell = spells.SpellAt(spellId);
+        if (spell.IsNull) return default;
+        if (subRadial != NoSubRadial && spell.SubRadialSpellCount != 0)
+        {
+            ReadOnlySpan<uint> subs = spell.SubRadialList;
+            if (subRadial >= subs.Length) return default;
+            spell = spells.SpellAt((int)subs[subRadial]);
+            if (spell.IsNull) return default;
+        }
+        return spell.IconResRef;
+    }
+
+    private static string ItemSpellIcon(uint itemOid, uint itemOid2, int param, int b)
+    {
+        if (!_s.ItemBgReady || !HasItem(itemOid) || HasItem(itemOid2) || (param & NoProperty) == NoProperty) return "";
+        IntPtr app = PlayerIdentity.App(), rulesPtr = RulesSym == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)RulesSym;
+        if (app == IntPtr.Zero || rulesPtr == IntPtr.Zero) return "";
+        IntPtr go = EngineFn.GetGameObject(app, itemOid);
+        if (go == IntPtr.Zero || new CGameObject(go).Type != GameObjItem) return "";
+        IntPtr itemPtr = new CGameObject(go).AsNWCItem();
+        if (itemPtr == IntPtr.Zero || !TryReadCastSpellProp(new CNWCItem(itemPtr), param, out ushort subType, out byte subRadial)) return "";
+        var rules = new CNWRules(rulesPtr);
+        CNWSpellArray spells = rules.SpellArray;
+        IntPtr arrays = rules.TwoDimArrays;
+        IntPtr table = arrays == IntPtr.Zero ? IntPtr.Zero : new CTwoDimArrays(arrays).ItemPropCastSpell;
+        if (spells.IsNull || table == IntPtr.Zero) return "";
+        int spellId = CachedSpellId(b, table, subType, &LookupItemPropSpellId);
+        return DecodeIcon(SpellIconResRef(spells, spellId, subRadial), b);
     }
 
     /// <summary>The most lines and bytes a line of a count label is read to: a count is a number or a mark, a command label a few words.</summary>

@@ -1,0 +1,1206 @@
+//! Pure-Rust Steam Audio host service (`SoundService`, `SoundStreams`, `SoundExit`, `SoundScene`).
+//!
+//! `libcxaudio` / OpenAL OS library loading and the two background worker loops (`cxa_sim_tick`,
+//! `cxa_bake_tick`) remain in the thin C# cold shell, while every engine hook, OpenAL shim,
+//! stream-crossfade swap, teardown parking, acoustic-scene gate, and knob push runs here.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU32, Ordering};
+
+use cx_core::frame_plan::PHASE_COUNT;
+use cx_core::sound_core::{
+    CATEGORY_TARGETS_DB, CxaConfig, CxaMeta, CxaStats, EMPTY_SECONDS, FADE_RAMP,
+    SCENE_SAMPLE_EVERY, STREAM_CH_BED, area_material, db_to_lin, device_hrtf,
+    device_layout, device_limiter, device_master, music_duck_level, rain_wet_scale, reverb_mode,
+    should_override_2d_loop, sound_scene_should_send, stream_channel, stream_should_crossfade,
+    voice_budget_bytes,
+};
+
+use crate::abi::VectorArg;
+use crate::clock;
+use crate::engine_gen::fns::{
+    SoundInitializeFn, SoundPlayOn2DVoiceFn, SoundPlayOn3DVoiceFn, SoundSetEnvironmentFn,
+    SoundShutDownFn, SoundSourceSetPositionFn, StreamFadeAndStopFn,
+};
+use crate::engine_gen::views::{
+    CExoSoundSourceInternal, CExoSoundStreamThread, CExoStreamingSoundSource, CNWCAmbientSound,
+    CNWCArea,
+};
+use crate::engine_gen::SymId;
+use crate::knobs::KnobRef;
+use crate::service::{HostContext, RustService};
+use crate::sync::SpinMutex;
+
+const REQUIRED_BOOT_SYMS: [SymId; 2] = [SymId::SoundShutDown, SymId::ExoSoundStreamThread];
+const REQUIRED_BOOT_CLASSES: [&str; 1] = ["CExoSoundStreamThread"];
+
+const REQUIRED_SOUND_SYMS: [SymId; 13] = [
+    SymId::SoundPlayOn3DVoice,
+    SymId::SoundPlayOn2DVoice,
+    SymId::SoundSourceSetPosition,
+    SymId::SoundSetEnvironment,
+    SymId::SoundInitialize,
+    SymId::StreamFadeAndStop,
+    SymId::StreamCtor,
+    SymId::StreamReset,
+    SymId::StreamStartFade,
+    SymId::StreamIsPlaying,
+    SymId::StreamStop,
+    SymId::StreamGetVolume,
+    SymId::StreamSetLooping,
+];
+
+const REQUIRED_SOUND_CLASSES: [&str; 5] = [
+    "CExoSoundSourceInternal",
+    "C3DVoice",
+    "C2DVoice",
+    "CNWCAmbientSound",
+    "CExoStreamingSoundSource",
+];
+
+const POST_PRESENT_PHASE: usize = PHASE_COUNT - 1;
+const STREAM_THREAD_CYCLE_MS: u32 = 20;
+
+/// C function pointer table into `native/cxaudio.cpp` supplied by managed `SoundCore`, keeping
+/// `libcxrs` free of a direct `libcxaudio` link dependency (for JIT selfchecks and standalone tests).
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct CxAudioApi {
+    pub shim: Option<unsafe extern "C" fn(which: i32) -> isize>,
+    pub set_original: Option<unsafe extern "C" fn(which: i32, fn_ptr: isize)>,
+    pub config: Option<unsafe extern "C" fn(cfg: *const CxaConfig)>,
+    pub device: Option<unsafe extern "C" fn(hrtf: i32, limiter: i32, master: f32, channels: i32)>,
+    pub test_tone: Option<unsafe extern "C" fn() -> i32>,
+    pub music: Option<unsafe extern "C" fn(level: f32)>,
+    pub rain: Option<unsafe extern "C" fn(wet: f32)>,
+    pub al_live: Option<unsafe extern "C" fn() -> i32>,
+    pub shutdown: Option<unsafe extern "C" fn() -> i32>,
+    pub resampler: Option<unsafe extern "C" fn(name: *const u8) -> i32>,
+    pub attach: Option<unsafe extern "C" fn()>,
+    pub begin3d: Option<unsafe extern "C" fn(meta: *const CxaMeta)>,
+    pub end3d: Option<unsafe extern "C" fn()>,
+    pub move_src: Option<unsafe extern "C" fn(src: u32, x: f32, y: f32, z: f32)>,
+    pub environment: Option<unsafe extern "C" fn(row: i32)>,
+    pub preset_row: Option<unsafe extern "C" fn(label: *const u8) -> i32>,
+    pub scene: Option<
+        unsafe extern "C" fn(
+            verts: *const f32,
+            nv: i32,
+            tris: *const i32,
+            nt: i32,
+            bake: i32,
+            material: i32,
+        ) -> i32,
+    >,
+    pub stats: Option<unsafe extern "C" fn(s: *mut CxaStats)>,
+    pub error: Option<unsafe extern "C" fn(buf: *mut u8, len: i32) -> i32>,
+    pub describe: Option<unsafe extern "C" fn(buf: *mut u8, len: i32) -> i32>,
+    pub render_priority: Option<unsafe extern "C" fn(buf: *mut u8, len: i32) -> i32>,
+    pub ready: Option<unsafe extern "C" fn() -> i32>,
+}
+
+/// Cold managed callbacks for UI notices and Alloy static-scene gather/rain state.
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SoundHostCallbacks {
+    pub notice: Option<unsafe extern "C" fn(sink_only: u8, msg: *const u8, len: usize) -> u8>,
+    pub static_slot_count: Option<unsafe extern "C" fn() -> i32>,
+    pub gather_and_send_scene: Option<unsafe extern "C" fn(first: u8, mat: i32, slots: i32)>,
+    pub rain_density: Option<unsafe extern "C" fn() -> f32>,
+}
+
+// ---- Sound knobs ----
+static K_ENABLED: KnobRef = KnobRef::new(b"sound.enabled");
+static K_OUTPUT: KnobRef = KnobRef::new(b"sound.output");
+static K_LAYOUT: KnobRef = KnobRef::new(b"sound.layout");
+static K_OCCLUSION: KnobRef = KnobRef::new(b"sound.occlusion");
+static K_REVERB: KnobRef = KnobRef::new(b"sound.reverb");
+static K_REVERB_DB: KnobRef = KnobRef::new(b"sound.reverblevel");
+static K_RAIN_DB: KnobRef = KnobRef::new(b"sound.rainreverb");
+static K_PATHING: KnobRef = KnobRef::new(b"sound.pathing");
+static K_CURVE: KnobRef = KnobRef::new(b"sound.curve");
+static K_AIR: KnobRef = KnobRef::new(b"sound.air");
+static K_PLACE_LOOPS: KnobRef = KnobRef::new(b"sound.placeloops");
+static K_FIX3D: KnobRef = KnobRef::new(b"sound.level3d");
+static K_PITCH_VAR: KnobRef = KnobRef::new(b"sound.pitchvariance");
+static K_RANDOM_START: KnobRef = KnobRef::new(b"sound.randomstart");
+static K_DETUNE: KnobRef = KnobRef::new(b"sound.detune");
+static K_DRIFT_DB: KnobRef = KnobRef::new(b"sound.drift");
+static K_DUP_CAP: KnobRef = KnobRef::new(b"sound.copies");
+static K_NORMALIZE: KnobRef = KnobRef::new(b"sound.normalize");
+static K_SHELF_DB: KnobRef = KnobRef::new(b"sound.ambienttreble");
+static K_DUCK_DB: KnobRef = KnobRef::new(b"sound.duck");
+static K_CROSSFADE: KnobRef = KnobRef::new(b"sound.crossfade");
+static K_AMBIENT: KnobRef = KnobRef::new(b"sound.ambient");
+static K_FOOTSTEPS: KnobRef = KnobRef::new(b"sound.footsteps");
+static K_COMBAT: KnobRef = KnobRef::new(b"sound.combat");
+static K_SPELLS: KnobRef = KnobRef::new(b"sound.spells");
+static K_VOICES: KnobRef = KnobRef::new(b"sound.voices");
+static K_OTHER: KnobRef = KnobRef::new(b"sound.other");
+static K_MASTER: KnobRef = KnobRef::new(b"sound.master");
+static K_COMPRESSOR: KnobRef = KnobRef::new(b"sound.compressor");
+static K_LIMITER: KnobRef = KnobRef::new(b"sound.limiter");
+static K_RAYS: KnobRef = KnobRef::new(b"sound.rays");
+static K_BOUNCES: KnobRef = KnobRef::new(b"sound.bounces");
+static K_DURATION: KnobRef = KnobRef::new(b"sound.duration");
+static K_ORDER: KnobRef = KnobRef::new(b"sound.order");
+static K_ROLLOFF: KnobRef = KnobRef::new(b"sound.rolloff");
+static K_TAPER: KnobRef = KnobRef::new(b"sound.fade");
+static K_VOICES_3D: KnobRef = KnobRef::new(b"sound.voices3d");
+static K_VOICES_2D: KnobRef = KnobRef::new(b"sound.voices2d");
+
+struct SoundRuntimeState {
+    api: CxAudioApi,
+    cbs: SoundHostCallbacks,
+    pending_failure: Option<String>,
+    resampler_cstr: Vec<u8>,
+    // SoundScene cold tracking:
+    scene_area: isize,
+    scene_area_id: u32,
+    scene_frame: u32,
+    scene_count: i32,
+    scene_sent: i32,
+    scene_changed_at: i64,
+    scene_sent_at: i64,
+    scene_entered_at: i64,
+    scene_said_empty: bool,
+    scene_was_off: bool,
+}
+
+impl SoundRuntimeState {
+    const fn new() -> Self {
+        Self {
+            api: CxAudioApi {
+                shim: None,
+                set_original: None,
+                config: None,
+                device: None,
+                test_tone: None,
+                music: None,
+                rain: None,
+                al_live: None,
+                shutdown: None,
+                resampler: None,
+                attach: None,
+                begin3d: None,
+                end3d: None,
+                move_src: None,
+                environment: None,
+                preset_row: None,
+                scene: None,
+                stats: None,
+                error: None,
+                describe: None,
+                render_priority: None,
+                ready: None,
+            },
+            cbs: SoundHostCallbacks {
+                notice: None,
+                static_slot_count: None,
+                gather_and_send_scene: None,
+                rain_density: None,
+            },
+            pending_failure: None,
+            resampler_cstr: Vec::new(),
+            scene_area: 0,
+            scene_area_id: 0,
+            scene_frame: 0,
+            scene_count: 0,
+            scene_sent: 0,
+            scene_changed_at: 0,
+            scene_sent_at: 0,
+            scene_entered_at: 0,
+            scene_said_empty: false,
+            scene_was_off: false,
+        }
+    }
+}
+
+static STATE: SpinMutex<SoundRuntimeState> = SpinMutex::new(SoundRuntimeState::new());
+
+static ARMED: AtomicBool = AtomicBool::new(false);
+static DESCRIBED: AtomicBool = AtomicBool::new(false);
+static RESAMPLER_PUSHED: AtomicBool = AtomicBool::new(false);
+static SAID_REFUSED: AtomicBool = AtomicBool::new(false);
+
+static ROW_INTERIOR: AtomicI32 = AtomicI32::new(-1);
+static ROW_EXTERIOR: AtomicI32 = AtomicI32::new(-1);
+static LAST_ENV: AtomicI32 = AtomicI32::new(-1);
+static RAIN_WET_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static STATS_AT_TICKS: AtomicI64 = AtomicI64::new(0);
+
+static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static STREAM_THREAD_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+// Engine hook trampolines
+static PLAY_3D_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static PLAY_2D_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SET_POS_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SET_ENV_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static INIT_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SHUTDOWN_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static FADE_STOP_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+// Fast-path cached fn pointers mirrored from CxAudioApi on boot
+static CXA_BEGIN3D: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_END3D: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_MOVE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_AL_LIVE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_ENV: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_MUSIC: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_RAIN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_ATTACH: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_READY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+// SoundStreams spare handles (`CExoStreamingSoundSource` wrappers, process-lifetime)
+static STREAM_SPARE: [AtomicIsize; 2] = [AtomicIsize::new(0), AtomicIsize::new(0)];
+static STREAM_PARKED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+#[inline]
+fn cache_hot_api(api: &CxAudioApi) {
+    super::store_opt_fn(&CXA_BEGIN3D, api.begin3d);
+    super::store_opt_fn(&CXA_END3D, api.end3d);
+    super::store_opt_fn(&CXA_MOVE, api.move_src);
+    super::store_opt_fn(&CXA_AL_LIVE, api.al_live);
+    super::store_opt_fn(&CXA_ENV, api.environment);
+    super::store_opt_fn(&CXA_MUSIC, api.music);
+    super::store_opt_fn(&CXA_RAIN, api.rain);
+    super::store_opt_fn(&CXA_ATTACH, api.attach);
+    super::store_opt_fn(&CXA_READY, api.ready);
+}
+
+#[inline]
+fn cxa_al_live_now() -> i32 {
+    if let Some(f) = unsafe { super::read_trampoline::<unsafe extern "C" fn() -> i32>(&CXA_AL_LIVE) } {
+        unsafe { f() }
+    } else {
+        0
+    }
+}
+
+#[inline]
+fn cxa_ready_now() -> i32 {
+    if let Some(f) = unsafe { super::read_trampoline::<unsafe extern "C" fn() -> i32>(&CXA_READY) } {
+        unsafe { f() }
+    } else {
+        0
+    }
+}
+
+#[inline]
+unsafe fn current_area() -> CNWCArea {
+    let module = unsafe { super::live_module(&APP_MANAGER_SYM) };
+    if module.is_null() {
+        CNWCArea::new(0)
+    } else {
+        unsafe { module.current_area() }
+    }
+}
+
+#[inline]
+unsafe fn current_ambience() -> CNWCAmbientSound {
+    let area = unsafe { current_area() };
+    if area.is_null() {
+        CNWCAmbientSound::new(0)
+    } else {
+        unsafe { area.ambient_sound() }
+    }
+}
+
+fn show_notice(sink_only: bool, msg: &str) -> bool {
+    let cb = STATE.lock().cbs.notice;
+    if let Some(f) = cb {
+        unsafe { f(u8::from(sink_only), msg.as_ptr(), msg.len()) != 0 }
+    } else {
+        false
+    }
+}
+
+pub fn record_failure(why: &str) {
+    let full = format!("CX sound is off: {why}. The game plays its stock audio.");
+    ARMED.store(false, Ordering::Release);
+    let _ = show_notice(false, &full);
+    STATE.lock().pending_failure = Some(full);
+}
+
+// ---- Hot hooks (zero allocations) ----
+
+#[inline]
+unsafe fn meta_of(src: CExoSoundSourceInternal, is_2d: i32) -> CxaMeta {
+    let pos = unsafe { src.position() };
+    CxaMeta {
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        near: unsafe { src.near_dist() },
+        far: unsafe { src.far_dist() },
+        variance: unsafe { src.variance() },
+        group: i32::from(unsafe { src.group() }),
+        offset: unsafe { src.sample_offset() },
+        is_2d,
+    }
+}
+
+unsafe extern "C" fn on_play_3d(sound: isize, source: isize, voice: isize) {
+    if let Some(begin) =
+        unsafe { super::read_trampoline::<unsafe extern "C" fn(*const CxaMeta)>(&CXA_BEGIN3D) }
+    {
+        let meta = unsafe { meta_of(CExoSoundSourceInternal::new(source), 0) };
+        unsafe { begin(&meta) };
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<SoundPlayOn3DVoiceFn>(&PLAY_3D_ORIG) } {
+        unsafe { orig(sound, source, voice) };
+    }
+    if let Some(end) = unsafe { super::read_trampoline::<unsafe extern "C" fn()>(&CXA_END3D) } {
+        unsafe { end() };
+    }
+}
+
+unsafe extern "C" fn on_play_2d(sound: isize, source: isize, voice: isize) {
+    let src = CExoSoundSourceInternal::new(source);
+    let group = if src.is_null() {
+        0
+    } else {
+        unsafe { src.group() }
+    };
+    if !should_override_2d_loop(K_PLACE_LOOPS.bool_or(false), group) {
+        if let Some(orig) =
+            unsafe { super::read_trampoline::<SoundPlayOn2DVoiceFn>(&PLAY_2D_ORIG) }
+        {
+            unsafe { orig(sound, source, voice) };
+        }
+        return;
+    }
+    if let Some(begin) =
+        unsafe { super::read_trampoline::<unsafe extern "C" fn(*const CxaMeta)>(&CXA_BEGIN3D) }
+    {
+        let meta = unsafe { meta_of(src, 1) };
+        unsafe { begin(&meta) };
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<SoundPlayOn2DVoiceFn>(&PLAY_2D_ORIG) } {
+        unsafe { orig(sound, source, voice) };
+    }
+    if let Some(end) = unsafe { super::read_trampoline::<unsafe extern "C" fn()>(&CXA_END3D) } {
+        unsafe { end() };
+    }
+}
+
+unsafe extern "C" fn on_set_position(source: isize, pos: VectorArg) {
+    // Win64 passes `VectorArg` by pointer to caller stack which the callee can overwrite.
+    let p = unsafe { pos.value() };
+    let src = CExoSoundSourceInternal::new(source);
+    let v3 = unsafe { src.voice3d() };
+    let v2 = unsafe { src.voice2d() };
+    let al = if !v3.is_null() {
+        unsafe { v3.source() }
+    } else if !v2.is_null() {
+        unsafe { v2.source() }
+    } else {
+        0
+    };
+    if let Some(orig) = unsafe { super::read_trampoline::<SoundSourceSetPositionFn>(&SET_POS_ORIG) }
+    {
+        unsafe { orig(source, pos) };
+    }
+    if al != 0
+        && let Some(mv) = unsafe {
+            super::read_trampoline::<unsafe extern "C" fn(u32, f32, f32, f32)>(&CXA_MOVE)
+        }
+    {
+        unsafe { mv(al, p.x, p.y, p.z) };
+    }
+}
+
+unsafe extern "C" fn on_set_environment(sound: isize, row: u8) {
+    if let Some(orig) = unsafe { super::read_trampoline::<SoundSetEnvironmentFn>(&SET_ENV_ORIG) } {
+        unsafe { orig(sound, row) };
+    }
+    let mut r = i32::from(row);
+    if r == 0 {
+        let area = unsafe { current_area() };
+        let interior = !area.is_null() && (unsafe { area.flags() } & 1) != 0;
+        r = if interior {
+            ROW_INTERIOR.load(Ordering::Acquire)
+        } else {
+            ROW_EXTERIOR.load(Ordering::Acquire)
+        };
+    }
+    let prev = LAST_ENV.swap(i32::from(row), Ordering::AcqRel);
+    let changed = (prev > 0) != (row > 0);
+    if let Some(env_fn) =
+        unsafe { super::read_trampoline::<unsafe extern "C" fn(i32)>(&CXA_ENV) }
+    {
+        unsafe { env_fn(r) };
+    }
+    if changed {
+        push();
+    }
+}
+
+unsafe extern "C" fn on_initialize(sound: isize, provider: isize, mut n2d: u8, mut n3d: u8) -> i32 {
+    if K_ENABLED.boot_bool_or(true) {
+        (n2d, n3d) = voice_budget_bytes(
+            true,
+            K_VOICES_2D.boot_i32_or(24),
+            K_VOICES_3D.boot_i32_or(32),
+            n2d,
+            n3d,
+        );
+    }
+    crate::log::global_info(&format!(
+        "sound: the engine's voice budget -- {n2d} interface + {n3d} positional"
+    ));
+    if let Some(orig) = unsafe { super::read_trampoline::<SoundInitializeFn>(&INIT_ORIG) } {
+        unsafe { orig(sound, provider, n2d, n3d) }
+    } else {
+        0
+    }
+}
+
+// ---- SoundStreams (`SymId::StreamFadeAndStop` + `Park` + `Tick`) ----
+
+fn ensure_spare(ch: usize) -> isize {
+    let cur = STREAM_SPARE[ch].load(Ordering::Acquire);
+    let ptr = if cur == 0 {
+        let block = alloc::boxed::Box::into_raw(alloc::boxed::Box::new([0u64; 2])) as isize;
+        match STREAM_SPARE[ch].compare_exchange(0, block, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => {
+                unsafe { CExoStreamingSoundSource::new(block).stream_ctor(0) };
+                block
+            }
+            Err(existing) => {
+                unsafe { drop(alloc::boxed::Box::from_raw(block as *mut [u64; 2])) };
+                existing
+            }
+        }
+    } else {
+        cur
+    };
+    if unsafe { CExoStreamingSoundSource::new(ptr).internal() } != 0 {
+        ptr
+    } else {
+        0
+    }
+}
+
+unsafe extern "C" fn on_fade_and_stop(handle: isize, ms: u32) {
+    let enabled = K_ENABLED.bool_or(true);
+    let crossfade = K_CROSSFADE.bool_or(true);
+    let src = CExoStreamingSoundSource::new(handle);
+    let (ch, spare_ptr) = if ms != 0 && enabled && crossfade {
+        let amb = unsafe { current_ambience() };
+        let (music_ptr, bed_ptr, amb_null, truncated) = if amb.is_null() {
+            (0, 0, true, 0)
+        } else {
+            (
+                unsafe { amb.music().ptr as usize },
+                unsafe { amb.ambient().ptr as usize },
+                false,
+                unsafe { amb.truncated() },
+            )
+        };
+        let ch = stream_channel(handle as usize, music_ptr, bed_ptr, amb_null, truncated);
+        let al_live = ch >= 0 && cxa_al_live_now() != 0;
+        let spare = if stream_should_crossfade(ms, enabled, crossfade, al_live, ch)
+            && unsafe { src.stream_is_playing() }.unwrap_or(0) != 0
+        {
+            ensure_spare(ch as usize)
+        } else {
+            0
+        };
+        (ch, spare)
+    } else {
+        (-1, 0)
+    };
+    if spare_ptr == 0 {
+        if let Some(orig) = unsafe { super::read_trampoline::<StreamFadeAndStopFn>(&FADE_STOP_ORIG) }
+        {
+            unsafe { orig(handle, ms) };
+        }
+        return;
+    }
+
+    let spare = CExoStreamingSoundSource::new(spare_ptr);
+    if unsafe { spare.stream_is_playing() }.unwrap_or(0) != 0 {
+        unsafe { spare.stream_stop() };
+    }
+    let vol = unsafe { src.stream_get_volume() }.unwrap_or(0);
+    let spare_int = unsafe { spare.internal() };
+    let src_int = unsafe { src.internal() };
+    unsafe {
+        spare.set_internal(src_int);
+        src.set_internal(spare_int);
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<StreamFadeAndStopFn>(&FADE_STOP_ORIG) } {
+        unsafe { orig(spare.ptr, ms) };
+    }
+    STREAM_PARKED[ch as usize].store(true, Ordering::Release);
+    unsafe {
+        src.stream_set_looping(i32::from(ch == STREAM_CH_BED));
+        src.stream_start_fade(FADE_RAMP, ms, 0, vol);
+    }
+}
+
+fn park_streams(made: &mut i32) -> i32 {
+    *made = 0;
+    let mut parked = 0i32;
+    if crate::engine_gen::fns::stream_stop().is_none() {
+        return 0;
+    }
+    for ch in 0..2usize {
+        let sp = STREAM_SPARE[ch].load(Ordering::Acquire);
+        if sp == 0 {
+            continue;
+        }
+        *made += 1;
+        STREAM_PARKED[ch].store(false, Ordering::Release);
+        let src = CExoStreamingSoundSource::new(sp);
+        if unsafe { src.internal() } == 0 {
+            continue;
+        }
+        unsafe { src.stream_stop() };
+        parked += 1;
+    }
+    parked
+}
+
+fn tick_streams() {
+    if cxa_al_live_now() == 0 {
+        return;
+    }
+    for ch in 0..2usize {
+        if STREAM_PARKED[ch].load(Ordering::Acquire) {
+            let sp = STREAM_SPARE[ch].load(Ordering::Acquire);
+            if sp != 0 {
+                let src = CExoStreamingSoundSource::new(sp);
+                if unsafe { src.stream_is_playing() }.unwrap_or(0) == 0 {
+                    unsafe { src.stream_reset(0) };
+                    STREAM_PARKED[ch].store(false, Ordering::Release);
+                }
+            }
+        }
+    }
+    let amb = unsafe { current_ambience() };
+    let music = if amb.is_null() {
+        CExoStreamingSoundSource::new(0)
+    } else {
+        unsafe { amb.music() }
+    };
+    let is_playing = if music.is_null() {
+        0
+    } else {
+        unsafe { music.stream_is_playing() }.unwrap_or(0)
+    };
+    let vol = if music.is_null() || is_playing == 0 {
+        0
+    } else {
+        unsafe { music.stream_get_volume() }.unwrap_or(0)
+    };
+    let level = music_duck_level(music.is_null(), is_playing, vol);
+    if let Some(f) = unsafe { super::read_trampoline::<unsafe extern "C" fn(f32)>(&CXA_MUSIC) } {
+        unsafe { f(level) };
+    }
+}
+
+// ---- SoundExit (`SymId::SoundShutDown`) ----
+
+unsafe extern "C" fn on_shut_down(sound: isize) {
+    let live = cxa_al_live_now();
+    let mut made = 0i32;
+    let parked = park_streams(&mut made);
+    let mut flag = -1i32;
+    let st_sym = STREAM_THREAD_SYM.load(Ordering::Acquire) as isize;
+    if st_sym != 0 {
+        let th = CExoSoundStreamThread::new(st_sym);
+        unsafe { th.set_stop(1) };
+        crate::platform::sleep_ms(STREAM_THREAD_CYCLE_MS);
+        flag = unsafe { th.stop() };
+    }
+    let shutdown_fn = STATE.lock().api.shutdown;
+    let idle = if let Some(f) = shutdown_fn {
+        unsafe { f() }
+    } else {
+        0
+    };
+    crate::log::global_always(&format!(
+        "sound: engine sound teardown -- AL live={live}, stream-thread stop flag={flag}, CX spares parked={parked}/{made}; parking CX audio and the engine's stream thread (CX audio threads out of the core: {idle})"
+    ));
+    if let Some(orig) = unsafe { super::read_trampoline::<SoundShutDownFn>(&SHUTDOWN_ORIG) } {
+        unsafe { orig(sound) };
+    }
+}
+
+// ---- Knob pushes ----
+
+pub fn push() {
+    if !ARMED.load(Ordering::Acquire) {
+        return;
+    }
+    let cfg_fn = STATE.lock().api.config;
+    let Some(f) = cfg_fn else {
+        return;
+    };
+    let output_boot = K_OUTPUT.boot_i32_or(0);
+    let env_row = LAST_ENV.load(Ordering::Acquire);
+    let cfg = CxaConfig {
+        enabled: i32::from(K_ENABLED.bool_or(true)),
+        binaural: cx_core::sound_core::binaural_mode(output_boot),
+        occlusion: K_OCCLUSION.i32_or(2),
+        reflections: reverb_mode(K_REVERB.i32_or(1), env_row),
+        pathing: i32::from(K_PATHING.bool_or(false)),
+        rays: K_RAYS.i32_or(1024),
+        bounces: K_BOUNCES.i32_or(16),
+        order: K_ORDER.boot_i32_or(1),
+        duration: K_DURATION.f32_or(1.0),
+        reverb_gain: db_to_lin(K_REVERB_DB.f32_or(0.0)),
+        air_scale: K_AIR.f32_or(2.0),
+        curve: K_CURVE.i32_or(1),
+        rolloff: K_ROLLOFF.f32_or(1.0),
+        taper: K_TAPER.f32_or(0.75),
+        pitch_variance: i32::from(K_PITCH_VAR.bool_or(true)),
+        detune: K_DETUNE.f32_or(0.03),
+        random_start: i32::from(K_RANDOM_START.bool_or(true)),
+        drift_db: K_DRIFT_DB.f32_or(1.5),
+        normalize: K_NORMALIZE.f32_or(0.5),
+        cat_gain_db: [
+            K_AMBIENT.f32_or(0.0),
+            K_FOOTSTEPS.f32_or(0.0),
+            K_COMBAT.f32_or(0.0),
+            K_SPELLS.f32_or(0.0),
+            K_VOICES.f32_or(0.0),
+            K_OTHER.f32_or(0.0),
+        ],
+        cat_target_db: CATEGORY_TARGETS_DB,
+        dup_cap: K_DUP_CAP.i32_or(2),
+        shelf_db: K_SHELF_DB.f32_or(-3.0),
+        duck_db: K_DUCK_DB.f32_or(-4.0),
+        fix_3d: i32::from(K_FIX3D.bool_or(true)),
+        compressor: i32::from(K_COMPRESSOR.bool_or(true)),
+    };
+    unsafe { f(&cfg) };
+}
+
+pub fn push_device() {
+    if !ARMED.load(Ordering::Acquire) {
+        return;
+    }
+    let dev_fn = STATE.lock().api.device;
+    let Some(f) = dev_fn else {
+        return;
+    };
+    let on = K_ENABLED.bool_or(true);
+    let output_boot = K_OUTPUT.boot_i32_or(0);
+    let layout_boot = K_LAYOUT.boot_i32_or(0);
+    let limiter = K_LIMITER.bool_or(true);
+    let master = K_MASTER.f32_or(1.0);
+    unsafe {
+        f(
+            device_hrtf(on, output_boot),
+            device_limiter(on, limiter),
+            device_master(on, master),
+            device_layout(on, output_boot, layout_boot),
+        );
+    }
+}
+
+pub fn set_resampler(name: &[u8]) {
+    let mut g = STATE.lock();
+    g.resampler_cstr.clear();
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    g.resampler_cstr.extend_from_slice(&name[..end]);
+    g.resampler_cstr.push(0);
+    drop(g);
+    push_resampler_current();
+}
+
+pub fn push_resampler_current() {
+    if !ARMED.load(Ordering::Acquire) || cxa_ready_now() == 0 {
+        return;
+    }
+    let enabled = K_ENABLED.bool_or(true);
+    let (resamp_fn, name_cstr) = {
+        let g = STATE.lock();
+        let name = if enabled && !g.resampler_cstr.is_empty() {
+            g.resampler_cstr.clone()
+        } else {
+            alloc::vec![0u8]
+        };
+        (g.api.resampler, name)
+    };
+    let Some(f) = resamp_fn else {
+        return;
+    };
+    let r = unsafe { f(name_cstr.as_ptr()) };
+    if r == -2 {
+        let len = name_cstr.len().saturating_sub(1);
+        let label = core::str::from_utf8(&name_cstr[..len]).unwrap_or("");
+        crate::log::global_always(&format!(
+            "sound: this OpenAL offers no resampler named '{label}' -- its default stays"
+        ));
+    }
+    RESAMPLER_PUSHED.store(true, Ordering::Release);
+}
+
+pub fn master() {
+    push();
+    push_device();
+    push_resampler_current();
+}
+
+pub fn test_tone() -> bool {
+    if !ARMED.load(Ordering::Acquire) {
+        let _ = show_notice(
+            false,
+            "CX sound: the speaker test needs CX sound on and the game's audio running",
+        );
+        return false;
+    }
+    let f = STATE.lock().api.test_tone;
+    let ok = f.map(|cb| unsafe { cb() != 0 }).unwrap_or(false);
+    if !ok {
+        let _ = show_notice(
+            false,
+            "CX sound: the speaker test needs CX sound on and the game's audio running",
+        );
+        false
+    } else {
+        let _ = show_notice(
+            false,
+            "CX sound: speaker test -- ahead, right, behind, left",
+        );
+        true
+    }
+}
+
+// ---- Per-frame tick (PostPresent, priority 40) ----
+
+fn push_rain() {
+    let density_fn = STATE.lock().cbs.rain_density;
+    let d = density_fn.map(|f| unsafe { f() }).unwrap_or(0.0);
+    let wet = rain_wet_scale(K_RAIN_DB.f32_or(-9.0), d);
+    let prev = f32::from_bits(RAIN_WET_BITS.load(Ordering::Acquire));
+    if (wet - prev).abs() < 0.01 || cxa_al_live_now() == 0 {
+        return;
+    }
+    RAIN_WET_BITS.store(wet.to_bits(), Ordering::Release);
+    if let Some(f) = unsafe { super::read_trampoline::<unsafe extern "C" fn(f32)>(&CXA_RAIN) } {
+        unsafe { f(wet) };
+    }
+}
+
+fn tick_scene() {
+    let now = clock::monotonic_ticks();
+    let freq = clock::tick_frequency().max(1) as f64;
+    if !K_ENABLED.bool_or(true) {
+        STATE.lock().scene_was_off = true;
+        return;
+    }
+    let (slot_cb, gather_cb, scene_fn, should_step) = {
+        let mut st = STATE.lock();
+        if st.scene_was_off {
+            st.scene_was_off = false;
+            st.scene_sent = 0;
+            st.scene_changed_at = now;
+        }
+        st.scene_frame = st.scene_frame.wrapping_add(1);
+        let step = st.scene_frame % SCENE_SAMPLE_EVERY == 0;
+        (
+            st.cbs.static_slot_count,
+            st.cbs.gather_and_send_scene,
+            st.api.scene,
+            step,
+        )
+    };
+    if !should_step {
+        return;
+    }
+
+    let area = unsafe { current_area() };
+    let area_id = if area.is_null() {
+        0
+    } else {
+        unsafe { area.id() }
+    };
+    let area_changed = {
+        let mut st = STATE.lock();
+        if area.ptr != st.scene_area || (!area.is_null() && area_id != st.scene_area_id) {
+            st.scene_area = area.ptr;
+            st.scene_area_id = area_id;
+            st.scene_count = 0;
+            st.scene_sent = 0;
+            st.scene_changed_at = now;
+            st.scene_entered_at = now;
+            st.scene_said_empty = false;
+            true
+        } else {
+            false
+        }
+    };
+    if area_changed && let Some(f) = scene_fn {
+        unsafe { f(core::ptr::null(), 0, core::ptr::null(), 0, 1, 0) };
+    }
+    if area.is_null() {
+        return;
+    }
+
+    let n = slot_cb.map(|f| unsafe { f() }).unwrap_or(0);
+    let mut emit_empty_notice = false;
+    let (should_send, first) = {
+        let mut st = STATE.lock();
+        if n != st.scene_count {
+            st.scene_count = n;
+            st.scene_changed_at = now;
+        }
+        if n == 0 {
+            let since_entered = (now - st.scene_entered_at) as f64 / freq;
+            if !st.scene_said_empty && since_entered > EMPTY_SECONDS {
+                st.scene_said_empty = true;
+                emit_empty_notice = true;
+            }
+            (false, false)
+        } else {
+            let since_changed = (now - st.scene_changed_at) as f64 / freq;
+            let since_sent = (now - st.scene_sent_at) as f64 / freq;
+            (
+                sound_scene_should_send(st.scene_sent, n, since_changed, since_sent),
+                st.scene_sent == 0,
+            )
+        }
+    };
+
+    if emit_empty_notice {
+        let _ = show_notice(
+            false,
+            "CX sound: this area has no Alloy geometry to trace (is alloy.enabled off?) -- walls, reverb and sound around corners are off here; direction and distance still work",
+        );
+        return;
+    }
+    if !should_send {
+        return;
+    }
+    let mat = area_material(
+        if area.is_null() {
+            0
+        } else {
+            unsafe { area.flags() }
+        },
+        area.is_null(),
+    );
+    if let Some(send) = gather_cb {
+        unsafe { send(u8::from(first), mat, n) };
+        let mut st = STATE.lock();
+        st.scene_sent = n;
+        st.scene_sent_at = clock::monotonic_ticks();
+    }
+}
+
+fn cxa_text_call(f: Option<unsafe extern "C" fn(*mut u8, i32) -> i32>, cap: usize) -> String {
+    let Some(cb) = f else {
+        return String::new();
+    };
+    let mut buf = alloc::vec![0u8; cap];
+    let n = unsafe { cb(buf.as_mut_ptr(), cap as i32) };
+    if n <= 0 {
+        // Check for NUL-terminated output (cxa_render_priority returns NUL-terminated without len guarantee).
+        let nul = buf.iter().position(|&b| b == 0).unwrap_or(0);
+        if nul == 0 {
+            return String::new();
+        }
+        return String::from_utf8_lossy(&buf[..nul]).into_owned();
+    }
+    let len = (n as usize).min(cap);
+    let end = buf[..len].iter().position(|&b| b == 0).unwrap_or(len);
+    String::from_utf8_lossy(&buf[..end]).into_owned()
+}
+
+pub unsafe extern "C" fn on_tick(_ctx: usize) {
+    let pending = {
+        let st = STATE.lock();
+        st.pending_failure.clone()
+    };
+    if let Some(msg) = pending
+        && show_notice(true, &msg)
+    {
+        STATE.lock().pending_failure = None;
+    }
+    if !ARMED.load(Ordering::Acquire) {
+        return;
+    }
+    if K_ENABLED.bool_or(true)
+        && let Some(attach) = unsafe { super::read_trampoline::<unsafe extern "C" fn()>(&CXA_ATTACH) }
+    {
+        unsafe { attach() };
+    }
+    if !DESCRIBED.load(Ordering::Acquire) && cxa_ready_now() != 0 {
+        DESCRIBED.store(true, Ordering::Release);
+        push_device();
+        let (desc_fn, err_fn) = {
+            let st = STATE.lock();
+            (st.api.describe, st.api.error)
+        };
+        let d = cxa_text_call(desc_fn, 512);
+        let e = cxa_text_call(err_fn, 256);
+        crate::log::global_always(&format!("sound: OpenAL {d}"));
+        if !e.is_empty() {
+            let _ = show_notice(false, &format!("CX sound: {e}"));
+        }
+        if !d.contains("ALSOFT 1.25.2") {
+            let _ = show_notice(
+                false,
+                "CX sound: the game's OpenAL is not the pinned OpenAL Soft 1.25.2 -- positional audio may misbehave",
+            );
+        }
+    }
+    if !RESAMPLER_PUSHED.load(Ordering::Acquire) {
+        push_resampler_current();
+    }
+    tick_scene();
+    tick_streams();
+    push_rain();
+
+    let now = clock::monotonic_ticks();
+    let prev = STATS_AT_TICKS.load(Ordering::Acquire);
+    let period = clock::tick_frequency().saturating_mul(10);
+    if now - prev < period {
+        return;
+    }
+    STATS_AT_TICKS.store(now, Ordering::Release);
+    let (stats_fn, prio_fn) = {
+        let st = STATE.lock();
+        (st.api.stats, st.api.render_priority)
+    };
+    let Some(sf) = stats_fn else {
+        return;
+    };
+    let mut s = CxaStats::default();
+    unsafe { sf(&mut s) };
+    let total_refused = s.slot_refused.saturating_add(s.capture_refused);
+    if total_refused > 0 && !SAID_REFUSED.swap(true, Ordering::AcqRel) {
+        let why = if s.slot_refused > 0 {
+            "more sounds at once than CX's 64 voices"
+        } else {
+            "a sound format CX does not read"
+        };
+        let _ = show_notice(
+            false,
+            &format!(
+                "CX sound: {total_refused} positional sound(s) played the stock way -- {why} (see [sound] in cx.log)"
+            ),
+        );
+    }
+    let prio = cxa_text_call(prio_fn, 32);
+    let low_str = if s.ring_low == i32::MAX || s.bus_rate == 0 {
+        String::from("-")
+    } else {
+        format!("{:.1} ms", (s.ring_low as f32) * 1000.0 / (s.bus_rate as f32))
+    };
+    let bus_str = if s.bus_open != 0 {
+        format!("{} Hz x{}", s.bus_rate, s.bus_channels)
+    } else {
+        String::from("closed")
+    };
+    let last_env = LAST_ENV.load(Ordering::Acquire);
+    let rmode = reverb_mode(K_REVERB.i32_or(1), last_env);
+    crate::log::global_info(&format!(
+        "[sound] voices {}, captured {}, refused {} slot / {} capture; capture max {:.2} ms; render {:.2} ms/frame (max {:.2}, {} underruns, {} late, {} held), ring lead {} frames, low {}, thread {}; sim {:.2} ms, reflections {:.1} ms; scene {} tris, {} probes (bake {}); bus {}; authored env row {}, reverb mode {}",
+        s.voices,
+        s.blobs,
+        s.slot_refused,
+        s.capture_refused,
+        s.capture_ms_max,
+        s.render_ms_avg,
+        s.render_ms_max,
+        s.underruns,
+        s.late_frames,
+        s.held_frames,
+        s.ring_lead,
+        low_str,
+        prio,
+        s.sim_ms_avg,
+        s.refl_ms_avg,
+        s.scene_tris,
+        s.probes,
+        s.bake_state,
+        bus_str,
+        last_env,
+        rmode
+    ));
+}
+
+// ---- Lifecycle entrypoints ----
+
+pub struct SoundBootService;
+
+impl RustService for SoundBootService {
+    fn name(&self) -> &'static str {
+        "SoundService"
+    }
+
+    fn initialize(&mut self, ctx: &mut HostContext<'_>) -> Result<(), &'static str> {
+        let app_mgr = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
+        APP_MANAGER_SYM.store(
+            core::ptr::with_exposed_provenance_mut(app_mgr as usize),
+            Ordering::Release,
+        );
+        // SoundExit arms unconditionally when its symbols resolve so exit never floods AL errors.
+        if super::require_syms(ctx, &REQUIRED_BOOT_SYMS, "sound teardown")
+            && super::require_classes(ctx, &REQUIRED_BOOT_CLASSES, "sound teardown")
+        {
+            let st_addr = ctx.symbols.resolve(ctx.builds, SymId::ExoSoundStreamThread);
+            STREAM_THREAD_SYM.store(
+                core::ptr::with_exposed_provenance_mut(st_addr as usize),
+                Ordering::Release,
+            );
+            let orig = ctx.hooks.install_sym(
+                SymId::SoundShutDown,
+                on_shut_down as *const () as usize as isize,
+            );
+            let _ = super::store_trampoline(&SHUTDOWN_ORIG, orig);
+        }
+
+        let _ = ctx
+            .frames
+            .register_native(POST_PRESENT_PHASE, 40, on_tick, 0, "SoundService");
+
+        if !super::require_syms(ctx, &REQUIRED_SOUND_SYMS, "sound")
+            || !super::require_classes(ctx, &REQUIRED_SOUND_CLASSES, "sound")
+        {
+            return Err("sound symbols or layout rows missing");
+        }
+        Ok(())
+    }
+}
+
+pub fn boot_init(
+    ctx: &mut HostContext<'_>,
+    api: CxAudioApi,
+    cbs: SoundHostCallbacks,
+) -> bool {
+    {
+        let mut st = STATE.lock();
+        st.api = api;
+        st.cbs = cbs;
+    }
+    cache_hot_api(&api);
+    let mut svc = SoundBootService;
+    svc.initialize(ctx).is_ok()
+}
+
+pub fn arm(
+    ctx: &mut HostContext<'_>,
+    al_targets: &[usize],
+    al_names: &[&str],
+    resampler: &[u8],
+) -> bool {
+    let (shim_fn, set_orig_fn, preset_fn) = {
+        let st = STATE.lock();
+        (st.api.shim, st.api.set_original, st.api.preset_row)
+    };
+    let (Some(shim_cb), Some(set_orig_cb)) = (shim_fn, set_orig_fn) else {
+        record_failure("audio shim table is missing");
+        return false;
+    };
+
+    for i in 0..al_targets.len() {
+        let target = al_targets[i] as isize;
+        let handler = unsafe { shim_cb(i as i32) };
+        let mut rc = 0;
+        let tramp = ctx.hooks.install_at(target, handler, &mut rc);
+        if tramp <= 0 {
+            let name = al_names.get(i).copied().unwrap_or("OpenAL");
+            record_failure(&format!("could not hook {name}"));
+            return false;
+        }
+        unsafe { set_orig_cb(i as i32, tramp) };
+    }
+
+    let play3 = ctx.hooks.install_sym(
+        SymId::SoundPlayOn3DVoice,
+        on_play_3d as *const () as usize as isize,
+    );
+    let play2 = ctx.hooks.install_sym(
+        SymId::SoundPlayOn2DVoice,
+        on_play_2d as *const () as usize as isize,
+    );
+    let set_pos = ctx.hooks.install_sym(
+        SymId::SoundSourceSetPosition,
+        on_set_position as *const () as usize as isize,
+    );
+    let set_env = ctx.hooks.install_sym(
+        SymId::SoundSetEnvironment,
+        on_set_environment as *const () as usize as isize,
+    );
+    let init = ctx.hooks.install_sym(
+        SymId::SoundInitialize,
+        on_initialize as *const () as usize as isize,
+    );
+    let fade = ctx.hooks.install_sym(
+        SymId::StreamFadeAndStop,
+        on_fade_and_stop as *const () as usize as isize,
+    );
+
+    let ok_play3 = super::store_trampoline(&PLAY_3D_ORIG, play3);
+    let ok_play2 = super::store_trampoline(&PLAY_2D_ORIG, play2);
+    let ok_set_pos = super::store_trampoline(&SET_POS_ORIG, set_pos);
+    let ok_set_env = super::store_trampoline(&SET_ENV_ORIG, set_env);
+    let ok_init = super::store_trampoline(&INIT_ORIG, init);
+    let ok_fade = super::store_trampoline(&FADE_STOP_ORIG, fade);
+
+    if !(ok_play3 && ok_play2 && ok_set_pos && ok_set_env && ok_init && ok_fade) {
+        record_failure("an exosound hook did not install");
+        return false;
+    }
+
+    if let Some(pf) = preset_fn {
+        ROW_INTERIOR.store(
+            unsafe { pf(b"CASTLE_MEDIUMROOM\0".as_ptr()) },
+            Ordering::Release,
+        );
+        ROW_EXTERIOR.store(unsafe { pf(b"PLAIN\0".as_ptr()) }, Ordering::Release);
+    }
+
+    {
+        let mut st = STATE.lock();
+        st.resampler_cstr.clear();
+        let end = resampler
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(resampler.len());
+        st.resampler_cstr.extend_from_slice(&resampler[..end]);
+        st.resampler_cstr.push(0);
+    }
+
+    ARMED.store(true, Ordering::Release);
+    push();
+    push_device();
+    ctx.log.info(
+        "sound: armed -- positional voices render through Steam Audio 4.8.1 on OpenAL Soft 1.25.2 (docs/audio.md)",
+    );
+    true
+}
+
+pub fn reset_for_test() {
+    ARMED.store(false, Ordering::Release);
+    DESCRIBED.store(false, Ordering::Release);
+    RESAMPLER_PUSHED.store(false, Ordering::Release);
+    SAID_REFUSED.store(false, Ordering::Release);
+    ROW_INTERIOR.store(-1, Ordering::Release);
+    ROW_EXTERIOR.store(-1, Ordering::Release);
+    LAST_ENV.store(-1, Ordering::Release);
+    RAIN_WET_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    STATS_AT_TICKS.store(0, Ordering::Release);
+    APP_MANAGER_SYM.store(core::ptr::null_mut(), Ordering::Release);
+    STREAM_THREAD_SYM.store(core::ptr::null_mut(), Ordering::Release);
+    PLAY_3D_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    PLAY_2D_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    SET_POS_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    SET_ENV_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    INIT_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    SHUTDOWN_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    FADE_STOP_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    cache_hot_api(&CxAudioApi::default());
+    *STATE.lock() = SoundRuntimeState::new();
+}

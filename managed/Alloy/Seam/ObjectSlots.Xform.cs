@@ -240,11 +240,23 @@ public sealed unsafe partial class ObjectSlots
     private static byte ScaleObject(nint self, float scale, int type)
     {
         if (!Live(self, 55, out DbId id, out nint shell)) return 0;
-        if ((uint)type >= 2 || SceneDb.ObjModel[id.Index] == null) return 0;
-        Span<float> ch = new Gob(shell).ScaleChannels;
-        ch[type] = scale;
-        float final = ch[0] * ch[1];
-        new Gob(shell).ScaleBase = final;
+        return ApplyScale(id, shell, scale, type);
+    }
+
+    /// <summary>Apply <c>Gob::ScaleObject(scale, type)</c> to record <paramref name="id"/> and, when present,
+    /// its shell (<c>ScaleChannels[type]</c> and <c>ScaleBase</c>), keeping <c>GetAdjustedScale</c> and
+    /// <see cref="SceneDb.ObjScale"/> in step.</summary>
+    internal static byte ApplyScale(DbId id, nint shell, float scale, int type)
+    {
+        if (!SceneDb.Objects.Valid(id) || (uint)type >= 2 || SceneDb.ObjModel[id.Index] == null) return 0;
+        float final = scale;
+        if (shell != 0)
+        {
+            Span<float> ch = new Gob(shell).ScaleChannels;
+            ch[type] = scale;
+            final = ch[0] * ch[1];
+            new Gob(shell).ScaleBase = final;
+        }
         SceneDb.ObjScale[id.Index] = final;
         SceneDb.ObjSeamScaleMode[id.Index] = (byte)type;
         SceneDb.Touch(id, Dirty.Xform);

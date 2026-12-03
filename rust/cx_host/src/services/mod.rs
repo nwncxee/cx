@@ -7,11 +7,14 @@ use crate::engine_gen::SymId;
 use crate::engine_gen::views::{CClientExoApp, CClientExoAppInternal, CNWCModule};
 use crate::service::HostContext;
 
+pub mod anim_bridge;
 pub mod area_settings;
 pub mod camera;
 pub mod camera_bridge;
 pub mod camera_drive;
 pub mod client_exit;
+pub mod crash_report;
+pub mod crossfade;
 pub mod day_night;
 pub mod draw_stats;
 pub mod engine_zones;
@@ -26,10 +29,20 @@ pub mod light_trace;
 pub mod load_bar;
 pub mod model_zones;
 pub mod mouse_look;
+pub mod nui_color;
+pub mod nui_cx_windows;
+pub mod nui_hit_test;
+pub mod nui_layout_errors;
+pub mod nui_scrollbars;
 pub mod nui_solver;
+pub mod nui_widget;
 pub mod pointer_capture;
+pub mod pose;
 pub mod prompt_command;
+pub mod rig_map;
+pub mod scene_ray;
 pub mod scene_walk;
+pub mod sound;
 pub mod step_guard;
 pub mod tab_target;
 pub mod ui_input;
@@ -81,6 +94,22 @@ pub(crate) fn store_opt_fn<T: Copy>(slot: &AtomicPtr<c_void>, cb: Option<T>) {
         _ => core::ptr::null_mut(),
     };
     slot.store(p, Ordering::Release);
+}
+
+/// Store a `HookManager::install_*` trampoline into an [`AtomicPtr`] only when `orig > 0`;
+/// stores null on `0` (unresolved / funchook failure) or `< 0` (`-HookPlanErr`).
+#[inline]
+pub(crate) fn store_trampoline(slot: &AtomicPtr<c_void>, orig: isize) -> bool {
+    if orig > 0 {
+        slot.store(
+            core::ptr::with_exposed_provenance_mut(orig as usize),
+            Ordering::Release,
+        );
+        true
+    } else {
+        slot.store(core::ptr::null_mut(), Ordering::Release);
+        false
+    }
 }
 
 /// Walk `*g_pAppManager -> *mgr` to obtain the live `CClientExoApp*`, or `0`.
@@ -140,4 +169,44 @@ pub(crate) fn require_syms(ctx: &mut HostContext<'_>, syms: &[SymId], tag: &str)
         }
     }
     true
+}
+
+/// Verify all required engine layout classes resolved for the active build, logging once on stand-down.
+pub(crate) fn require_classes(ctx: &HostContext<'_>, classes: &[&str], tag: &str) -> bool {
+    if ctx.builds.require_classes(classes) {
+        return true;
+    }
+    ctx.log.always(&alloc::format!(
+        "{tag}: missing required layout row(s) -- standing down"
+    ));
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_trampoline_rejects_zero_and_negative_error_codes() {
+        let slot = AtomicPtr::new(core::ptr::with_exposed_provenance_mut(0xDEADusize));
+        assert!(!store_trampoline(&slot, 0));
+        assert!(slot.load(Ordering::Acquire).is_null());
+
+        slot.store(
+            core::ptr::with_exposed_provenance_mut(0xDEADusize),
+            Ordering::Release,
+        );
+        assert!(!store_trampoline(&slot, -1));
+        assert!(slot.load(Ordering::Acquire).is_null());
+
+        slot.store(
+            core::ptr::with_exposed_provenance_mut(0xDEADusize),
+            Ordering::Release,
+        );
+        assert!(!store_trampoline(&slot, -4));
+        assert!(slot.load(Ordering::Acquire).is_null());
+
+        assert!(store_trampoline(&slot, 0x1234));
+        assert_eq!(slot.load(Ordering::Acquire) as usize, 0x1234);
+    }
 }

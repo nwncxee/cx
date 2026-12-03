@@ -15,13 +15,21 @@ namespace CX.Services.Anim;
 /// </summary>
 internal static class GaitClips
 {
+    private sealed class AnimEntry
+    {
+        public readonly nuint Id;
+        public readonly Dictionary<ModelDef, GaitClip> Models = new(ReferenceEqualityComparer.Instance);
+        public AnimEntry(nuint id) => Id = id;
+    }
+
     /// <summary>The log, the clips by animation, and how many were found walks and how many not.</summary>
     private sealed class GaitClipsState
     {
         public ExtenderLog? Log;
         /// <summary>Per animation, its analysis on each leg model that played it: never evicted, so a pair is analysed
         /// once however many races and genders share the clip.</summary>
-        public readonly ConditionalWeakTable<AnimDef, Dictionary<ModelDef, GaitClip>> Sets = new();
+        public readonly ConditionalWeakTable<AnimDef, AnimEntry> Sets = new();
+        public nuint NextAnimId = 1;
         public int Walks, Others;
     }
 
@@ -39,17 +47,18 @@ internal static class GaitClips
     {
         int rf = PoseRig.Index(bones.RFoot);
         if (!bones.Legs || (uint)rf >= (uint)SceneDb.PartModel.Length || SceneDb.PartModel[rf] is not { } model) return null;
-        if (!_s.Sets.TryGetValue(anim, out Dictionary<ModelDef, GaitClip>? set))
+        if (!_s.Sets.TryGetValue(anim, out AnimEntry? entry))
         {
             if (!analyse) return null;
-            set = new Dictionary<ModelDef, GaitClip>(ReferenceEqualityComparer.Instance);
-            _s.Sets.Add(anim, set);
+            entry = new AnimEntry(_s.NextAnimId++);
+            _s.Sets.Add(anim, entry);
         }
-        if (set.TryGetValue(model, out GaitClip? have)) return have;
+        if (entry.Models.TryGetValue(model, out GaitClip? have)) return have;
         if (!analyse) return null;
         GaitClip c = Sample(anim, bones, posScale);
         c.Authored = GaitClip.HasFootsteps(anim.Events);
-        set[model] = c;
+        c.AnimId = entry.Id;
+        entry.Models[model] = c;
         if (c.Walk) _s.Walks++; else _s.Others++;
         _s.Log?.Info(c.Walk
             ? $"Gait: {anim.Name} on {model.Name} is a walk -- {c.Speed:F2} units/s at rate 1, leg {c.LegLength:F2}, "

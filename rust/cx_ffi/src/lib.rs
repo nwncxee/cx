@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+pub mod anim_p13;
 pub mod anim_runs;
 pub mod atlas_shelf;
 pub mod bake_cache;
@@ -22,6 +23,8 @@ pub mod mdl_binary;
 pub mod mesh_arena;
 pub mod mesh_bvh;
 pub mod model_cache;
+pub mod nui_cold_p13;
+pub mod nui_hot_p13;
 pub mod perf_nui_p12;
 pub mod plt;
 pub mod policy;
@@ -30,6 +33,7 @@ pub mod rhi_core;
 pub mod services;
 pub mod services_p11;
 pub mod simplify;
+pub mod sound_p13;
 pub mod sshsig;
 pub mod tex_budget;
 pub mod tex_pipeline;
