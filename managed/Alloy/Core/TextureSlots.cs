@@ -312,6 +312,7 @@ internal static class TextureSlots
         // #375: the post stack reuses the resolve's two units, after it and in the same bracket.
         check.Expect(PostStack.PostStageHead.Contains("uniform sampler2D uSrc;"), $"{PostHdr} uSrc (post stack)");
         check.Expect(PostStack.PostStageHead.Contains("uniform sampler2D uDepth;"), $"{PostBloom} uDepth (post stack)");
+        check.Expect(SmaaStage.EdgeFs.Contains("uniform sampler2D uDepth;"), $"{PostDepth} uDepth (aa edges)");
         check.Expect(SmaaStage.WeightFs.Contains("uniform sampler2D uEdges;"), "uEdges (aa weights)");
         check.Expect(SmaaStage.WeightFs.Contains("uniform sampler2D uArea;"), "uArea (aa weights)");
         check.Expect(SmaaStage.WeightFs.Contains("uniform sampler2D uSearch;"), "uSearch (aa weights)");

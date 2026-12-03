@@ -137,11 +137,11 @@ internal static class AirWindCraftApprovedExamples
                   && dustCs.Contains("subDl", StringComparison.Ordinal),
             "dust march uses deterministic sub-stepped on-ray midpoints and slope-aware height spans without jitter lattice or temporal history");
         string upFs = ShaderSource.Get(AirScene.DustUpFs + ".glsl");
-        check.Expect(upFs.Contains("out float fragReact;", StringComparison.Ordinal)
-                  && upFs.Contains("fragReact = CxReactiveAlpha(0.65 * smoothstep(0.10, 0.55, cov));", StringComparison.Ordinal)
+        check.Expect(!upFs.Contains("fragReact", StringComparison.Ordinal)
+                  && upFs.Contains("CxAirUpBlock", StringComparison.Ordinal)
                   && upFs.Contains("CxAirUp3x3", StringComparison.Ordinal)
                   && !upFs.Contains("uAirIndoors", StringComparison.Ordinal),
-            "dust upsample uses 3x3 silhouette fallback, smooth opacity-only FSR reactive coverage, and no interior vfog cull");
+            "dust upsample uses inner 2x2 block depth, 3x3 silhouette fallback, no reactive mask overwrite, and no interior vfog cull");
     }
 
     private static void SteepSlopeAndSheerCliffStability(Checker check)

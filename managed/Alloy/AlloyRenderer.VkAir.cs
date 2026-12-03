@@ -48,7 +48,7 @@ public sealed unsafe partial class AlloyRenderer
         public ImageId AirNoise;
         public SamplerId AirNoiseSamp;
 
-        public ImageId DustLo;
+        public ImageId DustLo, DustDepth;
         public int DustW, DustH;
 
         public CommandList? Side;
@@ -198,7 +198,7 @@ public sealed unsafe partial class AlloyRenderer
         if (drew)
         {
             cl.BeginLabel("air gfx"u8);
-            if (dust) cl.ReadImages(c.DepthRead.IsNull ? [s.DustLo, depthTex] : [s.DustLo]);
+            if (dust) cl.ReadImages(c.DepthRead.IsNull ? [s.DustLo, s.DustDepth, depthTex] : [s.DustLo, s.DustDepth]);
             ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
             var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
             VkFlushPass(cl, side, c.ArenaUsed, new RenderPassDesc(colors, depth), writesDepth: false);
@@ -265,12 +265,15 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dust != null && (s.DustLo.IsNull || s.DustW != lw || s.DustH != lh))
         {
             vk.Destroy(s.DustLo);
+            vk.Destroy(s.DustDepth);
             s.DustLo = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, lw, lh, 1, 1, 1, 1,
                                                     ImageUse.Storage | ImageUse.Sampled, "vk air dust blocks"));
+            s.DustDepth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg32F, lw, lh, 1, 1, 1, 1,
+                                                       ImageUse.Storage | ImageUse.Sampled, "vk air dust depth"));
             s.DustW = lw; s.DustH = lh;
         }
         if (s.Dust != null && s.DustUpProg != null && !s.DustUpPipe.IsNull && !s.Air.IsNull
-            && !s.DustLo.IsNull && !s.AirNoise.IsNull && !s.AirNoiseSamp.IsNull) return true;
+            && !s.DustLo.IsNull && !s.DustDepth.IsNull && !s.AirNoise.IsNull && !s.AirNoiseSamp.IsNull) return true;
         s.Dust = null;
         s.DustUpProg = null;
         s.DustUpPipe = default;
@@ -439,6 +442,7 @@ public sealed unsafe partial class AlloyRenderer
                     break;
                 default:
                     sampled[nt++] = o.Name == "uAirDust" ? new ImageBinding(o.Binding, s.DustLo, c.Raw)
+                                 : o.Name == "uAirDepth" ? new ImageBinding(o.Binding, s.DustDepth, c.Raw)
                                  : (o.Name == "uGbDepth" || o.Binding == TextureSlots.GbufDepth) ? new ImageBinding(o.Binding, depthTex, c.Raw)
                                  : VkSampled(o, c, 0);
                     break;
@@ -479,7 +483,7 @@ public sealed unsafe partial class AlloyRenderer
                     });
                     break;
                 case VkBindKind.StorageImage:
-                    images[ni++] = new ImageBinding(o.Binding, img0, default, 0);
+                    images[ni++] = new ImageBinding(o.Binding, o.Binding == 1 ? s.DustDepth : img0, default, 0);
                     break;
                 default:
                     sampled[nt++] = o.Name == "uAirNoise" ? new ImageBinding(o.Binding, s.AirNoise, s.AirNoiseSamp)

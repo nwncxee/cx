@@ -55,8 +55,8 @@ internal static unsafe partial class SmaaStage
         return true;
     }
 
-    /// <summary>Edges of <paramref name="src"/>, then the weights off them, ahead of the blend stage's draw.</summary>
-    internal static void PassesVk(CommandList cl, ImageId src, ExtenderLog log)
+    /// <summary>Edges of <paramref name="src"/> (predicated against <paramref name="depth"/>), then the weights off them, ahead of the blend stage's draw.</summary>
+    internal static void PassesVk(CommandList cl, ImageId src, ImageId depth, ExtenderLog log)
     {
         SmaaVkState s = _vk;
         int l = Post.Smaa.V;
@@ -66,7 +66,7 @@ internal static unsafe partial class SmaaStage
         WriteVk(s.EdgeRt[l]);
         int at = PostChainVk.Close(cl, e);
         // the edge pass discards non-edges, so last frame's must go: the clear
-        PostChainVk.Draw(cl, e, Format.Rgba8, PostChainVk.Blend.None, s.Edges, LoadOp.Clear, rect, at, new PostChainVk.Inputs(src), log);
+        PostChainVk.Draw(cl, e, Format.Rgba8, PostChainVk.Blend.None, s.Edges, LoadOp.Clear, rect, at, new PostChainVk.Inputs(src, Depth: depth), log);
         PostChainVk.Open(wt);
         WriteVk(s.WeightRt[l]);
         at = PostChainVk.Close(cl, wt);

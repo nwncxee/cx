@@ -1,16 +1,17 @@
 // Lays cx_airdust_cs's air over the drawn world at full resolution:
 //     hdr.rgb = hdr.rgb * keep + lit
-// and writes mist coverage/in-scatter into the reactive mask so FSR/TAA history does not smear against mist.
+// Intentionally leaves the FSR/TAA reactive mask untouched (like volumetric fog in cx_skyfog_f.glsl) so temporal
+// history stays in charge of sub-pixel geometry such as grass blades underneath mist.
 // (lit, keep) comes off the four blocks nearest each pixel, each by its bilinear share and by how near the depth its
 // ray was marched at lies to the pixel's own, so the air over a far wall does not haze a pillar in front of it.
 #version 460 core
 
 #include "cx_defblk.glsl"
-#include "cx_reactive.glsl"
 
 out vec4 frag;
 layout(binding = 7) uniform sampler2D uGbDepth;
 layout(binding = 8) uniform sampler2D uAirDust;
+layout(binding = 9) uniform sampler2D uAirDepth;
 
 /// The side of the block of the main view one of cx_airdust_cs's rays stands for, pixels: AirScene.DustDiv, defined by
 /// the build; an override built without it takes 4.
@@ -34,66 +35,88 @@ vec4 CxAirUp(float z, vec4 zq, vec2 g, vec2 f, vec4 t0, vec4 t1, vec4 t2, vec4 t
     return m == rel.x ? t0 : m == rel.y ? t1 : m == rel.z ? t2 : t3;
 }
 
-/// The depth's slope per pixel at p along axis a: the smaller one-sided step, so a pixel on an edge takes its own
-/// surface's slope and not the jump to the other.
+/// The depth's slope per pixel at p along axis a: the smaller one-sided step when both sides agree in sign, or zero at
+/// a thin spike/valley (e.g. a 1-px grass blade) so a blade does not extrapolate a steep fake plane over neighbours.
 float CxAirUpSlope(ivec2 p, ivec2 a, float z)
 {
     float up = texelFetch(uGbDepth, min(p + a, uRect.xy + uRect.zw - 1), 0).r - z;
     float down = z - texelFetch(uGbDepth, max(p - a, uRect.xy), 0).r;
+    if (up * down <= 0.0) return 0.0;
     return abs(up) < abs(down) ? up : down;
 }
 
-/// The depth block q's ray was marched at: the depth under its middle pixel.
-float CxAirUpDepth(ivec2 q)
+/// Block q's marched depth and winning inner-2x2 pixel coordinate, read from uAirDepth in a single tap.
+float CxAirUpBlock(ivec2 q, out vec2 pos)
 {
-    return texelFetch(uGbDepth, min(q * CX_AIR_DIV + CX_AIR_DIV / 2, uRect.zw - 1) + uRect.xy, 0).r;
+    vec2 bd = texelFetch(uAirDepth, q, 0).rg;
+    int c = int(bd.y + 0.5);
+    ivec2 lo = uRect.xy;
+    ivec2 hi = uRect.xy + uRect.zw - 1;
+    ivec2 off = ivec2((c & 1) - 1, (c >> 1) - 1);
+    pos = vec2(clamp(q * CX_AIR_DIV + CX_AIR_DIV / 2 + off + lo, lo, hi));
+    return bd.x;
 }
 
 /// Silhouette fallback when none of the 2x2 blocks lie on the pixel's depth plane: searches the 3x3 block
 /// neighbourhood so a foreground edge or background mist sliver stays steady when sub-pixel jitter flips a
-/// silhouette block's centre pixel across the jump. Falls back to the nearest block in depth if none match.
-vec4 CxAirUp3x3(float z, vec2 g, vec2 u, ivec2 last)
+/// block's pixel across a depth jump. When every surrounding block sits moderately past a thin feature (such as a
+/// grass blade above ground), smoothly weights the neighbourhood by depth proximity instead of snapping to one.
+vec4 CxAirUp3x3(float z, vec2 g, vec2 u, ivec2 p, ivec2 last)
 {
     ivec2 c = clamp(ivec2(round(u)), ivec2(0), last);
     vec4 acc = vec4(0.0);
     float wSum = 0.0;
+    vec4 softAcc = vec4(0.0);
+    float softW = 0.0;
     float bestRel = 1e9;
     ivec2 bestQ = c;
     for (int dy = -1; dy <= 1; dy++)
         for (int dx = -1; dx <= 1; dx++)
         {
             ivec2 qb = clamp(c + ivec2(dx, dy), ivec2(0), last);
-            float zb = CxAirUpDepth(qb);
-            vec2 dxy = vec2(qb) - u;
-            float zpb = z + float(CX_AIR_DIV) * (g.x * dxy.x + g.y * dxy.y);
+            vec2 pos;
+            float zb = CxAirUpBlock(qb, pos);
+            vec2 dp = pos - vec2(p);
+            float zpb = z + g.x * dp.x + g.y * dp.y;
             float relPlane = abs(zb - zpb) / max(max(zb, zpb), 1e-6);
             float relDirect = abs(zb - z) / max(max(zb, z), 1e-6);
             if (relDirect < bestRel) { bestRel = relDirect; bestQ = qb; }
             float rb = min(relPlane, relDirect);
+            vec2 dxy = dp / float(CX_AIR_DIV);
+            float invDist = 1.0 / (0.25 + dot(dxy, dxy));
+            vec4 sampleAir = texelFetch(uAirDust, qb, 0);
             if (rb < CX_AIR_EDGE)
             {
-                float w = (1.0 - rb / CX_AIR_EDGE) / (0.25 + dot(dxy, dxy));
-                acc += w * texelFetch(uAirDust, qb, 0);
+                float w = (1.0 - rb / CX_AIR_EDGE) * invDist;
+                acc += w * sampleAir;
                 wSum += w;
             }
+            else if (wSum <= 1e-4)
+            {
+                float sw = exp(-rb * 40.0) * invDist;
+                softAcc += sw * sampleAir;
+                softW += sw;
+            }
         }
-    return wSum > 1e-4 ? acc / wSum : texelFetch(uAirDust, bestQ, 0);
+    if (wSum > 1e-4) return acc / wSum;
+    return softW > 1e-12 ? softAcc / softW : texelFetch(uAirDust, bestQ, 0);
 }
 
 void main()
 {
-    fragReact = 0.0;
     ivec2 id = ivec2(gl_FragCoord.xy) - uRect.xy;
     if (any(lessThan(id, ivec2(0))) || any(greaterThanEqual(id, uRect.zw))) discard;
     ivec2 last = textureSize(uAirDust, 0) - 1;
-    vec2 u = (vec2(id) - float(CX_AIR_DIV / 2)) / float(CX_AIR_DIV);
+    float halfBlock = float(CX_AIR_DIV) * 0.5 - 0.5;
+    vec2 u = (vec2(id) - halfBlock) / float(CX_AIR_DIV);
     ivec2 b = ivec2(floor(u));
     ivec2 q0 = clamp(b, ivec2(0), last), q1 = clamp(b + 1, ivec2(0), last);
     ivec2 q2 = ivec2(q1.x, q0.y), q3 = ivec2(q0.x, q1.y);
     vec4 t0 = texelFetch(uAirDust, q0, 0), t1 = texelFetch(uAirDust, q2, 0), t2 = texelFetch(uAirDust, q3, 0), t3 = texelFetch(uAirDust, q1, 0);
     ivec2 p = id + uRect.xy;
     float z = texelFetch(uGbDepth, p, 0).r;
-    vec4 zq = vec4(CxAirUpDepth(q0), CxAirUpDepth(q2), CxAirUpDepth(q3), CxAirUpDepth(q1));
+    vec2 pos0, pos1, pos2, pos3;
+    vec4 zq = vec4(CxAirUpBlock(q0, pos0), CxAirUpBlock(q2, pos1), CxAirUpBlock(q3, pos2), CxAirUpBlock(q1, pos3));
     if (min(min(t0.a, t1.a), min(t2.a, t3.a)) >= 1.0)
     {
         float minZq = min(min(zq.x, zq.y), min(zq.z, zq.w));
@@ -101,13 +124,20 @@ void main()
     }
     vec2 g = vec2(CxAirUpSlope(p, ivec2(1, 0), z), CxAirUpSlope(p, ivec2(0, 1), z));
     vec2 f = u - vec2(b);
+    vec2 grid0 = vec2(b) * float(CX_AIR_DIV) + halfBlock + vec2(uRect.xy);
+    vec2 grid1 = vec2(b + ivec2(1, 0)) * float(CX_AIR_DIV) + halfBlock + vec2(uRect.xy);
+    vec2 grid2 = vec2(b + ivec2(0, 1)) * float(CX_AIR_DIV) + halfBlock + vec2(uRect.xy);
+    vec2 grid3 = vec2(b + ivec2(1, 1)) * float(CX_AIR_DIV) + halfBlock + vec2(uRect.xy);
+    vec4 zqAdj = vec4(
+        zq.x > 0.0 ? max(zq.x - dot(g, pos0 - grid0), 0.0) : 0.0,
+        zq.y > 0.0 ? max(zq.y - dot(g, pos1 - grid1), 0.0) : 0.0,
+        zq.z > 0.0 ? max(zq.z - dot(g, pos2 - grid2), 0.0) : 0.0,
+        zq.w > 0.0 ? max(zq.w - dot(g, pos3 - grid3), 0.0) : 0.0);
     vec4 zp = z + float(CX_AIR_DIV) * (g.x * (vec4(0.0, 1.0, 0.0, 1.0) - f.x) + g.y * (vec4(0.0, 0.0, 1.0, 1.0) - f.y));
-    vec4 rel = abs(zq - zp) / max(max(zq, zp), vec4(1e-6));
+    vec4 rel = abs(zqAdj - zp) / max(max(zqAdj, zp), vec4(1e-6));
     vec4 air = min(min(rel.x, rel.y), min(rel.z, rel.w)) < CX_AIR_EDGE
-        ? CxAirUp(z, zq, g, f, t0, t1, t2, t3)
-        : CxAirUp3x3(z, g, u, last);
+        ? CxAirUp(z, zqAdj, g, f, t0, t1, t2, t3)
+        : CxAirUp3x3(z, g, u, p, last);
     if (air.a >= 0.9995 && dot(air.rgb, air.rgb) <= 1e-8) discard;
     frag = air;
-    float cov = clamp(1.0 - air.a, 0.0, 1.0);
-    fragReact = CxReactiveAlpha(0.65 * smoothstep(0.10, 0.55, cov));
 }

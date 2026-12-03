@@ -18,6 +18,7 @@ vec2 cxClusterXY = vec2(0.0);
 
 layout(binding = 7) uniform sampler2D uGbDepth;
 layout(rgba16f, binding = 0) uniform writeonly image2D uAirOut;
+layout(rg32f, binding = 1) uniform writeonly image2D uAirDepth;
 layout(std430, binding = 12) readonly buffer CxAirBuf { vec4 uAirHead; vec4 uAirSlab; vec4 uAirWind; vec4 uAirCells[]; };
 layout(binding = 4) uniform sampler3D uAirNoise;
 
@@ -462,14 +463,38 @@ float CxAirPhase(vec3 dir)
     return mix(CxAirHg(c, CX_AIR_PHASE_G), CxAirHg(c, CX_AIR_BACK_G), CX_AIR_BACK_W);
 }
 
+/// Farthest (smallest reversed-Z) depth in the inner 2x2 of block q, its pixel coord and corner index (0..3), so
+/// 1-px grass blades do not flip 4x4 mist blocks under sub-pixel jitter while solid geometry, water and cliffs keep their own depth.
+float CxAirBlockDepth(ivec2 q, out ivec2 px, out float corner)
+{
+    ivec2 lo = uRect.xy;
+    ivec2 hi = uRect.xy + uRect.zw - 1;
+    ivec2 base = q * CX_AIR_DIV + CX_AIR_DIV / 2;
+    ivec2 p0 = clamp(base + ivec2(-1, -1) + lo, lo, hi);
+    ivec2 p1 = clamp(base + ivec2( 0, -1) + lo, lo, hi);
+    ivec2 p2 = clamp(base + ivec2(-1,  0) + lo, lo, hi);
+    ivec2 p3 = clamp(base + ivec2( 0,  0) + lo, lo, hi);
+    float d0 = texelFetch(uGbDepth, p0, 0).r;
+    float d1 = texelFetch(uGbDepth, p1, 0).r;
+    float d2 = texelFetch(uGbDepth, p2, 0).r;
+    float d3 = texelFetch(uGbDepth, p3, 0).r;
+    float d = d0; px = p0; corner = 0.0;
+    if (d1 < d) { d = d1; px = p1; corner = 1.0; }
+    if (d2 < d) { d = d2; px = p2; corner = 2.0; }
+    if (d3 < d) { d = d3; px = p3; corner = 3.0; }
+    return d;
+}
+
 vec4 CxAirMarch(ivec2 q)
 {
-    ivec2 px = min(q * CX_AIR_DIV + CX_AIR_DIV / 2, uRect.zw - 1);
-    float d = texelFetch(uGbDepth, px + uRect.xy, 0).r;
+    ivec2 px;
+    float corner;
+    float d = CxAirBlockDepth(q, px, corner);
+    imageStore(uAirDepth, q, vec4(d, corner, 0.0, 0.0));
     bool indoors = uAirSlab.z > 0.5;
     if (uAirHead.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
 
-    vec4 w = uInvVp * vec4(2.0 * (vec2(px) + 0.5) / vec2(uRect.zw) - 1.0, d, 1.0);
+    vec4 w = uInvVp * vec4(2.0 * (vec2(px - uRect.xy) + 0.5) / vec2(uRect.zw) - 1.0, d, 1.0);
     vec3 surf = w.xyz / w.w;
     vec3 ray = surf - uEyePos;
     float rayLen = length(ray);

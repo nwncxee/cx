@@ -49,9 +49,11 @@ public sealed unsafe partial class AlloyRenderer
             "the record writer stores into an rgba8 visibility lane and an rg32ui key, the formats the pass allocates");
         string dust = ShaderStages.Source(AirScene.ShdCs), up = ShaderStages.Source(AirScene.DustUpFs);
         check.Expect(dust.Contains("layout(rgba16f, binding = 0) uniform writeonly image2D uAirOut;")
+                  && dust.Contains("layout(rg32f, binding = 1) uniform writeonly image2D uAirDepth;")
                   && up.Contains("layout(binding = 8) uniform sampler2D uAirDust;")
-                  && up.Contains("out float fragReact;") && up.Contains("CxReactiveAlpha"),
-            "the air dust stage stores into an rgba16f block image the reactive lay-over stage samples, the format the pass allocates");
+                  && up.Contains("layout(binding = 9) uniform sampler2D uAirDepth;")
+                  && !up.Contains("fragReact", StringComparison.Ordinal),
+            "the air dust stage stores into rgba16f/rg32f block images the lay-over stage samples without stamping a reactive mask, the formats the pass allocates");
 
         foreach ((string Ref, string? Define, string Label) s in (ReadOnlySpan<(string, string?, string)>)
                  [(DeferredLights.ShdCs, null, "deferred walk"), (DeferredLights.ShdCs, "CX_FILM_PASS 1", "deferred film"),
