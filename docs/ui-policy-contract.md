@@ -51,7 +51,7 @@ To apply or release session-scoped policy holds (such as `vfog.*`, `air.*`, `ui.
 {"cx_policy": {"vfog.*": null, "vfog.enabled": 1, "vfog.haze": 0.3, "vfog.top": 40}}
 ```
 
-- **Gate on `cx_cap_policy`:** Always check `GetPlayerDeviceProperty(oPC, "cx_cap_policy") >= 1` right before calling `NuiCreate`. Never send `cx_policy` to a client without it: a vanilla NWN:EE client (or an older CX client / one with `nui.cxjson` off) sees no `"root"` layout and displays NWN:EE's `"Error"` window.
+- **Gate on `cx_cap_policy`:** Always check `GetPlayerDeviceProperty(oPC, "cx_cap_policy") >= 1` right before calling `NuiCreate`. Never send `cx_policy` to a client without it: a vanilla NWN:EE client (or an older CX client) sees no `"root"` layout and displays NWN:EE's `"Error"` window. Like `PolicySet`, `cx_policy` is server-authoritative and cannot be disabled with `nui.enabled` or `nui.cxjson`.
 - **No window opens:** CX intercepts `cx_policy` at construction, suppresses initialization and rendering completely, and accepts an empty or non-empty `sId` (using a stable id such as `"cx_policy"` is recommended so repeated `NuiCreate` calls replace any prior carrier window server-side).
 - **Session-scoped lifetime:** Holds applied through `cx_policy` behave identically to `PolicySet` (`0x36` / `0x47`) and **survive `NuiDestroy`**, window replacement, and area transitions until released (`null`, `""`, `<prefix>.*`, or `*`) or the next login.
 - **Three payload forms:**
@@ -76,7 +76,7 @@ is refused when the window opens. A setting it reads later, such as a `zoom` tha
 - CX reads a window's settings when it opens. A group sent later with `NuiSetGroupLayout` keeps them, and CX does not read `"cx"` members inside it.
 - A window's keys are released 3 s after it stops updating.
 - `PolicySet` lines keep working. A key both set wins from whichever came last.
-- A player who turns off `nui.cxjson` (Advanced) gets the stock window.
+- A player who turns off `nui.cxjson` (Advanced) gets the stock window for visual `"cx"` members; headless `cx_policy` holds remain active.
 
 ## Wire
 
@@ -109,7 +109,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_heldpick` | `2`: the `held.pick.<id>` and `held.confirm` keys show a pick at once (needs the NUI element hit test as well), with `held.pickopacity`. `1` showed a pick at a fixed 0.55 opacity |
 | `cx_cap_menu` | `1`: the client draws the rows of `menu.open` and `menu.row.<n>` at the point you name and answers with `menu;<row id>` (see [Item menu](#item-menu)). Live while `nui.enabled` is on |
 | `cx_cap_drag` | `1`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>` (see [Drag and drop](#drag-and-drop)). Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
-| `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live while the window hooks resolved and `nui.enabled` and `nui.cxjson` are on |
+| `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
 
 A property is sent only while the capability is live: its hooks resolved and its knob (`nui.enabled`,
 `nui.itemicons`, `nui.cards`) is on. **Absent or `0` means the client does not draw it**; send the vanilla version (a plain

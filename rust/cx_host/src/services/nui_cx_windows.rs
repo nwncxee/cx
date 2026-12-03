@@ -149,8 +149,9 @@ unsafe extern "C" fn on_ctor(self_ptr: isize, id: i32, name: isize, json: isize)
         return self_ptr;
     };
     let r = unsafe { orig(self_ptr, id, name, json) };
-    if ARMED.load(Ordering::Acquire) && K_ENABLED.bool_or(true) && K_CX_JSON.bool_or(true) {
-        unsafe { open_window(self_ptr) };
+    if ARMED.load(Ordering::Acquire) {
+        let allow_window_cx = K_ENABLED.bool_or(true) && K_CX_JSON.bool_or(true);
+        unsafe { open_window(self_ptr, allow_window_cx) };
     }
     r
 }
@@ -208,19 +209,20 @@ fn register_owner_keys(
     }
 }
 
-unsafe fn open_window(self_ptr: isize) {
+unsafe fn open_window(self_ptr: isize, allow_window_cx: bool) {
     let win = Nui__JSON__JsonWindow::new(self_ptr);
     let json_ptr = win.window_json_ptr() as isize;
     let abi = native_abi();
     let Some(json) = (unsafe { dump_json(json_ptr, abi) }) else {
         return;
     };
-    if !json.contains("\"cx\"") && !json.contains("\"cx_policy\"") {
+    let has_policy = json.contains("\"cx_policy\"");
+    if !has_policy && (!allow_window_cx || !json.contains("\"cx\"")) {
         return;
     }
     let id = unsafe { read_std_string_utf8(win.window_name_ptr(), abi) }.unwrap_or_default();
     let plan = translate(&id, &json);
-    if !plan.headless && id.is_empty() {
+    if !plan.headless && (!allow_window_cx || id.is_empty()) {
         return;
     }
     if plan.headless {

@@ -18,9 +18,7 @@ internal static unsafe class CxWindows
     {
         _ = (log, NuiKnobs.Enabled, NuiKnobs.CxJson);
         RustHost.NuiCxInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, byte>)&OnPolicySet);
-        Capabilities.Register("policy", 1, static () => RustHost.NuiCxArmed && NuiKnobs.Enabled.V && NuiKnobs.CxJson.V);
-        NuiKnobs.Enabled.Changed += Capabilities.Refresh;
-        NuiKnobs.CxJson.Changed += Capabilities.Refresh;
+        Capabilities.Register("policy", 1, static () => RustHost.NuiCxArmed);
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
