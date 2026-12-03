@@ -341,6 +341,12 @@ offset	ErfResListEntry	plainSize	0xc	0xc	# ErfEntryPlain
 offset	CExoBase	aliasList	0x20	0x20	# ExoBaseAliasList
 offset	CNWTileSet	tileCount	0x4c	0x54	# TileSetTileCount
 offset	CNWTileSet	heightTransition	0x44	0x4c	# TileSetHeightTransition
+offset	CNWCArea	tileSet	0x290	0x290	# AreaTileSet
+offset	CNWCArea	tiles	0x298	0x298	# AreaTiles
+offset	CNWTile	stride	0x60	0x60	# TileStride
+offset	CNWTile	id	0x14	0x14	# TileId
+offset	CNWTileData	corners	0x38	0x38	# TileDataCorners
+offset	CNWTileData	edges	0x78	0x78	# TileDataEdges
 offset	CAuroraCompressedTextureDDS	res	0x18	0x18	# DdsHelperRes
 offset	CResTGA	header	0x88	0x88	# TgaHeader
 offset	CResTGA	colorMap	0x78	0x78	# TgaColorMap
@@ -623,6 +629,7 @@ offset	CNWCItem	activePropertyCount	0x214	0x1f4	# ItemActivePropertyCount
 offset	CNWCItem	activeProperties	0x218	0x1f8	# ItemActiveProperties
 offset	CNWItemProperty	stride	0x30	0x30	# ItemPropertyStride
 offset	CNWItemProperty	propertyName	0x0	0x0	# ItemPropertyType
+offset	CNWItemProperty	subType	0x2	0x2	# ItemPropertySubType
 offset	CNWBaseItem	equipSlots	0x4	0x4	# BaseItemEquipSlots
 offset	CNWBaseItem	invSlotWidth	0x14	0x14	# BaseItemInvSlotWidth
 offset	CNWBaseItem	invSlotHeight	0x15	0x15	# BaseItemInvSlotHeight
@@ -631,6 +638,14 @@ offset	CNWBaseItem	container	0x80	0x80	# BaseItemContainer
 offset	CNWBaseItem	modelType	0x16	0x16	# BaseItemModelType
 offset	CNWBaseItem	itemClass	0x40	0x40	# BaseItemClass
 offset	CNWRules	baseItems	0x20	0x20	# RulesBaseItems
+offset	CNWRules	spellArray	0xd0	0xd0	# RulesSpellArray
+offset	CTwoDimArrays	itemPropCastSpell	0x148	0x148	# TwoDimItemPropCastSpell
+offset	CNWSpellArray	count	0x0	0x0	# SpellArrayCount
+offset	CNWSpellArray	spells	0x8	0x8	# SpellArraySpells
+offset	CNWSpell	stride	0x1b8	0x1b8	# SpellStride
+offset	CNWSpell	iconResRef	0x18	0x18	# SpellIconResRef
+offset	CNWSpell	subRadialSpells	0x168	0x168	# SpellSubRadialSpells
+offset	CNWSpell	subRadialSpellCount	0x170	0x170	# SpellSubRadialSpellCount
 offset	CPanelInventory	containerMode	0x319c	0x2f64	# InvContainerMode
 offset	CPanelInventory	shownOid	0x31a0	0x2f68	# InvShownOid
 offset	CPanelInventory	equipPanel	0x368	0x308	# InvEquipPanel

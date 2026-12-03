@@ -320,28 +320,50 @@ internal static partial class DbInputs
     /// <summary>Tile lights registered by the tiles stream this session.</summary>
     internal static int TileLights { get; private set; }
 
+    private sealed class ChunkSeamState
+    {
+        public Func<DbId, string, Matrix4x4, DbId>? Spawn;
+        public Action<DbId, DbId, float>? Init;
+        public Action<DbId, Vector3, Quaternion, bool>? Place;
+        public Action<DbId, DbId>? Scene;
+        public Action<DbId>? Destroy;
+        public int SpawnsRefused;
+    }
+    private static readonly ChunkSeamState _chunks = new();
+
     /// <summary>CHUNK emitters spawn OBJECTS, not particles (a shattering crate is gobs). SEAM: seam-obj owns
     /// object creation, so the emitter simulation asks for a spawn through this delegate rather than minting a
     /// record itself. Unset means a chunk emitter spawns nothing, which is counted below.</summary>
-    internal static Func<DbId, string, Matrix4x4, DbId>? ChunkSpawn;
-    /// <summary>A live chunk's per-frame placement: its particle's position and spin (<c>PartEmitter::RenderNothing</c>
-    /// @0x5ad200 sets the gob's position and orientation every frame).</summary>
-    internal static Action<DbId, Vector3, Quaternion>? ChunkPlace;
+    internal static Func<DbId, string, Matrix4x4, DbId>? ChunkSpawn { get => _chunks.Spawn; set => _chunks.Spawn = value; }
+    /// <summary>Initialize a chunk object on Fountain/Explosion birth (<c>ChunkyParticle::initialize</c>,
+    /// Linux @0x5abed0, Windows RVA 0x663d0): attach to scene, apply channel-0 scale, and play <c>"impact"</c>.</summary>
+    internal static Action<DbId, DbId, float>? ChunkInit { get => _chunks.Init; set => _chunks.Init = value; }
+    /// <summary>A live chunk's per-frame placement: always sets position, and sets orientation only when
+    /// <c>setRot</c> is true (<c>PartEmitter::RenderNothing</c>, Linux @0x5ad200, Windows RVA 0x64190).</summary>
+    internal static Action<DbId, Vector3, Quaternion, bool>? ChunkPlace { get => _chunks.Place; set => _chunks.Place = value; }
     /// <summary>Put a chunk in <paramref name="scene"/>, or take it out with a null scene -- the engine's
-    /// <c>AttachToScene</c> on a birth (<c>ChunkyParticle::initialize</c> @0x5abed0) and <c>AttachToScene(0)</c> on
-    /// a death (<c>chkParticleLife</c> @0x5b1b50), which pools the gob rather than freeing it.</summary>
-    internal static Action<DbId, DbId>? ChunkScene;
+    /// <c>AttachToScene</c> on a birth and <c>AttachToScene(0)</c> on a death (<c>chkParticleLife</c>,
+    /// Linux @0x5b1b50, Windows RVA 0x65f10), which pools the gob rather than freeing it.</summary>
+    internal static Action<DbId, DbId>? ChunkScene { get => _chunks.Scene; set => _chunks.Scene = value; }
     /// <summary>Free a pooled chunk whose particle record is going away (the engine's <c>~ChunkyParticle</c>).</summary>
-    internal static Action<DbId>? ChunkDestroy;
+    internal static Action<DbId>? ChunkDestroy { get => _chunks.Destroy; set => _chunks.Destroy = value; }
     /// <summary>Chunk spawns asked for with no spawner registered.</summary>
-    internal static int ChunkSpawnsRefused { get; private set; }
+    internal static int ChunkSpawnsRefused { get => _chunks.SpawnsRefused; private set => _chunks.SpawnsRefused = value; }
 
     /// <summary>Spawn one chunk object of <paramref name="model"/> at <paramref name="world"/> in
     /// <paramref name="scene"/>; null when nothing can spawn it.</summary>
     internal static DbId SpawnChunk(DbId scene, string model, in Matrix4x4 world)
     {
-        if (ChunkSpawn == null) { ChunkSpawnsRefused++; return default; }
-        return ChunkSpawn(scene, model, world);
+        if (_chunks.Spawn == null) { _chunks.SpawnsRefused++; return default; }
+        return _chunks.Spawn(scene, model, world);
+    }
+
+    /// <summary>Initialize a newly born or recycled chunk object in <paramref name="scene"/> with
+    /// <paramref name="scale"/>; falls back to scene attach when no initializer is registered.</summary>
+    internal static void InitChunk(DbId id, DbId scene, float scale)
+    {
+        if (_chunks.Init != null) { _chunks.Init(id, scene, scale); return; }
+        _chunks.Scene?.Invoke(id, scene);
     }
 
     /// <summary>Is this part a BEAM (the mesh's <c>beaming</c> keyword)? The engine answered it by looking in

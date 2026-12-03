@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
 
@@ -22,6 +23,7 @@ internal static unsafe partial class EmitterSim
         Particle p = Take(ref slot);
         if (p.IsNull) return;
         Seeded(ref slot, ref e, p, dt, scale);
+        if (slot.Chunk) MarkChunkBorn(p.Ptr);
     }
 
     /// <summary>Lightning's birth: a chain particle, which takes its place from the fractal rather than from
@@ -191,11 +193,13 @@ internal static unsafe partial class EmitterSim
     {
         Quat rebase = QMul(e.M.Orient, Conj(e.M.PrevRot));
         bool wind = (e.Flags & FWind) != 0;
+        bool bounce = (e.Flags & FBounce) != 0 && !e.Scene.IsNull;
         float grav = e.Gravity * Gravity * dt;
         for (int i = 0; i < slot.Live; i++)
         {
             Particle p = At(ref slot, i);
             if (p.Splat != 0) continue;
+            Vector3 was = p.Pos;
             Vector3 start = Carry(ref e, p, rebase);
             float decay = p.InhDecay;
             Vector3 pos = start + p.Vel * dt + p.InhVel * (decay * dt);
@@ -204,6 +208,7 @@ internal static unsafe partial class EmitterSim
             p.Vel = new Vector3(v.X, v.Y, v.Z + grav);
             p.InhDecay = MathF.Abs((1f - dt) * decay);
             p.Pos = pos;
+            if (bounce) BounceStandard(in e, p, was, dt);
         }
     }
 
@@ -221,12 +226,14 @@ internal static unsafe partial class EmitterSim
 
         Quat rebase = QMul(e.M.Orient, Conj(e.M.PrevRot));
         bool wind = (e.Flags & FWind) != 0;
+        bool bounce = (e.Flags & FBounce) != 0 && !e.Scene.IsNull;
         float life = e.Life, comb = e.CombineTime;
         float grav = e.Gravity * Gravity * dt;
         for (int i = 0; i < slot.Live; i++)
         {
             Particle p = At(ref slot, i);
             if (p.Splat != 0) continue;
+            Vector3 was = p.Pos;
             Vector3 start = Carry(ref e, p, rebase);
             Vector3 ball = start + p.Vel * dt;
             if (wind) ball += Wind(in e, scene, ball, dt);
@@ -240,6 +247,7 @@ internal static unsafe partial class EmitterSim
             p.Vel = new Vector3(v.X, v.Y, v.Z + grav);
             p.InhDecay = MathF.Abs((1f - dt) * decay);
             p.Pos = curve * k + ball * (1f - k) + p.InhVel * (decay * dt);
+            if (bounce) BounceP2p(in e, p, was);
         }
     }
 
@@ -253,6 +261,7 @@ internal static unsafe partial class EmitterSim
 
         Quat rebase = QMul(e.M.Orient, Conj(e.M.PrevRot));
         bool wind = (e.Flags & FWind) != 0;
+        bool bounce = (e.Flags & FBounce) != 0 && !e.Scene.IsNull;
         float dead = e.DeadSpace, dead2 = dead * dead;
         float keep = MathF.Pow(e.P2pDrag, dt), accel = e.P2pGrav;
         float life = e.Life, grav = e.Gravity * Gravity * dt;
@@ -260,6 +269,7 @@ internal static unsafe partial class EmitterSim
         {
             Particle p = At(ref slot, i);
             if (p.Splat != 0) continue;
+            Vector3 was = p.Pos;
             Vector3 start = Carry(ref e, p, rebase);
             Vector3 ball = start + p.Vel * dt;
             if (wind) ball += Wind(in e, scene, ball, dt);
@@ -281,14 +291,99 @@ internal static unsafe partial class EmitterSim
             p.Vel = new Vector3(v.X, v.Y, v.Z + grav);
             p.InhDecay = MathF.Abs((1f - dt) * decay);
             p.Pos = ball + p.InhVel * (decay * dt);
+            if (bounce) BounceP2p(in e, p, was);
         }
     }
 
-    // CX-188: the BOUNCE is gone -- Reflect, Land and the engine's three bounce literals. BounceWorld,
-    // the collision set it tested against, was built by a Pump nothing called, so Hit never found a face;
-    // and the gate above was `!e.Db`, which is false for every emitter in the database. Particle tile-bounce
-    // is explicitly ABSENT: sparks and debris fall through the ground. The replacement is a hit test against
-    // the database's own tile geometry (HitTest), not a revival of the engine-tile face set.
+    private sealed class BounceState { public int Casts, Hits, Landed; }
+    private static readonly BounceState _bounce = new();
+
+    private const float BounceLoss = 0.75f, DtRef = 0.033f, MinBounceScale = 0.5f,
+                        LandSpeed2 = 0.5f, LandLift = 0.02f, P2pHitLift = 0.005f,
+                        BounceBias = HitTest.EdgeEps;
+
+    /// <summary>Sweep <paramref name="was"/>..<paramref name="end"/> against static walkmesh geometry,
+    /// placing <paramref name="p"/> at the contact point and returning its surface normal on a hit.</summary>
+    private static bool TryBounceHit(in Emitter e, Particle p, Vector3 was, Vector3 end, out Vector3 n)
+    {
+        n = default;
+        _bounce.Casts++;
+        if (!HitTest.CastBounce(e.Scene, was, end, HitTest.GroundPlane && !e.Chunk, out HitResult hit)) return false;
+        _bounce.Hits++;
+        p.Pos = hit.Point;
+        n = hit.Normal.LengthSquared() > 1e-12f ? hit.Normal : Vector3.UnitZ;
+        return true;
+    }
+
+    private static void SettleSplat(Particle p, Vector3 n)
+    {
+        _bounce.Landed++;
+        p.Splat = 1;
+        p.Quat = RotationArc(Vector3.UnitZ, n);
+        p.Pos += n * LandLift;
+        p.SplatNormal = n;
+    }
+
+    /// <summary>Standard-mover collision and bounce against static walkmesh geometry, matching
+    /// <c>PartEmitter::moveParticleStandard</c> (Linux @0x5afa90, Windows RVA 0x68010).</summary>
+    private static void BounceStandard(in Emitter e, Particle p, Vector3 was, float dt)
+    {
+        Vector3 now = p.Pos;
+        if (was != now && TryBounceHit(in e, p, was, now, out Vector3 n))
+            LandStandard(e.Bounce, e.Chunk, e.SizeStartX, p, n, dt);
+    }
+
+    /// <summary>Apply standard bounce reflection, damping, and landing/chunk-offset state to
+    /// <paramref name="p"/> at contact normal <paramref name="n"/>.</summary>
+    internal static void LandStandard(float co, bool chunk, float sizeStart, Particle p, Vector3 n, float dt)
+    {
+        bool land;
+        if (co == 0f)
+        {
+            p.Vel = Vector3.Zero;
+            land = true;
+        }
+        else
+        {
+            float k = dt > 0f ? Math.Clamp(DtRef / dt, MinBounceScale, 1f) : 1f;
+            Vector3 v = p.Vel;
+            Vector3 r = v - 2f * Vector3.Dot(n, v) * n;
+            v = new Vector3(r.X * BounceLoss, r.Y * BounceLoss, r.Z * BounceLoss * co * k);
+            p.Vel = v;
+            land = v.LengthSquared() < LandSpeed2;
+        }
+        if (!land)
+        {
+            // Keep reflected particles strictly on the front side of one-sided faces across matrix rounding.
+            p.Pos += n * BounceBias;
+            return;
+        }
+        SettleSplat(p, n);
+        if (chunk) p.Pos += n * sizeStart;
+    }
+
+    /// <summary>Point-to-point mover collision and bounce, matching <c>PartEmitter::moveParticleP2PBezier</c>
+    /// (@0x5b0230 / RVA 0x66940) and <c>moveParticleP2PGrav</c> (@0x5b0d40 / RVA 0x67340).</summary>
+    private static void BounceP2p(in Emitter e, Particle p, Vector3 was)
+    {
+        Vector3 now = p.Pos;
+        if (was == now) return;
+        Vector3 end = e.Chunk && e.SizeStartX > 0f ? now + (now - was) * e.SizeStartX : now;
+        if (TryBounceHit(in e, p, was, end, out Vector3 n))
+            LandP2p(e.Bounce, e.Chunk, e.SizeStartX, p, n);
+    }
+
+    /// <summary>Apply P2P bounce reflection and landing/chunk-offset state to <paramref name="p"/>.</summary>
+    internal static void LandP2p(float co, bool chunk, float sizeStart, Particle p, Vector3 n)
+    {
+        Vector3 v = p.Vel;
+        Vector3 r = v - 2f * Vector3.Dot(n, v) * n;
+        v = r * co;
+        p.Vel = v;
+        p.Pos += n * P2pHitLift;
+        if (v.LengthSquared() < LandSpeed2) SettleSplat(p, n);
+        if (chunk) p.Pos += n * sizeStart;
+    }
 
     /// <summary>The wind displacement at a point. There is no engine Scene, so it asks Alloy's own field --
     /// and when that is not armed the emitter feels no wind at all, which is counted rather than assumed.</summary>

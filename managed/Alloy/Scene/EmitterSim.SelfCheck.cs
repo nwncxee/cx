@@ -296,6 +296,8 @@ internal static unsafe partial class EmitterSim
         RadiusSelfCheck(log);
         ParticleUploadExamples(log);
         DetonateExamples(log);
+        ChunkExamples(log);
+        BounceExamples(log);
         NoTextureSelfCheck(log);
         HoldSelfCheck(log);
 

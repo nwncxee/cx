@@ -89,6 +89,7 @@ public static class SceneFeed
         var wm = new WindManager(new Scene(sc).WindManager);
         if (wm.IsNull) return;
         AlloyRenderer.Rt.AreaWind = wm.BaseWind;
+        AlloyWind.SyncTuning(wm.Ptr);
     }
 
     /// <summary>The frame's wind, on the GAME thread: every WORLD view of the published frame, so the last

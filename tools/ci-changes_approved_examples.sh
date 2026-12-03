@@ -40,6 +40,7 @@ row tools/live/step_guard_grade_regression.sh true false
 row tools/selfcheck/run.sh true false
 row tools/release/sign.sh true false
 row tools/gates/local-paths.sh true false
+row tools/gates/air-mains.py true false
 row packaging/cx-launch true false
 row packaging/README.txt true false
 row bin/discord-reports true false

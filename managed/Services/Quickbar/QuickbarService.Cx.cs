@@ -33,7 +33,7 @@ public sealed unsafe partial class QuickbarService
         public int SlotFrom = -1;
         public float PressX, PressY;
         public bool SlotDrag, WasDown;
-        public (byte Type, uint First, uint Second) TipSig;
+        public (byte Type, uint First, uint Second, int Param) TipSig;
         /// <summary>One stable key per engine button: <see cref="Tooltip"/> compares keys by reference.</summary>
         public readonly object[] TipKeys = NewKeys();
         public readonly QuickbarLayout Layout = new();
@@ -285,7 +285,7 @@ public sealed unsafe partial class QuickbarService
             if (q.Type == QuickbarNative.TypeItem)
             {
                 RadialIcons.BuildModel(q.Item);
-                if (HasItem(q.Item2)) RadialIcons.BuildModel(q.Item2);
+                if (QuickbarNative.HasItem(q.Item2)) RadialIcons.BuildModel(q.Item2);
             }
         }
     }
@@ -382,7 +382,7 @@ public sealed unsafe partial class QuickbarService
     {
         QuickSlot q = hover < 0 ? default : QuickbarNative.Read(panel, hover);
         if (q.Type == 0 || _cx.Binding || _cx.Moving || _cx.SlotDrag || QuickbarNative.EngineDragging()) { _cx.TipButton = -1; _cx.Tip.Leave(); return; }
-        (byte Type, uint First, uint Second) sig = TipSignature(q);
+        (byte Type, uint First, uint Second, int Param) sig = TipSignature(q);
         if (hover != _cx.TipButton || sig != _cx.TipSig)
         {
             _cx.TipButton = hover; _cx.TipSig = sig;
@@ -471,10 +471,9 @@ public sealed unsafe partial class QuickbarService
         UiText.Draw(b, text, BindHelp, x0 + pad, y0 + pad + text.Ascent, Hi, x0 + w + pad + 1f);
     }
 
-    private static bool HasItem(uint oid) => oid != 0 && oid != Inventory.InventoryModel.Invalid;
-
     /// <summary>Content signature of a quickbar slot for tooltip cache invalidation.</summary>
-    internal static (byte Type, uint First, uint Second) TipSignature(in QuickSlot q) => (q.Type, q.Item, q.Item2);
+    internal static (byte Type, uint First, uint Second, int Param) TipSignature(in QuickSlot q) =>
+        (q.Type, q.Item, q.Item2, q.Param);
 
     /// <summary>Vertical draw bands for a paired item slot: weapon+shield stays centred, while two horizontally rotated
     /// weapons split slightly so the upper blade does not obscure the lower one.</summary>
@@ -493,7 +492,12 @@ public sealed unsafe partial class QuickbarService
     private static void DrawItemSlot(in QuickSlot q, float x0, float y0, float x1, float y1, float alpha)
     {
         bool rot1 = RadialIcons.CanRotate((IntPtr)q.Item);
-        if (!HasItem(q.Item2)) { DrawItem(q.Item, x0, y0, x1, y1, alpha, rot1); return; }
+        if (!QuickbarNative.HasItem(q.Item2))
+        {
+            if (!string.IsNullOrEmpty(q.Icon)) TextRig.DrawIcon(q.Icon, x0, y0, x1 - x0, y1 - y0, alpha);
+            DrawItem(q.Item, x0, y0, x1, y1, alpha, rot1);
+            return;
+        }
         bool rot2 = RadialIcons.CanRotate((IntPtr)q.Item2);
         DualSlotBands(y0, y1, rot1, rot2, out float a0, out float a1, out float b0, out float b1);
         DrawItem(q.Item, x0, a0, x1, a1, alpha, rot1);

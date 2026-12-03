@@ -115,6 +115,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>What has been copied into <see cref="DepthRead"/> and whether it still speaks for
         /// <see cref="Depth"/>.</summary>
         public readonly DepthSnapshot Snapshot = new();
+        /// <summary>Render passes flushed over <see cref="Depth"/> on this device: the count the air's place in the frame is read against.</summary>
+        public int WorldPasses;
         public int W, H;
         public BufferId Records, Slots, Bones, TexH, Arena, ZeroUbo, ZeroSsbo, Plt;
         public long RecCap, SlotCap, BoneCap, TexHCap, PltCap;

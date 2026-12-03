@@ -51,6 +51,7 @@ internal static class DbEmitterChannels
     private static readonly Vector4[] _value = new Vector4[MaxBlocks * Channels];
     private static readonly int[] _blockOf = new int[SceneDb.MaxParts];
     private static readonly int[] _partOf = new int[MaxBlocks];
+    private static readonly bool[] _explosion = new bool[MaxBlocks];
     private static int _blockN;
     private static long _writes, _refused, _unknown;
 
@@ -64,7 +65,11 @@ internal static class DbEmitterChannels
         int b = BlockFor(part);
         if (b < 0) { _refused++; return; }
         int at = b * Channels + ch;
-        _value[at] = weight >= 1f ? value : Vector4.Lerp(_value[at], value, weight);
+        // An Explosion emitter's BirthRate is an integer burst count sampled only on discrete detonate frames;
+        // crossfading it from rest 0 toward 1 during TransTime (as vff_explfire and vff_sumonmummy do) truncates
+        // (int)rate to 0 and drops both the burst and its wind/mist shockwave.
+        bool snap = weight >= 1f || (_explosion[b] && weight > 0f && (type == Ctl.EmBirthRate || type == Ctl.EmDetonate));
+        _value[at] = snap ? value : Vector4.Lerp(_value[at], value, weight);
         _writes++;
         SceneDb.TouchPart(part, Dirty.Material);
     }
@@ -112,6 +117,8 @@ internal static class DbEmitterChannels
         ModelDef? m = SceneDb.PartModel[part];
         NodeDef? nd = m != null && (uint)SceneDb.PartNode[part] < (uint)m.Nodes.Length
                     ? m.Nodes[SceneDb.PartNode[part]] : null;
+        _explosion[b] = nd?.Emitter != null
+            && string.Equals(nd.Emitter.Update, "Explosion", StringComparison.OrdinalIgnoreCase);
         for (int ch = 0; ch < Channels; ch++)
         {
             ControllerTrack? c = nd?.Controller(_ids[ch]);
@@ -136,6 +143,7 @@ internal static class DbEmitterChannels
         {
             Array.Copy(_value, last * Channels, _value, b * Channels, Channels);
             _partOf[b] = _partOf[last];
+            _explosion[b] = _explosion[last];
             _blockOf[_partOf[b]] = b + 1;
         }
     }
@@ -247,17 +255,34 @@ internal static class DbEmitterChannels
         check.Expect(Value(p, Ctl.EmAlphaStart, new Vector4(-0.4f, 0f, 0f, 0f)).X == -0.4f,
                      "...and without a block it reads that rest value, which clamps to nothing drawn");
 
-        // Two blocks, drop the FIRST: the swap-with-last must keep the survivor addressable.
+        // Explosion emitters snap discrete EmBirthRate/EmDetonate under crossfade so fractional weights do not
+        // truncate integer burst counts to 0 (vff_explfire); Fountain emitters still blend BirthRate smoothly.
+        ModelDef em = EmitterModel("Explosion", birthRateZero: true);
+        Write(p, Ctl.EmBirthRate, Vector4.Zero, 1f);
+        Write(p, Ctl.EmBirthRate, new Vector4(10f, 0f, 0f, 0f), 0.5f);
+        check.Expect(MathF.Abs(Value(p, Ctl.EmBirthRate, default).X - 5f) < 1e-4f,
+                     "a Fountain emitter still blends EmBirthRate under partial weight (0 -> 10 at 0.5 = 5)");
         DbId h2 = SceneDb.Parts.Alloc();
         int q = h2.Index;
         DbFeed.InitPart(q);
-        SceneDb.PartObj[q] = obj; SceneDb.PartModel[q] = m; SceneDb.PartNode[q] = 1;
-        Write(p, Ctl.EmBirthRate, new Vector4(1f, 0f, 0f, 0f), 1f);
-        Write(q, Ctl.EmBirthRate, new Vector4(2f, 0f, 0f, 0f), 1f);
+        SceneDb.PartObj[q] = obj; SceneDb.PartModel[q] = em; SceneDb.PartNode[q] = 1;
+        Write(q, Ctl.EmBirthRate, new Vector4(1f, 0f, 0f, 0f), 0f);
+        check.Expect(Value(q, Ctl.EmBirthRate, default).X == 0f,
+                     "a zero-weight Explosion write leaves rest BirthRate untouched");
+        Write(q, Ctl.EmBirthRate, new Vector4(1f, 0f, 0f, 0f), 0.01f);
+        Write(q, Ctl.EmDetonate, new Vector4(1f, 0f, 0f, 0f), 0.01f);
+        check.Expect(Value(q, Ctl.EmBirthRate, default).X == 1f && Value(q, Ctl.EmDetonate, default).X == 1f,
+                     "an Explosion emitter snaps EmBirthRate and EmDetonate under positive crossfade weight");
+        Write(q, Ctl.EmBirthRate, Vector4.Zero, 0.01f);
+        check.Expect(Value(q, Ctl.EmBirthRate, default).X == 0f,
+                     "...and snaps back to 0 when the key drops to 0");
+
+        // Two blocks, drop the FIRST: swap-with-last keeps the survivor addressable and preserves its snap flag.
         check.Expect(Blocks == 2, "two animated emitters, two blocks");
         Forget(p);
+        Write(q, Ctl.EmBirthRate, new Vector4(2f, 0f, 0f, 0f), 0.01f);
         check.Expect(Blocks == 1 && Value(q, Ctl.EmBirthRate, default).X == 2f,
-                     "dropping the first block leaves the second addressable and unchanged");
+                     "dropping the first block keeps the second addressable and preserves its Explosion snap flag");
 
         Forget(q);
         SceneDb.Parts.Free(h); SceneDb.Parts.Free(h2); SceneDb.Objects.Free(obj);
@@ -270,17 +295,21 @@ internal static class DbEmitterChannels
         return check.Ok;
     }
 
-    private static ModelDef EmitterModel()
+    private static ModelDef EmitterModel(string update = "fountain", bool birthRateZero = false)
     {
-        var m = new ModelDef { Name = "cx_emitcheck", ContentHash = 0xE817E8 };
+        var m = new ModelDef { Name = birthRateZero ? "cx_boomcheck" : "cx_emitcheck", ContentHash = birthRateZero ? 0xE817E9u : 0xE817E8u };
         var root = new NodeDef { Name = "root", Index = 0, Kind = NodeKind.Dummy };
         var emit = new NodeDef
         {
             Name = "puff", Index = 1, Parent = 0, Kind = NodeKind.Emitter,
-            Emitter = new EmitterDef { Update = "fountain", Render = "normal" },
+            Emitter = new EmitterDef { Update = update, Render = "normal" },
             Controllers = new[]
             {
-                new ControllerTrack { Type = Ctl.EmVelocity, Columns = 1, Times = new[] { 0f }, Values = new[] { 5f } },
+                new ControllerTrack
+                {
+                    Type = birthRateZero ? Ctl.EmBirthRate : Ctl.EmVelocity,
+                    Columns = 1, Times = new[] { 0f }, Values = new[] { birthRateZero ? 0f : 5f },
+                },
             },
         };
         m.Nodes = new[] { root, emit };

@@ -28,6 +28,7 @@ public sealed unsafe class ObjectFns : ISeamProvider
         // CX-120 seam-feed round 2: a chunk emitter spawns real objects, so it goes through the object
         // factory rather than the particle arrays. Unset, the feed counts a refusal instead of guessing.
         DbInputs.ChunkSpawn = SpawnChunk;
+        DbInputs.ChunkInit = InitChunk;
         DbInputs.ChunkPlace = PlaceChunk;
         DbInputs.ChunkScene = ChunkJoin;
         DbInputs.ChunkDestroy = ObjectSlots.DestroyRecord;
@@ -343,19 +344,36 @@ public sealed unsafe class ObjectFns : ISeamProvider
                               SceneDb.Scenes.Valid(scene) ? SceneDb.SceneFacade[scene.Index] : 0);
         Matrix4x4.Decompose(world, out Vector3 s, out Quaternion q, out Vector3 t);
         Facade.SetXform(id, shell, t, q);
-        SceneDb.ObjScale[id.Index] = s.X;
+        if (s.X != 1f) ObjectSlots.ApplyScale(id, shell, s.X, 0);
         SceneDb.Touch(id, Dirty.Tree | Dirty.Xform);
         return id;
     }
 
-    /// <summary>A live chunk follows its particle.</summary>
-    private static void PlaceChunk(DbId id, Vector3 pos, Quaternion rot)
+    /// <summary><c>ChunkyParticle::initialize(float, float)</c> (Linux @0x5abed0, Windows RVA 0x663d0):
+    /// attach the chunk to <paramref name="scene"/>, apply <paramref name="scale"/> on scale channel 0
+    /// (<c>ScaleObject(scale, 0)</c>), and start its <c>"impact"</c> animation one-shot
+    /// (<c>PlayAnimation("impact", 1.0f, FadeOut, 0.0f)</c>).</summary>
+    internal static void InitChunk(DbId id, DbId scene, float scale)
     {
-        if (SceneDb.Objects.Valid(id)) Facade.SetXform(id, Facade.ObjectShell(id), pos, rot);
+        if (!SceneDb.Objects.Valid(id)) return;
+        nint shell = Facade.ObjectShell(id);
+        if (SceneDb.ObjScene[id.Index].Value != scene.Value)
+            ObjectSlots.JoinScene(id, shell, scene,
+                                  SceneDb.Scenes.Valid(scene) ? SceneDb.SceneFacade[scene.Index] : 0);
+        ObjectSlots.ApplyScale(id, shell, scale, 0);
+        DbAnim.PlayAnimation(id, "impact", 1f, RunFlags.FadeOut, 0f);
+    }
+
+    /// <summary>A live chunk follows its particle: always updates position, and updates orientation only when
+    /// spinning and not splatted (<c>PartEmitter::RenderNothing</c>, Linux @0x5ad200, Windows RVA 0x64190).</summary>
+    internal static void PlaceChunk(DbId id, Vector3 pos, Quaternion rot, bool setRot)
+    {
+        if (!SceneDb.Objects.Valid(id)) return;
+        Facade.SetXform(id, Facade.ObjectShell(id), pos, setRot ? rot : SceneDb.ObjRot[id.Index]);
     }
 
     /// <summary>A chunk joins <paramref name="scene"/> on its particle's birth and leaves on its death.</summary>
-    private static void ChunkJoin(DbId id, DbId scene)
+    internal static void ChunkJoin(DbId id, DbId scene)
     {
         if (!SceneDb.Objects.Valid(id)) return;
         ObjectSlots.JoinScene(id, Facade.ObjectShell(id), scene,

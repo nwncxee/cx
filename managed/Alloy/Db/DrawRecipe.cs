@@ -392,6 +392,8 @@ internal static unsafe partial class DrawRecipe
     internal static int Spilled => cxrs_recipe_slots_spilled(_own.Slots);
     /// <summary>Nodes not drawn because a later coincident twin covers them (<see cref="TwinShadowed"/>).</summary>
     internal static int TwinRefused => _own.Counts.TwinRefused;
+    /// <summary>Record a static node dropped during merge planning because a later opaque sibling covers it.</summary>
+    internal static void NoteTwinRefused() => _own.Counts.TwinRefused++;
     /// <summary>Recipes whose file-stated box did not hold their own vertices, and the first one's model:node.
     /// The cull sphere and the area index's box are this box, so an unfixed one culls a visible mesh.</summary>
     internal static int BoxGrown => _own.Counts.BoxGrown;
@@ -401,14 +403,17 @@ internal static unsafe partial class DrawRecipe
     private const int TwinMaxFanOut = 32;
 
     /// <summary>Stock content carries coincident sibling tri-meshes -- same placement and vertices, different
-    /// textures (<c>ashlw_072.mdl</c>). Vanilla draws both in tree order under LEQUAL so only the LATER one's
-    /// pixels survive; Alloy's culled batches have no stable order, so the earlier twin is dropped instead.
-    /// ponytail: a later twin that is blended or hidden at runtime should let the earlier show; stock has none.</summary>
+    /// textures (<c>ashlw_072.mdl</c>). Vanilla draws both in tree order under LEQUAL so only the LATER opaque
+    /// one's pixels survive; Alloy's culled batches have no stable order, so the earlier twin is dropped instead.
+    /// A later twin that is animated, translucent, additive, water, or in a different <c>tilefade</c> class may
+    /// show pixels beneath it and does not shadow the earlier sibling.</summary>
     internal static bool TwinShadowed(ModelDef model, int node)
     {
+        if ((uint)node >= (uint)model.Nodes.Length) return false;
         NodeDef nd = model.Nodes[node];
         MeshDef? m = nd.Mesh;
-        if (m == null || nd.Skin != null || Keyed(nd) || nd.Parent < 0) return false;
+        if (m == null || nd.Kind != NodeKind.TriMesh || nd.Skin != null || TileBuild.Animated(model, nd) || nd.Parent < 0)
+            return false;
         int[] kids = model.Nodes[nd.Parent].Children;
         if (kids.Length > TwinMaxFanOut) return false;
         bool later = false;
@@ -418,19 +423,28 @@ internal static unsafe partial class DrawRecipe
             if (!later || (uint)k >= (uint)model.Nodes.Length) continue;
             NodeDef t = model.Nodes[k];
             MeshDef? tm = t.Mesh;
-            if (tm == null || !tm.Render || tm.Indices.Length == 0 || t.Skin != null || Keyed(t)) continue;
+            if (tm == null || t.Kind != NodeKind.TriMesh || !tm.Render || tm.Indices.Length < 3
+                || tm.Positions.Length == 0 || t.Skin != null || TileBuild.Animated(model, t)) continue;
+            if (!OpaqueShadow(t, tm, m)) continue;
             if (t.Position != nd.Position || t.Orientation != nd.Orientation || t.Scale != nd.Scale) continue;
             if (tm.Positions.AsSpan().SequenceEqual(m.Positions) && tm.Indices.AsSpan().SequenceEqual(m.Indices)) return true;
         }
         return false;
     }
 
-    /// <summary>Does a track with more than one key drive <paramref name="n"/>? A compiled binary gives every node a
-    /// one-key position and orientation track (its rest pose, already in <see cref="NodeDef.Position"/>), which is no animation.</summary>
-    private static bool Keyed(NodeDef n)
+    /// <summary>Can later twin <paramref name="t"/> opaquely cover <paramref name="m"/>? A hint-blended,
+    /// partially transparent, additive, water, or differently-fading sibling can let pixels beneath it show.</summary>
+    private static bool OpaqueShadow(NodeDef t, MeshDef tm, MeshDef m)
     {
-        foreach (ControllerTrack c in n.Controllers) if (c.Times.Length > 1) return true;
-        return false;
+        if (tm.TransparencyHint > 0) return false;
+        if (tm.TileFade != m.TileFade) return false;
+        if (PartTree.RestAlpha(t) < 1f) return false;
+        if (tm.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase)
+            || tm.RenderHint.Equals("water", StringComparison.OrdinalIgnoreCase)) return false;
+        MtrDef? mtr = MtrDef.Of(tm);
+        if (mtr != null && (mtr.Transparency || mtr.Volumetric || mtr.SampleFramebuffer != 0 || mtr.AlphaMode == 2))
+            return false;
+        return true;
     }
 
     internal static MeshDef? Mesh(int r) => _mesh[r];
@@ -489,18 +503,21 @@ internal static unsafe partial class DrawRecipe
         if (_byNode.TryGetValue((model, plan ? ~node : node), out int r)) return r;
         NodeDef nd = model.Nodes[node];
         MeshDef? mesh = nd.Mesh;
+        MeshDef? planned = null;
         // CX-114: on a TILE model the geometry a node draws is the merge plan's, not its own -- a bucket head
         // draws the merged model-space mesh (which is why its part's pose is zeroed) and a node the bucket
         // swallowed draws nothing at all. Resolving `nd.Mesh` here drew every tile's UNMERGED pieces at the
         // head's zeroed pose AND drew the swallowed ones on top: the flat lavender mass.
         if (plan)
         {
-            MeshDef? planned = PartTree.PlanMeshFor(model, node, out bool swallowed);
+            planned = PartTree.PlanMeshFor(model, node, out bool swallowed);
             if (swallowed) return -1;
             if (planned != null) mesh = planned;
         }
         if (mesh == null || !mesh.Render || mesh.Indices.Length == 0) return -1;
-        if (TwinShadowed(model, node)) { _own.Counts.TwinRefused++; return -1; }
+        // Merge-plan bucket heads already excluded shadowed members in TileBuild.BuildPlan; re-testing raw
+        // siblings on a bucket head drops the merged bucket (including its surviving twin and unrelated members).
+        if (planned == null && TwinShadowed(model, node)) { _own.Counts.TwinRefused++; return -1; }
         r = Take();
         if (r < 0) return -1;
         _byNode[(model, plan ? ~node : node)] = r;

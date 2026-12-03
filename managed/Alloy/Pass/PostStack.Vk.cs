@@ -209,7 +209,7 @@ internal static unsafe partial class PostStack
             cl.BeginLabel(fused ? "stage sharpen+vibrance"u8 : st.Label ??= System.Text.Encoding.UTF8.GetBytes("stage " + st.Name));
             ImageId hist = st.Name == "taa" ? TaaResolve(cl, s, read, depth, log) : default;
             bool aa = st.Name == "aa";
-            if (aa) SmaaStage.PassesVk(cl, read, log);
+            if (aa) SmaaStage.PassesVk(cl, read, depth, log);
             PostChainVk.Open(v.P!);
             LooseBlock.Set(v.Dither, last ? PostChain.DitherLsb : 0f);
             if (fused) LooseBlock.Set(v.Param, _stages[VibranceAt].Value!());

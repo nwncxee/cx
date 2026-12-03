@@ -15,6 +15,16 @@ float CxGrassSway(float t, float phase)
 
 #ifdef CX_MOTION
 uniform mat4 uPrevVP;          // last frame's view-projection, unjittered
+uniform vec4 uAirGustPrev;     // last frame's ambient wind wave for exact motion vectors
 out vec4 vCur;                 // this vertex's clip position, and last frame's
 out vec4 vPrev;
 #endif
+uniform vec4 uAirGust;         // xy = wave direction, z = phase, w = strength (0 = off)
+
+vec2 CxAirGrassGust(vec2 rootXY, vec4 gust)
+{
+    if (gust.w <= 0.0) return vec2(0.0);
+    float wave = 0.5 + 0.5 * sin(dot(rootXY, gust.xy) * 0.32 - gust.z);
+    float crest = wave * wave * (0.65 + 0.35 * sin(dot(rootXY, vec2(-gust.y, gust.x)) * 0.14 + gust.z * 0.35));
+    return gust.xy * (gust.w * crest);
+}
