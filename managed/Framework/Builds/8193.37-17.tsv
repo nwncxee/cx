@@ -706,6 +706,9 @@ offset	Nui::JSON::JsonWindow	windowId	0x1e0	0x230	# NuiWinId
 offset	Nui::JSON::JsonWindow	windowName	0x1e8	0x238	# NuiWinName
 offset	Nui::JSON::JsonWindow	windowJson	0x208	0x258	# NuiWinJson
 offset	Nui::JSON::JsonWindow	bindIngest	0x440	0x4a0	# NuiWinIngest
+offset	Nui::JSON::JsonWindow	initialized	0x78	0xb8	# NuiWinInitialized
+offset	Nui::JSON::JsonWindow	pendingOpen	0xd8	0x118	# NuiWinPendingOpen
+offset	Nui::JSON::JsonWindow	closed	0xdc	0x11c	# NuiWinClosed
 offset	Nui::JSON::BindUpdate	name	0x8	0x8	# NuiBindUpdateName
 offset	Nui::JSON::BindUpdate	json	0x28	0x28	# NuiBindUpdateJson
 offset	Nui::JSON::BindUpdate	stride	0x40	0x40	# NuiBindUpdateStride

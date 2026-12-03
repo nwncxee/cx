@@ -92,6 +92,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_nui_cx_init(nint hooks, nint frames, nuint policySetCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_cx_armed();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_json_dump(nint json, byte abi, byte* outBuf, nuint outCap, nuint* outLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -122,6 +125,15 @@ public static unsafe partial class RustHost
     private static extern void cxrs_nui_cx_plan_counts(nint plan, nuint* outSets, nuint* outRefused);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_cx_plan_headless(nint plan);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_cx_plan_payload_bind(
+        nint plan,
+        byte* bindBuf, nuint bindCap, nuint* bindLen,
+        byte* outHasBind);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nui_cx_plan_set_at(
         nint plan, nuint idx,
         byte* keyBuf, nuint keyCap, nuint* keyLen,
@@ -145,6 +157,8 @@ public static unsafe partial class RustHost
 
     internal static bool NuiCxInit(HookService hooks, nuint policySetCb)
         => cxrs_nui_cx_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, policySetCb) != 0;
+
+    internal static bool NuiCxArmed => cxrs_nui_cx_armed() != 0;
 
     internal static string? NuiJsonDump(nint json, bool msvc)
     {
@@ -233,6 +247,19 @@ public static unsafe partial class RustHost
         nuint s = 0, r = 0;
         cxrs_nui_cx_plan_counts(plan, &s, &r);
         sets = s; refused = r;
+    }
+
+    internal static bool NuiCxPlanHeadless(nint plan) => cxrs_nui_cx_plan_headless(plan) != 0;
+
+    internal static string? NuiCxPlanPayloadBind(nint plan)
+    {
+        nuint bl = 0; byte hasBind = 0;
+        cxrs_nui_cx_plan_payload_bind(plan, null, 0, &bl, &hasBind);
+        if (hasBind == 0) return null;
+        byte[] bb = new byte[(int)bl];
+        fixed (byte* bp = bb)
+            cxrs_nui_cx_plan_payload_bind(plan, bp, bl, &bl, &hasBind);
+        return Encoding.UTF8.GetString(bb);
     }
 
     internal static (string Key, string Value, string? Bind) NuiCxPlanSetAt(nint plan, nuint idx)

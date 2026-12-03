@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::policy_store::{RefusalKind, refusal_kind_of};
+use crate::policy_store::{MAX_LINES, RefusalKind, refusal_kind_of, scan_policy_lines};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -518,6 +518,7 @@ pub fn parse_json(src: &str) -> Result<JsonNode, ()> {
 // ---------------------------------------------------------------------------
 
 pub const CX_MEMBER: &str = "cx";
+pub const CX_POLICY_MEMBER: &str = "cx_policy";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CxSet {
@@ -538,6 +539,8 @@ pub struct CxRefusal {
 pub struct CxPlan {
     pub sets: Vec<CxSet>,
     pub refused: Vec<CxRefusal>,
+    pub headless: bool,
+    pub payload_bind: Option<String>,
 }
 
 #[inline]
@@ -594,12 +597,27 @@ pub fn model_key(owner: &JsonNode) -> Option<String> {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn scalar(plan: &mut CxPlan, key: String, v: &JsonNode, src: &str) {
+fn scalar_with_mode(
+    plan: &mut CxPlan,
+    key: String,
+    v: &JsonNode,
+    src: &str,
+    release_null: bool,
+    allow_binds: bool,
+    invalid_reason: &str,
+) {
     match &v.kind {
         JsonKind::Str(_) | JsonKind::Num | JsonKind::Bool(_) => {
             plan.sets.push(CxSet {
                 key,
                 value: v.bound_text(src),
+                bind: None,
+            });
+        }
+        JsonKind::Null if release_null => {
+            plan.sets.push(CxSet {
+                key,
+                value: String::new(),
                 bind: None,
             });
         }
@@ -622,32 +640,171 @@ fn scalar(plan: &mut CxPlan, key: String, v: &JsonNode, src: &str) {
             });
         }
         JsonKind::Obj(_) => {
-            if let Some(bnode) = v.get_prop("bind")
-                && let JsonKind::Str(b) = &bnode.kind
-                && !b.is_empty()
-            {
-                plan.sets.push(CxSet {
-                    key,
-                    value: String::new(),
-                    bind: Some(b.clone()),
-                });
-                return;
+            if let Some(bnode) = v.get_prop("bind") {
+                if !allow_binds {
+                    refuse(
+                        plan,
+                        key,
+                        String::from(v.raw(src)),
+                        "a bound policy update cannot declare another bind",
+                    );
+                    return;
+                }
+                if let JsonKind::Str(b) = &bnode.kind
+                    && !b.is_empty()
+                {
+                    plan.sets.push(CxSet {
+                        key,
+                        value: String::new(),
+                        bind: Some(b.clone()),
+                    });
+                    return;
+                }
             }
-            refuse(
-                plan,
-                key,
-                String::from(v.raw(src)),
-                "a setting is a number, text, a list of numbers or {\"bind\": name}",
-            );
+            refuse(plan, key, String::from(v.raw(src)), invalid_reason);
         }
         JsonKind::Null => {
+            refuse(plan, key, String::from(v.raw(src)), invalid_reason);
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn scalar(plan: &mut CxPlan, key: String, v: &JsonNode, src: &str) {
+    scalar_with_mode(
+        plan,
+        key,
+        v,
+        src,
+        false,
+        true,
+        "a setting is a number, text, a list of numbers or {\"bind\": name}",
+    );
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn policy_scalar(plan: &mut CxPlan, key: String, v: &JsonNode, src: &str, allow_binds: bool) {
+    let reason = if allow_binds {
+        "a policy value is a number, text, bool, null, list of numbers or {\"bind\": name}"
+    } else {
+        "a policy value is a number, text, bool, null or list of numbers"
+    };
+    scalar_with_mode(plan, key, v, src, true, allow_binds, reason);
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn translate_policy_lines(plan: &mut CxPlan, text: &str) {
+    match scan_policy_lines(text.as_bytes()) {
+        Err(total) => {
+            plan.refused.push(CxRefusal {
+                kind: RefusalKind::Line,
+                key: String::from("(whole message)"),
+                value: format!("{total} lines"),
+                reason: format!("more than {MAX_LINES} lines"),
+            });
+        }
+        Ok(spans) => {
+            for s in spans {
+                if s.has_eq == 0 {
+                    let ls = s.line_start as usize;
+                    let le = ls + s.line_len as usize;
+                    plan.refused.push(CxRefusal {
+                        kind: RefusalKind::Line,
+                        key: String::from(&text[ls..le]),
+                        value: String::new(),
+                        reason: String::from("no '=' in the line"),
+                    });
+                } else {
+                    let ks = s.key_start as usize;
+                    let ke = ks + s.key_len as usize;
+                    let vs = s.val_start as usize;
+                    let ve = vs + s.val_len as usize;
+                    plan.sets.push(CxSet {
+                        key: String::from(&text[ks..ke]),
+                        value: String::from(&text[vs..ve]),
+                        bind: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn translate_policy_node(plan: &mut CxPlan, node: &JsonNode, src: &str, allow_binds: bool) {
+    match &node.kind {
+        JsonKind::Obj(entries) => {
+            if allow_binds && entries.len() == 1 && entries[0].0 == "bind" {
+                if let JsonKind::Str(b) = &entries[0].1.kind
+                    && !b.is_empty()
+                {
+                    plan.payload_bind = Some(b.clone());
+                } else {
+                    refuse(
+                        plan,
+                        String::from(CX_POLICY_MEMBER),
+                        String::from(node.raw(src)),
+                        "bind name must be non-empty text",
+                    );
+                }
+                return;
+            }
+            // Emit global wildcard, prefix wildcards, then regular entries so resets precede sets.
+            for (k, v) in entries {
+                if k == "*" {
+                    policy_scalar(plan, k.clone(), v, src, allow_binds);
+                }
+            }
+            for (k, v) in entries {
+                if k != "*" && k.ends_with(".*") {
+                    policy_scalar(plan, k.clone(), v, src, allow_binds);
+                }
+            }
+            for (k, v) in entries {
+                if k == "*" || k.ends_with(".*") {
+                    continue;
+                }
+                if k.is_empty() {
+                    plan.refused.push(CxRefusal {
+                        kind: RefusalKind::Line,
+                        key: String::from(CX_POLICY_MEMBER),
+                        value: String::from(v.raw(src)),
+                        reason: String::from("policy key cannot be empty"),
+                    });
+                } else {
+                    policy_scalar(plan, k.clone(), v, src, allow_binds);
+                }
+            }
+        }
+        JsonKind::Str(s) => translate_policy_lines(plan, s),
+        JsonKind::Null if !allow_binds => {}
+        _ => {
+            let reason = if allow_binds {
+                "cx_policy must be an object, PolicySet text or {\"bind\": name}"
+            } else {
+                "cx_policy payload must be an object, PolicySet text or null"
+            };
             refuse(
                 plan,
-                key,
-                String::from(v.raw(src)),
-                "a setting is a number, text, a list of numbers or {\"bind\": name}",
+                String::from(CX_POLICY_MEMBER),
+                String::from(node.raw(src)),
+                reason,
             );
         }
+    }
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn raw_preview(json: &str) -> &str {
+    if json.len() > 64 {
+        let mut e = 64;
+        while e > 0 && !json.is_char_boundary(e) {
+            e -= 1;
+        }
+        &json[..e]
+    } else {
+        json
     }
 }
 
@@ -814,26 +971,17 @@ fn walk_elements(plan: &mut CxPlan, node: &JsonNode, src: &str) {
     }
 }
 
-/// Translate NUI window JSON `cx` members into policy sets and refusals (`CxTranslate.Translate`).
+/// Translate NUI window JSON `cx` or headless `cx_policy` members into policy sets and refusals (`CxTranslate.Translate`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn translate(window_id: &str, json: &str) -> CxPlan {
     let mut plan = CxPlan::default();
     let root = match parse_json(json) {
         Ok(r) => r,
         Err(()) => {
-            let cut = if json.len() > 64 {
-                let mut e = 64;
-                while e > 0 && !json.is_char_boundary(e) {
-                    e -= 1;
-                }
-                &json[..e]
-            } else {
-                json
-            };
             refuse(
                 &mut plan,
                 String::from("cx"),
-                String::from(cut),
+                String::from(raw_preview(json)),
                 "the window JSON could not be read",
             );
             return plan;
@@ -842,6 +990,11 @@ pub fn translate(window_id: &str, json: &str) -> CxPlan {
     let JsonKind::Obj(entries) = &root.kind else {
         return plan;
     };
+    if let Some(pol) = root.get_prop(CX_POLICY_MEMBER) {
+        plan.headless = true;
+        translate_policy_node(&mut plan, pol, json, true);
+        return plan;
+    }
     if let Some(wcx) = root.get_prop(CX_MEMBER) {
         translate_window(&mut plan, window_id, wcx, json);
     }
@@ -850,6 +1003,29 @@ pub fn translate(window_id: &str, json: &str) -> CxPlan {
             walk_elements(&mut plan, val, json);
         }
     }
+    plan
+}
+
+/// Translate a bound `cx_policy` update JSON payload (`NuiSetBind` object, `PolicySet` text, or `null`).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn translate_policy_update(json: &str) -> CxPlan {
+    let mut plan = CxPlan {
+        headless: true,
+        ..CxPlan::default()
+    };
+    let root = match parse_json(json) {
+        Ok(r) => r,
+        Err(()) => {
+            refuse(
+                &mut plan,
+                String::from(CX_POLICY_MEMBER),
+                String::from(raw_preview(json)),
+                "the policy update JSON could not be read",
+            );
+            return plan;
+        }
+    };
+    translate_policy_node(&mut plan, &root, json, false);
     plan
 }
 
@@ -880,5 +1056,154 @@ mod tests {
         let text_val = text.bound_text(&s);
         assert!(text_val.starts_with("alpha beta café — 日本語"));
         assert!(text_val.len() >= TARGET - 1_000);
+    }
+
+    #[test]
+    fn cx_policy_object_types_wildcards_and_binds() {
+        let p = translate(
+            "",
+            r#"{"cx_policy":{
+                "vfog.haze":0.3,
+                "vfog.enabled":true,
+                "vfog.lightshadows":false,
+                "air.place":"crypt",
+                "vfog.top":40,
+                "custom.arr":[0,90,0],
+                "ui.look":"",
+                "vfog.*":null,
+                "air.dust":null,
+                "vfog.sun":{"bind":"sun_b"},
+                "*":null
+            }}"#,
+        );
+        assert!(p.headless);
+        assert_eq!(p.payload_bind, None);
+        assert!(p.refused.is_empty(), "refused: {:?}", p.refused);
+
+        // Global wildcard '*', then 'vfog.*', then remaining entries in insertion order.
+        assert_eq!(p.sets[0], CxSet { key: "*".into(), value: "".into(), bind: None });
+        assert_eq!(p.sets[1], CxSet { key: "vfog.*".into(), value: "".into(), bind: None });
+        assert!(p.sets.contains(&CxSet { key: "vfog.haze".into(), value: "0.3".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "vfog.enabled".into(), value: "1".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "vfog.lightshadows".into(), value: "0".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "air.place".into(), value: "crypt".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "vfog.top".into(), value: "40".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "custom.arr".into(), value: "0,90,0".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "ui.look".into(), value: "".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet { key: "air.dust".into(), value: "".into(), bind: None }));
+        assert!(p.sets.contains(&CxSet {
+            key: "vfog.sun".into(),
+            value: String::new(),
+            bind: Some("sun_b".into()),
+        }));
+    }
+
+    #[test]
+    fn cx_policy_whole_payload_bind_and_empty_object() {
+        let p = translate("cx_policy", r#"{"cx_policy":{"bind":"pol"}}"#);
+        assert!(p.headless);
+        assert_eq!(p.payload_bind.as_deref(), Some("pol"));
+        assert!(p.sets.is_empty());
+        assert!(p.refused.is_empty());
+
+        let empty = translate("", r#"{"cx_policy":{}}"#);
+        assert!(empty.headless);
+        assert_eq!(empty.payload_bind, None);
+        assert!(empty.sets.is_empty());
+        assert!(empty.refused.is_empty());
+    }
+
+    #[test]
+    fn cx_policy_string_lines_preserves_order_and_refuses_bad_lines() {
+        let p = translate("", r#"{"cx_policy":"vfog.*=\nvfog.enabled=1\nbadline\n=nokey\nvfog.haze=0.3\n"}"#);
+        assert!(p.headless);
+        assert_eq!(
+            p.sets,
+            vec![
+                CxSet { key: "vfog.*".into(), value: "".into(), bind: None },
+                CxSet { key: "vfog.enabled".into(), value: "1".into(), bind: None },
+                CxSet { key: "vfog.haze".into(), value: "0.3".into(), bind: None },
+            ]
+        );
+        assert_eq!(p.refused.len(), 2);
+        assert_eq!(p.refused[0].kind, RefusalKind::Line);
+        assert_eq!(p.refused[0].key, "badline");
+        assert_eq!(p.refused[0].reason, "no '=' in the line");
+        assert_eq!(p.refused[1].key, "=nokey");
+
+        let mut too_many = String::from(r#"{"cx_policy":""#);
+        for i in 0..=MAX_LINES {
+            too_many.push_str(&format!("k{i}=1\\n"));
+        }
+        too_many.push_str(r#""}"#);
+        let overflow = translate("", &too_many);
+        assert!(overflow.headless);
+        assert!(overflow.sets.is_empty());
+        assert_eq!(overflow.refused.len(), 1);
+        assert_eq!(overflow.refused[0].kind, RefusalKind::Line);
+        assert_eq!(overflow.refused[0].key, "(whole message)");
+    }
+
+    #[test]
+    fn cx_policy_malformed_still_sets_headless_and_refuses() {
+        let num = translate("", r#"{"cx_policy":42}"#);
+        assert!(num.headless);
+        assert!(num.sets.is_empty());
+        assert_eq!(num.refused.len(), 1);
+
+        let empty_bind = translate("", r#"{"cx_policy":{"bind":""}}"#);
+        assert!(empty_bind.headless);
+        assert!(empty_bind.sets.is_empty());
+        assert_eq!(empty_bind.refused.len(), 1);
+        assert_eq!(empty_bind.refused[0].reason, "bind name must be non-empty text");
+
+        let empty_key = translate("", r#"{"cx_policy":{"":1}}"#);
+        assert!(empty_key.headless);
+        assert!(empty_key.sets.is_empty());
+        assert_eq!(empty_key.refused.len(), 1);
+        assert_eq!(empty_key.refused[0].reason, "policy key cannot be empty");
+    }
+
+    #[test]
+    fn cx_policy_update_handles_obj_string_null_and_errors() {
+        let obj = translate_policy_update(r#"{"vfog.haze":0.25,"vfog.*":null}"#);
+        assert!(obj.headless);
+        assert_eq!(obj.sets.len(), 2);
+        assert_eq!(obj.sets[0], CxSet { key: "vfog.*".into(), value: "".into(), bind: None });
+        assert_eq!(obj.sets[1], CxSet { key: "vfog.haze".into(), value: "0.25".into(), bind: None });
+
+        let text = translate_policy_update(r#""air.place=swamp\nair.enabled=1""#);
+        assert!(text.headless);
+        assert_eq!(text.sets.len(), 2);
+        assert!(text.refused.is_empty());
+
+        let nil = translate_policy_update("null");
+        assert!(nil.headless);
+        assert!(nil.sets.is_empty());
+        assert!(nil.refused.is_empty());
+
+        let nested_bind = translate_policy_update(r#"{"vfog.haze":{"bind":"x"}}"#);
+        assert!(nested_bind.sets.is_empty());
+        assert_eq!(nested_bind.refused.len(), 1);
+        assert_eq!(nested_bind.refused[0].reason, "a bound policy update cannot declare another bind");
+
+        let bad_val = translate_policy_update(r#"{"vfog.haze":{"x":1}}"#);
+        assert!(bad_val.sets.is_empty());
+        assert_eq!(bad_val.refused.len(), 1);
+
+        let bad_arr = translate_policy_update(r#"{"custom.arr":[1,"x"]}"#);
+        assert!(bad_arr.sets.is_empty());
+        assert_eq!(bad_arr.refused.len(), 1);
+
+        let bad_json = translate_policy_update("{bad");
+        assert_eq!(bad_json.refused.len(), 1);
+    }
+
+    #[test]
+    fn visual_cx_window_is_not_headless() {
+        let w = translate("w1", r#"{"type":"window","cx":{"fadein":120}}"#);
+        assert!(!w.headless);
+        assert_eq!(w.payload_bind, None);
+        assert_eq!(w.sets, vec![CxSet { key: "nui.w1.fadein".into(), value: "120".into(), bind: None }]);
     }
 }

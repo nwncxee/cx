@@ -235,6 +235,9 @@ pub enum LayoutId {
     NuiWinName,
     NuiWinJson,
     NuiWinIngest,
+    NuiWinInitialized,
+    NuiWinPendingOpen,
+    NuiWinClosed,
     NuiBindUpdateName,
     NuiBindUpdateJson,
     NuiBindUpdateStride,
@@ -931,7 +934,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 903] = [
+pub const LAYOUT_META: [LayoutMeta; 906] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1141,6 +1144,9 @@ pub const LAYOUT_META: [LayoutMeta; 903] = [
     LayoutMeta { row: "NuiWinName", class_name: "Nui::JSON::JsonWindow", field_name: "windowName", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiWinJson", class_name: "Nui::JSON::JsonWindow", field_name: "windowJson", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiWinIngest", class_name: "Nui::JSON::JsonWindow", field_name: "bindIngest", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NuiWinInitialized", class_name: "Nui::JSON::JsonWindow", field_name: "initialized", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NuiWinPendingOpen", class_name: "Nui::JSON::JsonWindow", field_name: "pendingOpen", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NuiWinClosed", class_name: "Nui::JSON::JsonWindow", field_name: "closed", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiBindUpdateName", class_name: "Nui::JSON::BindUpdate", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiBindUpdateJson", class_name: "Nui::JSON::BindUpdate", field_name: "json", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiBindUpdateStride", class_name: "Nui::JSON::BindUpdate", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1838,7 +1844,7 @@ pub const LAYOUT_META: [LayoutMeta; 903] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 903;
+    pub const COUNT: usize = 906;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2054,6 +2060,9 @@ impl LayoutId {
             "NuiWinName" => Some(Self::NuiWinName),
             "NuiWinJson" => Some(Self::NuiWinJson),
             "NuiWinIngest" => Some(Self::NuiWinIngest),
+            "NuiWinInitialized" => Some(Self::NuiWinInitialized),
+            "NuiWinPendingOpen" => Some(Self::NuiWinPendingOpen),
+            "NuiWinClosed" => Some(Self::NuiWinClosed),
             "NuiBindUpdateName" => Some(Self::NuiBindUpdateName),
             "NuiBindUpdateJson" => Some(Self::NuiBindUpdateJson),
             "NuiBindUpdateStride" => Some(Self::NuiBindUpdateStride),
@@ -15963,6 +15972,42 @@ pub mod views {
         #[inline]
         pub unsafe fn set_bind_ingest(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::NuiWinIngest)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn initialized(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::NuiWinInitialized)) as *const u8) }
+        }
+        #[inline]
+        pub fn initialized_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::NuiWinInitialized)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_initialized(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::NuiWinInitialized)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn pending_open(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::NuiWinPendingOpen)) as *const u8) }
+        }
+        #[inline]
+        pub fn pending_open_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::NuiWinPendingOpen)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_pending_open(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::NuiWinPendingOpen)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn closed(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::NuiWinClosed)) as *const u8) }
+        }
+        #[inline]
+        pub fn closed_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::NuiWinClosed)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_closed(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::NuiWinClosed)) as *mut u8, val) };
         }
         #[inline]
         pub unsafe fn nui_json_window_bind(&self, ret: *mut core::ffi::c_void, leaf: isize) {
