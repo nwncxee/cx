@@ -210,6 +210,31 @@ public static class HitTest
         return r.Kind != HitKind.None;
     }
 
+    /// <summary>Statics-only walkmesh cast for bouncing particles (<c>PartEmitter</c>'s
+    /// <c>CHitInfo(1, NoTriggers, 0)</c>): walks the static pass and optional ground plane without counting
+    /// against <see cref="FloorCasts"/>/<see cref="FloorMisses"/> or <see cref="FrameZones.Zone.Pick"/>
+    /// (the caller is already timed under <see cref="FrameZones.Zone.Emit"/>).</summary>
+    public static bool CastBounce(DbId scene, Vector3 from, Vector3 to, bool ground, out HitResult r)
+    {
+        r = default;
+        r.Part = -1; r.Face = -1; r.Surface = -1;
+        if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index]) return false;
+        HitQuery q = new()
+        {
+            Scene = scene, From = from, To = to,
+            SurfaceMask = HitQuery.NoTriggers,
+            Objects = false, StaticPlaceables = false,
+            WalkMesh = WalkMeshDefault, BoxOnly = false,
+            DoorAlpha = true, Ground = ground,
+        };
+        Vector3 end = to;
+        Pass(q, statics: true, ref end, ref r);
+        GroundZero(q, ref end, ref r);
+        if (r.Kind == HitKind.None) return false;
+        r.Point = end;
+        return true;
+    }
+
     /// <summary>Is this <c>ComputeZValue</c>'s FLOOR probe? Statics-only is its shape, but so is the camera's
     /// top-down branch, and a short near-horizontal segment at eye height is neither -- counting those as
     /// floor misses made the instrument read 28 failures where the real one was a single spot. The engine's
