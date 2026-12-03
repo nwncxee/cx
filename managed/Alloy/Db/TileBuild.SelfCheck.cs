@@ -167,6 +167,7 @@ public static class TileBuildCheck
         BorderCheck(check, def);
         SceneMoveCheck(check, def);
         ParsedLightCheck(check);
+        TwinMergeCheck(check);
 
         TileBuild.ResetAll();
         TileBuild.Forget(def);
@@ -727,6 +728,155 @@ public static class TileBuildCheck
         FrameInputs.BeginAreaLights(0);
         FrameInputs.ResetLocalLights(0);
         Lighting.Fadeout.V = fadeWas;
+    }
+
+    /// <summary>Regression checks for coincident twins inside a merged tile plan: same-bucket twins keep one copy
+    /// instead of dropping the bucket head, cross-bucket opaque twins leave unrelated bucketmates intact, and
+    /// translucent later overlays keep the opaque ground underneath. Oracle: hand-built tile models.</summary>
+    private static void TwinMergeCheck(Checker check)
+    {
+        var models = new System.Collections.Generic.List<ModelDef>();
+
+        ModelDef BuildTileFixture(string name, params NodeDef[] children)
+        {
+            var m = new ModelDef { Name = name, Classification = 2 };
+            var nodes = new NodeDef[children.Length + 1];
+            var kids = new int[children.Length];
+            nodes[0] = new NodeDef { Name = name, Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = kids };
+            var bmin = new Vector3(float.MaxValue);
+            var bmax = new Vector3(float.MinValue);
+            for (int i = 0; i < children.Length; i++)
+            {
+                kids[i] = i + 1;
+                nodes[i + 1] = children[i];
+                if (children[i].Mesh is MeshDef cm)
+                {
+                    bmin = Vector3.Min(bmin, cm.BMin + children[i].Position);
+                    bmax = Vector3.Max(bmax, cm.BMax + children[i].Position);
+                }
+            }
+            m.Nodes = nodes;
+            foreach (NodeDef nd in nodes) m.NodeByName[nd.Name] = nd.Index;
+            m.BMin = bmin;
+            m.BMax = bmax;
+            models.Add(m);
+            return m;
+        }
+
+        try
+        {
+            TileBuild.ResetAll();
+            TileBuild.InitGrid(default, 8, 8, 0, 10f);
+            TileBuild.SetTileset(Height);
+
+            // 1. Same-bucket coincident twins with non-identity pose (tno01_b10_01 shape): bucket head would have
+            // been dropped at recipe intern time if not excluded during merge planning.
+            NodeDef t1a = Quad("twin0", 1, 0, "cx_twin_a", -2.66f, -5f, 2.67f, 5f, 0f);
+            t1a.Position = new Vector3(2.33f, 0f, 5f);
+            NodeDef t1b = Quad("twin1", 2, 0, "cx_twin_a", -2.66f, -5f, 2.67f, 5f, 0f);
+            t1b.Position = new Vector3(2.33f, 0f, 5f);
+            ModelDef sameBucketNonId = BuildTileFixture("cxtest_twin_same", t1a, t1b);
+            int pTile1 = TileBuild.Place(default, sameBucketNonId, TileBuild.CellPos(1, 1, 0), 0, 0);
+            TileBuild.MergePlan plan1 = TileBuild.Plan(sameBucketNonId);
+            check.Expect(pTile1 >= 0 && plan1.Shadowed.Length == 1 && plan1.Shadowed[0] == 1
+                         && plan1.Members.Length == 1 && plan1.Members[0].Length == 1 && plan1.Members[0][0] == 2
+                         && plan1.Meshes[0].Indices.Length == 6,
+                "same-bucket tile twins exclude only the earlier twin from planning and keep one copy of the surface");
+            if (pTile1 >= 0)
+            {
+                int objIdx = SceneDb.TileObj[pTile1].Index;
+                int first = SceneDb.ObjPartFirst[objIdx], count = SceneDb.ObjPartCount[objIdx];
+                int part1 = -1, part2 = -1;
+                for (int k = 0; k < count; k++)
+                {
+                    int p = first + k;
+                    if (SceneDb.PartNode[p] == 1) part1 = p;
+                    else if (SceneDb.PartNode[p] == 2) part2 = p;
+                }
+                check.Expect(part1 >= 0 && SceneDb.PartMerged[part1] && SceneDb.PartMeshDef[part1] == null
+                             && part2 >= 0 && !SceneDb.PartMerged[part2] && ReferenceEquals(SceneDb.PartMeshDef[part2], plan1.Meshes[0]),
+                    "on the placed tile, the shadowed twin is merged away and the later twin holds the merged bucket mesh");
+            }
+            check.Expect(DrawRecipe.Intern(sameBucketNonId, 1, plan: true) < 0
+                         && DrawRecipe.Intern(sameBucketNonId, 2, plan: true) >= 0,
+                "recipe interning drops the shadowed earlier twin and keeps the surviving merged twin");
+
+            // 2. Same-bucket coincident twins at identity pose (Concat returns MeshDef verbatim -> plan:false path).
+            ModelDef sameBucketId = BuildTileFixture("cxtest_twin_id",
+                Quad("twin0", 1, 0, "cx_twin_a", 0f, 0f, 1f, 1f, 0f),
+                Quad("twin1", 2, 0, "cx_twin_a", 0f, 0f, 1f, 1f, 0f));
+            int pTile2 = TileBuild.Place(default, sameBucketId, TileBuild.CellPos(2, 1, 0), 0, 0);
+            TileBuild.MergePlan plan2 = TileBuild.Plan(sameBucketId);
+            check.Expect(pTile2 >= 0 && plan2.Shadowed.Length == 1 && plan2.Shadowed[0] == 1
+                         && plan2.Members.Length == 1 && plan2.Members[0].Length == 1 && plan2.Members[0][0] == 2,
+                "identity-pose coincident tile twins keep the surviving twin in its own bucket");
+            check.Expect(DrawRecipe.Intern(sameBucketId, 1, plan: true) < 0
+                         && DrawRecipe.Intern(sameBucketId, 2, plan: false) >= 0,
+                "identity-pose surviving twin interns cleanly on the unmerged path while the earlier twin stays refused");
+
+            // 3a & 3b. Cross-bucket opaque twin sharing a bucket with an unrelated mesh, in both member orders.
+            NodeDef MakePositionedQuad(string qname, int qidx, string qtex, float xOff)
+            {
+                NodeDef q = Quad(qname, qidx, 0, qtex, 0f, 0f, 1f, 1f, 0f);
+                q.Position = new Vector3(xOff, 0f, 0f);
+                return q;
+            }
+            ModelDef twinBeforeOther = BuildTileFixture("cxtest_twin_cross_a",
+                MakePositionedQuad("twinA", 1, "cx_twin_a", 1f),
+                MakePositionedQuad("other", 2, "cx_twin_a", 3f),
+                MakePositionedQuad("twinB", 3, "cx_twin_b", 1f));
+            TileBuild.Place(default, twinBeforeOther, TileBuild.CellPos(3, 1, 0), 0, 0);
+            TileBuild.MergePlan plan3a = TileBuild.Plan(twinBeforeOther);
+            check.Expect(plan3a.Shadowed.Length == 1 && plan3a.Shadowed[0] == 1
+                         && plan3a.Members.Length == 2 && plan3a.Members[0].Length == 1 && plan3a.Members[0][0] == 2
+                         && plan3a.Members[1].Length == 1 && plan3a.Members[1][0] == 3
+                         && plan3a.Meshes[0].Indices.Length == 6
+                         && DrawRecipe.Intern(twinBeforeOther, 1, plan: true) < 0
+                         && DrawRecipe.Intern(twinBeforeOther, 2, plan: true) >= 0
+                         && DrawRecipe.Intern(twinBeforeOther, 3, plan: true) >= 0,
+                "shadowed twin before an unrelated bucketmate does not drop the unrelated mesh and drops only the twin");
+
+            ModelDef otherBeforeTwin = BuildTileFixture("cxtest_twin_cross_b",
+                MakePositionedQuad("other", 1, "cx_twin_a", 3f),
+                MakePositionedQuad("twinA", 2, "cx_twin_a", 1f),
+                MakePositionedQuad("twinB", 3, "cx_twin_b", 1f));
+            TileBuild.Place(default, otherBeforeTwin, TileBuild.CellPos(4, 1, 0), 0, 0);
+            TileBuild.MergePlan plan3b = TileBuild.Plan(otherBeforeTwin);
+            check.Expect(plan3b.Shadowed.Length == 1 && plan3b.Shadowed[0] == 2
+                         && plan3b.Members.Length == 2 && plan3b.Members[0].Length == 1 && plan3b.Members[0][0] == 1
+                         && plan3b.Members[1].Length == 1 && plan3b.Members[1][0] == 3
+                         && plan3b.Meshes[0].Indices.Length == 6
+                         && DrawRecipe.Intern(otherBeforeTwin, 1, plan: true) >= 0
+                         && DrawRecipe.Intern(otherBeforeTwin, 2, plan: true) < 0
+                         && DrawRecipe.Intern(otherBeforeTwin, 3, plan: true) >= 0,
+                "shadowed twin after an unrelated bucketmate is still dropped before merging into the unrelated bucket");
+
+            // 4. Translucent shadow overlay over opaque ground (tno01_a65_02 shape): both survive and draw.
+            NodeDef grass = Quad("grass", 1, 0, "cx_twin_a", -5f, -5f, 5f, 5f, 0f);
+            NodeDef shade = Quad("shade", 2, 0, "cx_twin_c", -5f, -5f, 5f, 5f, 0f);
+            shade.Mesh!.TransparencyHint = 1;
+            ModelDef groundAndShade = BuildTileFixture("cxtest_twin_shade", grass, shade);
+            int pTile4 = TileBuild.Place(default, groundAndShade, TileBuild.CellPos(5, 1, 0), 0, 0);
+            TileBuild.MergePlan plan4 = TileBuild.Plan(groundAndShade);
+            check.Expect(pTile4 >= 0 && plan4.Shadowed.Length == 0 && plan4.Members.Length == 2
+                         && DrawRecipe.Intern(groundAndShade, 1, plan: true) >= 0
+                         && DrawRecipe.Intern(groundAndShade, 2, plan: true) >= 0,
+                "a translucent coincident overlay does not shadow the opaque ground underneath");
+        }
+        finally
+        {
+            TileBuild.ResetAll();
+            foreach (ModelDef m in models)
+            {
+                DrawRecipe.Forget(m);
+                TileBuild.Forget(m);
+            }
+            MeshArena.FrameEdgeForCheck();
+            DbInputs.Reset();
+            SceneDb.Parts.TakeDirty();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Tiles.TakeDirty();
+        }
     }
 
     private static NodeDef Light(string name, int index, Vector3 pos)
