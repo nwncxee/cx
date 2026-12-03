@@ -6,7 +6,9 @@
 set -e
 cd "$(dirname "$0")/../.."
 OUT=build/anim-replay
-mkdir -p build
+mkdir -p build "$OUT"
+[ -f build/libcxrs.so ] || { echo "replay: missing build/libcxrs.so -- run ./build.sh first" >&2; exit 2; }
 dotnet build tools/anim/replay.csproj -c Release -o "$OUT" -v quiet -nologo -clp:NoSummary >"$OUT.log" 2>&1 \
   || { cat "$OUT.log" >&2; echo "replay: the build failed" >&2; exit 2; }
-exec dotnet "$OUT/replay.dll" "$@"
+cp -f build/libcxrs.so "$OUT/libcxrs.so"
+LD_LIBRARY_PATH="$OUT${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec dotnet "$OUT/replay.dll" "$@"

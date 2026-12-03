@@ -1,87 +1,86 @@
 using System;
-using CX.Engine;
+using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Services.Nui;
 
 /// <summary>
-/// The nuklear panel state a leaf widget's hook reads: where the parent put this child (its rectangle in layout space, scroll
-/// offset removed) and the panel's clip. nuklear 4.08 as compiled, the same on both builds: <c>nk_widget</c> @0xde84f0,
-/// <c>nk_layout_widget_space</c> @0xdd8340, <c>nk_layout_space_push</c> @0xde7830 (Windows rva 0xa86e40) and Windows' <c>Layoutable::Render</c> read these values.
+/// Thin panel layout facade backed by <c>cx_host::services::nui_widget</c>.
 /// </summary>
 internal static unsafe class NuiNuklear
 {
-    /// <summary><c>NK_LAYOUT_STATIC_FREE</c>: the row type of <c>nk_layout_space_begin(ctx, NK_STATIC, h, INT_MAX)</c>,
-    /// which every NUI group's <c>RenderInside</c> opens (Linux @0x84e0f0, Windows rva 0x952920).</summary>
-    private const int StaticFree = 6;
-
-    /// <summary>A widget's rectangle and its panel's clip, in the space nuklear's input and bounds use. <see cref="Panel"/> and
-    /// <see cref="Left"/> let the off-screen skip credit the rectangle to the panel's horizontal extent.</summary>
+    [StructLayout(LayoutKind.Sequential)]
     internal struct Box
     {
         public byte* Panel;
         public float Left, X, Y, W, H, ClipX, ClipY, ClipW, ClipH;
     }
 
-    /// <summary>The panel fields <see cref="StartRow"/> changed, to put back.</summary>
+    [StructLayout(LayoutKind.Sequential)]
     internal struct RowSave
     {
-        public bool Moved;
+        private byte _moved;
         public int Index;
         public float AtY, ItemOffset;
+
+        public bool Moved
+        {
+            readonly get => _moved != 0;
+            set => _moved = value ? (byte)1 : (byte)0;
+        }
     }
 
-    /// <summary>When the panel's current row is full, the next widget starts a new one: <c>nk_panel_alloc_space</c> first runs the row
-    /// advance (index 0, <c>at_y</c> down by the row height, the running offset cleared). This applies that advance to the panel's fields
-    /// so a read-only layout query sees where that widget will land; <see cref="EndRow"/> puts the fields back.</summary>
     internal static RowSave StartRow(byte* panel)
     {
-        var p = new NkPanel((IntPtr)panel);
-        var save = new RowSave { Index = p.RowIndex, AtY = p.AtY, ItemOffset = p.RowItemOffset };
-        if (p.RowColumns > save.Index) return save;
-        save.Moved = true;
-        p.RowIndex = 0;
-        p.AtY = save.AtY + p.RowHeight;
-        p.RowItemOffset = 0;
-        return save;
+        RustNuiRowSave r = RustHost.NuiNuklearStartRow((nint)panel);
+        return new RowSave { Moved = r.Moved, Index = r.Index, AtY = r.AtY, ItemOffset = r.ItemOffset };
     }
 
-    /// <summary>Undoes <see cref="StartRow"/>.</summary>
     internal static void EndRow(byte* panel, in RowSave save)
     {
-        if (!save.Moved) return;
-        var p = new NkPanel((IntPtr)panel);
-        p.RowIndex = save.Index;
-        p.AtY = save.AtY;
-        p.RowItemOffset = save.ItemOffset;
+        var r = new RustNuiRowSave { Moved = save.Moved, Index = save.Index, AtY = save.AtY, ItemOffset = save.ItemOffset };
+        RustHost.NuiNuklearEndRow((nint)panel, in r);
     }
 
-    /// <summary>Fills <paramref name="b"/>'s clip from <paramref name="panel"/>'s.</summary>
     internal static void ReadClip(byte* panel, ref Box b)
     {
-        Span<float> clip = new NkPanel((IntPtr)panel).Clip;
-        b.ClipX = clip[0]; b.ClipY = clip[1]; b.ClipW = clip[2]; b.ClipH = clip[3];
+        var r = new RustNuiWidgetBox { Panel = (nint)b.Panel, Left = b.Left, X = b.X, Y = b.Y, W = b.W, H = b.H };
+        RustHost.NuiNuklearReadClip((nint)panel, ref r);
+        b.ClipX = r.ClipX; b.ClipY = r.ClipY; b.ClipW = r.ClipW; b.ClipH = r.ClipH;
     }
 
-    /// <summary>The rectangle <paramref name="self"/> is about to render into, or false when the parent pushed none for it: a
-    /// child with <c>noPush</c> reuses the previous child's rect, and a panel not in a free-space row has no such rect.</summary>
     internal static bool TryBox(IntPtr self, IntPtr ctx, out Box b)
     {
-        b = default;
-        if (new Nui__Layout__Layoutable(self).NoPush != 0) return false;
-        IntPtr win = new NkContext(ctx).Current;
-        if (win == IntPtr.Zero) return false;
-        byte* p = (byte*)new NkWindow(win).Layout;
-        if (p == null) return false;
-        var panel = new NkPanel((IntPtr)p);
-        if (panel.RowType != StaticFree) return false;
-        Span<float> item = panel.RowItem;
-        b.Panel = p;
-        b.Left = panel.AtX + item[0];
-        b.X = b.Left - *(uint*)panel.OffsetX;
-        b.Y = panel.AtY + item[1] - *(uint*)panel.OffsetY;
-        b.W = item[2];
-        b.H = item[3];
-        ReadClip(p, ref b);
-        return true;
+        bool ok = RustHost.NuiNuklearTryBox(self, ctx, out RustNuiWidgetBox r);
+        b = ToBox(in r);
+        return ok;
     }
+
+    internal static Box ToBox(in RustNuiWidgetBox r) => new()
+    {
+        Panel = (byte*)r.Panel,
+        Left = r.Left,
+        X = r.X,
+        Y = r.Y,
+        W = r.W,
+        H = r.H,
+        ClipX = r.ClipX,
+        ClipY = r.ClipY,
+        ClipW = r.ClipW,
+        ClipH = r.ClipH,
+    };
+
+    internal static RustNuiWidgetBox FromBox(in Box b) => new()
+    {
+        Panel = (nint)b.Panel,
+        Left = b.Left,
+        X = b.X,
+        Y = b.Y,
+        W = b.W,
+        H = b.H,
+        ClipX = b.ClipX,
+        ClipY = b.ClipY,
+        ClipW = b.ClipW,
+        ClipH = b.ClipH,
+    };
 }

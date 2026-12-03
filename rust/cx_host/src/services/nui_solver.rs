@@ -18,7 +18,7 @@ use crate::engine_gen::views::{kiwi__impl__Row, kiwi__impl__SolverImpl, kiwi__im
 use crate::engine_gen::{LayoutId, SymId, fns};
 use crate::knobs::KnobRef;
 use crate::service::HostContext;
-use crate::services::read_trampoline;
+use crate::services::{read_trampoline, store_trampoline};
 use crate::sync::{LazyGlobal, SpinMutex};
 
 pub type NoticeCb = unsafe extern "C" fn(msg: *const u8, len: usize);
@@ -80,8 +80,7 @@ pub fn init(ctx: &mut HostContext<'_>, notice_cb: Option<NoticeCb>) -> bool {
         SymId::KiwiSubstitute,
         on_substitute as *const () as usize as isize,
     );
-    SUB_ORIG.store(core::ptr::with_exposed_provenance_mut(orig as usize), Ordering::Release);
-    orig != 0
+    store_trampoline(&SUB_ORIG, orig)
 }
 
 pub fn mark_broken() {

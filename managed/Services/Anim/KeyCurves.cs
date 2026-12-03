@@ -1,184 +1,38 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using CX.Engine;
 using CX.Framework;
-using static CX.Services.Anim.PoseMath;
 
 namespace CX.Services.Anim;
 
 /// <summary>
-/// Keyframe curves (<c>anim.curves</c>). The engine interpolates every linear key track in a straight line between
-/// the two keys around the time (<c>NewController::GetVectorValue</c> / <c>GetQuaternionValue</c>), so a limb changes
-/// speed abruptly at each key; with the knob on the segment curves through the neighbouring keys instead, timed by the
-/// real key times -- positions a monotone cubic, rotations squad -- and still passes through every key.
+/// Keyframe curves (<c>anim.curves</c>), backed by Rust (`cx_host::services::crossfade` / `cx_core::anim_curves`).
 /// </summary>
-public sealed unsafe class KeyCurveService : IExtenderService
+public sealed class KeyCurveService : IExtenderService
 {
-    private static CtrlGetVectorFn _vector;
-    private static CtrlGetQuaternionFn _rotation;
-    private static float* _positionScale;
-
-    /// <summary>A <see cref="EngineLayout.NewControllerFormat"/> byte: the value's width with no Bezier bit.</summary>
-    private const byte VectorKeys = 3, RotationKeys = 4;
-    /// <summary>Seconds under which two key times are one: a neighbour that close gives no slope and is dropped.</summary>
-    private const float SameTime = 1e-5f;
-
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _ = AnimKnobs.G;
         SelfCheckGuard.Run("KeyCurves.SelfCheck", log, () => SelfCheck(log));
-        if (!EngineLayout.Require(log, "KeyCurves", "NewController", "MdlNode")) return;
-        if (!SymbolMap.Require(log, "KeyCurves", SymbolMap.CtrlGetVector, SymbolMap.CtrlGetQuaternion, SymbolMap.PositionScaleFactor)) return;
-        _positionScale = (float*)Native.Sym(SymbolMap.PositionScaleFactor);
-        if (_positionScale == null) { log.Info("KeyCurves: standing down (position_scale_factor unresolved)"); return; }
-        _vector = hooks.InstallCtrlGetVector(&OnVector);
-        _rotation = hooks.InstallCtrlGetQuaternion(&OnRotation);
-        log.Info(_vector != null && _rotation != null
-            ? $"KeyCurves: hooked the vector and rotation key getters (curves {(AnimKnobs.Curves.V ? "on" : "off")})"
-            : "KeyCurves: a key getter did not hook -- animations keep the engine's straight segments");
+        _ = RustHost.AnimKeyCurvesInit(hooks);
     }
 
-    [UnmanagedCallersOnly]
-    private static int OnVector(IntPtr ctrl, float t, IntPtr node, Vector3* v)
-    {
-        if (AnimKnobs.Curves.V && Track(ctrl, node, VectorKeys, out ReadOnlySpan<float> times, out ReadOnlySpan<float> values, out int n)
-            && Position(times, values, n, t, out Vector3 p))
-        {
-            *v = new NewController(ctrl).Id == EngineLayout.PartPos ? p * *_positionScale : p;
-            return 1;
-        }
-        return _vector(ctrl, t, node, v);
-    }
-
-    [UnmanagedCallersOnly]
-    private static int OnRotation(IntPtr ctrl, float t, IntPtr node, Quat* rot)
-    {
-        if (AnimKnobs.Curves.V && Track(ctrl, node, RotationKeys, out ReadOnlySpan<float> times, out ReadOnlySpan<float> values, out int n)
-            && Turn(times, values, n, t, out Quaternion q))
-        {
-            *rot = q;
-            return 1;
-        }
-        return _rotation(ctrl, t, node, rot);
-    }
-
-    /// <summary>The controller's key times and values in its node's pool, when it is a linear track
-    /// <paramref name="width"/> floats wide; anything else (Bezier, another width) is the engine's.</summary>
-    private static bool Track(IntPtr ctrl, IntPtr node, byte width, out ReadOnlySpan<float> times, out ReadOnlySpan<float> values, out int n)
-    {
-        NewController c = new(ctrl);
-        float* pool = (float*)new MdlNode(node).ControllerData;
-        n = (ushort)c.KeyCount;
-        times = values = default;
-        if (c.Format != width || pool == null) return false;
-        times = new Span<float>(pool, c.TimeKey + n).Slice(c.TimeKey);
-        values = new Span<float>(pool, c.ValueKey + width * n).Slice(c.ValueKey);
-        return true;
-    }
-
-    /// <summary>A vector track's curve at <paramref name="t"/>, or false where the engine's own value stands.</summary>
     internal static bool Position(ReadOnlySpan<float> times, ReadOnlySpan<float> values, int n, float t, out Vector3 v)
-    {
-        v = default;
-        if (!Segment(times, n, t, out int a, out float u)) return false;
-        ReadOnlySpan<Vector3> p = MemoryMarshal.Cast<float, Vector3>(values);
-        bool loop = p[0] == p[n - 1];
-        float h = times[a + 1] - times[a];
-        Vector3 d = (p[a + 1] - p[a]) / h;
-        Vector3 m0 = Before(times, n, a, loop, out int i, out float hb) ? Slope((p[a] - p[i]) / hb, hb, d, h) : d;
-        Vector3 m1 = After(times, n, a + 1, loop, out int j, out float ha) ? Slope(d, h, (p[j] - p[a + 1]) / ha, ha) : d;
-        float u2 = u * u, u3 = u2 * u;
-        v = (2f * u3 - 3f * u2 + 1f) * p[a] + (u3 - 2f * u2 + u) * h * m0 + (3f * u2 - 2f * u3) * p[a + 1] + (u3 - u2) * h * m1;
-        return true;
-    }
+        => RustHost.AnimKeyPosition(times, values, n, t, out v);
 
-    /// <summary>A rotation track's curve at <paramref name="t"/> (keys x, y, z, w), or false where the engine's own
-    /// value stands. Squad's inner points are placed from each end's spin, so the curve leaves and reaches its keys
-    /// at those spins; spins of the segment's own even pace give back the engine's slerp exactly.</summary>
     internal static bool Turn(ReadOnlySpan<float> times, ReadOnlySpan<float> values, int n, float t, out Quaternion q)
-    {
-        q = default;
-        if (!Segment(times, n, t, out int a, out float u)) return false;
-        ReadOnlySpan<Quaternion> k = MemoryMarshal.Cast<float, Quaternion>(values);
-        bool loop = MathF.Abs(Quaternion.Dot(k[0], k[n - 1])) >= 1f - 1e-6f;
-        float h = times[a + 1] - times[a];
-        Quaternion q0 = Quaternion.Normalize(k[a]), q1 = Quaternion.Normalize(k[a + 1]);
-        if (Quaternion.Dot(q0, q1) < 0f) q1 = Quaternion.Negate(q1);
-        Quaternion back0 = Quaternion.Conjugate(q0), back1 = Quaternion.Conjugate(q1);
-        Vector3 l = Log(back0 * q1);
-        Vector3 w0 = Before(times, n, a, loop, out int i, out float hb) ? Spin(Log(back0 * k[i]), hb, l, h) : l / h;
-        Vector3 w1 = After(times, n, a + 1, loop, out int j, out float ha) ? Spin(-l, h, Log(back1 * k[j]), ha) : l / h;
-        Quaternion s0 = q0 * Exp(0.5f * (w0 * h - l)), s1 = q1 * Exp(0.5f * (l - w1 * h));
-        q = Quaternion.Normalize(Quaternion.Slerp(Quaternion.Slerp(q0, q1, u), Quaternion.Slerp(s0, s1, u), 2f * u * (1f - u)));
-        return true;
-    }
+        => RustHost.AnimKeyTurn(times, values, n, t, out q);
 
-    /// <summary>The engine's own key search (<c>GetKeyIndexAndAlpha</c>): the segment from key <paramref name="a"/>
-    /// that <paramref name="t"/> falls in, and how far along. False under three keys or at or past an end key,
-    /// where the engine holds that key.</summary>
-    private static bool Segment(ReadOnlySpan<float> times, int n, float t, out int a, out float u)
-    {
-        int b = 0;
-        while (b < n && t > times[b]) b++;
-        a = b - 1;
-        u = a >= 0 && b < n ? (t - times[a]) / (times[b] - times[a]) : 0f;
-        return n >= 3 && b > 0 && b < n;
-    }
+    internal static Vector3 Slope(Vector3 d0, float h0, Vector3 d1, float h1) => RustHost.AnimKeySlope(d0, h0, d1, h1);
 
-    /// <summary>The key before key <paramref name="k"/>, and the time between them: on a loop, key 0's is the
-    /// second-to-last. False at a plain track's start, or when the two keys share a time.</summary>
-    private static bool Before(ReadOnlySpan<float> times, int n, int k, bool loop, out int i, out float h)
-    {
-        i = k > 0 ? k - 1 : loop ? n - 2 : -1;
-        h = i < 0 ? 0f : k > 0 ? times[k] - times[i] : times[n - 1] - times[i];
-        return h > SameTime;
-    }
+    internal static Vector3 Spin(Vector3 back, float hb, Vector3 on, float ho) => RustHost.AnimKeySpin(back, hb, on, ho);
 
-    /// <summary>The key after key <paramref name="k"/>, and the time between them: on a loop, the last key's is
-    /// key 1. False at a plain track's end, or when the two keys share a time.</summary>
-    private static bool After(ReadOnlySpan<float> times, int n, int k, bool loop, out int j, out float h)
-    {
-        j = k < n - 1 ? k + 1 : loop ? 1 : -1;
-        h = j < 0 ? 0f : k < n - 1 ? times[j] - times[k] : times[1] - times[0];
-        return h > SameTime;
-    }
-
-    /// <summary>A key's slope from the slopes into it (<paramref name="d0"/>, over <paramref name="h0"/> seconds)
-    /// and out of it, per axis (Fritsch-Butland): zero where the track stops or turns back there, else their
-    /// time-weighted harmonic mean, which never exceeds three times the smaller -- so the cubic stays monotone.</summary>
-    internal static Vector3 Slope(Vector3 d0, float h0, Vector3 d1, float h1) =>
-        new(Slope(d0.X, h0, d1.X, h1), Slope(d0.Y, h0, d1.Y, h1), Slope(d0.Z, h0, d1.Z, h1));
-
-    private static float Slope(float d0, float h0, float d1, float h1)
-    {
-        if (d0 * d1 <= 0f) return 0f;
-        float w0 = 2f * h1 + h0, w1 = h1 + 2f * h0;
-        return (w0 + w1) / (w0 / d0 + w1 / d1);
-    }
-
-    /// <summary>The spin (rad/s, in the key's own frame) a rotation track passes a key with, from the arc back to the
-    /// previous key and the arc on to the next: the time-weighted mean of the two, zero where the track stops or
-    /// turns back there, and never over three times the slower side, so a near-hold is not overshot.</summary>
-    internal static Vector3 Spin(Vector3 back, float hb, Vector3 on, float ho)
-    {
-        Vector3 vb = -back / hb, vo = on / ho;
-        if (Vector3.Dot(vb, vo) <= 0f) return Vector3.Zero;
-        Vector3 w = (ho * vb + hb * vo) / (hb + ho);
-        float cap = 3f * MathF.Sqrt(MathF.Min(vb.LengthSquared(), vo.LengthSquared())), len = w.Length();
-        return len > cap ? w * (cap / len) : w;
-    }
-
-    /// <summary>The curves on made-up tracks: a hold is never overshot, every key is passed through, evenly paced
-    /// keys in a line give the engine's own straight segment, monotone keys give a monotone curve, and a loop is as
-    /// smooth across its seam as anywhere else; rotations stay unit and ignore a key's sign.</summary>
     public static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
         Span<float> t = stackalloc float[8];
         Span<float> p = stackalloc float[8 * 3];
         Span<Quaternion> qk = stackalloc Quaternion[8];
-        // The rotation track the curve reads is the same eight quaternions, seen as the floats a pool holds.
         ReadOnlySpan<float> q = MemoryMarshal.Cast<Quaternion, float>(qk);
 
         Keys(t, 0f, 1f, 2f, 3f);
@@ -256,13 +110,11 @@ public sealed unsafe class KeyCurveService : IExtenderService
 
     private static void Keys(Span<float> t, params ReadOnlySpan<float> at) => at.CopyTo(t);
 
-    /// <summary>Vector keys with <paramref name="x"/> on X and the other axes at rest.</summary>
     private static void Along(Span<float> p, params ReadOnlySpan<float> x)
     {
         for (int k = 0; k < x.Length; k++) { p[3 * k] = x[k]; p[3 * k + 1] = p[3 * k + 2] = 0f; }
     }
 
-    /// <summary>Rotation keys turned <paramref name="a"/> radians about Z, stored x, y, z, w.</summary>
     private static void Spun(Span<Quaternion> q, params ReadOnlySpan<float> a)
     {
         for (int k = 0; k < a.Length; k++) q[k] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, a[k]);

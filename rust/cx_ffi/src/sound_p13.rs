@@ -1,0 +1,196 @@
+//! Phase 13 Slice 1 FFI exports: Sound vertical (`SoundService`, `SoundStreams`, `SoundExit`,
+//! `SoundScene`, `SoundCore` helpers) and `CrashReport`.
+
+use cx_core::sound_core::{area_material, reverb_mode};
+use cx_host::engine_gen::views::CNWCArea;
+use cx_host::frame::FrameHost;
+use cx_host::hooks::HookManager;
+use cx_host::services::{
+    crash_report,
+    sound::{self, CxAudioApi, SoundHostCallbacks},
+};
+
+use crate::services::{slice_or_empty, with_ffi_host_ctx};
+
+const SHIMMED_NAMES: [&str; 10] = [
+    "alBufferData",
+    "alDeleteBuffers",
+    "alSourcef",
+    "alSourcePlay",
+    "alSourceStop",
+    "alSourcePause",
+    "alDeleteSources",
+    "alListenerfv",
+    "alcCreateContext",
+    "alcMakeContextCurrent",
+];
+
+// ---- Sound ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sound_boot_init(
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+    api: *const CxAudioApi,
+    cbs: *const SoundHostCallbacks,
+) -> u8 {
+    if api.is_null() || cbs.is_null() {
+        return 0;
+    }
+    let api_val = unsafe { *api };
+    let cbs_val = unsafe { *cbs };
+    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| sound::boot_init(ctx, api_val, cbs_val)) }
+        .map(u8::from)
+        .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sound_arm(
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+    al_targets: *const usize,
+    al_count: usize,
+    resampler_ptr: *const u8,
+    resampler_len: usize,
+) -> u8 {
+    if al_targets.is_null() || al_count != SHIMMED_NAMES.len() {
+        return 0;
+    }
+    let targets = unsafe { core::slice::from_raw_parts(al_targets, al_count) };
+    let resampler = unsafe { slice_or_empty(resampler_ptr, resampler_len) };
+    unsafe {
+        with_ffi_host_ctx(hooks, frames, |ctx| {
+            sound::arm(ctx, targets, &SHIMMED_NAMES, resampler)
+        })
+    }
+    .map(u8::from)
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sound_fail(why_ptr: *const u8, why_len: usize) {
+    let why = core::str::from_utf8(unsafe { slice_or_empty(why_ptr, why_len) }).unwrap_or("unknown");
+    sound::record_failure(why);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_push() {
+    sound::push();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_push_device() {
+    sound::push_device();
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sound_set_resampler(ptr: *const u8, len: usize) {
+    sound::set_resampler(unsafe { slice_or_empty(ptr, len) });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_master() {
+    sound::master();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_test_tone() -> u8 {
+    u8::from(sound::test_tone())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_reverb_mode(knob: i32, env_row: i32) -> i32 {
+    reverb_mode(knob, env_row)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_area_material(area_ptr: isize) -> i32 {
+    if area_ptr == 0 {
+        return area_material(0, true);
+    }
+    let area = CNWCArea::new(area_ptr);
+    area_material(unsafe { area.flags() }, false)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_area_material_flags(flags: u32) -> i32 {
+    area_material(flags, false)
+}
+
+// ---- CrashReport ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_crash_report_init(
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+    report_thunk: isize,
+) -> isize {
+    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| crash_report::init(ctx, report_thunk)) }
+        .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_crash_report_expose(
+    ver_ptr: *const u8,
+    ver_len: usize,
+    issues_ptr: *const u8,
+    issues_len: usize,
+) {
+    let ver = unsafe { slice_or_empty(ver_ptr, ver_len) };
+    let issues = unsafe { slice_or_empty(issues_ptr, issues_len) };
+    crash_report::expose(ver, issues);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sound_and_crash_report_ffi_null_safe_under_miri() {
+        sound::reset_for_test();
+        crash_report::reset_for_test();
+        unsafe {
+            assert_eq!(
+                cxrs_sound_boot_init(
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    core::ptr::null(),
+                    core::ptr::null(),
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_sound_arm(
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    core::ptr::null(),
+                    0,
+                    core::ptr::null(),
+                    0,
+                ),
+                0
+            );
+            cxrs_sound_fail(b"test why".as_ptr(), 8);
+            cxrs_sound_push();
+            cxrs_sound_push_device();
+            cxrs_sound_set_resampler(core::ptr::null(), 0);
+            cxrs_sound_master();
+            assert_eq!(cxrs_sound_test_tone(), 0);
+            assert_eq!(cxrs_sound_reverb_mode(1, 11), 3);
+            assert_eq!(cxrs_sound_reverb_mode(2, 0), 2);
+            assert_eq!(cxrs_sound_area_material(0), 0);
+            assert_eq!(cxrs_sound_area_material_flags(0), 0);
+            assert_eq!(cxrs_sound_area_material_flags(2), 1);
+            assert_eq!(cxrs_sound_area_material_flags(5), 2);
+
+            assert_eq!(
+                cxrs_crash_report_init(core::ptr::null_mut(), core::ptr::null_mut(), 0),
+                0
+            );
+            cxrs_crash_report_expose(b"0.1.0".as_ptr(), 5, b"https://x".as_ptr(), 9);
+            cxrs_crash_report_expose(core::ptr::null(), 0, core::ptr::null(), 0);
+        }
+        sound::reset_for_test();
+        crash_report::reset_for_test();
+    }
+}

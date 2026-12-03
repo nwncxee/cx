@@ -128,4 +128,53 @@ internal static unsafe class SoundCore
         if (!check.Ok) ok = 0;
         log.Info(ok != 0 ? "SoundCore.SelfCheck: passed" : $"SoundCore.SelfCheck: FAILED -- {msg}");
     }
+
+    internal static unsafe RustCxAudioApi ApiTable() => new()
+    {
+        Shim = (nint)(delegate* unmanaged[Cdecl]<int, nint>)&WrapShim,
+        SetOriginal = (nint)(delegate* unmanaged[Cdecl]<int, nint, void>)&WrapSetOrig,
+        Config = (nint)(delegate* unmanaged[Cdecl]<Config*, void>)&WrapConfig,
+        Device = (nint)(delegate* unmanaged[Cdecl]<int, int, float, int, void>)&WrapDevice,
+        TestTone = (nint)(delegate* unmanaged[Cdecl]<int>)&WrapTestTone,
+        Music = (nint)(delegate* unmanaged[Cdecl]<float, void>)&WrapMusic,
+        Rain = (nint)(delegate* unmanaged[Cdecl]<float, void>)&WrapRain,
+        AlLive = (nint)(delegate* unmanaged[Cdecl]<int>)&WrapAlLive,
+        Shutdown = (nint)(delegate* unmanaged[Cdecl]<int>)&WrapShutdown,
+        Resampler = (nint)(delegate* unmanaged[Cdecl]<byte*, int>)&WrapResampler,
+        Attach = (nint)(delegate* unmanaged[Cdecl]<void>)&WrapAttach,
+        Begin3d = (nint)(delegate* unmanaged[Cdecl]<Meta*, void>)&WrapBegin3d,
+        End3d = (nint)(delegate* unmanaged[Cdecl]<void>)&WrapEnd3d,
+        MoveSrc = (nint)(delegate* unmanaged[Cdecl]<uint, float, float, float, void>)&WrapMoveSrc,
+        Environment = (nint)(delegate* unmanaged[Cdecl]<int, void>)&WrapEnvironment,
+        PresetRow = (nint)(delegate* unmanaged[Cdecl]<byte*, int>)&WrapPresetRow,
+        Scene = (nint)(delegate* unmanaged[Cdecl]<float*, int, int*, int, int, int, int>)&WrapScene,
+        Stats = (nint)(delegate* unmanaged[Cdecl]<Stats*, void>)&WrapStats,
+        Error = (nint)(delegate* unmanaged[Cdecl]<byte*, int, int>)&WrapError,
+        Describe = (nint)(delegate* unmanaged[Cdecl]<byte*, int, int>)&WrapDescribe,
+        RenderPriority = (nint)(delegate* unmanaged[Cdecl]<byte*, int, int>)&WrapRenderPriority,
+        Ready = (nint)(delegate* unmanaged[Cdecl]<int>)&WrapReady,
+    };
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static nint WrapShim(int w) => cxa_shim(w);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapSetOrig(int w, nint f) => cxa_set_original(w, f);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe void WrapConfig(Config* c) => cxa_config(c);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapDevice(int h, int l, float m, int ch) => cxa_device(h, l, m, ch);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static int WrapTestTone() => cxa_test_tone();
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapMusic(float level) => cxa_music(level);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapRain(float wet) => cxa_rain(wet);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static int WrapAlLive() => cxa_al_live();
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static int WrapShutdown() => cxa_shutdown();
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe int WrapResampler(byte* n) => cxa_resampler(n);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapAttach() => cxa_attach();
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe void WrapBegin3d(Meta* m) => cxa_begin3d(m);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapEnd3d() => cxa_end3d();
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapMoveSrc(uint s, float x, float y, float z) => cxa_move(s, x, y, z);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapEnvironment(int row) => cxa_environment(row);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe int WrapPresetRow(byte* l) => cxa_preset_row(l);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe int WrapScene(float* v, int nv, int* t, int nt, int b, int m) => cxa_scene(v, nv, t, nt, b, m);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe void WrapStats(Stats* s) => cxa_stats(s);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe int WrapError(byte* b, int l) => cxa_error(b, l);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe int WrapDescribe(byte* b, int l) => cxa_describe(b, l);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe int WrapRenderPriority(byte* b, int l) => cxa_render_priority(b, l);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static int WrapReady() => cxa_ready();
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using CX.Framework;
 
 namespace CX.Services.Anim;
 
@@ -63,23 +64,15 @@ internal struct FootFloor
     /// <summary>The floor the whole sole stands on: the hit sample that most others agree with (within <paramref name="tol"/>),
     /// the higher on a tie, so a lone sample in a crack or on a sliver is outvoted and a half-on-a-step sole takes the step.
     /// Samples with no hit do not vote; with none, the first sample (no floor).</summary>
-    public readonly FloorSample Combine(float tol)
+    public readonly unsafe FloorSample Combine(float tol)
     {
-        int best = -1, most = 0;
-        for (int i = 0; i < Count; i++)
-        {
-            if (!Under[i].Hit) continue;
-            int support = 0;
-            for (int j = 0; j < Count; j++)
-                if (Under[j].Hit && MathF.Abs(Under[j].Off - Under[i].Off) <= tol) support++;
-            if (support > most || (support == most && Under[i].Off > Under[best].Off)) { best = i; most = support; }
-        }
-        return best < 0 ? First : Under[best];
+        FloorSample r = default;
+        fixed (FootFloor* pf = &Unsafe.AsRef(in this)) RustHost.AnimFootFloorCombine(pf, tol, &r);
+        return r;
     }
 
-    /// <summary>Two samples are not one floor: exactly one has a hit, or both do and differ by more than <paramref name="tol"/>.</summary>
-    public static bool Disagree(FloorSample a, FloorSample b, float tol)
-        => a.Hit != b.Hit || (a.Hit && MathF.Abs(a.Off - b.Off) > tol);
+    public static unsafe bool Disagree(FloorSample a, FloorSample b, float tol)
+        => RustHost.AnimFootFloorDisagree(&a, &b, tol);
 }
 
 /// <summary>The walk clips on the body this frame, digested: the blended stride and the lead clip's timing at its
