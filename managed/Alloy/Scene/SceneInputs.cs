@@ -96,6 +96,9 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     private static readonly int[] _ghostLeft = new int[MaxGhosts];
     private static int _ghostN;
 
+    /// <summary>At least one departed light is still fading out; <see cref="DbLights"/> must keep walking until it retires.</summary>
+    internal static bool HasFadingLights => _ghostN > 0;
+
     /// <summary>World edge: the last set and its ghosts are the departed area's lights, at its positions; none
     /// of them may fade out inside the next one.</summary>
     internal static void Revoke() { _prevN = 0; _ghostN = 0; }

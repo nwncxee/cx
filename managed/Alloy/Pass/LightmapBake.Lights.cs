@@ -146,6 +146,10 @@ internal static unsafe partial class LightmapBake
     /// <summary><c>CNWCArea::SetTile</c>: one tile's model and lights re-spawn -- the set is walked again.</summary>
     internal static void OnTileChanged() => _reopen = true;
 
+    /// <summary>True when the bake needs the light walk to run on this frame (area edge, reopen, or armed set still closing).</summary>
+    internal static bool NeedsWalk(nint areaPtr)
+        => _edgePending || areaPtr != _clsArea || _reopen || (!_closed && areaPtr != IntPtr.Zero && _loadArmed);
+
     /// <summary>Restart the per-frame snapshot: the area edge, the re-open, and the per-walk clear of the
     /// seen sets. Takes the area's IDENTITY and its placeable-light count as VALUES rather than a live
     /// <c>CNWCArea</c> -- the walk runs inside the per-view draw, which reads no engine memory. The placeable registry is not walked: the database hands over its own verdict.</summary>
@@ -239,7 +243,11 @@ internal static unsafe partial class LightmapBake
     /// switched off, hidden or blacked out, and its baked copy must not stay on the floor. Called at a closed walk's end.</summary>
     private static void Gone()
     {
-        if (!Produces || Array.IndexOf(_drift.Met, false, 0, _stN) < 0 || !_reopen && !Reclose()) return;
+        if (!Produces || Array.IndexOf(_drift.Met, false, 0, _stN) < 0) return;
+        bool fresh = false;
+        foreach (var (id, i) in _seenPtr)
+            if (!_drift.Met[i] && _drift.EverGone.Add(id)) fresh = true;
+        if (!_reopen && !Reclose(fresh)) return;
         int gone = 0;
         foreach (var (id, i) in _seenPtr)
         {
@@ -252,10 +260,23 @@ internal static unsafe partial class LightmapBake
     /// <summary>Lights one re-close names by <see cref="Gone"/>; the rest are counted.</summary>
     private const int MaxGoneNamed = 8;
 
-    /// <summary>Reopens the set for a re-close, unless the area has spent <see cref="MaxDriftCloses"/>; then it says so
-    /// once and the set stays as it stands. Callers ask only while the set is not already reopening.</summary>
-    private static bool Reclose()
+    /// <summary>Reopens the set for a re-close, unless the area has spent <see cref="MaxDriftCloses"/> (or
+    /// <see cref="MaxRemovalCloses"/> for first-time departures); then it says so once and the set stays as it stands.
+    /// Callers ask only while the set is not already reopening.</summary>
+    private static bool Reclose(bool freshRemoval = false)
     {
+        if (freshRemoval)
+        {
+            if (_drift.RemovalCloses >= MaxRemovalCloses)
+            {
+                if (!_drift.RemovalSaid) _log?.Always($"LightmapBake: static lights keep leaving after the close -- {MaxRemovalCloses} removal re-closes this area already, the set stays as it stands");
+                _drift.RemovalSaid = true;
+                return false;
+            }
+            _drift.RemovalCloses++;
+            _reopen = true;
+            return true;
+        }
         if (_drift.Closes >= MaxDriftCloses)
         {
             if (!_drift.Said) _log?.Always($"LightmapBake: the static lights keep changing after the close -- {MaxDriftCloses} re-closes this area already, the set stays as it stands");
@@ -269,10 +290,18 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>Re-closes an area's drift allows before the set is left as it stands.</summary>
     private const int MaxDriftCloses = 8;
+    /// <summary>First-time static light removals allowed per area before refusing further re-closes.</summary>
+    private const int MaxRemovalCloses = 64;
 
-    /// <summary>The area's drift re-closes so far, whether the cap has been said, and which set entries the closed
-    /// walk has met; replaced at an area edge.</summary>
-    private sealed class DriftState { public int Closes; public bool Said; public bool[] Met = []; }
+    /// <summary>The area's drift and removal re-closes so far, whether each cap has been said, which set entries
+    /// the closed walk has met, and which lights already left once; replaced at an area edge.</summary>
+    private sealed class DriftState
+    {
+        public int Closes, RemovalCloses;
+        public bool Said, RemovalSaid;
+        public bool[] Met = [];
+        public readonly System.Collections.Generic.HashSet<IntPtr> EverGone = new();
+    }
     private static DriftState _drift = new();
 
     /// <summary>Within 1 u and 10% of reach of the set entry: the drift a static light is allowed after the close.</summary>
