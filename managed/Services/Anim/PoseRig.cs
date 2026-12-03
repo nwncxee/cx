@@ -7,6 +7,7 @@ using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Engine;
+using CX.Framework;
 
 namespace CX.Services.Anim;
 
@@ -33,11 +34,11 @@ internal static unsafe class PoseRig
     internal static void World(IntPtr part, out Vector3 pos, out Quaternion rot)
     {
         if (Db) { DbAnim.PoseWorld(Index(part), out pos, out rot); return; }
-        Vector3 p;
-        float* q = stackalloc float[4];
-        PoseMath.GetWorld(part, &p, q);
-        pos = p;
-        rot = new Quaternion(q[1], q[2], q[3], q[0]);
+        if (!RustHost.AnimPartWorldVanilla(part, out pos, out rot))
+        {
+            pos = default;
+            rot = Quaternion.Identity;
+        }
     }
 
     internal static Quaternion Local(IntPtr part) => Db ? SceneDb.PartRot[Index(part)] : new Part(part).Rot;

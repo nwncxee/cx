@@ -1,23 +1,12 @@
-using System;
-using System.Runtime.InteropServices;
-using CX.Engine;
 using CX.Framework;
 
 namespace CX.Services.Anim;
 
 /// <summary>
-/// Eased animation crossfades (<c>anim.crossfade</c>). The engine fades one animation into the next with a weight
-/// that rises in a straight line (<see cref="SymbolMap.AnimateHierarchy"/>), so every change starts and stops with a
-/// jolt in velocity. The weight is remapped by smoothstep on its way into the hierarchy, and only there: the run keeps
-/// its own linear weight, so the engine's timing and its removal of the old runs at 1 are unchanged.
+/// Eased animation crossfades (<c>anim.crossfade</c>), backed by Rust (`cx_host::services::crossfade`).
 /// </summary>
-public sealed unsafe class CrossfadeService : IExtenderService
+public sealed class CrossfadeService : IExtenderService
 {
-    private static AnimateHierarchyFn* _next;
-    /// <summary>Inside an outermost call: the recursion re-enters the hook once per child part, and a weight eased at
-    /// every depth would be eased again at each. Main thread only (<c>Scene::Animate</c>), as the engine's own depth count.</summary>
-    private static bool _inside;
-
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _ = AnimKnobs.G;
@@ -27,32 +16,16 @@ public sealed unsafe class CrossfadeService : IExtenderService
             check.Expect(SelfCheck(), "a crossfade weight eases in and out: 0 and 1 kept, rising, level at both ends, anything outside (0, 1) untouched");
             log.Info(check.Ok ? "CrossfadeService.SelfCheck: passed" : "CrossfadeService.SelfCheck: FAILED");
         });
-        if (!SymbolMap.Require(log, "Crossfade", SymbolMap.AnimateHierarchy)) return;
-        _next = hooks.ChainAnimateHierarchy(&OnAnimateHierarchy, 50);
-        log.Info(_next == null ? "Crossfade: AnimateHierarchy chain refused -- crossfades stay linear"
-                               : $"Crossfade: chained AnimateHierarchy (crossfade {(AnimKnobs.Crossfade.V ? "on" : "off")})");
-    }
-
-    [UnmanagedCallersOnly]
-    private static void OnAnimateHierarchy(IntPtr part, IntPtr node, float from, float to, float weight)
-    {
-        AnimateHierarchyFn next = *_next;
-        if (_inside) { next(part, node, from, to, weight); return; }
-        _inside = true;
-        next(part, node, from, to, AnimKnobs.Crossfade.V ? Ease(weight) : weight);
-        _inside = false;
+        _ = RustHost.AnimCrossfadeInit(hooks);
     }
 
     /// <summary>Smoothstep inside (0, 1); the weights the engine sets outright (0, 1) pass unchanged.</summary>
-    internal static float Ease(float w) => w > 0f && w < 1f ? w * w * (3f - 2f * w) : w;
+    internal static float Ease(float w) => RustHost.AnimCrossfadeEase(w);
 
-    /// <summary>The weight the hierarchy walk should be handed, knob included. The owned animation runtime never
-    /// calls <see cref="SymbolMap.AnimateHierarchy"/>, so the chain above cannot fire on that path; it applies this
-    /// once, where the engine's outermost call would have been eased. The chain stays for <c>anim.owned 0</c>.</summary>
-    internal static float Weight(float w) => AnimKnobs.Crossfade.V ? Ease(w) : w;
+    /// <summary>The weight the hierarchy walk should be handed, knob included.</summary>
+    internal static float Weight(float w) => RustHost.AnimCrossfadeWeight(w);
 
-    /// <summary>The remap keeps the ends, never falls, starts and ends level (a step at either end smaller than the
-    /// linear step squared, times a margin), and leaves 0, 1, outside values and NaN alone.</summary>
+    /// <summary>The remap keeps the ends, never falls, starts and ends level, and leaves 0, 1, outside values and NaN alone.</summary>
     internal static bool SelfCheck()
     {
         const int N = 100;

@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+pub mod anim_p13;
 pub mod anim_runs;
 pub mod atlas_shelf;
 pub mod bake_cache;

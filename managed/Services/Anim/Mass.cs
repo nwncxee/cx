@@ -1,79 +1,41 @@
 using System;
 using System.Numerics;
-using static CX.Services.Anim.PoseMath;
+using CX.Framework;
 
 namespace CX.Services.Anim;
 
 /// <summary>
-/// Mass, a <see cref="PoseService"/> module (<c>anim.mass</c>). A start, a stop or the bottom of a drop loads the
-/// body: the pelvis dips by the ground's acceleration and comes back up through a slight overshoot, the legs taking
-/// the dip so the feet stay where they are. The chest's lean settles the same way instead of critically damped, so
-/// a stop or a turn ends in a small swing past upright. Driven by change, not speed: steady motion carries no load.
+/// Mass (<c>anim.mass</c>), backed by Rust (<c>cx_core::legs_core</c> / <c>cx_host::services::anim_bridge</c>).
 /// </summary>
-internal static class Mass
+internal static unsafe class Mass
 {
-    /// <summary>Metres the pelvis dips per m/s² of load, and the deepest it goes (both at scale 1): a walk's start or
-    /// stop dips it about 2 cm, a run's about 5.</summary>
-    private const float DipPerAccel = 0.007f, MaxDip = 0.06f;
-    /// <summary>Upward vertical acceleration (m/s²) under which a change of climb is uneven ground, not a landing.</summary>
-    private const float LandFloor = 2f;
-    /// <summary>Seconds the vertical speed and its change are eased over: a walkmesh seam is not a landing.</summary>
-    private const float ClimbTime = 0.1f;
-    /// <summary>The pelvis spring: natural frequency (Hz) and damping ratio -- about a tenth over, settled in half a second.</summary>
     private const float DipHz = 2f, DipZeta = 0.6f;
-    /// <summary>The chest's lean spring with the knob on: about the critically damped lean's pace, a sixth over.</summary>
     private const float ChestHz = 1.6f, ChestZeta = 0.5f;
-    /// <summary>World units of dip past which the pelvis counts as loaded in the stats line: a millimetre, the
-    /// smallest dip anyone could see.</summary>
-    private const float LoadedDip = 1e-3f;
 
-    internal static int Loaded;
+    internal static int Loaded
+    {
+        get => RustHost.AnimMassLoaded();
+        set => RustHost.AnimMassSetLoaded(value);
+    }
 
-    /// <summary>The dip (world units, negative is down) to add to the root's height this frame. With the knob off
-    /// (<paramref name="on"/>), <paramref name="gated"/> (nothing keeps the feet down then) or on a snap it is 0 and the spring starts over; a frame of no time (a pause) holds it.</summary>
     internal static float Step(ref LegState s, float cue, float rise, float scale, bool on, bool gated, bool snap, float dt)
     {
-        if (!on || gated || snap) { s.Dip = s.DipV = s.Climb = s.ClimbA = 0f; return 0f; }
-        if (!(dt > 0f)) return s.Dip;
-        float dip = Advance(ref s, cue, rise, scale, dt);
-        if (dip < -LoadedDip) Loaded++;
-        return dip;
+        fixed (LegState* ps = &s) return RustHost.AnimMassStep(ps, cue, rise, scale, on, gated, snap, dt);
     }
 
-    /// <summary>Advances the pelvis spring for <paramref name="rise"/> world units climbed this frame, on the forward
-    /// acceleration <paramref name="cue"/> <see cref="Weight"/> hands it; the dip (world units, negative is down).</summary>
     internal static float Advance(ref LegState s, float cue, float rise, float scale, float dt)
     {
-        float a = MathF.Min(1f, dt / ClimbTime), climb = s.Climb + (rise / dt - s.Climb) * a;
-        s.ClimbA += ((climb - s.Climb) / dt - s.ClimbA) * a;
-        s.Climb = climb;
-        Settle(ref s.Dip, ref s.DipV, -scale * Load(cue, s.ClimbA), DipHz, DipZeta, dt);
-        return s.Dip;
+        fixed (LegState* ps = &s) return RustHost.AnimMassAdvance(ps, cue, rise, scale, dt);
     }
 
-    /// <summary>Metres of dip at scale 1 for a forward acceleration and an upward vertical one (m/s²): speeding up
-    /// and slowing down load alike, climbing into a rise only past <see cref="LandFloor"/>.</summary>
-    internal static float Load(float accel, float lift)
-        => MathF.Min(DipPerAccel * (MathF.Abs(accel) + MathF.Max(0f, lift - LandFloor)), MaxDip);
+    internal static float Load(float accel, float lift) => RustHost.AnimMassLoad(accel, lift);
 
-    /// <summary>The chest's lean with the knob on: <see cref="Settle"/> in place of the critically damped lean.</summary>
     internal static void Chest(ref Vector2 lean, ref Vector2 v, Vector2 target, float dt)
-    {
-        Settle(ref lean.X, ref v.X, target.X, ChestHz, ChestZeta, dt);
-        Settle(ref lean.Y, ref v.Y, target.Y, ChestHz, ChestZeta, dt);
-    }
+        => RustHost.AnimMassChest(ref lean, ref v, target, dt);
 
-    /// <summary>An underdamped spring toward a moving <paramref name="target"/>: <see cref="Wobble"/> on the offset from it.</summary>
     internal static void Settle(ref float x, ref float v, float target, float hz, float zeta, float dt)
-    {
-        float y = x - target;
-        Wobble(ref y, ref v, 2f * MathF.PI * hz, zeta, dt);
-        x = y + target;
-    }
+        => RustHost.AnimMassSettle(ref x, ref v, target, hz, zeta, dt);
 
-    /// <summary>The springs overshoot a step by at most their share and settle in time; a walk from rest dips the
-    /// pelvis, steady walking and a steady descent carry no dip, a stop dips it and it settles back with little
-    /// lift past neutral, and the bottom of a descent dips it.</summary>
     internal static bool SelfCheck()
     {
         const float dt = 1f / 60f;
@@ -109,8 +71,6 @@ internal static class Mass
         return springs && walk && descent < 0.001f && land < -0.005f;
     }
 
-    /// <summary>A unit step through <see cref="Settle"/>: over by at most <paramref name="over"/> of it, and within
-    /// 5% from <paramref name="settle"/> seconds on.</summary>
     private static bool StepResponse(float hz, float zeta, float over, float settle)
     {
         const float dt = 1f / 60f;

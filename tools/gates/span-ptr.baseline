@@ -31,7 +31,6 @@
 2 managed/Graphics/NullGl.Stubs.cs
 1 managed/Graphics/Vulkan/VkBackend.Cache.cs
 2 managed/Graphics/Vulkan/VkBackend.cs
-2 managed/Services/Anim/KeyCurves.cs
 2 managed/Services/Chat/ChatService.Edit.cs
 2 managed/Services/Chat/ChatService.Send.cs
 1 managed/Services/Nui/NuiHitTest.cs
