@@ -1036,6 +1036,8 @@ internal static unsafe partial class EmitterSim
         if (_chunkSpawned != 0 || _chunkRefused != 0)
             s += $" chunk-spawned={_chunkSpawned}"
                + (_chunkRefused != 0 ? $" CHUNK-SPAWN-REFUSED={_chunkRefused}" : "");
+        if (_bounce.Hits != 0 || _bounce.Casts != 0)
+            s += $" bounce={_bounce.Hits}/{_bounce.Casts} (landed={_bounce.Landed})";
         if (_ungated != 0) s += $" UNGATED={(float)_ungated / f:F1}/frame (no scene animate column is written)";
         // Every revoke drops every emitter's particles AND Particles' capture table. One per area edge is
         // expected; one per frame means nothing ever accumulates and the period line would otherwise read
@@ -1058,6 +1060,7 @@ internal static unsafe partial class EmitterSim
         _capPeak = 0; _capLost = 0;
         _held = 0; _idle = 0; _fadeExit = 0; _rate0 = 0; _chunkLive = 0;
         _chunkSpawned = 0; _chunkRefused = 0; _windRefused = 0; _gustRefused = 0; _ungated = 0; _resets = 0;
+        _bounce.Casts = 0; _bounce.Hits = 0; _bounce.Landed = 0;
         _dtSum = 0f; _steps = 0;
     }
 
