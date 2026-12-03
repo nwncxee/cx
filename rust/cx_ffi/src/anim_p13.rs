@@ -2619,4 +2619,40 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn anim_p13_ffi_scene_ray_db_requires_callbacks() {
+        unsafe extern "C" fn fake_world() -> isize {
+            0x1234
+        }
+        unsafe extern "C" fn fake_cast(
+            _scene: isize,
+            _from: *const Vec3,
+            _to: *const Vec3,
+            _ignore: isize,
+            _statics: u8,
+            _out_hit: *mut Vec3,
+            _out_gob: *mut isize,
+        ) -> u8 {
+            0
+        }
+        unsafe extern "C" fn fake_tile(_gob: isize) -> u8 {
+            0
+        }
+
+        unsafe { cxrs_anim_scene_ray_set_db(0, 0, 0, 0) };
+        cxrs_anim_scene_ray_init(1);
+        assert_eq!(cxrs_anim_scene_ray_armed(), 0);
+        assert_eq!(cxrs_anim_scene_ray_world_scene(), 0);
+
+        let world_addr = fake_world as *const () as usize;
+        let cast_addr = fake_cast as *const () as usize;
+        let tile_addr = fake_tile as *const () as usize;
+        unsafe { cxrs_anim_scene_ray_set_db(1, world_addr, cast_addr, tile_addr) };
+        assert_eq!(cxrs_anim_scene_ray_armed(), 1);
+        assert_eq!(cxrs_anim_scene_ray_world_scene(), 0x1234);
+
+        unsafe { cxrs_anim_scene_ray_set_db(0, 0, 0, 0) };
+        assert_eq!(cxrs_anim_scene_ray_armed(), 0);
+    }
 }

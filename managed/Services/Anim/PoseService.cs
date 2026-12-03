@@ -8,6 +8,7 @@ using CX.Alloy.Mdl;
 using CX.Alloy.Seam;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using static CX.Services.Anim.PoseMath;
 
 namespace CX.Services.Anim;
@@ -190,10 +191,11 @@ public sealed unsafe class PoseService : IExtenderService
     {
         _ = AnimKnobs.G;
         SelfCheckGuard.Run("Pose.SelfCheck", log, () => SelfCheck(log));
-        RigMap.Init(log);
-        GaitClips.Init(log);
         bool db = CX.Alloy.Renderer.On;
         PoseRig.Db = db;
+        RigMap.Init(log);
+        GaitClips.Init(log);
+        SceneRay.Init();
         RustHost.PoseDbVtable vtbl = BuildDbVtable(db);
         if (!RustHost.AnimPoseInit(hooks, db, in vtbl)) return;
         if (db)

@@ -9,8 +9,10 @@ use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, Ordering};
 use cx_core::nui_scrollbars::{
     FADE_SLOTS, FadeSlot, GLIDE_SLOTS, GlideSlot, STATE_ACTIVED, acquire_fade_slot,
     acquire_glide_slot, aligned_cmd_offset, fade_advance, fits, floor_f32, glide_advance,
-    grow_thumb, nk_cmd_color_count, scale_alpha_u8, unpack_f32_pair,
+    grow_thumb, nk_cmd_color_count, scale_alpha_u8,
 };
+#[cfg(not(target_os = "windows"))]
+use cx_core::nui_scrollbars::unpack_f32_pair;
 
 use crate::abi::NkColor;
 use crate::clock;

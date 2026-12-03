@@ -29,9 +29,8 @@ internal static unsafe partial class RigMap
 
     private static readonly RigMapState _s = new();
 
-    private static void EnsureDbCallbacks()
+    private static void PushDbCallbacks()
     {
-        if (_s.DbSet) return;
         _s.DbSet = true;
         RustHost.AnimRigSetDb(
             CX.Alloy.Renderer.On || PoseRig.Db,
@@ -39,10 +38,16 @@ internal static unsafe partial class RigMap
             (nuint)(delegate* unmanaged[Cdecl]<nint, byte*, nuint, nuint>)&DbModelChainCb);
     }
 
+    private static void EnsureDbCallbacks()
+    {
+        if (_s.DbSet) return;
+        PushDbCallbacks();
+    }
+
     internal static void Init(ExtenderLog log)
     {
         _ = log;
-        EnsureDbCallbacks();
+        PushDbCallbacks();
         RustHost.AnimRigInit();
     }
 

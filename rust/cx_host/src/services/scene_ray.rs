@@ -63,7 +63,12 @@ pub fn db_on() -> bool {
 
 #[inline]
 pub fn armed() -> bool {
-    db_on() || ARMED_ENGINE.load(Ordering::Acquire)
+    if db_on() {
+        !DB_WORLD_CB.load(Ordering::Acquire).is_null()
+            && !DB_CAST_CB.load(Ordering::Acquire).is_null()
+    } else {
+        ARMED_ENGINE.load(Ordering::Acquire)
+    }
 }
 
 /// Resolve engine symbols and allocate the shared `CHitInfo` block once (vanilla mode).
@@ -72,6 +77,7 @@ pub fn init(alloy_on: bool) {
         DB_ON.store(true, Ordering::Release);
         return;
     }
+    DB_ON.store(false, Ordering::Release);
     if ARMED_ENGINE.load(Ordering::Acquire) {
         return;
     }

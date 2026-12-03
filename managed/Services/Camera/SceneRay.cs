@@ -18,7 +18,7 @@ public static unsafe class SceneRay
     /// a cast runs per creature per frame.</summary>
     private static readonly DbId[] _dbIgnore = new DbId[1];
 
-    public static bool Armed => CX.Alloy.Renderer.On || RustHost.AnimSceneRayArmed();
+    public static bool Armed => RustHost.AnimSceneRayArmed();
 
     public static void Init()
     {
