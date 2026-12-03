@@ -403,6 +403,7 @@ public static partial class TileBuild
         if (!obj.IsNull) HitBounds.Refresh(obj.Index);
         if (border == 0) _realPlaced++;
         _byCell[cellKey] = t;
+        StitchMarkNeighborhood(scene, gx, gy);
         _published[t] = 1f;
         _publishedReveal[t] = 1f;
         SceneDb.Tiles.Mark(t, Dirty.Created | Dirty.Xform);
@@ -484,6 +485,7 @@ public static partial class TileBuild
 
     private static void Drop(int t)
     {
+        StitchDropTile(t);
         if (!SceneDb.TileIsBorder[t]) _droppedReal++;
         DbId id = SceneDb.Tiles.IdAt(t);
         var cell = CellKey(SceneDb.TileScene[t], SceneDb.TileGridX[t], SceneDb.TileGridY[t]);
@@ -570,6 +572,7 @@ public static partial class TileBuild
            + (_swaps > 0 ? $", {_swaps} texture swaps re-pointing {_swapParts} part(s)"
                          + (_swapParts == 0 ? " -- NO PART CARRIES THE PLACEHOLDER, so every swap drew nothing" : "") : "")
            + (_cellTaken > 0 ? $", {_cellTaken} cells respawned" : "")
+           + StitchStats()
            + Refusals();
 
     private static string Refusals()
@@ -644,6 +647,7 @@ public static partial class TileBuild
     {
         for (int t = 1; t < SceneDb.Tiles.High; t++)
             if (SceneDb.Tiles.LiveAt(t) && SceneDb.TileScene[t] == scene) Drop(t);
+        StitchClearScene(scene);
         ResetTallies();
     }
 
@@ -661,6 +665,7 @@ public static partial class TileBuild
         foreach (List<DbId> statics in _statics.Values) foreach (DbId s in statics) FreeObject(s);
         _statics.Clear();
         _byCell.Clear();
+        StitchClearAll();
     }
 
     /// <summary>The per-area tallies the period line reports. The merge plans are NOT cleared: they key on
@@ -674,6 +679,7 @@ public static partial class TileBuild
         _flames = _flamesNoSl = _noPartForLight = 0;
         _aabbParts = _partsMade = _droppedReal = _realPlaced = 0;
         _litRegistered = _swaps = _swapParts = 0;
+        ResetStitchCounters();
     }
 
     /// <summary>Drop the merge plans too: a model release (the cache's refcount reaching 0) invalidates the

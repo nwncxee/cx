@@ -148,7 +148,11 @@
                         }
                         albedo = mix(albedo, CxSnowTint(uWeatherLook.y, wxH0, wxPile), wxSnow);
                         rough = mix(rough, 0.58, wxSnow); spec = mix(spec, 0.048, wxSnow);
+                        metal = mix(metal, 0.0, wxSnow);
+                        SpecularColor = mix(SpecularColor, vec3(1.0), wxSnow);
+                        envLevel = mix(envLevel, 0.0, wxSnow);
                         cxFresnel = max(cxFresnel, wxSnow * 0.40);
+                        occl = mix(occl, screenAo, wxSnow);
                         occl *= mix(1.0, 0.80 + 0.24 * wxH0, clamp(wxBumpFade * uSnowLook.y, 0.0, 1.0));
                         if (wxWantWet) wxPoro = CxWxPoroOf(rough, spec, metal, wxLum, true);
                         float wxDriftLen = length(wxDriftDir);
@@ -162,6 +166,7 @@
                             albedo *= mix(vec3(1.0), vec3(0.70, 0.78, 0.90), wxTrack.x * wxSnow);
                             rough = mix(rough, 0.42, wxTrack.x * wxSnow);
                         }
+                        if ((slots & CX_SLOT_NORMAL) != 0) sunRaw = mix(sunRaw, clamp(dot(Ng, uAreaDir), 0.0, 1.0), wxSnow);
                     }
                     if (wxWet > 0.0)
                     {

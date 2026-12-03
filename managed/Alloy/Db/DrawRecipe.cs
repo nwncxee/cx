@@ -808,7 +808,7 @@ internal static unsafe partial class DrawRecipe
              + $"g_nEnableBumpyWater {(PartTable.BumpyWaterOn ? "on" : "OFF")}";
     }
 
-    private static void Fill(int r, NodeDef nd, MeshDef mesh, bool mtrOverride = false, MtrDef? overrideMtr = null)
+    private static void Fill(int r, NodeDef nd, MeshDef mesh, bool mtrOverride = false, MtrDef? overrideMtr = null, int existingRange = -1)
     {
         FillMaterial(r, nd, mesh, mtrOverride, overrideMtr);
         _cos[r] = 1f; _sin[r] = 0f;
@@ -824,9 +824,16 @@ internal static unsafe partial class DrawRecipe
         Vector3 ex = hi - lo;
         _radius[r] = 0.5f * ex.Length();
         _box[r] = new Box { Min = lo, Max = hi };
-        SkinDef? skin = ReferenceEquals(mesh, nd.Mesh) ? nd.Skin ?? nd.Rig?.Skin : null;
-        _range[r] = MeshArena.Acquire(mesh, skin);
-        if (_range[r] < 0) cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
+        if (existingRange >= 0)
+        {
+            _range[r] = existingRange;
+        }
+        else
+        {
+            SkinDef? skin = ReferenceEquals(mesh, nd.Mesh) ? nd.Skin ?? nd.Rig?.Skin : null;
+            _range[r] = MeshArena.Acquire(mesh, skin);
+            if (_range[r] < 0) cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
+        }
     }
 
     /// <summary>Every term of recipe <paramref name="r"/> that comes from its material, and the texture slots it

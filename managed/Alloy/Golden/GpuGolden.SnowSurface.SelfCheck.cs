@@ -152,6 +152,7 @@ internal static partial class GpuGolden
 
         SnowSlotGateSelfCheck(vk, check, log);
         SnowNoiseTileSelfCheck(vk, check, log);
+        SnowMaterialUnifySelfCheck(vk, check, log);
     }
 
     /// <summary>Shipped <c>cx_wx_litsplice</c> snow and rain-wetness gates and <c>CxSilhouetteAmount</c> on packed float32
@@ -355,5 +356,110 @@ internal static partial class GpuGolden
 
         log.Info(FormattableString.Invariant(
             $"GpuGolden: snow noise tile: maxWrapErr={maxWrapErr:E2}, maxSeamJump={maxSeamJump:F4}, moundRange={minW:F3}..{maxW:F3}, subShiftDiff={maxSubDiff:F3}"));
+    }
+
+    /// <summary>Shipped <c>cx_wx_litsplice</c> snow-branch unification: suppresses buried <c>metal</c>,
+    /// <c>SpecularColor</c> (to dielectric white <c>vec3(1.0)</c>), <c>envLevel</c>, buried material <c>occl</c>
+    /// (converging on <c>screenAo</c> before snow-grain relief), and normal-mapped <c>sunRaw</c> (to geometric
+    /// <c>Ng</c>) at <c>wxSnow == 1.0</c>, while leaving them intact at <c>wxSnow == 0.0</c>.</summary>
+    private static void SnowMaterialUnifySelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int MatUnifyIn = 12, MatUnifyOut = 7;
+        string slotBits = ShaderSource.Get("cx_slotbits.glsl");
+        string splice = ShaderSource.Get("cx_wx_litsplice.glsl");
+
+        string slotNormalDecl = Declaration(slotBits, "const int CX_SLOT_NORMAL");
+        string metalStmt = Declaration(splice, "metal = mix(");
+        string specColorStmt = Declaration(splice, "SpecularColor = mix(");
+        string envStmt = Declaration(splice, "envLevel = mix(");
+        string occlMixStmt = Declaration(splice, "occl = mix(");
+        string occlMulStmt = Declaration(splice, "occl *=");
+        string sunRawStmt = Declaration(splice, "if ((slots & CX_SLOT_NORMAL) != 0) sunRaw");
+
+        int idxMix = splice.IndexOf("occl = mix(", StringComparison.Ordinal);
+        int idxMul = splice.IndexOf("occl *=", StringComparison.Ordinal);
+        int idxN = splice.IndexOf("N = normalize(", StringComparison.Ordinal);
+        int idxSun = splice.IndexOf("if ((slots & CX_SLOT_NORMAL) != 0) sunRaw", StringComparison.Ordinal);
+
+        bool have = slotNormalDecl.Length > 0 && metalStmt.Length > 0 && specColorStmt.Length > 0
+                 && envStmt.Length > 0 && occlMixStmt.Length > 0 && occlMulStmt.Length > 0 && sunRawStmt.Length > 0
+                 && idxMix >= 0 && idxMul > idxMix && idxN >= 0 && idxSun > idxN;
+        check.Expect(have, "snow material unify: cx_wx_litsplice declares ordered metal, SpecularColor, envLevel, screenAo occl, and CX_SLOT_NORMAL sunRaw unification");
+        if (!have) return;
+
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(MatUnifyIn, MatUnifyOut)
+            + slotNormalDecl
+            + "void main()\n{\n"
+            + "    uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);\n"
+            + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
+            + "    float wxSnow = uIn[i + 0u];\n"
+            + "    float metal = uIn[i + 1u];\n"
+            + "    vec3 SpecularColor = vec3(uIn[i + 2u], uIn[i + 3u], uIn[i + 4u]);\n"
+            + "    float envLevel = uIn[i + 5u];\n"
+            + "    float occl = uIn[i + 6u];\n"
+            + "    float screenAo = uIn[i + 7u];\n"
+            + "    float wxBumpFade = uIn[i + 8u];\n"
+            + "    float wxH0 = uIn[i + 9u];\n"
+            + "    int slots = int(uIn[i + 10u]);\n"
+            + "    float sunRaw = uIn[i + 11u];\n"
+            + "    vec3 Ng = normalize(vec3(0.18, -0.10, 0.98));\n"
+            + "    vec3 uAreaDir = normalize(vec3(0.43, 0.49, 0.76));\n"
+            + "    vec4 uSnowLook = vec4(0.0, 1.0, 0.0, 0.5);\n"
+            + metalStmt
+            + specColorStmt
+            + envStmt
+            + occlMixStmt
+            + occlMulStmt
+            + sunRawStmt
+            + "    uOut[o + 0u] = metal;\n"
+            + "    uOut[o + 1u] = SpecularColor.r;\n"
+            + "    uOut[o + 2u] = SpecularColor.g;\n"
+            + "    uOut[o + 3u] = SpecularColor.b;\n"
+            + "    uOut[o + 4u] = envLevel;\n"
+            + "    uOut[o + 5u] = occl;\n"
+            + "    uOut[o + 6u] = sunRaw;\n"
+            + "}\n", "golden snow material unify");
+
+        float[] cases =
+        [
+            1f, 0.85f, 0.2f, 0.4f, 0.8f, 0.6f, 0.15f, 0.82f, 1f, 0.5f, 1f, 0.25f,
+            1f, 0.85f, 0.2f, 0.4f, 0.8f, 0.6f, 0.15f, 0.82f, 1f, 0.5f, 0f, 0.25f,
+            1f, 0.85f, 0.2f, 0.4f, 0.8f, 0.6f, 0.95f, 0.82f, 1f, 0.5f, 1f, 0.25f,
+            0f, 0.85f, 0.2f, 0.4f, 0.8f, 0.6f, 0.15f, 0.82f, 0f, 0.5f, 1f, 0.25f,
+        ];
+        const int nCases = 4;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * MatUnifyOut, "golden snow material unify");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "snow material unify: the stage was refused (logged above)");
+        if (got == null) return;
+
+        var ng = System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(0.18f, -0.10f, 0.98f));
+        var areaDir = System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(0.43f, 0.49f, 0.76f));
+        float wantSunRaw = Math.Clamp(System.Numerics.Vector3.Dot(ng, areaDir), 0f, 1f);
+        float wantOccl = 0.82f * (0.80f + 0.24f * 0.5f);
+
+        int b0 = 0 * MatUnifyOut, b1 = 1 * MatUnifyOut, b2 = 2 * MatUnifyOut, b3 = 3 * MatUnifyOut;
+        check.Expect(MathF.Abs(got[b0 + 0]) < 1e-5f
+                  && MathF.Abs(got[b0 + 1] - 1f) < 1e-5f
+                  && MathF.Abs(got[b0 + 2] - 1f) < 1e-5f
+                  && MathF.Abs(got[b0 + 3] - 1f) < 1e-5f
+                  && MathF.Abs(got[b0 + 4]) < 1e-5f
+                  && MathF.Abs(got[b0 + 5] - wantOccl) < 1e-5f
+                  && MathF.Abs(got[b0 + 6] - wantSunRaw) < 1e-5f,
+            FormattableString.Invariant($"snow material unify: covered normal-mapped gave metal={got[b0]:F3}, spec=({got[b0 + 1]:F2},{got[b0 + 2]:F2},{got[b0 + 3]:F2}), env={got[b0 + 4]:F3}, occl={got[b0 + 5]:F4} (want {wantOccl:F4}), sunRaw={got[b0 + 6]:F4} (want {wantSunRaw:F4})"));
+
+        check.Expect(MathF.Abs(got[b1 + 6] - 0.25f) < 1e-5f
+                  && MathF.Abs(got[b2 + 5] - got[b0 + 5]) < 1e-5f,
+            FormattableString.Invariant($"snow material unify: non-normal-mapped keeps sunRaw={got[b1 + 6]:F3}, differing buried occl converges {got[b2 + 5]:F4} == {got[b0 + 5]:F4}"));
+
+        check.Expect(MathF.Abs(got[b3 + 0] - 0.85f) < 1e-5f
+                  && MathF.Abs(got[b3 + 1] - 0.2f) < 1e-5f
+                  && MathF.Abs(got[b3 + 2] - 0.4f) < 1e-5f
+                  && MathF.Abs(got[b3 + 3] - 0.8f) < 1e-5f
+                  && MathF.Abs(got[b3 + 4] - 0.6f) < 1e-5f
+                  && MathF.Abs(got[b3 + 5] - 0.15f) < 1e-5f
+                  && MathF.Abs(got[b3 + 6] - 0.25f) < 1e-5f,
+            FormattableString.Invariant($"snow material unify: bare (wxSnow=0) preserves material metal={got[b3]:F2}, env={got[b3 + 4]:F2}, occl={got[b3 + 5]:F2}, sunRaw={got[b3 + 6]:F2}"));
     }
 }
