@@ -26,6 +26,7 @@ internal static class AirWindCraftApprovedExamples
         InteriorWallAndVoidContainment(check);
         InteriorVolumetricFogAndReactiveContracts(check);
         SteepSlopeAndSheerCliffStability(check);
+        SkyAndHorizonContinuity(check);
         FloatingChasmWalkmeshPruned(check);
         AreaBorderContinuation(check);
         ElevationNoPopIn(check);
@@ -677,6 +678,123 @@ internal static class AirWindCraftApprovedExamples
         finally
         {
             Air.Quality.V = wasQuality;
+            GroundMist.Reset();
+            AirScene.Reset();
+        }
+    }
+
+    private static void SkyAndHorizonContinuity(Checker check)
+    {
+        try
+        {
+            var swamp = new AirLook(AirPlace.Swamp, false, false, false);
+            var swampLight = new AirDustMarch.Shine(new Vector3(0.03f, 0.04f, 0.04f), new Vector3(0.25f, 0.30f, 0.28f), Vector3.Normalize(new Vector3(0.4f, 0.3f, 0.85f)));
+
+            // 1. Elevated plateau (z=5) overlooking a lower valley (z=0) and bare sky: rays behind foreground geometry
+            // must keep foreground mist rather than snapping to zero via CX_AIR_DROP.
+            List<Tile> plateau = Ground(40f, 1f, (_, _) => 0f, (_, _) => Stone);
+            Deck(plateau, -10f, -18f, 5f, 18f, 5f, Stone);
+            Lay(plateau, new Vector3(0f, 0f, 5f), true, 0f);
+            AirScene.Enter(swamp, night: true, indoors: false);
+            Go(3f, Vector2.Zero);
+            int gen = int.MinValue;
+            GroundMist.Pack(ref gen, Sent);
+            var fFlat = new AirDustMarch.Field(Sent, 0f);
+
+            var eye1 = new Vector3(-1f, 0.5f, 6.0f);
+            var surfFg = new Vector3(4.0f, 0.5f, 5.15f);
+            Vector3 dir1 = Vector3.Normalize(surfFg - eye1);
+            var surfValley = new Vector3(34.2941f, 0.5f, 0f);
+            Vector3 surfSky = eye1 + dir1 * 100f;
+
+            (float keepFg, Vector3 addFg) = fFlat.March(eye1, surfFg, swampLight, ReadOnlySpan<AirDustMarch.Point>.Empty);
+            (float keepValley, Vector3 addValley) = fFlat.March(eye1, surfValley, swampLight, ReadOnlySpan<AirDustMarch.Point>.Empty);
+            (float keepSky, Vector3 addSky) = fFlat.March(eye1, surfSky, swampLight, ReadOnlySpan<AirDustMarch.Point>.Empty, sky: true);
+            float lumFg = addFg.X + addFg.Y + addFg.Z;
+            float lumValley = addValley.X + addValley.Y + addValley.Z;
+            float lumSky = addSky.X + addSky.Y + addSky.Z;
+            check.Expect(keepFg < 0.88f && keepValley <= keepFg + 0.02f && keepSky <= keepFg + 0.02f
+                      && lumValley >= 0.9f * lumFg && lumSky >= 0.9f * lumFg,
+                $"plateau mist stays continuous onto valley & sky (keep fg={keepFg:P1}, valley={keepValley:P1}, sky={keepSky:P1}; lum fg={lumFg:F4}, valley={lumValley:F4}, sky={lumSky:F4})");
+
+            // 2. Downward-pitched view (dir.Z < -0.4) across terrace interior into nearby Nonwalk pit (zero pit-floor mist)
+            // keeps full terrace mist even though surf lies well below the terrace floor.
+            List<Tile> terrace = Ground(40f, 1f, (_, _) => 0f, (x, _) => x < -10f ? Stone : Nonwalk);
+            Deck(terrace, -10f, -18f, 4f, 18f, 5f, MistFixture.Water);
+            Lay(terrace, new Vector3(0f, 0f, 5f), true, 0f);
+            AirScene.Enter(swamp, night: true, indoors: false);
+            Go(3f, Vector2.Zero);
+            gen = int.MinValue;
+            GroundMist.Pack(ref gen, Sent);
+            var fTerrace = new AirDustMarch.Field(Sent, 0f);
+            var eye2 = new Vector3(-2f, 0.5f, 7.65f);
+            var surfTerrace = new Vector3(3.0f, 0.5f, 5.05f);
+            var surfPit = new Vector3(12.7115f, 0.5f, 0f);
+            float keepTerrace = fTerrace.March(eye2, surfTerrace, swampLight, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+            float keepPit = fTerrace.March(eye2, surfPit, swampLight, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+            check.Expect(keepTerrace < 0.90f && keepPit <= keepTerrace + 0.02f,
+                $"downward view over terrace into nearby pit keeps terrace mist (terrace={keepTerrace:P1}, pit={keepPit:P1})");
+
+            // 3. Narrow 3 m elevated ridge & noisy swamp bank against true sky (64 m ray across multi-level slab, dl ~= 4 m)
+            // never suffer phase-aligned holes.
+            List<Tile> ridge = Ground(40f, 1f, (_, _) => 0f, (_, _) => Stone);
+            Deck(ridge, 6f, -18f, 9f, 18f, 5f, MistFixture.Water);
+            Lay(ridge, new Vector3(7f, 0f, 5f), true, 0f);
+            AirScene.Enter(swamp, night: true, indoors: false);
+            Go(3f, Vector2.Zero);
+            gen = int.MinValue;
+            GroundMist.Pack(ref gen, Sent);
+            var fRidgeEven = new AirDustMarch.Field(Sent, 0f);
+            float minRidge = 1f, maxRidge = 0f;
+            for (int i = 0; i < 16; i++)
+            {
+                float ex = -i * 0.25f;
+                float k = fRidgeEven.March(new Vector3(ex, 0.5f, 5.2f), new Vector3(ex + 100f, 0.5f, 5.2f),
+                    swampLight, ReadOnlySpan<AirDustMarch.Point>.Empty, sky: true).Keep;
+                minRidge = MathF.Min(minRidge, k);
+                maxRidge = MathF.Max(maxRidge, k);
+            }
+            check.Expect(maxRidge < 0.95f && maxRidge - minRidge <= 0.03f,
+                $"narrow 3 m ridge against 64 m sky shows no missed holes (keep {minRidge:P1}..{maxRidge:P1})");
+
+            List<Tile> bank = Ground(40f, 1f, (_, _) => 0f, (_, _) => Stone);
+            Deck(bank, 6f, -18f, 12f, 18f, 5f, MistFixture.Water);
+            Lay(bank, new Vector3(8f, 0f, 5f), true, 0f);
+            AirScene.Enter(swamp, night: true, indoors: false);
+            Go(3f, Vector2.Zero);
+            gen = int.MinValue;
+            GroundMist.Pack(ref gen, Sent);
+            var fBankNoisy = new AirDustMarch.Field(Sent, 1f);
+            float minBank = 1f, maxBank = 0f;
+            for (int i = 0; i < 16; i++)
+            {
+                float ex = -i * 0.25f;
+                float k = fBankNoisy.March(new Vector3(ex, 0.5f, 5.25f), new Vector3(ex + 100f, 0.5f, 5.25f),
+                    swampLight, ReadOnlySpan<AirDustMarch.Point>.Empty, sky: true).Keep;
+                minBank = MathF.Min(minBank, k);
+                maxBank = MathF.Max(maxBank, k);
+            }
+            check.Expect(maxBank < 0.95f && maxBank - minBank <= 0.06f,
+                $"noisy 6 m swamp bank against 64 m sky stays smooth (keep {minBank:P1}..{maxBank:P1})");
+
+            // 4. Pit-overhang guard remains intact when looking steeply down past a cliff lip into the pit directly below.
+            List<Tile> dropHall = Ground(20f, 2f, (_, _) => -5f, (x, y) => MathF.Abs(x) >= 18f || MathF.Abs(y) >= 18f ? Nonwalk : Stone);
+            Deck(dropHall, -18f, -18f, 0.7f, 18f, 0f, Stone);
+            Enter(Crypt, dropHall, 0f, night: false);
+            Go(3f, Vector2.Zero);
+            gen = int.MinValue;
+            GroundMist.Pack(ref gen, Sent);
+            var fDrop = new AirDustMarch.Field(Sent, 0f);
+            float dropOver = fDrop.At(new Vector3(0.85f, 0.5f, 0.1f), -5f).Dust;
+            float dropOnDeck = fDrop.At(new Vector3(0.3f, 0.5f, 0.05f), 0f).Dust;
+            float dropMarchKeep = fDrop.March(new Vector3(0.85f, 0.5f, 2f), new Vector3(0.85f, 0.5f, -2.5f),
+                new AirDustMarch.Shine(new Vector3(0.03f, 0.03f, 0.04f), Vector3.Zero),
+                ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+            check.Expect(dropOver == 0f && dropOnDeck > 0f && dropMarchKeep == 1f,
+                $"pit-overhang suppression stays intact (at={dropOver:F4}, deck={dropOnDeck:F4}, marchKeep={dropMarchKeep:F4})");
+        }
+        finally
+        {
             GroundMist.Reset();
             AirScene.Reset();
         }

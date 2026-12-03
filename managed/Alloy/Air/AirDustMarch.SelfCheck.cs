@@ -238,7 +238,9 @@ internal static class AirDustMarch
             if (floored <= 0f) return (0f, 0f);
             float minFloor = MathF.Min(MathF.Min(c00.Floor > Wall ? c00.Floor : 1e9f, c10.Floor > Wall ? c10.Floor : 1e9f),
                                        MathF.Min(c01.Floor > Wall ? c01.Floor : 1e9f, c11.Floor > Wall ? c11.Floor : 1e9f));
-            if (end < minFloor - Drop) return (0f, 0f);
+            bool onDropLip = !(jx0 && jx1 && jy0 && jy1) || edge < 0.5f;
+            float dropEnd = onDropLip ? end : 1e9f;
+            if (dropEnd < minFloor - Drop) return (0f, 0f);
             float maxFloor = MathF.Max(MathF.Max(c00.Floor, c10.Floor), MathF.Max(c01.Floor, c11.Floor));
             float maxTop = MathF.Max(MathF.Max(MathF.Max(c00.Top, c10.Top), MathF.Max(c01.Top, c11.Top)), Slab.W);
             float hz00 = slopeAware ? 0.5f * MathF.Abs(dir.Z - (p00.X * dir.X + p00.Y * dir.Y)) * dl : hz;
@@ -266,13 +268,13 @@ internal static class AirDustMarch
             Vector4 hP = fy < 0.5f ? (fx < 0.5f ? p00 : p10) : (fx < 0.5f ? p01 : p11);
             float hOx = ox + (fx < 0.5f ? 0f : 1f), hOy = oy + (fy < 0.5f ? 0f : 1f);
             float hW = fy < 0.5f ? (fx < 0.5f ? w00 : w10) : (fx < 0.5f ? w01 : w11);
-            float zRef = (hW > 0f && hC.Floor >= Wall && end >= hC.Floor - Drop)
+            float zRef = (hW > 0f && hC.Floor >= Wall && dropEnd >= hC.Floor - Drop)
                 ? hC.Floor + hP.X * Math.Clamp(p.X - hOx, -0.5f, 0.5f) + hP.Y * Math.Clamp(p.Y - hOy, -0.5f, 0.5f)
                 : -1e9f;
-            Add(c00, p00, ox, oy, w00, p, z, hz00, end, 1f, top, zRef, ref dust, ref mist);
-            Add(c10, p10, ox + 1f, oy, w10, p, z, hz10, end, 1f, top, zRef, ref dust, ref mist);
-            Add(c01, p01, ox, oy + 1f, w01, p, z, hz01, end, 1f, top, zRef, ref dust, ref mist);
-            Add(c11, p11, ox + 1f, oy + 1f, w11, p, z, hz11, end, 1f, top, zRef, ref dust, ref mist);
+            Add(c00, p00, ox, oy, w00, p, z, hz00, dropEnd, 1f, top, zRef, ref dust, ref mist);
+            Add(c10, p10, ox + 1f, oy, w10, p, z, hz10, dropEnd, 1f, top, zRef, ref dust, ref mist);
+            Add(c01, p01, ox, oy + 1f, w01, p, z, hz01, dropEnd, 1f, top, zRef, ref dust, ref mist);
+            Add(c11, p11, ox + 1f, oy + 1f, w11, p, z, hz11, dropEnd, 1f, top, zRef, ref dust, ref mist);
             return (fade / floored * dust, fade / floored * mist * MathF.Max(1f + Lump * (2f * lump - 1f), 0f));
         }
 
@@ -371,7 +373,7 @@ internal static class AirDustMarch
         /// and seen through <paramref name="fog"/>: what it keeps of the surface and the light the air adds over it.</summary>
         internal (float Keep, Vector3 Added) March(Vector3 eye, Vector3 surf, Shine room, ReadOnlySpan<Point> lamps, float jitter = 0.5f,
                                                    Vector2 pair = default, Func<Vector3, float>? shadow = null,
-                                                   Func<Vector3, Vector3, Vector3>? fog = null)
+                                                   Func<Vector3, Vector3, Vector3>? fog = null, bool sky = false)
         {
             _ = jitter;
             Vector3 ray = surf - eye;
@@ -388,40 +390,59 @@ internal static class AirDustMarch
             else if (eye.Z < Slab.X || eye.Z > Slab.Y) return (1f, Vector3.Zero);
             if (t1 <= t0) return (1f, Vector3.Zero);
             float dl = (t1 - t0) / Steps;
-            Span<float> rd = stackalloc float[Steps], rm = stackalloc float[Steps];
+            bool steepDown = !sky && dir.Z < -0.4f;
+            int baseSub = Math.Clamp((int)MathF.Ceiling(dl), 1, 4);
+            Span<float> rd = stackalloc float[Steps], rm = stackalloc float[Steps], midT = stackalloc float[Steps];
             int first = -1, last = -1;
             for (int k = 0; k < Steps; k++)
             {
-                float sd = 0f, sm = 0f, tBase = t0 + dl * k;
-                int nSub = 1, s = 0;
-                float subDl = dl;
+                float sd = 0f, sm = 0f, stepT = 0f, stepW = 0f, tBase = t0 + dl * k;
+                int nSub = baseSub, s = 0;
+                float subDl = dl / nSub;
+                bool refined = false;
                 while (s < nSub)
                 {
                     float tMid = tBase + subDl * (s + 0.5f);
                     Vector3 pm = eye + dir * tMid;
-                    (float d, float m) = AtCore(pm, dir, subDl, surf.Z, pm.Z, 0f, slopeAware: true, allowSplit: nSub == 1 && dl > 1.2f, out bool split);
+                    float dxSurf = surf.X - pm.X, dySurf = surf.Y - pm.Y;
+                    float stepEndZ = steepDown && dxSurf * dxSurf + dySurf * dySurf < 144f ? surf.Z : 1e9f;
+                    (float d, float m) = AtCore(pm, dir, subDl, stepEndZ, pm.Z, 0f, slopeAware: true, allowSplit: !refined && subDl > 0.8f, out bool split);
                     if (split)
                     {
-                        nSub = Math.Clamp((int)MathF.Ceiling(1.5f * dl), 2, 6);
+                        sd = 0f;
+                        sm = 0f;
+                        stepT = 0f;
+                        stepW = 0f;
+                        nSub = Math.Clamp((int)MathF.Ceiling(1.5f * dl), nSub + 1, 6);
                         subDl = dl / nSub;
                         s = 0;
+                        refined = true;
                         continue;
                     }
-                    sd += d * Sigma * subDl;
-                    sm += m * Sigma * subDl;
+                    d *= Sigma * subDl;
+                    m *= Sigma * subDl;
+                    float wAt = d + m;
+                    if (wAt > 0f)
+                    {
+                        sd += d;
+                        sm += m;
+                        stepT += tMid * wAt;
+                        stepW += wAt;
+                    }
                     s++;
                 }
                 rd[k] = sd;
                 rm[k] = sm;
-                if (sd + sm <= 0f) continue;
+                if (stepW <= 0f) continue;
+                midT[k] = stepT / stepW;
                 if (first < 0) first = k;
                 last = k;
             }
             if (first < 0) return (1f, Vector3.Zero);
+            float tStart = midT[first], tEnd = midT[last], tSpan = MathF.Max(tEnd - tStart, 0f);
             Span<Vector3> probe = stackalloc Vector3[Probes];
-            float span = last - first;
             for (int i = 0; i < Probes; i++)
-                probe[i] = LampsAt(lamps, eye + dir * (t0 + dl * (first + span * i / (Probes - 1) + 0.5f)), pair);
+                probe[i] = LampsAt(lamps, eye + dir * (tStart + tSpan * i / (Probes - 1)), pair);
             bool indoors = Slab.Z > 0.5f;
             Vector3 dusty = room.Ambient, added = Vector3.Zero;
             Vector3 sun = indoors ? Vector3.Zero : room.Diffuse * (SunShare * Phase(Vector3.Dot(room.Dir, dir)));
@@ -430,14 +451,15 @@ internal static class AirDustMarch
             {
                 float tau = rd[k] + rm[k];
                 if (tau <= 0f) continue;
-                float s = span > 0f ? (k - first) / span * (Probes - 1) : 0f;
+                float tFrac = tSpan > 1e-4f ? Math.Clamp((midT[k] - tStart) / tSpan, 0f, 1f) : 0f;
+                float s = tFrac * (Probes - 1);
                 int i = Math.Min((int)s, Probes - 2);
                 Vector3 lamp = Vector3.Lerp(probe[i], probe[i + 1], s - i);
                 float a = 1f - MathF.Exp(-tau);
-                Vector3 p = eye + dir * (t0 + dl * (k + 0.5f));
+                Vector3 p = eye + dir * midT[k];
                 float shade = indoors || rm[k] <= 0f ? 0f : shadow?.Invoke(p) ?? 1f;
-                Vector3 sky = indoors ? dusty : room.Ambient + sun * shade;
-                Vector3 l = (rd[k] * Albedo * (dusty + lamp) + rm[k] * (indoors ? Albedo : 1f) * (sky + lamp)) / tau;
+                Vector3 skyCol = indoors ? dusty : room.Ambient + sun * shade;
+                Vector3 l = (rd[k] * Albedo * (dusty + lamp) + rm[k] * (indoors ? Albedo : 1f) * (skyCol + lamp)) / tau;
                 added += keep * a * (fog?.Invoke(l, p) ?? l);
                 keep *= MathF.Exp(-tau);
             }

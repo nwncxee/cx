@@ -313,7 +313,11 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     if (c00.z + c10.z + c01.z + c11.z + c00.y + c10.y + c01.y + c11.y <= 0.0) return vec2(0.0);
     float minFloor = min(min(c00.x > CX_AIR_WALL ? c00.x : 1e9, c10.x > CX_AIR_WALL ? c10.x : 1e9),
                          min(c01.x > CX_AIR_WALL ? c01.x : 1e9, c11.x > CX_AIR_WALL ? c11.x : 1e9));
-    if (end < minFloor - CX_AIR_DROP) return vec2(0.0);
+    float maxFloor = max(max(c00.x, c10.x), max(c01.x, c11.x));
+    float maxTop = max(max(max(c00.w, c10.w), max(c01.w, c11.w)), uAirSlab.w);
+    float wavePad = uAirWaveCount > 0 ? 2.5 : 0.0;
+    float slopeBound = 3.0 + 2.1 * dl;
+    if (p.z >= maxFloor + maxTop + slopeBound + wavePad || p.z <= minFloor - slopeBound) return vec2(0.0);
     vec4 p00 = CxAirPlane(c), p10 = CxAirPlane(c + ivec2(1, 0)), p01 = CxAirPlane(c + ivec2(0, 1)), p11 = CxAirPlane(c + ivec2(1, 1));
     bool jx0 = CxAirBlends(c00, p00, c10, p10, vec2(1.0, 0.0));
     bool jx1 = CxAirBlends(c01, p01, c11, p11, vec2(1.0, 0.0));
@@ -327,9 +331,10 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
 
     float floored = CxAirFloored(c00, w.x) + CxAirFloored(c10, w.y) + CxAirFloored(c01, w.z) + CxAirFloored(c11, w.w);
     if (floored <= 0.0) return vec2(0.0);
+    bool onDropLip = !(jx0 && jx1 && jy0 && jy1) || edge < 0.5;
+    float dropEnd = onDropLip ? end : 1e9;
+    if (dropEnd < minFloor - CX_AIR_DROP) return vec2(0.0);
 
-    float maxFloor = max(max(c00.x, c10.x), max(c01.x, c11.x));
-    float maxTop = max(max(max(c00.w, c10.w), max(c01.w, c11.w)), uAirSlab.w);
     float hz00 = 0.5 * abs(dir.z - dot(p00.xy, dir.xy)) * dl;
     float hz10 = 0.5 * abs(dir.z - dot(p10.xy, dir.xy)) * dl;
     float hz01 = 0.5 * abs(dir.z - dot(p01.xy, dir.xy)) * dl;
@@ -338,7 +343,6 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     float maxTilt = max(max(abs(p00.x) + abs(p00.y), abs(p10.x) + abs(p10.y)),
                         max(abs(p01.x) + abs(p01.y), abs(p11.x) + abs(p11.y)));
     float pad = 0.5 * maxTilt;
-    float wavePad = uAirWaveCount > 0 ? 2.5 : 0.0;
     if (p.z - maxHz >= maxFloor + maxTop + pad + wavePad) return vec2(0.0);
     if (p.z + maxHz <= minFloor - pad) return vec2(0.0);
     if (allowSplit && (maxTilt > 0.8 || !(jx0 && jx1 && jy0 && jy1)))
@@ -382,13 +386,13 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
         tops.x *= 1.0 + liftM / max(hC.w, 0.4);
         tops.y *= 1.0 + liftM / max(uAirSlab.w, 0.4);
     }
-    float zRef = (hW > 0.0 && hC.x >= CX_AIR_WALL && end >= hC.x - CX_AIR_DROP)
+    float zRef = (hW > 0.0 && hC.x >= CX_AIR_WALL && dropEnd >= hC.x - CX_AIR_DROP)
         ? hC.x + dot(hP.xy, clamp(p.xy - hO, vec2(-0.5), vec2(0.5)))
         : -1e9;
-    vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz00, end, tops, zRef)
-             + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz10, end, tops, zRef)
-             + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz01, end, tops, zRef)
-             + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz11, end, tops, zRef);
+    vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz00, dropEnd, tops, zRef)
+             + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz10, dropEnd, tops, zRef)
+             + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz01, dropEnd, tops, zRef)
+             + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz11, dropEnd, tops, zRef);
 
     float scale = fade / floored;
     float waveGain = max(1.0 - waveClear, 0.0) * (1.0 + waveBoost);
@@ -514,29 +518,40 @@ vec4 CxAirMarch(ivec2 q)
     if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
 
     float dl = (t1 - t0) / float(CX_AIR_STEPS);
-    float endZ = d > 0.0 ? surf.z : 1e9;
+    bool steepDown = d > 0.0 && dir.z < -0.4;
+    int baseSub = clamp(int(ceil(dl)), 1, 4);
     vec2 tau[CX_AIR_STEPS];
+    float midT[CX_AIR_STEPS], floorAt[CX_AIR_STEPS];
     int first = -1, last = -1;
-    float firstFloor = 0.0, lastFloor = 0.0;
     for (int k = 0; k < CX_AIR_STEPS; k++)
     {
         vec2 stepTau = vec2(0.0);
         float stepFloor = 0.0;
+        float stepT = 0.0;
         float stepW = 0.0;
         float tBase = t0 + dl * float(k);
-        int nSub = 1, s = 0;
-        float subDl = dl;
+        int nSub = baseSub, s = 0;
+        float subDl = dl / float(nSub);
+        bool refined = false;
         while (s < nSub)
         {
             float tMid = tBase + subDl * (float(s) + 0.5);
+            vec3 pAt = uEyePos + dir * tMid;
+            vec2 toSurf = surf.xy - pAt.xy;
+            float stepEndZ = (steepDown && dot(toSurf, toSurf) < 144.0) ? surf.z : 1e9;
             bool split = false;
             float fz;
-            vec2 dAt = CxAirAt(uEyePos + dir * tMid, dir, subDl, endZ, nSub == 1 && dl > 1.2, split, fz);
+            vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && subDl > 0.8, split, fz);
             if (split)
             {
-                nSub = clamp(int(ceil(1.5 * dl)), 2, 6);
+                stepTau = vec2(0.0);
+                stepFloor = 0.0;
+                stepT = 0.0;
+                stepW = 0.0;
+                nSub = clamp(int(ceil(1.5 * dl)), nSub + 1, 6);
                 subDl = dl / float(nSub);
                 s = 0;
+                refined = true;
                 continue;
             }
             dAt *= (CX_AIR_SIGMA * subDl);
@@ -545,39 +560,36 @@ vec4 CxAirMarch(ivec2 q)
             {
                 stepTau += dAt;
                 stepFloor += fz * wAt;
+                stepT += tMid * wAt;
                 stepW += wAt;
             }
             s++;
         }
         tau[k] = stepTau;
         if (stepW <= 0.0) continue;
-        float meanFloor = stepFloor / stepW;
-        if (first < 0)
-        {
-            first = k;
-            firstFloor = meanFloor;
-        }
+        floorAt[k] = stepFloor / stepW;
+        midT[k] = stepT / stepW;
+        if (first < 0) first = k;
         last = k;
-        lastFloor = meanFloor;
     }
 
     vec4 res = vec4(0.0, 0.0, 0.0, 1.0);
     if (first >= 0)
     {
-        float span = float(last - first);
+        float tStart = midT[first], tEnd = midT[last], tSpan = max(tEnd - tStart, 0.0);
         vec3 probe[CX_AIR_PROBES];
         for (int i = 0; i < CX_AIR_PROBES; i++)
         {
-            vec3 prPos = uEyePos + dir * (t0 + dl * (float(first) + span * float(i) / float(CX_AIR_PROBES - 1) + 0.5));
+            vec3 prPos = uEyePos + dir * (tStart + tSpan * float(i) / float(CX_AIR_PROBES - 1));
             float viewD = max(-(uView * vec4(prPos, 1.0)).z, 1e-3);
             probe[i] = CxAirLamps(prPos, viewD);
         }
-        vec3 p0 = uEyePos + dir * (t0 + dl * (float(first) + 0.5));
+        vec3 p0 = uEyePos + dir * tStart;
         float sun0 = indoors ? 0.0 : CxSunShadow(p0, uAreaDir, 1.0, 1.0);
         float sun1 = sun0;
-        if (!indoors && last > first)
+        if (!indoors && tSpan > 1e-4)
         {
-            vec3 p1 = uEyePos + dir * (t0 + dl * (float(last) + 0.5));
+            vec3 p1 = uEyePos + dir * tEnd;
             sun1 = CxSunShadow(p1, uAreaDir, 1.0, 1.0);
         }
         vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
@@ -588,13 +600,13 @@ vec4 CxAirMarch(ivec2 q)
         {
             float all = tau[k].x + tau[k].y;
             if (all <= 0.0) continue;
-            float tFrac = span > 0.0 ? float(k - first) / span : 0.0;
+            float tFrac = tSpan > 1e-4 ? clamp((midT[k] - tStart) / tSpan, 0.0, 1.0) : 0.0;
             float s = tFrac * float(CX_AIR_PROBES - 1);
             int i = min(int(s), CX_AIR_PROBES - 2);
             vec3 lamp = mix(probe[i], probe[i + 1], s - float(i));
             float shade = indoors ? 0.0 : mix(sun0, sun1, tFrac);
-            vec3 p = uEyePos + dir * (t0 + dl * (float(k) + 0.5));
-            float estFloor = mix(firstFloor, lastFloor, tFrac);
+            vec3 p = uEyePos + dir * midT[k];
+            float estFloor = floorAt[k];
             float hf = clamp((p.z - estFloor) / max(uAirSlab.w, 0.35), 0.0, 1.0);
             // Energy-conserving vertical crest sculpting (both terms <= 1.0).
             float crestAmb = mix(0.84, 1.0, hf);
