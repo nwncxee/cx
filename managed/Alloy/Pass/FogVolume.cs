@@ -51,7 +51,7 @@ internal static unsafe partial class FogVolume
     internal struct LightLocs
     {
         internal GridLocs Grid;
-        internal int Height, Noise, Drift, Ambient, Sun, Local, Phase, Jitter, PrevVp, PrevZ, Cubes;
+        internal int Height, Noise, Drift, Ambient, Sky, Sun, Local, Phase, Jitter, PrevVp, PrevZ, Cubes;
         internal int Rain, CoverVp, CoverLayer, Hidden, Tiles;
     }
 
@@ -137,12 +137,16 @@ internal static unsafe partial class FogVolume
     }
 
     /// <summary>The light the medium scatters from every direction, LINEAR: the area's fog colour, pulled toward the
-    /// sky's average by <paramref name="skyMix"/> where a dome was read; with no area fog the sky or the area ambient.</summary>
+    /// sky's average by <paramref name="skyMix"/> in display/perceptual space where a dome was read; with no area fog
+    /// the sky or the area ambient.</summary>
     internal static Vector3 Ambient(bool fogOn, Vector3 fogDisplay, bool haveSky, Vector3 sky, Vector3 areaAmbient, float skyMix)
     {
         if (!fogOn) return haveSky ? sky : areaAmbient;
-        var a = new Vector3(Lin(fogDisplay.X), Lin(fogDisplay.Y), Lin(fogDisplay.Z));
-        return haveSky ? Vector3.Lerp(a, sky, skyMix) : a;
+        if (!haveSky || skyMix <= 0f) return new Vector3(Lin(fogDisplay.X), Lin(fogDisplay.Y), Lin(fogDisplay.Z));
+        if (skyMix >= 1f) return sky;
+        var skyDisp = new Vector3(Disp(sky.X), Disp(sky.Y), Disp(sky.Z));
+        Vector3 mixed = Vector3.Lerp(fogDisplay, skyDisp, skyMix);
+        return new Vector3(Lin(mixed.X), Lin(mixed.Y), Lin(mixed.Z));
     }
 
     /// <summary>The share (w) of the medium's light that arrives as the sun's beam, and the sun's hue times it (xyz): the
@@ -159,6 +163,7 @@ internal static unsafe partial class FogVolume
     }
 
     private static float Lin(float v) => MathF.Pow(MathF.Max(v, 0f), AlloyLights.SrgbGamma);
+    private static float Disp(float v) => MathF.Pow(MathF.Max(v, 0f), 1f / AlloyLights.SrgbGamma);
 
     /// <summary>The froxel grid's depth range for a view whose far plane is <paramref name="far"/>: its slices are
     /// spaced evenly in log(view depth) from Near to Far, and LogZ is log(Far / Near). The near distance stretches by
@@ -177,7 +182,7 @@ internal static unsafe partial class FogVolume
         public Matrix4x4 InvVp;
         public Vector3 Eye, Fwd, Origin, Ambient, Jit, Drift, Local;
         public Medium M;
-        public Vector4 Sun, PrevZ;
+        public Vector4 SkyColor, Sun, PrevZ;
         public Vector2 Height, Noise;
         public float Phase;
         public Matrix4x4 PrevVp;
@@ -225,6 +230,8 @@ internal static unsafe partial class FogVolume
         t.Ambient = Ambient(FrameInputs.FogOn, FrameInputs.FogColor, haveSky, sky,
                             (FrameInputs.HasAreaAmbient ? FrameInputs.AreaAmbient : default) * AlloyLights.AmbientScale,
                             VolumetricFog.Sky.V);
+        float skyPull = haveSky && VolumetricFog.Sky.V > 0f ? Math.Clamp(VolumetricFog.Sky.V * 1.5f, 0f, 1f) : 0f;
+        t.SkyColor = skyPull > 0f ? new Vector4(sky, skyPull) : new Vector4(t.Ambient, 0f);
         _s.Day += ((FrameInputs.Night ? 0f : 1f) - _s.Day) * MathF.Min(dt / DayEase, 1f);
         t.Sun = SunShare(FrameInputs.Interior, FrameInputs.Blind, FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse,
                          _s.Day, VolumetricFog.Sun.V);
@@ -254,6 +261,7 @@ internal static unsafe partial class FogVolume
         LooseBlock.Set(l.Noise, t.Noise.X, t.Noise.Y);
         LooseBlock.Set(l.Drift, t.Drift.X, t.Drift.Y, t.Drift.Z);
         LooseBlock.Set(l.Ambient, t.Ambient.X, t.Ambient.Y, t.Ambient.Z);
+        LooseBlock.Set(l.Sky, t.SkyColor.X, t.SkyColor.Y, t.SkyColor.Z, t.SkyColor.W);
         LooseBlock.Set(l.Sun, t.Sun.X, t.Sun.Y, t.Sun.Z, t.Sun.W);
         LooseBlock.Set(l.Local, t.Local.X, t.Local.Y, t.Local.Z);
         LooseBlock.Set(l.Phase, t.Phase);
@@ -294,7 +302,7 @@ internal static unsafe partial class FogVolume
     internal static LightLocs LightLocsOf() => new()
     {
         Grid = TakeGrid(), Height = LooseBlock.Loc("uVfHeight"), Noise = LooseBlock.Loc("uVfNoise"),
-        Drift = LooseBlock.Loc("uVfDrift"), Ambient = LooseBlock.Loc("uVfAmbient"), Sun = LooseBlock.Loc("uVfSun"),
+        Drift = LooseBlock.Loc("uVfDrift"), Ambient = LooseBlock.Loc("uVfAmbient"), Sky = LooseBlock.Loc("uVfSky"), Sun = LooseBlock.Loc("uVfSun"),
         Local = LooseBlock.Loc("uVfLocal"), Phase = LooseBlock.Loc("uVfPhase"), Jitter = LooseBlock.Loc("uVfJitter"),
         PrevVp = LooseBlock.Loc("uVfPrevVp"), PrevZ = LooseBlock.Loc("uVfPrevZ"), Cubes = LooseBlock.Loc("uLocalCubes"),
         Rain = LooseBlock.Loc("uVfRain"), CoverVp = LooseBlock.Loc("uVfCoverVp"), CoverLayer = LooseBlock.Loc("uVfCoverLayer"),
@@ -417,6 +425,11 @@ internal static unsafe partial class FogVolume
         check.Expect(Ambient(true, half, true, red, default, 1f) == red, "sky 1: the sky's average");
         check.Expect(MathF.Abs(Ambient(true, half, false, red, default, 1f).Y - 0.217638f) < 1e-4f, "no sky read: the fog colour whatever sky says");
         check.Expect(Ambient(false, half, false, default, new Vector3(0.3f), 1f) == new Vector3(0.3f), "no area fog and no sky: the area ambient");
+        // Perceptual display-space mix of warm display fog (0.4, 0.35, 0.12) and dark night sky (0.004, 0.006, 0.015) at 0.5:
+        // ((0.4+0.081288)/2)^2.2 = 0.043554, ((0.35+0.097739)/2)^2.2 = 0.037153, ((0.12+0.148235)/2)^2.2 = 0.012036.
+        Vector3 percept = Ambient(true, new Vector3(0.4f, 0.35f, 0.12f), true, new Vector3(0.004f, 0.006f, 0.015f), default, 0.5f);
+        check.Expect(MathF.Abs(percept.X - 0.043554f) < 1e-4f && MathF.Abs(percept.Y - 0.037153f) < 1e-4f && MathF.Abs(percept.Z - 0.012036f) < 1e-4f,
+                     $"sky 0.5 blends perceptually so a warm fog does not drown a dark night sky ({percept})");
 
         float sunWas = Lighting.Sun.V;
         Lighting.Sun.V = 1f;
