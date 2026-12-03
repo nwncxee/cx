@@ -356,7 +356,7 @@ internal sealed partial class InventoryWindow
             ServerPolicy.Apply("inventory.gold.visible=0\ninventory.backpack.pages=2\ninventory.readonly=1\ninventory.weight.dx=100\ninventory.title.label=Pack");
             check.Expect(w.PolicyStale, "a policy change marks the layout stale");
             w.Layout(1f, true, true, 4000, 4000);
-            check.Expect(!ServerPolicy.Set("ui.font", "12"), "policy: a knob outside the opted-in groups is refused");
+            check.Expect(!ServerPolicy.Set("general.commands", "1"), "policy: a knob outside the holdable categories is refused");
             check.Expect(!w._gold.On && !w._goldButton.On && w.PageLimit == 2 && w.ReadOnly && w._title.Label == "Pack", "policy: gold (and its button) hidden, 2 pages, read-only, relabelled");
             check.Expect(w._weight.X0 == 106f && w.Scrolled, "policy: the weight moved; two pages still scroll");
             acts.Clear();

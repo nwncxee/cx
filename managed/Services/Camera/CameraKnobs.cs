@@ -185,6 +185,7 @@ public sealed class CameraModeKnobs
     /// tune those two apart).</summary>
     private void SmoothChanged()
     {
+        if (LagPos.Enforced) return;
         float s = LagPos.V;
         LagRot.Set(s); LagZoom.Set(MathF.Max(s, ZoomSmooth));
     }

@@ -20,11 +20,12 @@ public static partial class AreaSettings
     {
         var groups = new List<KnobGroup>();
         foreach (var (key, _) in named)
-            if (find(key) is { } k && ServerPolicy.Holdable(k.Key) && !groups.Contains(k.Group)) groups.Add(k.Group);
+            if (find(key) is { } k && ServerPolicy.Holdable(k) && !groups.Contains(k.Group)) groups.Add(k.Group);
         var dials = new List<(string Key, string DefaultVal, bool Persisted, bool OnLadder, bool IsMaster)>();
         foreach (KnobGroup g in groups)
             foreach (Knob k in g.Knobs)
-                dials.Add((k.Key, k.FormatDefault(), k.Persisted, k.OnLadder, k == g.Master));
+                if (ServerPolicy.Holdable(k))
+                    dials.Add((k.Key, k.FormatDefault(), k.Persisted, k.OnLadder, k == g.Master));
         return RustHost.AreaSettingsExpandHolds(named, dials);
     }
 }
