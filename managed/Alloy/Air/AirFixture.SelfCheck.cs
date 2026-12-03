@@ -51,9 +51,10 @@ internal static partial class AirFixture
     /// <summary>The top of a column the readers sum, and the height of each step up it, in metres.</summary>
     private const float Ceiling = 4f, Rise = 0.1f;
 
-    /// <summary>The four looks the places take, as their features give them.</summary>
+    /// <summary>The looks the places take, as their features give them.</summary>
     internal static readonly AirLook Crypt = new(AirPlace.Crypt, false, false, false),
-        Meadow = new(AirPlace.Meadow, false, false, false), Forest = new(AirPlace.Forest, false, false, false),
+        Meadow = new(AirPlace.Meadow, false, false, false), WetMeadow = new(AirPlace.Meadow, false, true, false),
+        Forest = new(AirPlace.Forest, false, false, false),
         City = new(AirPlace.City, false, true, false), DryCity = new(AirPlace.City, false, false, false);
 
     /// <summary>A crypt room: stone floor <see cref="RoomHalf"/> either side of the origin, walls round it.</summary>

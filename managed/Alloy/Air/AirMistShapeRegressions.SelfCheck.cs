@@ -37,7 +37,7 @@ internal static class AirMistShapeRegressions
     {
         List<Tile> tiles = Ground(40f, 1f, (_, _) => Below, (_, _) => Stone);
         Deck(tiles, -40f, -40f, Ledge, 40f, 0f, MistFixture.Water);
-        Enter(City, tiles, 0f, true);
+        Enter(WetMeadow, tiles, 0f, true);
         Go(Gather, Vector2.Zero);
         Field f = AirMistShapeApprovedExamples.Packed(0f);
         float narrow = float.MaxValue, wide = 0f, first = float.MaxValue, last = float.MinValue;

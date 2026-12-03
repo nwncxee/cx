@@ -53,7 +53,7 @@ An area that holds no `cx.air.place` (or holds `auto`) takes a place from its ow
 - An outdoor area is a forest when at least half its tiles have a `Trees` or `Forest` corner; otherwise `desert` when at least half have a `Desert` corner; otherwise `swamp` when at least half have a `Swamp`, `Marsh`, `Bog`, or `Mire` corner; otherwise a meadow.
 - A `Snow` corner marks the area winter, which stops the meadow's pollen and the forest's leaves.
 - Outdoors, a `Water` corner or a `Stream`, `River`, `Dock` or `Sandbank` edge marks water, which gathers night mist
-  over a meadow, a forest, a city or a coastal area (`swamp` always gathers mist, day and night).
+  over a meadow, a forest or a coastal area (`swamp` always gathers mist, day and night).
 
 Corner and edge names match in any case, and a raised one (`Trees+`) counts as its terrain.
 

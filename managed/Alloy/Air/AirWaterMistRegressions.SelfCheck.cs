@@ -59,12 +59,12 @@ internal static class AirWaterMistRegressions
         check.Expect(before && !after, $"the stream is water {before} with the player in it, {after} once the player drops to the dry floor 10 m below (want true, false)");
     }
 
-    // Given the city by the water entered by day
+    // Given a waterside meadow entered by day
     // When the renderer frames it with the client's night flag set
     // Then mist gathers over the water.
     private static void FrameNight(Checker check)
     {
-        Enter(City, Quay(), 0f, false);
+        Enter(WetMeadow, Quay(), 0f, false);
         for (int n = 1; n <= (int)(Gather / Frame); n++) AirScene.Frame(default(DbId), n, false, true, Frame, Vector2.Zero);
         float water = Near(AirLayer.NightMist, 10f, 0f, 4f);
         check.Expect(water > 0.02f, $"framed {Gather} s with the client's night set, the water holds {water:F4} m (want mist)");
@@ -101,12 +101,12 @@ internal static class AirWaterMistRegressions
         check.Expect(!AirScene.Lies, "a meadow's placed mist filled over by its fog still runs the dust stage (want it idle)");
     }
 
-    // Given the city by the water at night, the mist gathered
+    // Given a waterside meadow at night, the mist gathered
     // When the fog stage takes its upload
     // Then the column over the water carries the mist the air holds there, and a street far from the water carries none.
     private static void MistGoesUp(Checker check)
     {
-        Enter(City, Quay(), 0f, true);
+        Enter(WetMeadow, Quay(), 0f, true);
         Go(Gather, Vector2.Zero);
         int gen = int.MinValue;
         GroundMist.Pack(ref gen, Sent);
@@ -143,7 +143,7 @@ internal static class AirWaterMistRegressions
     // Then nothing goes again: the stage lights the mist by the area's ambient and moon, and the head carries the mist's height.
     private static void SkyGoesUp(Checker check)
     {
-        Enter(City, Quay(), 0f, true);
+        Enter(WetMeadow, Quay(), 0f, true);
         Go(5f, Vector2.Zero);
         int gen = int.MinValue;
         GroundMist.Pack(ref gen, Sent);
@@ -156,12 +156,12 @@ internal static class AirWaterMistRegressions
             $"a new fog colour sends {again} bytes and the head carries the mist {slab.W} m deep (want none, {AirScene.MistTop})");
     }
 
-    // Given a city by the water at night whose builder tints the fog a saturated blue, under a grey ambient and a pale moon
+    // Given a waterside meadow at night whose builder tints the fog a saturated blue, under a grey ambient and a pale moon
     // When the player looks across the mist
     // Then the mist takes the hue of the light the ground takes, the ambient and the moon, not the fog's blue.
     private static void BlueFogLeavesMist(Checker check)
     {
-        Enter(City, Quay(), 0f, true);
+        Enter(WetMeadow, Quay(), 0f, true);
         Go(30f, Vector2.Zero);
         int gen = int.MinValue;
         GroundMist.Pack(ref gen, Sent);

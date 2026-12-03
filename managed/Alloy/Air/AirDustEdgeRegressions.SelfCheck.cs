@@ -63,7 +63,7 @@ internal static class AirDustEdgeRegressions
     // floor, lays no air, and no pixel by its wall turns black.
     private static void NothingFromAWall(Checker check)
     {
-        Enter(City, Ground(40f, 1f, (_, _) => 0f, (x, _) => x < 0f ? Stone : x < 4f ? MistFixture.Water : Nonwalk), 0f, true);
+        Enter(WetMeadow, Ground(40f, 1f, (_, _) => 0f, (x, _) => x < 0f ? Stone : x < 4f ? MistFixture.Water : Nonwalk), 0f, true);
         Go(Gather, Vector2.Zero);
         int gen = int.MinValue;
         GroundMist.Pack(ref gen, Sent);

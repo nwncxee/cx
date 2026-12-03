@@ -520,7 +520,7 @@ internal static class AirWindCraftApprovedExamples
             $"AirNoise wraps smoothly ({r0:F4} vs {rWrap:F4}) and R/G warp channels are distinct (G={g0:F4})");
 
         List<Tile> quay = Quay();
-        Enter(City, quay, 0f, true);
+        Enter(WetMeadow, quay, 0f, true);
         GroundMist.Place(new Vector3(4f, 0f, 0f), 6f, 1f);
         GroundMist.Blast(new Vector3(1f, 0f, 0f), 5f);
         GroundMist.Step(Frame, Strong);

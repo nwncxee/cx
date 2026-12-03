@@ -12,8 +12,8 @@ namespace CX.Alloy;
 /// place's look read off the field and the particles at points chosen from the layout, the fog stage's upload head.</summary>
 internal static class AirSharedApprovedExamples
 {
-    /// <summary>The four places: a crypt, a meadow by day, a forest, a city by the water at night.</summary>
-    private static readonly string[] Places = { "crypt", "meadow", "forest", "city" };
+    /// <summary>The four places: a crypt, a meadow by day, a forest, a meadow by the water at night.</summary>
+    private static readonly string[] Places = { "crypt", "meadow", "forest", "waterside" };
 
     [SelfCheckSuite(SuitePhase.AfterServices)]
     internal static bool SelfCheck(ExtenderLog log)
@@ -40,7 +40,7 @@ internal static class AirSharedApprovedExamples
             case 0: EnterWith(Crypt, Room(), amount, false, false, true); break;
             case 1: Enter(Meadow, Flat(), amount, false); break;
             case 2: EnterWith(Forest, Flat(), amount, false, true, false); break;
-            default: Enter(City, Quay(), amount, true); break;
+            default: Enter(WetMeadow, Quay(), amount, true); break;
         }
     }
 
@@ -68,7 +68,7 @@ internal static class AirSharedApprovedExamples
     }
 
     // Given Volumetric fog off and the Air switch on
-    // When the player visits a crypt, a meadow by day, a forest and a city by the water at night
+    // When the player visits a crypt, a meadow by day, a forest and a meadow by the water at night
     // Then each shows its look as it does with Volumetric fog on.
     private static void FogOffShows(Checker check)
     {
@@ -176,20 +176,20 @@ internal static class AirSharedApprovedExamples
         }
     }
 
-    // Given a meadow at night with a lit lamp post, a forest with fog amount 15, and a city with no water whose night fog amount is 10
+    // Given a meadow at night with a lit lamp post, a forest with fog amount 15, and a city by water whose night fog amount is 10
     // When the player stands in each
-    // Then no motes float in the meadow's lamplight, no dust or mist lies on the forest floor, and no mist lies in the city's streets.
+    // Then no motes float in the meadow's lamplight, no dust or mist lies on the forest floor, and no mist lies over the city's water or streets.
     private static void NotWhereNotAsked(Checker check)
     {
         Enter(Meadow, Flat(), 0f, true); AirScene.Lamp(Lamp, LampReach); Go(3f, Vector2.Zero);
         int motes = Within(AirLayer.Motes, Lamp, LampReach);
         EnterWith(Forest, Flat(), 15f, false, true, false); Go(3f, Vector2.Zero);
         float floor = Near(Lying, -10f, 0f, 4f);
-        Enter(DryCity, Flat(), 10f, true); Go(60f, Vector2.Zero);
-        float streets = Near(AirLayer.NightMist, 0f, 0f, 8f);
+        Enter(City, Quay(), 10f, true); Go(60f, Vector2.Zero);
+        float water = Near(AirLayer.NightMist, 10f, 0f, 4f), streets = Near(AirLayer.NightMist, -10f, 0f, 4f);
         check.Expect(motes == 0, $"E109 the meadow's lamplight at night holds {motes} motes (want none)");
         check.Expect(floor == 0f, $"E109 the forest at fog amount 15 lays {floor:F4} m on its floor (want none)");
-        check.Expect(streets == 0f, $"E109 the dry city at night fog amount 10 lays {streets:F4} m in its streets (want none)");
+        check.Expect(water == 0f && streets == 0f, $"E109 the city by water at night fog amount 10 lays {water:F4} m over water, {streets:F4} m in its streets (want none)");
     }
 
     // Given a gust has just torn one crypt's dust and emptied its lamplight of motes
@@ -231,7 +231,7 @@ internal static class AirSharedApprovedExamples
     {
         Visit(0, 0f); Go(2f, Vector2.Zero);
         (float dustGap, float dustLeft) = Passer(AirLayer.Dust, -3f);
-        Enter(City, Quay(), 10f, true); Go(Gather, Vector2.Zero);
+        Enter(WetMeadow, Quay(), 10f, true); Go(Gather, Vector2.Zero);
         (float mistGap, float mistLeft) = Passer(AirLayer.NightMist, -4f);
         check.Expect(dustGap > 0.02f && dustLeft < 0.25f * dustGap, $"E113 a passer leaves a {dustGap:F4} m gap in the dust, {dustLeft:F4} m ten seconds on (want a gap that closes)");
         check.Expect(mistGap > 0.02f && mistLeft < 0.25f * mistGap, $"E113 a passer leaves a {mistGap:F4} m gap in the quay's mist, {mistLeft:F4} m ten seconds on (want a gap that closes)");
