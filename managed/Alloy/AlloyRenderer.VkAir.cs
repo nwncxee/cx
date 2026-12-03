@@ -22,7 +22,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool Failed;
         public BufferId Buf;
         public long Cap;
-        public int ViewLoc = -1, ProjLoc = -1, IndoorsLoc = -1, SoftOnLoc = -1;
+        public int ViewLoc = -1, ProjLoc = -1, IndoorsLoc = -1, SoftOnLoc = -1, RibbonTintLoc = -1;
         public int CubesLoc = -1, LocalMediaLoc = -1, SunMediaLoc = -1;
         public int MaterialLoc = -1, LightOccLoc = -1, LmMoversLoc = -1;
         public FeatLoc Feat;
@@ -37,7 +37,7 @@ public sealed unsafe partial class AlloyRenderer
         public VkProg? DustUpProg;
         public PipelineId DustUpPipe;
         public bool DustFailed;
-        public int AirWindDirLoc = -1, DustLocalMediaLoc = -1;
+        public int AirWindDirLoc = -1, AirPlaceTintLoc = -1, DustLocalMediaLoc = -1;
         public int AirHiddenLoc = -1, AirTilesLoc = -1;
         public int AirWaveCountLoc = -1, AirWavePosLoc = -1, AirWaveParamLoc = -1, AirWaveTintLoc = -1;
         public int AirWaveReachALoc = -1, AirWaveReachBLoc = -1;
@@ -239,6 +239,7 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Resolve(s.Dust.Names, () =>
                 {
                     s.AirWindDirLoc = LooseBlock.Loc("uAirWindDir");
+                    s.AirPlaceTintLoc = LooseBlock.Loc("uAirPlaceTint");
                     s.DustLocalMediaLoc = LooseBlock.Loc("uLocalMedia");
                     s.AirHiddenLoc = LooseBlock.Loc("uAirHidden");
                     s.AirTilesLoc = LooseBlock.Loc("uAirTiles");
@@ -291,6 +292,7 @@ public sealed unsafe partial class AlloyRenderer
                 g.ProjLoc = LooseBlock.Loc("uProj");
                 g.IndoorsLoc = LooseBlock.Loc("uIndoors");
                 g.SoftOnLoc = LooseBlock.Loc("uSoftOn");
+                g.RibbonTintLoc = LooseBlock.Loc("uAirRibbonTint");
                 g.CubesLoc = LooseBlock.Loc("uLocalCubes");
                 g.LocalMediaLoc = LooseBlock.Loc("uLocalMedia");
                 g.SunMediaLoc = LooseBlock.Loc("uSunMedia");
@@ -357,6 +359,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(g.ProjLoc, proj);
             LooseBlock.Set(g.IndoorsLoc, AirScene.Indoors ? 1 : 0);
             LooseBlock.Set(g.SoftOnLoc, !c.DepthRead.IsNull ? 1 : 0);
+            if (g.RibbonTintLoc >= 0) LooseBlock.Set(g.RibbonTintLoc, AirScene.RibbonTint);
             LooseBlock.Set(g.LocalMediaLoc, 1f);
             LooseBlock.Set(g.SunMediaLoc, 1f);
         }
@@ -387,6 +390,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(st.L.SunMedia, 1f);
             LooseBlock.Set(s.DustLocalMediaLoc, 1f);
             LooseBlock.Set(s.AirWindDirLoc, in windDir);
+            LooseBlock.Set(s.AirPlaceTintLoc, AirScene.GroundTint);
             LooseBlock.SetEach(s.AirHiddenLoc, AirScene.DarkRows);
             LooseBlock.Set(s.AirTilesLoc, AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0);
             int waveCount = AirScene.PackWaves(s.WavePos, s.WaveParam, s.WaveTint, s.WaveReachA, s.WaveReachB);

@@ -14,6 +14,7 @@ in vec3 vWorld;
 in float vViewZ;
 in float vSeed;
 flat in int vKind;
+flat in float vExtra;
 
 void main()
 {
@@ -76,6 +77,48 @@ void main()
         rgb *= midrib * veins * edgeShade;
         alpha *= mask;
     }
+    else if (vKind == 5)
+    {
+        // Self-luminous ember (flickering) or swamp firefly (organic slow blink).
+        if (r2 >= 1.0) discard;
+        float core = exp(-r2 * 10.0);
+        float halo = 0.42 * exp(-r2 * 2.4) * (1.0 - smoothstep(0.45, 1.0, sqrt(r2)));
+        float pulse = vExtra < 0.5
+            ? 0.65 + 0.35 * sin(uNow * 9.0 + vSeed * 43.0)
+            : 0.08 + 0.92 * pow(max(sin(uNow * (1.1 + 0.7 * vSeed) + vSeed * 23.0), 0.0), 3.0);
+        alpha *= clamp(core + halo, 0.0, 1.0) * pulse;
+    }
+    else if (vKind == 6)
+    {
+        // Preset natural grains: tumbling sand/ash flake (0), 6-point frost crystal (1), or soft droplet/spore (2).
+        if (r2 >= 1.0) discard;
+        if (vExtra < 0.5)
+        {
+            float ang = vSeed * 6.2831853 + uNow * (0.45 + 0.45 * fract(vSeed * 7.13));
+            float ca = cos(ang), sa = sin(ang);
+            vec2 p = vec2(ca * vUv.x - sa * vUv.y, sa * vUv.x + ca * vUv.y);
+            vec2 q = vec2(p.x * (1.2 + 0.5 * fract(vSeed * 13.7)), p.y);
+            float d2 = dot(q, q);
+            if (d2 >= 1.0) discard;
+            float grain = 0.85 + 0.15 * sin(atan(q.y, q.x) * 3.0 + vSeed * 19.0);
+            alpha *= exp(-d2 * 4.2) * (1.0 - smoothstep(0.50, 1.0, sqrt(d2))) * grain;
+        }
+        else if (vExtra < 1.5)
+        {
+            float r = sqrt(r2);
+            float ang = atan(vUv.y, vUv.x) + vSeed * 6.2831853 + uNow * (0.35 + 0.30 * vSeed);
+            float arms = pow(abs(cos(ang * 3.0)), 8.0);
+            float crystal = arms * exp(-r * 1.6) * (1.0 - smoothstep(0.55, 1.0, r));
+            float core = exp(-r2 * 14.0);
+            float sparkle = 0.78 + 0.22 * sin(uNow * 3.6 + vSeed * 27.0);
+            alpha *= clamp(crystal * 0.85 + core * 0.85, 0.0, 1.0) * sparkle;
+        }
+        else
+        {
+            float r = sqrt(r2);
+            alpha *= exp(-r2 * 6.5) * (1.0 - smoothstep(0.45, 1.0, r));
+        }
+    }
     else
     {
         // Wispy tapered spindrift filament aligned with the wind velocity.
@@ -89,7 +132,7 @@ void main()
     {
         float sceneZ = CxSceneViewZ(gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0)));
         float gap = sceneZ - vViewZ;
-        float range = vKind == 3 ? 0.08 : 0.30;
+        float range = vKind == 3 ? 0.08 : (vKind == 5 ? 0.14 : 0.30);
         float soft = clamp(gap / range, 0.0, 1.0);
         alpha *= soft * soft;
     }

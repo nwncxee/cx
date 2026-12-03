@@ -101,23 +101,38 @@ internal static partial class AirScene
         LayRest(s);
         Array.Copy(s.Rest, s.Dust, s.Rest.Length);
         s.Wets = (look.Layers(true) & AirLayer.NightMist) != 0;
-        s.Dusk = night && s.Wets ? 1f : 0f;
+        s.Dusk = (night || look.Place == AirPlace.Swamp) && s.Wets ? 1f : 0f;
         if (s.Wets) LayMist(s);
         SeedPollen(s, s.Feet);
+        SeedAmbient(s, s.Feet);
+    }
+
+    /// <summary>Per-place ground-layer scaling: dust column density multiplier, wall-gathering weight, and rest height.</summary>
+    private static void GroundParams(AirPlace place, out float dustScale, out float wallGather, out float restHeight)
+    {
+        switch (place)
+        {
+            case AirPlace.Desert: (dustScale, wallGather, restHeight) = (0.78f, 0.25f, 0.34f); break;
+            case AirPlace.Frost: (dustScale, wallGather, restHeight) = (0.85f, 0.35f, 0.36f); break;
+            case AirPlace.Ash: (dustScale, wallGather, restHeight) = (0.90f, 0.45f, 0.55f); break;
+            case AirPlace.Coastal: (dustScale, wallGather, restHeight) = (0.58f, 0.15f, 0.72f); break;
+            default: (dustScale, wallGather, restHeight) = (1f, WallGather, RestHeight); break;
+        }
     }
 
     /// <summary>Lay the dust each column holds at rest at Dust 1: gathered along the walls and thicker as the fog amount
     /// rises, none off the floor or where the columns hold haze, which each trunk lays.</summary>
     private static void LayRest(AirSceneState s)
     {
-        float lay = BaseDust * s.Hold;
+        GroundParams(s.Look.Place, out float dustScale, out float wallGather, out _);
+        float lay = BaseDust * dustScale * s.Hold;
         bool dust = s.Columns == AirLayer.Dust;
         for (int y = 0; y < GroundMist.Side; y++)
             for (int x = 0; x < GroundMist.Side; x++)
             {
                 int c = y * GroundMist.Side + x;
                 bool floor = dust && !float.IsNaN(s.Floor[c]);
-                s.Rest[c] = floor ? lay * (1f + WallGather * MathF.Exp(-ToWall(s, x, y) / GatherFall)) : 0f;
+                s.Rest[c] = floor ? lay * (1f + wallGather * MathF.Exp(-ToWall(s, x, y) / GatherFall)) : 0f;
             }
     }
 
@@ -258,6 +273,7 @@ internal static partial class AirScene
         StepMotes(s, dt);
         StepPollen(s, dt);
         StepLeaves(s, dt);
+        StepAmbient(s, dt);
         StepDrift(s, dt, wind);
         StepRibbons(s, dt, wind);
         Dusk(s, dt);
@@ -449,9 +465,32 @@ internal static partial class AirScene
     private static (float Depth, float Top) Shown(AirSceneState s, int c, float x, float y)
     {
         bool haze = s.Columns == AirLayer.Haze;
+        GroundParams(s.Look.Place, out _, out _, out float restHeight);
         float depth = (haze ? 1f : s.Dial) * s.Dust[c] * (1f - s.Gap[c]) * (1f + StirShare * Stir(x, y, s.Clock));
-        return (depth, (haze ? HazeHeight : RestHeight) + s.Lift[c]);
+        return (depth, (haze ? HazeHeight : restHeight) + s.Lift[c]);
     }
+
+    /// <summary>Linear scatter tint and warm ash glow (<c>w</c>) for the active place's marched ground layer.</summary>
+    internal static Vector4 GroundTint => _s.Look.Place switch
+    {
+        AirPlace.Desert => new(1.16f, 0.96f, 0.72f, 0f),
+        AirPlace.Frost => new(0.88f, 0.96f, 1.12f, 0f),
+        AirPlace.Ash => new(1.06f, 0.78f, 0.62f, 0.08f),
+        AirPlace.Swamp => new(0.80f, 0.96f, 0.76f, 0f),
+        AirPlace.Coastal => new(0.88f, 0.96f, 1.06f, 0f),
+        _ => new(1f, 1f, 1f, 0f),
+    };
+
+    /// <summary>Linear tint multiplier for outdoor curling wind ribbons under the active place.</summary>
+    internal static Vector3 RibbonTint => _s.Look.Place switch
+    {
+        AirPlace.Desert => new(1.12f, 0.94f, 0.70f),
+        AirPlace.Frost => new(0.90f, 0.97f, 1.10f),
+        AirPlace.Ash => new(0.95f, 0.78f, 0.65f),
+        AirPlace.Swamp => new(0.82f, 0.96f, 0.78f),
+        AirPlace.Coastal => new(0.90f, 0.97f, 1.06f),
+        _ => Vector3.One,
+    };
 
     /// <summary>The still air's slow stir at world (<paramref name="x"/>, <paramref name="y"/>) after <paramref name="t"/>
     /// seconds, from -1 to 1: two crossing waves, fixed in the world, that creep across it.</summary>
@@ -502,6 +541,9 @@ internal sealed class AirSceneState
 
     /// <summary>A forest's trunks and the leaves they shed.</summary>
     public readonly AirLeaves Leaves = new();
+
+    /// <summary>Ambient grains shared across the desert, frost, ash, swamp, and coastal presets.</summary>
+    public readonly AirAmbient Ambient = new();
 
     /// <summary>The grid's corner in whole metres and the player's feet across the ground, and whether a floor is laid.</summary>
     public int Ox, Oy;

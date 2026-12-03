@@ -48,9 +48,15 @@ internal static partial class AirScene
             for (int x = 0; x < n; x++) Reach(s, d, x, y, -1);
         for (int y = n - 1; y >= 0; y--)
             for (int x = n - 1; x >= 0; x--) Reach(s, d, x, y, 1);
-        float lay = BaseMist * s.Hold;
+        bool swamp = s.Look.Place == AirPlace.Swamp;
+        float lay = BaseMist * (swamp ? 1.15f : 1f) * s.Hold;
+        float dry = swamp ? BaseMist * 0.48f * s.Hold : 0f;
         for (int c = 0; c < d.Length; c++)
-            s.MistRest[c] = d[c] <= CreepReach && !float.IsNaN(s.Floor[c]) ? lay * MathF.Exp(-d[c] / Creep) : 0f;
+        {
+            if (float.IsNaN(s.Floor[c])) { s.MistRest[c] = 0f; continue; }
+            float near = d[c] <= CreepReach ? lay * MathF.Exp(-d[c] / Creep) : 0f;
+            s.MistRest[c] = MathF.Max(dry, near);
+        }
     }
 
     /// <summary>One chamfer step of the distance to the water at column (<paramref name="x"/>, <paramref name="y"/>),
@@ -72,11 +78,11 @@ internal static partial class AirScene
     private static float Near(float[] d, int x, int y)
         => (uint)x < GroundMist.Side && (uint)y < GroundMist.Side ? d[y * GroundMist.Side + x] : float.PositiveInfinity;
 
-    /// <summary>Ease the night's share of the mist toward night or day by <paramref name="dt"/>.</summary>
+    /// <summary>Ease the night's share of the mist toward night or day by <paramref name="dt"/>; swamps stay misty all day.</summary>
     private static void Dusk(AirSceneState s, float dt)
     {
         if (!s.Wets) return;
-        float was = s.Dusk, to = s.Night ? 1f : 0f;
+        float was = s.Dusk, to = s.Night || s.Look.Place == AirPlace.Swamp ? 1f : 0f;
         s.Dusk = MathF.Abs(to - was) < Dawned ? to : was + (to - was) * (1f - MathF.Exp(-dt / DuskTau));
         if (s.Dusk != was) s.Gen++;
     }
@@ -139,5 +145,6 @@ internal static partial class AirScene
         if (!s.Laid) return;
         if ((s.Look.Layers(night) & AirLayer.Pollen) == 0) s.Pollen.Seeded = false;
         else if (!s.Pollen.Seeded && GroundMist.Corner(out _, out _, out Vector2 feet)) SeedPollen(s, feet);
+        RefreshAmbientNight(s);
     }
 }

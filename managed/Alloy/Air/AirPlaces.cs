@@ -26,13 +26,19 @@ internal static class AirPlaces
     private static readonly (string Tileset, string Place)[] Defaults =
     {
         ("tcn01", "city"), ("tcm02", "city"),
+        ("ttd01", "desert"), ("tti01", "frost"), ("tii01", "ash"), ("tds01", "swamp"), ("tss13", "coastal"),
         ("tin01", "none"), ("tni01", "none"), ("tic01", "none"), ("tni02", "none"), ("twc03", "none"),
-        ("tsw01", "none"), ("dag01", "none"), ("tss13", "none"), ("ttd01", "none"), ("tti01", "none"),
+        ("tsw01", "none"), ("dag01", "none"),
         ("trs02", "winter"),
     };
 
     /// <summary>The terrain whose share of the tiles makes an outdoor area a forest.</summary>
     private static readonly string[] TreeCorners = { "trees", "forest" };
+
+    /// <summary>Terrain corner tags that automatically identify desert, swamp/marsh, and lava/volcanic areas.</summary>
+    private static readonly string[] DesertCorners = { "desert" },
+                                     SwampCorners = { "swamp", "marsh", "bog", "mire" },
+                                     LavaCorners = { "lava" };
 
     /// <summary>The edges that put water beside an outdoor area as surely as a water corner does.</summary>
     private static readonly string[] WaterEdges = { "stream", "river", "dock", "sandbank" };
@@ -52,15 +58,25 @@ internal static class AirPlaces
         return new AirLook(place, winter, water, cave);
     }
 
-    /// <summary>The place an area's own features give it: indoors a crypt, outdoors a forest when at least half its
-    /// tiles hold trees, else a meadow.</summary>
+    /// <summary>The place an area's own features give it: lava tiles take ash, indoors a crypt, outdoors a forest/desert/swamp
+    /// when at least half its tiles hold that terrain, else a meadow.</summary>
     private static AirPlace Featured(in AreaFeatures f, bool indoor)
     {
+        if (AnyOf(f.Corners, LavaCorners)) return AirPlace.Ash;
         if (indoor) return AirPlace.Crypt;
-        int trees = 0;
+        int count = f.Corners.Count;
+        if (count == 0) return AirPlace.Meadow;
+        int trees = 0, deserts = 0, swamps = 0;
         foreach (string[] tile in f.Corners)
+        {
             if (Treed(tile)) trees++;
-        return f.Corners.Count > 0 && trees * 2 >= f.Corners.Count ? AirPlace.Forest : AirPlace.Meadow;
+            if (Holds(tile, DesertCorners)) deserts++;
+            if (Holds(tile, SwampCorners)) swamps++;
+        }
+        if (trees * 2 >= count) return AirPlace.Forest;
+        if (deserts * 2 >= count) return AirPlace.Desert;
+        if (swamps * 2 >= count) return AirPlace.Swamp;
+        return AirPlace.Meadow;
     }
 
     /// <summary>Does a tile whose corners are <paramref name="corners"/> hold trees?</summary>
@@ -109,6 +125,8 @@ internal static class AirPlaces
     [
         ("none", AirPlace.None), ("crypt", AirPlace.Crypt), ("city", AirPlace.City),
         ("forest", AirPlace.Forest), ("meadow", AirPlace.Meadow),
+        ("desert", AirPlace.Desert), ("frost", AirPlace.Frost), ("ash", AirPlace.Ash),
+        ("swamp", AirPlace.Swamp), ("coastal", AirPlace.Coastal),
     ];
 
     /// <summary>Replace the content table's rows, merged over the defaults; null restores the shipped table.</summary>

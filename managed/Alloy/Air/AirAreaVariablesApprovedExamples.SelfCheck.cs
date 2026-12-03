@@ -22,7 +22,7 @@ internal static class AirAreaVariablesApprovedExamples
         using var switches = AirFixture.Switches.Force();
         foreach (var t in new Action<Checker>[]
                  {
-                     OutdoorCrypt, DisabledCrypt, ThinnerDust, SwampRefused, HoldsLeave, FogOffAirLive, HeldOn, DustHeldAtDefault,
+                     OutdoorCrypt, DisabledCrypt, ThinnerDust, UnknownPlaceRefused, HoldsLeave, FogOffAirLive, HeldOn, DustHeldAtDefault,
                      QualityStaysPlayers, HeldOnLeaves, OwnDustSaved, OutOfRange, UpperPrefix, ScriptLater, SiblingPlaceRefused,
                      MeadowIndoors, ForestWater, ServerLine, OwnNeverPicks,
                  })
@@ -88,16 +88,16 @@ internal static class AirAreaVariablesApprovedExamples
         check.Expect(plain > 0f && held < plain, $"E76 the crypt held at dust 0.4 lays {held:F3} m against {plain:F3} m with no variable (want less)");
     }
 
-    // Given an area whose variable cx.air.place is swamp, a place with no look
+    // Given an area whose variable cx.air.place is bogland, a place with no look
     // When the player enters it
     // Then the variable is listed under refused in /policy, and the area takes the look it would have with no variable.
-    private static void SwampRefused(Checker check)
+    private static void UnknownPlaceRefused(Checker check)
     {
         PolicyRefusals.Forget(Air.Place.Key);
         AirLook plain = LookOf(Indoor);
-        Hold((Air.Place.Key, "swamp"));
+        Hold((Air.Place.Key, "bogland"));
         AirLook held = LookOf(Indoor);
-        check.Expect(Refused(Air.Place.Key), "E77 cx.air.place=swamp is listed under refused");
+        check.Expect(Refused(Air.Place.Key), "E77 cx.air.place=bogland is listed under refused");
         check.Expect(held == plain && plain.Place == AirPlace.Crypt, $"E77 the crypt still takes {held.Place} (want {plain.Place}, its own)");
         PolicyRefusals.Forget(Air.Place.Key);
     }
@@ -229,13 +229,13 @@ internal static class AirAreaVariablesApprovedExamples
         check.Expect(again == 0f, $"E154 entering again under cx.air.enabled=0 lays {again:F3} m (want none)");
     }
 
-    // Given an area whose cx.air.place is cave, desert or snowfield
+    // Given an area whose cx.air.place is cave, snowfield or volcano
     // When the player enters it
     // Then the variable is listed under refused in /policy, and the area takes its look as if it had no variable.
     private static void SiblingPlaceRefused(Checker check)
     {
         AirLook plain = LookOf(Indoor);
-        foreach (string place in new[] { "cave", "desert", "snowfield" })
+        foreach (string place in new[] { "cave", "snowfield", "volcano" })
         {
             PolicyRefusals.Forget(Air.Place.Key);
             Hold((Air.Place.Key, place));

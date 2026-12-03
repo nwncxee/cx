@@ -282,15 +282,23 @@ internal static class AirPlaceApprovedExamples
             $"E171 a custom set with snow corners by day takes {custom.Place}, winter {custom.Winter}, and lays {custom.Layers(false)} (want a winter meadow, no pollen)");
     }
 
-    // Given an outdoor area on Desert, Sea Ships or Frozen Wastes by day
+    // Given an outdoor or mapped area on Desert, Sea Ships, Frozen Wastes, Hell/Inferno or Sewers
     // When the player enters it
-    // Then no air look shows until the sibling chart's looks land.
+    // Then each takes its dedicated preset look.
     private static void SiblingPlaces(Checker check)
     {
-        foreach ((string set, string corner) in new[] { ("ttd01", "Desert"), ("tss13", "Rural"), ("tti01", "Floor") })
+        foreach ((string set, uint flags, string corner, AirPlace want, AirLayer wantDay) in new[]
+                 {
+                     ("ttd01", 0u, "Desert", AirPlace.Desert, AirLayer.Dust | AirLayer.Sand),
+                     ("tss13", 0u, "Rural", AirPlace.Coastal, AirLayer.Dust | AirLayer.Spray),
+                     ("tti01", 0u, "Floor", AirPlace.Frost, AirLayer.Dust | AirLayer.Frost),
+                     ("tii01", 0u, "EvilCastle", AirPlace.Ash, AirLayer.Dust | AirLayer.Embers),
+                     ("tds01", Interior, "Floor", AirPlace.Swamp, AirLayer.NightMist | AirLayer.Spores),
+                 })
         {
-            AirLook look = LookOf(Plain(set, 0, corner));
-            check.Expect(look.Place == AirPlace.None && look.Layers(false) == AirLayer.None, $"E172 {set} by day takes {look.Place}, {look.Layers(false)} (want none)");
+            AirLook look = LookOf(Plain(set, flags, corner));
+            AirLayer day = look.Layers(false);
+            check.Expect(look.Place == want && day == wantDay, $"E172 {set} by day takes {look.Place}, {day} (want {want}, {wantDay})");
         }
     }
 }

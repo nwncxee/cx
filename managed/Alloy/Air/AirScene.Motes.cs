@@ -196,6 +196,7 @@ internal static partial class AirScene
         if (m.Lamps > 0 && Hangs(s)) Swirl(m, m.Lamps * PerLamp, ahead, side, now);
         if (Glints(s)) Swirl(s.Pollen, MaxPollen, ahead, side, now);
         if (Falls(s)) Swirl(s.Leaves, MaxLeaves, ahead, side, now);
+        if (s.Ambient.Seeded) Swirl(s.Ambient, MaxAmbient, ahead, side, now);
     }
 
     /// <summary>Swirl the first <paramref name="n"/> grains of <paramref name="g"/> about a walker at <paramref name="now"/>
@@ -231,6 +232,7 @@ internal static partial class AirScene
         if (m.Lamps > 0 && Hangs(s)) Throw(m, m.Lamps * PerLamp, at, radius, false);
         if (Glints(s)) Throw(s.Pollen, MaxPollen, at, radius, false);
         if (Falls(s)) Throw(s.Leaves, MaxLeaves, at, radius, true);
+        if (s.Ambient.Seeded) Throw(s.Ambient, MaxAmbient, at, radius, true);
         if (s.Columns == AirLayer.Haze) Clear(s, at, radius);
         DeflectRibbonsBlast(s, at, radius);
         DeflectDriftBlast(s, at, radius);
@@ -381,6 +383,7 @@ internal static partial class AirScene
         if (layer == AirLayer.Motes && Hangs(s)) return Hand(s.Motes, s.Motes.Lamps * PerLamp);
         if (layer == AirLayer.Pollen && Glints(s)) return Hand(s.Pollen, MaxPollen);
         if (layer == AirLayer.Leaves && Falls(s)) return Hand(s.Leaves, MaxLeaves);
+        if (s.Ambient.Seeded && s.Ambient.Layer == layer) return Hand(s.Ambient, MaxAmbient);
         return ReadOnlySpan<AirParticle>.Empty;
     }
 

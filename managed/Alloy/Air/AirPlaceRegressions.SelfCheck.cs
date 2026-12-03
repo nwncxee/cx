@@ -73,10 +73,10 @@ internal static class AirPlaceRegressions
     // Then the shipped row stands and no air look shows.
     private static void RowNoPlace(Checker check)
     {
-        AirPlaces.Load(new[] { ("tin01", "swamp") });
+        AirPlaces.Load(new[] { ("tin01", "volcano") });
         AirPlace got = LookOf(Plain("tin01", Interior, "Livingroom")).Place;
         AirPlaces.Load(null);
-        check.Expect(got == AirPlace.None, $"under a tin01=swamp row a City Interior area takes {got} (want None, the shipped row)");
+        check.Expect(got == AirPlace.None, $"under a tin01=volcano row a City Interior area takes {got} (want None, the shipped row)");
     }
 
     // Given a meadow
@@ -164,15 +164,17 @@ internal static class AirPlaceRegressions
         (Natural | Interior, true, 2), (Natural | Underground, true, 2), (Natural | Interior | Underground, true, 2),
     };
 
-    // Given an outdoor Sea Ships area with water among its tiles
+    // Given an outdoor area mapped to None with water among its tiles
     // When night falls
     // Then its water is marked and no night mist gathers.
     private static void NoneByWater(Checker check)
     {
-        AirLook look = LookOf(Plain("tss13", 0, "Water"));
+        AirPlaces.Load(new[] { ("zcx09", "none") });
+        AirLook look = LookOf(Plain("zcx09", 0, "Water"));
+        AirPlaces.Load(null);
         AirLayer night = look.Layers(true);
         check.Expect(look.Place == AirPlace.None && look.Water && night == AirLayer.None,
-            $"a Sea Ships area by water takes {look.Place}, water {look.Water}, and lays {night} at night (want None, true, nothing)");
+            $"an area mapped None by water takes {look.Place}, water {look.Water}, and lays {night} at night (want None, true, nothing)");
     }
 
     // Given a crypt

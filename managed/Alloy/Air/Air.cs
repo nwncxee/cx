@@ -33,7 +33,8 @@ internal static class Air
                   .Ladder(CX.Alloy.Quality.Effects, "low", "low", "medium", "high");
         Dust = G.Slider("dust", "Dust", 0f, 2f, 0.05f, 1f, tier: Tier.Advanced,
                         help: "How much dust lies on the floor where an area lays it. 0 lays none.");
-        Place = G.Dropdown("place", "Place", Places, "auto", new[] { "From the area", "None", "Crypt", "City", "Forest", "Meadow" },
+        Place = G.Dropdown("place", "Place", Places, "auto",
+                           new[] { "From the area", "None", "Crypt", "City", "Forest", "Meadow", "Desert", "Frost", "Ash", "Swamp", "Coastal" },
                            tier: Tier.ChatOnly, help: "Which place's air the area takes; From the area reads its tileset and tiles.");
         ServerPolicy.AllowKnobs(G.Name + ".");
     }

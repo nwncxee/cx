@@ -22,6 +22,7 @@ out vec3 vWorld;
 out float vViewZ;
 out float vSeed;
 flat out int vKind;
+flat out float vExtra;
 
 vec3 CxSafeNorm(vec3 v, vec3 fallback)
 {
@@ -82,9 +83,9 @@ void main()
     }
     else
     {
-        // Billboards (0 = lamp mote, 1 = golden pollen, 2 = downy seed fluff) with energy-conserving angular floor.
-        float minR = camDist * (kind == 0 ? 0.00095 : (kind == 1 ? 0.0014 : 0.0016));
-        float effR = min(max(radius, minR), radius * (kind == 0 ? 1.8 : 2.2));
+        // Billboards (0 = lamp mote, 1 = golden pollen, 2 = downy seed fluff, 5 = ember/firefly, 6 = sand/frost/ash/spore/spray) with energy-conserving angular floor.
+        float minR = camDist * (kind == 0 ? 0.00095 : kind == 5 ? 0.0012 : kind == 6 ? 0.0013 : (kind == 1 ? 0.0014 : 0.0016));
+        float effR = min(max(radius, minR), radius * (kind == 0 ? 1.8 : kind == 5 ? 2.0 : kind == 6 ? 2.1 : 2.2));
         areaScale = (radius * radius) / max(effR * effR, 1e-8);
         world = center + (camRight * corner.x + camUp * corner.y) * effR;
         N = CxSafeNorm(viewDir + 0.35 * (camRight * corner.x + camUp * corner.y), viewDir);
@@ -124,6 +125,11 @@ void main()
         vec3 sky = CxAirSky(uAreaAmbient * 0.65, sun);
         lit = CxAirLit(sky, lamps * 0.55, 0.0, 1.0);
     }
+    else if (kind == 5)
+    {
+        // Self-luminous glowing embers and fireflies (distance-fogged in the fragment stage).
+        lit = vec3(1.65);
+    }
     else
     {
         vec3 sun = uAreaDiffuse * (sunVis * (0.45 + 1.15 * mie));
@@ -138,4 +144,5 @@ void main()
     vViewZ = viewZ;
     vSeed = rotPhase.z;
     vKind = kind;
+    vExtra = rotPhase.w;
 }

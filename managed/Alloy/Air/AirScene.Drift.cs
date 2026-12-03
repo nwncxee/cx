@@ -40,7 +40,9 @@ internal static partial class AirScene
     private static void StepDrift(AirSceneState s, float dt, Vector2 wind)
     {
         AirSpindrift d = s.Spindrift;
-        bool active = !s.Indoors && !Air.Still && (s.Speed >= 0.40f || s.Front.Live);
+        AirPlace place = s.Look.Place;
+        float minWind = place is AirPlace.Desert or AirPlace.Frost or AirPlace.Coastal ? 0.20f : 0.40f;
+        bool active = !s.Indoors && !Air.Still && (s.Speed >= minWind || s.Front.Live);
         if (!active)
         {
             d.Any = false;
@@ -49,7 +51,7 @@ internal static partial class AirScene
         Vector2 feet = s.Feet;
         Vector2 dir = s.Wave.Dir.LengthSquared() > 1e-4f ? s.Wave.Dir : (s.Speed > 1e-4f ? wind / s.Speed : s.Dir);
         Vector2 lat = new(-dir.Y, dir.X);
-        float intensity = Math.Clamp((s.Speed - 0.35f) / 1.8f, 0.20f, 1.0f);
+        float intensity = Math.Clamp((s.Speed - minWind + 0.05f) / 1.8f, 0.20f, 1.0f);
         if (s.Front.Live) intensity = Math.Max(intensity, 0.90f);
 
         float spawnRate = 85f * intensity;
@@ -68,7 +70,10 @@ internal static partial class AirScene
                 float wy = feet.Y + dir.Y * along + lat.Y * side;
                 int c = Column(s, wx, wy);
                 if (c < 0) break;
-                float zOff = 0.35f + 6.5f * MathF.Pow(Hash(key, 2), 1.35f);
+                bool lowSkim = place is AirPlace.Desert or AirPlace.Frost;
+                float zOff = lowSkim
+                    ? 0.15f + 3.2f * MathF.Pow(Hash(key, 2), 1.6f)
+                    : 0.35f + 6.5f * MathF.Pow(Hash(key, 2), 1.35f);
                 d.Live[slot] = true;
                 d.Pos[slot] = new Vector3(wx, wy, s.Floor[c] + zOff);
                 d.Vel[slot] = new Vector3(wind * 1.4f, 0f);

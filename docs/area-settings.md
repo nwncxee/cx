@@ -14,7 +14,7 @@ An area's settings are its own **local variables**, named `cx.` and a knob key:
 | `cx.vfog.haze` | float | `0.3` |
 | `cx.vfog.top` | float | `40` |
 | `cx.air.enabled` | int | `1` the area's air, `0` none |
-| `cx.air.place` | string | `crypt`: the area takes that place's air (`none`, `crypt`, `city`, `forest`, `meadow`); `auto` reads its tileset and tiles |
+| `cx.air.place` | string | `crypt`: the area takes that place's air (`none`, `crypt`, `city`, `forest`, `meadow`, `desert`, `frost`, `ash`, `swamp`, `coastal`); `auto` reads its tileset and tiles |
 | `cx.air.dust` | float | `0.5`, from `0` to `2` |
 
 A switch is an int (0 or 1), a dial is a float (an int works too), a choice is a string. `/knobs` in the client lists
@@ -48,24 +48,26 @@ When the area loads, CX holds every key the area names at its value. The rule fo
 
 An area that holds no `cx.air.place` (or holds `auto`) takes a place from its own features when it loads:
 
-- An interior or underground area is a crypt. A natural one is also marked a cave, by the rule the sound uses.
-- An outdoor area is a forest when at least half its tiles have a `Trees` or `Forest` corner, and a meadow otherwise.
+- Any tile corner tagged `Lava` takes `ash` (both indoors and outdoors).
+- Otherwise an interior or underground area is a crypt. A natural one is also marked a cave, by the rule the sound uses.
+- An outdoor area is a forest when at least half its tiles have a `Trees` or `Forest` corner; otherwise `desert` when at least half have a `Desert` corner; otherwise `swamp` when at least half have a `Swamp`, `Marsh`, `Bog`, or `Mire` corner; otherwise a meadow.
 - A `Snow` corner marks the area winter, which stops the meadow's pollen and the forest's leaves.
 - Outdoors, a `Water` corner or a `Stream`, `River`, `Dock` or `Sandbank` edge marks water, which gathers night mist
-  over a meadow, a forest or a city.
+  over a meadow, a forest, a city or a coastal area (`swamp` always gathers mist, day and night).
 
 Corner and edge names match in any case, and a raised one (`Trees+`) counts as its terrain.
 
 A tileset row comes before the features. CX ships rows for the stock sets that read wrong from their tiles:
 
 - City Exterior (`tcn01`) and Medieval City 2 (`tcm02`) are a city.
+- Desert (`ttd01`) is `desert`, Frozen Wastes (`tti01`) is `frost`, Hell / Inferno (`tii01`) is `ash`, Sewers (`tds01`)
+  is `swamp`, and Sea Ships (`tss13`) is `coastal`.
 - These take no place: City Interior and City Interior 2 (`tin01`, `tni01`), Castle Interior and Castle Interior 2
-  (`tic01`, `tni02`), Fort Interior (`twc03`), Steamworks (`tsw01`), Lizardfolk Interior (`dag01`), Sea Ships
-  (`tss13`), Desert (`ttd01`) and Frozen Wastes (`tti01`).
+  (`tic01`, `tni02`), Fort Interior (`twc03`), Steamworks (`tsw01`), and Lizardfolk Interior (`dag01`).
 - Early Winter 2 (`trs02`) is winter, and its tiles pick the place.
 
 Content can add or change rows with `cx_airplace.2da`, in a hak or over NWSync. It has two columns, `Tileset` (the
-resref) and `Place` (`none`, `crypt`, `city`, `forest`, `meadow` or `winter`):
+resref) and `Place` (`none`, `crypt`, `city`, `forest`, `meadow`, `desert`, `frost`, `ash`, `swamp`, `coastal` or `winter`):
 
     2DA V2.0
 

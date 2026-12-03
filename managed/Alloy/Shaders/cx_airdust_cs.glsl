@@ -22,6 +22,7 @@ layout(std430, binding = 12) readonly buffer CxAirBuf { vec4 uAirHead; vec4 uAir
 layout(binding = 4) uniform sampler3D uAirNoise;
 
 uniform vec4 uAirWindDir;   // xy = unit wind dir, z = wind speed (m/s), w = ambient wave strength
+uniform vec4 uAirPlaceTint; // rgb = place ground scatter tint, w = warm low-altitude ash scatter
 uniform int uAirHidden[32]; // bit x of row y set where interior tile (x, y) is dark (blank wall or fog-of-war)
 uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 1 when outside grid is dark
 uniform int uAirWaveCount;
@@ -576,6 +577,9 @@ vec4 CxAirMarch(ivec2 q)
             vec3 dustLit = dust * crestAmb + (indoors ? vec3(0.0) : sun * (shade * CX_AIR_HAZE_SUN * crestDir)) + lamp * crestDir;
             vec3 sky = indoors ? dust * crestAmb : CxAirSky(uAreaAmbient * crestAmb, sun * (shade * crestDir));
             vec3 mistLit = sky + lamp * crestDir;
+            dustLit *= uAirPlaceTint.rgb;
+            mistLit *= uAirPlaceTint.rgb;
+            if (uAirPlaceTint.w > 0.0) dustLit += vec3(0.45, 0.14, 0.03) * (uAirPlaceTint.w * (1.0 - 0.6 * hf));
             if (uAirWaveCount > 0 || uAirWakeCount > 0)
             {
                 vec3 waveL = CxAirWaveGlowAt(p, estFloor);
