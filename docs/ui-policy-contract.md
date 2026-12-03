@@ -43,6 +43,23 @@ A stock client sends the server an `unknown-bind` event each time `NuiSetBind` s
 CX reads the server's updates only. A value the player changes in the window, such as a slider on the same bind, does not move the
 setting.
 
+### Session policy without a window (`cx_policy`)
+
+To apply or release session-scoped policy holds (such as `vfog.*`, `air.*`, `ui.palette`, or component properties) from stock NWScript without opening a visible window, send a top-level `"cx_policy"` member to `NuiCreate`:
+
+```json
+{"cx_policy": {"vfog.*": null, "vfog.enabled": 1, "vfog.haze": 0.3, "vfog.top": 40}}
+```
+
+- **Gate on `cx_cap_policy`:** Always check `GetPlayerDeviceProperty(oPC, "cx_cap_policy") >= 1` right before calling `NuiCreate`. Never send `cx_policy` to a client without it: a vanilla NWN:EE client (or an older CX client) sees no `"root"` layout and displays NWN:EE's `"Error"` window. Like `PolicySet`, `cx_policy` is server-authoritative and cannot be disabled with `nui.enabled` or `nui.cxjson`.
+- **No window opens:** CX intercepts `cx_policy` at construction, suppresses initialization and rendering completely, and accepts an empty or non-empty `sId` (using a stable id such as `"cx_policy"` is recommended so repeated `NuiCreate` calls replace any prior carrier window server-side).
+- **Session-scoped lifetime:** Holds applied through `cx_policy` behave identically to `PolicySet` (`0x36` / `0x47`) and **survive `NuiDestroy`**, window replacement, and area transitions until released (`null`, `""`, `<prefix>.*`, or `*`) or the next login.
+- **Three payload forms:**
+  - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, or `{"bind": "name"}` for per-key live updates. Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
+  - **`PolicySet` string:** `{"cx_policy": "vfog.*=\nvfog.enabled=1\nvfog.haze=0.3\n"}`, parsed line-by-line in exact order.
+  - **Whole-payload bind:** `{"cx_policy": {"bind": "policy"}}`, registering a persistent carrier so subsequent `NuiSetBind(oPC, nToken, "policy", ...)` calls can push either JSON objects or `PolicySet` strings (or `JsonNull()` as a no-op) without recreating the window.
+- **Refusals:** Invalid keys, unholdable knobs, out-of-range values, or malformed lines/values are recorded in `/policy` and reported back as `refused` NUI events (`element = "cx"`) while the carrier window remains open.
+
 ### Events from CX
 
 CX reports to the server as a NUI event with the element id `cx`, which reaches the module's NUI event script when the window has one.
@@ -59,7 +76,7 @@ is refused when the window opens. A setting it reads later, such as a `zoom` tha
 - CX reads a window's settings when it opens. A group sent later with `NuiSetGroupLayout` keeps them, and CX does not read `"cx"` members inside it.
 - A window's keys are released 3 s after it stops updating.
 - `PolicySet` lines keep working. A key both set wins from whichever came last.
-- A player who turns off `nui.cxjson` (Advanced) gets the stock window.
+- A player who turns off `nui.cxjson` (Advanced) gets the stock window for visual `"cx"` members; headless `cx_policy` holds remain active.
 
 ## Wire
 
@@ -92,6 +109,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_heldpick` | `2`: the `held.pick.<id>` and `held.confirm` keys show a pick at once (needs the NUI element hit test as well), with `held.pickopacity`. `1` showed a pick at a fixed 0.55 opacity |
 | `cx_cap_menu` | `1`: the client draws the rows of `menu.open` and `menu.row.<n>` at the point you name and answers with `menu;<row id>` (see [Item menu](#item-menu)). Live while `nui.enabled` is on |
 | `cx_cap_drag` | `1`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>` (see [Drag and drop](#drag-and-drop)). Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
+| `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
 
 A property is sent only while the capability is live: its hooks resolved and its knob (`nui.enabled`,
 `nui.itemicons`, `nui.cards`) is on. **Absent or `0` means the client does not draw it**; send the vanilla version (a plain
@@ -134,7 +152,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 | line | meaning |
 |---|---|
-| `inventory.mode=tabbed` | a key naming a declared knob **holds** it at that value (validated as the knob would validate chat input, and a slider's value outside its range is refused rather than clamped; a bad value is refused and logged). Only knobs of a feature that opted in (`ServerPolicy.AllowKnobs`; today `inventory.*`, `ui.look`, `ui.palette`, `vfog.*`, `air.*`, and the font rows: `ui.typeface`, `ui.weight`, `ui.style` and every element's `<prefix>typeface`, `<prefix>weight` and `<prefix>style`) can be held -- the rest of the renderer, audio and the hotkeys consent stay the player's. A typeface is held only at a name the client lists, so a font your hak or NWSync supplies is held once that content has loaded (see [Fonts](#fonts)) |
+| `inventory.mode=tabbed` | a key naming a declared knob **holds** it at that value (validated as the knob would validate chat input, and a slider's value outside its range is refused rather than clamped; a bad value is refused and logged). Servers may hold any live, persisted, non-hidden knob in **Graphics**, **Interface**, or **Controls** (for example `vfog.*`, `air.*`, `ui.look`, `free.enabled=0`, `interact.enabled=0`, `tabtarget.enabled=0`, `silhouette.enabled=0`, or any key opted in via `ServerPolicy.AllowKnobs`), except `hotkeys.enabled` is disable-only (`0` or release; a server may never hold hotkeys on), and **General**, **Audio**, `quality.*` hardware presets, `[restart]` knobs, hidden window coordinates/state, and local-file/diagnostic knobs stay the player's alone. A typeface is held only at a name the client lists, so a font your hak or NWSync supplies is held once that content has loaded (see [Fonts](#fonts)) |
 | `inventory.gold.visible=0` | any other key is a component property |
 | `inventory.gold.visible=` | an empty value releases the key |
 | `inventory.*=` | releases every key under the prefix |

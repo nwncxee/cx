@@ -403,6 +403,33 @@ pub unsafe extern "C" fn cxrs_nui_cx_plan_free(plan: *mut CxPlan) {
     }
 }
 
+#[inline]
+fn copy_opt_str_out(
+    opt: Option<&str>,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+    out_has: *mut u8,
+) -> u8 {
+    match opt {
+        Some(s) => {
+            if !out_has.is_null() {
+                unsafe { *out_has = 1 };
+            }
+            copy_str_out(s, buf, cap, len)
+        }
+        None => {
+            if !out_has.is_null() {
+                unsafe { *out_has = 0 };
+            }
+            if !len.is_null() {
+                unsafe { *len = 0 };
+            }
+            1
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_nui_cx_plan_counts(
     plan: *const CxPlan,
@@ -418,6 +445,31 @@ pub unsafe extern "C" fn cxrs_nui_cx_plan_counts(
     if !out_refused.is_null() {
         unsafe { *out_refused = p.refused.len() };
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_cx_plan_headless(plan: *const CxPlan) -> u8 {
+    unsafe { plan.as_ref() }.map_or(0, |p| u8::from(p.headless))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_cx_plan_payload_bind(
+    plan: *const CxPlan,
+    bind_buf: *mut u8,
+    bind_cap: usize,
+    bind_len: *mut usize,
+    out_has_bind: *mut u8,
+) -> u8 {
+    let Some(p) = (unsafe { plan.as_ref() }) else {
+        return copy_opt_str_out(None, bind_buf, bind_cap, bind_len, out_has_bind);
+    };
+    copy_opt_str_out(
+        p.payload_bind.as_deref(),
+        bind_buf,
+        bind_cap,
+        bind_len,
+        out_has_bind,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -443,23 +495,7 @@ pub unsafe extern "C" fn cxrs_nui_cx_plan_set_at(
     };
     let a = copy_str_out(key, key_buf, key_cap, key_len);
     let b = copy_str_out(value, val_buf, val_cap, val_len);
-    let c = match bind {
-        Some(bs) => {
-            if !out_has_bind.is_null() {
-                unsafe { *out_has_bind = 1 };
-            }
-            copy_str_out(bs, bind_buf, bind_cap, bind_len)
-        }
-        None => {
-            if !out_has_bind.is_null() {
-                unsafe { *out_has_bind = 0 };
-            }
-            if !bind_len.is_null() {
-                unsafe { *bind_len = 0 };
-            }
-            1
-        }
-    };
+    let c = copy_opt_str_out(bind.as_deref(), bind_buf, bind_cap, bind_len, out_has_bind);
     if a != 0 && b != 0 && c != 0 { 1 } else { 0 }
 }
 

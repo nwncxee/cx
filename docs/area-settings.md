@@ -88,11 +88,13 @@ Area variables reach the client only in a local game: single player, or a game t
 to a server gets the server's NWSync manifests, the module's haks and the custom TLK, never the module, and the
 server never sends any object's local variables to a client. So in multiplayer, an area's `cx.*` variables do nothing.
 
-A server that wants per-area settings writes that in its own extender (NWNX or Anvil). When a player enters an area,
-it sends the holds as `PolicySet` lines, for example `vfog.*=` to release the last area's settings, then `vfog.enabled=1`
-and `vfog.haze=0.3` (wire and limits in `docs/ui-policy-contract.md`). Where the server keeps the values is its own
-choice. CX only sees the lines. The whole-group rule above is the client's for area variables; a server that wants the
-player locked out of every dial sends every key of the group.
+A server that wants per-area settings can either send them over `PolicySet` (`0x36` / `0x47`) from an extender (NWNX or
+Anvil), or drive them from stock NWScript via `NuiCreate` / `NuiSetBind` with a headless `{"cx_policy": ...}` payload
+gated on `GetPlayerDeviceProperty(oPC, "cx_cap_policy") >= 1` (`docs/ui-policy-contract.md`). When a player enters an
+area, send e.g. `vfog.*` = `null` (or `vfog.*=` in `PolicySet`) to release the last area's settings, then
+`vfog.enabled=1` and `vfog.haze=0.3`. Where the server keeps the values is its own choice. CX only sees the policy. The
+whole-group rule above is the client's for area variables; a server that wants the player locked out of every dial sends
+every key of the group.
 
 ## The Moonglow plugin
 

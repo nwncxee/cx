@@ -3690,10 +3690,16 @@ public readonly unsafe partial struct Nui__JSON__JsonWindow(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.NuiWinIngest"/>
     public ref byte BindIngest => ref *(byte*)(Ptr + EngineLayout.NuiWinIngest);
+    /// <inheritdoc cref="EngineLayout.NuiWinClosed"/>
+    public ref byte Closed => ref *(byte*)(Ptr + EngineLayout.NuiWinClosed);
     /// <inheritdoc cref="EngineLayout.NuiIdsHead"/>
     public ref IntPtr IdsHead => ref *(IntPtr*)(Ptr + EngineLayout.NuiIdsHead);
+    /// <inheritdoc cref="EngineLayout.NuiWinInitialized"/>
+    public ref byte Initialized => ref *(byte*)(Ptr + EngineLayout.NuiWinInitialized);
     /// <inheritdoc cref="SymbolMap.NuiJsonWindowBind"/>
     public void NuiJsonWindowBind(void* ret, IntPtr leaf) => EngineFn.NuiJsonWindowBind(ret, Ptr, leaf);
+    /// <inheritdoc cref="EngineLayout.NuiWinPendingOpen"/>
+    public ref byte PendingOpen => ref *(byte*)(Ptr + EngineLayout.NuiWinPendingOpen);
     /// <inheritdoc cref="EngineLayout.NuiWinId"/>
     public ref int WindowId => ref *(int*)(Ptr + EngineLayout.NuiWinId);
     /// <inheritdoc cref="EngineLayout.NuiWinJson"/>

@@ -9,12 +9,12 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use cx_core::nui_cx::{
-    CX_EVENTS_PER_TICK, CX_EVENT_MAX_TEXT, CX_MAX_BINDS, CX_MAX_OUTBOX, CX_MAX_WINDOWS,
-    CX_STALE_MS, CxRefusal, DEQUE_CAP, DEQUE_GCC_PER_NODE, JSON_MAX_DEPTH, JSON_MAX_NODES,
-    JSON_MAX_TEXT, JSON_VALUE_BYTES, JTYPE_ARRAY, JTYPE_BOOL, JTYPE_FLOAT, JTYPE_INT, JTYPE_NULL,
-    JTYPE_OBJECT, JTYPE_STRING, JTYPE_UINT, STD_STRING_BYTES, STD_STRING_INLINE_MAX, StdAbiLayout,
-    bound_text_from_json, can_queue_outbox, fmt_json_float, json_array_range_valid,
-    msvc_deque_bounded_size, msvc_string_is_inline, translate, write_json_quoted,
+    CX_EVENTS_PER_TICK, CX_EVENT_MAX_TEXT, CX_MAX_BINDS, CX_MAX_WINDOWS, CX_STALE_MS, CxRefusal,
+    DEQUE_CAP, DEQUE_GCC_PER_NODE, JSON_MAX_DEPTH, JSON_MAX_NODES, JSON_MAX_TEXT, JSON_VALUE_BYTES,
+    JTYPE_ARRAY, JTYPE_BOOL, JTYPE_FLOAT, JTYPE_INT, JTYPE_NULL, JTYPE_OBJECT, JTYPE_STRING,
+    JTYPE_UINT, STD_STRING_BYTES, STD_STRING_INLINE_MAX, StdAbiLayout, bound_text_from_json,
+    can_queue_outbox, fmt_json_float, json_array_range_valid, msvc_deque_bounded_size,
+    msvc_string_is_inline, translate, translate_policy_update, write_json_quoted,
 };
 use cx_core::policy_store::RefusalKind;
 
@@ -52,11 +52,18 @@ struct BoundSetting {
     registered: bool,
 }
 
+struct PayloadBind {
+    name: String,
+    registered: bool,
+}
+
 struct CxWindowState {
     id: String,
     seen_ms: u64,
+    headless: bool,
     keys: BTreeSet<String>,
     binds: Vec<BoundSetting>,
+    payload_bind: Option<PayloadBind>,
     outbox: Vec<CxRefusal>,
     json_ptr: isize,
 }
@@ -142,8 +149,9 @@ unsafe extern "C" fn on_ctor(self_ptr: isize, id: i32, name: isize, json: isize)
         return self_ptr;
     };
     let r = unsafe { orig(self_ptr, id, name, json) };
-    if ARMED.load(Ordering::Acquire) && K_ENABLED.bool_or(true) && K_CX_JSON.bool_or(true) {
-        unsafe { open_window(self_ptr) };
+    if ARMED.load(Ordering::Acquire) {
+        let allow_window_cx = K_ENABLED.bool_or(true) && K_CX_JSON.bool_or(true);
+        unsafe { open_window(self_ptr, allow_window_cx) };
     }
     r
 }
@@ -158,48 +166,110 @@ unsafe extern "C" fn on_update(self_ptr: isize) {
     }
 }
 
-unsafe fn open_window(self_ptr: isize) {
+#[inline]
+fn is_wildcard_key(key: &str) -> bool {
+    key == "*" || key.ends_with(".*")
+}
+
+#[inline]
+fn window_label(id: &str) -> &str {
+    if id.is_empty() { "<anonymous>" } else { id }
+}
+
+fn queue_refusal(outbox: &mut Vec<CxRefusal>, r: &CxRefusal) {
+    let dup = outbox
+        .iter()
+        .any(|o| o.key == r.key && o.reason == r.reason);
+    if can_queue_outbox(outbox.len(), dup) {
+        outbox.push(r.clone());
+    }
+}
+
+fn record_refusals(refused: &[CxRefusal], outbox: &mut Vec<CxRefusal>) {
+    for r in refused {
+        policy::refusal_add(
+            r.kind,
+            r.key.as_bytes(),
+            r.value.as_bytes(),
+            r.reason.as_bytes(),
+        );
+        queue_refusal(outbox, r);
+    }
+}
+
+fn register_owner_keys(
+    owner: &mut BTreeMap<String, isize>,
+    sets: &[cx_core::nui_cx::CxSet],
+    self_ptr: isize,
+) {
+    for s in sets {
+        if !is_wildcard_key(&s.key) {
+            owner.insert(ascii_lower(&s.key), self_ptr);
+        }
+    }
+}
+
+unsafe fn open_window(self_ptr: isize, allow_window_cx: bool) {
     let win = Nui__JSON__JsonWindow::new(self_ptr);
     let json_ptr = win.window_json_ptr() as isize;
     let abi = native_abi();
     let Some(json) = (unsafe { dump_json(json_ptr, abi) }) else {
         return;
     };
-    if !json.contains("\"cx\"") {
+    let has_policy = json.contains("\"cx_policy\"");
+    if !has_policy && (!allow_window_cx || !json.contains("\"cx\"")) {
         return;
     }
     let id = unsafe { read_std_string_utf8(win.window_name_ptr(), abi) }.unwrap_or_default();
-    if id.is_empty() {
+    let plan = translate(&id, &json);
+    if !plan.headless && (!allow_window_cx || id.is_empty()) {
         return;
     }
+    if plan.headless {
+        // Skip JsonWindow::Initialize (which parses WindowJ and throws on non-NUI JSON)
+        // and keep RenderWindow closed while Update() continues ingesting NuiSetBind updates.
+        unsafe {
+            win.set_initialized(1);
+            win.set_pending_open(0);
+            win.set_closed(1);
+        }
+    }
+
     let now = clock::monotonic_ms();
     let mut released: Vec<String> = Vec::new();
-    {
+    let cap_full = {
         let mut st = state_lock().lock();
-        if st.windows.len() >= CX_MAX_WINDOWS && !st.windows.contains_key(&self_ptr) {
-            return;
-        }
         collect_sweeps(&mut st, now, true, &mut released);
         if let Some(old) = st.windows.remove(&self_ptr) {
             release_window(&mut st, self_ptr, &old, &mut released);
         }
-    }
+        st.windows.len() >= CX_MAX_WINDOWS
+    };
     for k in released {
         call_policy_set(&k, "");
     }
+    if cap_full {
+        return;
+    }
 
-    let plan = translate(&id, &json);
     let mut to_set: Vec<(String, String)> = Vec::new();
     let mut win_state = CxWindowState {
         id: id.clone(),
         seen_ms: now,
+        headless: plan.headless,
         keys: BTreeSet::new(),
         binds: Vec::new(),
+        payload_bind: plan
+            .payload_bind
+            .clone()
+            .map(|name| PayloadBind { name, registered: false }),
         outbox: Vec::new(),
         json_ptr,
     };
     for s in &plan.sets {
-        win_state.keys.insert(ascii_lower(&s.key));
+        if !plan.headless {
+            win_state.keys.insert(ascii_lower(&s.key));
+        }
         if let Some(ref bind) = s.bind {
             if win_state.binds.len() < CX_MAX_BINDS {
                 win_state.binds.push(BoundSetting {
@@ -212,31 +282,23 @@ unsafe fn open_window(self_ptr: isize) {
             to_set.push((s.key.clone(), s.value.clone()));
         }
     }
-    for r in &plan.refused {
-        policy::refusal_add(
-            r.kind,
-            r.key.as_bytes(),
-            r.value.as_bytes(),
-            r.reason.as_bytes(),
-        );
-        if win_state.outbox.len() < CX_MAX_OUTBOX {
-            win_state.outbox.push(r.clone());
-        }
-    }
-    let binds_count = win_state.binds.len();
+    record_refusals(&plan.refused, &mut win_state.outbox);
+    let binds_count = win_state.binds.len() + usize::from(win_state.payload_bind.is_some());
     {
         let mut st = state_lock().lock();
-        for s in &plan.sets {
-            st.owner.insert(ascii_lower(&s.key), self_ptr);
+        if st.windows.is_empty() {
+            st.late_seq = policy::last_refusal_seq();
         }
+        register_owner_keys(&mut st.owner, &plan.sets, self_ptr);
         st.windows.insert(self_ptr, win_state);
     }
     for (k, v) in to_set {
         call_policy_set(&k, &v);
     }
-    state_lock().lock().late_seq = policy::last_refusal_seq();
+    let kind_label = if plan.headless { "policy" } else { "window" };
+    let label = window_label(&id);
     crate::log::global_info(&format!(
-        "CxWindows: window '{id}' set {} key(s), {} refused, {binds_count} bound",
+        "CxWindows: {kind_label} '{label}' set {} key(s), {} refused, {binds_count} bound",
         plan.sets.len(),
         plan.refused.len()
     ));
@@ -267,25 +329,20 @@ unsafe fn tick_window(self_ptr: isize) {
             let Some(ow) = st.windows.get_mut(&owner) else {
                 continue;
             };
-            let reason_str = String::from_utf8_lossy(&r.reason).into_owned();
-            let dup = ow
-                .outbox
-                .iter()
-                .any(|o| o.key == key_str && o.reason == reason_str);
-            if can_queue_outbox(ow.outbox.len(), dup) {
-                ow.outbox.push(CxRefusal {
-                    kind: r.kind,
-                    key: key_str,
-                    value: String::from_utf8_lossy(&r.value).into_owned(),
-                    reason: reason_str,
-                });
-            }
+            let item = CxRefusal {
+                kind: r.kind,
+                key: key_str,
+                value: String::from_utf8_lossy(&r.value).into_owned(),
+                reason: String::from_utf8_lossy(&r.reason).into_owned(),
+            };
+            queue_refusal(&mut ow.outbox, &item);
         }
     }
 
     let mut reg_tasks: Vec<(String, isize)> = Vec::new();
     let mut push_tasks: Vec<CxRefusal> = Vec::new();
     let mut has_binds = false;
+    let mut payload_bind_name: Option<String> = None;
     let json_ptr = {
         let mut st = state_lock().lock();
         if let Some(w) = st.windows.get_mut(&self_ptr) {
@@ -296,6 +353,13 @@ unsafe fn tick_window(self_ptr: isize) {
                     b.registered = true;
                     reg_tasks.push((b.name.clone(), w.json_ptr));
                 }
+            }
+            if let Some(ref mut pb) = w.payload_bind {
+                if !pb.registered {
+                    pb.registered = true;
+                    reg_tasks.push((pb.name.clone(), w.json_ptr));
+                }
+                payload_bind_name = Some(pb.name.clone());
             }
             for _ in 0..CX_EVENTS_PER_TICK {
                 if w.outbox.is_empty() {
@@ -329,18 +393,36 @@ unsafe fn tick_window(self_ptr: isize) {
         }
     }
 
-    if has_binds {
-        let bind_names: Vec<(String, String)> = {
+    if has_binds || payload_bind_name.is_some() {
+        let bind_names: Vec<(String, String)> = if has_binds {
             let st = state_lock().lock();
             st.windows
                 .get(&self_ptr)
                 .map(|w| w.binds.iter().map(|b| (b.name.clone(), b.key.clone())).collect())
                 .unwrap_or_default()
+        } else {
+            Vec::new()
         };
-        if !bind_names.is_empty() {
-            let updates = unsafe { ingest_bind_updates(self_ptr, &bind_names) };
-            for (k, v) in updates {
-                call_policy_set(&k, &v);
+        let (per_key_updates, payload_updates) =
+            unsafe { ingest_bind_updates(self_ptr, &bind_names, payload_bind_name.as_deref()) };
+        for (k, v) in per_key_updates {
+            call_policy_set(&k, &v);
+        }
+        for raw in payload_updates {
+            let plan = translate_policy_update(&raw);
+            let mut deferred_outbox: Vec<CxRefusal> = Vec::new();
+            record_refusals(&plan.refused, &mut deferred_outbox);
+            {
+                let mut st = state_lock().lock();
+                register_owner_keys(&mut st.owner, &plan.sets, self_ptr);
+                if let Some(w) = st.windows.get_mut(&self_ptr) {
+                    for r in &deferred_outbox {
+                        queue_refusal(&mut w.outbox, r);
+                    }
+                }
+            }
+            for s in &plan.sets {
+                call_policy_set(&s.key, &s.value);
             }
         }
     }
@@ -383,12 +465,20 @@ fn release_window(
     w: &CxWindowState,
     released: &mut Vec<String>,
 ) {
+    if w.headless {
+        st.owner.retain(|_, owner| *owner != p);
+        crate::log::global_info(&format!(
+            "CxWindows: policy '{}' closed (holds stay for the session)",
+            window_label(&w.id),
+        ));
+        return;
+    }
     for key in &w.keys {
         if st.owner.get(key).copied() == Some(p) {
-            st.owner.remove(key);
             released.push(key.clone());
         }
     }
+    st.owner.retain(|_, owner| *owner != p);
     crate::log::global_info(&format!(
         "CxWindows: window '{}' closed, {} key(s) released",
         w.id,
@@ -399,13 +489,15 @@ fn release_window(
 unsafe fn ingest_bind_updates(
     window: isize,
     binds: &[(String, String)],
-) -> Vec<(String, String)> {
+    payload_bind: Option<&str>,
+) -> (Vec<(String, String)>, Vec<String>) {
     let q = Nui__JSON__JsonWindow::new(window).bind_ingest_ptr() as isize;
     let stride = builds::offset(LayoutId::NuiBindUpdateStride);
     let name_off = builds::offset(LayoutId::NuiBindUpdateName);
     let json_off = builds::offset(LayoutId::NuiBindUpdateJson);
     let abi = native_abi();
-    let mut out = Vec::new();
+    let mut per_key = Vec::new();
+    let mut payload = Vec::new();
     unsafe {
         walk_bind_queue(q, stride, name_off, json_off, cfg!(target_os = "windows"), |name_ptr, json_ptr| {
             for (bname, bkey) in binds {
@@ -413,12 +505,18 @@ unsafe fn ingest_bind_updates(
                     && let Some(text) = dump_json(json_ptr, abi)
                     && let Some(val) = bound_text_from_json(&text)
                 {
-                    out.push((bkey.clone(), val));
+                    per_key.push((bkey.clone(), val));
                 }
+            }
+            if let Some(pname) = payload_bind
+                && string_is(name_ptr, abi, pname.as_bytes())
+                && let Some(text) = dump_json(json_ptr, abi)
+            {
+                payload.push(text);
             }
         });
     }
-    out
+    (per_key, payload)
 }
 
 /// Walk `std::deque<Nui::JSON::BindUpdate>` in either GCC libstdc++ or MSVC layout (bounded at `DEQUE_CAP`).
@@ -982,4 +1080,60 @@ fn ascii_lower(s: &str) -> String {
 #[inline]
 pub fn is_armed() -> bool {
     ARMED.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_window_keeps_headless_holds_and_releases_visual_keys() {
+        let mut st = CxState::new();
+        let headless_ptr: isize = 0x1000;
+        let visual_ptr: isize = 0x2000;
+
+        let headless_win = CxWindowState {
+            id: String::new(),
+            seen_ms: 100,
+            headless: true,
+            keys: BTreeSet::new(),
+            binds: Vec::new(),
+            payload_bind: Some(PayloadBind {
+                name: String::from("pol"),
+                registered: true,
+            }),
+            outbox: Vec::new(),
+            json_ptr: 0,
+        };
+        let mut visual_keys = BTreeSet::new();
+        visual_keys.insert(String::from("nui.w1.fadein"));
+        visual_keys.insert(String::from("held.size"));
+        let visual_win = CxWindowState {
+            id: String::from("w1"),
+            seen_ms: 100,
+            headless: false,
+            keys: visual_keys,
+            binds: Vec::new(),
+            payload_bind: None,
+            outbox: Vec::new(),
+            json_ptr: 0,
+        };
+
+        st.owner.insert(String::from("vfog.haze"), headless_ptr);
+        st.owner.insert(String::from("nui.w1.fadein"), visual_ptr);
+        st.owner.insert(String::from("held.size"), visual_ptr);
+
+        let mut released = Vec::new();
+        release_window(&mut st, headless_ptr, &headless_win, &mut released);
+        assert!(released.is_empty(), "headless release must keep session holds");
+        assert!(!st.owner.contains_key("vfog.haze"));
+        assert!(st.owner.contains_key("nui.w1.fadein"));
+
+        release_window(&mut st, visual_ptr, &visual_win, &mut released);
+        assert_eq!(
+            released,
+            vec![String::from("held.size"), String::from("nui.w1.fadein")]
+        );
+        assert!(st.owner.is_empty());
+    }
 }

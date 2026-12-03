@@ -44,7 +44,10 @@ internal static class CameraKnobs
           "the mode master is declared; mouse-look is a per-mode toggle, not a group");
         check.Expect(CameraModes.Chase.Look.Changed == MouseLookService.MasterChanged && CameraModes.Chase.Enabled.Changed == null, "mouse-look's toggle releases on its edge; a mode's master is read per Control");
         check.Expect(MouseLook.Enabled == CameraModes.Chase.Look && MouseLook.Sens == CameraModes.Chase.Sens, "off-device (no mode) the facade answers the chase rows");
-        check.Expect(KnobGroup.Find("free.enter") is KnobButton && FreeCam.G.Knobs[0] == FreeCam.Enter, "free.enter is the first row and a button");
+        check.Expect(FreeCam.Enabled.Key == "free.enabled" && FreeCam.Enabled.Default && FreeCam.G.Master == FreeCam.Enabled
+          && FreeCam.G.Knobs[0] == FreeCam.Enabled, "free.enabled is the default-on master row");
+        check.Expect(KnobGroup.Find("free.enter") is KnobButton && FreeCam.G.Knobs[1] == FreeCam.Enter
+          && FreeCam.Enter.Enabled != null, "free.enter is the second row, a button gated on free.enabled");
         check.Expect(FreeCam.Fov.Default == 0f && FreeCam.Fov.Min == 0f && FreeCam.Leash.Default == FreeCam.LeashMax && FreeCam.Leash.Max == FreeCam.LeashMax,
           "free.fov keeps 0 = the mode's; the leash never exceeds the engine's 25");
         check.Expect(!MouseLook.Right.Default && MouseLook.Sens.Default == 1f && MouseLook.Threshold.Default == 4 && !MouseLook.Invert.Default, "mouselook defaults are the old boot keys'");
@@ -185,6 +188,7 @@ public sealed class CameraModeKnobs
     /// tune those two apart).</summary>
     private void SmoothChanged()
     {
+        if (LagPos.Enforced) return;
         float s = LagPos.V;
         LagRot.Set(s); LagZoom.Set(MathF.Max(s, ZoomSmooth));
     }
@@ -250,12 +254,13 @@ internal static class ActionCam
     }
 }
 
-/// <summary>The <c>free</c> group: the enter button first, then the feel. <see cref="Fov"/> keeps the spec's
+/// <summary>The <c>free</c> group: <c>free.enabled</c> master first, the enter button, then the feel. <see cref="Fov"/> keeps the spec's
 /// one magic zero -- 0 = the field of view of the mode the camera left -- so its floor is 0 and a value under
 /// <see cref="CameraKnobs.FovMin"/> snaps up to it.</summary>
 internal static class FreeCam
 {
     internal static readonly KnobGroup G;
+    internal static readonly Knob<bool> Enabled;
     internal static readonly KnobButton Enter;
     internal static readonly Knob<float> Speed, Leash, Fov, Sens, Turn, Roll;
 
@@ -264,10 +269,18 @@ internal static class FreeCam
 
     static FreeCam()
     {
-        G = KnobGroup.Declare("free", "Controls", "Camera", order: 512, title: "Free camera",
-            header: "No master: the free camera is entered from the button and left with Escape.");
+        G = KnobGroup.Declare("free", "Controls", "Camera",
+            master: "Enable free camera",
+            masterHelp: "Allows entering the detached free camera from the button below or /free enter. Off, the free camera cannot be entered (a server may also disable it via policy).",
+            masterDefault: true,
+            masterChanged: FreeCameraService.MasterChanged,
+            order: 512,
+            title: "Free camera",
+            header: "Entered from the button below (or /free enter) and left with Escape.");
+        Enabled = G.Master!;
         Enter = G.Button("enter", "Enter the free camera", FreeCameraService.Toggle,
                          help: "Fly the camera freely: move keys fly, Space/C up and down, Z/X roll, Shift is fast, the wheel sets speed, right-drag looks. Escape returns. Closes this panel.");
+        Enter.Enabled = CanEnter;
         G.Section("Feel");
         Speed = G.Slider("speed", "Fly speed", 0.1f, 200f, 0.5f, 8f, "m/s", help: "How fast the move keys fly the camera; Shift is four times this.");
         Leash = G.Slider("leash", "Range from your character", 1f, LeashMax, 1f, LeashMax, "m",
@@ -278,6 +291,8 @@ internal static class FreeCam
         Turn = G.Slider("turn", "Keyboard turn speed", 10f, 720f, 10f, 90f, "deg/s", Tier.Advanced);
         Roll = G.Slider("roll", "Roll on entry", -180f, 180f, 5f, 0f, "deg", Tier.Advanced, changed: FreeCameraService.RollChanged);
     }
+
+    private static bool CanEnter() => Enabled.V;
 
     private static void FovChanged()
     {

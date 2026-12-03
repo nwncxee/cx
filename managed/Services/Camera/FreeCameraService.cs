@@ -11,7 +11,7 @@ namespace CX.Services.Camera;
 /// <summary>The free camera: thin wrapper backed by <c>cx_host::services::free_cam</c>.</summary>
 public sealed unsafe class FreeCameraService : IExtenderService
 {
-    private static readonly string[] WhyNames = { "", "", "camera held down", "in combat", "no player creature", "at the leash" };
+    private static readonly string[] WhyNames = { "", "", "camera held down", "in combat", "no player creature", "at the leash", "disabled" };
 
     public static bool Active => RustHost.FreeCamActive;
 
@@ -38,11 +38,16 @@ public sealed unsafe class FreeCameraService : IExtenderService
     {
         ExtenderLog? log = S.Log;
         if (log == null) return;
-        const byte WhyGate = 2, WhyLeash = 5;
+        const byte WhyGate = 2, WhyLeash = 5, WhyDisabled = 6;
         if (w == WhyLeash)
         {
             Notice.Show(log, FormattableString.Invariant(
                 $"[camera] free camera at the leash: {leashR:0.#} m from your character ({(serverMax >= 0f ? "the server's camera limit" : "free.leash")})"));
+            return;
+        }
+        if (w == WhyDisabled)
+        {
+            Notice.Show(log, $"[camera] free camera off: {(FreeCam.Enabled.Enforced ? "disabled by the server" : "disabled")}");
             return;
         }
         string why = w == WhyGate
@@ -51,6 +56,7 @@ public sealed unsafe class FreeCameraService : IExtenderService
         Notice.Show(log, $"[camera] free camera off: {why}");
     }
 
+    internal static void MasterChanged() => RustHost.FreeCamEnabledChanged();
     internal static void FovChanged() => RustHost.FreeCamFovChanged();
     internal static void RollChanged() => RustHost.FreeCamRollChanged();
 
@@ -73,7 +79,8 @@ public sealed unsafe class FreeCameraService : IExtenderService
                 2 => CameraService.GateNames[Math.Clamp(r.Gate, 0, CameraService.GateNames.Length - 1)],
                 3 => "no player creature",
                 4 => "in combat - try again after the fight",
-                _ => "no world camera",
+                5 => "no world camera",
+                _ => FreeCam.Enabled.Enforced ? "disabled by the server" : "disabled (enable free.enabled first)",
             };
             Notice.Show(log, "[camera] free camera refused: " + reason);
             return;
@@ -86,8 +93,13 @@ public sealed unsafe class FreeCameraService : IExtenderService
     private static string Report()
     {
         RustFreeCamStats s = RustHost.FreeCamStats();
+        string state = s.Active != 0
+            ? $"ON at ({s.PosX:0.0}, {s.PosY:0.0}, {s.PosZ:0.0}) yaw {s.Yaw:0.#} pitch {s.Pitch:0.#} roll {s.Roll:0.#} fov {s.Fov:0.#}{(s.Leashed != 0 ? " AT THE LEASH" : "")}"
+            : FreeCam.Enabled.V ? "off"
+            : FreeCam.Enabled.Enforced ? "disabled by server"
+            : "disabled";
         return FormattableString.Invariant(
-            $"{(s.Active != 0 ? $"ON at ({s.PosX:0.0}, {s.PosY:0.0}, {s.PosZ:0.0}) yaw {s.Yaw:0.#} pitch {s.Pitch:0.#} roll {s.Roll:0.#} fov {s.Fov:0.#}{(s.Leashed != 0 ? " AT THE LEASH" : "")}" : "off")} | speed {FreeCam.Speed.V:0.##} fov {(FreeCam.Fov.V > 0 ? FreeCam.Fov.V.ToString("0.#", CultureInfo.InvariantCulture) : "keep")} roll {FreeCam.Roll.V:0.#} leash {FreeCam.Leash.V:0.#} sens {FreeCam.Sens.V:0.##} turn {FreeCam.Turn.V:0} | {s.Entries} entr{(s.Entries == 1 ? "y" : "ies")}, {s.LeashHits} leash contact(s)");
+            $"{state} | speed {FreeCam.Speed.V:0.##} fov {(FreeCam.Fov.V > 0 ? FreeCam.Fov.V.ToString("0.#", CultureInfo.InvariantCulture) : "keep")} roll {FreeCam.Roll.V:0.#} leash {FreeCam.Leash.V:0.#} sens {FreeCam.Sens.V:0.##} turn {FreeCam.Turn.V:0} | {s.Entries} entr{(s.Entries == 1 ? "y" : "ies")}, {s.LeashHits} leash contact(s)");
     }
 
     private static Quaternion PoseRoll(float yawDeg, float pitchDeg, float rollDeg)
@@ -105,6 +117,25 @@ public sealed unsafe class FreeCameraService : IExtenderService
         check.Expect((look - new Vector3(0f, 1f, 0f)).Length() < 1e-4f, "roll keeps the view direction");
         check.Expect(MathF.Abs(PoseRoll(45f, 70f, 33f).Length() - 1f) < 1e-5f, "the rolled pose is a unit quaternion");
         check.Expect(Wrap(370f) == 10f && Wrap(-190f) == 170f, "yaw wraps");
+        check.Expect(ServerPolicy.Holdable(FreeCam.Enabled, "0", out _), "free.enabled is holdable by a server");
+        bool held = ServerPolicy.Set("free.enabled", "0");
+        try
+        {
+            check.Expect(held && FreeCam.Enabled.Enforced && !FreeCam.Enabled.V && !FreeCam.Enter.Enabled!(),
+                "holding free.enabled=0 enforces off and disables the enter button");
+            RustFreeCamToggleResult heldToggle = RustHost.FreeCamToggle();
+            check.Expect(heldToggle.Outcome == 2 && heldToggle.RefusalKind == 6,
+                "free camera toggle refuses with disabled while free.enabled=0 is held");
+        }
+        finally
+        {
+            ServerPolicy.Set("free.enabled", "");
+        }
+        check.Expect(!FreeCam.Enabled.Enforced && FreeCam.Enabled.V && FreeCam.Enter.Enabled!(),
+            "releasing free.enabled restores player value and button enabled state");
+        RustFreeCamToggleResult releasedToggle = RustHost.FreeCamToggle();
+        check.Expect(releasedToggle.Outcome == 2 && releasedToggle.RefusalKind == 0,
+            "releasing free.enabled falls back to normal armed check off-device");
         log.Info(check.Ok ? "FreeCamera.SelfCheck: passed" : "FreeCamera.SelfCheck: FAILED");
     }
 }

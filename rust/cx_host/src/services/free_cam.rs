@@ -9,9 +9,9 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 
 use cx_core::camera_solve::{
     FREE_FAST_MUL, FREE_PITCH_CEIL, FREE_PITCH_FLOOR, FREE_ROLL_RATE, GATE_ACTIVE, GATE_COUNT,
-    GATE_NAMES, GATE_NOT_WORLD_CAMERA, GATE_OFF, WHY_COMBAT, WHY_COUNT, WHY_GATE, WHY_LEASH,
-    WHY_NAMES, WHY_NO_CREATURE, WHY_NONE, WHY_USER, leash_clamp, pose_roll_quat, quat_forward,
-    quat_right, wrap_deg,
+    GATE_NAMES, GATE_NOT_WORLD_CAMERA, GATE_OFF, WHY_COMBAT, WHY_COUNT, WHY_DISABLED, WHY_GATE,
+    WHY_LEASH, WHY_NAMES, WHY_NO_CREATURE, WHY_NONE, WHY_USER, leash_clamp, pose_roll_quat,
+    quat_forward, quat_right, wrap_deg,
 };
 
 use crate::engine_gen::views::{CClientExoApp, CNWCCreature, CNWCModule, CNWCObject, CGuiInGame};
@@ -51,6 +51,7 @@ const STRAFE_R: usize = 5;
 const TURN_PER_PX: f32 = -288.0;
 const TILT_PER_PX: f32 = -121.5;
 
+static FREE_ENABLED: KnobRef = KnobRef::new(b"free.enabled");
 static FREE_SPEED: KnobRef = KnobRef::new(b"free.speed");
 static FREE_LEASH: KnobRef = KnobRef::new(b"free.leash");
 static FREE_FOV: KnobRef = KnobRef::new(b"free.fov");
@@ -144,7 +145,7 @@ pub struct FreeCamToggleResult {
     /// 0 = turned off, 1 = entered, 2 = refused.
     pub outcome: u8,
     /// Refusal code when `outcome == 2`:
-    /// 0 = not armed, 1 = not live camera, 2 = camera gate up, 3 = no creature, 4 = in combat, 5 = no world camera.
+    /// 0 = not armed, 1 = not live camera, 2 = camera gate up, 3 = no creature, 4 = in combat, 5 = no world camera, 6 = disabled (`free.enabled = 0`).
     pub refusal_kind: u8,
     pub gate: u8,
     pub leash_r: f32,
@@ -225,6 +226,10 @@ pub fn leave(why: u8) {
 }
 
 pub fn frame(cam: &CamSink, g: u8, dt: f32) {
+    if !FREE_ENABLED.bool_or(true) {
+        leave(WHY_DISABLED);
+        return;
+    }
     if g == GATE_NOT_WORLD_CAMERA {
         return;
     }
@@ -492,6 +497,12 @@ unsafe extern "C" fn on_frame_end(_ctx: usize) {
     }
 }
 
+pub fn enabled_changed() {
+    if !FREE_ENABLED.bool_or(true) && active() {
+        leave(WHY_DISABLED);
+    }
+}
+
 pub fn fov_changed() {
     if active() {
         let v = FREE_FOV.f32_or(0.0);
@@ -512,6 +523,14 @@ pub fn toggle() -> FreeCamToggleResult {
         leave(WHY_USER);
         return FreeCamToggleResult {
             outcome: 0,
+            ..Default::default()
+        };
+    }
+    if !FREE_ENABLED.bool_or(true) {
+        return FreeCamToggleResult {
+            outcome: 2,
+            refusal_kind: 6,
+            gate: super::camera::gate(),
             ..Default::default()
         };
     }
@@ -685,4 +704,30 @@ pub fn reset_for_test() {
     PENDING_WHY.store(WHY_NONE, Ordering::Release);
     NEXT_WIN_MSG.store(core::ptr::null_mut(), Ordering::Release);
     NOTICE_CB.store(core::ptr::null_mut(), Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_enabled_gates_toggle_and_leaves_active_cam() {
+        reset_for_test();
+        let _ = knobs::bind_bool(b"free.enabled", false, true);
+        let refused = toggle();
+        assert_eq!(refused.outcome, 2);
+        assert_eq!(refused.refusal_kind, 6);
+
+        ACTIVE.store(true, Ordering::Release);
+        enabled_changed();
+        assert!(!active());
+        assert_eq!(PENDING_WHY.load(Ordering::Acquire), WHY_DISABLED);
+        assert_eq!(why_name(WHY_DISABLED), "disabled");
+
+        let _ = knobs::bind_bool(b"free.enabled", true, true);
+        let not_armed = toggle();
+        assert_eq!(not_armed.outcome, 2);
+        assert_eq!(not_armed.refusal_kind, 0);
+        reset_for_test();
+    }
 }

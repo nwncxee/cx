@@ -33,6 +33,34 @@ public static class ServerPolicy
     private static readonly object _lock = new();
     private static readonly List<(string Prefix, Func<string, string, bool> Set, Action<string> Release, Func<string> Report)> _handlers = new();
 
+    private static readonly HashSet<string> _deniedGroups = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "quality",
+        "mdl",
+        "models",
+        "dbtiles",
+    };
+
+    private static readonly HashSet<string> _deniedKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "nui.cardfile",
+        "nui.cardlatefile",
+        "nui.cardlatesec",
+        "nui.cardforce",
+        "nui.policyprobe",
+        "nui.hitdebug",
+        "nui.solvecheck",
+        "ui.customname",
+        "hotkeys.keydiag",
+        "alloy.threads",
+        "alloy.hldiag",
+        "alloy.cullwatch",
+        "alloy.washtest",
+        "alloy.retest",
+        "particles.diag",
+        "shadow.trace",
+    };
+
     /// <summary>Bumps on every change; a window re-reads its properties when it moves (a field compare per frame).</summary>
     public static int Epoch => RustHost.PolicyEpoch;
     /// <summary>Bumps at every <see cref="Clear"/>, a new session: a cache of one server's content starts over when it moves.</summary>
@@ -42,8 +70,8 @@ public static class ServerPolicy
     /// <summary>The outbound half, set by the service owning the wire: <c>(minor, ascii)</c>. Null off-session.</summary>
     public static Action<byte, string>? Send;
 
-    /// <summary>Let a server hold the knobs under <paramref name="prefix"/> (<c>inventory.</c>). A feature opts in; every
-    /// other knob -- the renderer, audio, the hotkeys consent -- stays the player's alone.</summary>
+    /// <summary>Explicitly allow servers to hold knobs under <paramref name="prefix"/> even if their group sits outside
+    /// Graphics, Interface, and Controls (live Graphics/Interface/Controls knobs outside the denylist are holdable by default).</summary>
     public static void AllowKnobs(string prefix) => RustHost.PolicyAllowKnobs(prefix);
 
     /// <summary>Undo <see cref="AllowKnobs"/>: a self-check's throwaway prefix leaves no trace in the session.</summary>
@@ -57,8 +85,43 @@ public static class ServerPolicy
         lock (_lock) { _handlers.RemoveAll(h => h.Prefix == prefix); _handlers.Add((prefix, set, release, report)); }
     }
 
-    /// <summary>May a policy hold <paramref name="key"/>: a feature opted its prefix in with <see cref="AllowKnobs"/>.</summary>
-    internal static bool Holdable(string key) => RustHost.PolicyIsHoldable(key);
+    /// <summary>May a policy hold <paramref name="key"/>: any live, persisted, non-hidden knob under Graphics,
+    /// Interface, or Controls (outside the internal/diagnostic denylist), or a key opted in with <see cref="AllowKnobs"/>.</summary>
+    internal static bool Holdable(string key)
+        => KnobGroup.Find(key) is { } k ? Holdable(k) : RustHost.PolicyIsHoldable(key);
+
+    /// <summary>May a policy hold <paramref name="k"/> regardless of target value.</summary>
+    internal static bool Holdable(Knob k) => Holdable(k, null, out _);
+
+    /// <summary>May a policy hold <paramref name="k"/> at <paramref name="value"/> (null/empty = release).</summary>
+    internal static bool Holdable(Knob k, string? value, out string reason)
+    {
+        if (!k.Persisted || k.Tier == Tier.Hidden || _deniedGroups.Contains(k.Group.Name) || _deniedKeys.Contains(k.Key))
+        {
+            reason = "not a knob a server may hold";
+            return false;
+        }
+        if (k.Effect == Effect.Restart)
+        {
+            reason = "restart-only knob cannot be held for a session";
+            return false;
+        }
+        bool allowed = k.Group.Category is "Graphics" or "Interface" or "Controls" || RustHost.PolicyIsHoldable(k.Key);
+        if (!allowed)
+        {
+            reason = "not a knob a server may hold";
+            return false;
+        }
+        if (value is { Length: > 0 }
+            && k.Key.Equals("hotkeys.enabled", StringComparison.OrdinalIgnoreCase)
+            && k is Knob<bool> kb && kb.TryParse(value, out bool on) && on)
+        {
+            reason = "hotkeys.enabled can only be held off by a server";
+            return false;
+        }
+        reason = "";
+        return true;
+    }
 
     /// <summary>Apply one policy message: lines of <c>key=value</c>. An empty value releases the key, <c>prefix.*=</c>
     /// releases every key under the prefix, <c>*=</c> releases everything. Returns the lines applied.</summary>
@@ -104,7 +167,7 @@ public static class ServerPolicy
             }
         if (KnobGroup.Find(key) is { } k)
         {
-            if (!Holdable(key)) return Refuse(RefusalKind.Knob, key, value, "not a knob a server may hold");
+            if (!Holdable(k, value, out string why)) return Refuse(RefusalKind.Knob, key, value, why);
             lock (_lock)
             {
                 if (value.Length == 0) { k.Release(); _held.Remove(k); }
@@ -223,9 +286,50 @@ public static class ServerPolicy
     {
         PolicyRefusals.SelfCheck(log);
         var check = new Checker(log);
+        _ = General.Commands;
         var g = new KnobGroup("cx-policy-selfcheck", "Test", "Test", null, null, true, Effect.Live, null, null, "", register: false);
         var t = g.Toggle("gold", "gold", true, help: "x");
-        check.Expect(!Set("ui.font", "12"), "a knob no feature opted in cannot be held");
+        check.Expect(!Set("general.commands", "1"), "a General knob cannot be held");
+
+        var gfxG = new KnobGroup("cx-policy-gfx", "Graphics", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var gfxLive = gfxG.Toggle("live", "live", true, help: "x");
+        var gfxRestart = gfxG.Toggle("res", "res", true, effect: Effect.Restart, help: "x");
+        var uiG = new KnobGroup("cx-policy-ui", "Interface", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var uiHidden = uiG.Toggle("hid", "hid", false, Tier.Hidden, help: "x");
+        var ctrlG = new KnobGroup("cx-policy-ctrl", "Controls", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var ctrlLive = ctrlG.Toggle("act", "act", true, help: "x");
+        var ctrlBtn = ctrlG.Button("btn", "btn", () => { }, help: "x");
+        var audG = new KnobGroup("cx-policy-aud", "Audio", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var audLive = audG.Toggle("snd", "snd", true, help: "x");
+        var qG = new KnobGroup("quality", "Graphics", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var qKnob = qG.Toggle("preset", "preset", true, help: "x");
+        var mdlG = new KnobGroup("models", "Graphics", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var mdlKnob = mdlG.Toggle("verify", "verify", true, help: "x");
+        var nuiG = new KnobGroup("nui", "Interface", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var cardFile = nuiG.Text("cardfile", "cardfile", "", help: "x");
+        var uiNamed = new KnobGroup("ui", "Interface", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var customName = uiNamed.Text("customname", "customname", "mine", help: "x");
+        var alG = new KnobGroup("alloy", "Graphics", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var threads = alG.Slider("threads", "threads", 0, 8, 1, 2, help: "x");
+        var hkG = new KnobGroup("hotkeys", "Controls", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var hkEnabled = hkG.Toggle("enabled", "enabled", true, help: "x");
+        var hkDiag = hkG.Toggle("keydiag", "keydiag", false, help: "x");
+
+        check.Expect(Holdable(gfxLive) && Holdable(uiG.Toggle("uiok", "uiok", true, help: "x")) && Holdable(ctrlLive),
+            "live Graphics, Interface, and Controls knobs are holdable");
+        check.Expect(!Holdable(audLive), "Audio knobs stay non-holdable");
+        check.Expect(!Holdable(gfxRestart, "0", out string whyR) && whyR.Contains("restart", StringComparison.Ordinal), "restart-only knob refused");
+        check.Expect(!Holdable(uiHidden) && !Holdable(ctrlBtn), "hidden knobs and buttons are not holdable");
+        check.Expect(!Holdable(qKnob) && !Holdable(mdlKnob) && !Holdable(cardFile) && !Holdable(customName) && !Holdable(threads) && !Holdable(hkDiag),
+            "denied groups and diagnostic/local-file keys are not holdable");
+        check.Expect(Holdable(hkEnabled, "0", out _) && Holdable(hkEnabled, "", out _)
+            && !Holdable(hkEnabled, "1", out string whyHk) && whyHk.Contains("off", StringComparison.Ordinal),
+            "hotkeys.enabled is disable-only (0 or release allowed, 1 refused)");
+        check.Expect(!Holdable(t), "Test-category group is refused before AllowKnobs");
+        AllowKnobs("cx-policy-selfcheck.");
+        check.Expect(Holdable(t), "AllowKnobs permits Test-category prefix");
+        ForbidKnobs("cx-policy-selfcheck.");
+        check.Expect(!Holdable(t), "ForbidKnobs revokes Test-category prefix");
         check.Expect(t.Enforce("0") && !t.V && t.Enforced, "a hold sets V");
         t.Set(true);
         check.Expect(!t.V && t.FormatStored() == "1", "a player set under a hold moves the stored value only");

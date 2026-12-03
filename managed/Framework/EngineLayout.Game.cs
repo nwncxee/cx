@@ -664,6 +664,13 @@ public static unsafe partial class EngineLayout
     public static readonly int NuiWinJson = Field<byte>("Nui::JSON::JsonWindow", "windowJson");
     /// <summary>The deque of server bind updates waiting for the next <c>Update</c> (its address; libstdc++ and MSVC shape it differently).</summary>
     public static readonly int NuiWinIngest = Field<byte>("Nui::JSON::JsonWindow", "bindIngest");
+    /// <summary>Base <c>Nui::Window</c> lifecycle flags: <c>initialized</c> skips <c>JsonWindow::Initialize</c> when 1,
+    /// <c>pendingOpen</c> skips opening on the next <c>UpdateWindow</c> when 0, and <c>closed</c> skips <c>RenderWindow</c> when 1.</summary>
+    public static readonly int NuiWinInitialized = Field<byte>("Nui::JSON::JsonWindow", "initialized");
+    /// <inheritdoc cref="NuiWinInitialized"/>
+    public static readonly int NuiWinPendingOpen = Field<byte>("Nui::JSON::JsonWindow", "pendingOpen");
+    /// <inheritdoc cref="NuiWinInitialized"/>
+    public static readonly int NuiWinClosed = Field<byte>("Nui::JSON::JsonWindow", "closed");
     /// <summary>A server bind update's bind name: an embedded std::string (its address).</summary>
     public static readonly int NuiBindUpdateName = Field<byte>("Nui::JSON::BindUpdate", "name");
     /// <summary>A server bind update's new value: an embedded nlohmann value (its address).</summary>

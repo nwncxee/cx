@@ -223,6 +223,9 @@ public static unsafe partial class RustHost
     private static extern void cxrs_free_cam_fov_changed();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_free_cam_enabled_changed();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_free_cam_roll_changed();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -567,6 +570,7 @@ public static unsafe partial class RustHost
     }
 
     internal static void FreeCamFovChanged() => cxrs_free_cam_fov_changed();
+    internal static void FreeCamEnabledChanged() => cxrs_free_cam_enabled_changed();
     internal static void FreeCamRollChanged() => cxrs_free_cam_roll_changed();
 
     internal static RustFreeCamStats FreeCamStats()
