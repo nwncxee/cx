@@ -15,6 +15,7 @@ internal sealed class StandInFiles : IDisposable
     private readonly Func<string, byte[]?>? _bytes = MtrDef.Bytes;
     private readonly Func<string, bool>? _answered = MtrDef.Answered;
     private readonly Func<string, bool>? _reread = MtrDef.Reread;
+    private readonly Action<string>? _warm = MtrDef.Warm;
     private readonly HashSet<(string, ushort)> _locked = new();
     private readonly Dictionary<(string, ushort), int> _reads = new();
     private readonly TexRegistry.StandInRead? _read = TexRegistry.ResourceStandIn;
@@ -57,6 +58,7 @@ internal sealed class StandInFiles : IDisposable
         MtrDef.Bytes = _bytes;
         MtrDef.Answered = _answered;
         MtrDef.Reread = _reread;
+        MtrDef.Warm = _warm;
         TexRegistry.ResourceStandIn = _read;
         MtrDef.Forget();
     }

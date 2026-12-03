@@ -17,8 +17,12 @@ public static partial class PartTree
         {
             if (!SceneDb.Parts.LiveAt(p)) continue;
             MeshDef? mesh = SceneDb.PartMeshDef[p];
-            if (mesh == null || !names.Contains(MtrDef.NameOf(mesh))) continue;
-            MtrDef? mtr = MtrDef.Of(mesh);
+            if (mesh == null) continue;
+            string mtrName = SceneDb.PartMtrOverride[p]
+                ? SceneDb.PartMtr[p]?.Name ?? ""
+                : MtrDef.NameOf(mesh);
+            if (mtrName.Length == 0 || !names.Contains(mtrName)) continue;
+            MtrDef? mtr = MtrDef.Resolve(mtrName);
             SceneDb.PartMtr[p] = mtr;
             PartMaterial m = SceneDb.PartMtl[p];
             m.RenderHint = mtr != null && mtr.RenderHint != 0 ? mtr.RenderHint : MtrDef.Hint(mesh.RenderHint);

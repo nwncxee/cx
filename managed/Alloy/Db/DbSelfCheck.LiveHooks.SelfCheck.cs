@@ -42,6 +42,7 @@ internal static partial class DbSelfCheck
             ok &= RecipeTableRoomSelfCheck(log);
             ok &= SeeThroughApprovedExamplesSelfCheck(log);
             ok &= SeeThroughHoldsTodaySelfCheck(log);
+            ok &= TexReplaceMtrSelfCheck(log);
             check.Expect(PartTree.ResolveModel == ProbeResolve && PartTree.OnReference == ProbeReference,
                          "a part-tree self-check left its own reference hook or model resolver installed, so the live session instances no reference child");
         }
