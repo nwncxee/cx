@@ -238,6 +238,8 @@ public sealed unsafe class PoseService : IExtenderService
         v.RunSameName = &DbRunSameName;
         v.StrideGather = &DbStrideGather;
         v.SettleStance = &DbSettleStance;
+        v.RootChildren = &DbRootChildren;
+        v.AttachedToRoot = &DbAttachedToRoot;
         return v;
     }
 
@@ -249,6 +251,18 @@ public sealed unsafe class PoseService : IExtenderService
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static nint DbRoot(nint gob) => PoseRig.Root(gob);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int DbRootChildren(nint gob, nint* outParts, int cap)
+        => PoseRig.RootChildren(PoseRig.Obj(gob), outParts, cap);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte DbAttachedToRoot(nint gob, nint body, float* outScale)
+    {
+        if (!PoseRig.AttachedToRoot(PoseRig.Obj(gob), PoseRig.Obj(body), gob, body, out float scale)) return 0;
+        if (outScale != null) *outScale = scale;
+        return 1;
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DbFindBones(nint gob, byte** rigPtrs16, nint* outBones16)
@@ -703,6 +717,8 @@ public sealed unsafe class PoseService : IExtenderService
         check.Expect(RigMapCheck(out byte[][] mapped), "rig map: a supermodel's row names the limbs, a blank cell names no bone, the appearance names the head, and a chain with no row keeps the stock names");
         check.Expect(DbRigCheck(ownNodes, mapped, out legs) && legs && DbRigCheck(ownNodes, st, out bool unmapped) && !unmapped,
                      "rig map: a skeleton with its own bone names gets foot IK when the map names its legs, and none on the stock names alone");
+        check.Expect(GroundAnchorCheck(),
+                     "ground anchor: dipping the body moves root children and root-attached equip without sinking a root-attached ground effect below the walkmesh, while a raised floor still lifts it");
         check.Expect(LegsLayoutCheck(), "leg ABI layouts match Rust #[repr(C)] structs");
         log.Info(check.Ok ? "Pose.SelfCheck: passed" : "Pose.SelfCheck: FAILED");
     }
@@ -873,6 +889,114 @@ public sealed unsafe class PoseService : IExtenderService
             PoseRig.Db = db;
             PoseRig.TakeWrote();
             FreeRig(obj);
+        }
+    }
+
+    /// <summary>Root-vs-child split over synthetic <see cref="SceneDb"/> objects: flat dips keep a root-attached
+    /// ground effect at floor level while moving limbs, root-attached equipment and bone-attached parts together;
+    /// a raised floor lifts the ground effect without letting body dips drag it back down.</summary>
+    private static bool GroundAnchorCheck()
+    {
+        DbId body = TestRig(["root", "rthigh_g", "rshin_g", "rfoot_g", "lthigh_g", "lshin_g", "lfoot_g"]);
+        DbId fx = TestRig(["root"]);
+        DbId cloak = TestRig(["root", "cloak_g"]);
+        DbId wing = TestRig(["root"]);
+        if (body.IsNull || fx.IsNull || cloak.IsNull || wing.IsNull)
+        {
+            if (!wing.IsNull) FreeRig(wing);
+            if (!cloak.IsNull) FreeRig(cloak);
+            if (!fx.IsNull) FreeRig(fx);
+            if (!body.IsNull) FreeRig(body);
+            return false;
+        }
+        bool db = PoseRig.Db;
+        PoseRig.Db = true;
+        try
+        {
+            int bodyFirst = SceneDb.ObjPartFirst[body.Index];
+            SceneDb.SetAttachTo(fx.Index, body);
+            SceneDb.SetAttachPart(fx.Index, bodyFirst);
+            SceneDb.ObjAttachMode[fx.Index] = SceneDb.AttachNoOrientation;
+            SceneDb.SetAttachTo(cloak.Index, body);
+            SceneDb.SetAttachPart(cloak.Index, bodyFirst);
+            SceneDb.ObjAttachMode[cloak.Index] = 0;
+            SceneDb.SetAttachTo(wing.Index, body);
+            SceneDb.SetAttachPart(wing.Index, bodyFirst + 1);
+            SceneDb.ObjAttachMode[wing.Index] = 0;
+
+            int fxPart = SceneDb.ObjPartFirst[fx.Index];
+            int cloakPart = SceneDb.ObjPartFirst[cloak.Index];
+            int wingPart = SceneDb.ObjPartFirst[wing.Index];
+            DbAnim.PartGetWorld(bodyFirst, out _, out _);
+            DbAnim.PartGetWorld(bodyFirst + 3, out Vector3 foot0, out _);
+            DbAnim.PartGetWorld(fxPart, out Vector3 fx0, out _);
+            DbAnim.PartGetWorld(cloakPart, out Vector3 cloak0, out _);
+            DbAnim.PartGetWorld(wingPart, out Vector3 wing0, out _);
+
+            nint* kids = stackalloc nint[8];
+            int kc = PoseRig.RootChildren(body, kids, 8);
+            bool attachedCloak = PoseRig.AttachedToRoot(cloak, body, 0, 0, out float cloakScale);
+            bool ok = kc == 2
+                      && kids[0] == PoseRig.Handle(bodyFirst + 1)
+                      && kids[1] == PoseRig.Handle(bodyFirst + 4)
+                      && attachedCloak
+                      && MathF.Abs(cloakScale - 1f) < 1e-4f
+                      && !PoseRig.AttachedToRoot(wing, body, 0, 0, out _);
+            if (!ok) return false;
+
+            Vector3 kid0Rest = PoseRig.Pos(kids[0]), kid1Rest = PoseRig.Pos(kids[1]);
+            nint bodyRoot = PoseRig.Handle(bodyFirst), cloakRoot = PoseRig.Handle(cloakPart);
+
+            // Flat-ground body dip (-0.06 m): root stays at walkmesh (0), limbs + cloak + wing dip -0.06 m.
+            PoseRig.SetPos(kids[0], kid0Rest + new Vector3(0f, 0f, -0.06f));
+            PoseRig.SetPos(kids[1], kid1Rest + new Vector3(0f, 0f, -0.06f));
+            PoseRig.SetPos(cloakRoot, new Vector3(0f, 0f, -0.06f / cloakScale));
+            DbAnim.PartGetWorld(bodyFirst + 3, out Vector3 foot1, out _);
+            DbAnim.PartGetWorld(fxPart, out Vector3 fx1, out _);
+            DbAnim.PartGetWorld(cloakPart, out Vector3 cloak1, out _);
+            DbAnim.PartGetWorld(wingPart, out Vector3 wing1, out _);
+            ok &= MathF.Abs(fx1.Z - fx0.Z) < 1e-4f
+                  && MathF.Abs((foot1.Z - foot0.Z) + 0.06f) < 1e-4f
+                  && MathF.Abs((cloak1.Z - cloak0.Z) + 0.06f) < 1e-4f
+                  && MathF.Abs((wing1.Z - wing0.Z) + 0.06f) < 1e-4f;
+
+            // Raised floor (+0.15 m) with dip (-0.06 m -> net +0.09 m): root lifts +0.15 m, children dip -0.06 m.
+            PoseRig.SetPos(bodyRoot, new Vector3(0f, 0f, 0.15f));
+            DbAnim.PartGetWorld(bodyFirst + 3, out Vector3 foot2, out _);
+            DbAnim.PartGetWorld(fxPart, out Vector3 fx2, out _);
+            DbAnim.PartGetWorld(cloakPart, out Vector3 cloak2, out _);
+            DbAnim.PartGetWorld(wingPart, out Vector3 wing2, out _);
+            ok &= MathF.Abs((fx2.Z - fx0.Z) - 0.15f) < 1e-4f
+                  && MathF.Abs((foot2.Z - foot0.Z) - 0.09f) < 1e-4f
+                  && MathF.Abs((cloak2.Z - cloak0.Z) - 0.09f) < 1e-4f
+                  && MathF.Abs((wing2.Z - wing0.Z) - 0.09f) < 1e-4f;
+
+            // Clean restore.
+            PoseRig.SetPos(bodyRoot, Vector3.Zero);
+            PoseRig.SetPos(kids[0], kid0Rest);
+            PoseRig.SetPos(kids[1], kid1Rest);
+            PoseRig.SetPos(cloakRoot, Vector3.Zero);
+            DbAnim.PartGetWorld(bodyFirst + 3, out Vector3 foot3, out _);
+            DbAnim.PartGetWorld(fxPart, out Vector3 fx3, out _);
+            DbAnim.PartGetWorld(cloakPart, out Vector3 cloak3, out _);
+            DbAnim.PartGetWorld(wingPart, out Vector3 wing3, out _);
+            ok &= Vector3.Distance(fx3, fx0) < 1e-4f
+                  && Vector3.Distance(foot3, foot0) < 1e-4f
+                  && Vector3.Distance(cloak3, cloak0) < 1e-4f
+                  && Vector3.Distance(wing3, wing0) < 1e-4f;
+            return ok;
+        }
+        finally
+        {
+            PoseRig.Db = db;
+            PoseRig.TakeWrote();
+            SceneDb.SetAttachTo(wing.Index, default); SceneDb.SetAttachPart(wing.Index, -1); SceneDb.ObjAttachMode[wing.Index] = 0;
+            SceneDb.SetAttachTo(cloak.Index, default); SceneDb.SetAttachPart(cloak.Index, -1); SceneDb.ObjAttachMode[cloak.Index] = 0;
+            SceneDb.SetAttachTo(fx.Index, default); SceneDb.SetAttachPart(fx.Index, -1); SceneDb.ObjAttachMode[fx.Index] = 0;
+            FreeRig(wing);
+            FreeRig(cloak);
+            FreeRig(fx);
+            FreeRig(body);
         }
     }
 }
