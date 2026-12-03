@@ -313,6 +313,11 @@ pub extern "C" fn cxrs_free_cam_fov_changed() {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_free_cam_enabled_changed() {
+    free_cam::enabled_changed();
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_free_cam_roll_changed() {
     free_cam::roll_changed();
 }
@@ -866,6 +871,7 @@ mod tests {
             let mut fc_tog = FreeCamToggleResult::default();
             cxrs_free_cam_toggle(&mut fc_tog);
             assert_eq!(fc_tog.outcome, 2);
+            cxrs_free_cam_enabled_changed();
             assert_eq!(cxrs_free_cam_wrap(370.0), 10.0);
 
             let mut a = 0u8;

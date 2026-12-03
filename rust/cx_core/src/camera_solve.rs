@@ -70,7 +70,9 @@ pub const WHY_NO_CREATURE: u8 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const WHY_LEASH: u8 = 5;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const WHY_COUNT: usize = 6;
+pub const WHY_DISABLED: u8 = 6;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WHY_COUNT: usize = 7;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CAMERA_FLAG_DISABLE_COLLISION: i32 = 0x02;
@@ -151,6 +153,7 @@ pub const WHY_NAMES: [&str; WHY_COUNT] = [
     "in combat",
     "no player creature",
     "at the leash",
+    "disabled",
 ];
 
 pub const DEG: f32 = PI / 180.0;
