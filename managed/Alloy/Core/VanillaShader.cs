@@ -51,6 +51,9 @@ internal static unsafe class VanillaShader
     /// output written to the working colour.</summary>
     private static readonly Regex DeclaresMainOut = new(@"(?m)^\s*vec4\s+" + MainOut + @"\s*;", RegexOptions.Compiled);
 
+    /// <summary>Does stage prefix <paramref name="ahead"/> declare <see cref="MainOut"/>?</summary>
+    internal static bool HasMainOut(string ahead) => DeclaresMainOut.IsMatch(ahead);
+
     /// <summary>The fragment outputs a whole stage writes, as the engine's GLSL spells them.</summary>
     internal static readonly Regex FragOut = new(@"\bgl_FragColor\b|\bgl_FragData\s*\[\s*0\s*\]", RegexOptions.Compiled);
 
@@ -63,6 +66,11 @@ internal static unsafe class VanillaShader
     /// <summary>...and its VERTEX twin, in the lit vertex stage: the region names the pair's vertex half, then its fragment
     /// half, and its stub is the vertex host that hosts nothing.</summary>
     internal const string ContentVsMark = "// $VANILLA-CONTENT-VS ";
+
+    /// <summary>Whole-stage sky regions: fragment inside <c>cx_sky_fs</c>, vertex inside <c>cx_ownlit_vs</c>. Both halves
+    /// name their own stage then their partner.</summary>
+    internal const string SkyMark = "// $VANILLA-SKY ";
+    internal const string SkyVsMark = "// $VANILLA-SKY-VS ";
 
     /// <summary>The SKIP marker. <c>// $VANILLA-SKIP a b c</c> names includes the stage's own environment
     /// stands in for, so the resolver never follows them -- per stage, where <see cref="Supplied"/> is every
@@ -94,11 +102,13 @@ internal static unsafe class VanillaShader
         int cursor = 0;
         while (at >= 0)
         {
-            bool contentVs = string.CompareOrdinal(src, at, ContentVsMark, 0, ContentVsMark.Length) == 0;
-            bool content = contentVs || string.CompareOrdinal(src, at, ContentMark, 0, ContentMark.Length) == 0;
-            bool whole = !content && string.CompareOrdinal(src, at, Main, 0, Main.Length) == 0;
-            bool over = !content && !whole && string.CompareOrdinal(src, at, Override, 0, Override.Length) == 0;
-            if (!content && !whole && !over && string.CompareOrdinal(src, at, Begin, 0, Begin.Length) != 0)
+            bool skyVs = string.CompareOrdinal(src, at, SkyVsMark, 0, SkyVsMark.Length) == 0;
+            bool sky = skyVs || string.CompareOrdinal(src, at, SkyMark, 0, SkyMark.Length) == 0;
+            bool contentVs = !sky && string.CompareOrdinal(src, at, ContentVsMark, 0, ContentVsMark.Length) == 0;
+            bool content = !sky && (contentVs || string.CompareOrdinal(src, at, ContentMark, 0, ContentMark.Length) == 0);
+            bool whole = !sky && !content && string.CompareOrdinal(src, at, Main, 0, Main.Length) == 0;
+            bool over = !sky && !content && !whole && string.CompareOrdinal(src, at, Override, 0, Override.Length) == 0;
+            if (!sky && !content && !whole && !over && string.CompareOrdinal(src, at, Begin, 0, Begin.Length) != 0)
             {
                 if (string.CompareOrdinal(src, at, Skip, 0, Skip.Length) == 0)
                 {
@@ -109,8 +119,9 @@ internal static unsafe class VanillaShader
                 at = src.IndexOf(Marker, at + Marker.Length, StringComparison.Ordinal);
                 continue;
             }
-            int nameAt = at + (contentVs ? ContentVsMark.Length : content ? ContentMark.Length : whole ? Main.Length
-                             : over ? Override.Length : Begin.Length);
+            int nameAt = at + (skyVs ? SkyVsMark.Length : sky ? SkyMark.Length
+                             : contentVs ? ContentVsMark.Length : content ? ContentMark.Length
+                             : whole ? Main.Length : over ? Override.Length : Begin.Length);
             int eol = src.IndexOf('\n', nameAt);
             int end = src.IndexOf(End, nameAt, StringComparison.Ordinal);
             if (eol < 0 || end < 0) break;
@@ -133,17 +144,19 @@ internal static unsafe class VanillaShader
             bool held = over && ask && !game && Programs.State.OverrideStub;
             string? stock = ask && !game && !held ? EngineText(resref, log) : null;
             string? body = stock == null ? null
+                         : sky ? CX.Alloy.ContentStage.SkyRegion(!skyVs, skyVs ? resref : partner,
+                                                                  skyVs ? partner : resref, log, what, seen, src[..at])
                          : content ? CX.Alloy.ContentStage.Region(!contentVs, contentVs ? resref : partner,
                                                                   contentVs ? partner : resref, log, what, seen, src[..at])
                          : whole ? MainText(stock, resref, log, what, seen, src[..at])
                          : over ? Adapted(resref, Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs), log, what)
                          : Validate(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs), stub, resref, log, what);
-            if (body != null && !content) body = GlDepth(body);
+            if (body != null && !content && !sky) body = GlDepth(body);
             if (body != null)
             {
                 seen.Add(resref);
                 sb.Append(body);
-                log?.Info($"{what}: {resref}.shd " + (content ? "translated as a content stage" : whole ? "run whole" : "spliced")
+                log?.Info($"{what}: {resref}.shd " + (sky ? "translated as a sky stage" : content ? "translated as a content stage" : whole ? "run whole" : "spliced")
                         + $" from the resource chain ({stock!.Length} chars)");
             }
             else
@@ -313,7 +326,9 @@ internal static unsafe class VanillaShader
                                                || src.Contains(Override, StringComparison.Ordinal)
                                                || src.Contains(Main, StringComparison.Ordinal)
                                                || src.Contains(ContentMark, StringComparison.Ordinal)
-                                               || src.Contains(ContentVsMark, StringComparison.Ordinal);
+                                               || src.Contains(ContentVsMark, StringComparison.Ordinal)
+                                               || src.Contains(SkyMark, StringComparison.Ordinal)
+                                               || src.Contains(SkyVsMark, StringComparison.Ordinal);
 
     /// <summary>Resolve the file's own <c>#include</c> lines against the resource chain, once each. An include
     /// is followed when the chain answers for it and dropped when it does not: a CONTENT file exists to compose

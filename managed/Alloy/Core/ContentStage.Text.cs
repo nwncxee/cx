@@ -121,7 +121,8 @@ internal static partial class ContentStage
     /// names a supplied one. A brace counter over comment-stripped lines keeps the scan out of function bodies, whose
     /// <c>in</c> parameters are not declarations. <paramref name="vsOut"/> is a fragment half's vertex half's varyings.</summary>
     private static string Declarations(string text, bool fragment, HashSet<string> supplied, HashSet<string>? vsOut,
-                                       HashSet<string> own, List<Param> ps, List<string> macros, Result r)
+                                       HashSet<string> own, List<Param> ps, List<string> macros, Result r,
+                                       bool sky = false, bool mainOut = false, HashSet<int>? skyLanes = null)
     {
         var sb = new StringBuilder(text.Length + 1024);
         var zeroed = new List<string>();
@@ -137,10 +138,10 @@ internal static partial class ContentStage
                 {
                     var each = new StringBuilder();
                     foreach (string st in parts)
-                        each.Append((Kept(st, own) ? null : Rewrite(st, st, fragment, supplied, vsOut, ps, macros, zeroed, r)) ?? st).Append('\n');
+                        each.Append((Kept(st, own) ? null : Rewrite(st, st, fragment, supplied, vsOut, ps, macros, zeroed, r, sky, mainOut, skyLanes)) ?? st).Append('\n');
                     rewritten = each.ToString(0, each.Length - 1);
                 }
-                else rewritten = Kept(code, own) ? null : Rewrite(code, line, fragment, supplied, vsOut, ps, macros, zeroed, r);
+                else rewritten = Kept(code, own) ? null : Rewrite(code, line, fragment, supplied, vsOut, ps, macros, zeroed, r, sky, mainOut, skyLanes);
                 if (r.Refused != null) return text;
                 if (rewritten != null) { sb.Append(rewritten).Append('\n'); depth += Braces(code); continue; }
             }
@@ -200,14 +201,15 @@ internal static partial class ContentStage
 
     /// <summary>One file-scope line: its replacement, or null to keep it as written.</summary>
     private static string? Rewrite(string code, string line, bool fragment, HashSet<string> supplied, HashSet<string>? vsOut,
-                                   List<Param> ps, List<string> macros, List<string> zeroed, Result r)
+                                   List<Param> ps, List<string> macros, List<string> zeroed, Result r,
+                                   bool sky = false, bool mainOut = false, HashSet<int>? skyLanes = null)
     {
         Match m;
         if ((m = UniformDecl.Match(code)).Success)
         {
             var sb = new StringBuilder();
             foreach ((string name, string? arr, string? init) in Items(m.Groups[2].Value))
-                sb.Append(Uniform(m.Groups[1].Value, name, arr, init, supplied, ps, macros, r));
+                sb.Append(Uniform(m.Groups[1].Value, name, arr, init, supplied, ps, macros, r, sky, skyLanes));
             return sb.ToString();
         }
         bool input = (m = InputDecl.Match(code)).Success && (fragment || m.Groups[1].Value != "varying");
@@ -220,7 +222,7 @@ internal static partial class ContentStage
         {
             if (type != "vec4" || items.Count != 1) { r.Refused = $"declares a {type} fragment output ({m.Groups[3].Value.Trim()})"; return null; }
             macros.Add(items[0].Name);
-            return $"#define {items[0].Name} FragmentColor";
+            return $"#define {items[0].Name} {(sky && mainOut ? VanillaShader.MainOut : "FragmentColor")}";
         }
         if (output)
         {
@@ -252,7 +254,7 @@ internal static partial class ContentStage
     /// the default for a material that states nothing; a sampler is unit 0 or the probe, as an unset engine sampler
     /// is; anything else is its initialiser, because the engine has no upload that fits it.</summary>
     private static string Uniform(string type, string name, string? arr, string? init, HashSet<string> supplied,
-                                  List<Param> ps, List<string> macros, Result r)
+                                  List<Param> ps, List<string> macros, Result r, bool sky = false, HashSet<int>? skyLanes = null)
     {
         if (supplied.Contains(name)) return "";
         if (FedByName.IsMatch(name)) return $"uniform {type} {name}{arr}" + (init != null ? $" = {init}" : "") + ";\n";
@@ -276,22 +278,26 @@ internal static partial class ContentStage
             r.Notes.Add($"declares the {type} {name}, which the engine's .mtr upload (1 or 4 components) never fits -- held at its default");
             return $"#define {name} {fallback}\n";
         }
+        int maxLanes = sky ? SkyMaxLanes : MaxLanes;
         int lane = ps.FindIndex(p => p.Name == name);
         if (lane >= 0) lane = ps[lane].Lane;
-        else if (ps.Count >= MaxLanes)
+        else if (ps.Count >= maxLanes)
         {
-            r.Notes.Add($"declares more than {MaxLanes} parameters -- {name} is held at its default");
+            r.Notes.Add($"declares more than {maxLanes} parameters -- {name} is held at its default");
             return $"#define {name} {fallback}\n";
         }
         else { lane = ps.Count; ps.Add(new Param(name, kind.Value, lane)); }
+        skyLanes?.Add(lane);
+        string pExpr = sky ? $"cxSkyP{lane}" : $"CxCp({lane})";
+        string onExpr = sky ? $"(cxSkyOn{lane} != 0)" : $"CxCpOn({lane})";
         string value = kind switch
         {
-            ParamKind.Float => $"CxCp({lane}).x",
-            ParamKind.Int => $"int(CxCp({lane}).x)",
-            ParamKind.Bool => $"(CxCp({lane}).x != 0.0)",
-            _ => $"CxCp({lane})",
+            ParamKind.Float => $"{pExpr}.x",
+            ParamKind.Int => $"int({pExpr}.x)",
+            ParamKind.Bool => $"({pExpr}.x != 0.0)",
+            _ => pExpr,
         };
-        return $"#define {name} (CxCpOn({lane}) ? {value} : {fallback})\n";
+        return $"#define {name} ({onExpr} ? {value} : {fallback})\n";
     }
 
     /// <summary>The comma-separated declarators of one declaration: name, array suffix and initialiser. The split is at

@@ -6,13 +6,13 @@
 // and may read the images its #pragma cx_ lines declare (docs/shader-overrides.md, "Native stages").
 #version 460 core
 in vec2 vUV;
-flat in float vAlpha;
 in vec3 vWorld;
 layout(location = 0) out vec4 frag;
 #include "cx_featdecl.glsl"
 #include "cx_fogdecl.glsl"
 #include "cx_fogmix.glsl"
 #include "cx_oitout.glsl"
+#include "cx_pass.glsl"
 uniform sampler2D uTex;          // material texture 0
 uniform vec3 uTint;              // #222: white, or the scene's fog colour for the skyfade gob
 uniform float uSkyFog;           // the horizon band (see cx_owned_f.glsl); 0 = no band

@@ -47,15 +47,18 @@ public sealed unsafe partial class AlloyRenderer
         public VkOpaque[] Opaques = [];
         /// <summary>Declares the <c>CxEngine</c> block, so a bind needs the frame's copy staged.</summary>
         public bool ReadsEngine;
+        /// <summary>Declares the <c>CxPass</c> block, so a sky bind stages and binds the pass block.</summary>
+        public bool ReadsPass;
         /// <summary>Still declares <c>uTex</c> as a bound sampler, so its batches take the diffuse the issue loop
         /// binds. False once the bindless rewrite reached it: the diffuse then rides the record, per draw.</summary>
         public bool TexBound;
         public LitLoc L;
         public FeatLoc F;
         public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1;
-        /// <summary>The sky wrapper's two: the engine's inverse view (its translation column alone) and the
-        /// constant colour a content stage reads instead of the record's alpha. -1 on every other program.</summary>
-        public int ViewInv = -1, Global = -1;
+        /// <summary>The sky wrapper's terms: inverse view, globalColor, unit mask, noise bound, and <c>.mtr</c> param lanes.</summary>
+        public int ViewInv = -1, Global = -1, SkyTexMask = -1, SkyNoiseBound = -1;
+        public ContentStage.Param[] SkyParams = [];
+        public (int Val, int On)[] SkyParamLocs = [];
         public readonly Dictionary<long, PipelineId> Pipes = new();
         /// <summary>The native stages it is built from (-1: none), its declarations that are their images, and where
         /// their frame uniforms sit (<see cref="VkStageAttach"/>).</summary>
@@ -413,6 +416,7 @@ public sealed unsafe partial class AlloyRenderer
         var p = new VkProg { Lit = lit, Label = label, Opaques = t.Opaques.ToArray(), Refl = t.Fs.Contains("oReflN", StringComparison.Ordinal),
                           React = t.Fs.Contains("fragReact", StringComparison.Ordinal) };
         p.ReadsEngine = Array.Exists(p.Opaques, o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine);
+        p.ReadsPass = Array.Exists(p.Opaques, o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Pass);
         p.TexBound = Array.Exists(p.Opaques, o => o.Set == 0 && o.Name == "uTex");
         p.Vs = vk.CreateShader(ShaderStage.Vertex, vs, $"vk {label} vs");
         p.Fs = vk.CreateShader(ShaderStage.Fragment, fs, $"vk {label} fs");
@@ -428,10 +432,24 @@ public sealed unsafe partial class AlloyRenderer
                 p.Tint = LooseBlock.Loc("uTint");
                 p.SkyFog = LooseBlock.Loc("uSkyFog"); p.Oit = LooseBlock.Loc("uOit"); p.OitDim = LooseBlock.Loc("uOitDim");
                 p.ViewInv = LooseBlock.Loc("uViewInv"); p.Global = LooseBlock.Loc("globalColor");
+                p.SkyTexMask = LooseBlock.Loc("uSkyTexMask"); p.SkyNoiseBound = LooseBlock.Loc("uSkyNoiseBound");
                 p.F = Programs.FeatLocs();
             }
         });
         return p;
+    }
+
+    /// <summary>Resolve a sky program's <c>cxSkyP{lane}</c> / <c>cxSkyOn{lane}</c> loose block locations once.</summary>
+    private static void VkAttachSkyParams(VkProg p, ContentStage.Param[] ps)
+    {
+        p.SkyParams = ps;
+        p.SkyParamLocs = ps.Length == 0 ? [] : new (int Val, int On)[ps.Length];
+        if (ps.Length == 0) return;
+        LooseBlock.Resolve(p.Names, () =>
+        {
+            for (int k = 0; k < ps.Length; k++)
+                p.SkyParamLocs[k] = (LooseBlock.Loc($"cxSkyP{ps[k].Lane}"), LooseBlock.Loc($"cxSkyOn{ps[k].Lane}"));
+        });
     }
 
     /// <summary>One program's bind: its loose block refilled, staged into the frame's arena -- or, byte for byte what
@@ -759,9 +777,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <see cref="FrameSnapshot.Noise"/> for <c>texUnitNoise</c>, else the stand-in of its type.</summary>
     private static ImageBinding VkSampled(in VkOpaque o, VkColourState s, int tex, ReadOnlySpan<int> extra = default)
     {
-        if (o.Name.Length == "texUnit1".Length && o.Name.StartsWith("texUnit", StringComparison.Ordinal)
-            && o.Name[7] - '1' is var u && (uint)u < (uint)extra.Length && extra[u] != 0 && !VkTextures.Image(extra[u]).IsNull)
-            return new ImageBinding(o.Binding, VkTextures.Image(extra[u]), VkTextures.SamplerId(extra[u]));
+        if (o.Name.StartsWith("texUnit", StringComparison.Ordinal)
+            && int.TryParse(o.Name.AsSpan(7), out int unit)
+            && (uint)(unit - 1) < (uint)extra.Length && extra[unit - 1] != 0 && !VkTextures.Image(extra[unit - 1]).IsNull)
+            return new ImageBinding(o.Binding, VkTextures.Image(extra[unit - 1]), VkTextures.SamplerId(extra[unit - 1]));
         if (o.Name == "texUnitNoise")
         {
             int noise = FrameSnapshot.Noise;

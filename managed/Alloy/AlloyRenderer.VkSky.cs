@@ -38,8 +38,8 @@ public sealed unsafe partial class AlloyRenderer
     /// write off as GL's is, at window depth 1. False (logged) only when the device refused the recording.</summary>
     /// <param name="depthStore">Whether anything after this pass reads the depth it drew against.</param>
     private static bool VkRecordSky(VkBackend vk, CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport,
-                                    ExtenderLog log, ImageId into = default, int layer = 0, ImageId depth = default,
-                                    StoreOp depthStore = StoreOp.Store)
+                                    float near, float far, ExtenderLog log, ImageId into = default, int layer = 0,
+                                    ImageId depth = default, StoreOp depthStore = StoreOp.Store)
     {
         if (_vkSky.Dev != vk) _vkSky = new VkSkyState { Dev = vk };
         VkSkyState k = _vkSky;
@@ -66,7 +66,7 @@ public sealed unsafe partial class AlloyRenderer
             int fmt = _skFmt[i];
             if (p == null || (uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { k.SatOut++; continue; }
             PipelineId id = VkSkyPipeline(p, fmt, 1 + Math.Min(_skSrc[i], 7) * 8 + Math.Min(_skDst[i], 7), _capturing);
-            if (id.IsNull || !VkBindSky(side, p, i, vp, viewport, s.Slots)) { k.SatOut++; continue; }
+            if (id.IsNull || !VkBindSky(side, p, i, vp, viewport, near, far, s.Slots)) { k.SatOut++; continue; }
             if (id != pipe) { side.SetPipeline(id); pipe = id; }
             if (fmt != fmtBound) { side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)fmt)); fmtBound = fmt; }
             int slot = _skyFirst + i;
@@ -99,23 +99,28 @@ public sealed unsafe partial class AlloyRenderer
     /// dome then sits the frame out exactly as GL's refusal does. A refused native program stands its stage down.</summary>
     private static VkProg? VkSkyHosted(VkSkyState k, uint prog, ExtenderLog log)
     {
-        if (!SkyStage.Hosted(prog, out string resref, out bool native, out int stage)) return null;
-        string key = native ? StageResources.Prefix + resref : resref;
+        if (!SkyStage.Hosted(prog, out string vs, out string fs, out bool natVs, out bool natFs, out int stageVs, out int stageFs))
+            return null;
+        string key = $"{(natVs ? StageResources.Prefix : "")}{vs}/{(natFs ? StageResources.Prefix : "")}{fs}";
         if (k.Hosted.TryGetValue(key, out VkProg? hit)) return hit;
         VkProg? p = null;
-        if (native && StageResources.Live(stage) && VkPrograms.SkyNativeText(resref, stage, log) is { } nt && _vkSky.Dev is { } nd)
+        if (VkPrograms.SkyText(vs, fs, natVs, natFs, stageVs, stageFs, log, out ContentStage.Param[] skyParams) is { } t && _vkSky.Dev is { } dev)
         {
-            p = VkBuild(nd, nt, $"sky {key}", lit: false, log);
-            if (p != null) VkStageAttach(p, stage, -1);
-            else StageResources.Fail(stage, "its Vulkan sky program did not build (logged above)", log);
-            log.Always(p != null ? $"AlloyRenderer: the Vulkan sky hosts {key} -- the native stage, its images and passes on Vulkan"
-                                 : $"AlloyRenderer: the Vulkan sky program for {key} did not build -- the dome sits out until the sky replants {resref}");
-        }
-        else if (!native && VkPrograms.SkyText(resref, log) is { } t && _vkSky.Dev is { } dev)
-        {
-            p = VkBuild(dev, t, $"sky {resref}", lit: false, log);
-            log.Always(p != null ? $"AlloyRenderer: the Vulkan sky hosts {resref} -- the dome draws the content's own stage"
-                                 : $"AlloyRenderer: the Vulkan sky program for {resref} did not build (logged above) -- the dome is NOT DRAWN");
+            p = VkBuild(dev, t, $"sky {key}", lit: false, log);
+            if (p != null)
+            {
+                VkAttachSkyParams(p, skyParams);
+                int sa = natVs && stageVs >= 0 ? stageVs : (natFs ? stageFs : -1);
+                int sb = natVs && stageVs >= 0 && natFs && stageFs >= 0 ? stageFs : -1;
+                if (sa >= 0) VkStageAttach(p, sa, sb);
+            }
+            else
+            {
+                if (natVs && stageVs >= 0) StageResources.Fail(stageVs, "its Vulkan sky program did not build (logged above)", log);
+                if (natFs && stageFs >= 0) StageResources.Fail(stageFs, "its Vulkan sky program did not build (logged above)", log);
+            }
+            log.Always(p != null ? $"AlloyRenderer: the Vulkan sky hosts {key} -- {(natVs || natFs ? "the native stage, its images and passes on Vulkan" : "the dome draws the content's own stage")}"
+                                 : $"AlloyRenderer: the Vulkan sky program for {key} did not build (logged above) -- the dome is NOT DRAWN");
         }
         k.Hosted[key] = p;
         return p;
@@ -158,7 +163,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>One dome's bind: the per-pass terms the stage's own uniforms carry and the per-draw ones its
     /// <c>Draw</c> does, captured into the program's loose block, then the bind set with the material's engine
     /// textures on their units. False (logged) when the frame's uniform arena is full.</summary>
-    private static bool VkBindSky(CommandList side, VkProg p, int i, in Matrix4x4 vp, int* viewport, BufferId slots)
+    private static bool VkBindSky(CommandList side, VkProg p, int i, in Matrix4x4 vp, int* viewport, float near, float far, BufferId slots)
     {
         VkColourState s = _vkc;
         Array.Clear(p.Block);
@@ -173,14 +178,37 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(p.Global, [t.X, t.Y, t.Z, _skAlpha[i]]);
             // stock's sky reads the inverse view's translation column alone, so the eye position is the whole of it
             LooseBlock.Set(p.ViewInv, Matrix4x4.CreateTranslation(_eyePos));
+            LooseBlock.Set(p.SkyTexMask, _skTexMask[i]);
+            LooseBlock.Set(p.SkyNoiseBound, FrameSnapshot.Noise != 0 ? 1 : 0);
+            if (p.SkyParams.Length > 0)
+            {
+                int count = Math.Min(p.SkyParams.Length, ContentStage.SkyMaxLanes);
+                Span<ContentTable.PoolEntry> on = stackalloc ContentTable.PoolEntry[1];
+                Span<Vector4> lanes = stackalloc Vector4[count];
+                on.Clear();
+                lanes.Clear();
+                ContentRows.Fill(on, lanes, _skMtr[i], p.SkyParams.AsSpan(0, count), Seam.MaterialParams.ContentOverrides(_skObj[i]));
+                for (int k = 0; k < count; k++)
+                {
+                    bool set = (ContentTable.MaskWord(on, k) & ContentTable.MaskBit(k)) != 0;
+                    LooseBlock.Set(p.SkyParamLocs[k].On, set ? 1 : 0);
+                    LooseBlock.Set(p.SkyParamLocs[k].Val, lanes[k]);
+                }
+            }
             UploadFeatureTerms(p.F, viewport);
             VkStageFrame(p);
         }
         finally { LooseBlock.EndCapture(); }
+        int pass = -1;
+        if (p.ReadsPass)
+        {
+            StagePass(viewport, near, far);
+            pass = VkArenaPass();
+        }
         int loose = VkArena(p.Block);
-        if (loose < 0 || (p.ReadsEngine && VkEngine() < 0)) return false;
+        if (loose < 0 || (p.ReadsPass && pass < 0) || (p.ReadsEngine && VkEngine() < 0)) return false;
         Span<int> tex = _skTex[i];
-        VkBindSet(side, p, s, loose, -1, slots, tex[0], tex[1..]);
+        VkBindSet(side, p, s, loose, pass, slots, tex[0], tex[1..]);
         return true;
     }
 }

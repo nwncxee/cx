@@ -124,7 +124,10 @@ DROPPED = {"inc_common", "inc_uniforms", "inc_target", "inc_lighting", "inc_mate
            "inc_transform", "inc_envmap", "inc_random", "inc_tonemap", "inc_debug", "inc_displacement",
            "inc_framebuffer"}
 MAX_LANES = 1024
-PRE_FN, POST_FN, VERTEX_FN = "CxContentMain", "CxContentPost", "CxContentVertexMain"
+SKY_MAX_LANES = 64
+PRE_FN, POST_FN, SKY_MAIN_FN, VERTEX_FN = "CxContentMain", "CxContentPost", "CxVanMain", "CxContentVertexMain"
+MAIN_OUT = "CxVanOut"
+DECLARES_MAIN_OUT = re.compile(r"^[ \t]*vec4[ \t]+" + MAIN_OUT + r"[ \t]*;", re.M)
 MAIN_FN = re.compile(r"\bvoid\s+main\s*\(\s*(?:void)?\s*\)")
 DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*(?:version|extension)\b[^\n]*", re.M)
 COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
@@ -308,7 +311,7 @@ def strip_line(line, block):
     return "".join(out)
 
 
-def uniform(typ, name, arr, init, supplied, ps, macros, r):
+def uniform(typ, name, arr, init, supplied, ps, macros, r, sky=False, sky_lanes=None):
     if name in supplied:
         return ""
     if FED_BY_NAME.match(name):
@@ -329,24 +332,29 @@ def uniform(typ, name, arr, init, supplied, ps, macros, r):
     if kind is None:
         r.notes.append(f"declares the {typ} {name}, which the engine's .mtr upload (1 or 4 components) never fits -- held at its default")
         return f"#define {name} {fallback}\n"
+    max_lanes = SKY_MAX_LANES if sky else MAX_LANES
     have = [p for p in ps if p[0] == name]
     if have:
         lane = have[0][2]
-    elif len(ps) >= MAX_LANES:
-        r.notes.append(f"declares more than {MAX_LANES} parameters -- {name} is held at its default")
+    elif len(ps) >= max_lanes:
+        r.notes.append(f"declares more than {max_lanes} parameters -- {name} is held at its default")
         return f"#define {name} {fallback}\n"
     else:
         lane = len(ps)
         ps.append((name, kind, lane))
-    value = {"Float": f"CxCp({lane}).x", "Int": f"int(CxCp({lane}).x)",
-             "Bool": f"(CxCp({lane}).x != 0.0)", "Vec4": f"CxCp({lane})"}[kind]
-    return f"#define {name} (CxCpOn({lane}) ? {value} : {fallback})\n"
+    if sky_lanes is not None:
+        sky_lanes.add(lane)
+    p_expr = f"cxSkyP{lane}" if sky else f"CxCp({lane})"
+    on_expr = f"(cxSkyOn{lane} != 0)" if sky else f"CxCpOn({lane})"
+    value = {"Float": f"{p_expr}.x", "Int": f"int({p_expr}.x)",
+             "Bool": f"({p_expr}.x != 0.0)", "Vec4": p_expr}[kind]
+    return f"#define {name} ({on_expr} ? {value} : {fallback})\n"
 
 
-def rewrite(code, line, fragment, supplied, vs_out, ps, macros, zeroed, r):
+def rewrite(code, line, fragment, supplied, vs_out, ps, macros, zeroed, r, sky=False, main_out=False, sky_lanes=None):
     m = UNIFORM_DECL.match(code)
     if m:
-        return "".join(uniform(m.group(1), n, a, i, supplied, ps, macros, r) for n, a, i in items(m.group(2)))
+        return "".join(uniform(m.group(1), n, a, i, supplied, ps, macros, r, sky, sky_lanes) for n, a, i in items(m.group(2)))
     m = INPUT_DECL.match(code)
     inp = bool(m) and (fragment or m.group(1) != "varying")
     if not inp and not m:
@@ -362,7 +370,7 @@ def rewrite(code, line, fragment, supplied, vs_out, ps, macros, zeroed, r):
             r.refused = f"declares a {typ} fragment output ({m.group(3).strip()})"
             return None
         macros.append(decls[0][0])
-        return f"#define {decls[0][0]} FragmentColor"
+        return f"#define {decls[0][0]} {MAIN_OUT if (sky and main_out) else 'FragmentColor'}"
     if out:
         keep = [d for d in decls if d[0] not in supplied]
         r.outputs.update(d[0] for d in keep)
@@ -409,7 +417,7 @@ def line_statements(code):
     return [p + ";" for p in parts] if len(parts) >= 2 else None
 
 
-def declarations(text, fragment, supplied, vs_out, ps, macros, r, own=frozenset()):
+def declarations(text, fragment, supplied, vs_out, ps, macros, r, own=frozenset(), sky=False, main_out=False, sky_lanes=None):
     out, zeroed, depth, block = [], [], 0, [False]
     for line in text.split("\n"):
         code = strip_line(line, block)
@@ -417,10 +425,10 @@ def declarations(text, fragment, supplied, vs_out, ps, macros, r, own=frozenset(
         if depth == 0 and not code.lstrip().startswith("#"):
             parts = line_statements(code)
             if parts:
-                new = "\n".join((None if kept(st, own) else rewrite(st, st, fragment, supplied, vs_out, ps, macros, zeroed, r)) or st
+                new = "\n".join((None if kept(st, own) else rewrite(st, st, fragment, supplied, vs_out, ps, macros, zeroed, r, sky, main_out, sky_lanes)) or st
                                 for st in parts)
             else:
-                new = None if kept(code, own) else rewrite(code, line, fragment, supplied, vs_out, ps, macros, zeroed, r)
+                new = None if kept(code, own) else rewrite(code, line, fragment, supplied, vs_out, ps, macros, zeroed, r, sky, main_out, sky_lanes)
             if r.refused:
                 return text
             if new is not None:
@@ -500,10 +508,10 @@ SHADOW_DECL = re.compile(r"(?:\b" + SHADOW_TYPES + r"\s+|,\s*)" + SHADOWED + r"\
 DECL_STATEMENT = re.compile(r"^\s*(?:(?:const|highp|mediump|lowp)\s+)*" + SHADOW_TYPES + r"\s+\w")
 
 
-def to_working_colour(text):
-    """Mirrors ContentStage.ToWorkingColour: the fragment output written to the global FragmentColor, the stage's own
-    local or parameter of that name renamed first."""
-    return FRAG_OUT.sub(SHADOWED, unshadow(text))
+def to_working_colour(text, target=None):
+    """Mirrors ContentStage.ToWorkingColour: the fragment output written to target (or global FragmentColor),
+    the stage's own local or parameter of that name renamed first."""
+    return FRAG_OUT.sub(target or SHADOWED, unshadow(text))
 
 
 def unshadow(text):
@@ -768,7 +776,7 @@ OWN_PREFIX = "CxConOwn_"
 
 
 def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_text, ahead="", build=(8193, 37), vertex=None,
-              partner=""):
+              partner="", sky=False):
     r = Result()
     stage = chain(resref)
     if stage is None:
@@ -779,7 +787,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         r.refused = missing
         return r
     text = DIRECTIVE.sub("", text)
-    cx = defined_cx(env + "\n" + vanilla_defs)
+    cx = defined_cx(env + "\n" + (vanilla_defs if vanilla_defs else ahead))
     if fragment:
         text = alloy_branch(text, cx)
     if not MAIN_FN.search(text):
@@ -803,21 +811,23 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
             if o in supplied:
                 supplied.discard(o)
                 undef.append(o)
-    text = MAIN_FN.sub(f"void {PRE_FN if fragment else VERTEX_FN}()", text)
+    main_out = fragment and sky and bool(DECLARES_MAIN_OUT.search(ahead))
+    text = MAIN_FN.sub(f"void {(SKY_MAIN_FN if sky else PRE_FN) if fragment else VERTEX_FN}()", text)
     if fragment:
-        text = to_working_colour(text)
+        text = to_working_colour(text, MAIN_OUT if main_out else None)
     text = PLT_DECL.sub("", text)
     text = indexed(text, PLT_OPEN, "CxPltScheme(vDraw, " if fragment else "CxPltScheme(cxConDraw, ")
     text = BONES_DECL.sub("", text)
     text = indexed(text, BONES_OPEN, "CxConBoneAt(")
     ps = list(vertex.params) if vertex is not None else []
     macros = []
+    sky_lanes = set() if sky else None
     text = declarations(text, fragment, supplied, vertex.outputs if vertex is not None else None, ps, macros, r,
-                        own_names(resref, stage, partner, chain))
+                        own_names(resref, stage, partner, chain), sky, main_out, sky_lanes)
     if r.refused:
         return r
     r.params = ps
-    if fragment:
+    if fragment and not sky:
         text = split_main(text, r)
         if r.refused:
             return r
@@ -829,15 +839,16 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
     fns = list(dict.fromkeys(FN_DEF.findall(COMMENTS.sub(" ", text))))
     env_defs = list(dict.fromkeys(OWN_DEFINE.findall(env)))
     und = lambda names: "".join(f"#undef {n}\n" for n in names)
+    sky_uniforms = "".join(f"uniform vec4 cxSkyP{l};\nuniform int cxSkyOn{l};\n" for l in sorted(sky_lanes)) if sky_lanes else ""
     host = ((f"// ---- content stage {resref}\n" if fragment else f"// ---- content vertex stage {resref}\n")
             + f"#define BUILD_VERSION {build[0]}\n#define BUILD_REVISION {build[1]}\n"
             + "".join(f"#define CX_CON_HAS_{f}\n" for f in fns)
-            + env + ("" if env.endswith("\n") else "\n")
+            + env + ("" if env.endswith("\n") else "\n") + sky_uniforms
             + und(own + undef) + text + "\n"
-            + (fragment_wrapper(r) if fragment else VERTEX_WRAPPER)
+            + ("" if (fragment and sky) else fragment_wrapper(r) if fragment else VERTEX_WRAPPER)
             + und(own) + und(env_defs + macros + [f"CX_CON_HAS_{f}" for f in fns])
             + "#undef BUILD_VERSION\n#undef BUILD_REVISION\n")
-    if fragment:
+    if fragment and not sky:
         host += (vanilla_defs + ("" if vanilla_defs.endswith("\n") else "\n")
                  + "#define CX_CONTENT_PROGRAM 1\n" + ("#define CX_CONTENT_POST 1\n" if r.post else "")
                  + ("#define CX_CONTENT_ALPHA_POST 1\n" if r.alpha_post else "")
@@ -960,6 +971,21 @@ FIXTURE = {
                        "#elif LIGHTING == 1\n    FragmentColor.a = 1.0;\n#endif\n"
                        "#ifdef CX_ALLOY\n    FragmentColor.a = clamp(FragmentColor.a, 0.0, 1.0);\n#else\n    FragmentColor.rgb *= 2.0;\n#endif\n"
                        "    gl_FragColor = FragmentColor;\n}\n"),
+    "cx_fixskyinc": ('#ifndef FIX_SKY_INC\n#define FIX_SKY_INC\n'
+                     'vec3 FixSkySun() { return max(dot(lightAreaDiffuseDirection, vec3(0.0, 0.0, 1.0)), 0.0) * lightAreaDiffuse + lightAreaAmbient; }\n'
+                     '#endif\n'),
+    "cx_fixskyv": ('#define SHADER_TYPE 1\n#include "inc_standard"\nuniform float fSkyScale = 1.5;\n'
+                   'varying mediump vec3 vSkyDir;\nvoid main()\n{\n'
+                   '    TransformMainCoordinates();\n    vSkyDir = normalize(vPos.xyz) * fSkyScale;\n}\n'),
+    "cx_fixskyf": ('#define SHADER_TYPE 2\n#define NO_TEXTURE 1\n#include "inc_standard"\n#include "inc_fog"\n'
+                   '#include "cx_fixskyinc"\nuniform float fSkyScale = 1.5;\nuniform vec4 vSkyTint = vec4(0.2, 0.4, 0.8, 1.0);\n'
+                   'uniform sampler2D texUnit10;\nuniform sampler2D texUnitNoise;\nvarying mediump vec3 vSkyDir;\n'
+                   'out vec4 outSkyCol;\nvoid main()\n{\n    FragmentColor = COLOR_WHITE;\n    SetupStandardShaderInputs();\n'
+                   '    vec3 dir = normalize(vSkyDir);\n    vec3 col = FixSkySun() * vSkyTint.rgb * fSkyScale;\n'
+                   '    if (texture0Bound == 1) col *= texture2D(texUnit0, vTexCoords.xy).rgb;\n'
+                   '    if (texture10Bound == 1) col += texture2D(texUnit10, dir.xy).rgb;\n'
+                   '    if (texNoiseBound == 1) col *= 0.9 + 0.1 * texture2D(texUnitNoise, dir.xy).r;\n'
+                   '    FragmentColor = vec4(col, 1.0);\n    ApplyStandardShader();\n    outSkyCol = FragmentColor;\n}\n'),
 }
 # Content inc_target copies, each with the inc_standard it runs under and the entry points Alloy's adapter must call, in
 # order: the engine's own on the working colour (a comment naming the split must not pick it), and the split pair, with
@@ -1000,7 +1026,7 @@ STOCK_FS = ('#define SHADER_TYPE 2\n#define NORMAL_MAP 1\n#include "inc_standard
             "    gl_FragColor = FragmentColor;\n}\n")
 
 
-def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs):
+def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=None, std_sky_fs=None, sky_fs=None):
     """The fixture's facts, hand-written: the oracle is this text, not the translation."""
     bad = []
     vs = translate("cx_fixvs", False, FIXTURE.get, env_vs, "", "", std_vs, lit_vs)
@@ -1166,4 +1192,20 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs):
     unbalanced = "void main()\n{\n    vec4 FragmentColor = vec4(1.0);\n    gl_FragColor = FragmentColor;\n}\n}\n"
     if unshadow(unbalanced) != unbalanced:
         bad.append("a stage whose braces do not balance is rewritten")
+    if env_sky_fs is not None and std_sky_fs is not None and sky_fs is not None:
+        sky_ahead = sky_fs.split("// $VANILLA-MAIN", 1)[0]
+        sky_v = translate("cx_fixskyv", False, FIXTURE.get, env_vs, "", "", std_vs, lit_vs, partner="cx_fixskyf", sky=True)
+        sky_f = translate("cx_fixskyf", True, FIXTURE.get, env_sky_fs, "", "", std_sky_fs, sky_ahead,
+                          vertex=sky_v if not sky_v.refused else None, partner="cx_fixskyv", sky=True)
+        if sky_v.refused or sky_f.refused:
+            bad.append(f"the sky fixture pair was refused: {sky_v.refused or sky_f.refused}")
+        else:
+            if sky_v.params != [("fSkyScale", "Float", 0)] or sky_f.params != [("fSkyScale", "Float", 0), ("vSkyTint", "Vec4", 1)]:
+                bad.append(f"sky lanes do not share fSkyScale / append vSkyTint ({sky_f.params})")
+            if sky_v.outputs != {"vSkyDir"} or "out mediump vec3 vSkyDir;" not in sky_v.host or "in vec3 vSkyDir;" not in sky_f.host:
+                bad.append("sky custom varying vSkyDir did not cross from VS to FS")
+            if ("void CxVanMain()" not in sky_f.host or "#define outSkyCol CxVanOut" not in sky_f.host
+                    or "uniform vec4 cxSkyP0;" not in sky_f.host or "uniform int cxSkyOn1;" not in sky_f.host
+                    or "CxContentBody" in sky_f.host or "CxHostSurface" in sky_f.host):
+                bad.append("sky FS translation did not use CxVanMain/CxVanOut or cxSkyP/On loose uniforms, or emitted content wrappers")
     return bad

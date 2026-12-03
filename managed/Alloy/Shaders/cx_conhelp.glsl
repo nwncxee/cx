@@ -9,12 +9,16 @@ mat4 CxConView(vec3 t) { return mat4(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0
 mat4 CxConTexMat(vec2 cs) { return mat4(cs.x, cs.y, 0.0, 0.0, -cs.y, cs.x, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0); }
 
 #ifndef CX_CON_HAS_ApplyColorSpace
+#ifndef CX_STAGEENV_LIB
 float ApplyColorSpace(float c) { return ApplyColorSpace(vec3(c)).x; }
 vec4 ApplyColorSpace(vec4 c) { return vec4(ApplyColorSpace(c.rgb), c.a); }
 #endif
+#endif
 #ifndef CX_CON_HAS_RevertColorSpace
+#ifndef CX_STAGEENV_LIB
 float RevertColorSpace(float c) { return RevertColorSpace(vec3(c)).x; }
 vec4 RevertColorSpace(vec4 c) { return vec4(RevertColorSpace(c.rgb), c.a); }
+#endif
 #endif
 #ifndef CX_CON_HAS_ColorToBrightness
 float ColorToBrightness(vec3 c) { return max(c.r, max(c.g, c.b)); }

@@ -530,8 +530,11 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The material's texture objects on units 0..<see cref="MaxEngTex"/>-1: what a stock fragment
     /// stage declares before the maps an unlit sky cannot use. Unit 0 always, the rest only for a hosted
     /// stage -- and the ENGINE's own objects there, never an owned copy (see <see cref="SkyStage"/>).</summary>
-    internal const int MaxEngTex = 4;
+    internal const int MaxEngTex = 11;
     private static readonly SkyTexUnits[] _skTex = new SkyTexUnits[MaxSkyDraws];
+    private static readonly int[] _skTexMask = new int[MaxSkyDraws];
+    private static readonly MtrDef?[] _skMtr = new MtrDef?[MaxSkyDraws];
+    private static readonly uint[] _skObj = new uint[MaxSkyDraws];
     private static int _skyFirst, _skyN;
     /// <summary>A sky dome is staged for this view: where none is, a far pixel is bare and the fog covers it.</summary>
     private static bool SkyDomeDrew => _skyN > 0;
