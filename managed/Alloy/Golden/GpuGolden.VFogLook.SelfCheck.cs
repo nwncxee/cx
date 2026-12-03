@@ -23,14 +23,17 @@ internal static partial class GpuGolden
         string stepFn = Function(vfogSum, "void CxVfStep(");
         string bankFn = Function(vfogMed, "float CxVfBank(");
         string skyFn = Function(vfogMed, "float CxVfWallSky(");
-        bool have = tintFn.Length > 0 && stepFn.Length > 0 && bankFn.Length > 0 && skyFn.Length > 0;
-        check.Expect(have, "vfog look: cx_vfog_cs, cx_vfogsum_cs and cx_vfogmed declare CxVfLampTint, CxVfStep, CxVfBank and CxVfWallSky");
+        string proxFn = Function(vfogMed, "float CxVfProx(");
+        bool have = tintFn.Length > 0 && stepFn.Length > 0 && bankFn.Length > 0 && skyFn.Length > 0 && proxFn.Length > 0;
+        check.Expect(have, "vfog look: cx_vfog_cs, cx_vfogsum_cs and cx_vfogmed declare CxVfLampTint, CxVfStep, CxVfBank, CxVfWallSky and CxVfProx");
         if (!have) return;
 
         string src = Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(6, 4)
             + "const vec3 uVfOrigin = vec3(0.0, 0.0, 10.0);\n"
             + "const float uVfTop = 15.0;\n"
-            + tintFn + stepFn + bankFn + skyFn
+            + "const vec3 uVfZ = vec3(1.0, 100.0, 4.605);\n"
+            + "const vec4 uVfMed = vec4(0.0, 0.2, 15.0, 60.0);\n"
+            + tintFn + stepFn + bankFn + skyFn + proxFn
             + """
               void main()
               {
@@ -56,10 +59,17 @@ internal static partial class GpuGolden
                       uOut[o + 2u] = s.b;
                       uOut[o + 3u] = t;
                   }
-                  else
+                  else if (mode < 2.5)
                   {
                       uOut[o] = CxVfWallSky(normalize(v));
                       uOut[o + 1u] = CxVfBank(vec3(0.0, 0.0, p0));
+                      uOut[o + 2u] = 0.0;
+                      uOut[o + 3u] = 0.0;
+                  }
+                  else
+                  {
+                      uOut[o] = CxVfProx(vec3(v.x, 0.0, 10.0), p0, p1);
+                      uOut[o + 1u] = 0.0;
                       uOut[o + 2u] = 0.0;
                       uOut[o + 3u] = 0.0;
                   }
@@ -69,7 +79,7 @@ internal static partial class GpuGolden
         PipelineId pipe = vk.CreateCompute(src, "golden vfog look");
         if (pipe.IsNull) { check.Expect(false, "vfog look: compute stage refused"); return; }
 
-        const int Cases = 10;
+        const int Cases = 12;
         float[] input =
         [
             // 0: neutral white -> identity
@@ -92,6 +102,10 @@ internal static partial class GpuGolden
             1f, 0f, 0f, 10f, 0f, 2f,
             // 9: elevated sky ray + high Z (28 m, 18 m above origin > 1.15 * 15) -> both 0
             1f, 0f, 0.38f, 28f, 0f, 2f,
+            // 10: CxVfProx near player (2 m from origin, 6 m from eye) -> 0 (dispersed)
+            2f, 0f, 0f, 6f, 0.55f, 3f,
+            // 11: CxVfProx midground (25 m from origin, 25 m from eye) -> 1 (full)
+            25f, 0f, 0f, 25f, 0.55f, 3f,
         ];
         float[]? got = RunCases(vk, log, pipe, Cases, input, Cases * 4, "golden vfog look");
         vk.Destroy(pipe);
@@ -129,5 +143,8 @@ internal static partial class GpuGolden
         bool skyClearOk = MathF.Abs(got[36]) < 1e-5f && MathF.Abs(got[37]) < 1e-5f;
         check.Expect(horizonOk && skyClearOk,
             $"vfog look: horizon/ground keeps full fog ({got[32]:F2},{got[33]:F2}), elevated sky/high-Z clears ({got[36]:F2},{got[37]:F2})");
+
+        bool proxOk = MathF.Abs(got[40]) < 1e-5f && MathF.Abs(got[44] - 1f) < 1e-5f;
+        check.Expect(proxOk, $"vfog look: near-player proximity disperses ({got[40]:F2}), midground keeps full ({got[44]:F2})");
     }
 }

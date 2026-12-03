@@ -48,7 +48,7 @@ const float CX_VF_BACK_W = 0.3;
 // Points the area fog wall is averaged over per froxel slice so thin ramps never step across a slice edge.
 const int CX_VF_WALL_TAPS = 4;
 // Subtle height-attenuated air-scattering baseline so nearby lamps form localized halos even at default vfog.haze = 0.
-const float CX_VF_LAMP_AIR = 0.025;
+const float CX_VF_LAMP_AIR = 0.020;
 // Calibration factor aligning localized lamp halo scatter with the existing vfog.lights slider range.
 const float CX_VF_LAMP_GAIN = 3.0;
 // Soft-knee linear radiance ceiling preventing multi-lamp street overlaps from blowing out into flat monochrome fog.
@@ -91,14 +91,12 @@ float CxVfPatch(vec3 world)
     return max(1.0 + uVfNoise.x * n, 0.0);
 }
 
-/// The haze's extinction at `world`: thinning above the floor, cleared near the eye, broken into drifting patches.
+/// The haze's extinction at `world`: thinning above the floor, dispersed near player/eye, broken into drifting patches.
 float CxVfHaze(vec3 world)
 {
     float h = uVfMed.x * exp(-uVfHeight.y * max(world.z - uVfHeight.x, 0.0));
     if (h <= 0.0) return 0.0;
-    // Near-camera clear ramp scaled by grid near plane (Near * Zoom): keeps foreground silhouettes crisp.
-    h *= smoothstep(1.5 * uVfZ.x, 8.0 * uVfZ.x, length(world - uVfEye));
-    return h * CxVfPatch(world);
+    return h * CxVfProx(world, length(world - uVfEye), 0.25) * CxVfPatch(world);
 }
 
 #define CX_VFRAIN_HAZE 1
@@ -241,12 +239,17 @@ void main()
     // a rain-only build gathers no lamps at all: uVfLocal.x is 0 there, so the walk folds out here
     if (uVfRain.y > 0.0 && uVfLocal.x > 0.0)
     {
-        vec3 lamps = uVfLocal.x * CxVfLamps(world, V, depth, sigma);
-        float lLum = dot(max(lamps, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
-        if (lLum > 1e-5) lamps *= CX_VF_LAMP_CAP / (lLum + CX_VF_LAMP_CAP);
+        float lampProx = CxVfProx(world, dist, 0.55);
+        float hasFog = (uVfMed.y > 0.0 || uVfMed.x > 0.0) ? 1.0 : 0.0;
         float airH = exp(-uVfHeight.y * max(world.z - uVfHeight.x, 0.0));
-        float lampSigma = min(CX_VF_LAMP_AIR * airH * CxVfPatch(world) + 0.5 * haze, CX_VF_LAMP_SIGMA_MAX);
-        lampScatter = lamps * (lampSigma * CX_VF_LAMP_GAIN);
+        float lampSigma = min(hasFog * CX_VF_LAMP_AIR * airH * CxVfPatch(world) + 0.5 * haze, CX_VF_LAMP_SIGMA_MAX) * lampProx;
+        if (lampSigma > 1e-5)
+        {
+            vec3 lamps = uVfLocal.x * CxVfLamps(world, V, depth, sigma);
+            float lLum = dot(max(lamps, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+            if (lLum > 1e-5) lamps *= CX_VF_LAMP_CAP / (lLum + CX_VF_LAMP_CAP);
+            lampScatter = lamps * (lampSigma * CX_VF_LAMP_GAIN);
+        }
     }
     vec3 scatter = CxLitFloor(CxVfScatter(atmo * sigma, lampScatter, uVfRain.y)) * CxVfSeen(world);
     vec4 v = vec4(min(scatter * CX_VF_PACK, vec3(CX_VF_PACK_MAX)), sigma);
@@ -259,7 +262,11 @@ void main()
         {
             vec3 p = vec3(c.xy / c.w * 0.5 + 0.5, log(max(c.w, uVfPrevZ.x) / uVfPrevZ.x) * uVfPrevZ.y);
             if (all(greaterThanEqual(p, vec3(0.0))) && all(lessThanEqual(p, vec3(1.0))))
-                v = mix(v, texture(uVfHist, p), uVfPrevZ.z);
+            {
+                vec4 hist = texture(uVfHist, p);
+                float drop = clamp((hist.a - v.a) / max(hist.a, 0.01), 0.0, 1.0);
+                v = mix(v, hist, uVfPrevZ.z * (1.0 - 0.85 * drop));
+            }
         }
     }
     imageStore(uVfOut, id, v);
