@@ -239,6 +239,7 @@ internal static partial class AirScene
             s.Stepped = s.Fresh = false;
             s.Front = default;
             s.Wave.Reset();
+            s.Waves.Reset();
             s.Spindrift.Reset();
             s.Ribbons.Reset();
             return;
@@ -253,6 +254,7 @@ internal static partial class AirScene
         if (speed > 0f) s.Dir = wind / speed;
         s.Drift = wind * DriftShare;
         StepWindWave(s, dt, wind);
+        StepWaves(s, dt);
         StepMotes(s, dt);
         StepPollen(s, dt);
         StepLeaves(s, dt);
@@ -312,6 +314,7 @@ internal static partial class AirScene
         s.Gen++;
         Stir(s, was, now);
         DeflectRibbonsWalker(s, now);
+        AddWake(s, was, now, radius: 0.90f, life: 1.85f, tintSrgb: default, crestBoost: 0.35f, isProjectile: false);
     }
 
     /// <summary>Send a front along <paramref name="dir"/> for a change of <paramref name="change"/> metres a second.</summary>
@@ -481,6 +484,7 @@ internal sealed class AirSceneState
     public AirLook Look;
     public bool Night;
     public readonly AirWindWave Wave = new();
+    public readonly AirWaves Waves = new();
     public readonly AirMotes Motes = new();
     public readonly AirSpindrift Spindrift = new();
     public readonly AirRibbons Ribbons = new();

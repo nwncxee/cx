@@ -25,10 +25,13 @@ internal static unsafe partial class EmitterSim
             OtherBlast(check);
             Reset();
             WindyBlast(check);
+            Reset();
+            ProjectileSkipsShockwave(check);
         }
         finally
         {
             Reset();
+            AirScene.Reset();
         }
         log.Info(check.Ok ? "EmitterSim.MistBlastApprovedExamples.SelfCheck: passed" : "EmitterSim.MistBlastApprovedExamples.SelfCheck: FAILED");
         return check.Ok;
@@ -130,5 +133,61 @@ internal static unsafe partial class EmitterSim
         check.Expect(cleared < floor * 0.5f && back >= floor * 0.9f,
             $"E4 in high wind a ring cleared to {cleared:F4} m holds {back:F4} m after 10 s (want cleared, then at least 90% of the {floor:F4} m floor)");
         check.Expect(m > 0f && now.X - was.X > 1f, $"E4 the mist upwind moved {now.X - was.X:F3} m downwind over those 10 s (want over 1 m)");
+    }
+
+    private static void ProjectileSkipsShockwave(Checker check)
+    {
+        string wasQuality = Air.Quality.V;
+        Air.Quality.V = Air.Levels[1];
+        try
+        {
+            float floor = Floor();
+            AirScene.Enter(new AirLook(AirPlace.Crypt, false, false, false), night: false, indoors: true);
+
+            // Traveling projectile (vpr_fireball) must NOT stamp GroundMist or spawn a GPU shockwave on its detonate events.
+            Detonate("vpr_fireball", 7f);
+            GroundMist.Step(Frame, Vector2.Zero);
+            float afterProj = MistFixture.Near(0f, 0f, 2f);
+            int projWaves = AirScene.ActiveWaveCount;
+
+            // Stationary explosion (vff_explfire) with an AuroraLight01 tint DOES blast mist and spawn a warm glowing shockwave.
+            ModelDef expl = BlastModel("vff_explfire", false);
+            expl.Nodes[1].Emitter!.BlastRadius = 11f;
+            var lightNode = new NodeDef
+            {
+                Name = "AuroraLight01", Index = 2, Parent = 0, Kind = NodeKind.Light,
+                Controllers = new[] { Ctl3(Ctl.LightColor, 1f, 0.75f, 0f) },
+                Light = new LightDef(),
+            };
+            expl.Nodes = new[] { expl.Nodes[0], expl.Nodes[1], lightNode };
+            expl.Nodes[0].Children = new[] { 1, 2 };
+            expl.NodeByName["AuroraLight01"] = 2;
+            DbId obj = SeatBlast(expl, out int first);
+            if (first >= 0)
+            {
+                int blast = first + 1, s = BlastSlot(blast);
+                BlastFrame(obj, blast, s, BlastAnim("detonate", "detonate"), 0f, 0.3f);
+                UnseatBlast(obj, first, expl.Nodes.Length);
+            }
+            GroundMist.Step(Frame, Vector2.Zero);
+            float afterExpl = MistFixture.Near(0f, 0f, 2f);
+            Span<Vector4> pos = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> param = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> tint = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> reachA = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> reachB = stackalloc Vector4[AirScene.MaxWaves];
+            int explWaves = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+
+            check.Expect(afterProj == floor && projWaves == 0,
+                $"vpr_fireball projectile skips shockwave & blast (mist={afterProj:F4} vs floor={floor:F4}, waves={projWaves})");
+            check.Expect(afterExpl < floor * 0.5f && explWaves == 1 && tint[0].X > tint[0].Y && tint[0].Y > tint[0].Z,
+                $"vff_explfire detonation blasts mist ({afterExpl:F4}) and spawns 1 warm tinted wave (waves={explWaves}, tint={tint[0].X:F2},{tint[0].Y:F2},{tint[0].Z:F2})");
+        }
+        finally
+        {
+            Air.Quality.V = wasQuality;
+            GroundMist.Reset();
+            AirScene.Reset();
+        }
     }
 }

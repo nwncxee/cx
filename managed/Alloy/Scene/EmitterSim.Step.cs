@@ -218,6 +218,12 @@ internal static unsafe partial class EmitterSim
     /// <inheritdoc cref="ExplosionAge"/>
     private static void ExplosionBirth(ref Slot slot, ref Emitter e, IntPtr scene, float dt)
     {
+        if (e.WindStrength > 0f && e.M.Seeded != 0 && Vector3.DistanceSquared(e.M.PrevPos, e.M.Pos) > 1e-4f
+            && IsProjectileBlast(in e, dt, out ModelDef? pModel))
+        {
+            AirScene.ProjectileWake(e.M.PrevPos, e.M.Pos, BlastTint(pModel, in e, out _));
+        }
+
         int n = (int)e.BirthRate;
         bool asked = e.Detonate;
         float latch = 0f;
@@ -227,7 +233,15 @@ internal static unsafe partial class EmitterSim
             if (n > 0 && e.M.ModeClock < 1f)
             {
                 float gust = e.WindStrength;
-                if (gust != 0f) { Gust(in e, scene, gust, e.WindFalloff); GroundMist.Blast(e.M.Pos, gust); AirScene.Blast(e.M.Pos, gust); }
+                if (gust != 0f)
+                {
+                    Gust(in e, scene, gust, e.WindFalloff);
+                    if (!IsProjectileBlast(in e, dt, out ModelDef? bModel))
+                    {
+                        GroundMist.Blast(e.M.Pos, gust);
+                        AirScene.Blast(e.M.Pos, gust, BlastTint(bModel, in e, out float glowScale), glowScale);
+                    }
+                }
                 n = Room(ref slot, n);
                 for (int i = 0; i < n; i++) Spawn(ref slot, ref e, dt, 1f);
             }
@@ -235,6 +249,75 @@ internal static unsafe partial class EmitterSim
         e.M.ModeClock = latch;
         e.Detonate = false;
         if ((uint)e.Part < (uint)SceneDb.MaxParts) SceneDb.PartDetonate[e.Part] = 0;
+    }
+
+    /// <summary>True when an Explosion emitter belongs to a traveling projectile (<c>vpr_*</c> or fast-moving model)
+    /// rather than a stationary detonation; projectiles carve a smooth slipstream wake instead of a blast shockwave.</summary>
+    private static bool IsProjectileBlast(in Emitter e, float dt, out ModelDef? model)
+    {
+        model = (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartModel[e.Part] : null;
+        if (model != null && model.Name.StartsWith("vpr_", StringComparison.OrdinalIgnoreCase)) return true;
+        if (e.M.Seeded != 0 && dt > 1e-4f)
+        {
+            float maxStep = 7.5f * dt;
+            if (Vector3.DistanceSquared(e.M.Pos, e.M.PrevPos) > maxStep * maxStep) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Infer an elemental scatter tint from the VFX model's light, this emitter's start colour, or a sibling
+    /// emitter node. Hot: allocates nothing.</summary>
+    private static Vector3 BlastTint(ModelDef? model, in Emitter e, out float glowScale)
+    {
+        if (model != null)
+        {
+            NodeDef[] nodes = model.Nodes;
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                NodeDef nd = nodes[i];
+                if (nd.Kind != NodeKind.Light) continue;
+                ControllerTrack? lc = nd.Controller(Ctl.LightColor);
+                if (lc != null && lc.Values.Length >= 3)
+                {
+                    var col = new Vector3(lc.Values[0], lc.Values[1], lc.Values[2]);
+                    if (MathF.Max(col.X, MathF.Max(col.Y, col.Z)) > 0.12f)
+                    {
+                        glowScale = 1f;
+                        return col;
+                    }
+                }
+            }
+        }
+        float emMax = MathF.Max(e.ColorStart.X, MathF.Max(e.ColorStart.Y, e.ColorStart.Z));
+        float emMin = MathF.Min(e.ColorStart.X, MathF.Min(e.ColorStart.Y, e.ColorStart.Z));
+        if (emMax > 0.12f && emMax - emMin > 0.08f)
+        {
+            glowScale = 1f;
+            return e.ColorStart;
+        }
+        if (model != null)
+        {
+            NodeDef[] nodes = model.Nodes;
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                NodeDef nd = nodes[i];
+                if (nd.Kind != NodeKind.Emitter) continue;
+                ControllerTrack? ec = nd.Controller(Ctl.EmColorStart);
+                if (ec != null && ec.Values.Length >= 3)
+                {
+                    var col = new Vector3(ec.Values[0], ec.Values[1], ec.Values[2]);
+                    float cMax = MathF.Max(col.X, MathF.Max(col.Y, col.Z));
+                    float cMin = MathF.Min(col.X, MathF.Min(col.Y, col.Z));
+                    if (cMax > 0.12f && cMax - cMin > 0.08f)
+                    {
+                        glowScale = 0.9f;
+                        return col;
+                    }
+                }
+            }
+        }
+        glowScale = 0.25f;
+        return default;
     }
 
     /// <summary>A detonation's point-source gust. There is no engine Scene to reach the

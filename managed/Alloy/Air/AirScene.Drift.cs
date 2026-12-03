@@ -106,4 +106,19 @@ internal static partial class AirScene
         }
         d.Any = any;
     }
+
+    /// <summary>Throw nearby outdoor spindrift streaks radially outward from a spell blast at <paramref name="at"/>.</summary>
+    private static void DeflectDriftBlast(AirSceneState s, Vector3 at, float radius)
+    {
+        AirSpindrift d = s.Spindrift;
+        if (!d.Any || Air.Still || !(radius > 0f)) return;
+        for (int i = 0; i < MaxDrift; i++)
+        {
+            if (!d.Live[i]) continue;
+            Vector3 off = d.Pos[i] - at;
+            float dist = off.Length();
+            if (dist >= radius || dist < 1e-4f) continue;
+            d.Vel[i] += Vector3.Normalize(off + new Vector3(0f, 0f, 0.25f * radius)) * (7.5f * (1f - dist / radius));
+        }
+    }
 }

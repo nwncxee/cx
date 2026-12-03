@@ -24,6 +24,16 @@ layout(binding = 4) uniform sampler3D uAirNoise;
 uniform vec4 uAirWindDir;   // xy = unit wind dir, z = wind speed (m/s), w = ambient wave strength
 uniform int uAirHidden[32]; // bit x of row y set where interior tile (x, y) is dark (blank wall or fog-of-war)
 uniform ivec3 uAirTiles;    // xy = interior tile grid size (0 = mask off), z = 1 when outside grid is dark
+uniform int uAirWaveCount;
+uniform vec4 uAirWavePos[8];    // xyz = center, w = current expanding front radius
+uniform vec4 uAirWaveParam[8];  // x = targetR, y = cavity [0..1], z = crest [0..1], w = angular seed
+uniform vec4 uAirWaveTint[8];   // rgb = linear scatter glow * envelope, w = elapsed seconds
+uniform vec4 uAirWaveReachA[8]; // octant 0..3 max walkable blast reach (m)
+uniform vec4 uAirWaveReachB[8]; // octant 4..7 max walkable blast reach (m)
+uniform int uAirWakeCount;
+uniform vec4 uAirWakeStart[8];  // xyz = wake segment start, w = radius (m)
+uniform vec4 uAirWakeEnd[8];    // xyz = wake segment end, w = strength [0..1]
+uniform vec4 uAirWakeTint[8];   // rgb = linear slipstream glow (0 for walkers), w = crest boost
 
 /// Steps along the part of the ray the air lies across, and the farthest the march looks, metres.
 const int CX_AIR_STEPS = 16;
@@ -140,6 +150,151 @@ float CxAirNoise(vec2 travelled, vec2 f1, vec2 flow, float heightAboveFloor)
     return mix(f2.g, f2.r, CX_AIR_BROAD_SHARE);
 }
 
+float CxAirLane4(vec4 v, int k)
+{
+    if (k == 0) return v.x;
+    if (k == 1) return v.y;
+    if (k == 2) return v.z;
+    return v.w;
+}
+
+float CxAirWaveReach(int i, vec2 d)
+{
+    if (dot(d, d) < 1e-8) return uAirWaveParam[i].x + 3.5;
+    float ang = atan(d.y, d.x);
+    if (ang < 0.0) ang += 6.283185307;
+    float f = ang * (8.0 / 6.283185307);
+    int k0 = int(floor(f)) & 7;
+    int k1 = (k0 + 1) & 7;
+    float t = f - floor(f);
+    float r0 = k0 < 4 ? CxAirLane4(uAirWaveReachA[i], k0) : CxAirLane4(uAirWaveReachB[i], k0 - 4);
+    float r1 = k1 < 4 ? CxAirLane4(uAirWaveReachA[i], k1) : CxAirLane4(uAirWaveReachB[i], k1 - 4);
+    return mix(r0, r1, t);
+}
+
+void CxAirWaveSample(vec2 pxy, float baseFloor, vec2 f1, out vec2 waveDisp, out float waveClear, out float waveBoost, out float waveLift)
+{
+    waveDisp = vec2(0.0);
+    waveClear = 0.0;
+    waveBoost = 0.0;
+    waveLift = 0.0;
+    for (int i = 0; i < uAirWaveCount; i++)
+    {
+        vec4 wp = uAirWavePos[i];
+        vec4 pm = uAirWaveParam[i];
+        vec2 d = pxy - wp.xy;
+        float d2 = dot(d, d);
+        float bandOuter = wp.w + 2.8;
+        if (d2 >= bandOuter * bandOuter) continue;
+        float zGate = 1.0 - smoothstep(2.0, 3.6, abs(baseFloor - wp.z));
+        if (zGate <= 0.001) continue;
+        float dist = sqrt(max(d2, 1e-8));
+        float maxReach = CxAirWaveReach(i, d);
+        float wallGate = 1.0 - smoothstep(maxReach - 0.35, maxReach + 0.55, dist);
+        if (wallGate <= 0.001) continue;
+
+        vec2 radial = dist > 1e-4 ? d / dist : vec2(1.0, 0.0);
+        vec2 tang = vec2(-radial.y, radial.x);
+        float ang = atan(d.y, d.x);
+        float lobe = 0.55 * sin(3.0 * ang + pm.w) + 0.30 * sin(5.0 * ang - 1.7 * pm.w) + 0.15 * cos(7.0 * ang + 0.9 * pm.w);
+        float nEdge = f1.r - 0.5;
+        float rEff = max(wp.w * (1.0 + 0.14 * lobe + 0.10 * nEdge), 0.3);
+
+        float rimSoft = mix(0.65, 1.55, 1.0 - pm.y);
+        float cMask = 1.0 - smoothstep(rEff - rimSoft, rEff + 0.45, dist + nEdge * 0.85 * (1.0 - pm.y));
+        float cavStrength = pm.y * zGate * wallGate * cMask * (0.94 + 0.06 * (1.0 - f1.g));
+        waveClear = 1.0 - (1.0 - waveClear) * (1.0 - clamp(cavStrength, 0.0, 1.0));
+
+        float crestCenter = min(rEff + 0.55, maxReach + 0.15);
+        float crestWidth = mix(0.95, 1.75, 1.0 - pm.z);
+        float cd = (dist - crestCenter) / crestWidth;
+        float rimGaussian = exp(-cd * cd);
+        float wallHit = smoothstep(maxReach - 1.2, maxReach, rEff) * smoothstep(maxReach - 1.4, maxReach - 0.1, dist) * wallGate;
+        float wisp = 0.65 + 0.70 * f1.r;
+        float crestFactor = pm.z * zGate * wallGate * rimGaussian;
+        waveBoost += crestFactor * (1.45 * wisp + 0.55 * wallHit);
+        waveLift = max(waveLift, crestFactor * (1.15 * wisp + 0.30 * wallHit));
+
+        float advBand = exp(-0.35 * cd * cd) + 0.35 * cMask;
+        float pushOut = (pm.y * 1.15 + pm.z * 1.65) * zGate * wallGate * advBand;
+        float curlTwist = (lobe * 0.45 + nEdge * 0.65) * pm.z * zGate * wallGate * rimGaussian;
+        waveDisp += radial * pushOut + tang * curlTwist;
+    }
+    for (int i = 0; i < uAirWakeCount; i++)
+    {
+        vec4 ws = uAirWakeStart[i];
+        vec4 we = uAirWakeEnd[i];
+        vec4 wt = uAirWakeTint[i];
+        vec2 seg = we.xy - ws.xy;
+        float segLen2 = dot(seg, seg);
+        float tProj = segLen2 > 1e-6 ? clamp(dot(pxy - ws.xy, seg) / segLen2, 0.0, 1.0) : 1.0;
+        vec3 closest = mix(ws.xyz, we.xyz, tProj);
+        vec2 off = pxy - closest.xy;
+        float outer = ws.w + 1.4;
+        float d2 = dot(off, off);
+        if (d2 >= outer * outer) continue;
+        float zGate = 1.0 - smoothstep(1.8, 3.0, abs(baseFloor - closest.z));
+        if (zGate <= 0.001) continue;
+        float dist = sqrt(max(d2, 1e-8));
+        vec2 radial = dist > 1e-4 ? off / dist : (segLen2 > 1e-6 ? vec2(-seg.y, seg.x) / sqrt(segLen2) : vec2(1.0, 0.0));
+        float effR = ws.w * (0.85 + 0.30 * f1.r);
+        float clearMask = 1.0 - smoothstep(0.20 * effR, effR, dist);
+        float clearAmt = we.w * zGate * clearMask * 0.82;
+        waveClear = 1.0 - (1.0 - waveClear) * (1.0 - clamp(clearAmt, 0.0, 1.0));
+        float rd = (dist - ws.w * 0.92) / (ws.w * 0.55);
+        float ridge = exp(-rd * rd) * we.w * zGate * wt.w;
+        waveBoost += ridge * (0.45 + 0.55 * f1.g);
+        waveLift = max(waveLift, ridge * 0.35);
+        waveDisp += radial * (we.w * zGate * 0.75 * (clearMask + ridge));
+    }
+}
+
+vec3 CxAirWaveGlowAt(vec3 p, float baseFloor)
+{
+    vec3 glow = vec3(0.0);
+    for (int i = 0; i < uAirWaveCount; i++)
+    {
+        vec3 col = uAirWaveTint[i].rgb;
+        if (dot(col, col) <= 1e-6) continue;
+        vec4 wp = uAirWavePos[i];
+        vec2 d = p.xy - wp.xy;
+        float d2 = dot(d, d);
+        float bandOuter = wp.w + 2.8;
+        if (d2 >= bandOuter * bandOuter) continue;
+        float zGate = 1.0 - smoothstep(2.0, 3.6, abs(baseFloor - wp.z));
+        if (zGate <= 0.001) continue;
+        float dist = sqrt(max(d2, 1e-8));
+        float maxReach = CxAirWaveReach(i, d);
+        float wallGate = 1.0 - smoothstep(maxReach - 0.35, maxReach + 0.55, dist);
+        if (wallGate <= 0.001) continue;
+        float wallBand = (dist - (wp.w + 0.15)) / max(1.1, wp.w * 0.28);
+        float wallGlow = exp(-wallBand * wallBand);
+        float coreGlow = 0.25 * (1.0 - smoothstep(0.0, max(wp.w * 0.9, 0.5), dist));
+        float heightFade = clamp(1.2 - max(p.z - baseFloor, 0.0) * 0.25, 0.3, 1.0);
+        glow += col * (zGate * wallGate * heightFade * (wallGlow * 1.15 + coreGlow));
+    }
+    for (int i = 0; i < uAirWakeCount; i++)
+    {
+        vec3 col = uAirWakeTint[i].rgb;
+        if (dot(col, col) <= 1e-6) continue;
+        vec4 ws = uAirWakeStart[i];
+        vec4 we = uAirWakeEnd[i];
+        vec2 seg = we.xy - ws.xy;
+        float segLen2 = dot(seg, seg);
+        float tProj = segLen2 > 1e-6 ? clamp(dot(p.xy - ws.xy, seg) / segLen2, 0.0, 1.0) : 1.0;
+        vec3 closest = mix(ws.xyz, we.xyz, tProj);
+        vec2 off = p.xy - closest.xy;
+        float outer = ws.w + 1.2;
+        float d2 = dot(off, off);
+        if (d2 >= outer * outer) continue;
+        float zGate = 1.0 - smoothstep(1.8, 3.0, abs(baseFloor - closest.z));
+        if (zGate <= 0.001) continue;
+        float wakeBand = exp(-d2 / max(ws.w * ws.w * 1.1, 0.25));
+        glow += col * (zGate * we.w * wakeBand * 0.65);
+    }
+    return glow;
+}
+
 vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool needSplit, out float floorZ)
 {
     needSplit = false;
@@ -181,7 +336,8 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     float maxTilt = max(max(abs(p00.x) + abs(p00.y), abs(p10.x) + abs(p10.y)),
                         max(abs(p01.x) + abs(p01.y), abs(p11.x) + abs(p11.y)));
     float pad = 0.5 * maxTilt;
-    if (p.z - maxHz >= maxFloor + maxTop + pad) return vec2(0.0);
+    float wavePad = uAirWaveCount > 0 ? 2.5 : 0.0;
+    if (p.z - maxHz >= maxFloor + maxTop + pad + wavePad) return vec2(0.0);
     if (p.z + maxHz <= minFloor - pad) return vec2(0.0);
     if (allowSplit && (maxTilt > 0.8 || !(jx0 && jx1 && jy0 && jy1)))
     {
@@ -202,8 +358,15 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
                      + CxAirFloored(c01, w.z) * c01.x + CxAirFloored(c11, w.w) * c11.x) / floored;
     floorZ = baseFloor;
 
+    vec2 waveDisp = vec2(0.0);
+    float waveClear = 0.0;
+    float waveBoost = 0.0;
+    float waveLift = 0.0;
+    if (uAirWaveCount > 0 || uAirWakeCount > 0)
+        CxAirWaveSample(p.xy, baseFloor, f1, waveDisp, waveClear, waveBoost, waveLift);
+
     float hAbove = max(p.z - baseFloor, 0.0);
-    vec2 n = vec2(CxAirNoise(travelled, f1, flow, hAbove), f1.r);
+    vec2 n = vec2(CxAirNoise(travelled - waveDisp, f1, flow, hAbove), f1.r);
 
     vec2 tops = vec2(mix(0.85, 1.0, fade) * (1.0 - 0.25 * CX_AIR_VARY * n.y), mix(CX_AIR_LOW, 1.0, fade) * (1.0 - CX_AIR_VARY * n.x));
     vec2 o = uAirHead.xy + vec2(c) + 0.5;
@@ -211,6 +374,12 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     vec4 hP = f.y < 0.5 ? (f.x < 0.5 ? p00 : p10) : (f.x < 0.5 ? p01 : p11);
     vec2 hO = o + vec2(f.x < 0.5 ? 0.0 : 1.0, f.y < 0.5 ? 0.0 : 1.0);
     float hW = f.y < 0.5 ? (f.x < 0.5 ? w.x : w.y) : (f.x < 0.5 ? w.z : w.w);
+    float liftM = min(waveLift * 1.35, 2.0);
+    if (liftM > 0.0)
+    {
+        tops.x *= 1.0 + liftM / max(hC.w, 0.4);
+        tops.y *= 1.0 + liftM / max(uAirSlab.w, 0.4);
+    }
     float zRef = (hW > 0.0 && hC.x >= CX_AIR_WALL && end >= hC.x - CX_AIR_DROP)
         ? hC.x + dot(hP.xy, clamp(p.xy - hO, vec2(-0.5), vec2(0.5)))
         : -1e9;
@@ -220,8 +389,9 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
              + CxAirLayer(c11, p11, o + vec2(1.0, 1.0), w.w, p, hz11, end, tops, zRef);
 
     float scale = fade / floored;
-    float dustD = air.x * scale * max(1.0 + CX_AIR_DUST_LUMP * (2.0 * n.x - 1.0), 0.15);
-    float mistD = air.y * scale * max(1.0 + CX_AIR_LUMP * (2.0 * n.x - 1.0), 0.0);
+    float waveGain = max(1.0 - waveClear, 0.0) * (1.0 + waveBoost);
+    float dustD = air.x * scale * max(1.0 + CX_AIR_DUST_LUMP * (2.0 * n.x - 1.0), 0.15) * waveGain;
+    float mistD = air.y * scale * max(1.0 + CX_AIR_LUMP * (2.0 * n.x - 1.0), 0.0) * waveGain;
     return vec2(dustD, mistD);
 }
 
@@ -307,13 +477,14 @@ vec4 CxAirMarch(ivec2 q)
     vec3 dir = ray / max(rayLen, 1e-6);
 
     float t0 = 0.0, t1 = len;
+    float slabHi = uAirSlab.y + (uAirWaveCount > 0 ? 2.5 : 0.0);
     if (abs(dir.z) > 1e-6)
     {
-        float ta = (uAirSlab.x - uEyePos.z) / dir.z, tb = (uAirSlab.y - uEyePos.z) / dir.z;
+        float ta = (uAirSlab.x - uEyePos.z) / dir.z, tb = (slabHi - uEyePos.z) / dir.z;
         t0 = max(t0, min(ta, tb));
         t1 = min(t1, max(ta, tb));
     }
-    else if (uEyePos.z < uAirSlab.x || uEyePos.z > uAirSlab.y) return vec4(0.0, 0.0, 0.0, 1.0);
+    else if (uEyePos.z < uAirSlab.x || uEyePos.z > slabHi) return vec4(0.0, 0.0, 0.0, 1.0);
     if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
 
     float dl = (t1 - t0) / float(CX_AIR_STEPS);
@@ -405,6 +576,12 @@ vec4 CxAirMarch(ivec2 q)
             vec3 dustLit = dust * crestAmb + (indoors ? vec3(0.0) : sun * (shade * CX_AIR_HAZE_SUN * crestDir)) + lamp * crestDir;
             vec3 sky = indoors ? dust * crestAmb : CxAirSky(uAreaAmbient * crestAmb, sun * (shade * crestDir));
             vec3 mistLit = sky + lamp * crestDir;
+            if (uAirWaveCount > 0 || uAirWakeCount > 0)
+            {
+                vec3 waveL = CxAirWaveGlowAt(p, estFloor);
+                dustLit += waveL;
+                mistLit += waveL;
+            }
             vec3 l = (tau[k].x * CX_AIR_ALBEDO * dustLit + tau[k].y * mistAlbedo * mistLit) / all;
             lit += keep * (1.0 - exp(-all)) * CxFog(l, p, -(uView * vec4(p, 1.0)).z);
             keep *= exp(-all);

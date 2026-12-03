@@ -39,6 +39,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool DustFailed;
         public int AirWindDirLoc = -1, DustLocalMediaLoc = -1;
         public int AirHiddenLoc = -1, AirTilesLoc = -1;
+        public int AirWaveCountLoc = -1, AirWavePosLoc = -1, AirWaveParamLoc = -1, AirWaveTintLoc = -1;
+        public int AirWaveReachALoc = -1, AirWaveReachBLoc = -1;
+        public int AirWakeCountLoc = -1, AirWakeStartLoc = -1, AirWakeEndLoc = -1, AirWakeTintLoc = -1;
         public BufferId Air;
         public readonly byte[] AirBytes = new byte[GroundMist.PackedBytes];
         public int AirGen = int.MinValue;
@@ -53,6 +56,14 @@ public sealed unsafe partial class AlloyRenderer
         public readonly VkAirGfxSlot Ribbons = new();
         public readonly AirPartRec[] PartData = new AirPartRec[AirScene.MaxPackedParts];
         public readonly AirRibbonSeg[] RibbonData = new AirRibbonSeg[AirScene.MaxRibbonSegs];
+        public readonly Vector4[] WavePos = new Vector4[AirScene.MaxWaves];
+        public readonly Vector4[] WaveParam = new Vector4[AirScene.MaxWaves];
+        public readonly Vector4[] WaveTint = new Vector4[AirScene.MaxWaves];
+        public readonly Vector4[] WaveReachA = new Vector4[AirScene.MaxWaves];
+        public readonly Vector4[] WaveReachB = new Vector4[AirScene.MaxWaves];
+        public readonly Vector4[] WakeStart = new Vector4[AirScene.MaxWakes];
+        public readonly Vector4[] WakeEnd = new Vector4[AirScene.MaxWakes];
+        public readonly Vector4[] WakeTint = new Vector4[AirScene.MaxWakes];
 
         public int AirAt = -1;
         public bool AirToldOrder, AirToldUnder;
@@ -231,6 +242,16 @@ public sealed unsafe partial class AlloyRenderer
                     s.DustLocalMediaLoc = LooseBlock.Loc("uLocalMedia");
                     s.AirHiddenLoc = LooseBlock.Loc("uAirHidden");
                     s.AirTilesLoc = LooseBlock.Loc("uAirTiles");
+                    s.AirWaveCountLoc = LooseBlock.Loc("uAirWaveCount");
+                    s.AirWavePosLoc = LooseBlock.Loc("uAirWavePos");
+                    s.AirWaveParamLoc = LooseBlock.Loc("uAirWaveParam");
+                    s.AirWaveTintLoc = LooseBlock.Loc("uAirWaveTint");
+                    s.AirWaveReachALoc = LooseBlock.Loc("uAirWaveReachA");
+                    s.AirWaveReachBLoc = LooseBlock.Loc("uAirWaveReachB");
+                    s.AirWakeCountLoc = LooseBlock.Loc("uAirWakeCount");
+                    s.AirWakeStartLoc = LooseBlock.Loc("uAirWakeStart");
+                    s.AirWakeEndLoc = LooseBlock.Loc("uAirWakeEnd");
+                    s.AirWakeTintLoc = LooseBlock.Loc("uAirWakeTint");
                 });
             }
             s.Air = vk.CreateBuffer(new BufferDesc(GroundMist.PackedBytes, BufferUse.Storage, MemoryKind.Device, "vk air field"));
@@ -368,6 +389,24 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(s.AirWindDirLoc, in windDir);
             LooseBlock.SetEach(s.AirHiddenLoc, AirScene.DarkRows);
             LooseBlock.Set(s.AirTilesLoc, AirScene.DarkW, AirScene.DarkH, AirScene.DarkOutside ? 1 : 0);
+            int waveCount = AirScene.PackWaves(s.WavePos, s.WaveParam, s.WaveTint, s.WaveReachA, s.WaveReachB);
+            LooseBlock.Set(s.AirWaveCountLoc, waveCount);
+            if (waveCount > 0)
+            {
+                LooseBlock.SetEach(s.AirWavePosLoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WavePos.AsSpan(0, waveCount)));
+                LooseBlock.SetEach(s.AirWaveParamLoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WaveParam.AsSpan(0, waveCount)));
+                LooseBlock.SetEach(s.AirWaveTintLoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WaveTint.AsSpan(0, waveCount)));
+                LooseBlock.SetEach(s.AirWaveReachALoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WaveReachA.AsSpan(0, waveCount)));
+                LooseBlock.SetEach(s.AirWaveReachBLoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WaveReachB.AsSpan(0, waveCount)));
+            }
+            int wakeCount = AirScene.PackWakes(s.WakeStart, s.WakeEnd, s.WakeTint);
+            LooseBlock.Set(s.AirWakeCountLoc, wakeCount);
+            if (wakeCount > 0)
+            {
+                LooseBlock.SetEach(s.AirWakeStartLoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WakeStart.AsSpan(0, wakeCount)));
+                LooseBlock.SetEach(s.AirWakeEndLoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WakeEnd.AsSpan(0, wakeCount)));
+                LooseBlock.SetEach(s.AirWakeTintLoc, 4, MemoryMarshal.Cast<Vector4, float>(s.WakeTint.AsSpan(0, wakeCount)));
+            }
         }
         finally { LooseBlock.EndCapture(); }
         loose = VkArena(st.Block);

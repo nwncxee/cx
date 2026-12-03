@@ -21,7 +21,8 @@ internal static partial class GroundMist
     /// <summary>The field recentres on the feet in steps of this many metres, so the floors are laid again rarely.</summary>
     private const int Snap = 16;
 
-    /// <summary>A column's floor is its highest face at or below the feet plus this many metres.</summary>
+    /// <summary>Headroom over the player's feet used to resolve overlapping multi-level columns (such as a bridge
+    /// deck above a road); non-overlapping higher ground falls back to its lowest face above headroom.</summary>
     private const float Headroom = 2f;
 
     /// <summary>The feet climb or drop this far before the floors are laid again, for a deck over a road.</summary>
@@ -152,8 +153,9 @@ internal static partial class GroundMist
         s.Lays++;
     }
 
-    /// <summary>Each column's floor: the highest face over its centre at or below the feet plus the headroom, whether
-    /// that face is water and the slope it climbs at; then how far each lies from the edge of its floor.</summary>
+    /// <summary>Each column's floor: the highest face over its centre at or below the feet plus the headroom (or, when
+    /// none lies that low, the lowest face above it), whether that face is water and the slope it climbs at; then how
+    /// far each lies from the edge of its floor.</summary>
     private static void LayFloors(GroundMistState s)
     {
         Array.Fill(s.Floor, float.NaN);
@@ -167,8 +169,9 @@ internal static partial class GroundMist
     /// <summary>The steepest a column's floor is taken to climb, metres a metre: a face past it is a wall's foot, not ground.</summary>
     private const float MaxSlope = 4f;
 
-    /// <summary>Lay each column's floor, the highest face over its centre at or below the feet plus the headroom, with
-    /// that face's slope, and over each of its four quarters' centres; then fit its plane to its quarters.</summary>
+    /// <summary>Lay each column's floor, preferring the highest face over its centre at or below the feet plus the
+    /// headroom and falling back to the lowest face above when no lower floor exists, with that face's slope, and
+    /// over each of its four quarters' centres; then fit its plane to its quarters.</summary>
     private static void Lay(GroundMistState s)
     {
         MemoryMarshal.CreateSpan(ref s.Fine[0, 0], s.Fine.Length).Fill(float.NaN);
@@ -390,11 +393,11 @@ internal static partial class GroundMist
                 float z = a.Z + u * (b.Z - a.Z) + v * (c.Z - a.Z);
                 if (per == 2)
                 {
-                    if (!surface || !float.IsNaN(s.Fine[y, x])) Raise(ref s.Fine[y, x], z, top);
+                    if (!surface || !float.IsNaN(s.Fine[y, x])) Raise(ref s.Fine[y, x], z, top, surface);
                     continue;
                 }
                 int at = y * side + x;
-                if (surface && float.IsNaN(s.Floor[at]) || !Raise(ref s.Floor[at], z, top)) continue;
+                if (surface && float.IsNaN(s.Floor[at]) || !Raise(ref s.Floor[at], z, top, surface)) continue;
                 s.Wet[at] = water;
                 (s.Gx[at], s.Gy[at]) = (slope.X, slope.Y);
             }
@@ -485,11 +488,25 @@ internal static partial class GroundMist
         s.Edge[c] = MathF.Min(s.Edge[c], s.Edge[n] + step);
     }
 
-    /// <summary>Take <paramref name="z"/> as <paramref name="floor"/> when it is no higher than <paramref name="top"/> and
-    /// above the floor so far (NaN: none); whether it did.</summary>
-    private static bool Raise(ref float floor, float z, float top)
+    /// <summary>Update <paramref name="floor"/> with face height <paramref name="z"/> against headroom ceiling
+    /// <paramref name="top"/>: picks the highest floor at or below <paramref name="top"/> (preserving lower roads beneath
+    /// overhead decks), or the lowest floor above <paramref name="top"/> when a column has no lower floor (preventing
+    /// elevation pop-in on ramps and plateaus). A water <paramref name="surface"/> only lifts a submerged bed unless
+    /// an overhead water plane would overwrite a road under headroom.</summary>
+    private static bool Raise(ref float floor, float z, float top, bool surface = false)
     {
-        if (z > top || !float.IsNaN(floor) && z <= floor) return false;
+        if (surface)
+        {
+            if (floor <= top && z > top) return false;
+            if (z <= floor) return false;
+            floor = z;
+            return true;
+        }
+        if (float.IsNaN(floor)) { floor = z; return true; }
+        bool wasUnder = floor <= top, nowUnder = z <= top;
+        if (wasUnder && !nowUnder) return false;
+        if (!wasUnder && nowUnder) { floor = z; return true; }
+        if (wasUnder ? z <= floor : z >= floor) return false;
         floor = z;
         return true;
     }
@@ -757,6 +774,77 @@ internal static partial class GroundMist
             else if (r2 <= wake * wake && dx * ahead.X + dy * ahead.Y >= 0f) s.Depth[c] += share * (1f + ragged * lobes.Of(MathF.Atan2(dy, dx)));
         }
         return true;
+    }
+
+    /// <summary>Sample walkable/linked blast reach in 8 compass octants (0 = +X, CCW by 45 deg) up to
+    /// <paramref name="maxDist"/> metres around <paramref name="at"/> so GPU shockwaves stop at walls and ledges.
+    /// Hot: allocates nothing.</summary>
+    internal static void SampleBlastReach(Vector3 at, float maxDist, Span<float> reach8)
+    {
+        if (reach8.Length < 8) return;
+        GroundMistState s = _s;
+        if (!s.Laid || !(maxDist > 0f))
+        {
+            reach8[..8].Fill(MathF.Max(maxDist, 0f));
+            return;
+        }
+        int originCol = Column(s, at.X, at.Y);
+        int c0 = originCol;
+        if (c0 < 0 || float.IsNaN(s.Floor[c0]))
+        {
+            float bestD2 = float.MaxValue;
+            int bx = (int)MathF.Floor(at.X) - s.Ox, by = (int)MathF.Floor(at.Y) - s.Oy;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int nx = bx + dx, ny = by + dy;
+                    if ((uint)nx >= Side || (uint)ny >= Side) continue;
+                    int nc = ny * Side + nx;
+                    if (float.IsNaN(s.Floor[nc])) continue;
+                    float cx = s.Ox + nx + 0.5f - at.X, cy = s.Oy + ny + 0.5f - at.Y;
+                    float d2 = cx * cx + cy * cy;
+                    if (d2 < bestD2) { bestD2 = d2; c0 = nc; }
+                }
+            if (c0 < 0 || float.IsNaN(s.Floor[c0]))
+            {
+                reach8[..8].Fill(maxDist);
+                return;
+            }
+        }
+        const float Step = 0.5f, SubAngle = 0.21f;
+        bool onOriginFloor = c0 == originCol;
+        for (int k = 0; k < 8; k++)
+        {
+            float baseAng = k * (MathF.Tau / 8f);
+            float sum = 0f;
+            for (int sub = -1; sub <= 1; sub++)
+            {
+                (float sin, float cos) = MathF.SinCos(baseAng + sub * SubAngle);
+                int prevCol = c0;
+                float best = 0f;
+                bool started = onOriginFloor;
+                for (float d = Step; d <= maxDist + 1e-4f; d += Step)
+                {
+                    float dist = MathF.Min(d, maxDist);
+                    int col = Column(s, at.X + cos * dist, at.Y + sin * dist);
+                    if (col < 0 || float.IsNaN(s.Floor[col]))
+                    {
+                        if (!started && dist <= 1.5f) continue;
+                        break;
+                    }
+                    if (!started)
+                    {
+                        if (MathF.Abs(s.Floor[col] - s.Floor[c0]) > MaxStep) break;
+                        started = true;
+                    }
+                    else if (col != prevCol && !Linked(s, prevCol, col)) break;
+                    prevCol = col;
+                    best = dist;
+                }
+                sum += best;
+            }
+            reach8[k] = sum * (1f / 3f);
+        }
     }
 
     /// <summary>Queue every column within <paramref name="radius"/> of <paramref name="centre"/> that the ground joins to

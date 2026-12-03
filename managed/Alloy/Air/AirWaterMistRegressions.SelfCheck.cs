@@ -45,16 +45,18 @@ internal static class AirWaterMistRegressions
             $"Water {water}, DeepWater {deep}, Stone {stone}, row {64 + MistFixture.Water} {past} (want true, true, false, false)");
     }
 
-    // Given a pool laid with the player standing in it
-    // When the player drops far below it
-    // Then the pool's columns hold no floor and are no longer water.
+    // Given a stream laid over a dry floor 10 m below it with the player standing in the stream
+    // When the player drops to the floor below
+    // Then the columns switch to the dry floor and are no longer water.
     private static void WetFollowsFloor(Checker check)
     {
-        Lay(Stream(), Vector3.Zero, true, 0f);
+        List<Tile> tiles = Stream();
+        Deck(tiles, -20f, -20f, 20f, 20f, -10f, Stone);
+        Lay(tiles, Vector3.Zero, true, 0f);
         bool before = GroundMist.WetAt(0.5f, 0.5f);
         GroundMist.Follow(new Vector3(0f, 0f, -10f));
         bool after = GroundMist.WetAt(0.5f, 0.5f);
-        check.Expect(before && !after, $"the stream is water {before} with the player in it, {after} once the player is 10 m below (want true, false)");
+        check.Expect(before && !after, $"the stream is water {before} with the player in it, {after} once the player drops to the dry floor 10 m below (want true, false)");
     }
 
     // Given the city by the water entered by day

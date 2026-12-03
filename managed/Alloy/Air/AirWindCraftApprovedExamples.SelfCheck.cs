@@ -28,6 +28,8 @@ internal static class AirWindCraftApprovedExamples
         SteepSlopeAndSheerCliffStability(check);
         FloatingChasmWalkmeshPruned(check);
         AreaBorderContinuation(check);
+        ElevationNoPopIn(check);
+        ShockwaveAndWakes(check);
         WiderTallerContinuousParticleCoverage(check);
         AllFiveParticleKinds(check);
         RibbonsSlopeAndWalls(check);
@@ -537,5 +539,146 @@ internal static class AirWindCraftApprovedExamples
         }
         _ = ox;
         check.Expect(anyFlow, "GroundMist.Pack round-trips non-zero Half2x16 flow velocity in planes[c].w");
+    }
+
+    private static void ElevationNoPopIn(Checker check)
+    {
+        try
+        {
+            List<Tile> terrain = Ground(20f, 1f,
+                (x, y) => x < 0f ? 0f : x < 5f ? x : (x >= 8f && x < 12f && y >= 4f && y < 8f) ? 4f : 5f,
+                (x, y) => x < 15f ? ((x >= 8f && x < 12f && y >= 4f && y < 8f) ? MistFixture.Water : Stone) : Nonwalk);
+            Deck(terrain, -8f, -4f, -4f, 4f, 5f, Stone);
+            GroundMist.Reset();
+            foreach (Tile t in terrain) GroundMist.TakeWalk(t.Mesh, t.World);
+            var waterMesh = new MeshDef
+            {
+                Positions = new[] { new Vector3(8f, 4f, 4.8f), new Vector3(12f, 4f, 4.8f), new Vector3(12f, 8f, 4.8f), new Vector3(8f, 8f, 4.8f) },
+                Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
+            };
+            GroundMist.TakeWater(waterMesh, Matrix4x4.Identity);
+            GroundMist.Follow(new Vector3(-2f, 0f, 0f));
+            GroundMist.AreaFog(false, 0f);
+            AirScene.Enter(Crypt, night: false, indoors: true);
+            Go(2f, Vector2.Zero);
+
+            float underBridge = GroundMist.FloorAt(-6.5f, 0.5f);
+            float plateauAtBottom = GroundMist.FloorAt(6.5f, 0.5f);
+            float poolAtBottom = GroundMist.FloorAt(10.5f, 5.5f);
+            int gen = int.MinValue;
+            GroundMist.Pack(ref gen, Sent);
+            var field = new AirDustMarch.Field(Sent, 0f);
+            float plateauDust = field.At(new Vector3(6.5f, 0.5f, 5.1f), 5.0f).Dust;
+
+            bool plateauContinuous = MathF.Abs(plateauAtBottom - 5f) < 0.05f && plateauDust > 0f;
+            float[] rampHeights = { 1.5f, 3.2f, 5.0f };
+            for (int i = 0; i < rampHeights.Length; i++)
+            {
+                float fz = rampHeights[i];
+                GroundMist.Follow(new Vector3(fz, 0f, fz));
+                float pf = GroundMist.FloorAt(6.5f, 0.5f);
+                plateauContinuous &= MathF.Abs(pf - 5f) < 0.05f;
+            }
+            float onBridge = GroundMist.FloorAt(-6.5f, 0.5f);
+
+            check.Expect(MathF.Abs(underBridge) < 0.05f && MathF.Abs(onBridge - 5f) < 0.05f
+                      && MathF.Abs(poolAtBottom - 4.8f) < 0.05f && plateauContinuous,
+                $"upper plateau stays continuously floored & dusted while climbing from Z=0..5 (plateau={plateauAtBottom:F2}, dust={plateauDust:F4}, pool={poolAtBottom:F2}, underBridge={underBridge:F2}, onBridge={onBridge:F2})");
+        }
+        finally
+        {
+            GroundMist.Reset();
+            AirScene.Reset();
+        }
+    }
+
+    private static void ShockwaveAndWakes(Checker check)
+    {
+        string wasQuality = Air.Quality.V;
+        try
+        {
+            Lay(Flat(), Vector3.Zero, true, AreaAmount);
+            AirScene.Enter(Crypt, night: false, indoors: true);
+            Go(1f, Vector2.Zero);
+
+            Span<Vector4> pos = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> param = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> tint = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> reachA = stackalloc Vector4[AirScene.MaxWaves];
+            Span<Vector4> reachB = stackalloc Vector4[AirScene.MaxWaves];
+
+            AirScene.Blast(new Vector3(0f, 0f, 0f), 6f, new Vector3(1f, 0.7f, 0.1f), 1f);
+            int c0 = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+            float r0 = c0 > 0 ? pos[0].W : 0f, glow0 = c0 > 0 ? tint[0].X : 0f;
+
+            Go(0.25f, Vector2.Zero);
+            int c1 = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+            float r1 = c1 > 0 ? pos[0].W : 0f, cav1 = c1 > 0 ? param[0].Y : 0f, crest1 = c1 > 0 ? param[0].Z : 0f;
+
+            Go(0.6f, Vector2.Zero);
+            int c2 = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+            float glow2 = c2 > 0 ? tint[0].X : 0f;
+
+            Go(10f, Vector2.Zero);
+            check.Expect(c0 == 1 && c1 == 1 && r1 > r0 && cav1 > 0.5f && crest1 > 0.3f && glow2 < glow0 && AirScene.ActiveWaveCount == 0,
+                $"shockwave expands ({r0:F2} -> {r1:F2}), carves (cav={cav1:F2}, crest={crest1:F2}), glow fades ({glow0:F2} -> {glow2:F2}) and retires cleanly (left={AirScene.ActiveWaveCount})");
+
+            // Coalesce multi-emitter detonation & ignore tiny prop pop.
+            AirScene.Blast(Vector3.Zero, 8f, new Vector3(1f, 0.6f, 0.1f), 1f);
+            Go(0.05f, Vector2.Zero);
+            AirScene.Blast(new Vector3(1f, 0.5f, 0f), 11f, new Vector3(1f, 0.8f, 0.2f), 1f);
+            AirScene.Blast(new Vector3(12f, 0f, 0f), 0.2f, new Vector3(1f, 0.5f, 0f), 1f);
+            int merged = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+            check.Expect(merged == 1 && param[0].X > 9f,
+                $"multi-emitter detonation coalesces into 1 upgraded wave (count={merged}, targetR={param[0].X:F2}) and 0.2 m prop pop is ignored");
+
+            // Ring buffer capacity cap across 10 spaced detonations.
+            for (int i = 0; i < 10; i++)
+                AirScene.Blast(new Vector3(-40f + i * 10f, 0f, 0f), 5f, new Vector3(0.4f, 0.8f, 1f), 1f);
+            check.Expect(AirScene.ActiveWaveCount == AirScene.MaxWaves,
+                $"ring buffer caps concurrent waves at MaxWaves={AirScene.MaxWaves} (got {AirScene.ActiveWaveCount})");
+
+            // Wall-aware 8-sector reach stops at solid wall (x in [2,3]) along +X while remaining open along -X.
+            Lay(Ground(40f, 1f, (_, _) => 0f, (x, _) => x >= 2f && x < 3f ? Nonwalk : Stone), Vector3.Zero, true, AreaAmount);
+            AirScene.Enter(Crypt, night: false, indoors: true);
+            Go(1f, Vector2.Zero);
+            AirScene.Blast(Vector3.Zero, 6f, new Vector3(1f, 0.7f, 0.1f), 1f);
+            int walled = AirScene.PackWaves(pos, param, tint, reachA, reachB);
+            check.Expect(walled == 1 && reachA[0].X < 2.5f && reachB[0].X > 6f,
+                $"wall-aware reach clamps +X octant ({reachA[0].X:F2} m) while -X octant stays open ({reachB[0].X:F2} m)");
+
+            // Continuous walker wake merges collinear steps with zero glow, and projectile wake carries warm glow without shockwaves.
+            AirScene.Enter(Crypt, night: false, indoors: true);
+            Go(1f, Vector2.Zero);
+            AirScene.Part(new Vector3(0f, 0f, 0f), new Vector3(0.3f, 0f, 0f));
+            AirScene.Part(new Vector3(0.3f, 0f, 0f), new Vector3(0.6f, 0f, 0f));
+            Span<Vector4> wStart = stackalloc Vector4[AirScene.MaxWakes];
+            Span<Vector4> wEnd = stackalloc Vector4[AirScene.MaxWakes];
+            Span<Vector4> wTint = stackalloc Vector4[AirScene.MaxWakes];
+            int walkerCount = AirScene.PackWakes(wStart, wEnd, wTint);
+            AirScene.ProjectileWake(new Vector3(5f, 0f, 0.5f), new Vector3(6f, 0f, 0.5f), new Vector3(1f, 0.6f, 0.1f));
+            int withProj = AirScene.PackWakes(wStart, wEnd, wTint);
+            bool projHasGlow = withProj == 2 && wTint[1].X > wTint[1].Y && wTint[1].X > 0.1f;
+            check.Expect(walkerCount == 1 && wTint[0].X == 0f && withProj == 2 && projHasGlow && AirScene.ActiveWaveCount == 0,
+                $"collinear walker steps merge unlit (wakes={walkerCount}, tintX={wTint[0].X:F2}), projectile adds lit slipstream (wakes={withProj}, waves={AirScene.ActiveWaveCount})");
+
+            Air.Quality.V = Air.Levels[0];
+            Go(0.05f, Vector2.Zero);
+            check.Expect(AirScene.ActiveWaveCount == 0 && AirScene.ActiveWakeCount == 0,
+                $"Air.Quality=low resets waves/wakes (waves={AirScene.ActiveWaveCount}, wakes={AirScene.ActiveWakeCount})");
+
+            string cs = ShaderSource.Get(AirScene.ShdCs + ".glsl");
+            check.Expect(cs.Contains("uAirWaveCount", StringComparison.Ordinal)
+                      && cs.Contains("uAirWavePos[8]", StringComparison.Ordinal)
+                      && cs.Contains("uAirWakeCount", StringComparison.Ordinal)
+                      && cs.Contains("vec2 CxAirLayer(", StringComparison.Ordinal),
+                "cx_airdust_cs.glsl declares shockwave/wake uniforms and preserves CxAirLayer");
+        }
+        finally
+        {
+            Air.Quality.V = wasQuality;
+            GroundMist.Reset();
+            AirScene.Reset();
+        }
     }
 }
