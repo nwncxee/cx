@@ -12,7 +12,11 @@ Test rules and verification surfaces; build & run commands live in [`AGENTS.md`]
 ## C#, native, and Alloy
 
 - **Test surface:** The stub host that `./run-demo.sh` boots (no GPU, no engine) for every self-check; the real client run headless by `tools/live/run-live.sh` from a staged `cx-linux-x64/` for anything only the game can show. The user's own client, saves, and settings are never a test surface.
-- **AOT & fast JIT self-checks:** Passing `./run-demo.sh` ends with `>> <n> SelfCheck lines, none failed` and lists any `SKIPPED` suite. `tools/selfcheck/run.sh` boots the same self-checks from an IL compile in a JIT host to speed up iteration; it adds to `./run-demo.sh` and never replaces NativeAOT verification.
+- **AOT & fast JIT self-checks:**
+  - `tools/selfcheck/run.sh --build-only` compiles `managed/` to IL (running analyzers and `BannedSymbols.txt`) in seconds without booting suites — use this while iterating on C#.
+  - `tools/selfcheck/run.sh` boots every self-check suite in a JIT host — run it locally when adding/editing a `SelfCheck` suite or verifying logic/GPU goldens covered by one.
+  - `./run-demo.sh` boots the staged NativeAOT build in the stub host (plus rot-gate and config-isolation checks); both `./run-demo.sh` and `tools/selfcheck/run.sh` end with `>> <n> SelfCheck lines, none failed` and list any `SKIPPED` suite.
+  - CI (`ci.yml`) runs `./run-demo.sh`, `tools/selfcheck/run.sh` (parity-checked), `build-win-native.sh`, `tools/gates/run.sh`, and `tools/approved-examples.sh` on every ready PR, so routine local changes only need fast targeted checks while iterating and a single `./build.sh` at the end (see [`AGENTS.md`](AGENTS.md)). Use `CX_NO_BUILD=1 ./run-demo.sh` when explicitly running the demo against an already-staged build.
 - **Shaders & CI regression scripts:** Run `./check-shaders.py` after shader changes, and `tools/approved-examples.sh` when changing `tools/` or `tools/analyzers/` (CI runs `tools/gates/run.sh` and `tools/approved-examples.sh` in separate jobs).
 - **Live & Windows:** See [`docs/live-harness.md`](docs/live-harness.md) for `tools/live/run-live.sh` (`--ladder`, `--stock`), and [`BUILDING.md`](BUILDING.md) for `./build-win.sh`, `./run-proton.sh`, and `tools/live/run-proton-live.sh`.
 - **Vulkan validation:** `tools/vk/validate.sh` runs synchronization and GPU-assisted validation over the goldens (`tools/vk/report.py` confirms the validation layer actually loaded; `tools/vk/mutants.sh` holds positive controls proving the validation layers still catch real hazards).

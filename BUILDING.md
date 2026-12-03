@@ -3,9 +3,9 @@
 
     nix develop         # flake.nix: the pinned toolchain (.#ci is what CI builds in, .#gates the gate jobs)
     ./build.sh          # enters `nix develop` itself where nix exists; sizes the AOT threads to free memory. Else needs: .NET 10 SDK, rustc 1.95 / cargo, clang 21, gcc 15, ld.lld, zlib, cmake, pkg-config, audio headers, glslang
-    ./run-demo.sh       # boots the framework in a stub host + proves the rot refusal (no game needed)
-    tools/selfcheck/run.sh  # the same self-checks from an IL compile in a JIT host; adds to
-                            # run-demo.sh, never replaces it
+    ./run-demo.sh       # boots the framework in a stub host + proves the rot refusal (no game needed; CX_NO_BUILD=1 skips rebuilding; CI runs it on every PR)
+    tools/selfcheck/run.sh --build-only  # fast C# IL compile + analyzers without booting suites
+    tools/selfcheck/run.sh  # boots self-checks in a JIT host (CI runs both this and run-demo.sh on every ready PR)
     cargo test --manifest-path rust/Cargo.toml --offline  # Rust unit tests (.cargo/config.toml sets target-dir to build/rust-target; CI also runs Miri over rust/)
     tools/verify-verus.sh   # Verus deductive proofs over rust/cx_core (Kani runs on demand via kani.yml)
     ./sym.sh [-m] <pat> # search client symbols; -m = mangled (for Install)
@@ -34,9 +34,9 @@ Launch the real client:  `NWN_BIN=/path/to/nwmain-linux ./cx-linux-x64/cx-launch
 A tree whose code fingerprint (`tools/codehash.py`: comments lexed out of C#, Markdown outside `third_party/` left out) matches the staged
 build's keeps it after the gates, and `where.sh` calls it CURRENT, so a comment-only commit
 skips the AOT publish.
-Every report of work that sits in a worktree or a branch the user has not checked out ends with the output of
+Every report of code work that sits in a worktree or a branch the user has not checked out ends with the output of
 `tools/where.sh <checkout>`: its absolute path, whether its `cx-linux-x64/` is the build of that commit
-(`build.sh` stamps `BUILT_FROM`), and the exact run command. Rebuild first when it says anything but CURRENT.
+(`build.sh` stamps `BUILT_FROM`), and the exact run command. Rebuild once before reporting when it says `STALE` or `NOT BUILT`.
 
 First build fetches the funchook submodule and its nested diStorm if missing, then builds it. It also fetches AMD's FidelityFX SDK
 source (about 200 MB, pinned in `tools/deps.json`) once, for FSR 3.1 and depth of field.
@@ -53,6 +53,4 @@ Windows leg (#48), cross-built on Linux -- no Windows box involved (dev loop onl
     ./build-win-native.sh  # same, natively under MSVC + Git Bash: what the release workflow ships (#504)
     ./run-proton.sh     # drops them beside bin/win32/nwmain.exe, runs it under Proton (throwaway prefix)
 
-`.#win` is the default shell plus a pinned Windows 10 SDK + MSVC lib tree (`.#winsdk`, fetched by xwin); about a
-minute, so a PR that adds a hook or an offset runs it rather than reporting Windows unbuilt. `SDK`/`MSVC` override. Alloy renders on Windows too (#456); its Windows
-refusal, if any, is `EngineLayout.Require` -- an unresolved offset row anywhere stands it down.
+`.#win` is the default shell plus a pinned Windows 10 SDK + MSVC lib tree (`.#winsdk`, fetched by xwin). For new hooks or offsets, run `tools/abi/check-win-symbols.py` (<1s) locally; CI's `windows` job builds `build-win-native.sh` on every ready PR, so `build-win.sh` is only needed locally when touching `#if WINDOWS` / `bootstrap_win.c` / Windows linker code, testing under Proton, or explicitly requested. `SDK`/`MSVC` override. Alloy renders on Windows too (#456); its Windows refusal, if any, is `EngineLayout.Require` -- an unresolved offset row anywhere stands it down.
