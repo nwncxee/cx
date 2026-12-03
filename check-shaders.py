@@ -895,6 +895,7 @@ def check_ssbo(progs):
 # Extra trees of content .shd (a hak or NWSync extraction, a test override folder), colon-separated.
 CONTENT_STAGES = [d for d in os.environ.get("CX_CONTENT_STAGES", "").split(":") if d]
 CONTENT_MARK, CONTENT_VS_MARK = "// $VANILLA-CONTENT ", "// $VANILLA-CONTENT-VS "
+SKY_MARK, SKY_VS_MARK = "// $VANILLA-SKY ", "// $VANILLA-SKY-VS "
 FS_STUB = "bool CxHostSurface(int feat) { return false; }\n"
 VS_STUB = "bool CxHostVertex(CxDraw d, int id, int bb) { return false; }\n"
 COMMENTS_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
@@ -956,6 +957,40 @@ def content_pair(g, vs, fs, chain):
     return vtext, ftext, vres, fres
 
 
+def sky_pair(g, vs, fs, chain, native_vs=False, native_fs=False):
+    """Mirrors SkyStage.Texts + ContentStage.SkyRegion: custom sky vertex half hosted in cx_ownlit_vs (else
+    cx_own_vs), sky fragment half whole in cx_sky_fs under cx_skyenv_f / cx_vanwhole_f."""
+    vres = fres = None
+    if vs is None:
+        vtext = g["cx_own_vs"]
+    else:
+        raw_vs = expand_includes("cx_ownlit_vs.glsl", swap={"cx_host_v.glsl": f"{SKY_VS_MARK}{vs} {fs or ''}\n{VS_STUB}// $VANILLA-END\n"})
+        at = raw_vs.index(SKY_VS_MARK)
+        end = raw_vs.index("// $VANILLA-END", at)
+        vres = content_stage.translate(vs, False, chain, g["cx_content_v"], "", "", g["cx_constd_v"],
+                                       raw_vs[:at], partner=fs or "", sky=True)
+        vtext = vs_bindless(raw_vs[:at] + (vres.host if vres.host else VS_STUB) + raw_vs[end:])
+        if native_vs:
+            vtext = with_define(vtext, "CX_NATIVE 1")
+    if fs is None:
+        ftext = (g["cx_sky_fs"]
+                 .replace("// $VANILLA-MAIN $SKYFS$", "// stock sky fragment")
+                 .replace("void CxVanMain() { CxVanOut = vec4(0.0, 0.0, 0.0, 1.0); }",
+                          "void CxVanMain() { CxVanOut = CxWholeTexel * vec4(uTint, 1.0); }"))
+    else:
+        sky_line = f"{SKY_MARK}{fs}" + (f" {vs}" if vs else "")
+        raw_fs = g["cx_sky_fs"].replace("// $VANILLA-MAIN $SKYFS$", sky_line)
+        at = raw_fs.index(SKY_MARK)
+        end = raw_fs.index("// $VANILLA-END", at)
+        fres = content_stage.translate(fs, True, chain, g["cx_skyenv_f"], "", "", g["cx_vanwhole_f"],
+                                       raw_fs[:at], vertex=vres if vres is not None and not vres.refused else None,
+                                       partner=vs or "", sky=True)
+        ftext = raw_fs[:at] + (fres.host if fres.host else "") + raw_fs[end:]
+        if native_fs:
+            ftext = with_define(ftext, "CX_NATIVE 1")
+    return vtext, ftext, vres, fres
+
+
 def pair_programs(name, vtext, ftext, fres, vres):
     """The programs ContentPrograms.Twins builds for a pair, by the same facts."""
     vb = vs_bindless(vtext) if vres is not None else vtext
@@ -998,7 +1033,8 @@ def content_programs(g):
     Returns the programs to compile and whether the shared fixture held."""
     bad = 0
     for why in content_stage.selfcheck(g["cx_content_f"], g["cx_content_v"], g["cx_vanenv_defs"], g["cx_vanenv_f"],
-                                       g["cx_constd_f"], g["cx_constd_v"], g["cx_ownlit_v"]):
+                                       g["cx_constd_f"], g["cx_constd_v"], g["cx_ownlit_v"],
+                                       g["cx_skyenv_f"], g["cx_vanwhole_f"], g["cx_sky_f"]):
         print(f"content pair: fixture FAILED: {why}")
         bad = 1
     progs = {}
@@ -1012,6 +1048,15 @@ def content_programs(g):
     for f in ("cx_fixpost", "cx_fixwhole", "cx_fixcutpre", "cx_fixselfillum", "cx_fixglowelse"):
         vt, ft, vr, fr = content_pair(g, None, f, fix)
         progs.update(pair_programs(f"content pair stock/{f}", vt, ft, fr, vr))
+    for svs, sfs, label in (("cx_fixskyv", "cx_fixskyf", "sky pair cx_fixskyv/cx_fixskyf"),
+                            (None, "cx_fixskyf", "sky pair stock/cx_fixskyf")):
+        svt, sft, svr, sfr = sky_pair(g, svs, sfs, fix)
+        ref = (svr.refused if svr is not None else None) or (sfr.refused if sfr is not None else None)
+        if ref:
+            print(f"{label}: REFUSED -- {ref}")
+            bad = 1
+        else:
+            progs[label] = (svt, sft)
     stock = content_stage.stock_shaders(paths.get("NWN_DIR") or "")
     if not stock:
         print("content pair: no game keys under NWN_DIR -- the engine-side oracle is off, fixtures only")
@@ -1401,11 +1446,25 @@ def native_programs(raw, g):
                 ft = define(ft, "CX_NATIVE 1")
             texts.update(pair_programs(f"native content pair {vs or 'stock'}/{fs or 'stock'} ({where})", vt, ft, fr, vr))
         else:
-            fs = define(raw["cx_sky_fs"].replace("$SKYFS$", native), "CX_NATIVE 1")
-            texts[f"native sky {native} ({where})"] = (g["cx_own_vs"], splice(fs, {}, raw, read=chain))
+            svt, sft, _, sfr = sky_pair(g, None, native, chain, native_fs=True)
+            if sfr is not None and sfr.refused:
+                print(f"native stage: {native}.shd ({where}): FAILED -- {sfr.refused}")
+                bad = 1
+                continue
+            own = native_bindings(chain(native) or "")
+            for im in images:
+                for n in (im["name"], im["name"] + "_prev"):
+                    if n in own and re.search(rf"^\s*#\s*define\s+{n}\b", sft, re.M):
+                        print(f"native stage: {native}.shd ({where}): FAILED -- `{n}` was translated away from the image it names")
+                        bad = 1
+            texts[f"native sky {native} ({where})"] = (svt, sft)
             if stage in chain.files:
-                texts[f"sky stage {stage} ({where}, the native stage's fallback)"] = (
-                    g["cx_own_vs"], splice(raw["cx_sky_fs"].replace("$SKYFS$", stage), {}, raw, read=chain))
+                fvt, fft, _, ffr = sky_pair(g, None, stage, chain)
+                if ffr is not None and ffr.refused:
+                    print(f"sky stage: {stage}.shd ({where}): FAILED -- {ffr.refused}")
+                    bad = 1
+                else:
+                    texts[f"sky stage {stage} ({where}, the native stage's fallback)"] = (fvt, fft)
         for p in passes:
             cs = splice(raw["cx_pass_cs"].replace("$PASSCS$", p["ref"]), {}, raw, read=chain)
             texts[f"pass {p['ref']} ({native}, {where})"] = (cs,)

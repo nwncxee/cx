@@ -104,6 +104,21 @@ internal static partial class ContentStage
                            + "#elif LIGHTING == 1\n    FragmentColor.a = 1.0;\n#endif\n"
                            + "#ifdef CX_ALLOY\n    FragmentColor.a = clamp(FragmentColor.a, 0.0, 1.0);\n#else\n    FragmentColor.rgb *= 2.0;\n#endif\n"
                            + "    gl_FragColor = FragmentColor;\n}\n",
+        ["cx_fixskyinc"] = "#ifndef FIX_SKY_INC\n#define FIX_SKY_INC\n"
+                         + "vec3 FixSkySun() { return max(dot(lightAreaDiffuseDirection, vec3(0.0, 0.0, 1.0)), 0.0) * lightAreaDiffuse + lightAreaAmbient; }\n"
+                         + "#endif\n",
+        ["cx_fixskyv"] = "#define SHADER_TYPE 1\n#include \"inc_standard\"\nuniform float fSkyScale = 1.5;\n"
+                       + "varying mediump vec3 vSkyDir;\nvoid main()\n{\n"
+                       + "    TransformMainCoordinates();\n    vSkyDir = normalize(vPos.xyz) * fSkyScale;\n}\n",
+        ["cx_fixskyf"] = "#define SHADER_TYPE 2\n#define NO_TEXTURE 1\n#include \"inc_standard\"\n#include \"inc_fog\"\n"
+                       + "#include \"cx_fixskyinc\"\nuniform float fSkyScale = 1.5;\nuniform vec4 vSkyTint = vec4(0.2, 0.4, 0.8, 1.0);\n"
+                       + "uniform sampler2D texUnit10;\nuniform sampler2D texUnitNoise;\nvarying mediump vec3 vSkyDir;\n"
+                       + "out vec4 outSkyCol;\nvoid main()\n{\n    FragmentColor = COLOR_WHITE;\n    SetupStandardShaderInputs();\n"
+                       + "    vec3 dir = normalize(vSkyDir);\n    vec3 col = FixSkySun() * vSkyTint.rgb * fSkyScale;\n"
+                       + "    if (texture0Bound == 1) col *= texture2D(texUnit0, vTexCoords.xy).rgb;\n"
+                       + "    if (texture10Bound == 1) col += texture2D(texUnit10, dir.xy).rgb;\n"
+                       + "    if (texNoiseBound == 1) col *= 0.9 + 0.1 * texture2D(texUnitNoise, dir.xy).r;\n"
+                       + "    FragmentColor = vec4(col, 1.0);\n    ApplyStandardShader();\n    outSkyCol = FragmentColor;\n}\n",
     };
 
     /// <summary>CX_ALLOY conditionals nested in a dead branch, an <c>#else</c>, an <c>#elif</c> that opens a plain
@@ -291,6 +306,26 @@ internal static partial class ContentStage
                      && !StockShaped(Stock.Fs.Replace("#include \"inc_standard\"", "#include \"my_inc\""), true)
                      && !StockShaped(Stock.Fs.Replace("ApplyStandardShader();", "ApplyStandardShader();\n    FragmentColor.r = 1.0;"), true),
                      "a stage that adds nothing to stock is not read as stock, or one that adds an include or a line is");
+        string skyHost = ShaderStages.Source(SkyStage.ShdFs);
+        string skyAhead = skyHost[..skyHost.IndexOf("// $VANILLA-MAIN", System.StringComparison.Ordinal)];
+        string litVs = AlloyRenderer.OwnedLitVs;
+        int hostAt = litVs.IndexOf(ShaderSource.LibMark + ContentPrograms.VsLib + "\n", System.StringComparison.Ordinal);
+        Result skyV = Translate("cx_fixskyv", false, FixtureText, AlloyRenderer.ContentEnvVs, "",
+                                hostAt < 0 ? litVs : litVs[..hostAt], 8193, 37, partner: "cx_fixskyf", sky: true);
+        Result skyF = Translate("cx_fixskyf", true, FixtureText, AlloyRenderer.SkyEnvFs, "", skyAhead, 8193, 37,
+                                skyV.Refused == null ? skyV : null, "cx_fixskyv", sky: true);
+        check.Expect(skyV.Refused == null && skyF.Refused == null,
+                     $"the sky fixture pair was refused: {skyV.Refused ?? skyF.Refused}");
+        check.Expect(skyV.Params.SequenceEqual(new Param[] { new("fSkyScale", ParamKind.Float, 0) })
+                     && skyF.Params.SequenceEqual(new Param[] { new("fSkyScale", ParamKind.Float, 0), new("vSkyTint", ParamKind.Vec4, 1) }),
+                     $"sky lanes do not share fSkyScale / append vSkyTint ({string.Join(", ", skyF.Params)})");
+        check.Expect(skyV.Outputs.SetEquals(["vSkyDir"]) && skyV.Host.Contains("out mediump vec3 vSkyDir;")
+                     && skyF.Host.Contains("in vec3 vSkyDir;"),
+                     "sky custom varying vSkyDir did not cross from VS to FS");
+        check.Expect(skyF.Host.Contains("void CxVanMain()") && skyF.Host.Contains("#define outSkyCol CxVanOut")
+                     && skyF.Host.Contains("uniform vec4 cxSkyP0;") && skyF.Host.Contains("uniform int cxSkyOn1;")
+                     && !skyF.Host.Contains("CxContentBody") && !skyF.Host.Contains("CxHostSurface"),
+                     "sky FS translation did not use CxVanMain/CxVanOut or cxSkyP/On loose uniforms, or emitted content wrappers");
         log.Info(check.Ok ? "ContentStage.SelfCheck: passed" : "ContentStage.SelfCheck: FAILED");
         return check.Ok;
     }

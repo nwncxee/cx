@@ -36,6 +36,9 @@ internal static partial class ContentStage
     /// guarantees a stage, so a pair stock NWN would run keeps every parameter.</summary>
     internal const int MaxLanes = Db.ContentTable.ContentLanes;
 
+    /// <summary>Lanes a sky pair's parameters may take in its <c>cxSkyP*</c> / <c>cxSkyOn*</c> uniforms.</summary>
+    internal const int SkyMaxLanes = 64;
+
     /// <summary>What a translation produced. <see cref="Refused"/> non-null means the stage cannot run under Alloy
     /// and says why; everything else is then empty.</summary>
     internal sealed class Result
@@ -95,25 +98,26 @@ internal static partial class ContentStage
     /// <summary>A stage that names <see cref="SelfIllumName"/>: its program adds the term (<c>CX_CONTENT_SELFILLUM</c>).</summary>
     private static readonly Regex SelfIllumUse = new(@"\b" + SelfIllumName + @"\b", RegexOptions.Compiled);
 
-    /// <summary>The names a fragment half's <c>main</c> is split into, and a vertex half's renamed to.</summary>
-    private const string PreFn = "CxContentMain", PostFn = "CxContentPost", VertexFn = "CxContentVertexMain";
+    /// <summary>The names a fragment half's <c>main</c> is split into, a sky fragment stage's renamed to, and a vertex half's renamed to.</summary>
+    private const string PreFn = "CxContentMain", PostFn = "CxContentPost", SkyMainFn = "CxVanMain", VertexFn = "CxContentVertexMain";
 
     /// <summary>Translate content stage <paramref name="resref"/>, whose text and includes <paramref name="chain"/> reads
     /// off the resource chain. <paramref name="env"/> is the environment's text, <paramref name="vanillaDefs"/> the lit
-    /// stage's own vanilla macros (a fragment half; empty for a vertex one) and <paramref name="ahead"/> the program's
+    /// stage's own vanilla macros (a fragment half; empty for a vertex or sky one) and <paramref name="ahead"/> the program's
     /// text ahead of the region. A fragment half takes its vertex half's translation as <paramref name="vertex"/>.</summary>
     internal static Result Translate(string resref, bool fragment, Func<string, string?> chain, string env, string vanillaDefs,
-                                     string ahead, int buildVersion, int buildRevision, Result? vertex = null, string partner = "")
+                                     string ahead, int buildVersion, int buildRevision, Result? vertex = null, string partner = "",
+                                     bool sky = false)
     {
         var r = new Result();
         string? stage = chain(resref);
         if (stage == null) { r.Refused = $"{resref}.shd is not in the resource chain"; return r; }
         int count = 0;
-        string standard = fragment ? AlloyRenderer.ContentStandardFs : AlloyRenderer.ContentStandardVs;
+        string standard = fragment ? (sky ? AlloyRenderer.VanillaWholeFs : AlloyRenderer.ContentStandardFs) : AlloyRenderer.ContentStandardVs;
         string? text = Resolve(stage, chain, standard, new List<string> { resref.ToLowerInvariant() }, 0, ref count, out string? missing);
         if (text == null) { r.Refused = missing; return r; }
         text = VanillaShader.GlDepth(Directive.Replace(text, ""));
-        string[] cx = DefinedCx(env + "\n" + vanillaDefs);
+        string[] cx = DefinedCx(env + "\n" + (vanillaDefs.Length > 0 ? vanillaDefs : ahead));
         if (fragment) text = AlloyBranch(text, cx);
         if (!MainFn.IsMatch(text)) { r.Refused = $"{resref}.shd has no void main() to run"; return r; }
         // the stage's OWN text, the stand-in left out and its CX_ALLOY branch taken: what its facts are read off
@@ -135,18 +139,21 @@ internal static partial class ContentStage
         if (vertex != null)
             foreach (string o in vertex.Outputs)
                 if (supplied.Remove(o)) undef.Add(o);
-        text = MainFn.Replace(text, $"void {(fragment ? PreFn : VertexFn)}()");
-        if (fragment) text = ToWorkingColour(text);
+        bool mainOut = fragment && sky && VanillaShader.HasMainOut(ahead);
+        text = MainFn.Replace(text, $"void {(fragment ? (sky ? SkyMainFn : PreFn) : VertexFn)}()");
+        if (fragment) text = ToWorkingColour(text, mainOut ? VanillaShader.MainOut : null);
         text = VanillaShader.PltSchemeDecl.Replace(text, "");
         text = Indexed(text, PltSchemeOpen, fragment ? "CxPltScheme(vDraw, " : "CxPltScheme(cxConDraw, ");
         text = BonesDecl.Replace(text, "");
         text = Indexed(text, BonesUse, "CxConBoneAt(");
         var paramList = new List<Param>(vertex?.Params ?? []);
         var macros = new List<string>();
-        text = Declarations(text, fragment, supplied, vertex?.Outputs, OwnNames(resref, stage, partner, chain), paramList, macros, r);
+        var skyLanes = sky ? new HashSet<int>() : null;
+        text = Declarations(text, fragment, supplied, vertex?.Outputs, OwnNames(resref, stage, partner, chain), paramList, macros, r,
+                            sky, mainOut, skyLanes);
         if (r.Refused != null) return r;
         r.Params = paramList.ToArray();
-        if (fragment) text = SplitMain(text, r);
+        if (fragment && !sky) text = SplitMain(text, r);
         if (r.Refused != null) return r;
 
         text = OwnCopies(text, ahead);
@@ -162,14 +169,17 @@ internal static partial class ContentStage
         foreach (string f in fns) sb.Append("#define CX_CON_HAS_").Append(f).Append('\n');
         sb.Append(env);
         if (!env.EndsWith('\n')) sb.Append('\n');
+        if (skyLanes != null && skyLanes.Count > 0)
+            foreach (int l in skyLanes.OrderBy(x => x))
+                sb.Append("uniform vec4 cxSkyP").Append(l).Append(";\nuniform int cxSkyOn").Append(l).Append(";\n");
         foreach (string n in own.Concat(undef)) sb.Append("#undef ").Append(n).Append('\n');
         sb.Append(text).Append('\n');
-        if (fragment) FragmentWrapper(sb, r); else VertexWrapper(sb);
+        if (fragment) { if (!sky) FragmentWrapper(sb, r); } else VertexWrapper(sb);
         foreach (string n in own) sb.Append("#undef ").Append(n).Append('\n');
         foreach (string n in envDefs.Concat(macros).Concat(fns.Select(f => "CX_CON_HAS_" + f)))
             sb.Append("#undef ").Append(n).Append('\n');
         sb.Append("#undef BUILD_VERSION\n#undef BUILD_REVISION\n");
-        if (fragment)
+        if (fragment && !sky)
         {
             sb.Append(vanillaDefs);
             if (!vanillaDefs.EndsWith('\n')) sb.Append('\n');
@@ -231,9 +241,9 @@ internal static partial class ContentStage
              .Append("    vDepth = gl_Position.w;\n")
              .Append("    return true;\n}\n");
 
-    /// <summary>The environment libraries' resrefs, bracketed in the region so a hak's <c>cx_content_f.shd</c> or
-    /// <c>cx_content_v.shd</c> replaces one like any other Alloy library.</summary>
-    internal const string EnvFsResref = "cx_content_f", EnvVsResref = "cx_content_v";
+    /// <summary>The environment libraries' resrefs, bracketed in the region so a hak's <c>cx_content_f.shd</c>,
+    /// <c>cx_content_v.shd</c> or <c>cx_skyenv_f.shd</c> replaces one like any other Alloy library.</summary>
+    internal const string EnvFsResref = "cx_content_f", EnvVsResref = "cx_content_v", EnvSkyFsResref = "cx_skyenv_f";
 
     /// <summary>The last translation of each half this module, by its region's key: what its program's lanes, prepass
     /// routing and log line come from. One owner, replaced whole on a module change.</summary>
@@ -246,6 +256,9 @@ internal static partial class ContentStage
 
     /// <summary>A region's key: the half and both resrefs, as the region marker names them.</summary>
     internal static string Key(bool fragment, string vs, string fs) => (fragment ? "fs " : "vs ") + vs + " " + fs;
+
+    /// <summary>A sky region's key: the half and both resrefs (<c>vs</c> empty for stock).</summary>
+    internal static string SkyKey(bool fragment, string vs, string fs) => (fragment ? "sky fs " : "sky vs ") + vs + " " + fs;
 
     /// <summary>The <c>$VANILLA-CONTENT</c> region's body for <paramref name="fs"/> (or, <paramref name="fragment"/>
     /// false, <c>$VANILLA-CONTENT-VS</c>'s for <paramref name="vs"/>), from inside <see cref="VanillaShader.Splice"/>: an
@@ -261,6 +274,26 @@ internal static partial class ContentStage
         Result r = Translate(resref, fragment, chain, Env(fragment, log), fragment ? AlloyRenderer.VanillaEnvDefs : "",
                              ahead, v, rev, vertex is { Refused: null } ? vertex : null, fragment ? vs : fs);
         _regions.Last[Key(fragment, vs, fs)] = r;
+        if (r.Refused != null)
+        {
+            log?.Info($"{what}: {resref}.shd cannot run under Alloy -- {r.Refused}");
+            return null;
+        }
+        return r.Host;
+    }
+
+    /// <summary>The <c>$VANILLA-SKY</c> / <c>$VANILLA-SKY-VS</c> region's body for a sky pair, translated whole in the
+    /// sky environment (<see cref="SkyEnv"/>) and ahead of <paramref name="ahead"/>.</summary>
+    internal static string? SkyRegion(bool fragment, string vs, string fs, CX.Framework.ExtenderLog? log, string what,
+                                      List<string> seen, string ahead)
+    {
+        (int v, int rev) = Build();
+        Func<string, string?> chain = n => seen.Exists(s => s.Equals(n, StringComparison.OrdinalIgnoreCase)) ? "" : VanillaShader.ChainText(n);
+        Result? vertex = fragment && vs.Length > 0 ? VertexHalf(vs, log, v, rev, fs, sky: true) : null;
+        string resref = fragment ? fs : vs;
+        Result r = Translate(resref, fragment, chain, SkyEnv(fragment, log), "", ahead, v, rev,
+                             vertex is { Refused: null } ? vertex : null, fragment ? vs : fs, sky: true);
+        _regions.Last[SkyKey(fragment, vs, fs)] = r;
         if (r.Refused != null)
         {
             log?.Info($"{what}: {resref}.shd cannot run under Alloy -- {r.Refused}");
@@ -298,11 +331,11 @@ internal static partial class ContentStage
 
     /// <summary>A vertex half as its own region translates it, for its fragment half's lanes and varyings: against the
     /// lit vertex stage's text ahead of the region, as its own build sees it, since that decides the declarations it drops.</summary>
-    private static Result VertexHalf(string vs, CX.Framework.ExtenderLog? log, int v, int rev)
+    private static Result VertexHalf(string vs, CX.Framework.ExtenderLog? log, int v, int rev, string partner = "", bool sky = false)
     {
         string lit = AlloyRenderer.OwnedLitVs;
         int at = lit.IndexOf(ShaderSource.LibMark + ContentPrograms.VsLib + "\n", StringComparison.Ordinal);
-        return Translate(vs, false, VanillaShader.ChainText, Env(false, log), "", at < 0 ? lit : lit[..at], v, rev);
+        return Translate(vs, false, VanillaShader.ChainText, Env(false, log), "", at < 0 ? lit : lit[..at], v, rev, partner: partner, sky: sky);
     }
 
     /// <summary>The environment text for a half, bracketed so a content override of it swaps in.</summary>
@@ -313,9 +346,19 @@ internal static partial class ContentStage
                                     + ShaderSource.EndMark + resref + "\n", log);
     }
 
+    /// <summary>The environment text for a sky half, bracketed so a content override of <c>cx_skyenv_f</c> swaps in.</summary>
+    private static string SkyEnv(bool fragment, CX.Framework.ExtenderLog? log)
+        => fragment
+         ? ShaderSource.Content(ShaderSource.LibMark + EnvSkyFsResref + "\n" + AlloyRenderer.SkyEnvFs + ShaderSource.EndMark + EnvSkyFsResref + "\n", log)
+         : Env(false, log);
+
     /// <summary>The last translation of a pair's half this module, or null before its first build.</summary>
     internal static Result? Last(bool fragment, string vs, string fs)
         => _regions.Last.TryGetValue(Key(fragment, vs, fs), out Result? r) ? r : null;
+
+    /// <summary>The last translation of a sky pair's half this module, or null before its first build.</summary>
+    internal static Result? LastSky(bool fragment, string vs, string fs)
+        => _regions.Last.TryGetValue(SkyKey(fragment, vs, fs), out Result? r) ? r : null;
 
     /// <summary>A module change: the next build reads the new module's files.</summary>
     internal static void Forget() => _regions = new RegionState();

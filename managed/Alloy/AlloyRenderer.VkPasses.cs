@@ -174,7 +174,7 @@ public sealed unsafe partial class AlloyRenderer
         // the sky after the G-buffer writers rather than between them as GL's graph has it: the dome draws only
         // where nothing wrote depth, so a cutout drawn before it covers exactly the pixels it would have covered
         cl.BeginLabel("sky"u8);
-        if (!VkRecordSky(vk, cl, s, vp, viewport, log)) return false;
+        if (!VkRecordSky(vk, cl, s, vp, viewport, near, far, log)) return false;
         cl.EndLabel();
         // the fog volume on the async queue, beside the prepass through the sky recorded above: those fog through last
         // frame's sum, so every stage that fogs itself after them reads this one

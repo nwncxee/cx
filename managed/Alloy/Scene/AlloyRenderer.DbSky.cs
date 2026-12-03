@@ -49,12 +49,16 @@ public sealed unsafe partial class AlloyRenderer
                 if (!MeshArena.Draw(DrawRecipe.Range(recipe), 0, out int baseVertex,
                                     out nint off, out int idxCount, out _) || idxCount <= 0)
                 { _dbSkyNoRange++; staged = -1; break; }
-                // A material naming its own fragment stage (a content sky) is that stage, hosted; a
-                // stage that will not build refuses the sky rather than drawing the bare dome texture.
-                uint prog = SkyProgram(SceneDb.PartMtr[p]);
+                // A material naming its own shader stage(s) (a content sky) is hosted; a stage that will not build
+                // refuses the sky rather than drawing a bare dome.
+                MtrDef? mtr = SceneDb.PartMtr[p];
+                uint prog = SkyProgram(mtr);
                 if (prog == uint.MaxValue) { staged = -1; break; }
-                TexRegistry.TryResident(DbTexOf(p, recipe, 0), out uint texName, out _);
-                if (texName == 0) { staged = -1; break; }
+                TexId id0 = DbTexOf(p, recipe, 0);
+                uint texName = 0;
+                if (id0.Value != 0) TexRegistry.TryResident(id0, out texName, out _);
+                if (texName == 0 && (prog == 0 || (id0.Value != 0 && TexRegistry.StateOf(id0) == TexState.Loading)))
+                { staged = -1; break; }
 
                 int n = _drawN;
                 _dCount[n] = idxCount;
@@ -63,13 +67,11 @@ public sealed unsafe partial class AlloyRenderer
                 // The sky's records live in the reserved block above the ownership slots, restaged every pass.
                 int srec = _recOwnCap + _skyN;
                 _dSlot[n] = srec;
-                MarkRecordDirty(srec);
                 ref DrawRecordBlock rec = ref _dData[srec];
                 Matrix4x4 m = SceneDb.PartWorld[p];
                 m.M41 += park.X; m.M42 += park.Y; m.M43 += park.Z;
                 rec.Model = m;
-                // identity texture rotation, no dissolve, the role's alpha; no feature, and the lit block is
-                // never read because the sky takes an unlit stage (the engine draws it Disable(5)).
+                // identity texture rotation, no dissolve, the role's alpha; neutral white material terms.
                 bool tinted = (SceneDb.ObjFlags[o] & ObjFlag.FogTint) != 0;
                 ref Vector3 tint = ref _skTint[_skyN];
                 if (tinted) { fixed (float* t = &tint.X) SceneFog.SkyfadeTint(t); }
@@ -78,29 +80,52 @@ public sealed unsafe partial class AlloyRenderer
                     tint = Vector3.One;
                     // the dome feeds the fog its sky colour; the fog-tinted band must not (it is the fog), and
                     // neither may a hosted stage's diffuse -- fst_sky's is a night moon mask
-                    if (prog == 0) SceneFog.NoteSkyDb(DbTexOf(p, recipe, 0), roles[r].Alpha);
+                    if (prog == 0) SceneFog.NoteSkyDb(id0, roles[r].Alpha);
                 }
                 rec.Cos = 1f; rec.Sin = 0f; rec.Dissolve = 0f;
                 rec.Alpha = tinted ? 1f : roles[r].Alpha;
-                rec.FeatX = 0f; rec.FeatY = 0f; rec.FeatZ = 0f; rec.FeatW = 0f;
+                rec.AmbR = 1f; rec.AmbG = 1f; rec.AmbB = 1f; rec.AmbW = 0f;
+                rec.DifR = 1f; rec.DifG = 1f; rec.DifB = 1f; rec.DifW = 0f;
+                rec.EmiR = 0f; rec.EmiG = 0f; rec.EmiB = 0f; rec.EmiW = 0f;
+                rec.PbrR = 0f; rec.PbrG = 0f; rec.PbrB = 0f;
+                rec.PbrX = 0f; rec.PbrY = 0f; rec.PbrZ = 0f; rec.PbrW = 0f;
+                rec.FeatX = 0f; rec.FeatY = -1f; rec.FeatZ = -1f; rec.FeatW = 0f;
                 ref SkyTexUnits tex = ref _skTex[_skyN];
                 tex[0] = (int)texName;
+                int texMask = texName != 0 ? 1 : 0;
+                int pbrMask = 0;
+                ref TexHandles hh = ref _dTexH[srec];
+                bool texMoved = hh[0] != texName;
+                hh[0] = texName;
                 // Every unit the stage could declare, 0 included: an unbound unit samples black under the
                 // engine, never a neighbour's texture.
                 for (int k = 1; k < MaxEngTex; k++)
                 {
-                    TexId id = prog != 0 ? DbTexOf(p, recipe, k) : default;
+                    TexId id = prog != 0 ? DbTexOf(p, recipe, DrawRecipe.SlotOfUnit(k)) : default;
                     uint name = 0;
                     if (id.Value != 0) TexRegistry.TryResident(id, out name, out _);
-                    if (name == 0 && TexRegistry.StateOf(id) == TexState.Loading) { staged = -1; break; }
+                    if (name == 0 && id.Value != 0 && TexRegistry.StateOf(id) == TexState.Loading) { staged = -1; break; }
                     tex[k] = (int)name;
+                    if (name != 0)
+                    {
+                        texMask |= 1 << k;
+                        pbrMask |= k <= 6 ? 1 << (k - 1) : PalSlotBit(k - 7);
+                    }
+                    if (k <= 6 && hh[k] != name) { hh[k] = name; texMoved = true; }
                 }
                 if (staged < 0) break;
+                if (hh[7] != 0) { hh[7] = 0; texMoved = true; }
+                rec.Slots = pbrMask;
+                if (texMoved) _texHDirty = true;
+                MarkRecordDirty(srec);
                 _skFmt[_skyN] = (int)MeshArena.FormatOf(DrawRecipe.Range(recipe));
                 _skMode[_skyN] = EngineTokens.TRIANGLES;   // gl-ok: an enum value staged for the pass, no call
                 _skSrc[_skyN] = roles[r].Src; _skDst[_skyN] = roles[r].Dst;
                 _skAlpha[_skyN] = rec.Alpha;
                 _skProg[_skyN] = prog;
+                _skTexMask[_skyN] = texMask;
+                _skMtr[_skyN] = mtr;
+                _skObj[_skyN] = obj.Value;
                 _skyN++; _drawN = n + 1; staged++;
             }
             // All-owned-or-none, as the engine path is: a role that cannot stage every one of its
@@ -113,11 +138,11 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The hosted program for a sky part's material: 0 for the plain unlit stage (no custom stage),
-    /// <see cref="uint.MaxValue"/> for a custom fragment stage that did not build.</summary>
+    /// <see cref="uint.MaxValue"/> for a custom stage pair that did not build.</summary>
     private static uint SkyProgram(MtrDef? mtr)
     {
-        if (mtr == null || mtr.ShaderFs.Length == 0) return 0;
-        uint prog = SkyStage.Program(mtr.ShaderFs);
+        if (mtr == null || (mtr.ShaderVs.Length == 0 && mtr.ShaderFs.Length == 0)) return 0;
+        uint prog = SkyStage.Program(mtr.ShaderVs, mtr.ShaderFs);
         return prog != 0 ? prog : uint.MaxValue;
     }
 

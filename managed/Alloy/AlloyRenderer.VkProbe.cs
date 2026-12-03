@@ -105,7 +105,7 @@ public sealed unsafe partial class AlloyRenderer
                 VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(s.Depth, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear)));
                 // the real dome behind the world, parked at this frame's camera, which is where the probe stands
                 // the next face clears this depth, and nothing else reads it
-                ok &= VkRecordSky(vk, cl, c, vp, faceVp, log, s.Cap, f, s.Depth, StoreOp.DontCare);
+                ok &= VkRecordSky(vk, cl, c, vp, faceVp, fnear, ffar, log, s.Cap, f, s.Depth, StoreOp.DontCare);
             }
             if (ok) ok = VkProbeFilter(cl, s);
         }

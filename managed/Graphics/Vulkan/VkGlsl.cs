@@ -348,6 +348,16 @@ internal static partial class VkGlsl
         }
         int next = 0;
         int unlocatedOuts = 0;
+        var takenIn = new HashSet<int>(reserved);
+        if (!vertex && outLoc.Count > 0)
+        {
+            foreach (int vl in outLoc.Values) takenIn.Add(vl);
+            foreach (var (_, d) in pending)
+                if (d.Storage != "out")
+                    foreach (var (name, arr, _) in d.Names)
+                        if (outLoc.TryGetValue(name, out int l))
+                            for (int k = 0, n = Slots(d.Type, arr, src); k < n; k++) takenIn.Add(l + k);
+        }
         foreach (var (st, d) in pending) if (!vertex && d.Storage == "out") unlocatedOuts++;
         foreach (var (st, d) in pending)
         {
@@ -364,9 +374,10 @@ internal static partial class VkGlsl
                 else
                 {
                     int n = Slots(d.Type, arr, src);
-                    while (Taken(reserved, next, n)) next++;
+                    var slots = d.Storage == "out" ? reserved : takenIn;
+                    while (Taken(slots, next, n)) next++;
                     loc = next;
-                    for (int k = 0; k < n; k++) reserved.Add(loc + k);
+                    for (int k = 0; k < n; k++) slots.Add(loc + k);
                     if (vertex) outLoc[name] = loc;
                 }
                 string lq = d.HasLayout ? d.LayoutInner + ", " : "";

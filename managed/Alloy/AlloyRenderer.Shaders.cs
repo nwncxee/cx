@@ -84,6 +84,9 @@ public sealed unsafe partial class AlloyRenderer
     /// half is separate because a hosted stage re-issues it after scoping out its own defines.</summary>
     internal static string VanillaEnvFs => ShaderSource.Get("cx_vanenv_f.glsl");
 
+    /// <summary>The whole-stage vanilla fragment sky environment library, spliced inside <c>// $VANILLA-SKY</c>.</summary>
+    internal static string SkyEnvFs => ShaderSource.Get("cx_skyenv_f.glsl");
+
     /// <summary>The CONTENT HOOK: a function the lit stage calls and does not implement, so that display-space
     /// shading a content repo invented lives in that repo and not in this one. The file is
     /// <c>cx_lit_hooks</c>, composed by the content out of its own includes; the signature below is the whole
