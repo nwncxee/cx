@@ -533,10 +533,23 @@ internal static unsafe partial class EmitterSim
                    + "column -- DbScene.SetAnimating exists and has no caller.");
     }
 
-    /// <summary>DB mode: the chunk object bound to each pool record (by record index), and whether it is in the
-    /// scene. The engine's <c>ChunkyParticle+0x78</c>: the record keeps its gob across death and rebirth.</summary>
-    private static DbId[] _chunkObj = Array.Empty<DbId>();
-    private static bool[] _chunkIn = Array.Empty<bool>();
+    private const byte ChunkInScene = 1, ChunkBorn = 2;
+
+    /// <summary>DB mode: the chunk object bound to each pool record (by record index) and its per-record flags.
+    /// The engine's <c>ChunkyParticle+0x78</c>: the record keeps its gob across death and rebirth.</summary>
+    private sealed class ChunkTableState
+    {
+        public DbId[] Obj = Array.Empty<DbId>();
+        public byte[] Flags = Array.Empty<byte>();
+    }
+    private static readonly ChunkTableState _chunks = new();
+
+    private static void MarkChunkBorn(IntPtr rec)
+    {
+        EnsureChunkTable();
+        int r = RecIndex(rec);
+        if ((uint)r < (uint)_chunks.Flags.Length) _chunks.Flags[r] |= ChunkBorn;
+    }
 
     private static int RecIndex(IntPtr rec) => (int)(((byte*)rec - _pool) / EngineLayout.ParticleStride);
 
@@ -552,17 +565,21 @@ internal static unsafe partial class EmitterSim
         {
             IntPtr rec = _ptrs[slot.Base + i];
             int r = RecIndex(rec);
-            if ((uint)r >= (uint)_chunkObj.Length) continue;
-            DbId id = _chunkObj[r];
+            if ((uint)r >= (uint)_chunks.Obj.Length) continue;
+            DbId id = _chunks.Obj[r];
             bool valid = SceneDb.Objects.Valid(id);
             if (i >= slot.Live)
             {
-                if (valid && _chunkIn[r]) { DbInputs.ChunkScene?.Invoke(id, default); _chunkIn[r] = false; }
+                if (valid && (_chunks.Flags[r] & ChunkInScene) != 0)
+                    DbInputs.ChunkScene?.Invoke(id, default);
+                if (!valid && !id.IsNull) _chunks.Obj[r] = default;
+                _chunks.Flags[r] = 0;
                 continue;
             }
             Particle p = new(rec);
+            bool setRot = spin && p.Splat == 0;
             Quaternion rot = Quaternion.Identity;
-            if (spin && p.Splat == 0)
+            if (setRot)
             {
                 // RenderNothing's spin: axis Particle+0x4c, half-angle roll/2 -- CreateFromAxisAngle's own form.
                 Vector3 axis = p.SplatNormal;
@@ -572,43 +589,59 @@ internal static unsafe partial class EmitterSim
             {
                 id = DbInputs.SpawnChunk(e.Scene, e.ChunkName, Matrix4x4.CreateFromQuaternion(rot) * Matrix4x4.CreateTranslation(p.Pos));
                 if (id.IsNull) { _chunkRefused++; continue; }
-                _chunkObj[r] = id; _chunkIn[r] = true; _chunkSpawned++;
+                _chunks.Obj[r] = id;
+                _chunks.Flags[r] = ChunkInScene;
+                _chunkSpawned++;
+                // ChunkyParticle::initialize (Linux @0x5abed0, Windows RVA 0x663d0): Fountain and Explosion
+                // initialize every born chunk with ScaleObject(scale, 0) and PlayAnimation("impact", 1.0f,
+                // FadeOut, 0.0f); SingleEmitter constructs ChunkyParticle without calling initialize.
+                if (slot.Mode != ModeSingle) DbInputs.InitChunk(id, e.Scene, e.Scale);
                 continue;
             }
-            if (!_chunkIn[r]) { DbInputs.ChunkScene?.Invoke(id, e.Scene); _chunkIn[r] = true; }
-            DbInputs.ChunkPlace?.Invoke(id, p.Pos, rot);
+            bool inScene = (_chunks.Flags[r] & ChunkInScene) != 0;
+            bool born = (_chunks.Flags[r] & ChunkBorn) != 0;
+            if (!inScene || born)
+            {
+                // ExplosionEmitter::Update passes 1.0f on its recycle branch in vanilla, while
+                // FountainEmitter::Update passes the owner's adjusted scale on both fresh and recycled births.
+                // Applying e.Scale uniformly avoids shrinking later bursts on scaled explosion emitters.
+                if (slot.Mode != ModeSingle) DbInputs.InitChunk(id, e.Scene, e.Scale);
+                else if (!inScene) DbInputs.ChunkScene?.Invoke(id, e.Scene);
+                _chunks.Flags[r] = ChunkInScene;
+            }
+            DbInputs.ChunkPlace?.Invoke(id, p.Pos, rot, setRot);
         }
     }
 
     private static void EnsureChunkTable()
     {
-        if (_chunkObj.Length >= _ptrs.Length) return;
-        Array.Resize(ref _chunkObj, _ptrs.Length);
-        Array.Resize(ref _chunkIn, _ptrs.Length);
+        if (_chunks.Obj.Length >= _ptrs.Length) return;
+        Array.Resize(ref _chunks.Obj, _ptrs.Length);
+        Array.Resize(ref _chunks.Flags, _ptrs.Length);
     }
 
     /// <summary>Free the chunk objects bound to the records behind pointer-table entries
     /// <c>[from, from + n)</c> -- the slot's block is being dropped, so its pooled gobs go with it.</summary>
     private static void FreeChunks(int from, int n)
     {
-        if (_chunkObj.Length == 0 || _ptrs.Length == 0) return;
+        if (_chunks.Obj.Length == 0 || _ptrs.Length == 0) return;
         for (int k = from; k < from + n && k < _ptrs.Length; k++)
         {
             int r = RecIndex(_ptrs[k]);
-            if ((uint)r >= (uint)_chunkObj.Length || _chunkObj[r].IsNull) continue;
-            if (SceneDb.Objects.Valid(_chunkObj[r])) DbInputs.ChunkDestroy?.Invoke(_chunkObj[r]);
-            _chunkObj[r] = default; _chunkIn[r] = false;
+            if ((uint)r >= (uint)_chunks.Obj.Length || _chunks.Obj[r].IsNull) continue;
+            if (SceneDb.Objects.Valid(_chunks.Obj[r])) DbInputs.ChunkDestroy?.Invoke(_chunks.Obj[r]);
+            _chunks.Obj[r] = default; _chunks.Flags[r] = 0;
         }
     }
 
     /// <summary>Every bound chunk object freed: the whole arena is being dropped (<see cref="EmptyHost"/>).</summary>
     private static void FreeAllChunks()
     {
-        for (int r = 0; r < _chunkObj.Length; r++)
+        for (int r = 0; r < _chunks.Obj.Length; r++)
         {
-            if (_chunkObj[r].IsNull) continue;
-            if (SceneDb.Objects.Valid(_chunkObj[r])) DbInputs.ChunkDestroy?.Invoke(_chunkObj[r]);
-            _chunkObj[r] = default; _chunkIn[r] = false;
+            if (_chunks.Obj[r].IsNull) continue;
+            if (SceneDb.Objects.Valid(_chunks.Obj[r])) DbInputs.ChunkDestroy?.Invoke(_chunks.Obj[r]);
+            _chunks.Obj[r] = default; _chunks.Flags[r] = 0;
         }
     }
 
@@ -620,9 +653,9 @@ internal static unsafe partial class EmitterSim
         for (int i = 0; i < had; i++)
         {
             int a = RecIndex(_ptrs[from + i]), b = RecIndex(_ptrs[to + i]);
-            if ((uint)a >= (uint)_chunkObj.Length || (uint)b >= (uint)_chunkObj.Length) continue;
-            _chunkObj[b] = _chunkObj[a]; _chunkIn[b] = _chunkIn[a];
-            _chunkObj[a] = default; _chunkIn[a] = false;
+            if ((uint)a >= (uint)_chunks.Obj.Length || (uint)b >= (uint)_chunks.Obj.Length) continue;
+            _chunks.Obj[b] = _chunks.Obj[a]; _chunks.Flags[b] = _chunks.Flags[a];
+            _chunks.Obj[a] = default; _chunks.Flags[a] = 0;
         }
         if (oldCap > had) FreeChunks(from + had, oldCap - had);
     }
@@ -873,7 +906,7 @@ internal static unsafe partial class EmitterSim
         for (int i = 0; i < newCap; i++) pt[i] = records[at + i].Ptr;
         for (int i = 0; i < had; i++)
             NativeMemory.Copy((void*)all[from + i], (void*)pt[i], (nuint)EngineLayout.ParticleStride);
-        if (slot.Chunk && had > 0) MoveChunks(from, had, (int)go.OldCap, at);
+        if (slot.Chunk && status == ReserveOk && (int)go.OldCap > 0) MoveChunks(from, had, (int)go.OldCap, at);
         slot.Base = at; slot.Cap = newCap; slot.Live = had;
         return true;
     }
@@ -951,6 +984,7 @@ internal static unsafe partial class EmitterSim
     internal static void Reset()
     {
         _resets++;
+        FreeAllChunks();
         for (int i = 0; i < _tabN; i++)
         {
             Close(i);
