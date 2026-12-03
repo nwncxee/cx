@@ -2588,7 +2588,7 @@ mod tests {
         assert_eq!(stats_len, 0);
 
         let vtbl = PoseDbVtable::default();
-        assert_eq!(core::mem::size_of_val(&vtbl), 23 * core::mem::size_of::<usize>());
+        assert_eq!(core::mem::size_of_val(&vtbl), 25 * core::mem::size_of::<usize>());
 
         let moved = [0.0f32, 0.05, 0.0];
         let fwd_h = [0.0f32, 1.0, 0.0];

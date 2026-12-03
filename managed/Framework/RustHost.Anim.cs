@@ -1294,6 +1294,8 @@ public static unsafe partial class RustHost
         public delegate* unmanaged[Cdecl]<nint, nint*, byte, float, float*, float*, void*, long*, nuint*, void*, int*, int*, void> StrideGather;
         public delegate* unmanaged[Cdecl]<nint, nint, nint, float*, float*, float, float*, float*, byte> SettleStance;
         public delegate* unmanaged[Cdecl]<nint, void*, void> RecordFrame;
+        public delegate* unmanaged[Cdecl]<nint, nint*, int, int> RootChildren;
+        public delegate* unmanaged[Cdecl]<nint, nint, float*, byte> AttachedToRoot;
     }
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

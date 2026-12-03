@@ -33,7 +33,7 @@ use cx_core::pose_math::{
 use crate::abi::{Quat, Vec3};
 use crate::clock::{monotonic_ticks, tick_frequency};
 use crate::engine_gen::views::{
-    AnimRun, CGameObject, CNWCCreature, CNWCObject, Gob, Part,
+    AnimRun, CAurBehaviorAttach, CGameObject, CNWCCreature, CNWCObject, Gob, Part,
 };
 use crate::engine_gen::{LayoutId, SymId, fns};
 use crate::knobs::KnobRef;
@@ -46,6 +46,7 @@ const PROBE: usize = 8;
 const PENDING_COUNT: usize = 64;
 const TRACKED_RUNS: usize = 4;
 const MAX_DEPTH: usize = 64;
+const MAX_ROOT_CHILDREN: usize = 32;
 
 const TELEPORT: f32 = 2.0;
 const MIN_TRAVEL: f32 = 0.3;
@@ -200,6 +201,10 @@ pub struct PoseDbVtable {
         ) -> u8,
     >,
     pub record_frame: Option<unsafe extern "C" fn(gob: isize, frame: *const LegFrame)>,
+    pub root_children:
+        Option<unsafe extern "C" fn(gob: isize, out_parts: *mut isize, cap: i32) -> i32>,
+    pub attached_to_root:
+        Option<unsafe extern "C" fn(gob: isize, body: isize, out_scale: *mut f32) -> u8>,
 }
 
 #[repr(C)]
@@ -304,6 +309,10 @@ struct PoseSlot {
     follow_wv: f32,
     rot_q: [[f32; 4]; BONE_COUNT],
     parts: [isize; BONE_COUNT],
+    kid_parts: [isize; MAX_ROOT_CHILDREN],
+    kid_pos: [[f32; 3]; MAX_ROOT_CHILDREN],
+    kid_count: usize,
+    child_z: f32,
 }
 
 impl Default for PoseSlot {
@@ -388,6 +397,10 @@ impl Default for PoseSlot {
             follow_wv: 0.0,
             rot_q: [QUAT_ID_XYZW; BONE_COUNT],
             parts: [0; BONE_COUNT],
+            kid_parts: [0; MAX_ROOT_CHILDREN],
+            kid_pos: [[0.0; 3]; MAX_ROOT_CHILDREN],
+            kid_count: 0,
+            child_z: 0.0,
         }
     }
 }
@@ -440,6 +453,8 @@ static DB_VTBL: SpinMutex<PoseDbVtable> = SpinMutex::new(PoseDbVtable {
     stride_gather: None,
     settle_stance: None,
     record_frame: None,
+    root_children: None,
+    attached_to_root: None,
 });
 
 struct PoseState {
@@ -504,6 +519,8 @@ impl PoseState {
                 stride_gather: None,
                 settle_stance: None,
                 record_frame: None,
+                root_children: None,
+                attached_to_root: None,
             },
         }
     }
@@ -655,6 +672,101 @@ fn rig_root(gob: isize, db: bool, v: &PoseDbVtable) -> isize {
         v.root.map_or(0, |f| unsafe { f(gob) })
     } else {
         unsafe { Gob::new(gob).part_tree().ptr }
+    }
+}
+
+/// Fills up to `MAX_ROOT_CHILDREN` direct children of `root` and returns `(written, overflow)`.
+fn rig_root_children(
+    gob: isize,
+    root: isize,
+    out: &mut [isize; MAX_ROOT_CHILDREN],
+    db: bool,
+    v: &PoseDbVtable,
+) -> (usize, bool) {
+    if gob == 0 || root == 0 {
+        return (0, false);
+    }
+    if db {
+        let Some(f) = v.root_children else {
+            return (0, true);
+        };
+        let total = unsafe { f(gob, out.as_mut_ptr(), MAX_ROOT_CHILDREN as i32) };
+        if total < 0 {
+            (0, true)
+        } else {
+            let n = total as usize;
+            (n.min(MAX_ROOT_CHILDREN), n > MAX_ROOT_CHILDREN)
+        }
+    } else {
+        let kids = unsafe { Part::new(root).children() };
+        let n = unsafe { Part::new(root).child_count() };
+        if kids == 0 || n <= 0 {
+            return (0, false);
+        }
+        let base = core::ptr::with_exposed_provenance::<isize>(kids as usize);
+        let mut count = 0usize;
+        let mut overflow = false;
+        for i in 0..(n as usize) {
+            let child = unsafe { core::ptr::read_unaligned(base.add(i)) };
+            if child == 0 {
+                continue;
+            }
+            if count < MAX_ROOT_CHILDREN {
+                out[count] = child;
+                count += 1;
+            } else {
+                overflow = true;
+                break;
+            }
+        }
+        (count, overflow)
+    }
+}
+
+/// Returns `gob`'s draw scale when `gob` attaches directly to `body`'s root part.
+fn rig_attached_to_root(gob: isize, body: isize, db: bool, v: &PoseDbVtable) -> Option<f32> {
+    if gob == 0 || body == 0 {
+        return None;
+    }
+    if db {
+        let f = v.attached_to_root?;
+        let mut scale = 0.0f32;
+        let ok = unsafe { f(gob, body, &mut scale) };
+        if ok != 0 && scale > 1e-4 {
+            Some(scale)
+        } else {
+            None
+        }
+    } else {
+        let builds = crate::builds::global();
+        if !builds.has_offset(LayoutId::GobAttach)
+            || !builds.has_offset(LayoutId::AttachPart)
+            || !builds.has_offset(LayoutId::BehaviorTarget)
+        {
+            return None;
+        }
+        let broot = rig_root(body, false, v);
+        let beh = unsafe { Gob::new(gob).attach() };
+        if broot == 0 || beh.is_null() {
+            return None;
+        }
+        if unsafe { beh.target().ptr != body || CAurBehaviorAttach::new(beh.ptr).part() != broot } {
+            return None;
+        }
+        let s_gob = rig_scale(gob, false, v);
+        let vis = if builds.has_offset(LayoutId::GobScaleBase) {
+            let b_base = unsafe { Gob::new(body).scale_base() };
+            let b_adj = rig_scale(body, false, v);
+            if b_base > 1e-4 && b_adj > 1e-4 {
+                b_adj / b_base
+            } else {
+                1.0
+            }
+        } else {
+            1.0
+        };
+        let s = s_gob * vis;
+        if s > 1e-4 { Some(s) } else { None }
     }
 }
 
@@ -1174,8 +1286,20 @@ fn near_player(st: &mut PoseState, gob: isize, now: i64, db: bool, v: &PoseDbVta
     v3_len_sq(v3_sub(pos, st.player_pos)) <= d * d
 }
 
-fn save_slot(s: &mut PoseSlot, root: isize, bones: &[isize; BONE_COUNT], db: bool, v: &PoseDbVtable) {
+fn save_slot(
+    s: &mut PoseSlot,
+    root: isize,
+    kids: &[isize],
+    bones: &[isize; BONE_COUNT],
+    db: bool,
+    v: &PoseDbVtable,
+) {
     s.root_pos = rig_pos(root, db, v);
+    s.kid_count = kids.len().min(MAX_ROOT_CHILDREN);
+    for i in 0..s.kid_count {
+        s.kid_parts[i] = kids[i];
+        s.kid_pos[i] = rig_pos(kids[i], db, v);
+    }
     for i in 0..BONE_COUNT {
         s.parts[i] = bones[i];
         if bones[i] != 0 {
@@ -1184,13 +1308,208 @@ fn save_slot(s: &mut PoseSlot, root: isize, bones: &[isize; BONE_COUNT], db: boo
     }
 }
 
-fn restore_slot(s: &PoseSlot, bones: &[isize; BONE_COUNT], db: bool, v: &PoseDbVtable) {
-    rig_set_pos(s.root, s.root_pos, db, v);
+fn restore_slot(
+    s: &mut PoseSlot,
+    cur_kids: &[isize],
+    bones: &[isize; BONE_COUNT],
+    db: bool,
+    v: &PoseDbVtable,
+) {
+    if rig_pos(s.root, db, v) != s.root_pos {
+        rig_set_pos(s.root, s.root_pos, db, v);
+    }
+    for i in 0..s.kid_count {
+        let kp = s.kid_parts[i];
+        if kp != 0 && cur_kids.contains(&kp) && rig_pos(kp, db, v) != s.kid_pos[i] {
+            rig_set_pos(kp, s.kid_pos[i], db, v);
+        }
+    }
+    s.kid_count = 0;
+    s.child_z = 0.0;
     for i in 0..BONE_COUNT {
         if bones[i] != 0 && bones[i] == s.parts[i] {
             rig_set_local(bones[i], s.rot_q[i], db, v);
         }
     }
+}
+
+fn restore_gob_slot(
+    s: &mut PoseSlot,
+    gob: isize,
+    root: isize,
+    bones: &[isize; BONE_COUNT],
+    db: bool,
+    v: &PoseDbVtable,
+) {
+    if !s.applied {
+        return;
+    }
+    if s.root == root {
+        let mut cur_kids = [0isize; MAX_ROOT_CHILDREN];
+        let kids_slice: &[isize] = if s.kid_count > 0 {
+            let (written, _) = rig_root_children(gob, root, &mut cur_kids, db, v);
+            &cur_kids[..written]
+        } else {
+            &[]
+        };
+        restore_slot(s, kids_slice, bones, db, v);
+    } else {
+        s.kid_count = 0;
+        s.child_z = 0.0;
+    }
+    s.applied = false;
+}
+
+/// Splits `p.body` into `(root_z, child_z)`: keeps node 0 (`"root"`) at `>= 0` above walkmesh
+/// so root-attached ground effects never dip beneath the floor, while moving direct children
+/// so the skeleton still reaches the full `p.body` height.
+#[inline]
+fn split_body_offset(body: f32, floor: f32, can_split: bool) -> (f32, f32) {
+    if !can_split {
+        (body, 0.0)
+    } else {
+        let root_z = max_f32(0.0, floor);
+        (root_z, body - root_z)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_body_offset(
+    s: &mut PoseSlot,
+    root: isize,
+    root_l: [f32; 3],
+    adj: [f32; 4],
+    root_wq: [f32; 4],
+    scale: f32,
+    root_z: f32,
+    child_z: f32,
+    db: bool,
+    v: &PoseDbVtable,
+) {
+    if abs_f32(root_z) >= FP_MIN_LIFT {
+        let target = v3_add(root_l, quat_transform(q_conj(adj), [0.0, 0.0, root_z / scale]));
+        if rig_pos(root, db, v) != target {
+            rig_set_pos(root, target, db, v);
+        }
+    }
+    if s.kid_count > 0 && abs_f32(child_z) >= FP_MIN_LIFT {
+        let delta = quat_transform(q_conj(root_wq), [0.0, 0.0, child_z / scale]);
+        for i in 0..s.kid_count {
+            let target = v3_add(s.kid_pos[i], delta);
+            if rig_pos(s.kid_parts[i], db, v) != target {
+                rig_set_pos(s.kid_parts[i], target, db, v);
+            }
+        }
+    }
+    s.child_z = if s.kid_count > 0 { child_z } else { 0.0 };
+}
+
+fn apply_attach_child_z(
+    root: isize,
+    root_pos: [f32; 3],
+    child_z: f32,
+    attach_scale: f32,
+    db: bool,
+    v: &PoseDbVtable,
+) {
+    if root == 0 || !(attach_scale > 1e-4) {
+        return;
+    }
+    let target = if abs_f32(child_z) < FP_MIN_LIFT {
+        root_pos
+    } else {
+        let Some((_, wq)) = rig_world(root, db, v) else {
+            return;
+        };
+        let adj = quat_mul(wq, q_conj(rig_local(root, db, v)));
+        v3_add(
+            root_pos,
+            quat_transform(q_conj(adj), [0.0, 0.0, child_z / attach_scale]),
+        )
+    };
+    if rig_pos(root, db, v) != target {
+        rig_set_pos(root, target, db, v);
+    }
+}
+
+fn queue_pending_attach(st: &mut PoseState, body: isize, gob: isize, slot: usize, now: i64) {
+    let pending_ticks = tick_frequency() / 20;
+    let mut n = st.pending_count;
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        if st.pending[i].gob == gob || now.saturating_sub(st.pending[i].at) > pending_ticks {
+            n -= 1;
+            st.pending[i] = st.pending[n];
+        }
+    }
+    if n < PENDING_COUNT {
+        st.pending[n] = PendingAttach {
+            body,
+            gob,
+            slot,
+            at: now,
+        };
+        n += 1;
+    }
+    st.pending_count = n;
+}
+
+fn flush_pending_attachments(
+    st: &mut PoseState,
+    body: isize,
+    bones: &[isize; BONE_COUNT],
+    copy_bones: bool,
+    db: bool,
+    v: &PoseDbVtable,
+) {
+    if st.pending_count == 0 {
+        return;
+    }
+    let body_child_z = st
+        .find(body)
+        .and_then(|si| {
+            let b = &st.slots.as_deref().unwrap()[si];
+            b.applied.then_some(b.child_z)
+        })
+        .unwrap_or(0.0);
+    let now = monotonic_ticks();
+    let pending_ticks = tick_frequency() / 20;
+    let mut n = st.pending_count;
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        let pend = st.pending[i];
+        if pend.body != body {
+            continue;
+        }
+        n -= 1;
+        st.pending[i] = st.pending[n];
+        if now.saturating_sub(pend.at) > pending_ticks {
+            continue;
+        }
+        let (s_gob, s_root, s_root_pos, s_applied, s_parts) = {
+            let s = &st.slots.as_deref().unwrap()[pend.slot];
+            (s.gob, s.root, s.root_pos, s.applied, s.parts)
+        };
+        if s_gob != pend.gob || !s_applied {
+            continue;
+        }
+        if copy_bones {
+            for k in 0..BONE_COUNT {
+                if s_parts[k] != 0 && bones[k] != 0 {
+                    rig_set_local(s_parts[k], rig_local(bones[k], db, v), db, v);
+                }
+            }
+            st.followed += 1;
+        }
+        if s_root != 0 {
+            if let Some(attach_scale) = rig_attached_to_root(pend.gob, body, db, v) {
+                apply_attach_child_z(s_root, s_root_pos, body_child_z, attach_scale, db, v);
+            }
+        }
+    }
+    st.pending_count = n;
 }
 
 // ---- Per-module helpers inside Apply ----
@@ -2024,6 +2343,13 @@ fn apply_gob(
     let adj = quat_mul(root_wq, q_conj(rig_local(root, db, v)));
     let adj_pos = v3_sub(root_w, quat_transform(adj, v3_scale(root_l, scale)));
     let (_, fwd_h, right) = legs_axes(adj);
+    let mut root_kids = [0isize; MAX_ROOT_CHILDREN];
+    let (kid_written, kid_overflow) = rig_root_children(gob, root, &mut root_kids, db, v);
+    let kids_slice: &[isize] = if !kid_overflow && kid_written > 0 {
+        &root_kids[..kid_written]
+    } else {
+        &[]
+    };
     let gated = rig_gated(gob, db, v);
     let creature = if creatures {
         unsafe { Gob::new(gob).external_data() }
@@ -2138,7 +2464,7 @@ fn apply_gob(
         legs_turn(&mut s.leg, &frame_for_gather, &mut p);
         let saved = blending || p.turned != 0;
         if saved {
-            save_slot(s, root, bones, db, v);
+            save_slot(s, root, kids_slice, bones, db, v);
         }
         let (tw, decay) = transition_step_params(s.blend_t, dt);
         for i in 0..BONE_COUNT {
@@ -2346,27 +2672,28 @@ fn apply_gob(
             v,
         );
         let follow = follow_step(s, anim, gated, !tracked_b, scale, dt);
+        let (root_z, child_z) = split_body_offset(p.body, s.leg.floor, !kids_slice.is_empty());
 
         if !saved
-            && abs_f32(p.body) < FP_MIN_LIFT
+            && abs_f32(root_z) < FP_MIN_LIFT
+            && abs_f32(child_z) < FP_MIN_LIFT
             && p.ik == 0
             && !upper
             && !look
             && !follow
         {
+            s.kid_count = 0;
+            s.child_z = 0.0;
             return (play_footstep, record_out);
         }
 
         if !saved {
-            save_slot(s, root, bones, db, v);
+            save_slot(s, root, kids_slice, bones, db, v);
         }
         s.applied = true;
 
-        rig_set_pos(
-            root,
-            v3_add(root_l, quat_transform(to_model, [0.0, 0.0, p.body / scale])),
-            db,
-            v,
+        apply_body_offset(
+            s, root, root_l, adj, root_wq, scale, root_z, child_z, db, v,
         );
         if p.ik != 0 {
             write_leg(
@@ -2490,12 +2817,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
             let mut st = STATE.lock();
             if let Some(slot_idx) = st.find(gob) {
                 let s = &mut st.slots.as_deref_mut().unwrap()[slot_idx];
-                if s.applied {
-                    if s.root == root {
-                        restore_slot(s, &bones, false, &v);
-                    }
-                    s.applied = false;
-                }
+                restore_gob_slot(s, gob, root, &bones, false, &v);
                 attach_slot = Some(slot_idx);
             }
             let bs = st.find(body);
@@ -2518,33 +2840,25 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
             if let Some(slot_idx) = attach_slot {
                 let now = t2;
                 let mut st = STATE.lock();
-                let s = &mut st.slots.as_deref_mut().unwrap()[slot_idx];
-                s.stamp = now;
-                save_slot(s, root, &bones, false, &v);
-                s.root = root;
-                s.applied = true;
-                let pending_ticks = tick_frequency() / 20;
-                let mut n = st.pending_count;
-                let mut i = n;
-                while i > 0 {
-                    i -= 1;
-                    if st.pending[i].gob == gob
-                        || now.saturating_sub(st.pending[i].at) > pending_ticks
-                    {
-                        n -= 1;
-                        st.pending[i] = st.pending[n];
-                    }
+                let root_pos = {
+                    let s = &mut st.slots.as_deref_mut().unwrap()[slot_idx];
+                    s.stamp = now;
+                    save_slot(s, root, &[], &bones, false, &v);
+                    s.root = root;
+                    s.applied = true;
+                    s.root_pos
+                };
+                let body_child_z = st
+                    .find(body)
+                    .and_then(|bi| {
+                        let b = &st.slots.as_deref().unwrap()[bi];
+                        b.applied.then_some(b.child_z)
+                    })
+                    .unwrap_or(0.0);
+                if let Some(attach_scale) = rig_attached_to_root(gob, body, false, &v) {
+                    apply_attach_child_z(root, root_pos, body_child_z, attach_scale, false, &v);
                 }
-                if n < PENDING_COUNT {
-                    st.pending[n] = PendingAttach {
-                        body,
-                        gob,
-                        slot: slot_idx,
-                        at: now,
-                    };
-                    n += 1;
-                }
-                st.pending_count = n;
+                queue_pending_attach(&mut st, body, gob, slot_idx, now);
             }
         }
         let t3 = monotonic_ticks();
@@ -2557,12 +2871,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
         let slot_idx = st.find(gob);
         if let Some(si) = slot_idx {
             let s = &mut st.slots.as_deref_mut().unwrap()[si];
-            if s.applied {
-                if s.root == root {
-                    restore_slot(s, &bones, false, &v);
-                }
-                s.applied = false;
-            }
+            restore_gob_slot(s, gob, root, &bones, false, &v);
         }
         let in_range = found && rig_in_view(gob, false, &v) && near_player(&mut st, gob, t0, false, &v);
         if in_range {
@@ -2604,35 +2913,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
 
     {
         let mut st = STATE.lock();
-        if st.pending_count > 0 {
-            let now = monotonic_ticks();
-            let pending_ticks = tick_frequency() / 20;
-            let mut n = st.pending_count;
-            let mut i = n;
-            while i > 0 {
-                i -= 1;
-                let pend = st.pending[i];
-                if pend.body != gob {
-                    continue;
-                }
-                n -= 1;
-                st.pending[i] = st.pending[n];
-                if now.saturating_sub(pend.at) > pending_ticks {
-                    continue;
-                }
-                let s = &st.slots.as_deref().unwrap()[pend.slot];
-                if s.gob != pend.gob || !s.applied {
-                    continue;
-                }
-                for k in 0..BONE_COUNT {
-                    if s.parts[k] != 0 && bones[k] != 0 {
-                        rig_set_local(s.parts[k], rig_local(bones[k], false, &v), false, &v);
-                    }
-                }
-                st.followed += 1;
-            }
-            st.pending_count = n;
-        }
+        flush_pending_attachments(&mut st, gob, &bones, true, false, &v);
         let t3 = monotonic_ticks();
         st.ticks += (t1 - t0) + (t3 - t2);
     }
@@ -2660,12 +2941,7 @@ pub fn db_before(obj_id: u32, dt: f32) -> bool {
         let slot_idx = st.find(gob);
         if let Some(si) = slot_idx {
             let s = &mut st.slots.as_deref_mut().unwrap()[si];
-            if s.applied {
-                if s.root == root {
-                    restore_slot(s, &bones, true, &v);
-                }
-                s.applied = false;
-            }
+            restore_gob_slot(s, gob, root, &bones, true, &v);
         }
         if body != 0 {
             let bs = st.find(body);
@@ -2717,11 +2993,14 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
         if copy {
             if let Some(si) = slot_idx {
                 let now = monotonic_ticks();
-                let s = &mut st.slots.as_deref_mut().unwrap()[si];
-                s.stamp = now;
-                save_slot(s, root, &bones, true, &v);
-                s.root = root;
-                s.applied = true;
+                let root_pos = {
+                    let s = &mut st.slots.as_deref_mut().unwrap()[si];
+                    s.stamp = now;
+                    save_slot(s, root, &[], &bones, true, &v);
+                    s.root = root;
+                    s.applied = true;
+                    s.root_pos
+                };
                 let broot = rig_root(body, true, &v);
                 let from = rig_find_bones(body, broot, 0, true, creatures, &v);
                 for k in 0..BONE_COUNT {
@@ -2730,41 +3009,54 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
                     }
                 }
                 st.followed += 1;
-            }
-        }
-        st.ticks += monotonic_ticks() - t0;
-    } else if has_legs(&bones) && rig_in_view(gob, true, &v) && any_on() {
-        let in_range = {
-            let mut st = STATE.lock();
-            near_player(&mut st, gob, t0, true, &v)
-        };
-        if in_range {
-            let scene = scene_ray::world_scene();
-            if scene != 0 && rig_in_scene(gob, scene, true, &v) {
-                let si = {
-                    let mut st = STATE.lock();
-                    match st.find(gob) {
-                        Some(si) => Some(si),
-                        None => {
-                            let freq = tick_frequency();
-                            let c = st.claim(gob, t0, freq * 30);
-                            if c.is_none() {
-                                st.no_slot += 1;
-                            }
-                            c
-                        }
-                    }
-                };
-                if let Some(idx) = si {
-                    let (play_fs, rec_out) =
-                        apply_gob(idx, gob, root, &bones, scene, dt, true, creatures, &v);
-                    post_apply_effects(gob, play_fs, rec_out, &v);
+                let body_child_z = st
+                    .find(body)
+                    .and_then(|bi| {
+                        let b = &st.slots.as_deref().unwrap()[bi];
+                        b.applied.then_some(b.child_z)
+                    })
+                    .unwrap_or(0.0);
+                if let Some(attach_scale) = rig_attached_to_root(gob, body, true, &v) {
+                    apply_attach_child_z(root, root_pos, body_child_z, attach_scale, true, &v);
+                    queue_pending_attach(&mut st, body, gob, si, now);
                 }
             }
         }
-        STATE.lock().ticks += monotonic_ticks() - t0;
+        st.ticks += monotonic_ticks() - t0;
     } else {
-        STATE.lock().ticks += monotonic_ticks() - t0;
+        if has_legs(&bones) && rig_in_view(gob, true, &v) && any_on() {
+            let in_range = {
+                let mut st = STATE.lock();
+                near_player(&mut st, gob, t0, true, &v)
+            };
+            if in_range {
+                let scene = scene_ray::world_scene();
+                if scene != 0 && rig_in_scene(gob, scene, true, &v) {
+                    let si = {
+                        let mut st = STATE.lock();
+                        match st.find(gob) {
+                            Some(si) => Some(si),
+                            None => {
+                                let freq = tick_frequency();
+                                let c = st.claim(gob, t0, freq * 30);
+                                if c.is_none() {
+                                    st.no_slot += 1;
+                                }
+                                c
+                            }
+                        }
+                    };
+                    if let Some(idx) = si {
+                        let (play_fs, rec_out) =
+                            apply_gob(idx, gob, root, &bones, scene, dt, true, creatures, &v);
+                        post_apply_effects(gob, play_fs, rec_out, &v);
+                    }
+                }
+            }
+        }
+        let mut st = STATE.lock();
+        flush_pending_attachments(&mut st, gob, &bones, false, true, &v);
+        st.ticks += monotonic_ticks() - t0;
     }
     v.take_wrote.is_some_and(|f| unsafe { f() != 0 })
 }
@@ -3009,5 +3301,294 @@ mod tests {
         let bounded = unsafe { cstr_with_nul_bounded(fake.name.as_ptr(), 32) };
         assert_eq!(bounded.len(), 32);
         assert!(is_denied_name(bounded));
+    }
+
+    fn v3_approx(a: [f32; 3], b: [f32; 3], eps: f32) -> bool {
+        abs_f32(a[0] - b[0]) < eps && abs_f32(a[1] - b[1]) < eps && abs_f32(a[2] - b[2]) < eps
+    }
+
+    #[test]
+    fn split_body_offset_keeps_root_at_or_above_walkmesh() {
+        let (rz, cz) = split_body_offset(-0.06, 0.0, true);
+        assert!((rz - 0.0).abs() < 1e-6 && (cz - (-0.06)).abs() < 1e-6);
+
+        let (rz, cz) = split_body_offset(0.015, 0.0, true);
+        assert!((rz - 0.0).abs() < 1e-6 && (cz - 0.015).abs() < 1e-6);
+
+        let (rz, cz) = split_body_offset(-0.14, -0.10, true);
+        assert!((rz - 0.0).abs() < 1e-6 && (cz - (-0.14)).abs() < 1e-6);
+
+        let (rz, cz) = split_body_offset(0.09, 0.15, true);
+        assert!((rz - 0.15).abs() < 1e-6 && (cz - (-0.06)).abs() < 1e-6);
+
+        let (rz, cz) = split_body_offset(0.16, 0.15, true);
+        assert!((rz - 0.15).abs() < 1e-6 && (cz - 0.01).abs() < 1e-6);
+
+        let (rz, cz) = split_body_offset(-0.06, 0.15, false);
+        assert!((rz - (-0.06)).abs() < 1e-6 && (cz - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn apply_body_offset_and_restore_moves_root_children_not_root_on_dip() {
+        const PART_ROOT: isize = 100;
+        const PART_KID_A: isize = 101;
+        const PART_KID_B: isize = 102;
+        const SCALE: f32 = 1.5;
+
+        #[derive(Clone, Copy)]
+        struct RigMem {
+            root_pos: [f32; 3],
+            kid_a_pos: [f32; 3],
+            kid_b_pos: [f32; 3],
+            root_local_q: [f32; 4],
+            adj_q: [f32; 4],
+        }
+
+        static RIG: SpinMutex<RigMem> = SpinMutex::new(RigMem {
+            root_pos: [0.0; 3],
+            kid_a_pos: [0.1, 0.0, 1.0],
+            kid_b_pos: [-0.1, 0.0, 1.0],
+            root_local_q: QUAT_ID_XYZW,
+            adj_q: QUAT_ID_XYZW,
+        });
+
+        unsafe extern "C" fn fake_pos(part: isize, out3: *mut f32) {
+            let r = RIG.lock();
+            let v = match part {
+                PART_ROOT => r.root_pos,
+                PART_KID_A => r.kid_a_pos,
+                PART_KID_B => r.kid_b_pos,
+                _ => [0.0; 3],
+            };
+            unsafe {
+                *out3 = v[0];
+                *out3.add(1) = v[1];
+                *out3.add(2) = v[2];
+            }
+        }
+        unsafe extern "C" fn fake_set_pos(part: isize, pos3: *const f32) {
+            let v = unsafe { [*pos3, *pos3.add(1), *pos3.add(2)] };
+            let mut r = RIG.lock();
+            match part {
+                PART_ROOT => r.root_pos = v,
+                PART_KID_A => r.kid_a_pos = v,
+                PART_KID_B => r.kid_b_pos = v,
+                _ => {}
+            }
+        }
+
+        {
+            let mut r = RIG.lock();
+            r.root_pos = [0.0, 0.0, 0.0];
+            r.kid_a_pos = [0.1, 0.0, 1.0];
+            r.kid_b_pos = [-0.1, 0.0, 1.0];
+            // Tilt root +90 deg about +X so child local axes rotate (+Z world -> -Y local).
+            r.root_local_q = q_from_axis_angle([1.0, 0.0, 0.0], core::f32::consts::FRAC_PI_2);
+            r.adj_q = QUAT_ID_XYZW;
+        }
+
+        let mut v = PoseDbVtable::default();
+        v.pos = Some(fake_pos);
+        v.set_pos = Some(fake_set_pos);
+
+        let (adj, root_local_q, kid_a_rest, kid_b_rest) = {
+            let r = RIG.lock();
+            (r.adj_q, r.root_local_q, r.kid_a_pos, r.kid_b_pos)
+        };
+        let root_wq = quat_mul(adj, root_local_q);
+        let kids = [PART_KID_A, PART_KID_B];
+        let bones = [0isize; BONE_COUNT];
+
+        let mut slot = PoseSlot::default();
+        slot.root = PART_ROOT;
+        save_slot(&mut slot, PART_ROOT, &kids, &bones, true, &v);
+
+        // Flat-ground dip: root stays at [0,0,0], both children translate -0.06 in world Z.
+        apply_body_offset(
+            &mut slot, PART_ROOT, [0.0; 3], adj, root_wq, SCALE, 0.0, -0.06, true, &v,
+        );
+        {
+            let r = RIG.lock();
+            assert!(v3_approx(r.root_pos, [0.0, 0.0, 0.0], 1e-6));
+            let world_delta_a = v3_scale(
+                quat_transform(root_wq, v3_sub(r.kid_a_pos, kid_a_rest)),
+                SCALE,
+            );
+            let world_delta_b = v3_scale(
+                quat_transform(root_wq, v3_sub(r.kid_b_pos, kid_b_rest)),
+                SCALE,
+            );
+            assert!(v3_approx(world_delta_a, [0.0, 0.0, -0.06], 1e-5));
+            assert!(v3_approx(world_delta_b, [0.0, 0.0, -0.06], 1e-5));
+            assert!((slot.child_z - (-0.06)).abs() < 1e-6);
+        }
+
+        // Raised floor (+0.15) + dip (-0.06): root lifts +0.15, children dip -0.06 -> net +0.09.
+        apply_body_offset(
+            &mut slot, PART_ROOT, [0.0; 3], adj, root_wq, SCALE, 0.15, -0.06, true, &v,
+        );
+        {
+            let r = RIG.lock();
+            let world_root = v3_scale(quat_transform(adj, r.root_pos), SCALE);
+            let world_kid_a = v3_add(
+                world_root,
+                v3_scale(quat_transform(root_wq, v3_sub(r.kid_a_pos, kid_a_rest)), SCALE),
+            );
+            assert!(v3_approx(world_root, [0.0, 0.0, 0.15], 1e-5));
+            assert!(v3_approx(world_kid_a, [0.0, 0.0, 0.09], 1e-5));
+        }
+
+        // Restore with only PART_KID_A still live: PART_ROOT and PART_KID_A restore, PART_KID_B stays untouched.
+        let modified_b = RIG.lock().kid_b_pos;
+        restore_slot(&mut slot, &[PART_KID_A], &bones, true, &v);
+        {
+            let r = RIG.lock();
+            assert!(v3_approx(r.root_pos, [0.0, 0.0, 0.0], 1e-6));
+            assert!(v3_approx(r.kid_a_pos, kid_a_rest, 1e-6));
+            assert!(v3_approx(r.kid_b_pos, modified_b, 1e-6));
+            assert_eq!(slot.kid_count, 0);
+            assert_eq!(slot.child_z, 0.0);
+        }
+    }
+
+    #[test]
+    fn root_attached_subgob_receives_child_z_idempotently_and_non_root_does_not() {
+        const GOB_BODY: isize = 0x1001;
+        const GOB_CLOAK: isize = 0x1002;
+        const GOB_WING: isize = 0x1003;
+        const PART_CLOAK_ROOT: isize = 200;
+        const PART_WING_ROOT: isize = 201;
+        const CLOAK_SCALE: f32 = 1.25;
+
+        #[derive(Clone, Copy)]
+        struct AttachMem {
+            cloak_pos: [f32; 3],
+            wing_pos: [f32; 3],
+            adj_q: [f32; 4],
+        }
+
+        static ATTACH: SpinMutex<AttachMem> = SpinMutex::new(AttachMem {
+            cloak_pos: [0.0; 3],
+            wing_pos: [0.0, 0.2, 0.5],
+            adj_q: QUAT_ID_XYZW,
+        });
+
+        unsafe extern "C" fn fake_pos(part: isize, out3: *mut f32) {
+            let a = ATTACH.lock();
+            let v = if part == PART_CLOAK_ROOT {
+                a.cloak_pos
+            } else {
+                a.wing_pos
+            };
+            unsafe {
+                *out3 = v[0];
+                *out3.add(1) = v[1];
+                *out3.add(2) = v[2];
+            }
+        }
+        unsafe extern "C" fn fake_set_pos(part: isize, pos3: *const f32) {
+            let v = unsafe { [*pos3, *pos3.add(1), *pos3.add(2)] };
+            let mut a = ATTACH.lock();
+            if part == PART_CLOAK_ROOT {
+                a.cloak_pos = v;
+            } else if part == PART_WING_ROOT {
+                a.wing_pos = v;
+            }
+        }
+        unsafe extern "C" fn fake_local_rot(_part: isize, out4: *mut f32) {
+            unsafe {
+                *out4 = QUAT_ID_XYZW[0];
+                *out4.add(1) = QUAT_ID_XYZW[1];
+                *out4.add(2) = QUAT_ID_XYZW[2];
+                *out4.add(3) = QUAT_ID_XYZW[3];
+            }
+        }
+        unsafe extern "C" fn fake_world(_part: isize, out_pos3: *mut f32, out_rot4: *mut f32) {
+            let q = ATTACH.lock().adj_q;
+            unsafe {
+                *out_pos3 = 0.0;
+                *out_pos3.add(1) = 0.0;
+                *out_pos3.add(2) = 0.0;
+                *out_rot4 = q[0];
+                *out_rot4.add(1) = q[1];
+                *out_rot4.add(2) = q[2];
+                *out_rot4.add(3) = q[3];
+            }
+        }
+        unsafe extern "C" fn fake_attached_to_root(
+            gob: isize,
+            body: isize,
+            out_scale: *mut f32,
+        ) -> u8 {
+            if body == GOB_BODY && gob == GOB_CLOAK {
+                unsafe { *out_scale = CLOAK_SCALE };
+                1
+            } else {
+                0
+            }
+        }
+
+        {
+            let mut a = ATTACH.lock();
+            a.cloak_pos = [0.0, 0.0, 0.0];
+            a.wing_pos = [0.0, 0.2, 0.5];
+            a.adj_q = q_from_axis_angle([0.0, 1.0, 0.0], 0.35);
+        }
+
+        let mut v = PoseDbVtable::default();
+        v.pos = Some(fake_pos);
+        v.set_pos = Some(fake_set_pos);
+        v.local_rot = Some(fake_local_rot);
+        v.world = Some(fake_world);
+        v.attached_to_root = Some(fake_attached_to_root);
+
+        let now = monotonic_ticks();
+        let bones = [0isize; BONE_COUNT];
+        let mut st = PoseState::new();
+        let bi = st.claim(GOB_BODY, now, i64::MAX).unwrap();
+        let ci = st.claim(GOB_CLOAK, now, i64::MAX).unwrap();
+        let wi = st.claim(GOB_WING, now, i64::MAX).unwrap();
+
+        {
+            let slots = st.ensure_slots();
+            slots[bi].applied = true;
+            slots[bi].child_z = -0.06;
+
+            save_slot(&mut slots[ci], PART_CLOAK_ROOT, &[], &bones, true, &v);
+            slots[ci].root = PART_CLOAK_ROOT;
+            slots[ci].applied = true;
+
+            save_slot(&mut slots[wi], PART_WING_ROOT, &[], &bones, true, &v);
+            slots[wi].root = PART_WING_ROOT;
+            slots[wi].applied = true;
+        }
+        queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now);
+        queue_pending_attach(&mut st, GOB_BODY, GOB_WING, wi, now);
+
+        flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v);
+
+        let adj = ATTACH.lock().adj_q;
+        let expected_cloak_world = [0.0, 0.0, -0.06];
+        {
+            let a = ATTACH.lock();
+            let got_cloak_world = v3_scale(quat_transform(adj, a.cloak_pos), CLOAK_SCALE);
+            assert!(v3_approx(got_cloak_world, expected_cloak_world, 1e-5));
+            assert!(v3_approx(a.wing_pos, [0.0, 0.2, 0.5], 1e-6));
+        }
+
+        // Calling apply_attach_child_z again with the same child_z must be idempotent.
+        apply_attach_child_z(PART_CLOAK_ROOT, [0.0; 3], -0.06, CLOAK_SCALE, true, &v);
+        {
+            let a = ATTACH.lock();
+            let got_cloak_world = v3_scale(quat_transform(adj, a.cloak_pos), CLOAK_SCALE);
+            assert!(v3_approx(got_cloak_world, expected_cloak_world, 1e-5));
+        }
+
+        // When body is no longer applied, flushing resets the root-attached cloak back to root_pos.
+        st.ensure_slots()[bi].applied = false;
+        st.ensure_slots()[bi].child_z = 0.0;
+        queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now);
+        flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v);
+        assert!(v3_approx(ATTACH.lock().cloak_pos, [0.0, 0.0, 0.0], 1e-6));
     }
 }

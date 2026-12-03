@@ -60,6 +60,7 @@ internal static unsafe class PoseRig
         int p = Index(part);
         SceneDb.PartPos[p] = v;
         SceneDb.TouchPart(p, Dirty.Anim);
+        DbAnim.PoseWritten(SceneDb.PartObj[p]);
         _wrote = true;
     }
 
@@ -76,6 +77,49 @@ internal static unsafe class PoseRig
         if (!Db) return new Gob(gob).PartTree.Ptr;
         DbId o = Obj(gob);
         return o.IsNull || SceneDb.ObjPartCount[o.Index] <= 0 ? IntPtr.Zero : Handle(SceneDb.ObjPartFirst[o.Index]);
+    }
+
+    /// <summary>Direct children of <paramref name="o"/>'s root part plus any root-grafted pieces, returning the true count.</summary>
+    internal static int RootChildren(DbId o, nint* outParts, int cap)
+    {
+        if (o.IsNull || SceneDb.ObjPartCount[o.Index] <= 0) return 0;
+        int first = SceneDb.ObjPartFirst[o.Index], n = SceneDb.ObjPartCount[o.Index];
+        int total = 0;
+        for (int p = first + 1; p < first + n; p++)
+        {
+            if (SceneDb.PartParent[p] != first) continue;
+            if (outParts != null && total < cap) outParts[total] = Handle(p);
+            total++;
+        }
+        foreach (DbId c in SceneDb.Pieces(o))
+        {
+            int ci = c.Index;
+            if (SceneDb.ObjAttachPart[ci] != first || !DbAnim.Grafted(ci) || SceneDb.ObjPartCount[ci] <= 0) continue;
+            if (outParts != null && total < cap) outParts[total] = Handle(SceneDb.ObjPartFirst[ci]);
+            total++;
+        }
+        return total;
+    }
+
+    /// <summary>True when <paramref name="o"/> attaches to <paramref name="b"/>'s root part; outputs <paramref name="o"/>'s draw scale.</summary>
+    internal static bool AttachedToRoot(DbId o, DbId b, nint gob, nint body, out float scale)
+    {
+        scale = 0f;
+        if (o.IsNull || b.IsNull || SceneDb.ObjPartCount[b.Index] <= 0) return false;
+        int first = SceneDb.ObjPartFirst[b.Index];
+        bool onRoot = SceneDb.ObjAttachTo[o.Index].Value == b.Value && SceneDb.ObjAttachPart[o.Index] == first;
+        if (!onRoot && gob != 0 && EngineLayout.GobAttach >= 0 && EngineLayout.BehaviorTarget >= 0 && EngineLayout.AttachPart >= 0)
+        {
+            nint beh = new Gob(gob).Attach.Ptr;
+            if (beh != 0 && new CAurBehavior(beh).Target.Ptr == body && DbAnim.ResolvePart != null
+                && DbAnim.ResolvePart(new CAurBehaviorAttach(beh).Part) == first)
+                onRoot = true;
+        }
+        if (!onRoot) return false;
+        float s = DbAnim.ScaleOf(SceneDb.ObjWorld[o.Index]);
+        if (!(s > 1e-4f)) s = ObjectBridge.ObjectAdjustedScale?.Invoke(o) ?? SceneDb.ObjScale[o.Index];
+        scale = s;
+        return true;
     }
 
     /// <summary><c>Gob::GetAdjustedScale</c>: the seam's own answer in DB mode.</summary>
