@@ -21,21 +21,23 @@ Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Co
 
 ## Build, verify & run
 
-```sh
-nix develop                                                   # pinned toolchain (.#ci and .#gates for CI)
-./build.sh                                                    # enters nix develop if present; builds Rust/native/C# NativeAOT -> cx-linux-x64/
-./run-demo.sh                                                 # boots staged extender in stub host + rot-gate check
-tools/selfcheck/run.sh                                        # fast IL/JIT self-checks (adds to run-demo.sh, never replaces AOT)
-cargo test --manifest-path rust/Cargo.toml --offline          # Rust unit tests (target dir in .cargo/config.toml; CI also runs Miri)
-tools/verify-verus.sh                                         # Verus deductive proofs over rust/cx_core (Kani runs on demand via kani.yml)
-./check-shaders.py                                            # offline GLSL -> SPIR-V compile + spirv-val
-tools/gates/run.sh                                            # repo safety gates
-./sym.sh [-m] <pat>                                           # search client symbols (-m = mangled)
-tools/live/run-live.sh                                        # headless real-client PASS/FAIL + screenshots (docs/live-harness.md)
-nix develop .#win -c ./build-win.sh                           # cross-built Windows build (run for any new hook or offset)
-```
+**Default verification loop:** iterate with fast targeted checks below, then run `./build.sh` **once at the very end** when code or shaders changed. **Do not run `tools/selfcheck/run.sh`, `./run-demo.sh`, or `./build-win.sh` by default** — CI (`ci.yml`) runs all of them (including native MSVC Windows builds, gates, approved examples, and Rust Miri/Verus) on every ready PR.
 
-End reports of work in a worktree or unchecked-out branch with `tools/where.sh <checkout>`. Rebuild first if it says anything other than `CURRENT`.
+| When | Command |
+| --- | --- |
+| Iterating on C# (`managed/`) | `tools/selfcheck/run.sh --build-only` (fast IL compile + `BannedSymbols.txt` + CX0001–CX0012; no NativeAOT, no suite boot) and `tools/gates/run.sh --for <path>` |
+| Iterating on Rust (`rust/`) | `cargo test --manifest-path rust/Cargo.toml --offline` (+ `tools/verify-verus.sh` when touching verified `cx_core` proofs) |
+| Iterating on shaders (`managed/Alloy/Shaders/`) | `./check-shaders.py` |
+| Adding/changing hooks or offsets (`SymbolMap.cs`, `EngineLayout*.cs`, `Builds/*.tsv`) | `tools/abi/check-win-symbols.py` (<1s; checks `_win` exports, RVAs, `sret`) |
+| Adding/editing a `SelfCheck` suite, or testing logic/GPU goldens covered by one | `tools/selfcheck/run.sh` |
+| Final step (once, after code/shader edits are finished) | `./build.sh` (auto-enters `nix develop`, runs gates, builds Rust/native/C# NativeAOT -> `cx-linux-x64/`; keeps staged build on docs/comment-only changes) |
+| Only when editing `#if WINDOWS` / `bootstrap_win.c` / Windows linker code, or asked | `nix develop .#win -c ./build-win.sh` |
+| Only when explicitly asked | `CX_NO_BUILD=1 ./run-demo.sh` (CI runs it on every PR) |
+| Only when a change must be verified in-game, or asked | `tools/live/run-live.sh` (headless real-client PASS/FAIL + screenshots, [`docs/live-harness.md`](docs/live-harness.md)) |
+
+Also: `nix develop` (pinned toolchain; `.#ci` and `.#gates` for CI) and `./sym.sh [-m] <pat>` (search client symbols, `-m` = mangled).
+
+End reports of code work in a worktree or unchecked-out branch with `tools/where.sh <checkout>`. If it says `STALE` or `NOT BUILT` after code changes, run `./build.sh` once before reporting.
 
 ## Coding invariants
 
@@ -53,7 +55,7 @@ Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHIT
 - **Hook with funchook, NOT NativeHookRegistry.** Take Before/After/SkipOriginal semantics, not the server C# API.
 - **Hot hooks allocate nothing.** Frame, render, and GL-stub hooks run on the render/main loop; input/network hooks are cold.
 - **Reuse an existing message opcode; don't invent one.** Unknown packets are ignored server-side, keeping the extender optional.
-- **Windows is a supported OS, not a follow-up.** New hooks/offsets ship with `_win` entries (`Nm`, `At()` + `rva`, `LinuxOnly`, `Hole`), `EngineLayout` rows + both OS values in `managed/Framework/Builds/`, and **`sret` argument order** (Itanium passes `(sret, this, ...)`, Win64 passes `(this, sret, ...)`). Verify with `tools/abi/check-win-symbols.py` / `build-win.sh`. Deliberately Linux-only work declares so explicitly; silent omission is forbidden.
+- **Windows is a supported OS, not a follow-up.** New hooks/offsets ship with `_win` entries (`Nm`, `At()` + `rva`, `LinuxOnly`, `Hole`), `EngineLayout` rows + both OS values in `managed/Framework/Builds/`, and **`sret` argument order** (Itanium passes `(sret, this, ...)`, Win64 passes `(this, sret, ...)`). Verify hooks/offsets locally with `tools/abi/check-win-symbols.py` (<1s); only run `build-win.sh` locally when touching `#if WINDOWS` / `bootstrap_win.c` / Windows linker code or when asked (CI builds Windows natively on every ready PR). Deliberately Linux-only work declares so explicitly; silent omission is forbidden.
 - **Check every bug report on Windows too** (`nwmain.exe` in Ghidra, `_win` symbols, Windows build column), or state `unverified` with what was tried.
 - **A pass holds the one program field it draws with and no diagnostic-only one.** `/alloy bench` steps knobs, never a pass's program.
 - **Shaders for what shaders reach; extender for what they can't.** Lighting/color = `.shd` overrides via hak/NWSync; shadows, render bugs, draw state = Alloy pass or hook.
