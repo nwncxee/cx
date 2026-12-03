@@ -23,6 +23,9 @@ public static partial class TileBuild
         /// <summary>The model nodes each bucket swallowed -- what a part tree marks
         /// <see cref="SceneDb.PartMerged"/> from; nothing here writes parts.</summary>
         public int[][] Members = Array.Empty<int[]>();
+        /// <summary>Static mesh nodes excluded from bucketing because a later opaque sibling covers them
+        /// (<see cref="DrawRecipe.TwinShadowed"/>); marked merged away so they upload nothing and draw nothing.</summary>
+        public int[] Shadowed = Array.Empty<int>();
         /// <summary>The model's light nodes, in node order, with their rest pose and controller values.</summary>
         public PlanLight[] Lights = Array.Empty<PlanLight>();
         /// <summary>The nodes named <c>&lt;model&gt;sl1</c> and <c>&lt;model&gt;sl2</c> (-1 for none), and
@@ -116,6 +119,7 @@ public static partial class TileBuild
         var buckets = new Dictionary<long, List<int>>();
         var order = new List<long>();
         var verts = new Dictionary<long, int>();
+        var shadowed = new List<int>();
         // The fields behind each bucket key, so a 64-bit hash collision cannot merge unlike meshes. Per
         // PLAN: two different models' buckets may hash alike, which is not a collision.
         var keyFields = new Dictionary<long, MeshFields>();
@@ -155,6 +159,7 @@ public static partial class TileBuild
             // (GL_UNSIGNED_SHORT throughout). A full bucket is left alone and another opened. A single node
             // that cannot fit one on its own is refused here rather than silently overflowing an index.
             if (n.Mesh.Positions.Length > MaxBucketVerts) { _refusedBig++; Refuse($"{def.Name}: node '{n.Name}' has {n.Mesh.Positions.Length} vertices, past the 16-bit index -- it is not merged"); continue; }
+            if (DrawRecipe.TwinShadowed(def, i)) { shadowed.Add(i); DrawRecipe.NoteTwinRefused(); continue; }
             long key = BucketKey(n.Mesh);
             while (buckets.ContainsKey(key) && verts[key] + n.Mesh.Positions.Length > MaxBucketVerts)
                 key = (long)Mix((ulong)key, 1);
@@ -192,6 +197,7 @@ public static partial class TileBuild
         plan.Ranges = new int[nb];
         plan.FadeClass = new int[nb];
         plan.Members = new int[nb][];
+        plan.Shadowed = shadowed.Count > 0 ? shadowed.ToArray() : Array.Empty<int>();
         var bmin = new Vector3(float.MaxValue);
         var bmax = new Vector3(float.MinValue);
         for (int b = 0; b < nb; b++)
@@ -296,14 +302,15 @@ public static partial class TileBuild
     /// controller with more than one key. A deliberate difference from <c>CreatePartBuckets</c> @0x573570,
     /// which gates on the MODEL (one animation anywhere and nothing merges), so CX merges strictly more.
     /// <c>ponytail:</c> revisit if a tile animation is ever seen to move merged geometry.</summary>
-    private static bool Animated(ModelDef def, NodeDef n)
+    internal static bool Animated(ModelDef def, NodeDef n)
     {
         foreach (ControllerTrack c in n.Controllers)
             if (c.Times.Length > 1) return true;
         for (ModelDef? m = def; m != null; m = m.Super)
             foreach (AnimDef a in m.Anims)
                 foreach (AnimNode an in a.Nodes)
-                    if (string.Equals(an.Name, n.Name, StringComparison.OrdinalIgnoreCase) && an.Controllers.Length > 0)
+                    if (n.Name.Length > 0 && string.Equals(an.Name, n.Name, StringComparison.OrdinalIgnoreCase)
+                        && an.Controllers.Length > 0)
                         return true;
         return false;
     }
