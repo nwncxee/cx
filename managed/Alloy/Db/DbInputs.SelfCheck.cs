@@ -18,6 +18,7 @@ internal static partial class DbInputs
         {
             KindsAndLifetime(check);
             LightGrowth(check);
+            EmitterAndChannelGrowth(check);
             LightmapKeys(check);
             SkyOrder(check);
             FlickerChecks(check);
@@ -124,6 +125,52 @@ internal static partial class DbInputs
             SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty();
         }
         check.Expect(LightCount == 0, $"light table did not drain cleanly ({LightCount})");
+    }
+
+    /// <summary>DbInputs emitters and DbEmitterChannels grow past their initial 256-slot tables cleanly.</summary>
+    private static void EmitterAndChannelGrowth(Checker check)
+    {
+        const int Count = 600;
+        ModelDef m = KindModel();
+        DbId obj = SceneDb.Objects.Alloc();
+        DbFeed.InitObject(obj.Index);
+        SceneDb.ObjVisible[obj.Index] = true;
+        var parts = new DbId[Count];
+        try
+        {
+            for (int k = 0; k < Count; k++)
+            {
+                parts[k] = SceneDb.Parts.Alloc();
+                int p = parts[k].Index;
+                DbFeed.InitPart(p);
+                SceneDb.PartObj[p] = obj;
+                SceneDb.PartModel[p] = m;
+                SceneDb.PartNode[p] = 2;
+                SceneDb.PartEnabled[p] = true;
+                SceneDb.PartWorld[p] = Matrix4x4.Identity;
+                PartCreated(p);
+                DbEmitterChannels.Write(p, Ctl.EmBirthRate, new Vector4(12f + k, 0f, 0f, 0f), 1f);
+            }
+            check.Expect(EmitterCount == Count && Spilled == 0 && Emitter(Count - 1, out DbEmitter last)
+                         && last.Part == parts[Count - 1].Index,
+                         $"emitter table grows past initial capacity ({EmitterCount}/{Count}, spilled {Spilled})");
+            check.Expect(DbEmitterChannels.Blocks == Count
+                         && DbEmitterChannels.Value(parts[Count - 1].Index, Ctl.EmBirthRate, Vector4.Zero).X == 12f + (Count - 1),
+                         $"channel blocks grow past initial capacity ({DbEmitterChannels.Blocks}/{Count})");
+        }
+        finally
+        {
+            for (int k = 0; k < Count; k++)
+            {
+                if (parts[k].IsNull) continue;
+                PartDestroyed(parts[k].Index);
+                SceneDb.Parts.Free(parts[k]);
+            }
+            SceneDb.Objects.Free(obj);
+            SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty();
+        }
+        check.Expect(EmitterCount == 0 && DbEmitterChannels.Blocks == 0,
+                     $"emitter & channel tables drain cleanly ({EmitterCount}, {DbEmitterChannels.Blocks})");
     }
 
     /// <summary>The bake key is CONTENT plus PLACEMENT: the same mesh at the same place keys the same across

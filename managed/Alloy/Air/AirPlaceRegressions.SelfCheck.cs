@@ -17,7 +17,7 @@ internal static class AirPlaceRegressions
         try
         {
             HalfTrees(check); NoTilesRead(check); StreamEdgeWet(check); RowCase(check); RowNoPlace(check);
-            NightPollen(check); SnowyForest(check); DryNight(check); WetDay(check); CityMist(check);
+            NightPollen(check); SnowyForest(check); DryNight(check); WetDay(check); WetNight(check); CityNoMist(check);
             IndoorDry(check); UndergroundDry(check); FlagReads(check); NoneByWater(check); CryptLayers(check);
         }
         finally { AirPlaces.Load(null); }
@@ -115,14 +115,24 @@ internal static class AirPlaceRegressions
         check.Expect(!day.HasFlag(AirLayer.NightMist), $"a meadow by water by day lays {day} (want no night mist)");
     }
 
-    // Given a city by water
+    // Given a meadow by water
     // When night falls
     // Then night mist gathers, and none by day.
-    private static void CityMist(Checker check)
+    private static void WetNight(Checker check)
+    {
+        var meadow = new AirLook(AirPlace.Meadow, false, true, false);
+        check.Expect(meadow.Layers(true) == AirLayer.NightMist,
+            $"a meadow by water lays {meadow.Layers(true)} at night (want night mist)");
+    }
+
+    // Given a city by water
+    // When night falls or day breaks
+    // Then no night mist gathers in either.
+    private static void CityNoMist(Checker check)
     {
         var city = new AirLook(AirPlace.City, false, true, false);
-        check.Expect(city.Layers(true) == AirLayer.NightMist && city.Layers(false) == AirLayer.None,
-            $"a city by water lays {city.Layers(true)} at night, {city.Layers(false)} by day (want night mist, then nothing)");
+        check.Expect(city.Layers(true) == AirLayer.None && city.Layers(false) == AirLayer.None,
+            $"a city by water lays {city.Layers(true)} at night, {city.Layers(false)} by day (want nothing in either)");
     }
 
     // Given an indoor area with water among its tiles

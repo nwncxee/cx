@@ -357,6 +357,7 @@ public static partial class PartTree
         SceneDb.PartModel[p] = null;
         SceneDb.PartMeshDef[p] = null;
         SceneDb.PartMtr[p] = null;
+        SceneDb.PartMtrOverride[p] = false;
         SceneDb.PartMesh[p] = -1;
         SceneDb.PartRefObj[p] = default;
         SceneDb.PartNode[p] = 0;
@@ -410,6 +411,7 @@ public static partial class PartTree
     private static void InitMaterial(int p, MeshDef? mesh)
     {
         SceneDb.PartMtr[p] = null;
+        SceneDb.PartMtrOverride[p] = false;
         if (mesh == null) { SceneDb.PartMtl[p] = default; return; }
         MtrDef? mtr = MtrDef.Of(mesh);
         SceneDb.PartMtr[p] = mtr;

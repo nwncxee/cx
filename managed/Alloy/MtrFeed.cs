@@ -61,6 +61,7 @@ internal static unsafe class MtrFeed
         MtrDef.Bytes = Cached;
         MtrDef.Answered = Answered;
         MtrDef.Reread = Reread;
+        MtrDef.Warm = WarmOne;
         TileBuild.WarmMaterials = Warm;
     }
 
@@ -72,7 +73,7 @@ internal static unsafe class MtrFeed
         bool was = _armed;
         ModuleEdge();
         _armed = on;
-        if (on) { MtrDef.Bytes = Cached; MtrDef.Answered = Answered; MtrDef.Reread = Reread; }
+        if (on) { MtrDef.Bytes = Cached; MtrDef.Answered = Answered; MtrDef.Reread = Reread; MtrDef.Warm = WarmOne; }
         return was;
     }
 
@@ -152,6 +153,16 @@ internal static unsafe class MtrFeed
             if (!known) Read(name);
         }
         LateTangents(model);
+    }
+
+    /// <summary>GAME thread: ensure <paramref name="name"/> is cached, reading it synchronously once if absent.
+    /// Cold: runtime <c>Gob::ReplaceTexture</c> / <c>RestoreTexture</c> may name a <c>.mtr</c> no loaded model mentioned.</summary>
+    internal static void WarmOne(string name)
+    {
+        if (!_armed || name.Length == 0) return;
+        bool known;
+        lock (Gate) known = _bytes.ContainsKey(name);
+        if (!known) Read(name);
     }
 
     /// <summary><c>GetMaterialName</c>: <c>materialname</c>, or <c>texture0</c> when it is empty.</summary>

@@ -223,7 +223,7 @@ internal static class AirGustApprovedExamples
     // Then a front can be followed by eye as it crosses the mist and drags it downwind.
     private static void MistFront(Checker check)
     {
-        Enter(City, Quay(), 10f, true);
+        Enter(WetMeadow, Quay(), 10f, true);
         Go(180f, Vector2.Zero);
         Vector2 before = Centroid(AirLayer.NightMist, 30f, 0f, out _);
         var front = Watch(3f, Strong);

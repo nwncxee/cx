@@ -338,6 +338,7 @@ internal static partial class TexSeam
         SceneDb.PartModel[p] = model;
         SceneDb.PartNode[p] = 1;
         SceneDb.PartMtr[p] = null;
+        SceneDb.PartMtrOverride[p] = false;
         SceneDb.PartMeshDef[p] = model.Nodes[1].Mesh;
         for (int t = 0; t < 4; t++) SceneDb.PartTexId[p * 4 + t] = 0;
         int recipe = DrawRecipe.Intern(model, 1);

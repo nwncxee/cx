@@ -23,7 +23,8 @@ internal static class AirWaterMistApprovedExamples
         using var switches = AirFixture.Switches.Force();
         ClearByDay(check);
         CreepsAtNight(check);
-        DryCityClear(check);
+        DryMeadowClear(check);
+        CityByWaterClear(check);
         WindDrags(check);
         DayThins(check);
         NightAmount(check);
@@ -36,42 +37,54 @@ internal static class AirWaterMistApprovedExamples
         return check.Ok;
     }
 
-    /// <summary>The city by the water at fog amount <paramref name="amount"/>, by night or by day, let gather.</summary>
+    /// <summary>The waterside meadow at fog amount <paramref name="amount"/>, by night or by day, let gather.</summary>
     private static void Docks(bool night, float amount)
     {
-        Enter(City, Quay(), amount, night);
+        Enter(WetMeadow, Quay(), amount, night);
         Go(Gather, Vector2.Zero);
     }
 
-    // Given an outdoor city area beside water, by day
-    // When the player walks its streets
-    // Then the streets are clear, with at most a faint haze over the water.
+    // Given an outdoor waterside area beside water, by day
+    // When the player walks its banks
+    // Then the banks are clear, with at most a faint haze over the water.
     private static void ClearByDay(Checker check)
     {
         Docks(false, 0f);
         float streets = Near(AirLayer.NightMist, -10f, 0f, 4f), water = Near(AirLayer.NightMist, 10f, 0f, 4f);
-        check.Expect(streets == 0f && water <= Faint, $"E67 by day the streets hold {streets:F4} m and the water {water:F4} m (want clear, at most faint)");
+        check.Expect(streets == 0f && water <= Faint, $"E67 by day the banks hold {streets:F4} m and the water {water:F4} m (want clear, at most faint)");
     }
 
-    // Given the same city at night
-    // When the player stands on the quay
-    // Then mist lies over the water and creeps a few metres onto the quay, and the streets farther from the water stay clear.
+    // Given the same waterside area at night
+    // When the player stands on the bank
+    // Then mist lies over the water and creeps a few metres onto the bank, and the ground farther from the water stays clear.
     private static void CreepsAtNight(Checker check)
     {
         Docks(true, 0f);
         float water = Near(AirLayer.NightMist, 10f, 0f, 4f), quay = Near(AirLayer.NightMist, -1.5f, 0f, 1f), streets = Near(AirLayer.NightMist, -15f, 0f, 4f);
-        check.Expect(water > Faint && quay > 0f && streets == 0f, $"E68 at night the water holds {water:F4} m, the quay's edge {quay:F4} m, the streets {streets:F4} m (want mist, some, clear)");
+        check.Expect(water > Faint && quay > 0f && streets == 0f, $"E68 at night the water holds {water:F4} m, the bank's edge {quay:F4} m, the ground off {streets:F4} m (want mist, some, clear)");
     }
 
-    // Given an outdoor city area with no water, at night
-    // When the player walks its streets
-    // Then no mist lies in them.
-    private static void DryCityClear(Checker check)
+    // Given an outdoor meadow area with no water, at night
+    // When the player walks it
+    // Then no mist lies in it.
+    private static void DryMeadowClear(Checker check)
     {
-        Enter(DryCity, Flat(), 0f, true);
+        Enter(Meadow, Flat(), 0f, true);
         Go(Gather, Vector2.Zero);
         float streets = Near(AirLayer.NightMist, 0f, 0f, 8f);
-        check.Expect(streets == 0f, $"E69 the dry city's streets hold {streets:F4} m at night (want none)");
+        check.Expect(streets == 0f, $"E69 the dry meadow holds {streets:F4} m at night (want none)");
+    }
+
+    // Given an outdoor city area beside water at fog amount 10, at night
+    // When night mist would gather
+    // Then no mist lies over the water or on the quay.
+    private static void CityByWaterClear(Checker check)
+    {
+        Enter(City, Quay(), 10f, true);
+        Go(Gather, Vector2.Zero);
+        float water = Near(AirLayer.NightMist, 10f, 0f, 4f), quay = Near(AirLayer.NightMist, -1.5f, 0f, 1f);
+        check.Expect(water == 0f && quay == 0f && !AirScene.Lies,
+            $"a city by water at night holds {water:F4} m over water, {quay:F4} m on the quay, lies={AirScene.Lies} (want none)");
     }
 
     // Given the night mist
@@ -103,7 +116,7 @@ internal static class AirWaterMistApprovedExamples
         check.Expect(later <= Faint, $"E73 minutes into the day {later:F4} m lies (want thinned away)");
     }
 
-    // Given two cities by the water alike but for their night fog amount, 0 and 10
+    // Given two waterside meadows alike but for their night fog amount, 0 and 10
     // When night falls
     // Then thicker mist lies over the water in the one with night fog amount 10.
     private static void NightAmount(Checker check)
@@ -115,14 +128,14 @@ internal static class AirWaterMistApprovedExamples
         check.Expect(ten > none, $"E93 the water holds {ten:F4} m at night fog amount 10, {none:F4} m at 0 (want thicker)");
     }
 
-    // Given a city by the water whose day fog amount is 10
-    // When the player walks its streets by day
+    // Given a waterside meadow whose day fog amount is 10
+    // When the player walks its banks by day
     // Then they are clear, as in E67.
     private static void DayAmount(Checker check)
     {
         Docks(false, 10f);
         float streets = Near(AirLayer.NightMist, -10f, 0f, 4f), water = Near(AirLayer.NightMist, 10f, 0f, 4f);
-        check.Expect(streets == 0f && water <= Faint, $"E94 by day at fog amount 10 the streets hold {streets:F4} m and the water {water:F4} m (want clear, at most faint)");
+        check.Expect(streets == 0f && water <= Faint, $"E94 by day at fog amount 10 the banks hold {streets:F4} m and the water {water:F4} m (want clear, at most faint)");
     }
 
     // Given an outdoor rural area with a stream among its tiles, at night
@@ -163,7 +176,7 @@ internal static class AirWaterMistApprovedExamples
         check.Expect(water > Faint && haze > 0f && leaves > 0, $"E143 the stream holds {water:F4} m, the trunks haze {haze:F4} and {leaves} leaves fall (want all three)");
     }
 
-    // Given a city by the water at dusk
+    // Given a waterside meadow at dusk
     // When night falls
     // Then the mist gathers over the water over the next minutes rather than appearing at once.
     private static void DuskGathers(Checker check)

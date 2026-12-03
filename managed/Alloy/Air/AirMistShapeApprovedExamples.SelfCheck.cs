@@ -57,12 +57,12 @@ internal static class AirMistShapeApprovedExamples
             $"E179 over {Blow} s the mist's patches move {strong:F2} m in a strong wind, {weak:F2} m in a weak one and {still:F2} m in still air (want strong past weak past 0.5 m, still under 0.3 m; NaN: no pattern)");
     }
 
-    // Given night mist settled over open water in a city
+    // Given night mist settled over open water in a meadow
     // When it is drawn
     // Then it lies in patches, some at least twice as thick as others, and its top rises and falls by 0.3 m or more.
     private static void LiesInPatches(Checker check)
     {
-        Enter(City, Ground(40f, 1f, (_, _) => 0f, (_, _) => MistFixture.Water), 0f, true);
+        Enter(WetMeadow, Ground(40f, 1f, (_, _) => 0f, (_, _) => MistFixture.Water), 0f, true);
         Go(Gather, Vector2.Zero);
         Field f = Packed(1f);
         float thin = float.MaxValue, thick = 0f, low = float.MaxValue, high = 0f;
@@ -109,7 +109,7 @@ internal static class AirMistShapeApprovedExamples
         Lay(Ground(40f, 1f, (_, _) => Bed, (_, _) => MistFixture.Water), new Vector3(0f, 0f, Bed), true, 0f);
         GroundMist.TakeWater(Sheet(-40f, -40f, 40f, 40f, Surface), Matrix4x4.Identity);
         GroundMist.Follow(new Vector3(0f, 0f, Bed));
-        AirScene.Enter(City, true);
+        AirScene.Enter(WetMeadow, true);
         Go(Gather, Vector2.Zero);
         Field f = Packed(0f);
         float over = f.At(new Vector3(0.3f, 0.3f, Surface + 0.05f), Bed).Mist, under = f.At(new Vector3(0.3f, 0.3f, Bed + 1f), Bed).Mist;
@@ -122,7 +122,7 @@ internal static class AirMistShapeApprovedExamples
     /// <paramref name="wind"/>, metres downwind along x; NaN when it lies in no pattern to follow.</summary>
     private static float Shift(Vector2 wind)
     {
-        Enter(City, Ground(40f, 1f, (_, _) => 0f, (_, _) => MistFixture.Water), 0f, true);
+        Enter(WetMeadow, Ground(40f, 1f, (_, _) => 0f, (_, _) => MistFixture.Water), 0f, true);
         Go(Gather, Vector2.Zero);
         float[] was = Line(Packed(1f));
         Go(Blow, wind);

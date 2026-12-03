@@ -26,8 +26,6 @@ internal static unsafe partial class EmitterSim
     {
         if (!Armed) return "stood down (an engine symbol did not resolve; the whole Alloy path stands down with it)";
         if (!Enabled.V) return "off -- nothing steps the emitters, so every particle is frozen";
-        string s = "on";
-        if (_poolWarned) s += ", pool ceiling hit";
-        return s;
+        return "on";
     }
 }

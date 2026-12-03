@@ -45,18 +45,19 @@ internal static unsafe partial class Particles
     {
         _frame++;
         eye = default; lit = false; groups = 0;
-        if (!VkOn || _orderN == 0) return 0;
+        PartTableState st = _st;
+        if (!VkOn || st.OrderN == 0) return 0;
         int at = Build(view, lightingOn, out eye, out lit, out groups);
         if (at == 0) return 0;
         PartVkState s = _vk;
         if (s.Upload.Length < at && !s.Upload.Grow(_idx.Length)) return 0;
-        for (int i = 0; i < _drawN; i++)
-            for (int j = 0; j < _wrote[i]; j++)
-                _idx[(int)_span[i * 4 + 2] + j] = _span[i * 4] + (uint)j;
+        for (int i = 0; i < st.DrawN; i++)
+            for (int j = 0; j < st.Wrote[i]; j++)
+                _idx[(int)st.Span[i * 4 + 2] + j] = st.Span[i * 4] + (uint)j;
         for (int gi = 0; gi < groups; gi++)
         {
-            int n = _gParts[gi], from = _gStart[gi];
-            if (!Sort.V || !WillSort(_gCls[gi], n)) continue;
+            int n = st.GParts[gi], from = st.GStart[gi];
+            if (!Sort.V || !WillSort(st.GCls[gi], n)) continue;
             if (s.Keys.Length < n) { s.Keys = new float[n * 2]; s.Vals = new uint[n * 2]; }
             ReadOnlySpan<ParticleRec> recs = _recs.Span;
             for (int k = 0; k < n; k++)
@@ -70,8 +71,8 @@ internal static unsafe partial class Particles
             for (int k = 0; k < n; k++) _idx[from + k] = s.Vals[k];
             _sorted++;
         }
-        for (int i = 0; i < _drawN; i++)
-            if (_wrote[i] > 0) { _tab[_sSlot[_draw[i]]].IssuedGen = AlloyRenderer.PassGen; _emitters++; }
+        for (int i = 0; i < st.DrawN; i++)
+            if (st.Wrote[i] > 0) { st.Tab[st.SSlot[st.Draw[i]]].IssuedGen = AlloyRenderer.PassGen; _emitters++; }
         _groups += groups;
         s.Packed = PackVkRecords(_recs.Span, _idx.Span[..at], s.Upload.Span).Length;
         return at;
@@ -99,7 +100,11 @@ internal static unsafe partial class Particles
     /// <summary>Draw group <paramref name="gi"/>: a DB emitter's texture is its registry name, an engine emitter's
     /// none (it draws the stand-in, counted by the caller).</summary>
     internal static VkGroup VkGroupAt(int gi)
-        => new(_gStart[gi], _gParts[gi], _gCls[gi], _gCull[gi] != 0, _gDb[gi] ? (uint)(nint)_gTexObj[gi] : 0u, _gEmis[gi]);
+    {
+        PartTableState st = _st;
+        return new(st.GStart[gi], st.GParts[gi], st.GCls[gi], st.GCull[gi] != 0,
+                   st.GDb[gi] ? (uint)(nint)st.GTexObj[gi] : 0u, st.GEmis[gi]);
+    }
 
     /// <summary><c>/particles soft</c>, <c>shadows</c> and <c>viz</c>, for the Vulkan pass.</summary>
     internal static bool SoftOn => Soft.V;

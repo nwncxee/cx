@@ -387,7 +387,7 @@ public static unsafe partial class DbAnim
             if (range < 0) { StitchRefuse($"the arena would not hold the stitched \"{PartTree.NameOf(part)}\""); return; }
             ModelDef? model = SceneDb.PartModel[part];
             int node = SceneDb.PartNode[part];
-            int recipe = model == null ? -1 : DrawRecipe.InternDynamic(model, node, range);
+            int recipe = model == null ? -1 : DrawRecipe.InternDynamic(model, node, range, SceneDb.PartMtrOverride[part], SceneDb.PartMtr[part]);
             if (recipe < 0)
             {
                 MeshArena.Release(range);

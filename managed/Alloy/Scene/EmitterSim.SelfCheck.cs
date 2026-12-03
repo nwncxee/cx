@@ -95,9 +95,8 @@ internal static unsafe partial class EmitterSim
         Reset();
         e = Params(ModeFountain);
         e.BirthRate = 0f; e.Life = 1f;
-        s = Slot0(in e);
+        s = Slot0(in e, 8);
         slot = ref _tab[0];
-        slot.Cap = 8;
         for (int i = 0; i < 4; i++) { Particle p = Take(ref slot); p.Age = i * 0.3f; p.Roll = i; }
         check.Expect(slot.Live == 4, "four particles taken");
         // The death test reads the age the PREVIOUS step left and only then adds dt, which is the engine's
@@ -158,9 +157,8 @@ internal static unsafe partial class EmitterSim
         Reset();
         e = Params(ModeLightning);
         e.BoltRadius = 1f; e.ZigZag = 0f; e.BirthRate = 9f; e.Life = 1f;
-        s = Slot0(in e);
+        s = Slot0(in e, 9);
         slot = ref _tab[0];
-        slot.Cap = 9;
         for (int i = 0; i < 9; i++) { Particle p = Take(ref slot); Clear(p); p.Pos = new Vector3(i, 0f, 0f); }
         uint seed = slot.Rng;
         Fractal(ref slot, ref e, Vector3.UnitY, Vector3.UnitZ, 4, 4, 1f);
@@ -183,9 +181,8 @@ internal static unsafe partial class EmitterSim
         Reset();
         e = Params(ModeFountain);
         e.BirthRate = 0f; e.Life = 10f;
-        s = Slot0(in e);
+        s = Slot0(in e, 4);
         slot = ref _tab[0];
-        slot.Cap = 4;
         e.Type = 6; e.BlurLength = 1f;
         Particle b = Take(ref slot);
         Clear(b);
@@ -508,24 +505,11 @@ internal static unsafe partial class EmitterSim
     private static void MapSelfCheck(Checker check)
     {
         Reset();
-        // A full table, so the next ask has to reclaim rather than grow. The parts need not be live: FindDb
-        // keys on the index alone, which is exactly the property the map has to preserve.
-        for (int p = 1; p <= MaxEmitters; p++) FindDb(p, 1u);
-        check.Expect(_tabN == MaxEmitters && _slotOfPart[1] == 1 && _slotOfPart[MaxEmitters] == MaxEmitters,
-          "a full table maps every part to its own slot");
-        // Take only reclaims a slot nothing has walked for a frame; the walk's own counter is what says so.
-        _frame += 4;
-        int s = FindDb(MaxEmitters + 1, 1u);
-        check.Expect(s == 0, "a full table gives the newcomer the slot longest unseen (the first, all tied)");
-        check.Expect(_slotOfPart[1] == 0,
-          "...and the evicted part's map entry is gone, not left pointing at the newcomer's slot");
-        check.Expect(_slotOfPart[MaxEmitters + 1] == s + 1, "...which is the newcomer's own");
-        check.Expect(FindDb(MaxEmitters + 1, 1u) == s && FindDb(2, 1u) == 1,
-          "every other part still finds the slot it had");
-        // The map is an INDEX, not the authority: Slot.Part and Slot.Gen are the keys. A part whose entry
-        // drifted has to find its own slot through the scan's part match -- a second slot for a part that
-        // already has one would draw its particles twice and leak the first slot's texture reference, on a
-        // path with no counter to say so.
+        // Dynamic table growth past InitialEmitters (256) and self-healing reverse-index lookup.
+        int probe = InitialEmitters + 64;
+        for (int p = 1; p <= probe; p++) FindDb(p, 1u);
+        check.Expect(_tabN == probe && _tab.Length >= probe && _slotOfPart[1] == 1 && _slotOfPart[probe] == probe,
+          $"slot table grows dynamically past initial capacity ({_tabN}/{probe}, len {_tab.Length})");
         _slotOfPart[3] = 0;
         int had = _tabN;
         check.Expect(FindDb(3, 1u) == 2 && _tabN == had && _slotOfPart[3] == 3,
@@ -535,9 +519,55 @@ internal static unsafe partial class EmitterSim
         check.Expect(FindDb(4, 1u) == 3 && _tabN == had && _slotOfPart[4] == 4,
           "...and an entry naming ANOTHER part's slot is no entry at all");
         Reset();
-        check.Expect(_slotOfPart[2] == 0 && _slotOfPart[MaxEmitters] == 0,
+        check.Expect(_slotOfPart[2] == 0 && _slotOfPart[probe] == 0,
           "an area edge or context loss empties the map with the table -- a surviving entry would point into "
           + "slots the next area re-tenants");
+
+        // Bounded-pool stale eviction and clean reverse-map unmapping on a tiny isolated Rust pool.
+        IntPtr capPool = cxrs_emitter_pool_new(8, 32, 8, 64);
+        try
+        {
+            cxrs_emitter_pool_set_frame(capPool, 1);
+            NativeFindOutcome fo;
+            for (int p = 1; p <= 8; p++) cxrs_emitter_pool_find_db(capPool, p, 1u, &fo);
+            cxrs_emitter_pool_set_frame(capPool, 5);
+            int ev = cxrs_emitter_pool_find_db(capPool, 9, 1u, &fo);
+            check.Expect(ev == 0 && fo.Action == FindReclaimed
+                         && cxrs_emitter_pool_map_entry(capPool, 1) == 0
+                         && cxrs_emitter_pool_map_entry(capPool, 9) == 1,
+                         "full bounded pool evicts oldest unseen slot and clears evicted part map");
+        }
+        finally { cxrs_emitter_pool_free(capPool); }
+
+        // TexOf(-1) guard against tombstoned parts.
+        Slot blankSlot = new() { Part = -1 };
+        check.Expect(TexOf(ref blankSlot, -1) == 0, "TexOf ignores tombstoned part indices safely");
+
+        // Arena growth preserves live particles across all slots, and ForgetDbPart returns freed slices for reuse.
+        Reset();
+        int sa = FindDb(10, 1u), sb = FindDb(11, 1u);
+        Emitter ea = Params(ModeLightning); ea.Part = 10; ea.BirthRate = 2000f; ea.Life = 1f;
+        Emitter eb = Params(ModeLightning); eb.Part = 11; eb.BirthRate = 100f; eb.Life = 1f;
+        check.Expect(Open(ref _tab[sa], in ea) && Open(ref _tab[sb], in eb),
+          "both DB emitters open cleanly before arena growth");
+        Particle pa = Take(ref _tab[sa]); pa.Roll = 42f;
+        Particle pb = Take(ref _tab[sb]); pb.Roll = 99f;
+        int cap0 = _tables.ArenaCap;
+        ea.BirthRate = 6000f;
+        check.Expect(Grow(ref _tab[sa], in ea, 0f) && _tables.ArenaCap > cap0,
+          $"growing a slot past {cap0} doubles arena capacity ({_tables.ArenaCap})");
+        check.Expect(_tab[sa].Live == 1 && At(ref _tab[sa], 0).Roll == 42f
+                     && _tab[sb].Live == 1 && At(ref _tab[sb], 0).Roll == 99f,
+          "arena growth preserves live particles and canary values across all existing slots");
+        ForgetDbPart(11);
+        check.Expect(cxrs_emitter_pool_free_count(_emitterPool) >= 1,
+          "forgetting a mid-arena slot returns its particle slice to the coalescing free list");
+        int topBefore = cxrs_emitter_pool_slot_top(_emitterPool);
+        int sc = FindDb(12, 1u);
+        Emitter ec = Params(ModeLightning); ec.Part = 12; ec.BirthRate = 100f; ec.Life = 1f;
+        check.Expect(Open(ref _tab[sc], in ec) && _tab[sc].Base == 0
+                     && cxrs_emitter_pool_slot_top(_emitterPool) == topBefore,
+          "...and a newly opened emitter reuses that coalesced freed slice without bumping arena top");
     }
 
     /// <summary>The database twin of <see cref="BothSources"/>'s engine emitter: one emitter node whose
@@ -607,6 +637,19 @@ internal static unsafe partial class EmitterSim
         _tab[0].Part = e.Part;
         _tab[0].Rng = 0x1234567u;
         Open(ref _tab[0], in e);
+        return 0;
+    }
+
+    private static int Slot0(in Emitter e, int minCap)
+    {
+        Slot0(in e);
+        if (_tab[0].Cap < minCap)
+        {
+            Emitter sized = e;
+            sized.BirthRate = minCap;
+            sized.Life = 1f;
+            Grow(ref _tab[0], in sized, 0f);
+        }
         return 0;
     }
 

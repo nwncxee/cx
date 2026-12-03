@@ -18,8 +18,9 @@ internal enum AirPlace { None, Crypt, City, Forest, Meadow, Desert, Frost, Ash, 
 /// <summary>An area's air: its place and what about it changes the layers (snow, water close by, a cave).</summary>
 internal readonly record struct AirLook(AirPlace Place, bool Winter, bool Water, bool Cave)
 {
-    /// <summary>The layers this look hangs in the air by day or by night: night mist gathers by water outdoors and stays
-    /// all day in a swamp, pollen floats over a meadow by day and leaves fall in a forest, and snow stops both.</summary>
+    /// <summary>The layers this look hangs in the air by day or by night: night mist gathers by water over a meadow,
+    /// forest or coastal area and stays all day in a swamp (never in a city), pollen floats over a meadow by day and
+    /// leaves fall in a forest, and snow stops both.</summary>
     internal AirLayer Layers(bool night)
     {
         AirLayer own = Place switch
@@ -34,7 +35,7 @@ internal readonly record struct AirLook(AirPlace Place, bool Winter, bool Water,
             AirPlace.Coastal => AirLayer.Dust | AirLayer.Spray,
             _ => AirLayer.None,
         };
-        bool open = Place is AirPlace.Meadow or AirPlace.Forest or AirPlace.City or AirPlace.Coastal;
+        bool open = Place is AirPlace.Meadow or AirPlace.Forest or AirPlace.Coastal;
         return own | (night && Water && open ? AirLayer.NightMist : AirLayer.None);
     }
 }
