@@ -22,6 +22,7 @@ internal static unsafe partial class EmitterSim
         Particle p = Take(ref slot);
         if (p.IsNull) return;
         Seeded(ref slot, ref e, p, dt, scale);
+        if (slot.Chunk) MarkChunkBorn(p.Ptr);
     }
 
     /// <summary>Lightning's birth: a chain particle, which takes its place from the fractal rather than from
