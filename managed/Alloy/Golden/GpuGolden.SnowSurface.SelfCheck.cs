@@ -151,6 +151,7 @@ internal static partial class GpuGolden
             $"GpuGolden: snow surface: vertical cov={got[o0 + 3]:F2}, curved={got[o4 + 1]:F3}, crevice/stone cov={got[o6 + 3]:F2}/{got[o7 + 3]:F2}, sparkle far/near={got[o0 + 8]:F3}/{got[o1 + 8]:F3}"));
 
         SnowSlotGateSelfCheck(vk, check, log);
+        SnowNoiseTileSelfCheck(vk, check, log);
     }
 
     /// <summary>Shipped <c>cx_wx_litsplice</c> snow and rain-wetness gates and <c>CxSilhouetteAmount</c> on packed float32
@@ -242,5 +243,117 @@ internal static partial class GpuGolden
 
         log.Info(FormattableString.Invariant(
             $"GpuGolden: snow slot gate: snow/wet 0=({got[0]:F0}/{got[1]:F0}), noSnow=({got[6]:F0}/{got[7]:F0}), noWet=({got[9]:F0}/{got[10]:F0}), both=({got[12]:F0}/{got[13]:F0}), sil={got[5]:F2}/{got[14]:F2}/{got[17]:F2}"));
+    }
+
+    /// <summary>
+    /// Shipped <c>cx_wx_noise_c</c> 32 m periodic weather noise tile: exact wrap across +32 m X/Y/XY shifts,
+    /// smooth continuity across adjacent 1024x1024 wrap texels, and full 32 m fundamental period without sub-tile collapse.
+    /// </summary>
+    private static void SnowNoiseTileSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int NoiseTileIn = 2, NoiseTileOut = 20;
+        string noise = ShaderSource.Get("cx_wx_noise_c.glsl");
+        string tileConst = Declaration(noise, "CX_TILE_M");
+        string edgeHashFn = Function(noise, "float CxWxEdgeHash(");
+        string floorDivFn = Function(noise, "int CxFloorDiv(");
+        string wrapIntFn = Function(noise, "int CxWrapInt(");
+        string wrapWindFn = Function(noise, "vec2 CxWrapWind(");
+        string pNoiseFn = Function(noise, "float CxPNoise(");
+        string pNoise2Fn = Function(noise, "float CxPNoise2(");
+        string pNoiseWindFn = Function(noise, "float CxPNoiseWind(");
+        string evalFn = Function(noise, "vec4 CxWxNoiseEval(");
+        string mainFn = Function(noise, "void main(");
+
+        bool have = tileConst.Length > 0 && edgeHashFn.Length > 0 && floorDivFn.Length > 0 && wrapIntFn.Length > 0
+                 && wrapWindFn.Length > 0 && pNoiseFn.Length > 0 && pNoise2Fn.Length > 0 && pNoiseWindFn.Length > 0
+                 && evalFn.Length > 0 && mainFn.Contains("CxWxNoiseEval(p)", StringComparison.Ordinal);
+        check.Expect(have, "snow noise tile: cx_wx_noise_c declares all lattice-wrap helpers and delegates main to CxWxNoiseEval(p)");
+        if (!have) return;
+
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(NoiseTileIn, NoiseTileOut)
+            + tileConst + edgeHashFn + floorDivFn + wrapIntFn + wrapWindFn + pNoiseFn + pNoise2Fn + pNoiseWindFn + evalFn
+            + """
+            void main()
+            {
+                uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);
+                uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);
+                vec2 p = vec2(uIn[i], uIn[i + 1u]);
+                vec4 v0 = CxWxNoiseEval(p);
+                vec4 vX = CxWxNoiseEval(p + vec2(CX_TILE_M, 0.0));
+                vec4 vY = CxWxNoiseEval(p + vec2(0.0, CX_TILE_M));
+                vec4 vXY = CxWxNoiseEval(p + vec2(CX_TILE_M, CX_TILE_M));
+                vec4 vSub = CxWxNoiseEval(p + vec2(12.8, 6.4));
+                uOut[o + 0u] = v0.x;   uOut[o + 1u] = v0.y;   uOut[o + 2u] = v0.z;   uOut[o + 3u] = v0.w;
+                uOut[o + 4u] = vX.x;   uOut[o + 5u] = vX.y;   uOut[o + 6u] = vX.z;   uOut[o + 7u] = vX.w;
+                uOut[o + 8u] = vY.x;   uOut[o + 9u] = vY.y;   uOut[o + 10u] = vY.z;  uOut[o + 11u] = vY.w;
+                uOut[o + 12u] = vXY.x; uOut[o + 13u] = vXY.y; uOut[o + 14u] = vXY.z; uOut[o + 15u] = vXY.w;
+                uOut[o + 16u] = vSub.x; uOut[o + 17u] = vSub.y; uOut[o + 18u] = vSub.z; uOut[o + 19u] = vSub.w;
+            }
+            """, "golden snow noise tile");
+
+        const float texM = 32f / 1024f;
+        float lo = 0.5f * texM, hi = 1023.5f * texM;
+        float[] cases =
+        [
+            lo, 3.7f,   hi, 3.7f,
+            lo, 19.9f,  hi, 19.9f,
+            5.3f, lo,   5.3f, hi,
+            23.1f, lo,  23.1f, hi,
+            0f, 0f,     -7.25f, -13.6f,
+            1.2f, 2.4f, 4.8f, 11.1f,
+            8.7f, 25.3f, 13.4f, 7.9f,
+            17.6f, 18.2f, 21.9f, 3.1f,
+            26.5f, 14.8f, 30.1f, 28.6f,
+        ];
+        const int nCases = 18;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * NoiseTileOut, "golden snow noise tile");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "snow noise tile: the stage was refused (logged above)");
+        if (got == null) return;
+
+        bool allFinite = true, inUnitRange = true;
+        float maxWrapErr = 0f, minW = float.PositiveInfinity, maxW = float.NegativeInfinity, maxSubDiff = 0f;
+        for (int c = 0; c < nCases; c++)
+        {
+            int b = c * NoiseTileOut;
+            for (int k = 0; k < NoiseTileOut; k++)
+            {
+                float v = got[b + k];
+                if (!float.IsFinite(v)) allFinite = false;
+                if (v < 0f || v > 1f) inUnitRange = false;
+            }
+            for (int ch = 0; ch < 4; ch++)
+            {
+                float v0 = got[b + ch];
+                maxWrapErr = MathF.Max(maxWrapErr, MathF.Abs(got[b + 4 + ch] - v0));
+                maxWrapErr = MathF.Max(maxWrapErr, MathF.Abs(got[b + 8 + ch] - v0));
+                maxWrapErr = MathF.Max(maxWrapErr, MathF.Abs(got[b + 12 + ch] - v0));
+            }
+            float w = got[b + 3];
+            minW = MathF.Min(minW, w);
+            maxW = MathF.Max(maxW, w);
+            maxSubDiff = MathF.Max(maxSubDiff, MathF.Abs(got[b + 19] - w));
+        }
+
+        float maxSeamJump = 0f;
+        for (int p = 0; p < 4; p++)
+        {
+            int b0 = (p * 2) * NoiseTileOut, b1 = (p * 2 + 1) * NoiseTileOut;
+            for (int ch = 0; ch < 4; ch++)
+                maxSeamJump = MathF.Max(maxSeamJump, MathF.Abs(got[b0 + ch] - got[b1 + ch]));
+        }
+
+        check.Expect(allFinite && inUnitRange,
+            FormattableString.Invariant($"snow noise tile: outputs finite={allFinite}, in [0,1]={inUnitRange}"));
+        check.Expect(maxWrapErr < 1e-4f,
+            FormattableString.Invariant($"snow noise tile: max +32 m wrap error {maxWrapErr:E2} (want < 1e-4)"));
+        check.Expect(maxSeamJump < 0.12f,
+            FormattableString.Invariant($"snow noise tile: max adjacent wrap-texel jump {maxSeamJump:F4} (want < 0.12)"));
+        check.Expect(maxW - minW > 0.35f && maxSubDiff > 0.10f,
+            FormattableString.Invariant($"snow noise tile: mound contrast {maxW - minW:F3} (>0.35) and sub-shift diff {maxSubDiff:F3} (>0.10)"));
+
+        log.Info(FormattableString.Invariant(
+            $"GpuGolden: snow noise tile: maxWrapErr={maxWrapErr:E2}, maxSeamJump={maxSeamJump:F4}, moundRange={minW:F3}..{maxW:F3}, subShiftDiff={maxSubDiff:F3}"));
     }
 }
