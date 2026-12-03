@@ -174,10 +174,11 @@ internal static unsafe partial class Particles
         bool batch0 = Batch.Boot;
         Batch.Boot = true;
         int[] cls0 = { ClsAdd, ClsBlend, ClsPunch, ClsBlend, ClsAdd, ClsPunch };
+        PartTableState st = _st;
         for (int i = 0; i < cls0.Length; i++)
         {
-            _sCls[i] = cls0[i]; _sTexObj[i] = (IntPtr)(1 + i); _sCull[i] = 0; _sEmis[i] = 1f;
-            _sTaken[i] = false; _wrote[i] = 4 + i;
+            st.SCls[i] = cls0[i]; st.STexObj[i] = (IntPtr)(1 + i); st.SCull[i] = 0; st.SEmis[i] = 1f;
+            st.STaken[i] = false; st.Wrote[i] = 4 + i;
         }
         int gN = Group(cls0.Length);
         bool single = true, partition = true, monotone = true, flagged = true;
@@ -185,17 +186,17 @@ internal static unsafe partial class Particles
         for (int gi = 0; gi < gN; gi++)
         {
             int gp = 0;
-            for (int j = 0; j < _gCount[gi]; j++)
+            for (int j = 0; j < st.GCount[gi]; j++)
             {
-                if (_sCls[_draw[_gFirst[gi] + j]] != _gCls[gi]) single = false;
-                gp += _wrote[_gFirst[gi] + j];
+                if (st.SCls[st.Draw[st.GFirst[gi] + j]] != st.GCls[gi]) single = false;
+                gp += st.Wrote[st.GFirst[gi] + j];
             }
             // The index range, derived exactly as Draw derives it.
-            if (_gFirst[gi] != placed) partition = false;
-            placed += _gCount[gi];
-            if (WillSort(_gCls[gi], gp) && _gCls[gi] != ClsBlend) flagged = false;
-            if (_gCls[gi] < prevCls) monotone = false;
-            prevCls = _gCls[gi];
+            if (st.GFirst[gi] != placed) partition = false;
+            placed += st.GCount[gi];
+            if (WillSort(st.GCls[gi], gp) && st.GCls[gi] != ClsBlend) flagged = false;
+            if (st.GCls[gi] < prevCls) monotone = false;
+            prevCls = st.GCls[gi];
             cur += gp;
         }
         check.Expect(single, "every draw group holds exactly one blend class -- a workgroup cannot mix additive with alpha-over");
@@ -209,8 +210,8 @@ internal static unsafe partial class Particles
           + "additive and punch-through keep their issue order, which is #131's whole ordering rule");
         check.Expect(monotone, "the groups come out class-major: punch, then blended, then additive");
         Batch.Boot = batch0;
-        _drawN = 0; _orderN = 0;
-        Array.Clear(_wrote, 0, cls0.Length);
+        st.DrawN = 0; st.OrderN = 0;
+        Array.Clear(st.Wrote, 0, cls0.Length);
 
         // ---- the toggle (#180). Two flags on purpose: the chat toggle must not be able to arm a client
         // where the pass never resolved, and collapsing them back into one would draw from unresolved
@@ -245,6 +246,7 @@ internal static unsafe partial class Particles
 
         VkUploadCheck(check);
         TintCheck(check);
+        RecordAllocatorCheck(check);
 
         log.Info(check.Ok ? "Particles.SelfCheck: passed" : "Particles.SelfCheck: FAILED");
         EmissiveSelfCheck(log);
@@ -322,6 +324,56 @@ internal static unsafe partial class Particles
         FrameInputs.BeginAreaLights(0);
         FrameInputs.AreaAmbient = ambWas; FrameInputs.AreaDiffuse = difWas;
         FrameInputs.HasAreaAmbient = amb0; FrameInputs.HasAreaDiffuse = dif0;
+    }
+
+    private static void RecordAllocatorCheck(Checker check)
+    {
+        ContextLost();
+        try
+        {
+            _st.Tab[0].RecCap = 0; _st.Tab[0].RecBase = 0; _st.Tab[0].Part = 50; _st.Tab[0].PartRoom = 16;
+            _st.Tab[1].RecCap = 0; _st.Tab[1].RecBase = 0; _st.Tab[1].Part = 51; _st.Tab[1].PartRoom = 16;
+            _st.Tab[2].RecCap = 0; _st.Tab[2].RecBase = 0; _st.Tab[2].Part = 52; _st.Tab[2].PartRoom = 16;
+            _st.TabN = 3;
+            check.Expect(EnsureBlock(ref _st.Tab[0], 16) && EnsureBlock(ref _st.Tab[1], 16) && EnsureBlock(ref _st.Tab[2], 16),
+                         "record blocks bump cleanly");
+            check.Expect(_recTop == 48 && _st.RecFreeN == 0, $"three 16-rec blocks sit at top 48 (got {_recTop})");
+
+            // Release middle then left -> coalesces into single [0, 32) span.
+            ReturnRecSpan(16, 16);
+            ReturnRecSpan(0, 16);
+            check.Expect(_st.RecFreeN == 1 && _st.RecFree[0].At == 0 && _st.RecFree[0].Len == 32,
+                         $"adjacent returned record spans coalesce ({_st.RecFreeN}, len {_st.RecFree[0].Len})");
+
+            // Take 16 reuses [0, 16), leaving [16, 16); returning [32, 16) coalesces through to top and shrinks _recTop to 16.
+            int reused = TakeRecSpan(16);
+            check.Expect(reused == 0 && _st.RecFreeN == 1 && _st.RecFree[0].At == 16 && _st.RecFree[0].Len == 16,
+                         "first-fit take splits coalesced free span without bumping _recTop");
+            ReturnRecSpan(32, 16);
+            check.Expect(_recTop == 16 && _st.RecFreeN == 0,
+                         $"returning tail span coalesces and shrinks _recTop back to 16 (got {_recTop}, free {_st.RecFreeN})");
+
+            // Dynamic emitter/group growth past initial capacities + InvalidatePtrs / ForgetPart.
+            EnsureEmitterCap(InitialEmitters + 32);
+            EnsureGroupCap(InitialGroups + 16);
+            check.Expect(_st.Tab.Length > InitialEmitters && _st.GFirst.Length > InitialGroups,
+                         $"emitter and group tables grow dynamically ({_st.Tab.Length}, {_st.GFirst.Length})");
+
+            _st.Tab[0].Parts = (IntPtr*)0x1234;
+            _st.Tab[0].PartCount = 4;
+            int r0Base = _st.Tab[0].RecBase, r0Cap = _st.Tab[0].RecCap;
+            InvalidatePtrs();
+            check.Expect(_st.Tab[0].Parts == null && _st.Tab[0].PartCount == 0
+                         && _st.Tab[0].RecBase == r0Base && _st.Tab[0].RecCap == r0Cap,
+                         "InvalidatePtrs clears raw Parts pointers while preserving record history slice");
+            ForgetPart(50);
+            check.Expect(_st.Tab[0].Part == -1 && _st.Tab[0].RecCap == 0,
+                         "ForgetPart clears slot identity and releases its record block");
+        }
+        finally
+        {
+            ContextLost();
+        }
     }
 
     private static bool Near(Vector3 a, Vector3 b) => (a - b).Length() < 1e-4f;

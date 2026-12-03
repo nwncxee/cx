@@ -134,10 +134,20 @@ pub unsafe extern "C" fn cxrs_emitter_pool_grow_slot(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_emitter_pool_empty_arena(p: *mut EmitterPool) {
-    if !p.is_null() {
-        unsafe { (*p).empty_arena(); }
+pub unsafe extern "C" fn cxrs_emitter_pool_free_count(p: *const EmitterPool) -> i32 {
+    if p.is_null() { 0 } else { unsafe { (*p).free_count() as i32 } }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_emitter_pool_sync_arena_cap(p: *mut EmitterPool, cap: u32) -> i32 {
+    if p.is_null() {
+        return 0;
     }
+    let pool = unsafe { &mut *p };
+    if cap > pool.max_slots {
+        return 0;
+    }
+    if pool.sync_arena_cap(cap) { 1 } else { 0 }
 }
 
 #[unsafe(no_mangle)]
@@ -198,6 +208,7 @@ pub unsafe extern "C" fn cxrs_emitter_pool_seed_slot(p: *mut EmitterPool, slot: 
     if s >= pool.max_emitters {
         return;
     }
+    pool.ensure_slots(s + 1);
     if s >= pool.tab_n {
         pool.tab_n = s + 1;
     }
@@ -250,12 +261,12 @@ pub unsafe extern "C" fn cxrs_emitter_sort_draw_keys(keys: *mut DrawKey, count: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cx_core::emitter_pool::{FIND_HIT, FIND_NEW, RESERVE_GREW};
+    use cx_core::emitter_pool::{FIND_HIT, FIND_NEW, RESERVE_GREW, RESERVE_OK};
 
     #[test]
     fn miri_emitter_pool_and_sort() {
         unsafe {
-            let p = cxrs_emitter_pool_new(8, 32, 8, 64);
+            let p = cxrs_emitter_pool_new(512, 512, 8, 64);
             cxrs_emitter_pool_set_frame(p, 5);
             let mut fo = FindOutcome { action: 0, _pad0: 0, _pad1: 0, _pad2: 0, slot: -1 };
             assert_eq!(cxrs_emitter_pool_find_db(p, 3, 1, &mut fo), 0);
@@ -271,14 +282,32 @@ mod tests {
                 status: 0, capped: 0, _pad0: 0, _pad1: 0,
                 arena_cap: 0, old_base: 0, old_cap: 0, old_live: 0, new_base: 0, new_cap: 0,
             };
-            assert_eq!(cxrs_emitter_pool_grow_slot(p, 0, 5, &mut go), RESERVE_GREW);
+            assert_eq!(cxrs_emitter_pool_grow_slot(p, 0, 4, &mut go), RESERVE_GREW);
             assert_eq!(go.arena_cap, 8);
             assert_eq!(go.new_base, 0);
-            assert_eq!(go.new_cap, 8);
+            assert_eq!(go.new_cap, 4);
             cxrs_emitter_pool_set_live(p, 0, 3);
+
+            assert_eq!(cxrs_emitter_pool_find_db(p, 4, 1, &mut fo), 1);
+            assert_eq!(cxrs_emitter_pool_grow_slot(p, 1, 4, &mut go), RESERVE_OK);
+            assert_eq!(go.new_base, 4);
+
+            // Grow slot 0 -> 8: grows arena to 16, moves slot 0 to 8..16 keeping old_live == 3, frees 0..4.
+            assert_eq!(cxrs_emitter_pool_grow_slot(p, 0, 8, &mut go), RESERVE_GREW);
+            assert_eq!(go.arena_cap, 16);
+            assert_eq!(go.old_live, 3);
+            assert_eq!(go.new_base, 8);
+            assert_eq!(cxrs_emitter_pool_free_count(p), 1);
+
+            // Seed past INITIAL_EMITTERS (256) to verify dynamic slots growth via FFI.
+            cxrs_emitter_pool_seed_slot(p, 300, 305);
+            assert_eq!(cxrs_emitter_pool_tab_n(p), 301);
+            assert_eq!(cxrs_emitter_pool_map_entry(p, 305), 301);
+
             assert_eq!(cxrs_emitter_pool_forget_part(p, 3), 0);
             assert_eq!(cxrs_emitter_pool_map_entry(p, 3), 0);
             cxrs_emitter_pool_reset_all(p);
+            assert_eq!(cxrs_emitter_pool_free_count(p), 0);
             cxrs_emitter_pool_free(p);
 
             let mut keys = [

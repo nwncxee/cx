@@ -623,7 +623,7 @@ fn finish_return_free_span(free: &mut Vec<FreeSpan>, pool_top: &mut u32, i: usiz
                 old(free)@, at_in as int, len_in as int,
             ),
 ))]
-fn return_free_span(free: &mut Vec<FreeSpan>, pool_top: &mut u32, at_in: u32, len_in: u32) {
+pub(crate) fn return_free_span(free: &mut Vec<FreeSpan>, pool_top: &mut u32, at_in: u32, len_in: u32) {
     let mut at = at_in;
     let mut len = len_in;
     let top = *pool_top;
