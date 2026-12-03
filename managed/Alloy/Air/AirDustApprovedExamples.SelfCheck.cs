@@ -103,7 +103,7 @@ internal static unsafe class AirDustApprovedExamples
     // Then the fog volume costs the same either way.
     private static void FogCostSame(Checker check)
     {
-        Enter(City, Quay(), 3f, true);
+        Enter(WetMeadow, Quay(), 3f, true);
         Go(2f, Vector2.Zero);
         Matrix4x4 view = Matrix4x4.CreateLookAt(new Vector3(0f, -12f, 8f), Vector3.Zero, Vector3.UnitZ);
         Matrix4x4 vp = view * Matrix4x4.CreatePerspectiveFieldOfView(1f, 16f / 9f, 0.5f, 200f);

@@ -92,7 +92,7 @@ internal static class AirDustLookApprovedExamples
     /// what F1 to F4 ask of the dust, and E182 asks for the patches.</summary>
     private static Field Misted()
     {
-        Enter(City, Quay(), 0f, true);
+        Enter(WetMeadow, Quay(), 0f, true);
         Go(Gather, Vector2.Zero);
         return Upload(0f);
     }
@@ -449,7 +449,7 @@ internal static class AirDustLookApprovedExamples
     private static void MistEdgeSoft(Checker check)
     {
         List<Tile> tiles = Ground(40f, 1f, (_, _) => 0f, (x, y) => x >= 6f || x >= 3f && x < 4f && y >= 3f && y < 4f ? Nonwalk : x < 0f ? Stone : MistFixture.Water);
-        Enter(City, tiles, 0f, true);
+        Enter(WetMeadow, tiles, 0f, true);
         Go(Gather, Vector2.Zero);
         Field f = Upload();
         (float bank, float bankTop) = Edge(f, 3.5f, 0.5f);

@@ -41,8 +41,8 @@ internal static class AirFollowRegressions
     private static void MistFollows(Checker check)
     {
         static System.Collections.Generic.List<Tile> Shore() => Ground(160f, 2f, (_, _) => 0f, (x, _) => x < 90f ? Stone : MistFixture.Water);
-        float entered = Walked(Shore(), City, true, AirLayer.NightMist, false);
-        float walked = Walked(Shore(), City, true, AirLayer.NightMist, true);
+        float entered = Walked(Shore(), WetMeadow, true, AirLayer.NightMist, false);
+        float walked = Walked(Shore(), WetMeadow, true, AirLayer.NightMist, true);
         check.Expect(entered > 0f && MathF.Abs(walked - entered) <= Same * entered,
             $"walked 200 m to the shore its night mist at the feet is {walked:F4} m against {entered:F4} m entered there (want the same, some mist)");
     }

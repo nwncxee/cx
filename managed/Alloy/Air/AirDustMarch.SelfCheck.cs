@@ -70,7 +70,7 @@ internal static class AirDustMarch
         List<Tile> quay = AirFixture.Quay();
         Deck(quay, 30f, 30f, 38f, 38f, TallSlab - AirScene.MistTop, MistFixture.Water);
         Lay(quay, Raised, true, 0f);
-        AirScene.Enter(City, true);
+        AirScene.Enter(WetMeadow, true);
         Go(Gather, Vector2.Zero);
         Turn(check, "E144 the quay's night mist", new Vector3(12f, 0.3f, 0f), NightLight);
     }

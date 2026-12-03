@@ -45,7 +45,7 @@ internal static class AirMistLightRegressions
     /// <summary>The quay's night mist gathered and packed, as the stage reads it.</summary>
     private static AirDustMarch.Field Quayside(List<Tile> tiles)
     {
-        Enter(City, tiles, 0f, true);
+        Enter(WetMeadow, tiles, 0f, true);
         Go(Gather, Vector2.Zero);
         int gen = int.MinValue;
         GroundMist.Pack(ref gen, Sent);

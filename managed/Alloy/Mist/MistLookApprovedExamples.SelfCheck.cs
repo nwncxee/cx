@@ -23,7 +23,7 @@ internal static class MistLookApprovedExamples
     // Then it leaves a trail behind them.
     private static void VisibleTrail(Checker check)
     {
-        AirFixture.Enter(AirFixture.City, AirFixture.Quay(), 10f, true);
+        AirFixture.Enter(AirFixture.WetMeadow, AirFixture.Quay(), 10f, true);
         AirFixture.Go(300f, Vector2.Zero);
         var from = new Vector3(-4f, 0f, 0f);
         DbId world = MistPartingApprovedExamples.World(), me = MistPartingApprovedExamples.Seat(world, from, true);
