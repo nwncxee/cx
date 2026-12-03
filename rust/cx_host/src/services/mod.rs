@@ -12,6 +12,7 @@ pub mod camera;
 pub mod camera_bridge;
 pub mod camera_drive;
 pub mod client_exit;
+pub mod crash_report;
 pub mod day_night;
 pub mod draw_stats;
 pub mod engine_zones;
@@ -30,6 +31,7 @@ pub mod nui_solver;
 pub mod pointer_capture;
 pub mod prompt_command;
 pub mod scene_walk;
+pub mod sound;
 pub mod step_guard;
 pub mod tab_target;
 pub mod ui_input;
@@ -140,4 +142,15 @@ pub(crate) fn require_syms(ctx: &mut HostContext<'_>, syms: &[SymId], tag: &str)
         }
     }
     true
+}
+
+/// Verify all required engine layout classes resolved for the active build, logging once on stand-down.
+pub(crate) fn require_classes(ctx: &HostContext<'_>, classes: &[&str], tag: &str) -> bool {
+    if ctx.builds.require_classes(classes) {
+        return true;
+    }
+    ctx.log.always(&alloc::format!(
+        "{tag}: missing required layout row(s) -- standing down"
+    ));
+    false
 }

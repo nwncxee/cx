@@ -94,6 +94,9 @@ pub fn find_export(_name: &str) -> isize {
     0
 }
 
+#[cfg(miri)]
+pub fn sleep_ms(_ms: u32) {}
+
 #[cfg(all(target_os = "linux", not(miri)))]
 mod os_impl {
     use super::*;
@@ -105,6 +108,12 @@ mod os_impl {
     const O_RDONLY: i32 = 0;
     const RTLD_LAZY: i32 = 1;
 
+    #[repr(C)]
+    struct Timespec {
+        tv_sec: i64,
+        tv_nsec: i64,
+    }
+
     #[link(name = "c")]
     unsafe extern "C" {
         fn open(path: *const u8, oflag: i32, ...) -> i32;
@@ -114,6 +123,18 @@ mod os_impl {
         fn readlink(path: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
         fn dlopen(filename: *const u8, flags: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const u8) -> *mut c_void;
+        fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> i32;
+    }
+
+    pub fn sleep_ms(ms: u32) {
+        if ms == 0 {
+            return;
+        }
+        let req = Timespec {
+            tv_sec: (ms / 1000) as i64,
+            tv_nsec: ((ms % 1000) as i64) * 1_000_000,
+        };
+        unsafe { nanosleep(&req, core::ptr::null_mut()) };
     }
 
     struct Fd(i32);
@@ -281,6 +302,11 @@ mod os_impl {
     unsafe extern "system" {
         fn GetModuleHandleA(lp_module_name: *const u8) -> isize;
         fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> isize;
+        fn Sleep(dw_milliseconds: u32);
+    }
+
+    pub fn sleep_ms(ms: u32) {
+        unsafe { Sleep(ms) };
     }
 
     pub fn detect_image_identity() -> ImageIdentity {
@@ -361,6 +387,11 @@ pub fn detect_image_identity() -> ImageIdentity {
 #[cfg(not(miri))]
 pub fn find_export(name: &str) -> isize {
     os_impl::find_export(name)
+}
+
+#[cfg(not(miri))]
+pub fn sleep_ms(ms: u32) {
+    os_impl::sleep_ms(ms);
 }
 
 #[cfg(test)]

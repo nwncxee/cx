@@ -52,6 +52,7 @@ pub mod tab_target;
 pub mod rhi_handles;
 #[cfg(not(verus_keep_ghost))]
 pub mod simplify;
+pub mod sound_core;
 pub mod sshsig;
 pub mod tex_budget;
 pub mod tex_coverage;
