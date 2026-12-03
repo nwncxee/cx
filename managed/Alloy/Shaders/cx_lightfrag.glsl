@@ -19,6 +19,8 @@ uniform vec2 uLightOcc;
 bool CxGlossy(float rough) { return uLightOcc.x > 0.0 && rough < uLightOcc.y; }
 // 0 = no local-light shadow lands on this fragment (CX_SLOT_NOSHADOW); the lit stage clears it per record.
 float cxRecvShadow = 1.0;
+// 0..1 share of local-light shadow contrast applied to diffuse (water scales this with opacity while keeping specular glints shadowed).
+float cxDiffShadow = 1.0;
 // /alloy viz 51: hot lights this fragment ray-tested (x) and the ones whose ray hit a mover (y)
 vec2 cxHotViz = vec2(0.0);
 // CX-188 budget (light.fullmodel): this light's LIGHTING LOD -- 1 = the full model, 0 = the engine's own curve
@@ -519,7 +521,7 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
         if (slot < 0 || farSh) { acc += unsh; spec += spc; continue; }
         // `false` is a literal, so the blocker search and both discs fold out of the inlined body
         float sh = mix(1.0, CxLocalShadowQ(slot, worldPos, N, ndlRaw, onMover, viewDepth, false), dfade);
-        acc += unsh * mix(uLocalFloor, 1.0, sh);
+        acc += unsh * mix(uLocalFloor, 1.0, mix(1.0, sh, cxDiffShadow));
         spec += spc * sh;   // floor on diffuse only: a floored highlight is a wrong highlight
     }
     cxLod = 1.0;   // the walk's last light must not shade a later caller of the shared body (cx_material's film)

@@ -417,13 +417,12 @@ float CxAirLamp(vec4 pr, vec3 at)
     return uFalloff.x * fade / (pair.x + pair.y * f2);
 }
 
-vec3 CxAirLamps(vec3 at, float viewDepth)
+vec3 CxAirLamps(vec3 at, out int bestSlot, out vec3 bestLight)
 {
     vec3 lamps = vec3(0.0);
-    int bestSlot = -1;
+    bestSlot = -1;
     float bestLum = 0.0;
-    vec3 bestLight = vec3(0.0);
-    vec3 bestPos = vec3(0.0);
+    bestLight = vec3(0.0);
     int n = min(uLightCount, CX_AIR_LAMPS);
     for (int i = 0; i < n; i++)
     {
@@ -440,19 +439,19 @@ vec3 CxAirLamps(vec3 at, float viewDepth)
                 bestLum = lum;
                 bestSlot = slot;
                 bestLight = contrib;
-                bestPos = sLampAt[i].xyz;
             }
         }
     }
-    if (bestSlot >= 0)
-    {
-        vec3 d = bestPos - at;
-        float l = length(d);
-        vec3 L = l > 1e-4 ? d / l : vec3(0.0, 0.0, 1.0);
-        float sh = mix(uLocalFloor, 1.0, CxLocalShadowQ(bestSlot, at, L, 1.0, 0.0, viewDepth, false));
-        lamps -= bestLight * (1.0 - sh);
-    }
+    bestLight *= uDayDim;
     return lamps * uDayDim;
+}
+
+float CxAirLampVis(int slot, vec3 at, float viewDepth)
+{
+    vec3 d = uLocalLight[slot].xyz - at;
+    float l = length(d);
+    vec3 L = l > 1e-4 ? d / l : vec3(0.0, 0.0, 1.0);
+    return mix(uLocalFloor, 1.0, CxLocalShadowQ(slot, at, L, 1.0, 0.0, viewDepth, false));
 }
 
 float CxAirHg(float c, float g)
@@ -578,39 +577,46 @@ vec4 CxAirMarch(ivec2 q)
     {
         float tStart = midT[first], tEnd = midT[last], tSpan = max(tEnd - tStart, 0.0);
         vec3 probe[CX_AIR_PROBES];
+        vec3 probeBest[CX_AIR_PROBES];
+        int probeSlot[CX_AIR_PROBES];
         for (int i = 0; i < CX_AIR_PROBES; i++)
         {
             vec3 prPos = uEyePos + dir * (tStart + tSpan * float(i) / float(CX_AIR_PROBES - 1));
-            float viewD = max(-(uView * vec4(prPos, 1.0)).z, 1e-3);
-            probe[i] = CxAirLamps(prPos, viewD);
-        }
-        vec3 p0 = uEyePos + dir * tStart;
-        float sun0 = indoors ? 0.0 : CxSunShadow(p0, uAreaDir, 1.0, 1.0);
-        float sun1 = sun0;
-        if (!indoors && tSpan > 1e-4)
-        {
-            vec3 p1 = uEyePos + dir * tEnd;
-            sun1 = CxSunShadow(p1, uAreaDir, 1.0, 1.0);
+            probe[i] = CxAirLamps(prPos, probeSlot[i], probeBest[i]);
         }
         vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
         vec3 sun = indoors ? vec3(0.0) : uAreaDiffuse * (CX_AIR_SUN_SHARE * CxAirPhase(dir));
+        bool wantSun = !indoors && uSunCascades > 0 && dot(sun, sun) > 1e-10;
         float mistAlbedo = indoors ? CX_AIR_ALBEDO : 1.0;
         float keep = 1.0;
         for (int k = first; k <= last; k++)
         {
             float all = tau[k].x + tau[k].y;
             if (all <= 0.0) continue;
+            vec3 p = uEyePos + dir * midT[k];
+            float viewD = max(-(uView * vec4(p, 1.0)).z, 1e-3);
             float tFrac = tSpan > 1e-4 ? clamp((midT[k] - tStart) / tSpan, 0.0, 1.0) : 0.0;
             float s = tFrac * float(CX_AIR_PROBES - 1);
             int i = min(int(s), CX_AIR_PROBES - 2);
-            vec3 lamp = mix(probe[i], probe[i + 1], s - float(i));
-            float shade = indoors ? 0.0 : mix(sun0, sun1, tFrac);
-            vec3 p = uEyePos + dir * midT[k];
+            float pf = s - float(i);
+            vec3 lamp = mix(probe[i], probe[i + 1], pf);
+            int s0 = probeSlot[i], s1 = probeSlot[i + 1];
+            if (s0 >= 0 && s0 == s1)
+            {
+                lamp -= mix(probeBest[i], probeBest[i + 1], pf) * (1.0 - CxAirLampVis(s0, p, viewD));
+            }
+            else
+            {
+                if (s0 >= 0) lamp -= probeBest[i] * ((1.0 - pf) * (1.0 - CxAirLampVis(s0, p, viewD)));
+                if (s1 >= 0) lamp -= probeBest[i + 1] * (pf * (1.0 - CxAirLampVis(s1, p, viewD)));
+            }
+            lamp = max(lamp, vec3(0.0));
+            float shade = wantSun ? CxSunShadow(p, uAreaDir, 1.0, 1.0) : (indoors ? 0.0 : 1.0);
             float estFloor = floorAt[k];
             float hf = clamp((p.z - estFloor) / max(uAirSlab.w, 0.35), 0.0, 1.0);
             // Energy-conserving vertical crest sculpting (both terms <= 1.0).
             float crestAmb = mix(0.84, 1.0, hf);
-            float crestDir = mix(0.60, 1.0, hf);
+            float crestDir = mix(0.80, 1.0, hf);
             vec3 dustLit = dust * crestAmb + (indoors ? vec3(0.0) : sun * (shade * CX_AIR_HAZE_SUN * crestDir)) + lamp * crestDir;
             vec3 sky = indoors ? dust * crestAmb : CxAirSky(uAreaAmbient * crestAmb, sun * (shade * crestDir));
             vec3 mistLit = sky + lamp * crestDir;
@@ -624,7 +630,7 @@ vec4 CxAirMarch(ivec2 q)
                 mistLit += waveL;
             }
             vec3 l = (tau[k].x * CX_AIR_ALBEDO * dustLit + tau[k].y * mistAlbedo * mistLit) / all;
-            lit += keep * (1.0 - exp(-all)) * CxFog(l, p, -(uView * vec4(p, 1.0)).z);
+            lit += keep * (1.0 - exp(-all)) * CxFog(l, p, viewD);
             keep *= exp(-all);
         }
         res = vec4(lit, clamp(keep, 0.0, 1.0));

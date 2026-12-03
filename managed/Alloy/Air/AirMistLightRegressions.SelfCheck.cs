@@ -37,6 +37,7 @@ internal static class AirMistLightRegressions
         using var switches = AirFixture.Switches.Force();
         MoonlitSubtle(check);
         ShadowCoversMist(check);
+        ShadowEdgeContinuous(check);
         FogHidesFarMist(check);
         log.Info(check.Ok ? "AirMistLightRegressions.SelfCheck: passed" : "AirMistLightRegressions.SelfCheck: FAILED");
         return check.Ok;
@@ -80,6 +81,43 @@ internal static class AirMistLightRegressions
         Vector3 sky = (1f - keep) * Sun.Ambient;
         check.Expect(keep < 0.9f && Luma(dark) <= 1.02f * Luma(sky) && Luma(lit) >= 1.2f * Luma(dark),
             $"in the wall's shadow the mist adds {Luma(dark):F4} where the sky alone lays {Luma(sky):F4}, in the sun {Luma(lit):F4} (want the sky's at most, the sun's a fifth more)");
+    }
+
+    // Given mist over flat ground crossed by a slanted shadow boundary
+    // When rays sweep across the shadow edge
+    // Then brightness rises monotonically without a detached silhouette step, and cx_airdust_cs evaluates sun and lamp
+    // shadows per march step rather than interpolating endpoints.
+    private static void ShadowEdgeContinuous(Checker check)
+    {
+        Enter(WetMeadow, Quay(), 0f, true);
+        Go(Gather, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var f = new AirDustMarch.Field(Sent, lumps: 0f);
+        Func<Vector3, float> wall = p => p.Y < -p.Z * 0.4f ? 0f : 1f;
+        float prev = -1f, maxStep = 0f, first = 0f, last = 0f;
+        bool mono = true;
+        for (int iy = -4; iy <= 6; iy++)
+        {
+            float yg = iy * 0.15f;
+            float lum = Luma(f.March(new Vector3(14f, yg - 3f, 3f), new Vector3(14f, yg, 0f), Sun, ReadOnlySpan<AirDustMarch.Point>.Empty, shadow: wall).Added);
+            if (prev < 0f) first = lum;
+            else
+            {
+                if (lum + 1e-6f < prev) mono = false;
+                maxStep = MathF.Max(maxStep, lum - prev);
+            }
+            last = lum;
+            prev = lum;
+        }
+        check.Expect(mono && last > first && maxStep <= 0.55f * (last - first),
+            $"slanted wall shadow edge in mist rises monotonically without a sharp step (mono={mono}, maxStep={maxStep:F5}, span={last - first:F5})");
+
+        string cs = AirDustMarch.Stage;
+        check.Expect(cs.Contains("CxSunShadow(p,", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLampVis(", StringComparison.Ordinal)
+                  && !cs.Contains("mix(sun0, sun1", StringComparison.Ordinal),
+            "cx_airdust_cs evaluates sun and local lamp shadows per march step rather than interpolating endpoints");
     }
 
     // Given the mist over a lake that lies wholly past the area's fog end
