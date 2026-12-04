@@ -23,6 +23,7 @@ use crate::services::{mouse_look, read_slot, read_trampoline, store_opt_fn};
 use crate::sync::SpinMutex;
 
 const REQUIRED_CLASSES: [&str; 3] = ["CNWCCreature", "LookAtAnimation", "Part"];
+const DEFAULT_HEAD_BONE: &[u8] = b"head_g";
 
 /// Cold/DB bridge implemented in C# `HeadTrackService`:
 /// - `is_alloy`: when non-zero, `DriveDb` already ran in C# using `gob` + `creature` and returned 1 if aimed.
@@ -81,12 +82,70 @@ pub struct HeadTrackStats {
 }
 
 #[inline]
+fn display_mode() -> i32 {
+    let m = mode();
+    if (0..3).contains(&m) { m } else { 0 }
+}
+
+#[inline]
 fn wanted() -> bool {
     let m = mode();
     ARMED.load(Ordering::Acquire)
         && !ROT.load(Ordering::Acquire)
         && mode_head_track(m)
         && mouse_look::action_held()
+}
+
+fn normalize_bone_name(bone: &mut [u8; 64], raw_len: usize) -> usize {
+    let cap = bone.len() - 1;
+    let bounded = raw_len.min(cap);
+    let mut len = 0usize;
+    while len < bounded && bone[len] != 0 {
+        len += 1;
+    }
+    if len == 0 {
+        let n = DEFAULT_HEAD_BONE.len();
+        bone[..n].copy_from_slice(DEFAULT_HEAD_BONE);
+        bone[n] = 0;
+        n
+    } else {
+        bone[len] = 0;
+        len
+    }
+}
+
+fn drive_db(gob: isize, bone: &[u8], arc_h: f32, arc_v: f32) -> bool {
+    let (Some(meas), Some(apply)) = (
+        unsafe { read_trampoline::<DbAimCb>(&DB_MEASURE_CB) },
+        unsafe { read_trampoline::<DbApplyAimCb>(&DB_AIM_CB) },
+    ) else {
+        return false;
+    };
+    let mut want_yaw = 0.0f32;
+    let mut want_pitch = 0.0f32;
+    if unsafe {
+        meas(
+            gob,
+            bone.as_ptr(),
+            bone.len(),
+            arc_h,
+            arc_v,
+            HEAD_BLEND,
+            HEAD_REACH,
+            &mut want_yaw,
+            &mut want_pitch,
+        )
+    } == 0
+    {
+        return false;
+    }
+    let (yaw, pitch) = {
+        let mut st = STATE.lock();
+        head_clamp(&mut st.latch, want_yaw, want_pitch, arc_h, arc_v)
+    };
+    unsafe { apply(gob, yaw, pitch) };
+    WRITES.fetch_add(1, Ordering::Relaxed);
+    true
 }
 
 pub fn set_callbacks(
@@ -122,6 +181,7 @@ unsafe extern "C" fn on_update_look_at(creature: isize) {
         if !ok {
             ROT.store(true, Ordering::Release);
             GOB.store(0, Ordering::Release);
+            crate::log::global_always("HeadTrack: CNWCCreature layout probe failed -- standing down");
             unsafe { orig(creature) };
             return;
         }
@@ -151,19 +211,7 @@ unsafe extern "C" fn on_update_look_at(creature: isize) {
     } else {
         0
     };
-    if bone_len == 0 || bone_len >= bone.len() {
-        // Fallback default head node name if RigMap wasn't bridged yet.
-        let def = b"head";
-        bone[..def.len()].copy_from_slice(def);
-        bone[def.len()] = 0;
-    } else {
-        bone[bone_len] = 0;
-    }
-    let name_len = if bone_len > 0 && bone_len < bone.len() {
-        bone_len
-    } else {
-        4
-    };
+    let name_len = normalize_bone_name(&mut bone, bone_len);
 
     GOB.store(gob, Ordering::Release);
     DRIVES.fetch_add(1, Ordering::Relaxed);
@@ -173,34 +221,7 @@ unsafe extern "C" fn on_update_look_at(creature: isize) {
     let arc_v = mode_head_pitch(m);
 
     if super::camera_bridge::alloy_on() {
-        if let (Some(meas), Some(apply)) = (
-            unsafe { read_trampoline::<DbAimCb>(&DB_MEASURE_CB) },
-            unsafe { read_trampoline::<DbApplyAimCb>(&DB_AIM_CB) },
-        ) {
-            let mut want_yaw = 0.0f32;
-            let mut want_pitch = 0.0f32;
-            if unsafe {
-                meas(
-                    gob,
-                    bone.as_ptr(),
-                    name_len,
-                    arc_h,
-                    arc_v,
-                    HEAD_BLEND,
-                    HEAD_REACH,
-                    &mut want_yaw,
-                    &mut want_pitch,
-                )
-            } != 0
-            {
-                let (yaw, pitch) = {
-                    let mut st = STATE.lock();
-                    head_clamp(&mut st.latch, want_yaw, want_pitch, arc_h, arc_v)
-                };
-                unsafe { apply(gob, yaw, pitch) };
-                WRITES.fetch_add(1, Ordering::Relaxed);
-            }
-        }
+        let _ = drive_db(gob, &bone[..name_len], arc_h, arc_v);
         return;
     }
 
@@ -303,7 +324,7 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
         return false;
     }
     ARMED.store(true, Ordering::Release);
-    let m = mode();
+    let m = display_mode();
     let log_msg = alloc::format!(
         "HeadTrack: hooked CNWCCreature::UpdateLookAt + LookAtAnimation::Control (arcs {:.0}/{:.0} deg, {})",
         mode_head_yaw(m),
@@ -318,7 +339,7 @@ pub fn stats() -> HeadTrackStats {
     HeadTrackStats {
         armed: u8::from(ARMED.load(Ordering::Acquire)),
         rot: u8::from(ROT.load(Ordering::Acquire)),
-        enabled: u8::from(mode_head_track(mode())),
+        enabled: u8::from(mode_head_track(display_mode())),
         drives: DRIVES.load(Ordering::Relaxed),
         writes: WRITES.load(Ordering::Relaxed),
     }
@@ -337,4 +358,119 @@ pub fn reset_for_test() {
     RIG_CB.store(core::ptr::null_mut(), Ordering::Release);
     DB_MEASURE_CB.store(core::ptr::null_mut(), Ordering::Release);
     DB_AIM_CB.store(core::ptr::null_mut(), Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::AtomicU32;
+
+    static MEAS_CALLS: AtomicI32 = AtomicI32::new(0);
+    static MEAS_RETURN: AtomicI32 = AtomicI32::new(1);
+    static MEAS_YAW_BITS: AtomicU32 = AtomicU32::new(0);
+    static MEAS_PITCH_BITS: AtomicU32 = AtomicU32::new(0);
+    static MEAS_BONE_MATCHED: AtomicBool = AtomicBool::new(false);
+    static APPLY_CALLS: AtomicI32 = AtomicI32::new(0);
+    static APPLY_YAW_BITS: AtomicU32 = AtomicU32::new(0);
+    static APPLY_PITCH_BITS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn fake_meas(
+        _gob: isize,
+        bone: *const u8,
+        bone_len: usize,
+        _arc_h: f32,
+        _arc_v: f32,
+        _blend: f32,
+        _reach: f32,
+        want_yaw_out: *mut f32,
+        want_pitch_out: *mut f32,
+    ) -> u8 {
+        MEAS_CALLS.fetch_add(1, Ordering::Relaxed);
+        let bytes = if bone.is_null() {
+            &[]
+        } else {
+            unsafe { core::slice::from_raw_parts(bone, bone_len) }
+        };
+        MEAS_BONE_MATCHED.store(bytes == b"head_g", Ordering::Release);
+        unsafe {
+            *want_yaw_out = f32::from_bits(MEAS_YAW_BITS.load(Ordering::Acquire));
+            *want_pitch_out = f32::from_bits(MEAS_PITCH_BITS.load(Ordering::Acquire));
+        }
+        MEAS_RETURN.load(Ordering::Acquire) as u8
+    }
+
+    unsafe extern "C" fn fake_apply(_gob: isize, yaw: f32, pitch: f32) {
+        APPLY_CALLS.fetch_add(1, Ordering::Relaxed);
+        APPLY_YAW_BITS.store(yaw.to_bits(), Ordering::Release);
+        APPLY_PITCH_BITS.store(pitch.to_bits(), Ordering::Release);
+    }
+
+    #[test]
+    fn normalize_bone_name_trims_nul_and_defaults_to_head_g() {
+        let mut buf = [0u8; 64];
+        buf[..7].copy_from_slice(b"head_g\0");
+        assert_eq!(normalize_bone_name(&mut buf, 7), 6);
+        assert_eq!(&buf[..7], b"head_g\0");
+
+        let mut buf2 = [0u8; 64];
+        buf2[..9].copy_from_slice(b"wolf_head");
+        assert_eq!(normalize_bone_name(&mut buf2, 9), 9);
+        assert_eq!(&buf2[..10], b"wolf_head\0");
+
+        let mut buf3 = [0x55u8; 64];
+        assert_eq!(normalize_bone_name(&mut buf3, 0), 6);
+        assert_eq!(&buf3[..7], b"head_g\0");
+
+        let mut buf4 = [0u8; 64];
+        buf4[..4].copy_from_slice(b"\0abc");
+        assert_eq!(normalize_bone_name(&mut buf4, 4), 6);
+        assert_eq!(&buf4[..7], b"head_g\0");
+
+        let mut buf5 = [b'x'; 64];
+        assert_eq!(normalize_bone_name(&mut buf5, 999), 63);
+        assert_eq!(buf5[63], 0);
+    }
+
+    #[test]
+    fn drive_db_passes_trimmed_bone_clamps_and_counts_writes() {
+        reset_for_test();
+        MEAS_CALLS.store(0, Ordering::Release);
+        APPLY_CALLS.store(0, Ordering::Release);
+        MEAS_BONE_MATCHED.store(false, Ordering::Release);
+
+        set_callbacks(None, Some(fake_meas), Some(fake_apply));
+
+        let mut buf = [0u8; 64];
+        buf[..7].copy_from_slice(b"head_g\0");
+        let n = normalize_bone_name(&mut buf, 7);
+
+        // Clamped within release threshold: 85 -> 70, 45 -> 30.
+        MEAS_RETURN.store(1, Ordering::Release);
+        MEAS_YAW_BITS.store(85.0f32.to_bits(), Ordering::Release);
+        MEAS_PITCH_BITS.store(45.0f32.to_bits(), Ordering::Release);
+        assert!(drive_db(123, &buf[..n], 70.0, 30.0));
+        assert!(MEAS_BONE_MATCHED.load(Ordering::Acquire));
+        assert_eq!(APPLY_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(WRITES.load(Ordering::Acquire), 1);
+        assert!((f32::from_bits(APPLY_YAW_BITS.load(Ordering::Acquire)) - 70.0).abs() < 1e-5);
+        assert!((f32::from_bits(APPLY_PITCH_BITS.load(Ordering::Acquire)) - 30.0).abs() < 1e-5);
+
+        // Past arc_h + 20 triggers release latch (yaw becomes 0).
+        MEAS_YAW_BITS.store(95.0f32.to_bits(), Ordering::Release);
+        MEAS_PITCH_BITS.store((-10.0f32).to_bits(), Ordering::Release);
+        assert!(drive_db(123, &buf[..n], 70.0, 30.0));
+        assert_eq!(APPLY_CALLS.load(Ordering::Acquire), 2);
+        assert_eq!(WRITES.load(Ordering::Acquire), 2);
+        assert!((f32::from_bits(APPLY_YAW_BITS.load(Ordering::Acquire)) - 0.0).abs() < 1e-5);
+        assert!((f32::from_bits(APPLY_PITCH_BITS.load(Ordering::Acquire)) + 10.0).abs() < 1e-5);
+
+        // Measure returning 0 does not apply aim or increment writes.
+        MEAS_RETURN.store(0, Ordering::Release);
+        assert!(!drive_db(123, &buf[..n], 70.0, 30.0));
+        assert_eq!(MEAS_CALLS.load(Ordering::Acquire), 3);
+        assert_eq!(APPLY_CALLS.load(Ordering::Acquire), 2);
+        assert_eq!(WRITES.load(Ordering::Acquire), 2);
+
+        reset_for_test();
+    }
 }

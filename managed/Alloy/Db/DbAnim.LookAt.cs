@@ -40,10 +40,23 @@ public static unsafe partial class DbAnim
                                    float yawLimitDeg, float pitchLimitDeg, float maxDistance)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
+        LookAtBeginParts(obj, target, PartByName(obj, ownPart), PartByName(target, targetPart),
+                         yawLimitDeg, pitchLimitDeg, maxDistance);
+    }
+
+    private static void LookAtBegin(DbId obj, DbId target, byte* ownPart, int ownLen, byte* targetPart, int targetLen,
+                                   float yawLimitDeg, float pitchLimitDeg, float maxDistance)
+    {
+        if (!SceneDb.Objects.Valid(obj)) return;
+        LookAtBeginParts(obj, target, PartByName(obj, ownPart, ownLen), PartByName(target, targetPart, targetLen),
+                         yawLimitDeg, pitchLimitDeg, maxDistance);
+    }
+
+    private static void LookAtBeginParts(DbId obj, DbId target, int head, int at,
+                                         float yawLimitDeg, float pitchLimitDeg, float maxDistance)
+    {
         int i = obj.Index;
         // The engine returns without building anything when either part is missing, and so does this.
-        int head = PartByName(obj, ownPart);
-        int at = PartByName(target, targetPart);
         if (head < 0 || at < 0) { _lookAtNoHead++; return; }
         ref LookAtState s = ref _lookAt[i];
         s.Target = target;

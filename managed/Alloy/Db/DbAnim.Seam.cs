@@ -24,6 +24,12 @@ public static unsafe partial class DbAnim
                                   float yawLimitDeg, float pitchLimitDeg, float unresolved, float maxDistance)
         => LookAtBegin(obj, target, ownPart, targetPart, yawLimitDeg, pitchLimitDeg, maxDistance);
 
+    /// <summary>Zero-allocation <c>byte*</c> overload of <see cref="BeginLookAt(DbId, DbId, string?, string?, float, float, float, float)"/>
+    /// in the engine's <c>(targetPart, ownPart)</c> argument order.</summary>
+    public static void BeginLookAt(DbId obj, DbId target, byte* targetPart, int targetLen, byte* ownPart, int ownLen,
+                                  float yawLimitDeg, float pitchLimitDeg, float unresolved, float maxDistance)
+        => LookAtBegin(obj, target, ownPart, ownLen, targetPart, targetLen, yawLimitDeg, pitchLimitDeg, maxDistance);
+
     /// <summary><c>Gob::EndLookAtAnimate</c> (slot 75).</summary>
     public static void EndLookAt(DbId obj) => LookAtEnd(obj);
 }
