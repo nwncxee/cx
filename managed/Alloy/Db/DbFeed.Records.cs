@@ -72,11 +72,13 @@ public static unsafe partial class DbFeed
             }
             // R1-13: a re-parented object leaves its old panel's list and joins the new one. Nothing else
             // notices a scene change, and a control left in the old list paints in the wrong panel.
-            else if (_seatedScene[o].Value != SceneDb.ObjScene[o].Value)
+            bool sceneChanged = false;
+            if ((d & Dirty.Created) == 0 && _seatedScene[o].Value != SceneDb.ObjScene[o].Value)
             {
                 DbGui.Left(o, _seatedScene[o]);
                 _seatedScene[o] = SceneDb.ObjScene[o];
                 DbGui.Joined(o, SceneDb.ObjScene[o]);
+                sceneChanged = true;
             }
             // R1-16: an object created before its transform step has run has a ZERO sphere, which files it
             // unbounded -- and a static never moves again, so it would stay unbounded for the session. The
@@ -96,6 +98,8 @@ public static unsafe partial class DbFeed
             // tiles' 2054 records a frame in a settled area.
             Dirty pass = d & (Dirty.Created | Dirty.Material | Dirty.Texture | Dirty.Tree
                               | ((SceneDb.ObjFlags[o] & ObjFlag.Static) != 0 ? Dirty.None : Dirty.Anim | Dirty.Xform));
+            if ((sceneChanged || (d & Dirty.Visible) != 0) && pass == Dirty.None)
+                AlloyRenderer.DbRefreshObjectCast(o, first, count);
             if (pass == Dirty.None) continue;
             // CX-116: a STATIC object never moves once placed, so after its first frame it has no business
             // being folded again. Anything that does is a per-frame mark on something change-driven, and the

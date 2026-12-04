@@ -59,6 +59,9 @@ internal static partial class ContentStage
         public bool Post;
         /// <summary>Does the post body only set the alpha and cut on it, so the deferred twin can run it ahead of the lights?</summary>
         public bool AlphaPost;
+        /// <summary>Does the post body write the fragment's alpha (whether alpha-only or alongside colour edits), so a
+        /// <c>Transparency 1</c> material blends off what the stage writes?</summary>
+        public bool SetsAlpha;
         /// <summary>Does the pair have to draw forward, with no deferred twin?</summary>
         public bool ForwardOnly => Post && !AlphaPost || ReadsLights;
         /// <summary>What the pair's log line says about its route.</summary>

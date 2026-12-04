@@ -29,6 +29,7 @@ public static unsafe partial class DbFeed
             VisibleSet(check);
             DrawOrder(check, log);
             RecipeReuse(check);
+            ContentDecalPromotion(check);
         }
         finally
         {
@@ -651,6 +652,71 @@ public static unsafe partial class DbFeed
         int rq2 = MeshArena.AcquireDynamic(mq, key);
         check.Expect(rq2 == rq, $"...and the same mesh on that key keeps it (got {rq2}, held {rq})");
         MeshArena.Release(rp); MeshArena.Release(rq); MeshArena.Release(rq2);
+    }
+
+    /// <summary>Settling a content pair with no recipe class change triggers <see cref="AlloyRenderer.DbReclassified"/>
+    /// from <see cref="FoldFrame"/>: alpha-modifying shaders stay out of <see cref="DecalLayer"/> while
+    /// non-alpha-modifying shaders promote to ground decals cleanly.</summary>
+    private static void ContentDecalPromotion(Checker check)
+    {
+        AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
+        Func<string, byte[]?>? savedBytes = MtrDef.Bytes;
+        DbId o = SceneDb.Objects.Alloc(), h = SceneDb.Parts.Alloc();
+        ModelDef? m = null;
+        try
+        {
+            MtrDef.Forget();
+            MtrDef.Bytes = n => n == "cx_sc_feed_con"
+                ? System.Text.Encoding.ASCII.GetBytes("customShaderVS cx_sc_fhd_vs\ncustomShaderFS cx_sc_fhd_fs\n")
+                : null;
+            var mesh = new MeshDef
+            {
+                Positions = new[] { Vector3.Zero, Vector3.UnitX, new Vector3(1f, 1f, 0f), Vector3.UnitY },
+                Normals = new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
+                Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
+                TransparencyHint = 1,
+                MaterialName = "cx_sc_feed_con",
+                Textures = new[] { "", "", "", "" },
+            };
+            mesh.Uv[0] = new[] { Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY };
+            m = new ModelDef { Name = "cx_sc_feed_decal_mdl", ContentHash = 0xD3CA_1001UL };
+            m.Nodes = new[] { new NodeDef { Name = "root", Index = 0, Kind = NodeKind.Dummy },
+                              new NodeDef { Name = "sheet", Index = 1, Parent = 0, Kind = NodeKind.TriMesh, Mesh = mesh } };
+            SetUp(o, h, m, 1);
+            TakeFrame();
+            int slot = SceneDb.PartSlot[h.Index];
+            int recipe = SceneDb.PartRecipe[h.Index];
+            int feat = recipe >= 0 ? DrawRecipe.Feat(recipe) : 0;
+            check.Expect(slot >= 0 && ShaderFeatures.IsContent(feat) && AlloyRenderer.DbDecalForSelfCheck(slot) == 0,
+                         "an unsettled content-pair sheet stays out of DecalLayer at initial seat");
+
+            ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: true, setsAlpha: true);
+            FoldFrame();
+            check.Expect(slot >= 0 && AlloyRenderer.DbDecalForSelfCheck(slot) == 0,
+                         "a settled content pair with Cuts/SetsAlpha keeps _oDecal == 0 across FoldFrame");
+
+            ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: false, setsAlpha: false);
+            FoldFrame();
+            check.Expect(slot >= 0 && AlloyRenderer.DbDecalForSelfCheck(slot) == 1
+                         && AlloyRenderer.ClsOfForSelfCheck(slot) == (int)AlloyClass.Blended,
+                         "settling a non-alpha-modifying content pair triggers FoldFrame -> DbReclassified promotion to DecalLayer");
+        }
+        finally
+        {
+            DrawRecipe.Assign(h.Index, -1);
+            SceneDb.Parts.Free(h);
+            SceneDb.Objects.Free(o);
+            TakeFrame();
+            if (m != null) DrawRecipe.Forget(m);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MtrDef.Forget();
+            MtrDef.Bytes = savedBytes;
+            MeshArena.FrameEdgeForCheck();
+            AlloyRenderer.DbTableRestore(snap);
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
     }
 
     private static ModelDef OneMeshModel(string name)

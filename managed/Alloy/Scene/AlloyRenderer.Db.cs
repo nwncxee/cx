@@ -48,8 +48,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Is this part a ground decal, folded into the surface under it (<see cref="DecalLayer"/>)? A lit
-    /// sheet facing up whose <c>transparencyhint</c> would blend it (<see cref="RecipeFlag.HintBlended"/>), on a static object, with no self-illumination, env map, weather opt-out or named hosted body,
-    /// nothing posed or morphed. Never an alpha-tested cover: it hides its ground, normal and material too. A content stage's
+    /// sheet facing up whose <c>transparencyhint</c> would blend it (<see cref="RecipeFlag.HintBlended"/>), on a static object, with no self-illumination, env map, weather opt-out,
+    /// vertex-moving content stage or alpha-altering content fragment stage, nothing posed or morphed. Never an alpha-tested cover: it hides its ground, normal and material too. A content stage's
     /// decal folds its plain albedo, and the surface it lies on runs its own body over it.</summary>
     internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env)
         => DbDecal(recipe, rf, of, env, DrawRecipe.Params(recipe).SlotFlags);
@@ -62,7 +62,8 @@ public sealed unsafe partial class AlloyRenderer
            && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static
            && DrawRecipe.Src(recipe) == DrawRecipe.BlendSrcAlpha && DrawRecipe.Dst(recipe) == DrawRecipe.BlendInvSrcAlpha
            && (DrawRecipe.Slots(recipe) & IllumBit) == 0 && !env
-           && !ContentPrograms.MayMove(DrawRecipe.Feat(recipe));
+           && !ContentPrograms.MayMove(DrawRecipe.Feat(recipe))
+           && !ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe));
 
     /// <summary>Does this part draw as a wash: a see-through sheet laid over a surface (<see cref="RecipeFlag.Wash"/>) on a
     /// static object, pulled toward the eye (<see cref="WorldDepth.Pull"/>) so it cannot z-fight the surface it lies on? Never opaque -- the opaque
@@ -159,7 +160,12 @@ public sealed unsafe partial class AlloyRenderer
              ? $"blend pair {DrawRecipe.Src(recipe)}/{DrawRecipe.Dst(recipe)}"
          : (DrawRecipe.Slots(recipe) & IllumBit) != 0 ? "self-illumination map"
          : env ? "env map"
-         : ContentPrograms.MayMove(DrawRecipe.Feat(recipe)) ? "a content vertex half that may move it" : "?";
+         : ContentPrograms.MayMove(DrawRecipe.Feat(recipe)) ? "a content vertex half that may move it"
+         : ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe))
+             ? (ContentPrograms.Settled(DrawRecipe.Feat(recipe))
+                 ? "a content fragment half that alters its alpha or coverage"
+                 : "an unsettled content fragment half")
+         : "?";
 
     /// <summary>The self-illumination map's mask bit (map slot 4, the stage's <c>CX_SLOT_ILLUM</c>).</summary>
     private const int IllumBit = 1 << 4;
@@ -307,7 +313,8 @@ public sealed unsafe partial class AlloyRenderer
         // pass for the life of the area. Correct either way, needlessly expensive one way.
         DbWriteWorldBox(i, recipe, SceneDb.PartWorld[part]);
         _oBx[i] = c.X; _oBy[i] = c.Y; _oBz[i] = c.Z; _oBr[i] = _oR[i];
-        _oSlots[i] = DrawRecipe.Slots(recipe);
+        _oSlots[i] = DrawRecipe.Slots(recipe) | (env ? EnvSlot : 0);
+        if (env) _dbEnv++;
         UnstampRecord(i);
     }
 
@@ -346,8 +353,10 @@ public sealed unsafe partial class AlloyRenderer
             DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
             if (_oDecal[i] != decal || _oCls[i] != cls || _oWash[i] != wash)
             {
+                bool clsMoved = _oCls[i] != cls;
                 _oDecal[i] = decal; _oCls[i] = cls; _oWash[i] = wash;
                 if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags);
+                if (clsMoved) { DbSyncCastOk(i); CasterGen++; CasterPass.ListChanged(); }
                 DbSetGen++;
                 routeMoved = true;
             }
@@ -463,6 +472,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static void DbReclassified()
     {
         int moved = 0;
+        bool castListDirty = false;
         for (int i = 0; i < _ownCount; i++)
         {
             int recipe = _oDbRecipe[i];
@@ -483,14 +493,17 @@ public sealed unsafe partial class AlloyRenderer
             if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, slotFlags);
             if (_oCls[i] == cls && _oDecal[i] == decal && _oWash[i] == wash && _oCos[i] == wasCos && _oSin[i] == wasSin
                 && _oDst[i] == DrawRecipe.Dst(recipe) && _oLit[i] == lit && _oA2c[i] == a2c) continue;
+            bool casterFactsMoved = _oCls[i] != cls || _oA2c[i] != a2c || _oLit[i] != lit;
             _oCls[i] = cls; _oLit[i] = lit; _oA2c[i] = a2c; _oDecal[i] = decal; _oWash[i] = wash;
             _oSrc[i] = (byte)DrawRecipe.Src(recipe); _oDst[i] = (byte)DrawRecipe.Dst(recipe);
+            if (casterFactsMoved) { DbSyncCastOk(i); castListDirty = true; }
             // The slot moves between passes, so its staged record and batch row are both stale.
             UnstampRecord(i);
             moved++;
         }
         _dbReclassSlots += moved;
         if (moved > 0) DbSetGen++;   // the route's own change gate: the pass order is not the same set any more
+        if (castListDirty) { CasterGen++; CasterPass.ListChanged(); }
     }
 
     private static int _dbReclassSlots;
@@ -713,6 +726,7 @@ public sealed unsafe partial class AlloyRenderer
         { _dbNoRange++; return false; }
 
         DbId obj = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(obj)) { DbSyncCastOk(i); return false; }
         int o = obj.Index;
         ref DrawRecordBlock r = ref _dData[i];
         bool fresh = _gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen;
@@ -748,7 +762,67 @@ public sealed unsafe partial class AlloyRenderer
         if (moverMoved || fresh) _mvMovedAt[i] = _frameSeq;
         _gate[i].RecGen = _recEpoch; _gate[i].RecEnroll = _gate[i].EnrollGen; _gate[i].RecFrame = _frameSeq;
         DbWriteSphere(i, in f);
+        if (fresh || moved)
+        {
+            DbWriteWorldBox(i, recipe, in f.Model);
+            AppendCasterTouched(i);
+        }
+        DbSyncCastOk(i);
         return true;
+    }
+
+    /// <summary>Cast admission and fade state for DB slot <paramref name="i"/>, shared by the fold
+    /// (<see cref="DbStage"/>, <see cref="DbReclassified"/>, <see cref="DbRefreshObjectCast"/>) and the colour
+    /// walk (<see cref="StageDbPart"/>) so off-frustum static casters match visible ones.</summary>
+    private static bool DbCastAdmission(int i, int part, int o, bool lit, out bool fading, out bool faded)
+    {
+        fading = false; faded = false;
+        if (_gate[i].EnrollGen == 0 || _gate[i].RecEnroll != _gate[i].EnrollGen) return false;
+        DbId obj = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(obj) || obj.Index != o) return false;
+        DbId sc = SceneDb.ObjScene[o];
+        if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) return false;
+        if ((SceneDb.ObjFlags[o] & (ObjFlag.NoShadow | ObjFlag.Sky)) != 0) return false;
+        if (!SceneDb.ObjVisible[o] || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part]) return false;
+        fading = SceneDb.PartFade[part] < 1f;
+        Vector4 tint = SceneDb.ObjTint[o];
+        float castAlpha = SceneDb.PartAlpha[part] * Unseen.Alpha(o, tint.W, lit);
+        faded = castAlpha < 1f && _oCls[i] <= (byte)AlloyClass.Cutout;
+        if (fading || tint.W <= 0f || castAlpha <= 0f) return false;
+        if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) return false;
+        return _oCls[i] <= (byte)AlloyClass.Cutout || (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] < 0);
+    }
+
+    /// <summary>Synchronise cast admission on the main thread from live DB columns.</summary>
+    private static void DbSyncCastOk(int i)
+    {
+        int part = _oDbPart[i];
+        if (part < 0 || !SceneDb.Parts.LiveAt(part))
+        {
+            _oFading[i] = false;
+            if (_castFaded[i]) { _castFaded[i] = false; CasterGen++; }
+            SetCastOk(i, false);
+            return;
+        }
+        DbId obj = SceneDb.PartObj[part];
+        int o = SceneDb.Objects.Valid(obj) ? obj.Index : -1;
+        bool fading = false, faded = false;
+        bool castOk = o >= 0 && DbCastAdmission(i, part, o, _oLit[i], out fading, out faded);
+        _oFading[i] = fading;
+        if (faded != _castFaded[i]) { _castFaded[i] = faded; CasterGen++; }
+        if (castOk != _castOk[i]) System.Threading.Interlocked.Increment(ref castOk ? ref _dbCastOn : ref _dbCastOff);
+        SetCastOk(i, castOk);
+    }
+
+    /// <summary>Re-evaluate cast admission for all seated parts of object <paramref name="o"/> on visibility or scene changes.</summary>
+    internal static void DbRefreshObjectCast(int o, int first, int count)
+    {
+        for (int p = first; p < first + count; p++)
+        {
+            if (!SceneDb.Parts.LiveAt(p)) continue;
+            int slot = SceneDb.PartSlot[p];
+            if (slot >= 0 && _oDbPart[slot] == p) DbSyncCastOk(slot);
+        }
     }
 
     /// <summary>The DB-mode stable half: the same record fields <c>WriteStable</c> writes, sourced from the
@@ -1036,6 +1110,150 @@ public sealed unsafe partial class AlloyRenderer
         return check.Ok;
     }
 
+    /// <summary>Off-device: <see cref="DbStage"/> evaluates full cast admission at fold time so off-frustum static
+    /// world geometry casts shadows immediately without waiting for <c>StageDbPart</c>, while excluding GUI scenes,
+    /// <see cref="ObjFlag.Sky"/>, <see cref="ObjFlag.NoShadow"/>, hidden/fading/merged/LOD-hidden parts and preserving
+    /// prior colour-build <c>CasterTouched</c> entries across <see cref="AppendCasterTouched"/>.</summary>
+    private static bool DbStageCastAdmissionSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "AlloyRenderer.DbStageCastAdmissionSelfCheck");
+        DbSnapshot snap = DbTableSnapshot();
+        DbId worldScene = default, guiScene = default, obj = default, part = default;
+        Mdl.ModelDef? model = null;
+        try
+        {
+            worldScene = SceneDb.Scenes.Alloc();
+            guiScene = SceneDb.Scenes.Alloc();
+            obj = SceneDb.Objects.Alloc();
+            part = SceneDb.Parts.Alloc();
+            int wi = worldScene.Index, gi = guiScene.Index, oi = obj.Index, pi = part.Index;
+            SceneDb.SceneIsWorld[wi] = true;
+            SceneDb.SceneIsWorld[gi] = false;
+            DbFeed.InitObject(oi);
+            DbFeed.InitPart(pi);
+
+            var mesh = new Mdl.MeshDef
+            {
+                Positions = new[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY },
+                Indices = new uint[] { 0, 1, 2 },
+                BMin = Vector3.Zero,
+                BMax = new Vector3(1f, 1f, 0.1f),
+                Textures = new[] { "", "", "", "" },
+            };
+            model = new Mdl.ModelDef { Name = "cx_dbstage_cast_check", ContentHash = 0xCA57_5EEDUL };
+            model.Nodes = new[] { new Mdl.NodeDef { Name = "root", Index = 0, Kind = Mdl.NodeKind.Dummy },
+                                  new Mdl.NodeDef { Name = "wall", Index = 1, Parent = 0, Kind = Mdl.NodeKind.TriMesh, Mesh = mesh } };
+            int recipe = DrawRecipe.Intern(model, 1, plan: false);
+            check.Expect(recipe >= 0, "the cast-admission fixture interned a recipe");
+
+            SceneDb.ObjKindOf[oi] = ObjKind.Model;
+            SceneDb.ObjModel[oi] = model;
+            SceneDb.ObjScene[oi] = worldScene;
+            SceneDb.ObjFlags[oi] = ObjFlag.Static;
+            SceneDb.ObjWorld[oi] = Matrix4x4.Identity;
+            SceneDb.ObjTint[oi] = Vector4.One;
+            SceneDb.ObjVisible[oi] = true;
+            SceneDb.ObjLodShown[oi] = 0;
+            SceneDb.ObjPartFirst[oi] = pi;
+            SceneDb.ObjPartCount[oi] = 1;
+            SceneDb.PartObj[pi] = obj;
+            SceneDb.PartModel[pi] = model;
+            SceneDb.PartNode[pi] = 1;
+            SceneDb.PartWorld[pi] = Matrix4x4.Identity;
+            SceneDb.PartEnabled[pi] = true;
+            SceneDb.PartMerged[pi] = false;
+            SceneDb.PartFade[pi] = 1f;
+            SceneDb.PartAlpha[pi] = 1f;
+            SceneDb.PartLodTree[pi] = 0;
+
+            DrawRecipe.Assign(pi, recipe);
+            int slot = DbSeat(pi, recipe);
+            check.Expect(slot >= 0 && !CastOk(slot), "a freshly seated slot starts with CastOk == false before DbStage");
+
+            int gen0 = CasterGen;
+            ResetCasterTouched();
+            check.Expect(DbStage(slot) && CastOk(slot) && CasterGen != gen0,
+                         "DbStage admits an off-frustum static world caster immediately and bumps CasterGen");
+
+            const int otherSlot = MaxOwned - 1;
+            ResetCasterTouched();
+            NoteCasterTouched(otherSlot);
+            SceneDb.PartWorld[pi] = Matrix4x4.CreateTranslation(2f, 0f, 0f);
+            check.Expect(DbStage(slot) && CasterTouchedCount == 2
+                         && CasterTouchedSlot(0) == otherSlot && CasterTouchedSlot(1) == slot,
+                         "DbStage appends fold mover touches without discarding prior colour-build entries");
+
+            SceneDb.PartFade[pi] = 0.5f;
+            check.Expect(DbStage(slot) && !CastOk(slot), "tilefading under 1 revokes cast admission in DbStage");
+            SceneDb.PartFade[pi] = 1f;
+            check.Expect(DbStage(slot) && CastOk(slot), "restoring PartFade == 1 restores cast admission in DbStage");
+
+            SceneDb.ObjVisible[oi] = false;
+            DbRefreshObjectCast(oi, pi, 1);
+            check.Expect(!CastOk(slot), "hiding the object revokes cast admission without requiring frustum staging");
+            SceneDb.ObjVisible[oi] = true;
+            DbRefreshObjectCast(oi, pi, 1);
+            check.Expect(CastOk(slot), "showing the object restores cast admission");
+
+            SceneDb.ObjFlags[oi] = ObjFlag.Static | ObjFlag.NoShadow;
+            check.Expect(DbStage(slot) && !CastOk(slot), "ObjFlag.NoShadow refuses cast admission in DbStage");
+            SceneDb.ObjFlags[oi] = ObjFlag.Static | ObjFlag.Sky;
+            check.Expect(DbStage(slot) && !CastOk(slot), "ObjFlag.Sky refuses cast admission in DbStage");
+            SceneDb.ObjFlags[oi] = ObjFlag.Static;
+            check.Expect(DbStage(slot) && CastOk(slot), "clearing NoShadow/Sky restores cast admission");
+
+            SceneDb.ObjScene[oi] = guiScene;
+            DbRefreshObjectCast(oi, pi, 1);
+            check.Expect(!CastOk(slot), "moving into a non-world scene revokes cast admission");
+            SceneDb.ObjScene[oi] = worldScene;
+            DbRefreshObjectCast(oi, pi, 1);
+            check.Expect(CastOk(slot), "moving back into a world scene restores cast admission");
+
+            SceneDb.PartEnabled[pi] = false;
+            check.Expect(DbStage(slot) && !CastOk(slot), "a disabled part refuses cast admission");
+            SceneDb.PartEnabled[pi] = true;
+            SceneDb.PartMerged[pi] = true;
+            check.Expect(DbStage(slot) && !CastOk(slot), "a merged part refuses cast admission");
+            SceneDb.PartMerged[pi] = false;
+            SceneDb.PartLodTree[pi] = 1;
+            SceneDb.ObjLodShown[oi] = 1;
+            check.Expect(DbStage(slot) && !CastOk(slot), "a hidden LOD alternate refuses cast admission");
+            SceneDb.PartLodTree[pi] = 0;
+            SceneDb.ObjLodShown[oi] = 0;
+            check.Expect(DbStage(slot) && CastOk(slot), "restoring enabled/unmerged/active LOD restores cast admission");
+
+            DrawRecipe.Assign(pi, -1);
+            DbRelease(pi);
+        }
+        finally
+        {
+            if (part.Value != 0 && SceneDb.Parts.Valid(part))
+            {
+                DrawRecipe.Assign(part.Index, -1);
+                DbRelease(part.Index);
+                SceneDb.Parts.Free(part);
+            }
+            if (obj.Value != 0 && SceneDb.Objects.Valid(obj)) SceneDb.Objects.Free(obj);
+            if (worldScene.Value != 0 && SceneDb.Scenes.Valid(worldScene))
+            { SceneDb.SceneIsWorld[worldScene.Index] = false; SceneDb.Scenes.Free(worldScene); }
+            if (guiScene.Value != 0 && SceneDb.Scenes.Valid(guiScene))
+            { SceneDb.SceneIsWorld[guiScene.Index] = false; SceneDb.Scenes.Free(guiScene); }
+            if (model != null) DrawRecipe.Forget(model);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MeshArena.FrameEdgeForCheck();
+            DbTableRestore(snap);
+            ResetCasterTouched();
+            DbSetGen++;
+            DbOrder();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
+        log.Info(check.Ok ? "AlloyRenderer.DbStageCastAdmissionSelfCheck: passed"
+                          : "AlloyRenderer.DbStageCastAdmissionSelfCheck: FAILED -- off-frustum static cast admission regressed");
+        return check.Ok;
+    }
+
     /// <summary>The slot-table bookkeeping a self-check has to put back, so exercising the DB path at
     /// Initialize cannot leave the live table holding scratch tenants.</summary>
     internal readonly record struct DbSnapshot(int OwnCount, int OwnLive, int FreeCount, int FreeAvail);
@@ -1066,6 +1284,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The class a seated slot carries, for the order check's own assertions.</summary>
     internal static int ClsOfForSelfCheck(int slot) => _oCls[slot];
 
+    /// <summary>The decal bit a seated slot carries, for the content-settle promotion self-check.</summary>
+    internal static byte DbDecalForSelfCheck(int slot) => _oDecal[slot];
+
     internal static void DbTableRestore(DbSnapshot s)
     {
         // R1-26: every slot at or above the snapshot's high-water mark, plus any the check seated below it
@@ -1073,7 +1294,7 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.OwnCount || _oDbPart[i] >= 0)
-            { _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); }
+            { _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
         _contentSpill.LastFreeSerial = -1;
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;

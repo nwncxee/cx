@@ -340,27 +340,9 @@ public sealed unsafe partial class AlloyRenderer
         // included.
         // The OBJECT flag stays: AurDisableShadowing is an explicit per-object opt-out, not a statement
         // about which shadow system is running.
-        bool mayCast = (SceneDb.ObjFlags[o] & ObjFlag.NoShadow) == 0;
-        // CX-120: the TILE FADE, which this path never set -- `!_oFading[i]` below was reading a flag only the
-        // engine stage ever writes, so every DB part passed it unconditionally. The tile's ramp is
-        // SceneDb.PartFade (the camera-occlusion fade TileBuild.Publish keeps apart from the fog-of-war
-        // reveal) and it is the term the engine stage compares: a part fading by its OWN alpha still casts
-        // (#328), a part its tile has faded out of the picture must not -- a `tilefade` mesh is the tileset's
-        // own camera occluder, and one still casting after the camera dissolved it away is a shadow with
-        // nothing above it.
-        // Honest about its reach: no tile is mid-ramp anywhere in the forest area this was measured in, so it
-        // changes no pixel there. It closes the hole, not a symptom; the roofed interiors the ramp actually
-        // runs in are where it would have shown.
-        _oFading[i] = SceneDb.PartFade[part] < 1f;
-        // ...and never a hidden .lod alternate: a swap restages the WHOLE range, the hidden tree included, and
-        // its shadow over the shown one is two silhouettes fighting in the cascades
-        // the object's own fade (setalpha, where invisibility lands) and its silhouette, without the tile ramp above:
-        // a creature the game has faded out casts nothing, one faded part way casts dithered at its alpha
-        float castAlpha = SceneDb.PartAlpha[part] * Unseen.Alpha(o, tint.W, lit);
-        bool faded = castAlpha < 1f && _oCls[i] <= (byte)AlloyClass.Cutout;
+        bool castOk = DbCastAdmission(i, part, o, lit, out bool fading, out bool faded);
+        _oFading[i] = fading;
         if (faded != _castFaded[i]) { _castFaded[i] = faded; c.CastChanged = true; }
-        bool castOk = mayCast && !_oFading[i] && tint.W > 0f && castAlpha > 0f && !SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) && (_oCls[i] <= (byte)AlloyClass.Cutout
-                                      || (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] < 0));
         if (castOk != _castOk[i]) System.Threading.Interlocked.Increment(ref castOk ? ref _dbCastOn : ref _dbCastOff);
         SetCastOk(i, castOk, ref c);
 

@@ -119,6 +119,19 @@ public static partial class DbFeed
         return true;
     }
 
+    /// <summary>The content-program settle serial the slot routes were last asked against: a ground decal with a
+    /// content pair stays out of the decal layer until its pair settles (<see cref="ContentPrograms.MayAlterAlpha"/>).</summary>
+    private sealed class ContentSettleState { public int Serial = -1; }
+    private static readonly ContentSettleState _contentSettle = new();
+
+    private static bool ContentSettledMoved()
+    {
+        int s = ContentPrograms.SettledSerial;
+        if (s == _contentSettle.Serial) return false;
+        _contentSettle.Serial = s;
+        return true;
+    }
+
     /// <summary>The fold's three pumps, each bracketed: a still frame writes ~15 records yet the fold reads
     /// 0,7 ms, and one zone holding the record walk AND three drains cannot say which of them that is. Nested
     /// in <see cref="FrameZones.Zone.DbDirty"/> and not subtracted from it, so the period line carries both
@@ -139,7 +152,7 @@ public static partial class DbFeed
         FrameZones.Add(FrameZones.Zone.ChartDrip, t);
         t = FrameZones.Now;
         DrawRecipe.Pump();
-        if (DrawRecipe.Reclassify() > 0 | PltClassMoved()) AlloyRenderer.DbReclassified();
+        if (DrawRecipe.Reclassify() > 0 | PltClassMoved() | ContentSettledMoved()) AlloyRenderer.DbReclassified();
         FrameZones.Add(FrameZones.Zone.RecipePump, t);
     }
 

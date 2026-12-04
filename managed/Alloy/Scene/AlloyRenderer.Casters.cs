@@ -87,6 +87,13 @@ public sealed unsafe partial class AlloyRenderer
     internal static void NoteCasterTouched(int i)
     {
         BeginCasterTouched();
+        AppendCasterTouched(i);
+    }
+    /// <summary>Append a slot touched by the fold (ahead of <see cref="CasterPass.OnPassSlot"/>) without
+    /// resetting the previous colour build's list -- <see cref="BeginCasterTouched"/> clears both once
+    /// <c>BuildBatches</c> runs after the shadow pass has read them.</summary>
+    private static void AppendCasterTouched(int i)
+    {
         // reserve-then-write: the stage's workers append concurrently, after the main thread's Begin
         int n = System.Threading.Interlocked.Increment(ref _castTouchedN) - 1;
         if (n < _castTouched.Length) _castTouched[n] = i; else _castTouchedOverflow = true;
@@ -102,15 +109,21 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Off-device only: the self-check seeds the list and clears it again.</summary>
     internal static void ResetCasterTouched() { _castTouchedN = 0; _castTouchedFrame = -1; _castTouchedOverflow = false; }
 
-    /// <summary>Publish the slot's cast admission, bumping <see cref="CasterGen"/> only on a change.</summary>
+    /// <summary>Publish the slot's cast admission, updating <see cref="CasterPass"/> incrementally when the slot is already listed.</summary>
     private static void SetCastOk(int i, bool ok)
     {
         if (_castOk[i] == ok) return;
         _castOk[i] = ok;
         // Off (a freed slot, an inactive LOD) is handed to the standing list's off queue: its entry turns into
         // a ghost and a zero-count draw at the next refresh. Only an on-flip the list cannot absorb re-collects.
-        if (!ok) { CasterPass.NoteSlotOff(i); return; }
-        if (!CasterPass.InList(i)) CasterGen++;
+        if (!ok)
+        {
+            CasterPass.NoteSlotOff(i);
+            if (CasterPass.FlipCollect) CasterGen++;
+            return;
+        }
+        if (CasterPass.FlipCollect || !CasterPass.InList(i)) CasterGen++;
+        else AppendCasterTouched(i);
     }
     /// <summary>Turns a slot's cast permission on or off. The generation bump is deferred to the fold, one per
     /// frame, so workers never touch the shared counter; consumers compare generations.

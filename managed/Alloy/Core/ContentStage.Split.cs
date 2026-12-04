@@ -43,6 +43,7 @@ internal static partial class ContentStage
         int preTo = apply >= 0 ? apply : b0;
         r.Post = true;
         r.AlphaPost = apply >= 0 && AlphaOnly(blank[postFrom..close]);
+        r.SetsAlpha = r.AlphaPost || WritesAlpha(blank[postFrom..close]);
         if (apply < 0) r.Notes.Add("never calls ApplyStandardShader(), so it lights itself: its colour is drawn as it leaves it");
         var hoist = new List<(string Type, string Name, string? Arr)>();
         var used = Idents(blank[postFrom..close]);

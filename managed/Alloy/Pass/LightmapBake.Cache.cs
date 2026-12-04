@@ -9,7 +9,7 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary>P/Invoke bindings for the Verus-verified CXLP v13 header/table framing and union offset in <c>cxrs</c>.</summary>
+/// <summary>P/Invoke bindings for the Verus-verified CXLP v14 header/table framing and union offset in <c>cxrs</c>.</summary>
 internal static unsafe class BakeCacheNative
 {
     internal const byte ErrOk = 0, ErrVersion = 1, ErrTruncation = 2;
@@ -37,7 +37,7 @@ internal sealed unsafe class BakeCache
     /// <summary>"CXLP" little-endian.</summary>
     private const uint Magic = 0x504c5843;   // not-an-offset: the file's first four bytes
     /// <summary>Bumped with every change to what a baked texel holds or how the file is laid out.</summary>
-    internal const int Version = 13;
+    internal const int Version = 14;
     /// <summary>Blobs written between prunes (a blob is a page: 32 is a budget's worth).</summary>
     private const int PruneEvery = 32;
     internal const string Ext = ".lmp";

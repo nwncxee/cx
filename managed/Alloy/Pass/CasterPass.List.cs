@@ -39,6 +39,9 @@ public sealed unsafe partial class CasterPass
     private static readonly HeldState _held = new();
     /// <summary>This frame's casters the static set has not taken yet; 0 = the static set is complete.</summary>
     internal static int HeldStill => _held.N;
+    /// <summary>True when Alloy's caster generation moved since the standing list was collected, so the next
+    /// shadow bracket will re-collect before baking.</summary>
+    internal static bool CollectDue => _liveGen != AlloyRenderer.CasterGen;
     /// <summary>Is this live caster dynamic this frame? Staged into the gather source as the set flag its
     /// dispatch filter reads.</summary>
     private static readonly bool[] _liveDyn = new bool[MaxCasters];
@@ -56,7 +59,9 @@ public sealed unsafe partial class CasterPass
     /// <summary>Does the standing list hold this slot under its current tenant? Read by the stage (workers);
     /// every field is written only by the caster pass, which never overlaps the stage.</summary>
     internal static bool InList(int slot)
-        => _liveIdxSeq[slot] == _collectSeq && _liveGenOf[_liveIdx[slot]] == AlloyRenderer.SlotEnrollGen(slot);
+        => _collectSeq > 0 && _liveIdxSeq[slot] == _collectSeq
+           && (uint)_liveIdx[slot] < (uint)_liveCount
+           && _liveGenOf[_liveIdx[slot]] == AlloyRenderer.SlotEnrollGen(slot);
 
     /// <summary>Slots whose admission went off outside the stage (a freed slot, an inactive LOD): the refresh
     /// visits them so their entries turn off. Main thread only. Past the cap the next refresh re-collects.</summary>
@@ -67,8 +72,10 @@ public sealed unsafe partial class CasterPass
     {
         // The LIVE INDEX, resolved now: a freed slot is commonly re-seated in the same pass, and by the time
         // the refresh reads the queue _liveIdx[slot] names the new tenant's entry, not the one going off.
-        if (_liveIdxSeq[slot] != _collectSeq) return;
-        if (_offN < _offQ.Length) _offQ[_offN++] = _liveIdx[slot]; else _offOverflow = true;
+        if (_collectSeq <= 0 || _liveIdxSeq[slot] != _collectSeq) return;
+        int idx = _liveIdx[slot];
+        if ((uint)idx >= (uint)_liveCount) return;
+        if (_offN < _offQ.Length) _offQ[_offN++] = idx; else _offOverflow = true;
     }
     /// <summary>Bumped by a collect and by a mask dial (<see cref="ListChanged"/>): the gather's staging
     /// must be rebuilt even where the collect itself stood.</summary>

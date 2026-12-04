@@ -44,6 +44,11 @@ internal static partial class ContentStage
                              + "    ApplyStandardShader();\n    gl_FragColor = vec4(FragmentColor.rgb, FragmentColor.g);\n}\n",
         ["cx_fixnocall"] = "#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
                          + "    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n",
+        ["cx_fixpostalpha"] = "#include \"inc_standard\"\nvoid ApplyAreaFlagShader() { FragmentColor.rgb *= 0.9; }\nvoid main()\n{\n"
+                            + "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+                            + "    float fAlphaFromTexture = texture2D(texUnit1, vTexCoords.xy).a;\n"
+                            + "    if (fAlphaFromTexture < 0.2) { discard; }\n    ApplyStandardShader();\n"
+                            + "    ApplyAreaFlagShader();\n    gl_FragColor = vec4(FragmentColor.rgb, fAlphaFromTexture);\n}\n",
         ["cx_fixenv"] = "#define ENVIRONMENT_MAP 1\n#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
                       + "    SetupStandardShaderInputs();\n    ApplyStandardShader();\n}\n",
         ["cx_fixwhole"] = "void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n",
@@ -177,8 +182,8 @@ internal static partial class ContentStage
         check.Expect(miss.Refused != null && miss.Refused.Contains("cx_fixinc"),
                      "an include the chain cannot answer does not refuse the stage, as it fails it in the engine");
         Result post = Translate("cx_fixpost", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
-        check.Expect(post.Refused == null && post.Post && !post.Cuts && post.NoKeyhole && post.ReadsLights,
-                     "the post fixture does not edit the lit colour, cuts, keeps its keyhole, or reads no light arrays");
+        check.Expect(post.Refused == null && post.Post && !post.Cuts && !post.SetsAlpha && post.NoKeyhole && post.ReadsLights,
+                     "the post fixture does not edit the lit colour, cuts, sets alpha, keeps its keyhole, or reads no light arrays");
         check.Expect(post.Host.Contains("float cxHoist_glow;") && post.Host.Contains("cxHoist_glow = 0.5;")
                      && post.Host.Contains("float other = 1.0;") && post.Host.Contains("FragmentColor.rgb += vec3(cxHoist_glow)")
                      && post.Host.Contains("CxConFillLights();"),
@@ -223,8 +228,12 @@ internal static partial class ContentStage
         int postAt = body < 0 ? -1 : cutPre.Host.IndexOf("void CxContentPost()", body, StringComparison.Ordinal);
         check.Expect(cutAt > body && cutAt < postAt,
                      "a pre-apply cut lands in the body the depth and caster twins run, not the post half");
-        check.Expect(cutPre.Refused == null && cutPre.AlphaPost && !cutPre.ForwardOnly,
+        check.Expect(cutPre.Refused == null && cutPre.AlphaPost && cutPre.SetsAlpha && !cutPre.ForwardOnly,
                      $"a pre-apply cut routes as '{cutPre.RouteNote}'");
+        Result postAlpha = Plain("cx_fixpostalpha");
+        check.Expect(postAlpha.Refused == null && postAlpha.Post && !postAlpha.AlphaPost && postAlpha.ForwardOnly
+                     && postAlpha.SetsAlpha && postAlpha.Cuts,
+                     $"a forward-only post stage that writes alpha still reports SetsAlpha and Cuts ({postAlpha.Refused ?? postAlpha.RouteNote})");
         Result envStage = Translate("cx_fixenv", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
         check.Expect(envStage.Refused == null && envStage.Host.Contains("#define CX_CONTENT_ENVMAP 1")
                      && !r.Host.Contains("CX_CONTENT_ENVMAP"),
@@ -237,9 +246,9 @@ internal static partial class ContentStage
                      && !tint.RouteNote.Contains("forward only"),
                      $"a stage that rebuilds its shine and sets its alpha after the lighting call routes as '{tint.RouteNote}' ({tint.Refused})");
         Result whole = Translate("cx_fixwhole", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
-        check.Expect(whole.Refused == null && whole.Post && !whole.Cuts
+        check.Expect(whole.Refused == null && whole.Post && !whole.Cuts && !whole.SetsAlpha
                      && whole.Host.Contains("void CxContentMain()\n{\n}") && whole.Notes.Any(n => n.Contains("lights itself")),
-                     "a stage that never calls ApplyStandardShader is not all post body, or is not noted");
+                     "a stage that never calls ApplyStandardShader is not all post body, sets alpha, or is not noted");
         Result mine = Translate("cx_fixown", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs,
                                 "vec3 ApplyColorSpace(vec3 c) { return c; }\n", 8193, 37);
         check.Expect(mine.Refused == null && mine.Host.Contains("vec3 CxConOwn_ApplyColorSpace(vec3 c) { return c * c; }")

@@ -1,4 +1,4 @@
-//! Verus-verified lightmap bake cache (`CXLP` v13) header/rect-table framing
+//! Verus-verified lightmap bake cache (`CXLP` v14) header/rect-table framing
 //! and union plane addressing (`managed/Alloy/Pass/LightmapBake.Cache.cs`).
 //!
 //! Guarantees block-alignment, page/dimension bounds, overflow-free union byte
@@ -14,7 +14,7 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CXLP_MAGIC: u32 = 0x504c_5843; // "CXLP" LE
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const CXLP_VERSION: i32 = 13;
+pub const CXLP_VERSION: i32 = 14;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PAGE_SIZE: i32 = 4096;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -112,7 +112,7 @@ fn write_u32_le(out: &mut [u8], off: usize, v: u32) {
     out[off + 3] = ((v >> 24) & 0xFF) as u8;
 }
 
-/// Parse and validate a `CXLP` v13 header and rect table from `raw`.
+/// Parse and validate a `CXLP` v14 header and rect table from `raw`.
 /// `validate_union`: when true (full deserialize), enforces `PageSize`, `MaxPages`, and `Block`
 /// alignment and computes `union_bytes`; when false (`ReadTable`), checks magic, version, and table bounds.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -243,7 +243,7 @@ pub fn parse_cxlp(raw: &[u8], validate_union: bool) -> (BakeHeader, Vec<BakeEntr
     (h, entries)
 }
 
-/// Serialize `CXLP` v13 header + rect table into `out`; returns bytes written or `None` if `out` is too small.
+/// Serialize `CXLP` v14 header + rect table into `out`; returns bytes written or `None` if `out` is too small.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.is_some() ==> (
