@@ -29,6 +29,7 @@ internal static class HudToast
     private struct ToastSlot
     {
         public bool Active;
+        public long Id;
         public string Title;
         public string Detail;
         public string CountBadge;
@@ -41,13 +42,23 @@ internal static class HudToast
         public bool HasDisplayY;
     }
 
+    private struct DrawnHit
+    {
+        public float X0, Y0, X1, Y1;
+        public long Id;
+    }
+
     private sealed class ToastState
     {
         public readonly object Gate = new();
         public readonly ToastSlot[] Slots = new ToastSlot[MaxVisible];
         public readonly ToastSlot[] RenderCopy = new ToastSlot[MaxVisible];
+        public readonly DrawnHit[] Hits = new DrawnHit[MaxVisible];
         public int Count;
         public int RenderCount;
+        public int HitCount;
+        public long NextId;
+        public long HoverId;
         public long LastRenderTick;
         public volatile bool HasActive;
         public Func<long> Clock = Stopwatch.GetTimestamp;
@@ -81,9 +92,15 @@ internal static class HudToast
     {
         lock (_s.Gate)
         {
-            for (int i = 0; i < MaxVisible; i++) _s.Slots[i] = default;
+            for (int i = 0; i < MaxVisible; i++)
+            {
+                _s.Slots[i] = default;
+                _s.Hits[i] = default;
+            }
             _s.Count = 0;
             _s.RenderCount = 0;
+            _s.HitCount = 0;
+            _s.HoverId = 0;
             _s.LastRenderTick = 0;
             _s.HasActive = false;
         }
@@ -131,6 +148,7 @@ internal static class HudToast
             _s.Slots[_s.Count++] = new ToastSlot
             {
                 Active = true,
+                Id = ++_s.NextId,
                 Title = title,
                 Detail = cleanDetail,
                 CountBadge = "",
@@ -142,6 +160,72 @@ internal static class HudToast
             };
             _s.HasActive = true;
         }
+    }
+
+    internal static bool Contains(float mx, float my)
+    {
+        if (!_s.HasActive) return false;
+        lock (_s.Gate)
+            return HitIndexLocked(mx, my) >= 0;
+    }
+
+    internal static bool HoverAt(float mx, float my)
+    {
+        if (!_s.HasActive)
+        {
+            _s.HoverId = 0;
+            return false;
+        }
+        lock (_s.Gate)
+        {
+            int hit = HitIndexLocked(mx, my);
+            long id = hit >= 0 ? _s.Hits[hit].Id : 0;
+            _s.HoverId = id;
+            return id != 0;
+        }
+    }
+
+    internal static bool DismissAt(float mx, float my)
+    {
+        if (!_s.HasActive) return false;
+        lock (_s.Gate)
+        {
+            int hit = HitIndexLocked(mx, my);
+            if (hit < 0) return false;
+            long id = _s.Hits[hit].Id;
+
+            int write = 0;
+            for (int i = 0; i < _s.Count; i++)
+            {
+                if (_s.Slots[i].Id != id)
+                {
+                    if (write != i) _s.Slots[write] = _s.Slots[i];
+                    write++;
+                }
+            }
+            for (int i = write; i < _s.Count; i++) _s.Slots[i] = default;
+            _s.Count = write;
+            _s.HasActive = write > 0;
+
+            for (int i = hit + 1; i < _s.HitCount; i++)
+                _s.Hits[i - 1] = _s.Hits[i];
+            if (_s.HitCount > 0)
+                _s.Hits[--_s.HitCount] = default;
+
+            if (_s.HoverId == id) _s.HoverId = 0;
+            return true;
+        }
+    }
+
+    private static int HitIndexLocked(float mx, float my)
+    {
+        for (int i = 0; i < _s.HitCount; i++)
+        {
+            ref readonly DrawnHit h = ref _s.Hits[i];
+            if (mx >= h.X0 && mx < h.X1 && my >= h.Y0 && my < h.Y1)
+                return i;
+        }
+        return -1;
     }
 
     private static void PruneExpiredLocked(long now)
@@ -158,6 +242,11 @@ internal static class HudToast
         for (int i = write; i < _s.Count; i++) _s.Slots[i] = default;
         _s.Count = write;
         _s.HasActive = write > 0;
+        if (write == 0)
+        {
+            _s.HitCount = 0;
+            _s.HoverId = 0;
+        }
     }
 
     /// <summary>Emit visible toast cards into <paramref name="b"/> at bottom-right of <paramref name="vpW"/>x<paramref name="vpH"/>, stacking upward. Zero allocations.</summary>
@@ -178,6 +267,8 @@ internal static class HudToast
         float smallLh = small.LineHeight > 0f ? small.LineHeight : em * 0.8f;
 
         int n;
+        long hoverId;
+        float targetRight = vpW - margin;
         lock (_s.Gate)
         {
             PruneExpiredLocked(now);
@@ -186,6 +277,8 @@ internal static class HudToast
             {
                 _s.LastRenderTick = now;
                 _s.RenderCount = 0;
+                _s.HitCount = 0;
+                _s.HoverId = 0;
                 return;
             }
 
@@ -195,6 +288,7 @@ internal static class HudToast
 
             float bottomCursor = vpH - margin;
             int renderIdx = 0;
+            int hitIdx = 0;
             for (int i = n - 1; i >= 0; i--)
             {
                 ref ToastSlot slot = ref _s.Slots[i];
@@ -211,13 +305,29 @@ internal static class HudToast
                     slot.DisplayY += (targetY - slot.DisplayY) * smooth;
                 }
 
+                double ageSec = Math.Max(0.0, (now - slot.CreatedAt) / (double)freq);
+                double remainSec = Math.Max(0.0, (slot.ExpiresAt - now) / (double)freq);
+                float slideT = SlideInSec > 0f ? Math.Clamp((float)(ageSec / SlideInSec), 0f, 1f) : 1f;
+                float inv = 1f - slideT;
+                float eased = 1f - inv * inv * inv;
+                float fadeOut = FadeOutSec > 0f ? Math.Clamp((float)(remainSec / FadeOutSec), 0f, 1f) : 1f;
+                float alpha = eased * fadeOut;
+                float hy0 = MathF.Round(slot.DisplayY);
+                if (alpha > 0.01f && hy0 >= margin)
+                {
+                    float slideOffset = (1f - eased) * (cardW + margin);
+                    float hx1 = targetRight + slideOffset;
+                    _s.Hits[hitIdx++] = new DrawnHit { X0 = hx1 - cardW, Y0 = hy0, X1 = hx1, Y1 = hy0 + cardH, Id = slot.Id };
+                }
+
                 _s.RenderCopy[renderIdx++] = slot;
                 bottomCursor = targetY - gap;
             }
             _s.RenderCount = renderIdx;
+            _s.HitCount = hitIdx;
+            hoverId = _s.HoverId;
         }
 
-        float targetRight = vpW - margin;
         for (int i = 0; i < _s.RenderCount; i++)
         {
             ref readonly ToastSlot slot = ref _s.RenderCopy[i];
@@ -242,10 +352,11 @@ internal static class HudToast
             float y1 = y0 + cardH;
             if (y0 < margin) continue;
 
+            bool hovered = slot.Id != 0 && slot.Id == hoverId;
             uint accentRgb = AccentFor(slot.Kind);
             PanelChrome.Fill(b, x0, y0, x1, y1, PanelChrome.PanelBg, 0.92f * alpha);
             PanelChrome.Fill(b, x0, y0, x0 + stripeW, y1, accentRgb, 0.95f * alpha);
-            PanelChrome.Outline(b, x0, y0, x1, y1, PanelChrome.Border, 0.85f * alpha);
+            PanelChrome.Outline(b, x0, y0, x1, y1, hovered ? accentRgb : PanelChrome.Border, (hovered ? 0.95f : 0.85f) * alpha);
 
             float progress = Math.Clamp((float)(remainSec / totalSec), 0f, 1f);
             float barRight = x0 + stripeW + (cardW - stripeW) * progress;
@@ -257,11 +368,19 @@ internal static class HudToast
             float textRight = x1 - padX;
             float titleClip = textRight;
 
+            if (hovered)
+            {
+                float closeW = UiText.Measure(small, "×");
+                float cx = textRight - closeW;
+                UiText.Draw(b, small, "×", cx, y0 + padY + small.Ascent, PanelChrome.Hi, textRight, alpha);
+                titleClip = cx - 0.35f * em;
+            }
+
             if (slot.Count > 1 && !string.IsNullOrEmpty(slot.CountBadge))
             {
                 float badgePad = 0.35f * em;
                 float bw = UiText.Measure(small, slot.CountBadge) + badgePad * 2f;
-                float bx1 = textRight;
+                float bx1 = titleClip;
                 float bx0 = bx1 - bw;
                 float by0 = y0 + padY;
                 float by1 = by0 + smallLh + 0.14f * em;

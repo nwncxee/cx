@@ -52,6 +52,7 @@ public sealed unsafe class WorkshopService : IExtenderService
         public int Epoch = -1, IconEpoch = -1;
         public GlyphAtlas? BodyFace, SmallFace, IconFace;
         public long IconLastTick;
+        public int ToastPressedBtn;
         public int LastShaderReloadGen;
         public bool WasInModule, WasAtMenu;
         public readonly byte[] HotReloadScratch = new byte[128 * 1024];
@@ -486,8 +487,10 @@ public sealed unsafe class WorkshopService : IExtenderService
     {
         Layer = UiLayer.Popup,
         Focusable = false,
-        CapturesPointer = false,
-        HitTestOverride = static (_, _) => false,
+        CapturesPointer = true,
+        HitTestOverride = static (px, py) => HudToast.Contains(px, py),
+        OnMouseButton = OnToastButton,
+        OnMouseMotion = OnToastMotion,
         DrawContent = DrawToasts,
     };
 
@@ -509,6 +512,31 @@ public sealed unsafe class WorkshopService : IExtenderService
     private static bool OnModsIconMotion(int x, int y)
     {
         _s.ModsIcon.Hovered = UiHostService.GearVisible && _s.ModsIcon.Contains(x, y);
+        return false;
+    }
+
+    private static bool OnToastButton(bool down, int button, int x, int y)
+    {
+        if (!down)
+        {
+            if (_s.ToastPressedBtn != 0 && button == _s.ToastPressedBtn)
+            {
+                _s.ToastPressedBtn = 0;
+                return true;
+            }
+            return false;
+        }
+        if ((button == 1 || button == 3) && HudToast.DismissAt(x, y))
+        {
+            _s.ToastPressedBtn = button;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool OnToastMotion(int x, int y)
+    {
+        HudToast.HoverAt(x, y);
         return false;
     }
 
@@ -585,6 +613,7 @@ public sealed unsafe class WorkshopService : IExtenderService
         else
             _s.Win.Relayout();
         UiHost.BringToFront(w);
+        if (_s.ToastWin != null) UiHost.BringToFront(_s.ToastWin);
         SyncRect(w);
         SyncKeyboard(w);
     }
@@ -1051,6 +1080,12 @@ public sealed unsafe class WorkshopService : IExtenderService
             check.Expect(minX >= 1280f * 0.5f && maxX <= 1280f - 16f
                          && minY >= 720f * 0.4f && maxY >= 720f - 20f && maxY <= 720f - 16f,
                 $"HudToast.Emit anchors bottom-right stacking upward (x=[{minX:F1},{maxX:F1}], y=[{minY:F1},{maxY:F1}])");
+
+            float hitX = maxX - 20f, hitY = maxY - 12f;
+            check.Expect(HudToast.Contains(hitX, hitY) && !HudToast.Contains(10f, 10f),
+                "HudToast hit-test matches drawn card bounds");
+            check.Expect(HudToast.HoverAt(hitX, hitY), "HudToast.HoverAt highlights hovered toast card");
+
             long tBefore = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++)
             {
@@ -1059,6 +1094,13 @@ public sealed unsafe class WorkshopService : IExtenderService
             }
             long tAlloc = GC.GetAllocatedBytesForCurrentThread() - tBefore;
             check.Expect(tAlloc == 0, $"100 consecutive HudToast.Emit frames allocate 0 bytes ({tAlloc})");
+
+            check.Expect(HudToast.DismissAt(hitX, hitY)
+                         && HudToast.ActiveCount == HudToast.MaxVisible - 1
+                         && !HudToast.Contains(hitX, hitY),
+                "clicking a toast dismisses only that card immediately");
+            check.Expect(!HudToast.DismissAt(10f, 10f) && HudToast.ActiveCount == HudToast.MaxVisible - 1,
+                "clicking outside toast cards does not dismiss anything");
 
             fakeNow += Stopwatch.Frequency * 10L;
             check.Expect(HudToast.ActiveCount == 0 && !HudToast.HasActive, "toasts expire after lifetime elapses");
