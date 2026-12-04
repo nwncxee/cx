@@ -10,7 +10,8 @@ public sealed partial class WorkshopWindow
     private const uint SdlKeyDown = 0x40000051, SdlKeyUp = 0x40000052, SdlKeyKpEnter = 0x40000058; // not-an-offset: SDL keycode
     private const int SdlKmodCtrl = 0x00C0, SdlKmodAlt = 0x0300; // not-an-offset: SDL modifier bitmasks
 
-    public bool Contains(float mx, float my) => Open && mx >= X && mx < X + W && my >= Y && my < Y + H;
+    public bool Contains(float mx, float my)
+        => Open && ((mx >= X && mx < X + W && my >= Y && my < Y + H) || ProfileDrop.Contains(mx, my));
 
     private static bool In(float mx, float my, float x0, float x1, float y0, float y1)
         => mx >= x0 && mx < x1 && my >= y0 && my < y1;
@@ -165,7 +166,7 @@ public sealed partial class WorkshopWindow
 
         float cursor = X + Pad;
         float gap = 0.25f * Em;
-        float w0 = Math.Clamp((Small != null ? UiText.Measure(Small, _profileBtnLabel) : 8f * Em) + 1.1f * Em, 7.5f * Em, 11.5f * Em);
+        float w0 = Math.Clamp((Small != null ? UiText.Measure(Small, _profileBtnLabel) : 8f * Em) + 2.0f * Em, 8.2f * Em, 12.2f * Em);
         float w1 = 3.5f * Em;
         float w2 = 2.7f * Em;
         float w3 = 4.0f * Em;
@@ -412,6 +413,22 @@ public sealed partial class WorkshopWindow
         _lastMy = my;
         Tip.Cut();
 
+        if (ProfileDrop.Open)
+        {
+            ProfileDrop.MouseDown(mx, my, out int picked);
+            if (picked >= 0 && picked < ProfileDrop.Choices.Length)
+            {
+                string chosen = ProfileDrop.Choices[picked];
+                if (!string.Equals(chosen, _snap.ActiveProfile, StringComparison.Ordinal))
+                {
+                    OnSelectProfile?.Invoke(chosen);
+                    Relayout();
+                }
+            }
+            _pressed = true;
+            return true;
+        }
+
         if (!Contains(mx, my))
         {
             Close();
@@ -597,13 +614,17 @@ public sealed partial class WorkshopWindow
             {
                 case 0:
                     if (_creatingProfile) return true;
-                    if (_snap.Profiles.Length > 1)
+                    string[] choices = _snap.Profiles.Length > 0 ? _snap.Profiles : DefaultProfileChoices;
+                    int cur = Array.IndexOf(choices, _snap.ActiveProfile);
+                    if (cur < 0) cur = 0;
+                    float dropW = x1 - x0;
+                    if (Small != null)
                     {
-                        int cur = Array.IndexOf(_snap.Profiles, _snap.ActiveProfile);
-                        string next = _snap.Profiles[(cur + 1) % _snap.Profiles.Length];
-                        OnSelectProfile?.Invoke(next);
-                        Relayout();
+                        for (int i = 0; i < choices.Length; i++)
+                            dropW = MathF.Max(dropW, UiText.Measure(Small, choices[i]) + 1.8f * Em);
                     }
+                    dropW = Math.Clamp(dropW, x1 - x0, MathF.Max(x1 - x0, MathF.Min(18f * Em, X + W - Pad - x0)));
+                    ProfileDrop.OpenAt(choices, cur, null, x0, y0, y1, dropW, 1.55f * Em, VpH - Pad);
                     return true;
                 case 1:
                     if (_creatingProfile)
@@ -619,6 +640,7 @@ public sealed partial class WorkshopWindow
                     }
                     else
                     {
+                        ProfileDrop.Close();
                         _creatingProfile = true;
                         _newProfileName = "";
                         _renaming = false;
@@ -1077,6 +1099,12 @@ public sealed partial class WorkshopWindow
         _lastMy = my;
         if (!Open) return false;
 
+        if (ProfileDrop.Open)
+        {
+            ProfileDrop.MouseMove(mx, my);
+            return true;
+        }
+
         if (_moving)
         {
             X = Window.ClampAxis(mx - _mgx, W, VpW);
@@ -1130,7 +1158,8 @@ public sealed partial class WorkshopWindow
 
     public bool MouseUp()
     {
-        bool consumed = _pressed;
+        bool dropUp = ProfileDrop.MouseUp();
+        bool consumed = _pressed || dropUp;
         _pressed = false;
         _moving = false;
         InactiveCol.MouseUp();
@@ -1204,6 +1233,7 @@ public sealed partial class WorkshopWindow
     public bool MouseWheel(int dy)
     {
         if (!Open) return false;
+        if (ProfileDrop.Open) return ProfileDrop.MouseWheel(dy);
         float step = WheelEm * Em;
         if (View == ManagerView.ModManager)
         {
@@ -1222,6 +1252,11 @@ public sealed partial class WorkshopWindow
     public bool KeyDown(uint sdlKey, int sdlMods = 0)
     {
         if (!Open) return false;
+        if (ProfileDrop.Open)
+        {
+            if (sdlKey == SdlKeyEscape) ProfileDrop.Close();
+            return true;
+        }
         bool alt = (sdlMods & SdlKmodAlt) != 0;
         bool ctrl = (sdlMods & SdlKmodCtrl) != 0;
 

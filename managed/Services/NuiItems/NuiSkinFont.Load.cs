@@ -34,6 +34,8 @@ internal static unsafe class NuiSkinFontLoad
     internal static float Spacing => _s.Spacing;
     /// <summary>Whether the skin draws its default font on whole pixels, once <see cref="Ensure"/> has read it.</summary>
     internal static bool Snap => _s.Snap;
+    /// <summary>Clear the one-shot latch so the next <see cref="Ensure"/> re-reads <c>nui_skin.tml</c> and its font.</summary>
+    internal static void Reset() => _s.Tried = false;
 
     /// <summary>The skin's default font size in px at UI scale 1, with the font declared under <see cref="FaceName"/>; 0 when
     /// either could not be read, which <paramref name="log"/> says once.</summary>

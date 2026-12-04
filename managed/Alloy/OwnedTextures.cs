@@ -364,13 +364,21 @@ internal static unsafe partial class OwnedTextures
     /// <summary>Adopt a freshly uploaded texture as the resource behind <paramref name="key"/>, retiring
     /// whatever held that key before. Split out from <see cref="Adopt"/>, whose other half is GL, so
     /// <see cref="SelfCheck"/> can assert the table mutation rather than a copy of it.</summary>
-    private static void Replace(ulong key, int etid, uint owned, long bytes)
+    private static void Replace(ulong key, int etid, uint owned, long bytes, bool preserveIdle = false)
     {
         uint gen = 0; int idle = 0;
         if (_res.TryGetValue(key, out Entry old))
         {
-            gen = old.Gen + 1; idle = old.Idle;
-            if (idle != 0) _idleBytes += bytes - old.Bytes;
+            gen = old.Gen + 1;
+            if (preserveIdle)
+            {
+                idle = old.Idle;
+                if (idle != 0) _idleBytes += bytes - old.Bytes;
+            }
+            else if (old.Idle != 0)
+            {
+                _idleBytes -= old.Bytes;
+            }
             Discard(old);
             _reuploads++;
             AlloyRenderer.NoteOwnedNameSwapped(old.Owned, owned);   // #386: records take the new name in place, no re-stage

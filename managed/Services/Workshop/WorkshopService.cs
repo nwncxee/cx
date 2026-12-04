@@ -13,6 +13,7 @@ using CX.Alloy.Seam;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
+using CX.Services.NuiItems;
 using CX.Ui;
 
 namespace CX.Services.Workshop;
@@ -28,7 +29,7 @@ public sealed unsafe class WorkshopService : IExtenderService
 {
     private const string FaceOwner = "workshop";
     private const int MaxHotReloadChunks = 64;
-    private const int MaxEngineTexResetsPerBatch = 1024;
+    private const int RefreshAllEngineTexThreshold = 256;
 
     private sealed class WorkshopState
     {
@@ -467,7 +468,7 @@ public sealed unsafe class WorkshopService : IExtenderService
             OnText = payload => OnText(payload),
             HitTestOverride = (px, py) => _s.Win.Open && Visible && _s.Win.Contains(px, py),
             EscArea = () => _s.Win.Open && Visible ? (_s.Win.X, _s.Win.Y, _s.Win.W, _s.Win.H) : null,
-            PopupOpen = () => _s.Win.Open && Visible && (_s.Win.Dragging || _s.Win.Tip.Alpha > 0f),
+            PopupOpen = () => _s.Win.Open && Visible && (_s.Win.Dragging || _s.Win.ProfileDrop.Open || _s.Win.Tip.Alpha > 0f),
         };
         return w;
     }
@@ -731,6 +732,10 @@ public sealed unsafe class WorkshopService : IExtenderService
             {
                 case "dds":
                 case "tga":
+                case "png":
+                case "ktx":
+                case "jpg":
+                case "4pc":
                 case "plt":
                 case "txi":
                 case "bmp":
@@ -754,6 +759,7 @@ public sealed unsafe class WorkshopService : IExtenderService
                 case "ttf":
                 case "otf":
                 case "fnt":
+                case "tml":
                     needFont = true;
                     break;
                 case "2da":
@@ -790,14 +796,33 @@ public sealed unsafe class WorkshopService : IExtenderService
         if (_s.ReloadMtr.Count > 0)
             TexRegistry.QueueResetMany(_s.ReloadMtr);
 
+        if (fullRefresh || anyArchive)
+            OwnedTextures.InvalidateWarmAll();
+        else if (_s.ReloadTex.Count > 0)
+            OwnedTextures.InvalidateWarm(_s.ReloadTex);
+
         if (_s.ReloadTex.Count > 0)
-        {
             TexRegistry.QueueResetMany(_s.ReloadTex);
+
+        bool needEngineRefreshAll = (fullRefresh || anyArchive || _s.ReloadTex.Count > RefreshAllEngineTexThreshold)
+            && !TexStream.InTransition && EngineFn.AurTextureRefreshAll != null;
+        if (needEngineRefreshAll)
+        {
+            EngineFn.AurTextureRefreshAll();
+        }
+        else if (_s.ReloadTex.Count > 0)
+        {
             int engReset = 0;
             foreach (string tex in _s.ReloadTex)
             {
-                if (++engReset > MaxEngineTexResetsPerBatch) break;
+                if (++engReset > RefreshAllEngineTexThreshold) break;
                 TexStream.ResetEngineTexture(tex);
+            }
+            if (_s.ReloadTex.Count > RefreshAllEngineTexThreshold)
+            {
+                foreach (string uiTex in NativeChrome.Resrefs)
+                    if (_s.ReloadTex.Contains(uiTex))
+                        TexStream.ResetEngineTexture(uiTex);
             }
         }
 
@@ -815,7 +840,12 @@ public sealed unsafe class WorkshopService : IExtenderService
             : 0;
 
         if (needFont)
+        {
             TextAtlas.ContentEdge();
+            NuiSkinFontLoad.Reset();
+            FontContent.Invalidate();
+            TextFontBake.RequestRefresh();
+        }
         if (need2da && !GameGate.InModule && EngineFn.RulesReloadAll != null)
         {
             IntPtr slot = Native.Sym(SymbolMap.Rules);
@@ -826,7 +856,7 @@ public sealed unsafe class WorkshopService : IExtenderService
 
         _s.Log?.Info($"WorkshopService: hot-reload dispatched {_s.ReloadBatch.Count} item(s) "
                    + $"(tex={_s.ReloadTex.Count}, mtr={_s.ReloadMtr.Count}, shd={_s.ReloadShd.Count}, "
-                   + $"mdl={_s.ReloadMdl.Count}, swapped={modelsSwapped}, full={fullRefresh})");
+                   + $"mdl={_s.ReloadMdl.Count}, swapped={modelsSwapped}, full={fullRefresh}, engAll={needEngineRefreshAll})");
 
         if (WorkshopKnobs.DevReloadToast.V)
         {
@@ -1297,6 +1327,7 @@ public sealed unsafe class WorkshopService : IExtenderService
         int autoSortCount = 0;
         bool devMasterSet = false;
         string manifestCreatedUid = "";
+        string selectedProfile = "";
         string importedCode = "";
         byte addedLinkTier = 255;
         string addedLinkPath = "";
@@ -1329,6 +1360,7 @@ public sealed unsafe class WorkshopService : IExtenderService
             OnAutoSortTier = _ => autoSortCount++,
             OnSetDevMasterOff = off => devMasterSet = off,
             OnCreateManifest = uid => manifestCreatedUid = uid,
+            OnSelectProfile = name => selectedProfile = name,
             OnExportProfile = () => "CXMODS1;v1",
             OnImportProfile = code => { importedCode = code; return true; },
             OnReadClipboard = () => win.View == WorkshopWindow.ManagerView.DevHotReload ? "/tmp/extra_dev" : "CXMODS1;clip",
@@ -1683,6 +1715,40 @@ public sealed unsafe class WorkshopService : IExtenderService
         win.TextInput("Verdant");
         check.Expect(win.ActiveRows.Count == 1 && win.ActiveRows[0].Uid == "ws:1001", "Search text input filters rows");
         win.KeyDown(0x1B, 0); // clear search focus
+
+        // Profile dropdown: opens menu, hovers & picks profile, 0-alloc Emit while open, Escape & outside click dismiss dropdown before modal.
+        win.ProfileBtnRect(0, out float pbx0, out float pbx1, out float pby0, out float pby1);
+        win.MouseDown((pbx0 + pbx1) * 0.5f, (pby0 + pby1) * 0.5f); win.MouseUp();
+        check.Expect(win.ProfileDrop.Open && win.Contains(win.ProfileDrop.X + 5f, win.ProfileDrop.Y + 5f),
+            "clicking profile box opens ProfileDrop within modal hit-test");
+        float dropRow1X = win.ProfileDrop.X + 10f;
+        float dropRow1Y = win.ProfileDrop.ItemTop(1) + win.ProfileDrop.ItemH * 0.5f;
+        win.MouseMove(dropRow1X, dropRow1Y);
+        check.Expect(win.ProfileDrop.Hover == 1, "hovering row 1 highlights dev-bench in ProfileDrop");
+        win.MouseDown(dropRow1X, dropRow1Y); win.MouseUp();
+        check.Expect(!win.ProfileDrop.Open && selectedProfile == "dev-bench",
+            $"clicking row 1 selects dev-bench and closes ProfileDrop (selected={selectedProfile})");
+
+        win.MouseDown((pbx0 + pbx1) * 0.5f, (pby0 + pby1) * 0.5f); win.MouseUp();
+        check.Expect(win.ProfileDrop.Open, "clicking profile box re-opens ProfileDrop");
+        vb.Reset(body.SolidU, body.SolidV);
+        win.Emit(vb);
+        check.Expect(vb.VertexCount > 0, "Emit with ProfileDrop open produces vertices");
+        long dropBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            vb.Reset(body.SolidU, body.SolidV);
+            win.Emit(vb);
+        }
+        long dropAllocDelta = GC.GetAllocatedBytesForCurrentThread() - dropBeforeAlloc;
+        check.Expect(dropAllocDelta == 0, $"100 consecutive Emit frames with ProfileDrop open allocate nothing ({dropAllocDelta} bytes)");
+        win.KeyDown(0x1B, 0);
+        check.Expect(!win.ProfileDrop.Open && win.Open, "Escape closes ProfileDrop without closing modal");
+
+        win.MouseDown((pbx0 + pbx1) * 0.5f, (pby0 + pby1) * 0.5f); win.MouseUp();
+        check.Expect(win.ProfileDrop.Open, "ProfileDrop opens again before outside-click test");
+        win.MouseDown(win.X + 5f, win.Y + win.H + 30f); win.MouseUp();
+        check.Expect(!win.ProfileDrop.Open && win.Open, "first outside click closes ProfileDrop without closing modal");
 
         // Click outside modal closes it.
         check.Expect(win.MouseDown(win.X + 5f, win.Y + win.H + 30f) && !win.Open, "click-off closes modal");

@@ -1522,6 +1522,14 @@ pub fn is_known_nwn_resource_ext(ext_lower: &str) -> bool {
     )
 }
 
+/// True for resource extensions valid inside mod content buckets (`override/`, `development/`, etc.).
+/// Extends [`is_known_nwn_resource_ext`] with UI/image/shader/font formats whose loose thumbnails are still
+/// ignored at the package root (`png`, `bmp`, `jpg`, `4pc`, `tml`, `glsl`, `otf`).
+pub fn is_bucket_nwn_resource_ext(ext_lower: &str) -> bool {
+    is_known_nwn_resource_ext(ext_lower)
+        || matches!(ext_lower, "png" | "bmp" | "jpg" | "4pc" | "tml" | "glsl" | "otf")
+}
+
 /// True when a file sitting directly in a Workshop mod root is an actual NWN game asset
 /// (and therefore misplaced outside `override/`, `portraits/`, etc.).
 pub fn is_misplaced_root_nwn_file(filename: &str) -> bool {
@@ -4945,5 +4953,19 @@ mod tests {
         assert!(!reset_tier_order(&mut cfg, ModTier::Override));
         assert!(remove_separator(&mut cfg, ModTier::Override, &s1));
         assert!(!cfg.active_profile_ref().unwrap().separators.contains_key(&s1));
+    }
+
+    #[test]
+    fn bucket_ext_accepts_ui_and_shader_formats_while_root_filter_ignores_thumbnails() {
+        for ext in ["png", "tml", "ktx", "4pc", "bmp", "jpg", "glsl", "otf"] {
+            assert!(
+                is_bucket_nwn_resource_ext(ext),
+                "expected bucket extension filter to accept .{ext}"
+            );
+        }
+        assert!(!is_misplaced_root_nwn_file("preview.png"));
+        assert!(!is_misplaced_root_nwn_file("thumb.jpg"));
+        assert!(!is_misplaced_root_nwn_file("splash.bmp"));
+        assert!(is_misplaced_root_nwn_file("nui_windowh.tga"));
     }
 }

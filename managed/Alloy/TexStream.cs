@@ -64,11 +64,12 @@ internal static unsafe class TexStream
     /// <summary>Reset an engine-held texture directly via <c>AurResetTexture</c> without re-entering our hook. Game thread.</summary>
     internal static void ResetEngineTexture(string resref)
     {
-        if (_reset.Orig == null || string.IsNullOrEmpty(resref) || resref.Length > ShaderResource.ResRefBytes) return;
+        AurResetTextureFn fn = _reset.Orig != null ? _reset.Orig : EngineFn.AurResetTexture;
+        if (fn == null || string.IsNullOrEmpty(resref) || resref.Length > ShaderResource.ResRefBytes) return;
         byte* buf = stackalloc byte[ShaderResource.ResRefBytes + 1];
         for (int i = 0; i < resref.Length; i++) buf[i] = (byte)resref[i];
         buf[resref.Length] = 0;
-        _reset.Orig(buf);
+        fn(buf);
     }
 
     internal static void Install(ExtenderLog log, HookService hooks)

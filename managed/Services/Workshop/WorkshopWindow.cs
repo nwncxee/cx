@@ -201,7 +201,10 @@ public sealed partial class WorkshopWindow
     public readonly ScrollColumn ActiveCol = new();
     public readonly ScrollColumn InspectorCol = new();
     public readonly ScrollColumn FullCol = new();
+    public readonly Dropdown ProfileDrop = new();
     public readonly Tooltip Tip = new();
+
+    private static readonly string[] DefaultProfileChoices = { "default" };
 
     private readonly Skin _chrome = NativeChrome.NewSkin();
 
@@ -375,6 +378,7 @@ public sealed partial class WorkshopWindow
         _searchFocused = false;
         _resetArmed = false;
         _copiedTag = "";
+        ProfileDrop.Close();
         Tip.Cut();
         InactiveCol.Reset();
         ActiveCol.Reset();
@@ -390,6 +394,7 @@ public sealed partial class WorkshopWindow
 
     public void Rebase(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
+        ProfileDrop.Close();
         Measure(vpW, vpH, em, body, small);
         X = Window.ClampAxis(X, W, vpW);
         Y = Window.ClampAxis(Y, H, vpH);
@@ -443,6 +448,7 @@ public sealed partial class WorkshopWindow
         _settingsResetArmed = false;
         _searchFocused = false;
         _resetArmed = false;
+        ProfileDrop.Close();
         Tip.Cut();
         InactiveCol.MouseUp();
         ActiveCol.MouseUp();
@@ -464,6 +470,7 @@ public sealed partial class WorkshopWindow
             _settingsPathInput = WorkshopKnobs.UiPath();
         _dragging = false;
         _pressModUid = "";
+        ProfileDrop.Close();
         Tip.Cut();
         Place();
         Relayout();
@@ -477,6 +484,7 @@ public sealed partial class WorkshopWindow
         _creatingSep = false;
         _dragging = false;
         _pressModUid = "";
+        ProfileDrop.Close();
         InactiveCol.Offset = 0f;
         ActiveCol.Offset = 0f;
         Relayout();
@@ -539,6 +547,7 @@ public sealed partial class WorkshopWindow
         ActiveCol.Native = nat; ActiveCol.Scale = sc;
         InspectorCol.Native = nat; InspectorCol.Scale = sc;
         FullCol.Native = nat; FullCol.Scale = sc;
+        ProfileDrop.List.Native = nat; ProfileDrop.List.Scale = sc;
     }
 
     public void Relayout()

@@ -180,7 +180,7 @@ internal static unsafe partial class OwnedTextures
             }
             return;
         }
-        Replace(job.Key, job.Etid, dst, job.Compressed);
+        Replace(job.Key, job.Etid, dst, job.Compressed, preserveIdle: true);
         if (job.Chained) _borrow.CutoutChains++;
         if (scanned) _stats[dst] = st; else _stats.Remove(dst);
         FrameZones.Count(FrameZones.Ev.Transcode);

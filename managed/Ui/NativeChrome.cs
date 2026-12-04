@@ -39,6 +39,13 @@ public static class NativeChrome
         new("slider", "nui_slider"),
     };
 
+    /// <summary>The distinct skin resrefs referenced by <see cref="Common"/>.</summary>
+    public static readonly string[] Resrefs =
+    {
+        "nui_windowh", "nui_header", "nui_button_n", "nui_button_h", "nui_button_a", "nui_button_ah",
+        "nui_close", "nui_windowv", "nui_scrollv", "nui_cnt_up", "nui_cnt_down", "nui_slider",
+    };
+
     /// <summary>A skin of the common parts, indices <see cref="Frame"/>..<see cref="Down"/>, then
     /// <paramref name="extra"/> from <see cref="Count"/>.</summary>
     public static Skin NewSkin(params SkinPart[] extra)

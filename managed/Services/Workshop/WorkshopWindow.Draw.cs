@@ -79,6 +79,9 @@ public sealed partial class WorkshopWindow
             DrawText(b, Small, _dragTitle, gx0 + 0.6f * Em, gy0 + (gh - SmallLh) * 0.5f + Small.Ascent, Role.Hi, gx0 + gw - 0.4f * Em);
         }
 
+        if (Small != null && ProfileDrop.Open)
+            ProfileDrop.Draw(b, Small, Small.Ascent, Rgba(Role.ListBg), Rgba(Role.Selected), Theme.Rgb(Role.Tx), skin);
+
         if (Small != null && Tip.Alpha > 0f && !string.IsNullOrEmpty(Tip.Text))
             Tip.Draw(b, Small, Small.Ascent, Rgba(Role.ListBg), Theme.Rgb(Role.Tx), VpW, VpH, skin);
     }
@@ -262,7 +265,20 @@ public sealed partial class WorkshopWindow
         }
         else
         {
-            DrawButtonBox(b, skin, small, _profileBtnLabel, pb0, py0, pb1, py1, active: false, hot: false);
+            bool dart = DrawArt(skin, NativeChrome.Edit, pb0, py0, pb1, py1);
+            float pBase = py0 + (py1 - py0 - SmallLh) * 0.5f + small.Ascent;
+            Dropdown.DrawBox(
+                b,
+                small,
+                pb0,
+                py0,
+                pb1,
+                py1,
+                pBase,
+                _profileBtnLabel,
+                dart ? PanelChrome.C(Theme.Rgb(Role.Input), 0f) : Rgba(Role.Input),
+                Theme.Rgb(ProfileDrop.Open ? Role.Hi : Role.Tx));
+            if (!dart) Outline(b, pb0, py0, pb1, py1, ProfileDrop.Open ? Role.Accent2 : Role.Frame2);
         }
 
         ProfileBtnRect(1, out float nb0, out float nb1, out _, out _);

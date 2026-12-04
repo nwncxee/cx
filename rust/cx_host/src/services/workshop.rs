@@ -27,7 +27,7 @@ use cx_core::workshop::{
     activate_mod_uid_at, add_linked_folder, add_separator as core_add_separator,
     auto_sort_tier as core_auto_sort_tier, clean_steam_description, create_profile, dedup_key,
     delete_profile, derive_workshop_candidates, export_profile_code, format_mods_cfg,
-    import_profile_code, is_known_nwn_resource_ext, is_misplaced_root_nwn_file, is_separator_uid,
+    import_profile_code, is_bucket_nwn_resource_ext, is_misplaced_root_nwn_file, is_separator_uid,
     join_path, migrate_legacy_workshop_cfg, mod_uid_hash, move_mod_uid, move_mod_uid_to,
     parse_appworkshop_acf, parse_library_folders, parse_mod_alias, parse_mods_cfg,
     parse_steam_details_json, parse_workshop_cfg, remove_linked_folder,
@@ -892,7 +892,7 @@ fn scan_bucket_dir(
         let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ent.name) else {
             continue;
         };
-        if !is_known_nwn_resource_ext(&ext_lower) && ext_lower != "otf" {
+        if !is_bucket_nwn_resource_ext(&ext_lower) {
             continue;
         }
         let full = join_path(dir, &ent.name, is_win);
@@ -1006,7 +1006,7 @@ fn scan_package_folder(
                         misplaced_root_files = misplaced_root_files.saturating_add(1);
                     }
                 } else if let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&sub.name)
-                    && (is_known_nwn_resource_ext(&ext_lower) || ext_lower == "otf")
+                    && is_bucket_nwn_resource_ext(&ext_lower)
                     && !matches!(ext_lower.as_str(), "hak" | "erf" | "mod" | "nwm")
                 {
                     let had_uppercase = sub.name.bytes().any(|b| b.is_ascii_uppercase());
@@ -2634,7 +2634,7 @@ fn watch_walk_dir(
         let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ent.name) else {
             continue;
         };
-        if ext_to_restype(&ext_lower).is_none() && ext_lower != "otf" {
+        if ext_to_restype(&ext_lower).is_none() && !is_bucket_nwn_resource_ext(&ext_lower) {
             continue;
         }
         let full = join_path(dir, &ent.name, is_win);
@@ -2755,7 +2755,7 @@ fn build_dev_watch_snap(targets: &[WatchTarget]) -> BTreeMap<String, WatchDiskEn
                     if matches!(ext_lower.as_str(), "hak" | "erf" | "mod" | "nwm") {
                         continue;
                     }
-                    if ext_to_restype(&ext_lower).is_none() && ext_lower != "otf" {
+                    if ext_to_restype(&ext_lower).is_none() && !is_bucket_nwn_resource_ext(&ext_lower) {
                         continue;
                     }
                     let full = join_path(&tgt.dir, &ent.name, is_win);
@@ -3015,7 +3015,7 @@ pub fn poll_dev_watch() -> u8 {
                     if is_ignored_file_name(&ev.name, &tgt.extra_ignore) {
                         continue;
                     }
-                    if ext_to_restype(&ext_lower).is_none() && ext_lower != "otf" {
+                    if ext_to_restype(&ext_lower).is_none() && !is_bucket_nwn_resource_ext(&ext_lower) {
                         continue;
                     }
                     match ev.kind {
