@@ -9,7 +9,7 @@ namespace CX.Services.Chat.Core;
 
 /// <summary>
 /// The per-window chat state as key/value pairs: rect, toggles, input side, send channel, look (animation,
-/// outline, timestamps, background shape) and the ordered tab list, one <see cref="WindowConfig"/> per window. Window
+/// outline, timestamps, background opacity and shape) and the ordered tab list, one <see cref="WindowConfig"/> per window. Window
 /// keys use <c>w&lt;N&gt;.</c> prefixes, tab keys <c>w&lt;N&gt;.t&lt;M&gt;.</c>; the pairs live in the <c>chat</c>
 /// group's Hidden bag (<see cref="ChatKnobs.Windows"/>). Pure, so <see cref="SelfCheck"/> round-trips it off-device.
 /// </summary>
@@ -66,6 +66,7 @@ public sealed class ChatConfig
             if (w.TimeSource is int ts) Put(p + "tssrc", ts.ToString(ci));
             if (w.Align is int al) Put(p + "align", al.ToString(ci));
             if (w.BgMode is int bgm) Put(p + "bgmode", bgm.ToString(ci));
+            if (w.BgOpacity is float bgo) Put(p + "bgopacity", bgo.ToString(ci));
             if (w.BgAngle is float ba) Put(p + "bgangle", ba.ToString(ci));
             if (w.BgStart is float bs) Put(p + "bgstart", bs.ToString(ci));
             if (w.BgEnd is float be) Put(p + "bgend", be.ToString(ci));
@@ -154,6 +155,7 @@ public sealed class ChatConfig
             case "tssrc": if (int.TryParse(val, out int s)) w.TimeSource = s; break;
             case "align": if (int.TryParse(val, out int a)) w.Align = a; break;
             case "bgmode": if (int.TryParse(val, out int bgm) && bgm >= 0 && bgm <= 3) w.BgMode = bgm; break;
+            case "bgopacity": if (float.TryParse(val, ci, out float bgo) && float.IsFinite(bgo)) w.BgOpacity = bgo; break;
             case "bgangle": if (float.TryParse(val, ci, out float ba)) w.BgAngle = ba; break;
             case "bgstart": if (float.TryParse(val, ci, out float bs)) w.BgStart = bs; break;
             case "bgend": if (float.TryParse(val, ci, out float be)) w.BgEnd = be; break;
@@ -186,7 +188,7 @@ public sealed class ChatConfig
         w0.Outline = 2; w0.TimeFormat = (int)TsFormat.Hour12; w0.TimeSource = (int)TsSource.Game;
         w0.FontPx = 14; w0.Typeface = "DejaVu Serif";
         w0.Align = (int)TextAlign.Center;
-        w0.BgMode = (int)BgMode.Linear; w0.BgAngle = 45f; w0.BgEnd = 0.75f;
+        w0.BgMode = (int)BgMode.Linear; w0.BgOpacity = 1f; w0.BgAngle = 45f; w0.BgEnd = 0.75f;
         w0.AutoHideHeader = false;
         w0.Locked = true;
         w0.TellsHere = true;
@@ -205,7 +207,7 @@ public sealed class ChatConfig
         check.Expect(bw0.FontPx == 14 && bw0.Typeface == "DejaVu Serif", "per-window font round-trips");
         check.Expect(bw0.TimeFormat == (int)TsFormat.Hour12 && bw0.TimeSource == (int)TsSource.Game, "per-window ts round-trips");
         check.Expect(bw0.Align == (int)TextAlign.Center, "per-window align round-trips");
-        check.Expect(bw0.BgMode == (int)BgMode.Linear && bw0.BgAngle == 45f && bw0.BgEnd == 0.75f && bw0.BgStart == null, "per-window bgmode/angle/stops round-trip");
+        check.Expect(bw0.BgMode == (int)BgMode.Linear && bw0.BgOpacity == 1f && bw0.BgAngle == 45f && bw0.BgEnd == 0.75f && bw0.BgStart == null, "per-window bgmode/opacity/angle/stops round-trip");
         check.Expect(bw0.AutoHideHeader == false, "per-window autohide round-trips");
         check.Expect(bw0.Locked == true, "per-window locked round-trips");
         check.Expect(bw0.TellsHere == true, "per-window tellshere round-trips");
@@ -226,14 +228,23 @@ public sealed class ChatConfig
         check.Expect(b2.Windows[0].FontPx == null && b2.Windows[0].Typeface == null, "unset font stays null after round-trip");
         check.Expect(b2.Windows[0].Locked == null, "unset locked stays null after round-trip");
         check.Expect(b2.Windows[0].BgMode == null, "unset bgmode stays null after round-trip");
+        check.Expect(b2.Windows[0].BgOpacity == null, "unset bgopacity stays null after round-trip");
         check.Expect(b2.Windows[0].TellsHere == null, "unset tellshere stays null after round-trip");
 
         // ---- corrupt/blank values keep defaults ----
-        var g = Text("w0.toggles=\nw0.h=oops\nw0.x=\nw0.sendch=99\n");
+        var g = Text("w0.toggles=\nw0.h=oops\nw0.x=\nw0.sendch=99\nw0.bgopacity=oops\n");
         check.Expect(g.Windows.Count >= 1, "corrupt keys still create window slot");
         check.Expect(g.Windows[0].Toggles == (ChatToggle.Timestamp | ChatToggle.MessageBody | ChatToggle.Portrait), "bad toggles keeps default");
         check.Expect(g.Windows[0].H == 0f && g.Windows[0].X == 0f, "bad numeric keeps default (0)");
         check.Expect(g.Windows[0].SendChannel == 0, "out-of-range sendch keeps default");
+        check.Expect(g.Windows[0].BgOpacity == null, "bad bgopacity stays null");
+        check.Expect(Text("w0.bgopacity=NaN\n").Windows[0].BgOpacity == null && Text("w0.bgopacity=Infinity\n").Windows[0].BgOpacity == null,
+                     "non-finite bgopacity stays null");
+        var clampHi = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
+        Text("w0.bgopacity=1.5\n").Windows[0].ApplyTo(clampHi);
+        var clampLo = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
+        Text("w0.bgopacity=-0.2\n").Windows[0].ApplyTo(clampLo);
+        check.Expect(clampHi.BgOpacity == 1f && clampLo.BgOpacity == 0f, "out-of-range bgopacity clamps to [0, 1] on ApplyTo");
 
         // ---- unknown keys ignored (forward-compat); no bare legacy keys ----
         var u = Text("w0.t0.zork=1\nw3.x=10\nbogus=1\nw0.x=50\nx=7\nfont=24\n");

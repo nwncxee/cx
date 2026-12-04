@@ -86,7 +86,7 @@ public struct CascadeStyle
     public static CascadeStyle Current => new()
     {
         Bg = Rgba(Theme.Rgba(Role.ListBg, 0xfa)), Frame = Rgba(Theme.Rgba(Role.Tx2)), Hover = Rgba(Theme.Rgba(Role.Selected)),
-        TextRgb = Theme.Rgb(Role.Tx), TextAlpha = 1f, Alpha = 1f,
+        TextRgb = Theme.Rgb(Role.Tx), TextAlpha = Theme.AlphaF(Role.Tx), Alpha = 1f,
     };
 }
 

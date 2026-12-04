@@ -374,7 +374,7 @@ internal sealed partial class InventoryWindow
             InvItem it = Info(_dragOid);
             for (int i = 0; i < _slots.Length; i++)
                 if (_slots[i].On && (it.SlotMask & InventoryModel.Slots[i].Mask) != 0)
-                    Fill(over, Sx(_slots[i].X0), Sy(_slots[i].Y0), Sx(_slots[i].X1), Sy(_slots[i].Y1), it.Unusable ? UnusableTint : Ok, 0.22f);
+                    Fill(over, Sx(_slots[i].X0), Sy(_slots[i].Y0), Sx(_slots[i].X1), Sy(_slots[i].Y1), it.Unusable ? ChromeCol.Opaque(UnusableTint) : Ok, 0.22f);
             InvHit h = HitTest(_mx, _my);
             if (h.Kind == InvHitKind.LootCell) LootOver(lootOver, h);
             else if (h.Kind == InvHitKind.Cell)
@@ -386,7 +386,7 @@ internal sealed partial class InventoryWindow
             }
             else if (h.Kind == InvHitKind.Slot)
                 Outline(over, Sx(_slots[h.Index].X0), Sy(_slots[h.Index].Y0), Sx(_slots[h.Index].X1), Sy(_slots[h.Index].Y1),
-                        it.Unusable || Drop(h, true, describe: false) is { Kind: InvActKind.Refused } ? UnusableTint : Ok);
+                        it.Unusable || Drop(h, true, describe: false) is { Kind: InvActKind.Refused } ? ChromeCol.Opaque(UnusableTint) : Ok);
             return;
         }
         if (StoreDrag() is (uint oid, int sw, int sh) && sw > 0 && StoreCell(_mx, _my, oid, sw, sh, out int bx, out int by))
@@ -407,19 +407,19 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>The <paramref name="w"/>x<paramref name="h"/> cells from (<paramref name="x"/>, global <paramref name="y"/>) that
-    /// are in view and on that page, filled <paramref name="rgb"/>: where a dragged item lands.</summary>
-    private void FootprintFill(VertexBatch gridOver, int x, int y, int w, int h, uint rgb)
+    /// are in view and on that page, filled <paramref name="col"/>: where a dragged item lands.</summary>
+    private void FootprintFill(VertexBatch gridOver, int x, int y, int w, int h, ChromeCol col)
     {
         float s = S;
         for (int dy = 0; dy < h; dy++)
             for (int dx = 0; dx < w; dx++)
                 if (x + dx < InventoryModel.Cols && CellRect(x + dx, y + dy, out float cx0, out float cy0) && (y + dy) / InventoryModel.Rows == y / InventoryModel.Rows)
-                    Fill(gridOver, cx0 + 1f, cy0 + 1f, cx0 + Cell * s, cy0 + Cell * s, rgb, 0.35f);
+                    Fill(gridOver, cx0 + 1f, cy0 + 1f, cx0 + Cell * s, cy0 + Cell * s, col, 0.35f);
     }
 
     /// <summary>The item tooltip, into a batch of its own that the service draws in the popup band, over NUI and every window.</summary>
     public void DrawTip(VertexBatch b, GlyphAtlas small)
-        => _tip.Draw(b, small, small.Ascent, C(SubBg), _tipRgb == Nameplate.PlateLayout.Plain ? Tx : _tipRgb, Math.Max(X + W, LootShown ? LootX + LootW : 0f) + 400f * S, Y + H + 200f * S);
+        => _tip.Draw(b, small, small.Ascent, C(SubBg), _tipRgb == Nameplate.PlateLayout.Plain ? Tx : ChromeCol.Opaque(_tipRgb), Math.Max(X + W, LootShown ? LootX + LootW : 0f) + 400f * S, Y + H + 200f * S);
 
     /// <summary>The drag ghost: the dragged item's icon under the pointer, where the grabbed cell was.</summary>
     public bool DragIcon(out InvIcon icon)

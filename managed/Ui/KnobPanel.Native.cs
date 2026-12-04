@@ -51,10 +51,11 @@ public sealed partial class KnobPanel
     /// <summary>A nav column's ground and its right-hand divider. Under the art the ground is the frame's own black
     /// interior: a fill here would land over the column's scrollbar art, which flushes first. The divider sits where
     /// that bar is, so it is left out while one shows.</summary>
-    private static void ColumnBg(VertexBatch b, Skin? skin, ScrollColumn col, uint rgb)
+    private static void ColumnBg(VertexBatch b, Skin? skin, ScrollColumn col, ChromeCol bg, bool insetLeft = false)
     {
-        if (skin == null) Fill(b, col.X, col.Y, col.X + col.W, col.Y + col.H, rgb);
-        if (skin == null || !col.Overflows) Fill(b, col.X + col.W - 1f, col.Y, col.X + col.W, col.Y + col.H, ColBorder);
+        float x0 = col.X + (insetLeft ? 1f : 0f), x1 = col.X + col.W - 1f, y1 = col.Y + col.H - 1f;
+        if (skin == null && x1 > x0 && y1 > col.Y) Fill(b, x0, col.Y, x1, y1, bg);
+        if (col.W > 0f && (skin == null || !col.Overflows)) Fill(b, col.X + col.W - 1f, col.Y, col.X + col.W, y1, ColBorder);
     }
 
     /// <summary>Hand the three columns the look and scale their gutters are drawn and hit-tested at. Called from the

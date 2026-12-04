@@ -28,8 +28,6 @@ public sealed class Tooltip
     /// <summary>Widest text box before wrapping.</summary>
     public static float MaxW => 280f * Metrics.Scale;
     public static float Pad => 6f * Metrics.Scale;
-    /// <summary>The hairline around the box: the themed frame line.</summary>
-    private static uint FrameRgb => Theme.Rgb(Role.Tx2);
 
     /// <summary>Time source; the self-check substitutes a fake clock. Stopwatch ticks.</summary>
     internal static Func<long> Clock = Stopwatch.GetTimestamp;
@@ -112,6 +110,9 @@ public sealed class Tooltip
     public static void DrawMarker(VertexBatch b, GlyphAtlas atlas, float x, float baseline, uint rgb)
         => UiText.Draw(b, atlas, Marker, x, baseline, rgb, float.MaxValue, MarkerAlpha);
 
+    internal static void DrawMarker(VertexBatch b, GlyphAtlas atlas, float x, float baseline, ChromeCol col)
+        => UiText.Draw(b, atlas, Marker, x, baseline, col, float.MaxValue, MarkerAlpha);
+
     /// <summary>Draw the text box under the anchor at <see cref="Alpha"/>: word-wrapped to <see cref="MaxW"/>, kept
     /// left of <paramref name="clampRight"/>, flipped above the row past <paramref name="clampBottom"/>;
     /// <paramref name="baseDrop"/> is the baseline offset from a line's top. With <paramref name="skin"/> the box is
@@ -119,6 +120,16 @@ public sealed class Tooltip
     public void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
                      (float r, float g, float b, float a) bg, uint textRgb,
                      float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null)
+        => Draw(b, atlas, baseDrop, bg, textRgb, 1f, clampRight, clampBottom, skin);
+
+    internal void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
+                       (float r, float g, float b, float a) bg, ChromeCol text,
+                       float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null)
+        => Draw(b, atlas, baseDrop, bg, text.Rgb, text.A, clampRight, clampBottom, skin);
+
+    private void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
+                      (float r, float g, float b, float a) bg, uint textRgb, float textAlpha,
+                      float clampRight, float clampBottom, Skin? skin)
     {
         float alpha = Alpha;
         if (alpha <= 0f || _text.Length == 0) return;
@@ -136,13 +147,11 @@ public sealed class Tooltip
         if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, NativeChrome.White(alpha));
         else
         {
-            uint frame = FrameRgb;
-            float fr = ((frame >> 16) & 0xFF) / 255f, fg = ((frame >> 8) & 0xFF) / 255f, fb = (frame & 0xFF) / 255f;
-            b.Rect(x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, fr, fg, fb, alpha);
-            b.Rect(x0, y0, x0 + w, y0 + h, bg.r, bg.g, bg.b, 0.98f * alpha);
+            PanelChrome.Outline(b, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, PanelChrome.Tx2, alpha);
+            b.Rect(x0, y0, x0 + w, y0 + h, bg.r, bg.g, bg.b, 0.98f * bg.a * alpha);
         }
         int drawn = 0; float _ = 0f;
-        Wrap(atlas, _text, maxW, b, x0 + pad, y0 + pad + baseDrop, lh, textRgb, ref drawn, ref _, alpha);
+        Wrap(atlas, _text, maxW, b, x0 + pad, y0 + pad + baseDrop, lh, textRgb, ref drawn, ref _, alpha * textAlpha);
     }
 
     /// <summary>Greedy word wrap: one pass counts lines and the widest line (no batch), the same pass with a
@@ -279,6 +288,24 @@ public sealed class Tooltip
             vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f);
             v = vb.ToArray();
             check.Expect(vb.VertexCount > 0 && v[1] < 980f, "a box past the bottom clamp flips above its row");
+
+            // Translucent bg: interior quad carries 0.98 * bg.a, and the frame uses 4 border strips rather than a full fill behind it.
+            t.Hover(c, "abc", 100f, 10f, 30f); now += full;
+            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.2f, 0.3f, 0.5f), 0xFFFFFF, 2000f, 1000f);
+            float iw = 30f + 2f * Pad, ih = atlas.LineHeight + 2f * Pad;
+            int bodyQuads = 0, outerFillQuads = 0; float bodyAlpha = -1f;
+            foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(vb.AsSpan()))
+            {
+                float qx0 = q[0].X, qy0 = q[0].Y, qx1 = q[2].X, qy1 = q[2].Y;
+                if (MathF.Abs(qx0 - 100f) < 0.01f && MathF.Abs(qy0 - 32f) < 0.01f
+                    && MathF.Abs(qx1 - (100f + iw)) < 0.01f && MathF.Abs(qy1 - (32f + ih)) < 0.01f)
+                { bodyQuads++; bodyAlpha = q[0].A; }
+                if (MathF.Abs(qx0 - 99f) < 0.01f && MathF.Abs(qy0 - 31f) < 0.01f
+                    && MathF.Abs(qx1 - (101f + iw)) < 0.01f && MathF.Abs(qy1 - (33f + ih)) < 0.01f)
+                    outerFillQuads++;
+            }
+            check.Expect(bodyQuads == 1 && MathF.Abs(bodyAlpha - 0.98f * 0.5f) < 1e-4f && outerFillQuads == 0,
+                         "translucent tooltip scales interior alpha by bg.a without a full-interior frame rect behind it");
 
             // At scale 3x in a narrow viewport, wrap width and both axes clamp inside [0, clampRight] x [0, clampBottom].
             Metrics.Scale = 3f;

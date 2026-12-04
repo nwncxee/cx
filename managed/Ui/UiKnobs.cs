@@ -80,7 +80,7 @@ internal static class UiKnobs
         G.Section("Custom palette");
         CustomRgb = new Knob<uint>[PaletteText.Labels.Length];
         for (int i = 0; i < CustomRgb.Length; i++)
-            CustomRgb[i] = G.Swatch("custom_" + ((Role)i).ToString().ToLowerInvariant(), PaletteText.Labels[i], (Theme.Palettes[0].Rgb[i] << 8) | 0xff,
+            CustomRgb[i] = G.Swatch("custom_" + ((Role)i).ToString().ToLowerInvariant(), PaletteText.Labels[i], Theme.Palettes[0].Rgba[i],
                                     Tier.Advanced, help: "A colour of the Custom palette; pick Custom under Palette to edit it.", changed: Theme.Apply);
         G.Button("customfrom", "Start from the previous palette", PaletteShare.StartFromPrevious, Tier.Advanced,
                  help: "Copy the palette you used before Custom into the custom colours, to edit from there.");

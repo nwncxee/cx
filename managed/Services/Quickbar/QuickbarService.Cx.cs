@@ -427,9 +427,7 @@ public sealed unsafe partial class QuickbarService
         if (text == null || _cx.Tip.Alpha <= 0f) return;
         VertexBatch b = _cx.TipBatch ??= new VertexBatch(text.SolidU, text.SolidV);
         b.Reset(text.SolidU, text.SolidV);
-        uint bg = Theme.Rgba(Role.PanelBg, 0xe6);
-        _cx.Tip.Draw(b, text, text.Ascent, (((bg >> 24) & 0xFF) / 255f, ((bg >> 16) & 0xFF) / 255f, ((bg >> 8) & 0xFF) / 255f, 1f),
-                     Hi, _cx.Vw, _cx.Vh);
+        _cx.Tip.Draw(b, text, text.Ascent, C(PanelBg, 0xe6 / 255f), Hi, _cx.Vw, _cx.Vh);
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 

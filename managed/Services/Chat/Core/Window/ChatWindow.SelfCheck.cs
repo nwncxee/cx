@@ -13,6 +13,7 @@ public sealed partial class ChatWindow
 
         var tabs = new[] { new Tab("All", 0xffffffff), new Tab("Talk", 0x001) };
         var win = new ChatWindow(100, 100, 400, 300, tabs);
+        check.Expect(win.BgOpacity == 0.74f, "new window defaults to 0.74 background opacity");
 
         // move: grab the empty tab-bar area (past both tabs), drag +50/+30
         check.Expect(win.MouseDown(100 + 2 * win.TabW + 5, 105), "down on move handle");
@@ -262,7 +263,7 @@ public sealed partial class ChatWindow
         src.HoldSec = 99f; src.FadeSec = 11f; src.TauMs = 200f; src.Outline = 2;
         src.TimeFormat = TsFormat.HourMinSec; src.TimeSource = TsSource.Game;
         src.Align = TextAlign.Right;
-        src.BgMode = BgMode.Radial; src.BgEnd = 0.7f;
+        src.BgMode = BgMode.Radial; src.BgOpacity = 1f; src.BgEnd = 0.7f;
         src.AutoHideHeader = false;
         src.FontPx = 14; src.Typeface = "Arial";
         var dst = new ChatWindow(50, 50, 300, 200, new[] { new Tab("Combat", 0x010) });
@@ -271,7 +272,7 @@ public sealed partial class ChatWindow
         check.Expect(dst.HoldSec == 99f && dst.FadeSec == 11f && dst.TauMs == 200f, "copy: hold/fade/tau");
         check.Expect(dst.Outline == 2 && dst.TimeFormat == TsFormat.HourMinSec && dst.TimeSource == TsSource.Game, "copy: outline+ts");
         check.Expect(dst.Align == TextAlign.Right, "copy: align");
-        check.Expect(dst.BgMode == BgMode.Radial && dst.BgEnd == 0.7f, "copy: bgmode + stops");
+        check.Expect(dst.BgMode == BgMode.Radial && dst.BgOpacity == 1f && dst.BgEnd == 0.7f, "copy: bgmode + opacity + stops");
         check.Expect(!dst.AutoHideHeader, "copy: autoHideHeader");
         check.Expect(dst.FontPx == 14 && dst.Typeface == "Arial", "copy: font");
         check.Expect(dst.X == 50 && dst.W == 300, "copy: rect untouched");

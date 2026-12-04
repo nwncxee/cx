@@ -11,8 +11,8 @@ public enum Role
     ToggleOff, Frame, Frame2, Track, ListBg, MasterBg, StripBg, StripBorder, Warn, Off, BadgeFrame, Ok,
 }
 
-/// <summary>One named colour set: an RGB per <see cref="Role"/>.</summary>
-public sealed record Palette(string Id, string Label, uint[] Rgb);
+/// <summary>One named colour set: an <c>rrggbbaa</c> per <see cref="Role"/>.</summary>
+public sealed record Palette(string Id, string Label, uint[] Rgba);
 
 /// <summary>The one look every CX window follows: <c>ui.look</c> picks the game's own GUI art or flat colour, and
 /// <c>ui.palette</c> picks the flat colours. Native carries its own palette for what the art does not cover (text,
@@ -41,19 +41,29 @@ public static class Theme
         0x000000, 0x0a0806, 0x1a160e, 0x3a3020, 0xd9a35a, 0x7a7060, 0x633e1e, 0x7fb87a,                      // not-an-offset: colours
     };
 
+    private static readonly uint[] SlateRgba = Opaque(SlateRgb);
+    private static readonly uint[] NativeRgba = Opaque(NativeRgb);
+
+    private static uint[] Opaque(uint[] rgb)
+    {
+        var o = new uint[rgb.Length];
+        for (int i = 0; i < rgb.Length; i++) o[i] = (rgb[i] << 8) | 0xFFu;
+        return o;
+    }
+
     /// <summary>The flat palettes, first = default: slate as drawn today, the rest its hue turned (ash drained).</summary>
     public static readonly Palette[] Palettes =
     {
-        new("slate", "Slate", SlateRgb),
-        new("ember", "Ember", Shift(SlateRgb, 30f, 1f)),
-        new("moss", "Moss", Shift(SlateRgb, 120f, 0.75f)),
-        new("wine", "Wine", Shift(SlateRgb, 340f, 1f)),
-        new("ash", "Ash", Shift(SlateRgb, 0f, 0f)),
+        new("slate", "Slate", SlateRgba),
+        new("ember", "Ember", Shift(SlateRgba, 30f, 1f)),
+        new("moss", "Moss", Shift(SlateRgba, 120f, 0.75f)),
+        new("wine", "Wine", Shift(SlateRgba, 340f, 1f)),
+        new("ash", "Ash", Shift(SlateRgba, 0f, 0f)),
     };
 
     private sealed class ThemeState
     {
-        public uint[] Rgb = SlateRgb;
+        public uint[] Rgba = SlateRgba;
         public bool Native;
         public int Epoch;
         /// <summary>Palettes the resource chain supplies (override, a hak, NWSync), by id.</summary>
@@ -63,21 +73,21 @@ public static class Theme
     }
     private static ThemeState _s = new();
 
-    /// <summary>The colour of every role in a set, built-in, custom or found; null for an unknown id.</summary>
-    public static uint[]? RgbOf(string id)
+    /// <summary>The <c>rrggbbaa</c> colour of every role in a set, built-in, custom or found; null for an unknown id.</summary>
+    public static uint[]? RgbaOf(string id)
     {
-        if (id == Custom) return CustomRgb();
-        foreach (Palette p in Palettes) if (p.Id == id) return p.Rgb;
-        foreach (Palette p in _s.Found) if (p.Id == id) return p.Rgb;
+        if (id == Custom) return CustomRgba();
+        foreach (Palette p in Palettes) if (p.Id == id) return p.Rgba;
+        foreach (Palette p in _s.Found) if (p.Id == id) return p.Rgba;
         return null;
     }
 
-    /// <summary>The player's custom palette as the swatch rows hold it.</summary>
-    public static uint[] CustomRgb()
+    /// <summary>The player's custom palette as the swatch rows hold it (<c>rrggbbaa</c>).</summary>
+    public static uint[] CustomRgba()
     {
         var k = UiKnobs.CustomRgb;
         var o = new uint[k.Length];
-        for (int i = 0; i < o.Length; i++) o[i] = k[i].V >> 8;
+        for (int i = 0; i < o.Length; i++) o[i] = k[i].V;
         return o;
     }
 
@@ -87,7 +97,7 @@ public static class Theme
     /// <summary>Publish a new scan: re-offer <c>ui.palette</c> (built-ins, custom, then found) and re-resolve. Main thread, cold.</summary>
     internal static void SetFound(Palette[] found)
     {
-        _s = new ThemeState { Native = _s.Native, Rgb = _s.Rgb, Epoch = _s.Epoch, Found = found, Previous = _s.Previous };
+        _s = new ThemeState { Native = _s.Native, Rgba = _s.Rgba, Epoch = _s.Epoch, Found = found, Previous = _s.Previous };
         int n = Palettes.Length + 1 + found.Length;
         string[] ids = new string[n], labels = new string[n];
         for (int i = 0; i < Palettes.Length; i++) { ids[i] = Palettes[i].Id; labels[i] = Palettes[i].Label; }
@@ -110,10 +120,21 @@ public static class Theme
     /// <summary>Bumps on every look or palette change; a window caching colours compares it per frame.</summary>
     public static int Epoch => _s.Epoch;
 
-    /// <summary>The current RGB for <paramref name="r"/>.</summary>
-    public static uint Rgb(Role r) => _s.Rgb[(int)r];
-    /// <summary>The current colour for <paramref name="r"/> as <c>rrggbbaa</c>.</summary>
-    public static uint Rgba(Role r, byte a = 0xff) => (_s.Rgb[(int)r] << 8) | a;
+    /// <summary>The current 24-bit RGB for <paramref name="r"/>.</summary>
+    public static uint Rgb(Role r) => _s.Rgba[(int)r] >> 8;
+    /// <summary>The current palette alpha byte (0..255) for <paramref name="r"/>.</summary>
+    public static byte Alpha(Role r) => (byte)(_s.Rgba[(int)r] & 0xFF);
+    /// <summary>The current palette alpha (0..1) for <paramref name="r"/>.</summary>
+    public static float AlphaF(Role r) => (_s.Rgba[(int)r] & 0xFF) / 255f;
+    /// <summary>The current colour for <paramref name="r"/> as <c>rrggbbaa</c>, with <paramref name="a"/>
+    /// scaled by the role's palette alpha (exact when either is 0xff).</summary>
+    public static uint Rgba(Role r, byte a = 0xff)
+    {
+        uint c = _s.Rgba[(int)r];
+        byte ra = (byte)(c & 0xFF);
+        byte eff = a == 0xff ? ra : ra == 0xff ? a : (byte)((a * ra + 127) / 255);
+        return (c & ~0xFFu) | eff;
+    }
     /// <summary>The stock NUI skin's colour for <paramref name="r"/> as <c>rrggbbaa</c>, whatever look is chosen: for what draws
     /// in place of a server's NUI window and must look like one.</summary>
     public static uint NuiRgba(Role r, byte a = 0xff) => (NativeRgb[(int)r] << 8) | a;
@@ -122,14 +143,14 @@ public static class Theme
     internal static void Apply()
     {
         bool native = UiKnobs.Look.V == LookNative;
-        uint[] flat = RgbOf(UiKnobs.Palette.V) ?? SlateRgb;
+        uint[] flat = RgbaOf(UiKnobs.Palette.V) ?? SlateRgba;
         foreach (var k in UiKnobs.CustomRgb) k.Disabled = UiKnobs.Palette.V != Custom;
         string id = UiKnobs.Palette.V;
-        _s = new ThemeState { Native = native, Rgb = native ? NativeRgb : flat, Epoch = _s.Epoch + 1, Found = _s.Found,
-                              Previous = id != Custom && RgbOf(id) != null ? id : _s.Previous };
+        _s = new ThemeState { Native = native, Rgba = native ? NativeRgba : flat, Epoch = _s.Epoch + 1, Found = _s.Found,
+                              Previous = id != Custom && RgbaOf(id) != null ? id : _s.Previous };
     }
 
-    /// <summary>Resolve a role identifier (<c>@accent</c>, case-insensitive) to <c>rrggbbaa</c>, opaque.</summary>
+    /// <summary>Resolve a role identifier (<c>@accent</c>, case-insensitive) to <c>rrggbbaa</c> with the role's palette alpha.</summary>
     public static bool TryRole(ReadOnlySpan<char> s, out uint rgba)
     {
         bool ok = TryRoleName(s, out Role r);
@@ -150,7 +171,9 @@ public static class Theme
         for (int i = 0; i < src.Length; i++)
         {
             var role = (Role)i;
-            o[i] = role is Role.Warn or Role.Ok or Role.StripBg or Role.StripBorder ? src[i] : Rehue(src[i], hue, satMul);
+            o[i] = role is Role.Warn or Role.Ok or Role.StripBg or Role.StripBorder
+                ? src[i]
+                : (Rehue(src[i] >> 8, hue, satMul) << 8) | (src[i] & 0xFFu);
         }
         return o;
     }
@@ -173,17 +196,50 @@ public static class Theme
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
-        check.Expect(Palettes[0].Rgb[(int)Role.Accent] == 0x335785 && Palettes[0].Rgb[(int)Role.Tx] == 0xd8dee9, "slate is today's chrome");
+        check.Expect(Palettes[0].Rgba[(int)Role.Accent] == 0x335785ffu && Palettes[0].Rgba[(int)Role.Tx] == 0xd8dee9ffu, "slate is today's chrome, opaque");
         check.Expect(SlateRgb.Length == Enum.GetValues<Role>().Length && NativeRgb.Length == SlateRgb.Length, "every palette covers every role");
-        uint ash = RgbOf("ash")![(int)Role.Accent];
+        uint ash = RgbaOf("ash")![(int)Role.Accent] >> 8;
         check.Expect(((ash >> 16) & 0xFF) == (ash & 0xFF) && ((ash >> 8) & 0xFF) == (ash & 0xFF), "ash is grey");
-        foreach (Palette p in Palettes) check.Expect(p.Rgb[(int)Role.Warn] == 0xd9a35a, $"{p.Id} keeps the warning colour");
-        uint ember = RgbOf("ember")![(int)Role.Accent];
+        foreach (Palette p in Palettes) check.Expect(p.Rgba[(int)Role.Warn] == 0xd9a35affu, $"{p.Id} keeps the warning colour");
+        uint ember = RgbaOf("ember")![(int)Role.Accent] >> 8;
         check.Expect(((ember >> 16) & 0xFF) > (ember & 0xFF), "ember's accent is warm");
         check.Expect(TryRole("@ACCENT", out _) && TryRole("@tx2", out _), "role identifiers resolve case-insensitively");
         check.Expect(ValidId("my_pal2") && !ValidId("") && !ValidId("Caps") && !ValidId("elevenchars") && !ValidId("a-b"), "palette ids are 1-10 of a-z0-9_");
-        check.Expect(RgbOf("nope") == null && RgbOf(Custom)!.Length == SlateRgb.Length, "an unknown id has no colours; custom covers every role");
+        check.Expect(RgbaOf("nope") == null && RgbaOf(Custom)!.Length == SlateRgb.Length, "an unknown id has no colours; custom covers every role");
         check.Expect(!TryRole("@nope", out _) && !TryRole("accent", out _) && !TryRole("@7", out _), "a bad identifier is refused");
+
+        string savedLook = UiKnobs.Look.V, savedPal = UiKnobs.Palette.V;
+        uint savedBg = UiKnobs.CustomRgb[(int)Role.PanelBg].V;
+        try
+        {
+            UiKnobs.Look.V = LookFlat;
+            UiKnobs.Palette.V = Custom;
+            UiKnobs.CustomRgb[(int)Role.PanelBg].V = 0x11223380u;
+            Apply();
+            check.Expect(Rgb(Role.PanelBg) == 0x112233u && Alpha(Role.PanelBg) == 0x80 && MathF.Abs(AlphaF(Role.PanelBg) - 128f / 255f) < 1e-6f,
+                         "custom role exposes 24-bit RGB and palette alpha");
+            check.Expect(Rgba(Role.PanelBg) == 0x11223380u && Rgba(Role.PanelBg, 0x80) == 0x11223340u && Rgba(Role.PanelBg, 0x00) == 0x11223300u,
+                         "Rgba scales caller alpha by the role's palette alpha");
+            check.Expect(TryRole("@panelbg", out uint tr) && tr == 0x11223380u && CustomRgba()[(int)Role.PanelBg] == 0x11223380u,
+                         "TryRole and CustomRgba keep the role's palette alpha");
+
+            UiKnobs.CustomRgb[(int)Role.PanelBg].V = 0x11223300u;
+            Apply();
+            check.Expect(Rgba(Role.PanelBg, 0xbd) == 0x11223300u, "zero role alpha keeps Rgba fully transparent");
+
+            UiKnobs.Look.V = LookNative;
+            Apply();
+            check.Expect(Alpha(Role.PanelBg) == 0xff && Rgba(Role.PanelBg, 0xbd) == 0x000000bdu,
+                         "native look ignores custom alpha and uses native palette");
+        }
+        finally
+        {
+            UiKnobs.Look.V = savedLook;
+            UiKnobs.Palette.V = savedPal;
+            UiKnobs.CustomRgb[(int)Role.PanelBg].V = savedBg;
+            Apply();
+        }
+
         log.Info(check.Ok ? "Theme.SelfCheck: passed" : "Theme.SelfCheck: FAILED");
     }
 }

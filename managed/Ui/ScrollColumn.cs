@@ -158,7 +158,7 @@ public sealed class ScrollColumn
             return;
         }
         if (!ThumbRect(out float top, out float h)) return;
-        PanelChrome.Fill(b, x0, Y, X + W, Y + H, Theme.Rgb(Role.Track), TrackA);
+        PanelChrome.Fill(b, x0, Y, X + W, Y + H, PanelChrome.Track, TrackA);
         b.Rect(x0, top, X + W, top + h, thumb.r, thumb.g, thumb.b, thumb.a);
     }
 

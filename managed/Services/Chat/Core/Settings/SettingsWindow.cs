@@ -198,9 +198,11 @@ public sealed partial class SettingsWindow
             AddSlider(rows, SetAct.SliderTau, "Ease (ms)", win.TauMs, 10f, 500f);
         }
 
-        // The colours themselves are the shared look (ui.look / ui.palette under UI); this window only shapes
-        // how the background is filled with them.
+        // The colours themselves are the shared look (ui.look / ui.palette under UI); this window controls
+        // the background's opacity and (in the flat look) how it is filled.
         AddSection(rows, "Background");
+        AddSlider(rows, SetAct.SliderBgOpacity, "Opacity (%)", win.BgOpacity * 100f, 0f, 100f,
+                  "How opaque this window's background is: 0 is transparent, 100 is solid. Applies to both Game art and Flat colour looks.");
         AddDropdown(rows, SetAct.CycleBgMode, "Bg style", BgModeNames, (int)win.BgMode,
                     "Solid, or a gradient across the look's two background colours: Linear along a direction, Radial from the centre, Conic around it. The native look draws the game's own window art instead.");
         if (win.BgMode != BgMode.Solid)
@@ -418,6 +420,7 @@ public sealed partial class SettingsWindow
             case SetAct.SliderHold: win.HoldSec = cl; break;
             case SetAct.SliderFade: win.FadeSec = cl; break;
             case SetAct.SliderTau: win.TauMs = cl; break;
+            case SetAct.SliderBgOpacity: win.BgOpacity = cl / 100f; break;
             case SetAct.SliderBgAngle: win.BgAngle = cl; break;
             case SetAct.SliderBgStart: win.BgStart = cl / 100f; break;
             case SetAct.SliderBgEnd: win.BgEnd = cl / 100f; break;

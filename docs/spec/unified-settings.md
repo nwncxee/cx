@@ -350,7 +350,7 @@ copy.
 | ui.style | Default style | D | Normal / Italic · Normal | U | L | — | Shown while the Typeface is an installed family. Upright or italic letters, for text that asks for no style of its own. A family with no italic draws upright. |
 | ui.look | Look | D | Game art / Flat colour · Game art | U | L | Look | Every CX window, chat included: Game art wears NWN's own GUI textures and colours (a server may re-skin them or hold this choice); Flat colour draws plain panels in the palette below. Server-holdable. |
 | ui.palette | Palette | D (open) | Slate / Ember / Moss / Wine / Ash / Custom / every `cxpal_<id>` found · Slate | U | L | Look | The colours of every CX window in the Flat colour look: a built-in set, Custom, or a palette file (the player's in override/, or the server's content). An id not found yet is kept and draws Slate. Server-holdable. |
-| ui.custom_&lt;role&gt; | the role's label (Window, Accent, Text, ...) | Sw | slate's colour per role | A | L | Custom palette | 28 rows, one per role; editable while Palette is Custom. |
+| ui.custom_&lt;role&gt; | the role's label (Window, Accent, Text, ...) | Sw | slate's colour per role (opaque `ff`) | A | L | Custom palette | 28 rows, one per role (RGBA, including alpha); editable while Palette is Custom. Saved/copied palettes emit `#rrggbb` when opaque and `#rrggbbaa` when translucent. |
 | ui.customfrom / customsave / customcopy / custompaste | Start from the previous palette / Save to override folder / Copy palette to clipboard / Paste palette from clipboard | B | | A | | Custom palette | Seed Custom from the last palette; write `override/cxpal_<customname>.txt`; the palette as file text to the clipboard; read that text into Custom. |
 | ui.customname | Palette file name | X | mine | A | L | Custom palette | The id Custom saves under: 1-10 of a-z, 0-9, _. |
 | ui.edgesnap | Snap to screen edges | T | on | U | L | — | Dragged windows stick to the screen edge and to each other. |
@@ -388,7 +388,7 @@ resref string is `"@item:" + ObjectToString(oItem)` draws that item's own invent
 (CX-155).
 
 **Chat** — groups `chat` (210), `snippets` (212, *Shortcuts*, parent `chat.enabled`). Chat's
-header: "Window animation, background shape and tabs are on each window's own gear." The chrome
+header: "Window animation, background opacity and shape, and tabs are on each window's own gear." The chrome
 colours are not chat's: every chat window reads the shared look (`ui.look` / `ui.palette`), so its
 background is `PanelBg`, a gradient runs to `NavOn`, the header band is `HeaderBg`, the accent
 `Accent`, the typing bar `Input`, the selection `Selected` and the outline `Border`, each at the
@@ -415,7 +415,7 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 | chat.undo | Undo and redo | T | on | A | L | Editing | Ctrl+Z takes back the last change to the line, Ctrl+Y (or Ctrl+Shift+Z) puts it back. |
 | chat.histsearch | Search history by what you typed | T | on | A | L | History | With text in the line, Up recalls only earlier lines that start with it. |
 | chat.emotecol / speechcol / ooccol | Emote / Speech / OOC colour | Sw | e0b872ff / f2f2e6ff / 8c96a0ff | A | L | Markup colours | alpha ignored (text draws opaque) |
-| `chat.w<N>.*` (rect, toggles, inputtop, sendch, anim, hold, fade, tau, outline, font, typeface, weight, style, tsfmt, tssrc, align, bgmode, bgangle, bgstart, bgend, autohide, autohideframe, locked, tellshere, clickthrough, abovenui, t<M>.*) | — | per-window state (`KnobBag "w"`) | | H | | — | edited on the window; a submenu reset leaves it alone. A per-window colour key from an older file is counted, logged once and dropped |
+| `chat.w<N>.*` (rect, toggles, inputtop, sendch, anim, hold, fade, tau, outline, font, typeface, weight, style, tsfmt, tssrc, align, bgmode, bgopacity, bgangle, bgstart, bgend, autohide, autohideframe, locked, tellshere, clickthrough, abovenui, t<M>.*) | — | per-window state (`KnobBag "w"`) | | H | | — | edited on the window; a submenu reset leaves it alone. A per-window colour key from an older file is counted, logged once and dropped |
 | snippets.enabled | Expand chat shortcuts | T | on | U | L | — | Type a shortcut, then a space (or Enter), and it turns into its text. Ctrl+Z right after takes it back. |
 | snippets.list | Shortcuts | L | empty, hint `;bow *bows deeply*` | U | L | — | Each entry is the word to type, a space, then what it becomes. Enter adds the next one; clear an entry or press × to remove it. |
 
@@ -431,7 +431,7 @@ editor: since CX-696 it *is* `KnobPanel` (a row `Source` + `Publish`, `SubFrac =
 with ONE category column -- *Window settings*, one entry per tab (ephemeral Tell tabs stay hidden), *Add new tab...* -- and
 the font rows are the window's own (`w<N>.font` / `w<N>.typeface`, absent = follow `ui.font` /
 `ui.typeface`; `w<N>.outline` off / thin / thick), drawn from a face of its own on the shared
-sheet. Its *Background* section holds only the fill's shape — `bgmode`, and for a gradient the
+sheet. Its *Background* section holds `bgopacity` and the fill's shape — `bgmode`, and for a gradient the
 direction and the two stops — since the colours it fills with come from the shared look.
 The tab bar keeps only the gear: a new window is the panel header's *Copy this window*,
 closing is the window category's *Close this window* (two presses; Main has no row). With more

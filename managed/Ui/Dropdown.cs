@@ -13,8 +13,6 @@ public sealed class Dropdown
 {
     /// <summary>Rows the open list shows at most before it scrolls.</summary>
     public const int MaxVisible = 8;
-    /// <summary>The hairline around the open list and under the search row: the themed frame line.</summary>
-    private static uint FrameRgb => Theme.Rgb(Role.Tx2);
     private const float FrameA = 1f;
 
     public bool Open { get; private set; }
@@ -185,23 +183,35 @@ public sealed class Dropdown
             b.Glyph(ag, x1 - arrowW - 3f, baseline, ((textRgb >> 16) & 0xFF) / 255f, ((textRgb >> 8) & 0xFF) / 255f, (textRgb & 0xFF) / 255f, 0.8f * alpha);
     }
 
+    internal static void DrawBox(VertexBatch b, GlyphAtlas atlas, float x0, float y0, float x1, float y1, float baseline,
+                                 string value, (float r, float g, float b, float a) bg, ChromeCol text, float alpha = 1f)
+        => DrawBox(b, atlas, x0, y0, x1, y1, baseline, value, bg, text.Rgb, alpha * text.A);
+
     /// <summary>Draw the open list on top of everything: frame, body, the selected + hovered fills, the
     /// visible items (clipped to the box) and the scrollbar. With <paramref name="skin"/> given the list wears the
     /// game's own window art (the search row its edit box) in place of the frame and body fills.</summary>
     public void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
                      (float r, float g, float b, float a) bg, (float r, float g, float b, float a) active, uint textRgb,
                      Skin? skin = null)
+        => Draw(b, atlas, baseDrop, bg, active, textRgb, 1f, skin);
+
+    internal void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
+                       (float r, float g, float b, float a) bg, (float r, float g, float b, float a) active, ChromeCol text,
+                       Skin? skin = null)
+        => Draw(b, atlas, baseDrop, bg, active, text.Rgb, text.A, skin);
+
+    private void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
+                      (float r, float g, float b, float a) bg, (float r, float g, float b, float a) active,
+                      uint textRgb, float textAlpha, Skin? skin)
     {
         if (!Open) return;
         List.Native = skin != null;
         float x0 = List.X, y0 = List.Y, x1 = List.X + List.W, y1 = List.Y + List.H;
-        uint frameRgb = FrameRgb;
-        float fr = ((frameRgb >> 16) & 0xFF) / 255f, fg = ((frameRgb >> 8) & 0xFF) / 255f, fb = (frameRgb & 0xFF) / 255f;
         if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, Y - 1f, x1 + 1f, y1 + 1f);
         else
         {
-            b.Rect(x0 - 1f, Y - 1f, x1 + 1f, y1 + 1f, fr, fg, fb, FrameA);
-            b.Rect(x0, Y, x1, y1, bg.r, bg.g, bg.b, 0.98f);
+            PanelChrome.Outline(b, x0 - 1f, Y - 1f, x1 + 1f, y1 + 1f, PanelChrome.Tx2, FrameA);
+            b.Rect(x0, Y, x1, y1, bg.r, bg.g, bg.b, 0.98f * bg.a);
         }
         float textClip = x1 - (List.Overflows ? List.Width : 0f) - 2f;
         float vpad = (ItemH - atlas.LineHeight) / 2f;
@@ -209,10 +219,10 @@ public sealed class Dropdown
         {
             if (skin != null) skin.Draw(NativeChrome.Edit, x0, Y, x1, y0);
             else b.Rect(x0, Y, x1, y0, active.r, active.g, active.b, active.a * 0.25f);
-            b.Rect(x0, y0 - 1f, x1, y0, fr, fg, fb, FrameA);
+            PanelChrome.Fill(b, x0, y0 - 1f, x1, y0, PanelChrome.Tx2, FrameA);
             bool hint = Filter.Length == 0;
-            float pen = UiText.DrawTyped(b, atlas, hint ? SearchHint : Filter, 0, x0 + 4f, Y + baseDrop + vpad, textRgb, x1 - 4f, hint ? 0.45f : 1f);
-            if (!hint) UiText.Draw(b, atlas, "_", pen, Y + baseDrop + vpad, textRgb, x1 - 4f);
+            float pen = UiText.DrawTyped(b, atlas, hint ? SearchHint : Filter, 0, x0 + 4f, Y + baseDrop + vpad, textRgb, x1 - 4f, (hint ? 0.45f : 1f) * textAlpha);
+            if (!hint) UiText.Draw(b, atlas, "_", pen, Y + baseDrop + vpad, textRgb, x1 - 4f, textAlpha);
         }
         b.ClipY(y0, y1);
         for (int i = 0; i < _n; i++)
@@ -222,7 +232,7 @@ public sealed class Dropdown
             int c = _vis[i];
             if (c == Selected) b.Rect(x0, top, textClip + 2f, top + ItemH, active.r, active.g, active.b, active.a);
             else if (i == Hover) b.Rect(x0, top, textClip + 2f, top + ItemH, active.r, active.g, active.b, active.a * 0.55f);
-            UiText.Draw(b, atlas, Choices[c], x0 + 4f, top + baseDrop + vpad, textRgb, textClip);
+            UiText.Draw(b, atlas, Choices[c], x0 + 4f, top + baseDrop + vpad, textRgb, textClip, textAlpha);
         }
         b.ClearClip();
         List.Draw(b, active, skin);
@@ -326,6 +336,26 @@ public sealed class Dropdown
         check.Expect(delta == 0, $"100 filtered draws allocate nothing ({delta} bytes)");
         d.Close();
         check.Expect(!d.Searching && d.Filter.Length == 0, "close drops the search state");
+
+        // Translucent bg: body quad carries 0.98 * bg.a and no full-interior frame rect covers the interior.
+        d.OpenAt(three, 1, null, 100f, 200f, 220f, 120f, ih, 1000f);
+        b.Clear();
+        d.Draw(b, atlas, 15f, (0.1f, 0.2f, 0.3f, 0.5f), (0.2f, 0.3f, 0.5f, 1f), 0xFFFFFF);
+        int bodyQuads = 0, outerFillQuads = 0;
+        float bodyAlpha = -1f;
+        foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(b.AsSpan()))
+        {
+            float qx0 = q[0].X, qy0 = q[0].Y, qx1 = q[2].X, qy1 = q[2].Y;
+            if (MathF.Abs(qx0 - d.X) < 0.01f && MathF.Abs(qy0 - d.Y) < 0.01f
+                && MathF.Abs(qx1 - (d.X + d.W)) < 0.01f && MathF.Abs(qy1 - (d.Y + d.H)) < 0.01f)
+            { bodyQuads++; bodyAlpha = q[0].A; }
+            if (MathF.Abs(qx0 - (d.X - 1f)) < 0.01f && MathF.Abs(qy0 - (d.Y - 1f)) < 0.01f
+                && MathF.Abs(qx1 - (d.X + d.W + 1f)) < 0.01f && MathF.Abs(qy1 - (d.Y + d.H + 1f)) < 0.01f)
+                outerFillQuads++;
+        }
+        check.Expect(bodyQuads == 1 && MathF.Abs(bodyAlpha - 0.98f * 0.5f) < 1e-4f && outerFillQuads == 0,
+                     "translucent dropdown scales body alpha by bg.a without an opaque frame fill behind it");
+        d.Close();
 
         log.Info(check.Ok ? "Dropdown.SelfCheck: passed" : "Dropdown.SelfCheck: FAILED");
     }

@@ -78,6 +78,9 @@ public static unsafe class ChatRenderer
 
     // ---- draw ---------------------------------------------------------------------------------
 
+    /// <summary>True when a published frame has any flat vertices or native skin art to record.</summary>
+    internal static bool HasDraw(RenderFrame rf) => rf.Count > 0 || rf.Skin.Length > 0;
+
     /// <summary>Hot: record the published frames (one per chat window) on <paramref name="above"/>'s side of NUI. Applies the fade/slide/scroll per frame;
     /// the slide residual only moves the focused window's body (<see cref="RenderFrame.ApplyResidual"/>), and a
     /// settled frame records last frame's animated vertices as they are. Zero-alloc in every path.</summary>
@@ -96,7 +99,7 @@ public static unsafe class ChatRenderer
         {
             Frame f = frames[i];
             RenderFrame rf = f.Rf;
-            if (rf.Count == 0 || rf.AboveNui != above) continue;
+            if (!HasDraw(rf) || rf.AboveNui != above) continue;
 
             float residual = rf.ApplyResidual ? globalResidual : 0f;
             System.DateTime ls = rf.LastScroll;

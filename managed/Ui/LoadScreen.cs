@@ -13,7 +13,7 @@ internal static class LoadScreen
     internal const float EngineShare = 0.65f;
     private static uint CaptionRgb => Theme.Rgb(Role.Hi);
     private static uint SkipRgb => Theme.Rgb(Role.Tx2);
-    private static uint BgRgb => Theme.Rgb(Role.PanelBg);
+    private static uint BgRgb => Theme.Rgb(Role.PanelBg);   // opaque: a load screen covers the whole framebuffer
 
     private static readonly VertexBatch _fg = new(0f, 0f);
     private static string _caption = "";

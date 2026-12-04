@@ -24,7 +24,7 @@ internal static unsafe class PaletteShare
 
     internal static void StartFromPrevious()
     {
-        SetCustom(Theme.RgbOf(Theme.Previous) ?? Theme.Palettes[0].Rgb);
+        SetCustom(Theme.RgbaOf(Theme.Previous) ?? Theme.Palettes[0].Rgba);
         Notice.Show(Log, $"Custom palette: started from {Theme.Previous}");
     }
 
@@ -32,7 +32,7 @@ internal static unsafe class PaletteShare
     {
         if (EngineFn.SdlSetClipboardText == null) return;
         string id = UiKnobs.Palette.V;
-        byte[] u = Encoding.UTF8.GetBytes(PaletteText.Format(id == Theme.Custom ? UiKnobs.CustomName.V : id, Theme.RgbOf(id) ?? Theme.Palettes[0].Rgb) + "\0");
+        byte[] u = Encoding.UTF8.GetBytes(PaletteText.Format(id == Theme.Custom ? UiKnobs.CustomName.V : id, Theme.RgbaOf(id) ?? Theme.Palettes[0].Rgba) + "\0");
         fixed (byte* b = u) EngineFn.SdlSetClipboardText(b);
         Notice.Show(Log, "Palette copied to the clipboard");
     }
@@ -43,9 +43,9 @@ internal static unsafe class PaletteShare
         IntPtr p = EngineFn.SdlGetClipboardText();
         if (p == IntPtr.Zero) return;
         string text = Marshal(p);
-        if (!PaletteText.TryParse(text, Theme.RgbOf, out _, out uint[] rgb, out string error))
+        if (!PaletteText.TryParse(text, Theme.RgbaOf, out _, out uint[] rgba, out string error))
         { Notice.Show(Log, $"Clipboard is not a palette: {error}"); return; }
-        SetCustom(rgb);
+        SetCustom(rgba);
         Notice.Show(Log, "Custom palette: pasted from the clipboard");
     }
 
@@ -59,7 +59,7 @@ internal static unsafe class PaletteShare
         try
         {
             Directory.CreateDirectory(dir);
-            File.WriteAllText(path, PaletteText.Format(id, Theme.CustomRgb()));
+            File.WriteAllText(path, PaletteText.Format(id, Theme.CustomRgba()));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { Notice.Show(Log, $"Palette not saved to {path}: {e.Message}"); return; }
@@ -92,8 +92,8 @@ internal static unsafe class PaletteShare
                 string text;
                 try { text = File.ReadAllText(f); }
                 catch (IOException) { continue; }
-                if (PaletteText.TryParse(text, Theme.RgbOf, out string label, out uint[] rgb, out string error))
-                    found.Add(new Palette(id, label.Length > 0 ? label : id, rgb));
+                if (PaletteText.TryParse(text, Theme.RgbaOf, out string label, out uint[] rgba, out string error))
+                    found.Add(new Palette(id, label.Length > 0 ? label : id, rgba));
                 else Log?.Info($"Palette {Path.GetFileName(f)} refused: {error}");
             }
         int own = found.Count;
@@ -112,10 +112,10 @@ internal static unsafe class PaletteShare
             if (!Theme.ValidId(id) || !FromServer(resref)) continue;
             byte[]? b = CX.Alloy.ShaderResource.Blob(resref, ResTypeTxt, Log);
             if (b == null) continue;
-            if (!PaletteText.TryParse(Encoding.UTF8.GetString(b), Theme.RgbOf, out string label, out uint[] rgb, out string error))
+            if (!PaletteText.TryParse(Encoding.UTF8.GetString(b), Theme.RgbaOf, out string label, out uint[] rgba, out string error))
             { Log?.Info($"Palette {resref}.txt (server content) refused: {error}"); continue; }
             found.RemoveAll(x => x.Id == id);
-            found.Add(new Palette(id, label.Length > 0 ? label : id, rgb));
+            found.Add(new Palette(id, label.Length > 0 ? label : id, rgba));
         }
     }
 
@@ -130,9 +130,9 @@ internal static unsafe class PaletteShare
         Native.AliasPath("OVERRIDE") is { Length: > 0 } a ? a
         : Native.UserDirectory() is string u ? Path.Combine(u, "override") : null;
 
-    private static void SetCustom(uint[] rgb)
+    private static void SetCustom(uint[] rgba)
     {
-        for (int i = 0; i < UiKnobs.CustomRgb.Length; i++) UiKnobs.CustomRgb[i].Set((rgb[i] << 8) | 0xff);
+        for (int i = 0; i < UiKnobs.CustomRgb.Length; i++) UiKnobs.CustomRgb[i].Set(rgba[i]);
         UiKnobs.Palette.Set(Theme.Custom);
     }
 

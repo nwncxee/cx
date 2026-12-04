@@ -109,18 +109,19 @@ public sealed class StreamingBarService : IExtenderService
         float x0 = (w - pillW) * 0.5f, y0 = 6f * s;
 
         _b.Reset(atlas.SolidU, atlas.SolidV);
-        PanelChrome.Fill(_b, x0, y0, x0 + pillW, y0 + pillH, Theme.Rgb(Role.PanelBg), 0.55f);
+        PanelChrome.Fill(_b, x0, y0, x0 + pillW, y0 + pillH, PanelChrome.PanelBg, 0.55f);
         float tx = x0 + (pillW - textW) * 0.5f, baseline = y0 + pad + atlas.Ascent;
         uint caption = CaptionRgb;
         float r = ((caption >> 16) & 0xFF) / 255f, gg = ((caption >> 8) & 0xFF) / 255f, bb = (caption & 0xFF) / 255f;
+        float ca = Theme.AlphaF(Role.Hi);
         for (int i = 0; i < _textLen; i++)
         {
-            if (atlas.TryGet(_text[i], out Glyph gl)) { _b.Glyph(gl, tx, baseline, r, gg, bb, 1f); tx += gl.Advance; }
+            if (atlas.TryGet(_text[i], out Glyph gl)) { _b.Glyph(gl, tx, baseline, r, gg, bb, ca); tx += gl.Advance; }
             else tx += atlas.AdvanceOf(new System.Text.Rune(_text[i]));
         }
         float bx0 = x0 + pad, bx1 = x0 + pillW - pad, by0 = y0 + pad * 2f + atlas.LineHeight;
-        PanelChrome.Fill(_b, bx0, by0, bx1, by0 + barH, Theme.Rgb(Role.Track));
-        PanelChrome.Fill(_b, bx0, by0, bx0 + (bx1 - bx0) * fill, by0 + barH, Theme.Rgb(Role.Accent));
+        PanelChrome.Fill(_b, bx0, by0, bx1, by0 + barH, PanelChrome.Track);
+        PanelChrome.Fill(_b, bx0, by0, bx0 + (bx1 - bx0) * fill, by0 + barH, PanelChrome.Accent);
     }
 
     private static void Append(string s)

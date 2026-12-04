@@ -843,13 +843,14 @@ tx=#efe2c8
 ```
 
 Every other key is a role, the same lowercase names a card colour takes after `@` ([Style](#style)), each with a
-`#RRGGBB` colour. A file with one bad line is refused whole and logged; the player keeps their palette. To make it
+`#RRGGBB` or `#RRGGBBAA` colour (alpha scales each flat surface's opacity; `#RRGGBB` is opaque). A file with one bad line is refused whole and logged; the player keeps their palette. To make it
 the session's palette, hold the knob: `PolicySet` line `ui.palette=westmarch`. A client that has not found the file
 yet draws Slate until it does. Your content wins over a player's own `override/cxpal_<id>.txt` of the same id, as
 it does for every resource.
 
-Players make palettes too: Custom under Look edits every role, *Save to override folder* writes
-`override/cxpal_<id>.txt`, and *Copy palette to clipboard* gives the same text to share; a file dropped into
+Players make palettes too: Custom under Look edits every role (including alpha), *Save to override folder* writes
+`override/cxpal_<id>.txt`, and *Copy palette to clipboard* gives the same text to share (opaque roles write `#rrggbb`
+and translucent roles write `#rrggbbaa`); a file dropped into
 `override/` is listed on the next module load.
 
 ## Day and night

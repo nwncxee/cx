@@ -1195,14 +1195,18 @@ public sealed partial class KnobPanel
 
         if (!Art(skin, NativeChrome.Frame, x, y, x + w, y + h))
         {
-            Fill(b, x, y, x + w, y + h, PanelBg, 0.96f);
+            if (!Collapsed)
+            {
+                float mainX0 = System.MathF.Max(List.X, x + 1f);
+                Fill(b, mainX0, y + HeaderH, x + w - 1f, y + h - 1f, PanelBg, 0.96f);
+            }
             Outline(b, x, y, x + w, y + h, Border);
         }
         // header: title, the close ×
         if (!Art(skin, NativeChrome.Header, x + 1f, y + 1f, x + w - 1f, y + HeaderH))
         {
-            Fill(b, x + 1f, y + 1f, x + w - 1f, y + HeaderH, HeaderBg);
-            Fill(b, x + 1f, y + HeaderH - 1f, x + w - 1f, y + HeaderH, Border);
+            Fill(b, x + 1f, y + 1f, x + w - 1f, y + HeaderH - 1f, HeaderBg);
+            if (!Collapsed) Fill(b, x + 1f, y + HeaderH - 1f, x + w - 1f, y + HeaderH, Border);
         }
         float hbase = y + (HeaderH - body.LineHeight) * 0.5f + body.Ascent;
         float closeX1 = x + w - Pad + 0.2f * em, closeX0 = closeX1 - CloseW;
@@ -1214,7 +1218,7 @@ public sealed partial class KnobPanel
         if (Collapsed) return;
 
         // categories
-        ColumnBg(b, skin, Cats, CatBg);
+        ColumnBg(b, skin, Cats, CatBg, insetLeft: true);
         b.ClipY(Cats.Y, Cats.Y + Cats.H);
         for (int i = 0; i < Categories.Length; i++) Nav(b, body, Cats, i, Categories[i], i == Category, i == _hoverCat, false);
         b.ClearClip();
@@ -1319,7 +1323,7 @@ public sealed partial class KnobPanel
             if (r.OffDefault) Dot(b, kx + 0.45f * em, cy);
             float ctlX0 = right - r.CtlW;
             float labelClip = r.Ctl == KnobKind.Button ? right : ctlX0 - Gap;
-            uint labelRgb = r.OffDefault ? Hi : Tx;
+            ChromeCol labelRgb = r.OffDefault ? Hi : Tx;
             float pen = left;
             for (int l = 0; l < r.Label.Length; l++)
             {
@@ -1338,12 +1342,12 @@ public sealed partial class KnobPanel
             if (r.Restart)
             {
                 float bx0 = pen + 0.5f * em, bx1 = bx0 + BadgeW, by0 = cy - small.LineHeight * 0.5f, by1 = cy + small.LineHeight * 0.5f;
-                uint bc = r.Moved ? Warn : Off;
+                ChromeCol bc = r.Moved ? Warn : Off;
                 Outline(b, bx0, by0, bx1, by1, r.Moved ? Warn : BadgeFrame, alpha);
                 UiText.Draw(b, small, BadgeText, bx0 + 0.45f * em, cy - small.LineHeight * 0.5f + small.Ascent, bc, bx1, alpha);
             }
             float helpBase = rowTop + RowPadY + (r.Label.Length > 0 ? r.Label.Length : 1) * body.LineHeight + 0.1f * em + small.Ascent;
-            uint helpRgb = r.Warned ? Warn : r.Ctl == KnobKind.Link ? Accent2 : Tx2;
+            ChromeCol helpRgb = r.Warned ? Warn : r.Ctl == KnobKind.Link ? Accent2 : Tx2;
             for (int l = 0; l < r.Help.Length; l++)
                 UiText.Draw(b, small, r.Help[l], left, helpBase + l * small.LineHeight, helpRgb, colRight, alpha);
 

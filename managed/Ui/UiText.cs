@@ -14,6 +14,10 @@ public static class UiText
                              uint rgb, float clipX, float alpha = 1f)
         => Draw(b, atlas, s, startX, baseline, rgb, clipX, alpha, false, 0f);
 
+    internal static float Draw(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline,
+                               ChromeCol col, float clipX, float alpha = 1f)
+        => Draw(b, atlas, s, startX, baseline, col.Rgb, clipX, alpha * col.A, false, 0f);
+
     /// <summary>Typed text from the UTF-16 index <paramref name="from"/> on, colour tokens and all, as an edit field
     /// shows it: a text box draws the tail it is typing into.</summary>
     public static float DrawTyped(VertexBatch b, GlyphAtlas atlas, string s, int from, float startX, float baseline,
@@ -29,6 +33,10 @@ public static class UiText
         }
         return penX;
     }
+
+    internal static float DrawTyped(VertexBatch b, GlyphAtlas atlas, string s, int from, float startX, float baseline,
+                                    ChromeCol col, float clipX, float alpha = 1f)
+        => DrawTyped(b, atlas, s, from, startX, baseline, col.Rgb, clipX, alpha * col.A);
 
     /// <summary>
     /// As <see cref="Draw(VertexBatch, GlyphAtlas, string, float, float, uint, float, float)"/>, laid down the way a NUI skin
@@ -58,6 +66,10 @@ public static class UiText
         }
         return penX;
     }
+
+    internal static float Draw(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline, ChromeCol col, float clipX,
+                               float alpha, bool snap, float spacing)
+        => Draw(b, atlas, s, startX, baseline, col.Rgb, clipX, alpha * col.A, snap, spacing);
 
     /// <summary>Advance width of a string with <paramref name="spacing"/> extra px after each glyph (no draw); its
     /// colour tokens take no room.</summary>
