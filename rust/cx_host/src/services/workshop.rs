@@ -4120,37 +4120,13 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_v3_roundtrip_and_multisource_scan() {
-        let base = format!("/tmp/cx-ws-multi-{}", monotonic_ms());
-        let dev_repo = format!("{base}/development/test_repo");
-        let ovr_pack = format!("{base}/override/ui_pack/override");
-        assert!(fs_os::create_dir_all(&format!("{dev_repo}/.git")));
-        assert!(fs_os::create_dir_all(&format!("{dev_repo}/shaders")));
-        assert!(fs_os::create_dir_all(&ovr_pack));
-
-        assert!(fs_os::write_file_atomic(
-            &format!("{dev_repo}/.git/HEAD"),
-            b"ref: refs/heads/feat/live-shaders\n"
-        ));
-        assert!(fs_os::write_file_atomic(
-            &format!("{dev_repo}/cx-mod.toml"),
-            b"id = \"test_repo\"\nname = \"Live Shader Repo\"\nversion = \"1.2.0\"\nrequires = [\"ui_pack\"]\n"
-        ));
-        assert!(fs_os::write_file_atomic(
-            &format!("{dev_repo}/shaders/cx_own_fs.shd"),
-            b"void main() {}\n"
-        ));
-        assert!(fs_os::write_file_atomic(
-            &format!("{ovr_pack}/appearance.2da"),
-            b"2DA V2.0\n"
-        ));
-
+    fn snapshot_v3_roundtrip() {
         let mut rt = WorkshopRuntime::default();
         rt.enabled_boot = true;
         rt.boot_scanned = true;
         rt.hot_reload_enabled = true;
-        rt.user_dir = base.clone();
-        rt.cfg_dir = base.clone();
+        rt.user_dir = String::from("/mem/nwn");
+        rt.cfg_dir = String::from("/mem/nwn");
         rt.user_cfg.titles.insert(String::from("ws:42"), String::from("Alpha Workshop"));
         rt.user_cfg.steam_descs.insert(42, String::from("Workshop desc"));
         rt.scanned_cache = vec![ScannedPackage {
@@ -4179,13 +4155,6 @@ mod tests {
             files: Vec::new(),
             misplaced_root_files: 0,
         }];
-        let scan = scan_package_folder(&dev_repo, ModSourceKind::DevFolder, true);
-        assert!(scan.has_manifest);
-        assert_eq!(scan.git_branch, "feat/live-shaders");
-        assert!(scan.files.iter().any(|f| f.stem_lower == "cx_own_fs" && f.ext_lower == "shd"));
-        // `.git` contents must be ignored cleanly
-        assert!(!scan.files.iter().any(|f| f.exact_disk_path.contains(".git")));
-
         rt.hot_reload_events.push(HotReloadEvent {
             timestamp_ms: 1234,
             package_name: String::from("Live Shader Repo"),
@@ -4215,6 +4184,42 @@ mod tests {
         let profs = read_u16(&bytes, &mut pos);
         assert_eq!(profs, 1);
         assert_eq!(read_str16(&bytes, &mut pos), "default");
+    }
+
+    // Exercise real `fs_os` directory traversal and atomic file writes (stubbed under `cfg(miri)`).
+    #[cfg(not(miri))]
+    #[test]
+    fn multisource_folder_scan_reads_manifest_git_and_ignores_dotgit() {
+        let base = format!("/tmp/cx-ws-multi-{}", monotonic_ms());
+        let dev_repo = format!("{base}/development/test_repo");
+        let ovr_pack = format!("{base}/override/ui_pack/override");
+        assert!(fs_os::create_dir_all(&format!("{dev_repo}/.git")));
+        assert!(fs_os::create_dir_all(&format!("{dev_repo}/shaders")));
+        assert!(fs_os::create_dir_all(&ovr_pack));
+
+        assert!(fs_os::write_file_atomic(
+            &format!("{dev_repo}/.git/HEAD"),
+            b"ref: refs/heads/feat/live-shaders\n"
+        ));
+        assert!(fs_os::write_file_atomic(
+            &format!("{dev_repo}/cx-mod.toml"),
+            b"id = \"test_repo\"\nname = \"Live Shader Repo\"\nversion = \"1.2.0\"\nrequires = [\"ui_pack\"]\n"
+        ));
+        assert!(fs_os::write_file_atomic(
+            &format!("{dev_repo}/shaders/cx_own_fs.shd"),
+            b"void main() {}\n"
+        ));
+        assert!(fs_os::write_file_atomic(
+            &format!("{ovr_pack}/appearance.2da"),
+            b"2DA V2.0\n"
+        ));
+
+        let scan = scan_package_folder(&dev_repo, ModSourceKind::DevFolder, true);
+        assert!(scan.has_manifest);
+        assert_eq!(scan.git_branch, "feat/live-shaders");
+        assert!(scan.files.iter().any(|f| f.stem_lower == "cx_own_fs" && f.ext_lower == "shd"));
+        // `.git` contents must be ignored cleanly
+        assert!(!scan.files.iter().any(|f| f.exact_disk_path.contains(".git")));
 
         let _ = std::fs::remove_dir_all(&base);
     }
