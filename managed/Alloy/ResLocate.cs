@@ -36,7 +36,11 @@ internal static unsafe class ResLocate
     /// <summary>Drop cached container filenames at a module or content edge: <c>CExoResMan::AddKeyTable</c>
     /// reuses priority-band table ids across module loads, so an ERF id that named module A's hak can name
     /// module B's next.</summary>
-    internal static void ClearPaths() => _paths.Clear();
+    internal static void ClearPaths()
+    {
+        _paths.Clear();
+        TexLoadRead.Handles.InvalidateAll();
+    }
 
     /// <summary>Every symbol the resolve needs took. False means no caller may offer anything.</summary>
     internal static bool Ready { get; private set; }
@@ -148,17 +152,18 @@ internal static unsafe class ResLocate
         return id[0] == r0 && id[1] == r1 && id[2] == r2 && id[3] == r3;
     }
 
-    /// <summary>Snapshot the key entry into a value record. A resident resource (the entry holds a live
-    /// <c>CRes*</c>) is left alone: the engine answers it from memory, and a worker cannot hold <c>CRes+0x20</c>
-    /// because <c>CExoResMan::Malloc</c> @0x536300 frees off the to-be-freed list on every allocation.
+    /// <summary>Snapshot the key entry into a value record. When <paramref name="allowResident"/> is false, a
+    /// resident resource (the entry holds a live <c>CRes*</c>) is left alone so workers never read engine
+    /// memory; callers reading through <see cref="TexLocation"/> by <c>RESID</c> pass true to snapshot its
+    /// on-disk/container location for reload even while the engine still holds a resident copy.
     /// <paramref name="why"/> null on a false answer means the miss is named by <paramref name="src"/> instead.</summary>
     internal static bool Locate(IntPtr tablePtr, IntPtr entryPtr, uint* resId, out TexLocation loc,
-                               out string? why, out Source src)
+                               out string? why, out Source src, bool allowResident = false)
     {
         loc = default; why = null; src = Source.Plain;
         var e = new CKeyTableEntry(entryPtr);
         var t = new CExoKeyTable(tablePtr);
-        if (e.Res != IntPtr.Zero) { src = Source.Resident; return false; }
+        if (e.Res != IntPtr.Zero && !allowResident) { src = Source.Resident; return false; }
         Span<uint> id = e.ResId;
         for (int i = 0; i < ResIdWords; i++) resId[i] = id[i];
         byte kind = (byte)id[0];

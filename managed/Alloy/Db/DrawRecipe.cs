@@ -357,6 +357,10 @@ internal static unsafe partial class DrawRecipe
         }
     }
 
+    /// <summary>The material override name held by recipe <paramref name="recipe"/> when overridden, else empty.</summary>
+    internal static string OverrideNameOf(int recipe)
+        => (uint)recipe < Max && _own.MtrOverridden[recipe] ? _own.MtrOverrideName[recipe] : "";
+
     /// <summary>A server's override changed the materials in <paramref name="names"/>: every held recipe drawing one
     /// of them works its material terms and texture slots out again, in place, so the parts on it keep their recipe.
     /// Answers how many did. Game thread, cold.</summary>

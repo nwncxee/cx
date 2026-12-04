@@ -192,7 +192,190 @@ public static partial class TileBuild
     /// <inheritdoc cref="Hold"/>
     private static void Unhold(ModelDef? def)
     {
-        if (def != null && ReferenceEquals(ModelCache.FindModel(def.Name), def)) ModelCache.Release(def);
+        if (ModelCache.Holds(def)) ModelCache.Release(def!);
+    }
+
+    /// <summary>True when <paramref name="obj"/> is tracked as a static placeable or walkmesh in <see cref="_statics"/>.</summary>
+    public static bool IsStatic(DbId obj)
+    {
+        if (obj.IsNull) return false;
+        foreach (List<DbId> list in _statics.Values)
+            foreach (DbId s in list)
+                if (s == obj) return true;
+        return false;
+    }
+
+    /// <summary>Swap every live tile placement and static/walkmesh object standing on <paramref name="oldDef"/>
+    /// onto <paramref name="newDef"/>, rebuilding merged geometry, bounds, walkmesh cells, and tile lights in place.</summary>
+    public static int HotReloadModel(ModelDef oldDef, ModelDef newDef)
+    {
+        WarmMaterials?.Invoke(newDef);
+        MergePlan plan = Plan(newDef);
+        int swapped = 0;
+        int unholdCount = 0;
+
+        for (int t = 1; t < SceneDb.Tiles.High; t++)
+        {
+            if (!SceneDb.Tiles.LiveAt(t) || !ReferenceEquals(SceneDb.TileModel[t], oldDef)) continue;
+            DbId id = SceneDb.Tiles.IdAt(t);
+            DbId obj = SceneDb.TileObj[t];
+            Vector3 pos = SceneDb.TilePos[t];
+            int orient = SceneDb.TileOrient[t];
+            bool border = SceneDb.TileIsBorder[t];
+            string? repTex = SceneDb.TileReplaceTex[t];
+            float savedFade = SceneDb.TileFade[t];
+            float savedReveal = SceneDb.TileReveal[t];
+
+            bool hasM1 = false, hasM2 = false;
+            Vector3 m1 = default, m2 = default;
+            int baseL = t * SceneDb.TileLightStride;
+            for (int c = 0; c < SceneDb.TileLightCount[t]; c++)
+            {
+                int k = SceneDb.TileLightIds[baseL + c];
+                if (k < 0 || !SceneDb.Lights.LiveAt(k)) continue;
+                int slot = SceneDb.LitMainSlot[k];
+                if (slot == 0) { hasM1 = true; m1 = SceneDb.LitColour[k]; }
+                else if (slot == 1) { hasM2 = true; m2 = SceneDb.LitColour[k]; }
+            }
+            DbId f1 = SceneDb.TileFlame1[t], f2 = SceneDb.TileFlame2[t];
+
+            StitchDropTile(t);
+            FreeLights(obj, t);
+            if (SceneDb.Objects.Valid(obj))
+            {
+                if (HasPlan(oldDef)) Census(Plan(oldDef), SceneDb.ObjPartCount[obj.Index] == 0, add: false);
+                Seam.ObjectTex.Free(obj);
+            }
+            unholdCount++;
+
+            Quaternion q = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, orient * 90f * (MathF.PI / 180f));
+            Matrix4x4 place = Matrix4x4.CreateFromQuaternion(q);
+            place.Translation = pos;
+
+            SceneDb.TileModel[t] = newDef;
+            SceneDb.TileBlank[t] = BlankTile(newDef);
+            Bounds(plan.FiledBMin, plan.FiledBMax, place, out SceneDb.TileBmin[t], out SceneDb.TileBmax[t]);
+            if (plan.HasFade) Bounds(plan.FadeBMin, plan.FadeBMax, place, out SceneDb.TileFadeBmin[t], out SceneDb.TileFadeBmax[t]);
+            else { SceneDb.TileFadeBmin[t] = Vector3.Zero; SceneDb.TileFadeBmax[t] = Vector3.Zero; }
+            int nf = Math.Min(plan.FadeLo.Length, SceneDb.TileFadeBoxStride);
+            SceneDb.TileFadeBoxN[t] = (byte)nf;
+            for (int f = 0; f < nf; f++)
+                Bounds(plan.FadeLo[f], plan.FadeHi[f], place,
+                       out SceneDb.TileFadeBoxLo[t * SceneDb.TileFadeBoxStride + f],
+                       out SceneDb.TileFadeBoxHi[t * SceneDb.TileFadeBoxStride + f]);
+
+            if (SceneDb.Objects.Valid(obj))
+            {
+                int o = obj.Index;
+                var savedShells = Seam.PartShell.Snapshot(obj);
+                SceneDb.ObjModel[o] = newDef;
+                Vector3 sc = Vector3.Transform((plan.BMin + plan.BMax) * 0.5f, place);
+                SceneDb.ObjSphere[o] = new Vector4(sc, (plan.BMax - plan.BMin).Length() * 0.5f);
+                bool built = PartTree.BuildTile(obj, newDef, newDef.Name + "a");
+                if (!built) { SceneDb.ObjPartFirst[o] = 0; SceneDb.ObjPartCount[o] = 0; }
+                int p0 = SceneDb.ObjPartFirst[o], pn = SceneDb.ObjPartCount[o];
+                for (int pk = p0; pk < p0 + pn; pk++)
+                {
+                    SceneDb.PartFade[pk] = savedFade;
+                    SceneDb.PartReveal[pk] = savedReveal;
+                    HitBounds.PartBox(pk);
+                }
+                Seam.PartShell.Rebind(obj, savedShells, Seam.Facade.ObjectShell(obj));
+                Hold(newDef);
+                Census(plan, pn == 0, add: true);
+
+                if (!border)
+                {
+                    Array.Fill(SceneDb.TileLightIds, -1, baseL, SceneDb.TileLightStride);
+                    RegisterLights(id, obj, plan, place, _lightScratch);
+                    Array.Copy(_lightScratch, 0, SceneDb.TileLightIds, baseL, SceneDb.TileLightStride);
+                    if (hasM1 || hasM2)
+                    {
+                        for (int c = 0; c < SceneDb.TileLightCount[t]; c++)
+                        {
+                            int k = SceneDb.TileLightIds[baseL + c];
+                            if (k < 0 || !SceneDb.Lights.LiveAt(k)) continue;
+                            int slot = SceneDb.LitMainSlot[k];
+                            if (slot == 0 && hasM1)
+                            {
+                                SceneDb.LitColour[k] = m1; SceneDb.LitRange[k] = Main1Range; SceneDb.LitRangeAlt[k] = Main1RangeAlt;
+                                SceneDb.LitShadow[k] = true; SceneDb.LitPriority[k] = MainPriority; SceneDb.Lights.Mark(k, Dirty.Material);
+                            }
+                            else if (slot == 1 && hasM2)
+                            {
+                                SceneDb.LitColour[k] = m2; SceneDb.LitRange[k] = Main2Range; SceneDb.LitRangeAlt[k] = Main2RangeAlt;
+                                SceneDb.LitShadow[k] = true; SceneDb.LitPriority[k] = MainPriority; SceneDb.Lights.Mark(k, Dirty.Material);
+                            }
+                        }
+                    }
+                }
+                if (!string.IsNullOrEmpty(repTex))
+                    Seam.ObjectTex.ReplaceByTexName(obj, ReplaceSlot, repTex);
+                if (!f1.IsNull && SceneDb.Objects.Valid(f1))
+                { SceneDb.TileFlame1[t] = default; PlaceFlame(t, ref SceneDb.TileFlame1[t], f1, plan.Sl1, plan.Sl1Pos, plan.Sl1Rot); }
+                if (!f2.IsNull && SceneDb.Objects.Valid(f2))
+                { SceneDb.TileFlame2[t] = default; PlaceFlame(t, ref SceneDb.TileFlame2[t], f2, plan.Sl2, plan.Sl2Pos, plan.Sl2Rot); }
+
+                DbAnim.TreeChanged(obj);
+                DbAnim.ObjectWorld(obj);
+                HitBounds.Refresh(o);
+            }
+            StitchMarkNeighborhood(SceneDb.TileScene[t], SceneDb.TileGridX[t], SceneDb.TileGridY[t]);
+            SceneDb.Tiles.Mark(t, Dirty.Tree | Dirty.Xform | Dirty.Material);
+            swapped++;
+        }
+
+        foreach (List<DbId> list in _statics.Values)
+        {
+            foreach (DbId obj in list)
+            {
+                if (!SceneDb.Objects.Valid(obj) || !ReferenceEquals(SceneDb.ObjModel[obj.Index], oldDef)) continue;
+                int o = obj.Index;
+                bool isWalkmesh = !SceneDb.ObjVisible[o] && oldDef.Name.EndsWith(ModelFeed.WokSuffix, StringComparison.OrdinalIgnoreCase);
+                Matrix4x4 place = SceneDb.ObjWorld[o];
+                var savedShells = Seam.PartShell.Snapshot(obj);
+
+                FreeLights(obj, -1);
+                if (!isWalkmesh && HasPlan(oldDef)) Census(Plan(oldDef), SceneDb.ObjPartCount[o] == 0, add: false);
+                unholdCount++;
+
+                SceneDb.ObjModel[o] = newDef;
+                if (!isWalkmesh)
+                {
+                    Vector3 sc = Vector3.Transform((plan.BMin + plan.BMax) * 0.5f, place);
+                    SceneDb.ObjSphere[o] = new Vector4(sc, (plan.BMax - plan.BMin).Length() * 0.5f);
+                }
+                bool built = isWalkmesh ? PartTree.Build(obj, newDef) : PartTree.BuildTile(obj, newDef, newDef.Name + "a");
+                if (!built) { SceneDb.ObjPartFirst[o] = 0; SceneDb.ObjPartCount[o] = 0; }
+                int p0 = SceneDb.ObjPartFirst[o], pn = SceneDb.ObjPartCount[o];
+                for (int pk = p0; pk < p0 + pn; pk++)
+                {
+                    SceneDb.PartFade[pk] = 1f;
+                    HitBounds.PartBox(pk);
+                }
+                Seam.PartShell.Rebind(obj, savedShells, Seam.Facade.ObjectShell(obj));
+                Hold(newDef);
+                if (!isWalkmesh)
+                {
+                    Census(plan, pn == 0, add: true);
+                    RegisterLights(default, obj, plan, place, null);
+                }
+                DbAnim.TreeChanged(obj);
+                DbAnim.ObjectWorld(obj);
+                HitBounds.Refresh(o);
+                swapped++;
+            }
+        }
+
+        for (int u = 0; u < unholdCount; u++)
+            Unhold(oldDef);
+        if (HasPlan(oldDef)) Forget(oldDef);
+        if (swapped > 0)
+        {
+            CasterPass.ListChanged();
+            CasterPass.ShadowInvalidate();
+        }
+        return swapped;
     }
 
     /// <summary>The mesh census -- meshes against placements for a tile area: one note per merged mesh per

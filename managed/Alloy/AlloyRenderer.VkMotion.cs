@@ -31,6 +31,15 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkMvState _vkMv = new();
 
+    /// <summary>Drop the compiled mover velocity program on <paramref name="vk"/> while preserving snapshot buffers.</summary>
+    private static void VkMvDropPrograms(VkBackend vk)
+    {
+        VkMvState s = _vkMv;
+        if (s.Dev != vk) return;
+        VkProgFree(vk, s.Prog); s.Prog = null;
+        s.Tried = false;
+    }
+
     /// <summary>The movers into <paramref name="vel"/>, after the camera field painted it. Nothing when no record moved.</summary>
     internal static void VkMoverMotion(VkBackend vk, CommandList cl, ImageId vel, int w, int h, Matrix4x4* vp,
                                        in Matrix4x4 prevVp, ExtenderLog log)
@@ -123,7 +132,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        s.Side = new CommandList("vulkan mover motion", 1 << 16, log);
+        s.Side ??= new CommandList("vulkan mover motion", 1 << 16, log);
         s.Prog = VkBuild(vk, VkPrograms.Id.Motion, log);
         if (s.Prog != null)
             LooseBlock.Resolve(s.Prog.Names, () =>

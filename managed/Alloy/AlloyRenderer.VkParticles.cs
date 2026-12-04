@@ -49,6 +49,19 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkPartState _vkPart = new();
 
+    /// <summary>Drop compiled Vulkan particle and particle-velocity programs and pipelines on <paramref name="vk"/> while preserving buffers and sampler.</summary>
+    private static void VkPartDropPrograms(VkBackend vk)
+    {
+        VkPartState s = _vkPart;
+        if (s.Dev != vk) return;
+        for (int i = 0; i < s.Pipes.Length; i++) { vk.Destroy(s.Pipes[i]); s.Pipes[i] = default; }
+        VkProgFree(vk, s.Prog); s.Prog = null;
+        s.Tried = false;
+        vk.Destroy(s.MotionPipe); s.MotionPipe = default;
+        VkProgFree(vk, s.Motion); s.Motion = null;
+        s.MotionTried = false;
+    }
+
     /// <summary>Room for the pass's binds and draws: a bind and a draw a group.</summary>
     private const int PartArenaBytes = 1 << 16;
 
@@ -277,8 +290,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        s.Side = new CommandList("vulkan particles", PartArenaBytes, log);
-        s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        s.Side ??= new CommandList("vulkan particles", PartArenaBytes, log);
+        if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
         VkProg? p = VkBuild(vk, VkPartText(), "particles", false, log);
         if (p != null)
             LooseBlock.Resolve(p.Names, () =>

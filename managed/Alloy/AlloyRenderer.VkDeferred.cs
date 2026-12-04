@@ -76,6 +76,32 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkDeferredState _vkdef = new();
 
+    /// <summary>Destroy one compute stage's pipeline and clear its slot.</summary>
+    private static void VkDefStageFree(VkBackend vk, ref VkDefStage? st)
+    {
+        if (st == null) return;
+        vk.Destroy(st.Pipe);
+        st = null;
+    }
+
+    /// <summary>Drop every compiled deferred compute stage on <paramref name="vk"/> while preserving stats/uniform buffers and images.</summary>
+    private static void VkDefDropPrograms(VkBackend vk)
+    {
+        VkDeferredState d = _vkdef;
+        if (d.Dev != vk) return;
+        VkDefStageFree(vk, ref d.Shadow);
+        VkDefStageFree(vk, ref d.Walk);
+        VkDefStageFree(vk, ref d.Film);
+        VkDefStageFree(vk, ref d.Debt);
+        VkDefStageFree(vk, ref d.DebtApply);
+        VkDefStageFree(vk, ref d.InLoop);
+        VkDefStageFree(vk, ref d.Wave);
+        VkDefStageFree(vk, ref d.WaveFilm);
+        d.InLoopFailed = false;
+        d.WaveFailed = false;
+        d.Failed = false;
+    }
+
     /// <summary>This frame's light records on the device, for the froxel build that reads the same buffer.</summary>
     private static BufferId VkDeferredLights() => _vkdef.Lights;
 
@@ -314,12 +340,16 @@ public sealed unsafe partial class AlloyRenderer
             d.Debt = VkDefBuild(vk, MoverDebt.ShdCs, null, "vk mover debt", log);
             d.DebtApply = VkDefBuild(vk, MoverDebt.ApplyCs, null, "vk mover debt apply", log);
             if (VkDefWaveNote(vk.WaveOps, ref d.WaveNoted) is { } note) log.Always(note);
-            d.Stats = vk.CreateBuffer(new BufferDesc(VkDefStatsWords * sizeof(uint), BufferUse.Storage | BufferUse.CopySrc,
-                                                     MemoryKind.Device, "vk deferred stats"));
-            d.StatsRead = vk.CreateBuffer(new BufferDesc(VkDefStatsWords * sizeof(uint), BufferUse.CopyDst,
-                                                         MemoryKind.Readback, "vk deferred stats readback"));
-            d.Block = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<DeferredBlock>(), BufferUse.Uniform,
-                                                     MemoryKind.Upload, "vk deferred block"));
+            bool zeroStats = d.Stats.IsNull;
+            if (d.Stats.IsNull)
+                d.Stats = vk.CreateBuffer(new BufferDesc(VkDefStatsWords * sizeof(uint), BufferUse.Storage | BufferUse.CopySrc,
+                                                         MemoryKind.Device, "vk deferred stats"));
+            if (d.StatsRead.IsNull)
+                d.StatsRead = vk.CreateBuffer(new BufferDesc(VkDefStatsWords * sizeof(uint), BufferUse.CopyDst,
+                                                             MemoryKind.Readback, "vk deferred stats readback"));
+            if (d.Block.IsNull)
+                d.Block = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<DeferredBlock>(), BufferUse.Uniform,
+                                                         MemoryKind.Upload, "vk deferred block"));
             if (d.Shadow == null || d.Walk == null || d.Film == null || d.Debt == null || d.DebtApply == null || d.Stats.IsNull || d.StatsRead.IsNull || d.Block.IsNull)
             {
                 d.Failed = true;
@@ -327,7 +357,7 @@ public sealed unsafe partial class AlloyRenderer
                          + "keep their ambient and sun terms and no point light reaches them");
                 return false;
             }
-            cl.ZeroBuffer(d.Stats);
+            if (zeroStats) cl.ZeroBuffer(d.Stats);
         }
         if (d.LightRec.IsNull || d.W != w || d.H != h)
         {

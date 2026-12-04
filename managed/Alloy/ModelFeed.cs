@@ -88,7 +88,7 @@ internal static unsafe class ModelFeed
             if (!ResLocate.Find(&name, type, out IntPtr table, out IntPtr entry))
             { why = "no key-table entry"; return null; }
             uint* resId = stackalloc uint[ResLocate.ResIdWords];
-            if (!ResLocate.Locate(table, entry, resId, out TexLocation loc, out string? w, out ResLocate.Source src))
+            if (!ResLocate.Locate(table, entry, resId, out TexLocation loc, out string? w, out ResLocate.Source src, allowResident: true))
             {
                 if (src == ResLocate.Source.Resident)
                 {

@@ -32,6 +32,17 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkIdState _vkIds = new();
 
+    /// <summary>Drop the compiled vis-ID visualization pipeline on <paramref name="vk"/> while preserving target and sampler.</summary>
+    private static void VkIdDropPrograms(VkBackend vk)
+    {
+        VkIdState s = _vkIds;
+        if (s.Dev != vk) return;
+        vk.Destroy(s.Viz); s.Viz = default;
+        vk.Destroy(s.VizVs); s.VizVs = default;
+        vk.Destroy(s.VizFs); s.VizFs = default;
+        s.VizRefused = false;
+    }
+
     /// <summary>Attachments the prepass names: slot 0 routed nowhere, the vis-ID on slot 1, as GL's
     /// <c>DrawBuffers(NONE, COLOR_ATTACHMENT1)</c> routes them.</summary>
     private const int PrepassTargets = 2;
@@ -119,7 +130,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         s.VizVs = vk.CreateShader(ShaderStage.Vertex, vs, "vk id viz vs");
         s.VizFs = vk.CreateShader(ShaderStage.Fragment, fs, "vk id viz fs");
-        s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.None, Wrap.Clamp));
+        if (s.Nearest.IsNull) s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.None, Wrap.Clamp));
         var d = new PipelineDesc { Vs = s.VizVs, Fs = s.VizFs, Label = "vk id viz" };
         d.Targets.ColorCount = 1;
         d.Targets.Colors[0] = Format.Rgba16F;

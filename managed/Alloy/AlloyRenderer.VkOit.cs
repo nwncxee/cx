@@ -29,6 +29,17 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkOitState _vkOit = new();
 
+    /// <summary>Drop the compiled Vulkan OIT resolve program and pipelines on <paramref name="vk"/> while preserving OIT targets.</summary>
+    private static void VkOitDropPrograms(VkBackend vk)
+    {
+        VkOitState o = _vkOit;
+        if (o.Dev != vk) return;
+        vk.Destroy(o.Blended); o.Blended = default;
+        vk.Destroy(o.Plain); o.Plain = default;
+        o.Resolve?.Destroy(vk); o.Resolve = null;
+        o.Tried = false;
+    }
+
     /// <summary>Does the blended range go through the pair this frame? GL's gate -- something blended, no capture,
     /// <see cref="OitPass.OrderFree"/> -- and the pair and resolve made at the render size.</summary>
     private static bool VkOitArm(VkBackend vk, int w, int h, ExtenderLog log)

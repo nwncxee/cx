@@ -30,6 +30,15 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkClusterState _vkcl = new();
 
+    /// <summary>Drop the compiled froxel build stage on <paramref name="vk"/> while preserving cluster storage buffers.</summary>
+    private static void VkClusterDropPrograms(VkBackend vk)
+    {
+        VkClusterState c = _vkcl;
+        if (c.Dev != vk) return;
+        VkDefStageFree(vk, ref c.Build);
+        c.Failed = false;
+    }
+
     /// <summary>Head words a froxel takes, as <c>cx_lightbuild</c> writes them.</summary>
     private static int VkClusterHeads => AlloyLights.ClusterHeadWords;
 
@@ -131,11 +140,13 @@ public sealed unsafe partial class AlloyRenderer
         c.Build = VkDefBuild(vk, AlloyLights.ShdClusterCs, null, "vk froxel build", log);
         long heads = (long)AlloyLights.Clusters * VkClusterHeads * sizeof(uint);
         long pool = (long)AlloyLights.Clusters * AlloyLights.ClusterCap * sizeof(uint);
-        c.Counts = vk.CreateBuffer(new BufferDesc(heads, BufferUse.Storage, MemoryKind.Device, "vk froxel heads"));
-        c.Idx = vk.CreateBuffer(new BufferDesc(pool, BufferUse.Storage, MemoryKind.Device, "vk froxel indices"));
-        c.Movers = vk.CreateBuffer(new BufferDesc(Math.Max(CasterPass.CubeDynSphere.Length * sizeof(float), 16),
-                                                  BufferUse.Storage, MemoryKind.Upload, "vk mover spheres"));
-        c.Stats = vk.CreateBuffer(new BufferDesc(16, BufferUse.Storage, MemoryKind.Device, "vk froxel stats"));
+        bool initBufs = c.Counts.IsNull;
+        if (c.Counts.IsNull) c.Counts = vk.CreateBuffer(new BufferDesc(heads, BufferUse.Storage, MemoryKind.Device, "vk froxel heads"));
+        if (c.Idx.IsNull) c.Idx = vk.CreateBuffer(new BufferDesc(pool, BufferUse.Storage, MemoryKind.Device, "vk froxel indices"));
+        if (c.Movers.IsNull)
+            c.Movers = vk.CreateBuffer(new BufferDesc(Math.Max(CasterPass.CubeDynSphere.Length * sizeof(float), 16),
+                                                      BufferUse.Storage, MemoryKind.Upload, "vk mover spheres"));
+        if (c.Stats.IsNull) c.Stats = vk.CreateBuffer(new BufferDesc(16, BufferUse.Storage, MemoryKind.Device, "vk froxel stats"));
         if (c.Build == null || c.Counts.IsNull || c.Idx.IsNull || c.Movers.IsNull || c.Stats.IsNull)
         {
             c.Failed = true;
@@ -143,9 +154,12 @@ public sealed unsafe partial class AlloyRenderer
                      + "writer has no light list, so every deferred light draws unshadowed");
             return false;
         }
-        cl.ZeroBuffer(c.Counts);
-        cl.ZeroBuffer(c.Idx);
-        cl.ZeroBuffer(c.Stats);
+        if (initBufs)
+        {
+            cl.ZeroBuffer(c.Counts);
+            cl.ZeroBuffer(c.Idx);
+            cl.ZeroBuffer(c.Stats);
+        }
         return true;
     }
 }

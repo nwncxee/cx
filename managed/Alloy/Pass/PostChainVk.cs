@@ -97,6 +97,23 @@ internal static unsafe partial class PostChainVk
 
     private static PostVkState _s = new();
 
+    /// <summary>Drop every compiled Vulkan post-chain program so the next resolve rebuilds from updated `.shd` sources.</summary>
+    internal static void DropPrograms(VkBackend vk)
+    {
+        if (_s.Dev != vk) return;
+        _s.Down?.Destroy(vk); _s.Down = null;
+        _s.Up?.Destroy(vk); _s.Up = null;
+        _s.Resolve?.Destroy(vk); _s.Resolve = null;
+        vk.Destroy(_s.BloomCs);
+        _s.BloomCs = default;
+        _s.Tried = false;
+        _s.Failed = false;
+        _s.CsTried = false;
+        _s.BloomStock = false;
+        _s.Said = false;
+        _s.ComputeSaid = false;
+    }
+
     /// <summary>The chain's depth ceiling, as GL's.</summary>
     private const int MaxLevels = 6;
 
@@ -619,12 +636,12 @@ internal static unsafe partial class PostChainVk
         if (s.Dev != vk) _s = s = new PostVkState { Dev = vk };
         if (s.Tried) return !s.Failed;
         s.Tried = true;
-        s.Ubo = vk.CreateBuffer(new BufferDesc(UboBytes, BufferUse.Uniform, MemoryKind.Upload, "vk post blocks"));
-        s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
-        s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
-        s.Repeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
+        if (s.Ubo.IsNull) s.Ubo = vk.CreateBuffer(new BufferDesc(UboBytes, BufferUse.Uniform, MemoryKind.Upload, "vk post blocks"));
+        if (s.Linear.IsNull) s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
+        if (s.Nearest.IsNull) s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
+        if (s.Repeat.IsNull) s.Repeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
         // the chain carries three never-negative channels and no alpha: the threshold floors it and the tent adds
-        s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
+        if (s.BloomFmt == Format.Unknown) s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
         s.Down = Make(vk, PostChain.ShdBloomDownFs, "bloom downsample", out bool downStock, p =>
         {
             s.D.Lod = p.Loc("uLod"); s.D.Texel = p.Loc("uTexel"); s.D.First = p.Loc("uFirst");

@@ -1,0 +1,192 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using CX.Framework;
+
+namespace CX.Services.Workshop;
+
+/// <summary>
+/// Background metadata fetcher for Steam Workshop titles, descriptions, and tags using Steam's public
+/// <c>ISteamRemoteStorage/GetPublishedFileDetails/v1/</c> endpoint. Synchronous blocking HTTP runs strictly
+/// on a dedicated background thread with OpenSSL availability guards on Linux.
+/// </summary>
+internal static class WorkshopSteamApi
+{
+    public const string DetailsUrl = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+    public const int BatchSize = 50;
+    public const int ResponseMaxBytes = 4 * 1024 * 1024;
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>The OpenSSL libraries .NET's TLS accepts on Linux, newest first (matches <c>UpdateService</c>).</summary>
+    internal static readonly string[] SslNames = ["libssl.so.3", "libssl.so.1.1"];
+
+    internal static bool IsHttpAvailable(bool linux, Func<string, bool> tryLoad, ExtenderLog? log)
+    {
+        if (!linux) return true;
+        foreach (string name in SslNames)
+            if (tryLoad(name)) return true;
+        log?.Info("Workshop metadata fetch: off, no libssl.so.3 or libssl.so.1.1 loads on this machine");
+        return false;
+    }
+
+    internal static string BuildFormBody(ReadOnlySpan<ulong> ids)
+    {
+        var sb = new StringBuilder(32 + ids.Length * 32);
+        sb.Append("itemcount=").Append(ids.Length.ToString(CultureInfo.InvariantCulture));
+        for (int i = 0; i < ids.Length; i++)
+        {
+            sb.Append("&publishedfileids[").Append(i.ToString(CultureInfo.InvariantCulture)).Append("]=")
+              .Append(ids[i].ToString(CultureInfo.InvariantCulture));
+        }
+        return sb.ToString();
+    }
+
+    internal static byte[]? PostForm(string url, string formBody)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = RequestTimeout };
+            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(formBody, Encoding.UTF8, "application/x-www-form-urlencoded"),
+            };
+            using HttpResponseMessage res = http.Send(req, HttpCompletionOption.ResponseHeadersRead);
+            if (!res.IsSuccessStatusCode || res.Content.Headers.ContentLength > ResponseMaxBytes)
+                return null;
+            using Stream body = res.Content.ReadAsStream();
+            using var buf = new MemoryStream();
+            byte[] chunk = new byte[8192];
+            for (int n; (n = body.Read(chunk)) > 0;)
+            {
+                if (buf.Length + n > ResponseMaxBytes) return null;
+                buf.Write(chunk, 0, n);
+            }
+            return buf.ToArray();
+        }
+        catch (HttpRequestException) { return null; }
+        catch (IOException) { return null; }
+        catch (OperationCanceledException) { return null; }
+    }
+
+    internal static int FetchBatches(
+        ulong[] ids,
+        Func<string, byte[]?> post,
+        Func<byte[], int> ingest,
+        ExtenderLog? log,
+        out string statusMsg)
+    {
+        if (ids.Length == 0)
+        {
+            statusMsg = "All mod names are already cached";
+            return 0;
+        }
+
+        int totalUpdated = 0;
+        int failedBatches = 0;
+        int batches = (ids.Length + BatchSize - 1) / BatchSize;
+        for (int b = 0; b < batches; b++)
+        {
+            int offset = b * BatchSize;
+            int len = Math.Min(BatchSize, ids.Length - offset);
+            string form = BuildFormBody(ids.AsSpan(offset, len));
+            byte[]? json = post(form);
+            if (json == null || json.Length == 0)
+            {
+                failedBatches++;
+                continue;
+            }
+            int parsed = ingest(json);
+            if (parsed > 0) totalUpdated += parsed;
+            else failedBatches++;
+        }
+
+        if (totalUpdated > 0)
+        {
+            statusMsg = failedBatches == 0
+                ? $"Fetched Steam metadata for {totalUpdated} mod(s)"
+                : $"Fetched {totalUpdated} mod(s); {failedBatches} batch(es) failed";
+        }
+        else if (failedBatches > 0)
+        {
+            statusMsg = "Steam Web API request failed or offline";
+        }
+        else
+        {
+            statusMsg = "No Workshop metadata returned by Steam";
+        }
+        log?.Info($"Workshop: {statusMsg}");
+        return totalUpdated;
+    }
+
+    internal static int FetchLiveBatches(ulong[] ids, ExtenderLog? log, out string statusMsg)
+    {
+        if (!IsHttpAvailable(OperatingSystem.IsLinux(), static name => NativeLibrary.TryLoad(name, out _), log))
+        {
+            statusMsg = "HTTPS unavailable (missing libssl)";
+            return 0;
+        }
+        return FetchBatches(
+            ids,
+            static form => PostForm(DetailsUrl, form),
+            static bytes => RustHost.WorkshopIngestSteamJson(bytes),
+            log,
+            out statusMsg);
+    }
+}
+
+/// <summary>Per-service coordinator owning the single in-flight background metadata fetch thread.</summary>
+internal sealed class WorkshopMetadataFetcher
+{
+    private readonly object _gate = new();
+    private volatile bool _inFlight;
+    private volatile string _statusText = "";
+
+    public bool InFlight => _inFlight;
+    public string StatusText => _statusText;
+
+    public (bool InFlight, string Message) SnapshotStatus() => (_inFlight, _statusText);
+
+    public bool Start(bool includeCached, ExtenderLog? log, Action? onFinished)
+    {
+        lock (_gate)
+        {
+            if (_inFlight) return false;
+            ulong[] ids = RustHost.WorkshopMissingMetaIds(includeCached);
+            if (ids.Length == 0)
+            {
+                _statusText = "All mod names are cached";
+                onFinished?.Invoke();
+                return false;
+            }
+            _inFlight = true;
+            _statusText = $"Fetching {ids.Length} mod(s) from Steam...";
+            var thread = new Thread(() =>
+            {
+                string msg = "";
+                try
+                {
+                    WorkshopSteamApi.FetchLiveBatches(ids, log, out msg);
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _statusText = msg;
+                        _inFlight = false;
+                    }
+                    onFinished?.Invoke();
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "cx-workshop-meta",
+            };
+            thread.Start();
+            return true;
+        }
+    }
+}

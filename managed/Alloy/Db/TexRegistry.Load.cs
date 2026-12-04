@@ -331,7 +331,7 @@ internal static unsafe partial class TexRegistry
             {
                 ushort rt = types[t];
                 if (!ResLocate.Find(p, rt, out IntPtr table, out IntPtr entry)) continue;
-                if (ResLocate.Locate(table, entry, resId, out loc, out string? w, out ResLocate.Source src))
+                if (ResLocate.Locate(table, entry, resId, out loc, out string? w, out ResLocate.Source src, allowResident: true))
                 { found = rt == PltResType ? TexKind.Plt : TexKind.Plain; return true; }
                 why ??= w ?? $"restype {rt} is {src}";
             }
@@ -581,7 +581,7 @@ internal static unsafe partial class TexRegistry
         fixed (byte* p = name)
         {
             if (!ResLocate.Find(p, resType, out IntPtr table, out IntPtr entry)) return null;
-            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src))
+            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src, allowResident: true))
             {
                 why ??= src == ResLocate.Source.Resident ? "the engine holds it resident" : "cannot locate";
                 return null;

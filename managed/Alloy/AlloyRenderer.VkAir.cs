@@ -71,6 +71,23 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkAirState _vkAir = new();
 
+    /// <summary>Drop all compiled Vulkan air pass programs and pipelines on <paramref name="vk"/> while preserving buffers, noise and dust images.</summary>
+    private static void VkAirDropPrograms(VkBackend vk)
+    {
+        VkAirState s = _vkAir;
+        if (s.Dev != vk) return;
+        VkDefStageFree(vk, ref s.Dust);
+        vk.Destroy(s.DustUpPipe); s.DustUpPipe = default;
+        VkProgFree(vk, s.DustUpProg); s.DustUpProg = null;
+        s.DustFailed = false;
+        vk.Destroy(s.Parts.Pipe); s.Parts.Pipe = default;
+        VkProgFree(vk, s.Parts.Prog); s.Parts.Prog = null;
+        s.Parts.Failed = false;
+        vk.Destroy(s.Ribbons.Pipe); s.Ribbons.Pipe = default;
+        VkProgFree(vk, s.Ribbons.Prog); s.Ribbons.Prog = null;
+        s.Ribbons.Failed = false;
+    }
+
     /// <summary>The define giving both dust stages the block size the pass allocates the dust image at.</summary>
     private static readonly string VkAirDiv = $"CX_AIR_DIV {AirScene.DustDiv}";
 
@@ -255,11 +272,14 @@ public sealed unsafe partial class AlloyRenderer
                     s.AirWakeTintLoc = LooseBlock.Loc("uAirWakeTint");
                 });
             }
-            s.Air = vk.CreateBuffer(new BufferDesc(GroundMist.PackedBytes, BufferUse.Storage, MemoryKind.Device, "vk air field"));
-            s.AirNoise = vk.CreateImage(new ImageDesc(ImageKind.Tex3D, Format.Rg8, AirNoise.Side, AirNoise.Side, AirNoise.Side, 1, 1, 1,
-                                                      ImageUse.Sampled | ImageUse.CopyDst, "vk air noise"));
-            if (!s.AirNoise.IsNull) vk.Upload(s.AirNoise, 0, 0, AirNoise.RgBytes);
-            s.AirNoiseSamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
+            if (s.Air.IsNull) s.Air = vk.CreateBuffer(new BufferDesc(GroundMist.PackedBytes, BufferUse.Storage, MemoryKind.Device, "vk air field"));
+            if (s.AirNoise.IsNull)
+            {
+                s.AirNoise = vk.CreateImage(new ImageDesc(ImageKind.Tex3D, Format.Rg8, AirNoise.Side, AirNoise.Side, AirNoise.Side, 1, 1, 1,
+                                                          ImageUse.Sampled | ImageUse.CopyDst, "vk air noise"));
+                if (!s.AirNoise.IsNull) vk.Upload(s.AirNoise, 0, 0, AirNoise.RgBytes);
+            }
+            if (s.AirNoiseSamp.IsNull) s.AirNoiseSamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
         }
         int lw = (w + AirScene.DustDiv - 1) / AirScene.DustDiv, lh = (h + AirScene.DustDiv - 1) / AirScene.DustDiv;
         if (s.Dust != null && (s.DustLo.IsNull || s.DustW != lw || s.DustH != lh))
@@ -274,9 +294,9 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (s.Dust != null && s.DustUpProg != null && !s.DustUpPipe.IsNull && !s.Air.IsNull
             && !s.DustLo.IsNull && !s.DustDepth.IsNull && !s.AirNoise.IsNull && !s.AirNoiseSamp.IsNull) return true;
-        s.Dust = null;
-        s.DustUpProg = null;
-        s.DustUpPipe = default;
+        VkDefStageFree(vk, ref s.Dust);
+        vk.Destroy(s.DustUpPipe); s.DustUpPipe = default;
+        VkProgFree(vk, s.DustUpProg); s.DustUpProg = null;
         s.DustFailed = true;
         log.Always("AlloyRenderer: the air's dust stages did NOT build (logged above) -- no dust shows on this device");
         return false;

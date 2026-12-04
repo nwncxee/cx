@@ -511,6 +511,18 @@ internal static unsafe class ContentPrograms
             if (byId[i] is not { } s) continue;
             Drop(s);
         }
+        lock (_lock)
+        {
+            r.StockPairs = 0;
+            if (r.ByName.Count > 0)
+            {
+                var zeroKeys = new List<string>();
+                foreach (var kv in r.ByName)
+                    if (kv.Value == 0) zeroKeys.Add(kv.Key);
+                foreach (string k in zeroKeys)
+                    r.ByName.Remove(k);
+            }
+        }
         ContentStage.Forget();
     }
 
@@ -597,6 +609,11 @@ internal static unsafe class ContentPrograms
                          && _reg.Spilled == 0 && lastId == (int)ShaderFeature.Content0 + 199
                          && !AskReady(lastId) && _reg.ById[199]!.Wanted,
                          $"registry did not grow seamlessly past initial 128 content pairs (count {Count}, last {lastId})");
+            _reg.ByName["cx_sc_stock_v\ncx_sc_stock_f"] = 0;
+            _reg.StockPairs = 1;
+            DropSpliced();
+            check.Expect(_reg.StockPairs == 0 && !_reg.ByName.ContainsKey("cx_sc_stock_v\ncx_sc_stock_f"),
+                         "DropSpliced clears stock-0 ByName entries so edited shaders recompile");
         }
         finally { _reg = saved; }
         log.Info(check.Ok ? "ContentPrograms.SelfCheck: passed" : "ContentPrograms.SelfCheck: FAILED");

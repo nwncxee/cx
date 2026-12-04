@@ -40,6 +40,24 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkGrassState _vkGrass = new();
 
+    /// <summary>Drop all compiled Vulkan grass programs and pipelines on <paramref name="vk"/> while preserving persistent buffers and images.</summary>
+    private static void VkGrassDropPrograms(VkBackend vk)
+    {
+        VkGrassState g = _vkGrass;
+        if (g.Dev != vk) return;
+        vk.Destroy(g.CardPipe); vk.Destroy(g.BladePipe); vk.Destroy(g.CardSoftPipe); vk.Destroy(g.CardPrePipe);
+        vk.Destroy(g.CardCastPipe); vk.Destroy(g.BladeCastPipe); vk.Destroy(g.CardMotionPipe); vk.Destroy(g.BladeMotionPipe);
+        g.CardPipe = g.BladePipe = g.CardSoftPipe = g.CardPrePipe = default;
+        g.CardCastPipe = g.BladeCastPipe = g.CardMotionPipe = g.BladeMotionPipe = default;
+        VkDefStageFree(vk, ref g.Scatter);
+        VkProgFree(vk, g.Cards); VkProgFree(vk, g.Blades);
+        VkProgFree(vk, g.CardDepth); VkProgFree(vk, g.BladeDepth);
+        VkProgFree(vk, g.CardMotion); VkProgFree(vk, g.BladeMotion);
+        g.Cards = g.Blades = g.CardDepth = g.BladeDepth = g.CardMotion = g.BladeMotion = null;
+        g.Tried = false;
+        g.Prepass = false;
+    }
+
     /// <summary>What one grass draw writes: the scene colour, the cards' prepass depth, a sun cascade's depth, or the
     /// velocity field.</summary>
     private enum GrassDraw : byte { Colour, Prepass, Cast, Motion }
@@ -391,10 +409,10 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (g.Tried) return g.Scatter != null && g.Cards != null;
         g.Tried = true;
-        g.Side = new CommandList("vulkan grass", GrassArenaBytes, log);
-        g.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        g.Side ??= new CommandList("vulkan grass", GrassArenaBytes, log);
+        if (g.Clamp.IsNull) g.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
         // the blades read three channels of the ground and none of them negative, so it needs no alpha and no sign
-        g.GroundFmt = PackedColour.Or16F(vk, GroundUse, PipeFeatures.Grass + "ground copy", log);
+        if (g.GroundFmt == Format.Unknown) g.GroundFmt = PackedColour.Or16F(vk, GroundUse, PipeFeatures.Grass + "ground copy", log);
         string src = ShaderResource.Tokens(GrassField.ScatterCs);
         g.Scatter = VkDefCompile(vk, VkGlsl.TranslateCompute(src, GrassField.VkUnits), src, PipeFeatures.Grass + "scatter", log);
         if (g.Scatter != null)
@@ -411,12 +429,12 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (g.Blades != null && (g.BladePipe = VkGrassPipe(vk, g.Blades, Topology.TriangleStrip, PipeFeatures.Grass + "blades")).IsNull)
             g.Blades = null;
-        g.Faces = vk.CreateBuffer(new BufferDesc(GrassField.VkFaceBytes, BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, PipeFeatures.Grass + "faces"));
-        g.Out = vk.CreateBuffer(new BufferDesc(GrassField.VkRecordBytes, BufferUse.Storage, MemoryKind.Device, PipeFeatures.Grass + "records"));
-        g.Cmd = vk.CreateBuffer(new BufferDesc(GrassField.VkCmds * 4 * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst,
-                                               MemoryKind.Device, PipeFeatures.Grass + "commands"));
-        g.Push = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, GrassField.VkPushRes, GrassField.VkPushRes, 1, 1, 1, 1,
-                                              ImageUse.Sampled | ImageUse.CopyDst, PipeFeatures.Grass + "push field"));
+        if (g.Faces.IsNull) g.Faces = vk.CreateBuffer(new BufferDesc(GrassField.VkFaceBytes, BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, PipeFeatures.Grass + "faces"));
+        if (g.Out.IsNull) g.Out = vk.CreateBuffer(new BufferDesc(GrassField.VkRecordBytes, BufferUse.Storage, MemoryKind.Device, PipeFeatures.Grass + "records"));
+        if (g.Cmd.IsNull) g.Cmd = vk.CreateBuffer(new BufferDesc(GrassField.VkCmds * 4 * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst,
+                                                                   MemoryKind.Device, PipeFeatures.Grass + "commands"));
+        if (g.Push.IsNull) g.Push = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, GrassField.VkPushRes, GrassField.VkPushRes, 1, 1, 1, 1,
+                                                                 ImageUse.Sampled | ImageUse.CopyDst, PipeFeatures.Grass + "push field"));
         if (g.Scatter == null || g.Cards == null || g.Faces.IsNull || g.Out.IsNull || g.Cmd.IsNull || g.Push.IsNull || g.Clamp.IsNull)
         {
             g.Scatter = null;

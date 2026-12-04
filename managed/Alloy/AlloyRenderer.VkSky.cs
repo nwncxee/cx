@@ -32,6 +32,16 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkSkyState _vkSky = new();
 
+    /// <summary>Drop every translated sky program on <paramref name="vk"/> so edited stages rebuild on next use.</summary>
+    private static void VkDropSkyHosted(VkBackend vk)
+    {
+        VkSkyState k = _vkSky;
+        if (k.Dev != vk) return;
+        foreach (VkProg? cp in k.Hosted.Values) VkProgFree(vk, cp);
+        k.Hosted.Clear();
+        k.Live = false;
+    }
+
 
     /// <summary>The sky dome into <paramref name="cl"/>: its own pass over the scene colour and depth -- or layer
     /// <paramref name="layer"/> of <paramref name="into"/> over <paramref name="depth"/>, a probe face -- depth test on and

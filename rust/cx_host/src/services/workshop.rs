@@ -1,0 +1,4602 @@
+//! Pure-Rust multi-source Mod & Asset Manager service (`managed/Services/Workshop/WorkshopService.cs`).
+//!
+//! Discovers packages across Steam Workshop, `<userdir>/override/`, `<userdir>/mods/` (folders & `.hak`/`.erf`),
+//! `<userdir>/development/` (folders & `.hak`/`.erf`), and linked external folders (`cx-mods.cfg` `[links]`);
+//! mounts Override (`11M`/`12M+`) and Development (`70M`/`71M+`) priority tiers cleanly via `CExoResMan`;
+//! parses optional `cx-mod.toml`/`manifest.json` + `.git/HEAD`; detects `.2da` and file overlaps; and
+//! drives live Development-tier hot-reloading (`UpdateResourceDirectory` / `UpdateEncapsulatedResourceFile` / `CRes::Dump`).
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
+use cx_core::erf_index::{
+    ERF_HEADER_SIZE, ERF_KEY_ENTRY_SIZE, ext_to_restype, parse_erf_header, parse_erf_key_list,
+    restype_to_ext,
+};
+use cx_core::mod_manifest::{
+    ModManifest, generate_starter_toml, is_ignored_dir_name, is_ignored_file_name,
+    parse_cx_mod_toml, parse_git_head, parse_gitdir_pointer, parse_manifest_json,
+};
+use cx_core::workshop::{
+    AliasBucket, AppWorkshopManifest, ModManagerConfig, ModSourceKind, ModTier, ParsedModAlias,
+    PriorityMode, ScannedFile, ScannedPackage, SteamEnv, SteamItemMeta, SteamLibrary, WorkshopPlan,
+    activate_mod_uid_at, add_linked_folder, add_separator as core_add_separator,
+    auto_sort_tier as core_auto_sort_tier, clean_steam_description, create_profile, dedup_key,
+    delete_profile, derive_workshop_candidates, export_profile_code, format_mods_cfg,
+    import_profile_code, is_known_nwn_resource_ext, is_misplaced_root_nwn_file, is_separator_uid,
+    join_path, migrate_legacy_workshop_cfg, mod_uid_hash, move_mod_uid, move_mod_uid_to,
+    parse_appworkshop_acf, parse_library_folders, parse_mod_alias, parse_mods_cfg,
+    parse_steam_details_json, parse_workshop_cfg, remove_linked_folder,
+    remove_separator as core_remove_separator, reset_tier_order, select_profile,
+    set_dev_master_off as core_set_dev_master_off, set_separator_collapsed as core_set_separator_collapsed,
+    set_separator_color as core_set_separator_color, set_steam_meta_cfg, set_tier_all_enabled,
+    set_title_uid, slugify_folder_name, split_stem_ext_lower, toggle_mod_uid,
+};
+
+use crate::abi::ResRef;
+use crate::clock::monotonic_ms;
+use crate::engine_gen::SymId;
+use crate::engine_gen::fns::{
+    ExoBaseGetDirAndWorkshopListFn, ResManSetupDefaultSearchPathFn, SteamResolveWorkshopFilenameFn,
+    SteamUgcLoadFn,
+};
+use crate::engine_gen::views::{CExoAliasList, CExoBase, CKeyTableEntry};
+use crate::fs_os;
+use crate::log::{global_always, global_info};
+use crate::native::{self, OwnedExoString};
+use crate::service::{HostContext, RustService};
+use crate::services::{live_module, require_classes, require_syms, store_trampoline};
+use crate::sync::{LazyGlobal, SpinMutex};
+
+const SNAPSHOT_MAGIC: u32 = 0x5357_5843; // "CXWS"
+const SNAPSHOT_VERSION: u16 = 3;
+const MAX_SNAPSHOT_CONFLICTS: usize = 512;
+const MAX_MOD_SCAN_DEPTH: u8 = 16;
+const MAX_VDF_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: usize = 256 * 1024;
+const MAX_ERF_KEY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_LOCAL_DESC_FILE_BYTES: usize = 8192;
+const MAX_LOCAL_DESC_CLEAN_BYTES: usize = 1200;
+const MAX_LOCAL_TAGS_FILE_BYTES: usize = 512;
+const MAX_HOT_EVENTS_HISTORY: usize = 20;
+const DEV_WATCH_COALESCE_MS: u64 = 40;
+const DEV_WATCH_MAX_COALESCE_ITERS: usize = 4;
+const LOCAL_OVERRIDE_PRIORITY: u32 = 11_500_000;
+const LOCAL_DEV_PRIORITY: u32 = 70_500_000;
+const PHASE_START: usize = 0;
+
+pub type ReloadCallbackFn = unsafe extern "C" fn();
+
+#[cfg(not(target_os = "windows"))]
+type ResolveFileNameItaniumFn =
+    unsafe extern "C" fn(sret: *mut c_void, this: isize, name: isize, res_type: u16) -> *mut c_void;
+#[cfg(target_os = "windows")]
+type ResolveFileNameWin64Fn =
+    unsafe extern "C" fn(this: isize, sret: *mut c_void, name: isize, res_type: u16) -> *mut c_void;
+
+#[cfg(not(target_os = "windows"))]
+type GetWorkshopPathsItaniumFn =
+    unsafe extern "C" fn(sret: *mut c_void, this: isize, alias: isize) -> *mut c_void;
+#[cfg(target_os = "windows")]
+type GetWorkshopPathsWin64Fn =
+    unsafe extern "C" fn(this: isize, sret: *mut c_void, alias: isize) -> *mut c_void;
+
+#[cfg(not(target_os = "windows"))]
+type GetSubscribedItemsItaniumFn = unsafe extern "C" fn(sret: *mut c_void, this: isize) -> *mut c_void;
+#[cfg(target_os = "windows")]
+type GetSubscribedItemsWin64Fn = unsafe extern "C" fn(this: isize, sret: *mut c_void) -> *mut c_void;
+
+static ENABLED_BOOT: AtomicBool = AtomicBool::new(true);
+static HOT_RELOAD_ENABLED: AtomicBool = AtomicBool::new(false);
+static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
+static DEV_LIVE_REMOUNT_PENDING: AtomicBool = AtomicBool::new(false);
+static HOT_RELOAD_PENDING: AtomicBool = AtomicBool::new(false);
+static WATCH_RESYNC_NEEDED: AtomicBool = AtomicBool::new(true);
+static FORCE_DEV_REFRESH: AtomicBool = AtomicBool::new(false);
+static ON_RELOAD_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+static APP_MGR_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static EXO_BASE_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static EXO_RESMAN_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static EXO_STEAM_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+static ORIG_SETUP_SEARCH_PATH: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_RESOLVE_FILENAME: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_GET_DIR_WORKSHOP_LIST: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_STEAM_RESOLVE_FILENAME: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_STEAM_GET_PATHS: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_STEAM_GET_SUBSCRIBED: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_STEAM_UGC_LOAD: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MountedEntry {
+    alias_no_colon: String,
+    alias_with_colon: String,
+    is_archive: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WatchDiskEntry {
+    mtime_ns: i64,
+    size: u64,
+    resref_lower: String,
+    ext_lower: String,
+    pkg_uid: String,
+    pkg_title: String,
+    alias_with_colon: String,
+    is_archive: bool,
+    is_dev_root: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingDevChange {
+    full_path: String,
+    resref_lower: String,
+    ext_lower: String,
+    pkg_uid: String,
+    pkg_title: String,
+    alias_with_colon: String,
+    is_archive: bool,
+    is_dev_root: bool,
+    size_bytes: u64,
+    mtime_ns: i64,
+    action: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HotReloadEvent {
+    pub timestamp_ms: u64,
+    pub package_name: String,
+    pub file_label: String,
+    pub action: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HotReloadDispatchItem {
+    pub resref_lower: String,
+    pub ext_lower: String,
+    pub package_name: String,
+    pub action: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WinningResource {
+    priority: u32,
+    source_id: String,
+    package_title: String,
+    disk_path: String,
+    size_bytes: u64,
+    mtime_ns: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WatchTarget {
+    pkg_uid: String,
+    pkg_title: String,
+    alias_with_colon: String,
+    dir: String,
+    canon_dir: String,
+    is_archive: bool,
+    is_dev_root: bool,
+    extra_ignore: Vec<String>,
+}
+
+#[derive(Default)]
+struct DevWatchRuntime {
+    watcher: Option<fs_os::DirWatcher>,
+    watcher_init_tried: bool,
+    baseline_ready: bool,
+    user_dir: String,
+    targets: Vec<WatchTarget>,
+    roots: Vec<String>,
+    top_subdirs: BTreeSet<String>,
+    snap: BTreeMap<String, WatchDiskEntry>,
+}
+
+#[derive(Default)]
+struct WorkshopRuntime {
+    cfg_dir: String,
+    cfg_path: String,
+    legacy_cfg_path: String,
+    cfg_loaded: bool,
+    user_dir: String,
+    enabled_boot: bool,
+    priority_mode: PriorityMode,
+    dev_priority_mode: PriorityMode,
+    recursive: bool,
+    hot_reload_enabled: bool,
+    custom_path: String,
+    user_cfg: ModManagerConfig,
+    scanned_cache: Vec<ScannedPackage>,
+    plan: WorkshopPlan,
+    discovered_roots: Vec<String>,
+    acf_found_count: u32,
+    scan_ms: u32,
+    mounted_override: Vec<MountedEntry>,
+    mounted_dev: Vec<MountedEntry>,
+    mounted_override_winning: BTreeMap<(String, String), WinningResource>,
+    mounted_dev_winning: BTreeMap<(String, String), WinningResource>,
+    pending_apply: bool,
+    boot_scanned: bool,
+    steam_harvested: bool,
+    local_override_files: BTreeSet<String>,
+    local_dev_files: BTreeSet<String>,
+    local_override_stats: BTreeMap<String, (u64, i64)>,
+    local_dev_stats: BTreeMap<String, (u64, i64)>,
+    pkg_file_mtimes: BTreeMap<String, i64>,
+    archive_mtimes: BTreeMap<String, i64>,
+    warnings: Vec<String>,
+    last_error: String,
+    dev_pending_changes: BTreeMap<String, PendingDevChange>,
+    watch_file_count: u32,
+    hot_reload_events: Vec<HotReloadEvent>,
+    hot_reload_outbox: Vec<HotReloadDispatchItem>,
+}
+
+static STATE: LazyGlobal<SpinMutex<WorkshopRuntime>> = LazyGlobal::new();
+static DEV_WATCH: LazyGlobal<SpinMutex<DevWatchRuntime>> = LazyGlobal::new();
+
+#[inline]
+fn watch_state() -> &'static SpinMutex<DevWatchRuntime> {
+    DEV_WATCH.get_or_init(|| SpinMutex::new(DevWatchRuntime::default()))
+}
+
+#[inline]
+fn state() -> &'static SpinMutex<WorkshopRuntime> {
+    STATE.get_or_init(|| {
+        let mut rt = WorkshopRuntime::default();
+        rt.enabled_boot = true;
+        rt.recursive = true;
+        rt.hot_reload_enabled = false;
+        SpinMutex::new(rt)
+    })
+}
+
+#[inline]
+fn load_ptr_sym(sym: &AtomicPtr<c_void>) -> isize {
+    let base = sym.load(Ordering::Acquire);
+    if base.is_null() {
+        0
+    } else {
+        unsafe { core::ptr::read_unaligned(base.cast::<isize>()) }
+    }
+}
+
+fn new_exo_path_string(utf8: &[u8]) -> OwnedExoString {
+    if !utf8.is_empty() && let Ok(s) = core::str::from_utf8(utf8) {
+        let enc = fs_os::engine_fs_path(s);
+        return OwnedExoString::new(enc.as_bytes());
+    }
+    OwnedExoString::new(utf8)
+}
+
+unsafe fn init_exo_at(dst: *mut c_void, utf8: &[u8]) {
+    if !dst.is_null() {
+        unsafe { native::init_exo_raw_bytes(dst, utf8) };
+    }
+}
+
+unsafe fn init_exo_path_at(dst: *mut c_void, utf8: &[u8]) {
+    if !dst.is_null() {
+        if !utf8.is_empty() && let Ok(s) = core::str::from_utf8(utf8) {
+            let enc = fs_os::engine_fs_path(s);
+            unsafe { native::init_exo_raw_bytes(dst, enc.as_bytes()) };
+            return;
+        }
+        unsafe { native::init_exo_raw_bytes(dst, utf8) };
+    }
+}
+
+#[inline]
+fn with_alias_call_exo<R>(s: OwnedExoString, f: impl FnOnce(isize) -> R) -> R {
+    let res = f(s.as_isize());
+    #[cfg(target_os = "windows")]
+    s.drop_shell_only();
+    #[cfg(not(target_os = "windows"))]
+    drop(s);
+    res
+}
+
+fn with_alias_call_str<R>(utf8: &[u8], f: impl FnOnce(isize) -> R) -> R {
+    with_alias_call_exo(OwnedExoString::new(utf8), f)
+}
+
+fn with_alias_call_path<R>(utf8: &[u8], f: impl FnOnce(isize) -> R) -> R {
+    with_alias_call_exo(new_exo_path_string(utf8), f)
+}
+
+fn ensure_cfg_loaded_locked(rt: &mut WorkshopRuntime) -> Option<(String, Vec<u8>)> {
+    if rt.cfg_loaded || rt.cfg_path.is_empty() {
+        return None;
+    }
+    rt.cfg_loaded = true;
+    if let Some(bytes) = fs_os::read_file_bytes(&rt.cfg_path, MAX_VDF_BYTES) {
+        rt.user_cfg = parse_mods_cfg(&bytes);
+        return None;
+    }
+    if !rt.legacy_cfg_path.is_empty()
+        && let Some(old_bytes) = fs_os::read_file_bytes(&rt.legacy_cfg_path, MAX_VDF_BYTES)
+    {
+        let old = parse_workshop_cfg(&old_bytes);
+        rt.user_cfg = migrate_legacy_workshop_cfg(&old);
+        global_always("Mods: migrated cx-workshop.cfg -> cx-mods.cfg");
+        return Some((rt.cfg_path.clone(), format_mods_cfg(&rt.user_cfg)));
+    }
+    None
+}
+
+pub fn set_cfg_dir_and_reload_cb(cfg_dir: &str, reload_cb: Option<ReloadCallbackFn>) {
+    let cb_ptr = match reload_cb {
+        Some(f) => f as *const () as *mut c_void,
+        None => core::ptr::null_mut(),
+    };
+    ON_RELOAD_CB.store(cb_ptr, Ordering::Release);
+
+    let pending_write = {
+        let mut g = state().lock();
+        let is_win = cfg!(target_os = "windows");
+        let trimmed = cfg_dir.trim();
+        if trimmed.is_empty() {
+            g.cfg_dir.clear();
+            g.cfg_path.clear();
+            g.legacy_cfg_path.clear();
+            g.cfg_loaded = false;
+            None
+        } else {
+            let path = join_path(trimmed, "cx-mods.cfg", is_win);
+            let legacy = join_path(trimmed, "cx-workshop.cfg", is_win);
+            let changed = g.cfg_path != path;
+            g.cfg_dir = String::from(trimmed);
+            g.cfg_path = path;
+            g.legacy_cfg_path = legacy;
+            if g.user_dir.is_empty() {
+                g.user_dir = String::from(trimmed);
+            }
+            if changed {
+                g.cfg_loaded = false;
+            }
+            ensure_cfg_loaded_locked(&mut g)
+        }
+    };
+    flush_cfg_write(pending_write);
+}
+
+pub fn configure(enabled_boot: bool, priority_mode: u8, recursive: bool, custom_path: &str) {
+    let (dev_prio, hot_reload) = {
+        let g = state().lock();
+        (g.dev_priority_mode as u8, g.hot_reload_enabled)
+    };
+    configure_ext(enabled_boot, priority_mode, dev_prio, recursive, hot_reload, custom_path);
+}
+
+pub fn configure_ext(
+    enabled_boot: bool,
+    override_priority_mode: u8,
+    dev_priority_mode: u8,
+    recursive: bool,
+    hot_reload_enabled: bool,
+    custom_path: &str,
+) {
+    ENABLED_BOOT.store(enabled_boot, Ordering::Release);
+    HOT_RELOAD_ENABLED.store(hot_reload_enabled, Ordering::Release);
+    let pmode = PriorityMode::from_u8(override_priority_mode);
+    let dpmode = PriorityMode::from_u8(dev_priority_mode);
+    let mut turned_off_watch = false;
+    {
+        let mut g = state().lock();
+        let prio_changed = g.priority_mode != pmode;
+        let dev_prio_changed = g.dev_priority_mode != dpmode;
+        let rec_changed = g.recursive != recursive;
+        let hot_changed = g.hot_reload_enabled != hot_reload_enabled;
+        let custom_changed = g.custom_path != custom_path;
+        g.enabled_boot = enabled_boot;
+        g.priority_mode = pmode;
+        g.dev_priority_mode = dpmode;
+        g.recursive = recursive;
+        g.hot_reload_enabled = hot_reload_enabled;
+        g.custom_path = String::from(custom_path);
+        if hot_changed && !hot_reload_enabled {
+            g.watch_file_count = 0;
+            g.dev_pending_changes.clear();
+            HOT_RELOAD_PENDING.store(false, Ordering::Release);
+            turned_off_watch = true;
+        } else if hot_changed && hot_reload_enabled {
+            WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
+        }
+        if g.boot_scanned {
+            if prio_changed || rec_changed || custom_changed {
+                g.pending_apply = true;
+            }
+            if dev_prio_changed {
+                DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+            }
+            if prio_changed || dev_prio_changed || rec_changed || custom_changed {
+                recompute_plan_locked(&mut g);
+                WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
+            }
+        }
+    }
+    if turned_off_watch {
+        let mut dw = watch_state().lock();
+        dw.watcher = None;
+        dw.watcher_init_tried = false;
+        dw.baseline_ready = false;
+        dw.targets.clear();
+        dw.roots.clear();
+        dw.snap.clear();
+        dw.top_subdirs.clear();
+    }
+}
+
+fn prepare_cfg_write_locked(rt: &WorkshopRuntime) -> Option<(String, Vec<u8>)> {
+    if rt.cfg_path.is_empty() {
+        return None;
+    }
+    Some((rt.cfg_path.clone(), format_mods_cfg(&rt.user_cfg)))
+}
+
+fn flush_cfg_write(pending: Option<(String, Vec<u8>)>) {
+    if let Some((path, bytes)) = pending
+        && !fs_os::write_file_atomic(&path, &bytes)
+    {
+        global_info("Mods: could not write cx-mods.cfg");
+    }
+}
+
+fn mark_tier_pending_locked(rt: &mut WorkshopRuntime, tier: ModTier) {
+    match tier {
+        ModTier::Override => rt.pending_apply = true,
+        ModTier::Development => DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release),
+    }
+}
+
+fn mutate_cfg_and_flush(
+    pending_tier: Option<ModTier>,
+    f: impl FnOnce(&mut WorkshopRuntime) -> bool,
+) -> bool {
+    let (changed, to_write) = {
+        let mut g = state().lock();
+        let changed = f(&mut g);
+        let to_write = if changed {
+            if let Some(t) = pending_tier {
+                mark_tier_pending_locked(&mut g, t);
+            }
+            recompute_plan_locked(&mut g);
+            WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
+            prepare_cfg_write_locked(&g)
+        } else {
+            None
+        };
+        (changed, to_write)
+    };
+    flush_cfg_write(to_write);
+    changed
+}
+
+fn build_warnings(plan: &WorkshopPlan) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for m in &plan.mods {
+        if m.source_kind.is_orphan() {
+            warnings.push(format!(
+                "Workshop #{}: folder exists on disk without an entry in appworkshop_704450.acf (left unmounted)",
+                m.steam_id
+            ));
+            continue;
+        }
+        if m.vanilla_shd_count > 0 {
+            warnings.push(format!(
+                "{} ({}): contains {} vanilla .shd file(s), ignored cleanly because Alloy uses its own shaders",
+                m.display_title, m.uid, m.vanilla_shd_count
+            ));
+        }
+        if m.misplaced_root_files > 0 {
+            warnings.push(format!(
+                "{} ({}): {} NWN resource file(s) sit in the Workshop root instead of override/ or another subfolder",
+                m.display_title, m.uid, m.misplaced_root_files
+            ));
+        }
+        if m.oversized_resref_count > 0 {
+            warnings.push(format!(
+                "{} ({}): {} override file(s) exceed NWN's 16-character ResRef limit",
+                m.display_title, m.uid, m.oversized_resref_count
+            ));
+        }
+        if m.mounted && m.total_files == 0 && m.misplaced_root_files == 0 {
+            warnings.push(format!(
+                "{} ({}): no NWN resource files found in package",
+                m.display_title, m.uid
+            ));
+        }
+    }
+    for iss in &plan.dep_issues {
+        warnings.push(format!("[DEP] {}", iss.message));
+    }
+    warnings
+}
+
+fn recompute_plan_locked(rt: &mut WorkshopRuntime) {
+    rt.plan = cx_core::workshop::build_mods_plan(
+        &rt.scanned_cache,
+        &rt.user_cfg,
+        rt.priority_mode,
+        rt.dev_priority_mode,
+        &rt.local_override_files,
+        &rt.local_dev_files,
+    );
+    rt.warnings = build_warnings(&rt.plan);
+}
+
+fn resolve_user_dir_str(exo_base: isize, fallback_cfg_dir: &str) -> String {
+    if exo_base != 0 {
+        let user_dir_ptr = unsafe { CExoBase::new(exo_base).user_dir() };
+        if user_dir_ptr != 0 {
+            let (dir_bytes, _) = unsafe { native::c_chars(user_dir_ptr as *const u8, 4096) };
+            if let Ok(s) = core::str::from_utf8(dir_bytes)
+                && !s.trim().is_empty()
+            {
+                return String::from(s.trim());
+            }
+        }
+    }
+    String::from(fallback_cfg_dir.trim())
+}
+
+fn insert_winner_if_higher(
+    out: &mut BTreeMap<(String, String), WinningResource>,
+    key: (String, String),
+    cand: WinningResource,
+) {
+    if let Some(cur) = out.get_mut(&key) {
+        if cand.priority > cur.priority || cand.source_id == cur.source_id {
+            *cur = cand;
+        }
+    } else {
+        out.insert(key, cand);
+    }
+}
+
+fn collect_tier_winning_resources_locked(
+    rt: &WorkshopRuntime,
+    tier: ModTier,
+) -> BTreeMap<(String, String), WinningResource> {
+    let mut out = BTreeMap::new();
+    let is_win = cfg!(target_os = "windows");
+
+    let (local_sub, local_prio, local_src, local_title, local_files, local_stats, mount_order) = match tier {
+        ModTier::Override => (
+            "override",
+            LOCAL_OVERRIDE_PRIORITY,
+            "local:override",
+            "override/",
+            &rt.local_override_files,
+            &rt.local_override_stats,
+            &rt.plan.override_mount_order,
+        ),
+        ModTier::Development => (
+            "development",
+            LOCAL_DEV_PRIORITY,
+            "local:development",
+            "development/",
+            &rt.local_dev_files,
+            &rt.local_dev_stats,
+            &rt.plan.dev_mount_order,
+        ),
+    };
+
+    let local_dir = if rt.user_dir.is_empty() {
+        String::new()
+    } else {
+        join_path(&rt.user_dir, local_sub, is_win)
+    };
+    for fname in local_files {
+        if let Some((stem, ext)) = split_stem_ext_lower(fname)
+            && (ext_to_restype(&ext).is_some() || ext == "otf")
+        {
+            let (size_bytes, mtime_ns) = local_stats.get(fname).copied().unwrap_or((0, 0));
+            let disk_path = if local_dir.is_empty() {
+                fname.clone()
+            } else {
+                join_path(&local_dir, fname, is_win)
+            };
+            insert_winner_if_higher(
+                &mut out,
+                (stem, ext),
+                WinningResource {
+                    priority: local_prio,
+                    source_id: String::from(local_src),
+                    package_title: String::from(local_title),
+                    disk_path,
+                    size_bytes,
+                    mtime_ns,
+                },
+            );
+        }
+    }
+
+    let mut pkg_by_hash: BTreeMap<u64, &ScannedPackage> = BTreeMap::new();
+    for p in &rt.scanned_cache {
+        pkg_by_hash.insert(p.uid_hash, p);
+    }
+    let mut title_by_hash: BTreeMap<u64, &str> = BTreeMap::new();
+    for m in &rt.plan.mods {
+        title_by_hash.insert(m.id, m.display_title.as_str());
+    }
+
+    for uid_hash in mount_order {
+        let Some(spec) = rt.plan.mount_specs.get(uid_hash) else {
+            continue;
+        };
+        let Some(pkg) = pkg_by_hash.get(uid_hash) else {
+            continue;
+        };
+        let title = title_by_hash
+            .get(uid_hash)
+            .copied()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&spec.uid);
+        if pkg.is_archive {
+            let mtime_ns = rt.archive_mtimes.get(&spec.disk_path).copied().unwrap_or(0);
+            let size_bytes = pkg.archive_size_bytes;
+            for f in &pkg.files {
+                insert_winner_if_higher(
+                    &mut out,
+                    (f.stem_lower.clone(), f.ext_lower.clone()),
+                    WinningResource {
+                        priority: spec.priority,
+                        source_id: spec.uid.clone(),
+                        package_title: String::from(title),
+                        disk_path: f.exact_disk_path.clone(),
+                        size_bytes,
+                        mtime_ns,
+                    },
+                );
+            }
+        } else {
+            for f in &pkg.files {
+                if f.bucket != AliasBucket::Override {
+                    continue;
+                }
+                let mtime_ns = rt.pkg_file_mtimes.get(&f.exact_disk_path).copied().unwrap_or(0);
+                insert_winner_if_higher(
+                    &mut out,
+                    (f.stem_lower.clone(), f.ext_lower.clone()),
+                    WinningResource {
+                        priority: spec.priority,
+                        source_id: spec.uid.clone(),
+                        package_title: String::from(title),
+                        disk_path: f.exact_disk_path.clone(),
+                        size_bytes: f.size_bytes,
+                        mtime_ns,
+                    },
+                );
+            }
+        }
+    }
+
+    out
+}
+
+fn merge_winning_tiers(
+    ovr: &BTreeMap<(String, String), WinningResource>,
+    dev: &BTreeMap<(String, String), WinningResource>,
+) -> BTreeMap<(String, String), WinningResource> {
+    let mut out = ovr.clone();
+    for (k, v) in dev {
+        insert_winner_if_higher(&mut out, k.clone(), v.clone());
+    }
+    out
+}
+
+#[cfg(test)]
+fn collect_winning_resources_locked(
+    rt: &WorkshopRuntime,
+) -> BTreeMap<(String, String), WinningResource> {
+    let ovr = collect_tier_winning_resources_locked(rt, ModTier::Override);
+    let dev = collect_tier_winning_resources_locked(rt, ModTier::Development);
+    merge_winning_tiers(&ovr, &dev)
+}
+
+fn diff_winning_resources(
+    before: &BTreeMap<(String, String), WinningResource>,
+    after: &BTreeMap<(String, String), WinningResource>,
+) -> Vec<HotReloadDispatchItem> {
+    let mut out = Vec::new();
+    for (key, cur) in after {
+        let action = match before.get(key) {
+            None => Some("added"),
+            Some(prev) if prev.source_id != cur.source_id || prev.disk_path != cur.disk_path => {
+                Some("swapped")
+            }
+            Some(prev) if prev.size_bytes != cur.size_bytes || prev.mtime_ns != cur.mtime_ns => {
+                Some("modified")
+            }
+            _ => None,
+        };
+        if let Some(act) = action {
+            out.push(HotReloadDispatchItem {
+                resref_lower: key.0.clone(),
+                ext_lower: key.1.clone(),
+                package_name: cur.package_title.clone(),
+                action: String::from(act),
+            });
+        }
+    }
+    for (key, prev) in before {
+        if !after.contains_key(key) {
+            out.push(HotReloadDispatchItem {
+                resref_lower: key.0.clone(),
+                ext_lower: key.1.clone(),
+                package_name: prev.package_title.clone(),
+                action: String::from("removed"),
+            });
+        }
+    }
+    out
+}
+
+fn collect_loose_files_in_dir(
+    dir: &str,
+    skip_archives: bool,
+) -> (BTreeSet<String>, BTreeMap<String, (u64, i64)>) {
+    let mut out = BTreeSet::new();
+    let mut stats = BTreeMap::new();
+    if dir.is_empty() {
+        return (out, stats);
+    }
+    if let Some(entries) = fs_os::read_dir(dir) {
+        for ent in entries {
+            if ent.is_dir || is_ignored_file_name(&ent.name, &[]) {
+                continue;
+            }
+            if let Some((stem, ext)) = split_stem_ext_lower(&ent.name) {
+                if skip_archives && matches!(ext.as_str(), "hak" | "erf" | "mod" | "nwm") {
+                    continue;
+                }
+                let key = format!("{stem}.{ext}");
+                out.insert(key.clone());
+                stats.insert(key, (ent.size, ent.mtime_ns));
+            }
+        }
+    }
+    (out, stats)
+}
+
+fn read_local_description(path: &str) -> String {
+    let Some(bytes) = fs_os::read_file_bytes(path, MAX_LOCAL_DESC_FILE_BYTES) else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    clean_steam_description(&text, MAX_LOCAL_DESC_CLEAN_BYTES)
+}
+
+fn read_local_tags(path: &str) -> String {
+    let Some(bytes) = fs_os::read_file_bytes(path, MAX_LOCAL_TAGS_FILE_BYTES) else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut tags: Vec<String> = Vec::new();
+    for part in text.split([',', '\r', '\n']) {
+        let trimmed = part.trim();
+        if !trimmed.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+            tags.push(String::from(trimmed));
+        }
+    }
+    tags.join(", ")
+}
+
+fn read_package_manifest(pkg_dir: &str) -> (bool, Option<ModManifest>) {
+    let is_win = cfg!(target_os = "windows");
+    let toml_path = join_path(pkg_dir, "cx-mod.toml", is_win);
+    if let Some(bytes) = fs_os::read_file_bytes(&toml_path, MAX_MANIFEST_BYTES)
+        && let Ok(txt) = core::str::from_utf8(&bytes)
+    {
+        match parse_cx_mod_toml(txt) {
+            Ok(m) => return (true, Some(m)),
+            Err(err) => global_info(&format!("Mods: invalid {toml_path}: {err}")),
+        }
+    }
+    let json_path = join_path(pkg_dir, "manifest.json", is_win);
+    if let Some(bytes) = fs_os::read_file_bytes(&json_path, MAX_MANIFEST_BYTES)
+        && let Ok(txt) = core::str::from_utf8(&bytes)
+    {
+        match parse_manifest_json(txt) {
+            Ok(m) => return (true, Some(m)),
+            Err(err) => global_info(&format!("Mods: invalid {json_path}: {err}")),
+        }
+    }
+    (false, None)
+}
+
+fn read_git_branch(pkg_dir: &str) -> String {
+    let is_win = cfg!(target_os = "windows");
+    let dot_git = join_path(pkg_dir, ".git", is_win);
+    if fs_os::is_dir(&dot_git) {
+        let head = join_path(&dot_git, "HEAD", is_win);
+        if let Some(bytes) = fs_os::read_file_bytes(&head, 4096)
+            && let Ok(s) = core::str::from_utf8(&bytes)
+            && let Some(b) = parse_git_head(s)
+        {
+            return b;
+        }
+    } else if fs_os::path_exists(&dot_git)
+        && let Some(ptr_bytes) = fs_os::read_file_bytes(&dot_git, 4096)
+        && let Ok(ptr_str) = core::str::from_utf8(&ptr_bytes)
+        && let Some(target_gitdir) = parse_gitdir_pointer(ptr_str)
+    {
+        let resolved = if target_gitdir.starts_with('/')
+            || (is_win && target_gitdir.as_bytes().get(1) == Some(&b':'))
+        {
+            target_gitdir
+        } else {
+            join_path(pkg_dir, &target_gitdir, is_win)
+        };
+        let head = join_path(&resolved, "HEAD", is_win);
+        if let Some(bytes) = fs_os::read_file_bytes(&head, 4096)
+            && let Ok(s) = core::str::from_utf8(&bytes)
+            && let Some(b) = parse_git_head(s)
+        {
+            return b;
+        }
+    }
+    String::new()
+}
+
+fn scan_bucket_dir(
+    dir: &str,
+    bucket: AliasBucket,
+    depth: u8,
+    allow_recurse: bool,
+    extra_ignore: &[String],
+    visited: &mut BTreeSet<String>,
+    out_files: &mut Vec<ScannedFile>,
+    out_mtimes: &mut BTreeMap<String, i64>,
+    hint_candidates: &mut Vec<String>,
+) {
+    let is_win = cfg!(target_os = "windows");
+    if depth > MAX_MOD_SCAN_DEPTH {
+        return;
+    }
+    let canon = dedup_key(&fs_os::canonicalize_dir(dir), is_win);
+    if !visited.insert(canon) {
+        return;
+    }
+    let Some(entries) = fs_os::read_dir(dir) else {
+        return;
+    };
+    for ent in entries {
+        if ent.is_dir {
+            if !allow_recurse || depth >= MAX_MOD_SCAN_DEPTH || is_ignored_dir_name(&ent.name) {
+                continue;
+            }
+            let full = join_path(dir, &ent.name, is_win);
+            scan_bucket_dir(
+                &full,
+                bucket,
+                depth + 1,
+                true,
+                extra_ignore,
+                visited,
+                out_files,
+                out_mtimes,
+                hint_candidates,
+            );
+            continue;
+        }
+        if is_ignored_file_name(&ent.name, extra_ignore) {
+            continue;
+        }
+        let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ent.name) else {
+            continue;
+        };
+        if !is_known_nwn_resource_ext(&ext_lower) && ext_lower != "otf" {
+            continue;
+        }
+        let full = join_path(dir, &ent.name, is_win);
+        if matches!(ext_lower.as_str(), "mod" | "nwm" | "hak")
+            && let Some((orig_stem, _)) = ent.name.rsplit_once('.')
+            && !orig_stem.is_empty()
+        {
+            hint_candidates.push(String::from(orig_stem));
+        }
+        let had_uppercase = ent.name.bytes().any(|b| b.is_ascii_uppercase());
+        out_mtimes.insert(full.clone(), ent.mtime_ns);
+        out_files.push(ScannedFile {
+            bucket,
+            rel_depth: depth,
+            stem_lower,
+            ext_lower,
+            exact_disk_path: full,
+            had_uppercase,
+            had_nested_subdir: depth > 0,
+            size_bytes: ent.size,
+        });
+    }
+}
+
+struct ScannedFolderResult {
+    files: Vec<ScannedFile>,
+    file_mtimes: BTreeMap<String, i64>,
+    hints: Vec<String>,
+    misplaced_root_files: u32,
+    local_description: String,
+    local_tags: String,
+    has_manifest: bool,
+    manifest: Option<ModManifest>,
+    git_branch: String,
+}
+
+fn scan_package_folder(
+    mod_dir: &str,
+    source_kind: ModSourceKind,
+    recursive: bool,
+) -> ScannedFolderResult {
+    let is_win = cfg!(target_os = "windows");
+    let (has_manifest, manifest) = read_package_manifest(mod_dir);
+    let extra_ignore: Vec<String> = manifest
+        .as_ref()
+        .map(|m| m.ignore.clone())
+        .unwrap_or_default();
+    let git_branch = read_git_branch(mod_dir);
+
+    let mut files = Vec::new();
+    let mut file_mtimes = BTreeMap::new();
+    let mut hints = Vec::new();
+    let mut misplaced_root_files = 0u32;
+    let mut local_description = String::new();
+    let mut local_tags = String::new();
+
+    let is_workshop = matches!(
+        source_kind,
+        ModSourceKind::WorkshopAcf | ModSourceKind::WorkshopScan | ModSourceKind::WorkshopOrphan
+    );
+
+    if let Some(top_entries) = fs_os::read_dir(mod_dir) {
+        let mut visited_loose = BTreeSet::new();
+        for sub in top_entries {
+            let sub_path = join_path(mod_dir, &sub.name, is_win);
+            if sub.is_dir {
+                if is_ignored_dir_name(&sub.name) {
+                    continue;
+                }
+                if let Some(bucket) = AliasBucket::from_subdir_name(&sub.name) {
+                    let allow_recurse = match bucket {
+                        AliasBucket::Override | AliasBucket::Portraits | AliasBucket::Music | AliasBucket::Ambient => recursive,
+                        _ => false,
+                    };
+                    let mut visited = BTreeSet::new();
+                    scan_bucket_dir(
+                        &sub_path,
+                        bucket,
+                        0,
+                        allow_recurse,
+                        &extra_ignore,
+                        &mut visited,
+                        &mut files,
+                        &mut file_mtimes,
+                        &mut hints,
+                    );
+                } else if !is_workshop && recursive {
+                    // Non-Workshop packages (git repos, unpacked Dev/Override folders) can nest shaders/textures cleanly.
+                    scan_bucket_dir(
+                        &sub_path,
+                        AliasBucket::Override,
+                        1,
+                        true,
+                        &extra_ignore,
+                        &mut visited_loose,
+                        &mut files,
+                        &mut file_mtimes,
+                        &mut hints,
+                    );
+                }
+            } else if sub.name.eq_ignore_ascii_case("description.txt") && local_description.is_empty() {
+                local_description = read_local_description(&sub_path);
+            } else if (sub.name.eq_ignore_ascii_case("tags.txt")
+                || sub.name.eq_ignore_ascii_case("tags.txt.txt"))
+                && local_tags.is_empty()
+            {
+                local_tags = read_local_tags(&sub_path);
+            } else if !is_ignored_file_name(&sub.name, &extra_ignore) {
+                if is_workshop {
+                    if is_misplaced_root_nwn_file(&sub.name) {
+                        misplaced_root_files = misplaced_root_files.saturating_add(1);
+                    }
+                } else if let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&sub.name)
+                    && (is_known_nwn_resource_ext(&ext_lower) || ext_lower == "otf")
+                    && !matches!(ext_lower.as_str(), "hak" | "erf" | "mod" | "nwm")
+                {
+                    let had_uppercase = sub.name.bytes().any(|b| b.is_ascii_uppercase());
+                    file_mtimes.insert(sub_path.clone(), sub.mtime_ns);
+                    files.push(ScannedFile {
+                        bucket: AliasBucket::Override,
+                        rel_depth: 0,
+                        stem_lower,
+                        ext_lower,
+                        exact_disk_path: sub_path,
+                        had_uppercase,
+                        had_nested_subdir: false,
+                        size_bytes: sub.size,
+                    });
+                }
+            }
+        }
+    }
+
+    ScannedFolderResult {
+        files,
+        file_mtimes,
+        hints,
+        misplaced_root_files,
+        local_description,
+        local_tags,
+        has_manifest,
+        manifest,
+        git_branch,
+    }
+}
+
+fn scan_archive_package(
+    archive_path: &str,
+    uid: String,
+    tier: ModTier,
+    source_kind: ModSourceKind,
+    display_name: String,
+    archive_restype: u16,
+    file_size: u64,
+) -> (ScannedPackage, i64) {
+    let mtime_ns = fs_os::file_mtime_ns(archive_path).unwrap_or(0);
+    let mut files = Vec::new();
+    if let Some(hdr_bytes) = fs_os::read_file_range(archive_path, 0, ERF_HEADER_SIZE)
+        && let Some(hdr) = parse_erf_header(&hdr_bytes)
+        && hdr.entry_count > 0
+    {
+        let want = (hdr.entry_count as usize)
+            .saturating_mul(ERF_KEY_ENTRY_SIZE)
+            .min(MAX_ERF_KEY_BYTES);
+        if let Some(key_bytes) =
+            fs_os::read_file_range(archive_path, hdr.offset_to_key_list as u64, want)
+        {
+            for ke in parse_erf_key_list(&key_bytes, hdr.entry_count) {
+                if let Some(ext_lower) = restype_to_ext(ke.res_type) {
+                    files.push(ScannedFile {
+                        bucket: AliasBucket::Override,
+                        rel_depth: 0,
+                        stem_lower: ke.resref_lower,
+                        ext_lower: String::from(ext_lower),
+                        exact_disk_path: String::from(archive_path),
+                        had_uppercase: false,
+                        had_nested_subdir: false,
+                        size_bytes: 0,
+                    });
+                }
+            }
+        }
+    }
+    let uid_hash = mod_uid_hash(&uid);
+    let pkg = ScannedPackage {
+        uid,
+        uid_hash,
+        steam_id: 0,
+        tier,
+        source_kind,
+        is_archive: true,
+        archive_restype,
+        archive_size_bytes: file_size,
+        has_manifest: false,
+        manifest: None,
+        git_branch: String::new(),
+        install_path: String::from(archive_path),
+        acf_present_for_root: false,
+        acf_installed: None,
+        acf_time_updated: 0,
+        hint_title: display_name,
+        local_description: String::from("Mounted HAK/ERF archive"),
+        local_tags: String::from("archive"),
+        files,
+        misplaced_root_files: 0,
+    };
+    (pkg, mtime_ns)
+}
+
+fn harvest_steam_titles_unlocked() -> (bool, Vec<(u64, String)>) {
+    let steam = load_ptr_sym(&EXO_STEAM_SYM);
+    if steam == 0 {
+        return (false, Vec::new());
+    }
+    let orig_ptr = ORIG_STEAM_GET_SUBSCRIBED.load(Ordering::Acquire);
+    if orig_ptr.is_null() {
+        return (false, Vec::new());
+    }
+
+    let mut list_buf = [0u8; 16];
+    let list_ptr = list_buf.as_mut_ptr().cast::<c_void>();
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let orig = super::read_trampoline::<GetSubscribedItemsWin64Fn>(&ORIG_STEAM_GET_SUBSCRIBED);
+        if let Some(f) = orig {
+            let _ = f(steam, list_ptr);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    unsafe {
+        let orig = super::read_trampoline::<GetSubscribedItemsItaniumFn>(&ORIG_STEAM_GET_SUBSCRIBED);
+        if let Some(f) = orig {
+            let _ = f(list_ptr, steam);
+        }
+    }
+
+    let base = unsafe { core::ptr::read_unaligned(list_buf.as_ptr().cast::<isize>()) };
+    let count = unsafe { core::ptr::read_unaligned(list_buf.as_ptr().add(8).cast::<i32>()) };
+    let mut titles = Vec::new();
+    if base != 0 && count > 0 && count <= 10_000 {
+        for i in 0..(count as usize) {
+            let elem = (base as usize + i * 0x48) as *const u8;
+            let id = unsafe { core::ptr::read_unaligned(elem.cast::<u64>()) };
+            let (title_bytes, cut) = unsafe { native::read_exo_bytes(elem.add(0x18), 512) };
+            if id != 0
+                && !cut
+                && !title_bytes.is_empty()
+                && let Ok(t) = core::str::from_utf8(title_bytes)
+            {
+                let trimmed = t.trim();
+                if !trimmed.is_empty() {
+                    titles.push((id, String::from(trimmed)));
+                }
+            }
+            unsafe {
+                native::destroy_exo_string(elem.add(0x08) as *mut c_void);
+                native::destroy_exo_string(elem.add(0x18) as *mut c_void);
+                native::destroy_exo_string(elem.add(0x28) as *mut c_void);
+            }
+        }
+        if let Some(op_delete) = crate::engine_gen::fns::operator_delete() {
+            unsafe { op_delete(base) };
+        }
+    }
+    (true, titles)
+}
+
+fn scan_directory_source(
+    root_dir: &str,
+    tier: ModTier,
+    folder_kind: ModSourceKind,
+    archive_kind: Option<ModSourceKind>,
+    uid_prefix: &str,
+    recursive: bool,
+    seen_uids: &mut BTreeSet<String>,
+    seen_paths: &mut BTreeSet<String>,
+    out_pkgs: &mut Vec<ScannedPackage>,
+    out_pkg_mtimes: &mut BTreeMap<String, i64>,
+    out_archive_mtimes: &mut BTreeMap<String, i64>,
+) {
+    let is_win = cfg!(target_os = "windows");
+    let Some(entries) = fs_os::read_dir(root_dir) else {
+        return;
+    };
+    for ent in entries {
+        if ent.is_dir {
+            if is_ignored_dir_name(&ent.name) {
+                continue;
+            }
+            let dir_path = join_path(root_dir, &ent.name, is_win);
+            let canon = dedup_key(&fs_os::canonicalize_dir(&dir_path), is_win);
+            if !seen_paths.insert(canon) {
+                continue;
+            }
+            let base_slug = slugify_folder_name(&ent.name);
+            let mut uid = format!("{uid_prefix}{base_slug}");
+            let mut suffix = 2u32;
+            while !seen_uids.insert(uid.clone()) {
+                uid = format!("{uid_prefix}{base_slug}_{suffix}");
+                suffix += 1;
+            }
+            let scan = scan_package_folder(&dir_path, folder_kind, recursive);
+            out_pkg_mtimes.extend(scan.file_mtimes);
+            let uid_hash = mod_uid_hash(&uid);
+            out_pkgs.push(ScannedPackage {
+                uid,
+                uid_hash,
+                steam_id: 0,
+                tier,
+                source_kind: folder_kind,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: scan.has_manifest,
+                manifest: scan.manifest,
+                git_branch: scan.git_branch,
+                install_path: dir_path,
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: ent.name,
+                local_description: scan.local_description,
+                local_tags: scan.local_tags,
+                files: scan.files,
+                misplaced_root_files: scan.misplaced_root_files,
+            });
+        } else if let Some(akind) = archive_kind
+            && !is_ignored_file_name(&ent.name, &[])
+            && let Some((_, ext_lower)) = split_stem_ext_lower(&ent.name)
+            && let Some(rt) = match ext_lower.as_str() {
+                "hak" => Some(2061u16),
+                "erf" => Some(9997u16),
+                _ => None,
+            }
+        {
+            let file_path = join_path(root_dir, &ent.name, is_win);
+            let dk = dedup_key(&file_path, is_win);
+            if !seen_paths.insert(dk) {
+                continue;
+            }
+            let base_slug = slugify_folder_name(&ent.name);
+            let mut uid = format!("{uid_prefix}{base_slug}");
+            let mut suffix = 2u32;
+            while !seen_uids.insert(uid.clone()) {
+                uid = format!("{uid_prefix}{base_slug}_{suffix}");
+                suffix += 1;
+            }
+            let (pkg, mt) = scan_archive_package(
+                &file_path,
+                uid,
+                tier,
+                akind,
+                ent.name,
+                rt,
+                ent.size,
+            );
+            out_archive_mtimes.insert(pkg.install_path.clone(), mt);
+            out_pkgs.push(pkg);
+        }
+    }
+}
+
+fn scan_disk_and_plan_unlocked() {
+    let t0 = monotonic_ms();
+    let is_win = cfg!(target_os = "windows");
+
+    let pending_mig = {
+        let mut g = state().lock();
+        ensure_cfg_loaded_locked(&mut g)
+    };
+    flush_cfg_write(pending_mig);
+
+    let (cfg_dir, custom_path, recursive, steam_harvested, links, cached_user_dir) = {
+        let g = state().lock();
+        (
+            g.cfg_dir.clone(),
+            g.custom_path.clone(),
+            g.recursive,
+            g.steam_harvested,
+            g.user_cfg.links.clone(),
+            g.user_dir.clone(),
+        )
+    };
+
+    let exo_base = load_ptr_sym(&EXO_BASE_SYM);
+    let user_dir = if !cached_user_dir.is_empty() {
+        resolve_user_dir_str(exo_base, &cached_user_dir)
+    } else {
+        resolve_user_dir_str(exo_base, &cfg_dir)
+    };
+
+    let env = SteamEnv {
+        is_windows: is_win,
+        custom_path,
+        exe_dir: fs_os::current_exe_dir().unwrap_or_default(),
+        home: fs_os::get_env("HOME").unwrap_or_default(),
+        xdg_data_home: fs_os::get_env("XDG_DATA_HOME").unwrap_or_default(),
+        program_files_x86: fs_os::get_env("ProgramFiles(x86)").unwrap_or_default(),
+        program_files: fs_os::get_env("ProgramFiles").unwrap_or_default(),
+        registry_steam_paths: if is_win {
+            fs_os::windows_steam_registry_paths()
+        } else {
+            Vec::new()
+        },
+    };
+
+    let steam_roots = cx_core::workshop::candidate_steam_roots(&env);
+    let mut libraries: Vec<SteamLibrary> = Vec::new();
+    let mut lib_seen = BTreeSet::new();
+    for sroot in &steam_roots {
+        for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+            let vdf_path = join_path(sroot, rel, is_win);
+            if let Some(bytes) = fs_os::read_file_bytes(&vdf_path, MAX_VDF_BYTES) {
+                for lib in parse_library_folders(&bytes) {
+                    let k = dedup_key(&lib.path, is_win);
+                    if lib_seen.insert(k) {
+                        libraries.push(lib);
+                    }
+                }
+            }
+        }
+    }
+
+    let candidates = derive_workshop_candidates(&env, &libraries);
+    let mut seen_roots = BTreeSet::new();
+    let mut seen_uids = BTreeSet::new();
+    let mut seen_paths = BTreeSet::new();
+    let mut roots_found = Vec::new();
+    let mut acf_found = 0u32;
+    let mut scanned_pkgs = Vec::new();
+    let mut pkg_file_mtimes = BTreeMap::new();
+    let mut archive_mtimes = BTreeMap::new();
+
+    for cand in candidates {
+        if !fs_os::is_dir(&cand.content_dir) {
+            continue;
+        }
+        let canon_root = fs_os::canonicalize_dir(&cand.content_dir);
+        let root_key = dedup_key(&canon_root, is_win);
+        if !seen_roots.insert(root_key) {
+            continue;
+        }
+        roots_found.push(canon_root.clone());
+
+        let acf: Option<AppWorkshopManifest> = fs_os::read_file_bytes(&cand.acf_path, MAX_VDF_BYTES)
+            .map(|b| {
+                acf_found = acf_found.saturating_add(1);
+                parse_appworkshop_acf(&b)
+            });
+
+        let Some(id_dirs) = fs_os::read_dir(&canon_root) else {
+            continue;
+        };
+        for ent in id_dirs {
+            if !ent.is_dir || !ent.name.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(id) = ent.name.parse::<u64>() else {
+                continue;
+            };
+            let uid = format!("ws:{id}");
+            if !seen_uids.insert(uid.clone()) {
+                continue;
+            }
+            let mod_dir = join_path(&canon_root, &ent.name, is_win);
+            let _ = seen_paths.insert(dedup_key(&fs_os::canonicalize_dir(&mod_dir), is_win));
+
+            let acf_present_for_root = acf.as_ref().is_some_and(|a| a.has_installed_section);
+            let acf_installed = acf.as_ref().and_then(|a| a.installed.get(&id).cloned());
+            let acf_time_updated = acf
+                .as_ref()
+                .and_then(|a| a.details.get(&id).map(|d| d.time_updated))
+                .unwrap_or(0);
+            let source_kind = if acf_present_for_root {
+                if acf_installed.is_some() {
+                    ModSourceKind::WorkshopAcf
+                } else {
+                    ModSourceKind::WorkshopOrphan
+                }
+            } else {
+                ModSourceKind::WorkshopScan
+            };
+
+            let scan = scan_package_folder(&mod_dir, source_kind, recursive);
+            pkg_file_mtimes.extend(scan.file_mtimes);
+            let hint_title = if scan.hints.len() == 1 {
+                scan.hints.into_iter().next().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let uid_hash = mod_uid_hash(&uid);
+            scanned_pkgs.push(ScannedPackage {
+                uid,
+                uid_hash,
+                steam_id: id,
+                tier: ModTier::Override,
+                source_kind,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: scan.has_manifest,
+                manifest: scan.manifest,
+                git_branch: scan.git_branch,
+                install_path: mod_dir,
+                acf_present_for_root,
+                acf_installed,
+                acf_time_updated,
+                hint_title,
+                local_description: scan.local_description,
+                local_tags: scan.local_tags,
+                files: scan.files,
+                misplaced_root_files: scan.misplaced_root_files,
+            });
+        }
+    }
+
+    let mut local_override_files = BTreeSet::new();
+    let mut local_override_stats = BTreeMap::new();
+    let mut local_dev_files = BTreeSet::new();
+    let mut local_dev_stats = BTreeMap::new();
+
+    if !user_dir.is_empty() {
+        let ovr_dir = join_path(&user_dir, "override", is_win);
+        if fs_os::is_dir(&ovr_dir) {
+            (local_override_files, local_override_stats) = collect_loose_files_in_dir(&ovr_dir, false);
+            scan_directory_source(
+                &ovr_dir,
+                ModTier::Override,
+                ModSourceKind::LocalOverrideFolder,
+                None,
+                "ovr:",
+                recursive,
+                &mut seen_uids,
+                &mut seen_paths,
+                &mut scanned_pkgs,
+                &mut pkg_file_mtimes,
+                &mut archive_mtimes,
+            );
+        }
+        let mods_dir = join_path(&user_dir, "mods", is_win);
+        if fs_os::is_dir(&mods_dir) {
+            let canon = fs_os::canonicalize_dir(&mods_dir);
+            if seen_roots.insert(dedup_key(&canon, is_win)) {
+                roots_found.push(canon);
+            }
+            scan_directory_source(
+                &mods_dir,
+                ModTier::Override,
+                ModSourceKind::LocalModsFolder,
+                Some(ModSourceKind::LocalModsArchive),
+                "mod:",
+                recursive,
+                &mut seen_uids,
+                &mut seen_paths,
+                &mut scanned_pkgs,
+                &mut pkg_file_mtimes,
+                &mut archive_mtimes,
+            );
+        }
+        let dev_dir = join_path(&user_dir, "development", is_win);
+        if fs_os::is_dir(&dev_dir) {
+            let canon = fs_os::canonicalize_dir(&dev_dir);
+            if seen_roots.insert(dedup_key(&canon, is_win)) {
+                roots_found.push(canon);
+            }
+            (local_dev_files, local_dev_stats) = collect_loose_files_in_dir(&dev_dir, true);
+            scan_directory_source(
+                &dev_dir,
+                ModTier::Development,
+                ModSourceKind::DevFolder,
+                Some(ModSourceKind::DevArchive),
+                "dev:",
+                recursive,
+                &mut seen_uids,
+                &mut seen_paths,
+                &mut scanned_pkgs,
+                &mut pkg_file_mtimes,
+                &mut archive_mtimes,
+            );
+        }
+    }
+
+    // Linked folders / archives ([links]).
+    for link in links {
+        let uid = link.uid();
+        if !seen_uids.insert(uid.clone()) {
+            continue;
+        }
+        let src_kind = match link.tier {
+            ModTier::Override => ModSourceKind::LinkedOverride,
+            ModTier::Development => ModSourceKind::LinkedDev,
+        };
+        if fs_os::is_dir(&link.path) {
+            let scan = scan_package_folder(&link.path, src_kind, recursive);
+            pkg_file_mtimes.extend(scan.file_mtimes);
+            let uid_hash = mod_uid_hash(&uid);
+            scanned_pkgs.push(ScannedPackage {
+                uid,
+                uid_hash,
+                steam_id: 0,
+                tier: link.tier,
+                source_kind: src_kind,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: scan.has_manifest,
+                manifest: scan.manifest,
+                git_branch: scan.git_branch,
+                install_path: link.path,
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: link.slug,
+                local_description: scan.local_description,
+                local_tags: scan.local_tags,
+                files: scan.files,
+                misplaced_root_files: scan.misplaced_root_files,
+            });
+        } else if let Some((_, ext)) = split_stem_ext_lower(&link.path)
+            && matches!(ext.as_str(), "hak" | "erf")
+            && fs_os::path_exists(&link.path)
+        {
+            let rt = if ext == "hak" { 2061u16 } else { 9997u16 };
+            let (pkg, mt) = scan_archive_package(&link.path, uid, link.tier, src_kind, link.slug, rt, 0);
+            archive_mtimes.insert(pkg.install_path.clone(), mt);
+            scanned_pkgs.push(pkg);
+        } else {
+            let uid_hash = mod_uid_hash(&uid);
+            scanned_pkgs.push(ScannedPackage {
+                uid,
+                uid_hash,
+                steam_id: 0,
+                tier: link.tier,
+                source_kind: src_kind,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: false,
+                manifest: None,
+                git_branch: String::new(),
+                install_path: link.path,
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: format!("{} (missing)", link.slug),
+                local_description: String::from("Linked path was not found on disk"),
+                local_tags: String::from("linked"),
+                files: Vec::new(),
+                misplaced_root_files: 0,
+            });
+        }
+    }
+
+    let (did_harvest, harvested_titles) = if !steam_harvested {
+        harvest_steam_titles_unlocked()
+    } else {
+        (false, Vec::new())
+    };
+
+    let cfg_to_write = {
+        let mut g = state().lock();
+        if !user_dir.is_empty() {
+            g.user_dir = user_dir;
+        }
+        let mut titles_updated = false;
+        if did_harvest {
+            g.steam_harvested = true;
+            for (id, title) in harvested_titles {
+                let meta = SteamItemMeta {
+                    id,
+                    title,
+                    description: String::new(),
+                    tags: String::new(),
+                    time_updated: 0,
+                };
+                if set_steam_meta_cfg(&mut g.user_cfg, &meta) {
+                    titles_updated = true;
+                }
+            }
+        }
+        let pending_write = if titles_updated {
+            prepare_cfg_write_locked(&g)
+        } else {
+            None
+        };
+        g.local_override_files = local_override_files;
+        g.local_override_stats = local_override_stats;
+        g.local_dev_files = local_dev_files;
+        g.local_dev_stats = local_dev_stats;
+        g.pkg_file_mtimes = pkg_file_mtimes;
+        g.archive_mtimes = archive_mtimes;
+        g.discovered_roots = roots_found;
+        g.acf_found_count = acf_found;
+        g.scanned_cache = scanned_pkgs;
+        g.boot_scanned = true;
+        recompute_plan_locked(&mut g);
+        g.scan_ms = monotonic_ms().saturating_sub(t0) as u32;
+        WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
+        pending_write
+    };
+    flush_cfg_write(cfg_to_write);
+}
+
+#[inline]
+fn ensure_boot_scanned_unlocked() {
+    let already = { state().lock().boot_scanned };
+    if !already {
+        scan_disk_and_plan_unlocked();
+    }
+}
+
+fn find_mount_disk_subdir(mod_dir: &str) -> String {
+    let is_win = cfg!(target_os = "windows");
+    if let Some(entries) = fs_os::read_dir(mod_dir) {
+        for e in entries {
+            if e.is_dir && e.name.eq_ignore_ascii_case("override") {
+                return fs_os::engine_fs_path(&join_path(mod_dir, &e.name, is_win));
+            }
+        }
+    }
+    fs_os::engine_fs_path(mod_dir)
+}
+
+unsafe fn mount_tier_on_main(resman: isize, tier: ModTier) -> (usize, u32) {
+    let (specs, files_cnt) = {
+        let g = state().lock();
+        let ids = match tier {
+            ModTier::Override => &g.plan.override_mount_order,
+            ModTier::Development => &g.plan.dev_mount_order,
+        };
+        let specs: Vec<_> = ids
+            .iter()
+            .filter_map(|h| g.plan.mount_specs.get(h).cloned())
+            .collect();
+        let files_cnt = match tier {
+            ModTier::Override => g.plan.mounted_override_files,
+            ModTier::Development => g.plan.mounted_dev_files,
+        };
+        (specs, files_cnt)
+    };
+
+    let exo_base = load_ptr_sym(&EXO_BASE_SYM);
+    if exo_base == 0 || resman == 0 || specs.is_empty() {
+        let mut g = state().lock();
+        match tier {
+            ModTier::Override => {
+                g.mounted_override.clear();
+                g.pending_apply = false;
+            }
+            ModTier::Development => {
+                g.mounted_dev.clear();
+            }
+        }
+        return (0, files_cnt);
+    }
+
+    let alias_list = unsafe { CExoBase::new(exo_base).alias_list() };
+    let add_dir = crate::engine_gen::fns::res_man_add_resource_directory();
+    let add_erf = crate::engine_gen::fns::res_man_add_encapsulated_resource_file();
+    if alias_list.is_null() {
+        return (0, files_cnt);
+    }
+
+    let allow_dyn = i32::from(tier == ModTier::Development);
+    let mut mounted = Vec::with_capacity(specs.len());
+    for spec in specs {
+        if spec.is_archive {
+            let Some(add_e) = add_erf else {
+                continue;
+            };
+            let enc_path = fs_os::engine_fs_path(&spec.disk_path);
+            if enc_path.is_empty() {
+                continue;
+            }
+            with_alias_call_str(spec.alias_key.as_bytes(), |a_ptr| {
+                with_alias_call_path(enc_path.as_bytes(), |p_ptr| {
+                    unsafe { alias_list.alias_add(a_ptr, p_ptr) };
+                });
+            });
+            let key_exo = OwnedExoString::new(spec.alias.as_bytes());
+            let _ = unsafe { add_e(resman, key_exo.as_isize(), spec.priority) };
+            drop(key_exo);
+            mounted.push(MountedEntry {
+                alias_no_colon: spec.alias_key,
+                alias_with_colon: spec.alias,
+                is_archive: true,
+            });
+        } else {
+            let Some(add_d) = add_dir else {
+                continue;
+            };
+            let target_dir = find_mount_disk_subdir(&spec.disk_path);
+            if target_dir.is_empty() {
+                continue;
+            }
+            with_alias_call_str(spec.alias_key.as_bytes(), |a_ptr| {
+                with_alias_call_path(target_dir.as_bytes(), |p_ptr| {
+                    unsafe { alias_list.alias_add(a_ptr, p_ptr) };
+                });
+            });
+            let key_exo = OwnedExoString::new(spec.alias.as_bytes());
+            let _ = unsafe { add_d(resman, key_exo.as_isize(), spec.priority, allow_dyn, 0) };
+            drop(key_exo);
+            mounted.push(MountedEntry {
+                alias_no_colon: spec.alias_key,
+                alias_with_colon: spec.alias,
+                is_archive: false,
+            });
+        }
+    }
+
+    let count = mounted.len();
+    let mut g = state().lock();
+    match tier {
+        ModTier::Override => {
+            g.mounted_override = mounted;
+            g.pending_apply = false;
+        }
+        ModTier::Development => {
+            g.mounted_dev = mounted;
+        }
+    }
+    (count, files_cnt)
+}
+
+unsafe fn unmount_tier_on_main(resman: isize, tier: ModTier) {
+    let old = {
+        let mut g = state().lock();
+        match tier {
+            ModTier::Override => core::mem::take(&mut g.mounted_override),
+            ModTier::Development => core::mem::take(&mut g.mounted_dev),
+        }
+    };
+    if old.is_empty() {
+        return;
+    }
+
+    let exo_base = load_ptr_sym(&EXO_BASE_SYM);
+    let alias_list = if exo_base != 0 {
+        unsafe { CExoBase::new(exo_base).alias_list() }
+    } else {
+        CExoAliasList::new(0)
+    };
+    let rem_dir = crate::engine_gen::fns::res_man_remove_resource_directory();
+    let rem_erf = crate::engine_gen::fns::res_man_remove_encapsulated_resource_file();
+
+    for entry in old {
+        if resman != 0 {
+            let key_exo = OwnedExoString::new(entry.alias_with_colon.as_bytes());
+            if entry.is_archive {
+                if let Some(rem_e) = rem_erf {
+                    let _ = unsafe { rem_e(resman, key_exo.as_isize(), 0) };
+                }
+            } else if let Some(rem_d) = rem_dir {
+                let _ = unsafe { rem_d(resman, key_exo.as_isize()) };
+            }
+        }
+        if !alias_list.is_null() {
+            with_alias_call_str(entry.alias_no_colon.as_bytes(), |a_ptr| {
+                unsafe { alias_list.alias_delete(a_ptr) };
+            });
+        }
+    }
+}
+
+unsafe fn dump_cached_res(resman: isize, resref_lower: &str, restype: u16) {
+    if resman == 0 || restype == 0xFFFF || resref_lower.is_empty() || resref_lower.len() > 16 {
+        return;
+    }
+    let Some(get_key) = crate::engine_gen::fns::res_man_get_key_entry() else {
+        return;
+    };
+    let Some(res_dump) = crate::engine_gen::fns::c_res_dump() else {
+        return;
+    };
+    let mut rr = ResRef::of_bytes(resref_lower.as_bytes(), true);
+    let mut table_out: isize = 0;
+    let mut entry_out: isize = 0;
+    let ok = unsafe { get_key(resman, &mut rr, restype, &mut table_out, &mut entry_out, 0) };
+    if ok != 0 && entry_out != 0 {
+        let cres = unsafe { CKeyTableEntry::new(entry_out).res() };
+        if cres != 0 {
+            unsafe { res_dump(cres, 1) };
+        }
+    }
+}
+
+fn enqueue_hot_reload_items_locked(items: Vec<HotReloadDispatchItem>) {
+    if items.is_empty() {
+        return;
+    }
+    let now_ms = monotonic_ms();
+    let mut g = state().lock();
+    for it in items {
+        let file_label = if it.resref_lower == "*" && it.ext_lower == "dev_refresh" {
+            String::from("(all live assets)")
+        } else {
+            format!("{}.{}", it.resref_lower, it.ext_lower)
+        };
+        g.hot_reload_events.push(HotReloadEvent {
+            timestamp_ms: now_ms,
+            package_name: it.package_name.clone(),
+            file_label,
+            action: it.action.clone(),
+        });
+        g.hot_reload_outbox.push(it);
+    }
+    if g.hot_reload_events.len() > MAX_HOT_EVENTS_HISTORY {
+        let drain_n = g.hot_reload_events.len() - MAX_HOT_EVENTS_HISTORY;
+        g.hot_reload_events.drain(0..drain_n);
+    }
+}
+
+unsafe fn dump_diff_on_main(resman: isize, items: &[HotReloadDispatchItem]) {
+    let mut dumped = BTreeSet::new();
+    for it in items {
+        if it.resref_lower.is_empty() || it.resref_lower == "*" {
+            continue;
+        }
+        if let Some(rt) = ext_to_restype(&it.ext_lower)
+            && dumped.insert((it.resref_lower.clone(), rt))
+        {
+            unsafe { dump_cached_res(resman, &it.resref_lower, rt) };
+        }
+    }
+}
+
+unsafe fn apply_dev_live_remount_on_main(resman: isize) {
+    let forced = FORCE_DEV_REFRESH.swap(false, Ordering::AcqRel);
+    let before = {
+        let mut g = state().lock();
+        g.dev_pending_changes.clear();
+        merge_winning_tiers(&g.mounted_override_winning, &g.mounted_dev_winning)
+    };
+    unsafe { unmount_tier_on_main(resman, ModTier::Development) };
+    scan_disk_and_plan_unlocked();
+    let (dev_cnt, dev_files) = unsafe { mount_tier_on_main(resman, ModTier::Development) };
+    if let Some(update_dir) = crate::engine_gen::fns::res_man_update_resource_directory() {
+        let exo = OwnedExoString::new(b"DEVELOPMENT:");
+        let _ = unsafe { update_dir(resman, exo.as_isize()) };
+    }
+    let after = {
+        let mut g = state().lock();
+        let new_dev = collect_tier_winning_resources_locked(&g, ModTier::Development);
+        let merged = merge_winning_tiers(&g.mounted_override_winning, &new_dev);
+        g.mounted_dev_winning = new_dev;
+        merged
+    };
+    let mut diff = diff_winning_resources(&before, &after);
+    unsafe { dump_diff_on_main(resman, &diff) };
+    if diff.is_empty() && forced {
+        diff.push(HotReloadDispatchItem {
+            resref_lower: String::from("*"),
+            ext_lower: String::from("dev_refresh"),
+            package_name: String::from("Development"),
+            action: String::from("refresh"),
+        });
+    }
+    let diff_cnt = diff.len();
+    enqueue_hot_reload_items_locked(diff);
+    if let Some(cb) = unsafe { super::read_trampoline::<ReloadCallbackFn>(&ON_RELOAD_CB) } {
+        unsafe { cb() };
+    }
+    global_always(&format!(
+        "Mods: Dev tier live remounted ({dev_cnt} package(s), {dev_files} file(s), {diff_cnt} changed asset(s))"
+    ));
+}
+
+unsafe fn apply_hot_reload_on_main(resman: isize) {
+    let changes: Vec<PendingDevChange> = {
+        let mut g = state().lock();
+        if g.dev_pending_changes.is_empty() {
+            Vec::new()
+        } else {
+            core::mem::take(&mut g.dev_pending_changes)
+                .into_values()
+                .collect()
+        }
+    };
+    if changes.is_empty() {
+        return;
+    }
+
+    // Apply file metadata updates incrementally in-place; only `DEV_LIVE_REMOUNT_PENDING`
+    // triggers a full Workshop + Steam rescan.
+    {
+        let mut g = state().lock();
+        let mut plan_dirty = false;
+        for ch in &changes {
+            if ch.is_dev_root {
+                let key = format!("{}.{}", ch.resref_lower, ch.ext_lower);
+                if ch.action == "removed" {
+                    if g.local_dev_files.remove(&key) {
+                        plan_dirty = true;
+                    }
+                    g.local_dev_stats.remove(&key);
+                } else {
+                    if g.local_dev_files.insert(key.clone()) {
+                        plan_dirty = true;
+                    }
+                    g.local_dev_stats.insert(key, (ch.size_bytes, ch.mtime_ns));
+                }
+            } else if ch.is_archive {
+                g.archive_mtimes.insert(ch.full_path.clone(), ch.mtime_ns);
+            } else if !ch.full_path.is_empty() {
+                if ch.action == "removed" {
+                    g.pkg_file_mtimes.remove(&ch.full_path);
+                    if let Some(pkg) = g.scanned_cache.iter_mut().find(|p| p.uid == ch.pkg_uid) {
+                        let old_len = pkg.files.len();
+                        pkg.files.retain(|f| f.exact_disk_path != ch.full_path);
+                        if pkg.files.len() != old_len {
+                            plan_dirty = true;
+                        }
+                    }
+                } else {
+                    g.pkg_file_mtimes.insert(ch.full_path.clone(), ch.mtime_ns);
+                    if let Some(pkg) = g.scanned_cache.iter_mut().find(|p| p.uid == ch.pkg_uid) {
+                        if let Some(existing) = pkg.files.iter_mut().find(|f| f.exact_disk_path == ch.full_path) {
+                            existing.size_bytes = ch.size_bytes;
+                        } else {
+                            pkg.files.push(ScannedFile {
+                                bucket: AliasBucket::Override,
+                                rel_depth: 0,
+                                stem_lower: ch.resref_lower.clone(),
+                                ext_lower: ch.ext_lower.clone(),
+                                exact_disk_path: ch.full_path.clone(),
+                                had_uppercase: false,
+                                had_nested_subdir: false,
+                                size_bytes: ch.size_bytes,
+                            });
+                            plan_dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+        if plan_dirty {
+            recompute_plan_locked(&mut g);
+        }
+        g.mounted_dev_winning = collect_tier_winning_resources_locked(&g, ModTier::Development);
+    }
+
+    let update_dir = crate::engine_gen::fns::res_man_update_resource_directory();
+    let update_erf = crate::engine_gen::fns::res_man_update_encapsulated_resource_file();
+    let mut updated_aliases = BTreeSet::new();
+    let mut dumped_resrefs = BTreeSet::new();
+
+    for ch in &changes {
+        if !ch.alias_with_colon.is_empty()
+            && updated_aliases.insert((ch.alias_with_colon.clone(), ch.is_archive))
+        {
+            if ch.is_archive {
+                if let Some(ue) = update_erf {
+                    let exo = OwnedExoString::new(ch.alias_with_colon.as_bytes());
+                    let _ = unsafe { ue(resman, exo.as_isize()) };
+                }
+            } else if let Some(ud) = update_dir {
+                let exo = OwnedExoString::new(ch.alias_with_colon.as_bytes());
+                let _ = unsafe { ud(resman, exo.as_isize()) };
+            }
+        }
+        if ch.is_dev_root
+            && updated_aliases.insert((String::from("DEVELOPMENT:"), false))
+            && let Some(ud) = update_dir
+        {
+            let exo = OwnedExoString::new(b"DEVELOPMENT:");
+            let _ = unsafe { ud(resman, exo.as_isize()) };
+        }
+
+        if let Some(rt) = ext_to_restype(&ch.ext_lower)
+            && dumped_resrefs.insert((ch.resref_lower.clone(), rt))
+        {
+            unsafe { dump_cached_res(resman, &ch.resref_lower, rt) };
+        }
+    }
+
+    let items: Vec<HotReloadDispatchItem> = changes
+        .into_iter()
+        .map(|ch| HotReloadDispatchItem {
+            resref_lower: ch.resref_lower,
+            ext_lower: ch.ext_lower,
+            package_name: ch.pkg_title,
+            action: ch.action,
+        })
+        .collect();
+    enqueue_hot_reload_items_locked(items);
+}
+
+unsafe fn apply_reload_on_main_thread() {
+    let resman = load_ptr_sym(&EXO_RESMAN_SYM);
+    if resman == 0 {
+        return;
+    }
+
+    let before = {
+        let mut g = state().lock();
+        g.dev_pending_changes.clear();
+        merge_winning_tiers(&g.mounted_override_winning, &g.mounted_dev_winning)
+    };
+    FORCE_DEV_REFRESH.store(false, Ordering::Release);
+    DEV_LIVE_REMOUNT_PENDING.store(false, Ordering::Release);
+
+    unsafe { unmount_tier_on_main(resman, ModTier::Override) };
+    unsafe { unmount_tier_on_main(resman, ModTier::Development) };
+    scan_disk_and_plan_unlocked();
+    let (ovr_cnt, ovr_files) = unsafe { mount_tier_on_main(resman, ModTier::Override) };
+    let (dev_cnt, dev_files) = unsafe { mount_tier_on_main(resman, ModTier::Development) };
+
+    if let Some(update_dir) = crate::engine_gen::fns::res_man_update_resource_directory() {
+        for alias in ["OVERRIDE:", "DEVELOPMENT:"] {
+            let exo = OwnedExoString::new(alias.as_bytes());
+            let _ = unsafe { update_dir(resman, exo.as_isize()) };
+        }
+    }
+
+    let after = {
+        let mut g = state().lock();
+        let new_ovr = collect_tier_winning_resources_locked(&g, ModTier::Override);
+        let new_dev = collect_tier_winning_resources_locked(&g, ModTier::Development);
+        let merged = merge_winning_tiers(&new_ovr, &new_dev);
+        g.mounted_override_winning = new_ovr;
+        g.mounted_dev_winning = new_dev;
+        merged
+    };
+    let diff = diff_winning_resources(&before, &after);
+    unsafe { dump_diff_on_main(resman, &diff) };
+    let diff_cnt = diff.len();
+    enqueue_hot_reload_items_locked(diff);
+
+    if let Some(cb) = unsafe { super::read_trampoline::<ReloadCallbackFn>(&ON_RELOAD_CB) } {
+        unsafe { cb() };
+    }
+    let summary = status_line();
+    global_always(&format!(
+        "Mods: live refresh applied ({ovr_cnt} override mod(s)/{ovr_files} files, {dev_cnt} dev pkg(s)/{dev_files} files, {diff_cnt} changed asset(s)); {summary}"
+    ));
+}
+
+unsafe extern "C" fn on_frame_start(_ctx: usize) {
+    if !ENABLED_BOOT.load(Ordering::Acquire) {
+        return;
+    }
+    let dev_remount = DEV_LIVE_REMOUNT_PENDING.load(Ordering::Acquire);
+    let hot_reload = HOT_RELOAD_PENDING.load(Ordering::Acquire);
+    let full_reload = RELOAD_REQUESTED.load(Ordering::Acquire);
+    if !dev_remount && !hot_reload && !full_reload {
+        return;
+    }
+    let resman = load_ptr_sym(&EXO_RESMAN_SYM);
+    if resman == 0 {
+        return;
+    }
+    if full_reload && RELOAD_REQUESTED.swap(false, Ordering::AcqRel) {
+        unsafe { apply_reload_on_main_thread() };
+        let _ = HOT_RELOAD_PENDING.swap(false, Ordering::AcqRel);
+        return;
+    }
+    if dev_remount && DEV_LIVE_REMOUNT_PENDING.swap(false, Ordering::AcqRel) {
+        unsafe { apply_dev_live_remount_on_main(resman) };
+        let _ = HOT_RELOAD_PENDING.swap(false, Ordering::AcqRel);
+        return;
+    }
+    if hot_reload && HOT_RELOAD_PENDING.swap(false, Ordering::AcqRel) {
+        unsafe { apply_hot_reload_on_main(resman) };
+    }
+}
+
+unsafe extern "C" fn on_setup_default_search_path(resman: isize) {
+    let orig = unsafe { super::read_trampoline::<ResManSetupDefaultSearchPathFn>(&ORIG_SETUP_SEARCH_PATH) };
+    if !ENABLED_BOOT.load(Ordering::Acquire) {
+        if let Some(f) = orig {
+            unsafe { f(resman) };
+        }
+        return;
+    }
+
+    scan_disk_and_plan_unlocked();
+
+    if let Some(f) = orig {
+        unsafe { f(resman) };
+    }
+
+    let _ = unsafe { mount_tier_on_main(resman, ModTier::Override) };
+    let _ = unsafe { mount_tier_on_main(resman, ModTier::Development) };
+    {
+        let mut g = state().lock();
+        g.mounted_override_winning = collect_tier_winning_resources_locked(&g, ModTier::Override);
+        g.mounted_dev_winning = collect_tier_winning_resources_locked(&g, ModTier::Development);
+    }
+    global_always(&status_line());
+}
+
+#[inline]
+unsafe fn resolve_ext_lower_for(res_type: u16, leaf_bytes: &[u8], out: &mut [u8; 32]) -> (usize, bool) {
+    if res_type != 0xFFFF {
+        let exo_base = load_ptr_sym(&EXO_BASE_SYM);
+        if exo_base != 0
+            && let Some(ext_ptr) = unsafe { CExoBase::new(exo_base).exo_base_get_resource_extension(res_type) }
+            && ext_ptr != 0
+        {
+            let (eb, cut) = unsafe { native::read_exo_bytes(ext_ptr as *const u8, 32) };
+            if !cut && !eb.is_empty() && eb.len() <= out.len() {
+                for (i, &b) in eb.iter().enumerate() {
+                    out[i] = b.to_ascii_lowercase();
+                }
+                return (eb.len(), false);
+            }
+        }
+    }
+    if let Some(dot) = leaf_bytes.iter().rposition(|&b| b == b'.') {
+        let ext = &leaf_bytes[dot + 1..];
+        if !ext.is_empty() && ext.len() <= out.len() {
+            for (i, &b) in ext.iter().enumerate() {
+                out[i] = b.to_ascii_lowercase();
+            }
+            return (ext.len(), true);
+        }
+    }
+    (0, false)
+}
+
+#[inline]
+fn build_lookup_key<'a>(
+    rem: &[u8],
+    ext_str: &str,
+    ext_from_leaf: bool,
+    key_buf: &'a mut [u8; 240],
+) -> Option<&'a str> {
+    let stem_bytes = if ext_from_leaf {
+        match rem.iter().rposition(|&b| b == b'.') {
+            Some(dot) => &rem[..dot],
+            None => rem,
+        }
+    } else {
+        rem
+    };
+    if stem_bytes.is_empty() || stem_bytes.len() > 200 {
+        return None;
+    }
+    let ext_bytes = ext_str.as_bytes();
+    let key_len = stem_bytes.len() + 1 + ext_bytes.len();
+    if key_len > key_buf.len() {
+        return None;
+    }
+    for (i, &b) in stem_bytes.iter().enumerate() {
+        key_buf[i] = b.to_ascii_lowercase();
+    }
+    key_buf[stem_bytes.len()] = b'.';
+    key_buf[stem_bytes.len() + 1..key_len].copy_from_slice(ext_bytes);
+    core::str::from_utf8(&key_buf[..key_len]).ok()
+}
+
+#[inline]
+unsafe fn resolve_alias_path_impl(
+    sret: *mut c_void,
+    this: isize,
+    name: isize,
+    res_type: u16,
+    forward_orig: impl FnOnce(*mut c_void, isize, isize, u16) -> *mut c_void,
+) -> *mut c_void {
+    if !ENABLED_BOOT.load(Ordering::Acquire) || name == 0 {
+        return forward_orig(sret, this, name, res_type);
+    }
+    let (raw_bytes, cut) = unsafe { native::read_exo_bytes(name as *const u8, 1024) };
+    if cut || raw_bytes.is_empty() {
+        return forward_orig(sret, this, name, res_type);
+    }
+    let Some(colon) = raw_bytes.iter().position(|&b| b == b':') else {
+        return forward_orig(sret, this, name, res_type);
+    };
+    let Ok(prefix) = core::str::from_utf8(&raw_bytes[..colon]) else {
+        return forward_orig(sret, this, name, res_type);
+    };
+
+    // Archive alias probe filter: CExoEncapsulatedFile::LoadHeader probes .mod/.nwm/.erf/.hak;
+    // return disk path ONLY when res_type matches the archive's real container type, else empty string.
+    if let Some(ParsedModAlias::ArchiveHash(uid_hash)) = parse_mod_alias(prefix) {
+        let hit = {
+            let g = state().lock();
+            g.plan
+                .index
+                .lookup_archive_path(uid_hash, res_type)
+                .map(fs_os::engine_fs_path)
+        };
+        if let Some(exact) = hit {
+            unsafe { init_exo_path_at(sret, exact.as_bytes()) };
+        } else {
+            unsafe { init_exo_at(sret, b"") };
+        }
+        return sret;
+    }
+
+    let mut rem = &raw_bytes[colon + 1..];
+    while rem.starts_with(b"/") || rem.starts_with(b"\\") {
+        rem = &rem[1..];
+    }
+    if rem.is_empty() {
+        return forward_orig(sret, this, name, res_type);
+    }
+
+    let mut ext_buf = [0u8; 32];
+    let (ext_len, ext_from_leaf) = unsafe { resolve_ext_lower_for(res_type, rem, &mut ext_buf) };
+    if ext_len == 0 {
+        return forward_orig(sret, this, name, res_type);
+    }
+    let ext_str = unsafe { core::str::from_utf8_unchecked(&ext_buf[..ext_len]) };
+
+    let mut key_buf = [0u8; 240];
+    let Some(key_str) = build_lookup_key(rem, ext_str, ext_from_leaf, &mut key_buf) else {
+        return forward_orig(sret, this, name, res_type);
+    };
+
+    if let Some(parsed) = parse_mod_alias(prefix) {
+        let hit = {
+            let g = state().lock();
+            g.plan
+                .index
+                .lookup_parsed_alias_key(parsed, key_str)
+                .map(fs_os::engine_fs_path)
+        };
+        if let Some(exact) = hit {
+            unsafe { init_exo_path_at(sret, exact.as_bytes()) };
+            return sret;
+        }
+        return forward_orig(sret, this, name, res_type);
+    }
+
+    if let Some(bucket) = AliasBucket::from_alias(prefix)
+        && bucket != AliasBucket::Override
+    {
+        let (ws_hit, pmode) = {
+            let g = state().lock();
+            (
+                g.plan.index.lookup_bucket_key(bucket, key_str).map(fs_os::engine_fs_path),
+                g.priority_mode,
+            )
+        };
+        let Some(ws_path) = ws_hit else {
+            return forward_orig(sret, this, name, res_type);
+        };
+        if pmode == PriorityMode::AboveOverride {
+            unsafe { init_exo_path_at(sret, ws_path.as_bytes()) };
+            return sret;
+        }
+        let ret = forward_orig(sret, this, name, res_type);
+        let (local_raw, local_cut) = unsafe { native::read_exo_bytes(sret.cast::<u8>(), 4096) };
+        if !local_cut
+            && !local_raw.is_empty()
+            && let Ok(local_s) = core::str::from_utf8(local_raw)
+            && fs_os::path_exists(local_s)
+        {
+            return ret;
+        }
+        unsafe {
+            native::destroy_exo_string(sret);
+            init_exo_path_at(sret, ws_path.as_bytes());
+        }
+        return ret;
+    }
+
+    forward_orig(sret, this, name, res_type)
+}
+
+#[cfg(not(target_os = "windows"))]
+#[inline]
+unsafe fn forward_resolve_itanium(
+    sret: *mut c_void,
+    this: isize,
+    name: isize,
+    res_type: u16,
+) -> *mut c_void {
+    if let Some(orig) = unsafe { super::read_trampoline::<ResolveFileNameItaniumFn>(&ORIG_RESOLVE_FILENAME) } {
+        unsafe { orig(sret, this, name, res_type) }
+    } else {
+        sret
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[inline]
+unsafe fn forward_resolve_win64(
+    sret: *mut c_void,
+    this: isize,
+    name: isize,
+    res_type: u16,
+) -> *mut c_void {
+    if let Some(orig) = unsafe { super::read_trampoline::<ResolveFileNameWin64Fn>(&ORIG_RESOLVE_FILENAME) } {
+        unsafe { orig(this, sret, name, res_type) }
+    } else {
+        sret
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+unsafe extern "C" fn on_resolve_file_name_itanium(
+    sret: *mut c_void,
+    this: isize,
+    name: isize,
+    res_type: u16,
+) -> *mut c_void {
+    unsafe { resolve_alias_path_impl(sret, this, name, res_type, |r, t, n, rt| forward_resolve_itanium(r, t, n, rt)) }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "C" fn on_resolve_file_name_win64(
+    this: isize,
+    sret: *mut c_void,
+    name: isize,
+    res_type: u16,
+) -> *mut c_void {
+    unsafe { resolve_alias_path_impl(sret, this, name, res_type, |r, t, n, rt| forward_resolve_win64(r, t, n, rt)) }
+}
+
+unsafe fn ext_filter_for_res_type(exo_base: isize, res_type: u16) -> Option<String> {
+    if res_type == 0xFFFF || exo_base == 0 {
+        return None;
+    }
+    let ext_ptr = unsafe { CExoBase::new(exo_base).exo_base_get_resource_extension(res_type) }?;
+    if ext_ptr == 0 {
+        return None;
+    }
+    let (eb, cut) = unsafe { native::read_exo_bytes(ext_ptr as *const u8, 32) };
+    if cut || eb.is_empty() {
+        return None;
+    }
+    let s = core::str::from_utf8(eb).ok()?;
+    Some(s.to_ascii_lowercase())
+}
+
+unsafe fn read_exo_array_lower_names(out_list: isize) -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    if out_list == 0 {
+        return set;
+    }
+    let data = unsafe { core::ptr::read_unaligned(out_list as *const isize) };
+    let count = unsafe { core::ptr::read_unaligned((out_list + 8) as *const i32) };
+    if data == 0 || count <= 0 || count > 200_000 {
+        return set;
+    }
+    for i in 0..(count as usize) {
+        let elem = (data as usize + i * 16) as *const u8;
+        let (bytes, cut) = unsafe { native::read_exo_bytes(elem, 512) };
+        if !cut
+            && !bytes.is_empty()
+            && let Ok(s) = core::str::from_utf8(bytes)
+        {
+            set.insert(s.to_ascii_lowercase());
+        }
+    }
+    set
+}
+
+unsafe fn push_filename_list(
+    list_add: crate::engine_gen::fns::ExoStringListAddFn,
+    out_list: isize,
+    names: Vec<String>,
+) {
+    for name in names {
+        let s = new_exo_path_string(name.as_bytes());
+        unsafe { list_add(out_list, s.as_isize()) };
+        #[cfg(target_os = "windows")]
+        s.drop_shell_only();
+        #[cfg(not(target_os = "windows"))]
+        drop(s);
+    }
+}
+
+unsafe extern "C" fn on_get_dir_and_workshop_list(
+    this: isize,
+    out_list: isize,
+    dir_alias: isize,
+    res_type: u16,
+    get_dirs: i32,
+    sort: i32,
+) -> i32 {
+    let orig = unsafe { super::read_trampoline::<ExoBaseGetDirAndWorkshopListFn>(&ORIG_GET_DIR_WORKSHOP_LIST) };
+    if !ENABLED_BOOT.load(Ordering::Acquire) || dir_alias == 0 {
+        return match orig {
+            Some(f) => unsafe { f(this, out_list, dir_alias, res_type, get_dirs, sort) },
+            None => 0,
+        };
+    }
+
+    let alias_owned = {
+        let (raw, cut) = unsafe { native::read_exo_bytes(dir_alias as *const u8, 256) };
+        if cut {
+            String::new()
+        } else {
+            String::from_utf8_lossy(raw).into_owned()
+        }
+    };
+    let clean_alias = alias_owned.trim_end_matches(':');
+
+    if let Some(parsed) = parse_mod_alias(clean_alias) {
+        if !matches!(parsed, ParsedModAlias::ArchiveHash(_))
+            && get_dirs == 0
+            && out_list != 0
+            && let Some(list_add) = crate::engine_gen::fns::exo_string_list_add()
+        {
+            let ext_filter = unsafe { ext_filter_for_res_type(this, res_type) };
+            let names: Vec<String> = {
+                let g = state().lock();
+                let target_hash = match parsed {
+                    ParsedModAlias::Workshop(sid) => {
+                        g.plan.index.steam_id_to_hash.get(&sid).copied().unwrap_or(sid)
+                    }
+                    ParsedModAlias::OverrideHash(h) | ParsedModAlias::DevHash(h) => h,
+                    ParsedModAlias::ArchiveHash(h) => h,
+                };
+                g.plan
+                    .index
+                    .mod_override_files(target_hash)
+                    .iter()
+                    .filter(|f| ext_filter.as_ref().is_none_or(|ext| &f.lower_ext == ext))
+                    .map(|f| f.lower_name.clone())
+                    .collect()
+            };
+            unsafe { push_filename_list(list_add, out_list, names) };
+        }
+        #[cfg(target_os = "windows")]
+        unsafe {
+            native::destroy_exo_string(dir_alias as *mut c_void);
+        }
+        return 1;
+    }
+
+    let mut ret = match orig {
+        Some(f) => unsafe { f(this, out_list, dir_alias, res_type, get_dirs, sort) },
+        None => 0,
+    };
+
+    if get_dirs == 0
+        && out_list != 0
+        && let Some(bucket) = AliasBucket::from_alias(clean_alias)
+        && bucket != AliasBucket::Override
+        && let Some(list_add) = crate::engine_gen::fns::exo_string_list_add()
+    {
+        let ext_filter = unsafe { ext_filter_for_res_type(this, res_type) };
+        let existing = unsafe { read_exo_array_lower_names(out_list) };
+        let to_add: Vec<String> = {
+            let g = state().lock();
+            g.plan
+                .index
+                .bucket_files(bucket)
+                .iter()
+                .filter(|f| ext_filter.as_ref().is_none_or(|ext| &f.lower_ext == ext))
+                .filter(|f| !existing.contains(&f.lower_name))
+                .map(|f| f.lower_name.clone())
+                .collect()
+        };
+        if !to_add.is_empty() {
+            unsafe { push_filename_list(list_add, out_list, to_add) };
+            ret |= 1;
+        }
+    }
+
+    ret
+}
+
+unsafe extern "C" fn on_steam_resolve_workshop_filename(
+    this: isize,
+    filename: isize,
+    res_type: u16,
+    out_dir: isize,
+) -> i32 {
+    if ENABLED_BOOT.load(Ordering::Acquire) {
+        return 0;
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<SteamResolveWorkshopFilenameFn>(&ORIG_STEAM_RESOLVE_FILENAME) } {
+        unsafe { orig(this, filename, res_type, out_dir) }
+    } else {
+        0
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+unsafe extern "C" fn on_get_workshop_paths_itanium(
+    sret: *mut c_void,
+    this: isize,
+    alias: isize,
+) -> *mut c_void {
+    if ENABLED_BOOT.load(Ordering::Acquire) {
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
+        }
+        return sret;
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<GetWorkshopPathsItaniumFn>(&ORIG_STEAM_GET_PATHS) } {
+        unsafe { orig(sret, this, alias) }
+    } else {
+        sret
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "C" fn on_get_workshop_paths_win64(
+    this: isize,
+    sret: *mut c_void,
+    alias: isize,
+) -> *mut c_void {
+    if ENABLED_BOOT.load(Ordering::Acquire) {
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
+        }
+        return sret;
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<GetWorkshopPathsWin64Fn>(&ORIG_STEAM_GET_PATHS) } {
+        unsafe { orig(this, sret, alias) }
+    } else {
+        sret
+    }
+}
+
+unsafe fn populate_subscribed_items_impl(sret: *mut c_void) {
+    if sret.is_null() {
+        return;
+    }
+    unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
+    ensure_boot_scanned_unlocked();
+    let enabled: Vec<(u64, String, String, String, u32, u64)> = {
+        let g = state().lock();
+        g.plan
+            .mods
+            .iter()
+            .filter(|m| m.mounted && m.steam_id > 0)
+            .map(|m| {
+                (
+                    m.steam_id,
+                    fs_os::engine_fs_path(&m.install_path),
+                    m.display_title.clone(),
+                    m.summary_desc.clone(),
+                    m.time_updated as u32,
+                    m.size_bytes,
+                )
+            })
+            .collect()
+    };
+    if enabled.is_empty() {
+        return;
+    }
+    let Some(set_size) = crate::engine_gen::fns::installed_mod_list_set_size() else {
+        return;
+    };
+    unsafe { set_size(sret as isize, enabled.len() as i32) };
+    let base = unsafe { core::ptr::read_unaligned(sret.cast::<isize>()) };
+    let count = unsafe { core::ptr::read_unaligned(sret.cast::<u8>().add(8).cast::<i32>()) };
+    if base == 0 || count < enabled.len() as i32 {
+        return;
+    }
+    for (i, (id, path, title, desc, time_upd, size)) in enabled.into_iter().enumerate() {
+        let elem = (base as usize + i * 0x48) as *mut u8;
+        unsafe {
+            core::ptr::write_unaligned(elem.cast::<u64>(), id);
+            init_exo_path_at(elem.add(0x08).cast::<c_void>(), path.as_bytes());
+            init_exo_at(elem.add(0x18).cast::<c_void>(), title.as_bytes());
+            init_exo_at(elem.add(0x28).cast::<c_void>(), desc.as_bytes());
+            core::ptr::write_unaligned(elem.add(0x38).cast::<u32>(), 0);
+            core::ptr::write_unaligned(elem.add(0x3c).cast::<u32>(), time_upd);
+            core::ptr::write_unaligned(elem.add(0x40).cast::<u64>(), size);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+unsafe extern "C" fn on_get_subscribed_items_itanium(sret: *mut c_void, this: isize) -> *mut c_void {
+    if !ENABLED_BOOT.load(Ordering::Acquire) {
+        if let Some(orig) = unsafe { super::read_trampoline::<GetSubscribedItemsItaniumFn>(&ORIG_STEAM_GET_SUBSCRIBED) } {
+            return unsafe { orig(sret, this) };
+        }
+        return sret;
+    }
+    unsafe { populate_subscribed_items_impl(sret) };
+    sret
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "C" fn on_get_subscribed_items_win64(this: isize, sret: *mut c_void) -> *mut c_void {
+    if !ENABLED_BOOT.load(Ordering::Acquire) {
+        if let Some(orig) = unsafe { super::read_trampoline::<GetSubscribedItemsWin64Fn>(&ORIG_STEAM_GET_SUBSCRIBED) } {
+            return unsafe { orig(this, sret) };
+        }
+        return sret;
+    }
+    unsafe { populate_subscribed_items_impl(sret) };
+    sret
+}
+
+unsafe extern "C" fn on_steam_ugc_load(steam_internal: isize) {
+    if ENABLED_BOOT.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<SteamUgcLoadFn>(&ORIG_STEAM_UGC_LOAD) } {
+        unsafe { orig(steam_internal) };
+    }
+}
+
+fn watch_walk_dir(
+    dir: &str,
+    depth: u8,
+    extra_ignore: &[String],
+    pkg_uid: &str,
+    pkg_title: &str,
+    alias_with_colon: &str,
+    visited: &mut BTreeSet<String>,
+    out: &mut BTreeMap<String, WatchDiskEntry>,
+) {
+    let is_win = cfg!(target_os = "windows");
+    if depth > MAX_MOD_SCAN_DEPTH {
+        return;
+    }
+    let canon = dedup_key(&fs_os::canonicalize_dir(dir), is_win);
+    if !visited.insert(canon) {
+        return;
+    }
+    let Some(entries) = fs_os::read_dir(dir) else {
+        return;
+    };
+    for ent in entries {
+        if ent.is_dir {
+            if is_ignored_dir_name(&ent.name) || depth >= MAX_MOD_SCAN_DEPTH {
+                continue;
+            }
+            let sub = join_path(dir, &ent.name, is_win);
+            watch_walk_dir(
+                &sub,
+                depth + 1,
+                extra_ignore,
+                pkg_uid,
+                pkg_title,
+                alias_with_colon,
+                visited,
+                out,
+            );
+            continue;
+        }
+        if is_ignored_file_name(&ent.name, extra_ignore) {
+            continue;
+        }
+        let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ent.name) else {
+            continue;
+        };
+        if ext_to_restype(&ext_lower).is_none() && ext_lower != "otf" {
+            continue;
+        }
+        let full = join_path(dir, &ent.name, is_win);
+        out.insert(
+            full,
+            WatchDiskEntry {
+                mtime_ns: ent.mtime_ns,
+                size: ent.size,
+                resref_lower: stem_lower,
+                ext_lower,
+                pkg_uid: String::from(pkg_uid),
+                pkg_title: String::from(pkg_title),
+                alias_with_colon: String::from(alias_with_colon),
+                is_archive: false,
+                is_dev_root: false,
+            },
+        );
+    }
+}
+
+fn collect_watch_targets_locked() -> (bool, String, Vec<WatchTarget>, Vec<String>, BTreeSet<String>) {
+    let is_win = cfg!(target_os = "windows");
+    let g = state().lock();
+    if !g.boot_scanned {
+        return (true, String::new(), Vec::new(), Vec::new(), BTreeSet::new());
+    }
+    if g.plan.dev_master_off {
+        return (false, g.user_dir.clone(), Vec::new(), Vec::new(), BTreeSet::new());
+    }
+    let mut targets = Vec::new();
+    let mut roots = Vec::new();
+    let mut root_keys = BTreeSet::new();
+    let mut top_subdirs = BTreeSet::new();
+
+    if !g.user_dir.is_empty() {
+        let dev_root = join_path(&g.user_dir, "development", is_win);
+        let canon = fs_os::canonicalize_dir(&dev_root);
+        let canon_key = dedup_key(&canon, is_win);
+        if fs_os::is_dir(&dev_root) {
+            if let Some(entries) = fs_os::read_dir(&dev_root) {
+                for e in entries {
+                    if e.is_dir && !is_ignored_dir_name(&e.name) {
+                        top_subdirs.insert(dedup_key(&e.name, is_win));
+                    }
+                }
+            }
+            if root_keys.insert(canon_key.clone()) {
+                roots.push(dev_root.clone());
+            }
+        }
+        targets.push(WatchTarget {
+            pkg_uid: String::from("dev_root"),
+            pkg_title: String::from("development/"),
+            alias_with_colon: String::from("DEVELOPMENT:"),
+            dir: dev_root,
+            canon_dir: canon_key,
+            is_archive: false,
+            is_dev_root: true,
+            extra_ignore: Vec::new(),
+        });
+    }
+
+    for m in &g.plan.mods {
+        if m.tier != ModTier::Development || !m.mounted {
+            continue;
+        }
+        let alias = g
+            .plan
+            .mount_specs
+            .get(&m.id)
+            .map(|s| s.alias.clone())
+            .unwrap_or_default();
+        let extra_ignore = g
+            .scanned_cache
+            .iter()
+            .find(|p| p.uid == m.uid)
+            .and_then(|p| p.manifest.as_ref())
+            .map(|man| man.ignore.clone())
+            .unwrap_or_default();
+        let canon_dir = if m.is_archive {
+            dedup_key(&m.install_path, is_win)
+        } else {
+            let cd = fs_os::canonicalize_dir(&m.install_path);
+            let ck = dedup_key(&cd, is_win);
+            if fs_os::is_dir(&m.install_path) && root_keys.insert(ck.clone()) {
+                roots.push(m.install_path.clone());
+            }
+            ck
+        };
+        targets.push(WatchTarget {
+            pkg_uid: m.uid.clone(),
+            pkg_title: m.display_title.clone(),
+            alias_with_colon: alias,
+            dir: m.install_path.clone(),
+            canon_dir,
+            is_archive: m.is_archive,
+            is_dev_root: false,
+            extra_ignore,
+        });
+    }
+
+    (false, g.user_dir.clone(), targets, roots, top_subdirs)
+}
+
+fn build_dev_watch_snap(targets: &[WatchTarget]) -> BTreeMap<String, WatchDiskEntry> {
+    let is_win = cfg!(target_os = "windows");
+    let mut new_snap = BTreeMap::new();
+    for tgt in targets {
+        if tgt.is_dev_root {
+            if let Some(entries) = fs_os::read_dir(&tgt.dir) {
+                for ent in entries {
+                    if ent.is_dir || is_ignored_file_name(&ent.name, &[]) {
+                        continue;
+                    }
+                    let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ent.name) else {
+                        continue;
+                    };
+                    if matches!(ext_lower.as_str(), "hak" | "erf" | "mod" | "nwm") {
+                        continue;
+                    }
+                    if ext_to_restype(&ext_lower).is_none() && ext_lower != "otf" {
+                        continue;
+                    }
+                    let full = join_path(&tgt.dir, &ent.name, is_win);
+                    new_snap.insert(
+                        full,
+                        WatchDiskEntry {
+                            mtime_ns: ent.mtime_ns,
+                            size: ent.size,
+                            resref_lower: stem_lower,
+                            ext_lower,
+                            pkg_uid: tgt.pkg_uid.clone(),
+                            pkg_title: tgt.pkg_title.clone(),
+                            alias_with_colon: tgt.alias_with_colon.clone(),
+                            is_archive: false,
+                            is_dev_root: true,
+                        },
+                    );
+                }
+            }
+        } else if tgt.is_archive {
+            if let Some(mt) = fs_os::file_mtime_ns(&tgt.dir)
+                && let Some((stem, ext)) = split_stem_ext_lower(&tgt.dir)
+            {
+                new_snap.insert(
+                    tgt.dir.clone(),
+                    WatchDiskEntry {
+                        mtime_ns: mt,
+                        size: 0,
+                        resref_lower: stem,
+                        ext_lower: ext,
+                        pkg_uid: tgt.pkg_uid.clone(),
+                        pkg_title: tgt.pkg_title.clone(),
+                        alias_with_colon: tgt.alias_with_colon.clone(),
+                        is_archive: true,
+                        is_dev_root: false,
+                    },
+                );
+            }
+        } else {
+            let mut visited = BTreeSet::new();
+            watch_walk_dir(
+                &tgt.dir,
+                0,
+                &tgt.extra_ignore,
+                &tgt.pkg_uid,
+                &tgt.pkg_title,
+                &tgt.alias_with_colon,
+                &mut visited,
+                &mut new_snap,
+            );
+        }
+    }
+    new_snap
+}
+
+fn diff_watch_snaps(
+    old_snap: &BTreeMap<String, WatchDiskEntry>,
+    new_snap: &BTreeMap<String, WatchDiskEntry>,
+    out: &mut BTreeMap<String, PendingDevChange>,
+) -> bool {
+    let mut remount_needed = false;
+    for (path, cur) in new_snap {
+        let act = match old_snap.get(path) {
+            None => Some("added"),
+            Some(prev) if prev.mtime_ns != cur.mtime_ns || prev.size != cur.size => Some("modified"),
+            _ => None,
+        };
+        if let Some(action) = act {
+            if cur.is_archive {
+                remount_needed = true;
+            }
+            out.insert(
+                path.clone(),
+                PendingDevChange {
+                    full_path: path.clone(),
+                    resref_lower: cur.resref_lower.clone(),
+                    ext_lower: cur.ext_lower.clone(),
+                    pkg_uid: cur.pkg_uid.clone(),
+                    pkg_title: cur.pkg_title.clone(),
+                    alias_with_colon: cur.alias_with_colon.clone(),
+                    is_archive: cur.is_archive,
+                    is_dev_root: cur.is_dev_root,
+                    size_bytes: cur.size,
+                    mtime_ns: cur.mtime_ns,
+                    action: String::from(action),
+                },
+            );
+        }
+    }
+    for (path, prev) in old_snap {
+        if !new_snap.contains_key(path) {
+            if prev.is_archive {
+                remount_needed = true;
+            }
+            out.insert(
+                path.clone(),
+                PendingDevChange {
+                    full_path: path.clone(),
+                    resref_lower: prev.resref_lower.clone(),
+                    ext_lower: prev.ext_lower.clone(),
+                    pkg_uid: prev.pkg_uid.clone(),
+                    pkg_title: prev.pkg_title.clone(),
+                    alias_with_colon: prev.alias_with_colon.clone(),
+                    is_archive: prev.is_archive,
+                    is_dev_root: prev.is_dev_root,
+                    size_bytes: prev.size,
+                    mtime_ns: prev.mtime_ns,
+                    action: String::from("removed"),
+                },
+            );
+        }
+    }
+    remount_needed
+}
+
+fn find_matching_dir_target<'a>(dir: &str, targets: &'a [WatchTarget]) -> Option<&'a WatchTarget> {
+    let is_win = cfg!(target_os = "windows");
+    let canon = dedup_key(&fs_os::canonicalize_dir(dir), is_win);
+    let mut best: Option<(&WatchTarget, usize)> = None;
+    for tgt in targets {
+        if tgt.is_archive {
+            continue;
+        }
+        if tgt.is_dev_root {
+            if canon == tgt.canon_dir && best.is_none() {
+                best = Some((tgt, tgt.canon_dir.len()));
+            }
+            continue;
+        }
+        let matches = canon == tgt.canon_dir
+            || (canon.starts_with(&tgt.canon_dir)
+                && canon.as_bytes().get(tgt.canon_dir.len()).is_some_and(|&b| b == b'/' || b == b'\\'));
+        if matches && best.is_none_or(|(_, blen)| tgt.canon_dir.len() >= blen) {
+            best = Some((tgt, tgt.canon_dir.len()));
+        }
+    }
+    best.map(|(t, _)| t)
+}
+
+fn current_top_subdirs(user_dir: &str) -> BTreeSet<String> {
+    if user_dir.is_empty() {
+        return BTreeSet::new();
+    }
+    let is_win = cfg!(target_os = "windows");
+    let dev_root = join_path(user_dir, "development", is_win);
+    let mut cur = BTreeSet::new();
+    if let Some(entries) = fs_os::read_dir(&dev_root) {
+        for e in entries {
+            if e.is_dir && !is_ignored_dir_name(&e.name) {
+                cur.insert(dedup_key(&e.name, is_win));
+            }
+        }
+    }
+    cur
+}
+
+/// Watch Dev tier packages and `<userdir>/development/` loose files using OS-native directory notifications
+/// (`inotify` on Linux, `FindFirstChangeNotificationW` on Windows).
+/// Returns: `0` when idle after a kernel wait, `1` when changes were queued, or `2` when paused/fallback so callers sleep briefly.
+pub fn poll_dev_watch() -> u8 {
+    if !ENABLED_BOOT.load(Ordering::Acquire) || !HOT_RELOAD_ENABLED.load(Ordering::Acquire) {
+        return 2;
+    }
+    if !state().lock().boot_scanned {
+        return 2;
+    }
+
+    let is_win = cfg!(target_os = "windows");
+    let mut dw = watch_state().lock();
+    if !dw.watcher_init_tried {
+        dw.watcher_init_tried = true;
+        dw.watcher = fs_os::DirWatcher::new();
+        if let Some(w) = &dw.watcher {
+            global_info(&format!("Mods: Dev watch armed ({})", w.backend_name()));
+        } else {
+            global_info("Mods: OS DirWatcher unavailable; using fallback scan");
+        }
+    }
+
+    if !dw.baseline_ready || WATCH_RESYNC_NEEDED.swap(false, Ordering::AcqRel) {
+        let (_dev_off, udir, targets, roots, top_subdirs) = collect_watch_targets_locked();
+        dw.user_dir = udir;
+        dw.top_subdirs = top_subdirs;
+        dw.targets = targets;
+        dw.roots = roots;
+        dw.snap = build_dev_watch_snap(&dw.targets);
+        dw.baseline_ready = true;
+        let count = dw.snap.len() as u32;
+        state().lock().watch_file_count = count;
+        let DevWatchRuntime { watcher, roots, .. } = &mut *dw;
+        if let Some(w) = watcher {
+            w.sync_roots(roots, MAX_MOD_SCAN_DEPTH);
+        }
+    }
+
+    let mut staged = BTreeMap::new();
+    let mut need_full_rescan_diff = false;
+    let mut need_remount = false;
+    let mut used_native_wait = false;
+
+    if dw.watcher.is_some() {
+        used_native_wait = true;
+        let mut evs = Vec::new();
+        let had = dw.watcher.as_mut().unwrap().wait_events(250, &mut evs);
+        if had {
+            let t_start = monotonic_ms();
+            let mut iters = 0usize;
+            while iters < DEV_WATCH_MAX_COALESCE_ITERS
+                && monotonic_ms().saturating_sub(t_start) < DEV_WATCH_COALESCE_MS
+            {
+                if !dw.watcher.as_mut().unwrap().wait_events(12, &mut evs) {
+                    break;
+                }
+                iters += 1;
+            }
+
+            let has_dir_struct = evs
+                .iter()
+                .any(|e| e.kind == fs_os::WatchEventKind::DirStructureChanged);
+            let has_overflow = evs
+                .iter()
+                .any(|e| e.kind == fs_os::WatchEventKind::Overflow);
+            if has_dir_struct || has_overflow {
+                need_full_rescan_diff = true;
+                if has_dir_struct {
+                    need_remount = true;
+                }
+            } else {
+                let DevWatchRuntime { targets, snap, .. } = &mut *dw;
+                for ev in &evs {
+                    if ev.name.is_empty() {
+                        continue;
+                    }
+                    let full = join_path(&ev.dir, &ev.name, is_win);
+                    let dk_full = dedup_key(&full, is_win);
+                    if targets
+                        .iter()
+                        .any(|t| t.is_archive && dedup_key(&t.dir, is_win) == dk_full)
+                    {
+                        need_remount = true;
+                        break;
+                    }
+                    let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ev.name) else {
+                        continue;
+                    };
+                    if matches!(ext_lower.as_str(), "hak" | "erf" | "mod" | "nwm") {
+                        let ev_canon = dedup_key(&fs_os::canonicalize_dir(&ev.dir), is_win);
+                        if targets.iter().any(|t| t.is_dev_root && t.canon_dir == ev_canon) {
+                            need_remount = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    let Some(tgt) = find_matching_dir_target(&ev.dir, targets) else {
+                        continue;
+                    };
+                    if is_ignored_file_name(&ev.name, &tgt.extra_ignore) {
+                        continue;
+                    }
+                    if ext_to_restype(&ext_lower).is_none() && ext_lower != "otf" {
+                        continue;
+                    }
+                    match ev.kind {
+                        fs_os::WatchEventKind::Removed => {
+                            if let Some(prev) = snap.remove(&full) {
+                                staged.insert(
+                                    full.clone(),
+                                    PendingDevChange {
+                                        full_path: full,
+                                        resref_lower: prev.resref_lower,
+                                        ext_lower: prev.ext_lower,
+                                        pkg_uid: prev.pkg_uid,
+                                        pkg_title: prev.pkg_title,
+                                        alias_with_colon: prev.alias_with_colon,
+                                        is_archive: prev.is_archive,
+                                        is_dev_root: prev.is_dev_root,
+                                        size_bytes: prev.size,
+                                        mtime_ns: prev.mtime_ns,
+                                        action: String::from("removed"),
+                                    },
+                                );
+                            }
+                        }
+                        fs_os::WatchEventKind::Changed => {
+                            let mt = fs_os::file_mtime_ns(&full).unwrap_or(0);
+                            let act = if snap.contains_key(&full) {
+                                "modified"
+                            } else {
+                                "added"
+                            };
+                            let ent_size = snap.get(&full).map(|p| p.size).unwrap_or(0);
+                            snap.insert(
+                                full.clone(),
+                                WatchDiskEntry {
+                                    mtime_ns: mt,
+                                    size: ent_size,
+                                    resref_lower: stem_lower.clone(),
+                                    ext_lower: ext_lower.clone(),
+                                    pkg_uid: tgt.pkg_uid.clone(),
+                                    pkg_title: tgt.pkg_title.clone(),
+                                    alias_with_colon: tgt.alias_with_colon.clone(),
+                                    is_archive: false,
+                                    is_dev_root: tgt.is_dev_root,
+                                },
+                            );
+                            staged.insert(
+                                full.clone(),
+                                PendingDevChange {
+                                    full_path: full,
+                                    resref_lower: stem_lower,
+                                    ext_lower,
+                                    pkg_uid: tgt.pkg_uid.clone(),
+                                    pkg_title: tgt.pkg_title.clone(),
+                                    alias_with_colon: tgt.alias_with_colon.clone(),
+                                    is_archive: false,
+                                    is_dev_root: tgt.is_dev_root,
+                                    size_bytes: ent_size,
+                                    mtime_ns: mt,
+                                    action: String::from(act),
+                                },
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        } else {
+            // Check standalone archive mtimes (for linked .hak/.erf outside watched folders).
+            for tgt in &dw.targets {
+                if !tgt.is_archive {
+                    continue;
+                }
+                if let Some(mt) = fs_os::file_mtime_ns(&tgt.dir)
+                    && dw.snap.get(&tgt.dir).is_some_and(|p| p.mtime_ns != mt)
+                {
+                    need_remount = true;
+                    break;
+                }
+            }
+        }
+    } else {
+        need_full_rescan_diff = true;
+    }
+
+    if need_full_rescan_diff {
+        let mut archive_in_dev_changed = false;
+        if !dw.user_dir.is_empty() {
+            let fresh_subdirs = current_top_subdirs(&dw.user_dir);
+            if fresh_subdirs != dw.top_subdirs {
+                dw.top_subdirs = fresh_subdirs;
+                need_remount = true;
+            }
+            let dev_root = join_path(&dw.user_dir, "development", is_win);
+            if let Some(entries) = fs_os::read_dir(&dev_root) {
+                for e in entries {
+                    if !e.is_dir
+                        && let Some((_, ext)) = split_stem_ext_lower(&e.name)
+                        && matches!(ext.as_str(), "hak" | "erf")
+                    {
+                        let p = join_path(&dev_root, &e.name, is_win);
+                        if !dw.targets.iter().any(|t| t.is_archive && dedup_key(&t.dir, is_win) == dedup_key(&p, is_win)) {
+                            archive_in_dev_changed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let new_snap = build_dev_watch_snap(&dw.targets);
+        let old_snap = core::mem::replace(&mut dw.snap, new_snap);
+        if diff_watch_snaps(&old_snap, &dw.snap, &mut staged) || archive_in_dev_changed {
+            need_remount = true;
+        }
+        let DevWatchRuntime { watcher, roots, .. } = &mut *dw;
+        if let Some(w) = watcher {
+            w.sync_roots(roots, MAX_MOD_SCAN_DEPTH);
+        }
+    }
+
+    let snap_len = dw.snap.len() as u32;
+    drop(dw);
+
+    if need_remount {
+        WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
+        DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+        state().lock().watch_file_count = snap_len;
+        return 1;
+    }
+
+    if !staged.is_empty() {
+        {
+            let mut g = state().lock();
+            g.watch_file_count = snap_len;
+            for (k, v) in staged {
+                g.dev_pending_changes.insert(k, v);
+            }
+        }
+        HOT_RELOAD_PENDING.store(true, Ordering::Release);
+        return 1;
+    }
+
+    if used_native_wait {
+        0
+    } else {
+        2
+    }
+}
+
+pub fn take_hot_reload_items() -> Vec<HotReloadDispatchItem> {
+    let mut g = state().lock();
+    if g.hot_reload_outbox.is_empty() {
+        Vec::new()
+    } else {
+        core::mem::take(&mut g.hot_reload_outbox)
+    }
+}
+
+pub fn encode_hot_reload_batch(items: &[HotReloadDispatchItem]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64);
+    let cnt = items.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(cnt as u16).to_le_bytes());
+    for it in items.iter().take(cnt) {
+        push_str16(&mut out, &it.resref_lower);
+        push_str16(&mut out, &it.ext_lower);
+        push_str16(&mut out, &it.package_name);
+        push_str16(&mut out, &it.action);
+    }
+    out
+}
+
+#[inline]
+fn hot_reload_item_encoded_len(it: &HotReloadDispatchItem) -> usize {
+    let f = |s: &str| 2 + s.len().min(u16::MAX as usize);
+    f(&it.resref_lower) + f(&it.ext_lower) + f(&it.package_name) + f(&it.action)
+}
+
+fn drain_hot_reload_batch_from(
+    outbox: &mut Vec<HotReloadDispatchItem>,
+    max_bytes: usize,
+) -> Vec<u8> {
+    if max_bytes < 2 || outbox.is_empty() {
+        return Vec::new();
+    }
+    let mut used = 2usize;
+    let mut take_n = 0usize;
+    for it in outbox.iter() {
+        if take_n >= u16::MAX as usize {
+            break;
+        }
+        let item_bytes = hot_reload_item_encoded_len(it);
+        if used.saturating_add(item_bytes) > max_bytes {
+            break;
+        }
+        used += item_bytes;
+        take_n += 1;
+    }
+    if take_n == 0 {
+        return encode_hot_reload_batch(&outbox[..1]);
+    }
+    let items: Vec<HotReloadDispatchItem> = outbox.drain(0..take_n).collect();
+    encode_hot_reload_batch(&items)
+}
+
+/// Drain as many queued hot-reload items from the front as fit inside `max_bytes`,
+/// leaving any remaining items in `hot_reload_outbox` for subsequent chunked calls.
+pub fn take_hot_reload_batch_encoded(max_bytes: usize) -> Vec<u8> {
+    let mut g = state().lock();
+    drain_hot_reload_batch_from(&mut g.hot_reload_outbox, max_bytes)
+}
+
+pub fn request_reload() -> u8 {
+    if !ENABLED_BOOT.load(Ordering::Acquire) {
+        return 0;
+    }
+    ensure_boot_scanned_unlocked();
+    RELOAD_REQUESTED.store(true, Ordering::Release);
+    1
+}
+
+pub fn force_dev_reload() -> u8 {
+    if !ENABLED_BOOT.load(Ordering::Acquire) {
+        return 0;
+    }
+    ensure_boot_scanned_unlocked();
+    FORCE_DEV_REFRESH.store(true, Ordering::Release);
+    DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+    1
+}
+
+// Resolve legacy u64 IDs against either exact `uid_hash` or Steam `steam_id`.
+fn resolve_uid_and_tier_locked(rt: &WorkshopRuntime, legacy_id: u64) -> Option<(String, ModTier)> {
+    if let Some(m) = rt
+        .plan
+        .mods
+        .iter()
+        .find(|m| m.id == legacy_id || (m.steam_id != 0 && m.steam_id == legacy_id))
+    {
+        return Some((m.uid.clone(), m.tier));
+    }
+    Some((format!("ws:{legacy_id}"), ModTier::Override))
+}
+
+pub fn set_mod_enabled_uid(tier: u8, uid: &str, enabled: bool) -> bool {
+    if is_separator_uid(uid) {
+        return false;
+    }
+    let t = ModTier::from_u8(tier);
+    mutate_cfg_and_flush(Some(t), |g| toggle_mod_uid(&mut g.user_cfg, t, uid, enabled))
+}
+
+pub fn set_mod_enabled(mod_id: u64, enabled: bool) -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        let Some((uid, t)) = resolve_uid_and_tier_locked(g, mod_id) else {
+            return false;
+        };
+        if is_separator_uid(&uid) {
+            return false;
+        }
+        let chg = toggle_mod_uid(&mut g.user_cfg, t, &uid, enabled);
+        if chg {
+            mark_tier_pending_locked(g, t);
+        }
+        chg
+    })
+}
+
+pub fn move_mod_uid_delta(tier: u8, uid: &str, delta: i32) -> bool {
+    let t = ModTier::from_u8(tier);
+    let pending = if is_separator_uid(uid) { None } else { Some(t) };
+    mutate_cfg_and_flush(pending, |g| {
+        let visible = match t {
+            ModTier::Override => g.plan.override_visible_uids.clone(),
+            ModTier::Development => g.plan.dev_visible_uids.clone(),
+        };
+        move_mod_uid(&mut g.user_cfg, t, uid, delta, &visible)
+    })
+}
+
+pub fn move_mod(mod_id: u64, delta: i32) -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        let Some((uid, t)) = resolve_uid_and_tier_locked(g, mod_id) else {
+            return false;
+        };
+        let visible = match t {
+            ModTier::Override => g.plan.override_visible_uids.clone(),
+            ModTier::Development => g.plan.dev_visible_uids.clone(),
+        };
+        let chg = move_mod_uid(&mut g.user_cfg, t, &uid, delta, &visible);
+        if chg {
+            mark_tier_pending_locked(g, t);
+        }
+        chg
+    })
+}
+
+pub fn move_mod_to(mod_id: u64, new_index: usize) -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        let Some((uid, t)) = resolve_uid_and_tier_locked(g, mod_id) else {
+            return false;
+        };
+        let visible = match t {
+            ModTier::Override => g.plan.override_visible_uids.clone(),
+            ModTier::Development => g.plan.dev_visible_uids.clone(),
+        };
+        let chg = move_mod_uid_to(&mut g.user_cfg, t, &uid, new_index, &visible);
+        if chg {
+            mark_tier_pending_locked(g, t);
+        }
+        chg
+    })
+}
+
+pub fn set_mod_title_uid(uid: &str, title: &str) -> bool {
+    mutate_cfg_and_flush(None, |g| set_title_uid(&mut g.user_cfg, uid, title))
+}
+
+pub fn set_mod_title(mod_id: u64, title: &str) -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        let Some((uid, _)) = resolve_uid_and_tier_locked(g, mod_id) else {
+            return false;
+        };
+        set_title_uid(&mut g.user_cfg, &uid, title)
+    })
+}
+
+pub fn activate_mod_uid_at_slot(tier: u8, uid: &str, target_active_idx: usize) -> bool {
+    let t = ModTier::from_u8(tier);
+    let pending = if is_separator_uid(uid) { None } else { Some(t) };
+    mutate_cfg_and_flush(pending, |g| {
+        if !g
+            .plan
+            .mods
+            .iter()
+            .any(|m| m.uid == uid && m.tier == t && !m.source_kind.is_orphan())
+        {
+            return false;
+        }
+        let active_order: Vec<String> = g
+            .plan
+            .mods
+            .iter()
+            .filter(|m| m.tier == t && m.enabled && !m.source_kind.is_orphan())
+            .map(|m| m.uid.clone())
+            .collect();
+        activate_mod_uid_at(&mut g.user_cfg, t, uid, target_active_idx, &active_order)
+    })
+}
+
+pub fn activate_mod_at(mod_id: u64, target_active_idx: usize) -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        let Some((uid, t)) = resolve_uid_and_tier_locked(g, mod_id) else {
+            return false;
+        };
+        if !g
+            .plan
+            .mods
+            .iter()
+            .any(|m| m.uid == uid && !m.source_kind.is_orphan())
+        {
+            return false;
+        }
+        let active_order: Vec<String> = g
+            .plan
+            .mods
+            .iter()
+            .filter(|m| m.tier == t && m.enabled && !m.source_kind.is_orphan())
+            .map(|m| m.uid.clone())
+            .collect();
+        let chg = activate_mod_uid_at(&mut g.user_cfg, t, &uid, target_active_idx, &active_order);
+        if chg && !is_separator_uid(&uid) {
+            mark_tier_pending_locked(g, t);
+        }
+        chg
+    })
+}
+
+pub fn add_separator(tier: u8, title: &str, color: u8, insert_at: i32) -> String {
+    let t = ModTier::from_u8(tier);
+    let mut created_uid = String::new();
+    let _ = mutate_cfg_and_flush(None, |g| {
+        let active_order: Vec<String> = g
+            .plan
+            .mods
+            .iter()
+            .filter(|m| m.tier == t && m.enabled && !m.source_kind.is_orphan())
+            .map(|m| m.uid.clone())
+            .collect();
+        let slot = if insert_at < 0 {
+            0
+        } else {
+            (insert_at as usize).min(active_order.len())
+        };
+        created_uid = core_add_separator(&mut g.user_cfg, t, title, color, &active_order, Some(slot));
+        !created_uid.is_empty()
+    });
+    created_uid
+}
+
+pub fn remove_separator(tier: u8, uid: &str) -> bool {
+    let t = ModTier::from_u8(tier);
+    mutate_cfg_and_flush(None, |g| core_remove_separator(&mut g.user_cfg, t, uid))
+}
+
+pub fn set_separator_collapsed(uid: &str, collapsed: bool) -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        core_set_separator_collapsed(&mut g.user_cfg, uid, collapsed)
+    })
+}
+
+pub fn set_separator_color(uid: &str, color: u8) -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        core_set_separator_color(&mut g.user_cfg, uid, color)
+    })
+}
+
+pub fn set_all_enabled_tier(tier: u8, enabled: bool) -> bool {
+    let t = ModTier::from_u8(tier);
+    mutate_cfg_and_flush(Some(t), |g| {
+        let eligible: Vec<String> = g
+            .plan
+            .mods
+            .iter()
+            .filter(|m| m.tier == t && !m.source_kind.is_orphan() && !m.source_kind.is_separator())
+            .map(|m| m.uid.clone())
+            .collect();
+        set_tier_all_enabled(&mut g.user_cfg, t, &eligible, enabled)
+    })
+}
+
+pub fn set_all_enabled(enabled: bool) -> bool {
+    set_all_enabled_tier(ModTier::Override as u8, enabled)
+}
+
+pub fn reset_order_tier(tier: u8) -> bool {
+    let t = ModTier::from_u8(tier);
+    mutate_cfg_and_flush(Some(t), |g| reset_tier_order(&mut g.user_cfg, t))
+}
+
+pub fn reset_order() -> bool {
+    reset_order_tier(ModTier::Override as u8)
+}
+
+pub fn auto_sort_tier(tier: u8) -> (bool, String) {
+    let t = ModTier::from_u8(tier);
+    let mut note = String::new();
+    let changed = mutate_cfg_and_flush(Some(t), |g| {
+        let active_nodes: Vec<cx_core::mod_manifest::DepNode> = g
+            .plan
+            .mods
+            .iter()
+            .filter(|m| {
+                m.tier == t
+                    && m.enabled
+                    && !m.source_kind.is_orphan()
+                    && !m.source_kind.is_separator()
+            })
+            .map(|m| {
+                let man_id = g
+                    .scanned_cache
+                    .iter()
+                    .find(|p| p.uid == m.uid)
+                    .and_then(|p| p.manifest.as_ref())
+                    .and_then(|x| x.id.clone());
+                let man_prio = g
+                    .scanned_cache
+                    .iter()
+                    .find(|p| p.uid == m.uid)
+                    .and_then(|p| p.manifest.as_ref())
+                    .and_then(|x| x.priority)
+                    .unwrap_or(0);
+                cx_core::mod_manifest::DepNode {
+                    uid: m.uid.clone(),
+                    manifest_id: man_id,
+                    display_name: m.display_title.clone(),
+                    priority: man_prio,
+                    requires: m.requires.clone(),
+                    load_after: m.load_after.clone(),
+                    load_before: m.load_before.clone(),
+                    incompatible: m.incompatible.clone(),
+                }
+            })
+            .collect();
+        let (chg, notes) = core_auto_sort_tier(&mut g.user_cfg, t, &active_nodes);
+        if !notes.is_empty() {
+            note = notes.join(" | ");
+        }
+        chg
+    });
+    (changed, note)
+}
+
+pub fn set_dev_master_off(off: bool) -> bool {
+    mutate_cfg_and_flush(Some(ModTier::Development), |g| {
+        core_set_dev_master_off(&mut g.user_cfg, off)
+    })
+}
+
+pub fn create_manifest_uid(uid: &str) -> bool {
+    let (pkg_dir, slug, display_title, is_archive) = {
+        let g = state().lock();
+        let Some(m) = g.plan.mods.iter().find(|m| m.uid == uid) else {
+            return false;
+        };
+        let slug = slugify_folder_name(&m.uid.split(':').nth(1).unwrap_or(&m.uid));
+        (m.install_path.clone(), slug, m.display_title.clone(), m.is_archive)
+    };
+    if is_archive || pkg_dir.is_empty() || !fs_os::is_dir(&pkg_dir) {
+        return false;
+    }
+    let is_win = cfg!(target_os = "windows");
+    let toml_path = join_path(&pkg_dir, "cx-mod.toml", is_win);
+    if fs_os::path_exists(&toml_path) {
+        return false;
+    }
+    let body = generate_starter_toml(&slug, &display_title);
+    if !fs_os::write_file_atomic(&toml_path, body.as_bytes()) {
+        return false;
+    }
+    scan_disk_and_plan_unlocked();
+    true
+}
+
+pub fn profile_select(name: &str) -> bool {
+    let ok = mutate_cfg_and_flush(Some(ModTier::Override), |g| select_profile(&mut g.user_cfg, name));
+    if ok {
+        DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+    }
+    ok
+}
+
+pub fn profile_create(name: &str, clone_active: bool) -> bool {
+    let ok = mutate_cfg_and_flush(Some(ModTier::Override), |g| {
+        create_profile(&mut g.user_cfg, name, clone_active).is_ok()
+    });
+    if ok {
+        DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+    }
+    ok
+}
+
+pub fn profile_delete(name: &str) -> bool {
+    let ok = mutate_cfg_and_flush(Some(ModTier::Override), |g| delete_profile(&mut g.user_cfg, name));
+    if ok {
+        DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+    }
+    ok
+}
+
+pub fn profile_export_code() -> String {
+    let g = state().lock();
+    export_profile_code(&g.user_cfg)
+}
+
+pub fn profile_import_code(raw: &str) -> Result<String, String> {
+    let mut imported_name = String::new();
+    let mut err_msg = String::new();
+    let ok = mutate_cfg_and_flush(Some(ModTier::Override), |g| {
+        match import_profile_code(&mut g.user_cfg, raw) {
+            Ok(name) => {
+                imported_name = name;
+                true
+            }
+            Err(e) => {
+                err_msg = e;
+                false
+            }
+        }
+    });
+    if ok {
+        DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+        Ok(imported_name)
+    } else {
+        Err(err_msg)
+    }
+}
+
+pub fn link_add(tier: u8, path: &str) -> bool {
+    let t = ModTier::from_u8(tier);
+    let is_win = cfg!(target_os = "windows");
+    let ok = mutate_cfg_and_flush(Some(t), |g| {
+        add_linked_folder(&mut g.user_cfg, t, path, is_win).is_ok()
+    });
+    if ok {
+        scan_disk_and_plan_unlocked();
+        if t == ModTier::Development {
+            DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+        }
+    }
+    ok
+}
+
+pub fn link_remove(uid_or_slug: &str) -> bool {
+    let ok = mutate_cfg_and_flush(Some(ModTier::Development), |g| {
+        remove_linked_folder(&mut g.user_cfg, uid_or_slug)
+    });
+    if ok {
+        scan_disk_and_plan_unlocked();
+    }
+    ok
+}
+
+pub fn missing_meta_ids(include_cached: bool) -> Vec<u64> {
+    let g = state().lock();
+    g.plan
+        .mods
+        .iter()
+        .filter(|m| m.steam_id > 0 && (include_cached || !g.user_cfg.steam_titles.contains_key(&m.steam_id)))
+        .map(|m| m.steam_id)
+        .collect()
+}
+
+pub fn ingest_steam_details_json(bytes: &[u8]) -> usize {
+    let items = parse_steam_details_json(bytes);
+    if items.is_empty() {
+        return 0;
+    }
+    let to_write = {
+        let mut g = state().lock();
+        let mut changed = false;
+        for item in &items {
+            if set_steam_meta_cfg(&mut g.user_cfg, item) {
+                changed = true;
+            }
+        }
+        if changed {
+            recompute_plan_locked(&mut g);
+            prepare_cfg_write_locked(&g)
+        } else {
+            None
+        }
+    };
+    flush_cfg_write(to_write);
+    items.len()
+}
+
+fn format_status_line_locked(rt: &WorkshopRuntime) -> String {
+    if !rt.enabled_boot {
+        return String::from("Workshop: off (stock engine handling active)");
+    }
+    let ovr_total = rt
+        .plan
+        .mods
+        .iter()
+        .filter(|m| m.tier == ModTier::Override && !m.source_kind.is_separator())
+        .count();
+    let ovr_en = rt
+        .plan
+        .mods
+        .iter()
+        .filter(|m| m.tier == ModTier::Override && m.enabled && !m.source_kind.is_separator())
+        .count();
+    let dev_total = rt
+        .plan
+        .mods
+        .iter()
+        .filter(|m| m.tier == ModTier::Development && !m.source_kind.is_separator())
+        .count();
+    let dev_en = rt
+        .plan
+        .mods
+        .iter()
+        .filter(|m| m.tier == ModTier::Development && m.mounted && !m.source_kind.is_separator())
+        .count();
+    let orphans = rt
+        .plan
+        .mods
+        .iter()
+        .filter(|m| m.source_kind.is_orphan())
+        .count();
+    let pending = if rt.pending_apply { " [refresh pending]" } else { "" };
+    let dev_off = if rt.plan.dev_master_off { " [DEV OFF]" } else { "" };
+    format!(
+        "Workshop: {} root(s), Override {}/{} ({} file(s), {} mounted), Dev {}/{} ({} file(s)), {} orphan(s), {} overlap(s) ({} 2DA), {} ms{}{}",
+        rt.discovered_roots.len(),
+        ovr_en,
+        ovr_total,
+        rt.plan.mounted_override_files,
+        rt.mounted_override.len(),
+        dev_en,
+        dev_total,
+        rt.plan.mounted_dev_files,
+        orphans,
+        rt.plan.conflicts.len(),
+        rt.plan.two_da_conflicts,
+        rt.scan_ms,
+        pending,
+        dev_off
+    )
+}
+
+pub fn status_line() -> String {
+    let g = state().lock();
+    format_status_line_locked(&g)
+}
+
+pub fn report_text() -> String {
+    let g = state().lock();
+    let mut out = format_status_line_locked(&g);
+    out.push('\n');
+    out.push_str(&format!(
+        "Config file: {}\nProfile: {} | Dev Master Off: {} | Priority mode: {} | Dev Priority: {} | Watchdog: {} ({} files)\n",
+        if g.cfg_path.is_empty() { "<none>" } else { &g.cfg_path },
+        g.user_cfg.active_profile,
+        if g.plan.dev_master_off { "yes" } else { "no" },
+        match g.priority_mode {
+            PriorityMode::BelowOverride => "Below local override",
+            PriorityMode::AboveOverride => "Above local override (stock)",
+        },
+        match g.dev_priority_mode {
+            PriorityMode::BelowOverride => "Below DEVELOPMENT:",
+            PriorityMode::AboveOverride => "Above DEVELOPMENT:",
+        },
+        if g.hot_reload_enabled { "on" } else { "off" },
+        g.watch_file_count,
+    ));
+    if g.discovered_roots.is_empty() {
+        out.push_str("Discovered roots: none\n");
+    } else {
+        out.push_str("Discovered roots:\n");
+        for r in &g.discovered_roots {
+            out.push_str(&format!("  - {r}\n"));
+        }
+    }
+    if !g.user_cfg.links.is_empty() {
+        out.push_str("Linked folders:\n");
+        for l in &g.user_cfg.links {
+            out.push_str(&format!("  - [{}] {} -> {}\n", l.tier.as_label(), l.uid(), l.path));
+        }
+    }
+    if !g.plan.mods.is_empty() {
+        out.push_str("Packages (priority order):\n");
+        for (i, m) in g.plan.mods.iter().enumerate() {
+            let st = if m.source_kind.is_orphan() {
+                "ORPHAN"
+            } else if m.mounted {
+                "ON"
+            } else if m.enabled {
+                "HOLD"
+            } else {
+                "OFF"
+            };
+            out.push_str(&format!(
+                "  #{idx} [{tier}/{badge} {st}] {uid} \"{title}\" ({ovr} ovr / {tot} files, wins={w}, lost={l}, 2da={tda})\n",
+                idx = i + 1,
+                tier = m.tier.as_label(),
+                badge = m.source_kind.badge(),
+                uid = m.uid,
+                title = m.display_title,
+                ovr = m.override_files,
+                tot = m.total_files,
+                w = m.conflict_wins,
+                l = m.conflict_losses,
+                tda = m.two_da_conflict_count,
+            ));
+        }
+    }
+    if !g.warnings.is_empty() {
+        out.push_str("Warnings:\n");
+        for w in &g.warnings {
+            out.push_str(&format!("  ! {w}\n"));
+        }
+    }
+    out
+}
+
+fn push_str16(dst: &mut Vec<u8>, s: &str) {
+    let b = s.as_bytes();
+    let mut n = b.len().min(u16::MAX as usize);
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    dst.extend_from_slice(&(n as u16).to_le_bytes());
+    dst.extend_from_slice(&b[..n]);
+}
+
+fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8192);
+    out.extend_from_slice(&SNAPSHOT_MAGIC.to_le_bytes());
+    out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+    let mut flags: u16 = 0;
+    if rt.enabled_boot {
+        flags |= 1 << 0;
+    }
+    if rt.pending_apply {
+        flags |= 1 << 1;
+    }
+    if rt.recursive {
+        flags |= 1 << 2;
+    }
+    if rt.boot_scanned {
+        flags |= 1 << 3;
+    }
+    if rt.plan.dev_master_off {
+        flags |= 1 << 4;
+    }
+    if rt.hot_reload_enabled {
+        flags |= 1 << 5;
+    }
+    if !unsafe { live_module(&APP_MGR_SYM) }.is_null() {
+        flags |= 1 << 6;
+    }
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.push(rt.priority_mode as u8);
+    out.push(rt.dev_priority_mode as u8);
+    out.extend_from_slice(&rt.acf_found_count.to_le_bytes());
+    out.extend_from_slice(&rt.scan_ms.to_le_bytes());
+    out.extend_from_slice(&(rt.mounted_override.len() as u32).to_le_bytes());
+    out.extend_from_slice(&rt.plan.mounted_override_files.to_le_bytes());
+    out.extend_from_slice(&(rt.mounted_dev.len() as u32).to_le_bytes());
+    out.extend_from_slice(&rt.plan.mounted_dev_files.to_le_bytes());
+    out.extend_from_slice(&(rt.plan.conflicts.len() as u32).to_le_bytes());
+    out.extend_from_slice(&rt.plan.two_da_conflicts.to_le_bytes());
+    out.extend_from_slice(&rt.watch_file_count.to_le_bytes());
+    push_str16(&mut out, &rt.last_error);
+    push_str16(&mut out, &rt.user_cfg.active_profile);
+
+    let p_count = rt.user_cfg.profiles.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(p_count as u16).to_le_bytes());
+    for pname in rt.user_cfg.profiles.keys().take(p_count) {
+        push_str16(&mut out, pname);
+    }
+
+    let root_count = rt.discovered_roots.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(root_count as u16).to_le_bytes());
+    for r in rt.discovered_roots.iter().take(root_count) {
+        push_str16(&mut out, r);
+    }
+
+    let l_count = rt.user_cfg.links.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(l_count as u16).to_le_bytes());
+    for l in rt.user_cfg.links.iter().take(l_count) {
+        out.push(l.tier as u8);
+        push_str16(&mut out, &l.uid());
+        push_str16(&mut out, &l.slug);
+        push_str16(&mut out, &l.path);
+    }
+
+    out.extend_from_slice(&(rt.plan.mods.len() as u32).to_le_bytes());
+    for m in &rt.plan.mods {
+        out.extend_from_slice(&m.id.to_le_bytes());
+        out.extend_from_slice(&m.steam_id.to_le_bytes());
+        push_str16(&mut out, &m.uid);
+        out.push(m.tier as u8);
+        out.push(u8::from(m.enabled));
+        out.push(u8::from(m.mounted));
+        out.push(m.source as u8);
+        out.push(m.source_kind as u8);
+        out.push(m.title_source as u8);
+        let mut mflags = 0u8;
+        if m.has_manifest {
+            mflags |= 1 << 0;
+        }
+        if m.is_archive {
+            mflags |= 1 << 1;
+        }
+        if m.source_kind.is_separator() {
+            mflags |= 1 << 2;
+        }
+        if m.sep_collapsed {
+            mflags |= 1 << 3;
+        }
+        mflags |= (m.sep_color & 0x07) << 4;
+        out.push(mflags);
+        out.extend_from_slice(&m.override_files.to_le_bytes());
+        out.extend_from_slice(&m.total_files.to_le_bytes());
+        out.extend_from_slice(&m.size_bytes.to_le_bytes());
+        out.extend_from_slice(&m.conflict_wins.to_le_bytes());
+        out.extend_from_slice(&m.conflict_losses.to_le_bytes());
+        out.extend_from_slice(&m.vanilla_shd_count.to_le_bytes());
+        out.extend_from_slice(&m.uppercase_repaired.to_le_bytes());
+        out.extend_from_slice(&m.nested_repaired.to_le_bytes());
+        out.extend_from_slice(&m.misplaced_root_files.to_le_bytes());
+        out.extend_from_slice(&m.oversized_resref_count.to_le_bytes());
+        out.extend_from_slice(&m.dep_issue_count.to_le_bytes());
+        out.extend_from_slice(&m.two_da_conflict_count.to_le_bytes());
+        out.extend_from_slice(&m.time_updated.to_le_bytes());
+        out.extend_from_slice(&m.buckets_mask.to_le_bytes());
+        push_str16(&mut out, &m.display_title);
+        push_str16(&mut out, &m.summary_desc);
+        push_str16(&mut out, &m.install_path);
+        push_str16(&mut out, &m.version);
+        push_str16(&mut out, &m.author);
+        push_str16(&mut out, &m.git_branch);
+        push_str16(&mut out, &m.description);
+        push_str16(&mut out, &m.tags);
+        let rc = m.requires.len().min(u16::MAX as usize);
+        out.extend_from_slice(&(rc as u16).to_le_bytes());
+        for req in m.requires.iter().take(rc) {
+            push_str16(&mut out, req);
+        }
+    }
+
+    let c_count = rt.plan.conflicts.len().min(MAX_SNAPSHOT_CONFLICTS);
+    out.extend_from_slice(&(c_count as u32).to_le_bytes());
+    for c in rt.plan.conflicts.iter().take(c_count) {
+        out.push(c.tier as u8);
+        let mut cflags = 0u8;
+        if c.winner_is_local {
+            cflags |= 1 << 0;
+        }
+        if c.is_2da {
+            cflags |= 1 << 1;
+        }
+        out.push(cflags);
+        push_str16(&mut out, c.bucket.as_label());
+        push_str16(&mut out, &c.filename);
+        out.extend_from_slice(&c.winner_id.to_le_bytes());
+        push_str16(&mut out, &c.winner_uid);
+        let sc = c.shadowed_ids.len().min(u16::MAX as usize);
+        out.extend_from_slice(&(sc as u16).to_le_bytes());
+        for idx in 0..sc {
+            out.extend_from_slice(&c.shadowed_ids[idx].to_le_bytes());
+            let suid = c.shadowed_uids.get(idx).map(String::as_str).unwrap_or("");
+            push_str16(&mut out, suid);
+        }
+    }
+
+    let di_count = rt.plan.dep_issues.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(di_count as u16).to_le_bytes());
+    for iss in rt.plan.dep_issues.iter().take(di_count) {
+        out.push(iss.kind as u8);
+        push_str16(&mut out, &iss.mod_uid);
+        push_str16(&mut out, &iss.target);
+        push_str16(&mut out, &iss.message);
+    }
+
+    let he_count = rt.hot_reload_events.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(he_count as u16).to_le_bytes());
+    for ev in rt.hot_reload_events.iter().rev().take(he_count) {
+        out.extend_from_slice(&ev.timestamp_ms.to_le_bytes());
+        push_str16(&mut out, &ev.package_name);
+        push_str16(&mut out, &ev.file_label);
+        push_str16(&mut out, &ev.action);
+    }
+
+    let w_count = rt.warnings.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(w_count as u16).to_le_bytes());
+    for w in rt.warnings.iter().take(w_count) {
+        push_str16(&mut out, w);
+    }
+
+    out
+}
+
+pub fn encode_snapshot() -> Vec<u8> {
+    let g = state().lock();
+    encode_runtime_snapshot(&g)
+}
+
+pub struct WorkshopRustService;
+
+impl RustService for WorkshopRustService {
+    fn name(&self) -> &'static str {
+        "WorkshopService"
+    }
+
+    fn initialize(&mut self, ctx: &mut HostContext<'_>) -> Result<(), &'static str> {
+        if !ENABLED_BOOT.load(Ordering::Acquire) {
+            ctx.log
+                .info("Workshop: disabled by config (workshop.enabled=0) -- running stock");
+            return Ok(());
+        }
+
+        if !require_classes(ctx, &["CExoBase"], "Workshop") {
+            let mut g = state().lock();
+            g.last_error = String::from("CExoBase layout row unresolved");
+            return Err("Workshop: missing CExoBase layout");
+        }
+
+        let required_syms = [
+            SymId::AppManager,
+            SymId::ExoBase,
+            SymId::ExoResMan,
+            SymId::AliasAdd,
+            SymId::AliasDelete,
+            SymId::AliasResolveFileName,
+            SymId::ExoBaseGetDirAndWorkshopList,
+            SymId::ExoBaseGetResourceExtension,
+            SymId::ResManAddResourceDirectory,
+            SymId::ResManRemoveResourceDirectory,
+            SymId::ResManUpdateResourceDirectory,
+            SymId::ResManAddEncapsulatedResourceFile,
+            SymId::ResManRemoveEncapsulatedResourceFile,
+            SymId::ResManUpdateEncapsulatedResourceFile,
+            SymId::ResManGetKeyEntry,
+            SymId::CResDump,
+            SymId::ResManSetupDefaultSearchPath,
+            SymId::ExoStringListAdd,
+            SymId::ExoStringInit,
+            SymId::ExoStringDtor,
+        ];
+        if !require_syms(ctx, &required_syms, "Workshop") {
+            let mut g = state().lock();
+            g.last_error = String::from("Required ResMan/Alias symbol unresolved");
+            return Err("Workshop: missing required symbol");
+        }
+
+        APP_MGR_SYM.store(
+            core::ptr::with_exposed_provenance_mut(ctx.symbols.resolve(ctx.builds, SymId::AppManager) as usize),
+            Ordering::Release,
+        );
+        EXO_BASE_SYM.store(
+            core::ptr::with_exposed_provenance_mut(ctx.symbols.resolve(ctx.builds, SymId::ExoBase) as usize),
+            Ordering::Release,
+        );
+        EXO_RESMAN_SYM.store(
+            core::ptr::with_exposed_provenance_mut(ctx.symbols.resolve(ctx.builds, SymId::ExoResMan) as usize),
+            Ordering::Release,
+        );
+        let steam_sym = ctx.symbols.resolve(ctx.builds, SymId::ExoSteam);
+        EXO_STEAM_SYM.store(
+            if steam_sym > 0 {
+                core::ptr::with_exposed_provenance_mut(steam_sym as usize)
+            } else {
+                core::ptr::null_mut()
+            },
+            Ordering::Release,
+        );
+
+        let setup_orig = ctx
+            .hooks
+            .install_sym(SymId::ResManSetupDefaultSearchPath, on_setup_default_search_path as *const () as usize as isize);
+        if !store_trampoline(&ORIG_SETUP_SEARCH_PATH, setup_orig) {
+            ctx.log.always("Workshop: SetupDefaultSearchPath hook refused -- standing down");
+            return Err("Workshop: SetupDefaultSearchPath hook refused");
+        }
+
+        let dir_orig = ctx
+            .hooks
+            .install_sym(SymId::ExoBaseGetDirAndWorkshopList, on_get_dir_and_workshop_list as *const () as usize as isize);
+        if !store_trampoline(&ORIG_GET_DIR_WORKSHOP_LIST, dir_orig) {
+            ctx.log.always("Workshop: GetDirectoryAndWorkshopList hook refused -- standing down");
+            return Err("Workshop: GetDirectoryAndWorkshopList hook refused");
+        }
+
+        #[cfg(target_os = "windows")]
+        let resolve_handler = on_resolve_file_name_win64 as *const () as usize as isize;
+        #[cfg(not(target_os = "windows"))]
+        let resolve_handler = on_resolve_file_name_itanium as *const () as usize as isize;
+        let res_orig = ctx.hooks.install_sym(SymId::AliasResolveFileName, resolve_handler);
+        if !store_trampoline(&ORIG_RESOLVE_FILENAME, res_orig) {
+            ctx.log.always("Workshop: AliasResolveFileName hook refused -- standing down");
+            return Err("Workshop: AliasResolveFileName hook refused");
+        }
+
+        if ctx.symbols.resolve(ctx.builds, SymId::SteamResolveWorkshopFilename) > 0 {
+            let o = ctx.hooks.install_sym(
+                SymId::SteamResolveWorkshopFilename,
+                on_steam_resolve_workshop_filename as *const () as usize as isize,
+            );
+            let _ = store_trampoline(&ORIG_STEAM_RESOLVE_FILENAME, o);
+        }
+        if ctx.symbols.resolve(ctx.builds, SymId::SteamGetWorkshopPathsForAlias) > 0 {
+            #[cfg(target_os = "windows")]
+            let h = on_get_workshop_paths_win64 as *const () as usize as isize;
+            #[cfg(not(target_os = "windows"))]
+            let h = on_get_workshop_paths_itanium as *const () as usize as isize;
+            let o = ctx.hooks.install_sym(SymId::SteamGetWorkshopPathsForAlias, h);
+            let _ = store_trampoline(&ORIG_STEAM_GET_PATHS, o);
+        }
+        if ctx.symbols.resolve(ctx.builds, SymId::SteamGetSubscribedWorkshopItems) > 0 {
+            #[cfg(target_os = "windows")]
+            let h = on_get_subscribed_items_win64 as *const () as usize as isize;
+            #[cfg(not(target_os = "windows"))]
+            let h = on_get_subscribed_items_itanium as *const () as usize as isize;
+            let o = ctx.hooks.install_sym(SymId::SteamGetSubscribedWorkshopItems, h);
+            let _ = store_trampoline(&ORIG_STEAM_GET_SUBSCRIBED, o);
+        }
+        if ctx.symbols.resolve(ctx.builds, SymId::SteamUgcLoad) > 0 {
+            let o = ctx
+                .hooks
+                .install_sym(SymId::SteamUgcLoad, on_steam_ugc_load as *const () as usize as isize);
+            let _ = store_trampoline(&ORIG_STEAM_UGC_LOAD, o);
+        }
+
+        let _ = ctx.frames.register_native(PHASE_START, 50, on_frame_start, 0, "Workshop");
+        ctx.log.info("Workshop: hooks installed (ready for multi-tier search-path mount)");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cx_core::workshop::InstalledAcfEntry;
+
+    fn read_u16(b: &[u8], pos: &mut usize) -> u16 {
+        let v = u16::from_le_bytes([b[*pos], b[*pos + 1]]);
+        *pos += 2;
+        v
+    }
+    fn read_u32(b: &[u8], pos: &mut usize) -> u32 {
+        let v = u32::from_le_bytes([b[*pos], b[*pos + 1], b[*pos + 2], b[*pos + 3]]);
+        *pos += 4;
+        v
+    }
+    fn read_str16(b: &[u8], pos: &mut usize) -> String {
+        let len = read_u16(b, pos) as usize;
+        let s = String::from_utf8(b[*pos..*pos + len].to_vec()).unwrap();
+        *pos += len;
+        s
+    }
+
+    #[test]
+    fn snapshot_v3_roundtrip_and_multisource_scan() {
+        let base = format!("/tmp/cx-ws-multi-{}", monotonic_ms());
+        let dev_repo = format!("{base}/development/test_repo");
+        let ovr_pack = format!("{base}/override/ui_pack/override");
+        assert!(fs_os::create_dir_all(&format!("{dev_repo}/.git")));
+        assert!(fs_os::create_dir_all(&format!("{dev_repo}/shaders")));
+        assert!(fs_os::create_dir_all(&ovr_pack));
+
+        assert!(fs_os::write_file_atomic(
+            &format!("{dev_repo}/.git/HEAD"),
+            b"ref: refs/heads/feat/live-shaders\n"
+        ));
+        assert!(fs_os::write_file_atomic(
+            &format!("{dev_repo}/cx-mod.toml"),
+            b"id = \"test_repo\"\nname = \"Live Shader Repo\"\nversion = \"1.2.0\"\nrequires = [\"ui_pack\"]\n"
+        ));
+        assert!(fs_os::write_file_atomic(
+            &format!("{dev_repo}/shaders/cx_own_fs.shd"),
+            b"void main() {}\n"
+        ));
+        assert!(fs_os::write_file_atomic(
+            &format!("{ovr_pack}/appearance.2da"),
+            b"2DA V2.0\n"
+        ));
+
+        let mut rt = WorkshopRuntime::default();
+        rt.enabled_boot = true;
+        rt.boot_scanned = true;
+        rt.hot_reload_enabled = true;
+        rt.user_dir = base.clone();
+        rt.cfg_dir = base.clone();
+        rt.user_cfg.titles.insert(String::from("ws:42"), String::from("Alpha Workshop"));
+        rt.user_cfg.steam_descs.insert(42, String::from("Workshop desc"));
+        rt.scanned_cache = vec![ScannedPackage {
+            uid: String::from("ws:42"),
+            uid_hash: mod_uid_hash("ws:42"),
+            steam_id: 42,
+            tier: ModTier::Override,
+            source_kind: ModSourceKind::WorkshopAcf,
+            is_archive: false,
+            archive_restype: 0,
+            archive_size_bytes: 0,
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: String::from("/steam/704450/42"),
+            acf_present_for_root: true,
+            acf_installed: Some(InstalledAcfEntry {
+                size: 100,
+                time_updated: 77,
+                manifest: String::from("1"),
+            }),
+            acf_time_updated: 77,
+            hint_title: String::new(),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: Vec::new(),
+            misplaced_root_files: 0,
+        }];
+        let scan = scan_package_folder(&dev_repo, ModSourceKind::DevFolder, true);
+        assert!(scan.has_manifest);
+        assert_eq!(scan.git_branch, "feat/live-shaders");
+        assert!(scan.files.iter().any(|f| f.stem_lower == "cx_own_fs" && f.ext_lower == "shd"));
+        // `.git` contents must be ignored cleanly
+        assert!(!scan.files.iter().any(|f| f.exact_disk_path.contains(".git")));
+
+        rt.hot_reload_events.push(HotReloadEvent {
+            timestamp_ms: 1234,
+            package_name: String::from("Live Shader Repo"),
+            file_label: String::from("cx_own_fs.shd"),
+            action: String::from("modified"),
+        });
+        recompute_plan_locked(&mut rt);
+
+        let bytes = encode_runtime_snapshot(&rt);
+        let mut pos = 0usize;
+        assert_eq!(read_u32(&bytes, &mut pos), SNAPSHOT_MAGIC);
+        assert_eq!(read_u16(&bytes, &mut pos), 3);
+        let _flags = read_u16(&bytes, &mut pos);
+        let _pm = bytes[pos]; pos += 1;
+        let _dpm = bytes[pos]; pos += 1;
+        let _acf = read_u32(&bytes, &mut pos);
+        let _ms = read_u32(&bytes, &mut pos);
+        let _mo = read_u32(&bytes, &mut pos);
+        let _mof = read_u32(&bytes, &mut pos);
+        let _md = read_u32(&bytes, &mut pos);
+        let _mdf = read_u32(&bytes, &mut pos);
+        let _tc = read_u32(&bytes, &mut pos);
+        let _tda = read_u32(&bytes, &mut pos);
+        let _wf = read_u32(&bytes, &mut pos);
+        let _err = read_str16(&bytes, &mut pos);
+        assert_eq!(read_str16(&bytes, &mut pos), "default");
+        let profs = read_u16(&bytes, &mut pos);
+        assert_eq!(profs, 1);
+        assert_eq!(read_str16(&bytes, &mut pos), "default");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn winning_resources_and_diff_handle_toggles_reorders_prio_mode_and_archives() {
+        let mut rt = WorkshopRuntime::default();
+        rt.enabled_boot = true;
+        rt.boot_scanned = true;
+        rt.priority_mode = PriorityMode::BelowOverride;
+        rt.dev_priority_mode = PriorityMode::AboveOverride;
+        rt.local_override_files.insert(String::from("local_only.tga"));
+        rt.local_override_files.insert(String::from("shared.tga"));
+        rt.local_override_stats.insert(String::from("local_only.tga"), (100, 10));
+        rt.local_override_stats.insert(String::from("shared.tga"), (120, 10));
+
+        let make_file = |stem: &str, ext: &str, path: &str, size: u64| ScannedFile {
+            bucket: AliasBucket::Override,
+            rel_depth: 0,
+            stem_lower: String::from(stem),
+            ext_lower: String::from(ext),
+            exact_disk_path: String::from(path),
+            had_uppercase: false,
+            had_nested_subdir: false,
+            size_bytes: size,
+        };
+
+        rt.scanned_cache = vec![
+            ScannedPackage {
+                uid: String::from("ws:100"),
+                uid_hash: mod_uid_hash("ws:100"),
+                steam_id: 100,
+                tier: ModTier::Override,
+                source_kind: ModSourceKind::WorkshopAcf,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: false,
+                manifest: None,
+                git_branch: String::new(),
+                install_path: String::from("/mods/ws_100"),
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: String::from("Mod A"),
+                local_description: String::new(),
+                local_tags: String::new(),
+                files: vec![
+                    make_file("shared", "tga", "/mods/ws_100/shared.tga", 200),
+                    make_file("mod_a", "mdl", "/mods/ws_100/mod_a.mdl", 300),
+                ],
+                misplaced_root_files: 0,
+            },
+            ScannedPackage {
+                uid: String::from("ws:200"),
+                uid_hash: mod_uid_hash("ws:200"),
+                steam_id: 200,
+                tier: ModTier::Override,
+                source_kind: ModSourceKind::WorkshopAcf,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: false,
+                manifest: None,
+                git_branch: String::new(),
+                install_path: String::from("/mods/ws_200"),
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: String::from("Mod B"),
+                local_description: String::new(),
+                local_tags: String::new(),
+                files: vec![
+                    make_file("shared", "tga", "/mods/ws_200/shared.tga", 220),
+                    make_file("mod_b", "2da", "/mods/ws_200/mod_b.2da", 400),
+                ],
+                misplaced_root_files: 0,
+            },
+            ScannedPackage {
+                uid: String::from("dev:my_pack"),
+                uid_hash: mod_uid_hash("dev:my_pack"),
+                steam_id: 0,
+                tier: ModTier::Development,
+                source_kind: ModSourceKind::DevFolder,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: false,
+                manifest: None,
+                git_branch: String::new(),
+                install_path: String::from("/dev/my_pack"),
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: String::from("My Dev Pack"),
+                local_description: String::new(),
+                local_tags: String::new(),
+                files: vec![make_file("dev_tex", "dds", "/dev/my_pack/dev_tex.dds", 50)],
+                misplaced_root_files: 0,
+            },
+            ScannedPackage {
+                uid: String::from("dev:arch_hak"),
+                uid_hash: mod_uid_hash("dev:arch_hak"),
+                steam_id: 0,
+                tier: ModTier::Development,
+                source_kind: ModSourceKind::DevArchive,
+                is_archive: true,
+                archive_restype: 2061,
+                archive_size_bytes: 512,
+                has_manifest: false,
+                manifest: None,
+                git_branch: String::new(),
+                install_path: String::from("/dev/arch.hak"),
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: String::from("arch.hak"),
+                local_description: String::new(),
+                local_tags: String::new(),
+                files: vec![make_file("hak_res", "mdl", "/dev/arch.hak", 0)],
+                misplaced_root_files: 0,
+            },
+        ];
+        rt.pkg_file_mtimes.insert(String::from("/mods/ws_100/shared.tga"), 100);
+        rt.pkg_file_mtimes.insert(String::from("/mods/ws_100/mod_a.mdl"), 100);
+        rt.pkg_file_mtimes.insert(String::from("/mods/ws_200/shared.tga"), 200);
+        rt.pkg_file_mtimes.insert(String::from("/mods/ws_200/mod_b.2da"), 200);
+        rt.pkg_file_mtimes.insert(String::from("/dev/my_pack/dev_tex.dds"), 200);
+        rt.archive_mtimes.insert(String::from("/dev/arch.hak"), 300);
+
+        let _ = toggle_mod_uid(&mut rt.user_cfg, ModTier::Override, "ws:100", true);
+        let _ = toggle_mod_uid(&mut rt.user_cfg, ModTier::Override, "ws:200", true);
+        let _ = toggle_mod_uid(&mut rt.user_cfg, ModTier::Development, "dev:my_pack", true);
+        let _ = toggle_mod_uid(&mut rt.user_cfg, ModTier::Development, "dev:arch_hak", true);
+        let _ = activate_mod_uid_at(&mut rt.user_cfg, ModTier::Override, "ws:200", 0, &[String::from("ws:100"), String::from("ws:200")]);
+        recompute_plan_locked(&mut rt);
+
+        let snap0 = collect_winning_resources_locked(&rt);
+        assert_eq!(snap0[&(String::from("shared"), String::from("tga"))].source_id, "local:override");
+        assert_eq!(snap0[&(String::from("hak_res"), String::from("mdl"))].mtime_ns, 300);
+
+        // Priority mode flip: AboveOverride makes ws:200 overtake local:override for shared.tga.
+        rt.priority_mode = PriorityMode::AboveOverride;
+        recompute_plan_locked(&mut rt);
+        let snap1 = collect_winning_resources_locked(&rt);
+        let d1 = diff_winning_resources(&snap0, &snap1);
+        assert_eq!(snap1[&(String::from("shared"), String::from("tga"))].source_id, "ws:200");
+        assert!(d1.iter().any(|it| it.resref_lower == "shared" && it.ext_lower == "tga" && it.action == "swapped"));
+
+        // Reorder ws:100 above ws:200: shared.tga swaps to ws:100.
+        let vis = rt.plan.override_visible_uids.clone();
+        assert!(move_mod_uid(&mut rt.user_cfg, ModTier::Override, "ws:100", -1, &vis));
+        recompute_plan_locked(&mut rt);
+        let snap2 = collect_winning_resources_locked(&rt);
+        let d2 = diff_winning_resources(&snap1, &snap2);
+        assert_eq!(snap2[&(String::from("shared"), String::from("tga"))].source_id, "ws:100");
+        assert!(d2.iter().any(|it| it.resref_lower == "shared" && it.action == "swapped" && it.package_name == "Mod A"));
+
+        // Disable ws:200: mod_b.2da disappears ("removed").
+        assert!(toggle_mod_uid(&mut rt.user_cfg, ModTier::Override, "ws:200", false));
+        recompute_plan_locked(&mut rt);
+        let snap3 = collect_winning_resources_locked(&rt);
+        let d3 = diff_winning_resources(&snap2, &snap3);
+        assert!(d3.iter().any(|it| it.resref_lower == "mod_b" && it.ext_lower == "2da" && it.action == "removed"));
+
+        // Archive & loose file mtime bumps show as "modified".
+        rt.archive_mtimes.insert(String::from("/dev/arch.hak"), 450);
+        rt.pkg_file_mtimes.insert(String::from("/dev/my_pack/dev_tex.dds"), 999);
+        let snap4 = collect_winning_resources_locked(&rt);
+        let d4 = diff_winning_resources(&snap3, &snap4);
+        assert!(d4.iter().any(|it| it.resref_lower == "hak_res" && it.ext_lower == "mdl" && it.action == "modified"));
+        assert!(d4.iter().any(|it| it.resref_lower == "dev_tex" && it.ext_lower == "dds" && it.action == "modified"));
+    }
+
+    #[test]
+    fn chunked_hot_reload_outbox_drains_all_items_without_truncation() {
+        let mut outbox: Vec<HotReloadDispatchItem> = (0..12)
+            .map(|i| HotReloadDispatchItem {
+                resref_lower: format!("asset_{i:02}"),
+                ext_lower: String::from("tga"),
+                package_name: String::from("Dev Pack Alpha"),
+                action: String::from("modified"),
+            })
+            .collect();
+
+        let mut decoded = Vec::new();
+        let mut chunks = 0usize;
+        loop {
+            let chunk = drain_hot_reload_batch_from(&mut outbox, 120);
+            if chunk.is_empty() {
+                break;
+            }
+            assert!(chunk.len() <= 120);
+            chunks += 1;
+            let mut pos = 0usize;
+            let cnt = read_u16(&chunk, &mut pos) as usize;
+            for _ in 0..cnt {
+                let rr = read_str16(&chunk, &mut pos);
+                let ext = read_str16(&chunk, &mut pos);
+                let pkg = read_str16(&chunk, &mut pos);
+                let act = read_str16(&chunk, &mut pos);
+                decoded.push(HotReloadDispatchItem {
+                    resref_lower: rr,
+                    ext_lower: ext,
+                    package_name: pkg,
+                    action: act,
+                });
+            }
+            assert_eq!(pos, chunk.len());
+        }
+
+        assert!(chunks >= 3, "expected multiple chunks under 120-byte budget, got {chunks}");
+        assert_eq!(decoded.len(), 12);
+        for (i, it) in decoded.iter().enumerate() {
+            assert_eq!(it.resref_lower, format!("asset_{i:02}"));
+            assert_eq!(it.ext_lower, "tga");
+            assert_eq!(it.action, "modified");
+        }
+        assert!(outbox.is_empty());
+    }
+
+    #[test]
+    fn dev_watch_defaults_off_and_separator_host_ops_preserve_pending_flags() {
+        assert!(!HOT_RELOAD_ENABLED.load(Ordering::Acquire));
+        let mut rt = WorkshopRuntime::default();
+        rt.enabled_boot = true;
+        rt.recursive = true;
+        rt.hot_reload_enabled = false;
+        assert!(!rt.hot_reload_enabled);
+
+        let uid_mod = String::from("ovr:mod_one");
+        rt.scanned_cache.push(ScannedPackage {
+            uid: uid_mod.clone(),
+            uid_hash: mod_uid_hash(&uid_mod),
+            steam_id: 0,
+            tier: ModTier::Override,
+            source_kind: ModSourceKind::LocalOverrideFolder,
+            is_archive: false,
+            archive_restype: 0,
+            archive_size_bytes: 0,
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: String::from("/ovr/mod_one"),
+            acf_present_for_root: false,
+            acf_installed: None,
+            acf_time_updated: 0,
+            hint_title: String::from("Mod One"),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: Vec::new(),
+            misplaced_root_files: 0,
+        });
+        recompute_plan_locked(&mut rt);
+        let sep_uid = core_add_separator(
+            &mut rt.user_cfg,
+            ModTier::Override,
+            "Lighting Section",
+            3,
+            &rt.plan.override_visible_uids,
+            Some(0),
+        );
+        assert!(is_separator_uid(&sep_uid));
+        assert!(core_set_separator_collapsed(&mut rt.user_cfg, &sep_uid, true));
+        assert!(core_set_separator_color(&mut rt.user_cfg, &sep_uid, 5));
+        recompute_plan_locked(&mut rt);
+
+        let snap_bytes = encode_runtime_snapshot(&rt);
+        assert!(snap_bytes.windows(sep_uid.len()).any(|w| w == sep_uid.as_bytes()));
+        let mod_row = rt.plan.mods.iter().find(|m| m.uid == sep_uid).unwrap();
+        assert_eq!(mod_row.sep_color, 5);
+        assert!(mod_row.sep_collapsed);
+        assert!(mod_row.source_kind.is_separator());
+
+        // Snapshot status line counts only real mods, not separators.
+        let status = format_status_line_locked(&rt);
+        assert!(status.contains("Override 1/1"));
+        assert!(core_remove_separator(&mut rt.user_cfg, ModTier::Override, &sep_uid));
+    }
+
+    #[test]
+    fn mounted_baseline_diffs_override_toggle_after_plan_recompute() {
+        let mut rt = WorkshopRuntime::default();
+        rt.enabled_boot = true;
+        rt.recursive = true;
+        rt.user_dir = String::from("/nwn");
+
+        let ovr_uid = String::from("ws:4242");
+        let ovr_files = vec![
+            ScannedFile {
+                bucket: AliasBucket::Override,
+                rel_depth: 1,
+                stem_lower: String::from("ttf01_a01_01"),
+                ext_lower: String::from("mdl"),
+                exact_disk_path: String::from("/ws/4242/override/ttf01_a01_01.mdl"),
+                had_uppercase: false,
+                had_nested_subdir: false,
+                size_bytes: 1200,
+            },
+            ScannedFile {
+                bucket: AliasBucket::Override,
+                rel_depth: 1,
+                stem_lower: String::from("ttf01_dirt"),
+                ext_lower: String::from("dds"),
+                exact_disk_path: String::from("/ws/4242/override/ttf01_dirt.dds"),
+                had_uppercase: false,
+                had_nested_subdir: false,
+                size_bytes: 2048,
+            },
+            ScannedFile {
+                bucket: AliasBucket::Override,
+                rel_depth: 1,
+                stem_lower: String::from("ttf01_dirt"),
+                ext_lower: String::from("mtr"),
+                exact_disk_path: String::from("/ws/4242/override/ttf01_dirt.mtr"),
+                had_uppercase: false,
+                had_nested_subdir: false,
+                size_bytes: 256,
+            },
+        ];
+        rt.scanned_cache.push(ScannedPackage {
+            uid: ovr_uid.clone(),
+            uid_hash: mod_uid_hash(&ovr_uid),
+            steam_id: 4242,
+            tier: ModTier::Override,
+            source_kind: ModSourceKind::WorkshopAcf,
+            is_archive: false,
+            archive_restype: 0,
+            archive_size_bytes: 0,
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: String::from("/ws/4242"),
+            acf_present_for_root: true,
+            acf_installed: Some(InstalledAcfEntry {
+                size: 100,
+                time_updated: 1,
+                manifest: String::from("1"),
+            }),
+            acf_time_updated: 1,
+            hint_title: String::from("Tileset Overhaul"),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: ovr_files,
+            misplaced_root_files: 0,
+        });
+        for p in &rt.scanned_cache[0].files {
+            rt.pkg_file_mtimes.insert(p.exact_disk_path.clone(), 100);
+        }
+
+        recompute_plan_locked(&mut rt);
+        rt.mounted_override_winning = collect_tier_winning_resources_locked(&rt, ModTier::Override);
+        rt.mounted_dev_winning = collect_tier_winning_resources_locked(&rt, ModTier::Development);
+        assert_eq!(rt.mounted_override_winning.len(), 3);
+
+        // Disabling the override mod recomputes rt.plan immediately before reload runs.
+        assert!(toggle_mod_uid(&mut rt.user_cfg, ModTier::Override, &ovr_uid, false));
+        recompute_plan_locked(&mut rt);
+
+        // Diffing against the last mounted baseline still detects all 3 removed assets.
+        let before_disable = merge_winning_tiers(&rt.mounted_override_winning, &rt.mounted_dev_winning);
+        let new_ovr = collect_tier_winning_resources_locked(&rt, ModTier::Override);
+        let new_dev = collect_tier_winning_resources_locked(&rt, ModTier::Development);
+        let after_disable = merge_winning_tiers(&new_ovr, &new_dev);
+        let removed = diff_winning_resources(&before_disable, &after_disable);
+        assert_eq!(removed.len(), 3);
+        assert!(removed.iter().all(|it| it.action == "removed"));
+
+        // Dev-tier live remount while an Override change is pending must NOT swallow pending Override diffs.
+        let dev_after_remount = merge_winning_tiers(&rt.mounted_override_winning, &new_dev);
+        assert_eq!(diff_winning_resources(&before_disable, &dev_after_remount).len(), 0);
+
+        // Record disabled mount state, then re-enable: diff emits 3 added assets.
+        rt.mounted_override_winning = new_ovr;
+        rt.mounted_dev_winning = new_dev;
+        assert!(toggle_mod_uid(&mut rt.user_cfg, ModTier::Override, &ovr_uid, true));
+        recompute_plan_locked(&mut rt);
+
+        let before_enable = merge_winning_tiers(&rt.mounted_override_winning, &rt.mounted_dev_winning);
+        let after_enable = collect_winning_resources_locked(&rt);
+        let added = diff_winning_resources(&before_enable, &after_enable);
+        assert_eq!(added.len(), 3);
+        assert!(added.iter().all(|it| it.action == "added"));
+    }
+}

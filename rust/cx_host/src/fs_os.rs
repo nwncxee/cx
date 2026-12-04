@@ -1,0 +1,1707 @@
+//! Minimal `no_std` + `alloc` cross-platform filesystem, environment, and Windows registry helpers
+//! for Steam Workshop discovery and exact-case loose file resolution.
+
+extern crate alloc;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    pub mtime_ns: i64,
+}
+
+#[inline]
+pub fn read_file_bytes(path: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    imp::read_file_bytes(path, max_bytes)
+}
+
+#[inline]
+pub fn read_file_range(path: &str, offset: u64, len: usize) -> Option<Vec<u8>> {
+    imp::read_file_range(path, offset, len)
+}
+
+#[inline]
+pub fn file_mtime_ns(path: &str) -> Option<i64> {
+    imp::file_mtime_ns(path)
+}
+
+#[inline]
+pub fn create_dir_all(path: &str) -> bool {
+    imp::create_dir_all(path)
+}
+
+#[inline]
+pub fn write_file_atomic(path: &str, data: &[u8]) -> bool {
+    imp::write_file_atomic(path, data)
+}
+
+#[inline]
+pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
+    imp::read_dir(path)
+}
+
+#[inline]
+pub fn path_exists(path: &str) -> bool {
+    imp::path_exists(path)
+}
+
+#[inline]
+pub fn is_dir(path: &str) -> bool {
+    imp::is_dir(path)
+}
+
+#[inline]
+pub fn canonicalize_dir(path: &str) -> String {
+    imp::canonicalize_dir(path)
+}
+
+#[inline]
+pub fn current_exe_dir() -> Option<String> {
+    imp::current_exe_dir()
+}
+
+#[inline]
+pub fn get_env(name: &str) -> Option<String> {
+    imp::get_env(name)
+}
+
+#[inline]
+pub fn windows_steam_registry_paths() -> Vec<String> {
+    imp::windows_steam_registry_paths()
+}
+
+#[inline]
+pub fn engine_fs_path(path: &str) -> String {
+    imp::engine_fs_path(path)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WatchEventKind {
+    Changed,
+    Removed,
+    DirStructureChanged,
+    Overflow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchEvent {
+    pub dir: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub kind: WatchEventKind,
+}
+
+pub struct DirWatcher {
+    inner: imp::DirWatcherImp,
+}
+
+impl DirWatcher {
+    pub fn new() -> Option<Self> {
+        imp::DirWatcherImp::new().map(|inner| Self { inner })
+    }
+
+    pub fn backend_name(&self) -> &'static str {
+        self.inner.backend_name()
+    }
+
+    pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
+        self.inner.sync_roots(roots, max_depth);
+    }
+
+    /// Wait up to `timeout_ms` for directory changes. Returns `true` if one or more events were pushed into `out`.
+    pub fn wait_events(&mut self, timeout_ms: i32, out: &mut Vec<WatchEvent>) -> bool {
+        self.inner.wait_events(timeout_ms, out)
+    }
+}
+
+#[cfg(miri)]
+mod imp {
+    use super::*;
+
+    pub struct DirWatcherImp;
+
+    impl DirWatcherImp {
+        pub fn new() -> Option<Self> {
+            None
+        }
+
+        pub fn backend_name(&self) -> &'static str {
+            "none"
+        }
+
+        pub fn sync_roots(&mut self, _roots: &[String], _max_depth: u8) {}
+
+        pub fn wait_events(&mut self, _timeout_ms: i32, _out: &mut Vec<WatchEvent>) -> bool {
+            false
+        }
+    }
+
+    pub fn read_file_bytes(_path: &str, _max_bytes: usize) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn read_file_range(_path: &str, _offset: u64, _len: usize) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn file_mtime_ns(_path: &str) -> Option<i64> {
+        None
+    }
+
+    pub fn create_dir_all(_path: &str) -> bool {
+        false
+    }
+
+    pub fn write_file_atomic(_path: &str, _data: &[u8]) -> bool {
+        false
+    }
+
+    pub fn read_dir(_path: &str) -> Option<Vec<DirEntry>> {
+        None
+    }
+
+    pub fn path_exists(_path: &str) -> bool {
+        false
+    }
+
+    pub fn is_dir(_path: &str) -> bool {
+        false
+    }
+
+    pub fn canonicalize_dir(path: &str) -> String {
+        cx_core::workshop::normalize_path(path, false)
+    }
+
+    pub fn current_exe_dir() -> Option<String> {
+        None
+    }
+
+    pub fn get_env(_name: &str) -> Option<String> {
+        None
+    }
+
+    pub fn windows_steam_registry_paths() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn engine_fs_path(path: &str) -> String {
+        String::from(path)
+    }
+}
+
+#[cfg(all(target_os = "linux", not(miri)))]
+mod imp {
+    use super::*;
+    use alloc::collections::{BTreeMap, BTreeSet};
+    use alloc::format;
+    use alloc::vec;
+    use core::ffi::c_void;
+
+    const O_RDONLY: i32 = 0;
+    const O_WRONLY: i32 = 1;
+    const O_CREAT: i32 = 0o100;
+    const O_TRUNC: i32 = 0o1000;
+    const EINTR: i32 = 4;
+    const EEXIST: i32 = 17;
+    const SEEK_SET: i32 = 0;
+
+    const IN_NONBLOCK: i32 = 0x800;
+    const IN_CLOEXEC: i32 = 0x80000;
+    const POLLIN: i16 = 1;
+
+    const IN_MODIFY: u32 = 0x0000_0002;
+    const IN_ATTRIB: u32 = 0x0000_0004;
+    const IN_CLOSE_WRITE: u32 = 0x0000_0008;
+    const IN_MOVED_FROM: u32 = 0x0000_0040;
+    const IN_MOVED_TO: u32 = 0x0000_0080;
+    const IN_CREATE: u32 = 0x0000_0100;
+    const IN_DELETE: u32 = 0x0000_0200;
+    const IN_DELETE_SELF: u32 = 0x0000_0400;
+    const IN_MOVE_SELF: u32 = 0x0000_0800;
+    const IN_Q_OVERFLOW: u32 = 0x0000_4000;
+    const IN_IGNORED: u32 = 0x0000_8000;
+    const IN_ISDIR: u32 = 0x4000_0000;
+
+    const IN_WATCH_MASK: u32 = IN_CLOSE_WRITE
+        | IN_MODIFY
+        | IN_ATTRIB
+        | IN_MOVED_TO
+        | IN_MOVED_FROM
+        | IN_CREATE
+        | IN_DELETE
+        | IN_DELETE_SELF
+        | IN_MOVE_SELF;
+
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+
+    const S_IFMT: u32 = 0o170000;
+    const S_IFDIR: u32 = 0o040000;
+
+    const DT_UNKNOWN: u8 = 0;
+    const DT_LNK: u8 = 10;
+
+    #[repr(C, align(8))]
+    struct StatBuf {
+        raw: [u8; 144],
+    }
+
+    impl StatBuf {
+        const fn zeroed() -> Self {
+            Self { raw: [0u8; 144] }
+        }
+
+        fn st_mode(&self) -> u32 {
+            u32::from_ne_bytes([self.raw[24], self.raw[25], self.raw[26], self.raw[27]])
+        }
+
+        fn st_size(&self) -> u64 {
+            let s = i64::from_ne_bytes([
+                self.raw[48],
+                self.raw[49],
+                self.raw[50],
+                self.raw[51],
+                self.raw[52],
+                self.raw[53],
+                self.raw[54],
+                self.raw[55],
+            ]);
+            if s < 0 { 0 } else { s as u64 }
+        }
+
+        fn st_mtime_ns(&self) -> i64 {
+            let sec = i64::from_ne_bytes([
+                self.raw[88],
+                self.raw[89],
+                self.raw[90],
+                self.raw[91],
+                self.raw[92],
+                self.raw[93],
+                self.raw[94],
+                self.raw[95],
+            ]);
+            let nsec = i64::from_ne_bytes([
+                self.raw[96],
+                self.raw[97],
+                self.raw[98],
+                self.raw[99],
+                self.raw[100],
+                self.raw[101],
+                self.raw[102],
+                self.raw[103],
+            ]);
+            sec.saturating_mul(1_000_000_000).saturating_add(nsec)
+        }
+    }
+
+    #[link(name = "c")]
+    unsafe extern "C" {
+        fn open(path: *const u8, oflag: i32, ...) -> i32;
+        fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
+        fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+        fn write(fd: i32, buf: *const u8, count: usize) -> isize;
+        fn close(fd: i32) -> i32;
+        fn rename(old: *const u8, new: *const u8) -> i32;
+        fn unlink(path: *const u8) -> i32;
+        fn mkdir(path: *const u8, mode: u32) -> i32;
+        fn stat(path: *const u8, buf: *mut StatBuf) -> i32;
+        fn opendir(name: *const u8) -> *mut c_void;
+        fn readdir64(dirp: *mut c_void) -> *const u8;
+        fn closedir(dirp: *mut c_void) -> i32;
+        fn realpath(path: *const u8, resolved_path: *mut u8) -> *mut u8;
+        fn readlink(path: *const u8, buf: *mut u8, bufsiz: usize) -> isize;
+        fn getenv(name: *const u8) -> *const u8;
+        fn __errno_location() -> *mut i32;
+        fn inotify_init1(flags: i32) -> i32;
+        fn inotify_add_watch(fd: i32, pathname: *const u8, mask: u32) -> i32;
+        fn inotify_rm_watch(fd: i32, wd: i32) -> i32;
+        fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+    }
+
+    struct Fd(i32);
+    impl Drop for Fd {
+        fn drop(&mut self) {
+            if self.0 >= 0 {
+                unsafe { close(self.0) };
+            }
+        }
+    }
+
+    struct DirGuard(*mut c_void);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { closedir(self.0) };
+            }
+        }
+    }
+
+    fn with_cstr<R>(s: &str, f: impl FnOnce(*const u8) -> R) -> Option<R> {
+        let bytes = s.as_bytes();
+        if bytes.contains(&0) {
+            return None;
+        }
+        let mut stack = [0u8; 512];
+        if bytes.len() < stack.len() {
+            stack[..bytes.len()].copy_from_slice(bytes);
+            stack[bytes.len()] = 0;
+            Some(f(stack.as_ptr()))
+        } else {
+            let mut heap = Vec::with_capacity(bytes.len() + 1);
+            heap.extend_from_slice(bytes);
+            heap.push(0);
+            Some(f(heap.as_ptr()))
+        }
+    }
+
+    fn linux_stat(path: &str) -> Option<StatBuf> {
+        let mut st = StatBuf::zeroed();
+        let rc = with_cstr(path, |p| unsafe { stat(p, &mut st) })?;
+        if rc == 0 { Some(st) } else { None }
+    }
+
+    pub fn read_file_bytes(path: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        read_file_range(path, 0, max_bytes)
+    }
+
+    pub fn read_file_range(path: &str, offset: u64, max_bytes: usize) -> Option<Vec<u8>> {
+        let fd = with_cstr(path, |p| unsafe { open(p, O_RDONLY) })?;
+        if fd < 0 {
+            return None;
+        }
+        let _guard = Fd(fd);
+        if offset > 0 {
+            let off_i64 = i64::try_from(offset).ok()?;
+            if unsafe { lseek(fd, off_i64, SEEK_SET) } < 0 {
+                return None;
+            }
+        }
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 8192];
+        while out.len() < max_bytes {
+            let want = (max_bytes - out.len()).min(chunk.len());
+            let r = unsafe { read(fd, chunk.as_mut_ptr(), want) };
+            if r < 0 {
+                if unsafe { *__errno_location() } == EINTR {
+                    continue;
+                }
+                return None;
+            }
+            if r == 0 {
+                break;
+            }
+            out.extend_from_slice(&chunk[..r as usize]);
+        }
+        Some(out)
+    }
+
+    pub fn file_mtime_ns(path: &str) -> Option<i64> {
+        linux_stat(path).map(|st| st.st_mtime_ns())
+    }
+
+    pub fn create_dir_all(path: &str) -> bool {
+        let trimmed = path.trim_end_matches('/');
+        if trimmed.is_empty() {
+            return is_dir("/");
+        }
+        let b = trimmed.as_bytes();
+        let mut idx = if b[0] == b'/' { 1 } else { 0 };
+        while idx <= b.len() {
+            if idx == b.len() || b[idx] == b'/' {
+                let prefix = &trimmed[..idx];
+                if !prefix.is_empty() && !is_dir(prefix) {
+                    let rc = with_cstr(prefix, |p| unsafe { mkdir(p, 0o755) }).unwrap_or(-1);
+                    if rc != 0 && unsafe { *__errno_location() } != EEXIST && !is_dir(prefix) {
+                        return false;
+                    }
+                }
+            }
+            idx += 1;
+        }
+        is_dir(trimmed)
+    }
+
+    pub fn write_file_atomic(path: &str, data: &[u8]) -> bool {
+        let tmp = format!("{path}.tmp");
+        let Some(fd) = with_cstr(&tmp, |p| unsafe { open(p, O_WRONLY | O_CREAT | O_TRUNC, 0o644) })
+        else {
+            return false;
+        };
+        if fd < 0 {
+            return false;
+        }
+        let mut ok = true;
+        {
+            let _guard = Fd(fd);
+            let mut off = 0usize;
+            while off < data.len() {
+                let r = unsafe { write(fd, data[off..].as_ptr(), data.len() - off) };
+                if r < 0 {
+                    if unsafe { *__errno_location() } == EINTR {
+                        continue;
+                    }
+                    ok = false;
+                    break;
+                }
+                if r == 0 {
+                    ok = false;
+                    break;
+                }
+                off += r as usize;
+            }
+        }
+        if !ok {
+            let _ = with_cstr(&tmp, |p| unsafe { unlink(p) });
+            return false;
+        }
+        let rc = with_cstr(&tmp, |old_p| {
+            with_cstr(path, |new_p| unsafe { rename(old_p, new_p) }).unwrap_or(-1)
+        })
+        .unwrap_or(-1);
+        if rc != 0 {
+            let _ = with_cstr(&tmp, |p| unsafe { unlink(p) });
+            return false;
+        }
+        true
+    }
+
+    pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
+        let dirp = with_cstr(path, |p| unsafe { opendir(p) })?;
+        if dirp.is_null() {
+            return None;
+        }
+        let _guard = DirGuard(dirp);
+        let mut out = Vec::new();
+        loop {
+            let ent = unsafe { readdir64(dirp) };
+            if ent.is_null() {
+                break;
+            }
+            let d_type = unsafe { *ent.add(18) };
+            let name_ptr = unsafe { ent.add(19) };
+            let mut len = 0usize;
+            while len < 4096 && unsafe { *name_ptr.add(len) } != 0 {
+                len += 1;
+            }
+            let name_bytes = unsafe { core::slice::from_raw_parts(name_ptr, len) };
+            if name_bytes == b"." || name_bytes == b".." || name_bytes.is_empty() {
+                continue;
+            }
+            let Ok(name) = core::str::from_utf8(name_bytes) else {
+                continue;
+            };
+            let full = cx_core::workshop::join_path(path, name, false);
+            let is_symlink = d_type == DT_LNK;
+            let Some(st) = linux_stat(&full) else {
+                // Skip broken symlinks or un-stat-able entries rather than handing dead paths to NWN.
+                if d_type == DT_UNKNOWN || is_symlink {
+                    continue;
+                }
+                out.push(DirEntry {
+                    name: String::from(name),
+                    is_dir: d_type == 4,
+                    is_symlink,
+                    size: 0,
+                    mtime_ns: 0,
+                });
+                continue;
+            };
+            let is_dir = (st.st_mode() & S_IFMT) == S_IFDIR;
+            let size = if is_dir { 0 } else { st.st_size() };
+            out.push(DirEntry {
+                name: String::from(name),
+                is_dir,
+                is_symlink,
+                size,
+                mtime_ns: st.st_mtime_ns(),
+            });
+        }
+        Some(out)
+    }
+
+    pub fn path_exists(path: &str) -> bool {
+        linux_stat(path).is_some()
+    }
+
+    pub fn is_dir(path: &str) -> bool {
+        linux_stat(path).is_some_and(|st| (st.st_mode() & S_IFMT) == S_IFDIR)
+    }
+
+    pub fn canonicalize_dir(path: &str) -> String {
+        let mut buf = vec![0u8; 4096];
+        let hit = with_cstr(path, |p| unsafe { realpath(p, buf.as_mut_ptr()) });
+        if let Some(ptr) = hit
+            && !ptr.is_null()
+        {
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            if let Ok(s) = core::str::from_utf8(&buf[..end]) {
+                return cx_core::workshop::normalize_path(s, false);
+            }
+        }
+        cx_core::workshop::normalize_path(path, false)
+    }
+
+    pub fn current_exe_dir() -> Option<String> {
+        let mut buf = vec![0u8; 4096];
+        let n = unsafe { readlink(b"/proc/self/exe\0".as_ptr(), buf.as_mut_ptr(), buf.len()) };
+        if n <= 0 {
+            return None;
+        }
+        buf.truncate(n as usize);
+        let exe = core::str::from_utf8(&buf).ok()?;
+        cx_core::workshop::parent_dir(exe, false)
+    }
+
+    pub fn get_env(name: &str) -> Option<String> {
+        let ptr = with_cstr(name, |p| unsafe { getenv(p) })?;
+        if ptr.is_null() {
+            return None;
+        }
+        let mut n = 0usize;
+        while n < 32768 && unsafe { *ptr.add(n) } != 0 {
+            n += 1;
+        }
+        let slice = unsafe { core::slice::from_raw_parts(ptr, n) };
+        core::str::from_utf8(slice).ok().map(String::from)
+    }
+
+    pub fn windows_steam_registry_paths() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn engine_fs_path(path: &str) -> String {
+        String::from(path)
+    }
+
+    const DT_DIR: u8 = 4;
+
+    struct WatchEntry {
+        dir: String,
+        canon: String,
+        depth: u8,
+    }
+
+    pub struct DirWatcherImp {
+        fd: i32,
+        max_depth: u8,
+        wd_to_info: BTreeMap<i32, WatchEntry>,
+        canon_to_wd: BTreeMap<String, i32>,
+    }
+
+    impl Drop for DirWatcherImp {
+        fn drop(&mut self) {
+            if self.fd >= 0 {
+                unsafe { close(self.fd) };
+                self.fd = -1;
+            }
+        }
+    }
+
+    fn list_subdirs_fast(dir: &str) -> Vec<(String, String)> {
+        let Some(dirp) = with_cstr(dir, |p| unsafe { opendir(p) }) else {
+            return Vec::new();
+        };
+        if dirp.is_null() {
+            return Vec::new();
+        }
+        let _guard = DirGuard(dirp);
+        let mut out = Vec::new();
+        loop {
+            let ent = unsafe { readdir64(dirp) };
+            if ent.is_null() {
+                break;
+            }
+            let d_type = unsafe { *ent.add(18) };
+            if d_type != DT_DIR && d_type != DT_UNKNOWN && d_type != DT_LNK {
+                continue;
+            }
+            let name_ptr = unsafe { ent.add(19) };
+            let mut len = 0usize;
+            while len < 4096 && unsafe { *name_ptr.add(len) } != 0 {
+                len += 1;
+            }
+            let name_bytes = unsafe { core::slice::from_raw_parts(name_ptr, len) };
+            if name_bytes == b"." || name_bytes == b".." || name_bytes.is_empty() {
+                continue;
+            }
+            let Ok(name) = core::str::from_utf8(name_bytes) else {
+                continue;
+            };
+            if cx_core::mod_manifest::is_ignored_dir_name(name) {
+                continue;
+            }
+            let full = cx_core::workshop::join_path(dir, name, false);
+            if d_type == DT_DIR || is_dir(&full) {
+                out.push((String::from(name), full));
+            }
+        }
+        out
+    }
+
+    impl DirWatcherImp {
+        pub fn new() -> Option<Self> {
+            let fd = unsafe { inotify_init1(IN_NONBLOCK | IN_CLOEXEC) };
+            if fd < 0 {
+                return None;
+            }
+            Some(Self {
+                fd,
+                max_depth: 16,
+                wd_to_info: BTreeMap::new(),
+                canon_to_wd: BTreeMap::new(),
+            })
+        }
+
+        pub fn backend_name(&self) -> &'static str {
+            "inotify"
+        }
+
+        fn ensure_watch(&mut self, dir: &str, canon: &str, depth: u8) {
+            if let Some(&wd) = self.canon_to_wd.get(canon) {
+                if let Some(ent) = self.wd_to_info.get_mut(&wd) {
+                    ent.dir = String::from(dir);
+                    ent.depth = depth;
+                }
+                return;
+            }
+            let Some(wd) = with_cstr(dir, |p| unsafe { inotify_add_watch(self.fd, p, IN_WATCH_MASK) }) else {
+                return;
+            };
+            if wd < 0 {
+                return;
+            }
+            if let Some(old) = self.wd_to_info.insert(
+                wd,
+                WatchEntry {
+                    dir: String::from(dir),
+                    canon: String::from(canon),
+                    depth,
+                },
+            ) && old.canon != canon
+            {
+                self.canon_to_wd.remove(&old.canon);
+            }
+            self.canon_to_wd.insert(String::from(canon), wd);
+        }
+
+        fn add_recursive(
+            &mut self,
+            dir: &str,
+            depth: u8,
+            max_depth: u8,
+            seen_canons: &mut BTreeSet<String>,
+        ) {
+            if depth > max_depth || !is_dir(dir) {
+                return;
+            }
+            let canon = canonicalize_dir(dir);
+            if !seen_canons.insert(canon.clone()) {
+                return;
+            }
+            self.ensure_watch(dir, &canon, depth);
+            if depth >= max_depth {
+                return;
+            }
+            for (_name, sub) in list_subdirs_fast(dir) {
+                self.add_recursive(&sub, depth + 1, max_depth, seen_canons);
+            }
+        }
+
+        pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
+            self.max_depth = max_depth;
+            let mut seen = BTreeSet::new();
+            for root in roots {
+                if is_dir(root) {
+                    self.add_recursive(root, 0, max_depth, &mut seen);
+                }
+            }
+            let stale: Vec<i32> = self
+                .wd_to_info
+                .iter()
+                .filter(|(_, ent)| !seen.contains(&ent.canon))
+                .map(|(&wd, _)| wd)
+                .collect();
+            for wd in stale {
+                if let Some(ent) = self.wd_to_info.remove(&wd) {
+                    self.canon_to_wd.remove(&ent.canon);
+                }
+                unsafe { inotify_rm_watch(self.fd, wd) };
+            }
+        }
+
+        pub fn wait_events(&mut self, timeout_ms: i32, out: &mut Vec<WatchEvent>) -> bool {
+            let start_len = out.len();
+            let mut pfd = PollFd {
+                fd: self.fd,
+                events: POLLIN,
+                revents: 0,
+            };
+            let prc = loop {
+                let r = unsafe { poll(&mut pfd, 1, timeout_ms.max(0)) };
+                if r < 0 && unsafe { *__errno_location() } == EINTR {
+                    continue;
+                }
+                break r;
+            };
+            if prc <= 0 || (pfd.revents & POLLIN) == 0 {
+                return false;
+            }
+
+            let mut buf = [0u8; 16384];
+            loop {
+                let n = unsafe { read(self.fd, buf.as_mut_ptr(), buf.len()) };
+                if n < 0 {
+                    let err = unsafe { *__errno_location() };
+                    if err == EINTR {
+                        continue;
+                    }
+                    let _ = err;
+                    break;
+                }
+                if n == 0 {
+                    break;
+                }
+                let bytes = &buf[..n as usize];
+                let mut pos = 0usize;
+                while pos + 16 <= bytes.len() {
+                    let wd = i32::from_ne_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
+                    let mask = u32::from_ne_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]]);
+                    let name_len = u32::from_ne_bytes([bytes[pos + 12], bytes[pos + 13], bytes[pos + 14], bytes[pos + 15]]) as usize;
+                    let step = 16usize.saturating_add(name_len);
+                    if pos + step > bytes.len() {
+                        break;
+                    }
+                    let name = if name_len > 0 {
+                        let raw = &bytes[pos + 16..pos + step];
+                        let nul = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                        core::str::from_utf8(&raw[..nul]).unwrap_or("")
+                    } else {
+                        ""
+                    };
+                    pos += step;
+
+                    if (mask & IN_Q_OVERFLOW) != 0 {
+                        out.push(WatchEvent {
+                            dir: String::new(),
+                            name: String::new(),
+                            is_dir: true,
+                            kind: WatchEventKind::Overflow,
+                        });
+                        continue;
+                    }
+                    if (mask & IN_IGNORED) != 0 {
+                        if let Some(ent) = self.wd_to_info.remove(&wd) {
+                            self.canon_to_wd.remove(&ent.canon);
+                        }
+                        continue;
+                    }
+
+                    let (dir, depth) = match self.wd_to_info.get(&wd) {
+                        Some(ent) => (ent.dir.clone(), ent.depth),
+                        None => continue,
+                    };
+
+                    if (mask & (IN_DELETE_SELF | IN_MOVE_SELF)) != 0 {
+                        out.push(WatchEvent {
+                            dir,
+                            name: String::new(),
+                            is_dir: true,
+                            kind: WatchEventKind::DirStructureChanged,
+                        });
+                        continue;
+                    }
+
+                    let is_dir_ev = (mask & IN_ISDIR) != 0;
+                    if is_dir_ev {
+                        if !name.is_empty() && !cx_core::mod_manifest::is_ignored_dir_name(name) {
+                            if (mask & (IN_CREATE | IN_MOVED_TO)) != 0 {
+                                if depth < self.max_depth {
+                                    let sub = cx_core::workshop::join_path(&dir, name, false);
+                                    let mut seen = BTreeSet::new();
+                                    self.add_recursive(&sub, depth + 1, self.max_depth, &mut seen);
+                                }
+                                out.push(WatchEvent {
+                                    dir,
+                                    name: String::from(name),
+                                    is_dir: true,
+                                    kind: WatchEventKind::DirStructureChanged,
+                                });
+                            } else if (mask & (IN_DELETE | IN_MOVED_FROM)) != 0 {
+                                out.push(WatchEvent {
+                                    dir,
+                                    name: String::from(name),
+                                    is_dir: true,
+                                    kind: WatchEventKind::DirStructureChanged,
+                                });
+                            }
+                        }
+                        continue;
+                    }
+
+                    if name.is_empty() {
+                        continue;
+                    }
+                    if (mask & (IN_DELETE | IN_MOVED_FROM)) != 0 {
+                        out.push(WatchEvent {
+                            dir,
+                            name: String::from(name),
+                            is_dir: false,
+                            kind: WatchEventKind::Removed,
+                        });
+                    } else if (mask & (IN_CLOSE_WRITE | IN_MODIFY | IN_ATTRIB | IN_CREATE | IN_MOVED_TO)) != 0 {
+                        out.push(WatchEvent {
+                            dir,
+                            name: String::from(name),
+                            is_dir: false,
+                            kind: WatchEventKind::Changed,
+                        });
+                    }
+                }
+            }
+            out.len() > start_len
+        }
+    }
+}
+
+#[cfg(all(target_os = "windows", not(miri)))]
+mod imp {
+    use super::*;
+    use alloc::collections::BTreeSet;
+    use alloc::format;
+    use alloc::vec;
+
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_TIMEOUT: u32 = 258;
+    const MAXIMUM_WAIT_OBJECTS: usize = 64;
+    const FILE_NOTIFY_CHANGE_FILE_NAME: u32 = 0x0000_0001;
+    const FILE_NOTIFY_CHANGE_DIR_NAME: u32 = 0x0000_0002;
+    const FILE_NOTIFY_CHANGE_SIZE: u32 = 0x0000_0008;
+    const FILE_NOTIFY_CHANGE_LAST_WRITE: u32 = 0x0000_0010;
+    const FILE_NOTIFY_CHANGE_CREATION: u32 = 0x0000_0040;
+    const WIN_WATCH_MASK: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
+        | FILE_NOTIFY_CHANGE_DIR_NAME
+        | FILE_NOTIFY_CHANGE_SIZE
+        | FILE_NOTIFY_CHANGE_LAST_WRITE
+        | FILE_NOTIFY_CHANGE_CREATION;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    const FILE_SHARE_DELETE: u32 = 4;
+    const FILE_BEGIN: u32 = 0;
+    const OPEN_EXISTING: u32 = 3;
+    const CREATE_ALWAYS: u32 = 2;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
+    const MOVEFILE_REPLACE_EXISTING: u32 = 1;
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const WIN_FILETIME_TO_UNIX_TICKS: u64 = 116_444_736_000_000_000;
+
+    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
+    const KEY_READ: u32 = 0x20019;
+    const KEY_WOW64_32KEY: u32 = 0x0200;
+    const REG_SZ: u32 = 1;
+    const REG_EXPAND_SZ: u32 = 2;
+
+    #[repr(C)]
+    struct Win32FindDataW {
+        raw: [u8; 592],
+    }
+
+    impl Win32FindDataW {
+        fn zeroed() -> Self {
+            Self { raw: [0u8; 592] }
+        }
+
+        fn attrs(&self) -> u32 {
+            u32::from_le_bytes([self.raw[0], self.raw[1], self.raw[2], self.raw[3]])
+        }
+
+        fn size(&self) -> u64 {
+            let hi = u32::from_le_bytes([self.raw[28], self.raw[29], self.raw[30], self.raw[31]]);
+            let lo = u32::from_le_bytes([self.raw[32], self.raw[33], self.raw[34], self.raw[35]]);
+            ((hi as u64) << 32) | (lo as u64)
+        }
+
+        fn mtime_ns(&self) -> i64 {
+            let lo = u32::from_le_bytes([self.raw[20], self.raw[21], self.raw[22], self.raw[23]]);
+            let hi = u32::from_le_bytes([self.raw[24], self.raw[25], self.raw[26], self.raw[27]]);
+            filetime_to_unix_ns(lo, hi)
+        }
+
+        fn file_name(&self) -> String {
+            let mut wchars = [0u16; 260];
+            let mut n = 0usize;
+            while n < 260 {
+                let off = 44 + n * 2;
+                let u = u16::from_le_bytes([self.raw[off], self.raw[off + 1]]);
+                if u == 0 {
+                    break;
+                }
+                wchars[n] = u;
+                n += 1;
+            }
+            String::from_utf16_lossy(&wchars[..n])
+        }
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            lp_file_name: *const u16,
+            dw_desired_access: u32,
+            dw_share_mode: u32,
+            lp_security_attributes: *mut core::ffi::c_void,
+            dw_creation_disposition: u32,
+            dw_flags_and_attributes: u32,
+            h_template_file: isize,
+        ) -> isize;
+        fn ReadFile(
+            h_file: isize,
+            lp_buffer: *mut u8,
+            n_number_of_bytes_to_read: u32,
+            lp_number_of_bytes_read: *mut u32,
+            lp_overlapped: *mut core::ffi::c_void,
+        ) -> i32;
+        fn WriteFile(
+            h_file: isize,
+            lp_buffer: *const u8,
+            n_number_of_bytes_to_write: u32,
+            lp_number_of_bytes_written: *mut u32,
+            lp_overlapped: *mut core::ffi::c_void,
+        ) -> i32;
+        fn SetFilePointerEx(
+            h_file: isize,
+            li_distance_to_move: i64,
+            lp_new_file_pointer: *mut i64,
+            dw_move_method: u32,
+        ) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+        fn DeleteFileW(lp_file_name: *const u16) -> i32;
+        fn CreateDirectoryW(lp_path_name: *const u16, lp_security_attributes: *mut core::ffi::c_void) -> i32;
+        fn MoveFileExW(
+            lp_existing_file_name: *const u16,
+            lp_new_file_name: *const u16,
+            dw_flags: u32,
+        ) -> i32;
+        fn FindFirstFileW(lp_file_name: *const u16, lp_find_file_data: *mut Win32FindDataW)
+        -> isize;
+        fn FindNextFileW(h_find_file: isize, lp_find_file_data: *mut Win32FindDataW) -> i32;
+        fn FindClose(h_find_file: isize) -> i32;
+        fn GetFileAttributesW(lp_file_name: *const u16) -> u32;
+        fn GetFileAttributesExW(
+            lp_file_name: *const u16,
+            f_info_level_id: u32,
+            lp_file_information: *mut u8,
+        ) -> i32;
+        fn GetLastError() -> u32;
+        fn GetFullPathNameW(
+            lp_file_name: *const u16,
+            n_buffer_length: u32,
+            lp_buffer: *mut u16,
+            lp_file_part: *mut *mut u16,
+        ) -> u32;
+        fn GetModuleFileNameW(h_module: isize, lp_filename: *mut u16, n_size: u32) -> u32;
+        fn GetEnvironmentVariableW(lp_name: *const u16, lp_buffer: *mut u16, n_size: u32) -> u32;
+        fn GetShortPathNameW(
+            lpsz_long_path: *const u16,
+            lpsz_short_path: *mut u16,
+            cch_buffer: u32,
+        ) -> u32;
+        fn FindFirstChangeNotificationW(
+            lp_path_name: *const u16,
+            b_watch_subtree: i32,
+            dw_notify_filter: u32,
+        ) -> isize;
+        fn FindNextChangeNotification(h_change_handle: isize) -> i32;
+        fn FindCloseChangeNotification(h_change_handle: isize) -> i32;
+        fn WaitForMultipleObjects(
+            n_count: u32,
+            lp_handles: *const isize,
+            b_wait_all: i32,
+            dw_milliseconds: u32,
+        ) -> u32;
+        fn Sleep(dw_milliseconds: u32);
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegOpenKeyExW(
+            h_key: isize,
+            lp_sub_key: *const u16,
+            ul_options: u32,
+            sam_desired: u32,
+            phk_result: *mut isize,
+        ) -> i32;
+        fn RegQueryValueExW(
+            h_key: isize,
+            lp_value_name: *const u16,
+            lp_reserved: *mut u32,
+            lp_type: *mut u32,
+            lp_data: *mut u8,
+            lpcb_data: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(h_key: isize) -> i32;
+    }
+
+    struct HandleGuard(isize);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 && self.0 != INVALID_HANDLE_VALUE {
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    struct FindGuard(isize);
+    impl Drop for FindGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 && self.0 != INVALID_HANDLE_VALUE {
+                unsafe { FindClose(self.0) };
+            }
+        }
+    }
+
+    struct RegGuard(isize);
+    impl Drop for RegGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe { RegCloseKey(self.0) };
+            }
+        }
+    }
+
+    fn to_wide_nul(s: &str) -> Vec<u16> {
+        let mut out: Vec<u16> = s.encode_utf16().collect();
+        out.push(0);
+        out
+    }
+
+    fn to_wide_long_nul(s: &str) -> Vec<u16> {
+        let norm = cx_core::workshop::normalize_path(s, true);
+        let mut out: Vec<u16> = norm.encode_utf16().collect();
+        if out.len() > 240
+            && !norm.starts_with("\\\\?\\")
+            && norm.as_bytes().get(1) == Some(&b':')
+        {
+            let mut prefixed: Vec<u16> = "\\\\?\\".encode_utf16().collect();
+            prefixed.extend_from_slice(&out);
+            prefixed.push(0);
+            return prefixed;
+        }
+        out.push(0);
+        out
+    }
+
+    fn filetime_to_unix_ns(lo: u32, hi: u32) -> i64 {
+        let ticks = ((hi as u64) << 32) | (lo as u64);
+        if ticks <= WIN_FILETIME_TO_UNIX_TICKS {
+            0
+        } else {
+            ticks
+                .saturating_sub(WIN_FILETIME_TO_UNIX_TICKS)
+                .saturating_mul(100)
+                .min(i64::MAX as u64) as i64
+        }
+    }
+
+    pub fn read_file_bytes(path: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        read_file_range(path, 0, max_bytes)
+    }
+
+    pub fn read_file_range(path: &str, offset: u64, max_bytes: usize) -> Option<Vec<u8>> {
+        let wide = to_wide_long_nul(path);
+        let h = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                core::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            )
+        };
+        if h == INVALID_HANDLE_VALUE || h == 0 {
+            return None;
+        }
+        let _guard = HandleGuard(h);
+        if offset > 0 {
+            let off_i64 = i64::try_from(offset).ok()?;
+            if unsafe { SetFilePointerEx(h, off_i64, core::ptr::null_mut(), FILE_BEGIN) } == 0 {
+                return None;
+            }
+        }
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 8192];
+        while out.len() < max_bytes {
+            let want = (max_bytes - out.len()).min(chunk.len()) as u32;
+            let mut got = 0u32;
+            let ok = unsafe {
+                ReadFile(
+                    h,
+                    chunk.as_mut_ptr(),
+                    want,
+                    &mut got,
+                    core::ptr::null_mut(),
+                )
+            };
+            if ok == 0 || got == 0 {
+                break;
+            }
+            out.extend_from_slice(&chunk[..got as usize]);
+        }
+        Some(out)
+    }
+
+    pub fn file_mtime_ns(path: &str) -> Option<i64> {
+        let wide = to_wide_long_nul(path);
+        let mut raw = [0u8; 36];
+        let ok = unsafe { GetFileAttributesExW(wide.as_ptr(), 0, raw.as_mut_ptr()) };
+        if ok == 0 {
+            return None;
+        }
+        let lo = u32::from_le_bytes([raw[20], raw[21], raw[22], raw[23]]);
+        let hi = u32::from_le_bytes([raw[24], raw[25], raw[26], raw[27]]);
+        Some(filetime_to_unix_ns(lo, hi))
+    }
+
+    pub fn create_dir_all(path: &str) -> bool {
+        let norm = cx_core::workshop::normalize_path(path, true);
+        let trimmed = norm.trim_end_matches(['\\', '/']);
+        if trimmed.is_empty() {
+            return false;
+        }
+        let b = trimmed.as_bytes();
+        // Skip drive letter prefix "C:" if present.
+        let mut idx = if b.len() >= 2 && b[1] == b':' { 2 } else { 0 };
+        while idx <= b.len() {
+            if idx == b.len() || b[idx] == b'\\' || b[idx] == b'/' {
+                let prefix = &trimmed[..idx];
+                if !prefix.is_empty() && !prefix.ends_with(':') && !is_dir(prefix) {
+                    let wide = to_wide_long_nul(prefix);
+                    let ok = unsafe { CreateDirectoryW(wide.as_ptr(), core::ptr::null_mut()) };
+                    if ok == 0 && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS && !is_dir(prefix) {
+                        return false;
+                    }
+                }
+            }
+            idx += 1;
+        }
+        is_dir(trimmed)
+    }
+
+    pub fn write_file_atomic(path: &str, data: &[u8]) -> bool {
+        let tmp = format!("{path}.tmp");
+        let wide_tmp = to_wide_long_nul(&tmp);
+        let h = unsafe {
+            CreateFileW(
+                wide_tmp.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                core::ptr::null_mut(),
+                CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            )
+        };
+        if h == INVALID_HANDLE_VALUE || h == 0 {
+            return false;
+        }
+        let mut ok = true;
+        {
+            let _guard = HandleGuard(h);
+            let mut off = 0usize;
+            while off < data.len() {
+                let want = (data.len() - off).min(u32::MAX as usize) as u32;
+                let mut written = 0u32;
+                let res = unsafe {
+                    WriteFile(
+                        h,
+                        data[off..].as_ptr(),
+                        want,
+                        &mut written,
+                        core::ptr::null_mut(),
+                    )
+                };
+                if res == 0 || written == 0 {
+                    ok = false;
+                    break;
+                }
+                off += written as usize;
+            }
+        }
+        if !ok {
+            unsafe { DeleteFileW(wide_tmp.as_ptr()) };
+            return false;
+        }
+        let wide_dst = to_wide_long_nul(path);
+        let moved = unsafe {
+            MoveFileExW(
+                wide_tmp.as_ptr(),
+                wide_dst.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING,
+            )
+        };
+        if moved == 0 {
+            unsafe { DeleteFileW(wide_tmp.as_ptr()) };
+            return false;
+        }
+        true
+    }
+
+    pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
+        let pattern = cx_core::workshop::join_path(path, "*", true);
+        let wide = to_wide_long_nul(&pattern);
+        let mut data = Win32FindDataW::zeroed();
+        let h = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
+        if h == INVALID_HANDLE_VALUE || h == 0 {
+            return None;
+        }
+        let _guard = FindGuard(h);
+        let mut out = Vec::new();
+        loop {
+            let name = data.file_name();
+            if name != "." && name != ".." && !name.is_empty() {
+                let attrs = data.attrs();
+                let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                let is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                let size = if is_dir { 0 } else { data.size() };
+                let mtime_ns = data.mtime_ns();
+                out.push(DirEntry {
+                    name,
+                    is_dir,
+                    is_symlink,
+                    size,
+                    mtime_ns,
+                });
+            }
+            if unsafe { FindNextFileW(h, &mut data) } == 0 {
+                break;
+            }
+        }
+        Some(out)
+    }
+
+    pub fn path_exists(path: &str) -> bool {
+        let wide = to_wide_long_nul(path);
+        unsafe { GetFileAttributesW(wide.as_ptr()) != INVALID_FILE_ATTRIBUTES }
+    }
+
+    pub fn is_dir(path: &str) -> bool {
+        let wide = to_wide_long_nul(path);
+        let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
+        attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0
+    }
+
+    pub fn canonicalize_dir(path: &str) -> String {
+        let wide = to_wide_nul(&cx_core::workshop::normalize_path(path, true));
+        let mut buf = vec![0u16; 4096];
+        let n = unsafe {
+            GetFullPathNameW(
+                wide.as_ptr(),
+                buf.len() as u32,
+                buf.as_mut_ptr(),
+                core::ptr::null_mut(),
+            )
+        };
+        if n > 0 && (n as usize) < buf.len() {
+            let s = String::from_utf16_lossy(&buf[..n as usize]);
+            return cx_core::workshop::normalize_path(&s, true);
+        }
+        cx_core::workshop::normalize_path(path, true)
+    }
+
+    pub fn current_exe_dir() -> Option<String> {
+        let mut buf = vec![0u16; 4096];
+        let n = unsafe { GetModuleFileNameW(0, buf.as_mut_ptr(), buf.len() as u32) };
+        if n == 0 || (n as usize) >= buf.len() {
+            return None;
+        }
+        let exe = String::from_utf16_lossy(&buf[..n as usize]);
+        cx_core::workshop::parent_dir(&exe, true)
+    }
+
+    pub fn get_env(name: &str) -> Option<String> {
+        let wname = to_wide_nul(name);
+        let mut buf = vec![0u16; 2048];
+        let n = unsafe { GetEnvironmentVariableW(wname.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        if n == 0 {
+            return None;
+        }
+        if (n as usize) >= buf.len() {
+            buf = vec![0u16; (n as usize) + 1];
+            let n2 = unsafe {
+                GetEnvironmentVariableW(wname.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
+            };
+            if n2 == 0 || (n2 as usize) >= buf.len() {
+                return None;
+            }
+            return Some(String::from_utf16_lossy(&buf[..n2 as usize]));
+        }
+        Some(String::from_utf16_lossy(&buf[..n as usize]))
+    }
+
+    fn reg_read_sz(root: isize, subkey: &str, value_name: &str, wow32: bool) -> Option<String> {
+        let wk = to_wide_nul(subkey);
+        let wv = to_wide_nul(value_name);
+        let mut hkey = 0isize;
+        let sam = KEY_READ | if wow32 { KEY_WOW64_32KEY } else { 0 };
+        if unsafe { RegOpenKeyExW(root, wk.as_ptr(), 0, sam, &mut hkey) } != 0 || hkey == 0 {
+            return None;
+        }
+        let _guard = RegGuard(hkey);
+        let mut reg_type = 0u32;
+        let mut bytes_len = 4096u32;
+        let mut buf = vec![0u8; bytes_len as usize];
+        let rc = unsafe {
+            RegQueryValueExW(
+                hkey,
+                wv.as_ptr(),
+                core::ptr::null_mut(),
+                &mut reg_type,
+                buf.as_mut_ptr(),
+                &mut bytes_len,
+            )
+        };
+        if rc != 0 || (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ) || bytes_len < 2 {
+            return None;
+        }
+        let count = (bytes_len as usize) / 2;
+        let mut wchars = Vec::with_capacity(count);
+        for i in 0..count {
+            let u = u16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]);
+            if u == 0 {
+                break;
+            }
+            wchars.push(u);
+        }
+        if wchars.is_empty() {
+            None
+        } else {
+            Some(cx_core::workshop::normalize_path(
+                &String::from_utf16_lossy(&wchars),
+                true,
+            ))
+        }
+    }
+
+    pub fn windows_steam_registry_paths() -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(p) = reg_read_sz(HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath", false) {
+            out.push(p);
+        }
+        if let Some(p) = reg_read_sz(
+            HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\WOW6432Node\\Valve\\Steam",
+            "InstallPath",
+            false,
+        ) {
+            out.push(p);
+        }
+        if let Some(p) = reg_read_sz(
+            HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Valve\\Steam",
+            "InstallPath",
+            true,
+        ) {
+            out.push(p);
+        }
+        out
+    }
+
+    pub fn engine_fs_path(path: &str) -> String {
+        let norm = cx_core::workshop::normalize_path(path, true);
+        if norm.is_ascii() {
+            return norm;
+        }
+        let wide = to_wide_nul(&norm);
+        let mut short = vec![0u16; 1024];
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
+        if n > 0 && (n as usize) < short.len() {
+            return String::from_utf16_lossy(&short[..n as usize]);
+        }
+        norm
+    }
+
+    struct WinWatchEntry {
+        handle: isize,
+        dir: String,
+        canon: String,
+    }
+
+    pub struct DirWatcherImp {
+        entries: Vec<WinWatchEntry>,
+        max_depth: u8,
+    }
+
+    impl Drop for DirWatcherImp {
+        fn drop(&mut self) {
+            for ent in self.entries.drain(..) {
+                if ent.handle != 0 && ent.handle != INVALID_HANDLE_VALUE {
+                    unsafe { FindCloseChangeNotification(ent.handle) };
+                }
+            }
+        }
+    }
+
+    fn scan_win_symlinks(
+        dir: &str,
+        depth: u8,
+        max_depth: u8,
+        seen_canons: &mut BTreeSet<String>,
+        out: &mut Vec<(String, String)>,
+    ) {
+        if depth >= max_depth.min(6) || out.len() >= MAXIMUM_WAIT_OBJECTS {
+            return;
+        }
+        let Some(entries) = read_dir(dir) else {
+            return;
+        };
+        for ent in entries {
+            if !ent.is_dir || cx_core::mod_manifest::is_ignored_dir_name(&ent.name) {
+                continue;
+            }
+            if out.len() >= MAXIMUM_WAIT_OBJECTS {
+                break;
+            }
+            let sub = cx_core::workshop::join_path(dir, &ent.name, true);
+            if ent.is_symlink {
+                let canon = canonicalize_dir(&sub);
+                if seen_canons.insert(canon.clone()) {
+                    out.push((sub.clone(), canon));
+                    scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out);
+                }
+            } else {
+                scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out);
+            }
+        }
+    }
+
+    impl DirWatcherImp {
+        pub fn new() -> Option<Self> {
+            Some(Self {
+                entries: Vec::new(),
+                max_depth: 16,
+            })
+        }
+
+        pub fn backend_name(&self) -> &'static str {
+            "FindFirstChangeNotificationW"
+        }
+
+        pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
+            self.max_depth = max_depth;
+            let mut seen_canons = BTreeSet::new();
+            let mut desired = Vec::new();
+            for root in roots {
+                if desired.len() >= MAXIMUM_WAIT_OBJECTS || !is_dir(root) {
+                    continue;
+                }
+                let canon = canonicalize_dir(root);
+                if seen_canons.insert(canon.clone()) {
+                    desired.push((root.clone(), canon));
+                    scan_win_symlinks(root, 0, max_depth, &mut seen_canons, &mut desired);
+                }
+            }
+
+            let desired_set: BTreeSet<String> = desired.iter().map(|(_, c)| c.clone()).collect();
+            let mut i = self.entries.len();
+            while i > 0 {
+                i -= 1;
+                if !desired_set.contains(&self.entries[i].canon) {
+                    let removed = self.entries.remove(i);
+                    if removed.handle != 0 && removed.handle != INVALID_HANDLE_VALUE {
+                        unsafe { FindCloseChangeNotification(removed.handle) };
+                    }
+                }
+            }
+
+            for (dir, canon) in desired {
+                if let Some(ent) = self.entries.iter_mut().find(|e| e.canon == canon) {
+                    ent.dir = dir;
+                    continue;
+                }
+                if self.entries.len() >= MAXIMUM_WAIT_OBJECTS {
+                    break;
+                }
+                let wide = to_wide_long_nul(&dir);
+                let handle = unsafe { FindFirstChangeNotificationW(wide.as_ptr(), 1, WIN_WATCH_MASK) };
+                if handle != 0 && handle != INVALID_HANDLE_VALUE {
+                    self.entries.push(WinWatchEntry { handle, dir, canon });
+                }
+            }
+        }
+
+        pub fn wait_events(&mut self, timeout_ms: i32, out: &mut Vec<WatchEvent>) -> bool {
+            if self.entries.is_empty() {
+                unsafe { Sleep(timeout_ms.clamp(0, 500) as u32) };
+                return false;
+            }
+            let handles: Vec<isize> = self.entries.iter().map(|e| e.handle).collect();
+            let rc = unsafe {
+                WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, timeout_ms.max(0) as u32)
+            };
+            if rc == WAIT_TIMEOUT {
+                return false;
+            }
+            if rc < WAIT_OBJECT_0 || rc >= WAIT_OBJECT_0 + handles.len() as u32 {
+                unsafe { Sleep(50) };
+                return false;
+            }
+
+            let first_idx = (rc - WAIT_OBJECT_0) as usize;
+            let mut signaled = false;
+            let mut dead = Vec::new();
+            for (idx, &h) in handles.iter().enumerate() {
+                let hit = idx == first_idx
+                    || unsafe { WaitForMultipleObjects(1, &h, 0, 0) } == WAIT_OBJECT_0;
+                if !hit {
+                    continue;
+                }
+                signaled = true;
+                out.push(WatchEvent {
+                    dir: self.entries[idx].dir.clone(),
+                    name: String::new(),
+                    is_dir: true,
+                    kind: WatchEventKind::Overflow,
+                });
+                if unsafe { FindNextChangeNotification(h) } == 0 {
+                    dead.push(idx);
+                    out.push(WatchEvent {
+                        dir: self.entries[idx].dir.clone(),
+                        name: String::new(),
+                        is_dir: true,
+                        kind: WatchEventKind::DirStructureChanged,
+                    });
+                }
+            }
+            for idx in dead.into_iter().rev() {
+                let removed = self.entries.remove(idx);
+                if removed.handle != 0 && removed.handle != INVALID_HANDLE_VALUE {
+                    unsafe { FindCloseChangeNotification(removed.handle) };
+                }
+            }
+            signaled
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", not(miri)))]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+
+    #[test]
+    fn linux_fs_atomic_write_read_dir_and_env_work() {
+        let base = format!("/tmp/cx-fs-os-test-{}", crate::clock::monotonic_ticks());
+        let sub = format!("{base}/SubDir");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = format!("{base}/Hello.TGA");
+        let data = b"hello workshop\nline2\n";
+        assert!(write_file_atomic(&file, data));
+        assert!(path_exists(&file));
+        assert!(!is_dir(&file));
+        let got = read_file_bytes(&file, 4096).unwrap();
+        assert_eq!(got, data);
+        let sub_range = read_file_range(&file, 6, 8).unwrap();
+        assert_eq!(&sub_range, b"workshop");
+        let eof_range = read_file_range(&file, 15, 64).unwrap();
+        assert_eq!(&eof_range, b"line2\n");
+        assert!(file_mtime_ns(&file).unwrap_or(0) > 0);
+
+        let nested = format!("{base}/a/b/c");
+        assert!(create_dir_all(&nested));
+        assert!(is_dir(&nested));
+        assert!(create_dir_all(&nested));
+
+        let link_dir = format!("{base}/LinkedSub");
+        std::os::unix::fs::symlink(&sub, &link_dir).unwrap();
+
+        let entries = read_dir(&base).unwrap();
+        let f_ent = entries.iter().find(|e| e.name == "Hello.TGA").unwrap();
+        assert!(!f_ent.is_dir);
+        assert_eq!(f_ent.size, data.len() as u64);
+        assert!(f_ent.mtime_ns > 0);
+
+        let d_ent = entries.iter().find(|e| e.name == "SubDir").unwrap();
+        assert!(d_ent.is_dir);
+
+        let l_ent = entries.iter().find(|e| e.name == "LinkedSub").unwrap();
+        assert!(l_ent.is_dir);
+        assert!(l_ent.is_symlink);
+
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(!path_exists(&file));
+
+        assert!(is_dir("/tmp"));
+        let exe_dir = current_exe_dir();
+        assert!(exe_dir.is_some());
+        assert!(is_dir(exe_dir.as_deref().unwrap()));
+        assert!(!canonicalize_dir("/tmp/.").is_empty());
+        assert!(get_env("PATH").is_some());
+    }
+
+    #[test]
+    fn linux_dir_watcher_detects_edits_and_new_subdirs() {
+        let base = format!("/tmp/cx-dir-watch-test-{}", crate::clock::monotonic_ticks());
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        let mut watcher = DirWatcher::new().expect("inotify watcher");
+        assert_eq!(watcher.backend_name(), "inotify");
+        watcher.sync_roots(&[base.clone()], 8);
+
+        let mut evs = Vec::new();
+        let mtr = format!("{base}/hero.mtr");
+        std::fs::write(&mtr, b"renderhint normalandspecmapped\n").unwrap();
+        assert!(watcher.wait_events(250, &mut evs));
+        assert!(
+            evs.iter().any(|e| !e.is_dir && e.name == "hero.mtr" && e.kind == WatchEventKind::Changed),
+            "expected Changed event for hero.mtr, got {evs:?}"
+        );
+
+        evs.clear();
+        std::fs::remove_file(&mtr).unwrap();
+        assert!(watcher.wait_events(250, &mut evs));
+        assert!(
+            evs.iter().any(|e| !e.is_dir && e.name == "hero.mtr" && e.kind == WatchEventKind::Removed),
+            "expected Removed event for hero.mtr, got {evs:?}"
+        );
+
+        evs.clear();
+        let sub = format!("{base}/nested_pack");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(watcher.wait_events(250, &mut evs));
+        assert!(
+            evs.iter().any(|e| e.is_dir && e.name == "nested_pack" && e.kind == WatchEventKind::DirStructureChanged),
+            "expected DirStructureChanged for nested_pack, got {evs:?}"
+        );
+
+        // Creating a file inside the newly created subdir works immediately without re-syncing.
+        evs.clear();
+        let mdl = format!("{sub}/blade.mdl");
+        std::fs::write(&mdl, b"model dummy\n").unwrap();
+        assert!(watcher.wait_events(250, &mut evs));
+        assert!(
+            evs.iter().any(|e| !e.is_dir && e.name == "blade.mdl" && e.kind == WatchEventKind::Changed),
+            "expected Changed for file inside newly created subdir, got {evs:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

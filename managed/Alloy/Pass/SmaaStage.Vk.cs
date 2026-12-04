@@ -22,6 +22,20 @@ internal static unsafe partial class SmaaStage
 
     private static SmaaVkState _vk = new();
 
+    /// <summary>Drop compiled SMAA edge/weight programs on <paramref name="vk"/> while preserving lookup tables and edge/weight targets.</summary>
+    internal static void VkDropPrograms(VkBackend vk)
+    {
+        SmaaVkState s = _vk;
+        if (s.Dev != vk) return;
+        for (int i = 0; i < s.Built.Length; i++)
+        {
+            s.Edge[i]?.Destroy(vk); s.Edge[i] = null;
+            s.Weight[i]?.Destroy(vk); s.Weight[i] = null;
+            s.Built[i] = false;
+        }
+        s.Failed = false;
+    }
+
     /// <summary>The weights the blend stage reads this frame.</summary>
     internal static ImageId VkWeights => _vk.Weights;
 

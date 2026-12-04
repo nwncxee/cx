@@ -313,7 +313,9 @@ public sealed partial class KnobPanel
             var bRow = sb.Toggle("y", "B row", true, help: "B help.");
             var diag = new KnobGroup("cx-sharediag", "Controls", "Diag", null, null, true, Effect.Live, null, null, "", register: false);
             diag.Toggle("probe", "probe", false, Tier.ChatOnly); diag.Status = () => "counters";
-            check.Expect(Shown(sa) && Shown(sb) && !Shown(diag), "a group with rows is shown; a ChatOnly-and-Status group is not");
+            var own = new KnobGroup("cx-shareown", "Controls", "Own", "Own", "Own surface.", true, Effect.Live, null, null, "", register: false) { OwnSurface = true };
+            own.Toggle("row", "Own row", true, help: "Shown on own surface.");
+            check.Expect(Shown(sa) && Shown(sb) && !Shown(diag) && !Shown(own), "a group with rows is shown; ChatOnly-and-Status and OwnSurface groups are not");
             p._subs = new[] { new SubMenu(sa, sb) }; p.SelectSub(0); p.LayoutRows();
             check.Expect(Count(RowKind.Heading) == 2 && p.Rows[0].Kind == RowKind.Heading && p.Rows[0].Text == "Alpha", "a shared submenu heads each group with its title");
             check.Expect(!p.Rows.Exists(r => r.Kind == RowKind.Knob && ReferenceEquals(r.K, sb.Master)) && !p.Greyed(R(aRow)) && p.Greyed(R(bRow)), "B's chat-only master is no row; off, it greys B's rows only");

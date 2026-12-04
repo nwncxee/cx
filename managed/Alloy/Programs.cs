@@ -24,6 +24,10 @@ internal static unsafe class Programs
         /// <summary>Override regions keep their stub: a content copy spliced into one made a program fail to compile,
         /// so every program built for the rest of this module draws Alloy's own in its place.</summary>
         public bool OverrideStub;
+
+        /// <summary>Dev hot-reload modified a <c>.shd</c> file: rebuild Vulkan scene/content/post programs inside the next
+        /// frame's record bracket.</summary>
+        public volatile bool ShaderReloadWanted;
     }
 
     /// <summary>The program build's one lifetime owner.</summary>
@@ -34,7 +38,8 @@ internal static unsafe class Programs
     /// flag. The fullbright and depth programs splice nothing and stay.</summary>
     internal static void DropSpliced()
     {
-        State = new ProgramsState();
+        bool reload = State.ShaderReloadWanted;
+        State = new ProgramsState { ShaderReloadWanted = reload };
         Unseen.Undress();
         // grass splices content too; its stages rebuild from the module now loaded
         // the native stages' images and passes first: the hosts below re-attach their programs to them as they rebuild

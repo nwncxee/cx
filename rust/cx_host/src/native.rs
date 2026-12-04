@@ -185,20 +185,39 @@ pub unsafe fn destroy_exo_string(exo: *mut c_void) {
 /// Scratch allocation size for one heap-allocated `CExoString` shell (`sizeof == 16` + 16 bytes slack).
 pub const EXO_SCRATCH: usize = 32;
 
+/// Initialize a pre-allocated 16-byte `CExoString` shell from raw engine bytes without codepage transcoding.
+///
+/// # Safety
+/// `exo` must be null or point to at least 16 writable bytes.
+pub unsafe fn init_exo_raw_bytes(exo: *mut c_void, raw: &[u8]) {
+    if exo.is_null() {
+        return;
+    }
+    unsafe { core::ptr::write_bytes(exo.cast::<u8>(), 0, 16) };
+    let Some(init) = crate::engine_gen::fns::exo_string_init() else {
+        return;
+    };
+    if raw.is_empty() {
+        let mut empty = [0u8; 1];
+        unsafe { init(exo as usize as isize, empty.as_mut_ptr(), 0) };
+    } else {
+        unsafe { init(exo as usize as isize, raw.as_ptr().cast_mut(), raw.len() as u32) };
+    }
+}
+
+/// Build a heap-allocated `CExoString` shell initialized from raw bytes without codepage transcoding.
+/// Caller owns the returned pointer and must release it with [`free_exo_string`] or [`free_exo_string_shell_only`].
+pub fn new_exo_raw_string(raw: &[u8]) -> *mut c_void {
+    let exo = alloc::boxed::Box::into_raw(alloc::boxed::Box::new([0u8; EXO_SCRATCH])).cast::<c_void>();
+    unsafe { init_exo_raw_bytes(exo, raw) };
+    exo
+}
+
 /// Build a heap-allocated `CExoString` shell initialized via `Encoding::FromUTF8` + `ExoStringInit`.
 /// Caller owns the returned pointer and must release it with [`free_exo_string`] or [`free_exo_string_shell_only`].
 pub fn new_exo_string(utf8: &[u8]) -> *mut c_void {
-    let exo = alloc::boxed::Box::into_raw(alloc::boxed::Box::new([0u8; EXO_SCRATCH])).cast::<c_void>();
-    if let Some(init) = crate::engine_gen::fns::exo_string_init() {
-        let mut bytes = engine_bytes(utf8);
-        if bytes.is_empty() {
-            let mut empty = [0u8; 1];
-            unsafe { init(exo as usize as isize, empty.as_mut_ptr(), 0) };
-        } else {
-            unsafe { init(exo as usize as isize, bytes.as_mut_ptr(), bytes.len() as u32) };
-        }
-    }
-    exo
+    let bytes = engine_bytes(utf8);
+    new_exo_raw_string(&bytes)
 }
 
 /// Destroy an owned `CExoString` via `ExoStringDtor` (when resolved) and free its scratch allocation.
@@ -235,6 +254,11 @@ impl OwnedExoString {
     #[inline]
     pub fn new(utf8: &[u8]) -> Self {
         Self(new_exo_string(utf8))
+    }
+
+    #[inline]
+    pub fn new_raw(raw: &[u8]) -> Self {
+        Self(new_exo_raw_string(raw))
     }
 
     #[inline]

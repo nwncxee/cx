@@ -32,6 +32,22 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkCoverState _vkCover = new();
 
+    /// <summary>Drop compiled Vulkan coverage layer programs and pipelines on <paramref name="vk"/> while preserving MSAA targets.</summary>
+    private static void VkCoverDropPrograms(VkBackend vk)
+    {
+        VkCoverState c = _vkCover;
+        if (c.Dev != vk) return;
+        vk.Destroy(c.SeedPipe); c.SeedPipe = default;
+        vk.Destroy(c.ResolvePipe); c.ResolvePipe = default;
+        vk.Destroy(c.DepthPipe); c.DepthPipe = default;
+        vk.Destroy(c.ReactPipe); c.ReactPipe = default;
+        c.Seed?.Destroy(vk); c.Seed = null;
+        c.Resolve?.Destroy(vk); c.Resolve = null;
+        c.DepthBack?.Destroy(vk); c.DepthBack = null;
+        c.React?.Destroy(vk); c.React = null;
+        c.Tried = false;
+    }
+
     /// <summary>Does the coverage tail wait for the layer this frame? GL's gate -- a tail, no capture, the layer armed --
     /// with the targets made at the render size. False leaves the tail in the cutout pass, cut.</summary>
     private static bool VkCoverArm(VkBackend vk, in Matrix4x4 vp, int* viewport, ExtenderLog log)
@@ -170,7 +186,15 @@ public sealed unsafe partial class AlloyRenderer
                      + "parts draw as cutouts on Vulkan this session");
             return false;
         }
-        if (!c.Col.IsNull && c.W == w && c.H == h && c.Samples == samples) return true;
+        if (!c.Col.IsNull && c.W == w && c.H == h && c.Samples == samples)
+        {
+            if (c.SeedPipe.IsNull)
+            {
+                c.SeedPipe = VkCoverPipe(vk, c.Seed, samples, new DepthState(true, true, CompareOp.Always), ColorMask.None, "vk a2c seed");
+                if (c.SeedPipe.IsNull) { VkCoverRelease(vk, c); c.Seed = null; return false; }
+            }
+            return true;
+        }
         VkCoverRelease(vk, c);
         c.Col = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, samples,
                                              ImageUse.Sampled | ImageUse.ColorTarget, "vk a2c colour", AliasLanes.Wide));

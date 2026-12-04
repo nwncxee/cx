@@ -238,20 +238,42 @@ public sealed unsafe partial class CasterPass
         return false;
     }
 
+    /// <summary>Drop compiled Vulkan caster shader modules and pipelines on <paramref name="vk"/> while preserving depth arrays, cut buffer and vertex layouts.</summary>
+    internal static void VkDropPrograms(VkBackend vk)
+    {
+        CasterVkState s = _vk;
+        if (s.Dev != vk) return;
+        VkCastFree(vk, ref s.Plain);
+        VkCastFree(vk, ref s.Mask);
+        s.Failed = false;
+    }
+
+    private static void VkCastFree(VkBackend vk, ref VkCastProg? p)
+    {
+        if (p == null) return;
+        foreach (PipelineId pipe in p.Pipes.Values) vk.Destroy(pipe);
+        p.Pipes.Clear();
+        vk.Destroy(p.Vs);
+        vk.Destroy(p.Fs);
+        p = null;
+    }
+
     /// <summary>The three plain depth programs, the vertex layouts and the cut blocks, once per device.</summary>
     private static bool VkMakePrograms(VkBackend vk, ExtenderLog log)
     {
         var s = _vk;
         for (int f = 0; f < MeshArena.Formats; f++)
         {
-            s.Layouts[f] = vk.CreateVertexLayout(MeshArena.VkLayout((MeshArena.Fmt)f));
+            if (s.Layouts[f].IsNull)
+                s.Layouts[f] = vk.CreateVertexLayout(MeshArena.VkLayout((MeshArena.Fmt)f));
             if (s.Layouts[f].IsNull) { log.Always($"CasterPass: the Vulkan device REFUSED arena layout {(MeshArena.Fmt)f}"); return false; }
         }
         s.Plain = VkCastBuild(vk, CastLayerVs, CastFs, "caster layered depth", log);
         s.Mask = VkCastBuild(vk, CastLayerMaskVs, CastMaskFs, "caster layered masked depth", log);
         s.CutStride = Math.Max(Math.Max(s.Plain?.Bytes ?? 0, s.Mask?.Bytes ?? 0), 16);
         s.CutStride = (s.CutStride + Math.Max(vk.UniformAlign, 16) - 1) & ~(Math.Max(vk.UniformAlign, 16) - 1);
-        s.Cuts = vk.CreateBuffer(new BufferDesc((long)s.CutStride * CutKinds, BufferUse.Uniform, MemoryKind.Upload, "caster cut blocks"));
+        if (s.Cuts.IsNull)
+            s.Cuts = vk.CreateBuffer(new BufferDesc((long)s.CutStride * CutKinds, BufferUse.Uniform, MemoryKind.Upload, "caster cut blocks"));
         if (s.Plain == null || s.Mask == null || s.Cuts.IsNull)
         {
             log.Always("CasterPass: a Vulkan caster depth program or its cut block was REFUSED (logged above) -- no Alloy "

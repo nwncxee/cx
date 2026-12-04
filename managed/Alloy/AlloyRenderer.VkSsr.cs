@@ -48,6 +48,19 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkSsrState _vkSsr = new();
 
+    /// <summary>Drop all compiled Vulkan SSR programs and pipelines on <paramref name="vk"/> while preserving targets and samplers.</summary>
+    private static void VkSsrDropPrograms(VkBackend vk)
+    {
+        VkSsrState s = _vkSsr;
+        if (s.Dev != vk) return;
+        vk.Destroy(s.HiZ); vk.Destroy(s.Mip);
+        vk.Destroy(s.TracePipe); vk.Destroy(s.ResPipe); vk.Destroy(s.HistPipe);
+        s.HiZ = s.Mip = s.TracePipe = s.ResPipe = s.HistPipe = default;
+        s.Trace?.Destroy(vk); s.Res?.Destroy(vk); s.Hist?.Destroy(vk);
+        s.Trace = s.Res = s.Hist = null;
+        s.Tried = false;
+    }
+
     /// <summary>How the record pair and the stages after it are reached: the colour pass attaches each, and the trace
     /// and resolve sample them.</summary>
     internal const ImageUse SsrAttach = ImageUse.Sampled | ImageUse.ColorTarget;
@@ -238,8 +251,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             s.PInvProj = p.Loc("uInvProj"); s.PPrevVpView = p.Loc("uPrevVpView"); s.PHistOn = p.Loc("uHistOn");
         }, log);
-        s.Point = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
-        s.Trilinear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
+        if (s.Point.IsNull) s.Point = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
+        if (s.Trilinear.IsNull) s.Trilinear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
         if (s.Trace != null) s.TracePipe = VkSsrPipe(vk, s.Trace, Format.Rgba32F, false);
         if (s.Res != null) s.ResPipe = VkSsrPipe(vk, s.Res, Format.Rgba16F, false);
         if (s.Hist != null) s.HistPipe = VkSsrPipe(vk, s.Hist, Format.Rgba16F, true);

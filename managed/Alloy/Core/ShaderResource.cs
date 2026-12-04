@@ -60,10 +60,41 @@ internal static unsafe class ShaderResource
     /// only what <see cref="ShaderBinary.Validate"/> reads off the module itself.</summary>
     internal static bool SpirvArmed => Renderer.Spirv.Boot;
 
+    private sealed class FreshLooseState
+    {
+        public Func<string, ushort, byte[]?>? Read;
+    }
+
+    private static readonly FreshLooseState _fresh = new();
+
+    /// <summary>Self-check seam: when non-null, supplies fresh on-disk bytes for loose shader files without engine handles.</summary>
+    internal static Func<string, ushort, byte[]?>? FreshLooseOverride
+    {
+        get => _fresh.Read;
+        set => _fresh.Read = value;
+    }
+
+    /// <summary>Read loose on-disk bytes directly when <paramref name="resref"/> at <paramref name="resType"/> resolves to a loose
+    /// file in the resource chain, bypassing stale <c>CExoResMan</c> / <c>AurResGet</c> RAM caches.</summary>
+    internal static byte[]? TryReadFreshLoose(string resref, ushort resType)
+    {
+        if (FreshLooseOverride != null) return FreshLooseOverride(resref, resType);
+        if (string.IsNullOrEmpty(resref) || resref.Length > ResRefBytes || !ResLocate.Attach(out _)) return null;
+        ResRef name = ResRef.Of(resref);
+        if (!ResLocate.Find(&name, resType, out IntPtr table, out IntPtr entry)) return null;
+        uint* resId = stackalloc uint[ResLocate.ResIdWords];
+        if (!ResLocate.Locate(table, entry, resId, out TexLoadRead.TexLocation loc, out _, out _, allowResident: true)) return null;
+        if (loc.Kind != TexLoadRead.KindLoose || string.IsNullOrEmpty(loc.Path)) return null;
+        using var h = new TexLoadRead.Handles();
+        return h.Read(loc, out ReadOnlySpan<byte> raw, out _) ? raw.ToArray() : null;
+    }
+
     /// <summary>The raw bytes behind <paramref name="resref"/> at <paramref name="type"/>, or null when nothing supplies
     /// it. Our own resrefs only (a <c>cx*</c> name the engine never loads): see <see cref="Override"/>. Main thread, cold.</summary>
     internal static byte[]? Blob(string resref, ushort type, ExtenderLog? log)
     {
+        byte[]? fresh = TryReadFreshLoose(resref, type);
+        if (fresh != null) return fresh;
         if (_resManSym == IntPtr.Zero || EngineFn.ResManExists == null || EngineFn.ResManGetResObject == null
             || EngineFn.ResManSetResObject == null || EngineFn.ResManDemand == null || EngineFn.ResManRelease == null
             || EngineFn.ResManReleaseObj == null || EngineFn.CResCtor == null || EngineFn.OperatorNew == null

@@ -74,6 +74,98 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Changes of a loose block inside one frame named in the period line, per device.</summary>
     private const int VkLooseChangeNames = 1;
 
+    /// <summary>Latest hot-reload outcome for UI toast notification.</summary>
+    private sealed class VkShaderReloadState
+    {
+        public int Generation, Rebuilt, Kept;
+    }
+
+    private static readonly VkShaderReloadState _vkShaderReload = new();
+
+    /// <summary>Latest live Vulkan shader hot-reload generation and compiled/failed counts.</summary>
+    internal static (int Generation, int Rebuilt, int Kept) ShaderReloadOutcome()
+        => (System.Threading.Volatile.Read(ref _vkShaderReload.Generation), _vkShaderReload.Rebuilt, _vkShaderReload.Kept);
+
+    internal static void RequestShaderReload()
+    {
+        Programs.State.ShaderReloadWanted = true;
+        GuiPassVk.RequestReload();
+    }
+
+    private static void VkProgFree(VkBackend vk, VkProg? p)
+    {
+        if (p == null) return;
+        foreach (PipelineId pipe in p.Pipes.Values) vk.Destroy(pipe);
+        p.Pipes.Clear();
+        vk.Destroy(p.Vs);
+        vk.Destroy(p.Fs);
+        vk.Destroy(p.Ts);
+        vk.Destroy(p.Ms);
+    }
+
+    private static void VkHotReloadShaders(VkBackend vk, ExtenderLog log)
+    {
+        Programs.DropSpliced();
+        Programs.State.ShaderReloadWanted = false;
+        GuiPassVk.DropContentPrograms(vk, log);
+        VkDropSkyHosted(vk);
+        VkDefDropPrograms(vk);
+        VkClusterDropPrograms(vk);
+        VkFogDropPrograms(vk);
+        VkWaterDropPrograms(vk);
+        VkGrassDropPrograms(vk);
+        VkDecalDropPrograms(vk);
+        VkSsrDropPrograms(vk);
+        VkAirDropPrograms(vk);
+        VkWxDropPrograms(vk);
+        VkSkyViewDropPrograms(vk);
+        VkWxsDropPrograms(vk);
+        VkProbeDropPrograms(vk);
+        VkBeamDropPrograms(vk);
+        VkHaloDropPrograms(vk);
+        VkPartDropPrograms(vk);
+        VkHlDropPrograms(vk);
+        VkMvDropPrograms(vk);
+        VkOitDropPrograms(vk);
+        VkGlowDropPrograms(vk);
+        VkGlowResDropPrograms(vk);
+        VkCoverDropPrograms(vk);
+        VkLmDropPrograms(vk);
+        VkIdDropPrograms(vk);
+        CasterPass.VkDropPrograms(vk);
+        CasterPass.ShadowInvalidate();
+        SsaoPassVk.DropPrograms(vk);
+        SmaaStage.VkDropPrograms(vk);
+        PostChainVk.DropPrograms(vk);
+        PostStack.DropAllPrograms(vk);
+        VkColourState s = _vkc;
+        if (s.Dev != vk) return;
+
+        int rebuilt = 0, kept = 0;
+        foreach (VkPrograms.Id id in VkPrograms.All)
+        {
+            VkProg? next = VkBuild(vk, id, log);
+            if (next != null)
+            {
+                VkProgFree(vk, s.Progs[(int)id]);
+                s.Progs[(int)id] = next;
+                rebuilt++;
+            }
+            else
+            {
+                kept++;
+            }
+        }
+        foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
+        s.Content.Clear();
+        s.ContentFailed.Clear();
+        ShaderStages.DumpToLog();
+        _vkShaderReload.Rebuilt = rebuilt;
+        _vkShaderReload.Kept = kept;
+        System.Threading.Interlocked.Increment(ref _vkShaderReload.Generation);
+        log.Always($"AlloyRenderer: hot-reloaded shaders ({rebuilt} rebuilt, {kept} preserved previous on compile error)");
+    }
+
     /// <summary>The colour bracket's resources on one device, replaced whole with the device.</summary>
     private sealed class VkColourState
     {

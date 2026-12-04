@@ -32,6 +32,15 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkGlowResState _vkGlowRes = new();
 
+    /// <summary>Drop the compiled glow history resolve program on <paramref name="vk"/> while preserving history targets.</summary>
+    private static void VkGlowResDropPrograms(VkBackend vk)
+    {
+        VkGlowResState s = _vkGlowRes;
+        if (s.Dev != vk) return;
+        s.Prog?.Destroy(vk); s.Prog = null;
+        s.Tried = false;
+    }
+
     /// <summary>This frame's glow layer <paramref name="glow"/> (<paramref name="w"/> x <paramref name="h"/>, jittered) resolved
     /// into its history, unjittered; <paramref name="reset"/> drops the history, as FSR's own reset does. None when the pass
     /// was refused, so the caller reads the layer raw.</summary>

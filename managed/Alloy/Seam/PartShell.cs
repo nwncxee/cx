@@ -99,6 +99,82 @@ public static unsafe class PartShell
         return shell;
     }
 
+    /// <summary>Snapshot every live Part shell on <paramref name="obj"/> with its current model node name
+    /// so <see cref="Rebind"/> can keep external engine <c>CAurPart*</c> pointers valid across a tree rebuild.</summary>
+    internal static System.Collections.Generic.List<(nint Shell, string NodeName)> Snapshot(DbId obj)
+    {
+        var list = new System.Collections.Generic.List<(nint Shell, string NodeName)>();
+        if (!SceneDb.Objects.Valid(obj)) return list;
+        int first = SceneDb.ObjPartFirst[obj.Index], count = SceneDb.ObjPartCount[obj.Index];
+        for (nint p = SceneDb.ObjSeamPartShells[obj.Index]; p != 0; p = Headroom<Head>.Header(p)->Next)
+        {
+            Head* h = Headroom<Head>.Header(p);
+            int part = h->Part;
+            string nodeName = "";
+            if (part >= first && part < first + count)
+            {
+                Mdl.ModelDef? pm = SceneDb.PartModel[part];
+                int ni = SceneDb.PartNode[part];
+                if (pm != null && (uint)ni < (uint)pm.Nodes.Length) nodeName = pm.Nodes[ni].Name;
+            }
+            list.Add((p, nodeName));
+        }
+        return list;
+    }
+
+    /// <summary>Re-seat saved shells onto matching rebuilt parts of <paramref name="obj"/>, retiring any whose
+    /// node disappeared, and update <paramref name="facadeShell"/>'s root part pointer.</summary>
+    internal static void Rebind(DbId obj, System.Collections.Generic.List<(nint Shell, string NodeName)> saved, nint facadeShell)
+    {
+        if (!SceneDb.Objects.Valid(obj)) return;
+        int o = obj.Index;
+        int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
+        bool hold = SceneDb.ObjSceneKinds[o] != SeamShell.InWorld;
+        nint activeHead = 0;
+        foreach (var (shell, name) in saved)
+        {
+            Head* h = Headroom<Head>.Header(shell);
+            int matched = -1;
+            if (count > 0 && !string.IsNullOrEmpty(name))
+            {
+                for (int k = 0; k < count; k++)
+                {
+                    int pk = first + k;
+                    Mdl.ModelDef? pm = SceneDb.PartModel[pk];
+                    int ni = SceneDb.PartNode[pk];
+                    if (pm != null && (uint)ni < (uint)pm.Nodes.Length
+                        && string.Equals(pm.Nodes[ni].Name, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched = pk;
+                        break;
+                    }
+                }
+            }
+            if (matched >= 0)
+            {
+                h->Part = matched;
+                h->Next = activeHead;
+                activeHead = shell;
+            }
+            else
+            {
+                h->ObjId = 0;
+                h->RetiredAt = SeamShell.FrameNo;
+                _alive--;
+                if (hold) { h->Next = 0; SeamShell.NoteHeld("part shells", ++_held.Count); }
+                else
+                {
+                    h->Next = _pool.Quarantine;
+                    _pool.Quarantine = shell;
+                    _pool.Quarantined++;
+                }
+            }
+        }
+        SceneDb.ObjSeamPartShells[o] = activeHead;
+        if (facadeShell != 0 && count > 0)
+            new Gob(facadeShell).PartTree = new Part(For(obj, first));
+    }
+
     /// <summary>Which part of which object a <c>CAurPart*</c> the game handed back stands for.</summary>
     public static bool Resolve(nint self, out DbId obj, out int part)
     {

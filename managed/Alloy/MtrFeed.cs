@@ -33,6 +33,8 @@ internal static unsafe class MtrFeed
     /// <summary>Name -> the text of a content shader a read material names (<c>customShaderVS</c>/<c>customShaderFS</c>),
     /// null when there is no such file: what <see cref="ContentPrograms.Register"/> tells a stock-shaped pair by.</summary>
     private static readonly Dictionary<string, string?> _shd = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Material name -> normalized (VS, FS) shader pair names recorded when the material was parsed.</summary>
+    private static readonly Dictionary<string, (string Vs, string Fs)> _matShaders = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Queue<string> _want = new();
     private static readonly HashSet<string> _queued = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Names <see cref="Cached"/> answered "not read yet": something was built without the material, so its
@@ -216,10 +218,13 @@ internal static unsafe class MtrFeed
         }
         if (unreadable && keepUnreadable) return false;
         int hint = 0;
+        string matVs = "", matFs = "";
         if (data != null)
         {
             MtrDef m = MtrDef.Parse(data, name);
             hint = m.RenderHint;
+            matVs = m.ShaderVs;
+            matFs = m.ShaderFs;
             _loaded++;
             if (m.ShaderVs.Length > 0 && m.ShaderFs.Length > 0)
             {
@@ -235,6 +240,8 @@ internal static unsafe class MtrFeed
         {
             _hint[name] = hint;
             _bytes[name] = data;
+            if (matVs.Length > 0 || matFs.Length > 0) _matShaders[name] = (matVs, matFs);
+            else _matShaders.Remove(name);
             late = _early.Remove(name) && data != null && !keepUnreadable;
         }
         // A recipe interned before this read took its coverage mode and its declared-water term from a
@@ -274,6 +281,63 @@ internal static unsafe class MtrFeed
         lock (Gate) return _shd.TryGetValue(name, out string? t) ? t : null;
     }
 
+    /// <summary>Drop cached shader text for <paramref name="name"/> (and any <c>cx_</c> native pair, or all when null/empty).</summary>
+    internal static void InvalidateShader(string? name)
+    {
+        lock (Gate)
+        {
+            if (string.IsNullOrEmpty(name)) { _shd.Clear(); return; }
+            _shd.Remove(name);
+            if (name.StartsWith(StageResources.Prefix, StringComparison.OrdinalIgnoreCase))
+                _shd.Remove(name.Substring(StageResources.Prefix.Length));
+            else
+                _shd.Remove(StageResources.Prefix + name);
+        }
+    }
+
+    /// <summary>Collect every known material name currently cached by the feed into <paramref name="dst"/>.</summary>
+    internal static void CollectKnownNames(HashSet<string> dst)
+    {
+        lock (Gate)
+        {
+            foreach (string k in _bytes.Keys)
+                if (!string.IsNullOrEmpty(k)) dst.Add(k);
+        }
+    }
+
+    /// <summary>Collect every cached material referencing any shader name in <paramref name="shaderNames"/> (with or without <c>cx_</c> prefix).</summary>
+    internal static void CollectMaterialsUsingShaders(HashSet<string> shaderNames, HashSet<string> outMtrs)
+    {
+        if (shaderNames.Count == 0) return;
+        lock (Gate)
+        {
+            foreach (var kv in _matShaders)
+            {
+                if (ShaderMatches(kv.Value.Vs, shaderNames) || ShaderMatches(kv.Value.Fs, shaderNames))
+                    outMtrs.Add(kv.Key);
+            }
+        }
+    }
+
+    /// <summary>Collect every cached material that declares custom shaders (so included <c>.shd</c> edits refresh them too).</summary>
+    internal static void CollectMaterialsWithCustomShaders(HashSet<string> outMtrs)
+    {
+        lock (Gate)
+        {
+            foreach (string key in _matShaders.Keys)
+                outMtrs.Add(key);
+        }
+    }
+
+    private static bool ShaderMatches(string? shader, HashSet<string> edited)
+    {
+        if (string.IsNullOrEmpty(shader)) return false;
+        if (edited.Contains(shader)) return true;
+        if (shader.StartsWith(StageResources.Prefix, StringComparison.OrdinalIgnoreCase))
+            return edited.Contains(shader.Substring(StageResources.Prefix.Length));
+        return edited.Contains(StageResources.Prefix + shader);
+    }
+
     /// <summary>The world edge: a new area's materials may come from other containers.</summary>
     internal static void AreaEdge()
     {
@@ -297,6 +361,7 @@ internal static unsafe class MtrFeed
             _hint.Clear();
             _bytes.Clear();
             _shd.Clear();
+            _matShaders.Clear();
             _want.Clear();
             _queued.Clear();
             _early.Clear();

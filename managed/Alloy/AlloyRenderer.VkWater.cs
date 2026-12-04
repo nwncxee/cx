@@ -40,6 +40,16 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkWaterState _vkWater = new();
 
+    /// <summary>Drop the compiled Vulkan water stage on <paramref name="vk"/> while preserving snapshot targets and samplers.</summary>
+    private static void VkWaterDropPrograms(VkBackend vk)
+    {
+        VkWaterState s = _vkWater;
+        if (s.Dev != vk) return;
+        VkProgFree(vk, s.Prog);
+        s.Prog = null;
+        s.Failed = false;
+    }
+
     /// <summary>The frame's camera for the Vulkan water stage, latched where GL's water pass takes it from its
     /// own arguments.</summary>
     internal static void VkFrameCamera(in Matrix4x4 view, in Matrix4x4 proj)
@@ -115,9 +125,9 @@ public sealed unsafe partial class AlloyRenderer
         if (w <= 0 || h <= 0) return false;
         if (s.Prog == null)
         {
-            s.Side = new CommandList("vulkan water", WaterArenaBytes, log);
-            s.Snap = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
-            s.Noise = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
+            s.Side ??= new CommandList("vulkan water", WaterArenaBytes, log);
+            if (s.Snap.IsNull) s.Snap = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+            if (s.Noise.IsNull) s.Noise = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
             s.Prog = VkBuild(vk, VkPrograms.Id.Water, log);
             if (s.Prog == null || s.Snap.IsNull || s.Noise.IsNull)
             {

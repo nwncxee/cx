@@ -36,6 +36,17 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkHaloState _vkHalo = new();
 
+    /// <summary>Drop the compiled halo program, occlusion compute stage and pipeline on <paramref name="vk"/> while preserving buffers and sampler.</summary>
+    private static void VkHaloDropPrograms(VkBackend vk)
+    {
+        VkHaloState s = _vkHalo;
+        if (s.Dev != vk) return;
+        vk.Destroy(s.Pipe); s.Pipe = default;
+        vk.Destroy(s.Occ); s.Occ = default;
+        VkProgFree(vk, s.Prog); s.Prog = null;
+        s.Tried = false;
+    }
+
     /// <summary>The probe's workgroup: <c>local_size_x</c> in <c>cx_haloocc_c</c>.</summary>
     private const int VkHaloOccGroup = 64;
     /// <summary>The fade buffer's first size, in slots. ponytail: growing it makes a new, zeroed buffer, so every flare
@@ -159,8 +170,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        s.Side = new CommandList("vulkan halos", 1 << 14, log);
-        s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
+        s.Side ??= new CommandList("vulkan halos", 1 << 14, log);
+        if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
         (string vs, string fs) = Halos.VkTexts(log);
         var units = new System.Collections.Generic.Dictionary<string, uint>(VkPrograms.Units) { ["uFlare"] = TextureSlots.Diffuse };
         units.Remove("uTex");

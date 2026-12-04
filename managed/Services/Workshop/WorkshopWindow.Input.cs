@@ -1,0 +1,1700 @@
+using System;
+using CX.Framework;
+using CX.Ui;
+
+namespace CX.Services.Workshop;
+
+public sealed partial class WorkshopWindow
+{
+    private const uint SdlKeyEscape = 0x1B, SdlKeyReturn = 0x0D, SdlKeyBackspace = 0x08, SdlKeySpace = 0x20, SdlKeyF = 0x66, SdlKeyV = 0x76; // not-an-offset: SDL keycode
+    private const uint SdlKeyDown = 0x40000051, SdlKeyUp = 0x40000052, SdlKeyKpEnter = 0x40000058; // not-an-offset: SDL keycode
+    private const int SdlKmodCtrl = 0x00C0, SdlKmodAlt = 0x0300; // not-an-offset: SDL modifier bitmasks
+
+    public bool Contains(float mx, float my) => Open && mx >= X && mx < X + W && my >= Y && my < Y + H;
+
+    private static bool In(float mx, float my, float x0, float x1, float y0, float y1)
+        => mx >= x0 && mx < x1 && my >= y0 && my < y1;
+
+    private bool ResetArmedNow => _resetArmed && Clock() - _resetArmedAt < (long)(ConfirmSec * System.Diagnostics.Stopwatch.Frequency);
+
+    private bool CopiedShownNow(string tag)
+        => _copiedTag == tag && Clock() - _copiedAt < (long)(CopiedSec * System.Diagnostics.Stopwatch.Frequency);
+
+    private void FlashCopied(string tag)
+    {
+        _copiedTag = tag;
+        _copiedAt = Clock();
+    }
+
+    // ---- shared layout rects (draw and hit-test use identical coordinates) ----
+
+    internal void CloseRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        x1 = X + W - Pad + 0.15f * Em;
+        x0 = x1 - CloseW;
+        y0 = Y + (HeaderH - CloseW) * 0.5f;
+        y1 = y0 + CloseW;
+    }
+
+    internal void ViewTabRect(int idx, out float x0, out float x1, out float y0, out float y1)
+    {
+        CloseRect(out float closeX0, out _, out _, out _);
+        float right = closeX0 - 0.7f * Em;
+        float mid = Y + HeaderH * 0.5f;
+        y0 = mid - ViewTabH * 0.5f;
+        y1 = mid + ViewTabH * 0.5f;
+
+        float cursor = right;
+        x0 = x1 = 0f;
+        for (int i = ViewNames.Length - 1; i >= 0; i--)
+        {
+            float w = (Small != null ? UiText.Measure(Small, ViewNames[i]) : 6f * Em) + 1.05f * Em;
+            float rx1 = cursor;
+            float rx0 = rx1 - w;
+            if (i == idx)
+            {
+                x0 = rx0;
+                x1 = rx1;
+                return;
+            }
+            cursor = rx0 - 0.3f * Em;
+        }
+    }
+
+    internal void TierSegmentRect(int idx, out float x0, out float x1, out float y0, out float y1)
+    {
+        float ty = Y + HeaderH;
+        float mid = ty + ToolbarH * 0.5f;
+        float h = 1.6f * Em;
+        y0 = mid - h * 0.5f;
+        y1 = mid + h * 0.5f;
+        float w0 = (Small != null ? UiText.Measure(Small, "Override") : 4.2f * Em) + 0.9f * Em;
+        float w1 = (Small != null ? UiText.Measure(Small, "Dev") : 2.2f * Em) + 0.9f * Em;
+        float left = X + Pad;
+        if (idx == 0)
+        {
+            x0 = left;
+            x1 = left + w0;
+        }
+        else
+        {
+            x0 = left + w0 + 1f;
+            x1 = x0 + w1;
+        }
+    }
+
+    internal void SearchBoxRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        float ty = Y + HeaderH;
+        float mid = ty + ToolbarH * 0.5f;
+        float h = 1.6f * Em;
+        y0 = mid - h * 0.5f;
+        y1 = mid + h * 0.5f;
+
+        if (View == ManagerView.ModManager)
+        {
+            TierSegmentRect(1, out _, out float devEnd, out _, out _);
+            x0 = devEnd + 0.55f * Em;
+            float maxW = MathF.Min(W * 0.31f, 19.5f * Em);
+            PrioritySegmentRect(0, out float p0, out _, out _, out _);
+            x1 = MathF.Min(x0 + MathF.Max(9f * Em, maxW), p0 - 0.6f * Em);
+        }
+        else if (View == ManagerView.AllOverlaps)
+        {
+            x0 = X + Pad;
+            float maxW = MathF.Min(W * 0.25f, 16f * Em);
+            x1 = x0 + MathF.Max(8f * Em, maxW);
+        }
+        else
+        {
+            x0 = X + Pad;
+            float maxW = MathF.Min(W * 0.36f, 22f * Em);
+            PrioritySegmentRect(0, out float p0, out _, out _, out _);
+            x1 = MathF.Min(x0 + MathF.Max(10f * Em, maxW), p0 - 0.6f * Em);
+        }
+    }
+
+    internal void SearchClearRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        SearchBoxRect(out _, out float sx1, out y0, out y1);
+        x1 = sx1 - 0.2f * Em;
+        x0 = x1 - 1.3f * Em;
+    }
+
+    internal void OverlapFilterRect(int f, out float x0, out float x1, out float y0, out float y1)
+    {
+        SearchBoxRect(out _, out float sx1, out y0, out y1);
+        float cursor = sx1 + 0.5f * Em;
+        x0 = x1 = 0f;
+        for (int i = 0; i < OverlapFilterLabels.Length; i++)
+        {
+            float w = (Small != null ? UiText.Measure(Small, OverlapFilterLabels[i]) : 4.2f * Em) + 0.85f * Em;
+            if (i == f)
+            {
+                x0 = cursor;
+                x1 = cursor + w;
+                return;
+            }
+            cursor += w + 0.25f * Em;
+        }
+    }
+
+    internal void PrioritySegmentRect(int optIdx, out float x0, out float x1, out float y0, out float y1)
+    {
+        float ty = Y + HeaderH;
+        float mid = ty + ToolbarH * 0.5f;
+        float h = 1.6f * Em;
+        y0 = mid - h * 0.5f;
+        y1 = mid + h * 0.5f;
+        string l0 = _activeTier == 1 ? "Dev root wins" : "Local wins";
+        string l1 = _activeTier == 1 ? "Dev pkgs win" : "Mods win";
+        float w0 = (Small != null ? UiText.Measure(Small, l0) : 5.5f * Em) + 0.95f * Em;
+        float w1 = (Small != null ? UiText.Measure(Small, l1) : 6.0f * Em) + 0.95f * Em;
+        float right = X + W - Pad;
+        if (optIdx == 1) { x1 = right; x0 = x1 - w1; }
+        else { x1 = right - w1 - 1f; x0 = x1 - w0; }
+    }
+
+    internal void ProfileBtnRect(int slot, out float x0, out float x1, out float y0, out float y1)
+    {
+        float ty = Y + HeaderH + ToolbarH;
+        float mid = ty + SubToolbarH * 0.5f;
+        float h = 1.48f * Em;
+        y0 = mid - h * 0.5f;
+        y1 = mid + h * 0.5f;
+
+        float cursor = X + Pad;
+        float gap = 0.25f * Em;
+        float w0 = Math.Clamp((Small != null ? UiText.Measure(Small, _profileBtnLabel) : 8f * Em) + 1.1f * Em, 7.5f * Em, 11.5f * Em);
+        float w1 = 3.5f * Em;
+        float w2 = 2.7f * Em;
+        float w3 = 4.0f * Em;
+        float w4 = 4.0f * Em;
+
+        x0 = cursor;
+        switch (slot)
+        {
+            case 0: x1 = x0 + w0; return;
+            case 1: x0 += w0 + gap; x1 = x0 + w1; return;
+            case 2: x0 += w0 + gap + w1 + gap; x1 = x0 + w2; return;
+            case 3: x0 += w0 + gap + w1 + gap + w2 + gap; x1 = x0 + w3; return;
+            default: x0 += w0 + gap + w1 + gap + w2 + gap + w3 + gap; x1 = x0 + w4; return;
+        }
+    }
+
+    internal void DevMasterBtnRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        float ty = Y + HeaderH + ToolbarH;
+        float mid = ty + SubToolbarH * 0.5f;
+        float h = 1.48f * Em;
+        y0 = mid - h * 0.5f;
+        y1 = mid + h * 0.5f;
+        float w = (Small != null ? UiText.Measure(Small, _devMasterBtnLabel) : 6.2f * Em) + 0.9f * Em;
+        x1 = X + W - Pad;
+        x0 = x1 - w;
+    }
+
+    internal void AutoSortBtnRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        DevMasterBtnRect(out float dmX0, out _, out y0, out y1);
+        float w = (Small != null ? UiText.Measure(Small, "Auto-Sort") : 4.8f * Em) + 0.9f * Em;
+        x1 = dmX0 - 0.35f * Em;
+        x0 = x1 - w;
+    }
+
+    internal void SourceFilterRect(int f, out float x0, out float x1, out float y0, out float y1)
+    {
+        ProfileBtnRect(4, out _, out float profEnd, out y0, out y1);
+        float cursor = profEnd + 0.65f * Em;
+        x0 = x1 = 0f;
+        for (int i = 0; i < SourceFilterLabels.Length; i++)
+        {
+            float w = (Small != null ? UiText.Measure(Small, SourceFilterLabels[i]) : 2.3f * Em) + 0.65f * Em;
+            if (i == f)
+            {
+                x0 = cursor;
+                x1 = cursor + w;
+                return;
+            }
+            cursor += w + 0.22f * Em;
+        }
+    }
+
+    internal void PaneToggleAllRect(bool activePane, out float x0, out float x1, out float y0, out float y1)
+    {
+        PaneBounds(activePane ? 1 : 0, out _, out float px1);
+        float bodyY = BodyTop();
+        float h = 1.4f * Em;
+        y0 = bodyY + (PaneHeadH - h) * 0.5f;
+        y1 = y0 + h;
+        string lbl = activePane ? "Disable All" : "Enable All";
+        float w = (Small != null ? UiText.Measure(Small, lbl) : 5f * Em) + 0.9f * Em;
+        x1 = px1 - 0.45f * Em;
+        x0 = x1 - w;
+    }
+
+    internal void PaneAddSepRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        PaneToggleAllRect(true, out float disX0, out _, out y0, out y1);
+        float w = (Small != null ? UiText.Measure(Small, "+ Sep") : 3.2f * Em) + 0.8f * Em;
+        x1 = disX0 - 0.3f * Em;
+        x0 = x1 - w;
+    }
+
+    internal void SepCreateCancelRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        PaneBounds(1, out _, out float ax1);
+        float h = 1.4f * Em;
+        y0 = BodyTop() + (PaneHeadH - h) * 0.5f;
+        y1 = y0 + h;
+        x1 = ax1 - 0.35f * Em;
+        x0 = x1 - h;
+    }
+
+    internal void SepCreateCommitRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        SepCreateCancelRect(out float cancelX0, out _, out y0, out y1);
+        x1 = cancelX0 - 0.25f * Em;
+        x0 = x1 - 2.65f * Em;
+    }
+
+    internal void SepCreateColorRect(int colorIdx, out float x0, out float x1, out float y0, out float y1)
+    {
+        SepCreateCommitRect(out float commitX0, out _, out y0, out y1);
+        float sz = 1.05f * Em;
+        float gap = 0.16f * Em;
+        float midY = (y0 + y1) * 0.5f;
+        y0 = midY - sz * 0.5f;
+        y1 = y0 + sz;
+        int count = SepAccentRgb.Length;
+        float startX = commitX0 - 0.3f * Em - (count * sz + (count - 1) * gap);
+        x0 = startX + colorIdx * (sz + gap);
+        x1 = x0 + sz;
+    }
+
+    internal void SepCreateInputRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        PaneBounds(1, out float ax0, out _);
+        SepCreateColorRect(0, out float col0X0, out _, out _, out _);
+        float h = 1.4f * Em;
+        y0 = BodyTop() + (PaneHeadH - h) * 0.5f;
+        y1 = y0 + h;
+        x0 = ax0 + 0.4f * Em;
+        x1 = MathF.Max(x0 + 4f * Em, col0X0 - 0.3f * Em);
+    }
+
+    private float RowContentRight(ScrollColumn col) => col.X + col.W - (col.Overflows ? col.Width : 0f) - 0.35f * Em;
+
+    internal void InlineInactiveAddRect(int visIdx, out float x0, out float x1, out float y0, out float y1)
+    {
+        float top = InactiveCol.ToScreen(0.2f * Em + visIdx * RowH);
+        float sz = 1.45f * Em;
+        float right = RowContentRight(InactiveCol);
+        x1 = right;
+        x0 = x1 - sz;
+        y0 = top + (RowH - sz) * 0.5f;
+        y1 = y0 + sz;
+    }
+
+    internal void InlineActiveBtnRect(int visIdx, int btnIdx, out float x0, out float x1, out float y0, out float y1)
+    {
+        // btnIdx: 0 = Up (^), 1 = Down (v), 2 = Remove (-)
+        float top = ActiveCol.ToScreen(0.2f * Em + visIdx * RowH);
+        float sz = 1.35f * Em;
+        float gap = 0.2f * Em;
+        float right = RowContentRight(ActiveCol);
+        float shift = (2 - btnIdx) * (sz + gap);
+        x1 = right - shift;
+        x0 = x1 - sz;
+        y0 = top + (RowH - sz) * 0.5f;
+        y1 = y0 + sz;
+    }
+
+    /// <summary>Inspector button slots: 0=Toggle, 1=Top, 2=Up, 3=Dn, 4=Bot, 5=Rename, 6=CopyURL/CreateManifest, 7=CopyPath.</summary>
+    internal void InspButtonRect(int slot, out float x0, out float x1, out float y0, out float y1)
+    {
+        PaneBounds(2, out float px0, out float px1);
+        float top = BodyTop() + PaneHeadH + 0.2f * Em;
+        float left = px0 + 0.55f * Em;
+        float right = px1 - 0.55f * Em;
+        float gap = 0.3f * Em;
+
+        if (slot < 5)
+        {
+            y0 = top;
+            y1 = top + InspBtnH;
+            float orderW = 2.35f * Em;
+            float toggleW = MathF.Max(4.2f * Em, right - left - 4f * (orderW + gap));
+            if (slot == 0) { x0 = left; x1 = left + toggleW; return; }
+            float cx = left + toggleW + gap + (slot - 1) * (orderW + gap);
+            x0 = cx;
+            x1 = cx + orderW;
+            return;
+        }
+
+        y0 = top + InspBtnH + 0.3f * Em;
+        y1 = y0 + InspBtnH;
+        float avail = right - left - 2f * gap;
+        float w = MathF.Floor(avail / 3f);
+        int idx = slot - 5;
+        x0 = left + idx * (w + gap);
+        x1 = idx == 2 ? right : x0 + w;
+    }
+
+    internal void InspRenameBoxRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        float sy0 = InspectorCol.ToScreen(_inspRenameY);
+        x0 = InspectorCol.X + 0.6f * Em;
+        x1 = RowContentRight(InspectorCol) - 0.25f * Em;
+        y0 = sy0;
+        y1 = sy0 + 1.65f * Em;
+    }
+
+    internal void InspSepSwatchRect(int colorIdx, out float x0, out float x1, out float y0, out float y1)
+    {
+        float sy0 = InspectorCol.ToScreen(_inspSepColorY + SmallLh + 0.3f * Em);
+        float sz = 1.45f * Em;
+        float gap = 0.42f * Em;
+        x0 = InspectorCol.X + 0.6f * Em + colorIdx * (sz + gap);
+        x1 = x0 + sz;
+        y0 = sy0;
+        y1 = sy0 + sz;
+    }
+
+    /// <summary>Footer button slots: 0=Fetch Steam Info, 1=Reset Order, 2=Copy Report, 3=Apply & Refresh.</summary>
+    internal void FooterButtonRect(int slot, out float x0, out float x1, out float y0, out float y1)
+    {
+        float fy = Y + H - FooterH;
+        float mid = fy + FooterH * 0.5f;
+        y0 = mid - FooterBtnH * 0.5f;
+        y1 = mid + FooterBtnH * 0.5f;
+        float gap = 0.45f * Em;
+        float right = X + W - Pad;
+        float cursor = right;
+        x0 = x1 = 0f;
+        for (int i = FooterLabels.Length - 1; i >= 0; i--)
+        {
+            string lbl = FooterCaption(i);
+            float w = (Small != null ? UiText.Measure(Small, lbl) : 6f * Em) + 1.15f * Em;
+            float rx1 = cursor;
+            float rx0 = rx1 - w;
+            if (i == slot)
+            {
+                x0 = rx0;
+                x1 = rx1;
+                return;
+            }
+            cursor = rx0 - gap;
+        }
+    }
+
+    private string FooterCaption(int slot) => slot switch
+    {
+        0 => _lastFetchInFlight ? "Fetching..." : FooterLabels[0],
+        1 => ResetArmedNow ? "Confirm Reset?" : FooterLabels[1],
+        2 => CopiedShownNow("report") ? "Copied" : FooterLabels[2],
+        _ => _snap.PendingApply ? "Apply & Refresh *" : FooterLabels[3],
+    };
+
+    private int RowIndexAt(ScrollColumn col, int count, float mx, float my)
+    {
+        if (!col.Contains(mx, my) || col.OverBar(mx, my)) return -1;
+        int idx = (int)((col.ToContent(my) - 0.2f * Em) / RowH);
+        return idx >= 0 && idx < count ? idx : -1;
+    }
+
+    // ---- mouse / pointer input ----
+
+    public bool MouseDown(float mx, float my, int clicks = 1)
+    {
+        if (!Open) return false;
+        _lastMx = mx;
+        _lastMy = my;
+        Tip.Cut();
+
+        if (!Contains(mx, my))
+        {
+            Close();
+            return true;
+        }
+        _pressed = true;
+
+        FooterButtonRect(1, out float rx0, out float rx1, out float ry0, out float ry1);
+        if (!In(mx, my, rx0, rx1, ry0, ry1)) _resetArmed = false;
+
+        CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
+        if (In(mx, my, cx0, cx1, cy0, cy1)) { Close(); return true; }
+
+        for (int i = 0; i < ViewNames.Length; i++)
+        {
+            ViewTabRect(i, out float tx0, out float tx1, out float ty0, out float ty1);
+            if (In(mx, my, tx0, tx1, ty0, ty1))
+            {
+                _searchFocused = false;
+                _creatingProfile = false;
+                _creatingSep = false;
+                _linkPathFocused = false;
+                _settingsPathFocused = false;
+                SetView((ManagerView)i);
+                return true;
+            }
+        }
+
+        if (my < Y + HeaderH)
+        {
+            _searchFocused = false;
+            _creatingProfile = false;
+            _creatingSep = false;
+            _linkPathFocused = false;
+            _settingsPathFocused = false;
+            _moving = true;
+            _mgx = mx - X;
+            _mgy = my - Y;
+            return true;
+        }
+
+        if (my < BodyTop())
+        {
+            _linkPathFocused = false;
+            _settingsPathFocused = false;
+            _creatingSep = false;
+            if (View == ManagerView.Settings)
+            {
+                _searchFocused = false;
+                _creatingProfile = false;
+                return true;
+            }
+            if (my < Y + HeaderH + ToolbarH)
+            {
+                _creatingProfile = false;
+                if (View == ManagerView.ModManager)
+                {
+                    for (int t = 0; t < 2; t++)
+                    {
+                        TierSegmentRect(t, out float tx0, out float tx1, out float ty0, out float ty1);
+                        if (In(mx, my, tx0, tx1, ty0, ty1))
+                        {
+                            _searchFocused = false;
+                            SetTier((byte)t);
+                            return true;
+                        }
+                    }
+                }
+
+                SearchBoxRect(out float sx0, out float sx1, out float sy0, out float sy1);
+                if (In(mx, my, sx0, sx1, sy0, sy1))
+                {
+                    _renaming = false;
+                    if (!string.IsNullOrEmpty(_search))
+                    {
+                        SearchClearRect(out float clx0, out float clx1, out float cly0, out float cly1);
+                        if (In(mx, my, clx0, clx1, cly0, cly1))
+                        {
+                            _search = "";
+                            RebuildView();
+                        }
+                    }
+                    _searchFocused = true;
+                    return true;
+                }
+                _searchFocused = false;
+
+                if (View == ManagerView.AllOverlaps)
+                {
+                    for (int f = 0; f < OverlapFilterLabels.Length; f++)
+                    {
+                        OverlapFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
+                        if (In(mx, my, fx0, fx1, fy0, fy1))
+                        {
+                            _overlapFilter = (byte)f;
+                            RebuildView();
+                            return true;
+                        }
+                    }
+                }
+
+                for (int p = 0; p < 2; p++)
+                {
+                    PrioritySegmentRect(p, out float px0, out float px1, out float py0, out float py1);
+                    if (In(mx, my, px0, px1, py0, py1))
+                    {
+                        if (_activeTier == 1)
+                        {
+                            if (_snap.DevPriorityMode != p)
+                            {
+                                OnSetDevPriority?.Invoke(p);
+                                Relayout();
+                            }
+                        }
+                        else if (_snap.PriorityMode != p)
+                        {
+                            OnSetPriority?.Invoke(p);
+                            Relayout();
+                        }
+                        return true;
+                    }
+                }
+                return true;
+            }
+
+            // SubToolbar Row 2 (ModManager only)
+            _searchFocused = false;
+            return HandleSubToolbarDown(mx, my);
+        }
+
+        _searchFocused = false;
+        _creatingProfile = false;
+        _linkPathFocused = false;
+        _settingsPathFocused = false;
+
+        if (my >= BodyBottom())
+        {
+            _creatingSep = false;
+            for (int i = 0; i < FooterLabels.Length; i++)
+            {
+                FooterButtonRect(i, out float fx0, out float fx1, out float fy0, out float fy1);
+                if (In(mx, my, fx0, fx1, fy0, fy1))
+                {
+                    HandleFooterButton(i);
+                    return true;
+                }
+            }
+            return true;
+        }
+
+        if (View == ManagerView.ModManager)
+        {
+            if (InactiveCol.MouseDown(mx, my) || ActiveCol.MouseDown(mx, my) || InspectorCol.MouseDown(mx, my))
+                return true;
+            return HandleModManagerDown(mx, my, clicks);
+        }
+
+        _creatingSep = false;
+        if (View == ManagerView.DevHotReload)
+        {
+            HandleDevTabDown(mx, my);
+            return true;
+        }
+
+        if (View == ManagerView.Settings)
+        {
+            HandleSettingsTabDown(mx, my);
+            return true;
+        }
+
+        if (FullCol.MouseDown(mx, my)) return true;
+        HandleFullViewDown(mx, my, clicks);
+        return true;
+    }
+
+    private bool HandleSubToolbarDown(float mx, float my)
+    {
+        for (int slot = 0; slot < 5; slot++)
+        {
+            ProfileBtnRect(slot, out float x0, out float x1, out float y0, out float y1);
+            if (!In(mx, my, x0, x1, y0, y1)) continue;
+            switch (slot)
+            {
+                case 0:
+                    if (_creatingProfile) return true;
+                    if (_snap.Profiles.Length > 1)
+                    {
+                        int cur = Array.IndexOf(_snap.Profiles, _snap.ActiveProfile);
+                        string next = _snap.Profiles[(cur + 1) % _snap.Profiles.Length];
+                        OnSelectProfile?.Invoke(next);
+                        Relayout();
+                    }
+                    return true;
+                case 1:
+                    if (_creatingProfile)
+                    {
+                        string name = _newProfileName.Trim();
+                        _creatingProfile = false;
+                        _newProfileName = "";
+                        if (!string.IsNullOrEmpty(name))
+                        {
+                            OnCreateProfile?.Invoke(name, true);
+                            Relayout();
+                        }
+                    }
+                    else
+                    {
+                        _creatingProfile = true;
+                        _newProfileName = "";
+                        _renaming = false;
+                    }
+                    return true;
+                case 2:
+                    _creatingProfile = false;
+                    if (_snap.Profiles.Length > 1 && _snap.ActiveProfile != "default")
+                    {
+                        OnDeleteProfile?.Invoke(_snap.ActiveProfile);
+                        Relayout();
+                    }
+                    return true;
+                case 3:
+                    _creatingProfile = false;
+                    string code = OnExportProfile?.Invoke() ?? "";
+                    if (!string.IsNullOrEmpty(code))
+                    {
+                        OnCopyText?.Invoke(code);
+                        FlashCopied("profile_export");
+                    }
+                    return true;
+                case 4:
+                    _creatingProfile = false;
+                    string clip = (OnReadClipboard?.Invoke() ?? "").Trim();
+                    if (!string.IsNullOrEmpty(clip) && (OnImportProfile?.Invoke(clip) ?? false))
+                    {
+                        FlashCopied("profile_import");
+                        Relayout();
+                    }
+                    return true;
+            }
+        }
+
+        _creatingProfile = false;
+        for (int f = 0; f < SourceFilterLabels.Length; f++)
+        {
+            SourceFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
+            if (In(mx, my, fx0, fx1, fy0, fy1))
+            {
+                _sourceFilter = (byte)f;
+                RebuildView();
+                return true;
+            }
+        }
+
+        AutoSortBtnRect(out float as0, out float as1, out float asy0, out float asy1);
+        if (In(mx, my, as0, as1, asy0, asy1))
+        {
+            OnAutoSortTier?.Invoke(_activeTier);
+            Relayout();
+            return true;
+        }
+
+        DevMasterBtnRect(out float dm0, out float dm1, out float dmy0, out float dmy1);
+        if (In(mx, my, dm0, dm1, dmy0, dmy1))
+        {
+            OnSetDevMasterOff?.Invoke(!_snap.DevMasterOff);
+            Relayout();
+            return true;
+        }
+
+        return true;
+    }
+
+    private bool HandleModManagerDown(float mx, float my, int clicks)
+    {
+        if (_creatingSep)
+        {
+            SepCreateInputRect(out float six0, out float six1, out float siy0, out float siy1);
+            if (In(mx, my, six0, six1, siy0, siy1)) return true;
+            for (int c = 0; c < SepAccentRgb.Length; c++)
+            {
+                SepCreateColorRect(c, out float cx0, out float cx1, out float cy0, out float cy1);
+                if (In(mx, my, cx0, cx1, cy0, cy1)) { _newSepColor = (byte)c; return true; }
+            }
+            SepCreateCommitRect(out float ad0, out float ad1, out float ady0, out float ady1);
+            if (In(mx, my, ad0, ad1, ady0, ady1)) { CommitAddSeparator(); return true; }
+            SepCreateCancelRect(out float cn0, out float cn1, out float cny0, out float cny1);
+            if (In(mx, my, cn0, cn1, cny0, cny1)) { _creatingSep = false; _newSepName = ""; return true; }
+            _creatingSep = false;
+            _newSepName = "";
+        }
+
+        PaneAddSepRect(out float spx0, out float spx1, out float spy0, out float spy1);
+        if (In(mx, my, spx0, spx1, spy0, spy1))
+        {
+            _creatingSep = true;
+            _newSepName = "";
+            _newSepColor = 0;
+            _renaming = false;
+            _searchFocused = false;
+            _creatingProfile = false;
+            return true;
+        }
+
+        PaneToggleAllRect(false, out float ix0, out float ix1, out float iy0, out float iy1);
+        if (In(mx, my, ix0, ix1, iy0, iy1))
+        {
+            OnSetTierAllEnabled?.Invoke(_activeTier, true);
+            Relayout();
+            return true;
+        }
+        PaneToggleAllRect(true, out float ax0, out float ax1, out float ay0, out float ay1);
+        if (In(mx, my, ax0, ax1, ay0, ay1))
+        {
+            OnSetTierAllEnabled?.Invoke(_activeTier, false);
+            Relayout();
+            return true;
+        }
+
+        int inIdx = RowIndexAt(InactiveCol, _inactiveRows.Count, mx, my);
+        if (inIdx >= 0)
+        {
+            ModRowVm row = _inactiveRows[inIdx];
+            if (row.Source != 2)
+            {
+                InlineInactiveAddRect(inIdx, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1))
+                {
+                    SelectMod(row.Uid, scrollIntoView: false);
+                    OnToggleModUid?.Invoke(_activeTier, row.Uid, true);
+                    Relayout();
+                    return true;
+                }
+                if (clicks >= 2)
+                {
+                    SelectMod(row.Uid, scrollIntoView: false);
+                    OnToggleModUid?.Invoke(_activeTier, row.Uid, true);
+                    Relayout();
+                    return true;
+                }
+                _pressModUid = row.Uid;
+                _pressFromActive = false;
+                _pressX = mx;
+                _pressY = my;
+            }
+            SelectMod(row.Uid, scrollIntoView: false);
+            return true;
+        }
+
+        int actIdx = RowIndexAt(ActiveCol, _activeRows.Count, mx, my);
+        if (actIdx >= 0)
+        {
+            ModRowVm row = _activeRows[actIdx];
+            for (int b = 0; b < 3; b++)
+            {
+                InlineActiveBtnRect(actIdx, b, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1))
+                {
+                    SelectMod(row.Uid, scrollIntoView: false);
+                    if (b == 0 && row.RawActiveSlot > 0)
+                        OnActivateModUidAt?.Invoke(_activeTier, row.Uid, row.RawActiveSlot - 1);
+                    else if (b == 1 && row.RawActiveSlot + 1 < _unfilteredActiveCount)
+                        OnActivateModUidAt?.Invoke(_activeTier, row.Uid, row.RawActiveSlot + 1);
+                    else if (b == 2)
+                    {
+                        if (row.IsSeparator) OnRemoveSeparator?.Invoke(_activeTier, row.Uid);
+                        else OnToggleModUid?.Invoke(_activeTier, row.Uid, false);
+                    }
+                    Relayout();
+                    return true;
+                }
+            }
+            if (clicks >= 2)
+            {
+                SelectMod(row.Uid, scrollIntoView: false);
+                if (row.IsSeparator)
+                    OnSetSeparatorCollapsed?.Invoke(_activeTier, row.Uid, !row.SepCollapsed);
+                else
+                    OnToggleModUid?.Invoke(_activeTier, row.Uid, false);
+                Relayout();
+                return true;
+            }
+            _pressModUid = row.Uid;
+            _pressFromActive = true;
+            _pressX = mx;
+            _pressY = my;
+            SelectMod(row.Uid, scrollIntoView: false);
+            return true;
+        }
+
+        if (_inspector.Exists)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                InspButtonRect(i, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1))
+                {
+                    HandleInspectorButton(i);
+                    return true;
+                }
+            }
+
+            if (_renaming)
+            {
+                InspRenameBoxRect(out float rx0, out float rx1, out float ry0, out float ry1);
+                if (In(mx, my, rx0, rx1, ry0, ry1)) return true;
+                _renaming = false;
+                Relayout();
+                return true;
+            }
+
+            if (_inspector.IsSeparator && InspectorCol.Contains(mx, my) && !InspectorCol.OverBar(mx, my))
+            {
+                for (int c = 0; c < SepAccentRgb.Length; c++)
+                {
+                    InspSepSwatchRect(c, out float swx0, out float swx1, out float swy0, out float swy1);
+                    if (In(mx, my, swx0, swx1, swy0, swy1))
+                    {
+                        OnSetSeparatorColor?.Invoke(_inspector.Tier, _inspector.Uid, (byte)c);
+                        Relayout();
+                        return true;
+                    }
+                }
+            }
+
+            if (InspectorCol.Contains(mx, my) && !InspectorCol.OverBar(mx, my) && _inspector.Overlaps.Length > 0)
+            {
+                float cy = InspectorCol.ToContent(my);
+                int oIdx = (int)((cy - _inspectorOverlapsY0) / _inspectorOverlapsRowH);
+                if (oIdx >= 0 && oIdx < _inspector.Overlaps.Length)
+                {
+                    string jumpUid = _inspector.Overlaps[oIdx].JumpUid;
+                    if (!string.IsNullOrEmpty(jumpUid))
+                        SelectMod(jumpUid, scrollIntoView: true);
+                }
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    private void HandleFullViewDown(float mx, float my, int clicks)
+    {
+        if (!FullCol.Contains(mx, my) || FullCol.OverBar(mx, my)) return;
+        float rowH = 2.6f * Em;
+        int rawIdx = (int)((FullCol.ToContent(my) - 0.3f * Em) / rowH);
+        if (View == ManagerView.AllOverlaps)
+        {
+            int bannerRows = _snap.TwoDaConflicts > 0 ? 1 : 0;
+            int idx = rawIdx - bannerRows;
+            if (idx >= 0 && idx < _overlapRows.Count)
+            {
+                OverlapRowVm row = _overlapRows[idx];
+                if (!row.WinnerIsLocal && !string.IsNullOrEmpty(row.WinnerUid))
+                {
+                    if (row.Tier != _activeTier)
+                        SetTier(row.Tier);
+                    SelectMod(row.WinnerUid, scrollIntoView: true);
+                    if (clicks >= 2) SetView(ManagerView.ModManager);
+                }
+            }
+        }
+        else if (View == ManagerView.StatusAndPaths && rawIdx >= 0 && rawIdx < _statusRows.Count)
+        {
+            StatusRowVm row = _statusRows[rawIdx];
+            if (!string.IsNullOrEmpty(row.CopyPayload))
+            {
+                OnCopyText?.Invoke(row.CopyPayload);
+                FlashCopied(row.CopyKey);
+            }
+        }
+    }
+
+    private void CommitAddSeparator()
+    {
+        string title = _newSepName.Trim();
+        byte color = _newSepColor;
+        _creatingSep = false;
+        _newSepName = "";
+        OnAddSeparator?.Invoke(_activeTier, string.IsNullOrEmpty(title) ? "Section" : title, color);
+        Relayout();
+    }
+
+    private void HandleInspectorButton(int slot)
+    {
+        if (!_inspector.Exists) return;
+        string uid = _inspector.Uid;
+        byte tier = _inspector.Tier;
+        if (_inspector.IsSeparator)
+        {
+            switch (slot)
+            {
+                case 0:
+                    OnSetSeparatorCollapsed?.Invoke(tier, uid, !_inspector.SepCollapsed);
+                    Relayout();
+                    break;
+                case 1:
+                    if (_inspector.RawActiveSlot > 0)
+                    {
+                        OnActivateModUidAt?.Invoke(tier, uid, 0);
+                        Relayout();
+                        ScrollToActiveMod(uid);
+                    }
+                    break;
+                case 2:
+                    if (_inspector.RawActiveSlot > 0)
+                    {
+                        OnActivateModUidAt?.Invoke(tier, uid, _inspector.RawActiveSlot - 1);
+                        Relayout();
+                        ScrollToActiveMod(uid);
+                    }
+                    break;
+                case 3:
+                    if (_inspector.RawActiveSlot >= 0 && _inspector.RawActiveSlot + 1 < _inspector.RawActiveTotal)
+                    {
+                        OnActivateModUidAt?.Invoke(tier, uid, _inspector.RawActiveSlot + 1);
+                        Relayout();
+                        ScrollToActiveMod(uid);
+                    }
+                    break;
+                case 4:
+                    if (_inspector.RawActiveSlot >= 0 && _inspector.RawActiveSlot + 1 < _inspector.RawActiveTotal)
+                    {
+                        OnActivateModUidAt?.Invoke(tier, uid, Math.Max(0, _inspector.RawActiveTotal - 1));
+                        Relayout();
+                        ScrollToActiveMod(uid);
+                    }
+                    break;
+                case 5:
+                    _renaming = !_renaming;
+                    if (_renaming)
+                    {
+                        _renameText = _inspector.TitleLines.Length > 0 ? string.Join(" ", _inspector.TitleLines) : "";
+                        InspectorCol.Offset = 0f;
+                    }
+                    RebuildView();
+                    break;
+                case 6:
+                    if (_inspector.SectionModCount > 0)
+                    {
+                        OnDisableModsBatch?.Invoke(tier, _inspector.SectionModUids);
+                        Relayout();
+                    }
+                    break;
+                case 7:
+                    OnRemoveSeparator?.Invoke(tier, uid);
+                    Relayout();
+                    break;
+            }
+            return;
+        }
+        switch (slot)
+        {
+            case 0:
+                if (_inspector.Source != 2)
+                {
+                    OnToggleModUid?.Invoke(tier, uid, !_inspector.Enabled);
+                    Relayout();
+                }
+                break;
+            case 1:
+                if (_inspector.Enabled && _inspector.RawActiveSlot > 0)
+                {
+                    OnActivateModUidAt?.Invoke(tier, uid, 0);
+                    Relayout();
+                    ScrollToActiveMod(uid);
+                }
+                break;
+            case 2:
+                if (_inspector.Enabled && _inspector.RawActiveSlot > 0)
+                {
+                    OnActivateModUidAt?.Invoke(tier, uid, _inspector.RawActiveSlot - 1);
+                    Relayout();
+                    ScrollToActiveMod(uid);
+                }
+                break;
+            case 3:
+                if (_inspector.Enabled && _inspector.RawActiveSlot >= 0 && _inspector.RawActiveSlot + 1 < _inspector.RawActiveTotal)
+                {
+                    OnActivateModUidAt?.Invoke(tier, uid, _inspector.RawActiveSlot + 1);
+                    Relayout();
+                    ScrollToActiveMod(uid);
+                }
+                break;
+            case 4:
+                if (_inspector.Enabled && _inspector.RawActiveSlot >= 0 && _inspector.RawActiveSlot + 1 < _inspector.RawActiveTotal)
+                {
+                    OnActivateModUidAt?.Invoke(tier, uid, Math.Max(0, _inspector.RawActiveTotal - 1));
+                    Relayout();
+                    ScrollToActiveMod(uid);
+                }
+                break;
+            case 5:
+                _renaming = !_renaming;
+                if (_renaming)
+                {
+                    _renameText = _inspector.TitleLines.Length > 0 ? string.Join(" ", _inspector.TitleLines) : "";
+                    InspectorCol.Offset = 0f;
+                }
+                RebuildView();
+                break;
+            case 6:
+                if (_inspector.SteamId > 0)
+                {
+                    OnCopyText?.Invoke(_inspector.UrlText);
+                    FlashCopied("url");
+                }
+                else if (_inspector.CanCreateManifest)
+                {
+                    OnCreateManifest?.Invoke(uid);
+                    FlashCopied("manifest");
+                    Relayout();
+                }
+                break;
+            case 7:
+                if (!string.IsNullOrEmpty(_inspector.PathText))
+                {
+                    OnCopyText?.Invoke(_inspector.PathText);
+                    FlashCopied("path");
+                }
+                break;
+        }
+    }
+
+    private void HandleFooterButton(int slot)
+    {
+        switch (slot)
+        {
+            case 0:
+                if (!_lastFetchInFlight)
+                {
+                    OnFetchMetadata?.Invoke();
+                    Relayout();
+                }
+                break;
+            case 1:
+                if (!ResetArmedNow)
+                {
+                    _resetArmed = true;
+                    _resetArmedAt = Clock();
+                }
+                else
+                {
+                    _resetArmed = false;
+                    OnResetTierOrder?.Invoke(_activeTier);
+                    Relayout();
+                }
+                break;
+            case 2:
+                OnCopyText?.Invoke(ReportProvider?.Invoke() ?? "");
+                FlashCopied("report");
+                break;
+            case 3:
+                OnRefresh?.Invoke();
+                Relayout();
+                break;
+        }
+    }
+
+    public bool MouseMove(float mx, float my)
+    {
+        _lastMx = mx;
+        _lastMy = my;
+        if (!Open) return false;
+
+        if (_moving)
+        {
+            X = Window.ClampAxis(mx - _mgx, W, VpW);
+            Y = Window.ClampAxis(my - _mgy, H, VpH);
+            Place();
+            return true;
+        }
+
+        if (InactiveCol.MouseMove(mx, my) || ActiveCol.MouseMove(mx, my) || InspectorCol.MouseMove(mx, my) || FullCol.MouseMove(mx, my))
+            return true;
+
+        if (!string.IsNullOrEmpty(_pressModUid) && !_dragging)
+        {
+            float dx = mx - _pressX, dy = my - _pressY;
+            if (dx * dx + dy * dy >= DragSlop * DragSlop)
+            {
+                _dragging = true;
+                _dragModUid = _pressModUid;
+                _dragFromActive = _pressFromActive;
+                _dragIsSeparator = FindIsSeparator(_dragModUid);
+                _dragTitle = FindModTitle(_dragModUid);
+                Tip.Cut();
+            }
+        }
+
+        if (_dragging)
+        {
+            UpdateDragTarget(mx, my);
+            return true;
+        }
+
+        UpdateHover(mx, my);
+        return Contains(mx, my);
+    }
+
+    private void UpdateDragTarget(float mx, float my)
+    {
+        _dropOnActive = ActiveCol.Contains(mx, my);
+        _dropOnInactive = InactiveCol.Contains(mx, my);
+        if (_dropOnActive)
+        {
+            float edge = 1.4f * Em;
+            if (my < ActiveCol.Y + edge) ActiveCol.ScrollBy(-0.55f * Em);
+            else if (my > ActiveCol.Y + ActiveCol.H - edge) ActiveCol.ScrollBy(0.55f * Em);
+
+            float cy = ActiveCol.ToContent(my) - 0.2f * Em;
+            int slot = (int)MathF.Round(cy / RowH);
+            _dropVisualSlot = Math.Clamp(slot, 0, _activeRows.Count);
+        }
+    }
+
+    public bool MouseUp()
+    {
+        bool consumed = _pressed;
+        _pressed = false;
+        _moving = false;
+        InactiveCol.MouseUp();
+        ActiveCol.MouseUp();
+        InspectorCol.MouseUp();
+        FullCol.MouseUp();
+
+        if (_dragging)
+        {
+            string dragUid = _dragModUid;
+            bool fromActive = _dragFromActive;
+            bool dropActive = _dropOnActive;
+            bool dropInactive = _dropOnInactive;
+            bool dragIsSep = _dragIsSeparator;
+            int visualSlot = _dropVisualSlot;
+
+            _dragging = false;
+            _dragModUid = "";
+            _dragIsSeparator = false;
+            _pressModUid = "";
+            _dropOnActive = false;
+            _dropOnInactive = false;
+
+            if (dropActive)
+            {
+                int rawSlot = ResolveUnfilteredActiveSlot(visualSlot);
+                int targetSlot = ComputePostRemovalTargetSlot(dragUid, fromActive, rawSlot);
+                if (targetSlot >= 0)
+                {
+                    OnActivateModUidAt?.Invoke(_activeTier, dragUid, targetSlot);
+                    _selectedUid = dragUid;
+                    Relayout();
+                }
+            }
+            else if (dropInactive && fromActive && !dragIsSep)
+            {
+                OnToggleModUid?.Invoke(_activeTier, dragUid, false);
+                _selectedUid = dragUid;
+                Relayout();
+            }
+            return true;
+        }
+
+        _pressModUid = "";
+        return consumed;
+    }
+
+    private int ResolveUnfilteredActiveSlot(int visualSlot)
+    {
+        if (_activeRows.Count == 0) return _unfilteredActiveCount;
+        if (visualSlot <= 0) return _activeRows[0].RawActiveSlot;
+        if (visualSlot >= _activeRows.Count)
+        {
+            ModRowVm last = _activeRows[^1];
+            return last.IsSeparator && last.SepCollapsed
+                ? last.RawActiveSlot + 1 + last.SectionModCount
+                : last.RawActiveSlot + 1;
+        }
+        return _activeRows[visualSlot].RawActiveSlot;
+    }
+
+    private int ComputePostRemovalTargetSlot(string dragUid, bool fromActive, int rawSlot)
+    {
+        if (!fromActive) return Math.Clamp(rawSlot, 0, _unfilteredActiveCount);
+        if (!_activeIndexByUid.TryGetValue(dragUid, out int srcIdx)) return -1;
+        if (rawSlot == srcIdx || rawSlot == srcIdx + 1) return -1;
+        int adjusted = rawSlot > srcIdx ? rawSlot - 1 : rawSlot;
+        return Math.Clamp(adjusted, 0, Math.Max(0, _unfilteredActiveCount - 1));
+    }
+
+    public bool MouseWheel(int dy)
+    {
+        if (!Open) return false;
+        float step = WheelEm * Em;
+        if (View == ManagerView.ModManager)
+        {
+            if (InactiveCol.Contains(_lastMx, _lastMy)) { InactiveCol.MouseWheel(dy, step); return true; }
+            if (ActiveCol.Contains(_lastMx, _lastMy)) { ActiveCol.MouseWheel(dy, step); return true; }
+            if (InspectorCol.Contains(_lastMx, _lastMy)) { InspectorCol.MouseWheel(dy, step); return true; }
+        }
+        else if (FullCol.Contains(_lastMx, _lastMy))
+        {
+            FullCol.MouseWheel(dy, step);
+            return true;
+        }
+        return Contains(_lastMx, _lastMy);
+    }
+
+    public bool KeyDown(uint sdlKey, int sdlMods = 0)
+    {
+        if (!Open) return false;
+        bool alt = (sdlMods & SdlKmodAlt) != 0;
+        bool ctrl = (sdlMods & SdlKmodCtrl) != 0;
+
+        if (_creatingProfile)
+        {
+            switch (sdlKey)
+            {
+                case SdlKeyEscape:
+                    _creatingProfile = false;
+                    _newProfileName = "";
+                    return true;
+                case SdlKeyReturn:
+                case SdlKeyKpEnter:
+                    string name = _newProfileName.Trim();
+                    _creatingProfile = false;
+                    _newProfileName = "";
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        OnCreateProfile?.Invoke(name, true);
+                        Relayout();
+                    }
+                    return true;
+                case SdlKeyBackspace:
+                    if (_newProfileName.Length > 0)
+                        _newProfileName = _newProfileName.Substring(0, _newProfileName.Length - 1);
+                    return true;
+            }
+            return true;
+        }
+
+        if (_creatingSep)
+        {
+            switch (sdlKey)
+            {
+                case SdlKeyEscape:
+                    _creatingSep = false;
+                    _newSepName = "";
+                    return true;
+                case SdlKeyReturn:
+                case SdlKeyKpEnter:
+                    CommitAddSeparator();
+                    return true;
+                case SdlKeyBackspace:
+                    if (_newSepName.Length > 0)
+                        _newSepName = _newSepName.Substring(0, _newSepName.Length - 1);
+                    return true;
+            }
+            return true;
+        }
+
+        if (_settingsPathFocused)
+        {
+            if (ctrl && sdlKey == SdlKeyV)
+            {
+                string clip = (OnReadClipboard?.Invoke() ?? "").Trim();
+                if (!string.IsNullOrEmpty(clip))
+                    _settingsPathInput = clip.Length > 260 ? clip.Substring(0, 260) : clip;
+                return true;
+            }
+            switch (sdlKey)
+            {
+                case SdlKeyEscape:
+                    _settingsPathFocused = false;
+                    return true;
+                case SdlKeyReturn:
+                case SdlKeyKpEnter:
+                    CommitSettingsPath();
+                    return true;
+                case SdlKeyBackspace:
+                    if (_settingsPathInput.Length > 0)
+                        _settingsPathInput = _settingsPathInput.Substring(0, _settingsPathInput.Length - 1);
+                    return true;
+            }
+            return true;
+        }
+
+        if (_linkPathFocused)
+        {
+            if (ctrl && sdlKey == SdlKeyV)
+            {
+                string clip = (OnReadClipboard?.Invoke() ?? "").Trim();
+                if (!string.IsNullOrEmpty(clip))
+                    _linkPathText = clip.Length > 260 ? clip.Substring(0, 260) : clip;
+                return true;
+            }
+            switch (sdlKey)
+            {
+                case SdlKeyEscape:
+                    _linkPathFocused = false;
+                    return true;
+                case SdlKeyReturn:
+                case SdlKeyKpEnter:
+                    CommitAddLink();
+                    return true;
+                case SdlKeyBackspace:
+                    if (_linkPathText.Length > 0)
+                        _linkPathText = _linkPathText.Substring(0, _linkPathText.Length - 1);
+                    return true;
+            }
+            return true;
+        }
+
+        if (_renaming)
+        {
+            switch (sdlKey)
+            {
+                case SdlKeyEscape:
+                    _renaming = false;
+                    Relayout();
+                    return true;
+                case SdlKeyReturn:
+                case SdlKeyKpEnter:
+                    if (!string.IsNullOrEmpty(_selectedUid))
+                        OnSetTitleUid?.Invoke(_selectedUid, _renameText);
+                    _renaming = false;
+                    Relayout();
+                    return true;
+                case SdlKeyBackspace:
+                    if (_renameText.Length > 0)
+                        _renameText = _renameText.Substring(0, _renameText.Length - 1);
+                    return true;
+            }
+            return true;
+        }
+
+        if (_searchFocused)
+        {
+            if (ctrl && sdlKey == SdlKeyV)
+            {
+                string clip = (OnReadClipboard?.Invoke() ?? "").Trim();
+                if (!string.IsNullOrEmpty(clip))
+                {
+                    string appended = _search + clip;
+                    _search = appended.Length > 64 ? appended.Substring(0, 64) : appended;
+                    RebuildView();
+                }
+                return true;
+            }
+            switch (sdlKey)
+            {
+                case SdlKeyEscape:
+                case SdlKeyReturn:
+                case SdlKeyKpEnter:
+                    _searchFocused = false;
+                    return true;
+                case SdlKeyBackspace:
+                    if (_search.Length > 0)
+                    {
+                        _search = _search.Substring(0, _search.Length - 1);
+                        RebuildView();
+                    }
+                    return true;
+            }
+            if (sdlKey != SdlKeyUp && sdlKey != SdlKeyDown)
+                return true;
+        }
+
+        if (ctrl && sdlKey == SdlKeyF && View != ManagerView.Settings)
+        {
+            _searchFocused = true;
+            return true;
+        }
+
+        switch (sdlKey)
+        {
+            case SdlKeyEscape:
+                if (View != ManagerView.ModManager) { SetView(ManagerView.ModManager); return true; }
+                Close();
+                return false;
+
+            case SdlKeyUp:
+            case SdlKeyDown:
+                if (View == ManagerView.ModManager)
+                {
+                    int delta = sdlKey == SdlKeyUp ? -1 : 1;
+                    if (alt)
+                        MoveSelectedActiveBy(delta);
+                    else
+                        StepSelection(delta);
+                }
+                else
+                {
+                    FullCol.ScrollBy((sdlKey == SdlKeyUp ? -1 : 1) * 2.6f * Em);
+                }
+                return true;
+
+            case SdlKeySpace:
+            case SdlKeyReturn:
+            case SdlKeyKpEnter:
+                if (View == ManagerView.ModManager && _inspector.Exists && _inspector.Source != 2)
+                {
+                    if (_inspector.IsSeparator)
+                        OnSetSeparatorCollapsed?.Invoke(_inspector.Tier, _inspector.Uid, !_inspector.SepCollapsed);
+                    else
+                        OnToggleModUid?.Invoke(_inspector.Tier, _inspector.Uid, !_inspector.Enabled);
+                    Relayout();
+                }
+                return true;
+        }
+
+        return true;
+    }
+
+    public void TextInput(string s)
+    {
+        if (!Open || string.IsNullOrEmpty(s)) return;
+        if (_creatingProfile)
+        {
+            foreach (char c in s)
+                if (_newProfileName.Length < 48 && c >= ' ' && c != '\n' && c != '\r')
+                    _newProfileName += c;
+            return;
+        }
+        if (_creatingSep)
+        {
+            foreach (char c in s)
+                if (_newSepName.Length < 48 && c >= ' ' && c != '\n' && c != '\r')
+                    _newSepName += c;
+            return;
+        }
+        if (_settingsPathFocused)
+        {
+            foreach (char c in s)
+                if (_settingsPathInput.Length < 260 && c >= ' ' && c != '\n' && c != '\r')
+                    _settingsPathInput += c;
+            return;
+        }
+        if (_linkPathFocused)
+        {
+            foreach (char c in s)
+                if (_linkPathText.Length < 260 && c >= ' ' && c != '\n' && c != '\r')
+                    _linkPathText += c;
+            return;
+        }
+        if (_renaming)
+        {
+            foreach (char c in s)
+                if (_renameText.Length < 120 && c >= ' ' && c != '\n' && c != '\r')
+                    _renameText += c;
+            return;
+        }
+        if (_searchFocused)
+        {
+            bool changed = false;
+            foreach (char c in s)
+                if (_search.Length < 64 && c >= ' ' && c != '\n' && c != '\r')
+                {
+                    _search += c;
+                    changed = true;
+                }
+            if (changed) RebuildView();
+        }
+    }
+
+    private void SelectMod(string uid, bool scrollIntoView)
+    {
+        if (_selectedUid == uid)
+        {
+            if (scrollIntoView) ScrollToMod(uid);
+            return;
+        }
+        _selectedUid = uid;
+        _renaming = false;
+        RebuildView();
+        if (scrollIntoView) ScrollToMod(uid);
+    }
+
+    private void ScrollToMod(string uid)
+    {
+        if (_activeIndexByUid.ContainsKey(uid))
+            ScrollToActiveMod(uid);
+        else
+            ScrollToInactiveMod(uid);
+    }
+
+    private void ScrollToActiveMod(string uid)
+    {
+        for (int i = 0; i < _activeRows.Count; i++)
+        {
+            if (_activeRows[i].Uid != uid) continue;
+            EnsureVisible(ActiveCol, 0.2f * Em + i * RowH, RowH);
+            return;
+        }
+    }
+
+    private void ScrollToInactiveMod(string uid)
+    {
+        for (int i = 0; i < _inactiveRows.Count; i++)
+        {
+            if (_inactiveRows[i].Uid != uid) continue;
+            EnsureVisible(InactiveCol, 0.2f * Em + i * RowH, RowH);
+            return;
+        }
+    }
+
+    private static void EnsureVisible(ScrollColumn col, float top, float rowH)
+    {
+        if (top < col.Offset) col.Offset = top;
+        else if (top + rowH > col.Offset + col.H) col.Offset = top + rowH - col.H;
+        col.Clamp();
+    }
+
+    private void StepSelection(int delta)
+    {
+        if (_activeRows.Count == 0 && _inactiveRows.Count == 0) return;
+        int actIdx = _activeRows.FindIndex(r => r.Uid == _selectedUid);
+        if (actIdx >= 0)
+        {
+            int next = Math.Clamp(actIdx + delta, 0, _activeRows.Count - 1);
+            SelectMod(_activeRows[next].Uid, scrollIntoView: true);
+            return;
+        }
+        int inIdx = _inactiveRows.FindIndex(r => r.Uid == _selectedUid);
+        if (inIdx >= 0)
+        {
+            int next = Math.Clamp(inIdx + delta, 0, _inactiveRows.Count - 1);
+            SelectMod(_inactiveRows[next].Uid, scrollIntoView: true);
+            return;
+        }
+        string fallback = _activeRows.Count > 0 ? _activeRows[0].Uid : _inactiveRows[0].Uid;
+        SelectMod(fallback, scrollIntoView: true);
+    }
+
+    private void MoveSelectedActiveBy(int delta)
+    {
+        if (!_inspector.Exists || !_inspector.Enabled || _inspector.RawActiveSlot < 0) return;
+        int target = Math.Clamp(_inspector.RawActiveSlot + delta, 0, Math.Max(0, _inspector.RawActiveTotal - 1));
+        if (target == _inspector.RawActiveSlot) return;
+        OnActivateModUidAt?.Invoke(_inspector.Tier, _inspector.Uid, target);
+        Relayout();
+        ScrollToActiveMod(_inspector.Uid);
+    }
+
+    private string FindModTitle(string uid)
+    {
+        foreach (WorkshopModEntry m in _snap.Mods)
+            if (m.Uid == uid) return m.DisplayTitle;
+        return uid;
+    }
+
+    private bool FindIsSeparator(string uid)
+    {
+        foreach (WorkshopModEntry m in _snap.Mods)
+            if (m.Uid == uid) return m.IsSeparator;
+        return false;
+    }
+
+    private void UpdateHover(float mx, float my)
+    {
+        CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
+        _hoverClose = In(mx, my, cx0, cx1, cy0, cy1);
+
+        _hoverView = -1;
+        for (int i = 0; i < ViewNames.Length; i++)
+        {
+            ViewTabRect(i, out float tx0, out float tx1, out float ty0, out float ty1);
+            if (In(mx, my, tx0, tx1, ty0, ty1)) { _hoverView = i; break; }
+        }
+
+        _hoverFooterBtn = -1;
+        for (int i = 0; i < FooterLabels.Length; i++)
+        {
+            FooterButtonRect(i, out float fx0, out float fx1, out float fy0, out float fy1);
+            if (In(mx, my, fx0, fx1, fy0, fy1)) { _hoverFooterBtn = i; break; }
+        }
+
+        _hoverInspBtn = -1;
+        _hoverOverlapIdx = -1;
+        _hoverModUid = "";
+        _hoverModActive = false;
+        _hoverInlineBtn = -1;
+        _hoverDevBtn = -1;
+        _hoverDevLinkRemove = -1;
+        _hoverAddSepBtn = false;
+        _hoverSepColor = -1;
+        _hoverInspSepColor = -1;
+        _hoverSettingsBtn = -1;
+
+        if (View == ManagerView.DevHotReload)
+        {
+            UpdateDevHover(mx, my);
+            Tip.Leave();
+            return;
+        }
+
+        if (View == ManagerView.Settings)
+        {
+            UpdateSettingsHover(mx, my);
+            Tip.Leave();
+            return;
+        }
+
+        if (View != ManagerView.ModManager)
+        {
+            Tip.Leave();
+            return;
+        }
+
+        if (_creatingSep)
+        {
+            for (int c = 0; c < SepAccentRgb.Length; c++)
+            {
+                SepCreateColorRect(c, out float scx0, out float scx1, out float scy0, out float scy1);
+                if (In(mx, my, scx0, scx1, scy0, scy1)) { _hoverSepColor = c; break; }
+            }
+        }
+        else
+        {
+            PaneAddSepRect(out float spx0, out float spx1, out float spy0, out float spy1);
+            _hoverAddSepBtn = In(mx, my, spx0, spx1, spy0, spy1);
+        }
+
+        if (_inspector.Exists)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                InspButtonRect(i, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1)) { _hoverInspBtn = i; break; }
+            }
+            if (_inspector.IsSeparator && InspectorCol.Contains(mx, my) && !InspectorCol.OverBar(mx, my))
+            {
+                for (int c = 0; c < SepAccentRgb.Length; c++)
+                {
+                    InspSepSwatchRect(c, out float swx0, out float swx1, out float swy0, out float swy1);
+                    if (In(mx, my, swx0, swx1, swy0, swy1)) { _hoverInspSepColor = c; break; }
+                }
+            }
+            if (InspectorCol.Contains(mx, my) && !InspectorCol.OverBar(mx, my) && _inspector.Overlaps.Length > 0)
+            {
+                float cy = InspectorCol.ToContent(my);
+                int oIdx = (int)((cy - _inspectorOverlapsY0) / _inspectorOverlapsRowH);
+                if (oIdx >= 0 && oIdx < _inspector.Overlaps.Length) _hoverOverlapIdx = oIdx;
+            }
+        }
+
+        int inIdx = RowIndexAt(InactiveCol, _inactiveRows.Count, mx, my);
+        if (inIdx >= 0)
+        {
+            ModRowVm r = _inactiveRows[inIdx];
+            _hoverModUid = r.Uid;
+            _hoverModActive = false;
+            if (r.Source != 2)
+            {
+                InlineInactiveAddRect(inIdx, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1)) _hoverInlineBtn = 0;
+            }
+            if (r.HasWarning && !string.IsNullOrEmpty(r.WarningTip))
+            {
+                float top = InactiveCol.ToScreen(0.2f * Em + inIdx * RowH);
+                Tip.Hover(r, r.WarningTip, InactiveCol.X + Em, top, top + RowH);
+                return;
+            }
+        }
+
+        int actIdx = RowIndexAt(ActiveCol, _activeRows.Count, mx, my);
+        if (actIdx >= 0)
+        {
+            ModRowVm r = _activeRows[actIdx];
+            _hoverModUid = r.Uid;
+            _hoverModActive = true;
+            for (int b = 0; b < 3; b++)
+            {
+                InlineActiveBtnRect(actIdx, b, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1)) { _hoverInlineBtn = b; break; }
+            }
+            if (r.HasWarning && !string.IsNullOrEmpty(r.WarningTip))
+            {
+                float top = ActiveCol.ToScreen(0.2f * Em + actIdx * RowH);
+                Tip.Hover(r, r.WarningTip, ActiveCol.X + Em, top, top + RowH);
+                return;
+            }
+        }
+
+        Tip.Leave();
+    }
+}

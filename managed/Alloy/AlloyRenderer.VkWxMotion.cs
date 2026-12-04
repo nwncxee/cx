@@ -72,7 +72,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.MotionTried) return s.Motion != null;
         s.MotionTried = true;
-        s.MotionSide = new CommandList("vulkan weather velocity", 1 << 12, log);
+        s.MotionSide ??= new CommandList("vulkan weather velocity", 1 << 12, log);
         (string vs, _) = Weather.VkTexts(false, log);
         vs = ShaderStages.AfterVersion(vs, "#define CX_MOTION 1\n");
         VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(Weather.MotionFs), VkPrograms.Units);

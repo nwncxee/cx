@@ -90,7 +90,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.MotionTried) return s.Motion != null;
         s.MotionTried = true;
-        s.MotionSide = new CommandList("vulkan particle velocity", PartArenaBytes, log);
+        s.MotionSide ??= new CommandList("vulkan particle velocity", PartArenaBytes, log);
         VkProg? p = VkBuild(vk, VkPartMotionText(), "particle velocity", false, log);
         if (p != null)
         {

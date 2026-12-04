@@ -387,6 +387,7 @@ public sealed partial class KnobPanel
     /// a diagnostics-only group lives in chat and <c>/knobs</c>.</summary>
     internal static bool Shown(KnobGroup g)
     {
+        if (g.OwnSurface) return false;
         if (g.PanelStatus != null) return true;
         foreach (Knob k in g.Knobs) if (k.Tier == Tier.User || k.Tier == Tier.Advanced) return true;
         return false;

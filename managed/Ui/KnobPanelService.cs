@@ -82,6 +82,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         }
         if (_panel.Collapsed) _panel.ToggleCollapse();
         if (at != null) _panel.Show(at);
+        UiHost.BringToFront(_window);
         Sync(_panel, _window);
     }
 

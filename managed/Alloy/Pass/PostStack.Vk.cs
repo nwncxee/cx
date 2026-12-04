@@ -101,6 +101,24 @@ internal static unsafe partial class PostStack
         FbPostStage.DropProgram();
     }
 
+    /// <summary>Destroy all compiled Vulkan stack programs on <paramref name="vk"/> so a live shader edit rebuilds cleanly.</summary>
+    internal static void DropAllProgramsVk(VkBackend vk)
+    {
+        if (_vk.Dev != vk) return;
+        for (int i = 0; i < _vk.Stages.Length; i++)
+        {
+            _vk.Stages[i].P?.Destroy(vk);
+            _vk.Stages[i] = new StageVk();
+        }
+        _vk.SharpVib.P?.Destroy(vk);
+        _vk.SharpVib = new StageVk();
+        _vk.SkyFog?.Destroy(vk); _vk.SkyFog = null; _vk.SkyFogTried = false; _vk.SkyFogSaid = false;
+        _vk.Cover?.Destroy(vk); _vk.Cover = null; _vk.CoverTried = false; _vk.CoverSaid = false;
+        _vk.Motion?.Destroy(vk); _vk.Motion = null; _vk.MotionTried = false;
+        _vk.Taa?.Destroy(vk); _vk.Taa = null; _vk.TaaTried = false;
+        FbPostStage.DropProgram();
+    }
+
     /// <summary>This frame's velocity, render size, with the movers in it; null on a frame neither TAA nor FSR painted one.</summary>
     internal static ImageId VkVelocity => _vk.VelSeq == AlloyRenderer.FrameSeq ? _vk.Vel : default;
 

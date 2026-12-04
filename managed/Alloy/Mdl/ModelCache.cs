@@ -192,6 +192,36 @@ public static unsafe partial class ModelCache
         return (evicted, detached);
     }
 
+    /// <summary>Hot-reload invalidation for one model resref: cancel any pending async parse, evict when idle,
+    /// or detach from the sorted index so active references stay valid until released.</summary>
+    internal static bool Invalidate(string? resref)
+    {
+        string? n = Norm(resref);
+        if (n == null) return false;
+        bool removedFlight;
+        lock (Gate)
+        {
+            removedFlight = _flight.Remove(n);
+            if (_done.Count > 0)
+            {
+                int count = _done.Count;
+                for (int k = 0; k < count; k++)
+                {
+                    Job job = _done.Dequeue();
+                    if (!string.Equals(job.Name, n, StringComparison.Ordinal)) _done.Enqueue(job);
+                    else removedFlight = true;
+                }
+            }
+        }
+        int i = BinarySearchModel(n, 0, Resident - 1);
+        if (i < 0) return removedFlight;
+        int slot = cxrs_model_table_sorted_slot(_tbl, i);
+        if (slot < 0) return removedFlight;
+        if (cxrs_model_table_refs(_tbl, slot) == 0) EvictSlot(slot);
+        else cxrs_model_table_detach_at(_tbl, i);
+        return true;
+    }
+
     private static int EncodeName(string s, Span<byte> stack, out byte[]? rented)
     {
         int max = Encoding.UTF8.GetMaxByteCount(s.Length);
@@ -271,6 +301,10 @@ public static unsafe partial class ModelCache
         int i = BinarySearchModel(n, 0, Resident - 1);
         return i < 0 ? null : SortedDef(i);
     }
+
+    /// <summary>True while <paramref name="model"/> is still held in the table (including slots detached from
+    /// lookup after <see cref="Invalidate"/>).</summary>
+    public static bool Holds(ModelDef? model) => model != null && _bySlot.ContainsKey(model);
 
     // ---- refcounts ----
 

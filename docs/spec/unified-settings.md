@@ -306,6 +306,21 @@ its own, and *no CX* is an uninstall."
 
 cx.log is always written: no setting turns it off, and a key an older CX wrote for that is dropped when cx.cfg is read.
 
+**Workshop** — group `workshop` (105), master `workshop.enabled` (on, Restart), `OwnSurface = true` (hidden from the main CX Settings panel; configured in the Mod & Asset Manager's dedicated Settings tab via `/mods` or the `❖` icon beside the settings gear). Per-profile enable toggles, custom titles, linked folders, and dual-tier load order persist alongside cx.cfg in `cx-mods.cfg` (migrating legacy `cx-workshop.cfg`).
+
+| key | label | kind | range · default | tier | eff | section | help |
+|---|---|---|---|---|---|---|---|
+| workshop.enabled | Enable CX Mod & Asset Manager | T | on | U | R | — | Mounts Steam Workshop, override/, mods/, development/, and linked git/dev repos with per-profile load order, dependency validation, and live dev hot-reload. Off, the stock client handles mounts. |
+| workshop.manage | Open Mod & Asset Manager... (/mods) | B | — | U | L | — | Opens the Mod & Asset Manager (also via /mods) to manage Override and Development packages, switch profiles, resolve overlaps, link external folders, and monitor live hot-reloads. |
+| workshop.refresh | Refresh all mod sources | B | — | U | L | — | Re-scans Steam Workshop, override/, mods/, development/, and linked folders. Both Development and Override visual assets reload live even in-module; 2DA/TLK changes apply on next module load. |
+| workshop.priority | Workshop/Mods vs local override | D | Below local override / Above local override (stock) · Below local override | U | L | — | Controls whether loose files directly in local override/ win over Override-tier packages (default) or packages override loose files as in the stock client. |
+| workshop.dev_priority | Dev packages vs development/ root | D | Below development/ root / Above development/ root · Below development/ root | U | L | — | Controls whether loose files directly in development/ win over managed Dev packages (70M band) or managed Dev packages beat development/ (71M+ band). Both always outrank Override and server NWSync/HAKs. |
+| workshop.recursive | Scan nested asset subfolders | T | on | A | L | — | Indexes files placed inside nested subfolders of mod packages and git repositories while ignoring .git, node_modules, and editor swap files. |
+| workshop.dev_watch | Live hot-reload in development/ & linked Dev folders | T | off | U | L | — | Automatically detects edited textures, materials, shaders (.shd), models, fonts, and 2DAs in active Development-tier packages and reloads GPU/engine caches live. |
+| workshop.dev_reload_toast | Show HUD toast on asset hot-reload | T | on | U | L | — | Shows a brief HUD notice whenever Development assets are hot-reloaded. |
+| workshop.metadata | Fetch Steam Workshop names | T | on | A | L | — | Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg. |
+| workshop.path | Custom Steam Workshop folder | S | "" | A | R | — | Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery. |
+
 **About** — group `about` (110), no master, no value row. `PanelStatus` (and `Status`) =
 `Product.About`: product name + version (`AssemblyInformationalVersion`), author, contact, from
 the one `CX.Framework.Product` const set that `HotkeyProtocol.AbuseContact` also reads. Bare

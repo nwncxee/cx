@@ -56,10 +56,17 @@ internal static class TexLoadRead
     /// opened and closed per read, as the engine opens a fresh <c>CExoFile</c> for one. Worker-thread only.</summary>
     internal sealed class Handles : IDisposable
     {
+        private sealed class HandleGenState { public long Gen; }
+        private static readonly HandleGenState _gen = new();
+
         private readonly Dictionary<string, SafeFileHandle?> _open = new(StringComparer.Ordinal);
         /// <summary>The one read buffer, grown to the largest resource seen: a managed array per texture would put
         /// large-object allocations on the worker, and NativeAOT's GC stops the main thread for them.</summary>
         private byte[] _buf = Array.Empty<byte>();
+        private long _seenGen = System.Threading.Volatile.Read(ref _gen.Gen);
+
+        /// <summary>Invalidate every worker's cached archive file handles so the next read reopens fresh files.</summary>
+        internal static void InvalidateAll() => System.Threading.Interlocked.Increment(ref _gen.Gen);
 
         /// <summary>Cap on long-lived handles: a session sees a few dozen containers, and a table rebuild can
         /// walk the set. ponytail: past it ALL are closed and reopened on demand; an LRU if that ever churns.</summary>
@@ -93,6 +100,12 @@ internal static class TexLoadRead
         private byte[]? ReadInto(in TexLocation loc, out int want, out string? why)
         {
             why = null; want = 0;
+            long curGen = System.Threading.Volatile.Read(ref _gen.Gen);
+            if (_seenGen != curGen)
+            {
+                _seenGen = curGen;
+                Dispose();
+            }
             if (loc.IsNull) { why = "no location"; return null; }
             if (loc.Compressed)
             {

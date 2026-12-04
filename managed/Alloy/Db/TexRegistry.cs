@@ -303,6 +303,31 @@ internal static unsafe partial class TexRegistry
         lock (_lock) _resetNames.Add(source);
     }
 
+    /// <summary>Queue a batch of specific texture/material resrefs for live reload at the next tick. Game thread.</summary>
+    internal static void QueueResetMany(IEnumerable<string> resrefs)
+    {
+        lock (_lock)
+        {
+            foreach (string r in resrefs)
+                if (!string.IsNullOrEmpty(r)) _resetNames.Add(r);
+        }
+    }
+
+    /// <summary>Queue every non-detached texture currently held in the registry for live reload at the next tick. Game thread.</summary>
+    internal static void QueueResetAllLive()
+    {
+        lock (_lock)
+        {
+            int high = cxrs_tex_high(_tbl);
+            for (int i = 1; i < high; i++)
+                if (cxrs_tex_slot_detached(_tbl, i) == 0 && _resref[i] is string name && name.Length > 0)
+                    _resetNames.Add(name);
+        }
+    }
+
+    /// <summary>Synchronously apply queued texture and material resets right now. Game thread.</summary>
+    internal static void FlushResets() => ApplyResets();
+
     /// <summary>Every column that describes the image rather than the request, back to what a fresh slot has; a
     /// sampler axis <see cref="RequestSampler"/> set keeps its value. Caller holds <see cref="_lock"/>.</summary>
     private static void ResetImageProperties(int i)

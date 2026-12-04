@@ -20,6 +20,7 @@ internal static unsafe class SsaoPassVk
     {
         public VkBackend? Dev;
         public PipelineId Prog, ProgBlur, ProgAccum;
+        public ShaderId ProgVs, ProgFs, BlurVs, BlurFs, AccumVs, AccumFs;
         public BufferId Ubo;
         /// <summary>The raw estimate and the blurred one; the raw stage writes <see cref="Out"/> itself when
         /// there is no blur, so the next reader finds one name either way.</summary>
@@ -47,6 +48,23 @@ internal static unsafe class SsaoPassVk
     }
 
     private static SsaoVkState _s = new();
+
+    /// <summary>Drop compiled Vulkan SSAO pipelines and shader modules on <paramref name="vk"/> while preserving history targets, UBO and sampler.</summary>
+    internal static void DropPrograms(VkBackend vk)
+    {
+        SsaoVkState s = _s;
+        if (s.Dev != vk) return;
+        vk.Destroy(s.Prog); s.Prog = default;
+        vk.Destroy(s.ProgVs); s.ProgVs = default;
+        vk.Destroy(s.ProgFs); s.ProgFs = default;
+        vk.Destroy(s.ProgBlur); s.ProgBlur = default;
+        vk.Destroy(s.BlurVs); s.BlurVs = default;
+        vk.Destroy(s.BlurFs); s.BlurFs = default;
+        vk.Destroy(s.ProgAccum); s.ProgAccum = default;
+        vk.Destroy(s.AccumVs); s.AccumVs = default;
+        vk.Destroy(s.AccumFs); s.AccumFs = default;
+        s.Failed = false;
+    }
 
     /// <summary>Did the device refuse this pass? The SSAO video option is then inert.</summary>
     internal static bool Failed => _s.Failed;
@@ -211,8 +229,8 @@ internal static unsafe class SsaoPassVk
     {
         SsaoVkState s = _s;
         if (!s.Prog.IsNull) return true;
-        s.Ubo = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<SsaoBlock>(), BufferUse.Uniform, MemoryKind.Upload, "vk ssao block"));
-        s.Prog = Pipeline(vk, SsaoPass.ShdSsaoFs, "vk SSAO visibility", log);
+        if (s.Ubo.IsNull) s.Ubo = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<SsaoBlock>(), BufferUse.Uniform, MemoryKind.Upload, "vk ssao block"));
+        s.Prog = Pipeline(vk, SsaoPass.ShdSsaoFs, "vk SSAO visibility", log, out s.ProgVs, out s.ProgFs);
         if (s.Prog.IsNull || s.Ubo.IsNull)
         {
             s.Failed = true;
@@ -220,11 +238,11 @@ internal static unsafe class SsaoPassVk
                      + "down on this device; the ambient term keeps the material AO alone");
             return false;
         }
-        s.ProgBlur = Pipeline(vk, SsaoPass.ShdSsaoBlurFs, "vk SSAO blur", log);
+        s.ProgBlur = Pipeline(vk, SsaoPass.ShdSsaoBlurFs, "vk SSAO blur", log, out s.BlurVs, out s.BlurFs);
         if (s.ProgBlur.IsNull) log.Always("SsaoPassVk: the blur did not build -- visibility ships unblurred (the 4x4 pattern will show)");
         // the reprojected history lands between texels; the depth test beside it fetches a whole one
-        s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
-        s.ProgAccum = s.Linear.IsNull ? default : AccumPipeline(vk, log);
+        if (s.Linear.IsNull) s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        s.ProgAccum = s.Linear.IsNull ? default : AccumPipeline(vk, log, out s.AccumVs, out s.AccumFs);
         if (s.ProgAccum.IsNull)
             log.Always("SsaoPassVk: the accumulator did not build -- visibility is single-frame, so one slice per "
                      + "frame shows its pattern (/ao dirs 3 steps 3 trades frame rate for density)");
@@ -234,7 +252,11 @@ internal static unsafe class SsaoPassVk
     /// <summary>The accumulator's pipeline: the embedded stage pair, translated and compiled, into an Rg16F
     /// target. A null id, logged, for a text the toolchain refused.</summary>
     internal static PipelineId AccumPipeline(VkBackend vk, ExtenderLog log)
+        => AccumPipeline(vk, log, out _, out _);
+
+    private static PipelineId AccumPipeline(VkBackend vk, ExtenderLog log, out ShaderId vs, out ShaderId fs)
     {
+        vs = default; fs = default;
         const string Label = "vk SSAO accumulate";
         VkProgramText x = VkGlsl.Translate(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units);
         if (x.Error != null) { log.Always($"SsaoPassVk: {Label} did not translate -- {x.Error}"); return default; }
@@ -247,12 +269,9 @@ internal static unsafe class SsaoPassVk
         byte[]? v = VulkanToolchain.Compile(VkBackend.Translate(x.Vs), $"{Label} vs", ShaderKind.VertexShader, out string ve);
         byte[]? f = VulkanToolchain.Compile(VkBackend.Translate(x.Fs), $"{Label} fs", ShaderKind.FragmentShader, out string fe);
         if (v == null || f == null) { log.Always($"SsaoPassVk: {Label} did not compile -- {(v == null ? ve : fe)}"); return default; }
-        var d = new PipelineDesc
-        {
-            Vs = vk.CreateShader(ShaderStage.Vertex, v, $"{Label} vs"),
-            Fs = vk.CreateShader(ShaderStage.Fragment, f, $"{Label} fs"),
-            Label = Label,
-        };
+        vs = vk.CreateShader(ShaderStage.Vertex, v, $"{Label} vs");
+        fs = vk.CreateShader(ShaderStage.Fragment, f, $"{Label} fs");
+        var d = new PipelineDesc { Vs = vs, Fs = fs, Label = Label };
         d.Targets.Colors[0] = Format.Rg16F;
         d.Targets.ColorCount = 1;
         d.Targets.Samples = 1;
@@ -263,10 +282,14 @@ internal static unsafe class SsaoPassVk
     /// swaps), translated and compiled for Vulkan -- or a SPIR-V <c>&lt;fsRef&gt;.shd</c> as the fragment module. A
     /// null id, logged, for a text the toolchain refused.</summary>
     internal static PipelineId Pipeline(VkBackend vk, string fsRef, string label, ExtenderLog log)
+        => Pipeline(vk, fsRef, label, log, out _, out _);
+
+    private static PipelineId Pipeline(VkBackend vk, string fsRef, string label, ExtenderLog log, out ShaderId vs, out ShaderId fs)
     {
+        vs = default; fs = default;
         ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
-                        log, label, out string vs, out string fs);
-        VkProgramText t = VkGlsl.Translate(vs, fs, VkPrograms.Units);
+                        log, label, out string vsSrc, out string fsSrc);
+        VkProgramText t = VkGlsl.Translate(vsSrc, fsSrc, VkPrograms.Units);
         if (t.Error != null) { log.Always($"SsaoPassVk: {label} did not translate -- {t.Error}"); return default; }
         if (t.Loose.Count > 0)
         {
@@ -279,12 +302,9 @@ internal static unsafe class SsaoPassVk
         byte[]? f = ShaderBinary.Stage(fsRef, ShaderStage.Fragment, t.Opaques, VkBackend.Translate(t.Fs),
                                        $"{label} fs", log, out string fe);
         if (v == null || f == null) { log.Always($"SsaoPassVk: {label} did not compile -- {(v == null ? ve : fe)}"); return default; }
-        var d = new PipelineDesc
-        {
-            Vs = vk.CreateShader(ShaderStage.Vertex, v, $"{label} vs"),
-            Fs = vk.CreateShader(ShaderStage.Fragment, f, $"{label} fs"),
-            Label = label,
-        };
+        vs = vk.CreateShader(ShaderStage.Vertex, v, $"{label} vs");
+        fs = vk.CreateShader(ShaderStage.Fragment, f, $"{label} fs");
+        var d = new PipelineDesc { Vs = vs, Fs = fs, Label = label };
         d.Targets.Colors[0] = Format.R8;
         d.Targets.ColorCount = 1;
         d.Targets.Samples = 1;

@@ -33,6 +33,19 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkLmState _vkLm = new();
 
+    /// <summary>Drop compiled lightmap bake and encoder programs on <paramref name="vk"/> while preserving page arrays and charts.</summary>
+    private static void VkLmDropPrograms(VkBackend vk)
+    {
+        VkLmState s = _vkLm;
+        if (s.Dev != vk) return;
+        for (int i = 0; i < s.Cover.Length; i++) { vk.Destroy(s.Cover[i]); s.Cover[i] = default; }
+        for (int i = 0; i < s.Light.Length; i++) { vk.Destroy(s.Light[i]); s.Light[i] = default; }
+        vk.Destroy(s.Gs); s.Gs = default;
+        VkProgFree(vk, s.Bake); s.Bake = null;
+        VkDefStageFree(vk, ref s.Enc);
+        s.Tried = false;
+    }
+
     /// <summary>One rect of a bake pass: its record slot, its origin, size and scale on the page, the shadow disc's
     /// world floor, the mover channel this light writes, and its chart range in the arena format <see cref="Fmt"/>.</summary>
     internal readonly record struct VkLmDraw(int Slot, int X, int Y, int W, int H, float S, float SoftWorld, int Chan, int Fmt,
@@ -45,7 +58,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) _vkLm = s = new VkLmState { Dev = vk };
         if (s.Tried) return s.Bake != null;
         s.Tried = true;
-        s.Side = new CommandList("vulkan lightmap bake", 1 << 16, log);
+        s.Side ??= new CommandList("vulkan lightmap bake", 1 << 16, log);
         VkProg? p = VkBuild(vk, VkLmText(log, out string gs), "lightmap bake", false, log);
         byte[]? g = VulkanToolchain.Compile(VkBackend.Translate(gs), "vk lightmap bake gs", ShaderKind.GeometryShader, out string ge);
         if (g == null) log.Always($"AlloyRenderer: the Vulkan lightmap bake's geometry stage did not compile -- {ge}");

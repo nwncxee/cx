@@ -28,12 +28,13 @@ set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$DIR/libcx.so" ] || { echo "libcx.so not found next to this launcher ($DIR)" >&2; exit 1; }
 
-# Space-free absolute path the container can resolve. Fall back to DIR if we
-# cannot make the symlink (e.g. no $HOME) -- fine when DIR itself has no space.
-# ponytail: assumes $HOME has no space (true for ~every Linux home). If it does,
-# the symlink path inherits it and LD_PRELOAD re-hits the split -- ceiling: mint
-# the link under a fixed space-free root like /tmp/cx-$UID if that ever bites.
+# Space-free absolute path the container can resolve. Fall back to /tmp/cx-<uid>
+# if XDG_DATA_HOME or $HOME contains whitespace so LD_PRELOAD never splits,
+# or to DIR if we cannot make the symlink.
 LINK="${XDG_DATA_HOME:-$HOME/.local/share}/cx"
+case "$LINK" in
+    *[[:space:]]*) LINK="/tmp/cx-$(id -u)" ;;
+esac
 mkdir -p "$(dirname "$LINK")" 2>/dev/null || true
 ln -sfn "$DIR" "$LINK" 2>/dev/null || LINK="$DIR"
 

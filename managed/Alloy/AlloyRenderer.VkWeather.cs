@@ -102,6 +102,36 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkWxState _vkWx = new();
 
+    /// <summary>Drop all compiled Vulkan weather programs, compute stages and pipelines on <paramref name="vk"/> while preserving buffers and overlay image.</summary>
+    private static void VkWxDropPrograms(VkBackend vk)
+    {
+        VkWxState s = _vkWx;
+        if (s.Dev != vk) return;
+        VkDefStageFree(vk, ref s.Cull);
+        s.CullTried = false;
+        for (int i = 0; i < s.Pipe.Length; i++)
+        {
+            vk.Destroy(s.Pipe[i]); s.Pipe[i] = default;
+            vk.Destroy(s.LatePipe[i]); s.LatePipe[i] = default;
+            VkProgFree(vk, s.Prog[i]); s.Prog[i] = null;
+            s.Tried[i] = false;
+        }
+        vk.Destroy(s.MotionPipe); s.MotionPipe = default;
+        VkProgFree(vk, s.Motion); s.Motion = null;
+        s.MotionTried = false;
+        s.LateFailed = false;
+        if (s.MeshState is { } m)
+        {
+            for (int i = 0; i < m.Pipe.Length; i++)
+            {
+                vk.Destroy(m.Pipe[i]); m.Pipe[i] = default;
+                vk.Destroy(m.LatePipe[i]); m.LatePipe[i] = default;
+                VkProgFree(vk, m.Prog[i]); m.Prog[i] = null;
+                m.Tried[i] = false;
+            }
+        }
+    }
+
     /// <summary>The precipitation into <paramref name="cl"/> as its own pass; false only when the arena is full.</summary>
     private static bool VkWeatherPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj,
                                       int* viewport, float near, float far, bool lightingOn, ExtenderLog log)
@@ -313,16 +343,14 @@ public sealed unsafe partial class AlloyRenderer
         s.CullTried = true;
         string define = $"CX_WX_REC_CAP {VkWxRecCap}u" + (vk.WaveOps ? "\nCX_WX_WAVE 1" : "");
         s.Cull = VkDefBuild(vk, Weather.ShdWeatherCull, define, "vk weather cull", log);
-        s.Drops = vk.CreateBuffer(new BufferDesc(2L * VkWxRecCap * VkWxRecordBytes, BufferUse.Storage, MemoryKind.Device, "vk weather drops"));
-        s.Cmd = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst
-                                               | BufferUse.CopySrc, MemoryKind.Device, "vk weather commands"));
-        s.CmdRead = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback,
-                                                   "vk weather commands readback"));
+        if (s.Drops.IsNull) s.Drops = vk.CreateBuffer(new BufferDesc(2L * VkWxRecCap * VkWxRecordBytes, BufferUse.Storage, MemoryKind.Device, "vk weather drops"));
+        if (s.Cmd.IsNull) s.Cmd = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst
+                                                                   | BufferUse.CopySrc, MemoryKind.Device, "vk weather commands"));
+        if (s.CmdRead.IsNull) s.CmdRead = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback,
+                                                                         "vk weather commands readback"));
         if (s.Cull == null || s.Drops.IsNull || s.Cmd.IsNull || s.CmdRead.IsNull)
         {
-            if (s.Cull != null) vk.Destroy(s.Cull.Pipe);
-            vk.Destroy(s.Drops); vk.Destroy(s.Cmd); vk.Destroy(s.CmdRead);
-            s.Cull = null; s.Drops = default; s.Cmd = default; s.CmdRead = default;
+            VkDefStageFree(vk, ref s.Cull);
             log.Always("AlloyRenderer: the Vulkan weather cull or its buffers were REFUSED (logged above) -- nothing falls on Vulkan this session");
             return false;
         }
