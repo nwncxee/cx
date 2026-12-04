@@ -598,7 +598,7 @@ internal static unsafe partial class TexRegistry
         }
         // The worker's handles belong to the worker; a game-thread read takes its own, which is what the
         // engine's own CExoFile-per-resource did.
-        using var h = new Handles();
+        using var h = new Handles(register: false);
         if (!h.Read(loc, out ReadOnlySpan<byte> raw, out why)) return null;
         return raw.ToArray();
     }

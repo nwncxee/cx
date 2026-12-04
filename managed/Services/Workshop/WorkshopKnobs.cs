@@ -98,7 +98,6 @@ internal static class WorkshopKnobs
             "",
             Tier.Advanced,
             Effect.Restart,
-            changed: WorkshopService.PushConfig,
             help: "Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery.");
     }
 

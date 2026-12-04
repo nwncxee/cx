@@ -13,8 +13,8 @@ pub const NWN_APP_ID: &str = "704450";
 
 /// Priority band below local `override/` (`11M` unused in retail; `SOURCEOVERRIDE:` is dev-only).
 pub const PRIORITY_BAND_BELOW_OVERRIDE: u32 = 11_000_000;
-/// Priority band equal to local `override/` (`AddKeyTable` auto-increments `12_000_001+` above `12_000_000`).
-pub const PRIORITY_BAND_ABOVE_OVERRIDE: u32 = 12_000_000;
+/// Priority band strictly above local `override/` (`12_000_000`), leaving room for local override below it.
+pub const PRIORITY_BAND_ABOVE_OVERRIDE: u32 = 12_000_001;
 /// Development priority band strictly below stock `DEVELOPMENT:` (`71,000,000`) and above NWSync/HAKs.
 pub const DEV_PRIORITY_BAND_BELOW_ROOT: u32 = 70_000_000;
 /// Development priority band strictly above stock `DEVELOPMENT:` (`71,000,000`) and below vaults (`80M+`).
@@ -264,7 +264,7 @@ pub fn parse_library_folders(bytes: &[u8]) -> Vec<SteamLibrary> {
             }
             // Legacy schema: "1" "/srv/games/SteamLibrary"
             VdfNode::Text(path) => {
-                if k.chars().all(|c| c.is_ascii_digit()) && !path.is_empty() {
+                if !k.is_empty() && k.chars().all(|c| c.is_ascii_digit()) && !path.is_empty() {
                     out.push(SteamLibrary {
                         path: path.clone(),
                         has_nwn: false,
@@ -316,8 +316,8 @@ pub fn parse_appworkshop_acf(bytes: &[u8]) -> AppWorkshopManifest {
     };
     for (section_key, section_val) in entries {
         if section_key.eq_ignore_ascii_case("WorkshopItemsInstalled") {
-            out.has_installed_section = true;
             if let Some(items) = section_val.as_block() {
+                out.has_installed_section = true;
                 for (id_str, item_node) in items {
                     if let Some(id) = parse_u64_ascii(id_str) {
                         let size = item_node
@@ -1923,6 +1923,9 @@ impl<'a> JsonReader<'a> {
             return None;
         }
         let hex = core::str::from_utf8(&self.s[self.pos..self.pos + 4]).ok()?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         self.pos += 4;
         u16::from_str_radix(hex, 16).ok()
     }
@@ -1964,6 +1967,7 @@ impl<'a> JsonReader<'a> {
                                         + (((u1 as u32 - 0xD800) << 10) | (u2 as u32 - 0xDC00));
                                     out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
                                 } else {
+                                    self.pos -= 6;
                                     out.push('\u{FFFD}');
                                 }
                             } else {
@@ -2937,6 +2941,13 @@ pub fn import_profile_code(cfg: &mut ModManagerConfig, raw: &str) -> Result<Stri
                     let Some((pin_key, target)) = parse_file_pin_raw(&dec) else {
                         return Err(String::from("malformed file pin entry in CXMODS1"));
                     };
+                    if pin_key.filename.is_empty()
+                        || target.is_empty()
+                        || pin_key.filename.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
+                        || target.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
+                    {
+                        return Err(String::from("malformed file pin entry in CXMODS1"));
+                    }
                     prof.file_pins.insert(pin_key, target);
                 }
             }
@@ -3154,6 +3165,9 @@ pub fn remove_separator(cfg: &mut ModManagerConfig, tier: ModTier, uid: &str) ->
         return false;
     }
     let prof = cfg.ensure_active_profile();
+    if !prof.separators.get(uid).is_some_and(|s| s.tier == tier) {
+        return false;
+    }
     let removed = prof.separators.remove(uid).is_some();
     let order = prof.order_mut(tier);
     let before = order.len();
@@ -3888,6 +3902,7 @@ fn plan_one_tier(
     cfg: &ModManagerConfig,
     all_active_deps: &[crate::mod_manifest::DepNode],
     all_dep_universe: &[crate::mod_manifest::DepNode],
+    incomp_seen: &mut BTreeSet<(String, String)>,
     bucket_meta: &mut BTreeMap<(AliasBucket, String), ModOverrideFile>,
     plan: &mut WorkshopPlan,
 ) {
@@ -4106,7 +4121,9 @@ fn plan_one_tier(
                         (f.rel_depth, f.exact_disk_path.clone(), f.ext_lower.clone()),
                     );
                 }
-            } else if !m.is_archive {
+            } else if !m.is_archive
+                && !(tier == ModTier::Override && f.bucket == AliasBucket::Development)
+            {
                 let bkey = (f.bucket, key_name);
                 let replace = match mod_seen_bucket.get(&bkey) {
                     None => true,
@@ -4197,6 +4214,13 @@ fn plan_one_tier(
                 archive_hashes.insert(m.uid_hash);
             }
             for ((bucket, lower_name), (rel_depth, disk_path, lower_ext)) in mod_seen_bucket {
+                if (tier == ModTier::Override && bucket == AliasBucket::Development)
+                    || (tier == ModTier::Development
+                        && dev_master_off
+                        && bucket != AliasBucket::Override)
+                {
+                    continue;
+                }
                 contributors
                     .entry((bucket, lower_name.clone()))
                     .or_default()
@@ -4213,6 +4237,14 @@ fn plan_one_tier(
                 let replace =
                     first_in_tier && (!bucket_map.contains_key(&lower_name) || tier == ModTier::Development);
                 if replace {
+                    if tier == ModTier::Development {
+                        if let Some(s) = plan.index.bucket_local_pinned.get_mut(&bucket) {
+                            s.remove(&lower_name);
+                        }
+                        if let Some(s) = plan.index.bucket_mod_pinned_over_local.get_mut(&bucket) {
+                            s.remove(&lower_name);
+                        }
+                    }
                     bucket_map.insert(lower_name.clone(), (m.uid_hash, disk_path));
                     bucket_meta.insert((bucket, lower_name), meta);
                 }
@@ -4227,7 +4259,7 @@ fn plan_one_tier(
                 String::from("Empty or non-resource package")
             }
         } else if m.is_archive {
-            format!("archive ({mountable_override_files} entries)")
+            format!("archive ({total_files} entries)")
         } else {
             format_buckets_summary(buckets_mask)
         };
@@ -4316,9 +4348,8 @@ fn plan_one_tier(
             filename: filename.clone(),
         };
         let pin_target_opt = prof.file_pins.get(&pin_key);
-        let non_ovr_local_pin =
-            bucket != AliasBucket::Override && pin_target_opt.is_some_and(|t| t == LOCAL_PIN_TARGET);
-        if list.len() < 2 && !local_has && !non_ovr_local_pin {
+        let non_ovr_pin = bucket != AliasBucket::Override && pin_target_opt.is_some();
+        if list.len() < 2 && !local_has && !non_ovr_pin {
             continue;
         }
         let (nat_id, nat_uid, nat_is_local, nat_shadowed) =
@@ -4472,7 +4503,9 @@ fn plan_one_tier(
             winner_is_local,
             natural_winner_uid: nat_uid,
             natural_winner_is_local: nat_is_local,
-            local_participates: local_has,
+            local_participates: local_has
+                || (bucket != AliasBucket::Override
+                    && (winner_is_local || pin_target_opt.is_some_and(|t| t == LOCAL_PIN_TARGET))),
             pinned_target,
             pin_stale,
             shadowed_ids,
@@ -4510,10 +4543,12 @@ fn plan_one_tier(
 
     // Dependency validation across active mods in this tier (with cross-tier active universe for requires/incompatible).
     if !(tier == ModTier::Development && dev_master_off) {
-        let issues = crate::mod_manifest::validate_dependencies_with_active_universe(
+        let issues = crate::mod_manifest::validate_tier_dependencies(
             &tier_active_deps,
             all_active_deps,
             all_dep_universe,
+            Some(tier == ModTier::Override),
+            incomp_seen,
         );
         for iss in issues {
             if let Some(node) = tier_active_deps.iter().find(|n| n.uid == iss.mod_uid) {
@@ -4621,6 +4656,7 @@ pub fn build_mods_plan(
         ..Default::default()
     };
     let mut bucket_meta: BTreeMap<(AliasBucket, String), ModOverrideFile> = BTreeMap::new();
+    let mut incomp_seen: BTreeSet<(String, String)> = BTreeSet::new();
 
     plan_one_tier(
         ModTier::Override,
@@ -4633,6 +4669,7 @@ pub fn build_mods_plan(
         cfg,
         &all_active_deps,
         &all_dep_universe,
+        &mut incomp_seen,
         &mut bucket_meta,
         &mut plan,
     );
@@ -4648,6 +4685,7 @@ pub fn build_mods_plan(
         cfg,
         &all_active_deps,
         &all_dep_universe,
+        &mut incomp_seen,
         &mut bucket_meta,
         &mut plan,
     );
@@ -6004,5 +6042,85 @@ mod tests {
         assert!(!portrait_files.iter().any(|f| f.lower_name == "p2.tga"));
         assert!(bplan.index.is_bucket_local_pinned(AliasBucket::Portraits, "p2.tga"));
         assert!(bplan.dep_issues.is_empty(), "cross-tier requires should resolve: {:?}", bplan.dep_issues);
+    }
+
+    #[test]
+    fn review_fixes_regression_suite() {
+        assert_eq!(PRIORITY_BAND_ABOVE_OVERRIDE, 12_000_001);
+
+        // Legacy libraryfolders.vdf skips empty keys
+        let libs = parse_library_folders(br#""libraryfolders" { "" "/bad" "0" "/good" }"#);
+        assert_eq!(libs.len(), 1);
+        assert_eq!(libs[0].path, "/good");
+
+        // Non-block WorkshopItemsInstalled must not set has_installed_section
+        let acf = parse_appworkshop_acf(br#""AppWorkshop" { "WorkshopItemsInstalled" "not_a_block" }"#);
+        assert!(!acf.has_installed_section);
+
+        // JsonReader rejects signed hex in \u and rewinds after unpaired high surrogate
+        assert_eq!(JsonReader::new(br#""\u+041""#).parse_str(), None);
+        assert_eq!(JsonReader::new(br#""\uD800\u0041""#).parse_str().as_deref(), Some("\u{FFFD}A"));
+
+        // CXMODS1 rejects empty / control-char pin targets
+        let mut pcfg = ModManagerConfig::default();
+        assert!(import_profile_code(&mut pcfg, "CXMODS1:name=x;pins=o%3Aa.tga%3D").is_err());
+        assert!(import_profile_code(&mut pcfg, "CXMODS1:name=x;pins=o%3Aa.tga%3Db%0Ac").is_err());
+
+        // Wrong-tier remove_separator must not delete another tier's separator
+        let mut scfg = ModManagerConfig::default();
+        let ovr_sep = add_separator(&mut scfg, ModTier::Override, "Ovr", 0, &[], None);
+        assert!(!remove_separator(&mut scfg, ModTier::Development, &ovr_sep));
+        assert!(scfg.active_profile_ref().unwrap().separators.contains_key(&ovr_sep));
+        assert!(remove_separator(&mut scfg, ModTier::Override, &ovr_sep));
+
+        // Dev overriding an Override-pinned non-Override bucket clears Override pins;
+        // single-mod non-Override mod pin under BelowOverride sets bucket_mod_pinned_over_local;
+        // non-Override local pin sets local_participates == true; disabled archive keeps total_files summary.
+        let ovr1 = make_test_pkg("ovr:p1", ModTier::Override, ModSourceKind::LocalOverrideFolder, false, vec![("x", "tga", AliasBucket::Portraits)]);
+        let ovr2 = make_test_pkg("ovr:p2", ModTier::Override, ModSourceKind::LocalOverrideFolder, false, vec![("x", "tga", AliasBucket::Portraits), ("only", "tga", AliasBucket::Portraits)]);
+        let dev1 = make_test_pkg("dev:p1", ModTier::Development, ModSourceKind::DevFolder, false, vec![("x", "tga", AliasBucket::Portraits)]);
+        let mut arch_dis = make_test_pkg("ovr:arch", ModTier::Override, ModSourceKind::LocalOverrideFolder, true, vec![("a", "2da", AliasBucket::Override), ("b", "2da", AliasBucket::Override)]);
+        arch_dis.install_path = "/ovr/a.hak".into();
+        let mut mcfg = ModManagerConfig::default();
+        mcfg.ensure_active_profile().override_order = vec!["ovr:p1".into(), "ovr:p2".into(), "ovr:arch".into()];
+        mcfg.ensure_active_profile().override_disabled.insert("ovr:arch".into());
+        mcfg.ensure_active_profile().dev_order = vec!["dev:p1".into()];
+        assert!(set_file_pin(&mut mcfg, ModTier::Override, AliasBucket::Portraits, "x.tga", LOCAL_PIN_TARGET));
+        assert!(set_file_pin(&mut mcfg, ModTier::Override, AliasBucket::Portraits, "only.tga", "ovr:p2"));
+        let empty = BTreeSet::new();
+        let plan = build_mods_plan(
+            &[ovr1, ovr2, dev1, arch_dis],
+            &mcfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::AboveOverride,
+            &empty,
+            &empty,
+        );
+        assert_eq!(plan.index.lookup_bucket(AliasBucket::Portraits, "x", "tga"), Some("/dev:p1/portraits/x.tga"));
+        assert!(!plan.index.is_bucket_local_pinned(AliasBucket::Portraits, "x.tga"));
+        assert!(plan.index.is_bucket_mod_pinned_over_local(AliasBucket::Portraits, "only.tga"));
+        assert!(plan.conflicts.iter().any(|c| c.bucket == AliasBucket::Portraits && c.filename == "x.tga" && c.winner_is_local && c.local_participates));
+        assert!(plan.mods.iter().any(|m| m.uid == "ovr:arch" && m.summary_desc == "archive (2 entries)"));
+
+        // Cross-tier IncompatibleActive deduplicated & Override load_after Dev rejected
+        let mut om = make_test_pkg("ovr:m", ModTier::Override, ModSourceKind::LocalOverrideFolder, false, vec![("z", "nss", AliasBucket::Override)]);
+        om.manifest = Some(crate::mod_manifest::ModManifest {
+            id: Some("ovr_m".into()),
+            load_after: vec!["dev_m".into()],
+            incompatible: vec!["dev_m".into()],
+            ..Default::default()
+        });
+        let mut dm = make_test_pkg("dev:m", ModTier::Development, ModSourceKind::DevFolder, false, vec![("z2", "nss", AliasBucket::Override)]);
+        dm.manifest = Some(crate::mod_manifest::ModManifest {
+            id: Some("dev_m".into()),
+            incompatible: vec!["ovr_m".into()],
+            ..Default::default()
+        });
+        let dcfg = ModManagerConfig::default();
+        let dplan = build_mods_plan(&[om, dm], &dcfg, PriorityMode::BelowOverride, PriorityMode::AboveOverride, &empty, &empty);
+        let incomp_cnt = dplan.dep_issues.iter().filter(|i| i.kind == crate::mod_manifest::DepIssueKind::IncompatibleActive).count();
+        let order_cnt = dplan.dep_issues.iter().filter(|i| i.kind == crate::mod_manifest::DepIssueKind::OrderViolation).count();
+        assert_eq!(incomp_cnt, 1, "cross-tier incompatible should emit once: {:?}", dplan.dep_issues);
+        assert_eq!(order_cnt, 1, "override load_after dev should warn: {:?}", dplan.dep_issues);
     }
 }

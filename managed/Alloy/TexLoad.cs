@@ -47,6 +47,8 @@ internal static unsafe partial class TexLoad
     private static bool _armed;
     private static readonly SlotJobTable<LoadJob, LoadEntry> _jobs = new(MaxEntries, MaxPending);
     private static readonly Handles _handles = new();
+    private sealed class LooseState { public long Gen; }
+    private static readonly LooseState _loose = new();
     private static long _held, _drip;
     /// <summary>Main-thread ticks spent in <see cref="Offer"/>, and ticks the worker has been busy (written by the
     /// worker as each job ends): what <see cref="TexStream"/>'s <c>[load]</c> line samples across <c>LoadArea</c>.</summary>
@@ -72,6 +74,7 @@ internal static unsafe partial class TexLoad
         public string? Why;
         public long Ticks;
         public uint R0, R1, R2, R3;
+        public long LooseGen;
     }
 
     /// <summary>A claim while the read is in flight, then the prepared buffer. The <c>RESID</c> is kept so the
@@ -88,7 +91,8 @@ internal static unsafe partial class TexLoad
         /// because the engine asks the DDS slot first for every texture.</summary>
         public ushort ResType;
         public uint R0, R1, R2, R3;
-        public long Bytes, Drip;
+        public long Bytes, Drip, LooseGen;
+        public bool IsLoose;
     }
 
     // ---- lifecycle ----
@@ -154,10 +158,34 @@ internal static unsafe partial class TexLoad
         }
         LoadJob j = _jobs.Rent();
         j.Key = key; j.Sig = loc.TableId; j.Loc = loc; j.Data = null; j.Why = null; j.Ticks = 0;
+        j.LooseGen = Volatile.Read(ref _loose.Gen);
         j.R0 = resId[0]; j.R1 = resId[1]; j.R2 = resId[2]; j.R3 = resId[3];
         _jobs.Start("cx-load", Worker);
         _jobs.Offer(j, key, loc.TableId);
-        _jobs.Entries[key] = new LoadEntry { Sig = loc.TableId, ResType = rt };
+        _jobs.Entries[key] = new LoadEntry { Sig = loc.TableId, ResType = rt, IsLoose = loc.Kind == KindLoose, LooseGen = j.LooseGen };
+    }
+
+    /// <summary>Drop any cached/in-flight loose texture prefetches so hot-reloaded loose DDS/TGA files are not served stale.</summary>
+    internal static void InvalidateLoose()
+    {
+        Interlocked.Increment(ref _loose.Gen);
+        if (_jobs.Entries.Count == 0) return;
+        List<long>? dead = null;
+        foreach (var kv in _jobs.Entries)
+        {
+            if (kv.Value.IsLoose) (dead ??= new List<long>()).Add(kv.Key);
+        }
+        if (dead == null) return;
+        for (int i = 0; i < dead.Count; i++)
+        {
+            if (!_jobs.Entries.TryGetValue(dead[i], out LoadEntry e)) continue;
+            if (e.Data != IntPtr.Zero)
+            {
+                Free(e);
+                _held -= e.Bytes;
+            }
+            _jobs.Entries.Remove(dead[i]);
+        }
     }
 
     /// <summary>Cached: a method group would mint a delegate at every offer, and the worker starts once.</summary>
@@ -314,10 +342,13 @@ internal static unsafe partial class TexLoad
             else
             {
                 bool tga = j.Loc.ResType == TgaResType;
+                bool isLoose = j.Loc.Kind == KindLoose;
                 long bytes = tga ? j.Tga.Bytes + RasterReader.TgaTagTail : DdsReader.PrefixBytes + j.Info.ChainBytes;
                 var e = new LoadEntry { Sig = j.Sig, Data = (IntPtr)j.Data, Info = j.Info, Tga = j.Tga, ResType = j.Loc.ResType,
-                                        Bytes = bytes, Drip = _drip, R0 = j.R0, R1 = j.R1, R2 = j.R2, R3 = j.R3 };
-                if (_jobs.File(j.Key, j.Sig, e)) { _held += bytes; _bytes += bytes; _ready++; }
+                                        Bytes = bytes, Drip = _drip, LooseGen = j.LooseGen, IsLoose = isLoose,
+                                        R0 = j.R0, R1 = j.R1, R2 = j.R2, R3 = j.R3 };
+                if ((!isLoose || j.LooseGen == Volatile.Read(ref _loose.Gen)) && _jobs.File(j.Key, j.Sig, e))
+                { _held += bytes; _bytes += bytes; _ready++; }
                 else Free(e);
             }
             _workTicks += j.Ticks;
@@ -387,7 +418,7 @@ internal static unsafe partial class TexLoad
         }
         _jobs.Entries.Remove(key);
         _held -= e.Bytes;
-        if (!StillAt((byte*)name, e))
+        if (!StillAt((byte*)name, e) || (e.IsLoose && e.LooseGen != Volatile.Read(ref _loose.Gen)))
         {
             Free(e);
             _misses++;

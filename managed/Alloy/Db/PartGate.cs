@@ -40,8 +40,27 @@ internal static class PartGate
         // A graft is a CHILD OBJECT here and a child SUBTREE in the engine, and Gob::Append hangs every piece
         // of a creature off the ROOT gob's list whatever part it attaches to -- so the composition is flat
         // and its geometry edges cross object ranges.
-        int count = Gather(root);
+        int count = ComputeSubtreeGeometry(root);
         if (count <= 0) return;
+
+        for (int i = 0; i < count; i++)
+        {
+            int first = SceneDb.ObjPartFirst[_objs[i].Index], n = SceneDb.ObjPartCount[_objs[i].Index];
+            for (int k = 0; k < n; k++)
+            {
+                int p = first + k;
+                if (_geom[p] || !SceneDb.PartEnabled[p]) continue;
+                SceneDb.PartEnabled[p] = false;
+                Gated++;
+            }
+        }
+    }
+
+    internal static int ComputeSubtreeGeometry(DbId root)
+    {
+        if (!SceneDb.Objects.Valid(root)) return 0;
+        int count = Gather(root);
+        if (count <= 0) return 0;
 
         for (int i = 0; i < count; i++)
         {
@@ -74,19 +93,10 @@ internal static class PartGate
             if (!changed) break;
             if (pass == MaxPasses - 1) Overflowed++;
         }
-
-        for (int i = 0; i < count; i++)
-        {
-            int first = SceneDb.ObjPartFirst[_objs[i].Index], n = SceneDb.ObjPartCount[_objs[i].Index];
-            for (int k = 0; k < n; k++)
-            {
-                int p = first + k;
-                if (_geom[p] || !SceneDb.PartEnabled[p]) continue;
-                SceneDb.PartEnabled[p] = false;
-                Gated++;
-            }
-        }
+        return count;
     }
+
+    internal static bool SubtreeHasGeometry(int p) => (uint)p < (uint)_geom.Length && _geom[p];
 
     /// <summary>The composition: <paramref name="root"/> at [0], then every grafted piece, a piece's own
     /// grafts after it. Returns how many went in.</summary>

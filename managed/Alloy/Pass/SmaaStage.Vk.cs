@@ -56,7 +56,12 @@ internal static unsafe partial class SmaaStage
             int l = level;
             s.Edge[l] = Make(vk, vs, ShdEdgeFs, "SMAA edges", p => s.EdgeRt[l] = p.Loc("uRt"), log);
             s.Weight[l] = Make(vk, vs, ShdWeightFs, "SMAA weights", p => s.WeightRt[l] = p.Loc("uRt"), log);
-            if (s.Edge[l] == null || s.Weight[l] == null) return Fail(s, log, $"a SMAA {PresetName(l)} pass did not build (logged above)");
+            if (s.Edge[l] == null || s.Weight[l] == null)
+            {
+                s.Edge[l]?.Destroy(vk); s.Edge[l] = null;
+                s.Weight[l]?.Destroy(vk); s.Weight[l] = null;
+                return Fail(s, log, $"a SMAA {PresetName(l)} pass did not build (logged above)");
+            }
         }
         if (s.W == w && s.H == h) return true;
         vk.Destroy(s.Edges); vk.Destroy(s.Weights);
@@ -93,8 +98,13 @@ internal static unsafe partial class SmaaStage
 
     private static GuiVkProg? Make(VkBackend vk, string vs, string fsRef, string label, System.Action<GuiVkProg> locate, ExtenderLog log)
     {
-        ShaderTexts.Pair(PostChain.ShdPostVs, vs, fsRef, ShaderStages.Source(fsRef), log, label, out string v, out string f);
-        return PostChainVk.Program(vk, v, f, label, locate, log);
+        string embFs = ShaderStages.Source(fsRef);
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, vs, fsRef, embFs, log, label, out string v, out string f);
+        GuiVkProg? p = PostChainVk.Program(vk, v, f, label, locate, log);
+        if (p != null || stock) return p;
+        AlloyRenderer.NotePassShaderFallback(label);
+        log.Always($"SmaaStage: {label}'s override did not build (logged above) -- falling back to the embedded stage");
+        return PostChainVk.Program(vk, vs, embFs, label, locate, log);
     }
 
     /// <summary>The two embedded tables, uploaded once per device.</summary>

@@ -74,17 +74,35 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Changes of a loose block inside one frame named in the period line, per device.</summary>
     private const int VkLooseChangeNames = 1;
 
-    /// <summary>Latest hot-reload outcome for UI toast notification.</summary>
-    private sealed class VkShaderReloadState
+    /// <summary>Latest hot-reload outcome for UI toast notification (swapped atomically as one record).</summary>
+    private sealed record ReloadOutcome(int Generation, int Rebuilt, int Kept);
+
+    /// <summary>Hot-reload generation, outcome, and fallback notification holder.</summary>
+    private sealed class VkReloadState
     {
-        public int Generation, Rebuilt, Kept;
+        public int Gen;
+        public ReloadOutcome Outcome = new(0, 0, 0);
+        public Action<string>? OnPassShaderFallback;
     }
 
-    private static readonly VkShaderReloadState _vkShaderReload = new();
+    private static readonly VkReloadState _vkReload = new();
+
+    /// <summary>Invoked when a non-core pass override fails to compile and falls back to its embedded stage.</summary>
+    internal static Action<string>? OnPassShaderFallback
+    {
+        get => _vkReload.OnPassShaderFallback;
+        set => _vkReload.OnPassShaderFallback = value;
+    }
+
+    /// <summary>Notify subscribers that a non-core pass shader override fell back to its embedded stage.</summary>
+    internal static void NotePassShaderFallback(string passName) => _vkReload.OnPassShaderFallback?.Invoke(passName);
 
     /// <summary>Latest live Vulkan shader hot-reload generation and compiled/failed counts.</summary>
     internal static (int Generation, int Rebuilt, int Kept) ShaderReloadOutcome()
-        => (System.Threading.Volatile.Read(ref _vkShaderReload.Generation), _vkShaderReload.Rebuilt, _vkShaderReload.Kept);
+    {
+        ReloadOutcome r = System.Threading.Volatile.Read(ref _vkReload.Outcome);
+        return (r.Generation, r.Rebuilt, r.Kept);
+    }
 
     internal static void RequestShaderReload()
     {
@@ -96,9 +114,8 @@ public sealed unsafe partial class AlloyRenderer
     internal static void NotifyGuiShaderReload(int rebuilt, int kept)
     {
         if (!Programs.State.ShaderReloadWanted) return;
-        _vkShaderReload.Rebuilt = rebuilt;
-        _vkShaderReload.Kept = kept;
-        System.Threading.Interlocked.Increment(ref _vkShaderReload.Generation);
+        int gen = System.Threading.Interlocked.Increment(ref _vkReload.Gen);
+        System.Threading.Volatile.Write(ref _vkReload.Outcome, new ReloadOutcome(gen, rebuilt, kept));
     }
 
     private static void VkProgFree(VkBackend vk, VkProg? p)
@@ -158,9 +175,8 @@ public sealed unsafe partial class AlloyRenderer
         VkColourState s = _vkc;
         if (s.Dev != vk)
         {
-            _vkShaderReload.Rebuilt = 0;
-            _vkShaderReload.Kept = 0;
-            System.Threading.Interlocked.Increment(ref _vkShaderReload.Generation);
+            int gen0 = System.Threading.Interlocked.Increment(ref _vkReload.Gen);
+            System.Threading.Volatile.Write(ref _vkReload.Outcome, new ReloadOutcome(gen0, 0, 0));
             return;
         }
 
@@ -182,9 +198,8 @@ public sealed unsafe partial class AlloyRenderer
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
-        _vkShaderReload.Rebuilt = rebuilt;
-        _vkShaderReload.Kept = kept;
-        System.Threading.Interlocked.Increment(ref _vkShaderReload.Generation);
+        int gen = System.Threading.Interlocked.Increment(ref _vkReload.Gen);
+        System.Threading.Volatile.Write(ref _vkReload.Outcome, new ReloadOutcome(gen, rebuilt, kept));
         log.Always($"AlloyRenderer: hot-reloaded shaders ({rebuilt} rebuilt, {kept} preserved previous on compile error)");
     }
 
@@ -481,6 +496,16 @@ public sealed unsafe partial class AlloyRenderer
                 p = VkBuild(vk, stub, $"{id}", lit, log);
             }
         }
+        if (p == null)
+        {
+            VkProgramText emb = VkPrograms.Text(id, log, embeddedOnly: true);
+            if (emb.Vs != t.Vs || emb.Fs != t.Fs)
+            {
+                log.Always($"AlloyRenderer: {id}'s shader override did not build (logged above) -- falling back to the embedded stage");
+                NotePassShaderFallback(id.ToString());
+                p = VkBuild(vk, emb, $"{id}", lit, log);
+            }
+        }
         if (p != null) { p.Id = id; p.Deferred = id == VkPrograms.Id.LitDeferred; }
         return p;
     }
@@ -534,7 +559,12 @@ public sealed unsafe partial class AlloyRenderer
         p.TexBound = Array.Exists(p.Opaques, o => o.Set == 0 && o.Name == "uTex");
         p.Vs = vk.CreateShader(ShaderStage.Vertex, vs, $"vk {label} vs");
         p.Fs = vk.CreateShader(ShaderStage.Fragment, fs, $"vk {label} fs");
-        if (p.Vs.IsNull || p.Fs.IsNull) return null;
+        if (p.Vs.IsNull || p.Fs.IsNull)
+        {
+            vk.Destroy(p.Vs);
+            vk.Destroy(p.Fs);
+            return null;
+        }
         if (LooseBlock.Layout(t, vs, fs) is { } l) { p.Members = l.Members; p.Block = LooseBlock.Block(l.Bytes); }
         p.Names = LooseBlock.Index(p.Members);
         LooseBlock.Resolve(p.Names, () =>

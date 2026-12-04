@@ -209,14 +209,20 @@ public static partial class TileBuild
     /// onto <paramref name="newDef"/>, rebuilding merged geometry, bounds, walkmesh cells, and tile lights in place.</summary>
     public static int HotReloadModel(ModelDef oldDef, ModelDef newDef)
     {
-        WarmMaterials?.Invoke(newDef);
-        MergePlan plan = Plan(newDef);
+        MergePlan? lazyPlan = null;
+        bool warmed = false;
+        MergePlan GetPlan()
+        {
+            if (!warmed) { WarmMaterials?.Invoke(newDef); warmed = true; }
+            return lazyPlan ??= Plan(newDef);
+        }
         int swapped = 0;
         int unholdCount = 0;
 
         for (int t = 1; t < SceneDb.Tiles.High; t++)
         {
             if (!SceneDb.Tiles.LiveAt(t) || !ReferenceEquals(SceneDb.TileModel[t], oldDef)) continue;
+            MergePlan plan = GetPlan();
             DbId id = SceneDb.Tiles.IdAt(t);
             DbId obj = SceneDb.TileObj[t];
             Vector3 pos = SceneDb.TilePos[t];
@@ -270,8 +276,7 @@ public static partial class TileBuild
                 SceneDb.ObjModel[o] = newDef;
                 Vector3 sc = Vector3.Transform((plan.BMin + plan.BMax) * 0.5f, place);
                 SceneDb.ObjSphere[o] = new Vector4(sc, (plan.BMax - plan.BMin).Length() * 0.5f);
-                bool built = PartTree.BuildTile(obj, newDef, newDef.Name + "a");
-                if (!built) { SceneDb.ObjPartFirst[o] = 0; SceneDb.ObjPartCount[o] = 0; }
+                _ = PartTree.BuildTile(obj, newDef, newDef.Name + "a");
                 int p0 = SceneDb.ObjPartFirst[o], pn = SceneDb.ObjPartCount[o];
                 for (int pk = p0; pk < p0 + pn; pk++)
                 {
@@ -318,6 +323,7 @@ public static partial class TileBuild
                 { SceneDb.TileFlame2[t] = default; PlaceFlame(t, ref SceneDb.TileFlame2[t], f2, plan.Sl2, plan.Sl2Pos, plan.Sl2Rot); }
 
                 DbAnim.TreeChanged(obj);
+                DbAnim.RebindActiveRuns(obj);
                 DbAnim.ObjectWorld(obj);
                 for (int pk = p0; pk < p0 + pn; pk++) HitBounds.PartBox(pk);
                 HitBounds.Refresh(o);
@@ -343,24 +349,26 @@ public static partial class TileBuild
                 unholdCount++;
 
                 SceneDb.ObjModel[o] = newDef;
+                MergePlan? plan = null;
                 if (!isWalkmesh)
                 {
+                    plan = GetPlan();
                     Vector3 sc = Vector3.Transform((plan.BMin + plan.BMax) * 0.5f, place);
                     SceneDb.ObjSphere[o] = new Vector4(sc, (plan.BMax - plan.BMin).Length() * 0.5f);
                 }
-                bool built = isWalkmesh ? PartTree.Build(obj, newDef) : PartTree.BuildTile(obj, newDef, newDef.Name + "a");
-                if (!built) { SceneDb.ObjPartFirst[o] = 0; SceneDb.ObjPartCount[o] = 0; }
+                _ = isWalkmesh ? PartTree.Build(obj, newDef) : PartTree.BuildTile(obj, newDef, newDef.Name + "a");
                 int p0 = SceneDb.ObjPartFirst[o], pn = SceneDb.ObjPartCount[o];
                 for (int pk = p0; pk < p0 + pn; pk++)
                     SceneDb.PartFade[pk] = 1f;
                 Seam.PartShell.Rebind(obj, savedShells, Seam.Facade.ObjectShell(obj));
                 Hold(newDef);
-                if (!isWalkmesh)
+                if (!isWalkmesh && plan != null)
                 {
                     Census(plan, pn == 0, add: true);
                     RegisterLights(default, obj, plan, place, null);
                 }
                 DbAnim.TreeChanged(obj);
+                DbAnim.RebindActiveRuns(obj);
                 DbAnim.ObjectWorld(obj);
                 for (int pk = p0; pk < p0 + pn; pk++) HitBounds.PartBox(pk);
                 HitBounds.Refresh(o);

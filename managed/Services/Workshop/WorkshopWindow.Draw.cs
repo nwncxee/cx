@@ -55,6 +55,12 @@ public sealed partial class WorkshopWindow
         if (!Open || Body == null || Small == null) return;
         Skin? skin = Art();
         Skin? rowArt = skin != null ? RowArt() : null;
+        if (NativeArt != _lastEmitNative)
+        {
+            _lastEmitNative = NativeArt;
+            SyncColumnLook();
+            RebuildView();
+        }
         SyncColumnLook();
         skin?.Begin();
         rowArt?.Begin();
@@ -271,8 +277,9 @@ public sealed partial class WorkshopWindow
             bool p0Active = _activeTier == 1 ? _snap.DevPriorityMode != 1 : _snap.PriorityMode != 1;
             string lbl0 = _activeTier == 1 ? "Dev root wins" : "Local wins";
             string lbl1 = _activeTier == 1 ? "Dev pkgs win" : "Mods win";
-            DrawButtonBox(b, skin, small, lbl0, p0x0, p0y0, p0x1, p0y1, active: p0Active, hot: _hoverPrioBtn == 0);
-            DrawButtonBox(b, skin, small, lbl1, p1x0, p1y0, p1x1, p1y1, active: !p0Active, hot: _hoverPrioBtn == 1);
+            bool prioEditable = KnobEditable(_activeTier == 1 ? WorkshopKnobs.DevPriority : WorkshopKnobs.Priority);
+            DrawButtonBox(b, skin, small, lbl0, p0x0, p0y0, p0x1, p0y1, active: p0Active, hot: prioEditable && _hoverPrioBtn == 0, alpha: prioEditable ? 1f : 0.45f);
+            DrawButtonBox(b, skin, small, lbl1, p1x0, p1y0, p1x1, p1y1, active: !p0Active, hot: prioEditable && _hoverPrioBtn == 1, alpha: prioEditable ? 1f : 0.45f);
             badgeMaxRight = p0x0 - 0.5f * Em;
             badgeY0 = p0y0;
             badgeY1 = p0y1;

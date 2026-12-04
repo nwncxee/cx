@@ -269,6 +269,7 @@ internal static class HudToast
         float smallLh = small.LineHeight > 0f ? small.LineHeight : em * 0.8f;
 
         int n;
+        int renderCount;
         long hoverId;
         float targetRight = vpW - margin;
         lock (_s.Gate)
@@ -278,7 +279,7 @@ internal static class HudToast
             if (n == 0)
             {
                 _s.LastRenderTick = now;
-                _s.RenderCount = 0;
+                System.Threading.Volatile.Write(ref _s.RenderCount, 0);
                 _s.HitCount = 0;
                 _s.HoverId = 0;
                 return;
@@ -325,13 +326,15 @@ internal static class HudToast
                 _s.RenderCopy[renderIdx++] = slot;
                 bottomCursor = targetY - gap;
             }
-            _s.RenderCount = renderIdx;
+            System.Threading.Volatile.Write(ref _s.RenderCount, renderIdx);
+            renderCount = renderIdx;
             _s.HitCount = hitIdx;
             hoverId = _s.HoverId;
         }
 
-        for (int i = 0; i < _s.RenderCount; i++)
+        for (int i = 0; i < renderCount; i++)
         {
+            if (System.Threading.Volatile.Read(ref _s.RenderCount) == 0) break;
             ref readonly ToastSlot slot = ref _s.RenderCopy[i];
             double ageSec = Math.Max(0.0, (now - slot.CreatedAt) / (double)freq);
             double remainSec = Math.Max(0.0, (slot.ExpiresAt - now) / (double)freq);

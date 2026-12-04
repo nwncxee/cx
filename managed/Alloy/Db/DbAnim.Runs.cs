@@ -528,6 +528,49 @@ public static unsafe partial class DbAnim
         }
     }
 
+    /// <summary>Rebind every queued or add-in animation run on <paramref name="obj"/> against its current model
+    /// and add-in chain after a model hot-reload, updating clip lengths and clamping/wrapping active playheads.</summary>
+    internal static void RebindActiveRuns(DbId obj)
+    {
+        if (!SceneDb.Objects.Valid(obj)) return;
+        int i = obj.Index;
+        int n = _runN[i];
+        if (n <= 0) return;
+        for (int k = n - 1; k >= 0; k--)
+        {
+            int s = Slot(i, k);
+            AnimDef? oldAnim = _rAnim[s];
+            if (oldAnim == null) continue;
+            AnimDef? next = Find(i, oldAnim.Name, out _, out float scale);
+            if (next == null)
+            {
+                Remove(i, k, count: false);
+                continue;
+            }
+            _rAnim[s] = next;
+            _rPosScale[s] = scale;
+            bool loop = (_rFlags[s] & RunFlags.Loop) != 0;
+            if (next.Length <= 0f)
+            {
+                _rTime[s] = 0f;
+                _rPrev[s] = 0f;
+            }
+            else if (loop)
+            {
+                float t = _rTime[s] % next.Length;
+                if (t < 0f) t += next.Length;
+                _rTime[s] = t;
+                _rPrev[s] = t;
+            }
+            else
+            {
+                _rTime[s] = Math.Clamp(_rTime[s], 0f, next.Length);
+                _rPrev[s] = Math.Clamp(_rPrev[s], 0f, next.Length);
+            }
+        }
+        _flags[i] |= ObjAnim.PoseOwed;
+    }
+
     /// <summary>Replace every live <c>_addIn</c> holding <paramref name="oldDef"/> with <paramref name="newDef"/>
     /// and rebind active animations.</summary>
     internal static int ReloadAddIn(ModelDef oldDef, ModelDef newDef)
@@ -541,6 +584,7 @@ public static unsafe partial class DbAnim
             if (ModelCache.Holds(oldDef)) ModelCache.Release(oldDef);
             DbId id = SceneDb.Objects.IdAt(o);
             TreeBumped(id);
+            RebindActiveRuns(id);
             ScanTree(o);
             Moved(o);
             n++;

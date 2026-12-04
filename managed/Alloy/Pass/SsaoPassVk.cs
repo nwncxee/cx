@@ -233,6 +233,8 @@ internal static unsafe class SsaoPassVk
         s.Prog = Pipeline(vk, SsaoPass.ShdSsaoFs, "vk SSAO visibility", log, out s.ProgVs, out s.ProgFs);
         if (s.Prog.IsNull || s.Ubo.IsNull)
         {
+            vk.Destroy(s.Prog); vk.Destroy(s.ProgVs); vk.Destroy(s.ProgFs);
+            s.Prog = default; s.ProgVs = default; s.ProgFs = default;
             s.Failed = true;
             log.Always("SsaoPassVk: the visibility pipeline or its block was REFUSED (logged above) -- the pass stands "
                      + "down on this device; the ambient term keeps the material AO alone");
@@ -252,7 +254,12 @@ internal static unsafe class SsaoPassVk
     /// <summary>The accumulator's pipeline: the embedded stage pair, translated and compiled, into an Rg16F
     /// target. A null id, logged, for a text the toolchain refused.</summary>
     internal static PipelineId AccumPipeline(VkBackend vk, ExtenderLog log)
-        => AccumPipeline(vk, log, out _, out _);
+    {
+        PipelineId pipe = AccumPipeline(vk, log, out ShaderId vs, out ShaderId fs);
+        vk.Destroy(vs);
+        vk.Destroy(fs);
+        return pipe;
+    }
 
     private static PipelineId AccumPipeline(VkBackend vk, ExtenderLog log, out ShaderId vs, out ShaderId fs)
     {
@@ -275,20 +282,47 @@ internal static unsafe class SsaoPassVk
         d.Targets.Colors[0] = Format.Rg16F;
         d.Targets.ColorCount = 1;
         d.Targets.Samples = 1;
-        return d.Vs.IsNull || d.Fs.IsNull ? default : vk.CreatePipeline(in d);
+        PipelineId pipe = d.Vs.IsNull || d.Fs.IsNull ? default : vk.CreatePipeline(in d);
+        if (pipe.IsNull)
+        {
+            vk.Destroy(vs); vk.Destroy(fs);
+            vs = default; fs = default;
+        }
+        return pipe;
     }
 
     /// <summary>The stage pair <paramref name="fsRef"/> names, as GL compiles it (its own override and library
     /// swaps), translated and compiled for Vulkan -- or a SPIR-V <c>&lt;fsRef&gt;.shd</c> as the fragment module. A
     /// null id, logged, for a text the toolchain refused.</summary>
     internal static PipelineId Pipeline(VkBackend vk, string fsRef, string label, ExtenderLog log)
-        => Pipeline(vk, fsRef, label, log, out _, out _);
+    {
+        PipelineId pipe = Pipeline(vk, fsRef, label, log, out ShaderId vs, out ShaderId fs);
+        vk.Destroy(vs);
+        vk.Destroy(fs);
+        return pipe;
+    }
 
     private static PipelineId Pipeline(VkBackend vk, string fsRef, string label, ExtenderLog log, out ShaderId vs, out ShaderId fs)
     {
         vs = default; fs = default;
-        ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
-                        log, label, out string vsSrc, out string fsSrc);
+        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
+        string embFs = ShaderStages.Source(fsRef);
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs, log, label, out string vsSrc, out string fsSrc);
+        PipelineId pipe = BuildPipeline(vk, fsRef, vsSrc, fsSrc, label, log, out vs, out fs);
+        if (pipe.IsNull && !stock)
+        {
+            AlloyRenderer.NotePassShaderFallback(label);
+            log.Always($"SsaoPassVk: {label}'s override did not build (logged above) -- falling back to the embedded stage");
+            pipe = BuildPipeline(vk, fsRef, embVs, embFs, label, log, out vs, out fs);
+        }
+        return pipe;
+    }
+
+    private static PipelineId BuildPipeline(
+        VkBackend vk, string fsRef, string vsSrc, string fsSrc, string label, ExtenderLog log,
+        out ShaderId vs, out ShaderId fs)
+    {
+        vs = default; fs = default;
         VkProgramText t = VkGlsl.Translate(vsSrc, fsSrc, VkPrograms.Units);
         if (t.Error != null) { log.Always($"SsaoPassVk: {label} did not translate -- {t.Error}"); return default; }
         if (t.Loose.Count > 0)
@@ -308,7 +342,13 @@ internal static unsafe class SsaoPassVk
         d.Targets.Colors[0] = Format.R8;
         d.Targets.ColorCount = 1;
         d.Targets.Samples = 1;
-        return d.Vs.IsNull || d.Fs.IsNull ? default : vk.CreatePipeline(in d);
+        PipelineId pipe = d.Vs.IsNull || d.Fs.IsNull ? default : vk.CreatePipeline(in d);
+        if (pipe.IsNull)
+        {
+            vk.Destroy(vs); vk.Destroy(fs);
+            vs = default; fs = default;
+        }
+        return pipe;
     }
 
     /// <summary>The visibility targets at the extent this frame wants: the frame's, or half of it under

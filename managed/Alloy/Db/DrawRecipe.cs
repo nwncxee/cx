@@ -379,15 +379,17 @@ internal static unsafe partial class DrawRecipe
             // a dynamic dangly recipe draws solved vertices and carries no palette, whatever the node's rig says
             RecipeFlag skinned = _flags[r] & RecipeFlag.Skinned;
             byte wasCls = _cls[r], wasDst = _dst[r];
+            int wasFeat = _feat[r];
             RecipeFlag wasFlags = _flags[r];
             ReleaseMaterial(r);
             FillMaterial(r, model.Nodes[_node[r]], mesh, overridden, overridden ? MtrDef.Resolve(name) : null);
             _flags[r] = (_flags[r] & ~RecipeFlag.Skinned) | skinned;
             TexRegistry.WatchMask(Tex(r, 0));
-            if (_cls[r] != wasCls || _flags[r] != wasFlags || _dst[r] != wasDst)
+            if (_cls[r] != wasCls || _flags[r] != wasFlags || _dst[r] != wasDst || _feat[r] != wasFeat)
             {
                 if (_cls[r] != wasCls) _own.Counts.Reclassified++;
-                if (ShaderFeatures.IsContent(_feat[r])) System.Threading.Interlocked.Increment(ref _own.ContentSerial);
+                if (ShaderFeatures.IsContent(_feat[r]) || ShaderFeatures.IsContent(wasFeat))
+                    System.Threading.Interlocked.Increment(ref _own.ContentSerial);
                 reclassified = true;
             }
             n++;

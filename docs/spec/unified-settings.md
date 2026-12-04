@@ -310,7 +310,7 @@ cx.log is always written: no setting turns it off, and a key an older CX wrote f
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
-| workshop.enabled | Enable CX Mod & Asset Manager | T | on | U | R | — | Mounts Steam Workshop, override/, mods/, development/, and linked git/dev repos with per-profile load order, dependency validation, and live dev hot-reload. Off, the stock client handles mounts. |
+| workshop.enabled | Enable CX Mod & Asset Manager | T | on | U | R | — | Mounts Steam Workshop, override/, mods/, development/ (.hak/.erf & folders), and linked git/dev repos with per-profile load order, dependency validation, and live dev hot-reload. Off, the stock client handles mounts. |
 | workshop.manage | Open Mod & Asset Manager... (/mods) | B | — | U | L | — | Opens the Mod & Asset Manager (also via /mods) to manage Override and Development packages, switch profiles, resolve overlaps, link external folders, and monitor live hot-reloads. |
 | workshop.refresh | Refresh all mod sources | B | — | U | L | — | Re-scans Steam Workshop, override/, mods/, development/, and linked folders. Both Development and Override visual assets reload live even in-module; 2DA/TLK changes apply on next module load. |
 | workshop.priority | Workshop/Mods vs local override | D | Below local override / Above local override (stock) · Below local override | U | L | — | Controls whether loose files directly in local override/ win over Override-tier packages (default) or packages override loose files as in the stock client. |

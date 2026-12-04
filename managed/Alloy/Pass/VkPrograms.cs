@@ -83,16 +83,18 @@ internal static class VkPrograms
 
     /// <summary>The program's two stages as GL would compile them, before translation; null for a grass velocity arm
     /// whose vertex text cannot put last frame's blade back.</summary>
-    internal static (string Vs, string Fs)? GlText(Id id, ExtenderLog? log)
+    internal static (string Vs, string Fs)? GlText(Id id, ExtenderLog? log, bool embeddedOnly = false)
     {
         string what = $"VkPrograms {id}";
         switch (id)
         {
             case Id.Fullbright or Id.FullbrightGlow or Id.SkyDome:
             {
-                ShaderTexts.Pair(AlloyRenderer.ShdFullbrightVs, ShaderStages.Source(AlloyRenderer.ShdFullbrightVs),
-                                AlloyRenderer.ShdFullbrightFs, ShaderStages.Source(AlloyRenderer.ShdFullbrightFs),
-                                log, what, out string v, out string f);
+                string embV = ShaderStages.Source(AlloyRenderer.ShdFullbrightVs);
+                string embF = ShaderStages.Source(AlloyRenderer.ShdFullbrightFs);
+                string v, f;
+                if (embeddedOnly) { v = embV; f = embF; }
+                else ShaderTexts.Pair(AlloyRenderer.ShdFullbrightVs, embV, AlloyRenderer.ShdFullbrightFs, embF, log, what, out v, out f);
                 // The world's unlit class samples its diffuse by handle, so one multidraw spans every texture in
                 // it. The sky dome does not: its records live in the reserved block, which carries no handle row,
                 // so its own program keeps the bound declaration and takes the unit the pass binds.
@@ -102,7 +104,7 @@ internal static class VkPrograms
             }
             case Id.Lit or Id.LitDeferred or Id.LitBlended or Id.LitGlow or Id.Decal:
             {
-                (string v, string f) = LitTexts(log, what);
+                (string v, string f) = LitTexts(log, what, embeddedOnly);
                 if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
                 else if (id == Id.LitBlended)
                 {
@@ -115,20 +117,22 @@ internal static class VkPrograms
             }
             case Id.Water:
             {
-                ShaderTexts.Pair(AlloyRenderer.ShdWaterVs, ShaderStages.Source(AlloyRenderer.ShdWaterVs),
-                                AlloyRenderer.ShdWaterFs, ShaderStages.Source(AlloyRenderer.ShdWaterFs),
-                                log, what, out string v, out string f);
+                string embV = ShaderStages.Source(AlloyRenderer.ShdWaterVs);
+                string embF = ShaderStages.Source(AlloyRenderer.ShdWaterFs);
+                string v, f;
+                if (embeddedOnly) { v = embV; f = embF; }
+                else ShaderTexts.Pair(AlloyRenderer.ShdWaterVs, embV, AlloyRenderer.ShdWaterFs, embF, log, what, out v, out f);
                 return (Final(v, log, what, true), Final(f, log, what, true));
             }
             case Id.Grass or Id.GrassBlade:
             {
-                (string v, string f) = GrassField.VkTexts(id == Id.Grass ? GrassField.VkStage.Cards : GrassField.VkStage.Blades, log);
+                (string v, string f) = GrassField.VkTexts(id == Id.Grass ? GrassField.VkStage.Cards : GrassField.VkStage.Blades, log, embeddedOnly);
                 return (Final(GrassField.VkInstanced(v), log, what, true), Final(f, log, what, true));
             }
             case Id.GrassDepth or Id.GrassBladeDepth or Id.GrassMotion or Id.GrassBladeMotion:
             {
                 var k = id is Id.GrassDepth or Id.GrassMotion ? GrassField.VkStage.Cards : GrassField.VkStage.Blades;
-                if (GrassField.VkDepthTexts(k, id is Id.GrassMotion or Id.GrassBladeMotion, log) is not { } t) return null;
+                if (GrassField.VkDepthTexts(k, id is Id.GrassMotion or Id.GrassBladeMotion, log, embeddedOnly) is not { } t) return null;
                 return (Final(GrassField.VkInstanced(t.Vs), log, what, true), Final(t.Fs, log, what, true));
             }
             case Id.Motion:
@@ -141,7 +145,7 @@ internal static class VkPrograms
                 return (Final(AlloyRenderer.DepthKeyVs, log, what, true), Final(AlloyRenderer.DepthKeyFs, log, what, true));
             default:
             {
-                (string v, _) = LitTexts(log, what);
+                (string v, _) = LitTexts(log, what, embeddedOnly);
                 string f = AlloyRenderer.BindlessFs(v, AlloyRenderer.DepthFeatFs);
                 return (Final(ShaderSource.Content(v, log), log, what, true), Final(ShaderSource.Content(f, log), log, what, true));
             }
@@ -149,9 +153,9 @@ internal static class VkPrograms
     }
 
     /// <summary>The program translated for Vulkan; <see cref="VkProgramText.Error"/> says why not.</summary>
-    internal static VkProgramText Text(Id id, ExtenderLog? log)
+    internal static VkProgramText Text(Id id, ExtenderLog? log, bool embeddedOnly = false)
     {
-        if (GlText(id, log) is not { } t)
+        if (GlText(id, log, embeddedOnly) is not { } t)
             return new VkProgramText { Error = "its vertex stage does not put last frame's blade back (an override without the sway's velocity arm)" };
         return WorldDepth.Translate(t.Vs, t.Fs, IsGrass(id) ? GrassField.VkUnits : Units, pull: Pulled(id));
     }
@@ -237,13 +241,15 @@ internal static class VkPrograms
 
     /// <summary>The lit pair after the stage overrides and library swaps, before the splice: what GL's lit build and
     /// its twins start from.</summary>
-    private static (string Vs, string Fs) LitTexts(ExtenderLog? log, string what)
+    private static (string Vs, string Fs) LitTexts(ExtenderLog? log, string what, bool embeddedOnly = false)
     {
+        string embV = ShaderStages.Source(AlloyRenderer.ShdLitVs);
+        string embF = ShaderStages.Source(AlloyRenderer.ShdLitFs);
+        if (embeddedOnly) return (embV, AlloyRenderer.BindlessFs(embV, embF));
         // the pair FIRST: the bindless rewrite is a fact about both halves, so it runs only when no override won either
         // stage -- an override vertex that writes no vDraw would leave the rewritten fragment sampling by an index nothing
         // wrote. A library swap (the silhouette look) keeps the embedded stages and so keeps the rewrite.
-        ShaderTexts.Pair(AlloyRenderer.ShdLitVs, ShaderStages.Source(AlloyRenderer.ShdLitVs),
-                         AlloyRenderer.ShdLitFs, ShaderStages.Source(AlloyRenderer.ShdLitFs),
+        ShaderTexts.Pair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF,
                          log, what, out string v, out string f, out bool stagesStock);
         return (v, stagesStock ? AlloyRenderer.BindlessFs(v, f) : f);
     }

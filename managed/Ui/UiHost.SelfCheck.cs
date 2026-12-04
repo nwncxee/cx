@@ -293,8 +293,24 @@ public static partial class UiHost
                     "BringToFront raises window for DispatchKey ahead of lower keyboard owners");
                 check.Expect(DispatchText(IntPtr.Zero) && loText == 1 && upText == 1,
                     "BringToFront raises window for DispatchText ahead of lower keyboard owners");
+
+                // Cross-band precedence and WantsKeyboard stop rule when OnText is null.
+                upper.Layer = UiLayer.AboveNui;
+                lo.Layer = UiLayer.BelowNui;
+                BringToFront(lo);
+                upper.OnText = null;
+                lo.OnText = _ => loText++;
+                keys.Clear();
+                upper.OnKey = (k, m) => { keys.Add(k + 300); return true; };
+                check.Expect(DispatchKey(12, 0) && keys.Count == 1 && keys[0] == 312,
+                    "AboveNui WantsKeyboard beats BelowNui even after BringToFront(lo)");
+                check.Expect(DispatchText(IntPtr.Zero) && loText == 1,
+                    "DispatchText stops at topmost WantsKeyboard owner even when OnText is null");
+
+                upper.Layer = UiLayer.BelowNui;
                 lo.WantsKeyboard = false;
                 upper.WantsKeyboard = false;
+                lo.OnText = null;
                 lo.OnKey = (k, m) => { keys.Add(k); return k == 9; };
                 BringToFront(upper);
 

@@ -41,6 +41,9 @@ pub unsafe extern "C" fn cxrs_workshop_init(
     cfg_dir_len: usize,
     reload_cb: usize,
 ) -> u8 {
+    if hooks.is_null() || frames.is_null() {
+        return 0;
+    }
     let cfg_dir = unsafe { read_utf8(cfg_dir_ptr, cfg_dir_len) };
     let cb = if reload_cb == 0 {
         None
@@ -49,9 +52,6 @@ pub unsafe extern "C" fn cxrs_workshop_init(
         Some(unsafe { core::mem::transmute::<*const (), ReloadCallbackFn>(fp) })
     };
     set_cfg_dir_and_reload_cb(cfg_dir, cb);
-    if hooks.is_null() || frames.is_null() {
-        return 0;
-    }
     let mut svc = WorkshopRustService;
     unsafe { init_rust_service(&mut svc, hooks, frames) }
 }
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn cxrs_workshop_import_profile(
 ) -> usize {
     let raw = unsafe { read_utf8(code_ptr, code_len) };
     match profile_import_code(raw) {
-        Ok(name) => unsafe { write_utf8_cstr(&name, out_msg, cap) },
+        Ok(name) => unsafe { write_utf8_cstr(&name, out_msg, cap) }.max(1),
         Err(err) => {
             unsafe { write_utf8_cstr(&err, out_msg, cap) };
             0

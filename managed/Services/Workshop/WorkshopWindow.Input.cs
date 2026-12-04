@@ -469,6 +469,14 @@ public sealed partial class WorkshopWindow
         return idx >= 0 && idx < count ? idx : -1;
     }
 
+    private void CancelRename()
+    {
+        if (!_renaming) return;
+        _renaming = false;
+        _renameText = "";
+        RebuildView();
+    }
+
     // ---- mouse / pointer input ----
 
     public bool MouseDown(float mx, float my, int clicks = 1)
@@ -514,6 +522,7 @@ public sealed partial class WorkshopWindow
         if (!Contains(mx, my))
         {
             Close();
+            _pressed = true;
             return true;
         }
         _pressed = true;
@@ -542,7 +551,7 @@ public sealed partial class WorkshopWindow
         }
 
         CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
-        if (In(mx, my, cx0, cx1, cy0, cy1)) { Close(); return true; }
+        if (In(mx, my, cx0, cx1, cy0, cy1)) { Close(); _pressed = true; return true; }
 
         for (int i = 0; i < ViewNames.Length; i++)
         {
@@ -562,6 +571,7 @@ public sealed partial class WorkshopWindow
         if (my < Y + HeaderH)
         {
             _searchFocused = false;
+            CancelRename();
             _creatingProfile = false;
             _creatingSep = false;
             _linkPathFocused = false;
@@ -574,6 +584,7 @@ public sealed partial class WorkshopWindow
 
         if (my < ToolbarBottom())
         {
+            CancelRename();
             _linkPathFocused = false;
             _settingsPathFocused = false;
             _creatingSep = false;
@@ -605,7 +616,6 @@ public sealed partial class WorkshopWindow
                 SearchBoxRect(out float sx0, out float sx1, out float sy0, out float sy1);
                 if (In(mx, my, sx0, sx1, sy0, sy1))
                 {
-                    _renaming = false;
                     if (!string.IsNullOrEmpty(_search))
                     {
                         SearchClearRect(out float clx0, out float clx1, out float cly0, out float cly1);
@@ -635,11 +645,13 @@ public sealed partial class WorkshopWindow
                     return true;
                 }
 
+                Knob prioKnob = _activeTier == 1 ? WorkshopKnobs.DevPriority : WorkshopKnobs.Priority;
                 for (int p = 0; p < 2; p++)
                 {
                     PrioritySegmentRect(p, out float px0, out float px1, out float py0, out float py1);
                     if (In(mx, my, px0, px1, py0, py1))
                     {
+                        if (!KnobEditable(prioKnob)) return true;
                         if (_activeTier == 1)
                         {
                             if (_snap.DevPriorityMode != p)
@@ -678,6 +690,7 @@ public sealed partial class WorkshopWindow
 
         if (my >= BodyBottom())
         {
+            CancelRename();
             _creatingSep = false;
             for (int i = 0; i < FooterLabels.Length; i++)
             {
@@ -861,10 +874,10 @@ public sealed partial class WorkshopWindow
         PaneAddSepRect(out float spx0, out float spx1, out float spy0, out float spy1);
         if (In(mx, my, spx0, spx1, spy0, spy1))
         {
+            CancelRename();
             _creatingSep = true;
             _newSepName = "";
             _newSepColor = 0;
-            _renaming = false;
             _searchFocused = false;
             _creatingProfile = false;
             return true;
@@ -977,9 +990,9 @@ public sealed partial class WorkshopWindow
             if (_renaming)
             {
                 InspRenameBoxRect(out float rx0, out float rx1, out float ry0, out float ry1);
-                if (In(mx, my, rx0, rx1, ry0, ry1)) return true;
-                _renaming = false;
-                Relayout();
+                if (InspectorCol.Contains(mx, my) && !InspectorCol.OverBar(mx, my) && In(mx, my, rx0, rx1, ry0, ry1))
+                    return true;
+                CancelRename();
                 return true;
             }
 
@@ -1081,10 +1094,29 @@ public sealed partial class WorkshopWindow
                 }
                 if (!row.IsUnmatchedPin && !row.WinnerIsLocal && !string.IsNullOrEmpty(row.WinnerUid))
                 {
-                    if (row.Tier != _activeTier)
-                        SetTier(row.Tier);
-                    SelectMod(row.WinnerUid, scrollIntoView: true);
-                    if (clicks >= 2) SetView(ManagerView.ModManager);
+                    if (clicks >= 2)
+                    {
+                        if (!string.IsNullOrEmpty(_search))
+                        {
+                            WorkshopModEntry? targetMod = null;
+                            foreach (WorkshopModEntry m in _snap.Mods)
+                            {
+                                if (m.Uid == row.WinnerUid) { targetMod = m; break; }
+                            }
+                            if (targetMod != null && !MatchesSearch(targetMod, _search))
+                                _search = "";
+                        }
+                        if (row.Tier != _activeTier)
+                            SetTier(row.Tier);
+                        SetView(ManagerView.ModManager);
+                        SelectMod(row.WinnerUid, scrollIntoView: true);
+                    }
+                    else
+                    {
+                        if (row.Tier != _activeTier)
+                            SetTier(row.Tier);
+                        SelectMod(row.WinnerUid, scrollIntoView: false);
+                    }
                 }
             }
         }
@@ -1125,7 +1157,7 @@ public sealed partial class WorkshopWindow
         var seen = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
 
         string localLabel = tier == 1 ? "development/ (local root)" : "override/ (local root)";
-        if (localParticipates || fallbackWinnerLocal || string.Equals(pinnedTarget, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal))
+        if (localParticipates || fallbackWinnerLocal)
         {
             if (seen.Add(WorkshopConflictEntry.LocalPinTarget))
             {
@@ -1494,18 +1526,20 @@ public sealed partial class WorkshopWindow
     public bool MouseWheel(int dy)
     {
         if (!Open) return false;
-        if (ProfileDrop.Open) return ProfileDrop.MouseWheel(dy);
-        if (ConflictDrop.Open) return ConflictDrop.MouseWheel(dy);
+        if (ProfileDrop.Open) { ProfileDrop.MouseWheel(dy); return true; }
+        if (ConflictDrop.Open) { ConflictDrop.MouseWheel(dy); return true; }
         float step = WheelEm * Em;
         if (View == ManagerView.ModManager)
         {
-            if (InactiveCol.Contains(_lastMx, _lastMy)) { InactiveCol.MouseWheel(dy, step); return true; }
-            if (ActiveCol.Contains(_lastMx, _lastMy)) { ActiveCol.MouseWheel(dy, step); return true; }
-            if (InspectorCol.Contains(_lastMx, _lastMy)) { InspectorCol.MouseWheel(dy, step); return true; }
+            if (InactiveCol.Contains(_lastMx, _lastMy)) { InactiveCol.MouseWheel(dy, step); Tip.Cut(); UpdateHover(_lastMx, _lastMy); return true; }
+            if (ActiveCol.Contains(_lastMx, _lastMy)) { ActiveCol.MouseWheel(dy, step); Tip.Cut(); UpdateHover(_lastMx, _lastMy); return true; }
+            if (InspectorCol.Contains(_lastMx, _lastMy)) { InspectorCol.MouseWheel(dy, step); Tip.Cut(); UpdateHover(_lastMx, _lastMy); return true; }
         }
         else if (FullCol.Contains(_lastMx, _lastMy))
         {
             FullCol.MouseWheel(dy, step);
+            Tip.Cut();
+            UpdateHover(_lastMx, _lastMy);
             return true;
         }
         return Contains(_lastMx, _lastMy);
@@ -1522,6 +1556,11 @@ public sealed partial class WorkshopWindow
         if (ConflictDrop.Open)
         {
             if (sdlKey == SdlKeyEscape) ConflictDrop.Close();
+            return true;
+        }
+        if (_dragging)
+        {
+            if (sdlKey == SdlKeyEscape) CancelDrag();
             return true;
         }
         bool alt = (sdlMods & SdlKeymod.LAlt) != 0;
@@ -1592,6 +1631,11 @@ public sealed partial class WorkshopWindow
 
         if (_settingsPathFocused)
         {
+            if (SettingsRowDisabled(10, out _))
+            {
+                _settingsPathFocused = false;
+                return true;
+            }
             if (ctrl && sdlKey == SdlKeyV)
             {
                 string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 1024);
@@ -1750,7 +1794,7 @@ public sealed partial class WorkshopWindow
 
     public void TextInput(string s)
     {
-        if (!Open || string.IsNullOrEmpty(s)) return;
+        if (!Open || ProfileDrop.Open || ConflictDrop.Open || string.IsNullOrEmpty(s)) return;
         if (_creatingProfile)
         {
             _newProfileName = AppendSingleLine(_newProfileName, s, 48);
@@ -1763,6 +1807,11 @@ public sealed partial class WorkshopWindow
         }
         if (_settingsPathFocused)
         {
+            if (SettingsRowDisabled(10, out _))
+            {
+                _settingsPathFocused = false;
+                return;
+            }
             _settingsPathInput = AppendSingleLine(_settingsPathInput, s, 1024);
             return;
         }
@@ -1796,6 +1845,7 @@ public sealed partial class WorkshopWindow
         }
         _selectedUid = uid;
         _renaming = false;
+        InspectorCol.Offset = 0f;
         RebuildView();
         if (scrollIntoView) ScrollToMod(uid);
     }
@@ -1969,10 +2019,13 @@ public sealed partial class WorkshopWindow
                     TierSegmentRect(t, out float tx0, out float tx1, out float ty0, out float ty1);
                     if (In(mx, my, tx0, tx1, ty0, ty1)) { _hoverTierBtn = t; break; }
                 }
-                for (int p = 0; p < 2; p++)
+                if (KnobEditable(_activeTier == 1 ? WorkshopKnobs.DevPriority : WorkshopKnobs.Priority))
                 {
-                    PrioritySegmentRect(p, out float px0, out float px1, out float py0, out float py1);
-                    if (In(mx, my, px0, px1, py0, py1)) { _hoverPrioBtn = p; break; }
+                    for (int p = 0; p < 2; p++)
+                    {
+                        PrioritySegmentRect(p, out float px0, out float px1, out float py0, out float py1);
+                        if (In(mx, my, px0, px1, py0, py1)) { _hoverPrioBtn = p; break; }
+                    }
                 }
                 for (int s = 0; s < 5; s++)
                 {

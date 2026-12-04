@@ -17,6 +17,7 @@ public static class ModelHotReload
         public string NodeName;
         public byte LodTree;
         public bool Enabled;
+        public bool HadSubtreeGeometry;
         public bool MtrOverride;
         public string? MtrName;
         public uint Tex0, Tex1, Tex2, Tex3;
@@ -39,12 +40,15 @@ public static class ModelHotReload
                 if (!string.IsNullOrEmpty(r)) keys.Add(r);
         }
 
-        if (tangentUpgradedMtrs != null && tangentUpgradedMtrs.Count > 0)
-            CollectTangentUpgradeModels(tangentUpgradedMtrs, keys);
+        Dictionary<string, int>? upgradedMtrs = ResolveUpgradedMtrs(tangentUpgradedMtrs);
+        Dictionary<string, Dictionary<string, int>>? overrideNodeHints = null;
+        if (upgradedMtrs != null)
+            overrideNodeHints = CollectTangentUpgradeModels(upgradedMtrs, keys);
 
         if (keys.Count == 0) return 0;
 
         ExpandDependentKeys(keys);
+        ModelCache.InvalidateSuperDependents(keys);
 
         // Snapshot live ModelDef instances per key and invalidate all edited keys BEFORE acquiring any
         // replacement so supermodel chains and tile reference expansions never bind against stale cache entries.
@@ -64,6 +68,18 @@ public static class ModelHotReload
             if (newDef == null) continue;
             try
             {
+                if (overrideNodeHints != null && overrideNodeHints.TryGetValue(key, out Dictionary<string, int>? nodeHints))
+                {
+                    foreach (NodeDef n in newDef.Nodes)
+                    {
+                        if (n.Mesh is not { Tangents.Length: 0, Positions.Length: > 0 } md || MeshArena.Has(md)) continue;
+                        if (!nodeHints.TryGetValue(n.Name, out int hint)) continue;
+                        int prevHint = md.RenderHintId;
+                        md.RenderHintId = hint;
+                        try { MdlPost.Tangents(md, n); }
+                        finally { md.RenderHintId = prevHint; }
+                    }
+                }
                 MtrFeed.Warm(newDef);
                 foreach (ModelDef oldDef in oldDefs)
                 {
@@ -84,6 +100,7 @@ public static class ModelHotReload
             CasterPass.ListChanged();
             CasterPass.ShadowInvalidate();
             AlloyRenderer.InvalidateRecords();
+            AlloyRenderer.CameraCut();
             GrassField.Rebake();
             LightmapBake.RekeyAll();
             EnvProbe.Revoke();
@@ -91,66 +108,88 @@ public static class ModelHotReload
         return swapped;
     }
 
-    private static void CollectTangentUpgradeModels(IReadOnlyCollection<string> mtrs, HashSet<string> outKeys)
+    private static Dictionary<string, int>? ResolveUpgradedMtrs(IReadOnlyCollection<string>? mtrs)
     {
-        var upgraded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (mtrs == null || mtrs.Count == 0) return null;
+        Dictionary<string, int>? upgraded = null;
         foreach (string m in mtrs)
         {
             if (string.IsNullOrEmpty(m)) continue;
             try
             {
                 byte[]? bytes = TexRegistry.ReadResourceBytes(m, MtrFeed.MtrResType, out _);
-                if (bytes is { Length: > 0 } && MtrDef.Parse(bytes, m).RenderHint is 2 or 3)
-                    upgraded.Add(m);
+                if (bytes is { Length: > 0 } && MtrDef.Parse(bytes, m).RenderHint is (2 or 3) and int hint)
+                {
+                    upgraded ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                    upgraded[m] = hint;
+                }
             }
             catch (Exception) { }
         }
-        if (upgraded.Count == 0) return;
+        return upgraded;
+    }
+
+    private static Dictionary<string, Dictionary<string, int>>? CollectTangentUpgradeModels(
+        Dictionary<string, int> upgraded, HashSet<string> outKeys)
+    {
+        Dictionary<string, Dictionary<string, int>>? overrideHints = null;
+
+        void RecordOverrideParts(int o)
+        {
+            int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
+            for (int p = first; p < first + count; p++)
+            {
+                if (!SceneDb.PartMtrOverride[p] || SceneDb.PartMeshDef[p] is not { Tangents.Length: 0, Positions.Length: > 0 })
+                    continue;
+                if (PartMtrName(p) is not { Length: > 0 } mtrName || !upgraded.TryGetValue(mtrName, out int hint))
+                    continue;
+                if (SceneDb.PartModel[p] is not { } pm) continue;
+                outKeys.Add(pm.Name);
+                string nodeName = NodeNameOfPart(p);
+                if (string.IsNullOrEmpty(nodeName)) continue;
+                overrideHints ??= new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase);
+                if (!overrideHints.TryGetValue(pm.Name, out Dictionary<string, int>? byNode))
+                    overrideHints[pm.Name] = byNode = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                byNode[nodeName] = hint;
+            }
+        }
 
         for (int t = 1; t < SceneDb.Tiles.High; t++)
         {
             if (!SceneDb.Tiles.LiveAt(t)) continue;
             ModelDef? td = SceneDb.TileModel[t];
             if (td != null && ModelNeedsTangentsFor(td, upgraded))
-            {
                 outKeys.Add(td.Name);
-                continue;
-            }
             DbId obj = SceneDb.TileObj[t];
-            if (td != null && !obj.IsNull && SceneDb.Objects.Valid(obj) && ObjectPartsNeedTangents(obj.Index, upgraded))
-                outKeys.Add(td.Name);
+            if (!obj.IsNull && SceneDb.Objects.Valid(obj))
+            {
+                if (td != null && ObjectPartsNeedTangents(obj.Index, upgraded))
+                    outKeys.Add(td.Name);
+                RecordOverrideParts(obj.Index);
+            }
         }
         for (int o = 1; o < SceneDb.Objects.High; o++)
         {
             if (!SceneDb.Objects.LiveAt(o) || SceneDb.ObjKindOf[o] != ObjKind.Model) continue;
             if (SceneDb.ObjModel[o] is { } m && ModelNeedsTangentsFor(m, upgraded))
-            {
                 outKeys.Add(m.Name);
-                continue;
-            }
-            if (!ObjectPartsNeedTangents(o, upgraded)) continue;
-            int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
-            for (int p = first; p < first + count; p++)
-            {
-                if (SceneDb.PartMtrOverride[p] && SceneDb.PartMeshDef[p] is { Tangents.Length: 0, Positions.Length: > 0 }
-                    && PartMtrName(p) is { Length: > 0 } mtrName && upgraded.Contains(mtrName)
-                    && SceneDb.PartModel[p] is { } pm)
-                {
-                    outKeys.Add(pm.Name);
-                    break;
-                }
-            }
+            if (SceneDb.ObjSeamLodModel1[o] is { } l1 && ModelNeedsTangentsFor(l1, upgraded))
+                outKeys.Add(l1.Name);
+            if (SceneDb.ObjSeamLodModel2[o] is { } l2 && ModelNeedsTangentsFor(l2, upgraded))
+                outKeys.Add(l2.Name);
+            RecordOverrideParts(o);
         }
+        return overrideHints;
     }
 
-    private static bool ModelNeedsTangentsFor(ModelDef model, HashSet<string> upgradedMtrs)
+    private static bool ModelNeedsTangentsFor(ModelDef model, Dictionary<string, int> upgradedMtrs)
     {
         foreach (NodeDef n in model.Nodes)
         {
             MeshDef? mesh = n.Mesh;
             if (mesh == null || mesh.Tangents.Length != 0 || mesh.Positions.Length == 0) continue;
             string mname = MtrDef.NameOf(mesh);
-            if (mname.Length > 0 && upgradedMtrs.Contains(mname)) return true;
+            if (mname.Length > 0 && upgradedMtrs.ContainsKey(mname)) return true;
         }
         return false;
     }
@@ -158,14 +197,14 @@ public static class ModelHotReload
     private static string PartMtrName(int p)
         => SceneDb.PartMtr[p]?.Name ?? DrawRecipe.OverrideNameOf(SceneDb.PartRecipe[p]);
 
-    private static bool ObjectPartsNeedTangents(int o, HashSet<string> upgradedMtrs)
+    private static bool ObjectPartsNeedTangents(int o, Dictionary<string, int> upgradedMtrs)
     {
         int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
         for (int p = first; p < first + count; p++)
         {
             if (SceneDb.PartMeshDef[p] is not { Tangents.Length: 0, Positions.Length: > 0 } mesh) continue;
             string mname = SceneDb.PartMtrOverride[p] ? PartMtrName(p) : MtrDef.NameOf(mesh);
-            if (mname.Length > 0 && upgradedMtrs.Contains(mname)) return true;
+            if (mname.Length > 0 && upgradedMtrs.ContainsKey(mname)) return true;
         }
         return false;
     }
@@ -274,12 +313,18 @@ public static class ModelHotReload
         {
             if (!SceneDb.Objects.Valid(obj)) continue;
             int o = obj.Index;
+            int rootIdx = DbAnim.GraftRoot(o);
+            DbId rootObj = SceneDb.Objects.IdAt(rootIdx);
+            bool hasSeparateRoot = rootIdx != o && SceneDb.Objects.Valid(rootObj);
+            int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
             nint facadeShell = Facade.ObjectShell(obj);
-            var savedShells = PartShell.Snapshot(obj);
+            var savedShells = PartShell.SnapshotForPartRange(obj, obj, first, count);
+            var savedRootShells = hasSeparateRoot
+                ? PartShell.SnapshotForPartRange(rootObj, obj, first, count)
+                : null;
 
             // Destroy existing reference children so PartTree.Build respawns fresh ones cleanly.
             var refChildren = new HashSet<DbId>();
-            int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
             for (int p = first; p < first + count; p++)
             {
                 DbId rc = SceneDb.PartRefObj[p];
@@ -298,33 +343,45 @@ public static class ModelHotReload
             // Snapshot non-reference riders (attached weapons, body-part grafts, UI panels) by attach node name,
             // including riders whose node vanished in a prior edit (ObjAttachPart == -1 with ObjAttachNode preserved).
             var riders = new List<(DbId Child, string NodeName, bool Grafted)>();
-            for (int k = SceneDb.FirstRider(o); k != 0;)
+            var seenChildren = new HashSet<int>();
+            void CollectRidersFrom(int hostIdx)
             {
-                int next = SceneDb.NextRider(k - 1);
-                int c = k - 1;
-                if (SceneDb.Objects.LiveAt(c) && SceneDb.ObjAttachTo[c].Value == obj.Value)
+                for (int k = SceneDb.FirstRider(hostIdx); k != 0;)
                 {
-                    int ap = SceneDb.ObjAttachPart[c];
-                    if (ap >= first && ap < first + count)
+                    int next = SceneDb.NextRider(k - 1);
+                    int c = k - 1;
+                    if (seenChildren.Add(c) && SceneDb.Objects.LiveAt(c))
                     {
-                        string nodeName = NodeNameOfPart(ap);
-                        riders.Add((SceneDb.Objects.IdAt(c), nodeName, DbAnim.Grafted(c)));
-                        SceneDb.SetAttachPart(c, -1);
-                        SceneDb.ObjAttachNode[c] = string.IsNullOrEmpty(nodeName) ? null : nodeName;
+                        DbId attachTo = SceneDb.ObjAttachTo[c];
+                        if (attachTo.Value == obj.Value || (hasSeparateRoot && attachTo.Value == rootObj.Value))
+                        {
+                            int ap = SceneDb.ObjAttachPart[c];
+                            if (ap >= first && ap < first + count)
+                            {
+                                string nodeName = NodeNameOfPart(ap);
+                                riders.Add((SceneDb.Objects.IdAt(c), nodeName, DbAnim.Grafted(c)));
+                                SceneDb.SetAttachPart(c, -1);
+                                SceneDb.ObjAttachNode[c] = string.IsNullOrEmpty(nodeName) ? null : nodeName;
+                            }
+                            else if (ap < 0 && !string.IsNullOrEmpty(SceneDb.ObjAttachNode[c]))
+                            {
+                                riders.Add((SceneDb.Objects.IdAt(c), SceneDb.ObjAttachNode[c]!, DbAnim.Grafted(c)));
+                            }
+                        }
                     }
-                    else if (ap < 0 && !string.IsNullOrEmpty(SceneDb.ObjAttachNode[c]))
-                    {
-                        riders.Add((SceneDb.Objects.IdAt(c), SceneDb.ObjAttachNode[c]!, DbAnim.Grafted(c)));
-                    }
+                    k = next;
                 }
-                k = next;
             }
+            CollectRidersFrom(o);
+            if (hasSeparateRoot) CollectRidersFrom(rootIdx);
 
             // Snapshot part-attached cameras targeting this object's part range.
             var camRiders = new List<(DbId Cam, string NodeName)>();
             for (int c = 0; c < SceneDb.Cameras.High; c++)
             {
-                if (!SceneDb.Cameras.LiveAt(c) || SceneDb.CamAttachTo[c].Value != obj.Value) continue;
+                if (!SceneDb.Cameras.LiveAt(c)) continue;
+                DbId camTo = SceneDb.CamAttachTo[c];
+                if (camTo.Value != obj.Value && (!hasSeparateRoot || camTo.Value != rootObj.Value)) continue;
                 int cp = SceneDb.CamAttachPart[c];
                 if (cp >= first && cp < first + count)
                 {
@@ -333,7 +390,9 @@ public static class ModelHotReload
                 }
             }
 
-            // Snapshot per-part overrides/textures/PLT/disabled gates before PartTree.Build calls PartTree.Free.
+            // Evaluate pre-reload subtree geometry before PartTree.Build tears down parts so we distinguish
+            // explicit PartEnabled=false overrides from parts merely gated off for lacking geometry.
+            PartGate.ComputeSubtreeGeometry(hasSeparateRoot ? rootObj : obj);
             PartOverrideSnapshot[] partSnaps = SnapshotPartOverrides(first, count);
 
             // Swap model pointers while maintaining exact ModelCache refcounts per slot (defer oldDef release until PartTree.Build frees old parts).
@@ -360,20 +419,16 @@ public static class ModelHotReload
 
             ModelDef mainModel = SceneDb.ObjModel[o]!;
             ModelDef? alt1 = SceneDb.ObjSeamLodModel1[o], alt2 = SceneDb.ObjSeamLodModel2[o];
-            bool built = PartTree.Build(obj, mainModel, new PartTree.TreeOptions { Lod1 = alt1, Lod2 = alt2 });
-            if (!built)
-            {
-                SceneDb.ObjPartFirst[o] = 0;
-                SceneDb.ObjPartCount[o] = 0;
-            }
+            PartTree.Build(obj, mainModel, new PartTree.TreeOptions { Lod1 = alt1, Lod2 = alt2 });
             for (int r = 0; r < releaseOld; r++)
                 if (ModelCache.Holds(oldDef)) ModelCache.Release(oldDef);
 
             int newFirst = SceneDb.ObjPartFirst[o], newCount = SceneDb.ObjPartCount[o];
-            RestorePartOverrides(newFirst, newCount, partSnaps);
+            bool restoredDisable = RestorePartOverrides(newFirst, newCount, partSnaps);
             ReleaseUnusedSnapshots(partSnaps);
 
-            PartShell.Rebind(obj, savedShells, facadeShell);
+            PartShell.RebindForPartRange(obj, obj, savedShells, facadeShell);
+            if (savedRootShells != null) PartShell.RebindForPartRange(rootObj, obj, savedRootShells, 0);
 
             bool anyGraft = false;
             foreach (var (child, nodeName, grafted) in riders)
@@ -395,11 +450,20 @@ public static class ModelHotReload
                 SceneDb.CamAttachPart[cam.Index] = FindPartByNodeName(newFirst, newCount, camNodeName);
                 SceneDb.TouchCam(cam, Dirty.Xform);
             }
-            if (anyGraft) PartGate.Reflow(obj);
+            if (anyGraft || restoredDisable)
+            {
+                PartGate.Reflow(obj);
+                if (hasSeparateRoot)
+                {
+                    PartGate.Reflow(rootObj);
+                    DbAnim.TreeChanged(rootObj);
+                }
+            }
 
             if (alt1 != null) DbAnim.SetLodModels(obj, alt1, alt2);
             ObjectSlots.NoteSkinned(obj);
             DbAnim.TreeChanged(obj);
+            DbAnim.RebindActiveRuns(obj);
             DbAnim.ComposeFor(obj);
             if (facadeShell != 0) ObjectSlots.RecomputeBounds(obj, facadeShell);
             for (int p = newFirst; p < newFirst + newCount; p++) HitBounds.PartBox(p);
@@ -446,6 +510,7 @@ public static class ModelHotReload
                 NodeName = NodeNameOfPart(p),
                 LodTree = SceneDb.PartLodTree[p],
                 Enabled = SceneDb.PartEnabled[p],
+                HadSubtreeGeometry = PartGate.SubtreeHasGeometry(p),
                 MtrOverride = SceneDb.PartMtrOverride[p],
                 MtrName = SceneDb.PartMtrOverride[p] ? PartMtrName(p) : null,
                 Tex0 = (uint)SceneDb.PartTexId[tBase],
@@ -459,9 +524,10 @@ public static class ModelHotReload
         return snaps;
     }
 
-    private static void RestorePartOverrides(int newFirst, int newCount, PartOverrideSnapshot[] snaps)
+    private static bool RestorePartOverrides(int newFirst, int newCount, PartOverrideSnapshot[] snaps)
     {
-        if (snaps.Length == 0 || newCount <= 0) return;
+        if (snaps.Length == 0 || newCount <= 0) return false;
+        bool restoredDisable = false;
         for (int p = newFirst; p < newFirst + newCount; p++)
         {
             string name = NodeNameOfPart(p);
@@ -494,13 +560,10 @@ public static class ModelHotReload
             SceneDb.PartTexId[tBase + 3] = (int)snap.Tex3;
 
             if (snap.PltRows != null)
-            {
-                Array.Copy(snap.PltRows, 0, SceneDb.PartPltRow, p * SceneDb.PltLayers, SceneDb.PltLayers);
-                SceneDb.PartPltOwn[p] = true;
-            }
+                PltColors.SetPartRows(p, snap.PltRows);
             if (snap.MtrOverride)
             {
-                MtrDef? ovr = !string.IsNullOrEmpty(snap.MtrName) ? MtrDef.Resolve(snap.MtrName) : null;
+                MtrDef? ovr = !string.IsNullOrEmpty(snap.MtrName) ? MtrDef.ResolveImmediate(snap.MtrName) : null;
                 if (SceneDb.PartMeshDef[p] is { } mesh)
                     ObjectTex.ApplyPartMaterial(p, mesh, wantOverride: true, ovr);
                 else
@@ -509,9 +572,13 @@ public static class ModelHotReload
                     SceneDb.PartMtr[p] = ovr;
                 }
             }
-            if (!snap.Enabled)
+            if (!snap.Enabled && snap.HadSubtreeGeometry)
+            {
                 SceneDb.PartEnabled[p] = false;
+                restoredDisable = true;
+            }
         }
+        return restoredDisable;
     }
 
     private static void ReleaseUnusedSnapshots(PartOverrideSnapshot[] snaps)

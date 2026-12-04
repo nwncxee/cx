@@ -25,7 +25,7 @@ internal static class ItemMenuService
         /// <summary>The face the menu was laid out in; a face that bakes later lays it out again where it stands.</summary>
         public GlyphAtlas? Atlas;
         public ExtenderLog? Log;
-        public int ShownGen = -1, OpenGen = -1, OpenX, OpenY;
+        public int ShownGen = -1, OpenGen = -1, FontGen = -1, FaceGen = -1, OpenX, OpenY;
         /// <summary>The face size last baked for the menu.</summary>
         public float FaceAsked;
         /// <summary>The pointer's last pixel, where a menu the server opened at the pointer appears.</summary>
@@ -77,10 +77,16 @@ internal static class ItemMenuService
     private static void Draw()
     {
         ItemMenuModel m = ItemMenuPolicy.Menu;
+        if (_s.FaceGen != NuiSkinFontLoad.Gen)
+        {
+            _s.FaceGen = NuiSkinFontLoad.Gen;
+            _s.FaceAsked = 0f;
+        }
         if (Face() is not GlyphAtlas atlas) return;
-        if (m.Gen != _s.ShownGen || !ReferenceEquals(atlas, _s.Atlas))
+        if (m.Gen != _s.ShownGen || NuiSkinFontLoad.Gen != _s.FontGen || !ReferenceEquals(atlas, _s.Atlas))
         {
             _s.ShownGen = m.Gen;
+            _s.FontGen = NuiSkinFontLoad.Gen;
             Show(m, atlas, TextRig.ViewportW, TextRig.ViewportH);
         }
         if (!Menu.Open) return;

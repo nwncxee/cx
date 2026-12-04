@@ -33,11 +33,11 @@ public sealed unsafe class KnobPanelService : IExtenderService
 
     private static readonly HooksState _hooks = new();
 
-    /// <summary>Register mutual-exclusion callbacks invoked before and after <see cref="Open"/> presents the settings panel.</summary>
+    /// <summary>Register mutual-exclusion callbacks chained before and after <see cref="Open"/> presents the settings panel.</summary>
     internal static void SetOpenHooks(Action? beforeOpen, Action? afterOpen)
     {
-        _hooks.BeforeOpen = beforeOpen;
-        _hooks.AfterOpen = afterOpen;
+        if (beforeOpen != null) _hooks.BeforeOpen += beforeOpen;
+        if (afterOpen != null) _hooks.AfterOpen += afterOpen;
     }
 
     public static bool IsOpen => _panel.Open;

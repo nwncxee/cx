@@ -271,7 +271,12 @@ internal static unsafe partial class StageResources
     {
         var g = _gl;
         int f = AlloyRenderer.FrameSeq;
-        if (g.Count == 0 || capturing) return;
+        if (capturing) return;
+        if (g.Count == 0)
+        {
+            if (_vk.Dev != null && (_vk.Dev != vk || _vk.Owner != g)) VkState(vk);
+            return;
+        }
         VkResState v = VkState(vk);
         if (v.HeadSeq == f) return;
         v.HeadSeq = f;

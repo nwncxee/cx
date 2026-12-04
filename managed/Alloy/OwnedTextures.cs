@@ -386,8 +386,11 @@ internal static unsafe partial class OwnedTextures
         _res[key] = new Entry(owned, bytes, gen, idle);
         _evictDue = true;
         _owned.Add(owned);
-        _index[etid] = key;
-        ForgetBorrow(etid);
+        if (!preserveIdle || idle == 0)
+        {
+            _index[etid] = key;
+            ForgetBorrow(etid);
+        }
         _uploads++;
         _bytes += bytes;
         if (_res.Count > _peakCount) _peakCount = _res.Count;

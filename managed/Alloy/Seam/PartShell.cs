@@ -104,37 +104,75 @@ public static unsafe class PartShell
     /// tree rebuild without colliding across LOD alternates.</summary>
     internal static System.Collections.Generic.List<(nint Shell, string NodeName, byte LodTree)> Snapshot(DbId obj)
     {
+        if (!SceneDb.Objects.Valid(obj)) return new System.Collections.Generic.List<(nint, string, byte)>();
+        return SnapshotForPartRange(obj, obj, SceneDb.ObjPartFirst[obj.Index], SceneDb.ObjPartCount[obj.Index]);
+    }
+
+    /// <summary>Extract shells seated on <paramref name="hostObj"/> whose part falls in <paramref name="partOwnerObj"/>'s
+    /// part slice [<paramref name="first"/>, <paramref name="first"/> + <paramref name="count"/>), leaving foreign-owned
+    /// shells intact in <paramref name="hostObj"/>'s linked list.</summary>
+    internal static System.Collections.Generic.List<(nint Shell, string NodeName, byte LodTree)> SnapshotForPartRange(
+        DbId hostObj, DbId partOwnerObj, int first, int count)
+    {
         var list = new System.Collections.Generic.List<(nint Shell, string NodeName, byte LodTree)>();
-        if (!SceneDb.Objects.Valid(obj)) return list;
-        int first = SceneDb.ObjPartFirst[obj.Index], count = SceneDb.ObjPartCount[obj.Index];
-        for (nint p = SceneDb.ObjSeamPartShells[obj.Index]; p != 0; p = Headroom<Head>.Header(p)->Next)
+        if (!SceneDb.Objects.Valid(hostObj) || !SceneDb.Objects.Valid(partOwnerObj)) return list;
+        int hostIdx = hostObj.Index;
+        nint keepHead = 0, keepTail = 0;
+        nint p = SceneDb.ObjSeamPartShells[hostIdx];
+        while (p != 0)
         {
             Head* h = Headroom<Head>.Header(p);
+            nint next = h->Next;
             int part = h->Part;
-            string nodeName = "";
-            byte lodTree = 0;
-            if (part >= first && part < first + count)
+            bool inRange = count > 0 && part >= first && part < first + count;
+            bool belongsForeign = !inRange
+                && ((uint)part < (uint)SceneDb.PartObj.Length
+                    && !SceneDb.PartObj[part].IsNull
+                    && SceneDb.PartObj[part].Value != partOwnerObj.Value);
+            bool extract = inRange || (hostObj.Value == partOwnerObj.Value && !belongsForeign);
+            if (!extract)
             {
-                lodTree = SceneDb.PartLodTree[part];
-                Mdl.ModelDef? pm = SceneDb.PartModel[part];
-                int ni = SceneDb.PartNode[part];
-                if (pm != null && (uint)ni < (uint)pm.Nodes.Length) nodeName = pm.Nodes[ni].Name;
+                h->Next = 0;
+                if (keepTail == 0) keepHead = p;
+                else Headroom<Head>.Header(keepTail)->Next = p;
+                keepTail = p;
             }
-            list.Add((p, nodeName, lodTree));
+            else
+            {
+                h->Next = 0;
+                string nodeName = "";
+                byte lodTree = 0;
+                if (inRange)
+                {
+                    lodTree = SceneDb.PartLodTree[part];
+                    Mdl.ModelDef? pm = SceneDb.PartModel[part];
+                    int ni = SceneDb.PartNode[part];
+                    if (pm != null && (uint)ni < (uint)pm.Nodes.Length) nodeName = pm.Nodes[ni].Name;
+                }
+                list.Add((p, nodeName, lodTree));
+            }
+            p = next;
         }
+        SceneDb.ObjSeamPartShells[hostIdx] = keepHead;
         return list;
     }
 
     /// <summary>Re-seat saved shells onto matching rebuilt parts of <paramref name="obj"/>, retiring any whose
     /// node disappeared, and update <paramref name="facadeShell"/>'s root part pointer.</summary>
     internal static void Rebind(DbId obj, System.Collections.Generic.List<(nint Shell, string NodeName, byte LodTree)> saved, nint facadeShell)
+        => RebindForPartRange(obj, obj, saved, facadeShell);
+
+    /// <inheritdoc cref="SnapshotForPartRange"/>
+    internal static void RebindForPartRange(
+        DbId hostObj, DbId partOwnerObj,
+        System.Collections.Generic.List<(nint Shell, string NodeName, byte LodTree)> saved, nint facadeShell)
     {
-        if (!SceneDb.Objects.Valid(obj)) return;
-        int o = obj.Index;
-        int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
-        bool hold = SceneDb.ObjSceneKinds[o] != SeamShell.InWorld;
+        if (!SceneDb.Objects.Valid(hostObj) || !SceneDb.Objects.Valid(partOwnerObj)) return;
+        int hostIdx = hostObj.Index, ownerIdx = partOwnerObj.Index;
+        int first = SceneDb.ObjPartFirst[ownerIdx], count = SceneDb.ObjPartCount[ownerIdx];
+        bool hold = SceneDb.ObjSceneKinds[hostIdx] != SeamShell.InWorld;
         bool[]? consumed = count > 0 ? new bool[count] : null;
-        nint activeHead = 0;
+        nint activeHead = SceneDb.ObjSeamPartShells[hostIdx];
         bool anyQuarantined = false;
         foreach (var (shell, name, lodTree) in saved)
         {
@@ -182,9 +220,9 @@ public static unsafe class PartShell
                 }
             }
         }
-        SceneDb.ObjSeamPartShells[o] = activeHead;
+        SceneDb.ObjSeamPartShells[hostIdx] = activeHead;
         if (facadeShell != 0)
-            new Gob(facadeShell).PartTree = count > 0 ? new Part(For(obj, first)) : default;
+            new Gob(facadeShell).PartTree = count > 0 ? new Part(For(partOwnerObj, first)) : default;
         if (anyQuarantined) Drain();
     }
 

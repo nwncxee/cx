@@ -1140,6 +1140,8 @@ public static unsafe partial class MeshArena
 
     /// <summary>Does <paramref name="mesh"/> still have a shortcut into the arena? The leak check.</summary>
     internal static bool MappedForCheck(MeshDef mesh) { lock (_gate) return _byMesh.ContainsKey(mesh); }
+
+    internal static bool Has(MeshDef mesh) => MappedForCheck(mesh);
 }
 
 internal static class MeshArenaDraw

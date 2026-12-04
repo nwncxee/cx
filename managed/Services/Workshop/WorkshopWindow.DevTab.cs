@@ -120,15 +120,17 @@ public sealed partial class WorkshopWindow
         Outline(b, bx0, by0, bx1, by1, Role.ColBorder);
 
         // Row 1: Watchdog toggle, All Dev Off, Dev Priority, Force Reload, file count
+        bool watchEditable = KnobEditable(WorkshopKnobs.DevWatch);
+        bool devPrioEditable = KnobEditable(WorkshopKnobs.DevPriority);
         DevControlBtnRect(0, out float b0x0, out float b0x1, out float b0y0, out float b0y1);
-        DrawButtonBox(b, skin, small, _devWatchBtnLabel, b0x0, b0y0, b0x1, b0y1, active: _snap.HotReloadEnabled, hot: _hoverDevBtn == 0);
+        DrawButtonBox(b, skin, small, _devWatchBtnLabel, b0x0, b0y0, b0x1, b0y1, active: _snap.HotReloadEnabled, hot: watchEditable && _hoverDevBtn == 0, alpha: watchEditable ? 1f : 0.45f);
 
         DevControlBtnRect(1, out float b1x0, out float b1x1, out float b1y0, out float b1y1);
         DrawButtonBox(b, skin, small, _devMasterBtnLabel, b1x0, b1y0, b1x1, b1y1, active: _snap.DevMasterOff, hot: _hoverDevBtn == 1, warnBorder: _snap.DevMasterOff);
 
         DevControlBtnRect(2, out float b2x0, out float b2x1, out float b2y0, out float b2y1);
         string devPrioLbl = _snap.DevPriorityMode == 1 ? DevPrioPkgsLbl : DevPrioRootLbl;
-        DrawButtonBox(b, skin, small, devPrioLbl, b2x0, b2y0, b2x1, b2y1, active: _snap.DevPriorityMode == 1, hot: _hoverDevBtn == 2);
+        DrawButtonBox(b, skin, small, devPrioLbl, b2x0, b2y0, b2x1, b2y1, active: _snap.DevPriorityMode == 1, hot: devPrioEditable && _hoverDevBtn == 2, alpha: devPrioEditable ? 1f : 0.45f);
 
         DevControlBtnRect(3, out float b3x0, out float b3x1, out float b3y0, out float b3y1);
         DrawButtonBox(b, skin, small, DevReloadNowLbl, b3x0, b3y0, b3x1, b3y1, active: false, hot: _hoverDevBtn == 3);
@@ -280,6 +282,7 @@ public sealed partial class WorkshopWindow
             switch (s)
             {
                 case 0:
+                    if (!KnobEditable(WorkshopKnobs.DevWatch)) return;
                     OnSetHotReload?.Invoke(!_snap.HotReloadEnabled);
                     Relayout();
                     return;
@@ -288,6 +291,7 @@ public sealed partial class WorkshopWindow
                     Relayout();
                     return;
                 case 2:
+                    if (!KnobEditable(WorkshopKnobs.DevPriority)) return;
                     OnSetDevPriority?.Invoke(_snap.DevPriorityMode == 1 ? 0 : 1);
                     Relayout();
                     return;
@@ -351,6 +355,8 @@ public sealed partial class WorkshopWindow
 
         for (int s = 0; s < 7; s++)
         {
+            if (s == 0 && !KnobEditable(WorkshopKnobs.DevWatch)) continue;
+            if (s == 2 && !KnobEditable(WorkshopKnobs.DevPriority)) continue;
             DevControlBtnRect(s, out float x0, out float x1, out float y0, out float y1);
             if (In(mx, my, x0, x1, y0, y1)) { _hoverDevBtn = s; break; }
         }

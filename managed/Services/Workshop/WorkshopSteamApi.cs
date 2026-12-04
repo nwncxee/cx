@@ -93,10 +93,12 @@ internal static class WorkshopSteamApi
             {
                 Content = new StringContent(formBody, Encoding.UTF8, "application/x-www-form-urlencoded"),
             };
-            using HttpResponseMessage res = http.Send(req, HttpCompletionOption.ResponseHeadersRead);
+            using var cts = new CancellationTokenSource(http.Timeout);
+            using HttpResponseMessage res = http.Send(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (!res.IsSuccessStatusCode || res.Content.Headers.ContentLength > ResponseMaxBytes)
                 return null;
-            using Stream body = res.Content.ReadAsStream();
+            using var reg = cts.Token.Register(static s => ((IDisposable)s!).Dispose(), res);
+            using Stream body = res.Content.ReadAsStream(cts.Token);
             using var buf = new MemoryStream();
             byte[] chunk = new byte[8192];
             for (int n; (n = body.Read(chunk)) > 0;)
@@ -139,9 +141,7 @@ internal static class WorkshopSteamApi
                 failedBatches++;
                 continue;
             }
-            int parsed = ingest(json);
-            if (parsed < 0) failedBatches++;
-            else totalUpdated += parsed;
+            totalUpdated += ingest(json);
         }
 
         if (totalUpdated > 0)

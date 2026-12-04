@@ -19,13 +19,16 @@ public sealed class MenuModsIcon
     public volatile bool Hovered;
     public float Bright;
 
-    public void PlaceBeside(float gearX, float gearY, float gearW, float gearH, float scale, in Glyph g)
+    public void PlaceBeside(float gearX, float gearY, float gearW, float gearH, float scale, in Glyph g, float vpW = 0f)
     {
         float s = scale < 1f ? 1f : scale;
         float gap = MathF.Round(GapPx * s);
         W = g.W;
         H = g.H;
-        X = gearX + gearW + gap;
+        float x = gearX + gearW + gap;
+        if (vpW > 0f && x + W > vpW)
+            x = MathF.Max(0f, vpW - W);
+        X = x;
         Y = gearY + (gearH - H) * 0.5f;
     }
 

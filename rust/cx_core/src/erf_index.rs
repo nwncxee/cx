@@ -1,4 +1,4 @@
-//! Minimal zero-allocation-heavy ERF/HAK V1.0 reader (`no_std + alloc`) and
+//! Minimal zero-allocation-heavy ERF/HAK V1.0 / E1.0 reader (`no_std + alloc`) and
 //! authoritative NWN:EE resource-type / extension table.
 //!
 //! Used by the Mod & Asset Manager to index `.hak` / `.erf` archives for overlap
@@ -7,17 +7,20 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Size of the fixed BioWare ERF/HAK V1.0 header in bytes.
+/// Size of the fixed BioWare ERF/HAK header in bytes.
 pub const ERF_HEADER_SIZE: usize = 160;
-/// Size of one entry in the ERF/HAK key list in bytes (`16B ResRef + 4B ResID + 2B ResType + 2B Unused`).
+/// Size of one entry in a V1.0 ERF/HAK key list in bytes (`16B ResRef + 4B ResID + 2B ResType + 2B Unused`).
 pub const ERF_KEY_ENTRY_SIZE: usize = 24;
+/// Size of one entry in an extended NWN:EE E1.0 ERF/HAK key list (`24B V1.0 key + 20B SHA-1`).
+pub const ERF_E10_KEY_ENTRY_SIZE: usize = 44;
 /// Defensive upper bound on ERF/HAK entry count to avoid runaway allocations on corrupt files.
 pub const MAX_ERF_ENTRIES: u32 = 262_144;
 
-/// Parsed 160-byte ERF/HAK V1.0 file header.
+/// Parsed 160-byte ERF/HAK V1.0 / E1.0 file header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ErfHeader {
     pub file_type: [u8; 4],
+    pub key_entry_size: usize,
     pub entry_count: u32,
     pub offset_to_key_list: u32,
     pub offset_to_resource_list: u32,
@@ -156,7 +159,7 @@ fn read_u16_le(bytes: &[u8], off: usize) -> u16 {
     u16::from_le_bytes([bytes[off], bytes[off + 1]])
 }
 
-/// Parse the 160-byte ERF/HAK V1.0 header. Returns `None` on bad magic/version or corrupt offsets/counts.
+/// Parse the 160-byte ERF/HAK V1.0 or extended E1.0 header. Returns `None` on bad magic/version or corrupt offsets/counts.
 pub fn parse_erf_header(bytes: &[u8]) -> Option<ErfHeader> {
     if bytes.len() < ERF_HEADER_SIZE {
         return None;
@@ -165,9 +168,11 @@ pub fn parse_erf_header(bytes: &[u8]) -> Option<ErfHeader> {
     if !matches!(&file_type, b"HAK " | b"ERF " | b"MOD " | b"SAV ") {
         return None;
     }
-    if &bytes[4..8] != b"V1.0" {
-        return None;
-    }
+    let key_entry_size = match &bytes[4..8] {
+        b"V1.0" => ERF_KEY_ENTRY_SIZE,
+        b"E1.0" => ERF_E10_KEY_ENTRY_SIZE,
+        _ => return None,
+    };
     let entry_count = read_u32_le(bytes, 16);
     if entry_count > MAX_ERF_ENTRIES {
         return None;
@@ -179,29 +184,45 @@ pub fn parse_erf_header(bytes: &[u8]) -> Option<ErfHeader> {
         if offset_to_key_list < min_off || offset_to_resource_list < min_off {
             return None;
         }
-        let key_bytes = entry_count.checked_mul(ERF_KEY_ENTRY_SIZE as u32)?;
+        let key_bytes = entry_count.checked_mul(key_entry_size as u32)?;
         offset_to_key_list.checked_add(key_bytes)?;
         let res_bytes = entry_count.checked_mul(8)?;
         offset_to_resource_list.checked_add(res_bytes)?;
     }
     Some(ErfHeader {
         file_type,
+        key_entry_size,
         entry_count,
         offset_to_key_list,
         offset_to_resource_list,
     })
 }
 
-/// Parse up to `entry_count` 24-byte entries from the raw key-list slice.
+/// Parse up to `entry_count` 24-byte V1.0 entries from the raw key-list slice.
 pub fn parse_erf_key_list(bytes: &[u8], entry_count: u32) -> Vec<ErfKeyEntry> {
+    parse_erf_key_list_with_stride(bytes, entry_count, ERF_KEY_ENTRY_SIZE)
+}
+
+/// Parse up to `entry_count` key entries using the given entry stride (`24` for V1.0, `44` for E1.0).
+pub fn parse_erf_key_list_with_stride(
+    bytes: &[u8],
+    entry_count: u32,
+    entry_size: usize,
+) -> Vec<ErfKeyEntry> {
+    if entry_size < ERF_KEY_ENTRY_SIZE {
+        return Vec::new();
+    }
     let capped = entry_count.min(MAX_ERF_ENTRIES) as usize;
-    let available = bytes.len() / ERF_KEY_ENTRY_SIZE;
+    let available = bytes.len() / entry_size;
     let count = capped.min(available);
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
-        let off = i * ERF_KEY_ENTRY_SIZE;
+        let off = i * entry_size;
         let raw_ref = &bytes[off..off + 16];
-        let end = raw_ref.iter().position(|&c| c == 0).unwrap_or(16);
+        let mut end = raw_ref.iter().position(|&c| c == 0).unwrap_or(16);
+        while end > 0 && raw_ref[end - 1] == b' ' {
+            end -= 1;
+        }
         if end == 0 {
             continue;
         }
@@ -314,5 +335,38 @@ mod tests {
         let parsed = parse_erf_key_list(&raw_list, 5);
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].resref_lower, "good_res");
+
+        // E1.0 44-byte key stride + trailing/all-space ResRef rejection
+        let key_off = ERF_HEADER_SIZE;
+        let res_off = key_off + 3 * ERF_E10_KEY_ENTRY_SIZE;
+        let mut e10 = vec![0u8; res_off];
+        e10[0..4].copy_from_slice(b"HAK ");
+        e10[4..8].copy_from_slice(b"E1.0");
+        e10[16..20].copy_from_slice(&3u32.to_le_bytes());
+        e10[24..28].copy_from_slice(&(key_off as u32).to_le_bytes());
+        e10[28..32].copy_from_slice(&(res_off as u32).to_le_bytes());
+        e10[key_off..key_off + 7].copy_from_slice(b"first  ");
+        e10[key_off + 16..key_off + 20].copy_from_slice(&0u32.to_le_bytes());
+        e10[key_off + 20..key_off + 22].copy_from_slice(&2069u16.to_le_bytes());
+        let off1 = key_off + ERF_E10_KEY_ENTRY_SIZE;
+        e10[off1..off1 + 16].copy_from_slice(b"                ");
+        e10[off1 + 20..off1 + 22].copy_from_slice(&2069u16.to_le_bytes());
+        let off2 = key_off + ERF_E10_KEY_ENTRY_SIZE * 2;
+        e10[off2..off2 + 6].copy_from_slice(b"second");
+        e10[off2 + 16..off2 + 20].copy_from_slice(&1u32.to_le_bytes());
+        e10[off2 + 20..off2 + 22].copy_from_slice(&2072u16.to_le_bytes());
+
+        let hdr_e10 = parse_erf_header(&e10).expect("valid E1.0 header");
+        assert_eq!(hdr_e10.key_entry_size, ERF_E10_KEY_ENTRY_SIZE);
+        let keys_e10 = parse_erf_key_list_with_stride(
+            &e10[hdr_e10.offset_to_key_list as usize..],
+            hdr_e10.entry_count,
+            hdr_e10.key_entry_size,
+        );
+        assert_eq!(keys_e10.len(), 2);
+        assert_eq!(keys_e10[0].resref_lower, "first");
+        assert_eq!(keys_e10[0].res_type, 2069);
+        assert_eq!(keys_e10[1].resref_lower, "second");
+        assert_eq!(keys_e10[1].res_type, 2072);
     }
 }

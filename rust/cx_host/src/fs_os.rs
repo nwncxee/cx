@@ -332,7 +332,7 @@ mod imp {
         fn rename(old: *const u8, new: *const u8) -> i32;
         fn unlink(path: *const u8) -> i32;
         fn mkdir(path: *const u8, mode: u32) -> i32;
-        fn stat(path: *const u8, buf: *mut StatBuf) -> i32;
+        fn syscall(num: i64, ...) -> i64;
         fn opendir(name: *const u8) -> *mut c_void;
         fn readdir64(dirp: *mut c_void) -> *const u8;
         fn closedir(dirp: *mut c_void) -> i32;
@@ -382,9 +382,18 @@ mod imp {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
+    const SYS_STAT: i64 = 4;
+
     fn linux_stat(path: &str) -> Option<StatBuf> {
         let mut st = StatBuf::zeroed();
-        let rc = with_cstr(path, |p| unsafe { stat(p, &mut st) })?;
+        #[cfg(target_arch = "x86_64")]
+        let rc = with_cstr(path, |p| unsafe { syscall(SYS_STAT, p, &mut st) as i32 })?;
+        #[cfg(not(target_arch = "x86_64"))]
+        let rc = with_cstr(path, |p| unsafe {
+            // AT_FDCWD (-100), SYS_fstatat (79 on aarch64)
+            syscall(79, -100i64, p, &mut st, 0i64) as i32
+        })?;
         if rc == 0 { Some(st) } else { None }
     }
 
@@ -1197,16 +1206,32 @@ mod imp {
     }
 
     fn to_wide_long_nul(s: &str) -> Vec<u16> {
+        if s.bytes().any(|b| b == 0) {
+            return vec![0];
+        }
         let norm = cx_core::workshop::normalize_path(s, true);
+        if norm.bytes().any(|b| b == 0) {
+            return vec![0];
+        }
         let mut out: Vec<u16> = norm.encode_utf16().collect();
-        if out.len() > 240
-            && !norm.starts_with("\\\\?\\")
-            && norm.as_bytes().get(1) == Some(&b':')
-        {
-            let mut prefixed: Vec<u16> = "\\\\?\\".encode_utf16().collect();
-            prefixed.extend_from_slice(&out);
-            prefixed.push(0);
-            return prefixed;
+        if norm.starts_with("\\\\?\\") {
+            out.push(0);
+            return out;
+        }
+        if out.len() > 240 {
+            if let Some(unc_tail) = norm.strip_prefix("\\\\") {
+                let mut prefixed: Vec<u16> = "\\\\?\\UNC\\".encode_utf16().collect();
+                prefixed.extend(unc_tail.encode_utf16());
+                prefixed.push(0);
+                return prefixed;
+            }
+            let nb = norm.as_bytes();
+            if nb.len() >= 3 && nb[0].is_ascii_alphabetic() && nb[1] == b':' && nb[2] == b'\\' {
+                let mut prefixed: Vec<u16> = "\\\\?\\".encode_utf16().collect();
+                prefixed.extend_from_slice(&out);
+                prefixed.push(0);
+                return prefixed;
+            }
         }
         out.push(0);
         out
@@ -1656,11 +1681,23 @@ mod imp {
         if norm.is_ascii() {
             return norm;
         }
-        let wide = to_wide_nul(&norm);
+        let wide = to_wide_long_nul(&norm);
+        if wide.len() <= 1 {
+            return norm;
+        }
         let mut short = vec![0u16; 1024];
         let n = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
         if n > 0 && (n as usize) < short.len() {
-            return String::from_utf16_lossy(&short[..n as usize]);
+            let s = String::from_utf16_lossy(&short[..n as usize]);
+            if s.len() < 260 {
+                if let Some(unc) = s.strip_prefix("\\\\?\\UNC\\") {
+                    return format!("\\\\{unc}");
+                }
+                if let Some(drv) = s.strip_prefix("\\\\?\\") {
+                    return String::from(drv);
+                }
+            }
+            return s;
         }
         norm
     }
@@ -1731,18 +1768,43 @@ mod imp {
             "FindFirstChangeNotificationW"
         }
 
+        fn has_watched_ancestor(seen_canons: &BTreeSet<String>, canon: &str) -> bool {
+            let cb = canon.as_bytes();
+            for anc in seen_canons {
+                let ab = anc.as_bytes();
+                if ab.len() <= cb.len()
+                    && cb[..ab.len()].eq_ignore_ascii_case(ab)
+                    && (ab.len() == cb.len()
+                        || anc.ends_with('\\')
+                        || cb[ab.len()] == b'\\')
+                {
+                    return true;
+                }
+            }
+            false
+        }
+
         pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
             self.max_depth = max_depth;
+            let mut candidates: Vec<(String, String)> = roots
+                .iter()
+                .filter(|r| is_dir(r))
+                .map(|r| (r.clone(), canonicalize_dir(r)))
+                .collect();
+            candidates.sort_by(|a, b| a.1.len().cmp(&b.1.len()).then_with(|| a.1.cmp(&b.1)));
+
             let mut seen_canons = BTreeSet::new();
             let mut desired = Vec::new();
-            for root in roots {
-                if desired.len() >= MAXIMUM_WAIT_OBJECTS || !is_dir(root) {
+            for (root, canon) in candidates {
+                if desired.len() >= MAXIMUM_WAIT_OBJECTS {
+                    break;
+                }
+                if has_watched_ancestor(&seen_canons, &canon) {
                     continue;
                 }
-                let canon = canonicalize_dir(root);
                 if seen_canons.insert(canon.clone()) {
                     desired.push((root.clone(), canon));
-                    scan_win_symlinks(root, 0, max_depth, &mut seen_canons, &mut desired);
+                    scan_win_symlinks(&root, 0, max_depth, &mut seen_canons, &mut desired);
                 }
             }
 

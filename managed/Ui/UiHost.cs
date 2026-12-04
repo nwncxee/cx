@@ -364,7 +364,7 @@ public static partial class UiHost
     {
         foreach (Window next in TopmostFirst())
         {
-            if (next.WantsKeyboard && next.OnText != null) { next.OnText(payload); return true; }
+            if (next.WantsKeyboard) { next.OnText?.Invoke(payload); return true; }
         }
         return false;
     }

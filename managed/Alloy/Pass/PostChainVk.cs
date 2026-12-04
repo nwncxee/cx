@@ -656,7 +656,13 @@ internal static unsafe partial class PostChainVk
             r.VFog = p.Loc("uVFog"); r.VFogVp = p.Loc("uVFogVp"); r.GlowUv = p.Loc("uGlowUv");
         }, log, ResolveTail());
         s.Failed = s.Down == null || s.Up == null || s.Resolve == null || s.Ubo.IsNull;
-        if (s.Failed) log.Always("PostChainVk: a post program or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
+        if (s.Failed)
+        {
+            s.Down?.Destroy(vk); s.Down = null;
+            s.Up?.Destroy(vk); s.Up = null;
+            s.Resolve?.Destroy(vk); s.Resolve = null;
+            log.Always("PostChainVk: a post program or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
+        }
         return !s.Failed;
     }
 
@@ -672,6 +678,7 @@ internal static unsafe partial class PostChainVk
         GuiVkProg? p = Program(vk, vs, fs, label, locate, log, pushTail: pushTail);
         if (p != null || stock) return p;
         log.Always($"PostChainVk: {label}'s override did not build (logged above) -- building the embedded stage");
+        AlloyRenderer.NotePassShaderFallback($"post {label}");
         stock = true;
         return Program(vk, embVs, embFs, label, locate, log, pushTail: pushTail);
     }

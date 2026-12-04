@@ -137,7 +137,14 @@ public sealed unsafe partial class AlloyRenderer
         d.Targets.Samples = 1;
         s.Viz = vk.CreatePipeline(in d);
         s.VizRefused = s.Viz.IsNull;
-        if (s.VizRefused) log.Always("AlloyRenderer: the Vulkan vis-ID viz pipeline was REFUSED -- /alloy viz 40 paints nothing");
+        if (s.VizRefused)
+        {
+            vk.Destroy(s.VizVs);
+            vk.Destroy(s.VizFs);
+            s.VizVs = default;
+            s.VizFs = default;
+            log.Always("AlloyRenderer: the Vulkan vis-ID viz pipeline was REFUSED -- /alloy viz 40 paints nothing");
+        }
         return !s.Viz.IsNull;
     }
 

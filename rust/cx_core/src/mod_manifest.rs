@@ -59,7 +59,7 @@ pub struct DepNode {
 /// Parse an optional `cx-mod.toml` manifest (no external TOML crate required).
 ///
 /// Supports top-level and `[package]` / `[mod]` keys, `#` comments outside quotes,
-/// strings (`"..."` and `'...'`), signed integers (`priority`), and single/multi-line string arrays.
+/// strings (`"..."`, `'...'`, `"""..."""`, `'''...'''`), signed integers (`priority`), and single/multi-line string arrays.
 pub fn parse_cx_mod_toml(text: &str) -> Result<ModManifest, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out = ModManifest::default();
@@ -68,67 +68,82 @@ pub fn parse_cx_mod_toml(text: &str) -> Result<ModManifest, String> {
     let mut i = 0usize;
 
     while i < lines.len() {
-        let stripped = strip_toml_comment(lines[i]).trim();
-        i += 1;
-        if stripped.is_empty() {
+        let raw_line = lines[i];
+        let trim_start = raw_line.trim_start();
+        if trim_start.is_empty() || trim_start.starts_with('#') {
+            i += 1;
             continue;
         }
-        if stripped.starts_with('[') && stripped.ends_with(']') {
+        if trim_start.starts_with('[') {
+            let stripped = strip_toml_comment(trim_start).trim();
+            i += 1;
             if stripped.starts_with("[[") && stripped.ends_with("]]") {
                 section_active = false;
                 continue;
             }
-            if !stripped.starts_with("[[") {
+            if stripped.starts_with('[') && stripped.ends_with(']') && !stripped.starts_with("[[") {
                 let sec = stripped[1..stripped.len() - 1].trim();
                 section_active = sec.eq_ignore_ascii_case("package") || sec.eq_ignore_ascii_case("mod");
                 continue;
             }
-        }
-        let Some(eq_idx) = stripped.find('=') else {
             if !section_active {
                 continue;
             }
             return Err(format!("invalid line in cx-mod.toml: {stripped}"));
-        };
-        let key = stripped[..eq_idx].trim();
-        let mut val_buf = stripped[eq_idx + 1..].trim().to_string();
+        }
 
-        // Accumulate multiline basic/literal strings inside unknown or active sections.
-        if (val_buf.starts_with("\"\"\"") && val_buf[3..].find("\"\"\"").is_none())
-            || (val_buf.starts_with("'''") && val_buf[3..].find("'''").is_none())
-        {
-            let delim = if val_buf.starts_with("\"\"\"") { "\"\"\"" } else { "'''" };
-            while i < lines.len() {
-                let next_raw = lines[i];
-                i += 1;
-                val_buf.push('\n');
-                val_buf.push_str(next_raw);
-                if next_raw.contains(delim) {
-                    break;
-                }
-            }
+        let Some(eq_idx) = raw_line.find('=') else {
+            i += 1;
             if !section_active {
                 continue;
             }
+            let stripped = strip_toml_comment(raw_line).trim();
+            return Err(format!("invalid line in cx-mod.toml: {stripped}"));
+        };
+        let key_part = &raw_line[..eq_idx];
+        if strip_toml_comment(key_part).len() != key_part.len() {
+            // '#' appeared before '=' (should have been caught above if leading, or invalid syntax).
+            i += 1;
+            if !section_active {
+                continue;
+            }
+            return Err(format!("invalid line in cx-mod.toml: {}", strip_toml_comment(raw_line).trim()));
         }
+        let key = key_part.trim();
+        let rhs_raw = raw_line[eq_idx + 1..].trim_start();
+        i += 1;
 
-        // Accumulate multiline arrays until balanced outside quotes.
-        if val_buf.starts_with('[') && !has_closed_array(&val_buf) {
-            while i < lines.len() && !has_closed_array(&val_buf) {
-                let next_s = strip_toml_comment(lines[i]).trim();
-                i += 1;
-                if !next_s.is_empty() {
-                    val_buf.push(' ');
-                    val_buf.push_str(next_s);
+        let val_buf = if rhs_raw.starts_with("\"\"\"") || rhs_raw.starts_with("'''") {
+            match collect_toml_multiline_string(rhs_raw, &lines, &mut i) {
+                Ok(v) => v,
+                Err(e) => {
+                    if !section_active {
+                        continue;
+                    }
+                    return Err(e);
                 }
             }
-            if !has_closed_array(&val_buf) {
-                if !section_active {
-                    continue;
+        } else {
+            let mut buf = strip_toml_comment(rhs_raw).trim().to_string();
+            // Accumulate multiline arrays until balanced outside quotes.
+            if buf.starts_with('[') && !has_closed_array(&buf) {
+                while i < lines.len() && !has_closed_array(&buf) {
+                    let next_s = strip_toml_comment(lines[i]).trim();
+                    i += 1;
+                    if !next_s.is_empty() {
+                        buf.push(' ');
+                        buf.push_str(next_s);
+                    }
                 }
-                return Err(format!("unclosed array for key '{key}' in cx-mod.toml"));
+                if !has_closed_array(&buf) {
+                    if !section_active {
+                        continue;
+                    }
+                    return Err(format!("unclosed array for key '{key}' in cx-mod.toml"));
+                }
             }
-        }
+            buf
+        };
 
         if !section_active || key.is_empty() {
             continue;
@@ -140,10 +155,79 @@ pub fn parse_cx_mod_toml(text: &str) -> Result<ModManifest, String> {
     Ok(out)
 }
 
+fn collect_toml_multiline_string(
+    first_rhs: &str,
+    lines: &[&str],
+    line_idx: &mut usize,
+) -> Result<String, String> {
+    let is_basic = first_rhs.starts_with("\"\"\"");
+    let quote_b = if is_basic { b'"' } else { b'\'' };
+    let delim = if is_basic { "\"\"\"" } else { "'''" };
+    let mut raw_body = String::from(&first_rhs[3..]);
+
+    let mut scan_pos = 0usize;
+    let mut escape = false;
+    loop {
+        let bytes = raw_body.as_bytes();
+        let mut closed_end: Option<usize> = None;
+        while scan_pos < bytes.len() {
+            let b = bytes[scan_pos];
+            if is_basic && escape {
+                escape = false;
+                scan_pos += 1;
+                continue;
+            }
+            if is_basic && b == b'\\' {
+                escape = true;
+                scan_pos += 1;
+                continue;
+            }
+            if b == quote_b {
+                let mut run = 1usize;
+                while scan_pos + run < bytes.len() && bytes[scan_pos + run] == quote_b {
+                    run += 1;
+                }
+                if run >= 3 {
+                    if run > 5 {
+                        return Err(String::from("too many consecutive quotes in multiline TOML string"));
+                    }
+                    closed_end = Some(scan_pos + run);
+                    break;
+                }
+                scan_pos += run;
+                continue;
+            }
+            scan_pos += 1;
+        }
+
+        if let Some(close_at) = closed_end {
+            let trailing = raw_body[close_at..].trim();
+            if !trailing.is_empty() && !trailing.starts_with('#') {
+                return Err(format!("unexpected trailing tokens after multiline string: {trailing}"));
+            }
+            let inner_and_close = &raw_body[..close_at];
+            return Ok(format!("{delim}{inner_and_close}"));
+        }
+
+        if *line_idx >= lines.len() {
+            return Err(String::from("unterminated multiline string in cx-mod.toml"));
+        }
+        raw_body.push('\n');
+        raw_body.push_str(lines[*line_idx]);
+        *line_idx += 1;
+        // Preserve `escape` ONLY for line-ending backslash trimming when parsing; for delimiter scanning across lines a newline resets escape.
+        escape = false;
+    }
+}
+
 fn apply_manifest_toml_field(out: &mut ModManifest, key: &str, val: &str) -> Result<(), String> {
     match key {
         "id" => out.id = parse_opt_nonempty_toml_string(val)?,
-        "name" => out.name = parse_opt_nonempty_toml_string(val)?,
+        "name" => {
+            if let Some(n) = parse_opt_nonempty_toml_string(val)? {
+                out.name = Some(n);
+            }
+        }
         "title" => {
             let t = parse_opt_nonempty_toml_string(val)?;
             if out.name.is_none() {
@@ -252,16 +336,49 @@ fn parse_opt_nonempty_toml_string(val: &str) -> Result<Option<String>, String> {
     Ok(if t.is_empty() { None } else { Some(t.to_string()) })
 }
 
+fn has_unescaped_triple_quote(inner: &str, quote: u8, allow_escapes: bool) -> bool {
+    let b = inner.as_bytes();
+    let mut esc = false;
+    let mut run = 0usize;
+    for &ch in b {
+        if allow_escapes && esc {
+            esc = false;
+            run = 0;
+            continue;
+        }
+        if allow_escapes && ch == b'\\' {
+            esc = true;
+            run = 0;
+            continue;
+        }
+        if ch == quote {
+            run += 1;
+            if run >= 3 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
 fn parse_toml_string(val: &str) -> Result<String, String> {
     let val = val.trim();
     if let Some(inner) = val.strip_prefix("\"\"\"").and_then(|s| s.strip_suffix("\"\"\""))
         && val.len() >= 6
     {
+        if has_unescaped_triple_quote(inner, b'"', true) {
+            return Err(format!("unexpected triple quote inside string: {val}"));
+        }
         return unescape_quoted(inner.strip_prefix('\n').or_else(|| inner.strip_prefix("\r\n")).unwrap_or(inner), true);
     }
     if let Some(inner) = val.strip_prefix("'''").and_then(|s| s.strip_suffix("'''"))
         && val.len() >= 6
     {
+        if has_unescaped_triple_quote(inner, b'\'', false) {
+            return Err(format!("unexpected triple quote inside literal string: {val}"));
+        }
         let trimmed = inner.strip_prefix('\n').or_else(|| inner.strip_prefix("\r\n")).unwrap_or(inner);
         return Ok(trimmed.to_string());
     }
@@ -661,7 +778,7 @@ fn skip_json_value(b: &[u8], i: &mut usize) -> Result<(), String> {
     }
 }
 
-/// Escape double quotes and backslashes for TOML basic string output.
+/// Escape double quotes, backslashes, and control characters for TOML basic string output.
 fn escape_toml_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -669,8 +786,9 @@ fn escape_toml_str(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
-            '\r' => {}
+            '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
             c => out.push(c),
         }
     }
@@ -854,16 +972,23 @@ pub fn simple_glob_match(pat: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-fn dep_lookup_map(nodes: &[DepNode]) -> BTreeMap<String, usize> {
-    let mut map = BTreeMap::new();
+fn dep_lookup_map(nodes: &[DepNode]) -> BTreeMap<String, Vec<usize>> {
+    let mut map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (idx, n) in nodes.iter().enumerate() {
-        map.entry(n.uid.to_ascii_lowercase()).or_insert(idx);
+        let uid_k = n.uid.to_ascii_lowercase();
+        let entry = map.entry(uid_k).or_default();
+        if !entry.contains(&idx) {
+            entry.push(idx);
+        }
     }
     for (idx, n) in nodes.iter().enumerate() {
         if let Some(mid) = &n.manifest_id {
             let k = mid.trim().to_ascii_lowercase();
             if !k.is_empty() {
-                map.entry(k).or_insert(idx);
+                let entry = map.entry(k).or_default();
+                if !entry.contains(&idx) {
+                    entry.push(idx);
+                }
             }
         }
     }
@@ -904,11 +1029,25 @@ pub fn validate_dependencies_with_active_universe(
     all_active: &[DepNode],
     all: &[DepNode],
 ) -> Vec<DepIssue> {
+    let mut incomp_seen = BTreeSet::new();
+    validate_tier_dependencies(active, all_active, all, None, &mut incomp_seen)
+}
+
+/// Validate one tier against the full active universe, checking cross-tier `load_after`/`load_before`
+/// impossibilities when `other_tier_outranks_me` is specified and deduplicating `incompatible` pairs
+/// across tiers via `incomp_seen`.
+pub fn validate_tier_dependencies(
+    active: &[DepNode],
+    all_active: &[DepNode],
+    all: &[DepNode],
+    other_tier_outranks_me: Option<bool>,
+    incomp_seen: &mut BTreeSet<(String, String)>,
+) -> Vec<DepIssue> {
     let active_map = dep_lookup_map(active);
     let global_active_map = dep_lookup_map(all_active);
     let all_map = dep_lookup_map(all);
     let mut issues = Vec::new();
-    let mut incomp_seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut order_seen: BTreeSet<(usize, &str, usize)> = BTreeSet::new();
     // Directed edges u -> v meaning u must precede v.
     let n = active.len();
     let mut edges: Vec<BTreeSet<usize>> = alloc::vec![BTreeSet::new(); n];
@@ -934,66 +1073,112 @@ pub fn validate_dependencies_with_active_universe(
 
         for inc in &node.incompatible {
             let key = inc.trim().to_ascii_lowercase();
-            if let Some(&other_idx) = global_active_map.get(&key) {
-                let other = &all_active[other_idx];
-                if other.uid.eq_ignore_ascii_case(&node.uid) {
-                    continue;
-                }
-                let a = node.uid.to_ascii_lowercase();
-                let b = other.uid.to_ascii_lowercase();
-                let pair = if a < b { (a, b) } else { (b, a) };
-                if incomp_seen.insert(pair) {
-                    issues.push(DepIssue {
-                        kind: DepIssueKind::IncompatibleActive,
-                        mod_uid: node.uid.clone(),
-                        target: other.uid.clone(),
-                        message: format!(
-                            "'{}' is marked incompatible with '{}'",
-                            node.display_name, other.display_name
-                        ),
-                    });
+            if let Some(matches) = global_active_map.get(&key) {
+                for &other_idx in matches {
+                    let other = &all_active[other_idx];
+                    if other.uid.eq_ignore_ascii_case(&node.uid) {
+                        continue;
+                    }
+                    let a = node.uid.to_ascii_lowercase();
+                    let b = other.uid.to_ascii_lowercase();
+                    let pair = if a < b { (a, b) } else { (b, a) };
+                    if incomp_seen.insert(pair) {
+                        issues.push(DepIssue {
+                            kind: DepIssueKind::IncompatibleActive,
+                            mod_uid: node.uid.clone(),
+                            target: other.uid.clone(),
+                            message: format!(
+                                "'{}' is marked incompatible with '{}'",
+                                node.display_name, other.display_name
+                            ),
+                        });
+                    }
                 }
             }
         }
 
         for target in &node.load_after {
             let key = target.trim().to_ascii_lowercase();
-            if let Some(&other_idx) = active_map.get(&key) {
-                if other_idx == idx {
-                    continue;
+            if let Some(matches) = active_map.get(&key) {
+                for &other_idx in matches {
+                    if other_idx == idx {
+                        continue;
+                    }
+                    edges[idx].insert(other_idx);
+                    if idx > other_idx && order_seen.insert((idx, "after", other_idx)) {
+                        issues.push(DepIssue {
+                            kind: DepIssueKind::OrderViolation,
+                            mod_uid: node.uid.clone(),
+                            target: active[other_idx].uid.clone(),
+                            message: format!(
+                                "'{}' wants load_after '{}' (move '{}' higher in Active list)",
+                                node.display_name, active[other_idx].display_name, node.display_name
+                            ),
+                        });
+                    }
                 }
-                edges[idx].insert(other_idx);
-                if idx > other_idx {
-                    issues.push(DepIssue {
-                        kind: DepIssueKind::OrderViolation,
-                        mod_uid: node.uid.clone(),
-                        target: active[other_idx].uid.clone(),
-                        message: format!(
-                            "'{}' wants load_after '{}' (move '{}' higher in Active list)",
-                            node.display_name, active[other_idx].display_name, node.display_name
-                        ),
-                    });
+            }
+            if other_tier_outranks_me == Some(true)
+                && let Some(matches) = global_active_map.get(&key)
+            {
+                for &other_idx in matches {
+                    let other = &all_active[other_idx];
+                    if !other.uid.eq_ignore_ascii_case(&node.uid)
+                        && !active.iter().any(|a| a.uid.eq_ignore_ascii_case(&other.uid))
+                    {
+                        issues.push(DepIssue {
+                            kind: DepIssueKind::OrderViolation,
+                            mod_uid: node.uid.clone(),
+                            target: other.uid.clone(),
+                            message: format!(
+                                "'{}' (Override) wants load_after '{}' (Development tier always overrides Override)",
+                                node.display_name, other.display_name
+                            ),
+                        });
+                    }
                 }
             }
         }
 
         for target in &node.load_before {
             let key = target.trim().to_ascii_lowercase();
-            if let Some(&other_idx) = active_map.get(&key) {
-                if other_idx == idx {
-                    continue;
+            if let Some(matches) = active_map.get(&key) {
+                for &other_idx in matches {
+                    if other_idx == idx {
+                        continue;
+                    }
+                    edges[other_idx].insert(idx);
+                    if idx < other_idx && order_seen.insert((idx, "before", other_idx)) {
+                        issues.push(DepIssue {
+                            kind: DepIssueKind::OrderViolation,
+                            mod_uid: node.uid.clone(),
+                            target: active[other_idx].uid.clone(),
+                            message: format!(
+                                "'{}' wants load_before '{}' (move '{}' lower in Active list)",
+                                node.display_name, active[other_idx].display_name, node.display_name
+                            ),
+                        });
+                    }
                 }
-                edges[other_idx].insert(idx);
-                if idx < other_idx {
-                    issues.push(DepIssue {
-                        kind: DepIssueKind::OrderViolation,
-                        mod_uid: node.uid.clone(),
-                        target: active[other_idx].uid.clone(),
-                        message: format!(
-                            "'{}' wants load_before '{}' (move '{}' lower in Active list)",
-                            node.display_name, active[other_idx].display_name, node.display_name
-                        ),
-                    });
+            }
+            if other_tier_outranks_me == Some(false)
+                && let Some(matches) = global_active_map.get(&key)
+            {
+                for &other_idx in matches {
+                    let other = &all_active[other_idx];
+                    if !other.uid.eq_ignore_ascii_case(&node.uid)
+                        && !active.iter().any(|a| a.uid.eq_ignore_ascii_case(&other.uid))
+                    {
+                        issues.push(DepIssue {
+                            kind: DepIssueKind::OrderViolation,
+                            mod_uid: node.uid.clone(),
+                            target: other.uid.clone(),
+                            message: format!(
+                                "'{}' (Development) wants load_before '{}' (Development tier always overrides Override)",
+                                node.display_name, other.display_name
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -1017,6 +1202,63 @@ pub fn validate_dependencies_with_active_universe(
     issues
 }
 
+fn compute_sccs(edges: &[BTreeSet<usize>]) -> (usize, Vec<usize>) {
+    let n = edges.len();
+    let mut visited = alloc::vec![false; n];
+    let mut finish_order = Vec::with_capacity(n);
+
+    for start in 0..n {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut stack: Vec<(usize, Vec<usize>, usize)> = alloc::vec![(start, edges[start].iter().copied().collect(), 0)];
+        while let Some((u, adj, next_pos)) = stack.last_mut() {
+            if *next_pos < adj.len() {
+                let v = adj[*next_pos];
+                *next_pos += 1;
+                if !visited[v] {
+                    visited[v] = true;
+                    stack.push((v, edges[v].iter().copied().collect(), 0));
+                }
+            } else {
+                let done = *u;
+                stack.pop();
+                finish_order.push(done);
+            }
+        }
+    }
+
+    let mut rev: Vec<Vec<usize>> = alloc::vec![Vec::new(); n];
+    for (u, adj) in edges.iter().enumerate() {
+        for &v in adj {
+            rev[v].push(u);
+        }
+    }
+
+    let mut scc_id = alloc::vec![usize::MAX; n];
+    let mut scc_count = 0usize;
+    while let Some(seed) = finish_order.pop() {
+        if scc_id[seed] != usize::MAX {
+            continue;
+        }
+        let cid = scc_count;
+        scc_count += 1;
+        scc_id[seed] = cid;
+        let mut stack = alloc::vec![seed];
+        while let Some(u) = stack.pop() {
+            for &prev in &rev[u] {
+                if scc_id[prev] == usize::MAX {
+                    scc_id[prev] = cid;
+                    stack.push(prev);
+                }
+            }
+        }
+    }
+
+    (scc_count, scc_id)
+}
+
 /// Topologically sort `mods` using Kahn's algorithm honoring `requires`, `load_after`, and `load_before`.
 ///
 /// Edge `u -> v` places `u` BEFORE (higher priority than) `v`.
@@ -1033,17 +1275,21 @@ pub fn auto_sort_order(mods: &[DepNode]) -> (Vec<String>, Vec<String>) {
     // Hard ordering constraints first.
     for (idx, m) in mods.iter().enumerate() {
         for t in &m.load_after {
-            if let Some(&other) = map.get(&t.trim().to_ascii_lowercase())
-                && other != idx
-            {
-                edges[idx].insert(other);
+            if let Some(matches) = map.get(&t.trim().to_ascii_lowercase()) {
+                for &other in matches {
+                    if other != idx {
+                        edges[idx].insert(other);
+                    }
+                }
             }
         }
         for t in &m.load_before {
-            if let Some(&other) = map.get(&t.trim().to_ascii_lowercase())
-                && other != idx
-            {
-                edges[other].insert(idx);
+            if let Some(matches) = map.get(&t.trim().to_ascii_lowercase()) {
+                for &other in matches {
+                    if other != idx {
+                        edges[other].insert(idx);
+                    }
+                }
             }
         }
     }
@@ -1051,11 +1297,12 @@ pub fn auto_sort_order(mods: &[DepNode]) -> (Vec<String>, Vec<String>) {
     // Soft dependency hint from `requires` (A overrides required B -> A -> B) unless B already precedes A transitively.
     for (idx, m) in mods.iter().enumerate() {
         for r in &m.requires {
-            if let Some(&other) = map.get(&r.trim().to_ascii_lowercase())
-                && other != idx
-                && !can_reach(&edges, other, idx)
-            {
-                edges[idx].insert(other);
+            if let Some(matches) = map.get(&r.trim().to_ascii_lowercase()) {
+                for &other in matches {
+                    if other != idx && !can_reach(&edges, other, idx) {
+                        edges[idx].insert(other);
+                    }
+                }
             }
         }
     }
@@ -1063,6 +1310,26 @@ pub fn auto_sort_order(mods: &[DepNode]) -> (Vec<String>, Vec<String>) {
     let in_cycle: Vec<bool> = (0..n)
         .map(|u| edges[u].iter().any(|&v| v == u || can_reach(&edges, v, u)))
         .collect();
+
+    let (scc_count, scc_id) = compute_sccs(&edges);
+    let mut scc_remaining = alloc::vec![0usize; scc_count];
+    for &cid in &scc_id {
+        scc_remaining[cid] += 1;
+    }
+    let mut scc_edges: Vec<BTreeSet<usize>> = alloc::vec![BTreeSet::new(); scc_count];
+    for (u, adj) in edges.iter().enumerate() {
+        for &v in adj {
+            if scc_id[u] != scc_id[v] {
+                scc_edges[scc_id[u]].insert(scc_id[v]);
+            }
+        }
+    }
+    let mut scc_indeg = alloc::vec![0usize; scc_count];
+    for adj in &scc_edges {
+        for &sv in adj {
+            scc_indeg[sv] += 1;
+        }
+    }
 
     let mut indeg = alloc::vec![0usize; n];
     for adj in &edges {
@@ -1077,10 +1344,11 @@ pub fn auto_sort_order(mods: &[DepNode]) -> (Vec<String>, Vec<String>) {
 
     while out_indices.len() < n {
         if ready.is_empty() {
-            // Cycle detected: pick lowest-indegree cycle member (preserving original order) to unlock downstream DAG nodes.
+            // Break only inside a source SCC (all upstream SCCs finished) so cross-SCC ordering holds.
             let next_break = (0..n)
-                .filter(|&i| !picked[i])
+                .filter(|&i| !picked[i] && scc_indeg[scc_id[i]] == 0)
                 .min_by_key(|&i| (!in_cycle[i], indeg[i], i))
+                .or_else(|| (0..n).filter(|&i| !picked[i]).min_by_key(|&i| (!in_cycle[i], indeg[i], i)))
                 .expect("unpicked node must exist");
             ready.push(next_break);
         }
@@ -1092,6 +1360,13 @@ pub fn auto_sort_order(mods: &[DepNode]) -> (Vec<String>, Vec<String>) {
         }
         picked[u] = true;
         out_indices.push(u);
+        let su = scc_id[u];
+        scc_remaining[su] = scc_remaining[su].saturating_sub(1);
+        if scc_remaining[su] == 0 {
+            for &sv in &scc_edges[su] {
+                scc_indeg[sv] = scc_indeg[sv].saturating_sub(1);
+            }
+        }
         for &v in &edges[u] {
             if indeg[v] > 0 {
                 indeg[v] -= 1;
@@ -1342,5 +1617,58 @@ multiline inside unknown section
         let pos_c = sorted.iter().position(|u| u == "c").unwrap();
         let pos_d = sorted.iter().position(|u| u == "d").unwrap();
         assert!(pos_c < pos_d);
+    }
+
+    #[test]
+    fn toml_multiline_edge_cases_manifest_collisions_and_cross_scc() {
+        let toml = r####"
+title = "Keep Title"
+name = ""
+description = """
+Line with "quote" and # hash
+Escaped \""" quotes
+""" # trailing comment after close
+author = '''
+Literal 'quote' and # hash
+''' # another trailing comment
+"####;
+        let m = parse_cx_mod_toml(toml).expect("valid TOML multiline strings parse cleanly");
+        assert_eq!(m.name.as_deref(), Some("Keep Title"));
+        assert!(m.description.as_deref().unwrap().contains("# hash"));
+        assert!(m.description.as_deref().unwrap().contains("Escaped \"\"\" quotes"));
+        assert_eq!(m.author.as_deref(), Some("Literal 'quote' and # hash"));
+
+        assert!(parse_cx_mod_toml("description = \"\"\"foo\"\"\" trailing").is_err());
+        assert!(parse_cx_mod_toml("description = \"\"\"foo\"\"\" garbage \"\"\"").is_err());
+        assert!(parse_cx_mod_toml("description = \"\"\"unclosed").is_err());
+
+        let starter = generate_starter_toml("slug\x07", "Title\rLine2");
+        assert!(starter.contains("\\u0007"));
+        assert!(starter.contains("\\r"));
+
+        // Duplicate manifest_id across two mods must still report conflict & cross-tier deps accurately.
+        let dup1 = DepNode { uid: "ovr:dup1".into(), manifest_id: Some("shared".into()), display_name: "Dup1".into(), ..Default::default() };
+        let dup2 = DepNode { uid: "ovr:dup2".into(), manifest_id: Some("shared".into()), display_name: "Dup2".into(), ..Default::default() };
+        let taker = DepNode {
+            uid: "ovr:taker".into(),
+            display_name: "Taker".into(),
+            load_after: vec!["shared".into()],
+            incompatible: vec!["shared".into()],
+            ..Default::default()
+        };
+        let active = vec![dup1.clone(), dup2.clone(), taker.clone()];
+        let issues = validate_dependencies(&active, &active);
+        assert_eq!(issues.iter().filter(|i| i.kind == DepIssueKind::IncompatibleActive).count(), 2);
+        assert_eq!(issues.iter().filter(|i| i.kind == DepIssueKind::OrderViolation).count(), 2);
+
+        // Two separate cycles with inter-cycle edge: Cycle1 (c1a <-> c1b) -> Cycle2 (c2a <-> c2b).
+        let c1a = DepNode { uid: "c1a".into(), display_name: "C1A".into(), load_after: vec!["c1b".into()], ..Default::default() };
+        let c1b = DepNode { uid: "c1b".into(), display_name: "C1B".into(), load_after: vec!["c1a".into(), "c2a".into()], ..Default::default() };
+        let c2a = DepNode { uid: "c2a".into(), display_name: "C2A".into(), load_after: vec!["c2b".into()], ..Default::default() };
+        let c2b = DepNode { uid: "c2b".into(), display_name: "C2B".into(), load_after: vec!["c2a".into()], ..Default::default() };
+        let (scc_sorted, _) = auto_sort_order(&[c2a, c2b, c1a, c1b]);
+        let max_c1 = scc_sorted.iter().position(|u| u == "c1a").unwrap().max(scc_sorted.iter().position(|u| u == "c1b").unwrap());
+        let min_c2 = scc_sorted.iter().position(|u| u == "c2a").unwrap().min(scc_sorted.iter().position(|u| u == "c2b").unwrap());
+        assert!(max_c1 < min_c2, "upstream SCC must finish before downstream SCC: {scc_sorted:?}");
     }
 }

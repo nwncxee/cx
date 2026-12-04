@@ -310,8 +310,9 @@ internal static unsafe partial class PostStack
         if (!(ShaderContract.DisplaySafe(fs) && RendererContract.SlotSafe(fs, "uSrc")))
         {
             log.Info($"PostStack: the {st.Name} override is refused on Vulkan too -- it converts colour space or dropped uSrc");
-            vs = PostChain.FullscreenVs;
-            fs = PostStageHead + st.Fs + PostStageMain;
+            AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
+            vs = ShaderStages.Source(PostChain.ShdPostVs);
+            fs = raw;
             stock = true;
         }
         GuiVkProg? BuildWith(string bvs, string bfs) => PostChainVk.Program(vk, bvs, bfs, $"stack {st.Name}", p =>
@@ -324,16 +325,17 @@ internal static unsafe partial class PostStack
             v.Rt = p.Loc("uRt");
         }, log, st == _fbpost ? FbPostStage.NativeId : -1);
         v.P = BuildWith(vs, fs);
+        if (v.P == null && !stock)
+        {
+            AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
+            log.Always($"PostStack: the {st.Name} override did not build on Vulkan (logged above) -- building the embedded stage");
+            v.P = BuildWith(ShaderStages.Source(PostChain.ShdPostVs), raw);
+        }
         if (v.P == null && st == _fbpost && FbPostStage.HostsNative)
         {
             FbPostStage.RefuseNative("its Vulkan post program did not build (logged above)", log);
             v.Tried = false;
             return;
-        }
-        if (v.P == null && !stock)
-        {
-            log.Always($"PostStack: the {st.Name} override did not build on Vulkan (logged above) -- building the embedded stage");
-            v.P = BuildWith(PostChain.FullscreenVs, PostStageHead + st.Fs + PostStageMain);
         }
         if (v.P == null)
         {

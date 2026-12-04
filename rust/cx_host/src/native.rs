@@ -201,6 +201,50 @@ pub fn decode_engine_bytes_to_utf8(raw: &[u8]) -> String {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn MultiByteToWideChar(
+        code_page: u32,
+        dw_flags: u32,
+        lp_multi_byte_str: *const u8,
+        cb_multi_byte: i32,
+        lp_wide_char_str: *mut u16,
+        cch_wide_char: i32,
+    ) -> i32;
+}
+
+/// Decode an engine filesystem path (`CExoBase::UserDir`, `GetAliasPath`, etc.) to UTF-8.
+///
+/// Tries valid UTF-8 first on both OSes; on Windows falls back to `CP_ACP` via `MultiByteToWideChar`,
+/// otherwise falls back to `Encoding::SingleCharToUTF8` / Latin-1.
+pub fn decode_engine_path_to_utf8(raw: &[u8]) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    if let Ok(utf8) = core::str::from_utf8(raw) {
+        return String::from(utf8);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(len) = i32::try_from(raw.len()) {
+            let need = unsafe {
+                MultiByteToWideChar(0, 0, raw.as_ptr(), len, core::ptr::null_mut(), 0)
+            };
+            if need > 0 {
+                let mut wide = alloc::vec![0u16; need as usize];
+                let got = unsafe {
+                    MultiByteToWideChar(0, 0, raw.as_ptr(), len, wide.as_mut_ptr(), need)
+                };
+                if got > 0 {
+                    return String::from_utf16_lossy(&wide[..got as usize]);
+                }
+            }
+        }
+    }
+    decode_engine_bytes_to_utf8(raw)
+}
+
 /// Destroy an engine-allocated `CExoString` and zero its 16-byte shell.
 ///
 /// # Safety

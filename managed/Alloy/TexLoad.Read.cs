@@ -64,6 +64,7 @@ internal static class TexLoadRead
         }
         private static readonly HandleGenState _gen = new();
 
+        private readonly bool _registered;
         private readonly object _gate = new();
         private readonly Dictionary<string, SafeFileHandle?> _open = new(StringComparer.Ordinal);
         /// <summary>The one read buffer, grown to the largest resource seen: a managed array per texture would put
@@ -71,8 +72,12 @@ internal static class TexLoadRead
         private byte[] _buf = Array.Empty<byte>();
         private long _seenGen = System.Threading.Volatile.Read(ref _gen.Gen);
 
-        public Handles()
+        public Handles() : this(register: true) { }
+
+        internal Handles(bool register)
         {
+            _registered = register;
+            if (!register) return;
             lock (_gen.RegistryGate)
             {
                 PruneDeadLocked();
@@ -106,8 +111,9 @@ internal static class TexLoadRead
         /// walk the set. ponytail: past it ALL are closed and reopened on demand; an LRU if that ever churns.</summary>
         private const int MaxOpen = 128;
 
-        private SafeFileHandle? Open(string path, bool keep)
+        private SafeFileHandle? Open(string path, bool keep, out bool uncached)
         {
+            uncached = !keep;
             if (keep)
             {
                 lock (_gate)
@@ -116,14 +122,25 @@ internal static class TexLoadRead
                         return cached;
                 }
             }
+            long genBefore = System.Threading.Volatile.Read(ref _gen.Gen);
             SafeFileHandle? fresh = null;
             try { fresh = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             catch (ArgumentException) { }
             if (!keep || fresh == null) return fresh;   // a failed open is retried next time, not cached
+            if (System.Threading.Volatile.Read(ref _gen.Gen) != genBefore)
+            {
+                uncached = true;
+                return fresh;
+            }
             lock (_gate)
             {
+                if (System.Threading.Volatile.Read(ref _gen.Gen) != genBefore)
+                {
+                    uncached = true;
+                    return fresh;
+                }
                 if (_open.Count >= MaxOpen) CloseOpenLocked();
                 if (_open.TryGetValue(path, out SafeFileHandle? prev) && prev != null && !ReferenceEquals(prev, fresh))
                     prev.Dispose();
@@ -162,22 +179,34 @@ internal static class TexLoadRead
             bool keep = loc.Kind != KindLoose;
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                SafeFileHandle? h = Open(loc.Path, keep);
+                SafeFileHandle? h = Open(loc.Path, keep, out bool uncached);
                 if (h == null || h.IsInvalid || h.IsClosed) { why = $"cannot open {loc.Path}"; return null; }
+                bool disposeAfter = !keep || uncached;
                 long len;
                 try { len = RandomAccess.GetLength(h); }
-                catch (ObjectDisposedException) when (keep && attempt == 0) { RemoveOpen(loc.Path, h); continue; }
-                catch (IOException e) { why = e.Message; if (!keep) h.Dispose(); else RemoveOpen(loc.Path, h); return null; }
+                catch (ObjectDisposedException) when (keep && attempt == 0) { RemoveOpen(loc.Path, h); if (uncached) h.Dispose(); continue; }
+                catch (IOException e) { why = e.Message; if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h); return null; }
                 want = loc.StoredSize >= 0 ? loc.StoredSize : (int)Math.Min(len, MaxBytes + 1L);
-                if (want <= 0 || want > MaxBytes) { why = $"stored size {want}"; if (!keep) h.Dispose(); return null; }
+                if (want <= 0 || want > MaxBytes)
+                {
+                    why = $"stored size {want}";
+                    if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h);
+                    if (keep && attempt == 0 && len > 0) continue;
+                    return null;
+                }
                 if (loc.Offset < 0 || loc.Offset + want > len)
-                { why = $"{loc.Path} is {len} bytes, entry wants {want} at {loc.Offset}"; if (!keep) h.Dispose(); return null; }
+                {
+                    why = $"{loc.Path} is {len} bytes, entry wants {want} at {loc.Offset}";
+                    if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h);
+                    if (keep && attempt == 0) continue;
+                    return null;
+                }
                 if (_buf.Length < want) _buf = new byte[want];
                 int got;
                 try { got = RandomAccess.Read(h, _buf.AsSpan(0, want), loc.Offset); }
-                catch (ObjectDisposedException) when (keep && attempt == 0) { RemoveOpen(loc.Path, h); continue; }
-                catch (IOException e) { why = e.Message; if (!keep) h.Dispose(); else RemoveOpen(loc.Path, h); return null; }
-                if (!keep) h.Dispose();
+                catch (ObjectDisposedException) when (keep && attempt == 0) { RemoveOpen(loc.Path, h); if (uncached) h.Dispose(); continue; }
+                catch (IOException e) { why = e.Message; if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h); return null; }
+                if (disposeAfter) h.Dispose();
                 if (got != want) { why = $"read {got} of {want} bytes at {loc.Offset}"; return null; }
                 return _buf;
             }
@@ -208,6 +237,16 @@ internal static class TexLoadRead
             _open.Clear();
         }
 
-        public void Dispose() => CloseOpenHandles();
+        public void Dispose()
+        {
+            CloseOpenHandles();
+            if (!_registered) return;
+            lock (_gen.RegistryGate)
+            {
+                for (int i = _gen.Live.Count - 1; i >= 0; i--)
+                    if (!_gen.Live[i].TryGetTarget(out Handles? t) || ReferenceEquals(t, this))
+                        _gen.Live.RemoveAt(i);
+            }
+        }
     }
 }

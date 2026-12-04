@@ -74,8 +74,9 @@ public static partial class PartTree
     /// merge, in the order <c>SpawnPartsForTile</c> and <c>Scene::SpawnTile</c> run them.</summary>
     public static bool Build(DbId obj, ModelDef model, in TreeOptions opt)
     {
-        if (!SceneDb.Objects.Valid(obj) || model.Nodes.Length == 0) return false;
+        if (!SceneDb.Objects.Valid(obj)) return false;
         Free(obj);
+        if (model.Nodes.Length == 0) return false;
 
         var plan = new List<Node>(model.Nodes.Length);
         Instance(plan, model, 0, -1, opt.ExpandReferences, 0);

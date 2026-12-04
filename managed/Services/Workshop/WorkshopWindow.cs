@@ -369,6 +369,7 @@ public sealed partial class WorkshopWindow
     private long _clearPinsArmedAt;
     private bool _profileDeleteArmed;
     private long _profileDeleteArmedAt;
+    private bool _lastEmitNative;
     private string _copiedTag = "";
     private long _copiedAt;
 
@@ -434,8 +435,7 @@ public sealed partial class WorkshopWindow
         Open = true;
         _pressed = false;
         _moving = false;
-        _dragging = false;
-        _pressModUid = "";
+        CancelDrag();
         _renaming = false;
         _renameText = "";
         _creatingProfile = false;
@@ -450,6 +450,7 @@ public sealed partial class WorkshopWindow
         _searchFocused = false;
         _resetArmed = false;
         _clearPinsArmed = false;
+        _profileDeleteArmed = false;
         _copiedTag = "";
         ProfileDrop.Close();
         ConflictDrop.Close();
@@ -539,6 +540,7 @@ public sealed partial class WorkshopWindow
         ProfileDrop.Close();
         ConflictDrop.Close();
         Tip.Cut();
+        FullCol.Reset();
         Place();
         Relayout();
     }
@@ -554,6 +556,7 @@ public sealed partial class WorkshopWindow
         ConflictDrop.Close();
         InactiveCol.Offset = 0f;
         ActiveCol.Offset = 0f;
+        InspectorCol.Offset = 0f;
         Relayout();
     }
 
@@ -702,7 +705,7 @@ public sealed partial class WorkshopWindow
         if (inFlight == _lastFetchInFlight && msg == _lastFetchText) return false;
         _lastFetchInFlight = inFlight;
         _lastFetchText = msg;
-        if (!inFlight) Relayout();
+        Relayout();
         return true;
     }
 
@@ -1426,7 +1429,7 @@ public sealed partial class WorkshopWindow
             PinStale = !u.TargetActive,
             IsUnmatchedPin = true,
             UnmatchedTargetActive = u.TargetActive,
-            LocalParticipates = string.Equals(u.PinnedTarget, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal),
+            LocalParticipates = u.TargetActive && string.Equals(u.PinnedTarget, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal),
             TierBadge = tierTag,
             StatusPill = pill,
             Title = title,

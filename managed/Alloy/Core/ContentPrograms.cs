@@ -183,7 +183,7 @@ internal static unsafe class ContentPrograms
         (string litVs, string litFs) = VkPrograms.LitPair(_reg.Log);
         if (!Splice(s, litVs, litFs)) return false;
         VkPrograms.Splice(s.VsSrc!, s.FsSrc!, _reg.Log, What(s));
-        if (Facts(s, out string? refused)) return true;
+        if (Facts(s, out string? refused)) { s.FactsRead = true; return true; }
         Fail(s, refused ?? "its halves did not translate (the lines above say why)");
         return false;
     }
@@ -535,7 +535,7 @@ internal static unsafe class ContentPrograms
             for (int i = 0; i < count && i < byId.Length; i++)
             {
                 if (byId[i] is not { } s) continue;
-                bool keepWanted = s.Wanted || s.P.Fwd != 0 || s.Failed;
+                bool keepWanted = s.Wanted || s.P.Fwd != 0 || s.Failed || s.Plain;
                 Drop(s);
                 if (keepWanted) s.Wanted = true;
             }

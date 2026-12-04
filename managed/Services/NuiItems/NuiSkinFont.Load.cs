@@ -23,6 +23,7 @@ internal static unsafe class NuiSkinFontLoad
     private sealed class LoadState
     {
         public bool Tried;
+        public int Gen;
         public float Px, Spacing;
         public bool Snap;
     }
@@ -30,6 +31,8 @@ internal static unsafe class NuiSkinFontLoad
     private static readonly LoadState _s = new();
     private static readonly Handles _handles = new();
 
+    /// <summary>Monotonically incremented on <see cref="Reset"/> so listeners detect updated <c>nui_skin.tml</c>/font reloads.</summary>
+    internal static int Gen => _s.Gen;
     /// <summary>The skin's default font's extra px between glyphs at UI scale 1, once <see cref="Ensure"/> has read it.</summary>
     internal static float Spacing => _s.Spacing;
     /// <summary>Whether the skin draws its default font on whole pixels, once <see cref="Ensure"/> has read it.</summary>
@@ -38,6 +41,7 @@ internal static unsafe class NuiSkinFontLoad
     internal static void Reset()
     {
         _s.Tried = false;
+        _s.Gen++;
         _s.Px = 0f;
         _s.Spacing = 0f;
         _s.Snap = false;
@@ -67,6 +71,7 @@ internal static unsafe class NuiSkinFontLoad
             return 0f;
         }
         FontRegistry.Declare(FaceName, ttf!, $"{resref}.ttf, the NUI skin's default font");
+        if (_s.Gen > 0) TextRig.Refont();
         _s.Px = px;
         return px;
     }

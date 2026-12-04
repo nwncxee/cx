@@ -244,6 +244,30 @@ public static unsafe partial class ModelCache
         return true;
     }
 
+    /// <summary>Expand <paramref name="keys"/> to a fixed point with any resident model names whose <see cref="ModelDef.Super"/>
+    /// chain references an invalidated name, so idle child models never retain stale <see cref="ModelDef.Super"/> links.</summary>
+    internal static void InvalidateSuperDependents(HashSet<string> keys)
+    {
+        if (keys.Count == 0) return;
+        bool added;
+        do
+        {
+            added = false;
+            int count = Resident;
+            for (int i = 0; i < count; i++)
+            {
+                ModelDef d = SortedDef(i);
+                if (keys.Contains(d.Name)) continue;
+                for (ModelDef? s = d.Super; s != null; s = s.Super)
+                {
+                    if (!keys.Contains(s.Name)) continue;
+                    if (keys.Add(d.Name)) added = true;
+                    break;
+                }
+            }
+        } while (added);
+    }
+
     /// <summary>Take an additional table reference on an already-live <see cref="ModelDef"/> instance without
     /// re-searching by name (false when the instance is outside the cache).</summary>
     internal static bool TryAddRef(ModelDef? model)

@@ -328,6 +328,8 @@ public sealed unsafe partial class CasterPass
         s.Mask = VkCastBuild(vk, CastLayerMaskVs, CastMaskFs, "caster layered masked depth", log);
         if (s.Plain == null || s.Mask == null || !VkEnsureCuts(vk, s))
         {
+            VkCastFree(vk, ref s.Plain);
+            VkCastFree(vk, ref s.Mask);
             log.Always("CasterPass: a Vulkan caster depth program or its cut block was REFUSED (logged above) -- no Alloy "
                      + "shadow is baked this session");
             return false;
@@ -354,7 +356,12 @@ public sealed unsafe partial class CasterPass
         var p = new VkCastProg { Label = label, Opaques = t.Opaques.ToArray() };
         p.Vs = vk.CreateShader(ShaderStage.Vertex, vb, $"vk {label} vs");
         p.Fs = vk.CreateShader(ShaderStage.Fragment, fb, $"vk {label} fs");
-        if (p.Vs.IsNull || p.Fs.IsNull) return null;
+        if (p.Vs.IsNull || p.Fs.IsNull)
+        {
+            vk.Destroy(p.Vs);
+            vk.Destroy(p.Fs);
+            return null;
+        }
         var names = new List<string>(t.Loose.Count);
         foreach (VkLoose u in t.Loose) names.Add(u.Name);
         uint at = VulkanToolchain.UniformBase + VkGlsl.LooseBinding;

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
@@ -63,6 +64,7 @@ internal static unsafe class ShaderResource
     private sealed class FreshLooseState
     {
         public Func<string, ushort, byte[]?>? Read;
+        public readonly object Gate = new();
         public readonly TexLoadRead.Handles Handles = new();
     }
 
@@ -95,14 +97,33 @@ internal static unsafe class ShaderResource
         if (!ResLocate.Find(&name, resType, out IntPtr table, out IntPtr entry)) return null;
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
         if (!ResLocate.Locate(table, entry, resId, out TexLoadRead.TexLocation loc, out _, out _, allowResident: true)) return null;
-        if ((loc.Kind != TexLoadRead.KindLoose && loc.Kind != TexLoadRead.KindErf)
-            || loc.Compressed || string.IsNullOrEmpty(loc.Path)) return null;
+        if (loc.Compressed || string.IsNullOrEmpty(loc.Path)) return null;
+        if (loc.Kind == TexLoadRead.KindNwSync)
+        {
+            if (!NwSyncReader.Armed) return null;
+            foundOnDisk = true;
+            Span<byte> res = stackalloc byte[loc.Path.Length];
+            Encoding.ASCII.GetBytes(loc.Path, res);
+            if (NwSyncReader.TryRead(res, loc.ResType, out byte* blob, out int size))
+            {
+                try
+                {
+                    byte[] raw = new byte[size];
+                    Marshal.Copy((IntPtr)blob, raw, 0, size);
+                    return raw;
+                }
+                finally { NativeMemory.Free(blob); }
+            }
+            log?.Info($"ShaderResource: fresh NWSync read of '{resref}' failed -- refusing stale CExoResMan cache");
+            return null;
+        }
+        if (loc.Kind != TexLoadRead.KindLoose && loc.Kind != TexLoadRead.KindErf && loc.Kind != TexLoadRead.KindBif)
+            return null;
         foundOnDisk = true;
-        string? why = null;
-        for (int attempt = 0; attempt < 3; attempt++)
+        string? why;
+        lock (_fresh.Gate)
         {
             if (_fresh.Handles.Read(loc, out ReadOnlySpan<byte> raw, out why)) return raw.ToArray();
-            if (attempt < 2) BlockingWait.Sleep(15, "retry transient file lock on hot-reloaded shader");
         }
         log?.Info($"ShaderResource: fresh read of '{resref}' failed ({why ?? "unknown I/O error"}) -- refusing stale CExoResMan cache");
         return null;

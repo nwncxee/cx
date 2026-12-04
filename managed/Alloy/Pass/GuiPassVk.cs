@@ -35,7 +35,6 @@ internal static unsafe partial class GuiPassVk
         public VkBackend? Dev;
         public bool Failed, Live, OffThreadSaid, PrimSaid, BlendSaid, SolveSaid, DropSaid;
         public volatile bool ReloadWanted;
-        public int DropSeq = -1;
         /// <summary>The colour format of the pass open now: the screen's, or a model view's.</summary>
         public Format Fmt = ViewFormat;
         /// <summary>Alloy's own GUI program and the two loose terms it reads per flush.</summary>
@@ -211,17 +210,15 @@ internal static unsafe partial class GuiPassVk
     internal static void DropContentPrograms(VkBackend vk, ExtenderLog log, bool fromWorldReload = true)
     {
         GuiVkState s = _s;
-        if (!fromWorldReload && s.DropSeq == AlloyRenderer.FrameSeq && !s.ReloadWanted) return;
-        if (fromWorldReload && s.DropSeq == AlloyRenderer.FrameSeq) { s.ReloadWanted = false; return; }
+        if (!s.ReloadWanted) return;
         s.ReloadWanted = false;
-        s.DropSeq = AlloyRenderer.FrameSeq;
         if (s.Dev != vk) return;
         foreach (GuiContent.VkPair? pair in s.Content.Values)
             pair?.Program.Destroy(vk);
         s.Content.Clear();
 
         int rebuilt = 0, kept = 0;
-        if (s.Prog != null)
+        if (s.Prog != null && !s.Failed)
         {
             var none = new Dictionary<string, uint>(StringComparer.Ordinal);
             int boneStart = s.BoneStart, gamma = s.Gamma;
@@ -313,7 +310,14 @@ internal static unsafe partial class GuiPassVk
         for (int f = 0; f < MeshArena.Formats; f++)
         {
             s.ArenaLayout[f] = vk.CreateVertexLayout(ArenaLayout((MeshArena.Fmt)f));
-            if (s.ArenaLayout[f].IsNull) { Fail($"the Vulkan device refused GUI arena layout {(MeshArena.Fmt)f}", log); return false; }
+            if (s.ArenaLayout[f].IsNull)
+            {
+                Array.Clear(s.ArenaLayout, 0, f);
+                s.Prog?.Destroy(vk); s.Prog = null;
+                s.Solve?.Destroy(vk); s.Solve = null;
+                Fail($"the Vulkan device refused GUI arena layout {(MeshArena.Fmt)f}", log);
+                return false;
+            }
         }
         s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
         s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.None, Wrap.Clamp));
@@ -323,6 +327,13 @@ internal static unsafe partial class GuiPassVk
                                                      ImageUse.Sampled | ImageUse.CopyDst, "vk gui stand-in cube"));
         if (s.Linear.IsNull || s.Nearest.IsNull || s.StandIn.IsNull || s.StandInCube.IsNull)
         {
+            vk.Destroy(s.Linear); s.Linear = default;
+            vk.Destroy(s.Nearest); s.Nearest = default;
+            vk.Destroy(s.StandIn); s.StandIn = default;
+            vk.Destroy(s.StandInCube); s.StandInCube = default;
+            Array.Clear(s.ArenaLayout);
+            s.Prog?.Destroy(vk); s.Prog = null;
+            s.Solve?.Destroy(vk); s.Solve = null;
             Fail("the Vulkan GUI pass's constant resources were refused (logged above)", log);
             return false;
         }
