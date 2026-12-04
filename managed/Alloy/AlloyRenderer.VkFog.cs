@@ -129,6 +129,8 @@ public sealed unsafe partial class AlloyRenderer
         s.Sum = VkDefBuild(vk, FogVolume.ShdSumCs, null, "vk vfog integrate", log);
         if (s.Light == null || s.Sum == null)
         {
+            VkFogDropPrograms(vk);
+            s.Tried = true;
             log.Always("AlloyRenderer: a Vulkan volumetric fog stage was REFUSED (logged above) -- the fog stays the ramp this session");
             return false;
         }

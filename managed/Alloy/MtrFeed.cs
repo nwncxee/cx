@@ -33,8 +33,13 @@ internal static unsafe class MtrFeed
     /// <summary>Name -> the text of a content shader a read material names (<c>customShaderVS</c>/<c>customShaderFS</c>),
     /// null when there is no such file: what <see cref="ContentPrograms.Register"/> tells a stock-shaped pair by.</summary>
     private static readonly Dictionary<string, string?> _shd = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Material name -> normalized (VS, FS) shader pair names recorded when the material was parsed.</summary>
-    private static readonly Dictionary<string, (string Vs, string Fs)> _matShaders = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class MatShaderState
+    {
+        /// <summary>Material name -> normalized (VS, FS) shader pair names recorded when the material was parsed.</summary>
+        public readonly Dictionary<string, (string Vs, string Fs)> ByMat = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static readonly MatShaderState _matShaders = new();
     private static readonly Queue<string> _want = new();
     private static readonly HashSet<string> _queued = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Names <see cref="Cached"/> answered "not read yet": something was built without the material, so its
@@ -240,8 +245,8 @@ internal static unsafe class MtrFeed
         {
             _hint[name] = hint;
             _bytes[name] = data;
-            if (matVs.Length > 0 || matFs.Length > 0) _matShaders[name] = (matVs, matFs);
-            else _matShaders.Remove(name);
+            if (matVs.Length > 0 || matFs.Length > 0) _matShaders.ByMat[name] = (matVs, matFs);
+            else _matShaders.ByMat.Remove(name);
             late = _early.Remove(name) && data != null && !keepUnreadable;
         }
         // A recipe interned before this read took its coverage mode and its declared-water term from a
@@ -310,7 +315,7 @@ internal static unsafe class MtrFeed
     {
         lock (Gate)
         {
-            foreach (string key in _matShaders.Keys)
+            foreach (string key in _matShaders.ByMat.Keys)
                 outMtrs.Add(key);
         }
     }
@@ -338,7 +343,7 @@ internal static unsafe class MtrFeed
             _hint.Clear();
             _bytes.Clear();
             _shd.Clear();
-            _matShaders.Clear();
+            _matShaders.ByMat.Clear();
             _want.Clear();
             _queued.Clear();
             _early.Clear();

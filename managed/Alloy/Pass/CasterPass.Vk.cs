@@ -265,6 +265,8 @@ public sealed unsafe partial class CasterPass
         CasterVkState s = _vk;
         if (s.Dev != vk) return;
         s.Failed = false;
+        // Caster stages are embedded-only (never splice content overrides), so intact pipelines stay live.
+        if (s.Plain != null && s.Mask != null && !s.Cuts.IsNull) return;
         if (log != null && !s.Layouts[0].IsNull)
         {
             VkCastProg? nextPlain = VkCastBuild(vk, CastLayerVs, CastFs, "caster layered depth", log);

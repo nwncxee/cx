@@ -36,7 +36,7 @@ internal static unsafe class Programs
     /// <summary>Delete every program that splices content and clear its failure latch, so each rebuilds
     /// on its next use from the module now loaded. Inside the bracket, which is why the edge only sets the
     /// flag. The fullbright and depth programs splice nothing and stay.</summary>
-    internal static void DropSpliced()
+    internal static void DropSpliced(bool keepWanted = false)
     {
         bool reload = State.ShaderReloadWanted;
         State = new ProgramsState { ShaderReloadWanted = reload };
@@ -46,7 +46,7 @@ internal static unsafe class Programs
         StageResources.DropAll();
         PostStack.DropSpliced();
         SkyStage.DropPrograms();
-        ContentPrograms.DropSpliced();
+        ContentPrograms.DropSpliced(keepWanted);
         _log?.Info("AlloyRenderer: module changed (or alloy.native was edited) -- the spliced programs (lit, content pairs, "
                  + "water, grass, post, sky) and the native stages' images and passes are dropped and rebuild from this "
                  + "module's resource chain");

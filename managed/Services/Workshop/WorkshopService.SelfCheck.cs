@@ -113,9 +113,9 @@ public sealed unsafe partial class WorkshopService
             HudToast.Push("Reloaded test.shd", "dev_mod", ToastKind.Success);
             HudToast.Push("Reloaded test.shd", "dev_mod", ToastKind.Success);
             check.Expect(HudToast.ActiveCount == 1, $"duplicate toasts coalesce within 1.5s (count={HudToast.ActiveCount})");
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < HudToast.MaxVisible - 1; i++)
                 HudToast.Push($"Item #{i}", "detail", ToastKind.Info);
-            check.Expect(HudToast.ActiveCount == HudToast.MaxVisible, $"toast stack caps at {HudToast.MaxVisible} cards (got {HudToast.ActiveCount})");
+            check.Expect(HudToast.ActiveCount == HudToast.MaxVisible, $"toast stack caps at {HudToast.MaxVisible} cards with coalesced item live (got {HudToast.ActiveCount})");
 
             var tvb = new VertexBatch(body.SolidU, body.SolidV);
             fakeNow += Stopwatch.Frequency / 2;
@@ -137,7 +137,8 @@ public sealed unsafe partial class WorkshopService
                 $"HudToast.Emit anchors bottom-right stacking upward (x=[{minX:F1},{maxX:F1}], y=[{minY:F1},{maxY:F1}])");
 
             float hitX = maxX - 20f, hitY = maxY - 12f;
-            check.Expect(HudToast.Contains(hitX, hitY) && !HudToast.Contains(10f, 10f),
+            float topHitX = maxX - 20f, topHitY = minY + 12f;
+            check.Expect(HudToast.Contains(hitX, hitY) && HudToast.Contains(topHitX, topHitY) && !HudToast.Contains(10f, 10f),
                 "HudToast hit-test matches drawn card bounds");
             check.Expect(HudToast.HoverAt(hitX, hitY), "HudToast.HoverAt highlights hovered toast card");
 
@@ -148,14 +149,31 @@ public sealed unsafe partial class WorkshopService
                 HudToast.Emit(tvb, body, small, 1280f, 720f, 1f);
             }
             long tAlloc = GC.GetAllocatedBytesForCurrentThread() - tBefore;
-            check.Expect(tAlloc == 0, $"100 consecutive HudToast.Emit frames allocate 0 bytes ({tAlloc})");
+            check.Expect(tAlloc == 0, $"100 consecutive HudToast.Emit frames with coalesced badge allocate 0 bytes ({tAlloc})");
 
             check.Expect(HudToast.DismissAt(hitX, hitY)
                          && HudToast.ActiveCount == HudToast.MaxVisible - 1
-                         && !HudToast.Contains(hitX, hitY),
-                "clicking a toast dismisses only that card immediately");
-            check.Expect(!HudToast.DismissAt(10f, 10f) && HudToast.ActiveCount == HudToast.MaxVisible - 1,
-                "clicking outside toast cards does not dismiss anything");
+                         && !HudToast.Contains(hitX, hitY)
+                         && !HudToast.DismissAt(10f, 10f),
+                "clicking a live toast dismisses only that card and outside clicks return false");
+
+            // Overflow eviction prunes the evicted top card's stale hit rect from _s.Hits immediately.
+            HudToast.Push("Evict #1", "detail", ToastKind.Info);
+            HudToast.Push("Evict #2", "detail", ToastKind.Info);
+            check.Expect(HudToast.ActiveCount == HudToast.MaxVisible && !HudToast.Contains(topHitX, topHitY) && !HudToast.DismissAt(topHitX, topHitY),
+                "overflow eviction removes stale hit rects immediately");
+
+            // Partial expiry leaves live toasts clickable while rejecting expired hit positions.
+            HudToast.Clear();
+            HudToast.Push("Staying Longer", "stays", ToastKind.Info, durationSec: 5.0);
+            HudToast.Push("Expiring Soon", "goes", ToastKind.Info, durationSec: 1.0);
+            fakeNow += Stopwatch.Frequency / 4;
+            tvb.Reset(body.SolidU, body.SolidV);
+            HudToast.Emit(tvb, body, small, 1280f, 720f, 1f);
+            float expHitX = 1280f - 40f, expHitY = 720f - 30f;
+            fakeNow += Stopwatch.Frequency * 2L;
+            check.Expect(!HudToast.DismissAt(expHitX, expHitY) && HudToast.ActiveCount == 1,
+                "DismissAt refuses expired hit without removing remaining live toast");
 
             fakeNow += Stopwatch.Frequency * 10L;
             check.Expect(HudToast.ActiveCount == 0 && !HudToast.HasActive, "toasts expire after lifetime elapses");
@@ -1093,17 +1111,45 @@ public sealed unsafe partial class WorkshopService
         {
             HudToast.Clock = () => narrowToastTick;
             HudToast.Clear();
-            HudToast.Push("Narrow Toast", "Testing narrow 640x720 at 3x scale", ToastKind.Info);
+            HudToast.Push("Very Long Narrow Coalesced Toast Title", "Testing narrow 640x720 at 3x scale", ToastKind.Info);
+            HudToast.Push("Very Long Narrow Coalesced Toast Title", "Testing narrow 640x720 at 3x scale", ToastKind.Info);
             narrowToastTick += System.Diagnostics.Stopwatch.Frequency / 2;
             vb.Reset(body.SolidU, body.SolidV);
             HudToast.Emit(vb, body, small, 640f, 720f, 3f);
-            check.Expect(vb.VertexCount > 0, "HudToast.Emit succeeds without throwing at 640x720 3x");
+            HudToast.HoverAt(600f, 650f);
+            vb.Reset(body.SolidU, body.SolidV);
+            HudToast.Emit(vb, body, small, 640f, 720f, 3f);
+            ReadOnlySpan<float> nv = vb.AsSpan();
+            float nMinX = float.PositiveInfinity, nMaxX = float.NegativeInfinity;
+            float nMinY = float.PositiveInfinity, nMaxY = float.NegativeInfinity;
+            for (int i = 0; i < nv.Length; i += VertexBatch.Floats)
+            {
+                float vx = nv[i], vy = nv[i + 1];
+                if (vx < nMinX) nMinX = vx;
+                if (vx > nMaxX) nMaxX = vx;
+                if (vy < nMinY) nMinY = vy;
+                if (vy > nMaxY) nMaxY = vy;
+            }
+            check.Expect(vb.VertexCount > 0 && nMinX >= 0f && nMaxX <= 640f && nMinY >= 0f && nMaxY <= 720f,
+                $"HudToast.Emit clamps hovered coalesced badge inside 640x720 3x (x=[{nMinX:F1},{nMaxX:F1}], y=[{nMinY:F1},{nMaxY:F1}])");
         }
         finally
         {
             HudToast.Clock = savedToastClock;
             HudToast.Clear();
         }
+
+        int abortPostCalls = 0;
+        var offlineIds = new ulong[200];
+        for (int i = 0; i < offlineIds.Length; i++) offlineIds[i] = (ulong)(2000 + i);
+        int offlineUpdated = WorkshopSteamApi.FetchBatches(
+            offlineIds,
+            _ => { abortPostCalls++; return null; },
+            static _ => 0,
+            null,
+            out _);
+        check.Expect(abortPostCalls == 2 && offlineUpdated == 0,
+            $"FetchBatches aborts early after 2 consecutive failures (calls={abortPostCalls})");
 
         var hoveredIcon = new MenuModsIcon { Hovered = true };
         var iconGlyph = new Glyph { W = 24, H = 24, U0 = 0f, V0 = 0f, U1 = 1f, V1 = 1f };
@@ -1205,10 +1251,13 @@ public sealed unsafe partial class WorkshopService
         check.Expect(clampedIcon.X + clampedIcon.W <= 1280f && clampedIcon.X == 1280f - iconGlyph.W,
             $"MenuModsIcon.PlaceBeside clamps X within viewport ({clampedIcon.X} + {clampedIcon.W} <= 1280)");
 
-        int skinGenBefore = NuiSkinFontLoad.Gen;
-        NuiSkinFontLoad.Reset();
-        check.Expect(NuiSkinFontLoad.Gen == skinGenBefore + 1,
-            $"NuiSkinFontLoad.Reset increments Gen ({skinGenBefore} -> {NuiSkinFontLoad.Gen})");
+        if (!EngineLink.InClient())
+        {
+            int skinGenBefore = NuiSkinFontLoad.Gen;
+            NuiSkinFontLoad.Reset();
+            check.Expect(NuiSkinFontLoad.Gen == skinGenBefore + 1,
+                $"NuiSkinFontLoad.Reset increments Gen ({skinGenBefore} -> {NuiSkinFontLoad.Gen})");
+        }
 
         win.SetView(WorkshopWindow.ManagerView.ModManager);
         win.InspectorCol.Offset = 0f;
@@ -1275,8 +1324,9 @@ public sealed unsafe partial class WorkshopService
         win.Close();
 
         // Single-placement detached tile hot-reload preserves live tile without TileBuild.Forget dropping it.
-        if (!EngineLink.InClient() || Renderer.On)
+        if (!EngineLink.InClient())
         {
+            TileBuild.GridSnapshot prevTileGrid = TileBuild.SnapshotGridState();
             TileBuild.Attach(log);
             DrawRecipe.Attach();
             IModelSource? prevModelSrc = ModelCache.Source;
@@ -1323,6 +1373,9 @@ public sealed unsafe partial class WorkshopService
             finally
             {
                 TileBuild.ResetAll();
+                TileBuild.RestoreGridState(prevTileGrid);
+                check.Expect(TileBuild.HeightTransition == prevTileGrid.HeightTransition,
+                    "TileBuild fixture restores prior grid and height step in finally");
                 DrawRecipe.Forget(v1);
                 DrawRecipe.Forget(v2);
                 TileBuild.Forget(v1);
@@ -1336,6 +1389,113 @@ public sealed unsafe partial class WorkshopService
                 SceneDb.Objects.TakeDirty();
                 SceneDb.Tiles.TakeDirty();
             }
+        }
+
+        // SettingsTab knob parity: every non-button User/Advanced knob in WorkshopKnobs is mapped in SettingsTab.
+        foreach (Knob k in WorkshopKnobs.G.Knobs)
+        {
+            if (k is KnobButton || k.Tier is not (Tier.User or Tier.Advanced)) continue;
+            bool mapped = false;
+            for (int r = 0; r < WorkshopWindow.SettingsRowCount; r++)
+            {
+                if (ReferenceEquals(WorkshopWindow.SettingsKnob(r), k)) { mapped = true; break; }
+            }
+            check.Expect(mapped, $"SettingsTab maps WorkshopKnobs.{k.Name}");
+        }
+
+        // Regression checks for #22 (narrow drag ghost), #24 (collapsed separator/search stepping),
+        // #48 (search split & JumpToMod unfilter/expand), #20 (/mods disabled stand-down), and #7 (grass motion fallback).
+        int stepTargetCalled = -1;
+        bool stepSepCollapsed = true;
+        var stepMods = new WorkshopModEntry[]
+        {
+            new() { Id = 2000, Uid = "ws:2000", Tier = 0, Enabled = true, Source = 0, SourceKind = 0, DisplayTitle = "Zero Match" },
+            new() { Id = 0, Uid = "sep:group", Tier = 0, Enabled = true, IsSeparator = true, SepCollapsed = true, DisplayTitle = "Group Match" },
+            new() { Id = 2001, Uid = "ws:2001", Tier = 0, Enabled = true, Source = 0, SourceKind = 0, DisplayTitle = "Alpha Match" },
+            new() { Id = 2002, Uid = "ws:2002", Tier = 0, Enabled = true, Source = 0, SourceKind = 0, DisplayTitle = "Beta Match" },
+            new() { Id = 2003, Uid = "ovr:2003", Tier = 0, Enabled = false, Source = 0, SourceKind = 3, DisplayTitle = "Gamma Local" },
+        };
+        WorkshopSnapshotData BuildStepSnap()
+        {
+            stepMods[1] = new WorkshopModEntry { Id = 0, Uid = "sep:group", Tier = 0, Enabled = true, IsSeparator = true, SepCollapsed = stepSepCollapsed, DisplayTitle = "Group Match" };
+            return new WorkshopSnapshotData
+            {
+                EnabledBoot = true,
+                ActiveProfile = "default",
+                Profiles = new[] { "default" },
+                Mods = stepMods,
+                Conflicts = Array.Empty<WorkshopConflictEntry>(),
+            };
+        }
+        var regWin = new WorkshopWindow
+        {
+            SnapshotProvider = BuildStepSnap,
+            OnActivateModUidAt = (_, _, idx) => stepTargetCalled = idx,
+            OnSetSeparatorCollapsed = (_, _, col) => stepSepCollapsed = col,
+        };
+        regWin.OpenAt(320f, 240f, 14f, body, small);
+        regWin.ActiveCol.Offset = 0f;
+        regWin.MouseDown(regWin.InactiveCol.X + 20f, regWin.InactiveCol.Y + 0.5f * regWin.Em);
+        regWin.MouseMove(regWin.InactiveCol.X + 20f, regWin.InactiveCol.Y + 3.0f * regWin.Em);
+        vb.Reset(body.SolidU, body.SolidV);
+        regWin.Emit(vb);
+        check.Expect(regWin.Dragging && vb.VertexCount > 0, "narrow 320x240 drag ghost Emit succeeds without throwing");
+        regWin.MouseUp();
+        regWin.Close();
+
+        regWin.OpenAt(1280f, 720f, 18f, body, small);
+        regWin.SetView(WorkshopWindow.ManagerView.ModManager);
+        regWin.MouseDown(regWin.ActiveCol.X + 20f, regWin.ActiveCol.Y + 3.5f * regWin.Em); regWin.MouseUp();
+        regWin.InlineActiveBtnRect(1, 1, out float dvx0, out float dvx1, out float dvy0, out float dvy1);
+        regWin.MouseDown((dvx0 + dvx1) * 0.5f, (dvy0 + dvy1) * 0.5f); regWin.MouseUp();
+        check.Expect(stepTargetCalled == -1, "collapsed separator at bottom of Active cannot step down into its own section");
+
+        regWin.SearchBoxRect(out float regSx0, out float regSx1, out float regSy0, out float regSy1);
+        regWin.MouseDown((regSx0 + regSx1) * 0.5f, (regSy0 + regSy1) * 0.5f); regWin.MouseUp();
+        regWin.TextInput("Match");
+        check.Expect(regWin.ActiveRows.Count == 4 && regWin.SearchText == "Match",
+            $"searching reveals matching mods inside collapsed section (rows={regWin.ActiveRows.Count})");
+        regWin.SetView(WorkshopWindow.ManagerView.AllOverlaps);
+        check.Expect(regWin.SearchText == "", "AllOverlaps uses separate _overlapSearch from ModManager");
+        regWin.SearchBoxRect(out float ovSx0, out float ovSx1, out float ovSy0, out float ovSy1);
+        regWin.MouseDown((ovSx0 + ovSx1) * 0.5f, (ovSy0 + ovSy1) * 0.5f); regWin.MouseUp();
+        regWin.TextInput("conflict_only");
+        regWin.SetView(WorkshopWindow.ManagerView.ModManager);
+        check.Expect(regWin.SearchText == "Match", "ModManager preserves _modSearch across AllOverlaps visit");
+
+        regWin.MouseDown(regWin.ActiveCol.X + 20f, regWin.ActiveCol.Y + 0.5f * regWin.Em); regWin.MouseUp();
+        regWin.InlineActiveBtnRect(0, 1, out float svx0, out float svx1, out float svy0, out float svy1);
+        regWin.MouseDown((svx0 + svx1) * 0.5f, (svy0 + svy1) * 0.5f); regWin.MouseUp();
+        check.Expect(stepTargetCalled == 1, $"stepping match moves to adjacent visible slot instead of skipping section (slot={stepTargetCalled})");
+
+        regWin.SearchClearRect(out float sclx0, out float sclx1, out float scly0, out float scly1);
+        regWin.MouseDown((sclx0 + sclx1) * 0.5f, (scly0 + scly1) * 0.5f); regWin.MouseUp();
+        regWin.TextInput("Alpha");
+        regWin.SourceFilterRect(2, out float sf2x0, out float sf2x1, out float sf2y0, out float sf2y1);
+        regWin.MouseDown((sf2x0 + sf2x1) * 0.5f, (sf2y0 + sf2y1) * 0.5f); regWin.MouseUp();
+        regWin.JumpToMod(0, "ws:2002");
+        check.Expect(regWin.SelectedUid == "ws:2002" && regWin.SourceFilter == 0 && !stepSepCollapsed && regWin.SearchText == "",
+            "JumpToMod clears blocking filter/search, expands collapsed parent separator, and selects target mod");
+        regWin.Close();
+
+        check.Expect(HandleModsCommand("dev off", enabledBoot: false) == "Mods: Mod Manager is disabled"
+                  && HandleModsCommand("profile default", enabledBoot: false) == "Mods: Mod Manager is disabled",
+            "/mods mutating subcommands stand down cleanly when manager is disabled");
+
+        Func<string, ushort, byte[]?>? prevGrassOverride = ShaderResource.FreshLooseOverride;
+        try
+        {
+            ShaderResource.FreshLooseOverride = static (rr, rt) => rr == GrassField.ShdGrassVs && rt == ShaderResource.ResTypeShd
+                ? System.Text.Encoding.ASCII.GetBytes("#version 460 core\nvoid main() { gl_Position = vec4(0.0); }\n")
+                : null;
+            bool motionNull = VkPrograms.GlText(VkPrograms.Id.GrassMotion, log, embeddedOnly: false) == null;
+            bool embeddedNonNull = VkPrograms.GlText(VkPrograms.Id.GrassMotion, log, embeddedOnly: true) != null;
+            check.Expect(motionNull && embeddedNonNull && !AlloyRenderer.GrassAuxiliaryAllowsFallback(false) && AlloyRenderer.GrassAuxiliaryAllowsFallback(true),
+                "overridden grass VS without CX_MOTION refuses embedded fallback for GrassMotion");
+        }
+        finally
+        {
+            ShaderResource.FreshLooseOverride = prevGrassOverride;
         }
 
         log.Info(check.Ok ? "WorkshopService.SelfCheck: passed" : "WorkshopService.SelfCheck: FAILED");

@@ -28,7 +28,6 @@ internal static class HudToast
 
     private struct ToastSlot
     {
-        public bool Active;
         public long Id;
         public string Title;
         public string Detail;
@@ -37,6 +36,7 @@ internal static class HudToast
         public long CreatedAt;
         public long LastPushedAt;
         public long ExpiresAt;
+        public long DurationTicks;
         public int Count;
         public float DisplayY;
         public bool HasDisplayY;
@@ -114,8 +114,8 @@ internal static class HudToast
         long now = Clock();
         long freq = Stopwatch.Frequency;
         long coalesceTicks = (long)(CoalesceSec * freq);
-        long durationTicks = (long)(sec * freq);
-        long expiresAt = now + Math.Max(durationTicks, 1L);
+        long durationTicks = Math.Max((long)(sec * freq), 1L);
+        long expiresAt = now + durationTicks;
 
         lock (_s.Gate)
         {
@@ -132,6 +132,7 @@ internal static class HudToast
                     slot.Count++;
                     slot.CountBadge = "x" + slot.Count.ToString();
                     slot.LastPushedAt = now;
+                    slot.DurationTicks = durationTicks;
                     slot.ExpiresAt = expiresAt;
                     _s.HasActive = true;
                     return;
@@ -142,12 +143,13 @@ internal static class HudToast
             {
                 for (int i = 1; i < MaxVisible; i++)
                     _s.Slots[i - 1] = _s.Slots[i];
+                _s.Slots[MaxVisible - 1] = default;
                 _s.Count = MaxVisible - 1;
+                PruneHitsLocked();
             }
 
             _s.Slots[_s.Count++] = new ToastSlot
             {
-                Active = true,
                 Id = ++_s.NextId,
                 Title = title,
                 Detail = cleanDetail,
@@ -156,6 +158,7 @@ internal static class HudToast
                 CreatedAt = now,
                 LastPushedAt = now,
                 ExpiresAt = expiresAt,
+                DurationTicks = durationTicks,
                 Count = 1,
             };
             _s.HasActive = true;
@@ -165,14 +168,20 @@ internal static class HudToast
     internal static bool Contains(float mx, float my)
     {
         if (!_s.HasActive) return false;
+        long now = Clock();
         lock (_s.Gate)
+        {
+            PruneExpiredLocked(now);
             return HitIndexLocked(mx, my) >= 0;
+        }
     }
 
     internal static bool HoverAt(float mx, float my)
     {
+        long now = Clock();
         lock (_s.Gate)
         {
+            PruneExpiredLocked(now);
             if (!_s.HasActive)
             {
                 _s.HoverId = 0;
@@ -188,13 +197,16 @@ internal static class HudToast
     internal static bool DismissAt(float mx, float my)
     {
         if (!_s.HasActive) return false;
+        long now = Clock();
         lock (_s.Gate)
         {
+            PruneExpiredLocked(now);
             int hit = HitIndexLocked(mx, my);
             if (hit < 0) return false;
             long id = _s.Hits[hit].Id;
 
             int write = 0;
+            bool removed = false;
             for (int i = 0; i < _s.Count; i++)
             {
                 if (_s.Slots[i].Id != id)
@@ -202,18 +214,17 @@ internal static class HudToast
                     if (write != i) _s.Slots[write] = _s.Slots[i];
                     write++;
                 }
+                else
+                {
+                    removed = true;
+                }
             }
             for (int i = write; i < _s.Count; i++) _s.Slots[i] = default;
             _s.Count = write;
             _s.HasActive = write > 0;
 
-            for (int i = hit + 1; i < _s.HitCount; i++)
-                _s.Hits[i - 1] = _s.Hits[i];
-            if (_s.HitCount > 0)
-                _s.Hits[--_s.HitCount] = default;
-
-            if (_s.HoverId == id) _s.HoverId = 0;
-            return true;
+            PruneHitsLocked();
+            return removed;
         }
     }
 
@@ -230,8 +241,9 @@ internal static class HudToast
 
     private static void PruneExpiredLocked(long now)
     {
+        int prev = _s.Count;
         int write = 0;
-        for (int i = 0; i < _s.Count; i++)
+        for (int i = 0; i < prev; i++)
         {
             if (_s.Slots[i].ExpiresAt > now)
             {
@@ -239,14 +251,43 @@ internal static class HudToast
                 write++;
             }
         }
-        for (int i = write; i < _s.Count; i++) _s.Slots[i] = default;
+        for (int i = write; i < prev; i++) _s.Slots[i] = default;
         _s.Count = write;
         _s.HasActive = write > 0;
-        if (write == 0)
+        if (write != prev) PruneHitsLocked();
+    }
+
+    private static void PruneHitsLocked()
+    {
+        if (_s.Count == 0)
         {
+            for (int i = 0; i < _s.HitCount; i++) _s.Hits[i] = default;
             _s.HitCount = 0;
             _s.HoverId = 0;
+            return;
         }
+
+        int write = 0;
+        for (int i = 0; i < _s.HitCount; i++)
+        {
+            long id = _s.Hits[i].Id;
+            if (HasLiveSlotLocked(id))
+            {
+                if (write != i) _s.Hits[write] = _s.Hits[i];
+                write++;
+            }
+        }
+        for (int i = write; i < _s.HitCount; i++) _s.Hits[i] = default;
+        _s.HitCount = write;
+        if (_s.HoverId != 0 && !HasLiveSlotLocked(_s.HoverId))
+            _s.HoverId = 0;
+    }
+
+    private static bool HasLiveSlotLocked(long id)
+    {
+        for (int i = 0; i < _s.Count; i++)
+            if (_s.Slots[i].Id == id) return true;
+        return false;
     }
 
     /// <summary>Emit visible toast cards into <paramref name="b"/> at bottom-right of <paramref name="vpW"/>x<paramref name="vpH"/>, stacking upward. Zero allocations.</summary>
@@ -338,7 +379,7 @@ internal static class HudToast
             ref readonly ToastSlot slot = ref _s.RenderCopy[i];
             double ageSec = Math.Max(0.0, (now - slot.CreatedAt) / (double)freq);
             double remainSec = Math.Max(0.0, (slot.ExpiresAt - now) / (double)freq);
-            double totalSec = Math.Max(0.1, (slot.ExpiresAt - slot.CreatedAt) / (double)freq);
+            double totalSec = Math.Max(0.1, slot.DurationTicks / (double)freq);
 
             float slideT = SlideInSec > 0f ? Math.Clamp((float)(ageSec / SlideInSec), 0f, 1f) : 1f;
             float inv = 1f - slideT;
@@ -376,9 +417,9 @@ internal static class HudToast
             if (hovered)
             {
                 float closeW = UiText.Measure(small, "×");
-                float cx = textRight - closeW;
+                float cx = MathF.Max(textLeft, textRight - closeW);
                 UiText.Draw(b, small, "×", cx, y0 + padY + small.Ascent, PanelChrome.Hi, textRight, alpha);
-                titleClip = cx - 0.35f * em;
+                titleClip = MathF.Max(textLeft, cx - 0.35f * em);
             }
 
             if (slot.Count > 1 && !string.IsNullOrEmpty(slot.CountBadge))
@@ -386,17 +427,21 @@ internal static class HudToast
                 float badgePad = 0.35f * em;
                 float bw = UiText.Measure(small, slot.CountBadge) + badgePad * 2f;
                 float bx1 = titleClip;
-                float bx0 = bx1 - bw;
-                float by0 = y0 + padY;
-                float by1 = by0 + smallLh + 0.14f * em;
-                PanelChrome.Fill(b, bx0, by0, bx1, by1, PanelChrome.CatBg, 0.95f * alpha);
-                PanelChrome.Outline(b, bx0, by0, bx1, by1, accentRgb, 0.9f * alpha);
-                UiText.Draw(b, small, slot.CountBadge, bx0 + badgePad, by0 + 0.06f * em + small.Ascent, PanelChrome.Hi, bx1, alpha);
-                titleClip = bx0 - 0.35f * em;
+                float bx0 = MathF.Max(textLeft, bx1 - bw);
+                if (bx1 - bx0 > badgePad * 2f)
+                {
+                    float by0 = y0 + padY;
+                    float by1 = by0 + smallLh + 0.14f * em;
+                    PanelChrome.Fill(b, bx0, by0, bx1, by1, PanelChrome.CatBg, 0.95f * alpha);
+                    PanelChrome.Outline(b, bx0, by0, bx1, by1, accentRgb, 0.9f * alpha);
+                    UiText.Draw(b, small, slot.CountBadge, bx0 + badgePad, by0 + 0.06f * em + small.Ascent, PanelChrome.Hi, bx1, alpha);
+                    titleClip = MathF.Max(textLeft, bx0 - 0.35f * em);
+                }
             }
 
             float titleBase = y0 + padY + body.Ascent;
-            UiText.Draw(b, body, slot.Title, textLeft, titleBase, PanelChrome.Hi, titleClip, alpha);
+            if (titleClip > textLeft + 1f)
+                UiText.Draw(b, body, slot.Title, textLeft, titleBase, PanelChrome.Hi, titleClip, alpha);
 
             if (hasDetail)
             {

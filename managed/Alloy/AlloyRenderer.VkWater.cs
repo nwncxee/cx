@@ -131,6 +131,7 @@ public sealed unsafe partial class AlloyRenderer
             s.Prog = VkBuild(vk, VkPrograms.Id.Water, log);
             if (s.Prog == null || s.Snap.IsNull || s.Noise.IsNull)
             {
+                VkWaterDropPrograms(vk);
                 s.Failed = true;
                 log.Always("AlloyRenderer: the Vulkan water stage did not build (logged above) -- the water class is "
                          + "NOT DRAWN this session, as it was before the stage ported");

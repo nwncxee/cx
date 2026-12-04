@@ -425,23 +425,39 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried[k]) return s.Prog[k] != null;
         s.Tried[k] = true;
-        (string vs, string fs) = k == VkSplashProg ? Weather.VkSplashTexts(log) : Weather.VkTexts(k == 1, log);
         string label = VkWxLabel(k);
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, label, true, log);
-        if (p != null)
+        (string vs, string fs) = k == VkSplashProg ? Weather.VkSplashTexts(log) : Weather.VkTexts(k == 1, log);
+        VkProg? p = BuildWxProg(vk, s, k, vs, fs, label, log);
+        if (p == null)
         {
-            VkWxState w = s;
-            if (k == VkSplashProg) LooseBlock.Resolve(p.Names, () => w.Sp = Weather.VkSplashLocs());
-            else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
-            PipelineDesc d = VkWxPipeDesc(p, $"vk {label}", true);
-            s.Pipe[k] = vk.CreatePipeline(in d);
-            if (s.Pipe[k].IsNull) { VkProgFree(vk, p); p = null; }
+            (string ev, string ef) = k == VkSplashProg
+                ? Weather.VkSplashTexts(log, embeddedOnly: true)
+                : Weather.VkTexts(k == 1, log, embeddedOnly: true);
+            if (ev != vs || ef != fs)
+            {
+                log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
+                NotePassShaderFallback(label);
+                p = BuildWxProg(vk, s, k, ev, ef, label, log);
+            }
         }
         s.Prog[k] = p;
         if (p == null)
             log.Always(k == VkSplashProg ? "AlloyRenderer: the Vulkan splash program was REFUSED (logged above) -- no rain impacts on Vulkan this session"
                                          : "AlloyRenderer: the Vulkan weather program was REFUSED (logged above) -- nothing falls on Vulkan this session");
         return p != null;
+    }
+
+    private static VkProg? BuildWxProg(VkBackend vk, VkWxState s, int k, string vs, string fs, string label, ExtenderLog log)
+    {
+        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
+        VkProg? p = VkBuild(vk, t, label, true, log);
+        if (p == null) return null;
+        VkWxState w = s;
+        if (k == VkSplashProg) LooseBlock.Resolve(p.Names, () => w.Sp = Weather.VkSplashLocs());
+        else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
+        PipelineDesc d = VkWxPipeDesc(p, $"vk {label}", true);
+        s.Pipe[k] = vk.CreatePipeline(in d);
+        if (s.Pipe[k].IsNull) { VkProgFree(vk, p); return null; }
+        return p;
     }
 }

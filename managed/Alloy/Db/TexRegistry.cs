@@ -346,10 +346,10 @@ internal static unsafe partial class TexRegistry
     /// The normal upload queue resolves the original request again, with its original format rules.</summary>
     private static void ApplyResets()
     {
-        if (_resetNames.Count == 0) return;
         bool reloaded = false;
         lock (_lock)
         {
+            if (_resetNames.Count == 0) return;
             int high = cxrs_tex_high(_tbl);
             for (int i = 1; i < high; i++)
             {

@@ -28,6 +28,7 @@ namespace CX.Services.Workshop;
 public sealed unsafe partial class WorkshopService : IExtenderService
 {
     private const string FaceOwner = "workshop";
+    private const string ToastFaceOwner = "workshop-toast";
     private const int MaxHotReloadChunks = 64;
     private const int RefreshAllEngineTexThreshold = 256;
 
@@ -53,10 +54,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         public volatile bool PendingApply;
         public bool AutoFetchStarted;
         public volatile bool OpenWanted;
-        public float FacePx, SmallPx, IconFacePx;
+        public float FacePx, SmallPx, IconFacePx, ToastBodyPx, ToastSmallPx;
         public int Epoch = -1, IconEpoch = -1, ToastEpoch = -1;
         public GlyphAtlas? BodyFace, SmallFace, IconFace, ToastBodyFace, ToastSmallFace;
         public long IconLastTick;
+        public int IconPressedBtn;
         public int ToastPressedBtn;
         public int LastShaderReloadGen;
         public bool WasInModule, WasAtMenu;
@@ -293,7 +295,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         _s.ToastWin = NewToastWindow();
         AlloyRenderer.OnPassShaderFallback = static pass =>
         {
-            if (WorkshopKnobs.DevReloadToast.V)
+            if (WorkshopKnobs.Enabled.Boot && WorkshopKnobs.DevReloadToast.V)
                 HudToast.Push("Shader Fallback", $"{pass} fell back to embedded shader — check cx.log", ToastKind.Warn, 6.0);
         };
         KnobPanelService.SetOpenHooks(
@@ -304,13 +306,19 @@ public sealed unsafe partial class WorkshopService : IExtenderService
                 _s.ModsIconTip.Cut();
                 Close();
             },
-            afterOpen: null);
+            afterOpen: static () =>
+            {
+                if (_s.ToastWin != null) UiHost.BringToFront(_s.ToastWin);
+            });
         FrameRegistry.Global.Register(FramePhase.Start, 5, PollHotReloadOnMain, "Workshop.hotReload", log);
         if (EngineLink.InClient())
             EnsureWatchThreadState();
     }
 
     private static string? HandleModsCommand(string args)
+        => HandleModsCommand(args, WorkshopKnobs.Enabled.Boot);
+
+    internal static string? HandleModsCommand(string args, bool enabledBoot)
     {
         if (string.IsNullOrEmpty(args))
         {
@@ -319,6 +327,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         }
         if (args == "dev" || args == "dev toggle")
         {
+            if (!enabledBoot) return "Mods: Mod Manager is disabled";
             bool next = !GetSnapshot().DevMasterOff;
             if (RustHost.WorkshopSetDevMasterOff(next))
                 MarkSnapshotDirty();
@@ -326,24 +335,28 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         }
         if (args == "dev off")
         {
+            if (!enabledBoot) return "Mods: Mod Manager is disabled";
             if (RustHost.WorkshopSetDevMasterOff(true))
                 MarkSnapshotDirty();
             return "Mods: ALL DEV OFF";
         }
         if (args == "dev on")
         {
+            if (!enabledBoot) return "Mods: Mod Manager is disabled";
             if (RustHost.WorkshopSetDevMasterOff(false))
                 MarkSnapshotDirty();
             return "Mods: Dev packages re-enabled";
         }
         if (args == "reload" || args == "dev reload")
         {
+            if (!enabledBoot) return "Mods: Mod Manager is disabled";
             byte rc = RustHost.WorkshopForceDevReload();
             MarkSnapshotDirty();
             return rc == 1 ? "Mods: Dev packages reloaded live" : "Mods: Mod Manager is disabled";
         }
         if (args == "refresh")
         {
+            if (!enabledBoot) return "Mods: Mod Manager is disabled";
             return RefreshNowCore() == 0 ? "Mods: Mod Manager is disabled" : "Mods: refresh requested";
         }
         if (args.StartsWith("profile ", StringComparison.Ordinal))
@@ -351,6 +364,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             string target = args.Substring(8).Trim();
             if (target.Length == 0)
                 return "Usage: /mods profile <name>";
+            if (!enabledBoot) return "Mods: Mod Manager is disabled";
             foreach (string prof in GetSnapshot().Profiles)
             {
                 if (string.Equals(prof, target, StringComparison.OrdinalIgnoreCase))
@@ -398,6 +412,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
 
     private static void WatchLoop()
     {
+        bool faulted = false;
         try
         {
             while (!_s.StopWatch && WorkshopKnobs.Enabled.Boot && WorkshopKnobs.DevWatch.V)
@@ -409,11 +424,16 @@ public sealed unsafe partial class WorkshopService : IExtenderService
                 }
                 catch (Exception ex)
                 {
-                    _s.Log?.Info($"WorkshopService: dev watchdog error: {ex.Message}");
+                    try { _s.Log?.Info($"WorkshopService: dev watchdog error: {ex.Message}"); } catch { }
                 }
                 if (rc == 2 && !_s.StopWatch && WorkshopKnobs.DevWatch.V)
                     BlockingWait.Sleep(250, "dev mod hot-reload fallback");
             }
+        }
+        catch (Exception ex)
+        {
+            faulted = true;
+            try { _s.Log?.Info($"WorkshopService: dev watch loop faulted: {ex.Message}"); } catch { }
         }
         finally
         {
@@ -421,16 +441,24 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             {
                 if (ReferenceEquals(_s.WatchThread, Thread.CurrentThread))
                     _s.WatchThread = null;
-                if (!_s.StopWatch && EngineLink.InClient() && WorkshopKnobs.Enabled.Boot && WorkshopKnobs.DevWatch.V
+                if (!faulted && !_s.StopWatch && EngineLink.InClient() && WorkshopKnobs.Enabled.Boot && WorkshopKnobs.DevWatch.V
                     && _s.WatchThread == null)
                 {
-                    var t = new Thread(WatchLoop)
+                    try
                     {
-                        IsBackground = true,
-                        Name = "cx-mod-watch",
-                    };
-                    _s.WatchThread = t;
-                    t.Start();
+                        var t = new Thread(WatchLoop)
+                        {
+                            IsBackground = true,
+                            Name = "cx-mod-watch",
+                        };
+                        _s.WatchThread = t;
+                        t.Start();
+                    }
+                    catch (Exception ex)
+                    {
+                        _s.WatchThread = null;
+                        try { _s.Log?.Info($"WorkshopService: dev watch respawn failed: {ex.Message}"); } catch { }
+                    }
                 }
             }
         }
@@ -449,8 +477,15 @@ public sealed unsafe partial class WorkshopService : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnReload()
     {
-        ResLocate.ClearPaths();
-        MarkSnapshotDirty();
+        try
+        {
+            ResLocate.ClearPaths();
+            MarkSnapshotDirty();
+        }
+        catch (Exception ex)
+        {
+            try { _s.Log?.Info($"WorkshopService: OnReload failed: {ex.Message}"); } catch { }
+        }
     }
 
     private static void MarkSnapshotDirty() => Interlocked.Increment(ref _s.SnapshotWantedGen);
@@ -575,6 +610,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         OnMouseButton = OnModsIconButton,
         OnMouseMotion = OnModsIconMotion,
         HitTestOverride = static (px, py) => ModsIconInteractive() && _s.ModsIcon.Contains(px, py),
+        PopupOpen = static () => _s.ModsIconTip.Alpha > 0f,
     };
 
     private static Window NewToastWindow() => new(0, 0, 0, 0)
@@ -592,21 +628,22 @@ public sealed unsafe partial class WorkshopService : IExtenderService
     {
         if (!down)
         {
+            if (_s.IconPressedBtn == 0 || button != _s.IconPressedBtn) return false;
+            _s.IconPressedBtn = 0;
             bool openOrWanted;
             lock (_s.UiGate) openOrWanted = _s.Win.Open || _s.OpenWanted;
             if (button == 1 && GameGate.OptionsOpen && openOrWanted && UiHostService.GearVisible && _s.ModsIcon.Contains(x, y))
-            {
                 UiHostService.ResumeFromOptions();
-                return true;
-            }
+            return true;
+        }
+        if (!ModsIconInteractive() || !_s.ModsIcon.Contains(x, y))
+        {
+            _s.IconPressedBtn = 0;
             return false;
         }
-        if (!ModsIconInteractive() || !_s.ModsIcon.Contains(x, y)) return false;
+        _s.IconPressedBtn = button;
         if (button == 1)
-        {
-            if (KnobPanelService.IsOpen) KnobPanelService.Close();
             OpenManager();
-        }
         return true;
     }
 
@@ -697,18 +734,24 @@ public sealed unsafe partial class WorkshopService : IExtenderService
     {
         if (!HudToast.HasActive) return;
         if (_s.Log == null || !(NullGl.Active || Gl.Init(_s.Log)) || !TextRig.Ready) return;
-        if (_s.ToastEpoch != TextRig.AtlasEpoch)
-        {
-            GlyphAtlas? fallback = TextRig.Atlas;
-            _s.ToastBodyFace = (_s.FacePx > 0f ? TextRig.BakedFace(_s.FacePx) : null) ?? fallback;
-            _s.ToastSmallFace = (_s.SmallPx > 0f ? TextRig.BakedFace(_s.SmallPx) : null) ?? _s.ToastBodyFace;
-            _s.ToastEpoch = TextRig.AtlasEpoch;
-        }
-        GlyphAtlas? body = _s.ToastBodyFace ?? _s.BodyFace ?? TextRig.Atlas;
-        if (body == null) return;
-        GlyphAtlas small = _s.ToastSmallFace ?? _s.SmallFace ?? body;
         int vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280;
         int vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720;
+        _s.Win.FitFacePx(vw, vh, Metrics.GameUiScale, out float wantBody, out float wantSmall);
+        if (wantBody != _s.ToastBodyPx || wantSmall != _s.ToastSmallPx || _s.ToastEpoch != TextRig.AtlasEpoch)
+        {
+            if (_s.ToastBodyPx > 0f && _s.ToastBodyPx != wantBody && _s.ToastBodyPx != wantSmall)
+                TextRig.ReleaseFace(_s.ToastBodyPx, ToastFaceOwner);
+            if (_s.ToastSmallPx > 0f && _s.ToastSmallPx != _s.ToastBodyPx && _s.ToastSmallPx != wantBody && _s.ToastSmallPx != wantSmall)
+                TextRig.ReleaseFace(_s.ToastSmallPx, ToastFaceOwner);
+            _s.ToastBodyPx = wantBody;
+            _s.ToastSmallPx = wantSmall;
+            _s.ToastBodyFace = TextRig.Face(wantBody, ToastFaceOwner) ?? TextRig.Atlas;
+            _s.ToastSmallFace = TextRig.Face(wantSmall, ToastFaceOwner) ?? _s.ToastBodyFace;
+            _s.ToastEpoch = TextRig.AtlasEpoch;
+        }
+        GlyphAtlas? body = _s.ToastBodyFace ?? TextRig.Atlas;
+        if (body == null) return;
+        GlyphAtlas small = _s.ToastSmallFace ?? body;
         VertexBatch b = _s.ToastBatch ??= new VertexBatch(body.SolidU, body.SolidV);
         b.Reset(body.SolidU, body.SolidV);
         HudToast.Emit(b, body, small, vw, vh, Metrics.GameUiScale);
@@ -735,18 +778,24 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             else
                 _s.Win.Relayout();
             SyncRect(w);
+            SyncKeyboardLocked(w);
         }
         UiHost.BringToFront(w);
-        SyncKeyboard(w);
+        if (_s.ToastWin != null) UiHost.BringToFront(_s.ToastWin);
     }
 
     private static void Close()
     {
-        lock (_s.UiGate) _s.Win.Close();
         Window? w = _s.HostWin;
-        if (w == null) return;
-        w.SuppressChords = false;
-        if (w.WantsKeyboard) UiHost.RequestKeyboard(w, false);
+        lock (_s.UiGate)
+        {
+            _s.Win.Close();
+            if (w != null)
+            {
+                w.SuppressChords = false;
+                if (w.WantsKeyboard) UiHost.RequestKeyboard(w, false);
+            }
+        }
     }
 
     private static void RequestFaces(float vpW, float vpH)
@@ -772,11 +821,9 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         w.H = _s.Win.H;
     }
 
-    private static void SyncKeyboard(Window? w)
+    private static void SyncKeyboardLocked(Window? w)
     {
-        bool open;
-        lock (_s.UiGate) open = _s.Win.Open;
-        if (w == null || !open) return;
+        if (w == null || !_s.Win.Open) return;
         w.SuppressChords = true;
         if (!w.WantsKeyboard) UiHost.RequestKeyboard(w, true);
     }
@@ -811,22 +858,26 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         }
         Refit();
         bool stillOpen;
-        bool textEditing;
+        bool textEditing = false;
         lock (_s.UiGate)
         {
             if (!_s.Win.Open || !Visible) return false;
             if (!_s.Win.MouseDown(x, y, UiHost.Clicks)) return false;
             stillOpen = _s.Win.Open;
-            textEditing = _s.Win.TextEditing;
-            if (stillOpen) SyncRect(w);
+            if (stillOpen)
+            {
+                textEditing = _s.Win.TextEditing;
+                SyncRect(w);
+                SyncKeyboardLocked(w);
+            }
+            else
+            {
+                w.SuppressChords = false;
+                if (w.WantsKeyboard) UiHost.RequestKeyboard(w, false);
+            }
         }
-        if (!stillOpen) Close();
-        else
-        {
-            SyncKeyboard(w);
-            if (textEditing && EngineFn.SdlStartTextInput != null)
-                EngineFn.SdlStartTextInput();
-        }
+        if (stillOpen && textEditing && EngineFn.SdlStartTextInput != null)
+            EngineFn.SdlStartTextInput();
         return true;
     }
 
@@ -843,16 +894,22 @@ public sealed unsafe partial class WorkshopService : IExtenderService
 
     private static bool OnKey(Window w, uint sdlKey, int sdlMods)
     {
-        bool keepOpen;
-        bool textEditing;
+        bool textEditing = false;
         lock (_s.UiGate)
         {
-            if (!_s.Win.Open || !Visible) return false;
-            keepOpen = _s.Win.KeyDown(sdlKey, sdlMods);
-            textEditing = _s.Win.TextEditing;
+            if (!_s.Win.Open) return false;
+            if (_s.Win.KeyDown(sdlKey, sdlMods))
+            {
+                textEditing = _s.Win.TextEditing;
+            }
+            else
+            {
+                _s.Win.Close();
+                w.SuppressChords = false;
+                if (w.WantsKeyboard) UiHost.RequestKeyboard(w, false);
+            }
         }
-        if (!keepOpen) Close();
-        else if (textEditing && EngineFn.SdlStartTextInput != null)
+        if (textEditing && EngineFn.SdlStartTextInput != null)
             EngineFn.SdlStartTextInput();
         return true;
     }
@@ -885,6 +942,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         bool winOpen;
         lock (_s.UiGate) winOpen = _s.Win.Open;
         if (winOpen && Visible) Refit();
+        if (!WorkshopKnobs.Enabled.Boot) return;
 
         if ((_s.EngineTexRefreshAllPending || _s.PendingEngineTex.Count > 0) && !TexStream.InTransition)
         {
@@ -903,7 +961,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             }
         }
 
-        (int shdGen, int rebuilt, int kept) = AlloyRenderer.ShaderReloadOutcome();
+        (int shdGen, int rebuilt, int kept, int fallbacks) = AlloyRenderer.ShaderReloadOutcome();
         if (shdGen != _s.LastShaderReloadGen)
         {
             _s.LastShaderReloadGen = shdGen;
@@ -911,6 +969,8 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             {
                 if (kept > 0)
                     HudToast.Push("Shader Compile Error", $"{rebuilt} rebuilt, {kept} kept previous — check cx.log", ToastKind.Error, 6.0);
+                else if (fallbacks > 0)
+                    HudToast.Push("Shaders Reloaded With Fallbacks", $"{rebuilt} rebuilt ({fallbacks} embedded fallback) — check cx.log", ToastKind.Warn, 6.0);
                 else
                     HudToast.Push("Shaders Hot-Reloaded", $"{rebuilt} pipeline(s) rebuilt live", ToastKind.Success);
             }
@@ -1049,12 +1109,6 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             else if (EngineFn.AurTextureRefreshAll != null)
             {
                 _s.EngineTexRefreshAllPending = true;
-                if (!TexStream.InTransition)
-                {
-                    foreach (string uiTex in NativeChrome.Resrefs)
-                        if (fullRefresh || anyArchive || _s.ReloadTex.Contains(uiTex))
-                            TexStream.ResetEngineTexture(uiTex);
-                }
             }
             else
             {
@@ -1089,7 +1143,10 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         {
             if (_s.ReloadMtr.Count > 0 || _s.ReloadTex.Count > 0 || fullRefresh || anyArchive)
             {
-                TexLoad.InvalidateLoose();
+                if (fullRefresh || anyArchive)
+                    TexLoad.InvalidateAll();
+                else
+                    TexLoad.InvalidateLoose();
                 TexRegistry.FlushResets();
                 GrassField.Rebake();
                 EnvProbe.Revoke();
@@ -1122,19 +1179,34 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         if (WorkshopKnobs.DevReloadToast.V)
         {
             HotReloadItem first = _s.ReloadBatch[0];
-            string suffix = need2da && GameGate.InModule ? " [2DA applies on next module load]" : "";
-            ToastKind kind = need2da && GameGate.InModule ? ToastKind.Warn : ToastKind.Success;
+            bool hasAlloyOnly = _s.ReloadShd.Count > 0 || _s.ReloadMtr.Count > 0 || _s.ReloadMdl.Count > 0;
+            bool vanillaBlocked = !alloyOn && hasAlloyOnly
+                               && _s.ReloadTex.Count == 0 && !needFont && !need2da && !fullRefresh && !anyArchive;
+            bool vanillaMixed = !alloyOn && hasAlloyOnly && !vanillaBlocked;
+            bool blocked2da = need2da && GameGate.InModule;
+            string suffix = blocked2da ? " [2DA applies on next module load]" : "";
+            if (vanillaBlocked)
+                suffix += " [Alloy off — restart or enable Alloy]";
+            else if (vanillaMixed)
+                suffix += " [shd/mtr/mdl need Alloy]";
+            ToastKind kind = blocked2da || vanillaBlocked || vanillaMixed ? ToastKind.Warn : ToastKind.Success;
             if (fullRefresh && _s.ReloadBatch.Count == 1)
             {
                 string detail = alloyOn
                     ? $"Refreshed shaders, materials & textures ({modelsSwapped} model(s)){suffix}"
                     : $"Refreshed engine resources & textures (Vanilla){suffix}";
-                HudToast.Push("Dev Assets Reloaded", detail, kind);
+                HudToast.Push("Dev Assets Reloaded", detail, blocked2da ? ToastKind.Warn : ToastKind.Success);
             }
             else if (_s.ReloadBatch.Count == 1)
-                HudToast.Push($"Reloaded {first.ResRef}.{first.Ext}", $"{first.PackageName}{suffix}", kind);
+                HudToast.Push(
+                    vanillaBlocked ? $"Alloy Required: {first.ResRef}.{first.Ext}" : $"Reloaded {first.ResRef}.{first.Ext}",
+                    $"{first.PackageName}{suffix}",
+                    kind);
             else
-                HudToast.Push($"Reloaded {_s.ReloadBatch.Count} Asset(s)", $"{first.ResRef}.{first.Ext} ({first.PackageName}) +{_s.ReloadBatch.Count - 1} more{suffix}", kind);
+                HudToast.Push(
+                    vanillaBlocked ? $"Alloy Required ({_s.ReloadBatch.Count} Asset(s))" : $"Reloaded {_s.ReloadBatch.Count} Asset(s)",
+                    $"{first.ResRef}.{first.Ext} ({first.PackageName}) +{_s.ReloadBatch.Count - 1} more{suffix}",
+                    kind);
         }
     }
 

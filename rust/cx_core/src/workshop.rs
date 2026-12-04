@@ -407,16 +407,32 @@ pub struct WorkshopRootCandidate {
 /// Normalize path separators (`\` on Windows, `/` on POSIX), resolve `.` and `..`,
 /// and strip trailing separators except filesystem roots (`/` or `C:\`).
 pub fn normalize_path(raw: &str, is_windows: bool) -> String {
-    let trimmed = raw.trim();
+    let mut trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
     }
     let sep = if is_windows { '\\' } else { '/' };
-    let b = trimmed.as_bytes();
     let mut prefix = String::new();
     let mut rest_start = 0usize;
     let mut rooted = false;
 
+    if is_windows {
+        if let Some(rest) = trimmed.strip_prefix("\\\\?\\").or_else(|| trimmed.strip_prefix("//?/"))
+        {
+            if let Some(unc_rest) = rest.get(..4).filter(|s| s.eq_ignore_ascii_case("unc\\") || s.eq_ignore_ascii_case("unc/")).map(|_| &rest[4..]) {
+                let mut unc_buf = String::with_capacity(2 + unc_rest.len());
+                unc_buf.push_str("\\\\");
+                unc_buf.push_str(unc_rest);
+                return normalize_path(&unc_buf, true);
+            }
+            let rb = rest.as_bytes();
+            if rb.len() >= 2 && rb[0].is_ascii_alphabetic() && rb[1] == b':' {
+                trimmed = rest;
+            }
+        }
+    }
+
+    let b = trimmed.as_bytes();
     if is_windows {
         // Drive prefix e.g. C:\ or C:
         if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
@@ -1435,18 +1451,29 @@ pub fn slugify_folder_name(raw: &str) -> String {
             ':' | '=' | '/' | '\\' | '\r' | '\n' | '\t' | ',' | ';' | '|' | '[' | ']' | '#'
         ) {
             out.push('_');
-        } else if low.is_ascii_control() {
+        } else if low.is_control() {
             continue;
         } else {
             out.push(low);
         }
     }
-    let trimmed = out.trim_matches('_');
+    let trimmed = out.trim_matches(|c: char| c == '_' || c.is_whitespace());
     if trimmed.is_empty() {
         String::from("mod")
     } else {
         trimmed.to_string()
     }
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut n = max_bytes;
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    &s[..n]
 }
 
 fn sanitize_alias_stem(raw: &str) -> String {
@@ -2305,7 +2332,7 @@ impl Default for ModManagerConfig {
 pub fn normalize_profile_name(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.trim().chars() {
-        if ch.is_ascii_control() || matches!(ch, '[' | ']' | '=' | ';' | '\r' | '\n' | '\t' | ',') {
+        if ch.is_control() || matches!(ch, '[' | ']' | '=' | ';' | '\r' | '\n' | '\t' | ',') {
             out.push('_');
         } else {
             out.push(ch);
@@ -2431,6 +2458,38 @@ fn format_file_pin_raw(key: &FilePinKey, target: &str) -> String {
     )
 }
 
+fn parse_cfg_link_path(raw: &str) -> Option<(String, bool)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let b = trimmed.as_bytes();
+    let looks_win = (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+        || trimmed.starts_with("\\\\")
+        || trimmed.starts_with("\\\\?\\")
+        || trimmed.starts_with("//?/");
+    let norm = normalize_path(trimmed, looks_win);
+    if norm.is_empty() {
+        return None;
+    }
+    let is_abs = if looks_win {
+        let nb = norm.as_bytes();
+        (nb.len() >= 3 && nb[0].is_ascii_alphabetic() && nb[1] == b':' && nb[2] == b'\\')
+            || (norm.starts_with("\\\\") && parent_dir(&norm, true).is_some())
+    } else {
+        norm.starts_with('/')
+    };
+    if !is_abs || parent_dir(&norm, looks_win).is_none() {
+        return None;
+    }
+    Some((norm, looks_win))
+}
+
+fn link_path_looks_win(path: &str) -> bool {
+    let b = path.as_bytes();
+    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || path.starts_with("\\\\")
+}
+
 /// Parse `cx-mods.cfg` into [`ModManagerConfig`].
 pub fn parse_mods_cfg(bytes: &[u8]) -> ModManagerConfig {
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2457,7 +2516,8 @@ pub fn parse_mods_cfg(bytes: &[u8]) -> ModManagerConfig {
         }
         if line.starts_with('[') && line.ends_with(']') {
             let name = &line[1..line.len() - 1];
-            if let Some(p) = name.strip_prefix("profile.") {
+            if name.len() >= 8 && name[..8].eq_ignore_ascii_case("profile.") {
+                let p = &name[8..];
                 let pnorm = normalize_profile_name(p);
                 cfg.profiles.entry(pnorm.clone()).or_insert_with(|| ModProfile {
                     name: pnorm.clone(),
@@ -2582,14 +2642,21 @@ pub fn parse_mods_cfg(bytes: &[u8]) -> ModManagerConfig {
             }
             Sec::Links => {
                 if let Some((tier, slug)) = parse_link_uid(k)
-                    && !vt.is_empty()
+                    && let Some((norm_path, looks_win)) = parse_cfg_link_path(vt)
                     && !cfg.links.iter().any(|l| l.tier == tier && l.slug == slug)
                 {
-                    cfg.links.push(LinkedFolder {
-                        slug,
-                        tier,
-                        path: vt.to_string(),
-                    });
+                    let dk = dedup_key(&norm_path, looks_win);
+                    if !cfg
+                        .links
+                        .iter()
+                        .any(|l| l.tier == tier && dedup_key(&l.path, link_path_looks_win(&l.path)) == dk)
+                    {
+                        cfg.links.push(LinkedFolder {
+                            slug,
+                            tier,
+                            path: norm_path,
+                        });
+                    }
                 }
             }
             Sec::Titles => {
@@ -2941,13 +3008,6 @@ pub fn import_profile_code(cfg: &mut ModManagerConfig, raw: &str) -> Result<Stri
                     let Some((pin_key, target)) = parse_file_pin_raw(&dec) else {
                         return Err(String::from("malformed file pin entry in CXMODS1"));
                     };
-                    if pin_key.filename.is_empty()
-                        || target.is_empty()
-                        || pin_key.filename.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
-                        || target.bytes().any(|b| b == 0 || b == b'\n' || b == b'\r')
-                    {
-                        return Err(String::from("malformed file pin entry in CXMODS1"));
-                    }
                     prof.file_pins.insert(pin_key, target);
                 }
             }
@@ -3134,11 +3194,19 @@ pub fn add_separator(
         ModTier::Development => "sep_dev:",
     };
     let raw_slug = slugify_folder_name(&final_title);
-    let base_slug = if raw_slug == "mod" && !final_title.eq_ignore_ascii_case("mod") {
+    let mut base_slug = if raw_slug == "mod" && !final_title.eq_ignore_ascii_case("mod") {
         String::from("section")
     } else {
         raw_slug
     };
+    let capped = truncate_utf8(&base_slug, 96);
+    if capped.len() != base_slug.len() {
+        base_slug = if capped.is_empty() {
+            String::from("section")
+        } else {
+            capped.to_string()
+        };
+    }
     let prof = cfg.ensure_active_profile();
     let mut uid = format!("{prefix}{base_slug}");
     let mut n = 2u32;
@@ -4086,6 +4154,11 @@ fn plan_one_tier(
         let mut buckets_mask = 0u16;
 
         for f in &m.files {
+            if tier == ModTier::Override && f.bucket == AliasBucket::Development {
+                continue;
+            }
+            let is_tier_mount_bucket = f.bucket == AliasBucket::Override
+                || (tier == ModTier::Development && f.bucket == AliasBucket::Development);
             total_files = total_files.saturating_add(1);
             if !m.is_archive {
                 disk_size_sum = disk_size_sum.saturating_add(f.size_bytes);
@@ -4097,10 +4170,10 @@ fn plan_one_tier(
             if f.had_uppercase {
                 uppercase_repaired = uppercase_repaired.saturating_add(1);
             }
-            if f.had_nested_subdir && f.bucket == AliasBucket::Override {
+            if f.had_nested_subdir && is_tier_mount_bucket {
                 nested_repaired = nested_repaired.saturating_add(1);
             }
-            if f.bucket == AliasBucket::Override && f.stem_lower.len() > 16 {
+            if is_tier_mount_bucket && f.stem_lower.len() > 16 {
                 oversized_resref_count = oversized_resref_count.saturating_add(1);
             }
             if !mounted {
@@ -4108,7 +4181,7 @@ fn plan_one_tier(
             }
 
             let key_name = format!("{}.{}", f.stem_lower, f.ext_lower);
-            if f.bucket == AliasBucket::Override {
+            if is_tier_mount_bucket {
                 let replace = match mod_override_best.get(&key_name) {
                     None => true,
                     Some((d, prev_p, _)) => {
@@ -4121,9 +4194,7 @@ fn plan_one_tier(
                         (f.rel_depth, f.exact_disk_path.clone(), f.ext_lower.clone()),
                     );
                 }
-            } else if !m.is_archive
-                && !(tier == ModTier::Override && f.bucket == AliasBucket::Development)
-            {
+            } else if !m.is_archive && f.bucket != AliasBucket::Development {
                 let bkey = (f.bucket, key_name);
                 let replace = match mod_seen_bucket.get(&bkey) {
                     None => true,
@@ -6063,8 +6134,10 @@ mod tests {
 
         // CXMODS1 rejects empty / control-char pin targets
         let mut pcfg = ModManagerConfig::default();
-        assert!(import_profile_code(&mut pcfg, "CXMODS1:name=x;pins=o%3Aa.tga%3D").is_err());
-        assert!(import_profile_code(&mut pcfg, "CXMODS1:name=x;pins=o%3Aa.tga%3Db%0Ac").is_err());
+        let e1 = import_profile_code(&mut pcfg, "CXMODS1;name=x;pins=0%7Coverride%7Ca.tga%7C").unwrap_err();
+        assert!(e1.contains("malformed file pin"), "unexpected error: {e1}");
+        let e2 = import_profile_code(&mut pcfg, "CXMODS1;name=x;pins=0%7Coverride%7Ca.tga%7Cb%0Ac").unwrap_err();
+        assert!(e2.contains("malformed file pin"), "unexpected error: {e2}");
 
         // Wrong-tier remove_separator must not delete another tier's separator
         let mut scfg = ModManagerConfig::default();
@@ -6122,5 +6195,96 @@ mod tests {
         let order_cnt = dplan.dep_issues.iter().filter(|i| i.kind == crate::mod_manifest::DepIssueKind::OrderViolation).count();
         assert_eq!(incomp_cnt, 1, "cross-tier incompatible should emit once: {:?}", dplan.dep_issues);
         assert_eq!(order_cnt, 1, "override load_after dev should warn: {:?}", dplan.dep_issues);
+
+        // Dev-tier package with files in development/ subfolder mounts into override_by_mod & detects conflicts;
+        // Override-tier package with development/ subfolder excludes those files from total_files/buckets_mask.
+        let mut dev_sub = make_test_pkg(
+            "dev:sub",
+            ModTier::Development,
+            ModSourceKind::DevFolder,
+            false,
+            vec![("cx_ownlit_fs", "shd", AliasBucket::Development)],
+        );
+        dev_sub.files[0].exact_disk_path = "/dev:sub/development/cx_ownlit_fs.shd".into();
+        let mut ovr_dev_sub = make_test_pkg(
+            "ovr:ign",
+            ModTier::Override,
+            ModSourceKind::LocalOverrideFolder,
+            false,
+            vec![("ignored", "shd", AliasBucket::Development)],
+        );
+        ovr_dev_sub.files[0].exact_disk_path = "/ovr:ign/development/ignored.shd".into();
+        let mut local_dev_set = BTreeSet::new();
+        local_dev_set.insert(String::from("cx_ownlit_fs.shd"));
+        let dev_sub_plan = build_mods_plan(
+            &[dev_sub.clone(), ovr_dev_sub],
+            &ModManagerConfig::default(),
+            PriorityMode::BelowOverride,
+            PriorityMode::AboveOverride,
+            &empty,
+            &local_dev_set,
+        );
+        let dev_hash = mod_uid_hash("dev:sub");
+        assert_eq!(
+            dev_sub_plan.index.lookup_mod_override_key(dev_hash, "cx_ownlit_fs.shd"),
+            Some("/dev:sub/development/cx_ownlit_fs.shd")
+        );
+        assert!(!dev_sub_plan.index.is_local_dev_excluded("cx_ownlit_fs.shd"));
+        assert!(!dev_sub_plan.index.bucket_entries.contains_key(&AliasBucket::Development));
+        let dev_conflict = dev_sub_plan
+            .conflicts
+            .iter()
+            .find(|c| c.tier == ModTier::Development && c.filename == "cx_ownlit_fs.shd")
+            .unwrap();
+        assert_eq!(dev_conflict.winner_uid, "dev:sub");
+        assert!(!dev_conflict.winner_is_local);
+        let ovr_sum = dev_sub_plan.mods.iter().find(|m| m.uid == "ovr:ign").unwrap();
+        assert_eq!(ovr_sum.total_files, 0);
+        assert_eq!(ovr_sum.buckets_mask, 0);
+
+        let mut pin_cfg = ModManagerConfig::default();
+        assert!(set_file_pin(&mut pin_cfg, ModTier::Development, AliasBucket::Override, "cx_ownlit_fs.shd", "dev:sub"));
+        let pinned_dev_plan = build_mods_plan(
+            &[dev_sub],
+            &pin_cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &empty,
+            &local_dev_set,
+        );
+        assert!(pinned_dev_plan.index.is_local_dev_excluded("cx_ownlit_fs.shd"));
+
+        // slugify_folder_name trims leading/trailing spaces & Unicode C1 control chars, round-tripping pins/cfg/CXMODS1.
+        assert_eq!(slugify_folder_name("[ HD Textures ]"), "hd textures");
+        assert_eq!(slugify_folder_name("a\u{0085}b"), "ab");
+        let space_uid = format!("ovr:{}", slugify_folder_name("[ HD Textures ]"));
+        let mut scfg2 = ModManagerConfig::default();
+        assert!(set_file_pin(&mut scfg2, ModTier::Override, AliasBucket::Override, "rock.tga", &space_uid));
+        scfg2.ensure_active_profile().override_order = vec![space_uid.clone()];
+        let saved_cfg = format_mods_cfg(&scfg2);
+        let reparsed_cfg = parse_mods_cfg(&saved_cfg);
+        assert_eq!(
+            reparsed_cfg.active_profile_ref().unwrap().file_pins.get(&FilePinKey {
+                tier: ModTier::Override,
+                bucket: AliasBucket::Override,
+                filename: "rock.tga".into(),
+            }).map(String::as_str),
+            Some(space_uid.as_str())
+        );
+        let exported = export_profile_code(&reparsed_cfg);
+        let mut icfg = ModManagerConfig::default();
+        assert!(import_profile_code(&mut icfg, &exported).is_ok());
+
+        // add_separator caps long UTF-8 UIDs well below 256 bytes without splitting codepoints.
+        let long_title: String = "\u{6F22}".repeat(100);
+        let long_sep_uid = add_separator(&mut scfg2, ModTier::Override, &long_title, 1, &[], None);
+        assert!(long_sep_uid.len() < 120);
+
+        // parse_mods_cfg validates [links] paths and normalizes \\?\UNC\ paths.
+        assert_eq!(normalize_path("\\\\?\\UNC\\server\\share\\sub\\..\\dir", true), "\\\\server\\share\\dir");
+        assert_eq!(normalize_path("\\\\?\\C:\\games\\nwn\\..\\mods", true), "C:\\games\\mods");
+        let parsed_bad_links = parse_mods_cfg(b"[links]\nlink_ovr:root = /\nlink_ovr:rel = ../foo\nlink_ovr:ok = /opt/nwn/mod1\n");
+        assert_eq!(parsed_bad_links.links.len(), 1);
+        assert_eq!(parsed_bad_links.links[0].path, "/opt/nwn/mod1");
     }
 }

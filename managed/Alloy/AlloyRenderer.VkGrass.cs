@@ -452,17 +452,25 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>True when a grass depth/velocity auxiliary program may fall back to its embedded stage
+    /// (only when the paired colour stage is itself embedded).</summary>
+    internal static bool GrassAuxiliaryAllowsFallback(bool mainStageIsEmbedded) => mainStageIsEmbedded;
+
     /// <summary>The depth and velocity programs and their pipelines: the cards' prepass with the blended-fringe colour
     /// pipeline beside it, both paths' cascade casters, both paths' velocity arms. Each refusal is said once and stands
     /// only its own draw down -- the prepass's leaves the cards writing their own depth.</summary>
     private static void VkGrassLateEnsure(VkBackend vk, VkGrassState g, ExtenderLog log)
     {
-        g.CardDepth = VkGrassProgram(vk, VkPrograms.Id.GrassDepth, g.LCD, log);
-        g.CardMotion = VkGrassProgram(vk, VkPrograms.Id.GrassMotion, g.LCM, log);
+        bool cardsEmbedded = g.Cards!.Embedded;
+        g.CardDepth = VkGrassProgram(vk, VkPrograms.Id.GrassDepth, g.LCD, log, forceEmbedded: cardsEmbedded);
+        g.CardMotion = VkGrassProgram(vk, VkPrograms.Id.GrassMotion, g.LCM, log,
+                                      forceEmbedded: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
         if (g.Blades != null)
         {
-            g.BladeDepth = VkGrassProgram(vk, VkPrograms.Id.GrassBladeDepth, g.LBD, log);
-            g.BladeMotion = VkGrassProgram(vk, VkPrograms.Id.GrassBladeMotion, g.LBM, log);
+            bool bladesEmbedded = g.Blades.Embedded;
+            g.BladeDepth = VkGrassProgram(vk, VkPrograms.Id.GrassBladeDepth, g.LBD, log, forceEmbedded: bladesEmbedded);
+            g.BladeMotion = VkGrassProgram(vk, VkPrograms.Id.GrassBladeMotion, g.LBM, log,
+                                           forceEmbedded: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
         }
         if (g.CardDepth != null)
         {
@@ -471,6 +479,11 @@ public sealed unsafe partial class AlloyRenderer
             g.CardPrePipe = VkGrassPipe(vk, g.CardDepth, Topology.Triangles, PipeFeatures.Grass + "card prepass", Format.Rgba16F,
                                         new AttachmentBlend(Masked: ColorMask.All));
             g.CardSoftPipe = VkGrassPipe(vk, g.Cards!, Topology.Triangles, PipeFeatures.Grass + "cards blended fringe", Format.Rgba16F, fringe);
+            if (g.CardPrePipe.IsNull || g.CardSoftPipe.IsNull)
+            {
+                vk.Destroy(g.CardPrePipe); vk.Destroy(g.CardSoftPipe);
+                g.CardPrePipe = g.CardSoftPipe = default;
+            }
             g.CardCastPipe = VkGrassPipe(vk, g.CardDepth, Topology.Triangles, PipeFeatures.Grass + "card cascades", Format.Unknown, clamp: true);
         }
         g.Prepass = !g.CardPrePipe.IsNull && !g.CardSoftPipe.IsNull;
@@ -491,9 +504,10 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Program <paramref name="id"/> and its locations, or null (logged by the build).</summary>
-    private static VkProg? VkGrassProgram(VkBackend vk, VkPrograms.Id id, GrassField.VkLocs v, ExtenderLog log)
+    private static VkProg? VkGrassProgram(VkBackend vk, VkPrograms.Id id, GrassField.VkLocs v, ExtenderLog log,
+                                          bool forceEmbedded = false, bool allowEmbeddedFallback = true)
     {
-        VkProg? p = VkBuild(vk, id, log);
+        VkProg? p = VkBuild(vk, id, log, forceEmbedded, allowEmbeddedFallback);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () => { v.L = GrassField.Locate(); v.F = Programs.FeatLocs(); });
         return p;

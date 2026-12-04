@@ -121,6 +121,13 @@ public sealed unsafe partial class AlloyRenderer
             d.Blend[0] = new AttachmentBlend(true, BlendFactor.SrcAlpha, BlendFactor.One, BlendFactor.SrcAlpha, BlendFactor.One);
             d.Blend[1] = ReactiveBlend(p);
             s.Pipes[f] = vk.CreatePipeline(in d);
+            if (s.Pipes[f].IsNull)
+            {
+                for (int k = 0; k <= f; k++) { vk.Destroy(s.Pipes[k]); s.Pipes[k] = default; }
+                VkProgFree(vk, p);
+                p = null;
+                break;
+            }
         }
         s.Prog = p;
         if (p == null) log.Always("AlloyRenderer: the Vulkan light-shaft program was REFUSED (logged above) -- no shafts on Vulkan this session");

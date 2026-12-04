@@ -122,6 +122,7 @@ public sealed partial class WorkshopWindow
         // Row 1: Watchdog toggle, All Dev Off, Dev Priority, Force Reload, file count
         bool watchEditable = KnobEditable(WorkshopKnobs.DevWatch);
         bool devPrioEditable = KnobEditable(WorkshopKnobs.DevPriority);
+        bool reloadEditable = _snap.EnabledBoot;
         DevControlBtnRect(0, out float b0x0, out float b0x1, out float b0y0, out float b0y1);
         DrawButtonBox(b, skin, small, _devWatchBtnLabel, b0x0, b0y0, b0x1, b0y1, active: _snap.HotReloadEnabled, hot: watchEditable && _hoverDevBtn == 0, alpha: watchEditable ? 1f : 0.45f);
 
@@ -133,7 +134,7 @@ public sealed partial class WorkshopWindow
         DrawButtonBox(b, skin, small, devPrioLbl, b2x0, b2y0, b2x1, b2y1, active: _snap.DevPriorityMode == 1, hot: devPrioEditable && _hoverDevBtn == 2, alpha: devPrioEditable ? 1f : 0.45f);
 
         DevControlBtnRect(3, out float b3x0, out float b3x1, out float b3y0, out float b3y1);
-        DrawButtonBox(b, skin, small, DevReloadNowLbl, b3x0, b3y0, b3x1, b3y1, active: false, hot: _hoverDevBtn == 3);
+        DrawButtonBox(b, skin, small, DevReloadNowLbl, b3x0, b3y0, b3x1, b3y1, active: false, hot: reloadEditable && _hoverDevBtn == 3, alpha: reloadEditable ? 1f : 0.45f);
 
         float countX = b3x1 + 0.8f * Em;
         float countBase = b0y0 + (b0y1 - b0y0 - SmallLh) * 0.5f + small.Ascent;
@@ -216,7 +217,7 @@ public sealed partial class WorkshopWindow
                     float fillRight = rowArt != null ? MathF.Max(FullCol.X + 2f, rx0 - 0.35f * Em) : right;
                     if ((i & 1) == 1) Fill(b, FullCol.X + 2f, sy, fillRight, sy + rowH - 2f, Role.HeaderBg, 0.25f);
                     float rowClip = rx0 - 0.5f * Em;
-                    float badgeEnd = DrawBadge(b, small, r.TierLabel, left, sy + 0.22f * Em, r.Tier == 1 ? Role.Ok : Role.Accent2);
+                    float badgeEnd = DrawBadge(b, small, r.TierLabel, left, sy + 0.22f * Em, r.Tier == 1 ? Role.Ok : Role.Accent2, rowClip);
                     DrawText(b, body, r.Title, badgeEnd + 0.45f * Em, sy + 0.22f * Em + body.Ascent, Role.Hi, rowClip);
                     DrawText(b, small, r.Path, left, sy + 0.25f * Em + BodyLh + small.Ascent, Role.Tx2, rowClip);
                     DrawButtonBox(b, rowArt, small, DevRemoveLbl, rx0, ry0, rx1, ry1, active: false, hot: _hoverDevLinkRemove == i, warnBorder: _hoverDevLinkRemove == i);
@@ -296,6 +297,7 @@ public sealed partial class WorkshopWindow
                     Relayout();
                     return;
                 case 3:
+                    if (!_snap.EnabledBoot) return;
                     OnForceDevReload?.Invoke();
                     Relayout();
                     return;
@@ -351,14 +353,33 @@ public sealed partial class WorkshopWindow
     {
         _hoverDevBtn = -1;
         _hoverDevLinkRemove = -1;
-        if (View != ManagerView.DevHotReload || _dragging) return;
+        if (View != ManagerView.DevHotReload || _dragging)
+        {
+            Tip.Leave();
+            return;
+        }
 
         for (int s = 0; s < 7; s++)
         {
-            if (s == 0 && !KnobEditable(WorkshopKnobs.DevWatch)) continue;
-            if (s == 2 && !KnobEditable(WorkshopKnobs.DevPriority)) continue;
             DevControlBtnRect(s, out float x0, out float x1, out float y0, out float y1);
-            if (In(mx, my, x0, x1, y0, y1)) { _hoverDevBtn = s; break; }
+            if (!In(mx, my, x0, x1, y0, y1)) continue;
+            if (s == 0 && !KnobEditable(WorkshopKnobs.DevWatch))
+            {
+                Tip.Hover(WorkshopKnobs.DevWatch, KnobDisabledReason(WorkshopKnobs.DevWatch), x0, y0, y1);
+                return;
+            }
+            if (s == 2 && !KnobEditable(WorkshopKnobs.DevPriority))
+            {
+                Tip.Hover(WorkshopKnobs.DevPriority, KnobDisabledReason(WorkshopKnobs.DevPriority), x0, y0, y1);
+                return;
+            }
+            if (s == 3 && !_snap.EnabledBoot)
+            {
+                Tip.Hover(DevReloadNowLbl, "Inactive while CX Mod & Asset Manager is off (enable in Settings and restart)", x0, y0, y1);
+                return;
+            }
+            _hoverDevBtn = s;
+            break;
         }
 
         if (FullCol.Contains(mx, my))
@@ -369,5 +390,6 @@ public sealed partial class WorkshopWindow
                 if (In(mx, my, rx0, rx1, ry0, ry1)) { _hoverDevLinkRemove = i; break; }
             }
         }
+        Tip.Leave();
     }
 }

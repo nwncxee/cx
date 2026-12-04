@@ -1,5 +1,4 @@
 using System;
-using CX.Engine;
 using CX.Framework;
 using CX.Ui;
 
@@ -7,9 +6,6 @@ namespace CX.Services.Workshop;
 
 public sealed partial class WorkshopWindow
 {
-    private const uint SdlKeyEscape = 0x1B, SdlKeyReturn = 0x0D, SdlKeyBackspace = 0x08, SdlKeySpace = 0x20, SdlKeyF = 0x66, SdlKeyV = 0x76; // not-an-offset: SDL keycode
-    private const uint SdlKeyDown = 0x40000051, SdlKeyUp = 0x40000052, SdlKeyKpEnter = 0x40000058; // not-an-offset: SDL keycode
-
     public bool Contains(float mx, float my)
         => Open && ((mx >= X && mx < X + W && my >= Y && my < Y + H) || ProfileDrop.Contains(mx, my) || ConflictDrop.Contains(mx, my));
 
@@ -30,453 +26,6 @@ public sealed partial class WorkshopWindow
         _copiedAt = Clock();
     }
 
-    // ---- shared layout rects (draw and hit-test use identical coordinates) ----
-
-    internal void CloseRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        x1 = X + W - Pad + 0.15f * Em;
-        x0 = x1 - CloseW;
-        y0 = Y + (HeaderH - CloseW) * 0.5f;
-        y1 = y0 + CloseW;
-    }
-
-    internal void ViewTabRect(int idx, out float x0, out float x1, out float y0, out float y1)
-    {
-        CloseRect(out float closeX0, out _, out _, out _);
-        float right = closeX0 - 0.7f * Em;
-        float mid = Y + HeaderH * 0.5f;
-        y0 = mid - ViewTabH * 0.5f;
-        y1 = mid + ViewTabH * 0.5f;
-
-        float cursor = right;
-        x0 = x1 = 0f;
-        for (int i = ViewNames.Length - 1; i >= 0; i--)
-        {
-            float w = (Small != null ? UiText.Measure(Small, ViewTabLabel(i)) : 6f * Em) + 1.05f * Em;
-            float rx1 = cursor;
-            float rx0 = rx1 - w;
-            if (i == idx)
-            {
-                x0 = rx0;
-                x1 = rx1;
-                return;
-            }
-            cursor = rx0 - 0.3f * Em;
-        }
-    }
-
-    internal void TierSegmentRect(int idx, out float x0, out float x1, out float y0, out float y1)
-    {
-        float ty = Y + HeaderH;
-        float mid = ty + ToolbarH * 0.5f;
-        float h = 1.6f * Em;
-        y0 = mid - h * 0.5f;
-        y1 = mid + h * 0.5f;
-        float w0 = (Small != null ? UiText.Measure(Small, "Override") : 4.2f * Em) + 0.9f * Em;
-        float w1 = (Small != null ? UiText.Measure(Small, "Dev") : 2.2f * Em) + 0.9f * Em;
-        float left = X + Pad;
-        if (idx == 0)
-        {
-            x0 = left;
-            x1 = left + w0;
-        }
-        else
-        {
-            x0 = left + w0 + 1f;
-            x1 = x0 + w1;
-        }
-    }
-
-    internal void SearchBoxRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        float ty = Y + HeaderH;
-        float mid = ty + ToolbarH * 0.5f;
-        float h = 1.6f * Em;
-        y0 = mid - h * 0.5f;
-        y1 = mid + h * 0.5f;
-
-        if (View == ManagerView.ModManager)
-        {
-            TierSegmentRect(1, out _, out float devEnd, out _, out _);
-            x0 = devEnd + 0.55f * Em;
-            float maxW = MathF.Min(W * 0.31f, 19.5f * Em);
-            PrioritySegmentRect(0, out float p0, out _, out _, out _);
-            x1 = MathF.Min(x0 + MathF.Max(9f * Em, maxW), p0 - 0.6f * Em);
-        }
-        else if (View == ManagerView.AllOverlaps)
-        {
-            x0 = X + Pad;
-            float maxW = MathF.Min(W * 0.21f, 13.5f * Em);
-            x1 = x0 + MathF.Max(7.5f * Em, maxW);
-        }
-        else
-        {
-            x0 = X + Pad;
-            float maxW = MathF.Min(W * 0.36f, 22f * Em);
-            PrioritySegmentRect(0, out float p0, out _, out _, out _);
-            x1 = MathF.Min(x0 + MathF.Max(10f * Em, maxW), p0 - 0.6f * Em);
-        }
-    }
-
-    internal void SearchClearRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        SearchBoxRect(out _, out float sx1, out y0, out y1);
-        x1 = sx1 - 0.2f * Em;
-        x0 = x1 - 1.3f * Em;
-    }
-
-    internal void OverlapFilterRect(int f, out float x0, out float x1, out float y0, out float y1)
-    {
-        SearchBoxRect(out _, out float sx1, out y0, out y1);
-        float cursor = sx1 + 0.5f * Em;
-        x0 = x1 = 0f;
-        for (int i = 0; i < OverlapFilterLabels.Length; i++)
-        {
-            float w = (Small != null ? UiText.Measure(Small, OverlapFilterCaption(i)) : 4.2f * Em) + 0.85f * Em;
-            if (i == f)
-            {
-                x0 = cursor;
-                x1 = cursor + w;
-                return;
-            }
-            cursor += w + 0.25f * Em;
-        }
-    }
-
-    internal void PrioritySegmentRect(int optIdx, out float x0, out float x1, out float y0, out float y1)
-    {
-        float ty = Y + HeaderH;
-        float mid = ty + ToolbarH * 0.5f;
-        float h = 1.6f * Em;
-        y0 = mid - h * 0.5f;
-        y1 = mid + h * 0.5f;
-        string l0 = _activeTier == 1 ? "Dev root wins" : "Local wins";
-        string l1 = _activeTier == 1 ? "Dev pkgs win" : "Mods win";
-        float w0 = (Small != null ? UiText.Measure(Small, l0) : 5.5f * Em) + 0.95f * Em;
-        float w1 = (Small != null ? UiText.Measure(Small, l1) : 6.0f * Em) + 0.95f * Em;
-        float right = X + W - Pad;
-        if (optIdx == 1) { x1 = right; x0 = x1 - w1; }
-        else { x1 = right - w1 - 1f; x0 = x1 - w0; }
-    }
-
-    internal void ProfileBtnRect(int slot, out float x0, out float x1, out float y0, out float y1)
-    {
-        float ty = Y + HeaderH + ToolbarH;
-        float mid = ty + SubToolbarH * 0.5f;
-        float h = 1.48f * Em;
-        y0 = mid - h * 0.5f;
-        y1 = mid + h * 0.5f;
-
-        float cursor = X + Pad;
-        float gap = 0.25f * Em;
-        float w0 = Math.Clamp((Small != null ? UiText.Measure(Small, _profileBtnLabel) : 8f * Em) + 2.0f * Em, 8.2f * Em, 12.2f * Em);
-        float w1 = 3.5f * Em;
-        float w2 = 2.7f * Em;
-        float w3 = 4.0f * Em;
-        float w4 = 4.0f * Em;
-
-        x0 = cursor;
-        switch (slot)
-        {
-            case 0: x1 = x0 + w0; return;
-            case 1: x0 += w0 + gap; x1 = x0 + w1; return;
-            case 2: x0 += w0 + gap + w1 + gap; x1 = x0 + w2; return;
-            case 3: x0 += w0 + gap + w1 + gap + w2 + gap; x1 = x0 + w3; return;
-            default: x0 += w0 + gap + w1 + gap + w2 + gap + w3 + gap; x1 = x0 + w4; return;
-        }
-    }
-
-    internal void DevMasterBtnRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        float ty = Y + HeaderH + ToolbarH;
-        float mid = ty + SubToolbarH * 0.5f;
-        float h = 1.48f * Em;
-        y0 = mid - h * 0.5f;
-        y1 = mid + h * 0.5f;
-        float w = (Small != null ? UiText.Measure(Small, _devMasterBtnLabel) : 6.2f * Em) + 0.9f * Em;
-        x1 = X + W - Pad;
-        x0 = x1 - w;
-    }
-
-    internal void AutoSortBtnRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        DevMasterBtnRect(out float dmX0, out _, out y0, out y1);
-        float w = (Small != null ? UiText.Measure(Small, "Auto-Sort") : 4.8f * Em) + 0.9f * Em;
-        x1 = dmX0 - 0.35f * Em;
-        x0 = x1 - w;
-    }
-
-    internal void SourceFilterRect(int f, out float x0, out float x1, out float y0, out float y1)
-    {
-        ProfileBtnRect(4, out _, out float profEnd, out y0, out y1);
-        AutoSortBtnRect(out float as0, out _, out _, out _);
-        float maxChipRight = as0 - 0.45f * Em;
-        float cursor = profEnd + 0.65f * Em;
-        x0 = x1 = 0f;
-        for (int i = 0; i < SourceFilterLabels.Length; i++)
-        {
-            float w = (Small != null ? UiText.Measure(Small, SourceFilterLabels[i]) : 2.3f * Em) + 0.65f * Em;
-            if (cursor + 0.5f * Em >= maxChipRight)
-            {
-                if (i == f) return;
-                cursor = maxChipRight;
-                continue;
-            }
-            float clippedEnd = MathF.Min(cursor + w, maxChipRight);
-            if (i == f)
-            {
-                x0 = cursor;
-                x1 = clippedEnd;
-                return;
-            }
-            cursor += w + 0.22f * Em;
-        }
-    }
-
-    internal void PaneToggleAllRect(bool activePane, out float x0, out float x1, out float y0, out float y1)
-    {
-        PaneBounds(activePane ? 1 : 0, out _, out float px1);
-        float bodyY = BodyTop();
-        float h = 1.4f * Em;
-        y0 = bodyY + (PaneHeadH - h) * 0.5f;
-        y1 = y0 + h;
-        string lbl = activePane ? "Disable All" : "Enable All";
-        float w = (Small != null ? UiText.Measure(Small, lbl) : 5f * Em) + 0.9f * Em;
-        x1 = px1 - 0.45f * Em;
-        x0 = x1 - w;
-    }
-
-    internal void PaneAddSepRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        PaneToggleAllRect(true, out float disX0, out _, out y0, out y1);
-        float w = (Small != null ? UiText.Measure(Small, "+ Sep") : 3.2f * Em) + 0.8f * Em;
-        x1 = disX0 - 0.3f * Em;
-        x0 = x1 - w;
-    }
-
-    internal void SepCreateCancelRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        PaneBounds(1, out _, out float ax1);
-        float h = 1.4f * Em;
-        y0 = BodyTop() + (PaneHeadH - h) * 0.5f;
-        y1 = y0 + h;
-        x1 = ax1 - 0.35f * Em;
-        x0 = x1 - h;
-    }
-
-    internal void SepCreateCommitRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        SepCreateCancelRect(out float cancelX0, out _, out y0, out y1);
-        x1 = cancelX0 - 0.25f * Em;
-        x0 = x1 - 2.65f * Em;
-    }
-
-    internal void SepCreateColorRect(int colorIdx, out float x0, out float x1, out float y0, out float y1)
-    {
-        SepCreateCommitRect(out float commitX0, out _, out y0, out y1);
-        float sz = 1.05f * Em;
-        float gap = 0.16f * Em;
-        float midY = (y0 + y1) * 0.5f;
-        y0 = midY - sz * 0.5f;
-        y1 = y0 + sz;
-        int count = SepAccentRgb.Length;
-        float startX = commitX0 - 0.3f * Em - (count * sz + (count - 1) * gap);
-        x0 = startX + colorIdx * (sz + gap);
-        x1 = x0 + sz;
-    }
-
-    internal void SepCreateInputRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        PaneBounds(1, out float ax0, out _);
-        SepCreateColorRect(0, out float col0X0, out _, out _, out _);
-        float h = 1.4f * Em;
-        y0 = BodyTop() + (PaneHeadH - h) * 0.5f;
-        y1 = y0 + h;
-        x0 = ax0 + 0.4f * Em;
-        x1 = MathF.Max(x0 + 4f * Em, col0X0 - 0.3f * Em);
-    }
-
-    private float RowContentRight(ScrollColumn col) => col.X + col.W - (col.Overflows ? col.Width : 0f) - 0.35f * Em;
-
-    internal void PinBannerResetBtnRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        float ny = FullCol.ToScreen(0.3f * Em);
-        float right = RowContentRight(FullCol);
-        x1 = right - 0.4f * Em;
-        x0 = x1 - 8.2f * Em;
-        y0 = ny + 0.25f * Em;
-        y1 = ny + OverlapBannerH - 4f - 0.25f * Em;
-    }
-
-    internal void OverlapControlsRect(int idx, bool hasReset, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float y0, out float y1)
-    {
-        float sy = FullCol.ToScreen(OverlapListY0Offset() + idx * OverlapRowH);
-        float right = RowContentRight(FullCol);
-        y0 = sy + 0.55f * Em;
-        y1 = sy + OverlapRowH - 0.55f * Em;
-        if (hasReset)
-        {
-            rstX1 = right - 0.35f * Em;
-            rstX0 = rstX1 - 3.6f * Em;
-            pickX1 = rstX0 - 0.35f * Em;
-        }
-        else
-        {
-            rstX0 = rstX1 = 0f;
-            pickX1 = right - 0.35f * Em;
-        }
-        float pickW = MathF.Min(13.5f * Em, MathF.Max(8.5f * Em, FullCol.W * 0.22f));
-        pickX0 = pickX1 - pickW;
-    }
-
-    internal void InspOverlapControlsRect(int idx, bool hasReset, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float y0, out float y1)
-    {
-        float sy = InspectorCol.ToScreen(_inspectorOverlapsY0 + idx * _inspectorOverlapsRowH);
-        float right = RowContentRight(InspectorCol);
-        y0 = sy + 0.14f * Em;
-        y1 = y0 + SmallLh + 0.24f * Em;
-        if (hasReset)
-        {
-            rstX1 = right - 0.2f * Em;
-            rstX0 = rstX1 - 1.35f * Em;
-            pickX1 = rstX0 - 0.25f * Em;
-        }
-        else
-        {
-            rstX0 = rstX1 = 0f;
-            pickX1 = right - 0.2f * Em;
-        }
-        float pickW = MathF.Min(6.8f * Em, MathF.Max(4.2f * Em, InspectorCol.W * 0.26f));
-        pickX0 = pickX1 - pickW;
-    }
-
-    internal void InlineInactiveAddRect(int visIdx, out float x0, out float x1, out float y0, out float y1)
-    {
-        float top = InactiveCol.ToScreen(0.2f * Em + visIdx * RowH);
-        float sz = 1.45f * Em;
-        float right = RowContentRight(InactiveCol);
-        x1 = right;
-        x0 = x1 - sz;
-        y0 = top + (RowH - sz) * 0.5f;
-        y1 = y0 + sz;
-    }
-
-    internal void InlineActiveBtnRect(int visIdx, int btnIdx, out float x0, out float x1, out float y0, out float y1)
-    {
-        // btnIdx: 0 = Up (^), 1 = Down (v), 2 = Remove (-)
-        float top = ActiveCol.ToScreen(0.2f * Em + visIdx * RowH);
-        float sz = 1.35f * Em;
-        float gap = 0.2f * Em;
-        float right = RowContentRight(ActiveCol);
-        float shift = (2 - btnIdx) * (sz + gap);
-        x1 = right - shift;
-        x0 = x1 - sz;
-        y0 = top + (RowH - sz) * 0.5f;
-        y1 = y0 + sz;
-    }
-
-    /// <summary>Inspector button slots: 0=Toggle, 1=Top, 2=Up, 3=Dn, 4=Bot, 5=Rename, 6=CopyURL/CreateManifest, 7=CopyPath.</summary>
-    internal void InspButtonRect(int slot, out float x0, out float x1, out float y0, out float y1)
-    {
-        PaneBounds(2, out float px0, out float px1);
-        float top = BodyTop() + PaneHeadH + 0.2f * Em;
-        float left = px0 + 0.55f * Em;
-        float right = px1 - 0.55f * Em;
-        float gap = 0.3f * Em;
-
-        if (slot < 5)
-        {
-            y0 = top;
-            y1 = top + InspBtnH;
-            float orderW = 2.35f * Em;
-            float toggleW = MathF.Max(4.2f * Em, right - left - 4f * (orderW + gap));
-            if (slot == 0) { x0 = left; x1 = left + toggleW; return; }
-            float cx = left + toggleW + gap + (slot - 1) * (orderW + gap);
-            x0 = cx;
-            x1 = cx + orderW;
-            return;
-        }
-
-        y0 = top + InspBtnH + 0.3f * Em;
-        y1 = y0 + InspBtnH;
-        float avail = right - left - 2f * gap;
-        float w = MathF.Floor(avail / 3f);
-        int idx = slot - 5;
-        x0 = left + idx * (w + gap);
-        x1 = idx == 2 ? right : x0 + w;
-    }
-
-    internal void InspRenameBoxRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        float sy0 = InspectorCol.ToScreen(_inspRenameY);
-        x0 = InspectorCol.X + 0.6f * Em;
-        x1 = RowContentRight(InspectorCol) - 0.25f * Em;
-        y0 = sy0;
-        y1 = sy0 + 1.65f * Em;
-    }
-
-    internal void InspSepSwatchRect(int colorIdx, out float x0, out float x1, out float y0, out float y1)
-    {
-        float sy0 = InspectorCol.ToScreen(_inspSepColorY + SmallLh + 0.3f * Em);
-        float sz = 1.45f * Em;
-        float gap = 0.42f * Em;
-        x0 = InspectorCol.X + 0.6f * Em + colorIdx * (sz + gap);
-        x1 = x0 + sz;
-        y0 = sy0;
-        y1 = sy0 + sz;
-    }
-
-    /// <summary>Footer button slots: 0=Fetch Steam Info, 1=Reset Order, 2=Copy Report, 3=Apply & Refresh.</summary>
-    internal void FooterButtonRect(int slot, out float x0, out float x1, out float y0, out float y1)
-    {
-        float fy = Y + H - FooterH;
-        float mid = fy + FooterH * 0.5f;
-        y0 = mid - FooterBtnH * 0.5f;
-        y1 = mid + FooterBtnH * 0.5f;
-        float gap = 0.45f * Em;
-        float right = X + W - Pad;
-        float cursor = right;
-        x0 = x1 = 0f;
-        for (int i = FooterLabels.Length - 1; i >= 0; i--)
-        {
-            string lbl = FooterCaption(i);
-            float w = (Small != null ? UiText.Measure(Small, lbl) : 6f * Em) + 1.15f * Em;
-            float rx1 = cursor;
-            float rx0 = rx1 - w;
-            if (i == slot)
-            {
-                x0 = rx0;
-                x1 = rx1;
-                return;
-            }
-            cursor = rx0 - gap;
-        }
-    }
-
-    private string FooterCaption(int slot) => slot switch
-    {
-        0 => _lastFetchInFlight ? "Fetching..." : FooterLabels[0],
-        1 => ResetArmedNow ? "Confirm Reset?" : FooterLabels[1],
-        2 => CopiedShownNow("report") ? "Copied" : FooterLabels[2],
-        _ => _snap.PendingApply ? "Apply & Refresh *" : FooterLabels[3],
-    };
-
-    private int RowIndexAt(ScrollColumn col, int count, float mx, float my)
-    {
-        if (!col.Contains(mx, my) || col.OverBar(mx, my)) return -1;
-        float relY = col.ToContent(my) - 0.2f * Em;
-        int idx = relY >= 0f ? (int)MathF.Floor(relY / RowH) : -1;
-        return idx >= 0 && idx < count ? idx : -1;
-    }
-
-    private void CancelRename()
-    {
-        if (!_renaming) return;
-        _renaming = false;
-        _renameText = "";
-        RebuildView();
-    }
-
     // ---- mouse / pointer input ----
 
     public bool MouseDown(float mx, float my, int clicks = 1)
@@ -485,6 +34,12 @@ public sealed partial class WorkshopWindow
         _lastMx = mx;
         _lastMy = my;
         Tip.Cut();
+        _moving = false;
+        CancelDrag();
+        InactiveCol.MouseUp();
+        ActiveCol.MouseUp();
+        InspectorCol.MouseUp();
+        FullCol.MouseUp();
 
         if (ProfileDrop.Open)
         {
@@ -616,12 +171,12 @@ public sealed partial class WorkshopWindow
                 SearchBoxRect(out float sx0, out float sx1, out float sy0, out float sy1);
                 if (In(mx, my, sx0, sx1, sy0, sy1))
                 {
-                    if (!string.IsNullOrEmpty(_search))
+                    if (!string.IsNullOrEmpty(ActiveSearch))
                     {
                         SearchClearRect(out float clx0, out float clx1, out float cly0, out float cly1);
                         if (In(mx, my, clx0, clx1, cly0, cly1))
                         {
-                            _search = "";
+                            ActiveSearch = "";
                             RebuildView();
                         }
                     }
@@ -635,7 +190,7 @@ public sealed partial class WorkshopWindow
                     for (int f = 0; f < OverlapFilterLabels.Length; f++)
                     {
                         OverlapFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
-                        if (In(mx, my, fx0, fx1, fy0, fy1))
+                        if (fx1 > fx0 + 0.5f * Em && In(mx, my, fx0, fx1, fy0, fy1))
                         {
                             _overlapFilter = (byte)f;
                             RebuildView();
@@ -671,13 +226,13 @@ public sealed partial class WorkshopWindow
                 return true;
             }
 
-            // SubToolbar Row 2 (ModManager only)
             _searchFocused = false;
             return HandleSubToolbarDown(mx, my);
         }
 
         if (my < BodyTop())
         {
+            CancelRename();
             ClearTextFocus();
             return true;
         }
@@ -772,7 +327,7 @@ public sealed partial class WorkshopWindow
                         ProfileDrop.Close();
                         _creatingProfile = true;
                         _newProfileName = "";
-                        _renaming = false;
+                        CancelRename();
                     }
                     return true;
                 case 2:
@@ -886,6 +441,7 @@ public sealed partial class WorkshopWindow
         PaneToggleAllRect(false, out float ix0, out float ix1, out float iy0, out float iy1);
         if (In(mx, my, ix0, ix1, iy0, iy1))
         {
+            CancelRename();
             OnSetTierAllEnabled?.Invoke(_activeTier, true);
             Relayout();
             return true;
@@ -893,6 +449,7 @@ public sealed partial class WorkshopWindow
         PaneToggleAllRect(true, out float ax0, out float ax1, out float ay0, out float ay1);
         if (In(mx, my, ax0, ax1, ay0, ay1))
         {
+            CancelRename();
             OnSetTierAllEnabled?.Invoke(_activeTier, false);
             Relayout();
             return true;
@@ -943,7 +500,7 @@ public sealed partial class WorkshopWindow
                         int target = ComputeVisualStepSlot(row.Uid, -1);
                         if (target >= 0) OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target);
                     }
-                    else if (b == 1 && row.RawActiveSlot + 1 < _unfilteredActiveCount)
+                    else if (b == 1 && CanStepDown(row.RawActiveSlot, row.IsSeparator, row.SepCollapsed, row.SectionModCount))
                     {
                         int target = ComputeVisualStepSlot(row.Uid, 1);
                         if (target >= 0) OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target);
@@ -1036,9 +593,8 @@ public sealed partial class WorkshopWindow
                             return true;
                         }
                     }
-                    string jumpUid = ov.JumpUid;
-                    if (!string.IsNullOrEmpty(jumpUid))
-                        SelectMod(jumpUid, scrollIntoView: true);
+                    if (!string.IsNullOrEmpty(ov.JumpUid))
+                        JumpToMod(_inspector.IsSeparator ? _activeTier : ov.Tier, ov.JumpUid);
                 }
                 return true;
             }
@@ -1096,20 +652,7 @@ public sealed partial class WorkshopWindow
                 {
                     if (clicks >= 2)
                     {
-                        if (!string.IsNullOrEmpty(_search))
-                        {
-                            WorkshopModEntry? targetMod = null;
-                            foreach (WorkshopModEntry m in _snap.Mods)
-                            {
-                                if (m.Uid == row.WinnerUid) { targetMod = m; break; }
-                            }
-                            if (targetMod != null && !MatchesSearch(targetMod, _search))
-                                _search = "";
-                        }
-                        if (row.Tier != _activeTier)
-                            SetTier(row.Tier);
-                        SetView(ManagerView.ModManager);
-                        SelectMod(row.WinnerUid, scrollIntoView: true);
+                        JumpToMod(row.Tier, row.WinnerUid);
                     }
                     else
                     {
@@ -1156,7 +699,7 @@ public sealed partial class WorkshopWindow
         var targets = new System.Collections.Generic.List<string>(8) { "" };
         var seen = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
 
-        string localLabel = tier == 1 ? "development/ (local root)" : "override/ (local root)";
+        string localLabel = $"{LocalRootLabel(tier, bucket)} (local root)";
         if (localParticipates || fallbackWinnerLocal)
         {
             if (seen.Add(WorkshopConflictEntry.LocalPinTarget))
@@ -1249,12 +792,13 @@ public sealed partial class WorkshopWindow
     private void MoveInspectorOrderSlot(byte tier, string uid, int slot)
     {
         if (!_inspector.Enabled || _inspector.RawActiveSlot < 0) return;
+        bool canDn = CanStepDown(_inspector.RawActiveSlot, _inspector.IsSeparator, _inspector.SepCollapsed, _inspector.SectionModCount);
         int target = slot switch
         {
             1 => _inspector.RawActiveSlot > 0 ? 0 : -1,
             2 => _inspector.RawActiveSlot > 0 ? ComputeVisualStepSlot(uid, -1) : -1,
-            3 => _inspector.RawActiveSlot + 1 < _inspector.RawActiveTotal ? ComputeVisualStepSlot(uid, 1) : -1,
-            4 => _inspector.RawActiveSlot + 1 < _inspector.RawActiveTotal ? Math.Max(0, _inspector.RawActiveTotal - 1) : -1,
+            3 => canDn ? ComputeVisualStepSlot(uid, 1) : -1,
+            4 => canDn ? Math.Max(0, _inspector.RawActiveTotal - 1) : -1,
             _ => -1,
         };
         if (target < 0) return;
@@ -1270,6 +814,10 @@ public sealed partial class WorkshopWindow
         {
             _renameText = _inspector.DisplayTitle;
             InspectorCol.Offset = 0f;
+        }
+        else
+        {
+            _renameText = "";
         }
         RebuildView();
     }
@@ -1507,7 +1055,7 @@ public sealed partial class WorkshopWindow
         if (visualSlot >= _activeRows.Count)
         {
             ModRowVm last = _activeRows[^1];
-            return last.IsSeparator && last.SepCollapsed
+            return HidesCollapsedSections && last.IsSeparator && last.SepCollapsed
                 ? last.RawActiveSlot + 1 + last.SectionModCount
                 : last.RawActiveSlot + 1;
         }
@@ -1531,320 +1079,105 @@ public sealed partial class WorkshopWindow
         float step = WheelEm * Em;
         if (View == ManagerView.ModManager)
         {
-            if (InactiveCol.Contains(_lastMx, _lastMy)) { InactiveCol.MouseWheel(dy, step); Tip.Cut(); UpdateHover(_lastMx, _lastMy); return true; }
-            if (ActiveCol.Contains(_lastMx, _lastMy)) { ActiveCol.MouseWheel(dy, step); Tip.Cut(); UpdateHover(_lastMx, _lastMy); return true; }
-            if (InspectorCol.Contains(_lastMx, _lastMy)) { InspectorCol.MouseWheel(dy, step); Tip.Cut(); UpdateHover(_lastMx, _lastMy); return true; }
+            if (InactiveCol.Contains(_lastMx, _lastMy))
+            {
+                InactiveCol.MouseWheel(dy, step);
+                Tip.Cut();
+                if (_dragging) UpdateDragTarget(_lastMx, _lastMy);
+                else UpdateHover(_lastMx, _lastMy);
+                return true;
+            }
+            if (ActiveCol.Contains(_lastMx, _lastMy))
+            {
+                ActiveCol.MouseWheel(dy, step);
+                Tip.Cut();
+                if (_dragging) UpdateDragTarget(_lastMx, _lastMy);
+                else UpdateHover(_lastMx, _lastMy);
+                return true;
+            }
+            if (InspectorCol.Contains(_lastMx, _lastMy))
+            {
+                InspectorCol.MouseWheel(dy, step);
+                Tip.Cut();
+                if (!_dragging) UpdateHover(_lastMx, _lastMy);
+                return true;
+            }
         }
         else if (FullCol.Contains(_lastMx, _lastMy))
         {
             FullCol.MouseWheel(dy, step);
             Tip.Cut();
-            UpdateHover(_lastMx, _lastMy);
+            if (!_dragging) UpdateHover(_lastMx, _lastMy);
             return true;
         }
         return Contains(_lastMx, _lastMy);
     }
 
-    public bool KeyDown(uint sdlKey, int sdlMods = 0)
+    private WorkshopModEntry? FindSnapMod(string uid)
     {
-        if (!Open) return false;
-        if (ProfileDrop.Open)
-        {
-            if (sdlKey == SdlKeyEscape) ProfileDrop.Close();
-            return true;
-        }
-        if (ConflictDrop.Open)
-        {
-            if (sdlKey == SdlKeyEscape) ConflictDrop.Close();
-            return true;
-        }
-        if (_dragging)
-        {
-            if (sdlKey == SdlKeyEscape) CancelDrag();
-            return true;
-        }
-        bool alt = (sdlMods & SdlKeymod.LAlt) != 0;
-        bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0;
-
-        if (_creatingProfile)
-        {
-            if (ctrl && sdlKey == SdlKeyV)
-            {
-                string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 48);
-                if (!string.IsNullOrEmpty(clip))
-                    _newProfileName = AppendSingleLine(_newProfileName, clip, 48);
-                return true;
-            }
-            switch (sdlKey)
-            {
-                case SdlKeyEscape:
-                    _creatingProfile = false;
-                    _newProfileName = "";
-                    return true;
-                case SdlKeyReturn:
-                case SdlKeyKpEnter:
-                    string name = _newProfileName.Trim();
-                    if (string.IsNullOrEmpty(name))
-                    {
-                        HudToast.Push("Profile Name Required", "Enter a profile name first", ToastKind.Warn);
-                        return true;
-                    }
-                    if (OnCreateProfile?.Invoke(name, true) ?? false)
-                    {
-                        _creatingProfile = false;
-                        _newProfileName = "";
-                        Relayout();
-                    }
-                    return true;
-                case SdlKeyBackspace:
-                    _newProfileName = TrimLastRune(_newProfileName);
-                    return true;
-            }
-            return true;
-        }
-
-        if (_creatingSep)
-        {
-            if (ctrl && sdlKey == SdlKeyV)
-            {
-                string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 48);
-                if (!string.IsNullOrEmpty(clip))
-                    _newSepName = AppendSingleLine(_newSepName, clip, 48);
-                return true;
-            }
-            switch (sdlKey)
-            {
-                case SdlKeyEscape:
-                    _creatingSep = false;
-                    _newSepName = "";
-                    return true;
-                case SdlKeyReturn:
-                case SdlKeyKpEnter:
-                    CommitAddSeparator();
-                    return true;
-                case SdlKeyBackspace:
-                    _newSepName = TrimLastRune(_newSepName);
-                    return true;
-            }
-            return true;
-        }
-
-        if (_settingsPathFocused)
-        {
-            if (SettingsRowDisabled(10, out _))
-            {
-                _settingsPathFocused = false;
-                return true;
-            }
-            if (ctrl && sdlKey == SdlKeyV)
-            {
-                string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 1024);
-                if (!string.IsNullOrEmpty(clip))
-                    _settingsPathInput = clip;
-                return true;
-            }
-            switch (sdlKey)
-            {
-                case SdlKeyEscape:
-                    _settingsPathFocused = false;
-                    return true;
-                case SdlKeyReturn:
-                case SdlKeyKpEnter:
-                    CommitSettingsPath();
-                    return true;
-                case SdlKeyBackspace:
-                    _settingsPathInput = TrimLastRune(_settingsPathInput);
-                    return true;
-            }
-            return true;
-        }
-
-        if (_linkPathFocused)
-        {
-            if (ctrl && sdlKey == SdlKeyV)
-            {
-                string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 1024);
-                if (!string.IsNullOrEmpty(clip))
-                    _linkPathText = clip;
-                return true;
-            }
-            switch (sdlKey)
-            {
-                case SdlKeyEscape:
-                    _linkPathFocused = false;
-                    return true;
-                case SdlKeyReturn:
-                case SdlKeyKpEnter:
-                    CommitAddLink();
-                    return true;
-                case SdlKeyBackspace:
-                    _linkPathText = TrimLastRune(_linkPathText);
-                    return true;
-            }
-            return true;
-        }
-
-        if (_renaming)
-        {
-            if (ctrl && sdlKey == SdlKeyV)
-            {
-                string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 120);
-                if (!string.IsNullOrEmpty(clip))
-                    _renameText = AppendSingleLine(_renameText, clip, 120);
-                return true;
-            }
-            switch (sdlKey)
-            {
-                case SdlKeyEscape:
-                    _renaming = false;
-                    _renameText = "";
-                    Relayout();
-                    return true;
-                case SdlKeyReturn:
-                case SdlKeyKpEnter:
-                    if (!string.IsNullOrEmpty(_selectedUid))
-                        OnSetTitleUid?.Invoke(_selectedUid, _renameText);
-                    _renaming = false;
-                    _renameText = "";
-                    Relayout();
-                    return true;
-                case SdlKeyBackspace:
-                    _renameText = TrimLastRune(_renameText);
-                    return true;
-            }
-            return true;
-        }
-
-        if (_searchFocused)
-        {
-            if (ctrl && sdlKey == SdlKeyV)
-            {
-                string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 64);
-                if (!string.IsNullOrEmpty(clip))
-                {
-                    _search = AppendSingleLine(_search, clip, 64);
-                    RebuildView();
-                }
-                return true;
-            }
-            switch (sdlKey)
-            {
-                case SdlKeyEscape:
-                case SdlKeyReturn:
-                case SdlKeyKpEnter:
-                    _searchFocused = false;
-                    return true;
-                case SdlKeyBackspace:
-                    if (_search.Length > 0)
-                    {
-                        _search = TrimLastRune(_search);
-                        RebuildView();
-                    }
-                    return true;
-            }
-            if (sdlKey != SdlKeyUp && sdlKey != SdlKeyDown)
-                return true;
-        }
-
-        if (ctrl && sdlKey == SdlKeyF && (View == ManagerView.ModManager || View == ManagerView.AllOverlaps))
-        {
-            _searchFocused = true;
-            return true;
-        }
-
-        switch (sdlKey)
-        {
-            case SdlKeyEscape:
-                if (View != ManagerView.ModManager) { SetView(ManagerView.ModManager); return true; }
-                Close();
-                return false;
-
-            case SdlKeyUp:
-            case SdlKeyDown:
-                if (View == ManagerView.ModManager)
-                {
-                    int delta = sdlKey == SdlKeyUp ? -1 : 1;
-                    if (alt)
-                        MoveSelectedActiveBy(delta);
-                    else
-                        StepSelection(delta);
-                }
-                else
-                {
-                    FullCol.ScrollBy((sdlKey == SdlKeyUp ? -1 : 1) * 2.6f * Em);
-                }
-                return true;
-
-            case SdlKeySpace:
-            case SdlKeyReturn:
-            case SdlKeyKpEnter:
-                if (View == ManagerView.ModManager && _inspector.Exists && _inspector.Source != 2)
-                {
-                    if (_inspector.IsSeparator)
-                        OnSetSeparatorCollapsed?.Invoke(_inspector.Tier, _inspector.Uid, !_inspector.SepCollapsed);
-                    else
-                        OnToggleModUid?.Invoke(_inspector.Tier, _inspector.Uid, !_inspector.Enabled);
-                    Relayout();
-                }
-                return true;
-        }
-
-        return true;
+        foreach (WorkshopModEntry m in _snap.Mods)
+            if (m.Uid == uid) return m;
+        return null;
     }
 
-    public void TextInput(string s)
+    private string? FindCollapsedParentSeparator(byte tier, string uid)
     {
-        if (!Open || ProfileDrop.Open || ConflictDrop.Open || string.IsNullOrEmpty(s)) return;
-        if (_creatingProfile)
+        string? curCollapsedSep = null;
+        foreach (WorkshopModEntry m in _snap.Mods)
         {
-            _newProfileName = AppendSingleLine(_newProfileName, s, 48);
-            return;
-        }
-        if (_creatingSep)
-        {
-            _newSepName = AppendSingleLine(_newSepName, s, 48);
-            return;
-        }
-        if (_settingsPathFocused)
-        {
-            if (SettingsRowDisabled(10, out _))
+            if (m.Tier != tier) continue;
+            if (m.IsSeparator)
             {
-                _settingsPathFocused = false;
-                return;
+                curCollapsedSep = m.SepCollapsed ? m.Uid : null;
+                continue;
             }
-            _settingsPathInput = AppendSingleLine(_settingsPathInput, s, 1024);
-            return;
+            if (m.Enabled && m.Source != 2 && m.Uid == uid)
+                return curCollapsedSep;
         }
-        if (_linkPathFocused)
+        return null;
+    }
+
+    internal void JumpToMod(byte tier, string uid)
+    {
+        if (string.IsNullOrEmpty(uid)) return;
+        if (_activeTier != tier)
+            SetTier(tier);
+        bool needRebuild = false;
+        WorkshopModEntry? target = FindSnapMod(uid);
+        if (_sourceFilter != 0 && target != null && !MatchesSourceFilter(target, _sourceFilter))
         {
-            _linkPathText = AppendSingleLine(_linkPathText, s, 1024);
-            return;
+            _sourceFilter = 0;
+            needRebuild = true;
         }
-        if (_renaming)
+        if (!string.IsNullOrEmpty(_modSearch) && target != null && !MatchesSearch(target, _modSearch))
         {
-            _renameText = AppendSingleLine(_renameText, s, 120);
-            return;
+            _modSearch = "";
+            needRebuild = true;
         }
-        if (_searchFocused)
+        string? hidingSep = FindCollapsedParentSeparator(tier, uid);
+        if (!string.IsNullOrEmpty(hidingSep))
         {
-            string next = AppendSingleLine(_search, s, 64);
-            if (!string.Equals(next, _search, StringComparison.Ordinal))
-            {
-                _search = next;
-                RebuildView();
-            }
+            OnSetSeparatorCollapsed?.Invoke(tier, hidingSep, false);
+            needRebuild = true;
         }
+        if (View != ManagerView.ModManager)
+            SetView(ManagerView.ModManager);
+        if (needRebuild)
+            Relayout();
+        SelectMod(uid, scrollIntoView: true);
     }
 
     private void SelectMod(string uid, bool scrollIntoView)
     {
         if (_selectedUid == uid)
         {
+            CancelRename();
             if (scrollIntoView) ScrollToMod(uid);
             return;
         }
         _selectedUid = uid;
         _renaming = false;
+        _renameText = "";
         InspectorCol.Offset = 0f;
         RebuildView();
         if (scrollIntoView) ScrollToMod(uid);
@@ -1901,22 +1234,18 @@ public sealed partial class WorkshopWindow
 
     private int ComputeVisualStepSlot(string uid, int delta)
     {
-        if (!_activeIndexByUid.TryGetValue(uid, out int rawSlot)) return -1;
-        int maxPost = Math.Max(0, _unfilteredActiveCount - 1);
+        if (!_activeIndexByUid.TryGetValue(uid, out _)) return -1;
         int visIdx = FindActiveRowIndex(uid);
         int targetVis = visIdx >= 0 ? visIdx + delta : -1;
-        if (visIdx >= 0 && targetVis >= 0 && targetVis < _activeRows.Count)
-        {
-            ModRowVm neighbor = _activeRows[targetVis];
-            int preRemovalSlot = delta < 0
-                ? neighbor.RawActiveSlot
-                : neighbor.IsSeparator && neighbor.SepCollapsed
-                    ? neighbor.RawActiveSlot + 1 + neighbor.SectionModCount
-                    : neighbor.RawActiveSlot + 1;
-            int computed = ComputePostRemovalTargetSlot(uid, true, preRemovalSlot);
-            if (computed >= 0) return computed;
-        }
-        return Math.Clamp(rawSlot + delta, 0, maxPost);
+        if (visIdx < 0 || targetVis < 0 || targetVis >= _activeRows.Count)
+            return -1;
+        ModRowVm neighbor = _activeRows[targetVis];
+        int preRemovalSlot = delta < 0
+            ? neighbor.RawActiveSlot
+            : HidesCollapsedSections && neighbor.IsSeparator && neighbor.SepCollapsed
+                ? neighbor.RawActiveSlot + 1 + neighbor.SectionModCount
+                : neighbor.RawActiveSlot + 1;
+        return ComputePostRemovalTargetSlot(uid, true, preRemovalSlot);
     }
 
     private void StepSelection(int delta)
@@ -1966,50 +1295,24 @@ public sealed partial class WorkshopWindow
 
     private void UpdateHover(float mx, float my)
     {
+        ClearHoverState();
+
         CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
         _hoverClose = In(mx, my, cx0, cx1, cy0, cy1);
 
-        _hoverView = -1;
         for (int i = 0; i < ViewNames.Length; i++)
         {
             ViewTabRect(i, out float tx0, out float tx1, out float ty0, out float ty1);
             if (In(mx, my, tx0, tx1, ty0, ty1)) { _hoverView = i; break; }
         }
 
-        _hoverFooterBtn = -1;
         for (int i = 0; i < FooterLabels.Length; i++)
         {
             FooterButtonRect(i, out float fx0, out float fx1, out float fy0, out float fy1);
             if (In(mx, my, fx0, fx1, fy0, fy1)) { _hoverFooterBtn = i; break; }
         }
 
-        _hoverInspBtn = -1;
-        _hoverOverlapIdx = -1;
-        _hoverInspOvResetIdx = -1;
-        _hoverInspOvPickerIdx = -1;
-        _hoverFullOverlapIdx = -1;
-        _hoverOverlapResetIdx = -1;
-        _hoverOverlapPickerIdx = -1;
-        _hoverPinBannerReset = false;
-        _hoverModUid = "";
-        _hoverModActive = false;
-        _hoverInlineBtn = -1;
-        _hoverDevBtn = -1;
-        _hoverDevLinkRemove = -1;
-        _hoverAddSepBtn = false;
-        _hoverSepColor = -1;
-        _hoverInspSepColor = -1;
-        _hoverSettingsBtn = -1;
-        _hoverTierBtn = -1;
-        _hoverPrioBtn = -1;
-        _hoverOverlapFilter = -1;
-        _hoverProfileBtn = -1;
-        _hoverSourceFilter = -1;
-        _hoverToggleAll = -1;
-        _hoverSepCreateBtn = -1;
-        _hoverAutoSort = false;
-        _hoverDevMaster = false;
-
+        bool hoveredDisabledControl = false;
         if (!_dragging)
         {
             if (View == ManagerView.ModManager)
@@ -2019,12 +1322,19 @@ public sealed partial class WorkshopWindow
                     TierSegmentRect(t, out float tx0, out float tx1, out float ty0, out float ty1);
                     if (In(mx, my, tx0, tx1, ty0, ty1)) { _hoverTierBtn = t; break; }
                 }
-                if (KnobEditable(_activeTier == 1 ? WorkshopKnobs.DevPriority : WorkshopKnobs.Priority))
+                Knob prioKnob = _activeTier == 1 ? WorkshopKnobs.DevPriority : WorkshopKnobs.Priority;
+                for (int p = 0; p < 2; p++)
                 {
-                    for (int p = 0; p < 2; p++)
+                    PrioritySegmentRect(p, out float px0, out float px1, out float py0, out float py1);
+                    if (In(mx, my, px0, px1, py0, py1))
                     {
-                        PrioritySegmentRect(p, out float px0, out float px1, out float py0, out float py1);
-                        if (In(mx, my, px0, px1, py0, py1)) { _hoverPrioBtn = p; break; }
+                        if (KnobEditable(prioKnob)) _hoverPrioBtn = p;
+                        else
+                        {
+                            Tip.Hover(prioKnob, KnobDisabledReason(prioKnob), px0, py0, py1);
+                            hoveredDisabledControl = true;
+                        }
+                        break;
                     }
                 }
                 for (int s = 0; s < 5; s++)
@@ -2048,7 +1358,7 @@ public sealed partial class WorkshopWindow
                 for (int f = 0; f < OverlapFilterLabels.Length; f++)
                 {
                     OverlapFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
-                    if (In(mx, my, fx0, fx1, fy0, fy1)) { _hoverOverlapFilter = f; break; }
+                    if (fx1 > fx0 + 0.5f * Em && In(mx, my, fx0, fx1, fy0, fy1)) { _hoverOverlapFilter = f; break; }
                 }
             }
         }
@@ -2056,14 +1366,12 @@ public sealed partial class WorkshopWindow
         if (View == ManagerView.DevHotReload)
         {
             UpdateDevHover(mx, my);
-            Tip.Leave();
             return;
         }
 
         if (View == ManagerView.Settings)
         {
             UpdateSettingsHover(mx, my);
-            Tip.Leave();
             return;
         }
 
@@ -2198,6 +1506,6 @@ public sealed partial class WorkshopWindow
             }
         }
 
-        Tip.Leave();
+        if (!hoveredDisabledControl) Tip.Leave();
     }
 }

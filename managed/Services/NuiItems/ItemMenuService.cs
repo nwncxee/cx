@@ -80,6 +80,7 @@ internal static class ItemMenuService
         if (_s.FaceGen != NuiSkinFontLoad.Gen)
         {
             _s.FaceGen = NuiSkinFontLoad.Gen;
+            if (_s.FaceAsked > 0f) TextRig.ReleaseFace(NuiSkinFontLoad.FaceName, _s.FaceAsked, FaceOwner);
             _s.FaceAsked = 0f;
         }
         if (Face() is not GlyphAtlas atlas) return;

@@ -207,23 +207,24 @@ internal static unsafe partial class GuiPassVk
     internal static void RequestReload() => _s.ReloadWanted = true;
 
     /// <summary>Drop cached GUI content programs and rebuild the base GUI shaders on <paramref name="vk"/>.</summary>
-    internal static void DropContentPrograms(VkBackend vk, ExtenderLog log, bool fromWorldReload = true)
+    internal static (int Rebuilt, int Kept, int Fallbacks) DropContentPrograms(VkBackend vk, ExtenderLog log, bool fromWorldReload = true)
     {
         GuiVkState s = _s;
-        if (!s.ReloadWanted) return;
+        if (!s.ReloadWanted) return (0, 0, 0);
+        if (s.Dev != vk) return (0, 0, 0);
         s.ReloadWanted = false;
-        if (s.Dev != vk) return;
         foreach (GuiContent.VkPair? pair in s.Content.Values)
             pair?.Program.Destroy(vk);
         s.Content.Clear();
 
-        int rebuilt = 0, kept = 0;
+        int rebuilt = 0, kept = 0, fallbacks = 0;
         if (s.Prog != null && !s.Failed)
         {
             var none = new Dictionary<string, uint>(StringComparer.Ordinal);
             int boneStart = s.BoneStart, gamma = s.Gamma;
-            GuiVkProg? nextProg = GuiVkProg.Build(vk, Text("cx_gui_v.glsl", log), Text("cx_gui_f.glsl", log), none, "Alloy GUI",
-                                                  p => { boneStart = p.Loc("uBoneStart"); gamma = p.Loc("uGamma"); }, log);
+            GuiVkProg? nextProg = BuildProg(vk, "cx_gui_v.glsl", "cx_gui_f.glsl", none, "Alloy GUI",
+                                            p => { boneStart = p.Loc("uBoneStart"); gamma = p.Loc("uGamma"); }, log, out bool fbProg);
+            if (fbProg) fallbacks++;
             if (nextProg != null)
             {
                 s.Prog.Destroy(vk);
@@ -238,8 +239,9 @@ internal static unsafe partial class GuiPassVk
                 kept++;
             }
             int solveBg = s.SolveBg;
-            GuiVkProg? nextSolve = GuiVkProg.Build(vk, Text("cx_fullscreen_v.glsl", log), Text("cx_mvsolve_f.glsl", log), none,
-                                                   "Alloy model view solve", p => solveBg = p.Loc("uBg"), log);
+            GuiVkProg? nextSolve = BuildProg(vk, "cx_fullscreen_v.glsl", "cx_mvsolve_f.glsl", none,
+                                             "Alloy model view solve", p => solveBg = p.Loc("uBg"), log, out bool fbSolve);
+            if (fbSolve) fallbacks++;
             if (nextSolve != null)
             {
                 s.Solve?.Destroy(vk);
@@ -256,7 +258,12 @@ internal static unsafe partial class GuiPassVk
         {
             s.Failed = false;
         }
-        if (!fromWorldReload) AlloyRenderer.NotifyGuiShaderReload(rebuilt, kept);
+        if (!fromWorldReload)
+        {
+            if (!GameGate.InModule) Programs.State.ShaderReloadWanted = false;
+            AlloyRenderer.NotifyGuiShaderReload(rebuilt, kept, fallbacks);
+        }
+        return (rebuilt, kept, fallbacks);
     }
 
     /// <summary>The device's programs, buffers, layouts and stand-ins, made once per device, and the depth and
@@ -300,11 +307,11 @@ internal static unsafe partial class GuiPassVk
     private static bool Make(VkBackend vk, GuiVkState s, ExtenderLog log)
     {
         var none = new Dictionary<string, uint>(StringComparer.Ordinal);
-        s.Prog = GuiVkProg.Build(vk, Text("cx_gui_v.glsl", log), Text("cx_gui_f.glsl", log), none, "Alloy GUI",
-                                 p => { s.BoneStart = p.Loc("uBoneStart"); s.Gamma = p.Loc("uGamma"); }, log);
+        s.Prog = BuildProg(vk, "cx_gui_v.glsl", "cx_gui_f.glsl", none, "Alloy GUI",
+                           p => { s.BoneStart = p.Loc("uBoneStart"); s.Gamma = p.Loc("uGamma"); }, log, out _);
         if (s.Prog == null) { Fail("the Vulkan GUI program did not build (logged above)", log); return false; }
-        s.Solve = GuiVkProg.Build(vk, Text("cx_fullscreen_v.glsl", log), Text("cx_mvsolve_f.glsl", log), none,
-                                  "Alloy model view solve", p => s.SolveBg = p.Loc("uBg"), log);
+        s.Solve = BuildProg(vk, "cx_fullscreen_v.glsl", "cx_mvsolve_f.glsl", none,
+                            "Alloy model view solve", p => s.SolveBg = p.Loc("uBg"), log, out _);
         if (s.Solve == null) log.Always("GuiPassVk: the Vulkan model-view solve did not build (logged above) -- a view "
                                       + "with additive draws keeps the single pass, so its background shows through them");
         for (int f = 0; f < MeshArena.Formats; f++)
@@ -349,10 +356,27 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>A GUI stage's text as it is compiled: the library overrides, then the vanilla splice and the sizing
     /// tokens -- the same two steps <see cref="VkPrograms"/> takes.</summary>
-    internal static string Text(string resref, ExtenderLog log)
+    internal static string Text(string resref, ExtenderLog log, bool embeddedOnly = false)
     {
         string what = $"GuiPassVk {resref}";
-        return ShaderResource.Tokens(VanillaShader.Splice(ShaderTexts.Lib(ShaderSource.Get(resref), log, what), log, what, true, true));
+        string raw = embeddedOnly ? ShaderSource.Get(resref)
+                                  : ShaderTexts.Lib(ShaderSource.Get(resref), log, what);
+        return ShaderResource.Tokens(VanillaShader.Splice(raw, log, what, true, true));
+    }
+
+    private static GuiVkProg? BuildProg(VkBackend vk, string vsRef, string fsRef, IReadOnlyDictionary<string, uint> units,
+                                        string label, Action<GuiVkProg> locate, ExtenderLog log, out bool fellBack)
+    {
+        fellBack = false;
+        string vs = Text(vsRef, log), fs = Text(fsRef, log);
+        GuiVkProg? prog = GuiVkProg.Build(vk, vs, fs, units, label, locate, log);
+        if (prog != null) return prog;
+        string embVs = Text(vsRef, log, embeddedOnly: true), embFs = Text(fsRef, log, embeddedOnly: true);
+        if (embVs == vs && embFs == fs) return null;
+        log.Always($"GuiPassVk: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
+        AlloyRenderer.NotePassShaderFallback(label);
+        fellBack = true;
+        return GuiVkProg.Build(vk, embVs, embFs, units, label, locate, log);
     }
 
     /// <summary>Nothing draws the game's panels after this -- the scene database has no engine traversal underneath --

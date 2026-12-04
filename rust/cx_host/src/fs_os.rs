@@ -220,10 +220,12 @@ mod imp {
     const O_RDONLY: i32 = 0;
     const O_WRONLY: i32 = 1;
     const O_CREAT: i32 = 0o100;
-    const O_TRUNC: i32 = 0o1000;
+    const O_EXCL: i32 = 0o200;
+    const O_NOFOLLOW: i32 = 0o400000;
     const EINTR: i32 = 4;
     const EEXIST: i32 = 17;
     const EINVAL: i32 = 22;
+    const ENOSPC: i32 = 28;
     const EROFS: i32 = 30;
     const SEEK_SET: i32 = 0;
 
@@ -263,6 +265,7 @@ mod imp {
 
     const S_IFMT: u32 = 0o170000;
     const S_IFDIR: u32 = 0o040000;
+    const S_IFLNK: u32 = 0o120000;
 
     const DT_UNKNOWN: u8 = 0;
     const DT_LNK: u8 = 10;
@@ -384,16 +387,17 @@ mod imp {
 
     #[cfg(target_arch = "x86_64")]
     const SYS_STAT: i64 = 4;
+    const SYS_LSTAT: i64 = 6;
 
     fn linux_stat(path: &str) -> Option<StatBuf> {
         let mut st = StatBuf::zeroed();
-        #[cfg(target_arch = "x86_64")]
         let rc = with_cstr(path, |p| unsafe { syscall(SYS_STAT, p, &mut st) as i32 })?;
-        #[cfg(not(target_arch = "x86_64"))]
-        let rc = with_cstr(path, |p| unsafe {
-            // AT_FDCWD (-100), SYS_fstatat (79 on aarch64)
-            syscall(79, -100i64, p, &mut st, 0i64) as i32
-        })?;
+        if rc == 0 { Some(st) } else { None }
+    }
+
+    fn linux_lstat(path: &str) -> Option<StatBuf> {
+        let mut st = StatBuf::zeroed();
+        let rc = with_cstr(path, |p| unsafe { syscall(SYS_LSTAT, p, &mut st) as i32 })?;
         if rc == 0 { Some(st) } else { None }
     }
 
@@ -469,7 +473,9 @@ mod imp {
         let pid = unsafe { getpid() };
         let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp = format!("{path}.tmp.{pid}.{seq}");
-        let Some(fd) = with_cstr(&tmp, |p| unsafe { open(p, O_WRONLY | O_CREAT | O_TRUNC, 0o644) })
+        let Some(fd) = with_cstr(&tmp, |p| unsafe {
+            open(p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
+        })
         else {
             return false;
         };
@@ -543,10 +549,15 @@ mod imp {
                 continue;
             };
             let full = cx_core::workshop::join_path(path, name, false);
-            let is_symlink = d_type == DT_LNK;
+            let is_symlink = if d_type == DT_LNK {
+                true
+            } else if d_type == DT_UNKNOWN {
+                linux_lstat(&full).is_some_and(|lst| (lst.st_mode() & S_IFMT) == S_IFLNK)
+            } else {
+                false
+            };
             let Some(st) = linux_stat(&full) else {
                 // Skip broken symlinks or un-stat-able entries rather than pushing phantom zeroes.
-                let _ = d_type == DT_UNKNOWN;
                 continue;
             };
             let is_dir = (st.st_mode() & S_IFMT) == S_IFDIR;
@@ -627,6 +638,7 @@ mod imp {
     pub struct DirWatcherImp {
         fd: i32,
         max_depth: u8,
+        enospc_logged: bool,
         wd_to_info: BTreeMap<i32, WatchEntry>,
         canon_to_wd: BTreeMap<String, i32>,
         watched_canons: BTreeSet<String>,
@@ -691,6 +703,7 @@ mod imp {
             Some(Self {
                 fd,
                 max_depth: 16,
+                enospc_logged: false,
                 wd_to_info: BTreeMap::new(),
                 canon_to_wd: BTreeMap::new(),
                 watched_canons: BTreeSet::new(),
@@ -713,6 +726,12 @@ mod imp {
                 return;
             };
             if wd < 0 {
+                if unsafe { *__errno_location() } == ENOSPC && !self.enospc_logged {
+                    self.enospc_logged = true;
+                    crate::log::global_always(
+                        "Mods: inotify watch limit reached (ENOSPC); increase fs.inotify.max_user_watches or disable some dev folders",
+                    );
+                }
                 return;
             }
             if let Some(old) = self.wd_to_info.insert(
@@ -729,12 +748,12 @@ mod imp {
             self.canon_to_wd.insert(String::from(canon), wd);
         }
 
-        fn add_recursive(
-            &mut self,
+        fn collect_recursive(
             dir: &str,
             depth: u8,
             max_depth: u8,
             seen_canons: &mut BTreeSet<String>,
+            out: &mut Vec<(String, String, u8)>,
         ) {
             if depth > max_depth || !is_dir(dir) {
                 return;
@@ -743,21 +762,50 @@ mod imp {
             if !seen_canons.insert(canon.clone()) {
                 return;
             }
-            self.ensure_watch(dir, &canon, depth);
+            out.push((String::from(dir), canon, depth));
             if depth >= max_depth {
                 return;
             }
             for (_name, sub) in list_subdirs_fast(dir) {
-                self.add_recursive(&sub, depth + 1, max_depth, seen_canons);
+                Self::collect_recursive(&sub, depth + 1, max_depth, seen_canons, out);
+            }
+        }
+
+        fn add_recursive(
+            &mut self,
+            dir: &str,
+            depth: u8,
+            max_depth: u8,
+            seen_canons: &mut BTreeSet<String>,
+        ) {
+            let mut desired = Vec::new();
+            Self::collect_recursive(dir, depth, max_depth, seen_canons, &mut desired);
+            for (d, c, dp) in &desired {
+                self.ensure_watch(d, c, *dp);
+            }
+        }
+
+        fn drain_stale_fd(&self) {
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = unsafe { read(self.fd, buf.as_mut_ptr(), buf.len()) };
+                if n > 0 {
+                    continue;
+                }
+                if n < 0 && unsafe { *__errno_location() } == EINTR {
+                    continue;
+                }
+                break;
             }
         }
 
         pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
             self.max_depth = max_depth;
             let mut seen = BTreeSet::new();
+            let mut desired = Vec::new();
             for root in roots {
                 if is_dir(root) {
-                    self.add_recursive(root, 0, max_depth, &mut seen);
+                    Self::collect_recursive(root, 0, max_depth, &mut seen, &mut desired);
                 }
             }
             let stale: Vec<i32> = self
@@ -766,11 +814,18 @@ mod imp {
                 .filter(|(_, ent)| !seen.contains(&ent.canon))
                 .map(|(&wd, _)| wd)
                 .collect();
+            let had_stale = !stale.is_empty();
             for wd in stale {
                 if let Some(ent) = self.wd_to_info.remove(&wd) {
                     self.canon_to_wd.remove(&ent.canon);
                 }
                 unsafe { inotify_rm_watch(self.fd, wd) };
+            }
+            if had_stale {
+                self.drain_stale_fd();
+            }
+            for (dir, canon, depth) in &desired {
+                self.ensure_watch(dir, canon, *depth);
             }
             self.watched_canons = seen;
         }
@@ -924,6 +979,7 @@ mod imp {
     const INVALID_HANDLE_VALUE: isize = -1;
     const WAIT_OBJECT_0: u32 = 0;
     const WAIT_TIMEOUT: u32 = 258;
+    const WAIT_FAILED: u32 = 0xFFFF_FFFF;
     const MAXIMUM_WAIT_OBJECTS: usize = 64;
     const FILE_NOTIFY_CHANGE_FILE_NAME: u32 = 0x0000_0001;
     const FILE_NOTIFY_CHANGE_DIR_NAME: u32 = 0x0000_0002;
@@ -941,15 +997,18 @@ mod imp {
     const FILE_SHARE_WRITE: u32 = 2;
     const FILE_SHARE_DELETE: u32 = 4;
     const FILE_BEGIN: u32 = 0;
+    const CREATE_NEW: u32 = 1;
     const OPEN_EXISTING: u32 = 3;
-    const CREATE_ALWAYS: u32 = 2;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_NAME_NORMALIZED: u32 = 0x0;
     const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
     const MOVEFILE_REPLACE_EXISTING: u32 = 1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 8;
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const WIN_FILETIME_TO_UNIX_TICKS: u64 = 116_444_736_000_000_000;
 
@@ -1026,6 +1085,10 @@ mod imp {
 
         fn attrs(&self) -> u32 {
             u32::from_le_bytes([self.raw[0], self.raw[1], self.raw[2], self.raw[3]])
+        }
+
+        fn reserved0(&self) -> u32 {
+            u32::from_le_bytes([self.raw[36], self.raw[37], self.raw[38], self.raw[39]])
         }
 
         fn size(&self) -> u64 {
@@ -1237,6 +1300,16 @@ mod imp {
         out
     }
 
+    fn strip_win_extended_prefix(s: &str) -> String {
+        if let Some(tail) = s.strip_prefix("\\\\?\\") {
+            if tail.len() >= 4 && tail[..4].eq_ignore_ascii_case("UNC\\") {
+                return format!("\\\\{}", &tail[4..]);
+            }
+            return String::from(tail);
+        }
+        String::from(s)
+    }
+
     fn filetime_to_unix_ns(lo: u32, hi: u32) -> i64 {
         let ticks = ((hi as u64) << 32) | (lo as u64);
         if ticks <= WIN_FILETIME_TO_UNIX_TICKS {
@@ -1339,7 +1412,8 @@ mod imp {
     }
 
     pub fn create_dir_all(path: &str) -> bool {
-        let norm = cx_core::workshop::normalize_path(path, true);
+        let stripped = strip_win_extended_prefix(path);
+        let norm = cx_core::workshop::normalize_path(&stripped, true);
         let trimmed = norm.trim_end_matches(['\\', '/']);
         if trimmed.is_empty() {
             return false;
@@ -1393,7 +1467,7 @@ mod imp {
                 GENERIC_WRITE,
                 0,
                 core::ptr::null_mut(),
-                CREATE_ALWAYS,
+                CREATE_NEW,
                 FILE_ATTRIBUTE_NORMAL,
                 0,
             )
@@ -1436,7 +1510,7 @@ mod imp {
             MoveFileExW(
                 wide_tmp.as_ptr(),
                 wide_dst.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING,
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
             )
         };
         if moved == 0 {
@@ -1460,7 +1534,11 @@ mod imp {
             let name = data.file_name();
             if name != "." && name != ".." && !name.is_empty() {
                 let attrs = data.attrs();
-                let is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                let is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                    && matches!(
+                        data.reserved0(),
+                        IO_REPARSE_TAG_SYMLINK | IO_REPARSE_TAG_MOUNT_POINT
+                    );
                 if is_symlink {
                     let full = cx_core::workshop::join_path(path, &name, true);
                     let wfull = to_wide_long_nul(&full);
@@ -1518,7 +1596,30 @@ mod imp {
     pub fn is_dir(path: &str) -> bool {
         let wide = to_wide_long_nul(path);
         let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
-        attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0
+        if attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 {
+            return false;
+        }
+        if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            let h = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    core::ptr::null_mut(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS,
+                    0,
+                )
+            };
+            if h == INVALID_HANDLE_VALUE || h == 0 {
+                return false;
+            }
+            let _guard = HandleGuard(h);
+            let mut info = Win32ByHandleFileInfo::zeroed();
+            return unsafe { GetFileInformationByHandle(h, &mut info) } != 0
+                && (info.attrs() & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        }
+        true
     }
 
     pub fn canonicalize_dir(path: &str) -> String {
@@ -1543,13 +1644,7 @@ mod imp {
             };
             if n > 0 && (n as usize) < buf.len() {
                 let s = String::from_utf16_lossy(&buf[..n as usize]);
-                let stripped = if let Some(unc) = s.strip_prefix("\\\\?\\UNC\\") {
-                    format!("\\\\{unc}")
-                } else if let Some(drv) = s.strip_prefix("\\\\?\\") {
-                    String::from(drv)
-                } else {
-                    s
-                };
+                let stripped = strip_win_extended_prefix(&s);
                 return cx_core::workshop::normalize_path(&stripped, true);
             }
         }
@@ -1564,7 +1659,8 @@ mod imp {
         };
         if n > 0 && (n as usize) < buf.len() {
             let s = String::from_utf16_lossy(&buf[..n as usize]);
-            return cx_core::workshop::normalize_path(&s, true);
+            let stripped = strip_win_extended_prefix(&s);
+            return cx_core::workshop::normalize_path(&stripped, true);
         }
         norm
     }
@@ -1689,15 +1785,7 @@ mod imp {
         let n = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
         if n > 0 && (n as usize) < short.len() {
             let s = String::from_utf16_lossy(&short[..n as usize]);
-            if s.len() < 260 {
-                if let Some(unc) = s.strip_prefix("\\\\?\\UNC\\") {
-                    return format!("\\\\{unc}");
-                }
-                if let Some(drv) = s.strip_prefix("\\\\?\\") {
-                    return String::from(drv);
-                }
-            }
-            return s;
+            return strip_win_extended_prefix(&s);
         }
         norm
     }
@@ -1705,12 +1793,15 @@ mod imp {
     struct WinWatchEntry {
         handle: isize,
         dir: String,
-        canon: String,
+        canon_key: String,
+        watch_subtree: bool,
     }
 
     pub struct DirWatcherImp {
         entries: Vec<WinWatchEntry>,
         max_depth: u8,
+        truncated_logged: bool,
+        truncated_overflow_pending: bool,
     }
 
     impl Drop for DirWatcherImp {
@@ -1723,14 +1814,31 @@ mod imp {
         }
     }
 
+    fn has_watched_ancestor(seen_canons: &BTreeSet<String>, canon_key: &str) -> bool {
+        let cb = canon_key.as_bytes();
+        for anc in seen_canons {
+            let ab = anc.as_bytes();
+            if ab.len() <= cb.len()
+                && cb[..ab.len()].eq_ignore_ascii_case(ab)
+                && (ab.len() == cb.len()
+                    || anc.ends_with('\\')
+                    || cb[ab.len()] == b'\\')
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn scan_win_symlinks(
         dir: &str,
         depth: u8,
         max_depth: u8,
         seen_canons: &mut BTreeSet<String>,
         out: &mut Vec<(String, String)>,
+        truncated: &mut bool,
     ) {
-        if depth >= max_depth.min(6) || out.len() >= MAXIMUM_WAIT_OBJECTS {
+        if depth >= max_depth.min(6) {
             return;
         }
         let Some(entries) = read_dir(dir) else {
@@ -1740,18 +1848,22 @@ mod imp {
             if !ent.is_dir || cx_core::mod_manifest::is_ignored_dir_name(&ent.name) {
                 continue;
             }
-            if out.len() >= MAXIMUM_WAIT_OBJECTS {
-                break;
-            }
             let sub = cx_core::workshop::join_path(dir, &ent.name, true);
             if ent.is_symlink {
-                let canon = canonicalize_dir(&sub);
-                if seen_canons.insert(canon.clone()) {
-                    out.push((sub.clone(), canon));
-                    scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out);
+                let canon_key = cx_core::workshop::dedup_key(&canonicalize_dir(&sub), true);
+                if has_watched_ancestor(seen_canons, &canon_key) {
+                    continue;
+                }
+                if out.len() >= MAXIMUM_WAIT_OBJECTS {
+                    *truncated = true;
+                    return;
+                }
+                if seen_canons.insert(canon_key.clone()) {
+                    out.push((sub.clone(), canon_key));
+                    scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out, truncated);
                 }
             } else {
-                scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out);
+                scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out, truncated);
             }
         }
     }
@@ -1761,6 +1873,8 @@ mod imp {
             Some(Self {
                 entries: Vec::new(),
                 max_depth: 16,
+                truncated_logged: false,
+                truncated_overflow_pending: false,
             })
         }
 
@@ -1768,43 +1882,42 @@ mod imp {
             "FindFirstChangeNotificationW"
         }
 
-        fn has_watched_ancestor(seen_canons: &BTreeSet<String>, canon: &str) -> bool {
-            let cb = canon.as_bytes();
-            for anc in seen_canons {
-                let ab = anc.as_bytes();
-                if ab.len() <= cb.len()
-                    && cb[..ab.len()].eq_ignore_ascii_case(ab)
-                    && (ab.len() == cb.len()
-                        || anc.ends_with('\\')
-                        || cb[ab.len()] == b'\\')
-                {
-                    return true;
-                }
-            }
-            false
-        }
-
         pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
             self.max_depth = max_depth;
+            let watch_subtree = max_depth > 0;
             let mut candidates: Vec<(String, String)> = roots
                 .iter()
                 .filter(|r| is_dir(r))
-                .map(|r| (r.clone(), canonicalize_dir(r)))
+                .map(|r| {
+                    let canon_key = cx_core::workshop::dedup_key(&canonicalize_dir(r), true);
+                    (r.clone(), canon_key)
+                })
                 .collect();
             candidates.sort_by(|a, b| a.1.len().cmp(&b.1.len()).then_with(|| a.1.cmp(&b.1)));
 
             let mut seen_canons = BTreeSet::new();
             let mut desired = Vec::new();
-            for (root, canon) in candidates {
-                if desired.len() >= MAXIMUM_WAIT_OBJECTS {
-                    break;
-                }
-                if has_watched_ancestor(&seen_canons, &canon) {
+            let mut truncated = false;
+            for (root, canon_key) in candidates {
+                if has_watched_ancestor(&seen_canons, &canon_key) {
                     continue;
                 }
-                if seen_canons.insert(canon.clone()) {
-                    desired.push((root.clone(), canon));
-                    scan_win_symlinks(&root, 0, max_depth, &mut seen_canons, &mut desired);
+                if desired.len() >= MAXIMUM_WAIT_OBJECTS {
+                    truncated = true;
+                    break;
+                }
+                if seen_canons.insert(canon_key.clone()) {
+                    desired.push((root.clone(), canon_key));
+                    scan_win_symlinks(&root, 0, max_depth, &mut seen_canons, &mut desired, &mut truncated);
+                }
+            }
+            if truncated {
+                self.truncated_overflow_pending = true;
+                if !self.truncated_logged {
+                    self.truncated_logged = true;
+                    crate::log::global_always(
+                        "Mods: Windows directory watch limit (64 handles) reached; extra links/symlinks will require manual refresh",
+                    );
                 }
             }
 
@@ -1812,7 +1925,9 @@ mod imp {
             let mut i = self.entries.len();
             while i > 0 {
                 i -= 1;
-                if !desired_set.contains(&self.entries[i].canon) {
+                if !desired_set.contains(&self.entries[i].canon_key)
+                    || self.entries[i].watch_subtree != watch_subtree
+                {
                     let removed = self.entries.remove(i);
                     if removed.handle != 0 && removed.handle != INVALID_HANDLE_VALUE {
                         unsafe { FindCloseChangeNotification(removed.handle) };
@@ -1820,8 +1935,8 @@ mod imp {
                 }
             }
 
-            for (dir, canon) in desired {
-                if let Some(ent) = self.entries.iter_mut().find(|e| e.canon == canon) {
+            for (dir, canon_key) in desired {
+                if let Some(ent) = self.entries.iter_mut().find(|e| e.canon_key == canon_key) {
                     ent.dir = dir;
                     continue;
                 }
@@ -1829,14 +1944,31 @@ mod imp {
                     break;
                 }
                 let wide = to_wide_long_nul(&dir);
-                let handle = unsafe { FindFirstChangeNotificationW(wide.as_ptr(), 1, WIN_WATCH_MASK) };
+                let handle = unsafe {
+                    FindFirstChangeNotificationW(wide.as_ptr(), i32::from(watch_subtree), WIN_WATCH_MASK)
+                };
                 if handle != 0 && handle != INVALID_HANDLE_VALUE {
-                    self.entries.push(WinWatchEntry { handle, dir, canon });
+                    self.entries.push(WinWatchEntry {
+                        handle,
+                        dir,
+                        canon_key,
+                        watch_subtree,
+                    });
                 }
             }
         }
 
         pub fn wait_events(&mut self, timeout_ms: i32, out: &mut Vec<WatchEvent>) -> bool {
+            if self.truncated_overflow_pending {
+                self.truncated_overflow_pending = false;
+                out.push(WatchEvent {
+                    dir: String::new(),
+                    name: String::new(),
+                    is_dir: true,
+                    kind: WatchEventKind::Overflow,
+                });
+                return true;
+            }
             if self.entries.is_empty() {
                 unsafe { Sleep(timeout_ms.clamp(0, 500) as u32) };
                 return false;
@@ -1849,17 +1981,51 @@ mod imp {
                 return false;
             }
             if rc < WAIT_OBJECT_0 || rc >= WAIT_OBJECT_0 + handles.len() as u32 {
-                unsafe { Sleep(50) };
-                return false;
+                let mut dead = Vec::new();
+                for (idx, &h) in handles.iter().enumerate() {
+                    if unsafe { WaitForMultipleObjects(1, &h, 0, 0) } == WAIT_FAILED {
+                        dead.push(idx);
+                        out.push(WatchEvent {
+                            dir: self.entries[idx].dir.clone(),
+                            name: String::new(),
+                            is_dir: true,
+                            kind: WatchEventKind::DirStructureChanged,
+                        });
+                    }
+                }
+                if dead.is_empty() {
+                    unsafe { Sleep(50) };
+                    return false;
+                }
+                for idx in dead.into_iter().rev() {
+                    let removed = self.entries.remove(idx);
+                    if removed.handle != 0 && removed.handle != INVALID_HANDLE_VALUE {
+                        unsafe { FindCloseChangeNotification(removed.handle) };
+                    }
+                }
+                return !out.is_empty();
             }
 
             let first_idx = (rc - WAIT_OBJECT_0) as usize;
             let mut signaled = false;
             let mut dead = Vec::new();
             for (idx, &h) in handles.iter().enumerate() {
-                let hit = idx == first_idx
-                    || unsafe { WaitForMultipleObjects(1, &h, 0, 0) } == WAIT_OBJECT_0;
-                if !hit {
+                let single = if idx == first_idx {
+                    WAIT_OBJECT_0
+                } else {
+                    unsafe { WaitForMultipleObjects(1, &h, 0, 0) }
+                };
+                if single == WAIT_FAILED {
+                    dead.push(idx);
+                    out.push(WatchEvent {
+                        dir: self.entries[idx].dir.clone(),
+                        name: String::new(),
+                        is_dir: true,
+                        kind: WatchEventKind::DirStructureChanged,
+                    });
+                    continue;
+                }
+                if single != WAIT_OBJECT_0 {
                     continue;
                 }
                 signaled = true;
@@ -1885,7 +2051,7 @@ mod imp {
                     unsafe { FindCloseChangeNotification(removed.handle) };
                 }
             }
-            signaled
+            signaled || !out.is_empty()
         }
     }
 }

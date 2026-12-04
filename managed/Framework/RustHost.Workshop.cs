@@ -494,7 +494,7 @@ public static unsafe partial class RustHost
     internal static HotReloadItem[]? DecodeHotReloadBatch(ReadOnlySpan<byte> span)
     {
         int pos = 0;
-        if (!TryReadU16(span, ref pos, out ushort count) || count == 0) return null;
+        if (!TryReadU16(span, ref pos, out ushort count) || count == 0 || count > (span.Length - pos) / 8) return null;
         var items = new HotReloadItem[count];
         for (int i = 0; i < count; i++)
         {

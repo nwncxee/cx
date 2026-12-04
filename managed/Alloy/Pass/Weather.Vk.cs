@@ -42,9 +42,10 @@ internal static unsafe partial class Weather
 
     /// <summary>The task, mesh and fragment stages for rain or snow on the mesh path; a content override of the mesh and
     /// fragment pair is taken as the vertex and fragment pair is.</summary>
-    internal static (string Ts, string Ms, string Fs) VkMeshTexts(bool snow, ExtenderLog log)
+    internal static (string Ts, string Ms, string Fs) VkMeshTexts(bool snow, ExtenderLog log, bool embeddedOnly = false)
     {
         string fs = snow ? ShdSnowFs : ShdRainFs;
+        if (embeddedOnly) return (ShaderStages.Source(ShdWxTask), ShaderStages.Source(ShdWxMesh), ShaderStages.Source(fs));
         string ts = ShaderResource.Override(ShdWxTask, log) is { } o ? ShaderSource.Content(o, log) : ShaderStages.Source(ShdWxTask);
         ShaderTexts.Pair(ShdWxMesh, ShaderStages.Source(ShdWxMesh), fs, ShaderStages.Source(fs), log, "Weather mesh",
                         out string m, out string f);
@@ -52,9 +53,10 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>The stage pair for rain or snow, as GL builds it.</summary>
-    internal static (string Vs, string Fs) VkTexts(bool snow, ExtenderLog log)
+    internal static (string Vs, string Fs) VkTexts(bool snow, ExtenderLog log, bool embeddedOnly = false)
     {
         string fs = snow ? ShdSnowFs : ShdRainFs;
+        if (embeddedOnly) return (ShaderStages.Source(ShdWeatherVs), ShaderStages.Source(fs));
         ShaderTexts.Pair(ShdWeatherVs, ShaderStages.Source(ShdWeatherVs), fs, ShaderStages.Source(fs), log, "Weather",
                         out string v, out string f);
         return (v, f);
@@ -126,8 +128,9 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>The splash stage pair, as GL builds it.</summary>
-    internal static (string Vs, string Fs) VkSplashTexts(ExtenderLog log)
+    internal static (string Vs, string Fs) VkSplashTexts(ExtenderLog log, bool embeddedOnly = false)
     {
+        if (embeddedOnly) return (ShaderStages.Source(ShdSplashVs), ShaderStages.Source(ShdSplashFs));
         ShaderTexts.Pair(ShdSplashVs, ShaderStages.Source(ShdSplashVs), ShdSplashFs, ShaderStages.Source(ShdSplashFs), log,
                         "Weather splash", out string v, out string f);
         return (v, f);

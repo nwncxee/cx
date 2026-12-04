@@ -147,7 +147,9 @@ internal static class VkPrograms
             {
                 (string v, _) = LitTexts(log, what, embeddedOnly);
                 string f = AlloyRenderer.BindlessFs(v, AlloyRenderer.DepthFeatFs);
-                return (Final(ShaderSource.Content(v, log), log, what, true), Final(ShaderSource.Content(f, log), log, what, true));
+                string cv = embeddedOnly ? v : ShaderSource.Content(v, log);
+                string cf = embeddedOnly ? f : ShaderSource.Content(f, log);
+                return (Final(cv, log, what, true), Final(cf, log, what, true));
             }
         }
     }

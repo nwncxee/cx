@@ -557,10 +557,17 @@ public static unsafe partial class DbAnim
             }
             else if (loop)
             {
-                float t = _rTime[s] % next.Length;
-                if (t < 0f) t += next.Length;
-                _rTime[s] = t;
-                _rPrev[s] = t;
+                if (_rTime[s] < 0f)
+                {
+                    _rTime[s] = 0f;
+                    _rPrev[s] = 0f;
+                }
+                else
+                {
+                    float t = _rTime[s] % next.Length;
+                    _rTime[s] = t;
+                    _rPrev[s] = t;
+                }
             }
             else
             {

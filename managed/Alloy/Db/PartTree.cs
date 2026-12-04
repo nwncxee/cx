@@ -146,6 +146,7 @@ public static partial class PartTree
         SceneDb.Parts.FreeRange(first, count);
         SceneDb.ObjPartFirst[i] = 0;
         SceneDb.ObjPartCount[i] = 0;
+        SceneDb.Touch(obj, Dirty.Tree);
     }
 
     /// <summary>What the build is allowed to do to the tree. All off is the object path.</summary>

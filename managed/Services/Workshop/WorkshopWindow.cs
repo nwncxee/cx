@@ -277,7 +277,22 @@ public sealed partial class WorkshopWindow
     private string _devMasterBtnLabel = "All Dev: ON";
     private string _devWatchCountText = "Watching 0 Dev file(s)";
     private string _twoDaNoticeText = "";
-    private string _search = "";
+    private string _conflictTruncBannerText = "";
+    private string _inspOverlapTruncText = "";
+    private string _modSearch = "";
+    private string _overlapSearch = "";
+    private string ActiveSearch
+    {
+        get => View == ManagerView.AllOverlaps ? _overlapSearch : _modSearch;
+        set
+        {
+            if (View == ManagerView.AllOverlaps) _overlapSearch = value;
+            else _modSearch = value;
+        }
+    }
+    private bool HidesCollapsedSections => _sourceFilter == 0 && string.IsNullOrEmpty(_modSearch);
+    private bool CanStepDown(int rawSlot, bool isSep, bool sepCollapsed, int secModCount)
+        => (HidesCollapsedSections && isSep && sepCollapsed ? rawSlot + 1 + secModCount : rawSlot + 1) < _unfilteredActiveCount;
     private bool _searchFocused;
     private string _selectedUid = "";
     private ulong _selectedId;
@@ -373,7 +388,7 @@ public sealed partial class WorkshopWindow
     private string _copiedTag = "";
     private long _copiedAt;
 
-    public string SearchText => _search;
+    public string SearchText => ActiveSearch;
     public bool SearchFocused => _searchFocused;
     public bool Renaming => _renaming;
     public bool CreatingSeparator => _creatingSep;
@@ -455,6 +470,7 @@ public sealed partial class WorkshopWindow
         ProfileDrop.Close();
         ConflictDrop.Close();
         Tip.Cut();
+        ClearHoverState();
         InactiveCol.Reset();
         ActiveCol.Reset();
         InspectorCol.Reset();
@@ -469,8 +485,11 @@ public sealed partial class WorkshopWindow
 
     public void Rebase(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
+        CancelDrag();
         ProfileDrop.Close();
         ConflictDrop.Close();
+        Tip.Cut();
+        ClearHoverState();
         Measure(vpW, vpH, em, body, small);
         X = Window.ClampAxis(X, W, vpW);
         Y = Window.ClampAxis(Y, H, vpH);
@@ -520,6 +539,7 @@ public sealed partial class WorkshopWindow
         ProfileDrop.Close();
         ConflictDrop.Close();
         Tip.Cut();
+        ClearHoverState();
         InactiveCol.MouseUp();
         ActiveCol.MouseUp();
         InspectorCol.MouseUp();
@@ -540,6 +560,7 @@ public sealed partial class WorkshopWindow
         ProfileDrop.Close();
         ConflictDrop.Close();
         Tip.Cut();
+        ClearHoverState();
         FullCol.Reset();
         Place();
         Relayout();
@@ -554,6 +575,8 @@ public sealed partial class WorkshopWindow
         CancelDrag();
         ProfileDrop.Close();
         ConflictDrop.Close();
+        Tip.Cut();
+        ClearHoverState();
         InactiveCol.Offset = 0f;
         ActiveCol.Offset = 0f;
         InspectorCol.Offset = 0f;
@@ -597,19 +620,6 @@ public sealed partial class WorkshopWindow
     private float BodyTop() => ToolbarBottom() + DisabledBannerH;
     private float BodyBottom() => Y + H - FooterH;
 
-    private void ClearTextFocus()
-    {
-        _searchFocused = false;
-        _renaming = false;
-        _renameText = "";
-        _creatingProfile = false;
-        _newProfileName = "";
-        _creatingSep = false;
-        _newSepName = "";
-        _linkPathFocused = false;
-        _settingsPathFocused = false;
-    }
-
     private void CancelDrag()
     {
         _dragging = false;
@@ -620,40 +630,38 @@ public sealed partial class WorkshopWindow
         _dropOnInactive = false;
     }
 
-    internal static string TrimLastRune(string s)
+    private void ClearHoverState()
     {
-        if (string.IsNullOrEmpty(s)) return "";
-        if (s.Length >= 2 && char.IsLowSurrogate(s[^1]) && char.IsHighSurrogate(s[^2]))
-            return s.Substring(0, s.Length - 2);
-        return s.Substring(0, s.Length - 1);
+        _hoverView = -1;
+        _hoverClose = false;
+        _hoverFooterBtn = -1;
+        _hoverInspBtn = -1;
+        _hoverOverlapIdx = -1;
+        _hoverInspOvResetIdx = -1;
+        _hoverInspOvPickerIdx = -1;
+        _hoverFullOverlapIdx = -1;
+        _hoverOverlapResetIdx = -1;
+        _hoverOverlapPickerIdx = -1;
+        _hoverPinBannerReset = false;
+        _hoverModUid = "";
+        _hoverModActive = false;
+        _hoverInlineBtn = -1;
+        _hoverDevBtn = -1;
+        _hoverDevLinkRemove = -1;
+        _hoverAddSepBtn = false;
+        _hoverSepColor = -1;
+        _hoverInspSepColor = -1;
+        _hoverSettingsBtn = -1;
+        _hoverTierBtn = -1;
+        _hoverPrioBtn = -1;
+        _hoverOverlapFilter = -1;
+        _hoverProfileBtn = -1;
+        _hoverSourceFilter = -1;
+        _hoverToggleAll = -1;
+        _hoverSepCreateBtn = -1;
+        _hoverAutoSort = false;
+        _hoverDevMaster = false;
     }
-
-    internal static string AppendSingleLine(string existing, string? raw, int maxLen)
-    {
-        if (string.IsNullOrEmpty(raw) || existing.Length >= maxLen) return existing;
-        var sb = new StringBuilder(Math.Min(maxLen, existing.Length + raw.Length));
-        sb.Append(existing);
-        foreach (Rune r in raw.EnumerateRunes())
-        {
-            if (r.Value < ' ' || r.Value == 0x7F) continue;
-            int need = r.Utf16SequenceLength;
-            if (sb.Length + need > maxLen) break;
-            if (need == 1)
-            {
-                sb.Append((char)r.Value);
-            }
-            else
-            {
-                int v = r.Value - 0x10000;
-                sb.Append((char)(0xD800 + (v >> 10)));
-                sb.Append((char)(0xDC00 + (v & 0x3FF)));
-            }
-        }
-        return sb.ToString();
-    }
-
-    internal static string SanitizeSingleLinePaste(string? raw, int maxLen)
-        => string.IsNullOrWhiteSpace(raw) ? "" : AppendSingleLine("", raw.Trim(), maxLen);
 
     private void PaneBounds(int idx, out float x0, out float x1)
     {
@@ -712,237 +720,6 @@ public sealed partial class WorkshopWindow
     private void RebuildView()
     {
         Place();
-        _inactiveRows.Clear();
-        _activeRows.Clear();
-        _overlapRows.Clear();
-        _statusRows.Clear();
-        _devLinkRows.Clear();
-        _devEventRows.Clear();
-        _activeIndexByUid.Clear();
-
-        var modByUid = new Dictionary<string, WorkshopModEntry>(_snap.Mods.Length, StringComparer.Ordinal);
-        var modRankByUid = new Dictionary<string, int>(_snap.Mods.Length, StringComparer.Ordinal);
-        var secModCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        var secModUids = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        _unfilteredActiveCount = 0;
-        _unfilteredActiveModCount = 0;
-        _unfilteredInactiveCount = 0;
-        _unfilteredOrphanCount = 0;
-        string? curSepUid = null;
-
-        foreach (WorkshopModEntry m in _snap.Mods)
-        {
-            if (!string.IsNullOrEmpty(m.Uid)) modByUid[m.Uid] = m;
-            if (m.Tier != _activeTier) continue;
-            if (m.Source == 2)
-            {
-                _unfilteredOrphanCount++;
-            }
-            else if (m.Enabled)
-            {
-                _activeIndexByUid[m.Uid] = _unfilteredActiveCount;
-                _unfilteredActiveCount++;
-                if (m.IsSeparator)
-                {
-                    curSepUid = m.Uid;
-                    if (!secModUids.ContainsKey(curSepUid))
-                        secModUids[curSepUid] = new List<string>();
-                }
-                else
-                {
-                    modRankByUid[m.Uid] = _unfilteredActiveModCount;
-                    _unfilteredActiveModCount++;
-                    if (curSepUid != null)
-                    {
-                        secModCounts[curSepUid] = secModCounts.TryGetValue(curSepUid, out int sc) ? sc + 1 : 1;
-                        secModUids[curSepUid].Add(m.Uid);
-                    }
-                }
-            }
-            else if (!m.IsSeparator)
-            {
-                _unfilteredInactiveCount++;
-            }
-        }
-
-        string prevSel = _selectedUid;
-        if (string.IsNullOrEmpty(_selectedUid) || !modByUid.TryGetValue(_selectedUid, out WorkshopModEntry? selEntry) || selEntry.Tier != _activeTier)
-        {
-            _selectedUid = "";
-            foreach (WorkshopModEntry m in _snap.Mods)
-            {
-                if (m.Tier == _activeTier && m.Enabled && m.Source != 2 && !m.IsSeparator) { _selectedUid = m.Uid; break; }
-            }
-            if (string.IsNullOrEmpty(_selectedUid))
-            {
-                foreach (WorkshopModEntry m in _snap.Mods)
-                {
-                    if (m.Tier == _activeTier) { _selectedUid = m.Uid; break; }
-                }
-            }
-        }
-        _selectedId = !string.IsNullOrEmpty(_selectedUid) && modByUid.TryGetValue(_selectedUid, out WorkshopModEntry? sm) ? sm.Id : 0;
-        if (_selectedUid != prevSel)
-        {
-            _renaming = false;
-            _renameText = "";
-        }
-
-        _relToSelected.Clear();
-        if (!string.IsNullOrEmpty(_selectedUid))
-        {
-            foreach (WorkshopConflictEntry c in _snap.Conflicts)
-            {
-                if (!c.WinnerIsLocal && c.WinnerUid == _selectedUid)
-                {
-                    foreach (string suid in c.ShadowedUids)
-                        if (!string.IsNullOrEmpty(suid) && suid != _selectedUid && !_relToSelected.ContainsKey(suid))
-                            _relToSelected[suid] = 1;
-                }
-                else
-                {
-                    bool selShadowed = false;
-                    foreach (string suid in c.ShadowedUids)
-                        if (suid == _selectedUid) { selShadowed = true; break; }
-                    if (selShadowed && !c.WinnerIsLocal && !string.IsNullOrEmpty(c.WinnerUid))
-                        _relToSelected[c.WinnerUid] = 2;
-                }
-            }
-        }
-
-        bool filtering = _sourceFilter != 0 || !string.IsNullOrEmpty(_search);
-        bool insideCollapsedSep = false;
-        int visibleActiveMods = 0;
-
-        foreach (WorkshopModEntry m in _snap.Mods)
-        {
-            if (m.Tier != _activeTier) continue;
-            if (m.IsSeparator)
-            {
-                insideCollapsedSep = m.SepCollapsed;
-                if (_sourceFilter != 0) continue;
-                if (!string.IsNullOrEmpty(_search) && !MatchesSearch(m, _search)) continue;
-                int sepRawSlot = _activeIndexByUid.TryGetValue(m.Uid, out int rs) ? rs : 0;
-                int secCount = secModCounts.TryGetValue(m.Uid, out int sc) ? sc : 0;
-                string secLbl = secCount == 1
-                    ? (m.SepCollapsed ? "1 hidden" : "1 mod")
-                    : (m.SepCollapsed ? $"{secCount} hidden" : $"{secCount} mods");
-                _activeRows.Add(new ModRowVm
-                {
-                    Id = m.Id,
-                    Uid = m.Uid,
-                    Tier = m.Tier,
-                    Enabled = true,
-                    Mounted = true,
-                    Source = 0,
-                    SourceKind = 10,
-                    TitleSource = m.TitleSource,
-                    IsSeparator = true,
-                    SepCollapsed = m.SepCollapsed,
-                    SepColor = m.SepColor,
-                    RawActiveSlot = sepRawSlot,
-                    SectionModCount = secCount,
-                    SectionCountLabel = secLbl,
-                    ActiveRank = -1,
-                    Title = string.IsNullOrEmpty(m.DisplayTitle) ? "Section" : m.DisplayTitle,
-                });
-                continue;
-            }
-
-            bool isActive = m.Enabled && m.Source != 2;
-            if (isActive && !filtering && insideCollapsedSep) continue;
-            if (!MatchesSourceFilter(m, _sourceFilter)) continue;
-            if (!MatchesSearch(m, _search)) continue;
-
-            bool alloyOn = CX.Alloy.Renderer.On;
-            bool hasWarn = m.Source == 2 || (m.VanillaShdCount > 0 && alloyOn) || m.MisplacedRootFiles > 0
-                || m.OversizedResRefCount > 0 || m.DepIssueCount > 0;
-            string warnTip = BuildWarningTip(m);
-            uint ovrTotal = m.ConflictWins + m.ConflictLosses;
-            string ovrBadge = m.TwoDaConflictCount > 0
-                ? $"[2DA:{m.TwoDaConflictCount}]"
-                : ovrTotal > 0 ? $"{ovrTotal} ovr" : "";
-            string pinBadge = m.PinWins > 0 && m.PinLosses > 0
-                ? $"PIN:+{m.PinWins}/-{m.PinLosses}"
-                : m.PinWins > 0
-                    ? $"PIN:+{m.PinWins}"
-                    : m.PinLosses > 0
-                        ? $"PIN:-{m.PinLosses}"
-                        : "";
-            string subLine = m.Source == 2
-                ? $"{m.Uid} · orphan · {FormatSize(m.SizeBytes)}"
-                : BuildModSubLine(m);
-            string gitBadge = string.IsNullOrEmpty(m.GitBranch) ? "" : m.GitBranch;
-
-            if (isActive)
-            {
-                int rawIdx = _activeIndexByUid.TryGetValue(m.Uid, out int r) ? r : 0;
-                int mRank = modRankByUid.TryGetValue(m.Uid, out int mr) ? mr : 0;
-                byte rel = _relToSelected.TryGetValue(m.Uid, out byte rl) ? rl : (byte)0;
-                visibleActiveMods++;
-                _activeRows.Add(new ModRowVm
-                {
-                    Id = m.Id,
-                    SteamId = m.SteamId,
-                    Uid = m.Uid,
-                    Tier = m.Tier,
-                    Enabled = true,
-                    Mounted = m.Mounted,
-                    Source = m.Source,
-                    SourceKind = m.SourceKind,
-                    TitleSource = m.TitleSource,
-                    RawActiveSlot = rawIdx,
-                    ActiveRank = mRank,
-                    RankLabel = m.Tier == 1 && _snap.DevMasterOff ? "HOLD" : $"#{mRank + 1}",
-                    SourceBadge = SourceKindBadge(m.SourceKind),
-                    GitBadge = gitBadge,
-                    Title = m.DisplayTitle,
-                    SubLine = subLine,
-                    OverlapBadge = ovrBadge,
-                    PinBadge = pinBadge,
-                    ConflictRelation = rel,
-                    ConflictTag = rel == 1 ? "Shadowed" : rel == 2 ? "Shadows" : "",
-                    HasWarning = hasWarn,
-                    HasVanillaShd = m.VanillaShdCount > 0 && CX.Alloy.Renderer.On,
-                    Has2daConflict = m.TwoDaConflictCount > 0,
-                    HasDepIssue = m.DepIssueCount > 0,
-                    HasPinWins = m.PinWins > 0,
-                    HasPinLosses = m.PinLosses > 0,
-                    WarningTip = warnTip,
-                });
-            }
-            else
-            {
-                _inactiveRows.Add(new ModRowVm
-                {
-                    Id = m.Id,
-                    SteamId = m.SteamId,
-                    Uid = m.Uid,
-                    Tier = m.Tier,
-                    Enabled = false,
-                    Mounted = false,
-                    Source = m.Source,
-                    SourceKind = m.SourceKind,
-                    TitleSource = m.TitleSource,
-                    RawActiveSlot = -1,
-                    ActiveRank = -1,
-                    RankLabel = m.Source == 2 ? "ORPH" : "OFF",
-                    SourceBadge = SourceKindBadge(m.SourceKind),
-                    GitBadge = gitBadge,
-                    Title = m.DisplayTitle,
-                    SubLine = subLine,
-                    OverlapBadge = ovrBadge,
-                    PinBadge = pinBadge,
-                    HasWarning = hasWarn,
-                    HasVanillaShd = m.VanillaShdCount > 0 && CX.Alloy.Renderer.On,
-                    Has2daConflict = m.TwoDaConflictCount > 0,
-                    HasDepIssue = m.DepIssueCount > 0,
-                    HasPinWins = m.PinWins > 0,
-                    HasPinLosses = m.PinLosses > 0,
-                    WarningTip = warnTip,
-                });
-            }
-        }
 
         _summaryText = !_snap.EnabledBoot
             ? "Mod Manager off (restart after enabling)"
@@ -961,37 +738,289 @@ public sealed partial class WorkshopWindow
                 ? $"Pinned Overrides ({_snap.ActivePinCount} active · {_snap.StalePinCount} stale/idle) — per-file winners override load order"
                 : $"Pinned Overrides ({_snap.ActivePinCount} active) — per-file winners override load order";
         if (_snap.ActivePinCount == 0) _clearPinsArmed = false;
-
-        string tierLbl = _activeTier == 1 ? "Dev" : "Override";
-        _inactiveHeader = _unfilteredOrphanCount > 0
-            ? $"{tierLbl} Inactive ({_inactiveRows.Count}/{_unfilteredInactiveCount + _unfilteredOrphanCount}, {_unfilteredOrphanCount} orphan)"
-            : $"{tierLbl} Inactive ({_inactiveRows.Count})";
-        _activeHeader = _activeTier == 1 && _snap.DevMasterOff
-            ? "Dev Active (PAUSED — All Dev Off)"
-            : $"{tierLbl} Active ({visibleActiveMods}/{_unfilteredActiveModCount} · top wins)";
-
-        _profileBtnLabel = $"Profile: {_snap.ActiveProfile}";
-        _devWatchBtnLabel = _snap.HotReloadEnabled ? "Watchdog: ON" : "Watchdog: OFF";
-        _devMasterBtnLabel = _snap.DevMasterOff ? "ALL DEV OFF" : "All Dev: ON";
-        _devWatchCountText = _snap.DevMasterOff
-            ? "Development tier paused (All Dev Off active — checkboxes & order preserved)"
-            : !CX.Alloy.Renderer.On
-                ? $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} event(s) (Alloy off: .shd/.mtr/.mdl live reload inactive)"
-                : $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} recent event(s)";
         _twoDaNoticeText = _snap.TwoDaConflicts > 0
             ? $"{_snap.TwoDaConflicts} .2da conflict(s) detected (2DAs are NOT auto-merged; top active package wins whole file)"
             : "";
+        _conflictTruncBannerText = _snap.TotalConflicts > _snap.Conflicts.Length
+            ? $"Showing first {_snap.Conflicts.Length} of {_snap.TotalConflicts} overlaps — filter or resolve top conflicts to see remaining"
+            : "";
 
-        InactiveCol.ContentH = _inactiveRows.Count * RowH + 0.4f * Em;
-        InactiveCol.Clamp();
-        ActiveCol.ContentH = _activeRows.Count * RowH + 0.4f * Em;
-        ActiveCol.Clamp();
+        if (View == ManagerView.ModManager)
+        {
+            _inactiveRows.Clear();
+            _activeRows.Clear();
+            _activeIndexByUid.Clear();
 
-        RebuildInspector(modByUid, modRankByUid, secModCounts, secModUids);
-        RebuildOverlaps(modByUid);
-        RebuildDevTab();
-        RebuildStatus();
-        RebuildSettingsTab();
+            var modByUid = new Dictionary<string, WorkshopModEntry>(_snap.Mods.Length, StringComparer.Ordinal);
+            var modRankByUid = new Dictionary<string, int>(_snap.Mods.Length, StringComparer.Ordinal);
+            var secModCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var secModUids = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            _unfilteredActiveCount = 0;
+            _unfilteredActiveModCount = 0;
+            _unfilteredInactiveCount = 0;
+            _unfilteredOrphanCount = 0;
+            string? curSepUid = null;
+
+            foreach (WorkshopModEntry m in _snap.Mods)
+            {
+                if (!string.IsNullOrEmpty(m.Uid)) modByUid[m.Uid] = m;
+                if (m.Tier != _activeTier) continue;
+                if (m.Source == 2)
+                {
+                    _unfilteredOrphanCount++;
+                }
+                else if (m.Enabled)
+                {
+                    _activeIndexByUid[m.Uid] = _unfilteredActiveCount;
+                    _unfilteredActiveCount++;
+                    if (m.IsSeparator)
+                    {
+                        curSepUid = m.Uid;
+                        if (!secModUids.ContainsKey(curSepUid))
+                            secModUids[curSepUid] = new List<string>();
+                    }
+                    else
+                    {
+                        modRankByUid[m.Uid] = _unfilteredActiveModCount;
+                        _unfilteredActiveModCount++;
+                        if (curSepUid != null)
+                        {
+                            secModCounts[curSepUid] = secModCounts.TryGetValue(curSepUid, out int sc) ? sc + 1 : 1;
+                            secModUids[curSepUid].Add(m.Uid);
+                        }
+                    }
+                }
+                else if (!m.IsSeparator)
+                {
+                    _unfilteredInactiveCount++;
+                }
+            }
+
+            string prevSel = _selectedUid;
+            if (string.IsNullOrEmpty(_selectedUid) || !modByUid.TryGetValue(_selectedUid, out WorkshopModEntry? selEntry) || selEntry.Tier != _activeTier)
+            {
+                _selectedUid = "";
+                foreach (WorkshopModEntry m in _snap.Mods)
+                {
+                    if (m.Tier == _activeTier && m.Enabled && m.Source != 2 && !m.IsSeparator) { _selectedUid = m.Uid; break; }
+                }
+                if (string.IsNullOrEmpty(_selectedUid))
+                {
+                    foreach (WorkshopModEntry m in _snap.Mods)
+                    {
+                        if (m.Tier == _activeTier) { _selectedUid = m.Uid; break; }
+                    }
+                }
+            }
+            _selectedId = !string.IsNullOrEmpty(_selectedUid) && modByUid.TryGetValue(_selectedUid, out WorkshopModEntry? sm) ? sm.Id : 0;
+            if (_selectedUid != prevSel)
+            {
+                _renaming = false;
+                _renameText = "";
+            }
+
+            _relToSelected.Clear();
+            if (!string.IsNullOrEmpty(_selectedUid))
+            {
+                foreach (WorkshopConflictEntry c in _snap.Conflicts)
+                {
+                    if (!c.WinnerIsLocal && c.WinnerUid == _selectedUid)
+                    {
+                        foreach (string suid in c.ShadowedUids)
+                            if (!string.IsNullOrEmpty(suid) && suid != _selectedUid && !_relToSelected.ContainsKey(suid))
+                                _relToSelected[suid] = 1;
+                    }
+                    else
+                    {
+                        bool selShadowed = false;
+                        foreach (string suid in c.ShadowedUids)
+                            if (suid == _selectedUid) { selShadowed = true; break; }
+                        if (selShadowed && !c.WinnerIsLocal && !string.IsNullOrEmpty(c.WinnerUid))
+                            _relToSelected[c.WinnerUid] = 2;
+                    }
+                }
+            }
+
+            bool insideCollapsedSep = false;
+            int visibleActiveMods = 0;
+
+            foreach (WorkshopModEntry m in _snap.Mods)
+            {
+                if (m.Tier != _activeTier) continue;
+                if (m.IsSeparator)
+                {
+                    insideCollapsedSep = m.SepCollapsed;
+                    if (_sourceFilter != 0) continue;
+                    if (!string.IsNullOrEmpty(_modSearch) && !MatchesSearch(m, _modSearch)) continue;
+                    int sepRawSlot = _activeIndexByUid.TryGetValue(m.Uid, out int rs) ? rs : 0;
+                    int secCount = secModCounts.TryGetValue(m.Uid, out int sc) ? sc : 0;
+                    string secLbl = secCount == 1
+                        ? (m.SepCollapsed ? "1 hidden" : "1 mod")
+                        : (m.SepCollapsed ? $"{secCount} hidden" : $"{secCount} mods");
+                    _activeRows.Add(new ModRowVm
+                    {
+                        Id = m.Id,
+                        Uid = m.Uid,
+                        Tier = m.Tier,
+                        Enabled = true,
+                        Mounted = true,
+                        Source = 0,
+                        SourceKind = 10,
+                        TitleSource = m.TitleSource,
+                        IsSeparator = true,
+                        SepCollapsed = m.SepCollapsed,
+                        SepColor = m.SepColor,
+                        RawActiveSlot = sepRawSlot,
+                        SectionModCount = secCount,
+                        SectionCountLabel = secLbl,
+                        ActiveRank = -1,
+                        Title = string.IsNullOrEmpty(m.DisplayTitle) ? "Section" : m.DisplayTitle,
+                    });
+                    continue;
+                }
+
+                bool isActive = m.Enabled && m.Source != 2;
+                if (isActive && HidesCollapsedSections && insideCollapsedSep) continue;
+                if (!MatchesSourceFilter(m, _sourceFilter)) continue;
+                if (!MatchesSearch(m, _modSearch)) continue;
+
+                bool alloyOn = CX.Alloy.Renderer.On;
+                bool hasWarn = m.Source == 2 || (m.VanillaShdCount > 0 && alloyOn) || m.MisplacedRootFiles > 0
+                    || m.OversizedResRefCount > 0 || m.DepIssueCount > 0;
+                string warnTip = BuildWarningTip(m);
+                uint ovrTotal = m.ConflictWins + m.ConflictLosses;
+                string ovrBadge = m.TwoDaConflictCount > 0
+                    ? $"[2DA:{m.TwoDaConflictCount}]"
+                    : ovrTotal > 0 ? $"{ovrTotal} ovr" : "";
+                string pinBadge = m.PinWins > 0 && m.PinLosses > 0
+                    ? $"PIN:+{m.PinWins}/-{m.PinLosses}"
+                    : m.PinWins > 0
+                        ? $"PIN:+{m.PinWins}"
+                        : m.PinLosses > 0
+                            ? $"PIN:-{m.PinLosses}"
+                            : "";
+                string subLine = m.Source == 2
+                    ? $"{m.Uid} · orphan · {FormatSize(m.SizeBytes)}"
+                    : BuildModSubLine(m);
+                string gitBadge = string.IsNullOrEmpty(m.GitBranch) ? "" : m.GitBranch;
+
+                if (isActive)
+                {
+                    int rawIdx = _activeIndexByUid.TryGetValue(m.Uid, out int r) ? r : 0;
+                    int mRank = modRankByUid.TryGetValue(m.Uid, out int mr) ? mr : 0;
+                    byte rel = _relToSelected.TryGetValue(m.Uid, out byte rl) ? rl : (byte)0;
+                    visibleActiveMods++;
+                    _activeRows.Add(new ModRowVm
+                    {
+                        Id = m.Id,
+                        SteamId = m.SteamId,
+                        Uid = m.Uid,
+                        Tier = m.Tier,
+                        Enabled = true,
+                        Mounted = m.Mounted,
+                        Source = m.Source,
+                        SourceKind = m.SourceKind,
+                        TitleSource = m.TitleSource,
+                        RawActiveSlot = rawIdx,
+                        ActiveRank = mRank,
+                        RankLabel = m.Tier == 1 && _snap.DevMasterOff ? "HOLD" : $"#{mRank + 1}",
+                        SourceBadge = SourceKindBadge(m.SourceKind),
+                        GitBadge = gitBadge,
+                        Title = m.DisplayTitle,
+                        SubLine = subLine,
+                        OverlapBadge = ovrBadge,
+                        PinBadge = pinBadge,
+                        ConflictRelation = rel,
+                        ConflictTag = rel == 1 ? "Shadowed" : rel == 2 ? "Shadows" : "",
+                        HasWarning = hasWarn,
+                        HasVanillaShd = m.VanillaShdCount > 0 && CX.Alloy.Renderer.On,
+                        Has2daConflict = m.TwoDaConflictCount > 0,
+                        HasDepIssue = m.DepIssueCount > 0,
+                        HasPinWins = m.PinWins > 0,
+                        HasPinLosses = m.PinLosses > 0,
+                        WarningTip = warnTip,
+                    });
+                }
+                else
+                {
+                    _inactiveRows.Add(new ModRowVm
+                    {
+                        Id = m.Id,
+                        SteamId = m.SteamId,
+                        Uid = m.Uid,
+                        Tier = m.Tier,
+                        Enabled = false,
+                        Mounted = false,
+                        Source = m.Source,
+                        SourceKind = m.SourceKind,
+                        TitleSource = m.TitleSource,
+                        RawActiveSlot = -1,
+                        ActiveRank = -1,
+                        RankLabel = m.Source == 2 ? "ORPH" : "OFF",
+                        SourceBadge = SourceKindBadge(m.SourceKind),
+                        GitBadge = gitBadge,
+                        Title = m.DisplayTitle,
+                        SubLine = subLine,
+                        OverlapBadge = ovrBadge,
+                        PinBadge = pinBadge,
+                        HasWarning = hasWarn,
+                        HasVanillaShd = m.VanillaShdCount > 0 && CX.Alloy.Renderer.On,
+                        Has2daConflict = m.TwoDaConflictCount > 0,
+                        HasDepIssue = m.DepIssueCount > 0,
+                        HasPinWins = m.PinWins > 0,
+                        HasPinLosses = m.PinLosses > 0,
+                        WarningTip = warnTip,
+                    });
+                }
+            }
+
+            string tierLbl = _activeTier == 1 ? "Dev" : "Override";
+            _inactiveHeader = _unfilteredOrphanCount > 0
+                ? $"{tierLbl} Inactive ({_inactiveRows.Count}/{_unfilteredInactiveCount + _unfilteredOrphanCount}, {_unfilteredOrphanCount} orphan)"
+                : $"{tierLbl} Inactive ({_inactiveRows.Count})";
+            _activeHeader = _activeTier == 1 && _snap.DevMasterOff
+                ? "Dev Active (PAUSED — All Dev Off)"
+                : $"{tierLbl} Active ({visibleActiveMods}/{_unfilteredActiveModCount} · top wins)";
+            _profileBtnLabel = $"Profile: {_snap.ActiveProfile}";
+            _devMasterBtnLabel = _snap.DevMasterOff ? "ALL DEV OFF" : "All Dev: ON";
+
+            InactiveCol.ContentH = _inactiveRows.Count * RowH + 0.4f * Em;
+            InactiveCol.Clamp();
+            ActiveCol.ContentH = _activeRows.Count * RowH + 0.4f * Em;
+            ActiveCol.Clamp();
+
+            RebuildInspector(modByUid, modRankByUid, secModCounts, secModUids);
+        }
+        else if (View == ManagerView.AllOverlaps)
+        {
+            _overlapRows.Clear();
+            var modByUid = new Dictionary<string, WorkshopModEntry>(_snap.Mods.Length, StringComparer.Ordinal);
+            foreach (WorkshopModEntry m in _snap.Mods)
+                if (!string.IsNullOrEmpty(m.Uid)) modByUid[m.Uid] = m;
+            RebuildOverlaps(modByUid);
+        }
+        else if (View == ManagerView.DevHotReload)
+        {
+            _devLinkRows.Clear();
+            _devEventRows.Clear();
+            _devWatchBtnLabel = _snap.HotReloadEnabled ? "Watchdog: ON" : "Watchdog: OFF";
+            _devMasterBtnLabel = _snap.DevMasterOff ? "ALL DEV OFF" : "All Dev: ON";
+            _devWatchCountText = _snap.DevMasterOff
+                ? "Development tier paused (All Dev Off active — checkboxes & order preserved)"
+                : !CX.Alloy.Renderer.On
+                    ? $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} event(s) (Alloy off: .shd/.mtr/.mdl live reload inactive)"
+                    : $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} recent event(s)";
+            RebuildDevTab();
+        }
+        else if (View == ManagerView.StatusAndPaths)
+        {
+            _statusRows.Clear();
+            RebuildStatus();
+        }
+        else if (View == ManagerView.Settings)
+        {
+            RebuildSettingsTab();
+        }
     }
 
     private void RebuildInspector(
@@ -1002,6 +1031,7 @@ public sealed partial class WorkshopWindow
     {
         if (string.IsNullOrEmpty(_selectedUid) || !modByUid.TryGetValue(_selectedUid, out WorkshopModEntry? m))
         {
+            _inspOverlapTruncText = "";
             _inspector = new InspectorVm
             {
                 TitleLines = new[] { "No package selected" },
@@ -1017,6 +1047,7 @@ public sealed partial class WorkshopWindow
 
         if (m.IsSeparator)
         {
+            _inspOverlapTruncText = "";
             int sepRawSlot = _activeIndexByUid.TryGetValue(m.Uid, out int srs) ? srs : -1;
             int secCount = secModCounts.TryGetValue(m.Uid, out int scnt) ? scnt : 0;
             List<string>? secList = secModUids.TryGetValue(m.Uid, out List<string>? sl) ? sl : null;
@@ -1167,7 +1198,7 @@ public sealed partial class WorkshopWindow
                 if (suid == m.Uid) { isShadowed = true; break; }
             if (!isWinner && !isShadowed) continue;
 
-            string localRoot = c.Tier == 1 ? "development/" : "override/";
+            string localRoot = LocalRootLabel(c.Tier, c.BucketLabel);
             string winText = ResolveSlotTitle(modByUid, c.WinnerIsLocal, c.WinnerUid, localRoot);
             string natText = ResolveSlotTitle(modByUid, c.NaturalWinnerIsLocal, c.NaturalWinnerUid, localRoot);
             string pinText = ResolvePinTargetTitle(modByUid, c.PinnedTarget, localRoot);
@@ -1181,17 +1212,18 @@ public sealed partial class WorkshopWindow
                 bool alsoLocal = c.LocalParticipates && !c.WinnerIsLocal;
                 string loserText = c.ShadowedUids.Length switch
                 {
-                    0 => localRoot,
+                    0 => alsoLocal ? localRoot : "",
                     1 => alsoLocal ? $"{TitleOfUid(modByUid, firstUid)}, {localRoot}" : TitleOfUid(modByUid, firstUid),
                     _ => $"{TitleOfUid(modByUid, firstUid)} (+{c.ShadowedUids.Length - 1 + (alsoLocal ? 1 : 0)})",
                 };
+                string overPart = string.IsNullOrEmpty(loserText) ? "" : $" over {loserText}";
                 string detail = !c.IsPinned
-                    ? $"Wins over {loserText}"
+                    ? $"Wins{overPart}"
                     : c.PinStale
-                        ? $"Pin stale ({pinText} off) · Natural win over {loserText}"
+                        ? $"Pin stale ({pinText} off) · Natural win{overPart}"
                         : natMatchesWin
-                            ? $"Pinned win (matches order) over {loserText}"
-                            : $"PINNED win (load order: {natText}) over {loserText}";
+                            ? $"Pinned win (matches order){overPart}"
+                            : $"PINNED win (load order: {natText}){overPart}";
                 overlaps.Add(new InspectorOverlapVm
                 {
                     Tier = c.Tier,
@@ -1267,6 +1299,11 @@ public sealed partial class WorkshopWindow
         y += descLines.Length * SmallLh + 0.65f * Em;
         _inspOverlapsHeadY = y;
         y += SmallLh + 0.35f * Em;
+        _inspOverlapTruncText = _snap.TotalConflicts > _snap.Conflicts.Length
+            ? $"Showing first {_snap.Conflicts.Length} of {_snap.TotalConflicts} conflicts (list truncated)"
+            : "";
+        if (!string.IsNullOrEmpty(_inspOverlapTruncText))
+            y += SmallLh + 0.25f * Em;
         _inspectorOverlapsY0 = y;
         _inspectorOverlapsRowH = 2.35f * Em;
         y += Math.Max(1, overlaps.Count) * _inspectorOverlapsRowH + 0.6f * Em;
@@ -1334,7 +1371,8 @@ public sealed partial class WorkshopWindow
     private float OverlapListY0Offset()
         => 0.3f * Em
         + (!string.IsNullOrEmpty(_pinBannerText) ? OverlapBannerH : 0f)
-        + (!string.IsNullOrEmpty(_twoDaNoticeText) ? OverlapBannerH : 0f);
+        + (!string.IsNullOrEmpty(_twoDaNoticeText) ? OverlapBannerH : 0f)
+        + (!string.IsNullOrEmpty(_conflictTruncBannerText) ? OverlapBannerH : 0f);
 
     private bool MatchesOverlapTierFilter(byte tier, bool is2da)
     {
@@ -1349,7 +1387,7 @@ public sealed partial class WorkshopWindow
         if (!MatchesOverlapTierFilter(c.Tier, c.Is2da)) return;
         if (_overlapFilter == 4 && !c.IsPinned) return;
 
-        string localRoot = c.Tier == 1 ? "development/" : "override/";
+        string localRoot = LocalRootLabel(c.Tier, c.BucketLabel);
         string winner = ResolveSlotTitle(modByUid, c.WinnerIsLocal, c.WinnerUid, localRoot);
         string natWinner = ResolveSlotTitle(modByUid, c.NaturalWinnerIsLocal, c.NaturalWinnerUid, localRoot);
         string pinTitle = ResolvePinTargetTitle(modByUid, c.PinnedTarget, localRoot);
@@ -1359,19 +1397,20 @@ public sealed partial class WorkshopWindow
         string shadowedMods = string.Join(", ", losers);
         string shadowedText = c.LocalParticipates && !c.WinnerIsLocal
             ? (losers.Length > 0 ? $"{shadowedMods}, {localRoot}" : localRoot)
-            : (losers.Length > 0 ? shadowedMods : localRoot);
+            : shadowedMods;
+        string beatsClause = string.IsNullOrEmpty(shadowedText) ? "" : $" · Beats: {shadowedText}";
         string tierTag = c.Tier == 1 ? "[DEV]" : "[OVR]";
         string title = (c.Is2da ? "[2DA] " : "") + $"{tierTag} [{c.BucketLabel}] {c.Filename}";
         string detail = !c.IsPinned
-            ? $"Winner: {winner} (load order) · Beats: {shadowedText}"
+            ? $"Winner: {winner} (load order){beatsClause}"
             : c.PinStale
-                ? $"Pin stale: '{pinTitle}' off -> Load order: {winner} · Beats: {shadowedText}"
+                ? $"Pin stale: '{pinTitle}' off -> Load order: {winner}{beatsClause}"
                 : c.WinnerIsLocal == c.NaturalWinnerIsLocal && c.WinnerUid == c.NaturalWinnerUid
-                    ? $"Pinned: {winner} (matches load order) · Beats: {shadowedText}"
-                    : $"Pinned: {winner} (overrides {natWinner}) · Beats: {shadowedText}";
-        if (!string.IsNullOrEmpty(_search)
-            && !title.Contains(_search, StringComparison.OrdinalIgnoreCase)
-            && !detail.Contains(_search, StringComparison.OrdinalIgnoreCase))
+                    ? $"Pinned: {winner} (matches load order){beatsClause}"
+                    : $"Pinned: {winner} (overrides {natWinner}){beatsClause}";
+        if (!string.IsNullOrEmpty(_overlapSearch)
+            && !title.Contains(_overlapSearch, StringComparison.OrdinalIgnoreCase)
+            && !detail.Contains(_overlapSearch, StringComparison.OrdinalIgnoreCase))
             return;
 
         string pill = c.IsPinned ? (c.PinStale ? "STALE PIN" : "PINNED") : (c.Is2da ? "2DA" : "");
@@ -1406,16 +1445,16 @@ public sealed partial class WorkshopWindow
         bool is2da = u.Filename.EndsWith(".2da", StringComparison.OrdinalIgnoreCase);
         if (!MatchesOverlapTierFilter(u.Tier, is2da)) return;
 
-        string localRoot = u.Tier == 1 ? "development/" : "override/";
+        string localRoot = LocalRootLabel(u.Tier, u.BucketLabel);
         string pinTitle = ResolvePinTargetTitle(modByUid, u.PinnedTarget, localRoot);
         string tierTag = u.Tier == 1 ? "[DEV]" : "[OVR]";
         string title = (is2da ? "[2DA] " : "") + $"{tierTag} [{u.BucketLabel}] {u.Filename}";
         string detail = u.TargetActive
             ? $"Pin idle: only '{pinTitle}' supplies this file (no overlap)"
             : $"Pin stale: '{pinTitle}' is disabled or missing (no overlap)";
-        if (!string.IsNullOrEmpty(_search)
-            && !title.Contains(_search, StringComparison.OrdinalIgnoreCase)
-            && !detail.Contains(_search, StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(_overlapSearch)
+            && !title.Contains(_overlapSearch, StringComparison.OrdinalIgnoreCase)
+            && !detail.Contains(_overlapSearch, StringComparison.OrdinalIgnoreCase))
             return;
 
         string pill = u.TargetActive ? "PIN IDLE" : "STALE PIN";
@@ -1441,6 +1480,12 @@ public sealed partial class WorkshopWindow
                 : Array.Empty<string>(),
         });
     }
+
+    private static string LocalRootLabel(byte tier, string bucketLabel)
+        => tier == 1 ? "development/" : (string.IsNullOrEmpty(bucketLabel) ? "override/" : bucketLabel + "/");
+
+    private static string KnobDisabledReason(Knob k)
+        => k.Enforced ? "Held by server" : k.Disabled ? "Unavailable" : !WorkshopKnobs.UiEnabled() ? "Inactive while CX Mod & Asset Manager is off" : "";
 
     private static string ResolveSlotTitle(Dictionary<string, WorkshopModEntry> map, bool isLocal, string uid, string localRoot)
         => isLocal ? localRoot : TitleOfUid(map, uid);

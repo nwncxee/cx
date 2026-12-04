@@ -168,9 +168,9 @@ pub fn parse_erf_header(bytes: &[u8]) -> Option<ErfHeader> {
     if !matches!(&file_type, b"HAK " | b"ERF " | b"MOD " | b"SAV ") {
         return None;
     }
-    let key_entry_size = match &bytes[4..8] {
-        b"V1.0" => ERF_KEY_ENTRY_SIZE,
-        b"E1.0" => ERF_E10_KEY_ENTRY_SIZE,
+    let (key_entry_size, res_entry_size) = match &bytes[4..8] {
+        b"V1.0" => (ERF_KEY_ENTRY_SIZE, 8u32),
+        b"E1.0" => (ERF_E10_KEY_ENTRY_SIZE, 16u32),
         _ => return None,
     };
     let entry_count = read_u32_le(bytes, 16);
@@ -186,7 +186,7 @@ pub fn parse_erf_header(bytes: &[u8]) -> Option<ErfHeader> {
         }
         let key_bytes = entry_count.checked_mul(key_entry_size as u32)?;
         offset_to_key_list.checked_add(key_bytes)?;
-        let res_bytes = entry_count.checked_mul(8)?;
+        let res_bytes = entry_count.checked_mul(res_entry_size)?;
         offset_to_resource_list.checked_add(res_bytes)?;
     }
     Some(ErfHeader {
@@ -368,5 +368,14 @@ mod tests {
         assert_eq!(keys_e10[0].res_type, 2069);
         assert_eq!(keys_e10[1].resref_lower, "second");
         assert_eq!(keys_e10[1].res_type, 2072);
+
+        // E1.0 resource entry size is 16 bytes; detect resource-table offset overflow at 16B stride
+        // even when 8B stride would fit inside u32::MAX.
+        let mut e10_ov = [0u8; 32];
+        e10_ov[0..8].copy_from_slice(b"HAK E1.0");
+        e10_ov[16..20].copy_from_slice(&2u32.to_le_bytes());
+        e10_ov[24..28].copy_from_slice(&160u32.to_le_bytes());
+        e10_ov[28..32].copy_from_slice(&(u32::MAX - 20).to_le_bytes());
+        assert!(parse_erf_header(&e10_ov).is_none());
     }
 }

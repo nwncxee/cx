@@ -53,7 +53,10 @@ internal static unsafe partial class OwnedTextures
         ushort rt = TexLoad.Winner(name, out IntPtr winTable, out IntPtr entry);
         if (ResLocate.Find(name, PngResType, out IntPtr pngTable, out IntPtr pngEntry))
         {
-            if (rt == 0 || TexLoad.KindRank(new CExoKeyTable(pngTable).Kind) < TexLoad.KindRank(new CExoKeyTable(winTable).Kind))
+            int pngRank = TexLoad.KindRank(new CExoKeyTable(pngTable).Kind);
+            int winRank = rt == 0 ? int.MaxValue : TexLoad.KindRank(new CExoKeyTable(winTable).Kind);
+            if (rt == 0 || pngRank < winRank
+                || (pngRank == winRank && new CKeyTableEntry(pngEntry).ResId[2] > new CKeyTableEntry(entry).ResId[2]))
             {
                 rt = PngResType;
                 entry = pngEntry;

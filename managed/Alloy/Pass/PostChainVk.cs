@@ -339,6 +339,7 @@ internal static unsafe partial class PostChainVk
         {
             log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override names no {BloomGroupDefine} -- a group "
                      + "size of its own covers part of each level and leaves the rest unwritten, so the embedded stage builds");
+            AlloyRenderer.NotePassShaderFallback("bloom compute");
             over = embedded;
         }
         if (s.BloomFmt == PackedColour.Packed && !over.Contains(BloomPackedDefine, StringComparison.Ordinal))
@@ -346,11 +347,13 @@ internal static unsafe partial class PostChainVk
             log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override names no {BloomPackedDefine} -- the "
                      + "levels are packed on this device and a storage qualifier that disagrees with them stores nothing "
                      + "defined, so the embedded stage builds");
+            AlloyRenderer.NotePassShaderFallback("bloom compute");
             over = embedded;
         }
         PipelineId pipe = vk.CreateCompute(BloomText(over, s), "bloom compute");
         if (!pipe.IsNull || ReferenceEquals(over, embedded)) return pipe;
         log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override did not build (logged above) -- building the embedded stage");
+        AlloyRenderer.NotePassShaderFallback("bloom compute");
         return vk.CreateCompute(BloomText(embedded, s), "bloom compute");
     }
 

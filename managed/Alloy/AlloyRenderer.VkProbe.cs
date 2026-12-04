@@ -279,6 +279,8 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Box == null || s.Ggx == null || s.Proj == null || s.Cap.IsNull || s.Tex.IsNull || s.Depth.IsNull || s.Sh.IsNull
             || s.Trilinear.IsNull)
         {
+            VkProbeDropPrograms(vk);
+            s.Tried = true;
             s.Failed = true;
             log.Always("AlloyRenderer: a Vulkan environment probe stage or target was REFUSED (logged above) -- no IBL probe "
                      + "on Vulkan this session (Alloy parts keep direct lighting only)");

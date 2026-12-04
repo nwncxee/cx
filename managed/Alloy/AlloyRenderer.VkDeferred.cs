@@ -261,6 +261,8 @@ public sealed unsafe partial class AlloyRenderer
             d.WaveFilm = VkDefBuild(vk, DeferredLights.ShdCs, "CX_FILM_PASS 1\n" + VkDefWave, "vk deferred film with wave lockstep", log);
             if (d.Wave == null || d.WaveFilm == null)
             {
+                VkDefStageFree(vk, ref d.Wave);
+                VkDefStageFree(vk, ref d.WaveFilm);
                 d.WaveFailed = true;
                 log.Always("AlloyRenderer: the Vulkan deferred walk with wave lockstep did not build (logged above) -- "
                          + "light.deferredwave 1 keeps the shipped walk");
@@ -352,6 +354,7 @@ public sealed unsafe partial class AlloyRenderer
                                                          MemoryKind.Upload, "vk deferred block"));
             if (d.Shadow == null || d.Walk == null || d.Film == null || d.Debt == null || d.DebtApply == null || d.Stats.IsNull || d.StatsRead.IsNull || d.Block.IsNull)
             {
+                VkDefDropPrograms(vk);
                 d.Failed = true;
                 log.Always("AlloyRenderer: the Vulkan deferred path did NOT build (logged above) -- the frame's twins "
                          + "keep their ambient and sun terms and no point light reaches them");
@@ -590,6 +593,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null);
         if (st != null || !fromContent) return st;
         log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
+        NotePassShaderFallback(label);
         return VkDefBuild(vk, resref, define, label, log, null, out fromContent, pushTail);
     }
 

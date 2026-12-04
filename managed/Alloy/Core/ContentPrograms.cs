@@ -525,7 +525,7 @@ internal static unsafe class ContentPrograms
 
     /// <summary>A module change: every content program goes, and a pair that failed against the old module may build
     /// against the new one. Ids stay -- the recipes holding them outlive the edge.</summary>
-    internal static void DropSpliced()
+    internal static void DropSpliced(bool keepWanted = false)
     {
         RegistryState r = _reg;
         lock (_lock)
@@ -535,9 +535,9 @@ internal static unsafe class ContentPrograms
             for (int i = 0; i < count && i < byId.Length; i++)
             {
                 if (byId[i] is not { } s) continue;
-                bool keepWanted = s.Wanted || s.P.Fwd != 0 || s.Failed || s.Plain;
+                bool restoreWanted = keepWanted && (s.Wanted || s.P.Fwd != 0 || s.Failed || s.Plain);
                 Drop(s);
-                if (keepWanted) s.Wanted = true;
+                if (restoreWanted) s.Wanted = true;
             }
         }
         ClearStockZeroNames();

@@ -117,8 +117,13 @@ public sealed unsafe partial class AlloyRenderer
         s.Failed = s.Scat == null || s.Int == null || s.Shel == null || s.Noise == null || s.Rip == null || s.SnowDn == null || s.SnowBlur == null
                 || s.Clamp.IsNull || s.NearClamp.IsNull || s.Tile.IsNull || s.Print.IsNull;
         if (s.Failed)
+        {
+            VkWxsDropPrograms(vk);
+            s.Tried = true;
+            s.Failed = true;
             log.Always("AlloyRenderer: a Vulkan weather surface stage was REFUSED (logged above) -- no snow field, wetness "
                      + "map, shelter cache or ripples on Vulkan this session; the lit stage keeps its per-fragment fallbacks");
+        }
         return !s.Failed;
     }
 

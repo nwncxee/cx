@@ -111,15 +111,27 @@ internal static class TexLoadRead
         /// walk the set. ponytail: past it ALL are closed and reopened on demand; an LRU if that ever churns.</summary>
         private const int MaxOpen = 128;
 
-        private SafeFileHandle? Open(string path, bool keep, out bool uncached)
+        private SafeFileHandle? Open(string path, bool keep, out bool uncached, out bool addedRef)
         {
             uncached = !keep;
+            addedRef = false;
             if (keep)
             {
                 lock (_gate)
                 {
                     if (_open.TryGetValue(path, out SafeFileHandle? cached) && cached != null && !cached.IsInvalid && !cached.IsClosed)
-                        return cached;
+                    {
+                        try
+                        {
+                            cached.DangerousAddRef(ref addedRef);
+                            return cached;
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            addedRef = false;
+                            _open.Remove(path);
+                        }
+                    }
                 }
             }
             long genBefore = System.Threading.Volatile.Read(ref _gen.Gen);
@@ -145,6 +157,16 @@ internal static class TexLoadRead
                 if (_open.TryGetValue(path, out SafeFileHandle? prev) && prev != null && !ReferenceEquals(prev, fresh))
                     prev.Dispose();
                 _open[path] = fresh;
+                try
+                {
+                    fresh.DangerousAddRef(ref addedRef);
+                }
+                catch (ObjectDisposedException)
+                {
+                    addedRef = false;
+                    uncached = true;
+                    _open.Remove(path);
+                }
             }
             return fresh;
         }
@@ -177,38 +199,65 @@ internal static class TexLoadRead
                 return null;
             }
             bool keep = loc.Kind != KindLoose;
-            for (int attempt = 0; attempt < 2; attempt++)
+            const int MaxAttempts = 3;
+            for (int attempt = 0; attempt < MaxAttempts; attempt++)
             {
-                SafeFileHandle? h = Open(loc.Path, keep, out bool uncached);
-                if (h == null || h.IsInvalid || h.IsClosed) { why = $"cannot open {loc.Path}"; return null; }
-                bool disposeAfter = !keep || uncached;
-                long len;
-                try { len = RandomAccess.GetLength(h); }
-                catch (ObjectDisposedException) when (keep && attempt == 0) { RemoveOpen(loc.Path, h); if (uncached) h.Dispose(); continue; }
-                catch (IOException e) { why = e.Message; if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h); return null; }
-                want = loc.StoredSize >= 0 ? loc.StoredSize : (int)Math.Min(len, MaxBytes + 1L);
-                if (want <= 0 || want > MaxBytes)
+                SafeFileHandle? h = Open(loc.Path, keep, out bool uncached, out bool addedRef);
+                if (h == null || h.IsInvalid || h.IsClosed)
                 {
-                    why = $"stored size {want}";
-                    if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h);
-                    if (keep && attempt == 0 && len > 0) continue;
+                    if (addedRef && h != null) h.DangerousRelease();
+                    else if (h != null && (!keep || uncached)) h.Dispose();
+                    if (keep && attempt + 1 < MaxAttempts) { if (h != null) RemoveOpen(loc.Path, h); continue; }
+                    why = $"cannot open {loc.Path}";
                     return null;
                 }
-                if (loc.Offset < 0 || loc.Offset + want > len)
+                bool disposeAfter = !addedRef && (!keep || uncached);
+                try
                 {
-                    why = $"{loc.Path} is {len} bytes, entry wants {want} at {loc.Offset}";
-                    if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h);
-                    if (keep && attempt == 0) continue;
-                    return null;
+                    long len;
+                    try { len = RandomAccess.GetLength(h); }
+                    catch (ObjectDisposedException)
+                    {
+                        RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts) continue;
+                        why = "handle closed";
+                        return null;
+                    }
+                    catch (IOException e) { why = e.Message; if (keep) RemoveOpen(loc.Path, h); return null; }
+                    want = loc.StoredSize >= 0 ? loc.StoredSize : (int)Math.Min(len, MaxBytes + 1L);
+                    if (want <= 0 || want > MaxBytes)
+                    {
+                        why = $"stored size {want}";
+                        if (keep) RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts && len > 0) continue;
+                        return null;
+                    }
+                    if (loc.Offset < 0 || loc.Offset + want > len)
+                    {
+                        why = $"{loc.Path} is {len} bytes, entry wants {want} at {loc.Offset}";
+                        if (keep) RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts) continue;
+                        return null;
+                    }
+                    if (_buf.Length < want) _buf = new byte[want];
+                    int got;
+                    try { got = RandomAccess.Read(h, _buf.AsSpan(0, want), loc.Offset); }
+                    catch (ObjectDisposedException)
+                    {
+                        RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts) continue;
+                        why = "handle closed";
+                        return null;
+                    }
+                    catch (IOException e) { why = e.Message; if (keep) RemoveOpen(loc.Path, h); return null; }
+                    if (got != want) { why = $"read {got} of {want} bytes at {loc.Offset}"; return null; }
+                    return _buf;
                 }
-                if (_buf.Length < want) _buf = new byte[want];
-                int got;
-                try { got = RandomAccess.Read(h, _buf.AsSpan(0, want), loc.Offset); }
-                catch (ObjectDisposedException) when (keep && attempt == 0) { RemoveOpen(loc.Path, h); if (uncached) h.Dispose(); continue; }
-                catch (IOException e) { why = e.Message; if (disposeAfter) h.Dispose(); else RemoveOpen(loc.Path, h); return null; }
-                if (disposeAfter) h.Dispose();
-                if (got != want) { why = $"read {got} of {want} bytes at {loc.Offset}"; return null; }
-                return _buf;
+                finally
+                {
+                    if (addedRef) h.DangerousRelease();
+                    else if (disposeAfter) h.Dispose();
+                }
             }
             why = $"cannot open {loc.Path}";
             return null;

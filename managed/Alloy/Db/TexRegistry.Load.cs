@@ -581,9 +581,9 @@ internal static unsafe partial class TexRegistry
         fixed (byte* p = name)
         {
             if (!ResLocate.Find(p, resType, out IntPtr table, out IntPtr entry)) return null;
-            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src, allowResident: true))
+            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out _, allowResident: true))
             {
-                why ??= src == ResLocate.Source.Resident ? "the engine holds it resident" : "cannot locate";
+                why ??= "cannot locate";
                 return null;
             }
         }

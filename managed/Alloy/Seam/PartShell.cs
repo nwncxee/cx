@@ -80,7 +80,7 @@ public static unsafe class PartShell
     /// and kept for the object's life so the game's stored copies stay valid; 0 when it cannot be had.</summary>
     public static nint For(DbId obj, int part)
     {
-        if (Table == 0 || !SceneDb.Objects.Valid(obj)) return 0;
+        if (part < 0 || Table == 0 || !SceneDb.Objects.Valid(obj)) return 0;
         for (nint p = SceneDb.ObjSeamPartShells[obj.Index]; p != 0; p = Headroom<Head>.Header(p)->Next)
             if (Headroom<Head>.Header(p)->Part == part) return p;
         void* block = TakeSpare();
@@ -129,7 +129,7 @@ public static unsafe class PartShell
                 && ((uint)part < (uint)SceneDb.PartObj.Length
                     && !SceneDb.PartObj[part].IsNull
                     && SceneDb.PartObj[part].Value != partOwnerObj.Value);
-            bool extract = inRange || (hostObj.Value == partOwnerObj.Value && !belongsForeign);
+            bool extract = part >= 0 && (inRange || (hostObj.Value == partOwnerObj.Value && !belongsForeign));
             if (!extract)
             {
                 h->Next = 0;
@@ -157,8 +157,8 @@ public static unsafe class PartShell
         return list;
     }
 
-    /// <summary>Re-seat saved shells onto matching rebuilt parts of <paramref name="obj"/>, retiring any whose
-    /// node disappeared, and update <paramref name="facadeShell"/>'s root part pointer.</summary>
+    /// <summary>Re-seat saved shells onto matching rebuilt parts of <paramref name="obj"/>, parking any whose
+    /// node disappeared (Part = -1) until <see cref="FreeAll"/>, and update <paramref name="facadeShell"/>'s root part pointer.</summary>
     internal static void Rebind(DbId obj, System.Collections.Generic.List<(nint Shell, string NodeName, byte LodTree)> saved, nint facadeShell)
         => RebindForPartRange(obj, obj, saved, facadeShell);
 
@@ -170,10 +170,8 @@ public static unsafe class PartShell
         if (!SceneDb.Objects.Valid(hostObj) || !SceneDb.Objects.Valid(partOwnerObj)) return;
         int hostIdx = hostObj.Index, ownerIdx = partOwnerObj.Index;
         int first = SceneDb.ObjPartFirst[ownerIdx], count = SceneDb.ObjPartCount[ownerIdx];
-        bool hold = SceneDb.ObjSceneKinds[hostIdx] != SeamShell.InWorld;
         bool[]? consumed = count > 0 ? new bool[count] : null;
         nint activeHead = SceneDb.ObjSeamPartShells[hostIdx];
-        bool anyQuarantined = false;
         foreach (var (shell, name, lodTree) in saved)
         {
             Head* h = Headroom<Head>.Header(shell);
@@ -207,23 +205,16 @@ public static unsafe class PartShell
             }
             else
             {
-                h->ObjId = 0;
-                h->RetiredAt = SeamShell.FrameNo;
-                _alive--;
-                if (hold) { h->Next = 0; SeamShell.NoteHeld("part shells", ++_held.Count); }
-                else
-                {
-                    h->Next = _pool.Quarantine;
-                    _pool.Quarantine = shell;
-                    _pool.Quarantined++;
-                    anyQuarantined = true;
-                }
+                // Keep unmatched shells parked on activeHead (Part = -1) while the host lives
+                // so retiring/quarantining doesn't orphan external Part pointers across hot-reloads.
+                h->Part = -1;
+                h->Next = activeHead;
+                activeHead = shell;
             }
         }
         SceneDb.ObjSeamPartShells[hostIdx] = activeHead;
         if (facadeShell != 0)
             new Gob(facadeShell).PartTree = count > 0 ? new Part(For(partOwnerObj, first)) : default;
-        if (anyQuarantined) Drain();
     }
 
     /// <summary>Which part of which object a <c>CAurPart*</c> the game handed back stands for.</summary>
@@ -235,7 +226,7 @@ public static unsafe class PartShell
         if (h->Magic != Magic) return false;
         obj = new DbId(h->ObjId);
         part = h->Part;
-        return SceneDb.Objects.Valid(obj);
+        return part >= 0 && SceneDb.Objects.Valid(obj);
     }
 
     /// <summary>Retire every Part shell of <paramref name="obj"/>: QUARANTINED when the object was only ever in
@@ -348,6 +339,7 @@ public static unsafe class PartShell
             }
             return;
         }
+        if ((uint)part >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(part)) return;
         DbAnim.ComposeFor(obj);
         Matrix4x4 m = SceneDb.PartWorld[part];
         if (outPos != 0) { float* p = (float*)outPos; p[0] = m.M41; p[1] = m.M42; p[2] = m.M43; }

@@ -61,13 +61,14 @@ public static class ModelHotReload
             if (oldDefs.Count > 0) oldByKey.Add((key, oldDefs));
         }
 
+        var acquired = new List<(ModelDef NewDef, HashSet<ModelDef> OldDefs)>(oldByKey.Count);
         int swapped = 0;
-        foreach (var (key, oldDefs) in oldByKey)
+        try
         {
-            ModelDef? newDef = ModelCache.Acquire(key, out _);
-            if (newDef == null) continue;
-            try
+            foreach (var (key, oldDefs) in oldByKey)
             {
+                ModelDef? newDef = ModelCache.Acquire(key, out _);
+                if (newDef == null) continue;
                 if (overrideNodeHints != null && overrideNodeHints.TryGetValue(key, out Dictionary<string, int>? nodeHints))
                 {
                     foreach (NodeDef n in newDef.Nodes)
@@ -81,6 +82,10 @@ public static class ModelHotReload
                     }
                 }
                 MtrFeed.Warm(newDef);
+                acquired.Add((newDef, oldDefs));
+            }
+            foreach (var (newDef, oldDefs) in acquired)
+            {
                 foreach (ModelDef oldDef in oldDefs)
                 {
                     if (ReferenceEquals(oldDef, newDef)) continue;
@@ -89,10 +94,11 @@ public static class ModelHotReload
                     swapped += DbAnim.ReloadAddIn(oldDef, newDef);
                 }
             }
-            finally
-            {
-                ModelCache.Release(newDef);
-            }
+        }
+        finally
+        {
+            for (int i = 0; i < acquired.Count; i++)
+                ModelCache.Release(acquired[i].NewDef);
         }
 
         if (swapped > 0)
@@ -124,7 +130,7 @@ public static class ModelHotReload
                     upgraded[m] = hint;
                 }
             }
-            catch (Exception) { }
+            catch (Exception e) { Facade.Log?.Info($"ModelHotReload: could not inspect '{m}.mtr': {e.Message}"); }
         }
         return upgraded;
     }
@@ -363,7 +369,7 @@ public static class ModelHotReload
                                 SceneDb.SetAttachPart(c, -1);
                                 SceneDb.ObjAttachNode[c] = string.IsNullOrEmpty(nodeName) ? null : nodeName;
                             }
-                            else if (ap < 0 && !string.IsNullOrEmpty(SceneDb.ObjAttachNode[c]))
+                            else if (ap < 0 && attachTo.Value == obj.Value && !string.IsNullOrEmpty(SceneDb.ObjAttachNode[c]))
                             {
                                 riders.Add((SceneDb.Objects.IdAt(c), SceneDb.ObjAttachNode[c]!, DbAnim.Grafted(c)));
                             }
@@ -417,8 +423,26 @@ public static class ModelHotReload
                 SceneDb.ObjSeamLodModel2[o] = newDef;
             }
 
-            ModelDef mainModel = SceneDb.ObjModel[o]!;
+            ModelDef? mainModel = SceneDb.ObjModel[o];
             ModelDef? alt1 = SceneDb.ObjSeamLodModel1[o], alt2 = SceneDb.ObjSeamLodModel2[o];
+            if (mainModel == null)
+            {
+                for (int r = 0; r < releaseOld; r++)
+                    if (ModelCache.Holds(oldDef)) ModelCache.Release(oldDef);
+                ReleaseUnusedSnapshots(partSnaps);
+                if (alt1 != null) DbAnim.SetLodModels(obj, alt1, alt2);
+                SceneDb.Touch(obj, Dirty.Tree);
+                swapped++;
+                continue;
+            }
+            for (int p = first; p < first + count; p++)
+            {
+                if (SceneDb.PartSlot[p] >= 0)
+                {
+                    AlloyRenderer.DbRelease(p);
+                    SceneDb.PartSlot[p] = -1;
+                }
+            }
             PartTree.Build(obj, mainModel, new PartTree.TreeOptions { Lod1 = alt1, Lod2 = alt2 });
             for (int r = 0; r < releaseOld; r++)
                 if (ModelCache.Holds(oldDef)) ModelCache.Release(oldDef);
@@ -451,13 +475,13 @@ public static class ModelHotReload
                 SceneDb.TouchCam(cam, Dirty.Xform);
             }
             if (anyGraft || restoredDisable)
-            {
                 PartGate.Reflow(obj);
-                if (hasSeparateRoot)
-                {
-                    PartGate.Reflow(rootObj);
-                    DbAnim.TreeChanged(rootObj);
-                }
+            if (hasSeparateRoot)
+            {
+                PartGate.Reflow(rootObj);
+                DbAnim.TreeChanged(rootObj);
+                ObjectSlots.NoteSkinned(rootObj);
+                DbAnim.ComposeFor(rootObj);
             }
 
             if (alt1 != null) DbAnim.SetLodModels(obj, alt1, alt2);

@@ -354,7 +354,14 @@ pub unsafe extern "C" fn cxrs_workshop_add_separator(
 ) -> usize {
     let title = unsafe { read_utf8(title_ptr, title_len) };
     let uid = add_separator(tier, title, color, insert_at);
-    unsafe { write_out_slice(uid.as_bytes(), out_uid, cap) }
+    let mut copy_len = uid.len().min(cap);
+    while copy_len > 0 && !uid.is_char_boundary(copy_len) {
+        copy_len -= 1;
+    }
+    if copy_len > 0 && !out_uid.is_null() {
+        unsafe { core::ptr::copy_nonoverlapping(uid.as_ptr(), out_uid, copy_len) };
+    }
+    uid.len()
 }
 
 #[unsafe(no_mangle)]

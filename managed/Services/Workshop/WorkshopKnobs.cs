@@ -35,7 +35,7 @@ internal static class WorkshopKnobs
             "Open Mod & Asset Manager... (/mods)",
             WorkshopService.OpenManager,
             Tier.User,
-            help: "Opens the Mod & Asset Manager (also via /mods) to manage Override and Development packages, switch profiles, resolve overlaps, link external folders, and monitor live hot-reloads.");
+            help: "Opens the Mod & Asset Manager (also via /mods when general.commands is enabled) to manage Override and Development packages, switch profiles, resolve overlaps, link external folders, and monitor live hot-reloads.");
         Refresh = G.Button(
             "refresh",
             "Refresh all mod sources",

@@ -120,12 +120,17 @@ internal static unsafe class ShaderResource
         if (loc.Kind != TexLoadRead.KindLoose && loc.Kind != TexLoadRead.KindErf && loc.Kind != TexLoadRead.KindBif)
             return null;
         foundOnDisk = true;
-        string? why;
-        lock (_fresh.Gate)
+        string? why = null;
+        int attempts = loc.Kind == TexLoadRead.KindLoose ? 3 : 1;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
-            if (_fresh.Handles.Read(loc, out ReadOnlySpan<byte> raw, out why)) return raw.ToArray();
+            lock (_fresh.Gate)
+            {
+                if (_fresh.Handles.Read(loc, out ReadOnlySpan<byte> raw, out why)) return raw.ToArray();
+            }
+            if (attempt + 1 < attempts) BlockingWait.Sleep(5, "shader override sharing violation retry");
         }
-        log?.Info($"ShaderResource: fresh read of '{resref}' failed ({why ?? "unknown I/O error"}) -- refusing stale CExoResMan cache");
+        log?.Always($"ShaderResource: fresh read of '{resref}' failed ({why ?? "unknown I/O error"}) -- refusing stale CExoResMan cache");
         return null;
     }
 

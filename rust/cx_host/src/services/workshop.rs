@@ -215,6 +215,7 @@ struct WorkshopRuntime {
     legacy_cfg_path: String,
     cfg_loaded: bool,
     plan_epoch: u64,
+    scan_epoch: u64,
     user_dir: String,
     enabled_boot: bool,
     priority_mode: PriorityMode,
@@ -237,6 +238,7 @@ struct WorkshopRuntime {
     steam_harvested: bool,
     local_override_files: BTreeSet<String>,
     local_dev_files: BTreeSet<String>,
+    local_bucket_files: BTreeMap<AliasBucket, BTreeSet<String>>,
     local_override_stats: BTreeMap<String, (u64, i64)>,
     local_dev_stats: BTreeMap<String, (u64, i64)>,
     pkg_file_mtimes: BTreeMap<String, i64>,
@@ -265,6 +267,7 @@ impl AlignedExoArray {
 struct HotLookup {
     index: cx_core::workshop::WorkshopIndex,
     priority_mode: PriorityMode,
+    local_bucket_files: BTreeMap<AliasBucket, BTreeSet<String>>,
 }
 
 static STATE: LazyGlobal<SpinMutex<WorkshopRuntime>> = LazyGlobal::new();
@@ -278,17 +281,38 @@ fn hot_index() -> &'static SpinMutex<Arc<HotLookup>> {
         SpinMutex::new(Arc::new(HotLookup {
             index: cx_core::workshop::WorkshopIndex::default(),
             priority_mode: PriorityMode::BelowOverride,
+            local_bucket_files: BTreeMap::new(),
         }))
     })
 }
 
 fn build_hot_lookup(
-    index: cx_core::workshop::WorkshopIndex,
+    mut index: cx_core::workshop::WorkshopIndex,
     priority_mode: PriorityMode,
+    local_bucket_files: BTreeMap<AliasBucket, BTreeSet<String>>,
 ) -> Arc<HotLookup> {
+    #[cfg(target_os = "windows")]
+    {
+        for map in index.override_by_mod.values_mut() {
+            for p in map.values_mut() {
+                *p = fs_os::engine_fs_path(p);
+            }
+        }
+        for (_, p) in index.archive_by_hash.values_mut() {
+            *p = fs_os::engine_fs_path(p);
+        }
+        for map in index.bucket_entries.values_mut() {
+            for (_, p) in map.values_mut() {
+                *p = fs_os::engine_fs_path(p);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = &mut index;
     Arc::new(HotLookup {
         index,
         priority_mode,
+        local_bucket_files,
     })
 }
 
@@ -352,28 +376,13 @@ unsafe fn init_exo_utf8_at(dst: *mut c_void, utf8: &[u8]) {
     }
 }
 
-unsafe fn init_exo_path_at(dst: *mut c_void, utf8: &[u8]) {
+unsafe fn init_preencoded_exo_path_at(dst: *mut c_void, path_utf8: &[u8]) {
     if !dst.is_null() {
-        if utf8.is_ascii() {
-            if cfg!(target_os = "windows") && utf8.contains(&b'/') {
-                let s = core::str::from_utf8(utf8).unwrap_or("");
-                let norm = cx_core::workshop::normalize_path(s, true);
-                unsafe { native::init_exo_raw_bytes(dst, norm.as_bytes()) };
-            } else {
-                unsafe { native::init_exo_raw_bytes(dst, utf8) };
-            }
-            return;
+        if path_utf8.is_ascii() {
+            unsafe { native::init_exo_raw_bytes(dst, path_utf8) };
+        } else {
+            unsafe { init_exo_utf8_at(dst, path_utf8) };
         }
-        if !utf8.is_empty() && let Ok(s) = core::str::from_utf8(utf8) {
-            let enc = fs_os::engine_fs_path(s);
-            if enc.is_ascii() {
-                unsafe { native::init_exo_raw_bytes(dst, enc.as_bytes()) };
-            } else {
-                unsafe { init_exo_utf8_at(dst, enc.as_bytes()) };
-            }
-            return;
-        }
-        unsafe { native::init_exo_raw_bytes(dst, utf8) };
     }
 }
 
@@ -523,6 +532,9 @@ pub fn configure_ext(
         }
         if prio_changed || dev_prio_changed {
             g.plan_epoch = g.plan_epoch.saturating_add(1);
+        }
+        if rec_changed || custom_changed {
+            g.scan_epoch = g.scan_epoch.saturating_add(1);
         }
         if g.boot_scanned {
             if prio_changed || rec_changed || custom_changed {
@@ -689,7 +701,11 @@ fn recompute_plan_locked(rt: &mut WorkshopRuntime) -> Arc<HotLookup> {
     );
     HAS_KEYTABLE_EXCLUSIONS.store(rt.plan.index.has_any_keytable_exclusions(), Ordering::Release);
     rt.warnings = build_warnings(&rt.plan);
-    swap_hot_lookup(build_hot_lookup(rt.plan.index.clone(), rt.priority_mode))
+    swap_hot_lookup(build_hot_lookup(
+        rt.plan.index.clone(),
+        rt.priority_mode,
+        rt.local_bucket_files.clone(),
+    ))
 }
 
 fn resolve_user_dir_str(exo_base: isize, fallback_cfg_dir: &str) -> String {
@@ -1512,79 +1528,141 @@ fn scan_directory_source(
     }
 }
 
+fn collect_local_bucket_files(
+    user_dir: &str,
+    exe_dir: &str,
+) -> BTreeMap<AliasBucket, BTreeSet<String>> {
+    let is_win = cfg!(target_os = "windows");
+    let mut base_dirs: Vec<String> = Vec::new();
+    if !user_dir.is_empty() {
+        base_dirs.push(String::from(user_dir));
+    }
+    if !exe_dir.is_empty() {
+        for rel in ["../..", "..", "."] {
+            let root = cx_core::workshop::normalize_path(&join_path(exe_dir, rel, is_win), is_win);
+            if root.is_empty() {
+                continue;
+            }
+            let data_sub = join_path(&root, "data", is_win);
+            if fs_os::is_dir(&data_sub) {
+                base_dirs.push(data_sub);
+            }
+            base_dirs.push(root);
+        }
+    }
+    let mut map: BTreeMap<AliasBucket, BTreeSet<String>> = BTreeMap::new();
+    for bucket in AliasBucket::ALL {
+        if bucket == AliasBucket::Override || bucket == AliasBucket::Development {
+            continue;
+        }
+        let sub_label = bucket.as_label();
+        let mut seen_dirs = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        for base in &base_dirs {
+            let sub = join_path(base, sub_label, is_win);
+            if !fs_os::is_dir(&sub) {
+                continue;
+            }
+            let key = dedup_key(&fs_os::canonicalize_dir(&sub), is_win);
+            if !seen_dirs.insert(key) {
+                continue;
+            }
+            if let Some(entries) = fs_os::read_dir(&sub) {
+                for ent in entries {
+                    if !ent.is_dir && !ent.name.is_empty() {
+                        names.insert(ent.name.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+        if !names.is_empty() {
+            map.insert(bucket, names);
+        }
+    }
+    map
+}
+
 fn scan_disk_and_plan_unlocked() {
     let t0 = monotonic_ms();
     let is_win = cfg!(target_os = "windows");
 
     ensure_cfg_loaded_unlocked();
 
-    let (cfg_dir, custom_path, recursive, steam_harvested, links, cached_user_dir, pmode, dpmode) = {
-        let g = state().lock();
-        (
-            g.cfg_dir.clone(),
-            g.custom_path.clone(),
-            g.recursive,
-            g.steam_harvested,
-            g.user_cfg.links.clone(),
-            g.user_dir.clone(),
-            g.priority_mode,
-            g.dev_priority_mode,
-        )
-    };
+    for attempt in 0..3 {
+        let (scan_epoch_start, cfg_dir, custom_path, recursive, steam_harvested, links, cached_user_dir, pmode, dpmode) = {
+            let g = state().lock();
+            (
+                g.scan_epoch,
+                g.cfg_dir.clone(),
+                g.custom_path.clone(),
+                g.recursive,
+                g.steam_harvested,
+                g.user_cfg.links.clone(),
+                g.user_dir.clone(),
+                g.priority_mode,
+                g.dev_priority_mode,
+            )
+        };
 
-    let exo_base = load_ptr_sym(&EXO_BASE_SYM);
-    let user_dir = if !cached_user_dir.is_empty() {
-        resolve_user_dir_str(exo_base, &cached_user_dir)
-    } else {
-        resolve_user_dir_str(exo_base, &cfg_dir)
-    };
-
-    let env = SteamEnv {
-        is_windows: is_win,
-        custom_path,
-        exe_dir: fs_os::current_exe_dir().unwrap_or_default(),
-        home: fs_os::get_env("HOME").unwrap_or_default(),
-        xdg_data_home: fs_os::get_env("XDG_DATA_HOME").unwrap_or_default(),
-        program_files_x86: fs_os::get_env("ProgramFiles(x86)").unwrap_or_default(),
-        program_files: fs_os::get_env("ProgramFiles").unwrap_or_default(),
-        registry_steam_paths: if is_win {
-            fs_os::windows_steam_registry_paths()
+        let exo_base = load_ptr_sym(&EXO_BASE_SYM);
+        let user_dir = if !cached_user_dir.is_empty() {
+            resolve_user_dir_str(exo_base, &cached_user_dir)
         } else {
-            Vec::new()
-        },
-    };
+            resolve_user_dir_str(exo_base, &cfg_dir)
+        };
 
-    let steam_roots = cx_core::workshop::candidate_steam_roots(&env);
-    let mut libraries: Vec<SteamLibrary> = Vec::new();
-    let mut lib_seen = BTreeSet::new();
-    for sroot in &steam_roots {
-        for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
-            let vdf_path = join_path(sroot, rel, is_win);
-            if let Some(bytes) = fs_os::read_file_bytes(&vdf_path, MAX_VDF_BYTES) {
-                for lib in parse_library_folders(&bytes) {
-                    let k = dedup_key(&lib.path, is_win);
-                    if lib_seen.insert(k) {
-                        libraries.push(lib);
+        let env = SteamEnv {
+            is_windows: is_win,
+            custom_path,
+            exe_dir: fs_os::current_exe_dir().unwrap_or_default(),
+            home: fs_os::get_env("HOME").unwrap_or_default(),
+            xdg_data_home: fs_os::get_env("XDG_DATA_HOME").unwrap_or_default(),
+            program_files_x86: fs_os::get_env("ProgramFiles(x86)").unwrap_or_default(),
+            program_files: fs_os::get_env("ProgramFiles").unwrap_or_default(),
+            registry_steam_paths: if is_win {
+                fs_os::windows_steam_registry_paths()
+            } else {
+                Vec::new()
+            },
+        };
+
+        let steam_roots = cx_core::workshop::candidate_steam_roots(&env);
+        let mut libraries: Vec<SteamLibrary> = Vec::new();
+        let mut lib_seen = BTreeSet::new();
+        for sroot in &steam_roots {
+            for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+                let vdf_path = join_path(sroot, rel, is_win);
+                if let Some(bytes) = fs_os::read_file_bytes(&vdf_path, MAX_VDF_BYTES) {
+                    for lib in parse_library_folders(&bytes) {
+                        let k = dedup_key(&lib.path, is_win);
+                        if lib_seen.insert(k) {
+                            libraries.push(lib);
+                        }
                     }
                 }
             }
         }
-    }
 
-    let candidates = derive_workshop_candidates(&env, &libraries);
-    let mut seen_roots = BTreeSet::new();
-    let mut seen_uids = BTreeSet::new();
-    let mut seen_paths = BTreeSet::new();
-    let mut roots_found = Vec::new();
-    let mut acf_found = 0u32;
-    let mut scanned_pkgs = Vec::new();
-    let mut pkg_file_mtimes = BTreeMap::new();
-    let mut archive_mtimes = BTreeMap::new();
+        let candidates = derive_workshop_candidates(&env, &libraries);
+        let has_custom_steam = candidates
+            .iter()
+            .any(|c| c.source_label == "custom-steam" && fs_os::is_dir(&c.content_dir));
+        let mut seen_roots = BTreeSet::new();
+        let mut seen_uids = BTreeSet::new();
+        let mut seen_paths = BTreeSet::new();
+        let mut roots_found = Vec::new();
+        let mut acf_found = 0u32;
+        let mut scanned_pkgs = Vec::new();
+        let mut pkg_file_mtimes = BTreeMap::new();
+        let mut archive_mtimes = BTreeMap::new();
 
-    for cand in candidates {
-        if !fs_os::is_dir(&cand.content_dir) {
-            continue;
-        }
+        for cand in candidates {
+            if cand.source_label == "custom" && has_custom_steam {
+                continue;
+            }
+            if !fs_os::is_dir(&cand.content_dir) {
+                continue;
+            }
         let canon_root = fs_os::canonicalize_dir(&cand.content_dir);
         let root_key = dedup_key(&canon_root, is_win);
         if !seen_roots.insert(root_key) {
@@ -1846,45 +1924,57 @@ fn scan_disk_and_plan_unlocked() {
     );
     let _ = &mut cfg_for_plan;
     let pre_warnings = build_warnings(&pre_plan);
-    let pre_hot = build_hot_lookup(pre_plan.index.clone(), pmode);
+    let pre_local_bucket_files = collect_local_bucket_files(&user_dir, &env.exe_dir);
+    let pre_hot = build_hot_lookup(pre_plan.index.clone(), pmode, pre_local_bucket_files.clone());
 
-    let old_hot = {
+    let (old_hot, retry_hot) = {
         let mut g = state().lock();
-        if !user_dir.is_empty() {
-            g.user_dir = user_dir;
-        }
-        g.local_override_files = local_override_files;
-        g.local_override_stats = local_override_stats;
-        g.local_dev_files = local_dev_files;
-        g.local_dev_stats = local_dev_stats;
-        g.pkg_file_mtimes = pkg_file_mtimes;
-        g.archive_mtimes = archive_mtimes;
-        g.discovered_roots = roots_found;
-        g.acf_found_count = acf_found;
-        g.scanned_cache = scanned_pkgs;
-        g.boot_scanned = true;
-        let old = if g.plan_epoch == epoch_before
-            && g.priority_mode == pmode
-            && g.dev_priority_mode == dpmode
-        {
-            HAS_KEYTABLE_EXCLUSIONS.store(
-                pre_plan.index.has_any_keytable_exclusions(),
-                Ordering::Release,
-            );
-            g.plan = pre_plan;
-            g.warnings = pre_warnings;
-            swap_hot_lookup(pre_hot)
+        if attempt < 2 && g.scan_epoch != scan_epoch_start {
+            (None, Some(pre_hot))
         } else {
-            drop(pre_hot);
-            recompute_plan_locked(&mut g)
-        };
-        epoch_before = g.plan_epoch;
-        let _ = epoch_before;
-        g.scan_ms = monotonic_ms().saturating_sub(t0) as u32;
-        WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
-        old
+            if !user_dir.is_empty() {
+                g.user_dir = user_dir;
+            }
+            g.local_override_files = local_override_files;
+            g.local_override_stats = local_override_stats;
+            g.local_dev_files = local_dev_files;
+            g.local_dev_stats = local_dev_stats;
+            g.local_bucket_files = pre_local_bucket_files;
+            g.pkg_file_mtimes = pkg_file_mtimes;
+            g.archive_mtimes = archive_mtimes;
+            g.discovered_roots = roots_found;
+            g.acf_found_count = acf_found;
+            g.scanned_cache = scanned_pkgs;
+            g.boot_scanned = true;
+            let old = if g.plan_epoch == epoch_before
+                && g.priority_mode == pmode
+                && g.dev_priority_mode == dpmode
+            {
+                HAS_KEYTABLE_EXCLUSIONS.store(
+                    pre_plan.index.has_any_keytable_exclusions(),
+                    Ordering::Release,
+                );
+                g.plan = pre_plan;
+                g.warnings = pre_warnings;
+                swap_hot_lookup(pre_hot)
+            } else {
+                drop(pre_hot);
+                recompute_plan_locked(&mut g)
+            };
+            epoch_before = g.plan_epoch;
+            let _ = epoch_before;
+            g.scan_ms = monotonic_ms().saturating_sub(t0) as u32;
+            WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
+            (Some(old), None)
+        }
     };
     drop(old_hot);
+    if let Some(unused) = retry_hot {
+        drop(unused);
+        continue;
+    }
+    break;
+    }
 }
 
 #[inline]
@@ -1900,11 +1990,11 @@ fn find_mount_disk_subdir(mod_dir: &str) -> String {
     if let Some(entries) = fs_os::read_dir(mod_dir) {
         for e in entries {
             if e.is_dir && e.name.eq_ignore_ascii_case("override") {
-                return fs_os::engine_fs_path(&join_path(mod_dir, &e.name, is_win));
+                return join_path(mod_dir, &e.name, is_win);
             }
         }
     }
-    fs_os::engine_fs_path(mod_dir)
+    String::from(mod_dir)
 }
 
 unsafe extern "C" fn cx_keytable_filter(
@@ -1957,13 +2047,13 @@ unsafe extern "C" fn cx_keytable_filter(
         return 1;
     };
 
-    let g = state().lock();
+    let snap = Arc::clone(&*hot_index().lock());
     if clean_prefix.eq_ignore_ascii_case("OVERRIDE") {
-        u8::from(!g.plan.index.is_local_override_excluded(key_str))
+        u8::from(!snap.index.is_local_override_excluded(key_str))
     } else if clean_prefix.eq_ignore_ascii_case("DEVELOPMENT") {
-        u8::from(!g.plan.index.is_local_dev_excluded(key_str))
+        u8::from(!snap.index.is_local_dev_excluded(key_str))
     } else if let Some(ParsedModAlias::ArchiveHash(uid_hash)) = parse_mod_alias(clean_prefix) {
-        u8::from(!g.plan.index.is_archive_file_excluded(uid_hash, key_str))
+        u8::from(!snap.index.is_archive_file_excluded(uid_hash, key_str))
     } else {
         1
     }
@@ -2230,6 +2320,7 @@ unsafe fn apply_dev_live_remount_on_main(resman: isize) {
     let before = {
         let mut g = state().lock();
         g.dev_pending_changes.clear();
+        HOT_RELOAD_PENDING.store(false, Ordering::Release);
         merge_winning_tiers(&g.mounted_override_winning, &g.mounted_dev_winning)
     };
     unsafe { unmount_tier_on_main(resman, ModTier::Development) };
@@ -2428,6 +2519,7 @@ unsafe fn apply_reload_on_main_thread() {
     let before = {
         let mut g = state().lock();
         g.dev_pending_changes.clear();
+        HOT_RELOAD_PENDING.store(false, Ordering::Release);
         merge_winning_tiers(&g.mounted_override_winning, &g.mounted_dev_winning)
     };
     FORCE_DEV_REFRESH.store(false, Ordering::Release);
@@ -2485,12 +2577,10 @@ unsafe extern "C" fn on_frame_start(_ctx: usize) {
     }
     if full_reload && RELOAD_REQUESTED.swap(false, Ordering::AcqRel) {
         unsafe { apply_reload_on_main_thread() };
-        let _ = HOT_RELOAD_PENDING.swap(false, Ordering::AcqRel);
         return;
     }
     if dev_remount && DEV_LIVE_REMOUNT_PENDING.swap(false, Ordering::AcqRel) {
         unsafe { apply_dev_live_remount_on_main(resman) };
-        let _ = HOT_RELOAD_PENDING.swap(false, Ordering::AcqRel);
         return;
     }
     if hot_reload && HOT_RELOAD_PENDING.swap(false, Ordering::AcqRel) {
@@ -2611,7 +2701,7 @@ unsafe fn resolve_alias_path_impl(
     if let Some(ParsedModAlias::ArchiveHash(uid_hash)) = parse_mod_alias(prefix) {
         let snap = Arc::clone(&*hot_index().lock());
         if let Some(exact) = snap.index.lookup_archive_path(uid_hash, res_type) {
-            unsafe { init_exo_path_at(sret, exact.as_bytes()) };
+            unsafe { init_preencoded_exo_path_at(sret, exact.as_bytes()) };
         } else {
             unsafe { init_exo_at(sret, b"") };
         }
@@ -2644,7 +2734,7 @@ unsafe fn resolve_alias_path_impl(
     if let Some(parsed) = parse_mod_alias(prefix) {
         let snap = Arc::clone(&*hot_index().lock());
         if let Some(exact) = snap.index.lookup_parsed_alias_key(parsed, key_str) {
-            unsafe { init_exo_path_at(sret, exact.as_bytes()) };
+            unsafe { init_preencoded_exo_path_at(sret, exact.as_bytes()) };
             return sret;
         }
         return forward_orig(sret, this, name, res_type);
@@ -2664,22 +2754,18 @@ unsafe fn resolve_alias_path_impl(
         if snap.index.is_bucket_mod_pinned_over_local(bucket, key_str)
             || snap.priority_mode == PriorityMode::AboveOverride
         {
-            unsafe { init_exo_path_at(sret, ws_path.as_bytes()) };
+            unsafe { init_preencoded_exo_path_at(sret, ws_path.as_bytes()) };
             return sret;
         }
-        let ret = forward_orig(sret, this, name, res_type);
-        let (local_raw, local_cut) = unsafe { native::read_exo_bytes(sret.cast::<u8>(), 4096) };
-        if !local_cut && !local_raw.is_empty() {
-            let local_s = native::decode_engine_path_to_utf8(local_raw);
-            if !local_s.is_empty() && fs_os::path_exists(&local_s) {
-                return ret;
-            }
+        if snap
+            .local_bucket_files
+            .get(&bucket)
+            .is_some_and(|set| set.contains(key_str))
+        {
+            return forward_orig(sret, this, name, res_type);
         }
-        unsafe {
-            native::destroy_exo_string(sret);
-            init_exo_path_at(sret, ws_path.as_bytes());
-        }
-        return ret;
+        unsafe { init_preencoded_exo_path_at(sret, ws_path.as_bytes()) };
+        return sret;
     }
 
     forward_orig(sret, this, name, res_type)
@@ -2988,7 +3074,8 @@ unsafe fn populate_subscribed_items_impl(sret: *mut c_void) {
         let item = mods.at(i as isize);
         unsafe {
             item.set_id(id);
-            init_exo_path_at(item.path_ptr().cast::<c_void>(), path.as_bytes());
+            let enc = fs_os::engine_fs_path(&path);
+            init_preencoded_exo_path_at(item.path_ptr().cast::<c_void>(), enc.as_bytes());
             init_exo_utf8_at(item.title_ptr().cast::<c_void>(), title.as_bytes());
             init_exo_utf8_at(item.desc_ptr().cast::<c_void>(), desc.as_bytes());
             item.set_state(0);
@@ -3485,9 +3572,18 @@ pub fn poll_dev_watch() -> u8 {
         dw.baseline_ready = true;
         let count = dw.snap.len() as u32;
         state().lock().watch_file_count = count;
-        let DevWatchRuntime { watcher, roots, .. } = &mut *dw;
+        let DevWatchRuntime {
+            watcher,
+            roots,
+            user_dir,
+            ..
+        } = &mut *dw;
         if let Some(w) = watcher {
-            w.sync_roots(roots, MAX_MOD_SCAN_DEPTH);
+            if roots.is_empty() && !user_dir.is_empty() && fs_os::is_dir(user_dir) {
+                w.sync_roots(core::slice::from_ref(user_dir), 0);
+            } else {
+                w.sync_roots(roots, MAX_MOD_SCAN_DEPTH);
+            }
         }
     }
 
@@ -3591,7 +3687,9 @@ pub fn poll_dev_watch() -> u8 {
                             }
                         }
                         fs_os::WatchEventKind::Changed => {
-                            let (mt, ent_size) = fs_os::file_stat(&full).unwrap_or((0, 0));
+                            let Some((mt, ent_size)) = fs_os::file_stat(&full) else {
+                                continue;
+                            };
                             let act = if snap.contains_key(&full) {
                                 "modified"
                             } else {
@@ -3682,9 +3780,18 @@ pub fn poll_dev_watch() -> u8 {
         if diff_watch_snaps(&old_snap, &dw.snap, &mut staged) || archive_in_dev_changed {
             need_remount = true;
         }
-        let DevWatchRuntime { watcher, roots, .. } = &mut *dw;
+        let DevWatchRuntime {
+            watcher,
+            roots,
+            user_dir,
+            ..
+        } = &mut *dw;
         if let Some(w) = watcher {
-            w.sync_roots(roots, MAX_MOD_SCAN_DEPTH);
+            if roots.is_empty() && !user_dir.is_empty() && fs_os::is_dir(user_dir) {
+                w.sync_roots(core::slice::from_ref(user_dir), 0);
+            } else {
+                w.sync_roots(roots, MAX_MOD_SCAN_DEPTH);
+            }
         }
     }
 
@@ -3744,8 +3851,17 @@ pub fn encode_hot_reload_batch(items: &[HotReloadDispatchItem]) -> Vec<u8> {
 }
 
 #[inline]
+fn str16_clamped_len(s: &str) -> usize {
+    let mut n = s.len().min(u16::MAX as usize);
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    n
+}
+
+#[inline]
 fn hot_reload_item_encoded_len(it: &HotReloadDispatchItem) -> usize {
-    let f = |s: &str| 2 + s.len().min(u16::MAX as usize);
+    let f = |s: &str| 2 + str16_clamped_len(s);
     f(&it.resref_lower) + f(&it.ext_lower) + f(&it.package_name) + f(&it.action)
 }
 
@@ -4193,7 +4309,11 @@ pub fn link_add(tier: u8, path: &str) -> bool {
     let mutated = mutate_cfg_and_flush(Some(t), |g| {
         let before = g.user_cfg.links.len();
         valid = add_linked_folder(&mut g.user_cfg, t, trimmed, is_win).is_ok();
-        valid && g.user_cfg.links.len() != before
+        let added = valid && g.user_cfg.links.len() != before;
+        if added {
+            g.scan_epoch = g.scan_epoch.saturating_add(1);
+        }
+        added
     });
     if mutated {
         scan_disk_and_plan_unlocked();
@@ -4223,9 +4343,12 @@ pub fn link_remove(uid_or_slug: &str) -> bool {
                 .collect()
         };
         let changed = remove_linked_folder(&mut g.user_cfg, uid_or_slug);
-        if changed && let Some(&t) = matched.first() {
-            removed_tier = Some(t);
-            mark_tier_pending_locked(g, t);
+        if changed {
+            g.scan_epoch = g.scan_epoch.saturating_add(1);
+            if let Some(&t) = matched.first() {
+                removed_tier = Some(t);
+                mark_tier_pending_locked(g, t);
+            }
         }
         changed
     });
@@ -4253,7 +4376,7 @@ pub fn ingest_steam_details_json(bytes: &[u8]) -> usize {
     if items.is_empty() {
         return 0;
     }
-    let to_write = {
+    let (to_write, old_hot) = {
         let mut g = state().lock();
         let mut changed = false;
         for item in &items {
@@ -4262,12 +4385,14 @@ pub fn ingest_steam_details_json(bytes: &[u8]) -> usize {
             }
         }
         if changed {
-            recompute_plan_locked(&mut g);
-            prepare_cfg_write_locked(&g)
+            g.plan_epoch = g.plan_epoch.saturating_add(1);
+            let old = recompute_plan_locked(&mut g);
+            (prepare_cfg_write_locked(&g), Some(old))
         } else {
-            None
+            (None, None)
         }
     };
+    drop(old_hot);
     flush_cfg_write(to_write);
     items.len()
 }
@@ -4426,10 +4551,7 @@ pub fn report_text() -> String {
 
 fn push_str16(dst: &mut Vec<u8>, s: &str) {
     let b = s.as_bytes();
-    let mut n = b.len().min(u16::MAX as usize);
-    while n > 0 && !s.is_char_boundary(n) {
-        n -= 1;
-    }
+    let n = str16_clamped_len(s);
     dst.extend_from_slice(&(n as u16).to_le_bytes());
     dst.extend_from_slice(&b[..n]);
 }
@@ -4751,7 +4873,9 @@ impl RustService for WorkshopRustService {
                 SymId::SteamResolveWorkshopFilename,
                 on_steam_resolve_workshop_filename as *const () as usize as isize,
             );
-            let _ = store_trampoline(&ORIG_STEAM_RESOLVE_FILENAME, o);
+            if !store_trampoline(&ORIG_STEAM_RESOLVE_FILENAME, o) {
+                ctx.log.always("Workshop: SteamResolveWorkshopFilename hook refused");
+            }
         }
         if ctx.symbols.resolve(ctx.builds, SymId::SteamGetWorkshopPathsForAlias) > 0 {
             #[cfg(target_os = "windows")]
@@ -4759,7 +4883,10 @@ impl RustService for WorkshopRustService {
             #[cfg(not(target_os = "windows"))]
             let h = on_get_workshop_paths_itanium as *const () as usize as isize;
             let o = ctx.hooks.install_sym(SymId::SteamGetWorkshopPathsForAlias, h);
-            let _ = store_trampoline(&ORIG_STEAM_GET_PATHS, o);
+            if !store_trampoline(&ORIG_STEAM_GET_PATHS, o) {
+                ctx.log.always("Workshop: SteamGetWorkshopPathsForAlias hook refused -- standing down");
+                return Err("Workshop: SteamGetWorkshopPathsForAlias hook refused");
+            }
         }
         if ctx.symbols.resolve(ctx.builds, SymId::SteamGetSubscribedWorkshopItems) > 0 {
             #[cfg(target_os = "windows")]
@@ -4767,16 +4894,21 @@ impl RustService for WorkshopRustService {
             #[cfg(not(target_os = "windows"))]
             let h = on_get_subscribed_items_itanium as *const () as usize as isize;
             let o = ctx.hooks.install_sym(SymId::SteamGetSubscribedWorkshopItems, h);
-            let _ = store_trampoline(&ORIG_STEAM_GET_SUBSCRIBED, o);
+            if !store_trampoline(&ORIG_STEAM_GET_SUBSCRIBED, o) {
+                ctx.log.always("Workshop: SteamGetSubscribedWorkshopItems hook refused");
+            }
         }
         if ctx.symbols.resolve(ctx.builds, SymId::SteamUgcLoad) > 0 {
             let o = ctx
                 .hooks
                 .install_sym(SymId::SteamUgcLoad, on_steam_ugc_load as *const () as usize as isize);
-            let _ = store_trampoline(&ORIG_STEAM_UGC_LOAD, o);
+            if !store_trampoline(&ORIG_STEAM_UGC_LOAD, o) {
+                ctx.log.always("Workshop: SteamUgcLoad hook refused -- standing down");
+                return Err("Workshop: SteamUgcLoad hook refused");
+            }
         }
 
-        let _ = ctx.frames.register_native(PHASE_START, 50, on_frame_start, 0, "Workshop");
+        let _ = ctx.frames.register_native(PHASE_START, 4, on_frame_start, 0, "Workshop");
         HOOKS_ACTIVE.store(true, Ordering::Release);
         ctx.log.info("Workshop: hooks installed (ready for multi-tier search-path mount)");
         Ok(())
@@ -4880,7 +5012,10 @@ mod tests {
     #[cfg(not(miri))]
     #[test]
     fn multisource_folder_scan_reads_manifest_git_and_ignores_dotgit() {
-        let base = format!("/tmp/cx-ws-multi-{}", monotonic_ms());
+        let base = std::env::temp_dir()
+            .join(format!("cx-ws-multi-{}", monotonic_ms()))
+            .to_string_lossy()
+            .into_owned();
         let dev_repo = format!("{base}/development/test_repo");
         let ovr_pack = format!("{base}/override/ui_pack/override");
         assert!(fs_os::create_dir_all(&format!("{dev_repo}/.git")));
@@ -5405,5 +5540,22 @@ mod tests {
         assert_eq!(diff_clr[0].resref_lower, "shared");
         assert_eq!(diff_clr[0].action, "swapped");
         assert_eq!(diff_clr[0].package_name, "Mod Ten");
+
+        // `hot_reload_item_encoded_len` matches `push_str16` char-boundary truncation so
+        // an oversized multi-byte UTF-8 field drains cleanly when given the measured `batch.len()`.
+        let oversized_pkg = format!("a{}", "\u{6F22}".repeat(22_000));
+        let huge_item = HotReloadDispatchItem {
+            resref_lower: String::from("hero"),
+            ext_lower: String::from("mdl"),
+            package_name: oversized_pkg,
+            action: String::from("modified"),
+        };
+        let mut outbox = alloc::vec![huge_item.clone()];
+        let measured = drain_hot_reload_batch_from(&mut outbox, 1024);
+        assert_eq!(outbox.len(), 1, "first small cap peeks item without draining");
+        assert_eq!(measured.len(), 2 + hot_reload_item_encoded_len(&huge_item));
+        let drained = drain_hot_reload_batch_from(&mut outbox, measured.len());
+        assert!(outbox.is_empty(), "exact measured capacity must drain item cleanly");
+        assert_eq!(drained, measured);
     }
 }

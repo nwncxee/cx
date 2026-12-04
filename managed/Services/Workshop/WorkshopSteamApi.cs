@@ -129,6 +129,8 @@ internal static class WorkshopSteamApi
 
         int totalUpdated = 0;
         int failedBatches = 0;
+        int consecutiveFails = 0;
+        bool aborted = false;
         int batches = (ids.Length + BatchSize - 1) / BatchSize;
         for (int b = 0; b < batches; b++)
         {
@@ -139,16 +141,20 @@ internal static class WorkshopSteamApi
             if (json == null || json.Length == 0)
             {
                 failedBatches++;
+                if (++consecutiveFails >= 2) { aborted = true; break; }
                 continue;
             }
+            consecutiveFails = 0;
             totalUpdated += ingest(json);
         }
 
         if (totalUpdated > 0)
         {
-            statusMsg = failedBatches == 0
-                ? $"Fetched Steam metadata for {totalUpdated} mod(s)"
-                : $"Fetched {totalUpdated} mod(s); {failedBatches} batch(es) failed";
+            statusMsg = aborted
+                ? $"Fetched {totalUpdated} mod(s); aborted after {failedBatches} failed batch(es)"
+                : failedBatches == 0
+                    ? $"Fetched Steam metadata for {totalUpdated} mod(s)"
+                    : $"Fetched {totalUpdated} mod(s); {failedBatches} batch(es) failed";
         }
         else if (failedBatches > 0)
         {
@@ -217,7 +223,7 @@ internal sealed class WorkshopMetadataFetcher
                     }
                     catch (Exception ex)
                     {
-                        log?.Info($"Workshop metadata fetch faulted: {ex.Message}");
+                        try { log?.Info($"Workshop metadata fetch faulted: {ex.Message}"); } catch { }
                         msg = "Steam Web API request failed";
                     }
                     finally
@@ -227,7 +233,14 @@ internal sealed class WorkshopMetadataFetcher
                             _statusText = msg;
                             _inFlight = false;
                         }
-                        onFinished?.Invoke(updated, msg);
+                        if (onFinished != null)
+                        {
+                            try { onFinished(updated, msg); }
+                            catch (Exception ex)
+                            {
+                                try { log?.Info($"Workshop metadata completion callback faulted: {ex.Message}"); } catch { }
+                            }
+                        }
                     }
                 })
                 {

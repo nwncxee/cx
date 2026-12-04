@@ -145,8 +145,14 @@ pub fn parse_cx_mod_toml(text: &str) -> Result<ModManifest, String> {
             buf
         };
 
-        if !section_active || key.is_empty() {
+        if !section_active {
             continue;
+        }
+        if key.is_empty() {
+            return Err(format!(
+                "empty key in cx-mod.toml: {}",
+                strip_toml_comment(raw_line).trim()
+            ));
         }
 
         apply_manifest_toml_field(&mut out, key, val_buf.trim())?;
@@ -296,10 +302,40 @@ fn has_closed_array(s: &str) -> bool {
     let mut depth = 0i32;
     let mut in_double = false;
     let mut in_single = false;
+    let mut in_triple_double = false;
+    let mut in_triple_single = false;
     let mut escape = false;
-    for &ch in b {
+    let mut k = 0usize;
+    while k < b.len() {
+        let ch = b[k];
         if escape {
             escape = false;
+            k += 1;
+            continue;
+        }
+        if in_triple_double {
+            if ch == b'\\' {
+                escape = true;
+                k += 1;
+            } else if b[k..].starts_with(b"\"\"\"") {
+                while k < b.len() && b[k] == b'"' {
+                    k += 1;
+                }
+                in_triple_double = false;
+            } else {
+                k += 1;
+            }
+            continue;
+        }
+        if in_triple_single {
+            if b[k..].starts_with(b"'''") {
+                while k < b.len() && b[k] == b'\'' {
+                    k += 1;
+                }
+                in_triple_single = false;
+            } else {
+                k += 1;
+            }
             continue;
         }
         if in_double {
@@ -312,6 +348,14 @@ fn has_closed_array(s: &str) -> bool {
             if ch == b'\'' {
                 in_single = false;
             }
+        } else if b[k..].starts_with(b"\"\"\"") {
+            in_triple_double = true;
+            k += 3;
+            continue;
+        } else if b[k..].starts_with(b"'''") {
+            in_triple_single = true;
+            k += 3;
+            continue;
         } else {
             match ch {
                 b'"' => in_double = true,
@@ -326,6 +370,7 @@ fn has_closed_array(s: &str) -> bool {
                 _ => {}
             }
         }
+        k += 1;
     }
     false
 }
@@ -371,7 +416,11 @@ fn parse_toml_string(val: &str) -> Result<String, String> {
         if has_unescaped_triple_quote(inner, b'"', true) {
             return Err(format!("unexpected triple quote inside string: {val}"));
         }
-        return unescape_quoted(inner.strip_prefix('\n').or_else(|| inner.strip_prefix("\r\n")).unwrap_or(inner), true);
+        return unescape_quoted(
+            inner.strip_prefix('\n').or_else(|| inner.strip_prefix("\r\n")).unwrap_or(inner),
+            true,
+            true,
+        );
     }
     if let Some(inner) = val.strip_prefix("'''").and_then(|s| s.strip_suffix("'''"))
         && val.len() >= 6
@@ -398,7 +447,7 @@ fn parse_toml_string(val: &str) -> Result<String, String> {
         if esc {
             return Err(format!("dangling backslash in string: {val}"));
         }
-        return unescape_quoted(inner, true);
+        return unescape_quoted(inner, true, false);
     }
     if let Some(inner) = val.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
         && val.len() >= 2
@@ -429,34 +478,82 @@ fn parse_toml_string_array(val: &str) -> Result<Vec<String>, String> {
         if quote != b'"' && quote != b'\'' {
             return Err(format!("expected quoted array item near: {}", &inner[idx..]));
         }
-        idx += 1;
-        let start = idx;
-        let mut escape = false;
-        while idx < b.len() {
-            if quote == b'"' && escape {
-                escape = false;
+        let parsed = if b[idx..].starts_with(b"\"\"\"") || b[idx..].starts_with(b"'''") {
+            let is_basic = quote == b'"';
+            idx += 3;
+            let start = idx;
+            let mut escape = false;
+            let mut closed_inner_end: Option<usize> = None;
+            while idx < b.len() {
+                if is_basic && escape {
+                    escape = false;
+                    idx += 1;
+                    continue;
+                }
+                if is_basic && b[idx] == b'\\' {
+                    escape = true;
+                    idx += 1;
+                    continue;
+                }
+                if b[idx] == quote {
+                    let mut run = 1usize;
+                    while idx + run < b.len() && b[idx + run] == quote {
+                        run += 1;
+                    }
+                    if run >= 3 {
+                        if run > 5 {
+                            return Err(String::from("too many consecutive quotes in array string"));
+                        }
+                        closed_inner_end = Some(idx + (run - 3));
+                        idx += run;
+                        break;
+                    }
+                    idx += run;
+                    continue;
+                }
                 idx += 1;
-                continue;
             }
-            if quote == b'"' && b[idx] == b'\\' {
-                escape = true;
-                idx += 1;
-                continue;
+            let inner_end = closed_inner_end
+                .ok_or_else(|| String::from("unterminated multiline string inside array"))?;
+            let raw_item = inner[start..inner_end]
+                .strip_prefix('\n')
+                .or_else(|| inner[start..inner_end].strip_prefix("\r\n"))
+                .unwrap_or(&inner[start..inner_end]);
+            if is_basic {
+                unescape_quoted(raw_item, true, true)?
+            } else {
+                raw_item.to_string()
             }
-            if b[idx] == quote {
-                break;
-            }
-            idx += 1;
-        }
-        if idx >= b.len() {
-            return Err(String::from("unterminated string inside array"));
-        }
-        let raw_item = &inner[start..idx];
-        idx += 1;
-        let parsed = if quote == b'"' {
-            unescape_quoted(raw_item, true)?
         } else {
-            raw_item.to_string()
+            idx += 1;
+            let start = idx;
+            let mut escape = false;
+            while idx < b.len() {
+                if quote == b'"' && escape {
+                    escape = false;
+                    idx += 1;
+                    continue;
+                }
+                if quote == b'"' && b[idx] == b'\\' {
+                    escape = true;
+                    idx += 1;
+                    continue;
+                }
+                if b[idx] == quote {
+                    break;
+                }
+                idx += 1;
+            }
+            if idx >= b.len() {
+                return Err(String::from("unterminated string inside array"));
+            }
+            let raw_item = &inner[start..idx];
+            idx += 1;
+            if quote == b'"' {
+                unescape_quoted(raw_item, true, false)?
+            } else {
+                raw_item.to_string()
+            }
         };
         let t = parsed.trim();
         if !t.is_empty() {
@@ -476,7 +573,7 @@ fn parse_hex4(chars: &mut core::str::Chars<'_>) -> Option<u16> {
     Some(v)
 }
 
-fn unescape_quoted(raw: &str, fail_on_trailing_bs: bool) -> Result<String, String> {
+fn unescape_quoted(raw: &str, fail_on_trailing_bs: bool, allow_line_cont: bool) -> Result<String, String> {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
@@ -524,6 +621,49 @@ fn unescape_quoted(raw: &str, fail_on_trailing_bs: bool) -> Result<String, Strin
                     out.push('\u{FFFD}');
                 }
             }
+            c if allow_line_cont && matches!(c, ' ' | '\t' | '\r' | '\n') => {
+                let mut rest = chars.clone();
+                let mut saw_nl = c == '\n';
+                if !saw_nl {
+                    if c == '\r' {
+                        if rest.clone().next() == Some('\n') {
+                            rest.next();
+                            saw_nl = true;
+                        }
+                    } else {
+                        while let Some(next) = rest.clone().next() {
+                            if matches!(next, ' ' | '\t') {
+                                rest.next();
+                            } else {
+                                break;
+                            }
+                        }
+                        if rest.clone().next() == Some('\n') {
+                            rest.next();
+                            saw_nl = true;
+                        } else if rest.clone().next() == Some('\r') {
+                            rest.next();
+                            if rest.clone().next() == Some('\n') {
+                                rest.next();
+                                saw_nl = true;
+                            }
+                        }
+                    }
+                }
+                if saw_nl {
+                    while let Some(next) = rest.clone().next() {
+                        if matches!(next, ' ' | '\t' | '\r' | '\n') {
+                            rest.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    chars = rest;
+                } else {
+                    out.push('\\');
+                    out.push(c);
+                }
+            }
             other => {
                 out.push('\\');
                 out.push(other);
@@ -552,6 +692,11 @@ pub fn parse_manifest_json(text: &str) -> Result<ModManifest, String> {
     let mut i = 1usize;
     skip_ws(b, &mut i);
     if i < b.len() && b[i] == b'}' {
+        i += 1;
+        skip_ws(b, &mut i);
+        if i != b.len() {
+            return Err(format!("unexpected trailing tokens in manifest.json: {}", &text[i..]));
+        }
         return Ok(out);
     }
 
@@ -600,6 +745,11 @@ pub fn parse_manifest_json(text: &str) -> Result<ModManifest, String> {
             continue;
         }
         if b[i] == b'}' {
+            i += 1;
+            skip_ws(b, &mut i);
+            if i != b.len() {
+                return Err(format!("unexpected trailing tokens in manifest.json: {}", &text[i..]));
+            }
             break;
         }
         return Err(String::from("expected ',' or '}' in manifest.json"));
@@ -636,7 +786,7 @@ fn parse_json_str(b: &[u8], i: &mut usize) -> Result<String, String> {
             let slice = core::str::from_utf8(&b[start..*i])
                 .map_err(|_| String::from("invalid UTF-8 in JSON string"))?;
             *i += 1;
-            return unescape_quoted(slice, true);
+            return unescape_quoted(slice, true, false);
         }
         *i += 1;
     }
@@ -931,8 +1081,11 @@ pub fn is_ignored_rel_path(rel_path: &str, extra_patterns: &[String]) -> bool {
             if simple_glob_match(p, &norm_clean) {
                 return true;
             }
-            if let Some(dir_prefix) = p.strip_suffix("/*") {
-                if norm_clean == dir_prefix || norm_clean.starts_with(&format!("{dir_prefix}/")) {
+            if let Some(dir_prefix) = p.strip_suffix("/*").or_else(|| p.strip_suffix('/')) {
+                let dir_prefix = dir_prefix.trim_end_matches('/');
+                if !dir_prefix.is_empty()
+                    && (norm_clean == dir_prefix || norm_clean.starts_with(&format!("{dir_prefix}/")))
+                {
                     return true;
                 }
             }
@@ -1048,6 +1201,7 @@ pub fn validate_tier_dependencies(
     let all_map = dep_lookup_map(all);
     let mut issues = Vec::new();
     let mut order_seen: BTreeSet<(usize, &str, usize)> = BTreeSet::new();
+    let mut cross_order_seen: BTreeSet<(usize, &str, usize)> = BTreeSet::new();
     // Directed edges u -> v meaning u must precede v.
     let n = active.len();
     let mut edges: Vec<BTreeSet<usize>> = alloc::vec![BTreeSet::new(); n];
@@ -1125,6 +1279,7 @@ pub fn validate_tier_dependencies(
                     let other = &all_active[other_idx];
                     if !other.uid.eq_ignore_ascii_case(&node.uid)
                         && !active.iter().any(|a| a.uid.eq_ignore_ascii_case(&other.uid))
+                        && cross_order_seen.insert((idx, "after", other_idx))
                     {
                         issues.push(DepIssue {
                             kind: DepIssueKind::OrderViolation,
@@ -1168,6 +1323,7 @@ pub fn validate_tier_dependencies(
                     let other = &all_active[other_idx];
                     if !other.uid.eq_ignore_ascii_case(&node.uid)
                         && !active.iter().any(|a| a.uid.eq_ignore_ascii_case(&other.uid))
+                        && cross_order_seen.insert((idx, "before", other_idx))
                     {
                         issues.push(DepIssue {
                             kind: DepIssueKind::OrderViolation,
@@ -1670,5 +1826,42 @@ Literal 'quote' and # hash
         let max_c1 = scc_sorted.iter().position(|u| u == "c1a").unwrap().max(scc_sorted.iter().position(|u| u == "c1b").unwrap());
         let min_c2 = scc_sorted.iter().position(|u| u == "c2a").unwrap().min(scc_sorted.iter().position(|u| u == "c2b").unwrap());
         assert!(max_c1 < min_c2, "upstream SCC must finish before downstream SCC: {scc_sorted:?}");
+
+        // Reject empty key in active TOML section, trailing JSON tokens, and support line continuation + dir '/' ignore.
+        assert!(parse_cx_mod_toml("[package]\n= \"x\"").is_err());
+        assert!(parse_manifest_json("{\"name\":\"x\"} trailing").is_err());
+        assert!(parse_manifest_json("{} extra").is_err());
+        let cont = parse_cx_mod_toml(
+            "[mod]\ndescription = \"\"\"\nhello \\\n   world\"\"\"\ntags = [\"\"\"alpha\"\"\", '''beta''']\n",
+        )
+        .expect("multiline line-cont and triple-quoted array");
+        assert_eq!(cont.description.as_deref(), Some("hello world"));
+        assert_eq!(cont.tags, vec!["alpha", "beta"]);
+        assert!(is_ignored_rel_path("sub/foo.tga", &[String::from("sub/")]));
+        assert!(!is_ignored_rel_path("sub/foo.tga", &[String::from("/")]));
+
+        // Deduplicate cross-tier OrderViolation when the same target matches both uid and manifest_id.
+        let dev = DepNode {
+            uid: "dev:shared".into(),
+            manifest_id: Some("shared".into()),
+            display_name: "Dev".into(),
+            ..Default::default()
+        };
+        let ovr = DepNode {
+            uid: "ovr:x".into(),
+            display_name: "Ovr".into(),
+            load_after: vec!["dev:shared".into(), "shared".into()],
+            ..Default::default()
+        };
+        let all_act = vec![ovr.clone(), dev.clone()];
+        let mut inc_seen = BTreeSet::new();
+        let cross_issues = validate_tier_dependencies(
+            &[ovr],
+            &all_act,
+            &all_act,
+            Some(true),
+            &mut inc_seen,
+        );
+        assert_eq!(cross_issues.iter().filter(|i| i.kind == DepIssueKind::OrderViolation).count(), 1);
     }
 }
