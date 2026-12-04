@@ -142,11 +142,11 @@ internal static unsafe partial class DrawRecipe
     /// <summary>A private copy of node <paramref name="node"/>'s recipe pointing at <paramref name="range"/>;
     /// -1 when the node draws nothing or the table is full. Called from the game thread like the fold, so no
     /// second writer and the fixed-size table never reallocates.</summary>
-    internal static int InternDynamic(ModelDef model, int node, int range, bool mtrOverride = false, MtrDef? overrideMtr = null)
+    internal static int InternDynamic(ModelDef model, int node, int range, bool mtrOverride = false, MtrDef? overrideMtr = null, MeshDef? meshOverride = null)
     {
         if ((uint)node >= (uint)model.Nodes.Length || range < 0) return -1;
         NodeDef nd = model.Nodes[node];
-        MeshDef? mesh = nd.Mesh;
+        MeshDef? mesh = meshOverride ?? nd.Mesh;
         if (mesh == null || !mesh.Render || mesh.Indices.Length == 0) return -1;
         int r = Take();
         if (r < 0) return -1;
@@ -155,13 +155,10 @@ internal static unsafe partial class DrawRecipe
         _own.MtrOverridden[r] = mtrOverride;
         _own.MtrOverrideName[r] = mtrOverride ? (overrideMtr?.Name ?? "") : "";
         _model[r] = model; _node[r] = node; _mesh[r] = mesh;
-        Fill(r, nd, mesh, mtrOverride, overrideMtr);
+        Fill(r, nd, mesh, mtrOverride, overrideMtr, existingRange: range);
         // A dangly part on a range of its own is the one drawing SOLVED vertices, which is the stock path: it
         // has no palette, whatever its node's rig would have given the shared recipe.
         if (nd.Kind == NodeKind.Dangly) _flags[r] &= ~RecipeFlag.Skinned;
-        // Fill took a reference on the SHARED range; hand it back and take the private one instead.
-        if (_range[r] >= 0 && _range[r] != range) MeshArena.Release(_range[r]);
-        _range[r] = range;
         return r;
     }
 

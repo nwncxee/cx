@@ -125,6 +125,7 @@ public static partial class DbFeed
     /// the fold's total and the names inside it.</summary>
     private static void Pumps()
     {
+        TileBuild.StitchDue();
         // The arena's own pump belongs to the FRAME, not to the world colour pass: a GUI-only frame (the main
         // menu, a panel session) still has meshes finishing on the worker, and leaving the pump inside the
         // world frame left them uncollected for as long as no world view was drawn.

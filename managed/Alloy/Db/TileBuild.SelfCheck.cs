@@ -9,7 +9,7 @@ namespace CX.Alloy.Db;
 /// whole perf claim stated as an assertion -- two transforms over ONE set of mesh ranges, each placement's
 /// world bounds right, the lights filed per placement, and a texture swap dirtying only the tile that swapped.
 /// Engine-free and GL-free, so <c>run-demo.sh</c> runs it in the stub host.</summary>
-public static class TileBuildCheck
+public static partial class TileBuildCheck
 {
     /// <summary>The grid cells the checks place at, and the tileset height step they assume.</summary>
     private const int AX = 3, AY = 4, BX = 7, BY = 4;
@@ -168,6 +168,7 @@ public static class TileBuildCheck
         SceneMoveCheck(check, def);
         ParsedLightCheck(check);
         TwinMergeCheck(check);
+        BoundaryStitchCheck(check);
 
         TileBuild.ResetAll();
         TileBuild.Forget(def);
