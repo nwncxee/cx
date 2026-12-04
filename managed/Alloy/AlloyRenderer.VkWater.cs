@@ -225,6 +225,14 @@ public sealed unsafe partial class AlloyRenderer
             "the wave field is the solid_noise texture and the env term is a switch, not a black texel");
         check.Expect(Weather.RippleLib.Contains("uniform float uSplash;"),
             "the rain impact rings on Vulkan: the water's rate is set and the ripple tile is bound by name");
+        check.Expect(main.Contains("float CxWaterBodyShadow(")
+                  && main.Contains("CxWaterBodyShadow(rawTr)")
+                  && main.Contains("cxDiffShadow = bodyShW;")
+                  && main.Contains("cxDiffShadow = 1.0;")
+                  && main.Contains("sunWrap * sunBodyVis")
+                  && main.Contains("sunRaw * sunVis")
+                  && main.Contains("DiffuseLight = uAreaDiffuse * sunRaw + pointDiffuse;"),
+            "water suppresses shallow and visible-bed double shadows on body scatter and env sky reflections using pre-fog transmittance while keeping direct glints shadowed");
         log.Info(check.Ok ? "AlloyRenderer.VkWaterSelfCheck: passed" : "AlloyRenderer.VkWaterSelfCheck: FAILED");
     }
 }

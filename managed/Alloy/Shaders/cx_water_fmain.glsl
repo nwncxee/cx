@@ -175,6 +175,17 @@ float CxFogAlpha(float depth)
     return uFogParams.x == 0.0 ? 0.0 : clamp((depth - uFogParams.y) * uFogParams.w, 0.0, 1.0);
 }
 
+/// Opacity ramp (1 - rawTr) over which water body scatter picks up cast shadows: zero while the shadowed
+/// riverbed can still show through (rawTr >= 0.04, where rawTr^(1 + N.V) <= 0.006), ramping to full shadow
+/// only once the water column itself hides the bed (rawTr <= 0.005 or WaterBaseColor.a >= 1.0). Evaluated on
+/// pre-fog transmittance so distant fog never forces surface shadows back onto clear water.
+const vec2 CX_WATER_BODY_SHADOW = vec2(0.96, 0.995);
+
+float CxWaterBodyShadow(float tr)
+{
+    return smoothstep(CX_WATER_BODY_SHADOW.x, CX_WATER_BODY_SHADOW.y, clamp(1.0 - tr, 0.0, 1.0));
+}
+
 void main()
 {
     CxDraw d = uDraw[vDraw];
@@ -231,6 +242,30 @@ void main()
         N = normalize(N + vec3(CxWeatherRipple(vWaterSurfaceCoords.xy, uSplash, CxWeatherImpactPx(vWorld, V), fSplashFade), 0.0));
     vec3 vFragmentNormal = normalize(mat3(uView) * N);
 
+    // ---- refraction: the floor, seen through the surface -------------------------------------
+    vec3 vRefraction = refract(vViewToSurface_n, vFragmentNormal, 1.0 / 1.33333);
+    // Only the DELTA against the flat surface, which is stock's own note: it removes refraction's
+    // flattening and keeps the distortion.
+    vec3 vRefractSurface = refract(vViewToSurface_n, normalize(mat3(uView) * vSurfaceNormalWorld), 1.0 / 1.33333);
+    vRefraction = vViewToSurface_n + (vRefraction - vRefractSurface);
+
+    vec4 vRefractionCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, vPosViewThis, vRefraction, fDepthOffset,
+                                              CX_WATER_REFRACTION_MAX_RANGE,
+                                              CX_WATER_REFRACTION_ITERATIONS);
+    float fRefractionModifier = clamp(1.0 + 10.0 * vRefractionCoords.w, 0.0, 1.0);
+    vec3 ColorRefraction = CxFbColor(mix(vScreenCoords, vRefractionCoords.xy, fRefractionModifier));
+
+    float rawTr = WaterBaseColor.a < 1.0
+        ? exp2(-mix(fDepthOffset,
+                    clamp(vPosViewThis.z - vRefractionCoords.z, 0.0, CX_WATER_REFRACTION_MAX_RANGE),
+                    fRefractionModifier)
+               * CX_WATER_TRANSPARENCY_FACTOR * WaterBaseColor.a / (1.0 - WaterBaseColor.a))
+        : 0.0;
+    float fRefractionTransparency = rawTr;
+    ColorRefraction *= pow(fRefractionTransparency, fSurfaceNdotV);
+    // under the volumetric fog the bed fades with the surface's own transmittance, as the colour does
+    fRefractionTransparency *= 1.0 - (CxVFogWhole() ? CxFogFactor(vWorld, vDepth) : CxFogAlpha(vDepth));
+
     // ---- lighting: stock's ComputeLighting, answered by the froxel walk ----------------------
     // fRoughness = 0.00025 + 0.00025*-vPosView.z under SPECULAR_DISTRIBUTION_MODEL 1, and
     // fSpecularity = 1.0 -- stock sets it to one on purpose and factors water's real F0 in at the
@@ -240,9 +275,13 @@ void main()
     float NdotV = dot(N, V);
     float sunRaw = clamp(dot(N, uAreaDir), 0.0, 1.0);
     float sunVis = CxSunShadow(vWorld, N, sunRaw, sunRaw);
+    float bodyShW = CxWaterBodyShadow(rawTr);
+    float sunBodyVis = mix(1.0, sunVis, bodyShW);
 
     vec3 pointSpec;
+    cxDiffShadow = bodyShW;
     vec3 pointDiffuse = CxClusteredLight(vWorld, N, V, vDepth, 0.0, fRoughness, 1.0, pointSpec);
+    cxDiffShadow = 1.0;
     // FragmentColor in stock: lighting on a BLACK albedo, so what survives is the specular alone.
     vec3 ShadedColor = (uAreaDiffuse * (sunRaw * sunVis) * CxSpecLobe(N, V, uAreaDir, fRoughness, 1.0)
                         + pointSpec) * CxSpecBase(NdotV, fRoughness);
@@ -254,7 +293,8 @@ void main()
     // environment map arrives at full strength, sampled through the WAVE-perturbed normal -- which is
     // what makes a ripple legible at all. Without it the surface is body colour plus a 2%-Fresnel
     // reflection, i.e. flat paint, however correct the wave field underneath is.
-    vec3 DiffuseLight = uAreaDiffuse * (sunRaw * sunVis) + pointDiffuse;
+    // Env sky reflection uses unshadowed sun diffuse so cast shadows do not carve dark silhouettes into the reflected sky.
+    vec3 DiffuseLight = uAreaDiffuse * sunRaw + pointDiffuse;
     if (uEnvOk != 0)
     {
         float envLod = clamp(fRoughness * CX_ENV_LOD_MOD + CX_ENV_LOD_OFF, 0.0, CX_ENV_LOD_MAX);
@@ -270,31 +310,8 @@ void main()
     // colour in d.dif -- but only on a LIT batch, and an unlit water batch would read a stale slot of
     // any magnitude. Stock water materials are white there; tint it from d.dif if one ever is not.
     float sunWrap = max(dot(vSurfaceNormalWorld, uAreaDir) + CX_SSS_WRAP, 0.0) / (1.0 + CX_SSS_WRAP);
-    vec3 SubsurfaceLight = (uAreaDiffuse * (sunWrap * sunVis) + pointDiffuse + uAreaAmbient)
+    vec3 SubsurfaceLight = (uAreaDiffuse * (sunWrap * sunBodyVis) + pointDiffuse + uAreaAmbient)
                          * CX_SSS_ENERGY;
-
-    // ---- refraction: the floor, seen through the surface -------------------------------------
-    vec3 vRefraction = refract(vViewToSurface_n, vFragmentNormal, 1.0 / 1.33333);
-    // Only the DELTA against the flat surface, which is stock's own note: it removes refraction's
-    // flattening and keeps the distortion.
-    vec3 vRefractSurface = refract(vViewToSurface_n, normalize(mat3(uView) * vSurfaceNormalWorld), 1.0 / 1.33333);
-    vRefraction = vViewToSurface_n + (vRefraction - vRefractSurface);
-
-    vec4 vRefractionCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, vPosViewThis, vRefraction, fDepthOffset,
-                                              CX_WATER_REFRACTION_MAX_RANGE,
-                                              CX_WATER_REFRACTION_ITERATIONS);
-    float fRefractionModifier = clamp(1.0 + 10.0 * vRefractionCoords.w, 0.0, 1.0);
-    vec3 ColorRefraction = CxFbColor(mix(vScreenCoords, vRefractionCoords.xy, fRefractionModifier));
-
-    float fRefractionTransparency = WaterBaseColor.a < 1.0
-        ? exp2(-mix(fDepthOffset,
-                    clamp(vPosViewThis.z - vRefractionCoords.z, 0.0, CX_WATER_REFRACTION_MAX_RANGE),
-                    fRefractionModifier)
-               * CX_WATER_TRANSPARENCY_FACTOR * WaterBaseColor.a / (1.0 - WaterBaseColor.a))
-        : 0.0;
-    ColorRefraction *= pow(fRefractionTransparency, fSurfaceNdotV);
-    // under the volumetric fog the bed fades with the surface's own transmittance, as the colour does
-    fRefractionTransparency *= 1.0 - (CxVFogWhole() ? CxFogFactor(vWorld, vDepth) : CxFogAlpha(vDepth));
 
     // ---- reflection: the same march, out to the horizon --------------------------------------
     vec3 ColorReflection;

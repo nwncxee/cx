@@ -37,6 +37,9 @@ internal static class AirMistLightRegressions
         using var switches = AirFixture.Switches.Force();
         MoonlitSubtle(check);
         ShadowCoversMist(check);
+        ShadowEdgeContinuous(check);
+        TallSlabShadowAligned(check);
+        NightScatterRatioBounded(check);
         FogHidesFarMist(check);
         log.Info(check.Ok ? "AirMistLightRegressions.SelfCheck: passed" : "AirMistLightRegressions.SelfCheck: FAILED");
         return check.Ok;
@@ -80,6 +83,97 @@ internal static class AirMistLightRegressions
         Vector3 sky = (1f - keep) * Sun.Ambient;
         check.Expect(keep < 0.9f && Luma(dark) <= 1.02f * Luma(sky) && Luma(lit) >= 1.2f * Luma(dark),
             $"in the wall's shadow the mist adds {Luma(dark):F4} where the sky alone lays {Luma(sky):F4}, in the sun {Luma(lit):F4} (want the sky's at most, the sun's a fifth more)");
+    }
+
+    // Given mist over flat ground crossed by a slanted shadow boundary
+    // When rays sweep across the shadow edge
+    // Then brightness rises monotonically without a detached silhouette step, and cx_airdust_cs evaluates sun and lamp
+    // shadows per march step rather than interpolating endpoints.
+    private static void ShadowEdgeContinuous(Checker check)
+    {
+        Enter(WetMeadow, Quay(), 0f, true);
+        Go(Gather, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var f = new AirDustMarch.Field(Sent, lumps: 0f);
+        Func<Vector3, float> wall = p => p.Y < -p.Z * 0.4f ? 0f : 1f;
+        float prev = -1f, maxStep = 0f, first = 0f, last = 0f;
+        bool mono = true;
+        for (int iy = -4; iy <= 6; iy++)
+        {
+            float yg = iy * 0.15f;
+            float lum = Luma(f.March(new Vector3(14f, yg - 3f, 3f), new Vector3(14f, yg, 0f), Sun, ReadOnlySpan<AirDustMarch.Point>.Empty, shadow: wall).Added);
+            if (prev < 0f) first = lum;
+            else
+            {
+                if (lum + 1e-6f < prev) mono = false;
+                maxStep = MathF.Max(maxStep, lum - prev);
+            }
+            last = lum;
+            prev = lum;
+        }
+        check.Expect(mono && last > first && maxStep <= 0.55f * (last - first),
+            $"slanted wall shadow edge in mist rises monotonically without a sharp step (mono={mono}, maxStep={maxStep:F5}, span={last - first:F5})");
+
+        string cs = AirDustMarch.Stage;
+        check.Expect(cs.Contains("CX_AIR_SUN_RATIO", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_SH_LIFT", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_SH_STEP", StringComparison.Ordinal)
+                  && cs.Contains("shSub", StringComparison.Ordinal)
+                  && cs.Contains("CxSunShadow(sj,", StringComparison.Ordinal)
+                  && cs.Contains("CxSunShadow(shP,", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLampVis(", StringComparison.Ordinal)
+                  && !cs.Contains("mix(sun0, sun1", StringComparison.Ordinal),
+            "cx_airdust_cs evaluates floor-projected sub-stepped sun shadows and local lamp visibility per step");
+    }
+
+    // Given a multi-elevation waterfront quay where uAirSlab spans >= 9 m vertically (harbor bed to upper masonry)
+    // When a top-down camera sweeps across a wall shadow shifting away from the wall with altitude
+    // Then ground mist stays aligned with the ground shadow without a detached bright plateau or coarse step.
+    private static void TallSlabShadowAligned(Checker check)
+    {
+        List<Tile> quay = Ground(40f, TileSize, (x, y) => x >= 22f && y >= 22f ? 7.8f : 0f, (x, _) => x < 0f ? Stone : MistFixture.Water);
+        Enter(WetMeadow, quay, 0f, true);
+        Go(Gather, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var f = new AirDustMarch.Field(Sent, lumps: 0f);
+        check.Expect(f.Slab.Y - f.Slab.X >= 9f, $"tall slab spans {f.Slab.Y - f.Slab.X:F2} m (want >= 9 m)");
+
+        Func<Vector3, float> wall = p => p.Y < -p.Z * 1.4f ? 0f : 1f;
+        float prev = -1f, maxStep = 0f, first = 0f, insideShadow = 0f, last = 0f;
+        bool mono = true;
+        for (int iy = -10; iy <= 6; iy++)
+        {
+            float yg = iy * 0.15f;
+            float lum = Luma(f.March(new Vector3(14f, yg + 4.2f, 9f), new Vector3(14f, yg, 0f), Sun, ReadOnlySpan<AirDustMarch.Point>.Empty, shadow: wall).Added);
+            if (iy == -10) first = lum;
+            if (iy == -5) insideShadow = lum;
+            if (prev >= 0f)
+            {
+                if (lum + 1e-6f < prev) mono = false;
+                maxStep = MathF.Max(maxStep, lum - prev);
+            }
+            if (iy == 6) last = lum;
+            prev = lum;
+        }
+        check.Expect(mono && last > first && insideShadow <= first * 1.05f && maxStep <= 0.55f * (last - first),
+            $"tall slab top-down mist shadow stays floor-aligned and smooth (mono={mono}, inside={insideShadow:F5}, first={first:F5}, maxStep={maxStep:F5}, span={last - first:F5})");
+    }
+
+    // Given dark night ambient under strong moonlight where diffuse/ambient luminance exceeds 50x
+    // When comparing shadowed and lit ground mist over water
+    // Then soft-knee direct-scatter clamping keeps lit mist subtle relative to shadowed mist without milky plateaus.
+    private static void NightScatterRatioBounded(Checker check)
+    {
+        AirDustMarch.Field f = Quayside(Quay());
+        var nightContrast = new AirDustMarch.Shine(new Vector3(0.002f, 0.002f, 0.003f), new Vector3(0.18f, 0.19f, 0.22f),
+                                                   Vector3.Normalize(new Vector3(0.3f, -0.2f, 0.9f)));
+        Func<Vector3, float> split = p => p.Y < 0f ? 0f : 1f;
+        float dark = Luma(f.March(new Vector3(14f, -3f, 3f), new Vector3(14f, -1f, 0f), nightContrast, ReadOnlySpan<AirDustMarch.Point>.Empty, shadow: split).Added);
+        float lit = Luma(f.March(new Vector3(14f, 1f, 3f), new Vector3(14f, 3f, 0f), nightContrast, ReadOnlySpan<AirDustMarch.Point>.Empty, shadow: split).Added);
+        check.Expect(dark > 0f && lit > 1.2f * dark && lit <= 3.5f * dark,
+            $"high-contrast night mist ratio stays bounded (dark={dark:F5}, lit={lit:F5}, ratio={lit / MathF.Max(dark, 1e-6f):F2})");
     }
 
     // Given the mist over a lake that lies wholly past the area's fog end

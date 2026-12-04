@@ -71,6 +71,16 @@ const float CX_AIR_VARY = 0.5;
 const float CX_AIR_WARP = 1.6;
 const float CX_AIR_DUST_LUMP = 0.55;
 const float CX_AIR_HAZE_SUN = 0.45;
+/// Soft-knee ceiling on direct sun/moon scatter in ground-hugging mist/dust as a multiple of ambient luminance
+/// (with a tiny night-sky floor) so bright moonlit mist never turns dark ground shadows into flat grey slabs.
+const float CX_AIR_SUN_RATIO = 2.0;
+const float CX_AIR_AMB_FLOOR = 0.0015;
+/// Height above the local tilted floor (m) where ground-hugging mist/dust tests cast shadows so low-angle
+/// shadows stay aligned with the ground rather than detaching metres away; tall canopy haze keeps 3D height.
+const float CX_AIR_SH_LIFT = 0.12;
+/// Maximum ray span (m) per sun-shadow sub-tap inside an active march step so tall multi-level slabs do not
+/// quantize mist shadows into coarse stepped plateaus.
+const float CX_AIR_SH_STEP = 0.35;
 /// Points along the air a ray crosses where the lamps' light is taken, and lamps of the rig each walks.
 const int CX_AIR_PROBES = 4;
 const int CX_AIR_LAMPS = 32;
@@ -297,10 +307,11 @@ vec3 CxAirWaveGlowAt(vec3 p, float baseFloor)
     return glow;
 }
 
-vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool needSplit, out float floorZ)
+vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool needSplit, out float floorZ, out float topH)
 {
     needSplit = false;
     floorZ = 0.0;
+    topH = 0.0;
     vec2 q = p.xy - uAirHead.xy - 0.5;
     ivec2 c = ivec2(floor(q));
     vec2 f = q - vec2(c);
@@ -389,6 +400,9 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
     float zRef = (hW > 0.0 && hC.x >= CX_AIR_WALL && dropEnd >= hC.x - CX_AIR_DROP)
         ? hC.x + dot(hP.xy, clamp(p.xy - hO, vec2(-0.5), vec2(0.5)))
         : -1e9;
+    floorZ = zRef >= CX_AIR_WALL ? max(baseFloor, zRef) : baseFloor;
+    topH = (CxAirFloored(c00, w.x) * c00.w + CxAirFloored(c10, w.y) * c10.w
+          + CxAirFloored(c01, w.z) * c01.w + CxAirFloored(c11, w.w) * c11.w) / floored;
     vec2 air = CxAirLayer(c00, p00, o, w.x, p, hz00, dropEnd, tops, zRef)
              + CxAirLayer(c10, p10, o + vec2(1.0, 0.0), w.y, p, hz10, dropEnd, tops, zRef)
              + CxAirLayer(c01, p01, o + vec2(0.0, 1.0), w.z, p, hz01, dropEnd, tops, zRef)
@@ -417,13 +431,12 @@ float CxAirLamp(vec4 pr, vec3 at)
     return uFalloff.x * fade / (pair.x + pair.y * f2);
 }
 
-vec3 CxAirLamps(vec3 at, float viewDepth)
+vec3 CxAirLamps(vec3 at, out int bestSlot, out vec3 bestLight)
 {
     vec3 lamps = vec3(0.0);
-    int bestSlot = -1;
+    bestSlot = -1;
     float bestLum = 0.0;
-    vec3 bestLight = vec3(0.0);
-    vec3 bestPos = vec3(0.0);
+    bestLight = vec3(0.0);
     int n = min(uLightCount, CX_AIR_LAMPS);
     for (int i = 0; i < n; i++)
     {
@@ -440,19 +453,19 @@ vec3 CxAirLamps(vec3 at, float viewDepth)
                 bestLum = lum;
                 bestSlot = slot;
                 bestLight = contrib;
-                bestPos = sLampAt[i].xyz;
             }
         }
     }
-    if (bestSlot >= 0)
-    {
-        vec3 d = bestPos - at;
-        float l = length(d);
-        vec3 L = l > 1e-4 ? d / l : vec3(0.0, 0.0, 1.0);
-        float sh = mix(uLocalFloor, 1.0, CxLocalShadowQ(bestSlot, at, L, 1.0, 0.0, viewDepth, false));
-        lamps -= bestLight * (1.0 - sh);
-    }
+    bestLight *= uDayDim;
     return lamps * uDayDim;
+}
+
+float CxAirLampVis(int slot, vec3 at, float viewDepth)
+{
+    vec3 d = uLocalLight[slot].xyz - at;
+    float l = length(d);
+    vec3 L = l > 1e-4 ? d / l : vec3(0.0, 0.0, 1.0);
+    return mix(uLocalFloor, 1.0, CxLocalShadowQ(slot, at, L, 1.0, 0.0, viewDepth, false));
 }
 
 float CxAirHg(float c, float g)
@@ -521,7 +534,7 @@ vec4 CxAirMarch(ivec2 q)
     bool steepDown = d > 0.0 && dir.z < -0.4;
     int baseSub = clamp(int(ceil(dl)), 1, 4);
     vec2 tau[CX_AIR_STEPS];
-    float midT[CX_AIR_STEPS], floorAt[CX_AIR_STEPS];
+    float midT[CX_AIR_STEPS], floorAt[CX_AIR_STEPS], stepT0[CX_AIR_STEPS], stepT1[CX_AIR_STEPS], tallAt[CX_AIR_STEPS];
     int first = -1, last = -1;
     for (int k = 0; k < CX_AIR_STEPS; k++)
     {
@@ -529,6 +542,9 @@ vec4 CxAirMarch(ivec2 q)
         float stepFloor = 0.0;
         float stepT = 0.0;
         float stepW = 0.0;
+        float stepTall = 0.0;
+        float tLo = 1e9;
+        float tHi = -1e9;
         float tBase = t0 + dl * float(k);
         int nSub = baseSub, s = 0;
         float subDl = dl / float(nSub);
@@ -540,14 +556,17 @@ vec4 CxAirMarch(ivec2 q)
             vec2 toSurf = surf.xy - pAt.xy;
             float stepEndZ = (steepDown && dot(toSurf, toSurf) < 144.0) ? surf.z : 1e9;
             bool split = false;
-            float fz;
-            vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && subDl > 0.8, split, fz);
+            float fz, th;
+            vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && subDl > 0.8, split, fz, th);
             if (split)
             {
                 stepTau = vec2(0.0);
                 stepFloor = 0.0;
                 stepT = 0.0;
                 stepW = 0.0;
+                stepTall = 0.0;
+                tLo = 1e9;
+                tHi = -1e9;
                 nSub = clamp(int(ceil(1.5 * dl)), nSub + 1, 6);
                 subDl = dl / float(nSub);
                 s = 0;
@@ -562,6 +581,9 @@ vec4 CxAirMarch(ivec2 q)
                 stepFloor += fz * wAt;
                 stepT += tMid * wAt;
                 stepW += wAt;
+                tLo = min(tLo, max(tMid - 0.5 * subDl, t0));
+                tHi = max(tHi, min(tMid + 0.5 * subDl, t1));
+                stepTall += smoothstep(1.8, 3.0, th) * dAt.x;
             }
             s++;
         }
@@ -569,6 +591,9 @@ vec4 CxAirMarch(ivec2 q)
         if (stepW <= 0.0) continue;
         floorAt[k] = stepFloor / stepW;
         midT[k] = stepT / stepW;
+        stepT0[k] = tLo;
+        stepT1[k] = tHi;
+        tallAt[k] = stepTall / stepW;
         if (first < 0) first = k;
         last = k;
     }
@@ -578,41 +603,82 @@ vec4 CxAirMarch(ivec2 q)
     {
         float tStart = midT[first], tEnd = midT[last], tSpan = max(tEnd - tStart, 0.0);
         vec3 probe[CX_AIR_PROBES];
+        vec3 probeBest[CX_AIR_PROBES];
+        int probeSlot[CX_AIR_PROBES];
         for (int i = 0; i < CX_AIR_PROBES; i++)
         {
             vec3 prPos = uEyePos + dir * (tStart + tSpan * float(i) / float(CX_AIR_PROBES - 1));
-            float viewD = max(-(uView * vec4(prPos, 1.0)).z, 1e-3);
-            probe[i] = CxAirLamps(prPos, viewD);
-        }
-        vec3 p0 = uEyePos + dir * tStart;
-        float sun0 = indoors ? 0.0 : CxSunShadow(p0, uAreaDir, 1.0, 1.0);
-        float sun1 = sun0;
-        if (!indoors && tSpan > 1e-4)
-        {
-            vec3 p1 = uEyePos + dir * tEnd;
-            sun1 = CxSunShadow(p1, uAreaDir, 1.0, 1.0);
+            probe[i] = CxAirLamps(prPos, probeSlot[i], probeBest[i]);
         }
         vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
         vec3 sun = indoors ? vec3(0.0) : uAreaDiffuse * (CX_AIR_SUN_SHARE * CxAirPhase(dir));
+        float ambLum = max(dot(uAreaAmbient, vec3(0.2126, 0.7152, 0.0722)), CX_AIR_AMB_FLOOR);
+        float sunLum = dot(sun, vec3(0.2126, 0.7152, 0.0722));
+        float sunCap = ambLum * CX_AIR_SUN_RATIO;
+        float knee = 0.5 * sunCap;
+        float over = max(sunLum - knee, 0.0);
+        float eff = over > 0.0 ? knee + (sunCap - knee) * (over / (over + (sunCap - knee))) : sunLum;
+        vec3 groundSun = sunLum > 1e-6 ? sun * (eff / sunLum) : sun;
+        bool wantSun = !indoors && uSunCascades > 0 && dot(sun, sun) > 1e-10;
         float mistAlbedo = indoors ? CX_AIR_ALBEDO : 1.0;
         float keep = 1.0;
         for (int k = first; k <= last; k++)
         {
             float all = tau[k].x + tau[k].y;
             if (all <= 0.0) continue;
+            vec3 p = uEyePos + dir * midT[k];
+            float estFloor = floorAt[k];
+            float tall = tallAt[k];
+            vec3 shP = vec3(p.xy, mix(min(p.z, estFloor + CX_AIR_SH_LIFT), p.z, tall));
+            float viewD = max(-(uView * vec4(p, 1.0)).z, 1e-3);
             float tFrac = tSpan > 1e-4 ? clamp((midT[k] - tStart) / tSpan, 0.0, 1.0) : 0.0;
             float s = tFrac * float(CX_AIR_PROBES - 1);
             int i = min(int(s), CX_AIR_PROBES - 2);
-            vec3 lamp = mix(probe[i], probe[i + 1], s - float(i));
-            float shade = indoors ? 0.0 : mix(sun0, sun1, tFrac);
-            vec3 p = uEyePos + dir * midT[k];
-            float estFloor = floorAt[k];
+            float pf = s - float(i);
+            vec3 lamp = mix(probe[i], probe[i + 1], pf);
+            int s0 = probeSlot[i], s1 = probeSlot[i + 1];
+            if (s0 >= 0 && s0 == s1)
+            {
+                lamp -= mix(probeBest[i], probeBest[i + 1], pf) * (1.0 - CxAirLampVis(s0, shP, viewD));
+            }
+            else
+            {
+                if (s0 >= 0) lamp -= probeBest[i] * ((1.0 - pf) * (1.0 - CxAirLampVis(s0, shP, viewD)));
+                if (s1 >= 0) lamp -= probeBest[i + 1] * (pf * (1.0 - CxAirLampVis(s1, shP, viewD)));
+            }
+            lamp = max(lamp, vec3(0.0));
+            float shade = indoors ? 0.0 : 1.0;
+            if (wantSun)
+            {
+                float span = max(stepT1[k] - stepT0[k], 0.0);
+                int shSub = clamp(int(ceil(span / CX_AIR_SH_STEP)), 1, 4);
+                if (shSub <= 1)
+                {
+                    shade = CxSunShadow(shP, uAreaDir, 1.0, 1.0);
+                }
+                else
+                {
+                    float shSum = 0.0, shW = 0.0;
+                    float topRef = max(uAirSlab.w, 0.35);
+                    for (int j = 0; j < shSub; j++)
+                    {
+                        float tj = stepT0[k] + span * (float(j) + 0.5) / float(shSub);
+                        vec3 pj = uEyePos + dir * tj;
+                        vec3 sj = vec3(pj.xy, mix(min(pj.z, estFloor + CX_AIR_SH_LIFT), pj.z, tall));
+                        float wj = mix(max(1.0 - max(pj.z - estFloor, 0.0) / topRef, 0.05), 1.0, tall);
+                        shSum += CxSunShadow(sj, uAreaDir, 1.0, 1.0) * wj;
+                        shW += wj;
+                    }
+                    shade = shSum / max(shW, 1e-5);
+                }
+            }
             float hf = clamp((p.z - estFloor) / max(uAirSlab.w, 0.35), 0.0, 1.0);
             // Energy-conserving vertical crest sculpting (both terms <= 1.0).
             float crestAmb = mix(0.84, 1.0, hf);
-            float crestDir = mix(0.60, 1.0, hf);
-            vec3 dustLit = dust * crestAmb + (indoors ? vec3(0.0) : sun * (shade * CX_AIR_HAZE_SUN * crestDir)) + lamp * crestDir;
-            vec3 sky = indoors ? dust * crestAmb : CxAirSky(uAreaAmbient * crestAmb, sun * (shade * crestDir));
+            float crestDir = mix(0.80, 1.0, hf);
+            vec3 dustSun = mix(groundSun, sun, tall);
+            vec3 dustLit = dust * crestAmb + (indoors ? vec3(0.0) : dustSun * (shade * CX_AIR_HAZE_SUN * crestDir)) + lamp * crestDir;
+            vec3 sky = indoors ? dust * crestAmb : CxAirSky(uAreaAmbient * crestAmb, groundSun * (shade * crestDir));
             vec3 mistLit = sky + lamp * crestDir;
             dustLit *= uAirPlaceTint.rgb;
             mistLit *= uAirPlaceTint.rgb;
@@ -624,7 +690,7 @@ vec4 CxAirMarch(ivec2 q)
                 mistLit += waveL;
             }
             vec3 l = (tau[k].x * CX_AIR_ALBEDO * dustLit + tau[k].y * mistAlbedo * mistLit) / all;
-            lit += keep * (1.0 - exp(-all)) * CxFog(l, p, -(uView * vec4(p, 1.0)).z);
+            lit += keep * (1.0 - exp(-all)) * CxFog(l, p, viewD);
             keep *= exp(-all);
         }
         res = vec4(lit, clamp(keep, 0.0, 1.0));
