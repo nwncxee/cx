@@ -35,16 +35,17 @@ internal static partial class GpuGolden
         PipelineId pipe = vk.CreateCompute(src, "golden water shadow");
         if (pipe.IsNull) { check.Expect(false, "water shadow: compute stage refused"); return; }
 
-        float[] input = [0.90f, 0.50f, 0.45f, 0.35f, 0.20f, 0.08f, 0.0f];
+        float[] input = [0.90f, 0.35f, 0.15f, 0.04f, 0.025f, 0.015f, 0.005f, 0.0f];
         float[]? got = RunCases(vk, log, pipe, input.Length, input, input.Length, "golden water shadow");
         vk.Destroy(pipe);
         check.Expect(got != null, "water shadow: the stage was refused (logged above)");
         if (got == null) return;
 
-        bool shallowOff = MathF.Abs(got[0]) < 1e-5f && MathF.Abs(got[1]) < 1e-5f && MathF.Abs(got[2]) < 1e-5f;
-        bool midRamp = got[3] > 0f && got[3] < 1f && got[4] > got[3] && got[4] < 1f;
-        bool deepFull = MathF.Abs(got[5] - 1f) < 1e-5f && MathF.Abs(got[6] - 1f) < 1e-5f;
-        check.Expect(shallowOff && midRamp && deepFull,
-            $"water shadow: shallow clears ({got[0]:F3},{got[1]:F3},{got[2]:F3}), mid ramps ({got[3]:F3} < {got[4]:F3}), deep fills ({got[5]:F3},{got[6]:F3})");
+        bool clearBedOff = MathF.Abs(got[0]) < 1e-5f && MathF.Abs(got[1]) < 1e-5f
+                        && MathF.Abs(got[2]) < 1e-5f && MathF.Abs(got[3]) < 1e-5f;
+        bool midRamp = got[4] > 0f && got[4] < 1f && got[5] > got[4] && got[5] < 1f;
+        bool deepFull = MathF.Abs(got[6] - 1f) < 1e-5f && MathF.Abs(got[7] - 1f) < 1e-5f;
+        check.Expect(clearBedOff && midRamp && deepFull,
+            $"water shadow: visible bed clears ({got[0]:F3},{got[1]:F3},{got[2]:F3},{got[3]:F3}), deep ramps ({got[4]:F3} < {got[5]:F3}), opaque fills ({got[6]:F3},{got[7]:F3})");
     }
 }

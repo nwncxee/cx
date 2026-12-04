@@ -175,9 +175,11 @@ float CxFogAlpha(float depth)
     return uFogParams.x == 0.0 ? 0.0 : clamp((depth - uFogParams.y) * uFogParams.w, 0.0, 1.0);
 }
 
-/// Opacity ramp (1 - fRefractionTransparency) over which water body scatter picks up cast shadows: zero while the
-/// shadowed riverbed shows clearly through, ramping to full shadow only once the liquid hides the bed.
-const vec2 CX_WATER_BODY_SHADOW = vec2(0.55, 0.92);
+/// Opacity ramp (1 - rawTr) over which water body scatter picks up cast shadows: zero while the shadowed
+/// riverbed can still show through (rawTr >= 0.04, where rawTr^(1 + N.V) <= 0.006), ramping to full shadow
+/// only once the water column itself hides the bed (rawTr <= 0.005 or WaterBaseColor.a >= 1.0). Evaluated on
+/// pre-fog transmittance so distant fog never forces surface shadows back onto clear water.
+const vec2 CX_WATER_BODY_SHADOW = vec2(0.96, 0.995);
 
 float CxWaterBodyShadow(float tr)
 {
@@ -253,12 +255,13 @@ void main()
     float fRefractionModifier = clamp(1.0 + 10.0 * vRefractionCoords.w, 0.0, 1.0);
     vec3 ColorRefraction = CxFbColor(mix(vScreenCoords, vRefractionCoords.xy, fRefractionModifier));
 
-    float fRefractionTransparency = WaterBaseColor.a < 1.0
+    float rawTr = WaterBaseColor.a < 1.0
         ? exp2(-mix(fDepthOffset,
                     clamp(vPosViewThis.z - vRefractionCoords.z, 0.0, CX_WATER_REFRACTION_MAX_RANGE),
                     fRefractionModifier)
                * CX_WATER_TRANSPARENCY_FACTOR * WaterBaseColor.a / (1.0 - WaterBaseColor.a))
         : 0.0;
+    float fRefractionTransparency = rawTr;
     ColorRefraction *= pow(fRefractionTransparency, fSurfaceNdotV);
     // under the volumetric fog the bed fades with the surface's own transmittance, as the colour does
     fRefractionTransparency *= 1.0 - (CxVFogWhole() ? CxFogFactor(vWorld, vDepth) : CxFogAlpha(vDepth));
@@ -272,7 +275,7 @@ void main()
     float NdotV = dot(N, V);
     float sunRaw = clamp(dot(N, uAreaDir), 0.0, 1.0);
     float sunVis = CxSunShadow(vWorld, N, sunRaw, sunRaw);
-    float bodyShW = CxWaterBodyShadow(fRefractionTransparency);
+    float bodyShW = CxWaterBodyShadow(rawTr);
     float sunBodyVis = mix(1.0, sunVis, bodyShW);
 
     vec3 pointSpec;
