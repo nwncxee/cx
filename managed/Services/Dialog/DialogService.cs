@@ -881,10 +881,10 @@ public sealed unsafe partial class DialogService : IExtenderService
         }
         else
         {
-            EmitRect(ref n, su, sv, panelX, panelY, panelX + panelW, panelY + panelH, BgCol);
+            EmitRect(ref n, su, sv, panelX + BorderW, panelY + titleH, panelX + panelW - BorderW, panelY + panelH - BorderW, BgCol);
             // title band + separator
-            EmitRect(ref n, su, sv, panelX, panelY, panelX + panelW, panelY + titleH, HeaderCol);
-            EmitRect(ref n, su, sv, panelX, panelY + titleH - 0.5f, panelX + panelW, panelY + titleH + 0.5f, SepCol);
+            EmitRect(ref n, su, sv, panelX + BorderW, panelY + BorderW, panelX + panelW - BorderW, panelY + titleH, HeaderCol);
+            EmitRect(ref n, su, sv, panelX + BorderW, panelY + titleH - 0.5f, panelX + panelW - BorderW, panelY + titleH + 0.5f, SepCol);
             // borders
             EmitBorder(ref n, su, sv, panelX, panelY, panelW, panelH);
         }
@@ -938,8 +938,8 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         EmitRect(ref n, su, sv, x, y, x + w, y + BorderW, BorderCol);
         EmitRect(ref n, su, sv, x, y + h - BorderW, x + w, y + h, BorderCol);
-        EmitRect(ref n, su, sv, x, y, x + BorderW, y + h, BorderCol);
-        EmitRect(ref n, su, sv, x + w - BorderW, y, x + w, y + h, BorderCol);
+        EmitRect(ref n, su, sv, x, y + BorderW, x + BorderW, y + h - BorderW, BorderCol);
+        EmitRect(ref n, su, sv, x + w - BorderW, y + BorderW, x + w, y + h - BorderW, BorderCol);
     }
 
     /// <summary>Three nested 45° diagonal gripper lines in the bottom-right corner, kept inside the reserved grip box.</summary>
@@ -986,16 +986,16 @@ public sealed unsafe partial class DialogService : IExtenderService
     }
 
     // The window's colours by role, re-read per frame so a look or palette change shows on the next one.
-    private static (float r, float g, float b, float a) BgCol => PanelChrome.C(Theme.Rgb(Role.PanelBg), 0.93f);
-    private static (float r, float g, float b, float a) HeaderCol => PanelChrome.C(Theme.Rgb(Role.HeaderBg), 0.96f);
-    private static (float r, float g, float b, float a) BorderCol => PanelChrome.C(Theme.Rgb(Role.Border), 0.95f);
-    private static (float r, float g, float b, float a) SepCol => PanelChrome.C(Theme.Rgb(Role.Frame), 0.8f);
-    private static (float r, float g, float b, float a) HoverCol => PanelChrome.C(Theme.Rgb(Role.Accent), 0.55f);
+    private static (float r, float g, float b, float a) BgCol => PanelChrome.C(PanelChrome.PanelBg, 0.93f);
+    private static (float r, float g, float b, float a) HeaderCol => PanelChrome.C(PanelChrome.HeaderBg, 0.96f);
+    private static (float r, float g, float b, float a) BorderCol => PanelChrome.C(PanelChrome.Border, 0.95f);
+    private static (float r, float g, float b, float a) SepCol => PanelChrome.C(PanelChrome.Frame, 0.8f);
+    private static (float r, float g, float b, float a) HoverCol => PanelChrome.C(PanelChrome.Accent, 0.55f);
     /// <summary>The text-selection highlight.</summary>
-    private static (float r, float g, float b, float a) SelCol => PanelChrome.C(Theme.Rgb(Role.Selected), 0.7f);
-    private static (float r, float g, float b, float a) TrackBgCol => PanelChrome.C(Theme.Rgb(Role.Track), 0.7f);
-    private static (float r, float g, float b, float a) KnobCol => PanelChrome.C(Theme.Rgb(Role.Accent2), 0.95f);
-    private static (float r, float g, float b, float a) GripCol => PanelChrome.C(Theme.Rgb(Role.Grip), 0.8f);
+    private static (float r, float g, float b, float a) SelCol => PanelChrome.C(PanelChrome.Selected, 0.7f);
+    private static (float r, float g, float b, float a) TrackBgCol => PanelChrome.C(PanelChrome.Track, 0.7f);
+    private static (float r, float g, float b, float a) KnobCol => PanelChrome.C(PanelChrome.Accent2, 0.95f);
+    private static (float r, float g, float b, float a) GripCol => PanelChrome.C(PanelChrome.Grip, 0.8f);
     private static uint NpcRgb => Theme.Rgb(Role.Hi);
     private static uint ReplyRgb => Theme.Rgb(Role.Tx);
     private static uint ReplyHoverRgb => Theme.Rgb(Role.Hi);

@@ -200,12 +200,12 @@ internal sealed class VoicePanel
     public ReadOnlySpan<float> Build(GlyphAtlas atlas)
     {
         _batch.Reset(atlas.SolidU, atlas.SolidV);
-        if (!Floating) Rect(_chat.X, _chat.Y, _chat.X + _chat.W, _chat.Y + _chat.H, 0x000000u, DimA);
-        Rect(X, Y, X + W, Y + H, Theme.Rgb(Role.PanelBg), 0.92f);
+        if (!Floating) PanelChrome.Fill(_batch, _chat.X, _chat.Y, _chat.X + _chat.W, _chat.Y + _chat.H, 0x000000u, DimA);
+        PanelChrome.Fill(_batch, X, Floating ? Y + TitleH : Y, X + W, Y + H, PanelChrome.PanelBg, 0.92f);
         if (Floating)
         {
-            Rect(X, Y, X + W, Y + TitleH, Theme.Rgb(Role.HeaderBg), 1f);
-            UiText.Draw(_batch, atlas, Title, X + Pad, Y + Pad + atlas.Ascent, Theme.Rgb(Role.Tx), X + W - Pad);
+            PanelChrome.Fill(_batch, X, Y, X + W, Y + TitleH, PanelChrome.HeaderBg);
+            UiText.Draw(_batch, atlas, Title, X + Pad, Y + Pad + atlas.Ascent, PanelChrome.Tx, X + W - Pad);
         }
         _batch.ClipX(X, X + W);
         _batch.ClipY(BandTop, Y + H - Pad);
@@ -213,15 +213,12 @@ internal sealed class VoicePanel
         for (int i = 0; i < Entries.Length; i++)
         {
             float rowY = top + i * _lineH;
-            if (i == Hover) Rect(X, rowY, X + W, rowY + _lineH, Theme.Rgb(Role.Hi), 0.35f);
+            if (i == Hover) PanelChrome.Fill(_batch, X, rowY, X + W, rowY + _lineH, PanelChrome.Hi, 0.35f);
             float baseline = rowY + atlas.Ascent;
-            UiText.Draw(_batch, atlas, KeyLabel(Entries[i].Key), left, baseline, Theme.Rgb(Role.Accent), X + W);
-            UiText.Draw(_batch, atlas, Entries[i].Text, left + _keyW + KeyGap, baseline, Theme.Rgb(Role.Tx), X + W - Pad);
+            UiText.Draw(_batch, atlas, KeyLabel(Entries[i].Key), left, baseline, PanelChrome.Accent, X + W);
+            UiText.Draw(_batch, atlas, Entries[i].Text, left + _keyW + KeyGap, baseline, PanelChrome.Tx, X + W - Pad);
         }
         _batch.ClearClip();
         return _batch.AsSpan();
     }
-
-    private void Rect(float x0, float y0, float x1, float y1, uint rgb, float a)
-        => _batch.Rect(x0, y0, x1, y1, ((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, a);
 }

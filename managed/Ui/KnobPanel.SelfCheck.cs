@@ -597,6 +597,79 @@ public sealed partial class KnobPanel
             check.Expect(w.Band == UiLayer.AboveNui && !w.CoveredByNui(true), $"the settings window draws above NUI: {w.Band}");
         });
 
+        // Custom palette alpha: in flat look, PanelBg/HeaderBg/CatBg/SubBg/Border carry their role alphas into
+        // disjoint chrome quads with no overlapping full-panel background rect behind them.
+        {
+            string savedLook = UiKnobs.Look.V, savedPal = UiKnobs.Palette.V;
+            uint savedPanelBg = UiKnobs.CustomRgb[(int)Role.PanelBg].V;
+            uint savedHeaderBg = UiKnobs.CustomRgb[(int)Role.HeaderBg].V;
+            uint savedCatBg = UiKnobs.CustomRgb[(int)Role.CatBg].V;
+            uint savedSubBg = UiKnobs.CustomRgb[(int)Role.SubBg].V;
+            uint savedBorder = UiKnobs.CustomRgb[(int)Role.Border].V;
+            try
+            {
+                UiKnobs.Look.V = Theme.LookFlat;
+                UiKnobs.Palette.V = Theme.Custom;
+                UiKnobs.CustomRgb[(int)Role.PanelBg].V = 0x10203080u;
+                UiKnobs.CustomRgb[(int)Role.HeaderBg].V = 0x11223340u;
+                UiKnobs.CustomRgb[(int)Role.CatBg].V = 0x20304060u;
+                UiKnobs.CustomRgb[(int)Role.SubBg].V = 0x30405020u;
+                UiKnobs.CustomRgb[(int)Role.Border].V = 0x405060c0u;
+                Theme.Apply();
+
+                var ap = new KnobPanel();
+                var ag = new KnobGroup("cx-alphacheck", "Controls", "Alpha", null, null, true, Effect.Live, null, null, "", register: false);
+                ap.Category = Array.IndexOf(KnobCategories, "Controls");
+                ap.OpenAt(1280f, 720f, FacePx, body, small);
+                ap._subs = new[] { new SubMenu(ag) }; ap.Sub = 0; ap.LayoutRows();
+                var avb = new VertexBatch(body.SolidU, body.SolidV);
+                ap.Emit(avb);
+
+                int FindQuad(float x0, float y0, float x1, float y1, out float alpha)
+                {
+                    int hits = 0; alpha = -1f;
+                    foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(avb.AsSpan()))
+                    {
+                        if (MathF.Abs(q[0].X - x0) < 0.01f && MathF.Abs(q[0].Y - y0) < 0.01f
+                            && MathF.Abs(q[2].X - x1) < 0.01f && MathF.Abs(q[2].Y - y1) < 0.01f)
+                        { hits++; alpha = q[0].A; }
+                    }
+                    return hits;
+                }
+
+                float hh = ap.HeaderH;
+                check.Expect(FindQuad(ap.X, ap.Y, ap.X + ap.W, ap.Y + ap.H, out _) == 0,
+                             "flat panel emits no full-panel background rect behind columns or header");
+                check.Expect(FindQuad(ap.List.X, ap.Y + hh, ap.X + ap.W - 1f, ap.Y + ap.H - 1f, out float pA) == 1
+                             && MathF.Abs(pA - 0.96f * (128f / 255f)) < 1e-4f,
+                             "main body quad carries 0.96 * PanelBg.A");
+                check.Expect(FindQuad(ap.X + 1f, ap.Y + 1f, ap.X + ap.W - 1f, ap.Y + hh - 1f, out float hA) == 1
+                             && MathF.Abs(hA - 64f / 255f) < 1e-4f,
+                             "header quad carries HeaderBg.A");
+                check.Expect(FindQuad(ap.Cats.X + 1f, ap.Cats.Y, ap.Cats.X + ap.Cats.W - 1f, ap.Cats.Y + ap.Cats.H - 1f, out float cA) == 1
+                             && MathF.Abs(cA - 96f / 255f) < 1e-4f,
+                             "category column quad carries CatBg.A");
+                check.Expect(FindQuad(ap.SubCol.X, ap.SubCol.Y, ap.SubCol.X + ap.SubCol.W - 1f, ap.SubCol.Y + ap.SubCol.H - 1f, out float sA) == 1
+                             && MathF.Abs(sA - 32f / 255f) < 1e-4f,
+                             "submenu column quad carries SubBg.A");
+                check.Expect(FindQuad(ap.X, ap.Y, ap.X + ap.W, ap.Y + 1f, out float bA) == 1
+                             && MathF.Abs(bA - 192f / 255f) < 1e-4f,
+                             "outer border quad carries Border.A");
+                ap.Close();
+            }
+            finally
+            {
+                UiKnobs.Look.V = savedLook;
+                UiKnobs.Palette.V = savedPal;
+                UiKnobs.CustomRgb[(int)Role.PanelBg].V = savedPanelBg;
+                UiKnobs.CustomRgb[(int)Role.HeaderBg].V = savedHeaderBg;
+                UiKnobs.CustomRgb[(int)Role.CatBg].V = savedCatBg;
+                UiKnobs.CustomRgb[(int)Role.SubBg].V = savedSubBg;
+                UiKnobs.CustomRgb[(int)Role.Border].V = savedBorder;
+                Theme.Apply();
+            }
+        }
+
         log.Info(check.Ok ? "KnobPanel.SelfCheck: passed" : "KnobPanel.SelfCheck: FAILED");
     }
 }

@@ -127,6 +127,10 @@ public sealed partial class ChatWindow
     public TextAlign Align = TextAlign.Left;
     /// <summary>Per-window background fill shape.</summary>
     public BgMode BgMode = BgMode.Solid;
+    /// <summary>Default per-window background opacity (0..1): rounds to <c>WindowRenderer.BgA</c> (0xbd ≈ 74%).</summary>
+    public const float DefaultBgOpacity = 0.74f;
+    /// <summary>Per-window background opacity in [0,1]: 0 hides the background and frame, 1 draws solid (opaque).</summary>
+    public float BgOpacity = DefaultBgOpacity;
     /// <summary>Gradient direction in degrees: 0 runs left to right, 90 top to bottom (Radial ignores it).</summary>
     public float BgAngle = 90f;
     /// <summary>Gradient stops in [0,1]: Background holds until <see cref="BgStart"/>, Background 2 from
@@ -739,7 +743,7 @@ public sealed partial class ChatWindow
         FontPx = src.FontPx; Typeface = src.Typeface; Weight = src.Weight; Style = src.Style;
         TimeFormat = src.TimeFormat; TimeSource = src.TimeSource;
         Align = src.Align;
-        BgMode = src.BgMode; BgAngle = src.BgAngle; BgStart = src.BgStart; BgEnd = src.BgEnd;
+        BgMode = src.BgMode; BgOpacity = src.BgOpacity; BgAngle = src.BgAngle; BgStart = src.BgStart; BgEnd = src.BgEnd;
         AutoHideHeader = src.AutoHideHeader; AutoHideFrame = src.AutoHideFrame;
     }
 }

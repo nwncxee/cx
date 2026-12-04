@@ -5,7 +5,7 @@ using CX.Ui;
 namespace CX.Services.Chat.Core;
 
 /// <summary>Per-window persisted state: rect, render toggles, input side, send channel, look settings
-/// (animation, outline, timestamps, background shape), and an ordered tab list. A null look field means "not
+/// (animation, outline, timestamps, background opacity and shape), and an ordered tab list. A null look field means "not
 /// set": the window keeps its hardcoded default rather than a stale zero.</summary>
 public sealed class WindowConfig
 {
@@ -26,6 +26,8 @@ public sealed class WindowConfig
     public int? TimeFormat, TimeSource;
     public int? Align;
     public int? BgMode;
+    /// <summary>Background opacity (0..1); null = <see cref="ChatWindow.DefaultBgOpacity"/>.</summary>
+    public float? BgOpacity;
     /// <summary>Gradient direction (deg) and stops (0..1); null = the window defaults.</summary>
     public float? BgAngle, BgStart, BgEnd;
     public bool? AutoHideFrame;
@@ -52,7 +54,7 @@ public sealed class WindowConfig
         wc.FontPx = win.FontPx; wc.Typeface = win.Typeface; wc.Weight = win.Weight; wc.Style = win.Style;
         wc.TimeFormat = (int)win.TimeFormat; wc.TimeSource = (int)win.TimeSource;
         wc.Align = (int)win.Align;
-        wc.BgMode = (int)win.BgMode; wc.BgAngle = win.BgAngle; wc.BgStart = win.BgStart; wc.BgEnd = win.BgEnd;
+        wc.BgMode = (int)win.BgMode; wc.BgOpacity = win.BgOpacity; wc.BgAngle = win.BgAngle; wc.BgStart = win.BgStart; wc.BgEnd = win.BgEnd;
         wc.AutoHideHeader = win.AutoHideHeader; wc.AutoHideFrame = win.AutoHideFrame;
         wc.Locked = win.Locked;
         wc.TellsHere = win.TellsHere;
@@ -80,6 +82,7 @@ public sealed class WindowConfig
         if (TimeSource is int ts) win.TimeSource = (TsSource)ts;
         if (Align is int al && al >= 0 && al <= 3) win.Align = (TextAlign)al;
         if (BgMode is int bgm && bgm >= 0 && bgm <= 3) win.BgMode = (BgMode)bgm;
+        if (BgOpacity is float bgo && float.IsFinite(bgo)) win.BgOpacity = Math.Clamp(bgo, 0f, 1f);
         if (BgAngle is float ba) win.BgAngle = Math.Clamp(ba, 0f, 360f);
         if (BgStart is float bs) win.BgStart = Math.Clamp(bs, 0f, 1f);
         if (BgEnd is float be) win.BgEnd = Math.Clamp(be, 0f, 1f);

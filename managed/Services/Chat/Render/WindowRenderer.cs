@@ -82,16 +82,23 @@ public static partial class WindowRenderer
     private static (float r, float g, float b, float a) Unpack(uint rgba)
         => (((rgba >> 24) & 0xFF) / 255f, ((rgba >> 16) & 0xFF) / 255f, ((rgba >> 8) & 0xFF) / 255f, (rgba & 0xFF) / 255f);
 
-    private static Pal ResolvePalette() => new()
+    /// <summary>Map a window's 0..1 background opacity to an RGBA8 alpha byte (non-finite falls back to default).</summary>
+    internal static byte OpacityByte(float opacity)
     {
-        Bg = Unpack(Bg),
-        Bg2 = Unpack(Bg2),
-        TabBar = Unpack(HeaderCol),
+        float clamped = float.IsFinite(opacity) ? System.Math.Clamp(opacity, 0f, 1f) : ChatWindow.DefaultBgOpacity;
+        return (byte)System.Math.Clamp((int)(clamped * 255f + 0.5f), 0, 255);
+    }
+
+    private static Pal ResolvePalette(byte bgA = BgA, byte headerA = HeaderA, byte inputA = InputA) => new()
+    {
+        Bg = Unpack(Theme.Rgba(Role.PanelBg, bgA)),
+        Bg2 = Unpack(Theme.Rgba(Role.NavOn, bgA)),
+        TabBar = Unpack(Theme.Rgba(Role.HeaderBg, headerA)),
         TabActive = Unpack(AccentCol),
-        Footer = Unpack(InputCol),
+        Footer = Unpack(Theme.Rgba(Role.Input, inputA)),
         SelBg = Unpack(SelCol),
         TabTextRgb = TextCol >> 8,
-        Frame = Unpack(FrameCol), FrameRgb = FrameCol >> 8,
+        Frame = Unpack(Theme.Rgba(Role.Border, bgA)), FrameRgb = FrameCol >> 8,
     };
 
 
@@ -121,13 +128,16 @@ public static partial class WindowRenderer
     /// <summary>Assemble a chatbox frame. <paramref name="atlas"/> is the body face (the window's own); <paramref name="chrome"/>
     /// the UI face the tab bar, buttons, input strip and channel list draw in -- null = the body face.
     /// <paramref name="showFooter"/> draws the edit line; <paramref name="showGrip"/> the corner resize grip;
-    /// <paramref name="counter"/> overrides <c>chat.counter</c>.</summary>
+    /// <paramref name="counter"/> overrides <c>chat.counter</c>; <paramref name="native"/> overrides <c>ChatSkin.Native</c>.</summary>
     public static RenderFrame Build(ChatWindow win, SettingsWindow settings, ChatStore store, GlyphAtlas atlas,
                                     bool showFooter, string editText, int caret, bool showGrip,
-                                    (int start, int end)? selection = null, GlyphAtlas? chrome = null, bool? counter = null)
+                                    (int start, int end)? selection = null, GlyphAtlas? chrome = null, bool? counter = null, bool? native = null)
     {
-        var p = ResolvePalette();
-        List<SkinCmd>? sk = ChatSkin.Native ? new List<SkinCmd>() : null;
+        byte bgA = OpacityByte(win.BgOpacity);
+        byte headerA = System.Math.Max(HeaderA, bgA);
+        byte inputA = System.Math.Max(InputA, bgA);
+        var p = ResolvePalette(bgA, headerA, inputA);
+        List<SkinCmd>? sk = (native ?? ChatSkin.Native) ? new List<SkinCmd>() : null;
         void Art(int part, float x0, float y0, float x1, float y1, uint rgba = ArtWhite)
             => sk!.Add(new SkinCmd(part, x0, y0, x1, y1, rgba));
         float halo = TextStyle.HaloOf(win.Outline, TextRig.FacePx(win.FontPx));
@@ -163,24 +173,24 @@ public static partial class WindowRenderer
         float fa = p.Frame.a;
         if (sk != null)
         {
-            if (showFrame) Art(NativeChrome.Frame, win.X, win.Y, win.X + win.W, win.Y + win.H, Tint(BgA));
+            if (showFrame && bgA > 0) Art(NativeChrome.Frame, win.X, win.Y, win.X + win.W, win.Y + win.H, Tint(bgA));
         }
         else
         {
-            if (showFrame)
+            if (showFrame && fa > 0f)
                 for (int k = ShadowAlpha.Length; k >= 1; k--)
                     Outline(b, win.X - k, win.Y - k, win.X + win.W + k, win.Y + win.H + k, 0x000000, ShadowAlpha[k - 1] * fa);
-            EmitBackground(b, win, p.Bg, p.Bg2);
+            if (p.Bg.a > 0f || p.Bg2.a > 0f) EmitBackground(b, win, p.Bg, p.Bg2);
         }
         int blinkStart = 0, blinkEnd = 0, hoverStart = 0, hoverEnd = 0, leftStart = 0, leftEnd = 0;
         if (showHeader)
         {
             float barBot = win.Y + ChatWindow.TabBarH;
-            if (sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(HeaderA));
+            if (sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(headerA));
             else
             {
                 b.Rect(win.X, win.Y, win.X + win.W, barBot, p.TabBar.r, p.TabBar.g, p.TabBar.b, p.TabBar.a);
-                Fill(b, win.X, barBot - 1f, win.X + win.W, barBot, p.FrameRgb, p.TabBar.a);
+                Fill(b, win.X, barBot - 1f, win.X + win.W, barBot, Border, p.TabBar.a);
             }
             float tabW = win.TabWFor(tabs.Count);
             float ul = 2f * Metrics.Scale;   // the active / unread underline
@@ -193,7 +203,7 @@ public static partial class WindowRenderer
                 {
                     Art(on ? hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn
                            : hot ? NativeChrome.ButtonHot : NativeChrome.Button,
-                        tx, win.Y, tx + tabW, barBot, Tint(HeaderA));
+                        tx, win.Y, tx + tabW, barBot, Tint(headerA));
                 }
                 else if (on)
                 {
@@ -227,7 +237,7 @@ public static partial class WindowRenderer
             }
         }
 
-        if (showFrame && sk == null) Outline(b, win.X, win.Y, win.X + win.W, win.Y + win.H, p.FrameRgb, fa);   // over the bar, so the frame is unbroken
+        if (showFrame && sk == null && fa > 0f) Outline(b, win.X, win.Y, win.X + win.W, win.Y + win.H, p.FrameRgb, fa);   // over the bar, so the frame is unbroken
 
         // Body: one pixel-scrolled column. ScrollPx (px up from the content bottom) drives the layout, so
         // scrolling is smooth rather than message-quantised; partial messages at the top/bottom edges are
@@ -372,7 +382,7 @@ public static partial class WindowRenderer
         }
 
         if (showFooter)
-            EmitInputStrip(b, chrome, win, editText, caret, selection, p, sk, counter ?? ChatKnobs.Counter.V);
+            EmitInputStrip(b, chrome, win, editText, caret, selection, p, sk, counter ?? ChatKnobs.Counter.V, inputA);
 
         // Resize grip: three nested parallel diagonal lines in the bottom-right corner (the classic
         // "gripper"), shown while the pointer is over the window.
@@ -590,7 +600,7 @@ public static partial class WindowRenderer
     /// sideways so the caret stays in sight and clipped to the edit area. Geometry comes from
     /// <see cref="InputStripLayout"/>, so the caret drawn here and the one a click computes are the same.</summary>
     private static void EmitInputStrip(VertexBatch b, GlyphAtlas atlas, ChatWindow win, string editText,
-                                       int caret, (int start, int end)? selection, Pal p, List<SkinCmd>? sk, bool counter)
+                                       int caret, (int start, int end)? selection, Pal p, List<SkinCmd>? sk, bool counter, byte inputA)
     {
         float fh = ChatWindow.FooterH, ins = Inset * Metrics.Scale;
         float baseDrop = (fh - atlas.LineHeight) * 0.5f + atlas.Ascent;
@@ -606,13 +616,13 @@ public static partial class WindowRenderer
         float cx0 = win.X + ins, cx1 = win.X + ChatWindow.DropdownW - ins;
         if (sk != null)
         {
-            sk.Add(new SkinCmd(NativeChrome.Edit, win.X, fy, win.X + win.W, fy + fh, Tint(InputA)));
+            sk.Add(new SkinCmd(NativeChrome.Edit, win.X, fy, win.X + win.W, fy + fh, Tint(inputA)));
             sk.Add(new SkinCmd(NativeChrome.Button, cx0, fy + ins, cx1, fy + fh - ins, ArtWhite));
         }
         else
         {
             b.Rect(win.X, fy, win.X + win.W, fy + fh, p.Footer.r, p.Footer.g, p.Footer.b, p.Footer.a);
-            Outline(b, win.X, fy, win.X + win.W, fy + fh, p.FrameRgb, p.Footer.a);
+            Outline(b, win.X, fy, win.X + win.W, fy + fh, Border, p.Footer.a);
             Fill(b, cx0, fy + ins, cx1, fy + fh - ins, NavOn);
             Outline(b, cx0, fy + ins, cx1, fy + fh - ins, Frame2);
         }

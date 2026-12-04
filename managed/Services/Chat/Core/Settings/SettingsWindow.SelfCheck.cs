@@ -251,9 +251,31 @@ public sealed partial class SettingsWindow
         check.Expect(s.Rows.Find(r => r.Act == SetAct.CopyFrom) == null, "no copy row when only one window");
         s.Reset();
 
-        // ---- BgMode dropdown + conditional bg2 swatch ----
+        // ---- BgOpacity slider + BgMode dropdown ----
+        check.Expect(win.BgOpacity == 0.74f, "pre: BgOpacity starts at 0.74");
         check.Expect(win.BgMode == BgMode.Solid, "pre: BgMode starts Solid");
         Open(s, win);
+        Row opRow = Find(s, SetAct.SliderBgOpacity);
+        check.Expect(opRow != null && opRow.Ctl == KnobKind.Slider && opRow.Text == "Opacity (%)"
+          && opRow.Min == 0f && opRow.Max == 100f && System.Math.Abs(opRow.Norm - 0.74f) < 1e-4f && opRow.Value == "74",
+          "Opacity (%) slider is present when Solid and seeds from BgOpacity (74%)");
+        s.Panel.ApplyValue!(opRow!, 100f);
+        check.Expect(win.BgOpacity == 1f, "Opacity slider 100 writes BgOpacity 1");
+        s.Panel.ApplyValue!(opRow!, 0f);
+        check.Expect(win.BgOpacity == 0f, "Opacity slider 0 writes BgOpacity 0");
+        Reveal(s, opRow!);
+        s.Panel.ValueRect(opRow!, s.Panel.RowTop(opRow!), out float ovx0, out float ovx1, out float ovy0, out float ovy1);
+        s.MouseDown((ovx0 + ovx1) / 2f, (ovy0 + ovy1) / 2f, win);
+        s.EditInsert("100"); s.CommitEdit(win);
+        check.Expect(win.BgOpacity == 1f && Find(s, SetAct.SliderBgOpacity).Value == "100", "Opacity value box commits 100");
+        opRow = Find(s, SetAct.SliderBgOpacity);
+        Reveal(s, opRow);
+        s.Panel.ValueRect(opRow, s.Panel.RowTop(opRow), out ovx0, out ovx1, out ovy0, out ovy1);
+        s.MouseDown((ovx0 + ovx1) / 2f, (ovy0 + ovy1) / 2f, win);
+        s.EditInsert("150"); s.CommitEdit(win);
+        check.Expect(win.BgOpacity == 1f, "Opacity value box clamps > 100 to 1");
+        win.BgOpacity = ChatWindow.DefaultBgOpacity;
+        s.Layout(win);
         Row bgmRow = Find(s, SetAct.CycleBgMode);
         check.Expect(bgmRow.Ctl == KnobKind.Dropdown && bgmRow.Choices!.Length == 4, "BgMode is a 4-choice dropdown");
         check.Expect(Find(s, SetAct.SliderBgAngle) == null && Find(s, SetAct.SliderBgStart) == null, "gradient rows hidden when Solid");

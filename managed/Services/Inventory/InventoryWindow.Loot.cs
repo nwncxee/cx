@@ -231,7 +231,7 @@ internal sealed partial class InventoryWindow
         if (!LootShown) return n;
         float s = S, x0 = LootX, y0 = Y, x1 = x0 + LootW, y1 = y0 + LootH, lh = text.LineHeight;
         if (skin != null) { skin.Draw(NativeChrome.Frame, x0, y0, x1, y1); skin.Draw(NativeChrome.Header, x0, y0, x1, Ly(TitleH)); }
-        else { Fill(under, x0, y0, x1, y1, PanelBg, 0.97f); Outline(under, x0, y0, x1, y1, Border); Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Ly(TitleH), HeaderBg); }
+        else { Fill(under, x0 + 1f, Ly(TitleH), x1 - 1f, y1 - 1f, PanelBg, 0.97f); Outline(under, x0, y0, x1, y1, Border); Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Ly(TitleH), HeaderBg); }
         float bx0 = Lx(LootWDesign - Pad - CloseW);
         CloseButton(under, skin, text, bx0, Ly(2f), Lx(LootWDesign - Pad), Ly(2f + CloseW));
         if (TakeAllOn)
@@ -294,11 +294,11 @@ internal sealed partial class InventoryWindow
             InvAction? a = LootDrop(h, describe: false);
             Footprint(h, LootModel.Cols, LootModel.Rows, out int x, out int y);
             if (a is { Kind: InvActKind.Merge }) { int u = Loot.ItemAt(h.X, h.Y); x = Loot.Items[u].X; y = Loot.Items[u].Y; }
-            uint rgb = a is { Kind: InvActKind.Refused } ? Warn : Ok;
+            ChromeCol col = a is { Kind: InvActKind.Refused } ? Warn : Ok;
             for (int dy = 0; dy < _dragH; dy++)
                 for (int dx = 0; dx < _dragW; dx++)
                     if (x + dx < LootModel.Cols && (y + dy) / LootModel.Rows == y / LootModel.Rows && LootCellRect(x + dx, y + dy, out float cx0, out float cy0))
-                        Fill(lo, cx0 + 1f, cy0 + 1f, cx0 + Cell * s, cy0 + Cell * s, rgb, 0.35f);
+                        Fill(lo, cx0 + 1f, cy0 + 1f, cx0 + Cell * s, cy0 + Cell * s, col, 0.35f);
             return;
         }
         if (Loot.ItemAt(h.X, h.Y) is int i and >= 0 && LootCellRect(Loot.Items[i].X, Loot.Items[i].Y, out float ix, out float iy, Loot.Items[i].H))

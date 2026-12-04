@@ -198,7 +198,7 @@ internal sealed class GoldPrompt
 
         float x0 = X, y0 = Y, x1 = X + W, y1 = Y + H;
         if (skin != null) { skin.Draw(NativeChrome.Frame, x0, y0, x1, y1); skin.Draw(NativeChrome.Header, x0, y0, x1, Sy(TitleH)); }
-        else { Fill(under, x0, y0, x1, y1, PanelBg, 0.98f); Outline(under, x0, y0, x1, y1, Border); Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Sy(TitleH), HeaderBg); }
+        else { Fill(under, x0 + 1f, Sy(TitleH), x1 - 1f, y1 - 1f, PanelBg, 0.98f); Outline(under, x0, y0, x1, y1, Border); Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Sy(TitleH), HeaderBg); }
         UiText.Draw(under, text, "Drop gold", Sx(Pad), y0 + (TitleH * s - lh) / 2f + text.Ascent, Tx, Sx(WDesign - Pad - CloseW));
         bool closeHot = In(WDesign - Pad - CloseW, 2f, WDesign - Pad, 2f + CloseW, _mx, _my);
         if (skin != null) skin.Draw(NativeChrome.Close, Sx(WDesign - Pad - CloseW) + Inset, Sy(2f) + Inset, Sx(WDesign - Pad) - Inset, Sy(2f + CloseW) - Inset,
