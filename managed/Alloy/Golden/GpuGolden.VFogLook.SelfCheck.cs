@@ -1,0 +1,150 @@
+using System;
+using CX.Framework;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>
+/// Volumetric fog rework golden: verifies <c>CxVfLampTint</c>, <c>CxVfStep</c>, <c>CxVfBank</c>, and
+/// <c>CxVfWallSky</c> from the shipped GLSL against independent hand-worked oracles (white/negative preservation,
+/// anti-olive amber shift with conserved luminance, wall-decoupled radiance integration without zero-sigma NaN, and
+/// ground-anchored bank / sky elevation clearance).
+/// </summary>
+internal static partial class GpuGolden
+{
+    private static void VFogLookSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        string vfogCs = ShaderSource.Get("cx_vfog_cs.glsl");
+        string vfogSum = ShaderSource.Get("cx_vfogsum_cs.glsl");
+        string vfogMed = ShaderSource.Get("cx_vfogmed.glsl");
+
+        string tintFn = Function(vfogCs, "vec3 CxVfLampTint(");
+        string stepFn = Function(vfogSum, "void CxVfStep(");
+        string bankFn = Function(vfogMed, "float CxVfBank(");
+        string skyFn = Function(vfogMed, "float CxVfWallSky(");
+        string proxFn = Function(vfogMed, "float CxVfProx(");
+        bool have = tintFn.Length > 0 && stepFn.Length > 0 && bankFn.Length > 0 && skyFn.Length > 0 && proxFn.Length > 0;
+        check.Expect(have, "vfog look: cx_vfog_cs, cx_vfogsum_cs and cx_vfogmed declare CxVfLampTint, CxVfStep, CxVfBank, CxVfWallSky and CxVfProx");
+        if (!have) return;
+
+        string src = Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(6, 4)
+            + "const vec3 uVfOrigin = vec3(0.0, 0.0, 10.0);\n"
+            + "const float uVfTop = 15.0;\n"
+            + "const vec3 uVfZ = vec3(1.0, 100.0, 4.605);\n"
+            + "const vec4 uVfMed = vec4(0.0, 0.2, 15.0, 60.0);\n"
+            + tintFn + stepFn + bankFn + skyFn + proxFn
+            + """
+              void main()
+              {
+                  uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);
+                  uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);
+                  vec3 v = vec3(uIn[i], uIn[i + 1u], uIn[i + 2u]);
+                  float p0 = uIn[i + 3u], p1 = uIn[i + 4u], mode = uIn[i + 5u];
+                  if (mode < 0.5)
+                  {
+                      vec3 res = CxVfLampTint(v, p0, p1);
+                      uOut[o] = res.r;
+                      uOut[o + 1u] = res.g;
+                      uOut[o + 2u] = res.b;
+                      uOut[o + 3u] = dot(res, vec3(0.2126, 0.7152, 0.0722));
+                  }
+                  else if (mode < 1.5)
+                  {
+                      vec3 s = vec3(0.0);
+                      float t = 1.0;
+                      CxVfStep(s, t, v, p0, p1);
+                      uOut[o] = s.r;
+                      uOut[o + 1u] = s.g;
+                      uOut[o + 2u] = s.b;
+                      uOut[o + 3u] = t;
+                  }
+                  else if (mode < 2.5)
+                  {
+                      uOut[o] = CxVfWallSky(normalize(v));
+                      uOut[o + 1u] = CxVfBank(vec3(0.0, 0.0, p0));
+                      uOut[o + 2u] = 0.0;
+                      uOut[o + 3u] = 0.0;
+                  }
+                  else
+                  {
+                      uOut[o] = CxVfProx(vec3(v.x, 0.0, 10.0), p0, p1);
+                      uOut[o + 1u] = 0.0;
+                      uOut[o + 2u] = 0.0;
+                      uOut[o + 3u] = 0.0;
+                  }
+              }
+              """;
+
+        PipelineId pipe = vk.CreateCompute(src, "golden vfog look");
+        if (pipe.IsNull) { check.Expect(false, "vfog look: compute stage refused"); return; }
+
+        const int Cases = 12;
+        float[] input =
+        [
+            // 0: neutral white -> identity
+            1f, 1f, 1f, 2f, 3.5f, 0f,
+            // 1: negative darkness light -> untouched
+            -1f, -1f, -1f, 2f, 3.5f, 0f,
+            // 2: low-blue dim yellow -> anti-olive amber shift, luminance conserved
+            1f, 0.793f, 0.047f, 0.5f, 3.5f, 0f,
+            // 3: pure orange -> hue order preserved, luminance conserved
+            1f, 0.27f, 0.015f, 1f, 3.5f, 0f,
+            // 4: cool blue -> hue order preserved, luminance conserved
+            0.2f, 0.5f, 1f, 1f, 3.5f, 0f,
+            // 5: CxVfStep zero sigma -> s = scatter * dl, t = 1
+            0.05f, 0.03f, 0.02f, 0f, 4f, 1f,
+            // 6: CxVfStep dense wall (sigma = 0.25 /m, dl = 4 m), fixed lamp scatter -> strictly less than clear air
+            0.05f, 0.03f, 0.02f, 0.25f, 4f, 1f,
+            // 7: CxVfStep atmospheric wall scatter (0.4,0.5,0.6) * 0.25 -> (0.4,0.5,0.6) * (1 - exp(-1))
+            0.1f, 0.125f, 0.15f, 0.25f, 4f, 1f,
+            // 8: horizon ray + ground Z (10 m == uVfOrigin.z) -> both 1
+            1f, 0f, 0f, 10f, 0f, 2f,
+            // 9: elevated sky ray + high Z (28 m, 18 m above origin > 1.15 * 15) -> both 0
+            1f, 0f, 0.38f, 28f, 0f, 2f,
+            // 10: CxVfProx near player (2 m from origin, 6 m from eye) -> 0 (dispersed)
+            2f, 0f, 0f, 6f, 0.55f, 3f,
+            // 11: CxVfProx midground (25 m from origin, 25 m from eye) -> 1 (full)
+            25f, 0f, 0f, 25f, 0.55f, 3f,
+        ];
+        float[]? got = RunCases(vk, log, pipe, Cases, input, Cases * 4, "golden vfog look");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "vfog look: the stage was refused (logged above)");
+        if (got == null) return;
+
+        bool whiteOk = MathF.Abs(got[0] - 1f) < 1e-5f && MathF.Abs(got[1] - 1f) < 1e-5f && MathF.Abs(got[2] - 1f) < 1e-5f;
+        check.Expect(whiteOk, $"vfog look: white light stays exact identity ({got[0]:F4}, {got[1]:F4}, {got[2]:F4})");
+
+        bool negOk = MathF.Abs(got[4] + 1f) < 1e-5f && MathF.Abs(got[5] + 1f) < 1e-5f && MathF.Abs(got[6] + 1f) < 1e-5f;
+        check.Expect(negOk, $"vfog look: negative light stays untouched ({got[4]:F4}, {got[5]:F4}, {got[6]:F4})");
+
+        float yr = got[8], yg = got[9], yb = got[10], ylum = got[11];
+        bool yellowOk = yg / yr < 0.72f && yb > 0.06f && MathF.Abs(ylum - 0.783147f) < 1e-3f;
+        check.Expect(yellowOk, $"vfog look: low-blue yellow warms away from olive (g/r {yg / yr:F3}, b {yb:F3}, lum {ylum:F4})");
+
+        bool orangeOk = got[12] > got[13] && got[13] > got[14] && MathF.Abs(got[15] - 0.406787f) < 1e-3f;
+        check.Expect(orangeOk, $"vfog look: orange stays orange with conserved lum ({got[12]:F3},{got[13]:F3},{got[14]:F3} lum {got[15]:F4})");
+
+        bool blueOk = got[18] > got[17] && got[17] > got[16] && MathF.Abs(got[19] - 0.47232f) < 1e-3f;
+        check.Expect(blueOk, $"vfog look: blue stays blue with conserved lum ({got[16]:F3},{got[17]:F3},{got[18]:F3} lum {got[19]:F4})");
+
+        bool zeroSigOk = MathF.Abs(got[20] - 0.20f) < 1e-5f && MathF.Abs(got[21] - 0.12f) < 1e-5f
+                      && MathF.Abs(got[22] - 0.08f) < 1e-5f && MathF.Abs(got[23] - 1f) < 1e-5f;
+        check.Expect(zeroSigOk, $"vfog look: zero-sigma step integrates scatter*dl without NaN ({got[20]:F4},{got[21]:F4},{got[22]:F4} t={got[23]:F4})");
+
+        bool wallLampOk = got[24] < got[20] && MathF.Abs(got[24] - 0.126424f) < 1e-4f && MathF.Abs(got[27] - 0.367879f) < 1e-4f;
+        check.Expect(wallLampOk, $"vfog look: dense wall does not amplify fixed lamp scatter ({got[24]:F4} < {got[20]:F4})");
+
+        bool wallAtmoOk = MathF.Abs(got[28] - 0.252848f) < 1e-4f && MathF.Abs(got[29] - 0.316060f) < 1e-4f
+                       && MathF.Abs(got[30] - 0.379272f) < 1e-4f && MathF.Abs(got[31] - 0.367879f) < 1e-4f;
+        check.Expect(wallAtmoOk, $"vfog look: atmospheric wall scatter converges to atmo*(1-exp(-tau)) ({got[28]:F4},{got[29]:F4},{got[30]:F4})");
+
+        bool horizonOk = MathF.Abs(got[32] - 1f) < 1e-5f && MathF.Abs(got[33] - 1f) < 1e-5f;
+        bool skyClearOk = MathF.Abs(got[36]) < 1e-5f && MathF.Abs(got[37]) < 1e-5f;
+        check.Expect(horizonOk && skyClearOk,
+            $"vfog look: horizon/ground keeps full fog ({got[32]:F2},{got[33]:F2}), elevated sky/high-Z clears ({got[36]:F2},{got[37]:F2})");
+
+        bool proxOk = MathF.Abs(got[40]) < 1e-5f && MathF.Abs(got[44] - 1f) < 1e-5f;
+        check.Expect(proxOk, $"vfog look: near-player proximity disperses ({got[40]:F2}), midground keeps full ({got[44]:F2})");
+    }
+}

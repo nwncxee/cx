@@ -29,8 +29,31 @@ vec3 CxVfRay(vec2 uv)
 /// climbing out of the bank reaches a clear sky and the sky takes the same air.
 float CxVfBank(vec3 world)
 {
-    return 1.0 - smoothstep(0.5 * uVfTop, 1.5 * uVfTop, world.z - uVfEye.z);
+    return 1.0 - smoothstep(0.35 * uVfTop, 1.15 * uVfTop, world.z - uVfOrigin.z);
 }
+
+/// Share of the artificial far fog wall kept for a unit view ray `dir`: whole at and near the horizon so
+/// distant terrain blends seamlessly, thinning to 0 as the ray climbs into open sky (~7..19 deg).
+float CxVfWallSky(vec3 dir)
+{
+    return 1.0 - smoothstep(0.12, 0.32, dir.z);
+}
+
+/// Proximity dispersion factor (0..1): parts haze and lamp glow around the player (`uVfOrigin`) and camera
+/// (`uVfEye`) so foreground geometry stays crisp and fog disperses smoothly as you walk toward it. Scales with
+/// zoom (`uVfZ.x`).
+float CxVfProx(vec3 world, float eyeDist, float startScale)
+{
+    float zoom = max(uVfZ.x, 1.0);
+    float rPlayer = distance(world, uVfOrigin);
+    float p0 = max(uVfMed.z * startScale, 4.0 * zoom);
+    float p1 = max(uVfMed.z * (startScale + 0.65), p0 + 10.0 * zoom);
+    return smoothstep(p0, p1, rPlayer) * smoothstep(3.0 * zoom, 10.0 * zoom, eyeDist);
+}
+
+// Scale applied to in-scattered radiance per metre in the RGBA16F medium volume so dark night values stay
+// normalized in half-float (unpacked in cx_vfogsum_cs).
+const float CX_VF_PACK = 256.0;
 
 /// The area fog's own extinction at `world`: nothing inside its start, rising to uVfMed.y at its end and on, and
 /// thinning away across the bank's top.

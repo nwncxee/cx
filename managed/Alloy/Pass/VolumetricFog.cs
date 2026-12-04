@@ -54,7 +54,7 @@ internal static class VolumetricFog
         Wind = G.Slider("wind", "Drift speed", 0f, 8f, 0.1f, 1.5f, "m/s", Tier.Advanced,
                         help: "How fast the patches drift, along the area's wind.");
         Top = G.Slider("top", "Fog bank height", 2f, 100f, 1f, 15f, "m", Tier.Advanced,
-                       help: "How far above the camera the fog reaches before it thins away: the sky shows above it, and tall things rise out of it.");
+                       help: "How far above the ground the fog reaches before it thins away: the sky shows above it, and tall things rise out of it.");
 
         G.Section("");
         Temporal = G.Slider("temporal", "temporal", 0f, 0.98f, 0.01f, 0.9f, tier: Tier.ChatOnly,
