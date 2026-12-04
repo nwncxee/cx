@@ -168,7 +168,7 @@ KEYWORD = re.compile(r"^(?:return|else|if|for|while|do|switch|case|discard|break
 class Result:
     def __init__(self):
         self.host, self.params, self.notes, self.refused = "", [], [], None
-        self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.no_keyhole = False
+        self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.sets_alpha = self.no_keyhole = False
         self.self_illum = False
         self.outputs = set()
 
@@ -680,6 +680,7 @@ def split_main(text, r):
     pre_to = apply if apply >= 0 else b0
     r.post = True
     r.alpha_post = apply >= 0 and alpha_only(b[post_from:close])
+    r.sets_alpha = r.alpha_post or writes_alpha(b[post_from:close])
     if apply < 0:
         r.notes.append("never calls ApplyStandardShader(), so it lights itself: its colour is drawn as it leaves it")
     hoist, used = [], set(re.findall(r"(?<![.\w])[A-Za-z_]\w*", b[post_from:close]))
@@ -902,6 +903,11 @@ FIXTURE = {
                          "    ApplyStandardShader();\n    gl_FragColor = vec4(FragmentColor.rgb, FragmentColor.g);\n}\n"),
     "cx_fixnocall": ('#include "inc_standard"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n'
                      "    gl_FragColor = vec4(FragmentColor.rgb, 0.5);\n}\n"),
+    "cx_fixpostalpha": ('#include "inc_standard"\nvoid ApplyAreaFlagShader() { FragmentColor.rgb *= 0.9; }\nvoid main()\n{\n'
+                        "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+                        "    float fAlphaFromTexture = texture2D(texUnit1, vTexCoords.xy).a;\n"
+                        "    if (fAlphaFromTexture < 0.2) { discard; }\n    ApplyStandardShader();\n"
+                        "    ApplyAreaFlagShader();\n    gl_FragColor = vec4(FragmentColor.rgb, fAlphaFromTexture);\n}\n"),
     "cx_fixwhole": "void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n",
     "cx_fixshadowlocal": "#include \"inc_standard\"\nvoid main()\n{\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    vec4 FragmentColor = vec4(0.25, 0.5, 0.75, 1.0);\n    gl_FragColor = FragmentColor;\n}\n",
     "cx_fixshadowparam": "#include \"inc_standard\"\nvoid Hand(vec4 FragmentColor)\n{\n    gl_FragColor = FragmentColor;\n}\nvoid main()\n{\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    Hand(vec4(0.25, 0.5, 0.75, 1.0));\n}\n",
@@ -1061,7 +1067,7 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     if not miss.refused or "cx_fixinc" not in miss.refused:
         bad.append("a missing include does not refuse the stage")
     post = translate("cx_fixpost", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
-    if post.refused or not post.post or post.cuts or not post.no_keyhole or not post.reads_lights:
+    if post.refused or not post.post or post.cuts or post.sets_alpha or not post.no_keyhole or not post.reads_lights:
         bad.append("the post fixture's facts")
     for s in ("float cxHoist_glow;", "cxHoist_glow = 0.5;", "float other = 1.0;",
               "FragmentColor.rgb += vec3(cxHoist_glow)", "CxConFillLights();"):
@@ -1080,7 +1086,7 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     if cut.refused or not cut.alpha_post or not cut.cuts:
         bad.append("a post body that cuts on its alpha is not alpha only")
     pre = translate("cx_fixcutpre", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
-    if pre.refused or not pre.cuts or not pre.alpha_post or "0.6" not in pre.host:
+    if pre.refused or not pre.cuts or not pre.alpha_post or not pre.sets_alpha or "0.6" not in pre.host:
         bad.append("a cut at the stage's own literal, ahead of the lighting call, does not translate with its threshold")
     else:
         # from the body's own opening: the environment spliced ahead of it discards too
@@ -1089,8 +1095,12 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
         post_at = pre.host.find("void CxContentPost()", at) if at >= 0 else -1
         if not at < cut_at < post_at:
             bad.append("a pre-apply cut does not land in the body the depth and caster twins run")
+    post_alpha = translate("cx_fixpostalpha", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if post_alpha.refused or not post_alpha.post or post_alpha.alpha_post or not post_alpha.forward_only() \
+       or not post_alpha.sets_alpha or not post_alpha.cuts:
+        bad.append("a forward-only post stage that writes alpha does not report sets_alpha and cuts")
     whole = translate("cx_fixwhole", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
-    if whole.refused or not whole.post or whole.cuts or "void CxContentMain()\n{\n}" not in whole.host:
+    if whole.refused or not whole.post or whole.cuts or whole.sets_alpha or "void CxContentMain()\n{\n}" not in whole.host:
         bad.append("a whole stage is not all post body")
     mine = translate("cx_fixown", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "vec3 ApplyColorSpace(vec3 c) { return c; }\n")
     if mine.refused or "vec3 CxConOwn_ApplyColorSpace(vec3 c) { return c * c; }" not in mine.host \

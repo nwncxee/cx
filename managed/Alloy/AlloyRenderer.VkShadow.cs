@@ -45,7 +45,7 @@ public sealed unsafe partial class AlloyRenderer
     /// published generation from the previous frame, as the GL bake's are, and are not copied again here.</summary>
     internal static void VkRecordCasterBounds(VkBackend vk, CommandList cl)
     {
-        fixed (Sphere* cast = _dCastSph) CasterGatherVk.RecordSpheres(vk, cl, cast, _recOwnCap + MaxSkyDraws);
+        fixed (Sphere* cast = _dCastSph) CasterGatherVk.RecordSpheres(vk, cl, cast, Math.Max(_recOwnCap, _ownCount) + MaxSkyDraws);
     }
 
     /// <summary>The bake the shadow bracket recorded aside, between the frame's uploads and its first colour pass: it

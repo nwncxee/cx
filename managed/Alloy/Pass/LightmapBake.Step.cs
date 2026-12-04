@@ -99,8 +99,9 @@ internal static unsafe partial class LightmapBake
     {
         // a queued rect is a pending one: with none pending, the scan below is 20-30k rects for nothing, every frame
         if (_pending == 0 || _frame - _queuedAt < (Hold ? HoldSettleFrames : SettleFrames)) return false;
-        // the bake renders the STATIC caster set: a caster still waiting out the mover hold (every one on a fresh load) is not in it yet
-        if (CasterPass.HeldStill > 0) { _held.Frames++; _held.Peak = Math.Max(_held.Peak, CasterPass.HeldStill); return false; }
+        // the bake renders the STATIC caster set: a caster still waiting out the mover hold (every one on a fresh load)
+        // or a freshly admitted caster generation awaiting re-collect is not in the static set yet
+        if (CasterPass.HeldStill > 0 || CasterPass.CollectDue) { _held.Frames++; _held.Peak = Math.Max(_held.Peak, CasterPass.HeldStill); return false; }
         int page = int.MaxValue;
         for (int ri = 0; ri < _rectN; ri++)
             if (_rects[ri].State == RState.Queued && _rects[ri].Page < page) page = _rects[ri].Page;

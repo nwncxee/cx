@@ -301,6 +301,14 @@ public sealed unsafe partial class CasterPass
             for (int q = 0; q < 3; q++) { _dynStamp[20 + q] = 0; _liveStamp[20 + q] = 0; _liveDyn[q] = false; _liveVisit[q] = 0; _liveIdxSeq[20 + q] = 0; _liveOff[q] = false; _liveCreature[q] = false; AlloyRenderer.SelfCheckCastOk(20 + q, false); }
             _ghostCount = 0;
             AlloyRenderer.ResetCasterTouched();
+            // Before any collect (_collectSeq == 0) or after a repack drops the list (_liveCount == 0),
+            // zero/stale _liveIdxSeq entries must neither claim membership nor enqueue into _offQ.
+            NoteSlotOff(20);
+            all &= !InList(20) && _offN == 0 && !_offOverflow;
+            _collectSeq = 3; _liveIdxSeq[20] = 3; _liveIdx[20] = 0;
+            NoteSlotOff(20);
+            all &= !InList(20) && _offN == 0 && !_offOverflow;
+            _collectSeq = 0; _liveIdxSeq[20] = 0;
             if (!part || !all)
             { ok = false; log.Info($"CasterPass.SelfCheck FAIL: the refresh visit set is wrong (partial {part}, all {all}) -- a caster's motion goes unseen, or the walk is O(world) again"); }
         }

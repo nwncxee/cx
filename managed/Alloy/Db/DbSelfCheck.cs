@@ -1058,7 +1058,8 @@ internal static partial class DbSelfCheck
         MtrDef.Bytes = n => n == "cx_sc_nosnow" ? Encoding.ASCII.GetBytes("parameter int CxSnowCover 0\n")
                           : n == "cx_sc_allowsnow" ? Encoding.ASCII.GetBytes("parameter int CxSnowCover 1\n")
                           : n == "cx_sc_nowet" ? Encoding.ASCII.GetBytes("parameter int CxRainWetness 0\n")
-                          : n == "cx_sc_allowwet" ? Encoding.ASCII.GetBytes("parameter int CxRainWetness 1\n") : null;
+                          : n == "cx_sc_allowwet" ? Encoding.ASCII.GetBytes("parameter int CxRainWetness 1\n")
+                          : n == "cx_sc_con_decal" ? Encoding.ASCII.GetBytes("customShaderVS cx_sc_hd_vs\ncustomShaderFS cx_sc_hd_fs\n") : null;
         int MtrSheet(string name, string mat, out ModelDef model)
         {
             MeshDef mesh = Quad("cx_sc_hintdecal");
@@ -1071,7 +1072,18 @@ internal static partial class DbSelfCheck
         int allowSnow = MtrSheet("cx_sc_hintdecal_as", "cx_sc_allowsnow", out ModelDef asm);
         int noWet = MtrSheet("cx_sc_hintdecal_nw", "cx_sc_nowet", out ModelDef nwm);
         int allowWet = MtrSheet("cx_sc_hintdecal_aw", "cx_sc_allowwet", out ModelDef awm);
+        int conDecal = MtrSheet("cx_sc_hintdecal_con", "cx_sc_con_decal", out ModelDef conm);
+        int conFeat = conDecal >= 0 ? DrawRecipe.Feat(conDecal) : 0;
+        bool conUnsettledRefused = conDecal >= 0 && ShaderFeatures.IsContent(conFeat)
+                                && !AlloyRenderer.DbDecal(conDecal, DrawRecipe.Flags(conDecal), ObjFlag.Static, env: false);
+        ContentPrograms.SelfCheckSettle(conFeat, vsStock: true, cuts: true, setsAlpha: true);
+        bool conAlphaRefused = conDecal >= 0
+                            && !AlloyRenderer.DbDecal(conDecal, DrawRecipe.Flags(conDecal), ObjFlag.Static, env: false);
+        ContentPrograms.SelfCheckSettle(conFeat, vsStock: true, cuts: false, setsAlpha: false);
+        bool conPlainAlphaAdmitted = conDecal >= 0
+                                  && AlloyRenderer.DbDecal(conDecal, DrawRecipe.Flags(conDecal), ObjFlag.Static, env: false);
         bool ok = hinted >= 0 && plain >= 0 && canopy >= 0 && noSnow >= 0 && allowSnow >= 0 && noWet >= 0 && allowWet >= 0
+               && conUnsettledRefused && conAlphaRefused && conPlainAlphaAdmitted
                && DrawRecipe.Cls(hinted) == (int)AlloyClass.Cutout && DrawRecipe.Cls(plain) == (int)AlloyClass.Cutout
                && AlloyRenderer.DbDecal(hinted, DrawRecipe.Flags(hinted), ObjFlag.Static, env: false)
                && !AlloyRenderer.DbDecal(plain, DrawRecipe.Flags(plain), ObjFlag.Static, env: false)
@@ -1090,6 +1102,7 @@ internal static partial class DbSelfCheck
         DrawRecipe.Forget(asm);
         DrawRecipe.Forget(nwm);
         DrawRecipe.Forget(awm);
+        DrawRecipe.Forget(conm);
         MtrDef.Forget();
         MtrDef.Bytes = _ => null;
         DrawRecipe.Pump();
