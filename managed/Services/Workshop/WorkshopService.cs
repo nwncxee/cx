@@ -21,7 +21,7 @@ namespace CX.Services.Workshop;
 /// <summary>
 /// Managed shell for the Rust Multi-Source Mod &amp; Asset Manager (<c>cx_host::services::workshop</c>):
 /// wires <see cref="WorkshopKnobs"/>, hosts the <see cref="WorkshopWindow"/> RimWorld-style Mod Manager
-/// in <see cref="UiHost"/>, registers the exempt <c>/mods</c> command, polls Dev hot-reload events and
+/// in <see cref="UiHost"/>, registers the <c>/mods</c> command, polls Dev hot-reload events and
 /// dispatches Alloy/engine cache invalidations, runs background Steam Web API metadata fetches, clears
 /// <see cref="ResLocate"/> cached paths on reload, and provides an off-device <see cref="SelfCheck"/> suite.
 /// </summary>
@@ -34,6 +34,7 @@ public sealed unsafe class WorkshopService : IExtenderService
     private sealed class WorkshopState
     {
         public ExtenderLog? Log;
+        public readonly object UiGate = new();
         public readonly WorkshopWindow Win = new();
         public readonly WorkshopMetadataFetcher Fetcher = new();
         public Window? HostWin;
@@ -46,15 +47,20 @@ public sealed unsafe class WorkshopService : IExtenderService
         public readonly Tooltip ModsIconTip = new();
         public WorkshopSnapshotData? CachedSnapshot;
         public volatile bool SnapshotDirty = true;
+        public volatile bool WinRelayoutDirty = true;
+        public volatile bool PendingApply;
         public bool AutoFetchStarted;
-        public bool OpenWanted;
+        public volatile bool OpenWanted;
         public float FacePx, SmallPx, IconFacePx;
-        public int Epoch = -1, IconEpoch = -1;
-        public GlyphAtlas? BodyFace, SmallFace, IconFace;
+        public int Epoch = -1, IconEpoch = -1, ToastEpoch = -1;
+        public GlyphAtlas? BodyFace, SmallFace, IconFace, ToastBodyFace, ToastSmallFace;
         public long IconLastTick;
         public int ToastPressedBtn;
+        public volatile bool ToastHit;
         public int LastShaderReloadGen;
         public bool WasInModule, WasAtMenu;
+        public bool EngineTexRefreshAllPending;
+        public readonly HashSet<string> PendingEngineTex = new(StringComparer.OrdinalIgnoreCase);
         public readonly byte[] HotReloadScratch = new byte[128 * 1024];
         public readonly List<HotReloadItem> ReloadBatch = new(64);
         public readonly HashSet<string> ReloadTex = new(StringComparer.OrdinalIgnoreCase);
@@ -101,16 +107,8 @@ public sealed unsafe class WorkshopService : IExtenderService
             if (RustHost.WorkshopSetTierAllEnabled(tier, enabled))
                 _s.SnapshotDirty = true;
         };
-        _s.Win.OnSetPriority = static prio =>
-        {
-            WorkshopKnobs.Priority.Set(prio);
-            PushConfig();
-        };
-        _s.Win.OnSetDevPriority = static prio =>
-        {
-            WorkshopKnobs.DevPriority.Set(prio);
-            PushConfig();
-        };
+        _s.Win.OnSetPriority = static prio => WorkshopKnobs.Priority.Set(prio);
+        _s.Win.OnSetDevPriority = static prio => WorkshopKnobs.DevPriority.Set(prio);
         _s.Win.OnResetTierOrder = static tier =>
         {
             if (RustHost.WorkshopResetTierOrder(tier))
@@ -138,7 +136,10 @@ public sealed unsafe class WorkshopService : IExtenderService
             {
                 _s.SnapshotDirty = true;
                 HudToast.Push("Manifest Created", "Starter cx-mod.toml written for " + uid, ToastKind.Success);
+                return true;
             }
+            HudToast.Push("Manifest Failed", "Could not write cx-mod.toml for " + uid, ToastKind.Warn);
+            return false;
         };
         _s.Win.OnSelectProfile = static name =>
         {
@@ -154,7 +155,10 @@ public sealed unsafe class WorkshopService : IExtenderService
             {
                 _s.SnapshotDirty = true;
                 HudToast.Push("Profile Created", name, ToastKind.Success);
+                return true;
             }
+            HudToast.Push("Profile Failed", "Could not create profile: " + name, ToastKind.Warn);
+            return false;
         };
         _s.Win.OnDeleteProfile = static name =>
         {
@@ -180,11 +184,10 @@ public sealed unsafe class WorkshopService : IExtenderService
             {
                 _s.SnapshotDirty = true;
                 HudToast.Push("Folder Linked", path, ToastKind.Success);
+                return true;
             }
-            else
-            {
-                HudToast.Push("Link Failed", "Check folder exists: " + path, ToastKind.Warn);
-            }
+            HudToast.Push("Link Failed", "Check folder exists: " + path, ToastKind.Warn);
+            return false;
         };
         _s.Win.OnRemoveLink = static uid =>
         {
@@ -194,11 +197,7 @@ public sealed unsafe class WorkshopService : IExtenderService
                 HudToast.Push("Folder Unlinked", uid, ToastKind.Info);
             }
         };
-        _s.Win.OnSetHotReload = static on =>
-        {
-            WorkshopKnobs.DevWatch.Set(on);
-            PushConfig();
-        };
+        _s.Win.OnSetHotReload = static on => WorkshopKnobs.DevWatch.Set(on);
         _s.Win.OnForceDevReload = static () =>
         {
             byte rc = RustHost.WorkshopForceDevReload();
@@ -283,7 +282,7 @@ public sealed unsafe class WorkshopService : IExtenderService
             "/mods",
             "Open Mod & Asset Manager (subcommands: dev [on|off], reload, refresh, profile <name>, status)",
             HandleModsCommand,
-            exempt: true);
+            exempt: false);
 
         PushConfig();
         string cfgDir = EngineLink.InClient() ? (Path.GetDirectoryName(Settings.Path) ?? "") : "";
@@ -291,6 +290,9 @@ public sealed unsafe class WorkshopService : IExtenderService
         _s.HostWin = NewWindow();
         _s.ModsIconWin = NewModsIconWindow();
         _s.ToastWin = NewToastWindow();
+        KnobPanelService.SetOpenHooks(
+            beforeOpen: static () => { _s.OpenWanted = false; Close(); },
+            afterOpen: static () => { if (_s.ToastWin != null) UiHost.BringToFront(_s.ToastWin); });
         FrameRegistry.Global.Register(FramePhase.Start, 5, PollHotReloadOnMain, "Workshop.hotReload", log);
         if (EngineLink.InClient())
             EnsureWatchThreadState();
@@ -366,8 +368,8 @@ public sealed unsafe class WorkshopService : IExtenderService
         {
             if (want)
             {
-                if (_s.WatchThread != null) return;
                 _s.StopWatch = false;
+                if (_s.WatchThread != null) return;
                 var t = new Thread(WatchLoop)
                 {
                     IsBackground = true,
@@ -405,7 +407,21 @@ public sealed unsafe class WorkshopService : IExtenderService
         finally
         {
             lock (_s.WatchGate)
-                _s.WatchThread = null;
+            {
+                if (ReferenceEquals(_s.WatchThread, Thread.CurrentThread))
+                    _s.WatchThread = null;
+                if (!_s.StopWatch && EngineLink.InClient() && WorkshopKnobs.Enabled.Boot && WorkshopKnobs.DevWatch.V
+                    && _s.WatchThread == null)
+                {
+                    var t = new Thread(WatchLoop)
+                    {
+                        IsBackground = true,
+                        Name = "cx-mod-watch",
+                    };
+                    _s.WatchThread = t;
+                    t.Start();
+                }
+            }
         }
     }
 
@@ -455,12 +471,18 @@ public sealed unsafe class WorkshopService : IExtenderService
             HudToast.Push("Mod Refresh Requested", "Rescanning all mod sources & visual caches", ToastKind.Info);
     }
 
-    private static void StartMetadataFetch(bool includeCached)
+    private static void StartMetadataFetch(bool includeCached, bool isAuto = false)
     {
-        _s.Fetcher.Start(includeCached, _s.Log, static () =>
+        _s.Fetcher.Start(includeCached, _s.Log, (updated, statusMsg) =>
         {
             _s.SnapshotDirty = true;
-            HudToast.Push("Steam Metadata Updated", "Workshop titles & descriptions refreshed", ToastKind.Info);
+            if (updated > 0)
+                HudToast.Push("Steam Metadata Updated", statusMsg, ToastKind.Info);
+            else if (!isAuto)
+                HudToast.Push("Steam Metadata", statusMsg,
+                    statusMsg.Contains("failed", StringComparison.OrdinalIgnoreCase)
+                    || statusMsg.Contains("unavailable", StringComparison.OrdinalIgnoreCase)
+                        ? ToastKind.Warn : ToastKind.Info);
         });
     }
 
@@ -468,8 +490,10 @@ public sealed unsafe class WorkshopService : IExtenderService
     {
         if (_s.SnapshotDirty || _s.CachedSnapshot == null)
         {
+            WorkshopSnapshotData snap = RustHost.WorkshopSnapshot();
+            _s.CachedSnapshot = snap;
+            _s.PendingApply = snap.PendingApply;
             _s.SnapshotDirty = false;
-            _s.CachedSnapshot = RustHost.WorkshopSnapshot();
         }
         return _s.CachedSnapshot;
     }
@@ -485,12 +509,24 @@ public sealed unsafe class WorkshopService : IExtenderService
             DrawContent = Draw,
             OnMouseButton = (down, button, x, y) => OnMouseButton(w, down, button, x, y),
             OnMouseMotion = (x, y) => OnMouseMotion(w, x, y),
-            OnMouseWheel = dy => _s.Win.Open && Visible && _s.Win.MouseWheel(dy),
+            OnMouseWheel = dy =>
+            {
+                lock (_s.UiGate) return _s.Win.Open && Visible && _s.Win.MouseWheel(dy);
+            },
             OnKey = (sdlKey, sdlMods) => OnKey(w, sdlKey, sdlMods),
             OnText = payload => OnText(payload),
-            HitTestOverride = (px, py) => _s.Win.Open && Visible && _s.Win.Contains(px, py),
-            EscArea = () => _s.Win.Open && Visible ? (_s.Win.X, _s.Win.Y, _s.Win.W, _s.Win.H) : null,
-            PopupOpen = () => _s.Win.Open && Visible && (_s.Win.Dragging || _s.Win.ProfileDrop.Open || _s.Win.ConflictDrop.Open || _s.Win.Tip.Alpha > 0f),
+            HitTestOverride = (px, py) =>
+            {
+                lock (_s.UiGate) return _s.Win.Open && Visible && _s.Win.Contains(px, py);
+            },
+            EscArea = () =>
+            {
+                lock (_s.UiGate) return _s.Win.Open && Visible ? (_s.Win.X, _s.Win.Y, _s.Win.W, _s.Win.H) : null;
+            },
+            PopupOpen = () =>
+            {
+                lock (_s.UiGate) return _s.Win.Open && Visible && (_s.Win.Dragging || _s.Win.ProfileDrop.Open || _s.Win.ConflictDrop.Open || _s.Win.Tip.Alpha > 0f);
+            },
         };
         return w;
     }
@@ -502,6 +538,7 @@ public sealed unsafe class WorkshopService : IExtenderService
         OnMouseButton = OnModsIconButton,
         OnMouseMotion = OnModsIconMotion,
         HitTestOverride = static (px, py) => UiHostService.GearVisible && _s.ModsIcon.Contains(px, py),
+        PopupOpen = static () => UiHostService.GearVisible && _s.ModsIconTip.Alpha > 0f,
     };
 
     private static Window NewToastWindow() => new(0, 0, 0, 0)
@@ -509,9 +546,15 @@ public sealed unsafe class WorkshopService : IExtenderService
         Layer = UiLayer.Popup,
         Focusable = false,
         CapturesPointer = true,
-        HitTestOverride = static (px, py) => HudToast.Contains(px, py),
+        HitTestOverride = static (px, py) =>
+        {
+            bool hit = HudToast.Contains(px, py);
+            _s.ToastHit = hit;
+            return hit;
+        },
         OnMouseButton = OnToastButton,
         OnMouseMotion = OnToastMotion,
+        OnMouseWheel = static _ => _s.ToastHit,
         DrawContent = DrawToasts,
     };
 
@@ -547,12 +590,15 @@ public sealed unsafe class WorkshopService : IExtenderService
             }
             return false;
         }
-        if ((button == 1 || button == 3) && HudToast.DismissAt(x, y))
+        if (!HudToast.Contains(x, y))
         {
-            _s.ToastPressedBtn = button;
-            return true;
+            _s.ToastPressedBtn = 0;
+            return false;
         }
-        return false;
+        _s.ToastPressedBtn = button;
+        if (button == 1 || button == 3)
+            HudToast.DismissAt(x, y);
+        return true;
     }
 
     private static bool OnToastMotion(int x, int y)
@@ -596,7 +642,7 @@ public sealed unsafe class WorkshopService : IExtenderService
         _s.ModsIcon.Tick(dt);
 
         _ = _s.IconFace.TryGet(MenuGear.DiscCodepoint, out Glyph disc);
-        bool pending = _s.CachedSnapshot?.PendingApply == true;
+        bool pending = _s.PendingApply;
         string tipText = pending ? "Mod Manager (pending changes)" : "Mod Manager";
 
         VertexBatch b = _s.IconBatch ??= new VertexBatch(_s.IconFace.SolidU, _s.IconFace.SolidV);
@@ -609,9 +655,16 @@ public sealed unsafe class WorkshopService : IExtenderService
     {
         if (!HudToast.HasActive) return;
         if (_s.Log == null || !(NullGl.Active || Gl.Init(_s.Log)) || !TextRig.Ready) return;
-        GlyphAtlas? body = _s.BodyFace ?? TextRig.Atlas;
+        if (_s.ToastEpoch != TextRig.AtlasEpoch)
+        {
+            GlyphAtlas? fallback = TextRig.Atlas;
+            _s.ToastBodyFace = (_s.FacePx > 0f ? TextRig.BakedFace(_s.FacePx) : null) ?? fallback;
+            _s.ToastSmallFace = (_s.SmallPx > 0f ? TextRig.BakedFace(_s.SmallPx) : null) ?? _s.ToastBodyFace;
+            _s.ToastEpoch = TextRig.AtlasEpoch;
+        }
+        GlyphAtlas? body = _s.ToastBodyFace ?? _s.BodyFace ?? TextRig.Atlas;
         if (body == null) return;
-        GlyphAtlas small = _s.SmallFace ?? body;
+        GlyphAtlas small = _s.ToastSmallFace ?? _s.SmallFace ?? body;
         int vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280;
         int vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720;
         VertexBatch b = _s.ToastBatch ??= new VertexBatch(body.SolidU, body.SolidV);
@@ -629,19 +682,24 @@ public sealed unsafe class WorkshopService : IExtenderService
         float vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280f;
         float vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720f;
         RequestFaces(vw, vh);
-        if (!_s.Win.Open)
-            _s.Win.OpenAt(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace);
-        else
-            _s.Win.Relayout();
+        _ = GetSnapshot();
+        lock (_s.UiGate)
+        {
+            _s.WinRelayoutDirty = false;
+            if (!_s.Win.Open)
+                _s.Win.OpenAt(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace);
+            else
+                _s.Win.Relayout();
+            SyncRect(w);
+        }
         UiHost.BringToFront(w);
         if (_s.ToastWin != null) UiHost.BringToFront(_s.ToastWin);
-        SyncRect(w);
         SyncKeyboard(w);
     }
 
     private static void Close()
     {
-        _s.Win.Close();
+        lock (_s.UiGate) _s.Win.Close();
         Window? w = _s.HostWin;
         if (w == null) return;
         w.SuppressChords = false;
@@ -673,67 +731,146 @@ public sealed unsafe class WorkshopService : IExtenderService
 
     private static void SyncKeyboard(Window? w)
     {
-        if (w == null || !_s.Win.Open) return;
+        bool open;
+        lock (_s.UiGate) open = _s.Win.Open;
+        if (w == null || !open) return;
         w.SuppressChords = true;
         if (!w.WantsKeyboard) UiHost.RequestKeyboard(w, true);
     }
 
     private static void Refit()
     {
-        if (!_s.Win.Open) return;
         int vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
-        float vw = vpW > 0 ? vpW : _s.Win.VpW;
-        float vh = vpH > 0 ? vpH : _s.Win.VpH;
-        _s.Win.FitFacePx(vw, vh, Metrics.GameUiScale, out float wantBody, out float wantSmall);
-        bool face = wantBody != _s.FacePx || wantSmall != _s.SmallPx;
-        bool vp = vpW > 0 && (vpW != (int)_s.Win.VpW || vpH != (int)_s.Win.VpH);
-        if (!face && !vp) return;
-        if (face) RequestFaces(vw, vh);
-        _s.Win.Rebase(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace);
-        SyncRect(_s.HostWin);
+        float vw, vh, wantBody, wantSmall;
+        lock (_s.UiGate)
+        {
+            if (!_s.Win.Open) return;
+            vw = vpW > 0 ? vpW : _s.Win.VpW;
+            vh = vpH > 0 ? vpH : _s.Win.VpH;
+            _s.Win.FitFacePx(vw, vh, Metrics.GameUiScale, out wantBody, out wantSmall);
+            bool face = wantBody != _s.FacePx || wantSmall != _s.SmallPx;
+            bool vp = vpW > 0 && (vpW != (int)_s.Win.VpW || vpH != (int)_s.Win.VpH);
+            if (!face && !vp) return;
+        }
+        bool needFace = wantBody != _s.FacePx || wantSmall != _s.SmallPx;
+        if (needFace) RequestFaces(vw, vh);
+        lock (_s.UiGate)
+        {
+            if (!_s.Win.Open) return;
+            _s.Win.Rebase(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace);
+            SyncRect(_s.HostWin);
+        }
     }
 
     private static bool OnMouseButton(Window w, bool down, int button, int x, int y)
     {
-        if (!_s.Win.Open || !Visible) return false;
-        if (button != 1) return _s.Win.Contains(x, y);
-        if (!down) return _s.Win.MouseUp();
+        if (!down && _s.ToastPressedBtn == button) _s.ToastPressedBtn = 0;
+        if (button != 1)
+        {
+            lock (_s.UiGate) return _s.Win.Open && Visible && _s.Win.Contains(x, y);
+        }
+        if (!down)
+        {
+            lock (_s.UiGate) return _s.Win.Open && Visible && _s.Win.MouseUp();
+        }
         Refit();
-        if (!_s.Win.MouseDown(x, y, UiHost.Clicks)) return false;
-        SyncKeyboard(w);
-        if (_s.Win.TextEditing && EngineFn.SdlStartTextInput != null)
-            EngineFn.SdlStartTextInput();
-        if (!_s.Win.Open) Close();
-        else SyncRect(w);
+        bool stillOpen;
+        bool textEditing;
+        lock (_s.UiGate)
+        {
+            if (!_s.Win.Open || !Visible) return false;
+            if (!_s.Win.MouseDown(x, y, UiHost.Clicks)) return false;
+            stillOpen = _s.Win.Open;
+            textEditing = _s.Win.TextEditing;
+            if (stillOpen) SyncRect(w);
+        }
+        if (!stillOpen) Close();
+        else
+        {
+            SyncKeyboard(w);
+            if (textEditing && EngineFn.SdlStartTextInput != null)
+                EngineFn.SdlStartTextInput();
+        }
         return true;
     }
 
     private static bool OnMouseMotion(Window w, int x, int y)
     {
-        if (!_s.Win.Open || !Visible) return false;
-        bool r = _s.Win.MouseMove(x, y);
-        if (_s.Win.Moving) SyncRect(w);
-        return r && _s.Win.Open;
+        lock (_s.UiGate)
+        {
+            if (!_s.Win.Open || !Visible) return false;
+            bool r = _s.Win.MouseMove(x, y);
+            if (_s.Win.Moving) SyncRect(w);
+            return r && _s.Win.Open;
+        }
     }
 
     private static bool OnKey(Window w, uint sdlKey, int sdlMods)
     {
-        if (!_s.Win.Open || !Visible) return false;
-        if (!_s.Win.KeyDown(sdlKey, sdlMods)) Close();
-        else if (_s.Win.TextEditing && EngineFn.SdlStartTextInput != null)
+        bool keepOpen;
+        bool textEditing;
+        lock (_s.UiGate)
+        {
+            if (!_s.Win.Open || !Visible) return false;
+            keepOpen = _s.Win.KeyDown(sdlKey, sdlMods);
+            textEditing = _s.Win.TextEditing;
+        }
+        if (!keepOpen) Close();
+        else if (textEditing && EngineFn.SdlStartTextInput != null)
             EngineFn.SdlStartTextInput();
         return true;
     }
 
     private static void OnText(IntPtr payload)
     {
-        if (!_s.Win.Open || !_s.Win.TextEditing || payload == IntPtr.Zero) return;
+        if (payload == IntPtr.Zero) return;
         string? s = Marshal.PtrToStringUTF8(payload);
-        if (!string.IsNullOrEmpty(s)) _s.Win.TextInput(s);
+        if (string.IsNullOrEmpty(s)) return;
+        lock (_s.UiGate)
+        {
+            if (!_s.Win.Open || !_s.Win.TextEditing) return;
+            _s.Win.TextInput(s);
+        }
     }
 
     private static void PollHotReloadOnMain()
     {
+        if (!_s.AutoFetchStarted && GameGate.AtMainMenu && WorkshopKnobs.Enabled.Boot && WorkshopKnobs.Metadata.V)
+        {
+            _s.AutoFetchStarted = true;
+            StartMetadataFetch(includeCached: false, isAuto: true);
+        }
+
+        if (_s.OpenWanted)
+        {
+            _s.OpenWanted = false;
+            if (Visible) OpenNow();
+        }
+        bool winOpen;
+        lock (_s.UiGate) winOpen = _s.Win.Open;
+        if (winOpen && Visible) Refit();
+
+        if ((_s.EngineTexRefreshAllPending || _s.PendingEngineTex.Count > 0) && !TexStream.InTransition)
+        {
+            if (_s.EngineTexRefreshAllPending && EngineFn.AurTextureRefreshAll != null)
+            {
+                _s.EngineTexRefreshAllPending = false;
+                _s.PendingEngineTex.Clear();
+                EngineFn.AurTextureRefreshAll();
+            }
+            else if (_s.PendingEngineTex.Count > RefreshAllEngineTexThreshold && EngineFn.AurTextureRefreshAll != null)
+            {
+                _s.PendingEngineTex.Clear();
+                EngineFn.AurTextureRefreshAll();
+            }
+            else if (_s.PendingEngineTex.Count > 0)
+            {
+                foreach (string tex in _s.PendingEngineTex)
+                    TexStream.ResetEngineTexture(tex);
+                _s.PendingEngineTex.Clear();
+            }
+        }
+
         (int shdGen, int rebuilt, int kept) = AlloyRenderer.ShaderReloadOutcome();
         if (shdGen != _s.LastShaderReloadGen)
         {
@@ -754,7 +891,11 @@ public sealed unsafe class WorkshopService : IExtenderService
             if (part == null || part.Length == 0) break;
             _s.ReloadBatch.AddRange(part);
         }
-        if (_s.ReloadBatch.Count == 0) return;
+        if (_s.ReloadBatch.Count == 0)
+        {
+            if (_s.SnapshotDirty) { _ = GetSnapshot(); _s.WinRelayoutDirty = true; }
+            return;
+        }
 
         ResLocate.ClearPaths();
         _s.SnapshotDirty = true;
@@ -854,26 +995,37 @@ public sealed unsafe class WorkshopService : IExtenderService
         if (_s.ReloadTex.Count > 0)
             TexRegistry.QueueResetMany(_s.ReloadTex);
 
-        bool needEngineRefreshAll = (fullRefresh || anyArchive || _s.ReloadTex.Count > RefreshAllEngineTexThreshold)
-            && !TexStream.InTransition && EngineFn.AurTextureRefreshAll != null;
-        if (needEngineRefreshAll)
+        bool wantEngineRefreshAll = fullRefresh || anyArchive || _s.ReloadTex.Count > RefreshAllEngineTexThreshold;
+        bool ranEngineRefreshAll = false;
+        if (wantEngineRefreshAll)
         {
-            EngineFn.AurTextureRefreshAll();
+            if (!TexStream.InTransition && EngineFn.AurTextureRefreshAll != null)
+            {
+                _s.EngineTexRefreshAllPending = false;
+                _s.PendingEngineTex.Clear();
+                EngineFn.AurTextureRefreshAll();
+                ranEngineRefreshAll = true;
+            }
+            else
+            {
+                _s.EngineTexRefreshAllPending = true;
+                if (!TexStream.InTransition)
+                {
+                    foreach (string uiTex in NativeChrome.Resrefs)
+                        if (fullRefresh || anyArchive || _s.ReloadTex.Contains(uiTex))
+                            TexStream.ResetEngineTexture(uiTex);
+                }
+            }
         }
         else if (_s.ReloadTex.Count > 0)
         {
-            int engReset = 0;
             foreach (string tex in _s.ReloadTex)
             {
-                if (++engReset > RefreshAllEngineTexThreshold) break;
-                TexStream.ResetEngineTexture(tex);
+                if (!TexStream.ResetEngineTexture(tex))
+                    _s.PendingEngineTex.Add(tex);
             }
-            if (_s.ReloadTex.Count > RefreshAllEngineTexThreshold)
-            {
-                foreach (string uiTex in NativeChrome.Resrefs)
-                    if (_s.ReloadTex.Contains(uiTex))
-                        TexStream.ResetEngineTexture(uiTex);
-            }
+            if (_s.PendingEngineTex.Count > RefreshAllEngineTexThreshold)
+                _s.EngineTexRefreshAllPending = true;
         }
 
         if (_s.ReloadMtr.Count > 0 || _s.ReloadTex.Count > 0 || fullRefresh || anyArchive)
@@ -904,9 +1056,12 @@ public sealed unsafe class WorkshopService : IExtenderService
                 EngineFn.RulesReloadAll(rules);
         }
 
+        _ = GetSnapshot();
+        _s.WinRelayoutDirty = true;
+
         _s.Log?.Info($"WorkshopService: hot-reload dispatched {_s.ReloadBatch.Count} item(s) "
                    + $"(tex={_s.ReloadTex.Count}, mtr={_s.ReloadMtr.Count}, shd={_s.ReloadShd.Count}, "
-                   + $"mdl={_s.ReloadMdl.Count}, swapped={modelsSwapped}, full={fullRefresh}, engAll={needEngineRefreshAll})");
+                   + $"mdl={_s.ReloadMdl.Count}, swapped={modelsSwapped}, full={fullRefresh}, engAll={ranEngineRefreshAll})");
 
         if (WorkshopKnobs.DevReloadToast.V)
         {
@@ -947,41 +1102,46 @@ public sealed unsafe class WorkshopService : IExtenderService
         _s.WasInModule = inModule;
         _s.WasAtMenu = atMenu;
 
-        if (!_s.AutoFetchStarted && atMenu && WorkshopKnobs.Enabled.Boot && WorkshopKnobs.Metadata.V)
-        {
-            _s.AutoFetchStarted = true;
-            StartMetadataFetch(includeCached: false);
-        }
-
-        if (_s.OpenWanted)
-        {
-            _s.OpenWanted = false;
-            if (Visible) OpenNow();
-        }
-        if (!_s.Win.Open) return;
+        bool winOpen;
+        lock (_s.UiGate) winOpen = _s.Win.Open;
+        if (!winOpen) return;
         if (left) { Close(); return; }
         if (!Visible) return;
 
-        Refit();
-        if (_s.Epoch != TextRig.AtlasEpoch)
-        {
-            _s.BodyFace = TextRig.BakedFace(_s.FacePx) ?? TextRig.Atlas;
-            _s.SmallFace = TextRig.BakedFace(_s.SmallPx) ?? _s.BodyFace;
-            _s.Win.Body = _s.BodyFace;
-            _s.Win.Small = _s.SmallFace;
-            _s.Epoch = TextRig.AtlasEpoch;
-            _s.Win.Relayout();
-        }
         if (_s.SnapshotDirty)
-            _s.Win.Relayout();
-        _s.Win.PollAsyncStatus();
+        {
+            _ = GetSnapshot();
+            _s.WinRelayoutDirty = true;
+        }
 
-        GlyphAtlas? atlas = _s.Win.Body;
-        if (atlas == null) return;
-        VertexBatch b = _s.Batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
-        b.Reset(atlas.SolidU, atlas.SolidV);
-        _s.Win.Emit(b);
-        TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+        VertexBatch? b = null;
+        lock (_s.UiGate)
+        {
+            if (!_s.Win.Open) return;
+            if (_s.Epoch != TextRig.AtlasEpoch)
+            {
+                _s.BodyFace = TextRig.BakedFace(_s.FacePx) ?? TextRig.Atlas;
+                _s.SmallFace = TextRig.BakedFace(_s.SmallPx) ?? _s.BodyFace;
+                _s.Win.Body = _s.BodyFace;
+                _s.Win.Small = _s.SmallFace;
+                _s.Epoch = TextRig.AtlasEpoch;
+                _s.WinRelayoutDirty = true;
+            }
+            if (_s.WinRelayoutDirty)
+            {
+                _s.WinRelayoutDirty = false;
+                _s.Win.Relayout();
+            }
+            _s.Win.PollAsyncStatus();
+
+            GlyphAtlas? atlas = _s.Win.Body;
+            if (atlas == null) return;
+            b = _s.Batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
+            b.Reset(atlas.SolidU, atlas.SolidV);
+            _s.Win.Emit(b);
+        }
+        if (b != null)
+            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 
     /// <summary>Off-device self-check covering CXWS v4 snapshots, Steam API helpers, multi-source Mod Manager UI, per-file conflict pins, Dev tab controls, and 0-alloc draw across all 5 views.</summary>
@@ -1429,12 +1589,12 @@ public sealed unsafe class WorkshopService : IExtenderService
             OnResetTierOrder = tier => { resetCount++; resetTier = tier; },
             OnAutoSortTier = _ => autoSortCount++,
             OnSetDevMasterOff = off => devMasterSet = off,
-            OnCreateManifest = uid => manifestCreatedUid = uid,
+            OnCreateManifest = uid => { manifestCreatedUid = uid; return true; },
             OnSelectProfile = name => selectedProfile = name,
             OnExportProfile = () => "CXMODS1;v1",
             OnImportProfile = code => { importedCode = code; return true; },
             OnReadClipboard = () => win.View == WorkshopWindow.ManagerView.DevHotReload ? "/tmp/extra_dev" : "CXMODS1;clip",
-            OnAddLink = (tier, path) => { addedLinkTier = tier; addedLinkPath = path; },
+            OnAddLink = (tier, path) => { addedLinkTier = tier; addedLinkPath = path; return true; },
             OnRemoveLink = uid => removedLinkUid = uid,
             OnSetHotReload = on => hotReloadSet = on,
             OnForceDevReload = () => forceReloadCount++,
@@ -2029,6 +2189,134 @@ public sealed unsafe class WorkshopService : IExtenderService
         check.Expect(win.MouseDown(win.X + 5f, win.Y + win.H + 30f) && !win.Open, "click-off closes modal");
         win.MouseUp();
 
+        // Regression checks for Metadata default, 0-updated HTTP 200, narrow/3x HudToast, hovered MenuModsIcon 0-alloc,
+        // Settings padded-path 0-alloc & disabled row rejection, +Sep header gap swallow, Inspector negative-rel guard, and runes.
+        check.Expect(!WorkshopKnobs.Metadata.Default, "workshop.metadata defaults to false");
+
+        WorkshopSteamApi.FetchBatches(
+            new ulong[] { 1001 },
+            static _ => "{}"u8.ToArray(),
+            static _ => 0,
+            log,
+            out string zeroMsg);
+        WorkshopSteamApi.FetchBatches(
+            new ulong[] { 1001 },
+            static _ => null,
+            static _ => 0,
+            log,
+            out string failMsg);
+        check.Expect(zeroMsg == "No Workshop metadata returned by Steam",
+            $"0-updated HTTP 200 is not reported as network failure ({zeroMsg})");
+        check.Expect(failMsg == "Steam Web API request failed or offline",
+            $"null HTTP response reports offline/failure ({failMsg})");
+
+        Func<long> savedToastClock = HudToast.Clock;
+        long narrowToastTick = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            HudToast.Clock = () => narrowToastTick;
+            HudToast.Clear();
+            HudToast.Push("Narrow Toast", "Testing narrow 640x720 at 3x scale", ToastKind.Info);
+            narrowToastTick += System.Diagnostics.Stopwatch.Frequency / 2;
+            vb.Reset(body.SolidU, body.SolidV);
+            HudToast.Emit(vb, body, small, 640f, 720f, 3f);
+            check.Expect(vb.VertexCount > 0, "HudToast.Emit succeeds without throwing at 640x720 3x");
+        }
+        finally
+        {
+            HudToast.Clock = savedToastClock;
+            HudToast.Clear();
+        }
+
+        var hoveredIcon = new MenuModsIcon { Hovered = true };
+        var iconGlyph = new Glyph { W = 24, H = 24, U0 = 0f, V0 = 0f, U1 = 1f, V1 = 1f };
+        hoveredIcon.PlaceBeside(100f, 40f, 24f, 24f, 1f, iconGlyph);
+        var hoveredTip = new Tooltip();
+        for (int i = 0; i < 3; i++)
+        {
+            hoveredIcon.Tick(0.05f);
+            vb.Reset(body.SolidU, body.SolidV);
+            hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip);
+        }
+        long iconBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            vb.Reset(body.SolidU, body.SolidV);
+            hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip);
+        }
+        long iconAllocDelta = GC.GetAllocatedBytesForCurrentThread() - iconBeforeAlloc;
+        check.Expect(iconAllocDelta == 0, $"100 hovered MenuModsIcon.Emit frames allocate nothing ({iconAllocDelta} bytes)");
+
+        bool origWsEnabled = WorkshopKnobs.UiEnabled();
+        bool origWsRec = WorkshopKnobs.Recursive.V;
+        try
+        {
+            win.OpenAt(1280, 800, 18f, body, small);
+            win.MouseUp();
+            check.Expect(win.Open && !win.Dragging, "OpenAt opens cleanly");
+            win.SetView(WorkshopWindow.ManagerView.Settings);
+            win.FullCol.Offset = win.FullCol.MaxOffset;
+            win.SettingsPathInputRect(out float spix0, out float spix1, out float spiy0, out float spiy1);
+            check.Expect(spiy0 >= win.FullCol.Y && spiy1 <= win.FullCol.Y + win.FullCol.H,
+                "Settings PathEditor input is inside FullCol after scrolling to bottom");
+            win.MouseDown((spix0 + spix1) * 0.5f, (spiy0 + spiy1) * 0.5f); win.MouseUp();
+            check.Expect(win.Open && win.TextEditing, "clicking Settings PathEditor focuses text input without closing");
+            win.TextInput("  /tmp/steam  ");
+            vb.Reset(body.SolidU, body.SolidV);
+            win.Emit(vb);
+            check.Expect(vb.VertexCount > 0, "Settings tab Emit produces vertices");
+            long padBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                vb.Reset(body.SolidU, body.SolidV);
+                win.Emit(vb);
+            }
+            long padAllocDelta = GC.GetAllocatedBytesForCurrentThread() - padBeforeAlloc;
+            check.Expect(padAllocDelta == 0, $"Settings tab with padded path allocates nothing ({padAllocDelta} bytes)");
+
+            WorkshopKnobs.Recursive.Set(true);
+            WorkshopKnobs.Enabled.Set(false);
+            win.Relayout();
+            win.FullCol.Offset = 0f;
+            win.SettingsRowToggleRect(2, out float r2x0, out float r2x1, out float r2y0, out float r2y1);
+            check.Expect(win.Open && r2y0 >= win.FullCol.Y && r2y1 <= win.FullCol.Y + win.FullCol.H,
+                "Settings row 2 toggle is inside FullCol when scrolled to top");
+            win.MouseDown((r2x0 + r2x1) * 0.5f, (r2y0 + r2y1) * 0.5f); win.MouseUp();
+            check.Expect(win.Open && WorkshopKnobs.Recursive.V, "clicking gated setting row while manager off is rejected");
+        }
+        finally
+        {
+            WorkshopKnobs.Recursive.Set(origWsRec);
+            WorkshopKnobs.Enabled.Set(origWsEnabled);
+        }
+
+        win.SetView(WorkshopWindow.ManagerView.ModManager);
+        win.Relayout();
+        int prevSetAllCalls = setAllCalls;
+        win.PaneAddSepRect(out float asx2, out float asx3, out float asy2, out float asy3);
+        win.MouseDown((asx2 + asx3) * 0.5f, (asy2 + asy3) * 0.5f); win.MouseUp();
+        check.Expect(win.CreatingSeparator, "+ Sep enters separator creation before gap-click check");
+        win.SepCreateInputRect(out _, out float scix1, out float sciy0, out float sciy1);
+        win.MouseDown(scix1 + 2f, (sciy0 + sciy1) * 0.5f); win.MouseUp();
+        check.Expect(!win.CreatingSeparator && setAllCalls == prevSetAllCalls,
+            "clicking gap in Active pane header dismisses + Sep without re-opening or Disable All");
+
+        win.InspectorCol.Offset = win.InspectorCol.MaxOffset;
+        float negOvY = win.InspectorOverlapRowTopScreenY(0) - 4f;
+        check.Expect(win.SelectedUid == "ws:1001" && negOvY >= win.InspectorCol.Y && negOvY < win.InspectorCol.Y + win.InspectorCol.H,
+            "Inspector negative-rel gap above Overlaps[0] is within column bounds");
+        win.MouseDown(win.InspectorCol.X + 20f, negOvY); win.MouseUp();
+        check.Expect(win.SelectedUid == "ws:1001" && !win.ConflictDrop.Open,
+            "clicking negative-rel gap above Inspector Overlaps[0] does not hit row 0");
+
+        check.Expect(WorkshopWindow.TrimLastRune("a\U0001F600") == "a" && WorkshopWindow.TrimLastRune("\U0001F600") == "",
+            "TrimLastRune removes full surrogate pair cleanly");
+        string sanitizedFit = WorkshopWindow.SanitizeSingleLinePaste("  /tmp/\r\nfoo\t\U0001F600  ", 10);
+        string sanitizedClip = WorkshopWindow.SanitizeSingleLinePaste("  /tmp/\r\nfoo\t\U0001F600  ", 9);
+        check.Expect(sanitizedFit == "/tmp/foo\U0001F600" && sanitizedClip == "/tmp/foo",
+            $"SanitizeSingleLinePaste strips control chars and preserves surrogate pairs (fit='{sanitizedFit}', clip='{sanitizedClip}')");
+        win.Close();
+
         // Single-placement detached tile hot-reload preserves live tile without TileBuild.Forget dropping it.
         TileBuild.Attach(log);
         DrawRecipe.Attach();
@@ -2059,7 +2347,18 @@ public sealed unsafe class WorkshopService : IExtenderService
                 $"TileBuild.HotReloadModel swaps single detached tile in-place without destroying it (swapped={swapped}, live={SceneDb.Tiles.LiveAt(t)}, placements={TileBuild.Placements})");
             DbId obj = SceneDb.TileObj[t];
             int firstP = SceneDb.Objects.Valid(obj) ? SceneDb.ObjPartFirst[obj.Index] : -1;
-            check.Expect(firstP >= 0 && MathF.Abs(SceneDb.PartFade[firstP] - 0.65f) < 1e-4f && MathF.Abs(SceneDb.PartReveal[firstP] - 0.4f) < 1e-4f,
+            int partCount = SceneDb.Objects.Valid(obj) ? SceneDb.ObjPartCount[obj.Index] : 0;
+            int fadeParts = 0;
+            bool allPartsOk = firstP >= 0 && partCount > 0;
+            for (int pk = firstP; pk < firstP + partCount; pk++)
+            {
+                bool isFade = SceneDb.PartMtl[pk].TileFade == 1;
+                if (isFade) fadeParts++;
+                float expectedFade = isFade ? 0.65f : 1f;
+                if (MathF.Abs(SceneDb.PartFade[pk] - expectedFade) >= 1e-4f || MathF.Abs(SceneDb.PartReveal[pk] - 0.4f) >= 1e-4f)
+                    allPartsOk = false;
+            }
+            check.Expect(fadeParts >= 1 && allPartsOk,
                 "TileBuild.HotReloadModel preserves tile fade and fog reveal on rebuilt parts");
         }
         finally
@@ -2112,6 +2411,7 @@ public sealed unsafe class WorkshopService : IExtenderService
             Normals = new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
             Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
             Textures = new[] { "cx_sc_tile_tex", "", "", "" },
+            TileFade = 1,
             BMin = new Vector3(-5f, -5f, zOffset),
             BMax = new Vector3(5f, 5f, zOffset),
             Average = new Vector3(0f, 0f, zOffset),

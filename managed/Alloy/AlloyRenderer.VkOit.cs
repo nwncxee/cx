@@ -60,9 +60,11 @@ public sealed unsafe partial class AlloyRenderer
                 o.Blended = VkOitPipe(vk, o.Resolve, true);
                 o.Plain = VkOitPipe(vk, o.Resolve, false);
             }
-            if (o.Blended.IsNull || o.Plain.IsNull)
+            if (o.Resolve == null || o.Blended.IsNull || o.Plain.IsNull)
             {
-                o.Resolve = null;
+                vk.Destroy(o.Blended); o.Blended = default;
+                vk.Destroy(o.Plain); o.Plain = default;
+                o.Resolve?.Destroy(vk); o.Resolve = null;
                 log.Always("AlloyRenderer: the Vulkan OIT resolve was REFUSED (logged above) -- the blended class draws in "
                          + "its route's order on Vulkan this session, which is not back to front");
             }

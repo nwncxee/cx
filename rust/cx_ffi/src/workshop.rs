@@ -5,7 +5,7 @@ use cx_host::frame::FrameHost;
 use cx_host::hooks::HookManager;
 use cx_host::services::workshop::{
     ReloadCallbackFn, WorkshopRustService, activate_mod_at, activate_mod_uid_at_slot,
-    add_separator, auto_sort_tier, clear_all_file_pins_host, clear_file_pin_host, configure,
+    add_separator, auto_sort_tier, clear_all_file_pins_host, clear_file_pin_host,
     configure_ext, create_manifest_uid, encode_snapshot, force_dev_reload,
     ingest_steam_details_json, link_add, link_remove, missing_meta_ids, move_mod, move_mod_to,
     move_mod_uid_delta, poll_dev_watch, profile_create, profile_delete, profile_export_code,
@@ -56,16 +56,20 @@ pub unsafe extern "C" fn cxrs_workshop_init(
     unsafe { init_rust_service(&mut svc, hooks, frames) }
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_workshop_configure(
-    enabled_boot: u8,
-    priority_mode: u8,
-    recursive: u8,
-    custom_path_ptr: *const u8,
-    custom_path_len: usize,
-) {
-    let custom_path = unsafe { read_utf8(custom_path_ptr, custom_path_len) };
-    configure(enabled_boot != 0, priority_mode, recursive != 0, custom_path);
+unsafe fn write_utf8_cstr(text: &str, out_buf: *mut u8, cap: usize) -> usize {
+    if out_buf.is_null() || cap == 0 {
+        return 0;
+    }
+    let max_copy = cap - 1;
+    let mut take = text.len().min(max_copy);
+    while take > 0 && !text.is_char_boundary(take) {
+        take -= 1;
+    }
+    if take > 0 {
+        unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), out_buf, take) };
+    }
+    unsafe { *out_buf.add(take) = 0 };
+    take
 }
 
 #[unsafe(no_mangle)]
@@ -196,8 +200,12 @@ pub unsafe extern "C" fn cxrs_workshop_auto_sort_tier(
     cap: usize,
 ) -> usize {
     let (changed, note) = auto_sort_tier(tier);
-    if !note.is_empty() {
-        unsafe { write_out_slice(note.as_bytes(), out_note, cap) };
+    if note.is_empty() {
+        if !out_note.is_null() && cap > 0 {
+            unsafe { *out_note = 0 };
+        }
+    } else {
+        unsafe { write_utf8_cstr(&note, out_note, cap) };
     }
     usize::from(changed)
 }
@@ -250,9 +258,9 @@ pub unsafe extern "C" fn cxrs_workshop_import_profile(
 ) -> usize {
     let raw = unsafe { read_utf8(code_ptr, code_len) };
     match profile_import_code(raw) {
-        Ok(name) => unsafe { write_out_slice(name.as_bytes(), out_msg, cap) },
+        Ok(name) => unsafe { write_utf8_cstr(&name, out_msg, cap) },
         Err(err) => {
-            unsafe { write_out_slice(err.as_bytes(), out_msg, cap) };
+            unsafe { write_utf8_cstr(&err, out_msg, cap) };
             0
         }
     }
@@ -281,6 +289,9 @@ pub extern "C" fn cxrs_workshop_poll_dev_watch() -> u8 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_workshop_take_hot_reload(out_buf: *mut u8, cap: usize) -> usize {
+    if out_buf.is_null() || cap < 2 {
+        return 0;
+    }
     let encoded = take_hot_reload_batch_encoded(cap);
     if encoded.is_empty() {
         return 0;

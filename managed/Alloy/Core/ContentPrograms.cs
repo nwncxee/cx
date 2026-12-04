@@ -248,7 +248,7 @@ internal static unsafe class ContentPrograms
 
     /// <summary>May this pair move its vertices -- a vertex half not known to be stock? Asked when a record's cull sphere
     /// is written, which may be before the pair builds: such a part is never frustum-culled, as a posed skin is not.</summary>
-    internal static bool MayMove(int feat) => Of(feat) is { VsStock: false };
+    internal static bool MayMove(int feat) => Of(feat) is { Failed: false, VsStock: false };
 
     /// <summary>May this pair's fragment half alter coverage or alpha -- either not yet settled, or running
     /// with <see cref="Stage.Cuts"/> or <see cref="Stage.SetsAlpha"/>? Used by <see cref="AlloyRenderer.DbDecal"/>
@@ -275,7 +275,7 @@ internal static unsafe class ContentPrograms
     internal static bool OwnDepth(int feat) => Of(feat) is { P.Fwd: not 0 } s && (s.Cuts || s.Moves);
 
     /// <summary>Does the pair read the engine's PLT scheme feed? Its records then carry the wearer's palette rows.</summary>
-    internal static bool ReadsPlt(int feat) => Of(feat) is { ReadsPlt: true };
+    internal static bool ReadsPlt(int feat) => Of(feat) is { FactsRead: true, ReadsPlt: true };
 
     /// <summary>Does the pair's fragment half switch keyholing off? Its parts then never dissolve, as in the engine.</summary>
     internal static bool NoKeyhole(int feat) => Of(feat) is { P.Fwd: not 0, NoKeyhole: true };
@@ -468,7 +468,12 @@ internal static unsafe class ContentPrograms
     private static void Drop(Stage s)
     {
         s.P = new ProgramSet();
-        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.SetsAlpha = false; s.Wanted = false; s.FactsRead = false;
+        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.Wanted = false; s.FactsRead = false;
+        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
+        s.VsSrc = null; s.FsSrc = null;
+        s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
+        s.FsStock = false;
+        s.HostVs = ""; s.HostFs = "";
         s.NatVs = -1; s.NatFs = -1;
         NoteSettled();
     }
@@ -499,18 +504,11 @@ internal static unsafe class ContentPrograms
     internal const string RegionStub = "bool CxHostSurface(int feat) { return false; }\n";
     internal const string VsStub = "bool CxHostVertex(CxDraw d, int id, int bb) { return false; }\n";
 
-    /// <summary>A module change: every content program goes, and a pair that failed against the old module may build
-    /// against the new one. Ids stay -- the recipes holding them outlive the edge.</summary>
-    internal static void DropSpliced()
+    /// <summary>Drop cached stock-0 entries synchronously on shader reload so subsequent <see cref="Register"/>
+    /// calls see newly customized <c>.shd</c> pairs immediately.</summary>
+    internal static void ClearStockZeroNames()
     {
         RegistryState r = _reg;
-        int count = System.Threading.Volatile.Read(ref r.Count);
-        Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
-        for (int i = 0; i < count && i < byId.Length; i++)
-        {
-            if (byId[i] is not { } s) continue;
-            Drop(s);
-        }
         lock (_lock)
         {
             r.StockPairs = 0;
@@ -523,6 +521,26 @@ internal static unsafe class ContentPrograms
                     r.ByName.Remove(k);
             }
         }
+    }
+
+    /// <summary>A module change: every content program goes, and a pair that failed against the old module may build
+    /// against the new one. Ids stay -- the recipes holding them outlive the edge.</summary>
+    internal static void DropSpliced()
+    {
+        RegistryState r = _reg;
+        lock (_lock)
+        {
+            int count = r.Count;
+            Stage?[] byId = r.ById;
+            for (int i = 0; i < count && i < byId.Length; i++)
+            {
+                if (byId[i] is not { } s) continue;
+                bool keepWanted = s.Wanted || s.P.Fwd != 0 || s.Failed;
+                Drop(s);
+                if (keepWanted) s.Wanted = true;
+            }
+        }
+        ClearStockZeroNames();
         ContentStage.Forget();
     }
 

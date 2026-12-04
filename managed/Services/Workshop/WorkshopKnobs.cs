@@ -88,7 +88,7 @@ internal static class WorkshopKnobs
         Metadata = G.Toggle(
             "metadata",
             "Fetch Steam Workshop names",
-            true,
+            false,
             Tier.Advanced,
             Effect.Live,
             help: "Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg.");

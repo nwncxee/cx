@@ -88,8 +88,17 @@ public sealed unsafe partial class AlloyRenderer
 
     internal static void RequestShaderReload()
     {
+        ContentPrograms.ClearStockZeroNames();
         Programs.State.ShaderReloadWanted = true;
         GuiPassVk.RequestReload();
+    }
+
+    internal static void NotifyGuiShaderReload(int rebuilt, int kept)
+    {
+        if (!Programs.State.ShaderReloadWanted) return;
+        _vkShaderReload.Rebuilt = rebuilt;
+        _vkShaderReload.Kept = kept;
+        System.Threading.Interlocked.Increment(ref _vkShaderReload.Generation);
     }
 
     private static void VkProgFree(VkBackend vk, VkProg? p)
@@ -107,7 +116,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         Programs.DropSpliced();
         Programs.State.ShaderReloadWanted = false;
-        GuiPassVk.DropContentPrograms(vk, log);
+        ContentPrograms.EnsureWanted();
+        GuiPassVk.DropContentPrograms(vk, log, fromWorldReload: true);
         VkDropSkyHosted(vk);
         VkDefDropPrograms(vk);
         VkClusterDropPrograms(vk);
@@ -132,14 +142,27 @@ public sealed unsafe partial class AlloyRenderer
         VkCoverDropPrograms(vk);
         VkLmDropPrograms(vk);
         VkIdDropPrograms(vk);
-        CasterPass.VkDropPrograms(vk);
+        CasterPass.VkDropPrograms(vk, log);
         CasterPass.ShadowInvalidate();
+        CasterPass.SkyMapLost();
+        EnvProbe.Revoke();
+        Weather.CoverLostVk();
+        Weather.MapLostVk();
+        Weather.ShelterLostVk();
+        Weather.NoiseLostVk();
+        TriggerHighlight.DropPrograms(vk);
         SsaoPassVk.DropPrograms(vk);
         SmaaStage.VkDropPrograms(vk);
         PostChainVk.DropPrograms(vk);
         PostStack.DropAllPrograms(vk);
         VkColourState s = _vkc;
-        if (s.Dev != vk) return;
+        if (s.Dev != vk)
+        {
+            _vkShaderReload.Rebuilt = 0;
+            _vkShaderReload.Kept = 0;
+            System.Threading.Interlocked.Increment(ref _vkShaderReload.Generation);
+            return;
+        }
 
         int rebuilt = 0, kept = 0;
         foreach (VkPrograms.Id id in VkPrograms.All)
@@ -159,7 +182,6 @@ public sealed unsafe partial class AlloyRenderer
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
-        ShaderStages.DumpToLog();
         _vkShaderReload.Rebuilt = rebuilt;
         _vkShaderReload.Kept = kept;
         System.Threading.Interlocked.Increment(ref _vkShaderReload.Generation);

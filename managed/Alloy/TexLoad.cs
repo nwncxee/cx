@@ -205,6 +205,14 @@ internal static unsafe partial class TexLoad
         return -1;
     }
 
+    /// <summary>Priority rank of a container kind (<c>CExoKeyTable.Kind</c>); smaller wins.</summary>
+    internal static int KindRank(int kind)
+    {
+        for (int i = 0; i < KindOrder.Length; i++)
+            if (KindOrder[i] == kind) return i;
+        return int.MaxValue;
+    }
+
     /// <summary>[diag] What each format probe found: the container kind per restype, 0 for absent.</summary>
     private static string Race(byte* name)
     {

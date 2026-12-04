@@ -50,8 +50,15 @@ internal static unsafe partial class OwnedTextures
     /// <summary>Where <paramref name="name"/> resolves now.</summary>
     private static TexSource SourceOf(byte* name)
     {
-        ushort rt = TexLoad.Winner(name, out _, out IntPtr entry);
-        if (rt == 0 && ResLocate.Find(name, PngResType, out _, out entry)) rt = PngResType;
+        ushort rt = TexLoad.Winner(name, out IntPtr winTable, out IntPtr entry);
+        if (ResLocate.Find(name, PngResType, out IntPtr pngTable, out IntPtr pngEntry))
+        {
+            if (rt == 0 || TexLoad.KindRank(new CExoKeyTable(pngTable).Kind) < TexLoad.KindRank(new CExoKeyTable(winTable).Kind))
+            {
+                rt = PngResType;
+                entry = pngEntry;
+            }
+        }
         if (rt == 0) return default;
         Span<uint> id = new CKeyTableEntry(entry).ResId;
         return new TexSource(rt, id[0], id[1], id[2], id[3]);
@@ -83,9 +90,9 @@ internal static unsafe partial class OwnedTextures
     /// <summary>Forget all warm cache metadata (full refresh or archive mount edge).</summary>
     internal static void InvalidateWarmAll() => _meta.Clear();
     private static readonly Dictionary<ulong, TexMeta> _meta = new();
-    /// <summary>Content keys with a transcode queued or in flight: not warm-eligible (the pipeline is about
-    /// to retire the name the engine would be handed).</summary>
-    private static readonly HashSet<ulong> _inFlight = new();
+    /// <summary>Content keys with a transcode queued or in flight (refcounted across overlapping reloads):
+    /// not warm-eligible until all in-flight jobs complete.</summary>
+    private static readonly Dictionary<ulong, int> _inFlight = new();
     private static AurTextureBuildAndStoreTextureFn _origBuildAndStoreTexture;
     private static OperatorNewArrayFn _znam;
     private const int PltMarker = 4;
@@ -143,7 +150,7 @@ internal static unsafe partial class OwnedTextures
         for (int c = 0; c < cells; c++)
         {
             ulong k = (k0 & ~CellMask) | (uint)c;
-            if (_inFlight.Contains(k) || !_res.TryGetValue(k, out Entry e)) { _cacheMisses++; return false; }
+            if (_inFlight.ContainsKey(k) || !_res.TryGetValue(k, out Entry e)) { _cacheMisses++; return false; }
             if (big != null) big[c] = e.Owned; else names[c] = e.Owned;
         }
         IntPtr arrPtr = _znam((nuint)cells * 4);

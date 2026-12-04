@@ -1,5 +1,6 @@
 //! Native engine C++/CRT data structure bridges (mirrors `managed/Framework/Native.cs`).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 
@@ -154,9 +155,9 @@ pub fn engine_bytes(utf8: &[u8]) -> Vec<u8> {
     let mut nul = Vec::with_capacity(utf8.len() + 1);
     nul.extend_from_slice(utf8);
     nul.push(0);
-    let mut s = [0u8; 32];
-    unsafe { from_utf8(s.as_mut_ptr(), nul.as_mut_ptr(), 0) };
-    let parts = unsafe { std_string_parts(s.as_ptr(), cfg!(target_os = "windows")) };
+    let mut s = AlignedStdString([0u8; 32]);
+    unsafe { from_utf8(s.0.as_mut_ptr(), nul.as_mut_ptr(), 0) };
+    let parts = unsafe { std_string_parts(s.0.as_ptr(), cfg!(target_os = "windows")) };
     let out = if !parts.buf.is_null() && parts.len > 0 {
         unsafe { core::slice::from_raw_parts(parts.buf, parts.len as usize) }.to_vec()
     } else {
@@ -166,6 +167,38 @@ pub fn engine_bytes(utf8: &[u8]) -> Vec<u8> {
         unsafe { op_delete(parts.heap as usize as isize) };
     }
     out
+}
+
+/// Decode engine codepage bytes to UTF-8 via `Encoding::SingleCharToUTF8` (or UTF-8 when valid on POSIX).
+pub fn decode_engine_bytes_to_utf8(raw: &[u8]) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.is_ascii() {
+        return String::from(core::str::from_utf8(raw).unwrap_or(""));
+    }
+    if !cfg!(target_os = "windows")
+        && let Ok(utf8) = core::str::from_utf8(raw)
+    {
+        return String::from(utf8);
+    }
+    if let Some(to_cp) = crate::engine_gen::fns::encoding_single_char_to_utf8() {
+        let mut out = String::with_capacity(raw.len() * 2);
+        for &b in raw {
+            if b < 0x80 {
+                out.push(b as char);
+            } else {
+                let cp = unsafe { to_cp(b, 0) } as u32;
+                out.push(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER));
+            }
+        }
+        return out;
+    }
+    if let Ok(utf8) = core::str::from_utf8(raw) {
+        String::from(utf8)
+    } else {
+        raw.iter().map(|&b| b as char).collect()
+    }
 }
 
 /// Destroy an engine-allocated `CExoString` and zero its 16-byte shell.
@@ -184,6 +217,12 @@ pub unsafe fn destroy_exo_string(exo: *mut c_void) {
 
 /// Scratch allocation size for one heap-allocated `CExoString` shell (`sizeof == 16` + 16 bytes slack).
 pub const EXO_SCRATCH: usize = 32;
+
+#[repr(C, align(8))]
+struct AlignedStdString([u8; 32]);
+
+#[repr(C, align(8))]
+struct AlignedExoScratch([u8; EXO_SCRATCH]);
 
 /// Initialize a pre-allocated 16-byte `CExoString` shell from raw engine bytes without codepage transcoding.
 ///
@@ -208,7 +247,8 @@ pub unsafe fn init_exo_raw_bytes(exo: *mut c_void, raw: &[u8]) {
 /// Build a heap-allocated `CExoString` shell initialized from raw bytes without codepage transcoding.
 /// Caller owns the returned pointer and must release it with [`free_exo_string`] or [`free_exo_string_shell_only`].
 pub fn new_exo_raw_string(raw: &[u8]) -> *mut c_void {
-    let exo = alloc::boxed::Box::into_raw(alloc::boxed::Box::new([0u8; EXO_SCRATCH])).cast::<c_void>();
+    let exo = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(AlignedExoScratch([0u8; EXO_SCRATCH])))
+        .cast::<c_void>();
     unsafe { init_exo_raw_bytes(exo, raw) };
     exo
 }
@@ -231,7 +271,7 @@ pub unsafe fn free_exo_string(exo: *mut c_void) {
     if let Some(dtor) = crate::engine_gen::fns::exo_string_dtor() {
         unsafe { dtor(exo as usize as isize) };
     }
-    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<[u8; EXO_SCRATCH]>()) });
+    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<AlignedExoScratch>()) });
 }
 
 /// Free only the [`new_exo_string`] shell allocation without running `ExoStringDtor`.
@@ -244,7 +284,7 @@ pub unsafe fn free_exo_string_shell_only(exo: *mut c_void) {
     if exo.is_null() {
         return;
     }
-    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<[u8; EXO_SCRATCH]>()) });
+    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<AlignedExoScratch>()) });
 }
 
 /// RAII handle around a [`new_exo_string`] allocation.

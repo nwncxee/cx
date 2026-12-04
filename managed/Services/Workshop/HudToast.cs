@@ -171,13 +171,13 @@ internal static class HudToast
 
     internal static bool HoverAt(float mx, float my)
     {
-        if (!_s.HasActive)
-        {
-            _s.HoverId = 0;
-            return false;
-        }
         lock (_s.Gate)
         {
+            if (!_s.HasActive)
+            {
+                _s.HoverId = 0;
+                return false;
+            }
             int hit = HitIndexLocked(mx, my);
             long id = hit >= 0 ? _s.Hits[hit].Id : 0;
             _s.HoverId = id;
@@ -258,7 +258,9 @@ internal static class HudToast
         long freq = Stopwatch.Frequency;
         float em = body.LineHeight > 0f ? body.LineHeight : 18f * sc;
         float margin = MathF.Round(18f * sc);
-        float cardW = MathF.Round(Math.Clamp(vpW * 0.28f, 260f * sc, MathF.Min(420f * sc, vpW * 0.36f)));
+        float maxW = MathF.Max(1f, MathF.Min(420f * sc, MathF.Min(vpW * 0.36f, vpW - 2f * margin)));
+        float minW = MathF.Min(260f * sc, maxW);
+        float cardW = MathF.Round(Math.Clamp(vpW * 0.28f, minW, maxW));
         float padX = 0.65f * em;
         float padY = 0.48f * em;
         float gap = 0.55f * em;

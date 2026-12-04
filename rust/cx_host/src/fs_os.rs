@@ -31,6 +31,11 @@ pub fn file_mtime_ns(path: &str) -> Option<i64> {
 }
 
 #[inline]
+pub fn file_stat(path: &str) -> Option<(i64, u64)> {
+    imp::file_stat(path)
+}
+
+#[inline]
 pub fn create_dir_all(path: &str) -> bool {
     imp::create_dir_all(path)
 }
@@ -153,6 +158,10 @@ mod imp {
         None
     }
 
+    pub fn file_stat(_path: &str) -> Option<(i64, u64)> {
+        None
+    }
+
     pub fn create_dir_all(_path: &str) -> bool {
         false
     }
@@ -196,11 +205,17 @@ mod imp {
 
 #[cfg(all(target_os = "linux", not(miri)))]
 mod imp {
+    #[cfg(not(target_arch = "x86_64"))]
+    compile_error!("fs_os Linux ABI struct layouts require x86_64");
+
     use super::*;
     use alloc::collections::{BTreeMap, BTreeSet};
     use alloc::format;
     use alloc::vec;
     use core::ffi::c_void;
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
     const O_RDONLY: i32 = 0;
     const O_WRONLY: i32 = 1;
@@ -208,6 +223,8 @@ mod imp {
     const O_TRUNC: i32 = 0o1000;
     const EINTR: i32 = 4;
     const EEXIST: i32 = 17;
+    const EINVAL: i32 = 22;
+    const EROFS: i32 = 30;
     const SEEK_SET: i32 = 0;
 
     const IN_NONBLOCK: i32 = 0x800;
@@ -309,7 +326,9 @@ mod imp {
         fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
         fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
         fn write(fd: i32, buf: *const u8, count: usize) -> isize;
+        fn fsync(fd: i32) -> i32;
         fn close(fd: i32) -> i32;
+        fn getpid() -> i32;
         fn rename(old: *const u8, new: *const u8) -> i32;
         fn unlink(path: *const u8) -> i32;
         fn mkdir(path: *const u8, mode: u32) -> i32;
@@ -404,8 +423,15 @@ mod imp {
         Some(out)
     }
 
+    pub fn file_stat(path: &str) -> Option<(i64, u64)> {
+        linux_stat(path).map(|st| {
+            let is_dir = (st.st_mode() & S_IFMT) == S_IFDIR;
+            (st.st_mtime_ns(), if is_dir { 0 } else { st.st_size() })
+        })
+    }
+
     pub fn file_mtime_ns(path: &str) -> Option<i64> {
-        linux_stat(path).map(|st| st.st_mtime_ns())
+        file_stat(path).map(|(m, _)| m)
     }
 
     pub fn create_dir_all(path: &str) -> bool {
@@ -431,7 +457,9 @@ mod imp {
     }
 
     pub fn write_file_atomic(path: &str, data: &[u8]) -> bool {
-        let tmp = format!("{path}.tmp");
+        let pid = unsafe { getpid() };
+        let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = format!("{path}.tmp.{pid}.{seq}");
         let Some(fd) = with_cstr(&tmp, |p| unsafe { open(p, O_WRONLY | O_CREAT | O_TRUNC, 0o644) })
         else {
             return false;
@@ -457,6 +485,12 @@ mod imp {
                     break;
                 }
                 off += r as usize;
+            }
+            if ok && unsafe { fsync(fd) } < 0 {
+                let e = unsafe { *__errno_location() };
+                if e != EINVAL && e != EROFS {
+                    ok = false;
+                }
             }
         }
         if !ok {
@@ -502,17 +536,8 @@ mod imp {
             let full = cx_core::workshop::join_path(path, name, false);
             let is_symlink = d_type == DT_LNK;
             let Some(st) = linux_stat(&full) else {
-                // Skip broken symlinks or un-stat-able entries rather than handing dead paths to NWN.
-                if d_type == DT_UNKNOWN || is_symlink {
-                    continue;
-                }
-                out.push(DirEntry {
-                    name: String::from(name),
-                    is_dir: d_type == 4,
-                    is_symlink,
-                    size: 0,
-                    mtime_ns: 0,
-                });
+                // Skip broken symlinks or un-stat-able entries rather than pushing phantom zeroes.
+                let _ = d_type == DT_UNKNOWN;
                 continue;
             };
             let is_dir = (st.st_mode() & S_IFMT) == S_IFDIR;
@@ -595,6 +620,7 @@ mod imp {
         max_depth: u8,
         wd_to_info: BTreeMap<i32, WatchEntry>,
         canon_to_wd: BTreeMap<String, i32>,
+        watched_canons: BTreeSet<String>,
     }
 
     impl Drop for DirWatcherImp {
@@ -658,6 +684,7 @@ mod imp {
                 max_depth: 16,
                 wd_to_info: BTreeMap::new(),
                 canon_to_wd: BTreeMap::new(),
+                watched_canons: BTreeSet::new(),
             })
         }
 
@@ -736,6 +763,7 @@ mod imp {
                 }
                 unsafe { inotify_rm_watch(self.fd, wd) };
             }
+            self.watched_canons = seen;
         }
 
         pub fn wait_events(&mut self, timeout_ms: i32, out: &mut Vec<WatchEvent>) -> bool {
@@ -801,6 +829,7 @@ mod imp {
                     if (mask & IN_IGNORED) != 0 {
                         if let Some(ent) = self.wd_to_info.remove(&wd) {
                             self.canon_to_wd.remove(&ent.canon);
+                            self.watched_canons.remove(&ent.canon);
                         }
                         continue;
                     }
@@ -826,8 +855,9 @@ mod imp {
                             if (mask & (IN_CREATE | IN_MOVED_TO)) != 0 {
                                 if depth < self.max_depth {
                                     let sub = cx_core::workshop::join_path(&dir, name, false);
-                                    let mut seen = BTreeSet::new();
-                                    self.add_recursive(&sub, depth + 1, self.max_depth, &mut seen);
+                                    let mut watched = core::mem::take(&mut self.watched_canons);
+                                    self.add_recursive(&sub, depth + 1, self.max_depth, &mut watched);
+                                    self.watched_canons = watched;
                                 }
                                 out.push(WatchEvent {
                                     dir,
@@ -878,6 +908,9 @@ mod imp {
     use alloc::collections::BTreeSet;
     use alloc::format;
     use alloc::vec;
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
     const INVALID_HANDLE_VALUE: isize = -1;
     const WAIT_OBJECT_0: u32 = 0;
@@ -904,6 +937,8 @@ mod imp {
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
     const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_NAME_NORMALIZED: u32 = 0x0;
     const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
     const MOVEFILE_REPLACE_EXISTING: u32 = 1;
     const ERROR_ALREADY_EXISTS: u32 = 183;
@@ -916,9 +951,63 @@ mod imp {
     const REG_SZ: u32 = 1;
     const REG_EXPAND_SZ: u32 = 2;
 
-    #[repr(C)]
+    #[repr(C, align(4))]
     struct Win32FindDataW {
         raw: [u8; 592],
+    }
+
+    #[repr(C, align(4))]
+    struct Win32FileAttributeData {
+        raw: [u8; 36],
+    }
+
+    impl Win32FileAttributeData {
+        fn zeroed() -> Self {
+            Self { raw: [0u8; 36] }
+        }
+
+        fn attrs(&self) -> u32 {
+            u32::from_le_bytes([self.raw[0], self.raw[1], self.raw[2], self.raw[3]])
+        }
+
+        fn mtime_ns(&self) -> i64 {
+            let lo = u32::from_le_bytes([self.raw[20], self.raw[21], self.raw[22], self.raw[23]]);
+            let hi = u32::from_le_bytes([self.raw[24], self.raw[25], self.raw[26], self.raw[27]]);
+            filetime_to_unix_ns(lo, hi)
+        }
+
+        fn size(&self) -> u64 {
+            let hi = u32::from_le_bytes([self.raw[28], self.raw[29], self.raw[30], self.raw[31]]);
+            let lo = u32::from_le_bytes([self.raw[32], self.raw[33], self.raw[34], self.raw[35]]);
+            ((hi as u64) << 32) | (lo as u64)
+        }
+    }
+
+    #[repr(C, align(4))]
+    struct Win32ByHandleFileInfo {
+        raw: [u8; 52],
+    }
+
+    impl Win32ByHandleFileInfo {
+        fn zeroed() -> Self {
+            Self { raw: [0u8; 52] }
+        }
+
+        fn attrs(&self) -> u32 {
+            u32::from_le_bytes([self.raw[0], self.raw[1], self.raw[2], self.raw[3]])
+        }
+
+        fn mtime_ns(&self) -> i64 {
+            let lo = u32::from_le_bytes([self.raw[20], self.raw[21], self.raw[22], self.raw[23]]);
+            let hi = u32::from_le_bytes([self.raw[24], self.raw[25], self.raw[26], self.raw[27]]);
+            filetime_to_unix_ns(lo, hi)
+        }
+
+        fn size(&self) -> u64 {
+            let hi = u32::from_le_bytes([self.raw[32], self.raw[33], self.raw[34], self.raw[35]]);
+            let lo = u32::from_le_bytes([self.raw[36], self.raw[37], self.raw[38], self.raw[39]]);
+            ((hi as u64) << 32) | (lo as u64)
+        }
     }
 
     impl Win32FindDataW {
@@ -1008,6 +1097,23 @@ mod imp {
             lp_file_information: *mut u8,
         ) -> i32;
         fn GetLastError() -> u32;
+        fn FlushFileBuffers(h_file: isize) -> i32;
+        fn GetCurrentProcessId() -> u32;
+        fn GetFileInformationByHandle(
+            h_file: isize,
+            lp_file_information: *mut Win32ByHandleFileInfo,
+        ) -> i32;
+        fn GetFinalPathNameByHandleW(
+            h_file: isize,
+            lpsz_file_path: *mut u16,
+            cch_file_path: u32,
+            dw_flags: u32,
+        ) -> u32;
+        fn ExpandEnvironmentStringsW(
+            lp_src: *const u16,
+            lp_dst: *mut u16,
+            n_size: u32,
+        ) -> u32;
         fn GetFullPathNameW(
             lp_file_name: *const u16,
             n_buffer_length: u32,
@@ -1159,7 +1265,10 @@ mod imp {
                     core::ptr::null_mut(),
                 )
             };
-            if ok == 0 || got == 0 {
+            if ok == 0 {
+                return None;
+            }
+            if got == 0 {
                 break;
             }
             out.extend_from_slice(&chunk[..got as usize]);
@@ -1167,16 +1276,41 @@ mod imp {
         Some(out)
     }
 
-    pub fn file_mtime_ns(path: &str) -> Option<i64> {
+    pub fn file_stat(path: &str) -> Option<(i64, u64)> {
         let wide = to_wide_long_nul(path);
-        let mut raw = [0u8; 36];
-        let ok = unsafe { GetFileAttributesExW(wide.as_ptr(), 0, raw.as_mut_ptr()) };
+        let mut attr = Win32FileAttributeData::zeroed();
+        let ok = unsafe { GetFileAttributesExW(wide.as_ptr(), 0, attr.raw.as_mut_ptr()) };
         if ok == 0 {
             return None;
         }
-        let lo = u32::from_le_bytes([raw[20], raw[21], raw[22], raw[23]]);
-        let hi = u32::from_le_bytes([raw[24], raw[25], raw[26], raw[27]]);
-        Some(filetime_to_unix_ns(lo, hi))
+        if (attr.attrs() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            let h = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    core::ptr::null_mut(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS,
+                    0,
+                )
+            };
+            if h != INVALID_HANDLE_VALUE && h != 0 {
+                let _guard = HandleGuard(h);
+                let mut info = Win32ByHandleFileInfo::zeroed();
+                if unsafe { GetFileInformationByHandle(h, &mut info) } != 0 {
+                    let is_dir = (info.attrs() & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    return Some((info.mtime_ns(), if is_dir { 0 } else { info.size() }));
+                }
+            }
+            return None;
+        }
+        let is_dir = (attr.attrs() & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        Some((attr.mtime_ns(), if is_dir { 0 } else { attr.size() }))
+    }
+
+    pub fn file_mtime_ns(path: &str) -> Option<i64> {
+        file_stat(path).map(|(m, _)| m)
     }
 
     pub fn create_dir_all(path: &str) -> bool {
@@ -1186,8 +1320,27 @@ mod imp {
             return false;
         }
         let b = trimmed.as_bytes();
-        // Skip drive letter prefix "C:" if present.
-        let mut idx = if b.len() >= 2 && b[1] == b':' { 2 } else { 0 };
+        // Skip drive prefix "C:" or UNC "\\server\share" root prefix.
+        let mut idx = if b.len() >= 2 && b[1] == b':' {
+            2
+        } else if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+            let mut p = 2usize;
+            while p < b.len() && (b[p] == b'\\' || b[p] == b'/') {
+                p += 1;
+            }
+            while p < b.len() && b[p] != b'\\' && b[p] != b'/' {
+                p += 1;
+            }
+            while p < b.len() && (b[p] == b'\\' || b[p] == b'/') {
+                p += 1;
+            }
+            while p < b.len() && b[p] != b'\\' && b[p] != b'/' {
+                p += 1;
+            }
+            p
+        } else {
+            0
+        };
         while idx <= b.len() {
             if idx == b.len() || b[idx] == b'\\' || b[idx] == b'/' {
                 let prefix = &trimmed[..idx];
@@ -1205,7 +1358,9 @@ mod imp {
     }
 
     pub fn write_file_atomic(path: &str, data: &[u8]) -> bool {
-        let tmp = format!("{path}.tmp");
+        let pid = unsafe { GetCurrentProcessId() };
+        let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = format!("{path}.tmp.{pid}.{seq}");
         let wide_tmp = to_wide_long_nul(&tmp);
         let h = unsafe {
             CreateFileW(
@@ -1243,6 +1398,9 @@ mod imp {
                 }
                 off += written as usize;
             }
+            if ok && unsafe { FlushFileBuffers(h) } == 0 {
+                ok = false;
+            }
         }
         if !ok {
             unsafe { DeleteFileW(wide_tmp.as_ptr()) };
@@ -1277,17 +1435,48 @@ mod imp {
             let name = data.file_name();
             if name != "." && name != ".." && !name.is_empty() {
                 let attrs = data.attrs();
-                let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
                 let is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-                let size = if is_dir { 0 } else { data.size() };
-                let mtime_ns = data.mtime_ns();
-                out.push(DirEntry {
-                    name,
-                    is_dir,
-                    is_symlink,
-                    size,
-                    mtime_ns,
-                });
+                if is_symlink {
+                    let full = cx_core::workshop::join_path(path, &name, true);
+                    let wfull = to_wide_long_nul(&full);
+                    let fh = unsafe {
+                        CreateFileW(
+                            wfull.as_ptr(),
+                            0,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            core::ptr::null_mut(),
+                            OPEN_EXISTING,
+                            FILE_FLAG_BACKUP_SEMANTICS,
+                            0,
+                        )
+                    };
+                    if fh != INVALID_HANDLE_VALUE && fh != 0 {
+                        let _fh_guard = HandleGuard(fh);
+                        let mut info = Win32ByHandleFileInfo::zeroed();
+                        if unsafe { GetFileInformationByHandle(fh, &mut info) } != 0 {
+                            let is_dir = (info.attrs() & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                            let size = if is_dir { 0 } else { info.size() };
+                            out.push(DirEntry {
+                                name,
+                                is_dir,
+                                is_symlink: true,
+                                size,
+                                mtime_ns: info.mtime_ns(),
+                            });
+                        }
+                    }
+                } else {
+                    let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    let size = if is_dir { 0 } else { data.size() };
+                    let mtime_ns = data.mtime_ns();
+                    out.push(DirEntry {
+                        name,
+                        is_dir,
+                        is_symlink: false,
+                        size,
+                        mtime_ns,
+                    });
+                }
             }
             if unsafe { FindNextFileW(h, &mut data) } == 0 {
                 break;
@@ -1308,7 +1497,37 @@ mod imp {
     }
 
     pub fn canonicalize_dir(path: &str) -> String {
-        let wide = to_wide_nul(&cx_core::workshop::normalize_path(path, true));
+        let norm = cx_core::workshop::normalize_path(path, true);
+        let wide = to_wide_long_nul(&norm);
+        let h = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                core::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                0,
+            )
+        };
+        if h != INVALID_HANDLE_VALUE && h != 0 {
+            let _guard = HandleGuard(h);
+            let mut buf = vec![0u16; 4096];
+            let n = unsafe {
+                GetFinalPathNameByHandleW(h, buf.as_mut_ptr(), buf.len() as u32, FILE_NAME_NORMALIZED)
+            };
+            if n > 0 && (n as usize) < buf.len() {
+                let s = String::from_utf16_lossy(&buf[..n as usize]);
+                let stripped = if let Some(unc) = s.strip_prefix("\\\\?\\UNC\\") {
+                    format!("\\\\{unc}")
+                } else if let Some(drv) = s.strip_prefix("\\\\?\\") {
+                    String::from(drv)
+                } else {
+                    s
+                };
+                return cx_core::workshop::normalize_path(&stripped, true);
+            }
+        }
         let mut buf = vec![0u16; 4096];
         let n = unsafe {
             GetFullPathNameW(
@@ -1322,7 +1541,7 @@ mod imp {
             let s = String::from_utf16_lossy(&buf[..n as usize]);
             return cx_core::workshop::normalize_path(&s, true);
         }
-        cx_core::workshop::normalize_path(path, true)
+        norm
     }
 
     pub fn current_exe_dir() -> Option<String> {
@@ -1380,7 +1599,7 @@ mod imp {
         if rc != 0 || (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ) || bytes_len < 2 {
             return None;
         }
-        let count = (bytes_len as usize) / 2;
+        let count = (bytes_len as usize).min(buf.len()) / 2;
         let mut wchars = Vec::with_capacity(count);
         for i in 0..count {
             let u = u16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]);
@@ -1390,13 +1609,22 @@ mod imp {
             wchars.push(u);
         }
         if wchars.is_empty() {
-            None
-        } else {
-            Some(cx_core::workshop::normalize_path(
-                &String::from_utf16_lossy(&wchars),
-                true,
-            ))
+            return None;
         }
+        let val = if reg_type == REG_EXPAND_SZ {
+            wchars.push(0);
+            let mut exp = vec![0u16; 4096];
+            let n = unsafe { ExpandEnvironmentStringsW(wchars.as_ptr(), exp.as_mut_ptr(), exp.len() as u32) };
+            if n > 0 && (n as usize) <= exp.len() {
+                String::from_utf16_lossy(&exp[..(n as usize).saturating_sub(1)])
+            } else {
+                wchars.pop();
+                String::from_utf16_lossy(&wchars)
+            }
+        } else {
+            String::from_utf16_lossy(&wchars)
+        };
+        Some(cx_core::workshop::normalize_path(&val, true))
     }
 
     pub fn windows_steam_registry_paths() -> Vec<String> {

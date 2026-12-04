@@ -18,7 +18,7 @@ internal static unsafe class MtrFeed
 {
     /// <summary>The <c>.mtr</c> restype, measured: scanning <c>nwn_base.key</c> for a resource whose bytes are
     /// <c>.mtr</c> text lands on 2072 and nothing else; 2069 is the neighbouring <c>.shd</c>.</summary>
-    private const ushort MtrResType = 2072;   // not-an-offset: a resource type id
+    internal const ushort MtrResType = 2072;   // not-an-offset: a resource type id
     /// <summary>Materials resolved per pump: the game thread is doing a model read anyway, and a
     /// <c>.mtr</c> is a few hundred bytes.</summary>
     private const int Budget = 32;
@@ -265,7 +265,7 @@ internal static unsafe class MtrFeed
         try
         {
             byte[]? b = TexRegistry.ReadResourceBytes(name, ShaderResource.ResTypeShd, out _);
-            if (b is { Length: > 0 }) text = System.Text.Encoding.UTF8.GetString(b);
+            if (b is { Length: > 0 }) text = System.Text.Encoding.UTF8.GetString(b).TrimStart('\uFEFF');
         }
         catch (Exception e)
         {
@@ -305,20 +305,6 @@ internal static unsafe class MtrFeed
         }
     }
 
-    /// <summary>Collect every cached material referencing any shader name in <paramref name="shaderNames"/> (with or without <c>cx_</c> prefix).</summary>
-    internal static void CollectMaterialsUsingShaders(HashSet<string> shaderNames, HashSet<string> outMtrs)
-    {
-        if (shaderNames.Count == 0) return;
-        lock (Gate)
-        {
-            foreach (var kv in _matShaders)
-            {
-                if (ShaderMatches(kv.Value.Vs, shaderNames) || ShaderMatches(kv.Value.Fs, shaderNames))
-                    outMtrs.Add(kv.Key);
-            }
-        }
-    }
-
     /// <summary>Collect every cached material that declares custom shaders (so included <c>.shd</c> edits refresh them too).</summary>
     internal static void CollectMaterialsWithCustomShaders(HashSet<string> outMtrs)
     {
@@ -327,15 +313,6 @@ internal static unsafe class MtrFeed
             foreach (string key in _matShaders.Keys)
                 outMtrs.Add(key);
         }
-    }
-
-    private static bool ShaderMatches(string? shader, HashSet<string> edited)
-    {
-        if (string.IsNullOrEmpty(shader)) return false;
-        if (edited.Contains(shader)) return true;
-        if (shader.StartsWith(StageResources.Prefix, StringComparison.OrdinalIgnoreCase))
-            return edited.Contains(shader.Substring(StageResources.Prefix.Length));
-        return edited.Contains(StageResources.Prefix + shader);
     }
 
     /// <summary>The world edge: a new area's materials may come from other containers.</summary>

@@ -196,12 +196,12 @@ public sealed unsafe partial class AlloyRenderer
             d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
             d.Blend[1] = ReactiveBlend(p);
             s.Pipe = vk.CreatePipeline(in d);
-            if (s.Pipe.IsNull) p = null;
+            if (s.Pipe.IsNull) { VkProgFree(vk, p); p = null; }
         }
         if (p != null)
         {
             s.Occ = vk.CreateCompute(ShaderSource.Get(Halos.OccCs + ".glsl"), "vk halo occlusion");
-            if (s.Occ.IsNull) p = null;
+            if (s.Occ.IsNull) { vk.Destroy(s.Pipe); s.Pipe = default; VkProgFree(vk, p); p = null; }
         }
         s.Prog = p;
         if (p == null) log.Always("AlloyRenderer: the Vulkan halo program or its occlusion probe was REFUSED (logged above) -- no halos on Vulkan this session");

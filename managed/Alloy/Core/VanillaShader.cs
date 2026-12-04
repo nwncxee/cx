@@ -301,15 +301,16 @@ internal static unsafe class VanillaShader
     private static string? EngineText(string resref, ExtenderLog? log)
     {
         if (resref.Length > ShaderResource.ResRefBytes) return null;
-        byte[]? fresh = ShaderResource.TryReadFreshLoose(resref, ShaderResource.ResTypeShd);
-        if (fresh != null) return Encoding.UTF8.GetString(fresh);
+        byte[]? fresh = ShaderResource.TryReadFreshLoose(resref, ShaderResource.ResTypeShd, out bool foundOnDisk, log);
+        if (fresh != null) return Encoding.UTF8.GetString(fresh).TrimStart('\uFEFF');
+        if (foundOnDisk) return null;
         if (EngineFn.AurResGet == null || EngineFn.AurResGetData == null || EngineFn.AurResFree == null)
         {
             log?.Info("VanillaShader: AurResGet/AurResGetData/AurResFree unresolved -- no text to splice");
             return null;
         }
         byte[]? bytes = CX.Alloy.ResLocate.EngineRead(resref, ".shd");
-        return bytes == null ? null : Encoding.UTF8.GetString(bytes);
+        return bytes == null ? null : Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
     }
 
     /// <summary>The resource chain's text for <paramref name="resref"/><c>.shd</c>, or null -- also when the bridge is

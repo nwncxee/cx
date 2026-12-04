@@ -494,4 +494,57 @@ public static unsafe partial class DbAnim
         _addIn[obj.Index] = null;
         ModelCache.Release(m);
     }
+
+    /// <summary>Collect add-in animation model names whose supermodel chain intersects <paramref name="keys"/>.</summary>
+    internal static bool CollectAddInSuperDependents(HashSet<string> keys)
+    {
+        bool added = false;
+        int high = SceneDb.Objects.High;
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o)) continue;
+            ModelDef? m = _addIn[o];
+            if (m == null || keys.Contains(m.Name)) continue;
+            for (ModelDef? s = m.Super; s != null; s = s.Super)
+            {
+                if (!keys.Contains(s.Name)) continue;
+                if (keys.Add(m.Name)) added = true;
+                break;
+            }
+        }
+        return added;
+    }
+
+    /// <summary>Collect every live <c>_addIn</c> model instance matching <paramref name="key"/>.</summary>
+    internal static void CollectLiveAddIns(string key, HashSet<ModelDef> into)
+    {
+        int high = SceneDb.Objects.High;
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o)) continue;
+            ModelDef? m = _addIn[o];
+            if (m != null && string.Equals(m.Name, key, StringComparison.OrdinalIgnoreCase))
+                into.Add(m);
+        }
+    }
+
+    /// <summary>Replace every live <c>_addIn</c> holding <paramref name="oldDef"/> with <paramref name="newDef"/>
+    /// and rebind active animations.</summary>
+    internal static int ReloadAddIn(ModelDef oldDef, ModelDef newDef)
+    {
+        int high = SceneDb.Objects.High, n = 0;
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o) || !ReferenceEquals(_addIn[o], oldDef)) continue;
+            if (ModelCache.Holds(newDef) && !ModelCache.TryAddRef(newDef)) continue;
+            _addIn[o] = newDef;
+            if (ModelCache.Holds(oldDef)) ModelCache.Release(oldDef);
+            DbId id = SceneDb.Objects.IdAt(o);
+            TreeBumped(id);
+            ScanTree(o);
+            Moved(o);
+            n++;
+        }
+        return n;
+    }
 }

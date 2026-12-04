@@ -425,10 +425,13 @@ public sealed unsafe partial class AlloyRenderer
         if (g.Cards != null)
         {
             g.CardPipe = VkGrassPipe(vk, g.Cards, Topology.Triangles, PipeFeatures.Grass + "cards");
-            if (g.CardPipe.IsNull) g.Cards = null;
+            if (g.CardPipe.IsNull) { VkProgFree(vk, g.Cards); g.Cards = null; }
         }
         if (g.Blades != null && (g.BladePipe = VkGrassPipe(vk, g.Blades, Topology.TriangleStrip, PipeFeatures.Grass + "blades")).IsNull)
+        {
+            VkProgFree(vk, g.Blades);
             g.Blades = null;
+        }
         if (g.Faces.IsNull) g.Faces = vk.CreateBuffer(new BufferDesc(GrassField.VkFaceBytes, BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, PipeFeatures.Grass + "faces"));
         if (g.Out.IsNull) g.Out = vk.CreateBuffer(new BufferDesc(GrassField.VkRecordBytes, BufferUse.Storage, MemoryKind.Device, PipeFeatures.Grass + "records"));
         if (g.Cmd.IsNull) g.Cmd = vk.CreateBuffer(new BufferDesc(GrassField.VkCmds * 4 * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst,
@@ -437,7 +440,9 @@ public sealed unsafe partial class AlloyRenderer
                                                                  ImageUse.Sampled | ImageUse.CopyDst, PipeFeatures.Grass + "push field"));
         if (g.Scatter == null || g.Cards == null || g.Faces.IsNull || g.Out.IsNull || g.Cmd.IsNull || g.Push.IsNull || g.Clamp.IsNull)
         {
-            g.Scatter = null;
+            bool tried = g.Tried;
+            VkGrassDropPrograms(vk);
+            g.Tried = tried;
             log.Always("AlloyRenderer: the Vulkan grass scatter, card stage or a buffer was REFUSED (logged above) -- NO grass is "
                      + "drawn on Vulkan this session");
             return false;

@@ -35,6 +35,7 @@ internal static unsafe partial class GuiPassVk
         public VkBackend? Dev;
         public bool Failed, Live, OffThreadSaid, PrimSaid, BlendSaid, SolveSaid, DropSaid;
         public volatile bool ReloadWanted;
+        public int DropSeq = -1;
         /// <summary>The colour format of the pass open now: the screen's, or a model view's.</summary>
         public Format Fmt = ViewFormat;
         /// <summary>Alloy's own GUI program and the two loose terms it reads per flush.</summary>
@@ -207,33 +208,58 @@ internal static unsafe partial class GuiPassVk
     internal static void RequestReload() => _s.ReloadWanted = true;
 
     /// <summary>Drop cached GUI content programs and rebuild the base GUI shaders on <paramref name="vk"/>.</summary>
-    internal static void DropContentPrograms(VkBackend vk, ExtenderLog log)
+    internal static void DropContentPrograms(VkBackend vk, ExtenderLog log, bool fromWorldReload = true)
     {
         GuiVkState s = _s;
+        if (!fromWorldReload && s.DropSeq == AlloyRenderer.FrameSeq && !s.ReloadWanted) return;
+        if (fromWorldReload && s.DropSeq == AlloyRenderer.FrameSeq) { s.ReloadWanted = false; return; }
         s.ReloadWanted = false;
+        s.DropSeq = AlloyRenderer.FrameSeq;
         if (s.Dev != vk) return;
         foreach (GuiContent.VkPair? pair in s.Content.Values)
             pair?.Program.Destroy(vk);
         s.Content.Clear();
 
+        int rebuilt = 0, kept = 0;
         if (s.Prog != null)
         {
             var none = new Dictionary<string, uint>(StringComparer.Ordinal);
+            int boneStart = s.BoneStart, gamma = s.Gamma;
             GuiVkProg? nextProg = GuiVkProg.Build(vk, Text("cx_gui_v.glsl", log), Text("cx_gui_f.glsl", log), none, "Alloy GUI",
-                                                  p => { s.BoneStart = p.Loc("uBoneStart"); s.Gamma = p.Loc("uGamma"); }, log);
+                                                  p => { boneStart = p.Loc("uBoneStart"); gamma = p.Loc("uGamma"); }, log);
             if (nextProg != null)
             {
                 s.Prog.Destroy(vk);
                 s.Prog = nextProg;
+                s.BoneStart = boneStart;
+                s.Gamma = gamma;
+                s.Failed = false;
+                rebuilt++;
             }
+            else
+            {
+                kept++;
+            }
+            int solveBg = s.SolveBg;
             GuiVkProg? nextSolve = GuiVkProg.Build(vk, Text("cx_fullscreen_v.glsl", log), Text("cx_mvsolve_f.glsl", log), none,
-                                                   "Alloy model view solve", p => s.SolveBg = p.Loc("uBg"), log);
+                                                   "Alloy model view solve", p => solveBg = p.Loc("uBg"), log);
             if (nextSolve != null)
             {
                 s.Solve?.Destroy(vk);
                 s.Solve = nextSolve;
+                s.SolveBg = solveBg;
+                rebuilt++;
+            }
+            else
+            {
+                kept++;
             }
         }
+        else if (s.Failed)
+        {
+            s.Failed = false;
+        }
+        if (!fromWorldReload) AlloyRenderer.NotifyGuiShaderReload(rebuilt, kept);
     }
 
     /// <summary>The device's programs, buffers, layouts and stand-ins, made once per device, and the depth and
@@ -242,8 +268,8 @@ internal static unsafe partial class GuiPassVk
     {
         if (_s.Dev != vk) _s = new GuiVkState { Dev = vk };
         GuiVkState s = _s;
+        if (s.ReloadWanted) DropContentPrograms(vk, log, fromWorldReload: false);
         if (s.Failed) return false;
-        if (s.ReloadWanted) DropContentPrograms(vk, log);
         if (s.Prog == null && !Make(vk, s, log)) { s.Failed = true; return false; }
         int w = PresentTarget.Width, h = PresentTarget.Height;
         if (!into.IsNull && vk.DescOf(into, out ImageDesc id)) { w = id.W; h = id.H; }

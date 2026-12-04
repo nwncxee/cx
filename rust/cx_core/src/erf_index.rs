@@ -173,10 +173,17 @@ pub fn parse_erf_header(bytes: &[u8]) -> Option<ErfHeader> {
         return None;
     }
     let offset_to_key_list = read_u32_le(bytes, 24);
-    if entry_count > 0 && (offset_to_key_list as usize) < ERF_HEADER_SIZE {
-        return None;
-    }
     let offset_to_resource_list = read_u32_le(bytes, 28);
+    if entry_count > 0 {
+        let min_off = ERF_HEADER_SIZE as u32;
+        if offset_to_key_list < min_off || offset_to_resource_list < min_off {
+            return None;
+        }
+        let key_bytes = entry_count.checked_mul(ERF_KEY_ENTRY_SIZE as u32)?;
+        offset_to_key_list.checked_add(key_bytes)?;
+        let res_bytes = entry_count.checked_mul(8)?;
+        offset_to_resource_list.checked_add(res_bytes)?;
+    }
     Some(ErfHeader {
         file_type,
         entry_count,
@@ -195,12 +202,19 @@ pub fn parse_erf_key_list(bytes: &[u8], entry_count: u32) -> Vec<ErfKeyEntry> {
         let off = i * ERF_KEY_ENTRY_SIZE;
         let raw_ref = &bytes[off..off + 16];
         let end = raw_ref.iter().position(|&c| c == 0).unwrap_or(16);
-        let mut resref_lower = String::with_capacity(end);
-        for &ch in &raw_ref[..end] {
-            resref_lower.push((ch as char).to_ascii_lowercase());
-        }
-        if resref_lower.is_empty() {
+        if end == 0 {
             continue;
+        }
+        let slice = &raw_ref[..end];
+        if slice
+            .iter()
+            .any(|&ch| ch < 0x20 || ch >= 0x7F || matches!(ch, b'/' | b'\\' | b'|'))
+        {
+            continue;
+        }
+        let mut resref_lower = String::with_capacity(end);
+        for &ch in slice {
+            resref_lower.push((ch as char).to_ascii_lowercase());
         }
         let res_id = read_u32_le(bytes, off + 16);
         let res_type = read_u16_le(bytes, off + 20);
@@ -275,5 +289,30 @@ mod tests {
         let mut huge = data.clone();
         huge[16..20].copy_from_slice(&(MAX_ERF_ENTRIES + 1).to_le_bytes());
         assert_eq!(parse_erf_header(&huge), None);
+
+        // Overflowing offset_to_key_list / offset_to_resource_list or < ERF_HEADER_SIZE
+        let mut bad_key_ovf = data.clone();
+        bad_key_ovf[24..28].copy_from_slice(&(u32::MAX - 4).to_le_bytes());
+        assert_eq!(parse_erf_header(&bad_key_ovf), None);
+
+        let mut bad_res_ovf = data.clone();
+        bad_res_ovf[28..32].copy_from_slice(&(u32::MAX - 4).to_le_bytes());
+        assert_eq!(parse_erf_header(&bad_res_ovf), None);
+
+        let mut bad_res_low = data.clone();
+        bad_res_low[28..32].copy_from_slice(&100u32.to_le_bytes());
+        assert_eq!(parse_erf_header(&bad_res_low), None);
+
+        // Malformed ResRef entries (non-ASCII, path sep, pipe, control) are skipped safely
+        let mut raw_list = vec![0u8; ERF_KEY_ENTRY_SIZE * 5];
+        raw_list[..16].copy_from_slice(b"good_res\0\0\0\0\0\0\0\0");
+        raw_list[20..22].copy_from_slice(&2002u16.to_le_bytes());
+        raw_list[ERF_KEY_ENTRY_SIZE..ERF_KEY_ENTRY_SIZE + 16].copy_from_slice(b"bad|pipe\0\0\0\0\0\0\0\0");
+        raw_list[ERF_KEY_ENTRY_SIZE * 2..ERF_KEY_ENTRY_SIZE * 2 + 16].copy_from_slice(b"bad/slash\0\0\0\0\0\0\0");
+        raw_list[ERF_KEY_ENTRY_SIZE * 3..ERF_KEY_ENTRY_SIZE * 3 + 16].copy_from_slice(b"bad\nctrl\0\0\0\0\0\0\0\0");
+        raw_list[ERF_KEY_ENTRY_SIZE * 4..ERF_KEY_ENTRY_SIZE * 4 + 16].copy_from_slice(b"\x80\xfflatin1\0\0\0\0\0\0\0\0");
+        let parsed = parse_erf_key_list(&raw_list, 5);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].resref_lower, "good_res");
     }
 }

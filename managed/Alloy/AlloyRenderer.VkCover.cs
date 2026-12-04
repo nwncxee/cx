@@ -169,9 +169,12 @@ public sealed unsafe partial class AlloyRenderer
                 c.ResolvePipe = VkCoverPipe(vk, c.Resolve, 1, new DepthState(), ColorMask.None, "vk a2c resolve");
                 c.DepthPipe = VkCoverPipe(vk, c.DepthBack, 1, new DepthState(true, true, WorldDepth.Nearer), ColorMask.All, "vk a2c depth");
             }
-            if (c.ResolvePipe.IsNull || c.DepthPipe.IsNull || c.ReactPipe.IsNull)
+            if (c.Seed == null || c.Resolve == null || c.DepthBack == null || c.React == null
+                || c.ResolvePipe.IsNull || c.DepthPipe.IsNull || c.ReactPipe.IsNull)
             {
-                c.Seed = null;
+                bool tried = c.Tried;
+                VkCoverDropPrograms(vk);
+                c.Tried = tried;
                 log.Always("AlloyRenderer: the Vulkan coverage layer's programs were REFUSED (logged above) -- coverage "
                          + "parts draw as cutouts on Vulkan this session");
             }
@@ -181,7 +184,9 @@ public sealed unsafe partial class AlloyRenderer
         while (samples > vk.Caps.MaxSamples && samples > 2) samples >>= 1;
         if (samples > vk.Caps.MaxSamples)
         {
-            c.Seed = null;
+            bool tried = c.Tried;
+            VkCoverDropPrograms(vk);
+            c.Tried = tried;
             log.Always($"AlloyRenderer: the Vulkan device has no multisampled targets (max {vk.Caps.MaxSamples}) -- coverage "
                      + "parts draw as cutouts on Vulkan this session");
             return false;
@@ -191,7 +196,14 @@ public sealed unsafe partial class AlloyRenderer
             if (c.SeedPipe.IsNull)
             {
                 c.SeedPipe = VkCoverPipe(vk, c.Seed, samples, new DepthState(true, true, CompareOp.Always), ColorMask.None, "vk a2c seed");
-                if (c.SeedPipe.IsNull) { VkCoverRelease(vk, c); c.Seed = null; return false; }
+                if (c.SeedPipe.IsNull)
+                {
+                    bool tried = c.Tried;
+                    VkCoverRelease(vk, c);
+                    VkCoverDropPrograms(vk);
+                    c.Tried = tried;
+                    return false;
+                }
             }
             return true;
         }
@@ -203,8 +215,10 @@ public sealed unsafe partial class AlloyRenderer
         c.SeedPipe = VkCoverPipe(vk, c.Seed, samples, new DepthState(true, true, CompareOp.Always), ColorMask.None, "vk a2c seed");
         if (c.Col.IsNull || c.Dep.IsNull || c.SeedPipe.IsNull)
         {
+            bool tried = c.Tried;
             VkCoverRelease(vk, c);
-            c.Seed = null;
+            VkCoverDropPrograms(vk);
+            c.Tried = tried;
             log.Always($"AlloyRenderer: the Vulkan coverage layer's {samples}x {w}x{h} pair was REFUSED (logged above) -- "
                      + "coverage parts draw as cutouts on Vulkan this session");
             return false;

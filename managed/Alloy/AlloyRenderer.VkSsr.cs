@@ -259,7 +259,9 @@ public sealed unsafe partial class AlloyRenderer
         if (s.HiZ.IsNull || s.Mip.IsNull || s.Trace == null || s.Res == null || s.Hist == null || s.TracePipe.IsNull
             || s.ResPipe.IsNull || s.HistPipe.IsNull || s.Point.IsNull || s.Trilinear.IsNull)
         {
-            s.Hist = null;
+            bool tried = s.Tried;
+            VkSsrDropPrograms(vk);
+            s.Tried = tried;
             log.Always("AlloyRenderer: a Vulkan screen-space reflection program or pipeline was REFUSED (logged above) -- "
                      + "surfaces keep their own lighting alone on Vulkan this session");
             return false;

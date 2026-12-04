@@ -75,7 +75,7 @@ public sealed class MenuModsIcon
         if (tipFace != null)
         {
             if (Hovered && !string.IsNullOrEmpty(tipText))
-                tip.Hover(this, tipText, X, Y, Y + H);
+                tip.Hover(tipText, tipText, X, Y, Y + H);
             else
                 tip.Leave();
             if (tip.Alpha > 0f)

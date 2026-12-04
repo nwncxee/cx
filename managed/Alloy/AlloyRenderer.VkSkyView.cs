@@ -126,7 +126,7 @@ public sealed unsafe partial class AlloyRenderer
                                                  ImageUse.Sampled | ImageUse.Storage, "vk sky map"));
         if (s.Bake == null || s.Map.IsNull)
         {
-            s.Bake = null;
+            VkDefStageFree(vk, ref s.Bake);
             log.Always("AlloyRenderer: the Vulkan sky-visibility bake or its map was REFUSED (logged above) -- the area "
                      + "ambient reaches everywhere on Vulkan this session");
             return false;

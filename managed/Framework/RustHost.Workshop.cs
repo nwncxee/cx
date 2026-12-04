@@ -387,7 +387,8 @@ public static unsafe partial class RustHost
             rc = cxrs_workshop_auto_sort_tier(tier, p, (nuint)buf.Length);
         note = "";
         int nul = Array.IndexOf(buf, (byte)0);
-        if (nul > 0) note = Encoding.UTF8.GetString(buf, 0, nul);
+        int take = nul >= 0 ? nul : buf.Length;
+        if (take > 0) note = Encoding.UTF8.GetString(buf, 0, take);
         return rc != 0;
     }
 
@@ -612,21 +613,24 @@ public static unsafe partial class RustHost
 
     private static byte[] ReadWorkshopBytes(int initialCap, FillWorkshopBytesFn fill, out int len)
     {
-        byte[] buf = new byte[initialCap];
-        nuint need;
-        fixed (byte* p = buf)
-            need = fill(p, (nuint)buf.Length);
-        if (need == 0) { len = 0; return Array.Empty<byte>(); }
-        if (need > (nuint)buf.Length)
+        int cap = Math.Max(initialCap, 1);
+        for (int attempt = 0; attempt < 3; attempt++)
         {
-            if (need > 32 * 1024 * 1024) { len = 0; return Array.Empty<byte>(); }
-            buf = new byte[(int)need];
+            byte[] buf = new byte[cap];
+            nuint need;
             fixed (byte* p = buf)
                 need = fill(p, (nuint)buf.Length);
-            if (need == 0 || need > (nuint)buf.Length) { len = 0; return Array.Empty<byte>(); }
+            if (need == 0) { len = 0; return Array.Empty<byte>(); }
+            if (need <= (nuint)buf.Length)
+            {
+                len = (int)need;
+                return buf;
+            }
+            if (need > 32 * 1024 * 1024) { len = 0; return Array.Empty<byte>(); }
+            cap = (int)need;
         }
-        len = (int)need;
-        return buf;
+        len = 0;
+        return Array.Empty<byte>();
     }
 
     /// <summary>Decodes the little-endian <c>CXWS</c> v4 snapshot stream emitted by Rust, returning <see cref="WorkshopSnapshotData.Empty"/> on invalid/truncated data.</summary>

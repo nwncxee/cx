@@ -112,7 +112,7 @@ public sealed partial class WorkshopWindow
         y1 = sy + rowH - 0.52f * Em;
     }
 
-    private void DrawDevTabBody(VertexBatch b, Skin? skin, GlyphAtlas body, GlyphAtlas small)
+    private void DrawDevTabBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
     {
         DevBarBounds(out float bx0, out float bx1, out float by0, out float by1);
         if (skin == null)
@@ -210,13 +210,14 @@ public sealed partial class WorkshopWindow
                 float sy = FullCol.ToScreen(yOff);
                 if (sy + rowH > FullCol.Y && sy < FullCol.Y + FullCol.H)
                 {
-                    if ((i & 1) == 1) Fill(b, FullCol.X + 2f, sy, right, sy + rowH - 2f, Role.HeaderBg, 0.25f);
                     DevLinkRowRemoveRect(i, out float rx0, out float rx1, out float ry0, out float ry1);
+                    float fillRight = rowArt != null ? MathF.Max(FullCol.X + 2f, rx0 - 0.35f * Em) : right;
+                    if ((i & 1) == 1) Fill(b, FullCol.X + 2f, sy, fillRight, sy + rowH - 2f, Role.HeaderBg, 0.25f);
                     float rowClip = rx0 - 0.5f * Em;
                     float badgeEnd = DrawBadge(b, small, r.TierLabel, left, sy + 0.22f * Em, r.Tier == 1 ? Role.Ok : Role.Accent2);
                     DrawText(b, body, r.Title, badgeEnd + 0.45f * Em, sy + 0.22f * Em + body.Ascent, Role.Hi, rowClip);
                     DrawText(b, small, r.Path, left, sy + 0.25f * Em + BodyLh + small.Ascent, Role.Tx2, rowClip);
-                    DrawButtonBox(b, skin, small, DevRemoveLbl, rx0, ry0, rx1, ry1, active: false, hot: _hoverDevLinkRemove == i, warnBorder: _hoverDevLinkRemove == i);
+                    DrawButtonBox(b, rowArt, small, DevRemoveLbl, rx0, ry0, rx1, ry1, active: false, hot: _hoverDevLinkRemove == i, warnBorder: _hoverDevLinkRemove == i);
                 }
                 yOff += rowH;
             }
@@ -265,10 +266,8 @@ public sealed partial class WorkshopWindow
         DevLinkInputRect(out float ix0, out float ix1, out float iy0, out float iy1);
         if (In(mx, my, ix0, ix1, iy0, iy1))
         {
+            ClearTextFocus();
             _linkPathFocused = true;
-            _searchFocused = false;
-            _renaming = false;
-            _creatingProfile = false;
             return;
         }
 
@@ -297,10 +296,10 @@ public sealed partial class WorkshopWindow
                     Relayout();
                     return;
                 case 4:
-                    string clip = OnReadClipboard?.Invoke() ?? "";
+                    string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 1024);
                     if (!string.IsNullOrEmpty(clip))
                     {
-                        _linkPathText = clip.Trim();
+                        _linkPathText = clip;
                         _linkPathFocused = true;
                     }
                     return;
@@ -335,9 +334,12 @@ public sealed partial class WorkshopWindow
     {
         string trimmed = _linkPathText.Trim();
         if (string.IsNullOrEmpty(trimmed)) return;
-        OnAddLink?.Invoke(_linkTier, trimmed);
-        _linkPathText = "";
-        _linkPathFocused = false;
+        bool ok = OnAddLink?.Invoke(_linkTier, trimmed) ?? false;
+        if (ok)
+        {
+            _linkPathText = "";
+            _linkPathFocused = false;
+        }
         Relayout();
     }
 

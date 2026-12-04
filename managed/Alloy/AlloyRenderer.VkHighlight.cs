@@ -266,7 +266,9 @@ public sealed unsafe partial class AlloyRenderer
             }, log);
             if (s.Mask == null || s.Comp == null || s.Resolve == null)
             {
-                s.Mask = null;
+                VkProgFree(vk, s.Mask); s.Mask = null;
+                s.Comp?.Destroy(vk); s.Comp = null;
+                s.Resolve?.Destroy(vk); s.Resolve = null;
                 log.Always("AlloyRenderer: the Vulkan highlight mask, resolve or composite was REFUSED (logged above) -- every "
                          + "highlight takes the vanilla glow on Vulkan this session");
             }

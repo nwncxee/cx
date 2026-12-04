@@ -85,11 +85,20 @@ public sealed unsafe partial class AlloyRenderer
             s.Cover[st] = VkLmPipeline(vk, p, gid, st, false);
             s.Light[st] = VkLmPipeline(vk, p, gid, st, true);
         }
-        s.Bake = p != null && !gid.IsNull && s.Enc != null && !s.Cover[st].IsNull && !s.Light[st].IsNull ? p : null;
-        if (s.Bake == null)
-            log.Always("AlloyRenderer: the Vulkan lightmap bake or encoder was REFUSED (logged above) -- nothing bakes on Vulkan "
-                     + "this session; surfaces with a cached bake still read it");
-        return s.Bake != null;
+        if (p != null && !gid.IsNull && s.Enc != null && !s.Cover[st].IsNull && !s.Light[st].IsNull)
+        {
+            s.Bake = p;
+            return true;
+        }
+        for (int i = 0; i < s.Cover.Length; i++) { vk.Destroy(s.Cover[i]); s.Cover[i] = default; }
+        for (int i = 0; i < s.Light.Length; i++) { vk.Destroy(s.Light[i]); s.Light[i] = default; }
+        vk.Destroy(s.Gs); s.Gs = default;
+        VkProgFree(vk, p);
+        VkDefStageFree(vk, ref s.Enc);
+        s.Bake = null;
+        log.Always("AlloyRenderer: the Vulkan lightmap bake or encoder was REFUSED (logged above) -- nothing bakes on Vulkan "
+                 + "this session; surfaces with a cached bake still read it");
+        return false;
     }
 
     /// <summary>The bake's three stages as GL compiles them, its per-rect terms moved onto the push block (a light step

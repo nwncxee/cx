@@ -318,8 +318,8 @@ cx.log is always written: no setting turns it off, and a key an older CX wrote f
 | workshop.recursive | Scan nested asset subfolders | T | on | A | L | — | Indexes files placed inside nested subfolders of mod packages and git repositories while ignoring .git, node_modules, and editor swap files. |
 | workshop.dev_watch | Live hot-reload in development/ & linked Dev folders | T | off | U | L | — | Automatically detects edited textures, materials, shaders (.shd), models, fonts, and 2DAs in active Development-tier packages and reloads GPU/engine caches live. |
 | workshop.dev_reload_toast | Show HUD toast on asset hot-reload | T | on | U | L | — | Shows a brief HUD notice whenever Development assets are hot-reloaded. |
-| workshop.metadata | Fetch Steam Workshop names | T | on | A | L | — | Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg. |
-| workshop.path | Custom Steam Workshop folder | S | "" | A | R | — | Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery. |
+| workshop.metadata | Fetch Steam Workshop names | T | off | A | L | — | Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg. |
+| workshop.path | Custom Steam Workshop folder | X | "" | A | R | — | Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery. |
 
 **About** — group `about` (110), no master, no value row. `PanelStatus` (and `Status`) =
 `Product.About`: product name + version (`AssemblyInformationalVersion`), author, contact, from

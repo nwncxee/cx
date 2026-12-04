@@ -15,14 +15,28 @@ public sealed partial class WorkshopWindow
     private const string HintEmptyActive = "No active packages matching filter.";
     private const string HintRename = "Enter saves custom display name · Clear & Enter restores default";
     private const string HintSettingsToolbar = "Settings save to cx.cfg automatically · Visual overrides & Dev controls apply live";
+    private const string HintDevToolbar = "Watch, link external folders, and monitor live asset hot-reload events";
+    private const string HintStatusToolbar = "Diagnostics & resolved mount paths — click any row to copy its path or detail";
     private const string HintSepName = "Section title...";
+    private const string HintProfileName = "New profile name...";
     private const string PendingBadge = "Pending: Apply & Refresh";
     private const string WarnBang = "!";
     private const string DepBang = "!DEP";
     private const string CreateManifestLbl = "Create cx-mod.toml";
 
     private Skin? Art() => Theme.IsNative && TextRig.ViewportW > 0 && _chrome.Arm(Log, "") ? _chrome : null;
+    private Skin? RowArt() => Theme.IsNative && TextRig.ViewportW > 0 && _rowChrome.Arm(Log, "") ? _rowChrome : null;
     private bool NativeArt => Theme.IsNative && _chrome.Armed;
+
+    private static void FlushRowArt(Skin rowArt, ScrollColumn col)
+    {
+        int cx = (int)MathF.Floor(col.X);
+        int cy = (int)MathF.Floor(col.Y);
+        int cw = Math.Max(0, (int)MathF.Ceiling(col.X + col.W) - cx);
+        int ch = Math.Max(0, (int)MathF.Ceiling(col.Y + col.H) - cy);
+        for (int p = 0; p < NativeChrome.Count; p++)
+            rowArt.FlushClipped(p, cx, cy, cw, ch);
+    }
 
     private static bool DrawArt(Skin? skin, int part, float x0, float y0, float x1, float y1, float alpha = 1f)
     {
@@ -40,7 +54,10 @@ public sealed partial class WorkshopWindow
     {
         if (!Open || Body == null || Small == null) return;
         Skin? skin = Art();
+        Skin? rowArt = skin != null ? RowArt() : null;
+        SyncColumnLook();
         skin?.Begin();
+        rowArt?.Begin();
 
         if (!DrawArt(skin, NativeChrome.Frame, X, Y, X + W, Y + H))
         {
@@ -48,7 +65,7 @@ public sealed partial class WorkshopWindow
             Outline(b, X, Y, X + W, Y + H, Role.Border);
         }
 
-        EmitBody(b, skin);
+        EmitBody(b, skin, rowArt);
 
         if (skin == null)
         {
@@ -56,6 +73,8 @@ public sealed partial class WorkshopWindow
             return;
         }
         skin.Flush();
+        if (rowArt != null)
+            FlushRowArt(rowArt, View == ManagerView.ModManager ? InspectorCol : FullCol);
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
         b.Clear();
         skin.Begin();
@@ -89,7 +108,7 @@ public sealed partial class WorkshopWindow
             Tip.Draw(b, Small, Small.Ascent, Rgba(Role.ListBg), Theme.Rgb(Role.Tx), VpW, VpH, skin);
     }
 
-    private void EmitBody(VertexBatch b, Skin? skin)
+    private void EmitBody(VertexBatch b, Skin? skin, Skin? rowArt)
     {
         GlyphAtlas body = Body!;
         GlyphAtlas small = Small!;
@@ -101,13 +120,13 @@ public sealed partial class WorkshopWindow
             DrawDisabledBanner(b, small);
 
         if (View == ManagerView.ModManager)
-            DrawModManagerBody(b, skin, body, small);
+            DrawModManagerBody(b, skin, rowArt, body, small);
         else if (View == ManagerView.DevHotReload)
-            DrawDevTabBody(b, skin, body, small);
+            DrawDevTabBody(b, skin, rowArt, body, small);
         else if (View == ManagerView.Settings)
-            DrawSettingsTabBody(b, skin, body, small);
+            DrawSettingsTabBody(b, skin, rowArt, body, small);
         else
-            DrawFullViewBody(b, skin, body, small);
+            DrawFullViewBody(b, skin, rowArt, body, small);
 
         DrawFooter(b, skin, small);
     }
@@ -115,7 +134,7 @@ public sealed partial class WorkshopWindow
     private void DrawDisabledBanner(VertexBatch b, GlyphAtlas small)
     {
         float x0 = X + Pad, x1 = X + W - Pad;
-        float y0 = BodyTop() + 0.2f * Em, y1 = y0 + 1.55f * Em;
+        float y0 = ToolbarBottom() + 0.15f * Em, y1 = y0 + 1.55f * Em;
         Fill(b, x0, y0, x1, y1, Role.StripBg);
         Outline(b, x0, y0, x1, y1, Role.StripBorder);
         DrawText(b, small, HintOff, x0 + 0.55f * Em, y0 + (y1 - y0 - SmallLh) * 0.5f + small.Ascent, Role.Warn, x1 - 0.5f * Em);
@@ -162,15 +181,38 @@ public sealed partial class WorkshopWindow
     private void DrawToolbar(VertexBatch b, Skin? skin, GlyphAtlas small)
     {
         float ty0 = Y + HeaderH;
-        float ty1 = BodyTop();
+        float ty1 = ToolbarBottom();
         if (skin == null)
             Fill(b, X + 1f, ty0, X + W - 1f, ty1, Role.SubBg);
         Fill(b, X + 1f, ty1 - 1f, X + W - 1f, ty1, Role.ColBorder);
 
+        float rowBase = ty0 + (ToolbarH - SmallLh) * 0.5f + small.Ascent;
         if (View == ManagerView.Settings)
         {
-            float baseLine = ty0 + (ToolbarH - SmallLh) * 0.5f + small.Ascent;
-            DrawText(b, small, HintSettingsToolbar, X + Pad, baseLine, Role.Tx2, X + W - Pad);
+            DrawText(b, small, HintSettingsToolbar, X + Pad, rowBase, Role.Tx2, X + W - Pad);
+            return;
+        }
+
+        if (View == ManagerView.DevHotReload || View == ManagerView.StatusAndPaths)
+        {
+            float textRight = X + W - Pad;
+            if (_snap.PendingApply)
+            {
+                float pw = UiText.Measure(small, PendingBadge) + 0.8f * Em;
+                float px1 = X + W - Pad;
+                float px0 = px1 - pw;
+                if (px0 > X + Pad + 10f * Em)
+                {
+                    float py0 = ty0 + (ToolbarH - 1.6f * Em) * 0.5f;
+                    float py1 = py0 + 1.6f * Em;
+                    Fill(b, px0, py0, px1, py1, Role.StripBg);
+                    Outline(b, px0, py0, px1, py1, Role.Warn);
+                    DrawText(b, small, PendingBadge, px0 + 0.4f * Em, rowBase, Role.Warn, px1 - 0.25f * Em);
+                    textRight = px0 - 0.6f * Em;
+                }
+            }
+            string hint = View == ManagerView.DevHotReload ? HintDevToolbar : HintStatusToolbar;
+            DrawText(b, small, hint, X + Pad, rowBase, Role.Tx2, textRight);
             return;
         }
 
@@ -178,8 +220,8 @@ public sealed partial class WorkshopWindow
         {
             TierSegmentRect(0, out float o0, out float o1, out float oy0, out float oy1);
             TierSegmentRect(1, out float d0, out float d1, out float dy0, out float dy1);
-            DrawButtonBox(b, skin, small, "Override", o0, oy0, o1, oy1, active: _activeTier == 0, hot: false);
-            DrawButtonBox(b, skin, small, "Dev", d0, dy0, d1, dy1, active: _activeTier == 1, hot: false, warnBorder: _activeTier == 1 && _snap.DevMasterOff);
+            DrawButtonBox(b, skin, small, "Override", o0, oy0, o1, oy1, active: _activeTier == 0, hot: _hoverTierBtn == 0);
+            DrawButtonBox(b, skin, small, "Dev", d0, dy0, d1, dy1, active: _activeTier == 1, hot: _hoverTierBtn == 1, warnBorder: _activeTier == 1 && _snap.DevMasterOff);
         }
 
         SearchBoxRect(out float sx0, out float sx1, out float sy0, out float sy1);
@@ -210,43 +252,43 @@ public sealed partial class WorkshopWindow
         }
 
         float badgeMinLeft = sx1;
+        float badgeMaxRight = X + W - Pad;
+        float badgeY0 = sy0, badgeY1 = sy1;
         if (View == ManagerView.AllOverlaps)
         {
             for (int f = 0; f < OverlapFilterLabels.Length; f++)
             {
                 OverlapFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
                 bool warnChip = (f == 3 && _snap.TwoDaConflicts > 0) || (f == 4 && _snap.StalePinCount > 0);
-                DrawButtonBox(b, skin, small, OverlapFilterCaption(f), fx0, fy0, fx1, fy1, active: _overlapFilter == f, hot: false, warnBorder: warnChip);
+                DrawButtonBox(b, skin, small, OverlapFilterCaption(f), fx0, fy0, fx1, fy1, active: _overlapFilter == f, hot: _hoverOverlapFilter == f, warnBorder: warnChip);
                 badgeMinLeft = fx1;
             }
         }
+        else
+        {
+            PrioritySegmentRect(0, out float p0x0, out float p0x1, out float p0y0, out float p0y1);
+            PrioritySegmentRect(1, out float p1x0, out float p1x1, out float p1y0, out float p1y1);
+            bool p0Active = _activeTier == 1 ? _snap.DevPriorityMode != 1 : _snap.PriorityMode != 1;
+            string lbl0 = _activeTier == 1 ? "Dev root wins" : "Local wins";
+            string lbl1 = _activeTier == 1 ? "Dev pkgs win" : "Mods win";
+            DrawButtonBox(b, skin, small, lbl0, p0x0, p0y0, p0x1, p0y1, active: p0Active, hot: _hoverPrioBtn == 0);
+            DrawButtonBox(b, skin, small, lbl1, p1x0, p1y0, p1x1, p1y1, active: !p0Active, hot: _hoverPrioBtn == 1);
+            badgeMaxRight = p0x0 - 0.5f * Em;
+            badgeY0 = p0y0;
+            badgeY1 = p0y1;
+        }
 
-        PrioritySegmentRect(0, out float p0x0, out float p0x1, out float p0y0, out float p0y1);
-        PrioritySegmentRect(1, out float p1x0, out float p1x1, out float p1y0, out float p1y1);
-        bool p0Active = _activeTier == 1 ? _snap.DevPriorityMode != 1 : _snap.PriorityMode != 1;
-        string lbl0 = _activeTier == 1 ? "Dev root wins" : "Local wins";
-        string lbl1 = _activeTier == 1 ? "Dev pkgs win" : "Mods win";
-        DrawButtonBox(b, skin, small, lbl0, p0x0, p0y0, p0x1, p0y1, active: p0Active, hot: false);
-        DrawButtonBox(b, skin, small, lbl1, p1x0, p1y0, p1x1, p1y1, active: !p0Active, hot: false);
-
-        if (_snap.PendingApply && badgeMinLeft + 1.0f * Em < p0x0)
+        if (_snap.PendingApply && badgeMinLeft + 1.0f * Em < badgeMaxRight)
         {
             float pw = UiText.Measure(small, PendingBadge) + 0.8f * Em;
-            float px1 = p0x0 - 0.5f * Em;
+            float px1 = badgeMaxRight;
             float px0 = px1 - pw;
             if (px0 > badgeMinLeft + 0.4f * Em)
             {
-                Fill(b, px0, p0y0, px1, p0y1, Role.StripBg);
-                Outline(b, px0, p0y0, px1, p0y1, Role.Warn);
+                Fill(b, px0, badgeY0, px1, badgeY1, Role.StripBg);
+                Outline(b, px0, badgeY0, px1, badgeY1, Role.Warn);
                 DrawText(b, small, PendingBadge, px0 + 0.4f * Em, textBase, Role.Warn, px1 - 0.25f * Em);
             }
-        }
-
-        if (View == ManagerView.Settings)
-        {
-            float baseLine = ty0 + (ToolbarH - SmallLh) * 0.5f + small.Ascent;
-            DrawText(b, small, HintSettingsToolbar, X + Pad, baseLine, Role.Tx2, X + W - Pad);
-            return;
         }
 
         if (View == ManagerView.ModManager)
@@ -262,12 +304,23 @@ public sealed partial class WorkshopWindow
         ProfileBtnRect(0, out float pb0, out float pb1, out float py0, out float py1);
         if (_creatingProfile)
         {
-            Fill(b, pb0, py0, pb1, py1, Role.Input);
+            if (!DrawArt(skin, NativeChrome.Edit, pb0, py0, pb1, py1))
+                Fill(b, pb0, py0, pb1, py1, Role.Input);
             Outline(b, pb0, py0, pb1, py1, Role.Accent2);
             float tBase = py0 + (py1 - py0 - SmallLh) * 0.5f + small.Ascent;
-            int from = UiText.TailFrom(small, _newProfileName, MathF.Max(Em, pb1 - pb0 - 0.8f * Em));
-            float tend = UiText.DrawTyped(b, small, _newProfileName, from, pb0 + 0.35f * Em, tBase, Theme.Rgb(Role.Hi), pb1 - 0.3f * Em);
-            Fill(b, tend + 1f, py0 + 0.2f * Em, tend + 2.5f, py1 - 0.2f * Em, Role.Hi);
+            float tLeft = pb0 + 0.35f * Em;
+            float tClip = pb1 - 0.3f * Em;
+            if (string.IsNullOrEmpty(_newProfileName))
+            {
+                DrawText(b, small, HintProfileName, tLeft, tBase, Role.Tx3, tClip);
+                Fill(b, tLeft, py0 + 0.2f * Em, tLeft + 1.5f, py1 - 0.2f * Em, Role.Hi);
+            }
+            else
+            {
+                int from = UiText.TailFrom(small, _newProfileName, MathF.Max(Em, pb1 - pb0 - 0.8f * Em));
+                float tend = UiText.DrawTyped(b, small, _newProfileName, from, tLeft, tBase, Theme.Rgb(Role.Hi), tClip);
+                Fill(b, tend + 1f, py0 + 0.2f * Em, tend + 2.5f, py1 - 0.2f * Em, Role.Hi);
+            }
         }
         else
         {
@@ -283,39 +336,41 @@ public sealed partial class WorkshopWindow
                 pBase,
                 _profileBtnLabel,
                 dart ? PanelChrome.C(Theme.Rgb(Role.Input), 0f) : Rgba(Role.Input),
-                Theme.Rgb(ProfileDrop.Open ? Role.Hi : Role.Tx));
-            if (!dart) Outline(b, pb0, py0, pb1, py1, ProfileDrop.Open ? Role.Accent2 : Role.Frame2);
+                Theme.Rgb(ProfileDrop.Open || _hoverProfileBtn == 0 ? Role.Hi : Role.Tx));
+            if (!dart) Outline(b, pb0, py0, pb1, py1, ProfileDrop.Open || _hoverProfileBtn == 0 ? Role.Accent2 : Role.Frame2);
         }
 
         ProfileBtnRect(1, out float nb0, out float nb1, out _, out _);
-        DrawButtonBox(b, skin, small, _creatingProfile ? "Save" : "+New", nb0, py0, nb1, py1, active: _creatingProfile, hot: false);
+        DrawButtonBox(b, skin, small, _creatingProfile ? "Save" : "+New", nb0, py0, nb1, py1, active: _creatingProfile, hot: _hoverProfileBtn == 1);
 
         bool canDel = _snap.Profiles.Length > 1 && _snap.ActiveProfile != "default";
+        bool armedDel = canDel && ProfileDeleteArmedNow;
         ProfileBtnRect(2, out float db0, out float db1, out _, out _);
-        DrawButtonBox(b, skin, small, "Del", db0, py0, db1, py1, active: false, hot: false, alpha: canDel ? 1f : 0.4f);
+        DrawButtonBox(b, skin, small, armedDel ? "Sure?" : "Del", db0, py0, db1, py1, active: false, hot: canDel && _hoverProfileBtn == 2, alpha: canDel ? 1f : 0.4f, warnBorder: armedDel);
 
         ProfileBtnRect(3, out float eb0, out float eb1, out _, out _);
-        DrawButtonBox(b, skin, small, CopiedShownNow("profile_export") ? "Copied" : "Export", eb0, py0, eb1, py1, active: false, hot: false);
+        DrawButtonBox(b, skin, small, CopiedShownNow("profile_export") ? "Copied" : "Export", eb0, py0, eb1, py1, active: false, hot: _hoverProfileBtn == 3);
 
         ProfileBtnRect(4, out float ib0, out float ib1, out _, out _);
-        DrawButtonBox(b, skin, small, CopiedShownNow("profile_import") ? "Loaded" : "Import", ib0, py0, ib1, py1, active: false, hot: false);
+        DrawButtonBox(b, skin, small, CopiedShownNow("profile_import") ? "Loaded" : "Import", ib0, py0, ib1, py1, active: false, hot: _hoverProfileBtn == 4);
 
         // Source filter chips
         for (int f = 0; f < SourceFilterLabels.Length; f++)
         {
             SourceFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
-            DrawButtonBox(b, skin, small, SourceFilterLabels[f], fx0, fy0, fx1, fy1, active: _sourceFilter == f, hot: false);
+            if (fx1 <= fx0 + 0.5f * Em) break;
+            DrawButtonBox(b, skin, small, SourceFilterLabels[f], fx0, fy0, fx1, fy1, active: _sourceFilter == f, hot: _hoverSourceFilter == f);
         }
 
         // Right-aligned Auto-Sort & All Dev Off safety toggle
         AutoSortBtnRect(out float as0, out float as1, out float asy0, out float asy1);
-        DrawButtonBox(b, skin, small, "Auto-Sort", as0, asy0, as1, asy1, active: false, hot: false);
+        DrawButtonBox(b, skin, small, "Auto-Sort", as0, asy0, as1, asy1, active: false, hot: _hoverAutoSort);
 
         DevMasterBtnRect(out float dm0, out float dm1, out float dmy0, out float dmy1);
-        DrawButtonBox(b, skin, small, _devMasterBtnLabel, dm0, dmy0, dm1, dmy1, active: _snap.DevMasterOff, hot: false, warnBorder: _snap.DevMasterOff);
+        DrawButtonBox(b, skin, small, _devMasterBtnLabel, dm0, dmy0, dm1, dmy1, active: _snap.DevMasterOff, hot: _hoverDevMaster, warnBorder: _snap.DevMasterOff);
     }
 
-    private void DrawModManagerBody(VertexBatch b, Skin? skin, GlyphAtlas body, GlyphAtlas small)
+    private void DrawModManagerBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
     {
         float bodyY = BodyTop();
         float bodyBottom = BodyBottom();
@@ -333,13 +388,13 @@ public sealed partial class WorkshopWindow
         }
 
         PaneBounds(0, out float ix0, out float _);
-        PaneBounds(1, out float ax0, out float ax1);
+        PaneBounds(1, out float ax0, out float _);
         PaneBounds(2, out float rx0, out float rx1);
         float headBase = bodyY + (PaneHeadH - SmallLh) * 0.5f + small.Ascent;
 
         PaneToggleAllRect(false, out float ebx0, out float ebx1, out float eby0, out float eby1);
         DrawText(b, small, _inactiveHeader, ix0 + 0.5f * Em, headBase, Role.Tx2, ebx0 - 0.3f * Em);
-        DrawButtonBox(b, skin, small, "Enable All", ebx0, eby0, ebx1, eby1, active: false, hot: false);
+        DrawButtonBox(b, skin, small, "Enable All", ebx0, eby0, ebx1, eby1, active: false, hot: _hoverToggleAll == 0);
 
         if (_creatingSep)
         {
@@ -370,9 +425,9 @@ public sealed partial class WorkshopWindow
             }
 
             SepCreateCommitRect(out float ad0, out float ad1, out float ady0, out float ady1);
-            DrawButtonBox(b, skin, small, "Add", ad0, ady0, ad1, ady1, active: true, hot: false);
+            DrawButtonBox(b, skin, small, "Add", ad0, ady0, ad1, ady1, active: true, hot: _hoverSepCreateBtn == 0);
             SepCreateCancelRect(out float cn0, out float cn1, out float cny0, out float cny1);
-            DrawButtonBox(b, skin, small, "×", cn0, cny0, cn1, cny1, active: false, hot: false);
+            DrawButtonBox(b, skin, small, "×", cn0, cny0, cn1, cny1, active: false, hot: _hoverSepCreateBtn == 1);
         }
         else
         {
@@ -380,14 +435,14 @@ public sealed partial class WorkshopWindow
             PaneToggleAllRect(true, out float dbx0, out float dbx1, out float dby0, out float dby1);
             DrawText(b, small, _activeHeader, ax0 + 0.5f * Em, headBase, _activeTier == 1 && _snap.DevMasterOff ? Role.Warn : Role.Hi, spx0 - 0.3f * Em);
             DrawButtonBox(b, skin, small, "+ Sep", spx0, spy0, spx1, spy1, active: false, hot: _hoverAddSepBtn);
-            DrawButtonBox(b, skin, small, "Disable All", dbx0, dby0, dbx1, dby1, active: false, hot: false);
+            DrawButtonBox(b, skin, small, "Disable All", dbx0, dby0, dbx1, dby1, active: false, hot: _hoverToggleAll == 1);
         }
 
         DrawText(b, small, "Package Inspector & Overlaps", rx0 + 0.55f * Em, headBase, Role.Hi, rx1 - 0.4f * Em);
 
         DrawModList(b, skin, body, small, InactiveCol, _inactiveRows, activeList: false, HintEmptyInactive);
         DrawModList(b, skin, body, small, ActiveCol, _activeRows, activeList: true, HintEmptyActive);
-        DrawInspector(b, skin, body, small, rx0, rx1);
+        DrawInspector(b, skin, rowArt, body, small, rx0, rx1);
     }
 
     private void DrawModList(
@@ -404,13 +459,13 @@ public sealed partial class WorkshopWindow
         b.ClipX(col.X + 1f, col.X + col.W - (col.Overflows ? col.Width : 0f));
         b.ClipY(col.Y, col.Y + col.H);
 
-        if (rows.Count == 0)
-        {
-            string msg = !_snap.EnabledBoot && activeList ? HintOff : emptyText;
-            DrawText(b, small, msg, col.X + 0.7f * Em, col.Y + 1.0f * Em + small.Ascent, Role.Tx3, contentRight);
-        }
-        else
-        {
+            if (rows.Count == 0)
+            {
+                string msg = !_snap.EnabledBoot && activeList ? HintOff : emptyText;
+                DrawText(b, small, msg, col.X + 0.7f * Em, col.Y + 1.0f * Em + small.Ascent, Role.Tx3, contentRight);
+            }
+            else
+            {
             for (int i = 0; i < rows.Count; i++)
             {
                 ModRowVm r = rows[i];
@@ -606,14 +661,15 @@ public sealed partial class WorkshopWindow
                 DrawText(b, small, r.SubLine, xCursor, subBase, Role.Tx2, contentRight - 0.3f * Em, alpha);
             }
 
-            if (_dragging && activeList && _dropOnActive)
+        }
+
+        if (_dragging && activeList && _dropOnActive)
+        {
+            float iy = col.ToScreen(0.2f * Em + _dropVisualSlot * RowH) - 1f;
+            if (iy >= col.Y - 2f && iy <= col.Y + col.H + 2f)
             {
-                float iy = col.ToScreen(0.2f * Em + _dropVisualSlot * RowH) - 1f;
-                if (iy >= col.Y - 2f && iy <= col.Y + col.H + 2f)
-                {
-                    Fill(b, col.X + 4f, iy - 1f, contentRight, iy + 2f, Role.Accent2);
-                    Fill(b, col.X + 2f, iy - 3f, col.X + 7f, iy + 4f, Role.Hi);
-                }
+                Fill(b, col.X + 4f, iy - 1f, contentRight, iy + 2f, Role.Accent2);
+                Fill(b, col.X + 2f, iy - 3f, col.X + 7f, iy + 4f, Role.Hi);
             }
         }
 
@@ -631,7 +687,7 @@ public sealed partial class WorkshopWindow
         DrawText(b, small, glyph, x0 + (x1 - x0 - gw) * 0.5f, y0 + (y1 - y0 - SmallLh) * 0.5f + small.Ascent, enabled ? Role.Hi : Role.Tx3, x1, a);
     }
 
-    private void DrawInspector(VertexBatch b, Skin? skin, GlyphAtlas body, GlyphAtlas small, float rx0, float rx1)
+    private void DrawInspector(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small, float rx0, float rx1)
     {
         if (_inspector.Exists)
         {
@@ -700,60 +756,84 @@ public sealed partial class WorkshopWindow
         b.ClipX(InspectorCol.X + 1f, InspectorCol.X + InspectorCol.W - (InspectorCol.Overflows ? InspectorCol.Width : 0f));
         b.ClipY(InspectorCol.Y, InspectorCol.Y + InspectorCol.H);
 
+        float colTop = InspectorCol.Y, colBot = InspectorCol.Y + InspectorCol.H;
         float cy = _inspectorTextY0;
         for (int i = 0; i < _inspector.TitleLines.Length; i++)
         {
             float sy = InspectorCol.ToScreen(cy);
-            DrawText(b, body, _inspector.TitleLines[i], xPad, sy + body.Ascent, Role.Hi, right);
+            if (sy + BodyLh > colTop && sy < colBot)
+                DrawText(b, body, _inspector.TitleLines[i], xPad, sy + body.Ascent, Role.Hi, right);
             cy += BodyLh;
         }
 
         if (_inspector.Exists)
         {
             float badgeY0 = InspectorCol.ToScreen(_inspBadgesY);
-            float bx = xPad;
-            Role statusRole = _inspector.Mounted ? Role.Ok : _inspector.Enabled || _inspector.Source == 2 ? Role.Warn : Role.Tx2;
-            Role titleSrcRole = _inspector.TitleSource >= 3 ? Role.Accent2 : Role.Tx2;
-            bx = DrawBadge(b, small, _inspector.StatusBadge, bx, badgeY0, statusRole) + 0.35f * Em;
-            bx = DrawBadge(b, small, _inspector.KindBadge, bx, badgeY0, _inspector.Tier == 1 ? Role.Accent2 : Role.Tx2) + 0.35f * Em;
-            bx = DrawBadge(b, small, _inspector.SourceBadge, bx, badgeY0, titleSrcRole) + 0.35f * Em;
-            if (!string.IsNullOrEmpty(_inspector.GitBranch))
-                bx = DrawBadge(b, small, _inspector.GitBranch, bx, badgeY0, Role.Ok) + 0.35f * Em;
-            DrawText(b, small, _inspector.IdLine, bx, badgeY0 + 0.08f * Em + small.Ascent, Role.Tx3, right);
+            if (badgeY0 + SmallLh + 0.2f * Em > colTop && badgeY0 < colBot)
+            {
+                float bx = xPad;
+                Role statusRole = _inspector.Mounted ? Role.Ok : _inspector.Enabled || _inspector.Source == 2 ? Role.Warn : Role.Tx2;
+                Role titleSrcRole = _inspector.TitleSource >= 3 ? Role.Accent2 : Role.Tx2;
+                bx = DrawBadge(b, small, _inspector.StatusBadge, bx, badgeY0, statusRole) + 0.35f * Em;
+                bx = DrawBadge(b, small, _inspector.KindBadge, bx, badgeY0, _inspector.Tier == 1 ? Role.Accent2 : Role.Tx2) + 0.35f * Em;
+                bx = DrawBadge(b, small, _inspector.SourceBadge, bx, badgeY0, titleSrcRole) + 0.35f * Em;
+                if (!string.IsNullOrEmpty(_inspector.GitBranch))
+                    bx = DrawBadge(b, small, _inspector.GitBranch, bx, badgeY0, Role.Ok) + 0.35f * Em;
+                DrawText(b, small, _inspector.IdLine, bx, badgeY0 + 0.08f * Em + small.Ascent, Role.Tx3, right);
+            }
 
             if (_renaming)
             {
                 InspRenameBoxRect(out float erx0, out float erx1, out float ery0, out float ery1);
-                Fill(b, erx0, ery0, erx1, ery1, Role.Input);
-                Outline(b, erx0, ery0, erx1, ery1, Role.Accent2);
-                float tBase = ery0 + (ery1 - ery0 - SmallLh) * 0.5f + small.Ascent;
-                float tLeft = erx0 + 0.4f * Em;
-                int from = UiText.TailFrom(small, _renameText, MathF.Max(Em, erx1 - erx0 - 0.8f * Em));
-                float tend = UiText.DrawTyped(b, small, _renameText, from, tLeft, tBase, Theme.Rgb(Role.Hi), erx1 - 0.35f * Em);
-                Fill(b, tend + 1f, ery0 + 0.22f * Em, tend + 2.5f, ery1 - 0.22f * Em, Role.Hi);
-                DrawText(b, small, HintRename, xPad, InspectorCol.ToScreen(_inspRenameHintY) + small.Ascent, Role.Tx3, right);
+                if (ery1 > colTop && ery0 < colBot)
+                {
+                    if (!DrawArt(rowArt, NativeChrome.Edit, erx0, ery0, erx1, ery1))
+                        Fill(b, erx0, ery0, erx1, ery1, Role.Input);
+                    Outline(b, erx0, ery0, erx1, ery1, Role.Accent2);
+                    float tBase = ery0 + (ery1 - ery0 - SmallLh) * 0.5f + small.Ascent;
+                    float tLeft = erx0 + 0.4f * Em;
+                    int from = UiText.TailFrom(small, _renameText, MathF.Max(Em, erx1 - erx0 - 0.8f * Em));
+                    float tend = UiText.DrawTyped(b, small, _renameText, from, tLeft, tBase, Theme.Rgb(Role.Hi), erx1 - 0.35f * Em);
+                    Fill(b, tend + 1f, ery0 + 0.22f * Em, tend + 2.5f, ery1 - 0.22f * Em, Role.Hi);
+                }
+                float hintY = InspectorCol.ToScreen(_inspRenameHintY);
+                if (hintY + SmallLh > colTop && hintY < colBot)
+                    DrawText(b, small, HintRename, xPad, hintY + small.Ascent, Role.Tx3, right);
             }
 
             if (_inspector.IsSeparator)
             {
                 float colLblY = InspectorCol.ToScreen(_inspSepColorY);
-                DrawText(b, small, "SECTION COLOR", xPad, colLblY + small.Ascent, Role.Tx3, right);
-                for (int c = 0; c < SepAccentRgb.Length; c++)
+                if (colLblY + 2.5f * Em > colTop && colLblY < colBot)
                 {
-                    InspSepSwatchRect(c, out float swx0, out float swx1, out float swy0, out float swy1);
-                    PanelChrome.Fill(b, swx0, swy0, swx1, swy1, SepAccentRgb[c], _inspector.SepColor == c ? 1f : 0.72f);
-                    if (_inspector.SepColor == c || _hoverInspSepColor == c)
-                        Outline(b, swx0, swy0, swx1, swy1, _inspector.SepColor == c ? Role.Hi : Role.Accent2);
+                    DrawText(b, small, "SECTION COLOR", xPad, colLblY + small.Ascent, Role.Tx3, right);
+                    for (int c = 0; c < SepAccentRgb.Length; c++)
+                    {
+                        InspSepSwatchRect(c, out float swx0, out float swx1, out float swy0, out float swy1);
+                        PanelChrome.Fill(b, swx0, swy0, swx1, swy1, SepAccentRgb[c], _inspector.SepColor == c ? 1f : 0.72f);
+                        if (_inspector.SepColor == c || _hoverInspSepColor == c)
+                            Outline(b, swx0, swy0, swx1, swy1, _inspector.SepColor == c ? Role.Hi : Role.Accent2);
+                    }
                 }
 
-                DrawText(b, small, "ABOUT SEPARATORS", xPad, InspectorCol.ToScreen(_inspDescHeadY) + small.Ascent, Role.Tx3, right);
+                float dHeadY = InspectorCol.ToScreen(_inspDescHeadY);
+                if (dHeadY + SmallLh > colTop && dHeadY < colBot)
+                    DrawText(b, small, "ABOUT SEPARATORS", xPad, dHeadY + small.Ascent, Role.Tx3, right);
                 for (int i = 0; i < _inspector.DescLines.Length; i++)
-                    DrawText(b, small, _inspector.DescLines[i], xPad, InspectorCol.ToScreen(_inspDescBodyY + i * SmallLh) + small.Ascent, Role.Tx, right);
+                {
+                    float ly = InspectorCol.ToScreen(_inspDescBodyY + i * SmallLh);
+                    if (ly + SmallLh > colTop && ly < colBot)
+                        DrawText(b, small, _inspector.DescLines[i], xPad, ly + small.Ascent, Role.Tx, right);
+                }
 
-                DrawText(b, small, "MODS IN SECTION (CLICK TO JUMP)", xPad, InspectorCol.ToScreen(_inspOverlapsHeadY) + small.Ascent, Role.Tx3, right);
+                float oHeadY = InspectorCol.ToScreen(_inspOverlapsHeadY);
+                if (oHeadY + SmallLh > colTop && oHeadY < colBot)
+                    DrawText(b, small, "MODS IN SECTION (CLICK TO JUMP)", xPad, oHeadY + small.Ascent, Role.Tx3, right);
                 if (_inspector.Overlaps.Length == 0)
                 {
-                    DrawText(b, small, "No active mods under this separator yet.", xPad, InspectorCol.ToScreen(_inspectorOverlapsY0) + small.Ascent, Role.Tx2, right);
+                    float eY = InspectorCol.ToScreen(_inspectorOverlapsY0);
+                    if (eY + SmallLh > colTop && eY < colBot)
+                        DrawText(b, small, "No active mods under this separator yet.", xPad, eY + small.Ascent, Role.Tx2, right);
                 }
                 else
                 {
@@ -761,7 +841,7 @@ public sealed partial class WorkshopWindow
                     {
                         InspectorOverlapVm ov = _inspector.Overlaps[i];
                         float sy = InspectorCol.ToScreen(_inspectorOverlapsY0 + i * _inspectorOverlapsRowH);
-                        if (sy + _inspectorOverlapsRowH <= InspectorCol.Y || sy >= InspectorCol.Y + InspectorCol.H) continue;
+                        if (sy + _inspectorOverlapsRowH <= colTop || sy >= colBot) continue;
                         bool hotOv = i == _hoverOverlapIdx && !string.IsNullOrEmpty(ov.JumpUid);
                         if (hotOv) Fill(b, xPad, sy, right, sy + _inspectorOverlapsRowH - 2f, Role.NavOn);
                         else if ((i & 1) == 1) Fill(b, xPad, sy, right, sy + _inspectorOverlapsRowH - 2f, Role.HeaderBg, 0.25f);
@@ -777,6 +857,7 @@ public sealed partial class WorkshopWindow
                 for (int i = 0; i < _inspector.MetaRows.Length; i++)
                 {
                     float sy = InspectorCol.ToScreen(_inspMetaY + i * metaStep);
+                    if (sy + metaStep <= colTop || sy >= colBot) continue;
                     (string k, string v) = _inspector.MetaRows[i];
                     DrawText(b, small, k, xPad, sy + small.Ascent, Role.Tx3, valX - 0.3f * Em);
                     DrawText(b, small, v, valX, sy + small.Ascent, Role.Tx, right);
@@ -785,30 +866,46 @@ public sealed partial class WorkshopWindow
                 if (_inspector.DepIssueLines.Length > 0)
                 {
                     float dy0 = InspectorCol.ToScreen(_inspDepY);
-                    Fill(b, xPad, dy0, right, dy0 + _inspDepH, Role.StripBg);
-                    Outline(b, xPad, dy0, right, dy0 + _inspDepH, Role.Warn);
-                    for (int i = 0; i < _inspector.DepIssueLines.Length; i++)
-                        DrawText(b, small, _inspector.DepIssueLines[i], xPad + 0.45f * Em, dy0 + 0.35f * Em + i * SmallLh + small.Ascent, Role.Warn, right - 0.4f * Em);
+                    if (dy0 + _inspector.DepIssueLines.Length * SmallLh + 0.7f * Em > colTop && dy0 < colBot)
+                    {
+                        Fill(b, xPad, dy0, right, dy0 + _inspDepH, Role.StripBg);
+                        Outline(b, xPad, dy0, right, dy0 + _inspDepH, Role.Warn);
+                        for (int i = 0; i < _inspector.DepIssueLines.Length; i++)
+                            DrawText(b, small, _inspector.DepIssueLines[i], xPad + 0.45f * Em, dy0 + 0.35f * Em + i * SmallLh + small.Ascent, Role.Warn, right - 0.4f * Em);
+                    }
                 }
 
                 if (_inspector.WarningLines.Length > 0)
                 {
                     float wy0 = InspectorCol.ToScreen(_inspWarnY);
-                    Fill(b, xPad, wy0, right, wy0 + _inspWarnH, Role.StripBg);
-                    Outline(b, xPad, wy0, right, wy0 + _inspWarnH, Role.StripBorder);
-                    for (int i = 0; i < _inspector.WarningLines.Length; i++)
-                        DrawText(b, small, _inspector.WarningLines[i], xPad + 0.45f * Em, wy0 + 0.35f * Em + i * SmallLh + small.Ascent, Role.Warn, right - 0.4f * Em);
+                    if (wy0 + _inspWarnH > colTop && wy0 < colBot)
+                    {
+                        Fill(b, xPad, wy0, right, wy0 + _inspWarnH, Role.StripBg);
+                        Outline(b, xPad, wy0, right, wy0 + _inspWarnH, Role.StripBorder);
+                        for (int i = 0; i < _inspector.WarningLines.Length; i++)
+                            DrawText(b, small, _inspector.WarningLines[i], xPad + 0.45f * Em, wy0 + 0.35f * Em + i * SmallLh + small.Ascent, Role.Warn, right - 0.4f * Em);
+                    }
                 }
 
-                DrawText(b, small, "DESCRIPTION / MANIFEST", xPad, InspectorCol.ToScreen(_inspDescHeadY) + small.Ascent, Role.Tx3, right);
+                float dHeadY = InspectorCol.ToScreen(_inspDescHeadY);
+                if (dHeadY + SmallLh > colTop && dHeadY < colBot)
+                    DrawText(b, small, "DESCRIPTION / MANIFEST", xPad, dHeadY + small.Ascent, Role.Tx3, right);
                 for (int i = 0; i < _inspector.DescLines.Length; i++)
-                    DrawText(b, small, _inspector.DescLines[i], xPad, InspectorCol.ToScreen(_inspDescBodyY + i * SmallLh) + small.Ascent, Role.Tx, right);
+                {
+                    float ly = InspectorCol.ToScreen(_inspDescBodyY + i * SmallLh);
+                    if (ly + SmallLh > colTop && ly < colBot)
+                        DrawText(b, small, _inspector.DescLines[i], xPad, ly + small.Ascent, Role.Tx, right);
+                }
 
-                DrawText(b, small, "FILE OVERLAPS (CLICK MOD TO JUMP · PIN OVERRIDE)", xPad, InspectorCol.ToScreen(_inspOverlapsHeadY) + small.Ascent, Role.Tx3, right);
+                float oHeadY = InspectorCol.ToScreen(_inspOverlapsHeadY);
+                if (oHeadY + SmallLh > colTop && oHeadY < colBot)
+                    DrawText(b, small, "FILE OVERLAPS (CLICK MOD TO JUMP · PIN OVERRIDE)", xPad, oHeadY + small.Ascent, Role.Tx3, right);
                 float ovY = _inspectorOverlapsY0;
                 if (_inspector.Overlaps.Length == 0)
                 {
-                    DrawText(b, small, "No overlapping files in this tier.", xPad, InspectorCol.ToScreen(ovY) + small.Ascent, Role.Tx2, right);
+                    float eY = InspectorCol.ToScreen(ovY);
+                    if (eY + SmallLh > colTop && eY < colBot)
+                        DrawText(b, small, "No overlapping files in this tier.", xPad, eY + small.Ascent, Role.Tx2, right);
                 }
                 else
                 {
@@ -816,17 +913,20 @@ public sealed partial class WorkshopWindow
                     {
                         InspectorOverlapVm ov = _inspector.Overlaps[i];
                         float sy = InspectorCol.ToScreen(ovY + i * _inspectorOverlapsRowH);
-                        if (sy + _inspectorOverlapsRowH <= InspectorCol.Y || sy >= InspectorCol.Y + InspectorCol.H) continue;
+                        if (sy + _inspectorOverlapsRowH <= colTop || sy >= colBot) continue;
                         bool hasCtrl = !string.IsNullOrEmpty(ov.Filename);
                         bool hotCtrl = hasCtrl && (_hoverInspOvPickerIdx == i || _hoverInspOvResetIdx == i);
                         bool hotOv = i == _hoverOverlapIdx && !hotCtrl && !string.IsNullOrEmpty(ov.JumpUid);
-                        if (hotOv) Fill(b, xPad, sy, right, sy + _inspectorOverlapsRowH - 2f, Role.NavOn);
-                        else if ((i & 1) == 1) Fill(b, xPad, sy, right, sy + _inspectorOverlapsRowH - 2f, Role.HeaderBg, 0.25f);
+                        float pickX0 = 0f, pickX1 = 0f, rstX0 = 0f, rstX1 = 0f, cy0 = 0f, cy1 = 0f;
+                        if (hasCtrl)
+                            InspOverlapControlsRect(i, ov.IsPinned, out pickX0, out pickX1, out rstX0, out rstX1, out cy0, out cy1);
+                        float fillRight = rowArt != null && hasCtrl ? MathF.Max(xPad, pickX0 - 0.35f * Em) : right;
+                        if (hotOv) Fill(b, xPad, sy, fillRight, sy + _inspectorOverlapsRowH - 2f, Role.NavOn);
+                        else if ((i & 1) == 1) Fill(b, xPad, sy, fillRight, sy + _inspectorOverlapsRowH - 2f, Role.HeaderBg, 0.25f);
 
                         float labelRight = right;
                         if (hasCtrl)
                         {
-                            InspOverlapControlsRect(i, ov.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float cy0, out float cy1);
                             labelRight = pickX0 - 0.3f * Em;
                             Role pickBorder = ov.IsPinned ? (ov.PinStale ? Role.Warn : Role.Accent2) : Role.Frame2;
                             Role pickBg = _hoverInspOvPickerIdx == i ? Role.NavOn : Role.Input;
@@ -835,14 +935,14 @@ public sealed partial class WorkshopWindow
                             Dropdown.DrawBox(b, small, pickX0, cy0, pickX1, cy1, pickBase, ov.PickerText, Rgba(pickBg), Theme.Rgb(pickTextRole));
                             Outline(b, pickX0, cy0, pickX1, cy1, pickBorder);
                             if (ov.IsPinned)
-                                DrawButtonBox(b, skin, small, "×", rstX0, cy0, rstX1, cy1, active: false, hot: _hoverInspOvResetIdx == i, warnBorder: ov.PinStale);
+                                DrawButtonBox(b, rowArt, small, "×", rstX0, cy0, rstX1, cy1, active: false, hot: _hoverInspOvResetIdx == i, warnBorder: ov.PinStale);
                         }
 
                         DrawText(b, small, ov.Label, xPad + 0.3f * Em, sy + 0.2f * Em + small.Ascent, ov.Is2da ? Role.Warn : Role.Tx, labelRight);
                         Role detailRole = ov.IsPinned && !ov.PinStale
                             ? (ov.ModWins ? Role.Accent2 : Role.Warn)
                             : (ov.ModWins ? Role.Ok : Role.Warn);
-                        DrawText(b, small, ov.Detail, xPad + 0.3f * Em, sy + 0.2f * Em + SmallLh + small.Ascent, detailRole, right);
+                        DrawText(b, small, ov.Detail, xPad + 0.3f * Em, sy + 0.2f * Em + SmallLh + small.Ascent, detailRole, labelRight);
                     }
                 }
             }
@@ -851,7 +951,9 @@ public sealed partial class WorkshopWindow
         {
             for (int i = 0; i < _inspector.DescLines.Length; i++)
             {
-                DrawText(b, small, _inspector.DescLines[i], xPad, InspectorCol.ToScreen(cy) + small.Ascent, Role.Tx2, right);
+                float ly = InspectorCol.ToScreen(cy);
+                if (ly + SmallLh > colTop && ly < colBot)
+                    DrawText(b, small, _inspector.DescLines[i], xPad, ly + small.Ascent, Role.Tx2, right);
                 cy += SmallLh;
             }
         }
@@ -871,7 +973,7 @@ public sealed partial class WorkshopWindow
         return x0 + w;
     }
 
-    private void DrawFullViewBody(VertexBatch b, Skin? skin, GlyphAtlas body, GlyphAtlas small)
+    private void DrawFullViewBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
     {
         if (skin == null)
             Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg);
@@ -893,11 +995,12 @@ public sealed partial class WorkshopWindow
                 if (ny + bannerH > FullCol.Y && ny < FullCol.Y + FullCol.H)
                 {
                     Role bRole = _snap.StalePinCount > 0 ? Role.Warn : Role.Accent2;
-                    Fill(b, FullCol.X + 4f, ny, right, ny + bannerH - 4f, Role.StripBg);
-                    Outline(b, FullCol.X + 4f, ny, right, ny + bannerH - 4f, bRole);
                     PinBannerResetBtnRect(out float rx0, out float rx1, out float ry0, out float ry1);
+                    float bannerFillRight = rowArt != null ? MathF.Max(FullCol.X + 4f, rx0 - 0.35f * Em) : right;
+                    Fill(b, FullCol.X + 4f, ny, bannerFillRight, ny + bannerH - 4f, Role.StripBg);
+                    Outline(b, FullCol.X + 4f, ny, right, ny + bannerH - 4f, bRole);
                     DrawText(b, small, _pinBannerText, left + 0.3f * Em, ny + (bannerH - 4f - SmallLh) * 0.5f + small.Ascent, bRole, rx0 - 0.5f * Em);
-                    DrawButtonBox(b, skin, small, ClearPinsBannerCaption(), rx0, ry0, rx1, ry1, active: false, hot: _hoverPinBannerReset, warnBorder: ClearPinsArmedNow);
+                    DrawButtonBox(b, rowArt, small, ClearPinsBannerCaption(), rx0, ry0, rx1, ry1, active: false, hot: _hoverPinBannerReset, warnBorder: ClearPinsArmedNow);
                 }
                 yOff += bannerH;
             }
@@ -924,18 +1027,19 @@ public sealed partial class WorkshopWindow
                     OverlapRowVm r = _overlapRows[i];
                     float sy = FullCol.ToScreen(yOff + i * ovRowH);
                     if (sy + ovRowH <= FullCol.Y || sy >= FullCol.Y + FullCol.H) continue;
+                    OverlapControlsRect(i, r.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float cy0, out float cy1);
+                    float rowFillRight = rowArt != null ? MathF.Max(FullCol.X + 2f, pickX0 - 0.35f * Em) : right;
                     bool sel = !r.IsUnmatchedPin && !r.WinnerIsLocal && r.WinnerUid == _selectedUid;
                     bool hot = i == _hoverFullOverlapIdx;
-                    if (sel) Fill(b, FullCol.X + 2f, sy, right, sy + ovRowH - 2f, Role.Selected, 0.55f);
-                    else if (hot) Fill(b, FullCol.X + 2f, sy, right, sy + ovRowH - 2f, Role.NavOn, 0.35f);
-                    else if ((i & 1) == 1) Fill(b, FullCol.X + 2f, sy, right, sy + ovRowH - 2f, Role.HeaderBg, 0.25f);
+                    if (sel) Fill(b, FullCol.X + 2f, sy, rowFillRight, sy + ovRowH - 2f, Role.Selected, 0.55f);
+                    else if (hot) Fill(b, FullCol.X + 2f, sy, rowFillRight, sy + ovRowH - 2f, Role.NavOn, 0.35f);
+                    else if ((i & 1) == 1) Fill(b, FullCol.X + 2f, sy, rowFillRight, sy + ovRowH - 2f, Role.HeaderBg, 0.25f);
 
                     if (r.IsPinned)
                         Fill(b, FullCol.X + 2f, sy, FullCol.X + 5f, sy + ovRowH - 2f, r.PinStale ? Role.Warn : Role.Accent2);
                     else if (r.Is2da)
                         Fill(b, FullCol.X + 2f, sy, FullCol.X + 5f, sy + ovRowH - 2f, Role.Warn);
 
-                    OverlapControlsRect(i, r.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float cy0, out float cy1);
                     float textClip = pickX0 - 0.6f * Em;
                     float xCur = left + 0.25f * Em;
                     if (!string.IsNullOrEmpty(r.StatusPill))
@@ -964,7 +1068,7 @@ public sealed partial class WorkshopWindow
                     Outline(b, pickX0, cy0, pickX1, cy1, pickBorder);
 
                     if (r.IsPinned)
-                        DrawButtonBox(b, skin, small, "Reset", rstX0, cy0, rstX1, cy1, active: false, hot: _hoverOverlapResetIdx == i, warnBorder: r.PinStale);
+                        DrawButtonBox(b, rowArt, small, "Reset", rstX0, cy0, rstX1, cy1, active: false, hot: _hoverOverlapResetIdx == i, warnBorder: r.PinStale);
                 }
             }
         }

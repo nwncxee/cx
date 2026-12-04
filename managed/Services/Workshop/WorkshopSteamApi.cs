@@ -24,6 +24,33 @@ internal static class WorkshopSteamApi
     /// <summary>The OpenSSL libraries .NET's TLS accepts on Linux, newest first (matches <c>UpdateService</c>).</summary>
     internal static readonly string[] SslNames = ["libssl.so.3", "libssl.so.1.1"];
 
+    private sealed class SslProbeState
+    {
+        public readonly object Gate = new();
+        public bool Checked;
+        public bool Available;
+    }
+
+    private static readonly SslProbeState _ssl = new();
+
+    private static bool TryLoadAndFreeSsl(string name)
+    {
+        if (!NativeLibrary.TryLoad(name, out IntPtr handle)) return false;
+        NativeLibrary.Free(handle);
+        return true;
+    }
+
+    private static bool LiveHttpAvailable(ExtenderLog? log)
+    {
+        lock (_ssl.Gate)
+        {
+            if (_ssl.Checked) return _ssl.Available;
+            _ssl.Available = IsHttpAvailable(OperatingSystem.IsLinux(), TryLoadAndFreeSsl, log);
+            _ssl.Checked = true;
+            return _ssl.Available;
+        }
+    }
+
     internal static bool IsHttpAvailable(bool linux, Func<string, bool> tryLoad, ExtenderLog? log)
     {
         if (!linux) return true;
@@ -45,11 +72,23 @@ internal static class WorkshopSteamApi
         return sb.ToString();
     }
 
+    private static HttpClient NewClient()
+    {
+        var http = new HttpClient { Timeout = RequestTimeout };
+        http.DefaultRequestHeaders.UserAgent.TryParseAdd($"NWNCX-EE/{Product.Version}");
+        return http;
+    }
+
     internal static byte[]? PostForm(string url, string formBody)
+    {
+        using HttpClient http = NewClient();
+        return PostForm(http, url, formBody);
+    }
+
+    internal static byte[]? PostForm(HttpClient http, string url, string formBody)
     {
         try
         {
-            using var http = new HttpClient { Timeout = RequestTimeout };
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = new StringContent(formBody, Encoding.UTF8, "application/x-www-form-urlencoded"),
@@ -70,6 +109,7 @@ internal static class WorkshopSteamApi
         catch (HttpRequestException) { return null; }
         catch (IOException) { return null; }
         catch (OperationCanceledException) { return null; }
+        catch (InvalidOperationException) { return null; }
     }
 
     internal static int FetchBatches(
@@ -100,8 +140,8 @@ internal static class WorkshopSteamApi
                 continue;
             }
             int parsed = ingest(json);
-            if (parsed > 0) totalUpdated += parsed;
-            else failedBatches++;
+            if (parsed < 0) failedBatches++;
+            else totalUpdated += parsed;
         }
 
         if (totalUpdated > 0)
@@ -124,14 +164,15 @@ internal static class WorkshopSteamApi
 
     internal static int FetchLiveBatches(ulong[] ids, ExtenderLog? log, out string statusMsg)
     {
-        if (!IsHttpAvailable(OperatingSystem.IsLinux(), static name => NativeLibrary.TryLoad(name, out _), log))
+        if (!LiveHttpAvailable(log))
         {
             statusMsg = "HTTPS unavailable (missing libssl)";
             return 0;
         }
+        using HttpClient http = NewClient();
         return FetchBatches(
             ids,
-            static form => PostForm(DetailsUrl, form),
+            form => PostForm(http, DetailsUrl, form),
             static bytes => RustHost.WorkshopIngestSteamJson(bytes),
             log,
             out statusMsg);
@@ -150,8 +191,9 @@ internal sealed class WorkshopMetadataFetcher
 
     public (bool InFlight, string Message) SnapshotStatus() => (_inFlight, _statusText);
 
-    public bool Start(bool includeCached, ExtenderLog? log, Action? onFinished)
+    public bool Start(bool includeCached, ExtenderLog? log, Action<int, string>? onFinished)
     {
+        bool notifyEmpty = false;
         lock (_gate)
         {
             if (_inFlight) return false;
@@ -159,34 +201,44 @@ internal sealed class WorkshopMetadataFetcher
             if (ids.Length == 0)
             {
                 _statusText = "All mod names are cached";
-                onFinished?.Invoke();
-                return false;
+                notifyEmpty = true;
             }
-            _inFlight = true;
-            _statusText = $"Fetching {ids.Length} mod(s) from Steam...";
-            var thread = new Thread(() =>
+            else
             {
-                string msg = "";
-                try
+                _inFlight = true;
+                _statusText = $"Fetching {ids.Length} mod(s) from Steam...";
+                var thread = new Thread(() =>
                 {
-                    WorkshopSteamApi.FetchLiveBatches(ids, log, out msg);
-                }
-                finally
-                {
-                    lock (_gate)
+                    int updated = 0;
+                    string msg = "";
+                    try
                     {
-                        _statusText = msg;
-                        _inFlight = false;
+                        updated = WorkshopSteamApi.FetchLiveBatches(ids, log, out msg);
                     }
-                    onFinished?.Invoke();
-                }
-            })
-            {
-                IsBackground = true,
-                Name = "cx-workshop-meta",
-            };
-            thread.Start();
-            return true;
+                    catch (Exception ex)
+                    {
+                        log?.Info($"Workshop metadata fetch faulted: {ex.Message}");
+                        msg = "Steam Web API request failed";
+                    }
+                    finally
+                    {
+                        lock (_gate)
+                        {
+                            _statusText = msg;
+                            _inFlight = false;
+                        }
+                        onFinished?.Invoke(updated, msg);
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Name = "cx-workshop-meta",
+                };
+                thread.Start();
+                return true;
+            }
         }
+        if (notifyEmpty) onFinished?.Invoke(0, "All mod names are cached");
+        return false;
     }
 }

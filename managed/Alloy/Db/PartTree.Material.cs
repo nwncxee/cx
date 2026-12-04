@@ -28,6 +28,7 @@ public static partial class PartTree
             m.RenderHint = mtr != null && mtr.RenderHint != 0 ? mtr.RenderHint : MtrDef.Hint(mesh.RenderHint);
             SceneDb.PartMtl[p] = m;
             SceneDb.TouchPart(p, Dirty.Material);
+            AlloyRenderer.DbRecipeChanged(p);
             n++;
         }
         return n;

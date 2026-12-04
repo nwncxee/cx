@@ -276,6 +276,7 @@ public static partial class UiHost
 
                 // When multiple windows hold WantsKeyboard, DispatchKey/DispatchText pick topmost first and BringToFront switches owner order.
                 int loText = 0, upText = 0;
+                lo.OnKey = (k, m) => { keys.Add(k + 200); return true; };
                 lo.OnText = _ => loText++;
                 upper.OnText = _ => upText++;
                 lo.WantsKeyboard = true;

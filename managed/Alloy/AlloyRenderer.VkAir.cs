@@ -340,6 +340,7 @@ public sealed unsafe partial class AlloyRenderer
             d.Blend[1] = ReactiveBlend(p);
             g.Pipe = vk.CreatePipeline(in d);
             if (!g.Pipe.IsNull) { g.Prog = p; return true; }
+            VkProgFree(vk, p);
         }
         g.Failed = true;
         log.Always($"AlloyRenderer: {label} did NOT build (logged above) -- skipped on this device");

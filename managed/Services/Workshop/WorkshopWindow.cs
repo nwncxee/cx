@@ -12,7 +12,7 @@ namespace CX.Services.Workshop;
 /// Multi-source RimWorld-style Mod &amp; Asset Manager modal supporting Override and Development tiers,
 /// source filters, profiles + clipboard export/import, dependency diagnostics &amp; topological auto-sort,
 /// 2DA conflict warnings, linked external folders, and live Dev hot-reload controls.
-/// Pure and GL/engine-free so <see cref="Emit"/> allocates 0 bytes cleanly.
+/// Pure UI layout and emit state so <see cref="Emit"/> allocates 0 bytes cleanly.
 /// </summary>
 public sealed partial class WorkshopWindow
 {
@@ -112,6 +112,7 @@ public sealed partial class WorkshopWindow
         public string KindBadge = "";
         public string GitBranch = "";
         public string IdLine = "";
+        public string DisplayTitle = "";
         public string[] TitleLines = Array.Empty<string>();
         public (string Key, string Val)[] MetaRows = Array.Empty<(string, string)>();
         public string[] WarningLines = Array.Empty<string>();
@@ -195,14 +196,14 @@ public sealed partial class WorkshopWindow
     public Action<byte>? OnResetTierOrder;
     public Action<byte>? OnAutoSortTier;
     public Action<bool>? OnSetDevMasterOff;
-    public Action<string>? OnCreateManifest;
+    public Func<string, bool>? OnCreateManifest;
     public Action<string>? OnSelectProfile;
-    public Action<string, bool>? OnCreateProfile;
+    public Func<string, bool, bool>? OnCreateProfile;
     public Action<string>? OnDeleteProfile;
     public Func<string>? OnExportProfile;
     public Func<string, bool>? OnImportProfile;
     public Func<string>? OnReadClipboard;
-    public Action<byte, string>? OnAddLink;
+    public Func<byte, string, bool>? OnAddLink;
     public Action<string>? OnRemoveLink;
     public Action<bool>? OnSetHotReload;
     public Action? OnForceDevReload;
@@ -246,9 +247,11 @@ public sealed partial class WorkshopWindow
     private static readonly string[] DefaultProfileChoices = { "default" };
 
     private readonly Skin _chrome = NativeChrome.NewSkin();
+    private readonly Skin _rowChrome = NativeChrome.NewSkin();
 
     // ---- view state ----
     private WorkshopSnapshotData _snap = WorkshopSnapshotData.Empty;
+    private WorkshopSnapshotData _lastRelayoutSnap = WorkshopSnapshotData.Empty;
     private readonly List<ModRowVm> _inactiveRows = new();
     private readonly List<ModRowVm> _activeRows = new();
     private readonly List<OverlapRowVm> _overlapRows = new();
@@ -338,6 +341,15 @@ public sealed partial class WorkshopWindow
     private int _hoverSepColor = -1;
     private int _hoverInspSepColor = -1;
     private int _hoverSettingsBtn = -1;
+    private int _hoverTierBtn = -1;
+    private int _hoverPrioBtn = -1;
+    private int _hoverOverlapFilter = -1;
+    private int _hoverProfileBtn = -1;
+    private int _hoverSourceFilter = -1;
+    private int _hoverToggleAll = -1;
+    private int _hoverSepCreateBtn = -1;
+    private bool _hoverAutoSort;
+    private bool _hoverDevMaster;
 
     private string _pressModUid = "";
     private bool _pressFromActive;
@@ -355,6 +367,8 @@ public sealed partial class WorkshopWindow
     private long _resetArmedAt;
     private bool _clearPinsArmed;
     private long _clearPinsArmedAt;
+    private bool _profileDeleteArmed;
+    private long _profileDeleteArmedAt;
     private string _copiedTag = "";
     private long _copiedAt;
 
@@ -379,6 +393,9 @@ public sealed partial class WorkshopWindow
     public InspectorVm SelectedInspector => _inspector;
     internal float InspectorOverlapRowScreenY(int idx)
         => InspectorCol.ToScreen(_inspectorOverlapsY0 + idx * _inspectorOverlapsRowH + _inspectorOverlapsRowH * 0.5f);
+
+    internal float InspectorOverlapRowTopScreenY(int idx)
+        => InspectorCol.ToScreen(_inspectorOverlapsY0 + idx * _inspectorOverlapsRowH);
 
     private static readonly string[] ViewNames = { "Mod Manager", "All Overlaps", "Dev & Hot-Reload", "Status & Paths", "Settings" };
     private static readonly string[] SepColorNames = { "Gold", "Blue", "Emerald", "Violet", "Crimson", "Slate" };
@@ -415,7 +432,7 @@ public sealed partial class WorkshopWindow
     public void OpenAt(float vpW, float vpH, float em = FacePx, GlyphAtlas? body = null, GlyphAtlas? small = null)
     {
         Open = true;
-        _pressed = true;
+        _pressed = false;
         _moving = false;
         _dragging = false;
         _pressModUid = "";
@@ -465,7 +482,7 @@ public sealed partial class WorkshopWindow
         float s = scale < 1f ? 1f : scale;
         float maxW = vpW > 0f ? MathF.Round(vpW * 0.94f) : float.MaxValue;
         float maxH = vpH > 0f ? MathF.Round(vpH * 0.92f) : float.MaxValue;
-        float maxEm = MathF.Min(maxW / 58f, maxH / 24f);
+        float maxEm = MathF.Min(maxW / 66f, maxH / 26f);
         bodyPx = MathF.Round(Math.Clamp(MathF.Min(FacePx * s, maxEm), TextRig.MinFontPx, TextRig.AtlasMaxPx));
         smallPx = MathF.Round(Math.Clamp(bodyPx * (SmallPx / FacePx), TextRig.MinFontPx, TextRig.AtlasMaxPx));
     }
@@ -482,7 +499,7 @@ public sealed partial class WorkshopWindow
         float baseH = MathF.Round(vpH * 0.86f);
         float maxW = MathF.Round(vpW * 0.95f);
         float maxH = MathF.Round(vpH * 0.93f);
-        W = MathF.Round(Math.Clamp(MathF.Max(baseW, 60f * em), baseW, maxW));
+        W = MathF.Round(Math.Clamp(MathF.Max(baseW, 66f * em), baseW, maxW));
         H = MathF.Round(Math.Clamp(MathF.Max(baseH, 26f * em), baseH, maxH));
     }
 
@@ -491,22 +508,14 @@ public sealed partial class WorkshopWindow
         Open = false;
         _pressed = false;
         _moving = false;
-        _dragging = false;
-        _pressModUid = "";
-        _renaming = false;
-        _renameText = "";
-        _creatingProfile = false;
-        _newProfileName = "";
-        _creatingSep = false;
-        _newSepName = "";
+        CancelDrag();
+        ClearTextFocus();
         _newSepColor = 0;
-        _linkPathFocused = false;
         _settingsPathInput = WorkshopKnobs.UiPath();
-        _settingsPathFocused = false;
         _settingsResetArmed = false;
-        _searchFocused = false;
         _resetArmed = false;
         _clearPinsArmed = false;
+        _profileDeleteArmed = false;
         ProfileDrop.Close();
         ConflictDrop.Close();
         Tip.Cut();
@@ -520,17 +529,13 @@ public sealed partial class WorkshopWindow
     {
         if (View == view) return;
         View = view;
-        _renaming = false;
-        _creatingProfile = false;
-        _creatingSep = false;
-        _linkPathFocused = false;
-        _settingsPathFocused = false;
+        ClearTextFocus();
         _settingsResetArmed = false;
         _clearPinsArmed = false;
+        _profileDeleteArmed = false;
         if (view == ManagerView.Settings)
             _settingsPathInput = WorkshopKnobs.UiPath();
-        _dragging = false;
-        _pressModUid = "";
+        CancelDrag();
         ProfileDrop.Close();
         ConflictDrop.Close();
         Tip.Cut();
@@ -542,10 +547,9 @@ public sealed partial class WorkshopWindow
     {
         if (_activeTier == tier) return;
         _activeTier = tier;
-        _renaming = false;
-        _creatingSep = false;
-        _dragging = false;
-        _pressModUid = "";
+        ClearTextFocus();
+        _profileDeleteArmed = false;
+        CancelDrag();
         ProfileDrop.Close();
         ConflictDrop.Close();
         InactiveCol.Offset = 0f;
@@ -584,8 +588,69 @@ public sealed partial class WorkshopWindow
         }
     }
 
-    private float BodyTop() => Y + HeaderH + ToolbarH + SubToolbarH;
+    private float ActiveSubToolbarH => View == ManagerView.ModManager ? SubToolbarH : 0f;
+    private float DisabledBannerH => !_snap.EnabledBoot ? 1.85f * Em : 0f;
+    private float ToolbarBottom() => Y + HeaderH + ToolbarH + ActiveSubToolbarH;
+    private float BodyTop() => ToolbarBottom() + DisabledBannerH;
     private float BodyBottom() => Y + H - FooterH;
+
+    private void ClearTextFocus()
+    {
+        _searchFocused = false;
+        _renaming = false;
+        _renameText = "";
+        _creatingProfile = false;
+        _newProfileName = "";
+        _creatingSep = false;
+        _newSepName = "";
+        _linkPathFocused = false;
+        _settingsPathFocused = false;
+    }
+
+    private void CancelDrag()
+    {
+        _dragging = false;
+        _dragModUid = "";
+        _dragIsSeparator = false;
+        _pressModUid = "";
+        _dropOnActive = false;
+        _dropOnInactive = false;
+    }
+
+    internal static string TrimLastRune(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        if (s.Length >= 2 && char.IsLowSurrogate(s[^1]) && char.IsHighSurrogate(s[^2]))
+            return s.Substring(0, s.Length - 2);
+        return s.Substring(0, s.Length - 1);
+    }
+
+    internal static string AppendSingleLine(string existing, string? raw, int maxLen)
+    {
+        if (string.IsNullOrEmpty(raw) || existing.Length >= maxLen) return existing;
+        var sb = new StringBuilder(Math.Min(maxLen, existing.Length + raw.Length));
+        sb.Append(existing);
+        foreach (Rune r in raw.EnumerateRunes())
+        {
+            if (r.Value < ' ' || r.Value == 0x7F) continue;
+            int need = r.Utf16SequenceLength;
+            if (sb.Length + need > maxLen) break;
+            if (need == 1)
+            {
+                sb.Append((char)r.Value);
+            }
+            else
+            {
+                int v = r.Value - 0x10000;
+                sb.Append((char)(0xD800 + (v >> 10)));
+                sb.Append((char)(0xDC00 + (v & 0x3FF)));
+            }
+        }
+        return sb.ToString();
+    }
+
+    internal static string SanitizeSingleLinePaste(string? raw, int maxLen)
+        => string.IsNullOrWhiteSpace(raw) ? "" : AppendSingleLine("", raw.Trim(), maxLen);
 
     private void PaneBounds(int idx, out float x0, out float x1)
     {
@@ -605,7 +670,7 @@ public sealed partial class WorkshopWindow
     private void SyncColumnLook()
     {
         bool nat = NativeArt;
-        float sc = Em > 0f ? Em / KnobPanel.FacePx : 0f;
+        float sc = Em > 0f ? Em / FacePx : 0f;
         InactiveCol.Native = nat; InactiveCol.Scale = sc;
         ActiveCol.Native = nat; ActiveCol.Scale = sc;
         InspectorCol.Native = nat; InspectorCol.Scale = sc;
@@ -616,7 +681,15 @@ public sealed partial class WorkshopWindow
 
     public void Relayout()
     {
-        _snap = SnapshotProvider?.Invoke() ?? WorkshopSnapshotData.Empty;
+        WorkshopSnapshotData next = SnapshotProvider?.Invoke() ?? WorkshopSnapshotData.Empty;
+        if (!ReferenceEquals(next, _lastRelayoutSnap))
+        {
+            _lastRelayoutSnap = next;
+            ProfileDrop.Close();
+            ConflictDrop.Close();
+            CancelDrag();
+        }
+        _snap = next;
         if (FetchStatusProvider != null)
             (_lastFetchInFlight, _lastFetchText) = FetchStatusProvider();
         RebuildView();
@@ -644,7 +717,6 @@ public sealed partial class WorkshopWindow
         _devEventRows.Clear();
         _activeIndexByUid.Clear();
 
-        var modById = new Dictionary<ulong, WorkshopModEntry>(_snap.Mods.Length);
         var modByUid = new Dictionary<string, WorkshopModEntry>(_snap.Mods.Length, StringComparer.Ordinal);
         var modRankByUid = new Dictionary<string, int>(_snap.Mods.Length, StringComparer.Ordinal);
         var secModCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -653,15 +725,12 @@ public sealed partial class WorkshopWindow
         _unfilteredActiveModCount = 0;
         _unfilteredInactiveCount = 0;
         _unfilteredOrphanCount = 0;
-        int tierModTotal = 0;
         string? curSepUid = null;
 
         foreach (WorkshopModEntry m in _snap.Mods)
         {
-            modById[m.Id] = m;
             if (!string.IsNullOrEmpty(m.Uid)) modByUid[m.Uid] = m;
             if (m.Tier != _activeTier) continue;
-            if (!m.IsSeparator) tierModTotal++;
             if (m.Source == 2)
             {
                 _unfilteredOrphanCount++;
@@ -708,8 +777,6 @@ public sealed partial class WorkshopWindow
                     if (m.Tier == _activeTier) { _selectedUid = m.Uid; break; }
                 }
             }
-            if (string.IsNullOrEmpty(_selectedUid) && _snap.Mods.Length > 0)
-                _selectedUid = _snap.Mods[0].Uid;
         }
         _selectedId = !string.IsNullOrEmpty(_selectedUid) && modByUid.TryGetValue(_selectedUid, out WorkshopModEntry? sm) ? sm.Id : 0;
         if (_selectedUid != prevSel)
@@ -784,7 +851,8 @@ public sealed partial class WorkshopWindow
             if (!MatchesSourceFilter(m, _sourceFilter)) continue;
             if (!MatchesSearch(m, _search)) continue;
 
-            bool hasWarn = m.Source == 2 || m.VanillaShdCount > 0 || m.MisplacedRootFiles > 0
+            bool alloyOn = CX.Alloy.Renderer.On;
+            bool hasWarn = m.Source == 2 || (m.VanillaShdCount > 0 && alloyOn) || m.MisplacedRootFiles > 0
                 || m.OversizedResRefCount > 0 || m.DepIssueCount > 0;
             string warnTip = BuildWarningTip(m);
             uint ovrTotal = m.ConflictWins + m.ConflictLosses;
@@ -832,7 +900,7 @@ public sealed partial class WorkshopWindow
                     ConflictRelation = rel,
                     ConflictTag = rel == 1 ? "Shadowed" : rel == 2 ? "Shadows" : "",
                     HasWarning = hasWarn,
-                    HasVanillaShd = m.VanillaShdCount > 0,
+                    HasVanillaShd = m.VanillaShdCount > 0 && CX.Alloy.Renderer.On,
                     Has2daConflict = m.TwoDaConflictCount > 0,
                     HasDepIssue = m.DepIssueCount > 0,
                     HasPinWins = m.PinWins > 0,
@@ -863,7 +931,7 @@ public sealed partial class WorkshopWindow
                     OverlapBadge = ovrBadge,
                     PinBadge = pinBadge,
                     HasWarning = hasWarn,
-                    HasVanillaShd = m.VanillaShdCount > 0,
+                    HasVanillaShd = m.VanillaShdCount > 0 && CX.Alloy.Renderer.On,
                     Has2daConflict = m.TwoDaConflictCount > 0,
                     HasDepIssue = m.DepIssueCount > 0,
                     HasPinWins = m.PinWins > 0,
@@ -904,7 +972,9 @@ public sealed partial class WorkshopWindow
         _devMasterBtnLabel = _snap.DevMasterOff ? "ALL DEV OFF" : "All Dev: ON";
         _devWatchCountText = _snap.DevMasterOff
             ? "Development tier paused (All Dev Off active — checkboxes & order preserved)"
-            : $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} recent event(s)";
+            : !CX.Alloy.Renderer.On
+                ? $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} event(s) (Alloy off: .shd/.mtr/.mdl live reload inactive)"
+                : $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} recent event(s)";
         _twoDaNoticeText = _snap.TwoDaConflicts > 0
             ? $"{_snap.TwoDaConflicts} .2da conflict(s) detected (2DAs are NOT auto-merged; top active package wins whole file)"
             : "";
@@ -1009,6 +1079,7 @@ public sealed partial class WorkshopWindow
                 KindBadge = "SECTION",
                 SourceBadge = SepColorNames[m.SepColor % SepColorNames.Length],
                 IdLine = m.Uid,
+                DisplayTitle = m.DisplayTitle,
                 TitleLines = titleLines,
                 DescLines = sepDesc,
                 Overlaps = secMods.ToArray(),
@@ -1068,7 +1139,7 @@ public sealed partial class WorkshopWindow
             AddWrapped(warns, Small, "Orphan folder: present on disk without an appworkshop_704450.acf entry (left unmounted).", textW - Em);
         if (m.TwoDaConflictCount > 0)
             AddWrapped(warns, Small, $"{m.TwoDaConflictCount} .2da conflict(s): 2DA files are NOT auto-merged; higher priority package wins the whole file.", textW - Em);
-        if (m.VanillaShdCount > 0)
+        if (m.VanillaShdCount > 0 && CX.Alloy.Renderer.On)
             AddWrapped(warns, Small, $"{m.VanillaShdCount} vanilla .shd file(s): ignored in Override/Workshop because Alloy owns its shaders (use Dev tier for CX shaders).", textW - Em);
         if (m.MisplacedRootFiles > 0)
             AddWrapped(warns, Small, $"{m.MisplacedRootFiles} NWN file(s) sit directly in the Steam root instead of override/ or another subfolder.", textW - Em);
@@ -1104,11 +1175,12 @@ public sealed partial class WorkshopWindow
             {
                 string firstUid = c.ShadowedUids.Length > 0 ? c.ShadowedUids[0] : "";
                 ulong firstId = c.ShadowedIds.Length > 0 ? c.ShadowedIds[0] : 0;
+                bool alsoLocal = c.LocalParticipates && !c.WinnerIsLocal;
                 string loserText = c.ShadowedUids.Length switch
                 {
                     0 => localRoot,
-                    1 => TitleOfUid(modByUid, firstUid),
-                    _ => $"{TitleOfUid(modByUid, firstUid)} (+{c.ShadowedUids.Length - 1})",
+                    1 => alsoLocal ? $"{TitleOfUid(modByUid, firstUid)}, {localRoot}" : TitleOfUid(modByUid, firstUid),
+                    _ => $"{TitleOfUid(modByUid, firstUid)} (+{c.ShadowedUids.Length - 1 + (alsoLocal ? 1 : 0)})",
                 };
                 string detail = !c.IsPinned
                     ? $"Wins over {loserText}"
@@ -1220,6 +1292,7 @@ public sealed partial class WorkshopWindow
             KindBadge = kindBadge,
             GitBranch = m.GitBranch,
             IdLine = m.Uid,
+            DisplayTitle = m.DisplayTitle,
             TitleLines = titleLines,
             MetaRows = meta.ToArray(),
             DepIssueLines = depLines.ToArray(),
@@ -1540,7 +1613,7 @@ public sealed partial class WorkshopWindow
             if (sb.Length > 0) sb.Append(' ');
             sb.Append($"{m.TwoDaConflictCount} .2da overlap(s).");
         }
-        if (m.VanillaShdCount > 0)
+        if (m.VanillaShdCount > 0 && CX.Alloy.Renderer.On)
         {
             if (sb.Length > 0) sb.Append(' ');
             sb.Append($"{m.VanillaShdCount} vanilla .shd shader(s) skipped under Alloy.");
@@ -1622,6 +1695,8 @@ public sealed partial class WorkshopWindow
                         int len = 1;
                         while (start + len <= w.Length && UiText.Measure(face, w.Substring(start, len)) <= maxW) len++;
                         int take = Math.Max(1, len - 1);
+                        if (start + take < w.Length && char.IsHighSurrogate(w[start + take - 1]) && char.IsLowSurrogate(w[start + take]))
+                            take = take > 1 ? take - 1 : Math.Min(2, w.Length - start);
                         lines.Add(w.Substring(start, take));
                         start += take;
                     }

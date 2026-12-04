@@ -2879,6 +2879,31 @@ public readonly unsafe partial struct CResTGA(IntPtr ptr)
     public ref int SrcSize => ref *(int*)(Ptr + EngineLayout.TgaSrcSize);
 }
 
+/// <summary>Typed view of an engine <c>CSteamInstalledMod*</c>.</summary>
+public readonly unsafe partial struct CSteamInstalledMod(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.InstalledModDesc"/>
+    public ref IntPtr Desc => ref *(IntPtr*)(Ptr + EngineLayout.InstalledModDesc);
+    /// <inheritdoc cref="EngineLayout.InstalledModId"/>
+    public ref ulong Id => ref *(ulong*)(Ptr + EngineLayout.InstalledModId);
+    /// <inheritdoc cref="EngineLayout.InstalledModPath"/>
+    public ref IntPtr Path => ref *(IntPtr*)(Ptr + EngineLayout.InstalledModPath);
+    /// <inheritdoc cref="EngineLayout.InstalledModSize"/>
+    public ref ulong Size => ref *(ulong*)(Ptr + EngineLayout.InstalledModSize);
+    /// <inheritdoc cref="EngineLayout.InstalledModState"/>
+    public ref uint State => ref *(uint*)(Ptr + EngineLayout.InstalledModState);
+    /// <inheritdoc cref="EngineLayout.InstalledModTimeUpdated"/>
+    public ref uint TimeUpdated => ref *(uint*)(Ptr + EngineLayout.InstalledModTimeUpdated);
+    /// <inheritdoc cref="EngineLayout.InstalledModTitle"/>
+    public ref IntPtr Title => ref *(IntPtr*)(Ptr + EngineLayout.InstalledModTitle);
+    /// <inheritdoc cref="EngineLayout.InstalledModStride"/>
+    public CSteamInstalledMod this[int i] => new(Ptr + i * EngineLayout.InstalledModStride);
+}
+
 /// <summary>Typed view of an engine <c>CTlkTable*</c>.</summary>
 public readonly unsafe partial struct CTlkTable(IntPtr ptr)
 {

@@ -246,7 +246,6 @@ public static partial class TileBuild
                 if (HasPlan(oldDef)) Census(Plan(oldDef), SceneDb.ObjPartCount[obj.Index] == 0, add: false);
                 Seam.ObjectTex.Free(obj);
             }
-            unholdCount++;
 
             Quaternion q = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, orient * 90f * (MathF.PI / 180f));
             Matrix4x4 place = Matrix4x4.CreateFromQuaternion(q);
@@ -276,12 +275,14 @@ public static partial class TileBuild
                 int p0 = SceneDb.ObjPartFirst[o], pn = SceneDb.ObjPartCount[o];
                 for (int pk = p0; pk < p0 + pn; pk++)
                 {
-                    SceneDb.PartFade[pk] = savedFade;
+                    SceneDb.PartFade[pk] = SceneDb.PartMtl[pk].TileFade == TileFadeFades ? savedFade : 1f;
                     SceneDb.PartReveal[pk] = savedReveal;
-                    HitBounds.PartBox(pk);
                 }
+                _published[t] = -1f;
+                _publishedReveal[t] = -1f;
                 Seam.PartShell.Rebind(obj, savedShells, Seam.Facade.ObjectShell(obj));
                 Hold(newDef);
+                unholdCount++;
                 Census(plan, pn == 0, add: true);
 
                 if (!border)
@@ -318,6 +319,7 @@ public static partial class TileBuild
 
                 DbAnim.TreeChanged(obj);
                 DbAnim.ObjectWorld(obj);
+                for (int pk = p0; pk < p0 + pn; pk++) HitBounds.PartBox(pk);
                 HitBounds.Refresh(o);
             }
             StitchMarkNeighborhood(SceneDb.TileScene[t], SceneDb.TileGridX[t], SceneDb.TileGridY[t]);
@@ -336,6 +338,7 @@ public static partial class TileBuild
                 var savedShells = Seam.PartShell.Snapshot(obj);
 
                 FreeLights(obj, -1);
+                Seam.ObjectTex.Free(obj);
                 if (!isWalkmesh && HasPlan(oldDef)) Census(Plan(oldDef), SceneDb.ObjPartCount[o] == 0, add: false);
                 unholdCount++;
 
@@ -349,10 +352,7 @@ public static partial class TileBuild
                 if (!built) { SceneDb.ObjPartFirst[o] = 0; SceneDb.ObjPartCount[o] = 0; }
                 int p0 = SceneDb.ObjPartFirst[o], pn = SceneDb.ObjPartCount[o];
                 for (int pk = p0; pk < p0 + pn; pk++)
-                {
                     SceneDb.PartFade[pk] = 1f;
-                    HitBounds.PartBox(pk);
-                }
                 Seam.PartShell.Rebind(obj, savedShells, Seam.Facade.ObjectShell(obj));
                 Hold(newDef);
                 if (!isWalkmesh)
@@ -362,6 +362,7 @@ public static partial class TileBuild
                 }
                 DbAnim.TreeChanged(obj);
                 DbAnim.ObjectWorld(obj);
+                for (int pk = p0; pk < p0 + pn; pk++) HitBounds.PartBox(pk);
                 HitBounds.Refresh(o);
                 swapped++;
             }

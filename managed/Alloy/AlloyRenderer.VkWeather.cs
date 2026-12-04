@@ -436,7 +436,7 @@ public sealed unsafe partial class AlloyRenderer
             else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
             PipelineDesc d = VkWxPipeDesc(p, $"vk {label}", true);
             s.Pipe[k] = vk.CreatePipeline(in d);
-            if (s.Pipe[k].IsNull) p = null;
+            if (s.Pipe[k].IsNull) { VkProgFree(vk, p); p = null; }
         }
         s.Prog[k] = p;
         if (p == null)

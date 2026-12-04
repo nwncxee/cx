@@ -69,7 +69,7 @@ internal static unsafe partial class OwnedTextures
             job.Levels = TexScan.Chain(w, h, mips, MaxLevels, lw, lh, off, out _);
         _transN++;
         _transPixelBytes += pixels.Length;
-        _inFlight.Add(key);
+        _inFlight[key] = _inFlight.GetValueOrDefault(key) + 1;
         if (_encoder == null)
         {
             _encoder = new Thread(EncodeLoop) { IsBackground = true, Name = "cx-bcn", Priority = ThreadPriority.BelowNormal };
@@ -147,7 +147,11 @@ internal static unsafe partial class OwnedTextures
     {
         _transN--;
         _transPixelBytes -= job.Pixels.Length;
-        _inFlight.Remove(job.Key);
+        if (_inFlight.TryGetValue(job.Key, out int inflight))
+        {
+            if (inflight <= 1) _inFlight.Remove(job.Key);
+            else _inFlight[job.Key] = inflight - 1;
+        }
         TexScan.PixelPool.Return(job.Pixels);
         if (job.Blocks.Length > 0) TexScan.PixelPool.Return(job.Blocks);
     }

@@ -752,6 +752,14 @@ pub enum LayoutId {
     ResFileEntries,
     EncapFileName,
     EncapFileEntries,
+    InstalledModStride,
+    InstalledModId,
+    InstalledModPath,
+    InstalledModTitle,
+    InstalledModDesc,
+    InstalledModState,
+    InstalledModTimeUpdated,
+    InstalledModSize,
     BifEntryStride,
     BifEntryOffset,
     BifEntryStored,
@@ -934,7 +942,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 906] = [
+pub const LAYOUT_META: [LayoutMeta; 914] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1661,6 +1669,14 @@ pub const LAYOUT_META: [LayoutMeta; 906] = [
     LayoutMeta { row: "ResFileEntries", class_name: "CExoResFile", field_name: "entries", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "EncapFileName", class_name: "CExoEncapsulatedFile", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "EncapFileEntries", class_name: "CExoEncapsulatedFile", field_name: "entries", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModStride", class_name: "CSteamInstalledMod", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModId", class_name: "CSteamInstalledMod", field_name: "id", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModPath", class_name: "CSteamInstalledMod", field_name: "path", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModTitle", class_name: "CSteamInstalledMod", field_name: "title", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModDesc", class_name: "CSteamInstalledMod", field_name: "desc", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModState", class_name: "CSteamInstalledMod", field_name: "state", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModTimeUpdated", class_name: "CSteamInstalledMod", field_name: "timeUpdated", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InstalledModSize", class_name: "CSteamInstalledMod", field_name: "size", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BifEntryStride", class_name: "BiffVarResEntry", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BifEntryOffset", class_name: "BiffVarResEntry", field_name: "offset", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "BifEntryStored", class_name: "BiffVarResEntry", field_name: "storedSize", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1844,7 +1860,7 @@ pub const LAYOUT_META: [LayoutMeta; 906] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 906;
+    pub const COUNT: usize = 914;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2577,6 +2593,14 @@ impl LayoutId {
             "ResFileEntries" => Some(Self::ResFileEntries),
             "EncapFileName" => Some(Self::EncapFileName),
             "EncapFileEntries" => Some(Self::EncapFileEntries),
+            "InstalledModStride" => Some(Self::InstalledModStride),
+            "InstalledModId" => Some(Self::InstalledModId),
+            "InstalledModPath" => Some(Self::InstalledModPath),
+            "InstalledModTitle" => Some(Self::InstalledModTitle),
+            "InstalledModDesc" => Some(Self::InstalledModDesc),
+            "InstalledModState" => Some(Self::InstalledModState),
+            "InstalledModTimeUpdated" => Some(Self::InstalledModTimeUpdated),
+            "InstalledModSize" => Some(Self::InstalledModSize),
             "BifEntryStride" => Some(Self::BifEntryStride),
             "BifEntryOffset" => Some(Self::BifEntryOffset),
             "BifEntryStored" => Some(Self::BifEntryStored),
@@ -13162,6 +13186,107 @@ pub mod views {
         #[inline]
         pub unsafe fn set_src_size(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TgaSrcSize)) as *mut i32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CSteamInstalledMod {
+        pub ptr: isize,
+    }
+    impl CSteamInstalledMod {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn at(&self, i: isize) -> Self {
+            let stride = crate::builds::offset(super::LayoutId::InstalledModStride);
+            Self::new(self.ptr + i * stride)
+        }
+        #[inline]
+        pub unsafe fn id(&self) -> u64 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModId)) as *const u64) }
+        }
+        #[inline]
+        pub fn id_ptr(&self) -> *mut u64 {
+            (self.ptr + crate::builds::offset(super::LayoutId::InstalledModId)) as *mut u64
+        }
+        #[inline]
+        pub unsafe fn set_id(&self, val: u64) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModId)) as *mut u64, val) };
+        }
+        #[inline]
+        pub unsafe fn path(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModPath)) as *const isize) }
+        }
+        #[inline]
+        pub fn path_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::InstalledModPath)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_path(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModPath)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn title(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModTitle)) as *const isize) }
+        }
+        #[inline]
+        pub fn title_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::InstalledModTitle)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_title(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModTitle)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn desc(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModDesc)) as *const isize) }
+        }
+        #[inline]
+        pub fn desc_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::InstalledModDesc)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_desc(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModDesc)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn state(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModState)) as *const u32) }
+        }
+        #[inline]
+        pub fn state_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::InstalledModState)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_state(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModState)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn time_updated(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModTimeUpdated)) as *const u32) }
+        }
+        #[inline]
+        pub fn time_updated_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::InstalledModTimeUpdated)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_time_updated(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModTimeUpdated)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn size(&self) -> u64 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModSize)) as *const u64) }
+        }
+        #[inline]
+        pub fn size_ptr(&self) -> *mut u64 {
+            (self.ptr + crate::builds::offset(super::LayoutId::InstalledModSize)) as *mut u64
+        }
+        #[inline]
+        pub unsafe fn set_size(&self, val: u64) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InstalledModSize)) as *mut u64, val) };
         }
     }
 

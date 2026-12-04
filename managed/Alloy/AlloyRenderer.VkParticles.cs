@@ -321,7 +321,13 @@ public sealed unsafe partial class AlloyRenderer
             }
             d.Blend[1] = ReactiveBlend(p);
             s.Pipes[cls] = vk.CreatePipeline(in d);
-            if (s.Pipes[cls].IsNull) p = null;
+            if (s.Pipes[cls].IsNull)
+            {
+                for (int j = 0; j < s.Pipes.Length; j++) { vk.Destroy(s.Pipes[j]); s.Pipes[j] = default; }
+                VkProgFree(vk, p);
+                p = null;
+                break;
+            }
         }
         s.Prog = p;
         if (p == null)

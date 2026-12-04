@@ -174,7 +174,7 @@ public sealed unsafe partial class AlloyRenderer
             d.Targets.Samples = 1;
             d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
             s.Pipe = vk.CreatePipeline(in d);
-            if (s.Pipe.IsNull) p = null;
+            if (s.Pipe.IsNull) { VkProgFree(vk, p); p = null; }
         }
         s.Prog = p;
         if (p == null) log.Always("AlloyRenderer: the Vulkan highlight glow program was REFUSED (logged above) -- a highlight the "

@@ -19,7 +19,8 @@ use cx_core::erf_index::{
 };
 use cx_core::mod_manifest::{
     ModManifest, generate_starter_toml, is_ignored_dir_name, is_ignored_file_name,
-    parse_cx_mod_toml, parse_git_head, parse_gitdir_pointer, parse_manifest_json,
+    is_ignored_rel_path, parse_cx_mod_toml, parse_git_head, parse_gitdir_pointer,
+    parse_manifest_json,
 };
 use cx_core::workshop::{
     AliasBucket, AppWorkshopManifest, ModManagerConfig, ModSourceKind, ModTier, ParsedModAlias,
@@ -45,7 +46,9 @@ use crate::engine_gen::fns::{
     ExoBaseGetDirAndWorkshopListFn, ResManSetupDefaultSearchPathFn, SteamResolveWorkshopFilenameFn,
     SteamUgcLoadFn,
 };
-use crate::engine_gen::views::{CExoAliasList, CExoBase, CExoKeyTable, CKeyTableEntry};
+use crate::engine_gen::views::{
+    CExoAliasList, CExoBase, CExoKeyTable, CKeyTableEntry, CSteamInstalledMod,
+};
 use crate::fs_os;
 use crate::log::{global_always, global_info};
 use crate::native::{self, OwnedExoString};
@@ -97,6 +100,7 @@ static RELOAD_REQUESTED: AtomicBool = AtomicBool::new(false);
 static DEV_LIVE_REMOUNT_PENDING: AtomicBool = AtomicBool::new(false);
 static HOT_RELOAD_PENDING: AtomicBool = AtomicBool::new(false);
 static WATCH_RESYNC_NEEDED: AtomicBool = AtomicBool::new(true);
+static DEV_WATCH_RESET: AtomicBool = AtomicBool::new(false);
 static FORCE_DEV_REFRESH: AtomicBool = AtomicBool::new(false);
 static HAS_KEYTABLE_EXCLUSIONS: AtomicBool = AtomicBool::new(false);
 static ON_RELOAD_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -239,12 +243,25 @@ struct WorkshopRuntime {
     hot_reload_outbox: Vec<HotReloadDispatchItem>,
 }
 
+#[repr(C, align(16))]
+struct AlignedExoArray(crate::abi::ExoArrayRec);
+
+impl AlignedExoArray {
+    const fn zeroed() -> Self {
+        Self(crate::abi::ExoArrayRec {
+            items: 0,
+            count: 0,
+            alloc: 0,
+        })
+    }
+}
+
 static STATE: LazyGlobal<SpinMutex<WorkshopRuntime>> = LazyGlobal::new();
-static DEV_WATCH: LazyGlobal<SpinMutex<DevWatchRuntime>> = LazyGlobal::new();
+static DEV_WATCH: LazyGlobal<SpinMutex<Option<DevWatchRuntime>>> = LazyGlobal::new();
 
 #[inline]
-fn watch_state() -> &'static SpinMutex<DevWatchRuntime> {
-    DEV_WATCH.get_or_init(|| SpinMutex::new(DevWatchRuntime::default()))
+fn watch_state() -> &'static SpinMutex<Option<DevWatchRuntime>> {
+    DEV_WATCH.get_or_init(|| SpinMutex::new(Some(DevWatchRuntime::default())))
 }
 
 #[inline]
@@ -271,9 +288,12 @@ fn load_ptr_sym(sym: &AtomicPtr<c_void>) -> isize {
 fn new_exo_path_string(utf8: &[u8]) -> OwnedExoString {
     if !utf8.is_empty() && let Ok(s) = core::str::from_utf8(utf8) {
         let enc = fs_os::engine_fs_path(s);
+        if enc.is_ascii() {
+            return OwnedExoString::new_raw(enc.as_bytes());
+        }
         return OwnedExoString::new(enc.as_bytes());
     }
-    OwnedExoString::new(utf8)
+    OwnedExoString::new_raw(utf8)
 }
 
 unsafe fn init_exo_at(dst: *mut c_void, utf8: &[u8]) {
@@ -282,11 +302,22 @@ unsafe fn init_exo_at(dst: *mut c_void, utf8: &[u8]) {
     }
 }
 
+unsafe fn init_exo_utf8_at(dst: *mut c_void, utf8: &[u8]) {
+    if !dst.is_null() {
+        let bytes = native::engine_bytes(utf8);
+        unsafe { native::init_exo_raw_bytes(dst, &bytes) };
+    }
+}
+
 unsafe fn init_exo_path_at(dst: *mut c_void, utf8: &[u8]) {
     if !dst.is_null() {
         if !utf8.is_empty() && let Ok(s) = core::str::from_utf8(utf8) {
             let enc = fs_os::engine_fs_path(s);
-            unsafe { native::init_exo_raw_bytes(dst, enc.as_bytes()) };
+            if enc.is_ascii() {
+                unsafe { native::init_exo_raw_bytes(dst, enc.as_bytes()) };
+            } else {
+                unsafe { init_exo_utf8_at(dst, enc.as_bytes()) };
+            }
             return;
         }
         unsafe { native::init_exo_raw_bytes(dst, utf8) };
@@ -423,14 +454,7 @@ pub fn configure_ext(
         }
     }
     if turned_off_watch {
-        let mut dw = watch_state().lock();
-        dw.watcher = None;
-        dw.watcher_init_tried = false;
-        dw.baseline_ready = false;
-        dw.targets.clear();
-        dw.roots.clear();
-        dw.snap.clear();
-        dw.top_subdirs.clear();
+        DEV_WATCH_RESET.store(true, Ordering::Release);
     }
 }
 
@@ -554,10 +578,10 @@ fn resolve_user_dir_str(exo_base: isize, fallback_cfg_dir: &str) -> String {
         let user_dir_ptr = unsafe { CExoBase::new(exo_base).user_dir() };
         if user_dir_ptr != 0 {
             let (dir_bytes, _) = unsafe { native::c_chars(user_dir_ptr as *const u8, 4096) };
-            if let Ok(s) = core::str::from_utf8(dir_bytes)
-                && !s.trim().is_empty()
-            {
-                return String::from(s.trim());
+            let s = native::decode_engine_bytes_to_utf8(dir_bytes);
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return String::from(trimmed);
             }
         }
     }
@@ -879,8 +903,18 @@ fn read_git_branch(pkg_dir: &str) -> String {
     String::new()
 }
 
+fn join_rel(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        String::from(name)
+    } else {
+        format!("{prefix}/{name}")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn scan_bucket_dir(
     dir: &str,
+    rel_prefix: &str,
     bucket: AliasBucket,
     depth: u8,
     allow_recurse: bool,
@@ -902,6 +936,7 @@ fn scan_bucket_dir(
         return;
     };
     for ent in entries {
+        let rel = join_rel(rel_prefix, &ent.name);
         if ent.is_dir {
             if !allow_recurse || depth >= MAX_MOD_SCAN_DEPTH || is_ignored_dir_name(&ent.name) {
                 continue;
@@ -909,6 +944,7 @@ fn scan_bucket_dir(
             let full = join_path(dir, &ent.name, is_win);
             scan_bucket_dir(
                 &full,
+                &rel,
                 bucket,
                 depth + 1,
                 true,
@@ -920,7 +956,7 @@ fn scan_bucket_dir(
             );
             continue;
         }
-        if is_ignored_file_name(&ent.name, extra_ignore) {
+        if is_ignored_rel_path(&rel, extra_ignore) {
             continue;
         }
         let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ent.name) else {
@@ -1004,6 +1040,7 @@ fn scan_package_folder(
                     let mut visited = BTreeSet::new();
                     scan_bucket_dir(
                         &sub_path,
+                        &sub.name,
                         bucket,
                         0,
                         allow_recurse,
@@ -1017,6 +1054,7 @@ fn scan_package_folder(
                     // Non-Workshop packages (git repos, unpacked Dev/Override folders) can nest shaders/textures cleanly.
                     scan_bucket_dir(
                         &sub_path,
+                        &sub.name,
                         AliasBucket::Override,
                         1,
                         true,
@@ -1034,7 +1072,7 @@ fn scan_package_folder(
                 && local_tags.is_empty()
             {
                 local_tags = read_local_tags(&sub_path);
-            } else if !is_ignored_file_name(&sub.name, &extra_ignore) {
+            } else if !is_ignored_rel_path(&sub.name, &extra_ignore) {
                 if is_workshop {
                     if is_misplaced_root_nwn_file(&sub.name) {
                         misplaced_root_files = misplaced_root_files.saturating_add(1);
@@ -1146,8 +1184,8 @@ fn harvest_steam_titles_unlocked() -> (bool, Vec<(u64, String)>) {
         return (false, Vec::new());
     }
 
-    let mut list_buf = [0u8; 16];
-    let list_ptr = list_buf.as_mut_ptr().cast::<c_void>();
+    let mut list_buf = AlignedExoArray::zeroed();
+    let list_ptr = (&mut list_buf as *mut AlignedExoArray).cast::<c_void>();
     #[cfg(target_os = "windows")]
     unsafe {
         let orig = super::read_trampoline::<GetSubscribedItemsWin64Fn>(&ORIG_STEAM_GET_SUBSCRIBED);
@@ -1163,33 +1201,29 @@ fn harvest_steam_titles_unlocked() -> (bool, Vec<(u64, String)>) {
         }
     }
 
-    let base = unsafe { core::ptr::read_unaligned(list_buf.as_ptr().cast::<isize>()) };
-    let count = unsafe { core::ptr::read_unaligned(list_buf.as_ptr().add(8).cast::<i32>()) };
+    let base = list_buf.0.items;
+    let count = list_buf.0.count;
     let mut titles = Vec::new();
     if base != 0 && count > 0 && count <= 10_000 {
+        let mods = CSteamInstalledMod::new(base);
         for i in 0..(count as usize) {
-            let elem = (base as usize + i * 0x48) as *const u8;
-            let id = unsafe { core::ptr::read_unaligned(elem.cast::<u64>()) };
-            let (title_bytes, cut) = unsafe { native::read_exo_bytes(elem.add(0x18), 512) };
-            if id != 0
-                && !cut
-                && !title_bytes.is_empty()
-                && let Ok(t) = core::str::from_utf8(title_bytes)
-            {
+            let item = mods.at(i as isize);
+            let id = unsafe { item.id() };
+            let title_ptr = item.title_ptr();
+            let (title_bytes, cut) = unsafe { native::read_exo_bytes(title_ptr.cast::<u8>(), 512) };
+            if id != 0 && !cut && !title_bytes.is_empty() {
+                let t = native::decode_engine_bytes_to_utf8(title_bytes);
                 let trimmed = t.trim();
                 if !trimmed.is_empty() {
                     titles.push((id, String::from(trimmed)));
                 }
             }
-            unsafe {
-                native::destroy_exo_string(elem.add(0x08) as *mut c_void);
-                native::destroy_exo_string(elem.add(0x18) as *mut c_void);
-                native::destroy_exo_string(elem.add(0x28) as *mut c_void);
-            }
         }
-        if let Some(op_delete) = crate::engine_gen::fns::operator_delete() {
-            unsafe { op_delete(base) };
-        }
+    }
+    if base != 0
+        && let Some(set_size) = crate::engine_gen::fns::installed_mod_list_set_size()
+    {
+        unsafe { set_size(list_ptr as isize, 0) };
     }
     (true, titles)
 }
@@ -2312,7 +2346,7 @@ unsafe fn resolve_alias_path_impl(
             g.plan
                 .index
                 .lookup_archive_path(uid_hash, res_type)
-                .map(fs_os::engine_fs_path)
+                .map(String::from)
         };
         if let Some(exact) = hit {
             unsafe { init_exo_path_at(sret, exact.as_bytes()) };
@@ -2335,7 +2369,10 @@ unsafe fn resolve_alias_path_impl(
     if ext_len == 0 {
         return forward_orig(sret, this, name, res_type);
     }
-    let ext_str = unsafe { core::str::from_utf8_unchecked(&ext_buf[..ext_len]) };
+    let ext_str = core::str::from_utf8(&ext_buf[..ext_len]).unwrap_or("");
+    if ext_str.is_empty() {
+        return forward_orig(sret, this, name, res_type);
+    }
 
     let mut key_buf = [0u8; 240];
     let Some(key_str) = build_lookup_key(rem, ext_str, ext_from_leaf, &mut key_buf) else {
@@ -2348,7 +2385,7 @@ unsafe fn resolve_alias_path_impl(
             g.plan
                 .index
                 .lookup_parsed_alias_key(parsed, key_str)
-                .map(fs_os::engine_fs_path)
+                .map(String::from)
         };
         if let Some(exact) = hit {
             unsafe { init_exo_path_at(sret, exact.as_bytes()) };
@@ -2363,7 +2400,7 @@ unsafe fn resolve_alias_path_impl(
         let (ws_hit, pmode, local_pinned, mod_pinned) = {
             let g = state().lock();
             (
-                g.plan.index.lookup_bucket_key(bucket, key_str).map(fs_os::engine_fs_path),
+                g.plan.index.lookup_bucket_key(bucket, key_str).map(String::from),
                 g.priority_mode,
                 g.plan.index.is_bucket_local_pinned(bucket, key_str),
                 g.plan.index.is_bucket_mod_pinned_over_local(bucket, key_str),
@@ -2381,12 +2418,11 @@ unsafe fn resolve_alias_path_impl(
         }
         let ret = forward_orig(sret, this, name, res_type);
         let (local_raw, local_cut) = unsafe { native::read_exo_bytes(sret.cast::<u8>(), 4096) };
-        if !local_cut
-            && !local_raw.is_empty()
-            && let Ok(local_s) = core::str::from_utf8(local_raw)
-            && fs_os::path_exists(local_s)
-        {
-            return ret;
+        if !local_cut && !local_raw.is_empty() {
+            let local_s = native::decode_engine_bytes_to_utf8(local_raw);
+            if !local_s.is_empty() && fs_os::path_exists(&local_s) {
+                return ret;
+            }
         }
         unsafe {
             native::destroy_exo_string(sret);
@@ -2409,6 +2445,9 @@ unsafe fn forward_resolve_itanium(
     if let Some(orig) = unsafe { super::read_trampoline::<ResolveFileNameItaniumFn>(&ORIG_RESOLVE_FILENAME) } {
         unsafe { orig(sret, this, name, res_type) }
     } else {
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
+        }
         sret
     }
 }
@@ -2424,6 +2463,9 @@ unsafe fn forward_resolve_win64(
     if let Some(orig) = unsafe { super::read_trampoline::<ResolveFileNameWin64Fn>(&ORIG_RESOLVE_FILENAME) } {
         unsafe { orig(this, sret, name, res_type) }
     } else {
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
+        }
         sret
     }
 }
@@ -2493,7 +2535,7 @@ unsafe fn push_filename_list(
     names: Vec<String>,
 ) {
     for name in names {
-        let s = new_exo_path_string(name.as_bytes());
+        let s = OwnedExoString::new(name.as_bytes());
         unsafe { list_add(out_list, s.as_isize()) };
         #[cfg(target_os = "windows")]
         s.drop_shell_only();
@@ -2625,6 +2667,9 @@ unsafe extern "C" fn on_get_workshop_paths_itanium(
     if let Some(orig) = unsafe { super::read_trampoline::<GetWorkshopPathsItaniumFn>(&ORIG_STEAM_GET_PATHS) } {
         unsafe { orig(sret, this, alias) }
     } else {
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
+        }
         sret
     }
 }
@@ -2644,6 +2689,9 @@ unsafe extern "C" fn on_get_workshop_paths_win64(
     if let Some(orig) = unsafe { super::read_trampoline::<GetWorkshopPathsWin64Fn>(&ORIG_STEAM_GET_PATHS) } {
         unsafe { orig(this, sret, alias) }
     } else {
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
+        }
         sret
     }
 }
@@ -2663,7 +2711,7 @@ unsafe fn populate_subscribed_items_impl(sret: *mut c_void) {
             .map(|m| {
                 (
                     m.steam_id,
-                    fs_os::engine_fs_path(&m.install_path),
+                    m.install_path.clone(),
                     m.display_title.clone(),
                     m.summary_desc.clone(),
                     m.time_updated as u32,
@@ -2679,21 +2727,21 @@ unsafe fn populate_subscribed_items_impl(sret: *mut c_void) {
         return;
     };
     unsafe { set_size(sret as isize, enabled.len() as i32) };
-    let base = unsafe { core::ptr::read_unaligned(sret.cast::<isize>()) };
-    let count = unsafe { core::ptr::read_unaligned(sret.cast::<u8>().add(8).cast::<i32>()) };
-    if base == 0 || count < enabled.len() as i32 {
+    let list_hdr = unsafe { core::ptr::read_unaligned(sret.cast::<crate::abi::ExoArrayRec>()) };
+    if list_hdr.items == 0 || list_hdr.count < enabled.len() as i32 {
         return;
     }
+    let mods = CSteamInstalledMod::new(list_hdr.items);
     for (i, (id, path, title, desc, time_upd, size)) in enabled.into_iter().enumerate() {
-        let elem = (base as usize + i * 0x48) as *mut u8;
+        let item = mods.at(i as isize);
         unsafe {
-            core::ptr::write_unaligned(elem.cast::<u64>(), id);
-            init_exo_path_at(elem.add(0x08).cast::<c_void>(), path.as_bytes());
-            init_exo_at(elem.add(0x18).cast::<c_void>(), title.as_bytes());
-            init_exo_at(elem.add(0x28).cast::<c_void>(), desc.as_bytes());
-            core::ptr::write_unaligned(elem.add(0x38).cast::<u32>(), 0);
-            core::ptr::write_unaligned(elem.add(0x3c).cast::<u32>(), time_upd);
-            core::ptr::write_unaligned(elem.add(0x40).cast::<u64>(), size);
+            item.set_id(id);
+            init_exo_path_at(item.path_ptr().cast::<c_void>(), path.as_bytes());
+            init_exo_utf8_at(item.title_ptr().cast::<c_void>(), title.as_bytes());
+            init_exo_utf8_at(item.desc_ptr().cast::<c_void>(), desc.as_bytes());
+            item.set_state(0);
+            item.set_time_updated(time_upd);
+            item.set_size(size);
         }
     }
 }
@@ -2703,6 +2751,9 @@ unsafe extern "C" fn on_get_subscribed_items_itanium(sret: *mut c_void, this: is
     if !ENABLED_BOOT.load(Ordering::Acquire) {
         if let Some(orig) = unsafe { super::read_trampoline::<GetSubscribedItemsItaniumFn>(&ORIG_STEAM_GET_SUBSCRIBED) } {
             return unsafe { orig(sret, this) };
+        }
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
         }
         return sret;
     }
@@ -2715,6 +2766,9 @@ unsafe extern "C" fn on_get_subscribed_items_win64(this: isize, sret: *mut c_voi
     if !ENABLED_BOOT.load(Ordering::Acquire) {
         if let Some(orig) = unsafe { super::read_trampoline::<GetSubscribedItemsWin64Fn>(&ORIG_STEAM_GET_SUBSCRIBED) } {
             return unsafe { orig(this, sret) };
+        }
+        if !sret.is_null() {
+            unsafe { core::ptr::write_bytes(sret.cast::<u8>(), 0, 16) };
         }
         return sret;
     }
@@ -2731,8 +2785,28 @@ unsafe extern "C" fn on_steam_ugc_load(steam_internal: isize) {
     }
 }
 
+fn rel_path_under(root: &str, full: &str, fallback_leaf: &str) -> String {
+    let r = root.trim_end_matches(['/', '\\']);
+    if !r.is_empty() && full.len() > r.len() {
+        let (head, tail) = if full.is_char_boundary(r.len()) {
+            (&full[..r.len()], &full[r.len()..])
+        } else {
+            ("", "")
+        };
+        if head.eq_ignore_ascii_case(r)
+            && let Some(stripped) = tail.strip_prefix('/').or_else(|| tail.strip_prefix('\\'))
+            && !stripped.is_empty()
+        {
+            return String::from(stripped);
+        }
+    }
+    String::from(fallback_leaf)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn watch_walk_dir(
     dir: &str,
+    rel_prefix: &str,
     depth: u8,
     extra_ignore: &[String],
     pkg_uid: &str,
@@ -2753,6 +2827,7 @@ fn watch_walk_dir(
         return;
     };
     for ent in entries {
+        let rel = join_rel(rel_prefix, &ent.name);
         if ent.is_dir {
             if is_ignored_dir_name(&ent.name) || depth >= MAX_MOD_SCAN_DEPTH {
                 continue;
@@ -2760,6 +2835,7 @@ fn watch_walk_dir(
             let sub = join_path(dir, &ent.name, is_win);
             watch_walk_dir(
                 &sub,
+                &rel,
                 depth + 1,
                 extra_ignore,
                 pkg_uid,
@@ -2770,7 +2846,7 @@ fn watch_walk_dir(
             );
             continue;
         }
-        if is_ignored_file_name(&ent.name, extra_ignore) {
+        if is_ignored_rel_path(&rel, extra_ignore) {
             continue;
         }
         let Some((stem_lower, ext_lower)) = split_stem_ext_lower(&ent.name) else {
@@ -2797,22 +2873,53 @@ fn watch_walk_dir(
     }
 }
 
-fn collect_watch_targets_locked() -> (bool, String, Vec<WatchTarget>, Vec<String>, BTreeSet<String>) {
+fn collect_watch_targets() -> (bool, String, Vec<WatchTarget>, Vec<String>, BTreeSet<String>) {
     let is_win = cfg!(target_os = "windows");
-    let g = state().lock();
-    if !g.boot_scanned {
-        return (true, String::new(), Vec::new(), Vec::new(), BTreeSet::new());
-    }
-    if g.plan.dev_master_off {
-        return (false, g.user_dir.clone(), Vec::new(), Vec::new(), BTreeSet::new());
-    }
+    let (user_dir, raw_targets) = {
+        let g = state().lock();
+        if !g.boot_scanned {
+            return (true, String::new(), Vec::new(), Vec::new(), BTreeSet::new());
+        }
+        if g.plan.dev_master_off {
+            return (false, g.user_dir.clone(), Vec::new(), Vec::new(), BTreeSet::new());
+        }
+        let mut raw = Vec::new();
+        for m in &g.plan.mods {
+            if m.tier != ModTier::Development || !m.mounted {
+                continue;
+            }
+            let alias = g
+                .plan
+                .mount_specs
+                .get(&m.id)
+                .map(|s| s.alias.clone())
+                .unwrap_or_default();
+            let extra_ignore = g
+                .scanned_cache
+                .iter()
+                .find(|p| p.uid == m.uid)
+                .and_then(|p| p.manifest.as_ref())
+                .map(|man| man.ignore.clone())
+                .unwrap_or_default();
+            raw.push((
+                m.uid.clone(),
+                m.display_title.clone(),
+                alias,
+                m.install_path.clone(),
+                m.is_archive,
+                extra_ignore,
+            ));
+        }
+        (g.user_dir.clone(), raw)
+    };
+
     let mut targets = Vec::new();
     let mut roots = Vec::new();
     let mut root_keys = BTreeSet::new();
     let mut top_subdirs = BTreeSet::new();
 
-    if !g.user_dir.is_empty() {
-        let dev_root = join_path(&g.user_dir, "development", is_win);
+    if !user_dir.is_empty() {
+        let dev_root = join_path(&user_dir, "development", is_win);
         let canon = fs_os::canonicalize_dir(&dev_root);
         let canon_key = dedup_key(&canon, is_win);
         if fs_os::is_dir(&dev_root) {
@@ -2839,46 +2946,30 @@ fn collect_watch_targets_locked() -> (bool, String, Vec<WatchTarget>, Vec<String
         });
     }
 
-    for m in &g.plan.mods {
-        if m.tier != ModTier::Development || !m.mounted {
-            continue;
-        }
-        let alias = g
-            .plan
-            .mount_specs
-            .get(&m.id)
-            .map(|s| s.alias.clone())
-            .unwrap_or_default();
-        let extra_ignore = g
-            .scanned_cache
-            .iter()
-            .find(|p| p.uid == m.uid)
-            .and_then(|p| p.manifest.as_ref())
-            .map(|man| man.ignore.clone())
-            .unwrap_or_default();
-        let canon_dir = if m.is_archive {
-            dedup_key(&m.install_path, is_win)
+    for (pkg_uid, pkg_title, alias_with_colon, install_path, is_archive, extra_ignore) in raw_targets {
+        let canon_dir = if is_archive {
+            dedup_key(&install_path, is_win)
         } else {
-            let cd = fs_os::canonicalize_dir(&m.install_path);
+            let cd = fs_os::canonicalize_dir(&install_path);
             let ck = dedup_key(&cd, is_win);
-            if fs_os::is_dir(&m.install_path) && root_keys.insert(ck.clone()) {
-                roots.push(m.install_path.clone());
+            if fs_os::is_dir(&install_path) && root_keys.insert(ck.clone()) {
+                roots.push(install_path.clone());
             }
             ck
         };
         targets.push(WatchTarget {
-            pkg_uid: m.uid.clone(),
-            pkg_title: m.display_title.clone(),
-            alias_with_colon: alias,
-            dir: m.install_path.clone(),
+            pkg_uid,
+            pkg_title,
+            alias_with_colon,
+            dir: install_path,
             canon_dir,
-            is_archive: m.is_archive,
+            is_archive,
             is_dev_root: false,
             extra_ignore,
         });
     }
 
-    (false, g.user_dir.clone(), targets, roots, top_subdirs)
+    (false, user_dir, targets, roots, top_subdirs)
 }
 
 fn build_dev_watch_snap(targets: &[WatchTarget]) -> BTreeMap<String, WatchDiskEntry> {
@@ -2940,6 +3031,7 @@ fn build_dev_watch_snap(targets: &[WatchTarget]) -> BTreeMap<String, WatchDiskEn
             let mut visited = BTreeSet::new();
             watch_walk_dir(
                 &tgt.dir,
+                "",
                 0,
                 &tgt.extra_ignore,
                 &tgt.pkg_uid,
@@ -3058,7 +3150,25 @@ fn current_top_subdirs(user_dir: &str) -> BTreeSet<String> {
 /// (`inotify` on Linux, `FindFirstChangeNotificationW` on Windows).
 /// Returns: `0` when idle after a kernel wait, `1` when changes were queued, or `2` when paused/fallback so callers sleep briefly.
 pub fn poll_dev_watch() -> u8 {
+    struct WatchReturnGuard(Option<DevWatchRuntime>);
+    impl Drop for WatchReturnGuard {
+        fn drop(&mut self) {
+            if let Some(mut dw) = self.0.take() {
+                if DEV_WATCH_RESET.swap(false, Ordering::AcqRel) {
+                    dw = DevWatchRuntime::default();
+                }
+                *watch_state().lock() = Some(dw);
+            }
+        }
+    }
+
     if !ENABLED_BOOT.load(Ordering::Acquire) || !HOT_RELOAD_ENABLED.load(Ordering::Acquire) {
+        if DEV_WATCH_RESET.swap(false, Ordering::AcqRel)
+            && let Some(mut guard) = watch_state().try_lock()
+            && let Some(dw) = guard.as_mut()
+        {
+            *dw = DevWatchRuntime::default();
+        }
         return 2;
     }
     if !state().lock().boot_scanned {
@@ -3066,7 +3176,15 @@ pub fn poll_dev_watch() -> u8 {
     }
 
     let is_win = cfg!(target_os = "windows");
-    let mut dw = watch_state().lock();
+    let taken = watch_state().lock().take();
+    let Some(initial_dw) = taken else {
+        return 2;
+    };
+    let mut guard = WatchReturnGuard(Some(initial_dw));
+    let dw = guard.0.as_mut().unwrap();
+    if DEV_WATCH_RESET.swap(false, Ordering::AcqRel) {
+        *dw = DevWatchRuntime::default();
+    }
     if !dw.watcher_init_tried {
         dw.watcher_init_tried = true;
         dw.watcher = fs_os::DirWatcher::new();
@@ -3078,7 +3196,7 @@ pub fn poll_dev_watch() -> u8 {
     }
 
     if !dw.baseline_ready || WATCH_RESYNC_NEEDED.swap(false, Ordering::AcqRel) {
-        let (_dev_off, udir, targets, roots, top_subdirs) = collect_watch_targets_locked();
+        let (_dev_off, udir, targets, roots, top_subdirs) = collect_watch_targets();
         dw.user_dir = udir;
         dw.top_subdirs = top_subdirs;
         dw.targets = targets;
@@ -3154,7 +3272,8 @@ pub fn poll_dev_watch() -> u8 {
                     let Some(tgt) = find_matching_dir_target(&ev.dir, targets) else {
                         continue;
                     };
-                    if is_ignored_file_name(&ev.name, &tgt.extra_ignore) {
+                    let rel = rel_path_under(&tgt.dir, &full, &ev.name);
+                    if is_ignored_rel_path(&rel, &tgt.extra_ignore) {
                         continue;
                     }
                     if ext_to_restype(&ext_lower).is_none() && !is_bucket_nwn_resource_ext(&ext_lower) {
@@ -3182,13 +3301,12 @@ pub fn poll_dev_watch() -> u8 {
                             }
                         }
                         fs_os::WatchEventKind::Changed => {
-                            let mt = fs_os::file_mtime_ns(&full).unwrap_or(0);
+                            let (mt, ent_size) = fs_os::file_stat(&full).unwrap_or((0, 0));
                             let act = if snap.contains_key(&full) {
                                 "modified"
                             } else {
                                 "added"
                             };
-                            let ent_size = snap.get(&full).map(|p| p.size).unwrap_or(0);
                             snap.insert(
                                 full.clone(),
                                 WatchDiskEntry {
@@ -3277,8 +3395,12 @@ pub fn poll_dev_watch() -> u8 {
         }
     }
 
+    if DEV_WATCH_RESET.load(Ordering::Acquire) || !HOT_RELOAD_ENABLED.load(Ordering::Acquire) {
+        return 2;
+    }
+
     let snap_len = dw.snap.len() as u32;
-    drop(dw);
+    drop(guard);
 
     if need_remount {
         WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
@@ -3783,11 +3905,35 @@ pub fn link_add(tier: u8, path: &str) -> bool {
 }
 
 pub fn link_remove(uid_or_slug: &str) -> bool {
-    let ok = mutate_cfg_and_flush(Some(ModTier::Development), |g| {
-        remove_linked_folder(&mut g.user_cfg, uid_or_slug)
+    let mut removed_tier: Option<ModTier> = None;
+    let ok = mutate_cfg_and_flush(None, |g| {
+        let matched: Vec<ModTier> = if uid_or_slug.contains(':') {
+            g.user_cfg
+                .links
+                .iter()
+                .filter(|l| l.uid() == uid_or_slug)
+                .map(|l| l.tier)
+                .collect()
+        } else {
+            g.user_cfg
+                .links
+                .iter()
+                .filter(|l| l.slug == uid_or_slug)
+                .map(|l| l.tier)
+                .collect()
+        };
+        let changed = remove_linked_folder(&mut g.user_cfg, uid_or_slug);
+        if changed && let Some(&t) = matched.first() {
+            removed_tier = Some(t);
+            mark_tier_pending_locked(g, t);
+        }
+        changed
     });
     if ok {
         scan_disk_and_plan_unlocked();
+        if removed_tier == Some(ModTier::Development) {
+            DEV_LIVE_REMOUNT_PENDING.store(true, Ordering::Release);
+        }
     }
     ok
 }
@@ -3988,7 +4134,7 @@ fn push_str16(dst: &mut Vec<u8>, s: &str) {
     dst.extend_from_slice(&b[..n]);
 }
 
-fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
+fn encode_runtime_snapshot(rt: &WorkshopRuntime, in_module: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(8192);
     out.extend_from_slice(&SNAPSHOT_MAGIC.to_le_bytes());
     out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
@@ -4011,7 +4157,7 @@ fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
     if rt.hot_reload_enabled {
         flags |= 1 << 5;
     }
-    if !unsafe { live_module(&APP_MGR_SYM) }.is_null() {
+    if in_module {
         flags |= 1 << 6;
     }
     out.extend_from_slice(&flags.to_le_bytes());
@@ -4193,8 +4339,9 @@ fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
 }
 
 pub fn encode_snapshot() -> Vec<u8> {
+    let in_module = !unsafe { live_module(&APP_MGR_SYM) }.is_null();
     let g = state().lock();
-    encode_runtime_snapshot(&g)
+    encode_runtime_snapshot(&g, in_module)
 }
 
 pub struct WorkshopRustService;
@@ -4211,10 +4358,14 @@ impl RustService for WorkshopRustService {
             return Ok(());
         }
 
-        if !require_classes(ctx, &["CExoBase", "CExoKeyTable"], "Workshop") {
+        if !require_classes(
+            ctx,
+            &["CExoBase", "CExoKeyTable", "CKeyTableEntry", "CSteamInstalledMod"],
+            "Workshop",
+        ) {
             let mut g = state().lock();
-            g.last_error = String::from("CExoBase/CExoKeyTable layout row unresolved");
-            return Err("Workshop: missing CExoBase/CExoKeyTable layout");
+            g.last_error = String::from("CExoBase/CExoKeyTable/CKeyTableEntry/CSteamInstalledMod layout row unresolved");
+            return Err("Workshop: missing required layout");
         }
 
         let required_syms = [
@@ -4397,7 +4548,7 @@ mod tests {
         });
         recompute_plan_locked(&mut rt);
 
-        let bytes = encode_runtime_snapshot(&rt);
+        let bytes = encode_runtime_snapshot(&rt, false);
         let mut pos = 0usize;
         assert_eq!(read_u32(&bytes, &mut pos), SNAPSHOT_MAGIC);
         assert_eq!(read_u16(&bytes, &mut pos), 4);
@@ -4724,7 +4875,7 @@ mod tests {
         assert!(core_set_separator_color(&mut rt.user_cfg, &sep_uid, 5));
         recompute_plan_locked(&mut rt);
 
-        let snap_bytes = encode_runtime_snapshot(&rt);
+        let snap_bytes = encode_runtime_snapshot(&rt, false);
         assert!(snap_bytes.windows(sep_uid.len()).any(|w| w == sep_uid.as_bytes()));
         let mod_row = rt.plan.mods.iter().find(|m| m.uid == sep_uid).unwrap();
         assert_eq!(mod_row.sep_color, 5);

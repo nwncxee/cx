@@ -665,9 +665,15 @@ internal static unsafe partial class PostChainVk
     private static GuiVkProg? Make(VkBackend vk, string fsRef, string label, out bool stock, Action<GuiVkProg> locate,
                                    ExtenderLog log, VkPushTail pushTail = default)
     {
-        stock = ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
+        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
+        string embFs = ShaderStages.Source(fsRef);
+        stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs,
                                  log, $"PostChainVk {label}", out string vs, out string fs);
-        return Program(vk, vs, fs, label, locate, log, pushTail: pushTail);
+        GuiVkProg? p = Program(vk, vs, fs, label, locate, log, pushTail: pushTail);
+        if (p != null || stock) return p;
+        log.Always($"PostChainVk: {label}'s override did not build (logged above) -- building the embedded stage");
+        stock = true;
+        return Program(vk, embVs, embFs, label, locate, log, pushTail: pushTail);
     }
 
     /// <summary>The bloom levels for a <paramref name="w"/> x <paramref name="h"/> scene, as GL sizes its chain.</summary>

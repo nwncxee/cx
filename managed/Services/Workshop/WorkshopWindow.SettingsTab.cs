@@ -22,31 +22,67 @@ public sealed partial class WorkshopWindow
 
     private const string HintSettingsPath = "Auto-discover (or paste Steam root / steamapps / 704450 path)...";
 
+    private readonly string[][] _settingsSubLines = new string[13][];
+    private readonly float[] _settingsRowHeights = new float[13];
+
     private static readonly SettingsRowDef[] SettingsRows =
     {
         new(0, SettingsItemKind.Section, "CORE MOD MANAGER", ""),
         new(1, SettingsItemKind.Toggle, "Enable CX Mod & Asset Manager",
-            "Mounts Workshop, override/, mods/, development/, and linked folders. Changes take effect on restart."),
-        new(2, SettingsItemKind.Toggle, "Scan Nested Asset Subfolders",
-            "Recursively indexes assets inside nested subfolders of mod packages and git repos (ignores .git)."),
-        new(3, SettingsItemKind.Prio, "Override Tier Precedence",
-            "Controls whether loose files in override/ or managed Override packages win overlapping files."),
-        new(4, SettingsItemKind.DevPrio, "Development Tier Precedence",
+            "Mounts Steam Workshop, override/, mods/, development/, and linked folders. Changes take effect on restart."),
+        new(2, SettingsItemKind.Toggle, "Scan nested asset subfolders",
+            "Indexes files inside nested subfolders of mod packages and git repos (ignores .git)."),
+        new(3, SettingsItemKind.Prio, "Workshop/Mods vs local override",
+            "Controls whether loose files in local override/ or Override packages win overlapping files."),
+        new(4, SettingsItemKind.DevPrio, "Dev packages vs development/ root",
             "Controls whether loose files in development/ or managed Dev packages win conflicts."),
         new(5, SettingsItemKind.Section, "DEVELOPMENT & HOT-RELOAD", ""),
-        new(6, SettingsItemKind.Toggle, "Watch Dev Folders for Live Reload",
-            "Disabled by default. Enable while actively iterating on shaders (.shd), textures, materials, or models."),
-        new(7, SettingsItemKind.ToggleWithTest, "Show HUD Toasts",
-            "Displays non-blocking bottom-right HUD notifications for live reloads, shader errors, and mod actions."),
+        new(6, SettingsItemKind.Toggle, "Live hot-reload in development/ & linked Dev folders",
+            "Automatically detects edited textures, materials, shaders (.shd), models, fonts, and 2DAs in Dev packages."),
+        new(7, SettingsItemKind.ToggleWithTest, "Show HUD toast on asset hot-reload",
+            "Shows a brief HUD notice whenever Development assets are hot-reloaded."),
         new(8, SettingsItemKind.Section, "STEAM WORKSHOP & PATHS", ""),
-        new(9, SettingsItemKind.Toggle, "Fetch Steam Workshop Names",
-            "Downloads titles and descriptions from the Steam Workshop API for unnamed packages."),
-        new(10, SettingsItemKind.PathEditor, "Custom Steam Workshop Folder",
-            "Optional custom path to Steam, steamapps, or workshop/content/704450. Leave blank for auto-discovery."),
+        new(9, SettingsItemKind.Toggle, "Fetch Steam Workshop names",
+            "Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg."),
+        new(10, SettingsItemKind.PathEditor, "Custom Steam Workshop folder",
+            "Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery."),
         new(11, SettingsItemKind.Section, "MAINTENANCE", ""),
         new(12, SettingsItemKind.Reset, "Reset Mod Settings to Defaults",
-            "Restores all workshop.* settings in cx.cfg to their defaults (click twice to confirm)."),
+            "Restores user & advanced workshop.* settings in cx.cfg to their defaults (click twice to confirm)."),
     };
+
+    private static Knob? SettingsKnob(int rowIdx) => rowIdx switch
+    {
+        1 => WorkshopKnobs.Enabled,
+        2 => WorkshopKnobs.Recursive,
+        3 => WorkshopKnobs.Priority,
+        4 => WorkshopKnobs.DevPriority,
+        6 => WorkshopKnobs.DevWatch,
+        7 => WorkshopKnobs.DevReloadToast,
+        9 => WorkshopKnobs.Metadata,
+        10 => WorkshopKnobs.Path,
+        _ => null,
+    };
+
+    private static string SettingsRowTitle(int rowIdx)
+        => SettingsKnob(rowIdx)?.Label ?? SettingsRows[rowIdx].Title;
+
+    private static string SettingsRowHelp(int rowIdx)
+    {
+        Knob? k = SettingsKnob(rowIdx);
+        return k != null && !string.IsNullOrEmpty(k.Help) ? k.Help : SettingsRows[rowIdx].Subtitle;
+    }
+
+    private static bool SettingsRowDisabled(int rowIdx, out string? reason)
+    {
+        Knob? k = SettingsKnob(rowIdx);
+        if (k == null) { reason = null; return false; }
+        if (k.Enforced) { reason = "Held by server"; return true; }
+        if (k.Disabled) { reason = "Unavailable"; return true; }
+        if (rowIdx != 1 && !WorkshopKnobs.UiEnabled()) { reason = "Inactive while CX Mod & Asset Manager is off"; return true; }
+        reason = null;
+        return false;
+    }
 
     private bool SettingsResetArmedNow
         => _settingsResetArmed && Clock() - _settingsResetArmedAt < (long)(ConfirmSec * Stopwatch.Frequency);
@@ -61,9 +97,32 @@ public sealed partial class WorkshopWindow
     private void RebuildSettingsTab()
     {
         if (View != ManagerView.Settings) return;
+        float right = RowContentRight(FullCol);
+        float left = FullCol.X + 0.65f * Em;
         float h = 0.4f * Em;
         for (int i = 0; i < SettingsRows.Length; i++)
-            h += SettingsRowHeight(SettingsRows[i].Kind);
+        {
+            SettingsRowDef row = SettingsRows[i];
+            if (row.Kind == SettingsItemKind.Section)
+            {
+                _settingsSubLines[i] = Array.Empty<string>();
+                _settingsRowHeights[i] = SettingsRowHeight(row.Kind);
+            }
+            else
+            {
+                float maxSubW = row.Kind == SettingsItemKind.PathEditor
+                    ? MathF.Max(10f * Em, right - left - 0.8f * Em)
+                    : MathF.Max(10f * Em, right - left - 14.5f * Em);
+                string[] lines = WordWrap(Small, SettingsRowHelp(i), maxSubW);
+                _settingsSubLines[i] = lines;
+                float extra = SettingsRowDisabled(i, out _) ? SmallLh + 0.15f * Em : 0f;
+                float baseH = row.Kind == SettingsItemKind.PathEditor
+                    ? 0.55f * Em + BodyLh + lines.Length * SmallLh + extra + 2.35f * Em
+                    : 0.55f * Em + BodyLh + lines.Length * SmallLh + extra + 0.45f * Em;
+                _settingsRowHeights[i] = MathF.Max(SettingsRowHeight(row.Kind), baseH);
+            }
+            h += _settingsRowHeights[i];
+        }
         FullCol.ContentH = h + 0.6f * Em;
         FullCol.Clamp();
     }
@@ -72,9 +131,13 @@ public sealed partial class WorkshopWindow
     {
         float y = 0.4f * Em;
         for (int i = 0; i < rowIdx; i++)
-            y += SettingsRowHeight(SettingsRows[i].Kind);
+        {
+            float hi = _settingsRowHeights[i] > 0f ? _settingsRowHeights[i] : SettingsRowHeight(SettingsRows[i].Kind);
+            y += hi;
+        }
         y0 = FullCol.ToScreen(y);
-        y1 = y0 + SettingsRowHeight(SettingsRows[rowIdx].Kind);
+        float hr = _settingsRowHeights[rowIdx] > 0f ? _settingsRowHeights[rowIdx] : SettingsRowHeight(SettingsRows[rowIdx].Kind);
+        y1 = y0 + hr;
     }
 
     internal void SettingsRowToggleRect(int rowIdx, out float x0, out float x1, out float y0, out float y1)
@@ -151,7 +214,7 @@ public sealed partial class WorkshopWindow
         y1 = y0 + h;
     }
 
-    private void DrawSettingsTabBody(VertexBatch b, Skin? skin, GlyphAtlas body, GlyphAtlas small)
+    private void DrawSettingsTabBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
     {
         if (skin == null)
             Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg);
@@ -175,8 +238,20 @@ public sealed partial class WorkshopWindow
                 continue;
             }
 
-            if ((i & 1) == 0)
+            if (skin == null && (i & 1) == 0)
                 Fill(b, FullCol.X + 2f, sy0, right, sy1 - 2f, Role.HeaderBg, 0.22f);
+
+            Knob? k = SettingsKnob(i);
+            bool disabled = SettingsRowDisabled(i, out string? disabledReason);
+            float alpha = disabled ? 0.45f : 1f;
+
+            if (k != null && !k.IsDefault)
+            {
+                float dotX = FullCol.X + 0.22f * Em;
+                float dotY = sy0 + 0.38f * Em + body.Ascent * 0.55f;
+                float dotS = 0.28f * Em;
+                Fill(b, dotX, dotY - dotS * 0.5f, dotX + dotS, dotY + dotS * 0.5f, Role.Accent2, alpha);
+            }
 
             float textClip = right - 12f * Em;
             if (row.Kind == SettingsItemKind.Toggle || row.Kind == SettingsItemKind.ToggleWithTest)
@@ -194,21 +269,22 @@ public sealed partial class WorkshopWindow
                 if (row.Kind == SettingsItemKind.ToggleWithTest)
                 {
                     SettingsTestToastRect(out float tx0, out float tx1, out float ty0, out float ty1);
-                    DrawButtonBox(b, skin, small, "Test Toast", tx0, ty0, tx1, ty1, active: false, hot: _hoverSettingsBtn == i * 10 + 1);
+                    DrawButtonBox(b, rowArt, small, "Test Toast", tx0, ty0, tx1, ty1, active: false, hot: _hoverSettingsBtn == i * 10 + 1);
                     btnLeft = tx0;
                 }
-                if (i == 1 && WorkshopKnobs.UiEnabledPending())
+                if (k != null && k.Effect == Effect.Restart)
                 {
+                    bool pending = i == 1 && WorkshopKnobs.UiEnabledPending();
                     float rw = UiText.Measure(small, "Restart") + 0.6f * Em;
                     float rx1 = btnLeft - 0.4f * Em;
                     float rx0 = rx1 - rw;
-                    Fill(b, rx0, by0, rx1, by1, Role.StripBg);
-                    Outline(b, rx0, by0, rx1, by1, Role.Warn);
-                    DrawText(b, small, "Restart", rx0 + 0.3f * Em, by0 + (by1 - by0 - SmallLh) * 0.5f + small.Ascent, Role.Warn, rx1);
+                    Fill(b, rx0, by0, rx1, by1, pending ? Role.StripBg : Role.CatBg, alpha);
+                    Outline(b, rx0, by0, rx1, by1, pending ? Role.Warn : Role.ColBorder, alpha);
+                    DrawText(b, small, "Restart", rx0 + 0.3f * Em, by0 + (by1 - by0 - SmallLh) * 0.5f + small.Ascent, pending ? Role.Warn : Role.Tx3, rx1, alpha);
                     btnLeft = rx0;
                 }
                 textClip = btnLeft - 0.6f * Em;
-                DrawButtonBox(b, skin, small, val ? "ON" : "OFF", bx0, by0, bx1, by1, active: val, hot: _hoverSettingsBtn == i * 10);
+                DrawButtonBox(b, rowArt, small, val ? "ON" : "OFF", bx0, by0, bx1, by1, active: val, hot: !disabled && _hoverSettingsBtn == i * 10, alpha: alpha);
             }
             else if (row.Kind == SettingsItemKind.Prio || row.Kind == SettingsItemKind.DevPrio)
             {
@@ -217,66 +293,80 @@ public sealed partial class WorkshopWindow
                 SettingsPrioBtnRect(i, 1, out float p1x0, out float p1x1, out float p1y0, out float p1y1);
                 string l0 = row.Kind == SettingsItemKind.DevPrio ? "Dev root wins" : "Local wins";
                 string l1 = row.Kind == SettingsItemKind.DevPrio ? "Dev pkgs win" : "Mods win";
-                DrawButtonBox(b, skin, small, l0, p0x0, p0y0, p0x1, p0y1, active: mode != 1, hot: _hoverSettingsBtn == i * 10);
-                DrawButtonBox(b, skin, small, l1, p1x0, p1y0, p1x1, p1y1, active: mode == 1, hot: _hoverSettingsBtn == i * 10 + 1);
+                DrawButtonBox(b, rowArt, small, l0, p0x0, p0y0, p0x1, p0y1, active: mode != 1, hot: !disabled && _hoverSettingsBtn == i * 10, alpha: alpha);
+                DrawButtonBox(b, rowArt, small, l1, p1x0, p1y0, p1x1, p1y1, active: mode == 1, hot: !disabled && _hoverSettingsBtn == i * 10 + 1, alpha: alpha);
                 textClip = p0x0 - 0.6f * Em;
             }
             else if (row.Kind == SettingsItemKind.PathEditor)
             {
                 SettingsPathInputRect(out float ix0, out float ix1, out float iy0, out float iy1);
-                if (!DrawArt(skin, NativeChrome.Edit, ix0, iy0, ix1, iy1))
-                    Fill(b, ix0, iy0, ix1, iy1, Role.Input);
-                Outline(b, ix0, iy0, ix1, iy1, _settingsPathFocused ? Role.Accent2 : Role.Frame2);
+                if (!DrawArt(rowArt, NativeChrome.Edit, ix0, iy0, ix1, iy1, alpha))
+                    Fill(b, ix0, iy0, ix1, iy1, Role.Input, alpha);
+                Outline(b, ix0, iy0, ix1, iy1, !disabled && _settingsPathFocused ? Role.Accent2 : Role.Frame2, alpha);
 
                 float tBase = iy0 + (iy1 - iy0 - SmallLh) * 0.5f + small.Ascent;
                 float tLeft = ix0 + 0.45f * Em;
                 float tClip = ix1 - 0.35f * Em;
-                if (string.IsNullOrEmpty(_settingsPathInput) && !_settingsPathFocused)
+                if (string.IsNullOrEmpty(_settingsPathInput) && (!_settingsPathFocused || disabled))
                 {
-                    DrawText(b, small, HintSettingsPath, tLeft, tBase, Role.Tx3, tClip);
+                    DrawText(b, small, HintSettingsPath, tLeft, tBase, Role.Tx3, tClip, alpha);
                 }
                 else
                 {
                     int from = UiText.TailFrom(small, _settingsPathInput, MathF.Max(Em, tClip - tLeft - 2f));
-                    float tend = UiText.DrawTyped(b, small, _settingsPathInput, from, tLeft, tBase, Theme.Rgb(Role.Tx), tClip);
-                    if (_settingsPathFocused)
+                    float tend = UiText.DrawTyped(b, small, _settingsPathInput, from, tLeft, tBase, Theme.Rgb(Role.Tx), tClip, alpha);
+                    if (_settingsPathFocused && !disabled)
                         Fill(b, tend + 1f, iy0 + 0.22f * Em, tend + 2.5f, iy1 - 0.22f * Em, Role.Hi);
                 }
 
                 SettingsPathBtnRect(0, out float b0x0, out float b0x1, out float b0y0, out float b0y1);
                 SettingsPathBtnRect(1, out float b1x0, out float b1x1, out float b1y0, out float b1y1);
                 SettingsPathBtnRect(2, out float b2x0, out float b2x1, out float b2y0, out float b2y1);
-                DrawButtonBox(b, skin, small, "Paste", b0x0, b0y0, b0x1, b0y1, active: false, hot: _hoverSettingsBtn == 100);
-                bool modified = !string.Equals(_settingsPathInput.Trim(), WorkshopKnobs.UiPath(), StringComparison.Ordinal);
-                DrawButtonBox(b, skin, small, "Apply", b1x0, b1y0, b1x1, b1y1, active: modified, hot: _hoverSettingsBtn == 101);
-                DrawButtonBox(b, skin, small, "Clear", b2x0, b2y0, b2x1, b2y1, active: false, hot: _hoverSettingsBtn == 102);
+                DrawButtonBox(b, rowArt, small, "Paste", b0x0, b0y0, b0x1, b0y1, active: false, hot: !disabled && _hoverSettingsBtn == 100, alpha: alpha);
+                bool modified = !_settingsPathInput.AsSpan().Trim().Equals(WorkshopKnobs.UiPath().AsSpan(), StringComparison.Ordinal);
+                DrawButtonBox(b, rowArt, small, "Apply", b1x0, b1y0, b1x1, b1y1, active: modified, hot: !disabled && _hoverSettingsBtn == 101, alpha: alpha);
+                DrawButtonBox(b, rowArt, small, "Clear", b2x0, b2y0, b2x1, b2y1, active: false, hot: !disabled && _hoverSettingsBtn == 102, alpha: alpha);
                 textClip = right - 0.3f * Em;
-                if (WorkshopKnobs.UiPathPending())
-                {
-                    float rw = UiText.Measure(small, "Restart required") + 0.6f * Em;
-                    float rx1 = right - 0.3f * Em;
-                    float rx0 = rx1 - rw;
-                    float ry0 = sy0 + 0.32f * Em;
-                    float ry1 = ry0 + SmallLh + 0.25f * Em;
-                    Fill(b, rx0, ry0, rx1, ry1, Role.StripBg);
-                    Outline(b, rx0, ry0, rx1, ry1, Role.Warn);
-                    DrawText(b, small, "Restart required", rx0 + 0.3f * Em, ry0 + 0.1f * Em + small.Ascent, Role.Warn, rx1);
-                    textClip = rx0 - 0.5f * Em;
-                }
+                bool pendingPath = WorkshopKnobs.UiPathPending();
+                string badgeText = pendingPath ? "Restart required" : "Restart";
+                float rw = UiText.Measure(small, badgeText) + 0.6f * Em;
+                float rx1 = right - 0.3f * Em;
+                float rx0 = rx1 - rw;
+                float ry0 = sy0 + 0.32f * Em;
+                float ry1 = ry0 + SmallLh + 0.25f * Em;
+                Fill(b, rx0, ry0, rx1, ry1, pendingPath ? Role.StripBg : Role.CatBg, alpha);
+                Outline(b, rx0, ry0, rx1, ry1, pendingPath ? Role.Warn : Role.ColBorder, alpha);
+                DrawText(b, small, badgeText, rx0 + 0.3f * Em, ry0 + 0.1f * Em + small.Ascent, pendingPath ? Role.Warn : Role.Tx3, rx1, alpha);
+                textClip = rx0 - 0.5f * Em;
             }
             else if (row.Kind == SettingsItemKind.Reset)
             {
                 SettingsResetRect(out float rx0, out float rx1, out float ry0, out float ry1);
                 bool armed = SettingsResetArmedNow;
-                DrawButtonBox(b, skin, small, armed ? "Confirm Reset?" : "Reset Defaults", rx0, ry0, rx1, ry1,
+                DrawButtonBox(b, rowArt, small, armed ? "Confirm Reset?" : "Reset Defaults", rx0, ry0, rx1, ry1,
                     active: false, hot: _hoverSettingsBtn == 120, warnBorder: armed);
                 textClip = rx0 - 0.6f * Em;
             }
 
             float titleY = sy0 + 0.38f * Em + body.Ascent;
-            float subY = sy0 + 0.42f * Em + BodyLh + small.Ascent;
-            DrawText(b, body, row.Title, left, titleY, Role.Hi, textClip);
-            DrawText(b, small, row.Subtitle, left, subY, Role.Tx2, textClip);
+            DrawText(b, body, SettingsRowTitle(i), left, titleY, k != null && !k.IsDefault ? Role.Accent2 : Role.Hi, textClip, alpha);
+            string[]? subLines = _settingsSubLines[i];
+            float curSubY = sy0 + 0.42f * Em + BodyLh;
+            if (subLines != null && subLines.Length > 0)
+            {
+                for (int l = 0; l < subLines.Length; l++)
+                {
+                    DrawText(b, small, subLines[l], left, curSubY + small.Ascent, Role.Tx2, textClip, alpha);
+                    curSubY += SmallLh;
+                }
+            }
+            else
+            {
+                DrawText(b, small, SettingsRowHelp(i), left, curSubY + small.Ascent, Role.Tx2, textClip, alpha);
+                curSubY += SmallLh;
+            }
+            if (disabled && !string.IsNullOrEmpty(disabledReason))
+                DrawText(b, small, disabledReason, left, curSubY + small.Ascent, Role.Warn, textClip, 0.85f);
         }
 
         b.ClearClip();
@@ -300,11 +390,13 @@ public sealed partial class WorkshopWindow
         SettingsPathInputRect(out float ix0, out float ix1, out float iy0, out float iy1);
         if (In(mx, my, ix0, ix1, iy0, iy1))
         {
+            if (SettingsRowDisabled(10, out _))
+            {
+                _settingsPathFocused = false;
+                return;
+            }
+            ClearTextFocus();
             _settingsPathFocused = true;
-            _searchFocused = false;
-            _renaming = false;
-            _creatingProfile = false;
-            _creatingSep = false;
             return;
         }
         _settingsPathFocused = false;
@@ -326,6 +418,7 @@ public sealed partial class WorkshopWindow
                 SettingsRowToggleRect(i, out float bx0, out float bx1, out float by0, out float by1);
                 if (In(mx, my, bx0, bx1, by0, by1))
                 {
+                    if (SettingsRowDisabled(i, out _)) return;
                     switch (i)
                     {
                         case 1: WorkshopKnobs.Enabled.Set(!WorkshopKnobs.UiEnabled()); break;
@@ -344,6 +437,7 @@ public sealed partial class WorkshopWindow
                 {
                     SettingsPrioBtnRect(i, s, out float px0, out float px1, out float py0, out float py1);
                     if (!In(mx, my, px0, px1, py0, py1)) continue;
+                    if (SettingsRowDisabled(i, out _)) return;
                     if (row.Kind == SettingsItemKind.Prio) WorkshopKnobs.Priority.Set(s);
                     else WorkshopKnobs.DevPriority.Set(s);
                     Relayout();
@@ -356,13 +450,14 @@ public sealed partial class WorkshopWindow
         {
             SettingsPathBtnRect(s, out float bx0, out float bx1, out float by0, out float by1);
             if (!In(mx, my, bx0, bx1, by0, by1)) continue;
+            if (SettingsRowDisabled(10, out _)) return;
             switch (s)
             {
                 case 0:
-                    string clip = (OnReadClipboard?.Invoke() ?? "").Trim();
+                    string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 1024);
                     if (!string.IsNullOrEmpty(clip))
                     {
-                        _settingsPathInput = clip.Length > 260 ? clip.Substring(0, 260) : clip;
+                        _settingsPathInput = clip;
                         _settingsPathFocused = true;
                     }
                     return;
@@ -373,6 +468,7 @@ public sealed partial class WorkshopWindow
                     _settingsPathInput = "";
                     _settingsPathFocused = false;
                     WorkshopKnobs.Path.Set("");
+                    HudToast.Push("Workshop Path Cleared", "Auto-discovery restored (takes effect next launch)", ToastKind.Info);
                     Relayout();
                     return;
             }
@@ -388,7 +484,7 @@ public sealed partial class WorkshopWindow
             else
             {
                 _settingsResetArmed = false;
-                WorkshopKnobs.G.Reset();
+                WorkshopKnobs.G.ResetRows();
                 _settingsPathInput = WorkshopKnobs.UiPath();
                 HudToast.Push("Mod Settings Reset", "Restored workshop.* knobs to defaults", ToastKind.Info);
                 Relayout();
@@ -417,6 +513,7 @@ public sealed partial class WorkshopWindow
         for (int i = 0; i < SettingsRows.Length; i++)
         {
             SettingsRowDef row = SettingsRows[i];
+            bool disabled = SettingsRowDisabled(i, out _);
             if (row.Kind == SettingsItemKind.Toggle || row.Kind == SettingsItemKind.ToggleWithTest)
             {
                 if (row.Kind == SettingsItemKind.ToggleWithTest)
@@ -424,11 +521,13 @@ public sealed partial class WorkshopWindow
                     SettingsTestToastRect(out float tx0, out float tx1, out float ty0, out float ty1);
                     if (In(mx, my, tx0, tx1, ty0, ty1)) { _hoverSettingsBtn = i * 10 + 1; return; }
                 }
+                if (disabled) continue;
                 SettingsRowToggleRect(i, out float bx0, out float bx1, out float by0, out float by1);
                 if (In(mx, my, bx0, bx1, by0, by1)) { _hoverSettingsBtn = i * 10; return; }
             }
             else if (row.Kind == SettingsItemKind.Prio || row.Kind == SettingsItemKind.DevPrio)
             {
+                if (disabled) continue;
                 for (int s = 0; s < 2; s++)
                 {
                     SettingsPrioBtnRect(i, s, out float px0, out float px1, out float py0, out float py1);
@@ -437,10 +536,13 @@ public sealed partial class WorkshopWindow
             }
         }
 
-        for (int s = 0; s < 3; s++)
+        if (!SettingsRowDisabled(10, out _))
         {
-            SettingsPathBtnRect(s, out float bx0, out float bx1, out float by0, out float by1);
-            if (In(mx, my, bx0, bx1, by0, by1)) { _hoverSettingsBtn = 100 + s; return; }
+            for (int s = 0; s < 3; s++)
+            {
+                SettingsPathBtnRect(s, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1)) { _hoverSettingsBtn = 100 + s; return; }
+            }
         }
 
         SettingsResetRect(out float rsx0, out float rsx1, out float rsy0, out float rsy1);

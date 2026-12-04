@@ -111,7 +111,7 @@ public sealed unsafe partial class AlloyRenderer
             d.Targets.Depth = Format.D32F;
             d.Targets.Samples = 1;
             s.MotionPipe = vk.CreatePipeline(in d);
-            if (s.MotionPipe.IsNull) p = null;
+            if (s.MotionPipe.IsNull) { VkProgFree(vk, p); p = null; }
         }
         s.Motion = p;
         if (p == null)
