@@ -293,6 +293,7 @@ global using unsafe ResManAddResourceDirectoryFn = delegate* unmanaged<nint, nin
 global using unsafe ResManRemoveResourceDirectoryFn = delegate* unmanaged<nint, nint, int>;
 global using unsafe ResManUpdateResourceDirectoryFn = delegate* unmanaged<nint, nint, int>;
 global using unsafe ResManAddEncapsulatedResourceFileFn = delegate* unmanaged<nint, nint, uint, int>;
+global using unsafe ResManAddKeyTableFn = delegate* unmanaged<nint, uint, nint, uint, int, nint, int>;
 global using unsafe ResManRemoveEncapsulatedResourceFileFn = delegate* unmanaged<nint, nint, int, int>;
 global using unsafe ResManUpdateEncapsulatedResourceFileFn = delegate* unmanaged<nint, nint, int>;
 global using unsafe ResManSetupDefaultSearchPathFn = delegate* unmanaged<nint, void>;
@@ -5493,6 +5494,10 @@ public static unsafe class EngineFn
     private static bool _ResManAddEncapsulatedResourceFileDone;
     /// <inheritdoc cref="SymbolMap.ResManAddEncapsulatedResourceFile"/>
     public static ResManAddEncapsulatedResourceFileFn ResManAddEncapsulatedResourceFile => (ResManAddEncapsulatedResourceFileFn)(_ResManAddEncapsulatedResourceFileDone ? _ResManAddEncapsulatedResourceFile : Resolve(ref _ResManAddEncapsulatedResourceFile, ref _ResManAddEncapsulatedResourceFileDone, SymbolMap.ResManAddEncapsulatedResourceFile));
+    private static IntPtr _ResManAddKeyTable;
+    private static bool _ResManAddKeyTableDone;
+    /// <inheritdoc cref="SymbolMap.ResManAddKeyTable"/>
+    public static ResManAddKeyTableFn ResManAddKeyTable => (ResManAddKeyTableFn)(_ResManAddKeyTableDone ? _ResManAddKeyTable : Resolve(ref _ResManAddKeyTable, ref _ResManAddKeyTableDone, SymbolMap.ResManAddKeyTable));
     private static IntPtr _ResManRemoveEncapsulatedResourceFile;
     private static bool _ResManRemoveEncapsulatedResourceFileDone;
     /// <inheritdoc cref="SymbolMap.ResManRemoveEncapsulatedResourceFile"/>
@@ -8099,6 +8104,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.ResManAddEncapsulatedResourceFile"/>; returns the slot holding the next layer, or null.</summary>
     public static ResManAddEncapsulatedResourceFileFn* ChainResManAddEncapsulatedResourceFile(this HookService h, ResManAddEncapsulatedResourceFileFn handler, int priority) =>
         (ResManAddEncapsulatedResourceFileFn*)h.Chain(SymbolMap.ResManAddEncapsulatedResourceFile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManAddKeyTable"/>; returns the original, or null.</summary>
+    public static ResManAddKeyTableFn InstallResManAddKeyTable(this HookService h, ResManAddKeyTableFn handler) =>
+        (ResManAddKeyTableFn)h.Install(SymbolMap.ResManAddKeyTable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManAddKeyTable"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManAddKeyTableFn* ChainResManAddKeyTable(this HookService h, ResManAddKeyTableFn handler, int priority) =>
+        (ResManAddKeyTableFn*)h.Chain(SymbolMap.ResManAddKeyTable, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ResManRemoveEncapsulatedResourceFile"/>; returns the original, or null.</summary>
     public static ResManRemoveEncapsulatedResourceFileFn InstallResManRemoveEncapsulatedResourceFile(this HookService h, ResManRemoveEncapsulatedResourceFileFn handler) =>
         (ResManRemoveEncapsulatedResourceFileFn)h.Install(SymbolMap.ResManRemoveEncapsulatedResourceFile, (IntPtr)handler);

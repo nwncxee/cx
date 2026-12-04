@@ -3160,6 +3160,7 @@ pub enum SymId {
     ResManRemoveResourceDirectory,
     ResManUpdateResourceDirectory,
     ResManAddEncapsulatedResourceFile,
+    ResManAddKeyTable,
     ResManRemoveEncapsulatedResourceFile,
     ResManUpdateEncapsulatedResourceFile,
     ResManSetupDefaultSearchPath,
@@ -3428,7 +3429,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 644] = [
+pub const SYM_META: [SymMeta; 645] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3807,6 +3808,7 @@ pub const SYM_META: [SymMeta; 644] = [
     SymMeta { const_name: "ResManRemoveResourceDirectory", linux_name: "_ZN10CExoResMan23RemoveResourceDirectoryERK10CExoString", win: WinSpec::Nm("?RemoveResourceDirectory@CExoResMan@@QEAAHAEBVCExoString@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManUpdateResourceDirectory", linux_name: "_ZN10CExoResMan23UpdateResourceDirectoryERK10CExoString", win: WinSpec::Nm("?UpdateResourceDirectory@CExoResMan@@QEAAHAEBVCExoString@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManAddEncapsulatedResourceFile", linux_name: "_ZN10CExoResMan27AddEncapsulatedResourceFileERK10CExoStringj", win: WinSpec::Nm("?AddEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@I@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResManAddKeyTable", linux_name: "_ZN10CExoResMan11AddKeyTableEjRK10CExoStringjiPFbP12CExoKeyTableRK7CResReftE", win: WinSpec::Nm("?AddKeyTable@CExoResMan@@QEAAHIAEBVCExoString@@IHQ6A_NPEAVCExoKeyTable@@AEBVCResRef@@G@Z@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManRemoveEncapsulatedResourceFile", linux_name: "_ZN10CExoResMan30RemoveEncapsulatedResourceFileERK10CExoStringi", win: WinSpec::Nm("?RemoveEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@H@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManUpdateEncapsulatedResourceFile", linux_name: "_ZN10CExoResMan30UpdateEncapsulatedResourceFileERK10CExoString", win: WinSpec::Nm("?UpdateEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManSetupDefaultSearchPath", linux_name: "_ZN10CExoResMan22SetupDefaultSearchPathEv", win: WinSpec::Nm("?SetupDefaultSearchPath@CExoResMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
@@ -4076,7 +4078,7 @@ pub const SYM_META: [SymMeta; 644] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 644;
+    pub const COUNT: usize = 645;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4461,6 +4463,7 @@ impl SymId {
             "_ZN10CExoResMan23RemoveResourceDirectoryERK10CExoString" => Some(Self::ResManRemoveResourceDirectory),
             "_ZN10CExoResMan23UpdateResourceDirectoryERK10CExoString" => Some(Self::ResManUpdateResourceDirectory),
             "_ZN10CExoResMan27AddEncapsulatedResourceFileERK10CExoStringj" => Some(Self::ResManAddEncapsulatedResourceFile),
+            "_ZN10CExoResMan11AddKeyTableEjRK10CExoStringjiPFbP12CExoKeyTableRK7CResReftE" => Some(Self::ResManAddKeyTable),
             "_ZN10CExoResMan30RemoveEncapsulatedResourceFileERK10CExoStringi" => Some(Self::ResManRemoveEncapsulatedResourceFile),
             "_ZN10CExoResMan30UpdateEncapsulatedResourceFileERK10CExoString" => Some(Self::ResManUpdateEncapsulatedResourceFile),
             "_ZN10CExoResMan22SetupDefaultSearchPathEv" => Some(Self::ResManSetupDefaultSearchPath),
@@ -5108,6 +5111,7 @@ impl SymId {
             "ResManRemoveResourceDirectory" => Some(Self::ResManRemoveResourceDirectory),
             "ResManUpdateResourceDirectory" => Some(Self::ResManUpdateResourceDirectory),
             "ResManAddEncapsulatedResourceFile" => Some(Self::ResManAddEncapsulatedResourceFile),
+            "ResManAddKeyTable" => Some(Self::ResManAddKeyTable),
             "ResManRemoveEncapsulatedResourceFile" => Some(Self::ResManRemoveEncapsulatedResourceFile),
             "ResManUpdateEncapsulatedResourceFile" => Some(Self::ResManUpdateEncapsulatedResourceFile),
             "ResManSetupDefaultSearchPath" => Some(Self::ResManSetupDefaultSearchPath),
@@ -19758,6 +19762,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::ResManAddEncapsulatedResourceFile);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManAddEncapsulatedResourceFileFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type ResManAddKeyTableFn = unsafe extern "C" fn(isize, u32, isize, u32, i32, isize) -> i32;
+    #[inline]
+    pub fn res_man_add_key_table() -> Option<ResManAddKeyTableFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResManAddKeyTable);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManAddKeyTableFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type ResManRemoveEncapsulatedResourceFileFn = unsafe extern "C" fn(isize, isize, i32) -> i32;
     #[inline]
     pub fn res_man_remove_encapsulated_resource_file() -> Option<ResManRemoveEncapsulatedResourceFileFn> {
@@ -23046,6 +23056,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_res_man_add_encapsulated_resource_file(&mut self, handler: fns::ResManAddEncapsulatedResourceFileFn, priority: i32) -> *mut fns::ResManAddEncapsulatedResourceFileFn {
         self.chain_sym(SymId::ResManAddEncapsulatedResourceFile, handler as *const () as usize as isize, priority) as *mut fns::ResManAddEncapsulatedResourceFileFn
+    }
+    pub unsafe fn install_res_man_add_key_table(&mut self, handler: fns::ResManAddKeyTableFn) -> Option<fns::ResManAddKeyTableFn> {
+        let t = self.install_sym(SymId::ResManAddKeyTable, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManAddKeyTableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_man_add_key_table(&mut self, handler: fns::ResManAddKeyTableFn, priority: i32) -> *mut fns::ResManAddKeyTableFn {
+        self.chain_sym(SymId::ResManAddKeyTable, handler as *const () as usize as isize, priority) as *mut fns::ResManAddKeyTableFn
     }
     pub unsafe fn install_res_man_remove_encapsulated_resource_file(&mut self, handler: fns::ResManRemoveEncapsulatedResourceFileFn) -> Option<fns::ResManRemoveEncapsulatedResourceFileFn> {
         let t = self.install_sym(SymId::ResManRemoveEncapsulatedResourceFile, handler as *const () as usize as isize);

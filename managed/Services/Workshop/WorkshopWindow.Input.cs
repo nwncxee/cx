@@ -11,12 +11,14 @@ public sealed partial class WorkshopWindow
     private const int SdlKmodCtrl = 0x00C0, SdlKmodAlt = 0x0300; // not-an-offset: SDL modifier bitmasks
 
     public bool Contains(float mx, float my)
-        => Open && ((mx >= X && mx < X + W && my >= Y && my < Y + H) || ProfileDrop.Contains(mx, my));
+        => Open && ((mx >= X && mx < X + W && my >= Y && my < Y + H) || ProfileDrop.Contains(mx, my) || ConflictDrop.Contains(mx, my));
 
     private static bool In(float mx, float my, float x0, float x1, float y0, float y1)
         => mx >= x0 && mx < x1 && my >= y0 && my < y1;
 
     private bool ResetArmedNow => _resetArmed && Clock() - _resetArmedAt < (long)(ConfirmSec * System.Diagnostics.Stopwatch.Frequency);
+    private bool ClearPinsArmedNow => _clearPinsArmed && Clock() - _clearPinsArmedAt < (long)(ConfirmSec * System.Diagnostics.Stopwatch.Frequency);
+    private string ClearPinsBannerCaption() => ClearPinsArmedNow ? "Confirm Clear?" : "Reset All Pins";
 
     private bool CopiedShownNow(string tag)
         => _copiedTag == tag && Clock() - _copiedAt < (long)(CopiedSec * System.Diagnostics.Stopwatch.Frequency);
@@ -49,7 +51,7 @@ public sealed partial class WorkshopWindow
         x0 = x1 = 0f;
         for (int i = ViewNames.Length - 1; i >= 0; i--)
         {
-            float w = (Small != null ? UiText.Measure(Small, ViewNames[i]) : 6f * Em) + 1.05f * Em;
+            float w = (Small != null ? UiText.Measure(Small, ViewTabLabel(i)) : 6f * Em) + 1.05f * Em;
             float rx1 = cursor;
             float rx0 = rx1 - w;
             if (i == idx)
@@ -103,8 +105,8 @@ public sealed partial class WorkshopWindow
         else if (View == ManagerView.AllOverlaps)
         {
             x0 = X + Pad;
-            float maxW = MathF.Min(W * 0.25f, 16f * Em);
-            x1 = x0 + MathF.Max(8f * Em, maxW);
+            float maxW = MathF.Min(W * 0.21f, 13.5f * Em);
+            x1 = x0 + MathF.Max(7.5f * Em, maxW);
         }
         else
         {
@@ -129,7 +131,7 @@ public sealed partial class WorkshopWindow
         x0 = x1 = 0f;
         for (int i = 0; i < OverlapFilterLabels.Length; i++)
         {
-            float w = (Small != null ? UiText.Measure(Small, OverlapFilterLabels[i]) : 4.2f * Em) + 0.85f * Em;
+            float w = (Small != null ? UiText.Measure(Small, OverlapFilterCaption(i)) : 4.2f * Em) + 0.85f * Em;
             if (i == f)
             {
                 x0 = cursor;
@@ -286,6 +288,58 @@ public sealed partial class WorkshopWindow
 
     private float RowContentRight(ScrollColumn col) => col.X + col.W - (col.Overflows ? col.Width : 0f) - 0.35f * Em;
 
+    internal void PinBannerResetBtnRect(out float x0, out float x1, out float y0, out float y1)
+    {
+        float ny = FullCol.ToScreen(0.3f * Em);
+        float right = RowContentRight(FullCol);
+        x1 = right - 0.4f * Em;
+        x0 = x1 - 8.2f * Em;
+        y0 = ny + 0.25f * Em;
+        y1 = ny + OverlapBannerH - 4f - 0.25f * Em;
+    }
+
+    internal void OverlapControlsRect(int idx, bool hasReset, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float y0, out float y1)
+    {
+        float sy = FullCol.ToScreen(OverlapListY0Offset() + idx * OverlapRowH);
+        float right = RowContentRight(FullCol);
+        y0 = sy + 0.55f * Em;
+        y1 = sy + OverlapRowH - 0.55f * Em;
+        if (hasReset)
+        {
+            rstX1 = right - 0.35f * Em;
+            rstX0 = rstX1 - 3.6f * Em;
+            pickX1 = rstX0 - 0.35f * Em;
+        }
+        else
+        {
+            rstX0 = rstX1 = 0f;
+            pickX1 = right - 0.35f * Em;
+        }
+        float pickW = MathF.Min(13.5f * Em, MathF.Max(8.5f * Em, FullCol.W * 0.22f));
+        pickX0 = pickX1 - pickW;
+    }
+
+    internal void InspOverlapControlsRect(int idx, bool hasReset, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float y0, out float y1)
+    {
+        float sy = InspectorCol.ToScreen(_inspectorOverlapsY0 + idx * _inspectorOverlapsRowH);
+        float right = RowContentRight(InspectorCol);
+        y0 = sy + 0.14f * Em;
+        y1 = y0 + SmallLh + 0.24f * Em;
+        if (hasReset)
+        {
+            rstX1 = right - 0.2f * Em;
+            rstX0 = rstX1 - 1.35f * Em;
+            pickX1 = rstX0 - 0.25f * Em;
+        }
+        else
+        {
+            rstX0 = rstX1 = 0f;
+            pickX1 = right - 0.2f * Em;
+        }
+        float pickW = MathF.Min(6.8f * Em, MathF.Max(4.2f * Em, InspectorCol.W * 0.26f));
+        pickX0 = pickX1 - pickW;
+    }
+
     internal void InlineInactiveAddRect(int visIdx, out float x0, out float x1, out float y0, out float y1)
     {
         float top = InactiveCol.ToScreen(0.2f * Em + visIdx * RowH);
@@ -429,6 +483,23 @@ public sealed partial class WorkshopWindow
             return true;
         }
 
+        if (ConflictDrop.Open)
+        {
+            var ctx = ConflictDrop.Tag as ConflictDropContext;
+            ConflictDrop.MouseDown(mx, my, out int picked);
+            if (ctx != null && picked >= 0 && picked < ctx.Targets.Length)
+            {
+                string target = ctx.Targets[picked];
+                if (string.IsNullOrEmpty(target))
+                    OnClearFilePin?.Invoke(ctx.Tier, ctx.BucketLabel, ctx.Filename);
+                else
+                    OnSetFilePin?.Invoke(ctx.Tier, ctx.BucketLabel, ctx.Filename, target);
+                Relayout();
+            }
+            _pressed = true;
+            return true;
+        }
+
         if (!Contains(mx, my))
         {
             Close();
@@ -438,6 +509,16 @@ public sealed partial class WorkshopWindow
 
         FooterButtonRect(1, out float rx0, out float rx1, out float ry0, out float ry1);
         if (!In(mx, my, rx0, rx1, ry0, ry1)) _resetArmed = false;
+
+        if (View == ManagerView.AllOverlaps && !string.IsNullOrEmpty(_pinBannerText))
+        {
+            PinBannerResetBtnRect(out float brx0, out float brx1, out float bry0, out float bry1);
+            if (!In(mx, my, brx0, brx1, bry0, bry1)) _clearPinsArmed = false;
+        }
+        else
+        {
+            _clearPinsArmed = false;
+        }
 
         CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
         if (In(mx, my, cx0, cx1, cy0, cy1)) { Close(); return true; }
@@ -864,7 +945,27 @@ public sealed partial class WorkshopWindow
                 int oIdx = (int)((cy - _inspectorOverlapsY0) / _inspectorOverlapsRowH);
                 if (oIdx >= 0 && oIdx < _inspector.Overlaps.Length)
                 {
-                    string jumpUid = _inspector.Overlaps[oIdx].JumpUid;
+                    InspectorOverlapVm ov = _inspector.Overlaps[oIdx];
+                    if (!string.IsNullOrEmpty(ov.Filename))
+                    {
+                        InspOverlapControlsRect(oIdx, ov.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float cy0, out float cy1);
+                        if (ov.IsPinned && In(mx, my, rstX0, rstX1, cy0, cy1))
+                        {
+                            OnClearFilePin?.Invoke(ov.Tier, ov.BucketLabel, ov.Filename);
+                            Relayout();
+                            return true;
+                        }
+                        if (In(mx, my, pickX0, pickX1, cy0, cy1))
+                        {
+                            OpenConflictDropdown(
+                                ov.Tier, ov.BucketLabel, ov.Filename,
+                                ov.IsPinned, ov.PinnedTarget, ov.LocalParticipates,
+                                ov.CandidateUids, ov.WinnerUid, ov.WinnerIsLocal,
+                                pickX0, cy0, cy1, pickX1 - pickX0);
+                            return true;
+                        }
+                    }
+                    string jumpUid = ov.JumpUid;
                     if (!string.IsNullOrEmpty(jumpUid))
                         SelectMod(jumpUid, scrollIntoView: true);
                 }
@@ -878,16 +979,49 @@ public sealed partial class WorkshopWindow
     private void HandleFullViewDown(float mx, float my, int clicks)
     {
         if (!FullCol.Contains(mx, my) || FullCol.OverBar(mx, my)) return;
-        float rowH = 2.6f * Em;
-        int rawIdx = (int)((FullCol.ToContent(my) - 0.3f * Em) / rowH);
         if (View == ManagerView.AllOverlaps)
         {
-            int bannerRows = _snap.TwoDaConflicts > 0 ? 1 : 0;
-            int idx = rawIdx - bannerRows;
+            if (!string.IsNullOrEmpty(_pinBannerText))
+            {
+                PinBannerResetBtnRect(out float brx0, out float brx1, out float bry0, out float bry1);
+                if (In(mx, my, brx0, brx1, bry0, bry1))
+                {
+                    if (ClearPinsArmedNow)
+                    {
+                        _clearPinsArmed = false;
+                        OnClearAllFilePins?.Invoke();
+                        Relayout();
+                    }
+                    else
+                    {
+                        _clearPinsArmed = true;
+                        _clearPinsArmedAt = Clock();
+                    }
+                    return;
+                }
+            }
+            float cy = FullCol.ToContent(my) - OverlapListY0Offset();
+            int idx = cy >= 0f ? (int)MathF.Floor(cy / OverlapRowH) : -1;
             if (idx >= 0 && idx < _overlapRows.Count)
             {
                 OverlapRowVm row = _overlapRows[idx];
-                if (!row.WinnerIsLocal && !string.IsNullOrEmpty(row.WinnerUid))
+                OverlapControlsRect(idx, row.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float cy0, out float cy1);
+                if (row.IsPinned && In(mx, my, rstX0, rstX1, cy0, cy1))
+                {
+                    OnClearFilePin?.Invoke(row.Tier, row.BucketLabel, row.Filename);
+                    Relayout();
+                    return;
+                }
+                if (In(mx, my, pickX0, pickX1, cy0, cy1))
+                {
+                    OpenConflictDropdown(
+                        row.Tier, row.BucketLabel, row.Filename,
+                        row.IsPinned, row.PinnedTarget, row.LocalParticipates,
+                        row.CandidateUids, row.WinnerUid, row.WinnerIsLocal,
+                        pickX0, cy0, cy1, pickX1 - pickX0);
+                    return;
+                }
+                if (!row.IsUnmatchedPin && !row.WinnerIsLocal && !string.IsNullOrEmpty(row.WinnerUid))
                 {
                     if (row.Tier != _activeTier)
                         SetTier(row.Tier);
@@ -896,15 +1030,119 @@ public sealed partial class WorkshopWindow
                 }
             }
         }
-        else if (View == ManagerView.StatusAndPaths && rawIdx >= 0 && rawIdx < _statusRows.Count)
+        else if (View == ManagerView.StatusAndPaths)
         {
-            StatusRowVm row = _statusRows[rawIdx];
-            if (!string.IsNullOrEmpty(row.CopyPayload))
+            float rowH = 2.6f * Em;
+            int rawIdx = (int)((FullCol.ToContent(my) - 0.3f * Em) / rowH);
+            if (rawIdx >= 0 && rawIdx < _statusRows.Count)
             {
-                OnCopyText?.Invoke(row.CopyPayload);
-                FlashCopied(row.CopyKey);
+                StatusRowVm row = _statusRows[rawIdx];
+                if (!string.IsNullOrEmpty(row.CopyPayload))
+                {
+                    OnCopyText?.Invoke(row.CopyPayload);
+                    FlashCopied(row.CopyKey);
+                }
             }
         }
+    }
+
+    private void OpenConflictDropdown(
+        byte tier,
+        string bucket,
+        string filename,
+        bool isPinned,
+        string pinnedTarget,
+        bool localParticipates,
+        string[] candidateUids,
+        string fallbackWinnerUid,
+        bool fallbackWinnerLocal,
+        float anchorX,
+        float anchorTop,
+        float anchorBottom,
+        float minW)
+    {
+        var labels = new System.Collections.Generic.List<string>(8) { "Auto (load order)" };
+        var targets = new System.Collections.Generic.List<string>(8) { "" };
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+
+        string localLabel = tier == 1 ? "development/ (local root)" : "override/ (local root)";
+        if (localParticipates || fallbackWinnerLocal || string.Equals(pinnedTarget, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal))
+        {
+            if (seen.Add(WorkshopConflictEntry.LocalPinTarget))
+            {
+                labels.Add(localLabel);
+                targets.Add(WorkshopConflictEntry.LocalPinTarget);
+            }
+        }
+
+        void AddCandidateUid(string uid)
+        {
+            if (string.IsNullOrEmpty(uid) || !seen.Add(uid)) return;
+            labels.Add(FindModTitle(uid));
+            targets.Add(uid);
+        }
+
+        if (candidateUids.Length > 0)
+        {
+            foreach (string uid in candidateUids)
+                AddCandidateUid(uid);
+        }
+        else
+        {
+            if (!fallbackWinnerLocal) AddCandidateUid(fallbackWinnerUid);
+            foreach (WorkshopConflictEntry c in _snap.Conflicts)
+            {
+                if (c.Tier != tier || c.BucketLabel != bucket || !string.Equals(c.Filename, filename, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!c.WinnerIsLocal) AddCandidateUid(c.WinnerUid);
+                foreach (string suid in c.ShadowedUids)
+                    AddCandidateUid(suid);
+                break;
+            }
+        }
+
+        if (isPinned && !string.IsNullOrEmpty(pinnedTarget) && !seen.Contains(pinnedTarget))
+        {
+            string missingLbl = string.Equals(pinnedTarget, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal)
+                ? $"{localLabel} (missing/inactive)"
+                : $"{FindModTitle(pinnedTarget)} (missing/inactive)";
+            labels.Add(missingLbl);
+            targets.Add(pinnedTarget);
+        }
+
+        int selectedIdx = 0;
+        if (isPinned && !string.IsNullOrEmpty(pinnedTarget))
+        {
+            for (int i = 1; i < targets.Count; i++)
+            {
+                if (string.Equals(targets[i], pinnedTarget, StringComparison.Ordinal))
+                {
+                    selectedIdx = i;
+                    break;
+                }
+            }
+        }
+
+        float dropW = minW;
+        if (Small != null)
+        {
+            foreach (string lbl in labels)
+                dropW = MathF.Max(dropW, UiText.Measure(Small, lbl) + 1.8f * Em);
+        }
+        dropW = MathF.Min(dropW, MathF.Max(minW, MathF.Min(W - 2f * Pad, 26f * Em)));
+        float dropX = MathF.Min(anchorX, MathF.Max(X + Pad, X + W - Pad - dropW));
+
+        ProfileDrop.Close();
+        ConflictDrop.OpenAt(
+            labels.ToArray(),
+            selectedIdx,
+            new ConflictDropContext { Tier = tier, BucketLabel = bucket, Filename = filename, Targets = targets.ToArray() },
+            dropX,
+            anchorTop,
+            anchorBottom,
+            dropW,
+            1.55f * Em,
+            VpH - Pad);
     }
 
     private void CommitAddSeparator()
@@ -1104,6 +1342,11 @@ public sealed partial class WorkshopWindow
             ProfileDrop.MouseMove(mx, my);
             return true;
         }
+        if (ConflictDrop.Open)
+        {
+            ConflictDrop.MouseMove(mx, my);
+            return true;
+        }
 
         if (_moving)
         {
@@ -1158,7 +1401,7 @@ public sealed partial class WorkshopWindow
 
     public bool MouseUp()
     {
-        bool dropUp = ProfileDrop.MouseUp();
+        bool dropUp = ProfileDrop.MouseUp() | ConflictDrop.MouseUp();
         bool consumed = _pressed || dropUp;
         _pressed = false;
         _moving = false;
@@ -1234,6 +1477,7 @@ public sealed partial class WorkshopWindow
     {
         if (!Open) return false;
         if (ProfileDrop.Open) return ProfileDrop.MouseWheel(dy);
+        if (ConflictDrop.Open) return ConflictDrop.MouseWheel(dy);
         float step = WheelEm * Em;
         if (View == ManagerView.ModManager)
         {
@@ -1255,6 +1499,11 @@ public sealed partial class WorkshopWindow
         if (ProfileDrop.Open)
         {
             if (sdlKey == SdlKeyEscape) ProfileDrop.Close();
+            return true;
+        }
+        if (ConflictDrop.Open)
+        {
+            if (sdlKey == SdlKeyEscape) ConflictDrop.Close();
             return true;
         }
         bool alt = (sdlMods & SdlKmodAlt) != 0;
@@ -1625,6 +1874,12 @@ public sealed partial class WorkshopWindow
 
         _hoverInspBtn = -1;
         _hoverOverlapIdx = -1;
+        _hoverInspOvResetIdx = -1;
+        _hoverInspOvPickerIdx = -1;
+        _hoverFullOverlapIdx = -1;
+        _hoverOverlapResetIdx = -1;
+        _hoverOverlapPickerIdx = -1;
+        _hoverPinBannerReset = false;
         _hoverModUid = "";
         _hoverModActive = false;
         _hoverInlineBtn = -1;
@@ -1645,6 +1900,35 @@ public sealed partial class WorkshopWindow
         if (View == ManagerView.Settings)
         {
             UpdateSettingsHover(mx, my);
+            Tip.Leave();
+            return;
+        }
+
+        if (View == ManagerView.AllOverlaps)
+        {
+            if (FullCol.Contains(mx, my) && !FullCol.OverBar(mx, my))
+            {
+                if (!string.IsNullOrEmpty(_pinBannerText))
+                {
+                    PinBannerResetBtnRect(out float brx0, out float brx1, out float bry0, out float bry1);
+                    _hoverPinBannerReset = In(mx, my, brx0, brx1, bry0, bry1);
+                }
+                if (!_hoverPinBannerReset)
+                {
+                    float cy = FullCol.ToContent(my) - OverlapListY0Offset();
+                    int idx = cy >= 0f ? (int)MathF.Floor(cy / OverlapRowH) : -1;
+                    if (idx >= 0 && idx < _overlapRows.Count)
+                    {
+                        _hoverFullOverlapIdx = idx;
+                        OverlapRowVm r = _overlapRows[idx];
+                        OverlapControlsRect(idx, r.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float ovy0, out float ovy1);
+                        if (r.IsPinned && In(mx, my, rstX0, rstX1, ovy0, ovy1))
+                            _hoverOverlapResetIdx = idx;
+                        else if (In(mx, my, pickX0, pickX1, ovy0, ovy1))
+                            _hoverOverlapPickerIdx = idx;
+                    }
+                }
+            }
             Tip.Leave();
             return;
         }
@@ -1688,7 +1972,19 @@ public sealed partial class WorkshopWindow
             {
                 float cy = InspectorCol.ToContent(my);
                 int oIdx = (int)((cy - _inspectorOverlapsY0) / _inspectorOverlapsRowH);
-                if (oIdx >= 0 && oIdx < _inspector.Overlaps.Length) _hoverOverlapIdx = oIdx;
+                if (oIdx >= 0 && oIdx < _inspector.Overlaps.Length)
+                {
+                    _hoverOverlapIdx = oIdx;
+                    InspectorOverlapVm ov = _inspector.Overlaps[oIdx];
+                    if (!string.IsNullOrEmpty(ov.Filename))
+                    {
+                        InspOverlapControlsRect(oIdx, ov.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float ipy0, out float ipy1);
+                        if (ov.IsPinned && In(mx, my, rstX0, rstX1, ipy0, ipy1))
+                            _hoverInspOvResetIdx = oIdx;
+                        else if (In(mx, my, pickX0, pickX1, ipy0, ipy1))
+                            _hoverInspOvPickerIdx = oIdx;
+                    }
+                }
             }
         }
 

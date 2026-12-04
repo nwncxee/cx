@@ -82,6 +82,9 @@ public sealed partial class WorkshopWindow
         if (Small != null && ProfileDrop.Open)
             ProfileDrop.Draw(b, Small, Small.Ascent, Rgba(Role.ListBg), Rgba(Role.Selected), Theme.Rgb(Role.Tx), skin);
 
+        if (Small != null && ConflictDrop.Open)
+            ConflictDrop.Draw(b, Small, Small.Ascent, Rgba(Role.ListBg), Rgba(Role.Selected), Theme.Rgb(Role.Tx), skin);
+
         if (Small != null && Tip.Alpha > 0f && !string.IsNullOrEmpty(Tip.Text))
             Tip.Draw(b, Small, Small.Ascent, Rgba(Role.ListBg), Theme.Rgb(Role.Tx), VpW, VpH, skin);
     }
@@ -146,7 +149,7 @@ public sealed partial class WorkshopWindow
                 Outline(b, tx0, ty0, tx1, ty1, selected ? Role.Accent2 : Role.Frame2);
             }
             float tBase = ty0 + (ty1 - ty0 - SmallLh) * 0.5f + small.Ascent;
-            DrawText(b, small, ViewNames[i], tx0 + 0.55f * Em, tBase, selected ? Role.Hi : Role.Tx, tx1 - 0.25f * Em);
+            DrawText(b, small, ViewTabLabel(i), tx0 + 0.55f * Em, tBase, selected ? Role.Hi : Role.Tx, tx1 - 0.25f * Em);
         }
 
         float titleClip = tabsLeft - 0.6f * Em;
@@ -206,12 +209,15 @@ public sealed partial class WorkshopWindow
             DrawText(b, small, "×", clx0 + (clx1 - clx0 - UiText.Measure(small, "×")) * 0.5f, textBase, Role.Tx2, clx1);
         }
 
+        float badgeMinLeft = sx1;
         if (View == ManagerView.AllOverlaps)
         {
             for (int f = 0; f < OverlapFilterLabels.Length; f++)
             {
                 OverlapFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
-                DrawButtonBox(b, skin, small, OverlapFilterLabels[f], fx0, fy0, fx1, fy1, active: _overlapFilter == f, hot: false, warnBorder: f == 3 && _snap.TwoDaConflicts > 0);
+                bool warnChip = (f == 3 && _snap.TwoDaConflicts > 0) || (f == 4 && _snap.StalePinCount > 0);
+                DrawButtonBox(b, skin, small, OverlapFilterCaption(f), fx0, fy0, fx1, fy1, active: _overlapFilter == f, hot: false, warnBorder: warnChip);
+                badgeMinLeft = fx1;
             }
         }
 
@@ -223,12 +229,12 @@ public sealed partial class WorkshopWindow
         DrawButtonBox(b, skin, small, lbl0, p0x0, p0y0, p0x1, p0y1, active: p0Active, hot: false);
         DrawButtonBox(b, skin, small, lbl1, p1x0, p1y0, p1x1, p1y1, active: !p0Active, hot: false);
 
-        if (_snap.PendingApply && sx1 + 1.0f * Em < p0x0)
+        if (_snap.PendingApply && badgeMinLeft + 1.0f * Em < p0x0)
         {
             float pw = UiText.Measure(small, PendingBadge) + 0.8f * Em;
             float px1 = p0x0 - 0.5f * Em;
             float px0 = px1 - pw;
-            if (px0 > sx1 + 0.4f * Em)
+            if (px0 > badgeMinLeft + 0.4f * Em)
             {
                 Fill(b, px0, p0y0, px1, p0y1, Role.StripBg);
                 Outline(b, px0, p0y0, px1, p0y1, Role.Warn);
@@ -573,6 +579,17 @@ public sealed partial class WorkshopWindow
                     rightEdge = ox0 - 0.3f * Em;
                 }
 
+                if (!string.IsNullOrEmpty(r.PinBadge) && rightEdge - xCursor > 8f * Em)
+                {
+                    float pw = UiText.Measure(small, r.PinBadge) + 0.5f * Em;
+                    float px0 = rightEdge - pw, py0 = top + 0.35f * Em, py1 = py0 + SmallLh + 0.15f * Em;
+                    Role pRole = r.HasPinWins ? Role.Accent2 : Role.Warn;
+                    Fill(b, px0, py0, rightEdge, py1, Role.HeaderBg, alpha);
+                    Outline(b, px0, py0, rightEdge, py1, pRole, alpha);
+                    DrawText(b, small, r.PinBadge, px0 + 0.25f * Em, py0 + 0.08f * Em + small.Ascent, pRole, rightEdge, alpha);
+                    rightEdge = px0 - 0.3f * Em;
+                }
+
                 if (!string.IsNullOrEmpty(r.GitBadge) && rightEdge - xCursor > 8f * Em)
                 {
                     float gw = UiText.Measure(small, r.GitBadge) + 0.5f * Em;
@@ -787,7 +804,7 @@ public sealed partial class WorkshopWindow
                 for (int i = 0; i < _inspector.DescLines.Length; i++)
                     DrawText(b, small, _inspector.DescLines[i], xPad, InspectorCol.ToScreen(_inspDescBodyY + i * SmallLh) + small.Ascent, Role.Tx, right);
 
-                DrawText(b, small, "FILE OVERLAPS (CLICK MOD TO JUMP)", xPad, InspectorCol.ToScreen(_inspOverlapsHeadY) + small.Ascent, Role.Tx3, right);
+                DrawText(b, small, "FILE OVERLAPS (CLICK MOD TO JUMP · PIN OVERRIDE)", xPad, InspectorCol.ToScreen(_inspOverlapsHeadY) + small.Ascent, Role.Tx3, right);
                 float ovY = _inspectorOverlapsY0;
                 if (_inspector.Overlaps.Length == 0)
                 {
@@ -800,11 +817,32 @@ public sealed partial class WorkshopWindow
                         InspectorOverlapVm ov = _inspector.Overlaps[i];
                         float sy = InspectorCol.ToScreen(ovY + i * _inspectorOverlapsRowH);
                         if (sy + _inspectorOverlapsRowH <= InspectorCol.Y || sy >= InspectorCol.Y + InspectorCol.H) continue;
-                        bool hotOv = i == _hoverOverlapIdx && !string.IsNullOrEmpty(ov.JumpUid);
+                        bool hasCtrl = !string.IsNullOrEmpty(ov.Filename);
+                        bool hotCtrl = hasCtrl && (_hoverInspOvPickerIdx == i || _hoverInspOvResetIdx == i);
+                        bool hotOv = i == _hoverOverlapIdx && !hotCtrl && !string.IsNullOrEmpty(ov.JumpUid);
                         if (hotOv) Fill(b, xPad, sy, right, sy + _inspectorOverlapsRowH - 2f, Role.NavOn);
                         else if ((i & 1) == 1) Fill(b, xPad, sy, right, sy + _inspectorOverlapsRowH - 2f, Role.HeaderBg, 0.25f);
-                        DrawText(b, small, ov.Label, xPad + 0.3f * Em, sy + 0.2f * Em + small.Ascent, ov.Is2da ? Role.Warn : Role.Tx, right);
-                        DrawText(b, small, ov.Detail, xPad + 0.3f * Em, sy + 0.2f * Em + SmallLh + small.Ascent, ov.ModWins ? Role.Ok : Role.Warn, right);
+
+                        float labelRight = right;
+                        if (hasCtrl)
+                        {
+                            InspOverlapControlsRect(i, ov.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float cy0, out float cy1);
+                            labelRight = pickX0 - 0.3f * Em;
+                            Role pickBorder = ov.IsPinned ? (ov.PinStale ? Role.Warn : Role.Accent2) : Role.Frame2;
+                            Role pickBg = _hoverInspOvPickerIdx == i ? Role.NavOn : Role.Input;
+                            Role pickTextRole = ov.IsPinned ? (ov.PinStale ? Role.Warn : Role.Hi) : Role.Tx2;
+                            float pickBase = cy0 + (cy1 - cy0 - SmallLh) * 0.5f + small.Ascent;
+                            Dropdown.DrawBox(b, small, pickX0, cy0, pickX1, cy1, pickBase, ov.PickerText, Rgba(pickBg), Theme.Rgb(pickTextRole));
+                            Outline(b, pickX0, cy0, pickX1, cy1, pickBorder);
+                            if (ov.IsPinned)
+                                DrawButtonBox(b, skin, small, "×", rstX0, cy0, rstX1, cy1, active: false, hot: _hoverInspOvResetIdx == i, warnBorder: ov.PinStale);
+                        }
+
+                        DrawText(b, small, ov.Label, xPad + 0.3f * Em, sy + 0.2f * Em + small.Ascent, ov.Is2da ? Role.Warn : Role.Tx, labelRight);
+                        Role detailRole = ov.IsPinned && !ov.PinStale
+                            ? (ov.ModWins ? Role.Accent2 : Role.Warn)
+                            : (ov.ModWins ? Role.Ok : Role.Warn);
+                        DrawText(b, small, ov.Detail, xPad + 0.3f * Em, sy + 0.2f * Em + SmallLh + small.Ascent, detailRole, right);
                     }
                 }
             }
@@ -848,33 +886,85 @@ public sealed partial class WorkshopWindow
         if (View == ManagerView.AllOverlaps)
         {
             float yOff = 0.3f * Em;
+            float bannerH = OverlapBannerH;
+            if (!string.IsNullOrEmpty(_pinBannerText))
+            {
+                float ny = FullCol.ToScreen(yOff);
+                if (ny + bannerH > FullCol.Y && ny < FullCol.Y + FullCol.H)
+                {
+                    Role bRole = _snap.StalePinCount > 0 ? Role.Warn : Role.Accent2;
+                    Fill(b, FullCol.X + 4f, ny, right, ny + bannerH - 4f, Role.StripBg);
+                    Outline(b, FullCol.X + 4f, ny, right, ny + bannerH - 4f, bRole);
+                    PinBannerResetBtnRect(out float rx0, out float rx1, out float ry0, out float ry1);
+                    DrawText(b, small, _pinBannerText, left + 0.3f * Em, ny + (bannerH - 4f - SmallLh) * 0.5f + small.Ascent, bRole, rx0 - 0.5f * Em);
+                    DrawButtonBox(b, skin, small, ClearPinsBannerCaption(), rx0, ry0, rx1, ry1, active: false, hot: _hoverPinBannerReset, warnBorder: ClearPinsArmedNow);
+                }
+                yOff += bannerH;
+            }
             if (!string.IsNullOrEmpty(_twoDaNoticeText))
             {
                 float ny = FullCol.ToScreen(yOff);
-                if (ny + rowH > FullCol.Y && ny < FullCol.Y + FullCol.H)
+                if (ny + bannerH > FullCol.Y && ny < FullCol.Y + FullCol.H)
                 {
-                    Fill(b, FullCol.X + 4f, ny, right, ny + rowH - 4f, Role.StripBg);
-                    Outline(b, FullCol.X + 4f, ny, right, ny + rowH - 4f, Role.Warn);
-                    DrawText(b, small, _twoDaNoticeText, left + 0.3f * Em, ny + (rowH - 4f - SmallLh) * 0.5f + small.Ascent, Role.Warn, right - 0.3f * Em);
+                    Fill(b, FullCol.X + 4f, ny, right, ny + bannerH - 4f, Role.StripBg);
+                    Outline(b, FullCol.X + 4f, ny, right, ny + bannerH - 4f, Role.Warn);
+                    DrawText(b, small, _twoDaNoticeText, left + 0.3f * Em, ny + (bannerH - 4f - SmallLh) * 0.5f + small.Ascent, Role.Warn, right - 0.3f * Em);
                 }
-                yOff += rowH;
+                yOff += bannerH;
             }
             if (_overlapRows.Count == 0)
             {
-                DrawText(b, body, "No overlapping files match the current filter.", left, FullCol.ToScreen(yOff) + 0.6f * Em + body.Ascent, Role.Tx2, right);
+                DrawText(b, body, "No overlapping files or pins match the current filter.", left, FullCol.ToScreen(yOff) + 0.6f * Em + body.Ascent, Role.Tx2, right);
             }
             else
             {
+                float ovRowH = OverlapRowH;
                 for (int i = 0; i < _overlapRows.Count; i++)
                 {
                     OverlapRowVm r = _overlapRows[i];
-                    float sy = FullCol.ToScreen(yOff + i * rowH);
-                    if (sy + rowH <= FullCol.Y || sy >= FullCol.Y + FullCol.H) continue;
-                    bool sel = !r.WinnerIsLocal && r.WinnerUid == _selectedUid;
-                    if (sel) Fill(b, FullCol.X + 2f, sy, right, sy + rowH - 2f, Role.Selected, 0.55f);
-                    else if ((i & 1) == 1) Fill(b, FullCol.X + 2f, sy, right, sy + rowH - 2f, Role.HeaderBg, 0.25f);
-                    DrawText(b, body, r.Title, left, sy + 0.25f * Em + body.Ascent, r.Is2da ? Role.Warn : Role.Hi, right);
-                    DrawText(b, small, r.Detail, left, sy + 0.25f * Em + BodyLh + small.Ascent, Role.Tx2, right);
+                    float sy = FullCol.ToScreen(yOff + i * ovRowH);
+                    if (sy + ovRowH <= FullCol.Y || sy >= FullCol.Y + FullCol.H) continue;
+                    bool sel = !r.IsUnmatchedPin && !r.WinnerIsLocal && r.WinnerUid == _selectedUid;
+                    bool hot = i == _hoverFullOverlapIdx;
+                    if (sel) Fill(b, FullCol.X + 2f, sy, right, sy + ovRowH - 2f, Role.Selected, 0.55f);
+                    else if (hot) Fill(b, FullCol.X + 2f, sy, right, sy + ovRowH - 2f, Role.NavOn, 0.35f);
+                    else if ((i & 1) == 1) Fill(b, FullCol.X + 2f, sy, right, sy + ovRowH - 2f, Role.HeaderBg, 0.25f);
+
+                    if (r.IsPinned)
+                        Fill(b, FullCol.X + 2f, sy, FullCol.X + 5f, sy + ovRowH - 2f, r.PinStale ? Role.Warn : Role.Accent2);
+                    else if (r.Is2da)
+                        Fill(b, FullCol.X + 2f, sy, FullCol.X + 5f, sy + ovRowH - 2f, Role.Warn);
+
+                    OverlapControlsRect(i, r.IsPinned, out float pickX0, out float pickX1, out float rstX0, out float rstX1, out float cy0, out float cy1);
+                    float textClip = pickX0 - 0.6f * Em;
+                    float xCur = left + 0.25f * Em;
+                    if (!string.IsNullOrEmpty(r.StatusPill))
+                    {
+                        Role pillRole = r.IsPinned
+                            ? (r.PinStale ? Role.Warn : r.IsUnmatchedPin ? Role.Tx2 : Role.Accent2)
+                            : Role.Warn;
+                        float pillW = UiText.Measure(small, r.StatusPill) + 0.55f * Em;
+                        float py0 = sy + 0.28f * Em;
+                        float py1 = py0 + SmallLh + 0.16f * Em;
+                        Fill(b, xCur, py0, xCur + pillW, py1, Role.CatBg);
+                        Outline(b, xCur, py0, xCur + pillW, py1, pillRole);
+                        DrawText(b, small, r.StatusPill, xCur + 0.27f * Em, py0 + 0.08f * Em + small.Ascent, pillRole, xCur + pillW);
+                        xCur += pillW + 0.4f * Em;
+                    }
+
+                    DrawText(b, body, r.Title, xCur, sy + 0.28f * Em + body.Ascent, r.Is2da ? Role.Warn : Role.Hi, textClip);
+                    Role detailRole = r.IsPinned ? (r.PinStale ? Role.Warn : Role.Tx) : Role.Tx2;
+                    DrawText(b, small, r.Detail, left + 0.25f * Em, sy + 0.35f * Em + BodyLh + small.Ascent, detailRole, textClip);
+
+                    Role pickBorder = r.IsPinned ? (r.PinStale ? Role.Warn : Role.Accent2) : Role.Frame2;
+                    Role pickBg = _hoverOverlapPickerIdx == i ? Role.NavOn : Role.Input;
+                    Role pickTextRole = r.IsPinned ? (r.PinStale ? Role.Warn : Role.Hi) : Role.Tx;
+                    float pickBase = cy0 + (cy1 - cy0 - SmallLh) * 0.5f + small.Ascent;
+                    Dropdown.DrawBox(b, small, pickX0, cy0, pickX1, cy1, pickBase, r.PickerText, Rgba(pickBg), Theme.Rgb(pickTextRole));
+                    Outline(b, pickX0, cy0, pickX1, cy1, pickBorder);
+
+                    if (r.IsPinned)
+                        DrawButtonBox(b, skin, small, "Reset", rstX0, cy0, rstX1, cy1, active: false, hot: _hoverOverlapResetIdx == i, warnBorder: r.PinStale);
                 }
             }
         }

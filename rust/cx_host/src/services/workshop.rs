@@ -25,14 +25,15 @@ use cx_core::workshop::{
     AliasBucket, AppWorkshopManifest, ModManagerConfig, ModSourceKind, ModTier, ParsedModAlias,
     PriorityMode, ScannedFile, ScannedPackage, SteamEnv, SteamItemMeta, SteamLibrary, WorkshopPlan,
     activate_mod_uid_at, add_linked_folder, add_separator as core_add_separator,
-    auto_sort_tier as core_auto_sort_tier, clean_steam_description, create_profile, dedup_key,
-    delete_profile, derive_workshop_candidates, export_profile_code, format_mods_cfg,
-    import_profile_code, is_bucket_nwn_resource_ext, is_misplaced_root_nwn_file, is_separator_uid,
-    join_path, migrate_legacy_workshop_cfg, mod_uid_hash, move_mod_uid, move_mod_uid_to,
-    parse_appworkshop_acf, parse_library_folders, parse_mod_alias, parse_mods_cfg,
-    parse_steam_details_json, parse_workshop_cfg, remove_linked_folder,
-    remove_separator as core_remove_separator, reset_tier_order, select_profile,
-    set_dev_master_off as core_set_dev_master_off, set_separator_collapsed as core_set_separator_collapsed,
+    auto_sort_tier as core_auto_sort_tier, clean_steam_description, clear_all_file_pins,
+    clear_file_pin, create_profile, dedup_key, delete_profile, derive_workshop_candidates,
+    export_profile_code, format_mods_cfg, import_profile_code, is_bucket_nwn_resource_ext,
+    is_misplaced_root_nwn_file, is_separator_uid, join_path, migrate_legacy_workshop_cfg,
+    mod_uid_hash, move_mod_uid, move_mod_uid_to, parse_appworkshop_acf, parse_library_folders,
+    parse_mod_alias, parse_mods_cfg, parse_steam_details_json, parse_workshop_cfg,
+    remove_linked_folder, remove_separator as core_remove_separator, reset_tier_order,
+    select_profile, set_dev_master_off as core_set_dev_master_off, set_file_pin,
+    set_separator_collapsed as core_set_separator_collapsed,
     set_separator_color as core_set_separator_color, set_steam_meta_cfg, set_tier_all_enabled,
     set_title_uid, slugify_folder_name, split_stem_ext_lower, toggle_mod_uid,
 };
@@ -44,7 +45,7 @@ use crate::engine_gen::fns::{
     ExoBaseGetDirAndWorkshopListFn, ResManSetupDefaultSearchPathFn, SteamResolveWorkshopFilenameFn,
     SteamUgcLoadFn,
 };
-use crate::engine_gen::views::{CExoAliasList, CExoBase, CKeyTableEntry};
+use crate::engine_gen::views::{CExoAliasList, CExoBase, CExoKeyTable, CKeyTableEntry};
 use crate::fs_os;
 use crate::log::{global_always, global_info};
 use crate::native::{self, OwnedExoString};
@@ -53,7 +54,7 @@ use crate::services::{live_module, require_classes, require_syms, store_trampoli
 use crate::sync::{LazyGlobal, SpinMutex};
 
 const SNAPSHOT_MAGIC: u32 = 0x5357_5843; // "CXWS"
-const SNAPSHOT_VERSION: u16 = 3;
+const SNAPSHOT_VERSION: u16 = 4;
 const MAX_SNAPSHOT_CONFLICTS: usize = 512;
 const MAX_MOD_SCAN_DEPTH: u8 = 16;
 const MAX_VDF_BYTES: usize = 8 * 1024 * 1024;
@@ -97,6 +98,7 @@ static DEV_LIVE_REMOUNT_PENDING: AtomicBool = AtomicBool::new(false);
 static HOT_RELOAD_PENDING: AtomicBool = AtomicBool::new(false);
 static WATCH_RESYNC_NEEDED: AtomicBool = AtomicBool::new(true);
 static FORCE_DEV_REFRESH: AtomicBool = AtomicBool::new(false);
+static HAS_KEYTABLE_EXCLUSIONS: AtomicBool = AtomicBool::new(false);
 static ON_RELOAD_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static APP_MGR_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -512,6 +514,22 @@ fn build_warnings(plan: &WorkshopPlan) -> Vec<String> {
             ));
         }
     }
+    for c in &plan.conflicts {
+        if c.pin_stale {
+            warnings.push(format!(
+                "[PIN] {}: pinned winner '{}' is inactive/missing (fell back to load order)",
+                c.filename, c.pinned_target
+            ));
+        }
+    }
+    for u in &plan.unmatched_pins {
+        if !u.target_active {
+            warnings.push(format!(
+                "[PIN] {}: pinned winner '{}' is inactive/missing",
+                u.filename, u.pinned_target
+            ));
+        }
+    }
     for iss in &plan.dep_issues {
         warnings.push(format!("[DEP] {}", iss.message));
     }
@@ -527,6 +545,7 @@ fn recompute_plan_locked(rt: &mut WorkshopRuntime) {
         &rt.local_override_files,
         &rt.local_dev_files,
     );
+    HAS_KEYTABLE_EXCLUSIONS.store(rt.plan.index.has_any_keytable_exclusions(), Ordering::Release);
     rt.warnings = build_warnings(&rt.plan);
 }
 
@@ -593,6 +612,13 @@ fn collect_tier_winning_resources_locked(
         join_path(&rt.user_dir, local_sub, is_win)
     };
     for fname in local_files {
+        let local_excluded = match tier {
+            ModTier::Override => rt.plan.index.is_local_override_excluded(fname),
+            ModTier::Development => rt.plan.index.is_local_dev_excluded(fname),
+        };
+        if local_excluded {
+            continue;
+        }
         if let Some((stem, ext)) = split_stem_ext_lower(fname)
             && (ext_to_restype(&ext).is_some() || ext == "otf")
         {
@@ -642,6 +668,10 @@ fn collect_tier_winning_resources_locked(
             let mtime_ns = rt.archive_mtimes.get(&spec.disk_path).copied().unwrap_or(0);
             let size_bytes = pkg.archive_size_bytes;
             for f in &pkg.files {
+                let key = format!("{}.{}", f.stem_lower, f.ext_lower);
+                if rt.plan.index.is_archive_file_excluded(*uid_hash, &key) {
+                    continue;
+                }
                 insert_winner_if_higher(
                     &mut out,
                     (f.stem_lower.clone(), f.ext_lower.clone()),
@@ -658,6 +688,10 @@ fn collect_tier_winning_resources_locked(
         } else {
             for f in &pkg.files {
                 if f.bucket != AliasBucket::Override {
+                    continue;
+                }
+                let key = format!("{}.{}", f.stem_lower, f.ext_lower);
+                if rt.plan.index.lookup_mod_override_key(*uid_hash, &key).is_none() {
                     continue;
                 }
                 let mtime_ns = rt.pkg_file_mtimes.get(&f.exact_disk_path).copied().unwrap_or(0);
@@ -1616,6 +1650,86 @@ fn find_mount_disk_subdir(mod_dir: &str) -> String {
     fs_os::engine_fs_path(mod_dir)
 }
 
+unsafe extern "C" fn cx_keytable_filter(
+    table: isize,
+    resref_ptr: *const u8,
+    res_type: u16,
+) -> u8 {
+    if !HAS_KEYTABLE_EXCLUSIONS.load(Ordering::Acquire) || table == 0 || resref_ptr.is_null() {
+        return 1;
+    }
+    let Some(ext) = restype_to_ext(res_type) else {
+        return 1;
+    };
+    let (name_bytes, cut) = unsafe {
+        native::read_exo_bytes(CExoKeyTable::new(table).name_ptr().cast::<u8>(), 256)
+    };
+    if cut || name_bytes.is_empty() {
+        return 1;
+    }
+    let Ok(name_str) = core::str::from_utf8(name_bytes) else {
+        return 1;
+    };
+    let clean_prefix = name_str.split(':').next().unwrap_or("");
+    if clean_prefix.is_empty() {
+        return 1;
+    }
+
+    let mut key_buf = [0u8; 48];
+    let mut n = 0usize;
+    while n < ResRef::CHARS {
+        let b = unsafe { *resref_ptr.add(n) };
+        if b == 0 {
+            break;
+        }
+        key_buf[n] = b.to_ascii_lowercase();
+        n += 1;
+    }
+    if n == 0 {
+        return 1;
+    }
+    key_buf[n] = b'.';
+    n += 1;
+    let ext_b = ext.as_bytes();
+    if n + ext_b.len() > key_buf.len() {
+        return 1;
+    }
+    key_buf[n..n + ext_b.len()].copy_from_slice(ext_b);
+    n += ext_b.len();
+    let Ok(key_str) = core::str::from_utf8(&key_buf[..n]) else {
+        return 1;
+    };
+
+    let g = state().lock();
+    if clean_prefix.eq_ignore_ascii_case("OVERRIDE") {
+        u8::from(!g.plan.index.is_local_override_excluded(key_str))
+    } else if clean_prefix.eq_ignore_ascii_case("DEVELOPMENT") {
+        u8::from(!g.plan.index.is_local_dev_excluded(key_str))
+    } else if let Some(ParsedModAlias::ArchiveHash(uid_hash)) = parse_mod_alias(clean_prefix) {
+        u8::from(!g.plan.index.is_archive_file_excluded(uid_hash, key_str))
+    } else {
+        1
+    }
+}
+
+unsafe fn attach_local_keytable_filter(resman: isize) {
+    let Some(rem_dir) = crate::engine_gen::fns::res_man_remove_resource_directory() else {
+        return;
+    };
+    let Some(add_dir) = crate::engine_gen::fns::res_man_add_resource_directory() else {
+        return;
+    };
+    let filter_addr = cx_keytable_filter as *const () as usize as isize;
+    for (alias, priority, allow_dyn) in [
+        ("OVERRIDE:", 12_000_000u32, 0i32),
+        ("DEVELOPMENT:", 71_000_000u32, 1i32),
+    ] {
+        let exo = OwnedExoString::new(alias.as_bytes());
+        let _ = unsafe { rem_dir(resman, exo.as_isize()) };
+        let _ = unsafe { add_dir(resman, exo.as_isize(), priority, allow_dyn, filter_addr) };
+    }
+}
+
 unsafe fn mount_tier_on_main(resman: isize, tier: ModTier) -> (usize, u32) {
     let (specs, files_cnt) = {
         let g = state().lock();
@@ -1623,9 +1737,15 @@ unsafe fn mount_tier_on_main(resman: isize, tier: ModTier) -> (usize, u32) {
             ModTier::Override => &g.plan.override_mount_order,
             ModTier::Development => &g.plan.dev_mount_order,
         };
-        let specs: Vec<_> = ids
+        let specs: Vec<(cx_core::workshop::MountSpec, bool)> = ids
             .iter()
-            .filter_map(|h| g.plan.mount_specs.get(h).cloned())
+            .filter_map(|h| {
+                g.plan
+                    .mount_specs
+                    .get(h)
+                    .cloned()
+                    .map(|s| (s, g.plan.index.is_archive_excluded(*h)))
+            })
             .collect();
         let files_cnt = match tier {
             ModTier::Override => g.plan.mounted_override_files,
@@ -1652,28 +1772,44 @@ unsafe fn mount_tier_on_main(resman: isize, tier: ModTier) -> (usize, u32) {
     let alias_list = unsafe { CExoBase::new(exo_base).alias_list() };
     let add_dir = crate::engine_gen::fns::res_man_add_resource_directory();
     let add_erf = crate::engine_gen::fns::res_man_add_encapsulated_resource_file();
+    let add_kt = crate::engine_gen::fns::res_man_add_key_table();
+    let filter_addr = cx_keytable_filter as *const () as usize as isize;
     if alias_list.is_null() {
         return (0, files_cnt);
     }
 
     let allow_dyn = i32::from(tier == ModTier::Development);
     let mut mounted = Vec::with_capacity(specs.len());
-    for spec in specs {
+    for (spec, archive_has_excl) in specs {
         if spec.is_archive {
-            let Some(add_e) = add_erf else {
-                continue;
-            };
             let enc_path = fs_os::engine_fs_path(&spec.disk_path);
             if enc_path.is_empty() {
                 continue;
             }
-            with_alias_call_str(spec.alias_key.as_bytes(), |a_ptr| {
-                with_alias_call_path(enc_path.as_bytes(), |p_ptr| {
-                    unsafe { alias_list.alias_add(a_ptr, p_ptr) };
-                });
-            });
             let key_exo = OwnedExoString::new(spec.alias.as_bytes());
-            let _ = unsafe { add_e(resman, key_exo.as_isize(), spec.priority) };
+            if archive_has_excl {
+                let Some(add_k) = add_kt else {
+                    continue;
+                };
+                with_alias_call_str(spec.alias_key.as_bytes(), |a_ptr| {
+                    with_alias_call_path(enc_path.as_bytes(), |p_ptr| {
+                        unsafe { alias_list.alias_add(a_ptr, p_ptr) };
+                    });
+                });
+                let _ = unsafe {
+                    add_k(resman, spec.priority, key_exo.as_isize(), 3, allow_dyn, filter_addr)
+                };
+            } else {
+                let Some(add_e) = add_erf else {
+                    continue;
+                };
+                with_alias_call_str(spec.alias_key.as_bytes(), |a_ptr| {
+                    with_alias_call_path(enc_path.as_bytes(), |p_ptr| {
+                        unsafe { alias_list.alias_add(a_ptr, p_ptr) };
+                    });
+                });
+                let _ = unsafe { add_e(resman, key_exo.as_isize(), spec.priority) };
+            }
             drop(key_exo);
             mounted.push(MountedEntry {
                 alias_no_colon: spec.alias_key,
@@ -2075,6 +2211,7 @@ unsafe extern "C" fn on_setup_default_search_path(resman: isize) {
         unsafe { f(resman) };
     }
 
+    unsafe { attach_local_keytable_filter(resman) };
     let _ = unsafe { mount_tier_on_main(resman, ModTier::Override) };
     let _ = unsafe { mount_tier_on_main(resman, ModTier::Development) };
     {
@@ -2223,17 +2360,22 @@ unsafe fn resolve_alias_path_impl(
     if let Some(bucket) = AliasBucket::from_alias(prefix)
         && bucket != AliasBucket::Override
     {
-        let (ws_hit, pmode) = {
+        let (ws_hit, pmode, local_pinned, mod_pinned) = {
             let g = state().lock();
             (
                 g.plan.index.lookup_bucket_key(bucket, key_str).map(fs_os::engine_fs_path),
                 g.priority_mode,
+                g.plan.index.is_bucket_local_pinned(bucket, key_str),
+                g.plan.index.is_bucket_mod_pinned_over_local(bucket, key_str),
             )
         };
+        if local_pinned {
+            return forward_orig(sret, this, name, res_type);
+        }
         let Some(ws_path) = ws_hit else {
             return forward_orig(sret, this, name, res_type);
         };
-        if pmode == PriorityMode::AboveOverride {
+        if mod_pinned || pmode == PriorityMode::AboveOverride {
             unsafe { init_exo_path_at(sret, ws_path.as_bytes()) };
             return sret;
         }
@@ -3513,6 +3655,39 @@ pub fn set_dev_master_off(off: bool) -> bool {
     })
 }
 
+pub fn set_file_pin_host(tier: u8, bucket: &str, filename: &str, target_uid: &str) -> bool {
+    let Some(b) = AliasBucket::from_alias(bucket) else {
+        return false;
+    };
+    let t = ModTier::from_u8(tier);
+    mutate_cfg_and_flush(Some(t), |g| {
+        set_file_pin(&mut g.user_cfg, t, b, filename, target_uid)
+    })
+}
+
+pub fn clear_file_pin_host(tier: u8, bucket: &str, filename: &str) -> bool {
+    let Some(b) = AliasBucket::from_alias(bucket) else {
+        return false;
+    };
+    let t = ModTier::from_u8(tier);
+    mutate_cfg_and_flush(Some(t), |g| clear_file_pin(&mut g.user_cfg, t, b, filename))
+}
+
+pub fn clear_all_file_pins_host() -> bool {
+    mutate_cfg_and_flush(None, |g| {
+        let (changed, had_ovr, had_dev) = clear_all_file_pins(&mut g.user_cfg);
+        if changed {
+            if had_ovr {
+                mark_tier_pending_locked(g, ModTier::Override);
+            }
+            if had_dev {
+                mark_tier_pending_locked(g, ModTier::Development);
+            }
+        }
+        changed
+    })
+}
+
 pub fn create_manifest_uid(uid: &str) -> bool {
     let (pkg_dir, slug, display_title, is_archive) = {
         let g = state().lock();
@@ -3687,8 +3862,13 @@ fn format_status_line_locked(rt: &WorkshopRuntime) -> String {
         .count();
     let pending = if rt.pending_apply { " [refresh pending]" } else { "" };
     let dev_off = if rt.plan.dev_master_off { " [DEV OFF]" } else { "" };
+    let pins_part = if rt.plan.file_pin_count > 0 {
+        format!(", {} pin(s)", rt.plan.file_pin_count)
+    } else {
+        String::new()
+    };
     format!(
-        "Workshop: {} root(s), Override {}/{} ({} file(s), {} mounted), Dev {}/{} ({} file(s)), {} orphan(s), {} overlap(s) ({} 2DA), {} ms{}{}",
+        "Workshop: {} root(s), Override {}/{} ({} file(s), {} mounted), Dev {}/{} ({} file(s)), {} orphan(s), {} overlap(s) ({} 2DA){}, {} ms{}{}",
         rt.discovered_roots.len(),
         ovr_en,
         ovr_total,
@@ -3700,6 +3880,7 @@ fn format_status_line_locked(rt: &WorkshopRuntime) -> String {
         orphans,
         rt.plan.conflicts.len(),
         rt.plan.two_da_conflicts,
+        pins_part,
         rt.scan_ms,
         pending,
         dev_off
@@ -3716,7 +3897,7 @@ pub fn report_text() -> String {
     let mut out = format_status_line_locked(&g);
     out.push('\n');
     out.push_str(&format!(
-        "Config file: {}\nProfile: {} | Dev Master Off: {} | Priority mode: {} | Dev Priority: {} | Watchdog: {} ({} files)\n",
+        "Config file: {}\nProfile: {} | Dev Master Off: {} | Priority mode: {} | Dev Priority: {} | Watchdog: {} ({} files) | File pins: {} ({} stale)\n",
         if g.cfg_path.is_empty() { "<none>" } else { &g.cfg_path },
         g.user_cfg.active_profile,
         if g.plan.dev_master_off { "yes" } else { "no" },
@@ -3730,7 +3911,23 @@ pub fn report_text() -> String {
         },
         if g.hot_reload_enabled { "on" } else { "off" },
         g.watch_file_count,
+        g.plan.file_pin_count,
+        g.plan.stale_pin_count,
     ));
+    if let Some(prof) = g.user_cfg.active_profile_ref()
+        && !prof.file_pins.is_empty()
+    {
+        out.push_str("File pins:\n");
+        for (k, target) in &prof.file_pins {
+            out.push_str(&format!(
+                "  - [{}/{}] {} -> {}\n",
+                k.tier.as_label(),
+                k.bucket.as_label(),
+                k.filename,
+                target
+            ));
+        }
+    }
     if g.discovered_roots.is_empty() {
         out.push_str("Discovered roots: none\n");
     } else {
@@ -3829,6 +4026,8 @@ fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
     out.extend_from_slice(&(rt.plan.conflicts.len() as u32).to_le_bytes());
     out.extend_from_slice(&rt.plan.two_da_conflicts.to_le_bytes());
     out.extend_from_slice(&rt.watch_file_count.to_le_bytes());
+    out.extend_from_slice(&rt.plan.file_pin_count.to_le_bytes());
+    out.extend_from_slice(&rt.plan.stale_pin_count.to_le_bytes());
     push_str16(&mut out, &rt.last_error);
     push_str16(&mut out, &rt.user_cfg.active_profile);
 
@@ -3891,6 +4090,8 @@ fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
         out.extend_from_slice(&m.oversized_resref_count.to_le_bytes());
         out.extend_from_slice(&m.dep_issue_count.to_le_bytes());
         out.extend_from_slice(&m.two_da_conflict_count.to_le_bytes());
+        out.extend_from_slice(&m.pin_wins.to_le_bytes());
+        out.extend_from_slice(&m.pin_losses.to_le_bytes());
         out.extend_from_slice(&m.time_updated.to_le_bytes());
         out.extend_from_slice(&m.buckets_mask.to_le_bytes());
         push_str16(&mut out, &m.display_title);
@@ -3910,7 +4111,9 @@ fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
 
     let c_count = rt.plan.conflicts.len().min(MAX_SNAPSHOT_CONFLICTS);
     out.extend_from_slice(&(c_count as u32).to_le_bytes());
-    for c in rt.plan.conflicts.iter().take(c_count) {
+    let pinned_conflicts = rt.plan.conflicts.iter().filter(|c| !c.pinned_target.is_empty());
+    let unpinned_conflicts = rt.plan.conflicts.iter().filter(|c| c.pinned_target.is_empty());
+    for c in pinned_conflicts.chain(unpinned_conflicts).take(c_count) {
         out.push(c.tier as u8);
         let mut cflags = 0u8;
         if c.winner_is_local {
@@ -3919,11 +4122,25 @@ fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
         if c.is_2da {
             cflags |= 1 << 1;
         }
+        if !c.pinned_target.is_empty() {
+            cflags |= 1 << 2;
+        }
+        if c.pin_stale {
+            cflags |= 1 << 3;
+        }
+        if c.local_participates {
+            cflags |= 1 << 4;
+        }
+        if c.natural_winner_is_local {
+            cflags |= 1 << 5;
+        }
         out.push(cflags);
         push_str16(&mut out, c.bucket.as_label());
         push_str16(&mut out, &c.filename);
         out.extend_from_slice(&c.winner_id.to_le_bytes());
         push_str16(&mut out, &c.winner_uid);
+        push_str16(&mut out, &c.natural_winner_uid);
+        push_str16(&mut out, &c.pinned_target);
         let sc = c.shadowed_ids.len().min(u16::MAX as usize);
         out.extend_from_slice(&(sc as u16).to_le_bytes());
         for idx in 0..sc {
@@ -3931,6 +4148,21 @@ fn encode_runtime_snapshot(rt: &WorkshopRuntime) -> Vec<u8> {
             let suid = c.shadowed_uids.get(idx).map(String::as_str).unwrap_or("");
             push_str16(&mut out, suid);
         }
+        let cc = c.candidate_uids.len().min(u16::MAX as usize);
+        out.extend_from_slice(&(cc as u16).to_le_bytes());
+        for cuid in c.candidate_uids.iter().take(cc) {
+            push_str16(&mut out, cuid);
+        }
+    }
+
+    let up_count = rt.plan.unmatched_pins.len().min(u16::MAX as usize);
+    out.extend_from_slice(&(up_count as u16).to_le_bytes());
+    for u in rt.plan.unmatched_pins.iter().take(up_count) {
+        out.push(u.tier as u8);
+        out.push(u8::from(u.target_active));
+        push_str16(&mut out, u.bucket.as_label());
+        push_str16(&mut out, &u.filename);
+        push_str16(&mut out, &u.pinned_target);
     }
 
     let di_count = rt.plan.dep_issues.len().min(u16::MAX as usize);
@@ -3979,10 +4211,10 @@ impl RustService for WorkshopRustService {
             return Ok(());
         }
 
-        if !require_classes(ctx, &["CExoBase"], "Workshop") {
+        if !require_classes(ctx, &["CExoBase", "CExoKeyTable"], "Workshop") {
             let mut g = state().lock();
-            g.last_error = String::from("CExoBase layout row unresolved");
-            return Err("Workshop: missing CExoBase layout");
+            g.last_error = String::from("CExoBase/CExoKeyTable layout row unresolved");
+            return Err("Workshop: missing CExoBase/CExoKeyTable layout");
         }
 
         let required_syms = [
@@ -3998,6 +4230,7 @@ impl RustService for WorkshopRustService {
             SymId::ResManRemoveResourceDirectory,
             SymId::ResManUpdateResourceDirectory,
             SymId::ResManAddEncapsulatedResourceFile,
+            SymId::ResManAddKeyTable,
             SymId::ResManRemoveEncapsulatedResourceFile,
             SymId::ResManUpdateEncapsulatedResourceFile,
             SymId::ResManGetKeyEntry,
@@ -4100,7 +4333,7 @@ impl RustService for WorkshopRustService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cx_core::workshop::InstalledAcfEntry;
+    use cx_core::workshop::{InstalledAcfEntry, LOCAL_PIN_TARGET};
 
     fn read_u16(b: &[u8], pos: &mut usize) -> u16 {
         let v = u16::from_le_bytes([b[*pos], b[*pos + 1]]);
@@ -4120,7 +4353,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_v3_roundtrip() {
+    fn snapshot_v4_roundtrip() {
         let mut rt = WorkshopRuntime::default();
         rt.enabled_boot = true;
         rt.boot_scanned = true;
@@ -4129,6 +4362,7 @@ mod tests {
         rt.cfg_dir = String::from("/mem/nwn");
         rt.user_cfg.titles.insert(String::from("ws:42"), String::from("Alpha Workshop"));
         rt.user_cfg.steam_descs.insert(42, String::from("Workshop desc"));
+        assert!(set_file_pin(&mut rt.user_cfg, ModTier::Override, AliasBucket::Override, "unmatched.tga", "ws:42"));
         rt.scanned_cache = vec![ScannedPackage {
             uid: String::from("ws:42"),
             uid_hash: mod_uid_hash("ws:42"),
@@ -4166,7 +4400,7 @@ mod tests {
         let bytes = encode_runtime_snapshot(&rt);
         let mut pos = 0usize;
         assert_eq!(read_u32(&bytes, &mut pos), SNAPSHOT_MAGIC);
-        assert_eq!(read_u16(&bytes, &mut pos), 3);
+        assert_eq!(read_u16(&bytes, &mut pos), 4);
         let _flags = read_u16(&bytes, &mut pos);
         let _pm = bytes[pos]; pos += 1;
         let _dpm = bytes[pos]; pos += 1;
@@ -4179,11 +4413,14 @@ mod tests {
         let _tc = read_u32(&bytes, &mut pos);
         let _tda = read_u32(&bytes, &mut pos);
         let _wf = read_u32(&bytes, &mut pos);
+        assert_eq!(read_u32(&bytes, &mut pos), 1); // file_pin_count
+        assert_eq!(read_u32(&bytes, &mut pos), 0); // stale_pin_count
         let _err = read_str16(&bytes, &mut pos);
         assert_eq!(read_str16(&bytes, &mut pos), "default");
         let profs = read_u16(&bytes, &mut pos);
         assert_eq!(profs, 1);
         assert_eq!(read_str16(&bytes, &mut pos), "default");
+        assert!(bytes.windows(b"unmatched.tga".len()).any(|w| w == b"unmatched.tga"));
     }
 
     // Exercise real `fs_os` directory traversal and atomic file writes (stubbed under `cfg(miri)`).
@@ -4603,5 +4840,117 @@ mod tests {
         let added = diff_winning_resources(&before_enable, &after_enable);
         assert_eq!(added.len(), 3);
         assert!(added.iter().all(|it| it.action == "added"));
+    }
+
+    #[test]
+    fn file_pin_swaps_winning_resource_and_emits_single_hot_reload_diff() {
+        let mut rt = WorkshopRuntime::default();
+        rt.enabled_boot = true;
+        rt.boot_scanned = true;
+        rt.priority_mode = PriorityMode::AboveOverride;
+        rt.local_override_files.insert(String::from("shared.tga"));
+        rt.local_override_stats.insert(String::from("shared.tga"), (50, 5));
+
+        let mk = |stem: &str, ext: &str, path: &str| ScannedFile {
+            bucket: AliasBucket::Override,
+            rel_depth: 0,
+            stem_lower: String::from(stem),
+            ext_lower: String::from(ext),
+            exact_disk_path: String::from(path),
+            had_uppercase: false,
+            had_nested_subdir: false,
+            size_bytes: 100,
+        };
+        rt.scanned_cache = vec![
+            ScannedPackage {
+                uid: String::from("ws:10"),
+                uid_hash: mod_uid_hash("ws:10"),
+                steam_id: 10,
+                tier: ModTier::Override,
+                source_kind: ModSourceKind::WorkshopAcf,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: false,
+                manifest: None,
+                git_branch: String::new(),
+                install_path: String::from("/ws/10"),
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: String::from("Mod Ten"),
+                local_description: String::new(),
+                local_tags: String::new(),
+                files: vec![
+                    mk("shared", "tga", "/ws/10/shared.tga"),
+                    mk("only_ten", "tga", "/ws/10/only_ten.tga"),
+                ],
+                misplaced_root_files: 0,
+            },
+            ScannedPackage {
+                uid: String::from("ws:20"),
+                uid_hash: mod_uid_hash("ws:20"),
+                steam_id: 20,
+                tier: ModTier::Override,
+                source_kind: ModSourceKind::WorkshopAcf,
+                is_archive: false,
+                archive_restype: 0,
+                archive_size_bytes: 0,
+                has_manifest: false,
+                manifest: None,
+                git_branch: String::new(),
+                install_path: String::from("/ws/20"),
+                acf_present_for_root: false,
+                acf_installed: None,
+                acf_time_updated: 0,
+                hint_title: String::from("Mod Twenty"),
+                local_description: String::new(),
+                local_tags: String::new(),
+                files: vec![mk("shared", "tga", "/ws/20/shared.tga")],
+                misplaced_root_files: 0,
+            },
+        ];
+        rt.user_cfg.ensure_active_profile().override_order =
+            vec![String::from("ws:10"), String::from("ws:20")];
+        rt.pkg_file_mtimes.insert(String::from("/ws/10/shared.tga"), 10);
+        rt.pkg_file_mtimes.insert(String::from("/ws/10/only_ten.tga"), 10);
+        rt.pkg_file_mtimes.insert(String::from("/ws/20/shared.tga"), 20);
+
+        recompute_plan_locked(&mut rt);
+        let base_win = collect_winning_resources_locked(&rt);
+        assert_eq!(base_win[&(String::from("shared"), String::from("tga"))].source_id, "ws:10");
+
+        // Pin shared.tga -> ws:20: emits single swapped diff for shared.tga -> Mod Twenty.
+        assert!(set_file_pin(&mut rt.user_cfg, ModTier::Override, AliasBucket::Override, "shared.tga", "ws:20"));
+        recompute_plan_locked(&mut rt);
+        let pin_mod_win = collect_winning_resources_locked(&rt);
+        assert_eq!(pin_mod_win[&(String::from("shared"), String::from("tga"))].source_id, "ws:20");
+        assert_eq!(pin_mod_win[&(String::from("only_ten"), String::from("tga"))].source_id, "ws:10");
+        let diff_pin = diff_winning_resources(&base_win, &pin_mod_win);
+        assert_eq!(diff_pin.len(), 1);
+        assert_eq!(diff_pin[0].resref_lower, "shared");
+        assert_eq!(diff_pin[0].action, "swapped");
+        assert_eq!(diff_pin[0].package_name, "Mod Twenty");
+
+        // Pin shared.tga -> "local": local override/ wins cleanly despite AboveOverride.
+        assert!(set_file_pin(&mut rt.user_cfg, ModTier::Override, AliasBucket::Override, "shared.tga", LOCAL_PIN_TARGET));
+        recompute_plan_locked(&mut rt);
+        let pin_loc_win = collect_winning_resources_locked(&rt);
+        assert_eq!(pin_loc_win[&(String::from("shared"), String::from("tga"))].source_id, "local:override");
+        let diff_loc = diff_winning_resources(&pin_mod_win, &pin_loc_win);
+        assert_eq!(diff_loc.len(), 1);
+        assert_eq!(diff_loc[0].resref_lower, "shared");
+        assert_eq!(diff_loc[0].action, "swapped");
+
+        // Clearing pin restores natural ws:10 winner cleanly.
+        assert!(clear_file_pin(&mut rt.user_cfg, ModTier::Override, AliasBucket::Override, "shared.tga"));
+        recompute_plan_locked(&mut rt);
+        let restored = collect_winning_resources_locked(&rt);
+        assert_eq!(restored[&(String::from("shared"), String::from("tga"))].source_id, "ws:10");
+        let diff_clr = diff_winning_resources(&pin_loc_win, &restored);
+        assert_eq!(diff_clr.len(), 1);
+        assert_eq!(diff_clr[0].resref_lower, "shared");
+        assert_eq!(diff_clr[0].action, "swapped");
+        assert_eq!(diff_clr[0].package_name, "Mod Ten");
     }
 }

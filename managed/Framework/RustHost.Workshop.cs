@@ -37,6 +37,8 @@ public sealed class WorkshopModEntry
     public uint OversizedResRefCount { get; init; }
     public uint DepIssueCount { get; init; }
     public uint TwoDaConflictCount { get; init; }
+    public uint PinWins { get; init; }
+    public uint PinLosses { get; init; }
     public ulong TimeUpdated { get; init; }
     public ushort BucketsMask { get; init; }
     public string DisplayTitle { get; init; } = "";
@@ -53,15 +55,34 @@ public sealed class WorkshopModEntry
 /// <summary>One overlapping filename within Override or Development tier.</summary>
 public sealed class WorkshopConflictEntry
 {
+    public const string LocalPinTarget = "local";
+
     public byte Tier { get; init; }
     public bool Is2da { get; init; }
+    public bool IsPinned { get; init; }
+    public bool PinStale { get; init; }
+    public bool LocalParticipates { get; init; }
+    public bool NaturalWinnerIsLocal { get; init; }
     public string BucketLabel { get; init; } = "";
     public string Filename { get; init; } = "";
     public ulong WinnerId { get; init; }
     public string WinnerUid { get; init; } = "";
     public bool WinnerIsLocal { get; init; }
+    public string NaturalWinnerUid { get; init; } = "";
+    public string PinnedTarget { get; init; } = "";
     public ulong[] ShadowedIds { get; init; } = Array.Empty<ulong>();
     public string[] ShadowedUids { get; init; } = Array.Empty<string>();
+    public string[] CandidateUids { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>A configured file pin whose target is inactive or no longer overlaps another source.</summary>
+public sealed class WorkshopUnmatchedPinEntry
+{
+    public byte Tier { get; init; }
+    public bool TargetActive { get; init; }
+    public string BucketLabel { get; init; } = "";
+    public string Filename { get; init; } = "";
+    public string PinnedTarget { get; init; } = "";
 }
 
 public sealed class WorkshopLinkEntry
@@ -91,7 +112,7 @@ public sealed class WorkshopHotEvent
 
 public readonly record struct HotReloadItem(string ResRef, string Ext, string PackageName, string Action);
 
-/// <summary>Immutable snapshot of the Rust Mod &amp; Asset Manager runtime state decoded from <c>CXWS</c> v3.</summary>
+/// <summary>Immutable snapshot of the Rust Mod &amp; Asset Manager runtime state decoded from <c>CXWS</c> v4.</summary>
 public sealed class WorkshopSnapshotData
 {
     public static readonly WorkshopSnapshotData Empty = new();
@@ -114,6 +135,8 @@ public sealed class WorkshopSnapshotData
     public uint TotalConflicts { get; init; }
     public uint TwoDaConflicts { get; init; }
     public uint WatchFileCount { get; init; }
+    public uint ActivePinCount { get; init; }
+    public uint StalePinCount { get; init; }
     public string LastError { get; init; } = "";
     public string ActiveProfile { get; init; } = "default";
     public string[] Profiles { get; init; } = Array.Empty<string>();
@@ -121,6 +144,7 @@ public sealed class WorkshopSnapshotData
     public WorkshopLinkEntry[] Links { get; init; } = Array.Empty<WorkshopLinkEntry>();
     public WorkshopModEntry[] Mods { get; init; } = Array.Empty<WorkshopModEntry>();
     public WorkshopConflictEntry[] Conflicts { get; init; } = Array.Empty<WorkshopConflictEntry>();
+    public WorkshopUnmatchedPinEntry[] UnmatchedPins { get; init; } = Array.Empty<WorkshopUnmatchedPinEntry>();
     public WorkshopDepIssue[] DepIssues { get; init; } = Array.Empty<WorkshopDepIssue>();
     public WorkshopHotEvent[] HotEvents { get; init; } = Array.Empty<WorkshopHotEvent>();
     public string[] Warnings { get; init; } = Array.Empty<string>();
@@ -129,7 +153,7 @@ public sealed class WorkshopSnapshotData
 public static unsafe partial class RustHost
 {
     private const uint WorkshopSnapshotMagic = 0x5357_5843u; // not-an-offset: "CXWS" snapshot wire magic
-    private const ushort WorkshopSnapshotVersion = 3;
+    private const ushort WorkshopSnapshotVersion = 4;
 
     private delegate nuint FillWorkshopBytesFn(byte* outBuf, nuint cap);
 
@@ -252,6 +276,17 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_workshop_set_separator_color(byte* uidPtr, nuint uidLen, byte color);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_workshop_set_file_pin(
+        byte tier, byte* bucketPtr, nuint bucketLen, byte* filePtr, nuint fileLen, byte* targetPtr, nuint targetLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_workshop_clear_file_pin(
+        byte tier, byte* bucketPtr, nuint bucketLen, byte* filePtr, nuint fileLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_workshop_clear_all_file_pins();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_workshop_snapshot(byte* outBuf, nuint cap);
@@ -530,6 +565,33 @@ public static unsafe partial class RustHost
             return cxrs_workshop_set_separator_color(up, (nuint)ub.Length, color) != 0;
     }
 
+    internal static bool WorkshopSetFilePin(byte tier, string bucketLabel, string filename, string targetUid)
+    {
+        if (string.IsNullOrEmpty(bucketLabel) || string.IsNullOrEmpty(filename) || string.IsNullOrEmpty(targetUid))
+            return false;
+        byte[] bb = Encoding.UTF8.GetBytes(bucketLabel);
+        byte[] fb = Encoding.UTF8.GetBytes(filename);
+        byte[] tb = Encoding.UTF8.GetBytes(targetUid);
+        fixed (byte* bp = bb)
+        fixed (byte* fp = fb)
+        fixed (byte* tp = tb)
+            return cxrs_workshop_set_file_pin(tier, bp, (nuint)bb.Length, fp, (nuint)fb.Length, tp, (nuint)tb.Length) != 0;
+    }
+
+    internal static bool WorkshopClearFilePin(byte tier, string bucketLabel, string filename)
+    {
+        if (string.IsNullOrEmpty(bucketLabel) || string.IsNullOrEmpty(filename))
+            return false;
+        byte[] bb = Encoding.UTF8.GetBytes(bucketLabel);
+        byte[] fb = Encoding.UTF8.GetBytes(filename);
+        fixed (byte* bp = bb)
+        fixed (byte* fp = fb)
+            return cxrs_workshop_clear_file_pin(tier, bp, (nuint)bb.Length, fp, (nuint)fb.Length) != 0;
+    }
+
+    internal static bool WorkshopClearAllFilePins()
+        => cxrs_workshop_clear_all_file_pins() != 0;
+
     internal static string WorkshopStatusLine()
         => ReadWorkshopText(1024, static (b, c) => cxrs_workshop_status_line(b, c));
 
@@ -567,7 +629,7 @@ public static unsafe partial class RustHost
         return buf;
     }
 
-    /// <summary>Decodes the little-endian <c>CXWS</c> v3 snapshot stream emitted by Rust, returning <see cref="WorkshopSnapshotData.Empty"/> on invalid/truncated data.</summary>
+    /// <summary>Decodes the little-endian <c>CXWS</c> v4 snapshot stream emitted by Rust, returning <see cref="WorkshopSnapshotData.Empty"/> on invalid/truncated data.</summary>
     internal static WorkshopSnapshotData DecodeWorkshopSnapshot(ReadOnlySpan<byte> data)
     {
         int pos = 0;
@@ -585,6 +647,8 @@ public static unsafe partial class RustHost
         if (!TryReadU32(data, ref pos, out uint totalConflicts)) return WorkshopSnapshotData.Empty;
         if (!TryReadU32(data, ref pos, out uint twoDaConflicts)) return WorkshopSnapshotData.Empty;
         if (!TryReadU32(data, ref pos, out uint watchFileCount)) return WorkshopSnapshotData.Empty;
+        if (!TryReadU32(data, ref pos, out uint activePinCount)) return WorkshopSnapshotData.Empty;
+        if (!TryReadU32(data, ref pos, out uint stalePinCount)) return WorkshopSnapshotData.Empty;
         if (!TryReadStr16(data, ref pos, out string lastError)) return WorkshopSnapshotData.Empty;
         if (!TryReadStr16(data, ref pos, out string activeProfile)) return WorkshopSnapshotData.Empty;
 
@@ -640,6 +704,8 @@ public static unsafe partial class RustHost
                 !TryReadU32(data, ref pos, out uint overResCnt) ||
                 !TryReadU32(data, ref pos, out uint depIssCnt) ||
                 !TryReadU32(data, ref pos, out uint tdaCnt) ||
+                !TryReadU32(data, ref pos, out uint pinWins) ||
+                !TryReadU32(data, ref pos, out uint pinLosses) ||
                 !TryReadU64(data, ref pos, out ulong timeUpdated) ||
                 !TryReadU16(data, ref pos, out ushort bucketsMask) ||
                 !TryReadStr16(data, ref pos, out string title) ||
@@ -686,6 +752,8 @@ public static unsafe partial class RustHost
                 OversizedResRefCount = overResCnt,
                 DepIssueCount = depIssCnt,
                 TwoDaConflictCount = tdaCnt,
+                PinWins = pinWins,
+                PinLosses = pinLosses,
                 TimeUpdated = timeUpdated,
                 BucketsMask = bucketsMask,
                 DisplayTitle = title,
@@ -711,6 +779,8 @@ public static unsafe partial class RustHost
                 !TryReadStr16(data, ref pos, out string file) ||
                 !TryReadU64(data, ref pos, out ulong winnerId) ||
                 !TryReadStr16(data, ref pos, out string winnerUid) ||
+                !TryReadStr16(data, ref pos, out string naturalWinnerUid) ||
+                !TryReadStr16(data, ref pos, out string pinnedTarget) ||
                 !TryReadU16(data, ref pos, out ushort shCount) ||
                 shCount > (data.Length - pos) / 10)
                 return WorkshopSnapshotData.Empty;
@@ -723,17 +793,52 @@ public static unsafe partial class RustHost
                     !TryReadStr16(data, ref pos, out shadowedUids[j]))
                     return WorkshopSnapshotData.Empty;
             }
+            if (!TryReadU16(data, ref pos, out ushort candCount) ||
+                candCount > (data.Length - pos) / 2)
+                return WorkshopSnapshotData.Empty;
+            var candidateUids = candCount == 0 ? Array.Empty<string>() : new string[candCount];
+            for (int j = 0; j < candCount; j++)
+                if (!TryReadStr16(data, ref pos, out candidateUids[j])) return WorkshopSnapshotData.Empty;
+
             conflicts[i] = new WorkshopConflictEntry
             {
                 Tier = ctier,
-                WinnerIsLocal = (cflags & 1) != 0,
-                Is2da = (cflags & 2) != 0,
+                WinnerIsLocal = (cflags & (1 << 0)) != 0,
+                Is2da = (cflags & (1 << 1)) != 0,
+                IsPinned = (cflags & (1 << 2)) != 0,
+                PinStale = (cflags & (1 << 3)) != 0,
+                LocalParticipates = (cflags & (1 << 4)) != 0,
+                NaturalWinnerIsLocal = (cflags & (1 << 5)) != 0,
                 BucketLabel = bucket,
                 Filename = file,
                 WinnerId = winnerId,
                 WinnerUid = winnerUid,
+                NaturalWinnerUid = naturalWinnerUid,
+                PinnedTarget = pinnedTarget,
                 ShadowedIds = shadowedIds,
                 ShadowedUids = shadowedUids,
+                CandidateUids = candidateUids,
+            };
+        }
+
+        if (!TryReadU16(data, ref pos, out ushort unmCount) || unmCount > (data.Length - pos) / 8)
+            return WorkshopSnapshotData.Empty;
+        var unmatchedPins = unmCount == 0 ? Array.Empty<WorkshopUnmatchedPinEntry>() : new WorkshopUnmatchedPinEntry[unmCount];
+        for (int i = 0; i < unmCount; i++)
+        {
+            if (!TryReadU8(data, ref pos, out byte utier) ||
+                !TryReadU8(data, ref pos, out byte utargetActive) ||
+                !TryReadStr16(data, ref pos, out string ubucket) ||
+                !TryReadStr16(data, ref pos, out string ufile) ||
+                !TryReadStr16(data, ref pos, out string upinned))
+                return WorkshopSnapshotData.Empty;
+            unmatchedPins[i] = new WorkshopUnmatchedPinEntry
+            {
+                Tier = utier,
+                TargetActive = utargetActive != 0,
+                BucketLabel = ubucket,
+                Filename = ufile,
+                PinnedTarget = upinned,
             };
         }
 
@@ -789,6 +894,8 @@ public static unsafe partial class RustHost
             TotalConflicts = totalConflicts,
             TwoDaConflicts = twoDaConflicts,
             WatchFileCount = watchFileCount,
+            ActivePinCount = activePinCount,
+            StalePinCount = stalePinCount,
             LastError = lastError,
             ActiveProfile = activeProfile,
             Profiles = profiles,
@@ -796,6 +903,7 @@ public static unsafe partial class RustHost
             Links = links,
             Mods = mods,
             Conflicts = conflicts,
+            UnmatchedPins = unmatchedPins,
             DepIssues = depIssues,
             HotEvents = hotEvents,
             Warnings = warnings,

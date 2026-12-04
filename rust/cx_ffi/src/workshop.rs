@@ -5,14 +5,15 @@ use cx_host::frame::FrameHost;
 use cx_host::hooks::HookManager;
 use cx_host::services::workshop::{
     ReloadCallbackFn, WorkshopRustService, activate_mod_at, activate_mod_uid_at_slot,
-    add_separator, auto_sort_tier, configure, configure_ext, create_manifest_uid, encode_snapshot,
-    force_dev_reload, ingest_steam_details_json, link_add, link_remove, missing_meta_ids,
-    move_mod, move_mod_to, move_mod_uid_delta, poll_dev_watch, profile_create, profile_delete,
-    profile_export_code, profile_import_code, profile_select, remove_separator, report_text,
-    request_reload, reset_order, reset_order_tier, set_all_enabled, set_all_enabled_tier,
-    set_cfg_dir_and_reload_cb, set_dev_master_off, set_mod_enabled, set_mod_enabled_uid,
-    set_mod_title, set_mod_title_uid, set_separator_collapsed, set_separator_color, status_line,
-    take_hot_reload_batch_encoded,
+    add_separator, auto_sort_tier, clear_all_file_pins_host, clear_file_pin_host, configure,
+    configure_ext, create_manifest_uid, encode_snapshot, force_dev_reload,
+    ingest_steam_details_json, link_add, link_remove, missing_meta_ids, move_mod, move_mod_to,
+    move_mod_uid_delta, poll_dev_watch, profile_create, profile_delete, profile_export_code,
+    profile_import_code, profile_select, remove_separator, report_text, request_reload,
+    reset_order, reset_order_tier, set_all_enabled, set_all_enabled_tier,
+    set_cfg_dir_and_reload_cb, set_dev_master_off, set_file_pin_host, set_mod_enabled,
+    set_mod_enabled_uid, set_mod_title, set_mod_title_uid, set_separator_collapsed,
+    set_separator_color, status_line, take_hot_reload_batch_encoded,
 };
 
 use crate::services::{init_rust_service, slice_or_empty};
@@ -376,6 +377,40 @@ pub unsafe extern "C" fn cxrs_workshop_set_separator_color(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_workshop_set_file_pin(
+    tier: u8,
+    bucket_ptr: *const u8,
+    bucket_len: usize,
+    file_ptr: *const u8,
+    file_len: usize,
+    target_ptr: *const u8,
+    target_len: usize,
+) -> u8 {
+    let bucket = unsafe { read_utf8(bucket_ptr, bucket_len) };
+    let filename = unsafe { read_utf8(file_ptr, file_len) };
+    let target = unsafe { read_utf8(target_ptr, target_len) };
+    u8::from(set_file_pin_host(tier, bucket, filename, target))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_workshop_clear_file_pin(
+    tier: u8,
+    bucket_ptr: *const u8,
+    bucket_len: usize,
+    file_ptr: *const u8,
+    file_len: usize,
+) -> u8 {
+    let bucket = unsafe { read_utf8(bucket_ptr, bucket_len) };
+    let filename = unsafe { read_utf8(file_ptr, file_len) };
+    u8::from(clear_file_pin_host(tier, bucket, filename))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_workshop_clear_all_file_pins() -> u8 {
+    u8::from(clear_all_file_pins_host())
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_workshop_snapshot(out_buf: *mut u8, cap: usize) -> usize {
     let bytes = encode_snapshot();
     unsafe { write_out_slice(&bytes, out_buf, cap) }
@@ -386,7 +421,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn workshop_ffi_exports_are_null_safe_and_roundtrip_v3() {
+    fn workshop_ffi_exports_are_null_safe_and_roundtrip_v4() {
         unsafe {
             cxrs_workshop_configure_ext(1, 0, 1, 1, 0, core::ptr::null(), 0);
             assert_eq!(
@@ -409,13 +444,30 @@ mod tests {
             let got = cxrs_workshop_snapshot(buf.as_mut_ptr(), buf.len());
             assert_eq!(got, need);
             assert_eq!(&buf[0..4], b"CXWS");
-            assert_eq!(u16::from_le_bytes([buf[4], buf[5]]), 3);
+            assert_eq!(u16::from_le_bytes([buf[4], buf[5]]), 4);
 
             assert_eq!(cxrs_workshop_activate_mod_at(999999, 0), 0);
             assert_eq!(cxrs_workshop_set_all_enabled(1), 0);
             assert_eq!(cxrs_workshop_missing_meta_ids(0, core::ptr::null_mut(), 0), 0);
             assert_eq!(cxrs_workshop_ingest_steam_json(core::ptr::null(), 0), 0);
             assert_eq!(cxrs_workshop_take_hot_reload(core::ptr::null_mut(), 0), 0);
+            assert_eq!(
+                cxrs_workshop_set_file_pin(0, core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+            assert_eq!(
+                cxrs_workshop_clear_file_pin(0, core::ptr::null(), 0, core::ptr::null(), 0),
+                0
+            );
+            let bkt = b"override";
+            let fname = b"ffi_pin_test.tga";
+            let tgt = b"ws:777";
+            assert_eq!(
+                cxrs_workshop_set_file_pin(0, bkt.as_ptr(), bkt.len(), fname.as_ptr(), fname.len(), tgt.as_ptr(), tgt.len()),
+                1
+            );
+            assert_eq!(cxrs_workshop_clear_all_file_pins(), 1);
+            assert_eq!(cxrs_workshop_clear_all_file_pins(), 0);
 
             let mut sep_buf = [0u8; 256];
             let title = b"FFI Test Section";

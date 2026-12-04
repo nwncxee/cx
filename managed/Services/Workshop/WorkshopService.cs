@@ -248,6 +248,27 @@ public sealed unsafe class WorkshopService : IExtenderService
                 HudToast.Push("Section Disabled", $"Deactivated {count} package(s)", ToastKind.Info);
             }
         };
+        _s.Win.OnSetFilePin = static (tier, bucket, file, target) =>
+        {
+            if (!RustHost.WorkshopSetFilePin(tier, bucket, file, target)) return;
+            _s.SnapshotDirty = true;
+            HudToast.Push(
+                "File Pin Set",
+                tier == 1 ? $"{file} pinned (applying live)" : $"{file} pinned — click Apply & Refresh",
+                ToastKind.Info);
+        };
+        _s.Win.OnClearFilePin = static (tier, bucket, file) =>
+        {
+            if (!RustHost.WorkshopClearFilePin(tier, bucket, file)) return;
+            _s.SnapshotDirty = true;
+            HudToast.Push("File Pin Cleared", $"{file} returned to load order", ToastKind.Info);
+        };
+        _s.Win.OnClearAllFilePins = static () =>
+        {
+            if (!RustHost.WorkshopClearAllFilePins()) return;
+            _s.SnapshotDirty = true;
+            HudToast.Push("All File Pins Cleared", "All overlaps returned to load order", ToastKind.Info);
+        };
         _s.Win.OnTestToast = static () =>
             HudToast.Push("HUD Toast Ready", "Live reloads, shader errors & mod actions appear here", ToastKind.Success);
         _s.Win.OnRefresh = RefreshNow;
@@ -469,7 +490,7 @@ public sealed unsafe class WorkshopService : IExtenderService
             OnText = payload => OnText(payload),
             HitTestOverride = (px, py) => _s.Win.Open && Visible && _s.Win.Contains(px, py),
             EscArea = () => _s.Win.Open && Visible ? (_s.Win.X, _s.Win.Y, _s.Win.W, _s.Win.H) : null,
-            PopupOpen = () => _s.Win.Open && Visible && (_s.Win.Dragging || _s.Win.ProfileDrop.Open || _s.Win.Tip.Alpha > 0f),
+            PopupOpen = () => _s.Win.Open && Visible && (_s.Win.Dragging || _s.Win.ProfileDrop.Open || _s.Win.ConflictDrop.Open || _s.Win.Tip.Alpha > 0f),
         };
         return w;
     }
@@ -963,7 +984,7 @@ public sealed unsafe class WorkshopService : IExtenderService
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 
-    /// <summary>Off-device self-check covering CXWS v3 snapshots, Steam API helpers, multi-source Mod Manager UI, Dev tab controls, and 0-alloc draw across all 4 tabs.</summary>
+    /// <summary>Off-device self-check covering CXWS v4 snapshots, Steam API helpers, multi-source Mod Manager UI, per-file conflict pins, Dev tab controls, and 0-alloc draw across all 5 views.</summary>
     [SelfCheckSuite(SuitePhase.AfterServices)]
     internal static void SelfCheck(ExtenderLog log)
     {
@@ -978,10 +999,12 @@ public sealed unsafe class WorkshopService : IExtenderService
         check.Expect(liveSnap != null, "live FFI snapshot decodes cleanly");
         check.Expect(ReferenceEquals(RustHost.DecodeWorkshopSnapshot(ReadOnlySpan<byte>.Empty), WorkshopSnapshotData.Empty),
             "empty bytes decode to Empty");
-        check.Expect(ReferenceEquals(RustHost.DecodeWorkshopSnapshot(new byte[] { 0x43, 0x58, 0x57, 0x53, 2, 0 }), WorkshopSnapshotData.Empty),
-            "CXWS v2 payload decodes to Empty");
-        check.Expect(ReferenceEquals(RustHost.DecodeWorkshopSnapshot(new byte[] { 0x43, 0x58, 0x57, 0x53, 3, 0 }), WorkshopSnapshotData.Empty),
-            "truncated CXWS v3 payload decodes to Empty");
+        check.Expect(ReferenceEquals(RustHost.DecodeWorkshopSnapshot(new byte[] { 0x43, 0x58, 0x57, 0x53, 3, 0 }), WorkshopSnapshotData.Empty), // not-an-offset: "CXWS" v3 header bytes
+            "CXWS v3 payload decodes to Empty");
+        check.Expect(ReferenceEquals(RustHost.DecodeWorkshopSnapshot(new byte[] { 0x43, 0x58, 0x57, 0x53, 4, 0 }), WorkshopSnapshotData.Empty), // not-an-offset: "CXWS" v4 header bytes
+            "truncated CXWS v4 payload decodes to Empty");
+        check.Expect(!RustHost.WorkshopSetFilePin(0, "", "", "") && !RustHost.WorkshopClearFilePin(0, "", ""),
+            "empty pin FFI arguments return false");
         check.Expect(RustHost.WorkshopIngestSteamJson(ReadOnlySpan<byte>.Empty) == 0,
             "empty Steam JSON ingest returns 0");
         check.Expect(!ModelCache.Invalidate("cx_selfcheck_nonexistent_model"),
@@ -1297,6 +1320,8 @@ public sealed unsafe class WorkshopService : IExtenderService
                 {
                     Tier = 0,
                     Is2da = false,
+                    LocalParticipates = true,
+                    NaturalWinnerIsLocal = true,
                     BucketLabel = "override",
                     Filename = "gui_panel.tga",
                     WinnerId = 0,
@@ -1304,6 +1329,7 @@ public sealed unsafe class WorkshopService : IExtenderService
                     WinnerIsLocal = true,
                     ShadowedIds = new ulong[] { 1001 },
                     ShadowedUids = new[] { "ws:1001" },
+                    CandidateUids = new[] { "ws:1001" },
                 },
                 new WorkshopConflictEntry
                 {
@@ -1313,9 +1339,11 @@ public sealed unsafe class WorkshopService : IExtenderService
                     Filename = "placeables.2da",
                     WinnerId = 1001,
                     WinnerUid = "ws:1001",
+                    NaturalWinnerUid = "ws:1001",
                     WinnerIsLocal = false,
                     ShadowedIds = new ulong[] { 1002 },
                     ShadowedUids = new[] { "ws:1002" },
+                    CandidateUids = new[] { "ws:1001", "ws:1002" },
                 },
             },
             Links = new[]
@@ -1791,6 +1819,211 @@ public sealed unsafe class WorkshopService : IExtenderService
         check.Expect(win.ProfileDrop.Open, "ProfileDrop opens again before outside-click test");
         win.MouseDown(win.X + 5f, win.Y + win.H + 30f); win.MouseUp();
         check.Expect(!win.ProfileDrop.Open && win.Open, "first outside click closes ProfileDrop without closing modal");
+
+        // Per-file conflict pin UX: picker dropdown, Escape/0-alloc while open, Pinned chip, Inspector [x], and 2-click Reset All Pins.
+        byte pinSetTier = 255;
+        string pinSetBucket = "", pinSetFile = "", pinSetTarget = "";
+        byte pinClearTier = 255;
+        string pinClearBucket = "", pinClearFile = "";
+        bool pinClearAllCalled = false;
+        win.OnSetFilePin = (tier, bucket, file, target) =>
+        {
+            pinSetTier = tier; pinSetBucket = bucket; pinSetFile = file; pinSetTarget = target;
+        };
+        win.OnClearFilePin = (tier, bucket, file) =>
+        {
+            pinClearTier = tier; pinClearBucket = bucket; pinClearFile = file;
+        };
+        win.OnClearAllFilePins = () => { pinClearAllCalled = true; };
+
+        win.SearchClearRect(out float sclX0, out float sclX1, out float sclY0, out float sclY1);
+        win.MouseDown((sclX0 + sclX1) * 0.5f, (sclY0 + sclY1) * 0.5f); win.MouseUp();
+        check.Expect(win.SearchText == "", "SearchClearRect clears search filter before overlap pin test");
+
+        win.SetView(WorkshopWindow.ManagerView.AllOverlaps);
+        check.Expect(win.OverlapRows.Count == 2, $"AllOverlaps shows 2 conflict rows before pin test (count={win.OverlapRows.Count})");
+        win.OverlapControlsRect(1, false, out float opPickX0, out float opPickX1, out _, out _, out float opCy0, out float opCy1);
+        win.MouseDown((opPickX0 + opPickX1) * 0.5f, (opCy0 + opCy1) * 0.5f); win.MouseUp();
+        check.Expect(win.ConflictDrop.Open
+                     && win.ConflictDrop.Choices.Length == 3
+                     && win.Contains(win.ConflictDrop.X + 5f, win.ConflictDrop.Y + 5f),
+            $"clicking overlap picker opens ConflictDrop with 3 choices (count={win.ConflictDrop.Choices.Length})");
+        vb.Reset(body.SolidU, body.SolidV);
+        win.Emit(vb);
+        long cdropBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            vb.Reset(body.SolidU, body.SolidV);
+            win.Emit(vb);
+        }
+        long cdropAllocDelta = GC.GetAllocatedBytesForCurrentThread() - cdropBeforeAlloc;
+        check.Expect(cdropAllocDelta == 0, $"100 consecutive Emit frames with ConflictDrop open allocate nothing ({cdropAllocDelta} bytes)");
+        win.KeyDown(0x1B, 0);
+        check.Expect(!win.ConflictDrop.Open && win.Open, "Escape closes ConflictDrop without closing modal");
+
+        win.MouseDown((opPickX0 + opPickX1) * 0.5f, (opCy0 + opCy1) * 0.5f); win.MouseUp();
+        float cdropRow2X = win.ConflictDrop.X + 10f;
+        float cdropRow2Y = win.ConflictDrop.ItemTop(2) + win.ConflictDrop.ItemH * 0.5f;
+        win.MouseMove(cdropRow2X, cdropRow2Y);
+        check.Expect(win.ConflictDrop.Hover == 2, "hovering row 2 highlights second candidate in ConflictDrop");
+        win.MouseDown(cdropRow2X, cdropRow2Y); win.MouseUp();
+        check.Expect(!win.ConflictDrop.Open
+                     && pinSetTier == 0 && pinSetBucket == "override"
+                     && pinSetFile == "placeables.2da" && pinSetTarget == "ws:1002",
+            $"picking ConflictDrop row 2 invokes OnSetFilePin(ws:1002) (target={pinSetTarget})");
+
+        var pinMods = new List<WorkshopModEntry>(snap.Mods.Length);
+        foreach (WorkshopModEntry pm in snap.Mods)
+        {
+            if (pm.IsSeparator) continue;
+            uint pWins = pm.Uid == "ws:1002" ? 1u : pm.PinWins;
+            uint pLoss = pm.Uid == "ws:1001" ? 1u : pm.PinLosses;
+            pinMods.Add(new WorkshopModEntry
+            {
+                Id = pm.Id,
+                SteamId = pm.SteamId,
+                Uid = pm.Uid,
+                Tier = pm.Tier,
+                Enabled = pm.Enabled,
+                Mounted = pm.Mounted,
+                Source = pm.Source,
+                SourceKind = pm.SourceKind,
+                TitleSource = pm.TitleSource,
+                HasManifest = pm.HasManifest,
+                IsArchive = pm.IsArchive,
+                OverrideFiles = pm.OverrideFiles,
+                TotalFiles = pm.TotalFiles,
+                SizeBytes = pm.SizeBytes,
+                ConflictWins = pm.ConflictWins,
+                ConflictLosses = pm.ConflictLosses,
+                PinWins = pWins,
+                PinLosses = pLoss,
+                TwoDaConflictCount = pm.TwoDaConflictCount,
+                TimeUpdated = pm.TimeUpdated,
+                BucketsMask = pm.BucketsMask,
+                DisplayTitle = pm.DisplayTitle,
+                SummaryDesc = pm.SummaryDesc,
+                Description = pm.Description,
+                Tags = pm.Tags,
+                InstallPath = pm.InstallPath,
+            });
+        }
+        snap = new WorkshopSnapshotData
+        {
+            EnabledBoot = snap.EnabledBoot,
+            PendingApply = true,
+            Recursive = snap.Recursive,
+            BootScanned = snap.BootScanned,
+            HotReloadEnabled = snap.HotReloadEnabled,
+            TotalConflicts = 2,
+            TwoDaConflicts = 1,
+            ActivePinCount = 2,
+            StalePinCount = 1,
+            ActiveProfile = snap.ActiveProfile,
+            Profiles = snap.Profiles,
+            Roots = snap.Roots,
+            Mods = pinMods.ToArray(),
+            Conflicts = new[]
+            {
+                new WorkshopConflictEntry
+                {
+                    Tier = 0,
+                    Is2da = true,
+                    IsPinned = true,
+                    BucketLabel = "override",
+                    Filename = "placeables.2da",
+                    WinnerId = 1002,
+                    WinnerUid = "ws:1002",
+                    NaturalWinnerUid = "ws:1001",
+                    PinnedTarget = "ws:1002",
+                    ShadowedIds = new ulong[] { 1001 },
+                    ShadowedUids = new[] { "ws:1001" },
+                    CandidateUids = new[] { "ws:1001", "ws:1002" },
+                },
+                new WorkshopConflictEntry
+                {
+                    Tier = 0,
+                    Is2da = false,
+                    LocalParticipates = true,
+                    NaturalWinnerIsLocal = true,
+                    BucketLabel = "override",
+                    Filename = "gui_panel.tga",
+                    WinnerId = 0,
+                    WinnerUid = "",
+                    WinnerIsLocal = true,
+                    ShadowedIds = new ulong[] { 1001 },
+                    ShadowedUids = new[] { "ws:1001" },
+                    CandidateUids = new[] { "ws:1001" },
+                },
+            },
+            UnmatchedPins = new[]
+            {
+                new WorkshopUnmatchedPinEntry
+                {
+                    Tier = 0,
+                    TargetActive = false,
+                    BucketLabel = "override",
+                    Filename = "old_pin.tga",
+                    PinnedTarget = "ws:1003",
+                },
+            },
+            Links = snap.Links,
+            HotEvents = snap.HotEvents,
+            DepIssues = snap.DepIssues,
+            Warnings = snap.Warnings,
+        };
+        win.Relayout();
+        win.SetView(WorkshopWindow.ManagerView.ModManager);
+        win.MouseDown(win.ActiveCol.X + 40f, win.ActiveCol.Y + 0.6f * win.Em); win.MouseUp();
+        string badge0 = win.ActiveRows.Count > 0 ? win.ActiveRows[0].PinBadge : "";
+        string badge1 = win.ActiveRows.Count > 1 ? win.ActiveRows[1].PinBadge : "";
+        check.Expect(win.SelectedUid == "ws:1001" && win.ActiveRows.Count >= 2 && badge0 == "PIN:-1" && badge1 == "PIN:+1",
+            $"ModManager rows show pin badges PIN:-1 and PIN:+1 ({badge0}, {badge1})");
+        long modPinBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            vb.Reset(body.SolidU, body.SolidV);
+            win.Emit(vb);
+        }
+        long modPinAllocDelta = GC.GetAllocatedBytesForCurrentThread() - modPinBeforeAlloc;
+        check.Expect(modPinAllocDelta == 0, $"100 Emit frames on ModManager with pin badges/pickers allocate nothing ({modPinAllocDelta} bytes)");
+
+        win.InspOverlapControlsRect(0, true, out _, out _, out float inspRx0, out float inspRx1, out float inspRy0, out float inspRy1);
+        if (inspRy1 > win.InspectorCol.Y + win.InspectorCol.H)
+            win.InspectorCol.ScrollBy(inspRy1 - (win.InspectorCol.Y + win.InspectorCol.H) + win.Em);
+        win.InspOverlapControlsRect(0, true, out _, out _, out inspRx0, out inspRx1, out inspRy0, out inspRy1);
+        win.MouseDown((inspRx0 + inspRx1) * 0.5f, (inspRy0 + inspRy1) * 0.5f); win.MouseUp();
+        check.Expect(pinClearTier == 0 && pinClearBucket == "override" && pinClearFile == "placeables.2da",
+            $"Inspector overlap [x] button invokes OnClearFilePin (file={pinClearFile})");
+
+        win.SetView(WorkshopWindow.ManagerView.AllOverlaps);
+        long ovPinBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            vb.Reset(body.SolidU, body.SolidV);
+            win.Emit(vb);
+        }
+        long ovPinAllocDelta = GC.GetAllocatedBytesForCurrentThread() - ovPinBeforeAlloc;
+        check.Expect(ovPinAllocDelta == 0, $"100 Emit frames on AllOverlaps with Pinned banner/rows allocate nothing ({ovPinAllocDelta} bytes)");
+
+        win.OverlapFilterRect(4, out float pfX0, out float pfX1, out float pfY0, out float pfY1);
+        win.MouseDown((pfX0 + pfX1) * 0.5f, (pfY0 + pfY1) * 0.5f); win.MouseUp();
+        check.Expect(win.OverlapFilter == 4
+                     && win.OverlapRows.Count == 2
+                     && win.OverlapRows[0].StatusPill == "PINNED"
+                     && win.OverlapRows[1].StatusPill == "STALE PIN",
+            $"Pinned chip filters to active + stale/idle pins (count={win.OverlapRows.Count})");
+
+        pinClearFile = "";
+        win.OverlapControlsRect(0, true, out _, out _, out float ovR0x0, out float ovR0x1, out float ovR0y0, out float ovR0y1);
+        win.MouseDown((ovR0x0 + ovR0x1) * 0.5f, (ovR0y0 + ovR0y1) * 0.5f); win.MouseUp();
+        check.Expect(pinClearFile == "placeables.2da", $"AllOverlaps row Reset button invokes OnClearFilePin (file={pinClearFile})");
+
+        win.PinBannerResetBtnRect(out float brx0, out float brx1, out float bry0, out float bry1);
+        win.MouseDown((brx0 + brx1) * 0.5f, (bry0 + bry1) * 0.5f); win.MouseUp();
+        check.Expect(!pinClearAllCalled, "first click on Reset All Pins arms confirmation without clearing");
+        win.MouseDown((brx0 + brx1) * 0.5f, (bry0 + bry1) * 0.5f); win.MouseUp();
+        check.Expect(pinClearAllCalled, "second click on Confirm Clear invokes OnClearAllFilePins");
 
         // Click outside modal closes it.
         check.Expect(win.MouseDown(win.X + 5f, win.Y + win.H + 30f) && !win.Open, "click-off closes modal");

@@ -1689,6 +1689,8 @@ internal static unsafe class SymbolMap
     public const string ResManUpdateResourceDirectory = "_ZN10CExoResMan23UpdateResourceDirectoryERK10CExoString";
     [Fn("int(IntPtr resman, IntPtr alias, uint priority)")]
     public const string ResManAddEncapsulatedResourceFile = "_ZN10CExoResMan27AddEncapsulatedResourceFileERK10CExoStringj";
+    [Fn("int(IntPtr resman, uint priority, IntPtr alias, uint tableKind, int allowDynamicReload, IntPtr filterFn)")]
+    public const string ResManAddKeyTable = "_ZN10CExoResMan11AddKeyTableEjRK10CExoStringjiPFbP12CExoKeyTableRK7CResReftE";
     [Fn("int(IntPtr resman, IntPtr alias, int deleteAfter)")]
     public const string ResManRemoveEncapsulatedResourceFile = "_ZN10CExoResMan30RemoveEncapsulatedResourceFileERK10CExoStringi";
     [Fn("int(IntPtr resman, IntPtr alias)")]
@@ -3349,6 +3351,7 @@ internal static unsafe class SymbolMap
         [ResManRemoveResourceDirectory] = Nm("?RemoveResourceDirectory@CExoResMan@@QEAAHAEBVCExoString@@@Z"),
         [ResManUpdateResourceDirectory] = Nm("?UpdateResourceDirectory@CExoResMan@@QEAAHAEBVCExoString@@@Z"),
         [ResManAddEncapsulatedResourceFile] = Nm("?AddEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@I@Z"),
+        [ResManAddKeyTable] = Nm("?AddKeyTable@CExoResMan@@QEAAHIAEBVCExoString@@IHQ6A_NPEAVCExoKeyTable@@AEBVCResRef@@G@Z@Z"),
         [ResManRemoveEncapsulatedResourceFile] = Nm("?RemoveEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@H@Z"),
         [ResManUpdateEncapsulatedResourceFile] = Nm("?UpdateEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@@Z"),
         [ResManSetupDefaultSearchPath] = Nm("?SetupDefaultSearchPath@CExoResMan@@QEAAXXZ"),

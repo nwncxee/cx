@@ -49,6 +49,7 @@ public sealed partial class WorkshopWindow
         public string Title = "";
         public string SubLine = "";
         public string OverlapBadge = "";
+        public string PinBadge = "";
         public string ConflictTag = "";
         public string WarningTip = "";
         public byte ConflictRelation; // 0 = none, 1 = selected wins, 2 = shadows selected
@@ -56,17 +57,30 @@ public sealed partial class WorkshopWindow
         public bool HasVanillaShd;
         public bool Has2daConflict;
         public bool HasDepIssue;
+        public bool HasPinWins;
+        public bool HasPinLosses;
     }
 
     public sealed class InspectorOverlapVm
     {
+        public byte Tier;
+        public string BucketLabel = "";
+        public string Filename = "";
         public string Label = "";
         public string Detail = "";
+        public string PickerText = "";
         public ulong JumpModId;
         public string JumpUid = "";
+        public string WinnerUid = "";
+        public bool WinnerIsLocal;
+        public string PinnedTarget = "";
         public bool ModWins;
         public bool IsLocal;
         public bool Is2da;
+        public bool IsPinned;
+        public bool PinStale;
+        public bool LocalParticipates;
+        public string[] CandidateUids = Array.Empty<string>();
     }
 
     public sealed class InspectorVm
@@ -111,13 +125,26 @@ public sealed partial class WorkshopWindow
     public sealed class OverlapRowVm
     {
         public byte Tier;
+        public string BucketLabel = "";
+        public string Filename = "";
         public bool Is2da;
+        public bool IsPinned;
+        public bool PinStale;
+        public bool IsUnmatchedPin;
+        public bool UnmatchedTargetActive;
+        public bool LocalParticipates;
+        public bool NaturalWinnerIsLocal;
         public string TierBadge = "";
+        public string StatusPill = "";
         public string Title = "";
         public string Detail = "";
+        public string PickerText = "";
         public ulong WinnerId;
         public string WinnerUid = "";
         public bool WinnerIsLocal;
+        public string NaturalWinnerUid = "";
+        public string PinnedTarget = "";
+        public string[] CandidateUids = Array.Empty<string>();
     }
 
     public sealed class DevLinkVm
@@ -187,7 +214,18 @@ public sealed partial class WorkshopWindow
     public Action<byte, string, bool>? OnSetSeparatorCollapsed;
     public Action<byte, string, byte>? OnSetSeparatorColor;
     public Action<byte, string[]>? OnDisableModsBatch;
+    public Action<byte, string, string, string>? OnSetFilePin;
+    public Action<byte, string, string>? OnClearFilePin;
+    public Action? OnClearAllFilePins;
     public Action? OnTestToast;
+
+    private sealed class ConflictDropContext
+    {
+        public byte Tier;
+        public string BucketLabel = "";
+        public string Filename = "";
+        public string[] Targets = Array.Empty<string>();
+    }
 
     // ---- geometry & typography ----
     public bool Open { get; private set; }
@@ -202,6 +240,7 @@ public sealed partial class WorkshopWindow
     public readonly ScrollColumn InspectorCol = new();
     public readonly ScrollColumn FullCol = new();
     public readonly Dropdown ProfileDrop = new();
+    public readonly Dropdown ConflictDrop = new();
     public readonly Tooltip Tip = new();
 
     private static readonly string[] DefaultProfileChoices = { "default" };
@@ -222,9 +261,12 @@ public sealed partial class WorkshopWindow
 
     private byte _activeTier; // 0 = Override, 1 = Dev
     private byte _sourceFilter; // 0=All, 1=WS, 2=OVR, 3=MOD, 4=DEV, 5=HAK, 6=LNK
-    private byte _overlapFilter; // 0=All, 1=Override, 2=Dev, 3=2DA Only
+    private byte _overlapFilter; // 0=All, 1=Override, 2=Dev, 3=2DA Only, 4=Pinned
     private byte _linkTier = 1; // 0=Override, 1=Dev
     private string _summaryText = "";
+    private string _overlapsTabLabel = "All Overlaps";
+    private string _pinnedFilterLabel = "Pinned (0)";
+    private string _pinBannerText = "";
     private string _inactiveHeader = "Inactive (0)";
     private string _activeHeader = "Active (0 · top wins)";
     private string _profileBtnLabel = "Profile: default";
@@ -282,6 +324,12 @@ public sealed partial class WorkshopWindow
     private int _hoverFooterBtn = -1;
     private int _hoverInspBtn = -1;
     private int _hoverOverlapIdx = -1;
+    private int _hoverInspOvResetIdx = -1;
+    private int _hoverInspOvPickerIdx = -1;
+    private int _hoverFullOverlapIdx = -1;
+    private int _hoverOverlapResetIdx = -1;
+    private int _hoverOverlapPickerIdx = -1;
+    private bool _hoverPinBannerReset;
     private string _hoverModUid = "";
     private bool _hoverModActive;
     private int _hoverInlineBtn = -1; // active: 0=up,1=dn,2=rem ; inactive: 0=add
@@ -305,6 +353,8 @@ public sealed partial class WorkshopWindow
 
     private bool _resetArmed;
     private long _resetArmedAt;
+    private bool _clearPinsArmed;
+    private long _clearPinsArmedAt;
     private string _copiedTag = "";
     private long _copiedAt;
 
@@ -334,10 +384,13 @@ public sealed partial class WorkshopWindow
     private static readonly string[] SepColorNames = { "Gold", "Blue", "Emerald", "Violet", "Crimson", "Slate" };
     private static readonly uint[] SepAccentRgb = { 0xC8963Eu, 0x4E8CD2u, 0x46A86Cu, 0x9B6CE0u, 0xCD5555u, 0x7E8C9Eu }; // not-an-offset: 24-bit RGB palette
     private static readonly string[] SourceFilterLabels = { "All", "WS", "OVR", "MOD", "DEV", "HAK", "LNK" };
-    private static readonly string[] OverlapFilterLabels = { "All", "Override", "Dev", "2DA Only" };
+    private static readonly string[] OverlapFilterLabels = { "All", "Override", "Dev", "2DA Only", "Pinned" };
     private static readonly string[] InspOrderLabels = { "Top", "Up", "Dn", "Bot" };
     private static readonly string[] InspUtilLabels = { "Rename", "Copy URL", "Copy Path" };
     private static readonly string[] FooterLabels = { "Fetch Steam Info", "Reset Order", "Copy Report", "Apply & Refresh" };
+
+    private string ViewTabLabel(int idx) => idx == (int)ManagerView.AllOverlaps ? _overlapsTabLabel : ViewNames[idx];
+    private string OverlapFilterCaption(int idx) => idx == 4 ? _pinnedFilterLabel : OverlapFilterLabels[idx];
 
     // ---- em metrics ----
     private float BodyLh => Body?.LineHeight ?? Em * 1.2f;
@@ -352,6 +405,8 @@ public sealed partial class WorkshopWindow
     private float ColGap => 0.55f * Em;
     private float PaneHeadH => 2.0f * Em;
     private float RowH => 2.95f * Em;
+    private float OverlapBannerH => 2.2f * Em;
+    private float OverlapRowH => 3.0f * Em;
     private float InspBtnH => 1.55f * Em;
     private float InspActionH => 2f * InspBtnH + 0.9f * Em;
     private float FooterBtnH => 1.65f * Em;
@@ -377,8 +432,10 @@ public sealed partial class WorkshopWindow
         _settingsResetArmed = false;
         _searchFocused = false;
         _resetArmed = false;
+        _clearPinsArmed = false;
         _copiedTag = "";
         ProfileDrop.Close();
+        ConflictDrop.Close();
         Tip.Cut();
         InactiveCol.Reset();
         ActiveCol.Reset();
@@ -395,6 +452,7 @@ public sealed partial class WorkshopWindow
     public void Rebase(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
         ProfileDrop.Close();
+        ConflictDrop.Close();
         Measure(vpW, vpH, em, body, small);
         X = Window.ClampAxis(X, W, vpW);
         Y = Window.ClampAxis(Y, H, vpH);
@@ -448,7 +506,9 @@ public sealed partial class WorkshopWindow
         _settingsResetArmed = false;
         _searchFocused = false;
         _resetArmed = false;
+        _clearPinsArmed = false;
         ProfileDrop.Close();
+        ConflictDrop.Close();
         Tip.Cut();
         InactiveCol.MouseUp();
         ActiveCol.MouseUp();
@@ -466,11 +526,13 @@ public sealed partial class WorkshopWindow
         _linkPathFocused = false;
         _settingsPathFocused = false;
         _settingsResetArmed = false;
+        _clearPinsArmed = false;
         if (view == ManagerView.Settings)
             _settingsPathInput = WorkshopKnobs.UiPath();
         _dragging = false;
         _pressModUid = "";
         ProfileDrop.Close();
+        ConflictDrop.Close();
         Tip.Cut();
         Place();
         Relayout();
@@ -485,6 +547,7 @@ public sealed partial class WorkshopWindow
         _dragging = false;
         _pressModUid = "";
         ProfileDrop.Close();
+        ConflictDrop.Close();
         InactiveCol.Offset = 0f;
         ActiveCol.Offset = 0f;
         Relayout();
@@ -548,6 +611,7 @@ public sealed partial class WorkshopWindow
         InspectorCol.Native = nat; InspectorCol.Scale = sc;
         FullCol.Native = nat; FullCol.Scale = sc;
         ProfileDrop.List.Native = nat; ProfileDrop.List.Scale = sc;
+        ConflictDrop.List.Native = nat; ConflictDrop.List.Scale = sc;
     }
 
     public void Relayout()
@@ -727,6 +791,13 @@ public sealed partial class WorkshopWindow
             string ovrBadge = m.TwoDaConflictCount > 0
                 ? $"[2DA:{m.TwoDaConflictCount}]"
                 : ovrTotal > 0 ? $"{ovrTotal} ovr" : "";
+            string pinBadge = m.PinWins > 0 && m.PinLosses > 0
+                ? $"PIN:+{m.PinWins}/-{m.PinLosses}"
+                : m.PinWins > 0
+                    ? $"PIN:+{m.PinWins}"
+                    : m.PinLosses > 0
+                        ? $"PIN:-{m.PinLosses}"
+                        : "";
             string subLine = m.Source == 2
                 ? $"{m.Uid} · orphan · {FormatSize(m.SizeBytes)}"
                 : BuildModSubLine(m);
@@ -757,12 +828,15 @@ public sealed partial class WorkshopWindow
                     Title = m.DisplayTitle,
                     SubLine = subLine,
                     OverlapBadge = ovrBadge,
+                    PinBadge = pinBadge,
                     ConflictRelation = rel,
                     ConflictTag = rel == 1 ? "Shadowed" : rel == 2 ? "Shadows" : "",
                     HasWarning = hasWarn,
                     HasVanillaShd = m.VanillaShdCount > 0,
                     Has2daConflict = m.TwoDaConflictCount > 0,
                     HasDepIssue = m.DepIssueCount > 0,
+                    HasPinWins = m.PinWins > 0,
+                    HasPinLosses = m.PinLosses > 0,
                     WarningTip = warnTip,
                 });
             }
@@ -787,10 +861,13 @@ public sealed partial class WorkshopWindow
                     Title = m.DisplayTitle,
                     SubLine = subLine,
                     OverlapBadge = ovrBadge,
+                    PinBadge = pinBadge,
                     HasWarning = hasWarn,
                     HasVanillaShd = m.VanillaShdCount > 0,
                     Has2daConflict = m.TwoDaConflictCount > 0,
                     HasDepIssue = m.DepIssueCount > 0,
+                    HasPinWins = m.PinWins > 0,
+                    HasPinLosses = m.PinLosses > 0,
                     WarningTip = warnTip,
                 });
             }
@@ -800,7 +877,19 @@ public sealed partial class WorkshopWindow
             ? "Mod Manager off (restart after enabling)"
             : $"Profile: {_snap.ActiveProfile} · Ovr {_snap.MountedOverrideMods} ({_snap.MountedOverrideFiles}) · Dev {_snap.MountedDevMods} ({_snap.MountedDevFiles})"
               + (_snap.TwoDaConflicts > 0 ? $" · {_snap.TwoDaConflicts} 2DA" : "")
+              + (_snap.ActivePinCount > 0 ? $" · {_snap.ActivePinCount} pin{(_snap.ActivePinCount == 1 ? "" : "s")}" : "")
               + (_snap.DevMasterOff ? " · DEV OFF" : "");
+
+        _overlapsTabLabel = _snap.ActivePinCount > 0
+            ? $"All Overlaps ({_snap.ActivePinCount} pin{(_snap.ActivePinCount == 1 ? "" : "s")})"
+            : "All Overlaps";
+        _pinnedFilterLabel = $"Pinned ({_snap.ActivePinCount})";
+        _pinBannerText = _snap.ActivePinCount == 0
+            ? ""
+            : _snap.StalePinCount > 0
+                ? $"Pinned Overrides ({_snap.ActivePinCount} active · {_snap.StalePinCount} stale/idle) — per-file winners override load order"
+                : $"Pinned Overrides ({_snap.ActivePinCount} active) — per-file winners override load order";
+        if (_snap.ActivePinCount == 0) _clearPinsArmed = false;
 
         string tierLbl = _activeTier == 1 ? "Dev" : "Override";
         _inactiveHeader = _unfilteredOrphanCount > 0
@@ -955,6 +1044,8 @@ public sealed partial class WorkshopWindow
             ("Size", FormatSize(m.SizeBytes)),
             ("Overlaps", $"{m.ConflictWins} wins · {m.ConflictLosses} shadowed" + (m.TwoDaConflictCount > 0 ? $" · {m.TwoDaConflictCount} [2DA]" : "")),
         };
+        if (m.PinWins > 0 || m.PinLosses > 0)
+            meta.Add(("File Pins", $"+{m.PinWins} pinned win(s) · -{m.PinLosses} pinned away"));
         if (!string.IsNullOrEmpty(m.Version)) meta.Add(("Version", m.Version));
         if (!string.IsNullOrEmpty(m.Author)) meta.Add(("Author", m.Author));
         if (!string.IsNullOrEmpty(m.GitBranch)) meta.Add(("Git Branch", m.GitBranch));
@@ -1003,6 +1094,12 @@ public sealed partial class WorkshopWindow
             if (!isWinner && !isShadowed) continue;
 
             string localRoot = c.Tier == 1 ? "development/" : "override/";
+            string winText = ResolveSlotTitle(modByUid, c.WinnerIsLocal, c.WinnerUid, localRoot);
+            string natText = ResolveSlotTitle(modByUid, c.NaturalWinnerIsLocal, c.NaturalWinnerUid, localRoot);
+            string pinText = ResolvePinTargetTitle(modByUid, c.PinnedTarget, localRoot);
+            string pickerText = !c.IsPinned ? "Auto" : c.PinStale ? $"Stale: {pinText}" : winText;
+            bool natMatchesWin = c.NaturalWinnerIsLocal == c.WinnerIsLocal && c.NaturalWinnerUid == c.WinnerUid;
+
             if (isWinner)
             {
                 string firstUid = c.ShadowedUids.Length > 0 ? c.ShadowedUids[0] : "";
@@ -1013,29 +1110,62 @@ public sealed partial class WorkshopWindow
                     1 => TitleOfUid(modByUid, firstUid),
                     _ => $"{TitleOfUid(modByUid, firstUid)} (+{c.ShadowedUids.Length - 1})",
                 };
+                string detail = !c.IsPinned
+                    ? $"Wins over {loserText}"
+                    : c.PinStale
+                        ? $"Pin stale ({pinText} off) · Natural win over {loserText}"
+                        : natMatchesWin
+                            ? $"Pinned win (matches order) over {loserText}"
+                            : $"PINNED win (load order: {natText}) over {loserText}";
                 overlaps.Add(new InspectorOverlapVm
                 {
+                    Tier = c.Tier,
+                    BucketLabel = c.BucketLabel,
+                    Filename = c.Filename,
                     Label = (c.Is2da ? "[2DA] " : "") + $"[{c.BucketLabel}] {c.Filename}",
-                    Detail = $"Wins over {loserText}",
+                    Detail = detail,
+                    PickerText = pickerText,
                     JumpModId = firstId,
                     JumpUid = firstUid,
+                    WinnerUid = c.WinnerUid,
+                    WinnerIsLocal = c.WinnerIsLocal,
+                    PinnedTarget = c.PinnedTarget,
                     ModWins = true,
                     IsLocal = string.IsNullOrEmpty(firstUid),
                     Is2da = c.Is2da,
+                    IsPinned = c.IsPinned,
+                    PinStale = c.PinStale,
+                    LocalParticipates = c.LocalParticipates,
+                    CandidateUids = c.CandidateUids,
                 });
             }
             else
             {
-                string winText = c.WinnerIsLocal ? localRoot : TitleOfUid(modByUid, c.WinnerUid);
+                string detail = !c.IsPinned
+                    ? $"Shadowed by {winText}"
+                    : c.PinStale
+                        ? $"Shadowed by {winText} (pin stale: {pinText})"
+                        : $"Pinned to {winText} (load order: {natText})";
                 overlaps.Add(new InspectorOverlapVm
                 {
+                    Tier = c.Tier,
+                    BucketLabel = c.BucketLabel,
+                    Filename = c.Filename,
                     Label = (c.Is2da ? "[2DA] " : "") + $"[{c.BucketLabel}] {c.Filename}",
-                    Detail = $"Shadowed by {winText}",
+                    Detail = detail,
+                    PickerText = pickerText,
                     JumpModId = c.WinnerIsLocal ? 0 : c.WinnerId,
                     JumpUid = c.WinnerIsLocal ? "" : c.WinnerUid,
+                    WinnerUid = c.WinnerUid,
+                    WinnerIsLocal = c.WinnerIsLocal,
+                    PinnedTarget = c.PinnedTarget,
                     ModWins = false,
                     IsLocal = c.WinnerIsLocal,
                     Is2da = c.Is2da,
+                    IsPinned = c.IsPinned,
+                    PinStale = c.PinStale,
+                    LocalParticipates = c.LocalParticipates,
+                    CandidateUids = c.CandidateUids,
                 });
             }
         }
@@ -1107,45 +1237,140 @@ public sealed partial class WorkshopWindow
     private void RebuildOverlaps(Dictionary<string, WorkshopModEntry> modByUid)
     {
         foreach (WorkshopConflictEntry c in _snap.Conflicts)
-        {
-            if (_overlapFilter == 1 && c.Tier != 0) continue;
-            if (_overlapFilter == 2 && c.Tier != 1) continue;
-            if (_overlapFilter == 3 && !c.Is2da) continue;
+            if (c.IsPinned) AddConflictOverlapRow(c, modByUid);
 
-            string localRoot = c.Tier == 1 ? "development/" : "override/";
-            string winner = c.WinnerIsLocal ? localRoot : TitleOfUid(modByUid, c.WinnerUid);
-            var losers = new string[c.ShadowedUids.Length];
-            for (int i = 0; i < c.ShadowedUids.Length; i++)
-                losers[i] = TitleOfUid(modByUid, c.ShadowedUids[i]);
-            string shadowedText = losers.Length > 0 ? string.Join(", ", losers) : localRoot;
-            string tierTag = c.Tier == 1 ? "[DEV]" : "[OVR]";
-            string title = (c.Is2da ? "[2DA] " : "") + $"{tierTag} [{c.BucketLabel}] {c.Filename}";
-            string detail = $"Winner: {winner}  |  Shadowed: {shadowedText}";
-            if (!string.IsNullOrEmpty(_search)
-                && !title.Contains(_search, StringComparison.OrdinalIgnoreCase)
-                && !detail.Contains(_search, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-            _overlapRows.Add(new OverlapRowVm
-            {
-                Tier = c.Tier,
-                Is2da = c.Is2da,
-                TierBadge = tierTag,
-                Title = title,
-                Detail = detail,
-                WinnerId = c.WinnerId,
-                WinnerUid = c.WinnerUid,
-                WinnerIsLocal = c.WinnerIsLocal,
-            });
+        foreach (WorkshopUnmatchedPinEntry u in _snap.UnmatchedPins)
+            AddUnmatchedOverlapRow(u, modByUid);
+
+        if (_overlapFilter != 4)
+        {
+            foreach (WorkshopConflictEntry c in _snap.Conflicts)
+                if (!c.IsPinned) AddConflictOverlapRow(c, modByUid);
         }
+
         if (View == ManagerView.AllOverlaps)
         {
-            int bannerRows = _snap.TwoDaConflicts > 0 ? 1 : 0;
-            FullCol.ContentH = Math.Max(1, _overlapRows.Count + bannerRows) * (2.6f * Em) + 1.0f * Em;
+            FullCol.ContentH = OverlapListY0Offset() + Math.Max(1, _overlapRows.Count) * OverlapRowH + 1.0f * Em;
             FullCol.Clamp();
         }
     }
+
+    private float OverlapListY0Offset()
+        => 0.3f * Em
+        + (!string.IsNullOrEmpty(_pinBannerText) ? OverlapBannerH : 0f)
+        + (!string.IsNullOrEmpty(_twoDaNoticeText) ? OverlapBannerH : 0f);
+
+    private bool MatchesOverlapTierFilter(byte tier, bool is2da)
+    {
+        if (_overlapFilter == 1 && tier != 0) return false;
+        if (_overlapFilter == 2 && tier != 1) return false;
+        if (_overlapFilter == 3 && !is2da) return false;
+        return true;
+    }
+
+    private void AddConflictOverlapRow(WorkshopConflictEntry c, Dictionary<string, WorkshopModEntry> modByUid)
+    {
+        if (!MatchesOverlapTierFilter(c.Tier, c.Is2da)) return;
+        if (_overlapFilter == 4 && !c.IsPinned) return;
+
+        string localRoot = c.Tier == 1 ? "development/" : "override/";
+        string winner = ResolveSlotTitle(modByUid, c.WinnerIsLocal, c.WinnerUid, localRoot);
+        string natWinner = ResolveSlotTitle(modByUid, c.NaturalWinnerIsLocal, c.NaturalWinnerUid, localRoot);
+        string pinTitle = ResolvePinTargetTitle(modByUid, c.PinnedTarget, localRoot);
+        var losers = new string[c.ShadowedUids.Length];
+        for (int i = 0; i < c.ShadowedUids.Length; i++)
+            losers[i] = TitleOfUid(modByUid, c.ShadowedUids[i]);
+        string shadowedMods = string.Join(", ", losers);
+        string shadowedText = c.LocalParticipates && !c.WinnerIsLocal
+            ? (losers.Length > 0 ? $"{shadowedMods}, {localRoot}" : localRoot)
+            : (losers.Length > 0 ? shadowedMods : localRoot);
+        string tierTag = c.Tier == 1 ? "[DEV]" : "[OVR]";
+        string title = (c.Is2da ? "[2DA] " : "") + $"{tierTag} [{c.BucketLabel}] {c.Filename}";
+        string detail = !c.IsPinned
+            ? $"Winner: {winner} (load order) · Beats: {shadowedText}"
+            : c.PinStale
+                ? $"Pin stale: '{pinTitle}' off -> Load order: {winner} · Beats: {shadowedText}"
+                : c.WinnerIsLocal == c.NaturalWinnerIsLocal && c.WinnerUid == c.NaturalWinnerUid
+                    ? $"Pinned: {winner} (matches load order) · Beats: {shadowedText}"
+                    : $"Pinned: {winner} (overrides {natWinner}) · Beats: {shadowedText}";
+        if (!string.IsNullOrEmpty(_search)
+            && !title.Contains(_search, StringComparison.OrdinalIgnoreCase)
+            && !detail.Contains(_search, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        string pill = c.IsPinned ? (c.PinStale ? "STALE PIN" : "PINNED") : (c.Is2da ? "2DA" : "");
+        string pickerText = !c.IsPinned ? "Auto (load order)" : c.PinStale ? $"Stale: {pinTitle}" : winner;
+
+        _overlapRows.Add(new OverlapRowVm
+        {
+            Tier = c.Tier,
+            BucketLabel = c.BucketLabel,
+            Filename = c.Filename,
+            Is2da = c.Is2da,
+            IsPinned = c.IsPinned,
+            PinStale = c.PinStale,
+            LocalParticipates = c.LocalParticipates,
+            NaturalWinnerIsLocal = c.NaturalWinnerIsLocal,
+            TierBadge = tierTag,
+            StatusPill = pill,
+            Title = title,
+            Detail = detail,
+            PickerText = pickerText,
+            WinnerId = c.WinnerId,
+            WinnerUid = c.WinnerUid,
+            WinnerIsLocal = c.WinnerIsLocal,
+            NaturalWinnerUid = c.NaturalWinnerUid,
+            PinnedTarget = c.PinnedTarget,
+            CandidateUids = c.CandidateUids,
+        });
+    }
+
+    private void AddUnmatchedOverlapRow(WorkshopUnmatchedPinEntry u, Dictionary<string, WorkshopModEntry> modByUid)
+    {
+        bool is2da = u.Filename.EndsWith(".2da", StringComparison.OrdinalIgnoreCase);
+        if (!MatchesOverlapTierFilter(u.Tier, is2da)) return;
+
+        string localRoot = u.Tier == 1 ? "development/" : "override/";
+        string pinTitle = ResolvePinTargetTitle(modByUid, u.PinnedTarget, localRoot);
+        string tierTag = u.Tier == 1 ? "[DEV]" : "[OVR]";
+        string title = (is2da ? "[2DA] " : "") + $"{tierTag} [{u.BucketLabel}] {u.Filename}";
+        string detail = u.TargetActive
+            ? $"Pin idle: only '{pinTitle}' supplies this file (no overlap)"
+            : $"Pin stale: '{pinTitle}' is disabled or missing (no overlap)";
+        if (!string.IsNullOrEmpty(_search)
+            && !title.Contains(_search, StringComparison.OrdinalIgnoreCase)
+            && !detail.Contains(_search, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        string pill = u.TargetActive ? "PIN IDLE" : "STALE PIN";
+        _overlapRows.Add(new OverlapRowVm
+        {
+            Tier = u.Tier,
+            BucketLabel = u.BucketLabel,
+            Filename = u.Filename,
+            Is2da = is2da,
+            IsPinned = true,
+            PinStale = !u.TargetActive,
+            IsUnmatchedPin = true,
+            UnmatchedTargetActive = u.TargetActive,
+            LocalParticipates = string.Equals(u.PinnedTarget, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal),
+            TierBadge = tierTag,
+            StatusPill = pill,
+            Title = title,
+            Detail = detail,
+            PickerText = $"Pin: {pinTitle}",
+            PinnedTarget = u.PinnedTarget,
+            CandidateUids = u.TargetActive && !string.Equals(u.PinnedTarget, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal)
+                ? new[] { u.PinnedTarget }
+                : Array.Empty<string>(),
+        });
+    }
+
+    private static string ResolveSlotTitle(Dictionary<string, WorkshopModEntry> map, bool isLocal, string uid, string localRoot)
+        => isLocal ? localRoot : TitleOfUid(map, uid);
+
+    private static string ResolvePinTargetTitle(Dictionary<string, WorkshopModEntry> map, string target, string localRoot)
+        => string.Equals(target, WorkshopConflictEntry.LocalPinTarget, StringComparison.Ordinal) ? localRoot : TitleOfUid(map, target);
 
     private void RebuildDevTab()
     {

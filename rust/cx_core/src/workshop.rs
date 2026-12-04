@@ -2052,6 +2052,28 @@ impl LinkedFolder {
 /// Color count supported for separator banners (`0..SEPARATOR_COLOR_COUNT`).
 pub const SEPARATOR_COLOR_COUNT: u8 = 6;
 
+/// Magic target UID used in [`ModProfile::file_pins`] when a local root folder
+/// (`override/` or `development/`) is pinned as the winner for a conflicting file.
+pub const LOCAL_PIN_TARGET: &str = "local";
+
+/// Key identifying one per-file conflict winner override in [`ModProfile::file_pins`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FilePinKey {
+    pub tier: ModTier,
+    pub bucket: AliasBucket,
+    pub filename: String,
+}
+
+/// Persisted pin whose file is currently not part of an active conflict in `tier`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmatchedFilePin {
+    pub tier: ModTier,
+    pub bucket: AliasBucket,
+    pub filename: String,
+    pub pinned_target: String,
+    pub target_active: bool,
+}
+
 /// Visual section separator stored per profile and ordered alongside mods in `override_order` / `dev_order`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeparatorSpec {
@@ -2071,6 +2093,7 @@ pub struct ModProfile {
     pub dev_disabled: BTreeSet<String>,
     pub dev_master_off: bool,
     pub separators: BTreeMap<String, SeparatorSpec>,
+    pub file_pins: BTreeMap<FilePinKey, String>,
 }
 
 impl Default for ModProfile {
@@ -2083,6 +2106,7 @@ impl Default for ModProfile {
             dev_disabled: BTreeSet::new(),
             dev_master_off: false,
             separators: BTreeMap::new(),
+            file_pins: BTreeMap::new(),
         }
     }
 }
@@ -2214,6 +2238,51 @@ pub fn migrate_legacy_workshop_cfg(old: &WorkshopUserConfig) -> ModManagerConfig
     cfg.steam_descs = old.steam_descs.clone();
     cfg.steam_tags = old.steam_tags.clone();
     cfg
+}
+
+fn normalize_file_pin_target(raw: &str) -> String {
+    let t = raw.trim();
+    if t.eq_ignore_ascii_case(LOCAL_PIN_TARGET) {
+        String::from(LOCAL_PIN_TARGET)
+    } else {
+        t.to_string()
+    }
+}
+
+fn parse_file_pin_raw(raw: &str) -> Option<(FilePinKey, String)> {
+    let mut it = raw.splitn(4, '|');
+    let tier_r = it.next()?.trim();
+    let bucket_r = it.next()?.trim();
+    let file_r = it.next()?.trim();
+    let target_r = it.next()?.trim();
+    let bucket = AliasBucket::from_alias(bucket_r)?;
+    let filename = file_r.to_ascii_lowercase();
+    if filename.is_empty() || target_r.is_empty() {
+        return None;
+    }
+    let tier = if tier_r == "1" {
+        ModTier::Development
+    } else {
+        ModTier::Override
+    };
+    Some((
+        FilePinKey {
+            tier,
+            bucket,
+            filename,
+        },
+        normalize_file_pin_target(target_r),
+    ))
+}
+
+fn format_file_pin_raw(key: &FilePinKey, target: &str) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        key.tier as u8,
+        key.bucket.as_label(),
+        key.filename,
+        target
+    )
 }
 
 /// Parse `cx-mods.cfg` into [`ModManagerConfig`].
@@ -2350,6 +2419,11 @@ pub fn parse_mods_cfg(bytes: &[u8]) -> ModManagerConfig {
                             }
                         }
                     }
+                    "file_pin" => {
+                        if let Some((pin_key, target)) = parse_file_pin_raw(vt) {
+                            prof.file_pins.insert(pin_key, target);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -2437,6 +2511,10 @@ pub fn format_mods_cfg(cfg: &ModManagerConfig) -> Vec<u8> {
                 if clean.is_empty() { "Section" } else { clean }
             );
             out.push_str(&format!("separator = {}\n", escape_cfg_value(&raw)));
+        }
+        for (pin_key, target) in &p.file_pins {
+            let raw = format_file_pin_raw(pin_key, target);
+            out.push_str(&format!("file_pin = {}\n", escape_cfg_value(&raw)));
         }
     }
 
@@ -2584,6 +2662,15 @@ pub fn export_profile_code(cfg: &ModManagerConfig) -> String {
         out.push_str(";seps=");
         out.push_str(&seps.join(","));
     }
+    if !prof.file_pins.is_empty() {
+        let pins: Vec<String> = prof
+            .file_pins
+            .iter()
+            .map(|(k, target)| pct_encode_token(&format_file_pin_raw(k, target)))
+            .collect();
+        out.push_str(";pins=");
+        out.push_str(&pins.join(","));
+    }
     out
 }
 
@@ -2669,6 +2756,14 @@ pub fn import_profile_code(cfg: &mut ModManagerConfig, raw: &str) -> Result<Stri
                                 },
                             );
                         }
+                    }
+                }
+            }
+            "pins" => {
+                for tok in v.split(',').filter(|s| !s.is_empty()) {
+                    let dec = pct_decode_token(tok)?;
+                    if let Some((pin_key, target)) = parse_file_pin_raw(&dec) {
+                        prof.file_pins.insert(pin_key, target);
                     }
                 }
             }
@@ -2947,6 +3042,67 @@ pub fn set_dev_master_off(cfg: &mut ModManagerConfig, off: bool) -> bool {
     true
 }
 
+/// Pin a winning package UID (or [`LOCAL_PIN_TARGET`]) for `(tier, bucket, filename)` in the active profile.
+/// An empty `target_uid` clears the pin cleanly.
+pub fn set_file_pin(
+    cfg: &mut ModManagerConfig,
+    tier: ModTier,
+    bucket: AliasBucket,
+    filename: &str,
+    target_uid: &str,
+) -> bool {
+    let clean_file = filename.trim().to_ascii_lowercase();
+    if clean_file.is_empty() {
+        return false;
+    }
+    let clean_target = normalize_file_pin_target(target_uid);
+    if clean_target.is_empty() {
+        return clear_file_pin(cfg, tier, bucket, &clean_file);
+    }
+    let key = FilePinKey {
+        tier,
+        bucket,
+        filename: clean_file,
+    };
+    let prof = cfg.ensure_active_profile();
+    if prof.file_pins.get(&key).map(String::as_str) == Some(clean_target.as_str()) {
+        return false;
+    }
+    prof.file_pins.insert(key, clean_target);
+    true
+}
+
+/// Clear a per-file conflict winner pin for `(tier, bucket, filename)` in the active profile.
+pub fn clear_file_pin(
+    cfg: &mut ModManagerConfig,
+    tier: ModTier,
+    bucket: AliasBucket,
+    filename: &str,
+) -> bool {
+    let clean_file = filename.trim().to_ascii_lowercase();
+    if clean_file.is_empty() {
+        return false;
+    }
+    let key = FilePinKey {
+        tier,
+        bucket,
+        filename: clean_file,
+    };
+    cfg.ensure_active_profile().file_pins.remove(&key).is_some()
+}
+
+/// Clear all per-file pins in the active profile; returns `(changed, had_override_pins, had_dev_pins)`.
+pub fn clear_all_file_pins(cfg: &mut ModManagerConfig) -> (bool, bool, bool) {
+    let prof = cfg.ensure_active_profile();
+    if prof.file_pins.is_empty() {
+        return (false, false, false);
+    }
+    let had_ovr = prof.file_pins.keys().any(|k| k.tier == ModTier::Override);
+    let had_dev = prof.file_pins.keys().any(|k| k.tier == ModTier::Development);
+    prof.file_pins.clear();
+    (true, had_ovr, had_dev)
+}
+
 pub fn select_profile(cfg: &mut ModManagerConfig, name: &str) -> bool {
     let norm = normalize_profile_name(name);
     if !cfg.profiles.contains_key(&norm) || cfg.active_profile == norm {
@@ -3212,6 +3368,8 @@ pub struct ModSummary {
     pub size_bytes: u64,
     pub conflict_wins: u32,
     pub conflict_losses: u32,
+    pub pin_wins: u32,
+    pub pin_losses: u32,
     pub vanilla_shd_count: u32,
     pub uppercase_repaired: u32,
     pub nested_repaired: u32,
@@ -3230,8 +3388,14 @@ pub struct WorkshopConflict {
     pub winner_id: u64,
     pub winner_uid: String,
     pub winner_is_local: bool,
+    pub natural_winner_uid: String,
+    pub natural_winner_is_local: bool,
+    pub local_participates: bool,
+    pub pinned_target: String,
+    pub pin_stale: bool,
     pub shadowed_ids: Vec<u64>,
     pub shadowed_uids: Vec<String>,
+    pub candidate_uids: Vec<String>,
     pub is_2da: bool,
 }
 
@@ -3249,6 +3413,16 @@ pub struct WorkshopIndex {
     pub override_by_mod: BTreeMap<u64, BTreeMap<String, String>>,
     /// Per-mod list of mountable override entries (`stem.len() <= 16`).
     pub override_files_by_mod: BTreeMap<u64, Vec<ModOverrideFile>>,
+    /// Per-archive filename exclusion set (`uid_hash -> {"stem.ext", ...}`) for `AddKeyTable` filter callbacks.
+    pub archive_excluded_by_mod: BTreeMap<u64, BTreeSet<String>>,
+    /// Filenames excluded from stock `OVERRIDE:` (`12_000_000`) because a lower-priority Override mod is pinned.
+    pub excluded_local_override: BTreeSet<String>,
+    /// Filenames excluded from stock `DEVELOPMENT:` (`71_000_000`) because a lower-priority Dev mod is pinned.
+    pub excluded_local_dev: BTreeSet<String>,
+    /// Non-override bucket entries pinned explicitly to local root (`bucket -> {"stem.ext", ...}`).
+    pub bucket_local_pinned: BTreeMap<AliasBucket, BTreeSet<String>>,
+    /// Non-override bucket entries pinned explicitly to a mod over local root (`bucket -> {"stem.ext", ...}`).
+    pub bucket_mod_pinned_over_local: BTreeMap<AliasBucket, BTreeSet<String>>,
     /// Steam PublishedFileId -> `uid_hash` lookup for `CXWS_<steam_id>:` aliases.
     pub steam_id_to_hash: BTreeMap<u64, u64>,
     /// Archive lookup by `uid_hash` -> `(expected_restype, disk_path)` for `CXAR_<hash>` aliases.
@@ -3260,6 +3434,51 @@ pub struct WorkshopIndex {
 }
 
 impl WorkshopIndex {
+    #[inline]
+    pub fn has_any_keytable_exclusions(&self) -> bool {
+        !self.archive_excluded_by_mod.is_empty()
+            || !self.excluded_local_override.is_empty()
+            || !self.excluded_local_dev.is_empty()
+    }
+
+    #[inline]
+    pub fn is_archive_excluded(&self, mod_hash: u64) -> bool {
+        self.archive_excluded_by_mod
+            .get(&mod_hash)
+            .is_some_and(|s| !s.is_empty())
+    }
+
+    #[inline]
+    pub fn is_archive_file_excluded(&self, mod_hash: u64, lower_name: &str) -> bool {
+        self.archive_excluded_by_mod
+            .get(&mod_hash)
+            .is_some_and(|s| s.contains(lower_name))
+    }
+
+    #[inline]
+    pub fn is_local_override_excluded(&self, lower_name: &str) -> bool {
+        self.excluded_local_override.contains(lower_name)
+    }
+
+    #[inline]
+    pub fn is_local_dev_excluded(&self, lower_name: &str) -> bool {
+        self.excluded_local_dev.contains(lower_name)
+    }
+
+    #[inline]
+    pub fn is_bucket_local_pinned(&self, bucket: AliasBucket, lower_name: &str) -> bool {
+        self.bucket_local_pinned
+            .get(&bucket)
+            .is_some_and(|s| s.contains(lower_name))
+    }
+
+    #[inline]
+    pub fn is_bucket_mod_pinned_over_local(&self, bucket: AliasBucket, lower_name: &str) -> bool {
+        self.bucket_mod_pinned_over_local
+            .get(&bucket)
+            .is_some_and(|s| s.contains(lower_name))
+    }
+
     pub fn lookup_mod_override(&self, mod_hash: u64, stem_lower: &str, ext_lower: &str) -> Option<&str> {
         let map = self.override_by_mod.get(&mod_hash)?;
         let key = format!("{stem_lower}.{ext_lower}");
@@ -3334,11 +3553,14 @@ pub struct WorkshopPlan {
     pub dev_mount_order: Vec<u64>,
     pub mount_specs: BTreeMap<u64, MountSpec>,
     pub conflicts: Vec<WorkshopConflict>,
+    pub unmatched_pins: Vec<UnmatchedFilePin>,
     pub dep_issues: Vec<crate::mod_manifest::DepIssue>,
     pub index: WorkshopIndex,
     pub mounted_override_files: u32,
     pub mounted_dev_files: u32,
     pub two_da_conflicts: u32,
+    pub file_pin_count: u32,
+    pub stale_pin_count: u32,
     pub dev_master_off: bool,
 }
 
@@ -3407,6 +3629,28 @@ fn resolve_pkg_title(pkg: &ScannedPackage, cfg: &ModManagerConfig) -> (String, T
     }
 }
 
+fn exclude_override_entry_for_mod(
+    index: &mut WorkshopIndex,
+    mod_hash: u64,
+    is_archive: bool,
+    filename: &str,
+) {
+    if is_archive {
+        index
+            .archive_excluded_by_mod
+            .entry(mod_hash)
+            .or_default()
+            .insert(filename.to_string());
+        return;
+    }
+    if let Some(map) = index.override_by_mod.get_mut(&mod_hash) {
+        map.remove(filename);
+    }
+    if let Some(list) = index.override_files_by_mod.get_mut(&mod_hash) {
+        list.retain(|f| f.lower_name != filename);
+    }
+}
+
 /// Process one tier (`Override` or `Development`) uniformly into `plan`.
 #[allow(clippy::too_many_arguments)]
 fn plan_one_tier(
@@ -3463,6 +3707,10 @@ fn plan_one_tier(
     });
 
     let mut contributors: BTreeMap<(AliasBucket, String), Vec<(u64, String)>> = BTreeMap::new();
+    let mut bucket_disk_paths: BTreeMap<(AliasBucket, String, u64), String> = BTreeMap::new();
+    let mut active_mod_uids: BTreeSet<String> = BTreeSet::new();
+    let mut archive_hashes: BTreeSet<u64> = BTreeSet::new();
+    let mut matched_pin_keys: BTreeSet<(AliasBucket, String)> = BTreeSet::new();
     let mut mod_idx_by_hash: BTreeMap<u64, usize> = BTreeMap::new();
     let mut tier_active_deps: Vec<crate::mod_manifest::DepNode> = Vec::new();
     let mut tier_mount_candidates: Vec<&ScannedPackage> = Vec::new();
@@ -3512,6 +3760,8 @@ fn plan_one_tier(
                     size_bytes: 0,
                     conflict_wins: 0,
                     conflict_losses: 0,
+                    pin_wins: 0,
+                    pin_losses: 0,
                     vanilla_shd_count: 0,
                     uppercase_repaired: 0,
                     nested_repaired: 0,
@@ -3709,11 +3959,16 @@ fn plan_one_tier(
         }
 
         if mounted {
+            active_mod_uids.insert(m.uid.clone());
+            if m.is_archive {
+                archive_hashes.insert(m.uid_hash);
+            }
             for ((bucket, lower_name), (rel_depth, disk_path, lower_ext)) in mod_seen_bucket {
                 contributors
                     .entry((bucket, lower_name.clone()))
                     .or_default()
                     .push((m.uid_hash, m.uid.clone()));
+                bucket_disk_paths.insert((bucket, lower_name.clone(), m.uid_hash), disk_path.clone());
                 let bucket_map = plan.index.bucket_entries.entry(bucket).or_default();
                 let replace = !bucket_map.contains_key(&lower_name) || tier == ModTier::Development;
                 if replace {
@@ -3798,6 +4053,8 @@ fn plan_one_tier(
             size_bytes,
             conflict_wins: 0,
             conflict_losses: 0,
+            pin_wins: 0,
+            pin_losses: 0,
             vanilla_shd_count,
             uppercase_repaired,
             nested_repaired,
@@ -3809,30 +4066,108 @@ fn plan_one_tier(
         });
     }
 
-    // Intra-tier conflict detection + local root comparison + 2DA tracking.
+    // Intra-tier conflict detection + per-file pin overrides + local root comparison + 2DA tracking.
     for ((bucket, filename), list) in contributors {
         let local_has = bucket == AliasBucket::Override && local_tier_files.contains(&filename);
         if list.len() < 2 && !local_has {
             continue;
         }
-        let (winner_id, winner_uid, winner_is_local, shadowed) = if local_has {
-            match priority_mode {
-                PriorityMode::BelowOverride => (0, String::new(), true, list.clone()),
-                PriorityMode::AboveOverride => (
-                    list[0].0,
-                    list[0].1.clone(),
-                    false,
-                    list[1..].to_vec(),
-                ),
-            }
-        } else {
-            (
-                list[0].0,
-                list[0].1.clone(),
-                false,
-                list[1..].to_vec(),
-            )
+        let (nat_id, nat_uid, nat_is_local, nat_shadowed) =
+            if local_has && priority_mode == PriorityMode::BelowOverride {
+                (0u64, String::new(), true, list.clone())
+            } else {
+                (list[0].0, list[0].1.clone(), false, list[1..].to_vec())
+            };
+        let candidate_uids: Vec<String> = list.iter().map(|(_, u)| u.clone()).collect();
+
+        let pin_key = FilePinKey {
+            tier,
+            bucket,
+            filename: filename.clone(),
         };
+        let mut pinned_target = String::new();
+        let mut pin_stale = false;
+        let (winner_id, winner_uid, winner_is_local, shadowed) =
+            if let Some(target) = prof.file_pins.get(&pin_key) {
+                matched_pin_keys.insert((bucket, filename.clone()));
+                pinned_target = target.clone();
+                if target == LOCAL_PIN_TARGET {
+                    if local_has {
+                        if bucket == AliasBucket::Override {
+                            for (h, _) in &list {
+                                exclude_override_entry_for_mod(
+                                    &mut plan.index,
+                                    *h,
+                                    archive_hashes.contains(h),
+                                    &filename,
+                                );
+                            }
+                        } else {
+                            if let Some(map) = plan.index.bucket_entries.get_mut(&bucket) {
+                                map.remove(&filename);
+                            }
+                            plan.index
+                                .bucket_local_pinned
+                                .entry(bucket)
+                                .or_default()
+                                .insert(filename.clone());
+                        }
+                        (0u64, String::new(), true, list.clone())
+                    } else {
+                        pin_stale = true;
+                        (nat_id, nat_uid.clone(), nat_is_local, nat_shadowed)
+                    }
+                } else if let Some(pos) = list.iter().position(|(_, u)| u == target) {
+                    let (win_h, ref win_u) = list[pos];
+                    if bucket == AliasBucket::Override {
+                        for (h, _) in &list[..pos] {
+                            exclude_override_entry_for_mod(
+                                &mut plan.index,
+                                *h,
+                                archive_hashes.contains(h),
+                                &filename,
+                            );
+                        }
+                        if local_has && priority_mode == PriorityMode::BelowOverride {
+                            match tier {
+                                ModTier::Override => {
+                                    plan.index.excluded_local_override.insert(filename.clone());
+                                }
+                                ModTier::Development => {
+                                    plan.index.excluded_local_dev.insert(filename.clone());
+                                }
+                            }
+                        }
+                    } else {
+                        if let Some(disk_path) =
+                            bucket_disk_paths.get(&(bucket, filename.clone(), win_h))
+                        {
+                            plan.index
+                                .bucket_entries
+                                .entry(bucket)
+                                .or_default()
+                                .insert(filename.clone(), (win_h, disk_path.clone()));
+                        }
+                        plan.index
+                            .bucket_mod_pinned_over_local
+                            .entry(bucket)
+                            .or_default()
+                            .insert(filename.clone());
+                    }
+                    let sh: Vec<(u64, String)> = list
+                        .iter()
+                        .enumerate()
+                        .filter(|&(idx, _)| idx != pos)
+                        .map(|(_, pair)| pair.clone())
+                        .collect();
+                    (win_h, win_u.clone(), false, sh)
+                } else {
+                    pin_stale = true;
+                    (nat_id, nat_uid.clone(), nat_is_local, nat_shadowed)
+                }
+            } else {
+                (nat_id, nat_uid.clone(), nat_is_local, nat_shadowed)
+            };
 
         let is_2da = filename.ends_with(".2da");
         if is_2da {
@@ -3849,6 +4184,23 @@ fn plan_one_tier(
                     plan.mods[wi].two_da_conflict_count.saturating_add(1);
             }
         }
+        if !pinned_target.is_empty() && !pin_stale {
+            if !winner_is_local
+                && let Some(&wi) = mod_idx_by_hash.get(&winner_id)
+            {
+                plan.mods[wi].pin_wins = plan.mods[wi].pin_wins.saturating_add(1);
+            }
+            if (nat_is_local != winner_is_local || nat_uid != winner_uid)
+                && !nat_is_local
+                && let Some(&nat_idx) = mod_idx_by_hash.get(&nat_id)
+            {
+                plan.mods[nat_idx].pin_losses = plan.mods[nat_idx].pin_losses.saturating_add(1);
+            }
+        }
+        if pin_stale {
+            plan.stale_pin_count = plan.stale_pin_count.saturating_add(1);
+        }
+
         let mut shadowed_ids = Vec::with_capacity(shadowed.len());
         let mut shadowed_uids = Vec::with_capacity(shadowed.len());
         for (sid, suid) in shadowed {
@@ -3870,9 +4222,39 @@ fn plan_one_tier(
             winner_id,
             winner_uid,
             winner_is_local,
+            natural_winner_uid: nat_uid,
+            natural_winner_is_local: nat_is_local,
+            local_participates: local_has,
+            pinned_target,
+            pin_stale,
             shadowed_ids,
             shadowed_uids,
+            candidate_uids,
             is_2da,
+        });
+    }
+
+    // Track profile pins whose files are not currently part of an overlap in this tier.
+    for (pin_key, target) in &prof.file_pins {
+        if pin_key.tier != tier
+            || matched_pin_keys.contains(&(pin_key.bucket, pin_key.filename.clone()))
+        {
+            continue;
+        }
+        let target_active = if target == LOCAL_PIN_TARGET {
+            pin_key.bucket == AliasBucket::Override && local_tier_files.contains(&pin_key.filename)
+        } else {
+            active_mod_uids.contains(target)
+        };
+        if !target_active {
+            plan.stale_pin_count = plan.stale_pin_count.saturating_add(1);
+        }
+        plan.unmatched_pins.push(UnmatchedFilePin {
+            tier,
+            bucket: pin_key.bucket,
+            filename: pin_key.filename.clone(),
+            pinned_target: target.clone(),
+            target_active,
         });
     }
 
@@ -3966,6 +4348,7 @@ pub fn build_mods_plan(
     }
 
     let mut plan = WorkshopPlan {
+        file_pin_count: prof.file_pins.len() as u32,
         dev_master_off: prof.dev_master_off,
         ..Default::default()
     };
@@ -4967,5 +5350,222 @@ mod tests {
         assert!(!is_misplaced_root_nwn_file("thumb.jpg"));
         assert!(!is_misplaced_root_nwn_file("splash.bmp"));
         assert!(is_misplaced_root_nwn_file("nui_windowh.tga"));
+    }
+
+    fn make_test_pkg(
+        uid: &str,
+        tier: ModTier,
+        source_kind: ModSourceKind,
+        is_archive: bool,
+        files: Vec<(&str, &str, AliasBucket)>,
+    ) -> ScannedPackage {
+        let mut sfiles = Vec::with_capacity(files.len());
+        for (stem, ext, bucket) in files {
+            let path = if is_archive {
+                format!("/{tier_lbl}/{uid}.hak", tier_lbl = tier.as_label())
+            } else {
+                format!("/{uid}/{}/{stem}.{ext}", bucket.as_label())
+            };
+            sfiles.push(ScannedFile {
+                bucket,
+                rel_depth: 0,
+                stem_lower: String::from(stem),
+                ext_lower: String::from(ext),
+                exact_disk_path: path,
+                had_uppercase: false,
+                had_nested_subdir: false,
+                size_bytes: 128,
+            });
+        }
+        ScannedPackage {
+            uid: String::from(uid),
+            uid_hash: mod_uid_hash(uid),
+            steam_id: 0,
+            tier,
+            source_kind,
+            is_archive,
+            archive_restype: if is_archive { 2061 } else { 0 },
+            archive_size_bytes: if is_archive { 512 } else { 0 },
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: format!("/pkg/{uid}"),
+            acf_present_for_root: false,
+            acf_installed: None,
+            acf_time_updated: 0,
+            hint_title: String::from(uid),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: sfiles,
+            misplaced_root_files: 0,
+        }
+    }
+
+    #[test]
+    fn file_pins_roundtrip_cfg_and_profile_code_and_resolve_plans() {
+        let mut cfg = ModManagerConfig::default();
+        let uid_a = "ovr:mod_a";
+        let uid_b = "ovr:mod_b";
+        let uid_c = "ovr:mod_c.hak";
+        let uid_dev = "dev:wip_pack";
+        cfg.ensure_active_profile().override_order =
+            vec![String::from(uid_a), String::from(uid_b), String::from(uid_c)];
+
+        // Mutation & persistence roundtrip (Override + Dev, mod target + "local").
+        assert!(set_file_pin(&mut cfg, ModTier::Override, AliasBucket::Override, "Shared.TGA", uid_b));
+        assert!(!set_file_pin(&mut cfg, ModTier::Override, AliasBucket::Override, "shared.tga", uid_b));
+        assert!(set_file_pin(&mut cfg, ModTier::Override, AliasBucket::Portraits, "hero_l.tga", uid_b));
+        assert!(set_file_pin(&mut cfg, ModTier::Development, AliasBucket::Override, "dev_tex.dds", LOCAL_PIN_TARGET));
+
+        let raw = format_mods_cfg(&cfg);
+        let reparsed = parse_mods_cfg(&raw);
+        assert_eq!(reparsed.active_profile_ref().unwrap().file_pins.len(), 3);
+
+        let code = export_profile_code(&cfg);
+        assert!(code.contains(";pins="));
+        let mut imp_cfg = ModManagerConfig::default();
+        let _ = import_profile_code(&mut imp_cfg, &code).expect("import pins");
+        assert_eq!(
+            imp_cfg.active_profile_ref().unwrap().file_pins,
+            cfg.active_profile_ref().unwrap().file_pins
+        );
+
+        // Folder + archive pin resolution: mod_b beats higher-priority mod_a, archive mod_c also checked.
+        let pkgs = vec![
+            make_test_pkg(
+                uid_a,
+                ModTier::Override,
+                ModSourceKind::LocalOverrideFolder,
+                false,
+                vec![
+                    ("shared", "tga", AliasBucket::Override),
+                    ("hero_l", "tga", AliasBucket::Portraits),
+                    ("local_contested", "2da", AliasBucket::Override),
+                    ("arch_contested", "mdl", AliasBucket::Override),
+                ],
+            ),
+            make_test_pkg(
+                uid_b,
+                ModTier::Override,
+                ModSourceKind::LocalOverrideFolder,
+                false,
+                vec![
+                    ("shared", "tga", AliasBucket::Override),
+                    ("hero_l", "tga", AliasBucket::Portraits),
+                    ("arch_contested", "mdl", AliasBucket::Override),
+                ],
+            ),
+            make_test_pkg(
+                uid_c,
+                ModTier::Override,
+                ModSourceKind::LocalModsArchive,
+                true,
+                vec![("arch_contested", "mdl", AliasBucket::Override)],
+            ),
+            make_test_pkg(
+                uid_dev,
+                ModTier::Development,
+                ModSourceKind::DevFolder,
+                false,
+                vec![("dev_tex", "dds", AliasBucket::Override)],
+            ),
+        ];
+
+        // Also pin arch_contested.mdl (Archive C vs Mod B, put Archive C ABOVE Mod B first via pin):
+        // Reverse: let's pin arch_contested.mdl to Mod B? Notice order is [mod_a, mod_b, mod_c.hak] so mod_b beats mod_c naturally;
+        // pin arch_contested.mdl to mod_c.hak to verify higher-priority mod_b is NOT excluded on archive when mod_c is below, wait:
+        // mod_b IS folder above mod_c, so mod_b gets excluded and mod_c wins! And let's test an archive above another mod too.
+        let _ = set_file_pin(&mut cfg, ModTier::Override, AliasBucket::Override, "arch_contested.mdl", uid_c);
+        let _ = set_file_pin(&mut cfg, ModTier::Override, AliasBucket::Override, "local_contested.2da", uid_a);
+
+        let mut local_ovr = BTreeSet::new();
+        local_ovr.insert(String::from("local_contested.2da"));
+        let mut local_dev = BTreeSet::new();
+        local_dev.insert(String::from("dev_tex.dds"));
+
+        // Mode BelowOverride: local override/ normally beats mod_a on local_contested.2da,
+        // and local development/ normally beats wip_pack on dev_tex.dds.
+        // Pinning local_contested.2da -> mod_a excludes local_override; pinning dev_tex.dds -> "local" excludes dev mod!
+        let plan = build_mods_plan(
+            &pkgs,
+            &cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::AboveOverride,
+            &local_ovr,
+            &local_dev,
+        );
+
+        let c_shared = plan.conflicts.iter().find(|c| c.filename == "shared.tga").unwrap();
+        assert_eq!(c_shared.natural_winner_uid, uid_a);
+        assert_eq!(c_shared.winner_uid, uid_b);
+        assert_eq!(c_shared.pinned_target, uid_b);
+        assert!(!c_shared.pin_stale);
+        assert_eq!(c_shared.candidate_uids, vec![uid_a, uid_b]);
+        assert!(plan.index.lookup_mod_override(mod_uid_hash(uid_a), "shared", "tga").is_none());
+        assert!(plan.index.lookup_mod_override(mod_uid_hash(uid_b), "shared", "tga").is_some());
+
+        let c_port = plan.conflicts.iter().find(|c| c.filename == "hero_l.tga").unwrap();
+        assert_eq!(c_port.winner_uid, uid_b);
+        assert_eq!(
+            plan.index.lookup_bucket(AliasBucket::Portraits, "hero_l", "tga"),
+            Some("/ovr:mod_b/portraits/hero_l.tga")
+        );
+        assert!(plan.index.is_bucket_mod_pinned_over_local(AliasBucket::Portraits, "hero_l.tga"));
+
+        let c_local_mod = plan.conflicts.iter().find(|c| c.filename == "local_contested.2da").unwrap();
+        assert!(c_local_mod.natural_winner_is_local);
+        assert_eq!(c_local_mod.winner_uid, uid_a);
+        assert!(!c_local_mod.winner_is_local);
+        assert!(plan.index.is_local_override_excluded("local_contested.2da"));
+
+        let c_dev_local = plan.conflicts.iter().find(|c| c.filename == "dev_tex.dds").unwrap();
+        assert!(c_dev_local.winner_is_local);
+        assert_eq!(c_dev_local.pinned_target, LOCAL_PIN_TARGET);
+        assert!(plan.index.lookup_mod_override(mod_uid_hash(uid_dev), "dev_tex", "dds").is_none());
+
+        let ma = plan.mods.iter().find(|m| m.uid == uid_a).unwrap();
+        let mb = plan.mods.iter().find(|m| m.uid == uid_b).unwrap();
+        assert_eq!(mb.pin_wins, 2); // shared.tga + hero_l.tga
+        assert_eq!(ma.pin_losses, 3); // lost shared.tga + hero_l.tga + arch_contested.mdl vs load order
+
+        // Test archive exclusion (`archive_excluded_by_mod`) by placing archive first in order and pinning mod_b.
+        cfg.ensure_active_profile().override_order = vec![String::from(uid_c), String::from(uid_b), String::from(uid_a)];
+        assert!(set_file_pin(&mut cfg, ModTier::Override, AliasBucket::Override, "arch_contested.mdl", uid_b));
+        // Also flip Override priority to AboveOverride and pin local_contested.2da to "local".
+        assert!(set_file_pin(&mut cfg, ModTier::Override, AliasBucket::Override, "local_contested.2da", LOCAL_PIN_TARGET));
+        let plan_arch = build_mods_plan(
+            &pkgs,
+            &cfg,
+            PriorityMode::AboveOverride,
+            PriorityMode::BelowOverride,
+            &local_ovr,
+            &local_dev,
+        );
+        assert!(plan_arch.index.is_archive_excluded(mod_uid_hash(uid_c)));
+        assert!(plan_arch.index.is_archive_file_excluded(mod_uid_hash(uid_c), "arch_contested.mdl"));
+        let c_loc_win = plan_arch.conflicts.iter().find(|c| c.filename == "local_contested.2da").unwrap();
+        assert!(c_loc_win.winner_is_local);
+        assert!(plan_arch.index.lookup_mod_override(mod_uid_hash(uid_a), "local_contested", "2da").is_none());
+
+        // Disabling pinned winner mod_b marks pins referencing mod_b stale & falls back cleanly.
+        assert!(toggle_mod_uid(&mut cfg, ModTier::Override, uid_b, false));
+        let plan_stale = build_mods_plan(
+            &pkgs,
+            &cfg,
+            PriorityMode::AboveOverride,
+            PriorityMode::BelowOverride,
+            &local_ovr,
+            &local_dev,
+        );
+        let c_arch_stale = plan_stale.conflicts.iter().find(|c| c.filename == "arch_contested.mdl").unwrap();
+        assert!(c_arch_stale.pin_stale);
+        assert_eq!(c_arch_stale.winner_uid, uid_c);
+        assert!(plan_stale.stale_pin_count >= 1);
+        assert!(plan_stale.unmatched_pins.iter().any(|u| u.filename == "shared.tga" && !u.target_active));
+
+        assert!(clear_file_pin(&mut cfg, ModTier::Override, AliasBucket::Override, "shared.tga"));
+        let (cleared_any, had_ovr, had_dev) = clear_all_file_pins(&mut cfg);
+        assert!(cleared_any && had_ovr && had_dev);
+        assert!(cfg.active_profile_ref().unwrap().file_pins.is_empty());
     }
 }
