@@ -322,16 +322,50 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj) || string.IsNullOrEmpty(name)) return -1;
         int i = obj.Index;
         ModelDef? model = SceneDb.ObjModel[i];
+        return model == null ? -1 : PartForModelNode(i, model, model.Find(name));
+    }
+
+    /// <summary>Zero-allocation <c>byte*</c> twin of <see cref="PartByName(DbId, string?)"/> over at most
+    /// <paramref name="maxLen"/> bytes, stopping at the first NUL byte.</summary>
+    public static int PartByName(DbId obj, byte* name, int maxLen)
+    {
+        if (!SceneDb.Objects.Valid(obj) || name == null || maxLen <= 0) return -1;
+        int len = 0;
+        while (len < maxLen && name[len] != 0) len++;
+        if (len == 0) return -1;
+        int i = obj.Index;
+        ModelDef? model = SceneDb.ObjModel[i];
         if (model == null) return -1;
-        int node = model.Find(name);
+        NodeDef[] nodes = model.Nodes;
+        for (int k = 0; k < nodes.Length; k++)
+            if (AsciiEqBytes(name, len, nodes[k].Name)) return PartForModelNode(i, model, k);
+        return -1;
+    }
+
+    private static int PartForModelNode(int objIdx, ModelDef model, int node)
+    {
         if (node < 0) return -1;
-        int first = SceneDb.ObjPartFirst[i], n = SceneDb.ObjPartCount[i];
+        int first = SceneDb.ObjPartFirst[objIdx], n = SceneDb.ObjPartCount[objIdx];
         for (int k = 0; k < n; k++)
         {
             int p = first + k;
             if (SceneDb.PartNode[p] == node && ReferenceEquals(SceneDb.PartModel[p], model)) return p;
         }
         return -1;
+    }
+
+    private static bool AsciiEqBytes(byte* a, int len, string b)
+    {
+        if (b.Length != len) return false;
+        for (int i = 0; i < len; i++)
+        {
+            byte x = a[i];
+            if (x >= 'A' && x <= 'Z') x += 32;
+            char y = b[i];
+            if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+            if (x != y) return false;
+        }
+        return true;
     }
 
     /// <summary>The transform step's period numbers: how many objects and parts a frame actually recomposed.

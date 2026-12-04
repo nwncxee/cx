@@ -374,6 +374,19 @@ public static unsafe partial class DbAnim
         LookAtEnd(obj);
         for (int k = 0; k < 10; k++) LookAtStep(obj, 0.05f);
         check.Expect(!_lookAt[obj.Index].Active, "an ended look fades out and lets go");
+
+        fixed (byte* leaf = "leaf\0"u8)
+        {
+            BeginLookAt(obj, obj, leaf, 5, leaf, 5, 60f, 30f, 0.25f, 1e9f);
+            bool measured = LookAtMeasure(obj, Vector3.UnitX, out float wy, out float wp);
+            check.Expect(measured && MathF.Abs(wy + 90f) < 0.1f && MathF.Abs(wp) < 0.1f,
+                $"byte* BeginLookAt trims NUL and LookAtMeasure answers east yaw -90 (got {wy:F1})");
+            LookAtAim(obj, -45f, 0f);
+            LookAtStep(obj, 0.25f);
+            check.Expect(Yaw() < -20f, $"byte* LookAtAim steers head toward -45 yaw (got {Yaw():F1})");
+            LookAtClear(obj.Index);
+        }
+
         Drop(target);
         Drop(obj);
         SceneDb.Scenes.Free(scene);
