@@ -48,6 +48,18 @@ internal static partial class AirScene
 
     private const float RibbonMinWind = 0.20f, RibbonSegSpacing = 0.28f, RibbonLookAhead = 1.4f, RibbonWallStep = 1.0f;
     private const uint RibbonSalt = 0xD1B54A35u; // not-an-offset: a hash salt
+    private static readonly float[] RibbonWidthWeight = MakeRibbonWidthWeights();
+
+    private static float[] MakeRibbonWidthWeights()
+    {
+        var w = new float[RibbonSegs];
+        for (int k = 0; k < RibbonSegs; k++)
+        {
+            float t = (float)k / (RibbonSegs - 1);
+            w[k] = 0.20f + 0.80f * MathF.Pow(MathF.Max(0f, MathF.Sin(t * MathF.PI)), 0.75f);
+        }
+        return w;
+    }
 
     /// <summary>Whether hero wind ribbons draw outdoors this frame.</summary>
     internal static bool HasRibbons => _s.Laid && On(_s) && !_s.Indoors && !Air.Still && _s.Ribbons.Any;
@@ -121,7 +133,20 @@ internal static partial class AirScene
             }
         }
 
+        if (alive == 0)
+        {
+            rb.Any = false;
+            return;
+        }
         AirFront f = s.Front;
+        AirWindWave ww = s.Wave;
+        float waveAmp = ww.Amp;
+        bool waveOn = waveAmp > 0f;
+        Vector2 waveStep = ww.Dir * WaveFreq;
+        float wavePhase = ww.Phase;
+        Vector2 baseDesiredXY = wind * 1.25f + dir * 1.1f + (f.Live ? f.Dir * (f.Strength * 2.1f) : Vector2.Zero);
+        float phaseSpeed = 2.6f + 0.8f * s.Speed;
+        float velBlend = Math.Min(1f, dt * 4.2f);
         bool any = false;
         for (int r = 0; r < MaxRibbons; r++)
         {
@@ -138,11 +163,12 @@ internal static partial class AirScene
                 continue;
             }
 
-            float surge = WaveSurgeAt(new Vector2(head.X, head.Y));
-            float phase = age * (2.6f + 0.8f * s.Speed) + rb.Seed[r] * MathF.Tau;
+            float surge = waveOn ? WaveSurgeAt(waveAmp, waveStep, wavePhase, head.X, head.Y) : 0f;
+            float phase = age * phaseSpeed + rb.Seed[r] * MathF.Tau;
+            (float sinPhase, float cosPhase) = MathF.SinCos(phase);
             float curlGain = (0.55f + 0.95f * surge) * rb.CurlSign[r];
-            Vector2 swirl = lat * (MathF.Sin(phase) * 1.15f * curlGain) - dir * (0.30f * MathF.Max(0f, MathF.Cos(phase)) * surge);
-            Vector2 desiredXY = wind * 1.25f + dir * (1.1f + 1.35f * surge) + swirl + (f.Live ? f.Dir * (f.Strength * 2.1f) : Vector2.Zero);
+            Vector2 swirl = lat * (sinPhase * 1.15f * curlGain) - dir * (0.30f * MathF.Max(0f, cosPhase) * surge);
+            Vector2 desiredXY = baseDesiredXY + dir * (1.35f * surge) + swirl;
 
             float speedXY = desiredXY.Length();
             Vector2 heading = speedXY > 1e-4f ? desiredXY / speedXY : dir;
@@ -164,7 +190,7 @@ internal static partial class AirScene
             float targetZ = curFloor + rb.Hover[r] + 0.30f * MathF.Sin(phase * 0.85f) + 0.25f * surge;
             float targetVz = (targetZ - head.Z) * 3.0f + zDeflect;
             Vector3 desiredVel = new(desiredXY, targetVz);
-            rb.HeadVel[r] += (desiredVel - rb.HeadVel[r]) * Math.Min(1f, dt * 4.2f);
+            rb.HeadVel[r] += (desiredVel - rb.HeadVel[r]) * velBlend;
             Vector3 step = rb.HeadVel[r] * dt;
             head += step;
 
@@ -272,9 +298,7 @@ internal static partial class AirScene
                 Vector3 tan = pNext - pPrev;
                 float tlen = tan.Length();
                 tan = tlen > 1e-4f ? tan / tlen : Vector3.Normalize(new Vector3(rb.HeadVel[r].X, rb.HeadVel[r].Y, 0.01f));
-                float t = (float)k / (RibbonSegs - 1);
-                float profile = MathF.Pow(MathF.Max(0f, MathF.Sin(t * MathF.PI)), 0.75f);
-                float hw = baseW * (0.20f + 0.80f * profile);
+                float hw = baseW * RibbonWidthWeight[k];
                 into[dstBase + k] = new AirRibbonSeg
                 {
                     PosWidth = new Vector4(pSmooth, hw),

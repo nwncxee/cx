@@ -82,7 +82,7 @@ public sealed unsafe partial class CasterPass
         bool any = _prevCount > 0 || _liveCount > 0 || CascadeCount > 0 || CubeCount > 0;
         _invalidate = true; _moverCount = 0; _ghostCount = 0;
         _prevCount = 0;
-        _liveCount = 0; _liveCreatures = 0; _liveGen = -1;
+        _liveCount = 0; _liveGen = -1;
         CascadeCount = 0; CubeCount = 0;   // the maps describe a world that just went away; stop the receiver sampling them
         if (any) _log?.Info($"CasterPass: caster set released ({why})");
     }

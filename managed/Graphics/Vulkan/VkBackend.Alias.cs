@@ -123,7 +123,6 @@ internal sealed unsafe partial class VkBackend
         }
         Vma.vmaSetAllocationName(_vma, a, "alias " + g.Name);
         cxrs_vk_alias_rehome_install(g.State, (ulong)a.Handle, size, req.alignment, bits);
-        MarkSetsStale();
         uint freshId = fresh?.AliasMemberId ?? 0u;
         for (int i = g.Members.Count - 1; i >= 0; i--)
         {
@@ -134,6 +133,7 @@ internal sealed unsafe partial class VkBackend
                 VkImage was = m.Image;
                 VkImageView view = m.View;
                 VkImageView[]? mips = m.MipViews, layers = m.LayerViews;
+                InvalidateImageViews(view, mips, layers);
                 LaterThanBindless(() => { FreeViews(view, mips, layers); _vkd.vkDestroyImage(was); });
                 m.MipViews = null; m.LayerViews = null; m.Image = default; m.View = default;
                 if (!MakeUnbound(m)) { Orphan(g, i, "could not be remade"); continue; }

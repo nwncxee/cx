@@ -28,6 +28,9 @@ internal enum ObjAnim : uint
     SkinDue = 1 << 6,
     /// <summary>A new object, tree or run has not been posed yet, so the view gate must not hold it at rest.</summary>
     PoseOwed = 1 << 7,
+    /// <summary>The intermediate pose-layer compose ran without <c>PlaceChildren</c>, so <c>FinishTail</c>
+    /// still owes one child placement pass.</summary>
+    ChildrenDue = 1 << 8,
 }
 
 /// <summary>The engine's <c>AnimRun+0xc</c> flag bits, as <c>Gob::PlayAnimation</c> @0x49a750 and
@@ -108,31 +111,28 @@ public static unsafe partial class DbAnim
     private const byte EnterOk = 0, EnterCycle = 1, EnterDeep = 2;
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_anim_pool_new(int maxObjects, int maxBlocks, int maxRuns);
-    [DllImport("cxrs")] private static extern int cxrs_anim_pool_block_of(IntPtr p, int obj);
-    [DllImport("cxrs")] private static extern byte cxrs_anim_pool_run_count(IntPtr p, int obj);
-    [DllImport("cxrs")] private static extern int cxrs_anim_pool_take_block(IntPtr p, int obj);
-    [DllImport("cxrs")] private static extern int cxrs_anim_pool_give_block(IntPtr p, int obj);
-    [DllImport("cxrs")] private static extern byte cxrs_anim_pool_insert(IntPtr p, int obj, int k, NativeInsertOutcome* o);
-    [DllImport("cxrs")] private static extern byte cxrs_anim_pool_remove(IntPtr p, int obj, int k, NativeRemoveOutcome* o);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_anim_pool_block_of(IntPtr p, int obj);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_anim_pool_give_block(IntPtr p, int obj);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_anim_pool_insert(IntPtr p, int obj, int k, NativeInsertOutcome* o);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_anim_pool_remove(IntPtr p, int obj, int k, NativeRemoveOutcome* o);
     [DllImport("cxrs")] private static extern IntPtr cxrs_attach_guard_new(int maxObjects, int maxDepth);
-    [DllImport("cxrs")] private static extern byte cxrs_attach_guard_enter(IntPtr g, int obj);
-    [DllImport("cxrs")] private static extern void cxrs_attach_guard_leave(IntPtr g, int obj);
-    [DllImport("cxrs")] private static extern byte cxrs_attach_guard_in_snap(IntPtr g, int obj);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_attach_guard_enter(IntPtr g, int obj);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_attach_guard_leave(IntPtr g, int obj);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_attach_guard_in_snap(IntPtr g, int obj);
     [DllImport("cxrs")] private static extern IntPtr cxrs_dirty_cursor_new(int maxObjects);
-    [DllImport("cxrs")] private static extern int cxrs_dirty_cursor_begin_obj(IntPtr c, int takes);
-    [DllImport("cxrs")] private static extern void cxrs_dirty_cursor_set_obj(IntPtr c, int upTo);
-    [DllImport("cxrs")] private static extern int cxrs_dirty_cursor_begin_part(IntPtr c, int takes);
-    [DllImport("cxrs")] private static extern void cxrs_dirty_cursor_set_part(IntPtr c, int upTo);
-    [DllImport("cxrs")] private static extern byte cxrs_dirty_cursor_part_is_newer(IntPtr c, int obj, long markAt);
-    [DllImport("cxrs")] private static extern void cxrs_dirty_cursor_set_part_clock(IntPtr c, int obj, long clock);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_dirty_cursor_begin_obj(IntPtr c, int takes);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_obj(IntPtr c, int upTo);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_dirty_cursor_begin_part(IntPtr c, int takes);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_part(IntPtr c, int upTo);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_dirty_cursor_part_is_newer(IntPtr c, int obj, long markAt);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_dirty_cursor_set_part_clock(IntPtr c, int obj, long clock);
 
     private readonly struct BlockView { public int this[int i] => cxrs_anim_pool_block_of(_animPool, i); }
-    private readonly struct RunCountView { public byte this[int i] => cxrs_anim_pool_run_count(_animPool, i); }
 
     /// <summary>Verus-verified animation run-block allocator and queue-length tracker.</summary>
     private static readonly IntPtr _animPool = cxrs_anim_pool_new(SceneDb.MaxObjects, MaxBlocks, MaxRuns);
     private static readonly BlockView _block = default;
-    private static readonly RunCountView _runN = default;
+    private static readonly byte[] _runN = new byte[SceneDb.MaxObjects];
     /// <summary>The frame this object was last animated and last composed, so a second visit in one frame is
     /// the engine's own double-step refusal and an on-demand compose is free.</summary>
     private static readonly int[] _animAt = new int[SceneDb.MaxObjects];
@@ -205,6 +205,82 @@ public static unsafe partial class DbAnim
     /// reaches <c>cx.log</c> from the first frame of the session.</summary>
     public static void Bind(ExtenderLog log) => _log = log;
 
+    /// <summary>Compact dense set of objects with active animation work (runs, behaviors, look-at, ramps,
+    /// dangly/skin, or pending wind/mist position flush), replacing the per-frame full-scene walk.</summary>
+    private sealed class ActiveObjState
+    {
+        public int[] Objects = new int[256];
+        public int Count;
+        public readonly int[] Pos = new int[SceneDb.MaxObjects];
+        public int DirtyTakes = -1, DirtyUpTo;
+    }
+
+    private sealed class SettleFoldState
+    {
+        public long Clock = -1, Composes = -1;
+    }
+
+    private static readonly ActiveObjState _active = new();
+    private static readonly SettleFoldState _foldStamp = new();
+
+    /// <summary>The named-bone layer's per-object tree generation, bumped when the object's part range rebuilds.</summary>
+    internal static int TreeGenOf(DbId obj) => SceneDb.Objects.Valid(obj) ? _named.TreeGen[obj.Index] : -1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ActiveAdd(int i)
+    {
+        ActiveObjState st = _active;
+        if ((uint)i >= SceneDb.MaxObjects || st.Pos[i] != 0) return;
+        if (st.Count >= st.Objects.Length)
+            Array.Resize(ref st.Objects, Math.Min(SceneDb.MaxObjects, st.Objects.Length * 2));
+        int idx = st.Count++;
+        st.Objects[idx] = i;
+        st.Pos[i] = idx + 1;
+    }
+
+    private static void ActiveRemove(int i)
+    {
+        ActiveObjState st = _active;
+        int p1 = (uint)i < SceneDb.MaxObjects ? st.Pos[i] : 0;
+        if (p1 != 0) ActiveRemoveAt(p1 - 1);
+    }
+
+    private static void ActiveRemoveAt(int idx)
+    {
+        ActiveObjState st = _active;
+        int i = st.Objects[idx];
+        int last = --st.Count;
+        if (idx != last)
+        {
+            int moved = st.Objects[last];
+            st.Objects[idx] = moved;
+            st.Pos[moved] = idx + 1;
+        }
+        st.Pos[i] = 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool NeedsActive(int i)
+        => !Idle(i)
+        || ((SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0 && SceneDb.ObjSeamPrevPos[i] != SceneDb.ObjWorld[i].Translation)
+        || ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && SceneDb.ObjMistPrev[i] != SceneDb.ObjWorld[i].Translation);
+
+    private static void ActivePollDirty()
+    {
+        DbTable objs = SceneDb.Objects;
+        ActiveObjState st = _active;
+        int takes = objs.DirtyTakes;
+        if (takes != st.DirtyTakes) { st.DirtyTakes = takes; st.DirtyUpTo = 0; }
+        int n = objs.DirtyCount;
+        for (int k = st.DirtyUpTo; k < n; k++)
+        {
+            int i = objs.DirtyIndex(k);
+            if (!objs.LiveAt(i)) continue;
+            if (NeedsActive(i)) ActiveAdd(i);
+        }
+        st.DirtyUpTo = n;
+    }
+
     /// <summary>Advance every animated object of <paramref name="scene"/> by <paramref name="dt"/> seconds
     /// (the CAurScene <c>Animate</c> slot), then compose the world matrices of what moved.</summary>
     public static void Animate(DbId scene, float dt)
@@ -216,41 +292,58 @@ public static unsafe partial class DbAnim
         // object at each one (24k part composes a frame for ~94 that stepped). A step marks Moved, which
         // Stale() honours under any generation. CX-188: nothing bumps it in a live frame any more -- Settle's
         // once-a-frame bump was the same mistake one level up (see DbXform._poseGen).
-        // Each frame re-walks its whole dirty list once; inside the frame the tail cursor makes a getter's
-        // compose O(what has changed since the last one).
-        _dirtyUpTo = 0;
+        // Only the world scene resets the dirty-tail cursor in Animate; GUI panel animates advance from the tail
+        // without re-walking the global dirty list 8x a frame (Settle resets the cursor at the frame boundary).
+        int si = scene.Index;
+        bool world = SceneDb.SceneIsWorld[si];
+        if (world) _dirtyUpTo = 0;
         _danglyDt = dt;
         _periodDt += dt; _periodCalls++;
-        int si = scene.Index;
-        if (SceneDb.SceneIsWorld[si]) _census.WorldAnimates++; else _census.PanelAnimates++;
-        DbList? members = SceneDb.SceneObjects[si];
+        if (world) _census.WorldAnimates++; else _census.PanelAnimates++;
+        ActivePollDirty();
         RateBegin(si);
-        // Scene::Animate @0x469810: BACKWARDS, re-reading the count every step, so a member that removes
-        // itself -- or anything above it -- during its own animate is neither skipped nor visited twice.
-        if (members != null)
-            for (int k = members.Count - 1; k >= 0; k--)
+        ActiveObjState active = _active;
+        for (int k = active.Count - 1; k >= 0; k--)
+        {
+            if (k >= active.Count) continue;
+            int i = active.Objects[k];
+            if (!SceneDb.Objects.LiveAt(i)) { ActiveRemoveAt(k); continue; }
+            if (SceneDb.ObjScene[i].Value != scene.Value) continue;
+            DbId obj = SceneDb.Objects.IdAt(i);
+            bool alive = StepObject(obj, dt, 0);
+            if (!alive || !SceneDb.Objects.Valid(obj) || !NeedsActive(i))
             {
-                if (k >= members.Count) continue;
-                StepObject(members[k], dt, 0);
+                if (k < active.Count && active.Objects[k] == i) ActiveRemoveAt(k);
+                else ActiveRemove(i);
             }
-        if (members != null && !SceneDb.SceneIsWorld[si]) StepLineModels(members);
+        }
+        if (!world)
+        {
+            DbList? members = SceneDb.SceneObjects[si];
+            if (members != null) StepLineModels(members);
+        }
         RateEnd();
         DanglyDrain();
         LodChoose(si);
         ComposePending();
         // After the world matrices and before anything consumes the dirty list: the hit test's bounds and its
-        // index are folded from the same change set (CONTRACTS, the hit stream). It does not consume the list
-        // -- which is exactly why it must not be called once per SCENE. Animate runs per scene and the dirty
-        // list is global, so a frame with fifteen panel scenes folded the same entries fifteen times: the
-        // ladder measured 409207 folds and 7134468 index refiles of which TWELVE had actually moved. The list
-        // only grows within a frame, so its length is the whole test.
-        long dirtyNow = SceneDb.Objects.DirtyMark;
-        if (dirtyNow != _foldedAt)
+        // index are folded from the same change set (CONTRACTS, the hit stream). Non-world GUI panel scenes
+        // defer their dirty-object fold to Settle() (or on-demand HitFeed.Sync() on hit checks) so 1 moving UI
+        // element does not re-walk the world's dirty entries 7x per frame.
+        if (world)
         {
-            _foldedAt = dirtyNow;
-            long tHit = FrameZones.Now;
-            HitFeed.Fold();
-            FrameZones.Add(FrameZones.Zone.HitFoldAi, tHit);
+            DbTable objs = SceneDb.Objects;
+            long dirtyNow = objs.DirtyMark, clockNow = objs.MarkClock, composes = _composeIdle.TotalComposes;
+            if (dirtyNow != _foldedAt || clockNow != _foldStamp.Clock || composes != _foldStamp.Composes)
+            {
+                _foldedAt = dirtyNow;
+                _foldStamp.Clock = clockNow;
+                _foldStamp.Composes = composes;
+                long tHit = FrameZones.Now;
+                HitFeed.Fold();
+                FrameZones.Add(FrameZones.Zone.HitFoldAi, tHit);
+            }
+            else _foldSkipped++;
         }
         else _foldSkipped++;
         // Net of the fold, which has its own bracket in the same (Ai) zone: counting it in both would make the
@@ -265,20 +358,26 @@ public static unsafe partial class DbAnim
     {
         long t = FrameZones.Now, hit0 = FrameZones.Ticks(FrameZones.Zone.HitFold);
         // The WHOLE list, as Animate walks it: an object already on it, behind the cursor, that moved again is
-        // not re-appended, so a tail walk would miss it. The compose stamp and staleness test keep this cheap.
-        // CX-188: and NO _poseGen bump. The walk is a compare per entry; a bump made it a COMPOSE per entry,
-        // which is 977 objects / 10,6k parts a frame recomposed for the ~94 that moved. See DbXform._poseGen.
-        _dirtyUpTo = 0;
-        _partDirtyUpTo = 0;
-        ComposePending();
-        _foldedAt = SceneDb.Objects.DirtyMark;
-        // CX-188: an ORDINARY fold. It used to be Fold(full: true) because a re-mark that added no bit and
-        // drove no compose (a text box set twice) got past the fold's stamp -- and paying 798 HitBounds
-        // refreshes a frame to catch it was the wrong trade. HitFeed compares the table's mark clock now,
-        // which sees that re-mark directly.
-        long tHit = FrameZones.Now;
-        HitFeed.Fold();
-        FrameZones.Add(FrameZones.Zone.HitFold, tHit);
+        // not re-appended, so a tail walk would miss it. Skip reset + re-walk when neither objects nor part
+        // pose/tree clocks moved since the last completed compose.
+        if (!ComposeIsSettled())
+        {
+            _dirtyUpTo = 0;
+            _partDirtyUpTo = 0;
+            ComposePending();
+        }
+        DbTable objs = SceneDb.Objects;
+        long objMark = objs.DirtyMark, objClock = objs.MarkClock, composes = _composeIdle.TotalComposes;
+        if (objMark != _foldedAt || objClock != _foldStamp.Clock || composes != _foldStamp.Composes)
+        {
+            _foldedAt = objMark;
+            _foldStamp.Clock = objClock;
+            _foldStamp.Composes = composes;
+            long tHit = FrameZones.Now;
+            HitFeed.Fold();
+            FrameZones.Add(FrameZones.Zone.HitFold, tHit);
+        }
+        else _foldSkipped++;
         FrameZones.Add(FrameZones.Zone.Settle, t, FrameZones.Ticks(FrameZones.Zone.HitFold) - hit0);
     }
 
@@ -307,6 +406,7 @@ public static unsafe partial class DbAnim
         // is exactly "let this one object step again". Forcing its own stamp says that without giving every
         // OTHER object a second step this frame.
         _animAt[obj.Index] = 0;
+        _dangly.WindFrame = -1;
         // The game asked for this step, possibly from inside the walk, and the gate would swallow it.
         bool gate = _view.On;
         _view.On = false;
@@ -376,14 +476,10 @@ public static unsafe partial class DbAnim
         if (!LookAtStep(obj, dt)) return false;
         if (layer && SceneDb.Objects.Valid(obj))
         {
-            // The compose clears the moved bit Finish keys the final compose and the skin on. CX-188: the two
-            // are keyed SEPARATELY. A creature whose pose layer corrected nothing still needs the skin --
-            // its palette is read back out of the matrices this compose just wrote -- but it does NOT need
-            // those matrices composed a second time, and re-asserting Moved to reach the skin recomposed
-            // every creature's whole part tree twice a frame (ComposeIndex + SnapAttached, 5.4% of the game
-            // thread measured, of which half was this).
+            // The compose clears the moved bit Finish keys the final compose and the skin on. Skip
+            // PlaceChildren on this intermediate compose so FinishTail runs PlaceChildren once.
             bool moved = (_flags[i] & ObjAnim.Moved) != 0;
-            ComposeAs(ComposeCause.Stepped, i);
+            ComposeAsNoChildren(ComposeCause.Stepped, i);
             if (PoseAfter(obj, dt)) Moved(i);
             else if (moved) _flags[i] |= ObjAnim.SkinDue;
         }
@@ -466,6 +562,7 @@ public static unsafe partial class DbAnim
         _hasSkin[i] = skin;
         _view.HasLight[i] = light;
         _flags[i] |= ObjAnim.PoseOwed;
+        if (dangly || skin) ActiveAdd(i);
         // The new tree owes a stitch and a palette, and the step tail is the only thing that pays them: a
         // reduced-rate object must not wear the old tree's skin for three more frames.
         RateForget(i);
@@ -523,11 +620,20 @@ public static unsafe partial class DbAnim
     {
         int i = obj.Index;
         ObjAnim f = _flags[i];
-        if ((f & (ObjAnim.Moved | ObjAnim.SkinDue)) == 0) return;
+        if ((f & (ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.ChildrenDue)) == 0) return;
         // Only when the matrices are actually out of date: ObjAnim.SkinDue says they are current and only the
         // palette is owed (CX-188, the double compose).
         if ((f & ObjAnim.Moved) != 0) ComposeAs(ComposeCause.Stepped, i);
-        else _skinOnly++;
+        else
+        {
+            if ((f & ObjAnim.SkinDue) != 0) _skinOnly++;
+            if ((f & ObjAnim.ChildrenDue) != 0)
+            {
+                _flags[i] &= ~ObjAnim.ChildrenDue;
+                PlaceChildren(i);
+            }
+        }
+        if ((f & (ObjAnim.Moved | ObjAnim.SkinDue)) == 0) return;
         _flags[i] &= ~ObjAnim.SkinDue;
         // Before the palettes, because a stitch replaces the skin a palette is solved against. Rest-pose
         // work, so it is owed once per tree change and never per frame.
@@ -550,6 +656,7 @@ public static unsafe partial class DbAnim
     {
         _flags[i] |= ObjAnim.Moved;
         SceneDb.Objects.Mark(i, Dirty.Xform);
+        if (NeedsActive(i)) ActiveAdd(i);
     }
 
     /// <summary>A part's pose was written from outside the runtime (<c>Gob::SetPartPosition</c> and kin): the
@@ -578,8 +685,9 @@ public static unsafe partial class DbAnim
         ClearQueue(i);
         _animAt[i] = 0;
         _composeAt[i] = 0;
+        _partPoseComposed[i] = 0;
         cxrs_dirty_cursor_set_part_clock(_dirtyCursor, i, -1);
-        _behavior[i] = 0;
+        ClearBehavior(i);
         _behaveRan[i] = false;
         _dispSaid[i] = 0;
         _hasKids[i] = false;
@@ -616,9 +724,27 @@ public static unsafe partial class DbAnim
         // The engine's own order: ~CAurBehaviorAttach calls Gob::RemoveAttachment @0x43f8f0, so a dying object
         // is off its parent's carry list before the slot can be re-tenanted.
         ForgetKids(i);
-        _behavior[i] = 0;
+        ClearBehavior(i);
         _flags[i] = ObjAnim.None;
         _addIn[i] = null;
+        _partPoseComposed[i] = 0;
+        ActiveRemove(i);
+    }
+
+    /// <summary>Clear a destroyed text object's animation/compose state without raising <see cref="ObjectDying"/>
+    /// after its shell facade was detached.</summary>
+    internal static void TextObjectDestroyed(DbId obj)
+    {
+        if (!SceneDb.Objects.Valid(obj)) return;
+        int i = obj.Index;
+        ForgetKids(i);
+        ClearBehavior(i);
+        _flags[i] = ObjAnim.None;
+        _composeAt[i] = 0;
+        _partPoseComposed[i] = 0;
+        _attachParent[i] = default;
+        _hasKids[i] = false;
+        ActiveRemove(i);
     }
 
     private static void OnTreeChanged(DbId obj)
@@ -689,7 +815,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
         _visScaleTo[i] = scale;
-        if (over > 0f) _visScaleRate[i] = MathF.Abs(scale - _visScale[i]) / over;
+        if (over > 0f) { _visScaleRate[i] = MathF.Abs(scale - _visScale[i]) / over; ActiveAdd(i); }
         else { _visScale[i] = scale; _visScaleRate[i] = 0f; Moved(i); }
     }
 

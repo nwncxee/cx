@@ -57,49 +57,13 @@ float CxAirUpBlock(ivec2 q, out vec2 pos)
     return bd.x;
 }
 
-/// Silhouette fallback when none of the 2x2 blocks lie on the pixel's depth plane: searches the 3x3 block
-/// neighbourhood so a foreground edge or background mist sliver stays steady when sub-pixel jitter flips a
-/// block's pixel across a depth jump. When every surrounding block sits moderately past a thin feature (such as a
-/// grass blade above ground), smoothly weights the neighbourhood by depth proximity instead of snapping to one.
-vec4 CxAirUp3x3(float z, vec2 g, vec2 u, ivec2 p, ivec2 last)
+/// Discontinuity fallback when none of the 2x2 blocks lie on the pixel's depth plane: pick the nearest
+/// depth sample among the four already-fetched 2x2 blocks.
+vec4 CxAirUp3x3(float z, vec4 zq, vec4 t0, vec4 t1, vec4 t2, vec4 t3)
 {
-    ivec2 c = clamp(ivec2(round(u)), ivec2(0), last);
-    vec4 acc = vec4(0.0);
-    float wSum = 0.0;
-    vec4 softAcc = vec4(0.0);
-    float softW = 0.0;
-    float bestRel = 1e9;
-    ivec2 bestQ = c;
-    for (int dy = -1; dy <= 1; dy++)
-        for (int dx = -1; dx <= 1; dx++)
-        {
-            ivec2 qb = clamp(c + ivec2(dx, dy), ivec2(0), last);
-            vec2 pos;
-            float zb = CxAirUpBlock(qb, pos);
-            vec2 dp = pos - vec2(p);
-            float zpb = z + g.x * dp.x + g.y * dp.y;
-            float relPlane = abs(zb - zpb) / max(max(zb, zpb), 1e-6);
-            float relDirect = abs(zb - z) / max(max(zb, z), 1e-6);
-            if (relDirect < bestRel) { bestRel = relDirect; bestQ = qb; }
-            float rb = min(relPlane, relDirect);
-            vec2 dxy = dp / float(CX_AIR_DIV);
-            float invDist = 1.0 / (0.25 + dot(dxy, dxy));
-            vec4 sampleAir = texelFetch(uAirDust, qb, 0);
-            if (rb < CX_AIR_EDGE)
-            {
-                float w = (1.0 - rb / CX_AIR_EDGE) * invDist;
-                acc += w * sampleAir;
-                wSum += w;
-            }
-            else if (wSum <= 1e-4)
-            {
-                float sw = exp(-rb * 40.0) * invDist;
-                softAcc += sw * sampleAir;
-                softW += sw;
-            }
-        }
-    if (wSum > 1e-4) return acc / wSum;
-    return softW > 1e-12 ? softAcc / softW : texelFetch(uAirDust, bestQ, 0);
+    vec4 d = abs(zq - z) / max(max(zq, vec4(z)), vec4(1e-6));
+    float m = min(min(d.x, d.y), min(d.z, d.w));
+    return m == d.x ? t0 : m == d.y ? t1 : m == d.z ? t2 : t3;
 }
 
 void main()
@@ -113,6 +77,17 @@ void main()
     ivec2 q0 = clamp(b, ivec2(0), last), q1 = clamp(b + 1, ivec2(0), last);
     ivec2 q2 = ivec2(q1.x, q0.y), q3 = ivec2(q0.x, q1.y);
     vec4 t0 = texelFetch(uAirDust, q0, 0), t1 = texelFetch(uAirDust, q2, 0), t2 = texelFetch(uAirDust, q3, 0), t3 = texelFetch(uAirDust, q1, 0);
+    vec2 f = u - vec2(b);
+    vec4 tMin = min(min(t0, t1), min(t2, t3));
+    vec4 tMax = max(max(t0, t1), max(t2, t3));
+    vec4 tDiff = tMax - tMin;
+    if (max(max(tDiff.x, tDiff.y), max(tDiff.z, tDiff.w)) <= 0.002)
+    {
+        vec4 air = mix(mix(t0, t1, f.x), mix(t2, t3, f.x), f.y);
+        if (air.a >= 0.9995 && dot(air.rgb, air.rgb) <= 1e-8) discard;
+        frag = air;
+        return;
+    }
     ivec2 p = id + uRect.xy;
     float z = texelFetch(uGbDepth, p, 0).r;
     vec2 pos0, pos1, pos2, pos3;
@@ -123,7 +98,6 @@ void main()
         if (z >= minZq * (1.0 - CX_AIR_EDGE)) discard;
     }
     vec2 g = vec2(CxAirUpSlope(p, ivec2(1, 0), z), CxAirUpSlope(p, ivec2(0, 1), z));
-    vec2 f = u - vec2(b);
     vec2 grid0 = vec2(b) * float(CX_AIR_DIV) + halfBlock + vec2(uRect.xy);
     vec2 grid1 = vec2(b + ivec2(1, 0)) * float(CX_AIR_DIV) + halfBlock + vec2(uRect.xy);
     vec2 grid2 = vec2(b + ivec2(0, 1)) * float(CX_AIR_DIV) + halfBlock + vec2(uRect.xy);
@@ -137,7 +111,7 @@ void main()
     vec4 rel = abs(zqAdj - zp) / max(max(zqAdj, zp), vec4(1e-6));
     vec4 air = min(min(rel.x, rel.y), min(rel.z, rel.w)) < CX_AIR_EDGE
         ? CxAirUp(z, zqAdj, g, f, t0, t1, t2, t3)
-        : CxAirUp3x3(z, g, u, p, last);
+        : CxAirUp3x3(z, zq, t0, t1, t2, t3);
     if (air.a >= 0.9995 && dot(air.rgb, air.rgb) <= 1e-8) discard;
     frag = air;
 }

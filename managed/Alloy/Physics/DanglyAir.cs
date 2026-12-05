@@ -54,6 +54,85 @@ public static class DanglyAir
              + Vector3.UnitZ * (0.3f * turb * Eddy(at, t, 4.7f));
     }
 
+    /// <summary>Part-local precomputed wind terms so joints evaluate linear phase offsets without libm <c>Sin</c> calls.</summary>
+    internal readonly struct PartWind
+    {
+        public readonly Vector3 BaseDir, BaseSide, BaseZ;
+        public readonly Vector3 EddyPhases;
+        public readonly float Turb, Speed;
+        public readonly bool Active, HasTurb;
+
+        public PartWind(Vector3 dir, Vector3 side, float speed, float turb, Vector3 eddyPhases, bool active, bool hasTurb)
+        {
+            BaseDir = dir; BaseSide = side; BaseZ = Vector3.UnitZ;
+            Speed = speed; Turb = turb; EddyPhases = eddyPhases; Active = active; HasTurb = hasTurb;
+        }
+    }
+
+    private static readonly Vector3 EddyVec0 = new(Eddies[0].X, Eddies[0].Y, Eddies[0].Z);
+    private static readonly Vector3 EddyVec1 = new(Eddies[1].X, Eddies[1].Y, Eddies[1].Z);
+    private static readonly Vector3 EddyVec2 = new(Eddies[2].X, Eddies[2].Y, Eddies[2].Z);
+    private static readonly float[] Cos21 = { MathF.Cos(2.1f), MathF.Cos(4.2f), MathF.Cos(6.3f) };
+    private static readonly float[] Sin21 = { MathF.Sin(2.1f), MathF.Sin(4.2f), MathF.Sin(6.3f) };
+    private static readonly float[] Cos47 = { MathF.Cos(4.7f), MathF.Cos(9.4f), MathF.Cos(14.1f) };
+    private static readonly float[] Sin47 = { MathF.Sin(4.7f), MathF.Sin(9.4f), MathF.Sin(14.1f) };
+
+    /// <summary>Sample the gust envelope and base eddy phases once per part at <paramref name="origin"/>,
+    /// returning precomputed terms for per-joint linear phase offsets via <see cref="AtPart"/>.</summary>
+    internal static PartWind SamplePart(Vector3 origin, float t, Vector3 mean, float field)
+    {
+        var flat = new Vector2(mean.X, mean.Y);
+        float s = flat.Length();
+        if (!(s > 1e-4f)) return default;
+        Vector2 d = flat / s;
+        var p = new Vector2(-d.Y, d.X);
+        var dir = new Vector3(d.X, d.Y, 0f);
+        var side = new Vector3(p.X, p.Y, 0f);
+        if (field <= 0f) return new PartWind(dir, side, s, 0f, default, active: true, hasTurb: false);
+        float along = origin.X * d.X + origin.Y * d.Y, across = origin.X * p.X + origin.Y * p.Y;
+        float speed = s * (1f + field * GustDepth * Gust(along - s * t, across));
+        float turb = field * TurbDepth * speed;
+        var phases = new Vector3(
+            Eddies[0].W * t + Vector3.Dot(EddyVec0, origin),
+            Eddies[1].W * t + Vector3.Dot(EddyVec1, origin),
+            Eddies[2].W * t + Vector3.Dot(EddyVec2, origin));
+        return new PartWind(dir, side, speed, turb, phases, active: true, hasTurb: turb != 0f);
+    }
+
+    /// <summary>Evaluate the pre-sampled part wind at joint offset <paramref name="delta"/> from the part origin
+    /// using cheap linear phase offsets instead of 12 <c>MathF.Sin</c> calls per joint.</summary>
+    internal static Vector3 AtPart(in PartWind w, Vector3 delta)
+    {
+        if (!w.Active) return Vector3.Zero;
+        if (!w.HasTurb) return w.BaseDir * w.Speed;
+        FastSinCos(w.EddyPhases.X + Vector3.Dot(EddyVec0, delta), out float s0, out float c0);
+        FastSinCos(w.EddyPhases.Y + Vector3.Dot(EddyVec1, delta), out float s1, out float c1);
+        FastSinCos(w.EddyPhases.Z + Vector3.Dot(EddyVec2, delta), out float s2, out float c2);
+        float e0 = EddyWeight[0] * s0 + EddyWeight[1] * s1 + EddyWeight[2] * s2;
+        float e1 = EddyWeight[0] * (s0 * Cos21[0] + c0 * Sin21[0])
+                 + EddyWeight[1] * (s1 * Cos21[1] + c1 * Sin21[1])
+                 + EddyWeight[2] * (s2 * Cos21[2] + c2 * Sin21[2]);
+        float e2 = EddyWeight[0] * (s0 * Cos47[0] + c0 * Sin47[0])
+                 + EddyWeight[1] * (s1 * Cos47[1] + c1 * Sin47[1])
+                 + EddyWeight[2] * (s2 * Cos47[2] + c2 * Sin47[2]);
+        return w.BaseDir * (w.Speed + w.Turb * e0) + w.BaseSide * (w.Turb * e1)
+             + w.BaseZ * (0.3f * w.Turb * e2);
+    }
+
+    private static void FastSinCos(float x, out float sin, out float cos)
+    {
+        const float InvTau = 1f / MathF.Tau;
+        const float B = 4f / MathF.PI;
+        const float C = -4f / (MathF.PI * MathF.PI);
+        float w = x - MathF.Round(x * InvTau) * MathF.Tau;
+        float ys = B * w + C * w * MathF.Abs(w);
+        sin = 0.225f * (ys * MathF.Abs(ys) - ys) + ys;
+        float wc = w + MathF.PI * 0.5f;
+        if (wc > MathF.PI) wc -= MathF.Tau;
+        float yc = B * wc + C * wc * MathF.Abs(wc);
+        cos = 0.225f * (yc * MathF.Abs(yc) - yc) + yc;
+    }
+
     /// <summary>The gust envelope at a point <paramref name="carried"/> metres down the wind from where the
     /// pattern started (so <c>along - speed * t</c>): in [-1, 1], and frozen in the moving air.</summary>
     internal static float Gust(float carried, float across)

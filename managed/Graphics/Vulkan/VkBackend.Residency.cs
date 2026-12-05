@@ -150,7 +150,7 @@ internal sealed unsafe partial class VkBackend
         img.Image = image; img.Alloc = a; img.View = View(image, d, -1); img.MipViews = null; img.LayerViews = null;
         img.Layout = VkImageLayout.Undefined; img.Written = false;
         img.Moves++;
-        MarkSetsStale();
+        InvalidateImageViews(old.View, old.MipViews, old.LayerViews);
         return true;
     }
 
@@ -272,7 +272,7 @@ internal sealed unsafe partial class VkBackend
     internal void DestroyNow(ImageId i, BindlessHandle h)
     {
         if (!OnThread("DestroyNow") || !WaitSubmitted() || !_images.Remove(i.Value, out VkImg g)) return;
-        MarkSetsStale();
+        InvalidateImageViews(g.View, g.MipViews, g.LayerViews);
         if (h.Value != 0 && h.Value < _bindlessCap)
         {
             WriteBindless((uint)h.Value, _bindless.Zero, _nearest);

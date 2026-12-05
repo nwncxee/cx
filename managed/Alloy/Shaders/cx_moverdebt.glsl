@@ -4,6 +4,10 @@
 // the G-buffer and tap the light's dynamic page. uMoverOcc holds the share of the baked term owed and the view depth
 // it was found at; cx_moverapply upsamples it and subtracts.
 #version 460 core
+#ifdef CX_WALK_WAVE
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#endif
 layout(local_size_x = 16, local_size_y = 16) in;
 
 #define CX_NO_HOT 1
@@ -36,6 +40,8 @@ const float CX_DEBT_SLACK = 1e-3;
 /// its shadow there: 16x16 pixels of one surface slab rarely see more than a crowd under two lamps.
 const uint CX_DEBT_TILE_CAP = 96u;
 shared uint sHit[CX_DEBT_TILE_CAP];
+shared vec4 sHitLight[CX_DEBT_TILE_CAP];
+shared vec4 sHitSphere[CX_DEBT_TILE_CAP];
 shared uint sN, sMinZ, sMaxZ;
 
 /// This group's world-space bounding sphere: its padded NDC rect over the depth slab its pixels span.
@@ -99,9 +105,9 @@ float CxDebtAt(ivec2 p, float z, float viewDepth)
     uvec2 hits = uvec2(0u);
     for (uint k = 0u; k < held; k++)
     {
-        int slot = int(sHit[k] >> 8u);
+        int slot = int(sHit[k]);
         if ((hits[slot >> 5] & (1u << uint(slot & 31))) != 0u) continue;
-        if (CxSphereRay(uLocalLight[slot].xyz, uDynMovers[slot * CX_DYN_SPHERES + int(sHit[k] & 255u)], worldPos))
+        if (CxSphereRay(sHitLight[k].xyz, sHitSphere[k], worldPos))
             hits[slot >> 5] |= 1u << uint(slot & 31);
     }
     if (hits == uvec2(0u)) return 0.0;
@@ -127,7 +133,8 @@ float CxDebtAt(ivec2 p, float z, float viewDepth)
             vec3 c, L; float att, f2, nr, nl;
             if (!CxPointLight(uLights[li * 2], cs.rgb, worldPos, g.N, c, L, att, f2, nr, nl) || nl <= 0.0) continue;
             float lum = dot(CxPointDiffuse(c, att, nr, nl), vec3(0.2126, 0.7152, 0.0722));
-            CxMoverOwe(slot, CxPickChan(CxLightSet(int(cs.w)), g.lmPick), lum, nr, true, worldPos, g.N, dfade, g.lmMover, g.lmTexel, lmSub);
+            int ch = CxPickChan(CxLightSet(int(cs.w)), g.lmPick);
+            CxMoverOwe(slot, ch, lum, nr, ch < 4, worldPos, g.N, dfade, g.lmMover, g.lmTexel, lmSub);
         }
     // a baked shadow keeps uLocalFloor of its light (cx_bake_f), so a mover's takes back only the rest; the channel
     // shares in y were baked without the floor already
@@ -149,7 +156,14 @@ void main()
     bool mine = all(lessThan(id * 2, uRect.zw));
     float z = mine ? texelFetch(uGbDepth, p, 0).r : 0.0;
     float viewDepth = mine ? CxDepthViewZ(z, uProj) : 0.0;
-    if (mine && z > 0.0) { atomicMin(sMinZ, floatBitsToUint(viewDepth)); atomicMax(sMaxZ, floatBitsToUint(viewDepth)); }
+    bool valid = mine && z > 0.0;
+#ifdef CX_WALK_WAVE
+    uint zLo = subgroupMin(valid ? floatBitsToUint(viewDepth) : 0xffffffffu);
+    uint zHi = subgroupMax(valid ? floatBitsToUint(viewDepth) : 0u);
+    if (subgroupElect()) { atomicMin(sMinZ, zLo); atomicMax(sMaxZ, zHi); }
+#else
+    if (valid) { atomicMin(sMinZ, floatBitsToUint(viewDepth)); atomicMax(sMaxZ, floatBitsToUint(viewDepth)); }
+#endif
     barrier();
 
     if (sMinZ <= sMaxZ && !(uLocalPcss.w > 0.0 && uintBitsToFloat(sMinZ) >= uLocalPcss.w))
@@ -170,7 +184,12 @@ void main()
                 if (ms.w < 0.0) break;   // a slot's spheres run from 0 up, unused ones after
                 if (!CxSphereReaches(l, ms, fcw, fr)) continue;
                 uint at = atomicAdd(sN, 1u);
-                if (at < CX_DEBT_TILE_CAP) sHit[at] = uint(s) << 8u | uint(q);
+                if (at < CX_DEBT_TILE_CAP)
+                {
+                    sHit[at] = uint(s);
+                    sHitLight[at] = vec4(l, 0.0);
+                    sHitSphere[at] = ms;
+                }
             }
         }
     }

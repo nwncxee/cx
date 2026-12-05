@@ -14,7 +14,7 @@ public static unsafe partial class TextRig
     {
         public bool Tried, Ok;
         public uint Vao, Vbo, Atlas, Sampler;
-        public int AtlasEpoch = -1;
+        public int AtlasEpoch = -1, PatchSeq;
         public readonly Prog[] Progs = new Prog[KindCount];
     }
 
@@ -38,7 +38,8 @@ public static unsafe partial class TextRig
         RigGlState g = _gl;
         if (!Build(g)) return;
         UiHostService.Owe();
-        if (g.AtlasEpoch != AtlasEpoch) UploadAtlas(g);
+        AtlasSheet? sheet = System.Threading.Volatile.Read(ref _sheet);
+        if (g.AtlasEpoch != AtlasEpoch || (sheet != null && g.PatchSeq != sheet.PatchSeq)) UploadAtlas(g);
         Gl.Disable(Gl.DEPTH_TEST); Gl.Disable(Gl.CULL_FACE);
         Gl.Enable(Gl.BLEND); Gl.BlendFunc(EngineTokens.SRC_ALPHA, EngineTokens.ONE_MINUS_SRC_ALPHA);
         Gl.ActiveTexture(Gl.TEXTURE0);
@@ -172,8 +173,10 @@ public static unsafe partial class TextRig
     private static void UploadAtlas(RigGlState g)
     {
         int epoch = AtlasEpoch;   // before the sheet: a re-bake between the two reads then re-uploads next replay
-        AtlasSheet? a = _sheet;   // snapshot: a cold re-bake swap must not pair one sheet's Pixels with another's side
+        AtlasSheet? a = System.Threading.Volatile.Read(ref _sheet);   // snapshot: a cold re-bake swap must not pair one sheet's Pixels with another's side
         if (a == null) return;
+        int patch = a.PatchSeq;
+        a.EnsureMips(patch);
         if (g.Atlas == 0) { uint t; Gl.GenTextures(1, &t); g.Atlas = t; }
         Gl.ActiveTexture(Gl.TEXTURE0);
         Gl.BindTexture(Gl.TEXTURE_2D, g.Atlas);
@@ -185,13 +188,16 @@ public static unsafe partial class TextRig
         Gl.PixelStorei(Gl.UNPACK_ALIGNMENT, 1);
         for (int l = 0; l < AtlasSheet.MipLevels && l - 1 < a.Mips.Length; l++)
         {
-            byte[] rg = Interleave(l == 0 ? a.Pixels : a.Mips[l - 1], l == 0 ? a.Field : a.FieldMips[l - 1]);
+            byte[] rg = l == 0 && a.Rg8.Length == a.Side * a.Side * 2
+                ? a.Rg8
+                : Interleave(l == 0 ? a.Pixels : a.Mips[l - 1], l == 0 ? a.Field : a.FieldMips[l - 1]);
             fixed (byte* px = rg)
                 Gl.TexImage2D(Gl.TEXTURE_2D, l, (int)EngineTokens.RG8, a.Side >> l, a.Side >> l, 0, EngineTokens.RG, EngineTokens.UNSIGNED_BYTE, px);
         }
         Gl.PixelStorei(Gl.UNPACK_ALIGNMENT, 4);
         Gl.BindTexture(Gl.TEXTURE_2D, 0);
         g.AtlasEpoch = epoch;
+        g.PatchSeq = patch;
         _log?.Info($"TextRig: atlas uploaded as GL tex {g.Atlas} ({a.Side}², {a.FaceCount} face(s), {AtlasSheet.MipLevels} levels, {a.Bytes / 1024} KB RG8: coverage + distance field)");
     }
 
@@ -199,7 +205,7 @@ public static unsafe partial class TextRig
     private static byte[] Interleave(byte[] r, byte[] g)
     {
         var rg = new byte[r.Length * 2];
-        for (int i = 0; i < r.Length; i++) { rg[2 * i] = r[i]; rg[2 * i + 1] = g[i]; }
+        for (int i = 0, d = 0; i < r.Length; i++, d += 2) { rg[d] = r[i]; rg[d + 1] = g[i]; }
         return rg;
     }
 

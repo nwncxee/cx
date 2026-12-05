@@ -492,6 +492,11 @@ pub unsafe extern "C" fn cxrs_vk_barriers_buf_epoch(b: *const BarrierBatch, slot
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_barriers_epoch(b: *const BarrierBatch) -> i64 {
+    if b.is_null() { 0 } else { unsafe { (*b).epoch } }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_barriers_queue_raw(
     b: *mut BarrierBatch,
     rec: *const ImageBarrierRec,
@@ -734,6 +739,20 @@ pub unsafe extern "C" fn cxrs_vk_set_cache_clear(c: *mut SetCache) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_set_cache_invalidate_object(c: *mut SetCache, obj: u64) {
+    if !c.is_null() {
+        unsafe { (*c).invalidate_object(obj) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_set_cache_invalidate_sampler(c: *mut SetCache, sampler: u64) {
+    if !c.is_null() {
+        unsafe { (*c).invalidate_sampler(sampler) };
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_vk_set_pool_new(initial_pool: u64) -> *mut SetPoolBook {
     Box::into_raw(Box::new(SetPoolBook::new(initial_pool)))
 }
@@ -855,6 +874,20 @@ pub unsafe extern "C" fn cxrs_vk_set_pool_cache_add(
         return 0;
     }
     unsafe { cxrs_vk_set_cache_add(&mut (*p).cache, keys, len, set) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_set_pool_invalidate_object(p: *mut SetPoolBook, obj: u64) {
+    if !p.is_null() {
+        unsafe { (*p).invalidate_object(obj) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_set_pool_invalidate_sampler(p: *mut SetPoolBook, sampler: u64) {
+    if !p.is_null() {
+        unsafe { (*p).invalidate_sampler(sampler) };
+    }
 }
 
 // ============================================================================
@@ -1099,11 +1132,14 @@ mod tests {
             let bars = cxrs_vk_barriers_new(0);
             cxrs_vk_barriers_reset_buf(bars, 3);
             assert_eq!(cxrs_vk_barriers_buf_epoch(bars, 3), -1);
+            assert_eq!(cxrs_vk_barriers_epoch(bars), 0);
+            assert_eq!(cxrs_vk_barriers_epoch(core::ptr::null()), 0);
             let mut tr = TransitionResult { queued: 0, acquired: 0, new_layout: 0, new_bar_batch: 0, new_bar_at: 0 };
             cxrs_vk_barriers_transition_image(bars, 42, 1, LAYOUT_UNDEFINED, LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 0, 0, -1, 0, &mut tr);
             assert_eq!(tr.queued, 1);
             cxrs_vk_barriers_use_buffer(bars, 3, STAGE_COMPUTE_SHADER, ACCESS_SHADER_STORAGE_WRITE, 0);
             cxrs_vk_barriers_use_buffer(bars, 3, STAGE_VERTEX_SHADER, ACCESS_SHADER_STORAGE_READ, 0);
+            assert_eq!(cxrs_vk_barriers_epoch(bars), 1);
             let mut sum = FlushSummary { has_any: 0, has_mem: 0, img_count: 0, mem_src: 0, mem_src_access: 0, mem_dst: 0, mem_dst_access: 0 };
             cxrs_vk_barriers_prepare_flush(bars, 1, &mut sum);
             assert_eq!(sum.has_any, 1);
@@ -1121,16 +1157,36 @@ mod tests {
             // SetPoolBook
             let pool = cxrs_vk_set_pool_new(55);
             let k = [BindingKey { binding: 0, desc_type: 1, layout: 5, _pad: 0, object: 9, sampler: 1, offset: 0, range: 0 }];
+            let k2 = [BindingKey { binding: 0, desc_type: 1, layout: 5, _pad: 0, object: 10, sampler: 2, offset: 0, range: 0 }];
             assert_eq!(cxrs_vk_set_pool_cache_add(pool, k.as_ptr(), 1, 777), 1);
+            assert_eq!(cxrs_vk_set_pool_cache_add(pool, k2.as_ptr(), 1, 888), 1);
             let mut got = 0u64;
             assert_eq!(cxrs_vk_set_pool_cache_try_get(pool, k.as_ptr(), 1, &mut got), 1);
             assert_eq!(got, 777);
+            cxrs_vk_set_pool_invalidate_object(pool, 9);
+            assert_eq!(cxrs_vk_set_pool_cache_try_get(pool, k.as_ptr(), 1, &mut got), 0);
+            assert_eq!(cxrs_vk_set_pool_cache_try_get(pool, k2.as_ptr(), 1, &mut got), 1);
+            assert_eq!(got, 888);
+            cxrs_vk_set_pool_invalidate_sampler(pool, 2);
+            assert_eq!(cxrs_vk_set_pool_cache_try_get(pool, k2.as_ptr(), 1, &mut got), 0);
+            assert_eq!(cxrs_vk_set_pool_stale(pool), 0);
             cxrs_vk_set_pool_install_fresh(pool, 66, 5);
             let mut sp = 0u64;
             assert_eq!(cxrs_vk_set_pool_take_spare(pool, 4, &mut sp), 0);
             assert_eq!(cxrs_vk_set_pool_take_spare(pool, 5, &mut sp), 1);
             assert_eq!(sp, 55);
             cxrs_vk_set_pool_free(pool);
+
+            // SetCache direct invalidation
+            let cache = cxrs_vk_set_cache_new();
+            assert_eq!(cxrs_vk_set_cache_add(cache, k.as_ptr(), 1, 101), 1);
+            assert_eq!(cxrs_vk_set_cache_add(cache, k2.as_ptr(), 1, 202), 1);
+            cxrs_vk_set_cache_invalidate_object(cache, 9);
+            assert_eq!(cxrs_vk_set_cache_try_get(cache, k.as_ptr(), 1, &mut got), 0);
+            assert_eq!(cxrs_vk_set_cache_try_get(cache, k2.as_ptr(), 1, &mut got), 1);
+            cxrs_vk_set_cache_invalidate_sampler(cache, 2);
+            assert_eq!(cxrs_vk_set_cache_try_get(cache, k2.as_ptr(), 1, &mut got), 0);
+            cxrs_vk_set_cache_free(cache);
 
             // AliasGroup
             let g = cxrs_vk_alias_new();

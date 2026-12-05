@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -20,7 +21,7 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class VkSsrState
     {
         public VkBackend? Dev;
-        public PipelineId HiZ, Mip;
+        public PipelineId HiZ, HiZHalf, Mip;
         public GuiVkProg? Trace, Res, Hist;
         public bool Tried, Live, Armed;
         public ImageId RecN, RecW, Pyr, Col, Out, Resolved;
@@ -42,9 +43,24 @@ public sealed unsafe partial class AlloyRenderer
         public SamplerId Point, Trilinear;
         public PipelineId TracePipe, ResPipe, HistPipe;
         public int TProj = -1, TInvProj = -1, TView = -1, TNf = -1, TSsr = -1, TFrame = -1;
-        public int RInvProj = -1, RView = -1, RInvView = -1, RCap = -1, RProbeMips = -1, RShift = -1, RPlane = -1, RColShift = -1, RFrame = -1;
+        public int RInvProj = -1, RView = -1, RInvView = -1, RNf = -1, RCap = -1, RProbeMips = -1, RShift = -1, RPlane = -1, RColShift = -1, RFrame = -1;
         public int PInvProj = -1, PPrevVpView = -1, PHistOn = -1;
+        /// <summary>Asynchronous 1-word ring scanning <c>RecW</c>/<c>RecN</c> so completely dry frames skip the SSR passes.</summary>
+        public PipelineId DryPipe;
+        public BufferId DryDev, DryRead;
+        public int DryGroup, DryEpoch, DryCursor;
+        public readonly bool[] DryPending = new bool[SsrDrySlots];
+        public uint DryCount;
+        public bool DryValid;
+        public float DryCap = -1f;
     }
+
+    private const int SsrDrySlots = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SsrDryPush { public float Cap; }
+
+    private static readonly Action<int, bool> VkSsrDryLanded = OnVkSsrDryLanded;
 
     private static VkSsrState _vkSsr = new();
 
@@ -85,6 +101,7 @@ public sealed unsafe partial class AlloyRenderer
         bool want = gbuf && viz == 0 && Lighting.Ssr.V;
         // a frame without the pass leaves the history a frame behind
         s.HistValid &= want;
+        if (!want) { s.DryValid = false; s.DryEpoch = (s.DryEpoch + 1) & 0x0FFFFFFF; }
         if (!want || !VkSsrEnsure(vk, s, log)) return false;
         if (!VkSsrTargets(vk, s, w, h, Lighting.SsrDetail.V, log)) return false;
         VkSsrFollow(vk, s);
@@ -109,7 +126,18 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Armed) return;
         s.Armed = false;
         if (!Matrix4x4.Invert(proj, out Matrix4x4 invProj) || !Matrix4x4.Invert(view, out Matrix4x4 invView)) return;
+        float cap = Lighting.SsrRough.V;
+        if (MathF.Abs(s.DryCap - cap) > 1e-4f) { s.DryCap = cap; s.DryValid = false; s.DryEpoch = (s.DryEpoch + 1) & 0x0FFFFFFF; }
+        // While reflective pixels are present, sample 1-in-8 frames to detect when the view goes dry;
+        // once dry, scan every frame so newly wetted areas activate immediately.
+        if (!s.DryValid || s.DryCount == 0u || (_frameSeq & 7) == 0)
+            VkSsrDryScan(cl, s, cap);
         s.PlOn = mirror && VkPlanarPass(vk, cl, s, vp, viewport, near, far, log);
+        if (s.DryValid && s.DryCount == 0u && !s.PlOn)
+        {
+            s.HistValid = false;
+            return;
+        }
         VkColourState c = _vkc;
         int arena0 = c.ArenaUsed;
         GuiVkProg tr = s.Trace!, rs = s.Res!, hs = s.Hist!;
@@ -129,6 +157,7 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Set(s.RInvProj, invProj);
         LooseBlock.Set(s.RView, view);
         LooseBlock.Set(s.RInvView, invView);
+        LooseBlock.Set(s.RNf, [near, far]);
         LooseBlock.Set(s.RCap, Lighting.SsrRough.V);
         LooseBlock.Set(s.RProbeMips, (float)VkProbeMips);
         LooseBlock.Set(s.RShift, s.BlkShift);
@@ -149,7 +178,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.UpdateBuffer(c.Arena, arena0, c.ArenaBytes.AsSpan(arena0, Math.Min(len, ArenaCap - arena0)));
 
         var nf = new Vector2(near, far);
-        VkSpdChain(cl, s.HiZ, c.Depth, s.Point, s.Pyr, s.W, s.H, s.Levels, nf);
+        int hiShift = Math.Min(s.BlkShift, 1);
+        VkSpdChain(cl, hiShift > 0 ? s.HiZHalf : s.HiZ, c.Depth, s.Point, s.Pyr,
+                   Math.Max(s.W >> hiShift, 1), Math.Max(s.H >> hiShift, 1), s.Levels, nf);
         VkSpdChain(cl, s.Mip, c.Hdr, c.Linear, s.Col, Math.Max(s.W >> s.ColShift, 1), Math.Max(s.H >> s.ColShift, 1),
                    s.ColLevels, nf);
         // the mirror's chain off its draw, through the colour copy's downsampler: never more levels than that copy
@@ -161,7 +192,7 @@ public sealed unsafe partial class AlloyRenderer
         cl.ReadImages([s.Out]);
         VkSsrDraw(cl, rs, s.ResPipe, rsAt, [new(s.Resolved, 0, 0, LoadOp.DontCare, StoreOp.Store, default)], s.W, s.H);
         cl.ReadImages([s.Resolved]);
-        VkSsrDraw(cl, hs, s.HistPipe, hsAt, [new(next, 0, 0, LoadOp.DontCare, StoreOp.Store, default),
+        VkSsrDraw(cl, hs, s.HistPipe, hsAt, [new(next, 0, 0, LoadOp.Clear, StoreOp.Store, default),
                                             new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)], s.W, s.H);
         s.HistAt ^= 1;
         s.HistValid = true;
@@ -236,6 +267,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Hist != null;
         s.Tried = true;
         s.HiZ = VkSpdPipe(vk, true, "vk ssr hi-Z", log);
+        s.HiZHalf = VkSsrHiZHalfPipe(vk, log);
         s.Mip = VkSpdPipe(vk, false, "vk ssr colour chain", log);
         s.Trace = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_ssrtrace_f.glsl"), "ssr trace", p =>
         {
@@ -244,7 +276,7 @@ public sealed unsafe partial class AlloyRenderer
         }, log);
         s.Res = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_ssrres_f.glsl"), "ssr resolve", p =>
         {
-            s.RInvProj = p.Loc("uInvProj"); s.RView = p.Loc("uView"); s.RInvView = p.Loc("uInvView"); s.RCap = p.Loc("uCap"); s.RProbeMips = p.Loc("uProbeMips"); s.RShift = p.Loc("uShift");
+            s.RInvProj = p.Loc("uInvProj"); s.RView = p.Loc("uView"); s.RInvView = p.Loc("uInvView"); s.RNf = p.Loc("uNf"); s.RCap = p.Loc("uCap"); s.RProbeMips = p.Loc("uProbeMips"); s.RShift = p.Loc("uShift");
             s.RPlane = p.Loc("uPlane"); s.RColShift = p.Loc("uColShift"); s.RFrame = p.Loc("uFrame");
         }, log);
         s.Hist = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_ssrhist_f.glsl"), "ssr history", p =>
@@ -256,7 +288,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Trace != null) s.TracePipe = VkSsrPipe(vk, s.Trace, Format.Rgba32F, false);
         if (s.Res != null) s.ResPipe = VkSsrPipe(vk, s.Res, Format.Rgba16F, false);
         if (s.Hist != null) s.HistPipe = VkSsrPipe(vk, s.Hist, Format.Rgba16F, true);
-        if (s.HiZ.IsNull || s.Mip.IsNull || s.Trace == null || s.Res == null || s.Hist == null || s.TracePipe.IsNull
+        if (s.HiZ.IsNull || s.HiZHalf.IsNull || s.Mip.IsNull || s.Trace == null || s.Res == null || s.Hist == null || s.TracePipe.IsNull
             || s.ResPipe.IsNull || s.HistPipe.IsNull || s.Point.IsNull || s.Trilinear.IsNull)
         {
             bool tried = s.Tried;
@@ -266,7 +298,109 @@ public sealed unsafe partial class AlloyRenderer
                      + "surfaces keep their own lighting alone on Vulkan this session");
             return false;
         }
+        if (s.DryPipe.IsNull)
+        {
+            s.DryPipe = VkSsrDryPipe(vk, out s.DryGroup);
+            s.DryDev = vk.CreateBuffer(new BufferDesc(sizeof(uint), BufferUse.Storage | BufferUse.CopySrc | BufferUse.CopyDst, MemoryKind.Device, "vk ssr dry count"));
+            s.DryRead = vk.CreateBuffer(new BufferDesc(SsrDrySlots * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback, "vk ssr dry readback"));
+        }
         return true;
+    }
+
+    /// <summary>Half-resolution SPD hi-Z variant: reduces the full-res depth buffer by 2x2 max straight into
+    /// half-res level 0 when SSR operates at half/quarter block detail, skipping the unused full-res pyramid level.</summary>
+    private static PipelineId VkSsrHiZHalfPipe(VkBackend vk, ExtenderLog log)
+    {
+        const string oldBase = "CxV CxBase(ivec2 p, ivec2 sz)\n{\n    float d = texelFetch(uSrc, p, 0).r;\n    return (uNf.x + d * (uNf.y - uNf.x)) / (uNf.x * uNf.y);\n}";
+        const string newBase = "CxV CxInvZ(float d) { return (uNf.x + d * (uNf.y - uNf.x)) / (uNf.x * uNf.y); }\n"
+                             + "CxV CxBase(ivec2 p, ivec2 sz)\n"
+                             + "{\n"
+                             + "    ivec2 lim = textureSize(uSrc, 0) - ivec2(1);\n"
+                             + "    ivec2 sp = p * 2;\n"
+                             + "    return max(max(CxInvZ(texelFetch(uSrc, min(sp, lim), 0).r),\n"
+                             + "                   CxInvZ(texelFetch(uSrc, min(sp + ivec2(1, 0), lim), 0).r)),\n"
+                             + "               max(CxInvZ(texelFetch(uSrc, min(sp + ivec2(0, 1), lim), 0).r),\n"
+                             + "                   CxInvZ(texelFetch(uSrc, min(sp + ivec2(1, 1), lim), 0).r)));\n"
+                             + "}";
+        string embedded = ShaderStages.WithDefine(ShaderStages.Source(SpdCs), "CX_SPD_HIZ 1").Replace("\r\n", "\n");
+        string? over = ShaderResource.Override(SpdCs, log);
+        if (over != null)
+        {
+            string overHi = ShaderStages.WithDefine(over, "CX_SPD_HIZ 1").Replace("\r\n", "\n");
+            if (overHi.Contains(oldBase, StringComparison.Ordinal))
+            {
+                PipelineId p = vk.CreateCompute(overHi.Replace(oldBase, newBase, StringComparison.Ordinal), "vk ssr hi-Z half");
+                if (!p.IsNull) return p;
+                log.Always($"AlloyRenderer: vk ssr hi-Z half's {SpdCs} override did not build (logged above) -- building the embedded stage");
+            }
+        }
+        return vk.CreateCompute(embedded.Replace(oldBase, newBase, StringComparison.Ordinal), "vk ssr hi-Z half");
+    }
+
+    /// <summary>Tiny compute scan checking whether any pixel wrote a reflective weight above threshold and under roughness cap.</summary>
+    private static PipelineId VkSsrDryPipe(VkBackend vk, out int group)
+    {
+        group = vk.Caps.MaxComputeInvocations >= 256 ? 16 : 8;
+        string cs = VkGlsl.Version
+                  + $"layout(local_size_x = {group}, local_size_y = {group}) in;\n"
+                  + "layout(binding = 0) uniform sampler2D uRecN;\n"
+                  + "layout(binding = 1) uniform sampler2D uRecW;\n"
+                  + $"layout(std430, binding = {SsboSlots.ReadbackOut}) writeonly buffer CxReadbackOut {{ uint uOut[]; }};\n"
+                  + "layout(push_constant) uniform CxSsrDryPush { float uCap; };\n"
+                  + "shared uint sHit;\n"
+                  + "void main()\n"
+                  + "{\n"
+                  + "    if (gl_LocalInvocationIndex == 0u) sHit = 0u;\n"
+                  + "    barrier();\n"
+                  + "    ivec2 p = ivec2(gl_GlobalInvocationID.xy), sz = textureSize(uRecW, 0);\n"
+                  + "    if (all(lessThan(p, sz)) && sHit == 0u)\n"
+                  + "    {\n"
+                  + "        vec3 w = texelFetch(uRecW, p, 0).rgb;\n"
+                  + "        if (max(w.r, max(w.g, w.b)) > 0.005)\n"
+                  + "        {\n"
+                  + "            vec4 r = texelFetch(uRecN, p, 0);\n"
+                  + "            if (r.w > 0.0 && r.z < uCap) atomicOr(sHit, 1u);\n"
+                  + "        }\n"
+                  + "    }\n"
+                  + "    barrier();\n"
+                  + "    if (gl_LocalInvocationIndex == 0u && sHit != 0u) atomicOr(uOut[0], 1u);\n"
+                  + "}\n";
+        return vk.CreateCompute(cs, "vk ssr dry scan");
+    }
+
+    /// <summary>Queue a non-blocking scan of this frame's reflection record into the ring slot next read back asynchronously.</summary>
+    private static void VkSsrDryScan(CommandList cl, VkSsrState s, float cap)
+    {
+        if (s.DryPipe.IsNull || s.DryDev.IsNull || s.DryRead.IsNull || s.Point.IsNull) return;
+        int slot = s.DryCursor;
+        if (s.DryPending[slot]) return;
+        s.DryCursor = (slot + 1) & (SsrDrySlots - 1);
+        s.DryPending[slot] = true;
+        cl.ZeroBuffer(s.DryDev, 0, sizeof(uint));
+        ReadOnlySpan<ImageId> scanRead = [s.RecN, s.RecW];
+        cl.ReadImages(scanRead);
+        cl.SetPipeline(s.DryPipe);
+        VkBindTally.Count(VkBindBy.Compute);
+        cl.BindSet(0, new BindSet(default, [new(SsboSlots.ReadbackOut, s.DryDev)],
+                                  [new(0, s.RecN, s.Point), new(1, s.RecW, s.Point)], default));
+        var p = new SsrDryPush { Cap = cap };
+        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<SsrDryPush>(in p)));
+        cl.Dispatch((s.W + s.DryGroup - 1) / s.DryGroup, (s.H + s.DryGroup - 1) / s.DryGroup);
+        cl.CopyBuffer(new CopyBufferCmd(s.DryDev, 0, s.DryRead, (long)slot * sizeof(uint), sizeof(uint)));
+        cl.WhenDone(VkSsrDryLanded, (s.DryEpoch << 2) | slot);
+    }
+
+    private static void OnVkSsrDryLanded(int arg, bool ran)
+    {
+        VkSsrState s = _vkSsr;
+        int slot = arg & (SsrDrySlots - 1), epoch = arg >> 2;
+        s.DryPending[slot] = false;
+        if (epoch != s.DryEpoch) return;
+        uint hit = 1u;
+        if (!ran || s.Dev == null || !s.Dev.ReadMapped(s.DryRead, (long)slot * sizeof(uint), MemoryMarshal.AsBytes(new Span<uint>(ref hit))))
+            return;
+        s.DryCount = hit;
+        s.DryValid = true;
     }
 
     /// <summary>A stage into one <paramref name="f"/> image, or with <paramref name="add"/> the temporal stage's pair:
@@ -293,15 +427,16 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Out.IsNull && s.W == w && s.H == h && s.BlkShift == shift) return true;
         vk.Destroy(s.RecN); vk.Destroy(s.RecW); vk.Destroy(s.Pyr); vk.Destroy(s.Col); vk.Destroy(s.Out);
         vk.Destroy(s.Resolved); vk.Destroy(s.Hist0); vk.Destroy(s.Hist1);
-        int colShift = Math.Min(shift, 1);
+        int hiShift = Math.Min(shift, 1), colShift = Math.Min(shift, 1);
+        int hw = Math.Max(w >> hiShift, 1), hh = Math.Max(h >> hiShift, 1);
         int cw = Math.Max(w >> colShift, 1), ch = Math.Max(h >> colShift, 1), blk = 1 << shift;
-        s.Levels = SsrLevels(w, h);
+        s.Levels = SsrLevels(hw, hh);
         s.ColLevels = SsrLevels(cw, ch);
         s.Ow = (w + blk - 1) >> shift; s.Oh = (h + blk - 1) >> shift;
         const ImageUse attach = SsrAttach, store = ImageUse.Sampled | ImageUse.Storage;
         s.RecN = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1, attach, "vk ssr record n", AliasLanes.Record));
         s.RecW = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, _vkc.SsrRecW, w, h, 1, 1, 1, 1, attach, SsrRecWLabel, AliasLanes.Weight));
-        s.Pyr = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, w, h, 1, s.Levels, 1, 1, store, "vk ssr hi-Z", AliasLanes.Second));
+        s.Pyr = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, hw, hh, 1, s.Levels, 1, 1, store, "vk ssr hi-Z", AliasLanes.Second));
         s.Col = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, cw, ch, 1, s.ColLevels, 1, 1, store, "vk ssr colour", AliasLanes.Small));
         s.Out = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32F, s.Ow, s.Oh, 1, 1, 1, 1, attach, "vk ssr trace", AliasLanes.Narrow));
         s.Resolved = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1, attach, "vk ssr resolve", AliasLanes.Wide));
@@ -309,6 +444,8 @@ public sealed unsafe partial class AlloyRenderer
         s.Hist1 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1, attach, "vk ssr history 1"));
         s.W = w; s.H = h; s.ColShift = colShift; s.BlkShift = shift;
         s.HistValid = false;
+        s.DryValid = false;
+        s.DryEpoch = (s.DryEpoch + 1) & 0x0FFFFFFF;
         if (!s.RecN.IsNull && !s.RecW.IsNull && !s.Pyr.IsNull && !s.Col.IsNull && !s.Out.IsNull && !s.Resolved.IsNull
             && !s.Hist0.IsNull && !s.Hist1.IsNull) return true;
         log.Always($"AlloyRenderer: a {w}x{h} Vulkan screen-space reflection target was REFUSED (logged above) -- no reflections this frame");
@@ -318,7 +455,13 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The world edge and a camera cut: the reflection history shows another place, so the next frame's
     /// resolve stands alone.</summary>
-    internal static void VkSsrRevoke() => _vkSsr.HistValid = false;
+    internal static void VkSsrRevoke()
+    {
+        VkSsrState s = _vkSsr;
+        s.HistValid = false;
+        s.DryValid = false;
+        s.DryEpoch = (s.DryEpoch + 1) & 0x0FFFFFFF;
+    }
 
     /// <summary>A history image moved back to device memory and holds nothing: the next resolve stands alone.</summary>
     private static void VkSsrFollow(VkBackend vk, VkSsrState s)

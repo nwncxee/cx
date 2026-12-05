@@ -112,6 +112,10 @@ internal static class TextureSlots
     /// and <see cref="GrassGround"/>'s -- the grass program is a later pass that rebinds its own, and this one
     /// puts texture 0 back on both.</summary>
     internal const uint ShadowVis = MapBase + 5, ShadowKey = MapBase + 6;
+    /// <summary>The half-resolution mover-debt occlusion image (<see cref="MoverDebt"/>), read by the deferred
+    /// lighting walk's folded epilogue. Takes the spare unit inside the G-buffer block (<see cref="MapBase"/>+3),
+    /// between <see cref="Gbuf2"/> and <see cref="GbufDepth"/>.</summary>
+    internal const uint MoverOcc = MapBase + 3;
     /// <summary>The coverage layer's seed (the lit frame and its depth) and depth write-back (the layer's
     /// multisampled depth), read by <see cref="CoverageLayer"/>'s two full-screen programs alone. The map
     /// block's units, on <see cref="Gbuf0"/>'s argument: those programs run between draw passes and bind no
@@ -351,8 +355,9 @@ internal static class TextureSlots
         // CX-188 step 3: the visibility record -- the lighting pass READS it on these two units, and the shadow
         // pass that WRITES it reads G0 and the depth on the lighting pass's own units.
         check.Expect(deferred.Contains($"layout(binding = {ShadowVis}) uniform sampler2D uShVis;")
-          && deferred.Contains($"layout(binding = {ShadowKey}) uniform usampler2D uShKey;"),
-          $"{ShadowVis}/{ShadowKey} uShVis + uShKey (deferred program)");
+          && deferred.Contains($"layout(binding = {ShadowKey}) uniform usampler2D uShKey;")
+          && deferred.Contains($"layout(binding = {MoverOcc}) uniform sampler2D uMoverOcc;"),
+          $"{ShadowVis}/{ShadowKey}/{MoverOcc} uShVis + uShKey + uMoverOcc (deferred program)");
         string defshadow = ShaderStages.Source(DeferredShadows.ShdCs);
         check.Expect(defshadow.Contains($"layout(binding = {Gbuf0}) uniform usampler2D uGb0;")
           && defshadow.Contains($"layout(binding = {GbufDepth}) uniform sampler2D uGbDepth;")

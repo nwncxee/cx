@@ -248,14 +248,23 @@ public sealed unsafe partial class CasterPass : IExtenderService
         // standing list for its movers, which is two orders of magnitude fewer than the casters.
         bool fresh = _liveGen == AlloyRenderer.CasterGen && _liveEpoch == AlloyRenderer.RecordEpoch
                      && _collectedAt == _frameSeq - 1;
+        bool refreshed = fresh;
         if (!fresh)
         {
-            FrameZones.Count(_liveGen != AlloyRenderer.CasterGen ? FrameZones.Ev.CollectGen
-                           : _liveEpoch != AlloyRenderer.RecordEpoch ? FrameZones.Ev.CollectEpoch : FrameZones.Ev.CollectSkip);
-            Collect();
+            if (_liveGen != AlloyRenderer.CasterGen && _liveEpoch == AlloyRenderer.RecordEpoch
+                && _collectedAt == _frameSeq - 1 && TryIncrementalAdmit())
+            {
+                refreshed = true;
+            }
+            else
+            {
+                FrameZones.Count(_liveGen != AlloyRenderer.CasterGen ? FrameZones.Ev.CollectGen
+                               : _liveEpoch != AlloyRenderer.RecordEpoch ? FrameZones.Ev.CollectEpoch : FrameZones.Ev.CollectSkip);
+                Collect();
+            }
         }
-        else if (!Refresh()) { FrameZones.Count(FrameZones.Ev.CollectRefresh); Collect(); }
-        if (_dumpMovers) { _dumpMovers = false; DumpMovers(fresh); }
+        else if (!Refresh()) { FrameZones.Count(FrameZones.Ev.CollectRefresh); Collect(); refreshed = false; }
+        if (_dumpMovers) { _dumpMovers = false; DumpMovers(refreshed); }
 
         // The sun is the only view with an exterior precondition. The cubes light interiors -- which is where
         // the AC lives (torchlight occluded by walls) -- so they must NOT sit behind this gate.
@@ -423,7 +432,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
                    // #307: what the one submission path cost.
                    ($"(layered bake: {(float)CasterGather.LayerDispatches / _frames:F1} dispatches over " +
                     $"{(float)CasterGather.LayerViews / _frames:F1} views/frame, " +
-                    $"{_gDrawN} staged draws in {_gGroups} batches ({MaskedBatches()} masked)" +
+                    $"{_gDrawN} staged draws in {_gGroups} batches ({MaskedBatches()})" +
                     (_layerFlushFails > 0 ? $", {_layerFlushFails} flush FAILURES" : "") + ") ") +
                    $"(bakes charged to -- sun: blanket {_bakeWhy[WhySun]}, key {_bakeWhy[WhySun + 1]}, " +
                    $"mover {_bakeWhy[WhySun + 2]}; cube: blanket {_bakeWhy[WhyCube]}, key {_bakeWhy[WhyCube + 1]}, " +
@@ -454,7 +463,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
                    $"(cull {(CasterGather.Mode != 0 ? "on" : "OFF -- /shadow gather 1")})" +
                    (CasterGather.Views > 0
                     ? $" -- {(float)CasterGather.Views / _frames:F1} dispatches/frame over " +
-                      $"{_gDrawN} staged draws in {_gGroups} batches ({MaskedBatches()} masked) " +
+                      $"{_gDrawN} staged draws in {_gGroups} batches ({MaskedBatches()}) " +
                       $"({CasterGather.UploadsSkipped}/{CasterGather.UploadsSkipped + CasterGather.Uploads} " +
                       "frame stagings matched the persistent source, nothing uploaded)" +
                       // S8: what a dynamic view's dispatch actually covered, against the staging it used to walk.
@@ -493,7 +502,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
                    // SL1: the per-frame staged-word rewrite walks the refresh's visited set, and one frame in
                    // StageAuditEvery re-reads every staged draw to prove it missed nothing.
                    $", staged-word audit {_gAudits} of {_frames} frames, {_gStaleWords} stale (must be 0)" +
-                   $", {_liveCreatures} posed casters live" +
+                   $", {CountSkinned()} posed casters live" +
                    // The cutout casters: env-mapped materials the engine calls opaque without ever reading
                    // their diffuse alpha, so their depth draw runs the same 0.2 discard the colour pass does.
                    // Zero here with foliage on screen means they are all falling out at one of the three

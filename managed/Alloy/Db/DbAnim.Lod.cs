@@ -35,6 +35,43 @@ public static unsafe partial class DbAnim
     /// also what keeps a GUI scene and the self-checks out of it.</summary>
     private static int _lodWanted;
 
+    /// <summary>Compact dense list of object indices that carry <c>.lod</c> alternates so
+    /// <see cref="LodChoose"/> iterates only LOD-capable objects instead of scanning <c>1..High</c>.</summary>
+    private sealed class LodListState
+    {
+        public int[] Objects = new int[256];
+        public int Count;
+        public readonly int[] Pos = new int[SceneDb.MaxObjects]; // 1-based slot in Objects, 0 = absent
+    }
+    private static readonly LodListState _lodList = new();
+
+    private static void LodTrackAdd(int i)
+    {
+        LodListState st = _lodList;
+        if (st.Pos[i] != 0) return;
+        if (st.Count >= st.Objects.Length)
+            Array.Resize(ref st.Objects, Math.Min(SceneDb.MaxObjects, st.Objects.Length * 2));
+        int idx = st.Count++;
+        st.Objects[idx] = i;
+        st.Pos[i] = idx + 1;
+    }
+
+    private static void LodTrackRemove(int i)
+    {
+        LodListState st = _lodList;
+        int p1 = st.Pos[i];
+        if (p1 == 0) return;
+        int idx = p1 - 1;
+        int last = --st.Count;
+        if (idx != last)
+        {
+            int moved = st.Objects[last];
+            st.Objects[idx] = moved;
+            st.Pos[moved] = idx + 1;
+        }
+        st.Pos[i] = 0;
+    }
+
     /// <summary>The object's index is being (re)used: forget its LOD set, or a recycled index inherits
     /// <c>_lodLevels >= 2</c>, the choice writes <see cref="SceneDb.ObjLodShown"/> 1 or 2 for an object whose
     /// parts are all alternate 0, and the feed then refuses every one of them -- an INVISIBLE object with
@@ -42,6 +79,7 @@ public static unsafe partial class DbAnim
     private static void LodForget(int i)
     {
         if (_lodLevels[i] >= 2) _lodWanted--;
+        LodTrackRemove(i);
         _lodLevels[i] = 0;
         SceneDb.ObjLodShown[i] = 0;
     }
@@ -49,11 +87,12 @@ public static unsafe partial class DbAnim
     private static void LodModels(DbId obj, ModelDef? level1, ModelDef? level2)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
-        byte was = _lodLevels[obj.Index];
+        int i = obj.Index;
+        byte was = _lodLevels[i];
         byte now = (byte)(level2 != null ? 3 : level1 != null ? 2 : 1);
-        _lodLevels[obj.Index] = now;
-        if (was < 2 && now >= 2) _lodWanted++;
-        else if (was >= 2 && now < 2) _lodWanted--;
+        _lodLevels[i] = now;
+        if (was < 2 && now >= 2) { _lodWanted++; LodTrackAdd(i); }
+        else if (was >= 2 && now < 2) { _lodWanted--; LodTrackRemove(i); }
     }
 
     private static void LodDistances(DbId obj, float near, float far)
@@ -111,9 +150,11 @@ public static unsafe partial class DbAnim
         // ponytail: the engine's scale-factor setting still sets the distances; unresolved or unset reads as 1
         float scale = _lodScale != null && *_lodScale > 0f ? *_lodScale : 1f;
         float hyst = Renderer.LodHyst.V;
-        int high = SceneDb.Objects.High;
-        for (int i = 1; i < high; i++)
+        int count = _lodList.Count;
+        int[] objs = _lodList.Objects;
+        for (int k = 0; k < count; k++)
         {
+            int i = objs[k];
             if (!SceneDb.Objects.LiveAt(i)) continue;
             if (_lodLevels[i] < 2) continue;
             if (SceneDb.ObjScene[i].Index != sceneIndex) continue;

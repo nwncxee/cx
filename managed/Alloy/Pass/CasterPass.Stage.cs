@@ -187,6 +187,28 @@ public sealed unsafe partial class CasterPass
         for (int g = 0; g < _gGroups; g++) if (_gTex[g] != 0) b++;
         return $"{b} masked bound";
     }
+
+    /// <summary>Scratch buffers and standing group keys for incremental <see cref="GatherStage"/> batch appends.</summary>
+    private sealed class StageIncState
+    {
+        public readonly long[] GroupKey = new long[MaxCasters];
+        public readonly int[] AddCount = new int[MaxCasters];
+        public readonly int[] Shift = new int[MaxCasters];
+        public int[] NewGroup = new int[256];
+        public long[] NewKey = new long[256];
+        public bool[] NewMasked = new bool[256];
+
+        public void EnsureNewCap(int need)
+        {
+            if (need <= NewGroup.Length) return;
+            int cap = NewGroup.Length;
+            while (cap < need) cap *= 2;
+            NewGroup = new int[cap];
+            NewKey = new long[cap];
+            NewMasked = new bool[cap];
+        }
+    }
+    private static readonly StageIncState _gInc = new();
     /// <summary>The frame produced a coherent staging -- a non-empty one the gather accepted, or a
     /// genuinely empty world. False = the gather refused a non-empty staging (no program, no sphere buffer
     /// yet), and the views must NOT bake -- baking would clear live shadows out of the maps.</summary>
@@ -221,11 +243,156 @@ public sealed unsafe partial class CasterPass
     /// the cull itself happens here exactly once -- the VAO lookup, the mask-texture resolve, the record.
     /// Inside the bracket, because the mask resolve issues Alloy's own texture copy. False = a non-empty
     /// staging was REFUSED, so the views must idle; an empty world stages true and its views bake clears.</summary>
+    /// <summary>Deduplicates DB-mode mask-texture census counts (<see cref="_texQueried"/> / <see cref="_texWithAlpha"/>).</summary>
+    private sealed class DbTexMaskState
+    {
+        public readonly int[] Keys = new int[TexCacheSize];
+    }
+    private static readonly DbTexMaskState _dbTexMask = new();
+
+    private static void TallyDbTexMask(int tex, float holes)
+    {
+        if (tex <= 0) return;
+        int[] keys = _dbTexMask.Keys;
+        int h = (int)((uint)tex * 2654435761u % TexCacheSize);
+        for (int probe = 0; probe < 8; probe++)
+        {
+            int k = (h + probe) % TexCacheSize;
+            if (keys[k] == tex) return;
+            if (keys[k] != 0) continue;
+            keys[k] = tex;
+            _texQueried++;
+            if (holes > 0f) _texWithAlpha++;
+            return;
+        }
+    }
+
+    /// <summary>Compute the staging verdict and <see cref="BatchKey"/> for live caster <paramref name="i"/>.</summary>
+    private static void StageEntryKey(int i, bool tally, out long key, out bool isMasked, out bool skip)
+    {
+        key = 0; isMasked = false;
+        if (!AlloyRenderer.CasterGeometry(_liveVao[i])) { skip = true; return; }
+        // #265: resolve the OWNED name first and put the coverage question to IT -- the mask and colour
+        // passes sample the owned copy, which may be a BCn transcode whose block-quantized alpha sits on
+        // the other side of the cutout from the engine's raw original.
+        // CX-120: a DB caster's diffuse lives in the scene database's own texture registry -- another id
+        // space and another coverage memo -- so BOTH questions go there instead (DbCasterMask).
+        bool db = AlloyRenderer.DbSlot(_liveSlot[i]);
+        int dbTex = 0; float dbHoles = 0f, dbGraded = 0f;
+        if (db && _liveTex[i] != 0 && AlloyRenderer.DbCasterMask(_liveSlot[i], out dbTex, out dbHoles, out dbGraded) && tally)
+            TallyDbTexMask(dbTex, dbHoles);
+        int drawTex = _liveTex[i] != 0 ? (db ? dbTex : OwnedTextures.Draw(_liveTex[i])) : 0;
+        // #363: a translucent diffuse (glass) has no holes at all; it qualifies on its graded fraction
+        // instead and skips the mode-2 hole gate, which would hand it straight back to the solid stage.
+        // Env-mapped reflectivity alpha must never qualify as glass unless the draw is explicitly blended/faded.
+        bool glass = drawTex != 0 && _maskDither > 0
+                     && (_liveBlend[i] || _liveFade[i]
+                         || (_liveCut[i] != CasterCut.EnvAlpha && (db ? dbGraded : TexGraded(drawTex)) >= _maskGraded));
+        bool content = _liveContent[i] != 0;
+        if (content && tally) NoteContentTwin();
+        bool cover = drawTex != 0 && (_liveCut[i] == CasterCut.Coverage || content);
+        int masked = drawTex != 0 && _vk.Mask != null && _maskMode != 0
+                     && (cover || glass || (db ? dbHoles > 0f : TexHasAlpha(drawTex))) ? drawTex : 0;
+        if (masked == 0 && _liveTex[i] != 0 && _vk.Mask == null && tally) _maskNoProg++;
+        if (masked != 0 && (_maskMode == 0
+                            || (_maskMode == 2 && !cover && !glass && (db ? dbHoles : TexHoles(masked)) < _maskHoles))) masked = 0;
+        if (masked != 0 && _maskMode < 0) { skip = true; return; }
+        // a blended caster the mask stage cannot take (no diffuse, no UVs, mask off) casts nothing, as before #363
+        if (_liveBlend[i] && masked == 0) { skip = true; return; }
+        skip = false;
+        isMasked = masked != 0;
+        key = BatchKey(masked, (int)_liveCut[i], _liveVao[i], _livePrim[i]);
+    }
+
+    /// <summary>Append newly admitted live entries <c>[from..to)</c> into existing <see cref="_gGroups"/> batches
+    /// without re-resolving or sorting existing entries. False when a brand-new batch key is required.</summary>
+    private static bool TryStageAppend(CasterSrcRec* src, int from, int to, ref bool changed)
+    {
+        if (_gN <= 0 || _gGroups <= 0 || to > MaxCasters) return false;
+        int kCount = to - from;
+        if (kCount <= 0) { _admit.StagedLiveCount = to; return true; }
+        _gInc.EnsureNewCap(kCount);
+        Array.Clear(_gInc.AddCount, 0, _gGroups);
+        int added = 0, addedMasked = 0, addedCreatures = 0;
+        for (int idx = 0; idx < kCount; idx++)
+        {
+            int i = from + idx;
+            StageEntryKey(i, tally: true, out long key, out bool isMasked, out bool skip);
+            if (skip) { _gInc.NewGroup[idx] = -1; continue; }
+            int found = -1;
+            for (int g = 0; g < _gGroups; g++)
+                if (_gInc.GroupKey[g] == key) { found = g; break; }
+            if (found < 0) return false;
+            _gInc.NewGroup[idx] = found;
+            _gInc.NewKey[idx] = key;
+            _gInc.NewMasked[idx] = isMasked;
+            _gInc.AddCount[found]++;
+            added++;
+            if (isMasked) addedMasked++;
+            if (_liveSkinned[i]) addedCreatures++;
+        }
+        if (_gN + added > MaxCasters) return false;
+        if (added == 0)
+        {
+            for (int idx = 0; idx < kCount; idx++)
+            {
+                int i = from + idx;
+                _gAt[i] = -1;
+                _gDirtyMark[i] = false;
+            }
+            _admit.StagedLiveCount = to;
+            return true;
+        }
+        int acc = 0;
+        for (int g = 0; g < _gGroups; g++) { _gInc.Shift[g] = acc; acc += _gInc.AddCount[g]; }
+        for (int g = _gGroups - 1; g >= 0; g--)
+        {
+            int oldStart = _gStart[g], len = _gLen[g], sh = _gInc.Shift[g], add = _gInc.AddCount[g];
+            int newStart = oldStart + sh;
+            if (sh > 0)
+            {
+                for (int x = len - 1; x >= 0; x--)
+                {
+                    int dst = newStart + x, sIdx = oldStart + x;
+                    src[dst] = src[sIdx];
+                    src[dst].OutBase = (uint)newStart;
+                    _gKey[dst] = _gKey[sIdx];
+                    int liveIdx = _gLive[sIdx];
+                    _gLive[dst] = liveIdx;
+                    _gAt[liveIdx] = dst;
+                }
+                _gStart[g] = newStart;
+            }
+            if (add > 0) _gLen[g] = len + add;
+            _gInc.Shift[g] = newStart + len;
+        }
+        for (int idx = 0; idx < kCount; idx++)
+        {
+            int i = from + idx;
+            _gDirtyMark[i] = false;
+            int g = _gInc.NewGroup[idx];
+            if (g < 0) { _gAt[i] = -1; continue; }
+            int d = _gInc.Shift[g]++;
+            _gLive[d] = i;
+            _gKey[d] = _gInc.NewKey[idx];
+            _gAt[i] = d;
+            if (_liveDyn[i]) _gDynN[g]++;
+            StageOne(src, d, i, g, _gStart[g]);
+        }
+        _gN += added;
+        _gMasked += addedMasked;
+        _gCreatures += addedCreatures;
+        _admit.StagedLiveCount = to;
+        changed = true;
+        return true;
+    }
+
     private static bool GatherStage()
     {
         if (_gCollectSeq == _collectSeq && _gListVer == _listVer)
         {   // #328: the list stood, so the staging stands. The set flag is the one word that moves per frame
             // (a caster starting or stopping); the gather skips the upload when nothing did.
+            bool rebuilt = false;
             fixed (CasterSrcRec* src = _gSrc)
             {
                 bool changed = false;
@@ -249,11 +416,19 @@ public sealed unsafe partial class CasterPass
                     for (int d = 0; d < _gN; d++)
                         if (WriteStagedWords(src, d, _gLive[d])) { _gStaleWords++; changed = true; }
                 }
-                bool stood = _gN == 0 || VkGatherBegin(_gN, src, changed);
-                _gDrawN = stood ? _gN : 0;
-                if (stood) { _submitMasked += _gMasked; StageDynamicSource(); }
-                else StandDynamicSource();
-                return stood;
+                if (_admit.StagedLiveCount >= 0 && _liveCount > _admit.StagedLiveCount
+                    && !TryStageAppend(src, _admit.StagedLiveCount, _liveCount, ref changed))
+                {
+                    rebuilt = true;
+                }
+                if (!rebuilt)
+                {
+                    bool stood = _gN == 0 || VkGatherBegin(_gN, src, changed);
+                    _gDrawN = stood ? _gN : 0;
+                    if (stood) { _submitMasked += _gMasked; StageDynamicSource(); }
+                    else StandDynamicSource();
+                    return stood;
+                }
             }
         }
         int n = 0, creatures = 0, maskedN = 0;
@@ -265,77 +440,38 @@ public sealed unsafe partial class CasterPass
         Array.Fill(_gAt, -1, 0, _liveCount);
         for (int i = 0; i < _liveCount; i++)
         {
-            if (!AlloyRenderer.CasterGeometry(_liveVao[i])) continue;
-            // #265: resolve the OWNED name first and put the coverage question to IT -- the mask and colour
-            // passes sample the owned copy, which may be a BCn transcode whose block-quantized alpha sits on
-            // the other side of the cutout from the engine's raw original.
-            // CX-120: a DB caster's diffuse lives in the scene database's own texture registry -- another id
-            // space and another coverage memo -- so BOTH questions go there instead (DbCasterMask). Asked
-            // through OwnedTextures they came back as the registry slot NUMBER to bind as a GL name and
-            // "never scanned" for every texture, which is how 813 arena casters alpha-tested against
-            // someone else's texture and the sun cascades baked empty.
-            bool db = AlloyRenderer.DbSlot(_liveSlot[i]);
-            int dbTex = 0; float dbHoles = 0f, dbGraded = 0f;
-            if (db) AlloyRenderer.DbCasterMask(_liveSlot[i], out dbTex, out dbHoles, out dbGraded);
-            int drawTex = db ? dbTex : _liveTex[i] != 0 ? OwnedTextures.Draw(_liveTex[i]) : 0;
-            // the coverage figures come from the upload scan of the decoded image; /shadow mask skip is the A/B
-            // #363: a translucent diffuse (glass) has no holes at all; it qualifies on its graded fraction
-            // instead and skips the mode-2 hole gate, which would hand it straight back to the solid stage.
-            bool glass = drawTex != 0 && _maskDither > 0
-                         && (_liveBlend[i] || _liveFade[i] || (db ? dbGraded : TexGraded(drawTex)) >= _maskGraded);
-            // CX-227: a declared coverage part is admitted on the DECLARATION, not on what its diffuse
-            // measures -- the author already said the alpha is coverage, so no hole or graded fraction has
-            // to vouch for it. Carried on the cut kind, which the collect set from the facts.
-            // CX-218: and so is a slot-1 coverage part -- its diffuse measures nothing relevant (a DXT1 skin
-            // with no alpha at all, or an env reflectivity mask), so a hole fraction could never vouch for it.
-            // CX-303: ...and so is a content pair's caster, whose twin computes the pair's own coverage.
-            bool content = _liveContent[i] != 0;
-            if (content) NoteContentTwin();
-            bool cover = drawTex != 0 && (_liveCut[i] == CasterCut.Coverage || content);
-            int masked = drawTex != 0 && _vk.Mask != null && _maskMode != 0
-                         && (cover || glass || (db ? dbHoles > 0f : TexHasAlpha(drawTex))) ? drawTex : 0;
-            if (masked == 0 && _liveTex[i] != 0 && _vk.Mask == null) _maskNoProg++;
-            // The mask MODE is decided here, in the key, not at the draw: a masked texture the mode draws
-            // solid merges into its (VAO, prim) batch instead of costing one indirect call per view per
-            // texture. The knobs bump _listVer so a change re-stages.
-            if (masked != 0 && (_maskMode == 0
-                                || (_maskMode == 2 && !cover && !glass && (db ? dbHoles : TexHoles(masked)) < _maskHoles))) masked = 0;
-            if (masked != 0 && _maskMode < 0) continue;
-            // a blended caster the mask stage cannot take (no diffuse, no UVs, mask off) casts nothing, as before #363
-            if (_liveBlend[i] && masked == 0) continue;
-            if (masked != 0) maskedN++;
+            StageEntryKey(i, tally: true, out long key, out bool isMasked, out bool skip);
+            if (skip) continue;
+            if (isMasked) maskedN++;
             _gLive[n] = i;
-            // #302: the cutout threshold is a per-BATCH uniform now, exactly as the colour path spells it
-            // (uAlphaCut), so it joins the key rather than riding in a per-draw record. The batch takes the
-            // kind of its first entry, so the KIND is a key field: two bits at 60, with masked above it,
-            // the (VAO, prim) pair below and the mask texture name in the low 32.
-            _gKey[n] = BatchKey(masked, (int)_liveCut[i], _liveVao[i], _livePrim[i]);
+            _gKey[n] = key;
             n++;
-            if (i < _liveCreatures) creatures++;
+            if (_liveSkinned[i]) creatures++;
         }
         _gDrawN = 0;
-        if (n == 0) return true;   // an empty world is a coherent staging: every view bakes a clear
+        if (n == 0) { _gGroups = 0; _gCreatures = 0; _admit.StagedLiveCount = _liveCount; return true; }   // an empty world is a coherent staging: every view bakes a clear
         Array.Sort(_gKey, _gLive, 0, n);
-        int g = -1;
+        int g2 = -1;
         fixed (CasterSrcRec* src = _gSrc)
             for (int d = 0; d < n; d++)
             {
                 int i = _gLive[d];
-                if (g < 0 || _gKey[d] != _gKey[d - 1])
+                if (g2 < 0 || _gKey[d] != _gKey[d - 1])
                 {
-                    g++;
-                    _gStart[g] = d; _gVao[g] = _liveVao[i]; _gPrim[g] = _livePrim[i];
-                    _gTex[g] = (int)(_gKey[d] & 0xffffffffL);
-                    _gTexId[g] = _gTex[g] != 0 && AlloyRenderer.DbSlot(_liveSlot[i]) ? AlloyRenderer.DbCasterTexId(_liveSlot[i]) : default;
-                    _gCut[g] = _liveCut[i];
-                    _gDynN[g] = 0;
+                    g2++;
+                    _gStart[g2] = d; _gVao[g2] = _liveVao[i]; _gPrim[g2] = _livePrim[i];
+                    _gTex[g2] = (int)(_gKey[d] & 0xffffffffL);
+                    _gTexId[g2] = _gTex[g2] != 0 && AlloyRenderer.DbSlot(_liveSlot[i]) ? AlloyRenderer.DbCasterTexId(_liveSlot[i]) : default;
+                    _gCut[g2] = _gTex[g2] == 0 ? CasterCut.Cutout : _liveCut[i];
+                    _gDynN[g2] = 0;
+                    _gInc.GroupKey[g2] = _gKey[d];
                 }
-                _gLen[g] = d - _gStart[g] + 1;
+                _gLen[g2] = d - _gStart[g2] + 1;
                 _gAt[i] = d;
-                if (_liveDyn[i]) _gDynN[g]++;
-                StageOne(src, d, i, g, _gStart[g]);
+                if (_liveDyn[i]) _gDynN[g2]++;
+                StageOne(src, d, i, g2, _gStart[g2]);
             }
-        _gGroups = g + 1; _gCreatures = creatures; _gN = n; _gMasked = maskedN;
+        _gGroups = g2 + 1; _gCreatures = creatures; _gN = n; _gMasked = maskedN; _admit.StagedLiveCount = _liveCount;
         bool ok;
         fixed (CasterSrcRec* src = _gSrc)
         {
@@ -393,7 +529,11 @@ public sealed unsafe partial class CasterPass
     {
         int mask = 0;
         for (int q = 0; q < _moverCount && mask != AllFaces; q++)
-        { int m = _moverIdx[q]; mask |= FacesOf(pos, far, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]); }
+        {
+            int m = _moverIdx[q];
+            if (_liveSkinned[m] || _liveCreature[m] || _liveR[m] >= Shadows.DynMin.V)
+                mask |= FacesOf(pos, far, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]);
+        }
         for (int q = 0; q < _sMoverCount && mask != AllFaces; q++)
         { int m = _sMoverIdx[q]; mask |= FacesOf(pos, far, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]); }
         for (int q = 0; q < _ghostCount && mask != AllFaces; q++)
@@ -405,7 +545,12 @@ public sealed unsafe partial class CasterPass
     private static bool EventInFit(Vector3 c, Vector3 dir, float radius, float margin)
     {
         for (int q = 0; q < _moverCount; q++)
-        { int m = _moverIdx[q]; if (InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z, _liveR[m], dir, radius, radius + margin)) return true; }
+        {
+            int m = _moverIdx[q];
+            if ((_liveSkinned[m] || _liveCreature[m] || _liveR[m] >= Shadows.DynMin.V)
+                && InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z, _liveR[m], dir, radius, radius + margin))
+                return true;
+        }
         for (int q = 0; q < _sMoverCount; q++)
         { int m = _sMoverIdx[q]; if (InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z, _liveR[m], dir, radius, radius + margin)) return true; }
         for (int q = 0; q < _ghostCount; q++)

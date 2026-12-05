@@ -24,19 +24,19 @@ public static unsafe class HitGrid
     private const byte FileStarved = 4;
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_hit_grid_new(int maxObjects);
-    [DllImport("cxrs")] private static extern int cxrs_hit_grid_entry_cap(IntPtr g);
-    [DllImport("cxrs")] private static extern int cxrs_hit_grid_entries(IntPtr g);
-    [DllImport("cxrs")] private static extern int cxrs_hit_grid_oversize(IntPtr g);
-    [DllImport("cxrs")] private static extern int cxrs_hit_grid_filed(IntPtr g);
-    [DllImport("cxrs")] private static extern long cxrs_hit_grid_refiles(IntPtr g);
-    [DllImport("cxrs")] private static extern long cxrs_hit_grid_refiles_skipped(IntPtr g);
-    [DllImport("cxrs")] private static extern long cxrs_hit_grid_truncated(IntPtr g);
-    [DllImport("cxrs")] private static extern long cxrs_hit_grid_starved(IntPtr g);
-    [DllImport("cxrs")] private static extern byte cxrs_hit_grid_file_rect(IntPtr g, int o, int x0, int y0, int x1, int y1);
-    [DllImport("cxrs")] private static extern void cxrs_hit_grid_remove(IntPtr g, int o);
-    [DllImport("cxrs")] private static extern void cxrs_hit_grid_describe(
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_hit_grid_entry_cap(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_hit_grid_entries(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_hit_grid_oversize(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_hit_grid_filed(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_hit_grid_refiles(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_hit_grid_refiles_skipped(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_hit_grid_truncated(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_hit_grid_starved(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_hit_grid_file_rect(IntPtr g, int o, int x0, int y0, int x1, int y1);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_hit_grid_remove(IntPtr g, int o);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_hit_grid_describe(
         IntPtr g, int o, int* filedOut, int* oversizeOut, int* x0Out, int* y0Out, int* x1Out, int* y1Out);
-    [DllImport("cxrs")] private static extern int cxrs_hit_grid_query(
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_hit_grid_query(
         IntPtr g, float fromX, float fromY, float toX, float toY, int cx, int cy, int ex, int ey, int* dst, int cap);
 
     private static readonly IntPtr _grid = cxrs_hit_grid_new(SceneDb.MaxObjects);

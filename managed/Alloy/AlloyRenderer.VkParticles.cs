@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -23,6 +24,7 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public VkProg? Prog;
         public bool Tried, Live;
+        public int PrewarmStep;
         public BufferId Recs, Idx;
         public long RecCap, IdxCap;
         /// <summary>A pipeline per class: punch-through writes depth, blended and additive blend over.</summary>
@@ -45,6 +47,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The first texture names that drew on the stand-in, each said once.</summary>
         public readonly uint[] NoTexSaid = new uint[8];
         public int NoTexSaidN;
+        /// <summary>Cached per-layer invariant loose-block templates for unlit and lit particle groups.</summary>
+        public byte[] BaseUnlit = [], BaseLit = [];
     }
 
     private static VkPartState _vkPart = new();
@@ -57,6 +61,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int i = 0; i < s.Pipes.Length; i++) { vk.Destroy(s.Pipes[i]); s.Pipes[i] = default; }
         VkProgFree(vk, s.Prog); s.Prog = null;
         s.Tried = false;
+        s.PrewarmStep = 0;
         vk.Destroy(s.MotionPipe); s.MotionPipe = default;
         VkProgFree(vk, s.Motion); s.Motion = null;
         s.MotionTried = false;
@@ -129,9 +134,14 @@ public sealed unsafe partial class AlloyRenderer
                                     bool lit, bool soft, int* viewport, float near, float far, int groups, bool additive,
                                     out bool punched)
     {
-        int cls = -1, drew = 0;
+        int cls = -1, drew = 0, prevLoose = -1, prevPass = -1;
+        long prevTex = -1;
         bool? cull = null;
         punched = false;
+        // Hoist invariant per-layer loose block bytes: within one VkPartGroups call, only groupLit and Emissive vary.
+        bool unlitBuilt = false, litBuilt = false;
+        int unlitLastAt = -1, unlitEmis1At = -1, litLastAt = -1, litEmis1At = -1;
+        float unlitLastEmis = float.NaN, litLastEmis = float.NaN;
         for (int gi = 0; gi < groups; gi++)
         {
             Particles.VkGroup g = Particles.VkGroupAt(gi);
@@ -144,15 +154,23 @@ public sealed unsafe partial class AlloyRenderer
                 cls = g.Cls;
                 side.SetPipeline(pipe);
                 side.SetDepthState(VkPartDepth(cls));
+                VkPartPushCut(side, cls);
             }
             if (VkPartCullMoves(ref cull, g.Cull, rebound))
                 side.SetRasterState(new RasterState(g.Cull ? CullMode.Back : CullMode.None));
-            VkPartPushCut(side, cls);
             bool groupLit = lit && cls == Particles.VkBlend;
-            int loose = VkPartBlock(s, v, p, eye, g, groupLit, soft, viewport, near, far);
+            int loose = groupLit
+                ? VkPartStageBlock(s, v, p, eye, g.Emissive, true, additive, soft, viewport, near, far,
+                                   ref litBuilt, ref s.BaseLit, ref litLastAt, ref litEmis1At, ref litLastEmis)
+                : VkPartStageBlock(s, v, p, eye, g.Emissive, false, additive, soft, viewport, near, far,
+                                   ref unlitBuilt, ref s.BaseUnlit, ref unlitLastAt, ref unlitEmis1At, ref unlitLastEmis);
             int pass = groupLit ? VkArenaPass() : -1;
             if (loose < 0 || (groupLit && pass < 0)) return -1;
-            VkPartBind(side, s, s.Prog!, c, loose, pass, g.Tex, soft);
+            if (loose != prevLoose || pass != prevPass || (long)g.Tex != prevTex)
+            {
+                VkPartBind(side, s, s.Prog!, c, loose, pass, g.Tex, soft);
+                prevLoose = loose; prevPass = pass; prevTex = g.Tex;
+            }
             side.Draw(g.Parts * 6, 1, g.Start * 6, 0);
             punched |= VkPartDepth(cls).Write;
             drew++;
@@ -181,10 +199,38 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>One group's loose block, as GL's pass sets its terms: the camera, the fog, the class's cut and blend
-    /// switch, the emissive gain and, for a lit group, the pass block's receivers with the media offsets.</summary>
-    private static int VkPartBlock(VkPartState s, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, in Particles.VkGroup g,
-                                   bool lit, bool soft, int* viewport, float near, float far)
+    /// <summary>Stage a particle group's loose block from a once-captured layer template, updating only <c>uEmissive</c>
+    /// and reusing prior arena slices when emissive matches.</summary>
+    private static int VkPartStageBlock(VkPartState s, Matrix4x4* view, Matrix4x4* proj, Vector3 eye,
+                                        float emissive, bool lit, bool additive, bool soft, int* viewport, float near, float far,
+                                        ref bool built, ref byte[] cache, ref int lastAt, ref int emis1At, ref float lastEmis)
+    {
+        VkProg p = s.Prog!;
+        if (!built)
+        {
+            built = true;
+            if (cache.Length != p.Block.Length) cache = new byte[p.Block.Length];
+            VkPartFillBase(s, view, proj, eye, emissive, lit, additive, soft, viewport, near, far);
+            p.Block.AsSpan().CopyTo(cache);
+            lastAt = VkArena(cache);
+            lastEmis = emissive;
+            if (emissive == 1f) emis1At = lastAt;
+            return lastAt;
+        }
+        if (emissive == lastEmis) return lastAt;
+        if (emissive == 1f && emis1At >= 0) return emis1At;
+        if (s.Emis >= 0)
+            MemoryMarshal.Write(cache.AsSpan(p.Members[s.Emis].Offset), emissive);
+        int at = VkArena(cache);
+        lastAt = at; lastEmis = emissive;
+        if (emissive == 1f) emis1At = at;
+        return at;
+    }
+
+    /// <summary>Populate <see cref="VkProg.Block"/> once with the camera, fog, class switches and lit pass block for a
+    /// particle layer's groups.</summary>
+    private static void VkPartFillBase(VkPartState s, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, float emissive,
+                                       bool lit, bool additive, bool soft, int* viewport, float near, float far)
     {
         VkProg p = s.Prog!;
         Array.Clear(p.Block);
@@ -195,10 +241,10 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(s.Proj, *proj);
             LooseBlock.Set(s.Eye, [eye.X, eye.Y, eye.Z]);
             UploadFog(p.F);
-            LooseBlock.Set(s.Add, Particles.VkInGlow(g.Cls) ? 1 : 0);
-            LooseBlock.Set(s.React, Particles.VkFeedsUpscaler(g.Cls, PostChain.Jittered) ? 1 : 0);
+            LooseBlock.Set(s.Add, additive ? 1 : 0);
+            LooseBlock.Set(s.React, !(PostChain.Jittered && additive) ? 1 : 0);
             LooseBlock.Set(s.Lit, lit ? 1 : 0);
-            LooseBlock.Set(s.Emis, g.Emissive);
+            LooseBlock.Set(s.Emis, emissive);
             LooseBlock.Set(s.Viz, Particles.VizMode);
             LooseBlock.Set(s.Soft, soft ? 1 : 0);
             if (lit)
@@ -210,7 +256,6 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
         finally { LooseBlock.EndCapture(); }
-        return VkArena(p.Block);
     }
 
     /// <summary>Say, once per texture and for the first few, that a group's texture has no Vulkan copy: its sprites
@@ -284,26 +329,57 @@ public sealed unsafe partial class AlloyRenderer
     internal static SamplerId VkPartSampler(bool owned, SamplerId pass, SamplerId texture)
         => owned || texture.IsNull ? pass : texture;
 
+    /// <summary>Under the loading hold: step the particle program and its three class pipelines within
+    /// <paramref name="deadlineTicks"/>. True when done (or disabled/refused).</summary>
+    internal static bool VkPartPrewarmStep(VkBackend vk, long deadlineTicks, ExtenderLog log)
+    {
+        if (!Particles.VkOn) return true;
+        VkPartState s = _vkPart;
+        if (s.Dev != vk) _vkPart = s = new VkPartState { Dev = vk };
+        if (s.Tried) return true;
+        return VkPartAdvance(vk, s, deadlineTicks, log);
+    }
+
     /// <summary>The program, its three pipelines and the un-mipmapped clamp sampler, made once per device. A refusal is
     /// said once and the pass sits the session out (GL's own refusal stands it down the same way).</summary>
     private static bool VkPartEnsure(VkBackend vk, VkPartState s, ExtenderLog log)
     {
-        if (s.Tried) return s.Prog != null;
-        s.Tried = true;
-        s.Side ??= new CommandList("vulkan particles", PartArenaBytes, log);
-        if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
-        VkProg? p = VkBuild(vk, VkPartText(), "particles", false, log);
-        if (p != null)
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Eye = LooseBlock.Loc("uEye");
-                s.Add = LooseBlock.Loc("uAdditive"); s.React = LooseBlock.Loc("uReactOn"); s.Lit = LooseBlock.Loc("uLit");
-                s.Emis = LooseBlock.Loc("uEmissive"); s.Viz = LooseBlock.Loc("uViz"); s.Soft = LooseBlock.Loc("uSoftOn");
-                s.SunMedia = LooseBlock.Loc("uSunMedia"); s.LocalMedia = LooseBlock.Loc("uLocalMedia");
-                s.Cubes = LooseBlock.Loc("uLocalCubes");
-            });
-        for (int cls = 0; p != null && cls < s.Pipes.Length; cls++)
+        if (!s.Tried) VkPartAdvance(vk, s, long.MaxValue, log);
+        return s.Prog != null;
+    }
+
+    private static bool VkPartAdvance(VkBackend vk, VkPartState s, long deadlineTicks, ExtenderLog log)
+    {
+        if (s.PrewarmStep == 0)
         {
+            s.Side ??= new CommandList("vulkan particles", PartArenaBytes, log);
+            if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+            VkProg? p = VkBuild(vk, VkPartText(), "particles", false, log);
+            if (p != null)
+                LooseBlock.Resolve(p.Names, () =>
+                {
+                    s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Eye = LooseBlock.Loc("uEye");
+                    s.Add = LooseBlock.Loc("uAdditive"); s.React = LooseBlock.Loc("uReactOn"); s.Lit = LooseBlock.Loc("uLit");
+                    s.Emis = LooseBlock.Loc("uEmissive"); s.Viz = LooseBlock.Loc("uViz"); s.Soft = LooseBlock.Loc("uSoftOn");
+                    s.SunMedia = LooseBlock.Loc("uSunMedia"); s.LocalMedia = LooseBlock.Loc("uLocalMedia");
+                    s.Cubes = LooseBlock.Loc("uLocalCubes");
+                });
+            s.Prog = p;
+            if (p == null)
+            {
+                s.Tried = true;
+                s.PrewarmStep = 4;
+                log.Always("AlloyRenderer: the Vulkan particle program or a pipeline was REFUSED (logged above) -- no particles are "
+                         + "drawn on Vulkan this session");
+                return true;
+            }
+            s.PrewarmStep = 1;
+            if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
+        }
+        while (s.PrewarmStep <= s.Pipes.Length)
+        {
+            int cls = s.PrewarmStep - 1;
+            VkProg p = s.Prog!;
             var d = new PipelineDesc
             {
                 Vs = p.Vs, Fs = p.Fs, Topo = Topology.Triangles, Raster = new RasterState(CullMode.None),
@@ -325,14 +401,17 @@ public sealed unsafe partial class AlloyRenderer
             {
                 for (int j = 0; j < s.Pipes.Length; j++) { vk.Destroy(s.Pipes[j]); s.Pipes[j] = default; }
                 VkProgFree(vk, p);
-                p = null;
-                break;
+                s.Prog = null;
+                s.Tried = true;
+                s.PrewarmStep = 4;
+                log.Always("AlloyRenderer: the Vulkan particle program or a pipeline was REFUSED (logged above) -- no particles are "
+                         + "drawn on Vulkan this session");
+                return true;
             }
+            s.PrewarmStep++;
+            if (s.PrewarmStep <= s.Pipes.Length && Stopwatch.GetTimestamp() >= deadlineTicks) return false;
         }
-        s.Prog = p;
-        if (p == null)
-            log.Always("AlloyRenderer: the Vulkan particle program or a pipeline was REFUSED (logged above) -- no particles are "
-                     + "drawn on Vulkan this session");
-        return p != null;
+        s.Tried = true;
+        return true;
     }
 }

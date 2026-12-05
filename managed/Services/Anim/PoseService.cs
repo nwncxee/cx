@@ -264,6 +264,24 @@ public sealed unsafe class PoseService : IExtenderService
         return 1;
     }
 
+    private const int BoneCacheSlots = 1024;
+    private const int BoneCacheMask = BoneCacheSlots - 1;
+
+    private struct BoneCacheEntry
+    {
+        public uint ObjId;
+        public int TreeGen, First, Count;
+        public BoneParts Pats;
+        public BoneParts Bones;
+    }
+
+    private sealed class BoneCacheState
+    {
+        public readonly BoneCacheEntry[] Entries = new BoneCacheEntry[BoneCacheSlots];
+    }
+
+    private static readonly BoneCacheState _boneCache = new();
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DbFindBones(nint gob, byte** rigPtrs16, nint* outBones16)
     {
@@ -272,6 +290,21 @@ public sealed unsafe class PoseService : IExtenderService
         DbId o = PoseRig.Obj(gob);
         if (o.IsNull) return;
         int first = SceneDb.ObjPartFirst[o.Index], n = SceneDb.ObjPartCount[o.Index];
+        int treeGen = DbAnim.TreeGenOf(o);
+        ref BoneCacheEntry ce = ref _boneCache.Entries[o.Index & BoneCacheMask];
+        if (ce.ObjId == o.Value && ce.TreeGen == treeGen && ce.First == first && ce.Count == n)
+        {
+            bool sameRig = true;
+            for (int b = 0; b < Bones.Count; b++)
+            {
+                if (ce.Pats[b] != (long)(nint)rigPtrs16[b]) { sameRig = false; break; }
+            }
+            if (sameRig)
+            {
+                for (int b = 0; b < Bones.Count; b++) outBones16[b] = (nint)ce.Bones[b];
+                return;
+            }
+        }
         byte* name = stackalloc byte[32];
         for (int p = first; p < first + n; p++)
         {
@@ -294,6 +327,15 @@ public sealed unsafe class PoseService : IExtenderService
                     break;
                 }
             }
+        }
+        ce.ObjId = o.Value;
+        ce.TreeGen = treeGen;
+        ce.First = first;
+        ce.Count = n;
+        for (int b = 0; b < Bones.Count; b++)
+        {
+            ce.Pats[b] = (long)(nint)rigPtrs16[b];
+            ce.Bones[b] = (long)outBones16[b];
         }
     }
 

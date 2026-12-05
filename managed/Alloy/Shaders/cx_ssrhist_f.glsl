@@ -17,17 +17,25 @@ void main()
 {
     ivec2 px = ivec2(gl_FragCoord.xy), lim = textureSize(uRes, 0) - 1;
     vec4 cur = texelFetch(uRes, px, 0);
+    if (uHistOn == 0 && cur.rgb == vec3(0.0)) discard;
     vec3 res = cur.rgb;
     if (uHistOn != 0)
     {
         vec3 mn = cur.rgb, mx = cur.rgb;
-        for (int y = -1; y <= 1; y++)
-            for (int x = -1; x <= 1; x++)
-            {
-                if (x == 0 && y == 0) continue;
-                vec3 c = texelFetch(uRes, clamp(px + ivec2(x, y), ivec2(0), lim), 0).rgb;
-                mn = min(mn, c); mx = max(mx, c);
-            }
+        const ivec2 card[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+        const ivec2 diag[4] = ivec2[4](ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1), ivec2(1, 1));
+        for (int i = 0; i < 4; i++)
+        {
+            vec3 c = texelFetch(uRes, clamp(px + card[i], ivec2(0), lim), 0).rgb;
+            mn = min(mn, c); mx = max(mx, c);
+        }
+        // Fast reject on dry/matte pixels without fetching the four diagonal neighbours.
+        if (cur.a <= 0.0 && mn == vec3(0.0) && mx == vec3(0.0)) discard;
+        for (int i = 0; i < 4; i++)
+        {
+            vec3 c = texelFetch(uRes, clamp(px + diag[i], ivec2(0), lim), 0).rgb;
+            mn = min(mn, c); mx = max(mx, c);
+        }
         // uniform neighbourhood (all zero on matte pixels): clamping any history yields mn == cur.rgb
         if (any(notEqual(mn, mx)))
         {
@@ -46,6 +54,6 @@ void main()
         }
     }
     hist = vec4(res, 0.0);
-    if (any(isnan(hist)) || any(isinf(hist))) hist = vec4(0.0);
+    if (any(isnan(hist)) || any(isinf(hist)) || hist.rgb == vec3(0.0)) discard;
     frag = hist;
 }

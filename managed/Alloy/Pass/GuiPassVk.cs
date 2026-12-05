@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
@@ -70,6 +72,11 @@ internal static unsafe partial class GuiPassVk
         /// <summary>One transparent-black texel, for a draw whose texture has no Vulkan image, and the cube a twin
         /// declares for the probe a GUI scene does not have.</summary>
         public ImageId StandIn, StandInCube;
+        /// <summary>Bindless descriptor index for <see cref="StandIn"/>, stamped into records whose draw has no texture.</summary>
+        public uint StandInIdx;
+        /// <summary>Staged GUI records with resolved bindless texture indices stamped before upload.</summary>
+        public GuiRec[] RecStage = [];
+        public int RecStageN;
         /// <summary>The size this flush's screen layers cover: the present target's, or the image they land in.</summary>
         public int W, H;
         /// <summary>The content table as a twin reads it, its staging, sent byte size, and the table version it holds.</summary>
@@ -101,6 +108,18 @@ internal static unsafe partial class GuiPassVk
     /// <summary>The loose arena: initial capacity (1 MiB) and runaway sanity ceiling (16 MiB), grown between flushes
     /// via <see cref="HeldBuffer.Doubled"/> rather than reallocated mid-submit.</summary>
     private const int LooseInit = 1 << 20, LooseMax = 16 << 20;
+
+    /// <summary>Flags stamped into <c>uGui[r + 13].x</c> when diffuse (<c>R10.W</c>) or env (<c>R12.W</c>) sampling
+    /// uses a bindless index in set 1 instead of set 0's <c>uTex</c> / <c>uEnvMap</c>.</summary>
+    private const int FlagBindlessTex = 1 << 10, FlagBindlessEnv = 1 << 11;
+
+    /// <summary>One GUI GPU record laid out as 16 <c>vec4</c>s matching <c>uGui</c> in <c>cx_guilib.glsl</c>, allowing
+    /// bindless slot stamping without flat array indexing.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GuiRec
+    {
+        public Vector4 R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, Misc, R14, R15;
+    }
 
     /// <summary>The GUI's depth format on Vulkan. GL packs stencil beside it because its captured layers clear
     /// stencil; nothing in the pass tests it, so Vulkan carries depth alone.</summary>
@@ -155,6 +174,7 @@ internal static unsafe partial class GuiPassVk
         {
             if (!Stage(vk, log)) return false;
             DrainEngine();
+            PrepareRecs(vk, from, to, log);
             CommandList cl = s.Cmds!;
             cl.Reset();
             Uploads(cl, log);
@@ -189,7 +209,7 @@ internal static unsafe partial class GuiPassVk
     {
         GuiVkState s = _s;
         if (s.Into.IsNull) cl.WhenDone(HeldTold, 0);
-        if (!(s.Into.IsNull ? vk.HoldForPresent(cl) : vk.Submit(cl)))
+        if (!(s.Into.IsNull ? vk.HoldOrAppendForPresent(cl) : vk.Submit(cl)))
         {
             if (!s.DropSaid)
             {
@@ -364,6 +384,7 @@ internal static unsafe partial class GuiPassVk
         texel.Clear();
         vk.Upload(s.StandIn, 0, 0, texel);
         for (int face = 0; face < 6; face++) vk.Upload(s.StandInCube, 0, face, texel);
+        s.StandInIdx = (uint)vk.Bindless(s.StandIn, s.Nearest).Value;
         s.Cmds = new CommandList("vulkan gui", 1 << 18, log);
         s.Side = new CommandList("vulkan gui draws", 1 << 19, log);
         log.Info($"GuiPassVk: programs built -- the GUI is Vulkan's from this flush ({MeshArena.Formats} arena layouts)");

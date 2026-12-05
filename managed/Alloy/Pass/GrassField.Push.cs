@@ -65,6 +65,29 @@ internal static unsafe partial class GrassField
     private static long _pushFrames;
     private static bool _pushOverSaid;
 
+    /// <summary>Static cullers (<c>A</c> channel) separated from creature bending (<c>RGB</c>), so moving NPCs
+    /// update the bend texture without invalidating Vulkan's cached compute scatter.</summary>
+    private sealed class PushCullState
+    {
+        public long CullGen;
+        public int WasN = -1;
+        public float OriginX = float.NaN, OriginY, PerUnit;
+        public readonly Pusher[] Now = new Pusher[MaxPushers];
+        public readonly Pusher[] Was = new Pusher[MaxPushers];
+        public int NowN;
+    }
+
+    private static readonly PushCullState _pushCull = new();
+
+    /// <summary>Generation bumped only when the static cull mask (<c>A</c> channel / window) changes.</summary>
+    internal static long VkPushCullGen => _pushCull.CullGen;
+
+    private static bool SameCullers(PushCullState cs)
+    {
+        for (int i = 0; i < cs.NowN; i++) if (!cs.Now[i].Same(in cs.Was[i])) return false;
+        return true;
+    }
+
     /// <summary>Bring the displacement field up to date and upload what moved: each gob standing in the field
     /// becomes a radial push away from its centre, summed and clamped. Incremental -- an unchanged list skips
     /// the clear, the splats and the upload outright. ponytail: no persistence, so the field springs back
@@ -98,6 +121,20 @@ internal static unsafe partial class GrassField
         // field instead -- correct, counted, and never the silent half-measure.
         bool full = over;
         _vkg.PushGen++;
+        PushCullState cs = _pushCull;
+        if (over)
+        {
+            cs.CullGen++;
+            cs.WasN = -1;
+        }
+        else if (cs.OriginX != _pushOriginX || cs.OriginY != _pushOriginY || cs.PerUnit != _pushPerUnit
+                 || cs.NowN != cs.WasN || !SameCullers(cs))
+        {
+            cs.OriginX = _pushOriginX; cs.OriginY = _pushOriginY; cs.PerUnit = _pushPerUnit;
+            Array.Copy(cs.Now, cs.Was, cs.NowN);
+            cs.WasN = cs.NowN;
+            cs.CullGen++;
+        }
         int cx0 = full ? 0 : _pushRx0, cy0 = full ? 0 : _pushRy0;
         int cx1 = full ? PushRes - 1 : _pushRx1, cy1 = full ? PushRes - 1 : _pushRy1;
         ClearPush(_push, cx0, cy0, cx1, cy1);
@@ -114,7 +151,7 @@ internal static unsafe partial class GrassField
     /// else also clears it under its world box, and an attached object rides its root's push.</summary>
     private static bool WalkPushers(bool collect)
     {
-        if (collect) _pushNowN = 0;
+        if (collect) { _pushNowN = 0; _pushCull.NowN = 0; }
         DbId scene = AlloyRenderer._dbPassScene;
         if (!(Grass.Push.V > 0f) && !Grass.Cull.V || !SceneDb.Scenes.Valid(scene)) return false;
         bool over = false, cullOn = Grass.Cull.V;
@@ -143,15 +180,22 @@ internal static unsafe partial class GrassField
                 if (cap > 0f) { hx = MathF.Min(hx, cap); hy = MathF.Min(hy, cap); }
                 if (!(hx > 0.01f) || !(hy > 0.01f) || hx > 500f || hy > 500f) { hx = 0f; hy = 0f; }
             }
-            Pusher p = new() { X = (c.X - _pushOriginX) * _pushPerUnit, Y = (c.Y - _pushOriginY) * _pushPerUnit,
-                               R = rTex, Hx = hx * _pushPerUnit, Hy = hy * _pushPerUnit };
+            float px = (c.X - _pushOriginX) * _pushPerUnit, py = (c.Y - _pushOriginY) * _pushPerUnit;
+            if (creature) { px = MathF.Round(px); py = MathF.Round(py); }
+            Pusher p = new() { X = px, Y = py, R = rTex, Hx = hx * _pushPerUnit, Hy = hy * _pushPerUnit };
             bool splat = SplatBounds(p.X, p.Y, p.R, out int sx0, out int sy0, out int sx1, out int sy1);
             bool cull = CullBounds(p.X, p.Y, p.Hx, p.Hy, out int cx0, out int cy0, out int cx1, out int cy1);
-            if (!(splat && OnGrass(sx0, sy0, sx1, sy1)) && !(cull && OnGrass(cx0, cy0, cx1, cy1)))
+            bool hasSplat = splat && OnGrass(sx0, sy0, sx1, sy1);
+            bool hasCull = cull && OnGrass(cx0, cy0, cx1, cy1);
+            if (!hasSplat && !hasCull)
             { if (collect) _pushOut++; continue; }
             if (!collect) { WritePusher(in p); continue; }
             _pushers++;
-            if (p.Hx > 0f) _cullers++;
+            if (hasCull)
+            {
+                _cullers++;
+                if (_pushCull.NowN < MaxPushers) _pushCull.Now[_pushCull.NowN++] = new Pusher { X = p.X, Y = p.Y, Hx = p.Hx, Hy = p.Hy };
+            }
             if (_pushNowN < MaxPushers) _pushNow[_pushNowN++] = p;
             else if (!over)
             {

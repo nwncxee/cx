@@ -122,6 +122,8 @@ void main()
     if (uVLit != 0)
     {
         cxClusterXY = (gl_Position.xy / max(gl_Position.w, 1e-3) * 0.5 + 0.5) * vec2(uGrid.xy);
+        // Grass blades keep unshadowed clustered diffuse and fragment sun shadows, skipping per-vertex shadow-cube taps.
+        cxRecvShadow = 0.0;
         vLight = uLit != 0 ? CxClusteredDiffuse(vWorld, vNrm, vDepth) : vec3(0.0);
     }
 #endif

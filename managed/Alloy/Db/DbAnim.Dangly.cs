@@ -63,6 +63,10 @@ public static unsafe partial class DbAnim
         /// <summary>The air clock a self-check holds, seconds, so its breeze blows the same way every run; NaN
         /// reads the wall clock.</summary>
         internal float PinnedClock = float.NaN;
+        /// <summary>Per-scene hoisted air clock and mean wind so dangly parts share one timestamp and sin/cos read.</summary>
+        internal int WindFrame = -1;
+        internal float WindClock;
+        internal Vector3 WindMean;
     }
 
     private static DanglyState _dangly = new();
@@ -208,7 +212,8 @@ public static unsafe partial class DbAnim
 
         Matrix4x4 world = SceneDb.PartWorld[part];
         bool worn = DanglyWorn(part, out DbId wearer);
-        var inp = new DanglyInputs(world, DanglyMean(windy), DanglyPoint(in world, windy), DanglyClock(),
+        var (windClock, windMean) = DanglyHoistedWind(windy);
+        var inp = new DanglyInputs(world, windMean, DanglyPoint(in world, windy), windClock,
                                    windy ? 1f : 0f, dt, Dangly.WindGain.V, Dangly.Tilt.V, Dangly.Cage.V,
                                    DanglyWalls(part, rig, mesh, in world, Dangly.Collide.V && RateWallsNear(part)), worn,
                                    DanglyBodyOf(part, rig, wearer, worn), Dangly.Strand.V);
@@ -225,7 +230,7 @@ public static unsafe partial class DbAnim
         DanglyWriteBones(at, cell, bones);
         if (fresh) AlloyRenderer.DbBoneSeedPrev(at, cell);
         AlloyRenderer.NoteDanglyMoved(part, fresh ? float.PositiveInfinity : js.Moved, Dangly.Still.V);
-        SceneDb.TouchPart(part, Dirty.Anim);
+        SceneDb.TouchPart(part, Dirty.Deform);
         return true;
     }
 
@@ -290,7 +295,7 @@ public static unsafe partial class DbAnim
         if (!(move > 0f)) return;
         _dynProduced++;
         DynPublish(part);
-        SceneDb.TouchPart(part, Dirty.Anim);
+        SceneDb.TouchPart(part, Dirty.Deform);
     }
 
     /// <summary>Seed a fresh stock state with the shape the rig drew last frame and the pose it drew it at, so
@@ -358,7 +363,7 @@ public static unsafe partial class DbAnim
     /// <summary>The mean wind the automatic motions move in, world metres per second: the area's base wind,
     /// raised to <c>dangly.breeze</c> outdoors where the area sets less. A breeze with no area direction to
     /// follow turns slowly. Zero in a GUI scene.</summary>
-    private static Vector3 DanglyMean(bool windy)
+    private static Vector3 DanglyMean(bool windy, float clock)
     {
         if (!windy) return Vector3.Zero;
         Vector3 b = AlloyWind.Owned ? AlloyWind.Base : Vector3.Zero;
@@ -366,9 +371,24 @@ public static unsafe partial class DbAnim
         float area = float.IsFinite(flat.X) && float.IsFinite(flat.Y) ? flat.Length() : 0f;
         float units = MathF.Max(area, FrameInputs.Interior ? 0f : Dangly.Breeze.V);
         if (!(units > 0f)) return Vector3.Zero;
-        float t = DanglyClock() * BreezeTurn;
+        float t = clock * BreezeTurn;
         Vector2 dir = area > 1e-4f ? flat / area : new Vector2(MathF.Cos(t), MathF.Sin(t));
         return new Vector3(dir * (units * DanglyAir.SpeedPerUnit), 0f);
+    }
+
+    /// <summary>Hoist clock and mean wind once per scene animate when not pinned for self-checks.</summary>
+    private static (float Clock, Vector3 Mean) DanglyHoistedWind(bool windy)
+    {
+        if (!float.IsNaN(_dangly.PinnedClock))
+            return (_dangly.PinnedClock, DanglyMean(windy, _dangly.PinnedClock));
+        if (_dangly.WindFrame != _frame)
+        {
+            float c = DanglyClock();
+            _dangly.WindClock = c;
+            _dangly.WindMean = DanglyMean(windy: true, c);
+            _dangly.WindFrame = _frame;
+        }
+        return (_dangly.WindClock, windy ? _dangly.WindMean : Vector3.Zero);
     }
 
     /// <summary>The point-source push at the part's origin, world metres per second -- sampled where the stock

@@ -13,7 +13,7 @@ internal static unsafe partial class GuiPassVk
     /// <summary>Program <paramref name="p"/>'s set 0 for one draw: its loose block out of the arena, the records
     /// storage buffer, and each sampler it declares bound to the image that name means -- the draw's texture, the
     /// environment map it reflects, the master palette -- or the stand-in texel.</summary>
-    private static void BindSet(CommandList side, GuiVkProg p, int loose, in GuiCapture.Draw d)
+    private static void BindSet(CommandList side, GuiVkProg p, int loose, in GuiCapture.Draw d, bool bindlessTex, bool bindlessEnv)
     {
         GuiVkState s = _s;
         Span<BufferBinding> ubo = stackalloc BufferBinding[4];
@@ -38,7 +38,7 @@ internal static unsafe partial class GuiPassVk
                     ssbo[ns++] = new BufferBinding(o.Binding, s.ConRows, 0, s.ConSentN);
                     break;
                 case VkBindKind.Sampled when nt < sampled.Length:
-                    sampled[nt++] = Sampled(o, s, in d);
+                    sampled[nt++] = Sampled(o, s, in d, bindlessTex, bindlessEnv);
                     break;
             }
         }
@@ -48,10 +48,12 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>One sampler declaration's image: the draw's own texture for the GUI program's <c>uTex</c> and a
     /// content stage's <c>texUnit0</c>, the part's environment map, the master palette, else the stand-in.</summary>
-    private static ImageBinding Sampled(in VkOpaque o, GuiVkState s, in GuiCapture.Draw d)
+    private static ImageBinding Sampled(in VkOpaque o, GuiVkState s, in GuiCapture.Draw d, bool bindlessTex, bool bindlessEnv)
         => o.Name switch
         {
+            "uTex" when bindlessTex => new ImageBinding(o.Binding, s.StandIn, s.Nearest),
             "uTex" or "texUnit0" => Texture(s, d.Tex),
+            "uEnvMap" when bindlessEnv => new ImageBinding(o.Binding, s.StandIn, s.Nearest),
             "uEnvMap" => Texture(s, d.EnvTex),
             "uPltPal" when !s.Palette.IsNull => new ImageBinding(o.Binding, s.Palette, s.Nearest),
             "uProbe" => new ImageBinding(o.Binding, s.StandInCube, s.Nearest),

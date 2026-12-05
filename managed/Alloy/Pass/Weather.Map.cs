@@ -139,7 +139,7 @@ internal static unsafe partial class Weather
         check.Expect(lit.IndexOf("vec4 CxWetMap(", StringComparison.Ordinal) < lit.IndexOf("vec4 wxM = CxWetMap(vWorld.xy);", StringComparison.Ordinal)
           && lit.Contains("CxWetShelter(wxM, vWorld.z)") && lit.Contains("CxWetDepth(wxM)"),
           "the lit splice reads the area wetness map through the library composed above it");
-        check.Expect(lit.Contains("albedo = CxWetSoak(albedo, uWeatherLook.x * wxPoro * wxWet);")
+        check.Expect(lit.Contains("albedo = CxWetSoak(albedo, uWeatherLook.x * (wxPoro * wxWet + wxFilm));")
           && !lit.Contains("rough = mix(rough, 0.03, wxPuddle)")
           && lit.Contains("rough * mix(0.6, CX_WX_PORO_ROUGH, wxPoro)")
           && !lit.Contains("0.25 * wxWet") && !lit.Contains("spec = max(spec,"),
@@ -223,13 +223,14 @@ internal static unsafe partial class Weather
           "the procedural blade's linear scale is gone -- it went NEGATIVE past darkening 1 at full wetness");
         check.Expect(GrassField.EmbeddedFs.Contains("albedo = CxWetSoak(albedo, uLook.w * gWet * CX_WX_LEAF_SOAK);")
           && GrassField.EmbeddedBladeFs.Contains("albedo = CxWetSoak(albedo, uLook.w * bWet * CX_WX_LEAF_SOAK);")
-          && lit.Contains("albedo = CxWetSoak(albedo, uWeatherLook.x * wxFilm);"),
+          && lit.Contains("albedo = CxWetSoak(albedo, uWeatherLook.x * (wxPoro * wxWet + wxFilm));"),
           "both grass stages and the film take the bounded soak, and foliage takes a leaf's share of it");
 
         // the shelter edge: the cover map's own resolution, filtered in WORLD space, with the area map's
         // coarse test demoted to the out-of-window fallback it is
         check.Expect(edge.Contains("float CxWetOpen(vec3 worldPos, vec3 N, float fallback)")
-          && edge.Contains("open += texture(uSunShadow, vec4(uv + sqrt(t) * r * vec2(cos(a), sin(a)), uCoverLayer.x, ref));")
+          && edge.Contains("CX_WX_VOGEL")
+          && edge.Contains("open += texture(uSunShadow, vec4(uv + rot * CX_WX_VOGEL[i], uCoverLayer.x, ref));")
           && edge.Contains("float a0 = CxWxEdgeAngle(worldPos.xy);")
           && !edge.Contains("floor(worldPos.xy * CX_WX_EDGE_CELL)")
           && edge.Contains("return CxWetOpenShape(open, worldPos.xy, uWxEdge.z);")
@@ -239,7 +240,7 @@ internal static unsafe partial class Weather
         check.Expect(shel.Contains("open = CxWetOpenShape(open / float(CX_WX_SHEL_TAPS), p.xy, uEdge.z);")
           && shel.Contains("CxCoverPcf(")
           && shel.Contains("float href = d - uHollow * (1.0 + 5.0 * pileWidthM * rr);")
-          && edge.Contains("const float CX_WX_TOP_UP = 0.9;")
+          && edge.Contains("const float CX_WX_TOP_UP = 0.75;")
           && edge.Contains("float ground = smoothstep(0.15, 0.55, N.z);")
           && edge.Contains("CxWxTop(worldPos, uv) ? textureLod(uWxShelter, uv, 0.0).yzw : vec3(0.0)")
           && edge.Contains("if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, uv)) return textureLod(uWxShelter, uv, 0.0).x;")

@@ -25,6 +25,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The resolved layer, two frames' worth: <see cref="Cur"/> is the one this frame writes.</summary>
         public ImageId Hist0, Hist1;
         public int Cur, W, H, HistMoves;
+        public Format Fmt;
         /// <summary>The frame the history was last written on; a frame between with no glow drops it.</summary>
         public int Seq = -1;
         public Matrix4x4 PrevVp;
@@ -54,7 +55,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkGlowResState s = _vkGlowRes;
         if (s.Dev != vk) _vkGlowRes = s = new VkGlowResState { Dev = vk };
-        if (glow.IsNull || !VkGlowResEnsure(vk, s, w, h, log) || !Matrix4x4.Invert(vpClean, out Matrix4x4 inv)) return default;
+        Format fmt = vk.DescOf(glow, out ImageDesc gd) && gd.Fmt == Format.Rgba8 ? Format.Rgba8 : Format.Rgba16F;
+        if (glow.IsNull || !VkGlowResEnsure(vk, s, w, h, fmt, log) || !Matrix4x4.Invert(vpClean, out Matrix4x4 inv)) return default;
         if (vk.MovedBack(ref s.HistMoves, s.Hist0, s.Hist1)) s.Seq = -1;
         bool had = !reset && s.Seq == seq - 1;
         GuiVkProg p = s.Prog!;
@@ -67,7 +69,7 @@ public sealed unsafe partial class AlloyRenderer
         ImageId vel = PostStack.VkVelocity;
         LooseBlock.Set(s.LVelOn, vel.IsNull ? 0 : 1);
         int at = PostChainVk.Close(cl, p);
-        bool drew = PostChainVk.Draw(cl, p, Format.Rgba16F, PostChainVk.Blend.None, into, LoadOp.DontCare, new Rect(0, 0, w, h), at,
+        bool drew = PostChainVk.Draw(cl, p, fmt, PostChainVk.Blend.None, into, LoadOp.DontCare, new Rect(0, 0, w, h), at,
                                      new PostChainVk.Inputs(default, Depth: depth, Hist: last, Vel: vel, HistLinear: true, Mask: glow), log);
         s.PrevVp = vpClean;
         if (!drew) { s.Seq = -1; return default; }
@@ -84,7 +86,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The program, and the history pair at the render size, made once per device and resized with the view; a
     /// resize drops the history. False once the program was refused, for the session.</summary>
-    private static bool VkGlowResEnsure(VkBackend vk, VkGlowResState s, int w, int h, ExtenderLog log)
+    private static bool VkGlowResEnsure(VkBackend vk, VkGlowResState s, int w, int h, Format fmt, ExtenderLog log)
     {
         if (!s.Tried)
         {
@@ -99,12 +101,12 @@ public sealed unsafe partial class AlloyRenderer
                          + "joins the upscaled frame raw, a jitter ahead, this session");
         }
         if (s.Prog == null) return false;
-        if (!s.Hist0.IsNull && s.W == w && s.H == h) return true;
+        if (!s.Hist0.IsNull && s.W == w && s.H == h && s.Fmt == fmt) return true;
         vk.Destroy(s.Hist0);
         vk.Destroy(s.Hist1);
-        s.Hist0 = PostChainVk.Target(vk, w, h, Format.Rgba16F, "vk glow history a");
-        s.Hist1 = PostChainVk.Target(vk, w, h, Format.Rgba16F, "vk glow history b");
-        s.W = w; s.H = h;
+        s.Hist0 = PostChainVk.Target(vk, w, h, fmt, "vk glow history a");
+        s.Hist1 = PostChainVk.Target(vk, w, h, fmt, "vk glow history b");
+        s.W = w; s.H = h; s.Fmt = fmt;
         s.Seq = -1;
         if (!s.Hist0.IsNull && !s.Hist1.IsNull) return true;
         s.Hist0 = default;

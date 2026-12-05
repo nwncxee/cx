@@ -158,6 +158,7 @@ internal static unsafe partial class Particles
         public IntPtr[] STexObj = new IntPtr[InitialEmitters];
         public bool[] STaken = new bool[InitialEmitters];
         public bool[] SDb = new bool[InitialEmitters];
+        public Emitter[] SEmitter = new Emitter[InitialEmitters];
 
         public int[] GFirst = new int[InitialGroups], GCount = new int[InitialGroups],
                      GStart = new int[InitialGroups], GParts = new int[InitialGroups],
@@ -357,16 +358,14 @@ internal static unsafe partial class Particles
             st.Span[i * 4] = 0; st.Span[i * 4 + 1] = 0; st.Span[i * 4 + 2] = (uint)at; st.Span[i * 4 + 3] = 0;
             if (!EnsureBlock(ref e, st.SCount[k])) { st.Wrote[i] = 0; continue; }
             Span<ParticleRec> block = _recs.Span.Slice(e.RecBase, e.RecCap);
-            int wrote = BuildEmitter(ref e, block, st.SCount[k],
+            int wrote = BuildEmitter(ref e, in st.SEmitter[k], block, st.SCount[k],
                                      camFwd, camQ, axisY, axisX, eye,
                                      lit && st.SCls[k] == ClsBlend);
             st.Wrote[i] = wrote;
             if (wrote == 0) continue;
-            // The delta. An emitter whose particles did not move -- a frozen splat field, an emitter the
-            // simulation skipped -- costs a hash of its own memory and no bus traffic at all.
-            // ponytail: a camera-derived basis in record slots 8..14 can never match across a rotation.
-            // Upgrade: build the basis in cx_particle_v instead. See Fnv for the measurement that parks it.
-            e.Hash = Fnv(block.Slice(0, wrote));
+            // Vulkan uploads packed particle records wholesale, so per-emitter FNV hashing is skipped here while keeping
+            // Hash non-zero so motion-blur freshness still tracks frame-to-frame history.
+            e.Hash = 1;
             _blockSkips++;
             // #288: the span, not the particles. The index list itself is filled by the compute pass below
             // -- or, under /particles sort 0, from this same descriptor on the CPU.
@@ -402,10 +401,11 @@ internal static unsafe partial class Particles
             // A dead capture: the emitter stopped being walked (culled, finished, or its Gob went away
             // between the walk and here). Replaying it would read a particle array nobody maintains.
             if ((e.Ptr == IntPtr.Zero && e.Part < 0) || e.CapFrame < _frame - 1) continue;
-            if (!Resolve(ref e, out int tex, out IntPtr texObj, out int cls,
+            if (!Resolve(ref e, out Emitter emv, out int tex, out IntPtr texObj, out int cls,
                          out int cull, out int count))
             { _declined++; continue; }
             st.SSlot[n] = s; st.STex[n] = tex; st.SCls[n] = cls; st.SCull[n] = cull; st.SCount[n] = count;
+            st.SEmitter[n] = emv;
             // Emissive means nothing without headroom to put it in: on an 8-bit target everything above 1.0
             // clips to white, so a declared 4.0 would turn a warm flame into a flat disc. #139 off, or
             // refusing to arm, forces the neutral value.
@@ -421,11 +421,11 @@ internal static unsafe partial class Particles
 
     /// <summary>Everything about an emitter that decides whether -- and how -- the Alloy pass draws it.
     /// False means DECLINE, which costs one vanilla emitter draw and nothing else.</summary>
-    private static bool Resolve(ref Emit slot, out int tex, out IntPtr texObj,
+    private static bool Resolve(ref Emit slot, out Emitter e, out int tex, out IntPtr texObj,
                                 out int cls, out int cull, out int count)
     {
         tex = 0; texObj = IntPtr.Zero; cls = 0; cull = 0; count = 0;
-        if (!Snapshot(in slot, out Emitter e)) { _decEmpty++; return false; }
+        if (!Snapshot(in slot, out e)) { _decEmpty++; return false; }
 
         // RenderEmitter's own opening early-out: a fading Gob or tile draws NO particles at all. Declining
         // is the cheapest reproduction -- the engine takes the same exit.
@@ -568,11 +568,10 @@ internal static unsafe partial class Particles
     /// <summary>Port of <c>PartEmitter::RenderEmitter</c>'s build loop: six vertices per particle, written
     /// in the engine's own order and layout. Returns the vertex count written.
     /// <para>Allocation-free by construction -- this runs inside the colour bracket.</para></summary>
-    private static int BuildEmitter(ref Emit e, Span<ParticleRec> dst, int count,
+    private static int BuildEmitter(ref Emit e, in Emitter emv, Span<ParticleRec> dst, int count,
                                     Vector3 camFwd, Vector4 camQ, Vector3 axisY, Vector3 axisX,
                                     Vector3 eye, bool drawsLit)
     {
-        if (!Snapshot(in e, out Emitter emv)) return 0;
         IntPtr em = e.Ptr;
         int type = emv.Type;
         float life = emv.Life;
@@ -825,17 +824,6 @@ internal static unsafe partial class Particles
         p.Prev = prev; p.PrevW = 0f;
     }
 
-    /// <summary>FNV-1a over a record block, eight bytes at a time. The delta's whole change detector: the
-    /// engine simulates particles and tells nobody, so "did this emitter move" is a question about its own
-    /// bytes and nothing else. It cannot match for an emitter whose billboard basis is the CAMERA's, since a
-    /// rotation dirties the stored right and up -- measured at about 8KB a frame, and left that way.</summary>
-    private static ulong Fnv(ReadOnlySpan<ParticleRec> recs)
-    {
-        ulong h = 14695981039346656037UL;
-        foreach (ulong q in MemoryMarshal.Cast<ParticleRec, ulong>(recs)) { h ^= q; h *= 1099511628211UL; }
-        return h;
-    }
-
     /// <summary>The <c>fEmissive</c> of part <paramref name="part"/>'s emitter: <c>PartEmitter::Initialize</c> @0x4aaaa0 loads
     /// the emitter's material through <c>Material::LoadTextures</c> @0x4c76d0, which names the <c>.mtr</c> after the
     /// emitter's texture. <paramref name="settled"/> is false while that material may still be read.</summary>
@@ -980,6 +968,7 @@ internal static unsafe partial class Particles
         st.SSlot = new int[cap]; st.STex = new int[cap]; st.SCls = new int[cap];
         st.SCull = new int[cap]; st.SCount = new int[cap]; st.SEmis = new float[cap];
         st.STexObj = new IntPtr[cap]; st.STaken = new bool[cap]; st.SDb = new bool[cap];
+        st.SEmitter = new Emitter[cap];
         st.Wrote = new int[cap]; st.Span = new uint[cap * 4]; st.Draw = new int[cap];
     }
 

@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using CX.Alloy.Mdl;
 
 namespace CX.Alloy.Db;
@@ -37,6 +38,7 @@ public static unsafe partial class DbAnim
 
     private static void GiveBlock(int i)
     {
+        _runN[i] = 0;
         int b = cxrs_anim_pool_give_block(_animPool, i);
         if (b >= 0) ClearBlock(b);
     }
@@ -51,6 +53,7 @@ public static unsafe partial class DbAnim
     {
         NativeRemoveOutcome r;
         if (cxrs_anim_pool_remove(_animPool, i, k, &r) == 0) return;
+        _runN[i] = r.NewN;
         int n = r.OldN;
         int b = r.Block * MaxRuns;
         for (int j = k; j < n - 1; j++)
@@ -79,6 +82,7 @@ public static unsafe partial class DbAnim
                            + "animate. Raise DbAnim.MaxBlocks; counted as REFUSED play(s) on [dbanim].");
             return false;
         }
+        _runN[i] = ins.NewN;
         _runPool.EnsureBlocks(ins.Block + 1);
         if (ins.Overflowed != 0)
         {
@@ -98,6 +102,7 @@ public static unsafe partial class DbAnim
             _rFlags[b + j] = _rFlags[b + j - 1]; _rDone[b + j] = _rDone[b + j - 1];
         }
         _flags[i] |= ObjAnim.PoseOwed;
+        ActiveAdd(i);
         return true;
     }
 
@@ -409,12 +414,11 @@ public static unsafe partial class DbAnim
 
             // The FIELD, not the rate cached at the top: an event fired above may have changed it.
             bool reverse = _rRate[s] < 0f;
-            Pose(obj, anim, s, Weight(i, w));
+            bool changed = Pose(obj, anim, s, Weight(i, w), out bool xform);
             float from = _rPrev[s], to = _rTime[s];
             if (!FireEvents(obj, anim, from, to, reverse)) return false;
             _runs++;
-            Moved(i);
-            SceneDb.Objects.Mark(i, Dirty.Anim);
+            if (changed && xform) SceneDb.Objects.Mark(i, Dirty.Anim);
             if (!SceneDb.Objects.Valid(obj)) return false;
         }
         return true;

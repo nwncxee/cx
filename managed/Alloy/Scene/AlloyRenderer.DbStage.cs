@@ -193,6 +193,7 @@ public sealed unsafe partial class AlloyRenderer
         // exactly what the block would recompute, so it is served from _recTid/_dTexH instead. Measured
         // before: 8 DbTexOf + 8 Handle + 8 TryResident per part per frame, 12,7k parts, nothing changing.
         int tid = _recTid[i];
+        bool attrRewrote = false;
         if (_recTexStamp[i] != _stageTexSerial)
         {
             // a worker may not move the class, so a slot whose class moved (an env map named since the seat) waits for main
@@ -200,21 +201,21 @@ public sealed unsafe partial class AlloyRenderer
             bool env = DbEnvMapped(part, diffuse);
             if (env != ((slots & EnvSlot) != 0))
             {
-                // #328: the bit rides _oSlots, which the caster pass reads as EnvAlpha -- so a record whose
-                // answer changed is unstamped and the casters re-baked, exactly as the engine path does. A
-                // recycled slot is why the clearing half exists: the env map is per instance.
+                // #328: the bit rides _oSlots, which the caster pass reads as EnvAlpha -- its record rewrite is
+                // tracked in attrRewrote (without clearing RecGen so static slots do not re-stamp motion) and the
+                // casters re-bake, as the engine path does. A recycled slot is why the clearing half exists.
                 slots = env ? slots | EnvSlot : slots & ~EnvSlot;
                 _oSlots[i] = slots;
-                UnstampRecord(i);
+                attrRewrote = true;
                 CasterGen++;
                 if (env) _dbEnv++;
             }
             // main only: the route is shared, and a slot that is or was a PLT never stages on a worker (refused above)
             byte slotCls = main ? DbClsOf(part, recipe, WashPulls(_oWash[i]), _oDecal[i] != 0) : _oCls[i];
-            if (slotCls != _oCls[i]) { _oCls[i] = slotCls; UnstampRecord(i); DbSetGen++; }
+            if (slotCls != _oCls[i]) { _oCls[i] = slotCls; attrRewrote = true; DbSetGen++; }
             // ...and the split mode with it, both for a palette body and a flat wash whose diffuse reclassified to blended
             byte slotWash = main ? DbWashOf(part, recipe, WashPulls(_oWash[i]), _oCls[i], _oDecal[i] != 0) : _oWash[i];
-            if (slotWash != _oWash[i]) { _oWash[i] = slotWash; UnstampRecord(i); DbSetGen++; }
+            if (slotWash != _oWash[i]) { _oWash[i] = slotWash; attrRewrote = true; DbSetGen++; }
             // the owned name, not the registry id: `tid` is the batch sort key AND what the bind path binds
             TexRegistry.TryDrawable(diffuse, out uint diffuseName, out _);
             tid = (int)diffuseName;
@@ -308,19 +309,24 @@ public sealed unsafe partial class AlloyRenderer
         // #302, as the engine path: the mover level wants GEOMETRY motion compared before the write consumes it,
         // not "the record was re-sent" -- alpha, ambient and reveal rewrites charged as movers re-bake shadows.
         var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
-        int why = RecWhy(in r, in f, moverMoved) | (stale ? 1 << RecWhyStale : 0) | (revealMoved ? 1 << RecWhyReveal : 0);
-        bool rec = WritePerFrame(ref r, in f, roll: _gate[i].RecFrame != _frameSeq, fresh: stale);
-        rec |= stale | revealMoved;
+        bool roll = _gate[i].RecFrame != _frameSeq;
+        bool trackWhy = StaleAuditOn;
+        int why = (trackWhy || wasSettled)
+            ? RecWhy(in r, in f, moverMoved) | (stale ? 1 << RecWhyStale : 0) | (revealMoved ? 1 << RecWhyReveal : 0)
+            : 0;
+        if (trackWhy && why != 0 && (roll || (why & ~(1 << RecWhyPrev)) != 0))
+            NoteRecWhy(why, part, in r, in f);
+        bool rec = WritePerFrame(ref r, in f, roll: roll, fresh: stale);
+        rec |= stale | revealMoved | attrRewrote;
         if (rec)
         {
             DbWriteWorldBox(i, recipe, in f.Model);
             DbWriteSphere(i, in f);
             NoteCasterTouched(i);
             MarkRecordDirty(i, ref c);
-            if (casterMoved || stale) _recMovedAt[i] = _frameSeq;
-            if (moverMoved || stale) _mvMovedAt[i] = _frameSeq;
+            if (casterMoved || _gate[i].RecEnroll != _gate[i].EnrollGen) _recMovedAt[i] = _frameSeq;
+            if (moverMoved) _mvMovedAt[i] = _frameSeq;
             System.Threading.Interlocked.Increment(ref moverMoved ? ref _dbRecModel : ref _dbRecOther);
-            NoteRecWhy(why, part, in r, in f);
         }
         else c.RecStable++;
         _gate[i].RecGen = _recEpoch; _gate[i].RecFrame = _frameSeq; _gate[i].RecEnroll = _gate[i].EnrollGen;
@@ -341,6 +347,8 @@ public sealed unsafe partial class AlloyRenderer
         // The OBJECT flag stays: AurDisableShadowing is an explicit per-object opt-out, not a statement
         // about which shadow system is running.
         bool castOk = DbCastAdmission(i, part, o, lit, out bool fading, out bool faded);
+        if (fading != _oFading[i] || faded != _castFaded[i] || castOk != _castOk[i])
+            _sphDirty.CastKey[i] = 0;
         _oFading[i] = fading;
         if (faded != _castFaded[i]) { _castFaded[i] = faded; c.CastChanged = true; }
         if (castOk != _castOk[i]) System.Threading.Interlocked.Increment(ref castOk ? ref _dbCastOn : ref _dbCastOff);
@@ -384,7 +392,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         public BatchRow Row;
         public long PartClock, ObjClock;
-        public int RecGen, Enroll, Part;
+        public int RecGen, Enroll, Part, ComposeGen;
         public bool Valid;
     }
     /// <summary>One per ownership slot, so the worst case is resident rather than allocated in the walk.</summary>
@@ -394,16 +402,19 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly SettledClocks _settledAt = new();
 
     /// <summary>Would a full stage rewrite nothing for slot <paramref name="i"/>? Every column the stage reads for a
-    /// static part is written beside a part or object mark, and the rest sit behind the epoch and the texture stamp.</summary>
+    /// part is written beside a part or object mark (except unseen dimming), and the rest sit behind the epoch and the texture stamp.</summary>
     private static bool StageSettled(int i, int part, int cls, int k)
     {
         ref SettledStage s = ref _settled[i];
         ref RouteGate g = ref _gate[i];
+        int o = SceneDb.PartObj[part].Index;
         return s.Valid && s.Part == part && cls <= (int)AlloyClass.Blended && s.Row.Cls == cls && s.Row.Dis == _passDis[k]
             && s.RecGen == _recEpoch && g.RecGen == _recEpoch && s.Enroll == g.EnrollGen && g.RecEnroll == g.EnrollGen
             && _recTexStamp[i] == _stageTexSerial && _recTexStamp[i] != 0
+            && (uint)o < (uint)SceneDb.MaxObjects && SceneDb.ObjUnseen[o].Amount == 0f && !SceneDb.ObjUnseen[o].In
+            && _oBone[i] < 0 && DbAnim.ComposeCount[o] == s.ComposeGen
             && SceneDb.Parts.MarkAt(part) <= s.PartClock
-            && SceneDb.Objects.MarkAt(SceneDb.PartObj[part].Index) <= s.ObjClock;
+            && SceneDb.Objects.MarkAt(o) <= s.ObjClock;
     }
 
     /// <summary>The stage's outputs for a settled slot: its row, with only the camera-dependent level redone.</summary>
@@ -417,18 +428,20 @@ public sealed unsafe partial class AlloyRenderer
         c.RecStable++; c.RecSettled++;
     }
 
-    /// <summary>Keep a static part's row once a stage rewrote nothing for it. A mover, a palette reader, or a part
-    /// the record changed for stays out, so a settled row always follows a frame whose previous matrix rolled.</summary>
+    /// <summary>Keep a settled part's row once a stage rewrote nothing for it (static, non-posed dynamic, or PLT already
+    /// staged into <see cref="PltColors"/>). A mover, a posed/dangly part, an unseen fade, or an active rewrite stays out,
+    /// so a settled row always follows a frame whose previous matrix rolled.</summary>
     private static void NoteSettled(int k, int i, int o, bool rec)
     {
         ref BatchRow row = ref _bRow[k];
         ref SettledStage s = ref _settled[i];
         ref RouteGate g = ref _gate[i];
-        if (rec || row.Moved || row.Posed || row.Dangly || (SceneDb.ObjFlags[o] & ObjFlag.Static) == 0
-            || _recTexStamp[i] != _stageTexSerial || PltColors.Flagged(i)) { s.Valid = false; return; }
+        if (rec || row.Moved || row.Posed || row.Dangly
+            || SceneDb.ObjUnseen[o].Amount != 0f || SceneDb.ObjUnseen[o].In
+            || _recTexStamp[i] != _stageTexSerial) { s.Valid = false; return; }
         s.Row = row;
         s.PartClock = _settledAt.Part; s.ObjClock = _settledAt.Obj;
-        s.RecGen = g.RecGen; s.Enroll = g.RecEnroll; s.Part = row.Item;
+        s.RecGen = g.RecGen; s.Enroll = g.RecEnroll; s.Part = row.Item; s.ComposeGen = DbAnim.ComposeCount[o];
         s.Valid = true;
     }
 
@@ -531,10 +544,36 @@ public sealed unsafe partial class AlloyRenderer
     internal static bool DbEnvMapped(int part, TexId diffuse)
         => SceneDb.PartEnvMapped(part) || TexRegistry.EnvMapped(diffuse);
 
-    /// <summary>Does any slot of this recipe resolve through the PLT shader? The staging decision a worker
-    /// cannot make, because <c>PltColors.Stage</c> writes a shared upload buffer.</summary>
+    private sealed class DbPltCacheState
+    {
+        public readonly ulong[] Entry = new ulong[DrawRecipe.Max];
+    }
+
+    private static readonly DbPltCacheState _pltCache = new();
+
+    /// <summary>Drop any cached PLT verdict for <paramref name="recipe"/> after it is bound or mutated.</summary>
+    internal static void DbInvalidatePltRecipe(int recipe)
+    {
+        if ((uint)recipe < (uint)DrawRecipe.Max)
+            System.Threading.Volatile.Write(ref _pltCache.Entry[recipe], 0UL);
+    }
+
+    /// <summary>Does any slot of this recipe resolve through the PLT shader? Cached per recipe and stamped with
+    /// <see cref="_stageTexSerial"/> (and invalidated on dynamic recipe mutation) so workers avoid looping 12 slots.</summary>
     private static bool DbPartHasPlt(int recipe)
     {
+        if ((uint)recipe < (uint)DrawRecipe.Max)
+        {
+            ulong tag = (ulong)(uint)_stageTexSerial << 2;
+            ulong e = System.Threading.Volatile.Read(ref _pltCache.Entry[recipe]);
+            if ((e & ~3UL) == tag && (e & 3UL) != 0)
+                return (e & 3UL) == 2UL;
+            bool has = false;
+            for (int s = 0; s < DrawRecipe.TexSlots; s++)
+                if (DrawRecipe.TexIsPlt(recipe, s)) { has = true; break; }
+            System.Threading.Volatile.Write(ref _pltCache.Entry[recipe], tag | (has ? 2UL : 1UL));
+            return has;
+        }
         for (int s = 0; s < DrawRecipe.TexSlots; s++) if (DrawRecipe.TexIsPlt(recipe, s)) return true;
         return false;
     }
@@ -559,10 +598,33 @@ public sealed unsafe partial class AlloyRenderer
         ref Box held = ref _oBox[i];
         if (held.Min != lo || held.Max != hi)
         {
+            if (StaticBoxMoved(i, in held, in lo, in hi)) _staticBox.Gen++;
             held.Min = lo; held.Max = hi;
             BoxGen++;
         }
     }
+
+    private const float StaticBoxEps = 0.01f;
+
+    private static bool StaticBoxMoved(int i, in Box prev, in Vector3 lo, in Vector3 hi)
+    {
+        int part = _oDbPart[i];
+        if ((uint)part >= SceneDb.MaxParts) return false;
+        DbId obj = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(obj) || (SceneDb.ObjFlags[obj.Index] & (ObjFlag.Tile | ObjFlag.Static)) == 0)
+            return false;
+        return MathF.Abs(prev.Min.X - lo.X) > StaticBoxEps || MathF.Abs(prev.Min.Y - lo.Y) > StaticBoxEps
+            || MathF.Abs(prev.Min.Z - lo.Z) > StaticBoxEps || MathF.Abs(prev.Max.X - hi.X) > StaticBoxEps
+            || MathF.Abs(prev.Max.Y - hi.Y) > StaticBoxEps || MathF.Abs(prev.Max.Z - hi.Z) > StaticBoxEps;
+    }
+
+    private sealed class StaticBoxGenState { public int Gen; }
+    private static readonly StaticBoxGenState _staticBox = new();
+
+    /// <summary>Bumped when a tile or static part's <see cref="_oBox"/> moves past <see cref="StaticBoxEps"/>;
+    /// what <c>DbKeyhole</c> reads instead of <see cref="BoxGen"/> so moving creatures do not re-sweep static
+    /// keyhole columns every frame.</summary>
+    internal static int StaticBoxGen { get => _staticBox.Gen; set => _staticBox.Gen = value; }
 
     /// <summary>Bumped wherever a slot's <see cref="_oBox"/> actually CHANGES -- which is
     /// <see cref="DbWriteWorldBox"/> and nothing else -- so a reader whose answer is a function of those boxes

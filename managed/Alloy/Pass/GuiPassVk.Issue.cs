@@ -16,9 +16,11 @@ internal static unsafe partial class GuiPassVk
     private struct Bound
     {
         public PipelineId Pipe;
+        public GuiVkProg? Prog;
         public BufferId Vtx, Idx;
         public DepthState Depth;
         public RasterState Raster;
+        public int Loose, Tex, EnvTex, ConAt;
         public bool StateSet;
     }
 
@@ -58,11 +60,64 @@ internal static unsafe partial class GuiPassVk
         GuiVkState s = _s;
         int rec = GuiCapture.DrawN * GuiCapture.RecFloats * sizeof(float);
         int bones = GuiCapture.SkinN * GuiCapture.BoneFloats * sizeof(float);
-        if (rec > 0) cl.UpdateBuffer(s.Recs, 0, MemoryMarshal.AsBytes(GuiCapture.Records.AsSpan(0, GuiCapture.DrawN)));
+        if (rec > 0)
+        {
+            ReadOnlySpan<byte> recBytes = s.RecStageN == GuiCapture.DrawN
+                ? MemoryMarshal.AsBytes(s.RecStage.AsSpan(0, GuiCapture.DrawN))
+                : MemoryMarshal.AsBytes(GuiCapture.Records.AsSpan(0, GuiCapture.DrawN));
+            cl.UpdateBuffer(s.Recs, 0, recBytes);
+        }
         if (bones > 0) cl.UpdateBuffer(s.Recs, rec, MemoryMarshal.AsBytes(GuiCapture.Bones.AsSpan(0, GuiCapture.SkinN)));
         if (GuiCapture.VtxN > 0) cl.UpdateBuffer(s.Vtx, 0, GuiCapture.Vtx.AsSpan(0, VtxBytes));
         if (GuiCapture.IdxN > 0) cl.UpdateBuffer(s.Idx, 0, MemoryMarshal.AsBytes(GuiCapture.Idx.AsSpan(0, IdxBytes / sizeof(ushort))));
         if (GuiCapture.Con.N > 0 && s.Dev != null) ContentRows(s.Dev, cl, log);
+    }
+
+    /// <summary>Copy captured GPU records into <see cref="GuiVkState.RecStage"/> and stamp bindless texture slots for
+    /// diffuse (<c>R10.W</c>) and env (<c>R12.W</c>) sampling so draws skip per-texture set-0 rebinds.</summary>
+    private static void PrepareRecs(VkBackend vk, int from, int to, ExtenderLog log)
+    {
+        GuiVkState s = _s;
+        s.RecStageN = 0;
+        if (GuiCapture.DrawN <= 0 || sizeof(GuiRec) != GuiCapture.RecFloats * sizeof(float)) return;
+        if (s.RecStage.Length < GuiCapture.DrawN)
+            s.RecStage = new GuiRec[Math.Max(GuiCapture.DrawN, Math.Max(s.RecStage.Length * 2, 64))];
+        MemoryMarshal.Cast<byte, GuiRec>(MemoryMarshal.AsBytes(GuiCapture.Records.AsSpan(0, GuiCapture.DrawN))).CopyTo(s.RecStage);
+        s.RecStageN = GuiCapture.DrawN;
+        for (int li = from; li < to; li++)
+        {
+            ref GuiCapture.Layer l = ref GuiCapture.Layers[li];
+            for (int di = l.First; di < l.First + l.Count; di++)
+            {
+                if ((uint)di >= (uint)s.RecStageN) continue;
+                ref GuiCapture.Draw d = ref GuiCapture.Draws[di];
+                ref GuiRec rec = ref s.RecStage[di];
+                int flags = (int)rec.Misc.X;
+                uint texSlot = BindlessSlot(vk, s, d.Tex, log);
+                if (texSlot != 0)
+                {
+                    rec.R10.W = texSlot;
+                    flags |= FlagBindlessTex;
+                }
+                uint envSlot = (flags & 768) == 768 ? BindlessSlot(vk, s, d.EnvTex, log) : s.StandInIdx;
+                if (envSlot != 0)
+                {
+                    rec.R12.W = envSlot;
+                    flags |= FlagBindlessEnv;
+                }
+                rec.Misc.X = flags;
+            }
+        }
+    }
+
+    private static uint BindlessSlot(VkBackend vk, GuiVkState s, int tex, ExtenderLog log)
+    {
+        if (tex == 0) return s.StandInIdx;
+        if (NuiModelDoll.OfTexture((uint)tex) != null || !ViewImage(tex).IsNull || !TextAtlas.VkImage(tex).IsNull) return 0;
+        uint idx = VkTextures.Index(tex);
+        if (idx != 0) return idx;
+        if (MirrorEngine(vk, tex, log)) idx = VkTextures.Index(tex);
+        return idx;
     }
 
     private static bool Grow(VkBackend vk, ref BufferId id, ref long cap, long bytes, BufferUse use, string label, ExtenderLog log)
@@ -283,7 +338,21 @@ internal static unsafe partial class GuiPassVk
             b.StateSet = true;
             if (vtx != b.Vtx) { side.BindVertexBuffer(vtx); b.Vtx = vtx; }
             if (d.Indexed && idx != b.Idx) { side.BindIndexBuffer(idx, IndexType.U16, 0); b.Idx = idx; }
-            BindSet(side, prog, loose, in d);
+            bool usesBindless = content == null || content.Twin != null;
+            int flags = (uint)di < (uint)s.RecStageN ? (int)s.RecStage[di].Misc.X : 0;
+            bool bindlessTex = usesBindless && (flags & FlagBindlessTex) != 0;
+            bool bindlessEnv = usesBindless && (flags & FlagBindlessEnv) != 0;
+            int texKey = bindlessTex ? b.Tex : d.Tex;
+            int envKey = bindlessEnv ? b.EnvTex : d.EnvTex;
+            if (b.Prog != prog || b.Loose != loose || b.Tex != texKey || b.EnvTex != envKey || b.ConAt != d.ConAt)
+            {
+                BindSet(side, prog, loose, in d, bindlessTex, bindlessEnv);
+                b.Prog = prog;
+                b.Loose = loose;
+                b.Tex = bindlessTex ? -1 : d.Tex;
+                b.EnvTex = bindlessEnv ? -1 : d.EnvTex;
+                b.ConAt = d.ConAt;
+            }
             if (d.Indexed) side.DrawIndexed(d.Count, 1, (int)(d.Offset / sizeof(ushort)), d.BaseVertex, di);
             else side.Draw(d.Count, 1, (int)d.Offset, di);
             s.Drawn++;

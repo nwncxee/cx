@@ -224,12 +224,19 @@ internal static unsafe partial class PostStack
     /// <summary>Whether the taa stage ran this frame -- the receiver dithers only when something
     /// integrates it.</summary>
     internal static bool TaaLive;
-    /// <summary>The [alloy] period term: how often the stack ran, and which stages are live now.</summary>
+    /// <summary>The [alloy] period term: how often the stack ran, and which stages actually executed or folded into resolve.</summary>
     internal static string Stats(int frames)
     {
         int n = _runs; _runs = 0;
         if (_targetBad) return "poststack STOOD DOWN (incomplete target)";
         if (!Post.Stack.V) return "poststack BYPASSED (/post stack 1)";
+        if (_vk.VkRecorded)
+        {
+            if (n == 0 && _vk.ExecutedMask == 0 && _vk.FoldedMask == 0) return "poststack idle";
+            string vkLive = VkStatsNames(_vk.ExecutedMask, _vk.FoldedMask, _vk.FusedSharpVib, ", ");
+            if (vkLive.Length == 0) vkLive = "none";
+            return $"poststack {(float)n / MathF.Max(frames, 1):F2} runs/frame ({vkLive})";
+        }
         if (n == 0) return "poststack idle";
         string live = "";
         foreach (Stage st in _stages) if (st.Active()) live += (live.Length == 0 ? "" : "+") + st.Name;
@@ -345,6 +352,9 @@ internal static unsafe partial class PostStack
             StockGettersFixture(true);
             check.Expect(!SmaaStage.Active && _stages[^2].Active(), "with TAA in FSR's place the aa stage is idle and the taa stage live");
             StockGettersFixture(false);
+            string vkStats = VkStatsNames((1 << SharpenAt) | (1 << VibranceAt), 1 << GammaAt, fusedSharpVib: true, ", ");
+            check.Expect(vkStats == "gamma(resolve), sharpen+vibrance(fused)",
+              $"VkStatsNames reports folded resolve stages and fused passes cleanly (got '{vkStats}')");
         }
         finally { _log = quiet; Post.Stack.V = true; Post.Aa.V = aa; Post.Scale.V = scale; }
         log.Info(check.Ok ? $"PostStack.SelfCheck: passed ({_stages.Length} stage(s))" : "PostStack.SelfCheck: FAILED");

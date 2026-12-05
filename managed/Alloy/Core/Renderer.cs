@@ -190,7 +190,7 @@ internal static class Renderer
         VanillaBridge = G.Toggle("vanillabridge", "vanillabridge", true, Tier.ChatOnly, Effect.Restart);
         HostFs = G.Toggle("hostfs", "hostfs", true, Tier.ChatOnly, Effect.Restart);
         OwnSkin = G.Toggle("ownskin", "ownskin", true, Tier.ChatOnly, Effect.Restart);
-        ClusterCap = G.Slider("clustercap", "clustercap", 8, 128, 1, 128, tier: Tier.ChatOnly, effect: Effect.Restart);
+        ClusterCap = G.Slider("clustercap", "clustercap", 8, 128, 1, 64, tier: Tier.ChatOnly, effect: Effect.Restart);
         DumpTex = G.Text("dumptex", "dumptex", "", Tier.ChatOnly, Effect.Restart);
         DumpShaders = G.Toggle("dumpshaders", "dumpshaders", false, Tier.ChatOnly, Effect.Restart);
         GpuDebug = G.Toggle("gpudebug", "gpudebug", false, Tier.ChatOnly, Effect.Restart);

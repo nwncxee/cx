@@ -68,10 +68,10 @@ internal static unsafe class LooseBlock
     /// <summary>A block's bytes, rounded up to the alignment a uniform binding takes.</summary>
     internal static byte[] Block(int bytes) => new byte[cxrs_loose_block_align(bytes)];
 
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_loose_block_align(int bytes);
 
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_loose_member_span(int offset, int bytes, int stride, byte ints, int elem, int writeBytes, int blockLen);
 
     /// <summary>A block table to resolve or fill against; build once per translated program.</summary>

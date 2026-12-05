@@ -11,16 +11,16 @@ internal static unsafe class UniformGridNative
 {
     [DllImport("cxrs")] internal static extern IntPtr cxrs_ugrid_new(nuint capacity, byte withMovers);
     [DllImport("cxrs")] internal static extern void cxrs_ugrid_free(IntPtr g);
-    [DllImport("cxrs")] internal static extern void cxrs_ugrid_begin(IntPtr g);
-    [DllImport("cxrs")] internal static extern byte cxrs_ugrid_link(IntPtr g, int id, int cell);
-    [DllImport("cxrs")] internal static extern byte cxrs_ugrid_add_unboxed(IntPtr g, int id);
-    [DllImport("cxrs")] internal static extern byte cxrs_ugrid_file_mover(IntPtr g, int id);
-    [DllImport("cxrs")] internal static extern void cxrs_ugrid_remove(IntPtr g, int id);
-    [DllImport("cxrs")] internal static extern int cxrs_ugrid_cell_of(IntPtr g, int id);
-    [DllImport("cxrs")] internal static extern int cxrs_ugrid_head_of(IntPtr g, int cell);
-    [DllImport("cxrs")] internal static extern void cxrs_ugrid_counts(IntPtr g, out int filed, out int unboxed, out int movers, out int occupied);
-    [DllImport("cxrs")] internal static extern nuint cxrs_ugrid_collect_always(IntPtr g, int* into, nuint cap, nuint startN);
-    [DllImport("cxrs")] internal static extern nuint cxrs_ugrid_collect_cell(IntPtr g, int cell, int* into, nuint cap, nuint startN);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_ugrid_begin(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_ugrid_link(IntPtr g, int id, int cell);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_ugrid_add_unboxed(IntPtr g, int id);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_ugrid_file_mover(IntPtr g, int id);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_ugrid_remove(IntPtr g, int id);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_ugrid_cell_of(IntPtr g, int id);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_ugrid_head_of(IntPtr g, int cell);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_ugrid_counts(IntPtr g, out int filed, out int unboxed, out int movers, out int occupied);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern nuint cxrs_ugrid_collect_always(IntPtr g, int* into, nuint cap, nuint startN);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern nuint cxrs_ugrid_collect_cell(IntPtr g, int cell, int* into, nuint cap, nuint startN);
 }
 
 /// <summary><b>One wrapping, tile-aligned uniform grid</b> over the world XY plane: an id per entry, a cell

@@ -18,7 +18,9 @@ public static unsafe partial class DbAnim
     private sealed class SkinBindState
     {
         public SkinDef? Def;
-        public int Anchor = -2, Root = -1, RootGen = -1;
+        public ModelDef? BoneModel;
+        public DbId RootId;
+        public int Anchor = -2, Root = -1, RootGen = -1, Count, TailSlot = -1, TailLimit;
         public int[] Bone = Array.Empty<int>();
         public Matrix4x4[] Bind = Array.Empty<Matrix4x4>();
     }
@@ -47,21 +49,13 @@ public static unsafe partial class DbAnim
     /// <see cref="ResolveBone"/> and its inverse bind from <see cref="SkinDef.SlotBind"/> where the file
     /// stated one and from the assembled rest pose where it did not. Row-vector throughout --
     /// <c>bind = meshRest * inverse(boneRest)</c>, and the slot is <c>bind * boneWorld * inverse(meshWorld)</c>.</summary>
-    private static bool NamedPalette(int part, SkinDef skin, int slots, ref BonePalette dst)
+    private static bool NamedPalette(int part, SkinDef skin, int slots, ref BonePalette dst, int slot = -1, bool freshSlot = true)
     {
         if (!Matrix4x4.Invert(SceneDb.PartWorld[part], out Matrix4x4 meshInv)) return false;
         SkinBindState? st = NamedBind(part, skin, slots);
         if (st == null) return false;
         int limit = Math.Min(slots, BoneCount);
-        for (int b = 0; b < BoneCount; b++)
-        {
-            ref Matrix4x4 m = ref dst[b];
-            int bp = b < limit ? st.Bone[b] : -1;
-            // A name that resolved nowhere keeps the identity, which is what FindPartIndexDFS's -1 leaves the
-            // engine's own slot.
-            if (bp < 0 || !SceneDb.Parts.LiveAt(bp)) { m = Matrix4x4.Identity; continue; }
-            m = Store(st.Bind[b] * SceneDb.PartWorld[bp] * meshInv);
-        }
+        FillBonePalette(ref dst, st, limit, in meshInv, slot, freshSlot);
         _named.Palettes++;
         return true;
     }
@@ -77,14 +71,17 @@ public static unsafe partial class DbAnim
         int gen = _named.TreeGen[root.Index];
         SkinBindState? st = _named.Bind[part];
         if (st != null && ReferenceEquals(st.Def, skin) && st.Bone.Length == slots
-            && st.Anchor == anchor && st.Root == root.Index && st.RootGen == gen) return st;
+            && st.Anchor == anchor && st.Root == root.Index && st.RootGen == gen && st.BoneModel == null) return st;
         if (!RestWorldOfPart(part, out Matrix4x4 meshRest)) return null;
         st ??= new SkinBindState();
         if (st.Bone.Length != slots) { st.Bone = new int[slots]; st.Bind = new Matrix4x4[slots]; }
         st.Def = skin;
+        st.BoneModel = null;
+        st.RootId = root;
         st.Anchor = anchor;
         st.Root = root.Index;
         st.RootGen = gen;
+        st.Count = 0;
         for (int b = 0; b < slots; b++)
         {
             string name = b < skin.BoneNames.Length ? skin.BoneNames[b] : string.Empty;

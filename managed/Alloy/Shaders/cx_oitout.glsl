@@ -15,7 +15,7 @@ uniform ivec2 uOitDim;   // (head-table stride in pixels, node capacity)
 uniform int uOitGob;     // the batch's object id (1..255, 0 = none): one object composites as ONE layer
 // The view depth behind the front blended surface past which exp(-12 dz) leaves a layer under 0.14% of its weight.
 #define CX_OIT_BURIED 0.55
-vec4 CxOitOut(vec4 c)
+vec4 CxOitOutDz(vec4 c, float dz)
 {
     if (uOit == 0) { oReveal = 1.0; return c; }
     float a = clamp(c.a, 0.0, 1.0);
@@ -23,9 +23,16 @@ vec4 CxOitOut(vec4 c)
     // means this fragment lies behind it). Relative dz gives strong front-over-back separation within a tree crown at
     // any camera distance without overflowing Rgba16F.
     float z = 1.0 / max(gl_FragCoord.w, 1e-5);
-    float fd = texelFetch(uOitDepth, ivec2(gl_FragCoord.xy), 0).r;
-    float dz = fd > gl_FragCoord.z && fd > 1e-6 ? z * (1.0 - gl_FragCoord.z / fd) : 0.0;
+    if (dz < 0.0)
+    {
+        float fd = texelFetch(uOitDepth, ivec2(gl_FragCoord.xy), 0).r;
+        dz = fd > gl_FragCoord.z && fd > 1e-6 ? z * (1.0 - gl_FragCoord.z / fd) : 0.0;
+    }
     float w = clamp((0.2 + a * a) * 64.0 / pow(1.0 + z * 0.04, 2.0) * exp(-12.0 * dz), 1e-4, 64.0);
     oReveal = a;
     return vec4(c.rgb * a, a) * w;
+}
+vec4 CxOitOut(vec4 c)
+{
+    return CxOitOutDz(c, -1.0);
 }

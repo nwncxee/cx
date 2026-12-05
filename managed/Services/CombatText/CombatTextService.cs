@@ -59,9 +59,14 @@ public sealed unsafe class CombatTextService : IExtenderService
         float px = PeakPx();
         string face = CombatTextKnobs.Text.Typeface.V;
         if (px == _peakPx && face == _peakFace && TextRig.BakedFace(face, px) != null) return;
-        if (_peakPx != 0f && (_peakPx != px || face != _peakFace)) TextRig.ReleaseFace(_peakFace, _peakPx, FaceOwner);
-        _peakFace = face;
-        _peakPx = HeldPeakPx(face, px, FaceOwner);
+        TextRig.BeginBatch();
+        try
+        {
+            if (_peakPx != 0f && (_peakPx != px || face != _peakFace)) TextRig.ReleaseFace(_peakFace, _peakPx, FaceOwner);
+            _peakFace = face;
+            _peakPx = HeldPeakPx(face, px, FaceOwner);
+        }
+        finally { TextRig.EndBatch(); }
         _log?.Info($"CombatTextService: peak face {(_peakPx > 0f ? $"{face} @ {_peakPx}px" : "unavailable, drawing from the UI face")}");
     }
 

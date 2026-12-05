@@ -58,19 +58,31 @@ internal static partial class AirScene
         AirFront f = s.Front;
         Vector3 air = new(s.Drift * LeafShare + (f.Live ? f.Dir * (RacePerSpeed * f.Strength) : Vector2.Zero), -LeafFall);
         float follow = 1f - MathF.Exp(-dt / (f.Live ? RaceTau : FollowTau)), fade = MathF.Exp(-dt / KickTau);
+        AirWindWave ww = s.Wave;
+        float waveAmp = ww.Amp;
+        bool waveOn = waveAmp > 0f;
+        Vector2 waveStep = ww.Dir * WaveFreq, waveDir = ww.Dir;
+        float wavePhase = ww.Phase;
+        float twoClock = 2f * l.Clock, spinBase = 1f + 0.8f * s.Speed;
+        float yawDt = 2.2f * dt, pitchDt = 1.9f * dt, rollDt = 2.6f * dt;
         for (int i = 0; i < MaxLeaves; i++)
         {
             if (l.Dark[i]) continue;
-            Vector3 w = l.Rate[i] * (2f * l.Clock) + l.Phase[i];
-            float surge = WaveSurgeAt(new Vector2(l.Pos[i].X, l.Pos[i].Y));
-            Vector3 wave = new(s.Wave.Dir * (surge * 0.90f), surge * 0.22f);
-            Float(l, i, air + wave + LeafSway * new Vector3(MathF.Sin(w.X), MathF.Sin(w.Y), 0.5f * MathF.Sin(w.Z)), follow, fade, dt);
-            float spin = 1f + 0.8f * s.Speed + 1.5f * surge;
-            l.Yaw[i] += l.Rate[i].X * spin * 2.2f * dt;
-            l.Pitch[i] += l.Rate[i].Y * spin * 1.9f * dt;
-            l.Roll[i] += l.Rate[i].Z * spin * 2.6f * dt;
-            int c = Column(s, l.Pos[i].X, l.Pos[i].Y);
-            if (c < 0 || l.Pos[i].Z <= s.Floor[c]) l.Dark[i] = true;
+            Vector3 p = l.Pos[i];
+            Vector3 w = l.Rate[i] * twoClock + l.Phase[i];
+            float surge = waveOn ? WaveSurgeAt(waveAmp, waveStep, wavePhase, p.X, p.Y) : 0f;
+            Vector3 sway = LeafSway * new Vector3(MathF.Sin(w.X), MathF.Sin(w.Y), 0.5f * MathF.Sin(w.Z));
+            Vector3 drive = waveOn
+                ? air + new Vector3(waveDir * (surge * 0.90f), surge * 0.22f) + sway
+                : air + sway;
+            Float(l, i, drive, follow, fade, dt);
+            float spin = spinBase + 1.5f * surge;
+            l.Yaw[i] += l.Rate[i].X * spin * yawDt;
+            l.Pitch[i] += l.Rate[i].Y * spin * pitchDt;
+            l.Roll[i] += l.Rate[i].Z * spin * rollDt;
+            Vector3 moved = l.Pos[i];
+            int c = Column(s, moved.X, moved.Y);
+            if (c < 0 || moved.Z <= s.Floor[c]) l.Dark[i] = true;
         }
         StepSkitter(s, l, feet, dt);
     }
@@ -103,6 +115,18 @@ internal static partial class AirScene
                 l.SkitterSeed[slot] = Hash(key, 5);
             }
         }
+        else if (!l.SkitterAny)
+        {
+            return;
+        }
+        AirWindWave ww = s.Wave;
+        float waveAmp = ww.Amp;
+        bool waveOn = waveAmp > 0f;
+        Vector2 waveStep = ww.Dir * WaveFreq;
+        float wavePhase = ww.Phase;
+        Vector2 wdir = ww.Dir.LengthSquared() > 1e-4f ? ww.Dir : s.Dir;
+        Vector2 lat = new(-wdir.Y, wdir.X);
+        float speed = s.Speed, moveBase = 0.85f + 0.85f * speed, hopRate = 5.2f + speed * 1.4f, yawStep = (3.2f + 2.4f * speed) * dt;
         for (int i = 0; i < MaxSkitter; i++)
         {
             if (!l.SkitterLive[i]) continue;
@@ -110,11 +134,10 @@ internal static partial class AirScene
             if (age >= l.SkitterLife[i] || !active) { l.SkitterLive[i] = false; continue; }
             l.SkitterAge[i] = age;
             Vector3 p = l.SkitterPos[i];
-            float surge = WaveSurgeAt(new Vector2(p.X, p.Y));
-            Vector2 wdir = s.Wave.Dir.LengthSquared() > 1e-4f ? s.Wave.Dir : s.Dir;
-            Vector2 lat = new(-wdir.Y, wdir.X);
-            float hop = MathF.Sin(age * (5.2f + s.Speed * 1.4f) + l.SkitterSeed[i] * 19f);
-            Vector2 move = wdir * (0.85f + 0.85f * s.Speed + 1.25f * surge) + lat * (0.55f * MathF.Cos(age * 3.1f + l.SkitterSeed[i] * 11f));
+            float surge = waveOn ? WaveSurgeAt(waveAmp, waveStep, wavePhase, p.X, p.Y) : 0f;
+            float seed = l.SkitterSeed[i];
+            float hop = MathF.Sin(age * hopRate + seed * 19f);
+            Vector2 move = wdir * (moveBase + 1.25f * surge) + lat * (0.55f * MathF.Cos(age * 3.1f + seed * 11f));
             p.X += move.X * dt;
             p.Y += move.Y * dt;
             int c = Column(s, p.X, p.Y);
@@ -122,7 +145,7 @@ internal static partial class AirScene
             p.Z = s.Floor[c] + 0.03f + 0.24f * MathF.Abs(hop) * (0.4f + 0.6f * surge);
             l.SkitterPos[i] = p;
             l.SkitterVel[i] = new Vector3(move, 0f);
-            l.SkitterYaw[i] += (3.2f + 2.4f * s.Speed) * dt;
+            l.SkitterYaw[i] += yawStep;
             l.SkitterPitch[i] = 0.25f * hop;
             any = true;
         }

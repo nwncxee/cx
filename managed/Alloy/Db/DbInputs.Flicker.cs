@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using CX.Alloy.Mdl;
@@ -16,9 +15,25 @@ internal static partial class DbInputs
     /// <summary>One channel's authored pulse: the lowest and highest key across every pulse track the node has.</summary>
     internal struct PulseRange { public float Lo, Hi; public bool Any => Hi > 0f; }
 
-    /// <summary>Per model, per node: weak on the model, so an area's models are not kept alive by this cache.</summary>
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ModelDef, Dictionary<int, (PulseRange R, PulseRange M)>> _pulse = new();
-    private static readonly object _pulseLock = new();
+    private struct PartPulseEntry
+    {
+        public uint ObjVal;
+        public int Node;
+        public ModelDef? Model;
+        public PulseRange R, M;
+    }
+
+    private sealed class FlickerEvalState
+    {
+        public bool SuppressWave;
+        public bool LastFlickered;
+        public float LastKeep;
+        public float LastPhase;
+        public Vector3 LastBaseCol;
+    }
+
+    private static readonly PartPulseEntry[] _partPulse = new PartPulseEntry[SceneDb.MaxParts];
+    private static readonly FlickerEvalState _flkEval = new();
     private static readonly long _flkT0 = Stopwatch.GetTimestamp();
     /// <summary>How far outside the authored range an animated value may sit and still be read as the pulse
     /// (a blend between two runs lands a hair past a key).</summary>
@@ -26,24 +41,50 @@ internal static partial class DbInputs
     /// <summary>Supermodel hops searched for the node's animations.</summary>
     private const int MaxSuper = 8;
 
+    /// <summary>When true, <see cref="Flicker"/> clamps radius/multiplier to pulse peaks and records flicker terms
+    /// without scaling colour by the wall-clock wave, keeping structural signatures flicker-free.</summary>
+    internal static bool SuppressFlickerWave
+    {
+        get => _flkEval.SuppressWave;
+        set => _flkEval.SuppressWave = value;
+    }
+
+    /// <summary>Returns and clears the flicker parameters captured by the most recent <see cref="Flicker"/> call.</summary>
+    internal static bool TakeLastFlicker(out float keep, out float phase, out Vector3 baseCol)
+    {
+        if (!_flkEval.LastFlickered) { keep = 1f; phase = 0f; baseCol = default; return false; }
+        _flkEval.LastFlickered = false;
+        keep = _flkEval.LastKeep; phase = _flkEval.LastPhase; baseCol = _flkEval.LastBaseCol;
+        return true;
+    }
+
+    /// <summary>Wall-clock seconds since boot for deterministic flicker evaluation.</summary>
+    internal static float FlickerTime()
+        => (float)((Stopwatch.GetTimestamp() - _flkT0) / (double)Stopwatch.Frequency);
+
     /// <summary>Steady the reach and flicker the colour of light <paramref name="l"/> when an animation is
     /// driving it through an authored pulse. Untouched otherwise, and when <c>light.flicker</c> is 0.</summary>
     private static void Flicker(ref DbLight l, int part)
     {
+        _flkEval.LastFlickered = false;
         float amp = Lighting.Flicker.V;
         if (amp <= 0f || part < 0) return;
         byte anim = SceneDb.PartLitAnim[part];
         if ((anim & (DbAnim.LitRadius | DbAnim.LitMul)) == 0) return;
         ModelDef? m = SceneDb.PartModel[part];
         if (m == null) return;
-        (PulseRange r, PulseRange mu) = PulseOf(m, SceneDb.PartNode[part]);
+        (PulseRange r, PulseRange mu) = PulseOf(part, SceneDb.PartObj[part].Value, m, SceneDb.PartNode[part]);
         float keep = 1f;
         if ((anim & DbAnim.LitRadius) != 0 && In(r, l.Radius)) { keep *= r.Lo / r.Hi; l.Radius = r.Hi; }
         if ((anim & DbAnim.LitMul) != 0 && In(mu, l.Multiplier)) { keep *= mu.Lo / mu.Hi; l.Multiplier = mu.Hi; }
         if (keep >= 1f) return;
-        float t = (float)((Stopwatch.GetTimestamp() - _flkT0) / (double)Stopwatch.Frequency);
         float phase = (uint)(long)l.Id * 2654435761u * (MathF.Tau / 4294967296f);
-        l.Colour *= Wave(t * Lighting.FlickerSpeed.V, phase, MathF.Min(1f, (1f - keep) * amp));
+        _flkEval.LastFlickered = true;
+        _flkEval.LastKeep = keep;
+        _flkEval.LastPhase = phase;
+        _flkEval.LastBaseCol = l.Colour;
+        if (_flkEval.SuppressWave) return;
+        l.Colour *= Wave(FlickerTime() * Lighting.FlickerSpeed.V, phase, MathF.Min(1f, (1f - keep) * amp));
     }
 
     private static bool In(in PulseRange p, float v) => p.Any && v >= p.Lo * (1f - PulseSlack) && v <= p.Hi * (1f + PulseSlack);
@@ -56,19 +97,21 @@ internal static partial class DbInputs
         return 1f - depth * 0.5f * (1f - n);
     }
 
-    /// <summary>The radius and multiplier pulses of node <paramref name="node"/> of <paramref name="m"/>, once per
-    /// (model, node). ponytail: one lock -- a few hundred lights a rebuild; a concurrent table if it ever shows.</summary>
-    private static (PulseRange R, PulseRange M) PulseOf(ModelDef m, int node)
+    /// <summary>The radius and multiplier pulses of part <paramref name="part"/> on (<paramref name="m"/>, <paramref name="node"/>),
+    /// cached flat per part and validated on object identity, node and model with zero locking.</summary>
+    private static (PulseRange R, PulseRange M) PulseOf(int part, uint objVal, ModelDef m, int node)
     {
-        lock (_pulseLock)
+        if ((uint)part < (uint)_partPulse.Length)
         {
-            Dictionary<int, (PulseRange R, PulseRange M)> byNode = _pulse.GetOrCreateValue(m);
-            if (byNode.TryGetValue(node, out var hit)) return hit;
+            ref PartPulseEntry e = ref _partPulse[part];
+            if (e.ObjVal == objVal && e.Node == node && ReferenceEquals(e.Model, m)) return (e.R, e.M);
             string name = (uint)node < (uint)m.Nodes.Length ? m.Nodes[node].Name : "";
             var v = (Scan(m, name, CtlRadius), Scan(m, name, CtlMultiplier));
-            byNode[node] = v;
+            e = new PartPulseEntry { ObjVal = objVal, Node = node, Model = m, R = v.Item1, M = v.Item2 };
             return v;
         }
+        string n2 = (uint)node < (uint)m.Nodes.Length ? m.Nodes[node].Name : "";
+        return (Scan(m, n2, CtlRadius), Scan(m, n2, CtlMultiplier));
     }
 
     /// <summary>Every pulse track for controller <paramref name="ctl"/> on the node named <paramref name="name"/>,

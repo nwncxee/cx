@@ -1,5 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Numerics;
+using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -36,6 +38,7 @@ public sealed unsafe partial class AlloyRenderer
         public Matrix4x4 View, Proj;
         /// <summary>The stage's own locations, past the ones a plain program's build resolves.</summary>
         public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, CubeCount = -1, Splash = -1;
+        public int PrewarmMask;
     }
 
     private static VkWaterState _vkWater = new();
@@ -104,9 +107,21 @@ public sealed unsafe partial class AlloyRenderer
             return false;
         }
         VkColourState c = _vkc;
-        var from = new ImageRegion(0, 0, 0, 0);
-        cl.CopyImage(new CopyImageCmd(c.Hdr, from, s.Col, from, w, h, 1));
-        cl.CopyImage(new CopyImageCmd(c.Depth, from, s.Dep, from, w, h, 1));
+        int x0 = 0, y0 = 0, cw = w, ch = h;
+        if (s.Proj.M11 > 0f && s.Proj.M22 > 0f)
+        {
+            int* vpRect = stackalloc int[4] { 0, 0, w, h };
+            Matrix4x4 vp = s.View * s.Proj;
+            if (WaterRect(&vp, vpRect, s.Proj.M11, s.Proj.M22, out int rx0, out int ry0, out int rx1, out int ry1))
+            {
+                rx0 = Math.Clamp(rx0, 0, w); rx1 = Math.Clamp(rx1, 0, w);
+                ry0 = Math.Clamp(ry0, 0, h); ry1 = Math.Clamp(ry1, 0, h);
+                if (rx1 > rx0 && ry1 > ry0) { x0 = rx0; y0 = ry0; cw = rx1 - rx0; ch = ry1 - ry0; }
+            }
+        }
+        var region = new ImageRegion(0, x0, y0, 0);
+        cl.CopyImage(new CopyImageCmd(c.Hdr, region, s.Col, region, cw, ch, 1));
+        cl.CopyImage(new CopyImageCmd(c.Depth, region, s.Dep, region, cw, ch, 1));
         s.EnvLive = !VkTextures.Image(AlloyEnvMap.Tid()).IsNull;
         s.Ready = true;
         if (!s.Logged)
@@ -118,27 +133,54 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>The water stage and its samplers, independent of viewport target sizes. False when refused.</summary>
+    private static bool VkWaterProgramEnsure(VkBackend vk, VkWaterState s, ExtenderLog log)
+    {
+        if (s.Failed) return false;
+        if (s.Prog != null) return true;
+        s.Side ??= new CommandList("vulkan water", WaterArenaBytes, log);
+        if (s.Snap.IsNull) s.Snap = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        if (s.Noise.IsNull) s.Noise = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
+        s.Prog = VkBuild(vk, VkPrograms.Id.Water, log);
+        if (s.Prog == null || s.Snap.IsNull || s.Noise.IsNull)
+        {
+            VkWaterDropPrograms(vk);
+            s.Failed = true;
+            log.Always("AlloyRenderer: the Vulkan water stage did not build (logged above) -- the water class is "
+                     + "NOT DRAWN this session, as it was before the stage ported");
+            return false;
+        }
+        VkWaterLocs(s.Prog, s);
+        return true;
+    }
+
+    /// <summary>Under the loading hold: build the water program and prewarm its forward pipelines across live arena
+    /// formats within <paramref name="deadlineTicks"/> without creating viewport targets. True when done.</summary>
+    internal static bool VkWaterPrewarmStep(VkBackend vk, long deadlineTicks, ExtenderLog log)
+    {
+        VkWaterState s = _vkWater;
+        if (s.Dev != vk) _vkWater = s = new VkWaterState { Dev = vk, View = s.View, Proj = s.Proj };
+        bool needProg = s.Prog == null && !s.Failed;
+        if (!VkWaterProgramEnsure(vk, s, log) || s.Prog == null) return true;
+        if (needProg && Stopwatch.GetTimestamp() >= deadlineTicks) return false;
+        VkColourState c = _vkc;
+        if (c.Dev != vk) return true;
+        for (int f = 0; f < MeshArena.Formats; f++)
+        {
+            if ((s.PrewarmMask & (1 << f)) != 0 || MeshArena.VkVbo((MeshArena.Fmt)f).IsNull || c.Layouts[f].IsNull) continue;
+            VkPipeline(s.Prog, f, VkTargets.Forward, 0);
+            s.PrewarmMask |= 1 << f;
+            if (Stopwatch.GetTimestamp() >= deadlineTicks) return false;
+        }
+        return true;
+    }
+
     /// <summary>The snapshot pair, the stage and its two samplers, made once per device and resized with the view.
     /// False = the class stood down (logged), for the session when the stage refused.</summary>
     private static bool VkWaterEnsure(VkBackend vk, VkWaterState s, int w, int h, ExtenderLog log)
     {
+        if (!VkWaterProgramEnsure(vk, s, log)) return false;
         if (w <= 0 || h <= 0) return false;
-        if (s.Prog == null)
-        {
-            s.Side ??= new CommandList("vulkan water", WaterArenaBytes, log);
-            if (s.Snap.IsNull) s.Snap = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
-            if (s.Noise.IsNull) s.Noise = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
-            s.Prog = VkBuild(vk, VkPrograms.Id.Water, log);
-            if (s.Prog == null || s.Snap.IsNull || s.Noise.IsNull)
-            {
-                VkWaterDropPrograms(vk);
-                s.Failed = true;
-                log.Always("AlloyRenderer: the Vulkan water stage did not build (logged above) -- the water class is "
-                         + "NOT DRAWN this session, as it was before the stage ported");
-                return false;
-            }
-            VkWaterLocs(s.Prog, s);
-        }
         if (s.W == w && s.H == h && !s.Col.IsNull) return true;
         vk.Destroy(s.Col);
         vk.Destroy(s.Dep);

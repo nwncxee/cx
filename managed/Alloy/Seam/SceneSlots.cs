@@ -118,6 +118,7 @@ internal static unsafe class SceneSlots
     {
         DbId id = Facade.SceneId(self);
         DbScene.Destroy(id);   // frees the record, its members and the shell's member mirror
+        InvalidateCameras();
         Facade.Retire(self);
     }
 
@@ -190,6 +191,47 @@ internal static unsafe class SceneSlots
     /// <inheritdoc cref="UniformsForFrame"/>
     private static bool _uniformsReady;
 
+    /// <summary>Per-scene singly-linked camera buckets (ascending camera index order), rebuilt only when
+    /// <see cref="SceneDb.Cameras"/> membership/attachment changes rather than scanning <c>1..High</c> per panel.</summary>
+    private sealed class SceneCamIndexState
+    {
+        public readonly int[] Head = new int[SceneDb.MaxScenes];
+        public readonly int[] Next = new int[SceneDb.MaxCameras];
+        public readonly DbId[] Id = new DbId[SceneDb.MaxCameras];
+        public long DirtyMark = -1;
+        public int High = -1, Live = -1, Stamp, SeenStamp = -1;
+    }
+    private static readonly SceneCamIndexState _camIdx = new();
+
+    /// <summary>Mark the per-scene camera cache dirty after attach, detach, or destroy.</summary>
+    internal static void InvalidateCameras() => _camIdx.Stamp++;
+
+    private static void EnsureSceneCameras()
+    {
+        DbTable cams = SceneDb.Cameras;
+        SceneCamIndexState st = _camIdx;
+        if (st.SeenStamp == st.Stamp && st.DirtyMark == cams.DirtyMark && st.High == cams.High && st.Live == cams.Live)
+            return;
+        Array.Clear(st.Head);
+        Array.Clear(st.Next);
+        int high = Math.Min(cams.High, st.Next.Length);
+        // Reverse insert yields ascending camera-index traversal so lastCam matches the full scan.
+        for (int c = high - 1; c >= 1; c--)
+        {
+            if (!cams.LiveAt(c)) continue;
+            DbId sc = SceneDb.CamScene[c];
+            if (!SceneDb.Scenes.Valid(sc)) continue;
+            int si = sc.Index;
+            st.Id[c] = cams.IdAt(c);
+            st.Next[c] = st.Head[si];
+            st.Head[si] = c;
+        }
+        st.DirtyMark = cams.DirtyMark;
+        st.High = cams.High;
+        st.Live = cams.Live;
+        st.SeenStamp = st.Stamp;
+    }
+
     /// <summary>Slot 5, <c>Scene::Animate(float)</c> -> the animation runtime over this scene's records. It
     /// does NOT gate on the scene's animate flag, because <c>Scene::Animate</c> @0x469810 does not either:
     /// <c>Scene+0xb9</c> is written only by <c>EnableAnimations</c>/<c>DisableAnimations</c> and read only by
@@ -202,15 +244,53 @@ internal static unsafe class SceneSlots
         DbAnim.Animate(s, dt);
         // CX-120: and this scene's CAMERAS. A camera is not in the scene's object list -- the engine animates
         // it separately, through its own behaviour -- so a loop over the scene's gobs never reaches it, and
-        // DbAnimCamera.Animate had no caller at all. That is why the world camera sat at the origin for every
-        // DB-mode run: the chase behaviour that places it behind the player was never stepped, the view matrix
-        // was built at (0,0,0), and an area that lies entirely in front of that camera rendered nothing.
+        // DbAnimCamera.Animate had no caller at all.
+        EnsureSceneCameras();
         DbId lastCam = default;
-        for (int c = 1; c < SceneDb.Cameras.High; c++)
+        SceneCamIndexState st = _camIdx;
+        int head = st.Head[s.Index];
+        if (head != 0)
         {
-            if (!SceneDb.Cameras.LiveAt(c) || SceneDb.CamScene[c].Value != s.Value) continue;
-            lastCam = SceneDb.Cameras.IdAt(c);
-            DbAnimCamera.Animate(lastCam, dt);
+            if (st.Next[head] == 0)
+            {
+                DbId c0 = st.Id[head];
+                if (SceneDb.Cameras.Valid(c0) && SceneDb.CamScene[head].Value == s.Value)
+                {
+                    lastCam = c0;
+                    DbAnimCamera.Animate(lastCam, dt);
+                }
+            }
+            else
+            {
+                const int MaxStack = 16;
+                uint* tmp = stackalloc uint[MaxStack];
+                int n = 0;
+                for (int c = head; c != 0; c = st.Next[c])
+                {
+                    if (n >= MaxStack) { n = -1; break; }
+                    tmp[n++] = st.Id[c].Value;
+                }
+                if (n >= 0)
+                {
+                    for (int k = 0; k < n; k++)
+                    {
+                        var cam = new DbId(tmp[k]);
+                        if (!SceneDb.Cameras.Valid(cam) || SceneDb.CamScene[cam.Index].Value != s.Value) continue;
+                        lastCam = cam;
+                        DbAnimCamera.Animate(lastCam, dt);
+                    }
+                }
+                else
+                {
+                    int camHigh = SceneDb.Cameras.High;
+                    for (int c = 1; c < camHigh; c++)
+                    {
+                        if (!SceneDb.Cameras.LiveAt(c) || SceneDb.CamScene[c].Value != s.Value) continue;
+                        lastCam = SceneDb.Cameras.IdAt(c);
+                        DbAnimCamera.Animate(lastCam, dt);
+                    }
+                }
+            }
         }
         // CX-116: the tile fade, on the SAME dt and after the cameras have moved -- the engine builds its
         // fade plane through the followed gob (Scene::SetSceneFocus's position) facing the way the camera

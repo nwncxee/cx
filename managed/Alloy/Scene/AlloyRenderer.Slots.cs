@@ -82,7 +82,7 @@ public sealed unsafe partial class AlloyRenderer
         if (_ownCount > 0) _dbRevokeAll++;
     }
 
-    /// <summary>The four-pass radix over every live slot: texture key, feature/primitive, VAO sort key, class.
+    /// <summary>The five-pass radix over every live slot: texture key, feature/primitive, VAO sort key, wash mode, class.
     /// O(live) integer passes -- cheap enough to re-run after an incremental enrolment too.</summary>
     private static void RebuildOrder()
     {
@@ -92,6 +92,8 @@ public sealed unsafe partial class AlloyRenderer
         if (_featSort.Count.Length < featPrimKeys)
             _featSort.Count = new int[Math.Max(featPrimKeys, _featSort.Count.Length * 2)];
         int[] featPrimCount = _featSort.Count;
+        Span<int> washCount = stackalloc int[4];
+        washCount.Clear();
         _litCount = 0; _skinCount = 0;
         Array.Clear(_sortCount, 0, MaxVdos * 4);
         Array.Clear(_texSortCount, 0, MaxMats);
@@ -103,27 +105,29 @@ public sealed unsafe partial class AlloyRenderer
             _sortCount[SortKey(i)]++;
             _texSortCount[_oTexKey[i]]++;
             featPrimCount[FeatPrimKey(i, featCeiling)]++;
+            washCount[Math.Min((int)_oWash[i], 3)]++;
             _clsCount[_oCls[i]]++;
             if (_oLit[i]) _litCount++;
             if (DbSlot(i) && (DrawRecipe.Flags(_oDbRecipe[i]) & RecipeFlag.Skinned) != 0)
                 _skinOrder[_skinCount++] = i;
         }
-        // Four-digit LSD radix into _order, every digit counting-sorted (stable): texture, then
-        // (feature, primitive), then (lit, no-cull bit, VDO), then class. The result walks
-        // grouped by CLASS -- so each pass owns a contiguous batch range -- and inside a class by (lit, cull,
-        // VDO, feature, primitive) with equal textures contiguous, which is the whole enrollment-static half
-        // of the batch cut key. The draw loop then cuts a batch on a key change instead of searching for one;
-        // the one per-frame term left, the dissolve bit, is RouteParts's partition.
+        // Five-digit LSD radix into _order, every digit counting-sorted (stable): texture, then
+        // (feature, primitive), then (lit, no-cull bit, VDO), then wash mode (0..3), then class. The result walks
+        // grouped by CLASS -- so each pass owns a contiguous batch range -- and inside a class by wash mode and
+        // (lit, cull, VDO, feature, primitive) with equal textures contiguous, which cuts blended wash splits.
         int at = 0;
         for (int k = 0; k < MaxMats; k++) { int n = _texSortCount[k]; _texSortCount[k] = at; at += n; }
-        for (int i = 0; i < _ownCount; i++) if (_oTri[i] != IntPtr.Zero) _orderTmp[_texSortCount[_oTexKey[i]]++] = i;
+        for (int i = 0; i < _ownCount; i++) if (_oTri[i] != IntPtr.Zero) _order[_texSortCount[_oTexKey[i]]++] = i;
         int live = at;
         at = 0;
         for (int k = 0; k < featPrimKeys; k++) { int n = featPrimCount[k]; featPrimCount[k] = at; at += n; }
-        for (int k = 0; k < live; k++) { int i = _orderTmp[k]; _order[featPrimCount[FeatPrimKey(i, featCeiling)]++] = i; }
+        for (int k = 0; k < live; k++) { int i = _order[k]; _orderTmp[featPrimCount[FeatPrimKey(i, featCeiling)]++] = i; }
         at = 0;
         for (int k = 0; k < MaxVdos * 4; k++) { int n = _sortCount[k]; _sortCount[k] = at; at += n; }
-        for (int k = 0; k < live; k++) { int i = _order[k]; _orderTmp[_sortCount[SortKey(i)]++] = i; }
+        for (int k = 0; k < live; k++) { int i = _orderTmp[k]; _order[_sortCount[SortKey(i)]++] = i; }
+        at = 0;
+        for (int k = 0; k < 4; k++) { int n = washCount[k]; washCount[k] = at; at += n; }
+        for (int k = 0; k < live; k++) { int i = _order[k]; _orderTmp[washCount[Math.Min((int)_oWash[i], 3)]++] = i; }
         at = 0;
         for (int k = 0; k < AlloyClasses.Count; k++) { int n = _clsCount[k]; _clsStart[k] = at; _clsCount[k] = at; at += n; }
         for (int k = 0; k < live; k++) { int i = _orderTmp[k]; _order[_clsCount[_oCls[i]]++] = i; }

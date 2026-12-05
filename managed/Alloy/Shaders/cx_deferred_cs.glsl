@@ -65,6 +65,31 @@ layout(binding = 9) uniform usampler2D uShKey;
 layout(rgba16f, binding = 0) uniform image2D uHdr;
 #ifndef CX_FILM_PASS
 layout(rgba32ui, binding = 1) uniform writeonly uimage2D uLightRec;   // cx_gbuf's light record, every pixel
+layout(binding = 6) uniform sampler2D uMoverOcc;
+/// Non-zero when cx_moverdebt wrote half-res mover occlusion this frame: folded into walk epilogue.
+uniform int uMoverOccOn;
+
+/// Depth difference, as a share of the pixel's view depth, past which a half-resolution texel has no say.
+const float CX_DEBT_DEPTH = 0.02;
+
+/// Bilateral half-res upsample of cx_moverdebt's occlusion, matching cx_moverapply's weighting term for term.
+float CxDeferredMoverOwe(ivec2 id, float viewDepth)
+{
+    ivec2 q = id >> 1, s = (id & 1) * 2 - 1;
+    vec2 inv = 1.0 / vec2(textureSize(uMoverOcc, 0));
+    vec2 uv = (vec2(q + min(s, ivec2(0))) + 1.0) * inv;
+    vec4 occ = textureGather(uMoverOcc, uv, 0);
+    if (occ.x + occ.y + occ.z + occ.w <= 0.0) return 0.0;
+    float cut = 1.0 / (CX_DEBT_DEPTH * viewDepth);
+    vec4 dep = textureGather(uMoverOcc, uv, 1);
+    vec4 dw = max(1.0 - abs(dep - viewDepth) * cut, vec4(0.0));
+    vec2 wx = (id.x & 1) == 0 ? vec2(0.25, 0.75) : vec2(0.75, 0.25);
+    vec2 wy = (id.y & 1) == 0 ? vec2(0.25, 0.75) : vec2(0.75, 0.25);
+    vec4 w = vec4(wx.x * wy.y, wx.y * wy.y, wx.y * wy.x, wx.x * wy.x) * dw;
+    float sum = w.x + w.y + w.z + w.w;
+    if (!(sum > 0.0)) return 0.0;
+    return max(dot(w, occ) / sum, 0.0);
+}
 #endif
 
 #include "cx_defblk.glsl"
@@ -81,16 +106,30 @@ const float CX_TILE_SLACK = 1e-3;
 shared uint sList[CX_TILE_CAP];
 /// The gather's two runs as one bit a light, so each comes out in index order whichever froxel named it first.
 shared uint sLiveBits[CX_TILE_LIGHTS / 32u], sColdBits[CX_TILE_LIGHTS / 32u];
-/// The list's two runs: [0, sLive) the live lights, [sLive, sN) every cold static. Nothing is culled and every
-/// entry is a relevance candidate, so liveCand = sLive and coldCand = kept = sN.
+/// Pre-linearized light cache filled cooperatively after CxTileCompact: .xyz = worldPos, .w = 1 / R^2.
+shared vec4 sTilePosR[CX_TILE_CAP];
+/// Packed linear colour and squared reach window per tile light: .x = half2(lin.r, lin.g), .y = half2(lin.b, rw).
+shared uvec2 sTileLinRW[CX_TILE_CAP];
+/// Precomputed reciprocal reach-fade span 1 / (rw * 0.3), or 0 when rw is unbounded.
+shared float sTileInvFade[CX_TILE_CAP];
+/// Packed metadata per tile light: bits 0..14 = slot + 16, bit 15 = static flag, bits 16..31 = fp16 importance luma.
+shared uint sTileMeta[CX_TILE_CAP];
+/// The list's compacted runs: [0, sLive) live lights, [sLive, sN) cold statics; Walk also partitions candidates at sLiveCand / sColdCand.
 shared uint sLive, sN;
+#ifndef CX_FILM_PASS
+shared uint sOrigLive, sOrigN, sLiveCand, sColdCand, sTileHasCube;
+shared uint sLiveFloorBits, sColdFloorBits;
+shared uint sBkt0[4], sBkt1[4], sBkt2[4], sBkt3[4];
+#endif
 /// Lights this tile could not hold, and the min/max of its DEFERRED pixels' linear view depth as float bits
 /// (every depth here is positive, where the bit order is the float order).
-shared uint sDrop, sMinZ, sMaxZ;
+shared uint sDrop, sMinZ, sMaxZ, sZMask;
 /// CX-188 step 3: this tile's deferred pixels that found no usable visibility record -- a half-resolution
-/// texel whose own pixel was not deferred, or one no depth/normal weight accepted. They fall back to the
-/// single hardware tap per light, which is a harder shadow rather than a missing one; counted all the same.
+/// texel whose own pixel was not deferred, or one no depth/normal weight accepted. They fall back to borrowing
+/// the nearest valid record texel in shipped walk (or one hardware tap in CX_SH_INLOOP); counted all the same.
 shared uint sMiss;
+/// Non-zero when any thread in this tile owns a deferred pixel (used to gate CxShLoad when uTiles == 0).
+shared uint sAnyMine;
 /// The period line's count without wave operations: this tile's walking pixels, the entries they walked, the most one walked.
 shared uint sWalkPx, sWalkSum, sWalkMax;
 
@@ -100,14 +139,21 @@ shared uint sWalkPx, sWalkSum, sWalkMax;
 layout(std430, binding = 14) buffer CxDeferredStats { uint uDefStats[]; };
 /// 1 on the frame the host samples the counters: the walk counts its lights per pixel then and only then.
 uniform int uWalkCount;
+/// light.bincap: 0 when froxel lists are uncapped, enabling direct uLights gather for small/medium areas.
+uniform int uBinCap;
 
 // ---- the list source ------------------------------------------------------------------------------------
 // cx_lightfrag declares these; the walk reads nothing else. uTiles is a uniform, so the branch is coherent
 // across the whole dispatch and the two modes share one program.
 uint CxListN(uint cl) { return uTiles != 0 ? sN : CxClusterN(cl); }
 uint CxListLive(uint cl) { return uTiles != 0 ? sLive : CxClusterLive(cl); }
+#ifdef CX_FILM_PASS
 uint CxListLiveCand(uint cl) { return uTiles != 0 ? sLive : CxClusterLiveCand(cl); }
 uint CxListColdCand(uint cl) { return uTiles != 0 ? sN : CxClusterColdCand(cl); }
+#else
+uint CxListLiveCand(uint cl) { return uTiles != 0 ? sLiveCand : CxClusterLiveCand(cl); }
+uint CxListColdCand(uint cl) { return uTiles != 0 ? sColdCand : CxClusterColdCand(cl); }
+#endif
 uint CxListWalk(uint cl) { return uTiles != 0 ? sN : CxClusterWalk(cl); }
 uint CxListIdx(uint cl, uint k)
 {
@@ -129,8 +175,10 @@ ivec4 cxShSlot = ivec4(-1);
 vec4 cxShVis = vec4(1.0);
 /// Any record at all answered here. False on a deferred pixel that was owed one is what the miss counter counts.
 bool cxShHave = false;
-/// The nearest record texel's slot set, whether or not its surface matched: what a missed pixel taps itself.
+/// The nearest record texel's slot set, whether or not its surface matched: what a missed pixel borrows.
 ivec4 cxShNear = ivec4(-1);
+/// The nearest record texel's visibilities, matching <see cref="cxShNear"/> lane for lane.
+vec4 cxShNearVis = vec4(1.0);
 
 /// One decoded record texel's slots and weight, 0 where it holds no record (<paramref name="rd"/> 0) or another
 /// surface's; true when the weight is positive and its visibilities are wanted. <paramref name="w"/> is the
@@ -153,7 +201,9 @@ void CxShTap(ivec2 q, float w, float viewDepth, vec3 N, out ivec4 sl, out vec4 v
     uvec2 k = texelFetch(uShKey, q, 0).xy;
     float rd; vec3 rn;
     CxShUnpackKey(k.y, rd, rn);
-    if (CxShWeigh(rd, rn, k.x, w, viewDepth, N, sl, wo)) vi = texelFetch(uShVis, q, 0);
+    // load vi for any valid record texel so a missed pixel borrowing cxShNear also gets its stored visibilities
+    if (rd > 0.0) vi = texelFetch(uShVis, q, 0);
+    CxShWeigh(rd, rn, k.x, w, viewDepth, N, sl, wo);
 }
 
 /// One texel folded into the pixel's own four lanes: its visibility for each slot <paramref name="want"/>
@@ -171,15 +221,13 @@ void CxShFold(ivec4 sl, vec4 vi, float w, ivec4 want, inout vec4 num, inout vec4
 
 /// The half-resolution record texels this group's taps can reach: its own half-size square and the ring either side.
 const int CX_SH_WIN = int(gl_WorkGroupSize.x) / 2 + 2;
-/// Those texels decoded once a group: the view depth (0 = no record there, or outside the record), the normal,
-/// the packed slots and the visibilities. Each pixel's four taps read these instead of fetching and decoding.
-shared float sShD[CX_SH_WIN * CX_SH_WIN];
-shared vec3 sShN[CX_SH_WIN * CX_SH_WIN];
-shared uint sShS[CX_SH_WIN * CX_SH_WIN];
-shared vec4 sShV[CX_SH_WIN * CX_SH_WIN];
+/// Packed record window decoded once a group: sShNRD = (half2(rn.xy), half2(rn.z, rd)) with rd 0 = no record,
+/// sShSV = (packed slots, packUnorm4x8(visibilities)).
+shared uvec2 sShNRD[CX_SH_WIN * CX_SH_WIN];
+shared uvec2 sShSV[CX_SH_WIN * CX_SH_WIN];
 
 /// This group's record window, one texel a lane, at half resolution only (a full-resolution pixel taps its own
-/// texel alone). Every lane calls it, ahead of a barrier.
+/// texel alone). Every lane calls it inside a uniform surface gate ahead of a barrier.
 void CxShLoad(uint lane)
 {
     if (uShRes != 2 || uLocalCubes <= 0 || lane >= uint(CX_SH_WIN * CX_SH_WIN)) return;
@@ -192,7 +240,8 @@ void CxShLoad(uint lane)
         sl = k.x;
         vi = texelFetch(uShVis, q, 0);
     }
-    sShD[lane] = rd; sShN[lane] = rn; sShS[lane] = sl; sShV[lane] = vi;
+    sShNRD[lane] = uvec2(packHalf2x16(rn.xy), packHalf2x16(vec2(rn.z, clamp(rd, 0.0, 65504.0))));
+    sShSV[lane] = uvec2(sl, packUnorm4x8(vi));
 }
 
 /// <see cref="CxShTap"/> off the group's decoded window.
@@ -201,7 +250,12 @@ void CxShTapWin(ivec2 q, float w, float viewDepth, vec3 N, out ivec4 sl, out vec
     sl = ivec4(-1); vi = vec4(1.0); wo = 0.0;
     ivec2 t = q - (ivec2(gl_WorkGroupID.xy) * (CX_SH_WIN - 2) - 1);
     int i = t.y * CX_SH_WIN + t.x;
-    if (CxShWeigh(sShD[i], sShN[i], sShS[i], w, viewDepth, N, sl, wo)) vi = sShV[i];
+    uvec2 nrd = sShNRD[i];
+    uvec2 sv = sShSV[i];
+    vec2 nxy = unpackHalf2x16(nrd.x);
+    vec2 nzd = unpackHalf2x16(nrd.y);
+    if (nzd.y > 0.0) vi = unpackUnorm4x8(sv.y);
+    CxShWeigh(nzd.y, vec3(nxy, nzd.x), sv.x, w, viewDepth, N, sl, wo);
 }
 
 /// The pixel's record. Full resolution is its own texel and nothing else; half resolution reads the 2x2
@@ -254,9 +308,12 @@ void CxShGather(ivec2 p, float viewDepth, vec3 N)
     if (den.z <= 0.0) cxShSlot.z = -1;
     if (den.w <= 0.0) cxShSlot.w = -1;
     cxShHave = any(greaterThan(w, vec4(0.0)));
-    cxShNear = s0.x >= 0 ? s0 : s1.x >= 0 ? s1 : s2.x >= 0 ? s2 : s3;
+    bool n0 = s0.x >= 0, n1 = s1.x >= 0, n2 = s2.x >= 0;
+    cxShNear = n0 ? s0 : n1 ? s1 : n2 ? s2 : s3;
+    cxShNearVis = n0 ? v0 : n1 ? v1 : n2 ? v2 : v3;
 }
 
+#ifdef CX_SH_INLOOP
 /// A missed pixel's own verdict for <paramref name="slot"/>: the one hardware tap, no ranking and no disc.
 float CxShHard(int slot, vec3 worldPos, vec3 N, float onMover, float viewDepth)
 {
@@ -264,6 +321,7 @@ float CxShHard(int slot, vec3 worldPos, vec3 N, float onMover, float viewDepth)
     float ndlRaw = dot(N, normalize(uLocalLight[slot].xyz - worldPos));
     return CxLocalShadowQ(slot, worldPos, N, ndlRaw, onMover, viewDepth, false);
 }
+#endif
 
 /// cx_lightfrag's shadow source: the UNFADED visibility of the light in <paramref name="slot"/>. The record
 /// holds each slot at most once, so the matching lane IS the answer. `have` false = the record does not hold
@@ -337,31 +395,46 @@ void CxTileBox(out vec3 lo, out vec3 hi, out vec3 fcw, out float fr)
 /// SUPPORT -- past it CxPointLight returns false at every pixel of the tile, so the test drops nothing the
 /// walk would have lit. Live = not a static, or a static the movers can make hot here (cx_lightbuild's rule,
 /// over this tile instead of a froxel).
-bool CxTileReaches(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, out bool live)
+bool CxTileReaches(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zMask, bool needCold, out bool live)
 {
     live = false;
     vec4 pr = uLights[i * 2];
-    // CX-188 budget: light.floor's own per-light cut as well, so the tile list is the window the walk will
-    // apply (CxReachCut; 1e30 with the floor off, and then this is exactly the binreach radius as before).
-    float r = pr.w * min(uReach > 0.0 ? min(uReach, 1.0) : 1.0,
-                         sqrt(min(CxReachCut(abs(CxLightLinear(uLights[i * 2 + 1].rgb))), 1.0)));
+    // Coarse sphere vs tile AABB and active depth slices FIRST: skips uLights[i*2+1], pow() and CxReachCut().
     vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
     vec3 dv = e - clamp(e, lo, hi);
-    if (dot(dv, dv) > r * r) return false;
-    int w = int(uLights[i * 2 + 1].w);
+    float d2 = dot(dv, dv);
+    float rr = pr.w * pr.w;
+    float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
+    if (rr <= 0.0 || d2 > rr * (rMax * rMax)) return false;
+    float rCut = pr.w * rMax;
+    float zPad = CX_TILE_SLACK * max(uintBitsToFloat(sMaxZ), pr.w);
+    int lz0 = clamp(CxClusterSlice(max(-e.z - rCut - zPad, uZ.x)), 0, 23);
+    int lz1 = clamp(CxClusterSlice(max(-e.z + rCut + zPad, uZ.x)), 0, 23);
+    uint lm = (lz1 >= 23 ? 0xffffffffu : ((1u << uint(lz1 + 1)) - 1u)) & ~((1u << uint(lz0)) - 1u);
+    if ((zMask & lm) == 0u) return false;
+    vec4 cs = uLights[i * 2 + 1];
+    int w = int(cs.w);
 #ifdef CX_NO_HOT
     live = !CxLightIsStatic(w);   // CX-188 step 4: a static light is never live on a baked receiver of this stage
 #else
     live = !CxLightIsStatic(w) || (hotOn && CxTileHot(CxLightSlot(w), pr.xyz, fcw, fr));
 #endif
+    // Skip pow/CxReachCut for cold statics when the tile holds only baked matte surfaces.
+    if (!live && !needCold) return false;
+    // CX-188 budget: light.floor's own per-light cut as well, tested in squared space without sqrt().
+    if (uLightFloor > 0.0)
+    {
+        float rc = CxReachCut(abs(CxLightLinear(cs.rgb)));
+        if (rc <= 0.0 || (rc < 1.0 && d2 > rr * rc)) return false;
+    }
     return true;
 }
 
 /// Light <paramref name="i"/> into the tile's live or cold bitmask when it reaches the tile's box.
-void CxTileMark(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn)
+void CxTileMark(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zMask, bool needCold)
 {
     bool live;
-    if (!CxTileReaches(i, lo, hi, fcw, fr, hotOn, live)) return;
+    if (!CxTileReaches(i, lo, hi, fcw, fr, hotOn, zMask, needCold, live)) return;
     if (live) atomicOr(sLiveBits[i >> 5], 1u << uint(i & 31));
     else atomicOr(sColdBits[i >> 5], 1u << uint(i & 31));
 }
@@ -370,7 +443,7 @@ void CxTileMark(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn)
 /// farthest deferred pixel -- each walked to its kept prefix, every entry tested against the tile's own box. A light
 /// the box test drops is outside its own window at every pixel of the tile, and one the pixel's froxel culled while
 /// another kept it has no share there, so the walk over the union adds what the walk over the froxel did.
-void CxTileGather(uint lane, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn)
+void CxTileGather(uint lane, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint zMask, bool needCold)
 {
     vec2 a = vec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy + uvec2(uRect.xy)) + 0.5;
     vec2 b = min(a + vec2(gl_WorkGroupSize.xy) - 1.0, vec2(uRect.xy + uRect.zw) - 0.5);
@@ -378,14 +451,23 @@ void CxTileGather(uint lane, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn)
     ivec2 c1 = clamp(ivec2((b - uTile.xy) / uTile.zw), ivec2(0), uGrid.xy - 1);
     int z1 = CxClusterSlice(uintBitsToFloat(sMaxZ));
     for (int z = CxClusterSlice(uintBitsToFloat(sMinZ)); z <= z1; z++)
+    {
+        if ((zMask & (1u << uint(clamp(z, 0, 23)))) == 0u) continue;
         for (int y = c0.y; y <= c1.y; y++)
             for (int x = c0.x; x <= c1.x; x++)
             {
                 uint cl = uint(x + uGrid.x * (y + uGrid.y * z));
-                uint n = CxClusterWalk(cl);
+                uint n = needCold ? CxClusterWalk(cl) : CxClusterLive(cl);
                 for (uint k = lane; k < n; k += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
-                    CxTileMark(int(uClIdx[cl * CX_CLUSTER_CAP + k]), lo, hi, fcw, fr, hotOn);
+                {
+                    uint li = uClIdx[cl * CX_CLUSTER_CAP + k];
+                    if (li >= CX_TILE_LIGHTS) continue;
+                    uint wIdx = li >> 5u, wBit = 1u << (li & 31u);
+                    if (((sLiveBits[wIdx] | sColdBits[wIdx]) & wBit) != 0u) continue;
+                    CxTileMark(int(li), lo, hi, fcw, fr, hotOn, zMask, needCold);
+                }
             }
+    }
 }
 
 /// The two bitmasks into sList, the live run first and each in index order, one bitmask word a lane; lane 0 settles
@@ -416,13 +498,292 @@ void CxTileCompact(uint lane)
 #endif
 }
 
+#ifdef CX_FILM_PASS
+/// Cooperatively pre-linearize every compacted film static light and precompute 1/R^2 and 1/(rw*0.3).
+void CxTilePreloadFilm(uint lane)
+{
+    uint start = sLive;
+    uint total = min(sN, CX_TILE_CAP);
+    for (uint k = start + lane; k < total; k += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+    {
+        uint li = sList[k];
+        vec4 pr = uLights[li * 2u];
+        vec4 cs = uLights[li * 2u + 1u];
+        vec3 cLin = clamp(CxLightLinear(cs.rgb), vec3(-65504.0), vec3(65504.0));
+        float rw = clamp(min(uReach > 0.0 ? uReach * uReach : 65504.0, CxReachCut(abs(cLin))), 0.0, 65504.0);
+        float invRR = 1.0 / max(pr.w * pr.w, 1e-8);
+        sTilePosR[k] = vec4(pr.xyz, invRR);
+        sTileLinRW[k] = uvec2(packHalf2x16(cLin.rg), packHalf2x16(vec2(cLin.b, rw)));
+        sTileInvFade[k] = rw > 0.0 && rw < 65000.0 ? 1.0 / max(rw * 0.3, 1e-8) : 0.0;
+        int w = int(cs.w);
+        bool isStatic = CxLightIsStatic(w);
+        int slot = CxLightSlot(w);
+        sTileMeta[k] = uint(clamp(slot + 16, 0, 0x7fff)) | (isStatic ? 0x8000u : 0u);
+    }
+}
+
+/// <see cref="CxFilmStatics"/> walking the workgroup's pre-linearized shared cache over [sLive, sN).
+vec3 CxFilmStaticsCached(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float coat, float coatRough, float onMover)
+{
+    vec3 acc = vec3(0.0), bSpc = vec3(0.0);
+    float bLum = 0.0, bNdl = 0.0;
+    int bSlot = -1;
+    vec3 R = reflect(-V, N);
+    float NoV = clamp(dot(N, V), 1e-4, 1.0);
+    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+    float hotY2 = uHot.y * uHot.y;
+    for (uint k = sLive; k < sN; k++)
+    {
+#ifdef CX_WALK_WAVE
+        vec4 pr = subgroupBroadcastFirst(sTilePosR[k]);
+        uvec2 pLinRW = subgroupBroadcastFirst(sTileLinRW[k]);
+        float invFade = subgroupBroadcastFirst(sTileInvFade[k]);
+        uint meta = subgroupBroadcastFirst(sTileMeta[k]);
+#else
+        vec4 pr = sTilePosR[k];
+        uvec2 pLinRW = sTileLinRW[k];
+        float invFade = sTileInvFade[k];
+        uint meta = sTileMeta[k];
+#endif
+        if ((meta & 0x8000u) == 0u) continue;
+        vec3 d = pr.xyz - worldPos;
+        float dd = dot(d, d);
+        float f2 = dd * pr.w;
+        if (f2 >= 1.0) continue;
+        vec2 lrw1 = unpackHalf2x16(pLinRW.y);
+        float rw = lrw1.y;
+        if (rw <= 0.0 || (invFade > 0.0 && f2 > rw)) continue;
+        float invD = inversesqrt(max(dd, 1e-8));
+        vec3 L = d * invD;
+        float spread = CxSrcSpread(dd * invD);
+        float apCoat = min(coatRough + spread, 1.0);
+        // Conservative reflection-cone cull for glossy puddles (coatRough >= 0.25 covers nearly the whole hemisphere).
+        if (coatRough < 0.25 && dot(R, L) < 1.0 - 4.0 * apCoat) continue;
+        float ndlRaw = dot(N, L);
+        float wWrap = max(uWrap <= 0.0 ? 0.0 : clamp(uWrap * uFalloff.y * invD, 0.0, 1.0), uWrapN);
+        float tWrap = wWrap <= 0.0 ? ndlRaw : (ndlRaw + wWrap) / (1.0 + wWrap);
+        if (tWrap <= (cxFragNormal ? 0.0 : -CX_SOFTEN)) continue;
+        float rFade = 1.0 - f2;
+        float fade = invFade > 0.0 ? rFade * clamp((rw - f2) * invFade, 0.0, 1.0) : rFade;
+        if (uFalloff.z != 1.0) fade = pow(max(fade, 0.0), uFalloff.z);
+        float att = uFalloff.x * fade / (at.x + at.y * f2);
+        if (uHot.x > 0.0)
+        {
+            float t = max(1.0 - f2 / hotY2, 0.0);
+            att += uHot.x * fade * t * t / at.x;
+        }
+        att = max(att, 0.0);
+        float ndl = min(smoothstep(0.0, 2.0, tWrap * (1.0 / (1.0 + CX_SOFTEN)) + CX_SOFTEN / (1.0 + CX_SOFTEN)) * 2.0, 1.0) * CxSurfFade(L);
+        if (ndl <= 0.0) continue;
+        vec2 lrw0 = unpackHalf2x16(pLinRW.x);
+        vec3 c = vec3(lrw0, lrw1.x);
+        vec3 H = normalize(V + L);
+        float NoH = clamp(dot(N, H), 0.0, 1.0);
+        float VoH = clamp(dot(H, V), 0.0, 1.0);
+        float fv = CxFresnel(VoH);
+        vec3 spc = c * (att * ndl) * (coat * CxCoatLobeH(NoH, VoH, fv, coatRough, spread));
+        spc = min(spc, vec3(CX_FILM_LIGHT_MAX));
+        acc += spc;
+        float lum = dot(spc, vec3(0.2126, 0.7152, 0.0722));
+        int slot = int(meta & 0x7fffu) - 16;
+        if (slot >= 0 && lum > bLum) { bLum = lum; bSlot = slot; bNdl = ndlRaw; bSpc = spc; }
+    }
+    if (bSlot >= 0)
+    {
+        float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
+        if (dfade > 0.0)
+            acc -= bSpc * (dfade * (1.0 - CxLocalShadowQ(bSlot, worldPos, N, bNdl, onMover, viewDepth, false)));
+    }
+    return acc * uDayDim;
+}
+#else
+/// Importance helper reading cached tile light (`sTilePosR.xyz`, `sTilePosR.w = 1/R^2`, `sTileMeta`).
+float CxTileImpCached(uint k, vec3 worldPos, vec2 at, float r2, float impSpan)
+{
+#ifdef CX_WALK_WAVE
+    vec4 pr = subgroupBroadcastFirst(sTilePosR[k]);
+    uint meta = subgroupBroadcastFirst(sTileMeta[k]);
+#else
+    vec4 pr = sTilePosR[k];
+    uint meta = sTileMeta[k];
+#endif
+    float imp = unpackHalf2x16(meta >> 16u).x;
+    vec3 d = pr.xyz - worldPos;
+    float f2 = dot(d, d) * pr.w;
+    if (f2 >= 1.0 || f2 > r2) return 0.0;
+    float fade = 1.0 - f2;
+    if (impSpan > 0.0) fade *= min((r2 - f2) * impSpan, 1.0);
+    return fade / (at.x + at.y * f2) * imp;
+}
+
+/// Deferred tile walk over the group's pre-linearized shared cache (CX_NO_HOT, CX_SHADOW_SOURCE).
+vec3 CxClusteredLightLmCached(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float onMover,
+                              float rough, float specularity, float baked, out vec3 spec, out vec3 lmSub)
+{
+    spec = vec3(0.0); lmSub = vec3(0.0);
+    bool glossy = CxGlossy(rough);
+    float glossW = CxGlossW(rough);
+    bool bakedMatte = baked > 0.5 && !glossy;
+    uint origN = bakedMatte ? sOrigLive : sOrigN;
+    uint n = bakedMatte ? sLive : sN;
+    cxWalkN = n;
+    cxAmbWalk = vec3(0.0);
+    if (n == 0u) return vec3(0.0);
+    vec3 acc = vec3(0.0);
+    float NoV = clamp(dot(N, V), 1e-4, 1.0);
+    float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
+    bool farSh = dfade <= 0.0;
+    float mLum = CX_MIRROR_FLOOR; int mSlot = -1; float mNdl = 0.0; vec3 mSpc = vec3(0.0);
+    vec3 R = reflect(-V, N);
+    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+    float r2 = uReach > 0.0 ? uReach * uReach : 1e30;
+    float impSpan = uReach > 0.0 ? 1.0 / (r2 * 0.3) : 0.0;
+    float hotY2 = uHot.y * uHot.y;
+    bool rel = origN > 8u && (uRelevance.x > 0.0 || uFullModel > 0.0);
+    float relMax = 0.0;
+    if (rel)
+    {
+        uint c0 = sLiveCand;
+        uint c1 = bakedMatte ? 0u : (sColdCand - sLive);
+        if (c0 == 1u && c1 == 0u)
+            relMax = CxTileImpCached(0u, worldPos, at, r2, impSpan);
+        else if (c0 == 0u && c1 == 1u)
+            relMax = CxTileImpCached(sLive, worldPos, at, r2, impSpan);
+        else
+        {
+            for (uint k = 0u; k < c0; k++) relMax = max(relMax, CxTileImpCached(k, worldPos, at, r2, impSpan));
+            for (uint k = sLive; k < sLive + c1; k++) relMax = max(relMax, CxTileImpCached(k, worldPos, at, r2, impSpan));
+        }
+    }
+    float invRelMax = rel ? 1.0 / max(relMax, 1e-8) : 0.0;
+    for (uint k = 0u; k < n; k++)
+    {
+#ifdef CX_WALK_WAVE
+        vec4 pr = subgroupBroadcastFirst(sTilePosR[k]);
+        uvec2 pLinRW = subgroupBroadcastFirst(sTileLinRW[k]);
+        float invFade = subgroupBroadcastFirst(sTileInvFade[k]);
+        uint meta = subgroupBroadcastFirst(sTileMeta[k]);
+#else
+        vec4 pr = sTilePosR[k];
+        uvec2 pLinRW = sTileLinRW[k];
+        float invFade = sTileInvFade[k];
+        uint meta = sTileMeta[k];
+#endif
+        bool isStatic = (meta & 0x8000u) != 0u;
+        int slot = int(meta & 0x7fffu) - 16;
+        bool inPages = isStatic && baked > 0.5;
+        bool mirror = inPages && glossy;
+        if (inPages && !mirror) continue;
+        if (inPages && slot == -2) continue;
+        vec3 d = pr.xyz - worldPos;
+        float dd = dot(d, d);
+        float f2 = dd * pr.w;
+        if (f2 >= 1.0) continue;
+        vec2 lrw1 = unpackHalf2x16(pLinRW.y);
+        float rw = lrw1.y;
+        if (rw <= 0.0 || (invFade > 0.0 && f2 > rw)) continue;
+        float invD = inversesqrt(max(dd, 1e-8));
+        vec3 L = d * invD;
+        if (mirror && dot(R, L) < 1.0 - 2.0 * rough) continue;
+        float ndlRaw = dot(N, L);
+        float wWrap = max(uWrap <= 0.0 ? 0.0 : clamp(uWrap * uFalloff.y * invD, 0.0, 1.0), uWrapN);
+        float tWrap = wWrap <= 0.0 ? ndlRaw : (ndlRaw + wWrap) / (1.0 + wWrap);
+        float ndlCut = cxFragNormal ? 0.0 : -CX_SOFTEN;
+        if (tWrap <= ndlCut && cxTransl <= 0.0 && slot != -2) continue;
+        float invDen = 1.0 / (at.x + at.y * f2);
+        float rFade = 1.0 - f2;
+        float relW = 1.0;
+        cxLod = 1.0;
+        if (rel)
+        {
+            float imp = unpackHalf2x16(meta >> 16u).x;
+            float impFade = impSpan > 0.0 ? rFade * clamp((r2 - f2) * impSpan, 0.0, 1.0) : rFade;
+            float share = (impFade * invDen * imp) * invRelMax;
+            if (uRelevance.x > 0.0)
+            {
+                relW = smoothstep(uRelevance.x, uRelevance.y, share);
+                if (relW <= 0.0) continue;
+            }
+            if (uFullModel > 0.0) cxLod = smoothstep(uFullModel * 0.5, uFullModel, share);
+        }
+        float fade = invFade > 0.0 ? rFade * clamp((rw - f2) * invFade, 0.0, 1.0) : rFade;
+        if (uFalloff.z != 1.0) fade = pow(max(fade, 0.0), uFalloff.z);
+        float att = uFalloff.x * fade * invDen;
+        if (uHot.x > 0.0)
+        {
+            float t = max(1.0 - f2 / hotY2, 0.0);
+            att += cxLod * uHot.x * fade * t * t / at.x;
+        }
+        att = max(att, 0.0);
+        vec2 lrw0 = unpackHalf2x16(pLinRW.x);
+        vec3 c = vec3(lrw0, lrw1.x) * relW;
+        if (slot == -2) { if (!inPages) { acc += c * att; cxAmbWalk += c * att; } continue; }
+        if (!inPages) acc += CxTranslucent(c, att, ndlRaw);
+        if (tWrap <= ndlCut) continue;
+        float ndl = min(smoothstep(0.0, 2.0, tWrap * (1.0 / (1.0 + CX_SOFTEN)) + CX_SOFTEN / (1.0 + CX_SOFTEN)) * 2.0, 1.0) * CxSurfFade(L);
+        if (ndl <= 0.0) continue;
+        vec3 dif = c * (att * ndl);
+        float spread = CxSrcSpread(dd * invD) * cxLod;
+        vec3 H = normalize(V + L);
+        float NoH = clamp(dot(N, H), 0.0, 1.0);
+        float VoH = clamp(dot(H, V), 0.0, 1.0);
+        float fv = CxFresnel(VoH);
+        float NoL = clamp(ndlRaw, 0.0, 1.0);
+        float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
+        vec3 spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
+        if (mirror) spc *= glossW;
+        if (glossy && slot >= 0 && !farSh)
+        {
+            float l = dot(dif, vec3(0.2126, 0.7152, 0.0722)) * lobe;
+            if (l > mLum) { mLum = l; mSlot = slot; mNdl = ndlRaw; mSpc = spc; }
+        }
+        if (mirror) { spec += spc; continue; }
+        vec3 unsh = CxPointDiffuse(c, att, ndlRaw, ndl);
+        if (slot < 0 || farSh) { acc += unsh; spec += spc; continue; }
+        bool have; float v = CxShadowFetch(slot, have);
+#ifdef CX_SH_INLOOP
+        if (!have && (cxShMiss > 0.0 || uShBudget <= 0.0))
+        {
+            v = CxLocalShadowQ(slot, worldPos, N, ndlRaw, onMover, viewDepth, false);
+        }
+#endif
+        float sh = mix(1.0, v, dfade);
+        acc += unsh * mix(uLocalFloor, 1.0, sh); spec += spc * sh;
+        if (mSlot == slot) mSlot = -1;
+    }
+    if (mSlot >= 0)
+    {
+        bool mHave; float mv = CxShadowFetch(mSlot, mHave);
+#ifdef CX_SH_INLOOP
+        if (!mHave && (cxShMiss > 0.0 || uShBudget <= 0.0))
+            mv = CxLocalShadowQ(mSlot, worldPos, N, mNdl, onMover, viewDepth, false);
+#endif
+        spec -= mSpc * (1.0 - mix(1.0, mv, dfade));
+    }
+    cxLod = 1.0;
+    spec *= uDayDim;
+    cxAmbWalk *= uDayDim;
+    return acc * uDayDim;
+}
+#endif
+
 void main()
 {
     // Every barrier below sits at the top level of main and runs for every invocation, however the tile's own
     // pixels turn out: a group where some lane had returned early would hang on the first one.
     uint lane = gl_LocalInvocationIndex;
     if (lane == 0u)
-    { sMinZ = 0xffffffffu; sMaxZ = 0u; sLive = 0u; sN = 0u; sDrop = 0u; sMiss = 0u; sWalkPx = 0u; sWalkSum = 0u; sWalkMax = 0u; }
+    {
+        sMinZ = 0xffffffffu; sMaxZ = 0u; sZMask = 0u; sLive = 0u; sN = 0u; sDrop = 0u; sMiss = 0u; sAnyMine = 0u;
+        sWalkPx = 0u; sWalkSum = 0u; sWalkMax = 0u;
+#ifndef CX_FILM_PASS
+        sOrigLive = 0u; sOrigN = 0u; sLiveCand = 0u; sColdCand = 0u; sTileHasCube = 0u;
+        sLiveFloorBits = 0u; sColdFloorBits = 0u;
+#endif
+    }
+#ifndef CX_FILM_PASS
+    if (lane < 4u) { sBkt0[lane] = 0u; sBkt1[lane] = 0u; sBkt2[lane] = 0u; sBkt3[lane] = 0u; }
+#endif
     if (uTiles != 0)
         for (uint w = lane; w < CX_TILE_LIGHTS / 32u; w += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
         { sLiveBits[w] = 0u; sColdBits[w] = 0u; }
@@ -458,25 +819,61 @@ void main()
     // a zero where no walk will run: last frame's record must never read as this one's
     if (inRect && !mine) imageStore(uLightRec, p, uvec4(0u));
 #endif
-    // the tile's depth slab is its OWN pixels' -- the one bound a froxel grid cannot have. Only the per-tile list
-    // reads it: two same-address atomics a pixel are not free, so the froxel lists' default skips them
+    // Bits 0..23 hold slice occupancy, bit 24 any deferred surface, bit 25 any pixel needing cold statics,
+    // bit 26 any baked matte pixel, and bit 27 any cube-shadow receiver within range.
+    uint zFlags = 0u;
+    if (mine)
+    {
+        bool bakedMatte = (g.flags & CX_GB_BAKED) != 0u && !CxGlossy(g.rough);
+#ifdef CX_FILM_PASS
+        bool needCold = true;
+        bool surfCube = false;
+#else
+        bool needCold = !bakedMatte;
+        bool surfCube = (g.flags & CX_GB_NOSHADOW) == 0u && uLocalCubes > 0 && uShRes > 0
+                     && !(uLocalPcss.w > 0.0 && viewDepth >= uLocalPcss.w);
+#endif
+        zFlags = 0x01000000u
+               | (needCold ? 0x02000000u : 0u)
+               | (bakedMatte ? 0x04000000u : 0u)
+               | (surfCube ? 0x08000000u : 0u);
+        if (uTiles != 0) zFlags |= 1u << uint(clamp(CxClusterSlice(viewDepth), 0, 23));
+    }
 #ifdef CX_WALK_WAVE
     if (uTiles != 0)
     {
         uint zLo = subgroupMin(mine ? floatBitsToUint(viewDepth) : 0xffffffffu);
         uint zHi = subgroupMax(mine ? floatBitsToUint(viewDepth) : 0u);
-        if (subgroupElect()) { atomicMin(sMinZ, zLo); atomicMax(sMaxZ, zHi); }
+        uint zm = subgroupOr(zFlags);
+        if (subgroupElect())
+        {
+            atomicMin(sMinZ, zLo);
+            atomicMax(sMaxZ, zHi);
+            if (zm != 0u) atomicOr(sZMask, zm);
+        }
+    }
+    else
+    {
+        uint zm = subgroupOr(zFlags);
+        if (zm != 0u && subgroupElect()) atomicOr(sZMask, zm);
     }
 #else
-    if (mine && uTiles != 0) { atomicMin(sMinZ, floatBitsToUint(viewDepth)); atomicMax(sMaxZ, floatBitsToUint(viewDepth)); }
-#endif
-#ifndef CX_FILM_PASS
-    CxShLoad(lane);
+    if (mine && uTiles != 0)
+    {
+        atomicMin(sMinZ, floatBitsToUint(viewDepth));
+        atomicMax(sMaxZ, floatBitsToUint(viewDepth));
+    }
+    if (zFlags != 0u) atomicOr(sZMask, zFlags);
 #endif
     barrier();
 
     // sMinZ > sMaxZ = no deferred pixel in this tile, so there is nothing to cull a light against.
     bool tiled = uTiles != 0 && sMinZ <= sMaxZ;
+    bool anySurface = (sZMask & 0x01000000u) != 0u;
+    bool needCold = (sZMask & 0x02000000u) != 0u;
+    bool anySurfCube = (sZMask & 0x08000000u) != 0u;
+    uint sliceMask = sZMask & 0x00ffffffu;
+    bool directGather = (uTiles == 2) || (uTiles == 1 && uLightCount <= 512 && uBinCap == 0);
     vec3 lo = vec3(0.0), hi = vec3(0.0), fcw = vec3(0.0);
     float fr = 0.0;
     // cx_lightbuild's own hot gate, from the pass block: the movers knob, and the tile's NEAR depth against
@@ -488,14 +885,121 @@ void main()
 #ifndef CX_NO_HOT
         hotOn = uLmMovers != 0 && !(uLocalPcss.w > 0.0 && uintBitsToFloat(sMinZ) >= uLocalPcss.w);
 #endif
-        // uTiles 1 gathers the froxels' lists; 2, a frame with no froxel table, tests every light of the area
-        if (uTiles == 1) CxTileGather(lane, lo, hi, fcw, fr, hotOn);
+        if (uTiles == 1 && !directGather) CxTileGather(lane, lo, hi, fcw, fr, hotOn, sliceMask, needCold);
         else for (int i = int(lane); i < min(uLightCount, int(CX_TILE_LIGHTS)); i += int(gl_WorkGroupSize.x * gl_WorkGroupSize.y))
-            CxTileMark(i, lo, hi, fcw, fr, hotOn);
+            CxTileMark(i, lo, hi, fcw, fr, hotOn, sliceMask, needCold);
     }
     barrier();
     if (tiled) CxTileCompact(lane);
     barrier();
+#ifdef CX_FILM_PASS
+    if (tiled) CxTilePreloadFilm(lane);
+    barrier();
+#else
+    if (tiled && lane == 0u) { sOrigLive = sLive; sOrigN = sN; }
+    vec4 pPosInvR = vec4(0.0);
+    uvec2 pLinRW = uvec2(0u);
+    float pInvFade = 0.0;
+    uint pMeta = 0u;
+    float pNearImp = 0.0;
+    bool pKeep = false;
+    bool pInRel = false;
+    bool pValid = tiled && lane < sN;
+    if (pValid)
+    {
+        uint li = sList[lane];
+        vec4 pr = uLights[li * 2u];
+        vec4 cs = uLights[li * 2u + 1u];
+        vec3 cLin = clamp(CxLightLinear(cs.rgb), vec3(-65504.0), vec3(65504.0));
+        float rw = clamp(min(uReach > 0.0 ? uReach * uReach : 65504.0, CxReachCut(abs(cLin))), 0.0, 65504.0);
+        float invRR = 1.0 / max(pr.w * pr.w, 1e-8);
+        pPosInvR = vec4(pr.xyz, invRR);
+        pLinRW = uvec2(packHalf2x16(cLin.rg), packHalf2x16(vec2(cLin.b, rw)));
+        pInvFade = rw > 0.0 && rw < 65000.0 ? 1.0 / max(rw * 0.3, 1e-8) : 0.0;
+        int w = int(cs.w);
+        bool isStatic = CxLightIsStatic(w);
+        int slot = CxLightSlot(w);
+        if (slot >= 0) atomicOr(sTileHasCube, 1u);
+        float imp = dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114));
+        pMeta = uint(clamp(slot + 16, 0, 0x7fff)) | (isStatic ? 0x8000u : 0u)
+              | (packHalf2x16(vec2(min(imp, 65504.0), 0.0)) << 16u);
+        vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
+        vec3 dv = e - clamp(e, lo, hi);
+        float fMin2 = dot(dv, dv) * invRR;
+        pKeep = rw > 0.0 && fMin2 < 1.002 && (rw >= 65000.0 || fMin2 <= rw * 1.002);
+        if (pKeep && sN > 8u && (uRelevance.x > 0.0 || uFullModel > 0.0))
+        {
+            pInRel = true;
+            vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+            float r2 = uReach > 0.0 ? uReach * uReach : 1e30;
+            float f1 = fMin2 < 1.0 && fMin2 <= r2
+                ? (1.0 - fMin2) * (uReach > 0.0 ? min((r2 - fMin2) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMin2) * imp
+                : 0.0;
+            pNearImp = f1 * 1.001;
+            vec3 fv = max(abs(e - lo), abs(e - hi));
+            float fMax2 = dot(fv, fv) * invRR;
+            float f0 = fMax2 < 1.0 && fMax2 <= r2
+                ? (1.0 - fMax2) * (uReach > 0.0 ? min((r2 - fMax2) / (r2 * 0.3), 1.0) : 1.0) / (at.x + at.y * fMax2) * imp
+                : 0.0;
+            uint f0Bits = f0 > 0.0 ? floatBitsToUint(f0) : 0u;
+            if (lane < sLive) atomicMax(sLiveFloorBits, f0Bits);
+            else atomicMax(sColdFloorBits, f0Bits);
+        }
+    }
+    if (anySurface && anySurfCube) CxShLoad(lane);
+    barrier();
+    uint pBkt = 4u;
+    if (pValid && pKeep)
+    {
+        bool isLive = lane < sLive;
+        bool relCaseA = sLive > 8u;
+        bool anyBakedMatte = (sZMask & 0x04000000u) != 0u;
+        float floorLive = uintBitsToFloat(sLiveFloorBits) * 0.999;
+        float floorAll = max(uintBitsToFloat(sLiveFloorBits), uintBitsToFloat(sColdFloorBits)) * 0.999;
+        float cullFloor = isLive ? (anyBakedMatte ? (relCaseA ? floorLive : 0.0) : floorAll) : floorAll;
+        float candFloor = isLive ? (anyBakedMatte && relCaseA ? floorLive : floorAll) : floorAll;
+        bool drop = pInRel && uRelevance.x > 0.0 && (!isLive || relCaseA || !anyBakedMatte) && (pNearImp <= uRelevance.x * cullFloor);
+        if (!drop)
+        {
+            bool isCand = !pInRel || (pNearImp >= candFloor);
+            pBkt = isLive ? (isCand ? 0u : 1u) : (isCand ? 2u : 3u);
+            uint wIdx = lane >> 5u, bit = 1u << (lane & 31u);
+            if (pBkt == 0u) atomicOr(sBkt0[wIdx], bit);
+            else if (pBkt == 1u) atomicOr(sBkt1[wIdx], bit);
+            else if (pBkt == 2u) atomicOr(sBkt2[wIdx], bit);
+            else atomicOr(sBkt3[wIdx], bit);
+        }
+    }
+    barrier();
+    if (tiled)
+    {
+        uint b0 = uint(bitCount(sBkt0[0]) + bitCount(sBkt0[1]) + bitCount(sBkt0[2]) + bitCount(sBkt0[3]));
+        uint b1 = uint(bitCount(sBkt1[0]) + bitCount(sBkt1[1]) + bitCount(sBkt1[2]) + bitCount(sBkt1[3]));
+        uint b2 = uint(bitCount(sBkt2[0]) + bitCount(sBkt2[1]) + bitCount(sBkt2[2]) + bitCount(sBkt2[3]));
+        uint b3 = uint(bitCount(sBkt3[0]) + bitCount(sBkt3[1]) + bitCount(sBkt3[2]) + bitCount(sBkt3[3]));
+        if (pBkt < 4u)
+        {
+            uint myW = lane >> 5u, loM = (1u << (lane & 31u)) - 1u;
+            uint off = 0u;
+            for (uint w = 0u; w < myW; w++)
+                off += uint(bitCount(pBkt == 0u ? sBkt0[w] : pBkt == 1u ? sBkt1[w] : pBkt == 2u ? sBkt2[w] : sBkt3[w]));
+            off += uint(bitCount((pBkt == 0u ? sBkt0[myW] : pBkt == 1u ? sBkt1[myW] : pBkt == 2u ? sBkt2[myW] : sBkt3[myW]) & loM));
+            uint dst = off + (pBkt == 0u ? 0u : pBkt == 1u ? b0 : pBkt == 2u ? b0 + b1 : b0 + b1 + b2);
+            sTilePosR[dst] = pPosInvR;
+            sTileLinRW[dst] = pLinRW;
+            sTileInvFade[dst] = pInvFade;
+            sTileMeta[dst] = pMeta;
+        }
+        if (lane == 0u)
+        {
+            sLiveCand = b0;
+            sLive = b0 + b1;
+            sColdCand = b0 + b1 + b2;
+            sN = b0 + b1 + b2 + b3;
+        }
+    }
+    barrier();
+#endif
 
     // Not an early return: the record-miss reduce below is a barrier every invocation of the group reaches.
     uint miss = 0u, walked = 0u;
@@ -514,18 +1018,16 @@ void main()
         {
             vec3 worldPos = h.xyz / h.w;
             vec3 V = normalize(uEyePos - worldPos);
-            cxSpecScale = CxSpecScaleOf(g.specC, max(dot(g.N, V), 0.0), g.rough, g.coat);
-            cxF0 = g.specC; cxSpec = g.spec;
             cxCoat = g.coat; cxCoatRough = g.coatRough;
-            CxSheenOf(uDraw[g.slot].ext1, cxSheen, cxSheenRough);
             cxFresnel = g.fresnel;
             cxModern = (g.flags & CX_GB_STOCKLOBE) != 0u ? 0.0 : 1.0;
             cxRecvShadow = (g.flags & CX_GB_NOSHADOW) != 0u ? 0.0 : 1.0;
             cxFragNormal = (g.flags & CX_GB_NORMALMAP) != 0u;
-            cxTransl = 1.0 - clamp(uDraw[g.slot].rot.w, 0.0, 1.0);
             CxGbufFade(texelFetch(uGb2, p, 0).r, g);
             cxSurfFade = g.surfFade;
-            vec3 filmSpec = CxFilmStatics(worldPos, g.N, V, viewDepth, g.coat, g.coatRough, onMover);
+            vec3 filmSpec = uTiles != 0
+                ? CxFilmStaticsCached(worldPos, g.N, V, viewDepth, g.coat, g.coatRough, onMover)
+                : CxFilmStatics(worldPos, g.N, V, viewDepth, g.coat, g.coatRough, onMover);
             if (filmSpec != vec3(0.0))
             {
                 CxGbufWeights(texelFetch(uGb1, p, 0), g);
@@ -539,7 +1041,18 @@ void main()
         if (skipWalk)
         {
             walking = true;
-            imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
+            float debt = uMoverOccOn != 0 && baked > 0.5 ? CxDeferredMoverOwe(p - uRect.xy, viewDepth) : 0.0;
+            if (debt > 0.0)
+            {
+                CxGbufWeights(texelFetch(uGb1, p + ivec2(int(sMaxZ >> 31u), 0), 0), g);
+                imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, true, debt));
+                vec4 hdr = imageLoad(uHdr, p);
+                imageStore(uHdr, p, vec4(CxLitFloor(hdr.rgb - g.lmShare * debt), hdr.a));
+            }
+            else
+            {
+                imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
+            }
         }
         else
         {
@@ -566,7 +1079,7 @@ void main()
 
             // CX-188 step 3: the pixel's shadows, chosen and filtered once before the walk. A live record that
             // answers nothing here is a fallback to the hardware tap, which is counted rather than left silent.
-            if (uLocalCubes > 0)
+            if (uLocalCubes > 0 && (uTiles == 0 || sTileHasCube != 0u))
             {
                 CxShGather(ivec2(gl_GlobalInvocationID.xy), viewDepth, g.N);
                 // CX-188 budget: the walk's fallback switch. With a record, the record IS the pixel's shadow budget and
@@ -577,21 +1090,22 @@ void main()
                 // never owed a record is not counted as having missed one
                 if (uShRes > 0 && !cxShHave && uLocalSoft.w > 0.0 && cxRecvShadow > 0.0
                     && (uLocalPcss.w <= 0.0 || viewDepth < uLocalPcss.w)) miss = 1u;
-#ifndef CX_SH_INLOOP
-                // A pixel the record missed fills its own before the walk, so the walk never taps a cube in its loop: the
-                // nearest texel's lights, one hardware tap each at this pixel. Borrowing that texel's answer instead (no
-                // tap) only moved the cost onto the mirror tap below, 1.4 ms -- the first cube tap in this program pays.
+                // A pixel the record missed borrows the nearest texel's slots and visibilities in shipped walk (no
+                // CxLocalShadowQ in the program at all); the CX_SH_INLOOP escape taps each slot itself instead.
                 if (miss != 0u)
                 {
                     cxShSlot = cxShNear;
+#ifdef CX_SH_INLOOP
                     cxShVis = vec4(CxShHard(cxShNear.x, worldPos, g.N, onMover, viewDepth),
                                    CxShHard(cxShNear.y, worldPos, g.N, onMover, viewDepth),
                                    CxShHard(cxShNear.z, worldPos, g.N, onMover, viewDepth),
                                    CxShHard(cxShNear.w, worldPos, g.N, onMover, viewDepth));
+#else
+                    cxShVis = cxShNearVis;
+#endif
                     cxShHave = true;
                     cxShMiss = 0.0;
                 }
-#endif
             }
             else
             {
@@ -599,11 +1113,14 @@ void main()
                 cxShMiss = 0.0;
             }
             vec3 spec, lmSub;
-            vec3 acc = CxClusteredLightLm(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked,
-                                          g.lmTexel, g.lmMover, g.lmPick, spec, lmSub);
+            vec3 acc = uTiles != 0
+                ? CxClusteredLightLmCached(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked, spec, lmSub)
+                : CxClusteredLightLm(worldPos, g.N, V, viewDepth, onMover, g.rough, g.spec, baked,
+                                     g.lmTexel, g.lmMover, g.lmPick, spec, lmSub);
             walking = true;
             walked = cxWalkN;
-            if (acc == vec3(0.0) && spec == vec3(0.0) && lmSub == vec3(0.0))
+            float debt = uMoverOccOn != 0 && baked > 0.5 ? CxDeferredMoverOwe(p - uRect.xy, viewDepth) : 0.0;
+            if (acc == vec3(0.0) && spec == vec3(0.0) && lmSub == vec3(0.0) && debt <= 0.0)
             {
                 imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, baked > 0.5, 0.0));
             }
@@ -614,7 +1131,7 @@ void main()
                 CxGbufWeights(texelFetch(uGb1, p + ivec2(int(sMaxZ >> 31u), 0), 0), g);
                 // The exact linear correction the twin's weights were written for (docs/spec/deferred-lighting.md). The
                 // film's own term, g.specT x CxFilmStatics, is the CX_FILM_PASS dispatch's: linear, so it adds exactly.
-                float owe = min(lmSub.x / max(g.lmLum, 1e-5) + lmSub.y, 1.0);
+                float owe = min(lmSub.x / max(g.lmLum, 1e-5) + lmSub.y + debt, 1.0);
                 // the ambient class leaves the diffuse weight for its own (Wa), as stock's AmbientLight does
                 vec3 ambAdd = cxAmbWalk != vec3(0.0)
                             ? CxGbufAmbT(texelFetch(uGb2, p + ivec2(int(sMaxZ >> 31u), 0), 0).g) * cxAmbWalk

@@ -17,9 +17,9 @@ internal static unsafe partial class LightmapBake
     private const int VkCubes = 8;
 
     /// <summary>Everything the Vulkan bake owns on one device, replaced whole with the device.</summary>
-    /// <summary>Frames with no bake or readback before their memory goes back: long enough that a player walking
-    /// into new rects does not remake it for each.</summary>
-    private const int ScratchIdleFrames = 600;
+    /// <summary>Frames with no bake or readback before their memory goes back (~0.5 s at 60 fps): long enough to
+    /// cover a frame-to-frame settle without holding hundreds of MiB of scratch after.</summary>
+    private const int ScratchIdleFrames = 30;
 
     /// <summary>Columns the half scratch holds: half the page and the gutters of the largest rect's cell, so every
     /// rect fits one band. Columns, not rows: a device pads an image's height to its tiles, its row pitch far less.</summary>
@@ -172,9 +172,10 @@ internal static unsafe partial class LightmapBake
     /// <summary>A page is waiting for room for its scratch, and the area draws with the lightmaps it has.</summary>
     internal static bool ScratchWaits => _vkb.Waits;
 
-    /// <summary>A page is opening: the scratch planes and block images, at the columns the ladder gives, made if the last
-    /// ones were let go or were another size. No room for them: the page waits, nothing stands down, and it tries
-    /// again after a period not past 90%, or a move-back period on.</summary>
+    /// <summary>A page is opening: the scratch planes and block images at <see cref="HalfCols"/> columns when
+    /// <see cref="VramLadder.HalfScratch"/> is set, else <see cref="PageSize"/>, made if the last ones were let go
+    /// or were another size. No room for them: the page waits, nothing stands down, and it tries again after a
+    /// period not past 90%, or a move-back period on.</summary>
     private static bool VkScratch()
     {
         BakeVkState s = _vkb;
@@ -280,7 +281,7 @@ internal static unsafe partial class LightmapBake
         int n = PoolPagesNow();
         s.PageA = VkImage(vk, ImageKind.Tex2DArray, Format.Bc6U, PageSize, n, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap irradiance");
         s.PageB = VkImage(vk, ImageKind.Tex2DArray, Format.Bc7, PageSize, n, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap direction");
-        s.PageC = VkImage(vk, ImageKind.Tex2DArray, Format.Rgba8, PageSize, n,
+        s.PageC = VkImage(vk, ImageKind.Tex2DArray, Format.Rgba8, PageCSize, n,
                           ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap mover shares");
         if (s.PageA.IsNull || s.PageB.IsNull || s.PageC.IsNull)
         {
@@ -392,8 +393,8 @@ internal static unsafe partial class LightmapBake
         s.Cl.CopyImage(new CopyImageCmd(s.BlkB, new ImageRegion(0, sx, cy / Block, 0), s.PageB, new ImageRegion(0, cx, cy, page), cw / Block, ch / Block, 1));
     }
 
-    /// <summary>The page region's three planes into the readback buffer, A and B as raw blocks and C as texels: the
-    /// blob layout GL's readback files. Collected once a later frame finds its submit done.</summary>
+    /// <summary>The page region's three planes into the readback buffer, A and B as raw blocks and C as half-res texels:
+    /// the blob layout the cache files. Collected once a later frame finds its submit done.</summary>
     private static void VkQueueReadback(int page, int x0, int y0, int w, int h)
     {
         BakeVkState s = _vkb;
@@ -408,7 +409,7 @@ internal static unsafe partial class LightmapBake
         }
         s.Cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageA, new ImageRegion(0, x0, y0, page), w, h, s.Read, 0));
         s.Cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageB, new ImageRegion(0, x0, y0, page), w, h, s.Read, plane));
-        s.Cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageC, new ImageRegion(0, x0, y0, page), w, h, s.Read, 2 * plane));
+        s.Cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageC, new ImageRegion(0, x0 >> 1, y0 >> 1, page), w >> 1, h >> 1, s.Read, 2 * plane));
         s.ReadQueued = true;
         s.Cl.WhenDone(ReadLanded, ++s.ReadGen);
     }
@@ -431,18 +432,19 @@ internal static unsafe partial class LightmapBake
     private static bool VkReadSlice(long from, long end)
         => _vkb.Dev!.ReadMapped(_vkb.Read, from, _readBufs[_uBuf].AsSpan((int)from, (int)(end - from)));
 
-    /// <summary>A cache hit's cell (or an adopted union's band) into the pages: A and B as block rows, C as texels,
-    /// each read out of a union <paramref name="uw"/> texels wide from (<paramref name="ux"/>, <paramref name="uy"/>).</summary>
+    /// <summary>A cache hit's cell (or an adopted union's band) into the pages: A and B as block rows, C as half-res texels,
+    /// each read out of a union <paramref name="uw"/> full-res texels wide from (<paramref name="ux"/>, <paramref name="uy"/>).</summary>
     private static void VkUpload(byte[] data, int page, int x, int y, int w, int h, int ux, int uy, int uw, int uh)
     {
         BakeVkState s = _vkb;
         VkBackend vk = s.Dev!;
         long a = UnionOffset(0, ux, uy, uw, uh), b = UnionOffset(1, ux, uy, uw, uh), c = UnionOffset(2, ux, uy, uw, uh);
-        // a block row is uw * Block bytes apart; the span ends at the last row's last block
-        int blk = (h / Block - 1) * uw * Block + w * Block, tex = ((h - 1) * uw + w) * 4;
+        // a block row is uw * Block bytes apart; C is half-res (uw / 2 texels per row, 4 bytes per texel)
+        int cw = w >> 1, ch = h >> 1, cuw = uw >> 1;
+        int blk = (h / Block - 1) * uw * Block + w * Block, tex = ((ch - 1) * cuw + cw) * 4;
         vk.UploadRegion(s.PageA, page, x, y, w, h, uw, data.AsSpan((int)a, blk));
         vk.UploadRegion(s.PageB, page, x, y, w, h, uw, data.AsSpan((int)b, blk));
-        vk.UploadRegion(s.PageC, page, x, y, w, h, uw, data.AsSpan((int)c, tex));
+        vk.UploadRegion(s.PageC, page, x >> 1, y >> 1, cw, ch, cuw, data.AsSpan((int)c, tex));
     }
 
     /// <summary><see cref="UploadRecords"/> on Vulkan: the whole table staged once, then the dirty range -- staged

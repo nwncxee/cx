@@ -10,7 +10,7 @@ pub const GUTTER: i32 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BLOCK: i32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PAGE_MIB: i64 = 96;
+pub const PAGE_MIB: i64 = 48;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const VRAM_RESERVE_MIB: i64 = 1024;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -793,14 +793,14 @@ mod tests {
         assert_eq!(cell(100), 104);
         assert_eq!(cell(50), 56);
 
-        assert_eq!(pool_pages(960, 8192, 0), 10);
-        assert_eq!(pool_pages(960, 2048, 0), 5);
-        assert_eq!(pool_pages(960, 0, 0), 10);
-        assert_eq!(pool_pages(960, 8192, 1504), 5);
-        assert_eq!(pool_pages(960, 0, 1500), 4);
-        assert_eq!(pool_pages(3072, 0, 0), 32);
+        assert_eq!(pool_pages(480, 8192, 0), 10);
+        assert_eq!(pool_pages(480, 1024, 0), 5);
+        assert_eq!(pool_pages(480, 0, 0), 10);
+        assert_eq!(pool_pages(480, 8192, 1264), 5);
+        assert_eq!(pool_pages(480, 0, 1260), 4);
+        assert_eq!(pool_pages(1536, 0, 0), 32);
         assert_eq!(pool_pages(9999, 0, 0), 32);
-        assert_eq!(pool_pages(100, 0, 0), 1);
+        assert_eq!(pool_pages(40, 0, 0), 1);
 
         assert_eq!(halves(100, 12, 107, 0), 1);
         assert_eq!(halves(0, 112, 107, 0), 1);

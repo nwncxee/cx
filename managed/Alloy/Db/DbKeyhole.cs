@@ -45,30 +45,202 @@ internal static unsafe class DbKeyhole
         else _armed++;
         // CX-188: O(changed), not O(14k ordered records) a frame. Every input of the loop below is in this key:
         //   - the camera's six keyhole words, and which camera they came off;
-        //   - the slot SET (AlloyRenderer.DbSetGen: a seat or a release, which is what moves _oDbPart and the
-        //     order itself) and the order's length;
-        //   - the world boxes the verdict tests (AlloyRenderer.BoxGen -- a box that MOVED, not a re-send);
+        //   - the static slot SET (AlloyRenderer.StaticDbSetGen: a Tile | Static seat/release/route change, ignoring
+        //     mover churn) and the order's length;
+        //   - the world boxes the verdict tests (AlloyRenderer.StaticBoxGen -- a static box that MOVED);
         //   - the LOD swaps (DbAnim.LodGen). Both alternates stay live across a swap, so it marks Dirty.Tree
-        //     and nothing else: the ordered set can change identity with DbSetGen and n both standing still.
+        //     and nothing else: the ordered set can change identity with StaticDbSetGen and n both standing still.
         // The column is seeded to 1f and reset to 1f when a part record is freed (DbFeed.Records), so a part
         // this skip never reaches is opaque, which is what the walk would have written.
         if (_lastCam == camera.Value && _lastOn == on && _lastCut == cut
             && _lastP0 == p0 && _lastP1 == p1 && _lastP2 == p2 && _lastP3 == p3
-            && _lastSet == AlloyRenderer.DbSetGen && _lastBox == AlloyRenderer.BoxGen
+            && _lastSet == AlloyRenderer.StaticDbSetGen && _lastBox == AlloyRenderer.StaticBoxGen
             && _lastLod == DbAnim.LodGen && _lastN == n)
         { _skipped++; return; }
         _lastCam = camera.Value; _lastOn = on; _lastCut = cut;
         _lastP0 = p0; _lastP1 = p1; _lastP2 = p2; _lastP3 = p3;
-        _lastSet = AlloyRenderer.DbSetGen; _lastBox = AlloyRenderer.BoxGen;
+        _lastSet = AlloyRenderer.StaticDbSetGen; _lastBox = AlloyRenderer.StaticBoxGen;
         _lastLod = DbAnim.LodGen; _lastN = n;
+
+        KeyholeCacheState st = _cache;
+        bool topoChanged = st.TopoSet != AlloyRenderer.StaticDbSetGen
+                        || st.TopoBox != AlloyRenderer.StaticBoxGen
+                        || st.TopoLod != DbAnim.LodGen
+                        || st.TopoN != n
+                        || !ReferenceEquals(st.TopoOrder, order)
+                        || !ReferenceEquals(st.TopoSlotPart, slotPart);
+
+        for (int k = 0; k < st.DissolvedCount; k++)
+        {
+            int p = st.DissolvedParts[k];
+            if ((uint)p < (uint)SceneDb.MaxParts && SceneDb.Parts.LiveAt(p))
+                SceneDb.PartDissolve[p] = 1f;
+        }
+        st.DissolvedCount = 0;
+
+        if (topoChanged)
+        {
+            RebuildTopology(st, order, n, slotPart);
+        }
+        else if (n <= SmallSweepLimit && st.ObjCount == 0)
+        {
+            for (int k = 0; k < n; k++)
+            {
+                int part = slotPart[order[k]];
+                if (part >= 0) SceneDb.PartDissolve[part] = 1f;
+            }
+        }
+
+        if (on != 0 && st.ObjCount > 0)
+        {
+            var plane = new Vector4(p0, p1, p2, p3);
+            bool hasCorridor = TryCorridorBounds(camera, cut, out float cMinX, out float cMaxX,
+                                                 out float cMinY, out float cMaxY, out float cMaxZ);
+            for (int e = 0; e < st.ObjCount; e++)
+            {
+                int oi = st.ObjIdx[e];
+                if (!SceneDb.Objects.LiveAt(oi) || (SceneDb.ObjFlags[oi] & (ObjFlag.Tile | ObjFlag.Static)) == 0)
+                    continue;
+                ref readonly Box b = ref st.ObjBox[e];
+                if (hasCorridor && (b.Max.X < cMinX || b.Min.X > cMaxX
+                                 || b.Max.Y < cMinY || b.Min.Y > cMaxY
+                                 || !(b.Max.Z > cut) || b.Min.Z > cMaxZ))
+                    continue;
+                if (!PartTable.KeyholeDissolvesBox(in b, on, plane, cut)) continue;
+                int c = st.ObjHead[e];
+                if (c < 0) continue;
+                if (st.CandNext[c] < 0)
+                {
+                    int part = st.CandPart[c];
+                    SceneDb.PartDissolve[part] = 0f;
+                    _cut++;
+                    RecordDissolved(st, part);
+                    continue;
+                }
+                for (; c >= 0; c = st.CandNext[c])
+                {
+                    int slot = st.CandSlot[c], part = st.CandPart[c];
+                    if (!PartTable.KeyholeDissolvesBox(in AlloyRenderer._oBox[slot], on, plane, cut)) continue;
+                    SceneDb.PartDissolve[part] = 0f;
+                    _cut++;
+                    RecordDissolved(st, part);
+                }
+            }
+        }
+        _sweeps++;
+    }
+
+    /// <summary>Compute a conservative world AABB around the <c>(eye, target)</c> keyhole corridor extended by
+    /// the camera FOV / fade margin and <paramref name="cut"/>; returns false when no valid chase camera is
+    /// available (e.g., off-device self-check).</summary>
+    private static bool TryCorridorBounds(DbId camera, float cut, out float minX, out float maxX,
+                                          out float minY, out float maxY, out float maxZ)
+    {
+        minX = maxX = minY = maxY = maxZ = 0f;
+        if (!SceneDb.Cameras.Valid(camera)) return false;
+        DbId follow = SceneDb.CamFollow[camera.Index];
+        if (!SceneDb.Objects.Valid(follow)) return false;
+        Vector3 eye = DbCamera.PosOf(camera);
+        Vector3 target = SceneDb.ObjPos[follow.Index];
+        if (!float.IsFinite(eye.X) || !float.IsFinite(eye.Y) || !float.IsFinite(eye.Z)
+         || !float.IsFinite(target.X) || !float.IsFinite(target.Y) || !float.IsFinite(target.Z)
+         || !float.IsFinite(cut))
+            return false;
+        float dist = (target - eye).Length();
+        float fovDeg = Math.Clamp(DbCamera.ViewAngleOf(camera), 15f, 120f);
+        float margin = MathF.Max(4f, dist * MathF.Tan(fovDeg * (MathF.PI / 360f)) * 1.25f + 4f);
+        minX = MathF.Min(eye.X, target.X) - margin;
+        maxX = MathF.Max(eye.X, target.X) + margin;
+        minY = MathF.Min(eye.Y, target.Y) - margin;
+        maxY = MathF.Max(eye.Y, target.Y) + margin;
+        maxZ = MathF.Max(eye.Z, target.Z) + margin;
+        return true;
+    }
+
+    private const int SmallSweepLimit = 16;
+
+    private sealed class KeyholeCacheState
+    {
+        public int TopoSet = -1, TopoBox = -1, TopoLod = -1, TopoN = -1;
+        public int[]? TopoOrder, TopoSlotPart;
+        public int ObjCount, CandCount, DissolvedCount;
+        public int[] ObjIdx = new int[256], ObjHead = new int[256];
+        public Box[] ObjBox = new Box[256];
+        public int[] CandSlot = new int[1024], CandPart = new int[1024], CandNext = new int[1024];
+        public int[] DissolvedParts = new int[256];
+        public readonly int[] ObjMap = new int[SceneDb.MaxObjects];
+    }
+
+    private static readonly KeyholeCacheState _cache = new();
+
+    private static void RecordDissolved(KeyholeCacheState st, int part)
+    {
+        if (st.DissolvedCount >= st.DissolvedParts.Length)
+            Array.Resize(ref st.DissolvedParts, st.DissolvedParts.Length * 2);
+        st.DissolvedParts[st.DissolvedCount++] = part;
+    }
+
+    private static void RebuildTopology(KeyholeCacheState st, int[] order, int n, int[] slotPart)
+    {
+        for (int e = 0; e < st.ObjCount; e++) st.ObjMap[st.ObjIdx[e]] = 0;
+        st.ObjCount = 0;
+        st.CandCount = 0;
+
         for (int k = 0; k < n; k++)
         {
             int i = order[k];
             int part = slotPart[i];
             if (part < 0) continue;
-            SceneDb.PartDissolve[part] = on != 0 && Dissolves(part, i, on, p0, p1, p2, p3, cut) ? 0f : 1f;
+            SceneDb.PartDissolve[part] = 1f;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            int o = obj.Index;
+            if ((SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) == 0) continue;
+
+            int e = st.ObjMap[o] - 1;
+            if (e < 0)
+            {
+                if (st.ObjCount >= st.ObjIdx.Length)
+                {
+                    int cap = st.ObjIdx.Length * 2;
+                    Array.Resize(ref st.ObjIdx, cap);
+                    Array.Resize(ref st.ObjHead, cap);
+                    Array.Resize(ref st.ObjBox, cap);
+                }
+                e = st.ObjCount++;
+                st.ObjMap[o] = e + 1;
+                st.ObjIdx[e] = o;
+                st.ObjHead[e] = -1;
+                st.ObjBox[e] = AlloyRenderer._oBox[i];
+            }
+            else
+            {
+                ref Box dst = ref st.ObjBox[e];
+                ref readonly Box src = ref AlloyRenderer._oBox[i];
+                dst.Min = Vector3.Min(dst.Min, src.Min);
+                dst.Max = Vector3.Max(dst.Max, src.Max);
+            }
+
+            if (st.CandCount >= st.CandSlot.Length)
+            {
+                int cap = st.CandSlot.Length * 2;
+                Array.Resize(ref st.CandSlot, cap);
+                Array.Resize(ref st.CandPart, cap);
+                Array.Resize(ref st.CandNext, cap);
+            }
+            int c = st.CandCount++;
+            st.CandSlot[c] = i;
+            st.CandPart[c] = part;
+            st.CandNext[c] = st.ObjHead[e];
+            st.ObjHead[e] = c;
         }
-        _sweeps++;
+
+        st.TopoSet = AlloyRenderer.StaticDbSetGen;
+        st.TopoBox = AlloyRenderer.StaticBoxGen;
+        st.TopoLod = DbAnim.LodGen;
+        st.TopoN = n;
+        st.TopoOrder = order;
+        st.TopoSlotPart = slotPart;
     }
 
     /// <inheritdoc cref="Write(byte, float, float, float, float, float, int[], int, int[], DbId)"/>
@@ -76,17 +248,6 @@ internal static unsafe class DbKeyhole
     private static byte _lastOn;
     private static float _lastCut, _lastP0, _lastP1, _lastP2, _lastP3;
     private static int _lastSet = -1, _lastBox = -1, _lastLod = -1, _lastN = -1;
-
-    /// <summary>The engine's verdict for one database part, over the world box the stage already wrote
-    /// (<c>_oBox</c>, filled when the slot is seated and refreshed on every move, so it is never unwritten).</summary>
-    private static bool Dissolves(int part, int i, byte on, float p0, float p1, float p2, float p3, float cut)
-    {
-        DbId obj = SceneDb.PartObj[part];
-        if (!SceneDb.Objects.Valid(obj) || (SceneDb.ObjFlags[obj.Index] & (ObjFlag.Tile | ObjFlag.Static)) == 0) return false;
-        if (!PartTable.KeyholeDissolvesBox(in AlloyRenderer._oBox[i], on, new Vector4(p0, p1, p2, p3), cut)) return false;
-        _cut++;
-        return true;
-    }
 
     /// <summary>The camera's keyhole block as <c>Camera::RenderScene</c> @0x5a7920 writes it: state byte 0
     /// unless global shader params 8 and 9 are both on and the camera has a scene; target = the SCENE's anchor
@@ -253,11 +414,11 @@ internal static unsafe class DbKeyhole
                      "a shut aperture's drifting plane re-wrote the column -- the words are not zeroed out of the key");
 
         // ---- each edge in the key breaks the skip ----
-        AlloyRenderer.DbSetGen++;
+        AlloyRenderer.StaticDbSetGen++;
         Write(0, 0f, 0f, 0f, 0f, 0f, order, 1, slotPart, default);
-        check.Expect(SceneDb.PartDissolve[part] == 1f, "a slot-set edge did not re-write the column");
+        check.Expect(SceneDb.PartDissolve[part] == 1f, "a static slot-set edge did not re-write the column");
         SceneDb.PartDissolve[part] = 0.25f;
-        AlloyRenderer.BoxGen++;
+        AlloyRenderer.StaticBoxGen++;
         Write(0, 0f, 0f, 0f, 0f, 0f, order, 1, slotPart, default);
         check.Expect(SceneDb.PartDissolve[part] == 1f, "a world-box change did not re-write the column");
         SceneDb.PartDissolve[part] = 0.25f;
@@ -265,7 +426,7 @@ internal static unsafe class DbKeyhole
         Write(0, 0f, 0f, 0f, 0f, 0f, order, 1, slotPart, default);
         check.Expect(SceneDb.PartDissolve[part] == 1f,
                      "a LOD swap did not re-write the column -- a swap changes which seated slot the order "
-                   + "carries and moves neither DbSetGen nor the order's length");
+                   + "carries and moves neither StaticDbSetGen nor the order's length");
 
         // ---- the aperture ARMED ----
         SceneDb.PartDissolve[part] = 0.25f;
@@ -283,13 +444,70 @@ internal static unsafe class DbKeyhole
         check.Expect(SceneDb.PartDissolve[part] == 1f, "the keyhole PLANE is not in the key -- the hole would "
                                                      + "stay where the camera last was");
 
+        CorridorCullSelfCheck(check);
+
         SceneDb.Parts.FreeRange(part, 1);
         SceneDb.Objects.Free(obj);
         SceneDb.Parts.TakeDirty(); SceneDb.Objects.TakeDirty();
         (_lastCam, _lastOn, _lastCut, _lastP0, _lastP1, _lastP2, _lastP3,
          _lastSet, _lastBox, _lastLod, _lastN) = was;
+        _cache.TopoSet = -1; _cache.TopoBox = -1; _cache.TopoLod = -1; _cache.TopoN = -1;
+        _cache.TopoOrder = null; _cache.TopoSlotPart = null;
+        _cache.DissolvedCount = 0; _cache.CandCount = 0;
+        for (int e = 0; e < _cache.ObjCount; e++) _cache.ObjMap[_cache.ObjIdx[e]] = 0;
+        _cache.ObjCount = 0;
         log.Info(check.Ok ? "DbKeyhole.SelfCheck: passed"
                           : "DbKeyhole.SelfCheck: FAILED -- the dissolve column's skip would hide a real change");
         return check.Ok;
+    }
+
+    private static void CorridorCullSelfCheck(Checker check)
+    {
+        DbId targetObj = SceneDb.Objects.Alloc();
+        DbId nearTile = SceneDb.Objects.Alloc();
+        DbId farTile = SceneDb.Objects.Alloc();
+        DbId cam = SceneDb.Cameras.Alloc();
+        int nearPart = -1, farPart = -1;
+        bool hasParts = !targetObj.IsNull && !nearTile.IsNull && !farTile.IsNull && !cam.IsNull
+                     && SceneDb.Parts.AllocRange(1, out nearPart) && SceneDb.Parts.AllocRange(1, out farPart);
+        check.Expect(hasParts, "corridor cull fixture allocates camera and tile slots");
+        Box b0 = AlloyRenderer._oBox[0], b1 = AlloyRenderer._oBox[1];
+        try
+        {
+            if (!hasParts) return;
+            SceneDb.ObjPos[targetObj.Index] = Vector3.Zero;
+            SceneDb.ObjFlags[nearTile.Index] = ObjFlag.Tile;
+            SceneDb.ObjFlags[farTile.Index] = ObjFlag.Tile;
+            SceneDb.PartObj[nearPart] = nearTile;
+            SceneDb.PartObj[farPart] = farTile;
+            SceneDb.CamObj[cam.Index] = default;
+            SceneDb.CamFacade[cam.Index] = 0;
+            SceneDb.CamPos[cam.Index] = new Vector3(0f, -10f, 10f);
+            SceneDb.CamViewAngle[cam.Index] = 45f;
+            SceneDb.CamFollow[cam.Index] = targetObj;
+
+            AlloyRenderer._oBox[0] = new Box { Min = new Vector3(-2f, -5f, 3f), Max = new Vector3(2f, -1f, 5f) };
+            AlloyRenderer._oBox[1] = new Box { Min = new Vector3(-100f, -100f, 3f), Max = new Vector3(-90f, -90f, 5f) };
+            int[] cOrder = { 0, 1 };
+            int[] cSlotPart = { nearPart, farPart };
+            _lastSet = -1; _cache.TopoSet = -1;
+            const float invSqrt2 = 0.70710678f;
+            Write(1, 1.5f, 0f, invSqrt2, -invSqrt2, 0f, cOrder, 2, cSlotPart, cam);
+            check.Expect(SceneDb.PartDissolve[nearPart] == 0f,
+                         "a tile inside the (eye, target) keyhole corridor dissolves");
+            check.Expect(SceneDb.PartDissolve[farPart] == 1f,
+                         "a tile far outside the keyhole corridor is culled even when in front of the infinite plane");
+        }
+        finally
+        {
+            AlloyRenderer._oBox[0] = b0;
+            AlloyRenderer._oBox[1] = b1;
+            if (nearPart >= 0) SceneDb.Parts.FreeRange(nearPart, 1);
+            if (farPart >= 0) SceneDb.Parts.FreeRange(farPart, 1);
+            if (!cam.IsNull) SceneDb.Cameras.Free(cam);
+            if (!farTile.IsNull) SceneDb.Objects.Free(farTile);
+            if (!nearTile.IsNull) SceneDb.Objects.Free(nearTile);
+            if (!targetObj.IsNull) SceneDb.Objects.Free(targetObj);
+        }
     }
 }

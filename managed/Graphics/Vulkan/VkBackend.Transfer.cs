@@ -48,6 +48,8 @@ internal sealed unsafe partial class VkBackend
         if (_transfer is not QueueLane t || !u.Pending) return;
         u.Sent.Clear(); u.Left.Clear(); u.Mipped.Clear(); u.Seen.Clear(); u.Released.Clear();
         foreach (PendingCopy p in u.Copies)
+            if (p.Mips) u.Mipped.Add(p.Image.Value);
+        foreach (PendingCopy p in u.Copies)
         {
             if (!FirstFill(p, u.Mipped, out VkImg? img)) { u.Left.Add(p); continue; }
             u.Sent.Add(p);

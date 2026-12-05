@@ -51,9 +51,9 @@ internal static class Grass
                         .Ladder(Quality.Grass, 3f, 5f, 8f, 12f);
         Lod = G.Slider("lod", "Full-density radius", 5f, 200f, 1f, 40f, "m", Tier.Advanced, help: "Every blade draws inside this.")
                .Ladder(Quality.Grass, 15f, 25f, 40f, 60f);
-        BladeLod = G.Slider("bladelod", "Full-detail blade radius", 5f, 200f, 1f, 30f, "m", Tier.Advanced,
+        BladeLod = G.Slider("bladelod", "Full-detail blade radius", 5f, 200f, 1f, 18f, "m", Tier.Advanced,
                             help: "Procedural blades inside this are smooth curves; past it each is a single triangle.")
-                    .Ladder(Quality.Grass, 10f, 20f, 30f, 45f);
+                    .Ladder(Quality.Grass, 8f, 14f, 18f, 28f);
         Shade = G.Slider("shade", "Full-shading radius", 5f, 200f, 1f, 40f, "m", Tier.Advanced,
                          help: "Past this blades skip light and shadow taps.")
                  .Ladder(Quality.Grass, 15f, 25f, 40f, 60f);

@@ -17,9 +17,9 @@ internal static class VramLadderApprovedExamples
     internal const long Band = 6800;
     /// <summary>70% of <see cref="Budget"/>: under the 80% the ladder takes back at.</summary>
     internal const long Under = 5600;
-    /// <summary>The <c>lightmap.vram</c> figure the pool examples size from: 10 pages of 96 MiB when nothing gave way.</summary>
-    private const int PoolVram = 960;
-    private const long PoolMib = 960;
+    /// <summary>The <c>lightmap.vram</c> figure the pool examples size from: 10 pages of 48 MiB when nothing gave way.</summary>
+    private const int PoolVram = 480;
+    private const long PoolMib = 480;
 
     /// <summary>Every CPU example, each on a freshly armed ladder; the ladder is disarmed after.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
@@ -93,24 +93,24 @@ internal static class VramLadderApprovedExamples
 
     // Given an area change while use is past 90%
     // When the player changes area
-    // Then it is sized from the live budget, in whole 96 MiB pages, and shrinks to what fits
-    /// <summary>E3. Oracle: pages worked by hand -- 7500 of 8000 MiB with a 960 MiB pool leaves 660 MiB under 90%,
-    /// 6 whole pages; 7300 leaves 860 MiB, 8 pages.</summary>
+    // Then it is sized from the live budget, in whole 48 MiB pages, and shrinks to what fits
+    /// <summary>E3. Oracle: pages worked by hand -- 7350 of 8000 MiB with a 480 MiB pool leaves 330 MiB under 90%,
+    /// 6 whole pages; 7250 leaves 430 MiB, 8 pages.</summary>
     private static void PoolFromLiveBudget(Checker check, int cube, int dyn)
     {
         VramLadder.Reset(null, cube, dyn);
         VramLadder.Period(Past, Budget);
         VramLadder.Period(Past, Budget);
-        VramLadder.AreaChanged(7500, Budget, PoolMib);
+        VramLadder.AreaChanged(7350, Budget, PoolMib);
         check.Expect(VramLadder.Given == VramRung.Pool, $"E3: an area change past 90% left the ladder at {VramLadder.Given}, not the pool");
         int six = VramLadder.PoolPages(PoolVram);
-        check.Expect(six == 6, $"E3: 7500 of 8000 MiB with a 960 MiB pool sized the pool at {six} pages, not 6");
+        check.Expect(six == 6, $"E3: 7350 of 8000 MiB with a 480 MiB pool sized the pool at {six} pages, not 6");
         VramLadder.Reset(null, cube, dyn);
         VramLadder.Period(Past, Budget);
         VramLadder.Period(Past, Budget);
-        VramLadder.AreaChanged(7300, Budget, PoolMib);
+        VramLadder.AreaChanged(7250, Budget, PoolMib);
         int eight = VramLadder.PoolPages(PoolVram);
-        check.Expect(eight == 8, $"E3: 7300 of 8000 MiB with a 960 MiB pool sized the pool at {eight} pages, not 8");
+        check.Expect(eight == 8, $"E3: 7250 of 8000 MiB with a 480 MiB pool sized the pool at {eight} pages, not 8");
     }
 
     // Given use is past 90% after every step above
@@ -138,14 +138,14 @@ internal static class VramLadderApprovedExamples
     // Given use falls under 80% of the budget
     // When the player next changes area
     // Then the shadows return to the sizes their settings name, and the pool returns to the size it takes when nothing gave way
-    /// <summary>E5. Oracle: the arrays' sizes from before the climb, and the 10 pages 960 MiB is when nothing gave way.</summary>
+    /// <summary>E5. Oracle: the arrays' sizes from before the climb, and the 10 pages 480 MiB is when nothing gave way.</summary>
     private static void TakenBack(Checker check, int cube, int dyn)
     {
         VramLadder.Reset(null, cube, dyn);
         Climb();
         check.Expect(VramLadder.ShadowsLowered, "E5: the climb did not lower the shadows, so nothing is there to take back");
         VramLadder.Period(Under, Budget);
-        VramLadder.AreaChanged(Under, Budget, 576);
+        VramLadder.AreaChanged(Under, Budget, 288);
         check.Expect(!VramLadder.ShadowsLowered && CasterPass.CubeFaceSize == cube && CasterPass.CubeDynFaceSize == dyn,
                      $"E5: under 80% at an area change the cubes draw at {CasterPass.CubeFaceSize}/{CasterPass.CubeDynFaceSize}, not {cube}/{dyn}");
         int pages = VramLadder.PoolPages(PoolVram);
@@ -155,7 +155,7 @@ internal static class VramLadderApprovedExamples
     // Given use stays under 90% all session
     // When the session runs
     // Then nothing above happens: full scratch, the full pool, full shadows
-    /// <summary>E6. Oracle: 89% of the budget by hand, the 10 pages of a 960 MiB pool, the named sizes; a 91% period
+    /// <summary>E6. Oracle: 89% of the budget by hand, the 10 pages of a 480 MiB pool, the named sizes; a 91% period
     /// after is the control that the ladder is listening at all.</summary>
     private static void NeverPast(Checker check, int cube, int dyn)
     {
@@ -193,18 +193,18 @@ internal static class VramLadderApprovedExamples
     // Given the ladder gave way and use sits between 80% and 90%
     // When periods pass and the player changes area
     // Then nothing more is given and nothing taken back
-    /// <summary>E12. Oracle: 85% of the budget by hand, and the rung and the 8 pages (7360 of 8000 MiB with a 960 MiB
-    /// pool leaves 800 MiB) the climb stood at before the band.</summary>
+    /// <summary>E12. Oracle: 85% of the budget by hand, and the rung and the 6 pages (7360 of 8000 MiB with a 480 MiB
+    /// pool leaves 320 MiB) the climb stood at before the band.</summary>
     private static void BandHolds(Checker check, int cube, int dyn)
     {
         VramLadder.Reset(null, cube, dyn);
         Climb();
-        check.Expect(VramLadder.Given == VramRung.Shadows && VramLadder.PoolPages(PoolVram) == 8,
-                     $"E12: the climb stands at {VramLadder.Given} with {VramLadder.PoolPages(PoolVram)} pages, not the shadows with 8");
+        check.Expect(VramLadder.Given == VramRung.Shadows && VramLadder.PoolPages(PoolVram) == 6,
+                     $"E12: the climb stands at {VramLadder.Given} with {VramLadder.PoolPages(PoolVram)} pages, not the shadows with 6");
         for (int i = 0; i < 4; i++) VramLadder.Period(Band, Budget);
-        VramLadder.AreaChanged(Band, Budget, 768);
+        VramLadder.AreaChanged(Band, Budget, 288);
         VramLadder.Period(Band, Budget);
-        check.Expect(VramLadder.Given == VramRung.Shadows && VramLadder.ShadowsLowered && VramLadder.PoolPages(PoolVram) == 8
+        check.Expect(VramLadder.Given == VramRung.Shadows && VramLadder.ShadowsLowered && VramLadder.PoolPages(PoolVram) == 6
                      && VramLadder.Draws(512) == 256 && CasterPass.CubeFaceSize * 2 == cube,
                      $"E12: in the band the ladder moved: {VramLadder.Given}, {VramLadder.PoolPages(PoolVram)} pages, 512 draws at {VramLadder.Draws(512)}");
     }
@@ -220,7 +220,7 @@ internal static class VramLadderApprovedExamples
         Climb();
         VramLadder.Period(Past, Budget);
         int one = Count(heard, VramLadder.ShadowsTag);
-        VramLadder.AreaChanged(Under, Budget, 768);
+        VramLadder.AreaChanged(Under, Budget, 288);
         check.Expect(!VramLadder.ShadowsLowered, "E15: an area change under 80% did not take the shadows back");
         Climb();
         VramLadder.Period(Past, Budget);

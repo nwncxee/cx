@@ -1,4 +1,4 @@
-//! Verus-verified lightmap bake cache (`CXLP` v14) header/rect-table framing
+//! Verus-verified lightmap bake cache (`CXLP` v15) header/rect-table framing
 //! and union plane addressing (`managed/Alloy/Pass/LightmapBake.Cache.cs`).
 //!
 //! Guarantees block-alignment, page/dimension bounds, overflow-free union byte
@@ -14,7 +14,7 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CXLP_MAGIC: u32 = 0x504c_5843; // "CXLP" LE
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const CXLP_VERSION: i32 = 14;
+pub const CXLP_VERSION: i32 = 15;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PAGE_SIZE: i32 = 4096;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -22,7 +22,7 @@ pub const MAX_PAGES: i32 = 32;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BLOCK: i32 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const TEXEL_BYTES: i32 = 6;
+pub const TEXEL_BYTES: i32 = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_ENTRIES: i32 = 1_048_576; // 1 << 20
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -112,7 +112,7 @@ fn write_u32_le(out: &mut [u8], off: usize, v: u32) {
     out[off + 3] = ((v >> 24) & 0xFF) as u8;
 }
 
-/// Parse and validate a `CXLP` v14 header and rect table from `raw`.
+/// Parse and validate a `CXLP` v15 header and rect table from `raw`.
 /// `validate_union`: when true (full deserialize), enforces `PageSize`, `MaxPages`, and `Block`
 /// alignment and computes `union_bytes`; when false (`ReadTable`), checks magic, version, and table bounds.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -243,7 +243,7 @@ pub fn parse_cxlp(raw: &[u8], validate_union: bool) -> (BakeHeader, Vec<BakeEntr
     (h, entries)
 }
 
-/// Serialize `CXLP` v14 header + rect table into `out`; returns bytes written or `None` if `out` is too small.
+/// Serialize `CXLP` v15 header + rect table into `out`; returns bytes written or `None` if `out` is too small.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.is_some() ==> (
@@ -303,7 +303,7 @@ pub fn encode_cxlp_header_table(
 }
 
 /// Byte offset of block-aligned `(x, y)` in a union readback (`LightmapBake.UnionOffset`):
-/// plane 0 = A and 1 = B (16-byte 4x4 blocks, row-major); plane 2 = C (4-byte texels after A+B).
+/// plane 0 = A and 1 = B (16-byte 4x4 blocks, row-major); plane 2 = C (4-byte half-res texels after A+B).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
@@ -316,7 +316,7 @@ pub fn encode_cxlp_header_table(
         r >= 0,
         plane == 0 ==> r as int == (y as int) * (uw as int) + 4 * (x as int),
         plane == 1 ==> r as int == (uw as int) * (uh as int) + (y as int) * (uw as int) + 4 * (x as int),
-        plane == 2 ==> r as int == 2 * ((uw as int) * (uh as int)) + ((y as int) * (uw as int) + (x as int)) * 4,
+        plane == 2 ==> r as int == 2 * ((uw as int) * (uh as int)) + (((y as int) / 2) * ((uw as int) / 2) + (x as int) / 2) * 4,
 ))]
 pub fn union_offset(plane: i32, x: i32, y: i32, uw: i32, uh: i32) -> i64 {
     let uw64 = uw as i64;
@@ -329,13 +329,15 @@ pub fn union_offset(plane: i32, x: i32, y: i32, uw: i32, uh: i32) -> i64 {
             requires 0 <= uw64 <= 4096, 0 <= uh64 <= 4096;
         assert(0 <= y64 * uw64 && y64 * uw64 <= 4096 * 4096) by (nonlinear_arith)
             requires 0 <= y64 <= 4096, 0 <= uw64 <= 4096;
+        assert(0 <= (y64 / 2) * (uw64 / 2) && (y64 / 2) * (uw64 / 2) <= 2048 * 2048) by (nonlinear_arith)
+            requires 0 <= y64 <= 4096, 0 <= uw64 <= 4096;
     }
     if plane == 0 {
         y64 * uw64 + 4 * x64
     } else if plane == 1 {
         uw64 * uh64 + y64 * uw64 + 4 * x64
     } else {
-        2 * (uw64 * uh64) + (y64 * uw64 + x64) * 4
+        2 * (uw64 * uh64) + ((y64 / 2) * (uw64 / 2) + x64 / 2) * 4
     }
 }
 
@@ -360,7 +362,7 @@ mod tests {
         assert_eq!(h.y0, 256);
         assert_eq!(h.uw, 32);
         assert_eq!(h.uh, 16);
-        assert_eq!(h.union_bytes, 32 * 16 * 6);
+        assert_eq!(h.union_bytes, 32 * 16 * 3);
         assert_eq!(back, entries);
 
         // Version mismatch
@@ -379,6 +381,10 @@ mod tests {
         // UnionOffset oracle from BakeCache.SelfCheck
         assert_eq!(union_offset(0, 8, 4, 32, 16), 160);
         assert_eq!(union_offset(1, 8, 4, 32, 16), 512 + 160);
-        assert_eq!(union_offset(2, 8, 4, 32, 16), 1024 + 544);
+        assert_eq!(union_offset(2, 8, 4, 32, 16), 1024 + 144);
+        assert_eq!(
+            union_offset(2, 4, 8, 4096, 4096),
+            2 * 4096 * 4096 + (4 * 2048 + 2) * 4
+        );
     }
 }

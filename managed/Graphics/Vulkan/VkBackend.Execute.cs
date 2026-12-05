@@ -37,9 +37,103 @@ internal sealed unsafe partial class VkBackend
     private VkCommandBuffer _cmd;
     private Slot? _slot;
 
+    [InlineArray((int)UniformSlots)]
+    private struct DynOffsets
+    {
+        private uint _first;
+    }
+
+    private struct BoundSetState
+    {
+        public VkDescriptorSet Set;
+        public VkPipelineLayout Layout;
+        public int DynCount;
+        public DynOffsets Dyn;
+    }
+
+    private BoundSetState _boundGfxSet, _boundCmpSet;
+    private VkPipeline _boundGfxPipe, _boundCmpPipe;
+    private DepthState _depthState;
+    private bool _depthValid;
+    private RasterState _rasterState;
+    private bool _rasterValid, _rasterFrontCw;
+    private BlendSet _blendState;
+    private int _blendN;
+    private bool _blendValid;
+    private Rect _viewportState;
+    private int _viewportFlipH;
+    private float _viewportDepthMin, _viewportDepthMax;
+    private bool _viewportValid;
+    private VkBuffer _boundVbuf, _boundIbuf;
+    private ulong _boundVoff, _boundIoff;
+    private IndexType _boundItype;
+    private readonly Dictionary<ulong, (nint Ptr, bool Coherent)> _stageMaps = new();
+    private ulong _lastStageAlloc;
+    private nint _lastStagePtr;
+    private bool _lastStageCoherent;
+    private uint _coherentMask;
+    private bool _coherentReady;
+
+    /// <summary>True when a dedicated async compute queue lane is active on this device.</summary>
+    internal bool HasAsync => _async != null;
+
+    private void InvalidateBoundSets()
+    {
+        _boundGfxSet = default;
+        _boundCmpSet = default;
+        _boundGfxPipe = default;
+        _boundCmpPipe = default;
+        _depthValid = false;
+        _rasterValid = false;
+        _blendValid = false;
+        _viewportValid = false;
+        _boundVbuf = default;
+        _boundIbuf = default;
+    }
+    /// <summary>Maximum non-monotonic ranges tracked per contiguous <see cref="Op.UpdateBuffer"/> run before falling back to an ordered barrier.</summary>
+    private const int MaxUpRunRanges = 256;
+    private bool _inUpRun;
+    private long _upRunSeq, _upRunEpoch;
+    private readonly List<(uint BufId, long Start, long End)> _upRunRanges = new(64);
+
     /// <summary>Record <paramref name="list"/> into one command buffer and run it: an <see cref="CommandList.Async"/>
     /// one on the async queue, after every graphics submit before it.</summary>
     public bool Submit(CommandList list) => Submit(list, -1, false);
+
+    /// <summary>Record <paramref name="list"/> onto the command buffer already held for the present when one is open,
+    /// or hold it on its own otherwise, so the world frame, GUI and swapchain present travel in one <c>vkQueueSubmit2</c>.</summary>
+    internal bool HoldOrAppendForPresent(CommandList list)
+    {
+        if (!OnThread("HoldOrAppendForPresent")) return false;
+        if (_inWhenDone) return Fault($"list {list.Name} was held from WhenDone work, which must not submit");
+        if (_held.Slot is not Slot s) return HoldForPresent(list);
+        if (list.Async) return Fault($"list {list.Name} is for the async queue; only a graphics list rides the present");
+        _cmd = s.Cmd;
+        _slot = s;
+        _inPass = _rendering = _inUpRun = false;
+        _flipH = 0;
+        _raster = null;
+        bool openedLabel = _labels;
+        if (openedLabel) OpenLabel(list.NameUtf8);
+        BindBindless();
+        InvalidateBoundSets();
+        FlushUploads();
+        if (!Body(list))
+        {
+            _held.Slot = null;
+            Finish(s, list.Name, lane: false, ok: false, swap: -1, beside: false, committed: false);
+            foreach (WhenDoneCall c in _held.WhenDone) _whenDone.Add((-1, c));
+            _held.WhenDone.Clear();
+            CarryWhenDone(list, false, false);
+            RunWhenDone();
+            return false;
+        }
+        if (openedLabel && _labelDepth > 1) CloseLabel();
+        CommitUploads();
+        list.TakeWhenDone(_held.WhenDone);
+        _held.Name = list.Name;
+        return true;
+    }
 
     /// <summary><see cref="Submit(CommandList)"/>, and with <paramref name="swap"/> at or past 0 the present's work on
     /// that acquired swapchain image after the list: the submit signals the image's ready semaphore, which the present
@@ -89,12 +183,14 @@ internal sealed unsafe partial class VkBackend
         if (lane ? _resyncAsync : _resync) { FullBarrier(); if (lane) _resyncAsync = false; else _resync = false; }
         if (_labels) OpenLabel(list.NameUtf8);
         _slot = s;
-        _inPass = _rendering = false;
+        _inPass = _rendering = _inUpRun = false;
         _flipH = 0;
         _raster = null;
+        _passLabelDepth = 0;
+        _passLabelActive = false;
         // the timing latch is THIS list's: an async lane left on the last graphics begin's would read a clock
         // per op in an untimed frame, and bank them against it
-        if (lane) _timing = TimeFrame;
+        if (lane) { _timing = TimeFrame; _passTiming = false; }
         // the bindless upkeep, the uploads and the frame's timestamps stay on the graphics queue
         if (!lane)
         {
@@ -103,6 +199,7 @@ internal sealed unsafe partial class VkBackend
             SwapOptimised();
         }
         BindBindless();
+        InvalidateBoundSets();
         if (!lane) FlushUploads();
         return s;
     }
@@ -127,7 +224,11 @@ internal sealed unsafe partial class VkBackend
     {
         if (ok && swap >= 0) ok = RecordPresent(swap);
         Flush();
-        if (!lane) TimeEnd(s, ok);
+        if (!lane)
+        {
+            ClosePendingPassTimestamps();
+            TimeEnd(s, ok);
+        }
         if (ok && _labelDepth > 1 && !_labelLeakLogged)
         {
             _labelLeakLogged = true;
@@ -173,9 +274,13 @@ internal sealed unsafe partial class VkBackend
 
     private bool Record(CommandReader r)
     {
-        long t = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool timeOps = _timing && TimeOps;
+        if (timeOps) _opsTimed = true;
+        long t = timeOps ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        _inUpRun = false;
         while (r.Next(out Op op))
         {
+            if (op != Op.UpdateBuffer) _inUpRun = false;
             bool ok = op switch
             {
                 Op.BeginRenderPass => Begin(r.Read<RenderPassCmd>(), ref r),
@@ -206,22 +311,51 @@ internal sealed unsafe partial class VkBackend
                 Op.ClearImage => ClearImg(r.Read<ImageId>()),
                 Op.ClearDepthLayers => ClearDepthLayersImg(r.Read<ClearDepthCmd>()),
                 Op.GenerateMips => MipsImg(r.Read<ImageId>()),
-                Op.BeginLabel => Label(r.Read<LabelCmd>(), ref r),
-                Op.EndLabel => Unlabel(),
-                Op.Upscale => Upscale(r.Read<UpscaleCmd>()),
-                Op.DepthOfField => DepthOfField(r.Read<DofCmd>()),
+                Op.BeginLabel => RecordLabel(r.Read<LabelCmd>(), ref r),
+                Op.EndLabel => RecordUnlabel(),
+                Op.Upscale => RunUpscale(r.Read<UpscaleCmd>()),
+                Op.DepthOfField => RunDepthOfField(r.Read<DofCmd>()),
                 Op.CopyBuffer => CopyBuf(r.Read<CopyBufferCmd>()),
                 Op.DrawMeshTasks => DrawMesh(r.Read<DispatchCmd>()),
                 _ => Fault($"{op} is not on the Vulkan backend yet"),
             };
             if (!ok) return false;
-            if (!_timing) continue;
+            if (!timeOps) continue;
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             _opTicks[(int)op] += now - t;
             _opN[(int)op]++;
             t = now;
         }
         return true;
+    }
+
+    private bool RecordLabel(LabelCmd h, ref CommandReader r)
+    {
+        ReadOnlySpan<byte> nameZ = r.Span<byte>(h.Bytes);
+        if (_labels) OpenLabel(nameZ);
+        BeginPassTimestamp(nameZ);
+        return true;
+    }
+
+    private bool RecordUnlabel()
+    {
+        if (_labelDepth > 1) CloseLabel();
+        EndPassTimestamp();
+        return true;
+    }
+
+    private bool RunUpscale(UpscaleCmd c)
+    {
+        bool ok = Upscale(c);
+        InvalidateBoundSets();
+        return ok;
+    }
+
+    private bool RunDepthOfField(DofCmd c)
+    {
+        bool ok = DepthOfField(c);
+        InvalidateBoundSets();
+        return ok;
     }
 
     private bool Begin(RenderPassCmd h, ref CommandReader r)
@@ -341,9 +475,19 @@ internal sealed unsafe partial class VkBackend
             && at.Desc.Fmt != p.Color0)
             return Fault($"SetPipeline: a pipeline made for {p.Color0} in a pass drawing {at.Desc.Label}, which is {at.Desc.Fmt}");
         _bindPoint = p.Compute ? VkPipelineBindPoint.Compute : VkPipelineBindPoint.Graphics;
-        _vkd.vkCmdBindPipeline(_cmd, _bindPoint, p.Obj.Handle);
-        if (!p.Compute) { Depth(p.Depth); Raster(p.Raster); }
-        if (p.BlendDyn) RestateBlend(p.Blend, p.Colors);
+        ref VkPipeline boundPipe = ref (p.Compute ? ref _boundCmpPipe : ref _boundGfxPipe);
+        if (boundPipe.Handle != p.Obj.Handle)
+        {
+            _vkd.vkCmdBindPipeline(_cmd, _bindPoint, p.Obj.Handle);
+            boundPipe = p.Obj.Handle;
+        }
+        if (!p.Compute)
+        {
+            Depth(p.Depth);
+            Raster(p.Raster);
+            if (p.BlendDyn) RestateBlend(p.Blend, p.Colors);
+            else if (p.Colors > 0) _blendValid = false;
+        }
         return true;
     }
 
@@ -351,40 +495,62 @@ internal sealed unsafe partial class VkBackend
     private void RestateBlend(in BlendSet b, int n)
     {
         if (n == 0) return;
+        bool sameCount = _blendValid && _blendN == n;
+        bool diffEn = !sameCount, diffEq = !sameCount, diffMask = !sameCount;
+        if (sameCount)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                AttachmentBlend a = b[i], prev = _blendState[i];
+                if (a.Enable != prev.Enable) diffEn = true;
+                if (a.SrcRgb != prev.SrcRgb || a.DstRgb != prev.DstRgb || a.SrcA != prev.SrcA || a.DstA != prev.DstA || a.Op != prev.Op) diffEq = true;
+                if (a.Masked != prev.Masked) diffMask = true;
+            }
+            if (!(diffEn || diffEq || diffMask)) return;
+        }
         VkBool32* on = stackalloc VkBool32[RenderPassDesc.MaxColors];
         VkColorBlendEquationEXT* eq = stackalloc VkColorBlendEquationEXT[RenderPassDesc.MaxColors];
         VkColorComponentFlags* mask = stackalloc VkColorComponentFlags[RenderPassDesc.MaxColors];
         for (int i = 0; i < n; i++)
         {
             AttachmentBlend a = b[i];
-            on[i] = a.Enable;
-            eq[i] = new VkColorBlendEquationEXT
-            {
-                srcColorBlendFactor = Factor(a.SrcRgb), dstColorBlendFactor = Factor(a.DstRgb), colorBlendOp = Equation(a.Op),
-                srcAlphaBlendFactor = Factor(a.SrcA), dstAlphaBlendFactor = Factor(a.DstA), alphaBlendOp = Equation(a.Op),
-            };
-            mask[i] = Mask(a);
+            if (diffEn) on[i] = a.Enable;
+            if (diffEq)
+                eq[i] = new VkColorBlendEquationEXT
+                {
+                    srcColorBlendFactor = Factor(a.SrcRgb), dstColorBlendFactor = Factor(a.DstRgb), colorBlendOp = Equation(a.Op),
+                    srcAlphaBlendFactor = Factor(a.SrcA), dstAlphaBlendFactor = Factor(a.DstA), alphaBlendOp = Equation(a.Op),
+                };
+            if (diffMask) mask[i] = Mask(a);
         }
-        _vkd.vkCmdSetColorBlendEnableEXT(_cmd, 0, (uint)n, on);
-        _vkd.vkCmdSetColorBlendEquationEXT(_cmd, 0, (uint)n, eq);
-        _vkd.vkCmdSetColorWriteMaskEXT(_cmd, 0, (uint)n, mask);
+        if (diffEn) _vkd.vkCmdSetColorBlendEnableEXT(_cmd, 0, (uint)n, on);
+        if (diffEq) _vkd.vkCmdSetColorBlendEquationEXT(_cmd, 0, (uint)n, eq);
+        if (diffMask) _vkd.vkCmdSetColorWriteMaskEXT(_cmd, 0, (uint)n, mask);
+        _blendState = b;
+        _blendN = n;
+        _blendValid = true;
     }
 
     private bool Depth(DepthState d)
     {
-        _vkd.vkCmdSetDepthTestEnable(_cmd, d.Test);
-        _vkd.vkCmdSetDepthWriteEnable(_cmd, d.Write);
-        _vkd.vkCmdSetDepthCompareOp(_cmd, Compare(d.Compare));
+        if (!_depthValid || _depthState.Test != d.Test) _vkd.vkCmdSetDepthTestEnable(_cmd, d.Test);
+        if (!_depthValid || _depthState.Write != d.Write) _vkd.vkCmdSetDepthWriteEnable(_cmd, d.Write);
+        if (!_depthValid || _depthState.Compare != d.Compare) _vkd.vkCmdSetDepthCompareOp(_cmd, Compare(d.Compare));
+        _depthState = d;
+        _depthValid = true;
         return true;
     }
 
     private bool Raster(RasterState r)
     {
         _raster = r;
-        _vkd.vkCmdSetCullMode(_cmd, Cull(r.Cull));
-        // a flipped viewport mirrors every triangle, so the front face swaps with it
-        _vkd.vkCmdSetFrontFace(_cmd, Winding(r.FrontCw ^ (_flipH != 0)));
-        _vkd.vkCmdSetDepthBiasEnable(_cmd, r.DepthBias);
+        bool frontCw = r.FrontCw ^ (_flipH != 0);
+        if (!_rasterValid || _rasterState.Cull != r.Cull) _vkd.vkCmdSetCullMode(_cmd, Cull(r.Cull));
+        if (!_rasterValid || _rasterFrontCw != frontCw) _vkd.vkCmdSetFrontFace(_cmd, Winding(frontCw));
+        if (!_rasterValid || _rasterState.DepthBias != r.DepthBias) _vkd.vkCmdSetDepthBiasEnable(_cmd, r.DepthBias);
+        _rasterState = r;
+        _rasterFrontCw = frontCw;
+        _rasterValid = true;
         return true;
     }
 
@@ -401,7 +567,12 @@ internal sealed unsafe partial class VkBackend
         Use(b, VkPipelineStageFlags2.VertexAttributeInput, VkAccessFlags2.VertexAttributeRead);
         VkBuffer vb = b.Buffer;
         ulong off = (ulong)c.Offset;
-        _vkd.vkCmdBindVertexBuffers(_cmd, 0, 1, &vb, &off);
+        if (_boundVbuf.Handle != vb.Handle || _boundVoff != off)
+        {
+            _vkd.vkCmdBindVertexBuffers(_cmd, 0, 1, &vb, &off);
+            _boundVbuf = vb;
+            _boundVoff = off;
+        }
         return true;
     }
 
@@ -477,11 +648,19 @@ internal sealed unsafe partial class VkBackend
     private bool Viewport(Rect v)
     {
         _viewport = v;
+        if (_viewportValid && _viewportState == v && _viewportFlipH == _flipH
+            && _viewportDepthMin == _depthMin && _viewportDepthMax == _depthMax)
+            return true;
         // same numbers as GL's: both put framebuffer row 0 at y 0 and NDC -1 on it, so an imported image
         // reads back the same way up in either API; a screen image puts row 0 at the top, so NDC -1 goes to its bottom
         var vp = _flipH == 0 ? new VkViewport { x = v.X, y = v.Y, width = v.W, height = v.H, minDepth = _depthMin, maxDepth = _depthMax }
                              : new VkViewport { x = v.X, y = _flipH - v.Y, width = v.W, height = -v.H, minDepth = _depthMin, maxDepth = _depthMax };
         _vkd.vkCmdSetViewport(_cmd, 0, 1, &vp);
+        _viewportState = v;
+        _viewportFlipH = _flipH;
+        _viewportDepthMin = _depthMin;
+        _viewportDepthMax = _depthMax;
+        _viewportValid = true;
         return true;
     }
 
@@ -506,18 +685,16 @@ internal sealed unsafe partial class VkBackend
         int n = ubo.Length + ssbo.Length + tex.Length + img.Length;
         if (ubo.Length > UniformSlots || ssbo.Length > StorageSlots || tex.Length > SampledSlots || img.Length > ImageSlots)
             return Fault($"bind set {h.Set}: more bindings than the set has slots");
-        VkWriteDescriptorSet* w = stackalloc VkWriteDescriptorSet[Math.Max(n, 1)];
-        Span<VkDescriptorBufferInfo> bi = stackalloc VkDescriptorBufferInfo[Math.Max(ubo.Length + ssbo.Length, 1)];
-        Span<VkDescriptorImageInfo> ii = stackalloc VkDescriptorImageInfo[Math.Max(tex.Length + img.Length, 1)];
         Span<BindingKey> key = stackalloc BindingKey[Math.Max(n, 1)];
         Span<uint> dyn = stackalloc uint[(int)_dynUbos];
-        int k = 0, b = 0, t = 0;
+        dyn.Clear();
+        int k = 0;
         _setDraws = _inPass || _bindPoint == VkPipelineBindPoint.Graphics;
         if (!_setDraws) _cBufN = _cImgN = 0;
-        foreach (BufferBinding u in ubo) if (!Buf(u, VulkanToolchain.UniformBase, VkDescriptorType.UniformBuffer, w, bi, key, dyn, ref k, ref b)) return false;
-        foreach (BufferBinding u in ssbo) if (!Buf(u, VulkanToolchain.StorageBase, VkDescriptorType.StorageBuffer, w, bi, key, dyn, ref k, ref b)) return false;
-        foreach (ImageBinding s in tex) if (!Img(s, VulkanToolchain.SampledBase, VkDescriptorType.CombinedImageSampler, w, ii, key, ref k, ref t)) return false;
-        foreach (ImageBinding s in img) if (!Img(s, VulkanToolchain.ImageBase, VkDescriptorType.StorageImage, w, ii, key, ref k, ref t)) return false;
+        foreach (BufferBinding u in ubo) if (!Buf(u, VulkanToolchain.UniformBase, VkDescriptorType.UniformBuffer, key, dyn, ref k)) return false;
+        foreach (BufferBinding u in ssbo) if (!Buf(u, VulkanToolchain.StorageBase, VkDescriptorType.StorageBuffer, key, dyn, ref k)) return false;
+        foreach (ImageBinding s in tex) if (!Img(s, VulkanToolchain.SampledBase, VkDescriptorType.CombinedImageSampler, key, ref k)) return false;
+        foreach (ImageBinding s in img) if (!Img(s, VulkanToolchain.ImageBase, VkDescriptorType.StorageImage, key, ref k)) return false;
 
         ReadOnlySpan<BindingKey> written = key[..k];
         VkDescriptorSet set;
@@ -525,26 +702,78 @@ internal sealed unsafe partial class VkBackend
         byte hit;
         fixed (BindingKey* kp = written) hit = cxrs_vk_set_pool_cache_try_get(_setsPool, kp, (nuint)k, &held);
         if (hit != 0) set = new VkDescriptorSet(held);
-        else
+        else if (!AllocateAndWriteSet(written, ubo.Length + ssbo.Length, tex.Length + img.Length, out set)) return false;
+
+        VkPipelineBindPoint bp = _inPass ? VkPipelineBindPoint.Graphics : _bindPoint;
+        ref BoundSetState bound = ref (bp == VkPipelineBindPoint.Graphics ? ref _boundGfxSet : ref _boundCmpSet);
+        int dynCount = (int)_dynUbos;
+        bool same = (uint)dynCount <= UniformSlots
+                    && !bound.Set.IsNull
+                    && bound.Set.Handle == set.Handle
+                    && bound.Layout.Handle == _pipeLayout.Handle
+                    && bound.DynCount == dynCount;
+        if (same)
         {
-            if (cxrs_vk_set_pool_left(_setsPool) == 0 && !RetireSets()) return false;
-            VkDescriptorSetLayout layout = _setLayout;
-            var ai = new VkDescriptorSetAllocateInfo { descriptorPool = new VkDescriptorPool(cxrs_vk_set_pool_current(_setsPool)), descriptorSetCount = 1, pSetLayouts = &layout };
-            if (_vkd.vkAllocateDescriptorSets(&ai, &set) != VkResult.Success) return Fault($"the descriptor pool refused a set with {cxrs_vk_set_pool_left(_setsPool)} of {SetsPerPool} left");
-            cxrs_vk_set_pool_consume(_setsPool);
-            for (int i = 0; i < k; i++) w[i].dstSet = set;
-            _vkd.vkUpdateDescriptorSets((uint)k, w, 0, null);
-            fixed (BindingKey* kp = written) cxrs_vk_set_pool_cache_add(_setsPool, kp, (nuint)k, set.Handle);
-            _setMadeN++;
+            for (int i = 0; i < dynCount; i++)
+            {
+                if (bound.Dyn[i] != dyn[i]) { same = false; break; }
+            }
         }
-        // ponytail: every bind set lands on set 0, the one GLSL without a set qualifier reads
-        fixed (uint* d = dyn) _vkd.vkCmdBindDescriptorSets(_cmd, _inPass ? VkPipelineBindPoint.Graphics : _bindPoint, _pipeLayout, 0, 1, &set, _dynUbos, d);
+        if (!same)
+        {
+            // ponytail: every bind set lands on set 0, the one GLSL without a set qualifier reads
+            fixed (uint* d = dyn) _vkd.vkCmdBindDescriptorSets(_cmd, bp, _pipeLayout, 0, 1, &set, _dynUbos, d);
+            if ((uint)dynCount <= UniformSlots)
+            {
+                bound.Set = set;
+                bound.Layout = _pipeLayout;
+                bound.DynCount = dynCount;
+                for (int i = 0; i < dynCount; i++) bound.Dyn[i] = dyn[i];
+            }
+            else bound = default;
+        }
         _setN++;
         return true;
     }
 
-    private bool Buf(BufferBinding u, uint at, VkDescriptorType type, VkWriteDescriptorSet* w, Span<VkDescriptorBufferInfo> bi,
-                     Span<BindingKey> key, Span<uint> dyn, ref int k, ref int b)
+    private bool AllocateAndWriteSet(ReadOnlySpan<BindingKey> written, int bufCount, int imgCount, out VkDescriptorSet set)
+    {
+        set = default;
+        if (cxrs_vk_set_pool_left(_setsPool) == 0 && !RetireSets()) return false;
+        VkDescriptorSetLayout layout = _setLayout;
+        var ai = new VkDescriptorSetAllocateInfo { descriptorPool = new VkDescriptorPool(cxrs_vk_set_pool_current(_setsPool)), descriptorSetCount = 1, pSetLayouts = &layout };
+        VkDescriptorSet allocated;
+        if (_vkd.vkAllocateDescriptorSets(&ai, &allocated) != VkResult.Success)
+            return Fault($"the descriptor pool refused a set with {cxrs_vk_set_pool_left(_setsPool)} of {SetsPerPool} left");
+        cxrs_vk_set_pool_consume(_setsPool);
+        set = allocated;
+
+        int k = written.Length;
+        VkWriteDescriptorSet* w = stackalloc VkWriteDescriptorSet[Math.Max(k, 1)];
+        Span<VkDescriptorBufferInfo> bi = stackalloc VkDescriptorBufferInfo[Math.Max(bufCount, 1)];
+        Span<VkDescriptorImageInfo> ii = stackalloc VkDescriptorImageInfo[Math.Max(imgCount, 1)];
+        int b = 0, t = 0;
+        for (int i = 0; i < k; i++)
+        {
+            BindingKey entry = written[i];
+            if (entry.Type is VkDescriptorType.UniformBuffer or VkDescriptorType.UniformBufferDynamic or VkDescriptorType.StorageBuffer)
+            {
+                bi[b] = new VkDescriptorBufferInfo { buffer = new VkBuffer(entry.Object), offset = entry.Offset, range = entry.Range };
+                w[i] = new VkWriteDescriptorSet { dstSet = allocated, dstBinding = entry.Binding, descriptorCount = 1, descriptorType = entry.Type, pBufferInfo = (VkDescriptorBufferInfo*)Unsafe.AsPointer(ref bi[b++]) };
+            }
+            else
+            {
+                ii[t] = new VkDescriptorImageInfo { sampler = new VkSampler(entry.Sampler), imageView = new VkImageView(entry.Object), imageLayout = entry.Layout };
+                w[i] = new VkWriteDescriptorSet { dstSet = allocated, dstBinding = entry.Binding, descriptorCount = 1, descriptorType = entry.Type, pImageInfo = (VkDescriptorImageInfo*)Unsafe.AsPointer(ref ii[t++]) };
+            }
+        }
+        _vkd.vkUpdateDescriptorSets((uint)k, w, 0, null);
+        fixed (BindingKey* kp = written) cxrs_vk_set_pool_cache_add(_setsPool, kp, (nuint)k, allocated.Handle);
+        _setMadeN++;
+        return true;
+    }
+
+    private bool Buf(BufferBinding u, uint at, VkDescriptorType type, Span<BindingKey> key, Span<uint> dyn, ref int k)
     {
         if (!_buffers.TryGet(u.Buffer.Value, out VkBuf? buf)) return Fault($"bind set: {StaleBuffer(u.Buffer.Value)} on slot {u.Slot}");
         VkAccessFlags2 access = type == VkDescriptorType.StorageBuffer ? StorageAccess : VkAccessFlags2.UniformRead;
@@ -562,9 +791,7 @@ internal sealed unsafe partial class VkBackend
                 offset = 0;
             }
         }
-        bi[b] = new VkDescriptorBufferInfo { buffer = buf.Buffer, offset = offset, range = range };
-        key[k] = new BindingKey(at + u.Slot, type, default, buf.Buffer.Handle, 0, offset, range);
-        w[k++] = new VkWriteDescriptorSet { dstBinding = at + u.Slot, descriptorCount = 1, descriptorType = type, pBufferInfo = (VkDescriptorBufferInfo*)Unsafe.AsPointer(ref bi[b++]) };
+        key[k++] = new BindingKey(at + u.Slot, type, default, buf.Buffer.Handle, 0, offset, range);
         return true;
     }
 
@@ -586,8 +813,7 @@ internal sealed unsafe partial class VkBackend
         return true;
     }
 
-    private bool Img(ImageBinding s, uint at, VkDescriptorType type, VkWriteDescriptorSet* w, Span<VkDescriptorImageInfo> ii,
-                     Span<BindingKey> key, ref int k, ref int t)
+    private bool Img(ImageBinding s, uint at, VkDescriptorType type, Span<BindingKey> key, ref int k)
     {
         if (!_images.TryGet(s.Image.Value, out VkImg img)) return Fault($"bind set: {StaleImage(s.Image)} on slot {s.Slot}");
         bool storage = type == VkDescriptorType.StorageImage;
@@ -603,9 +829,7 @@ internal sealed unsafe partial class VkBackend
         VkImageView view = ViewOf(img, storage ? s.Mip : -1);
         if (view.IsNull)
             return Fault($"bind set: slot {s.Slot}'s image {img.Desc.Label} has no view -- its alias group dropped it (logged above)");
-        ii[t] = new VkDescriptorImageInfo { sampler = storage ? default : sampler, imageView = view, imageLayout = want };
-        key[k] = new BindingKey(at + s.Slot, type, want, ii[t].imageView.Handle, ii[t].sampler.Handle, 0, 0);
-        w[k++] = new VkWriteDescriptorSet { dstBinding = at + s.Slot, descriptorCount = 1, descriptorType = type, pImageInfo = (VkDescriptorImageInfo*)Unsafe.AsPointer(ref ii[t++]) };
+        key[k++] = new BindingKey(at + s.Slot, type, want, view.Handle, storage ? 0 : sampler.Handle, 0, 0);
         return true;
     }
 
@@ -637,7 +861,14 @@ internal sealed unsafe partial class VkBackend
     {
         if (!_buffers.TryGet(c.Buffer.Value, out VkBuf? b)) return Fault("BindIndexBuffer: stale buffer");
         Use(b, VkPipelineStageFlags2.IndexInput, VkAccessFlags2.IndexRead);
-        _vkd.vkCmdBindIndexBuffer(_cmd, b.Buffer, (ulong)c.Offset, c.Type == IndexType.U16 ? VkIndexType.Uint16 : VkIndexType.Uint32);
+        ulong off = (ulong)c.Offset;
+        if (_boundIbuf.Handle != b.Buffer.Handle || _boundIoff != off || _boundItype != c.Type)
+        {
+            _vkd.vkCmdBindIndexBuffer(_cmd, b.Buffer, off, c.Type == IndexType.U16 ? VkIndexType.Uint16 : VkIndexType.Uint32);
+            _boundIbuf = b.Buffer;
+            _boundIoff = off;
+            _boundItype = c.Type;
+        }
         return true;
     }
 
@@ -669,6 +900,13 @@ internal sealed unsafe partial class VkBackend
         return true;
     }
 
+    /// <summary>True when <c>[aStart, aEnd)</c> overlaps <c>[bStart, bStart + bBytes)</c> without adding offsets (CX0010).</summary>
+    private static bool Overlaps(long aStart, long aEnd, long bStart, long bBytes)
+    {
+        if (bBytes <= 0 || aEnd <= bStart) return false;
+        return bStart >= aStart || bBytes > aStart - bStart;
+    }
+
     private bool Update(UpdateBufferCmd c, ref CommandReader r)
     {
         ReadOnlySpan<byte> bytes = r.Span<byte>(c.Bytes);
@@ -676,8 +914,49 @@ internal sealed unsafe partial class VkBackend
         if (!_buffers.TryGet(c.Buffer.Value, out VkBuf b)) return Fault("UpdateBuffer: stale buffer");
         if (!Bounds.InWords(c.Offset, c.Bytes, b.Desc.Bytes))
             return Fault($"UpdateBuffer of {c.Bytes} bytes at {c.Offset} into {b.Desc.Label}'s {b.Desc.Bytes}, in whole words");
-        Use(b, VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferWrite);
-        Flush();
+        long ep = cxrs_vk_barriers_epoch(_barriers);
+        if (!_inUpRun || ep != _upRunEpoch)
+        {
+            _inUpRun = true;
+            _upRunSeq++;
+            _upRunRanges.Clear();
+            _upRunEpoch = ep;
+        }
+        bool disjoint = false;
+        if (b.UpRunId == _upRunSeq)
+        {
+            if (c.Offset >= b.UpRunMaxEnd) disjoint = true;
+            else if (_upRunRanges.Count < MaxUpRunRanges)
+            {
+                bool hit = false;
+                for (int i = 0; i < _upRunRanges.Count; i++)
+                {
+                    (uint bufId, long start, long end) = _upRunRanges[i];
+                    if (bufId == c.Buffer.Value && Overlaps(start, end, c.Offset, c.Bytes)) { hit = true; break; }
+                }
+                if (!hit) disjoint = true;
+            }
+        }
+        if (disjoint)
+        {
+            b.UpRunMaxEnd = Math.Max(b.UpRunMaxEnd, c.Offset + c.Bytes);
+            if (_upRunRanges.Count < MaxUpRunRanges) _upRunRanges.Add((c.Buffer.Value, c.Offset, c.Offset + c.Bytes));
+        }
+        else
+        {
+            Use(b, VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferWrite);
+            Flush();
+            long ep2 = cxrs_vk_barriers_epoch(_barriers);
+            if (ep2 != _upRunEpoch)
+            {
+                _upRunSeq++;
+                _upRunRanges.Clear();
+                _upRunEpoch = ep2;
+            }
+            b.UpRunId = _upRunSeq;
+            b.UpRunMaxEnd = c.Offset + c.Bytes;
+            if (_upRunRanges.Count < MaxUpRunRanges) _upRunRanges.Add((c.Buffer.Value, c.Offset, c.Offset + c.Bytes));
+        }
         if (c.Bytes <= MaxInlineUpdate)
         {
             fixed (byte* p = bytes) _vkd.vkCmdUpdateBuffer(_cmd, b.Buffer, (ulong)c.Offset, (ulong)c.Bytes, p);
@@ -707,25 +986,75 @@ internal sealed unsafe partial class VkBackend
             {
                 VkBuffer ob = s.Stage;
                 VmaAllocation oa = s.StageAlloc;
+                ulong oh = (ulong)oa.Handle;
+                _stageMaps.Remove(oh);
+                if (_lastStageAlloc == oh) _lastStageAlloc = 0;
                 Later(() => Vma.vmaDestroyBuffer(_vma, ob, oa));
             }
             ulong size = Math.Max(MinStage, (s.StageUsed + len) * 2);
-            if (!HostBuffer(size, VkBufferUsageFlags.TransferSrc | VkBufferUsageFlags.IndirectBuffer, VmaAllocationCreateFlags.HostAccessSequentialWrite, out s.Stage, out s.StageAlloc))
+            if (!HostBuffer(size, VkBufferUsageFlags.TransferSrc | VkBufferUsageFlags.IndirectBuffer,
+                            VmaAllocationCreateFlags.HostAccessSequentialWrite | VmaAllocationCreateFlags.Mapped,
+                            out s.Stage, out s.StageAlloc, out nint newPtr, out bool newCoherent))
             {
                 s.StageBytes = s.StageUsed = 0;
                 return Fault($"staging: VMA refused {size} bytes");
             }
+            ulong nh = (ulong)s.StageAlloc.Handle;
+            _stageMaps[nh] = (newPtr, newCoherent);
+            _lastStageAlloc = nh;
+            _lastStagePtr = newPtr;
+            _lastStageCoherent = newCoherent;
             s.StageBytes = size;
             s.StageUsed = 0;
             _log.Info($"VkBackend: staging grew to {size} bytes -- one allocation per slot, at the frame's high water");
         }
+        ulong ah = (ulong)s.StageAlloc.Handle;
+        nint mapped;
+        bool coherent;
+        if (_lastStageAlloc == ah)
+        {
+            mapped = _lastStagePtr;
+            coherent = _lastStageCoherent;
+        }
+        else
+        {
+            if (!_stageMaps.TryGetValue(ah, out (nint Ptr, bool Coherent) entry))
+            {
+                VmaAllocationInfo info;
+                Vma.vmaGetAllocationInfo(_vma, s.StageAlloc, &info);
+                entry = ((nint)info.pMappedData, IsHostCoherent(info.memoryType));
+                _stageMaps[ah] = entry;
+            }
+            _lastStageAlloc = ah;
+            _lastStagePtr = mapped = entry.Ptr;
+            _lastStageCoherent = coherent = entry.Coherent;
+        }
         at = s.StageUsed;
         fixed (byte* p = bytes)
-            if (Vma.vmaCopyMemoryToAllocation(_vma, p, s.StageAlloc, at, len) != VkResult.Success)
+        {
+            if (mapped != 0 && coherent)
+                Buffer.MemoryCopy(p, (void*)((nuint)mapped + (nuint)at), len, len);
+            else if (Vma.vmaCopyMemoryToAllocation(_vma, p, s.StageAlloc, at, len) != VkResult.Success)
                 return Fault("staging: the copy into the mapped allocation was refused");
+        }
         _stagedBytes += (long)len;
         s.StageUsed = (at + len + StageAlign - 1) & ~(StageAlign - 1);
         return true;
+    }
+
+    private bool IsHostCoherent(uint memoryType)
+    {
+        if (!_coherentReady)
+        {
+            VkPhysicalDeviceMemoryProperties mp;
+            _vki.vkGetPhysicalDeviceMemoryProperties(_phys, &mp);
+            uint m = 0;
+            for (int i = 0; i < mp.memoryTypeCount && i < 32; i++)
+                if ((mp.memoryTypes[i].propertyFlags & VkMemoryPropertyFlags.HostCoherent) != 0) m |= 1u << i;
+            _coherentMask = m;
+            _coherentReady = true;
+        }
+        return memoryType < 32 && (_coherentMask & (1u << (int)memoryType)) != 0;
     }
 
     /// <summary>A host-visible buffer VMA maps for each copy; false when VMA refuses it.</summary>
@@ -738,6 +1067,24 @@ internal sealed unsafe partial class VkBackend
         bool ok = Vma.vmaCreateBuffer(_vma, &bci, &aci, &nb, &na, null) == VkResult.Success;
         b = ok ? nb : default;
         a = ok ? na : default;
+        return ok;
+    }
+
+    /// <summary>As <see cref="HostBuffer(ulong, VkBufferUsageFlags, VmaAllocationCreateFlags, out VkBuffer, out VmaAllocation)"/>,
+    /// also returning the persistent mapped pointer and host-coherence flag from creation.</summary>
+    private bool HostBuffer(ulong size, VkBufferUsageFlags use, VmaAllocationCreateFlags access,
+                            out VkBuffer b, out VmaAllocation a, out nint mapped, out bool coherent)
+    {
+        var bci = new VkBufferCreateInfo { size = size, usage = use, sharingMode = VkSharingMode.Exclusive };
+        var aci = new VmaAllocationCreateInfo { usage = VmaMemoryUsage.Auto, flags = access };
+        VkBuffer nb;
+        VmaAllocation na;
+        VmaAllocationInfo info;
+        bool ok = Vma.vmaCreateBuffer(_vma, &bci, &aci, &nb, &na, &info) == VkResult.Success;
+        b = ok ? nb : default;
+        a = ok ? na : default;
+        mapped = ok ? (nint)info.pMappedData : 0;
+        coherent = ok && IsHostCoherent(info.memoryType);
         return ok;
     }
 
@@ -762,7 +1109,7 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("ReadBack")) return false;
         if (!_buffers.TryGet(b.Value, out VkBuf src) || dst.Length > src.Desc.Bytes) return Fault("ReadBack: stale or short buffer");
-        if (!HostBuffer((ulong)Math.Max(dst.Length, 4), VkBufferUsageFlags.TransferDst, VmaAllocationCreateFlags.HostAccessRandom, out VkBuffer hb, out VmaAllocation ha))
+        if (!HostBuffer((ulong)Math.Max(dst.Length, 4), VkBufferUsageFlags.TransferDst, VmaAllocationCreateFlags.HostAccessRandom | VmaAllocationCreateFlags.Mapped, out VkBuffer hb, out VmaAllocation ha))
             return Fault($"ReadBack: VMA refused {dst.Length} bytes");
         var ai = new VkCommandBufferAllocateInfo { commandPool = _cmdPool, level = VkCommandBufferLevel.Primary, commandBufferCount = 1 };
         VkCommandBuffer cb;

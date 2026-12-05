@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
 using CX.Framework;
 using CX.Rhi;
 using Vortice.Vulkan;
@@ -10,16 +12,29 @@ internal sealed unsafe partial class VkBackend
 {
     /// <summary>Two timestamps per recording slot around its command buffer, read once the slot's submit has finished,
     /// so the read never waits; null when the queue cannot time. Nanoseconds a tick.</summary>
-    private VkQueryPool _timePool;
+    private VkQueryPool _timePool, _passPool;
     private double _tickNs;
     private double _gpuMsSum;
-    private bool _timing;
+    private bool _timing, _passTiming;
+
+    /// <summary>Maximum top-level pass timestamp pairs recorded per graphics submit slot.</summary>
+    private const int MaxPassPairs = 64, PassQueriesPerSlot = MaxPassPairs * 2;
+    private int _passSlot, _passLabelDepth;
+    private bool _passLabelActive;
+    private readonly PassSlot[] _passSlots = MakePassSlots();
+    private readonly Dictionary<ulong, PassLabelNode> _passLabelsByHash = [];
+    private readonly Dictionary<string, double> _passMsByLabel = [];
+    private readonly List<PassCost> _passTop = [];
 
     /// <summary>Time every graphics submit while set: the frame's own, so a copy or a check submitted outside it is never
     /// banked. Async submits are not timed; what they hide behind the graphics queue is off the frame's GPU time.</summary>
     internal bool TimeFrame;
+    /// <summary>Read a CPU timestamp per recorded command while <see cref="TimeFrame"/> is set (gated off by default).</summary>
+    internal bool TimeOps;
     /// <summary>Timed frames since the last take, which the banked submit times are averaged over.</summary>
-    private int _gpuFrames;
+    private int _gpuFrames, _opFrames;
+    /// <summary>At least one timed recording read per-op timestamps in the current frame.</summary>
+    private bool _opsTimed;
     /// <summary>Stopwatch ticks the CPU spent blocked on the timeline, and on the swapchain acquire, since the last take.</summary>
     private long _waitTicks, _acquireTicks;
 
@@ -48,6 +63,16 @@ internal sealed unsafe partial class VkBackend
         if (_vkd.vkCreateQueryPool(&ci, null, &pool) != VkResult.Success) return;
         _timePool = pool;
         _tickNs = props.limits.timestampPeriod;
+        var pci = new VkQueryPoolCreateInfo { queryType = VkQueryType.Timestamp, queryCount = MaxSlots * PassQueriesPerSlot };
+        VkQueryPool passPool;
+        if (_vkd.vkCreateQueryPool(&pci, null, &passPool) == VkResult.Success) _passPool = passPool;
+    }
+
+    /// <summary>Destroy timestamp query pools when tearing down the device.</summary>
+    internal void DisposeTiming()
+    {
+        if (_timePool.IsNotNull) { _vkd.vkDestroyQueryPool(_timePool); _timePool = default; }
+        if (_passPool.IsNotNull) { _vkd.vkDestroyQueryPool(_passPool); _passPool = default; }
     }
 
     /// <summary>At slot <paramref name="s"/>'s begin, its last submit finished: bank the pair it wrote, then open a new one.</summary>
@@ -56,25 +81,124 @@ internal sealed unsafe partial class VkBackend
         // the latch says "this recording is timed", which the per-op table reads; a device that cannot write
         // timestamps still times the CPU side, so it is set before the pool is consulted
         _timing = TimeFrame;
-        if (_timePool.IsNull) return;
+        _passTiming = false;
+        PassSlot ps = _passSlots[s.Index];
+        if (_timePool.IsNull) { ps.Count = 0; return; }
         uint slot = (uint)s.Index;
         if (s.Timed)
         {
             ulong* t = stackalloc ulong[2];
             if (_vkd.vkGetQueryPoolResults(_timePool, slot * 2, 2, 16, t, 8, VkQueryResultFlags.Bit64) == VkResult.Success && t[1] >= t[0])
                 _gpuMsSum += (t[1] - t[0]) * _tickNs / 1e6;
+            int pairs = ps.Count;
+            if (pairs > 0 && !_passPool.IsNull)
+            {
+                PassTimestampPair* pt = stackalloc PassTimestampPair[pairs];
+                if (_vkd.vkGetQueryPoolResults(_passPool, (uint)(s.Index * PassQueriesPerSlot), (uint)(pairs * 2),
+                                               (nuint)(pairs * sizeof(PassTimestampPair)), pt, 8, VkQueryResultFlags.Bit64) == VkResult.Success)
+                {
+                    double msPerTick = _tickNs / 1e6;
+                    for (int i = 0; i < pairs; i++)
+                    {
+                        if (pt[i].End < pt[i].Begin) continue;
+                        string label = ps.Names[i];
+                        _passMsByLabel.TryGetValue(label, out double cur);
+                        _passMsByLabel[label] = cur + (pt[i].End - pt[i].Begin) * msPerTick;
+                    }
+                }
+            }
             s.Timed = false;
         }
+        ps.Count = 0;
         if (!_timing) return;
         _vkd.vkCmdResetQueryPool(_cmd, _timePool, slot * 2, 2);
         _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.TopOfPipe, _timePool, slot * 2);
+        if (!_passPool.IsNull)
+        {
+            _vkd.vkCmdResetQueryPool(_cmd, _passPool, (uint)(s.Index * PassQueriesPerSlot), PassQueriesPerSlot);
+            _passSlot = s.Index;
+            _passTiming = true;
+        }
     }
 
     private void TimeEnd(Slot s, bool ok)
     {
+        if (!ok) _passSlots[s.Index].Count = 0;
+        _passTiming = false;
         if (_timePool.IsNull || !_timing) return;
         _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _timePool, (uint)s.Index * 2 + 1);
         s.Timed = ok;
+    }
+
+    private void BeginPassTimestamp(ReadOnlySpan<byte> nameZ)
+    {
+        if (_passLabelDepth == 0 && _passTiming)
+        {
+            PassSlot ps = _passSlots[_passSlot];
+            if (ps.Count < MaxPassPairs)
+            {
+                uint q = (uint)(_passSlot * PassQueriesPerSlot + ps.Count * 2);
+                _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.TopOfPipe, _passPool, q);
+                ps.Names[ps.Count] = InternPassLabel(nameZ);
+                _passLabelActive = true;
+            }
+        }
+        _passLabelDepth++;
+    }
+
+    private void EndPassTimestamp()
+    {
+        if (_passLabelDepth == 0) return;
+        _passLabelDepth--;
+        if (_passLabelDepth == 0 && _passLabelActive)
+        {
+            PassSlot ps = _passSlots[_passSlot];
+            uint q = (uint)(_passSlot * PassQueriesPerSlot + ps.Count * 2 + 1);
+            _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, q);
+            ps.Count++;
+            _passLabelActive = false;
+        }
+    }
+
+    private void ClosePendingPassTimestamps()
+    {
+        if (_passLabelActive)
+        {
+            PassSlot ps = _passSlots[_passSlot];
+            uint q = (uint)(_passSlot * PassQueriesPerSlot + ps.Count * 2 + 1);
+            _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, q);
+            ps.Count++;
+            _passLabelActive = false;
+        }
+        _passLabelDepth = 0;
+    }
+
+    private static PassSlot[] MakePassSlots()
+    {
+        var arr = new PassSlot[MaxSlots];
+        for (int i = 0; i < arr.Length; i++) arr[i] = new PassSlot();
+        return arr;
+    }
+
+    private string InternPassLabel(ReadOnlySpan<byte> nameZ)
+    {
+        while (nameZ.Length > 0 && nameZ[^1] == 0) nameZ = nameZ[..^1];
+        if (nameZ.Length == 0) return "unnamed";
+        ulong h = 14695981039346656037UL;
+        for (int i = 0; i < nameZ.Length; i++)
+        {
+            h ^= nameZ[i];
+            h *= 1099511628211UL;
+        }
+        _passLabelsByHash.TryGetValue(h, out PassLabelNode? head);
+        for (PassLabelNode? n = head; n != null; n = n.Next)
+        {
+            if (nameZ.SequenceEqual(n.Utf8)) return n.Text;
+        }
+        byte[] copy = nameZ.ToArray();
+        string text = Encoding.UTF8.GetString(copy);
+        _passLabelsByHash[h] = new PassLabelNode(copy, text, head);
+        return text;
     }
 
     /// <summary>Milliseconds blocked on the timeline and on the swapchain acquire since the last take.</summary>
@@ -100,6 +224,7 @@ internal sealed unsafe partial class VkBackend
     internal void FrameTimed()
     {
         _gpuFrames++;
+        if (_opsTimed) { _opFrames++; _opsTimed = false; }
         TimeFrame = false;
         long bytes = _inlineBytes + _stagedBytes;
         _peakBytes = Math.Max(_peakBytes, bytes - _frameBytesMark);
@@ -115,6 +240,40 @@ internal sealed unsafe partial class VkBackend
         double avg = n == 0 ? 0 : _gpuMsSum / n;
         _gpuMsSum = 0; _gpuFrames = 0;
         return avg;
+    }
+
+    /// <summary>One pass label's accumulated GPU milliseconds since the last take.</summary>
+    internal readonly record struct PassCost(string Label, double Ms);
+
+    private sealed class PassSlot
+    {
+        public readonly string[] Names = new string[MaxPassPairs];
+        public int Count;
+    }
+
+    private sealed class PassLabelNode(byte[] utf8, string text, PassLabelNode? next)
+    {
+        public readonly byte[] Utf8 = utf8;
+        public readonly string Text = text;
+        public readonly PassLabelNode? Next = next;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PassTimestampPair
+    {
+        public ulong Begin;
+        public ulong End;
+    }
+
+    /// <summary>Per-label GPU milliseconds banked since the last take, costliest first (reused by the next take).</summary>
+    internal List<PassCost> TakePassMs()
+    {
+        _passTop.Clear();
+        foreach (KeyValuePair<string, double> kv in _passMsByLabel)
+            _passTop.Add(new PassCost(kv.Key, kv.Value));
+        _passMsByLabel.Clear();
+        _passTop.Sort(static (x, y) => y.Ms.CompareTo(x.Ms));
+        return _passTop;
     }
 
     /// <summary>One buffer label's <see cref="Op.UpdateBuffer"/> traffic since the last take.</summary>
@@ -145,12 +304,18 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>Each op's translation since the last take into <paramref name="into"/>, indexed by the op, and the
     /// most any one timed frame spent translating.</summary>
-    internal void TakeOps(Span<OpCost> into, out double peakMs)
+    internal void TakeOps(Span<OpCost> into, out double peakMs) => TakeOps(into, out _, out peakMs);
+
+    /// <summary>Each op's translation since the last take into <paramref name="into"/>, the count of sampled frames whose
+    /// per-op clocks were read, and the most any one timed frame spent translating.</summary>
+    internal void TakeOps(Span<OpCost> into, out int frames, out double peakMs)
     {
         for (int i = 0; i < OpCount; i++) into[i] = new OpCost((Op)i, _opTicks[i] * 1000.0 / System.Diagnostics.Stopwatch.Frequency, _opN[i]);
+        frames = _opFrames;
         peakMs = _peakTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         Array.Clear(_opTicks);
         Array.Clear(_opN);
+        _opFrames = 0;
         _peakTicks = 0;
     }
 
@@ -166,68 +331,78 @@ internal sealed unsafe partial class VkBackend
     {
         var check = new Checker(log, "VkBackend.TallyDeviceCheck");
         check.Expect(OpCount == Enum.GetValues<Op>().Length, $"one counter per op: {OpCount} for the enum's {Enum.GetValues<Op>().Length}");
-        Span<OpCost> ops = stackalloc OpCost[OpCount];
-        TakeUploads(out _, out _, out _);
-        TakeOps(ops, out _);
-        TakeTranslateMs(out _, out _, out _, out _, out _, out _);
-        var small = new BufferDesc(TallySmall, BufferUse.Storage, MemoryKind.Device, "tally check small");
-        BufferId s1 = CreateBuffer(small), s2 = CreateBuffer(small);
-        BufferId big = CreateBuffer(new BufferDesc(TallyInline + TallyStaged, BufferUse.Storage, MemoryKind.Device, "tally check big"));
-        bool made = !s1.IsNull && !s2.IsNull && !big.IsNull;
-        check.Expect(made, "the check's three buffers exist");
-        if (made)
+        bool hadTimeOps = TimeOps;
+        TimeOps = true;
+        try
         {
-            var cl = new CommandList("vk tally check", 2 * (TallySmall * 2 + TallyInline + TallyStaged), log);
-            cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
-            cl.UpdateBuffer(s2, 0, new byte[TallySmall]);
-            cl.UpdateBuffer(big, 0, new byte[TallyInline]);
-            cl.UpdateBuffer(big, TallyInline, new byte[TallyStaged]);
-            TimeFrame = true;
-            check.Expect(Submit(cl), "the first frame's list submits");
-            FrameTimed();
-            cl.Reset();
-            cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
-            TimeFrame = true;
-            check.Expect(Submit(cl), "the second frame's list submits");
-            FrameTimed();
-            List<UploadTop> top = TakeUploads(out long inl, out long st, out long peak);
-            TakeOps(ops, out double peakMs);
-            double whole = TakeTranslateMs(out _, out _, out _, out _, out _, out _), parts = 0;
-            foreach (OpCost o in ops) parts += o.Ms;
-            OpCost up = ops[(int)Op.UpdateBuffer];
-            check.Expect(inl == 4864 && st == 98304 && peak == 102912,
-                $"256 + 256 + 4,096 + 256 bytes go inline and 98,304 through staging, the first frame's 102,912 the worst (got {inl}, {st}, {peak})");
-            check.Expect(top.Count == 2 && top[0] == new UploadTop("tally check big", 102400, 2) && top[1] == new UploadTop("tally check small", 768, 3),
-                $"the big buffer leads with 102,400 bytes over two updates, then the two small ones under one label with 768 over three (got {string.Join(", ", top)})");
-            check.Expect(up.N == 5 && up.Ms > 0 && ops[(int)Op.Draw].N == 0,
-                $"the five updates are the UpdateBuffer op's and took time; no draw is counted (got {up.N} in {up.Ms:F4} ms, {ops[(int)Op.Draw].N} draws)");
-            check.Expect(parts <= whole + 1e-9 && peakMs > 0 && peakMs < whole,
-                $"the ops' times are parts of the translation's, and one frame's is some of it, not all ({parts:F4} and {peakMs:F4} of {whole:F4} ms)");
-            cl.Reset();
-            cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
-            TimeFrame = true;
-            check.Expect(Submit(cl), "the list after the take submits");
-            FrameTimed();
-            top = TakeUploads(out inl, out st, out peak);
-            TakeOps(ops, out peakMs);
-            TakeTranslateMs(out _, out _, out _, out _, out _, out _);
-            check.Expect(inl == 256 && st == 0 && peak == 256 && peakMs > 0 && top.Count == 1 && top[0] == new UploadTop("tally check small", 256, 1)
-                      && ops[(int)Op.UpdateBuffer].N == 1,
-                $"a take starts the next period from zero: one 256-byte update is all it holds, its frame the worst (got {inl}, {st}, {peak}, {peakMs:F4} ms, {string.Join(", ", top)}, {ops[(int)Op.UpdateBuffer].N} ops)");
-            cl.Reset();
-            cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
-            check.Expect(Submit(cl), "the untimed list submits");
-            FrameTimed();
-            top = TakeUploads(out inl, out _, out _);
+            Span<OpCost> ops = stackalloc OpCost[OpCount];
+            TakeUploads(out _, out _, out _);
             TakeOps(ops, out _);
-            whole = TakeTranslateMs(out _, out _, out _, out _, out int lists, out _);
-            check.Expect(ops[(int)Op.UpdateBuffer].N == 0 && whole > 0 && lists == 1 && inl == 256
-                      && top.Count == 1 && top[0] == new UploadTop("tally check small", 256, 1),
-                $"a list outside a timed frame is counted and timed whole, with no per-op clock read: no ops, one list "
-              + $"of 256 bytes in {whole:F4} ms (got {ops[(int)Op.UpdateBuffer].N} ops, {lists} list(s), {inl} bytes, {string.Join(", ", top)})");
-            TakeGpuMs(out _);
+            TakeTranslateMs(out _, out _, out _, out _, out _, out _);
+            var small = new BufferDesc(TallySmall, BufferUse.Storage, MemoryKind.Device, "tally check small");
+            BufferId s1 = CreateBuffer(small), s2 = CreateBuffer(small);
+            BufferId big = CreateBuffer(new BufferDesc(TallyInline + TallyStaged, BufferUse.Storage, MemoryKind.Device, "tally check big"));
+            bool made = !s1.IsNull && !s2.IsNull && !big.IsNull;
+            check.Expect(made, "the check's three buffers exist");
+            if (made)
+            {
+                var cl = new CommandList("vk tally check", 2 * (TallySmall * 2 + TallyInline + TallyStaged), log);
+                cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
+                cl.UpdateBuffer(s2, 0, new byte[TallySmall]);
+                cl.UpdateBuffer(big, 0, new byte[TallyInline]);
+                cl.UpdateBuffer(big, TallyInline, new byte[TallyStaged]);
+                TimeFrame = true;
+                check.Expect(Submit(cl), "the first frame's list submits");
+                FrameTimed();
+                cl.Reset();
+                cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
+                TimeFrame = true;
+                check.Expect(Submit(cl), "the second frame's list submits");
+                FrameTimed();
+                List<UploadTop> top = TakeUploads(out long inl, out long st, out long peak);
+                TakeOps(ops, out double peakMs);
+                double whole = TakeTranslateMs(out _, out _, out _, out _, out _, out _), parts = 0;
+                foreach (OpCost o in ops) parts += o.Ms;
+                OpCost up = ops[(int)Op.UpdateBuffer];
+                check.Expect(inl == 4864 && st == 98304 && peak == 102912,
+                    $"256 + 256 + 4,096 + 256 bytes go inline and 98,304 through staging, the first frame's 102,912 the worst (got {inl}, {st}, {peak})");
+                check.Expect(top.Count == 2 && top[0] == new UploadTop("tally check big", 102400, 2) && top[1] == new UploadTop("tally check small", 768, 3),
+                    $"the big buffer leads with 102,400 bytes over two updates, then the two small ones under one label with 768 over three (got {string.Join(", ", top)})");
+                check.Expect(up.N == 5 && up.Ms > 0 && ops[(int)Op.Draw].N == 0,
+                    $"the five updates are the UpdateBuffer op's and took time; no draw is counted (got {up.N} in {up.Ms:F4} ms, {ops[(int)Op.Draw].N} draws)");
+                check.Expect(parts <= whole + 1e-9 && peakMs > 0 && peakMs < whole,
+                    $"the ops' times are parts of the translation's, and one frame's is some of it, not all ({parts:F4} and {peakMs:F4} of {whole:F4} ms)");
+                cl.Reset();
+                cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
+                TimeFrame = true;
+                check.Expect(Submit(cl), "the list after the take submits");
+                FrameTimed();
+                top = TakeUploads(out inl, out st, out peak);
+                TakeOps(ops, out peakMs);
+                TakeTranslateMs(out _, out _, out _, out _, out _, out _);
+                check.Expect(inl == 256 && st == 0 && peak == 256 && peakMs > 0 && top.Count == 1 && top[0] == new UploadTop("tally check small", 256, 1)
+                          && ops[(int)Op.UpdateBuffer].N == 1,
+                    $"a take starts the next period from zero: one 256-byte update is all it holds, its frame the worst (got {inl}, {st}, {peak}, {peakMs:F4} ms, {string.Join(", ", top)}, {ops[(int)Op.UpdateBuffer].N} ops)");
+                cl.Reset();
+                cl.UpdateBuffer(s1, 0, new byte[TallySmall]);
+                check.Expect(Submit(cl), "the untimed list submits");
+                FrameTimed();
+                top = TakeUploads(out inl, out _, out _);
+                TakeOps(ops, out _);
+                whole = TakeTranslateMs(out _, out _, out _, out _, out int lists, out _);
+                check.Expect(ops[(int)Op.UpdateBuffer].N == 0 && whole > 0 && lists == 1 && inl == 256
+                          && top.Count == 1 && top[0] == new UploadTop("tally check small", 256, 1),
+                    $"a list outside a timed frame is counted and timed whole, with no per-op clock read: no ops, one list "
+                  + $"of 256 bytes in {whole:F4} ms (got {ops[(int)Op.UpdateBuffer].N} ops, {lists} list(s), {inl} bytes, {string.Join(", ", top)})");
+                TakeGpuMs(out _);
+                TakePassMs();
+            }
+            Destroy(s1); Destroy(s2); Destroy(big);
         }
-        Destroy(s1); Destroy(s2); Destroy(big);
+        finally
+        {
+            TimeOps = hadTimeOps;
+        }
         log.Info(check.Ok ? "VkBackend.TallyDeviceCheck: passed" : "VkBackend.TallyDeviceCheck: FAILED -- see above");
     }
 

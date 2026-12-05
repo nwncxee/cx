@@ -264,7 +264,7 @@ public static unsafe partial class DbAnim
         _morphs++;
         _dynProduced++;
         DynPublish(part);
-        SceneDb.TouchPart(part, Dirty.Anim);
+        SceneDb.TouchPart(part, Dirty.Deform);
     }
 
     private static int _uvMorphs;

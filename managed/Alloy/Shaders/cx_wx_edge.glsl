@@ -27,6 +27,22 @@ uniform vec4 uWxEdge;
 /// The ceiling the tap loop is written to; <c>uWxEdge.w</c> picks how many of them actually run, so the
 /// knob costs taps and not a recompile.
 const int CX_WX_EDGE_TAPS = 12;
+/// Precomputed unit Vogel disk offsets: <c>sqrt(i + 0.5) * (cos, sin)(i * CX_WX_EDGE_GOLD)</c>, scaled at
+/// runtime by <c>r / sqrt(taps)</c> and rotated once per fragment by <c>a0</c>.
+const vec2 CX_WX_VOGEL[CX_WX_EDGE_TAPS] = vec2[CX_WX_EDGE_TAPS](
+    vec2( 0.707106781,  0.000000000),
+    vec2(-0.903088562,  0.827303481),
+    vec2( 0.138231484, -1.575084778),
+    vec2( 1.138285903,  1.484690272),
+    vec2(-2.088893089, -0.369493795),
+    vec2( 1.978780120, -1.258741131),
+    vec2(-0.661860315,  2.462100917),
+    vec2(-1.262249780, -2.430375587),
+    vec2( 2.738570484,  1.000115844),
+    vec2(-2.849021913,  1.176041724),
+    vec2( 1.373411253, -2.934917636),
+    vec2( 1.014929140,  3.235725396)
+);
 /// The shelter cache (Weather.Shelter): per cover texel, the shelter test already run for the surface the
 /// rain lands on there (x), and the snow drift banked against higher ground beside it (y, its uv direction
 /// in zw). Baked once per cover bake; uWxCache = 1 while it belongs to the bound cover view.
@@ -34,7 +50,7 @@ layout(binding = 23) uniform sampler2D uWxShelter;
 uniform float uWxCache;
 /// Up-facing enough for rain to read the cache: the bake treats every top surface as level, so a slope keeps the
 /// live disk and its rise-over-the-kernel lift. Snow reads the bimodal snow field directly across all slopes.
-const float CX_WX_TOP_UP = 0.9;
+const float CX_WX_TOP_UP = 0.75;
 /// Bimodal snow shelter field (Weather.Esm), on the snapshot-depth unit (14):
 ///   .x = d_top, .y = d_bot, .z = f_open (0..1).
 /// uCoverEsmP: x = softZ (depth units), y = baseLift (depth units), z = 1 when bound & valid, w = slopeLift (depth units).
@@ -65,15 +81,24 @@ float CxWetOpen(vec3 worldPos, vec3 N, float fallback)
     float ref = ndc.z * 0.5 + 0.5 - CX_WX_EDGE_EPS;
     float r = uWxEdge.y * uWxEdge.x;
     int taps = clamp(int(uWxEdge.w), 1, CX_WX_EDGE_TAPS);
-    float a0 = CxWxEdgeAngle(worldPos.xy);
+    vec3 toCam = worldPos - uEyePos;
+    float camD2 = dot(toCam, toCam);
+    if (camD2 > 1600.0) taps = 1;
+    else if (camD2 > 625.0) taps = min(taps, 4);
     float open = 0.0;
-    for (int i = 0; i < taps; i++)
+    if (taps == 1)
     {
-        float t = (float(i) + 0.5) / float(taps);
-        float a = a0 + float(i) * CX_WX_EDGE_GOLD;
-        open += texture(uSunShadow, vec4(uv + sqrt(t) * r * vec2(cos(a), sin(a)), uCoverLayer.x, ref));
+        open = texture(uSunShadow, vec4(uv, uCoverLayer.x, ref));
     }
-    open /= float(taps);
+    else
+    {
+        float a0 = CxWxEdgeAngle(worldPos.xy);
+        vec2 cs = vec2(cos(a0), sin(a0));
+        mat2 rot = mat2(cs.x, cs.y, -cs.y, cs.x) * (r * inversesqrt(float(taps)));
+        for (int i = 0; i < taps; i++)
+            open += texture(uSunShadow, vec4(uv + rot * CX_WX_VOGEL[i], uCoverLayer.x, ref));
+        open /= float(taps);
+    }
     return CxWetOpenShape(open, worldPos.xy, uWxEdge.z);
 }
 

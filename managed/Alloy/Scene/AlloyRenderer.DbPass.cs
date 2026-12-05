@@ -19,6 +19,26 @@ public sealed unsafe partial class AlloyRenderer
     private static nint _dbCamBeh;
     private static uint _dbCamFollow;
 
+    /// <summary>Memoises whether the current DB slot order holds any <see cref="RecipeFlag.Beaming"/> part so
+    /// <see cref="Beams.EnrollDb"/> avoids scanning <c>SceneDb.Parts.High</c> on spawns/despawns when empty.</summary>
+    private sealed class DbBeamGateState
+    {
+        public int SetGen = -1;
+        public uint Scene;
+        public bool Any, HadEnrolled;
+    }
+    private static readonly DbBeamGateState _beamGate = new();
+
+    private static bool OrderHasBeaming()
+    {
+        for (int k = 0; k < _orderCount; k++)
+        {
+            int rec = _oDbRecipe[_order[k]];
+            if (rec >= 0 && (DrawRecipe.Flags(rec) & RecipeFlag.Beaming) != 0) return true;
+        }
+        return false;
+    }
+
     /// <summary>The scene the last world pass drew: what the post-process passes read, having no scene
     /// argument of their own.</summary>
     internal static DbId DbPassScene;
@@ -59,7 +79,9 @@ public sealed unsafe partial class AlloyRenderer
                        + $"fovy={DbCamera.ViewAngleOf(camera):F2} cameras={SceneDb.Cameras.Live}");
         }
         PassGen++;
+        long tChart = FrameZones.Now;
         DbChartFrame();
+        _seamTiming.ChartTicks += FrameZones.Now - tChart;
         // The order and the area index, rebuilt only on a slot-set edge.
         long tOrder = FrameZones.Now;
         int live = DbOrder();
@@ -121,11 +143,33 @@ public sealed unsafe partial class AlloyRenderer
         EmitterSim.StepDb(scene, DbFeed.FrameSeq);
         float dt = FrameDelta.Delta(0f);
         var wind = new Vector2(AlloyWind.Base.X, AlloyWind.Base.Y);
+        long tMist = FrameZones.Now;
         GroundMist.Frame(scene, DbFeed.FrameSeq, PlayerPos, FrameInputs.FogOn && h.HaveArea, h.FogAmount, dt, wind, h.Interior);
+        _seamTiming.MistTicks += FrameZones.Now - tMist;
+        long tAir = FrameZones.Now;
         AirScene.Frame(scene, DbFeed.FrameSeq, h.Interior, h.Night, dt, wind);
+        _seamTiming.AirTicks += FrameZones.Now - tAir;
+        long tLamps = FrameZones.Now;
         AirScene.Lamps(FrameInputs.AreaLightPosRange, FrameInputs.AreaLightStatic, FrameInputs.LightCount);
-        Beams.EnrollDb(scene);
+        _seamTiming.AirLampsTicks += FrameZones.Now - tLamps;
+        DbBeamGateState bg = _beamGate;
+        if (bg.SetGen != DbSetGen || bg.Scene != scene.Value)
+        {
+            bg.SetGen = DbSetGen;
+            bg.Scene = scene.Value;
+            bg.Any = _capacitySpill > 0 || OrderHasBeaming();
+        }
+        if (bg.Any || bg.HadEnrolled)
+        {
+            long tBeams = FrameZones.Now;
+            Beams.EnrollDb(scene);
+            _seamTiming.BeamsTicks += FrameZones.Now - tBeams;
+            if (Effects.Beams.V) bg.HadEnrolled = bg.Any;
+        }
+        long tHalos = FrameZones.Now;
         Halos.EnrollDb(scene, h.RadiusMult);
+        _seamTiming.HalosTicks += FrameZones.Now - tHalos;
+        _seamTiming.Frames++;
         // CX-120 bring-up: the whole drawn set's world extent against the camera, once, after the order is
         // built. "303 draws and a flat frame" is a question about WHERE things are, and no counter carries a
         // position. One pass over the order; this is a one-shot.
@@ -237,6 +281,28 @@ public sealed unsafe partial class AlloyRenderer
         _inColourPass = prev;
     }
 
+    private sealed class DbPassSeamTimingState
+    {
+        public long ChartTicks, MistTicks, AirTicks, AirLampsTicks, BeamsTicks, HalosTicks;
+        public int Frames;
+    }
+
+    private static readonly DbPassSeamTimingState _seamTiming = new();
+
+    private static string SeamExtraNote()
+    {
+        DbPassSeamTimingState st = _seamTiming;
+        int frames = st.Frames;
+        if (frames <= 0) return "";
+        double k = 1000.0 / (System.Diagnostics.Stopwatch.Frequency * (double)frames);
+        string note = $" | [seam-extra] chart={st.ChartTicks * k:F3} mist={st.MistTicks * k:F3} air={st.AirTicks * k:F3}"
+                    + $" lamps={st.AirLampsTicks * k:F3} beams={st.BeamsTicks * k:F3} halos={st.HalosTicks * k:F3}ms";
+        st.ChartTicks = 0; st.MistTicks = 0; st.AirTicks = 0;
+        st.AirLampsTicks = 0; st.BeamsTicks = 0; st.HalosTicks = 0;
+        st.Frames = 0;
+        return note;
+    }
+
     /// <summary>The DB world pass's clause on the period line.</summary>
     internal static string DbPassNote()
         => $"dbpass: {_dbPasses} views, order {_orderCount} | eye=({_eyePos.X:F1},{_eyePos.Y:F1},{_eyePos.Z:F1}) "
@@ -244,5 +310,6 @@ public sealed unsafe partial class AlloyRenderer
          + $"follow={_dbCamFollow} | {DbSkyNote()} | {DbLights.Stats()} | {DbKeyhole.Stats()}{DbNoDrawNote()}"
          + (_dbEmptyPasses > 0 ? $", {_dbEmptyPasses} EMPTY" : "")
          + (_dbOrphan > 0 ? $", {_dbOrphan} orphaned parts" : "")
-         + (_dbEnv > 0 ? $", {_dbEnv} env-mapped records" : "");
+         + (_dbEnv > 0 ? $", {_dbEnv} env-mapped records" : "")
+         + SeamExtraNote();
 }

@@ -35,24 +35,71 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The sets, made once: the switch above runs every frame the hold is up.</summary>
     private static readonly VkTargets[] LitSets =
-        [VkTargets.Colour, VkTargets.ColourRefl, VkTargets.Forward, VkTargets.Oit, VkTargets.Cover, VkTargets.Probe],
-        GbufSets = [VkTargets.Colour, VkTargets.ColourRefl], BlendedLitSets = [VkTargets.Oit, VkTargets.Forward],
+        [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry, VkTargets.Forward, VkTargets.Oit, VkTargets.Cover, VkTargets.Probe],
+        GbufSets = [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry], BlendedLitSets = [VkTargets.Oit, VkTargets.Forward],
         PrepassSets = [VkTargets.Prepass],
         ContentDepthSets = [VkTargets.Prepass, VkTargets.Mask],
         FeatDepthSets = [VkTargets.Prepass, VkTargets.ForwardDepth, VkTargets.OitDepth], DecalSets = [VkTargets.Decal], MaskSets = [VkTargets.Mask],
         VelocitySets = [VkTargets.Velocity], GlowSets = [VkTargets.Glow];
 
     /// <summary>Every pipeline the hold should leave built, under the hold: the materials' and the shadow casters' for
-    /// any caster yet unseen, then the probe's, which stands down there, and CX's windows', which only the cover draws.
-    /// Grass and particles draw under the hold, so they build their own.</summary>
+    /// any caster yet unseen, then the probe's, CX's windows', the optional world passes (weather, water, grass,
+    /// particles), and settled content programs within the frame budget.</summary>
     private static void VkPrewarm(VkBackend vk, ExtenderLog log)
     {
         if (!vk.UnderHold) return;
         long since = Stopwatch.GetTimestamp();
+        long deadline = since + (long)(VkPrewarmBudgetMs * Stopwatch.Frequency / 1000.0);
         if (!VkPrewarmMaterials(vk, log, since) || !CasterPass.VkPrewarm(vk, since) || VkPrewarmSpent(since)) return;
         // ponytail: the probe's three stages build in one frame, past the budget on a slow compiler; split it if one stalls
         if (EnvProbe.On) VkProbeEnsure(vk, VkProbeOwner(vk), log);
-        if (!VkPrewarmSpent(since)) GuiPassVk.PrewarmWindows(vk, since, log);
+        if (VkPrewarmSpent(since)) return;
+        GuiPassVk.PrewarmWindows(vk, since, log);
+        if (VkPrewarmSpent(since)) return;
+        if (!VkWeatherPrewarmStep(vk, deadline, log) || !VkWaterPrewarmStep(vk, deadline, log)
+            || !VkGrassPrewarmStep(vk, deadline, log) || !VkPartPrewarmStep(vk, deadline, log))
+            return;
+        VkPrewarmSettledContent(vk, log, since, deadline);
+    }
+
+    /// <summary>Queue off-thread SPIR-V compilation and build pipelines for settled content pairs whose variants
+    /// have not yet been compiled or prewarmed on this device, within the hold frame budget.</summary>
+    private static void VkPrewarmSettledContent(VkBackend vk, ExtenderLog log, long since, long deadline)
+    {
+        VkColourState s = _vkc;
+        if (s.Dev != vk) return;
+        Span<bool> live = stackalloc bool[MeshArena.Formats];
+        int formats = 0;
+        for (int f = 0; f < MeshArena.Formats; f++)
+            formats += (live[f] = !MeshArena.VkVbo((MeshArena.Fmt)f).IsNull && !s.Layouts[f].IsNull) ? 1 : 0;
+        int first = (int)ShaderFeature.Content0, top = ContentPrograms.FeatureCount;
+        ReadOnlySpan<ContentVariant> variants =
+        [
+            ContentVariant.Forward, ContentVariant.Deferred, ContentVariant.Depth, ContentVariant.Caster, ContentVariant.CasterLayer,
+        ];
+        for (int feat = first; feat < top; feat++)
+        {
+            if (!ContentPrograms.Settled(feat)) continue;
+            foreach (ContentVariant v in variants)
+            {
+                if (ContentPrograms.ProgramOf(feat, v) == 0) continue;
+                int key = VkContentKey(feat, v), epoch = ContentPrograms.Epoch(feat);
+                if (s.Content.TryGetValue(key, out VkProg? have)
+                    && (have == null ? s.ContentFailed.GetValueOrDefault(key) == epoch : have.Epoch == epoch))
+                {
+                    if (have != null && formats > 0 && !VkPrewarmProgram(have, live, since)) return;
+                    continue;
+                }
+                if (!VkContentCompile.TryGetOrQueue(feat, (int)v, sync: false, out VkContentCompile.CompiledContent? compiled, log))
+                {
+                    if (Stopwatch.GetTimestamp() >= deadline) return;
+                    continue;
+                }
+                if (compiled != null && VkContent(feat, v) is { } built && formats > 0 && !VkPrewarmProgram(built, live, since))
+                    return;
+                if (Stopwatch.GetTimestamp() >= deadline) return;
+            }
+        }
     }
 
     /// <summary>The stock programs, the optional passes' programs (built here if their pass has not run yet; none of

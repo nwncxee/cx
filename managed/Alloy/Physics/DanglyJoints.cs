@@ -34,20 +34,21 @@ public readonly struct DanglyInputs
 /// its bones were last published at, and the previous pose the teleport test reads.</summary>
 public sealed class DanglyJointsState
 {
-    public readonly Vector3[] X, V, Published;
+    public readonly Vector3[] X, V, Published, Target;
     /// <summary>The largest node-space joint move the last publishing <see cref="DanglyJoints.Step"/> carried,
     /// in node units like the stock solve's vertex move; infinite on a seed or a teleport.</summary>
     public float Moved;
     public Vector3 PrevPos;
     public Quaternion PrevRot;
-    public bool Seeded;
+    public Matrix4x4 PrevWorld, InvWorld, WorldRot, WorldRotT;
+    public bool Seeded, HasWorld;
     /// <summary>The uniform scale the previous pose carried: a target's own velocity is taken against the
     /// whole previous transform, scale included.</summary>
     public float PrevScale = 1f;
 
     public DanglyJointsState(int joints)
     {
-        X = new Vector3[joints]; V = new Vector3[joints]; Published = new Vector3[joints];
+        X = new Vector3[joints]; V = new Vector3[joints]; Published = new Vector3[joints]; Target = new Vector3[joints];
     }
 }
 
@@ -98,7 +99,8 @@ public static class DanglyJoints
         int nj = rig.JointRest.Length;
         int nb = Math.Min(rig.BoneCount, bones.Length);
         Matrix4x4 world = inp.PartWorld;
-        float scale = new Vector3(world.M11, world.M12, world.M13).Length();
+        bool sameWorld = s.HasWorld && world == s.PrevWorld;
+        float scale = sameWorld ? s.PrevScale : new Vector3(world.M11, world.M12, world.M13).Length();
         if (nj == 0 || nj > DanglyRig.MaxJoints || s.X.Length < nj || !(scale > Tiny)
             || rig.JointParent.Length < nj || rig.JointCap.Length < nj)
         {
@@ -107,37 +109,70 @@ public static class DanglyJoints
         }
 
         var pos = new Vector3(world.M41, world.M42, world.M43);
-        Matrix4x4 rot = Basis(world, scale);
-        Matrix4x4 rotT = Matrix4x4.Transpose(rot);
+        Matrix4x4 rot, rotT;
+        if (sameWorld)
+        {
+            rot = s.WorldRot;
+            rotT = s.WorldRotT;
+        }
+        else
+        {
+            rot = Basis(world, scale);
+            rotT = Matrix4x4.Transpose(rot);
+        }
         float dt = float.IsFinite(inp.Dt) ? Math.Clamp(inp.Dt, 0f, MaxFrameDt) : 0f;
 
         Span<Vector3> target = stackalloc Vector3[DanglyRig.MaxJoints];
         Span<Vector3> drift = stackalloc Vector3[DanglyRig.MaxJoints];
         Span<Vector3> from = stackalloc Vector3[DanglyRig.MaxJoints];
-        for (int j = 0; j < nj; j++) target[j] = Vector3.Transform(rig.JointRest[j], world);
+        if (sameWorld && s.Target.Length >= nj)
+        {
+            s.Target.AsSpan(0, nj).CopyTo(target);
+        }
+        else
+        {
+            for (int j = 0; j < nj; j++)
+            {
+                Vector3 tv = Vector3.Transform(rig.JointRest[j], world);
+                target[j] = tv;
+                if (s.Target.Length >= nj) s.Target[j] = tv;
+            }
+        }
 
         if (!s.Seeded || (pos - s.PrevPos).Length() > TeleportDist)
         {
             for (int j = 0; j < nj; j++) { s.X[j] = target[j]; s.V[j] = default; }
             s.Seeded = true;
-            Remember(s, pos, scale, world);
+            CacheWorld(s, pos, scale, in world, in rot, in rotT);
             Span<Vector3> seed = stackalloc Vector3[DanglyRig.MaxJoints];
-            Local(s, world, nj, seed);
+            Local(in s.InvWorld, s, nj, seed);
             Publish(s, nj, seed, float.PositiveInfinity);
             WriteBones(rig, seed, nb, nj, bones);
             return true;
         }
 
-        Matrix4x4 before = Matrix4x4.CreateScale(s.PrevScale) * Matrix4x4.CreateFromQuaternion(s.PrevRot)
-                         * Matrix4x4.CreateTranslation(s.PrevPos);
-        Remember(s, pos, scale, world);
+        if (sameWorld)
+        {
+            target[..nj].CopyTo(from);
+            drift[..nj].Clear();
+        }
+        else
+        {
+            Matrix4x4 before = Matrix4x4.CreateScale(s.PrevScale) * Matrix4x4.CreateFromQuaternion(s.PrevRot)
+                             * Matrix4x4.CreateTranslation(s.PrevPos);
+            CacheWorld(s, pos, scale, in world, in rot, in rotT);
+            for (int j = 0; j < nj; j++)
+            {
+                from[j] = dt > 0f ? Vector3.Transform(rig.JointRest[j], before) : target[j];
+                drift[j] = dt > 0f ? (target[j] - from[j]) / dt : Vector3.Zero;
+            }
+        }
         Span<Vector3> air = stackalloc Vector3[DanglyRig.MaxJoints];
+        DanglyAir.PartWind wind = DanglyAir.SamplePart(pos, inp.Time, inp.Mean, inp.Field);
         for (int j = 0; j < nj; j++)
         {
-            from[j] = dt > 0f ? Vector3.Transform(rig.JointRest[j], before) : target[j];
-            drift[j] = dt > 0f ? (target[j] - from[j]) / dt : Vector3.Zero;
             air[j] = rig.JointParent[j] < 0 ? Vector3.Zero
-                   : DanglyAir.At(target[j], inp.Time, inp.Mean, inp.Field) + inp.Point;
+                   : DanglyAir.AtPart(in wind, target[j] - pos) + inp.Point;
         }
 
         // The solve runs before the settled test, never instead of it: a frame skipped on a stale reading
@@ -145,7 +180,7 @@ public static class DanglyJoints
         // part leaning still in a steady wind is settled.
         Integrate(rig, s, inp, nj, dt, scale, rot, rotT, from, target, drift, air);
         Span<Vector3> local = stackalloc Vector3[DanglyRig.MaxJoints];
-        Local(s, world, nj, local);
+        Local(in s.InvWorld, s, nj, local);
         bool quiet = true;
         float moveSq = 0f;
         for (int j = 0; j < nj; j++)
@@ -155,16 +190,15 @@ public static class DanglyJoints
             moveSq = MathF.Max(moveSq, d);
             quiet &= d <= QuietPos * QuietPos && (s.V[j] - drift[j]).LengthSquared() <= QuietVel * QuietVel;
         }
-        WriteBones(rig, local, nb, nj, bones);
         if (quiet) return false;
+        WriteBones(rig, local, nb, nj, bones);
         Publish(s, nj, local, MathF.Sqrt(moveSq));
         return true;
     }
 
     /// <summary>Every joint in the part's node space: what the bones are made of, and what settles.</summary>
-    private static void Local(DanglyJointsState s, in Matrix4x4 world, int nj, Span<Vector3> local)
+    private static void Local(in Matrix4x4 inv, DanglyJointsState s, int nj, Span<Vector3> local)
     {
-        if (!Matrix4x4.Invert(world, out Matrix4x4 inv)) inv = Matrix4x4.Identity;
         for (int j = 0; j < nj; j++) local[j] = Vector3.Transform(s.X[j], inv);
     }
 
@@ -184,11 +218,16 @@ public static class DanglyJoints
                              0f, 0f, 0f, 1f);
     }
 
-    private static void Remember(DanglyJointsState s, Vector3 pos, float scale, in Matrix4x4 world)
+    private static void CacheWorld(DanglyJointsState s, Vector3 pos, float scale, in Matrix4x4 world, in Matrix4x4 rot, in Matrix4x4 rotT)
     {
         s.PrevPos = pos;
-        s.PrevRot = Quaternion.CreateFromRotationMatrix(Basis(world, scale));
+        s.PrevRot = Quaternion.CreateFromRotationMatrix(rot);
         s.PrevScale = scale;
+        s.PrevWorld = world;
+        s.WorldRot = rot;
+        s.WorldRotT = rotT;
+        if (!Matrix4x4.Invert(world, out s.InvWorld)) s.InvWorld = Matrix4x4.Identity;
+        s.HasWorld = true;
     }
 
     /// <summary>The spec's force law over substeps of at most 1/120 s, each followed by the length constraints

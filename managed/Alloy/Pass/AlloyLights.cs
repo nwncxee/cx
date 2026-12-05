@@ -16,14 +16,14 @@ namespace CX.Alloy;
 internal static unsafe class AlloyLights
 {
     /// <summary>Froxel grid: 32x18 tiles (~80px at 1440p), 24 exponential depth slices. The per-fragment cost
-    /// of clustered shading is the LIGHT LIST LENGTH of the fragment's tile, so quartering the tile area
-    /// roughly quarters how many torches share one list, while the build stays O(clusters * lights) on
+    /// of clustered shading is the LIGHT LIST LENGTH of the fragment's tile, so denser tiles cut
+    /// how many torches share one list, while the build stays O(clusters * lights) on
     /// compute. More clusters = SHORTER per-fragment loops: this knob, not <see cref="ClusterCap"/>.</summary>
-    private const int GridX = 32, GridY = 18, GridZ = 24;
+    internal const int GridX = 32, GridY = 18, GridZ = 24;
     private const int ClusterCount = GridX * GridY * GridZ;
     /// <summary>Froxels in the grid -- what a second device sizes the same table by.</summary>
     internal const int Clusters = ClusterCount;
-    /// <summary>Lights binned per cluster, boot-tunable (<c>alloy.clustercap</c>); 128 is the shipped value.
+    /// <summary>Lights binned per cluster, boot-tunable (<c>alloy.clustercap</c>); 64 is the shipped value.
     /// NOT free: the fragment loop reads the cluster's COUNT, so a formerly-overflowing froxel pays up to
     /// twice the per-fragment loop, plus SSBO bytes. ponytail: fixed capacity, no per-cluster compaction --
     /// overflow is counted and logged, and a two-pass count-then-fill build is the upgrade.</summary>
@@ -341,6 +341,7 @@ internal static unsafe class AlloyLights
         string build = ShaderStages.Source(ShdClusterCs);
         check.Expect(build.Contains("fade *= min((r2 - f2) / (r2 * 0.3), 1.0);") && FragmentLib.Contains("fade *= min((r2 - f2) / (r2 * 0.3), 1.0);")
           && build.Contains("return fade / (at.x + at.y * f2) * dot(abs(col), vec3(0.299, 0.587, 0.114));")
+          && build.Contains("dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114))")
           && FragmentLib.Contains("return fade / (at.x + at.y * f2) * dot(abs(uLights[li * 2u + 1u].rgb), vec3(0.299, 0.587, 0.114));")
           && build.Contains("if (u <= uRel.x * floorI && (uv < floorV || uv <= 0.0)) entry |= FLAG_CULL;")
           && FragmentLib.Contains("for (uint k = CxListLive(cl), e = CxListColdCand(cl); k < e; k++) relMax")
@@ -517,7 +518,7 @@ internal static unsafe class AlloyLights
         public int LocDynPage = -1, LocHot = -1, LocRel = -1, LocPad = -1, LocTally = -1, LocFloor = -1;
         /// <summary>Lights the SSBO is currently sized for; a denser area re-allocates it once.</summary>
         public int SsboLights;
-        public int Uploaded, UploadFrame = -1;
+        public int Uploaded, UploadFrame = -1, UploadGen;
     }
 
     private static LightsGlState _gl = new();
@@ -562,6 +563,9 @@ internal static unsafe class AlloyLights
     /// the Vulkan deferred pass reads the same bytes the GL SSBO holds, from the one fill.</summary>
     internal static ReadOnlySpan<float> Staged => _stage.AsSpan(0, Math.Min(_gl.Uploaded, _stage.Length / 8) * 8);
 
+    /// <summary>Monotonic upload generation incremented each time <see cref="Upload"/> refreshes <see cref="Staged"/>.</summary>
+    internal static int UploadGen => _gl.UploadGen;
+
     /// <summary>Every loose term <see cref="Build"/> sent its dispatch, under the stage's own uniform names, so a
     /// second device can replay the same build instead of transcribing the rules it was derived from.</summary>
     internal struct BuildTerms
@@ -599,6 +603,7 @@ internal static unsafe class AlloyLights
         if (_failed) return;
         if (_gl.UploadFrame == frame) return;
         _gl.UploadFrame = frame;
+        _gl.UploadGen++;
         _rel = Lighting.Relevance.V;
         _tallyFrame = frame % TallyEvery == 0;
         int n = FrameInputs.LightCount;
@@ -667,14 +672,14 @@ internal static unsafe class AlloyLights
         // a viewport under one pixel per tile breaks the tile-to-NDC mapping the bounds rest on: no bounds then
         bool boundsOk = vpW >= GridX && vpH >= GridY;
         _builtW = vpW; _builtH = vpH; _builtNear = near; _builtFar = far;
-        // CX-188 budget: light.floor and the master gain, so the build's per-light reach cut is the lit stage's
-        // -- conservatively: cx_lightbuild's ReachCut takes the sRGB luma and skips uDayDim, both of which make
-        // its lum LARGER than the walk's, so the build can only ever bin a light the walk then windows out.
+        // CX-188 budget: light.floor and master gain * DayDim, so the build's per-light reach cut matches the lit stage's
+        // -- conservatively: cx_lightbuild's ReachCut takes max(c, c^3) over pow(c, 2.2), so its lum stays >= walk's
+        // and the build can only ever bin a light the walk then windows out.
         _gl.Terms = new BuildTerms
         {
             View = view, GridX = GridX, GridY = GridY, GridZ = GridZ, LightCount = _gl.Uploaded, BinCap = _binCap,
             Tally = tally && _tallyFrame ? 1 : 0, ProjX = p00, ProjY = p11, Near = near, Far = far,
-            Reach = _binReach, Floor = LightFloor, Gain = _gain, AttenX = _atten.X, AttenY = _atten.Y,
+            Reach = _binReach, Floor = LightFloor, Gain = _gain * DayDim, AttenX = _atten.X, AttenY = _atten.Y,
             HotX = Lightmap.Movers.V ? 1f : 0f, HotY = Shadows.CubeDist.V, RelX = boundsOk ? _rel : 0f, RelY = ReachUniform,
             PadX = 2f / Math.Max(vpW, 1), PadY = 2f / Math.Max(vpH, 1), Ran = true,
         };

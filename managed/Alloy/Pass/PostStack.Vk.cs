@@ -35,6 +35,8 @@ internal static unsafe partial class PostStack
         /// <summary>Fused sharpen+vibrance stage used when both are active and neither is overridden by content.</summary>
         public StageVk SharpVib = new();
         public bool SharpVibStock;
+        /// <summary>Cached stock-override flags for folding gamma/vibrance into the resolve without per-frame allocations.</summary>
+        public bool FoldChecked, FoldChainUp, GammaStock, VibFsStock, VibStock;
         public ImageId A, B, Vel, Hist0, Hist1, FsrOut, FsrExposure;
         /// <summary>The history images' move-back count the resolve last saw: a move starts their contents over.</summary>
         public int HistMoves;
@@ -69,9 +71,21 @@ internal static unsafe partial class PostStack
         public string? Missing;
         /// <summary>The stages drawn, one bit per stage, as last said; -1 before the first frame.</summary>
         public int Said = -1;
+        /// <summary>The stages folded into the resolve, as last said; -1 before the first frame.</summary>
+        public int SaidFolded = -1;
+        /// <summary>Whether sharpen and vibrance fused, as last said.</summary>
+        public bool SaidFused;
+        /// <summary>True once <see cref="RecordVk"/> has recorded stage execution on this device.</summary>
+        public bool VkRecorded;
+        /// <summary>Stage bits executed on the stack pair, and stage bits folded into the resolve, on the last frame.</summary>
+        public int ExecutedMask, FoldedMask;
+        /// <summary>Whether sharpen and vibrance executed as one fused pass on the last frame.</summary>
+        public bool FusedSharpVib;
     }
 
     private static StackVkState _vk = new();
+    private static readonly int GammaAt = Array.FindIndex(_stages, static s => s.Name == "gamma"),
+                                ToonAt = Array.FindIndex(_stages, static s => s.Name == "toon");
 
     private static StageVk[] NewStages()
     {
@@ -104,6 +118,7 @@ internal static unsafe partial class PostStack
         }
         if (fb >= 0) _vk.Stages[fb] = new StageVk();
         _vk.SharpVib = new StageVk();
+        _vk.FoldChecked = false;
         FbPostStage.DropProgram();
     }
 
@@ -159,15 +174,45 @@ internal static unsafe partial class PostStack
         int depthW = viewport[2], depthH = viewport[3];
         bool fsr = FsrVk(vk, s, cl, ref hdr, depth, vp, vpClean, ref viewport, full, near, far, fovY, log);
         DofVk(vk, cl, ref hdr, depth, viewport, dw, dh, depthW, depthH, near, far, fovY, log);
-        int live = 0;
+        if (!s.FoldChecked || s.FoldChainUp != ShaderResource.ChainUp)
+        {
+            s.FoldChecked = true;
+            s.FoldChainUp = ShaderResource.ChainUp;
+            bool postVsStock = ShaderResource.Override(PostChain.ShdPostVs, null) == null;
+            s.GammaStock = postVsStock && ShaderResource.Override(ShdGammaFs, null) == null;
+            s.VibFsStock = ShaderResource.Override(ShdVibranceFs, null) == null;
+            s.VibStock = postVsStock && s.VibFsStock;
+        }
+        int live = 0, folded = 0;
         string missing = "";
         bool taa = false;
+        float resolveGamma = EngineGamma, resolveVibrance = 0f;
         if (StagesDraw)
+        {
+            bool resolveStock = PostChainVk.ResolveStock;
             for (int i = 0; i < _stages.Length; i++)
             {
                 Stage st = _stages[i];
                 if (st.Failed || !st.Active()) continue;
                 if (!OnVulkan(st)) { missing += (missing.Length == 0 ? "" : ", ") + st.Name; continue; }
+                if (i == GammaAt && resolveStock && s.GammaStock)
+                {
+                    resolveGamma = Gamma();
+                    folded |= 1 << i;
+                    continue;
+                }
+                if (i == VibranceAt)
+                {
+                    float vib = Vibrance();
+                    if (MathF.Abs(vib) < 1e-6f && s.VibFsStock) continue;
+                    // Only fold vibrance into resolve when no earlier stack stage (gamma, toon, sharpen) runs separately.
+                    if (resolveStock && s.VibStock && (live & ((1 << GammaAt) | (1 << ToonAt) | (1 << SharpenAt))) == 0)
+                    {
+                        resolveVibrance = vib;
+                        folded |= 1 << i;
+                        continue;
+                    }
+                }
                 StageVk v = s.Stages[i];
                 if (!v.Tried) Build(vk, st, v, log);
                 if (v.P == null) continue;
@@ -176,25 +221,32 @@ internal static unsafe partial class PostStack
                 taa |= st.Name == "taa";
                 live |= 1 << i;
             }
+        }
         if (missing != s.Missing)
         {
             s.Missing = missing;
             if (missing.Length > 0)
                 log.Always($"PostStack: NOT DRAWN on Vulkan, and switched on -- the {missing} stage(s); the frame resolves without them");
         }
-        if (live != s.Said)
-        {
-            s.Said = live;
-            string names = "";
-            for (int i = 0; i < _stages.Length; i++)
-                if ((live & 1 << i) != 0) names += (names.Length == 0 ? "" : ", ") + _stages[i].Name;
-            log.Info($"PostStack: drawn on Vulkan -- {(names.Length == 0 ? "no stage, the resolve alone" : names)}");
-        }
         Rect rect = new(display[0], display[1], dw, dh);
         // upsampling, as GL's Begin decides it: the pair and every stage but the last at render size
         s.Up = taa && PostChain.TaaUpsample && (viewport[2] != dw || viewport[3] != dh);
         if (live != 0 && !Pair(vk, s, s.Up ? viewport[2] : dw, s.Up ? viewport[3] : dh, log)) { live = 0; taa = false; _targetBad = true; }
         TaaLive = taa;
+        int sharpVibMask = (1 << SharpenAt) | (1 << VibranceAt);
+        bool fuseSharpVib = live != 0 && (live & sharpVibMask) == sharpVibMask && SharpVibReady(vk, s, log);
+        s.VkRecorded = true;
+        s.ExecutedMask = live;
+        s.FoldedMask = folded;
+        s.FusedSharpVib = fuseSharpVib;
+        if (live != s.Said || folded != s.SaidFolded || fuseSharpVib != s.SaidFused)
+        {
+            s.Said = live;
+            s.SaidFolded = folded;
+            s.SaidFused = fuseSharpVib;
+            string names = VkStatsNames(live, folded, fuseSharpVib, ", ");
+            log.Info($"PostStack: drawn on Vulkan -- {(names.Length == 0 ? "no stage, the resolve alone" : names)}");
+        }
         // the precipitation the scene held back: onto the upscaled frame, into the overlay the taa stage composites after its
         // resolve, or onto the scene's own frame when neither resolve ran after all
         ImageId wx = default;
@@ -213,19 +265,23 @@ internal static unsafe partial class PostStack
             : default;
         PostChainVk.GlowInput glow = !held.IsNull ? PostChainVk.GlowInput.Resolved(held)
                                    : taa ? PostChainVk.GlowInput.Resolved(layer) : PostChainVk.GlowInput.Shifted(layer);
-        PostChainVk.SkyInput sky = (fsr ? FsrSkyVk(vk, cl, depth, s.Vel, depthW, depthH, dw, dh, s.FsrReset, log)
-                                        : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
+        bool skyCover = fsr && !FrameInputs.Interior
+                        && ((AlloyRenderer.SkyInvVp != default && Post.SkyRaw.V)
+                            || (AlloyRenderer.SkyInvVp == default && !s.SkyFogged && FogVolume.Built));
+        if (!skyCover) s.CoverValid = false;
+        PostChainVk.SkyInput sky = (skyCover ? FsrSkyVk(vk, cl, depth, s.Vel, depthW, depthH, dw, dh, s.FsrReset, log)
+                                             : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
         if (live == 0)
         {
             if (fsr) MotionVectors.RollHistory();
-            return PostChainVk.Record(vk, cl, hdr, sky, glow, vk.Screen(), true, viewport, display, vel, log);
+            return PostChainVk.Record(vk, cl, hdr, sky, glow, vk.Screen(), true, viewport, display, vel, log,
+                                      gamma: resolveGamma, vibrance: resolveVibrance, upscaled: fsr);
         }
         int* pair = stackalloc int[4] { 0, 0, s.W, s.H };
         // the pair is exactly s.W x s.H and the resolve draws all of it, so nothing of the clear would survive
-        if (!PostChainVk.Record(vk, cl, hdr, sky, glow, s.A, false, viewport, pair, vel, log, LoadOp.DontCare)) return false;
+        if (!PostChainVk.Record(vk, cl, hdr, sky, glow, s.A, false, viewport, pair, vel, log, LoadOp.DontCare,
+                                gamma: resolveGamma, vibrance: resolveVibrance, upscaled: fsr)) return false;
         ImageId read = s.A, write = s.B;
-        int sharpVibMask = (1 << SharpenAt) | (1 << VibranceAt);
-        bool fuseSharpVib = (live & sharpVibMask) == sharpVibMask && SharpVibReady(vk, s, log);
         int left = System.Numerics.BitOperations.PopCount((uint)live) - (fuseSharpVib ? 1 : 0);
         for (int i = 0; i < _stages.Length; i++)
         {
@@ -267,6 +323,27 @@ internal static unsafe partial class PostStack
         return true;
     }
 
+    /// <summary>Human-readable stage list executed on the stack pair or folded into resolve on Vulkan.</summary>
+    internal static string VkStatsNames(int executedMask, int foldedMask, bool fusedSharpVib, string sep)
+    {
+        string names = "";
+        for (int i = 0; i < _stages.Length; i++)
+        {
+            string? item = null;
+            if ((executedMask & (1 << i)) != 0)
+            {
+                if (fusedSharpVib && i == VibranceAt) continue;
+                item = fusedSharpVib && i == SharpenAt ? "sharpen+vibrance(fused)" : _stages[i].Name;
+            }
+            else if ((foldedMask & (1 << i)) != 0)
+            {
+                item = $"{_stages[i].Name}(resolve)";
+            }
+            if (item != null) names += (names.Length == 0 ? "" : sep) + item;
+        }
+        return names;
+    }
+
     /// <summary>Build the fused stock sharpen+vibrance stage once per device/module when neither stage is overridden.</summary>
     private static bool SharpVibReady(VkBackend vk, StackVkState s, ExtenderLog log)
     {
@@ -302,8 +379,15 @@ internal static unsafe partial class PostStack
             // the chain spliced as GL's build splices it; an untouched text is no chain to host
             FbPostStage.Arm(Mask(), Quality());
             raw = FbPostStage.Hosting(raw, log);
-            string spliced = VanillaShader.Splice(raw, log, "PostStack fbpost");
+            string spliced = VanillaShader.Splice(raw, log, "PostStack fbpost", out bool anyContent);
             if (spliced == raw) return;
+            if (!FbPostStage.HostsNative && FbPostStage.BuildMask == 0
+                && ShaderResource.Override(FbPostStage.ShdFs, null) == null
+                && ShaderResource.Override(PostChain.ShdPostVs, null) == null && !anyContent)
+            {
+                log.Info("PostStack: fbpost is stock-only with no active option bits -- skipped");
+                return;
+            }
             raw = spliced;
         }
         bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), st.Resref, raw,
@@ -358,13 +442,13 @@ internal static unsafe partial class PostStack
         }
     }
 
-    /// <summary>The stack's two half-float images: the display size, or the render size when upsampling.</summary>
+    /// <summary>The stack's two 8-bit display-space images: the display size, or the render size when upsampling.</summary>
     private static bool Pair(VkBackend vk, StackVkState s, int w, int h, ExtenderLog log)
     {
         if (!s.A.IsNull && s.W == w && s.H == h) return true;
         vk.Destroy(s.A); vk.Destroy(s.B);
-        s.A = PostChainVk.Target(vk, w, h, Format.Rgba16F, "vk post stack 0", alias: AliasLanes.Wide);
-        s.B = PostChainVk.Target(vk, w, h, Format.Rgba16F, "vk post stack 1", alias: AliasLanes.Second);
+        s.A = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk post stack 0", alias: AliasLanes.Wide);
+        s.B = PostChainVk.Target(vk, w, h, Format.Rgba8, "vk post stack 1", alias: AliasLanes.Second);
         s.W = w; s.H = h;
         if (!s.A.IsNull && !s.B.IsNull) return true;
         log.Always($"PostStack: the {w}x{h} stack pair was REFUSED on Vulkan (logged above) -- the frame resolves without its stages");

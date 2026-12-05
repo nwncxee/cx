@@ -67,7 +67,7 @@ internal static unsafe partial class LightmapBake
             LoadScreen.End();   // CX-100: no bake phase follows, so the engine's load owns the rest of the shared bar
             Forward(msg); return;
         }
-        bool silent = AreaHitReady(out int planned);
+        bool silent = AreaHitReady(out int planned) && TexturesIn;
         if (Held) _log?.Info("LightmapBake: the AreaLoaded send fired under a hold -- restarting it");
         _heldMsg = msg; _holdT0 = Stopwatch.GetTimestamp(); _holdFrame = _frame; _holdPresents = 0; _skipOpen = false; _firstLandT = 0;
         _quietFrom = int.MaxValue; _quietT = _holdT0; _sharedEnrols = 0; _captionPhase = -1;
@@ -94,14 +94,21 @@ internal static unsafe partial class LightmapBake
     /// <summary>Enrolments that found their rect already on file, since the hold began.</summary>
     private static long _sharedEnrols;
 
+    private static bool TexturesIn => !Renderer.On || TexRegistry.FastInFlight == 0;
+
+    /// <summary>True when both the bake baseline and queued fast-path textures have landed.</summary>
+    internal static bool BaselineReady(bool bakeReady, bool texturesIn) => bakeReady && texturesIn;
+
     /// <summary>Nothing left to enrol, pack or bake, for a quiet window past the last arrival -- or a set that
     /// closed with no static light (SetHash 0): nothing to bake, nothing to wait for. A <c>LoadArea</c> the
     /// engine refused closes no set at all, and that is the whole of the wait too. A lit set with no rect
     /// minted is a world the sweep has not seen yet, not a drained one.</summary>
     private static bool BaselineIn
         => _loadRefused
-        || (_closed || _areaAdopted) && !_edgePending && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0
-           && ClaimsIn && Drained(_frame, _quietFrom, QuietFrames, QuietSince, QuietSeconds));
+        || BaselineReady(
+            (_closed || _areaAdopted) && !_edgePending && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0
+               && ClaimsIn && Drained(_frame, _quietFrom, QuietFrames, QuietSince, QuietSeconds)),
+            TexturesIn);
 
     /// <summary>Wall clock since the last arrival; 0 until one happens under this hold.</summary>
     private static float QuietSince => (Stopwatch.GetTimestamp() - _quietT) / (float)Stopwatch.Frequency;
@@ -165,7 +172,7 @@ internal static unsafe partial class LightmapBake
                  + $"{_landed} rects landed ({_landedHits} cached) / {_pending} pending, pages {Layers}, set {(_closed ? $"closed at walk {_walks}" : "OPEN")} "
                  + $"SetHash {SetHash:x16}, "
                  + $"charts {MeshChart.Done}/{MeshChart.Offered}, {_sharedEnrols} enrols shared a standing rect; census at the close static={_closeStatic} dynamic={_closeDynamic}, now static {CensusStatic} dynamic {CensusDynamic}"
-                 + stages + AreaStats());
+                 + stages + AreaStats() + $", texFast {TexRegistry.FastInFlight}");
         // CX-54 step 0: the key sample is chosen over the whole area, so it is emitted here, not on the first rect.
         FlushKeySample();
         // the world the send places the player into is not the one any capture under the hold saw
@@ -237,14 +244,19 @@ internal static unsafe partial class LightmapBake
         if (!Enabled) { Release("bake stood down"); return; }
         if (_silentHold) { if (s >= SilentCapSeconds) Release($"silent hold ceiling -- {_areaClaimed} of {_areaBase} baseline rects claimed"); return; }
         _skipOpen = s >= Lightmap.HoldSeconds.V;
-        int phase = _closed && MeshChart.InFlight == 0 ? 1 : 0;
-        int n = phase == 0 ? MeshChart.Done : PagesDone(), m = phase == 0 ? MeshChart.Offered : PagesUsed;
+        bool bakeDone = (_closed || _areaAdopted) && !_edgePending
+            && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0);
+        int phase = bakeDone && !TexturesIn ? 2 : (_closed && MeshChart.InFlight == 0 ? 1 : 0);
+        int n = phase == 2 ? TexRegistry.FastInFlight : (phase == 0 ? MeshChart.Done : PagesDone());
+        int m = phase == 2 ? 0 : (phase == 0 ? MeshChart.Offered : PagesUsed);
         if (n != _captionN || m != _captionM || phase != _captionPhase)
         {
             _captionN = n; _captionM = m; _captionPhase = phase;
-            _caption = phase == 0 ? $"Building light charts {n}/{m}" : $"Baking the shadows... {n}/{m} pages";
+            _caption = phase == 2 ? $"Loading textures... ({n} left)"
+                     : phase == 0 ? $"Building light charts {n}/{m}"
+                     : $"Baking the shadows... {n}/{m} pages";
         }
-        LoadScreen.BakeStep(BakeFraction(phase, n, m), _caption, _skipOpen);
+        LoadScreen.BakeStep(phase == 2 ? 1f : BakeFraction(phase, n, m), _caption, _skipOpen);
         LoadScreen.Draw();
     }
 
@@ -358,6 +370,8 @@ internal static unsafe partial class LightmapBake
         check.Expect(!_closed, "a static light still blending did not hold the close open");
         _walks = BlendCeiling; EndWalk();
         check.Expect(_closed, "the blend wait has no ceiling: one stuck blend would hold the loading screen to its cap");
+        check.Expect(!BaselineReady(false, true) && !BaselineReady(true, false) && BaselineReady(true, true),
+            "BaselineReady must hold until both the bake and fast-path textures have landed");
         _log = live;
         _clsArea = IntPtr.Zero; Reopen(); _loadArmed = false; CensusUnsettled = 0; SetHash = 0; _quietFrom = int.MinValue;
         if (check.Ok) log.Info($"LightmapBake.HoldSelfCheck: passed (cap {CapSeconds:F0} s, drain {QuietFrames} frames or {QuietSeconds:F2} s, idle {IdlePresents} presents or {IdleSeconds:F0} s)");

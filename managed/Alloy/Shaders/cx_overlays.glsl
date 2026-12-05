@@ -5,8 +5,13 @@
 vec3 CxDisplayOverlays(vec3 lin)
 {
     float strength = CxTargetStrength();
+#ifdef CX_DISPLAY_HOOK_NOOP
+    if (strength <= 0.0) return lin;
+    vec4 c = vec4(pow(max(lin, vec3(0.0)), vec3(1.0 / $SRGB$)), 1.0);
+#else
     vec4 c = vec4(pow(max(lin, vec3(0.0)), vec3(1.0 / $SRGB$)), 1.0);
     c.rgb = CxDisplayHook(c.rgb);
+#endif
     CxTargetApply(c, strength);
     return pow(max(c.rgb, vec3(0.0)), vec3($SRGB$));
 }
@@ -16,7 +21,11 @@ vec3 CxDisplayOverlays(vec3 lin)
 /// shape on Alloy's water would paint a reticle vanilla never painted. Same encode bracket, one term short.
 vec3 CxDisplayContent(vec3 lin)
 {
+#ifdef CX_DISPLAY_HOOK_NOOP
+    return lin;
+#else
     vec3 c = pow(max(lin, vec3(0.0)), vec3(1.0 / $SRGB$));
     c = CxDisplayHook(c);
     return pow(max(c, vec3(0.0)), vec3($SRGB$));
+#endif
 }

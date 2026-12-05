@@ -26,23 +26,38 @@ float GuiPltRow(int r, int layer)
          : layer == 8 ? uGui[r + 13].z : uGui[r + 13].w;
 }
 
-vec4 GuiPltTexel(int r, ivec2 p, ivec2 dim)
+vec4 GuiPltTexel(int r, int flags, ivec2 p, ivec2 dim)
 {
-    vec2 rg = texelFetch(uTex, clamp(p, ivec2(0), dim - 1), 0).rg;
+    ivec2 q = clamp(p, ivec2(0), dim - 1);
+    vec2 rg;
+    if ((flags & 1024) != 0)
+    {
+        uint slot = uint(max(uGui[r + 10].w, 0.0) + 0.5);
+        rg = texelFetch(sampler2D(uvec2(slot, 0u)), q, 0).rg;
+    }
+    else
+        rg = texelFetch(uTex, q, 0).rg;
     int layer = min(int(rg.g * 255.0 + 0.5), 9);
     return texelFetch(uPltPal, ivec2(int(rg.r * 255.0 + 0.5), int(GuiPltRow(r, layer))), 0);
 }
 
 // Bilinear over RESOLVED colours: the pair texture itself must never be filtered, because the mean of two
 // layer indices is a third layer.
-vec4 GuiPlt(int r, vec2 uv)
+vec4 GuiPlt(int r, int flags, vec2 uv)
 {
-    ivec2 dim = max(textureSize(uTex, 0), ivec2(1));
+    ivec2 dim;
+    if ((flags & 1024) != 0)
+    {
+        uint slot = uint(max(uGui[r + 10].w, 0.0) + 0.5);
+        dim = max(textureSize(sampler2D(uvec2(slot, 0u)), 0), ivec2(1));
+    }
+    else
+        dim = max(textureSize(uTex, 0), ivec2(1));
     vec2 t = uv * vec2(dim) - 0.5;
     vec2 f = fract(t);
     ivec2 p = ivec2(floor(t));
-    return mix(mix(GuiPltTexel(r, p + ivec2(0, 0), dim), GuiPltTexel(r, p + ivec2(1, 0), dim), f.x),
-               mix(GuiPltTexel(r, p + ivec2(0, 1), dim), GuiPltTexel(r, p + ivec2(1, 1), dim), f.x), f.y);
+    return mix(mix(GuiPltTexel(r, flags, p + ivec2(0, 0), dim), GuiPltTexel(r, flags, p + ivec2(1, 0), dim), f.x),
+               mix(GuiPltTexel(r, flags, p + ivec2(0, 1), dim), GuiPltTexel(r, flags, p + ivec2(1, 1), dim), f.x), f.y);
 }
 
 vec3 GuiLin(vec3 c) { return uGamma != 0 ? sign(c) * pow(abs(c), vec3(2.2)) : c; }
@@ -61,7 +76,28 @@ vec2 GuiEnvCoords(vec3 n, vec3 pos)
 // not load) takes the grey bake instead.
 vec3 GuiEnvTexel(vec3 n)
 {
-    return GuiLin(texture(uEnvMap, GuiEnvCoords(n, vPos)).rgb);
+    int r = vRec * 16;
+    int flags = int(uGui[r + 13].x);
+    vec2 uv = GuiEnvCoords(n, vPos);
+    vec3 rgb;
+    if ((flags & 2048) != 0)
+    {
+        uint slot = uint(max(uGui[r + 12].w, 0.0) + 0.5);
+        rgb = texture(sampler2D(uvec2(slot, 0u)), uv).rgb;
+    }
+    else
+        rgb = texture(uEnvMap, uv).rgb;
+    return GuiLin(rgb);
+}
+
+vec4 GuiSampleTex(int r, int flags, vec2 uv)
+{
+    if ((flags & 1024) != 0)
+    {
+        uint slot = uint(max(uGui[r + 10].w, 0.0) + 0.5);
+        return texture(sampler2D(uvec2(slot, 0u)), uv);
+    }
+    return texture(uTex, uv);
 }
 
 // The draw's surface texel. FlagSolidTexel: the alpha is never opacity. An env-mapped part with a map to reflect spends
@@ -69,8 +105,8 @@ vec3 GuiEnvTexel(vec3 n)
 // cx_ownlit_head.glsl's CX_ENV_GREY).
 vec4 GuiTexel(int r, int flags, out float envLevel)
 {
-    vec4 t = (flags & 32) != 0 ? GuiPlt(r, vUv)
-           : (flags & 1) != 0  ? texture(uTex, vUv) : vec4(1.0);
+    vec4 t = (flags & 32) != 0 ? GuiPlt(r, flags, vUv)
+           : (flags & 1) != 0  ? GuiSampleTex(r, flags, vUv) : vec4(1.0);
     envLevel = 1.0 - t.a;
     if ((flags & 64) != 0 && (flags & 768) != 768) { t.rgb = mix(vec3(0.666667), t.rgb, t.a); t.a = 1.0; }
     else if ((flags & 64) != 0) t.a = 1.0;
