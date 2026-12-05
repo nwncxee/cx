@@ -22,8 +22,10 @@ public static unsafe partial class DbAnim
     {
         public long ObjMark = -1, PartMark = -1;
         public long ObjClock = -1, PartPoseSeq = -1;
+        public long FullObjMark = -1, FullObjClock = -1, FullPartPoseSeq = -1;
         public long TotalComposes;
         public int ObjTakes = -1, PartTakes = -1, ObjCount = -1, PartCount = -1, PoseGen = -1;
+        public int FullObjTakes = -1, FullPartTakes = -1;
         public bool Dirty = true;
     }
     private static readonly ComposeIdleState _composeIdle = new();
@@ -45,10 +47,11 @@ public static unsafe partial class DbAnim
         return !idle.Dirty
             && GuiScaleNow() == _guiScaleFollow.LastScale
             && _poseGen == idle.PoseGen
-            && t.DirtyMark == idle.ObjMark
-            && t.MarkClock == idle.ObjClock
-            && pt.DirtyTakes == idle.PartTakes
-            && SceneDb.PartPoseSeq == idle.PartPoseSeq;
+            && t.DirtyTakes == idle.FullObjTakes
+            && t.DirtyMark == idle.FullObjMark
+            && t.MarkClock == idle.FullObjClock
+            && pt.DirtyTakes == idle.FullPartTakes
+            && SceneDb.PartPoseSeq == idle.FullPartPoseSeq;
     }
 
     /// <summary>Compose everything that has changed since the last pass. Idempotent and cheap to repeat: a
@@ -61,7 +64,8 @@ public static unsafe partial class DbAnim
         if (!idle.Dirty && GuiScaleNow() == _guiScaleFollow.LastScale && _poseGen == idle.PoseGen
             && t.DirtyMark == idle.ObjMark && pt.DirtyMark == idle.PartMark
             && t.DirtyTakes == idle.ObjTakes && pt.DirtyTakes == idle.PartTakes
-            && t.DirtyCount == idle.ObjCount && pt.DirtyCount == idle.PartCount)
+            && t.DirtyCount == idle.ObjCount && pt.DirtyCount == idle.PartCount
+            && t.MarkClock == idle.ObjClock && SceneDb.PartPoseSeq == idle.PartPoseSeq)
             return;
 
         FollowAttachGuiScale();
@@ -107,6 +111,17 @@ public static unsafe partial class DbAnim
             idle.ObjTakes = t.DirtyTakes; idle.PartTakes = pt.DirtyTakes;
             idle.ObjCount = n; idle.PartCount = pn;
             idle.PoseGen = _poseGen;
+            if (from == 0)
+            {
+                idle.FullObjMark = t.DirtyMark;
+                idle.FullObjClock = t.MarkClock;
+                idle.FullObjTakes = t.DirtyTakes;
+            }
+            if (pfrom == 0)
+            {
+                idle.FullPartPoseSeq = SceneDb.PartPoseSeq;
+                idle.FullPartTakes = pt.DirtyTakes;
+            }
             idle.Dirty = false;
         }
         else idle.Dirty = true;

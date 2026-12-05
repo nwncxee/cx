@@ -731,6 +731,22 @@ public static unsafe partial class DbAnim
         ActiveRemove(i);
     }
 
+    /// <summary>Clear a destroyed text object's animation/compose state without raising <see cref="ObjectDying"/>
+    /// after its shell facade was detached.</summary>
+    internal static void TextObjectDestroyed(DbId obj)
+    {
+        if (!SceneDb.Objects.Valid(obj)) return;
+        int i = obj.Index;
+        ForgetKids(i);
+        ClearBehavior(i);
+        _flags[i] = ObjAnim.None;
+        _composeAt[i] = 0;
+        _partPoseComposed[i] = 0;
+        _attachParent[i] = default;
+        _hasKids[i] = false;
+        ActiveRemove(i);
+    }
+
     private static void OnTreeChanged(DbId obj)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
