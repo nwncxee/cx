@@ -58,12 +58,25 @@ internal static class AirPlaces
         return new AirLook(place, winter, water, cave);
     }
 
-    /// <summary>The place an area's own features give it: lava tiles take ash, indoors a crypt, outdoors a forest/desert/swamp
-    /// when at least half its tiles hold that terrain, else a meadow.</summary>
+    /// <summary>Stock subterranean/crypt/cave tilesets that still take the crypt look even if a builder omitted the
+    /// area's underground or natural flag (checked after lava corners so lava dungeons still resolve to ash).</summary>
+    private static readonly HashSet<string> CryptTilesets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "tdc01", "tde01", "tdm01", "tdr01", "tdt01", "tdb01", "tdi01", "ttu01",
+    };
+
+    /// <summary>The place an area's own features give it: lava tiles take ash; underground, natural (cave), or stock
+    /// dungeon/crypt interiors take crypt while artificial above-ground interiors (including custom and non-tileset
+    /// houses/libraries) take none; outdoors a forest/desert/swamp when at least half its tiles hold that terrain,
+    /// else a meadow.</summary>
     private static AirPlace Featured(in AreaFeatures f, bool indoor)
     {
         if (AnyOf(f.Corners, LavaCorners)) return AirPlace.Ash;
-        if (indoor) return AirPlace.Crypt;
+        if (indoor)
+        {
+            bool undergroundOrNatural = (f.Flags & (SoundScene.FlagUnderground | SoundScene.FlagNatural)) != 0;
+            return undergroundOrNatural || CryptTilesets.Contains(f.Tileset) ? AirPlace.Crypt : AirPlace.None;
+        }
         int count = f.Corners.Count;
         if (count == 0) return AirPlace.Meadow;
         int trees = 0, deserts = 0, swamps = 0;

@@ -224,11 +224,13 @@ internal static partial class AirScene
     /// interior flag alone.</summary>
     private static readonly List<string[]> NoTiles = [];
 
-    /// <summary>The features of the area just loaded, or, when no load was seen, an area with only <paramref name="interior"/>.</summary>
+    /// <summary>The features of the area just loaded, or, when no load was seen, an indoor crypt fallback from <paramref name="interior"/>.</summary>
     private static AreaFeatures Loaded(bool interior)
     {
         AreaFeatures f = AirArea.Features;
-        return f.Tileset.Length > 0 || f.Corners.Count > 0 ? f : AreaFeatures.Of(string.Empty, interior ? SoundScene.FlagInterior : 0u, NoTiles, NoTiles);
+        return AirArea.HasLoaded || f.Tileset.Length > 0 || f.Corners.Count > 0
+            ? f
+            : AreaFeatures.Of(string.Empty, interior ? SoundScene.FlagInterior | SoundScene.FlagUnderground : 0u, NoTiles, NoTiles);
     }
 
     /// <summary>Frame <paramref name="frame"/> of <paramref name="scene"/>: a new area drops the last one's dust and takes
@@ -348,6 +350,7 @@ internal static partial class AirScene
         bool still = Air.Still;
         if (!s.Stepped && !s.Fresh) Settle(s, speed);
         else if (s.Stepped && !still && MathF.Abs(speed - s.Speed) > Calm) Launch(s, speed - s.Speed, speed > 0f ? wind / speed : s.Dir);
+        else if (s.Front.Live && speed > 0f) s.Front = s.Front with { Dir = wind / speed };
         s.Stepped = true;
         s.Fresh = false;
         s.Speed = speed;

@@ -80,7 +80,8 @@ internal static partial class AirFixture
     /// <paramref name="amount"/>, the player at the origin, by night or by day.</summary>
     internal static void Enter(AirLook look, List<Tile> tiles, float amount, bool night)
     {
-        Lay(tiles, Vector3.Zero, true, amount);
+        Lay(tiles, Vector3.Zero, false, 0f);
+        GroundMist.SetFogAmount(amount > 0f, amount);
         AirScene.Enter(look, night);
     }
 
