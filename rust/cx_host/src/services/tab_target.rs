@@ -21,7 +21,7 @@ use crate::engine_gen::views::{
 use crate::engine_gen::{SymId, fns};
 use crate::game_gate;
 use crate::knobs::KnobRef;
-use crate::sdl::{SC_LCTRL, SC_RGUI, SDL_KEYDOWN, SDL_KEYUP, SdlRawEvent};
+use crate::sdl::{SC_LCTRL, SC_RGUI, SDL_KEYDOWN, SDL_KEYUP, SDL_TAB, SdlRawEvent};
 use crate::service::HostContext;
 use crate::services::camera::{app, module, player_creature, read_camera_projector};
 use crate::services::camera_bridge::keyboard_free;
@@ -737,6 +737,15 @@ unsafe fn forward_win(ev: isize) -> i32 {
     }
 }
 
+/// Tab is also NWN's highlight-all key (`CClientExoAppInternal::HandleTooltip`): swallowing the
+/// initial key-down delays highlights and nameplates until the first OS key-repeat arrives
+/// (0.5–1 s) and breaks double-tap permanent highlight. Forward Tab so both work immediately;
+/// swallow any other rebound cycle key so it does not trigger its stock binding.
+#[inline]
+const fn should_swallow_cycle_key(sym: i32) -> bool {
+    sym != SDL_TAB
+}
+
 unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
     if ev == 0 || !on() {
         return unsafe { forward_win(ev) };
@@ -771,7 +780,10 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
     if cycle_code != 0 && sym == cycle_code {
         let mods = crate::sdl::raw_mods();
         cycle((mods & SDL_MOD_SHIFT) != 0);
-        return 0;
+        if should_swallow_cycle_key(sym) {
+            return 0;
+        }
+        return unsafe { forward_win(ev) };
     }
     if clear_code != 0 && sym == clear_code && lock() != 0 {
         clear();
@@ -900,4 +912,16 @@ pub fn reset_for_test() {
     COL_NEUTRAL.store(0, Ordering::Release);
     COL_PLACEABLE.store(0, Ordering::Release);
     COL_DOOR.store(0, Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_cycle_key_is_not_swallowed_so_highlight_all_stays_instant() {
+        assert!(!should_swallow_cycle_key(SDL_TAB));
+        assert!(should_swallow_cycle_key(b'q' as i32));
+        assert!(should_swallow_cycle_key(b'c' as i32));
+    }
 }

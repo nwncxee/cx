@@ -26,6 +26,7 @@ pub const SDL_BUTTON_LEFT: u8 = 1;
 pub const SDL_BUTTON_MIDDLE: u8 = 2;
 pub const SDL_BUTTON_RIGHT: u8 = 3;
 pub const SDL_WINDOW_FOCUS_LOST: u8 = 0x0d;
+pub const SDL_TAB: i32 = 0x09;
 pub const SDL_ESCAPE: u32 = 0x1B;
 pub const SDL_EVENT_SIZE: usize = 56;
 pub const GUI_PRESS_MASK: i32 = 1;
