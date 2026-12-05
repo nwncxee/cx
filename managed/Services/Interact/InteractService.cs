@@ -75,8 +75,19 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
 
     public uint Lock => TabTargetService.Lock is var id && id != 0 ? id : TypingSignal.ObjectInvalid;
 
-    public bool KeysFree => GameGate.InGame && Area() != IntPtr.Zero && CameraService.PlayerCreature() != IntPtr.Zero
-                            && UiInputService.ChordGateClear();
+    public bool KeysFree
+    {
+        get
+        {
+            if (!GameGate.InModule || FreeCameraService.Active) return false;
+            IntPtr app = CameraService.App();
+            if (app == IntPtr.Zero) return false;
+            CClientExoAppInternal intern = new CClientExoApp(app).Internal;
+            if (intern.IsNull || intern.OptionsPanelOpen != 0) return false;
+            return Area() != IntPtr.Zero && CameraService.PlayerCreature() != IntPtr.Zero
+                   && UiInputService.ChordGateClear();
+        }
+    }
 
     public bool Sees(Vector3 from, Vector3 to)
     {

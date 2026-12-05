@@ -133,34 +133,54 @@ internal static class ActivatableEdges
             }
             {
                 var w = InteractWorldDouble.Install();
-                uint a = w.Chest(2f), b = w.Chest(4f), c = w.Chest(6f);
-                w.Press('F'); w.Press('F'); w.Press('F'); w.Press('F');
-                check.Expect(w.Did(a, b, c, a), $"repeated presses cycle through new activatables before wrapping: {w.Seen}");
+                uint a = w.Chest(2f); w.Chest(4f);
+                w.Press('F'); w.Press('F');
+                check.Expect(w.Did(a, a), $"with Cycle off (default), repeated presses keep acting on the nearest target: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();
+                w.TrackQueue = true;
+                uint a = w.Chest(2f); w.Chest(4f);
+                w.Press('F');
+                bool took = w.Press('F');
+                check.Expect(took && w.Did(a) && w.Lines.Count == 0 && w.QueuedActions.Count == 1 && w.Cancelled.Count == 0,
+                    $"with Cycle off (default), pressing again while the nearest target is already queued does not switch to a farther one: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
+                uint a = w.Chest(2f), b = w.Chest(4f), c = w.Chest(6f);
+                w.Press('F'); w.Press('F'); w.Press('F'); w.Press('F');
+                check.Expect(w.Did(a, b, c, a), $"with Cycle on, repeated presses cycle through new activatables before wrapping: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint a = w.Chest(2f), b = w.Chest(4f);
                 w.Press('F');
                 w.Press('F');
                 w.Change(a, t => { t.Pos = new System.Numerics.Vector3(5f, 0f, 0f); return t; });
                 w.Change(b, t => { t.Pos = new System.Numerics.Vector3(1f, 0f, 0f); return t; });
                 w.Press('F');
-                check.Expect(w.Did(a, b, a), $"wrap-around avoids re-queuing the last object even when it is now closer: {w.Seen}");
+                check.Expect(w.Did(a, b, a), $"with Cycle on, wrap-around avoids re-queuing the last object even when it is now closer: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint bag = w.Bag(2f), door = w.Door(4f), chest = w.Chest(6f);
                 w.Press('F'); w.Press('F'); w.Press('F'); w.Press('F');
-                check.Expect(w.Did(bag, door, chest, bag), $"repeated presses cycle across rules before wrapping: {w.Seen}");
+                check.Expect(w.Did(bag, door, chest, bag), $"with Cycle on, repeated presses cycle across rules before wrapping: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint only = w.Chest(2f);
                 w.Press('F'); w.Press('F');
                 check.Expect(w.Did(only, only), $"when nothing else is in range, a second press acts on the same object: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 InteractKnobs.DoorKey.Set("O");
                 uint a = w.Chest(2f), b = w.Chest(4f);
                 w.Press('F');
@@ -182,6 +202,7 @@ internal static class ActivatableEdges
             }
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 w.TrackQueue = true;
                 uint a = w.Chest(2f), b = w.Chest(4f), c = w.Chest(6f);
                 w.Press('F');
@@ -192,6 +213,7 @@ internal static class ActivatableEdges
             }
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 w.TrackQueue = true;
                 uint bag = w.Bag(2f), door = w.Door(4f), door2 = w.Door(6f);
                 w.Press('F');

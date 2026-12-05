@@ -21,11 +21,20 @@ internal static class PickUpEdges
             }
             {
                 var w = InteractWorldDouble.Install();
+                uint near = w.Item(2f); w.Item(5f);
+                w.Press('F');
+                w.Change(near, t => { t.Pending = true; return t; });
+                w.Press('F');
+                check.Expect(w.Did(near, near), $"with Cycle off (default), an item whose pickup the server has not answered is acted on again: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint near = w.Item(2f); uint far = w.Item(5f);
                 w.Press('F');
                 w.Change(near, t => { t.Pending = true; return t; });
                 w.Press('F');
-                check.Expect(w.Did(near, far), $"while a pickup is pending, a second press moves on to another item in range: {w.Seen}");
+                check.Expect(w.Did(near, far), $"with Cycle on, while a pickup is pending, a second press moves on to another item in range: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();

@@ -89,7 +89,7 @@ internal static unsafe class InteractCore
     /// <summary>How far, in metres, the Transition rule reaches.</summary>
     internal const float TransitionReach = 2f;
     /// <summary>Engine <c>CPanelActionQueue</c> action-type ids (from <c>CNWSObject::GetAQActionIDByID</c>).</summary>
-    internal const ushort AqMove = 0, AqPickUp = 1, AqOpenDoor = 5, AqDialog = 7, AqUseObject = 15;
+    internal const ushort AqMove = 0, AqPickUp = 1, AqOpenDoor = 5, AqCloseDoor = 6, AqDialog = 7, AqUseObject = 15;
     /// <summary>How far past a trigger's nearest edge a walk into it heads, in metres.</summary>
     internal const float Inset = 0.5f;
 
@@ -178,7 +178,7 @@ internal static unsafe class InteractCore
         {
             nint seesCb = (nint)(delegate* unmanaged[Cdecl]<nuint, float, float, float, float, float, float, byte>)&SeesTrampoline;
             r = RustHost.InteractPick(
-                (byte)key, ruleMask, InteractKnobs.Range.V, world.Player, world.Crosshair, world.Lock,
+                (byte)key, ruleMask, InteractKnobs.Range.V, InteractKnobs.Cycle.V, world.Player, world.Crosshair, world.Lock,
                 thingBuf, outVerts, qBuf, seesCb, (nuint)GCHandle.ToIntPtr(h));
         }
         finally

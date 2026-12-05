@@ -13,6 +13,7 @@ internal static class InteractKnobs
     internal static readonly Knob<string>[] Keys;
     internal static readonly Knob<bool> Transitions, Loot, PickUp, Doors, Talk, Activatables;
     internal static readonly Knob<float> Range;
+    internal static readonly Knob<bool> Cycle;
     internal static readonly Knob<bool> FeedbackText, FeedbackSound;
     internal static readonly Knob<string> Sound;
 
@@ -35,7 +36,7 @@ internal static class InteractKnobs
         LootKey = G.KeyBind("lootkey", "Loot", help: "Opens the nearest corpse or body bag within range.", changed: InteractInput.KeysChanged);
         PickUpKey = G.KeyBind("pickupkey", "Pick up", help: "Picks up the nearest item on the ground within range.",
                               changed: InteractInput.KeysChanged);
-        DoorKey = G.KeyBind("doorkey", "Door", help: "Opens the nearest closed door within range.", changed: InteractInput.KeysChanged);
+        DoorKey = G.KeyBind("doorkey", "Door", help: "Opens or closes the nearest door within range.", changed: InteractInput.KeysChanged);
         TalkKey = G.KeyBind("talkkey", "Talk", help: "Talks to the nearest friendly or neutral creature within range.",
                            changed: InteractInput.KeysChanged);
         ActivatableKey = G.KeyBind("activatablekey", "Activatable", help: "Activates the nearest usable placeable within range.",
@@ -45,11 +46,13 @@ internal static class InteractKnobs
         Transitions = G.Toggle("transition", "Area transitions", true, help: $"An exit within {Near} comes before everything else.");
         Loot = G.Toggle("loot", "Loot", true, help: "A corpse or body bag you can loot, within range.");
         PickUp = G.Toggle("pickup", "Pick up", true, help: "An item on the ground, within range.");
-        Doors = G.Toggle("door", "Doors", true, help: "A closed door, within range.");
+        Doors = G.Toggle("door", "Doors", true, help: "A door to open or close, within range.");
         Talk = G.Toggle("talk", "Talk", true, help: "A friendly or neutral creature outside your party, within range.");
         Activatables = G.Toggle("activatable", "Activatables", true, help: "A usable, unlocked, untrapped placeable, within range.");
         Range = G.Slider("range", "Range", 0f, InteractCore.Reach, 0.5f, InteractCore.Reach, "m",
                          help: $"How far Interact and its single-rule keys reach, except Transition (always {Near}).");
+        Cycle = G.Toggle("cycle", "Cycle through nearby targets", false, Tier.Advanced,
+                         help: "Skips objects you already interacted with so repeated presses move through nearby loot or placeables. Off, always acts on the nearest qualifying target.");
         G.Section("When nothing qualifies");
         FeedbackText = G.Toggle("feedbacktext", "Show a line", true, help: "A short line at the top of the screen says why nothing happened.");
         FeedbackSound = G.Toggle("feedbacksound", "Play a sound", true, help: "A quiet sound plays.");
