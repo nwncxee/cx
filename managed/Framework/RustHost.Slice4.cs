@@ -187,7 +187,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_interact_pick(
-        byte key, byte ruleMask, float range, float px, float py, float pz,
+        byte key, byte ruleMask, float range, byte cycle, float px, float py, float pz,
         uint crosshair, uint @lock,
         RustInteractThing* thingsPtr, nuint thingsLen,
         Vector3* outlinesPtr, nuint outlinesLen,
@@ -370,7 +370,7 @@ public static unsafe partial class RustHost
     }
 
     internal static RustInteractPickResult InteractPick(
-        byte key, byte ruleMask, float range, Vector3 player, uint crosshair, uint @lock,
+        byte key, byte ruleMask, float range, bool cycle, Vector3 player, uint crosshair, uint @lock,
         ReadOnlySpan<RustInteractThing> things, ReadOnlySpan<Vector3> outlines,
         ReadOnlySpan<RustInteractQueuedAction> queued, nint seesCb, nuint seesCtx)
     {
@@ -379,7 +379,7 @@ public static unsafe partial class RustHost
         fixed (Vector3* op = outlines)
         fixed (RustInteractQueuedAction* qp = queued)
             cxrs_interact_pick(
-                key, ruleMask, range, player.X, player.Y, player.Z, crosshair, @lock,
+                key, ruleMask, range, cycle ? (byte)1 : (byte)0, player.X, player.Y, player.Z, crosshair, @lock,
                 tp, (nuint)things.Length, op, (nuint)outlines.Length, qp, (nuint)queued.Length,
                 seesCb, seesCtx, &r);
         return r;

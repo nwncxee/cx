@@ -412,6 +412,7 @@ pub unsafe extern "C" fn cxrs_interact_pick(
     key: u8,
     rule_mask: u8,
     range: f32,
+    cycle: u8,
     px: f32,
     py: f32,
     pz: f32,
@@ -435,6 +436,7 @@ pub unsafe extern "C" fn cxrs_interact_pick(
         key,
         rule_mask,
         range,
+        cycle != 0,
         [px, py, pz],
         crosshair,
         lock,
@@ -562,13 +564,13 @@ mod tests {
             let mut pr = PickResult::default();
             let cb_addr = always_sees as *const () as usize;
             cxrs_interact_pick(
-                0, 0x3f, 10.0, 0.0, 0.0, 0.0, OBJECT_INVALID, OBJECT_INVALID,
+                0, 0x3f, 10.0, 0, 0.0, 0.0, 0.0, OBJECT_INVALID, OBJECT_INVALID,
                 things.as_ptr(), things.len(), core::ptr::null(), 0, core::ptr::null(), 0,
                 cb_addr, 0, &mut pr,
             );
             assert_eq!((pr.picked_index, pr.refused, pr.already_queued), (0, 0, 0));
             cxrs_interact_pick(
-                0, 0x3f, 10.0, 0.0, 0.0, 0.0, OBJECT_INVALID, OBJECT_INVALID,
+                0, 0x3f, 10.0, 0, 0.0, 0.0, 0.0, OBJECT_INVALID, OBJECT_INVALID,
                 core::ptr::null(), 0, core::ptr::null(), 0, core::ptr::null(), 0,
                 0, 0, core::ptr::null_mut(),
             );

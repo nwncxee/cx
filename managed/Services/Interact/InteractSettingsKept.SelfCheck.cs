@@ -19,11 +19,11 @@ internal static class InteractSettingsKept
         if (!KnobFile.Holding) { log.Info("InteractSettingsKept.SelfCheck: FAILED"); return false; }
         Knob[] knobs =
         {
-            InteractKnobs.Key, InteractKnobs.LootKey, InteractKnobs.Loot, InteractKnobs.Range, InteractKnobs.Sound,
+            InteractKnobs.Key, InteractKnobs.LootKey, InteractKnobs.Loot, InteractKnobs.Range, InteractKnobs.Cycle, InteractKnobs.Sound,
             ActionCam.Key, TabTarget.Enabled, DialogKnobs.Enabled,
         };
         string[] were = Array.ConvertAll(knobs, k => k.FormatStored());
-        string[] saved = { "G", "H", "0", "4.5", "gui_select", "[", Flip(were[6]), Flip(were[7]) };
+        string[] saved = { "G", "H", "0", "4.5", "1", "gui_select", "[", Flip(were[7]), Flip(were[8]) };
         (string Name, Func<ExtenderLog, bool> Run)[] suites =
         {
             ("LootApprovedExamples", LootApprovedExamples.SelfCheck), ("LootEdges", LootEdges.SelfCheck),

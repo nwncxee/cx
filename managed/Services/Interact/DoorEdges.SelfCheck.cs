@@ -42,13 +42,36 @@ internal static class DoorEdges
                 check.Expect(w.Did(d), $"the Door key still opens it: {w.Seen}");
             }
             foreach ((string what, bool open, bool destroyed, bool leadsAway) in new (string, bool, bool, bool)[]
-                     { ("an open door", true, false, false), ("a destroyed door", false, true, false), ("a transition door", false, false, true) })
+                     { ("a destroyed door", false, true, false), ("a transition door", false, false, true) })
             {
                 var w = InteractWorldDouble.Install();
                 InteractKnobs.DoorKey.Set("O");
                 w.Door(4f, open: open, destroyed: destroyed, leadsAway: leadsAway);
                 w.Press('O');
                 check.Expect(w.Acts.Count == 0, $"the Door key passes over {what} 4m away: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.DoorKey.Set("O");
+                uint d = w.Door(4f);
+                w.Press('F');
+                w.Change(d, t => { t.Open = true; return t; });
+                w.Press('F');
+                w.Change(d, t => { t.Open = false; return t; });
+                w.Press('O');
+                w.Change(d, t => { t.Open = true; return t; });
+                w.Press('O');
+                check.Expect(w.Did(d, d, d, d), $"Interact and the Door key both open and close the same door repeatedly: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                uint openDoor = w.Door(2f, open: true);
+                uint chest = w.Chest(5f);
+                w.Press('F');
+                check.Expect(w.Did(chest), $"an open door yields to a nearby activatable: {w.Seen}");
+                w.Crosshair = openDoor;
+                w.Press('F');
+                check.Expect(w.Did(chest, openDoor), $"pointing at the open door closes it even when an activatable is in range: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();
