@@ -26,6 +26,9 @@ internal static unsafe partial class GuiPassVk
         public VertexLayoutId Layout;
         public readonly BufferId[] Vtx = new BufferId[NowList + 1];
         public readonly long[] VtxCap = new long[NowList + 1];
+        public readonly UiDrawList?[] List = new UiDrawList?[NowList + 1];
+        public readonly ulong[] ListGen = new ulong[NowList + 1];
+        public readonly int[] ListVertN = new int[NowList + 1];
     }
 
     private const int KindCount = (int)UiDrawKind.IconPlt + 1;
@@ -113,9 +116,28 @@ internal static unsafe partial class GuiPassVk
         GuiVkState s = _s;
         ImageId screen = s.Into.IsNull ? vk.Screen() : s.Into;
         if (l.CmdN == 0 || l.ViewW <= 0 || l.ViewH <= 0 || screen.IsNull || !WinEnsure(vk, s.Win, log)) return true;
+        BufferId prevBuf = s.Win.Vtx[li];
         if (!Grow(vk, ref s.Win.Vtx[li], ref s.Win.VtxCap[li], Math.Max((long)l.VertN * sizeof(float), 64), BufferUse.Vertex,
                   $"vk ui windows {li}", log)) return false;
-        cl.UpdateBuffer(s.Win.Vtx[li], 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(l.Verts.AsSpan(0, l.VertN)));
+        BufferId buf = s.Win.Vtx[li];
+        if (buf != prevBuf || !ReferenceEquals(s.Win.List[li], l) || s.Win.ListGen[li] != l.VertsGen || s.Win.ListVertN[li] != l.VertN)
+        {
+            if (buf == prevBuf && ReferenceEquals(s.Win.List[li], l) && s.Win.ListVertN[li] == l.VertN
+                && s.Win.ListGen[li] >= l.FrameBaseGen && !l.DirtyFull
+                && (uint)l.DirtyStart < (uint)l.DirtyEnd && l.DirtyEnd <= l.VertN)
+            {
+                long byteOff = (long)l.DirtyStart * sizeof(float);
+                cl.UpdateBuffer(buf, byteOff, System.Runtime.InteropServices.MemoryMarshal.AsBytes(
+                    l.Verts.AsSpan(l.DirtyStart, l.DirtyEnd - l.DirtyStart)));
+            }
+            else
+            {
+                cl.UpdateBuffer(buf, 0, System.Runtime.InteropServices.MemoryMarshal.AsBytes(l.Verts.AsSpan(0, l.VertN)));
+            }
+            s.Win.List[li] = l;
+            s.Win.ListGen[li] = l.VertsGen;
+            s.Win.ListVertN[li] = l.VertN;
+        }
         ImageId atlas = TextRig.VkAtlas(vk, out SamplerId atlasSampler);
         bool scene = UiScene.GetVk(out Matrix4x4 vp, out Vector2 k, out ImageId depth);
         Matrix4x4 ortho = TextRig.Ortho(l.ViewW, l.ViewH);
@@ -128,42 +150,73 @@ internal static unsafe partial class GuiPassVk
         side.BindVertexBuffer(s.Win.Vtx[li]);
         Span<BufferBinding> ubo = stackalloc BufferBinding[1];
         Span<ImageBinding> img = stackalloc ImageBinding[4];
+        bool hasPrev = false, hasScissor = false;
+        UiCmd prev = default;
+        int prevLoose = -1, psx = 0, psy = 0, psw = 0, psh = 0;
         for (int i = 0; i < l.CmdN; i++)
         {
             ref UiCmd c = ref l.Cmds[i];
             WinProg w = s.Win.Progs[(int)c.Kind]!;
             PipelineId pipe = Pipeline(w.P, s.Win.Layout, WinBlend, Topology.Triangles, log);
             if (pipe.IsNull) { s.Skipped++; continue; }
-            int loose = Block(w.P, new WinFill(w, l, i, ortho, scene, vp, k), log);
+            bool sameKind = hasPrev && c.Kind == prev.Kind;
+            bool sameFill = sameKind && SameWinFill(in prev, in c, l);
+            int loose = sameFill ? prevLoose : Block(w.P, new WinFill(w, l, i, ortho, scene, vp, k), log);
             if (loose < 0) return false;
             // a pipeline bind re-asserts the pipeline's own depth and raster state, so a window's must follow it
             if (pipe != b.Pipe) { side.SetPipeline(pipe); side.SetDepthState(default); side.SetRasterState(default); b.Pipe = pipe; }
-            if (c.Clip) side.SetScissor(c.Cx, l.ViewH - (c.Cy + c.Ch), Math.Max(c.Cw, 0), Math.Max(c.Ch, 0));
-            else side.SetScissor(0, 0, l.ViewW, l.ViewH);
-            int nt = 0;
-            ubo[0] = new BufferBinding(UboSlots.Loose, s.Loose, loose, w.P.Block.Length);
-            foreach (VkOpaque o in w.P.Opaques)
+            int sx = c.Clip ? c.Cx : 0;
+            int sy = c.Clip ? l.ViewH - (c.Cy + c.Ch) : 0;
+            int sw = c.Clip ? Math.Max(c.Cw, 0) : l.ViewW;
+            int sh = c.Clip ? Math.Max(c.Ch, 0) : l.ViewH;
+            if (!hasScissor || sx != psx || sy != psy || sw != psw || sh != psh)
             {
-                if (o.Set != 0 || o.Kind != VkBindKind.Sampled || nt == img.Length) continue;
-                ImageBinding t = o.Name switch
-                {
-                    "uTex" when c.Kind == UiDrawKind.Text => atlas.IsNull ? Texture(s, 0) : new ImageBinding(0, atlas, atlasSampler),
-                    "uTex" => c.Sampler ? Texture(s, (int)c.Tex) with { Sampler = s.Linear } : Texture(s, (int)c.Tex),
-                    "uPal" when c.Pal == Db.PltPalettes.Texture && !s.Palette.IsNull => new ImageBinding(0, s.Palette, s.Nearest),
-                    "uPal" => Texture(s, (int)c.Pal),
-                    "uDepth" when scene => new ImageBinding(0, depth, s.Nearest),
-                    _ => new ImageBinding(0, s.StandIn, s.Nearest),
-                };
-                img[nt++] = t with { Slot = o.Binding };
+                side.SetScissor(sx, sy, sw, sh);
+                psx = sx; psy = sy; psw = sw; psh = sh;
+                hasScissor = true;
             }
-            VkBindTally.Count(VkBindBy.Gui);
-            side.BindSet(0, new BindSet(ubo, default, img[..nt], default));
+            bool sameTex = sameKind
+                        && (c.Kind == UiDrawKind.Text || (c.Tex == prev.Tex && c.Sampler == prev.Sampler))
+                        && (c.Kind != UiDrawKind.IconPlt || c.Pal == prev.Pal);
+            if (!sameFill || !sameTex || loose != prevLoose)
+            {
+                int nt = 0;
+                ubo[0] = new BufferBinding(UboSlots.Loose, s.Loose, loose, w.P.Block.Length);
+                foreach (VkOpaque o in w.P.Opaques)
+                {
+                    if (o.Set != 0 || o.Kind != VkBindKind.Sampled || nt == img.Length) continue;
+                    ImageBinding t = o.Name switch
+                    {
+                        "uTex" when c.Kind == UiDrawKind.Text => atlas.IsNull ? Texture(s, 0) : new ImageBinding(0, atlas, atlasSampler),
+                        "uTex" => c.Sampler ? Texture(s, (int)c.Tex) with { Sampler = s.Linear } : Texture(s, (int)c.Tex),
+                        "uPal" when c.Pal == Db.PltPalettes.Texture && !s.Palette.IsNull => new ImageBinding(0, s.Palette, s.Nearest),
+                        "uPal" => Texture(s, (int)c.Pal),
+                        "uDepth" when scene => new ImageBinding(0, depth, s.Nearest),
+                        _ => new ImageBinding(0, s.StandIn, s.Nearest),
+                    };
+                    img[nt++] = t with { Slot = o.Binding };
+                }
+                VkBindTally.Count(VkBindBy.Gui);
+                side.BindSet(0, new BindSet(ubo, default, img[..nt], default));
+            }
+            hasPrev = true;
+            prev = c;
+            prevLoose = loose;
             side.Draw(c.Count, 1, c.First, 0);
             s.Drawn++;
         }
         Close(cl, ref pass);
         return true;
     }
+
+    /// <summary>True when two consecutive window commands produce byte-identical <see cref="WinFill"/> loose blocks.</summary>
+    private static bool SameWinFill(in UiCmd a, in UiCmd b, UiDrawList l)
+        => a.Alpha == b.Alpha && a.OffX == b.OffX && a.OffY == b.OffY
+        && a.Wx == b.Wx && a.Wy == b.Wy && a.Wz == b.Wz
+        && a.Ax == b.Ax && a.Ay == b.Ay
+        && (a.Occl ? a.Hidden : TextRig.NoSceneTest) == (b.Occl ? b.Hidden : TextRig.NoSceneTest)
+        && (a.Kind != UiDrawKind.IconPlt || (a.U1 == b.U1 && a.V0 == b.V0
+            && l.Rows.AsSpan(a.RowsAt, TextRig.PltRows).SequenceEqual(l.Rows.AsSpan(b.RowsAt, TextRig.PltRows))));
 
     /// <summary>Under the loading hold: the window programs, and each one's pipeline into the screen's format, so the
     /// first windows past the hold build none; the rest wait for the next hold frame once the prewarm's budget since

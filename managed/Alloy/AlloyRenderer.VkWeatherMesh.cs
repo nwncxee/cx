@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Numerics;
 using CX.Framework;
 using CX.Graphics;
@@ -21,7 +22,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly VkProg?[] Prog = new VkProg?[2];
         public readonly PipelineId[] Pipe = new PipelineId[2], LatePipe = new PipelineId[2];
         public readonly Weather.Loc[] L = new Weather.Loc[2];
-        public readonly bool[] Tried = new bool[2];
+        public readonly bool[] Tried = new bool[2], PipeTried = new bool[2], LateTried = new bool[2];
     }
 
     /// <summary>Lattice points one task workgroup walks: <c>CX_WX_GROUP</c> in <c>cx_wx_load</c>.</summary>
@@ -40,58 +41,84 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Whether this frame's <paramref name="k"/> (0 rain, 1 snow) and its <paramref name="drips"/> draw through the
     /// mesh path: the device offers it, its programs built, and the frame writes no rain motion (<paramref name="motion"/>).</summary>
-    private static bool VkWxMeshPath(VkBackend vk, VkWxState s, int k, int drips, bool motion, ExtenderLog log)
-        => !motion && VkWxMeshEnsure(vk, s, k, log) && (drips <= 0 || VkWxMeshEnsure(vk, s, 0, log));
+    private static bool VkWxMeshPath(VkBackend vk, VkWxState s, int k, int drips, bool motion, ExtenderLog log, bool sync = false)
+        => !motion && VkWxMeshEnsure(vk, s, k, log, sync) && (drips <= 0 || VkWxMeshEnsure(vk, s, 0, log, sync));
 
     /// <summary>For the mesh path golden: the path a rain frame with roof drips takes on <paramref name="vk"/>, writing rain's
     /// own motion or not, and the line the pass says once about it; <paramref name="again"/> is whether a second ask would say it again.</summary>
     internal static Weather.WxPath VkWxPath(VkBackend vk, ExtenderLog log, out string line, out bool again, bool motion = false)
     {
         var s = new VkWxState { Dev = vk };
-        Weather.WxPath path = VkWxMeshPath(vk, s, 0, 1, motion, log) ? Weather.WxPath.Mesh : Weather.WxPath.Compute;
+        Weather.WxPath path = VkWxMeshPath(vk, s, 0, 1, motion, log, sync: true) ? Weather.WxPath.Mesh : Weather.WxPath.Compute;
         line = VkWxPathLine(s, vk, path) ?? "";
         again = VkWxPathLine(s, vk, path) != null;
         return path;
     }
 
     /// <summary>Program <paramref name="k"/> (0 rain and drips, 1 snow) as task, mesh and fragment stages, and its
-    /// pipeline, made once per device; false on a device without mesh shaders, or when one was refused (said once, and the
-    /// compute path draws instead).</summary>
-    private static bool VkWxMeshEnsure(VkBackend vk, VkWxState s, int k, ExtenderLog log)
+    /// pipeline, made once per device (or queued asynchronously on <c>LinkWorker</c> when <paramref name="sync"/> is
+    /// false). False on a device without mesh shaders, while compiling in flight, or when refused.</summary>
+    private static bool VkWxMeshEnsure(VkBackend vk, VkWxState s, int k, ExtenderLog log, bool sync = false)
     {
         if (!vk.MeshShaders) return false;
         VkWxMeshState m = s.MeshState ??= new VkWxMeshState();
-        if (m.Tried[k]) return m.Prog[k] != null;
-        m.Tried[k] = true;
-        string label = $"{VkWxLabel(k)} mesh";
-        (string ts, string ms, string fs) = Weather.VkMeshTexts(k == 1, log);
-        VkProg? p = BuildWxMeshProg(vk, m, k, ts, ms, fs, label, log);
-        if (p == null)
+        if (!m.Tried[k])
         {
-            (string et, string em, string ef) = Weather.VkMeshTexts(k == 1, log, embeddedOnly: true);
-            if (et != ts || em != ms || ef != fs)
+            m.Tried[k] = true;
+            string label = $"{VkWxLabel(k)} mesh";
+            (string ts, string ms, string fs) = Weather.VkMeshTexts(k == 1, log);
+            VkProg? p = BuildWxMeshStage(vk, m, k, ts, ms, fs, label, log);
+            if (p == null)
             {
-                log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
-                NotePassShaderFallback(label);
-                p = BuildWxMeshProg(vk, m, k, et, em, ef, label, log);
+                (string et, string em, string ef) = Weather.VkMeshTexts(k == 1, log, embeddedOnly: true);
+                if (et != ts || em != ms || ef != fs)
+                {
+                    log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
+                    NotePassShaderFallback(label);
+                    p = BuildWxMeshStage(vk, m, k, et, em, ef, label, log);
+                }
+            }
+            m.Prog[k] = p;
+            if (p == null)
+            {
+                m.PipeTried[k] = true;
+                log.Always($"AlloyRenderer: the Vulkan {label} program was REFUSED (logged above) -- the precipitation is culled in compute instead");
+                return false;
             }
         }
-        m.Prog[k] = p;
-        if (p == null)
-            log.Always($"AlloyRenderer: the Vulkan {label} program was REFUSED (logged above) -- the precipitation is culled in compute instead");
-        return p != null;
+        if (m.Prog[k] == null || m.PipeTried[k]) return false;
+        if (!m.Pipe[k].IsNull) return true;
+        PipelineDesc d = VkWxMeshPipeDesc(m.Prog[k]!, $"vk {VkWxLabel(k)} mesh", true);
+        if (sync)
+        {
+            m.Pipe[k] = vk.CreatePipeline(in d);
+            if (!m.Pipe[k].IsNull) return true;
+            m.PipeTried[k] = true;
+            VkProgFree(vk, m.Prog[k]);
+            m.Prog[k] = null;
+            log.Always($"AlloyRenderer: the Vulkan {VkWxLabel(k)} mesh program was REFUSED (logged above) -- the precipitation is culled in compute instead");
+            return false;
+        }
+        if (!vk.CreatePipelineAsync(in d, out PipelineId ready))
+        {
+            m.PipeTried[k] = true;
+            VkProgFree(vk, m.Prog[k]);
+            m.Prog[k] = null;
+            log.Always($"AlloyRenderer: the Vulkan {VkWxLabel(k)} mesh program was REFUSED (logged above) -- the precipitation is culled in compute instead");
+            return false;
+        }
+        if (ready.IsNull) return false;
+        m.Pipe[k] = ready;
+        return true;
     }
 
-    private static VkProg? BuildWxMeshProg(VkBackend vk, VkWxMeshState m, int k, string ts, string ms, string fs,
-                                           string label, ExtenderLog log)
+    private static VkProg? BuildWxMeshStage(VkBackend vk, VkWxMeshState m, int k, string ts, string ms, string fs,
+                                            string label, ExtenderLog log)
     {
         VkProgramText t = VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units);
         VkProg? p = VkBuildMesh(vk, t, label, log);
         if (p == null) return null;
         LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
-        PipelineDesc d = VkWxMeshPipeDesc(p, $"vk {label}", true);
-        m.Pipe[k] = vk.CreatePipeline(in d);
-        if (m.Pipe[k].IsNull) { VkProgFree(vk, p); return null; }
         return p;
     }
 
@@ -133,15 +160,44 @@ public sealed unsafe partial class AlloyRenderer
         return p;
     }
 
-    /// <summary>Program <paramref name="k"/>'s depth-less mesh pipeline, made once per device; null when refused, which is
-    /// said once and draws the precipitation in the scene from the next frame.</summary>
+    /// <summary>Program <paramref name="k"/>'s depth-less mesh pipeline, compiled asynchronously onto <c>LinkWorker</c>
+    /// so post-hold triggers never block the frame thread; default while still compiling or when refused.</summary>
     private static PipelineId VkWxMeshLatePipe(VkBackend vk, VkWxMeshState m, VkWxState s, int k, ExtenderLog log)
     {
         if (!m.LatePipe[k].IsNull) return m.LatePipe[k];
+        if (m.LateTried[k] || m.Prog[k] == null) return default;
         PipelineDesc d = VkWxMeshPipeDesc(m.Prog[k]!, $"vk {VkWxLabel(k)} mesh after the resolve", false);
-        m.LatePipe[k] = vk.CreatePipeline(in d);
-        if (m.LatePipe[k].IsNull) VkWxLateRefused(s, $"its {VkWxLabel(k)} mesh pipeline was REFUSED (logged above)", log);
-        return m.LatePipe[k];
+        if (!vk.CreatePipelineAsync(in d, out PipelineId ready))
+        {
+            m.LateTried[k] = true;
+            VkWxLateRefused(s, $"its {VkWxLabel(k)} mesh pipeline was REFUSED (logged above)", log);
+            return default;
+        }
+        if (!ready.IsNull) m.LatePipe[k] = ready;
+        return ready;
+    }
+
+    /// <summary>Under the loading hold: step weather mesh stage compilation and queue both scene and late mesh
+    /// pipelines onto <c>LinkWorker</c> within <paramref name="deadlineTicks"/>. True when done (or disabled/unsupported).</summary>
+    internal static bool VkWxMeshPrewarmStep(VkBackend vk, long deadlineTicks, ExtenderLog log)
+    {
+        if (!Weather.Enabled.V || !vk.MeshShaders) return true;
+        VkWxState s = _vkWx;
+        if (s.Dev != vk) _vkWx = s = new VkWxState { Dev = vk };
+        VkWxMeshState m = s.MeshState ??= new VkWxMeshState();
+        for (int k = 0; k < 2; k++)
+        {
+            bool builtStage = !m.Tried[k];
+            VkWxMeshEnsure(vk, s, k, log, sync: false);
+            if (m.Prog[k] != null && m.LatePipe[k].IsNull && !m.LateTried[k])
+            {
+                PipelineDesc d = VkWxMeshPipeDesc(m.Prog[k]!, $"vk {VkWxLabel(k)} mesh after the resolve", false);
+                if (!vk.CreatePipelineAsync(in d, out PipelineId ready)) m.LateTried[k] = true;
+                else if (!ready.IsNull) m.LatePipe[k] = ready;
+            }
+            if (builtStage && Stopwatch.GetTimestamp() >= deadlineTicks) return false;
+        }
+        return true;
     }
 
     /// <summary><paramref name="count"/> lattice points of <paramref name="kind"/> (1 rain, 2 snow, 3 drips) through mesh

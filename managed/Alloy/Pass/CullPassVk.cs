@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -64,10 +65,13 @@ internal static class CullPassVk
         /// <summary>This frame's list, staged at the cull site; <see cref="Groups"/> 0 means nothing to cut.</summary>
         public CullSrcRec[]? Records;
         public Sphere[]? Spheres;
+        /// <summary>Last source-record upload version and draw count on <see cref="Src"/>, for skipping/tail-uploading unchanged ranges.</summary>
+        public int LastSrcVer = -1, LastSrcN;
         /// <summary>The staged bounds are this pass's to publish: a world pass's are, a capture pass's are not.</summary>
         public bool Publish;
         public int Groups, DrawN, SphereSlots, RunGroups;
         public CullBlock Block;
+        public readonly int[] DirtyScratch = new int[1024];
     }
 
     private static CullVkState _s = new();
@@ -132,6 +136,70 @@ internal static class CullPassVk
         s.SphAt = at;
         return true;
     }
+
+    /// <summary>Delta overload of <see cref="PublishSpheres(VkBackend, CommandList, ReadOnlySpan{Sphere})"/>:
+    /// merges the N-2 build's <paramref name="dirtyPrev"/> and this build's <paramref name="dirtyCurr"/>,
+    /// sorts/dedups and coalesces contiguous slot spans into the rotating bounds buffer unless
+    /// <paramref name="full"/> or buffer creation/growth requires a full upload.</summary>
+    internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph,
+                                        ReadOnlySpan<int> dirtyPrev, ReadOnlySpan<int> dirtyCurr, bool full)
+    {
+        if (_s.Dev != vk) _s = new CullVkState { Dev = vk };
+        var s = _s;
+        vk.Destroy(s.SphRetired);
+        s.SphRetired = default;
+        int at = s.SphAt ^ 1;
+        ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(sph);
+        bool needFull = full || s.Sph[at].IsNull || bytes.Length > s.SphCap[at] || s.SphSlots[at] < sph.Length;
+        if (s.Sph[at].IsNull || bytes.Length > s.SphCap[at])
+        {
+            s.SphRetired = s.Sph[at];
+            s.SphCap[at] = Math.Max(bytes.Length, 4);
+            s.Sph[at] = vk.CreateBuffer(new BufferDesc(s.SphCap[at], BufferUse.Storage, MemoryKind.Upload, "cull bounds"));
+            if (s.Sph[at].IsNull) s.SphCap[at] = 0;
+        }
+        if (s.Sph[at].IsNull) { s.SphSlots[at] = 0; return false; }
+        if (needFull)
+        {
+            cl.UpdateBuffer(s.Sph[at], 0, bytes);
+        }
+        else if (dirtyPrev.Length > 0 || dirtyCurr.Length > 0)
+        {
+            int total = dirtyPrev.Length + dirtyCurr.Length;
+            if (total > s.DirtyScratch.Length)
+            {
+                cl.UpdateBuffer(s.Sph[at], 0, bytes);
+            }
+            else
+            {
+                Span<int> idx = s.DirtyScratch.AsSpan(0, total);
+                dirtyPrev.CopyTo(idx);
+                dirtyCurr.CopyTo(idx.Slice(dirtyPrev.Length));
+                idx.Sort();
+                const int MaxGap = 8; // <= 128 B gap coalescing
+                int stride = Unsafe.SizeOf<Sphere>();
+                int k = 0;
+                while (k < idx.Length)
+                {
+                    int start = idx[k];
+                    if ((uint)start >= (uint)sph.Length) { k++; continue; }
+                    int end = start + 1;
+                    k++;
+                    while (k < idx.Length)
+                    {
+                        int next = idx[k];
+                        if (next < end) { k++; continue; }
+                        if (next < sph.Length && next - end <= MaxGap) { end = next + 1; k++; continue; }
+                        break;
+                    }
+                    cl.UpdateBuffer(s.Sph[at], start * stride, MemoryMarshal.AsBytes(sph.Slice(start, end - start)));
+                }
+            }
+        }
+        s.SphSlots[at] = sph.Length;
+        s.SphAt = at;
+        return true;
+    }
     /// <summary>Room for the fixture's uploads, blocks and binds; the frame's own list is <see cref="VulkanFrame"/>'s.</summary>
     private const int ArenaBytes = 4096;
     /// <summary>The mirror-plane height that clips nothing: only the planar reflection's dispatch sets one.</summary>
@@ -164,7 +232,7 @@ internal static class CullPassVk
     /// <summary>Record the staged list's upload and the prepass set into <paramref name="cl"/>, ahead of anything
     /// that reads them; the colour set waits for <see cref="RecordColour"/>. False (logged) when the device refused
     /// the pass: the frame has no other visibility test, so the caller fails Alloy.</summary>
-    internal static bool Record(VkBackend vk, CommandList cl, ExtenderLog log)
+    internal static bool Record(VkBackend vk, CommandList cl, ExtenderLog log, int srcVer = -1, int dirtyFrom = 0)
     {
         if (!Ensure(vk, log)) return false;
         var s = _s;
@@ -174,13 +242,17 @@ internal static class CullPassVk
         s.Publish = false;
         s.Ran = s.Fresh = s.RetestPending = false;
         Follow(vk, s);
-        if (publish && s.Spheres != null && !PublishSpheres(vk, cl, s.Spheres.AsSpan(0, s.SphereSlots)))
+        if (publish && s.Spheres != null)
         {
-            log.Always("CullPassVk: the device REFUSED the cull bounds buffer -- no visibility test and no shadow bounds");
-            return false;
+            AlloyRenderer.TakeCullSphereDirty(out ReadOnlySpan<int> dirtyPrev, out ReadOnlySpan<int> dirtyCurr, out bool full);
+            if (!PublishSpheres(vk, cl, s.Spheres.AsSpan(0, s.SphereSlots), dirtyPrev, dirtyCurr, full))
+            {
+                log.Always("CullPassVk: the device REFUSED the cull bounds buffer -- no visibility test and no shadow bounds");
+                return false;
+            }
         }
         if (groups <= 0 || s.Records == null) return true;
-        if (!Upload(vk, cl, groups, s.DrawN, s.Records)) return false;
+        if (!Upload(vk, cl, groups, s.DrawN, s.Records, srcVer, dirtyFrom)) return false;
         s.RunGroups = groups;
         Phase(cl, Prepass, groups, ref s.Block, Occludes && CullPass.Retest);
         s.Ran = true;
@@ -275,11 +347,14 @@ internal static class CullPassVk
     private const int HiZGroup = 8;
 
     /// <summary>Upload the draw list into <paramref name="cl"/>, every phase's sets sized for it; the bounds are
-    /// <see cref="PublishSpheres"/>'s. False when the device refused a buffer (logged).</summary>
-    private static bool Upload(VkBackend vk, CommandList cl, int groups, int drawN, CullSrcRec[] src)
+    /// <see cref="PublishSpheres"/>'s. Skips <c>cull source</c> upload when <paramref name="srcVer"/> &gt;= 0 matches
+    /// the last upload on an ungrown buffer, and uploads only <paramref name="dirtyFrom"/>.. when only the tail moved.
+    /// False when the device refused a buffer (logged).</summary>
+    private static bool Upload(VkBackend vk, CommandList cl, int groups, int drawN, CullSrcRec[] src, int srcVer = -1, int dirtyFrom = 0)
     {
         var s = _s;
         ReadOnlySpan<byte> srcBytes = MemoryMarshal.AsBytes(src.AsSpan(0, drawN));
+        BufferId prevSrc = s.Src;
         HeldBuffer.Grow(vk, ref s.Src, ref s.SrcCap, srcBytes.Length, BufferUse.Storage, MemoryKind.Upload, "cull source");
         const BufferUse Out = BufferUse.Storage | BufferUse.Indirect | BufferUse.CopySrc;
         int phases = s.MirrorAsked ? Phases : Mirror;
@@ -291,9 +366,27 @@ internal static class CullPassVk
         }
         HeldBuffer.Zeroed(vk, cl, ref s.Key, ref s.KeyCap, (long)drawN * sizeof(float), BufferUse.Storage, "cull sort keys");
         HeldBuffer.Zeroed(vk, cl, ref s.Rej, ref s.RejCap, (long)drawN * sizeof(uint), BufferUse.Storage, "cull hi-Z verdicts");
-        if (s.Src.IsNull || s.Key.IsNull || s.Rej.IsNull) return false;
-        for (int p = 0; p < phases; p++) if (s.Cmd[p].IsNull || s.Slot[p].IsNull || s.Cnt[p].IsNull) return false;
+        if (s.Src.IsNull || s.Key.IsNull || s.Rej.IsNull) { s.LastSrcVer = -1; s.LastSrcN = 0; return false; }
+        for (int p = 0; p < phases; p++) if (s.Cmd[p].IsNull || s.Slot[p].IsNull || s.Cnt[p].IsNull) { s.LastSrcVer = -1; s.LastSrcN = 0; return false; }
+        bool grow = s.Src != prevSrc;
+        if (srcVer >= 0 && !grow)
+        {
+            if (srcVer == s.LastSrcVer && s.LastSrcN == drawN) return true;
+            if (dirtyFrom > 0 && dirtyFrom <= drawN && s.LastSrcVer >= 0 && srcVer == s.LastSrcVer + 1 && s.LastSrcN >= dirtyFrom)
+            {
+                if (dirtyFrom < drawN)
+                {
+                    int stride = Unsafe.SizeOf<CullSrcRec>();
+                    cl.UpdateBuffer(s.Src, (long)dirtyFrom * stride, srcBytes.Slice(dirtyFrom * stride));
+                }
+                s.LastSrcVer = srcVer;
+                s.LastSrcN = drawN;
+                return true;
+            }
+        }
         cl.UpdateBuffer(s.Src, 0, srcBytes);
+        s.LastSrcVer = srcVer;
+        s.LastSrcN = drawN;
         return true;
     }
 

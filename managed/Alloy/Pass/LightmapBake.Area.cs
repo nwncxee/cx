@@ -21,7 +21,7 @@ internal sealed class LightmapAreaPlan
     private const uint Magic = 0x414c5843;   // not-an-offset: the file's first four bytes
     /// <summary>Bumped with the layout below or with anything the plan's fields mean (5: full off-frustum static caster admission).</summary>
     internal const int Version = 5;
-    /// <summary>Unions one plan may ask the install to hold at once. A page's union is at most 96 MiB (three planes), and an
+    /// <summary>Unions one plan may ask the install to hold at once. A page's union is at most 48 MiB (three planes), and an
     /// area that wants more than this is refused rather than allowed to bloat the heap while it waits for the
     /// edge. ponytail: upload straight out of the inflate if an area ever legitimately needs more.</summary>
     internal const long MaxUnionBytes = 1152L << 20;

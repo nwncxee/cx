@@ -1,6 +1,6 @@
 // The cluster build. One invocation per froxel: reconstruct the froxel's eye-space AABB from the
 // projection diagonal (x = ndc.x * depth / P00), then a sphere-vs-AABB test per light. O(clusters *
-// lights) with no CPU involvement -- 3456 * ~120 tests is nothing for the GPU and, unlike the engine's
+// lights) with no CPU involvement -- 31104 * ~120 tests scales cleanly on the GPU and, unlike the engine's
 // CPU prioritizer, its cost does not grow with draw count.
 #version 460 core
 layout(local_size_x = $GROUP$) in;
@@ -43,6 +43,9 @@ const uint FLAG_LIVE = 0x80000000u, FLAG_CULL = 0x40000000u, FLAG_CAND = 0x20000
 const float SLACK = 1e-3;
 
 shared uint sTally[3];
+shared vec4 sLViewR2[$GROUP$];
+shared vec4 sLWorldR[$GROUP$];
+shared vec4 sLColW[$GROUP$];
 
 // Could a baked static light in cube slot `slot` go HOT anywhere in this froxel -- could the lit stage's
 // per-fragment ray test (cx_lightfrag: the light-to-fragment segment within a mover sphere, padded at publish) pass
@@ -133,161 +136,172 @@ uint Partition(uint base, uint a, uint b, uint flag)
     return m;
 }
 
-void Build(uint id, out uint binned, out uint keptOut, out uint candOut, out bool overflow)
-{
-    int gx = int(id) % uGrid.x;
-    int gy = (int(id) / uGrid.x) % uGrid.y;
-    int gz = int(id) / (uGrid.x * uGrid.y);
-
-    float lz = log(uZ.y / uZ.x);
-    float d0 = uZ.x * exp(lz * (float(gz) / float(uGrid.z)));
-    float d1 = uZ.x * exp(lz * (float(gz + 1) / float(uGrid.z)));
-    float x0 = -1.0 + 2.0 * float(gx) / float(uGrid.x), x1 = -1.0 + 2.0 * float(gx + 1) / float(uGrid.x);
-    float y0 = -1.0 + 2.0 * float(gy) / float(uGrid.y), y1 = -1.0 + 2.0 * float(gy + 1) / float(uGrid.y);
-    // The bounds' box: the froxel grown by the jitter pixel, and slice 0 from the eye (a fragment nearer than
-    // uZ.x clamps into it). Binning keeps the exact box, so the lists themselves are what they were.
-    float pd0 = gz == 0 ? 0.0 : d0 * (1.0 - SLACK), pd1 = d1 * (1.0 + SLACK);
-
-    vec3 lo = vec3(1e30), hi = vec3(-1e30), plo = vec3(1e30), phi = vec3(-1e30);
-    for (int c = 0; c < 8; c++)
-    {
-        float d = (c & 4) == 0 ? d0 : d1;
-        vec3 p = vec3(((c & 1) == 0 ? x0 : x1) * d / uProjXY.x,
-                      ((c & 2) == 0 ? y0 : y1) * d / uProjXY.y,
-                      -d);
-        lo = min(lo, p); hi = max(hi, p);
-        float pd = (c & 4) == 0 ? pd0 : pd1;
-        vec3 q = vec3(((c & 1) == 0 ? x0 - uPad.x : x1 + uPad.x) * pd / uProjXY.x,
-                      ((c & 2) == 0 ? y0 - uPad.y : y1 + uPad.y) * pd / uProjXY.y,
-                      -pd);
-        plo = min(plo, q); phi = max(phi, q);
-    }
-    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
-
-    // light.relevance's floor. The lit stage cuts a light whose importance is under uRel.x of the brightest
-    // binned light AT THAT FRAGMENT; L is a value that brightest is never under anywhere in the box (the
-    // best farthest-point importance), so a light whose NEAREST-point importance is <= uRel.x * L is cut at
-    // every fragment here, and a light whose nearest point cannot reach L is never the brightest. Both are
-    // per-fragment facts made per froxel: no cluster seam can come of either. Off with relevance off and under
-    // /light bincap (the cap could evict the light L came from); a froxel past CAP (the same) keeps zero floors,
-    // so it cuts only lights that light nothing there.
-    bool bound = uRel.x > 0.0 && uRel.x < 1.0 && uBinCap <= 0;
-    float floorI = 0.0, floorV = 0.0;
-    if (bound)
-    {
-        uint nb = 0u;
-        for (int i = 0; i < uLightCount; i++)
-        {
-            vec4 pr = uLights[i * 2];
-            float r = ReachR(pr, uLights[i * 2 + 1].rgb);
-            vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
-            vec3 dv = e - clamp(e, lo, hi);
-            if (dot(dv, dv) > r * r) continue;
-            nb++;
-            vec3 fv = max(abs(e - plo), abs(e - phi));
-            float df = dot(fv, fv);
-            vec3 col = uLights[i * 2 + 1].rgb;
-            floorI = max(floorI, Importance(pr, col, df, at));
-            floorV = max(floorV, Vision(pr, col, df, at));
-        }
-        if (nb > CAP) { floorI = 0.0; floorV = 0.0; }
-        floorI *= 1.0 - SLACK; floorV *= 1.0 - SLACK;
-    }
-
-    // #336: walk order, unsorted. A per-froxel order for the receiver's tap cap put the cap's seam
-    // on the cluster grid (screen-aligned squares wherever four cube lights overlapped); the cap
-    // chooses per FRAGMENT now, so the list needs no order.
-    uint n = 0u;
-    uint base = id * CAP;
-    uint dropped = 0u;
-    // EXPERIMENT (/light bincap): keep only the K strongest, by the engine's curve at the froxel's
-    // nearest point times luma -- the ordering the per-fragment body would find, made once per froxel.
-    uint K = uBinCap <= 0 ? CAP : min(uint(uBinCap), SORT);
-    float sc[SORT];
-    vec3 fc = 0.5 * (lo + hi);
-    float fr = 0.5 * length(hi - lo);
-    vec3 fcw = transpose(mat3(uView)) * (fc - uView[3].xyz);   // uView is rigid: its inverse is the transpose
-    // Cold statics: a static light is in the pages, and a baked matte receiver owes it nothing unless it goes
-    // HOT -- which needs a cube with a dyn page, lightmap.movers, a froxel nearer than the cube distance and a
-    // mover whose shadow cone reaches the froxel (HotReach). Everything else is LIVE.
-    bool hotOn = uHot.x > 0.5 && !(uHot.y > 0.0 && d0 >= uHot.y);
-    for (int i = 0; i < uLightCount; i++)
-    {
-        vec4 pr = uLights[i * 2];
-        float r = ReachR(pr, uLights[i * 2 + 1].rgb);
-        vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
-        vec3 dv = e - clamp(e, lo, hi);
-        float dd = dot(dv, dv);
-        if (dd > r * r) continue;
-        vec4 cs = uLights[i * 2 + 1];
-        int w = int(cs.w);
-        int set = (w - 128) / 512 - 1;
-        bool live = w < 128 || hotOn && HotReach(w - 256 - 512 * (set + 1), pr.xyz, fcw, fr);
-        uint entry = uint(i) | (live ? FLAG_LIVE : 0u) | FLAG_CAND;
-        if (bound)
-        {
-            vec3 nv = e - clamp(e, plo, phi);
-            float dn = dot(nv, nv);
-            float u = Importance(pr, cs.rgb, dn, at) * (1.0 + SLACK);
-            float uv = Vision(pr, cs.rgb, dn, at) * (1.0 + SLACK);
-            if (u < floorI) entry &= ~FLAG_CAND;
-            if (u <= uRel.x * floorI && (uv < floorV || uv <= 0.0)) entry |= FLAG_CULL;
-        }
-        if (uBinCap <= 0)
-        {
-            if (n >= CAP) { dropped = 1u; break; }
-            uClIdx[base + n] = entry;
-            n++;
-            continue;
-        }
-        float f2 = dd / (pr.w * pr.w);
-        float s = (1.0 - f2) / (at.x + at.y * f2) * dot(cs.rgb, vec3(0.299, 0.587, 0.114));
-        uint j;
-        if (n < K) j = n++;
-        else if (s > sc[K - 1u]) { j = K - 1u; dropped = 1u; }
-        else { dropped = 1u; continue; }
-        while (j > 0u && sc[j - 1u] < s)
-        {
-            sc[j] = sc[j - 1u]; uClIdx[base + j] = uClIdx[base + j - 1u];
-            j--;
-        }
-        sc[j] = s; uClIdx[base + j] = entry;
-    }
-
-    // The layout every walk reads (cx_lightfrag CxCluster*): [0, liveCand) live floor candidates,
-    // [liveCand, live) the rest of the live lights, [live, coldCand) cold floor candidates,
-    // [.., kept) the other cold statics, [kept, n) the culled. A fragment walks [0, kept) at most;
-    // a vertex stage's position can lie outside its froxel, so it walks [0, n) and the bounds owe it nothing.
-    uint live = 0u, kept = n;
-    for (uint mid = 0u; mid < kept;)
-    {
-        uint e = uClIdx[base + mid];
-        if ((e & FLAG_CULL) != 0u) { kept--; Swap(base + mid, base + kept); }
-        else if ((e & FLAG_LIVE) != 0u) { if (mid != live) Swap(base + mid, base + live); live++; mid++; }
-        else mid++;
-    }
-    uint liveCand = Partition(base, 0u, live, FLAG_CAND);
-    uint coldCand = Partition(base, live, kept, FLAG_CAND);
-    for (uint k = 0u; k < n; k++) uClIdx[base + k] &= IDX_MASK;
-
-    uClCount[id * 3u] = n | (live << 16u);
-    uClCount[id * 3u + 1u] = liveCand << 16u;
-    uClCount[id * 3u + 2u] = coldCand | (kept << 16u);
-    binned = n; keptOut = kept; candOut = liveCand + coldCand - live;
-    overflow = dropped != 0u && uBinCap <= 0;
-}
-
 void main()
 {
     if (gl_LocalInvocationIndex < 3u) sTally[gl_LocalInvocationIndex] = 0u;
     barrier();
     uint id = gl_GlobalInvocationID.x;
-    if (id < uint(uGrid.x * uGrid.y * uGrid.z))
+    bool act = id < uint(uGrid.x * uGrid.y * uGrid.z);
+
+    vec3 lo = vec3(0.0), hi = vec3(0.0), plo = vec3(0.0), phi = vec3(0.0), fcw = vec3(0.0);
+    float d0 = 0.0, fr = 0.0;
+    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+    bool hotOn = false;
+    bool bound = uRel.x > 0.0 && uRel.x < 1.0 && uBinCap <= 0;
+    float floorI = 0.0, floorV = 0.0;
+    uint n = 0u, base = id * CAP, dropped = 0u;
+    uint K = uBinCap <= 0 ? CAP : min(uint(uBinCap), SORT);
+    float sc[SORT];
+    bool full = false;
+
+    if (act)
     {
-        uint binned, kept, cand; bool overflow;
-        Build(id, binned, kept, cand, overflow);
+        int gx = int(id) % uGrid.x;
+        int gy = (int(id) / uGrid.x) % uGrid.y;
+        int gz = int(id) / (uGrid.x * uGrid.y);
+
+        float lz = log(uZ.y / uZ.x);
+        d0 = uZ.x * exp(lz * (float(gz) / float(uGrid.z)));
+        float d1 = uZ.x * exp(lz * (float(gz + 1) / float(uGrid.z)));
+        float x0 = -1.0 + 2.0 * float(gx) / float(uGrid.x), x1 = -1.0 + 2.0 * float(gx + 1) / float(uGrid.x);
+        float y0 = -1.0 + 2.0 * float(gy) / float(uGrid.y), y1 = -1.0 + 2.0 * float(gy + 1) / float(uGrid.y);
+        // The bounds' box: the froxel grown by the jitter pixel, and slice 0 from the eye (a fragment nearer than
+        // uZ.x clamps into it). Binning keeps the exact box, so the lists themselves are what they were.
+        float pd0 = gz == 0 ? 0.0 : d0 * (1.0 - SLACK), pd1 = d1 * (1.0 + SLACK);
+
+        lo = vec3(1e30); hi = vec3(-1e30); plo = vec3(1e30); phi = vec3(-1e30);
+        for (int c = 0; c < 8; c++)
+        {
+            float d = (c & 4) == 0 ? d0 : d1;
+            vec3 p = vec3(((c & 1) == 0 ? x0 : x1) * d / uProjXY.x,
+                          ((c & 2) == 0 ? y0 : y1) * d / uProjXY.y,
+                          -d);
+            lo = min(lo, p); hi = max(hi, p);
+            float pd = (c & 4) == 0 ? pd0 : pd1;
+            vec3 q = vec3(((c & 1) == 0 ? x0 - uPad.x : x1 + uPad.x) * pd / uProjXY.x,
+                          ((c & 2) == 0 ? y0 - uPad.y : y1 + uPad.y) * pd / uProjXY.y,
+                          -pd);
+            plo = min(plo, q); phi = max(phi, q);
+        }
+
+        vec3 fc = 0.5 * (lo + hi);
+        fr = 0.5 * length(hi - lo);
+        fcw = transpose(mat3(uView)) * (fc - uView[3].xyz);   // uView is rigid: its inverse is the transpose
+        // Cold statics: a static light is in the pages, and a baked matte receiver owes it nothing unless it goes
+        // HOT -- which needs a cube with a dyn page, lightmap.movers, a froxel nearer than the cube distance and a
+        // mover whose shadow cone reaches the froxel (HotReach). Everything else is LIVE.
+        hotOn = uHot.x > 0.5 && !(uHot.y > 0.0 && d0 >= uHot.y);
+    }
+
+    // Cooperative SMEM batching: uLights loads, ReachR and view transform execute once per group of 64 froxels.
+    // Barriers run unconditionally at top level so partial final workgroups never diverge.
+    for (int baseL = 0; baseL < uLightCount; baseL += int($GROUP$u))
+    {
+        int li = baseL + int(gl_LocalInvocationIndex);
+        if (li < uLightCount)
+        {
+            vec4 pr = uLights[li * 2];
+            vec4 cs = uLights[li * 2 + 1];
+            float r = ReachR(pr, cs.rgb);
+            sLViewR2[gl_LocalInvocationIndex] = vec4((uView * vec4(pr.xyz, 1.0)).xyz, r * r);
+            sLWorldR[gl_LocalInvocationIndex] = pr;
+            sLColW[gl_LocalInvocationIndex] = cs;
+        }
+        barrier();
+        if (act && !full)
+        {
+            int endL = min(int($GROUP$u), uLightCount - baseL);
+            for (int j = 0; j < endL; j++)
+            {
+                vec4 vr = sLViewR2[j];
+                vec3 e = vr.xyz;
+                vec3 dv = e - clamp(e, lo, hi);
+                float dd = dot(dv, dv);
+                if (dd > vr.w) continue;
+                vec4 pr = sLWorldR[j];
+                vec4 cs = sLColW[j];
+                int i = baseL + j;
+                int w = int(cs.w);
+                int set = (w - 128) / 512 - 1;
+                bool live = w < 128 || hotOn && HotReach(w - 256 - 512 * (set + 1), pr.xyz, fcw, fr);
+                uint entry = uint(i) | (live ? FLAG_LIVE : 0u) | FLAG_CAND;
+                if (uBinCap <= 0)
+                {
+                    if (n >= CAP) { dropped = 1u; full = true; break; }
+                    uClIdx[base + n] = entry;
+                    n++;
+                    if (bound)
+                    {
+                        vec3 fv = max(abs(e - plo), abs(e - phi));
+                        float df = dot(fv, fv);
+                        floorI = max(floorI, Importance(pr, cs.rgb, df, at));
+                        floorV = max(floorV, Vision(pr, cs.rgb, df, at));
+                    }
+                    continue;
+                }
+                float f2 = dd / (pr.w * pr.w);
+                float s = (1.0 - f2) / (at.x + at.y * f2) * dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114));
+                uint kSlot;
+                if (n < K) kSlot = n++;
+                else if (s > sc[K - 1u]) { kSlot = K - 1u; dropped = 1u; }
+                else { dropped = 1u; continue; }
+                while (kSlot > 0u && sc[kSlot - 1u] < s)
+                {
+                    sc[kSlot] = sc[kSlot - 1u]; uClIdx[base + kSlot] = uClIdx[base + kSlot - 1u];
+                    kSlot--;
+                }
+                sc[kSlot] = s; uClIdx[base + kSlot] = entry;
+            }
+        }
+        barrier();
+    }
+
+    if (act)
+    {
+        // Pass 1 runs only over the <= CAP lights already binned into this cluster, eliminating the full-rig scan.
+        if (bound && dropped == 0u && n > 0u)
+        {
+            floorI *= 1.0 - SLACK; floorV *= 1.0 - SLACK;
+            for (uint k = 0u; k < n; k++)
+            {
+                uint entry = uClIdx[base + k];
+                uint li = entry & IDX_MASK;
+                vec4 pr = uLights[li * 2u];
+                vec4 cs = uLights[li * 2u + 1u];
+                vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
+                vec3 nv = e - clamp(e, plo, phi);
+                float dn = dot(nv, nv);
+                float u = Importance(pr, cs.rgb, dn, at) * (1.0 + SLACK);
+                float uv = Vision(pr, cs.rgb, dn, at) * (1.0 + SLACK);
+                if (u < floorI) entry &= ~FLAG_CAND;
+                if (u <= uRel.x * floorI && (uv < floorV || uv <= 0.0)) entry |= FLAG_CULL;
+                uClIdx[base + k] = entry;
+            }
+        }
+
+        // The layout every walk reads (cx_lightfrag CxCluster*): [0, liveCand) live floor candidates,
+        // [liveCand, live) the rest of the live lights, [live, coldCand) cold floor candidates,
+        // [.., kept) the other cold statics, [kept, n) the culled. A fragment walks [0, kept) at most;
+        // a vertex stage's position can lie outside its froxel, so it walks [0, n) and the bounds owe it nothing.
+        uint live = 0u, kept = n;
+        for (uint mid = 0u; mid < kept;)
+        {
+            uint e = uClIdx[base + mid];
+            if ((e & FLAG_CULL) != 0u) { kept--; Swap(base + mid, base + kept); }
+            else if ((e & FLAG_LIVE) != 0u) { if (mid != live) Swap(base + mid, base + live); live++; mid++; }
+            else mid++;
+        }
+        uint liveCand = Partition(base, 0u, live, FLAG_CAND);
+        uint coldCand = Partition(base, live, kept, FLAG_CAND);
+        for (uint k = 0u; k < n; k++) uClIdx[base + k] &= IDX_MASK;
+
+        uClCount[id * 3u] = n | (live << 16u);
+        uClCount[id * 3u + 1u] = liveCand << 16u;
+        uClCount[id * 3u + 2u] = coldCand | (kept << 16u);
+        uint candOut = liveCand + coldCand - live;
+        bool overflow = dropped != 0u && uBinCap <= 0;
         if (overflow) atomicAdd(uStats[0], 1u);
-        if (uTally != 0) { atomicAdd(sTally[0], binned); atomicAdd(sTally[1], kept); atomicAdd(sTally[2], cand); }
+        if (uTally != 0) { atomicAdd(sTally[0], n); atomicAdd(sTally[1], kept); atomicAdd(sTally[2], candOut); }
     }
     barrier();
     if (uTally != 0 && gl_LocalInvocationIndex < 3u) atomicAdd(uStats[1u + gl_LocalInvocationIndex], sTally[gl_LocalInvocationIndex]);

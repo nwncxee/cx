@@ -101,17 +101,40 @@ public static unsafe partial class MeshArena
         }
     }
 
+    /// <summary>Live unoffered offerable range counter so <see cref="NextOfferable"/> answers -1 in O(1) without locking.</summary>
+    private sealed class OfferState { public int UnofferedCount; }
+    private static readonly OfferState _offer = new();
+
+    private static bool IsOfferable(in Range r)
+        => r.Bake && !r.Charted && !r.Offered && !IsSkinned(r.Format) && r.Cnt0 >= 3 && r.NV > 0;
+
     /// <summary>A bakeable part was seated on this range; <see cref="NextOfferable"/> hands it to the charter.</summary>
     internal static void WantBake(int range)
     {
-        lock (_gate) { if (Alive(range)) _ranges[range].Bake = true; }
+        lock (_gate)
+        {
+            if (!Alive(range)) return;
+            ref Range r = ref _ranges[range];
+            bool was = IsOfferable(in r);
+            r.Bake = true;
+            if (!was && IsOfferable(in r))
+                System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount + 1);
+        }
     }
 
     /// <summary>The offer was made: this range is the charter's now, and no later frame re-offers it.
     /// <see cref="HostMeshSize"/> refuses a marked range, which is what keeps the DB offer once per mesh.</summary>
     internal static void MarkOffered(int range)
     {
-        lock (_gate) { if (Alive(range)) _ranges[range].Offered = true; }
+        lock (_gate)
+        {
+            if (!Alive(range)) return;
+            ref Range r = ref _ranges[range];
+            bool was = IsOfferable(in r);
+            r.Offered = true;
+            if (was && !IsOfferable(in r))
+                System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount - 1);
+        }
     }
 
     /// <summary>Every offer mark goes back. The mark means "this range is the charter's already", which a world
@@ -123,8 +146,15 @@ public static unsafe partial class MeshArena
         lock (_gate)
         {
             int high = cxrs_arena_book_high(_book);
+            int count = 0;
             for (int i = 1; i < high; i++)
-                if (Alive(i) && !_ranges[i].Charted) _ranges[i].Offered = false;
+            {
+                if (!Alive(i)) continue;
+                ref Range r = ref _ranges[i];
+                if (!r.Charted) r.Offered = false;
+                if (IsOfferable(in r)) count++;
+            }
+            System.Threading.Volatile.Write(ref _offer.UnofferedCount, count);
         }
     }
 
@@ -134,6 +164,11 @@ public static unsafe partial class MeshArena
     /// up, and the bake's hold is waiting for exactly those charts.</summary>
     internal static int NextOfferable(ref int cursor)
     {
+        if (System.Threading.Volatile.Read(ref _offer.UnofferedCount) <= 0)
+        {
+            cursor = 0;
+            return -1;
+        }
         lock (_gate)
         {
             int n = cxrs_arena_book_high(_book);
@@ -144,9 +179,10 @@ public static unsafe partial class MeshArena
                 if (i >= n) i -= n;
                 if (!Alive(i)) continue;
                 ref Range r = ref _ranges[i];
-                if (r.Bake && !r.Charted && !r.Offered && !IsSkinned(r.Format) && r.Cnt0 >= 3 && r.NV > 0)
+                if (IsOfferable(in r))
                 { cursor = i + 1; return i; }
             }
+            System.Threading.Volatile.Write(ref _offer.UnofferedCount, 0);
             cursor = 0;
             return -1;
         }

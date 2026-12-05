@@ -16,6 +16,7 @@ internal sealed unsafe partial class VkBackend
         public VkPhysicalDevice Physical;
         public VkDevice Device;
         public void* Gdpa;
+        public uint Fp16;
     }
 
     /// <summary>One image of a dispatch: the output (<see cref="Uav"/> 1) in GENERAL, every input in SHADER_READ_ONLY.</summary>
@@ -113,7 +114,7 @@ internal sealed unsafe partial class VkBackend
             return f.Refused;
         }
         (f.Ctx, f.MaxW, f.MaxH, f.DisplayW, f.DisplayH) = (ctx, maxW, maxH, displayW, displayH);
-        _log.Always($"VkBackend: FSR 3.1 ready, up to {maxW}x{maxH} into {displayW}x{displayH}, {cxfsr_vram(ctx) / (1024.0 * 1024.0):F0} MiB of its own");
+        _log.Always($"VkBackend: FSR 3.1 ready{(Fp16 ? " (FP16)" : "")}, up to {maxW}x{maxH} into {displayW}x{displayH}, {cxfsr_vram(ctx) / (1024.0 * 1024.0):F0} MiB of its own");
         return null;
     }
 
@@ -172,7 +173,7 @@ internal sealed unsafe partial class VkBackend
     private FsrDevice FfxDevice() => new()
     {
         Instance = _inst, Gipa = vkGetInstanceProcAddr(_inst, "vkGetInstanceProcAddr"u8), Physical = _phys, Device = _device,
-        Gdpa = vkGetInstanceProcAddr(_inst, "vkGetDeviceProcAddr"u8),
+        Gdpa = vkGetInstanceProcAddr(_inst, "vkGetDeviceProcAddr"u8), Fp16 = _fp16 ? 1u : 0u,
     };
 
     /// <summary>The barriers out, and the dispatch that last used this slot of an effect's ring finished: AMD's backend reuses

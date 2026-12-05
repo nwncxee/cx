@@ -1,16 +1,19 @@
 // FSR 3.1 upscaling and FidelityFX DoF behind a flat C API for cx_managed (DirectPInvoke "cxfsr"): each effect's context
 // and its dispatch. Also the Vulkan entry points AMD's backend calls by name, forwarded to the host's
-// instance and device -- cx_managed links no Vulkan loader. They report no device extension, so the backend keeps
-// to its wave32, fp32 permutations, the only ones tools/ffx/ffx_shaders.py compiles.
+// instance and device -- cx_managed links no Vulkan loader. Extension enumeration reports only
+// VK_KHR_shader_float16_int8 when the host device enabled FP16+Int16+16-bit storage, so the backend selects its
+// wave32 _16bit permutations on capable GPUs (and falls back to fp32 otherwise); wave64 names stay aliased to wave32.
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
 #include <FidelityFX/host/ffx_dof.h>
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 #include <stdlib.h>
+#include <string.h>
 
 // ponytail: one host device at a time; a second device would need these per context.
 static PFN_vkGetInstanceProcAddr s_gipa;
 static VkInstance s_instance;
 static PFN_vkGetDeviceProcAddr s_gdpa;
+static bool s_fp16;
 
 template <typename T> static T Inst(const char* name) { return (T)s_gipa(s_instance, name); }
 
@@ -25,8 +28,19 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures2(VkPhysicalDevice p, VkPh
 { Inst<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2")(p, o); }
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice p, VkPhysicalDeviceMemoryProperties* o)
 { Inst<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(p, o); }
-VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDevice, const char*, uint32_t* n, VkExtensionProperties*)
-{ *n = 0; return VK_SUCCESS; }
+VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDevice, const char* layer, uint32_t* n, VkExtensionProperties* p)
+{
+    if (!n) return VK_SUCCESS;
+    if (layer || !s_fp16) { *n = 0; return VK_SUCCESS; }
+    if (!p) { *n = 1; return VK_SUCCESS; }
+    if (*n == 0) return VK_INCOMPLETE;
+    memset(p, 0, sizeof(*p));
+    static const char kExt[] = VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME;
+    memcpy(p[0].extensionName, kExt, sizeof(kExt));
+    p[0].specVersion = 1;
+    *n = 1;
+    return VK_SUCCESS;
+}
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice d, const char* name) { return s_gdpa(d, name); }
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateBuffer(VkDevice d, const VkBufferCreateInfo* i, const VkAllocationCallbacks* a, VkBuffer* b)
 { return ((PFN_vkCreateBuffer)s_gdpa(d, "vkCreateBuffer"))(d, i, a, b); }
@@ -74,6 +88,7 @@ struct CxFsrDevice
     VkPhysicalDevice physical;
     VkDevice device;
     PFN_vkGetDeviceProcAddr gdpa;
+    uint32_t fp16;
 };
 
 // One image of a dispatch. The inputs are in SHADER_READ_ONLY_OPTIMAL and the output (uav) in GENERAL, and the
@@ -119,7 +134,7 @@ static FfxResource Wrap(const CxFsrImage& i, const wchar_t* name)
 // The device taken and AMD's backend made over zeroed scratch memory, for one effect's context.
 static FfxErrorCode BackendCreate(const CxFsrDevice* dev, CxBackend* b)
 {
-    s_instance = dev->instance; s_gipa = dev->gipa; s_gdpa = dev->gdpa;
+    s_instance = dev->instance; s_gipa = dev->gipa; s_gdpa = dev->gdpa; s_fp16 = dev->fp16 != 0;
     size_t size = ffxGetScratchMemorySizeVK(dev->physical, 1);
     // zeroed: the backend reads a reference count out of it before it writes one
     b->scratch = calloc(1, size);

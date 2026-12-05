@@ -58,6 +58,9 @@ internal static unsafe partial class TexRegistry
         public uint GlFmt;
         public bool Compressed, GenMips, Clamp, Nearest, Mip;
         public TexCoverage Cov;
+        /// <summary>Quantized alpha hole (<c>a &lt;= 51</c>) and graded (<c>51 &lt; a &lt; 245</c>) fractions in
+        /// <c>[0, 255]</c>.</summary>
+        public byte CovHoles, CovGraded;
         /// <summary>A PLT's layers (<see cref="PltImage.LayerMask"/>), 0 for any other kind.</summary>
         public ushort PltLayers;
         /// <summary>Which decode answered <see cref="Cov"/>, in the words the <c>texcov:</c> line prints -- the
@@ -107,7 +110,8 @@ internal static unsafe partial class TexRegistry
     /// it uploaded against, and either a name and handle or the reason there is none, and whether asking again may fix it.</summary>
     private readonly record struct Landed(TexId Id, uint Revision, uint Name, ulong Handle, long Bytes,
                                          TexCoverage Cov, bool BumpyShiny, bool EnvMap, string? Why,
-                                         bool Preview = false, string? CovWhy = null, bool Retry = false, ushort PltLayers = 0);
+                                         bool Preview = false, string? CovWhy = null, bool Retry = false, ushort PltLayers = 0,
+                                         byte Holes = 0, byte Graded = 0);
 
     private static readonly Queue<Job> _in = new(), _out = new();
     /// <summary>The fast queue: every new load's first pass, ahead of every full one (<see cref="Job.Fast"/>).
@@ -175,7 +179,7 @@ internal static unsafe partial class TexRegistry
         TxiSampler(i, txi);
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
         TxiMaterial(i, txi, j);
-        j.Compressed = false; j.GenMips = false; j.Clamp = _clamp[i]; j.Cov = TexCoverage.Unknown; j.PltLayers = 0; j.MeanOk = false;
+        j.Compressed = false; j.GenMips = false; j.Clamp = _clamp[i]; j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.MeanOk = false;
         j.Nearest = _nearest[i]; j.Mip = _mipmap[i];
         j.BumpyShiny = TxiNamesBumpyShiny(txi);
         j.EnvMap = TxiNamesEnvMap(txi);
@@ -455,6 +459,7 @@ internal static unsafe partial class TexRegistry
             // yes, so there the palette alpha is coverage; that is per instance (and per colour: a graded row
             // blends), so AlloyRenderer.DbClsOf says it.
             j.Cov = TexCoverage.Opaque;
+            j.CovHoles = 0; j.CovGraded = 0;
             j.CovWhy = "PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the "
                      + "palette alpha where it is not, blended where it wears a graded colour";
             return;
@@ -471,7 +476,7 @@ internal static unsafe partial class TexRegistry
             if (j.DataTexture) DataVerdict(j, "TGA");
             else
             {
-                j.Cov = TexCoverageOf.OfRaster(sheet, r.W, r.H, r.Px);
+                j.Cov = TexCoverageOf.OfRasterStats(sheet, r.W, r.H, r.Px, out j.CovHoles, out j.CovGraded);
                 j.CovWhy = TexCoverageOf.Why($"TGA, {r.Px} channel(s)", j.Cov);
             }
             j.MeanOk = TexScan.MeanOfRaster(px, r.W, r.H, r.Px, out j.Mean);
@@ -498,8 +503,8 @@ internal static unsafe partial class TexRegistry
         else
         {
             byte[] sc = _covScratch ?? Array.Empty<byte>();
-            j.Cov = TexCoverageOf.OfBcn(stored[..DdsReader.LevelSize(info.W, info.H, info.Channels)],
-                                        info.W, info.H, info.Format, ref sc);
+            j.Cov = TexCoverageOf.OfBcnStats(stored[..DdsReader.LevelSize(info.W, info.H, info.Channels)],
+                                             info.W, info.H, info.Format, ref sc, out j.CovHoles, out j.CovGraded);
             j.CovWhy = TexCoverageOf.Why($"DDS {info.Format}, {info.Channels} channel(s)", j.Cov);
             _covScratch = sc;
         }
@@ -512,6 +517,7 @@ internal static unsafe partial class TexRegistry
     private static void DataVerdict(Job j, string container)
     {
         j.Cov = TexCoverage.Opaque;
+        j.CovHoles = 0; j.CovGraded = 0;
         j.CovWhy = $"{container} marked data by its .txi -> Opaque, unscanned (its bytes go up as stored)";
     }
 
@@ -534,7 +540,8 @@ internal static unsafe partial class TexRegistry
         j.Data = data; j.Tail = true; j.W = w0; j.H = h0; j.Levels = levels;
         j.Channels = info.Channels; j.GlFmt = fmt; j.Compressed = true; j.GenMips = false; j.Bytes = bytes;
         byte[] sc = _covScratch ?? Array.Empty<byte>();
-        j.Cov = TexCoverageOf.OfBcn(new ReadOnlySpan<byte>(data, DdsReader.LevelSize(w0, h0, info.Channels)), w0, h0, info.Format, ref sc);
+        j.Cov = TexCoverageOf.OfBcnStats(new ReadOnlySpan<byte>(data, DdsReader.LevelSize(w0, h0, info.Channels)),
+                                         w0, h0, info.Format, ref sc, out j.CovHoles, out j.CovGraded);
         j.CovWhy = TexCoverageOf.Why($"DDS {info.Format} preview mip {w0}x{h0}", j.Cov);
         _covScratch = sc;
         return true;
@@ -736,7 +743,7 @@ internal static unsafe partial class TexRegistry
         ulong handle = MintHandle(name, j.Resref);
         if (FramePump.Debug)
             _log?.Always($"TexRegistry: [gpudebug] minted \"{j.Resref}\" tex {name} fmt 0x{j.GlFmt:x} {j.W}x{j.H} levels {j.Levels} handle 0x{handle:x}");
-        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers));
+        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
     }
 
     private static void Publish(in Landed l) { lock (_gate) _landed.Enqueue(l); }
@@ -757,8 +764,8 @@ internal static unsafe partial class TexRegistry
             }
         }
         if (l.Why != null) Fail(id.Index, l.Why, l.Retry);
-        else if (l.Preview) { LandPreview(id, l.Name, l.Handle, l.Cov); Enqueue(id.Index); }
-        else Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers);
+        else if (l.Preview) { LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded); Enqueue(id.Index); }
+        else Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded);
     }
 
     // ---- the game thread's half ----
@@ -831,7 +838,8 @@ internal static unsafe partial class TexRegistry
     /// check drives it with a synthetic name.</summary>
     internal static void Land(TexId id, uint name, long bytes, ulong handle = 0,
                               TexCoverage cov = TexCoverage.Unknown, bool bumpyShiny = false,
-                              bool envMap = false, string? covWhy = null, ushort pltLayers = 0)
+                              bool envMap = false, string? covWhy = null, ushort pltLayers = 0,
+                              byte holes = 0, byte graded = 0)
     {
         TexNote(id, cov, envMap, covWhy);
         lock (_lock)
@@ -847,6 +855,8 @@ internal static unsafe partial class TexRegistry
                 if (_name[i] != 0) { _graveyard.Enqueue(_name[i]); _name[i] = 0; }
             }
             MaskSettled(i);
+            _holes[i] = holes;
+            _graded[i] = graded;
             _cov[i] = cov;
             _pltLayers[i] = pltLayers;
             _bumpyShiny[i] = bumpyShiny;
@@ -869,7 +879,8 @@ internal static unsafe partial class TexRegistry
     /// <summary>Queue a synthetic arrival on <see cref="_landed"/> so a self-check exercises <see cref="Tick"/>'s
     /// drain-before-reset ordering without a worker thread.</summary>
     internal static void QueueLandForCheck(TexId id, uint name, long bytes, ulong handle = 0,
-                                           TexCoverage cov = TexCoverage.Unknown, bool preview = false)
+                                           TexCoverage cov = TexCoverage.Unknown, bool preview = false,
+                                           byte holes = 0, byte graded = 0)
     {
         uint rev;
         lock (_lock)
@@ -877,7 +888,7 @@ internal static unsafe partial class TexRegistry
             if (!Valid(id)) return;
             rev = cxrs_tex_slot_revision(_tbl, id.Index);
         }
-        lock (_gate) _landed.Enqueue(new Landed(id, rev, name, handle, bytes, cov, false, false, null, Preview: preview));
+        lock (_gate) _landed.Enqueue(new Landed(id, rev, name, handle, bytes, cov, false, false, null, Preview: preview, Holes: holes, Graded: graded));
     }
 
     /// <summary>Allocate a loading slot through the real allocator without queuing a worker read, so an
@@ -888,7 +899,7 @@ internal static unsafe partial class TexRegistry
     /// leaf is cut out from the first frame -- while it stays <see cref="TexState.Loading"/>, and every part that
     /// was waiting is marked. They register again while it loads, so the full chain's <see cref="Land"/> reaches
     /// them too. Game thread, GL-free.</summary>
-    internal static void LandPreview(TexId id, uint name, ulong handle, TexCoverage cov)
+    internal static void LandPreview(TexId id, uint name, ulong handle, TexCoverage cov, byte holes = 0, byte graded = 0)
     {
         lock (_lock)
         {
@@ -907,7 +918,7 @@ internal static unsafe partial class TexRegistry
             if (_maskWatch[i]) _maskLanded.Landed = true;
             _handle[i] = o.KeptHandle != 0 ? handle : 0;
             _preview[i] = true;
-            if (_cov[i] == TexCoverage.Unknown && cov != TexCoverage.Unknown) { _cov[i] = cov; CoverageSerial++; }
+            if (_cov[i] == TexCoverage.Unknown && cov != TexCoverage.Unknown) { _holes[i] = holes; _graded[i] = graded; _cov[i] = cov; CoverageSerial++; }
             SyncSlotLocked(i);
             SyncTableLocked();
             if (o.KeptHandle != 0 && handle != 0) _mints++;

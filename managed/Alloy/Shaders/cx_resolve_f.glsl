@@ -24,6 +24,8 @@ uniform float uKnee;
 uniform float uExposure;  // scene-referred gain before the tonemap; 1 = identity
 uniform float uAcesMix;   // mode 2 only: ACES mixed against the shoulder, in linear; 1 = full ACES
 uniform float uDither;   // one LSB of the output target, or 0
+uniform float uGamma;    // folded stock gamma (2.2 = identity)
+uniform float uVibrance; // folded stock vibrance (0.0 = identity)
 uniform int uViz;        // 0 = the frame; 1 = bloom only; 2 = HDR only; 3 = bloom x20; 4 = motion vectors
 // A native stage's overlay (cx_overlay): display-linear light added over sky and scene alike -- after the grade,
 // so a lens ghost crossing a ridgeline is one ghost and not two exposures of it.
@@ -45,6 +47,28 @@ float CxSky()
 {
     float d = texture(uDepth, vUV).r;
     return uSkyCover != 0 ? d : (d <= 0.0 ? 1.0 : 0.0);
+}
+
+float CxResolveLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+// Folded stock gamma and vibrance in display space when no earlier post-stack stage runs separately.
+vec3 CxFoldPost(vec3 c)
+{
+    if (abs(uGamma - 2.2) > 1e-5)
+        c = pow(max(c, vec3(0.0)), vec3(uGamma / 2.2));
+    if (uVibrance != 0.0)
+    {
+        float l = CxResolveLuma(c);
+        if (l > 0.0)
+        {
+            float hi = max(c.r, max(c.g, c.b));
+            float lo = min(c.r, min(c.g, c.b));
+            float sat = hi > 0.0 ? (hi - lo) / hi : 0.0;
+            vec3 o = clamp(vec3(hi) + (c - hi) * (1.0 + (1.0 - sat) * (1.0 - sat) * uVibrance), 0.0, 1.0);
+            c = o * (l / max(CxResolveLuma(o), 1e-4));
+        }
+    }
+    return c;
 }
 
 void main()
@@ -91,7 +115,7 @@ void main()
         raw = CxGlowOver(CxEncode(c + g + overlay), glow);
         if (graded <= 0.0)
         {
-            frag = vec4(CxDither(raw, gl_FragCoord.xy, uDither), hdr.a);
+            frag = vec4(CxDither(CxFoldPost(raw), gl_FragCoord.xy, uDither), hdr.a);
             return;
         }
     }
@@ -102,6 +126,7 @@ void main()
     vec3 outc = CxEncode(c);
     outc = CxGlowOver(outc, glow);
     if (graded < 1.0) outc = mix(raw, outc, graded);
+    outc = CxFoldPost(outc);
     // Dithered in DISPLAY space, after the encode: this is where the frame meets 8 bits (or, when
     // the post stack takes it, uDither is 0 and the stack's last stage dithers instead).
     outc = CxDither(outc, gl_FragCoord.xy, uDither);

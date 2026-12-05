@@ -53,9 +53,9 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The VMA pool every staging block comes out of, made with the device.</summary>
     private readonly VmaPool _stagePool;
 
-    /// <summary>One block of the staging pool, which every upload that fits one is copied into: past a typical area's
-    /// textures in a frame, so a load holds a handful of blocks rather than a buffer per texture.</summary>
-    private const ulong UploadBlockBytes = 64ul << 20;
+    /// <summary>One block of the staging pool, which every upload that fits one is copied into: sized so a single area
+    /// load's blocks fit comfortably under <see cref="StagingBudget"/> and release back to VMA quickly when idle.</summary>
+    private const ulong UploadBlockBytes = 8ul << 20;
     /// <summary>Staging held at once -- the pool's blocks and the allocations of uploads too large for one: past it the
     /// uploads so far go in a submit of their own and their staging is waited out and reused, so an area load (one long
     /// frame) stays inside it.</summary>
@@ -414,7 +414,11 @@ internal sealed unsafe partial class VkBackend
     private VmaPool MakeStagePool()
     {
         VkBufferCreateInfo bci = StageInfo();
-        var aci = new VmaAllocationCreateInfo { usage = VmaMemoryUsage.Auto, flags = VmaAllocationCreateFlags.HostAccessSequentialWrite };
+        var aci = new VmaAllocationCreateInfo
+        {
+            usage = VmaMemoryUsage.Auto,
+            flags = VmaAllocationCreateFlags.HostAccessSequentialWrite | VmaAllocationCreateFlags.Mapped,
+        };
         uint type;
         Check(Vma.vmaFindMemoryTypeIndexForBufferInfo(_vma, &bci, &aci, &type), "vmaFindMemoryTypeIndexForBufferInfo (upload staging)");
         var pci = new VmaPoolCreateInfo
@@ -474,7 +478,7 @@ internal sealed unsafe partial class VkBackend
         if (!Bounds.Inside(Staging.Bytes, size, StagingBudget)) return null;
         var b = new UploadBlock { Size = size };
         bool made = b.Own
-                  ? HostBuffer(size, VkBufferUsageFlags.TransferSrc, VmaAllocationCreateFlags.HostAccessSequentialWrite, out b.Buffer, out b.Alloc)
+                  ? HostBuffer(size, VkBufferUsageFlags.TransferSrc, VmaAllocationCreateFlags.HostAccessSequentialWrite | VmaAllocationCreateFlags.Mapped, out b.Buffer, out b.Alloc)
                   : PoolBlock(out b.Buffer, out b.Alloc);
         if (made) { Vma.vmaSetAllocationName(_vma, b.Alloc, "upload staging"); return b; }
         Fault($"upload staging: VMA refused {size >> 20} MiB");
@@ -486,7 +490,11 @@ internal sealed unsafe partial class VkBackend
     private bool PoolBlock(out VkBuffer b, out VmaAllocation a)
     {
         VkBufferCreateInfo bci = StageInfo();
-        var aci = new VmaAllocationCreateInfo { pool = _stagePool, flags = VmaAllocationCreateFlags.HostAccessSequentialWrite };
+        var aci = new VmaAllocationCreateInfo
+        {
+            pool = _stagePool,
+            flags = VmaAllocationCreateFlags.HostAccessSequentialWrite | VmaAllocationCreateFlags.Mapped,
+        };
         VkBuffer nb;
         VmaAllocation na;
         bool ok = Vma.vmaCreateBuffer(_vma, &bci, &aci, &nb, &na, null) == VkResult.Success;

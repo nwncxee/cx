@@ -120,7 +120,7 @@ internal static partial class AirScene
         if (!s.Wets) return;
         float was = s.Dusk, to = s.Night || s.Look.Place == AirPlace.Swamp ? 1f : 0f;
         s.Dusk = MathF.Abs(to - was) < Dawned ? to : was + (to - was) * (1f - MathF.Exp(-dt / DuskTau));
-        if (s.Dusk != was) s.Gen++;
+        if (s.Dusk != was) { s.Gen++; s.ColumnGen++; }
     }
 
     /// <summary>Carry the mist <paramref name="dt"/> seconds along the air's drift, each column taking what lay upwind of
@@ -191,6 +191,7 @@ internal static partial class AirScene
         if (s.Night == night) return;
         s.Night = night;
         s.Gen++;
+        s.ColumnGen++;
         if (!s.Laid) return;
         if ((s.Look.Layers(night) & AirLayer.Pollen) == 0) s.Pollen.Seeded = false;
         else if (!s.Pollen.Seeded && GroundMist.Corner(out _, out _, out Vector2 feet)) SeedPollen(s, feet);

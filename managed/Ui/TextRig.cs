@@ -28,8 +28,11 @@ public static unsafe partial class TextRig
     private static (string Name, byte[]? Font) Icons => (FontRegistry.EmbeddedName, FontRegistry.Bytes(FontRegistry.EmbeddedName));
 
     private const float FontPx = 18f;
-    private const int AtlasSize = 512;
+    private const int AtlasSize = 512, VkAtlasSize = 2048;
     private const int Floats = VertexBatch.Floats;   // x,y,u,v,r,g,b,a
+
+    private static int StartSide => CX.Alloy.Renderer.OnVulkan ? VkAtlasSize : AtlasSize;
+    private static bool BuildCpuMips => !CX.Alloy.Renderer.OnVulkan;
 
     // ponytail: static ranges; dynamic on-demand atlas is the ceiling. Text rows come from the face's own
     // typeface (no CJK -- DejaVu ships none, so CJK is out of scope for v1); icon rows from Icons, always.
@@ -54,6 +57,7 @@ public static unsafe partial class TextRig
     private static AtlasSheet? _sheet;         // the one bitmap every face lives in; swapped whole on re-bake
     private static string? _defaultName;          // the default typeface
     private static float _bakedPx;             // glyph height the default face was baked at
+    internal static float BakedPx => _bakedPx;
     /// <summary>Faces the sheet is baked from; index 0 is the default. Extra faces are appended by <see cref="Face"/>.</summary>
     private static readonly List<FaceRequest> _requests = new();
     /// <summary>Faces asked before <see cref="Init"/>, by a service's Initialize that ran ahead of UiHostService's:
@@ -116,20 +120,37 @@ public static unsafe partial class TextRig
         lock (_bakeLock)
         {
             if (_log == null) { _early.Add((typeface, px1, owner)); _early.Add((typeface, px2, owner)); return; }
-            if (_sheet == null) return;
+            if (_sheet == null && _batchDepth == 0) return;
             string eff = FontRegistry.Effective(typeface);
             byte[]? bytes = FontRegistry.Bytes(eff);
             if (bytes == null) return;
             int added = 0;
+            var addedReqs = new List<FaceRequest>(2);
             foreach (float px in new[] { px1, px2 })
             {
-                if (_sheet.TryFace(eff, px, out _) || Requested(eff, px)) continue;
-                _requests.Add(new FaceRequest(eff, bytes, px, Index: FontRegistry.Index(eff)));
+                if ((_sheet != null && _sheet.TryFace(eff, px, out _)) || Requested(eff, px)) continue;
+                var req = new FaceRequest(eff, bytes, px, Index: FontRegistry.Index(eff));
+                _requests.Add(req);
+                addedReqs.Add(req);
                 added++;
             }
-            if (added > 0 && !Rebake()) { _requests.RemoveRange(_requests.Count - added, added); return; }
-            if (_sheet.TryFace(eff, px1, out _)) AddHolder(eff, px1, owner);
-            if (_sheet.TryFace(eff, px2, out _)) AddHolder(eff, px2, owner);
+            if (added > 0)
+            {
+                if (_batchDepth > 0)
+                {
+                    _batchAppends.AddRange(addedReqs);
+                    _batchDirty = true;
+                    AddHolder(eff, px1, owner);
+                    AddHolder(eff, px2, owner);
+                    return;
+                }
+                bool appended = _sheet != null;
+                foreach (FaceRequest r in addedReqs)
+                    if (appended && !_sheet!.TryAppendFace(r, out _, out _)) { appended = false; break; }
+                if (!appended && !Rebake()) { _requests.RemoveRange(_requests.Count - added, added); return; }
+            }
+            if (_sheet != null && _sheet.TryFace(eff, px1, out _)) AddHolder(eff, px1, owner);
+            if (_sheet != null && _sheet.TryFace(eff, px2, out _)) AddHolder(eff, px2, owner);
         }
     }
 
@@ -138,7 +159,15 @@ public static unsafe partial class TextRig
     /// first bake; false when headless or refused. Cold, a miss bakes.</summary>
     public static bool Hold(string typeface, float px, string owner)
     {
-        lock (_bakeLock) return Face(typeface, px, owner) != null || _log == null;
+        lock (_bakeLock)
+        {
+            if (Face(typeface, px, owner) != null || _log == null) return true;
+            if (_batchDepth <= 0) return false;
+            string eff = FontRegistry.Effective(typeface);
+            if (FontRegistry.Bytes(eff) == null) return false;
+            AddHolder(eff, px, owner);
+            return true;
+        }
     }
 
     /// <summary>Whether the sheet's bake list carries <paramref name="typeface"/> at <paramref name="px"/>, baked or not.
@@ -178,34 +207,145 @@ public static unsafe partial class TextRig
     /// <see cref="ReleaseFace"/>, <see cref="SetFont"/>): the input thread and a pool-thread peak-face re-request
     /// can otherwise interleave on the list mid-bake.</summary>
     private static readonly object _bakeLock = new();
+    private static int _batchDepth;
+    private static bool _batchDirty, _batchFullRebake, _batchFontChanged, _batchLastOk = true, _batchHaveReq0;
+    private static float _batchPrevPx;
+    private static FaceRequest _batchPrevReq0;
+    private static readonly List<FaceRequest> _batchAppends = new();
+
+    /// <summary>Begin a nested mutation batch under <see cref="_bakeLock"/>: font/face mutations mark dirty without
+    /// baking until the outermost <see cref="EndBatch"/> runs.</summary>
+    public static void BeginBatch()
+    {
+        lock (_bakeLock)
+        {
+            if (_batchDepth == 0)
+            {
+                _batchLastOk = true;
+                _batchPrevPx = _bakedPx;
+                _batchHaveReq0 = _requests.Count > 0;
+                if (_batchHaveReq0) _batchPrevReq0 = _requests[0];
+            }
+            _batchDepth++;
+        }
+    }
+
+    /// <summary>Close one <see cref="BeginBatch"/> scope; the outermost call executes at most one bake or incremental
+    /// shelf-append if dirty and dispatches any deferred <see cref="FontChanged"/>.</summary>
+    public static bool EndBatch()
+    {
+        bool ok = true;
+        lock (_bakeLock)
+        {
+            if (_batchDepth <= 0) return true;
+            if (--_batchDepth > 0) return _batchLastOk;
+            if (!_batchDirty) return true;
+            bool full = _batchFullRebake;
+            bool fireFontChanged = _batchFontChanged;
+            _batchDirty = false;
+            _batchFullRebake = false;
+            _batchFontChanged = false;
+            if (_sheet == null)
+            {
+                if (_log != null && _requests.Count > 0)
+                {
+                    _sheet = FirstBake(_requests, r => AtlasSheet.Bake(r, Ranges, Icons, StartSide, _log, BuildCpuMips));
+                    _log.Info(_sheet != null ? "TextRig: atlas ready" : "TextRig: atlas bake unavailable");
+                }
+                ok = _sheet != null;
+            }
+            else if (full)
+            {
+                ok = Rebake();
+                if (!ok && _batchHaveReq0 && _requests.Count > 0)
+                {
+                    _requests[0] = _batchPrevReq0;
+                    _bakedPx = _batchPrevPx;
+                }
+            }
+            else if (_batchAppends.Count > 0)
+            {
+                for (int i = 0; i < _batchAppends.Count; i++)
+                {
+                    if (_sheet.TryAppendFace(_batchAppends[i], out _, out _)) continue;
+                    ok = Rebake();
+                    break;
+                }
+                if (!ok)
+                {
+                    foreach (FaceRequest r in _batchAppends)
+                    {
+                        if (_sheet.TryFace(r.Typeface, r.Px, out _)) continue;
+                        for (int k = _requests.Count - 1; k >= 1; k--)
+                            if (_requests[k].Typeface == r.Typeface && _requests[k].Px == r.Px && _requests[k].IconsOnly == r.IconsOnly)
+                                _requests.RemoveAt(k);
+                        _holders.Remove((r.Typeface, r.Px));
+                    }
+                }
+            }
+            _batchAppends.Clear();
+            _batchLastOk = ok;
+            if (ok && fireFontChanged) FontChanged?.Invoke();
+        }
+        return ok;
+    }
 
     private static GlyphAtlas? FaceLocked(string typeface, float px)
     {
-        if (_sheet == null || _log == null) return null;
+        if ((_sheet == null && _batchDepth == 0) || _log == null) return null;
         typeface = FontRegistry.Effective(typeface);
-        if (_sheet.TryFace(typeface, px, out GlyphAtlas f)) return f;
+        if (_sheet != null && _sheet.TryFace(typeface, px, out GlyphAtlas f)) return f;
         byte[]? bytes = FontRegistry.Bytes(typeface);
         if (bytes == null) return null;
-        _requests.Add(new FaceRequest(typeface, bytes, px, Index: FontRegistry.Index(typeface)));
+        var req = new FaceRequest(typeface, bytes, px, Index: FontRegistry.Index(typeface));
+        if (_batchDepth > 0)
+        {
+            if (!Requested(typeface, px))
+            {
+                _requests.Add(req);
+                _batchAppends.Add(req);
+                _batchDirty = true;
+            }
+            return null;
+        }
+        _requests.Add(req);
+        if (_sheet != null && _sheet.TryAppendFace(req, out _, out _))
+            return _sheet.TryFace(typeface, px, out f) ? f : null;
         if (!Rebake()) { _requests.RemoveAt(_requests.Count - 1); return null; }
-        return _sheet.TryFace(typeface, px, out f) ? f : null;
+        return _sheet != null && _sheet.TryFace(typeface, px, out f) ? f : null;
     }
 
     /// <summary>The icon font's icon rows alone at <paramref name="px"/> -- the main-menu gear's sprite face,
-    /// past <see cref="AtlasMaxPx"/> where no text face is ever requested. Cold: a miss re-bakes the sheet, and a
-    /// new px drops the previous icon-only request so the sheet carries one. Null when headless or refused.</summary>
+    /// past <see cref="AtlasMaxPx"/> where no text face is ever requested. Cold: appends into the live sheet when
+    /// space remains, else re-bakes, and a new px drops previous icon-only requests on re-bake. Null when headless or refused.</summary>
     public static GlyphAtlas? IconFace(float px)
     {
         lock (_bakeLock)
         {
-            if (_sheet == null || _log == null) return null;
+            if ((_sheet == null && _batchDepth == 0) || _log == null) return null;
             (string name, byte[]? font) = Icons;
             if (font == null) return null;
-            if (_sheet.TryFace(name, px, out GlyphAtlas f)) return f;
+            if (_sheet != null && _sheet.TryFace(name, px, out GlyphAtlas f)) return f;
+            var req = new FaceRequest(name, font, px, IconsOnly: true);
+            if (_batchDepth > 0)
+            {
+                for (int i = _requests.Count - 1; i >= 1; i--) if (_requests[i].IconsOnly) _requests.RemoveAt(i);
+                for (int i = _batchAppends.Count - 1; i >= 0; i--) if (_batchAppends[i].IconsOnly) _batchAppends.RemoveAt(i);
+                _requests.Add(req);
+                _batchAppends.Add(req);
+                _batchDirty = true;
+                return null;
+            }
+            if (_sheet != null && _sheet.TryAppendFace(req, out _, out _))
+            {
+                for (int i = _requests.Count - 1; i >= 1; i--) if (_requests[i].IconsOnly) _requests.RemoveAt(i);
+                _requests.Add(req);
+                return _sheet.TryFace(name, px, out f) ? f : null;
+            }
             for (int i = _requests.Count - 1; i >= 1; i--) if (_requests[i].IconsOnly) _requests.RemoveAt(i);
-            _requests.Add(new FaceRequest(name, font, px, IconsOnly: true));
+            _requests.Add(req);
             if (!Rebake()) { _requests.RemoveAt(_requests.Count - 1); return null; }
-            return _sheet.TryFace(name, px, out f) ? f : null;
+            return _sheet != null && _sheet.TryFace(name, px, out f) ? f : null;
         }
     }
 
@@ -263,7 +403,9 @@ public static unsafe partial class TextRig
     private static bool Rebake()
     {
         int addedStart = AddStyleFaces();
-        AtlasSheet? baked = AtlasSheet.Bake(_requests, Ranges, Icons, AtlasSize, _log!);
+        int side = StartSide;
+        bool mips = BuildCpuMips;
+        AtlasSheet? baked = AtlasSheet.Bake(_requests, Ranges, Icons, side, _log!, mips);
         if (baked == null && _requests.Count > addedStart)
         {
             for (int i = addedStart; i < _requests.Count; i++)
@@ -273,11 +415,11 @@ public static unsafe partial class TextRig
                 if (_holders.TryGetValue(key, out HashSet<string>? who)) { who.Remove(StyleOwner); if (who.Count == 0) _holders.Remove(key); }
             }
             _requests.RemoveRange(addedStart, _requests.Count - addedStart);   // a style's face must not sink the bake that was asked for
-            baked = AtlasSheet.Bake(_requests, Ranges, Icons, AtlasSize, _log!);
+            baked = AtlasSheet.Bake(_requests, Ranges, Icons, side, _log!, mips);
         }
         if (baked == null) return false;
-        _sheet = baked;
-        _atlasEpoch++;    // the atlas re-uploads, and cached-geometry consumers rebuild: their glyph UVs went stale
+        System.Threading.Volatile.Write(ref _sheet, baked);
+        System.Threading.Interlocked.Increment(ref _atlasEpoch);    // the atlas re-uploads, and cached-geometry consumers rebuild: their glyph UVs went stale
         Rebaked?.Invoke();
         return true;
     }
@@ -428,18 +570,27 @@ public static unsafe partial class TextRig
     /// yet: the sheet is uploaded on the first frame that draws it.</summary>
     public static void Init(ExtenderLog log)
     {
-        _log = log;
-        if (_sheet != null || _defaultName != null) return;   // idempotent: probe and ChatService may both call
-        FontRegistry.Load(log);
-        KnobSurface.Note(() => FontRegistry.Report(FacesOf));
-        byte[]? bytes = FontRegistry.Bytes(DefaultFace);
-        if (bytes == null) { log.Info("TextRig: no default font (embedded DejaVuSans missing from the image)"); return; }
-        _defaultName = DefaultFace;
-        _bakedPx = FontPx;
-        _requests.Add(new FaceRequest(DefaultFace, bytes, FontPx, Index: FontRegistry.Index(DefaultFace)));
-        lock (_bakeLock) AddEarlyFaces();
-        _sheet = FirstBake(_requests, r => AtlasSheet.Bake(r, Ranges, Icons, AtlasSize, log));
-        log.Info(_sheet != null ? "TextRig: atlas ready" : "TextRig: atlas bake unavailable");
+        lock (_bakeLock)
+        {
+            _log = log;
+            if (_sheet != null || _defaultName != null) return;   // idempotent: probe and ChatService may both call
+            FontRegistry.Load(log);
+            KnobSurface.Note(() => FontRegistry.Report(FacesOf));
+            byte[]? bytes = FontRegistry.Bytes(DefaultFace);
+            if (bytes == null) { log.Info("TextRig: no default font (embedded DejaVuSans missing from the image)"); return; }
+            _defaultName = DefaultFace;
+            _bakedPx = FontPx;
+            _requests.Add(new FaceRequest(DefaultFace, bytes, FontPx, Index: FontRegistry.Index(DefaultFace)));
+            AddEarlyFaces();
+            if (_batchDepth > 0)
+            {
+                _batchDirty = true;
+                _batchFullRebake = true;
+                return;
+            }
+            _sheet = FirstBake(_requests, r => AtlasSheet.Bake(r, Ranges, Icons, StartSide, log, BuildCpuMips));
+            log.Info(_sheet != null ? "TextRig: atlas ready" : "TextRig: atlas bake unavailable");
+        }
     }
 
     /// <summary>The first sheet: <paramref name="bake"/> over <paramref name="reqs"/>, and when that refuses, over the
@@ -475,16 +626,20 @@ public static unsafe partial class TextRig
     /// re-upload next frame. Returns false when the bake is refused (old sheet and height kept).</summary>
     public static bool SetFont(float px)
     {
-        if (_sheet == null || _log == null) return true;
+        if (_log == null) return true;
         px = px < MinFontPx ? MinFontPx : px > AtlasMaxPx ? AtlasMaxPx : px;   // effective px (font * UI scale)
         if (System.Math.Abs(px - _bakedPx) < 0.5f) return true;   // integer-ish sizes: ignore sub-pixel churn
         lock (_bakeLock)   // reentrant: FontChanged's peak-face re-request takes it again
         {
-            FaceRequest old = _requests[0];
-            _requests[0] = old with { Px = px };
-            if (Rebake()) { _bakedPx = px; FontChanged?.Invoke(); return true; }
-            _requests[0] = old;
-            return false;
+            if ((_sheet == null && _batchDepth == 0) || _requests.Count == 0) return true;
+            BeginBatch();
+            _requests[0] = _requests[0] with { Px = px };
+            _bakedPx = px;
+            _batchDirty = true;
+            _batchFullRebake = true;
+            if (_sheet != null) FontChanged?.Invoke();
+            else _batchFontChanged = true;
+            return EndBatch();
         }
     }
 
@@ -497,9 +652,9 @@ public static unsafe partial class TextRig
     /// keeps the old sheet AND the old binding, so the knob may say a name the screen does not show -- logged.</summary>
     public static void SetTypeface(string name)
     {
-        if (_sheet == null || _log == null || _requests.Count == 0) return;
         lock (_bakeLock)
         {
+            if ((_sheet == null && _batchDepth == 0) || _log == null || _requests.Count == 0) return;
             if (name.Equals(_typeface, StringComparison.OrdinalIgnoreCase)) return;
             string prev = _typeface;
             byte[] prevFont = _requests[0].Font;
@@ -509,11 +664,20 @@ public static unsafe partial class TextRig
             if (bytes == null) return;
             _typeface = name;
             if (ReferenceEquals(bytes, prevFont)) return;
+            BeginBatch();
             Retarget(bytes, FontRegistry.Index(DefaultFace));
-            if (Rebake()) { _log.Info($"TextRig: typeface -> {name}"); FontChanged?.Invoke(); return; }
-            _log.Info($"TextRig: typeface {name} refused by the bake; keeping {prev}");
-            FontRegistry.Bind(prev); _typeface = prev;
-            Retarget(prevFont, prevIndex);
+            _batchDirty = true;
+            _batchFullRebake = true;
+            if (_sheet != null) FontChanged?.Invoke();
+            else _batchFontChanged = true;
+            bool ok = EndBatch();
+            if (ok && _sheet != null) { _log.Info($"TextRig: typeface -> {name}"); return; }
+            if (!ok)
+            {
+                _log.Info($"TextRig: typeface {name} refused by the bake; keeping {prev}");
+                FontRegistry.Bind(prev); _typeface = prev;
+                Retarget(prevFont, prevIndex);
+            }
         }
     }
 
@@ -521,9 +685,9 @@ public static unsafe partial class TextRig
     /// changed under its name: the module's content brought or took a family. Cold, main thread.</summary>
     public static void Refont()
     {
-        if (_sheet == null || _log == null || _requests.Count == 0) return;
         lock (_bakeLock)
         {
+            if ((_sheet == null && _batchDepth == 0) || _log == null || _requests.Count == 0) return;
             if (!FontRegistry.Bind(_typeface)) { FontRegistry.Bind(DefaultFace); _typeface = DefaultFace; }   // its family left with the content
             bool moved = false;
             for (int i = 0; i < _requests.Count; i++)
@@ -535,7 +699,12 @@ public static unsafe partial class TextRig
                 moved = true;
             }
             if (!moved) return;
-            if (Rebake()) { _log.Info("TextRig: the content's fonts changed; sheet re-baked"); FontChanged?.Invoke(); }
+            BeginBatch();
+            _batchDirty = true;
+            _batchFullRebake = true;
+            if (_sheet != null) FontChanged?.Invoke();
+            else _batchFontChanged = true;
+            if (EndBatch()) { if (_sheet != null) _log.Info("TextRig: the content's fonts changed; sheet re-baked"); }
             else _log.Info("TextRig: the content's fonts changed but the re-bake was refused; the old sheet stays");
         }
     }

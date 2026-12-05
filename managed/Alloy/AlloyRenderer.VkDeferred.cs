@@ -24,6 +24,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         public PipelineId Pipe;
         public VkOpaque[] Opaques = [];
+        public VkDefBindPlan? Plan;
         public LooseBlock.Member[] Members = [];
         public Dictionary<string, int> Names = new();
         public byte[] Block = [];
@@ -34,8 +35,8 @@ public sealed unsafe partial class AlloyRenderer
     /// shared lighting libraries' four, the shadow record writer's five, and the froxel build's own.</summary>
     private struct VkDefLoc
     {
-        public int Cubes, Material, LightOcc, LmMovers, Rect, InvVp, Proj, ShSize, ShRes;
-        public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight;
+        public int Cubes, Material, LightOcc, LmMovers, Rect, InvVp, Proj, ShSize, ShRes, Tiles;
+        public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight, MoverOccOn;
         /// <summary>The scene fog's terms, and the sun shadow's volume switch: the air's march fogs and shades its steps.</summary>
         public FeatLoc Feat;
         public int SunMedia;
@@ -48,9 +49,9 @@ public sealed unsafe partial class AlloyRenderer
         public bool Failed, Live;
         /// <summary>This frame's walk wrote <see cref="LightRec"/>.</summary>
         public bool Wrote;
-        /// <summary>The shipped walk, the film pass, the record writer, and the walk's in-loop-tap variant --
-        /// built on the first frame an "every light" escape asks for it (<c>shadow.cap 0</c>).</summary>
-        public VkDefStage? Walk, Film, Shadow, InLoop, Debt, DebtApply;
+        /// <summary>The shipped walk, the film pass, the record writer, the walk's in-loop-tap variant --
+        /// built on the first frame an "every light" escape asks for it (<c>shadow.cap 0</c>) -- and the mover debt pass.</summary>
+        public VkDefStage? Walk, Film, Shadow, InLoop, Debt;
         /// <summary>The light record index of the static light in each cube slot, -1 for none: the mover debt's <c>uSlotLight</c>.</summary>
         public readonly float[] SlotLight = new float[CasterPass.MaxCubes];
         public bool InLoopFailed;
@@ -61,6 +62,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The light records this frame, the counters both dispatches add to, and <see cref="DeferredBlock"/>.</summary>
         public BufferId Lights, Stats, Block;
         public long LightCap;
+        public int LightGen = -1, LightLen = -1;
         /// <summary>The host copy of <see cref="Stats"/> a sampled frame lands in, and the sample in flight (0 = none).</summary>
         public BufferId StatsRead;
         public int StatsGen, Frames;
@@ -93,7 +95,6 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref d.Walk);
         VkDefStageFree(vk, ref d.Film);
         VkDefStageFree(vk, ref d.Debt);
-        VkDefStageFree(vk, ref d.DebtApply);
         VkDefStageFree(vk, ref d.InLoop);
         VkDefStageFree(vk, ref d.Wave);
         VkDefStageFree(vk, ref d.WaveFilm);
@@ -152,7 +153,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStage walk = VkDefWalk(vk, shipped, log);
 
         ReadOnlySpan<byte> rig = MemoryMarshal.AsBytes(AlloyLights.Staged);
-        if (!VkDefLights(vk, cl, rig, log)) return;
+        if (!VkDefLights(vk, cl, rig, AlloyLights.UploadGen, log)) return;
 
         // one frame in VkDefStatsPeriod counts from zero and is copied out for the period line
         bool sample = ++d.Frames % VkDefStatsPeriod == 0 && d.StatsGen == 0;
@@ -166,12 +167,12 @@ public sealed unsafe partial class AlloyRenderer
         }
         bool shadowOn = anyDef && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
         int shRes = shadowOn ? div : 0;
-        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseWalk = 0, looseFilm = 0, looseDebt = 0, looseApply = 0;
-        if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, rw, rh, div, out looseSh, ref pass)
-            || anyDef && !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseWalk, ref pass, sample)
-            || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseFilm, ref pass)
-            || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseDebt, ref pass)
-            || debt && !VkDefBlocks(d.DebtApply!, false, viewport, near, far, in invVp, in proj, rw, rh, shRes, out looseApply, ref pass))
+        int tiles = VkDefTiles(Lighting.DeferredTiles.V, !VkClusterCounts.IsNull, lights);
+        int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseWalk = 0, looseFilm = 0, looseDebt = 0;
+        if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, in view, rw, rh, div, lights, tiles, out looseSh, ref pass)
+            || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseDebt, ref pass)
+            || anyDef && !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseWalk, ref pass, sample, moverOccOn: debt)
+            || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseFilm, ref pass))
             return;
 
         ref DeferredBlock b = ref d.Blk;
@@ -183,7 +184,7 @@ public sealed unsafe partial class AlloyRenderer
         // light.deferredtiles: each tile's list gathered off the froxel table by default, each pixel's own froxel
         // list when the knob says 0 -- and a frame with no table tests every light per tile instead
         b.LightCount = lights;
-        b.Tiles = VkDefTiles(Lighting.DeferredTiles.V, !VkClusterCounts.IsNull, b.LightCount);
+        b.Tiles = tiles;
         b.ShSize = new Int2(rw, rh);
         b.ShRes = shRes;
         Span<byte> blk = stackalloc byte[Std140.BlockBytes<DeferredBlock>()];
@@ -204,29 +205,27 @@ public sealed unsafe partial class AlloyRenderer
                 cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
                 cl.EndLabel();
             }
-            cl.BeginLabel("walk"u8);
-            cl.SetPipeline(walk.Pipe);
-            VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots);
-            cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
-            cl.EndLabel();
-            d.Wrote = true;
             if (debt)
             {
+                // Run ahead of walk alongside shadow record so walk folds half-res occlusion directly into HDR + LightRec.
                 cl.BeginLabel("mover debt"u8);
                 cl.SetPipeline(d.Debt!.Pipe);
                 VkDefBindSet(cl, d.Debt, d.MoverOcc, default, looseDebt, pass, slots);
                 cl.Dispatch(((w + 1) / 2 + VkDefGroup - 1) / VkDefGroup, ((h + 1) / 2 + VkDefGroup - 1) / VkDefGroup);
-                cl.SetPipeline(d.DebtApply!.Pipe);
-                VkDefBindSet(cl, d.DebtApply, s.Hdr, d.LightRec, looseApply, pass, slots);
-                cl.Dispatch((w + VkShGroup - 1) / VkShGroup, (h + VkShGroup - 1) / VkShGroup);
                 cl.EndLabel();
             }
+            cl.BeginLabel("walk"u8);
+            cl.SetPipeline(walk.Pipe);
+            VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots, shadowOn: shadowOn, moverOccOn: debt);
+            cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
+            cl.EndLabel();
+            d.Wrote = true;
             if (film)
             {
                 // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
                 cl.BeginLabel("film"u8);
                 cl.SetPipeline(filmSt!.Pipe);
-                VkDefBindSet(cl, filmSt, s.Hdr, d.LightRec, looseFilm, pass, slots);
+                VkDefBindSet(cl, filmSt, s.Hdr, d.LightRec, looseFilm, pass, slots, shadowOn: false);
                 cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
                 cl.EndLabel();
             }
@@ -336,11 +335,10 @@ public sealed unsafe partial class AlloyRenderer
         VkDeferredState d = _vkdef;
         if (d.Shadow == null)
         {
-            d.Shadow = VkDefBuild(vk, DeferredShadows.ShdCs, null, "vk deferred shadow record", log);
+            d.Shadow = VkDefBuild(vk, DeferredShadows.ShdCs, VkDefWaveOr(vk, null), "vk deferred shadow record", log);
             d.Walk = VkDefBuild(vk, DeferredLights.ShdCs, null, "vk deferred walk", log);
             d.Film = VkDefBuild(vk, DeferredLights.ShdCs, "CX_FILM_PASS 1", "vk deferred film", log);
-            d.Debt = VkDefBuild(vk, MoverDebt.ShdCs, null, "vk mover debt", log);
-            d.DebtApply = VkDefBuild(vk, MoverDebt.ApplyCs, null, "vk mover debt apply", log);
+            d.Debt = VkDefBuild(vk, MoverDebt.ShdCs, VkDefWaveOr(vk, null), "vk mover debt", log);
             if (VkDefWaveNote(vk.WaveOps, ref d.WaveNoted) is { } note) log.Always(note);
             bool zeroStats = d.Stats.IsNull;
             if (d.Stats.IsNull)
@@ -352,7 +350,7 @@ public sealed unsafe partial class AlloyRenderer
             if (d.Block.IsNull)
                 d.Block = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<DeferredBlock>(), BufferUse.Uniform,
                                                          MemoryKind.Upload, "vk deferred block"));
-            if (d.Shadow == null || d.Walk == null || d.Film == null || d.Debt == null || d.DebtApply == null || d.Stats.IsNull || d.StatsRead.IsNull || d.Block.IsNull)
+            if (d.Shadow == null || d.Walk == null || d.Film == null || d.Debt == null || d.Stats.IsNull || d.StatsRead.IsNull || d.Block.IsNull)
             {
                 VkDefDropPrograms(vk);
                 d.Failed = true;
@@ -398,14 +396,17 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>This frame's light records into the device's copy, grown when a denser area arrives. The bytes are
     /// the rig's own staging, so the two devices walk identical records.</summary>
-    private static bool VkDefLights(VkBackend vk, CommandList cl, ReadOnlySpan<byte> rig, ExtenderLog log)
+    private static bool VkDefLights(VkBackend vk, CommandList cl, ReadOnlySpan<byte> rig, int uploadGen, ExtenderLog log)
     {
         VkDeferredState d = _vkdef;
+        if (d.Dev != vk) _vkdef = d = new VkDeferredState { Dev = vk };
         long want = Math.Max(rig.Length, 64);
         if (d.Lights.IsNull || want > d.LightCap)
         {
             vk.Destroy(d.Lights);
             d.LightCap = want;
+            d.LightGen = -1;
+            d.LightLen = -1;
             d.Lights = vk.CreateBuffer(new BufferDesc(want, BufferUse.Storage, MemoryKind.Upload, "vk light records"));
             if (d.Lights.IsNull)
             {
@@ -417,7 +418,10 @@ public sealed unsafe partial class AlloyRenderer
             }
             cl.ZeroBuffer(d.Lights);
         }
+        if (d.LightGen == uploadGen && d.LightLen == rig.Length && uploadGen > 0) return true;
         if (rig.Length > 0) cl.UpdateBuffer(d.Lights, 0, rig);
+        d.LightGen = uploadGen;
+        d.LightLen = rig.Length;
         return true;
     }
 
@@ -441,12 +445,31 @@ public sealed unsafe partial class AlloyRenderer
         return false;
     }
 
+    /// <summary>True when this frame's mover debt dispatches (<c>cx_moverdebt</c>/<c>cx_moverapply</c>) will run -- used
+    /// ahead of the G-buffer pass to skip per-fragment <c>uLmC</c> fetches when no static light owes a mover shadow.</summary>
+    internal static bool VkMoverDebtActive()
+    {
+        if (LightmapBake.MoverMode != 1 || !CasterPass.CubesFresh) return false;
+        int cubes = CasterPass.CubeCount;
+        if (cubes <= 0) return false;
+        ReadOnlySpan<VkLightRecord> lights = MemoryMarshal.Cast<float, VkLightRecord>(AlloyLights.Staged);
+        for (int i = 0; i < lights.Length; i++)
+        {
+            int code = (int)lights[i].ColourCode.W;
+            if (code < StaticLightMin) continue;
+            int slot = (code - (int)AlloyLights.LightStatic) % (int)AlloyLights.LightSetStride;
+            if ((uint)slot < (uint)cubes && CasterPass.CubeDynPage[slot] > 0.5f) return true;
+        }
+        return false;
+    }
+
     /// <summary>Stage <paramref name="st"/>'s loose block and (once per frame) the <c>CxPass</c> block into the
     /// frame's arena -- the same writes a colour bind captures, with every term whose map is not on Vulkan left at
     /// zero. False (logged by the arena) when the arena is full.</summary>
     private static bool VkDefBlocks(VkDefStage st, bool shadow, int* viewport, float near, float far,
-                                    in Matrix4x4 invVp, in Matrix4x4 proj, int rw, int rh, int div, out int loose, ref int pass,
-                                    bool count = false)
+                                    in Matrix4x4 invVp, in Matrix4x4 proj, in Matrix4x4 view, int rw, int rh, int div,
+                                    int lights, int tiles, out int loose, ref int pass, bool count = false,
+                                    bool moverOccOn = false)
     {
         Array.Clear(st.Block);
         LooseBlock.Capture(st.Members, st.Block);
@@ -458,18 +481,23 @@ public sealed unsafe partial class AlloyRenderer
             UploadMaterialModel(st.L.Material);
             LooseBlock.Set(st.L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
             LooseBlock.Set(st.L.LmMovers, LightmapBake.MoverMode);
+            LooseBlock.Set(st.L.BinCap, Lighting.BinCap.V);
             LooseBlock.Set(st.L.WalkCount, count ? 1 : 0);
+            LooseBlock.Set(st.L.MoverOccOn, moverOccOn ? 1 : 0);
             LooseBlock.SetEach(st.L.SlotLight, _vkdef.SlotLight.AsSpan());
             if (st.L.Feat.Fog >= 0) UploadFog(st.L.Feat);
             LooseBlock.Set(st.L.SunMedia, 1f);
             if (shadow)
             {
-                // the record writer's own five, which are loose there rather than a block of their own
+                // the record writer's own loose terms (cx_defshadow_cs does not bind CxDeferred)
                 LooseBlock.Set(st.L.Rect, (ReadOnlySpan<int>)[viewport[0], viewport[1], viewport[2], viewport[3]]);
                 LooseBlock.Set(st.L.InvVp, in invVp);
                 LooseBlock.Set(st.L.Proj, in proj);
                 LooseBlock.Set(st.L.ShSize, (ReadOnlySpan<int>)[rw, rh]);
                 LooseBlock.Set(st.L.ShRes, div);
+                LooseBlock.Set(st.L.View, in view);
+                LooseBlock.Set(st.L.LightCount, lights);
+                LooseBlock.Set(st.L.Tiles, tiles);
             }
         }
         finally { LooseBlock.EndCapture(); }
@@ -478,63 +506,171 @@ public sealed unsafe partial class AlloyRenderer
         return loose >= 0 && pass >= 0;
     }
 
+    private enum VkDefUboKind : byte { Zero, Loose, Pass, Deferred }
+    private enum VkDefSsboKind : byte { Zero, Draw, DrawIdx, Lights, DeferredStats, ClusterCount, ClusterIdx, Movers, Chart }
+    private enum VkDefSampledKind : byte { Colour, MoverOcc, Gbuf0, Gbuf1, Gbuf2, GbufDepth, ShadowVis, ShadowKey, VfHist }
+
+    private readonly record struct VkDefUboEntry(uint Binding, VkDefUboKind Kind);
+    private readonly record struct VkDefSsboEntry(uint Binding, VkDefSsboKind Kind);
+    private readonly record struct VkDefImageEntry(uint Binding, bool IsSlot0);
+    private readonly struct VkDefSampledEntry(uint binding, VkDefSampledKind kind, VkSampledEntry fallback)
+    {
+        public readonly uint Binding = binding;
+        public readonly VkDefSampledKind Kind = kind;
+        public readonly VkSampledEntry Fallback = fallback;
+    }
+
+    /// <summary>Pre-resolved set-0 bindings for a compute <see cref="VkDefStage"/>, built once at compile time.</summary>
+    private sealed class VkDefBindPlan
+    {
+        public readonly VkDefUboEntry[] Ubos;
+        public readonly VkDefSsboEntry[] Ssbos;
+        public readonly VkDefImageEntry[] Images;
+        public readonly VkDefSampledEntry[] Sampled;
+
+        private VkDefBindPlan(VkDefUboEntry[] ubos, VkDefSsboEntry[] ssbos, VkDefImageEntry[] images, VkDefSampledEntry[] sampled)
+        {
+            Ubos = ubos; Ssbos = ssbos; Images = images; Sampled = sampled;
+        }
+
+        public static VkDefBindPlan Build(VkOpaque[] opaques)
+        {
+            var ubos = new List<VkDefUboEntry>(4);
+            var ssbos = new List<VkDefSsboEntry>(8);
+            var images = new List<VkDefImageEntry>(2);
+            var sampled = new List<VkDefSampledEntry>(opaques.Length);
+            foreach (VkOpaque o in opaques)
+            {
+                if (o.Set != 0) continue;
+                switch (o.Kind)
+                {
+                    case VkBindKind.UniformBlock when ubos.Count < UboSlots.Budget:
+                        ubos.Add(new VkDefUboEntry(o.Binding, ResolveUbo(o.Binding)));
+                        break;
+                    case VkBindKind.StorageBlock when ssbos.Count < SsboSlots.Budget:
+                        ssbos.Add(new VkDefSsboEntry(o.Binding, ResolveSsbo(o.Binding)));
+                        break;
+                    case VkBindKind.StorageImage when images.Count < VkBackend.ImageSlots:
+                        images.Add(new VkDefImageEntry(o.Binding, o.Binding == 0));
+                        break;
+                    case VkBindKind.Sampled when sampled.Count < VkBackend.SampledSlots:
+                        sampled.Add(new VkDefSampledEntry(o.Binding, ResolveSampled(in o), VkResolveSampled(in o)));
+                        break;
+                }
+            }
+            return new VkDefBindPlan(ubos.ToArray(), ssbos.ToArray(), images.ToArray(), sampled.ToArray());
+        }
+
+        private static VkDefUboKind ResolveUbo(uint b) => b switch
+        {
+            UboSlots.Loose => VkDefUboKind.Loose,
+            UboSlots.Pass => VkDefUboKind.Pass,
+            UboSlots.Deferred => VkDefUboKind.Deferred,
+            _ => VkDefUboKind.Zero,
+        };
+
+        private static VkDefSsboKind ResolveSsbo(uint b) => b switch
+        {
+            SsboSlots.Draw => VkDefSsboKind.Draw,
+            SsboSlots.DrawIdx => VkDefSsboKind.DrawIdx,
+            SsboSlots.Lights => VkDefSsboKind.Lights,
+            SsboSlots.DeferredStats => VkDefSsboKind.DeferredStats,
+            SsboSlots.ClusterCount => VkDefSsboKind.ClusterCount,
+            SsboSlots.ClusterIdx => VkDefSsboKind.ClusterIdx,
+            SsboSlots.Movers => VkDefSsboKind.Movers,
+            SsboSlots.Chart => VkDefSsboKind.Chart,
+            _ => VkDefSsboKind.Zero,
+        };
+
+        private static VkDefSampledKind ResolveSampled(in VkOpaque o)
+            => o.Name == "uMoverOcc" ? VkDefSampledKind.MoverOcc
+             : o.Binding switch
+             {
+                 TextureSlots.Gbuf0 => VkDefSampledKind.Gbuf0,
+                 TextureSlots.Gbuf1 => VkDefSampledKind.Gbuf1,
+                 TextureSlots.Gbuf2 => VkDefSampledKind.Gbuf2,
+                 TextureSlots.GbufDepth => VkDefSampledKind.GbufDepth,
+                 TextureSlots.ShadowVis => VkDefSampledKind.ShadowVis,
+                 TextureSlots.ShadowKey => VkDefSampledKind.ShadowKey,
+                 _ when o.Name == "uVfHist" => VkDefSampledKind.VfHist,
+                 _ => VkDefSampledKind.Colour,
+             };
+    }
+
     /// <summary>One compute stage's set 0: every declaration it makes, on its real resource where that is on
     /// Vulkan and on the stand-in of its kind otherwise. <paramref name="img0"/> and <paramref name="img1"/> are
-    /// the two stores the stage writes, in its own declaration order.</summary>
+    /// the two stores the stage writes, in its own declaration order. <paramref name="shadowOn"/> binds the visibility
+    /// record pair (<c>uShVis</c>/<c>uShKey</c>); <paramref name="moverOccOn"/> binds <c>uMoverOcc</c>; false leaves
+    /// unused bindings on zero stand-ins so an unused alias lane stays untouched.</summary>
     private static void VkDefBindSet(CommandList cl, VkDefStage st, ImageId img0, ImageId img1, int loose, int pass, BufferId slots,
-                                     ImageId hist = default)
+                                     ImageId hist = default, bool shadowOn = false, bool moverOccOn = false, bool depthOn = true)
     {
         VkColourState s = _vkc;
         VkDeferredState d = _vkdef;
-        Span<BufferBinding> ubo = stackalloc BufferBinding[12];
-        Span<BufferBinding> ssbo = stackalloc BufferBinding[16];
-        Span<ImageBinding> sampled = stackalloc ImageBinding[48];
-        Span<ImageBinding> images = stackalloc ImageBinding[8];
+        VkDefBindPlan plan = st.Plan ??= VkDefBindPlan.Build(st.Opaques);
+        Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
+        Span<BufferBinding> ssbo = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
+        Span<ImageBinding> images = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
         int nu = 0, ns = 0, nt = 0, ni = 0;
-        foreach (VkOpaque o in st.Opaques)
+
+        VkDefUboEntry[] ubos = plan.Ubos;
+        for (int i = 0; i < ubos.Length; i++)
         {
-            if (o.Set != 0) continue;
-            switch (o.Kind)
+            ref readonly VkDefUboEntry e = ref ubos[i];
+            ubo[nu++] = e.Kind switch
             {
-                case VkBindKind.UniformBlock:
-                    ubo[nu++] = o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, s.Arena, loose, st.Block.Length)
-                              : o.Binding == UboSlots.Pass ? new BufferBinding(o.Binding, s.Arena, pass, PassBytes)
-                              : o.Binding == UboSlots.Deferred ? new BufferBinding(o.Binding, d.Block)
-                              : new BufferBinding(o.Binding, s.ZeroUbo);
-                    break;
-                case VkBindKind.StorageBlock:
-                    ssbo[ns++] = new BufferBinding(o.Binding, o.Binding switch
-                    {
-                        SsboSlots.Draw => s.Records,
-                        SsboSlots.DrawIdx => slots,
-                        SsboSlots.Lights => d.Lights,
-                        SsboSlots.DeferredStats => d.Stats,
-                        // the froxel table this frame's build wrote, and the spheres its hot partition read
-                        SsboSlots.ClusterCount when !VkClusterCounts.IsNull => VkClusterCounts,
-                        SsboSlots.ClusterIdx when !VkClusterIdx.IsNull => VkClusterIdx,
-                        SsboSlots.Movers when !VkMovers.IsNull => VkMovers,
-                        SsboSlots.Chart when !LightmapBake.VkChart.IsNull => LightmapBake.VkChart,
-                        _ => s.ZeroSsbo,
-                    });
-                    break;
-                case VkBindKind.StorageImage:
-                    images[ni++] = new ImageBinding(o.Binding, o.Binding == 0 ? img0 : img1, default, 0);
-                    break;
-                default:
-                    sampled[nt++] = o.Name == "uMoverOcc" ? new ImageBinding(o.Binding, d.MoverOcc, s.Raw) : o.Binding switch
-                    {
-                        TextureSlots.Gbuf0 => new ImageBinding(o.Binding, s.G0),
-                        TextureSlots.Gbuf1 => new ImageBinding(o.Binding, s.G1),
-                        TextureSlots.Gbuf2 => new ImageBinding(o.Binding, s.G2),
-                        TextureSlots.GbufDepth => new ImageBinding(o.Binding, s.Depth),
-                        TextureSlots.ShadowVis => new ImageBinding(o.Binding, d.ShVis),
-                        TextureSlots.ShadowKey => new ImageBinding(o.Binding, d.ShKey),
-                        _ when o.Name == "uVfHist" && !hist.IsNull => new ImageBinding(o.Binding, hist, s.Linear),
-                        _ => VkSampled(o, s, 0),
-                    };
-                    break;
-            }
+                VkDefUboKind.Loose => new BufferBinding(e.Binding, s.Arena, loose, st.Block.Length),
+                VkDefUboKind.Pass => new BufferBinding(e.Binding, s.Arena, pass, PassBytes),
+                VkDefUboKind.Deferred => new BufferBinding(e.Binding, d.Block),
+                _ => new BufferBinding(e.Binding, s.ZeroUbo),
+            };
         }
+
+        VkDefSsboEntry[] ssbos = plan.Ssbos;
+        for (int i = 0; i < ssbos.Length; i++)
+        {
+            ref readonly VkDefSsboEntry e = ref ssbos[i];
+            ssbo[ns++] = new BufferBinding(e.Binding, e.Kind switch
+            {
+                VkDefSsboKind.Draw => s.Records,
+                VkDefSsboKind.DrawIdx => slots,
+                VkDefSsboKind.Lights => d.Lights,
+                VkDefSsboKind.DeferredStats => d.Stats,
+                // the froxel table this frame's build wrote, and the spheres its hot partition read
+                VkDefSsboKind.ClusterCount when !VkClusterCounts.IsNull => VkClusterCounts,
+                VkDefSsboKind.ClusterIdx when !VkClusterIdx.IsNull => VkClusterIdx,
+                VkDefSsboKind.Movers when !VkMovers.IsNull => VkMovers,
+                VkDefSsboKind.Chart when !LightmapBake.VkChart.IsNull => LightmapBake.VkChart,
+                _ => s.ZeroSsbo,
+            });
+        }
+
+        VkDefImageEntry[] imgs = plan.Images;
+        for (int i = 0; i < imgs.Length; i++)
+        {
+            ref readonly VkDefImageEntry e = ref imgs[i];
+            images[ni++] = new ImageBinding(e.Binding, e.IsSlot0 ? img0 : img1, default, 0);
+        }
+
+        VkDefSampledEntry[] samp = plan.Sampled;
+        for (int i = 0; i < samp.Length; i++)
+        {
+            ref readonly VkDefSampledEntry e = ref samp[i];
+            sampled[nt++] = e.Kind switch
+            {
+                VkDefSampledKind.MoverOcc when moverOccOn => new ImageBinding(e.Binding, d.MoverOcc, s.Raw),
+                VkDefSampledKind.Gbuf0 => new ImageBinding(e.Binding, s.G0),
+                VkDefSampledKind.Gbuf1 => new ImageBinding(e.Binding, s.G1),
+                VkDefSampledKind.Gbuf2 => new ImageBinding(e.Binding, s.G2),
+                VkDefSampledKind.GbufDepth when depthOn => new ImageBinding(e.Binding, s.Depth),
+                VkDefSampledKind.ShadowVis when shadowOn => new ImageBinding(e.Binding, d.ShVis),
+                VkDefSampledKind.ShadowKey when shadowOn => new ImageBinding(e.Binding, d.ShKey),
+                VkDefSampledKind.VfHist when !hist.IsNull => new ImageBinding(e.Binding, hist, s.Linear),
+                _ => VkSampled(in e.Fallback, s, 0),
+            };
+        }
+
         VkBindTally.Count(VkBindBy.Compute);
         cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
     }
@@ -612,6 +748,7 @@ public sealed unsafe partial class AlloyRenderer
         var st = new VkDefStage { Opaques = t.Opaques.ToArray() };
         st.Pipe = vk.CreateCompute(spirv, label);
         if (st.Pipe.IsNull) return null;
+        st.Plan = VkDefBindPlan.Build(st.Opaques);
         var names = new List<string>(t.Loose.Count);
         foreach (VkLoose u in t.Loose) names.Add(u.Name);
         if (VkSpirv.Block(spirv, 0, VulkanToolchain.UniformBase + VkGlsl.LooseBinding, names) is { } l)
@@ -631,6 +768,7 @@ public sealed unsafe partial class AlloyRenderer
             st.L.Proj = LooseBlock.Loc("uProj");
             st.L.ShSize = LooseBlock.Loc("uShSize");
             st.L.ShRes = LooseBlock.Loc("uShRes");
+            st.L.Tiles = LooseBlock.Loc("uTiles");
             st.L.View = LooseBlock.Loc("uView");
             st.L.Grid = LooseBlock.Loc("uGrid");
             st.L.ProjXY = LooseBlock.Loc("uProjXY");
@@ -647,6 +785,7 @@ public sealed unsafe partial class AlloyRenderer
             st.L.DynPage = LooseBlock.Loc("uDynPage");
             st.L.WalkCount = LooseBlock.Loc("uWalkCount");
             st.L.SlotLight = LooseBlock.Loc("uSlotLight");
+            st.L.MoverOccOn = LooseBlock.Loc("uMoverOccOn");
             st.L.Feat = Programs.FeatLocs();
             st.L.SunMedia = LooseBlock.Loc("uSunMedia");
         });

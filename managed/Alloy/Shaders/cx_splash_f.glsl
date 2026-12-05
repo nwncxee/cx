@@ -86,10 +86,9 @@ void main()
         float solid = kind == CX_PART_COLUMN ? 1.0 : 0.0;
         vec2 shape = solid > 0.5 ? CxSplashColumn(vAge) : CxCrownShape(vAge);
         vec3 V = normalize(cross(vSide, vUp));
-        vec4 c = CxCrownSheet(vUV, shape, solid, V, vSide, vUp, vSkyUp, vSkyLow, vLampDir, uTint * vLight);
+        vec4 c = CxCrownSheet(vUV, shape, solid, V, vSide, vUp, vSkyUp, vSkyLow, vLampDir, uTint * vLight, uAreaDir, uTint * uAreaDiffuse * vSunVis);
         if (c.a <= 0.0) discard;
         if (uViz == CX_SPLASH_VIZ) { frag = vec4(vLight, 1.0) * (c.a * vSeed); return; }
-        c.rgb += CxCrownSheet(vUV, shape, solid, V, vSide, vUp, vec3(0.0), vec3(0.0), uAreaDir, uTint * uAreaDiffuse * vSunVis).rgb;
         frag = vec4(c.rgb, c.a * uAlpha) * vSeed;
         fragReact = CxReactive(CxReactiveShare(frag.rgb, frag.a, false));
         return;
@@ -100,7 +99,7 @@ void main()
         if (dot(vUV, vUV) >= 1.0) discard;
         if (uViz == CX_SPLASH_VIZ) { frag = vec4(vLight, 1.0) * vSeed; return; }
         vec3 V = normalize(cross(vSide, vUp));
-        vec4 b = CxWxBead(vUV, V, vSide, vUp, vSkyUp, vSkyLow, vLampDir, uTint * vLight, uAreaDir, uTint * uAreaDiffuse * vSunVis);
+        vec4 b = CxWxBead(vUV, V, vSide, vUp, vSkyUp, vSkyLow, vLampDir, uTint * vLight, uAreaDir, uTint * uAreaDiffuse * vSunVis, vSeed >= 0.15);
         frag = vec4(b.rgb, b.a * uAlpha) * ((1.0 - vAge * vAge) * vSeed);
         fragReact = CxReactive(CxReactiveShare(frag.rgb, frag.a, false));
         return;

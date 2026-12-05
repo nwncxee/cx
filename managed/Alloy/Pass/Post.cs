@@ -72,9 +72,9 @@ internal static class Post
         TaaBlend = G.Slider("taablend", "TAA history weight", 0.02f, 0.5f, 0.01f, 0.1f, tier: Tier.ChatOnly);
         Taau = G.Toggle("taau", "Temporal upsampling", true, Tier.ChatOnly, help: "With render scale below 1.",
                         changed: TaaStage.Reset);
-        // Never a ladder rung: it only looks clean under TAA, and a feature must look right with TAA off.
-        HalfRes = G.Toggle("halfres", "Half-resolution ambient occlusion", false, Tier.ChatOnly,
-                           help: "Ambient occlusion is computed at a quarter of the pixels and upsampled. Needs temporal anti-aliasing to look clean.");
+        // Never a ladder rung: it only looks clean under TAA/temporal accumulation, and a feature must look right with TAA off.
+        HalfRes = G.Toggle("halfres", "Half-resolution ambient occlusion", true, Tier.ChatOnly,
+                           help: "Ambient occlusion is computed at a quarter of the pixels and upsampled bilaterally into full-resolution temporal history.");
         Stack = G.Toggle("stack", "Game post-effects", true, Tier.ChatOnly,
                          help: "The stock framebuffer effects (gamma, sharpen, vibrance, SMAA, toon…) on the Alloy frame.");
         FbPost = G.Toggle("fbpost", "Hosted content post", true, Tier.ChatOnly);

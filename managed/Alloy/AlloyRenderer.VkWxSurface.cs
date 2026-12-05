@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -27,8 +28,12 @@ public sealed unsafe partial class AlloyRenderer
         public int CoverSize, EsmSize, MapSize, ShelSize;
         /// <summary>The noise tile was written last frame and owes its mips, which an upload runs ahead of the next submit.</summary>
         public bool NoiseMips;
-        /// <summary>The move-backs as last seen of the snow field pair, the wetness map, the shelter cache and the noise tile.</summary>
-        public int EsmMoves, MapMoves, ShelMoves, NoiseMoves;
+        /// <summary>The move-backs as last seen of the snow field pair, the wetness map, the shelter cache, the noise tile and the ripple tile.</summary>
+        public int EsmMoves, MapMoves, ShelMoves, NoiseMoves, RipMoves;
+        /// <summary>Whether <see cref="RipTex"/> holds a computed tile, and the timestamp/accumulated interval throttling ripple updates (~30 Hz).</summary>
+        public bool RipValid;
+        public long RipTicks;
+        public float RipAccumDt;
         public SamplerId Clamp, NearClamp, Tile, Print;
     }
 
@@ -84,6 +89,7 @@ public sealed unsafe partial class AlloyRenderer
         if (vk.MovedBack(ref s.EsmMoves, s.Esm0, s.Esm1)) Weather.CoverLostVk();
         if (vk.MovedBack(ref s.MapMoves, s.Map)) Weather.MapLostVk();
         if (vk.MovedBack(ref s.ShelMoves, s.ShelTex)) Weather.ShelterLostVk();
+        if (vk.MovedBack(ref s.RipMoves, s.RipTex)) { s.RipValid = false; s.RipTicks = 0; s.RipAccumDt = 0f; }
         if (!vk.MovedBack(ref s.NoiseMoves, s.NoiseTex)) return;
         vk.Destroy(s.NoiseTex);
         s.NoiseTex = default; s.NoiseMips = false; s.NoiseMoves = 0;
@@ -259,17 +265,41 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
         float rate = Weather.RippleRateVk;
-        if (rate <= 0f) return;
+        if (rate <= 0f) { s.RipValid = false; s.RipTicks = 0; s.RipAccumDt = 0f; return; }
         int rs = Weather.RippleSizeVk;
-        if (s.RipTex.IsNull) s.RipTex = VkWxImage(vk, Format.Rg16F, rs, ImageUse.Storage, "vk weather ripple tile");
+        if (s.RipTex.IsNull)
+        {
+            s.RipTex = VkWxImage(vk, Format.Rg16F, rs, ImageUse.Storage, "vk weather ripple tile");
+            s.RipValid = false; s.RipTicks = 0; s.RipAccumDt = 0f;
+        }
         if (s.RipTex.IsNull) return;
+        long now = Stopwatch.GetTimestamp();
+        if (s.RipValid && s.RipTicks != 0)
+        {
+            float dt = (float)(now - s.RipTicks) / Stopwatch.Frequency;
+            s.RipTicks = now;
+            if (dt >= 0f && dt < 0.025f)
+            {
+                s.RipAccumDt += dt;
+                if (s.RipAccumDt < 0.025f) return;
+            }
+            s.RipAccumDt = 0f;
+        }
+        else
+        {
+            s.RipTicks = now;
+            s.RipAccumDt = 0f;
+        }
         VkDefStage rp = s.Rip!;
         int r;
         VkWxOpen(rp);
         try { Weather.WriteRippleVk(rp.Names, rate); }
         finally { r = VkWxClose(cl, rp); }
         if (r >= 0)
+        {
             VkWxDispatch(cl, rp, r, s.RipTex, default, rs / VkWxGroup, rs / VkWxGroup);
+            s.RipValid = true;
+        }
     }
 
     /// <summary>The print field, uploaded whole whenever a print landed since the last frame.</summary>

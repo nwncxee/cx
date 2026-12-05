@@ -58,6 +58,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkEnsure(vk, w, h, log)) return false;
         VkPrewarm(vk, log);
         VkColourState s = _vkc;
+        s.FrameNow = TexStream.Clock;
         VkArenaRewind();
         s.Drawn = s.Skipped = 0;
         s.Snapshot.BeginFrame();
@@ -85,13 +86,20 @@ public sealed unsafe partial class AlloyRenderer
         // the submit the async fog waits on: the bake, the froxel table and the uploads it reads are in it, and the
         // prepass through the sky run beside it
         VkHandOverStandIns(cl);
-        if (!vk.Submit(cl)) return false;
+        bool fogRuns = FogVolume.Runs(Weather.VeilShare > 0f, VolumetricFog.Enabled.V);
+        bool asyncFog = vk.HasAsync && VolumetricFog.Async.V && fogRuns && perspective && lightingOn && !_capturing;
+        if (asyncFog && !vk.Submit(cl)) return false;
         bool indirect = CullPassVk.Ran;
         int viz = _capturing ? 0 : _lightViz;
         bool gbuf = lightingOn && perspective && Lighting.Deferred.V && (viz == 0 || viz == VizLightFrom);
+        bool wantG3 = gbuf && Weather.WantG3;
         bool refl = VkSsrArm(vk, w, h, gbuf, viz, log);
-        VkTargets colour = gbuf ? refl ? VkTargets.ColourRefl : VkTargets.Colour : VkTargets.Forward;
+        VkTargets colour = !gbuf ? VkTargets.Forward
+                         : wantG3 ? (refl ? VkTargets.ColourRefl : VkTargets.Colour)
+                                  : (refl ? VkTargets.ColourReflDry : VkTargets.ColourDry);
         s.GbufWritten = gbuf;
+        s.G3Written = wantG3;
+        s.MoverDebt = gbuf && VkMoverDebtActive();
 
         VkIdBegin(vk, w, h, log);
         cl.BeginLabel("prepass"u8);
@@ -159,11 +167,11 @@ public sealed unsafe partial class AlloyRenderer
         int n = 1;
         if (gbuf)
         {
-            n = ColourTargets;
+            n = wantG3 ? ColourTargets : ColourTargets - 1;
             colors[GbufFirst] = new ColorAttachment(s.G0, 0, 0, LoadOp.Clear, StoreOp.Store, default);
             colors[GbufFirst + 1] = new ColorAttachment(s.G1, 0, 0, LoadOp.DontCare, StoreOp.Store, default);
             colors[GbufFirst + 2] = new ColorAttachment(s.G2, 0, 0, LoadOp.DontCare, StoreOp.Store, default);
-            colors[GbufFirst + 3] = new ColorAttachment(s.G3, 0, 0, LoadOp.Clear, StoreOp.Store, default);
+            if (wantG3) colors[GbufFirst + 3] = new ColorAttachment(s.G3, 0, 0, LoadOp.Clear, StoreOp.Store, default);
             if (refl) VkSsrAttachments(colors);
         }
         VkFlushPass(cl, side, arena0, new RenderPassDesc(colors[..n], new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
@@ -174,14 +182,28 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("sky"u8);
         if (!VkRecordSky(vk, cl, s, vp, viewport, near, far, log)) return false;
         cl.EndLabel();
-        // the fog volume on the async queue, beside the prepass through the sky recorded above: those fog through last
-        // frame's sum, so every stage that fogs itself after them reads this one
-        CommandList al = s.Async!;
-        al.Reset();
-        al.BeginLabel("fog volume"u8);
-        VkFogPass(vk, al, view, vpClean, viewport, near, far, perspective, lightingOn, log);
-        al.EndLabel();
-        if (!vk.Submit(al) || !vk.SubmitAlongside(cl)) return false;
+        if (asyncFog)
+        {
+            // the fog volume on the async queue, beside the prepass through the sky recorded above: those fog through last
+            // frame's sum, so every stage that fogs itself after them reads this one
+            CommandList al = s.Async!;
+            al.Reset();
+            al.BeginLabel("fog volume"u8);
+            VkFogPass(vk, al, view, vpClean, viewport, near, far, perspective, lightingOn, log);
+            al.EndLabel();
+            if (!vk.Submit(al) || !vk.SubmitAlongside(cl)) return false;
+        }
+        else if (fogRuns && perspective && lightingOn && !_capturing)
+        {
+            cl.BeginLabel("fog volume"u8);
+            VkFogPass(vk, cl, view, vpClean, viewport, near, far, perspective, lightingOn, log);
+            cl.EndLabel();
+        }
+        else
+        {
+            // Keep retired-resource cleanup and FogVolume.NotBuilt() updated without emitting empty async/graphics submits.
+            VkFogPass(vk, cl, view, vpClean, viewport, near, far, perspective, lightingOn, log);
+        }
         // ...and then ADR 0029's two dispatches, at the graph's own place: after the cutout pass and the sky,
         // before the blended one. A sky pixel has no G-buffer record, so the walk leaves it alone.
         cl.BeginLabel("deferred lights"u8);
@@ -285,7 +307,7 @@ public sealed unsafe partial class AlloyRenderer
             VkPassStart(side, w, h);
             if (!VkIssue(side, ref b, _gWaterEnd, groups, add with { Targets = VkTargets.Glow }, vp, viewport, near, far, indirect)) return false;
             colors[0] = new ColorAttachment(s.Glow, 0, 0, LoadOp.Clear, StoreOp.Store, default);
-            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors[..1], new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors[..1], new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)), writesDepth: false);
             s.GlowSeq = FrameSeq;
             cl.EndLabel();
         }
@@ -317,6 +339,11 @@ public sealed unsafe partial class AlloyRenderer
         Matrix4x4 vpJ = vp, vpC = vpClean, pj = proj, vw = view;
         ToonStage.SetProj(&pj);
         FbPostStage.SetCamera(&vw, &pj);
+        if (screen.IsNull)
+        {
+            screen = vk.Screen();
+            if (screen.IsNull) return false;
+        }
         if (!VkPostTail(vk, cl, s.Hdr, s.Depth, screen, &vpJ, &vpC, view, proj, viewport, display, near, far, log)) return false;
         // the probe last: this frame's lit stages read the cube as it stood, and its faces reuse the frame's side list
         cl.BeginLabel("probe"u8);
@@ -401,21 +428,48 @@ public sealed unsafe partial class AlloyRenderer
         }
         else
         {
+            const int MaxRecGap = 2, MaxTexGap = 4;
             int nd = Math.Min(s.DirtyN, s.Dirty.Length);
             Array.Sort(s.Dirty, 0, nd);
             int runs = 0;
             long sent = 0;
             for (int d = 0; d < nd;)
             {
-                int first = s.Dirty[d], last = first;
-                while (++d < nd && s.Dirty[d] <= last + 1) last = s.Dirty[d];
+                int first = s.Dirty[d];
                 if (first >= cap) break;
-                last = Math.Min(last, cap - 1);
-                for (int r = first; r <= last; r++) VkHandles(r);
-                cl.UpdateBuffer(s.Records, (long)first * rb, rec.Slice(first * rb, (last - first + 1) * rb));
-                cl.UpdateBuffer(s.TexH, (long)first * hb, MemoryMarshal.AsBytes(s.TexHTable.AsSpan(first * TexHandles.MaterialSlots, (last - first + 1) * TexHandles.MaterialSlots)));
+                int last = first;
+                while (++d < nd && s.Dirty[d] < cap && s.Dirty[d] <= last + 1 + MaxRecGap)
+                    if (s.Dirty[d] > last) last = s.Dirty[d];
+                int count = last - first + 1;
+                cl.UpdateBuffer(s.Records, (long)first * rb, rec.Slice(first * rb, count * rb));
+                sent += (long)count * rb;
                 runs++;
-                sent += (long)(last - first + 1) * (rb + hb);
+            }
+            int texStart = -1, texLast = -1, prevD = -1;
+            for (int d = 0; d < nd; d++)
+            {
+                int r = s.Dirty[d];
+                if (r >= cap) break;
+                if (r == prevD) continue;
+                prevD = r;
+                if (!VkHandles(r)) continue;
+                if (texStart < 0) { texStart = texLast = r; }
+                else if (r <= texLast + 1 + MaxTexGap) { texLast = r; }
+                else
+                {
+                    int texCount = texLast - texStart + 1;
+                    cl.UpdateBuffer(s.TexH, (long)texStart * hb,
+                                    MemoryMarshal.AsBytes(s.TexHTable.AsSpan(texStart * TexHandles.MaterialSlots, texCount * TexHandles.MaterialSlots)));
+                    sent += (long)texCount * hb;
+                    texStart = texLast = r;
+                }
+            }
+            if (texStart >= 0)
+            {
+                int texCount = texLast - texStart + 1;
+                cl.UpdateBuffer(s.TexH, (long)texStart * hb,
+                                MemoryMarshal.AsBytes(s.TexHTable.AsSpan(texStart * TexHandles.MaterialSlots, texCount * TexHandles.MaterialSlots)));
+                sent += (long)texCount * hb;
             }
             RecordUploads.NoteDelta(runs, sent);
         }
@@ -440,24 +494,124 @@ public sealed unsafe partial class AlloyRenderer
             s.PaletteSends = Db.PltPalettes.Sends;
         }
         if (!VkContentRows(vk, cl)) return false;
-        long boneBytes = _skinning ? (long)_boneSlots * BoneFloats * sizeof(float) : 0;
-        if (!HeldBuffer.Doubled(vk, ref s.Bones, ref s.BoneCap, Math.Max(boneBytes, 64), BufferUse.Storage, MemoryKind.Upload, "vk bones")) return false;
-        if (boneBytes > 0) cl.UpdateBuffer(s.Bones, 0, MemoryMarshal.AsBytes(_boneStage.Span[.._boneSlots]));
+        return VkUploadBones(vk, cl, s);
+    }
+
+    /// <summary>Maintain the double-buffered GPU bone blocks (<c>BonesA</c>/<c>BonesB</c>) and upload only contiguous
+    /// dirty slot runs across the two-frame ping-pong window plus freshly seeded history slots.</summary>
+    private static bool VkUploadBones(VkBackend vk, CommandList cl, VkColourState s)
+    {
+        long boneBytes = _skinning ? Math.Max((long)_boneSlots * BoneFloats * sizeof(float), 64) : 64;
+        BufferId prevA = s.BonesA, prevB = s.BonesB;
+        if (!HeldBuffer.Doubled(vk, ref s.BonesA, ref s.BoneCapA, boneBytes, BufferUse.Storage, MemoryKind.Upload, "vk bones a")) return false;
+        if (!HeldBuffer.Doubled(vk, ref s.BonesB, ref s.BoneCapB, boneBytes, BufferUse.Storage, MemoryKind.Upload, "vk bones b")) return false;
+        if (s.BonesA != prevA || s.BonesB != prevB) s.BoneSeedAllFrames = 2;
+        s.BonesParity ^= 1;
+        BoneState b = _bs;
+        if (_skinning && _boneSlots > 0)
+        {
+            int slots = Math.Min(_boneSlots, _boneStage.Length);
+            if (s.BoneSeedAllFrames > 0)
+            {
+                if (slots > 0) cl.UpdateBuffer(VkBones, 0, MemoryMarshal.AsBytes(_boneStage.Span[..slots]));
+                if (s.BoneSeedAllFrames == 2 && _bonePrevStage.Length >= slots && slots > 0)
+                    cl.UpdateBuffer(VkPrevBones, 0, MemoryMarshal.AsBytes(_bonePrevStage.Span[..slots]));
+                else
+                    VkUploadBoneMask(cl, VkPrevBones, _bonePrevStage.Span, b.Fresh, null, slots);
+                s.BoneSeedAllFrames--;
+            }
+            else
+            {
+                VkUploadBoneMask(cl, VkBones, _boneStage.Span, b.DirtyCurr, b.DirtyPrev, slots);
+                VkUploadBoneMask(cl, VkPrevBones, _bonePrevStage.Span, b.Fresh, null, slots);
+            }
+            for (int w = 0; w < b.DirtyCurr.Length; w++)
+            {
+                if (w < b.DirtyPrev.Length) b.DirtyPrev[w] = b.DirtyCurr[w];
+                b.DirtyCurr[w] = 0;
+                if (w < b.Fresh.Length) b.Fresh[w] = 0;
+            }
+        }
+        else if (!_skinning && (!s.BonesA.IsNull || !s.BonesB.IsNull))
+        {
+            s.BoneSeedAllFrames = 2;
+        }
         return true;
     }
 
+    /// <summary>Upload contiguous set runs in <paramref name="maskA"/> | <paramref name="maskB"/> from
+    /// <paramref name="stage"/> into <paramref name="dst"/> up to <paramref name="slots"/>.</summary>
+    private static void VkUploadBoneMask(CommandList cl, BufferId dst, ReadOnlySpan<BonePalette> stage,
+                                         ulong[] maskA, ulong[]? maskB, int slots)
+    {
+        int max = Math.Min(slots, stage.Length);
+        if (max <= 0) return;
+        int words = (max + 63) >> 6;
+        const int ByteStride = BoneFloats * sizeof(float);
+        int runStart = -1, lastDirty = -1;
+        for (int w = 0; w < words; w++)
+        {
+            ulong bits = (w < maskA.Length ? maskA[w] : 0UL) | (maskB != null && w < maskB.Length ? maskB[w] : 0UL);
+            if (bits == 0)
+            {
+                if (runStart >= 0)
+                {
+                    int count = Math.Min(lastDirty + 1, max) - runStart;
+                    if (count > 0) cl.UpdateBuffer(dst, (long)runStart * ByteStride, MemoryMarshal.AsBytes(stage.Slice(runStart, count)));
+                    runStart = -1;
+                }
+                continue;
+            }
+            if (bits == ulong.MaxValue && ((w + 1) << 6) <= max)
+            {
+                int firstSlot = w << 6, endSlot = firstSlot + 63;
+                if (runStart < 0) { runStart = firstSlot; lastDirty = endSlot; }
+                else if (firstSlot - lastDirty <= 2) lastDirty = endSlot;
+                else
+                {
+                    cl.UpdateBuffer(dst, (long)runStart * ByteStride, MemoryMarshal.AsBytes(stage.Slice(runStart, lastDirty + 1 - runStart)));
+                    runStart = firstSlot; lastDirty = endSlot;
+                }
+                continue;
+            }
+            while (bits != 0)
+            {
+                int bit = BitOperations.TrailingZeroCount(bits);
+                bits &= bits - 1;
+                int slot = (w << 6) + bit;
+                if (slot >= max) break;
+                if (runStart < 0) { runStart = slot; lastDirty = slot; }
+                else if (slot - lastDirty <= 2) lastDirty = slot;
+                else
+                {
+                    cl.UpdateBuffer(dst, (long)runStart * ByteStride, MemoryMarshal.AsBytes(stage.Slice(runStart, lastDirty + 1 - runStart)));
+                    runStart = slot; lastDirty = slot;
+                }
+            }
+        }
+        if (runStart >= 0)
+        {
+            int count = Math.Min(lastDirty + 1, max) - runStart;
+            if (count > 0) cl.UpdateBuffer(dst, (long)runStart * ByteStride, MemoryMarshal.AsBytes(stage.Slice(runStart, count)));
+        }
+    }
+
     /// <summary>Record <paramref name="r"/>'s handles as Vulkan descriptor indices, no index left zero: the diffuse
-    /// falls to the white stand-in a record means by none, every map slot to the transparent-black one.</summary>
-    private static void VkHandles(int r)
+    /// falls to the white stand-in a record means by none, every map slot to the transparent-black one. True when any
+    /// handle in the slot differed from the table last uploaded.</summary>
+    private static bool VkHandles(int r)
     {
         VkColourState s = _vkc;
-        int at = r * TexHandles.MaterialSlots;
+        Span<uint> dst = s.TexHTable.AsSpan(r * TexHandles.MaterialSlots, TexHandles.MaterialSlots);
+        bool changed = false;
         for (int k = 0; k < TexHandles.MaterialSlots; k++)
         {
             uint v = _dTexH[r][k];
             uint i = v != 0 ? VkTextures.Index((int)v) : 0;
-            s.TexHTable[at + k] = i != 0 ? i : k == 0 ? s.WhiteIndex : s.NullIndex;
+            uint h = i != 0 ? i : k == 0 ? s.WhiteIndex : s.NullIndex;
+            if (dst[k] != h) { dst[k] = h; changed = true; }
         }
+        return changed;
     }
 
     /// <summary>Upper batch bound of a prepass phase: <see cref="CullPassVk.PhasePrepass"/> takes solid-interior

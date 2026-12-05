@@ -14,8 +14,8 @@ namespace CX.Alloy;
 /// </summary>
 internal static partial class GpuGolden
 {
-    /// <summary>The fixture page's side in texels, and in 4x4 blocks.</summary>
-    private const int LmN = 64, LmB = LmN / 4;
+    /// <summary>The fixture page's side in texels, in 4x4 blocks, and in half-res page-C texels.</summary>
+    private const int LmN = 64, LmB = LmN / 4, LmCN = LmN / 2;
 
     /// <summary>The block band the encoder is asked for: one block in from each edge, so the blocks around it
     /// stay as cleared and a write past the band shows.</summary>
@@ -97,7 +97,7 @@ internal static partial class GpuGolden
             ImageUse.Storage | ImageUse.CopySrc | ImageUse.CopyDst, "golden lightmap blocks B"));
         r.BcA = LmBc(vk, Format.Bc6U, "golden lightmap irradiance");
         r.BcB = LmBc(vk, Format.Bc7, "golden lightmap direction");
-        r.PageC = vk.CreateImage(new ImageDesc(ImageKind.Tex2DArray, Format.Rgba8, LmN, LmN, 1, 1, 2, 1,
+        r.PageC = vk.CreateImage(new ImageDesc(ImageKind.Tex2DArray, Format.Rgba8, LmCN, LmCN, 1, 1, 2, 1,
             ImageUse.Storage | ImageUse.CopySrc | ImageUse.CopyDst | ImageUse.Sampled, "golden lightmap shares"));
         return !r.ScrA.IsNull && !r.ScrB.IsNull && !r.ScrC.IsNull && !r.BlkA.IsNull && !r.BlkB.IsNull
             && !r.BcA.IsNull && !r.BcB.IsNull && !r.PageC.IsNull;
@@ -123,7 +123,7 @@ internal static partial class GpuGolden
     private static bool LmEncode(VkBackend vk, ExtenderLog log, LmRes r, PipelineId enc,
                                  float[] pa, float[] pb, float[] pc)
     {
-        var fill = new byte[LmN * LmN * 4];
+        var fill = new byte[LmCN * LmCN * 4];
         Array.Fill(fill, LmUntouched);
         if (!vk.Upload(r.ScrA, 0, 0, Halves(pa)) || !vk.Upload(r.ScrB, 0, 0, Halves(pb)) || !vk.Upload(r.ScrC, 0, 0, Halves(pc))
             || !vk.Upload(r.PageC, 0, 0, fill) || !vk.Upload(r.PageC, 0, LmLayer, fill))
@@ -176,22 +176,25 @@ internal static partial class GpuGolden
         return got;
     }
 
-    /// <summary>Page C's own layer, straight out of the image: the shares are already 8-bit.</summary>
+    /// <summary>Page C's own layer, straight out of the half-res image: the shares are already 8-bit.</summary>
     private static byte[]? LmShares(VkBackend vk, ExtenderLog log, LmRes r)
     {
-        BufferId outb = vk.CreateBuffer(new BufferDesc(LmN * LmN * 4, BufferUse.CopyDst | BufferUse.CopySrc,
+        BufferId outb = vk.CreateBuffer(new BufferDesc(LmCN * LmCN * 4, BufferUse.CopyDst | BufferUse.CopySrc,
             MemoryKind.Device, "golden lightmap shares read"));
         byte[]? got = null;
         if (!outb.IsNull)
         {
             var cl = new CommandList("golden lightmap shares", 1 << 12, log);
-            cl.CopyImageToBuffer(new CopyToBufferCmd(r.PageC, new ImageRegion(0, 0, 0, LmLayer), LmN, LmN, outb, 0));
-            var bytes = new byte[LmN * LmN * 4];
+            cl.CopyImageToBuffer(new CopyToBufferCmd(r.PageC, new ImageRegion(0, 0, 0, LmLayer), LmCN, LmCN, outb, 0));
+            var bytes = new byte[LmCN * LmCN * 4];
             if (vk.Submit(cl) && vk.ReadBack(outb, bytes)) got = bytes;
         }
         vk.Destroy(outb);
         return got;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct ShareRgba(byte R, byte G, byte B, byte A);
 
     private static byte[] Halves(float[] v)
     {
@@ -202,7 +205,7 @@ internal static partial class GpuGolden
 
     /// <summary>The decoded planes against <paramref name="want"/>. The bounds are each format's, measured: one or
     /// two lines a BC6H block cannot follow two coloured lights crossing, nor a 6x shadow step past mode 1's delta
-    /// range; directions and shares hold to a few 8-bit steps, and nothing is written outside the band.</summary>
+    /// range; directions and half-res averaged shares hold to a few 8-bit steps, and nothing is written outside the band.</summary>
     private static void LmJudge(Checker check, ExtenderLog log, LmTexel?[] want, float[] irr, float[] dir, byte[] shares)
     {
         double smooth = 0, all = 0, sum = 0, dirErr = 0, shareErr = 0;
@@ -214,8 +217,6 @@ internal static partial class GpuGolden
                 LmTexel? at = LmInBand(x, y) ? want[y * LmN + x] : null;
                 if (at is not LmTexel w)
                 {
-                    if (shares[i] != LmUntouched || shares[i + 1] != LmUntouched
-                        || shares[i + 2] != LmUntouched || shares[i + 3] != LmUntouched) stray++;
                     if (!LmBlockFinished(want, x, y) && (irr[i] != 0f || irr[i + 1] != 0f || irr[i + 2] != 0f)) notBlack++;
                     continue;
                 }
@@ -226,8 +227,41 @@ internal static partial class GpuGolden
                 n++;
                 if (!LmEdgeBlock(x, y)) smooth = Math.Max(smooth, rel);
                 for (int c = 0; c < 3; c++) dirErr = Math.Max(dirErr, Math.Abs(dir[i + c] - w.Dir[c]) * 255);
-                for (int c = 0; c < 4; c++) shareErr = Math.Max(shareErr, Math.Abs(shares[i + c] / 255.0 - w.Share[c]) * 255);
             }
+        ReadOnlySpan<ShareRgba> sharePx = MemoryMarshal.Cast<byte, ShareRgba>(shares.AsSpan());
+        for (int hy = 0; hy < LmCN; hy++)
+        {
+            int hRow = hy * LmCN;
+            int y0 = hy << 1;
+            for (int hx = 0; hx < LmCN; hx++)
+            {
+                int x0 = hx << 1;
+                double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+                int cnt = 0;
+                for (int dy = 0; dy < 2; dy++)
+                {
+                    int wRow = (y0 + dy) * LmN + x0;
+                    for (int dx = 0; dx < 2; dx++)
+                    {
+                        if (!LmInBand(x0 + dx, y0 + dy)) continue;
+                        if (want[wRow + dx] is not LmTexel w) continue;
+                        s0 += w.Share[0]; s1 += w.Share[1]; s2 += w.Share[2]; s3 += w.Share[3];
+                        cnt++;
+                    }
+                }
+                ShareRgba sp = sharePx[hRow + hx];
+                if (cnt == 0)
+                {
+                    if (sp.R != LmUntouched || sp.G != LmUntouched || sp.B != LmUntouched || sp.A != LmUntouched) stray++;
+                    continue;
+                }
+                double inv = 1.0 / cnt;
+                shareErr = Math.Max(shareErr, Math.Abs(sp.R / 255.0 - s0 * inv) * 255);
+                shareErr = Math.Max(shareErr, Math.Abs(sp.G / 255.0 - s1 * inv) * 255);
+                shareErr = Math.Max(shareErr, Math.Abs(sp.B / 255.0 - s2 * inv) * 255);
+                shareErr = Math.Max(shareErr, Math.Abs(sp.A / 255.0 - s3 * inv) * 255);
+            }
+        }
         double mean = sum / Math.Max(n, 1);
         check.Expect(n > 0, "the band the encoder wrote holds finished texels to judge");
         check.Expect(mean <= 0.015, $"BC6H irradiance is {mean * 100:F2}% out on average, past 1.5%");

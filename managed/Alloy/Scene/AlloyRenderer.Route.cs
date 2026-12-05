@@ -90,8 +90,8 @@ public sealed unsafe partial class AlloyRenderer
     private static long _visRebuilds, _visIndexed;
     /// <summary>How far (world units) any plane may have moved, anywhere the pass can see, before a reused set
     /// is rebuilt. The index query takes it on top of <see cref="RouteSlackUnits"/>, so a reused set still holds
-    /// every box the pass's own planes would keep. TAA's sub-pixel jitter stays well under it.</summary>
-    private const float VisDriftUnits = 2f;
+    /// every box the pass's own planes would keep. TAA's sub-pixel jitter and tiny ~0.6–1.5° camera turns stay under it.</summary>
+    private const float VisDriftUnits = 8f;
 
     /// <summary><see cref="_order"/>'s inverse permutation -- where slot i sits in the enrollment order. The
     /// index yields slots in CELL order and the enrollment order is the batch key (class, then texture, then
@@ -182,10 +182,11 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does this slot's <see cref="_oBox"/> bind where its geometry can be -- may a box test EXCLUDE
     /// it? No for an empty box, for a <see cref="NeverCull"/> sphere (the geometry leaves its bounds), or for a
-    /// MATRIX slot, whose <c>_oBox</c> is unscaled while the cull sphere it is weighed against is scaled. The
+    /// legacy MATRIX slot (<see cref="_oDbPart"/> &lt; 0), whose <c>_oBox</c> is unscaled while the cull sphere it
+    /// is weighed against is scaled; database slots write a world-space scaled AABB into <c>_oBox</c>. The
     /// grid files on that same unscaled box, so refusing to excuse it puts the case on <c>vischeck</c>'s misses.</summary>
     private static bool BoxBinds(int i, in Box b)
-        => HasBox(in b) && _dSph[i].Radius < NeverCull && !_oMx[i];
+        => HasBox(in b) && _dSph[i].Radius < NeverCull && !(_oMx[i] && _oDbPart[i] < 0);
 
     /// <summary>Keep the candidates whose OWN box survives this pass's planes, not every slot filed in a
     /// surviving cell: a cell carries the union of its members' boxes, so testing each member is strictly
@@ -211,20 +212,27 @@ public sealed unsafe partial class AlloyRenderer
         return w;
     }
 
-    /// <summary>Off-device: the trim keeps what the route can still want. Four rules stated independently of
+    /// <summary>Off-device: the trim keeps what the route can still want. Five rules stated independently of
     /// <see cref="AuditVisible"/>, whose own reference test uses the same box predicate -- a box inside the
-    /// planes survives, a box well outside does not, and a slot whose box does not BIND it (a cull-exempt
-    /// sphere, or a matrix slot whose unscaled box the scaled sphere left behind) survives whatever it says.</summary>
+    /// planes survives, a box well outside does not (including a DB slot whose <c>_oBox</c> is a world-space AABB
+    /// despite <c>_oMx</c>), and a slot whose box does not BIND it (a cull-exempt sphere, or a legacy non-DB
+    /// matrix slot whose unscaled box the scaled sphere left behind) survives whatever it says.</summary>
     private static bool TrimSelfCheck(Checker check)
     {
-        const int inView = 0, outView = 1, exempt = 2, mx = 3;
-        var boxWas = new Box[4];
-        Array.Copy(_oBox, boxWas, boxWas.Length);
-        var sphWas = new Sphere[4];
-        Array.Copy(_dSph, sphWas, sphWas.Length);
+        const int inView = 0, outView = 1, exempt = 2, mx = 3, dbMx = 4, count = 5;
+        var boxWas = new Box[count];
+        Array.Copy(_oBox, boxWas, count);
+        var sphWas = new Sphere[count];
+        Array.Copy(_dSph, sphWas, count);
         CullPlane[] planesWas = (CullPlane[])_passPlanes.Clone();
-        int[] visWas = { _vis[0], _vis[1], _vis[2], _vis[3] };
-        bool mxWas = _oMx[mx];
+        var visWas = new int[count];
+        Array.Copy(_vis, visWas, count);
+        var mxWas = new bool[count];
+        Array.Copy(_oMx, mxWas, count);
+        var dbPartWas = new int[count];
+        Array.Copy(_oDbPart, dbPartWas, count);
+        var gobWas = new IntPtr[count];
+        Array.Copy(_oGob, gobWas, count);
 
         // Six planes keeping x >= 0 (five degenerate ones that keep everything), as AreaGrid's own check does.
         Array.Fill(_passPlanes, CullPlane.KeepsEverything);
@@ -234,25 +242,40 @@ public sealed unsafe partial class AlloyRenderer
         Slab(outView, -500f, -490f);
         Slab(exempt, -500f, -490f);
         Slab(mx, -500f, -490f);
-        _dSph[inView].Radius = 1f; _dSph[outView].Radius = 1f; _dSph[exempt].Radius = NeverCull;
-        // A matrix slot with an ordinary, cullable sphere: the only thing that keeps it is its class.
-        _dSph[mx].Radius = 1f; _oMx[mx] = true;
-        _vis[0] = inView; _vis[1] = outView; _vis[2] = exempt; _vis[3] = mx;
-        int n = TrimVisible(0, 4);
-        bool ok = n == 3 && _vis[0] == inView && _vis[1] == exempt && _vis[2] == mx;
-        check.Expect(ok, "the candidate trim drops a box in view, keeps one behind the planes, or drops a slot "
-                       + "whose box does not bind it (a NeverCull sphere, or a matrix slot whose box is unscaled)");
-        // ...and the audit agrees, so such a slot's absence reads as a MISS rather than as box-excluded.
-        check.Expect(!BoxInPass(outView) && BoxInPass(exempt) && BoxInPass(mx),
-                     "the audit's reference box test disagrees with the trim, so a scaled matrix part the cell "
-                     + "test dropped would be excused instead of counted");
-        ok &= !BoxInPass(outView) && BoxInPass(exempt) && BoxInPass(mx);
+        Slab(dbMx, -500f, -490f);
+        for (int k = 0; k < count; k++)
+        {
+            _oGob[k] = IntPtr.Zero;
+            _oMx[k] = false;
+            _oDbPart[k] = -1;
+            _dSph[k].Radius = 1f;
+            _vis[k] = k;
+        }
+        _dSph[exempt].Radius = NeverCull;
+        // A legacy non-DB matrix slot with an ordinary, cullable sphere: kept by its unscaled box exemption.
+        _oMx[mx] = true;
+        // A DB slot with _oMx=true: its _oBox is already world-space scaled, so out-of-view trims normally.
+        _oMx[dbMx] = true; _oDbPart[dbMx] = 0;
 
-        Array.Copy(boxWas, _oBox, boxWas.Length);
-        Array.Copy(sphWas, _dSph, sphWas.Length);
+        int n = TrimVisible(0, count);
+        bool ok = n == 3 && _vis[0] == inView && _vis[1] == exempt && _vis[2] == mx;
+        check.Expect(ok, "the candidate trim drops boxes out of view (including DB world-boxed slots), keeps one in view, "
+                       + "and keeps slots whose box does not bind them (NeverCull sphere or legacy non-DB matrix slot)");
+        // ...and the audit agrees, so a legacy matrix slot reads as a MISS rather than box-excluded while a DB
+        // out-of-view slot reads as box-excluded rather than a miss.
+        bool boxOk = !BoxInPass(outView) && !BoxInPass(dbMx) && BoxInPass(exempt) && BoxInPass(mx);
+        check.Expect(boxOk,
+                     "the audit's reference box test disagrees with the trim, so a legacy matrix part would be excused "
+                     + "or an out-of-view DB part would read as a false vischeck miss");
+        ok &= boxOk;
+
+        Array.Copy(boxWas, _oBox, count);
+        Array.Copy(sphWas, _dSph, count);
         Array.Copy(planesWas, _passPlanes, planesWas.Length);
-        for (int k = 0; k < 4; k++) _vis[k] = visWas[k];
-        _oMx[mx] = mxWas;
+        Array.Copy(visWas, _vis, count);
+        Array.Copy(mxWas, _oMx, count);
+        Array.Copy(dbPartWas, _oDbPart, count);
+        Array.Copy(gobWas, _oGob, count);
         return ok;
     }
     /// <summary>Candidates the box test dropped that a cell would have yielded, over the period.</summary>
@@ -361,7 +384,11 @@ public sealed unsafe partial class AlloyRenderer
             // trim dropped whose box the pass's own test DOES keep still lands below as a real miss: the trim's
             // slack (route + drift) is looser than BoxInPass's, and a plane cannot have moved further than the
             // drift without rebuilding the set.
-            if (!BoxInPass(i)) { _visBoxOnly++; continue; }
+            if (!BoxInPass(i)
+                || (!IsMover(i) && _oGob[i] == IntPtr.Zero && _dSph[i].Radius >= NeverCull && HasBox(in _oBox[i])
+                    && !(_oMx[i] && _oDbPart[i] < 0)
+                    && !AreaGrid.BoxInFrustum(_passPlanes, in _oBox[i], RouteSlackUnits)))
+            { _visBoxOnly++; continue; }
             if (first < 0) first = i;
             missed++;
         }
@@ -493,9 +520,12 @@ public sealed unsafe partial class AlloyRenderer
         ref Sphere s = ref _dSph[i];
         if (s.Radius >= NeverCull) return true;
         float r = s.Radius * ShadowMath.FrustumCullSlack + RouteSlackUnits + extra;
-        for (int f = 0; f < 6; f++)
-            if (_passPlanes[f].SignedDistance(s.Center) < -r) return false;
-        return true;
+        CullPlane[] planes = _passPlanes;
+        if ((uint)planes.Length < 6) return true;
+        Vector3 c = s.Center;
+        return planes[0].SignedDistance(c) >= -r && planes[1].SignedDistance(c) >= -r
+            && planes[2].SignedDistance(c) >= -r && planes[3].SignedDistance(c) >= -r
+            && planes[4].SignedDistance(c) >= -r && planes[5].SignedDistance(c) >= -r;
     }
 
     private static void SetPassFrustum(in Matrix4x4 vp, bool perspective)
@@ -566,11 +596,14 @@ public sealed unsafe partial class AlloyRenderer
     /// question asked of the engine's camera per part per pass; the feature and lit gates still apply, since a
     /// bit that reaches a stage compiled KEYHOLING 0 does nothing.</summary>
     private static bool Dissolves(int i, IntPtr tri, ref StageCounters c)
+        => DissolvesPart(i, _oDbPart[i], ref c);
+
+    private static bool DissolvesPart(int i, int part, ref StageCounters c)
     {
         if (ShaderFeatures.NoKeyholing((int)_oFeat[i * 4])) { c.DisNoFeat++; return false; }
         if (!_oLit[i]) { c.DisNoLit++; return false; }
         c.DisAsked++;
-        return SceneDb.PartDissolve[_oDbPart[i]] < 1f;
+        return SceneDb.PartDissolve[part] < 1f;
     }
 
     /// <summary>The tile fade factor this part draws at -- the camera-occlusion ramp times the fog-of-war

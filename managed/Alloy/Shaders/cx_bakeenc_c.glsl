@@ -2,7 +2,8 @@
 // The lightmap finish as a block encoder, one invocation per 4x4 block of the page region. Each texel
 // finishes as the fragment finish did: covered = as baked, uncovered within two of a covered texel = that
 // neighbour (nearest first), else no texel. A goes out as one BC6H block (mode 11 or mode 1, fitted in
-// half-bit space), B as one BC7 block (mode 6), C straight into the page layer where the finish has a texel.
+// half-bit space), B as one BC7 block (mode 6), C into the half-resolution page layer (one averaged texel
+// per 2x2 finished sub-quad) where the finish has a texel.
 // Every fit brackets its texels with endpoints quantised OUTWARD, so a flat block keeps its index steps.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D uScrA;   // sum rgb + coverage alpha
@@ -19,7 +20,7 @@ layout(binding = 2, rgba8) writeonly uniform image2D uPageC;
 #define CX_PAGE_C(p) (p)
 #endif
 uniform ivec4 uRegion;   // first block, block count
-uniform int uBandX;   // the page column the scratch's column 0 holds: plane C lands that far right in the layer
+uniform int uBandX;   // the page column the scratch's column 0 holds: plane C lands at half that right in the layer
 const vec3 CX_LUM = vec3(0.2126, 0.7152, 0.0722);
 const uint CX_W4[16] = uint[16](0u, 4u, 9u, 13u, 17u, 21u, 26u, 30u, 34u, 38u, 43u, 47u, 51u, 55u, 60u, 64u);
 const uint CX_W3[8] = uint[8](0u, 9u, 18u, 27u, 37u, 46u, 55u, 64u);
@@ -296,7 +297,10 @@ void main()
     if (any(greaterThanEqual(g, uRegion.zw))) return;
     ivec2 bp = uRegion.xy + g;
     ivec2 size = textureSize(uScrA, 0);
+    ivec2 csize = imageSize(uPageC).xy;
     vec3 db[16];
+    vec4 qSum[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+    int qCnt[4] = int[4](0, 0, 0, 0);
     uint mask = 0u;
     for (int i = 0; i < 16; i++)
     {
@@ -308,9 +312,18 @@ void main()
         uvec2 rg = uvec2(packHalf2x16(min(a.rg, vec2(65504.0))), packHalf2x16(vec2(min(a.b, 65504.0), 0.0)));
         gP[i] = vec3(float(rg.x & 0xFFFFu), float(rg.x >> 16), float(rg.y & 0xFFFFu));
         db[i] = d * 255.0;
-        imageStore(uPageC, CX_PAGE_C(p + ivec2(uBandX, 0)), c);
+        int q = ((i >> 1) & 1) | ((i >> 2) & 2);
+        qSum[q] += c;
+        qCnt[q]++;
     }
     if (mask == 0u) { imageStore(uBlkA, bp, uvec4(0u)); imageStore(uBlkB, bp, uvec4(0u)); return; }
+    for (int q = 0; q < 4; q++)
+    {
+        if (qCnt[q] == 0) continue;
+        ivec2 cp = bp * 2 + ivec2(q & 1, q >> 1) + ivec2(uBandX >> 1, 0);
+        if (all(greaterThanEqual(cp, ivec2(0))) && all(lessThan(cp, csize)))
+            imageStore(uPageC, CX_PAGE_C(cp), qSum[q] / float(qCnt[q]));
+    }
     imageStore(uBlkA, bp, Bc6h(mask));
     for (int i = 0; i < 16; i++) gP[i] = db[i];
     imageStore(uBlkB, bp, Bc7(mask));

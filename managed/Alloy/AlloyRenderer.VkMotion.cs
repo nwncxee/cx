@@ -23,8 +23,8 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public VkProg? Prog;
         public bool Tried, Live;
-        public BufferId PrevBones, Dangly;
-        public long PrevCap, DanglyCap;
+        public BufferId Dangly;
+        public long DanglyCap;
         public CommandList? Side;
         public int PrevVp = -1, Jitter = -1, Size = -1, DanglyLoc = -1;
     }
@@ -48,16 +48,9 @@ public sealed unsafe partial class AlloyRenderer
         int n = _mvN;
         if (n == 0 || _capturing || !VkMvEnsure(vk, s, log)) return;
         VkColourState c = _vkc;
-        if (_mvSkinned && _boneSlots > 0)
-        {
-            long bytes = (long)_boneSlots * BoneFloats * sizeof(float);
-            if (!HeldBuffer.Doubled(vk, ref s.PrevBones, ref s.PrevCap, bytes, BufferUse.Storage, MemoryKind.Upload, "vk bones prev")) return;
-            cl.UpdateBuffer(s.PrevBones, 0, MemoryMarshal.AsBytes(_bonePrevStage.Span[.._boneSlots]));
-        }
-        else if (!HeldBuffer.Doubled(vk, ref s.PrevBones, ref s.PrevCap, 64, BufferUse.Storage, MemoryKind.Upload, "vk bones prev")) return;
         if (!HeldBuffer.Doubled(vk, ref s.Dangly, ref s.DanglyCap, Math.Max((long)_dpUsed * sizeof(float), 64), BufferUse.Storage, MemoryKind.Upload, "vk dangly prev")) return;
         if (_mvDangly && _dpUsed > 0) cl.UpdateBuffer(s.Dangly, 0, MemoryMarshal.AsBytes(_dpStage.Span[.._dpUsed]));
-        ReadOnlySpan<BufferBinding> own = [new(BindBonesPrev, s.PrevBones), new(BindDanglyPrev, s.Dangly)];
+        ReadOnlySpan<BufferBinding> own = [new(BindBonesPrev, VkPrevBones), new(BindDanglyPrev, s.Dangly)];
         VkProg p = s.Prog!;
         CommandList side = s.Side!;
         side.Reset();

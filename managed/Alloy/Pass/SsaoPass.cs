@@ -61,10 +61,9 @@ internal static unsafe class SsaoPass
 
     /// <summary>The lit stage's <c>uAoDirect</c>, read at every lit program bind.</summary>
     internal static float Direct => Ao.Direct.V;
-    /// <summary><c>post.halfres</c>: the pass runs at half the frame's extent (a quarter of the pixels) and
-    /// the lit stage upsamples it depth-aware. The estimate is coarser per frame, which is exactly what the
-    /// TAA is there to average. Ships OFF: on a fragment-bound frame the lit stage's 4-tap upsample costs
-    /// more than the quarter-size pass saves.</summary>
+    /// <summary><c>post.halfres</c>: the pass runs at half the frame's extent (a quarter of the pixels) and the
+    /// temporal accumulator upsamples bilaterally into a full-resolution history pair so the lit stage still reads
+    /// with one fetch (falling back to the lit stage's 4-tap upsample only when unaccumulated). Ships ON.</summary>
     internal static bool Wanted => Post.HalfRes.V;
 
     internal const string ShdSsaoFs = "cx_ssao_fs", ShdSsaoBlurFs = "cx_ssaoblur_fs";
@@ -145,7 +144,7 @@ internal static unsafe class SsaoPass
             check.Expect(AlloyRenderer.OwnedLitFsMain.Contains("float aoSlope = fwidth(gl_FragCoord.z);"),
               "the tolerance is the surface's own depth slope, taken outside every branch (fwidth wants a defined neighbourhood)");
             check.Expect(!SsaoBlurFs.Contains("texelFetch(uDepth"), "the blur addresses the DEPTH by uv: at half res its own texel coordinates are another quarter of the screen");
-            check.Expect(!Post.HalfRes.Default, "post.halfres ships OFF -- the 4-tap upsample costs every lit fragment more than the quarter-size pass saves");
+            check.Expect(Post.HalfRes.Default, "post.halfres ships ON -- full-res bilateral temporal accumulation avoids the per-lit-fragment 4-tap upsample");
             check.Expect(AlloyRenderer.OwnedLitFsMain.Contains("float dirOcc = mix(1.0, screenAo, uAoDirect);")
               && AlloyRenderer.OwnedLitFsMain.Contains("vec3 diffuse = (sun + sunSss + point) * dirOcc;"),
               "/ao direct is the only route to the DIRECT terms, and it spends the screen-space term alone: an AO map stays on the ambient");

@@ -9,7 +9,7 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary>P/Invoke bindings for the Verus-verified CXLP v14 header/table framing and union offset in <c>cxrs</c>.</summary>
+/// <summary>P/Invoke bindings for the Verus-verified CXLP v15 header/table framing and union offset in <c>cxrs</c>.</summary>
 internal static unsafe class BakeCacheNative
 {
     internal const byte ErrOk = 0, ErrVersion = 1, ErrTruncation = 2;
@@ -37,7 +37,7 @@ internal sealed unsafe class BakeCache
     /// <summary>"CXLP" little-endian.</summary>
     private const uint Magic = 0x504c5843;   // not-an-offset: the file's first four bytes
     /// <summary>Bumped with every change to what a baked texel holds or how the file is laid out.</summary>
-    internal const int Version = 14;
+    internal const int Version = 15;
     /// <summary>Blobs written between prunes (a blob is a page: 32 is a budget's worth).</summary>
     private const int PruneEvery = 32;
     internal const string Ext = ".lmp";
@@ -515,10 +515,10 @@ internal sealed unsafe class BakeCache
         check.Expect(Deserialize(new MemoryStream(blob, 0, blob.Length / 2), out _, out _, out why) == null && why == "truncation", "a cut blob is refused as truncation");
         blob[4] ^= 1;
         check.Expect(Deserialize(new MemoryStream(blob), out _, out _, out why) == null && why == "version", "another version is refused as version");
-        // the address of the block (A, B: 16 bytes a 4x4 block) or texel (C: 4 bytes) at (8, 4) of a 32x16
-        // union, worked by hand: block row 1 of 8 blocks + block 2 = block 10; C row 4 of 32 + 8 = texel 136
+        // the address of the block (A, B: 16 bytes a 4x4 block) or half-res texel (C: 4 bytes per 2x2) at (8, 4) of a 32x16
+        // union, worked by hand: block row 1 of 8 blocks + block 2 = block 10 (160 B); C row 2 of 16 + 4 = texel 36 (144 B)
         check.Expect(LightmapBake.UnionOffset(0, 8, 4, uw, uh) == 160 && LightmapBake.UnionOffset(1, 8, 4, uw, uh) == 512 + 160
-                     && LightmapBake.UnionOffset(2, 8, 4, uw, uh) == 1024 + 544, "a rect's first block or texel is addressed by plane, row and column of the union");
+                     && LightmapBake.UnionOffset(2, 8, 4, uw, uh) == 1024 + 144, "a rect's first block or texel is addressed by plane, row and column of the union");
         var odd = new MemoryStream();
         SerializeTo(odd, 0, 0, 0, 30, 16, table, union);
         check.Expect(Deserialize(new MemoryStream(odd.ToArray()), out _, out _, out why) == null && why == "truncation", "a union that is not whole blocks is refused");
@@ -535,7 +535,7 @@ internal static partial class LightmapBake
     private static readonly BakeCache _cache = new();
 
     /// <summary>Byte offset of block-aligned (x, y) in a union readback: plane 0 = A and 1 = B, 16-byte blocks
-    /// row-major; 2 = C, 4-byte texels row-major after both.</summary>
+    /// row-major; 2 = C, 4-byte half-res texels (2048x2048 page) row-major after both.</summary>
     internal static long UnionOffset(int plane, int x, int y, int uw, int uh)
         => BakeCacheNative.cxrs_bake_union_offset(plane, x, y, uw, uh);
 }

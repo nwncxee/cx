@@ -168,7 +168,7 @@ mod tests {
     fn ffi_lightmap_packer_lifecycle_and_null_safe() {
         unsafe {
             assert_eq!(cxrs_lm_cell(100), 104);
-            assert_eq!(cxrs_lm_pool_pages(960, 8192, 0), 10);
+            assert_eq!(cxrs_lm_pool_pages(480, 8192, 0), 10);
             assert_eq!(cxrs_lm_halves(100, 12, 107, 0), 1);
 
             let p = cxrs_lm_packer_new();

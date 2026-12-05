@@ -18,8 +18,8 @@ internal static unsafe partial class LightmapBake
     /// <summary>MiB the textures found test lands its idle texture at.</summary>
     private const long FoundTexMiB = 3;
 
-    /// <summary>A <c>lightmap.vram</c> of three whole pages.</summary>
-    private const int FoundVramMib = 288;
+    /// <summary>A <c>lightmap.vram</c> of five whole pages.</summary>
+    private const int FoundVramMib = 240;
 
     /// <summary>Every found test on <paramref name="vk"/>, with the bake's and the ladder's state put back after each.</summary>
     internal static void VramFound(VkBackend vk, Checker check, ExtenderLog log)
@@ -47,7 +47,7 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Found: a pool made before the ladder capped it is made again at the cap.
-    /// Oracle: 288 MiB is three 96 MiB pages, and the area change's room of 128 MiB is one.</summary>
+    /// Oracle: 240 MiB is five 48 MiB pages, and the area change's room of 80 MiB is one.</summary>
     private static void PoolTakesCap(Checker check)
     {
         int vram = Lightmap.Vram.V;
@@ -55,7 +55,7 @@ internal static unsafe partial class LightmapBake
         try
         {
             VkPool();
-            check.Expect(_vkb.Layers == 3, $"found: precondition: a lightmap.vram of {FoundVramMib} made {_vkb.Layers} pages, not 3");
+            check.Expect(_vkb.Layers == 5, $"found: precondition: a lightmap.vram of {FoundVramMib} made {_vkb.Layers} pages, not 5");
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, FoundVramMib);

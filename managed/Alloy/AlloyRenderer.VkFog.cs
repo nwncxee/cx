@@ -70,6 +70,7 @@ public sealed unsafe partial class AlloyRenderer
         VkFogFollow(vk, s);
         if (!FogVolume.Prepare(view, vpClean, viewport, far, main && !_capturing, lightingOn, rain, out FogVolume.Terms t)) return;
         if (!VkFogVolumes(vk, s, t.W, t.H, t.D, log)) return;
+        if (!FogVolume.HasHistory) t.PrevZ.W = 0f;
         bool a = FogVolume.CurrentIsA;
         ImageId cur = a ? s.MedA : s.MedB, prev = a ? s.MedB : s.MedA;
         s.Total = a ? s.SumA : s.SumB;

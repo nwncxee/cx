@@ -12,7 +12,10 @@ public sealed unsafe partial class AlloyRenderer
     internal static BufferId VkDrawRecords => _vkc.Records;
 
     /// <summary>This frame's bone block, which the bake skins with.</summary>
-    internal static BufferId VkBones => _vkc.Bones;
+    internal static BufferId VkBones => (_vkc.BonesParity == 0 ? _vkc.BonesA : _vkc.BonesB) is { IsNull: false } b ? b : _vkc.ZeroSsbo;
+
+    /// <summary>Previous frame's bone block, which the mover velocity pass skins with.</summary>
+    internal static BufferId VkPrevBones => (_vkc.BonesParity == 0 ? _vkc.BonesB : _vkc.BonesA) is { IsNull: false } b ? b : _vkc.ZeroSsbo;
 
     /// <summary>The handle table a masked caster samples its own diffuse through.</summary>
     internal static BufferId VkTexH => _vkc.TexH;
@@ -45,7 +48,8 @@ public sealed unsafe partial class AlloyRenderer
     /// published generation from the previous frame, as the GL bake's are, and are not copied again here.</summary>
     internal static void VkRecordCasterBounds(VkBackend vk, CommandList cl)
     {
-        fixed (Sphere* cast = _dCastSph) CasterGatherVk.RecordSpheres(vk, cl, cast, Math.Max(_recOwnCap, _ownCount) + MaxSkyDraws);
+        TakeCastSphereDirty(out ReadOnlySpan<int> dirty, out bool full);
+        fixed (Sphere* cast = _dCastSph) CasterGatherVk.RecordSpheres(vk, cl, cast, Math.Max(_recOwnCap, _ownCount) + MaxSkyDraws, dirty, full);
     }
 
     /// <summary>The bake the shadow bracket recorded aside, between the frame's uploads and its first colour pass: it

@@ -90,6 +90,14 @@ public sealed unsafe partial class AlloyRenderer
         d.LiveAt = -1;
         if (!can || to <= from || d.Failed) return true;
         VkColourState s = _vkc;
+        bool anyLit = false;
+        for (int g = from; g < to; g++)
+            if (_gLit[g] && _gLen[g] > 0) { anyLit = true; break; }
+        if (!anyLit)
+        {
+            for (int g = from; g < to; g++) s.Skipped += _gLen[g];
+            return true;
+        }
         if (!VkDecalEnsure(vk, d, s, viewport[2], viewport[3], log)) return true;
         d.Depth = s.Depth;
         CommandList side = d.Side!;
@@ -104,16 +112,19 @@ public sealed unsafe partial class AlloyRenderer
         var depth = new DepthState(false, false);
         var push = new VkBatchPush { AlphaCut = -1f, Decal = DecalLayer.ModeWrite };
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots;
+        bool drew = false;
         for (int g = from; g < to; g++)
         {
             // every ground decal is lit by construction (AlloyRenderer.DbDecal); an unlit one has no writer here
             if (!_gLit[g]) { s.Skipped += _gLen[g]; continue; }
             if (!VkBatch(side, ref b, d.Prog!, g, VkTargets.Decal, 0, depth, VkRaster(g), slots, 0, ref push,
                          vp, viewport, near, far, CullPassVk.PhaseColour, indirect)) continue;
+            drew = true;
             Counters._batches++;
             Counters._draws += _gLen[g];
         }
         d.Writing = false;
+        if (!drew) { d.LiveAt = -1; return true; }
         Span<ColorAttachment> colors = stackalloc ColorAttachment[DecalTargets];
         colors[0] = new ColorAttachment(d.Layer, 0, 0, LoadOp.Clear, StoreOp.Store, VkDecalClear(surf: false));
         colors[1] = new ColorAttachment(d.Surf, 0, 0, LoadOp.Clear, StoreOp.Store, VkDecalClear(surf: true));

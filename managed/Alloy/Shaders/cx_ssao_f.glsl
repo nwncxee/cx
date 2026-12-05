@@ -34,17 +34,23 @@ float CxSliceOpen(float projLen, float cosN, float n) { return projLen * (cosN +
 // flat surface: this is that grey, the mean of the clamped estimate over the slice angles, with no pattern in it.
 // Algebraic identity: for s >= 0, cosT >= 0, L = length(vec2(s, cosT)), n = atan(s, cosT),
 // L * (cos(n) + n * sin(n)) == cosT + n * s.
-const float CX_FLAT_COS[4] = float[4](0.98078528, 0.83146961, 0.55557023, 0.19509032);
+// Samples i=0,1 (cos = 0.9808, 0.8315) satisfy cosT + n*s >= 1 across [0, 1], contributing exact 2.0/4 = 0.5.
+float CxFastAtanPos(float y, float x)
+{
+    float mx = max(x, y), mn = min(x, y);
+    float r = mn / max(mx, 1e-6);
+    float u = r * r;
+    float a = r * (105.0 + 55.15 * u) / (105.0 + (90.0 + 9.0 * u) * u);
+    return x >= y ? a : HALF_PI - a;
+}
+
 float CxFlatGrey(float cosT)
 {
-    float sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), sum = 0.0;
-    for (int i = 0; i < 4; i++)
-    {
-        float s = sinT * CX_FLAT_COS[i];
-        float n = atan(s, cosT);
-        sum += pow(min(cosT + n * s, 1.0), uPower);
-    }
-    return sum * 0.25;
+    float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+    float s2 = sinT * 0.55557023, s3 = sinT * 0.19509032;
+    float b2 = min(cosT + CxFastAtanPos(s2, cosT) * s2, 1.0);
+    float b3 = min(cosT + CxFastAtanPos(s3, cosT) * s3, 1.0);
+    return 0.5 + 0.25 * (pow(b2, uPower) + pow(b3, uPower));
 }
 
 void main()

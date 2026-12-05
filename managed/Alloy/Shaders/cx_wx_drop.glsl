@@ -50,23 +50,33 @@ float CxWxGlint(float nh)
 }
 
 /// A light <c>col</c> reaching the drop from <c>L</c> as the eye at <c>V</c> sees it off surface normal <c>N</c>: its
-/// mirror glint, Fresnel-weighted, and the light seen through the drop along the bent view <c>T</c>.
-vec3 CxWxBeadLight(vec3 N, vec3 V, vec3 T, float fresnel, vec3 L, vec3 col)
+/// mirror glint, Fresnel-weighted, and optionally the light seen through the drop along the bent view <c>T</c>.
+vec3 CxWxBeadLight(vec3 N, vec3 V, vec3 T, float fresnel, vec3 L, vec3 col, bool caustic)
 {
     float nl = dot(N, L), nv = max(dot(N, V), 1e-3);
     vec3 H = normalize(L + V);
     float vh = clamp(dot(V, H), 0.0, 1.0);
     float f = CX_WX_WATER_F0 + (1.0 - CX_WX_WATER_F0) * pow(1.0 - vh, 5.0);
     float mirror = nl > 0.0 ? CxWxGlint(max(dot(N, H), 0.0)) * f / (4.0 * nv) : 0.0;
-    float through = (1.0 - fresnel) * pow(max(dot(T, L), 0.0), CX_WX_CAUSTIC_POW);
+    float through = 0.0;
+    if (caustic)
+    {
+        float tl = max(dot(T, L), 0.0);
+        if (tl > 0.99) through = (1.0 - fresnel) * pow(tl, CX_WX_CAUSTIC_POW);
+    }
     return col * (mirror + through + CX_WX_BEAD_GLOW * max(nl, 0.0));
+}
+
+vec3 CxWxBeadLight(vec3 N, vec3 V, vec3 T, float fresnel, vec3 L, vec3 col)
+{
+    return CxWxBeadLight(N, V, T, fresnel, L, col, true);
 }
 
 /// A drop as premultiplied colour at <c>uv</c> on its quad (the unit disc is the bead), seen along <c>V</c> (toward
 /// the eye) with the quad's <c>right</c> and <c>up</c>: the sky (<c>skyUp</c> overhead, <c>skyLow</c> at the horizon)
 /// reflected and refracted, one lamp's light <c>lampCol</c> from <c>lampDir</c> and the sun's <c>sunCol</c> from
 /// <c>sunDir</c>. Alpha is the share of the scene behind it the drop hides.
-vec4 CxWxBead(vec2 uv, vec3 V, vec3 right, vec3 up, vec3 skyUp, vec3 skyLow, vec3 lampDir, vec3 lampCol, vec3 sunDir, vec3 sunCol)
+vec4 CxWxBead(vec2 uv, vec3 V, vec3 right, vec3 up, vec3 skyUp, vec3 skyLow, vec3 lampDir, vec3 lampCol, vec3 sunDir, vec3 sunCol, bool caustic)
 {
     float r2 = dot(uv, uv);
     if (r2 >= 1.0) return vec4(0.0);
@@ -75,15 +85,23 @@ vec4 CxWxBead(vec2 uv, vec3 V, vec3 right, vec3 up, vec3 skyUp, vec3 skyLow, vec
     vec3 N = normalize(across + V * z);
     float fresnel = CX_WX_WATER_F0 + (1.0 - CX_WX_WATER_F0) * pow(1.0 - z, 5.0);
     vec3 R = reflect(-V, N);
-    // a ball lens: a ray at impact parameter b leaves bent by twice its refraction's loss, toward the far side
-    float b = sqrt(r2), bend = 2.0 * (asin(b) - asin(b / CX_WX_WATER_IOR));
-    vec3 away = b > 1e-4 ? -across / b : vec3(0.0);
-    vec3 T = normalize(-V * cos(bend) + away * sin(bend));
+    // a ball lens: exact algebraic bend = 2 * (asin(b) - asin(b / IOR)), avoiding asin/sin/cos
+    float cbeta = sqrt(1.0 - r2 / (CX_WX_WATER_IOR * CX_WX_WATER_IOR));
+    float cphi = z * cbeta + r2 / CX_WX_WATER_IOR;
+    float cosBend = 2.0 * cphi * cphi - 1.0;
+    float sinBendOverB = 2.0 * (cbeta - z / CX_WX_WATER_IOR) * cphi;
+    vec3 T = normalize(-V * cosBend - across * sinBendOverB);
     vec3 c = fresnel * CxWxSkyAlong(R, skyUp, skyLow) + (1.0 - fresnel) * CX_WX_BEAD_EXT * CxWxSkyAlong(T, skyUp, skyLow);
-    c += CxWxBeadLight(N, V, T, fresnel, lampDir, lampCol) + CxWxBeadLight(N, V, T, fresnel, sunDir, sunCol);
+    c += CxWxBeadLight(N, V, T, fresnel, lampDir, lampCol, caustic)
+       + CxWxBeadLight(N, V, T, fresnel, sunDir, sunCol, caustic);
     // ...and the sky's own light, bounced round inside as a lamp's is
     c += CX_WX_BEAD_GLOW * CxWxSkyAlong(N, skyUp, skyLow);
     return vec4(c, CX_WX_BEAD_EXT);
+}
+
+vec4 CxWxBead(vec2 uv, vec3 V, vec3 right, vec3 up, vec3 skyUp, vec3 skyLow, vec3 lampDir, vec3 lampCol, vec3 sunDir, vec3 sunCol)
+{
+    return CxWxBead(uv, V, right, up, skyUp, skyLow, lampDir, lampCol, sunDir, sunCol, true);
 }
 
 /// The light one wall of a crown's sheet stops seen face-on; seen edge-on it crosses more water and stops more.
@@ -95,8 +113,8 @@ const float CX_CROWN_TAPER = 0.4;
 
 /// A crown's sheet (<c>solid</c> 0) or a rebound column (1) as premultiplied colour at <c>q</c> metres across and up
 /// from where the drop hit, on an upright quad facing <c>V</c> with <c>right</c>: <c>shape</c> its height and lip radius
-/// (the column's width), the sky reflected off its walls, and one light.
-vec4 CxCrownSheet(vec2 q, vec2 shape, float solid, vec3 V, vec3 right, vec3 up, vec3 skyUp, vec3 skyLow, vec3 lampDir, vec3 lampCol)
+/// (the column's width), the sky reflected off its walls, and combined lamp + sun lighting in one evaluation.
+vec4 CxCrownSheet(vec2 q, vec2 shape, float solid, vec3 V, vec3 right, vec3 up, vec3 skyUp, vec3 skyLow, vec3 lampDir, vec3 lampCol, vec3 sunDir, vec3 sunCol)
 {
     float h = shape.x;
     if (h <= 1e-5 || q.y < 0.0 || q.y > h) return vec4(0.0);
@@ -113,7 +131,14 @@ vec4 CxCrownSheet(vec2 q, vec2 shape, float solid, vec3 V, vec3 right, vec3 up, 
     float a = column ? wall : 1.0 - (1.0 - wall) * (1.0 - wall);
     float walls = column ? 1.0 : 2.0 - wall;
     vec3 col = walls * f * CxWxSkyAlong(reflect(-V, N), skyUp, skyLow) + a * CX_WX_BEAD_GLOW * CxWxSkyAlong(N, skyUp, skyLow);
-    col += max(a, f) * CxWxBeadLight(N, V, -V, f, lampDir, lampCol);
+    vec3 lit = CxWxBeadLight(N, V, -V, f, lampDir, lampCol, false);
+    if (dot(sunCol, sunCol) > 0.0) lit += CxWxBeadLight(N, V, -V, f, sunDir, sunCol, false);
+    col += max(a, f) * lit;
     return vec4(col, a);
+}
+
+vec4 CxCrownSheet(vec2 q, vec2 shape, float solid, vec3 V, vec3 right, vec3 up, vec3 skyUp, vec3 skyLow, vec3 lampDir, vec3 lampCol)
+{
+    return CxCrownSheet(q, shape, solid, V, right, up, skyUp, skyLow, lampDir, lampCol, lampDir, vec3(0.0));
 }
 #endif

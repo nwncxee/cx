@@ -68,22 +68,22 @@ internal static class Shadows
                 .Ladder(Quality.Shadows, 0f, 2f, 4f, 6f);
         Floor = G.Slider("floor", "Shadow floor", 0f, 1f, 0.05f, 0.35f, tier: Tier.ChatOnly,
                          help: "How much of a point light still reaches its own shadow, tinted by the light. 0 = black cutouts.");
-        DynSize = G.Dropdown("dynsize", "Moving-caster resolution", new[] { 64, 128, 256, 512 }, 512, tier: Tier.ChatOnly, effect: Effect.Restart);
+        DynSize = G.Dropdown("dynsize", "Moving-caster resolution", new[] { 64, 128, 256, 512 }, 256, tier: Tier.ChatOnly, effect: Effect.Restart);
         DynCount = G.Slider("dyncount", "Moving-caster pool", 0, CasterPass.MaxCubes, 1, 32, tier: Tier.ChatOnly, effect: Effect.Restart,
                             help: "0 = no separate pool.");
         DynMin = G.Slider("dynmin", "Smallest moving caster", 0f, 3f, 0.1f, 0.5f, "m", Tier.ChatOnly,
                           help: "A moving part smaller than this (a candle flame, a swinging lantern) claims no moving-caster page; creatures always do.");
         SunDyn = G.Toggle("sundyn", "Separate moving-caster sun layer", true, Tier.ChatOnly, Effect.Restart);
-        DiscPx = G.Slider("discpx", "Softness cutoff", 0f, 16f, 0.5f, 0f, "px", Tier.ChatOnly,
+        DiscPx = G.Slider("discpx", "Softness cutoff", 0f, 16f, 0.5f, 1.25f, "px", Tier.ChatOnly,
                           help: "Below this screen radius the blur stands down. 0 = never (consistent softness at every distance).");
         Taps = G.Slider("taps", "Shadow blur taps", 0, 16, 1, 8, tier: Tier.ChatOnly,
                         help: "Disc taps per shadowing light, and per sun cascade. 0 = no blur.");
         // CX-49: the ring the blocker search spends before the disc -- the cost that buys the contact
         // hardening, on both receivers (the sun caps it at CX_SUN_SEARCH, which it pays per outdoor fragment).
-        Search = G.Slider("search", "Blocker search taps", 1, 16, 1, 16, tier: Tier.ChatOnly,
+        Search = G.Slider("search", "Blocker search taps", 1, 16, 1, 8, tier: Tier.ChatOnly,
                           help: "How many taps look for what is casting the shadow, which is what lets the blur narrow "
                               + "toward the caster. Fewer is cheaper and guesses the width off less of the map.")
-                  .Ladder(Quality.Shadows, 4, 8, 16, 16);
+                  .Ladder(Quality.Shadows, 4, 8, 8, 16);
         Cap = G.Slider("cap", "Softened shadows per pixel", 0, 2, 1, 2, tier: Tier.ChatOnly,
                        help: "How many of a pixel's shadowed lights get the soft, contact-hardened filter; the rest take a "
                            + "single hardware tap. 0 = every light one hardware tap, and it stands the per-pixel budget "
@@ -122,8 +122,8 @@ internal static class Shadows
         FocusDist = G.Slider("focusdist", "Cascade look-ahead", 0f, 100f, 1f, 24f, "m", Tier.ChatOnly);
         StaticCap = G.Slider("staticcap", "Static re-bakes per frame", 0, 16, 1, 3, tier: Tier.ChatOnly, help: "0 = unbounded (hitches).");
         DynHold = G.Slider("dynhold", "Mover hold", 0, 120, 1, 30, "frames", Tier.ChatOnly);
-        DynFull = G.Slider("dynfull", "Full-rate cube ranks", 0, CasterPass.MaxCubes, 1, CasterPass.MaxCubes, tier: Tier.ChatOnly, help: "Cube ranks past this re-bake movers every other frame.");
-        SunFull = G.Slider("sunfull", "Full-rate sun cascades", 0, CasterPass.MaxCascades, 1, CasterPass.MaxCascades, tier: Tier.ChatOnly, help: "Cascades past this re-bake movers every other frame.");
+        DynFull = G.Slider("dynfull", "Full-rate cube ranks", 0, CasterPass.MaxCubes, 1, 12, tier: Tier.ChatOnly, help: "Cube ranks past this re-bake movers every other frame.");
+        SunFull = G.Slider("sunfull", "Full-rate sun cascades", 0, CasterPass.MaxCascades, 1, 2, tier: Tier.ChatOnly, help: "Cascades past this re-bake movers every other frame.");
         SunLatch = G.Slider("sunlatch", "Cascade re-latches per frame", 0, CasterPass.MaxCascades, 1, 0, tier: Tier.ChatOnly, help: "0 = every drifted cascade re-fits the same frame.");
         DynRanks = G.Slider("dynranks", "Mover pages", 0, CasterPass.MaxCubes, 1, CasterPass.MaxCubes, tier: Tier.ChatOnly,
                             changed: CasterPass.ShadowInvalidate);

@@ -132,7 +132,8 @@ public static class HitFeed
                        + "call it on each object it creates; see HitFeed's remarks.");
         }
         long before = HitBounds.Refreshed;
-        for (int k = 0; k < SceneDb.Objects.DirtyCount; k++)
+        int dirtyCount = SceneDb.Objects.DirtyCount;
+        for (int k = 0; k < dirtyCount; k++)
         {
             int o = SceneDb.Objects.DirtyIndex(k);
             Dirty d = SceneDb.Objects.DirtyAt(o);

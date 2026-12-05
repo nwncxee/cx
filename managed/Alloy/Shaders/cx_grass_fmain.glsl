@@ -117,13 +117,14 @@ void main()
     if (uGroundViz != 0)
     {
         ivec2 gs = textureSize(uGround, 0);
-        if (uGroundViz == 1) frag = vec4(texelFetch(uGround, ivec2(gl_FragCoord.xy), 0).rgb, 1.0);
+        vec2 guv = gl_FragCoord.xy * uPixel.xy;
+        if (uGroundViz == 1) frag = vec4(texture(uGround, guv).rgb, 1.0);
         else if (uGroundViz == 2) frag = vec4(texelFetch(uGround, gs / 2, 0).rgb, 1.0);
-        else if (uGroundViz == 3) frag = vec4(gl_FragCoord.xy / vec2(gs), 0.0, 1.0);
-        else frag = vec4(texture(uGround, gl_FragCoord.xy / vec2(gs)).rgb, 1.0);
+        else if (uGroundViz == 3) frag = vec4(guv, 0.0, 1.0);
+        else frag = vec4(texture(uGround, guv).rgb, 1.0);
         return;
     }
     if (uGroundOn != 0 && uGroundTint > 0.0)
-        col = mix(texelFetch(uGround, ivec2(gl_FragCoord.xy), 0).rgb, col, max(smoothstep(0.0, uGroundTint, vRoot), 1.0 - vLookDown));
+        col = mix(texture(uGround, gl_FragCoord.xy * uPixel.xy).rgb, col, max(smoothstep(0.0, uGroundTint, vRoot), 1.0 - vLookDown));
     frag = vec4(CxDisplayOverlays(col), uSoftEdge != 0 ? min(cov * 2.0, 1.0) : (uMsaa != 0 ? cov : 1.0));
 }

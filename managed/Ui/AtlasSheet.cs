@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -36,21 +37,62 @@ public sealed unsafe class AtlasSheet
     /// outside it -- padding each glyph's box carries, inside the <see cref="Pad"/> gutter.</summary>
     public const int SdfEdge = 128, SdfPad = 2;
 
-    /// <summary>Level 0 of the coverage plane and of the distance-field plane.</summary>
-    public byte[] Pixels = Array.Empty<byte>(), Field = Array.Empty<byte>();
+    /// <summary>Level 0 of the coverage plane, of the distance-field plane, and their interleaved RG8 bytes.</summary>
+    public byte[] Pixels = Array.Empty<byte>(), Field = Array.Empty<byte>(), Rg8 = Array.Empty<byte>();
     public int Side;
     /// <summary>Levels 1..<see cref="MipLevels"/>-1 of each plane, box-filtered on the CPU (no glGenerateMipmap: it
     /// respecifies the texture, the AMD/Mesa mip trap). <c>Mips[0]</c> is level 1.</summary>
     public byte[][] Mips = Array.Empty<byte[]>(), FieldMips = Array.Empty<byte[]>();
     /// <summary>Bytes of every level of both planes: 2 × side² × (1 + 1/4 + 1/16).</summary>
     public int Bytes { get { int n = 0; for (int l = 0; l < MipLevels; l++) n += 2 * (Side >> l) * (Side >> l); return n; } }
-    private readonly Dictionary<(string, float), GlyphAtlas> _faces = new();
+    private readonly ConcurrentDictionary<(string, float), GlyphAtlas> _faces = new();
+
+    private sealed record DirtyPatch(int Seq, int Y0, int Y1, DirtyPatch? Prev);
+
+    private Shelf _shelf;
+    private (int lo, int hi, string name, bool icon)[] _ranges = Array.Empty<(int, int, string, bool)>();
+    private (string Name, byte[]? Font) _icon;
+    private FaceRequest _defaultReq;
+    private ExtenderLog? _log;
+    private readonly object _mipLock = new();
+    private DirtyPatch? _patches;
+    private int _patchSeq;
+    private int _mipsPatchSeq = -1;
+
+    /// <summary>Monotonically incremented on each incremental shelf-append that updates existing texels in place.</summary>
+    public int PatchSeq => System.Threading.Volatile.Read(ref _patchSeq);
 
     /// <summary>The face the first request baked -- what <c>TextRig.Atlas</c> hands a caller that asks for nothing.</summary>
     public GlyphAtlas Default = null!;
 
     public bool TryFace(string typeface, float px, out GlyphAtlas face) => _faces.TryGetValue((typeface, px), out face!);
     public int FaceCount => _faces.Count;
+
+    /// <summary>Union row range <c>[y0, y1)</c> modified by incremental appends past <paramref name="sinceSeq"/>;
+    /// false when no append since that sequence altered any texel rows.</summary>
+    public bool DirtyBandSince(int sinceSeq, out int y0, out int y1)
+    {
+        y0 = int.MaxValue; y1 = 0;
+        for (DirtyPatch? p = System.Threading.Volatile.Read(ref _patches); p != null && p.Seq > sinceSeq; p = p.Prev)
+        {
+            if (p.Y0 < y0) y0 = p.Y0;
+            if (p.Y1 > y1) y1 = p.Y1;
+        }
+        return y1 > y0;
+    }
+
+    /// <summary>Build or refresh CPU mip levels lazily when GL fallback uploads a sheet baked without CPU mips or
+    /// updated by incremental shelf-appends.</summary>
+    internal void EnsureMips(int forPatchSeq)
+    {
+        lock (_mipLock)
+        {
+            if (Side <= 0 || (Mips.Length > 0 && _mipsPatchSeq == forPatchSeq)) return;
+            Mips = BuildMips(Pixels, Side);
+            FieldMips = BuildMips(Field, Side);
+            _mipsPatchSeq = forPatchSeq;
+        }
+    }
 
     /// <summary>Row-shelf packer over a <see cref="Side"/>² square, backed by the Verus-verified Rust packer
     /// proving in-bounds and padded-disjoint placement.</summary>
@@ -112,6 +154,10 @@ public sealed unsafe class AtlasSheet
     /// <summary>Pack boxes into a square, doubling the side on overflow. Returns the side that fit, or 0 past the ceiling.
     /// The solid block is always the first placement.</summary>
     private static int Pack(Span<Box> boxes, int side, out int solidX, out int solidY)
+        => Pack(boxes, side, out solidX, out solidY, out _);
+
+    /// <summary>Pack boxes into a square, doubling the side on overflow, and return the live shelf cursor after placement.</summary>
+    private static int Pack(Span<Box> boxes, int side, out int solidX, out int solidY, out Shelf placed)
     {
         for (; side <= MaxSide; side *= 2)
         {
@@ -119,10 +165,106 @@ public sealed unsafe class AtlasSheet
             if (!shelf.TryPlace(SolidSide, SolidSide, out solidX, out solidY)) continue;
             bool ok = true;
             for (int i = 0; i < boxes.Length && ok; i++) ok = shelf.TryPlace(boxes[i].W, boxes[i].H, out boxes[i].X, out boxes[i].Y);
-            if (ok) return side;
+            if (ok) { placed = shelf; return side; }
         }
         solidX = solidY = 0;
+        placed = default;
         return 0;
+    }
+
+    private static bool StbttReady => EngineFn.StbttInitFont != null && EngineFn.StbttScaleForPixelHeight != null
+        && EngineFn.StbttGetCodepointSDF != null && EngineFn.StbttFreeSDF != null
+        && EngineFn.StbttMakeCodepointBitmap != null && EngineFn.StbttGetCodepointBitmapBox != null;
+
+    /// <summary>Interleave rows <c>[y0, y1)</c> of <paramref name="pixels"/> and <paramref name="field"/> into <paramref name="rg8"/>.</summary>
+    private static void SyncRg8Rows(byte[] pixels, byte[] field, byte[] rg8, int side, int y0, int y1)
+    {
+        int start = Math.Max(0, y0) * side;
+        int end = Math.Min(side, y1) * side;
+        Span<byte> px = pixels, fd = field, rg = rg8;
+        for (int s = start, d = start * 2; s < end; s++, d += 2)
+        {
+            rg[d] = px[s];
+            rg[d + 1] = fd[s];
+        }
+    }
+
+    /// <summary>Measure glyphs for each request in <paramref name="reqs"/> using native <c>stbtt_fontinfo</c> buffers.</summary>
+    private static bool MeasureFaces(IReadOnlyList<FaceRequest> reqs, (int lo, int hi, string name, bool icon)[] ranges,
+                                     string iconTypeface, ExtenderLog? log, IntPtr[] infos, IntPtr[] fonts,
+                                     GlyphAtlas[] faces, List<Box> boxes, List<(int Face, int Cp, int Range, float Advance)> missing)
+    {
+        for (int f = 0; f < reqs.Count; f++)
+        {
+            FaceRequest r = reqs[f];
+            byte* fi = (byte*)(infos[f] = Marshal.AllocHGlobal(FontInfoBytes));
+            NativeMemory.Clear(fi, (nuint)FontInfoBytes);   // InitFont fills what it uses; zero the rest to be version-proof
+            byte* fn = (byte*)(fonts[f] = Marshal.AllocHGlobal(r.Font.Length));   // stbtt keeps a pointer into this
+            Marshal.Copy(r.Font, 0, fonts[f], r.Font.Length);
+            int offset = r.Index == 0 ? 0 : EngineFn.StbttGetFontOffsetForIndex == null ? -1 : EngineFn.StbttGetFontOffsetForIndex(fn, r.Index);
+            if (offset < 0 || EngineFn.StbttInitFont(fi, fn, offset) == 0) { log?.Info($"AtlasSheet: stbtt_InitFont failed for {r.Typeface} (font {r.Index} of its file)"); return false; }
+            float scale = EngineFn.StbttScaleForPixelHeight(fi, r.Px);
+
+            var face = faces[f] = new GlyphAtlas();
+            int asc = 0, desc = 0, gap = 0;
+            if (EngineFn.StbttGetFontVMetrics != null) EngineFn.StbttGetFontVMetrics(fi, &asc, &desc, &gap);
+            face.Ascent = asc * scale;
+            face.LineHeight = (asc - desc + gap) * scale;
+            int adv = 0, lsb = 0;
+            if (EngineFn.StbttGetCodepointHMetrics != null) { EngineFn.StbttGetCodepointHMetrics(fi, ' ', &adv, &lsb); face.SpaceAdvance = adv * scale; }
+
+            bool isIconSrc = r.IconsOnly || r.Typeface == iconTypeface;
+            for (int ri = 0; ri < ranges.Length; ri++)
+                for (int cp = ranges[ri].lo; cp <= ranges[ri].hi; cp++)
+                {
+                    if (r.IconsOnly && !ranges[ri].icon) continue;
+                    int ax = 0, al = 0;
+                    if (EngineFn.StbttGetCodepointHMetrics != null) EngineFn.StbttGetCodepointHMetrics(fi, cp, &ax, &al);
+                    float advance = ax * scale;
+                    if (ranges[ri].icon && !isIconSrc) { missing.Add((f, cp, ri, advance)); continue; }   // routed, not measured
+                    if (EngineFn.StbttFindGlyphIndex != null && EngineFn.StbttFindGlyphIndex(fi, cp) == 0)
+                    {
+                        if (r.IconsOnly) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // no fill source: blank
+                        missing.Add((f, cp, ri, advance)); continue;
+                    }
+                    int gw = 0, gh = 0, x0 = 0, y0 = 0;
+                    byte* field = EngineFn.StbttGetCodepointSDF(fi, scale, cp, SdfPad, SdfEdge, SdfEdge / (float)SdfPad, &gw, &gh, &x0, &y0);
+                    if (field == null) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // a blank glyph: no box
+                    int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
+                    EngineFn.StbttGetCodepointBitmapBox(fi, cp, scale, scale, &cx0, &cy0, &cx1, &cy1);
+                    boxes.Add(new Box { Face = f, Cp = cp, W = gw, H = gh, X0 = x0, Y0 = y0, Cx0 = cx0, Cy0 = cy0, Cx1 = cx1, Cy1 = cy1,
+                                        Advance = advance, Scale = scale, Field = (IntPtr)field });
+                }
+        }
+        return true;
+    }
+
+    /// <summary>Copy placed SDF + coverage boxes into <paramref name="pixels"/> / <paramref name="field"/> and record glyph UVs.</summary>
+    private static void RasterizeBoxes(Span<Box> bs, IntPtr[] infos, byte[] pixels, byte[] field, int side, GlyphAtlas[] faces,
+                                       out int dirtyY0, out int dirtyY1)
+    {
+        dirtyY0 = int.MaxValue; dirtyY1 = 0;
+        foreach (ref Box b in bs)
+        {
+            Native.CopyRows(b.Field, b.W, b.H, field, side, b.X, b.Y);
+            // the coverage box sits inside the field's padded one; clamped so a box stb rounds differently cannot spill
+            int ox = Math.Max(b.Cx0 - b.X0, 0), oy = Math.Max(b.Cy0 - b.Y0, 0);
+            int cw = Math.Min(b.Cx1 - b.Cx0, b.W - ox), ch = Math.Min(b.Cy1 - b.Cy0, b.H - oy);
+            if (cw > 0 && ch > 0)
+            {
+                int pixAt = (b.Y + oy) * side + b.X + ox;
+                fixed (byte* px = pixels.AsSpan(pixAt))
+                    EngineFn.StbttMakeCodepointBitmap((byte*)infos[b.Face], px, cw, ch, side, b.Scale, b.Scale, b.Cp);
+            }
+            if (b.Y < dirtyY0) dirtyY0 = b.Y;
+            if (b.Y + b.H > dirtyY1) dirtyY1 = b.Y + b.H;
+            faces[b.Face].Store(b.Cp, new Glyph
+            {
+                U0 = b.X / (float)side, V0 = b.Y / (float)side,
+                U1 = (b.X + b.W) / (float)side, V1 = (b.Y + b.H) / (float)side,
+                W = b.W, H = b.H, XOff = b.X0, YOff = b.Y0, Advance = b.Advance,
+            });
+        }
     }
 
     /// <summary>
@@ -132,10 +274,9 @@ public sealed unsafe class AtlasSheet
     /// caller keeps its old sheet -- if stbtt isn't linked in (headless), a font fails to init, or the side overflows.
     /// </summary>
     public static AtlasSheet? Bake(IReadOnlyList<FaceRequest> reqs, (int lo, int hi, string name, bool icon)[] ranges,
-        (string Name, byte[]? Font) icon, int startSide, ExtenderLog log)
+        (string Name, byte[]? Font) icon, int startSide, ExtenderLog log, bool buildMips = true)
     {
-        if (EngineFn.StbttInitFont == null || EngineFn.StbttScaleForPixelHeight == null || EngineFn.StbttGetCodepointSDF == null
-            || EngineFn.StbttFreeSDF == null || EngineFn.StbttMakeCodepointBitmap == null || EngineFn.StbttGetCodepointBitmapBox == null)
+        if (!StbttReady)
         {
             log.Info("AtlasSheet: stbtt exports unresolved (headless?); skipping bake");
             return null;
@@ -159,90 +300,42 @@ public sealed unsafe class AtlasSheet
                 if (!iconByPx.ContainsKey(px)) { iconByPx[px] = list.Count; list.Add(new FaceRequest(icon.Name, icon.Font, px)); }
         }
         reqs = list;
+        string iconTypeface = icon.Font != null && !ReferenceEquals(icon.Font, list[0].Font) ? icon.Name : list[0].Typeface;
         var missing = new List<(int Face, int Cp, int Range, float Advance)>();
 
-        var sheet = new AtlasSheet();
+        var sheet = new AtlasSheet { _ranges = ranges, _icon = icon, _defaultReq = list[0], _log = log };
         var faces = new GlyphAtlas[reqs.Count];
         var boxes = new List<Box>(reqs.Count * 512);
         var infos = new IntPtr[reqs.Count];
         var fonts = new IntPtr[reqs.Count];
         try
         {
-            for (int f = 0; f < reqs.Count; f++)
-            {
-                FaceRequest r = reqs[f];
-                byte* fi = (byte*)(infos[f] = Marshal.AllocHGlobal(FontInfoBytes));
-                NativeMemory.Clear(fi, (nuint)FontInfoBytes);   // InitFont fills what it uses; zero the rest to be version-proof
-                byte* fn = (byte*)(fonts[f] = Marshal.AllocHGlobal(r.Font.Length));   // stbtt keeps a pointer into this
-                Marshal.Copy(r.Font, 0, fonts[f], r.Font.Length);
-                int offset = r.Index == 0 ? 0 : EngineFn.StbttGetFontOffsetForIndex == null ? -1 : EngineFn.StbttGetFontOffsetForIndex(fn, r.Index);
-                if (offset < 0 || EngineFn.StbttInitFont(fi, fn, offset) == 0) { log.Info($"AtlasSheet: stbtt_InitFont failed for {r.Typeface} (font {r.Index} of its file)"); return null; }
-                float scale = EngineFn.StbttScaleForPixelHeight(fi, r.Px);
-
-                var face = faces[f] = new GlyphAtlas();
-                int asc = 0, desc = 0, gap = 0;
-                if (EngineFn.StbttGetFontVMetrics != null) EngineFn.StbttGetFontVMetrics(fi, &asc, &desc, &gap);
-                face.Ascent = asc * scale;
-                face.LineHeight = (asc - desc + gap) * scale;
-                int adv = 0, lsb = 0;
-                if (EngineFn.StbttGetCodepointHMetrics != null) { EngineFn.StbttGetCodepointHMetrics(fi, ' ', &adv, &lsb); face.SpaceAdvance = adv * scale; }
-
-                int iconSrc = r.IconsOnly ? f : iconByPx[r.Px];
-                for (int ri = 0; ri < ranges.Length; ri++)
-                    for (int cp = ranges[ri].lo; cp <= ranges[ri].hi; cp++)
-                    {
-                        if (r.IconsOnly && !ranges[ri].icon) continue;
-                        int ax = 0, al = 0;
-                        if (EngineFn.StbttGetCodepointHMetrics != null) EngineFn.StbttGetCodepointHMetrics(fi, cp, &ax, &al);
-                        float advance = ax * scale;
-                        if (ranges[ri].icon && f != iconSrc) { missing.Add((f, cp, ri, advance)); continue; }   // routed, not measured
-                        if (EngineFn.StbttFindGlyphIndex != null && EngineFn.StbttFindGlyphIndex(fi, cp) == 0)
-                        {
-                            if (r.IconsOnly) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // no fill source: blank
-                            missing.Add((f, cp, ri, advance)); continue;
-                        }
-                        int gw = 0, gh = 0, x0 = 0, y0 = 0;
-                        byte* field = EngineFn.StbttGetCodepointSDF(fi, scale, cp, SdfPad, SdfEdge, SdfEdge / (float)SdfPad, &gw, &gh, &x0, &y0);
-                        if (field == null) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // a blank glyph: no box
-                        int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
-                        EngineFn.StbttGetCodepointBitmapBox(fi, cp, scale, scale, &cx0, &cy0, &cx1, &cy1);
-                        boxes.Add(new Box { Face = f, Cp = cp, W = gw, H = gh, X0 = x0, Y0 = y0, Cx0 = cx0, Cy0 = cy0, Cx1 = cx1, Cy1 = cy1,
-                                            Advance = advance, Scale = scale, Field = (IntPtr)field });
-                    }
-            }
+            if (!MeasureFaces(reqs, ranges, iconTypeface, log, infos, fonts, faces, boxes, missing)) return null;
 
             Span<Box> bs = CollectionsMarshal.AsSpan(boxes);
-            int side = Pack(bs, startSide, out int sx, out int sy);
+            int side = Pack(bs, startSide, out int sx, out int sy, out Shelf placed);
             if (side == 0)
             {
                 log.Info($"AtlasSheet: REFUSED -- {reqs.Count} face(s) / {boxes.Count} glyphs do not fit {MaxSide}²; previous atlas kept");
                 return null;
             }
             sheet.Side = side;
+            sheet._shelf = placed;
             sheet.Pixels = new byte[side * side];
             sheet.Field = new byte[side * side];
+            sheet.Rg8 = new byte[side * side * 2];
             for (int y = 0; y < SolidSide; y++) for (int x = 0; x < SolidSide; x++) sheet.Pixels[(sy + y) * side + sx + x] = sheet.Field[(sy + y) * side + sx + x] = 255;
             float su = (sx + SolidSide * 0.5f) / side, sv = (sy + SolidSide * 0.5f) / side;
 
-            foreach (ref Box b in bs)
-                {
-                    Native.CopyRows(b.Field, b.W, b.H, sheet.Field, side, b.X, b.Y);
-                    // the coverage box sits inside the field's padded one; clamped so a box stb rounds differently cannot spill
-                    int ox = Math.Max(b.Cx0 - b.X0, 0), oy = Math.Max(b.Cy0 - b.Y0, 0);
-                    int cw = Math.Min(b.Cx1 - b.Cx0, b.W - ox), ch = Math.Min(b.Cy1 - b.Cy0, b.H - oy);
-                    if (cw > 0 && ch > 0)
-                        fixed (byte* px = sheet.Pixels.AsSpan((b.Y + oy) * side + b.X + ox))
-                            EngineFn.StbttMakeCodepointBitmap((byte*)infos[b.Face], px, cw, ch, side, b.Scale, b.Scale, b.Cp);
-                    faces[b.Face].Store(b.Cp, new Glyph
-                    {
-                        U0 = b.X / (float)side, V0 = b.Y / (float)side,
-                        U1 = (b.X + b.W) / (float)side, V1 = (b.Y + b.H) / (float)side,
-                        W = b.W, H = b.H, XOff = b.X0, YOff = b.Y0, Advance = b.Advance,
-                    });
-                }
+            RasterizeBoxes(bs, infos, sheet.Pixels, sheet.Field, side, faces, out _, out _);
+            SyncRg8Rows(sheet.Pixels, sheet.Field, sheet.Rg8, side, 0, side);
 
-            sheet.Mips = BuildMips(sheet.Pixels, side);
-            sheet.FieldMips = BuildMips(sheet.Field, side);
+            if (buildMips)
+            {
+                sheet.Mips = BuildMips(sheet.Pixels, side);
+                sheet.FieldMips = BuildMips(sheet.Field, side);
+                sheet._mipsPatchSeq = 0;
+            }
             FillMissing(reqs, faces, missing, defaultByPx, iconByPx, ranges, log);
 
             for (int f = 0; f < reqs.Count; f++)
@@ -262,6 +355,92 @@ public sealed unsafe class AtlasSheet
             foreach (IntPtr p in infos) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
             foreach (IntPtr p in fonts) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
         }
+    }
+
+    /// <summary>Try to pack and rasterize ONLY <paramref name="req"/> (plus missing default/icon twins at the same px)
+    /// into the remaining space of this sheet's live shelf cursor. Returns true without altering <c>Default</c> or
+    /// existing glyph UVs when all new glyphs fit, leaving <paramref name="dirtyY0"/>..<paramref name="dirtyY1"/> set to
+    /// the updated row band; returns false untouched on overflow so the caller can fall back to a full re-bake.</summary>
+    public bool TryAppendFace(FaceRequest req, out int dirtyY0, out int dirtyY1)
+    {
+        dirtyY0 = dirtyY1 = 0;
+        if (_faces.ContainsKey((req.Typeface, req.Px))) return true;
+        if (!StbttReady || _ranges.Length == 0 || Side <= 0 || Default == null || Rg8.Length != Side * Side * 2) return false;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        var added = new List<FaceRequest> { req };
+        if (!req.IconsOnly && _defaultReq.Typeface.Length > 0 && req.Typeface != _defaultReq.Typeface
+            && !_faces.ContainsKey((_defaultReq.Typeface, req.Px)))
+            added.Add(_defaultReq with { Px = req.Px });
+        bool customIcon = _icon.Font != null && !ReferenceEquals(_icon.Font, _defaultReq.Font);
+        string iconTypeface = customIcon ? _icon.Name : _defaultReq.Typeface;
+        if (!req.IconsOnly && customIcon && req.Typeface != _icon.Name && !_faces.ContainsKey((_icon.Name, req.Px)))
+            added.Add(new FaceRequest(_icon.Name, _icon.Font!, req.Px));
+
+        var missing = new List<(int Face, int Cp, int Range, float Advance)>();
+        var faces = new GlyphAtlas[added.Count];
+        var boxes = new List<Box>(added.Count * 256);
+        var infos = new IntPtr[added.Count];
+        var fonts = new IntPtr[added.Count];
+        try
+        {
+            if (!MeasureFaces(added, _ranges, iconTypeface, _log, infos, fonts, faces, boxes, missing)) return false;
+
+            Shelf probe = _shelf;
+            Span<Box> bs = CollectionsMarshal.AsSpan(boxes);
+            for (int i = 0; i < bs.Length; i++)
+                if (!probe.TryPlace(bs[i].W, bs[i].H, out bs[i].X, out bs[i].Y)) return false;
+
+            _shelf = probe;
+            if (bs.Length > 0)
+            {
+                RasterizeBoxes(bs, infos, Pixels, Field, Side, faces, out int y0, out int y1);
+                if (y1 > y0)
+                {
+                    dirtyY0 = Math.Max(0, y0);
+                    dirtyY1 = Math.Min(Side, y1);
+                    SyncRg8Rows(Pixels, Field, Rg8, Side, dirtyY0, dirtyY1);
+                    int nextSeq = _patchSeq + 1;
+                    System.Threading.Volatile.Write(ref _patches, new DirtyPatch(nextSeq, dirtyY0, dirtyY1, _patches));
+                    System.Threading.Volatile.Write(ref _patchSeq, nextSeq);
+                }
+            }
+
+            foreach ((int f, int cp, int ri, float adv) in missing)
+            {
+                float px = added[f].Px;
+                string target = _ranges[ri].icon ? iconTypeface : _defaultReq.Typeface;
+                if (target == added[f].Typeface && !_ranges[ri].icon && customIcon) target = iconTypeface;
+                GlyphAtlas? src = target != added[f].Typeface ? ResolveFace(target, px, added, faces, _faces) : null;
+                if (src != null && src.TryGet(cp, out Glyph g)) faces[f].Store(cp, g);
+                else if (customIcon && !_ranges[ri].icon && iconTypeface != target
+                         && ResolveFace(iconTypeface, px, added, faces, _faces) is { } iconSrc
+                         && iconSrc.TryGet(cp, out Glyph gi))
+                    faces[f].Store(cp, gi);
+                else faces[f].Store(cp, new Glyph { Advance = adv });
+            }
+
+            float su = Default.SolidU, sv = Default.SolidV;
+            for (int f = 0; f < added.Count; f++)
+            {
+                faces[f].SolidU = su; faces[f].SolidV = sv;
+                _faces[(added[f].Typeface, added[f].Px)] = faces[f];
+                _log?.Info($"AtlasSheet: appended face {added[f].Typeface} @ {added[f].Px}px: {faces[f].Count} glyphs (rows {dirtyY0}..{dirtyY1} of {Side}² in {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F0} ms)");
+            }
+            return true;
+        }
+        finally
+        {
+            foreach (Box b in boxes) EngineFn.StbttFreeSDF((byte*)b.Field, null);
+            foreach (IntPtr p in infos) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
+            foreach (IntPtr p in fonts) if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
+        }
+    }
+
+    private static GlyphAtlas? ResolveFace(string typeface, float px, List<FaceRequest> added, GlyphAtlas[] newFaces,
+                                           ConcurrentDictionary<(string, float), GlyphAtlas> existing)
+    {
+        for (int i = 0; i < added.Count; i++) if (added[i].Typeface == typeface && added[i].Px == px) return newFaces[i];
+        return existing.TryGetValue((typeface, px), out GlyphAtlas? found) ? found : null;
     }
 
     /// <summary>2x2 box filter, level by level, down to <see cref="MipLevels"/>-1. Pure: the self-check drives it.</summary>

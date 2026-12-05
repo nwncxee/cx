@@ -42,6 +42,14 @@ internal static unsafe partial class Halos
         public bool Lead;
     }
 
+    private struct Cand
+    {
+        public bool IsLit;
+        public int Index;
+        public int CachedTile;
+        public bool StaticTile;
+    }
+
     /// <summary>This frame's flare elements, grouped by texture, and the area's resolved flare textures.
     /// One owner: the area edge replaces it, which is what releases those textures.</summary>
     private sealed class HaloStageState
@@ -59,6 +67,14 @@ internal static unsafe partial class Halos
         public readonly Dictionary<IntPtr, int> Slots = new();
         /// <summary>The fade buffer still holds another area's fades.</summary>
         public bool FadeReset = true;
+        /// <summary>Cached flare-capable light candidates keyed on structural table state (add/remove/scene)
+        /// rather than per-frame intensity/position flicker.</summary>
+        public Cand[] Cands = new Cand[64];
+        public int CandCount, CandLightCount, CandLitHigh, CandLitLive, CandTileHigh, CandTileLive;
+        public uint CandScene, CandLightRev;
+        public ulong CandLitGenHash;
+        public long CandLitMark;
+        public bool CandValid;
     }
 
     private static HaloStageState _st = new();
@@ -79,19 +95,78 @@ internal static unsafe partial class Halos
     private static bool Reaches(Vector3 pos, float flareRadius)
         => !FrameInputs.HasCamera || (pos - FrameInputs.CameraPos).LengthSquared() <= flareRadius * flareRadius;
 
+    private static bool HasFlareDef(LightDef? def)
+        => def != null && def.FlareColors.Length > 0 && def.FlareTextures.Length > 0 && (def.Dynamic || def.AffectDynamic);
+
+    private static ulong LitIdHash(int lits)
+    {
+        ulong h = 1469598103934665603UL;
+        for (int lit = 1; lit < lits; lit++)
+            h = (h ^ Db.SceneDb.Lights.IdAt(lit).Value) * 1099511628211UL;
+        return h;
+    }
+
+    private static void TryAddCand(bool isLit, int index, in Db.DbLight l, Db.DbId scene)
+    {
+        if (!HasFlareDef(Db.DbInputs.LightDefOf(in l))) return;
+        bool staticTile = Db.SceneDb.Objects.Valid(l.Obj) && Db.SceneDb.ObjScene[l.Obj.Index].Value == scene.Value
+            && (Db.SceneDb.ObjFlags[l.Obj.Index] & (Db.ObjFlag.Tile | Db.ObjFlag.Static)) != 0;
+        if (_st.CandCount == _st.Cands.Length) Array.Resize(ref _st.Cands, _st.Cands.Length * 2);
+        _st.Cands[_st.CandCount++] = new Cand
+        {
+            IsLit = isLit, Index = index, StaticTile = staticTile,
+            CachedTile = staticTile ? Db.TileBuild.At(scene, l.Position) : -1,
+        };
+    }
+
     /// <summary>The halo population: every light of <paramref name="scene"/> that <see cref="Flares"/> admits, read
     /// off the database the way <c>DbLights</c> reads the rig; <paramref name="radiusMult"/> is the rig's own.</summary>
     internal static void EnrollDb(Db.DbId scene, float radiusMult)
     {
         _st.Count = 0;
         if (_off || !Effects.HalosOn) return;
-        int lits = Db.SceneDb.Lights.High, parts = Db.DbInputs.LightCount;
+        uint rev = Db.DbInputs.LightRev;
+        int parts = Db.DbInputs.LightCount, lits = Db.SceneDb.Lights.High, litLive = Db.SceneDb.Lights.Live;
+        long litMark = Db.SceneDb.Lights.DirtyMark;
+        int tileHigh = Db.SceneDb.Tiles.High, tileLive = Db.SceneDb.Tiles.Live;
+        bool needRebuild = !_st.CandValid || _st.CandScene != scene.Value || _st.CandLightRev != rev
+            || _st.CandLightCount != parts || _st.CandLitHigh != lits || _st.CandLitLive != litLive
+            || _st.CandTileHigh != tileHigh || _st.CandTileLive != tileLive;
+        ulong genHash = _st.CandLitGenHash;
+        if (!needRebuild && _st.CandLitMark != litMark)
+        {
+            genHash = LitIdHash(lits);
+            if (genHash == _st.CandLitGenHash)
+                _st.CandLitMark = litMark;
+            else
+                needRebuild = true;
+        }
+        if (needRebuild)
+        {
+            _st.CandCount = 0;
+            for (int lit = 1; lit < lits; lit++)
+                if (Db.DbInputs.LitLight(lit, out Db.DbLight l)) TryAddCand(isLit: true, lit, in l, scene);
+            for (int k = 0; k < parts; k++)
+                if (Db.DbInputs.Light(k, out Db.DbLight l) && l.Lit < 0) TryAddCand(isLit: false, k, in l, scene);
+            _st.CandScene = scene.Value; _st.CandLightRev = rev; _st.CandLightCount = parts;
+            _st.CandLitHigh = lits; _st.CandLitLive = litLive; _st.CandLitMark = litMark;
+            _st.CandLitGenHash = LitIdHash(lits);
+            _st.CandTileHigh = tileHigh; _st.CandTileLive = tileLive;
+            _st.CandValid = true;
+        }
         Vector3 focus = Db.SceneDb.SceneFocus[scene.Index];
         float fogEnd = Db.SceneDb.SceneFogFar[scene.Index];
-        for (int lit = 1; lit < lits; lit++)
-            if (Db.DbInputs.LitLight(lit, out Db.DbLight l)) StageDb(in l, scene, radiusMult, focus, fogEnd);
-        for (int k = 0; k < parts; k++)
-            if (Db.DbInputs.Light(k, out Db.DbLight l) && l.Lit < 0) StageDb(in l, scene, radiusMult, focus, fogEnd);
+        for (int i = 0; i < _st.CandCount; i++)
+        {
+            ref readonly Cand c = ref _st.Cands[i];
+            if (c.IsLit)
+            {
+                if (Db.DbInputs.LitLight(c.Index, out Db.DbLight l))
+                    StageDb(in l, scene, radiusMult, focus, fogEnd, c.StaticTile, c.CachedTile);
+            }
+            else if (Db.DbInputs.Light(c.Index, out Db.DbLight l) && l.Lit < 0)
+                StageDb(in l, scene, radiusMult, focus, fogEnd, c.StaticTile, c.CachedTile);
+        }
         Batch();
     }
 
@@ -102,13 +177,14 @@ internal static unsafe partial class Halos
         => Math.Min(Math.Min(def.FlareTextures.Length, def.FlareSizes.Length),
                     Math.Min(def.FlarePositions.Length, def.FlareColors.Length));
 
-    private static void StageDb(in Db.DbLight l, Db.DbId scene, float radiusMult, Vector3 focus, float fogEnd)
+    private static void StageDb(in Db.DbLight l, Db.DbId scene, float radiusMult, Vector3 focus, float fogEnd,
+                                bool staticTile = false, int cachedTile = -1)
     {
         if (!l.Enabled || !Db.SceneDb.Objects.Valid(l.Obj) || Db.SceneDb.ObjScene[l.Obj.Index].Value != scene.Value) return;
         LightDef? def = Db.DbInputs.LightDefOf(in l);
         if (def == null || !Flares(def, l.Position, l.Colour, l.Radius, l.Multiplier, radiusMult, focus, fogEnd)) return;
         // RenderLensFlares @0x471860 skips a light standing in a tile still under fog of war
-        int tile = Db.TileBuild.At(scene, l.Position);
+        int tile = staticTile ? cachedTile : Db.TileBuild.At(scene, l.Position);
         if (tile >= 0 && Db.SceneDb.TileFogged[tile]) return;
         if (!Reaches(l.Position, def.FlareRadius)) return;
         int n = Elements(def);

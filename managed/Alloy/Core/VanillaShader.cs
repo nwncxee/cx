@@ -92,7 +92,14 @@ internal static unsafe class VanillaShader
     /// missing file would not already have failed. <paramref name="host"/> false leaves every HOST region
     /// at its stub while the plain regions still splice.</summary>
     internal static string Splice(string src, ExtenderLog? log, string what, bool fromContent = true, bool host = true)
+        => Splice(src, log, what, out _, fromContent, host);
+
+    /// <summary>Replace every marked region in <paramref name="src"/> with the stock text of the resref the
+    /// BEGIN marker names, and report in <paramref name="anyContent"/> whether any spliced region or transitively
+    /// included file came from content (outside the game's key tables).</summary>
+    internal static string Splice(string src, ExtenderLog? log, string what, out bool anyContent, bool fromContent = true, bool host = true)
     {
+        anyContent = false;
         int at = src.IndexOf(Marker, StringComparison.Ordinal);
         if (at < 0) return src;
         var sb = new StringBuilder(src.Length);
@@ -143,17 +150,19 @@ internal static unsafe class VanillaShader
             bool game = over && ask && !FromContent(resref);
             bool held = over && ask && !game && Programs.State.OverrideStub;
             string? stock = ask && !game && !held ? EngineText(resref, log) : null;
+            bool regionContent = false;
             string? body = stock == null ? null
                          : sky ? CX.Alloy.ContentStage.SkyRegion(!skyVs, skyVs ? resref : partner,
                                                                   skyVs ? partner : resref, log, what, seen, src[..at])
                          : content ? CX.Alloy.ContentStage.Region(!contentVs, contentVs ? resref : partner,
                                                                   contentVs ? partner : resref, log, what, seen, src[..at])
-                         : whole ? MainText(stock, resref, log, what, seen, src[..at])
-                         : over ? Adapted(resref, Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs), log, what)
-                         : Validate(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs), stub, resref, log, what);
+                         : whole ? MainText(stock, resref, log, what, seen, src[..at], ref regionContent)
+                         : over ? Adapted(resref, Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs, ref regionContent), log, what)
+                         : Validate(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs, ref regionContent), stub, resref, log, what);
             if (body != null && !content && !sky) body = GlDepth(body);
             if (body != null)
             {
+                anyContent |= regionContent || FromContent(resref);
                 seen.Add(resref);
                 sb.Append(body);
                 log?.Info($"{what}: {resref}.shd " + (sky ? "translated as a sky stage" : content ? "translated as a content stage" : whole ? "run whole" : "spliced")
@@ -276,7 +285,14 @@ internal static unsafe class VanillaShader
     internal static string? MainText(string stock, string resref, ExtenderLog? log, string what,
                                      List<string> seen, string env)
     {
-        string text = Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaWholeFs);
+        bool unused = false;
+        return MainText(stock, resref, log, what, seen, env, ref unused);
+    }
+
+    private static string? MainText(string stock, string resref, ExtenderLog? log, string what,
+                                    List<string> seen, string env, ref bool anyContent)
+    {
+        string text = Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaWholeFs, ref anyContent);
         if (!MainFn.IsMatch(text))
         {
             log?.Info($"{what}: {resref}.shd from the resource chain has no main() to run -- compiling the stub for this region");
@@ -358,11 +374,13 @@ internal static unsafe class VanillaShader
     {
         if (!_armed) return null;
         string? text = EngineText(resref, log);
-        return text == null ? null : Includes(text, log, what, new List<string>(), 0, null);
+        if (text == null) return null;
+        bool unused = false;
+        return Includes(text, log, what, new List<string>(), 0, null, ref unused);
     }
 
     private static string Includes(string text, ExtenderLog? log, string what, List<string> seen, int depth,
-                                  string? standard)
+                                  string? standard, ref bool anyContent)
     {
         if (!text.Contains("#include", StringComparison.Ordinal)) return text;
         var sb = new StringBuilder(text.Length);
@@ -377,10 +395,12 @@ internal static unsafe class VanillaShader
             if (depth >= MaxDepth) { log?.Info($"{what}: {name} is included {MaxDepth} deep -- dropped"); continue; }
             if (standard != null && Array.IndexOf(Supplied, name) >= 0) continue;
             seen.Add(name);
-            string? body = standard != null && name == Substituted ? standard
+            bool sub = standard != null && name == Substituted;
+            string? body = sub ? standard
                          : name.Length <= ShaderResource.ResRefBytes ? EngineText(name, null) : null;
             if (body == null) continue;                       // the environment supplies it, or nothing does
-            sb.Append(Includes(body, log, what, seen, depth + 1, standard)).Append('\n');
+            if (!sub && FromContent(name)) anyContent = true;
+            sb.Append(Includes(body, log, what, seen, depth + 1, standard, ref anyContent)).Append('\n');
         }
         return sb.ToString();
     }

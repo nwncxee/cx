@@ -133,6 +133,7 @@ internal static unsafe class CameraSlots
     {
         DbId id = Facade.CameraId(self);
         DbCamera.Destroy(id);
+        SceneSlots.InvalidateCameras();
         Facade.Retire(self);
     }
 
@@ -182,15 +183,17 @@ internal static unsafe class CameraSlots
         if (cam.IsNull) return;
         DbId scene = SceneDb.CamScene[cam.Index];
         if (!SceneDb.Scenes.Valid(scene)) return;   // the engine's own first test: no scene, no view
+        bool world = SceneDb.SceneIsWorld[scene.Index];
         // The engine's body calls Scene::Render, which is the ONLY caller of the frame's shader-runtime
-        // refresh -- the world clock every owned stage animates on. This slot replaces that body, so the
-        // refresh happens here or nowhere (see SceneSlots.UniformsForFrame).
-        SceneSlots.UniformsForFrame(SceneDb.SceneFacade[scene.Index]);
+        // refresh -- the world clock every owned stage animates on. Run once per world frame (or once on the
+        // first view when no world scene exists, such as menus) rather than 8x across every GUI panel.
+        if (world || (DbFeed.ViewCount == 0 && DbScene.World().IsNull))
+            SceneSlots.UniformsForFrame(SceneDb.SceneFacade[scene.Index]);
         // The keyhole state is written by the body this slot replaces, and it must come AFTER RequestView,
         // which fills the camera's view volume (RenderSnapshot -> DbCamera.SetViewVolume): the rule needs
         // plane 0, and SetPosition/SetRotation clear the volume every time the chase camera moves.
         RenderSnapshot.RequestView(scene, cam);
-        DbKeyhole.WriteCameraState(self, cam, scene);
+        if (world) DbKeyhole.WriteCameraState(self, cam, scene);
         DbFeed.RequestView(scene, cam);
     }
 
@@ -226,6 +229,7 @@ internal static unsafe class CameraSlots
         DbId cam = Id(self);
         if (cam.IsNull) return 0;
         DbCamera.AttachToScene(cam, Facade.SceneId(scene));
+        SceneSlots.InvalidateCameras();
         return 1;
     }
 

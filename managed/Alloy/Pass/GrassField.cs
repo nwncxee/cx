@@ -41,8 +41,8 @@ internal static unsafe partial class GrassField
     private const int Slots = 32;
     /// <summary>Indirect commands: procedural blades near (0) and far (1), then one per card slot.</summary>
     private const int Cmds = 2 + Slots;
-    /// <summary>Procedural blade strip pairs: 7 near (15 vertices), 1 far (a single triangle).</summary>
-    private const int NearSegments = 7, FarSegments = 1;
+    /// <summary>Procedural blade strip pairs: 2 near (5 vertices), 1 far (a single triangle).</summary>
+    private const int NearSegments = 2, FarSegments = 1;
     /// <summary>Floats per drawn record: the card stage's two instance vec4s plus the ground's normal.</summary>
     private const int InstFloats = 12;
     /// <summary>SSBO bindings of the scatter, on shared points: it rebinds all of them before every dispatch, and
@@ -192,9 +192,36 @@ internal static unsafe partial class GrassField
         Forget();
     }
 
+    private sealed class ScatterState { public long Epoch; }
+    private static readonly ScatterState _scatter = new();
+
+    /// <summary>Snapshot of the non-matrix inputs that determine the Vulkan scatter output (<c>uOut</c> and <c>uCmd</c>).</summary>
+    internal readonly record struct VkScatterKey(
+        long Epoch, VkFrame Frame, bool BladesBuilt, int Style, int NearSegs, int FarSegs,
+        float Density, float BladeDensity, float BladeLod, float Lod, float LodMin,
+        float LodWidth, float LodHeight, float Clump, float FarDist, float SnowThin, Vector3 PushWindow);
+
+    /// <summary>Current Vulkan scatter key for <paramref name="f"/> and <paramref name="bladesBuilt"/>.</summary>
+    internal static VkScatterKey VkScatterState(in VkFrame f, bool bladesBuilt)
+        => new(_scatter.Epoch, f, bladesBuilt, Grass.Style.V, NearSegments, FarSegments,
+               Grass.Density.V, Grass.BladeDensity.V, Grass.BladeLod.V, Grass.Lod.V, Grass.LodMin.V,
+               Grass.LodWidth.V, Grass.LodHeight.V, Grass.Clump.V, FarDist(),
+               SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f),
+               new Vector3(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes));
+
+    /// <summary>Content hash of this frame's staged patch descriptors and material table for scatter reuse.</summary>
+    internal static uint VkScatterDataHash(in VkFrame f)
+    {
+        uint h = 2166136261u;
+        foreach (uint u in _visTable.AsSpan(0, f.Patches * 8)) h = (h ^ u) * 16777619u;
+        foreach (uint u in MemoryMarshal.Cast<float, uint>(_matTable.AsSpan(0, f.Mats * MatVec4 * 4))) h = (h ^ u) * 16777619u;
+        return h;
+    }
+
     internal static void Forget()
     {
         ForgetDb();
+        _scatter.Epoch++;
         _patchCount = 0;
         _faceCount = 0; _bladesResident = 0;
         _vkg.FacesSent = 0;

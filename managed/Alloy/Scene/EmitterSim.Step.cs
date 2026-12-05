@@ -19,16 +19,22 @@ internal static unsafe partial class EmitterSim
     /// unborn, and its own particles' otherwise.</summary>
     private static void StepOne(ref Slot slot, ref Emitter e, float dt)
     {
-        if (Mist(slot.Part, in e)) { slot.Live = 0; return; }
+        if (AirScene.On() && Mist(slot.Part, in e)) { slot.Live = 0; return; }
         Advance(ref slot, ref e, IntPtr.Zero, dt);
     }
 
     /// <summary>Does the fog take this emitter as ground mist this frame? Asked by its model's resref and its
-    /// node's name, at its world position, reaching its view radius.</summary>
+    /// node's name, at its world position, reaching its view radius; negative hits are cached on <see cref="EmitterDef"/>.</summary>
     private static bool Mist(int part, in Emitter e)
     {
         ModelDef m = SceneDb.PartModel[part]!;
-        return MistEmitters.Take(m.Name, m.Nodes[SceneDb.PartNode[part]].Name, e.WorldPos, e.ViewRadius);
+        NodeDef nd = m.Nodes[SceneDb.PartNode[part]];
+        EmitterDef? d = nd.Emitter;
+        if (d != null && d.TryGetKnownMist(m, nd.Name, out bool isMist))
+            return isMist && MistEmitters.Take(m.Name, nd.Name, e.WorldPos, e.ViewRadius);
+        bool took = MistEmitters.Take(m.Name, nd.Name, e.WorldPos, e.ViewRadius);
+        if (d != null) d.RememberMist(m, nd.Name, took);
+        return took;
     }
 
     /// <summary>Step one non-chunk emitter: the inherit basis, then its mode, then its mover.</summary>

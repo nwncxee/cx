@@ -43,7 +43,8 @@ public static unsafe partial class DbAnim
             // PartBoneBase is an ABSOLUTE bone index: a whole skin owns a slot, so its base is slot * 64.
             int at = SceneDb.PartBoneBase[p];
             int slot = at < 0 ? -1 : at / BoneCount;
-            if (slot < 0)
+            bool freshSlot = slot < 0;
+            if (freshSlot)
             {
                 slot = AlloyRenderer.DbAllocBone();
                 if (slot < 0)
@@ -58,7 +59,7 @@ public static unsafe partial class DbAnim
                     continue;
                 }
             }
-            if (!Palette(p, skin, ref AlloyRenderer.DbBoneStage(slot)))
+            if (!Palette(p, skin, ref AlloyRenderer.DbBoneStage(slot), slot, freshSlot))
             {
                 AlloyRenderer.DbFreeBone(slot);
                 SceneDb.PartBoneBase[p] = -1;
@@ -67,7 +68,7 @@ public static unsafe partial class DbAnim
             }
             SceneDb.PartBoneBase[p] = slot * BoneCount;
             _skinned++;
-            SceneDb.TouchPart(p, Dirty.Anim);
+            SceneDb.TouchPart(p, Dirty.Deform);
         }
     }
 
@@ -93,7 +94,7 @@ public static unsafe partial class DbAnim
     /// 16 floats the vertex stage reads. An unused slot gets the identity rather than the previous part's
     /// matrices.
     /// </summary>
-    private static bool Palette(int part, SkinDef skin, ref BonePalette dst)
+    private static bool Palette(int part, SkinDef skin, ref BonePalette dst, int slot = -1, bool freshSlot = true)
     {
         int[] bones = skin.BoneNodes;
         // A compiled binary states a BONE MAP in BoneNodes -- one entry per model node, holding that node's slot
@@ -115,7 +116,7 @@ public static unsafe partial class DbAnim
         // An ASCII file states bone NAMES, and a name is the only thing that survives a graft: the piece's own
         // Find answered -1 for every bone that lives in the skeleton it hangs off, and those slots took the
         // identity -- the piece stayed in its bind pose while the client posed it.
-        if (!isMap && skin.BoneNames.Length > 0) return NamedPalette(part, skin, slots, ref dst);
+        if (!isMap && skin.BoneNames.Length > 0) return NamedPalette(part, skin, slots, ref dst, slot, freshSlot);
         if (!derived && skin.BindTranslation.Length < skin.BindRotation.Length) return false;
         DbId obj = SceneDb.PartObj[part];
         if (!SceneDb.Objects.Valid(obj)) return false;
@@ -132,27 +133,75 @@ public static unsafe partial class DbAnim
         Matrix4x4 meshW = SceneDb.PartWorld[part];
         if (!Matrix4x4.Invert(meshW, out Matrix4x4 meshInv)) return false;
 
-        Matrix4x4[]? rest = derived
-                          ? DerivedBind(model, SceneDb.PartNode[part], skin, bones, slots, isMap) : null;
-        if (derived && rest == null) return false;
+        int gen = _named.TreeGen[root.Index];
+        SkinBindState? st = _named.Bind[part];
+        if (st == null || !ReferenceEquals(st.Def, skin) || st.Bone.Length != slots
+            || st.RootId != root || st.RootGen != gen
+            || !ReferenceEquals(st.BoneModel, boneModel) || st.Anchor != first || st.Count != n)
+        {
+            Matrix4x4[]? rest = derived
+                              ? DerivedBind(model, SceneDb.PartNode[part], skin, bones, slots, isMap) : null;
+            if (derived && rest == null) return false;
+            st ??= new SkinBindState();
+            if (st.Bone.Length != slots) { st.Bone = new int[slots]; st.Bind = new Matrix4x4[slots]; }
+            st.Def = skin;
+            st.BoneModel = boneModel;
+            st.RootId = root;
+            st.Root = root.Index;
+            st.RootGen = gen;
+            st.Anchor = first;
+            st.Count = n;
+            for (int b = 0; b < slots; b++)
+            {
+                int node = isMap ? MapNode(bones, b) : (b < bones.Length ? bones[b] : -1);
+                int bp = node < 0 ? -1 : FindPart(first, n, boneModel, node);
+                if (bp < 0 || (rest == null && (uint)node >= (uint)skin.BindRotation.Length))
+                {
+                    st.Bone[b] = -1;
+                    st.Bind[b] = Matrix4x4.Identity;
+                    continue;
+                }
+                st.Bone[b] = bp;
+                st.Bind[b] = rest != null
+                    ? rest[b]
+                    : Matrix4x4.CreateFromQuaternion(skin.BindRotation[node])
+                      * Matrix4x4.CreateTranslation(skin.BindTranslation[node]);
+            }
+            _named.Bind[part] = st;
+        }
 
         int limit = Math.Min(slots, BoneCount);
-        for (int b = 0; b < BoneCount; b++)
+        FillBonePalette(ref dst, st, limit, in meshInv, slot, freshSlot);
+        return true;
+    }
+
+    /// <summary>Write active slots <c>[0..limit)</c> into <paramref name="dst"/>, initializing the unused tail
+    /// <c>[limit..BoneCount)</c> to <see cref="Matrix4x4.Identity"/> only when the slot is unowned/fresh or
+    /// its active count shrank.</summary>
+    private static void FillBonePalette(ref BonePalette dst, SkinBindState st, int limit, in Matrix4x4 meshInv,
+                                        int slot, bool freshSlot)
+    {
+        if (slot < 0)
+        {
+            if (limit < BoneCount) ((Span<Matrix4x4>)dst).Slice(limit).Fill(Matrix4x4.Identity);
+        }
+        else if (freshSlot || st.TailSlot != slot || limit < st.TailLimit)
+        {
+            if (limit < BoneCount) ((Span<Matrix4x4>)dst).Slice(limit).Fill(Matrix4x4.Identity);
+            st.TailSlot = slot;
+            st.TailLimit = limit;
+        }
+        else if (limit > st.TailLimit)
+        {
+            st.TailLimit = limit;
+        }
+        for (int b = 0; b < limit; b++)
         {
             ref Matrix4x4 m = ref dst[b];
-            if (b >= limit) { m = Matrix4x4.Identity; continue; }
-            int node = isMap ? MapNode(bones, b) : (b < bones.Length ? bones[b] : -1);
-            int bp = node < 0 ? -1 : FindPart(first, n, boneModel, node);
-            if (bp < 0 || (rest == null && (uint)node >= (uint)skin.BindRotation.Length)) { m = Matrix4x4.Identity; continue; }
-            // bone space -> node space -> mesh space.
-            Matrix4x4 bind = rest != null
-                           ? rest[b]
-                           : Matrix4x4.CreateFromQuaternion(skin.BindRotation[node])
-                             * Matrix4x4.CreateTranslation(skin.BindTranslation[node]);
-            Matrix4x4 w = bind * SceneDb.PartWorld[bp] * meshInv;
-            m = Store(w);
+            int bp = st.Bone[b];
+            if (bp < 0 || !SceneDb.Parts.LiveAt(bp)) { m = Matrix4x4.Identity; continue; }
+            m = Store(st.Bind[b] * SceneDb.PartWorld[bp] * meshInv);
         }
-        return true;
     }
 
     /// <summary>The record whose model a compiled bone map indexes. <c>RenderSkinned</c> climbs Part+0x48 to

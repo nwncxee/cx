@@ -4,14 +4,14 @@
     tools/ffx/ffx_shaders.py <glslang> <sdk dir> <out dir>
 
 FidelityFX_SC is a Windows program; this writes the same headers from glslangValidator and a reflection of the
-SPIR-V it emits, so both build hosts share one generator. Only the base set (wave32, fp32) is compiled: the
-wave64 and 16-bit names alias it, because native/ffx/cxfsr.cpp reports no extension to the backend and so it never
-picks them, and only the keys the flags in native/ffx/cxfsr.cpp reach (each effect's fixed options below).
+SPIR-V it emits, so both build hosts share one generator. Both fp32 (`-DFFX_HALF=0`) and 16-bit (`-DFFX_HALF=1`)
+wave32 sets are compiled for the permutation keys native/ffx/cxfsr.cpp reaches; `_wave64` aliases wave32 and
+`_wave64_16bit` aliases `_16bit`.
 """
 import hashlib, os, pathlib, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
-BASE = ['-V', '--target-env', 'vulkan1.2', '-S', 'comp', '-Os', '-DFFX_GLSL=1', '-DFFX_GPU=1', '-DFFX_HALF=0']
+BASE = ['-V', '--target-env', 'vulkan1.2', '-S', 'comp', '-Os', '-DFFX_GLSL=1', '-DFFX_GPU=1']
 
 
 class Effect:
@@ -42,7 +42,6 @@ EFFECTS = [
            ['FFX_DOF_OPTION_MAX_RING_MERGE_LOG', 'FFX_DOF_OPTION_COMBINE_IN_PLACE', 'FFX_DOF_OPTION_REVERSE_DEPTH'],
            {'FFX_DOF_OPTION_MAX_RING_MERGE_LOG': 1, 'FFX_DOF_OPTION_COMBINE_IN_PLACE': 0, 'FFX_DOF_OPTION_REVERSE_DEPTH': 1}),
 ]
-VARIANTS = ['_wave64', '_16bit', '_wave64_16bit']
 KINDS = ['CBV', 'TextureSRV', 'TextureUAV', 'BufferSRV', 'BufferUAV', 'Sampler', 'RTAccelerationStructure']
 
 
@@ -91,20 +90,21 @@ def reflect(spv):
     return sorted(out, key=lambda r: (r[4], r[2]))
 
 
-def compile_pass(glslang, sdk, effect, src, out, key):
+def compile_pass(glslang, sdk, effect, src, out, key, half):
     gpu = sdk / 'include/FidelityFX/gpu'
-    tmp = out / f'{src.stem}_{key}.spv'
-    defs = [f'-D{o}={(key >> b) & 1}' for b, o in enumerate(effect.options)]
+    suffix = '_16bit' if half else ''
+    tmp = out / f'{src.stem}{suffix}_{key}.spv'
+    defs = [f'-DFFX_HALF={1 if half else 0}'] + [f'-D{o}={(key >> b) & 1}' for b, o in enumerate(effect.options)]
     r = subprocess.run([glslang, *BASE, *effect.defines, *defs, f'-I{gpu}', f'-I{gpu / effect.folder}', '-o', str(tmp), str(src)],
                        capture_output=True, text=True)
     if r.returncode != 0:
-        sys.exit(f'!! {src.name} permutation {key}:\n{r.stdout}{r.stderr}')
+        sys.exit(f'!! {src.name}{suffix} permutation {key}:\n{r.stdout}{r.stderr}')
     spv = tmp.read_bytes()
     tmp.unlink()
     return spv
 
 
-def write_pass(name, effect, perms, out):
+def write_pass(name, wave64_name, effect, perms, out):
     unique, index = {}, [0] * (1 << len(effect.options))
     for key, spv in perms.items():
         digest = hashlib.md5(spv).hexdigest()
@@ -145,11 +145,10 @@ def write_pass(name, effect, perms, out):
         hdr.append(f'    {{ g_{pn}_size, g_{pn}_data, ' + ', '.join(cells) + ' },')
     hdr += ['};', '']
     (out / f'{name}_permutations.h').write_text('\n'.join(hdr))
-    for v in VARIANTS:
-        (out / f'{name}{v}_permutations.h').write_text(
-            f'#include "{name}_permutations.h"\n'
-            f'#define g_{name}{v}_IndirectionTable g_{name}_IndirectionTable\n'
-            f'#define g_{name}{v}_PermutationInfo g_{name}_PermutationInfo\n')
+    (out / f'{wave64_name}_permutations.h').write_text(
+        f'#include "{name}_permutations.h"\n'
+        f'#define g_{wave64_name}_IndirectionTable g_{name}_IndirectionTable\n'
+        f'#define g_{wave64_name}_PermutationInfo g_{name}_PermutationInfo\n')
 
 
 def main():
@@ -158,9 +157,12 @@ def main():
     with ThreadPoolExecutor(os.cpu_count()) as pool:
         for effect in EFFECTS:
             srcs = sorted((sdk / f'src/backends/vk/shaders/{effect.folder}').glob('*.glsl'))
-            jobs = {s: {k: pool.submit(compile_pass, glslang, sdk, effect, s, out, k) for k in effect.keys} for s in srcs}
-            for s, fs in jobs.items():
-                write_pass(s.stem, effect, {k: f.result() for k, f in fs.items()}, out)
+            jobs = {(s, half): {k: pool.submit(compile_pass, glslang, sdk, effect, s, out, k, half) for k in effect.keys}
+                    for s in srcs for half in (False, True)}
+            for (s, half), fs in jobs.items():
+                name = f'{s.stem}_16bit' if half else s.stem
+                wave64 = f'{s.stem}_wave64_16bit' if half else f'{s.stem}_wave64'
+                write_pass(name, wave64, effect, {k: f.result() for k, f in fs.items()}, out)
 
 
 if __name__ == '__main__':

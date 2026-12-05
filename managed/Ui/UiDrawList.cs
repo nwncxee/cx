@@ -34,10 +34,31 @@ public sealed class UiDrawList
     public UiCmd[] Cmds = new UiCmd[512];
     public int[] Rows = new int[256];
     public int VertN, CmdN, RowN;
+    private int _prevVertN;
+    /// <summary>Monotonically incremented whenever vertex floats change from the prior frame or extend past it.</summary>
+    public ulong VertsGen { get; private set; }
+    /// <summary><see cref="VertsGen"/> at the last <see cref="Reset"/>: a consumer whose uploaded generation fell behind an
+    /// intermediate frame knows the accumulated dirty range no longer covers all deltas since its last upload.</summary>
+    public ulong FrameBaseGen { get; private set; }
+    /// <summary>Frame-accumulated dirty float range <c>[DirtyStart, DirtyEnd)</c> in <see cref="Verts"/>.</summary>
+    public int DirtyStart { get; private set; } = int.MaxValue;
+    /// <inheritdoc cref="DirtyStart"/>
+    public int DirtyEnd { get; private set; }
+    /// <summary>True when the vertex array grew or the frame extended past the prior frame's vertex count.</summary>
+    public bool DirtyFull { get; private set; }
     /// <summary>The viewport the draws were laid out against: the replay's ortho and its scissor flip.</summary>
     public int ViewW, ViewH;
 
-    public void Reset(int w, int h) { VertN = CmdN = RowN = 0; ViewW = w; ViewH = h; }
+    public void Reset(int w, int h)
+    {
+        _prevVertN = VertN;
+        VertN = CmdN = RowN = 0;
+        ViewW = w; ViewH = h;
+        FrameBaseGen = VertsGen;
+        DirtyStart = int.MaxValue;
+        DirtyEnd = 0;
+        DirtyFull = false;
+    }
 
     /// <summary>Append <paramref name="count"/> vertices of <paramref name="verts"/> under <paramref name="c"/>'s state
     /// (its First/Count/RowsAt are filled in here). A span shorter than the count clamps it.</summary>
@@ -46,8 +67,33 @@ public sealed class UiDrawList
         if (count > verts.Length / Floats) count = verts.Length / Floats;
         if (count <= 0) return;
         int floats = count * Floats;
-        if (VertN + floats > Verts.Length) Array.Resize(ref Verts, Math.Max(Verts.Length * 2, VertN + floats));
-        verts[..floats].CopyTo(Verts.AsSpan(VertN));
+        bool resize = VertN + floats > Verts.Length;
+        if (resize) Array.Resize(ref Verts, Math.Max(Verts.Length * 2, VertN + floats));
+        ReadOnlySpan<float> src = verts[..floats];
+        Span<float> dst = Verts.AsSpan(VertN, floats);
+        if (resize || VertN + floats > _prevVertN)
+        {
+            src.CopyTo(dst);
+            DirtyFull = true;
+            VertsGen++;
+        }
+        else
+        {
+            int head = src.CommonPrefixLength(dst);
+            if (head < floats)
+            {
+                int tail = floats;
+                while (tail > head && src[tail - 1].Equals(dst[tail - 1])) tail--;
+                if (tail > head)
+                {
+                    src[head..tail].CopyTo(dst[head..tail]);
+                    int lo = VertN + head, hi = VertN + tail;
+                    if (lo < DirtyStart) DirtyStart = lo;
+                    if (hi > DirtyEnd) DirtyEnd = hi;
+                    VertsGen++;
+                }
+            }
+        }
         UiCmd cmd = c;
         cmd.First = VertN / Floats;
         cmd.Count = count;
@@ -111,6 +157,41 @@ public sealed class UiDrawList
         l.Add(plate with { Wx = 11f }, quad, 6);
         l.Add(plate with { Wx = 11f }, quad, 6);
         check.Expect(l.CmdN == 3 && l.Cmds[2].Count == 12, "draws anchored to different world points merged, or one point's did not");
+
+        // Dirty sub-range tracking: unchanged replay leaves VertsGen alone; edits accumulate [DirtyStart, DirtyEnd).
+        ulong g0 = l.VertsGen;
+        l.Reset(800, 600);
+        l.Add(text, quad, 6);
+        l.Add(plate, quad, 6);
+        l.Add(plate with { Wx = 11f }, quad, 6);
+        l.Add(plate with { Wx = 11f }, quad, 6);
+        check.Expect(l.VertsGen == g0 && !l.DirtyFull && l.DirtyStart > l.DirtyEnd,
+                     "an identical frame incremented VertsGen or marked a dirty range");
+
+        Span<float> quad2 = stackalloc float[6 * Floats];
+        quad.CopyTo(quad2);
+        Span<float> quad3 = stackalloc float[6 * Floats];
+        quad.CopyTo(quad3);
+        quad2[3] = 999f;
+        quad3[10] = -42f;
+        l.Reset(800, 600);
+        l.Add(text, quad, 6);
+        l.Add(plate, quad2, 6);
+        l.Add(plate with { Wx = 11f }, quad, 6);
+        l.Add(plate with { Wx = 11f }, quad3, 6);
+        int batchFloats = 6 * Floats;
+        check.Expect(l.VertsGen == g0 + 2 && !l.DirtyFull && l.FrameBaseGen == g0
+                     && l.DirtyStart == batchFloats + 3 && l.DirtyEnd == batchFloats * 3 + 11,
+                     $"dirty sub-range union was [{l.DirtyStart}, {l.DirtyEnd}), expected [{batchFloats + 3}, {batchFloats * 3 + 11})");
+
+        l.Reset(800, 600);
+        l.Add(text, quad, 6);
+        l.Add(plate, quad, 6);
+        l.Add(plate with { Wx = 11f }, quad, 6);
+        l.Add(plate with { Wx = 11f }, quad, 6);
+        l.Add(plate with { Wx = 12f }, quad, 6);
+        check.Expect(l.DirtyFull, "growing past the prior frame's vertex count did not set DirtyFull");
+
         log.Info(check.Ok ? "UiDrawList.SelfCheck: passed" : "UiDrawList.SelfCheck: FAILED");
     }
 }

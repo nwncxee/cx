@@ -167,7 +167,7 @@ internal static unsafe partial class LightmapBake
                 long plane = (long)w * h;
                 cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageA, new ImageRegion(0, x, y, r.Page), w, h, rb, at));
                 cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageB, new ImageRegion(0, x, y, r.Page), w, h, rb, at + plane));
-                cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageC, new ImageRegion(0, x, y, r.Page), w, h, rb, at + 2 * plane));
+                cl.CopyImageToBuffer(new CopyToBufferCmd(s.PageC, new ImageRegion(0, x >> 1, y >> 1, r.Page), w >> 1, h >> 1, rb, at + 2 * plane));
                 at += plane * TexelBytes;
             }
             var bytes = new byte[total];

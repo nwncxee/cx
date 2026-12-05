@@ -727,6 +727,7 @@ def programs(g):
         "weather rain (mesh)": (g["cx_wx_task"], g["cx_wx_mesh"], g["cx_rain_fs"]),
         "weather snow (mesh)": (g["cx_wx_task"], g["cx_wx_mesh"], g["cx_snow_fs"]),
         "weather splash": (g["cx_splash_vs"], g["cx_splash_fs"]),
+        "weather splash pre": (g["cx_splash_cs"],),
         "weather motion vectors": (define(g["cx_weather_vs"], "CX_MOTION 1"), g["cx_wx_mot_f"]),
         "motion vectors": (g["cx_fullscreen_v"], g["cx_motioncam_f"]),
         "fsr sky coverage": (g["cx_fullscreen_v"], g["cx_skycov_f"]),

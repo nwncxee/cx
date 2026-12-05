@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Services.Anim;
 
@@ -125,21 +127,25 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>Apply run <paramref name="s"/> of <paramref name="anim"/> to <paramref name="obj"/>'s parts at
-    /// weight <paramref name="w"/>.</summary>
-    private static void Pose(DbId obj, AnimDef anim, int s, float w)
+    /// weight <paramref name="w"/>. True when any controller/morph mutated.</summary>
+    private static bool Pose(DbId obj, AnimDef anim, int s, float w) => Pose(obj, anim, s, w, out _);
+
+    /// <inheritdoc cref="Pose(DbId, AnimDef, int, float)"/>
+    private static bool Pose(DbId obj, AnimDef anim, int s, float w, out bool xform)
     {
+        xform = false;
         int i = obj.Index;
         ModelDef? model = SceneDb.ObjModel[i];
-        if (model == null) return;
+        if (model == null) return false;
         int first = SceneDb.ObjPartFirst[i], n = SceneDb.ObjPartCount[i];
-        if (n <= 0) return;
+        if (n <= 0) return false;
         // CX-113's binding is per (model, animation) and cached for the model's lifetime; it maps animation
         // nodes to MODEL node indices, which is why the walk below pairs on PartNode and not on a part index.
         ModelCache.AnimBinding bind = ModelCache.Bind(model, anim);
-        if (bind.Bound == 0) { _unbound++; return; }
+        if (bind.Bound == 0) { _unbound++; return false; }
         int[] inv = Inverse(bind);
         float t = _rTime[s], scale = _rPosScale[s];
-        bool wrote = PoseTree(i, model, inv, anim, first, n, t, scale, w);
+        bool wrote = PoseTree(i, model, inv, anim, first, n, t, scale, w, out xform);
         // The SHOWN .lod alternate animates too, as the engine's does: SetLODModel swaps it in at Gob+0x90/+0x68,
         // the very pair AnimateHierarchy reads. Its own binding, by name, as a grafted piece gets.
         ModelDef? alt = SceneDb.ObjLodShown[i] switch
@@ -147,17 +153,24 @@ public static unsafe partial class DbAnim
             1 => SceneDb.ObjSeamLodModel1[i], 2 => SceneDb.ObjSeamLodModel2[i], _ => null,
         };
         if (alt != null && !ReferenceEquals(alt, model) && ModelCache.Bind(alt, anim) is { Bound: > 0 } ab)
-            wrote |= PoseTree(i, alt, Inverse(ab), anim, first, n, t, scale, w);
-        if (wrote) Moved(i);
-        PoseComposition(model, inv, anim, obj, t, scale, w);
+        {
+            wrote |= PoseTree(i, alt, Inverse(ab), anim, first, n, t, scale, w, out bool altXform);
+            xform |= altXform;
+        }
+        if (xform) Moved(i);
+        if (wrote || (_flags[i] & ObjAnim.PoseOwed) != 0)
+            wrote |= PoseComposition(model, inv, anim, obj, t, scale, w);
+        return wrote;
     }
 
     /// <summary>One model's parts of object <paramref name="i"/>'s range, posed through that model's binding.
-    /// True when any part was written.</summary>
-    private static bool PoseTree(int i, ModelDef model, int[] inv, AnimDef anim, int first, int n, float t, float scale, float w)
+    /// True when any part controller or morph mutated.</summary>
+    private static bool PoseTree(int i, ModelDef model, int[] inv, AnimDef anim, int first, int n, float t, float scale, float w,
+                                 out bool xform)
     {
         AnimNode[] nodes = anim.Nodes;
         bool wrote = false;
+        xform = false;
         // a STATIC object's records are restaged by what changed (the compose's world compare, the alpha and
         // self-illum compares), not by having been posed: a tile replaying a still pose restaged every part
         bool still = (SceneDb.ObjFlags[i] & ObjFlag.Static) != 0;
@@ -178,18 +191,32 @@ public static unsafe partial class DbAnim
             if (a < 0) continue;
             AnimNode an = nodes[a];
             ControllerTrack[] tracks = an.Controllers;
+            bool morphed = false;
             // The engine's animmesh rule, kept: a non-positive weight contributes nothing to a morph AND its
             // controller loop is skipped too.
             if (an.AnimMesh != null)
             {
                 if (!(w > 0f)) continue;
+                int morphsBefore = _morphs;
                 Morph(p, an.AnimMesh, t, w);
+                morphed = _morphs != morphsBefore;
             }
-            for (int c = 0; c < tracks.Length; c++) Control(p, tracks[c], t, w, scale);
+            bool nodeChanged = morphed;
+            bool nodeXform = false;
+            for (int c = 0; c < tracks.Length; c++)
+            {
+                if (Control(p, tracks[c], t, w, scale, out bool cx))
+                {
+                    nodeChanged = true;
+                    nodeXform |= cx;
+                }
+            }
             _controllers += tracks.Length;
+            if (!nodeChanged) continue;
             _posed++;
             wrote = true;
-            if (!still || an.AnimMesh != null) SceneDb.Parts.Mark(p, Dirty.Anim);
+            xform |= nodeXform;
+            if (!still && nodeXform) SceneDb.MarkPart(p, (uint)Dirty.Anim);
         }
         return wrote;
     }
@@ -199,22 +226,44 @@ public static unsafe partial class DbAnim
     /// and cloak are each a child object, and without this they keep their REST pose. Each piece binds against its
     /// OWN model, as the engine's supermodel synchronise does by name, and is scoped to the ANCHOR as
     /// <c>AnimateHierarchy</c> @0x599990 is: from the animation root instead, a custom leg takes the hip track.
+    /// True when any grafted piece mutated.
     /// </summary>
-    private static void PoseComposition(ModelDef model, int[] baseInv, AnimDef anim, DbId obj, float t, float scale, float w)
+    /// <summary>Per animation and parent animation-node index: child name -> child animation-node index, built lazily
+    /// per anchor node so <see cref="AnchorChild"/> never linearly scans <see cref="AnimDef.Nodes"/> per frame.</summary>
+    private sealed class AnchorMap
     {
+        public readonly Dictionary<string, int>?[] ByParent;
+        public AnchorMap(int nodeCount) => ByParent = new Dictionary<string, int>?[nodeCount];
+    }
+
+    private static readonly ConditionalWeakTable<AnimDef, AnchorMap> _anchorCache = new();
+
+    private static AnchorMap AnchorMapOf(AnimDef anim)
+    {
+        if (_anchorCache.TryGetValue(anim, out AnchorMap? m) && m.ByParent.Length == anim.Nodes.Length) return m;
+        m = new AnchorMap(anim.Nodes.Length);
+        _anchorCache.AddOrUpdate(anim, m);
+        return m;
+    }
+
+    private static bool PoseComposition(ModelDef model, int[] baseInv, AnimDef anim, DbId obj, float t, float scale, float w)
+    {
+        bool anyPiece = false;
+        AnchorMap? anchorMap = null;
         foreach (DbId c in SceneDb.Pieces(obj))
         {
             int ci = c.Index;
             ModelDef? cm = SceneDb.ObjModel[ci];
             int first = SceneDb.ObjPartFirst[ci], n = SceneDb.ObjPartCount[ci];
             if (cm == null || n <= 0) continue;
-            int under = AnchorChild(model, baseInv, anim, SceneDb.ObjAttachPart[ci], cm);
+            anchorMap ??= AnchorMapOf(anim);
+            int under = AnchorChild(model, baseInv, anim, anchorMap, SceneDb.ObjAttachPart[ci], cm);
             if (under < 0) continue;
             ModelCache.AnimBinding bind = ModelCache.BindUnder(cm, anim, under);
             if (bind.Bound == 0) continue;
             int[] inv = Inverse(bind);
             AnimNode[] nodes = anim.Nodes;
-            bool wrote = false;
+            bool wrote = false, xform = false;
             for (int k = 0; k < n; k++)
             {
                 int p = first + k;
@@ -226,41 +275,67 @@ public static unsafe partial class DbAnim
                 if (a < 0) continue;
                 AnimNode an = nodes[a];
                 ControllerTrack[] tracks = an.Controllers;
+                bool morphed = false;
                 if (an.AnimMesh != null)
                 {
                     if (!(w > 0f)) continue;
+                    int morphsBefore = _morphs;
                     Morph(p, an.AnimMesh, t, w);
+                    morphed = _morphs != morphsBefore;
                 }
-                for (int q = 0; q < tracks.Length; q++) Control(p, tracks[q], t, w, scale);
+                bool nodeChanged = morphed;
+                bool nodeXform = false;
+                for (int q = 0; q < tracks.Length; q++)
+                {
+                    if (Control(p, tracks[q], t, w, scale, out bool cx))
+                    {
+                        nodeChanged = true;
+                        nodeXform |= cx;
+                    }
+                }
                 _controllers += tracks.Length;
+                if (!nodeChanged) continue;
                 _posed++;
                 wrote = true;
-                SceneDb.Parts.Mark(p, Dirty.Anim);
+                xform |= nodeXform;
+                if (nodeXform) SceneDb.MarkPart(p, (uint)Dirty.Anim);
             }
             if (!wrote) continue;
+            anyPiece = true;
             _graftPosed++;
-            Moved(ci);
-            // The piece is a scene member of its own, so the walk reaches it -- but only the pose above gives
-            // it anything to do, and only this marks it as having moved.
-            SceneDb.Objects.Mark(ci, Dirty.Anim);
+            if (xform)
+            {
+                Moved(ci);
+                // The piece is a scene member of its own, so the walk reaches it -- but only the pose above gives
+                // it anything to do, and only this marks it as having moved.
+                SceneDb.Objects.Mark(ci, Dirty.Anim);
+            }
         }
+        return anyPiece;
     }
 
     /// <summary>The animation node a grafted piece's root pairs with: the child of the anchor part's animation
     /// node that carries the root's name, or -1. A piece grafted onto the base model's ROOT keeps the old
     /// root-to-root pairing (0), which is what the root's own walk does.</summary>
-    private static int AnchorChild(ModelDef model, int[] inv, AnimDef anim, int anchor, ModelDef piece)
+    private static int AnchorChild(ModelDef model, int[] inv, AnimDef anim, AnchorMap cache, int anchor, ModelDef piece)
     {
         if ((uint)anchor >= (uint)SceneDb.MaxParts || !ReferenceEquals(SceneDb.PartModel[anchor], model)) return -1;
         int node = SceneDb.PartNode[anchor];
         if (node == 0) return 0;
         int a = (uint)node < (uint)inv.Length ? inv[node] : -1;
         if (a < 0 || piece.Nodes.Length == 0) return -1;
-        string root = piece.Nodes[0].Name;
-        AnimNode[] an = anim.Nodes;
-        for (int j = 0; j < an.Length; j++)
-            if (an[j].Parent == a && string.Equals(an[j].Name, root, StringComparison.OrdinalIgnoreCase)) return j;
-        return -1;
+        Dictionary<string, int>?[] byParent = cache.ByParent;
+        if ((uint)a >= (uint)byParent.Length) return -1;
+        Dictionary<string, int>? map = byParent[a];
+        if (map == null)
+        {
+            map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            AnimNode[] an = anim.Nodes;
+            for (int j = 0; j < an.Length; j++)
+                if (an[j].Parent == a) map.TryAdd(an[j].Name, j);
+            byParent[a] = map;
+        }
+        return map.TryGetValue(piece.Nodes[0].Name, out int found) ? found : -1;
     }
 
     /// <summary>Pieces whose pose came from the object they are grafted onto, for the period line.</summary>
@@ -270,30 +345,46 @@ public static unsafe partial class DbAnim
     internal static int TakeComposedPieces() { int v = _graftPosed; _graftPosed = 0; return v; }
 
     /// <summary><c>NewController::Control</c> @0x498f20: sample the track and blend it into the column the
-    /// controller's id names, by <paramref name="w"/>. A weight of 1 writes the key outright; below 1 it blends
-    /// over whatever the previous run of this frame left there.</summary>
-    private static void Control(int p, ControllerTrack c, float t, float w, float posScale)
+    /// controller's id names, by <paramref name="w"/>. True when the target column mutated vs its previous value.</summary>
+    private static bool Control(int p, ControllerTrack c, float t, float w, float posScale)
+        => Control(p, c, t, w, posScale, out _);
+
+    /// <inheritdoc cref="Control(int, ControllerTrack, float, float, float)"/>
+    private static bool Control(int p, ControllerTrack c, float t, float w, float posScale, out bool xform)
     {
+        xform = false;
         // The three geometry controllers are the base node's own and mean the same thing on every kind.
         switch (c.Type)
         {
             case CtlPosition:
             {
                 Vector3 v = SampleVector(c, t) * posScale;
-                SceneDb.PartPos[p] = v * w + SceneDb.PartPos[p] * (1f - w);
-                return;
+                Vector3 was = SceneDb.PartPos[p];
+                Vector3 now = w >= 1f ? v : v * w + was * (1f - w);
+                if (now == was) return false;
+                SceneDb.PartPos[p] = now;
+                xform = true;
+                return true;
             }
             case CtlOrientation:
             {
                 Quaternion q = SampleQuat(c, t);
-                SceneDb.PartRot[p] = Slerp(SceneDb.PartRot[p], q, w);
-                return;
+                Quaternion was = SceneDb.PartRot[p];
+                Quaternion now = w >= 1f ? q : Slerp(was, q, w);
+                if (now == was) return false;
+                SceneDb.PartRot[p] = now;
+                xform = true;
+                return true;
             }
             case CtlScale:
             {
                 float v = SampleFloat(c, t);
-                SceneDb.PartScale[p] = w * v + (1f - w) * SceneDb.PartScale[p];
-                return;
+                float was = SceneDb.PartScale[p];
+                float now = w >= 1f ? v : w * v + (1f - w) * was;
+                if (now == was) return false;
+                SceneDb.PartScale[p] = now;
+                xform = true;
+                return true;
             }
         }
         // Every other id is read against the node's KIND, because that is what the engine does: its loader
@@ -307,59 +398,68 @@ public static unsafe partial class DbAnim
         {
             case PartKind.Emitter:
                 Channel(p, c, t, w);
-                return;
+                return false;
 
             case PartKind.Light:
                 switch (c.Type)
                 {
                     case Ctl.LightColor:
                     {
-                        if (c.Times.Length > 1) SceneDb.PartLitAnim[p] |= LitKeyed;
+                        byte prevFlags = SceneDb.PartLitAnim[p];
+                        byte nextFlags = (byte)(prevFlags | LitColour | (c.Times.Length > 1 ? LitKeyed : 0));
+                        Vector3 was = (prevFlags & LitColour) != 0 ? SceneDb.PartLitColour[p] : Rest3(p, Ctl.LightColor, Vector3.One);
                         Vector3 v = SampleVector(c, t);
-                        if ((SceneDb.PartLitAnim[p] & LitColour) == 0)
+                        Vector3 now = w >= 1f ? v : v * w + was * (1f - w);
+                        if (nextFlags == prevFlags && now == was) return false;
+                        SceneDb.PartLitAnim[p] = nextFlags;
+                        SceneDb.PartLitColour[p] = now;
+                        if (now != was || (nextFlags & LitKeyed) != (prevFlags & LitKeyed))
                         {
-                            SceneDb.PartLitAnim[p] |= LitColour;
-                            SceneDb.PartLitColour[p] = Rest3(p, Ctl.LightColor, Vector3.One);
+                            SceneDb.Parts.Mark(p, Dirty.Material);
+                            _litWrites++;
                         }
-                        SceneDb.PartLitColour[p] = v * w + SceneDb.PartLitColour[p] * (1f - w);
-                        SceneDb.Parts.Mark(p, Dirty.Material);
-                        _litWrites++;
-                        return;
+                        return true;
                     }
                     case Ctl.LightRadius:
                     {
-                        if (c.Times.Length > 1) SceneDb.PartLitAnim[p] |= LitKeyed;
+                        byte prevFlags = SceneDb.PartLitAnim[p];
+                        byte nextFlags = (byte)(prevFlags | LitRadius | (c.Times.Length > 1 ? LitKeyed : 0));
+                        float was = (prevFlags & LitRadius) != 0 ? SceneDb.PartLitRadius[p] : Rest1(p, Ctl.LightRadius, 1f);
                         float v = SampleFloat(c, t);
-                        if ((SceneDb.PartLitAnim[p] & LitRadius) == 0)
+                        float now = w >= 1f ? v : w * v + (1f - w) * was;
+                        if (nextFlags == prevFlags && now == was) return false;
+                        SceneDb.PartLitAnim[p] = nextFlags;
+                        SceneDb.PartLitRadius[p] = now;
+                        if (now != was || (nextFlags & LitKeyed) != (prevFlags & LitKeyed))
                         {
-                            SceneDb.PartLitAnim[p] |= LitRadius;
-                            SceneDb.PartLitRadius[p] = Rest1(p, Ctl.LightRadius, 1f);
+                            SceneDb.Parts.Mark(p, Dirty.Material);
+                            _litWrites++;
                         }
-                        SceneDb.PartLitRadius[p] = w * v + (1f - w) * SceneDb.PartLitRadius[p];
-                        SceneDb.Parts.Mark(p, Dirty.Material);
-                        _litWrites++;
-                        return;
+                        return true;
                     }
                     case Ctl.LightMultiplier:
                     {
-                        if (c.Times.Length > 1) SceneDb.PartLitAnim[p] |= LitKeyed;
+                        byte prevFlags = SceneDb.PartLitAnim[p];
+                        byte nextFlags = (byte)(prevFlags | LitMul | (c.Times.Length > 1 ? LitKeyed : 0));
+                        float was = (prevFlags & LitMul) != 0 ? SceneDb.PartLitMul[p] : Rest1(p, Ctl.LightMultiplier, 1f);
                         float v = SampleFloat(c, t);
-                        if ((SceneDb.PartLitAnim[p] & LitMul) == 0)
+                        float now = w >= 1f ? v : w * v + (1f - w) * was;
+                        if (nextFlags == prevFlags && now == was) return false;
+                        SceneDb.PartLitAnim[p] = nextFlags;
+                        SceneDb.PartLitMul[p] = now;
+                        if (now != was || (nextFlags & LitKeyed) != (prevFlags & LitKeyed))
                         {
-                            SceneDb.PartLitAnim[p] |= LitMul;
-                            SceneDb.PartLitMul[p] = Rest1(p, Ctl.LightMultiplier, 1f);
+                            SceneDb.Parts.Mark(p, Dirty.Material);
+                            _litWrites++;
                         }
-                        SceneDb.PartLitMul[p] = w * v + (1f - w) * SceneDb.PartLitMul[p];
-                        SceneDb.Parts.Mark(p, Dirty.Material);
-                        _litWrites++;
-                        return;
+                        return true;
                     }
                     // A light's other two tracks (shadowRadius 96, verticalDisplacement 100) have no DB
                     // consumer. Counted rather than handed to the emitter sink: a block there is keyed by
                     // PART, and spending the sink's 256 on lights nothing reads would refuse a real emitter.
                     default:
                         _litUncarried++;
-                        return;
+                        return false;
                 }
 
             case PartKind.Mesh:
@@ -373,25 +473,29 @@ public static unsafe partial class DbAnim
                     case CtlAlpha:
                     {
                         float v = SampleFloat(c, t), was = SceneDb.PartAlpha[p];
-                        SceneDb.PartAlpha[p] = w * v + (1f - w) * was;
-                        if (SceneDb.PartAlpha[p] != was) SceneDb.Parts.Mark(p, Dirty.Material);
-                        return;
+                        float now = w >= 1f ? v : w * v + (1f - w) * was;
+                        if (now == was) return false;
+                        SceneDb.PartAlpha[p] = now;
+                        SceneDb.Parts.Mark(p, Dirty.Material);
+                        return true;
                     }
                     case CtlSelfIllum:
                     {
                         Vector3 v = SampleVector(c, t), was = SceneDb.PartSelfIllum[p];
-                        SceneDb.PartSelfIllum[p] = v * w + was * (1f - w);
-                        if (SceneDb.PartSelfIllum[p] != was) SceneDb.Parts.Mark(p, Dirty.Material);
-                        return;
+                        Vector3 now = w >= 1f ? v : v * w + was * (1f - w);
+                        if (now == was) return false;
+                        SceneDb.PartSelfIllum[p] = now;
+                        SceneDb.Parts.Mark(p, Dirty.Material);
+                        return true;
                     }
                     default:
                         Channel(p, c, t, w);
-                        return;
+                        return false;
                 }
 
             default:
                 Channel(p, c, t, w);
-                return;
+                return false;
         }
     }
 
@@ -427,6 +531,7 @@ public static unsafe partial class DbAnim
     {
         int n = c.Times.Length;
         if (n == 0 || c.Values.Length == 0) return 0f;
+        if (n == 1) return c.Values[0];
         int st = Rows(c) * c.Columns;
         Key(c, t, out int idx, out float a);
         if (idx == 0) return c.Values[0];
@@ -443,9 +548,18 @@ public static unsafe partial class DbAnim
     {
         int n = c.Times.Length;
         if (n == 0 || c.Values.Length < 3) return default;
+        if (n == 1) return V3(c.Values, 0);
         int st = Rows(c) * c.Columns;
-        if (!c.Bezier && n >= 3 && AnimKnobs.Curves.V)
-            if (st == 3 && KeyCurveService.Position(c.Times, c.Values, n, t, out Vector3 curve)) return curve;
+        if (!c.Bezier && n >= 3 && st == 3 && AnimKnobs.Curves.V)
+        {
+            PrecomputedCurve? curve = PrecomputedCurve.For(c);
+            if (curve != null)
+            {
+                if (!(t > c.Times[0])) return curve.Points![0];
+                if (t > c.Times[n - 1]) return curve.Points![n - 1];
+                if (curve.EvalPosition(c.Times, t, out Vector3 cv)) return cv;
+            }
+        }
         Key(c, t, out int idx, out float a);
         if (idx == 0) return V3(c.Values, 0);
         if (idx >= n) return V3(c.Values, (n - 1) * st);
@@ -469,9 +583,18 @@ public static unsafe partial class DbAnim
     {
         int n = c.Times.Length;
         if (n == 0 || c.Values.Length < 4) return Quaternion.Identity;
+        if (n == 1) return Q4(c.Values, 0);
         int st = Rows(c) * c.Columns;
-        if (n >= 3 && AnimKnobs.Curves.V)
-            if (st == 4 && KeyCurveService.Turn(c.Times, c.Values, n, t, out Quaternion curve)) return curve;
+        if (!c.Bezier && n >= 3 && st == 4 && AnimKnobs.Curves.V)
+        {
+            PrecomputedCurve? curve = PrecomputedCurve.For(c);
+            if (curve != null)
+            {
+                if (!(t > c.Times[0])) return Q4(c.Values, 0);
+                if (t > c.Times[n - 1]) return MemoryMarshal.Cast<float, Quaternion>(c.Values.AsSpan(0, n * 4))[n - 1];
+                if (curve.EvalQuat(c.Times, t, out Quaternion cq)) return cq;
+            }
+        }
         Key(c, t, out int idx, out float a);
         if (idx == 0) return Q4(c.Values, 0);
         if (idx >= n) return Q4(c.Values, (n - 1) * st);

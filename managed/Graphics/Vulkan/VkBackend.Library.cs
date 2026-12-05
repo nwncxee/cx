@@ -16,21 +16,25 @@ namespace CX.Graphics.Rhi;
 /// </summary>
 internal sealed unsafe partial class VkBackend
 {
-    /// <summary>One optimised link to make: the shared pipeline it replaces, a copy of the desc, and the four libraries.</summary>
-    private sealed class LinkJob(PipeObj obj, PipelineDesc desc, bool dyn, VkPipeline[] libs, string what, int gen)
+    /// <summary>One worker compile job: either four libraries to link optimised or snapshotted whole-pipeline stages.</summary>
+    private sealed class LinkJob(PipeObj obj, PipelineDesc desc, bool dyn, VkPipeline[]? libs, VkShader[]? wholeStages,
+                                 VertexLayoutDesc wholeLayout, string what, int gen)
     {
         public readonly PipeObj Obj = obj;
-        /// <summary>The specialization generation the libraries were built at; a result from an older one is dropped.</summary>
+        /// <summary>The specialization generation the job was built at; a result from an older one is dropped.</summary>
         public readonly int Gen = gen;
         public readonly PipelineDesc Desc = desc;
         public readonly bool Dyn = dyn;
-        public readonly VkPipeline[] Libs = libs;
+        public readonly VkPipeline[]? Libs = libs;
+        public readonly VkShader[]? WholeStages = wholeStages;
+        public readonly VertexLayoutDesc WholeLayout = wholeLayout;
         public readonly string What = what;
         public VkPipeline Result;
+        public string? Error;
     }
 
     /// <summary>The libraries by part key, the keys each stage's libraries sit under, the libraries a destroyed stage
-    /// left until no link can still read them, and the worker's two queues.</summary>
+    /// left until no link can still read them, the worker's dedicated pipeline cache, and its two queues.</summary>
     private sealed class LibraryState
     {
         public readonly Dictionary<string, VkPipeline> Libs = new();
@@ -38,6 +42,10 @@ internal sealed unsafe partial class VkBackend
         public readonly List<VkPipeline> Grave = new();
         public readonly ConcurrentQueue<LinkJob> Jobs = new(), Done = new();
         public readonly AutoResetEvent Wake = new(false);
+        /// <summary>Dedicated pipeline cache written exclusively by <c>LinkWorker</c>, merged into <c>_pipeCache</c>
+        /// on the main thread when the worker is idle (<see cref="InFlight"/> == 0) and on dispose.</summary>
+        public VkPipelineCache WorkerCache;
+        public bool WorkerCacheDirty;
         /// <summary>Jobs queued and not yet swapped in, counted on the frame thread.</summary>
         public int InFlight;
         public Thread? Worker;
@@ -63,7 +71,7 @@ internal sealed unsafe partial class VkBackend
     {
         VkPipeline* libs = stackalloc VkPipeline[4];
         if (!LibrariesOf(d, dyn, what, libs)) return default;
-        return Build(d, dyn, Part.None, libs, 4, what);
+        return Build(d, dyn, Part.None, libs, 4, what, out _);
     }
 
     /// <summary>The four libraries <paramref name="d"/> links from, into <paramref name="libs"/>; false (logged) when one
@@ -84,7 +92,7 @@ internal sealed unsafe partial class VkBackend
     {
         LibraryState l = _lib;
         if (l.Libs.TryGetValue(key, out VkPipeline lib)) return lib;
-        lib = Build(d, dyn, part, null, 0, $"{what} ({part} library)");
+        lib = Build(d, dyn, part, null, 0, $"{what} ({part} library)", out _);
         if (lib.IsNull) return lib;
         l.Libs[key] = lib;
         foreach (ShaderId s in (ReadOnlySpan<ShaderId>)[a, b])
@@ -96,13 +104,30 @@ internal sealed unsafe partial class VkBackend
         return lib;
     }
 
+    /// <summary>Create and seed the worker's dedicated pipeline cache on the main thread before starting the worker.</summary>
+    private void EnsureWorkerCache()
+    {
+        LibraryState l = _lib;
+        if (l.WorkerCache.IsNotNull) return;
+        var ci = new VkPipelineCacheCreateInfo();
+        VkPipelineCache cache;
+        if (_vkd.vkCreatePipelineCache(&ci, null, &cache) != VkResult.Success) return;
+        if (_pipeCache.IsNotNull && l.InFlight == 0)
+        {
+            VkPipelineCache main = _pipeCache;
+            _vkd.vkMergePipelineCaches(cache, 1, &main);
+        }
+        l.WorkerCache = cache;
+    }
+
     /// <summary>Hand the worker <paramref name="obj"/>'s optimised link, starting the worker at the first.</summary>
     private void QueueOptimised(PipeObj obj, in PipelineDesc d, bool dyn, string what)
     {
         LibraryState l = _lib;
         VkPipeline* libs = stackalloc VkPipeline[4];
         if (!LibrariesOf(d, dyn, what, libs)) return;
-        l.Jobs.Enqueue(new LinkJob(obj, d, dyn, [libs[0], libs[1], libs[2], libs[3]], what, _specGen));
+        EnsureWorkerCache();
+        l.Jobs.Enqueue(new LinkJob(obj, d, dyn, [libs[0], libs[1], libs[2], libs[3]], null, default, what, _specGen));
         l.InFlight++;
         if (l.Worker == null)
         {
@@ -112,25 +137,57 @@ internal sealed unsafe partial class VkBackend
         l.Wake.Set();
     }
 
-    /// <summary>The worker: every queued job's optimised link, onto the done queue, until the backend goes.</summary>
+    /// <summary>Snapshot <paramref name="d"/>'s stages and vertex layout on the main thread and queue a whole-pipeline
+    /// compile on <c>LinkWorker</c>.</summary>
+    private bool QueueWhole(PipeObj obj, in PipelineDesc d, bool dyn, string what)
+    {
+        LibraryState l = _lib;
+        var list = new List<VkShader>(4);
+        if (!d.Ts.IsNull) list.Add(ShaderOf(d.Ts));
+        list.Add(ShaderOf(d.Ms.IsNull ? d.Vs : d.Ms));
+        if (!d.Gs.IsNull) list.Add(ShaderOf(d.Gs));
+        list.Add(ShaderOf(d.Fs));
+        VertexLayoutDesc layout = default;
+        if (!d.Layout.IsNull) _layouts.TryGet(d.Layout.Value, out layout);
+        EnsureWorkerCache();
+        l.Jobs.Enqueue(new LinkJob(obj, d, dyn, null, list.ToArray(), layout, what, _specGen));
+        l.InFlight++;
+        if (l.Worker == null)
+        {
+            l.Worker = new Thread(LinkWorker) { IsBackground = true, Name = "cx-pipelines" };
+            l.Worker.Start();
+        }
+        l.Wake.Set();
+        return true;
+    }
+
+    /// <summary>The worker: every queued job's optimised link or whole compile into its dedicated cache, until the backend goes.</summary>
     private void LinkWorker()
     {
         Affinity.ClearThis();   // created by the (possibly pinned) main thread; the links must not share its core
         LibraryState l = _lib;
         while (!l.Stop)
         {
+            VkPipelineCache cache = l.WorkerCache;
             while (!l.Stop && l.Jobs.TryDequeue(out LinkJob? job))
             {
-                fixed (VkPipeline* libs = job.Libs) job.Result = Build(job.Desc, job.Dyn, Part.Whole, libs, 4, job.What);
+                if (job.Libs != null)
+                {
+                    fixed (VkPipeline* libs = job.Libs)
+                        job.Result = Build(job.Desc, job.Dyn, Part.Whole, libs, job.Libs.Length, job.What, out job.Error, cache, onWorker: true);
+                }
+                else if (job.WholeStages != null)
+                {
+                    job.Result = Build(job.Desc, job.Dyn, Part.Whole, null, 0, job.What, out job.Error, cache, onWorker: true, job.WholeStages, in job.WholeLayout);
+                }
                 l.Done.Enqueue(job);
             }
             l.Wake.WaitOne();
         }
     }
 
-    /// <summary>Every optimised pipeline the worker finished takes over from its linked one, which goes once no submit
-    /// in flight can reach it; with no link left in flight, the libraries destroyed stages left go too. At the head of
-    /// every graphics submit.</summary>
+    /// <summary>Every optimised or whole pipeline the worker finished takes over, merging the worker's pipeline cache
+    /// back into the main cache once no worker job remains in flight. At the head of every graphics submit.</summary>
     internal void SwapOptimised()
     {
         if (!OnThread("SwapOptimised")) return;
@@ -138,16 +195,45 @@ internal sealed unsafe partial class VkBackend
         while (l.Done.TryDequeue(out LinkJob? job))
         {
             l.InFlight--;
-            if (job.Result.IsNull) continue;
             PipeObj o = job.Obj;
+            if (job.Result.IsNull)
+            {
+                if (o.Handle.IsNull)
+                {
+                    o.Failed = true;
+                    if (job.Error != null) Fault(job.Error);
+                }
+                else
+                {
+                    _log.Always($"VkBackend: REFUSED {job.Error ?? job.What} -- the linked pipeline stays");
+                }
+                continue;
+            }
             VkPipeline old = o.Handle, fresh = job.Result;
             // a link made before the view turned over carries the specialization of the pipeline Respecialize replaced
-            if (o.Dead || job.Gen != _specGen) { Later(() => _vkd.vkDestroyPipeline(fresh)); continue; }
+            if (o.Dead || job.Gen != _specGen || o.Optimised)
+            {
+                if (old.IsNull && !o.Optimised && o.Key != null)
+                {
+                    if (_shared.TryGetValue(o.Key, out PipeObj? cur) && ReferenceEquals(cur, o)) _shared.Remove(o.Key);
+                    o.Dead = true;
+                }
+                Later(() => _vkd.vkDestroyPipeline(fresh));
+                continue;
+            }
             o.Handle = fresh;
             o.Optimised = true;
+            if (l.WorkerCache.IsNotNull) l.WorkerCacheDirty = true;
             _pipeCacheDirty = true;
-            Name(VkObjectType.Pipeline, fresh.Handle, job.What + " (optimised)");
-            Later(() => _vkd.vkDestroyPipeline(old));
+            Name(VkObjectType.Pipeline, fresh.Handle, old.IsNotNull ? job.What + " (optimised)" : job.What);
+            if (old.IsNotNull) Later(() => _vkd.vkDestroyPipeline(old));
+        }
+        if (l.InFlight == 0 && l.WorkerCacheDirty && l.WorkerCache.IsNotNull && _pipeCache.IsNotNull)
+        {
+            l.WorkerCacheDirty = false;
+            VkPipelineCache wc = l.WorkerCache;
+            _vkd.vkMergePipelineCaches(_pipeCache, 1, &wc);
+            _pipeCacheDirty = true;
         }
         if (l.InFlight == 0 && l.Grave.Count > 0)
         {
@@ -169,7 +255,7 @@ internal sealed unsafe partial class VkBackend
             if (l.Libs.Remove(k, out VkPipeline lib)) l.Grave.Add(lib);
     }
 
-    /// <summary>Stop the worker and free every library, after the device is idle.</summary>
+    /// <summary>Stop the worker, merge its cache, and free its cache and every library, after the device is idle.</summary>
     private void DisposeLibraries()
     {
         LibraryState l = _lib;
@@ -178,6 +264,18 @@ internal sealed unsafe partial class VkBackend
         l.Worker?.Join();
         while (l.Done.TryDequeue(out LinkJob? job))
             if (job.Result.IsNotNull) _vkd.vkDestroyPipeline(job.Result);
+        if (l.WorkerCache.IsNotNull)
+        {
+            if (l.WorkerCacheDirty && _pipeCache.IsNotNull)
+            {
+                l.WorkerCacheDirty = false;
+                VkPipelineCache wc = l.WorkerCache;
+                _vkd.vkMergePipelineCaches(_pipeCache, 1, &wc);
+                _pipeCacheDirty = true;
+            }
+            _vkd.vkDestroyPipelineCache(l.WorkerCache);
+            l.WorkerCache = default;
+        }
         foreach (VkPipeline p in l.Libs.Values) _vkd.vkDestroyPipeline(p);
         foreach (VkPipeline p in l.Grave) _vkd.vkDestroyPipeline(p);
         l.Libs.Clear();

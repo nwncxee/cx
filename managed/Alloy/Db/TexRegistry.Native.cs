@@ -137,6 +137,8 @@ internal static unsafe partial class TexRegistry
         FreeDeps(i);
         _resref[i] = null;
         _cov[i] = TexCoverage.Unknown;
+        _holes[i] = 0;
+        _graded[i] = 0;
         _bumpyShiny[i] = false;
         _envMap[i] = false;
         _txiBlend[i] = 0;

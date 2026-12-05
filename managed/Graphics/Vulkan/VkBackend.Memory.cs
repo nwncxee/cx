@@ -63,6 +63,26 @@ internal sealed unsafe partial class VkBackend
         }
     }
 
+    /// <summary>What the device-local heaps use, their budget and their size, bytes, from heap budgets alone
+    /// without walking VMA allocation blocks. Cheap enough for periodic sampling; <see cref="DeviceLocalBytes"/>
+    /// adds Alloy's own per-block allocation total when the diagnostic line runs.</summary>
+    internal void DeviceLocalBudget(out long usage, out long budget, out long size)
+    {
+        usage = 0; budget = 0; size = 0;
+        VkPhysicalDeviceMemoryProperties* props;
+        Vma.vmaGetMemoryProperties(_vma, &props);
+        ref readonly VkPhysicalDeviceMemoryProperties mp = ref *props;
+        VmaBudget* b = stackalloc VmaBudget[(int)VK_MAX_MEMORY_HEAPS];
+        Vma.vmaGetHeapBudgets(_vma, b);
+        for (int i = 0; i < mp.memoryHeapCount; i++)
+        {
+            if (!DeviceLocal(mp, i)) continue;
+            usage += (long)b[i].usage;
+            budget += (long)b[i].budget;
+            size += (long)mp.memoryHeaps[i].size;
+        }
+    }
+
     /// <summary>The marker every cx.log line about <c>alloy.vramcap</c> opens with.</summary>
     internal const string CapPrefix = "[vram] cap ";
 

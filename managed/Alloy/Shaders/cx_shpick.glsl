@@ -5,6 +5,49 @@
 #ifndef CX_SHPICK
 #define CX_SHPICK
 
+/// Inserts one shadowing candidate into the four named sorted lanes, raising <paramref name="k5"/> when a weaker score
+/// sits past the top four.
+void CxShKeep(int slot, float ndlRaw, float rank, inout vec4 kf, inout ivec4 ks, inout vec4 kn, inout float k5)
+{
+    if (rank > kf.x)
+    {
+        k5 = max(k5, kf.w);
+        kf = vec4(rank, kf.xyz); ks = ivec4(slot, ks.xyz); kn = vec4(ndlRaw, kn.xyz);
+    }
+    else if (rank > kf.y)
+    {
+        k5 = max(k5, kf.w);
+        kf = vec4(kf.x, rank, kf.yz); ks = ivec4(ks.x, slot, ks.yz); kn = vec4(kn.x, ndlRaw, kn.yz);
+    }
+    else if (rank > kf.z)
+    {
+        k5 = max(k5, kf.w);
+        kf = vec4(kf.xy, rank, kf.z); ks = ivec4(ks.xy, slot, ks.z); kn = vec4(kn.xy, ndlRaw, kn.z);
+    }
+    else if (rank > kf.w)
+    {
+        k5 = max(k5, kf.w);
+        kf.w = rank; ks.w = slot; kn.w = ndlRaw;
+    }
+    else k5 = max(k5, rank);
+}
+
+/// Applies the per-pixel budget ceiling <paramref name="kN"/> and computes the dissolve edge and per-lane weights.
+uint CxShFinish(vec4 kf, float k5, int kN, uint cand, inout ivec4 ks, out vec4 kw, out float rDrop)
+{
+    if (kN < 4) ks.w = -1;
+    if (kN < 3) ks.z = -1;
+    if (kN < 2) ks.y = -1;
+    if (kN < 1) ks.x = -1;
+    // The budget's EDGE, and the per-lane dissolve toward it (cx_shrec's CxShFade). kN is uniform-derived, so
+    // this chain is coherent across the dispatch and costs no read of kf indexed by a runtime variable.
+    rDrop = uShBudget > 0.0 ? max(kN >= 4 ? k5 : kN == 3 ? kf.w : kN == 2 ? kf.z : kN == 1 ? kf.y : kf.x, 0.0) : 0.0;
+    kw = CxShFade(kf, rDrop);
+    // ...counted only while there IS a budget: with uShBudget 0 a light past the four lanes takes the walk's
+    // hardware tap, which is not a light the budget left unshadowed.
+    return uShBudget > 0.0 && cand > uint(kN) ? cand - uint(kN) : 0u;
+}
+
 /// The candidates, strongest CONTRIBUTION (CxLightRank) first, cut to the budget. <paramref name="ks"/> = the
 /// kept slots (-1 = none or past the budget), <paramref name="kn"/> their raw N.L, <paramref name="kw"/> each
 /// lane's CxShFade weight, <paramref name="rDrop"/> the budget's edge score (0 = nothing dropped) and the return
@@ -42,53 +85,29 @@ uint CxShRank(vec3 worldPos, vec3 N, float viewDepth, float baked,
         if (!CxPointLight(pr, cs.rgb, worldPos, N, c, L, att, f2, ndlRaw, ndl)) continue;
         if (ndl <= 0.0) continue;   // facing away: the walk pays for no cube fetch there either
         cand++;
-        float rank = CxLightRank(att, c, f2);
-        if (rank > kf.x)
-        {
-            k5 = max(k5, kf.w);
-            kf = vec4(rank, kf.xyz); ks = ivec4(slot, ks.xyz); kn = vec4(ndlRaw, kn.xyz);
-        }
-        else if (rank > kf.y)
-        {
-            k5 = max(k5, kf.w);
-            kf = vec4(kf.x, rank, kf.yz); ks = ivec4(ks.x, slot, ks.yz); kn = vec4(kn.x, ndlRaw, kn.yz);
-        }
-        else if (rank > kf.z)
-        {
-            k5 = max(k5, kf.w);
-            kf = vec4(kf.xy, rank, kf.z); ks = ivec4(ks.xy, slot, ks.z); kn = vec4(kn.xy, ndlRaw, kn.z);
-        }
-        else if (rank > kf.w)
-        {
-            k5 = max(k5, kf.w);
-            kf.w = rank; ks.w = slot; kn.w = ndlRaw;
-        }
-        else k5 = max(k5, rank);
+        CxShKeep(slot, ndlRaw, CxLightRank(att, c, f2), kf, ks, kn, k5);
     }
-    if (kN < 4) ks.w = -1;
-    if (kN < 3) ks.z = -1;
-    if (kN < 2) ks.y = -1;
-    if (kN < 1) ks.x = -1;
-    // The budget's EDGE, and the per-lane dissolve toward it (cx_shrec's CxShFade). kN is uniform-derived, so
-    // this chain is coherent across the dispatch and costs no read of kf indexed by a runtime variable.
-    rDrop = uShBudget > 0.0 ? max(kN >= 4 ? k5 : kN == 3 ? kf.w : kN == 2 ? kf.z : kN == 1 ? kf.y : kf.x, 0.0) : 0.0;
-    kw = CxShFade(kf, rDrop);
-    // ...counted only while there IS a budget: with uShBudget 0 a light past the four lanes takes the walk's
-    // hardware tap, which is not a light the budget left unshadowed.
-    return uShBudget > 0.0 && cand > uint(kN) ? cand - uint(kN) : 0u;
+    return CxShFinish(kf, k5, kN, cand, ks, kw, rDrop);
 }
 
-/// The kept lanes' visibilities through the cheap filter (CxLocalShadowFast), the blocker search for the
-/// strongest alone, with the budget's dissolve folded in. <paramref name="rot"/> is the disc's rotation in turns.
+/// The kept lanes' visibilities: lane 0 keeps full PCSS (blocker search up to 18u + 4-tap fast disc),
+/// lane 1 keeps the 4-tap soft PCF disc without blocker search, and weaker lanes 2..3 drop to a single
+/// hard PCF tap (soft = false). The budget's dissolve is folded in. <paramref name="rot"/> is the disc's rotation in turns.
 vec4 CxShTapRecord(ivec4 ks, vec4 kn, vec4 kw, float rDrop, vec3 worldPos, vec3 N, float onMover, float viewDepth,
                    float rot)
 {
     // a lane the dissolve has already taken to nothing is not filtered at all
+    bool search0 = false;
+    if (ks.x >= 0 && kw.x > 0.0)
+    {
+        vec3 d0 = worldPos - uLocalLight[ks.x].xyz;
+        search0 = dot(d0, d0) <= 144.0;   // 12u^2: beyond ~12u contact hardening is invisible; skip blocker search
+    }
     vec4 vis;
-    vis.x = ks.x < 0 || kw.x <= 0.0 ? 1.0 : CxLocalShadowFast(ks.x, worldPos, N, kn.x, onMover, viewDepth, rot, true);
-    vis.y = ks.y < 0 || kw.y <= 0.0 ? 1.0 : CxLocalShadowFast(ks.y, worldPos, N, kn.y, onMover, viewDepth, rot, false);
-    vis.z = ks.z < 0 || kw.z <= 0.0 ? 1.0 : CxLocalShadowFast(ks.z, worldPos, N, kn.z, onMover, viewDepth, rot, false);
-    vis.w = ks.w < 0 || kw.w <= 0.0 ? 1.0 : CxLocalShadowFast(ks.w, worldPos, N, kn.w, onMover, viewDepth, rot, false);
+    vis.x = ks.x < 0 || kw.x <= 0.0 ? 1.0 : CxLocalShadowFast(ks.x, worldPos, N, kn.x, onMover, viewDepth, rot, search0, CX_LOCAL_FAST_TAPS);
+    vis.y = ks.y < 0 || kw.y <= 0.0 ? 1.0 : CxLocalShadowFast(ks.y, worldPos, N, kn.y, onMover, viewDepth, rot, false, 2);
+    vis.z = ks.z < 0 || kw.z <= 0.0 ? 1.0 : CxLocalShadowQ(ks.z, worldPos, N, kn.z, onMover, viewDepth, false);
+    vis.w = ks.w < 0 || kw.w <= 0.0 ? 1.0 : CxLocalShadowQ(ks.w, worldPos, N, kn.w, onMover, viewDepth, false);
     // the dissolve, folded into the record itself: skipped outright when nothing was dropped, so a frame with no
     // budget carries exactly the visibilities the filter returned
     return rDrop > 0.0 ? mix(vec4(1.0), vis, kw) : vis;

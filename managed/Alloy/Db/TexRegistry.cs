@@ -89,6 +89,9 @@ internal static unsafe partial class TexRegistry
     /// pixels on the worker, once, and kept across a context loss: it is a property of the content, not of
     /// the name it was uploaded under.</summary>
     private static readonly TexCoverage[] _cov = new TexCoverage[MaxSlots];
+    /// <summary>Quantized alpha hole (<c>a &lt;= 51</c>) and graded (<c>51 &lt; a &lt; 245</c>) fractions in
+    /// <c>[0, 255]</c>, kept alongside <see cref="_cov"/> across context loss.</summary>
+    private static readonly byte[] _holes = new byte[MaxSlots], _graded = new byte[MaxSlots];
     /// <summary>The layers a PLT uses (<see cref="PltImage.LayerMask"/>), 0 until it is decoded.</summary>
     private static readonly ushort[] _pltLayers = new ushort[MaxSlots];
     /// <summary>Each slot's mean colour as decoded (its own encoding), and whether one was taken: the sky
@@ -334,7 +337,7 @@ internal static unsafe partial class TexRegistry
     {
         _src.Loc[i] = default; _src.LooseStamp[i] = 0;
         _kind[i] = _requestedKind[i];
-        _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _pltLayers[i] = 0;
+        _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _holes[i] = 0; _graded[i] = 0; _pltLayers[i] = 0;
         _bumpyShiny[i] = false; _envMap[i] = false; _txiBlend[i] = 0; _txiDecal[i] = false;
         _cycle[i] = null; _artState.Slots[i] = null; _samplerWish[i] = false;
         if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = false;
@@ -630,6 +633,23 @@ internal static unsafe partial class TexRegistry
     /// told again at arrival, when the landing marks every dependent part. Lock-free, like the other draw reads.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static TexCoverage Coverage(TexId id) => Valid(id) ? _cov[id.Index] : TexCoverage.Unknown;
+
+    /// <summary>Decoded alpha hole (<c>a &lt;= 51</c>) and graded (<c>51 &lt; a &lt; 245</c>) fractions in
+    /// <c>[0, 1]</c> alongside <see cref="Coverage"/>. Returns <c>false</c> while <see cref="TexCoverage.Unknown"/>
+    /// or invalid.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool MaskStats(TexId id, out float holes, out float graded)
+    {
+        if (!Valid(id) || _cov[id.Index] == TexCoverage.Unknown)
+        {
+            holes = 0f; graded = 0f;
+            return false;
+        }
+        int i = id.Index;
+        holes = _holes[i] * (1f / 255f);
+        graded = _graded[i] * (1f / 255f);
+        return true;
+    }
     /// <summary>Did this texture's <c>.txi</c> name a <c>bumpyshinytexture</c>? False until the decode has run,
     /// re-asked at arrival through the same dependent edge as <see cref="Coverage"/>. This is the engine's own
     /// water term: <c>Scene::AddPartsTreeToDrawBuckets</c> @0x460880 tests <c>Material::HasBumpyShinyMap</c>

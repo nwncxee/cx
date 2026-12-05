@@ -128,9 +128,15 @@ internal static unsafe class ContentTable
         /// <summary>The materials whose first filled object row has been logged, by lane and by palette map.</summary>
         public readonly HashSet<string> Said = new(StringComparer.Ordinal), SaidPal = new(StringComparer.Ordinal);
         public int Used, Cap = MaxRows, Sized, DirtyLo = int.MaxValue, DirtyHi = -1;
-        public long Uploads, HandleWrites, Spilled, ContentFills, FreeSerial;
+        public long Uploads, HandleWrites, Spilled, ContentFills, FreeSerial, UploadWalks;
         /// <summary>Bumped by every row edit, so a copy of the rows knows when it is stale without comparing them.</summary>
         public long Version;
+        /// <summary>Bumped by invalidations that do not bump <see cref="Version"/> (<see cref="TouchObject"/>, <see cref="ContextLost"/>).</summary>
+        public long DirtyEpoch;
+        /// <summary>Cached inputs from the last <see cref="UploadLocked"/> pass, backing the O(1) dirty gate.</summary>
+        public long StampVersion = -1, StampDirtyEpoch = -1, StampContentEpochs = -1;
+        public int StampTexSerial = -1, StampContentSettled = -1, StampUsed = -1;
+        public ulong StampNullH;
         /// <summary>Uploads whose dirty span reached past the buffer, and so were HELD rather than dropped.</summary>
         public long Short;
         public ExtenderLog? Log;
@@ -309,7 +315,7 @@ internal static unsafe class ContentTable
             s.Owner[r] = recipe;
             s.Obj[r] = obj;
             s.Filled[r] = -1;
-            s.Used++;
+            Volatile.Write(ref s.Used, s.Used + 1);
             s.Rows[r] = default;
             if (obj != 0)
             {
@@ -375,6 +381,7 @@ internal static unsafe class ContentTable
             TableState s = _st;
             for (int r = s.ObjHead.TryGetValue(obj, out int h) ? h : -1; r >= 0; r = s.ObjNext[r])
                 s.Filled[r] = -1;
+            Interlocked.Increment(ref s.DirtyEpoch);
         }
     }
 
@@ -390,7 +397,7 @@ internal static unsafe class ContentTable
         }
         s.Owner[row] = -1;
         s.Obj[row] = 0;
-        s.Used--;
+        Volatile.Write(ref s.Used, s.Used - 1);
         int w = row >> 6;
         s.LiveBits[w] &= ~(1ul << (row & 63));
         if (w < s.FirstFreeWord) s.FirstFreeWord = w;
@@ -478,9 +485,17 @@ internal static unsafe class ContentTable
 
     private static void Touch(int row)
     {
-        _st.Version++;
+        Volatile.Write(ref _st.Version, _st.Version + 1);
         if (row < _st.DirtyLo) _st.DirtyLo = row;
         if (row > _st.DirtyHi) _st.DirtyHi = row;
+    }
+
+    private static long ContentEpochsHash(int count)
+    {
+        long hash = count;
+        for (int i = 0; i < count; i++)
+            hash = hash * 31 + ContentPrograms.Epoch((int)ShaderFeature.Content0 + i);
+        return hash;
     }
 
     /// <summary>Re-read every row's palette handles off its recipe, fill every row whose layout moved, push what changed
@@ -489,14 +504,43 @@ internal static unsafe class ContentTable
     /// on EVERY frame -- an unbound binding is an undefined read.</summary>
     internal static void Upload()
     {
+        TableState s = Volatile.Read(ref _st);
+        long version = Volatile.Read(ref s.Version);
+        long dirtyEpoch = Volatile.Read(ref s.DirtyEpoch);
+        int used = Volatile.Read(ref s.Used);
+        if (used == 0)
+        {
+            if (Volatile.Read(ref s.StampUsed) == 0
+                && version == Volatile.Read(ref s.StampVersion)
+                && dirtyEpoch == Volatile.Read(ref s.StampDirtyEpoch))
+                return;
+            lock (_lock) UploadLocked();
+            return;
+        }
+        int texSerial = Volatile.Read(ref TexRegistry.TableSerial);
+        int settled = ContentPrograms.SettledSerial;
+        long contentHash = ContentEpochsHash(ContentPrograms.Count);
+        ulong nullH = AlloyRenderer.HandleFor(OwnedTextures.NullTid());
+        if (Volatile.Read(ref s.StampUsed) == used
+            && version == Volatile.Read(ref s.StampVersion)
+            && dirtyEpoch == Volatile.Read(ref s.StampDirtyEpoch)
+            && texSerial == s.StampTexSerial
+            && settled == s.StampContentSettled
+            && contentHash == s.StampContentEpochs
+            && nullH == s.StampNullH)
+            return;
         lock (_lock) UploadLocked();
     }
 
     private static void UploadLocked()
     {
         TableState s = _st;
+        s.UploadWalks++;
         if (s.Used > 0)
         {
+            int texSerial = Volatile.Read(ref TexRegistry.TableSerial);
+            int settled = ContentPrograms.SettledSerial;
+            long contentHash = ContentEpochsHash(ContentPrograms.Count);
             // a null handle is a GPU fault on AMD's driver, so every empty slot takes a stand-in's instead
             ulong nullH = AlloyRenderer.HandleFor(OwnedTextures.NullTid());
             for (int w = 0; w < s.LiveBits.Length; w++)
@@ -520,8 +564,15 @@ internal static unsafe class ContentTable
                                         + $"{s.Rows[r].Pal[0]:x} {s.Rows[r].Pal[1]:x} {s.Rows[r].Pal[2]:x} {s.Rows[r].Pal[3]:x} (null stand-in {nullH:x})");
                     }
                 }
+            s.StampTexSerial = texSerial;
+            s.StampContentSettled = settled;
+            s.StampContentEpochs = contentHash;
+            s.StampNullH = nullH;
         }
         s.DirtyLo = int.MaxValue; s.DirtyHi = -1;   // the Vulkan frame takes the rows through Snapshot
+        Volatile.Write(ref s.StampDirtyEpoch, Volatile.Read(ref s.DirtyEpoch));
+        Volatile.Write(ref s.StampVersion, s.Version);
+        Volatile.Write(ref s.StampUsed, s.Used);
     }
 
     /// <summary>Fill every row whose layout or object values moved, for a reader with no world frame to do it: the GUI,
@@ -601,6 +652,7 @@ internal static unsafe class ContentTable
     {
         _st.Sized = 0;
         _st.DirtyLo = 0; _st.DirtyHi = Math.Max(0, _st.Rows.Length - 1);
+        Interlocked.Increment(ref _st.DirtyEpoch);
     }
 
     /// <summary>Row <paramref name="row"/> as it stands, for the self-check and the live verifier.</summary>
@@ -667,6 +719,7 @@ internal static unsafe class ContentTable
         Free(row, int.MaxValue);
         PoolSelfCheck(check);
         TableScaleSelfCheck(check);
+        DirtyGateSelfCheck(check);
         log.Info(check.Ok ? $"ContentTable.SelfCheck: passed ({InitialRows}..{MaxRows} rows of {RowBytes} bytes at binding {Binding})"
                           : "ContentTable.SelfCheck: FAILED");
         return check.Ok;
@@ -790,6 +843,63 @@ internal static unsafe class ContentTable
                              "a row past the pool's limit is not counted and off");
             }
             finally { _st.Dispose(); _st = live; }
+        }
+    }
+
+    /// <summary>Verifies <see cref="Upload"/> skips locking and walking when no table, texture, context, or program input moved.</summary>
+    private static void DirtyGateSelfCheck(Checker check)
+    {
+        lock (_lock)
+        {
+            TableState live = _st;
+            int texSerial0 = Volatile.Read(ref TexRegistry.TableSerial);
+            _st = new TableState();
+            try
+            {
+                TableState s = _st;
+                Upload();
+                check.Expect(s.UploadWalks == 1 && s.DirtyLo == int.MaxValue && s.DirtyHi == -1,
+                             $"initial empty Upload walked {s.UploadWalks} times");
+                Upload();
+                check.Expect(s.UploadWalks == 1, $"clean empty Upload did not short-circuit ({s.UploadWalks})");
+
+                int r = ObjectRow(int.MaxValue, 11u);
+                Upload();
+                check.Expect(r >= 0 && s.UploadWalks == 2, $"Upload did not run after allocating row ({s.UploadWalks})");
+                Upload();
+                check.Expect(s.UploadWalks == 2, $"clean populated Upload did not short-circuit ({s.UploadWalks})");
+
+                TouchObject(11u);
+                Upload();
+                check.Expect(s.UploadWalks == 3, $"TouchObject did not invalidate Upload gate ({s.UploadWalks})");
+                Upload();
+                check.Expect(s.UploadWalks == 3, $"clean Upload after TouchObject did not short-circuit ({s.UploadWalks})");
+
+                ContextLost();
+                Upload();
+                check.Expect(s.UploadWalks == 4 && s.DirtyLo == int.MaxValue && s.DirtyHi == -1,
+                             $"ContextLost did not invalidate Upload gate ({s.UploadWalks})");
+                Upload();
+                check.Expect(s.UploadWalks == 4, $"clean Upload after ContextLost did not short-circuit ({s.UploadWalks})");
+
+                Interlocked.Increment(ref TexRegistry.TableSerial);
+                Upload();
+                check.Expect(s.UploadWalks == 5, $"TexRegistry.TableSerial bump did not invalidate Upload gate ({s.UploadWalks})");
+                Upload();
+                check.Expect(s.UploadWalks == 5, $"clean Upload after TexRegistry change did not short-circuit ({s.UploadWalks})");
+
+                Free(r, int.MaxValue);
+                Upload();
+                check.Expect(s.UploadWalks == 6 && Used == 0, $"Free did not run Upload clear pass ({s.UploadWalks})");
+                Upload();
+                check.Expect(s.UploadWalks == 6, $"clean empty Upload after Free did not short-circuit ({s.UploadWalks})");
+            }
+            finally
+            {
+                Volatile.Write(ref TexRegistry.TableSerial, texSerial0);
+                _st.Dispose();
+                _st = live;
+            }
         }
     }
 }

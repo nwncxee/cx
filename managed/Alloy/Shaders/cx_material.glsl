@@ -206,6 +206,44 @@ vec3 CxLoopSpec(float lobe, vec3 N, vec3 V, vec3 L, float spread)
     return s;
 }
 
+/// Precomputed-H clear-coat lobe sharing NoH, VoH and `fv = CxFresnel(VoH)`.
+float CxCoatLobeH(float NoH, float VoH, float fv, float a, float spread)
+{
+    float ap = min(a + spread, 1.0);
+    float a2 = a * a, den = 1.0 - NoH * NoH * (1.0 - ap * ap);
+    float lobe = a2 / max(den * den, 1e-8) * (0.25 / max(VoH * VoH, 1e-4)) * mix(CX_DIELECTRIC_F0, 1.0, fv);
+    return lobe / (1.0 + lobe / CX_COAT_LOBE_MAX);
+}
+
+/// Precomputed-H sheen lobe sharing NoH, NoL and NoV.
+float CxSheenLobeH(float NoH, float NoL, float NoV, float a)
+{
+    float inv = 1.0 / a;
+    float d = (2.0 + inv) * pow(max(1.0 - NoH * NoH, 1e-4), 0.5 * inv) * 0.5;
+    return d / (4.0 * max(NoL + NoV - NoL * NoV, 1e-4));
+}
+
+/// Precomputed-H variant of <see cref="CxLoopSpecBase"/> sharing `fv = CxFresnel(VoH)` across lobes.
+vec3 CxLoopSpecBaseH(float lobe, float NoH, float NoL, float NoV, float fv)
+{
+    vec3 s = lobe * cxSpecScale;
+    if (uMaterial.x > 0.5)
+    {
+        float fc = cxModern > 0.5 ? fv * cxFresnel : 0.0;
+        s *= mix(cxF0, vec3(1.0), fc) / max(mix(cxSpec, 1.0, fc), 1e-4);
+    }
+    if (cxSheenRough > 0.0) s += cxSheen * CxSheenLobeH(NoH, NoL, NoV, cxSheenRough);
+    return s;
+}
+
+/// Precomputed-H variant of <see cref="CxLoopSpec"/> avoiding duplicate `normalize(V + L)` and `CxFresnel`.
+vec3 CxLoopSpecH(float lobe, float NoH, float NoL, float NoV, float VoH, float fv, float spread)
+{
+    vec3 s = CxLoopSpecBaseH(lobe, NoH, NoL, NoV, fv);
+    if (cxCoat > 0.0) s += vec3(cxCoat * CxCoatLobeH(NoH, VoH, fv, cxCoatRough, spread));
+    return s;
+}
+
 /// The punctual form, for the terms that are not point lights: the sun and the lightmap's dominant
 /// direction. Declared past the body it forwards to, as GLSL requires.
 vec3 CxLoopSpec(float lobe, vec3 N, vec3 V, vec3 L) { return CxLoopSpec(lobe, N, V, L, 0.0); }

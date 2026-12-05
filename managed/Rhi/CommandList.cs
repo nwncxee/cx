@@ -109,17 +109,17 @@ internal static class CommandArenaNative
 
     [DllImport("cxrs")] internal static extern IntPtr cxrs_cmd_arena_new(nuint initialBytes);
     [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_free(IntPtr a);
-    [DllImport("cxrs")] internal static extern byte cxrs_cmd_arena_reserve(IntPtr a, nuint bytes, out ReservePlan plan);
-    [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_take_pending(IntPtr a, out PendingSpan span);
-    [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_reset(IntPtr a);
-    [DllImport("cxrs")] internal static extern void cxrs_cmd_arena_set_faulted(IntPtr a, byte v);
-    [DllImport("cxrs")] internal static extern int cxrs_cmd_arena_len(IntPtr a);
-    [DllImport("cxrs")] internal static extern int cxrs_cmd_arena_cap(IntPtr a);
-    [DllImport("cxrs")] internal static extern int cxrs_cmd_arena_growths(IntPtr a);
-    [DllImport("cxrs")] internal static extern byte cxrs_cmd_arena_faulted(IntPtr a);
-    [DllImport("cxrs")] internal static extern byte cxrs_cmd_check_push_constants(int offset, int len, int maxBytes);
-    [DllImport("cxrs")] internal static extern byte cxrs_cmd_check_multi_draw(int n0, int n1, int n2);
-    [DllImport("cxrs")] internal static extern long cxrs_cmd_reader_step(nuint at, nuint bytes, nuint total);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_cmd_arena_reserve(IntPtr a, nuint bytes, out ReservePlan plan);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_cmd_arena_take_pending(IntPtr a, out PendingSpan span);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_cmd_arena_reset(IntPtr a);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern void cxrs_cmd_arena_set_faulted(IntPtr a, byte v);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_cmd_arena_len(IntPtr a);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_cmd_arena_cap(IntPtr a);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_cmd_arena_growths(IntPtr a);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_cmd_arena_faulted(IntPtr a);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_cmd_check_push_constants(int offset, int len, int maxBytes);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern byte cxrs_cmd_check_multi_draw(int n0, int n1, int n2);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern long cxrs_cmd_reader_step(nuint at, nuint bytes, nuint total);
 }
 
 /// <summary>One pass's recorded commands: an 8-byte opcode word and a fixed record per command, spans copied in
@@ -127,8 +127,11 @@ internal static class CommandArenaNative
 /// nothing once the arena reaches the pass's high water; a growth logs.</summary>
 public sealed class CommandList : IDisposable
 {
+    internal const int MaxAlignedBytes = int.MaxValue - 7;
     private IntPtr _arena;
     private byte[] _buf;
+    private int _at;
+    private int _synced;
     private readonly string _name;
     private readonly byte[] _nameZ;
     private readonly ExtenderLog? _log;
@@ -160,7 +163,7 @@ public sealed class CommandList : IDisposable
     public ReadOnlySpan<byte> NameUtf8 => _nameZ;
 
     /// <summary>Bytes recorded since the last <see cref="Reset"/>.</summary>
-    public int Length => CommandArenaNative.cxrs_cmd_arena_len(_arena);
+    public int Length => _at;
 
     public CommandList(string name, int bytes = 4096, ExtenderLog? log = null)
     {
@@ -203,6 +206,8 @@ public sealed class CommandList : IDisposable
     public void Reset()
     {
         CommandArenaNative.cxrs_cmd_arena_reset(_arena);
+        _at = 0;
+        _synced = 0;
         int n = _whenDone.Count;
         for (int i = 0; i < n; i++) _whenDone[i].Fn(_whenDone[i].Arg, false);
         _whenDone.RemoveRange(0, n);
@@ -224,6 +229,7 @@ public sealed class CommandList : IDisposable
     /// <summary>The commands recorded since the last call, for a device to execute. Each command is handed out once.</summary>
     public CommandReader TakePending()
     {
+        SyncArena();
         CommandArenaNative.cxrs_cmd_arena_take_pending(_arena, out var span);
         return new CommandReader(_buf.AsSpan(span.Start, span.Len));
     }
@@ -397,8 +403,33 @@ public sealed class CommandList : IDisposable
         MemoryMarshal.AsBytes(v).CopyTo(Reserve(v.Length * Unsafe.SizeOf<T>()));
     }
 
+    private void SyncArena()
+    {
+        int pending = _at - _synced;
+        if (pending <= 0) return;
+        if (CommandArenaNative.cxrs_cmd_arena_reserve(_arena, (nuint)pending, out _) == 0)
+            throw new InvalidOperationException($"CommandList {_name}: arena overflow reserving {pending} bytes");
+        _synced = _at;
+    }
+
     private Span<byte> Reserve(int bytes)
     {
+        if ((uint)bytes <= MaxAlignedBytes)
+        {
+            int aligned = (bytes + 7) & ~7;
+            if (Bounds.Inside(_at, aligned, _buf.Length))
+            {
+                int off = _at;
+                _at = off + aligned;
+                return _buf.AsSpan(off, bytes);
+            }
+        }
+        return ReserveSlow(bytes);
+    }
+
+    private Span<byte> ReserveSlow(int bytes)
+    {
+        SyncArena();
         if (bytes < 0 || CommandArenaNative.cxrs_cmd_arena_reserve(_arena, (nuint)bytes, out var plan) == 0)
             throw new InvalidOperationException($"CommandList {_name}: arena overflow reserving {bytes} bytes");
         if (plan.Grew != 0)
@@ -406,6 +437,8 @@ public sealed class CommandList : IDisposable
             Array.Resize(ref _buf, plan.NewCap);
             _log?.Always($"CommandList {_name}: arena grew to {plan.NewCap} bytes -- one allocation, size the list for its high water");
         }
+        _at = plan.NewLen;
+        _synced = plan.NewLen;
         return _buf.AsSpan(plan.WriteOff, bytes);
     }
 
@@ -452,8 +485,11 @@ public ref struct CommandReader
 
     private void Skip(int bytes)
     {
-        long next = CommandArenaNative.cxrs_cmd_reader_step((nuint)_at, (nuint)bytes, (nuint)_b.Length);
-        if (next < 0) throw new InvalidOperationException($"CommandReader: truncated command stream at {_at} (+{bytes} of {_b.Length})");
-        _at = (int)next;
+        if ((uint)bytes > CommandList.MaxAlignedBytes)
+            throw new InvalidOperationException($"CommandReader: truncated command stream at {_at} (+{bytes} of {_b.Length})");
+        int aligned = (bytes + 7) & ~7;
+        if (!Bounds.Inside(_at, aligned, _b.Length))
+            throw new InvalidOperationException($"CommandReader: truncated command stream at {_at} (+{bytes} of {_b.Length})");
+        _at += aligned;
     }
 }

@@ -122,7 +122,11 @@ public sealed unsafe partial class AlloyRenderer
             if (CasterPass.FlipCollect) CasterGen++;
             return;
         }
-        if (CasterPass.FlipCollect || !CasterPass.InList(i)) CasterGen++;
+        if (CasterPass.FlipCollect || !CasterPass.InList(i))
+        {
+            CasterPass.NoteSlotAdmit(i);
+            CasterGen++;
+        }
         else AppendCasterTouched(i);
     }
     /// <summary>Turns a slot's cast permission on or off. The generation bump is deferred to the fold, one per
@@ -134,7 +138,11 @@ public sealed unsafe partial class AlloyRenderer
         if (_castOk[i] == ok) return;
         _castOk[i] = ok;
         NoteCasterTouched(i);
-        if (CasterPass.FlipCollect || (ok && !CasterPass.InList(i))) c.CastChanged = true;
+        if (CasterPass.FlipCollect || (ok && !CasterPass.InList(i)))
+        {
+            if (ok) CasterPass.NoteSlotAdmit(i);
+            c.CastChanged = true;
+        }
     }
     internal static bool CastOk(int slot) => _castOk[slot];
 

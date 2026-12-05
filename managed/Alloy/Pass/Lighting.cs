@@ -80,9 +80,8 @@ internal static class Lighting
         // tile's list is one, and its depth bound is the surface's own.</para>
         DeferredTiles = G.Toggle("deferredtiles", "deferredtiles", true, Tier.ChatOnly);
         // On a device whose subgroups offer ballot, 1 has a wave read each light index once and broadcast it, and reduce the
-        // tile's depth slab before one atomic. Chat-only, an A/B. OFF by default: it was the slower walk both on the docks
-        // save (1.00 ms against 0.81) and in a crowded multiplayer area (1.80 against 1.49).
-        DeferredWave = G.Toggle("deferredwave", "deferredwave", false, Tier.ChatOnly);
+        // tile's depth slab before one atomic. Chat-only; VkDefPick falls back automatically when wave ops are absent.
+        DeferredWave = G.Toggle("deferredwave", "deferredwave", true, Tier.ChatOnly);
         // CX-188: the light record's A/B -- off, every blended lit fragment walks the lights again, even one lying on
         // a surface the deferred pass already lit (a floor decal). Chat-only, a bench question like the one above.
         LightRec = G.Toggle("lightrec", "lightrec", true, Tier.ChatOnly);
@@ -132,9 +131,9 @@ internal static class Lighting
                           help: "Widens a highlight that is narrower than a pixel, so glossy and normal-mapped surfaces do not sparkle "
                               + "or crawl in motion. Needs Modern materials.");
         G.Section("");
-        BinReach = G.Slider("binreach", "Light reach", 0.1f, 4f, 0.05f, 0.8f, tier: Tier.ChatOnly,
+        BinReach = G.Slider("binreach", "Light reach", 0.1f, 4f, 0.05f, 0.65f, tier: Tier.ChatOnly,
                             help: "Fraction of each light's authored radius that lights the scene. 1 is the stock radius; lower is cheaper.")
-                    .Ladder(Quality.Lighting, 0.5f, 0.65f, 0.8f, 1f);
+                    .Ladder(Quality.Lighting, 0.5f, 0.6f, 0.65f, 1f);
         BinCap = G.Slider("bincap", "Lights per cluster", 0, AlloyLights.SortCap, 1, 0, tier: Tier.ChatOnly,
                           help: "0 keeps every light and lets the faint-light cutoff thin them per pixel. A cap keeps the N strongest per screen cluster: cheaper, but it draws the cluster grid where more lights overlap.")
                   .Ladder(Quality.Lighting, 16, 24, 0, 0);

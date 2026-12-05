@@ -89,15 +89,30 @@ internal static partial class AirScene
         AirLayer layer = g.Layer;
         Vector2 frontV = f.Live ? f.Dir * (RacePerSpeed * f.Strength) : Vector2.Zero;
         float follow = 1f - MathF.Exp(-dt / (f.Live ? RaceTau : FollowTau)), fade = MathF.Exp(-dt / KickTau);
+        AirWindWave ww = s.Wave;
+        float waveAmp = ww.Amp;
+        bool waveOn = waveAmp > 0f;
+        Vector2 waveStep = ww.Dir * WaveFreq, waveDir = ww.Dir;
+        float wavePhase = ww.Phase;
+        Vector2 baseSand = s.Drift * 1.45f + s.Dir * 0.35f + frontV;
+        Vector2 baseFrost = s.Drift * 1.15f + frontV;
+        Vector2 lat = new(-s.Dir.Y, s.Dir.X);
+        Vector2 baseEmber0 = s.Drift * 0.90f + frontV;
+        Vector2 baseEmber1 = s.Drift * 0.85f + frontV;
+        Vector2 baseSpore0 = s.Drift * 0.55f + frontV * 0.65f;
+        Vector2 baseSpore1 = s.Drift * 0.25f + frontV * 0.35f;
+        Vector2 baseSpray = s.Drift * 1.35f + s.Dir * 0.45f + frontV;
+        float frostClock = g.Clock * 1.8f, ember0Clock = g.Clock * 2.2f, ember1Clock = g.Clock * 1.3f, sporeClock = g.Clock * 1.4f;
+        const float InvTau = 1f / MathF.Tau, Span = 2f * AmbientHalf;
         GroundMist.Corner(out _, out _, out Vector2 feet);
+        float minX = feet.X - AmbientHalf, minY = feet.Y - AmbientHalf;
 
         for (int i = 0; i < MaxAmbient; i++)
         {
             Vector3 p = g.Pos[i];
             int c = Column(s, p.X, p.Y);
             float floor = c >= 0 ? s.Floor[c] : 0f;
-            float seed = g.Phase[i].X / MathF.Tau;
-            float surge = WaveSurgeAt(new Vector2(p.X, p.Y));
+            float seed = g.Phase[i].X * InvTau;
             byte variant = g.Variant[i];
 
             Vector3 air;
@@ -106,30 +121,35 @@ internal static partial class AirScene
                 case AirLayer.Sand:
                 {
                     float homeZ = c >= 0 ? (floor + g.HomeUp[i] - p.Z) * 0.45f : 0f;
-                    Vector2 xy = s.Drift * 1.45f + s.Dir * 0.35f + frontV + s.Wave.Dir * (surge * 1.1f);
+                    float surge = waveOn ? WaveSurgeAt(waveAmp, waveStep, wavePhase, p.X, p.Y) : 0f;
+                    Vector2 xy = waveOn ? baseSand + waveDir * (surge * 1.1f) : baseSand;
                     air = new Vector3(xy, homeZ + surge * 0.08f);
                     break;
                 }
                 case AirLayer.Frost:
                 {
                     float fall = -(0.28f + 0.27f * seed);
-                    float flutter = MathF.Sin(g.Clock * 1.8f + g.Phase[i].Y) * 0.18f;
-                    Vector2 lat = new(-s.Dir.Y, s.Dir.X);
-                    air = new Vector3(s.Drift * 1.15f + frontV + lat * flutter + s.Wave.Dir * (surge * 0.7f), fall);
+                    float flutter = MathF.Sin(frostClock + g.Phase[i].Y) * 0.18f;
+                    Vector2 xy = baseFrost + lat * flutter;
+                    if (waveOn)
+                    {
+                        float surge = WaveSurgeAt(waveAmp, waveStep, wavePhase, p.X, p.Y);
+                        xy += waveDir * (surge * 0.7f);
+                    }
+                    air = new Vector3(xy, fall);
                     break;
                 }
                 case AirLayer.Embers:
                 {
                     if (variant == 0)
                     {
-                        float helix = g.Clock * 2.2f + g.Phase[i].Y;
-                        Vector2 swirl = new Vector2(MathF.Cos(helix), MathF.Sin(helix)) * 0.24f;
-                        air = new Vector3(s.Drift * 0.90f + frontV + swirl, 0.35f + 0.50f * seed);
+                        (float sH, float cH) = MathF.SinCos(ember0Clock + g.Phase[i].Y);
+                        air = new Vector3(baseEmber0 + new Vector2(cH, sH) * 0.24f, 0.35f + 0.50f * seed);
                     }
                     else
                     {
-                        float sway = MathF.Sin(g.Clock * 1.3f + g.Phase[i].Y) * 0.22f;
-                        air = new Vector3(s.Drift * 0.85f + frontV + new Vector2(sway, 0.5f * sway), -(0.12f + 0.16f * seed));
+                        float sway = MathF.Sin(ember1Clock + g.Phase[i].Y) * 0.22f;
+                        air = new Vector3(baseEmber1 + new Vector2(sway, 0.5f * sway), -(0.12f + 0.16f * seed));
                     }
                     break;
                 }
@@ -137,19 +157,20 @@ internal static partial class AirScene
                 {
                     if (variant == 1)
                     {
-                        float homeZ = c >= 0 ? (floor + g.HomeUp[i] + 0.35f * MathF.Sin(g.Clock * 1.4f + g.Phase[i].Z) - p.Z) * 0.65f : 0f;
-                        air = new Vector3(s.Drift * 0.25f + frontV * 0.35f, homeZ);
+                        float homeZ = c >= 0 ? (floor + g.HomeUp[i] + 0.35f * MathF.Sin(sporeClock + g.Phase[i].Z) - p.Z) * 0.65f : 0f;
+                        air = new Vector3(baseSpore1, homeZ);
                     }
                     else
                     {
                         float homeZ = c >= 0 ? (floor + g.HomeUp[i] - p.Z) * 0.35f : 0f;
-                        air = new Vector3(s.Drift * 0.55f + frontV * 0.65f, homeZ);
+                        air = new Vector3(baseSpore0, homeZ);
                     }
                     break;
                 }
                 default: // AirLayer.Spray
                 {
-                    Vector2 xy = s.Drift * 1.35f + s.Dir * 0.45f + frontV + s.Wave.Dir * (surge * 0.9f);
+                    float surge = waveOn ? WaveSurgeAt(waveAmp, waveStep, wavePhase, p.X, p.Y) : 0f;
+                    Vector2 xy = waveOn ? baseSpray + waveDir * (surge * 0.9f) : baseSpray;
                     air = new Vector3(xy, -0.18f + surge * 0.10f);
                     break;
                 }
@@ -157,7 +178,7 @@ internal static partial class AirScene
 
             Float(g, i, air, follow, fade, dt);
             p = g.Pos[i];
-            float wx = WrapAmbient(p.X, feet.X), wy = WrapAmbient(p.Y, feet.Y);
+            float wx = WrapSpan(p.X, minX, Span), wy = WrapSpan(p.Y, minY, Span);
             bool wrapped = MathF.Abs(wx - p.X) > 1f || MathF.Abs(wy - p.Y) > 1f;
             if (wrapped) (p.X, p.Y) = (wx, wy);
 
@@ -191,12 +212,6 @@ internal static partial class AirScene
             g.Pos[i] = p;
             g.Dark[i] = nc < 0 || (s.Indoors && IsDarkTile(s, p.X, p.Y));
         }
-    }
-
-    private static float WrapAmbient(float v, float mid)
-    {
-        float span = 2f * AmbientHalf, off = v - (mid - AmbientHalf);
-        return mid - AmbientHalf + (off - span * MathF.Floor(off / span));
     }
 
     /// <summary>Radial edge fade within <see cref="AmbientHalf"/> of <paramref name="feet"/> so ambient particles

@@ -52,19 +52,34 @@ internal static partial class AirScene
         AirPollen g = s.Pollen;
         g.Clock += dt;
         AirFront f = s.Front;
-        Vector3 air = new(s.Drift * PollenShare + (f.Live ? f.Dir * (RacePerSpeed * f.Strength) : Vector2.Zero), 0f);
+        Vector2 airXY = s.Drift * PollenShare + (f.Live ? f.Dir * (RacePerSpeed * f.Strength) : Vector2.Zero);
         float follow = 1f - MathF.Exp(-dt / (f.Live ? RaceTau : FollowTau)), fade = MathF.Exp(-dt / KickTau);
+        AirWindWave ww = s.Wave;
+        float waveAmp = ww.Amp;
+        bool waveOn = waveAmp > 0f;
+        Vector2 waveStep = ww.Dir * WaveFreq, waveDir = ww.Dir;
+        float wavePhase = ww.Phase;
+        const float InvSettle = 1f / PollenSettle, Span = 2f * PollenHalf;
         GroundMist.Corner(out _, out _, out Vector2 feet);
+        float minX = feet.X - PollenHalf, minY = feet.Y - PollenHalf;
         for (int i = 0; i < MaxPollen; i++)
         {
             Vector3 p = g.Pos[i];
             int c = Column(s, p.X, p.Y);
-            float home = c >= 0 ? (s.Floor[c] + g.HomeUp[i] - p.Z) / PollenSettle : 0f;
-            float surge = WaveSurgeAt(new Vector2(p.X, p.Y));
-            Vector3 wave = new(s.Wave.Dir * (surge * 0.65f), surge * 0.14f);
-            Float(g, i, air + wave + new Vector3(0f, 0f, home), follow, fade, dt);
+            float home = c >= 0 ? (s.Floor[c] + g.HomeUp[i] - p.Z) * InvSettle : 0f;
+            Vector3 drive;
+            if (waveOn)
+            {
+                float surge = WaveSurgeAt(waveAmp, waveStep, wavePhase, p.X, p.Y);
+                drive = new Vector3(airXY.X + waveDir.X * (surge * 0.65f), airXY.Y + waveDir.Y * (surge * 0.65f), home + surge * 0.14f);
+            }
+            else
+            {
+                drive = new Vector3(airXY, home);
+            }
+            Float(g, i, drive, follow, fade, dt);
             p = g.Pos[i];
-            float wx = Wrap(p.X, feet.X), wy = Wrap(p.Y, feet.Y);
+            float wx = WrapSpan(p.X, minX, Span), wy = WrapSpan(p.Y, minY, Span);
             bool wrapped = MathF.Abs(wx - p.X) > 1f || MathF.Abs(wy - p.Y) > 1f;
             if (wrapped)
             {
@@ -78,11 +93,11 @@ internal static partial class AirScene
         }
     }
 
-    /// <summary><paramref name="v"/> brought into the span <see cref="PollenHalf"/> either side of <paramref name="mid"/>.</summary>
-    private static float Wrap(float v, float mid)
+    /// <summary><paramref name="v"/> wrapped into the half-open interval [<paramref name="min"/>, <paramref name="min"/> + <paramref name="span"/>).</summary>
+    private static float WrapSpan(float v, float min, float span)
     {
-        float span = 2f * PollenHalf, off = v - (mid - PollenHalf);
-        return mid - PollenHalf + (off - span * MathF.Floor(off / span));
+        float off = v - min;
+        return min + (off - span * MathF.Floor(off / span));
     }
 
     /// <summary>Radial edge fade within <see cref="PollenHalf"/> of <paramref name="feet"/> so pollen dissolves smoothly with no square seam.</summary>

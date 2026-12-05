@@ -574,6 +574,17 @@ internal static class MdlPost
                 n.Dangly.Constraints = cs;
             }
             if (n.Skin != null) GrowSkin(n.Skin, nv, extraSrc);
+            if (n.Rig != null)
+            {
+                if (n.Rig.Mobility.Length == nv)
+                {
+                    float[] mob = n.Rig.Mobility;
+                    Array.Resize(ref mob, total);
+                    for (int k = 0; k < extraSrc.Count; k++) mob[nv + k] = mob[extraSrc[k]];
+                    n.Rig.Mobility = mob;
+                }
+                if (n.Rig.Skin != null) GrowSkin(n.Rig.Skin, nv, extraSrc);
+            }
             for (int k = 0; k < remapAt.Count; k++) md.Indices[remapAt[k]] = (uint)remapTo[k];
             nv = total;
         }
@@ -607,6 +618,11 @@ internal static class MdlPost
             Array.Resize(ref s.BoneIndices, total * 4);
             for (int k = 0; k < extra.Count; k++)
                 for (int j = 0; j < 4; j++) s.BoneIndices[(nv + k) * 4 + j] = s.BoneIndices[extra[k] * 4 + j];
+        }
+        if (s.Influences.Length == nv)
+        {
+            Array.Resize(ref s.Influences, total);
+            for (int k = 0; k < extra.Count; k++) s.Influences[nv + k] = s.Influences[extra[k]];
         }
     }
 

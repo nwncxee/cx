@@ -35,6 +35,8 @@ public enum Dirty : uint
     Text = 1 << 6,
     Created = 1 << 7,
     Destroyed = 1 << 8,
+    /// <summary>GPU dynamic-vertex or bone-palette update that leaves local TRS transforms and <c>PartWorld</c> unchanged.</summary>
+    Deform = 1 << 9,
 }
 
 /// <summary>What an object record is, which decides which interface its facade carries.</summary>
@@ -98,47 +100,49 @@ public sealed unsafe class DbTable : IDisposable
     private static extern IntPtr cxrs_db_table_new(int cap);
     [DllImport("cxrs")]
     private static extern void cxrs_db_table_free(IntPtr t);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_high(IntPtr t);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_live(IntPtr t);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_range_held(IntPtr t);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern uint cxrs_db_table_gen_at(IntPtr t, int i);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern uint cxrs_db_table_alloc(IntPtr t, uint* genOut);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_free_id(IntPtr t, uint id, uint* genOut);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_alloc_range(IntPtr t, int count, int* firstOut, uint* gensOut);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_free_range(IntPtr t, int first, uint* gensOut, int gensCap);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_db_table_trim_ranges(IntPtr t);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_db_table_mark(IntPtr t, int i, uint d);
-    [DllImport("cxrs")]
-    private static extern long cxrs_db_table_mark_clock(IntPtr t);
-    [DllImport("cxrs")]
-    private static extern long cxrs_db_table_mark_at(IntPtr t, int i);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern uint cxrs_db_table_dirty_at(IntPtr t, int i);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_dirty_count(IntPtr t);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_dirty_index(IntPtr t, int k);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern int cxrs_db_table_dirty_takes(IntPtr t);
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern void cxrs_db_table_take_dirty(IntPtr t);
 
     private readonly uint[] _gen;
+    private readonly long[] _markAt;
+    private readonly long[]? _poseClock;
+    private long _markClock;
+    private long _poseSeq;
     private IntPtr _tbl;
 
-    public DbTable(int capacity)
+    public DbTable(int capacity, long[]? poseClock = null)
     {
         _gen = new uint[capacity];
+        _markAt = new long[capacity];
+        _poseClock = poseClock;
         _tbl = cxrs_db_table_new(capacity);
     }
 
@@ -165,7 +169,10 @@ public sealed unsafe class DbTable : IDisposable
         uint g;
         uint id = cxrs_db_table_alloc(_tbl, &g);
         if (id == 0) return default;
-        _gen[(int)(id & DbId.IndexMask)] = g;
+        int idx = (int)(id & DbId.IndexMask);
+        _gen[idx] = g;
+        _markAt[idx] = unchecked(++_markClock);
+        if (_poseClock != null) _poseClock[idx] = 0;
         return new DbId(id);
     }
 
@@ -173,7 +180,13 @@ public sealed unsafe class DbTable : IDisposable
     public void Free(DbId id)
     {
         uint g;
-        if (cxrs_db_table_free_id(_tbl, id.Value, &g) != 0) _gen[id.Index] = g;
+        if (cxrs_db_table_free_id(_tbl, id.Value, &g) != 0)
+        {
+            int idx = id.Index;
+            _gen[idx] = g;
+            _markAt[idx] = unchecked(++_markClock);
+            if (_poseClock != null) _poseClock[idx] = 0;
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -193,7 +206,12 @@ public sealed unsafe class DbTable : IDisposable
         int f;
         if (cxrs_db_table_alloc_range(_tbl, count, &f, null) == 0) return false;
         first = f;
-        for (int i = f; i < f + count; i++) _gen[i] = cxrs_db_table_gen_at(_tbl, i);
+        for (int i = f; i < f + count; i++)
+        {
+            _gen[i] = cxrs_db_table_gen_at(_tbl, i);
+            _markAt[i] = unchecked(++_markClock);
+            if (_poseClock != null) _poseClock[i] = 0;
+        }
         return true;
     }
 
@@ -203,7 +221,12 @@ public sealed unsafe class DbTable : IDisposable
     {
         int cap = cxrs_db_table_free_range(_tbl, first, null, 0);
         if (cap <= 0) return;
-        for (int i = first; i < first + cap; i++) _gen[i] = cxrs_db_table_gen_at(_tbl, i);
+        for (int i = first; i < first + cap; i++)
+        {
+            if (LiveAt(i)) _markAt[i] = unchecked(++_markClock);
+            _gen[i] = cxrs_db_table_gen_at(_tbl, i);
+            if (_poseClock != null) _poseClock[i] = 0;
+        }
     }
 
     /// <summary>Give every free chunk that touches the top back to the cursor, repeatedly. The area edge;
@@ -222,13 +245,22 @@ public sealed unsafe class DbTable : IDisposable
     /// <summary>OR <paramref name="d"/> into slot <paramref name="i"/>'s dirty set; the first bit since the last
     /// <see cref="TakeDirty"/> appends it to the dirty list.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Mark(int i, Dirty d) => cxrs_db_table_mark(_tbl, i, (uint)d);
+    public void Mark(int i, Dirty d)
+    {
+        cxrs_db_table_mark(_tbl, i, (uint)d);
+        if ((uint)i < (uint)_markAt.Length) _markAt[i] = unchecked(++_markClock);
+        if (_poseClock != null && (d & (Dirty.Anim | Dirty.Xform | Dirty.Tree)) != 0 && (uint)i < (uint)_poseClock.Length)
+            _poseClock[i] = unchecked(++_poseSeq);
+    }
+
+    /// <summary>Monotonic clock bumped only on pose/xform/tree marks when backed by a pose-clock array.</summary>
+    public long PoseSeq => _poseSeq;
 
     /// <summary>A monotonic stamp per mark on the game thread so readers can test change with one compare.</summary>
-    public long MarkClock => cxrs_db_table_mark_clock(_tbl);
+    public long MarkClock => _markClock;
     /// <inheritdoc cref="MarkClock"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public long MarkAt(int i) => cxrs_db_table_mark_at(_tbl, i);
+    public long MarkAt(int i) => (uint)i < (uint)_markAt.Length ? _markAt[i] : 0;
 
     public Dirty DirtyAt(int i) => (Dirty)cxrs_db_table_dirty_at(_tbl, i);
     public int DirtyCount => cxrs_db_table_dirty_count(_tbl);
@@ -252,9 +284,14 @@ public static partial class SceneDb
     /// across every live scene (the heaviest measured area ~3k gobs, GUI ~2k). Parts: the instance trees.</summary>
     public const int MaxScenes = 256, MaxObjects = 1 << 16, MaxParts = 1 << 19, MaxCameras = 512;
 
+    /// <summary>Per-part monotonic stamp updated only on <c>Dirty.Anim | Dirty.Xform | Dirty.Tree</c> so
+    /// <c>Dirty.Deform</c>/<c>Dirty.Material</c> marks behind a dirty cursor do not force a recompose.</summary>
+    internal static readonly long[] PartPoseClock = new long[MaxParts];
+    internal static long PartPoseSeq => Parts.PoseSeq;
+
     public static readonly DbTable Scenes = new(MaxScenes);
     public static readonly DbTable Objects = new(MaxObjects);
-    public static readonly DbTable Parts = new(MaxParts);
+    public static readonly DbTable Parts = new(MaxParts, PartPoseClock);
     public static readonly DbTable Cameras = new(MaxCameras);
 
     // ---- objects (the CAurObject records) ----
@@ -923,7 +960,14 @@ public static partial class SceneDb
 
     /// <summary>Mark part <paramref name="p"/> (an absolute index into <see cref="Parts"/>) dirty.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void TouchPart(int p, Dirty d) { if ((uint)p < MaxParts && Parts.LiveAt(p)) Parts.Mark(p, d); }
+    internal static void MarkPart(int p, uint d)
+    {
+        if ((uint)p < MaxParts) Parts.Mark(p, (Dirty)d);
+    }
+
+    /// <summary>Mark part <paramref name="p"/> (an absolute index into <see cref="Parts"/>) dirty.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void TouchPart(int p, Dirty d) { if ((uint)p < MaxParts && Parts.LiveAt(p)) MarkPart(p, (uint)d); }
 }
 /// <summary>A scene-sided ordered list of handles -- the member list, the highlight list. Grown on the game
 /// thread at a cold edge (an object joins or leaves a scene, the game reorders a draw), never per frame, so a

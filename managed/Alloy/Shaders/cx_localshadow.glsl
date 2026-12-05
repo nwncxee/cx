@@ -177,8 +177,8 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
     float vs = texture(uLocalShadow, vec4(d, float(slot)), ref);
     // #308 follow-up: the dyn tap stands down for a CREATURE fragment inside the carrier band --
     // see CX_LOCAL_DYN_NEAR. Ground and static receivers pass onMover 0 and are never gated.
-#ifdef CX_LOCAL_NO_DYN
-    // a stage whose receivers are too small to show a mover's shadow takes the static cube alone
+#if defined(CX_LOCAL_NO_DYN) || defined(CX_LIGHT_LITE)
+    // a stage whose receivers are too small or non-surface to show a mover's shadow takes the static cube alone
     bool dyn = false;
 #else
     bool dyn = pg > 0.5 && !(onMover > 0.5 && m < CX_LOCAL_DYN_NEAR * uLocalSoft.y);
@@ -353,7 +353,7 @@ float CxLocalDynShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, bool soft
 /// streams are editing this file at once; fold the two into one helper once they have merged.</para>
 const int CX_LOCAL_FAST_TAPS = 4;
 float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMover, float viewDepth,
-                        float rot, bool search)
+                        float rot, bool search, int maxTaps)
 {
     if (uLocalCubes <= 0 || slot < 0 || slot >= uLocalCubes) return 1.0;
     vec4 L = uLocalLight[slot];
@@ -377,7 +377,7 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
     bool dyn = pg > 0.5 && !(onMover > 0.5 && m < CX_LOCAL_DYN_NEAR * uLocalSoft.y);
     float vd = dyn ? texture(uLocalDynShadow, vec4(d, pg - 1.0), ref) : 1.0;
     float v = min(vs, vd);
-    int taps = min(int(uLocalPcss.z), CX_LOCAL_FAST_TAPS);
+    int taps = min(int(uLocalPcss.z), maxTaps);
     // #326's screen-radius gate and the softness knobs, read exactly as the live filter reads them
     if (uLocalSoft.x <= 0.0 || taps <= 0
         || (uLocalSoft.z > 0.0 && texel * uLocalSoft.x < viewDepth * uLocalSoft.z))
@@ -406,4 +406,9 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
         vs += texture(uLocalShadow, vec4(d + u1 * o.x + v1 * o.y, float(slot)), ref);
     }
     return mix(1.0, min(vs / float(taps + 1), vd), uLocalFade[slot]);
+}
+float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMover, float viewDepth,
+                        float rot, bool search)
+{
+    return CxLocalShadowFast(slot, worldPos, N, ndlRaw, onMover, viewDepth, rot, search, CX_LOCAL_FAST_TAPS);
 }

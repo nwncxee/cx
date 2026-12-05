@@ -34,17 +34,27 @@ public sealed unsafe partial class CasterPass
     private static readonly int[] _sMoverIdx = new int[MaxCasters];
     private static int _sMoverCount;
     /// <summary>Casters standing still but still in the dynamic set, waiting out <c>shadow.dynhold</c>: the static set
-    /// has not taken them yet. Counted by every collect and refresh, which revisit each dynamic caster every frame.</summary>
-    private sealed class HeldState { public int N; }
+    /// has not taken them yet. <see cref="MoveHits"/> detects continuously animated props (e.g. under <c>DbAnim.Rate</c>)
+    /// so they do not hold <see cref="LightmapBake"/> forever.</summary>
+    private sealed class HeldState
+    {
+        public int N;
+        public readonly byte[] MoveHits = new byte[MaxCasters];
+    }
     private static readonly HeldState _held = new();
     /// <summary>This frame's casters the static set has not taken yet; 0 = the static set is complete.</summary>
     internal static int HeldStill => _held.N;
+    /// <summary>Frames a moved caster stays held before joining the static set (<c>shadow.dynhold</c>).</summary>
+    internal static int DynHoldFrames => _dynHold;
     /// <summary>True when Alloy's caster generation moved since the standing list was collected, so the next
     /// shadow bracket will re-collect before baking.</summary>
     internal static bool CollectDue => _liveGen != AlloyRenderer.CasterGen;
     /// <summary>Is this live caster dynamic this frame? Staged into the gather source as the set flag its
     /// dispatch filter reads.</summary>
     private static readonly bool[] _liveDyn = new bool[MaxCasters];
+    /// <summary>Per live caster: posed by bones (<c>_oBone >= 0</c>), stored per entry so incremental
+    /// admission never depends on a contiguous creature prefix.</summary>
+    private static readonly bool[] _liveSkinned = new bool[MaxCasters];
     /// <summary>Per live caster: a skinmesh, or any part rooted on a creature gob. Always a mover and never
     /// under the <c>dynmin</c> floor: a still character is rigid parts a few decimetres across whose matrices
     /// stop, and run 17 lost its shadow to both rules (dyn pool 0/32, 0 posed casters, 4 dangly movers).</summary>
@@ -76,6 +86,26 @@ public sealed unsafe partial class CasterPass
         int idx = _liveIdx[slot];
         if ((uint)idx >= (uint)_liveCount) return;
         if (_offN < _offQ.Length) _offQ[_offN++] = idx; else _offOverflow = true;
+    }
+
+    /// <summary>Newly cast-admitted ownership slots queued by <see cref="AlloyRenderer.SetCastOk"/> outside the
+    /// shadow bracket (may run on worker threads), plus the live count last staged by <see cref="GatherStage"/>.</summary>
+    private sealed class AdmitQueueState
+    {
+        public readonly int[] Slots = new int[4096];
+        public int N;
+        public bool Overflow;
+        public int StagedLiveCount = -1;
+    }
+    private static readonly AdmitQueueState _admit = new();
+
+    /// <summary>Record a newly cast-admitted ownership slot so <see cref="TryIncrementalAdmit"/> can append
+    /// it onto the standing list instead of running a full <see cref="Collect"/> world walk.</summary>
+    internal static void NoteSlotAdmit(int slot)
+    {
+        int idx = System.Threading.Interlocked.Increment(ref _admit.N) - 1;
+        if ((uint)idx < (uint)_admit.Slots.Length) _admit.Slots[idx] = slot;
+        else _admit.Overflow = true;
     }
     /// <summary>Bumped by a collect and by a mask dial (<see cref="ListChanged"/>): the gather's staging
     /// must be rebuilt even where the collect itself stood.</summary>
@@ -188,10 +218,14 @@ public sealed unsafe partial class CasterPass
         for (int i = 0; i < _liveCount; i++) if (_liveCut[i] == CasterCut.Coverage) n++;
         return n;
     }
-    /// <summary>Creature casters occupy the head of the live list (they stage first); the static world
-    /// follows. Submit uses the split to report what a view actually took.</summary>
-    private static int _liveCreatures;
     private static int _liveCount;
+    /// <summary>Live skinned casters currently in the standing list, for the period log.</summary>
+    private static int CountSkinned()
+    {
+        int c = 0;
+        for (int i = 0; i < _liveCount; i++) if (_liveSkinned[i]) c++;
+        return c;
+    }
     /// <summary>What the standing list was collected under -- Alloy's caster generation and record epoch, and
     /// the frame. While all three hold, a frame walks the list (<see cref="Refresh"/>) instead of the world;
     /// <c>_collectSeq</c> counts collects so the gather's staging knows when its copy went stale. -1 = no
@@ -233,68 +267,72 @@ public sealed unsafe partial class CasterPass
     {
         VdoRepackFn next = *_repackSlot;
         if (next != null) next(vdo);
-        _liveCount = 0; _liveCreatures = 0; _liveGen = -1;
+        _liveCount = 0; _liveGen = -1;
+        _admit.N = 0; _admit.Overflow = false; _admit.StagedLiveCount = -1;
     }
 
     /// <summary>Once per frame, before any view submits: revalidate every caster and resolve its live world
     /// sphere and index range into the per-frame live list. Everything here is view-independent by
     /// construction, so every view of the frame stages from the one answer. Hot and alloc-free.</summary>
 
-    /// <summary>This frame's caster list, selected out of ALLOY's ownership table rather than a second table
-    /// of our own: the model matrix, the bone base, the index range and the world sphere are all there and
-    /// already current, so this walk SELECTS and LOCATES and recomputes nothing. Two passes over the draw
-    /// order so the SKINNED casters head the list -- a view that fills its staging truncates the tail.</summary>
+    /// <summary>Populate one live-caster entry at <paramref name="live"/> from <paramref name="f"/>.</summary>
+    private static void PopulateLive(int live, int slot, in AlloyRenderer.CasterFacts f,
+                                     int idxCount, uint first, uint baseVert, int seq)
+    {
+        _liveSlot[live] = slot;
+        _liveCx[live] = f.Cx; _liveCy[live] = f.Cy; _liveCz[live] = f.Cz;
+        _liveR[live] = f.R;
+        _liveObj[live] = AlloyRenderer.SlotCreatureObj(slot);
+        _liveSkinned[live] = f.Skinned;
+        _liveCreature[live] = f.Skinned || _liveObj[live] >= 0;
+        _liveIdxCount[live] = idxCount;
+        _liveFirst[live] = first;
+        _liveBaseVert[live] = baseVert;
+        _liveVao[live] = f.Vao; _livePrim[live] = f.Prim; _liveItem[live] = f.Item;
+        // A skinned caster is alpha-tested only where the stage can POSE it: the masked stages carry
+        // the solid one's skinning branch for coverage parts (CX-227, the hair case -- without it a
+        // card's shadow is its solid silhouette), and nothing else, so a masked skinmesh never
+        // punches holes out of a BIND pose. Same set the capture cast solid.
+        // CX-303: ...and a content pair's caster twin poses its parts itself, the colour program's own way.
+        // ...and a rigged dangly, whose palette the mask stages pose with the same arm.
+        bool maskable = !f.Skinned || f.Coverage || f.Faded || f.Content != 0 || AlloyRenderer.SlotIsDangly(slot);
+        _liveTex[live] = maskable && AlloyRenderer.VdoHasUv(f.Vao) ? MaskTid(in f) : 0;
+        // Review: only a blended caster lacking diffuse casts nothing when masked fails; solid non-blended meshes cast solid.
+        if (_liveTex[live] == 0 && f.Blended && maskable && AlloyRenderer.VdoHasUv(f.Vao)) _maskNoTex++;
+        _liveCut[live] = CutFor(f.Coverage, f.EnvAlpha); _liveBlend[live] = f.Blended; _liveFade[live] = f.Faded; _liveContent[live] = f.Content;
+        _liveIdx[slot] = live; _liveIdxSeq[slot] = seq;
+        _liveOff[live] = false; _liveGenOf[live] = AlloyRenderer.SlotEnrollGen(slot);
+    }
+
+    /// <summary>This frame's caster list, selected out of ALLOY's ownership table in a single pass rather than a
+    /// two-pass split: <see cref="_liveSkinned"/> now tracks per-caster pose exemption without forcing skinned
+    /// casters into a contiguous prefix.</summary>
     private static void Collect()
     {
         int live = 0;
-        _moverCount = 0; _ghostCount = 0; _dMoverCount = 0; _sMoverCount = 0; _held.N = 0;
+        _moverCount = 0; _ghostCount = 0; _dMoverCount = 0; _sMoverCount = 0; _held.N = 0; _maskNoTex = 0;
         int n = AlloyRenderer.OrderCount;
-        for (int pass = 0; pass < 2; pass++)
+        int seq = _collectSeq + 1;
+        for (int k = 0; k < n; k++)
         {
-            for (int k = 0; k < n; k++)
-            {
-                int slot = AlloyRenderer.OrderSlot(k);
-                if (AlloyRenderer.SlotSkinned(slot) != (pass == 0)) continue;
-                if (!AlloyRenderer.TryCaster(slot, out var f)) continue;
-                // Re-read live: Repack moves the item tables under everyone.
-                if (!CasterRange(in f, out int idxCount, out uint first, out uint baseVert)) continue;
-                _liveSlot[live] = slot;
-                _liveCx[live] = f.Cx; _liveCy[live] = f.Cy; _liveCz[live] = f.Cz;
-                _liveR[live] = f.R;
-                _liveObj[live] = AlloyRenderer.SlotCreatureObj(slot);
-                _liveCreature[live] = f.Skinned || _liveObj[live] >= 0;
-                _liveIdxCount[live] = idxCount;
-                _liveFirst[live] = first;
-                _liveBaseVert[live] = baseVert;
-                _liveVao[live] = f.Vao; _livePrim[live] = f.Prim; _liveItem[live] = f.Item;
-                // A skinned caster is alpha-tested only where the stage can POSE it: the masked stages carry
-                // the solid one's skinning branch for coverage parts (CX-227, the hair case -- without it a
-                // card's shadow is its solid silhouette), and nothing else, so a masked skinmesh never
-                // punches holes out of a BIND pose. Same set the capture cast solid.
-                // CX-303: ...and a content pair's caster twin poses its parts itself, the colour program's own way.
-                // ...and a rigged dangly, whose palette the mask stages pose with the same arm.
-                bool maskable = !f.Skinned || f.Coverage || f.Faded || f.Content != 0 || AlloyRenderer.SlotIsDangly(slot);
-                _liveTex[live] = maskable && AlloyRenderer.VdoHasUv(f.Vao) ? MaskTid(in f) : 0;
-                // Review: the triage counter lost its writer in the rework -- a masked-eligible caster whose
-                // diffuse did not resolve THIS frame casts solid, and this is the number that says how often.
-                if (_liveTex[live] == 0 && maskable && AlloyRenderer.VdoHasUv(f.Vao)) _maskNoTex++;
-                _liveCut[live] = CutFor(f.Coverage, f.EnvAlpha); _liveBlend[live] = f.Blended; _liveFade[live] = f.Faded; _liveContent[live] = f.Content;
-                // Review: a caster ABSENT last frame is a mover on return, whatever its record says -- a
-                // transient range or VAO failure longer than the one-frame ghost+hadMover cover would
-                // otherwise re-appear into views that never re-bake its shadow back.
-                // #336: present last frame = in a list that stood through last frame (see _listFrame).
-                bool appeared = _collectedAt != _frameSeq - 1 || _liveStamp[slot] < _lastCollectFrame;
-                Admit(live, slot, f.Skinned, appeared, f.RecMoved, f.Dangly, _liveCreature[live]);
-                _liveIdx[slot] = live; _liveIdxSeq[slot] = _collectSeq + 1;
-                _liveOff[live] = false; _liveGenOf[live] = AlloyRenderer.SlotEnrollGen(slot);
-                live++;
-            }
-            // ...and pass 0 is the whole creature population, so the split #100 needs falls out of the walk.
-            if (pass == 0) _liveCreatures = live;
+            int slot = AlloyRenderer.OrderSlot(k);
+            if (!AlloyRenderer.TryCaster(slot, out var f)) continue;
+            // Re-read live: Repack moves the item tables under everyone.
+            if (!CasterRange(in f, out int idxCount, out uint first, out uint baseVert)) continue;
+            PopulateLive(live, slot, in f, idxCount, first, baseVert, seq);
+            // Review: a caster ABSENT last frame is a mover on return, whatever its record says -- a
+            // transient range or VAO failure longer than the one-frame ghost+hadMover cover would
+            // otherwise re-appear into views that never re-bake its shadow back.
+            // #336: present last frame = in a list that stood through last frame (see _listFrame).
+            bool appeared = _collectedAt != _frameSeq - 1 || _liveStamp[slot] < _lastCollectFrame;
+            Admit(live, slot, f.Skinned, appeared, f.RecMoved, f.Dangly, _liveCreature[live]);
+            live++;
         }
         _liveCount = live;
         _visitSum += live;
-        _offN = 0; _offOverflow = false; _listVer++;
+        _offN = 0; _offOverflow = false;
+        _admit.N = 0; _admit.Overflow = false; _admit.StagedLiveCount = -1;
+        _listVer++;
         VanishSweep();
         _noRecordSum += AlloyRenderer.CasterNoRecord;
         AlloyRenderer.CasterNoRecord = 0;
@@ -305,7 +343,107 @@ public sealed unsafe partial class CasterPass
         _prevCount = live;
         _liveGen = AlloyRenderer.CasterGen; _liveEpoch = AlloyRenderer.RecordEpoch;
         _lastCollectFrame = _frameSeq; FrameZones.Count(FrameZones.Ev.Collect);
-        _collectSeq++; _collects++;
+        _collectSeq = seq; _collects++;
+    }
+
+    /// <summary>Incremental admission on a <see cref="AlloyRenderer.CasterGen"/> edge when only newly admitted slots
+    /// or fade/env flips occurred: refreshes touched/dynamic entries in place, updates mask/fade routing without
+    /// rebuilding unchanged batches, and appends new slots to <c>_live*</c>. False falls back to <see cref="Collect"/>.</summary>
+    private static bool TryIncrementalAdmit()
+    {
+        if (FlipCollect || _refreshAll || _liveCount <= 0 || _collectSeq <= 0
+            || _offOverflow || _admit.Overflow || AlloyRenderer.CasterTouchedOverflow
+            || AlloyRenderer.OrderCount == 0)
+            return false;
+        int rawAdmit = Math.Min(_admit.N, _admit.Slots.Length);
+        if (_liveCount + rawAdmit > MaxCasters) return false;
+
+        _visitN = 0;
+        int touchedN = AlloyRenderer.CasterTouchedCount;
+        for (int k = 0; k < touchedN; k++)
+        {
+            int slot = AlloyRenderer.CasterTouchedSlot(k);
+            if (_liveIdxSeq[slot] == _collectSeq && !Mark(_liveIdx[slot])) return false;
+        }
+        for (int q = 0; q < _dPrevCount; q++) if (!Mark(_dPrevIdx[q])) return false;
+        for (int q = 0; q < _offN; q++) if (!Mark(_offQ[q])) return false;
+        if (rawAdmit == 0 && _visitN == 0) return false;
+
+        _offN = 0;
+        _moverCount = 0; _ghostCount = 0; _dMoverCount = 0; _sMoverCount = 0; _held.N = 0;
+        int oldLive = _liveCount;
+        _visitSum += _visitN; _touchedSum += touchedN;
+        bool restage = false;
+
+        for (int k = 0; k < _visitN; k++)
+        {
+            int i = _visitIdx[k], slot = _liveSlot[i];
+            NoteStagedWord(i);
+            if (!AlloyRenderer.CastOk(slot) || _liveGenOf[i] != AlloyRenderer.SlotEnrollGen(slot)
+                || !AlloyRenderer.TryCasterGeom(slot, out var f)
+                || !CasterRange(in f, out int idxCount, out uint first, out uint baseVert))
+            {
+                if (!_liveOff[i]) { _liveOff[i] = true; Ghost(_liveCx[i], _liveCy[i], _liveCz[i], _liveR[i]); }
+                continue;
+            }
+            bool back = _liveOff[i];
+            _liveOff[i] = false;
+            _liveCx[i] = f.Cx; _liveCy[i] = f.Cy; _liveCz[i] = f.Cz; _liveR[i] = f.R;
+            bool maskable = !f.Skinned || f.Coverage || f.Faded || f.Content != 0 || AlloyRenderer.SlotIsDangly(slot);
+            int newTex = maskable && AlloyRenderer.VdoHasUv(f.Vao) ? MaskTid(in f) : 0;
+            CasterCut newCut = CutFor(f.Coverage, f.EnvAlpha);
+            bool geomMoved = first != _liveFirst[i] || baseVert != _liveBaseVert[i]
+                             || f.Vao != _liveVao[i] || f.Prim != _livePrim[i] || f.Item != _liveItem[i];
+            bool attrMoved = newTex != _liveTex[i] || newCut != _liveCut[i] || f.Blended != _liveBlend[i]
+                             || f.Faded != _liveFade[i] || f.Content != _liveContent[i];
+            if (geomMoved || attrMoved || idxCount != _liveIdxCount[i])
+            {
+                long oldKey = 0;
+                bool oldSkip = true;
+                if (!geomMoved && attrMoved) StageEntryKey(i, tally: false, out oldKey, out _, out oldSkip);
+                _liveIdxCount[i] = idxCount; _liveFirst[i] = first; _liveBaseVert[i] = baseVert;
+                _liveVao[i] = f.Vao; _livePrim[i] = f.Prim; _liveItem[i] = f.Item;
+                _liveTex[i] = newTex; _liveCut[i] = newCut; _liveBlend[i] = f.Blended;
+                _liveFade[i] = f.Faded; _liveContent[i] = f.Content;
+                _liveObj[i] = AlloyRenderer.SlotCreatureObj(slot);
+                _liveSkinned[i] = f.Skinned;
+                _liveCreature[i] = f.Skinned || _liveObj[i] >= 0;
+                if (geomMoved) restage = true;
+                else if (attrMoved)
+                {
+                    StageEntryKey(i, tally: false, out long newKey, out _, out bool newSkip);
+                    if (newKey != oldKey || newSkip != oldSkip) restage = true;
+                }
+            }
+            Admit(i, slot, _liveSkinned[i], appeared: back, f.RecMoved, f.Dangly, _liveCreature[i]);
+        }
+
+        int live = oldLive;
+        for (int q = 0; q < rawAdmit; q++)
+        {
+            int slot = _admit.Slots[q];
+            if ((uint)slot >= (uint)MaxCasters || InList(slot)) continue;
+            if (!AlloyRenderer.TryCaster(slot, out var f)) continue;
+            if (!CasterRange(in f, out int idxCount, out uint first, out uint baseVert)) continue;
+            PopulateLive(live, slot, in f, idxCount, first, baseVert, _collectSeq);
+            _gAt[live] = -1;
+            _gDirtyMark[live] = false;
+            _liveVisit[live] = _frameSeq;
+            _prevSlots[live] = slot;
+            Admit(live, slot, f.Skinned, appeared: true, f.RecMoved, f.Dangly, _liveCreature[live]);
+            live++;
+        }
+        _liveCount = live;
+        _prevCount = live;
+        _visitSum += live - oldLive;
+        _admit.N = 0; _admit.Overflow = false;
+        if (restage) { _listVer++; _admit.StagedLiveCount = -1; }
+        else if (_admit.StagedLiveCount < 0) _admit.StagedLiveCount = oldLive;
+        _noRecordSum += AlloyRenderer.CasterNoRecord;
+        AlloyRenderer.CasterNoRecord = 0;
+        Account();
+        _liveGen = AlloyRenderer.CasterGen;
+        return true;
     }
 
     /// <summary>Whatever stopped casting this frame -- revoked, re-enrolled away, its index range stopped
@@ -354,16 +492,27 @@ public sealed unsafe partial class CasterPass
         else mover = false;
         if (mover) { _moverIdx[_moverCount++] = live; MoverFrames++; }
         // #336: _dynStamp is the frame the caster last MOVED; it stays dynamic for _dynHold frames after.
+        // MoveHits distinguishes continuously animated props (which saturate at 2) from newly-loaded static
+        // casters so off-cadence frames under DbAnim.Rate or flat keyframes keep a 180-frame hold without
+        // blocking HeldStill for LightmapBake.
         bool moving = skinned || dangly || recMoved;
         int last = _dynStamp[slot];
+        int prevHold = _dynHold > 0 && _held.MoveHits[slot] >= 2 ? Math.Max(_dynHold, 180) : _dynHold;
         // the same rule as dyn below, or a creature part with a stale stamp reads as a set flip EVERY frame:
         // run 19 re-baked 4.8 static cube slots a frame off those events (shadows GPU 7.9 ms, 47 fps)
-        bool wasDyn = !appeared && (creature || _frameSeq - 1 - last <= _dynHold);
-        if (moving) { _dynStamp[slot] = _frameSeq; last = _frameSeq; }
-        bool dyn = creature || _frameSeq - last <= _dynHold;
+        bool wasDyn = !appeared && (creature || _frameSeq - 1 - last <= prevHold);
+        if (appeared || !wasDyn) _held.MoveHits[slot] = 0;
+        if (moving)
+        {
+            _dynStamp[slot] = _frameSeq;
+            last = _frameSeq;
+            if (_held.MoveHits[slot] < 2) _held.MoveHits[slot]++;
+        }
+        int hold = _dynHold > 0 && _held.MoveHits[slot] >= 2 ? Math.Max(_dynHold, 180) : _dynHold;
+        bool dyn = creature || _frameSeq - last <= hold;
         _liveDyn[live] = dyn;
         if (dyn) _dMoverIdx[_dMoverCount++] = live;
-        if (dyn && !moving && !creature) _held.N++;
+        if (dyn && !moving && !creature && _held.MoveHits[slot] < 2) _held.N++;
         if (appeared || dyn != wasDyn) { _sMoverIdx[_sMoverCount++] = live; if (!appeared) FrameZones.Count(FrameZones.Ev.DynFlip); }
         _liveStamp[slot] = _frameSeq;
     }
@@ -378,7 +527,7 @@ public sealed unsafe partial class CasterPass
         for (int q = 0; q < _moverCount; q++)
         {
             int m = _moverIdx[q], slot = _liveSlot[m];
-            string why = m < _liveCreatures ? "bones" : AlloyRenderer.SlotRecMoved(slot) ? "matrix"
+            string why = _liveSkinned[m] ? "bones" : AlloyRenderer.SlotRecMoved(slot) ? "matrix"
                          : AlloyRenderer.SlotDangly(slot) ? "dangly" : "appeared";
             Count($"{why} {AlloyRenderer.SlotTexNameDb(slot)}");
         }
@@ -433,22 +582,23 @@ public sealed unsafe partial class CasterPass
             // The sphere is written on any record change -- and, for a matrix-less part, from bbox terms a
             // kept enrollment may rewrite without a generation bump.
             AlloyRenderer.MoverSphere(slot, out _liveCx[i], out _liveCy[i], out _liveCz[i], out _liveR[i]);
-            Admit(i, slot, i < _liveCreatures, appeared: back, AlloyRenderer.SlotRecMoved(slot),
+            Admit(i, slot, _liveSkinned[i], appeared: back, AlloyRenderer.SlotRecMoved(slot),
                   AlloyRenderer.SlotDangly(slot), _liveCreature[i]);
         }
         Account();
         return true;
     }
 
-    /// <summary>Put one caster on the frame's visit list, once, whichever source named it. False = its bone
-    /// slot was assigned or reclaimed since the collect, which moves it between the two halves of the list
-    /// -- the one flip the touched list does report (feat.x changes), and a skinned caster is dynamic and so
-    /// revisited every frame besides.</summary>
+    /// <summary>Put one caster on the frame's visit list, once, whichever source named it. False = a still-live
+    /// caster's bone slot was assigned or reclaimed since the collect.</summary>
     private static bool Mark(int i)
     {
         if (_liveVisit[i] == _frameSeq) return true;
         _liveVisit[i] = _frameSeq;
-        if (AlloyRenderer.SlotSkinned(_liveSlot[i]) != (i < _liveCreatures)) return false;
+        int slot = _liveSlot[i];
+        if (AlloyRenderer.CastOk(slot) && _liveGenOf[i] == AlloyRenderer.SlotEnrollGen(slot)
+            && AlloyRenderer.SlotSkinned(slot) != _liveSkinned[i])
+            return false;
         _visitIdx[_visitN++] = i;
         return true;
     }

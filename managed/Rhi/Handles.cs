@@ -32,10 +32,10 @@ internal static class HandleTableNative
     [DllImport("cxrs")] internal static extern IntPtr cxrs_handle_table_new();
     [DllImport("cxrs")] internal static extern void cxrs_handle_table_free(IntPtr t);
     [DllImport("cxrs")] internal static extern uint cxrs_handle_table_add(IntPtr t);
-    [DllImport("cxrs")] internal static extern int cxrs_handle_table_try_get(IntPtr t, uint h);
-    [DllImport("cxrs")] internal static extern int cxrs_handle_table_remove(IntPtr t, uint h);
-    [DllImport("cxrs")] internal static extern int cxrs_handle_table_count(IntPtr t);
-    [DllImport("cxrs")] internal static extern nuint cxrs_handle_table_live_slots(IntPtr t, ref uint dst, nuint cap);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_handle_table_try_get(IntPtr t, uint h);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_handle_table_remove(IntPtr t, uint h);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern int cxrs_handle_table_count(IntPtr t);
+    [DllImport("cxrs"), SuppressGCTransition] internal static extern nuint cxrs_handle_table_live_slots(IntPtr t, ref uint dst, nuint cap);
 }
 
 /// <summary>Handle-indexed storage for one resource kind: a 20-bit slot index under a 12-bit generation, backed by

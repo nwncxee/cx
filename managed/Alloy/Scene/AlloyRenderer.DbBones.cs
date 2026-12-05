@@ -27,6 +27,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!EnsureDbStage(s + 1)) { DbFreeBone(s); return -1; }
         _dbLive.Add(s);
         _dbFresh.Add(s);
+        SetBoneBit(ref _bs.DbDirty, s);
         return s;
     }
 
@@ -40,6 +41,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         // A DbAllocBone slot already has its room; this is the belt, the bounds-checked index the brace.
         EnsureDbStage(slot + 1);
+        SetBoneBit(ref _bs.DbDirty, slot);
         return ref _dbStage.Span[slot];
     }
 
@@ -49,6 +51,7 @@ public sealed unsafe partial class AlloyRenderer
     internal static Span<Matrix4x4> DbBoneCell(int at, int count)
     {
         if (at < 0 || count <= 0 || !EnsureDbStage(at / BoneCount + 1)) return default;
+        SetBoneBit(ref _bs.DbDirty, at / BoneCount);
         return Cell(_dbStage.Span, at, count);
     }
 
@@ -59,7 +62,11 @@ public sealed unsafe partial class AlloyRenderer
     {
         Span<Matrix4x4> now = DbBoneCell(at, count);
         Span<Matrix4x4> prev = Cell(_dbPrev.Span, at, count);
-        if (!now.IsEmpty && prev.Length == now.Length) now.CopyTo(prev);
+        if (!now.IsEmpty && prev.Length == now.Length)
+        {
+            now.CopyTo(prev);
+            SetBoneBit(ref _bs.DbPrevSeed, at / BoneCount);
+        }
     }
 
     /// <summary>One run of matrices inside <paramref name="stage"/>, bounded by the slot it starts in.</summary>
@@ -89,24 +96,61 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>
-    /// Copy every live palette into the frame's upload buffer, and last frame's into the history one.
+    /// Copy every modified palette into the frame's upload buffer, and last frame's into the history one.
     /// Called from <c>PoseSkinned</c> immediately after its swap, which is the one moment both buffers mean
     /// what their names say.
     /// </summary>
-    internal static void DbBonePublish()
+    internal static void DbBonePublish(bool catchup = true)
     {
         if (_dbStage.Length == 0 || _dbLive.Count == 0) return;
-        foreach (int slot in _dbLive)
+        BoneState b = _bs;
+        if (catchup)
         {
-            if (slot < 0 || slot >= _boneTop || slot >= _dbStage.Length || !EnsureBoneSlots(slot + 1)) continue;
-            ref BonePalette now = ref _dbStage.Span[slot];
-            ref BonePalette prev = ref _dbPrev.Span[slot];
-            // A FRESH slot's history is its own pose, or a creature's first frame smears from whatever the
-            // slot held before it.
-            if (_dbFresh.Remove(slot)) prev = now;
-            _bonePrevStage.Span[slot] = prev;
-            _boneStage.Span[slot] = now;
-            prev = now;
+            int cwords = Math.Min((_boneTop + 63) >> 6, b.CpuSecondHalf.Length);
+            for (int w = 0; w < cwords; w++)
+            {
+                ulong stale = b.CpuSecondHalf[w] & ~(w < b.DbDirty.Length ? b.DbDirty[w] : 0UL);
+                if (stale == 0) continue;
+                b.CpuSecondHalf[w] &= ~stale;
+                while (stale != 0)
+                {
+                    int bit = BitOperations.TrailingZeroCount(stale);
+                    stale &= stale - 1;
+                    int slot = (w << 6) + bit;
+                    if (slot < _boneTop && slot < _boneStage.Length && slot < _bonePrevStage.Length && _boneOwner[slot] == DbBoneOwner)
+                        _bonePrevStage.Span[slot] = _boneStage.Span[slot];
+                }
+            }
+        }
+        int words = Math.Min((_boneTop + 63) >> 6, b.DbDirty.Length);
+        for (int w = 0; w < words; w++)
+        {
+            ulong mask = b.DbDirty[w];
+            if (mask == 0) continue;
+            b.DbDirty[w] = 0;
+            ulong prevSeedMask = w < b.DbPrevSeed.Length ? b.DbPrevSeed[w] : 0;
+            if (prevSeedMask != 0) b.DbPrevSeed[w] = 0;
+            while (mask != 0)
+            {
+                int bit = BitOperations.TrailingZeroCount(mask);
+                mask &= mask - 1;
+                int slot = (w << 6) + bit;
+                if (slot >= _boneTop || slot >= _dbStage.Length || _boneOwner[slot] != DbBoneOwner || !EnsureBoneSlots(slot + 1))
+                    continue;
+                ref BonePalette now = ref _dbStage.Span[slot];
+                ref BonePalette prev = ref _dbPrev.Span[slot];
+                bool fresh = _dbFresh.Remove(slot);
+                bool seedPrev = (prevSeedMask & (1UL << bit)) != 0;
+                // A FRESH slot's history is its own pose, or a creature's first frame smears from whatever the
+                // slot held before it.
+                if (fresh) prev = now;
+                _bonePrevStage.Span[slot] = prev;
+                _boneStage.Span[slot] = now;
+                prev = now;
+                SetBoneBit(ref b.DirtyCurr, slot);
+                SetBoneBit(ref b.CpuSecondHalf, slot);
+                if (fresh || seedPrev) SetBoneBit(ref b.Fresh, slot);
+            }
         }
     }
 
@@ -117,7 +161,6 @@ public sealed unsafe partial class AlloyRenderer
         if (slot < 0 || slot >= _boneTop || _boneOwner[slot] != DbBoneOwner) return;
         _dbLive.Remove(slot);
         _dbFresh.Remove(slot);
-        _boneOwner[slot] = -1;
-        if (_boneFreeN < _boneFree.Length) _boneFree[_boneFreeN++] = slot;
+        ReleaseBoneSlot(slot);
     }
 }

@@ -33,11 +33,17 @@ internal static unsafe class TexCoverageOf
     /// texels carry fractional alpha, so a BC3 binary cutout with a few ramp-artifact texels stays a cutout.</summary>
     internal const int SoftDenom = 200;
 
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern byte cxrs_tex_cov_raster(byte* px, nuint pxLen, uint w, uint h, uint stride);
 
-    [DllImport("cxrs")]
+    [DllImport("cxrs"), SuppressGCTransition]
     private static extern byte cxrs_tex_cov_bcn(byte* blocks, nuint blocksLen, uint w, uint h, byte fmt);
+
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern uint cxrs_tex_cov_stats_raster(byte* px, nuint pxLen, uint w, uint h, uint stride);
+
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern uint cxrs_tex_cov_stats_bcn(byte* blocks, nuint blocksLen, uint w, uint h, byte fmt);
 
     /// <summary>Does <paramref name="soft"/> fractional texels out of <paramref name="total"/> cross the soft-alpha floor?</summary>
     internal static bool IsSoft(long soft, long total) => soft > total / SoftDenom;
@@ -60,6 +66,51 @@ internal static unsafe class TexCoverageOf
         uint uh = h > 0 ? (uint)h : 0u;
         fixed (byte* p = blocks)
             return (TexCoverage)cxrs_tex_cov_bcn(p, (nuint)blocks.Length, uw, uh, (byte)f);
+    }
+
+    private static TexCoverage UnpackStats(uint packed, out byte holes, out byte graded)
+    {
+        holes = (byte)((packed >> 8) & 0xFFu);
+        graded = (byte)((packed >> 16) & 0xFFu);
+        return (TexCoverage)(packed & 0xFFu);
+    }
+
+    /// <summary>Verdict plus quantized hole and graded fractions for an RGBA8 image.</summary>
+    internal static TexCoverage OfRasterStats(ReadOnlySpan<byte> px, int w, int h, int stride, out byte holes, out byte graded)
+    {
+        holes = 0; graded = 0;
+        if (stride < 4) return TexCoverage.Opaque;
+        if (w <= 0 || h <= 0) return TexCoverage.Unknown;
+        fixed (byte* p = px)
+            return UnpackStats(cxrs_tex_cov_stats_raster(p, (nuint)px.Length, (uint)w, (uint)h, (uint)stride), out holes, out graded);
+    }
+
+    /// <summary>Verdict plus hole and graded fractions in <c>[0, 1]</c> for an RGBA8 image.</summary>
+    internal static TexCoverage OfRasterStats(ReadOnlySpan<byte> px, int w, int h, int stride, out float holes, out float graded)
+    {
+        var cov = OfRasterStats(px, w, h, stride, out byte h8, out byte g8);
+        holes = h8 * (1f / 255f);
+        graded = g8 * (1f / 255f);
+        return cov;
+    }
+
+    /// <summary>Verdict plus quantized hole and graded fractions for a BCn level 0.</summary>
+    internal static TexCoverage OfBcnStats(ReadOnlySpan<byte> blocks, int w, int h, Fmt f, ref byte[] scratch, out byte holes, out byte graded)
+    {
+        _ = scratch;
+        uint uw = w > 0 ? (uint)w : 0u;
+        uint uh = h > 0 ? (uint)h : 0u;
+        fixed (byte* p = blocks)
+            return UnpackStats(cxrs_tex_cov_stats_bcn(p, (nuint)blocks.Length, uw, uh, (byte)f), out holes, out graded);
+    }
+
+    /// <summary>Verdict plus hole and graded fractions in <c>[0, 1]</c> for a BCn level 0.</summary>
+    internal static TexCoverage OfBcnStats(ReadOnlySpan<byte> blocks, int w, int h, Fmt f, ref byte[] scratch, out float holes, out float graded)
+    {
+        var cov = OfBcnStats(blocks, w, h, f, ref scratch, out byte h8, out byte g8);
+        holes = h8 * (1f / 255f);
+        graded = g8 * (1f / 255f);
+        return cov;
     }
 
     /// <summary>The <c>texcov:</c> note's text naming the decode route and its cutout impact.</summary>
@@ -154,6 +205,23 @@ internal static unsafe class TexCoverageOf
         Expect(Why(route, TexCoverage.Cutout).Contains("Cutout", StringComparison.Ordinal)
                && !Why(route, TexCoverage.Cutout).Contains("cutout test is off", StringComparison.Ordinal),
             "a Cutout verdict must not claim the test is off -- its alpha IS tested");
+
+        Expect(OfRasterStats(Rgba(255, 255, 255, 255), 2, 2, 4, out float rH, out float rG) == TexCoverage.Opaque
+               && rH == 0f && rG == 0f, "Opaque raster stats mismatch");
+        Expect(OfRasterStats(Rgba(255, 0, 255, 0), 2, 2, 4, out rH, out rG) == TexCoverage.Cutout
+               && Math.Abs(rH - 128f / 255f) < 1e-5f && rG == 0f, "Cutout raster stats mismatch");
+        Expect(OfRasterStats(Rgba(255, 51, 52, 244), 2, 2, 4, out rH, out rG) == TexCoverage.Blended
+               && Math.Abs(rH - 64f / 255f) < 1e-5f && Math.Abs(rG - 128f / 255f) < 1e-5f,
+            "Blended raster stats mismatch");
+        Expect(OfBcnStats(bc1, 4, 4, Fmt.Bc1, ref scratch, out float bH, out float bG) == TexCoverage.Opaque
+               && bH == 0f && bG == 0f, "BC1 stats mismatch");
+        idx1.CopyTo(bc3, 2);
+        Expect(OfBcnStats(bc3, 4, 4, Fmt.Bc3, ref scratch, out bH, out bG) == TexCoverage.Cutout
+               && bH == 1f && bG == 0f, "BC3 cutout stats mismatch");
+        idx2.CopyTo(bc3, 2);
+        Expect(OfBcnStats(bc3, 4, 4, Fmt.Bc3, ref scratch, out bH, out bG) == TexCoverage.Blended
+               && bH == 0f && bG == 1f, "BC3 graded stats mismatch");
+
         log.Info(ok ? "TexCoverage.SelfCheck: passed" : "TexCoverage.SelfCheck: FAILED");
         return ok;
     }

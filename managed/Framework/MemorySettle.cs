@@ -33,6 +33,9 @@ internal static class MemorySettle
     {
         public long Next, SettledAt, PeriodAt, TrimmedSlack;
         public Thread? Watcher;
+        public volatile bool CanCompact = true, CompactPending, TrimPending;
+        public bool ModeInit;
+        public GCLatencyMode Mode = GCLatencyMode.Interactive;
     }
 
     private static readonly SettleState _state = new();
@@ -69,24 +72,50 @@ internal static class MemorySettle
     }
 
     /// <summary>The per-present check, from the main thread: a timestamp compare until a period ends.
-    /// <paramref name="dropCaches"/> lets go of what a load kept for itself, just before the compaction.</summary>
-    internal static void Frame(long now, ExtenderLog? log, Action dropCaches)
+    /// <paramref name="dropCaches"/> lets go of what a load kept for itself, just before the compaction;
+    /// when <paramref name="canCompact"/> is false (active gameplay), latency is held at
+    /// <see cref="GCLatencyMode.SustainedLowLatency"/> and blocking compaction waits for a hold or menu.</summary>
+    internal static void Frame(long now, ExtenderLog? log, Action dropCaches, bool canCompact = true)
     {
         SettleState s = _state;
+        s.CanCompact = canCompact;
         if (s.Watcher == null) { s.Watcher = new Thread(() => Watch(log)) { IsBackground = true, Name = "cx-memwatch" }; s.Watcher.Start(); }
-        if (now < s.Next) return;
+        GCLatencyMode want = canCompact ? GCLatencyMode.Interactive : GCLatencyMode.SustainedLowLatency;
+        if (!s.ModeInit || s.Mode != want)
+        {
+            s.ModeInit = true;
+            try
+            {
+                if (GCSettings.LatencyMode != want) GCSettings.LatencyMode = want;
+                s.Mode = GCSettings.LatencyMode;
+            }
+            catch (Exception) { s.Mode = want; }
+        }
+        bool pending = canCompact && s.CompactPending;
+        if (now < s.Next)
+        {
+            if (!pending) return;
+            s.CompactPending = false;
+            long t0p = Stopwatch.GetTimestamp(), beforep = Environment.WorkingSet;
+            dropCaches();
+            Compact();
+            s.TrimPending = true;
+            log?.Info($"MemorySettle: compacted (deferred), rss {beforep / MiB} -> {Environment.WorkingSet / MiB} MiB in {(Stopwatch.GetTimestamp() - t0p) * 1000 / Stopwatch.Frequency} ms");
+            return;
+        }
         s.Next = now + PeriodSeconds * Stopwatch.Frequency;
         Malloc(out _, out _, out long slack);
         Verdict v = Step(s, GC.GetTotalAllocatedBytes(), slack);
-        if (!v.Compact && !v.Trim) return;
+        if (!v.Compact && !v.Trim && !pending) return;
+        bool doCompact = canCompact && (pending || v.Compact);
+        if (v.Compact && !canCompact) s.CompactPending = true;
+        if (v.Trim || doCompact) s.TrimPending = true;
+        if (!doCompact) return;
+        s.CompactPending = false;
         long t0 = Stopwatch.GetTimestamp(), before = Environment.WorkingSet;
-        if (v.Compact)
-        {
-            dropCaches();
-            Compact();
-        }
-        if (v.Trim && OperatingSystem.IsLinux()) MallocTrim(0);
-        log?.Info($"MemorySettle: {(v.Compact ? "compacted and " : "")}trimmed, rss {before / MiB} -> {Environment.WorkingSet / MiB} MiB in {(Stopwatch.GetTimestamp() - t0) * 1000 / Stopwatch.Frequency} ms");
+        dropCaches();
+        Compact();
+        log?.Info($"MemorySettle: compacted, rss {before / MiB} -> {Environment.WorkingSet / MiB} MiB in {(Stopwatch.GetTimestamp() - t0) * 1000 / Stopwatch.Frequency} ms");
     }
 
     private static void Compact()
@@ -98,20 +127,35 @@ internal static class MemorySettle
     /// <summary>Pure: the managed heap has grown far enough past <paramref name="floor"/> to collect now.</summary>
     internal static bool LoadDue(long floor, long now) => now - floor >= LoadGrowthBytes;
 
-    /// <summary>The bound on a load's peak: a load's decode buffers die fast, and latency=Batch leaves them for a gen2
-    /// that may not come until the settle, a gigabyte or more later.</summary>
+    /// <summary>The bound on a load's peak and off-thread glibc trim: trims queued by <see cref="Frame"/> run here
+    /// rather than on the render thread, and mid-load compaction waits for <see cref="SettleState.CanCompact"/> unless
+    /// managed growth hits twice <see cref="LoadGrowthBytes"/>.</summary>
     private static void Watch(ExtenderLog? log)
     {
+        Affinity.ClearThis();
+        SettleState s = _state;
         long floor = GC.GetTotalMemory(false);
         for (;;)
         {
             BlockingWait.Sleep(WatchMs, "between looks at the managed heap's growth");
+            if (s.TrimPending)
+            {
+                s.TrimPending = false;
+                if (OperatingSystem.IsLinux())
+                {
+                    long t0t = Stopwatch.GetTimestamp(), before = Environment.WorkingSet;
+                    MallocTrim(0);
+                    log?.Info($"MemorySettle: trimmed, rss {before / MiB} -> {Environment.WorkingSet / MiB} MiB in {(Stopwatch.GetTimestamp() - t0t) * 1000 / Stopwatch.Frequency} ms");
+                }
+            }
             long now = GC.GetTotalMemory(false);
-            if (!LoadDue(floor, now)) { floor = Math.Min(floor, now); continue; }
+            bool can = s.CanCompact;
+            bool due = can ? LoadDue(floor, now) : (now - floor >= 2 * LoadGrowthBytes);
+            if (!due) { floor = Math.Min(floor, now); continue; }
             long t0 = Stopwatch.GetTimestamp();
             Compact();
             floor = GC.GetTotalMemory(false);
-            log?.Info($"MemorySettle: mid-load collection, managed {now / MiB} -> {floor / MiB} MiB in {(Stopwatch.GetTimestamp() - t0) * 1000 / Stopwatch.Frequency} ms");
+            log?.Info($"MemorySettle: {(can ? "mid-load" : "ceiling")} collection, managed {now / MiB} -> {floor / MiB} MiB in {(Stopwatch.GetTimestamp() - t0) * 1000 / Stopwatch.Frequency} ms");
         }
     }
 

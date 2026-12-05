@@ -189,6 +189,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (_oDbRecipe[held] != recipe)
             {
+                DbInvalidatePltRecipe(_oDbRecipe[held]);
+                DbInvalidatePltRecipe(recipe);
                 // A recipe swap (e.g. rigged dangly -> stock dynamic) can drop RecipeFlag.Skinned before PoseSkinned
                 // runs, stranding _oBone on a Fmt.Static draw; clear it and rebuild order/casters.
                 int b = _oBone[held];
@@ -196,6 +198,7 @@ public sealed unsafe partial class AlloyRenderer
                 _oBone[held] = -1;
                 DbWriteColumns(held, part, recipe);
                 DbSetGen++;
+                if (IsTileOrStaticObj(part)) StaticDbSetGen++;
                 CasterGen++;
                 CasterPass.ListChanged();
                 DbId po = SceneDb.PartObj[part];
@@ -221,10 +224,12 @@ public sealed unsafe partial class AlloyRenderer
         // thing every reader of it means by it ("the slot changed hands"). It used to be the generation
         // current at the seat, with DbOrder re-stamping every live slot afterwards; see DbOrder.
         _gate[i].EnrollGen = ++_enrollGen;
+        DbInvalidatePltRecipe(recipe);
         DbWriteColumns(i, part, recipe);
         SceneDb.PartSlot[part] = i;
         _dbSeated++;
-        DbSetChanged(_churn.Seat(i, part));
+        DbSetChanged(_churn.Seat(i, part, out bool tileStatic));
+        if (tileStatic) StaticDbSetGen++;
         return i;
     }
 
@@ -235,9 +240,11 @@ public sealed unsafe partial class AlloyRenderer
         int held = SceneDb.PartSlot[part];
         int recipe = SceneDb.PartRecipe[part];
         if (held < 0 || recipe < 0 || (uint)held >= (uint)_oDbPart.Length || _oDbPart[held] != part) return;
+        DbInvalidatePltRecipe(recipe);
         DbWriteColumns(held, part, recipe);
         DbTexDirty(held);
         DbSetGen++;
+        if (IsTileOrStaticObj(part)) StaticDbSetGen++;
         CasterGen++;
         CasterPass.ListChanged();
         DbId po = SceneDb.PartObj[part];
@@ -257,7 +264,8 @@ public sealed unsafe partial class AlloyRenderer
         _contentSpill.Set(i, false);
         FreeSlot(i);
         _dbReleased++;
-        DbSetChanged(_churn.Release(i, part));
+        DbSetChanged(_churn.Release(i, part, out bool tileStatic));
+        if (tileStatic) StaticDbSetGen++;
     }
 
     /// <summary>Everything about a draw that does not change while this part holds this slot.</summary>
@@ -691,9 +699,10 @@ public sealed unsafe partial class AlloyRenderer
     internal static int DbCasterTid(int slot) => (int)DbCasterTexId(slot).Value;
 
     /// <summary>A DB caster's mask as the masked DEPTH stage needs it: the GL name it binds and what the decode
-    /// said that texture's alpha carries. False = nothing to alpha-test against, and the caster casts solid.
+    /// said that texture's alpha carries (<paramref name="holes"/> and <paramref name="graded"/> fractions in
+    /// <c>[0, 1]</c>, conservative <c>1f</c> until decoded). False = nothing to alpha-test against, and the caster casts solid.
     /// <para>Never through <c>OwnedTextures</c>: database textures skip the engine's upload funnel, so its
-    /// tables know none of them. <paramref name="holes"/> is a VERDICT (cutout 1, slab 0), not a fraction.</para></summary>
+    /// tables know none of them.</para></summary>
     internal static bool DbCasterMask(int slot, out int name, out float holes, out float graded)
     {
         name = 0; holes = 0f; graded = 0f;
@@ -702,11 +711,22 @@ public sealed unsafe partial class AlloyRenderer
         TexRegistry.WatchMask(id);
         if (!TexRegistry.TryDrawable(id, out uint gl, out _)) return false;
         name = (int)gl;
-        switch (TexRegistry.Coverage(id))
+        if ((_oSlots[slot] & EnvSlot) != 0 || DbEnvMapped(_oDbPart[slot], id))
+            return true;
+        TexCoverage cov = TexRegistry.Coverage(id);
+        switch (cov)
         {
             case TexCoverage.Opaque: break;                             // a slab: the solid stage
-            case TexCoverage.Blended when !TexRegistry.TxiPunchthrough(id): holes = 1f; graded = 1f; break;    // #363's glass, through the dither
-            default: holes = 1f; break;                                 // Cutout, and Unknown taken as one
+            case TexCoverage.Unknown: holes = 1f; break;                // unloaded/unknown: conservative cutout until arrival
+            case TexCoverage.Blended:
+                bool punch = TexRegistry.TxiPunchthrough(id);
+                if (!TexRegistry.MaskStats(id, out holes, out graded)) { holes = 1f; graded = punch ? 0f : 1f; }
+                else if (punch) graded = 0f;
+                break;
+            default:                                                    // Cutout: real fraction; clamp > 0 so mask=1 always alpha-tests
+                if (!TexRegistry.MaskStats(id, out holes, out _)) holes = 1f;
+                else if (holes == 0f) holes = 1f / 255f;
+                break;
         }
         return true;
     }
@@ -729,7 +749,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!SceneDb.Objects.Valid(obj)) { DbSyncCastOk(i); return false; }
         int o = obj.Index;
         ref DrawRecordBlock r = ref _dData[i];
-        bool fresh = _gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen;
+        bool enrolledNew = _gate[i].RecEnroll != _gate[i].EnrollGen;
+        bool fresh = _gate[i].RecGen != _recEpoch || enrolledNew;
         var f = default(RecordFrameState);
         f.HasModel = true;
         f.Model = SceneDb.PartWorld[part];
@@ -739,7 +760,12 @@ public sealed unsafe partial class AlloyRenderer
         f.Dissolve = fresh ? 0f : r.Dissolve;
         Vector4 tint = SceneDb.ObjTint[o];
         f.Lit = _oLit[i];
-        f.Alpha = SceneDb.PartAlpha[part] * SceneDb.PartFade[part] * Unseen.Alpha(o, tint.W, f.Lit);
+        float partAlpha = SceneDb.PartAlpha[part], partFade = SceneDb.PartFade[part];
+        float unseenAlpha = Unseen.Alpha(o, tint.W, f.Lit);
+        int cls = _oCls[i] <= (byte)AlloyClass.Cutout && partAlpha * partFade * unseenAlpha < 1f
+                ? (int)AlloyClass.Blended : _oCls[i];
+        f.Alpha = partAlpha * partFade * GhostAlpha(i, cls, unseenAlpha);
+        int feat = (int)_oFeat[i * 4];
         if (f.Lit)
         {
             Vector4 amb = DrawRecipe.Ambient(recipe), dif = DrawRecipe.Diffuse(recipe);
@@ -747,10 +773,38 @@ public sealed unsafe partial class AlloyRenderer
             f.DifR = dif.X * tint.X; f.DifG = dif.Y * tint.Y; f.DifB = dif.Z * tint.Z;
             Vector3 emi = SceneDb.PartSelfIllum[part] + SceneDb.ObjEmissive[o];
             f.EmiR = emi.X; f.EmiG = emi.Y; f.EmiB = emi.Z;
-            f.Slots = Unseen.Slots(o, _oSlots[i] | _oParam[i].SlotFlags);
+            int baseSlots;
+            if (!fresh && _recTexStamp[i] != 0)
+                baseSlots = _recSlotMask[i];
+            else
+            {
+                baseSlots = _oSlots[i];
+                for (int s = 1; s < TexHandles.MaterialSlots; s++)
+                    if (TexRegistry.Handle(DbTexOf(part, recipe, s)) == 0)
+                        baseSlots &= ~DrawRecipe.MaskBitOf(s, feat);
+            }
+            if (cls == (int)AlloyClass.Blended && DbUntextured(i)) baseSlots |= NoShadowBit;
+            f.Slots = Unseen.Slots(o, baseSlots | _oParam[i].SlotFlags);
         }
-        f.FeatX = ShaderFeatures.WithPose((int)_oFeat[i * 4], _oBone[i] >= 0);
+        f.FeatX = ShaderFeatures.WithPose(feat, _oBone[i] >= 0);
         f.FeatY = _oBone[i] >= 0 ? _oBone[i] : _oFeat[i * 4 + 1];
+
+        DbId sc = SceneDb.ObjScene[o];
+        bool world = SceneDb.Scenes.Valid(sc) && SceneDb.SceneIsWorld[sc.Index];
+        float castAlpha = partAlpha * unseenAlpha;
+        ushort castKey = (ushort)((1 << 14)
+            | (world ? (1 << 0) : 0)
+            | ((SceneDb.ObjFlags[o] & (ObjFlag.NoShadow | ObjFlag.Sky)) == 0 ? (1 << 1) : 0)
+            | (SceneDb.ObjVisible[o] ? (1 << 2) : 0)
+            | (SceneDb.PartEnabled[part] ? (1 << 3) : 0)
+            | (!SceneDb.PartMerged[part] ? (1 << 4) : 0)
+            | (partFade < 1f ? (1 << 5) : 0)
+            | (tint.W <= 0f ? (1 << 6) : 0)
+            | ((castAlpha <= 0f ? 0 : castAlpha < 1f ? 1 : 2) << 7)
+            | (!SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) ? (1 << 9) : 0)
+            | ((_oCls[i] & 7) << 10)
+            | (_oBone[i] >= 0 ? (1 << 13) : 0));
+        bool castChanged = fresh || _sphDirty.CastKey[i] != castKey;
 
         if (fresh) DbWriteStable(ref r, i);
         // #302's mover level, stamped HERE as well as in StageDbPart: this fold write consumes the move, so the
@@ -758,16 +812,20 @@ public sealed unsafe partial class AlloyRenderer
         var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
         bool moved = WritePerFrame(ref r, in f, roll: true, fresh: fresh);
         if (fresh || moved) MarkRecordDirty(i);
-        if (casterMoved || fresh) _recMovedAt[i] = _frameSeq;
-        if (moverMoved || fresh) _mvMovedAt[i] = _frameSeq;
+        if (casterMoved || enrolledNew) _recMovedAt[i] = _frameSeq;
+        if (moverMoved) _mvMovedAt[i] = _frameSeq;
         _gate[i].RecGen = _recEpoch; _gate[i].RecEnroll = _gate[i].EnrollGen; _gate[i].RecFrame = _frameSeq;
-        DbWriteSphere(i, in f);
+        if (fresh || casterMoved || moverMoved) DbWriteSphere(i, in f);
         if (fresh || moved)
         {
             DbWriteWorldBox(i, recipe, in f.Model);
             AppendCasterTouched(i);
         }
-        DbSyncCastOk(i);
+        if (castChanged)
+        {
+            DbSyncCastOk(i);
+            _sphDirty.CastKey[i] = castKey;
+        }
         return true;
     }
 
@@ -796,6 +854,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Synchronise cast admission on the main thread from live DB columns.</summary>
     private static void DbSyncCastOk(int i)
     {
+        _sphDirty.CastKey[i] = 0;
         int part = _oDbPart[i];
         if (part < 0 || !SceneDb.Parts.LiveAt(part))
         {
@@ -861,27 +920,103 @@ public sealed unsafe partial class AlloyRenderer
         bool exempt = _oBone[i] >= 0 || (rf & RecipeFlag.Dangly) != 0
                       || ContentPrograms.MayMove((int)_oFeat[i * 4]) || !(_oR[i] > 0f);
         float cx, cy, cz, rad;
+        float scale = DbScaleOf(in f.Model);
         if (exempt) { cx = 0f; cy = 0f; cz = 0f; rad = NeverCull; }
         else
         {
             Vector3 c = Vector3.Transform(new Vector3(_oCx[i], _oCy[i], _oCz[i]), f.Model);
             cx = c.X; cy = c.Y; cz = c.Z;
-            rad = _oR[i] * DbScaleOf(in f.Model);
+            rad = _oR[i] * scale;
         }
         _dSph[i] = new Sphere { Center = new Vector3(cx, cy, cz), Radius = rad };
         // The caster sphere is the same bound, GEOMETRIC even for the exempted kinds, with a skinned part's
         // pose slack: a bind-pose box does not reach where an extended arm or a swinging cloak does.
         Vector3 gc = Vector3.Transform(new Vector3(_oBx[i], _oBy[i], _oBz[i]), f.Model);
-        float gr = _oBr[i] * DbScaleOf(in f.Model);
+        float gr = _oBr[i] * scale;
         float bare = gr;
         // A rigged dangly part leaves its rest pose by its own authored cage, not by a creature's reach, and
         // its recipe carries BOTH flags -- so this branch has to come first.
         if ((rf & RecipeFlag.Dangly) != 0 && _oBone[i] >= 0)
-            gr += DbAnim.DanglyCasterSlack(_oDbPart[i]) * DbScaleOf(in f.Model);
+            gr += DbAnim.DanglyCasterSlack(_oDbPart[i]) * scale;
         else if ((rf & RecipeFlag.Skinned) != 0) gr = MathF.Max(gr + 2f, 3f);
         if (!(gr > 0f)) gr = DegenerateCasterRadius;
         _dCastSlack[i] = bare > 0f ? gr - bare : 0f;
         _dCastSph[i] = new Sphere { Center = gc, Radius = gr };
+        MarkSphereDirty(i);
+    }
+
+    /// <summary>Dirty slot rings for incremental GPU sphere uploads: a two-frame bank ring for
+    /// <see cref="CullPassVk"/> (whose storage buffers rotate at N-2) and a one-frame list for
+    /// <see cref="CasterGatherVk"/>'s single persistent buffer. Overflows past <see cref="SphereDirtyState.Cap"/>
+    /// fall back to a whole-buffer upload.</summary>
+    private sealed class SphereDirtyState
+    {
+        public const int Cap = 512;
+        public readonly int[] SphA = new int[Cap];
+        public readonly int[] SphB = new int[Cap];
+        public int CurrBank;
+        public int CurrN, PrevN;
+        public bool CurrFull = true, PrevFull = true;
+        public readonly int[] Cast = new int[Cap];
+        public int CastN;
+        public bool CastFull = true;
+        public readonly ushort[] CastKey = new ushort[MaxOwned];
+    }
+
+    private static readonly SphereDirtyState _sphDirty = new();
+
+    private static void MarkSphereDirty(int slot)
+    {
+        SphereDirtyState d = _sphDirty;
+        if (!d.CurrFull)
+        {
+            int[] buf = d.CurrBank == 0 ? d.SphA : d.SphB;
+            int n = System.Threading.Interlocked.Increment(ref d.CurrN) - 1;
+            if (n < SphereDirtyState.Cap) buf[n] = slot;
+            else d.CurrFull = true;
+        }
+        if (!d.CastFull)
+        {
+            int n = System.Threading.Interlocked.Increment(ref d.CastN) - 1;
+            if (n < SphereDirtyState.Cap) d.Cast[n] = slot;
+            else d.CastFull = true;
+        }
+    }
+
+    private static void ResetSphereDirty()
+    {
+        SphereDirtyState d = _sphDirty;
+        d.CurrN = d.PrevN = d.CastN = 0;
+        d.CurrFull = d.PrevFull = d.CastFull = true;
+    }
+
+    /// <summary>Drain the 2-frame <c>_dSph</c> dirty ring for <c>CullPassVk</c>. Render thread only, after staging.</summary>
+    internal static void TakeCullSphereDirty(out ReadOnlySpan<int> dirtyPrev, out ReadOnlySpan<int> dirtyCurr, out bool full)
+    {
+        SphereDirtyState d = _sphDirty;
+        bool currFull = d.CurrFull || d.CurrN > SphereDirtyState.Cap;
+        full = currFull || d.PrevFull;
+        int[] currBuf = d.CurrBank == 0 ? d.SphA : d.SphB;
+        int[] prevBuf = d.CurrBank == 0 ? d.SphB : d.SphA;
+        int currN = currFull ? 0 : d.CurrN;
+        int prevN = d.PrevFull ? 0 : d.PrevN;
+        dirtyCurr = currBuf.AsSpan(0, currN);
+        dirtyPrev = prevBuf.AsSpan(0, prevN);
+        d.PrevFull = currFull;
+        d.PrevN = currN;
+        d.CurrBank ^= 1;
+        d.CurrN = 0;
+        d.CurrFull = false;
+    }
+
+    /// <summary>Drain the 1-frame <c>_dCastSph</c> dirty list for <c>CasterGatherVk</c>. Render/main thread only.</summary>
+    internal static void TakeCastSphereDirty(out ReadOnlySpan<int> dirty, out bool full)
+    {
+        SphereDirtyState d = _sphDirty;
+        full = d.CastFull || d.CastN > SphereDirtyState.Cap;
+        dirty = full ? ReadOnlySpan<int>.Empty : d.Cast.AsSpan(0, d.CastN);
+        d.CastN = 0;
+        d.CastFull = false;
     }
 
     /// <summary>The largest axis scale a composed matrix applies -- the factor a radius has to carry so a
@@ -1299,12 +1434,23 @@ public sealed unsafe partial class AlloyRenderer
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
         _dbSeated = 0; _dbReleased = 0; _dbNoRange = 0;
+        ResetSphereDirty();
     }
 
     /// <summary>Bumped whenever the DB slot SET changes (a seat or a release). The order and the area index are
     /// rebuilt off this edge and no other, so a frame in which nothing was created or destroyed re-sorts
     /// nothing.</summary>
     internal static int DbSetGen = 1;
+
+    /// <summary>Bumped only when a <see cref="ObjFlag.Tile"/> or <see cref="ObjFlag.Static"/> slot is seated,
+    /// released, or changes recipe, so static-only consumers skip creature/FX churn.</summary>
+    internal static int StaticDbSetGen { get => _churn.StaticSetGen; set => _churn.StaticSetGen = value; }
+
+    private static bool IsTileOrStaticObj(int part)
+    {
+        DbId po = SceneDb.PartObj[part];
+        return SceneDb.Objects.Valid(po) && (SceneDb.ObjFlags[po.Index] & (ObjFlag.Tile | ObjFlag.Static)) != 0;
+    }
 
     /// <summary>The slot set changed: a DB part was seated or released.
     /// <para>A STATIC part also has to reach the shadow side: the sun's staleness predicate is
@@ -1419,6 +1565,7 @@ public sealed unsafe partial class AlloyRenderer
     /// behind them split static/mover, with the objects that churned most.</summary>
     private sealed class OrderChurnState
     {
+        internal int StaticSetGen = 1;
         internal int Rebuilds, Static, Mover;
         internal long Ticks, IndexTicks;
         private readonly int[] _byObj = new int[SceneDb.MaxObjects];
@@ -1426,23 +1573,30 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Was the slot's tenant a static object when it was seated? Read back at the release, when
         /// the object row may already be dead or recycled.</summary>
         private readonly bool[] _static = new bool[MaxOwned];
+        private readonly bool[] _tileStatic = new bool[MaxOwned];
 
         /// <summary>Count one seat; true when the part belongs to a static object, or to none that can be named,
-        /// which is treated as the world.</summary>
-        internal bool Seat(int slot, int part)
+        /// which is treated as the world. <paramref name="tileStatic"/> tracks <see cref="ObjFlag.Tile"/> or
+        /// <see cref="ObjFlag.Static"/> membership for <see cref="StaticDbSetGen"/>.</summary>
+        internal bool Seat(int slot, int part, out bool tileStatic)
         {
             DbId o = SceneDb.PartObj[part];
-            bool world = !SceneDb.Objects.Valid(o) || (SceneDb.ObjFlags[o.Index] & ObjFlag.Static) != 0;
-            if (SceneDb.Objects.Valid(o)) _byObj[o.Index]++;
+            bool valid = SceneDb.Objects.Valid(o);
+            bool world = !valid || (SceneDb.ObjFlags[o.Index] & ObjFlag.Static) != 0;
+            tileStatic = valid && (SceneDb.ObjFlags[o.Index] & (ObjFlag.Tile | ObjFlag.Static)) != 0;
+            if (valid) _byObj[o.Index]++;
             _static[slot] = world;
+            _tileStatic[slot] = tileStatic;
             return Count(world);
         }
 
         /// <summary>Count one release, by the static-ness its seat recorded.</summary>
-        internal bool Release(int slot, int part)
+        internal bool Release(int slot, int part, out bool tileStatic)
         {
             DbId o = SceneDb.PartObj[part];
             if (SceneDb.Objects.Valid(o)) _byObj[o.Index]++;
+            tileStatic = _tileStatic[slot];
+            _tileStatic[slot] = false;
             return Count(_static[slot]);
         }
 

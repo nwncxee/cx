@@ -175,6 +175,23 @@ internal sealed unsafe partial class VkBackend
         check.Expect(c.TryGetHashed(a.AsSpan(..1), 7, out ulong h1) && h1 == 13 && c.TryGetHashed(a.AsSpan(..2), 7, out ulong h2) && h2 == 14,
             "two strings on one hash: one lost its set to the other");
         check.Expect(c.TryGet(a, out got) && got == 11 && c.TryGet(b, out got) && got == 12, "a later add lost an earlier set");
+        BindingKey[] sameBucket = [K(1, obj: 99)];
+        c.AddHashed(sameBucket, 7, 15);
+        c.InvalidateObject(99);
+        check.Expect(!c.TryGetHashed(sameBucket, 7, out _)
+                  && c.TryGetHashed(a.AsSpan(..1), 7, out h1) && h1 == 13
+                  && c.TryGetHashed(a.AsSpan(..2), 7, out h2) && h2 == 14,
+            "invalidating one entry in a hash bucket tombstones it without hiding earlier entries on the same hash");
+        c.InvalidateObject(8);
+        check.Expect(!c.TryGet(b, out _) && c.TryGet(a, out got) && got == 11,
+            "invalidating object 8 dropped b while keeping a");
+        c.Add(b, 16);
+        check.Expect(c.TryGet(b, out got) && got == 16, "re-adding b after invalidation did not return its new set");
+        BindingKey[] samp = [new(1, VkDescriptorType.CombinedImageSampler, VkImageLayout.ShaderReadOnlyOptimal, 10, 42, 0, 0)];
+        c.Add(samp, 17);
+        c.InvalidateSampler(42);
+        check.Expect(!c.TryGet(samp, out _) && c.TryGet(a, out got) && got == 11 && c.TryGet(b, out got) && got == 16,
+            "invalidating sampler 42 dropped samp while keeping entries on sampler 3");
         c.Clear();
         check.Expect(!c.TryGet(a, out _) && !c.TryGet(b, out _) && !c.TryGetHashed(a.AsSpan(..1), 7, out _), "a cleared cache held a set");
         c.Add(b, 21);

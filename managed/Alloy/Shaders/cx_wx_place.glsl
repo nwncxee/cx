@@ -21,8 +21,15 @@ vec2 cxClusterXY;
 #include "cx_lightfrag.glsl"
 #include "cx_sunshadow.glsl"
 #include "cx_probeshape.glsl"
+bool cxWxSkipLocal = false;
+float CxWxLocalShadow(int slot, vec3 wp, vec3 l, float r2, float b, float vd, bool dyn)
+{
+    return cxWxSkipLocal ? 1.0 : CxLocalShadowQ(slot, wp, l, r2, b, vd, dyn);
+}
 #define CX_WX_LAMPS 1
+#define CxLocalShadowQ CxWxLocalShadow
 #include "cx_wx_shade.glsl"
+#undef CxLocalShadowQ
 #include "cx_wx_sky.glsl"
 #include "cx_vfrain.glsl"
 
@@ -67,6 +74,7 @@ bool CxWxPlace(uint id, out vec4 r0, out vec4 r1, out vec4 r2, out vec4 r3, out 
     float len = uKind == 2 ? uQuad.x : CX_WX_DROP_M + uBlur * uSpeed * 1.125 * CX_WX_SHUTTER;
     // thinned by drop COUNT to none 25 m out, where the fog's veil holds the same share; CX_WX_LENS keeps the lens clear
     float dist = length(uEye - P);
+    if (uKind == 3 && dist > 18.0) return false;
     float edge = CxWxNearKeep(dist) * (uKind == 3 ? 1.0 : smoothstep(CX_WX_LENS, CX_WX_LENS * 3.0, dist));
     vec4 cv = uView * vec4(P, 1.0);
     vec4 cc = uProj * cv;
@@ -89,6 +97,7 @@ bool CxWxPlace(uint id, out vec4 r0, out vec4 r1, out vec4 r2, out vec4 r3, out 
     if (uLit != 0)
     {
         cxClusterXY = (cc.xy / max(cc.w, 1e-3) * 0.5 + 0.5) * vec2(uGrid.xy);
+        cxWxSkipLocal = dist > 14.0;
         lamps = CxWxLampsDir(P, max(-cv.z, 1e-3), lampDir);
         sunVis = CxSunShadow(P, uAreaDir, 1.0, 1.0);
         // no surface normal: the sun reaches a drop or flake through a forward-scattering lobe, a lamp from wherever it stands
