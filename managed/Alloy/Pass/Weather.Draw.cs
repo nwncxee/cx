@@ -92,7 +92,7 @@ internal static unsafe partial class Weather
     private const float SnowDirCosTol = 0.9659258f;   // cos 15° horizontal azimuth deadband
     private const float RainDirCosTol = 0.9996573f;   // cos 1.5° fall vector deadband
 
-    private static void ResetCoverDir() => _coverDir = new CoverDirState();
+    private static void ResetCoverDir() { _coverDir.HasSnow = false; _coverDir.HasRain = false; }
 
     /// <summary>The cover map's bake direction: rain's wind-leaning fall vector, but a fixed small tilt into
     /// the wind while snow falls or lies -- the leaning vector snowed the lee side of every wall and left the
