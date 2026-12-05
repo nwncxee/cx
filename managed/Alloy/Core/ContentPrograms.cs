@@ -467,6 +467,7 @@ internal static unsafe class ContentPrograms
 
     private static void Drop(Stage s)
     {
+        bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
         s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.Wanted = false; s.FactsRead = false;
         s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
@@ -476,6 +477,7 @@ internal static unsafe class ContentPrograms
         s.HostVs = ""; s.HostFs = "";
         s.NatVs = -1; s.NatFs = -1;
         NoteSettled();
+        if (hadSetsAlpha) Db.DrawRecipe.MaterialLanded();
     }
 
     private static void Fail(Stage s, string why)

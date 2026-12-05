@@ -61,6 +61,8 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         public int IconPressedBtn;
         public int ToastPressedBtn;
         public int LastShaderReloadGen;
+        public int ShaderRetryCount;
+        public long ShaderRetryNextTick;
         public bool WasInModule, WasAtMenu;
         public bool EngineTexRefreshAllPending;
         public readonly HashSet<string> PendingEngineTex = new(StringComparer.OrdinalIgnoreCase);
@@ -78,6 +80,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
     private static readonly WorkshopState _s = new();
 
     private static bool Visible => GameGate.InGame || GameGate.AtMainMenu || GameGate.OptionsOpen;
+    private static bool ToastsVisible => Visible && !MovieService.OnScreen && !LoadScreen.PanelUp;
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -546,6 +549,15 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         });
     }
 
+    internal static void OnMetadataKnobChanged()
+    {
+        if (EngineLink.InClient() && WorkshopKnobs.Enabled.Boot && WorkshopKnobs.Metadata.V && !_s.AutoFetchStarted)
+        {
+            _s.AutoFetchStarted = true;
+            StartMetadataFetch(includeCached: false, isAuto: true);
+        }
+    }
+
     private static WorkshopSnapshotData GetSnapshot()
     {
         lock (_s.SnapshotGate)
@@ -618,7 +630,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         Layer = UiLayer.Popup,
         Focusable = false,
         CapturesPointer = true,
-        HitTestOverride = static (px, py) => HudToast.Contains(px, py),
+        HitTestOverride = static (px, py) => ToastsVisible && HudToast.Contains(px, py),
         OnMouseButton = OnToastButton,
         OnMouseMotion = OnToastMotion,
         DrawContent = DrawToasts,
@@ -664,7 +676,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             }
             return false;
         }
-        if (!HudToast.Contains(x, y))
+        if (!ToastsVisible || !HudToast.Contains(x, y))
         {
             _s.ToastPressedBtn = 0;
             return false;
@@ -677,6 +689,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
 
     private static bool OnToastMotion(int x, int y)
     {
+        if (!ToastsVisible)
+        {
+            HudToast.HoverAt(float.MinValue, float.MinValue);
+            return false;
+        }
         HudToast.HoverAt(x, y);
         return false;
     }
@@ -732,7 +749,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
 
     private static void DrawToasts()
     {
-        if (!HudToast.HasActive) return;
+        if (!ToastsVisible || !HudToast.HasActive) return;
         if (_s.Log == null || !(NullGl.Active || Gl.Init(_s.Log)) || !TextRig.Ready) return;
         int vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280;
         int vh = TextRig.ViewportH > 0 ? TextRig.ViewportH : 720;
@@ -745,8 +762,13 @@ public sealed unsafe partial class WorkshopService : IExtenderService
                 TextRig.ReleaseFace(_s.ToastSmallPx, ToastFaceOwner);
             _s.ToastBodyPx = wantBody;
             _s.ToastSmallPx = wantSmall;
-            _s.ToastBodyFace = TextRig.Face(wantBody, ToastFaceOwner) ?? TextRig.Atlas;
-            _s.ToastSmallFace = TextRig.Face(wantSmall, ToastFaceOwner) ?? _s.ToastBodyFace;
+            GlyphAtlas bodyFace = TextRig.Face(wantBody, ToastFaceOwner) ?? TextRig.Atlas;
+            int epAfterBody = TextRig.AtlasEpoch;
+            GlyphAtlas smallFace = TextRig.Face(wantSmall, ToastFaceOwner) ?? bodyFace;
+            if (TextRig.AtlasEpoch != epAfterBody)
+                bodyFace = TextRig.BakedFace(wantBody) ?? bodyFace;
+            _s.ToastBodyFace = bodyFace;
+            _s.ToastSmallFace = smallFace;
             _s.ToastEpoch = TextRig.AtlasEpoch;
         }
         GlyphAtlas? body = _s.ToastBodyFace ?? TextRig.Atlas;
@@ -807,8 +829,13 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             TextRig.ReleaseFace(_s.SmallPx, FaceOwner);
         _s.FacePx = bodyPx;
         _s.SmallPx = smallPx;
-        _s.BodyFace = TextRig.Face(_s.FacePx, FaceOwner) ?? TextRig.Atlas;
-        _s.SmallFace = TextRig.Face(_s.SmallPx, FaceOwner) ?? _s.BodyFace;
+        GlyphAtlas body = TextRig.Face(_s.FacePx, FaceOwner) ?? TextRig.Atlas;
+        int epAfterBody = TextRig.AtlasEpoch;
+        GlyphAtlas small = TextRig.Face(_s.SmallPx, FaceOwner) ?? body;
+        if (TextRig.AtlasEpoch != epAfterBody)
+            body = TextRig.BakedFace(_s.FacePx) ?? body;
+        _s.BodyFace = body;
+        _s.SmallFace = small;
         _s.Epoch = TextRig.AtlasEpoch;
     }
 
@@ -850,11 +877,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
     {
         if (button != 1)
         {
-            lock (_s.UiGate) return _s.Win.Open && Visible && _s.Win.Contains(x, y);
+            lock (_s.UiGate) return _s.Win.Open && Visible;
         }
         if (!down)
         {
-            lock (_s.UiGate) return _s.Win.Open && Visible && _s.Win.MouseUp();
+            lock (_s.UiGate) return _s.Win.MouseUp();
         }
         Refit();
         bool stillOpen;
@@ -897,7 +924,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         bool textEditing = false;
         lock (_s.UiGate)
         {
-            if (!_s.Win.Open) return false;
+            if (!_s.Win.Open || !Visible) return false;
             if (_s.Win.KeyDown(sdlKey, sdlMods))
             {
                 textEditing = _s.Win.TextEditing;
@@ -921,7 +948,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         if (string.IsNullOrEmpty(s)) return;
         lock (_s.UiGate)
         {
-            if (!_s.Win.Open || !_s.Win.TextEditing) return;
+            if (!_s.Win.Open || !Visible || !_s.Win.TextEditing) return;
             _s.Win.TextInput(s);
         }
     }
@@ -946,6 +973,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
 
         if ((_s.EngineTexRefreshAllPending || _s.PendingEngineTex.Count > 0) && !TexStream.InTransition)
         {
+            if (Renderer.On) TexLoad.InvalidateAll();
             if ((_s.EngineTexRefreshAllPending || _s.PendingEngineTex.Count > RefreshAllEngineTexThreshold) && EngineFn.AurTextureRefreshAll != null)
             {
                 _s.EngineTexRefreshAllPending = false;
@@ -961,10 +989,24 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             }
         }
 
+        if (ShaderResource.TakeTransientRetry() && _s.ShaderRetryCount < 2 && _s.ShaderRetryNextTick == 0)
+            _s.ShaderRetryNextTick = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 20;
+        if (_s.ShaderRetryNextTick != 0 && Stopwatch.GetTimestamp() >= _s.ShaderRetryNextTick)
+        {
+            _s.ShaderRetryNextTick = 0;
+            _s.ShaderRetryCount++;
+            AlloyRenderer.RequestShaderReload();
+        }
+
         (int shdGen, int rebuilt, int kept, int fallbacks) = AlloyRenderer.ShaderReloadOutcome();
         if (shdGen != _s.LastShaderReloadGen)
         {
             _s.LastShaderReloadGen = shdGen;
+            if (kept == 0 && fallbacks == 0)
+            {
+                _s.ShaderRetryCount = 0;
+                _s.ShaderRetryNextTick = 0;
+            }
             if (WorkshopKnobs.DevReloadToast.V)
             {
                 if (kept > 0)
@@ -1006,6 +1048,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         for (int i = 0; i < _s.ReloadBatch.Count; i++)
         {
             HotReloadItem item = _s.ReloadBatch[i];
+            if (item.ResRef == "*" && string.Equals(item.Ext, "archive_refresh", StringComparison.OrdinalIgnoreCase))
+            {
+                anyArchive = true;
+                continue;
+            }
             if (item.ResRef == "*" && string.Equals(item.Ext, "dev_refresh", StringComparison.OrdinalIgnoreCase))
             {
                 fullRefresh = true;
@@ -1093,6 +1140,14 @@ public sealed unsafe partial class WorkshopService : IExtenderService
 
             if (_s.ReloadTex.Count > 0)
                 TexRegistry.QueueResetMany(_s.ReloadTex);
+
+            if (_s.ReloadMtr.Count > 0 || _s.ReloadTex.Count > 0 || fullRefresh || anyArchive)
+            {
+                if (fullRefresh || anyArchive)
+                    TexLoad.InvalidateAll();
+                else
+                    TexLoad.InvalidateLoose();
+            }
         }
 
         bool wantEngineRefreshAll = fullRefresh || anyArchive || _s.ReloadTex.Count > RefreshAllEngineTexThreshold;
@@ -1143,10 +1198,6 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         {
             if (_s.ReloadMtr.Count > 0 || _s.ReloadTex.Count > 0 || fullRefresh || anyArchive)
             {
-                if (fullRefresh || anyArchive)
-                    TexLoad.InvalidateAll();
-                else
-                    TexLoad.InvalidateLoose();
                 TexRegistry.FlushResets();
                 GrassField.Rebake();
                 EnvProbe.Revoke();
@@ -1255,7 +1306,18 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         lock (_s.UiGate) winOpen = _s.Win.Open;
         if (!winOpen) return;
         if (left) { Close(); return; }
-        if (!Visible) return;
+        if (!Visible)
+        {
+            lock (_s.UiGate)
+            {
+                if (_s.HostWin is { } hw)
+                {
+                    hw.SuppressChords = false;
+                    if (hw.WantsKeyboard) UiHost.RequestKeyboard(hw, false);
+                }
+            }
+            return;
+        }
 
         if (IsSnapshotDirty())
             _ = GetSnapshot();
@@ -1264,6 +1326,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         lock (_s.UiGate)
         {
             if (!_s.Win.Open) return;
+            SyncKeyboardLocked(_s.HostWin);
             if (_s.Epoch != TextRig.AtlasEpoch)
             {
                 _s.BodyFace = TextRig.BakedFace(_s.FacePx) ?? TextRig.Atlas;

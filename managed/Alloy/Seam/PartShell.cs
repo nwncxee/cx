@@ -125,11 +125,13 @@ public static unsafe class PartShell
             nint next = h->Next;
             int part = h->Part;
             bool inRange = count > 0 && part >= first && part < first + count;
-            bool belongsForeign = !inRange
+            (string NodeName, byte LodTree, uint PartOwnerObj) parked = default;
+            bool matchesParked = part < 0 && _pool.ParkedMeta.TryGetValue(p, out parked) && parked.PartOwnerObj == partOwnerObj.Value;
+            bool belongsForeign = !inRange && !matchesParked
                 && ((uint)part < (uint)SceneDb.PartObj.Length
                     && !SceneDb.PartObj[part].IsNull
                     && SceneDb.PartObj[part].Value != partOwnerObj.Value);
-            bool extract = part >= 0 && (inRange || (hostObj.Value == partOwnerObj.Value && !belongsForeign));
+            bool extract = matchesParked || (part >= 0 && (inRange || (hostObj.Value == partOwnerObj.Value && !belongsForeign)));
             if (!extract)
             {
                 h->Next = 0;
@@ -142,7 +144,13 @@ public static unsafe class PartShell
                 h->Next = 0;
                 string nodeName = "";
                 byte lodTree = 0;
-                if (inRange)
+                if (matchesParked)
+                {
+                    nodeName = parked.NodeName;
+                    lodTree = parked.LodTree;
+                    _pool.ParkedMeta.Remove(p);
+                }
+                else if (inRange)
                 {
                     lodTree = SceneDb.PartLodTree[part];
                     Mdl.ModelDef? pm = SceneDb.PartModel[part];
@@ -200,6 +208,7 @@ public static unsafe class PartShell
             {
                 consumed[matchedOffset] = true;
                 h->Part = first + matchedOffset;
+                _pool.ParkedMeta.Remove(shell);
                 h->Next = activeHead;
                 activeHead = shell;
             }
@@ -208,6 +217,7 @@ public static unsafe class PartShell
                 // Keep unmatched shells parked on activeHead (Part = -1) while the host lives
                 // so retiring/quarantining doesn't orphan external Part pointers across hot-reloads.
                 h->Part = -1;
+                _pool.ParkedMeta[shell] = (name, lodTree, partOwnerObj.Value);
                 h->Next = activeHead;
                 activeHead = shell;
             }
@@ -243,6 +253,7 @@ public static unsafe class PartShell
         {
             Head* h = Headroom<Head>.Header(p);
             nint next = h->Next;
+            _pool.ParkedMeta.Remove(p);
             h->ObjId = 0;                      // retired: Resolve fails, GetWorld takes the poison path
             h->RetiredAt = SeamShell.FrameNo;
             _alive--;
@@ -298,7 +309,12 @@ public static unsafe class PartShell
     /// <summary>The quarantine, and the spares past it that <see cref="For"/> mints from before the heap, so reuse
     /// never waits on the platform allocator's order and a held shell, never on the list, is never handed out.
     /// ponytail: the spares stay at the session's high-water mark; a cap that frees past it would bound them.</summary>
-    internal sealed class PoolState { internal nint Quarantine, Spare; internal long Quarantined, Spares; }
+    internal sealed class PoolState
+    {
+        internal nint Quarantine, Spare;
+        internal long Quarantined, Spares;
+        internal readonly System.Collections.Generic.Dictionary<nint, (string NodeName, byte LodTree, uint PartOwnerObj)> ParkedMeta = new();
+    }
     private static readonly PoolState _pool = new();
 
     /// <summary>Retired part shells past their quarantine, waiting to be minted again.</summary>

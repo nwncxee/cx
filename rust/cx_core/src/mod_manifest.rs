@@ -124,15 +124,38 @@ pub fn parse_cx_mod_toml(text: &str) -> Result<ModManifest, String> {
                 }
             }
         } else {
-            let mut buf = strip_toml_comment(rhs_raw).trim().to_string();
+            let mut quote_state = TomlQuoteState::None;
+            let first = strip_toml_comment_stateful(rhs_raw, &mut quote_state);
+            let mut buf = if quote_state == TomlQuoteState::None {
+                first.trim().to_string()
+            } else {
+                first.trim_start().to_string()
+            };
             // Accumulate multiline arrays until balanced outside quotes.
             if buf.starts_with('[') && !has_closed_array(&buf) {
                 while i < lines.len() && !has_closed_array(&buf) {
-                    let next_s = strip_toml_comment(lines[i]).trim();
+                    let was_multiline = quote_state != TomlQuoteState::None;
+                    let stripped = strip_toml_comment_stateful(lines[i], &mut quote_state);
                     i += 1;
-                    if !next_s.is_empty() {
-                        buf.push(' ');
-                        buf.push_str(next_s);
+                    if was_multiline {
+                        buf.push('\n');
+                        let piece = if quote_state == TomlQuoteState::None {
+                            stripped.trim_end()
+                        } else {
+                            stripped
+                        };
+                        buf.push_str(piece);
+                    } else {
+                        let s = stripped.trim_start();
+                        let s = if quote_state == TomlQuoteState::None {
+                            s.trim_end()
+                        } else {
+                            s
+                        };
+                        if !s.is_empty() || quote_state != TomlQuoteState::None {
+                            buf.push(' ');
+                            buf.push_str(s);
+                        }
                     }
                 }
                 if !has_closed_array(&buf) {
@@ -266,15 +289,58 @@ fn apply_manifest_toml_field(out: &mut ModManifest, key: &str, val: &str) -> Res
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TomlQuoteState {
+    None,
+    TripleDouble,
+    TripleSingle,
+}
+
 fn strip_toml_comment(line: &str) -> &str {
+    let mut state = TomlQuoteState::None;
+    strip_toml_comment_stateful(line, &mut state)
+}
+
+fn strip_toml_comment_stateful<'a>(line: &'a str, state: &mut TomlQuoteState) -> &'a str {
     let b = line.as_bytes();
     let mut in_double = false;
     let mut in_single = false;
     let mut escape = false;
-    for (idx, &ch) in b.iter().enumerate() {
+    let mut idx = 0usize;
+    while idx < b.len() {
+        let ch = b[idx];
         if escape {
             escape = false;
+            idx += 1;
             continue;
+        }
+        match *state {
+            TomlQuoteState::TripleDouble => {
+                if ch == b'\\' {
+                    escape = true;
+                    idx += 1;
+                } else if b[idx..].starts_with(b"\"\"\"") {
+                    while idx < b.len() && b[idx] == b'"' {
+                        idx += 1;
+                    }
+                    *state = TomlQuoteState::None;
+                } else {
+                    idx += 1;
+                }
+                continue;
+            }
+            TomlQuoteState::TripleSingle => {
+                if b[idx..].starts_with(b"'''") {
+                    while idx < b.len() && b[idx] == b'\'' {
+                        idx += 1;
+                    }
+                    *state = TomlQuoteState::None;
+                } else {
+                    idx += 1;
+                }
+                continue;
+            }
+            TomlQuoteState::None => {}
         }
         if in_double {
             if ch == b'\\' {
@@ -286,6 +352,14 @@ fn strip_toml_comment(line: &str) -> &str {
             if ch == b'\'' {
                 in_single = false;
             }
+        } else if b[idx..].starts_with(b"\"\"\"") {
+            *state = TomlQuoteState::TripleDouble;
+            idx += 3;
+            continue;
+        } else if b[idx..].starts_with(b"'''") {
+            *state = TomlQuoteState::TripleSingle;
+            idx += 3;
+            continue;
         } else if ch == b'"' {
             in_double = true;
         } else if ch == b'\'' {
@@ -293,6 +367,7 @@ fn strip_toml_comment(line: &str) -> &str {
         } else if ch == b'#' {
             return &line[..idx];
         }
+        idx += 1;
     }
     line
 }
@@ -620,6 +695,18 @@ fn unescape_quoted(raw: &str, fail_on_trailing_bs: bool, allow_line_cont: bool) 
                 } else {
                     out.push('\u{FFFD}');
                 }
+            }
+            'U' => {
+                let hi = parse_hex4(&mut chars)
+                    .ok_or_else(|| String::from("invalid \\UXXXXXXXX escape in string"))?
+                    as u32;
+                let lo = parse_hex4(&mut chars)
+                    .ok_or_else(|| String::from("invalid \\UXXXXXXXX escape in string"))?
+                    as u32;
+                let cp = (hi << 16) | lo;
+                let ch = char::from_u32(cp)
+                    .ok_or_else(|| format!("invalid \\U{cp:08X} unicode scalar in string"))?;
+                out.push(ch);
             }
             c if allow_line_cont && matches!(c, ' ' | '\t' | '\r' | '\n') => {
                 let mut rest = chars.clone();
@@ -1863,5 +1950,33 @@ Literal 'quote' and # hash
             &mut inc_seen,
         );
         assert_eq!(cross_issues.iter().filter(|i| i.kind == DepIssueKind::OrderViolation).count(), 1);
+
+        // Stateful TOML comment stripping across multiline arrays + \UXXXXXXXX escapes.
+        let m_arr = parse_cx_mod_toml(concat!(
+            "description = \"\"\"star \\U0001F600 \\U00000041\"\"\"\n",
+            "ignore = [\n",
+            "  \"\"\"\nline1\n# keep hash\n\nline2\"\"\", # trailing comment\n",
+            "  '''\nlit1\n# keep lit''',\n",
+            "]\n",
+        ))
+        .expect("multiline array triple-quoted strings and \\U escape parse cleanly");
+        assert_eq!(m_arr.description.as_deref(), Some("star \u{1F600} A"));
+        assert_eq!(
+            m_arr.ignore,
+            vec![
+                String::from("line1\n# keep hash\n\nline2"),
+                String::from("lit1\n# keep lit"),
+            ]
+        );
+        assert!(parse_cx_mod_toml("description = \"\\U0041\"").is_err());
+        assert!(parse_cx_mod_toml("description = \"\\U00110000\"").is_err());
+
+        let m_single = parse_cx_mod_toml(concat!(
+            "ignore = [\"\"\"foo\" #bar\"\"\"] # comment\n",
+            "tags = ['''foo' #bar'''] # comment 2\n",
+        ))
+        .expect("single-line triple-quoted array elements with # inside quotes");
+        assert_eq!(m_single.ignore, vec![String::from("foo\" #bar")]);
+        assert_eq!(m_single.tags, vec![String::from("foo' #bar")]);
     }
 }

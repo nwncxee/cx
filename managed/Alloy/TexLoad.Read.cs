@@ -250,7 +250,16 @@ internal static class TexLoadRead
                         return null;
                     }
                     catch (IOException e) { why = e.Message; if (keep) RemoveOpen(loc.Path, h); return null; }
-                    if (got != want) { why = $"read {got} of {want} bytes at {loc.Offset}"; return null; }
+                    if (got != want)
+                    {
+                        if (keep)
+                        {
+                            RemoveOpen(loc.Path, h);
+                            if (attempt + 1 < MaxAttempts) continue;
+                        }
+                        why = $"read {got} of {want} bytes at {loc.Offset}";
+                        return null;
+                    }
                     return _buf;
                 }
                 finally

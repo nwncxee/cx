@@ -29,9 +29,18 @@ internal static class WorkshopSteamApi
         public readonly object Gate = new();
         public bool Checked;
         public bool Available;
+        public bool? TestOverride;
     }
 
     private static readonly SslProbeState _ssl = new();
+
+    internal static bool HttpsAvailable => _ssl.TestOverride ?? LiveHttpAvailable(null);
+
+    internal static bool? TestHttpsAvailableOverride
+    {
+        get => _ssl.TestOverride;
+        set => _ssl.TestOverride = value;
+    }
 
     private static bool TryLoadAndFreeSsl(string name)
     {
@@ -247,8 +256,21 @@ internal sealed class WorkshopMetadataFetcher
                     IsBackground = true,
                     Name = "cx-workshop-meta",
                 };
-                thread.Start();
-                return true;
+                try
+                {
+                    thread.Start();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    lock (_gate)
+                    {
+                        _inFlight = false;
+                        _statusText = "Steam Web API worker unavailable";
+                    }
+                    try { log?.Info($"Workshop metadata worker start failed: {ex.Message}"); } catch { }
+                    return false;
+                }
             }
         }
         if (notifyEmpty) onFinished?.Invoke(0, "All mod names are cached");

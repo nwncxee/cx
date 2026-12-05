@@ -20,35 +20,58 @@ public sealed partial class WorkshopWindow
 
     private readonly record struct SettingsRowDef(int Id, SettingsItemKind Kind, string Title, string Subtitle);
 
+    private enum SettingsRowTone : byte
+    {
+        Normal = 0,
+        Grey = 1,
+        Red = 2,
+    }
+
+    private const int RowSecCore = 0;
+    private const int RowEnabled = 1;
+    private const int RowRecursive = 2;
+    private const int RowPriority = 3;
+    private const int RowDevPriority = 4;
+    private const int RowSecDev = 5;
+    private const int RowDevWatch = 6;
+    private const int RowDevReloadToast = 7;
+    private const int RowSecSteam = 8;
+    private const int RowMetadata = 9;
+    private const int RowPath = 10;
+    private const int RowSecMaint = 11;
+    private const int RowReset = 12;
+
+    private const uint ErrorRgb = 0xEB4D47u; // not-an-offset: 24-bit RGB color
     private const string HintSettingsPath = "Auto-discover (or paste Steam root / steamapps / 704450 path)...";
 
     private readonly string[][] _settingsSubLines = new string[SettingsRows.Length][];
+    private readonly string[][] _settingsNoteLines = new string[SettingsRows.Length][];
     private readonly float[] _settingsRowHeights = new float[SettingsRows.Length];
-    private int _settingsDisabledMask;
+    private ulong _settingsStateSig;
 
     private static readonly SettingsRowDef[] SettingsRows =
     {
-        new(0, SettingsItemKind.Section, "CORE MOD MANAGER", ""),
-        new(1, SettingsItemKind.Toggle, "Enable CX Mod & Asset Manager",
+        new(RowSecCore, SettingsItemKind.Section, "CORE MOD MANAGER", ""),
+        new(RowEnabled, SettingsItemKind.Toggle, "Enable CX Mod & Asset Manager",
             "Mounts Steam Workshop, override/, mods/, development/, and linked folders. Changes take effect on restart."),
-        new(2, SettingsItemKind.Toggle, "Scan nested asset subfolders",
+        new(RowRecursive, SettingsItemKind.Toggle, "Scan nested asset subfolders",
             "Indexes files inside nested subfolders of mod packages and git repos (ignores .git)."),
-        new(3, SettingsItemKind.Prio, "Workshop/Mods vs local override",
+        new(RowPriority, SettingsItemKind.Prio, "Workshop/Mods vs local override",
             "Controls whether loose files in local override/ or Override packages win overlapping files."),
-        new(4, SettingsItemKind.DevPrio, "Dev packages vs development/ root",
+        new(RowDevPriority, SettingsItemKind.DevPrio, "Dev packages vs development/ root",
             "Controls whether loose files in development/ or managed Dev packages win conflicts."),
-        new(5, SettingsItemKind.Section, "DEVELOPMENT & HOT-RELOAD", ""),
-        new(6, SettingsItemKind.Toggle, "Live hot-reload in development/ & linked Dev folders",
+        new(RowSecDev, SettingsItemKind.Section, "DEVELOPMENT & HOT-RELOAD", ""),
+        new(RowDevWatch, SettingsItemKind.Toggle, "Live hot-reload in development/ & linked Dev folders",
             "Automatically detects edited textures, materials, shaders (.shd), models, fonts, and 2DAs in Dev packages."),
-        new(7, SettingsItemKind.ToggleWithTest, "Show HUD toast on asset hot-reload",
+        new(RowDevReloadToast, SettingsItemKind.ToggleWithTest, "Show HUD toast on asset hot-reload",
             "Shows a brief HUD notice whenever Development assets are hot-reloaded."),
-        new(8, SettingsItemKind.Section, "STEAM WORKSHOP & PATHS", ""),
-        new(9, SettingsItemKind.Toggle, "Fetch Steam Workshop names",
+        new(RowSecSteam, SettingsItemKind.Section, "STEAM WORKSHOP & PATHS", ""),
+        new(RowMetadata, SettingsItemKind.Toggle, "Fetch Steam Workshop names",
             "Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg."),
-        new(10, SettingsItemKind.PathEditor, "Custom Steam Workshop folder",
+        new(RowPath, SettingsItemKind.PathEditor, "Custom Steam Workshop folder",
             "Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery."),
-        new(11, SettingsItemKind.Section, "MAINTENANCE", ""),
-        new(12, SettingsItemKind.Reset, "Reset Mod Settings to Defaults",
+        new(RowSecMaint, SettingsItemKind.Section, "MAINTENANCE", ""),
+        new(RowReset, SettingsItemKind.Reset, "Reset Mod Settings to Defaults",
             "Restores user & advanced workshop.* settings in cx.cfg to their defaults (click twice to confirm)."),
     };
 
@@ -56,16 +79,26 @@ public sealed partial class WorkshopWindow
 
     internal static Knob? SettingsKnob(int rowIdx) => rowIdx switch
     {
-        1 => WorkshopKnobs.Enabled,
-        2 => WorkshopKnobs.Recursive,
-        3 => WorkshopKnobs.Priority,
-        4 => WorkshopKnobs.DevPriority,
-        6 => WorkshopKnobs.DevWatch,
-        7 => WorkshopKnobs.DevReloadToast,
-        9 => WorkshopKnobs.Metadata,
-        10 => WorkshopKnobs.Path,
+        RowEnabled => WorkshopKnobs.Enabled,
+        RowRecursive => WorkshopKnobs.Recursive,
+        RowPriority => WorkshopKnobs.Priority,
+        RowDevPriority => WorkshopKnobs.DevPriority,
+        RowDevWatch => WorkshopKnobs.DevWatch,
+        RowDevReloadToast => WorkshopKnobs.DevReloadToast,
+        RowMetadata => WorkshopKnobs.Metadata,
+        RowPath => WorkshopKnobs.Path,
         _ => null,
     };
+
+    private static (string L0, string L1) SettingsPrioLabels(SettingsItemKind kind)
+    {
+        Knob<int> k = kind == SettingsItemKind.DevPrio ? WorkshopKnobs.DevPriority : WorkshopKnobs.Priority;
+        string d0 = kind == SettingsItemKind.DevPrio ? "Below development/ root" : "Below local override";
+        string d1 = kind == SettingsItemKind.DevPrio ? "Above development/ root" : "Above local override (stock)";
+        string l0 = k.Choices.Length > 0 && !string.IsNullOrEmpty(k.Choices[0]) ? k.Choices[0] : d0;
+        string l1 = k.Choices.Length > 1 && !string.IsNullOrEmpty(k.Choices[1]) ? k.Choices[1] : d1;
+        return (l0, l1);
+    }
 
     private static string SettingsRowTitle(int rowIdx)
         => SettingsKnob(rowIdx)?.Label ?? SettingsRows[rowIdx].Title;
@@ -76,25 +109,74 @@ public sealed partial class WorkshopWindow
         return k != null && !string.IsNullOrEmpty(k.Help) ? k.Help : SettingsRows[rowIdx].Subtitle;
     }
 
-    private static bool KnobEditable(Knob k) => !k.Enforced && !k.Disabled && WorkshopKnobs.UiEnabled();
+    private bool KnobEditable(Knob k)
+        => !k.Enforced
+        && !k.Disabled
+        && !(ReferenceEquals(k, WorkshopKnobs.Metadata) && !WorkshopSteamApi.HttpsAvailable)
+        && (ReferenceEquals(k, WorkshopKnobs.Enabled)
+            || (WorkshopKnobs.UiEnabled() && (_snap.EnabledBoot || k.Effect != Effect.Live)));
 
-    private static int ComputeSettingsDisabledMask()
+    private string KnobDisabledReason(Knob k)
     {
-        int mask = 0;
-        for (int i = 0; i < SettingsRows.Length; i++)
-            if (SettingsRowDisabled(i, out _)) mask |= 1 << i;
-        return mask;
+        if (k.Enforced) return "Held by server";
+        if (k.Disabled) return "Unavailable";
+        if (ReferenceEquals(k, WorkshopKnobs.Metadata) && !WorkshopSteamApi.HttpsAvailable)
+            return "Unavailable on this device: no system OpenSSL (libssl.so.3 / libssl.so.1.1)";
+        if (!ReferenceEquals(k, WorkshopKnobs.Enabled))
+        {
+            if (!WorkshopKnobs.UiEnabled()) return "Inactive while CX Mod & Asset Manager is off";
+            if (!_snap.EnabledBoot && k.Effect == Effect.Live)
+                return "Restart client after enabling Mod & Asset Manager to apply live changes";
+        }
+        return "";
     }
 
-    private static bool SettingsRowDisabled(int rowIdx, out string? reason)
+    private bool SettingsRowState(int rowIdx, out SettingsRowTone tone, out string? note)
     {
         Knob? k = SettingsKnob(rowIdx);
-        if (k == null) { reason = null; return false; }
-        if (k.Enforced) { reason = "Held by server"; return true; }
-        if (k.Disabled) { reason = "Unavailable"; return true; }
-        if (rowIdx != 1 && !WorkshopKnobs.UiEnabled()) { reason = "Inactive while CX Mod & Asset Manager is off"; return true; }
-        reason = null;
+        if (k == null)
+        {
+            tone = SettingsRowTone.Normal;
+            note = null;
+            return false;
+        }
+        if (!KnobEditable(k))
+        {
+            tone = ReferenceEquals(k, WorkshopKnobs.Metadata) && !k.Enforced && !k.Disabled && !WorkshopSteamApi.HttpsAvailable
+                ? SettingsRowTone.Red
+                : SettingsRowTone.Grey;
+            note = KnobDisabledReason(k);
+            return true;
+        }
+        if (rowIdx == RowDevWatch && !CX.Alloy.Renderer.On)
+        {
+            tone = SettingsRowTone.Normal;
+            note = "Alloy renderer off: textures, fonts & 2DAs reload live (shaders/materials/models need Alloy)";
+            return false;
+        }
+        tone = SettingsRowTone.Normal;
+        note = null;
         return false;
+    }
+
+    internal bool SettingsRowStatusForCheck(int rowIdx, out byte tone, out bool editable, out string? note)
+    {
+        bool locked = SettingsRowState(rowIdx, out SettingsRowTone t, out note);
+        tone = (byte)t;
+        editable = !locked;
+        return locked;
+    }
+
+    private ulong ComputeSettingsStateSig()
+    {
+        ulong sig = 0;
+        for (int i = 0; i < SettingsRows.Length; i++)
+        {
+            _ = SettingsRowState(i, out SettingsRowTone tone, out string? note);
+            ulong bits = (ulong)tone | (!string.IsNullOrEmpty(note) ? 4UL : 0UL);
+            sig |= bits << (i * 3);
+        }
+        return sig;
     }
 
     private bool SettingsResetArmedNow
@@ -133,10 +215,9 @@ public sealed partial class WorkshopWindow
             case SettingsItemKind.Prio:
             case SettingsItemKind.DevPrio:
             {
-                string l0 = rowIdx == 4 ? "Dev root wins" : "Local wins";
-                string l1 = rowIdx == 4 ? "Dev pkgs win" : "Mods win";
-                float w0 = (Small != null ? UiText.Measure(Small, l0) : 5.5f * Em) + 1.0f * Em;
-                float w1 = (Small != null ? UiText.Measure(Small, l1) : 6.0f * Em) + 1.0f * Em;
+                (string l0, string l1) = SettingsPrioLabels(row.Kind);
+                float w0 = (Small != null ? UiText.Measure(Small, l0) : 9.5f * Em) + 1.0f * Em;
+                float w1 = (Small != null ? UiText.Measure(Small, l1) : 10.5f * Em) + 1.0f * Em;
                 return btnRight - w1 - 1f - w0;
             }
             case SettingsItemKind.Reset:
@@ -157,8 +238,9 @@ public sealed partial class WorkshopWindow
     private void RebuildSettingsTab()
     {
         if (View != ManagerView.Settings) return;
-        _settingsDisabledMask = ComputeSettingsDisabledMask();
-        float right = RowContentRight(FullCol);
+        _settingsStateSig = ComputeSettingsStateSig();
+        // Reserve FullCol.Width unconditionally before wrapping: ContentH is assigned at the end of this method.
+        float right = FullCol.X + FullCol.W - FullCol.Width - 0.35f * Em;
         float left = FullCol.X + 0.65f * Em;
         float h = 0.4f * Em;
         for (int i = 0; i < SettingsRows.Length; i++)
@@ -167,6 +249,7 @@ public sealed partial class WorkshopWindow
             if (row.Kind == SettingsItemKind.Section)
             {
                 _settingsSubLines[i] = Array.Empty<string>();
+                _settingsNoteLines[i] = Array.Empty<string>();
                 _settingsRowHeights[i] = SettingsRowHeight(row.Kind);
             }
             else
@@ -176,7 +259,11 @@ public sealed partial class WorkshopWindow
                     : MathF.Max(8f * Em, SettingsControlLeftX(i, right) - 0.6f * Em - left);
                 string[] lines = WordWrap(Small, SettingsRowHelp(i), maxSubW);
                 _settingsSubLines[i] = lines;
-                float extra = SettingsRowDisabled(i, out _) ? SmallLh + 0.15f * Em : 0f;
+                _ = SettingsRowState(i, out _, out string? note);
+                float maxNoteW = MathF.Max(8f * Em, right - left - 0.8f * Em);
+                string[] noteLines = !string.IsNullOrEmpty(note) ? WordWrap(Small, note, maxNoteW) : Array.Empty<string>();
+                _settingsNoteLines[i] = noteLines;
+                float extra = noteLines.Length > 0 ? noteLines.Length * SmallLh + 0.15f * Em : 0f;
                 float baseH = row.Kind == SettingsItemKind.PathEditor
                     ? 0.55f * Em + BodyLh + lines.Length * SmallLh + extra + 2.35f * Em
                     : 0.55f * Em + BodyLh + lines.Length * SmallLh + extra + 0.45f * Em;
@@ -215,7 +302,7 @@ public sealed partial class WorkshopWindow
 
     internal void SettingsTestToastRect(out float x0, out float x1, out float y0, out float y1)
     {
-        SettingsRowToggleRect(7, out float togX0, out _, out y0, out y1);
+        SettingsRowToggleRect(RowDevReloadToast, out float togX0, out _, out y0, out y1);
         float w = (Small != null ? UiText.Measure(Small, "Test Toast") : 5.2f * Em) + 1.0f * Em;
         x1 = togX0 - 0.45f * Em;
         x0 = x1 - w;
@@ -228,17 +315,16 @@ public sealed partial class WorkshopWindow
         float h = 1.65f * Em;
         y0 = ry0 + (ry1 - ry0 - h) * 0.5f;
         y1 = y0 + h;
-        string l0 = rowIdx == 4 ? "Dev root wins" : "Local wins";
-        string l1 = rowIdx == 4 ? "Dev pkgs win" : "Mods win";
-        float w0 = (Small != null ? UiText.Measure(Small, l0) : 5.5f * Em) + 1.0f * Em;
-        float w1 = (Small != null ? UiText.Measure(Small, l1) : 6.0f * Em) + 1.0f * Em;
+        (string l0, string l1) = SettingsPrioLabels(SettingsRows[rowIdx].Kind);
+        float w0 = (Small != null ? UiText.Measure(Small, l0) : 9.5f * Em) + 1.0f * Em;
+        float w1 = (Small != null ? UiText.Measure(Small, l1) : 10.5f * Em) + 1.0f * Em;
         if (optIdx == 1) { x1 = right; x0 = x1 - w1; }
         else { x1 = right - w1 - 1f; x0 = x1 - w0; }
     }
 
     internal void SettingsPathBtnRect(int slot, out float x0, out float x1, out float y0, out float y1)
     {
-        SettingsRowBounds(10, out _, out float ry1);
+        SettingsRowBounds(RowPath, out _, out float ry1);
         float right = RowContentRight(FullCol) - 0.3f * Em;
         float h = 1.6f * Em;
         y1 = ry1 - 0.45f * Em;
@@ -264,7 +350,7 @@ public sealed partial class WorkshopWindow
 
     internal void SettingsResetRect(out float x0, out float x1, out float y0, out float y1)
     {
-        SettingsRowBounds(12, out float ry0, out float ry1);
+        SettingsRowBounds(RowReset, out float ry0, out float ry1);
         float right = RowContentRight(FullCol) - 0.3f * Em;
         float w = SettingsResetButtonWidth();
         float h = 1.65f * Em;
@@ -276,7 +362,7 @@ public sealed partial class WorkshopWindow
 
     private void DrawSettingsTabBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
     {
-        if (ComputeSettingsDisabledMask() != _settingsDisabledMask)
+        if (ComputeSettingsStateSig() != _settingsStateSig)
             RebuildSettingsTab();
 
         if (skin == null)
@@ -305,8 +391,8 @@ public sealed partial class WorkshopWindow
                 Fill(b, FullCol.X + 2f, sy0, right, sy1 - 2f, Role.HeaderBg, 0.22f);
 
             Knob? k = SettingsKnob(i);
-            bool disabled = SettingsRowDisabled(i, out string? disabledReason);
-            float alpha = disabled ? 0.45f : 1f;
+            bool disabled = SettingsRowState(i, out SettingsRowTone tone, out string? note);
+            float alpha = disabled ? (tone == SettingsRowTone.Red ? 0.55f : 0.45f) : 1f;
 
             if (k != null && !k.IsDefault)
             {
@@ -322,10 +408,10 @@ public sealed partial class WorkshopWindow
             {
                 bool val = i switch
                 {
-                    1 => WorkshopKnobs.UiEnabled(),
-                    2 => WorkshopKnobs.Recursive.V,
-                    6 => WorkshopKnobs.DevWatch.V,
-                    7 => WorkshopKnobs.DevReloadToast.V,
+                    RowEnabled => WorkshopKnobs.UiEnabled(),
+                    RowRecursive => WorkshopKnobs.Recursive.V,
+                    RowDevWatch => WorkshopKnobs.DevWatch.V,
+                    RowDevReloadToast => WorkshopKnobs.DevReloadToast.V,
                     _ => WorkshopKnobs.Metadata.V,
                 };
                 SettingsRowToggleRect(i, out float bx0, out float bx1, out float by0, out float by1);
@@ -350,14 +436,15 @@ public sealed partial class WorkshopWindow
                 }
                 titleClip = subClip = btnLeft - 0.6f * Em;
                 DrawButtonBox(b, rowArt, small, val ? "ON" : "OFF", bx0, by0, bx1, by1, active: val, hot: !disabled && _hoverSettingsBtn == i * 10, alpha: alpha);
+                if (tone == SettingsRowTone.Red)
+                    PanelChrome.Outline(b, bx0, by0, bx1, by1, ErrorRgb, 0.95f);
             }
             else if (row.Kind == SettingsItemKind.Prio || row.Kind == SettingsItemKind.DevPrio)
             {
                 int mode = row.Kind == SettingsItemKind.DevPrio ? WorkshopKnobs.DevPriority.V : WorkshopKnobs.Priority.V;
                 SettingsPrioBtnRect(i, 0, out float p0x0, out float p0x1, out float p0y0, out float p0y1);
                 SettingsPrioBtnRect(i, 1, out float p1x0, out float p1x1, out float p1y0, out float p1y1);
-                string l0 = row.Kind == SettingsItemKind.DevPrio ? "Dev root wins" : "Local wins";
-                string l1 = row.Kind == SettingsItemKind.DevPrio ? "Dev pkgs win" : "Mods win";
+                (string l0, string l1) = SettingsPrioLabels(row.Kind);
                 DrawButtonBox(b, rowArt, small, l0, p0x0, p0y0, p0x1, p0y1, active: mode != 1, hot: !disabled && _hoverSettingsBtn == i * 10, alpha: alpha);
                 DrawButtonBox(b, rowArt, small, l1, p1x0, p1y0, p1x1, p1y1, active: mode == 1, hot: !disabled && _hoverSettingsBtn == i * 10 + 1, alpha: alpha);
                 titleClip = subClip = p0x0 - 0.6f * Em;
@@ -430,8 +517,31 @@ public sealed partial class WorkshopWindow
                 DrawText(b, small, SettingsRowHelp(i), left, curSubY + small.Ascent, Role.Tx2, subClip, alpha);
                 curSubY += SmallLh;
             }
-            if (disabled && !string.IsNullOrEmpty(disabledReason))
-                DrawText(b, small, disabledReason, left, curSubY + small.Ascent, Role.Warn, subClip, 0.85f);
+            string[]? noteLines = _settingsNoteLines[i];
+            if (noteLines != null && noteLines.Length > 0)
+            {
+                float noteRight = right - 0.3f * Em;
+                for (int n = 0; n < noteLines.Length; n++)
+                {
+                    if (tone == SettingsRowTone.Red)
+                        UiText.Draw(b, small, noteLines[n], left, curSubY + small.Ascent, ErrorRgb, noteRight, 0.95f);
+                    else if (tone == SettingsRowTone.Grey)
+                        DrawText(b, small, noteLines[n], left, curSubY + small.Ascent, Role.Warn, noteRight, 0.85f);
+                    else
+                        DrawText(b, small, noteLines[n], left, curSubY + small.Ascent, Role.Tx2, noteRight, 0.9f);
+                    curSubY += SmallLh;
+                }
+            }
+            else if (!string.IsNullOrEmpty(note))
+            {
+                float noteRight = right - 0.3f * Em;
+                if (tone == SettingsRowTone.Red)
+                    UiText.Draw(b, small, note, left, curSubY + small.Ascent, ErrorRgb, noteRight, 0.95f);
+                else if (tone == SettingsRowTone.Grey)
+                    DrawText(b, small, note, left, curSubY + small.Ascent, Role.Warn, noteRight, 0.85f);
+                else
+                    DrawText(b, small, note, left, curSubY + small.Ascent, Role.Tx2, noteRight, 0.9f);
+            }
         }
 
         b.ClearClip();
@@ -455,7 +565,7 @@ public sealed partial class WorkshopWindow
         SettingsPathInputRect(out float ix0, out float ix1, out float iy0, out float iy1);
         if (In(mx, my, ix0, ix1, iy0, iy1))
         {
-            if (SettingsRowDisabled(10, out _))
+            if (SettingsRowState(RowPath, out _, out _))
             {
                 _settingsPathFocused = false;
                 return;
@@ -476,7 +586,7 @@ public sealed partial class WorkshopWindow
                     SettingsTestToastRect(out float tx0, out float tx1, out float ty0, out float ty1);
                     if (In(mx, my, tx0, tx1, ty0, ty1))
                     {
-                        if (SettingsRowDisabled(i, out _)) return;
+                        if (SettingsRowState(i, out _, out _)) return;
                         OnTestToast?.Invoke();
                         return;
                     }
@@ -484,14 +594,14 @@ public sealed partial class WorkshopWindow
                 SettingsRowToggleRect(i, out float bx0, out float bx1, out float by0, out float by1);
                 if (In(mx, my, bx0, bx1, by0, by1))
                 {
-                    if (SettingsRowDisabled(i, out _)) return;
+                    if (SettingsRowState(i, out _, out _)) return;
                     switch (i)
                     {
-                        case 1: WorkshopKnobs.Enabled.Set(!WorkshopKnobs.UiEnabled()); break;
-                        case 2: WorkshopKnobs.Recursive.Set(!WorkshopKnobs.Recursive.V); break;
-                        case 6: WorkshopKnobs.DevWatch.Set(!WorkshopKnobs.DevWatch.V); break;
-                        case 7: WorkshopKnobs.DevReloadToast.Set(!WorkshopKnobs.DevReloadToast.V); break;
-                        case 9: WorkshopKnobs.Metadata.Set(!WorkshopKnobs.Metadata.V); break;
+                        case RowEnabled: WorkshopKnobs.Enabled.Set(!WorkshopKnobs.UiEnabled()); break;
+                        case RowRecursive: WorkshopKnobs.Recursive.Set(!WorkshopKnobs.Recursive.V); break;
+                        case RowDevWatch: WorkshopKnobs.DevWatch.Set(!WorkshopKnobs.DevWatch.V); break;
+                        case RowDevReloadToast: WorkshopKnobs.DevReloadToast.Set(!WorkshopKnobs.DevReloadToast.V); break;
+                        case RowMetadata: WorkshopKnobs.Metadata.Set(!WorkshopKnobs.Metadata.V); break;
                     }
                     Relayout();
                     return;
@@ -503,7 +613,7 @@ public sealed partial class WorkshopWindow
                 {
                     SettingsPrioBtnRect(i, s, out float px0, out float px1, out float py0, out float py1);
                     if (!In(mx, my, px0, px1, py0, py1)) continue;
-                    if (SettingsRowDisabled(i, out _)) return;
+                    if (SettingsRowState(i, out _, out _)) return;
                     if (row.Kind == SettingsItemKind.Prio) WorkshopKnobs.Priority.Set(s);
                     else WorkshopKnobs.DevPriority.Set(s);
                     Relayout();
@@ -516,7 +626,7 @@ public sealed partial class WorkshopWindow
         {
             SettingsPathBtnRect(s, out float bx0, out float bx1, out float by0, out float by1);
             if (!In(mx, my, bx0, bx1, by0, by1)) continue;
-            if (SettingsRowDisabled(10, out _)) return;
+            if (SettingsRowState(RowPath, out _, out _)) return;
             switch (s)
             {
                 case 0:
@@ -560,7 +670,7 @@ public sealed partial class WorkshopWindow
 
     private void CommitSettingsPath()
     {
-        if (SettingsRowDisabled(10, out _))
+        if (SettingsRowState(RowPath, out _, out _))
         {
             _settingsPathFocused = false;
             return;
@@ -588,7 +698,7 @@ public sealed partial class WorkshopWindow
         for (int i = 0; i < SettingsRows.Length; i++)
         {
             SettingsRowDef row = SettingsRows[i];
-            bool disabled = SettingsRowDisabled(i, out string? reason);
+            bool disabled = SettingsRowState(i, out _, out string? reason);
             object tipKey = (object?)SettingsKnob(i) ?? row.Title;
             if (row.Kind == SettingsItemKind.Toggle || row.Kind == SettingsItemKind.ToggleWithTest)
             {
@@ -625,7 +735,7 @@ public sealed partial class WorkshopWindow
             }
         }
 
-        bool pathDisabled = SettingsRowDisabled(10, out string? pathReason);
+        bool pathDisabled = SettingsRowState(RowPath, out _, out string? pathReason);
         SettingsPathInputRect(out float ix0, out float ix1, out float iy0, out float iy1);
         if (pathDisabled && In(mx, my, ix0, ix1, iy0, iy1) && !string.IsNullOrEmpty(pathReason))
         {

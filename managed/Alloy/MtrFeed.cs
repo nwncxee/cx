@@ -182,6 +182,7 @@ internal static unsafe class MtrFeed
     private static void LateTangents(ModelDef model)
     {
         int late = 0;
+        bool danglyGrew = false;
         foreach (NodeDef n in model.Nodes)
         {
             MeshDef? m = n.Mesh;
@@ -191,11 +192,15 @@ internal static unsafe class MtrFeed
             int hint;
             lock (Gate) if (!_hint.TryGetValue(name, out hint)) continue;
             if (hint is not (2 or 3)) continue;
+            int prevVerts = m.Positions.Length;
             // A handedness split DUPLICATES vertices, and the skin, dangly and animmesh per-vertex arrays
             // follow it inside Tangents -- the same extra-vertex path the parse takes.
             MdlPost.Tangents(m, n);
+            if (n.Kind == NodeKind.Dangly && n.Dangly != null && n.Rig != null && m.Positions.Length != prevVerts)
+                danglyGrew = true;
             if (m.Tangents.Length != 0) late++;
         }
+        if (danglyGrew) Physics.DanglyRig.BuildAll(model);
         if (late > 0)
             _log?.Info($"MtrFeed: '{model.Name}' -- {late} mesh(es) got their tangent frame from a late .mtr read");
     }

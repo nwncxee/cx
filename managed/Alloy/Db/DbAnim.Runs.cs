@@ -505,11 +505,14 @@ public static unsafe partial class DbAnim
             if (!SceneDb.Objects.LiveAt(o)) continue;
             ModelDef? m = _addIn[o];
             if (m == null || keys.Contains(m.Name)) continue;
-            for (ModelDef? s = m.Super; s != null; s = s.Super)
+            for (ModelDef? cur = m; cur != null; cur = cur.Super)
             {
-                if (!keys.Contains(s.Name)) continue;
-                if (keys.Add(m.Name)) added = true;
-                break;
+                if ((!ReferenceEquals(cur, m) && keys.Contains(cur.Name))
+                    || (cur.SuperName.Length > 0 && keys.Contains(cur.SuperName)))
+                {
+                    if (keys.Add(m.Name)) added = true;
+                    break;
+                }
             }
         }
         return added;

@@ -258,11 +258,14 @@ public static unsafe partial class ModelCache
             {
                 ModelDef d = SortedDef(i);
                 if (keys.Contains(d.Name)) continue;
-                for (ModelDef? s = d.Super; s != null; s = s.Super)
+                for (ModelDef? cur = d; cur != null; cur = cur.Super)
                 {
-                    if (!keys.Contains(s.Name)) continue;
-                    if (keys.Add(d.Name)) added = true;
-                    break;
+                    if ((!ReferenceEquals(cur, d) && keys.Contains(cur.Name))
+                        || (cur.SuperName.Length > 0 && keys.Contains(cur.SuperName)))
+                    {
+                        if (keys.Add(d.Name)) added = true;
+                        break;
+                    }
                 }
             }
         } while (added);

@@ -295,7 +295,8 @@ internal static unsafe partial class PostStack
     private static void Build(VkBackend vk, Stage st, StageVk v, ExtenderLog log)
     {
         v.Tried = true;
-        string raw = ShaderStages.Source(st.Resref);
+        string embedded = ShaderStages.Source(st.Resref);
+        string raw = embedded;
         if (st == _fbpost)
         {
             // the chain spliced as GL's build splices it; an untouched text is no chain to host
@@ -311,9 +312,22 @@ internal static unsafe partial class PostStack
         {
             log.Info($"PostStack: the {st.Name} override is refused on Vulkan too -- it converts colour space or dropped uSrc");
             AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
-            vs = ShaderStages.Source(PostChain.ShdPostVs);
-            fs = raw;
-            stock = true;
+            if (!stock && ShaderContract.DisplaySafe(raw) && RendererContract.SlotSafe(raw, "uSrc"))
+            {
+                vs = ShaderStages.Source(PostChain.ShdPostVs);
+                fs = raw;
+                stock = true;
+            }
+            else if (st == _fbpost)
+            {
+                return;
+            }
+            else
+            {
+                vs = ShaderStages.Source(PostChain.ShdPostVs);
+                fs = embedded;
+                stock = true;
+            }
         }
         GuiVkProg? BuildWith(string bvs, string bfs) => PostChainVk.Program(vk, bvs, bfs, $"stack {st.Name}", p =>
         {

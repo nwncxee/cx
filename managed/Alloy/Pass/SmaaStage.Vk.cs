@@ -33,6 +33,12 @@ internal static unsafe partial class SmaaStage
             s.Weight[i]?.Destroy(vk); s.Weight[i] = null;
             s.Built[i] = false;
         }
+        if (s.Area.IsNull || s.Search.IsNull)
+        {
+            vk.Destroy(s.Area); s.Area = default;
+            vk.Destroy(s.Search); s.Search = default;
+            s.Tried = false;
+        }
         s.Failed = false;
     }
 
@@ -116,7 +122,13 @@ internal static unsafe partial class SmaaStage
         const ImageUse use = ImageUse.Sampled | ImageUse.CopyDst;
         s.Area = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg8, AreaW, AreaH, 1, 1, 1, 1, use, "vk smaa area"));
         s.Search = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R8, SearchW, SearchH, 1, 1, 1, 1, use, "vk smaa search"));
-        return !s.Area.IsNull && !s.Search.IsNull && vk.Upload(s.Area, 0, 0, area) && vk.Upload(s.Search, 0, 0, search);
+        if (s.Area.IsNull || s.Search.IsNull || !vk.Upload(s.Area, 0, 0, area) || !vk.Upload(s.Search, 0, 0, search))
+        {
+            vk.Destroy(s.Area); s.Area = default;
+            vk.Destroy(s.Search); s.Search = default;
+            return false;
+        }
+        return true;
     }
 
     private static bool Fail(SmaaVkState s, ExtenderLog log, string why)

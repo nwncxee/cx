@@ -354,14 +354,7 @@ pub unsafe extern "C" fn cxrs_workshop_add_separator(
 ) -> usize {
     let title = unsafe { read_utf8(title_ptr, title_len) };
     let uid = add_separator(tier, title, color, insert_at);
-    let mut copy_len = uid.len().min(cap);
-    while copy_len > 0 && !uid.is_char_boundary(copy_len) {
-        copy_len -= 1;
-    }
-    if copy_len > 0 && !out_uid.is_null() {
-        unsafe { core::ptr::copy_nonoverlapping(uid.as_ptr(), out_uid, copy_len) };
-    }
-    uid.len()
+    unsafe { write_utf8_cstr(&uid, out_uid, cap) }
 }
 
 #[unsafe(no_mangle)]
@@ -490,7 +483,12 @@ mod tests {
             let mut sep_buf = [0u8; 256];
             let title = b"FFI Test Section";
             let sl = cxrs_workshop_add_separator(0, title.as_ptr(), title.len(), 2, 0, sep_buf.as_mut_ptr(), sep_buf.len());
-            assert!(sl > 0 && sl <= sep_buf.len());
+            assert!(sl > 0 && sl < sep_buf.len());
+            assert_eq!(sep_buf[sl], 0);
+            let mut tiny_sep = [0xFFu8; 8];
+            let sl_tiny = cxrs_workshop_add_separator(0, title.as_ptr(), title.len(), 2, 0, tiny_sep.as_mut_ptr(), tiny_sep.len());
+            assert_eq!(sl_tiny, 7);
+            assert_eq!(tiny_sep[7], 0);
             let sep_uid = &sep_buf[..sl];
             assert_eq!(cxrs_workshop_set_separator_collapsed(sep_uid.as_ptr(), sep_uid.len(), 1), 1);
             assert_eq!(cxrs_workshop_set_separator_color(sep_uid.as_ptr(), sep_uid.len(), 4), 1);

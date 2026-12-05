@@ -122,7 +122,7 @@ public sealed partial class WorkshopWindow
         // Row 1: Watchdog toggle, All Dev Off, Dev Priority, Force Reload, file count
         bool watchEditable = KnobEditable(WorkshopKnobs.DevWatch);
         bool devPrioEditable = KnobEditable(WorkshopKnobs.DevPriority);
-        bool reloadEditable = _snap.EnabledBoot;
+        bool reloadEditable = _snap.EnabledBoot && WorkshopKnobs.UiEnabled();
         DevControlBtnRect(0, out float b0x0, out float b0x1, out float b0y0, out float b0y1);
         DrawButtonBox(b, skin, small, _devWatchBtnLabel, b0x0, b0y0, b0x1, b0y1, active: _snap.HotReloadEnabled, hot: watchEditable && _hoverDevBtn == 0, alpha: watchEditable ? 1f : 0.45f);
 
@@ -297,7 +297,7 @@ public sealed partial class WorkshopWindow
                     Relayout();
                     return;
                 case 3:
-                    if (!_snap.EnabledBoot) return;
+                    if (!(_snap.EnabledBoot && WorkshopKnobs.UiEnabled())) return;
                     OnForceDevReload?.Invoke();
                     Relayout();
                     return;
@@ -373,9 +373,11 @@ public sealed partial class WorkshopWindow
                 Tip.Hover(WorkshopKnobs.DevPriority, KnobDisabledReason(WorkshopKnobs.DevPriority), x0, y0, y1);
                 return;
             }
-            if (s == 3 && !_snap.EnabledBoot)
+            if (s == 3 && !(_snap.EnabledBoot && WorkshopKnobs.UiEnabled()))
             {
-                Tip.Hover(DevReloadNowLbl, "Inactive while CX Mod & Asset Manager is off (enable in Settings and restart)", x0, y0, y1);
+                Tip.Hover(DevReloadNowLbl, !WorkshopKnobs.UiEnabled()
+                    ? "Inactive while CX Mod & Asset Manager is off"
+                    : "Restart client after enabling Mod & Asset Manager to reload live", x0, y0, y1);
                 return;
             }
             _hoverDevBtn = s;

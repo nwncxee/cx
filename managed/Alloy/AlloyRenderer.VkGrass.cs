@@ -462,13 +462,15 @@ public sealed unsafe partial class AlloyRenderer
     private static void VkGrassLateEnsure(VkBackend vk, VkGrassState g, ExtenderLog log)
     {
         bool cardsEmbedded = g.Cards!.Embedded;
-        g.CardDepth = VkGrassProgram(vk, VkPrograms.Id.GrassDepth, g.LCD, log, forceEmbedded: cardsEmbedded);
+        g.CardDepth = VkGrassProgram(vk, VkPrograms.Id.GrassDepth, g.LCD, log,
+                                     forceEmbedded: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
         g.CardMotion = VkGrassProgram(vk, VkPrograms.Id.GrassMotion, g.LCM, log,
                                       forceEmbedded: cardsEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(cardsEmbedded));
         if (g.Blades != null)
         {
             bool bladesEmbedded = g.Blades.Embedded;
-            g.BladeDepth = VkGrassProgram(vk, VkPrograms.Id.GrassBladeDepth, g.LBD, log, forceEmbedded: bladesEmbedded);
+            g.BladeDepth = VkGrassProgram(vk, VkPrograms.Id.GrassBladeDepth, g.LBD, log,
+                                          forceEmbedded: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
             g.BladeMotion = VkGrassProgram(vk, VkPrograms.Id.GrassBladeMotion, g.LBM, log,
                                            forceEmbedded: bladesEmbedded, allowEmbeddedFallback: GrassAuxiliaryAllowsFallback(bladesEmbedded));
         }

@@ -46,6 +46,9 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref s.Rip);
         VkDefStageFree(vk, ref s.SnowDn);
         VkDefStageFree(vk, ref s.SnowBlur);
+        if (!s.NoiseTex.IsNull) { vk.Destroy(s.NoiseTex); s.NoiseTex = default; }
+        s.NoiseMips = false;
+        s.NoiseMoves = 0;
         s.Tried = false;
         s.Failed = false;
     }

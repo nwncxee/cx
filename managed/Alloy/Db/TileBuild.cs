@@ -339,9 +339,15 @@ public static partial class TileBuild
                 if (!string.IsNullOrEmpty(repTex))
                     Seam.ObjectTex.ReplaceByTexName(obj, _replaceOldTex[t] ?? ReplaceSlot, repTex);
                 if (!f1.IsNull && SceneDb.Objects.Valid(f1))
-                { SceneDb.TileFlame1[t] = default; PlaceFlame(t, ref SceneDb.TileFlame1[t], f1, plan.Sl1, plan.Sl1Pos, plan.Sl1Rot); }
+                {
+                    if (plan.Sl1 >= 0) { SceneDb.TileFlame1[t] = default; PlaceFlame(t, ref SceneDb.TileFlame1[t], f1, plan.Sl1, plan.Sl1Pos, plan.Sl1Rot); }
+                    else { SceneDb.TileFlame1[t] = f1; SceneDb.ObjVisible[f1.Index] = false; MarkLightsOf(f1); SceneDb.Objects.Mark(f1.Index, Dirty.Visible); }
+                }
                 if (!f2.IsNull && SceneDb.Objects.Valid(f2))
-                { SceneDb.TileFlame2[t] = default; PlaceFlame(t, ref SceneDb.TileFlame2[t], f2, plan.Sl2, plan.Sl2Pos, plan.Sl2Rot); }
+                {
+                    if (plan.Sl2 >= 0) { SceneDb.TileFlame2[t] = default; PlaceFlame(t, ref SceneDb.TileFlame2[t], f2, plan.Sl2, plan.Sl2Pos, plan.Sl2Rot); }
+                    else { SceneDb.TileFlame2[t] = f2; SceneDb.ObjVisible[f2.Index] = false; MarkLightsOf(f2); SceneDb.Objects.Mark(f2.Index, Dirty.Visible); }
+                }
 
                 DbAnim.TreeChanged(obj);
                 DbAnim.RebindActiveRuns(obj);

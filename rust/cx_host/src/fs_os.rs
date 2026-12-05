@@ -85,6 +85,33 @@ pub fn engine_fs_path(path: &str) -> String {
     imp::engine_fs_path(path)
 }
 
+#[inline]
+pub fn engine_fs_path_bytes(path: &str) -> Vec<u8> {
+    imp::engine_fs_path_bytes(path)
+}
+
+fn raw_join_sep(dir: &str, name: &str, sep: char) -> String {
+    let mut out = String::with_capacity(dir.len() + 1 + name.len());
+    out.push_str(dir);
+    if !dir.is_empty() && !dir.ends_with('/') && !dir.ends_with('\\') {
+        out.push(sep);
+    }
+    out.push_str(name);
+    out
+}
+
+#[cfg(all(target_os = "linux", not(miri)))]
+#[inline]
+fn raw_join_posix(dir: &str, name: &str) -> String {
+    raw_join_sep(dir, name, '/')
+}
+
+#[cfg(all(target_os = "windows", not(miri)))]
+#[inline]
+fn raw_join_win(dir: &str, name: &str) -> String {
+    raw_join_sep(dir, name, '\\')
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WatchEventKind {
     Changed,
@@ -115,7 +142,15 @@ impl DirWatcher {
     }
 
     pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
-        self.inner.sync_roots(roots, max_depth);
+        let mut paired = Vec::with_capacity(roots.len());
+        for r in roots {
+            paired.push((r.clone(), max_depth));
+        }
+        self.inner.sync_roots_with_depths(&paired);
+    }
+
+    pub fn sync_roots_with_depths(&mut self, roots: &[(String, u8)]) {
+        self.inner.sync_roots_with_depths(roots);
     }
 
     /// Wait up to `timeout_ms` for directory changes. Returns `true` if one or more events were pushed into `out`.
@@ -139,7 +174,7 @@ mod imp {
             "none"
         }
 
-        pub fn sync_roots(&mut self, _roots: &[String], _max_depth: u8) {}
+        pub fn sync_roots_with_depths(&mut self, _roots: &[(String, u8)]) {}
 
         pub fn wait_events(&mut self, _timeout_ms: i32, _out: &mut Vec<WatchEvent>) -> bool {
             false
@@ -201,6 +236,10 @@ mod imp {
     pub fn engine_fs_path(path: &str) -> String {
         String::from(path)
     }
+
+    pub fn engine_fs_path_bytes(path: &str) -> Vec<u8> {
+        path.as_bytes().to_vec()
+    }
 }
 
 #[cfg(all(target_os = "linux", not(miri)))]
@@ -222,6 +261,7 @@ mod imp {
     const O_CREAT: i32 = 0o100;
     const O_EXCL: i32 = 0o200;
     const O_NOFOLLOW: i32 = 0o400000;
+    const O_CLOEXEC: i32 = 0o2000000;
     const EINTR: i32 = 4;
     const EEXIST: i32 = 17;
     const EINVAL: i32 = 22;
@@ -405,8 +445,18 @@ mod imp {
         read_file_range(path, 0, max_bytes)
     }
 
+    fn open_cloexec(path: &str, flags: i32, mode: u32) -> Option<i32> {
+        with_cstr(path, |p| loop {
+            let fd = unsafe { open(p, flags | O_CLOEXEC, mode) };
+            if fd < 0 && unsafe { *__errno_location() } == EINTR {
+                continue;
+            }
+            return fd;
+        })
+    }
+
     pub fn read_file_range(path: &str, offset: u64, max_bytes: usize) -> Option<Vec<u8>> {
-        let fd = with_cstr(path, |p| unsafe { open(p, O_RDONLY) })?;
+        let fd = open_cloexec(path, O_RDONLY, 0)?;
         if fd < 0 {
             return None;
         }
@@ -448,6 +498,9 @@ mod imp {
     }
 
     pub fn create_dir_all(path: &str) -> bool {
+        if path.is_empty() {
+            return false;
+        }
         let trimmed = path.trim_end_matches('/');
         if trimmed.is_empty() {
             return is_dir("/");
@@ -473,10 +526,7 @@ mod imp {
         let pid = unsafe { getpid() };
         let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp = format!("{path}.tmp.{pid}.{seq}");
-        let Some(fd) = with_cstr(&tmp, |p| unsafe {
-            open(p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
-        })
-        else {
+        let Some(fd) = open_cloexec(&tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644) else {
             return false;
         };
         if fd < 0 {
@@ -501,11 +551,18 @@ mod imp {
                 }
                 off += r as usize;
             }
-            if ok && unsafe { fsync(fd) } < 0 {
+            while ok {
+                if unsafe { fsync(fd) } == 0 {
+                    break;
+                }
                 let e = unsafe { *__errno_location() };
+                if e == EINTR {
+                    continue;
+                }
                 if e != EINVAL && e != EROFS {
                     ok = false;
                 }
+                break;
             }
         }
         if !ok {
@@ -548,7 +605,7 @@ mod imp {
             let Ok(name) = core::str::from_utf8(name_bytes) else {
                 continue;
             };
-            let full = cx_core::workshop::join_path(path, name, false);
+            let full = raw_join_posix(path, name);
             let is_symlink = if d_type == DT_LNK {
                 true
             } else if d_type == DT_UNKNOWN {
@@ -627,17 +684,21 @@ mod imp {
         String::from(path)
     }
 
+    pub fn engine_fs_path_bytes(path: &str) -> Vec<u8> {
+        path.as_bytes().to_vec()
+    }
+
     const DT_DIR: u8 = 4;
 
     struct WatchEntry {
         dir: String,
         canon: String,
         depth: u8,
+        max_depth: u8,
     }
 
     pub struct DirWatcherImp {
         fd: i32,
-        max_depth: u8,
         enospc_logged: bool,
         wd_to_info: BTreeMap<i32, WatchEntry>,
         canon_to_wd: BTreeMap<String, i32>,
@@ -686,7 +747,7 @@ mod imp {
             if cx_core::mod_manifest::is_ignored_dir_name(name) {
                 continue;
             }
-            let full = cx_core::workshop::join_path(dir, name, false);
+            let full = raw_join_posix(dir, name);
             if d_type == DT_DIR || is_dir(&full) {
                 out.push((String::from(name), full));
             }
@@ -702,7 +763,6 @@ mod imp {
             }
             Some(Self {
                 fd,
-                max_depth: 16,
                 enospc_logged: false,
                 wd_to_info: BTreeMap::new(),
                 canon_to_wd: BTreeMap::new(),
@@ -714,11 +774,12 @@ mod imp {
             "inotify"
         }
 
-        fn ensure_watch(&mut self, dir: &str, canon: &str, depth: u8) {
+        fn ensure_watch(&mut self, dir: &str, canon: &str, depth: u8, max_depth: u8) {
             if let Some(&wd) = self.canon_to_wd.get(canon) {
                 if let Some(ent) = self.wd_to_info.get_mut(&wd) {
                     ent.dir = String::from(dir);
                     ent.depth = depth;
+                    ent.max_depth = max_depth;
                 }
                 return;
             }
@@ -740,6 +801,7 @@ mod imp {
                     dir: String::from(dir),
                     canon: String::from(canon),
                     depth,
+                    max_depth,
                 },
             ) && old.canon != canon
             {
@@ -752,82 +814,65 @@ mod imp {
             dir: &str,
             depth: u8,
             max_depth: u8,
-            seen_canons: &mut BTreeSet<String>,
-            out: &mut Vec<(String, String, u8)>,
+            seen_rem: &mut BTreeMap<String, u8>,
+            desired: &mut BTreeMap<String, (String, u8, u8)>,
         ) {
             if depth > max_depth || !is_dir(dir) {
                 return;
             }
             let canon = canonicalize_dir(dir);
-            if !seen_canons.insert(canon.clone()) {
+            let rem = max_depth.saturating_sub(depth);
+            if seen_rem.get(&canon).is_some_and(|&prev| prev >= rem) {
                 return;
             }
-            out.push((String::from(dir), canon, depth));
+            seen_rem.insert(canon.clone(), rem);
+            desired.insert(canon, (String::from(dir), depth, max_depth));
             if depth >= max_depth {
                 return;
             }
             for (_name, sub) in list_subdirs_fast(dir) {
-                Self::collect_recursive(&sub, depth + 1, max_depth, seen_canons, out);
+                Self::collect_recursive(&sub, depth + 1, max_depth, seen_rem, desired);
             }
         }
 
-        fn add_recursive(
-            &mut self,
-            dir: &str,
-            depth: u8,
-            max_depth: u8,
-            seen_canons: &mut BTreeSet<String>,
-        ) {
-            let mut desired = Vec::new();
-            Self::collect_recursive(dir, depth, max_depth, seen_canons, &mut desired);
-            for (d, c, dp) in &desired {
-                self.ensure_watch(d, c, *dp);
+        fn add_recursive(&mut self, dir: &str, depth: u8, max_depth: u8) {
+            let mut seen_rem: BTreeMap<String, u8> = self
+                .wd_to_info
+                .values()
+                .map(|ent| (ent.canon.clone(), ent.max_depth.saturating_sub(ent.depth)))
+                .collect();
+            let mut desired = BTreeMap::new();
+            Self::collect_recursive(dir, depth, max_depth, &mut seen_rem, &mut desired);
+            for (canon, (d, dp, md)) in desired {
+                self.watched_canons.insert(canon.clone());
+                self.ensure_watch(&d, &canon, dp, md);
             }
         }
 
-        fn drain_stale_fd(&self) {
-            let mut buf = [0u8; 4096];
-            loop {
-                let n = unsafe { read(self.fd, buf.as_mut_ptr(), buf.len()) };
-                if n > 0 {
-                    continue;
-                }
-                if n < 0 && unsafe { *__errno_location() } == EINTR {
-                    continue;
-                }
-                break;
-            }
-        }
-
-        pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
-            self.max_depth = max_depth;
-            let mut seen = BTreeSet::new();
-            let mut desired = Vec::new();
-            for root in roots {
+        pub fn sync_roots_with_depths(&mut self, roots: &[(String, u8)]) {
+            let mut seen_rem = BTreeMap::new();
+            let mut desired = BTreeMap::new();
+            for (root, max_depth) in roots {
                 if is_dir(root) {
-                    Self::collect_recursive(root, 0, max_depth, &mut seen, &mut desired);
+                    Self::collect_recursive(root, 0, *max_depth, &mut seen_rem, &mut desired);
                 }
             }
             let stale: Vec<i32> = self
                 .wd_to_info
                 .iter()
-                .filter(|(_, ent)| !seen.contains(&ent.canon))
+                .filter(|(_, ent)| !desired.contains_key(&ent.canon))
                 .map(|(&wd, _)| wd)
                 .collect();
-            let had_stale = !stale.is_empty();
             for wd in stale {
                 if let Some(ent) = self.wd_to_info.remove(&wd) {
                     self.canon_to_wd.remove(&ent.canon);
                 }
                 unsafe { inotify_rm_watch(self.fd, wd) };
             }
-            if had_stale {
-                self.drain_stale_fd();
+            for (canon, (dir, depth, max_depth)) in &desired {
+                self.ensure_watch(dir, canon, *depth, *max_depth);
             }
-            for (dir, canon, depth) in &desired {
-                self.ensure_watch(dir, canon, *depth);
-            }
-            self.watched_canons = seen;
+            self.watched_canons = desired.into_keys().collect();
         }
 
         pub fn wait_events(&mut self, timeout_ms: i32, out: &mut Vec<WatchEvent>) -> bool {
@@ -898,8 +943,8 @@ mod imp {
                         continue;
                     }
 
-                    let (dir, depth) = match self.wd_to_info.get(&wd) {
-                        Some(ent) => (ent.dir.clone(), ent.depth),
+                    let (dir, depth, entry_max_depth) = match self.wd_to_info.get(&wd) {
+                        Some(ent) => (ent.dir.clone(), ent.depth, ent.max_depth),
                         None => continue,
                     };
 
@@ -913,15 +958,19 @@ mod imp {
                         continue;
                     }
 
-                    let is_dir_ev = (mask & IN_ISDIR) != 0;
+                    let created_or_moved_sub =
+                        if !name.is_empty() && (mask & (IN_CREATE | IN_MOVED_TO)) != 0 {
+                            Some(raw_join_posix(&dir, name))
+                        } else {
+                            None
+                        };
+                    let is_dir_ev = (mask & IN_ISDIR) != 0
+                        || created_or_moved_sub.as_deref().is_some_and(is_dir);
                     if is_dir_ev {
                         if !name.is_empty() && !cx_core::mod_manifest::is_ignored_dir_name(name) {
-                            if (mask & (IN_CREATE | IN_MOVED_TO)) != 0 {
-                                if depth < self.max_depth {
-                                    let sub = cx_core::workshop::join_path(&dir, name, false);
-                                    let mut watched = core::mem::take(&mut self.watched_canons);
-                                    self.add_recursive(&sub, depth + 1, self.max_depth, &mut watched);
-                                    self.watched_canons = watched;
+                            if let Some(sub) = created_or_moved_sub {
+                                if depth < entry_max_depth {
+                                    self.add_recursive(&sub, depth + 1, entry_max_depth);
                                 }
                                 out.push(WatchEvent {
                                     dir,
@@ -969,7 +1018,7 @@ mod imp {
 #[cfg(all(target_os = "windows", not(miri)))]
 mod imp {
     use super::*;
-    use alloc::collections::BTreeSet;
+    use alloc::collections::{BTreeMap, BTreeSet};
     use alloc::format;
     use alloc::vec;
     use core::sync::atomic::{AtomicU64, Ordering};
@@ -1009,6 +1058,10 @@ mod imp {
     const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
     const MOVEFILE_REPLACE_EXISTING: u32 = 1;
     const MOVEFILE_WRITE_THROUGH: u32 = 8;
+    const CP_ACP: u32 = 0;
+    const ERROR_ACCESS_DENIED: u32 = 5;
+    const ERROR_SHARING_VIOLATION: u32 = 32;
+    const ERROR_LOCK_VIOLATION: u32 = 33;
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const WIN_FILETIME_TO_UNIX_TICKS: u64 = 116_444_736_000_000_000;
 
@@ -1199,6 +1252,16 @@ mod imp {
             lpsz_short_path: *mut u16,
             cch_buffer: u32,
         ) -> u32;
+        fn WideCharToMultiByte(
+            code_page: u32,
+            dw_flags: u32,
+            lp_wide_char_str: *const u16,
+            cch_wide_char: i32,
+            lp_multi_byte_str: *mut u8,
+            cb_multi_byte: i32,
+            lp_default_char: *const u8,
+            lp_used_default_char: *mut i32,
+        ) -> i32;
         fn FindFirstChangeNotificationW(
             lp_path_name: *const u16,
             b_watch_subtree: i32,
@@ -1272,10 +1335,7 @@ mod imp {
         if s.bytes().any(|b| b == 0) {
             return vec![0];
         }
-        let norm = cx_core::workshop::normalize_path(s, true);
-        if norm.bytes().any(|b| b == 0) {
-            return vec![0];
-        }
+        let norm: String = s.chars().map(|c| if c == '/' { '\\' } else { c }).collect();
         let mut out: Vec<u16> = norm.encode_utf16().collect();
         if norm.starts_with("\\\\?\\") {
             out.push(0);
@@ -1302,7 +1362,9 @@ mod imp {
 
     fn strip_win_extended_prefix(s: &str) -> String {
         if let Some(tail) = s.strip_prefix("\\\\?\\") {
-            if tail.len() >= 4 && tail[..4].eq_ignore_ascii_case("UNC\\") {
+            if let Some(prefix) = tail.get(..4)
+                && prefix.eq_ignore_ascii_case("UNC\\")
+            {
                 return format!("\\\\{}", &tail[4..]);
             }
             return String::from(tail);
@@ -1506,13 +1568,28 @@ mod imp {
             return false;
         }
         let wide_dst = to_wide_long_nul(path);
-        let moved = unsafe {
-            MoveFileExW(
-                wide_tmp.as_ptr(),
-                wide_dst.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
+        let mut moved = 0;
+        for attempt in 0..5u32 {
+            moved = unsafe {
+                MoveFileExW(
+                    wide_tmp.as_ptr(),
+                    wide_dst.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            };
+            if moved != 0 {
+                break;
+            }
+            let err = unsafe { GetLastError() };
+            if !matches!(
+                err,
+                ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION
+            ) || attempt == 4
+            {
+                break;
+            }
+            unsafe { Sleep(10) };
+        }
         if moved == 0 {
             unsafe { DeleteFileW(wide_tmp.as_ptr()) };
             return false;
@@ -1521,7 +1598,7 @@ mod imp {
     }
 
     pub fn read_dir(path: &str) -> Option<Vec<DirEntry>> {
-        let pattern = cx_core::workshop::join_path(path, "*", true);
+        let pattern = raw_join_win(path, "*");
         let wide = to_wide_long_nul(&pattern);
         let mut data = Win32FindDataW::zeroed();
         let h = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
@@ -1540,7 +1617,7 @@ mod imp {
                         IO_REPARSE_TAG_SYMLINK | IO_REPARSE_TAG_MOUNT_POINT
                     );
                 if is_symlink {
-                    let full = cx_core::workshop::join_path(path, &name, true);
+                    let full = raw_join_win(path, &name);
                     let wfull = to_wide_long_nul(&full);
                     let fh = unsafe {
                         CreateFileW(
@@ -1590,7 +1667,28 @@ mod imp {
 
     pub fn path_exists(path: &str) -> bool {
         let wide = to_wide_long_nul(path);
-        unsafe { GetFileAttributesW(wide.as_ptr()) != INVALID_FILE_ATTRIBUTES }
+        let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
+        if attrs == INVALID_FILE_ATTRIBUTES {
+            return false;
+        }
+        if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            let h = unsafe {
+                CreateFileW(
+                    wide.as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    core::ptr::null_mut(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS,
+                    0,
+                )
+            };
+            if h == INVALID_HANDLE_VALUE || h == 0 {
+                return false;
+            }
+            let _guard = HandleGuard(h);
+        }
+        true
     }
 
     pub fn is_dir(path: &str) -> bool {
@@ -1765,7 +1863,7 @@ mod imp {
             HKEY_LOCAL_MACHINE,
             "SOFTWARE\\Valve\\Steam",
             "InstallPath",
-            true,
+            false,
         ) {
             out.push(p);
         }
@@ -1790,6 +1888,53 @@ mod imp {
         norm
     }
 
+    pub fn engine_fs_path_bytes(path: &str) -> Vec<u8> {
+        let fs = engine_fs_path(path);
+        if fs.is_ascii() {
+            return fs.into_bytes();
+        }
+        let wide: Vec<u16> = fs.encode_utf16().collect();
+        let Ok(wide_len) = i32::try_from(wide.len()) else {
+            return fs.into_bytes();
+        };
+        if wide_len == 0 {
+            return Vec::new();
+        }
+        let need = unsafe {
+            WideCharToMultiByte(
+                CP_ACP,
+                0,
+                wide.as_ptr(),
+                wide_len,
+                core::ptr::null_mut(),
+                0,
+                core::ptr::null(),
+                core::ptr::null_mut(),
+            )
+        };
+        if need <= 0 {
+            return fs.into_bytes();
+        }
+        let mut out = vec![0u8; need as usize];
+        let written = unsafe {
+            WideCharToMultiByte(
+                CP_ACP,
+                0,
+                wide.as_ptr(),
+                wide_len,
+                out.as_mut_ptr(),
+                need,
+                core::ptr::null(),
+                core::ptr::null_mut(),
+            )
+        };
+        if written <= 0 {
+            return fs.into_bytes();
+        }
+        out.truncate(written as usize);
+        out
+    }
+
     struct WinWatchEntry {
         handle: isize,
         dir: String,
@@ -1799,9 +1944,9 @@ mod imp {
 
     pub struct DirWatcherImp {
         entries: Vec<WinWatchEntry>,
-        max_depth: u8,
         truncated_logged: bool,
         truncated_overflow_pending: bool,
+        was_truncated: bool,
     }
 
     impl Drop for DirWatcherImp {
@@ -1818,11 +1963,14 @@ mod imp {
         let cb = canon_key.as_bytes();
         for anc in seen_canons {
             let ab = anc.as_bytes();
-            if ab.len() <= cb.len()
+            if !ab.is_empty()
+                && ab.len() <= cb.len()
                 && cb[..ab.len()].eq_ignore_ascii_case(ab)
                 && (ab.len() == cb.len()
                     || anc.ends_with('\\')
-                    || cb[ab.len()] == b'\\')
+                    || anc.ends_with('/')
+                    || cb[ab.len()] == b'\\'
+                    || cb[ab.len()] == b'/')
             {
                 return true;
             }
@@ -1834,8 +1982,9 @@ mod imp {
         dir: &str,
         depth: u8,
         max_depth: u8,
-        seen_canons: &mut BTreeSet<String>,
-        out: &mut Vec<(String, String)>,
+        seen_subtree_canons: &mut BTreeSet<String>,
+        seen_exact: &mut BTreeSet<String>,
+        out: &mut Vec<(String, String, bool)>,
         truncated: &mut bool,
     ) {
         if depth >= max_depth.min(6) {
@@ -1848,22 +1997,39 @@ mod imp {
             if !ent.is_dir || cx_core::mod_manifest::is_ignored_dir_name(&ent.name) {
                 continue;
             }
-            let sub = cx_core::workshop::join_path(dir, &ent.name, true);
+            let sub = raw_join_win(dir, &ent.name);
             if ent.is_symlink {
                 let canon_key = cx_core::workshop::dedup_key(&canonicalize_dir(&sub), true);
-                if has_watched_ancestor(seen_canons, &canon_key) {
+                if has_watched_ancestor(seen_subtree_canons, &canon_key)
+                    || !seen_exact.insert(canon_key.clone())
+                {
                     continue;
                 }
                 if out.len() >= MAXIMUM_WAIT_OBJECTS {
                     *truncated = true;
                     return;
                 }
-                if seen_canons.insert(canon_key.clone()) {
-                    out.push((sub.clone(), canon_key));
-                    scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out, truncated);
-                }
+                seen_subtree_canons.insert(canon_key.clone());
+                out.push((sub.clone(), canon_key, true));
+                scan_win_symlinks(
+                    &sub,
+                    depth + 1,
+                    max_depth,
+                    seen_subtree_canons,
+                    seen_exact,
+                    out,
+                    truncated,
+                );
             } else {
-                scan_win_symlinks(&sub, depth + 1, max_depth, seen_canons, out, truncated);
+                scan_win_symlinks(
+                    &sub,
+                    depth + 1,
+                    max_depth,
+                    seen_subtree_canons,
+                    seen_exact,
+                    out,
+                    truncated,
+                );
             }
         }
     }
@@ -1872,9 +2038,9 @@ mod imp {
         pub fn new() -> Option<Self> {
             Some(Self {
                 entries: Vec::new(),
-                max_depth: 16,
                 truncated_logged: false,
                 truncated_overflow_pending: false,
+                was_truncated: false,
             })
         }
 
@@ -1882,37 +2048,73 @@ mod imp {
             "FindFirstChangeNotificationW"
         }
 
-        pub fn sync_roots(&mut self, roots: &[String], max_depth: u8) {
-            self.max_depth = max_depth;
-            let watch_subtree = max_depth > 0;
-            let mut candidates: Vec<(String, String)> = roots
-                .iter()
-                .filter(|r| is_dir(r))
-                .map(|r| {
-                    let canon_key = cx_core::workshop::dedup_key(&canonicalize_dir(r), true);
-                    (r.clone(), canon_key)
-                })
-                .collect();
-            candidates.sort_by(|a, b| a.1.len().cmp(&b.1.len()).then_with(|| a.1.cmp(&b.1)));
+        pub fn sync_roots_with_depths(&mut self, roots: &[(String, u8)]) {
+            let mut merged: BTreeMap<String, (String, u8)> = BTreeMap::new();
+            for (r, max_depth) in roots {
+                if !is_dir(r) {
+                    continue;
+                }
+                let canon_key = cx_core::workshop::dedup_key(&canonicalize_dir(r), true);
+                match merged.get_mut(&canon_key) {
+                    Some((dir_slot, prev_d)) => {
+                        if *max_depth > *prev_d {
+                            *prev_d = *max_depth;
+                            *dir_slot = r.clone();
+                        }
+                    }
+                    None => {
+                        merged.insert(canon_key, (r.clone(), *max_depth));
+                    }
+                }
+            }
 
-            let mut seen_canons = BTreeSet::new();
-            let mut desired = Vec::new();
+            let mut candidates: Vec<(String, String, u8)> = merged
+                .into_iter()
+                .map(|(canon_key, (r, d))| (r, canon_key, d))
+                .collect();
+            candidates.sort_by(|a, b| {
+                let a_sub = a.2 > 0;
+                let b_sub = b.2 > 0;
+                b_sub
+                    .cmp(&a_sub)
+                    .then_with(|| a.1.len().cmp(&b.1.len()))
+                    .then_with(|| a.1.cmp(&b.1))
+            });
+
+            let mut seen_subtree_canons = BTreeSet::new();
+            let mut seen_exact = BTreeSet::new();
+            let mut desired: Vec<(String, String, bool)> = Vec::new();
             let mut truncated = false;
-            for (root, canon_key) in candidates {
-                if has_watched_ancestor(&seen_canons, &canon_key) {
+            for (root, canon_key, root_depth) in candidates {
+                if has_watched_ancestor(&seen_subtree_canons, &canon_key) {
                     continue;
                 }
                 if desired.len() >= MAXIMUM_WAIT_OBJECTS {
                     truncated = true;
                     break;
                 }
-                if seen_canons.insert(canon_key.clone()) {
-                    desired.push((root.clone(), canon_key));
-                    scan_win_symlinks(&root, 0, max_depth, &mut seen_canons, &mut desired, &mut truncated);
+                if !seen_exact.insert(canon_key.clone()) {
+                    continue;
+                }
+                let watch_subtree = root_depth > 0;
+                desired.push((root.clone(), canon_key.clone(), watch_subtree));
+                if watch_subtree {
+                    seen_subtree_canons.insert(canon_key);
+                    scan_win_symlinks(
+                        &root,
+                        0,
+                        root_depth,
+                        &mut seen_subtree_canons,
+                        &mut seen_exact,
+                        &mut desired,
+                        &mut truncated,
+                    );
                 }
             }
             if truncated {
-                self.truncated_overflow_pending = true;
+                if !self.was_truncated {
+                    self.truncated_overflow_pending = true;
+                }
                 if !self.truncated_logged {
                     self.truncated_logged = true;
                     crate::log::global_always(
@@ -1920,14 +2122,18 @@ mod imp {
                     );
                 }
             }
+            self.was_truncated = truncated;
 
-            let desired_set: BTreeSet<String> = desired.iter().map(|(_, c)| c.clone()).collect();
+            let desired_map: BTreeMap<String, bool> =
+                desired.iter().map(|(_, c, ws)| (c.clone(), *ws)).collect();
             let mut i = self.entries.len();
             while i > 0 {
                 i -= 1;
-                if !desired_set.contains(&self.entries[i].canon_key)
-                    || self.entries[i].watch_subtree != watch_subtree
-                {
+                let remove = match desired_map.get(&self.entries[i].canon_key) {
+                    None => true,
+                    Some(&ws) => self.entries[i].watch_subtree != ws,
+                };
+                if remove {
                     let removed = self.entries.remove(i);
                     if removed.handle != 0 && removed.handle != INVALID_HANDLE_VALUE {
                         unsafe { FindCloseChangeNotification(removed.handle) };
@@ -1935,7 +2141,7 @@ mod imp {
                 }
             }
 
-            for (dir, canon_key) in desired {
+            for (dir, canon_key, watch_subtree) in desired {
                 if let Some(ent) = self.entries.iter_mut().find(|e| e.canon_key == canon_key) {
                     ent.dir = dir;
                     continue;
@@ -1959,6 +2165,7 @@ mod imp {
         }
 
         pub fn wait_events(&mut self, timeout_ms: i32, out: &mut Vec<WatchEvent>) -> bool {
+            let start_len = out.len();
             if self.truncated_overflow_pending {
                 self.truncated_overflow_pending = false;
                 out.push(WatchEvent {
@@ -2003,11 +2210,10 @@ mod imp {
                         unsafe { FindCloseChangeNotification(removed.handle) };
                     }
                 }
-                return !out.is_empty();
+                return out.len() > start_len;
             }
 
             let first_idx = (rc - WAIT_OBJECT_0) as usize;
-            let mut signaled = false;
             let mut dead = Vec::new();
             for (idx, &h) in handles.iter().enumerate() {
                 let single = if idx == first_idx {
@@ -2028,7 +2234,6 @@ mod imp {
                 if single != WAIT_OBJECT_0 {
                     continue;
                 }
-                signaled = true;
                 out.push(WatchEvent {
                     dir: self.entries[idx].dir.clone(),
                     name: String::new(),
@@ -2051,7 +2256,7 @@ mod imp {
                     unsafe { FindCloseChangeNotification(removed.handle) };
                 }
             }
-            signaled || !out.is_empty()
+            out.len() > start_len
         }
     }
 }
@@ -2158,6 +2363,42 @@ mod tests {
             "expected Changed for file inside newly created subdir, got {evs:?}"
         );
 
+        // Regression: empty create_dir_all returns false, raw_join preserves spaces, per-root depth + dir symlink creation works.
+        assert!(!create_dir_all(""));
+        assert_eq!(raw_join_posix("/a", " b "), "/a/ b ");
+        assert_eq!(engine_fs_path_bytes("/tmp/caf\u{00E9}"), b"/tmp/caf\xC3\xA9");
+
+        let inactive_pack = format!("{base}/disabled_pack");
+        let active_pack = format!("{base}/active_pack");
+        std::fs::create_dir_all(&inactive_pack).unwrap();
+        std::fs::create_dir_all(&active_pack).unwrap();
+        let target_pack = format!("{base}_link_target");
+        let _ = std::fs::remove_dir_all(&target_pack);
+        std::fs::create_dir_all(&target_pack).unwrap();
+
+        watcher.sync_roots_with_depths(&[(base.clone(), 0), (active_pack.clone(), 8)]);
+        while watcher.wait_events(10, &mut evs) {}
+        evs.clear();
+        std::fs::write(format!("{inactive_pack}/ignored.mdl"), b"x").unwrap();
+        assert!(!watcher.wait_events(40, &mut evs));
+        std::fs::write(format!("{active_pack}/watched.mdl"), b"y").unwrap();
+        assert!(watcher.wait_events(250, &mut evs));
+        assert!(evs.iter().any(|e| e.name == "watched.mdl" && e.kind == WatchEventKind::Changed));
+
+        evs.clear();
+        let sym_sub = format!("{active_pack}/linked_sub");
+        std::os::unix::fs::symlink(&target_pack, &sym_sub).unwrap();
+        assert!(watcher.wait_events(250, &mut evs));
+        assert!(
+            evs.iter().any(|e| e.is_dir && e.name == "linked_sub" && e.kind == WatchEventKind::DirStructureChanged),
+            "expected DirStructureChanged for created dir symlink, got {evs:?}"
+        );
+        evs.clear();
+        std::fs::write(format!("{target_pack}/from_sym.tga"), b"z").unwrap();
+        assert!(watcher.wait_events(250, &mut evs));
+        assert!(evs.iter().any(|e| !e.is_dir && e.name == "from_sym.tga" && e.kind == WatchEventKind::Changed));
+
         let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&target_pack);
     }
 }

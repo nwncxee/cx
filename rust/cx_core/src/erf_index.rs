@@ -223,17 +223,21 @@ pub fn parse_erf_key_list_with_stride(
         while end > 0 && raw_ref[end - 1] == b' ' {
             end -= 1;
         }
-        if end == 0 {
+        let mut start = 0usize;
+        while start < end && raw_ref[start] == b' ' {
+            start += 1;
+        }
+        if start >= end {
             continue;
         }
-        let slice = &raw_ref[..end];
+        let slice = &raw_ref[start..end];
         if slice
             .iter()
             .any(|&ch| ch < 0x20 || ch >= 0x7F || matches!(ch, b'/' | b'\\' | b'|'))
         {
             continue;
         }
-        let mut resref_lower = String::with_capacity(end);
+        let mut resref_lower = String::with_capacity(slice.len());
         for &ch in slice {
             resref_lower.push((ch as char).to_ascii_lowercase());
         }
@@ -370,12 +374,23 @@ mod tests {
         assert_eq!(keys_e10[1].res_type, 2072);
 
         // E1.0 resource entry size is 16 bytes; detect resource-table offset overflow at 16B stride
-        // even when 8B stride would fit inside u32::MAX.
-        let mut e10_ov = [0u8; 32];
+        // even when 8B stride (V1.0) fits inside u32::MAX.
+        let mut e10_ov = [0u8; ERF_HEADER_SIZE];
         e10_ov[0..8].copy_from_slice(b"HAK E1.0");
         e10_ov[16..20].copy_from_slice(&2u32.to_le_bytes());
         e10_ov[24..28].copy_from_slice(&160u32.to_le_bytes());
         e10_ov[28..32].copy_from_slice(&(u32::MAX - 20).to_le_bytes());
         assert!(parse_erf_header(&e10_ov).is_none());
+
+        let mut v10_ok = e10_ov;
+        v10_ok[4..8].copy_from_slice(b"V1.0");
+        assert!(parse_erf_header(&v10_ok).is_some());
+
+        // Leading and trailing ASCII spaces in raw ResRefs are trimmed.
+        let padded = make_synthetic_hak(&[("  LeadTrim  ", 42, 2002)]);
+        let padded_hdr = parse_erf_header(&padded).expect("valid padded hak");
+        let padded_keys = parse_erf_key_list(&padded[padded_hdr.offset_to_key_list as usize..], 1);
+        assert_eq!(padded_keys.len(), 1);
+        assert_eq!(padded_keys[0].resref_lower, "leadtrim");
     }
 }

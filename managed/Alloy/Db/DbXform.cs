@@ -198,7 +198,7 @@ public static unsafe partial class DbAnim
         if (Grafted(i))
         {
             int a = SceneDb.ObjAttachPart[i];
-            return SceneDb.Parts.LiveAt(a) ? ScaleOf(SceneDb.PartWorld[a]) : 1f;
+            return (uint)a < (uint)SceneDb.MaxParts && SceneDb.Parts.LiveAt(a) ? ScaleOf(SceneDb.PartWorld[a]) : 1f;
         }
         float s = 1f;
         DbId up = SceneDb.ObjAttachTo[i];
@@ -220,9 +220,11 @@ public static unsafe partial class DbAnim
         _vanishedSaid++;
         int a = SceneDb.ObjAttachPart[i];
         DbId up = SceneDb.ObjAttachTo[i];
-        _log?.Always($"DbAnim: grafted piece \"{SceneDb.ObjModel[i]?.Name}\" on \"{SceneDb.NodeNameOf(a)}\" of "
-            + $"\"{(SceneDb.Objects.Valid(up) ? SceneDb.ObjModel[up.Index]?.Name : "-")}\" composes at scale {attach} -- it draws "
-            + $"NOTHING (anchor part scale {SceneDb.PartScale[a]}, rot {SceneDb.PartRot[a]}, creature scale {SceneDb.ObjScale[up.Index]})");
+        bool validPart = (uint)a < (uint)SceneDb.MaxParts && SceneDb.Parts.LiveAt(a);
+        bool validUp = SceneDb.Objects.Valid(up);
+        _log?.Always($"DbAnim: grafted piece \"{SceneDb.ObjModel[i]?.Name}\" on \"{(validPart ? SceneDb.NodeNameOf(a) : "-")}\" of "
+            + $"\"{(validUp ? SceneDb.ObjModel[up.Index]?.Name : "-")}\" composes at scale {attach} -- it draws "
+            + $"NOTHING (anchor part scale {(validPart ? SceneDb.PartScale[a] : 0f)}, rot {(validPart ? SceneDb.PartRot[a] : default)}, creature scale {(validUp ? SceneDb.ObjScale[up.Index] : 0f)})");
     }
     private static int _vanishedSaid;
     private static readonly uint[] _vanishedSeen = new uint[SceneDb.MaxObjects];

@@ -125,7 +125,7 @@ public sealed partial class WorkshopWindow
         DrawHeader(b, skin, body, small);
         DrawToolbar(b, skin, small);
 
-        if (!_snap.EnabledBoot)
+        if (!_snap.EnabledBoot || !WorkshopKnobs.UiEnabled())
             DrawDisabledBanner(b, small);
 
         if (View == ManagerView.ModManager)
@@ -146,7 +146,12 @@ public sealed partial class WorkshopWindow
         float y0 = ToolbarBottom() + 0.15f * Em, y1 = y0 + 1.55f * Em;
         Fill(b, x0, y0, x1, y1, Role.StripBg);
         Outline(b, x0, y0, x1, y1, Role.StripBorder);
-        DrawText(b, small, HintOff, x0 + 0.55f * Em, y0 + (y1 - y0 - SmallLh) * 0.5f + small.Ascent, Role.Warn, x1 - 0.5f * Em);
+        string msg = !_snap.EnabledBoot && WorkshopKnobs.UiEnabled()
+            ? "Mod & Asset Manager enabled in Settings — restart client to mount packages."
+            : _snap.EnabledBoot && !WorkshopKnobs.UiEnabled()
+                ? "Mod & Asset Manager disabled in Settings — restart client to unload packages."
+                : HintOff;
+        DrawText(b, small, msg, x0 + 0.55f * Em, y0 + (y1 - y0 - SmallLh) * 0.5f + small.Ascent, Role.Warn, x1 - 0.5f * Em);
     }
 
     private void DrawHeader(VertexBatch b, Skin? skin, GlyphAtlas body, GlyphAtlas small)
@@ -261,10 +266,6 @@ public sealed partial class WorkshopWindow
                 SearchClearRect(out float clx0, out float clx1, out float _, out float _);
                 DrawText(b, small, "×", clx0 + (clx1 - clx0 - UiText.Measure(small, "×")) * 0.5f, rowBase, Role.Tx2, clx1);
             }
-        }
-        else
-        {
-            SearchBoxRect(out _, out sx1, out sy0, out sy1);
         }
         float textBase = sy0 + (sy1 - sy0 - SmallLh) * 0.5f + small.Ascent;
 
@@ -428,7 +429,8 @@ public sealed partial class WorkshopWindow
                 float tClip = six1 - 0.25f * Em;
                 if (string.IsNullOrEmpty(_newSepName))
                 {
-                    DrawText(b, small, HintSepName, tLeft, tBase, Role.Tx3, tClip);
+                    Fill(b, tLeft, siy0 + 0.2f * Em, tLeft + 1.5f, siy1 - 0.2f * Em, Role.Hi);
+                    DrawText(b, small, HintSepName, tLeft + 3f, tBase, Role.Tx3, tClip);
                 }
                 else
                 {
@@ -525,8 +527,8 @@ public sealed partial class WorkshopWindow
                     float sepRight = contentRight - 0.25f * Em;
                     if ((hovered || selected) && !_dragging)
                     {
-                        DrawMiniButton(b, small, "^", i, 0, out float bx0, _hoverModUid == r.Uid && _hoverInlineBtn == 0, r.RawActiveSlot > 0);
-                        DrawMiniButton(b, small, "v", i, 1, out _, _hoverModUid == r.Uid && _hoverInlineBtn == 1, CanStepDown(r.RawActiveSlot, r.IsSeparator, r.SepCollapsed, r.SectionModCount));
+                        DrawMiniButton(b, small, "^", i, 0, out float bx0, _hoverModUid == r.Uid && _hoverInlineBtn == 0, r.CanStepUp);
+                        DrawMiniButton(b, small, "v", i, 1, out _, _hoverModUid == r.Uid && _hoverInlineBtn == 1, r.CanStepDn);
                         DrawMiniButton(b, small, "×", i, 2, out _, _hoverModUid == r.Uid && _hoverInlineBtn == 2, true);
                         sepRight = bx0 - 0.35f * Em;
                     }
@@ -600,8 +602,8 @@ public sealed partial class WorkshopWindow
                 {
                     if (activeList)
                     {
-                        DrawMiniButton(b, small, "^", i, 0, out float bx0, _hoverModUid == r.Uid && _hoverInlineBtn == 0, r.RawActiveSlot > 0);
-                        DrawMiniButton(b, small, "v", i, 1, out _, _hoverModUid == r.Uid && _hoverInlineBtn == 1, CanStepDown(r.RawActiveSlot, r.IsSeparator, r.SepCollapsed, r.SectionModCount));
+                        DrawMiniButton(b, small, "^", i, 0, out float bx0, _hoverModUid == r.Uid && _hoverInlineBtn == 0, r.CanStepUp);
+                        DrawMiniButton(b, small, "v", i, 1, out _, _hoverModUid == r.Uid && _hoverInlineBtn == 1, r.CanStepDn);
                         DrawMiniButton(b, small, "-", i, 2, out _, _hoverModUid == r.Uid && _hoverInlineBtn == 2, true);
                         rightEdge = bx0 - 0.35f * Em;
                     }
@@ -715,8 +717,10 @@ public sealed partial class WorkshopWindow
         if (_inspector.Exists)
         {
             bool canMove = _inspector.Enabled && _inspector.Source != 2 && _inspector.RawActiveSlot >= 0;
-            bool canUp = canMove && _inspector.RawActiveSlot > 0;
-            bool canDn = canMove && CanStepDown(_inspector.RawActiveSlot, _inspector.IsSeparator, _inspector.SepCollapsed, _inspector.SectionModCount);
+            bool canTop = canMove && _inspector.RawActiveSlot > 0;
+            bool canUp = canMove && _inspector.CanStepUp;
+            bool canDn = canMove && _inspector.CanStepDn;
+            bool canBot = canMove && CanStepDown(_inspector.RawActiveSlot, _inspector.IsSeparator, _inspector.SepCollapsed, _inspector.SectionModCount);
 
             for (int i = 0; i < 8; i++)
             {
@@ -736,8 +740,10 @@ public sealed partial class WorkshopWindow
                     };
                     enabled = i switch
                     {
-                        1 or 2 => canUp,
-                        3 or 4 => canDn,
+                        1 => canTop,
+                        2 => canUp,
+                        3 => canDn,
+                        4 => canBot,
                         6 => _inspector.SectionModCount > 0,
                         _ => true,
                     };
@@ -760,8 +766,10 @@ public sealed partial class WorkshopWindow
                     enabled = i switch
                     {
                         0 => _inspector.Source != 2,
-                        1 or 2 => canUp,
-                        3 or 4 => canDn,
+                        1 => canTop,
+                        2 => canUp,
+                        3 => canDn,
+                        4 => canBot,
                         6 => _inspector.SteamId > 0 || _inspector.CanCreateManifest,
                         7 => !string.IsNullOrEmpty(_inspector.PathText),
                         _ => true,
@@ -935,12 +943,7 @@ public sealed partial class WorkshopWindow
                 {
                     float eY = InspectorCol.ToScreen(ovY);
                     if (eY + SmallLh > colTop && eY < colBot)
-                    {
-                        string noneMsg = !string.IsNullOrEmpty(_inspOverlapTruncText)
-                            ? $"No overlaps for this mod within the first {_snap.Conflicts.Length} conflicts."
-                            : "No overlapping files in this tier.";
-                        DrawText(b, small, noneMsg, xPad, eY + small.Ascent, Role.Tx2, right);
-                    }
+                        DrawText(b, small, _inspOverlapNoneText, xPad, eY + small.Ascent, Role.Tx2, right);
                 }
                 else
                 {

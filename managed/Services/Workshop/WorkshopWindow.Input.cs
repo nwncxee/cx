@@ -105,6 +105,16 @@ public sealed partial class WorkshopWindow
             _clearPinsArmed = false;
         }
 
+        if (View == ManagerView.Settings)
+        {
+            SettingsResetRect(out float rsx0, out float rsx1, out float rsy0, out float rsy1);
+            if (!In(mx, my, rsx0, rsx1, rsy0, rsy1)) _settingsResetArmed = false;
+        }
+        else
+        {
+            _settingsResetArmed = false;
+        }
+
         CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
         if (In(mx, my, cx0, cx1, cy0, cy1)) { Close(); _pressed = true; return true; }
 
@@ -169,7 +179,7 @@ public sealed partial class WorkshopWindow
                 }
 
                 SearchBoxRect(out float sx0, out float sx1, out float sy0, out float sy1);
-                if (In(mx, my, sx0, sx1, sy0, sy1))
+                if (sx1 - sx0 > 0.8f * Em && In(mx, my, sx0, sx1, sy0, sy1))
                 {
                     if (!string.IsNullOrEmpty(ActiveSearch))
                     {
@@ -495,12 +505,12 @@ public sealed partial class WorkshopWindow
                 if (In(mx, my, bx0, bx1, by0, by1))
                 {
                     SelectMod(row.Uid, scrollIntoView: false);
-                    if (b == 0 && row.RawActiveSlot > 0)
+                    if (b == 0)
                     {
                         int target = ComputeVisualStepSlot(row.Uid, -1);
                         if (target >= 0) OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target);
                     }
-                    else if (b == 1 && CanStepDown(row.RawActiveSlot, row.IsSeparator, row.SepCollapsed, row.SectionModCount))
+                    else if (b == 1)
                     {
                         int target = ComputeVisualStepSlot(row.Uid, 1);
                         if (target >= 0) OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target);
@@ -796,8 +806,8 @@ public sealed partial class WorkshopWindow
         int target = slot switch
         {
             1 => _inspector.RawActiveSlot > 0 ? 0 : -1,
-            2 => _inspector.RawActiveSlot > 0 ? ComputeVisualStepSlot(uid, -1) : -1,
-            3 => canDn ? ComputeVisualStepSlot(uid, 1) : -1,
+            2 => ComputeVisualStepSlot(uid, -1),
+            3 => ComputeVisualStepSlot(uid, 1),
             4 => canDn ? Math.Max(0, _inspector.RawActiveTotal - 1) : -1,
             _ => -1,
         };

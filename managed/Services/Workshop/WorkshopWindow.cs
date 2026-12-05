@@ -40,6 +40,8 @@ public sealed partial class WorkshopWindow
         public bool SepCollapsed;
         public byte SepColor;
         public int RawActiveSlot = -1;
+        public bool CanStepUp;
+        public bool CanStepDn;
         public int SectionModCount;
         public string SectionCountLabel = "";
         public int ActiveRank = -1;
@@ -103,6 +105,8 @@ public sealed partial class WorkshopWindow
         public byte SepColor;
         public int RawActiveSlot = -1;
         public int RawActiveTotal;
+        public bool CanStepUp;
+        public bool CanStepDn;
         public int SectionModCount;
         public string[] SectionModUids = Array.Empty<string>();
         public int ActiveRank = -1;
@@ -279,6 +283,7 @@ public sealed partial class WorkshopWindow
     private string _twoDaNoticeText = "";
     private string _conflictTruncBannerText = "";
     private string _inspOverlapTruncText = "";
+    private string _inspOverlapNoneText = "No overlapping files in this tier.";
     private string _modSearch = "";
     private string _overlapSearch = "";
     private string ActiveSearch
@@ -615,7 +620,7 @@ public sealed partial class WorkshopWindow
     }
 
     private float ActiveSubToolbarH => View == ManagerView.ModManager ? SubToolbarH : 0f;
-    private float DisabledBannerH => !_snap.EnabledBoot ? 1.85f * Em : 0f;
+    private float DisabledBannerH => !_snap.EnabledBoot || !WorkshopKnobs.UiEnabled() ? 1.85f * Em : 0f;
     private float ToolbarBottom() => Y + HeaderH + ToolbarH + ActiveSubToolbarH;
     private float BodyTop() => ToolbarBottom() + DisabledBannerH;
     private float BodyBottom() => Y + H - FooterH;
@@ -989,6 +994,13 @@ public sealed partial class WorkshopWindow
             ActiveCol.ContentH = _activeRows.Count * RowH + 0.4f * Em;
             ActiveCol.Clamp();
 
+            for (int i = 0; i < _activeRows.Count; i++)
+            {
+                ModRowVm row = _activeRows[i];
+                row.CanStepUp = ComputeVisualStepSlot(row.Uid, -1) >= 0;
+                row.CanStepDn = ComputeVisualStepSlot(row.Uid, 1) >= 0;
+            }
+
             RebuildInspector(modByUid, modRankByUid, secModCounts, secModUids);
         }
         else if (View == ManagerView.AllOverlaps)
@@ -1032,6 +1044,7 @@ public sealed partial class WorkshopWindow
         if (string.IsNullOrEmpty(_selectedUid) || !modByUid.TryGetValue(_selectedUid, out WorkshopModEntry? m))
         {
             _inspOverlapTruncText = "";
+            _inspOverlapNoneText = "No overlapping files in this tier.";
             _inspector = new InspectorVm
             {
                 TitleLines = new[] { "No package selected" },
@@ -1048,6 +1061,7 @@ public sealed partial class WorkshopWindow
         if (m.IsSeparator)
         {
             _inspOverlapTruncText = "";
+            _inspOverlapNoneText = "No overlapping files in this tier.";
             int sepRawSlot = _activeIndexByUid.TryGetValue(m.Uid, out int srs) ? srs : -1;
             int secCount = secModCounts.TryGetValue(m.Uid, out int scnt) ? scnt : 0;
             List<string>? secList = secModUids.TryGetValue(m.Uid, out List<string>? sl) ? sl : null;
@@ -1105,6 +1119,8 @@ public sealed partial class WorkshopWindow
                 SepColor = m.SepColor,
                 RawActiveSlot = sepRawSlot,
                 RawActiveTotal = _unfilteredActiveCount,
+                CanStepUp = ComputeVisualStepSlot(m.Uid, -1) >= 0,
+                CanStepDn = ComputeVisualStepSlot(m.Uid, 1) >= 0,
                 SectionModCount = secCount,
                 SectionModUids = secList != null ? secList.ToArray() : Array.Empty<string>(),
                 ActiveRank = -1,
@@ -1302,6 +1318,9 @@ public sealed partial class WorkshopWindow
         _inspOverlapTruncText = _snap.TotalConflicts > _snap.Conflicts.Length
             ? $"Showing first {_snap.Conflicts.Length} of {_snap.TotalConflicts} conflicts (list truncated)"
             : "";
+        _inspOverlapNoneText = !string.IsNullOrEmpty(_inspOverlapTruncText)
+            ? $"No overlaps for this mod within the first {_snap.Conflicts.Length} conflicts."
+            : "No overlapping files in this tier.";
         if (!string.IsNullOrEmpty(_inspOverlapTruncText))
             y += SmallLh + 0.25f * Em;
         _inspectorOverlapsY0 = y;
@@ -1327,6 +1346,8 @@ public sealed partial class WorkshopWindow
             ActiveTotal = _unfilteredActiveModCount,
             RawActiveSlot = _activeIndexByUid.TryGetValue(m.Uid, out int rrk) ? rrk : -1,
             RawActiveTotal = _unfilteredActiveCount,
+            CanStepUp = ComputeVisualStepSlot(m.Uid, -1) >= 0,
+            CanStepDn = ComputeVisualStepSlot(m.Uid, 1) >= 0,
             StatusBadge = statusBadge,
             SourceBadge = sourceBadge,
             KindBadge = kindBadge,
@@ -1483,9 +1504,6 @@ public sealed partial class WorkshopWindow
 
     private static string LocalRootLabel(byte tier, string bucketLabel)
         => tier == 1 ? "development/" : (string.IsNullOrEmpty(bucketLabel) ? "override/" : bucketLabel + "/");
-
-    private static string KnobDisabledReason(Knob k)
-        => k.Enforced ? "Held by server" : k.Disabled ? "Unavailable" : !WorkshopKnobs.UiEnabled() ? "Inactive while CX Mod & Asset Manager is off" : "";
 
     private static string ResolveSlotTitle(Dictionary<string, WorkshopModEntry> map, bool isLocal, string uid, string localRoot)
         => isLocal ? localRoot : TitleOfUid(map, uid);

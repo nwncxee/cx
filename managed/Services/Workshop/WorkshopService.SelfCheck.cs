@@ -218,12 +218,6 @@ public sealed unsafe partial class WorkshopService
             AlloyRenderer.RequestShaderReload();
             check.Expect(Programs.State.ShaderReloadWanted && !Programs.State.SpliceStale,
                 "RequestShaderReload arms ShaderReloadWanted without triggering SpliceStale");
-            if (!EngineLink.InClient())
-            {
-                Programs.DropSpliced();
-                check.Expect(Programs.State.ShaderReloadWanted,
-                    "Programs.DropSpliced preserves ShaderReloadWanted until VkHotReloadShaders runs");
-            }
             ShaderResource.FreshLooseOverride = static (rr, rt) => rr == "cx_sc_fresh" && rt == ShaderResource.ResTypeShd
                 ? new byte[] { 1, 2, 3 }
                 : null;
@@ -470,7 +464,33 @@ public sealed unsafe partial class WorkshopService
         int testToastCount = 0;
         var copied = new List<string>();
 
-        WorkshopWindow win = null!;
+        bool origUiEnabled = WorkshopKnobs.Enabled.V;
+        bool origUiRec = WorkshopKnobs.Recursive.V;
+        int origUiPrio = WorkshopKnobs.Priority.V;
+        int origUiDevPrio = WorkshopKnobs.DevPriority.V;
+        bool origUiDevWatch = WorkshopKnobs.DevWatch.V;
+        bool origUiDevToast = WorkshopKnobs.DevReloadToast.V;
+        bool origUiMeta = WorkshopKnobs.Metadata.V;
+        string origUiPath = WorkshopKnobs.UiPath();
+        Action? savedEnChanged = WorkshopKnobs.Enabled.Changed;
+        Action? savedRecChanged = WorkshopKnobs.Recursive.Changed;
+        Action? savedPrioChanged = WorkshopKnobs.Priority.Changed;
+        Action? savedDevPrioChanged = WorkshopKnobs.DevPriority.Changed;
+        Action? savedDevWatchChanged = WorkshopKnobs.DevWatch.Changed;
+        Action? savedMetaChanged = WorkshopKnobs.Metadata.Changed;
+        bool? savedHttpsOverride = WorkshopSteamApi.TestHttpsAvailableOverride;
+        try
+        {
+            WorkshopKnobs.Enabled.Changed = null;
+            WorkshopKnobs.Recursive.Changed = null;
+            WorkshopKnobs.Priority.Changed = null;
+            WorkshopKnobs.DevPriority.Changed = null;
+            WorkshopKnobs.DevWatch.Changed = null;
+            WorkshopKnobs.Metadata.Changed = null;
+            WorkshopKnobs.Enabled.V = true;
+            WorkshopSteamApi.TestHttpsAvailableOverride = true;
+
+            WorkshopWindow win = null!;
         win = new WorkshopWindow
         {
             SnapshotProvider = () => snap,
@@ -1245,19 +1265,11 @@ public sealed unsafe partial class WorkshopService
         check.Expect(sanitizedFit == "/tmp/foo\U0001F600" && sanitizedClip == "/tmp/foo",
             $"SanitizeSingleLinePaste strips control chars and preserves surrogate pairs (fit='{sanitizedFit}', clip='{sanitizedClip}')");
 
-        // Regression checks: icon viewport clamp, NuiSkinFontLoad.Gen bump, dropdown wheel/rename/drag/scroll & stale local pin.
+        // Regression checks: icon viewport clamp, dropdown wheel/rename/drag/scroll & stale local pin.
         var clampedIcon = new MenuModsIcon();
         clampedIcon.PlaceBeside(1200f, 40f, 64f, 64f, 1f, iconGlyph, 1280f);
         check.Expect(clampedIcon.X + clampedIcon.W <= 1280f && clampedIcon.X == 1280f - iconGlyph.W,
             $"MenuModsIcon.PlaceBeside clamps X within viewport ({clampedIcon.X} + {clampedIcon.W} <= 1280)");
-
-        if (!EngineLink.InClient())
-        {
-            int skinGenBefore = NuiSkinFontLoad.Gen;
-            NuiSkinFontLoad.Reset();
-            check.Expect(NuiSkinFontLoad.Gen == skinGenBefore + 1,
-                $"NuiSkinFontLoad.Reset increments Gen ({skinGenBefore} -> {NuiSkinFontLoad.Gen})");
-        }
 
         win.SetView(WorkshopWindow.ManagerView.ModManager);
         win.InspectorCol.Offset = 0f;
@@ -1322,74 +1334,6 @@ public sealed unsafe partial class WorkshopService
         check.Expect(win.MouseWheel(1), "MouseWheel consumes wheel when short ConflictDrop is open");
         win.KeyDown(0x1B, 0);
         win.Close();
-
-        // Single-placement detached tile hot-reload preserves live tile without TileBuild.Forget dropping it.
-        if (!EngineLink.InClient())
-        {
-            TileBuild.GridSnapshot prevTileGrid = TileBuild.SnapshotGridState();
-            TileBuild.Attach(log);
-            DrawRecipe.Attach();
-            IModelSource? prevModelSrc = ModelCache.Source;
-            DbId scScene = SceneDb.Scenes.Alloc();
-            ModelDef v1 = MakeSelfCheckTileModel("cx_sc_hot_tile", 0f);
-            ModelDef v2 = MakeSelfCheckTileModel("cx_sc_hot_tile", 2f);
-            try
-            {
-                var src = new SelfCheckTileSource();
-                src.Models["cx_sc_hot_tile"] = v1;
-                ModelCache.SetSource(src);
-                TileBuild.ResetAll();
-                TileBuild.BorderWindow(false);
-                TileBuild.InitGrid(scScene, 4, 4, 0, 10f);
-                TileBuild.SetTileset(5f);
-
-                int t = TileBuild.Place(scScene, ModelCache.Acquire("cx_sc_hot_tile")!, TileBuild.CellPos(1, 1, 0), 0, 0);
-                ModelCache.Release(v1); // release Acquire ref so only TileBuild.Hold remains
-                check.Expect(t >= 0 && TileBuild.Placements == 1, $"self-check tile placed cleanly (t={t}, placements={TileBuild.Placements})");
-                SceneDb.TileFade[t] = 0.65f;
-                SceneDb.TileReveal[t] = 0.4f;
-
-                ModelCache.Invalidate("cx_sc_hot_tile");
-                src.Models["cx_sc_hot_tile"] = v2;
-                int swapped = ModelHotReload.Reload(new[] { "cx_sc_hot_tile" });
-                check.Expect(swapped == 1 && SceneDb.Tiles.LiveAt(t) && ReferenceEquals(SceneDb.TileModel[t], v2) && TileBuild.Placements == 1,
-                    $"TileBuild.HotReloadModel swaps single detached tile in-place without destroying it (swapped={swapped}, live={SceneDb.Tiles.LiveAt(t)}, placements={TileBuild.Placements})");
-                DbId obj = SceneDb.TileObj[t];
-                int firstP = SceneDb.Objects.Valid(obj) ? SceneDb.ObjPartFirst[obj.Index] : -1;
-                int partCount = SceneDb.Objects.Valid(obj) ? SceneDb.ObjPartCount[obj.Index] : 0;
-                int fadeParts = 0;
-                bool allPartsOk = firstP >= 0 && partCount > 0;
-                for (int pk = firstP; pk < firstP + partCount; pk++)
-                {
-                    bool isFade = SceneDb.PartMtl[pk].TileFade == 1;
-                    if (isFade) fadeParts++;
-                    float expectedFade = isFade ? 0.65f : 1f;
-                    if (MathF.Abs(SceneDb.PartFade[pk] - expectedFade) >= 1e-4f || MathF.Abs(SceneDb.PartReveal[pk] - 0.4f) >= 1e-4f)
-                        allPartsOk = false;
-                }
-                check.Expect(fadeParts >= 1 && allPartsOk,
-                    "TileBuild.HotReloadModel preserves tile fade and fog reveal on rebuilt parts");
-            }
-            finally
-            {
-                TileBuild.ResetAll();
-                TileBuild.RestoreGridState(prevTileGrid);
-                check.Expect(TileBuild.HeightTransition == prevTileGrid.HeightTransition,
-                    "TileBuild fixture restores prior grid and height step in finally");
-                DrawRecipe.Forget(v1);
-                DrawRecipe.Forget(v2);
-                TileBuild.Forget(v1);
-                TileBuild.Forget(v2);
-                ModelCache.Clear();
-                ModelCache.SetSource(prevModelSrc);
-                MeshArena.FrameEdgeForCheck();
-                DbInputs.Reset();
-                SceneDb.Scenes.Free(scScene);
-                SceneDb.Parts.TakeDirty();
-                SceneDb.Objects.TakeDirty();
-                SceneDb.Tiles.TakeDirty();
-            }
-        }
 
         // SettingsTab knob parity: every non-button User/Advanced knob in WorkshopKnobs is mapped in SettingsTab.
         foreach (Knob k in WorkshopKnobs.G.Knobs)
@@ -1476,7 +1420,135 @@ public sealed unsafe partial class WorkshopService
         regWin.JumpToMod(0, "ws:2002");
         check.Expect(regWin.SelectedUid == "ws:2002" && regWin.SourceFilter == 0 && !stepSepCollapsed && regWin.SearchText == "",
             "JumpToMod clears blocking filter/search, expands collapsed parent separator, and selects target mod");
+
+        // Regression: filtered ^/v button parity when RawActiveSlot > 0 at top of filtered list.
+        stepTargetCalled = -1;
+        stepSepCollapsed = false;
+        regWin.Relayout();
+        regWin.SearchBoxRect(out float fSx0, out float fSx1, out float fSy0, out float fSy1);
+        regWin.MouseDown((fSx0 + fSx1) * 0.5f, (fSy0 + fSy1) * 0.5f); regWin.MouseUp();
+        regWin.TextInput("Beta");
+        check.Expect(regWin.ActiveRows.Count == 1
+                     && regWin.ActiveRows[0].Uid == "ws:2002"
+                     && regWin.ActiveRows[0].RawActiveSlot > 0
+                     && !regWin.ActiveRows[0].CanStepUp
+                     && !regWin.ActiveRows[0].CanStepDn
+                     && !regWin.SelectedInspector.CanStepUp
+                     && !regWin.SelectedInspector.CanStepDn,
+            "filtered single active mod disables ^/v and Inspector Up/Dn despite RawActiveSlot > 0");
+        regWin.InlineActiveBtnRect(0, 0, out float fupx0, out float fupx1, out float fupy0, out float fupy1);
+        regWin.MouseDown((fupx0 + fupx1) * 0.5f, (fupy0 + fupy1) * 0.5f); regWin.MouseUp();
+        check.Expect(stepTargetCalled == -1, "filtered top active row ^ click is a no-op matching !CanStepUp");
+        regWin.SearchClearRect(out float fscl0, out float fscl1, out float fscly0, out float fscly1);
+        regWin.MouseDown((fscl0 + fscl1) * 0.5f, (fscly0 + fscly1) * 0.5f); regWin.MouseUp();
+
+        // Regression: truncated conflicts + 0-overlap selected mod allocates 0 bytes in Emit.
+        WorkshopSnapshotData truncSnap = new()
+        {
+            EnabledBoot = true,
+            ActiveProfile = "default",
+            Profiles = new[] { "default" },
+            TotalConflicts = 500,
+            Mods = new[]
+            {
+                new WorkshopModEntry { Id = 3000, Uid = "ws:3000", Tier = 0, Enabled = true, Source = 0, SourceKind = 0, DisplayTitle = "No Overlap Mod" },
+                new WorkshopModEntry { Id = 3001, Uid = "ws:3001", Tier = 0, Enabled = true, Source = 0, SourceKind = 0, DisplayTitle = "Other Winner" },
+                new WorkshopModEntry { Id = 3002, Uid = "ws:3002", Tier = 0, Enabled = true, Source = 0, SourceKind = 0, DisplayTitle = "Other Loser" },
+            },
+            Conflicts = new[]
+            {
+                new WorkshopConflictEntry
+                {
+                    Tier = 0,
+                    BucketLabel = "override",
+                    Filename = "other.tga",
+                    WinnerUid = "ws:3001",
+                    NaturalWinnerUid = "ws:3001",
+                    ShadowedUids = new[] { "ws:3002" },
+                },
+            },
+        };
+        var truncWin = new WorkshopWindow { SnapshotProvider = () => truncSnap };
+        truncWin.OpenAt(1280f, 720f, 18f, body, small);
+        truncWin.MouseUp();
+        truncWin.SetView(WorkshopWindow.ManagerView.ModManager);
+        vb.Reset(body.SolidU, body.SolidV);
+        truncWin.Emit(vb);
+        long truncBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            vb.Reset(body.SolidU, body.SolidV);
+            truncWin.Emit(vb);
+        }
+        long truncAlloc = GC.GetAllocatedBytesForCurrentThread() - truncBeforeAlloc;
+        check.Expect(truncWin.SelectedUid == "ws:3000" && truncWin.SelectedInspector.Overlaps.Length == 0 && truncAlloc == 0,
+            $"truncated conflicts with 0 mod overlaps allocate 0 bytes in Emit ({truncAlloc} bytes)");
+        truncWin.Close();
+
+        // Regression: ADR-0062 Red state when HttpsAvailable == false, and boot-off Live-vs-Restart gating.
+        WorkshopSnapshotData gatingSnap = new()
+        {
+            EnabledBoot = false,
+            ActiveProfile = "default",
+            Profiles = new[] { "default" },
+            Mods = Array.Empty<WorkshopModEntry>(),
+        };
+        WorkshopKnobs.Enabled.V = true;
+        WorkshopKnobs.Recursive.V = true;
+        WorkshopKnobs.Metadata.V = false;
+        WorkshopSteamApi.TestHttpsAvailableOverride = false;
+        var gateWin = new WorkshopWindow { SnapshotProvider = () => gatingSnap };
+        gateWin.OpenAt(1280f, 800f, 18f, body, small);
+        gateWin.MouseUp();
+        gateWin.SetView(WorkshopWindow.ManagerView.Settings);
+        gateWin.Relayout();
+        gateWin.SettingsRowStatusForCheck(9, out byte metaTone, out bool metaEd, out string? metaNote);
+        gateWin.SettingsRowStatusForCheck(2, out byte recTone, out bool recEd, out string? recNote);
+        gateWin.SettingsRowStatusForCheck(10, out byte pathTone, out bool pathEd, out string? pathNote);
+        check.Expect(metaTone == 2 && !metaEd && !string.IsNullOrEmpty(metaNote),
+            $"Metadata row turns Red (tone={metaTone}, ed={metaEd}) when HTTPS TLS is unavailable");
+        check.Expect(recTone == 1 && !recEd && !string.IsNullOrEmpty(recNote) && pathTone == 0 && pathEd && pathNote == null,
+            $"boot-off Settings disables Live RowRecursive (tone={recTone}, ed={recEd}) while keeping Restart RowPath editable (tone={pathTone}, ed={pathEd})");
+        gateWin.FullCol.Offset = gateWin.FullCol.MaxOffset;
+        gateWin.SettingsRowToggleRect(9, out float m9x0, out float m9x1, out float m9y0, out float m9y1);
+        gateWin.MouseDown((m9x0 + m9x1) * 0.5f, (m9y0 + m9y1) * 0.5f); gateWin.MouseUp();
+        gateWin.FullCol.Offset = 0f;
+        gateWin.SettingsRowToggleRect(2, out float b2x0, out float b2x1, out float b2y0, out float b2y1);
+        gateWin.MouseDown((b2x0 + b2x1) * 0.5f, (b2y0 + b2y1) * 0.5f); gateWin.MouseUp();
+        check.Expect(!WorkshopKnobs.Metadata.V && WorkshopKnobs.Recursive.V,
+            "Red Metadata row and boot-off Grey Recursive row reject clicks");
+        vb.Reset(body.SolidU, body.SolidV);
+        gateWin.Emit(vb);
+        long gateBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            vb.Reset(body.SolidU, body.SolidV);
+            gateWin.Emit(vb);
+        }
+        long gateAlloc = GC.GetAllocatedBytesForCurrentThread() - gateBeforeAlloc;
+        check.Expect(gateAlloc == 0, $"Settings Emit with Red/Grey ADR-0062 notes allocates 0 bytes ({gateAlloc} bytes)");
+        gateWin.Close();
+
         regWin.Close();
+        }
+        finally
+        {
+            WorkshopSteamApi.TestHttpsAvailableOverride = savedHttpsOverride;
+            WorkshopKnobs.Enabled.V = origUiEnabled;
+            WorkshopKnobs.Recursive.V = origUiRec;
+            WorkshopKnobs.Priority.V = origUiPrio;
+            WorkshopKnobs.DevPriority.V = origUiDevPrio;
+            WorkshopKnobs.DevWatch.V = origUiDevWatch;
+            WorkshopKnobs.DevReloadToast.V = origUiDevToast;
+            WorkshopKnobs.Metadata.V = origUiMeta;
+            WorkshopKnobs.RestorePathForCheck(origUiPath);
+            WorkshopKnobs.Enabled.Changed = savedEnChanged;
+            WorkshopKnobs.Recursive.Changed = savedRecChanged;
+            WorkshopKnobs.Priority.Changed = savedPrioChanged;
+            WorkshopKnobs.DevPriority.Changed = savedDevPrioChanged;
+            WorkshopKnobs.DevWatch.Changed = savedDevWatchChanged;
+            WorkshopKnobs.Metadata.Changed = savedMetaChanged;
+        }
 
         check.Expect(HandleModsCommand("dev off", enabledBoot: false) == "Mods: Mod Manager is disabled"
                   && HandleModsCommand("profile default", enabledBoot: false) == "Mods: Mod Manager is disabled",
@@ -1499,6 +1571,258 @@ public sealed unsafe partial class WorkshopService
         }
 
         log.Info(check.Ok ? "WorkshopService.SelfCheck: passed" : "WorkshopService.SelfCheck: FAILED");
+    }
+
+    /// <summary>Off-device scene/shader hot-reload regressions (skipped when running inside the real client).</summary>
+    [SelfCheckSuite(SuitePhase.AfterServices)]
+    internal static void OffDeviceFixtureSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "WorkshopService.OffDeviceFixtureSelfCheck");
+        if (EngineLink.InClient())
+        {
+            check.Skip("off-device scene/shader fixtures");
+            log.Info("WorkshopService.OffDeviceFixtureSelfCheck: skipped (in-client)");
+            return;
+        }
+
+        Programs.ProgramsState prevProgState = Programs.State;
+        bool prevReloadWanted = prevProgState.ShaderReloadWanted;
+        try
+        {
+            Programs.State.SpliceStale = false;
+            AlloyRenderer.RequestShaderReload();
+            Programs.DropSpliced();
+            check.Expect(Programs.State.ShaderReloadWanted,
+                "Programs.DropSpliced preserves ShaderReloadWanted until VkHotReloadShaders runs");
+        }
+        finally
+        {
+            Programs.State = prevProgState;
+            prevProgState.ShaderReloadWanted = prevReloadWanted;
+        }
+
+        int skinGenBefore = NuiSkinFontLoad.Gen;
+        NuiSkinFontLoad.Reset();
+        check.Expect(NuiSkinFontLoad.Gen == skinGenBefore + 1,
+            $"NuiSkinFontLoad.Reset increments Gen ({skinGenBefore} -> {NuiSkinFontLoad.Gen})");
+
+        TileBuild.GridSnapshot prevTileGrid = TileBuild.SnapshotGridState();
+        TileBuild.Attach(log);
+        DrawRecipe.Attach();
+        IModelSource? prevModelSrc = ModelCache.Source;
+        DbId scScene = SceneDb.Scenes.Alloc();
+        ModelDef v1 = MakeSelfCheckTileModel("cx_sc_hot_tile", 0f);
+        ModelDef v2 = MakeSelfCheckTileModel("cx_sc_hot_tile", 2f);
+        DbId hostObj = default, riderObj = default, childObj = default, lodObj = default, subObj = default, graftObj = default;
+        var extraModels = new List<ModelDef>();
+        try
+        {
+            var src = new SelfCheckTileSource();
+            src.Models["cx_sc_hot_tile"] = v1;
+            ModelCache.SetSource(src);
+            TileBuild.ResetAll();
+            TileBuild.BorderWindow(false);
+            TileBuild.InitGrid(scScene, 4, 4, 0, 10f);
+            TileBuild.SetTileset(5f);
+
+            int t = TileBuild.Place(scScene, ModelCache.Acquire("cx_sc_hot_tile")!, TileBuild.CellPos(1, 1, 0), 0, 0);
+            ModelCache.Release(v1);
+            check.Expect(t >= 0 && TileBuild.Placements == 1, $"self-check tile placed cleanly (t={t}, placements={TileBuild.Placements})");
+            SceneDb.TileFade[t] = 0.65f;
+            SceneDb.TileReveal[t] = 0.4f;
+
+            ModelCache.Invalidate("cx_sc_hot_tile");
+            src.Models["cx_sc_hot_tile"] = v2;
+            int swapped = ModelHotReload.Reload(new[] { "cx_sc_hot_tile" });
+            check.Expect(swapped == 1 && SceneDb.Tiles.LiveAt(t) && ReferenceEquals(SceneDb.TileModel[t], v2) && TileBuild.Placements == 1,
+                $"TileBuild.HotReloadModel swaps single detached tile in-place without destroying it (swapped={swapped}, live={SceneDb.Tiles.LiveAt(t)}, placements={TileBuild.Placements})");
+            DbId obj = SceneDb.TileObj[t];
+            int firstP = SceneDb.Objects.Valid(obj) ? SceneDb.ObjPartFirst[obj.Index] : -1;
+            int partCount = SceneDb.Objects.Valid(obj) ? SceneDb.ObjPartCount[obj.Index] : 0;
+            int fadeParts = 0;
+            bool allPartsOk = firstP >= 0 && partCount > 0;
+            for (int pk = firstP; pk < firstP + partCount; pk++)
+            {
+                bool isFade = SceneDb.PartMtl[pk].TileFade == 1;
+                if (isFade) fadeParts++;
+                float expectedFade = isFade ? 0.65f : 1f;
+                if (MathF.Abs(SceneDb.PartFade[pk] - expectedFade) >= 1e-4f || MathF.Abs(SceneDb.PartReveal[pk] - 0.4f) >= 1e-4f)
+                    allPartsOk = false;
+            }
+            check.Expect(fadeParts >= 1 && allPartsOk,
+                "TileBuild.HotReloadModel preserves tile fade and fog reveal on rebuilt parts");
+
+            // DbXform.AttachScale with grafted rider whose ObjAttachPart == -1 must not throw / index OOB.
+            ModelDef hostDef = MakeSelfCheckModel("cx_sc_host", null, withSubtreeMesh: true);
+            ModelDef riderDef = MakeSelfCheckModel("cx_sc_rider", null, withSubtreeMesh: false);
+            extraModels.Add(hostDef);
+            extraModels.Add(riderDef);
+            hostObj = SpawnSelfCheckModelObj(scScene, hostDef);
+            riderObj = SpawnSelfCheckModelObj(scScene, riderDef);
+            SceneDb.ObjAttachTo[riderObj.Index] = hostObj;
+            SceneDb.SetAttachPart(riderObj.Index, -1);
+            SceneDb.ObjSeamFlags[riderObj.Index] |= (uint)SeamFlag.Composed;
+            DbAnim.ComposeFor(riderObj);
+            check.Expect(MathF.Abs(SceneDb.ObjWorld[riderObj.Index].M11 - 1f) < 1e-4f,
+                "DbXform.AttachScale safely composes grafted rider with ObjAttachPart == -1");
+            SceneDb.ObjSeamFlags[riderObj.Index] &= ~(uint)SeamFlag.Composed;
+            SceneDb.ObjAttachTo[riderObj.Index] = default;
+
+            // ModelHotReload supermodel recovery (when child loaded while super was missing) & broken supermodel preservation.
+            ModelDef childV1 = MakeSelfCheckModel("cx_sc_sup_child", "cx_sc_super_miss", withSubtreeMesh: true);
+            ModelDef childV2 = MakeSelfCheckModel("cx_sc_sup_child", "cx_sc_super_miss", withSubtreeMesh: true);
+            ModelDef superV1 = MakeSelfCheckModel("cx_sc_super_miss", null, withSubtreeMesh: false);
+            extraModels.Add(childV1);
+            extraModels.Add(childV2);
+            extraModels.Add(superV1);
+            src.Models["cx_sc_sup_child"] = childV1;
+            ModelDef? acquiredChild = ModelCache.Acquire("cx_sc_sup_child");
+            childObj = SpawnSelfCheckModelObj(scScene, acquiredChild!);
+            src.Models["cx_sc_super_miss"] = superV1;
+            src.Models["cx_sc_sup_child"] = childV2;
+            int supRecoverSwap = ModelHotReload.Reload(new[] { "cx_sc_super_miss" });
+            check.Expect(supRecoverSwap >= 1
+                         && ReferenceEquals(SceneDb.ObjModel[childObj.Index], childV2)
+                         && ReferenceEquals(SceneDb.ObjModel[childObj.Index]?.Super, superV1),
+                $"ModelHotReload discovers dependent child via SuperName even when prior Super was null (swapped={supRecoverSwap})");
+
+            // Broken supermodel edit keeps live child & its valid supermodel intact.
+            src.Models.Remove("cx_sc_super_miss");
+            int brokenSupSwap = ModelHotReload.Reload(new[] { "cx_sc_super_miss" });
+            check.Expect(brokenSupSwap == 0
+                         && ReferenceEquals(SceneDb.ObjModel[childObj.Index], childV2)
+                         && ReferenceEquals(SceneDb.ObjModel[childObj.Index]?.Super, superV1),
+                "ModelHotReload drops broken supermodel probe without stripping live child dependents");
+
+            // mainModel == null LOD-only swap.
+            ModelDef lodV1 = MakeSelfCheckModel("cx_sc_lod1", null, withSubtreeMesh: true);
+            ModelDef lodV2 = MakeSelfCheckModel("cx_sc_lod1", null, withSubtreeMesh: true);
+            extraModels.Add(lodV1);
+            extraModels.Add(lodV2);
+            src.Models["cx_sc_lod1"] = lodV1;
+            ModelDef? acquiredLod = ModelCache.Acquire("cx_sc_lod1");
+            lodObj = SpawnSelfCheckModelObj(scScene, acquiredLod!);
+            SceneDb.ObjModel[lodObj.Index] = null;
+            SceneDb.ObjSeamLodModel1[lodObj.Index] = acquiredLod;
+            src.Models["cx_sc_lod1"] = lodV2;
+            int lodSwapped = ModelHotReload.Reload(new[] { "cx_sc_lod1" });
+            check.Expect(lodSwapped == 1
+                         && SceneDb.ObjModel[lodObj.Index] == null
+                         && ReferenceEquals(SceneDb.ObjSeamLodModel1[lodObj.Index], lodV2),
+                $"ModelHotReload swaps ObjSeamLodModel1 when ObjModel is null (swapped={lodSwapped})");
+
+            // Explicit SetSubtreeEnabled(false) on geometry part survives grafted rider ancestor enabling during hot-reload.
+            ModelDef subV1 = MakeSelfCheckModel("cx_sc_subtree", null, withSubtreeMesh: true);
+            ModelDef subV2 = MakeSelfCheckModel("cx_sc_subtree", null, withSubtreeMesh: true);
+            ModelDef graftDef = MakeSelfCheckModel("cx_sc_graft", null, withSubtreeMesh: true);
+            extraModels.Add(subV1);
+            extraModels.Add(subV2);
+            extraModels.Add(graftDef);
+            src.Models["cx_sc_subtree"] = subV1;
+            src.Models["cx_sc_graft"] = graftDef;
+            ModelDef? acqSub = ModelCache.Acquire("cx_sc_subtree");
+            ModelDef? acqGraft = ModelCache.Acquire("cx_sc_graft");
+            subObj = SpawnSelfCheckModelObj(scScene, acqSub!);
+            graftObj = SpawnSelfCheckModelObj(scScene, acqGraft!);
+            int subFirst = SceneDb.ObjPartFirst[subObj.Index];
+            SceneDb.ObjAttachTo[graftObj.Index] = subObj;
+            SceneDb.SetAttachPart(graftObj.Index, subFirst + 2);
+            SceneDb.ObjSeamFlags[graftObj.Index] |= (uint)SeamFlag.Composed;
+            SceneDb.PartEnabled[subFirst + 1] = false; // explicit SetSubtreeEnabled(false) on geometry-bearing parent part
+
+            src.Models["cx_sc_subtree"] = subV2;
+            int subSwapped = ModelHotReload.Reload(new[] { "cx_sc_subtree" });
+            int newSubFirst = SceneDb.ObjPartFirst[subObj.Index];
+            check.Expect(subSwapped >= 1
+                         && ReferenceEquals(SceneDb.ObjModel[subObj.Index], subV2)
+                         && SceneDb.ObjAttachPart[graftObj.Index] == newSubFirst + 2
+                         && !SceneDb.PartEnabled[newSubFirst + 1]
+                         && SceneDb.PartEnabled[newSubFirst],
+                "ModelHotReload preserves explicit SetSubtreeEnabled(false) override after graft ancestor enabling");
+            SceneDb.ObjSeamFlags[graftObj.Index] &= ~(uint)SeamFlag.Composed;
+            SceneDb.ObjAttachTo[graftObj.Index] = default;
+        }
+        finally
+        {
+            foreach (DbId cleanId in new[] { graftObj, subObj, lodObj, childObj, riderObj, hostObj })
+                if (!cleanId.IsNull && SceneDb.Objects.Valid(cleanId)) ObjectSlots.DestroyRecord(cleanId);
+            TileBuild.ResetAll();
+            TileBuild.RestoreGridState(prevTileGrid);
+            DrawRecipe.Forget(v1);
+            DrawRecipe.Forget(v2);
+            TileBuild.Forget(v1);
+            TileBuild.Forget(v2);
+            foreach (ModelDef em in extraModels)
+            {
+                DrawRecipe.Forget(em);
+                TileBuild.Forget(em);
+            }
+            ModelCache.Clear();
+            ModelCache.SetSource(prevModelSrc);
+            MeshArena.FrameEdgeForCheck();
+            DbInputs.Reset();
+            SceneDb.Scenes.Free(scScene);
+            SceneDb.Parts.TakeDirty();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Tiles.TakeDirty();
+        }
+
+        log.Info(check.Ok ? "WorkshopService.OffDeviceFixtureSelfCheck: passed" : "WorkshopService.OffDeviceFixtureSelfCheck: FAILED");
+    }
+
+    private static DbId SpawnSelfCheckModelObj(DbId scene, ModelDef model)
+    {
+        DbId obj = SceneDb.Objects.Alloc();
+        int o = obj.Index;
+        SceneDb.ObjKindOf[o] = ObjKind.Model;
+        SceneDb.ObjModel[o] = model;
+        SceneDb.ObjScene[o] = scene;
+        SceneDb.ObjPos[o] = Vector3.Zero;
+        SceneDb.ObjRot[o] = Quaternion.Identity;
+        SceneDb.ObjScale[o] = 1f;
+        SceneDb.ObjVisible[o] = true;
+        SceneDb.ObjAttachTo[o] = default;
+        SceneDb.ObjAttachPart[o] = -1;
+        SceneDb.ObjAttachMode[o] = 0;
+        SceneDb.TextPosOffset[o] = default;
+        PartTree.Build(obj, model);
+        DbAnim.ObjectCreated(obj);
+        return obj;
+    }
+
+    private static ModelDef MakeSelfCheckModel(string name, string? superName, bool withSubtreeMesh)
+    {
+        MeshDef? mesh1 = withSubtreeMesh ? MakeSelfCheckTileModel(name, 0f).Nodes[1].Mesh : null;
+        MeshDef? mesh2 = withSubtreeMesh ? MakeSelfCheckTileModel(name, 1f).Nodes[1].Mesh : null;
+        var root = new NodeDef { Name = name, Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = new[] { 1 } };
+        var branch = new NodeDef
+        {
+            Name = "branch",
+            Index = 1,
+            Parent = 0,
+            Kind = withSubtreeMesh ? NodeKind.TriMesh : NodeKind.Dummy,
+            Mesh = mesh1,
+            Children = withSubtreeMesh ? new[] { 2 } : Array.Empty<int>(),
+        };
+        NodeDef[] nodes = withSubtreeMesh
+            ? new[]
+            {
+                root,
+                branch,
+                new NodeDef { Name = "tip", Index = 2, Parent = 1, Kind = NodeKind.TriMesh, Mesh = mesh2, Children = Array.Empty<int>() },
+            }
+            : new[] { root, branch };
+        var model = new ModelDef
+        {
+            Name = name,
+            SuperName = superName ?? "",
+            Nodes = nodes,
+            BMin = withSubtreeMesh ? mesh1!.BMin : new Vector3(-1f),
+            BMax = withSubtreeMesh ? mesh2!.BMax : new Vector3(1f),
+        };
+        for (int i = 0; i < nodes.Length; i++)
+            model.NodeByName[nodes[i].Name] = i;
+        return model;
     }
 
     private sealed class SelfCheckTileSource : IModelSource

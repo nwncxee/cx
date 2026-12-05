@@ -9,7 +9,6 @@ public sealed partial class WorkshopWindow
 {
     private const uint SdlKeyEscape = 0x1B, SdlKeyReturn = 0x0D, SdlKeyBackspace = 0x08, SdlKeySpace = 0x20, SdlKeyF = 0x66, SdlKeyV = 0x76; // not-an-offset: SDL keycode
     private const uint SdlKeyDown = 0x40000051, SdlKeyUp = 0x40000052, SdlKeyKpEnter = 0x40000058; // not-an-offset: SDL keycode
-    private const int SdlKeymodLCtrl = 0x0040, SdlKeymodRAlt = 0x0200; // not-an-offset: SDL keymod flags
 
     private void ClearTextFocus()
     {
@@ -129,8 +128,8 @@ public sealed partial class WorkshopWindow
         }
 
         // On Windows, AltGr arrives as LCTRL+RALT; suppress Ctrl/Alt chords so international typing works cleanly.
-        bool altGr = (sdlMods & SdlKeymodLCtrl) != 0 && (sdlMods & SdlKeymodRAlt) != 0;
-        bool alt = (sdlMods & (SdlKeymod.LAlt | SdlKeymodRAlt)) != 0 && !altGr;
+        bool altGr = (sdlMods & SdlKeymod.LCtrl) != 0 && (sdlMods & SdlKeymod.RAlt) != 0;
+        bool alt = (sdlMods & SdlKeymod.LAlt) != 0 && !altGr;
         bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0 && !altGr;
 
         if (_creatingProfile)
@@ -173,7 +172,7 @@ public sealed partial class WorkshopWindow
 
         if (_settingsPathFocused)
         {
-            if (SettingsRowDisabled(10, out _))
+            if (SettingsRowState(RowPath, out _, out _))
             {
                 _settingsPathFocused = false;
                 return true;
@@ -307,7 +306,7 @@ public sealed partial class WorkshopWindow
         }
         if (_settingsPathFocused)
         {
-            if (SettingsRowDisabled(10, out _))
+            if (SettingsRowState(RowPath, out _, out _))
             {
                 _settingsPathFocused = false;
                 return;

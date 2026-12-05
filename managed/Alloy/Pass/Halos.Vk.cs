@@ -23,8 +23,9 @@ internal static unsafe partial class Halos
         if (embeddedOnly) return (ShaderStages.Source(ShdHaloVs), ShaderStages.Source(ShdHaloFs));
         ShaderTexts.Pair(ShdHaloVs, ShaderStages.Source(ShdHaloVs), ShdHaloFs, ShaderStages.Source(ShdHaloFs), log, "Halos",
                         out string vs, out string fs);
-        return RendererContract.FlareSafe(vs, fs) ? (vs, fs)
-            : (ShaderSource.Get(ShdHaloVs + ".glsl"), ShaderSource.Get(ShdHaloFs + ".glsl"));
+        if (RendererContract.FlareSafe(vs, fs)) return (vs, fs);
+        AlloyRenderer.NotePassShaderFallback("halos");
+        return (ShaderSource.Get(ShdHaloVs + ".glsl"), ShaderSource.Get(ShdHaloFs + ".glsl"));
     }
 
     /// <summary>The Vulkan pass drew <paramref name="n"/> elements in <paramref name="groups"/> texture groups,

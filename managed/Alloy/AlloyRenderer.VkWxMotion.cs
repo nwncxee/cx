@@ -71,20 +71,18 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkWxMotionEnsure(VkBackend vk, VkWxState s, ExtenderLog log)
     {
         if (s.MotionTried) return s.Motion != null;
+        if (!VkWxEnsure(vk, s, 0, log))
+        {
+            s.MotionTried = true;
+            s.Motion = null;
+            return false;
+        }
         s.MotionTried = true;
         s.MotionSide ??= new CommandList("vulkan weather velocity", 1 << 12, log);
-        (string vs, _) = Weather.VkTexts(false, log);
+        string vs = s.RainEmbedded
+            ? Weather.VkTexts(false, log, embeddedOnly: true).Vs
+            : Weather.VkTexts(false, log).Vs;
         VkProg? p = BuildWxMotionProg(vk, s, vs, log);
-        if (p == null)
-        {
-            (string ev, _) = Weather.VkTexts(false, log, embeddedOnly: true);
-            if (ev != vs)
-            {
-                log.Always("AlloyRenderer: weather velocity's shader override did not build (logged above) -- falling back to the embedded stage");
-                NotePassShaderFallback("weather velocity");
-                p = BuildWxMotionProg(vk, s, ev, log);
-            }
-        }
         s.Motion = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan precipitation velocity was REFUSED (logged above) -- rain keeps the ground's vectors this session");

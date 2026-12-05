@@ -147,7 +147,7 @@ internal static unsafe partial class OwnedTextures
     {
         _transN--;
         _transPixelBytes -= job.Pixels.Length;
-        if (_inFlight.TryGetValue(job.Key, out int inflight))
+        if (job.Ctx == _transCtx && _inFlight.TryGetValue(job.Key, out int inflight))
         {
             if (inflight <= 1) _inFlight.Remove(job.Key);
             else _inFlight[job.Key] = inflight - 1;

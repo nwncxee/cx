@@ -206,7 +206,11 @@ public sealed unsafe partial class AlloyRenderer
         if (Programs.State.ShaderReloadWanted)
         {
             if (_vkc.Dev is CX.Graphics.Rhi.VkBackend vkLive && _log != null) VkHotReloadShaders(vkLive, _log);
-            else { Programs.DropSpliced(keepWanted: true); Programs.State.ShaderReloadWanted = false; }
+            else
+            {
+                Programs.DropSpliced(keepWanted: true);
+                if (!Renderer.OnVulkan) Programs.State.ShaderReloadWanted = false;
+            }
         }
         else if (Programs.State.SpliceStale)
         {

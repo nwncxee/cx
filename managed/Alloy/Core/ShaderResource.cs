@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using CX.Engine;
 using CX.Framework;
 
@@ -66,9 +67,13 @@ internal static unsafe class ShaderResource
         public Func<string, ushort, byte[]?>? Read;
         public readonly object Gate = new();
         public readonly TexLoadRead.Handles Handles = new();
+        public int TransientRetryNeeded;
     }
 
     private static readonly FreshLooseState _fresh = new();
+
+    /// <summary>Consume and clear the transient-read retry flag raised when a loose shader override failed to open.</summary>
+    internal static bool TakeTransientRetry() => Interlocked.Exchange(ref _fresh.TransientRetryNeeded, 0) != 0;
 
     /// <summary>Self-check seam: when non-null, supplies fresh on-disk bytes for loose shader files without engine handles.</summary>
     internal static Func<string, ushort, byte[]?>? FreshLooseOverride
@@ -120,16 +125,12 @@ internal static unsafe class ShaderResource
         if (loc.Kind != TexLoadRead.KindLoose && loc.Kind != TexLoadRead.KindErf && loc.Kind != TexLoadRead.KindBif)
             return null;
         foundOnDisk = true;
-        string? why = null;
-        int attempts = loc.Kind == TexLoadRead.KindLoose ? 3 : 1;
-        for (int attempt = 0; attempt < attempts; attempt++)
+        string? why;
+        lock (_fresh.Gate)
         {
-            lock (_fresh.Gate)
-            {
-                if (_fresh.Handles.Read(loc, out ReadOnlySpan<byte> raw, out why)) return raw.ToArray();
-            }
-            if (attempt + 1 < attempts) BlockingWait.Sleep(5, "shader override sharing violation retry");
+            if (_fresh.Handles.Read(loc, out ReadOnlySpan<byte> raw, out why)) return raw.ToArray();
         }
+        if (loc.Kind == TexLoadRead.KindLoose) Volatile.Write(ref _fresh.TransientRetryNeeded, 1);
         log?.Always($"ShaderResource: fresh read of '{resref}' failed ({why ?? "unknown I/O error"}) -- refusing stale CExoResMan cache");
         return null;
     }

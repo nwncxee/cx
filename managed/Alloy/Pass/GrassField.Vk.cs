@@ -210,12 +210,13 @@ internal static unsafe partial class GrassField
             string bvs = ShaderStages.Source(ShdBladeVs), bfs = ShaderStages.Source(ShdBladeFs);
             if (embeddedOnly) return (bvs, bfs);
             ShaderTexts.Pair(ShdBladeVs, bvs, ShdBladeFs, bfs, log, what, out string v, out string f);
-            return ShaderContract.LinearSafe(f) ? (v, f) : (bvs, bfs);
+            if (!ShaderContract.LinearSafe(f)) { AlloyRenderer.NotePassShaderFallback(what); return (bvs, bfs); }
+            return (v, f);
         }
         string fs = EmbeddedFs, vs = ShaderStages.Source(ShdGrassVs);
         if (embeddedOnly) return (vs, fs);
         ShaderTexts.Pair(ShdGrassVs, vs, ShdGrassFs, fs, log, what, out string gv, out string gf);
-        if (!(ShaderContract.LinearSafe(gf) && RendererContract.SlotSafe(gf, "uTex"))) { gv = GrassVs; gf = fs; }
+        if (!(ShaderContract.LinearSafe(gf) && RendererContract.SlotSafe(gf, "uTex"))) { AlloyRenderer.NotePassShaderFallback(what); gv = GrassVs; gf = fs; }
         return (gv, gf);
     }
 

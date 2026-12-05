@@ -35,6 +35,7 @@ internal static unsafe partial class GuiPassVk
         public VkBackend? Dev;
         public bool Failed, Live, OffThreadSaid, PrimSaid, BlendSaid, SolveSaid, DropSaid;
         public volatile bool ReloadWanted;
+        public int PendingRebuilt, PendingKept, PendingFallbacks;
         /// <summary>The colour format of the pass open now: the screen's, or a model view's.</summary>
         public Format Fmt = ViewFormat;
         /// <summary>Alloy's own GUI program and the two loose terms it reads per flush.</summary>
@@ -218,7 +219,7 @@ internal static unsafe partial class GuiPassVk
         s.Content.Clear();
 
         int rebuilt = 0, kept = 0, fallbacks = 0;
-        if (s.Prog != null && !s.Failed)
+        if (s.Prog != null)
         {
             var none = new Dictionary<string, uint>(StringComparer.Ordinal);
             int boneStart = s.BoneStart, gamma = s.Gamma;
@@ -254,14 +255,29 @@ internal static unsafe partial class GuiPassVk
                 kept++;
             }
         }
-        else if (s.Failed)
-        {
-            s.Failed = false;
-        }
+        s.Failed = false;
         if (!fromWorldReload)
         {
-            if (!GameGate.InModule) Programs.State.ShaderReloadWanted = false;
-            AlloyRenderer.NotifyGuiShaderReload(rebuilt, kept, fallbacks);
+            if (!GameGate.InModule)
+            {
+                AlloyRenderer.NotifyGuiShaderReload(rebuilt, kept, fallbacks);
+                Programs.State.ShaderReloadWanted = false;
+            }
+            else
+            {
+                s.PendingRebuilt += rebuilt;
+                s.PendingKept += kept;
+                s.PendingFallbacks += fallbacks;
+            }
+        }
+        else
+        {
+            rebuilt += s.PendingRebuilt;
+            kept += s.PendingKept;
+            fallbacks += s.PendingFallbacks;
+            s.PendingRebuilt = 0;
+            s.PendingKept = 0;
+            s.PendingFallbacks = 0;
         }
         return (rebuilt, kept, fallbacks);
     }

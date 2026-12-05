@@ -411,26 +411,38 @@ pub fn normalize_path(raw: &str, is_windows: bool) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
+    let mut unc_buf: String;
+    if is_windows {
+        if let Some(rest) = trimmed.strip_prefix("\\\\?\\").or_else(|| trimmed.strip_prefix("//?/"))
+        {
+            if let Some(unc_rest) = rest
+                .get(..4)
+                .filter(|s| s.eq_ignore_ascii_case("unc\\") || s.eq_ignore_ascii_case("unc/"))
+                .map(|_| &rest[4..])
+            {
+                unc_buf = String::with_capacity(2 + unc_rest.len());
+                unc_buf.push_str("\\\\");
+                unc_buf.push_str(unc_rest);
+                trimmed = &unc_buf;
+            } else {
+                let rb = rest.as_bytes();
+                if rb.len() >= 2 && rb[0].is_ascii_alphabetic() && rb[1] == b':' {
+                    trimmed = rest;
+                }
+            }
+        }
+    }
+    normalize_path_inner(trimmed, is_windows)
+}
+
+fn normalize_path_inner(trimmed: &str, is_windows: bool) -> String {
+    if trimmed.is_empty() {
+        return String::new();
+    }
     let sep = if is_windows { '\\' } else { '/' };
     let mut prefix = String::new();
     let mut rest_start = 0usize;
     let mut rooted = false;
-
-    if is_windows {
-        if let Some(rest) = trimmed.strip_prefix("\\\\?\\").or_else(|| trimmed.strip_prefix("//?/"))
-        {
-            if let Some(unc_rest) = rest.get(..4).filter(|s| s.eq_ignore_ascii_case("unc\\") || s.eq_ignore_ascii_case("unc/")).map(|_| &rest[4..]) {
-                let mut unc_buf = String::with_capacity(2 + unc_rest.len());
-                unc_buf.push_str("\\\\");
-                unc_buf.push_str(unc_rest);
-                return normalize_path(&unc_buf, true);
-            }
-            let rb = rest.as_bytes();
-            if rb.len() >= 2 && rb[0].is_ascii_alphabetic() && rb[1] == b':' {
-                trimmed = rest;
-            }
-        }
-    }
 
     let b = trimmed.as_bytes();
     if is_windows {
@@ -1570,8 +1582,10 @@ pub fn make_mount_alias(
 
 /// Split filename (optional directories already ignored) into ASCII lowercase `(stem, ext)`.
 pub fn split_stem_ext_lower(filename: &str) -> Option<(String, String)> {
-    let leaf = base_name(filename);
+    let leaf = base_name(filename).trim();
     let (stem, ext) = leaf.rsplit_once('.')?;
+    let stem = stem.trim();
+    let ext = ext.trim();
     if stem.is_empty() || ext.is_empty() {
         return None;
     }
@@ -2123,7 +2137,10 @@ pub fn parse_steam_details_json(bytes: &[u8]) -> Vec<SteamItemMeta> {
             continue;
         };
         let title = match json_field(fields, "title") {
-            Some(JsonVal::Str(t)) => t.replace(['\r', '\n'], " ").trim().to_string(),
+            Some(JsonVal::Str(t)) => {
+                let cleaned = t.replace(['\r', '\n'], " ");
+                truncate_utf8(cleaned.trim(), 256).trim_end().to_string()
+            }
             _ => continue,
         };
         if title.is_empty() {
@@ -2138,18 +2155,30 @@ pub fn parse_steam_details_json(bytes: &[u8]) -> Vec<SteamItemMeta> {
             .unwrap_or(0);
 
         let mut tags_vec = Vec::new();
+        let mut total_tags_bytes = 0usize;
         if let Some(JsonVal::Arr(tags)) = json_field(fields, "tags") {
             for t in tags {
+                if tags_vec.len() >= 32 {
+                    break;
+                }
                 if let JsonVal::Obj(tf) = t
                     && let Some(JsonVal::Str(tag)) = json_field(tf, "tag")
                 {
                     let clean_tag = tag.replace(['\r', '\n'], " ");
-                    let trimmed = clean_tag.trim();
-                    if !trimmed.is_empty()
-                        && !tags_vec.iter().any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+                    let trimmed = truncate_utf8(clean_tag.trim(), 64).trim_end();
+                    if trimmed.is_empty()
+                        || tags_vec
+                            .iter()
+                            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
                     {
-                        tags_vec.push(trimmed.to_string());
+                        continue;
                     }
+                    let added_bytes = trimmed.len() + if tags_vec.is_empty() { 0 } else { 2 };
+                    if total_tags_bytes + added_bytes > 512 {
+                        break;
+                    }
+                    total_tags_bytes += added_bytes;
+                    tags_vec.push(trimmed.to_string());
                 }
             }
         }
@@ -2516,7 +2545,9 @@ pub fn parse_mods_cfg(bytes: &[u8]) -> ModManagerConfig {
         }
         if line.starts_with('[') && line.ends_with(']') {
             let name = &line[1..line.len() - 1];
-            if name.len() >= 8 && name[..8].eq_ignore_ascii_case("profile.") {
+            if let Some(prefix) = name.get(..8)
+                && prefix.eq_ignore_ascii_case("profile.")
+            {
                 let p = &name[8..];
                 let pnorm = normalize_profile_name(p);
                 cfg.profiles.entry(pnorm.clone()).or_insert_with(|| ModProfile {
@@ -2606,7 +2637,8 @@ pub fn parse_mods_cfg(bytes: &[u8]) -> ModManagerConfig {
                         {
                             let uid = uid_r.trim();
                             if is_separator_uid(uid)
-                                && !uid.contains('|')
+                                && uid.len() > 8
+                                && is_valid_uid_token(uid)
                                 && let Some(tier) = parse_tier_digit(tier_r)
                                 && ((tier == ModTier::Override && uid.starts_with("sep_ovr:"))
                                     || (tier == ModTier::Development && uid.starts_with("sep_dev:")))
@@ -3130,6 +3162,9 @@ pub fn set_tier_all_enabled(
     let dis = prof.disabled_mut(tier);
     let mut changed = false;
     for uid in eligible_uids {
+        if is_separator_uid(uid) {
+            continue;
+        }
         if enabled {
             if dis.remove(uid) {
                 changed = true;
@@ -3732,6 +3767,8 @@ pub struct WorkshopIndex {
     pub archive_by_hash: BTreeMap<u64, (u16, String)>,
     /// Merged non-override buckets: `bucket -> ("stem.ext" -> (winner_uid_hash, exact_disk_path))`.
     pub bucket_entries: BTreeMap<AliasBucket, BTreeMap<String, (u64, String)>>,
+    /// Tier owning each winning non-override bucket entry (`bucket -> ("stem.ext" -> ModTier)`).
+    pub bucket_tiers: BTreeMap<AliasBucket, BTreeMap<String, ModTier>>,
     /// Pre-sorted per-bucket file list for `GetDirectoryAndWorkshopList`.
     pub bucket_files: BTreeMap<AliasBucket, Vec<ModOverrideFile>>,
 }
@@ -3843,6 +3880,96 @@ impl WorkshopIndex {
             .map(|v| v.as_slice())
             .unwrap_or(&[])
     }
+
+    pub fn bucket_tier(&self, bucket: AliasBucket, lower_name: &str) -> Option<ModTier> {
+        self.bucket_tiers.get(&bucket)?.get(lower_name).copied()
+    }
+
+    /// Merge independently computed `Override` and `Development` tier indexes into one combined lookup index.
+    pub fn merge_committed(ovr: &Self, dev: &Self) -> Self {
+        let mut out = ovr.clone();
+        for (&h, map) in &dev.override_by_mod {
+            out.override_by_mod.insert(h, map.clone());
+        }
+        for (&h, list) in &dev.override_files_by_mod {
+            out.override_files_by_mod.insert(h, list.clone());
+        }
+        for (&h, ex) in &dev.archive_excluded_by_mod {
+            out.archive_excluded_by_mod.insert(h, ex.clone());
+        }
+        for name in &dev.excluded_local_override {
+            out.excluded_local_override.insert(name.clone());
+        }
+        for name in &dev.excluded_local_dev {
+            out.excluded_local_dev.insert(name.clone());
+        }
+        for (&sid, &h) in &dev.steam_id_to_hash {
+            out.steam_id_to_hash.insert(sid, h);
+        }
+        for (&h, spec) in &dev.archive_by_hash {
+            out.archive_by_hash.insert(h, spec.clone());
+        }
+        for (&bucket, dev_map) in &dev.bucket_entries {
+            let out_map = out.bucket_entries.entry(bucket).or_default();
+            let tier_map = out.bucket_tiers.entry(bucket).or_default();
+            for (lower_name, (h, disk_path)) in dev_map {
+                out_map.insert(lower_name.clone(), (*h, disk_path.clone()));
+                tier_map.insert(
+                    lower_name.clone(),
+                    dev.bucket_tier(bucket, lower_name)
+                        .unwrap_or(ModTier::Development),
+                );
+                if let Some(s) = out.bucket_local_pinned.get_mut(&bucket) {
+                    s.remove(lower_name);
+                }
+                if let Some(s) = out.bucket_mod_pinned_over_local.get_mut(&bucket) {
+                    s.remove(lower_name);
+                }
+            }
+        }
+        for (&bucket, local_pins) in &dev.bucket_local_pinned {
+            for lower_name in local_pins {
+                if let Some(map) = out.bucket_entries.get_mut(&bucket) {
+                    map.remove(lower_name);
+                }
+                if let Some(tmap) = out.bucket_tiers.get_mut(&bucket) {
+                    tmap.remove(lower_name);
+                }
+                if let Some(s) = out.bucket_mod_pinned_over_local.get_mut(&bucket) {
+                    s.remove(lower_name);
+                }
+                out.bucket_local_pinned
+                    .entry(bucket)
+                    .or_default()
+                    .insert(lower_name.clone());
+            }
+        }
+        for (&bucket, mod_pins) in &dev.bucket_mod_pinned_over_local {
+            for lower_name in mod_pins {
+                if let Some(s) = out.bucket_local_pinned.get_mut(&bucket) {
+                    s.remove(lower_name);
+                }
+                out.bucket_mod_pinned_over_local
+                    .entry(bucket)
+                    .or_default()
+                    .insert(lower_name.clone());
+            }
+        }
+
+        let mut meta_map: BTreeMap<(AliasBucket, String), ModOverrideFile> = BTreeMap::new();
+        for (&bucket, files) in &ovr.bucket_files {
+            for f in files {
+                meta_map.insert((bucket, f.lower_name.clone()), f.clone());
+            }
+        }
+        for (&bucket, files) in &dev.bucket_files {
+            for f in files {
+                meta_map.insert((bucket, f.lower_name.clone()), f.clone());
+            }
+        }
+        populate_bucket_files(&mut out, &meta_map);
+        out
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -3859,6 +3986,8 @@ pub struct WorkshopPlan {
     pub unmatched_pins: Vec<UnmatchedFilePin>,
     pub dep_issues: Vec<crate::mod_manifest::DepIssue>,
     pub index: WorkshopIndex,
+    pub override_index: WorkshopIndex,
+    pub dev_index: WorkshopIndex,
     pub mounted_override_files: u32,
     pub mounted_dev_files: u32,
     pub two_da_conflicts: u32,
@@ -3957,6 +4086,34 @@ fn exclude_override_entry_for_mod(
     removed_mounted
 }
 
+fn populate_bucket_files(
+    index: &mut WorkshopIndex,
+    bucket_meta: &BTreeMap<(AliasBucket, String), ModOverrideFile>,
+) {
+    index.bucket_files.clear();
+    for (&bucket, map) in &index.bucket_entries {
+        let mut files = Vec::with_capacity(map.len());
+        for (lower_name, (_, disk_path)) in map {
+            if let Some(meta) = bucket_meta.get(&(bucket, lower_name.clone())) {
+                files.push(meta.clone());
+            } else {
+                let (_, ext_lower) = lower_name
+                    .rsplit_once('.')
+                    .map(|(s, e)| (s, e))
+                    .unwrap_or((lower_name.as_str(), ""));
+                files.push(ModOverrideFile {
+                    lower_name: lower_name.clone(),
+                    lower_ext: ext_lower.to_string(),
+                    disk_path: disk_path.clone(),
+                    rel_depth: 0,
+                });
+            }
+        }
+        files.sort_by(|a, b| a.lower_name.cmp(&b.lower_name));
+        index.bucket_files.insert(bucket, files);
+    }
+}
+
 /// Process one tier (`Override` or `Development`) uniformly into `plan`.
 #[allow(clippy::too_many_arguments)]
 fn plan_one_tier(
@@ -3971,7 +4128,6 @@ fn plan_one_tier(
     all_active_deps: &[crate::mod_manifest::DepNode],
     all_dep_universe: &[crate::mod_manifest::DepNode],
     incomp_seen: &mut BTreeSet<(String, String)>,
-    bucket_meta: &mut BTreeMap<(AliasBucket, String), ModOverrideFile>,
     plan: &mut WorkshopPlan,
 ) {
     let mut order_rank: BTreeMap<&str, usize> = BTreeMap::new();
@@ -4017,6 +4173,8 @@ fn plan_one_tier(
 
     let mut contributors: BTreeMap<(AliasBucket, String), Vec<(u64, String)>> = BTreeMap::new();
     let mut bucket_disk_info: BTreeMap<(AliasBucket, String, u64), ModOverrideFile> = BTreeMap::new();
+    let mut tier_bucket_meta: BTreeMap<(AliasBucket, String), ModOverrideFile> = BTreeMap::new();
+    let mut tier_index = WorkshopIndex::default();
     let mut seen_in_tier: BTreeSet<(AliasBucket, String)> = BTreeSet::new();
     let mut active_mod_uids: BTreeSet<String> = BTreeSet::new();
     let mut archive_hashes: BTreeSet<u64> = BTreeSet::new();
@@ -4138,7 +4296,7 @@ fn plan_one_tier(
             .unwrap_or_default();
 
         if m.steam_id > 0 {
-            plan.index.steam_id_to_hash.insert(m.steam_id, m.uid_hash);
+            tier_index.steam_id_to_hash.insert(m.steam_id, m.uid_hash);
         }
 
         let mut mod_override_best: BTreeMap<String, (u8, String, String)> = BTreeMap::new();
@@ -4262,18 +4420,18 @@ fn plan_one_tier(
             }
             if !m.is_archive {
                 if !file_list.is_empty() {
-                    plan.index.override_by_mod.insert(m.uid_hash, path_map);
-                    plan.index.override_files_by_mod.insert(m.uid_hash, file_list);
+                    tier_index.override_by_mod.insert(m.uid_hash, path_map);
+                    tier_index.override_files_by_mod.insert(m.uid_hash, file_list);
                     tier_mount_candidates.push(m);
                 }
             } else {
-                plan.index
+                tier_index
                     .archive_by_hash
                     .insert(m.uid_hash, (m.archive_restype, m.install_path.clone()));
                 tier_mount_candidates.push(m);
             }
         } else if mounted && m.is_archive {
-            plan.index
+            tier_index
                 .archive_by_hash
                 .insert(m.uid_hash, (m.archive_restype, m.install_path.clone()));
             tier_mount_candidates.push(m);
@@ -4303,21 +4461,16 @@ fn plan_one_tier(
                     rel_depth,
                 };
                 bucket_disk_info.insert((bucket, lower_name.clone(), m.uid_hash), meta.clone());
-                let bucket_map = plan.index.bucket_entries.entry(bucket).or_default();
+                let bucket_map = tier_index.bucket_entries.entry(bucket).or_default();
                 let first_in_tier = seen_in_tier.insert((bucket, lower_name.clone()));
-                let replace =
-                    first_in_tier && (!bucket_map.contains_key(&lower_name) || tier == ModTier::Development);
-                if replace {
-                    if tier == ModTier::Development {
-                        if let Some(s) = plan.index.bucket_local_pinned.get_mut(&bucket) {
-                            s.remove(&lower_name);
-                        }
-                        if let Some(s) = plan.index.bucket_mod_pinned_over_local.get_mut(&bucket) {
-                            s.remove(&lower_name);
-                        }
-                    }
+                if first_in_tier {
                     bucket_map.insert(lower_name.clone(), (m.uid_hash, disk_path));
-                    bucket_meta.insert((bucket, lower_name), meta);
+                    tier_index
+                        .bucket_tiers
+                        .entry(bucket)
+                        .or_default()
+                        .insert(lower_name.clone(), tier);
+                    tier_bucket_meta.insert((bucket, lower_name), meta);
                 }
             }
             tier_active_deps.push(to_dep_node(m, &display_title));
@@ -4442,7 +4595,7 @@ fn plan_one_tier(
                         if bucket == AliasBucket::Override {
                             for (h, _) in &list {
                                 if exclude_override_entry_for_mod(
-                                    &mut plan.index,
+                                    &mut tier_index,
                                     *h,
                                     archive_hashes.contains(h),
                                     &filename,
@@ -4451,11 +4604,14 @@ fn plan_one_tier(
                                 }
                             }
                         } else {
-                            if let Some(map) = plan.index.bucket_entries.get_mut(&bucket) {
+                            if let Some(map) = tier_index.bucket_entries.get_mut(&bucket) {
                                 map.remove(&filename);
                             }
-                            bucket_meta.remove(&(bucket, filename.clone()));
-                            plan.index
+                            if let Some(tmap) = tier_index.bucket_tiers.get_mut(&bucket) {
+                                tmap.remove(&filename);
+                            }
+                            tier_bucket_meta.remove(&(bucket, filename.clone()));
+                            tier_index
                                 .bucket_local_pinned
                                 .entry(bucket)
                                 .or_default()
@@ -4471,7 +4627,7 @@ fn plan_one_tier(
                     if bucket == AliasBucket::Override {
                         for (h, _) in &list[..pos] {
                             if exclude_override_entry_for_mod(
-                                &mut plan.index,
+                                &mut tier_index,
                                 *h,
                                 archive_hashes.contains(h),
                                 &filename,
@@ -4482,23 +4638,28 @@ fn plan_one_tier(
                         if local_has && priority_mode == PriorityMode::BelowOverride {
                             match tier {
                                 ModTier::Override => {
-                                    plan.index.excluded_local_override.insert(filename.clone());
+                                    tier_index.excluded_local_override.insert(filename.clone());
                                 }
                                 ModTier::Development => {
-                                    plan.index.excluded_local_dev.insert(filename.clone());
+                                    tier_index.excluded_local_dev.insert(filename.clone());
                                 }
                             }
                         }
                     } else {
                         if let Some(meta) = bucket_disk_info.get(&(bucket, filename.clone(), win_h)) {
-                            plan.index
+                            tier_index
                                 .bucket_entries
                                 .entry(bucket)
                                 .or_default()
                                 .insert(filename.clone(), (win_h, meta.disk_path.clone()));
-                            bucket_meta.insert((bucket, filename.clone()), meta.clone());
+                            tier_index
+                                .bucket_tiers
+                                .entry(bucket)
+                                .or_default()
+                                .insert(filename.clone(), tier);
+                            tier_bucket_meta.insert((bucket, filename.clone()), meta.clone());
                         }
-                        plan.index
+                        tier_index
                             .bucket_mod_pinned_over_local
                             .entry(bucket)
                             .or_default()
@@ -4676,6 +4837,12 @@ fn plan_one_tier(
             }
         }
     }
+
+    populate_bucket_files(&mut tier_index, &tier_bucket_meta);
+    match tier {
+        ModTier::Override => plan.override_index = tier_index,
+        ModTier::Development => plan.dev_index = tier_index,
+    }
 }
 
 /// Build the unified dual-tier mount plan (`Override` + `Development`), virtual index, conflicts, and dependency report.
@@ -4726,7 +4893,6 @@ pub fn build_mods_plan(
         dev_master_off: prof.dev_master_off,
         ..Default::default()
     };
-    let mut bucket_meta: BTreeMap<(AliasBucket, String), ModOverrideFile> = BTreeMap::new();
     let mut incomp_seen: BTreeSet<(String, String)> = BTreeSet::new();
 
     plan_one_tier(
@@ -4741,7 +4907,6 @@ pub fn build_mods_plan(
         &all_active_deps,
         &all_dep_universe,
         &mut incomp_seen,
-        &mut bucket_meta,
         &mut plan,
     );
 
@@ -4757,33 +4922,10 @@ pub fn build_mods_plan(
         &all_active_deps,
         &all_dep_universe,
         &mut incomp_seen,
-        &mut bucket_meta,
         &mut plan,
     );
 
-    for (&bucket, map) in &plan.index.bucket_entries {
-        let mut files = Vec::with_capacity(map.len());
-        for (lower_name, (_, disk_path)) in map {
-            if let Some(meta) = bucket_meta.get(&(bucket, lower_name.clone())) {
-                files.push(meta.clone());
-            } else {
-                let (stem_lower, ext_lower) = lower_name
-                    .rsplit_once('.')
-                    .map(|(s, e)| (s, e))
-                    .unwrap_or((lower_name.as_str(), ""));
-                let _ = stem_lower;
-                files.push(ModOverrideFile {
-                    lower_name: lower_name.clone(),
-                    lower_ext: ext_lower.to_string(),
-                    disk_path: disk_path.clone(),
-                    rel_depth: 0,
-                });
-            }
-        }
-        files.sort_by(|a, b| a.lower_name.cmp(&b.lower_name));
-        plan.index.bucket_files.insert(bucket, files);
-    }
-
+    plan.index = WorkshopIndex::merge_committed(&plan.override_index, &plan.dev_index);
     plan
 }
 
@@ -6286,5 +6428,46 @@ mod tests {
         let parsed_bad_links = parse_mods_cfg(b"[links]\nlink_ovr:root = /\nlink_ovr:rel = ../foo\nlink_ovr:ok = /opt/nwn/mod1\n");
         assert_eq!(parsed_bad_links.links.len(), 1);
         assert_eq!(parsed_bad_links.links[0].path, "/opt/nwn/mod1");
+
+        // Regression tests for path recursion, UTF-8 header boundary, separator UID validation,
+        // Steam metadata caps, separator skip in set_tier_all_enabled, and committed tier index merging.
+        assert_eq!(normalize_path("\\\\?\\UNC\\?\\UNC\\srv\\sh\\dir\\..", true), "\\\\?\\UNC\\srv\\sh");
+        assert_eq!(normalize_path("\\\\?\\UNC\\?\\C:\\Windows", true), "\\\\?\\C:\\Windows");
+        let utf8_hdr = "[\u{65E5}\u{672C}\u{8A9E}]\n[mod_caf\u{00E9}]\n[profile.\u{00E4}aaaa]\n[profile.ok]\nseparator = sep_ovr:|0|1|0|EmptySuffix\nseparator = sep_ovr:bad|pipe|0|0|0|T\nseparator = sep_ovr:ok_uid|0|1|0|Good\n".as_bytes();
+        let parsed_utf8 = parse_mods_cfg(utf8_hdr);
+        assert!(parsed_utf8.profiles.get("ok").is_some_and(|p| p.separators.len() == 1 && p.separators.contains_key("sep_ovr:ok_uid")));
+
+        let long_title = "T".repeat(400);
+        let mut big_tags_json = String::from("{\"response\":{\"publishedfiledetails\":[{\"publishedfileid\":\"1\",\"result\":1,\"title\":\"");
+        big_tags_json.push_str(&long_title);
+        big_tags_json.push_str("\",\"tags\":[");
+        for idx in 0..40u32 {
+            if idx > 0 {
+                big_tags_json.push(',');
+            }
+            let tag_pad = format!("t{idx:02}_{}", "x".repeat(80));
+            big_tags_json.push_str(&format!("{{\"tag\":\"{tag_pad}\"}}"));
+        }
+        big_tags_json.push_str("]}]}}");
+        let steam_items = parse_steam_details_json(big_tags_json.as_bytes());
+        assert_eq!(steam_items.len(), 1);
+        assert_eq!(steam_items[0].title.len(), 256);
+        assert!(steam_items[0].tags.len() <= 512);
+        assert!(steam_items[0].tags.split(", ").all(|t| t.len() <= 64));
+
+        assert!(!set_tier_all_enabled(&mut scfg2, ModTier::Override, &[String::from("sep_ovr:x")], false));
+        assert_eq!(split_stem_ext_lower("  Foo.TGA  "), Some((String::from("foo"), String::from("tga"))));
+        assert_eq!(split_stem_ext_lower(" .tga"), None);
+        assert_eq!(split_stem_ext_lower("foo. "), None);
+
+        let mut ovr_i = WorkshopIndex::default();
+        ovr_i.bucket_entries.entry(AliasBucket::Portraits).or_default().insert(String::from("p1.tga"), (1, String::from("/ovr/p1.tga")));
+        ovr_i.bucket_tiers.entry(AliasBucket::Portraits).or_default().insert(String::from("p1.tga"), ModTier::Override);
+        let mut dev_i = WorkshopIndex::default();
+        dev_i.bucket_entries.entry(AliasBucket::Portraits).or_default().insert(String::from("p2.tga"), (2, String::from("/dev/p2.tga")));
+        dev_i.bucket_tiers.entry(AliasBucket::Portraits).or_default().insert(String::from("p2.tga"), ModTier::Development);
+        let merged = WorkshopIndex::merge_committed(&ovr_i, &dev_i);
+        assert_eq!(merged.bucket_tier(AliasBucket::Portraits, "p1.tga"), Some(ModTier::Override));
+        assert_eq!(merged.bucket_tier(AliasBucket::Portraits, "p2.tga"), Some(ModTier::Development));
     }
 }

@@ -41,7 +41,7 @@ public sealed unsafe partial class AlloyRenderer
         public VkWxMeshState? MeshState;
         /// <summary>This frame drew through the mesh path, and the lattice points and drips it walked and the fall step it
         /// took, for the late draw to walk again.</summary>
-        public bool Mesh;
+        public bool Mesh, RainEmbedded;
         public int Count, Drips;
         public float Step;
         /// <summary>The path the last line named; null until one was said.</summary>
@@ -119,6 +119,7 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(s.MotionPipe); s.MotionPipe = default;
         VkProgFree(vk, s.Motion); s.Motion = null;
         s.MotionTried = false;
+        s.RainEmbedded = false;
         s.LateFailed = false;
         if (s.MeshState is { } m)
         {
@@ -427,19 +428,19 @@ public sealed unsafe partial class AlloyRenderer
         s.Tried[k] = true;
         string label = VkWxLabel(k);
         (string vs, string fs) = k == VkSplashProg ? Weather.VkSplashTexts(log) : Weather.VkTexts(k == 1, log);
+        (string ev, string ef) = k == VkSplashProg
+            ? Weather.VkSplashTexts(log, embeddedOnly: true)
+            : Weather.VkTexts(k == 1, log, embeddedOnly: true);
+        bool usedEmbeddedVs = vs == ev;
         VkProg? p = BuildWxProg(vk, s, k, vs, fs, label, log);
-        if (p == null)
+        if (p == null && (ev != vs || ef != fs))
         {
-            (string ev, string ef) = k == VkSplashProg
-                ? Weather.VkSplashTexts(log, embeddedOnly: true)
-                : Weather.VkTexts(k == 1, log, embeddedOnly: true);
-            if (ev != vs || ef != fs)
-            {
-                log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
-                NotePassShaderFallback(label);
-                p = BuildWxProg(vk, s, k, ev, ef, label, log);
-            }
+            log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
+            NotePassShaderFallback(label);
+            p = BuildWxProg(vk, s, k, ev, ef, label, log);
+            usedEmbeddedVs = true;
         }
+        if (k == 0) s.RainEmbedded = p != null && usedEmbeddedVs;
         s.Prog[k] = p;
         if (p == null)
             log.Always(k == VkSplashProg ? "AlloyRenderer: the Vulkan splash program was REFUSED (logged above) -- no rain impacts on Vulkan this session"

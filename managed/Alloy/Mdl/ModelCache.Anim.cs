@@ -322,6 +322,12 @@ public static partial class ModelCache
     {
         _resolved.Remove(m);
         if (_bindings.Remove(m, out Dictionary<AnimDef, AnimBinding>? by)) _bindingCount -= by.Count;
+        if (m.Anims.Length > 0)
+        {
+            foreach (Dictionary<AnimDef, AnimBinding> other in _bindings.Values)
+                foreach (AnimDef a in m.Anims)
+                    if (other.Remove(a)) _bindingCount--;
+        }
         foreach (AnimDef a in m.Anims) _animKids.Remove(a);
         if (_under.Count > 0)
         {

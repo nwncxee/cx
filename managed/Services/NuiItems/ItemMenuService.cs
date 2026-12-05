@@ -77,12 +77,6 @@ internal static class ItemMenuService
     private static void Draw()
     {
         ItemMenuModel m = ItemMenuPolicy.Menu;
-        if (_s.FaceGen != NuiSkinFontLoad.Gen)
-        {
-            _s.FaceGen = NuiSkinFontLoad.Gen;
-            if (_s.FaceAsked > 0f) TextRig.ReleaseFace(NuiSkinFontLoad.FaceName, _s.FaceAsked, FaceOwner);
-            _s.FaceAsked = 0f;
-        }
         if (Face() is not GlyphAtlas atlas) return;
         if (m.Gen != _s.ShownGen || NuiSkinFontLoad.Gen != _s.FontGen || !ReferenceEquals(atlas, _s.Atlas))
         {
@@ -156,9 +150,25 @@ internal static class ItemMenuService
     private static GlyphAtlas? Face()
     {
         float skinPx = NuiSkinFontLoad.Ensure(_log);
-        if (skinPx <= 0f) return TextRig.Atlas;
+        bool genChanged = _s.FaceGen != NuiSkinFontLoad.Gen;
+        _s.FaceGen = NuiSkinFontLoad.Gen;
+        if (skinPx <= 0f)
+        {
+            if (_s.FaceAsked > 0f)
+            {
+                TextRig.ReleaseFace(NuiSkinFontLoad.FaceName, _s.FaceAsked, FaceOwner);
+                _s.FaceAsked = 0f;
+            }
+            return TextRig.Atlas;
+        }
         float px = MathF.Round(Math.Clamp(skinPx * Metrics.GameUiScale, TextRig.MinFontPx, TextRig.AtlasMaxPx));
-        return TextRig.BakedFace(NuiSkinFontLoad.FaceName, px) ?? (_s.FaceAsked == px ? TextRig.Atlas : Ask(px));
+        if (_s.FaceAsked > 0f && _s.FaceAsked != px)
+        {
+            TextRig.ReleaseFace(NuiSkinFontLoad.FaceName, _s.FaceAsked, FaceOwner);
+            _s.FaceAsked = 0f;
+        }
+        return TextRig.BakedFace(NuiSkinFontLoad.FaceName, px)
+            ?? (_s.FaceAsked == px && !genChanged ? TextRig.Atlas : Ask(px));
     }
 
     /// <summary>Bakes the face once per size: the first open at a new UI scale waits for it, releasing the previous size.</summary>

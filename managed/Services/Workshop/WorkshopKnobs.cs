@@ -91,6 +91,7 @@ internal static class WorkshopKnobs
             false,
             Tier.Advanced,
             Effect.Live,
+            changed: WorkshopService.OnMetadataKnobChanged,
             help: "Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg.");
         Path = G.Text(
             "path",
@@ -104,5 +105,6 @@ internal static class WorkshopKnobs
     internal static bool UiEnabled() => Enabled.V;
     internal static bool UiEnabledPending() => Enabled.V != Enabled.Boot;
     internal static string UiPath() => Path.V;
+    internal static void RestorePathForCheck(string value) => Path.V = value;
     internal static bool UiPathPending() => !string.Equals(Path.V, Path.Boot, System.StringComparison.Ordinal);
 }

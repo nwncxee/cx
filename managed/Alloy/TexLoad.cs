@@ -446,7 +446,7 @@ internal static unsafe partial class TexLoad
         }
         _jobs.Entries.Remove(key);
         _held -= e.Bytes;
-        if (!StillAt((byte*)name, e) || (e.IsLoose && e.LooseGen != Volatile.Read(ref _loose.Gen)))
+        if (!StillAt((byte*)name, e) || e.AllGen != Volatile.Read(ref _loose.AllGen) || (e.IsLoose && e.LooseGen != Volatile.Read(ref _loose.Gen)))
         {
             Free(e);
             _misses++;

@@ -557,6 +557,7 @@ public sealed unsafe partial class AlloyRenderer
         if (fromContent && !RendererContract.BlocksSafe(embedded, src))
         {
             log.Always($"AlloyRenderer: {label}'s override reads a uniform block's terms outside the block -- building the embedded stage");
+            NotePassShaderFallback(label);
             src = ShaderSource.Content(embedded, log);
             fromContent = false;
         }
@@ -568,6 +569,7 @@ public sealed unsafe partial class AlloyRenderer
                 return null;
             }
             log.Always($"AlloyRenderer: {label}'s override declares a CxDraw or CxChart record older than the extender's -- building the embedded stage");
+            NotePassShaderFallback(label);
             return VkDefText(resref, define, label, log, null, out fromContent, pushTail);
         }
         if (define != null) src = ShaderStages.AfterVersion(src, "#define " + define.Replace("\n", "\n#define ") + "\n");
