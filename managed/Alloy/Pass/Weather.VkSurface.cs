@@ -149,7 +149,7 @@ internal static unsafe partial class Weather
     {
         size = 0; dt = 0f;
         if (!Map.V || _vks.MapFailed || !SurfacesVk) return 0;
-        bool rainActive = (CurrentKind == Kind.Rain && Density > 0f) || _wet > 0f || _puddle > 0f || Viz.V == 4;
+        bool rainActive = (!_arr.AwaitingPlacement && CurrentKind == Kind.Rain && Density > 0f) || _wet > 0f || _puddle > 0f || Viz.V == 4;
         if (rainActive) _vks.MapWetted = true;
         if (_vks.MapSize == 0 && !rainActive) return 0;
         if (!_vks.MapWetted && !rainActive) return 0;
@@ -187,10 +187,10 @@ internal static unsafe partial class Weather
     {
         int size = _vks.MapSize;
         LooseBlock.Set(Member(n, "uMapSize"), [size, size]);
-        bool rain = CurrentKind == Kind.Rain && Density > 0f;
+        bool rain = !_arr.AwaitingPlacement && CurrentKind == Kind.Rain && Density > 0f;
         float soak = rain ? Density / MathF.Max(AccumSec.V, 1e-3f) : 0f;
         float dry = 1f / MathF.Max(DrySec.V, 1e-3f);
-        float mode = clear ? -1f : _mapArrive && _enterTicks == 0 && rain && Arrive.V ? 1f : 0f;
+        float mode = clear ? -1f : _mapArrive && !_arr.PendingArrive && rain && Arrive.V ? 1f : 0f;
         if (mode > 0f) _mapArrive = false;
         LooseBlock.Set(Member(n, "uStep"), [dt, soak, dry, mode]);
         LooseBlock.Set(Member(n, "uFill"), [PuddleThreshold.V, 1f / MathF.Max(AccumSec.V, 1e-3f), 0.5f / MathF.Max(DrySec.V, 1e-3f), 0f]);

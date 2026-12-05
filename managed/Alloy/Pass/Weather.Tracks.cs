@@ -53,6 +53,17 @@ internal static unsafe partial class Weather
         public float LastPrint = float.NegativeInfinity;
         public float MinX = float.PositiveInfinity, MinY = float.PositiveInfinity;
         public float MaxX = float.NegativeInfinity, MaxY = float.NegativeInfinity;
+
+        /// <summary>Clears recorded footfalls and print bounds in place without allocating on the weather hook path.</summary>
+        public void Reset()
+        {
+            Array.Clear(Id);
+            Array.Clear(At);
+            Bits = 0;
+            LastPrint = float.NegativeInfinity;
+            MinX = float.PositiveInfinity; MinY = float.PositiveInfinity;
+            MaxX = float.NegativeInfinity; MaxY = float.NegativeInfinity;
+        }
     }
     private static FootSideState _side = new();
     private const int SideBuckets = 64;
@@ -283,7 +294,7 @@ internal static unsafe partial class Weather
         if (_track != null) Array.Clear(_track);
         _vks.TrackAll = true; _trackLo = int.MaxValue; _trackHi = int.MinValue;
         _trackEpoch = Stopwatch.GetTimestamp();
-        _side = new FootSideState();
+        _side.Reset();
         Array.Fill(_foot, new Vector4(0f, 0f, 0f, float.NegativeInfinity));
     }
 

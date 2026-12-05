@@ -37,6 +37,9 @@ internal static unsafe partial class Weather
     private static AreaLoadAreaFn* _loadSlot;
     /// <summary>The order Weather reads the area load in among the other chains on it; it only forwards.</summary>
     private const int LoadAreaPriority = 30;
+    /// <summary>Inside <see cref="LightmapBake"/>'s hold (priority 0) and <see cref="TexStream"/>'s placed link (-10),
+    /// so this runs when <c>AreaLoaded</c> actually leaves the client to place the player on the server.</summary>
+    private const int PlacedPriority = -20;
     private static readonly IntPtr _appMgr = Native.Sym(SymbolMap.AppManager);
     private static bool _off;
     /// <summary>Row -> kind, 32 rows: weathertypes.2da has 3 stock rows; content adds more (11 measured).</summary>
@@ -135,6 +138,8 @@ internal static unsafe partial class Weather
         if (_origSet == null) { _off = true; log.Info("Weather: SetWeather did not hook -- weather stays vanilla"); return; }
         _loadSlot = hooks.ChainAreaLoadArea(&OnLoadArea, LoadAreaPriority);
         if (_loadSlot == null) log.Always("Weather: CNWCArea::LoadArea did not chain -- the last area's snow, soak and prints follow the player into the next area until they melt");
+        _arr.PlacedSlot = hooks.ChainSendAreaLoaded(&OnAreaPlaced, PlacedPriority);
+        if (_arr.PlacedSlot == null) log.Always("Weather: CNWCMessage::SendPlayerToServerArea_AreaLoaded did not chain -- arrival weather settles from LoadArea instead of placement");
         if (SymbolMap.Require(log, "Weather", SymbolMap.TileSetGet))
             _tileSetSlot = hooks.ChainTileSetGet(&OnGetTileSet, TileSetPriority);
         InstallDraw(log);
@@ -147,16 +152,33 @@ internal static unsafe partial class Weather
     private static bool Silence(Kind k) => !_off && Enabled.V && k != Kind.None && AlloyGate.Capable;
 
     /// <summary>The area edge. The module keeps one area object and loads every area into it, so the edge is
-    /// the load itself, never a new pointer; the new area's own weather edge runs inside the load, and the
-    /// arrival clock starts once the load returns, however long it took.</summary>
+    /// the load itself, never a new pointer; the new area's own weather edge runs inside the load, and surface
+    /// accumulation stays gated until placement (<see cref="OnAreaPlaced"/>) so pre-<c>OnAreaEnter</c> weather
+    /// cannot snap on while loading or under a hold.</summary>
     [UnmanagedCallersOnly]
     private static int OnLoadArea(IntPtr area, IntPtr camera, IntPtr loadscreen)
     {
-        _area = area; Type = 0; Density = 0f; CurrentKind = Kind.None;
+        _area = area; Type = 0; Density = 0f; CurrentKind = Kind.None; _logged = 0f;
         ResetSurface();
+        _arr.AwaitingPlacement = _arr.PlacedSlot != null;
+        _arr.PlacedTicks = 0;
         int ok = _loadSlot != null ? (*_loadSlot)(area, camera, loadscreen) : 0;
-        _enterTicks = Stopwatch.GetTimestamp();
+        if (ok == 0 || _arr.PlacedSlot == null)
+        {
+            _arr.AwaitingPlacement = false;
+            _arr.PlacedTicks = ok != 0 ? Stopwatch.GetTimestamp() : 0;
+        }
         return ok;
+    }
+
+    /// <summary>Placement: <c>SendPlayerToServerArea_AreaLoaded</c> is leaving the client (after any loading hold).
+    /// Starts the arrival window and lifts the pre-placement surface gate.</summary>
+    [UnmanagedCallersOnly]
+    private static void OnAreaPlaced(IntPtr msg)
+    {
+        _arr.AwaitingPlacement = false;
+        _arr.PlacedTicks = Stopwatch.GetTimestamp();
+        if (_arr.PlacedSlot != null) (*_arr.PlacedSlot)(msg);
     }
 
     [UnmanagedCallersOnly]
@@ -164,12 +186,29 @@ internal static unsafe partial class Weather
     {
         if (_origSet == null) return 0;
         if (_loadSlot == null) _area = area;
+        long now = Stopwatch.GetTimestamp();
+        float d = Math.Clamp(density, 0f, 100f) / 100f;
+        // While awaiting placement or right after it, a server stop-ramp (type 0 on a silenced weather) or kind switch
+        // overrides stale pre-OnAreaEnter weather from ClientArea: drop the provisional cover and cancel the phantom ramp.
+        bool earlySwitch = Type != 0
+            && (type == 0 || KindOf(type) != KindOf(Type))
+            && InEarlyStopWindow(now);
+        if (earlySwitch)
+        {
+            byte wasType = Type; Kind wasKind = KindOf(wasType);
+            Type = type;
+            Kind nextKind = KindOf(Type);
+            ClearArrivalSurface();
+            _log?.Info($"Weather: arrival {(type == 0 ? "stop" : $"switch to row {type} ({nextKind})")} cleared provisional row {wasType} ({wasKind}) "
+                     + $"({(_arr.AwaitingPlacement ? "before placement" : $"{(now - _arr.PlacedTicks) / (float)Stopwatch.Frequency:F2} s after placement")})");
+            Density = d; CurrentKind = nextKind; _logged = d; _sets++;
+            return _origSet(area, type, Silence(nextKind) ? 0f : density);
+        }
         if (type != 0) Type = type;
         else if (density <= 0f) Type = 0;
-        float d = Math.Clamp(density, 0f, 100f) / 100f;
         Kind k = KindOf(Type);
-        // The stop edge is density reaching 0 from above; the ramp's first tick is a 0 too, and is not one.
-        bool stop = d <= 0f && Density > 0f;
+        // The stop edge is density reaching 0 from above on row 0; an up-ramp's first 0% tick is not one.
+        bool stop = d <= 0f && Density > 0f && type == 0;
         if (stop || k != CurrentKind || MathF.Abs(d - _logged) >= 0.1f)
         {
             _log?.Info($"Weather: {(stop ? "STOP " : "")}row {Type} ({k}) density {d * 100f:F0}%{(Silence(k) ? " -- stock emitter silenced" : "")}");
@@ -184,11 +223,14 @@ internal static unsafe partial class Weather
     /// grows none. Oracle: hand-written zeros and the kind None.</summary>
     private static void AreaEdgeSelfCheck(Checker check)
     {
-        IntPtr area = _area; byte type = Type; float dens = Density; Kind kind = CurrentKind;
+        IntPtr area = _area; byte type = Type; float dens = Density; Kind kind = CurrentKind; float logged = _logged;
         AreaLoadAreaFn* slot = _loadSlot; AreaSetWeatherFn set = _origSet; TrackTexel[]? track = _track;
+        ArrivalState prevArr = _arr; bool mapClear = _mapClear, mapWetted = _vks.MapWetted;
+        _arr = new ArrivalState();
         AreaLoadAreaFn next = &StubLoad;
         _loadSlot = &next; _origSet = &StubSet;
         AreaLoadAreaFn load = &OnLoadArea; AreaSetWeatherFn weather = &OnSetWeather;
+        SendAreaLoadedFn placed = &OnAreaPlaced;
         IntPtr one = (IntPtr)0x1000;   // not-an-offset: a stand-in area pointer the stubs never read through
         Vector2 at = new(5.03f, 7.01f), h = Vector2.UnitX;
         int lo = int.MaxValue, hi = int.MinValue;
@@ -226,29 +268,111 @@ internal static unsafe partial class Weather
         _surfTick = new SurfaceTickState(); _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(1);
         WriteIntegrateVk(none, 0.1f, false);
         check.Expect(!_mapArrive, "rain already falling at arrival soaks the wetness map in one step");
-        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 0, 0f); _enterTicks -= Stopwatch.Frequency * 60; weather(one, 1, 100f);
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 0, 0f); _arr.PlacedTicks -= Stopwatch.Frequency * 60; weather(one, 1, 100f);
         _surfTick = new SurfaceTickState(); _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(1);
         check.Expect(!_mapArrive, "rain that starts a minute after arrival does not soak the wetness map in one step");
         load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 100f);
         _surfTick = new SurfaceTickState(); _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(1);
         check.Expect(!_mapArrive, "arriving in snow spends the arrival, so later rain does not soak the wetness map in one step");
+
+        // Pre-placement gating & post-placement arrival retraction (with AreaLoaded hooked)
+        SendAreaLoadedFn nextPlaced = &StubPlaced;
+        _loadSlot = &next; _arr.PlacedSlot = &nextPlaced;
+        int forwarded = 0;
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 14f);
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(1);
+        check.Expect(_arr.AwaitingPlacement && _snow == 0f && _arr.PendingArrive,
+          $"snow before placement does not accumulate or spend arrival (await {_arr.AwaitingPlacement}, snow {_snow:F2})");
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 1, 14f);
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(2);
+        WriteIntegrateVk(none, 0.1f, false);
+        check.Expect(_arr.AwaitingPlacement && _wet == 0f && _puddle == 0f && _mapArrive,
+          "rain before placement neither wets surfaces nor soaks the wetness map");
+
+        forwarded = 0;
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 14f);
+        placed((IntPtr)(&forwarded));
+        check.Expect(forwarded == 1 && !_arr.AwaitingPlacement && _arr.PlacedTicks != 0,
+          $"placement forwards AreaLoaded and arms arrival clock (fwd {forwarded}, await {_arr.AwaitingPlacement})");
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(3);
+        check.Expect(_snow == 1f && _wet == 0f && !_arr.PendingArrive,
+          $"snow settles to full cover once placed (snow {_snow:F2})");
+
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 14f);
+        placed((IntPtr)(&forwarded));
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(4);
+        weather(one, 0, 100f); weather(one, 0, 50f);
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(5);
+        check.Expect(Type == 0 && CurrentKind == Kind.None && _snow == 0f && _wet == 0f && _puddle == 0f,
+          $"post-placement weather stop retracts provisional snow (kind {CurrentKind}, row {Type}, snow {_snow:F2})");
+
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 1, 14f);
+        placed((IntPtr)(&forwarded));
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(6);
+        WriteIntegrateVk(none, 0.1f, false);
+        _mapClear = false;
+        weather(one, 0, 100f);
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(7);
+        check.Expect(Type == 0 && CurrentKind == Kind.None && _wet == 0f && _puddle == 0f && _mapClear,
+          $"post-placement weather stop retracts provisional rain and schedules map clear (kind {CurrentKind}, wet {_wet:F2}, clear {_mapClear})");
+
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 20f);
+        weather(one, 0, 100f);
+        placed((IntPtr)(&forwarded));
+        weather(one, 0, 50f);
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(8);
+        check.Expect(Type == 0 && CurrentKind == Kind.None && _snow == 0f,
+          "weather stop arriving before placement cancels provisional snow");
+
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 20f);
+        placed((IntPtr)(&forwarded));
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(9);
+        weather(one, 1, 0f); weather(one, 1, 10f);
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(10);
+        check.Expect(CurrentKind == Kind.Rain && _snow == 0f && _wet == 1f,
+          $"post-placement switch from snow to rain clears snow and arrives wet (kind {CurrentKind}, snow {_snow:F2}, wet {_wet:F2})");
+
+        next = &StubSlowLoad;
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 0, 100f);
+        placed((IntPtr)(&forwarded));
+        weather(one, 2, 0f); weather(one, 2, 10f);
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(11);
+        check.Expect(_snow == 1f,
+          $"weather started after placement following a long load still settles (snow {_snow:F2})");
+
+        next = &StubLoad;
+        load(one, IntPtr.Zero, IntPtr.Zero); weather(one, 2, 100f);
+        placed((IntPtr)(&forwarded));
+        _surfTick.Frame = -1; _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10; TickSurface(12);
+        _arr.PlacedTicks -= Stopwatch.Frequency * 60;
+        weather(one, 0, 100f);
+        check.Expect(Type == 2 && CurrentKind == Kind.Snow && _snow == 1f,
+          $"normal stop long after placement keeps snow for smooth melt (kind {CurrentKind}, row {Type}, snow {_snow:F2})");
+
         _mapArrive = mapArrive; _mapTicksDone = mapTicks;
+        _arr.PlacedSlot = null;
         _loadSlot = null; _area = IntPtr.Zero; weather(one, 0, 0f);
         check.Expect(_area == one, "with no area-load chain, the weather still names its area, so a live master flip finds it");
         Enabled.V = en; Arrive.V = arrive; _surfTick = tick; _surfTicks = 0;
         _loadSlot = slot; _origSet = set; _track = track;
-        _area = area; Type = type; Density = dens; CurrentKind = kind; _wet = _snow = _puddle = 0f; _enterTicks = 0;
+        _arr = prevArr; _mapClear = mapClear; _vks.MapWetted = mapWetted; _logged = logged;
+        _area = area; Type = type; Density = dens; CurrentKind = kind; _wet = _snow = _puddle = 0f;
     }
 
     [UnmanagedCallersOnly] private static int StubLoad(IntPtr area, IntPtr camera, IntPtr loadscreen) => 7;
-    /// <summary>A load that takes a minute: the arrival clock the reset started is a minute old when it returns.</summary>
+    /// <summary>A load that takes a minute: the clock is a minute old when it returns.</summary>
     [UnmanagedCallersOnly]
     private static int StubSlowLoad(IntPtr area, IntPtr camera, IntPtr loadscreen)
     {
-        _enterTicks -= Stopwatch.Frequency * 60;
+        _arr.PlacedTicks -= Stopwatch.Frequency * 60;
         return 7;
     }
     [UnmanagedCallersOnly] private static int StubSet(IntPtr area, byte type, float density) => 1;
+    [UnmanagedCallersOnly]
+    private static void StubPlaced(IntPtr msg)
+    {
+        if (msg != IntPtr.Zero) *(int*)msg = 1;
+    }
 
     /// <summary>A live master flip re-issues the engine's own SetWeather to the current area with the captured
     /// state, so off brings the stock emitter back mid-storm and on takes it away, in the same area.</summary>
