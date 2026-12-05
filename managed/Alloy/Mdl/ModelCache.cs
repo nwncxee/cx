@@ -192,6 +192,95 @@ public static unsafe partial class ModelCache
         return (evicted, detached);
     }
 
+    /// <summary>Hot-reload invalidation for one model resref: cancel any pending async parse, evict when idle,
+    /// or detach from the sorted index so active references stay valid until released.</summary>
+    internal static bool Invalidate(string? resref)
+    {
+        string? n = Norm(resref);
+        if (n == null) return false;
+        bool removedFlight = false;
+        lock (Gate)
+        {
+            if (_flight.TryGetValue(n, out Job? fj))
+            {
+                fj.Cancelled = true;
+                _flight.Remove(n);
+                removedFlight = true;
+            }
+            if (_queue.Count > 0)
+            {
+                int qCount = _queue.Count;
+                for (int k = 0; k < qCount; k++)
+                {
+                    Job job = _queue.Dequeue();
+                    if (!string.Equals(job.Name, n, StringComparison.Ordinal)) _queue.Enqueue(job);
+                    else { job.Cancelled = true; removedFlight = true; }
+                }
+            }
+            if (_done.Count > 0)
+            {
+                int count = _done.Count;
+                for (int k = 0; k < count; k++)
+                {
+                    Job job = _done.Dequeue();
+                    if (!string.Equals(job.Name, n, StringComparison.Ordinal)) _done.Enqueue(job);
+                    else { job.Cancelled = true; removedFlight = true; }
+                }
+            }
+        }
+        int i = BinarySearchModel(n, 0, Resident - 1);
+        if (i < 0) return removedFlight;
+        int slot = cxrs_model_table_sorted_slot(_tbl, i);
+        if (slot < 0) return removedFlight;
+        // Drop any prefetch/loader reference first so a loader-only slot evicts rather than detaching permanently.
+        DropLoaderRef(slot);
+        if (cxrs_model_table_is_live(_tbl, slot) == 0) return true;
+        i = BinarySearchModel(n, 0, Resident - 1);
+        if (i < 0) return true;
+        slot = cxrs_model_table_sorted_slot(_tbl, i);
+        if (slot < 0) return true;
+        if (cxrs_model_table_refs(_tbl, slot) == 0) EvictSlot(slot);
+        else cxrs_model_table_detach_at(_tbl, i);
+        return true;
+    }
+
+    /// <summary>Expand <paramref name="keys"/> to a fixed point with any resident model names whose <see cref="ModelDef.Super"/>
+    /// chain references an invalidated name, so idle child models never retain stale <see cref="ModelDef.Super"/> links.</summary>
+    internal static void InvalidateSuperDependents(HashSet<string> keys)
+    {
+        if (keys.Count == 0) return;
+        bool added;
+        do
+        {
+            added = false;
+            int count = Resident;
+            for (int i = 0; i < count; i++)
+            {
+                ModelDef d = SortedDef(i);
+                if (keys.Contains(d.Name)) continue;
+                for (ModelDef? cur = d; cur != null; cur = cur.Super)
+                {
+                    if ((!ReferenceEquals(cur, d) && keys.Contains(cur.Name))
+                        || (cur.SuperName.Length > 0 && keys.Contains(cur.SuperName)))
+                    {
+                        if (keys.Add(d.Name)) added = true;
+                        break;
+                    }
+                }
+            }
+        } while (added);
+    }
+
+    /// <summary>Take an additional table reference on an already-live <see cref="ModelDef"/> instance without
+    /// re-searching by name (false when the instance is outside the cache).</summary>
+    internal static bool TryAddRef(ModelDef? model)
+    {
+        if (model == null || !_bySlot.TryGetValue(model, out int slot)) return false;
+        if (cxrs_model_table_is_live(_tbl, slot) == 0) return false;
+        cxrs_model_table_acquire_ref(_tbl, slot);
+        return true;
+    }
+
     private static int EncodeName(string s, Span<byte> stack, out byte[]? rented)
     {
         int max = Encoding.UTF8.GetMaxByteCount(s.Length);
@@ -271,6 +360,10 @@ public static unsafe partial class ModelCache
         int i = BinarySearchModel(n, 0, Resident - 1);
         return i < 0 ? null : SortedDef(i);
     }
+
+    /// <summary>True while <paramref name="model"/> is still held in the table (including slots detached from
+    /// lookup after <see cref="Invalidate"/>).</summary>
+    public static bool Holds(ModelDef? model) => model != null && _bySlot.ContainsKey(model);
 
     // ---- refcounts ----
 
@@ -384,10 +477,13 @@ public static unsafe partial class ModelCache
         lock (Gate) if (_flight.TryGetValue(j.Name, out Job? f) && ReferenceEquals(f, j)) _flight.Remove(j.Name);
         if (j.Published) return;
         j.Published = true;
-        if (j.Gen != _sourceGen)
+        if (j.Cancelled || j.Gen != _sourceGen)
         {
-            _staleSource++;
-            Say("stale-source", $"ModelCache: {j.Name}: parsed against a source that has since been replaced -- dropped");
+            if (!j.Cancelled)
+            {
+                _staleSource++;
+                Say("stale-source", $"ModelCache: {j.Name}: parsed against a source that has since been replaced -- dropped");
+            }
             return;
         }
         if (j.Def == null && _source != null)
@@ -685,6 +781,8 @@ public static unsafe partial class ModelCache
         /// <summary>The worker is done with it. Guarded by <see cref="Gate"/> and announced with a pulse, so a
         /// waiter needs no per-job event to dispose (and none to leak).</summary>
         public bool Finished;
+        /// <summary>Set by <see cref="Invalidate"/> so an in-flight parse cannot overwrite a fresh reload.</summary>
+        public volatile bool Cancelled;
     }
 
     /// <summary>Locate on this thread (the half that may touch the engine), then queue. Returns the job already
@@ -733,7 +831,8 @@ public static unsafe partial class ModelCache
             IModelSource? src = _source;
             try
             {
-                if (src == null) j.Why = "the model source was withdrawn";
+                if (j.Cancelled) j.Why = "cancelled";
+                else if (src == null) j.Why = "the model source was withdrawn";
                 else j.Def = src.Parse(j.Token, out j.Why);
             }
             catch (Exception e) { j.Def = null; j.Why = e.Message; }

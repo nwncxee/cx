@@ -25,6 +25,21 @@ public sealed unsafe class KnobPanelService : IExtenderService
     private static GlyphAtlas? _body, _small;
     private const string FaceOwner = "knobpanel";
 
+    private sealed class HooksState
+    {
+        public Action? BeforeOpen;
+        public Action? AfterOpen;
+    }
+
+    private static readonly HooksState _hooks = new();
+
+    /// <summary>Register mutual-exclusion callbacks chained before and after <see cref="Open"/> presents the settings panel.</summary>
+    internal static void SetOpenHooks(Action? beforeOpen, Action? afterOpen)
+    {
+        if (beforeOpen != null) _hooks.BeforeOpen += beforeOpen;
+        if (afterOpen != null) _hooks.AfterOpen += afterOpen;
+    }
+
     public static bool IsOpen => _panel.Open;
 
     /// <summary>Where the panel draws and takes input: in game, at the main menu, or over the in-game Options
@@ -82,7 +97,10 @@ public sealed unsafe class KnobPanelService : IExtenderService
         }
         if (_panel.Collapsed) _panel.ToggleCollapse();
         if (at != null) _panel.Show(at);
+        _hooks.BeforeOpen?.Invoke();
+        UiHost.BringToFront(_window);
         Sync(_panel, _window);
+        _hooks.AfterOpen?.Invoke();
     }
 
     /// <summary>Close and release the keyboard (the panel may already have closed itself on Escape or its ×).</summary>

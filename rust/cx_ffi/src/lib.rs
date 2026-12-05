@@ -44,6 +44,7 @@ pub mod uniform_grid;
 pub mod var_font;
 pub mod vk_state;
 pub mod vram_ladder;
+pub mod workshop;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {

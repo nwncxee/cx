@@ -63,21 +63,36 @@ public sealed unsafe partial class AlloyRenderer
         VkWxMeshState m = s.MeshState ??= new VkWxMeshState();
         if (m.Tried[k]) return m.Prog[k] != null;
         m.Tried[k] = true;
-        (string ts, string ms, string fs) = Weather.VkMeshTexts(k == 1, log);
         string label = $"{VkWxLabel(k)} mesh";
-        VkProgramText t = VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuildMesh(vk, t, label, log);
-        if (p != null)
+        (string ts, string ms, string fs) = Weather.VkMeshTexts(k == 1, log);
+        VkProg? p = BuildWxMeshProg(vk, m, k, ts, ms, fs, label, log);
+        if (p == null)
         {
-            LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
-            PipelineDesc d = VkWxMeshPipeDesc(p, $"vk {label}", true);
-            m.Pipe[k] = vk.CreatePipeline(in d);
-            if (m.Pipe[k].IsNull) p = null;
+            (string et, string em, string ef) = Weather.VkMeshTexts(k == 1, log, embeddedOnly: true);
+            if (et != ts || em != ms || ef != fs)
+            {
+                log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
+                NotePassShaderFallback(label);
+                p = BuildWxMeshProg(vk, m, k, et, em, ef, label, log);
+            }
         }
         m.Prog[k] = p;
         if (p == null)
             log.Always($"AlloyRenderer: the Vulkan {label} program was REFUSED (logged above) -- the precipitation is culled in compute instead");
         return p != null;
+    }
+
+    private static VkProg? BuildWxMeshProg(VkBackend vk, VkWxMeshState m, int k, string ts, string ms, string fs,
+                                           string label, ExtenderLog log)
+    {
+        VkProgramText t = VkGlsl.TranslateMesh(ShaderResource.Tokens(ts), ShaderResource.Tokens(ms), ShaderResource.Tokens(fs), VkPrograms.Units);
+        VkProg? p = VkBuildMesh(vk, t, label, log);
+        if (p == null) return null;
+        LooseBlock.Resolve(p.Names, () => m.L[k] = Weather.VkLocs());
+        PipelineDesc d = VkWxMeshPipeDesc(p, $"vk {label}", true);
+        m.Pipe[k] = vk.CreatePipeline(in d);
+        if (m.Pipe[k].IsNull) { VkProgFree(vk, p); return null; }
+        return p;
     }
 
     /// <summary><see cref="VkWxPipeDesc"/> over a mesh program's task and mesh stages.</summary>
@@ -105,7 +120,13 @@ public sealed unsafe partial class AlloyRenderer
         p.Ts = vk.CreateShader(ShaderStage.Task, ts, $"vk {label} ts");
         p.Ms = vk.CreateShader(ShaderStage.Mesh, ms, $"vk {label} ms");
         p.Fs = vk.CreateShader(ShaderStage.Fragment, fs, $"vk {label} fs");
-        if (p.Ts.IsNull || p.Ms.IsNull || p.Fs.IsNull) return null;
+        if (p.Ts.IsNull || p.Ms.IsNull || p.Fs.IsNull)
+        {
+            vk.Destroy(p.Ts);
+            vk.Destroy(p.Ms);
+            vk.Destroy(p.Fs);
+            return null;
+        }
         if (LooseBlock.Layout(t, ts, fs) is { } l) { p.Members = l.Members; p.Block = LooseBlock.Block(l.Bytes); }
         p.Names = LooseBlock.Index(p.Members);
         LooseBlock.Resolve(p.Names, () => p.L = Programs.LitLocs());

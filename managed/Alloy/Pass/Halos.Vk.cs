@@ -18,12 +18,14 @@ internal static unsafe partial class Halos
 
     /// <summary>The two stages as GL builds them: the overridable pair, or the embedded one when an override predates
     /// the element chain.</summary>
-    internal static (string Vs, string Fs) VkTexts(ExtenderLog log)
+    internal static (string Vs, string Fs) VkTexts(ExtenderLog log, bool embeddedOnly = false)
     {
+        if (embeddedOnly) return (ShaderStages.Source(ShdHaloVs), ShaderStages.Source(ShdHaloFs));
         ShaderTexts.Pair(ShdHaloVs, ShaderStages.Source(ShdHaloVs), ShdHaloFs, ShaderStages.Source(ShdHaloFs), log, "Halos",
                         out string vs, out string fs);
-        return RendererContract.FlareSafe(vs, fs) ? (vs, fs)
-            : (ShaderSource.Get(ShdHaloVs + ".glsl"), ShaderSource.Get(ShdHaloFs + ".glsl"));
+        if (RendererContract.FlareSafe(vs, fs)) return (vs, fs);
+        AlloyRenderer.NotePassShaderFallback("halos");
+        return (ShaderSource.Get(ShdHaloVs + ".glsl"), ShaderSource.Get(ShdHaloFs + ".glsl"));
     }
 
     /// <summary>The Vulkan pass drew <paramref name="n"/> elements in <paramref name="groups"/> texture groups,

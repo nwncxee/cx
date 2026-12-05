@@ -45,18 +45,57 @@ internal static unsafe partial class OwnedTextures
     /// Default = it resolves to nothing the race knows.</summary>
     internal readonly record struct TexSource(ushort ResType, uint R0, uint R1, uint R2, uint R3);
 
+    private const ushort PngResType = 2080;   // not-an-offset: restype id
+
     /// <summary>Where <paramref name="name"/> resolves now.</summary>
     private static TexSource SourceOf(byte* name)
     {
-        ushort rt = TexLoad.Winner(name, out _, out IntPtr entry);
+        ushort rt = TexLoad.Winner(name, out IntPtr winTable, out IntPtr entry);
+        if (ResLocate.Find(name, PngResType, out IntPtr pngTable, out IntPtr pngEntry))
+        {
+            int pngRank = TexLoad.KindRank(new CExoKeyTable(pngTable).Kind);
+            int winRank = rt == 0 ? int.MaxValue : TexLoad.KindRank(new CExoKeyTable(winTable).Kind);
+            if (rt == 0 || pngRank < winRank
+                || (pngRank == winRank && new CKeyTableEntry(pngEntry).ResId[2] > new CKeyTableEntry(entry).ResId[2]))
+            {
+                rt = PngResType;
+                entry = pngEntry;
+            }
+        }
         if (rt == 0) return default;
         Span<uint> id = new CKeyTableEntry(entry).ResId;
         return new TexSource(rt, id[0], id[1], id[2], id[3]);
     }
+
+    /// <summary>Plain un-schemed cell-0 FNV-1a 64 content key for <paramref name="resref"/>, matching <see cref="Key"/>.</summary>
+    internal static ulong PlainKey(string resref)
+    {
+        const ulong Prime = 0x100000001B3UL;   // not-an-offset: FNV-1a 64 prime
+        ulong h = 0xCBF29CE484222325UL;        // not-an-offset: FNV-1a 64 basis
+        for (int k = 0; k < resref.Length; k++)
+        {
+            uint c = resref[k];
+            if (c - 'A' < 26) c += 32;
+            h = (h ^ c) * Prime;
+        }
+        h = (h ^ 0u) * Prime;
+        return h & ~CellMask;
+    }
+
+    /// <summary>Forget warm cache metadata for the named resrefs so subsequent engine resets rebuild from disk.</summary>
+    internal static void InvalidateWarm(IEnumerable<string> resrefs)
+    {
+        if (_meta.Count == 0) return;
+        foreach (string r in resrefs)
+            if (!string.IsNullOrEmpty(r)) _meta.Remove(PlainKey(r));
+    }
+
+    /// <summary>Forget all warm cache metadata (full refresh or archive mount edge).</summary>
+    internal static void InvalidateWarmAll() => _meta.Clear();
     private static readonly Dictionary<ulong, TexMeta> _meta = new();
-    /// <summary>Content keys with a transcode queued or in flight: not warm-eligible (the pipeline is about
-    /// to retire the name the engine would be handed).</summary>
-    private static readonly HashSet<ulong> _inFlight = new();
+    /// <summary>Content keys with a transcode queued or in flight (refcounted across overlapping reloads):
+    /// not warm-eligible until all in-flight jobs complete.</summary>
+    private static readonly Dictionary<ulong, int> _inFlight = new();
     private static AurTextureBuildAndStoreTextureFn _origBuildAndStoreTexture;
     private static OperatorNewArrayFn _znam;
     private const int PltMarker = 4;
@@ -114,7 +153,7 @@ internal static unsafe partial class OwnedTextures
         for (int c = 0; c < cells; c++)
         {
             ulong k = (k0 & ~CellMask) | (uint)c;
-            if (_inFlight.Contains(k) || !_res.TryGetValue(k, out Entry e)) { _cacheMisses++; return false; }
+            if (_inFlight.ContainsKey(k) || !_res.TryGetValue(k, out Entry e)) { _cacheMisses++; return false; }
             if (big != null) big[c] = e.Owned; else names[c] = e.Owned;
         }
         IntPtr arrPtr = _znam((nuint)cells * 4);
@@ -142,7 +181,7 @@ internal static unsafe partial class OwnedTextures
     private static bool WarmMeta(ulong k0, in TexSource now, out TexMeta m)
     {
         if (!_meta.TryGetValue(k0, out m)) return false;
-        if (m.Source == now) return true;
+        if (now != default && m.Source == now) return true;
         _meta.Remove(k0);
         return false;
     }
@@ -225,7 +264,7 @@ internal static unsafe partial class OwnedTextures
         _res.Clear(); _index.Clear(); _owned.Clear(); _meta.Clear(); _bytes = 0; _idleBytes = 0;
         _budgetCfgMb = 1; _budgetBytes = OneMiB;   // 1 MiB budget
 
-        int svDrip = _dripFrame;
+        int svDrip = _dripFrame; bool svEvict = _evictDue, svFlush = _flushAll;
         ulong kA = 0xA00000000UL, kB = 0xB00000000UL;
         Replace(kA, 11, 101, 600 * 1024); _dripFrame = 10;
         Replace(kB, 12, 102, 600 * 1024); _index[13] = kB; _dripFrame = 20;   // B under two engine names
@@ -245,6 +284,16 @@ internal static unsafe partial class OwnedTextures
         FilterRetire(1, dead2, out _);
         ModuleUnloaded(); Evict();
         ok &= !_res.ContainsKey(kB) && _meta.Count == 0 && _bytes == 0 && !_flushAll;
+        // fresh upload after FilterRetire resets Idle to 0 and clears _idleBytes
+        Replace(kA, 21, 201, 1024); _dripFrame = 30;
+        uint* dead21 = stackalloc uint[1] { 21 };
+        FilterRetire(1, dead21, out _);
+        ok &= _res[kA].Idle != 0 && _idleBytes == 1024;
+        Replace(kA, 22, 202, 2048);
+        ok &= _res[kA].Idle == 0 && _idleBytes == 0 && _bytes == 2048;
+        uint* dead22 = stackalloc uint[1] { 22 };
+        FilterRetire(1, dead22, out _);
+        ModuleUnloaded(); Evict();
         _dripFrame = svDrip;
         // the warm fill over a stand-in object
         byte* obj = stackalloc byte[0x100];
@@ -266,14 +315,27 @@ internal static unsafe partial class OwnedTextures
         Name(obj2, "TEX_CORE_0145_D");
         ok &= Key((IntPtr)obj, 0) == Key((IntPtr)obj2, 0) && (Key((IntPtr)obj, 3) & CellMask) == 3
               && (Key((IntPtr)obj, 3) & ~CellMask) == Key((IntPtr)obj, 0);
+        // PlainKey, WarmMeta non-default guard, and warm invalidation helpers
+        Name(obj, "nui_windowh");
+        ulong plainKey = PlainKey("NUI_WindowH");
+        ok &= plainKey == Key((IntPtr)obj, 0);
+        _meta[kA] = default;
+        ok &= !WarmMeta(kA, default, out _) && !_meta.ContainsKey(kA);
+        _meta[plainKey] = new TexMeta { W = 16, H = 16, NumX = 1, NumY = 1 };
+        _meta[kB] = new TexMeta { W = 32, H = 32, NumX = 1, NumY = 1 };
+        InvalidateWarm(new[] { "NUI_WindowH" });
+        ok &= !_meta.ContainsKey(plainKey) && _meta.ContainsKey(kB);
+        InvalidateWarmAll();
+        ok &= _meta.Count == 0;
 
         _res.Clear(); foreach (var kv in svRes) _res[kv.Key] = kv.Value;
         _index.Clear(); foreach (var kv in svIdx) _index[kv.Key] = kv.Value;
         _owned.Clear(); foreach (uint o in svOwned) _owned.Add(o);
         _meta.Clear(); foreach (var kv in svMeta) _meta[kv.Key] = kv.Value;
         if (_pending.Count > svPend) _pending.RemoveRange(svPend, _pending.Count - svPend);
-        _pendingHandles.Remove(101); _pendingHandles.Remove(102);
+        _pendingHandles.Remove(101); _pendingHandles.Remove(102); _pendingHandles.Remove(201); _pendingHandles.Remove(202);
         _bytes = svBytes; _idleBytes = svIdle; _budgetBytes = svBudget; _budgetCfgMb = svCfg;
+        _evictDue = svEvict; _flushAll = svFlush;
         log.Info(ok ? "OwnedTextures.SelfCheckCache: passed" : "OwnedTextures.SelfCheckCache: FAILED -- keep/evict/filter/fill/key drifted");
     }
 }

@@ -88,14 +88,9 @@ internal static unsafe class ModelFeed
             if (!ResLocate.Find(&name, type, out IntPtr table, out IntPtr entry))
             { why = "no key-table entry"; return null; }
             uint* resId = stackalloc uint[ResLocate.ResIdWords];
-            if (!ResLocate.Locate(table, entry, resId, out TexLocation loc, out string? w, out ResLocate.Source src))
+            if (!ResLocate.Locate(table, entry, resId, out TexLocation loc, out string? w, out ResLocate.Source src, allowResident: true))
             {
-                if (src == ResLocate.Source.Resident)
-                {
-                    _resident++;
-                    why = "the engine holds this resource resident; a worker cannot read it";
-                }
-                else if (src == ResLocate.Source.NwSync)
+                if (src == ResLocate.Source.NwSync)
                 {
                     _nwsyncOff++;
                     why = w ?? "NWSync reader unavailable";

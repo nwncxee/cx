@@ -44,6 +44,17 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkHlState _vkHl = new();
 
+    /// <summary>Drop compiled Vulkan highlight mask, resolve and composite programs on <paramref name="vk"/> while preserving targets.</summary>
+    private static void VkHlDropPrograms(VkBackend vk)
+    {
+        VkHlState s = _vkHl;
+        if (s.Dev != vk) return;
+        VkProgFree(vk, s.Mask); s.Mask = null;
+        s.Comp?.Destroy(vk); s.Comp = null;
+        s.Resolve?.Destroy(vk); s.Resolve = null;
+        s.Tried = false;
+    }
+
     /// <summary>The mask, recorded after the colour passes against the frame's depth. Nothing when nothing is highlighted.
     /// Also records the glow occluder mask for any highlighted root the outline did not cover.</summary>
     private static bool VkHighlightMask(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
@@ -242,7 +253,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!s.Tried)
         {
             s.Tried = true;
-            s.Side = new CommandList("vulkan highlight", 1 << 16, log);
+            s.Side ??= new CommandList("vulkan highlight", 1 << 16, log);
             s.Mask = VkBuild(vk, VkPrograms.Id.HighlightMask, log);
             if (s.Mask != null) LooseBlock.Resolve(s.Mask.Names, () => s.Color = LooseBlock.Loc("uColor"));
             s.Comp = PostChainVk.Program(vk, PostChain.FullscreenVs, Highlight.HighlightCompFs, "highlight composite", q =>
@@ -255,7 +266,9 @@ public sealed unsafe partial class AlloyRenderer
             }, log);
             if (s.Mask == null || s.Comp == null || s.Resolve == null)
             {
-                s.Mask = null;
+                VkProgFree(vk, s.Mask); s.Mask = null;
+                s.Comp?.Destroy(vk); s.Comp = null;
+                s.Resolve?.Destroy(vk); s.Resolve = null;
                 log.Always("AlloyRenderer: the Vulkan highlight mask, resolve or composite was REFUSED (logged above) -- every "
                          + "highlight takes the vanilla glow on Vulkan this session");
             }

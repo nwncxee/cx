@@ -377,6 +377,8 @@ public static unsafe partial class DbFeed
         if (SceneDb.PartSlot[p] >= 0) { AlloyRenderer.DbRelease(p); LeakedJoins++; }
         DbInputs.PartDestroyed(p);
         SceneDb.PartSlot[p] = -1;
+        DbAnim.UnskinPart(p);
+        DbAnim.StitchDropPart(p);
         DrawRecipe.Assign(p, -1);
         SceneDb.PartMtrOverride[p] = false;
         SceneDb.PartFade[p] = 1f;

@@ -9,6 +9,7 @@ pub mod clock;
 pub mod engine_gen;
 pub mod frame;
 pub mod frame_zones;
+pub mod fs_os;
 pub mod game_gate;
 pub mod hooks;
 pub mod hotkey_store;

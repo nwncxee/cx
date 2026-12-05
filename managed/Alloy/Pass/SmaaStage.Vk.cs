@@ -22,6 +22,26 @@ internal static unsafe partial class SmaaStage
 
     private static SmaaVkState _vk = new();
 
+    /// <summary>Drop compiled SMAA edge/weight programs on <paramref name="vk"/> while preserving lookup tables and edge/weight targets.</summary>
+    internal static void VkDropPrograms(VkBackend vk)
+    {
+        SmaaVkState s = _vk;
+        if (s.Dev != vk) return;
+        for (int i = 0; i < s.Built.Length; i++)
+        {
+            s.Edge[i]?.Destroy(vk); s.Edge[i] = null;
+            s.Weight[i]?.Destroy(vk); s.Weight[i] = null;
+            s.Built[i] = false;
+        }
+        if (s.Area.IsNull || s.Search.IsNull)
+        {
+            vk.Destroy(s.Area); s.Area = default;
+            vk.Destroy(s.Search); s.Search = default;
+            s.Tried = false;
+        }
+        s.Failed = false;
+    }
+
     /// <summary>The weights the blend stage reads this frame.</summary>
     internal static ImageId VkWeights => _vk.Weights;
 
@@ -42,7 +62,12 @@ internal static unsafe partial class SmaaStage
             int l = level;
             s.Edge[l] = Make(vk, vs, ShdEdgeFs, "SMAA edges", p => s.EdgeRt[l] = p.Loc("uRt"), log);
             s.Weight[l] = Make(vk, vs, ShdWeightFs, "SMAA weights", p => s.WeightRt[l] = p.Loc("uRt"), log);
-            if (s.Edge[l] == null || s.Weight[l] == null) return Fail(s, log, $"a SMAA {PresetName(l)} pass did not build (logged above)");
+            if (s.Edge[l] == null || s.Weight[l] == null)
+            {
+                s.Edge[l]?.Destroy(vk); s.Edge[l] = null;
+                s.Weight[l]?.Destroy(vk); s.Weight[l] = null;
+                return Fail(s, log, $"a SMAA {PresetName(l)} pass did not build (logged above)");
+            }
         }
         if (s.W == w && s.H == h) return true;
         vk.Destroy(s.Edges); vk.Destroy(s.Weights);
@@ -79,8 +104,13 @@ internal static unsafe partial class SmaaStage
 
     private static GuiVkProg? Make(VkBackend vk, string vs, string fsRef, string label, System.Action<GuiVkProg> locate, ExtenderLog log)
     {
-        ShaderTexts.Pair(PostChain.ShdPostVs, vs, fsRef, ShaderStages.Source(fsRef), log, label, out string v, out string f);
-        return PostChainVk.Program(vk, v, f, label, locate, log);
+        string embFs = ShaderStages.Source(fsRef);
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, vs, fsRef, embFs, log, label, out string v, out string f);
+        GuiVkProg? p = PostChainVk.Program(vk, v, f, label, locate, log);
+        if (p != null || stock) return p;
+        AlloyRenderer.NotePassShaderFallback(label);
+        log.Always($"SmaaStage: {label}'s override did not build (logged above) -- falling back to the embedded stage");
+        return PostChainVk.Program(vk, vs, embFs, label, locate, log);
     }
 
     /// <summary>The two embedded tables, uploaded once per device.</summary>
@@ -92,7 +122,13 @@ internal static unsafe partial class SmaaStage
         const ImageUse use = ImageUse.Sampled | ImageUse.CopyDst;
         s.Area = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg8, AreaW, AreaH, 1, 1, 1, 1, use, "vk smaa area"));
         s.Search = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R8, SearchW, SearchH, 1, 1, 1, 1, use, "vk smaa search"));
-        return !s.Area.IsNull && !s.Search.IsNull && vk.Upload(s.Area, 0, 0, area) && vk.Upload(s.Search, 0, 0, search);
+        if (s.Area.IsNull || s.Search.IsNull || !vk.Upload(s.Area, 0, 0, area) || !vk.Upload(s.Search, 0, 0, search))
+        {
+            vk.Destroy(s.Area); s.Area = default;
+            vk.Destroy(s.Search); s.Search = default;
+            return false;
+        }
+        return true;
     }
 
     private static bool Fail(SmaaVkState s, ExtenderLog log, string why)

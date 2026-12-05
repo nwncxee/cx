@@ -494,4 +494,111 @@ public static unsafe partial class DbAnim
         _addIn[obj.Index] = null;
         ModelCache.Release(m);
     }
+
+    /// <summary>Collect add-in animation model names whose supermodel chain intersects <paramref name="keys"/>.</summary>
+    internal static bool CollectAddInSuperDependents(HashSet<string> keys)
+    {
+        bool added = false;
+        int high = SceneDb.Objects.High;
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o)) continue;
+            ModelDef? m = _addIn[o];
+            if (m == null || keys.Contains(m.Name)) continue;
+            for (ModelDef? cur = m; cur != null; cur = cur.Super)
+            {
+                if ((!ReferenceEquals(cur, m) && keys.Contains(cur.Name))
+                    || (cur.SuperName.Length > 0 && keys.Contains(cur.SuperName)))
+                {
+                    if (keys.Add(m.Name)) added = true;
+                    break;
+                }
+            }
+        }
+        return added;
+    }
+
+    /// <summary>Collect every live <c>_addIn</c> model instance matching <paramref name="key"/>.</summary>
+    internal static void CollectLiveAddIns(string key, HashSet<ModelDef> into)
+    {
+        int high = SceneDb.Objects.High;
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o)) continue;
+            ModelDef? m = _addIn[o];
+            if (m != null && string.Equals(m.Name, key, StringComparison.OrdinalIgnoreCase))
+                into.Add(m);
+        }
+    }
+
+    /// <summary>Rebind every queued or add-in animation run on <paramref name="obj"/> against its current model
+    /// and add-in chain after a model hot-reload, updating clip lengths and clamping/wrapping active playheads.</summary>
+    internal static void RebindActiveRuns(DbId obj)
+    {
+        if (!SceneDb.Objects.Valid(obj)) return;
+        int i = obj.Index;
+        int n = _runN[i];
+        if (n <= 0) return;
+        for (int k = n - 1; k >= 0; k--)
+        {
+            int s = Slot(i, k);
+            AnimDef? oldAnim = _rAnim[s];
+            if (oldAnim == null) continue;
+            AnimDef? next = Find(i, oldAnim.Name, out _, out float scale);
+            if (next == null)
+            {
+                Remove(i, k, count: false);
+                continue;
+            }
+            _rAnim[s] = next;
+            _rPosScale[s] = scale;
+            bool loop = (_rFlags[s] & RunFlags.Loop) != 0;
+            if (next.Length <= 0f)
+            {
+                _rTime[s] = 0f;
+                _rPrev[s] = 0f;
+            }
+            else if (loop)
+            {
+                if (_rTime[s] < 0f)
+                {
+                    _rTime[s] = 0f;
+                    _rPrev[s] = 0f;
+                }
+                else
+                {
+                    float t = _rTime[s] % next.Length;
+                    _rTime[s] = t;
+                    _rPrev[s] = t;
+                }
+            }
+            else
+            {
+                _rTime[s] = Math.Clamp(_rTime[s], 0f, next.Length);
+                _rPrev[s] = Math.Clamp(_rPrev[s], 0f, next.Length);
+            }
+        }
+        _flags[i] |= ObjAnim.PoseOwed;
+    }
+
+    /// <summary>Replace every live <c>_addIn</c> holding <paramref name="oldDef"/> with <paramref name="newDef"/>
+    /// and rebind active animations.</summary>
+    internal static int ReloadAddIn(ModelDef oldDef, ModelDef newDef)
+    {
+        int high = SceneDb.Objects.High, n = 0;
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o) || !ReferenceEquals(_addIn[o], oldDef)) continue;
+            if (ModelCache.Holds(newDef) && !ModelCache.TryAddRef(newDef)) continue;
+            _addIn[o] = newDef;
+            if (ModelCache.Holds(oldDef)) ModelCache.Release(oldDef);
+            DbId id = SceneDb.Objects.IdAt(o);
+            TreeBumped(id);
+            RebindActiveRuns(id);
+            ScanTree(o);
+            Moved(o);
+            n++;
+        }
+        return n;
+    }
 }

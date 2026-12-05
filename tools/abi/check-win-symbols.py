@@ -54,6 +54,8 @@ INSTANCE = re.compile(r"@@[QAI]E[AB]A")
 SRET_HANDLED = {
     "SceneGetWindVector":      "managed/Alloy/Scene/DanglyPhysics.cs (Wind), managed/Alloy/Core/AurXform.cs (Wind)",
     "ExoResManGet":            "managed/Services/Nui/NuiItemIcons.cs (OnGetItanium / OnGetWin64, a hook)",
+    "SteamGetWorkshopPathsForAlias":   "rust/cx_host/src/services/workshop.rs (on_get_workshop_paths_win64 / on_get_workshop_paths_itanium, a hook)",
+    "SteamGetSubscribedWorkshopItems": "rust/cx_host/src/services/workshop.rs (on_get_subscribed_items_win64 / on_get_subscribed_items_itanium, a hook)",
 }
 SRET_DECLARED = set(re.findall(r'\[Fn\("sret\([^"]*"\)\]\s*public const string (\w+)', SRC.read_text()))
 

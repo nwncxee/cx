@@ -36,6 +36,17 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkHaloState _vkHalo = new();
 
+    /// <summary>Drop the compiled halo program, occlusion compute stage and pipeline on <paramref name="vk"/> while preserving buffers and sampler.</summary>
+    private static void VkHaloDropPrograms(VkBackend vk)
+    {
+        VkHaloState s = _vkHalo;
+        if (s.Dev != vk) return;
+        vk.Destroy(s.Pipe); s.Pipe = default;
+        vk.Destroy(s.Occ); s.Occ = default;
+        VkProgFree(vk, s.Prog); s.Prog = null;
+        s.Tried = false;
+    }
+
     /// <summary>The probe's workgroup: <c>local_size_x</c> in <c>cx_haloocc_c</c>.</summary>
     private const int VkHaloOccGroup = 64;
     /// <summary>The fade buffer's first size, in slots. ponytail: growing it makes a new, zeroed buffer, so every flare
@@ -159,41 +170,55 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        s.Side = new CommandList("vulkan halos", 1 << 14, log);
-        s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
+        s.Side ??= new CommandList("vulkan halos", 1 << 14, log);
+        if (s.Samp.IsNull) s.Samp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
         (string vs, string fs) = Halos.VkTexts(log);
-        var units = new System.Collections.Generic.Dictionary<string, uint>(VkPrograms.Units) { ["uFlare"] = TextureSlots.Diffuse };
-        units.Remove("uTex");
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), units);
-        VkProg? p = VkBuild(vk, t, "halos", false, log);
-        if (p != null)
+        VkProg? p = BuildHaloProg(vk, s, vs, fs, log);
+        if (p == null)
         {
-            LooseBlock.Resolve(p.Names, () =>
+            (string ev, string ef) = Halos.VkTexts(log, embeddedOnly: true);
+            if (ev != vs || ef != fs)
             {
-                s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Viz = LooseBlock.Loc("uViz");
-                s.Gain = LooseBlock.Loc("uGain"); s.Textured = LooseBlock.Loc("uTextured");
-            });
-            var d = new PipelineDesc
-            {
-                Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip, Raster = new RasterState(CullMode.None),
-                Depth = new DepthState(false, false, CompareOp.Always), Label = "vk halos",
-            };
-            d.Targets.ColorCount = 2;
-            d.Targets.Colors[0] = Format.Rgba16F;
-            d.Targets.Colors[1] = Format.R8;
-            d.Targets.Samples = 1;
-            d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
-            d.Blend[1] = ReactiveBlend(p);
-            s.Pipe = vk.CreatePipeline(in d);
-            if (s.Pipe.IsNull) p = null;
+                log.Always("AlloyRenderer: halos' shader override did not build (logged above) -- falling back to the embedded stage");
+                NotePassShaderFallback("halos");
+                p = BuildHaloProg(vk, s, ev, ef, log);
+            }
         }
         if (p != null)
         {
             s.Occ = vk.CreateCompute(ShaderSource.Get(Halos.OccCs + ".glsl"), "vk halo occlusion");
-            if (s.Occ.IsNull) p = null;
+            if (s.Occ.IsNull) { vk.Destroy(s.Pipe); s.Pipe = default; VkProgFree(vk, p); p = null; }
         }
         s.Prog = p;
         if (p == null) log.Always("AlloyRenderer: the Vulkan halo program or its occlusion probe was REFUSED (logged above) -- no halos on Vulkan this session");
         return p != null;
+    }
+
+    private static VkProg? BuildHaloProg(VkBackend vk, VkHaloState s, string vs, string fs, ExtenderLog log)
+    {
+        var units = new System.Collections.Generic.Dictionary<string, uint>(VkPrograms.Units) { ["uFlare"] = TextureSlots.Diffuse };
+        units.Remove("uTex");
+        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), units);
+        VkProg? p = VkBuild(vk, t, "halos", false, log);
+        if (p == null) return null;
+        LooseBlock.Resolve(p.Names, () =>
+        {
+            s.View = LooseBlock.Loc("uView"); s.Proj = LooseBlock.Loc("uProj"); s.Viz = LooseBlock.Loc("uViz");
+            s.Gain = LooseBlock.Loc("uGain"); s.Textured = LooseBlock.Loc("uTextured");
+        });
+        var d = new PipelineDesc
+        {
+            Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip, Raster = new RasterState(CullMode.None),
+            Depth = new DepthState(false, false, CompareOp.Always), Label = "vk halos",
+        };
+        d.Targets.ColorCount = 2;
+        d.Targets.Colors[0] = Format.Rgba16F;
+        d.Targets.Colors[1] = Format.R8;
+        d.Targets.Samples = 1;
+        d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
+        d.Blend[1] = ReactiveBlend(p);
+        s.Pipe = vk.CreatePipeline(in d);
+        if (s.Pipe.IsNull) { VkProgFree(vk, p); return null; }
+        return p;
     }
 }

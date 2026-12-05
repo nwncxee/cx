@@ -37,6 +37,16 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkDecalState _vkDecals = new();
 
+    /// <summary>Drop the compiled decal writer program on <paramref name="vk"/> while preserving layer targets.</summary>
+    private static void VkDecalDropPrograms(VkBackend vk)
+    {
+        VkDecalState d = _vkDecals;
+        if (d.Dev != vk) return;
+        VkProgFree(vk, d.Prog);
+        d.Prog = null;
+        d.Failed = false;
+    }
+
     /// <summary>The decal pass's two attachments.</summary>
     private const int DecalTargets = 2;
 
@@ -131,7 +141,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (d.Prog != null) return true;
         if (d.Failed) return false;
-        d.Side = new CommandList("vulkan decal layer", DecalArenaBytes, log);
+        d.Side ??= new CommandList("vulkan decal layer", DecalArenaBytes, log);
         d.Prog = VkBuild(vk, VkPrograms.Id.Decal, log);
         if (d.Prog != null) return true;
         d.Failed = true;

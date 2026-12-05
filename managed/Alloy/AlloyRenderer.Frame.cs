@@ -203,6 +203,19 @@ public sealed unsafe partial class AlloyRenderer
         FrameZones.Add(FrameZones.Zone.Own, tOwn);
         long tPrep = FrameZones.Now, lights0 = FrameZones.Ticks(FrameZones.Zone.Lights);
         Step("EnsureProgram");
+        if (Programs.State.ShaderReloadWanted)
+        {
+            if (_vkc.Dev is CX.Graphics.Rhi.VkBackend vkLive && _log != null) VkHotReloadShaders(vkLive, _log);
+            else
+            {
+                Programs.DropSpliced(keepWanted: true);
+                if (!Renderer.OnVulkan) Programs.State.ShaderReloadWanted = false;
+            }
+        }
+        else if (Programs.State.SpliceStale)
+        {
+            Programs.DropSpliced();
+        }
         ContentPrograms.EnsureWanted();
         // #117/#119: the lighting rig, the draw state and the batch BUILD are bracket preamble -- both
         // colour-bracket passes draw the same staged batches, and building twice would revalidate (and

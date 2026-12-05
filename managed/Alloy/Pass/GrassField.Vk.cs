@@ -202,27 +202,30 @@ internal static unsafe partial class GrassField
     /// <summary>Stage <paramref name="k"/>'s two texts as GL's build makes them -- the overridable pair, rebuilt from the
     /// embedded text when an override still encodes to display space -- before the compile-time splice. The sky view
     /// stays in: a Vulkan stage has the units GL's <c>WithSkyView</c> checks for.</summary>
-    internal static (string Vs, string Fs) VkTexts(VkStage k, ExtenderLog? log)
+    internal static (string Vs, string Fs) VkTexts(VkStage k, ExtenderLog? log, bool embeddedOnly = false)
     {
         string what = $"GrassField Vulkan {k}";
         if (k == VkStage.Blades)
         {
             string bvs = ShaderStages.Source(ShdBladeVs), bfs = ShaderStages.Source(ShdBladeFs);
+            if (embeddedOnly) return (bvs, bfs);
             ShaderTexts.Pair(ShdBladeVs, bvs, ShdBladeFs, bfs, log, what, out string v, out string f);
-            return ShaderContract.LinearSafe(f) ? (v, f) : (bvs, bfs);
+            if (!ShaderContract.LinearSafe(f)) { AlloyRenderer.NotePassShaderFallback(what); return (bvs, bfs); }
+            return (v, f);
         }
         string fs = EmbeddedFs, vs = ShaderStages.Source(ShdGrassVs);
+        if (embeddedOnly) return (vs, fs);
         ShaderTexts.Pair(ShdGrassVs, vs, ShdGrassFs, fs, log, what, out string gv, out string gf);
-        if (!(ShaderContract.LinearSafe(gf) && RendererContract.SlotSafe(gf, "uTex"))) { gv = GrassVs; gf = fs; }
+        if (!(ShaderContract.LinearSafe(gf) && RendererContract.SlotSafe(gf, "uTex"))) { AlloyRenderer.NotePassShaderFallback(what); gv = GrassVs; gf = fs; }
         return (gv, gf);
     }
 
     /// <summary>Stage <paramref name="k"/>'s depth pair: the colour pair's vertex text with its light rig compiled out,
     /// so an override sways both alike, over the depth stage; the velocity arm compiled into both when
     /// <paramref name="motion"/>, null when that vertex text does not put last frame's blade back.</summary>
-    internal static (string Vs, string Fs)? VkDepthTexts(VkStage k, bool motion, ExtenderLog? log)
+    internal static (string Vs, string Fs)? VkDepthTexts(VkStage k, bool motion, ExtenderLog? log, bool embeddedOnly = false)
     {
-        (string v, _) = VkTexts(k, log);
+        (string v, _) = VkTexts(k, log, embeddedOnly);
         string f = k == VkStage.Blades ? BladeDepthFs : GrassDepthFs;
         if (motion && !ShaderContract.SwaySafe(v)) return null;
         v = ShaderStages.WithDefine(v, UnlitOn);

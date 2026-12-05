@@ -24,6 +24,10 @@ internal static unsafe class Programs
         /// <summary>Override regions keep their stub: a content copy spliced into one made a program fail to compile,
         /// so every program built for the rest of this module draws Alloy's own in its place.</summary>
         public bool OverrideStub;
+
+        /// <summary>Dev hot-reload modified a <c>.shd</c> file: rebuild Vulkan scene/content/post programs inside the next
+        /// frame's record bracket.</summary>
+        public volatile bool ShaderReloadWanted;
     }
 
     /// <summary>The program build's one lifetime owner.</summary>
@@ -32,16 +36,17 @@ internal static unsafe class Programs
     /// <summary>Delete every program that splices content and clear its failure latch, so each rebuilds
     /// on its next use from the module now loaded. Inside the bracket, which is why the edge only sets the
     /// flag. The fullbright and depth programs splice nothing and stay.</summary>
-    internal static void DropSpliced()
+    internal static void DropSpliced(bool keepWanted = false)
     {
-        State = new ProgramsState();
+        bool reload = State.ShaderReloadWanted;
+        State = new ProgramsState { ShaderReloadWanted = reload };
         Unseen.Undress();
         // grass splices content too; its stages rebuild from the module now loaded
         // the native stages' images and passes first: the hosts below re-attach their programs to them as they rebuild
         StageResources.DropAll();
         PostStack.DropSpliced();
         SkyStage.DropPrograms();
-        ContentPrograms.DropSpliced();
+        ContentPrograms.DropSpliced(keepWanted);
         _log?.Info("AlloyRenderer: module changed (or alloy.native was edited) -- the spliced programs (lit, content pairs, "
                  + "water, grass, post, sky) and the native stages' images and passes are dropped and rebuild from this "
                  + "module's resource chain");

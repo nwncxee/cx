@@ -19,7 +19,7 @@ public static partial class PartTree
             MeshDef? mesh = SceneDb.PartMeshDef[p];
             if (mesh == null) continue;
             string mtrName = SceneDb.PartMtrOverride[p]
-                ? SceneDb.PartMtr[p]?.Name ?? ""
+                ? SceneDb.PartMtr[p]?.Name ?? DrawRecipe.OverrideNameOf(SceneDb.PartRecipe[p])
                 : MtrDef.NameOf(mesh);
             if (mtrName.Length == 0 || !names.Contains(mtrName)) continue;
             MtrDef? mtr = MtrDef.Resolve(mtrName);
@@ -28,6 +28,7 @@ public static partial class PartTree
             m.RenderHint = mtr != null && mtr.RenderHint != 0 ? mtr.RenderHint : MtrDef.Hint(mesh.RenderHint);
             SceneDb.PartMtl[p] = m;
             SceneDb.TouchPart(p, Dirty.Material);
+            AlloyRenderer.DbRecipeChanged(p);
             n++;
         }
         return n;

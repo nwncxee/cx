@@ -34,6 +34,25 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkWxSurfState _vkWxs = new();
 
+    /// <summary>Drop all compiled weather-surface compute stages on <paramref name="vk"/> while preserving cached surface maps and samplers.</summary>
+    private static void VkWxsDropPrograms(VkBackend vk)
+    {
+        VkWxSurfState s = _vkWxs;
+        if (s.Dev != vk) return;
+        VkDefStageFree(vk, ref s.Scat);
+        VkDefStageFree(vk, ref s.Int);
+        VkDefStageFree(vk, ref s.Shel);
+        VkDefStageFree(vk, ref s.Noise);
+        VkDefStageFree(vk, ref s.Rip);
+        VkDefStageFree(vk, ref s.SnowDn);
+        VkDefStageFree(vk, ref s.SnowBlur);
+        if (!s.NoiseTex.IsNull) { vk.Destroy(s.NoiseTex); s.NoiseTex = default; }
+        s.NoiseMips = false;
+        s.NoiseMoves = 0;
+        s.Tried = false;
+        s.Failed = false;
+    }
+
     /// <summary>Workgroup side of every surface stage's <c>local_size</c>.</summary>
     private const int VkWxGroup = 8;
 
@@ -94,14 +113,20 @@ public sealed unsafe partial class AlloyRenderer
         s.Rip = VkDefBuild(vk, "cx_wx_ripl_c", null, "vk weather ripple tile", log);
         s.SnowDn = VkDefBuild(vk, "cx_wx_snowdn_c", null, "vk weather snow downsample", log);
         s.SnowBlur = VkDefBuild(vk, "cx_wx_snowblur_c", null, "vk weather snow blur", log);
-        s.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
-        s.NearClamp = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
-        s.Tile = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
-        s.Print = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Repeat));
-        s.Failed = s.Scat == null || s.Int == null || s.Shel == null || s.Noise == null || s.Rip == null || s.SnowDn == null || s.SnowBlur == null;
+        if (s.Clamp.IsNull) s.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
+        if (s.NearClamp.IsNull) s.NearClamp = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
+        if (s.Tile.IsNull) s.Tile = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
+        if (s.Print.IsNull) s.Print = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Repeat));
+        s.Failed = s.Scat == null || s.Int == null || s.Shel == null || s.Noise == null || s.Rip == null || s.SnowDn == null || s.SnowBlur == null
+                || s.Clamp.IsNull || s.NearClamp.IsNull || s.Tile.IsNull || s.Print.IsNull;
         if (s.Failed)
+        {
+            VkWxsDropPrograms(vk);
+            s.Tried = true;
+            s.Failed = true;
             log.Always("AlloyRenderer: a Vulkan weather surface stage was REFUSED (logged above) -- no snow field, wetness "
                      + "map, shelter cache or ripples on Vulkan this session; the lit stage keeps its per-fragment fallbacks");
+        }
         return !s.Failed;
     }
 

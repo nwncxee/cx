@@ -71,6 +71,9 @@ public static unsafe partial class DbAnim
         }
     }
 
+    /// <summary>Release a part's bone slot when its part record is re-tenanted (<see cref="DbFeed.InitPart"/>).</summary>
+    internal static void UnskinPart(int p) => Unskin(p);
+
     /// <summary>Release a part's bone slot (disabled, merged away, or its object retiring), and with it the
     /// bone table solved for the tree it was seated in -- which a re-tenanted part index no longer has.</summary>
     private static void Unskin(int p)

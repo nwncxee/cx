@@ -120,6 +120,12 @@ public sealed unsafe class UiHostService : IExtenderService
     /// surfaces the settings panel has a door on.</summary>
     private static bool GearSurface => GameGate.AtMainMenu || GameGate.OptionsOpen;
 
+    /// <summary>True when the bottom-left settings gear is visible in the viewport.</summary>
+    internal static bool GearVisible => GearSurface && _gear.W > 0f && _gear.H > 0f;
+
+    /// <summary>Screen-space bounds of the bottom-left settings gear.</summary>
+    internal static (float X, float Y, float W, float H) GearRect => (_gear.X, _gear.Y, _gear.W, _gear.H);
+
     /// <summary>A press on the gear opens the panel (cold, input thread). Over the in-game Options panel its release then
     /// resumes the game, since some settings (the quickbar's hotkey editor) only work unpaused -- on the release, so the
     /// engine never sees half a click. Anything else over the gear is swallowed.</summary>
@@ -138,7 +144,7 @@ public sealed unsafe class UiHostService : IExtenderService
     /// <summary>Close the in-game Options panel the way its Resume button does: the modal deactivate, whose close
     /// callback nulls <c>CGuiInGame</c>'s slot and clears the app's options-open flag. Re-walks the panel at the release;
     /// a no-op with no module loaded (the main menu's Options is a different panel, never this slot).</summary>
-    private static void ResumeFromOptions()
+    internal static void ResumeFromOptions()
     {
         CClientExoAppInternal intern = LiveInternal();
         CGuiInGame gui = intern.IsNull ? default : intern.InGameGui;

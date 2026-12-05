@@ -1,6 +1,7 @@
 using System;
 using CX.Engine;
 using CX.Framework;
+using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
@@ -238,6 +239,9 @@ internal static unsafe partial class PostStack
     /// <summary>From <c>Programs.DropSpliced</c> on the module-unload edge: the hosted chain is
     /// spliced from the resource chain, so it has a module lifetime like the lit program's regions.</summary>
     internal static void DropSpliced() => DropSplicedVk();
+
+    /// <summary>Drop all compiled Vulkan stack programs for live shader hot-reload.</summary>
+    internal static void DropAllPrograms(VkBackend vk) => DropAllProgramsVk(vk);
 
     /// <summary>The gamma stage's resref (an override point), same rules as every post-chain stage.</summary>
     internal const string ShdGammaFs = "cx_postgam_fs";

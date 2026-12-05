@@ -47,6 +47,7 @@ public static unsafe partial class TextRig
         (0x25BE, 0x25BE, "▾ arrow", true),
         (0x25CF, 0x25CF, "● badge", true),
         (0x2699, 0x2699, "⚙ gear", true),
+        (0x2756, 0x2756, "❖ mods", true),
     };
 
     private static ExtenderLog? _log;

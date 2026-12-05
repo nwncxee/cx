@@ -79,3 +79,9 @@ pub mod vk_set_cache;
 pub mod vk_spirv;
 pub mod vk_sync;
 pub mod vram_ladder;
+#[cfg(not(verus_keep_ghost))]
+pub mod erf_index;
+#[cfg(not(verus_keep_ghost))]
+pub mod mod_manifest;
+#[cfg(not(verus_keep_ghost))]
+pub mod workshop;

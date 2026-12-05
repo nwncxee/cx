@@ -23,6 +23,7 @@ internal static unsafe class NuiSkinFontLoad
     private sealed class LoadState
     {
         public bool Tried;
+        public int Gen;
         public float Px, Spacing;
         public bool Snap;
     }
@@ -30,10 +31,21 @@ internal static unsafe class NuiSkinFontLoad
     private static readonly LoadState _s = new();
     private static readonly Handles _handles = new();
 
+    /// <summary>Monotonically incremented on <see cref="Reset"/> so listeners detect updated <c>nui_skin.tml</c>/font reloads.</summary>
+    internal static int Gen => _s.Gen;
     /// <summary>The skin's default font's extra px between glyphs at UI scale 1, once <see cref="Ensure"/> has read it.</summary>
     internal static float Spacing => _s.Spacing;
     /// <summary>Whether the skin draws its default font on whole pixels, once <see cref="Ensure"/> has read it.</summary>
     internal static bool Snap => _s.Snap;
+    /// <summary>Clear the one-shot latch and cached metrics so the next <see cref="Ensure"/> re-reads <c>nui_skin.tml</c> and its font.</summary>
+    internal static void Reset()
+    {
+        _s.Tried = false;
+        _s.Gen++;
+        _s.Px = 0f;
+        _s.Spacing = 0f;
+        _s.Snap = false;
+    }
 
     /// <summary>The skin's default font size in px at UI scale 1, with the font declared under <see cref="FaceName"/>; 0 when
     /// either could not be read, which <paramref name="log"/> says once.</summary>
@@ -59,6 +71,7 @@ internal static unsafe class NuiSkinFontLoad
             return 0f;
         }
         FontRegistry.Declare(FaceName, ttf!, $"{resref}.ttf, the NUI skin's default font");
+        if (_s.Gen > 0) TextRig.Refont();
         _s.Px = px;
         return px;
     }
@@ -86,7 +99,7 @@ internal static unsafe class NuiSkinFontLoad
         fixed (byte* p = name)
         {
             if (!ResLocate.Find(p, resType, out IntPtr table, out IntPtr entry)) { why = "no such resource"; return false; }
-            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src)) { why ??= $"the resource is {src}"; return false; }
+            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src, allowResident: true)) { why ??= $"the resource is {src}"; return false; }
         }
         source = SourceOf(loc.Kind);
         if (loc.Kind != KindNwSync)

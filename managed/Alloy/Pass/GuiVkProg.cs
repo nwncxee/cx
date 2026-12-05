@@ -43,7 +43,13 @@ internal sealed class GuiVkProg
         var p = new GuiVkProg { Label = label, Opaques = t.Opaques.ToArray() };
         p.Vs = vk.CreateShader(ShaderStage.Vertex, vb, $"vk {label} vs");
         p.Fs = vk.CreateShader(ShaderStage.Fragment, fb, $"vk {label} fs");
-        if (p.Vs.IsNull || p.Fs.IsNull) { log.Always($"GuiVkProg: {label}'s modules were REFUSED (logged above)"); return null; }
+        if (p.Vs.IsNull || p.Fs.IsNull)
+        {
+            vk.Destroy(p.Vs);
+            vk.Destroy(p.Fs);
+            log.Always($"GuiVkProg: {label}'s modules were REFUSED (logged above)");
+            return null;
+        }
         if (LooseBlock.Layout(t, vb, fb) is { } l) { p.Members = l.Members; p.Block = LooseBlock.Block(l.Bytes); }
         p.Names = LooseBlock.Index(p.Members);
         LooseBlock.Resolve(p.Names, () => locate(p));

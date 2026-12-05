@@ -47,13 +47,25 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkProbeState _vkProbe = new();
 
+    /// <summary>Drop compiled environment-probe compute stages on <paramref name="vk"/> while preserving probe targets and SH buffer.</summary>
+    private static void VkProbeDropPrograms(VkBackend vk)
+    {
+        VkProbeState s = _vkProbe;
+        if (s.Dev != vk) return;
+        VkDefStageFree(vk, ref s.Box);
+        VkDefStageFree(vk, ref s.Ggx);
+        VkDefStageFree(vk, ref s.Proj);
+        s.Tried = false;
+        s.Failed = false;
+    }
+
     /// <summary>The SH9 block's bytes: nine vec4 and the capture origin.</summary>
     private const int VkProbeShBytes = 10 * 16;
     /// <summary>Arena a capture may need: six faces of opaque binds. Less than this left, the capture waits a frame.</summary>
     private const int VkProbeArenaNeed = 1 << 20;
 
     /// <summary>Do this pass's lit stages read the probe? Not while capturing it (the planar mirror does, as on GL).</summary>
-    private static bool VkProbeLive => (!_capturing || _planar) && EnvProbe.Ready && !_vkProbe.Tex.IsNull;
+    private static bool VkProbeLive => (!_capturing || _planar) && EnvProbe.Ready && !_vkProbe.Failed && !_vkProbe.Tex.IsNull;
 
     /// <summary>The probe's mip count as the pass block carries it: 0 = no probe for this pass.</summary>
     private static float VkProbeMips => VkProbeLive ? _vkProbe.Mips : 0f;
@@ -257,18 +269,19 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Proj != null)
             LooseBlock.Resolve(s.Proj.Names, () => s.POrigin = LooseBlock.Loc("uOrigin"));
         const ImageUse cube = ImageUse.Sampled | ImageUse.Storage;
-        s.Cap = vk.CreateImage(new ImageDesc(ImageKind.Cube, Format.Rgba16F, s.Size, s.Size, 1, s.Mips, 1, 1,
-                                             cube | ImageUse.ColorTarget, PipeFeatures.Probe + "capture"));
-        s.Tex = vk.CreateImage(new ImageDesc(ImageKind.Cube, Format.Rgba16F, s.Size, s.Size, 1, s.Mips, 1, 1, cube, "vk probe"));
-        s.Depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, s.Size, s.Size, 1, 1, 1, 1, ImageUse.DepthTarget,
-                                               PipeFeatures.Probe + "depth"));
-        s.Sh = vk.CreateBuffer(new BufferDesc(VkProbeShBytes, BufferUse.Storage | BufferUse.Uniform, MemoryKind.Device, PipeFeatures.Probe + "sh9"));
-        s.Trilinear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
+        if (s.Cap.IsNull) s.Cap = vk.CreateImage(new ImageDesc(ImageKind.Cube, Format.Rgba16F, s.Size, s.Size, 1, s.Mips, 1, 1,
+                                                               cube | ImageUse.ColorTarget, PipeFeatures.Probe + "capture"));
+        if (s.Tex.IsNull) s.Tex = vk.CreateImage(new ImageDesc(ImageKind.Cube, Format.Rgba16F, s.Size, s.Size, 1, s.Mips, 1, 1, cube, "vk probe"));
+        if (s.Depth.IsNull) s.Depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, s.Size, s.Size, 1, 1, 1, 1, ImageUse.DepthTarget,
+                                                                   PipeFeatures.Probe + "depth"));
+        if (s.Sh.IsNull) s.Sh = vk.CreateBuffer(new BufferDesc(VkProbeShBytes, BufferUse.Storage | BufferUse.Uniform, MemoryKind.Device, PipeFeatures.Probe + "sh9"));
+        if (s.Trilinear.IsNull) s.Trilinear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Clamp));
         if (s.Box == null || s.Ggx == null || s.Proj == null || s.Cap.IsNull || s.Tex.IsNull || s.Depth.IsNull || s.Sh.IsNull
             || s.Trilinear.IsNull)
         {
+            VkProbeDropPrograms(vk);
+            s.Tried = true;
             s.Failed = true;
-            s.Tex = default;
             log.Always("AlloyRenderer: a Vulkan environment probe stage or target was REFUSED (logged above) -- no IBL probe "
                      + "on Vulkan this session (Alloy parts keep direct lighting only)");
             return false;

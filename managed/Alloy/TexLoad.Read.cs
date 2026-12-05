@@ -56,26 +56,118 @@ internal static class TexLoadRead
     /// opened and closed per read, as the engine opens a fresh <c>CExoFile</c> for one. Worker-thread only.</summary>
     internal sealed class Handles : IDisposable
     {
+        private sealed class HandleGenState
+        {
+            public long Gen;
+            public readonly object RegistryGate = new();
+            public readonly List<WeakReference<Handles>> Live = new();
+        }
+        private static readonly HandleGenState _gen = new();
+
+        private readonly bool _registered;
+        private readonly object _gate = new();
         private readonly Dictionary<string, SafeFileHandle?> _open = new(StringComparer.Ordinal);
         /// <summary>The one read buffer, grown to the largest resource seen: a managed array per texture would put
         /// large-object allocations on the worker, and NativeAOT's GC stops the main thread for them.</summary>
         private byte[] _buf = Array.Empty<byte>();
+        private long _seenGen = System.Threading.Volatile.Read(ref _gen.Gen);
+
+        public Handles() : this(register: true) { }
+
+        internal Handles(bool register)
+        {
+            _registered = register;
+            if (!register) return;
+            lock (_gen.RegistryGate)
+            {
+                PruneDeadLocked();
+                _gen.Live.Add(new WeakReference<Handles>(this));
+            }
+        }
+
+        private static void PruneDeadLocked()
+        {
+            for (int i = _gen.Live.Count - 1; i >= 0; i--)
+                if (!_gen.Live[i].TryGetTarget(out _)) _gen.Live.RemoveAt(i);
+        }
+
+        /// <summary>Invalidate every worker's cached archive file handles and immediately close idle handles so
+        /// Windows does not leave deleted or replaced <c>.hak</c>/<c>.erf</c> paths in <c>STATUS_DELETE_PENDING</c>.</summary>
+        internal static void InvalidateAll()
+        {
+            System.Threading.Interlocked.Increment(ref _gen.Gen);
+            List<Handles> snapshot;
+            lock (_gen.RegistryGate)
+            {
+                PruneDeadLocked();
+                snapshot = new List<Handles>(_gen.Live.Count);
+                for (int i = 0; i < _gen.Live.Count; i++)
+                    if (_gen.Live[i].TryGetTarget(out Handles? target)) snapshot.Add(target);
+            }
+            for (int i = 0; i < snapshot.Count; i++) snapshot[i].CloseOpenHandles();
+        }
 
         /// <summary>Cap on long-lived handles: a session sees a few dozen containers, and a table rebuild can
         /// walk the set. ponytail: past it ALL are closed and reopened on demand; an LRU if that ever churns.</summary>
         private const int MaxOpen = 128;
 
-        private SafeFileHandle? Open(string path, bool keep)
+        private SafeFileHandle? Open(string path, bool keep, out bool uncached, out bool addedRef)
         {
-            if (keep && _open.TryGetValue(path, out SafeFileHandle? h)) return h;
+            uncached = !keep;
+            addedRef = false;
+            if (keep)
+            {
+                lock (_gate)
+                {
+                    if (_open.TryGetValue(path, out SafeFileHandle? cached) && cached != null && !cached.IsInvalid && !cached.IsClosed)
+                    {
+                        try
+                        {
+                            cached.DangerousAddRef(ref addedRef);
+                            return cached;
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            addedRef = false;
+                            _open.Remove(path);
+                        }
+                    }
+                }
+            }
+            long genBefore = System.Threading.Volatile.Read(ref _gen.Gen);
             SafeFileHandle? fresh = null;
             try { fresh = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             catch (ArgumentException) { }
             if (!keep || fresh == null) return fresh;   // a failed open is retried next time, not cached
-            if (_open.Count >= MaxOpen) Dispose();
-            _open[path] = fresh;
+            if (System.Threading.Volatile.Read(ref _gen.Gen) != genBefore)
+            {
+                uncached = true;
+                return fresh;
+            }
+            lock (_gate)
+            {
+                if (System.Threading.Volatile.Read(ref _gen.Gen) != genBefore)
+                {
+                    uncached = true;
+                    return fresh;
+                }
+                if (_open.Count >= MaxOpen) CloseOpenLocked();
+                if (_open.TryGetValue(path, out SafeFileHandle? prev) && prev != null && !ReferenceEquals(prev, fresh))
+                    prev.Dispose();
+                _open[path] = fresh;
+                try
+                {
+                    fresh.DangerousAddRef(ref addedRef);
+                }
+                catch (ObjectDisposedException)
+                {
+                    addedRef = false;
+                    uncached = true;
+                    _open.Remove(path);
+                }
+            }
             return fresh;
         }
 
@@ -93,6 +185,12 @@ internal static class TexLoadRead
         private byte[]? ReadInto(in TexLocation loc, out int want, out string? why)
         {
             why = null; want = 0;
+            long curGen = System.Threading.Volatile.Read(ref _gen.Gen);
+            if (_seenGen != curGen)
+            {
+                _seenGen = curGen;
+                CloseOpenHandles();
+            }
             if (loc.IsNull) { why = "no location"; return null; }
             if (loc.Compressed)
             {
@@ -101,28 +199,112 @@ internal static class TexLoadRead
                 return null;
             }
             bool keep = loc.Kind != KindLoose;
-            SafeFileHandle? h = Open(loc.Path, keep);
-            if (h == null || h.IsInvalid) { why = $"cannot open {loc.Path}"; return null; }
-            long len;
-            try { len = RandomAccess.GetLength(h); }
-            catch (IOException e) { why = e.Message; if (!keep) h.Dispose(); return null; }
-            want = loc.StoredSize >= 0 ? loc.StoredSize : (int)Math.Min(len, MaxBytes + 1L);
-            if (want <= 0 || want > MaxBytes) { why = $"stored size {want}"; if (!keep) h.Dispose(); return null; }
-            if (loc.Offset < 0 || loc.Offset + want > len)
-            { why = $"{loc.Path} is {len} bytes, entry wants {want} at {loc.Offset}"; if (!keep) h.Dispose(); return null; }
-            if (_buf.Length < want) _buf = new byte[want];
-            int got;
-            try { got = RandomAccess.Read(h, _buf.AsSpan(0, want), loc.Offset); }
-            catch (IOException e) { why = e.Message; if (!keep) h.Dispose(); return null; }
-            if (!keep) h.Dispose();
-            if (got != want) { why = $"read {got} of {want} bytes at {loc.Offset}"; return null; }
-            return _buf;
+            const int MaxAttempts = 3;
+            for (int attempt = 0; attempt < MaxAttempts; attempt++)
+            {
+                SafeFileHandle? h = Open(loc.Path, keep, out bool uncached, out bool addedRef);
+                if (h == null || h.IsInvalid || h.IsClosed)
+                {
+                    if (addedRef && h != null) h.DangerousRelease();
+                    else if (h != null && (!keep || uncached)) h.Dispose();
+                    if (keep && attempt + 1 < MaxAttempts) { if (h != null) RemoveOpen(loc.Path, h); continue; }
+                    why = $"cannot open {loc.Path}";
+                    return null;
+                }
+                bool disposeAfter = !addedRef && (!keep || uncached);
+                try
+                {
+                    long len;
+                    try { len = RandomAccess.GetLength(h); }
+                    catch (ObjectDisposedException)
+                    {
+                        RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts) continue;
+                        why = "handle closed";
+                        return null;
+                    }
+                    catch (IOException e) { why = e.Message; if (keep) RemoveOpen(loc.Path, h); return null; }
+                    want = loc.StoredSize >= 0 ? loc.StoredSize : (int)Math.Min(len, MaxBytes + 1L);
+                    if (want <= 0 || want > MaxBytes)
+                    {
+                        why = $"stored size {want}";
+                        if (keep) RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts && len > 0) continue;
+                        return null;
+                    }
+                    if (loc.Offset < 0 || loc.Offset + want > len)
+                    {
+                        why = $"{loc.Path} is {len} bytes, entry wants {want} at {loc.Offset}";
+                        if (keep) RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts) continue;
+                        return null;
+                    }
+                    if (_buf.Length < want) _buf = new byte[want];
+                    int got;
+                    try { got = RandomAccess.Read(h, _buf.AsSpan(0, want), loc.Offset); }
+                    catch (ObjectDisposedException)
+                    {
+                        RemoveOpen(loc.Path, h);
+                        if (keep && attempt + 1 < MaxAttempts) continue;
+                        why = "handle closed";
+                        return null;
+                    }
+                    catch (IOException e) { why = e.Message; if (keep) RemoveOpen(loc.Path, h); return null; }
+                    if (got != want)
+                    {
+                        if (keep)
+                        {
+                            RemoveOpen(loc.Path, h);
+                            if (attempt + 1 < MaxAttempts) continue;
+                        }
+                        why = $"read {got} of {want} bytes at {loc.Offset}";
+                        return null;
+                    }
+                    return _buf;
+                }
+                finally
+                {
+                    if (addedRef) h.DangerousRelease();
+                    else if (disposeAfter) h.Dispose();
+                }
+            }
+            why = $"cannot open {loc.Path}";
+            return null;
+        }
+
+        private void RemoveOpen(string path, SafeFileHandle expected)
+        {
+            lock (_gate)
+            {
+                if (_open.TryGetValue(path, out SafeFileHandle? cur) && ReferenceEquals(cur, expected))
+                {
+                    _open.Remove(path);
+                    cur.Dispose();
+                }
+            }
+        }
+
+        private void CloseOpenHandles()
+        {
+            lock (_gate) CloseOpenLocked();
+        }
+
+        private void CloseOpenLocked()
+        {
+            foreach (var kv in _open) kv.Value?.Dispose();
+            _open.Clear();
         }
 
         public void Dispose()
         {
-            foreach (var kv in _open) kv.Value?.Dispose();
-            _open.Clear();
+            CloseOpenHandles();
+            if (!_registered) return;
+            lock (_gen.RegistryGate)
+            {
+                for (int i = _gen.Live.Count - 1; i >= 0; i--)
+                    if (!_gen.Live[i].TryGetTarget(out Handles? t) || ReferenceEquals(t, this))
+                        _gen.Live.RemoveAt(i);
+            }
         }
     }
 }

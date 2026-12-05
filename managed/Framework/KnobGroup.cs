@@ -42,6 +42,8 @@ public sealed partial class KnobGroup
     public int Order { get; }
     /// <summary>The heading over this group's rows when it shares its submenu with other groups.</summary>
     public string Title { get; }
+    /// <summary>True when this group has its own dedicated UI surface and stays hidden from the general settings panel.</summary>
+    public bool OwnSurface { get; set; }
     /// <summary>False for the SelfCheck's throwaway group: not enumerated, no command, sets arm no write.</summary>
     internal bool Registered { get; }
 

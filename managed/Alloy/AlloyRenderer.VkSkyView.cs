@@ -27,6 +27,15 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkSkyViewState _vkSkyView = new();
 
+    /// <summary>Drop the compiled sky-visibility compute stage on <paramref name="vk"/> while preserving the baked map image.</summary>
+    private static void VkSkyViewDropPrograms(VkBackend vk)
+    {
+        VkSkyViewState s = _vkSkyView;
+        if (s.Dev != vk) return;
+        VkDefStageFree(vk, ref s.Bake);
+        s.Tried = false;
+    }
+
     /// <summary>The baked map, or the null id until a bake landed for the area being drawn.</summary>
     internal static ImageId VkSkyMap => _vkSkyView.Valid ? _vkSkyView.Map : default;
 
@@ -112,11 +121,12 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Tried) return s.Bake != null;
         s.Tried = true;
         s.Bake = VkDefBuild(vk, SkyView.Shd, null, "vk sky bake", log);
-        s.Map = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, SkyView.MapSize, SkyView.MapSize, 1, 1, 1, 1,
-                                             ImageUse.Sampled | ImageUse.Storage, "vk sky map"));
+        if (s.Map.IsNull)
+            s.Map = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, SkyView.MapSize, SkyView.MapSize, 1, 1, 1, 1,
+                                                 ImageUse.Sampled | ImageUse.Storage, "vk sky map"));
         if (s.Bake == null || s.Map.IsNull)
         {
-            s.Bake = null;
+            VkDefStageFree(vk, ref s.Bake);
             log.Always("AlloyRenderer: the Vulkan sky-visibility bake or its map was REFUSED (logged above) -- the area "
                      + "ambient reaches everywhere on Vulkan this session");
             return false;

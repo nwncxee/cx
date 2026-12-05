@@ -1169,6 +1169,26 @@ public static unsafe partial class EngineLayout
     public static readonly int EncapFileName = Field<IntPtr>("CExoEncapsulatedFile", "name");
     /// <inheritdoc cref="EncapFileName"/>
     public static readonly int EncapFileEntries = Field<IntPtr>("CExoEncapsulatedFile", "entries");
+    /// <summary>One <c>CSteam::InstalledMod</c> record in <c>CExoArrayList&lt;CSteam::InstalledMod&gt;</c>.
+    /// <c>CSteam::InstalledMod::~InstalledMod</c> (@0x599610) and
+    /// <c>CExoArrayList&lt;CSteam::InstalledMod&gt;::SetSize</c> (@0x5a2940) measure stride <c>0x48</c> and three
+    /// <c>CExoString</c> fields at <c>+0x08</c>, <c>+0x18</c>, <c>+0x28</c>; all fields are naturally aligned,
+    /// identical on Linux and Windows.</summary>
+    public static readonly int InstalledModStride = Field("CSteamInstalledMod", "stride");
+    /// <inheritdoc cref="InstalledModStride"/>
+    public static readonly int InstalledModId = Field<ulong>("CSteamInstalledMod", "id");
+    /// <inheritdoc cref="InstalledModStride"/>
+    public static readonly int InstalledModPath = Field<IntPtr>("CSteamInstalledMod", "path");
+    /// <inheritdoc cref="InstalledModStride"/>
+    public static readonly int InstalledModTitle = Field<IntPtr>("CSteamInstalledMod", "title");
+    /// <inheritdoc cref="InstalledModStride"/>
+    public static readonly int InstalledModDesc = Field<IntPtr>("CSteamInstalledMod", "desc");
+    /// <inheritdoc cref="InstalledModStride"/>
+    public static readonly int InstalledModState = Field<uint>("CSteamInstalledMod", "state");
+    /// <inheritdoc cref="InstalledModStride"/>
+    public static readonly int InstalledModTimeUpdated = Field<uint>("CSteamInstalledMod", "timeUpdated");
+    /// <inheritdoc cref="InstalledModStride"/>
+    public static readonly int InstalledModSize = Field<ulong>("CSteamInstalledMod", "size");
     /// <summary>One BIF variable-resource entry, as <c>CExoResFile::LoadHeader</c> expands it -- a
     /// <c>V1</c> file's 16 on-disk bytes plus a zero compressed flag and the size repeated, or a <c>E1</c>
     /// file's 0x18 bytes verbatim. <c>ReadResource</c> seeks to <c>+4</c>, reads <c>+8</c> bytes, and takes the

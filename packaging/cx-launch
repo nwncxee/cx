@@ -28,14 +28,59 @@ set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$DIR/libcx.so" ] || { echo "libcx.so not found next to this launcher ($DIR)" >&2; exit 1; }
 
-# Space-free absolute path the container can resolve. Fall back to DIR if we
-# cannot make the symlink (e.g. no $HOME) -- fine when DIR itself has no space.
-# ponytail: assumes $HOME has no space (true for ~every Linux home). If it does,
-# the symlink path inherits it and LD_PRELOAD re-hits the split -- ceiling: mint
-# the link under a fixed space-free root like /tmp/cx-$UID if that ever bites.
-LINK="${XDG_DATA_HOME:-$HOME/.local/share}/cx"
-mkdir -p "$(dirname "$LINK")" 2>/dev/null || true
-ln -sfn "$DIR" "$LINK" 2>/dev/null || LINK="$DIR"
+# Space-free absolute path the container can resolve. Try XDG_DATA_HOME first,
+# then a user-owned XDG_RUNTIME_DIR, then a fixed user-owned 700 directory under
+# TMPDIR/tmp (with mktemp fallback if that path is squatted), so LD_PRELOAD never
+# splits on spaces and another local user cannot hijack a shared path.
+UID_NUM="$(id -u)"
+is_owned_dir() {
+    [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    set -- $(LC_ALL=C ls -ldn "$1" 2>/dev/null || true)
+    [ "$#" -ge 3 ] && [ "$3" = "$UID_NUM" ]
+}
+try_link() {
+    cand="$1"
+    case "$cand" in
+        ""|*[[:space:]]*) return 1 ;;
+    esac
+    mkdir -p "$(dirname "$cand")" 2>/dev/null || return 1
+    if [ -d "$cand" ] && [ ! -L "$cand" ]; then
+        return 1
+    fi
+    ln -sfn "$DIR" "$cand" 2>/dev/null || return 1
+    LINK="$cand"
+    return 0
+}
+
+LINK=""
+try_link "${XDG_DATA_HOME:-$HOME/.local/share}/cx" || true
+if [ -z "$LINK" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && is_owned_dir "$XDG_RUNTIME_DIR"; then
+    try_link "$XDG_RUNTIME_DIR/cx" || true
+fi
+if [ -z "$LINK" ]; then
+    TMP_ROOT="${TMPDIR:-/tmp}"
+    case "$TMP_ROOT" in
+        ""|*[[:space:]]*) TMP_ROOT="/tmp" ;;
+    esac
+    mkdir -p "$TMP_ROOT" 2>/dev/null || true
+    CX_TMP_DIR="$TMP_ROOT/cx-$UID_NUM"
+    mkdir -m 700 "$CX_TMP_DIR" 2>/dev/null || true
+    if is_owned_dir "$CX_TMP_DIR"; then
+        chmod 700 "$CX_TMP_DIR" 2>/dev/null || true
+        try_link "$CX_TMP_DIR/dir" || true
+    fi
+    if [ -z "$LINK" ]; then
+        CX_TMP_DIR="$(mktemp -d "$TMP_ROOT/cx-$UID_NUM.XXXXXX" 2>/dev/null || true)"
+        if [ -n "$CX_TMP_DIR" ] && is_owned_dir "$CX_TMP_DIR"; then
+            chmod 700 "$CX_TMP_DIR" 2>/dev/null || true
+            try_link "$CX_TMP_DIR/dir" || true
+        fi
+    fi
+fi
+[ -n "$LINK" ] || LINK="$DIR"
+case "$LINK" in
+    *[[:space:]]*) echo "cx-launch: warning: preload path contains whitespace ($LINK); LD_PRELOAD may fail" >&2 ;;
+esac
 
 # CX-57: the pinned OpenAL Soft rides the same preload. nwmain-linux names libopenal.so.1 as a plain NEEDED,
 # and ld.so satisfies a NEEDED with an already-loaded object of that soname -- so the client binds to ours, not

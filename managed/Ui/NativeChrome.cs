@@ -39,6 +39,21 @@ public static class NativeChrome
         new("slider", "nui_slider"),
     };
 
+    /// <summary>The distinct skin resrefs referenced by <see cref="Common"/>.</summary>
+    public static readonly string[] Resrefs = DistinctResrefs(Common);
+
+    private static string[] DistinctResrefs(SkinPart[] parts)
+    {
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new System.Collections.Generic.List<string>(parts.Length);
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string r = parts[i].Resref;
+            if (!string.IsNullOrEmpty(r) && seen.Add(r)) list.Add(r);
+        }
+        return list.ToArray();
+    }
+
     /// <summary>A skin of the common parts, indices <see cref="Frame"/>..<see cref="Down"/>, then
     /// <paramref name="extra"/> from <see cref="Count"/>.</summary>
     public static Skin NewSkin(params SkinPart[] extra)

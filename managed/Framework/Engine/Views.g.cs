@@ -285,6 +285,22 @@ global using unsafe ExoStringListCountFn = delegate* unmanaged<nint, int>;
 global using unsafe ExoStringListGetFn = delegate* unmanaged<nint, int, nint>;
 global using unsafe ExoStringListDtorFn = delegate* unmanaged<nint, void>;
 global using unsafe AliasGetPathFn = delegate* unmanaged<nint, nint, int, nint>;
+global using unsafe AliasAddFn = delegate* unmanaged<nint, nint, nint, void>;
+global using unsafe AliasDeleteFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe ExoBaseGetDirAndWorkshopListFn = delegate* unmanaged<nint, nint, nint, ushort, int, int, int>;
+global using unsafe ExoBaseGetResourceExtensionFn = delegate* unmanaged<nint, ushort, nint>;
+global using unsafe ResManAddResourceDirectoryFn = delegate* unmanaged<nint, nint, uint, int, nint, int>;
+global using unsafe ResManRemoveResourceDirectoryFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe ResManUpdateResourceDirectoryFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe ResManAddEncapsulatedResourceFileFn = delegate* unmanaged<nint, nint, uint, int>;
+global using unsafe ResManAddKeyTableFn = delegate* unmanaged<nint, uint, nint, uint, int, nint, int>;
+global using unsafe ResManRemoveEncapsulatedResourceFileFn = delegate* unmanaged<nint, nint, int, int>;
+global using unsafe ResManUpdateEncapsulatedResourceFileFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe ResManSetupDefaultSearchPathFn = delegate* unmanaged<nint, void>;
+global using unsafe ExoStringListAddFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe InstalledModListSetSizeFn = delegate* unmanaged<nint, int, void>;
+global using unsafe SteamUgcLoadFn = delegate* unmanaged<nint, void>;
+global using unsafe SteamResolveWorkshopFilenameFn = delegate* unmanaged<nint, nint, ushort, nint, int>;
 global using unsafe AurGetImageWrapperFn = delegate* unmanaged<nint, int*, int*, int*, int*, int*, int*, float*, int, nint>;
 global using unsafe TgaServicedFn = delegate* unmanaged<nint, int>;
 global using unsafe ImageDecodeFn = delegate* unmanaged<byte*, int, int, byte*, int, int*, int, nint>;
@@ -340,6 +356,7 @@ global using unsafe AurResGetFn = delegate* unmanaged<byte*, byte*, int*, byte, 
 global using unsafe AurResGetDataFn = delegate* unmanaged<int, byte*>;
 global using unsafe AurResFreeFn = delegate* unmanaged<nint, void>;
 global using unsafe CResCtorFn = delegate* unmanaged<nint, void>;
+global using unsafe CResDumpFn = delegate* unmanaged<nint, int, void>;
 global using unsafe FindModelFn = delegate* unmanaged<byte*, nint>;
 global using unsafe IoReadSyncFn = delegate* unmanaged<nint, byte*, nint>;
 global using unsafe AuroraGetResourceFn = delegate* unmanaged<byte*, byte*, int*, byte*>;
@@ -1132,6 +1149,10 @@ public readonly unsafe partial struct CExoAliasList(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="SymbolMap.AliasAdd"/>
+    public void AliasAdd(IntPtr alias, IntPtr path) => EngineFn.AliasAdd(Ptr, alias, path);
+    /// <inheritdoc cref="SymbolMap.AliasDelete"/>
+    public void AliasDelete(IntPtr alias) => EngineFn.AliasDelete(Ptr, alias);
     /// <inheritdoc cref="SymbolMap.AliasGetPath"/>
     public IntPtr AliasGetPath(IntPtr name, int len) => EngineFn.AliasGetPath(Ptr, name, len);
     /// <inheritdoc cref="SymbolMap.AliasResolveFileName"/>
@@ -1149,6 +1170,10 @@ public readonly unsafe partial struct CExoBase(IntPtr ptr)
     public ref CExoAliasList AliasList => ref *(CExoAliasList*)(Ptr + EngineLayout.ExoBaseAliasList);
     /// <inheritdoc cref="EngineLayout.ExoBaseConfig"/>
     public ref CExoConfig Config => ref *(CExoConfig*)(Ptr + EngineLayout.ExoBaseConfig);
+    /// <inheritdoc cref="SymbolMap.ExoBaseGetDirAndWorkshopList"/>
+    public int ExoBaseGetDirAndWorkshopList(IntPtr outList, IntPtr dirAlias, ushort resType, int getDirs, int sort) => EngineFn.ExoBaseGetDirAndWorkshopList(Ptr, outList, dirAlias, resType, getDirs, sort);
+    /// <inheritdoc cref="SymbolMap.ExoBaseGetResourceExtension"/>
+    public IntPtr ExoBaseGetResourceExtension(ushort resType) => EngineFn.ExoBaseGetResourceExtension(Ptr, resType);
     /// <inheritdoc cref="EngineLayout.ExoBaseUserDir"/>
     public ref IntPtr UserDir => ref *(IntPtr*)(Ptr + EngineLayout.ExoBaseUserDir);
 }
@@ -2852,6 +2877,31 @@ public readonly unsafe partial struct CResTGA(IntPtr ptr)
     public ref int Size => ref *(int*)(Ptr + EngineLayout.TgaSize);
     /// <inheritdoc cref="EngineLayout.TgaSrcSize"/>
     public ref int SrcSize => ref *(int*)(Ptr + EngineLayout.TgaSrcSize);
+}
+
+/// <summary>Typed view of an engine <c>CSteamInstalledMod*</c>.</summary>
+public readonly unsafe partial struct CSteamInstalledMod(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.InstalledModDesc"/>
+    public ref IntPtr Desc => ref *(IntPtr*)(Ptr + EngineLayout.InstalledModDesc);
+    /// <inheritdoc cref="EngineLayout.InstalledModId"/>
+    public ref ulong Id => ref *(ulong*)(Ptr + EngineLayout.InstalledModId);
+    /// <inheritdoc cref="EngineLayout.InstalledModPath"/>
+    public ref IntPtr Path => ref *(IntPtr*)(Ptr + EngineLayout.InstalledModPath);
+    /// <inheritdoc cref="EngineLayout.InstalledModSize"/>
+    public ref ulong Size => ref *(ulong*)(Ptr + EngineLayout.InstalledModSize);
+    /// <inheritdoc cref="EngineLayout.InstalledModState"/>
+    public ref uint State => ref *(uint*)(Ptr + EngineLayout.InstalledModState);
+    /// <inheritdoc cref="EngineLayout.InstalledModTimeUpdated"/>
+    public ref uint TimeUpdated => ref *(uint*)(Ptr + EngineLayout.InstalledModTimeUpdated);
+    /// <inheritdoc cref="EngineLayout.InstalledModTitle"/>
+    public ref IntPtr Title => ref *(IntPtr*)(Ptr + EngineLayout.InstalledModTitle);
+    /// <inheritdoc cref="EngineLayout.InstalledModStride"/>
+    public CSteamInstalledMod this[int i] => new(Ptr + i * EngineLayout.InstalledModStride);
 }
 
 /// <summary>Typed view of an engine <c>CTlkTable*</c>.</summary>
@@ -5437,6 +5487,70 @@ public static unsafe class EngineFn
     private static bool _AliasGetPathDone;
     /// <inheritdoc cref="SymbolMap.AliasGetPath"/>
     public static AliasGetPathFn AliasGetPath => (AliasGetPathFn)(_AliasGetPathDone ? _AliasGetPath : Resolve(ref _AliasGetPath, ref _AliasGetPathDone, SymbolMap.AliasGetPath));
+    private static IntPtr _AliasAdd;
+    private static bool _AliasAddDone;
+    /// <inheritdoc cref="SymbolMap.AliasAdd"/>
+    public static AliasAddFn AliasAdd => (AliasAddFn)(_AliasAddDone ? _AliasAdd : Resolve(ref _AliasAdd, ref _AliasAddDone, SymbolMap.AliasAdd));
+    private static IntPtr _AliasDelete;
+    private static bool _AliasDeleteDone;
+    /// <inheritdoc cref="SymbolMap.AliasDelete"/>
+    public static AliasDeleteFn AliasDelete => (AliasDeleteFn)(_AliasDeleteDone ? _AliasDelete : Resolve(ref _AliasDelete, ref _AliasDeleteDone, SymbolMap.AliasDelete));
+    private static IntPtr _ExoBaseGetDirAndWorkshopList;
+    private static bool _ExoBaseGetDirAndWorkshopListDone;
+    /// <inheritdoc cref="SymbolMap.ExoBaseGetDirAndWorkshopList"/>
+    public static ExoBaseGetDirAndWorkshopListFn ExoBaseGetDirAndWorkshopList => (ExoBaseGetDirAndWorkshopListFn)(_ExoBaseGetDirAndWorkshopListDone ? _ExoBaseGetDirAndWorkshopList : Resolve(ref _ExoBaseGetDirAndWorkshopList, ref _ExoBaseGetDirAndWorkshopListDone, SymbolMap.ExoBaseGetDirAndWorkshopList));
+    private static IntPtr _ExoBaseGetResourceExtension;
+    private static bool _ExoBaseGetResourceExtensionDone;
+    /// <inheritdoc cref="SymbolMap.ExoBaseGetResourceExtension"/>
+    public static ExoBaseGetResourceExtensionFn ExoBaseGetResourceExtension => (ExoBaseGetResourceExtensionFn)(_ExoBaseGetResourceExtensionDone ? _ExoBaseGetResourceExtension : Resolve(ref _ExoBaseGetResourceExtension, ref _ExoBaseGetResourceExtensionDone, SymbolMap.ExoBaseGetResourceExtension));
+    private static IntPtr _ResManAddResourceDirectory;
+    private static bool _ResManAddResourceDirectoryDone;
+    /// <inheritdoc cref="SymbolMap.ResManAddResourceDirectory"/>
+    public static ResManAddResourceDirectoryFn ResManAddResourceDirectory => (ResManAddResourceDirectoryFn)(_ResManAddResourceDirectoryDone ? _ResManAddResourceDirectory : Resolve(ref _ResManAddResourceDirectory, ref _ResManAddResourceDirectoryDone, SymbolMap.ResManAddResourceDirectory));
+    private static IntPtr _ResManRemoveResourceDirectory;
+    private static bool _ResManRemoveResourceDirectoryDone;
+    /// <inheritdoc cref="SymbolMap.ResManRemoveResourceDirectory"/>
+    public static ResManRemoveResourceDirectoryFn ResManRemoveResourceDirectory => (ResManRemoveResourceDirectoryFn)(_ResManRemoveResourceDirectoryDone ? _ResManRemoveResourceDirectory : Resolve(ref _ResManRemoveResourceDirectory, ref _ResManRemoveResourceDirectoryDone, SymbolMap.ResManRemoveResourceDirectory));
+    private static IntPtr _ResManUpdateResourceDirectory;
+    private static bool _ResManUpdateResourceDirectoryDone;
+    /// <inheritdoc cref="SymbolMap.ResManUpdateResourceDirectory"/>
+    public static ResManUpdateResourceDirectoryFn ResManUpdateResourceDirectory => (ResManUpdateResourceDirectoryFn)(_ResManUpdateResourceDirectoryDone ? _ResManUpdateResourceDirectory : Resolve(ref _ResManUpdateResourceDirectory, ref _ResManUpdateResourceDirectoryDone, SymbolMap.ResManUpdateResourceDirectory));
+    private static IntPtr _ResManAddEncapsulatedResourceFile;
+    private static bool _ResManAddEncapsulatedResourceFileDone;
+    /// <inheritdoc cref="SymbolMap.ResManAddEncapsulatedResourceFile"/>
+    public static ResManAddEncapsulatedResourceFileFn ResManAddEncapsulatedResourceFile => (ResManAddEncapsulatedResourceFileFn)(_ResManAddEncapsulatedResourceFileDone ? _ResManAddEncapsulatedResourceFile : Resolve(ref _ResManAddEncapsulatedResourceFile, ref _ResManAddEncapsulatedResourceFileDone, SymbolMap.ResManAddEncapsulatedResourceFile));
+    private static IntPtr _ResManAddKeyTable;
+    private static bool _ResManAddKeyTableDone;
+    /// <inheritdoc cref="SymbolMap.ResManAddKeyTable"/>
+    public static ResManAddKeyTableFn ResManAddKeyTable => (ResManAddKeyTableFn)(_ResManAddKeyTableDone ? _ResManAddKeyTable : Resolve(ref _ResManAddKeyTable, ref _ResManAddKeyTableDone, SymbolMap.ResManAddKeyTable));
+    private static IntPtr _ResManRemoveEncapsulatedResourceFile;
+    private static bool _ResManRemoveEncapsulatedResourceFileDone;
+    /// <inheritdoc cref="SymbolMap.ResManRemoveEncapsulatedResourceFile"/>
+    public static ResManRemoveEncapsulatedResourceFileFn ResManRemoveEncapsulatedResourceFile => (ResManRemoveEncapsulatedResourceFileFn)(_ResManRemoveEncapsulatedResourceFileDone ? _ResManRemoveEncapsulatedResourceFile : Resolve(ref _ResManRemoveEncapsulatedResourceFile, ref _ResManRemoveEncapsulatedResourceFileDone, SymbolMap.ResManRemoveEncapsulatedResourceFile));
+    private static IntPtr _ResManUpdateEncapsulatedResourceFile;
+    private static bool _ResManUpdateEncapsulatedResourceFileDone;
+    /// <inheritdoc cref="SymbolMap.ResManUpdateEncapsulatedResourceFile"/>
+    public static ResManUpdateEncapsulatedResourceFileFn ResManUpdateEncapsulatedResourceFile => (ResManUpdateEncapsulatedResourceFileFn)(_ResManUpdateEncapsulatedResourceFileDone ? _ResManUpdateEncapsulatedResourceFile : Resolve(ref _ResManUpdateEncapsulatedResourceFile, ref _ResManUpdateEncapsulatedResourceFileDone, SymbolMap.ResManUpdateEncapsulatedResourceFile));
+    private static IntPtr _ResManSetupDefaultSearchPath;
+    private static bool _ResManSetupDefaultSearchPathDone;
+    /// <inheritdoc cref="SymbolMap.ResManSetupDefaultSearchPath"/>
+    public static ResManSetupDefaultSearchPathFn ResManSetupDefaultSearchPath => (ResManSetupDefaultSearchPathFn)(_ResManSetupDefaultSearchPathDone ? _ResManSetupDefaultSearchPath : Resolve(ref _ResManSetupDefaultSearchPath, ref _ResManSetupDefaultSearchPathDone, SymbolMap.ResManSetupDefaultSearchPath));
+    private static IntPtr _ExoStringListAdd;
+    private static bool _ExoStringListAddDone;
+    /// <inheritdoc cref="SymbolMap.ExoStringListAdd"/>
+    public static ExoStringListAddFn ExoStringListAdd => (ExoStringListAddFn)(_ExoStringListAddDone ? _ExoStringListAdd : Resolve(ref _ExoStringListAdd, ref _ExoStringListAddDone, SymbolMap.ExoStringListAdd));
+    private static IntPtr _InstalledModListSetSize;
+    private static bool _InstalledModListSetSizeDone;
+    /// <inheritdoc cref="SymbolMap.InstalledModListSetSize"/>
+    public static InstalledModListSetSizeFn InstalledModListSetSize => (InstalledModListSetSizeFn)(_InstalledModListSetSizeDone ? _InstalledModListSetSize : Resolve(ref _InstalledModListSetSize, ref _InstalledModListSetSizeDone, SymbolMap.InstalledModListSetSize));
+    private static IntPtr _SteamUgcLoad;
+    private static bool _SteamUgcLoadDone;
+    /// <inheritdoc cref="SymbolMap.SteamUgcLoad"/>
+    public static SteamUgcLoadFn SteamUgcLoad => (SteamUgcLoadFn)(_SteamUgcLoadDone ? _SteamUgcLoad : Resolve(ref _SteamUgcLoad, ref _SteamUgcLoadDone, SymbolMap.SteamUgcLoad));
+    private static IntPtr _SteamResolveWorkshopFilename;
+    private static bool _SteamResolveWorkshopFilenameDone;
+    /// <inheritdoc cref="SymbolMap.SteamResolveWorkshopFilename"/>
+    public static SteamResolveWorkshopFilenameFn SteamResolveWorkshopFilename => (SteamResolveWorkshopFilenameFn)(_SteamResolveWorkshopFilenameDone ? _SteamResolveWorkshopFilename : Resolve(ref _SteamResolveWorkshopFilename, ref _SteamResolveWorkshopFilenameDone, SymbolMap.SteamResolveWorkshopFilename));
     private static IntPtr _AurGetImageWrapper;
     private static bool _AurGetImageWrapperDone;
     /// <inheritdoc cref="SymbolMap.AurGetImageWrapper"/>
@@ -5675,6 +5789,10 @@ public static unsafe class EngineFn
     private static bool _CResCtorDone;
     /// <inheritdoc cref="SymbolMap.CResCtor"/>
     public static CResCtorFn CResCtor => (CResCtorFn)(_CResCtorDone ? _CResCtor : Resolve(ref _CResCtor, ref _CResCtorDone, SymbolMap.CResCtor));
+    private static IntPtr _CResDump;
+    private static bool _CResDumpDone;
+    /// <inheritdoc cref="SymbolMap.CResDump"/>
+    public static CResDumpFn CResDump => (CResDumpFn)(_CResDumpDone ? _CResDump : Resolve(ref _CResDump, ref _CResDumpDone, SymbolMap.CResDump));
     private static IntPtr _FindModel;
     private static bool _FindModelDone;
     /// <inheritdoc cref="SymbolMap.FindModel"/>
@@ -7963,6 +8081,102 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.AliasGetPath"/>; returns the slot holding the next layer, or null.</summary>
     public static AliasGetPathFn* ChainAliasGetPath(this HookService h, AliasGetPathFn handler, int priority) =>
         (AliasGetPathFn*)h.Chain(SymbolMap.AliasGetPath, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AliasAdd"/>; returns the original, or null.</summary>
+    public static AliasAddFn InstallAliasAdd(this HookService h, AliasAddFn handler) =>
+        (AliasAddFn)h.Install(SymbolMap.AliasAdd, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AliasAdd"/>; returns the slot holding the next layer, or null.</summary>
+    public static AliasAddFn* ChainAliasAdd(this HookService h, AliasAddFn handler, int priority) =>
+        (AliasAddFn*)h.Chain(SymbolMap.AliasAdd, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AliasDelete"/>; returns the original, or null.</summary>
+    public static AliasDeleteFn InstallAliasDelete(this HookService h, AliasDeleteFn handler) =>
+        (AliasDeleteFn)h.Install(SymbolMap.AliasDelete, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AliasDelete"/>; returns the slot holding the next layer, or null.</summary>
+    public static AliasDeleteFn* ChainAliasDelete(this HookService h, AliasDeleteFn handler, int priority) =>
+        (AliasDeleteFn*)h.Chain(SymbolMap.AliasDelete, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ExoBaseGetDirAndWorkshopList"/>; returns the original, or null.</summary>
+    public static ExoBaseGetDirAndWorkshopListFn InstallExoBaseGetDirAndWorkshopList(this HookService h, ExoBaseGetDirAndWorkshopListFn handler) =>
+        (ExoBaseGetDirAndWorkshopListFn)h.Install(SymbolMap.ExoBaseGetDirAndWorkshopList, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ExoBaseGetDirAndWorkshopList"/>; returns the slot holding the next layer, or null.</summary>
+    public static ExoBaseGetDirAndWorkshopListFn* ChainExoBaseGetDirAndWorkshopList(this HookService h, ExoBaseGetDirAndWorkshopListFn handler, int priority) =>
+        (ExoBaseGetDirAndWorkshopListFn*)h.Chain(SymbolMap.ExoBaseGetDirAndWorkshopList, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ExoBaseGetResourceExtension"/>; returns the original, or null.</summary>
+    public static ExoBaseGetResourceExtensionFn InstallExoBaseGetResourceExtension(this HookService h, ExoBaseGetResourceExtensionFn handler) =>
+        (ExoBaseGetResourceExtensionFn)h.Install(SymbolMap.ExoBaseGetResourceExtension, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ExoBaseGetResourceExtension"/>; returns the slot holding the next layer, or null.</summary>
+    public static ExoBaseGetResourceExtensionFn* ChainExoBaseGetResourceExtension(this HookService h, ExoBaseGetResourceExtensionFn handler, int priority) =>
+        (ExoBaseGetResourceExtensionFn*)h.Chain(SymbolMap.ExoBaseGetResourceExtension, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManAddResourceDirectory"/>; returns the original, or null.</summary>
+    public static ResManAddResourceDirectoryFn InstallResManAddResourceDirectory(this HookService h, ResManAddResourceDirectoryFn handler) =>
+        (ResManAddResourceDirectoryFn)h.Install(SymbolMap.ResManAddResourceDirectory, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManAddResourceDirectory"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManAddResourceDirectoryFn* ChainResManAddResourceDirectory(this HookService h, ResManAddResourceDirectoryFn handler, int priority) =>
+        (ResManAddResourceDirectoryFn*)h.Chain(SymbolMap.ResManAddResourceDirectory, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManRemoveResourceDirectory"/>; returns the original, or null.</summary>
+    public static ResManRemoveResourceDirectoryFn InstallResManRemoveResourceDirectory(this HookService h, ResManRemoveResourceDirectoryFn handler) =>
+        (ResManRemoveResourceDirectoryFn)h.Install(SymbolMap.ResManRemoveResourceDirectory, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManRemoveResourceDirectory"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManRemoveResourceDirectoryFn* ChainResManRemoveResourceDirectory(this HookService h, ResManRemoveResourceDirectoryFn handler, int priority) =>
+        (ResManRemoveResourceDirectoryFn*)h.Chain(SymbolMap.ResManRemoveResourceDirectory, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManUpdateResourceDirectory"/>; returns the original, or null.</summary>
+    public static ResManUpdateResourceDirectoryFn InstallResManUpdateResourceDirectory(this HookService h, ResManUpdateResourceDirectoryFn handler) =>
+        (ResManUpdateResourceDirectoryFn)h.Install(SymbolMap.ResManUpdateResourceDirectory, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManUpdateResourceDirectory"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManUpdateResourceDirectoryFn* ChainResManUpdateResourceDirectory(this HookService h, ResManUpdateResourceDirectoryFn handler, int priority) =>
+        (ResManUpdateResourceDirectoryFn*)h.Chain(SymbolMap.ResManUpdateResourceDirectory, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManAddEncapsulatedResourceFile"/>; returns the original, or null.</summary>
+    public static ResManAddEncapsulatedResourceFileFn InstallResManAddEncapsulatedResourceFile(this HookService h, ResManAddEncapsulatedResourceFileFn handler) =>
+        (ResManAddEncapsulatedResourceFileFn)h.Install(SymbolMap.ResManAddEncapsulatedResourceFile, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManAddEncapsulatedResourceFile"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManAddEncapsulatedResourceFileFn* ChainResManAddEncapsulatedResourceFile(this HookService h, ResManAddEncapsulatedResourceFileFn handler, int priority) =>
+        (ResManAddEncapsulatedResourceFileFn*)h.Chain(SymbolMap.ResManAddEncapsulatedResourceFile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManAddKeyTable"/>; returns the original, or null.</summary>
+    public static ResManAddKeyTableFn InstallResManAddKeyTable(this HookService h, ResManAddKeyTableFn handler) =>
+        (ResManAddKeyTableFn)h.Install(SymbolMap.ResManAddKeyTable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManAddKeyTable"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManAddKeyTableFn* ChainResManAddKeyTable(this HookService h, ResManAddKeyTableFn handler, int priority) =>
+        (ResManAddKeyTableFn*)h.Chain(SymbolMap.ResManAddKeyTable, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManRemoveEncapsulatedResourceFile"/>; returns the original, or null.</summary>
+    public static ResManRemoveEncapsulatedResourceFileFn InstallResManRemoveEncapsulatedResourceFile(this HookService h, ResManRemoveEncapsulatedResourceFileFn handler) =>
+        (ResManRemoveEncapsulatedResourceFileFn)h.Install(SymbolMap.ResManRemoveEncapsulatedResourceFile, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManRemoveEncapsulatedResourceFile"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManRemoveEncapsulatedResourceFileFn* ChainResManRemoveEncapsulatedResourceFile(this HookService h, ResManRemoveEncapsulatedResourceFileFn handler, int priority) =>
+        (ResManRemoveEncapsulatedResourceFileFn*)h.Chain(SymbolMap.ResManRemoveEncapsulatedResourceFile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManUpdateEncapsulatedResourceFile"/>; returns the original, or null.</summary>
+    public static ResManUpdateEncapsulatedResourceFileFn InstallResManUpdateEncapsulatedResourceFile(this HookService h, ResManUpdateEncapsulatedResourceFileFn handler) =>
+        (ResManUpdateEncapsulatedResourceFileFn)h.Install(SymbolMap.ResManUpdateEncapsulatedResourceFile, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManUpdateEncapsulatedResourceFile"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManUpdateEncapsulatedResourceFileFn* ChainResManUpdateEncapsulatedResourceFile(this HookService h, ResManUpdateEncapsulatedResourceFileFn handler, int priority) =>
+        (ResManUpdateEncapsulatedResourceFileFn*)h.Chain(SymbolMap.ResManUpdateEncapsulatedResourceFile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManSetupDefaultSearchPath"/>; returns the original, or null.</summary>
+    public static ResManSetupDefaultSearchPathFn InstallResManSetupDefaultSearchPath(this HookService h, ResManSetupDefaultSearchPathFn handler) =>
+        (ResManSetupDefaultSearchPathFn)h.Install(SymbolMap.ResManSetupDefaultSearchPath, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManSetupDefaultSearchPath"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManSetupDefaultSearchPathFn* ChainResManSetupDefaultSearchPath(this HookService h, ResManSetupDefaultSearchPathFn handler, int priority) =>
+        (ResManSetupDefaultSearchPathFn*)h.Chain(SymbolMap.ResManSetupDefaultSearchPath, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ExoStringListAdd"/>; returns the original, or null.</summary>
+    public static ExoStringListAddFn InstallExoStringListAdd(this HookService h, ExoStringListAddFn handler) =>
+        (ExoStringListAddFn)h.Install(SymbolMap.ExoStringListAdd, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ExoStringListAdd"/>; returns the slot holding the next layer, or null.</summary>
+    public static ExoStringListAddFn* ChainExoStringListAdd(this HookService h, ExoStringListAddFn handler, int priority) =>
+        (ExoStringListAddFn*)h.Chain(SymbolMap.ExoStringListAdd, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.InstalledModListSetSize"/>; returns the original, or null.</summary>
+    public static InstalledModListSetSizeFn InstallInstalledModListSetSize(this HookService h, InstalledModListSetSizeFn handler) =>
+        (InstalledModListSetSizeFn)h.Install(SymbolMap.InstalledModListSetSize, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.InstalledModListSetSize"/>; returns the slot holding the next layer, or null.</summary>
+    public static InstalledModListSetSizeFn* ChainInstalledModListSetSize(this HookService h, InstalledModListSetSizeFn handler, int priority) =>
+        (InstalledModListSetSizeFn*)h.Chain(SymbolMap.InstalledModListSetSize, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SteamUgcLoad"/>; returns the original, or null.</summary>
+    public static SteamUgcLoadFn InstallSteamUgcLoad(this HookService h, SteamUgcLoadFn handler) =>
+        (SteamUgcLoadFn)h.Install(SymbolMap.SteamUgcLoad, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SteamUgcLoad"/>; returns the slot holding the next layer, or null.</summary>
+    public static SteamUgcLoadFn* ChainSteamUgcLoad(this HookService h, SteamUgcLoadFn handler, int priority) =>
+        (SteamUgcLoadFn*)h.Chain(SymbolMap.SteamUgcLoad, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SteamResolveWorkshopFilename"/>; returns the original, or null.</summary>
+    public static SteamResolveWorkshopFilenameFn InstallSteamResolveWorkshopFilename(this HookService h, SteamResolveWorkshopFilenameFn handler) =>
+        (SteamResolveWorkshopFilenameFn)h.Install(SymbolMap.SteamResolveWorkshopFilename, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SteamResolveWorkshopFilename"/>; returns the slot holding the next layer, or null.</summary>
+    public static SteamResolveWorkshopFilenameFn* ChainSteamResolveWorkshopFilename(this HookService h, SteamResolveWorkshopFilenameFn handler, int priority) =>
+        (SteamResolveWorkshopFilenameFn*)h.Chain(SymbolMap.SteamResolveWorkshopFilename, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AurGetImageWrapper"/>; returns the original, or null.</summary>
     public static AurGetImageWrapperFn InstallAurGetImageWrapper(this HookService h, AurGetImageWrapperFn handler) =>
         (AurGetImageWrapperFn)h.Install(SymbolMap.AurGetImageWrapper, (IntPtr)handler);
@@ -8293,6 +8507,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.CResCtor"/>; returns the slot holding the next layer, or null.</summary>
     public static CResCtorFn* ChainCResCtor(this HookService h, CResCtorFn handler, int priority) =>
         (CResCtorFn*)h.Chain(SymbolMap.CResCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.CResDump"/>; returns the original, or null.</summary>
+    public static CResDumpFn InstallCResDump(this HookService h, CResDumpFn handler) =>
+        (CResDumpFn)h.Install(SymbolMap.CResDump, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.CResDump"/>; returns the slot holding the next layer, or null.</summary>
+    public static CResDumpFn* ChainCResDump(this HookService h, CResDumpFn handler, int priority) =>
+        (CResDumpFn*)h.Chain(SymbolMap.CResDump, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.FindModel"/>; returns the original, or null.</summary>
     public static FindModelFn InstallFindModel(this HookService h, FindModelFn handler) =>
         (FindModelFn)h.Install(SymbolMap.FindModel, (IntPtr)handler);

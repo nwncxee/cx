@@ -18,7 +18,7 @@ internal static unsafe class MtrFeed
 {
     /// <summary>The <c>.mtr</c> restype, measured: scanning <c>nwn_base.key</c> for a resource whose bytes are
     /// <c>.mtr</c> text lands on 2072 and nothing else; 2069 is the neighbouring <c>.shd</c>.</summary>
-    private const ushort MtrResType = 2072;   // not-an-offset: a resource type id
+    internal const ushort MtrResType = 2072;   // not-an-offset: a resource type id
     /// <summary>Materials resolved per pump: the game thread is doing a model read anyway, and a
     /// <c>.mtr</c> is a few hundred bytes.</summary>
     private const int Budget = 32;
@@ -33,6 +33,13 @@ internal static unsafe class MtrFeed
     /// <summary>Name -> the text of a content shader a read material names (<c>customShaderVS</c>/<c>customShaderFS</c>),
     /// null when there is no such file: what <see cref="ContentPrograms.Register"/> tells a stock-shaped pair by.</summary>
     private static readonly Dictionary<string, string?> _shd = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class MatShaderState
+    {
+        /// <summary>Material name -> normalized (VS, FS) shader pair names recorded when the material was parsed.</summary>
+        public readonly Dictionary<string, (string Vs, string Fs)> ByMat = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static readonly MatShaderState _matShaders = new();
     private static readonly Queue<string> _want = new();
     private static readonly HashSet<string> _queued = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Names <see cref="Cached"/> answered "not read yet": something was built without the material, so its
@@ -175,6 +182,7 @@ internal static unsafe class MtrFeed
     private static void LateTangents(ModelDef model)
     {
         int late = 0;
+        bool danglyGrew = false;
         foreach (NodeDef n in model.Nodes)
         {
             MeshDef? m = n.Mesh;
@@ -184,11 +192,15 @@ internal static unsafe class MtrFeed
             int hint;
             lock (Gate) if (!_hint.TryGetValue(name, out hint)) continue;
             if (hint is not (2 or 3)) continue;
+            int prevVerts = m.Positions.Length;
             // A handedness split DUPLICATES vertices, and the skin, dangly and animmesh per-vertex arrays
             // follow it inside Tangents -- the same extra-vertex path the parse takes.
             MdlPost.Tangents(m, n);
+            if (n.Kind == NodeKind.Dangly && n.Dangly != null && n.Rig != null && m.Positions.Length != prevVerts)
+                danglyGrew = true;
             if (m.Tangents.Length != 0) late++;
         }
+        if (danglyGrew) Physics.DanglyRig.BuildAll(model);
         if (late > 0)
             _log?.Info($"MtrFeed: '{model.Name}' -- {late} mesh(es) got their tangent frame from a late .mtr read");
     }
@@ -216,10 +228,13 @@ internal static unsafe class MtrFeed
         }
         if (unreadable && keepUnreadable) return false;
         int hint = 0;
+        string matVs = "", matFs = "";
         if (data != null)
         {
             MtrDef m = MtrDef.Parse(data, name);
             hint = m.RenderHint;
+            matVs = m.ShaderVs;
+            matFs = m.ShaderFs;
             _loaded++;
             if (m.ShaderVs.Length > 0 && m.ShaderFs.Length > 0)
             {
@@ -235,6 +250,8 @@ internal static unsafe class MtrFeed
         {
             _hint[name] = hint;
             _bytes[name] = data;
+            if (matVs.Length > 0 || matFs.Length > 0) _matShaders.ByMat[name] = (matVs, matFs);
+            else _matShaders.ByMat.Remove(name);
             late = _early.Remove(name) && data != null && !keepUnreadable;
         }
         // A recipe interned before this read took its coverage mode and its declared-water term from a
@@ -258,7 +275,7 @@ internal static unsafe class MtrFeed
         try
         {
             byte[]? b = TexRegistry.ReadResourceBytes(name, ShaderResource.ResTypeShd, out _);
-            if (b is { Length: > 0 }) text = System.Text.Encoding.UTF8.GetString(b);
+            if (b is { Length: > 0 }) text = System.Text.Encoding.UTF8.GetString(b).TrimStart('\uFEFF');
         }
         catch (Exception e)
         {
@@ -272,6 +289,40 @@ internal static unsafe class MtrFeed
     internal static string? ShaderText(string name)
     {
         lock (Gate) return _shd.TryGetValue(name, out string? t) ? t : null;
+    }
+
+    /// <summary>Drop cached shader text for <paramref name="name"/> (and any <c>cx_</c> native pair, or all when null/empty).</summary>
+    internal static void InvalidateShader(string? name)
+    {
+        lock (Gate)
+        {
+            if (string.IsNullOrEmpty(name)) { _shd.Clear(); return; }
+            _shd.Remove(name);
+            if (name.StartsWith(StageResources.Prefix, StringComparison.OrdinalIgnoreCase))
+                _shd.Remove(name.Substring(StageResources.Prefix.Length));
+            else
+                _shd.Remove(StageResources.Prefix + name);
+        }
+    }
+
+    /// <summary>Collect every known material name currently cached by the feed into <paramref name="dst"/>.</summary>
+    internal static void CollectKnownNames(HashSet<string> dst)
+    {
+        lock (Gate)
+        {
+            foreach (string k in _bytes.Keys)
+                if (!string.IsNullOrEmpty(k)) dst.Add(k);
+        }
+    }
+
+    /// <summary>Collect every cached material that declares custom shaders (so included <c>.shd</c> edits refresh them too).</summary>
+    internal static void CollectMaterialsWithCustomShaders(HashSet<string> outMtrs)
+    {
+        lock (Gate)
+        {
+            foreach (string key in _matShaders.ByMat.Keys)
+                outMtrs.Add(key);
+        }
     }
 
     /// <summary>The world edge: a new area's materials may come from other containers.</summary>
@@ -297,6 +348,7 @@ internal static unsafe class MtrFeed
             _hint.Clear();
             _bytes.Clear();
             _shd.Clear();
+            _matShaders.ByMat.Clear();
             _want.Clear();
             _queued.Clear();
             _early.Clear();

@@ -55,8 +55,6 @@ public sealed unsafe partial class AlloyRenderer
                                        float far, bool lightingOn, bool perspective, int groups, ExtenderLog log)
     {
         int w = viewport[2], h = viewport[3];
-        // inside the frame's record bracket, which is why the module-unload edge only sets the flag
-        if (Programs.State.SpliceStale) Programs.DropSpliced();
         if (!VkEnsure(vk, w, h, log)) return false;
         VkPrewarm(vk, log);
         VkColourState s = _vkc;

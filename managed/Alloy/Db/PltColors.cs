@@ -100,6 +100,26 @@ internal static unsafe class PltColors
         if (SceneDb.Objects.Valid(obj)) SceneDb.Objects.Mark(obj.Index, Dirty.Material);
     }
 
+    /// <inheritdoc cref="SetPartRows(int, ReadOnlySpan{int})"/>
+    internal static void SetPartRows(int part, ReadOnlySpan<ushort> rows)
+    {
+        if ((uint)part >= (uint)SceneDb.MaxParts) return;
+        int n = Math.Min(rows.Length, Layers), at = part * Layers;
+        bool changed = !SceneDb.PartPltOwn[part];
+        for (int l = 0; l < Layers; l++)
+        {
+            ushort v = l < n ? (ushort)Clamp(rows[l]) : (ushort)0;
+            if (SceneDb.PartPltRow[at + l] == v) continue;
+            SceneDb.PartPltRow[at + l] = v;
+            changed = true;
+        }
+        SceneDb.PartPltOwn[part] = true;
+        if (!changed) return;
+        _colorWrites++;
+        DbId obj = SceneDb.PartObj[part];
+        if (SceneDb.Objects.Valid(obj)) SceneDb.Objects.Mark(obj.Index, Dirty.Material);
+    }
+
     /// <summary>Part <paramref name="part"/> goes back to its object's rows (<c>Gob::RestoreTexture</c>).</summary>
     internal static void ClearPart(int part)
     {

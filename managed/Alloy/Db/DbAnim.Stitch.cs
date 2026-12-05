@@ -73,6 +73,9 @@ public static unsafe partial class DbAnim
         for (int k = 0; k < n; k++) StitchDrop(first + k);
     }
 
+    /// <summary>Release one part's stitched skin/dynamic recipe before its part record is re-tenanted.</summary>
+    internal static void StitchDropPart(int part) => StitchDrop(part);
+
     private static void StitchDrop(int part)
     {
         if ((uint)part >= (uint)SceneDb.MaxParts) return;

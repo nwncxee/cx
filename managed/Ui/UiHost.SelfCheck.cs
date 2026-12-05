@@ -274,6 +274,46 @@ public static partial class UiHost
                 RequestKeyboard(upper, false);
                 check.Expect(!DispatchText(IntPtr.Zero), "no owner -> text is dropped");
 
+                // When multiple windows hold WantsKeyboard, DispatchKey/DispatchText pick topmost first and BringToFront switches owner order.
+                int loText = 0, upText = 0;
+                lo.OnKey = (k, m) => { keys.Add(k + 200); return true; };
+                lo.OnText = _ => loText++;
+                upper.OnText = _ => upText++;
+                lo.WantsKeyboard = true;
+                upper.WantsKeyboard = true;
+                keys.Clear();
+                check.Expect(DispatchKey(11, 0) && keys.Count == 1 && keys[0] == 11 && upText == 0,
+                    "topmost window wins DispatchKey when multiple windows set WantsKeyboard");
+                check.Expect(DispatchText(IntPtr.Zero) && upText == 1 && loText == 0,
+                    "topmost window wins DispatchText when multiple windows set WantsKeyboard");
+                BringToFront(lo);
+                keys.Clear();
+                lo.OnKey = (k, m) => { keys.Add(k + 100); return true; };
+                check.Expect(DispatchKey(11, 0) && keys.Count == 1 && keys[0] == 111,
+                    "BringToFront raises window for DispatchKey ahead of lower keyboard owners");
+                check.Expect(DispatchText(IntPtr.Zero) && loText == 1 && upText == 1,
+                    "BringToFront raises window for DispatchText ahead of lower keyboard owners");
+
+                // Cross-band precedence and WantsKeyboard stop rule when OnText is null.
+                upper.Layer = UiLayer.AboveNui;
+                lo.Layer = UiLayer.BelowNui;
+                BringToFront(lo);
+                upper.OnText = null;
+                lo.OnText = _ => loText++;
+                keys.Clear();
+                upper.OnKey = (k, m) => { keys.Add(k + 300); return true; };
+                check.Expect(DispatchKey(12, 0) && keys.Count == 1 && keys[0] == 312,
+                    "AboveNui WantsKeyboard beats BelowNui even after BringToFront(lo)");
+                check.Expect(DispatchText(IntPtr.Zero) && loText == 1,
+                    "DispatchText stops at topmost WantsKeyboard owner even when OnText is null");
+
+                upper.Layer = UiLayer.BelowNui;
+                lo.WantsKeyboard = false;
+                upper.WantsKeyboard = false;
+                lo.OnText = null;
+                lo.OnKey = (k, m) => { keys.Add(k); return k == 9; };
+                BringToFront(upper);
+
                 // Keyboard gate: RequestKeyboard drives the framework gate callback on each call.
                 int gateCalls = 0; bool gateLast = false;
                 KeyboardGate = on => { gateCalls++; gateLast = on; };

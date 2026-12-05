@@ -71,36 +71,48 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkWxMotionEnsure(VkBackend vk, VkWxState s, ExtenderLog log)
     {
         if (s.MotionTried) return s.Motion != null;
-        s.MotionTried = true;
-        s.MotionSide = new CommandList("vulkan weather velocity", 1 << 12, log);
-        (string vs, _) = Weather.VkTexts(false, log);
-        vs = ShaderStages.AfterVersion(vs, "#define CX_MOTION 1\n");
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(Weather.MotionFs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, "weather velocity", true, log);
-        if (p != null)
+        if (!VkWxEnsure(vk, s, 0, log))
         {
-            VkWxState w = s;
-            LooseBlock.Resolve(p.Names, () =>
-            {
-                w.ML = Weather.VkLocs();
-                w.MVp = LooseBlock.Loc("uVp"); w.MPrevVp = LooseBlock.Loc("uPrevVP");
-                w.MJitter = LooseBlock.Loc("uJitter"); w.MSize = LooseBlock.Loc("uSize");
-            });
-            var d = new PipelineDesc
-            {
-                Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip, Raster = new RasterState(CullMode.None),
-                Depth = VkWxDepth, Label = "vk weather velocity",
-            };
-            d.Targets.ColorCount = 1;
-            d.Targets.Colors[0] = Format.Rg16F;
-            d.Targets.Depth = Format.D32F;
-            d.Targets.Samples = 1;
-            s.MotionPipe = vk.CreatePipeline(in d);
-            if (s.MotionPipe.IsNull) p = null;
+            s.MotionTried = true;
+            s.Motion = null;
+            return false;
         }
+        s.MotionTried = true;
+        s.MotionSide ??= new CommandList("vulkan weather velocity", 1 << 12, log);
+        string vs = s.RainEmbedded
+            ? Weather.VkTexts(false, log, embeddedOnly: true).Vs
+            : Weather.VkTexts(false, log).Vs;
+        VkProg? p = BuildWxMotionProg(vk, s, vs, log);
         s.Motion = p;
         if (p == null)
             log.Always("AlloyRenderer: the Vulkan precipitation velocity was REFUSED (logged above) -- rain keeps the ground's vectors this session");
         return p != null;
+    }
+
+    private static VkProg? BuildWxMotionProg(VkBackend vk, VkWxState s, string vs, ExtenderLog log)
+    {
+        string srcVs = ShaderStages.AfterVersion(vs, "#define CX_MOTION 1\n");
+        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(srcVs), ShaderResource.Tokens(Weather.MotionFs), VkPrograms.Units);
+        VkProg? p = VkBuild(vk, t, "weather velocity", true, log);
+        if (p == null) return null;
+        VkWxState w = s;
+        LooseBlock.Resolve(p.Names, () =>
+        {
+            w.ML = Weather.VkLocs();
+            w.MVp = LooseBlock.Loc("uVp"); w.MPrevVp = LooseBlock.Loc("uPrevVP");
+            w.MJitter = LooseBlock.Loc("uJitter"); w.MSize = LooseBlock.Loc("uSize");
+        });
+        var d = new PipelineDesc
+        {
+            Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip, Raster = new RasterState(CullMode.None),
+            Depth = VkWxDepth, Label = "vk weather velocity",
+        };
+        d.Targets.ColorCount = 1;
+        d.Targets.Colors[0] = Format.Rg16F;
+        d.Targets.Depth = Format.D32F;
+        d.Targets.Samples = 1;
+        s.MotionPipe = vk.CreatePipeline(in d);
+        if (s.MotionPipe.IsNull) { VkProgFree(vk, p); return null; }
+        return p;
     }
 }

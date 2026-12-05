@@ -96,8 +96,33 @@ internal static unsafe partial class PostStack
     /// is dropped and rebuilt from the new module's.</summary>
     private static void DropSplicedVk()
     {
-        _vk.Stages[Array.IndexOf(_stages, _fbpost)] = new StageVk();
+        int fb = Array.IndexOf(_stages, _fbpost);
+        if (_vk.Dev is VkBackend vk)
+        {
+            if (fb >= 0) _vk.Stages[fb].P?.Destroy(vk);
+            _vk.SharpVib.P?.Destroy(vk);
+        }
+        if (fb >= 0) _vk.Stages[fb] = new StageVk();
         _vk.SharpVib = new StageVk();
+        FbPostStage.DropProgram();
+    }
+
+    /// <summary>Destroy all compiled Vulkan stack programs on <paramref name="vk"/> so a live shader edit rebuilds cleanly.</summary>
+    internal static void DropAllProgramsVk(VkBackend vk)
+    {
+        for (int i = 0; i < _stages.Length; i++) _stages[i].Failed = false;
+        if (_vk.Dev != vk) return;
+        for (int i = 0; i < _vk.Stages.Length; i++)
+        {
+            _vk.Stages[i].P?.Destroy(vk);
+            _vk.Stages[i] = new StageVk();
+        }
+        _vk.SharpVib.P?.Destroy(vk);
+        _vk.SharpVib = new StageVk();
+        _vk.SkyFog?.Destroy(vk); _vk.SkyFog = null; _vk.SkyFogTried = false; _vk.SkyFogSaid = false;
+        _vk.Cover?.Destroy(vk); _vk.Cover = null; _vk.CoverTried = false; _vk.CoverSaid = false;
+        _vk.Motion?.Destroy(vk); _vk.Motion = null; _vk.MotionTried = false;
+        _vk.Taa?.Destroy(vk); _vk.Taa = null; _vk.TaaTried = false;
         FbPostStage.DropProgram();
     }
 
@@ -122,7 +147,12 @@ internal static unsafe partial class PostStack
         if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
         StackVkState s = _vk;
         PostChainVk.BeginFrame();
-        if (FbPostStage.Stale(Mask(), Quality())) s.Stages[Array.IndexOf(_stages, _fbpost)] = new StageVk();
+        if (FbPostStage.Stale(Mask(), Quality()))
+        {
+            int fb = Array.IndexOf(_stages, _fbpost);
+            s.Stages[fb].P?.Destroy(vk);
+            s.Stages[fb] = new StageVk();
+        }
         if (!PostChainVk.Ensure(vk, log)) return false;
         int dw = display[2], dh = display[3];
         int* full = stackalloc int[4] { 0, 0, dw, dh };
@@ -265,7 +295,8 @@ internal static unsafe partial class PostStack
     private static void Build(VkBackend vk, Stage st, StageVk v, ExtenderLog log)
     {
         v.Tried = true;
-        string raw = ShaderStages.Source(st.Resref);
+        string embedded = ShaderStages.Source(st.Resref);
+        string raw = embedded;
         if (st == _fbpost)
         {
             // the chain spliced as GL's build splices it; an untouched text is no chain to host
@@ -275,15 +306,30 @@ internal static unsafe partial class PostStack
             if (spliced == raw) return;
             raw = spliced;
         }
-        ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), st.Resref, raw,
-                        log, $"PostStack {st.Name}", out string vs, out string fs);
+        bool stock = ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), st.Resref, raw,
+                                      log, $"PostStack {st.Name}", out string vs, out string fs);
         if (!(ShaderContract.DisplaySafe(fs) && RendererContract.SlotSafe(fs, "uSrc")))
         {
             log.Info($"PostStack: the {st.Name} override is refused on Vulkan too -- it converts colour space or dropped uSrc");
-            vs = PostChain.FullscreenVs;
-            fs = PostStageHead + st.Fs + PostStageMain;
+            AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
+            if (!stock && ShaderContract.DisplaySafe(raw) && RendererContract.SlotSafe(raw, "uSrc"))
+            {
+                vs = ShaderStages.Source(PostChain.ShdPostVs);
+                fs = raw;
+                stock = true;
+            }
+            else if (st == _fbpost)
+            {
+                return;
+            }
+            else
+            {
+                vs = ShaderStages.Source(PostChain.ShdPostVs);
+                fs = embedded;
+                stock = true;
+            }
         }
-        v.P = PostChainVk.Program(vk, vs, fs, $"stack {st.Name}", p =>
+        GuiVkProg? BuildWith(string bvs, string bfs) => PostChainVk.Program(vk, bvs, bfs, $"stack {st.Name}", p =>
         {
             v.Dither = p.Loc("uDither");
             v.Param = st.Param == null ? -1 : p.Loc(st.Param);
@@ -292,6 +338,13 @@ internal static unsafe partial class PostStack
             if (st.Name == "taa") v.Wx = TaaStage.LocateWxVk(p);
             v.Rt = p.Loc("uRt");
         }, log, st == _fbpost ? FbPostStage.NativeId : -1);
+        v.P = BuildWith(vs, fs);
+        if (v.P == null && !stock)
+        {
+            AlloyRenderer.NotePassShaderFallback($"post {st.Name}");
+            log.Always($"PostStack: the {st.Name} override did not build on Vulkan (logged above) -- building the embedded stage");
+            v.P = BuildWith(ShaderStages.Source(PostChain.ShdPostVs), raw);
+        }
         if (v.P == null && st == _fbpost && FbPostStage.HostsNative)
         {
             FbPostStage.RefuseNative("its Vulkan post program did not build (logged above)", log);

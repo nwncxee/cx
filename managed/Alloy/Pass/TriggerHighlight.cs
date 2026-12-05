@@ -78,6 +78,16 @@ internal static unsafe class TriggerHighlight
 
     private static TrigVkState _vk = new();
 
+    /// <summary>Drop the compiled trigger highlight program on <paramref name="vk"/> so a live shader edit rebuilds cleanly.</summary>
+    internal static void DropPrograms(VkBackend vk)
+    {
+        TrigVkState s = _vk;
+        if (s.Dev != vk) return;
+        s.Prog?.Destroy(vk); s.Prog = null;
+        s.Tried = false;
+        s.Live = false;
+    }
+
     /// <summary>The pass on Vulkan, over the screen after the post stack: the frame's jittered depth read back at the
     /// unjittered pixel and placed through the unjittered <paramref name="vpClean"/>, so a decal edge stays put.</summary>
     internal static void DrawVk(VkBackend vk, CommandList cl, ImageId screen, ImageId depth, in Matrix4x4 vpClean, int* display,
@@ -91,9 +101,11 @@ internal static unsafe class TriggerHighlight
             s.Tried = true;
             s.Prog = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get("cx_hilitetrig_f.glsl"), "trigger highlight",
                                          q => { s.Count = q.Loc("uTrigCount"); s.InvVp = q.Loc("uInvVP"); s.Unjitter = q.Loc("uUnjitter"); }, log);
-            s.Buf = vk.CreateBuffer(new BufferDesc(Vec4s * sizeof(Vector4), BufferUse.Storage, MemoryKind.Upload, "vk trigger outlines"));
+            if (s.Buf.IsNull)
+                s.Buf = vk.CreateBuffer(new BufferDesc(Vec4s * sizeof(Vector4), BufferUse.Storage, MemoryKind.Upload, "vk trigger outlines"));
             if (s.Prog == null || s.Buf.IsNull)
             {
+                s.Prog?.Destroy(vk);
                 s.Prog = null;
                 log.Always("TriggerHighlight: the Vulkan program or outline buffer was REFUSED (logged above) -- area transitions "
                          + "will not highlight on hover this session");

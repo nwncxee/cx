@@ -97,6 +97,23 @@ internal static unsafe partial class PostChainVk
 
     private static PostVkState _s = new();
 
+    /// <summary>Drop every compiled Vulkan post-chain program so the next resolve rebuilds from updated `.shd` sources.</summary>
+    internal static void DropPrograms(VkBackend vk)
+    {
+        if (_s.Dev != vk) return;
+        _s.Down?.Destroy(vk); _s.Down = null;
+        _s.Up?.Destroy(vk); _s.Up = null;
+        _s.Resolve?.Destroy(vk); _s.Resolve = null;
+        vk.Destroy(_s.BloomCs);
+        _s.BloomCs = default;
+        _s.Tried = false;
+        _s.Failed = false;
+        _s.CsTried = false;
+        _s.BloomStock = false;
+        _s.Said = false;
+        _s.ComputeSaid = false;
+    }
+
     /// <summary>The chain's depth ceiling, as GL's.</summary>
     private const int MaxLevels = 6;
 
@@ -322,6 +339,7 @@ internal static unsafe partial class PostChainVk
         {
             log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override names no {BloomGroupDefine} -- a group "
                      + "size of its own covers part of each level and leaves the rest unwritten, so the embedded stage builds");
+            AlloyRenderer.NotePassShaderFallback("bloom compute");
             over = embedded;
         }
         if (s.BloomFmt == PackedColour.Packed && !over.Contains(BloomPackedDefine, StringComparison.Ordinal))
@@ -329,11 +347,13 @@ internal static unsafe partial class PostChainVk
             log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override names no {BloomPackedDefine} -- the "
                      + "levels are packed on this device and a storage qualifier that disagrees with them stores nothing "
                      + "defined, so the embedded stage builds");
+            AlloyRenderer.NotePassShaderFallback("bloom compute");
             over = embedded;
         }
         PipelineId pipe = vk.CreateCompute(BloomText(over, s), "bloom compute");
         if (!pipe.IsNull || ReferenceEquals(over, embedded)) return pipe;
         log.Always($"PostChainVk: the compute bloom's {PostChain.ShdBloomCs} override did not build (logged above) -- building the embedded stage");
+        AlloyRenderer.NotePassShaderFallback("bloom compute");
         return vk.CreateCompute(BloomText(embedded, s), "bloom compute");
     }
 
@@ -619,12 +639,12 @@ internal static unsafe partial class PostChainVk
         if (s.Dev != vk) _s = s = new PostVkState { Dev = vk };
         if (s.Tried) return !s.Failed;
         s.Tried = true;
-        s.Ubo = vk.CreateBuffer(new BufferDesc(UboBytes, BufferUse.Uniform, MemoryKind.Upload, "vk post blocks"));
-        s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
-        s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
-        s.Repeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
+        if (s.Ubo.IsNull) s.Ubo = vk.CreateBuffer(new BufferDesc(UboBytes, BufferUse.Uniform, MemoryKind.Upload, "vk post blocks"));
+        if (s.Linear.IsNull) s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
+        if (s.Nearest.IsNull) s.Nearest = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Clamp));
+        if (s.Repeat.IsNull) s.Repeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Linear, Wrap.Repeat));
         // the chain carries three never-negative channels and no alpha: the threshold floors it and the tent adds
-        s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
+        if (s.BloomFmt == Format.Unknown) s.BloomFmt = PackedColour.Or16F(vk, BloomUse, "the bloom levels", log, BloomUnneeded);
         s.Down = Make(vk, PostChain.ShdBloomDownFs, "bloom downsample", out bool downStock, p =>
         {
             s.D.Lod = p.Loc("uLod"); s.D.Texel = p.Loc("uTexel"); s.D.First = p.Loc("uFirst");
@@ -639,7 +659,13 @@ internal static unsafe partial class PostChainVk
             r.VFog = p.Loc("uVFog"); r.VFogVp = p.Loc("uVFogVp"); r.GlowUv = p.Loc("uGlowUv");
         }, log, ResolveTail());
         s.Failed = s.Down == null || s.Up == null || s.Resolve == null || s.Ubo.IsNull;
-        if (s.Failed) log.Always("PostChainVk: a post program or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
+        if (s.Failed)
+        {
+            s.Down?.Destroy(vk); s.Down = null;
+            s.Up?.Destroy(vk); s.Up = null;
+            s.Resolve?.Destroy(vk); s.Resolve = null;
+            log.Always("PostChainVk: a post program or its block was REFUSED (logged above) -- the Vulkan frame cannot reach the screen");
+        }
         return !s.Failed;
     }
 
@@ -648,9 +674,16 @@ internal static unsafe partial class PostChainVk
     private static GuiVkProg? Make(VkBackend vk, string fsRef, string label, out bool stock, Action<GuiVkProg> locate,
                                    ExtenderLog log, VkPushTail pushTail = default)
     {
-        stock = ShaderTexts.Pair(PostChain.ShdPostVs, ShaderStages.Source(PostChain.ShdPostVs), fsRef, ShaderStages.Source(fsRef),
+        string embVs = ShaderStages.Source(PostChain.ShdPostVs);
+        string embFs = ShaderStages.Source(fsRef);
+        stock = ShaderTexts.Pair(PostChain.ShdPostVs, embVs, fsRef, embFs,
                                  log, $"PostChainVk {label}", out string vs, out string fs);
-        return Program(vk, vs, fs, label, locate, log, pushTail: pushTail);
+        GuiVkProg? p = Program(vk, vs, fs, label, locate, log, pushTail: pushTail);
+        if (p != null || stock) return p;
+        log.Always($"PostChainVk: {label}'s override did not build (logged above) -- building the embedded stage");
+        AlloyRenderer.NotePassShaderFallback($"post {label}");
+        stock = true;
+        return Program(vk, embVs, embFs, label, locate, log, pushTail: pushTail);
     }
 
     /// <summary>The bloom levels for a <paramref name="w"/> x <paramref name="h"/> scene, as GL sizes its chain.</summary>

@@ -41,7 +41,7 @@ public sealed unsafe partial class AlloyRenderer
         public VkWxMeshState? MeshState;
         /// <summary>This frame drew through the mesh path, and the lattice points and drips it walked and the fall step it
         /// took, for the late draw to walk again.</summary>
-        public bool Mesh;
+        public bool Mesh, RainEmbedded;
         public int Count, Drips;
         public float Step;
         /// <summary>The path the last line named; null until one was said.</summary>
@@ -101,6 +101,37 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly DepthState VkWxDepth = new(true, false, WorldDepth.NearerOrEqual);
 
     private static VkWxState _vkWx = new();
+
+    /// <summary>Drop all compiled Vulkan weather programs, compute stages and pipelines on <paramref name="vk"/> while preserving buffers and overlay image.</summary>
+    private static void VkWxDropPrograms(VkBackend vk)
+    {
+        VkWxState s = _vkWx;
+        if (s.Dev != vk) return;
+        VkDefStageFree(vk, ref s.Cull);
+        s.CullTried = false;
+        for (int i = 0; i < s.Pipe.Length; i++)
+        {
+            vk.Destroy(s.Pipe[i]); s.Pipe[i] = default;
+            vk.Destroy(s.LatePipe[i]); s.LatePipe[i] = default;
+            VkProgFree(vk, s.Prog[i]); s.Prog[i] = null;
+            s.Tried[i] = false;
+        }
+        vk.Destroy(s.MotionPipe); s.MotionPipe = default;
+        VkProgFree(vk, s.Motion); s.Motion = null;
+        s.MotionTried = false;
+        s.RainEmbedded = false;
+        s.LateFailed = false;
+        if (s.MeshState is { } m)
+        {
+            for (int i = 0; i < m.Pipe.Length; i++)
+            {
+                vk.Destroy(m.Pipe[i]); m.Pipe[i] = default;
+                vk.Destroy(m.LatePipe[i]); m.LatePipe[i] = default;
+                VkProgFree(vk, m.Prog[i]); m.Prog[i] = null;
+                m.Tried[i] = false;
+            }
+        }
+    }
 
     /// <summary>The precipitation into <paramref name="cl"/> as its own pass; false only when the arena is full.</summary>
     private static bool VkWeatherPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 view, in Matrix4x4 proj,
@@ -313,16 +344,14 @@ public sealed unsafe partial class AlloyRenderer
         s.CullTried = true;
         string define = $"CX_WX_REC_CAP {VkWxRecCap}u" + (vk.WaveOps ? "\nCX_WX_WAVE 1" : "");
         s.Cull = VkDefBuild(vk, Weather.ShdWeatherCull, define, "vk weather cull", log);
-        s.Drops = vk.CreateBuffer(new BufferDesc(2L * VkWxRecCap * VkWxRecordBytes, BufferUse.Storage, MemoryKind.Device, "vk weather drops"));
-        s.Cmd = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst
-                                               | BufferUse.CopySrc, MemoryKind.Device, "vk weather commands"));
-        s.CmdRead = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback,
-                                                   "vk weather commands readback"));
+        if (s.Drops.IsNull) s.Drops = vk.CreateBuffer(new BufferDesc(2L * VkWxRecCap * VkWxRecordBytes, BufferUse.Storage, MemoryKind.Device, "vk weather drops"));
+        if (s.Cmd.IsNull) s.Cmd = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.Storage | BufferUse.Indirect | BufferUse.CopyDst
+                                                                   | BufferUse.CopySrc, MemoryKind.Device, "vk weather commands"));
+        if (s.CmdRead.IsNull) s.CmdRead = vk.CreateBuffer(new BufferDesc(VkWxCmdWords * sizeof(uint), BufferUse.CopyDst, MemoryKind.Readback,
+                                                                         "vk weather commands readback"));
         if (s.Cull == null || s.Drops.IsNull || s.Cmd.IsNull || s.CmdRead.IsNull)
         {
-            if (s.Cull != null) vk.Destroy(s.Cull.Pipe);
-            vk.Destroy(s.Drops); vk.Destroy(s.Cmd); vk.Destroy(s.CmdRead);
-            s.Cull = null; s.Drops = default; s.Cmd = default; s.CmdRead = default;
+            VkDefStageFree(vk, ref s.Cull);
             log.Always("AlloyRenderer: the Vulkan weather cull or its buffers were REFUSED (logged above) -- nothing falls on Vulkan this session");
             return false;
         }
@@ -397,23 +426,39 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried[k]) return s.Prog[k] != null;
         s.Tried[k] = true;
-        (string vs, string fs) = k == VkSplashProg ? Weather.VkSplashTexts(log) : Weather.VkTexts(k == 1, log);
         string label = VkWxLabel(k);
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
-        VkProg? p = VkBuild(vk, t, label, true, log);
-        if (p != null)
+        (string vs, string fs) = k == VkSplashProg ? Weather.VkSplashTexts(log) : Weather.VkTexts(k == 1, log);
+        (string ev, string ef) = k == VkSplashProg
+            ? Weather.VkSplashTexts(log, embeddedOnly: true)
+            : Weather.VkTexts(k == 1, log, embeddedOnly: true);
+        bool usedEmbeddedVs = vs == ev;
+        VkProg? p = BuildWxProg(vk, s, k, vs, fs, label, log);
+        if (p == null && (ev != vs || ef != fs))
         {
-            VkWxState w = s;
-            if (k == VkSplashProg) LooseBlock.Resolve(p.Names, () => w.Sp = Weather.VkSplashLocs());
-            else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
-            PipelineDesc d = VkWxPipeDesc(p, $"vk {label}", true);
-            s.Pipe[k] = vk.CreatePipeline(in d);
-            if (s.Pipe[k].IsNull) p = null;
+            log.Always($"AlloyRenderer: {label}'s shader override did not build (logged above) -- falling back to the embedded stage");
+            NotePassShaderFallback(label);
+            p = BuildWxProg(vk, s, k, ev, ef, label, log);
+            usedEmbeddedVs = true;
         }
+        if (k == 0) s.RainEmbedded = p != null && usedEmbeddedVs;
         s.Prog[k] = p;
         if (p == null)
             log.Always(k == VkSplashProg ? "AlloyRenderer: the Vulkan splash program was REFUSED (logged above) -- no rain impacts on Vulkan this session"
                                          : "AlloyRenderer: the Vulkan weather program was REFUSED (logged above) -- nothing falls on Vulkan this session");
         return p != null;
+    }
+
+    private static VkProg? BuildWxProg(VkBackend vk, VkWxState s, int k, string vs, string fs, string label, ExtenderLog log)
+    {
+        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vs), ShaderResource.Tokens(fs), VkPrograms.Units);
+        VkProg? p = VkBuild(vk, t, label, true, log);
+        if (p == null) return null;
+        VkWxState w = s;
+        if (k == VkSplashProg) LooseBlock.Resolve(p.Names, () => w.Sp = Weather.VkSplashLocs());
+        else LooseBlock.Resolve(p.Names, () => w.L[k] = Weather.VkLocs());
+        PipelineDesc d = VkWxPipeDesc(p, $"vk {label}", true);
+        s.Pipe[k] = vk.CreatePipeline(in d);
+        if (s.Pipe[k].IsNull) { VkProgFree(vk, p); return null; }
+        return p;
     }
 }

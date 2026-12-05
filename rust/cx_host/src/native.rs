@@ -1,5 +1,6 @@
 //! Native engine C++/CRT data structure bridges (mirrors `managed/Framework/Native.cs`).
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 
@@ -154,9 +155,9 @@ pub fn engine_bytes(utf8: &[u8]) -> Vec<u8> {
     let mut nul = Vec::with_capacity(utf8.len() + 1);
     nul.extend_from_slice(utf8);
     nul.push(0);
-    let mut s = [0u8; 32];
-    unsafe { from_utf8(s.as_mut_ptr(), nul.as_mut_ptr(), 0) };
-    let parts = unsafe { std_string_parts(s.as_ptr(), cfg!(target_os = "windows")) };
+    let mut s = AlignedStdString([0u8; 32]);
+    unsafe { from_utf8(s.0.as_mut_ptr(), nul.as_mut_ptr(), 0) };
+    let parts = unsafe { std_string_parts(s.0.as_ptr(), cfg!(target_os = "windows")) };
     let out = if !parts.buf.is_null() && parts.len > 0 {
         unsafe { core::slice::from_raw_parts(parts.buf, parts.len as usize) }.to_vec()
     } else {
@@ -166,6 +167,82 @@ pub fn engine_bytes(utf8: &[u8]) -> Vec<u8> {
         unsafe { op_delete(parts.heap as usize as isize) };
     }
     out
+}
+
+/// Decode engine codepage bytes to UTF-8 via `Encoding::SingleCharToUTF8` (or UTF-8 when valid on POSIX).
+pub fn decode_engine_bytes_to_utf8(raw: &[u8]) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.is_ascii() {
+        return String::from(core::str::from_utf8(raw).unwrap_or(""));
+    }
+    if !cfg!(target_os = "windows")
+        && let Ok(utf8) = core::str::from_utf8(raw)
+    {
+        return String::from(utf8);
+    }
+    if let Some(to_cp) = crate::engine_gen::fns::encoding_single_char_to_utf8() {
+        let mut out = String::with_capacity(raw.len() * 2);
+        for &b in raw {
+            if b < 0x80 {
+                out.push(b as char);
+            } else {
+                let cp = unsafe { to_cp(b, 0) } as u32;
+                out.push(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER));
+            }
+        }
+        return out;
+    }
+    if let Ok(utf8) = core::str::from_utf8(raw) {
+        String::from(utf8)
+    } else {
+        raw.iter().map(|&b| b as char).collect()
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn MultiByteToWideChar(
+        code_page: u32,
+        dw_flags: u32,
+        lp_multi_byte_str: *const u8,
+        cb_multi_byte: i32,
+        lp_wide_char_str: *mut u16,
+        cch_wide_char: i32,
+    ) -> i32;
+}
+
+/// Decode an engine filesystem path (`CExoBase::UserDir`, `GetAliasPath`, etc.) to UTF-8.
+///
+/// Tries valid UTF-8 first on both OSes; on Windows falls back to `CP_ACP` via `MultiByteToWideChar`,
+/// otherwise falls back to `Encoding::SingleCharToUTF8` / Latin-1.
+pub fn decode_engine_path_to_utf8(raw: &[u8]) -> String {
+    if raw.is_empty() {
+        return String::new();
+    }
+    if let Ok(utf8) = core::str::from_utf8(raw) {
+        return String::from(utf8);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(len) = i32::try_from(raw.len()) {
+            let need = unsafe {
+                MultiByteToWideChar(0, 0, raw.as_ptr(), len, core::ptr::null_mut(), 0)
+            };
+            if need > 0 {
+                let mut wide = alloc::vec![0u16; need as usize];
+                let got = unsafe {
+                    MultiByteToWideChar(0, 0, raw.as_ptr(), len, wide.as_mut_ptr(), need)
+                };
+                if got > 0 {
+                    return String::from_utf16_lossy(&wide[..got as usize]);
+                }
+            }
+        }
+    }
+    decode_engine_bytes_to_utf8(raw)
 }
 
 /// Destroy an engine-allocated `CExoString` and zero its 16-byte shell.
@@ -185,20 +262,46 @@ pub unsafe fn destroy_exo_string(exo: *mut c_void) {
 /// Scratch allocation size for one heap-allocated `CExoString` shell (`sizeof == 16` + 16 bytes slack).
 pub const EXO_SCRATCH: usize = 32;
 
+#[repr(C, align(8))]
+struct AlignedStdString([u8; 32]);
+
+#[repr(C, align(8))]
+struct AlignedExoScratch([u8; EXO_SCRATCH]);
+
+/// Initialize a pre-allocated 16-byte `CExoString` shell from raw engine bytes without codepage transcoding.
+///
+/// # Safety
+/// `exo` must be null or point to at least 16 writable bytes.
+pub unsafe fn init_exo_raw_bytes(exo: *mut c_void, raw: &[u8]) {
+    if exo.is_null() {
+        return;
+    }
+    unsafe { core::ptr::write_bytes(exo.cast::<u8>(), 0, 16) };
+    let Some(init) = crate::engine_gen::fns::exo_string_init() else {
+        return;
+    };
+    if raw.is_empty() {
+        let mut empty = [0u8; 1];
+        unsafe { init(exo as usize as isize, empty.as_mut_ptr(), 0) };
+    } else {
+        unsafe { init(exo as usize as isize, raw.as_ptr().cast_mut(), raw.len() as u32) };
+    }
+}
+
+/// Build a heap-allocated `CExoString` shell initialized from raw bytes without codepage transcoding.
+/// Caller owns the returned pointer and must release it with [`free_exo_string`] or [`free_exo_string_shell_only`].
+pub fn new_exo_raw_string(raw: &[u8]) -> *mut c_void {
+    let exo = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(AlignedExoScratch([0u8; EXO_SCRATCH])))
+        .cast::<c_void>();
+    unsafe { init_exo_raw_bytes(exo, raw) };
+    exo
+}
+
 /// Build a heap-allocated `CExoString` shell initialized via `Encoding::FromUTF8` + `ExoStringInit`.
 /// Caller owns the returned pointer and must release it with [`free_exo_string`] or [`free_exo_string_shell_only`].
 pub fn new_exo_string(utf8: &[u8]) -> *mut c_void {
-    let exo = alloc::boxed::Box::into_raw(alloc::boxed::Box::new([0u8; EXO_SCRATCH])).cast::<c_void>();
-    if let Some(init) = crate::engine_gen::fns::exo_string_init() {
-        let mut bytes = engine_bytes(utf8);
-        if bytes.is_empty() {
-            let mut empty = [0u8; 1];
-            unsafe { init(exo as usize as isize, empty.as_mut_ptr(), 0) };
-        } else {
-            unsafe { init(exo as usize as isize, bytes.as_mut_ptr(), bytes.len() as u32) };
-        }
-    }
-    exo
+    let bytes = engine_bytes(utf8);
+    new_exo_raw_string(&bytes)
 }
 
 /// Destroy an owned `CExoString` via `ExoStringDtor` (when resolved) and free its scratch allocation.
@@ -212,7 +315,7 @@ pub unsafe fn free_exo_string(exo: *mut c_void) {
     if let Some(dtor) = crate::engine_gen::fns::exo_string_dtor() {
         unsafe { dtor(exo as usize as isize) };
     }
-    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<[u8; EXO_SCRATCH]>()) });
+    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<AlignedExoScratch>()) });
 }
 
 /// Free only the [`new_exo_string`] shell allocation without running `ExoStringDtor`.
@@ -225,7 +328,7 @@ pub unsafe fn free_exo_string_shell_only(exo: *mut c_void) {
     if exo.is_null() {
         return;
     }
-    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<[u8; EXO_SCRATCH]>()) });
+    drop(unsafe { alloc::boxed::Box::from_raw(exo.cast::<AlignedExoScratch>()) });
 }
 
 /// RAII handle around a [`new_exo_string`] allocation.
@@ -235,6 +338,11 @@ impl OwnedExoString {
     #[inline]
     pub fn new(utf8: &[u8]) -> Self {
         Self(new_exo_string(utf8))
+    }
+
+    #[inline]
+    pub fn new_raw(raw: &[u8]) -> Self {
+        Self(new_exo_raw_string(raw))
     }
 
     #[inline]

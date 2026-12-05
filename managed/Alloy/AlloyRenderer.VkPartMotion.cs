@@ -90,7 +90,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.MotionTried) return s.Motion != null;
         s.MotionTried = true;
-        s.MotionSide = new CommandList("vulkan particle velocity", PartArenaBytes, log);
+        s.MotionSide ??= new CommandList("vulkan particle velocity", PartArenaBytes, log);
         VkProg? p = VkBuild(vk, VkPartMotionText(), "particle velocity", false, log);
         if (p != null)
         {
@@ -111,7 +111,7 @@ public sealed unsafe partial class AlloyRenderer
             d.Targets.Depth = Format.D32F;
             d.Targets.Samples = 1;
             s.MotionPipe = vk.CreatePipeline(in d);
-            if (s.MotionPipe.IsNull) p = null;
+            if (s.MotionPipe.IsNull) { VkProgFree(vk, p); p = null; }
         }
         s.Motion = p;
         if (p == null)

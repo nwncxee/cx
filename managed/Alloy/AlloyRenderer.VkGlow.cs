@@ -33,6 +33,16 @@ public sealed unsafe partial class AlloyRenderer
 
     private static VkGlowState _vkGlow = new();
 
+    /// <summary>Drop the compiled Vulkan highlight glow program and pipeline on <paramref name="vk"/> while preserving quad buffer and mask image.</summary>
+    private static void VkGlowDropPrograms(VkBackend vk)
+    {
+        VkGlowState s = _vkGlow;
+        if (s.Dev != vk) return;
+        vk.Destroy(s.Pipe); s.Pipe = default;
+        VkProgFree(vk, s.Prog); s.Prog = null;
+        s.Tried = false;
+    }
+
     /// <summary>The opaque/cutout silhouette of every highlighted root the outline did not cover, drawn against the
     /// frame's depth so <see cref="VkGlowPass"/> never adds glow quads on top of the highlighted object's own solid
     /// surface (vanilla's <c>Scene::DoHighlightGob</c> ran before <c>RenderDynamicGeometry</c>).</summary>
@@ -143,7 +153,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (s.Tried) return s.Prog != null;
         s.Tried = true;
-        s.Side = new CommandList("vulkan highlight glow", 1 << 12, log);
+        s.Side ??= new CommandList("vulkan highlight glow", 1 << 12, log);
         VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get("cx_gobglow_v.glsl")),
                                                ShaderResource.Tokens(ShaderSource.Get("cx_gobglow_f.glsl")), VkPrograms.Units);
         VkProg? p = VkBuild(vk, t, "highlight glow", false, log);
@@ -164,7 +174,7 @@ public sealed unsafe partial class AlloyRenderer
             d.Targets.Samples = 1;
             d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
             s.Pipe = vk.CreatePipeline(in d);
-            if (s.Pipe.IsNull) p = null;
+            if (s.Pipe.IsNull) { VkProgFree(vk, p); p = null; }
         }
         s.Prog = p;
         if (p == null) log.Always("AlloyRenderer: the Vulkan highlight glow program was REFUSED (logged above) -- a highlight the "

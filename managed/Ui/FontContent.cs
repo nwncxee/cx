@@ -14,6 +14,9 @@ internal static class FontContent
 
     private static readonly ScanState _scan = new();
 
+    /// <summary>Force the next <see cref="Tick"/> to re-read <c>.ttf</c> resources from the resource manager.</summary>
+    internal static void Invalidate() => _scan.Key = long.MinValue;
+
     /// <summary>Re-reads the content's fonts once the module or the NWSync content moves; a frame with no move costs a compare.</summary>
     internal static void Tick()
     {

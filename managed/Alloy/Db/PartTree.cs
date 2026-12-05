@@ -74,8 +74,9 @@ public static partial class PartTree
     /// merge, in the order <c>SpawnPartsForTile</c> and <c>Scene::SpawnTile</c> run them.</summary>
     public static bool Build(DbId obj, ModelDef model, in TreeOptions opt)
     {
-        if (!SceneDb.Objects.Valid(obj) || model.Nodes.Length == 0) return false;
+        if (!SceneDb.Objects.Valid(obj)) return false;
         Free(obj);
+        if (model.Nodes.Length == 0) return false;
 
         var plan = new List<Node>(model.Nodes.Length);
         Instance(plan, model, 0, -1, opt.ExpandReferences, 0);
@@ -145,6 +146,7 @@ public static partial class PartTree
         SceneDb.Parts.FreeRange(first, count);
         SceneDb.ObjPartFirst[i] = 0;
         SceneDb.ObjPartCount[i] = 0;
+        SceneDb.Touch(obj, Dirty.Tree);
     }
 
     /// <summary>What the build is allowed to do to the tree. All off is the object path.</summary>

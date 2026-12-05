@@ -1670,6 +1670,43 @@ internal static unsafe class SymbolMap
     /// <paramref name="len"/> 0 means the whole name.</summary>
     [Fn("IntPtr(CExoAliasList this, IntPtr name, int len)")]
     public const string AliasGetPath = "_ZNK13CExoAliasList12GetAliasPathERK10CExoStringi";
+
+    // Steam Workshop / Resource search-path symbols (cross-platform: all name-exported on both Linux and Windows)
+    public const string ExoSteam = "g_pSteam";
+    [Fn("void(CExoAliasList this, IntPtr alias, IntPtr path)")]
+    public const string AliasAdd = "_ZN13CExoAliasList3AddE10CExoStringS0_";
+    [Fn("void(CExoAliasList this, IntPtr alias)")]
+    public const string AliasDelete = "_ZN13CExoAliasList6DeleteE10CExoString";
+    [Fn("int(CExoBase this, IntPtr outList, IntPtr dirAlias, ushort resType, int getDirs, int sort)")]
+    public const string ExoBaseGetDirAndWorkshopList = "_ZN8CExoBase27GetDirectoryAndWorkshopListEP13CExoArrayListI10CExoStringES1_tii";
+    [Fn("IntPtr(CExoBase this, ushort resType)")]
+    public const string ExoBaseGetResourceExtension = "_ZN8CExoBase20GetResourceExtensionEt";
+    [Fn("int(IntPtr resman, IntPtr alias, uint priority, int allowDynamicReload, IntPtr filterFn)")]
+    public const string ResManAddResourceDirectory = "_ZN10CExoResMan20AddResourceDirectoryERK10CExoStringjiPFbP12CExoKeyTableRK7CResReftE";
+    [Fn("int(IntPtr resman, IntPtr alias)")]
+    public const string ResManRemoveResourceDirectory = "_ZN10CExoResMan23RemoveResourceDirectoryERK10CExoString";
+    [Fn("int(IntPtr resman, IntPtr alias)")]
+    public const string ResManUpdateResourceDirectory = "_ZN10CExoResMan23UpdateResourceDirectoryERK10CExoString";
+    [Fn("int(IntPtr resman, IntPtr alias, uint priority)")]
+    public const string ResManAddEncapsulatedResourceFile = "_ZN10CExoResMan27AddEncapsulatedResourceFileERK10CExoStringj";
+    [Fn("int(IntPtr resman, uint priority, IntPtr alias, uint tableKind, int allowDynamicReload, IntPtr filterFn)")]
+    public const string ResManAddKeyTable = "_ZN10CExoResMan11AddKeyTableEjRK10CExoStringjiPFbP12CExoKeyTableRK7CResReftE";
+    [Fn("int(IntPtr resman, IntPtr alias, int deleteAfter)")]
+    public const string ResManRemoveEncapsulatedResourceFile = "_ZN10CExoResMan30RemoveEncapsulatedResourceFileERK10CExoStringi";
+    [Fn("int(IntPtr resman, IntPtr alias)")]
+    public const string ResManUpdateEncapsulatedResourceFile = "_ZN10CExoResMan30UpdateEncapsulatedResourceFileERK10CExoString";
+    [Fn("void(IntPtr resman)")]
+    public const string ResManSetupDefaultSearchPath = "_ZN10CExoResMan22SetupDefaultSearchPathEv";
+    [Fn("void(IntPtr list, IntPtr str)")]
+    public const string ExoStringListAdd = "_ZN13CExoArrayListI10CExoStringE3AddES0_";
+    [Fn("void(IntPtr list, int size)")]
+    public const string InstalledModListSetSize = "_ZN13CExoArrayListIN6CSteam12InstalledModEE7SetSizeEi";
+    [Fn("void(IntPtr steamInternal)")]
+    public const string SteamUgcLoad = "_ZN14CSteamInternal7UGCLoadEv";
+    [Fn("int(IntPtr steamInternal, IntPtr filename, ushort resType, IntPtr outDir)")]
+    public const string SteamResolveWorkshopFilename = "_ZN14CSteamInternal23ResolveWorkshopFilenameERK10CExoStringtRS0_";
+    public const string SteamGetWorkshopPathsForAlias = "_ZN14CSteamInternal24GetWorkshopPathsForAliasERK10CExoString";
+    public const string SteamGetSubscribedWorkshopItems = "_ZN6CSteam26GetSubscribedWorkshopItemsEv";
     /// <summary>Two of the twelve decoder slots <c>CAuroraInterface::CAuroraInterface()</c> @0x1124ac0 stores at boot
     /// -- DATA symbols holding function pointers, swapped by a store, not a hook. The getter is <c>uchar*(const char*
     /// name, int* container, int* w, int* h, int* channels, int* level0Size, float* alphaMean)</c> and returns level 0
@@ -1984,6 +2021,8 @@ internal static unsafe class SymbolMap
     public const string AurResFree = "_Z10AurResFreePv";
     [Fn("void(IntPtr res)")]
     public const string CResCtor           = "_ZN4CResC1Ev";
+    [Fn("void(IntPtr res, int force)")]
+    public const string CResDump           = "_ZN4CRes4DumpEi";
 
     // ---- the model load funnel, measured. All four are name-exported on nwmain.exe.
     //      Verified from the Linux decompilation: FindModel -> BinaryFindModel (the name cache) and, on a
@@ -3091,6 +3130,7 @@ internal static unsafe class SymbolMap
         [MeshShadowBucket] = Nm("?meshshadowbucket@@3V?$List@PEAVPartTriMesh@@@@A"),
         [StaticShadowBucket] = Nm("?staticshadowbucket@@3V?$List@PEAVPartShadow@@@@A"),
         [CResCtor] = Nm("??0CRes@@QEAA@XZ"),
+        [CResDump] = Nm("?Dump@CRes@@QEAAXH@Z"),
         [ClientAiUpdateState] = Hole("CClientAIMaster is not exported (only CServerAIMaster is)"),
         [CurrentCamera] = Nm("?CurrentCamera@@3PEAVCamera@@EA"),
         [CameraFollowControl] = Nm("?Control@CAurBehaviorCameraFollow@@UEAAHM@Z"),
@@ -3302,6 +3342,25 @@ internal static unsafe class SymbolMap
         [ExoStringListDtor] = Nm("??1CExoStringList@@QEAA@XZ"),
         [AliasResolveFileName] = Nm("?ResolveFileName@CExoAliasList@@QEBA?AVCExoString@@AEBV2@G@Z"),
         [AliasGetPath] = Nm("?GetAliasPath@CExoAliasList@@QEBAAEBVCExoString@@AEBV2@H@Z"),
+        [ExoSteam] = Nm("?g_pSteam@@3PEAVCSteam@@EA"),
+        [AliasAdd] = Nm("?Add@CExoAliasList@@QEAAXVCExoString@@0@Z"),
+        [AliasDelete] = Nm("?Delete@CExoAliasList@@QEAAXVCExoString@@@Z"),
+        [ExoBaseGetDirAndWorkshopList] = Nm("?GetDirectoryAndWorkshopList@CExoBase@@QEAAHPEAV?$CExoArrayList@VCExoString@@@@VCExoString@@GHH@Z"),
+        [ExoBaseGetResourceExtension] = Nm("?GetResourceExtension@CExoBase@@QEAAAEBVCExoString@@G@Z"),
+        [ResManAddResourceDirectory] = Nm("?AddResourceDirectory@CExoResMan@@QEAAHAEBVCExoString@@IHQ6A_NPEAVCExoKeyTable@@AEBVCResRef@@G@Z@Z"),
+        [ResManRemoveResourceDirectory] = Nm("?RemoveResourceDirectory@CExoResMan@@QEAAHAEBVCExoString@@@Z"),
+        [ResManUpdateResourceDirectory] = Nm("?UpdateResourceDirectory@CExoResMan@@QEAAHAEBVCExoString@@@Z"),
+        [ResManAddEncapsulatedResourceFile] = Nm("?AddEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@I@Z"),
+        [ResManAddKeyTable] = Nm("?AddKeyTable@CExoResMan@@QEAAHIAEBVCExoString@@IHQ6A_NPEAVCExoKeyTable@@AEBVCResRef@@G@Z@Z"),
+        [ResManRemoveEncapsulatedResourceFile] = Nm("?RemoveEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@H@Z"),
+        [ResManUpdateEncapsulatedResourceFile] = Nm("?UpdateEncapsulatedResourceFile@CExoResMan@@QEAAHAEBVCExoString@@@Z"),
+        [ResManSetupDefaultSearchPath] = Nm("?SetupDefaultSearchPath@CExoResMan@@QEAAXXZ"),
+        [ExoStringListAdd] = Nm("?Add@?$CExoArrayList@VCExoString@@@@QEAAXVCExoString@@@Z"),
+        [InstalledModListSetSize] = Nm("?SetSize@?$CExoArrayList@UInstalledMod@CSteam@@@@QEAAXH@Z"),
+        [SteamUgcLoad] = Nm("?UGCLoad@CSteamInternal@@QEAAXXZ"),
+        [SteamResolveWorkshopFilename] = Nm("?ResolveWorkshopFilename@CSteamInternal@@QEAAHAEBVCExoString@@GAEAV2@@Z"),
+        [SteamGetWorkshopPathsForAlias] = Nm("?GetWorkshopPathsForAlias@CSteamInternal@@QEAA?AV?$CExoArrayList@VCExoString@@@@AEBVCExoString@@@Z"),
+        [SteamGetSubscribedWorkshopItems] = Nm("?GetSubscribedWorkshopItems@CSteam@@QEAA?AV?$CExoArrayList@UInstalledMod@CSteam@@@@XZ"),
         [ResManGetResObject] = Nm("?GetResObject@CExoResMan@@QEAAPEAVCRes@@AEBVCResRef@@G@Z"),
         [ResManRelease] = Nm("?Release@CExoResMan@@QEAAHPEAVCRes@@@Z"),
         [ResManReleaseObj] = Nm("?ReleaseResObject@CExoResMan@@QEAAHPEAVCRes@@_N@Z"),

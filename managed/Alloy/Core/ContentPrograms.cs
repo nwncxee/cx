@@ -183,7 +183,7 @@ internal static unsafe class ContentPrograms
         (string litVs, string litFs) = VkPrograms.LitPair(_reg.Log);
         if (!Splice(s, litVs, litFs)) return false;
         VkPrograms.Splice(s.VsSrc!, s.FsSrc!, _reg.Log, What(s));
-        if (Facts(s, out string? refused)) return true;
+        if (Facts(s, out string? refused)) { s.FactsRead = true; return true; }
         Fail(s, refused ?? "its halves did not translate (the lines above say why)");
         return false;
     }
@@ -248,7 +248,7 @@ internal static unsafe class ContentPrograms
 
     /// <summary>May this pair move its vertices -- a vertex half not known to be stock? Asked when a record's cull sphere
     /// is written, which may be before the pair builds: such a part is never frustum-culled, as a posed skin is not.</summary>
-    internal static bool MayMove(int feat) => Of(feat) is { VsStock: false };
+    internal static bool MayMove(int feat) => Of(feat) is { Failed: false, VsStock: false };
 
     /// <summary>May this pair's fragment half alter coverage or alpha -- either not yet settled, or running
     /// with <see cref="Stage.Cuts"/> or <see cref="Stage.SetsAlpha"/>? Used by <see cref="AlloyRenderer.DbDecal"/>
@@ -275,7 +275,7 @@ internal static unsafe class ContentPrograms
     internal static bool OwnDepth(int feat) => Of(feat) is { P.Fwd: not 0 } s && (s.Cuts || s.Moves);
 
     /// <summary>Does the pair read the engine's PLT scheme feed? Its records then carry the wearer's palette rows.</summary>
-    internal static bool ReadsPlt(int feat) => Of(feat) is { ReadsPlt: true };
+    internal static bool ReadsPlt(int feat) => Of(feat) is { FactsRead: true, ReadsPlt: true };
 
     /// <summary>Does the pair's fragment half switch keyholing off? Its parts then never dissolve, as in the engine.</summary>
     internal static bool NoKeyhole(int feat) => Of(feat) is { P.Fwd: not 0, NoKeyhole: true };
@@ -467,10 +467,17 @@ internal static unsafe class ContentPrograms
 
     private static void Drop(Stage s)
     {
+        bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
-        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.SetsAlpha = false; s.Wanted = false; s.FactsRead = false;
+        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.Wanted = false; s.FactsRead = false;
+        s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
+        s.VsSrc = null; s.FsSrc = null;
+        s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
+        s.FsStock = false;
+        s.HostVs = ""; s.HostFs = "";
         s.NatVs = -1; s.NatFs = -1;
         NoteSettled();
+        if (hadSetsAlpha) Db.DrawRecipe.MaterialLanded();
     }
 
     private static void Fail(Stage s, string why)
@@ -499,18 +506,43 @@ internal static unsafe class ContentPrograms
     internal const string RegionStub = "bool CxHostSurface(int feat) { return false; }\n";
     internal const string VsStub = "bool CxHostVertex(CxDraw d, int id, int bb) { return false; }\n";
 
-    /// <summary>A module change: every content program goes, and a pair that failed against the old module may build
-    /// against the new one. Ids stay -- the recipes holding them outlive the edge.</summary>
-    internal static void DropSpliced()
+    /// <summary>Drop cached stock-0 entries synchronously on shader reload so subsequent <see cref="Register"/>
+    /// calls see newly customized <c>.shd</c> pairs immediately.</summary>
+    internal static void ClearStockZeroNames()
     {
         RegistryState r = _reg;
-        int count = System.Threading.Volatile.Read(ref r.Count);
-        Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
-        for (int i = 0; i < count && i < byId.Length; i++)
+        lock (_lock)
         {
-            if (byId[i] is not { } s) continue;
-            Drop(s);
+            r.StockPairs = 0;
+            if (r.ByName.Count > 0)
+            {
+                var zeroKeys = new List<string>();
+                foreach (var kv in r.ByName)
+                    if (kv.Value == 0) zeroKeys.Add(kv.Key);
+                foreach (string k in zeroKeys)
+                    r.ByName.Remove(k);
+            }
         }
+    }
+
+    /// <summary>A module change: every content program goes, and a pair that failed against the old module may build
+    /// against the new one. Ids stay -- the recipes holding them outlive the edge.</summary>
+    internal static void DropSpliced(bool keepWanted = false)
+    {
+        RegistryState r = _reg;
+        lock (_lock)
+        {
+            int count = r.Count;
+            Stage?[] byId = r.ById;
+            for (int i = 0; i < count && i < byId.Length; i++)
+            {
+                if (byId[i] is not { } s) continue;
+                bool restoreWanted = keepWanted && (s.Wanted || s.P.Fwd != 0 || s.Failed || s.Plain);
+                Drop(s);
+                if (restoreWanted) s.Wanted = true;
+            }
+        }
+        ClearStockZeroNames();
         ContentStage.Forget();
     }
 
@@ -597,6 +629,11 @@ internal static unsafe class ContentPrograms
                          && _reg.Spilled == 0 && lastId == (int)ShaderFeature.Content0 + 199
                          && !AskReady(lastId) && _reg.ById[199]!.Wanted,
                          $"registry did not grow seamlessly past initial 128 content pairs (count {Count}, last {lastId})");
+            _reg.ByName["cx_sc_stock_v\ncx_sc_stock_f"] = 0;
+            _reg.StockPairs = 1;
+            DropSpliced();
+            check.Expect(_reg.StockPairs == 0 && !_reg.ByName.ContainsKey("cx_sc_stock_v\ncx_sc_stock_f"),
+                         "DropSpliced clears stock-0 ByName entries so edited shaders recompile");
         }
         finally { _reg = saved; }
         log.Info(check.Ok ? "ContentPrograms.SelfCheck: passed" : "ContentPrograms.SelfCheck: FAILED");

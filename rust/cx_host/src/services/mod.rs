@@ -46,6 +46,7 @@ pub mod sound;
 pub mod step_guard;
 pub mod tab_target;
 pub mod ui_input;
+pub mod workshop;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
 ///

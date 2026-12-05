@@ -340,7 +340,7 @@ internal static class ObjectTex
 
     /// <summary>Update part <paramref name="p"/>'s material columns and recipe (in-place for dynamic recipes,
     /// deferred re-intern on the feed fold otherwise).</summary>
-    private static bool ApplyPartMaterial(int p, MeshDef mesh, bool wantOverride, MtrDef? wantMtr)
+    internal static bool ApplyPartMaterial(int p, MeshDef mesh, bool wantOverride, MtrDef? wantMtr)
     {
         if (SceneDb.PartMtrOverride[p] == wantOverride && ReferenceEquals(SceneDb.PartMtr[p], wantMtr))
             return false;

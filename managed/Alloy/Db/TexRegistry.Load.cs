@@ -179,8 +179,9 @@ internal static unsafe partial class TexRegistry
         j.Nearest = _nearest[i]; j.Mip = _mipmap[i];
         j.BumpyShiny = TxiNamesBumpyShiny(txi);
         j.EnvMap = TxiNamesEnvMap(txi);
+        bool isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
-        if (!LocateFor(resref, j.Kind, TxiIsProcedural(j.Arturo, j.GridX, j.GridY), resId, out j.Loc, out TexKind found, out string? why))
+        if (!LocateFor(resref, j.Kind, isRaw, resId, out j.Loc, out TexKind found, out string? why))
         { Recycle(j); lock (_lock) cxrs_tex_set_pend(_tbl, i, PendNone); Fail(i, why ?? "no resource"); return; }
         // Auto resolved to whatever the resource tables hold, and that is the slot's kind from here on: a PLT
         // takes the pair decode and the shader resolve, anything else the ordinary one. The slot KEY does not
@@ -192,6 +193,7 @@ internal static unsafe partial class TexRegistry
             _kind[i] = found;
             _src.Loc[i] = j.Loc;
             _src.LooseStamp[i] = stamp;
+            _src.Raw[i] = isRaw;
             cxrs_tex_bump_serial(_tbl);
             cxrs_tex_set_pend(_tbl, i, PendFlight);
             SyncTableLocked();
@@ -252,6 +254,7 @@ internal static unsafe partial class TexRegistry
     {
         public readonly TexLocation[] Loc = new TexLocation[MaxSlots];
         public readonly long[] LooseStamp = new long[MaxSlots];
+        public readonly bool[] Raw = new bool[MaxSlots];
         public Func<TexId, string, TexKind, bool>? Override;
     }
     private static readonly TexSourceState _src = new();
@@ -294,15 +297,22 @@ internal static unsafe partial class TexRegistry
         if (!ResLocate.Ready) return false;
         TexLocation prev;
         long prevStamp;
+        bool prevRaw;
         lock (_lock)
         {
             if (!Valid(id)) return true;
             prev = _src.Loc[id.Index];
             prevStamp = _src.LooseStamp[id.Index];
+            prevRaw = _src.Raw[id.Index];
         }
         if (prev.IsNull) return false;
+        string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
+        ParseTxi(txi, out _, out _, out int gx, out int gy, out _, out _, out _);
+        ParseArturo(txi, out ArturoTxi arturo);
+        bool nowRaw = TxiIsProcedural(in arturo, gx, gy);
+        if (nowRaw != prevRaw) return true;
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
-        if (!LocateFor(resref, kind, raw: false, resId, out TexLocation now, out _, out _)) return true;
+        if (!LocateFor(resref, kind, raw: nowRaw, resId, out TexLocation now, out _, out _)) return true;
         long nowStamp = now.Kind == KindLoose ? LooseStamp(now.Path) : 0;
         return !SameSource(in prev, prevStamp, in now, nowStamp);
     }
@@ -331,7 +341,7 @@ internal static unsafe partial class TexRegistry
             {
                 ushort rt = types[t];
                 if (!ResLocate.Find(p, rt, out IntPtr table, out IntPtr entry)) continue;
-                if (ResLocate.Locate(table, entry, resId, out loc, out string? w, out ResLocate.Source src))
+                if (ResLocate.Locate(table, entry, resId, out loc, out string? w, out ResLocate.Source src, allowResident: true))
                 { found = rt == PltResType ? TexKind.Plt : TexKind.Plain; return true; }
                 why ??= w ?? $"restype {rt} is {src}";
             }
@@ -581,9 +591,9 @@ internal static unsafe partial class TexRegistry
         fixed (byte* p = name)
         {
             if (!ResLocate.Find(p, resType, out IntPtr table, out IntPtr entry)) return null;
-            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src))
+            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out _, allowResident: true))
             {
-                why ??= src == ResLocate.Source.Resident ? "the engine holds it resident" : "cannot locate";
+                why ??= "cannot locate";
                 return null;
             }
         }
@@ -598,7 +608,7 @@ internal static unsafe partial class TexRegistry
         }
         // The worker's handles belong to the worker; a game-thread read takes its own, which is what the
         // engine's own CExoFile-per-resource did.
-        using var h = new Handles();
+        using var h = new Handles(register: false);
         if (!h.Read(loc, out ReadOnlySpan<byte> raw, out why)) return null;
         return raw.ToArray();
     }

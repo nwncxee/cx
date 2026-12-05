@@ -43,6 +43,7 @@ public sealed unsafe partial class AlloyRenderer
         PipelineId pipe = vk.CreateCompute(hiZ ? ShaderStages.WithDefine(over, SpdHiZ) : over, label);
         if (!pipe.IsNull || ReferenceEquals(over, embedded)) return pipe;
         log.Always($"AlloyRenderer: {label}'s {SpdCs} override did not build (logged above) -- building the embedded stage");
+        NotePassShaderFallback(label);
         return vk.CreateCompute(hiZ ? ShaderStages.WithDefine(embedded, SpdHiZ) : embedded, label);
     }
 
