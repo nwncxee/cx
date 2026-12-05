@@ -654,6 +654,15 @@ internal static partial class GroundMist
         return true;
     }
 
+    /// <summary>Record the area's fog amount for <see cref="FogAmount"/> without seeding <see cref="GroundMistState.Depth"/>:
+    /// live frames use this so area fog scales <see cref="AirScene"/> hold without leaking into emitter-placed mist via
+    /// parting, slope flow, drift, or blasts, and without drowning out <see cref="SourceDepth"/> emitters.</summary>
+    internal static void SetFogAmount(bool on, float amount)
+    {
+        GroundMistState s = _s;
+        s.Amount = on ? amount : 0f;
+    }
+
     /// <summary>The area's fog, as its current palette sets it: the even floor of mist it lays, filled whole until the
     /// field steps. With the mist off it is only remembered, so the off state does no work.</summary>
     internal static void AreaFog(bool on, float amount)

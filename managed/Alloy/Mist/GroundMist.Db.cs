@@ -44,7 +44,7 @@ internal static partial class GroundMist
         if (frame - s.WaterSeq >= WaterEvery || frame < s.WaterSeq) { s.WaterSeq = frame; TakeLiveWater(scene, high); }
         SyncArea(s, scene, interior);
         Follow(feet);
-        AreaFog(fogOn, fogAmount);
+        SetFogAmount(fogOn, fogAmount);
         Step(dt, wind);
     }
 

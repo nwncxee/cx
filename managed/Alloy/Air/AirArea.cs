@@ -26,6 +26,9 @@ public sealed unsafe class AirArea : IExtenderService
     /// <summary>The features of the area loaded last; empty until one loads.</summary>
     internal static AreaFeatures Features => _s.Features;
 
+    /// <summary>True once at least one area load has populated <see cref="Features"/> (including non-tileset areas).</summary>
+    internal static bool HasLoaded => _s.HasLoaded;
+
     /// <summary>Where the trunks of the area loaded last stand on the ground: four on each tile whose corners hold trees.</summary>
     internal static ReadOnlySpan<Vector2> Trunks => _s.Trunks;
 
@@ -75,6 +78,7 @@ public sealed unsafe class AirArea : IExtenderService
             }
         s.Trunks = trunks.ToArray();
         s.Features = AreaFeatures.Of(tileset, area.Flags, corners, edges);
+        s.HasLoaded = true;
         List<(string, string)>? rows = Rows();
         AirPlaces.Load(rows);
         s.Log?.Info($"AirArea: '{tileset}' flags {area.Flags}, {corners.Count} tile(s), {(rows == null ? "no cx_airplace.2da" : $"cx_airplace.2da with {rows.Count} row(s)")}");
@@ -128,7 +132,7 @@ internal sealed unsafe class AirAreaState
     internal ExtenderLog? Log;
     internal AreaLoadAreaFn* Load;
     internal IntPtr Rules, ResMan;
-    internal bool TableReady;
+    internal bool TableReady, HasLoaded;
     internal AreaFeatures Features = AreaFeatures.Of(string.Empty, 0, [], []);
     internal Vector2[] Trunks = [];
 }

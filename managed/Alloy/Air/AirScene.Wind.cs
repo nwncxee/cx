@@ -41,7 +41,11 @@ internal static partial class AirScene
         {
             float decay = MathF.Exp(-dt * 2.5f);
             w.Amp *= decay;
-            if (w.Amp < 1e-4f) w.Amp = 0f;
+            if (w.Amp < 1e-4f)
+            {
+                w.Amp = 0f;
+                w.Dir = default;
+            }
             return;
         }
 
@@ -49,10 +53,14 @@ internal static partial class AirScene
         if (w.Dir.LengthSquared() < 1e-4f) w.Dir = dir;
         else
         {
+            float curAng = MathF.Atan2(w.Dir.Y, w.Dir.X);
+            float dstAng = MathF.Atan2(dir.Y, dir.X);
+            float diff = dstAng - curAng;
+            if (diff > MathF.PI) diff -= MathF.Tau;
+            else if (diff < -MathF.PI) diff += MathF.Tau;
             float turn = 1f - MathF.Exp(-dt * 2.5f);
-            Vector2 blended = Vector2.Lerp(w.Dir, dir, turn);
-            float len = blended.Length();
-            w.Dir = len > 1e-4f ? blended / len : dir;
+            (float sin, float cos) = MathF.SinCos(curAng + diff * turn);
+            w.Dir = new Vector2(cos, sin);
         }
 
         w.Clock = (w.Clock + dt) % (MathF.Tau * 256f);

@@ -125,15 +125,28 @@ internal static class AirPlaceApprovedExamples
         check.Expect(look.Place == AirPlace.Meadow && look.Winter && !day.HasFlag(AirLayer.Pollen), $"E99 Rural Winter (tts01) by day takes {look.Place}, winter {look.Winter}, and lays {day} (want a winter meadow, no pollen)");
     }
 
-    // Given a meadow whose fog amount is 15
-    // When the player walks it
-    // Then nothing lies on the ground.
+    // Given a meadow or artificial interior whose fog amount is 15
+    // When the player walks it, stands on slopes, wind blows, or a blast lands
+    // Then nothing lies on the ground, while a real mist emitter in the same fogged area still lays mist.
     private static void MeadowFogged(Checker check)
     {
-        Enter(Meadow, Flat(), 15f, false);
-        Go(3f, Vector2.Zero);
-        float lies = Near(Lying, 0f, 0f, 8f);
-        check.Expect(lies == 0f, $"E100 a meadow at fog amount 15 lays {lies:F3} m by the player (want none)");
+        Enter(Meadow, Ground(20f, 1f, (x, _) => x * 0.2f, (_, _) => Stone), 15f, false);
+        for (int i = 0; i < 10; i++)
+        {
+            GroundMist.Part(new Vector3(i * 0.4f, 0f, i * 0.08f), new Vector3((i + 1) * 0.4f, 0f, (i + 1) * 0.08f));
+            GroundMist.Step(Frame, Strong);
+            AirScene.Step(Frame, Strong);
+        }
+        GroundMist.Blast(new Vector3(2f, 0f, 0.4f), 4f);
+        GroundMist.Step(Frame, Strong);
+        AirScene.Step(Frame, Strong);
+        float lies = Near(Lying, 2f, 0f, 8f);
+        check.Expect(lies == 0f && !GroundMist.Placed, $"E100 a fogged sloped meadow after walking/wind/blast lays {lies:F3} m, placed={GroundMist.Placed} (want none)");
+
+        Enter(new AirLook(AirPlace.None, false, false, false), Flat(), 15f, false);
+        EmitterSim.MistEmit("silm_fog_50_lo", new[] { "AuroraEmitter01" }, new[] { new Vector3(3f, 0f, Knee) }, 120);
+        float emitted = Near(Lying, 3f, 0f, 2f);
+        check.Expect(emitted > 0f, $"E100 a mist emitter in a fogged area (amount 15) lays {emitted:F3} m (want > 0, not drowned by area fog)");
     }
 
     // Given an outdoor rural area with a stream and no trees among its tiles, and no cx.air variables
@@ -147,14 +160,19 @@ internal static class AirPlaceApprovedExamples
         check.Expect(look.Place == AirPlace.Meadow && look.Water, $"E101 a rural area with a stream takes {look.Place}, water {look.Water} (want Meadow, its water marked)");
     }
 
-    // Given an indoor area on the Dungeon tileset, or a custom one with no row, not flagged natural, with no cx.air variables
-    // When the player enters it
-    // Then it takes the crypt look.
+    // Given an indoor area on the Dungeon tileset or a custom underground interior, vs a custom/non-tileset artificial
+    // above-ground interior, with no cx.air variables
+    // When the player enters them
+    // Then Dungeon and custom underground take the crypt look while artificial above-ground interiors take none.
     private static void DungeonOrCustom(Checker check)
     {
-        AirLook dungeon = LookOf(Plain("tde01", Interior, "Floor")), custom = LookOf(Plain("zcx02", Interior, "Floor"));
-        check.Expect(dungeon.Place == AirPlace.Crypt && custom.Place == AirPlace.Crypt,
-            $"E160 an indoor Dungeon (tde01) area takes {dungeon.Place}, an indoor custom one {custom.Place} (want Crypt both)");
+        AirLook dungeon = LookOf(Plain("tde01", Interior, "Floor")),
+                customUnderground = LookOf(Plain("zcx02", Interior | Underground, "Floor")),
+                customHouse = LookOf(Plain("zcx02", Interior, "Floor")),
+                nonTilesetHouse = LookOf(AreaFeatures.Of(string.Empty, Interior, [], []));
+        check.Expect(dungeon.Place == AirPlace.Crypt && customUnderground.Place == AirPlace.Crypt
+                     && customHouse.Place == AirPlace.None && nonTilesetHouse.Place == AirPlace.None,
+            $"E160 Dungeon (tde01) takes {dungeon.Place}, custom underground {customUnderground.Place}, custom house {customHouse.Place}, non-tileset house {nonTilesetHouse.Place} (want Crypt, Crypt, None, None)");
     }
 
     // Given an indoor area flagged underground and natural, with no cx.air variables

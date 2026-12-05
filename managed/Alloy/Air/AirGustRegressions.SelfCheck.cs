@@ -24,6 +24,8 @@ internal static class AirGustRegressions
         LowStill(check);
         OffMidFront(check);
         OffThenOn(check);
+        FrontTurnsWithWind(check);
+        ReversalTurnsWave(check);
         log.Info(check.Ok ? "AirGustRegressions.SelfCheck: passed" : "AirGustRegressions.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -165,5 +167,35 @@ internal static class AirGustRegressions
         Go(1f, Strong);
         Air.Enabled.V = true;
         check.Expect(!AnyFront(1f, Strong), "switching the air on after the wind rose sends no front");
+    }
+
+    // Given a live gust front launched eastward
+    // When the wind turns north while the front is still crossing
+    // Then the live front follows the new north wind direction.
+    private static void FrontTurnsWithWind(Checker check)
+    {
+        Still();
+        Go(0.3f, new Vector2(2f, 0f));
+        bool wasLive = AirScene.Front.Live;
+        AirScene.Step(Frame, new Vector2(0f, 2f));
+        Vector2 dir = AirScene.Front.Dir;
+        check.Expect(wasLive && AirScene.Front.Live && Vector2.Dot(dir, Vector2.UnitY) > 0.9f,
+            $"a live front after a north wind turn runs along {dir} (want <0, 1>)");
+    }
+
+    // Given an outdoor meadow with a steady wind blowing east
+    // When the wind reverses 180 degrees to blow west (and later drops to calm)
+    // Then the coherent wind wave turns to face west instead of deadlocking east, and clears when calm.
+    private static void ReversalTurnsWave(Checker check)
+    {
+        EnterWith(Meadow, Flat(), 0f, false, false, false);
+        Go(2f, new Vector2(2f, 0f));
+        Vector2 east = AirScene.WindDir;
+        Go(3f, new Vector2(-2f, 0f));
+        Vector2 west = AirScene.WindDir;
+        Go(5f, Vector2.Zero);
+        Vector2 calm = AirScene.WindDir;
+        check.Expect(east.X > 0.9f && west.X < -0.9f && calm == Vector2.Zero,
+            $"wave dir went east={east}, after 180-deg reversal west={west}, after calm={calm} (want +X, -X, zero)");
     }
 }
