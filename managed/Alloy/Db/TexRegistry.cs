@@ -138,6 +138,11 @@ internal static unsafe partial class TexRegistry
     private static int _depFree, _depN;
     private static long _depOverflow, _depRefused;
 
+    /// <summary>Deduplicates live (slot, part) dependent edges while a slot is loading or waiting for a remint.</summary>
+    private sealed class DepDedupState { public readonly HashSet<ulong> Seen = new(); }
+    private static readonly DepDedupState _depDedup = new();
+    private static ulong DepKey(int slot, int part) => ((ulong)(uint)slot << 32) | (uint)part;
+
     // ---- counters: every refusal is a number on the period line ----
     private static long _acquires, _hits, _uploads, _failed, _evicted, _reloads, _marks, _full, _mints;
     private static readonly HashSet<string> _loudOnce = new(StringComparer.Ordinal);
@@ -682,13 +687,15 @@ internal static unsafe partial class TexRegistry
         }
         lock (_lock)
         {
-            if (!Valid(id) || _state[id.Index] != TexState.Loading) return;
             int i = id.Index;
+            if (!Valid(id) || (_state[i] != TexState.Loading && !(_state[i] == TexState.Resident && _handle[i] == 0 && _samplerWish[i]))) return;
+            if (!_depDedup.Seen.Add(DepKey(i, part))) return;
             int e;
             if (_depFree >= 0) { e = _depFree; _depFree = _depNext[e]; }
             else if (_depN < MaxDeps) e = _depN++;
             else
             {
+                _depDedup.Seen.Remove(DepKey(i, part));
                 _depOverflow++;
                 if (LoudOnce("deps"))
                     _log?.Always($"TexRegistry: the {MaxDeps}-edge dependent pool is FULL -- part {part} will not "
@@ -701,13 +708,14 @@ internal static unsafe partial class TexRegistry
     }
 
     /// <summary>Tell every dependent part and drop the list. Game thread (it writes <see cref="SceneDb"/>);
-    /// caller holds <see cref="_lock"/>. Called once per slot, at arrival or at failure.</summary>
+    /// caller holds <see cref="_lock"/>. Called once per slot, at arrival, remint, or failure.</summary>
     private static void MarkDependents(int i)
     {
         for (int e = _depHead[i]; e >= 0;)
         {
             int next = _depNext[e];
             int part = _depPart[e];
+            _depDedup.Seen.Remove(DepKey(i, part));
             if ((uint)part < SceneDb.MaxParts && SceneDb.Parts.LiveAt(part))
             { SceneDb.Parts.Mark(part, Dirty.Texture); _marks++; }
             _depNext[e] = _depFree; _depFree = e;
@@ -719,7 +727,12 @@ internal static unsafe partial class TexRegistry
     private static void FreeDeps(int i)
     {
         for (int e = _depHead[i]; e >= 0;)
-        { int next = _depNext[e]; _depNext[e] = _depFree; _depFree = e; e = next; }
+        {
+            int next = _depNext[e];
+            _depDedup.Seen.Remove(DepKey(i, _depPart[e]));
+            _depNext[e] = _depFree; _depFree = e;
+            e = next;
+        }
         _depHead[i] = -1;
     }
 

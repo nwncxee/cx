@@ -990,6 +990,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool OitOrderFree, OitDedupes, PrepassFeat, BlendDepth, BakeEnabled, ChartArmed, LodOn;
         public bool Prepass, DepthEqual;
         public int RecEpoch, DbSetGen, StaticBoxGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone;
+        public long HandlesZeroed, VkTexGen;
         public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
         public long BuildPartClock, BuildObjClock;
         public Vector3 EyePos, FocusPos, LastEye;
@@ -1082,6 +1083,8 @@ public sealed unsafe partial class AlloyRenderer
             || c.RecEpoch != _recEpoch || c.DbSetGen != DbSetGen || c.StaticBoxGen != StaticBoxGen
             || c.VisBuiltAt != _visBuiltAt || c.VisIndexGen != _visIndexGen || c.EnrollGen != _enrollGen
             || c.TexSerial != TexRegistry.TableSerial
+            || _texStalePending
+            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.Generation
             || c.OitOrderFree != OitPass.OrderFree || c.OitDedupes != OitPass.Dedupes
             || c.PrepassFeat != _prepassFeat || c.BlendDepth != _blendDepth || c.Ghost != Renderer.Ghost.V
             || c.Prepass != _depthPrepass || c.DepthEqual != _depthEqual
@@ -1593,7 +1596,7 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         int offersBefore = MeshChart.Offered;
-        bool captureValid = cacheSlot != null && !_recDirtyAll && _ownCount <= _recOwnCap;
+        bool captureValid = cacheSlot != null && !_recDirtyAll && _ownCount <= _recOwnCap && !_texStalePending;
         int watchN = 0, ocSlotN = 0;
         Array.Clear(cacheSlot!.StaticMask, 0, cacheSlot.StaticMask.Length);
         Span<long> cutBy0 = stackalloc long[Counters.CutTermCount];
@@ -1617,6 +1620,10 @@ public sealed unsafe partial class AlloyRenderer
                     if (row.Moved || row.Posed || row.Dangly)
                     {
                         _batchCache.SkipStaticUntil[row.Slot] = _frameSeq + StaticDenyCooldown;
+                        captureValid = false;
+                    }
+                    else if (_gate[row.Slot].TexStale || _recTexStamp[row.Slot] != _stageTexSerial || _recTexStamp[row.Slot] == 0)
+                    {
                         captureValid = false;
                     }
                     EmitBatchRow(ref row, slotTid, unlitByHandle, chartArmed, ref fullCur,
@@ -1706,6 +1713,8 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.VisIndexGen = _visIndexGen;
             cacheSlot.EnrollGen = _enrollGen;
             cacheSlot.TexSerial = _stageTexSerial;
+            cacheSlot.HandlesZeroed = HandlesZeroed;
+            cacheSlot.VkTexGen = VkTextures.Generation;
             cacheSlot.OitOrderFree = OitPass.OrderFree;
             cacheSlot.OitDedupes = OitPass.Dedupes;
             cacheSlot.PrepassFeat = _prepassFeat;
