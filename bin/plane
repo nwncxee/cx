@@ -33,6 +33,7 @@ Run `bin/plane --help` for the command surface.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import html
 import html.parser
@@ -44,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import time
@@ -84,6 +86,7 @@ RETRY_STATUSES = (429, 502, 503, 504)
 RATE_LIMIT_RETRIES = 6
 RATE_LIMIT_BACKOFF = 5
 RATE_LIMIT_CEILING = 60
+MAX_WORKERS = 4
 
 # Where a developer's own credentials live when the environment does not carry
 # them. Every member mints a personal API key from their tracker profile, so
@@ -101,6 +104,19 @@ CONFIG_FILE = os.path.join(
     "sow",
     "plane.env",
 )
+
+def _default_cache_dir():
+    return os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+        "sow",
+        "plane",
+    )
+
+
+CACHE_DIR = _default_cache_dir()
+CACHE_METADATA_TTL = 300
+CACHE_LIST_TTL = 60
+_CACHE_MISS = object()
 
 
 def config_file_values(path=None):
@@ -1124,7 +1140,16 @@ class PlaneError(RuntimeError):
 class Plane:
     """Every call to Plane's public API. Nothing else talks to it."""
 
-    def __init__(self, base_url=None, workspace=None, api_key=None, timeout=30):
+    def __new__(cls, *args, **kwargs):
+        instance = super().__new__(cls)
+        instance._cooldown_lock = threading.Lock()
+        instance._cooldown_until = 0.0
+        instance._cache_enabled = False
+        instance._cache_dir = None
+        instance._cache_namespace = None
+        return instance
+
+    def __init__(self, base_url=None, workspace=None, api_key=None, timeout=30, cache=False, cache_dir=None):
         stored = config_file_values()
 
         def setting(given, name):
@@ -1147,6 +1172,11 @@ class Plane:
             )
         self._projects = None
         self._legacy_index = {}
+        self._cache_enabled = bool(cache)
+        self._cache_dir = cache_dir or _default_cache_dir()
+        self._cache_namespace = hashlib.sha256(
+            f"{self.base_url}\0{self.workspace}\0{self.api_key}".encode()
+        ).hexdigest()[:32]
 
     # -- transport
 
@@ -1183,6 +1213,10 @@ class Plane:
         for the few that do not, such as `users/me/`.
         """
         for attempt in range(RATE_LIMIT_RETRIES):
+            with self._cooldown_lock:
+                delay = self._cooldown_until - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
             try:
                 return self._request(method, path, body, query, workspace)
             except PlaneError as error:
@@ -1190,11 +1224,27 @@ class Plane:
                 if last or not self.repeatable(method, body, error.status):
                     raise
                 wait = min(RATE_LIMIT_BACKOFF * (2 ** attempt), RATE_LIMIT_CEILING)
+                with self._cooldown_lock:
+                    self._cooldown_until = max(self._cooldown_until, time.monotonic() + wait)
                 # A silent wait reads as a hang, so say what the client waits for.
                 print(f"plane: {method} {path} -> {error.status}, waiting {wait}s "
                       f"(try {attempt + 2} of {RATE_LIMIT_RETRIES})", file=sys.stderr)
                 time.sleep(wait)
         raise AssertionError("unreachable")
+
+    @staticmethod
+    def _map_bounded(fn, items):
+        items = list(items)
+        if len(items) <= 1:
+            return [fn(item) for item in items]
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(MAX_WORKERS, len(items))
+        ) as pool:
+            return list(pool.map(fn, items))
+
+    @staticmethod
+    def _call_parallel(*fns):
+        return Plane._map_bounded(lambda fn: fn(), fns)
 
     def _request(self, method, path, body=None, query=None, workspace=True):
         prefix = f"workspaces/{self.workspace}/" if workspace else ""
@@ -1226,16 +1276,73 @@ class Plane:
                 return
             yield from page.get("results", [])
             cursor = page.get("next_cursor")
-            if not page.get("next_page_results") or not cursor:
+            if not page.get("next_page_results") or not cursor or cursor == query.get("cursor"):
                 return
             query["cursor"] = cursor
+
+    def _cache_path(self, key):
+        entry_hash = hashlib.sha256(key.encode()).hexdigest()[:16]
+        return os.path.join(self._cache_dir, f"{self._cache_namespace}-{entry_hash}.json")
+
+    def _cache_get(self, key, ttl):
+        if not self._cache_enabled:
+            return _CACHE_MISS
+        try:
+            with open(self._cache_path(key), encoding="utf-8") as handle:
+                entry = json.load(handle)
+            if time.time() - float(entry["ts"]) <= ttl:
+                return entry["value"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return _CACHE_MISS
+
+    def _cache_set(self, key, value):
+        if not self._cache_enabled:
+            return
+        tmp_path = None
+        try:
+            os.makedirs(self._cache_dir, mode=0o700, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(
+                dir=self._cache_dir,
+                prefix=f".{self._cache_namespace}-",
+                suffix=".tmp",
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump({"ts": time.time(), "value": value}, handle)
+            os.replace(tmp_path, self._cache_path(key))
+            tmp_path = None
+        except OSError:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+    def _cache_invalidate(self):
+        if not self._cache_dir or not self._cache_namespace:
+            return
+        prefix = f"{self._cache_namespace}-"
+        try:
+            for name in os.listdir(self._cache_dir):
+                if name.startswith(prefix) and name.endswith(".json"):
+                    try:
+                        os.unlink(os.path.join(self._cache_dir, name))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
     # -- projects, states, labels
 
     def projects(self):
         """Every project, fetched once: one command asks several times."""
         if self._projects is None:
-            self._projects = list(self.paged("projects/"))
+            cached = self._cache_get("projects", CACHE_METADATA_TTL)
+            if cached is not _CACHE_MISS:
+                self._projects = cached
+            else:
+                self._projects = list(self.paged("projects/"))
+                self._cache_set("projects", self._projects)
         return self._projects
 
     def project(self, identifier):
@@ -1250,14 +1357,25 @@ class Plane:
                 if project["identifier"] == identifier:
                     return project
             self._projects = None
+            self._cache_invalidate()
         raise PlaneError(f"no project with identifier {identifier!r}")
 
     def me(self):
         """The user who owns the API key."""
-        return self.request("GET", "users/me/", workspace=False)
+        cached = self._cache_get("me", CACHE_METADATA_TTL)
+        if cached is not _CACHE_MISS:
+            return cached
+        user = self.request("GET", "users/me/", workspace=False)
+        self._cache_set("me", user)
+        return user
 
     def members(self):
-        return list(self.paged("members/"))
+        cached = self._cache_get("members", CACHE_METADATA_TTL)
+        if cached is not _CACHE_MISS:
+            return cached
+        result = list(self.paged("members/"))
+        self._cache_set("members", result)
+        return result
 
     def members_by_login(self):
         """Workspace members, keyed by every handle an old tracker login might match.
@@ -1345,7 +1463,13 @@ class Plane:
         raise PlaneError(f"no work item was imported from {external_id}")
 
     def states(self, project_id):
-        return {str(s["id"]): s for s in self.paged(f"projects/{project_id}/states/")}
+        key = f"states:{project_id}"
+        cached = self._cache_get(key, CACHE_METADATA_TTL)
+        if cached is not _CACHE_MISS:
+            return cached
+        result = {str(s["id"]): s for s in self.paged(f"projects/{project_id}/states/")}
+        self._cache_set(key, result)
+        return result
 
     def state_in_group(self, project_id, group):
         for state in self.states(project_id).values():
@@ -1369,7 +1493,13 @@ class Plane:
         )
 
     def labels(self, project_id):
-        return {label["name"]: label for label in self.paged(f"projects/{project_id}/labels/")}
+        key = f"labels:{project_id}"
+        cached = self._cache_get(key, CACHE_METADATA_TTL)
+        if cached is not _CACHE_MISS:
+            return cached
+        result = {label["name"]: label for label in self.paged(f"projects/{project_id}/labels/")}
+        self._cache_set(key, result)
+        return result
 
     def label_ids(self, project_id, names):
         """Label ids for `names`, all of which must already exist.
@@ -1390,12 +1520,16 @@ class Plane:
         """Label ids for `names`, creating the ones that do not exist yet."""
         existing = self.labels(project_id)
         ids = []
+        created = False
         for name in names:
             label = existing.get(name)
             if label is None:
                 label = self.request("POST", f"projects/{project_id}/labels/", {"name": name})
                 existing[name] = label
+                created = True
             ids.append(label["id"])
+        if created:
+            self._cache_invalidate()
         return ids
 
     # -- work items
@@ -1406,10 +1540,20 @@ class Plane:
         return self.request("GET", f"work-items/{identifier}-{sequence}/")
 
     def work_items(self, project_id, query=None):
-        return list(self.paged(f"projects/{project_id}/work-items/", query))
+        if not query:
+            key = f"work_items:{project_id}"
+            cached = self._cache_get(key, CACHE_LIST_TTL)
+            if cached is not _CACHE_MISS:
+                return cached
+        result = list(self.paged(f"projects/{project_id}/work-items/", query))
+        if not query:
+            self._cache_set(f"work_items:{project_id}", result)
+        return result
 
     def create_work_item(self, project_id, fields):
-        return self.request("POST", f"projects/{project_id}/work-items/", fields)
+        result = self.request("POST", f"projects/{project_id}/work-items/", fields)
+        self._cache_invalidate()
+        return result
 
     def upsert_work_item(self, project_id, fields):
         """Create, or update the item already carrying this external reference.
@@ -1432,7 +1576,9 @@ class Plane:
             return self.update_work_item(project_id, existing, fields)
 
     def update_work_item(self, project_id, item_id, fields):
-        return self.request("PATCH", f"projects/{project_id}/work-items/{item_id}/", fields)
+        result = self.request("PATCH", f"projects/{project_id}/work-items/{item_id}/", fields)
+        self._cache_invalidate()
+        return result
 
     def close_work_item(self, project_id, item_id):
         state = self.state_in_group(project_id, "completed")
@@ -1574,11 +1720,13 @@ class Plane:
         return self.request("GET", f"projects/{project_id}/work-items/{item_id}/relations/")
 
     def add_relation(self, project_id, item_id, relation_type, related_ids):
-        return self.request(
+        result = self.request(
             "POST",
             f"projects/{project_id}/work-items/{item_id}/relations/",
             {"relation_type": relation_type, "issues": list(related_ids)},
         )
+        self._cache_invalidate()
+        return result
 
     def block(self, project_id, item_id, blocker_ids):
         return self.add_relation(project_id, item_id, "blocked_by", blocker_ids)
@@ -1592,15 +1740,17 @@ class Plane:
         endpoint ignores `parent=` and hands back the whole project. Move to the
         server when Plane's public API grows a filter that narrows.
         """
-        states = self.states(project_id)
+        states, items = self._call_parallel(
+            lambda: self.states(project_id),
+            lambda: self.work_items(project_id),
+        )
         children = [
             item
-            for item in self.work_items(project_id)
+            for item in items
             if str(item.get("parent")) == str(parent_id)
         ]
-        relations = {
-            str(child["id"]): self.relations(project_id, child["id"]) for child in children
-        }
+        fetched = self._map_bounded(lambda child: self.relations(project_id, child["id"]), children)
+        relations = {str(child["id"]): rel for child, rel in zip(children, fetched)}
         return children, relations, states
 
     def child_references(self, project_id, children, relations):
@@ -1616,7 +1766,10 @@ class Plane:
         references = {
             str(c["id"]): f"{identifiers[str(project_id)]}-{c['sequence_id']}" for c in children
         }
-        states, seen = {}, set(references)
+        seen = set(references)
+        wanted = []
+        homes = []
+        seen_homes = set()
         for relation in relations.values():
             for blocker in relation.get("blocked_by", []):
                 blocker_id = str(blocker["issue_id"])
@@ -1624,18 +1777,29 @@ class Plane:
                     continue
                 seen.add(blocker_id)
                 home = str(blocker.get("project_id") or project_id)
-                if home not in states:
-                    states[home] = self.states(home)
-                item = self.related_detail(home, blocker_id)
-                if item is not None and is_open(item, states[home]):
-                    references[blocker_id] = f"{identifiers[home]}-{item['sequence_id']}"
+                wanted.append((home, blocker_id))
+                if home not in seen_homes:
+                    seen_homes.add(home)
+                    homes.append(home)
+        state_calls = [lambda h=home: self.states(h) for home in homes]
+        detail_calls = [lambda p=pair: self.related_detail(p[0], p[1]) for pair in wanted]
+        results = self._call_parallel(*(state_calls + detail_calls))
+        states = dict(zip(homes, results[:len(homes)]))
+        details = results[len(homes):]
+        for (home, blocker_id), item in zip(wanted, details):
+            if item is not None and is_open(item, states[home]):
+                references[blocker_id] = f"{identifiers[home]}-{item['sequence_id']}"
         return references
 
     def child_lines(self, project_id, children, relations, states, references):
         """The lines `children` and `frontier` print, with names looked up."""
-        labels_by_id = {str(label["id"]): label for label in self.labels(project_id).values()}
+        labels, members = self._call_parallel(
+            lambda: self.labels(project_id),
+            self.members,
+        )
+        labels_by_id = {str(label["id"]): label for label in labels.values()}
         members_by_id = {
-            str(m["id"]): m.get("display_name") or str(m["id"]) for m in self.members()
+            str(m["id"]): m.get("display_name") or str(m["id"]) for m in members
         }
         return child_lines(children, relations, states, labels_by_id, members_by_id, references)
 
@@ -1645,9 +1809,14 @@ class Plane:
         The parent and each blocker cost one fetch apiece; a relation carries
         its own project, since blocking crosses projects.
         """
-        labels_by_id = {str(label["id"]): label for label in self.labels(project_id).values()}
+        labels, members, project_states = self._call_parallel(
+            lambda: self.labels(project_id),
+            self.members,
+            lambda: self.states(project_id),
+        )
+        labels_by_id = {str(label["id"]): label for label in labels.values()}
         members_by_id = {
-            str(m["id"]): m.get("display_name") or str(m["id"]) for m in self.members()
+            str(m["id"]): m.get("display_name") or str(m["id"]) for m in members
         }
         identifiers = {str(p["id"]): p["identifier"] for p in self.projects()}
         wanted = [(str(project_id), str(item["parent"]))] if item.get("parent") else []
@@ -1656,21 +1825,34 @@ class Plane:
                 wanted.append((str(other.get("project_id") or project_id), str(other["issue_id"])))
         # Each line carries the other item's state: a blocker that closed long
         # ago otherwise reads exactly like one still in the way.
-        states = {str(project_id): self.states(project_id)}
-        related = {}
+        states = {str(project_id): project_states}
+        unique_wanted = []
+        seen_ids = set()
+        missing_homes = []
+        seen_homes = set(states)
         for home, other_id in wanted:
-            if other_id not in related:
-                other = self.related_detail(home, other_id)
-                if other is None:
-                    related[other_id] = f"{other_id} (archived or deleted)"
-                    continue
-                if home not in states:
-                    states[home] = self.states(home)
-                state = states[home].get(str(other.get("state")), {}).get("name", "")
-                related[other_id] = (
-                    f"{identifiers.get(home, home)}-{other['sequence_id']} "
-                    f"{other.get('name') or ''} ({state})"
-                )
+            if other_id not in seen_ids:
+                seen_ids.add(other_id)
+                unique_wanted.append((home, other_id))
+                if home not in seen_homes:
+                    seen_homes.add(home)
+                    missing_homes.append(home)
+        detail_calls = [lambda p=pair: self.related_detail(p[0], p[1]) for pair in unique_wanted]
+        state_calls = [lambda h=home: self.states(h) for home in missing_homes]
+        results = self._call_parallel(*(detail_calls + state_calls))
+        details = results[:len(unique_wanted)]
+        for home, home_states in zip(missing_homes, results[len(unique_wanted):]):
+            states[home] = home_states
+        related = {}
+        for (home, other_id), other in zip(unique_wanted, details):
+            if other is None:
+                related[other_id] = f"{other_id} (archived or deleted)"
+                continue
+            state = states[home].get(str(other.get("state")), {}).get("name", "")
+            related[other_id] = (
+                f"{identifiers.get(home, home)}-{other['sequence_id']} "
+                f"{other.get('name') or ''} ({state})"
+            )
         return show_text(
             reference, item, comments, relations, states[str(project_id)], labels_by_id,
             members_by_id, related, self.base_url, self.workspace,
@@ -1727,10 +1909,15 @@ def _report(args, raw, line):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Tracker operations against Plane (ADR-0054)")
+    parser.add_argument("--no-cache", action="store_true", help="bypass the local read cache")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--no-cache", action="store_true", default=argparse.SUPPRESS,
+                        help="bypass the local read cache")
+
     # `--json` hands a script the raw object instead of the printed lines.
-    raw = argparse.ArgumentParser(add_help=False)
+    raw = argparse.ArgumentParser(add_help=False, parents=[common])
     raw.add_argument("--json", action="store_true", help="print the raw object instead")
 
     p = sub.add_parser("file", help="create a work item", parents=[raw])
@@ -1773,7 +1960,7 @@ def main(argv=None):
         "(cancelled items do not count as closed)",
     )
 
-    sub.add_parser("whoami", help="the user who owns the API key, and their id")
+    sub.add_parser("whoami", help="the user who owns the API key, and their id", parents=[common])
 
     p = sub.add_parser("comment", help="add a comment, written in Markdown", parents=[raw])
     p.add_argument("reference")
@@ -1895,7 +2082,12 @@ def main(argv=None):
     p.add_argument("chart_reference")
 
     args = parser.parse_args(argv)
-    client = Plane()
+    read_cache_commands = {"show", "find", "since", "waiting", "whoami", "children", "frontier"}
+    use_cache = (not getattr(args, "no_cache", False)) and (
+        args.command in read_cache_commands
+        or (args.command == "draw" and getattr(args, "mermaid", False))
+    )
+    client = Plane(cache=use_cache)
 
     if args.command == "file":
         args.labels = split_labels(args.labels)
@@ -1919,8 +2111,10 @@ def main(argv=None):
 
     if args.command == "show":
         project_id, item, reference = _resolve(client, args.reference)
-        comments = client.comments(project_id, item["id"])
-        relations = client.relations(project_id, item["id"])
+        comments, relations = client._call_parallel(
+            lambda: client.comments(project_id, item["id"]),
+            lambda: client.relations(project_id, item["id"]),
+        )
         if args.json:
             _print({**item, "comments": comments, "relations": relations})
         else:
@@ -1932,11 +2126,14 @@ def main(argv=None):
         # Every item is read and matched here, because the list
         # endpoint ignores `search=` and every other text filter tried. Move to
         # the server when Plane's public API grows one that filters.
-        items = client.work_items(project["id"])
         if args.json:
+            items = client.work_items(project["id"])
             _print(find_items(items, args.text))
         else:
-            states = client.states(project["id"])
+            items, states = client._call_parallel(
+                lambda: client.work_items(project["id"]),
+                lambda: client.states(project["id"]),
+            )
             for line in find_lines(project["identifier"], items, args.text, states):
                 print(line)
         return 0
@@ -1944,10 +2141,14 @@ def main(argv=None):
     if args.command == "since":
         moment = parse_since(args.time)
         project = client.project(args.project.upper())
-        items = client.work_items(project["id"])
         if args.closed:
-            lines = closed_lines(project["identifier"], items, client.states(project["id"]), moment)
+            items, states = client._call_parallel(
+                lambda: client.work_items(project["id"]),
+                lambda: client.states(project["id"]),
+            )
+            lines = closed_lines(project["identifier"], items, states, moment)
         else:
+            items = client.work_items(project["id"])
             lines = since_lines(project["identifier"], items, moment)
         if args.json:
             _print(lines)
@@ -1959,9 +2160,12 @@ def main(argv=None):
     if args.command == "waiting":
         project = client.project(args.project.upper())
         # Read and matched here, like `find`: the list endpoint filters nothing.
-        items = client.work_items(project["id"])
-        states = client.states(project["id"])
-        me = client.me()["id"]
+        items, states, me_obj = client._call_parallel(
+            lambda: client.work_items(project["id"]),
+            lambda: client.states(project["id"]),
+            client.me,
+        )
+        me = me_obj["id"]
         lines = waiting_lines(
             project["identifier"], items, me, states, client.base_url, client.workspace
         )
