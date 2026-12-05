@@ -3113,8 +3113,9 @@ unsafe fn read_exo_array_lower_names(out_list: isize) -> BTreeSet<String> {
     if out_list == 0 {
         return set;
     }
-    let data = unsafe { core::ptr::read_unaligned(out_list as *const isize) };
-    let count = unsafe { core::ptr::read_unaligned((out_list + 8) as *const i32) };
+    let hdr = core::ptr::with_exposed_provenance::<u8>(out_list as usize);
+    let data = unsafe { core::ptr::read_unaligned(hdr.cast::<isize>()) };
+    let count = unsafe { core::ptr::read_unaligned(hdr.add(8).cast::<i32>()) };
     if data == 0 || count <= 0 || count > 200_000 {
         return set;
     }
@@ -3131,18 +3132,28 @@ unsafe fn read_exo_array_lower_names(out_list: isize) -> BTreeSet<String> {
     set
 }
 
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct RawExoStringSlot {
+    buf: *mut u8,
+    len: u32,
+    _pad: [core::mem::MaybeUninit<u8>; 4],
+}
+const _: () = assert!(core::mem::size_of::<RawExoStringSlot>() == 16);
+
 unsafe fn sort_exo_string_array(out_list: isize) {
     if out_list == 0 {
         return;
     }
-    let data = unsafe { core::ptr::read_unaligned(out_list as *const isize) };
-    let count = unsafe { core::ptr::read_unaligned((out_list + 8) as *const i32) };
+    let hdr = core::ptr::with_exposed_provenance::<u8>(out_list as usize);
+    let data = unsafe { core::ptr::read_unaligned(hdr.cast::<isize>()) };
+    let count = unsafe { core::ptr::read_unaligned(hdr.add(8).cast::<i32>()) };
     if data == 0 || count <= 1 || count > 200_000 {
         return;
     }
     let n = count as usize;
-    let base = core::ptr::with_exposed_provenance_mut::<[u8; 16]>(data as usize);
-    let mut pairs: Vec<(String, [u8; 16])> = Vec::with_capacity(n);
+    let base = core::ptr::with_exposed_provenance_mut::<RawExoStringSlot>(data as usize);
+    let mut pairs: Vec<(String, RawExoStringSlot)> = Vec::with_capacity(n);
     for i in 0..n {
         let slot = unsafe { base.add(i) };
         let (bytes, _) = unsafe { native::read_exo_bytes(slot.cast::<u8>(), 512) };
@@ -5981,33 +5992,40 @@ mod tests {
         let mut raw_a = b"zeta.tga\0".to_vec();
         let mut raw_b = b"Alpha.tga\0".to_vec();
         let mut raw_c = b"mid.tga\0".to_vec();
-        let mut arr_slots: [[u8; 16]; 3] = [[0; 16]; 3];
-        let write_slot = |slot: &mut [u8; 16], s: &mut Vec<u8>| {
-            let p = s.as_mut_ptr() as usize as isize;
-            slot[0..8].copy_from_slice(&p.to_le_bytes());
-            slot[8..12].copy_from_slice(&(s.len() as u32).to_le_bytes());
-            slot[12..16].copy_from_slice(&(s.capacity() as u32).to_le_bytes());
-        };
-        write_slot(&mut arr_slots[0], &mut raw_a);
-        write_slot(&mut arr_slots[1], &mut raw_b);
-        write_slot(&mut arr_slots[2], &mut raw_c);
+        let (len_a, len_b, len_c) = (raw_a.len() as u32, raw_b.len() as u32, raw_c.len() as u32);
+        let (ptr_a, ptr_b, ptr_c) = (raw_a.as_mut_ptr(), raw_b.as_mut_ptr(), raw_c.as_mut_ptr());
+        let mut arr_slots = [
+            RawExoStringSlot {
+                buf: ptr_a,
+                len: len_a,
+                _pad: [core::mem::MaybeUninit::new(0); 4],
+            },
+            RawExoStringSlot {
+                buf: ptr_b,
+                len: len_b,
+                _pad: [core::mem::MaybeUninit::new(0); 4],
+            },
+            RawExoStringSlot {
+                buf: ptr_c,
+                len: len_c,
+                _pad: [core::mem::MaybeUninit::new(0); 4],
+            },
+        ];
         let mut hdr = crate::abi::ExoArrayRec {
-            items: arr_slots.as_mut_ptr() as usize as isize,
+            items: arr_slots.as_mut_ptr().expose_provenance() as isize,
             count: 3,
             alloc: 3,
         };
-        unsafe { sort_exo_string_array(&raw mut hdr as usize as isize) };
-        let sorted_ptrs: Vec<usize> = arr_slots
+        unsafe { sort_exo_string_array((&raw mut hdr).expose_provenance() as isize) };
+        let sorted_ptrs: Vec<*mut u8> = arr_slots.iter().map(|s| s.buf).collect();
+        assert_eq!(sorted_ptrs, alloc::vec![ptr_b, ptr_c, ptr_a]);
+        let sorted_bytes: Vec<&[u8]> = arr_slots
             .iter()
-            .map(|s| isize::from_le_bytes(s[0..8].try_into().unwrap()) as usize)
+            .map(|s| unsafe { native::read_exo_bytes((s as *const RawExoStringSlot).cast::<u8>(), 64).0 })
             .collect();
         assert_eq!(
-            sorted_ptrs,
-            alloc::vec![
-                raw_b.as_ptr() as usize,
-                raw_c.as_ptr() as usize,
-                raw_a.as_ptr() as usize,
-            ]
+            sorted_bytes,
+            alloc::vec![&b"Alpha.tga\0"[..], &b"mid.tga\0"[..], &b"zeta.tga\0"[..]]
         );
     }
 }

@@ -90,6 +90,7 @@ pub fn engine_fs_path_bytes(path: &str) -> Vec<u8> {
     imp::engine_fs_path_bytes(path)
 }
 
+#[cfg(not(miri))]
 fn raw_join_sep(dir: &str, name: &str, sep: char) -> String {
     let mut out = String::with_capacity(dir.len() + 1 + name.len());
     out.push_str(dir);
