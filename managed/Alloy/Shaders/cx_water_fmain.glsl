@@ -75,22 +75,27 @@ void CxSetupWind(float fFragmentDepthOffset)
     // Reduce at vertical.
     fMainWaveAmplitude *= max(CxSqr(vSurfaceNormalWorld.z) * 101.0 - 100.0, 0.0);
 
-    float fAmplitudeNoise = texture(uNoise, fMainWavePeriod * 0.01 * vWorld.xy
-                                          - 0.005 * fTick * fMainWaveSpeed * vAreaWindDirection.xy).r;
-    fMainWaveAmplitude *= fAmplitudeNoise;
-    // WATER_DYNAMIC_DEPTH 0: the amplitude is faded out where the surface is nearly edge-on or the
-    // water is thin, because nothing displaces the DEPTH this fragment writes.
-    fMainWaveAmplitude *= min(1.0, fSurfaceNdotV * fFragmentDepthOffset);
+    if (fMainWaveAmplitude > 0.0)
+    {
+        float fAmplitudeNoise = texture(uNoise, fMainWavePeriod * 0.01 * vWorld.xy
+                                              - 0.005 * fTick * fMainWaveSpeed * vAreaWindDirection.xy).r;
+        fMainWaveAmplitude *= fAmplitudeNoise;
+        // WATER_DYNAMIC_DEPTH 0: the amplitude is faded out where the surface is nearly edge-on or the
+        // water is thin, because nothing displaces the DEPTH this fragment writes.
+        fMainWaveAmplitude *= min(1.0, fSurfaceNdotV * fFragmentDepthOffset);
+    }
 }
 
-float CxMainWaveOffset(inout vec3 vPos)
+float CxMainWaveSampleNoise(vec2 xy)
+{
+    return 1.0 - texture(uNoise, fMainWavePeriod * 0.04 * xy
+                                 - 0.01 * fTick * fMainWaveSpeed * vAreaWindDirection.xy).r;
+}
+
+float CxMainWaveWithNoise(inout vec3 vPos, float fMainWaveNoise)
 {
     // ponytail: stock calls SetupLocalWind(vPos) here for the windPointSources splash rings. No feed
     // for that array yet (#340); the offset it would add is zero.
-    float fWaveOffset = 0.0;
-
-    float fMainWaveNoise = 1.0 - texture(uNoise, fMainWavePeriod * 0.04 * vPos.xy
-                                               - 0.01 * fTick * fMainWaveSpeed * vAreaWindDirection.xy).r;
     vPos -= vAreaWindDirection * (fMainWaveNoise * fMainWaveAmplitude * 2.0 - 5.0 * fArealVariation);
     float fNoise = texture(uNoise, -vPos.xy * fMainWaveNoiseFrequency).r * fMainWaveNoiseModifier;
 
@@ -101,24 +106,27 @@ float CxMainWaveOffset(inout vec3 vPos)
     fWave *= fWave;
     fWave = 2.0 * fWave - CxSqr(fWave);
     fWave += CxSqr(fWave);
-    fWaveOffset += fMainWaveAmplitude * CxSqr(fMainWaveNoise) * (fWave - 1.0);
-    return fWaveOffset;
+    return fMainWaveAmplitude * CxSqr(fMainWaveNoise) * (fWave - 1.0);
 }
 
-float CxWavesOffset(vec3 vPos)
+float CxMainWaveOffset(inout vec3 vPos)
+{
+    float fMainWaveNoise = fMainWaveAmplitude > 1e-5 ? CxMainWaveSampleNoise(vPos.xy) : 0.0;
+    return CxMainWaveWithNoise(vPos, fMainWaveNoise);
+}
+
+float CxWavesTail(vec3 vPos, float fWave, int waveIter)
 {
     const vec2 vRotate = vec2(-0.5735764363, 0.819152044);
     const mat2 M = mat2(vRotate, vec2(-vRotate.y, vRotate.x));
     vec2 vDirection = -vAreaWindDirection.xy;
-
-    float fWave = CxMainWaveOffset(vPos);
 
     float fNoiseFrequency = 0.25;
     float fAmplitude = 0.005;
     float fSpeed = 0.14;
 
     vPos.xy += vPos.z * 0.1;
-    for (int i = 0; i < CX_WAVE_ITERATIONS; i++)
+    for (int i = 0; i < waveIter; i++)
     {
         fWave -= fAmplitude
                * abs(texture(uNoise, vPos.xy * fNoiseFrequency + vDirection.xy * fTick * fSpeed).r * 2.0 - 1.0)
@@ -130,9 +138,16 @@ float CxWavesOffset(vec3 vPos)
     return fWave;
 }
 
+float CxWavesOffset(vec3 vPos)
+{
+    float fWave = CxMainWaveOffset(vPos);
+    return CxWavesTail(vPos, fWave, CX_WAVE_ITERATIONS);
+}
+
 /// The surface normal, in WORLD space -- stock builds it here and converts to view afterwards; the
 /// Alloy lighting libs want world, so the conversion is the one that goes away.
-vec3 CxWaterNormal(vec3 vPos)
+/// Shares `fMainWaveNoise` (25u wavelength) across the 0.05u stencil and optionally reuses a converged main wave offset.
+vec3 CxWaterNormal(vec3 vPos, float mainWaveNoise, float convergedMain, vec3 convergedPos, bool useConverged, int waveIter)
 {
     vec3 vTangent = vec3(1.0, 0.0, 0.0);
     vec3 vBitangent = vec3(0.0, 1.0, 0.0);
@@ -144,13 +159,33 @@ vec3 CxWaterNormal(vec3 vPos)
     }
 
     float fOffset = 0.05;
-    float w0 = CxWavesOffset(vPos);
-    float wx = CxWavesOffset(vPos + vTangent * fOffset);
-    float wy = CxWavesOffset(vPos + vBitangent * fOffset);
+    float m0;
+    vec3 p0;
+    if (useConverged)
+    {
+        m0 = convergedMain;
+        p0 = convergedPos;
+    }
+    else
+    {
+        mainWaveNoise = fMainWaveAmplitude > 1e-5 ? CxMainWaveSampleNoise(vPos.xy) : 0.0;
+        p0 = vPos;
+        m0 = CxMainWaveWithNoise(p0, mainWaveNoise);
+    }
+    float w0 = CxWavesTail(p0, m0, waveIter);
+    vec3 px = vPos + vTangent * fOffset;
+    float wx = CxWavesTail(px, CxMainWaveWithNoise(px, mainWaveNoise), waveIter);
+    vec3 py = vPos + vBitangent * fOffset;
+    float wy = CxWavesTail(py, CxMainWaveWithNoise(py, mainWaveNoise), waveIter);
 
     vec3 vNormal = cross(vTangent * fOffset + vSurfaceNormalWorld * (wx - w0),
                          vBitangent * fOffset + vSurfaceNormalWorld * (wy - w0));
     return normalize(vNormal);
+}
+
+vec3 CxWaterNormal(vec3 vPos)
+{
+    return CxWaterNormal(vPos, 0.0, 0.0, vPos, false, CX_WAVE_ITERATIONS);
 }
 
 /// The copy's normal at uv (cx_raymarch), at this pass's own projection and pixel size.
@@ -220,22 +255,39 @@ void main()
                                                             : vCameraToWorld_n.z - CX_VECTOR_LIMIT);
     vec2 vWorldOffset = vCameraToWorld_n.xy * fDisplaceFactor;
 
-    float fDistance = CxMainWaveOffset(vWaterSurfaceCoords);
+    int dispIter = vDepth > 35.0 ? 1 : vDepth > 15.0 ? 2 : CX_DISPLACEMENT_ITERATIONS;
+    vec3 vDisplacedPos = vWaterSurfaceCoords;
+    float fMainWaveNoise0 = fMainWaveAmplitude > 1e-5 ? CxMainWaveSampleNoise(vWaterSurfaceCoords.xy) : 0.0;
+    float fDistance = CxMainWaveWithNoise(vDisplacedPos, fMainWaveNoise0);
     float fSegmentSize = 1.0;
     vWaterSurfaceCoords.xy = vWorld.xy + vWorldOffset * fDistance;
-    for (int n = 1; n < CX_DISPLACEMENT_ITERATIONS; n++)
+    float fLastMainWave = fDistance;
+    vec3 vLastShiftedPos = vDisplacedPos;
+    float fLastMove = length(vWaterSurfaceCoords.xy - vWorld.xy);
+    if (fMainWaveAmplitude > 1e-5)
     {
-        float fMainWaveOffset = CxMainWaveOffset(vWaterSurfaceCoords);
-        fSegmentSize *= 0.5;
-        fDistance += (fMainWaveOffset - fDistance) * fSegmentSize;
-        vWaterSurfaceCoords.xy = vWorld.xy + vWorldOffset * fDistance;
+        for (int n = 1; n < dispIter; n++)
+        {
+            vec3 vStepPos = vWaterSurfaceCoords;
+            fMainWaveNoise0 = CxMainWaveSampleNoise(vStepPos.xy);
+            float fMainWaveOffset = CxMainWaveWithNoise(vStepPos, fMainWaveNoise0);
+            fSegmentSize *= 0.5;
+            fDistance += (fMainWaveOffset - fDistance) * fSegmentSize;
+            vec2 nextXY = vWorld.xy + vWorldOffset * fDistance;
+            fLastMove = length(nextXY - vWaterSurfaceCoords.xy);
+            vWaterSurfaceCoords.xy = nextXY;
+            fLastMainWave = fMainWaveOffset;
+            vLastShiftedPos = vStepPos;
+        }
     }
+    bool dispConverged = fMainWaveAmplitude <= 1e-5 || fLastMove < 5e-4;
 
     vec3 vPosViewThis = (uView * vec4(vWorld + fDisplaceFactor * vCameraToWorld_n * fDistance, 1.0)).xyz;
     vViewToSurface_n = normalize(vPosViewThis);
     float fDepthOffset = max(fScreenFBDepth + vPosViewThis.z, 0.0);
 
-    vec3 N = CxWaterNormal(vWaterSurfaceCoords);
+    int waveIter = vDepth > 25.0 ? 2 : CX_WAVE_ITERATIONS;
+    vec3 N = CxWaterNormal(vWaterSurfaceCoords, fMainWaveNoise0, fLastMainWave, vLastShiftedPos, dispConverged, waveIter);
     // rain rings the surface too (weather.splash), on a level one; the same world-sized rings the puddles carry
     float fSplashFade = 0.0;
     if (uSplash > 0.0 && vSurfaceNormalWorld.z > 0.9)
@@ -249,9 +301,10 @@ void main()
     vec3 vRefractSurface = refract(vViewToSurface_n, normalize(mat3(uView) * vSurfaceNormalWorld), 1.0 / 1.33333);
     vRefraction = vViewToSurface_n + (vRefraction - vRefractSurface);
 
+    int refrIter = (fDepthOffset < 0.3 || vDepth > 20.0) ? 3 : CX_WATER_REFRACTION_ITERATIONS;
     vec4 vRefractionCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, vPosViewThis, vRefraction, fDepthOffset,
                                               CX_WATER_REFRACTION_MAX_RANGE,
-                                              CX_WATER_REFRACTION_ITERATIONS);
+                                              refrIter);
     float fRefractionModifier = clamp(1.0 + 10.0 * vRefractionCoords.w, 0.0, 1.0);
     vec3 ColorRefraction = CxFbColor(mix(vScreenCoords, vRefractionCoords.xy, fRefractionModifier));
 
@@ -314,25 +367,33 @@ void main()
                          * CX_SSS_ENERGY;
 
     // ---- reflection: the same march, out to the horizon --------------------------------------
-    vec3 ColorReflection;
+    vec3 ColorReflection = ShadedColor;
     vec3 ColorLiquid = WaterBaseColor.rgb * SubsurfaceLight;
     vec3 vReflect = reflect(vViewToSurface_n, vFragmentNormal);
-    vec4 vReflectedCoords = CxReflectionCoords(uFbDepth, uProj, uNearFar, vPosViewThis, vReflect, fDepthOffset);
-    float fReflectionMod = clamp(1.0 - vReflectedCoords.w, 0.0, 1.0);
-    // stock's own test is on fReflectionMod >= 0 after its clamp, so the branch always runs: a ray that leaves
-    // the screen samples the clamped edge, weighted down by the march's own miss measure (fswater.shd:472-482)
-    ColorReflection = CxFbColor(clamp(vReflectedCoords.xy, vec2(0.001), vec2(0.999)));
-    vec3 vReflectedNormal = CxCopyNormal(clamp(vReflectedCoords.xy, vec2(0.001), vec2(0.999)));
-    fReflectionMod *= 1.0 - CxFogAlpha(-vReflectedCoords.z);
-    ColorReflection = mix(vec3(0.0), ColorReflection,
-                          clamp(0.1 - 4.0 * dot(vReflectedNormal, vReflect), 0.0, 1.0));
-    // The miss and the reject both land on the SHADED surface, which is vanilla's flat-horizon
-    // look. #129's probe fallback is exactly the custom shading this ticket removes.
-    ColorReflection = mix(ShadedColor, ColorReflection, fReflectionMod);
+    float fFresnelSpecularity = mix(CX_WATER_SPECULARITY, 1.0, CxFresnel(NdotV));
+    if (fFresnelSpecularity >= 0.03 && vReflect.z <= 0.7)
+    {
+        int reflIter = vDepth > 20.0 ? 6 : 10;
+        vec4 vReflectedCoords = CxReflectionCoords(uFbDepth, uProj, uNearFar, vPosViewThis, vReflect, fDepthOffset, reflIter);
+        float fReflectionMod = clamp(1.0 - vReflectedCoords.w, 0.0, 1.0);
+        if (fReflectionMod > 0.001)
+        {
+            // stock's own test is on fReflectionMod >= 0 after its clamp, so the branch always runs: a ray that leaves
+            // the screen samples the clamped edge, weighted down by the march's own miss measure (fswater.shd:472-482)
+            vec2 ruv = clamp(vReflectedCoords.xy, vec2(0.001), vec2(0.999));
+            ColorReflection = CxFbColor(ruv);
+            vec3 vReflectedNormal = CxCopyNormal(ruv);
+            fReflectionMod *= 1.0 - CxFogAlpha(-vReflectedCoords.z);
+            ColorReflection = mix(vec3(0.0), ColorReflection,
+                                  clamp(0.1 - 4.0 * dot(vReflectedNormal, vReflect), 0.0, 1.0));
+            // The miss and the reject both land on the SHADED surface, which is vanilla's flat-horizon
+            // look. #129's probe fallback is exactly the custom shading this ticket removes.
+            ColorReflection = mix(ShadedColor, ColorReflection, fReflectionMod);
+        }
+    }
 
     // ---- composite ---------------------------------------------------------------------------
     ColorLiquid = mix(ColorLiquid, ColorRefraction, fRefractionTransparency);
-    float fFresnelSpecularity = mix(CX_WATER_SPECULARITY, 1.0, CxFresnel(NdotV));
     vec3 lit = CxLitFloor(ColorLiquid + ColorReflection * fFresnelSpecularity);
 
     // #129's term views, kept: water composites four things that can each be wrong on their own and

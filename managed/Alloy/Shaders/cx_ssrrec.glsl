@@ -86,18 +86,20 @@ bool CxRecRead(sampler2D recN, sampler2D recW, sampler2D hiZ, ivec2 p, out vec3 
     return true;
 }
 
-/// As <see cref="CxRecRead"/>, rejecting matte records (rough >= cap) before touching hiZ or recW.
+/// As <see cref="CxRecRead"/>, rejecting matte or sub-threshold records before touching hiZ or decoding normals.
 bool CxRecReadCapped(sampler2D recN, sampler2D recW, sampler2D hiZ, ivec2 p, float cap, out vec3 n, out float rough, out vec3 w)
 {
     vec4 r = texelFetch(recN, p, 0);
     n = vec3(0.0); rough = 1.0; w = vec3(0.0);
     if (!(r.w > 0.0) || !(r.z < cap)) return false;
+    vec3 cw = texelFetch(recW, p, 0).rgb;
+    if (!(max(cw.r, max(cw.g, cw.b)) > CX_SSR_WEIGHT.x)) return false;
     float k = texelFetch(hiZ, p, 0).r;
     float e = abs(r.w * k - 1.0);
     if (!(e < CX_SSR_RECORD) && !(e < CX_SSR_RECORD + CxHiZSlack(hiZ, p, k))) return false;
     n = CxOctDecode(r.xy);
     rough = r.z;
-    w = texelFetch(recW, p, 0).rgb;
+    w = cw;
     return true;
 }
 

@@ -15,6 +15,45 @@ public static partial class TileBuild
     /// <c>CNWCTile::SetTileExplored</c> @0x90de40 calls with <c>explored == 0</c> whenever the module's
     /// fog-of-war bits are set. While a tile is fogged its reveal ramp is held at 0, exactly as the
     /// @0x481000 BSP visitor holds the engine's.</summary>
+    private sealed class TileFadeListState
+    {
+        public int[] Active = new int[256];
+        public int Count;
+        public long TilesMarkClock = -1;
+        public int TilesHigh = -1, TilesLive = -1;
+        public uint SceneVal;
+        public bool Dirty = true;
+    }
+
+    private static readonly TileFadeListState _fadeList = new();
+
+    private static void SyncActiveTiles(DbId scene)
+    {
+        TileFadeListState fl = _fadeList;
+        long clk = SceneDb.Tiles.MarkClock;
+        int high = SceneDb.Tiles.High, live = SceneDb.Tiles.Live;
+        if (!fl.Dirty && fl.SceneVal == scene.Value && fl.TilesMarkClock == clk && fl.TilesHigh == high && fl.TilesLive == live)
+            return;
+        int n = 0;
+        for (int t = 1; t < high; t++)
+        {
+            if (!SceneDb.Tiles.LiveAt(t) || SceneDb.TileScene[t] != scene) continue;
+            if (SceneDb.TileFadeBoxN[t] > 0 || SceneDb.TileFogged[t]
+                || SceneDb.TileReveal[t] < 1f || SceneDb.TileFade[t] < 1f
+                || _published[t] != SceneDb.TileFade[t] || _publishedReveal[t] != SceneDb.TileReveal[t])
+            {
+                if (n == fl.Active.Length) Array.Resize(ref fl.Active, fl.Active.Length * 2);
+                fl.Active[n++] = t;
+            }
+        }
+        fl.Count = n;
+        fl.SceneVal = scene.Value;
+        fl.TilesMarkClock = clk;
+        fl.TilesHigh = high;
+        fl.TilesLive = live;
+        fl.Dirty = false;
+    }
+
     public static void SetFoggedByWar(DbId scene, Vector3 pos, bool fogged)
     {
         int t = At(scene, pos);
@@ -22,6 +61,8 @@ public static partial class TileBuild
         if (SceneDb.TileFogged[t] == fogged) return;
         SceneDb.TileFogged[t] = fogged;
         if (fogged) SceneDb.TileReveal[t] = 0f;
+        if (fogged || SceneDb.TileReveal[t] < 1f) _veiled = Math.Max(_veiled, 1);
+        _fadeList.Dirty = true;
         SceneDb.Tiles.Mark(t, Dirty.Visible);
         Publish(t);
     }
@@ -35,9 +76,12 @@ public static partial class TileBuild
             if (!SceneDb.Tiles.LiveAt(t) || SceneDb.TileScene[t] != scene) continue;
             SceneDb.TileFade[t] = 1f;
             SceneDb.TileFadeAcc[t] = 0f;
-            SceneDb.TileReveal[t] = SceneDb.TileFogged[t] ? 0f : 1f;
+            float reveal = SceneDb.TileFogged[t] ? 0f : 1f;
+            SceneDb.TileReveal[t] = reveal;
+            if (reveal < 1f) _veiled = Math.Max(_veiled, 1);
             Publish(t);
         }
+        _fadeList.Dirty = true;
     }
 
     /// <summary>The fade plane's TARGET: the camera's FOLLOW target's position, which
@@ -65,12 +109,22 @@ public static partial class TileBuild
                                 DbId cam = default)
     {
         _fadeTicks++;
-        int fading = 0, veiled = 0, classified = 0, out_ = 0;
         bool planeOk = TileFadeRamp.Plane(target, camPos, out float nx, out float ny, out float d);
         // ProcessTriMeshParts @0x480d40 takes the fade path for (mode == 1 && the plane stands) || mode == 4:
         // mode 4 ("always") fades the roof whatever the camera is doing, so it must not be gated on the
         // plane -- and with mode 4 there is no plane to test against, so every tilefade-1 tile fades out.
         bool live = TileFadeRamp.FadeLive(geomFadeMode, planeOk);
+        if (!live && _fading == 0 && _veiled == 0)
+        {
+            _classified = 0;
+            _fadingOut = 0;
+            _culling = false;
+            _fadeMode = geomFadeMode;
+            _planeOk = planeOk;
+            _fadeTarget = target;
+            return;
+        }
+        int fading = 0, veiled = 0, classified = 0, out_ = 0;
         bool always = live && !planeOk;
         // Only tiles IN FRONT of the camera are classified. TileFadeRamp.Tick's own cull takes all six
         // frustum planes (BoxVisible), as the engine's BSP visitor does; this culls against the
@@ -85,8 +139,12 @@ public static partial class TileBuild
         Vector3 fwd = cull ? DbCamera.Forward(cam) : Vector3.Zero;
         if (cull && fwd.LengthSquared() < 1e-6f) cull = false;
         _culling = cull;
-        for (int t = 1; t < SceneDb.Tiles.High; t++)
+        SyncActiveTiles(scene);
+        int[] active = _fadeList.Active;
+        int activeCount = _fadeList.Count;
+        for (int k = 0; k < activeCount; k++)
         {
+            int t = active[k];
             if (!SceneDb.Tiles.LiveAt(t) || SceneDb.TileScene[t] != scene) continue;
             int nb = SceneDb.TileFadeBoxN[t];
             bool inView = !cull || !BoxBehind(SceneDb.TileBmin[t], SceneDb.TileBmax[t], camPos, fwd);

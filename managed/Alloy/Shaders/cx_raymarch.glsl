@@ -68,14 +68,18 @@ vec4 CxRayIntersect(sampler2D depth, mat4 proj, vec2 nf, vec3 vPosViewOrigin, ve
     return vec4(vRayIntersectionCoords.x, vRayIntersectionCoords.y, -fRayIntersectionDepth, fDepthDeltaMin);
 }
 
-vec4 CxReflectionCoords(sampler2D depth, mat4 proj, vec2 nf, vec3 vPosViewThis, vec3 vReflect, float fDepthOffset)
+vec4 CxReflectionCoords(sampler2D depth, mat4 proj, vec2 nf, vec3 vPosViewThis, vec3 vReflect, float fDepthOffset, int nIterations)
 {
-    const int nIterations = 10;
     float fDepthMax = mix(mix(nf.y, 0.0, 0.5 + 0.5 * vReflect.z), 100.0, 0.1);
     float fDepthDeltaMax = fDepthMax + vPosViewThis.z;
     float fMaxDistance = clamp(abs(fDepthDeltaMax), 1.0, 30.0);
     vec4 c = CxRayIntersect(depth, proj, nf, vPosViewThis, vReflect, fDepthOffset, fMaxDistance, nIterations);
     return vec4(c.xyz, clamp(abs(c.w / 0.2), 0.0, 1.0));
+}
+
+vec4 CxReflectionCoords(sampler2D depth, mat4 proj, vec2 nf, vec3 vPosViewThis, vec3 vReflect, float fDepthOffset)
+{
+    return CxReflectionCoords(depth, proj, nf, vPosViewThis, vReflect, fDepthOffset, 10);
 }
 /// inc_common's GetNormalVector: the VIEW-space normal of whatever a copy's depth holds at these
 /// coordinates, used only to reject a reflection off a surface facing away from the ray. Central

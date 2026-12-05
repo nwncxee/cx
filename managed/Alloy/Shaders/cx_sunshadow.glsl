@@ -89,6 +89,14 @@ float CxSunTaps(int i, vec3 ndc, float slope, vec2 texel)
     vec2 uv = ndc.xy * 0.5 + 0.5;
     float layer = float(i);
     float ref = ndc.z * 0.5 + 0.5 - uSunBias[i] * (1.0 + slope);
+#ifdef CX_BLENDED_LIT
+    float vs = texture(uSunShadow, vec4(uv, layer, ref));
+    float vd = 1.0;
+    if (uSunDyn[i] > 0.5)
+        if (vs > 0.0)
+            vd = texture(uSunDynShadow, vec4(uv, layer, ref));
+    return min(vs, vd);
+#else
 #ifdef CX_SUN_SOFT
     if (cxSunState == 1)
     {
@@ -113,6 +121,7 @@ float CxSunTaps(int i, vec3 ndc, float slope, vec2 texel)
                        + texture(uSunDynShadow, vec4(uv + vec2(-o.x,  o.y), layer, ref))
                        + texture(uSunDynShadow, vec4(uv + vec2( o.x,  o.y), layer, ref)));
     return min(vs, vd);
+#endif
 }
 
 #ifdef CX_SUN_SOFT
@@ -137,6 +146,7 @@ float CxSunPenumbra(vec2 uv, float layer, float ref, vec2 texel, bool dyn, out b
     float sum = 0.0, n = 0.0;
     float sr = min(uLocalSoft.x, ref * uSunPenum);
     int ns = min(CxSearchTaps(), CX_SUN_SEARCH);
+    if (layer >= 1.5) ns = min(ns, 4);
     mat2 ring = CxSpin(ns, 0.0, sr);
     vec2 dir = vec2(1.0, 0.0);
     for (int k = 0; k < ns; k++)
@@ -219,6 +229,7 @@ float CxSunFilter(int i, vec3 ndc, vec3 worldPos, float slope, vec2 texel, float
         int taps = min(int(uLocalPcss.z), CX_VOGEL_MAX);
         float rot = fract(CxShadowNoise(worldPos) + uLocalPcss.y);
         float vs = CxSunDisc(uSunShadow, uv, layer, ref, texel, rs, taps, rot);
+        if (vs <= 0.0) return 0.0;
         float vd = uSunDyn[i] > 0.5 ? CxSunDisc(uSunDynShadow, uv, layer, ref, texel, rs, taps, rot) : 1.0;
         return min(vs, vd);
     }

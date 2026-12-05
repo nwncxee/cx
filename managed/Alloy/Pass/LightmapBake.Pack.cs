@@ -331,6 +331,34 @@ internal static unsafe partial class LightmapBake
     /// <summary>Texel area a rect takes on a page: its cell.</summary>
     private static long Area(in Rect r) => (long)Cell(r.W) * Cell(r.H);
 
+    /// <summary>Maximum milliseconds a settled <see cref="Pack"/> pass spends per frame outside the loading hold,
+    /// so a dense arrival spreads smoothly across frames instead of hitching one.</summary>
+    private const double PackBudgetMs = 2.0;
+
+    /// <summary>Evicts one page for a newcomer, latching per-class failure so a full pool does not rescan every
+    /// remaining rect in <see cref="_toPack"/>. A failed baseline eviction covers fine rects too, because
+    /// baseline eviction already inspects every page regardless of reach.</summary>
+    internal static bool PackTryEvict(bool fine, ref bool noEvictFine, ref bool noEvictBase)
+    {
+        if (fine)
+        {
+            if (noEvictFine) return false;
+            if (EvictPage(1f) >= 0) return true;
+            noEvictFine = true;
+            return false;
+        }
+        if (noEvictBase) return false;
+        if (EvictPage(0f) >= 0) return true;
+        noEvictBase = true;
+        noEvictFine = true;
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="elapsedTicks"/> at <paramref name="frequency"/> has reached
+    /// <see cref="PackBudgetMs"/> while not in the loading hold.</summary>
+    internal static bool PackOverBudget(long elapsedTicks, long frequency, bool hold)
+        => !hold && elapsedTicks * 1000.0 >= PackBudgetMs * frequency;
+
     /// <summary>Shelf-pack the new rects, tallest first (so the cap drops the smallest last), once no
     /// newcomer has arrived for the settle window: an enrolment drains over many frames, and a shelf opened
     /// per frame's trickle packed an area's 3.7 pages of rects into 8.</summary>
@@ -346,13 +374,21 @@ internal static unsafe partial class LightmapBake
         if (!FitDensity()) return;
         _toPack.Sort((a, b) => _rects[b].H.CompareTo(_rects[a].H));
         int placedN = 0;
+        bool noEvictFine = false, noEvictBase = false;
+        long t0 = Stopwatch.GetTimestamp();
         for (int k = 0; k < _toPack.Count; k++)
         {
+            if ((k & 31) == 0 && k > 0 && PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold))
+            {
+                StampPack(placedN);
+                _toPack.RemoveRange(0, k);
+                return;
+            }
             int ri = _toPack[k];
             ref Rect r = ref _rects[ri];
             if (!Place(ref r))
             {
-                if (EvictPage(r.Tier < Baseline ? 1f : 0f) >= 0 && Place(ref r)) goto placed;
+                if (PackTryEvict(r.Tier < Baseline, ref noEvictFine, ref noEvictBase) && Place(ref r)) goto placed;
                 if (r.Tier < Baseline) { Drop(ri, queued: false); _refineAt = _frame + RefuseBackoffFrames; continue; }
                 // the pages are full of re-key orphans (a shelf cannot free): repack everything from nothing
                 // once, and only then refuse. The slots re-enrol next frame and adopt their files from the cache.

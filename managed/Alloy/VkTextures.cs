@@ -279,18 +279,20 @@ internal static class VkTextures
     }
 
     /// <summary><paramref name="gl"/> is a copy of <paramref name="src"/>'s texels under sampler <paramref name="s"/>:
-    /// the same image, its own index. A no-op when the source has no mirror.</summary>
-    internal static void Clone(uint src, uint gl, in SamplerDesc s)
+    /// the same image, its own index. Returns false when the source has no mirror or is parked waiting for room
+    /// (marking it wanted in the parked case).</summary>
+    internal static bool Clone(uint src, uint gl, in SamplerDesc s)
     {
         VkTexState t = _s;
-        // ponytail: a source waiting for room clones nothing; a clone that waits beside it lifts this
-        if (t.Dev == null || !t.ByName.TryGetValue(src, out Entry? e) || e.Image.IsNull) return;
+        if (t.Dev == null || !t.ByName.TryGetValue(src, out Entry? e)) return false;
+        if (e.Image.IsNull) { e.Wanted = true; return false; }
         Forget(gl);
         if (!t.Samplers.TryGetValue(s, out SamplerId sid)) t.Samplers[s] = sid = t.Dev.CreateSampler(s);
         t.ByName[gl] = new Entry { Image = e.Image, Handle = t.Dev.Bindless(e.Image, sid), Sampler = s, SamplerId = sid, Bytes = e.Bytes,
                                    F = e.F, W = e.W, H = e.H, Mips = e.Mips, Grey = e.Grey, Label = e.Label };
         t.Gen++;
         t.Refs[e.Image.Value] = t.Refs.GetValueOrDefault(e.Image.Value) + 1;
+        return true;
     }
 
     /// <summary>One cell of an uncompressed sheet, tightly packed for Vulkan: four channels as RGBA8, three widened
@@ -449,6 +451,8 @@ internal static class VkTextures
         check.Expect(Math.Abs(Sampler(0x2703, 0x2601, 0x2901, 0x2901, aniso: 4f).Aniso - 4f) < 1e-6f
                   && Math.Abs(s.Aniso - 1f) < 1e-6f,
             "the sampler asks for the level its caller named -- four samples for 4, and one where the caller takes no anisotropy");
+        check.Expect(!Clone(0x7FFFFFFEu, 0x7FFFFFFFu, s) && !Has(0x7FFFFFFFu),
+            "cloning a missing or unseated source returns false and registers no broken target");
         log.Info(check.Ok ? "VkTextures.SelfCheck: passed" : "VkTextures.SelfCheck: FAILED");
         return check.Ok;
     }

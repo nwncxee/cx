@@ -165,7 +165,7 @@ internal static unsafe partial class LightmapBake
             byte[]? plain = FixtureBake(vk, log, dir, out _, out _);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
-            VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, 960);
+            VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, 480);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             check.Expect(VramLadder.ShadowsLowered && CasterPass.CubeFaceSize * 2 == cube, $"E7: the climb did not lower the cubes from {cube}");
             check.Expect(BakeCubeSize == cube && ShadowLook() == look,

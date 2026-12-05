@@ -136,27 +136,27 @@ internal static unsafe partial class DrawRecipe
     private const byte RetireIgnored = 0, RetireNotHeld = 1, RetireOrphaned = 2, RetireNow = 3;
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_recipe_slots_new();
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_high(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_count(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_cap(IntPtr s);
-    [DllImport("cxrs")] private static extern void cxrs_recipe_slots_set_cap(IntPtr s, int cap);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_is_held(IntPtr s, int r);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_is_orphan(IntPtr s, int r);
-    [DllImport("cxrs")] private static extern uint cxrs_recipe_slots_gen(IntPtr s, int r);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_users(IntPtr s, int r);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_spilled(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_retired_total(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_retired_in_use(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_double_retire(IntPtr s);
-    [DllImport("cxrs")] private static extern void cxrs_recipe_slots_reset_counts(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_take(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_assign(IntPtr s, int oldR, int newR);
-    [DllImport("cxrs")] private static extern byte cxrs_recipe_slots_request_retire(IntPtr s, int r);
-    [DllImport("cxrs")] private static extern byte cxrs_recipe_slots_retire_dynamic(IntPtr s, int r, uint expectedGen);
-    [DllImport("cxrs")] private static extern void cxrs_recipe_slots_pump_quarantine(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_range_wait_len(IntPtr s);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_enqueue_range_wait(IntPtr s, int r);
-    [DllImport("cxrs")] private static extern int cxrs_recipe_slots_drain_range_wait(IntPtr s, uint* dst, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_high(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_count(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_cap(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_recipe_slots_set_cap(IntPtr s, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_is_held(IntPtr s, int r);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_is_orphan(IntPtr s, int r);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_recipe_slots_gen(IntPtr s, int r);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_users(IntPtr s, int r);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_spilled(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_retired_total(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_retired_in_use(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_double_retire(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_recipe_slots_reset_counts(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_take(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_assign(IntPtr s, int oldR, int newR);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_recipe_slots_request_retire(IntPtr s, int r);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_recipe_slots_retire_dynamic(IntPtr s, int r, uint expectedGen);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_recipe_slots_pump_quarantine(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_range_wait_len(IntPtr s);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_enqueue_range_wait(IntPtr s, int r);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_recipe_slots_drain_range_wait(IntPtr s, uint* dst, int cap);
 
     private readonly struct NodeMtrKey : IEquatable<NodeMtrKey>
     {
@@ -535,6 +535,8 @@ internal static unsafe partial class DrawRecipe
     /// <summary>Slots ever handed out: the bound of a walk over the whole table, free and retired ones included
     /// (each reads as its last tenant until a new one fills it).</summary>
     internal static int High => cxrs_recipe_slots_high(_own.Slots);
+    /// <summary>Bumped whenever a <c>.mtr</c> resource lands in the cache, so readers keyed on material overrides can skip walking.</summary>
+    internal static int MtrSerial => System.Threading.Volatile.Read(ref _own.MtrSerial);
     /// <summary>Bumped whenever a CONTENT recipe is interned or reclassified, so a reader keyed on the content
     /// set walks the table only when its answer can have moved.</summary>
     internal static int ContentSerial => System.Threading.Volatile.Read(ref _own.ContentSerial);

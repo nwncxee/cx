@@ -207,6 +207,7 @@ internal static unsafe partial class TexRegistry
         (long sv_acq, long sv_hits, long sv_up, long sv_fail, long sv_evict, long sv_marks, long sv_full) =
             (_acquires, _hits, _uploads, _failed, _evicted, _marks, _full);
         long sv_cov = _covUnknown;
+        long sv_depOverflow = _depOverflow;
         var sv_loud = new List<string>(_loudOnce);
         // Snapshot the whole Rust state machine plus the C# mirror arrays before the check runs.
         IntPtr sv_tbl;
@@ -217,6 +218,7 @@ internal static unsafe partial class TexRegistry
         ulong[] sv_handle;
         bool[] sv_preview;
         string?[] sv_resref;
+        List<ulong> sv_depSeen;
         int sv_mints = (int)_mints;
         lock (_lock)
         {
@@ -228,6 +230,7 @@ internal static unsafe partial class TexRegistry
             sv_handle = (ulong[])_handle.Clone();
             sv_preview = (bool[])_preview.Clone();
             sv_resref = (string?[])_resref.Clone();
+            sv_depSeen = new List<ulong>(_depDedup.Seen);
         }
         var sv_grave = new List<uint>(_graveyard);
         var sv_dying = new List<ulong>(_dyingHandles);
@@ -442,6 +445,7 @@ internal static unsafe partial class TexRegistry
 
         ok &= RuntimeOverrideCheck(log);
         ok &= SamplerOverrideCheck(log);
+        ok &= DependentDedupAndRemintCheck(log);
 
         // a handle to an evicted slot resolves to nothing: the whole reason no holder needs a death notice
         Retire(a.Index);
@@ -461,6 +465,8 @@ internal static unsafe partial class TexRegistry
             sv_handle.CopyTo(_handle, 0);
             sv_preview.CopyTo(_preview, 0);
             sv_resref.CopyTo(_resref, 0);
+            _depDedup.Seen.Clear();
+            foreach (ulong k in sv_depSeen) _depDedup.Seen.Add(k);
             SyncTableLocked();
         }
         _mints = sv_mints;
@@ -475,6 +481,7 @@ internal static unsafe partial class TexRegistry
         (_acquires, _hits, _uploads, _failed, _evicted, _marks, _full) =
             (sv_acq, sv_hits, sv_up, sv_fail, sv_evict, sv_marks, sv_full);
         _covUnknown = sv_cov;
+        _depOverflow = sv_depOverflow;
         _loudOnce.Clear();
         foreach (string cause in sv_loud) _loudOnce.Add(cause);
         return ok;
@@ -573,6 +580,61 @@ internal static unsafe partial class TexRegistry
         _waiting.Clear();
         foreach (int w in waiting) _waiting.Enqueue(w);
         log.Info(check.Ok ? "TexRegistry.SamplerOverride.SelfCheck: passed" : "TexRegistry.SamplerOverride.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    /// <summary>Repeated <see cref="AddDependent"/> calls for the same (slot, part) record a single edge, and
+    /// parts waiting on a remint-pending resident slot (<c>_handle == 0 &amp;&amp; _samplerWish</c>) are recorded
+    /// and woken when <see cref="MarkDependents"/> runs.</summary>
+    private static bool DependentDedupAndRemintCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.DependentDedupAndRemint.SelfCheck");
+        int[] queued;
+        lock (_lock) queued = _samplerQ.ToArray();
+        int p = SceneDb.Parts.Alloc().Index;
+        SceneDb.Parts.TakeDirty();
+
+        long over0 = _depOverflow;
+        TexId loading = Insert("cx_dep_dedup", TexKind.Plain);
+        for (int k = 0; k < 100; k++) AddDependent(loading, p);
+        int edges = 0;
+        lock (_lock) for (int e = _depHead[loading.Index]; e >= 0; e = _depNext[e]) edges++;
+        check.Expect(edges == 1 && _depOverflow == over0,
+            $"duplicate dependent edges did not deduplicate (edges {edges}, overflow {_depOverflow - over0})");
+        Land(loading, 0xB1u, 64);
+        check.Expect(_depHead[loading.Index] == -1 && !_depDedup.Seen.Contains(DepKey(loading.Index, p))
+                     && (SceneDb.Parts.DirtyAt(p) & Dirty.Texture) != 0,
+            "landing did not wake deduplicated dependent part and free its edge");
+
+        SceneDb.Parts.TakeDirty();
+        TexId remint = Insert("cx_dep_remint", TexKind.Plain);
+        Land(remint, 0xB2u, 64, handle: 0xC0FFEE11u);
+        Release(remint);
+        TexId again = Insert("cx_dep_remint", TexKind.Plain);
+        check.Expect(_state[again.Index] == TexState.Resident && _handle[again.Index] == 0 && _samplerWish[again.Index],
+            "re-acquiring a previously handled idle slot did not arm sampler remint");
+        AddDependent(again, p);
+        AddDependent(again, p);
+        edges = 0;
+        lock (_lock) for (int e = _depHead[again.Index]; e >= 0; e = _depNext[e]) edges++;
+        check.Expect(edges == 1, $"remint-pending dependent did not record once (edges {edges})");
+        lock (_lock) MarkDependents(again.Index);
+        check.Expect(_depHead[again.Index] == -1 && !_depDedup.Seen.Contains(DepKey(again.Index, p))
+                     && (SceneDb.Parts.DirtyAt(p) & Dirty.Texture) != 0,
+            "remint completion did not mark its dependent part Dirty.Texture or free its edge");
+
+        SceneDb.Parts.TakeDirty();
+        SceneDb.Parts.Free(SceneDb.Parts.IdAt(p));
+        SceneDb.Parts.TakeDirty();
+        if (Valid(loading)) Retire(loading.Index);
+        if (Valid(remint)) Retire(remint.Index);
+        if (Valid(again)) Retire(again.Index);
+        lock (_lock)
+        {
+            _samplerQ.Clear();
+            foreach (int q in queued) _samplerQ.Enqueue(q);
+        }
+        log.Info(check.Ok ? "TexRegistry.DependentDedupAndRemint.SelfCheck: passed" : "TexRegistry.DependentDedupAndRemint.SelfCheck: FAILED");
         return check.Ok;
     }
 }

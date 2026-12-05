@@ -16,7 +16,7 @@ internal sealed unsafe partial class VkBackend
         public VkPipeline Handle = handle;
         public readonly string? Key = key;
         public int Refs = 1;
-        public bool Optimised, Dead;
+        public bool Optimised, Dead, Failed;
         /// <summary>What a graphics pipeline was built from, with the two state bits a key folds in and the label its
         /// handle is named by, so the backend can build it again at another specialization. Unset for a compute one.</summary>
         public PipelineDesc Desc;
@@ -99,7 +99,7 @@ internal sealed unsafe partial class VkBackend
         int made = 0, kept = 0;
         foreach (PipeObj o in _shared.Values)
         {
-            if (o.Dead) continue;
+            if (o.Dead || o.Handle.IsNull) continue;
             if (!_shaders.TryGet((o.Desc.Ms.IsNull ? o.Desc.Vs : o.Desc.Ms).Value, out _) || !_shaders.TryGet(o.Desc.Fs.Value, out _))
             {
                 kept++;
@@ -107,7 +107,7 @@ internal sealed unsafe partial class VkBackend
                 continue;
             }
             bool linked = Libraries && o.Desc.Ms.IsNull;
-            VkPipeline fresh = linked ? Linked(o.Desc, o.Dyn, o.What) : Build(o.Desc, o.Dyn, Part.Whole, null, 0, o.What);
+            VkPipeline fresh = linked ? Linked(o.Desc, o.Dyn, o.What) : Build(o.Desc, o.Dyn, Part.Whole, null, 0, o.What, out _);
             if (fresh.IsNull) { kept++; continue; }
             VkPipeline old = o.Handle;
             o.Handle = fresh;
@@ -178,7 +178,19 @@ internal sealed unsafe partial class VkBackend
         if (d.Raster.DepthClamp && !_depthClamp) return Refused<PipelineId>($"{what}: this device has no depth clamp");
         bool dyn = DynamicBlend;
         string key = PipeKey(d, dyn);
-        if (_shared.TryGetValue(key, out PipeObj? obj)) obj.Refs++;
+        if (_shared.TryGetValue(key, out PipeObj? obj) && !obj.Dead && !obj.Failed)
+        {
+            if (obj.Handle.IsNull)
+            {
+                pipe = Build(d, dyn, Part.Whole, null, 0, what, out _);
+                if (pipe.IsNull) return default;
+                Tallied(since, d.Prewarmed, what);
+                Name(VkObjectType.Pipeline, pipe.Handle, what);
+                obj.Handle = pipe;
+                obj.Optimised = true;
+            }
+            obj.Refs++;
+        }
         else
         {
             // ponytail: a mesh pipeline is built whole on the frame, once per device, against ADR 0054's library link; libraries would cover it once the pre-raster part takes task and mesh stages
@@ -191,7 +203,7 @@ internal sealed unsafe partial class VkBackend
                 _log.Always($"VkBackend: REFUSED the pipeline library path at {what} (logged above) -- every pipeline is built "
                           + "whole on the frame from here on, as on a device without libraries");
             }
-            if (!linked) pipe = Build(d, dyn, Part.Whole, null, 0, what);
+            if (!linked) pipe = Build(d, dyn, Part.Whole, null, 0, what, out _);
             if (pipe.IsNull) return default;
             Tallied(since, d.Prewarmed, what);
             Name(VkObjectType.Pipeline, pipe.Handle, what);
@@ -200,6 +212,47 @@ internal sealed unsafe partial class VkBackend
             if (linked) QueueOptimised(obj, d, dyn, what);
         }
         return new PipelineId(_pipelines.Add(new VkPipe(obj, false, d.Depth, d.Raster, dyn, d.Blend, d.Targets.ColorCount, d.Targets.Colors[0])));
+    }
+
+    /// <summary>Request a <see cref="Part.Whole"/> graphics pipeline on <c>LinkWorker</c> without stalling the frame
+    /// thread (used by mesh pipelines and late async prewarm). Returns false on validation or worker refusal; returns
+    /// true with <paramref name="ready"/> populated once compiled, or <c>default</c> while compilation is in flight.</summary>
+    internal bool CreatePipelineAsync(in PipelineDesc d, out PipelineId ready)
+    {
+        ready = default;
+        if (!OnThread("CreatePipelineAsync")) return false;
+        if (!_lib.Done.IsEmpty) SwapOptimised();
+        string what = d.Label ?? "pipeline";
+        bool mesh = !d.Ms.IsNull;
+        if (mesh && !_mesh) return Fault($"{what}: a mesh pipeline on a device without mesh shaders ({_meshWhy})");
+        if (!_shaders.TryGet((mesh ? d.Ms : d.Vs).Value, out _) || !_shaders.TryGet(d.Fs.Value, out _))
+            return Fault($"{what}: a graphics pipeline needs a live vertex or mesh stage and a fragment stage");
+        if (!d.Ts.IsNull && !_shaders.TryGet(d.Ts.Value, out _)) return Fault($"{what}: stale task stage");
+        if (!d.Gs.IsNull && !_shaders.TryGet(d.Gs.Value, out _)) return Fault($"{what}: stale geometry stage");
+        if (!d.Layout.IsNull && !_layouts.TryGet(d.Layout.Value, out _)) return Fault($"{what}: stale vertex layout");
+        if (d.Raster.DepthClamp && !_depthClamp) return Fault($"{what}: this device has no depth clamp");
+        bool dyn = DynamicBlend;
+        string key = PipeKey(d, dyn);
+        if (_shared.TryGetValue(key, out PipeObj? obj))
+        {
+            if (obj.Failed) { _shared.Remove(key); return false; }
+            if (obj.Dead) _shared.Remove(key);
+            else if (obj.Handle.IsNotNull)
+            {
+                obj.Refs++;
+                ready = new PipelineId(_pipelines.Add(new VkPipe(obj, false, d.Depth, d.Raster, dyn, d.Blend, d.Targets.ColorCount, d.Targets.Colors[0])));
+                return true;
+            }
+            else return true;
+        }
+        obj = new PipeObj(default, key) { Desc = d, Dyn = dyn, What = what };
+        _shared[key] = obj;
+        if (!QueueWhole(obj, d, dyn, what))
+        {
+            _shared.Remove(key);
+            return false;
+        }
+        return true;
     }
 
     /// <summary>What a compiled pipeline is made of: its four parts' keys, so a pipeline and the libraries it links from
@@ -249,20 +302,30 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The <paramref name="parts"/> of <paramref name="d"/>'s pipeline: a whole pipeline, or one library part
     /// that keeps what an optimised link needs. Given <paramref name="libs"/> it links those <paramref name="nlibs"/>
     /// libraries instead, optimised when <paramref name="parts"/> is <see cref="Part.Whole"/>. Null (logged) when refused.
-    /// On the worker it writes only the cache object, which Vulkan synchronises; the frame thread marks it dirty.</summary>
-    private VkPipeline Build(in PipelineDesc d, bool dyn, Part parts, VkPipeline* libs, int nlibs, string what)
+    /// On the worker it writes only the worker cache object and returns any refusal text in <paramref name="error"/>.</summary>
+    private VkPipeline Build(in PipelineDesc d, bool dyn, Part parts, VkPipeline* libs, int nlibs, string what,
+                             out string? error, VkPipelineCache cache = default, bool onWorker = false,
+                             VkShader[]? wholeStages = null, in VertexLayoutDesc wholeLayout = default)
     {
+        error = null;
         SpecBlock spec;
         Specialize(&spec);
         VkPipelineShaderStageCreateInfo* stages = stackalloc VkPipelineShaderStageCreateInfo[3];
         int ns = 0;
-        if (libs == null && (parts & Part.PreRaster) != 0)
+        if (wholeStages != null)
         {
-            if (!d.Ts.IsNull) stages[ns++] = Stage(ShaderOf(d.Ts), &spec.Info);
-            stages[ns++] = Stage(ShaderOf(d.Ms.IsNull ? d.Vs : d.Ms), &spec.Info);
-            if (!d.Gs.IsNull) stages[ns++] = Stage(ShaderOf(d.Gs), &spec.Info);
+            for (int i = 0; i < wholeStages.Length; i++) stages[ns++] = Stage(wholeStages[i], &spec.Info);
         }
-        if (libs == null && (parts & Part.Fragment) != 0) stages[ns++] = Stage(ShaderOf(d.Fs), &spec.Info);
+        else if (libs == null)
+        {
+            if ((parts & Part.PreRaster) != 0)
+            {
+                if (!d.Ts.IsNull) stages[ns++] = Stage(ShaderOf(d.Ts), &spec.Info);
+                stages[ns++] = Stage(ShaderOf(d.Ms.IsNull ? d.Vs : d.Ms), &spec.Info);
+                if (!d.Gs.IsNull) stages[ns++] = Stage(ShaderOf(d.Gs), &spec.Info);
+            }
+            if ((parts & Part.Fragment) != 0) stages[ns++] = Stage(ShaderOf(d.Fs), &spec.Info);
+        }
 
         int colors = d.Targets.ColorCount;
         VkFormat* fmts = stackalloc VkFormat[RenderPassDesc.MaxColors];
@@ -285,8 +348,8 @@ internal sealed unsafe partial class VkBackend
             depthAttachmentFormat = Of(d.Targets.Depth),
             stencilAttachmentFormat = d.Targets.Depth.HasStencil() ? Of(d.Targets.Depth) : VkFormat.Undefined,
         };
-        VertexLayoutDesc layout = default;
-        if (libs == null && !d.Layout.IsNull) _layouts.TryGet(d.Layout.Value, out layout);
+        VertexLayoutDesc layout = wholeStages != null ? wholeLayout : default;
+        if (wholeStages == null && libs == null && !d.Layout.IsNull) _layouts.TryGet(d.Layout.Value, out layout);
         int na = layout.Attribs?.Length ?? 0;
         VkVertexInputAttributeDescription* attrs = stackalloc VkVertexInputAttributeDescription[Math.Max(na, 1)];
         for (int i = 0; i < na; i++)
@@ -352,10 +415,11 @@ internal sealed unsafe partial class VkBackend
         if ((own & (Part.Fragment | Part.Output)) == 0) gci.pMultisampleState = null;
         if ((own & Part.Output) == 0) gci.pColorBlendState = null;
         VkPipeline pipe;
-        if (_vkd.vkCreateGraphicsPipelines(_pipeCache, 1, &gci, &pipe) == VkResult.Success) return pipe;
+        VkPipelineCache useCache = onWorker ? cache : _pipeCache;
+        if (_vkd.vkCreateGraphicsPipelines(useCache, 1, &gci, &pipe) == VkResult.Success) return pipe;
         string why = $"{what}: vkCreateGraphicsPipelines refused ({(libs == null ? parts.ToString() : parts == Part.Whole ? "the optimised link" : "the link")})";
-        if (libs != null && parts == Part.Whole) _log.Always($"VkBackend: REFUSED {why} -- the linked pipeline stays");
-        else Fault(why);
+        if (onWorker || (libs != null && parts == Part.Whole)) { error = why; return default; }
+        Fault(why);
         return default;
     }
 

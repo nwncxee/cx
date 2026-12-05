@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using CX.Alloy.Mdl;
 
 namespace CX.Alloy.Db;
@@ -17,19 +18,57 @@ public static unsafe partial class DbAnim
     private static int _poseGen = 1;
     /// <summary>Verus-verified dirty-tail cursors and per-object part mark clocks.</summary>
     private static readonly IntPtr _dirtyCursor = cxrs_dirty_cursor_new(SceneDb.MaxObjects);
-    private static int _dirtyUpTo { set => cxrs_dirty_cursor_set_obj(_dirtyCursor, value); }
-    private static int _partDirtyUpTo { set => cxrs_dirty_cursor_set_part(_dirtyCursor, value); }
+    private sealed class ComposeIdleState
+    {
+        public long ObjMark = -1, PartMark = -1;
+        public long ObjClock = -1, PartPoseSeq = -1;
+        public long FullObjMark = -1, FullObjClock = -1, FullPartPoseSeq = -1;
+        public long TotalComposes;
+        public int ObjTakes = -1, PartTakes = -1, ObjCount = -1, PartCount = -1, PoseGen = -1;
+        public int FullObjTakes = -1, FullPartTakes = -1;
+        public bool Dirty = true;
+    }
+    private static readonly ComposeIdleState _composeIdle = new();
+    /// <summary>Per object: value of <see cref="SceneDb.PartPoseSeq"/> at the end of its last compose.</summary>
+    private static readonly long[] _partPoseComposed = new long[SceneDb.MaxObjects];
+    private static int _dirtyUpTo { set { cxrs_dirty_cursor_set_obj(_dirtyCursor, value); _composeIdle.Dirty = true; } }
+    private static int _partDirtyUpTo { set { cxrs_dirty_cursor_set_part(_dirtyCursor, value); _composeIdle.Dirty = true; } }
     private static int _composed, _composedParts;
     /// <summary>Per object: how many times it has been composed. <see cref="HitFeed"/> refreshes a hit box only
     /// when this moved since its last fold.</summary>
     internal static readonly int[] ComposeCount = new int[SceneDb.MaxObjects];
 
+    /// <summary>True when neither objects nor part pose/tree clocks moved since the last completed compose.</summary>
+    private static bool ComposeIsSettled()
+    {
+        ComposeIdleState idle = _composeIdle;
+        DbTable t = SceneDb.Objects;
+        DbTable pt = SceneDb.Parts;
+        return !idle.Dirty
+            && GuiScaleNow() == _guiScaleFollow.LastScale
+            && _poseGen == idle.PoseGen
+            && t.DirtyTakes == idle.FullObjTakes
+            && t.DirtyMark == idle.FullObjMark
+            && t.MarkClock == idle.FullObjClock
+            && pt.DirtyTakes == idle.FullPartTakes
+            && SceneDb.PartPoseSeq == idle.FullPartPoseSeq;
+    }
+
     /// <summary>Compose everything that has changed since the last pass. Idempotent and cheap to repeat: a
     /// still frame walks an empty tail and composes nothing.</summary>
     private static void ComposePending()
     {
-        FollowAttachGuiScale();
         DbTable t = SceneDb.Objects;
+        DbTable pt = SceneDb.Parts;
+        ComposeIdleState idle = _composeIdle;
+        if (!idle.Dirty && GuiScaleNow() == _guiScaleFollow.LastScale && _poseGen == idle.PoseGen
+            && t.DirtyMark == idle.ObjMark && pt.DirtyMark == idle.PartMark
+            && t.DirtyTakes == idle.ObjTakes && pt.DirtyTakes == idle.PartTakes
+            && t.DirtyCount == idle.ObjCount && pt.DirtyCount == idle.PartCount
+            && t.MarkClock == idle.ObjClock && SceneDb.PartPoseSeq == idle.PartPoseSeq)
+            return;
+
+        FollowAttachGuiScale();
         int n = t.DirtyCount;
         // seam-feed took the list at the last present, so the tail restarted -- by the take count, not the length:
         // a list refilled past the old cursor before this compose (a panel rebuilt) skipped its first entries.
@@ -46,7 +85,6 @@ public static unsafe partial class DbAnim
         // ...and the PARTS list, because a part-only setter (a pose written by something other than this
         // runtime, a subtree enable, a merged-away bit) marks the part and not its object -- so the object's
         // own dirty entry may never appear and its part matrices would stay as they were.
-        DbTable pt = SceneDb.Parts;
         int pn = pt.DirtyCount;
         int pfrom = cxrs_dirty_cursor_begin_part(_dirtyCursor, pt.DirtyTakes);
         for (int k = pfrom; k < pn; k++)
@@ -56,18 +94,37 @@ public static unsafe partial class DbAnim
             if ((pt.DirtyAt(p) & (Dirty.Xform | Dirty.Anim | Dirty.Tree)) == 0) continue;
             DbId o = SceneDb.PartObj[p];
             if (!SceneDb.Objects.Valid(o)) continue;
-            // CX-188: the mark has to be NEWER than the object's last compose. The walk restarts from 0 at the
-            // boundary (a part behind the cursor can be re-marked), so without this test every object holding
-            // any dirty part recomposed once a frame -- and most of those marks were folded in long before, or
-            // were written BY the compose itself (the static restage mark below).
-            if (cxrs_dirty_cursor_part_is_newer(_dirtyCursor, o.Index, pt.MarkAt(p)) == 0) continue;
+            // CX-188: the mark has to be NEWER than the object's last compose, keyed on PartPoseClock (bumped
+            // only by Anim/Xform/Tree) so Dirty.Deform/Material marks behind the cursor never force a recompose.
+            if (SceneDb.PartPoseClock[p] <= _partPoseComposed[o.Index]) continue;
             // The mark is the signal ComposeIndex's own staleness test cannot read, so say it in the one
-            // language that test speaks. Exactly one compose per object: it re-stamps _partClock, and this
-            // object's other newly marked parts are then older than the stamp.
+            // language that test speaks. Exactly one compose per object: it re-stamps _partPoseComposed, and
+            // this object's other newly marked parts are then older than the stamp.
             _flags[o.Index] |= ObjAnim.Moved;
             ComposeAs(ComposeCause.PartMark, o.Index);
         }
         cxrs_dirty_cursor_set_part(_dirtyCursor, pn);
+        if (t.DirtyCount == n && pt.DirtyCount == pn)
+        {
+            idle.ObjMark = t.DirtyMark; idle.PartMark = pt.DirtyMark;
+            idle.ObjClock = t.MarkClock; idle.PartPoseSeq = SceneDb.PartPoseSeq;
+            idle.ObjTakes = t.DirtyTakes; idle.PartTakes = pt.DirtyTakes;
+            idle.ObjCount = n; idle.PartCount = pn;
+            idle.PoseGen = _poseGen;
+            if (from == 0)
+            {
+                idle.FullObjMark = t.DirtyMark;
+                idle.FullObjClock = t.MarkClock;
+                idle.FullObjTakes = t.DirtyTakes;
+            }
+            if (pfrom == 0)
+            {
+                idle.FullPartPoseSeq = SceneDb.PartPoseSeq;
+                idle.FullPartTakes = pt.DirtyTakes;
+            }
+            idle.Dirty = false;
+        }
+        else idle.Dirty = true;
     }
 
     /// <summary>A getter's compose: everything pending, then THIS object even when the dirty tail no longer
@@ -106,14 +163,39 @@ public static unsafe partial class DbAnim
         || SceneDb.ObjScale[i] != _fromScale[i]
         || AttachScale(i) != _fromAttach[i];
 
-    private static void ComposeIndex(int i)
+    /// <summary>Compose <paramref name="i"/> under <paramref name="cause"/> without placing attached children yet
+    /// (used by the pose layer's intermediate step so <see cref="PlaceChildren"/> runs once in the tail).</summary>
+    private static void ComposeAsNoChildren(ComposeCause cause, int i)
+    {
+        ComposeCause outer = _census.Cause;
+        _census.Cause = cause;
+        ComposeIndex(i, placeChildren: false);
+        _census.Cause = outer;
+    }
+
+    private static void ComposeIndex(int i) => ComposeIndex(i, placeChildren: true);
+
+    private static void ComposeIndex(int i, bool placeChildren)
     {
         // CX-120 (gui): an attached object with no behaviour is placed by its parent's part, and that write has
         // to land BEFORE the staleness test or a moving parent would never recompose the child. DbXform.Attach.cs.
         SnapAttached(i);
+        ComposeIndexCore(i, placeChildren);
+    }
+
+    private static bool ComposeIndexCore(int i, bool placeChildren)
+    {
         // The generation dedups within one pass; staleness is the authority, so a setter that ran after this
         // object was composed -- anybody's setter -- is still honoured.
-        if (_composeAt[i] == _poseGen && !Stale(i)) return;
+        if (_composeAt[i] == _poseGen && !Stale(i))
+        {
+            if (placeChildren && (_flags[i] & ObjAnim.ChildrenDue) != 0)
+            {
+                _flags[i] &= ~ObjAnim.ChildrenDue;
+                PlaceChildren(i);
+            }
+            return false;
+        }
         _composeAt[i] = _poseGen;
         // The attach link, noted wherever it is read: the death edge sweeps only the parents something is
         // actually attached to, and this is the one place every attached object passes through.
@@ -126,6 +208,7 @@ public static unsafe partial class DbAnim
         _fromAttach[i] = attach;
         _flags[i] &= ~ObjAnim.Moved;
         _composed++;
+        _composeIdle.TotalComposes++;
         _census.Composes[(int)_census.Cause]++;
         ComposeCount[i]++;
 
@@ -136,6 +219,8 @@ public static unsafe partial class DbAnim
         if (_vt[i]) ObjectBridge.ObjectVisualAdjust?.Invoke(SceneDb.Objects.IdAt(i), ref pos, ref rot, ref scale, out lerping);
         _vtLerp[i] = lerping;
         SceneDb.ObjWorld[i] = Build(scale * attach, rot, pos);
+        if (lerping || (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0)
+            ActiveAdd(i);
         if (!(attach > 1e-3f) && Grafted(i)) VanishedGraft(i, attach);
         Sphere(i);
         int first = SceneDb.ObjPartFirst[i], n = SceneDb.ObjPartCount[i];
@@ -150,7 +235,7 @@ public static unsafe partial class DbAnim
                 int parent = SceneDb.PartParent[p];
                 Matrix4x4 up = parent >= 0 ? SceneDb.PartWorld[parent] : root;
                 Matrix4x4 world = Build(SceneDb.PartScale[p], SceneDb.PartRot[p], SceneDb.PartPos[p]) * up;
-                if (still && world != SceneDb.PartWorld[p]) SceneDb.Parts.Mark(p, Dirty.Anim);
+                if (still && !NearMatrix(in world, in SceneDb.PartWorld[p])) SceneDb.Parts.Mark(p, Dirty.Anim);
                 SceneDb.PartWorld[p] = world;
             }
             _composedParts += n;
@@ -158,9 +243,19 @@ public static unsafe partial class DbAnim
         // AFTER the part walk, so the restage marks it just made (and any other mark taken during this
         // compose) count as folded in rather than as a reason to compose again next pass.
         cxrs_dirty_cursor_set_part_clock(_dirtyCursor, i, SceneDb.Parts.MarkClock);
+        _partPoseComposed[i] = SceneDb.PartPoseSeq;
         // LAST, with this object's parts current: the attached children ride them, and the compose visits only
         // what changed -- a child is not marked by its parent's move. DbXform.Attach.cs.
-        PlaceChildren(i);
+        if (placeChildren)
+        {
+            _flags[i] &= ~ObjAnim.ChildrenDue;
+            PlaceChildren(i);
+        }
+        else if (_kidHead[i] != 0)
+        {
+            _flags[i] |= ObjAnim.ChildrenDue;
+        }
+        return true;
     }
 
     /// <summary>The object's world cull sphere (<see cref="SceneDb.ObjSphere"/>), which the feed's visible-set
@@ -254,8 +349,32 @@ public static unsafe partial class DbAnim
 
     /// <summary>A similarity transform as a matrix, in the engine's own convention: row-vector, translation in
     /// the fourth row (<c>MakeMatrix4x4</c> @0x6b8ce0, which matches Numerics term for term).</summary>
+    private const float StaticMatrixEps = 1e-5f;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool NearMatrix(in Matrix4x4 a, in Matrix4x4 b)
+        => MathF.Abs(a.M11 - b.M11) <= StaticMatrixEps && MathF.Abs(a.M12 - b.M12) <= StaticMatrixEps
+        && MathF.Abs(a.M13 - b.M13) <= StaticMatrixEps && MathF.Abs(a.M14 - b.M14) <= StaticMatrixEps
+        && MathF.Abs(a.M21 - b.M21) <= StaticMatrixEps && MathF.Abs(a.M22 - b.M22) <= StaticMatrixEps
+        && MathF.Abs(a.M23 - b.M23) <= StaticMatrixEps && MathF.Abs(a.M24 - b.M24) <= StaticMatrixEps
+        && MathF.Abs(a.M31 - b.M31) <= StaticMatrixEps && MathF.Abs(a.M32 - b.M32) <= StaticMatrixEps
+        && MathF.Abs(a.M33 - b.M33) <= StaticMatrixEps && MathF.Abs(a.M34 - b.M34) <= StaticMatrixEps
+        && MathF.Abs(a.M41 - b.M41) <= StaticMatrixEps && MathF.Abs(a.M42 - b.M42) <= StaticMatrixEps
+        && MathF.Abs(a.M43 - b.M43) <= StaticMatrixEps && MathF.Abs(a.M44 - b.M44) <= StaticMatrixEps;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Matrix4x4 Build(float s, Quaternion q, Vector3 p)
-        => Matrix4x4.CreateScale(s) * Matrix4x4.CreateFromQuaternion(q) * Matrix4x4.CreateTranslation(p);
+    {
+        float x2 = q.X + q.X, y2 = q.Y + q.Y, z2 = q.Z + q.Z;
+        float xx = q.X * x2, yy = q.Y * y2, zz = q.Z * z2;
+        float xy = q.X * y2, xz = q.X * z2, yz = q.Y * z2;
+        float wx = q.W * x2, wy = q.W * y2, wz = q.W * z2;
+        return new Matrix4x4(
+            s * (1f - (yy + zz)), s * (xy + wz),        s * (xz - wy),        0f,
+            s * (xy - wz),        s * (1f - (xx + zz)), s * (yz + wx),        0f,
+            s * (xz + wy),        s * (yz - wx),        s * (1f - (xx + yy)), 0f,
+            p.X,                  p.Y,                  p.Z,                  1f);
+    }
 
     /// <summary>The uniform scale a composed matrix carries: its first row's length. What a local radius is
     /// multiplied by to bound the part the matrix actually draws.</summary>

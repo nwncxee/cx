@@ -19,7 +19,7 @@ public sealed unsafe partial class AlloyRenderer
                                    SsboSlots.ClusterIdx, SsboSlots.Movers, SsboSlots.Chart,
                                    SsboSlots.DeferredStats, SsboSlots.Air]),
         (VkBindKind.Sampled, [TextureSlots.LocalShadow, TextureSlots.Gbuf0, TextureSlots.Gbuf1, TextureSlots.Gbuf2,
-                              TextureSlots.GbufDepth, TextureSlots.ShadowVis, TextureSlots.ShadowKey,
+                              TextureSlots.MoverOcc, TextureSlots.GbufDepth, TextureSlots.ShadowVis, TextureSlots.ShadowKey,
                               TextureSlots.LocalShadowDyn, TextureSlots.LocalShadowRaw, TextureSlots.LocalShadowDynRaw,
                               LightmapBake.UnitA, LightmapBake.UnitB, LightmapBake.UnitC,
                               TextureSlots.SunShadow, TextureSlots.SunShadowDyn, TextureSlots.SunShadowRaw,

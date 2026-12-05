@@ -41,6 +41,8 @@ internal static unsafe partial class CasterGatherVk
         /// <summary>A caller reported changed source bytes that have not reached the buffer yet.</summary>
         public bool SrcDirty = true;
         public GatherBlock Block;
+        public int CastSlots;
+        public readonly int[] DirtyScratch = new int[512];
     }
 
     private static GatherVkState _s = new();
@@ -116,8 +118,66 @@ internal static unsafe partial class CasterGatherVk
         var s = _s;
         long bytes = (long)slots * sizeof(Sphere);
         HeldBuffer.Grow(vk, ref s.Cast, ref s.CastCap, bytes, BufferUse.Storage, MemoryKind.Upload, "gather caster bounds");
-        if (s.Cast.IsNull) return;
+        if (s.Cast.IsNull) { s.CastSlots = 0; return; }
         cl.UpdateBuffer(s.Cast, 0, Native.Records(cast, slots));
+        s.CastSlots = slots;
+    }
+
+    /// <summary>Delta-upload changed geometric caster bounds into the persistent <c>s.Cast</c> buffer, sorting,
+    /// deduplicating and coalescing contiguous dirty slot spans unless <paramref name="full"/> or growth requires a
+    /// full upload.</summary>
+    internal static void RecordSpheres(VkBackend vk, CommandList cl, Sphere* cast, int slots,
+                                       ReadOnlySpan<int> dirty, bool full)
+    {
+        if (slots <= 0) return;
+        if (_s.Dev != vk) _s = new GatherVkState { Dev = vk };
+        var s = _s;
+        long bytes = (long)slots * sizeof(Sphere);
+        bool grow = HeldBuffer.Grow(vk, ref s.Cast, ref s.CastCap, bytes, BufferUse.Storage, MemoryKind.Upload, "gather caster bounds");
+        if (s.Cast.IsNull) { s.CastSlots = 0; return; }
+        ReadOnlySpan<byte> castBytes = Native.Records(cast, slots);
+        if (grow || full || s.CastSlots == 0)
+        {
+            cl.UpdateBuffer(s.Cast, 0, castBytes);
+            s.CastSlots = slots;
+            return;
+        }
+        int hadSlots = s.CastSlots;
+        if (dirty.Length > 0)
+        {
+            if (dirty.Length > s.DirtyScratch.Length)
+            {
+                cl.UpdateBuffer(s.Cast, 0, castBytes);
+                s.CastSlots = Math.Max(hadSlots, slots);
+                return;
+            }
+            Span<int> idx = s.DirtyScratch.AsSpan(0, dirty.Length);
+            dirty.CopyTo(idx);
+            idx.Sort();
+            const int MaxGap = 8; // <= 128 B gap coalescing
+            int limit = Math.Min(hadSlots, slots);
+            int k = 0;
+            while (k < idx.Length)
+            {
+                int start = idx[k];
+                if ((uint)start >= (uint)limit) { k++; continue; }
+                int end = start + 1;
+                k++;
+                while (k < idx.Length)
+                {
+                    int next = idx[k];
+                    if (next < end) { k++; continue; }
+                    if (next < limit && next - end <= MaxGap) { end = next + 1; k++; continue; }
+                    break;
+                }
+                cl.UpdateBuffer(s.Cast, start * sizeof(Sphere), castBytes.Slice(start * sizeof(Sphere), (end - start) * sizeof(Sphere)));
+            }
+        }
+        if (slots > hadSlots)
+        {
+            cl.UpdateBuffer(s.Cast, hadSlots * sizeof(Sphere), castBytes.Slice(hadSlots * sizeof(Sphere), (slots - hadSlots) * sizeof(Sphere)));
+            s.CastSlots = slots;
+        }
     }
 
     /// <summary>There is a published colour-cull generation to bind. A generation SHORTER than this frame's

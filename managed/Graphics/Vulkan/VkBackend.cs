@@ -62,6 +62,9 @@ internal sealed unsafe partial class VkBackend : IDevice
         /// <summary><see cref="Op.UpdateBuffer"/> bytes and calls into it since the last take.</summary>
         public long UpBytes;
         public int UpCalls;
+        /// <summary>Disjoint-update run sequence and high-water end offset for coalescing consecutive updates.</summary>
+        public long UpRunId;
+        public long UpRunMaxEnd;
     }
     private readonly record struct VkShader(VkShaderModule Module, ShaderStage Stage);
     /// <summary>A pipeline id: the compiled pipeline it names, and the depth, raster and (when <see cref="BlendDyn"/>)
@@ -445,12 +448,25 @@ internal sealed unsafe partial class VkBackend : IDevice
         var prioAsk = new VkPhysicalDeviceMemoryPriorityFeaturesEXT();
         var eds3 = new VkPhysicalDeviceExtendedDynamicState3FeaturesEXT();
         var gpl = new VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT();
-        void* chain = meshExt ? &meshAsk : null;
+        var ask11 = new VkPhysicalDeviceVulkan11Features();
+        var ask12 = new VkPhysicalDeviceVulkan12Features { pNext = &ask11 };
+        void* chain = &ask12;
+        if (meshExt) { meshAsk.pNext = chain; chain = &meshAsk; }
         if (eds3Ext) { eds3.pNext = chain; chain = &eds3; }
         if (gplExt) { gpl.pNext = chain; chain = &gpl; }
         if (prioExt) { prioAsk.pNext = chain; chain = &prioAsk; }
         var asked = new VkPhysicalDeviceFeatures2 { pNext = chain };
         _vki.vkGetPhysicalDeviceFeatures2(phys, &asked);
+        // AMD FFX FP16 shaders emit OpCapability Float16 + Int16 and 16-bit storage (promoted to Vulkan 1.1/1.2 core)
+        _fp16 = asked.features.shaderInt16 && ask12.shaderFloat16
+             && ask11.storageBuffer16BitAccess && ask11.uniformAndStorageBuffer16BitAccess;
+        if (_fp16)
+        {
+            feats.features.shaderInt16 = true;
+            f11.storageBuffer16BitAccess = true;
+            f11.uniformAndStorageBuffer16BitAccess = true;
+            f12.shaderFloat16 = true;
+        }
         var gplProps = new VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT();
         var props2 = new VkPhysicalDeviceProperties2 { pNext = gplExt ? &gplProps : null };
         _vki.vkGetPhysicalDeviceProperties2(phys, &props2);
@@ -552,6 +568,12 @@ internal sealed unsafe partial class VkBackend : IDevice
     private readonly bool _waveOps;
     /// <inheritdoc cref="_waveOps"/>
     internal bool WaveOps => _waveOps;
+
+    /// <summary>The device supports Vulkan 1.1 16-bit buffer storage alongside 16-bit float and integer shader arithmetic,
+    /// so FidelityFX passes can take their <c>_16bit</c> SPIR-V permutations.</summary>
+    private readonly bool _fp16;
+    /// <inheritdoc cref="_fp16"/>
+    internal bool Fp16 => _fp16;
 
     /// <summary><see cref="_waveOps"/> as <paramref name="d"/> reports it.</summary>
     private bool WaveOpsOf(VkPhysicalDevice d)
@@ -752,14 +774,13 @@ internal sealed unsafe partial class VkBackend : IDevice
     {
         uint id = b.Value;
         if (!OnThread("Destroy") || !_buffers.TryGet(id, out VkBuf? g) || !_doomedBuffers.Add(id)) return;
-        MarkSetsStale();
         _deadBuffers[_deadBufferAt] = (id, g.Desc.Label);
         _deadBufferAt = (_deadBufferAt + 1) % DeadKept;
         Later(() =>
         {
             _doomedBuffers.Remove(id);
             _buffers.Remove(id, out _);
-            MarkSetsStale();
+            InvalidateObject(g.Buffer.Handle);
             Vma.vmaDestroyBuffer(_vma, g.Buffer, g.Alloc);
         });
     }
@@ -779,7 +800,7 @@ internal sealed unsafe partial class VkBackend : IDevice
     public void Destroy(ImageId i)
     {
         if (!OnThread("Destroy") || !_images.Remove(i.Value, out VkImg g)) return;
-        MarkSetsStale();
+        InvalidateImageViews(g.View, g.MipViews, g.LayerViews);
         if (g.Group != null) Leave(g);
         _deadImages[_deadImageAt] = (i.Value, g.Desc.Label);
         _deadImageAt = (_deadImageAt + 1) % DeadKept;
@@ -808,7 +829,7 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     public void Destroy(SamplerId s)
     {
-        if (OnThread("Destroy") && _samplers.Remove(s.Value, out VkSampler v)) { MarkSetsStale(); LaterThanBindless(() => _vkd.vkDestroySampler(v)); }
+        if (OnThread("Destroy") && _samplers.Remove(s.Value, out VkSampler v)) { InvalidateSampler(v.Handle); LaterThanBindless(() => _vkd.vkDestroySampler(v)); }
     }
 
     public void Destroy(ShaderId s)
@@ -893,7 +914,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         Vma.vmaDestroyPool(_vma, _stagePool);
         _vkd.vkDestroyPipelineLayout(_pipeLayout);
         if (_pipeCache.IsNotNull) _vkd.vkDestroyPipelineCache(_pipeCache);
-        if (_timePool.IsNotNull) _vkd.vkDestroyQueryPool(_timePool);
+        DisposeTiming();
         _vkd.vkDestroyDescriptorPool(new VkDescriptorPool(cxrs_vk_set_pool_current(_setsPool)));
         ulong sparePool;
         while (cxrs_vk_set_pool_pop_spare(_setsPool, &sparePool) != 0) _vkd.vkDestroyDescriptorPool(new VkDescriptorPool(sparePool));

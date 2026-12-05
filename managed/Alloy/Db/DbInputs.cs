@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using CX.Alloy.Mdl;
 using CX.Framework;
 
@@ -154,11 +156,62 @@ internal static partial class DbInputs
     {
         if (SceneDb.LitDynamic[lit]) return false;
         int lp = SceneDb.LitPart[lit];
-        return lp < 0 || !SceneDb.Parts.LiveAt(lp) || !DbAnim.LitMoving(lp) && DbAnim.Settled(SceneDb.PartObj[lp]);
+        return lp < 0 || !SceneDb.Parts.LiveAt(lp) || !HasAnimatedLight(lp) && DbAnim.Settled(SceneDb.PartObj[lp]);
     }
 
     /// <summary>Hops walked up <see cref="SceneDb.ObjAttachTo"/> to test creature ownership, matching the engine's chain bound.</summary>
     private const int MaxAttachHops = 8;
+    private const int MaxAnimChain = 16;
+    private static readonly ConditionalWeakTable<ModelDef, bool[]> _animLitKeyed = new();
+
+    /// <summary>True when <paramref name="p"/> is driven by a multi-key light track either already posed onto
+    /// <see cref="SceneDb.PartLitAnim"/>, on its rest node, or on any <see cref="AnimDef"/> in its model's
+    /// supermodel chain (catching off-view animations before <c>DbAnim</c> first poses them).</summary>
+    private static bool HasAnimatedLight(int p)
+    {
+        if (DbAnim.LitMoving(p)) return true;
+        if ((uint)p >= (uint)SceneDb.MaxParts) return false;
+        ModelDef? m = SceneDb.PartModel[p];
+        int node = SceneDb.PartNode[p];
+        if (m == null || (uint)node >= (uint)m.Nodes.Length) return false;
+        return _animLitKeyed.GetValue(m, ComputeAnimLitKeyed)[node];
+    }
+
+    private static bool[] ComputeAnimLitKeyed(ModelDef model)
+    {
+        bool[] keyed = new bool[model.Nodes.Length];
+        if (keyed.Length == 0) return keyed;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ModelDef? cur = model;
+        for (int hop = 0; hop < MaxAnimChain && cur != null; hop++, cur = cur.Super)
+        {
+            foreach (AnimDef anim in cur.Anims)
+            {
+                if (anim.Name.Length > 0 && !seen.Add(anim.Name)) continue;
+                AnimNode[] anodes = anim.Nodes;
+                bool any = false;
+                for (int a = 0; a < anodes.Length && !any; a++)
+                    any = HasMultiKeyLightTrack(anodes[a].Controllers);
+                if (!any) continue;
+                int[] map = ModelCache.Bind(model, anim).Node;
+                for (int a = 0; a < map.Length && a < anodes.Length; a++)
+                {
+                    int mn = map[a];
+                    if ((uint)mn < (uint)keyed.Length && !keyed[mn] && HasMultiKeyLightTrack(anodes[a].Controllers))
+                        keyed[mn] = true;
+                }
+            }
+        }
+        return keyed;
+    }
+
+    private static bool HasMultiKeyLightTrack(ControllerTrack[] tracks)
+    {
+        foreach (ControllerTrack c in tracks)
+            if (c.Times.Length > 1 && (c.Type == CtlColor || c.Type == CtlRadius || c.Type == CtlMultiplier))
+                return true;
+        return false;
+    }
 
     /// <summary>The bake's static verdict for an object light: any
     /// light present at the close that is not carried by a creature (directly or via attachment) and that no
@@ -167,7 +220,7 @@ internal static partial class DbInputs
     {
         DbId o = SceneDb.PartObj[p];
         if (!SceneDb.Objects.Valid(o) || CarriedByCreature(o)) return false;
-        return !DbAnim.LitMoving(p) && DbAnim.Settled(o);
+        return !HasAnimatedLight(p) && DbAnim.Settled(o);
     }
 
     /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a creature.</summary>
@@ -195,6 +248,27 @@ internal static partial class DbInputs
     /// <summary>Is this one of a tile model's own lights (its main lights, its night windows)? Those light
     /// their surroundings as a local ambient, never as a source: no direction, no shadow, no highlight.</summary>
     internal static bool TileLight(in DbLight l) => l.Lit >= 0 && !SceneDb.LitTile[l.Lit].IsNull;
+
+    /// <summary>Lightweight emitter header read avoiding the 64-byte world matrix copy on the simulation walk.</summary>
+    internal static bool EmitterHead(int k, out DbEmitterHead head)
+    {
+        head = default;
+        EmitterTableState em = _emitters;
+        if ((uint)k >= (uint)em.Count) return false;
+        int p = em.Part[k];
+        if (!SceneDb.Parts.LiveAt(p)) return false;
+        DbId obj = SceneDb.PartObj[p];
+        ref Matrix4x4 pw = ref SceneDb.PartWorld[p];
+        head = new DbEmitterHead
+        {
+            Part = p,
+            Obj = obj,
+            Pos = new Vector3(pw.M41, pw.M42, pw.M43),
+            Def = em.Def[k],
+            Enabled = SceneDb.ObjVisible[obj.Index],
+        };
+        return true;
+    }
 
     /// <summary>Emitter <paramref name="k"/>: its part, its model-declared parameters and its world placement.
     /// A CHUNK emitter spawns objects rather than particles, which is why its spawn goes back through the
@@ -499,6 +573,16 @@ internal struct DbLight
     /// part index for an object light. Never dereferenced -- stored and compared -- and unlike the engine's
     /// <c>PartLight*</c> it is not recycled by an allocator.</summary>
     internal IntPtr Id;
+}
+
+/// <summary>Lightweight emitter descriptor avoiding copying the 64-byte world transform on hot walks.</summary>
+internal struct DbEmitterHead
+{
+    internal int Part;
+    internal DbId Obj;
+    internal Vector3 Pos;
+    internal EmitterDef? Def;
+    internal bool Enabled;
 }
 
 /// <summary>One emitter the particle simulation takes in DB mode.</summary>

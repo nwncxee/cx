@@ -10,8 +10,8 @@ use alloc::vec;
 use crate::dds::DdsFmt;
 use crate::mip_chain::{self, HOLE_ALPHA, MAX_SIDE};
 use crate::tex_coverage::{
-    self, COV_BLENDED, COV_CUTOUT, COV_OPAQUE, COV_UNKNOWN, CUTOUT_AT, MAX_RASTER_BYTES,
-    OPAQUE_AT, SOFT_DENOM,
+    self, pack_stats, quantize_u8, COV_BLENDED, COV_CUTOUT, COV_OPAQUE, COV_UNKNOWN, CUTOUT_AT,
+    GRADED_OPAQUE_AT, HOLE_AT, MAX_RASTER_BYTES, OPAQUE_AT, SOFT_DENOM,
 };
 
 /// Texels at or below `MATTE_ALPHA` (`0.2 * 255`) stay out of BC1 colour-endpoint fitting.
@@ -677,6 +677,92 @@ pub fn coverage_of_bcn(blocks: &[u8], w: u32, h: u32, fmt: u8) -> u8 {
     }
 }
 
+/// Streaming BC7 alpha coverage verdict plus quantized hole and graded fractions.
+fn of_bc7_stats(blocks: &[u8], w: u32, h: u32) -> u32 {
+    if w == 0 || h == 0 {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    let n = (w as u64) * (h as u64);
+    if n > MAX_RASTER_BYTES / 4 {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    let need = match tex_coverage::bcn_level_size(w, h, 16) {
+        Some(v) => v,
+        None => return pack_stats(COV_UNKNOWN, 0, 0),
+    };
+    if blocks.len() < need {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    let bw = ((w as usize) + 3) / 4;
+    let bh = ((h as usize) + 3) / 4;
+    let limit = n / SOFT_DENOM;
+    let w_us = w as usize;
+    let h_us = h as usize;
+    let mut any_out = false;
+    let mut soft = 0u64;
+    let mut holes = 0u64;
+    let mut graded = 0u64;
+    let mut tile = [[0u8; 4]; 16];
+
+    for by in 0..bh {
+        for bx in 0..bw {
+            let off = (by * bw + bx) * 16;
+            let arr: &[u8; 16] = blocks[off..off + 16].try_into().unwrap();
+            decode_bc7_block(arr, &mut tile);
+            for t in 0..16 {
+                let x = bx * 4 + (t & 3);
+                let y = by * 4 + (t >> 2);
+                if x >= w_us || y >= h_us {
+                    continue;
+                }
+                let a = tile[t][3];
+                if a >= OPAQUE_AT {
+                    // opaque
+                } else if a > CUTOUT_AT {
+                    soft += 1;
+                } else {
+                    any_out = true;
+                }
+                if a <= HOLE_AT {
+                    holes += 1;
+                } else if a < GRADED_OPAQUE_AT {
+                    graded += 1;
+                }
+            }
+        }
+    }
+    let verdict = if soft > limit {
+        COV_BLENDED
+    } else if any_out {
+        COV_CUTOUT
+    } else {
+        COV_OPAQUE
+    };
+    pack_stats(verdict, quantize_u8(holes, n), quantize_u8(graded, n))
+}
+
+/// Packed BCn coverage verdict (`0..7`) plus quantized hole (`8..15`) and graded (`16..23`) fractions.
+///
+/// Formats without an alpha channel (`Bc1`, `Bc4*`, `Bc5*`, `Bc6*`) report `COV_OPAQUE` with 0 holes/graded.
+pub fn coverage_stats_of_bcn(blocks: &[u8], w: u32, h: u32, fmt: u8) -> u32 {
+    match fmt {
+        x if x == DdsFmt::Bc1 as u8
+            || x == DdsFmt::Bc4 as u8
+            || x == DdsFmt::Bc4S as u8
+            || x == DdsFmt::Bc5 as u8
+            || x == DdsFmt::Bc5S as u8
+            || x == DdsFmt::Bc6U as u8
+            || x == DdsFmt::Bc6S as u8 =>
+        {
+            pack_stats(COV_OPAQUE, 0, 0)
+        }
+        x if x == DdsFmt::Bc2 as u8 => tex_coverage::of_bc2_stats(blocks, w, h),
+        x if x == DdsFmt::Bc3 as u8 => tex_coverage::of_bc3_stats(blocks, w, h),
+        x if x == DdsFmt::Bc7 as u8 => of_bc7_stats(blocks, w, h),
+        _ => pack_stats(COV_UNKNOWN, 0, 0),
+    }
+}
+
 // ============================================================================
 // BC3 Cutout Mip Chain Rewrite (`MipChain.Dds`)
 // ============================================================================
@@ -1209,5 +1295,58 @@ mod tests {
                 assert!(dec1[i * 4] <= 83, "pale matte leaked into mip 1: red={}", dec1[i * 4]);
             }
         }
+    }
+
+    #[test]
+    fn bcn_stats_match_unpacked_raster_stats() {
+        for fmt in [
+            DdsFmt::Bc1 as u8,
+            DdsFmt::Bc4 as u8,
+            DdsFmt::Bc4S as u8,
+            DdsFmt::Bc5 as u8,
+            DdsFmt::Bc5S as u8,
+            DdsFmt::Bc6U as u8,
+            DdsFmt::Bc6S as u8,
+        ] {
+            assert_eq!(coverage_stats_of_bcn(&[], 4, 4, fmt), COV_OPAQUE as u32);
+        }
+        assert_eq!(coverage_stats_of_bcn(&[], 4, 4, 255), COV_UNKNOWN as u32);
+
+        let mut bc7 = [0u8; 16];
+        bc7[0] = 0x40; // mode 6 transparent black
+        assert_eq!(
+            coverage_stats_of_bcn(&bc7, 4, 4, DdsFmt::Bc7 as u8),
+            pack_stats(COV_CUTOUT, 255, 0)
+        );
+        assert_eq!(coverage_stats_of_bcn(&[0u8; 4], 4, 4, DdsFmt::Bc7 as u8), COV_UNKNOWN as u32);
+
+        // Compare streamed BC3/BC2 stats against unpack + of_raster_stats on non-multiple-of-4 dims.
+        let mut src = vec![0u8; 9 * 5 * 4];
+        for i in 0..45 {
+            src[i * 4 + 3] = match i % 4 {
+                0 => 0,
+                1 => 140,
+                _ => 255,
+            };
+        }
+        let sz = tex_coverage::bcn_level_size(9, 5, 16).unwrap();
+        let mut bc3 = vec![0u8; sz];
+        assert!(encode_level(&src, 9, 5, true, &mut bc3));
+        let mut dec = vec![0u8; 9 * 5 * 4];
+        assert!(unpack(&bc3, 9, 5, DdsFmt::Bc3 as u8, &mut dec));
+        assert_eq!(
+            coverage_stats_of_bcn(&bc3, 9, 5, DdsFmt::Bc3 as u8),
+            tex_coverage::of_raster_stats(&dec, 9, 5, 4)
+        );
+
+        let mut bc2 = vec![0xFFu8; sz];
+        for blk in bc2.chunks_exact_mut(16) {
+            blk[0] = 0x08; // texel 0 = 0x8 (136 graded), texel 1 = 0x0 (hole)
+        }
+        assert!(unpack(&bc2, 9, 5, DdsFmt::Bc2 as u8, &mut dec));
+        assert_eq!(
+            coverage_stats_of_bcn(&bc2, 9, 5, DdsFmt::Bc2 as u8),
+            tex_coverage::of_raster_stats(&dec, 9, 5, 4)
+        );
     }
 }

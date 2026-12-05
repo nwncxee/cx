@@ -27,6 +27,22 @@ public static unsafe partial class DbAnim
     /// mirrors the word at that offset for the game's direct reads; this is the column the solve uses.</summary>
     private static readonly nint[] _behavior = new nint[SceneDb.MaxObjects];
 
+    /// <summary>Per-object resolved <see cref="DbBehaviorKind"/>, populated in <see cref="SetBehavior"/> and
+    /// cleared whenever <see cref="_behavior"/> is zeroed so per-frame HUD control steps skip vtable scans.</summary>
+    private sealed class BehaviorCacheState
+    {
+        public readonly DbBehaviorKind[] Kind = new DbBehaviorKind[SceneDb.MaxObjects];
+        public readonly bool[] Valid = new bool[SceneDb.MaxObjects];
+    }
+    private static readonly BehaviorCacheState _behCache = new();
+
+    private static void ClearBehavior(int i)
+    {
+        _behavior[i] = 0;
+        _behCache.Valid[i] = false;
+        _behCache.Kind[i] = DbBehaviorKind.Unknown;
+    }
+
     /// <summary>The object's behaviour (<c>Gob::GetBehavior</c>'s raw answer; the TYPE test is the seam slot's,
     /// because it runs through the behaviour's own <c>AsBehavior*</c> virtuals).</summary>
     public static nint Behavior(DbId obj) => SceneDb.Objects.Valid(obj) ? _behavior[obj.Index] : 0;
@@ -40,10 +56,13 @@ public static unsafe partial class DbAnim
         // A different behaviour has not solved yet, so the attach snap places the object until it does.
         if (_behavior[i] != behavior) _behaveRan[i] = false;
         _behavior[i] = behavior;
+        DbBehaviorKind kind = behavior != 0 ? Kind(behavior) : DbBehaviorKind.Unknown;
+        _behCache.Kind[i] = kind;
+        _behCache.Valid[i] = behavior != 0;
         Moved(i);
         // An attach behaviour the game built itself (GuiAurAttachToObject) makes this a rider of its target, which
         // is how a scene change reaches it: the engine's UpdateScenesAttach rides the parent's event, uncapped.
-        if (behavior != 0 && AttachFamily(Kind(behavior)))
+        if (behavior != 0 && AttachFamily(kind))
         {
             DbId up = Facade.ObjectId(new CAurBehavior((IntPtr)behavior).Target.Ptr);
             if (SceneDb.Objects.Valid(up) && up.Value != obj.Value) SceneDb.LinkRider(i, up);
@@ -121,12 +140,20 @@ public static unsafe partial class DbAnim
     /// <summary>The dispatch point. False = the object died under the solve and nothing more may touch it.</summary>
     private static bool BehaviorControl(DbId obj, float dt, int depth)
     {
-        nint beh = _behavior[obj.Index];
+        int i = obj.Index;
+        nint beh = _behavior[i];
         if (beh == 0) return true;
         if (depth >= MaxDepth) return true;
-        _behaveRan[obj.Index] = true;
+        _behaveRan[i] = true;
 
-        DbBehaviorKind kind = Kind(beh);
+        DbBehaviorKind kind;
+        if (_behCache.Valid[i]) kind = _behCache.Kind[i];
+        else
+        {
+            kind = Kind(beh);
+            _behCache.Kind[i] = kind;
+            _behCache.Valid[i] = true;
+        }
         // The link the death edge sweeps on. A GUI control is attached through its BEHAVIOUR's target
         // (GuiAurAttachToObject never writes ObjAttachTo), so the column is the only place both kinds of
         // attachment can be seen from -- and it is read here, where every solve already passes.
@@ -167,6 +194,10 @@ public static unsafe partial class DbAnim
         if (vtbl == 0) return true;
         var b = new CAurBehavior((IntPtr)beh);
         if (b.ControlFn == IntPtr.Zero) return true;
+        int o = obj.Index;
+        Vector3 prevPos = SceneDb.ObjPos[o];
+        Quaternion prevRot = SceneDb.ObjRot[o];
+        float prevScale = SceneDb.ObjScale[o];
         b.Control(dt);
         if (!SceneDb.Objects.Valid(obj)) return false;
         if (CX.Alloy.Renderer.HitCheck.Boot && _dispSaid[obj.Index] < DispSayMax && ShellPoseSync != null)
@@ -199,7 +230,8 @@ public static unsafe partial class DbAnim
             return true;
         }
         ShellPoseSync(obj);
-        Moved(obj.Index);
+        if (SceneDb.ObjPos[o] != prevPos || SceneDb.ObjRot[o] != prevRot || SceneDb.ObjScale[o] != prevScale)
+            Moved(o);
         return true;
     }
 
@@ -254,6 +286,8 @@ public static unsafe partial class DbAnim
 
         int part = ResolvePart == null ? -1 : ResolvePart(att.Part);
         if (part < 0) { _unresolvedPart++; return true; }
+        Vector3 prevPos = SceneDb.ObjPos[o];
+        Quaternion prevRot = SceneDb.ObjRot[o];
         PartGetWorld(part, out Vector3 pos, out Quaternion rot);
         SceneDb.ObjPos[o] = pos;
         SceneDb.ObjRot[o] = rot;
@@ -287,7 +321,7 @@ public static unsafe partial class DbAnim
                 break;
             }
         }
-        Moved(o);
+        if (SceneDb.ObjPos[o] != prevPos || SceneDb.ObjRot[o] != prevRot) Moved(o);
         return true;
     }
 
@@ -353,7 +387,7 @@ public static unsafe partial class DbAnim
         int o = obj.Index;
         var cb = new CAurBehavior((IntPtr)beh);
         DbId target = Facade.ObjectId(cb.Target.Ptr);
-        if (target.IsNull) { _behavior[o] = 0; return true; }
+        if (target.IsNull) { ClearBehavior(o); return true; }
         var b = new CAurBehaviorCameraFollow((IntPtr)beh);
 
         float step = BehaviorSolvers.Step(dt);
@@ -380,10 +414,12 @@ public static unsafe partial class DbAnim
         Vector3 next = BehaviorSolvers.FocusStep(focus, SceneDb.ObjPos[target.Index], b.Offset, a);
         Quat want = BehaviorMath.YawPitchRoll(yaw, pitch, 0f);
         Quat now = BehaviorMath.Normalize(BehaviorMath.Slerp(Q(SceneDb.ObjRot[o]), want, a));
+        Vector3 prevPos = SceneDb.ObjPos[o];
+        Quaternion prevRot = SceneDb.ObjRot[o];
         SceneDb.ObjRot[o] = N(now);
         SceneDb.ObjPos[o] = BehaviorSolvers.Rig(next, dist, now);
         focus = next;
-        Moved(o);
+        if (SceneDb.ObjPos[o] != prevPos || SceneDb.ObjRot[o] != prevRot) Moved(o);
         return true;
     }
 
@@ -398,7 +434,7 @@ public static unsafe partial class DbAnim
         int o = obj.Index;
         var cb = new CAurBehavior((IntPtr)beh);
         DbId target = Facade.ObjectId(cb.Target.Ptr);
-        if (target.IsNull) { _behavior[o] = 0; return true; }
+        if (target.IsNull) { ClearBehavior(o); return true; }
         var st = new CAurBehaviorCameraOnAStick((IntPtr)beh);
         Vector3 cam = SceneDb.ObjPos[o], tgt = SceneDb.ObjPos[target.Index];
         float height = st.Height, stick = st.Length;

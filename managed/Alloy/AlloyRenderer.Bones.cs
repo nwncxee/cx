@@ -32,29 +32,127 @@ public sealed unsafe partial class AlloyRenderer
     /// ownership table's stable-slot scheme. Load-bearing for the shadow-bracket pose: the bake pairs the LAST
     /// colour build's records (whose feat.y bone bases name last frame's layout) with THIS frame's block, so a
     /// slot that shifted under a survivor would bake it with another creature's bones.</summary>
-    private static readonly int[] _boneFree = new int[MaxBoneSlots];
-    private static int _boneFreeN, _boneTop;
+    private sealed class BoneState
+    {
+        public ulong[] FreeBits = new ulong[MaxBoneSlots >> 6];
+        public ulong[] DirtyCurr = new ulong[MaxBoneSlots >> 6];
+        public ulong[] DirtyPrev = new ulong[MaxBoneSlots >> 6];
+        public ulong[] Fresh = new ulong[MaxBoneSlots >> 6];
+        public ulong[] CpuSecondHalf = new ulong[MaxBoneSlots >> 6];
+        public ulong[] DbDirty = new ulong[MaxBoneSlots >> 6];
+        public ulong[] DbPrevSeed = new ulong[MaxBoneSlots >> 6];
+    }
+
+    private static readonly BoneState _bs = new();
+    private static int _boneTop;
     private static int[] _boneOwner = new int[MaxBoneSlots];   // ownership slot holding each bone slot, -1 free
 
     private static int AllocBoneSlot(int owner)
     {
-        int s;
-        if (_boneFreeN > 0) s = _boneFree[--_boneFreeN];
-        else
+        BoneState b = _bs;
+        int words = Math.Min((_boneTop + 63) >> 6, b.FreeBits.Length);
+        for (int w = 0; w < words; w++)
         {
-            if (!EnsureBoneSlots(_boneTop + 1)) return -1;
-            s = _boneTop++;
-            if (s >= _boneOwner.Length) Array.Resize(ref _boneOwner, _boneStage.Length);
+            ulong mask = b.FreeBits[w];
+            if (mask == 0) continue;
+            int s = (w << 6) + BitOperations.TrailingZeroCount(mask);
+            if (s >= _boneTop) break;
+            b.FreeBits[w] = mask & (mask - 1);
+            _boneOwner[s] = owner;
+            return s;
         }
-        _boneOwner[s] = owner;
-        return s;
+        if (!EnsureBoneSlots(_boneTop + 1)) return -1;
+        int slot = _boneTop++;
+        if (slot >= _boneOwner.Length) Array.Resize(ref _boneOwner, _boneStage.Length);
+        _boneOwner[slot] = owner;
+        return slot;
     }
 
     private static void FreeBoneSlot(int s)
     {
         if (s < 0 || s >= _boneTop || _boneOwner[s] < 0) return;
+        ReleaseBoneSlot(s);
+    }
+
+    private static void ReleaseBoneSlot(int s)
+    {
+        BoneState b = _bs;
         _boneOwner[s] = -1;
-        if (_boneFreeN < _boneFree.Length) _boneFree[_boneFreeN++] = s;
+        SetBoneBit(ref b.FreeBits, s);
+        ClearBoneBit(b.DirtyCurr, s);
+        ClearBoneBit(b.DirtyPrev, s);
+        ClearBoneBit(b.Fresh, s);
+        ClearBoneBit(b.CpuSecondHalf, s);
+        ClearBoneBit(b.DbDirty, s);
+        ClearBoneBit(b.DbPrevSeed, s);
+        if (s == _boneTop - 1) TrimBoneTop();
+    }
+
+    private static void TrimBoneTop()
+    {
+        BoneState b = _bs;
+        while (_boneTop > 0 && _boneOwner[_boneTop - 1] == -1)
+        {
+            int top = --_boneTop;
+            ClearBoneBit(b.FreeBits, top);
+            ClearBoneBit(b.DirtyCurr, top);
+            ClearBoneBit(b.DirtyPrev, top);
+            ClearBoneBit(b.Fresh, top);
+            ClearBoneBit(b.CpuSecondHalf, top);
+            ClearBoneBit(b.DbDirty, top);
+            ClearBoneBit(b.DbPrevSeed, top);
+        }
+    }
+
+    private static void SetBoneBit(ref ulong[] mask, int slot)
+    {
+        if (slot < 0) return;
+        int w = slot >> 6;
+        if (w >= mask.Length) Array.Resize(ref mask, Math.Max(w + 1, mask.Length * 2));
+        mask[w] |= 1UL << (slot & 63);
+    }
+
+    private static void ClearBoneBit(ulong[] mask, int slot)
+    {
+        if (slot < 0) return;
+        int w = slot >> 6;
+        if ((uint)w < (uint)mask.Length) mask[w] &= ~(1UL << (slot & 63));
+    }
+
+    private static void EnsureBoneBitWords(int words)
+    {
+        BoneState b = _bs;
+        if (b.FreeBits.Length < words) Array.Resize(ref b.FreeBits, words);
+        if (b.DirtyCurr.Length < words) Array.Resize(ref b.DirtyCurr, words);
+        if (b.DirtyPrev.Length < words) Array.Resize(ref b.DirtyPrev, words);
+        if (b.Fresh.Length < words) Array.Resize(ref b.Fresh, words);
+        if (b.CpuSecondHalf.Length < words) Array.Resize(ref b.CpuSecondHalf, words);
+        if (b.DbDirty.Length < words) Array.Resize(ref b.DbDirty, words);
+        if (b.DbPrevSeed.Length < words) Array.Resize(ref b.DbPrevSeed, words);
+    }
+
+    /// <summary>Slots whose current pose was published on the previous pose frame still carry the two-frame-old
+    /// pose in the half that just rolled into <c>_boneStage</c>; copy forward any slot not overwritten again this frame.</summary>
+    private static void SyncBoneSecondHalf()
+    {
+        BoneState b = _bs;
+        int words = Math.Min((_boneTop + 63) >> 6, b.CpuSecondHalf.Length);
+        for (int w = 0; w < words; w++)
+        {
+            ulong mask = b.CpuSecondHalf[w];
+            if (mask == 0) continue;
+            b.CpuSecondHalf[w] = 0;
+            ulong db = w < b.DbDirty.Length ? b.DbDirty[w] : 0;
+            mask &= ~db;
+            while (mask != 0)
+            {
+                int bit = BitOperations.TrailingZeroCount(mask);
+                mask &= mask - 1;
+                int slot = (w << 6) + bit;
+                if (slot < _boneTop && slot < _boneStage.Length && slot < _bonePrevStage.Length && _boneOwner[slot] != -1)
+                    _boneStage.Span[slot] = _bonePrevStage.Span[slot];
+            }
+        }
     }
 
     private static void PoseSkinned()
@@ -66,11 +164,16 @@ public sealed unsafe partial class AlloyRenderer
         // CX-26: once a FRAME -- a second pose in the same frame (a reflection subframe) re-solves the same
         // animation state and must not make it its own history.
         bool roll = _poseRollSeq != _frameSeq;
-        if (roll) { _poseRollSeq = _frameSeq; (_boneStage, _bonePrevStage) = (_bonePrevStage, _boneStage); }
+        if (roll)
+        {
+            _poseRollSeq = _frameSeq;
+            (_boneStage, _bonePrevStage) = (_bonePrevStage, _boneStage);
+            SyncBoneSecondHalf();
+        }
         // CX-120 seam-anim: a DB palette is solved on the game thread, before this swap, so it lives in the
         // DB stage and is copied into whichever buffer THIS frame uploads -- here, the one moment both
         // buffers mean what their names say (Scene/AlloyRenderer.DbBones.cs).
-        DbBonePublish();
+        DbBonePublish(catchup: false);
         for (int k = 0; k < _skinCount; k++)
         {
             int i = _skinOrder[k];
@@ -114,6 +217,9 @@ public sealed unsafe partial class AlloyRenderer
         int cap = Math.Max(_boneStage.Length, _bonePrevStage.Length);
         if (cap == 0) cap = MaxBoneSlots;
         while (cap < want) cap *= 2;
-        return _bonePrevStage.Grow(cap) && _boneStage.Grow(cap);
+        if (!_bonePrevStage.Grow(cap) || !_boneStage.Grow(cap)) return false;
+        EnsureBoneBitWords((cap + 63) >> 6);
+        if (_boneOwner.Length < cap) Array.Resize(ref _boneOwner, cap);
+        return true;
     }
 }

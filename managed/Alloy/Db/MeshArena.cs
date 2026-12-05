@@ -96,38 +96,38 @@ public static unsafe partial class MeshArena
 
     [DllImport("cxrs")] private static extern IntPtr cxrs_arena_book_new();
     [DllImport("cxrs")] private static extern void cxrs_arena_book_reset(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_high(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_live_count(IntPtr b);
-    [DllImport("cxrs")] private static extern long cxrs_arena_book_holders(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_over_released(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_collisions(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_dyn_overflow(IntPtr b);
-    [DllImport("cxrs")] private static extern void cxrs_arena_book_reset_dyn_overflow(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_is_live(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_refs(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern uint cxrs_arena_book_gen(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern ulong cxrs_arena_book_content(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_lookup_content(IntPtr b, ulong c1, ulong c2, int nVerts, int nIndices);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_lookup_key(IntPtr b, ulong c1);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_add_ref(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_alloc_slot(IntPtr b, uint* genOut);
-    [DllImport("cxrs")] private static extern void cxrs_arena_book_abort_slot(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern void cxrs_arena_book_commit_content(IntPtr b, int id, ulong c1, ulong c2, int nVerts, int nIndices);
-    [DllImport("cxrs")] private static extern byte cxrs_arena_book_release(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_pending_free_len(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_drain_frees(IntPtr b, uint* dst, int cap);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_enqueue_dyn_dirty(IntPtr b, int id);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_dyn_dirty_len(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_drain_dyn_dirty(IntPtr b, uint* dst, int cap);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_parked_len(IntPtr b);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_by_hand(IntPtr b);
-    [DllImport("cxrs")] private static extern long cxrs_arena_book_flight_now(IntPtr b);
-    [DllImport("cxrs")] private static extern void cxrs_arena_book_flight_set_hand(IntPtr b, long now, long done);
-    [DllImport("cxrs")] private static extern void cxrs_arena_book_flight_clear_asks(IntPtr b);
-    [DllImport("cxrs")] private static extern void cxrs_arena_book_flight_park(
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_high(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_live_count(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_arena_book_holders(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_over_released(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_collisions(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_dyn_overflow(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_arena_book_reset_dyn_overflow(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_is_live(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_refs(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_arena_book_gen(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern ulong cxrs_arena_book_content(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_lookup_content(IntPtr b, ulong c1, ulong c2, int nVerts, int nIndices);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_lookup_key(IntPtr b, ulong c1);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_add_ref(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_alloc_slot(IntPtr b, uint* genOut);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_arena_book_abort_slot(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_arena_book_commit_content(IntPtr b, int id, ulong c1, ulong c2, int nVerts, int nIndices);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_arena_book_release(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_pending_free_len(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_drain_frees(IntPtr b, uint* dst, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_enqueue_dyn_dirty(IntPtr b, int id);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_dyn_dirty_len(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_drain_dyn_dirty(IntPtr b, uint* dst, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_flight_parked_len(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_flight_by_hand(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_arena_book_flight_now(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_arena_book_flight_set_hand(IntPtr b, long now, long done);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_arena_book_flight_clear_asks(IntPtr b);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_arena_book_flight_park(
         IntPtr b, long stamp, byte fmt, ulong va, ulong ia0, ulong ia1, ulong ia2, NativeParkOutcome* res);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_resolve_ask(IntPtr b, int gen, int ran, long* stampOut);
-    [DllImport("cxrs")] private static extern int cxrs_arena_book_flight_reclaim(IntPtr b, long done, NativeParked* dst, int cap);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_flight_resolve_ask(IntPtr b, int gen, int ran, long* stampOut);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_arena_book_flight_reclaim(IntPtr b, long done, NativeParked* dst, int cap);
 
     /// <summary>One distinct mesh in the arena: its geometry layout, LOD index runs, own-space bounds,
     /// <see cref="MeshDef"/> key shortcuts, and VMA placements. Liveness, refcounts, content index,
@@ -248,7 +248,7 @@ public static unsafe partial class MeshArena
     /// <summary>One box per range. A box is never mutated, so publishing ONE range is a single reference
     /// store and costs no array copy -- which matters: a full rewrite per acquired mesh would be quadratic in
     /// the area's mesh count.</summary>
-    private static Pub?[] _pub = Array.Empty<Pub?>();
+    private static volatile Pub?[] _pub = Array.Empty<Pub?>();
 
     /// <summary>Publish one range's answer. Under <see cref="_gate"/>.</summary>
     private static void PublishOne(int id)
@@ -272,16 +272,18 @@ public static unsafe partial class MeshArena
     private static void Publish()
     {
         int high = cxrs_arena_book_high(_book);
-        if (high > _pub.Length)
+        Pub?[] dst = _pub;
+        if (high > dst.Length)
         {
-            int cap = _pub.Length == 0 ? 1 << 10 : _pub.Length;
+            int cap = dst.Length == 0 ? 1 << 10 : dst.Length;
             while (cap < high) cap *= 2;
-            _pub = new Pub?[cap];
+            dst = new Pub?[cap];
         }
-        for (int i = 1; i < _pub.Length; i++)
-            _pub[i] = i < high && Alive(i)
+        for (int i = 1; i < dst.Length; i++)
+            dst[i] = i < high && Alive(i)
                 ? new Pub(in _ranges[i], cxrs_arena_book_content(_book, i), cxrs_arena_book_gen(_book, i), _sect[(int)_ranges[i].Format].Resident)
                 : null;
+        _pub = dst;
         _epoch++;
     }
 
@@ -399,6 +401,13 @@ public static unsafe partial class MeshArena
     /// a palette draw reads at locations 8 and 9? False for a range that is gone.</summary>
     internal static bool SkinnedRange(int range)
     {
+        if (range < 0) return false;
+        Pub?[] pub = _pub;
+        if (range < pub.Length)
+        {
+            Pub? r = pub[range];
+            return r != null && r.Live && IsSkinned(r.Format);
+        }
         lock (_gate) return Alive(range) && IsSkinned(_ranges[range].Format);
     }
 
@@ -781,7 +790,17 @@ public static unsafe partial class MeshArena
     internal static int RefsOf(int range) { lock (_gate) return cxrs_arena_book_refs(_book, range); }
 
     /// <summary>Which vertex format <paramref name="range"/> lives in, for the draw that has to pick a VAO.</summary>
-    internal static Fmt FormatOf(int range) { lock (_gate) return Alive(range) ? _ranges[range].Format : Fmt.Static; }
+    internal static Fmt FormatOf(int range)
+    {
+        if (range < 0) return Fmt.Static;
+        Pub?[] pub = _pub;
+        if (range < pub.Length)
+        {
+            Pub? r = pub[range];
+            return r != null && r.Live ? r.Format : Fmt.Static;
+        }
+        lock (_gate) return Alive(range) ? _ranges[range].Format : Fmt.Static;
+    }
 
     // ---------------------------------------------------------------- the frame edge
 
@@ -790,7 +809,8 @@ public static unsafe partial class MeshArena
     internal static void Pump()
     {
         // The CPU half runs wherever the caller is: frees and the readers' snapshot touch no GPU object.
-        lock (_gate) { if (DrainFrees()) Publish(); }
+        // DrainFrees already calls PublishOne for every freed range.
+        lock (_gate) DrainFrees();
         lock (_gate)
         {
             bool changed = false;
@@ -822,6 +842,8 @@ public static unsafe partial class MeshArena
             {
                 int id = (int)batch[k];
                 ref Range r = ref _ranges[id];
+                if (IsOfferable(in r)) System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount - 1);
+                r.Bake = false; r.Offered = false; r.Charted = false;
                 Retire(ref r);
                 if (r.Keys != null)
                 {
@@ -1042,6 +1064,7 @@ public static unsafe partial class MeshArena
             _byMesh.Clear();
             // the parked places go with their blocks: freeing one into a destroyed block is a native fault
             cxrs_arena_book_reset(_book);
+            System.Threading.Volatile.Write(ref _offer.UnofferedCount, 0);
             DestroyBlocks();
             _sect = NewSections();
             _idx = new ElementState { Cap = MaxIndices };
@@ -1058,7 +1081,7 @@ public static unsafe partial class MeshArena
     /// <summary>The frame edge, driven off-device: frees land and give their places back, with no device.</summary>
     internal static void FrameEdgeForCheck()
     {
-        lock (_gate) { if (DrainFrees()) Publish(); }
+        lock (_gate) DrainFrees();
     }
 
     /// <summary>Pretend a format's section is on the device, for an off-device check of a caller whose gate

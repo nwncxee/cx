@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using CX.Framework;
 using CX.Graphics;
+using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
@@ -12,7 +13,17 @@ namespace CX.Alloy;
 /// lands, and the crown is drawn there. No plain-depth cover view, no splashes, and it says so once.</summary>
 internal static unsafe partial class Weather
 {
-    internal const string ShdSplashVs = "cx_splash_vs", ShdSplashFs = "cx_splash_fs";
+    internal const string ShdSplashVs = "cx_splash_vs", ShdSplashFs = "cx_splash_fs", ShdSplashCs = "cx_splash_cs";
+    internal const int MaxSplashCrowns = MaxSplashes + FootMax * FootCrowns;
+
+    private sealed class SplashPreState { public bool ComputeFailed; }
+    private static readonly SplashPreState _splashPre = new();
+    /// <summary>True when the splash compute pre-pass reads standing water directly from the area wetness map instead of G-buffer G3.</summary>
+    internal static bool SplashStandingFromMap => !_splashPre.ComputeFailed;
+    internal static void SetSplashStandingFromMap(bool ok) => _splashPre.ComputeFailed = !ok;
+    /// <summary>True when the G-buffer needs its 8th target (G3) for weather debug/fallback this frame.</summary>
+    internal static bool WantG3 => !FrameInputs.Interior && Enabled.V
+                                 && (Viz.V is 4 or 5 || (!SplashStandingFromMap && (WetShown > 0f || CurrentKind == Kind.Rain)));
 
     /// <summary>Quads per crown: the ring, the sheet or rebound column, and <c>CX_SPLASH_BEADS</c> beads. This IS the shader's
     /// <c>CX_SPLASH_PARTS</c> -- the draw's instance count is a multiple of it and the stage divides the
@@ -24,9 +35,10 @@ internal static unsafe partial class Weather
     /// <summary>Lifetimes the splash clock is wrapped at. A whole number of them, so the slice index the
     /// stage floors out of the clock is continuous across the wrap and no frame re-rolls the whole field.</summary>
     private const int SplashWrapSlices = 8192;
-    /// <summary>Crowns at full rain per unit of the density knob, as a share of <see cref="MaxCount"/>: the
-    /// splash field is sized off the same budget the drops are, so one knob still bounds the whole pass.</summary>
-    private const float SplashShare = 0.05f;
+    /// <summary>Crowns at full rain per unit of the density knob, as a share of <see cref="MaxCount"/>, bounded by
+    /// <see cref="MaxSplashes"/> so the splash budget stays bounded as rain density scales.</summary>
+    private const float SplashShare = 0.025f;
+    private const int MaxSplashes = 3000;
 
     internal static Knob<float> Impacts = null!, ImpactRange = null!;
 
@@ -62,7 +74,7 @@ internal static unsafe partial class Weather
     /// a live cover bake.</summary>
     private static int SplashWanted()
         => Impacts.V <= 0f || CurrentKind != Kind.Rain || Density <= 0f ? 0
-         : (int)(MaxCount.V * SplashShare * Impacts.V * Density * DensityScale.V);
+         : Math.Min((int)(MaxCount.V * SplashShare * Impacts.V * Density * DensityScale.V), MaxSplashes);
 
     /// <summary>Fold this frame's centre into the smoothed velocity the stage back-dates each crown's birth with.</summary>
     private static Vector2 SplashVelocity(Vector2 c)
@@ -81,6 +93,21 @@ internal static unsafe partial class Weather
     }
 
     private static void SplashTick(float dt) => _splashT = (_splashT + dt) % (SplashLifeSec * SplashWrapSlices);
+
+    /// <summary>Stages only the draw-side uniforms when <see cref="WriteSplashVk"/> already populated the compute pre-pass.</summary>
+    internal static void WriteSplashDrawVk(in SpLoc l, Matrix4x4* view, Matrix4x4* proj, int* viewport, Vector3 eye, bool lit)
+    {
+        if (!AlloyLights.TryPerspective(WorldDepth.Unfold(*proj), out _, out float p11, out _, out _)) return;
+        LooseBlock.Set(l.View, *view);
+        LooseBlock.Set(l.Proj, *proj);
+        LooseBlock.Set(l.Eye, [eye.X, eye.Y, eye.Z]);
+        LooseBlock.Set(l.P, [_splashT, SplashLifeSec, ImpactRange.V, p11 * viewport[3] * 0.5f]);
+        LooseBlock.Set(l.Rain, _splashes * SplashParts);
+        float c = Brightness.V;
+        LooseBlock.Set(l.Tint, [c, c, c]);
+        LooseBlock.Set(l.Alpha, MathF.Min(Opacity.V * 1.5f, 1f));
+        LooseBlock.Set(l.Lit, lit ? 1 : 0);
+    }
 
     private static string SplashStats() => Impacts.V <= 0f ? "" : $", {_splashes} splashes";
 

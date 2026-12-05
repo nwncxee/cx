@@ -94,7 +94,7 @@ mod tests {
             assert_eq!(hdr.err, 0);
             assert_eq!((*cxrs_bake_entries_ptr(v)).key, 0x1234);
             cxrs_bake_entries_free(v);
-            assert_eq!(cxrs_bake_union_offset(2, 8, 4, 32, 16), 1024 + 544);
+            assert_eq!(cxrs_bake_union_offset(2, 8, 4, 32, 16), 1024 + 144);
         }
     }
 }

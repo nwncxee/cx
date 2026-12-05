@@ -27,11 +27,11 @@
          backtrace says nothing. Costs size in a file nobody ships to players. -->
     <StripSymbols>false</StripSymbols>
     <!-- The live scheduler trace showed ".NET Server GC" threads preempting the game's main thread 43 times in
-         8s: server GC keeps one GC thread per core and wakes them all on every collection. Workstation and
-         non-concurrent: the only GC work happens on the thread that allocates, and nothing of ours allocates
-         inside a frame (the period lines are the exception, one gen0 per ~6s). -->
+         8s: server GC keeps one GC thread per core and wakes them all on every collection. Workstation + concurrent
+         background GC avoids server-GC core-thread preemption while running gen2 sweeps concurrently instead of
+         freezing the main thread; MemorySettle handles compaction under holds/menus and low-latency during play. -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
-    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <!-- Compiler rules (ADR 0031). A call listed in BannedSymbols.txt is RS0030 and the repository's own analyzers

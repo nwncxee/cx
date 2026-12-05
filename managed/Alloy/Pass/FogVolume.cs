@@ -248,7 +248,8 @@ internal static unsafe partial class FogVolume
         t.Local = new Vector3(lightingOn && !t.Veil ? VolumetricFog.Lights.V : 0f, VolumetricFog.LightShadows.V ? 1f : 0f, VolumetricFog.Reach.V);
         t.Phase = VolumetricFog.Aniso.V;
         t.PrevVp = _b.PrevVp;
-        t.PrevZ = new Vector4(_b.NearZ, _b.PrevInvLog, VolumetricFog.Temporal.V, _b.History && temporal ? 1f : 0f);
+        t.PrevZ = new Vector4(_b.NearZ, _b.PrevInvLog, VolumetricFog.Temporal.V,
+                              _b.History && temporal ? ((_b.Frame & 1) == 0 ? 1f : 2f) : 0f);
         return true;
     }
 
@@ -294,6 +295,9 @@ internal static unsafe partial class FogVolume
 
     /// <summary>This frame's volume is built: a reader that binds it fogs.</summary>
     internal static bool Built => _b.Built;
+
+    /// <summary>Monotonic fog-volume state version across built/not-built transitions inside a frame.</summary>
+    internal static long Epoch => (_b.Frame << 1) | (_b.Built ? 1L : 0L);
 
     /// <summary>Which of the ping-pong pair this build writes; the other holds last frame's medium.</summary>
     internal static bool CurrentIsA => _b.CurA;

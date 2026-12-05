@@ -21,11 +21,33 @@ internal static unsafe class DoorFade
     /// driven opaque -- the 0.1f at 0x12eeeac, compared as <c>0.1 &lt; dot</c>.</summary>
     private const float OpaqueDot = 0.1f;
 
-    /// <summary>Live engine symbol cache for the per-frame door fade.</summary>
+    private struct DoorCacheEntry
+    {
+        public Matrix4x4 ObjWorld;
+        public Vector3 ObjPos;
+        public Quaternion ObjRot;
+        public Vector3 Lo, Hi, Pos;
+        public Quaternion Rot;
+        public long ObjMark, PartsMaxMark, PartsClockSeen;
+        public int PartFirst, PartCount;
+        public byte LodShown;
+        public bool HasBounds, Valid;
+    }
+
+    /// <summary>Live engine symbol cache and dense door table / cached local bounds for the per-frame door fade.</summary>
     private sealed class DoorFadeState
     {
         public float* MinAlpha;
         public bool Resolved;
+        public uint SceneVal;
+        public DbList? Members;
+        public int MemberCount;
+        public long ObjClock = -1, SceneClock = -1;
+        public DbId[] DoorIds = new DbId[32];
+        public int DoorCount;
+        public readonly int[] CacheIdxPlus1 = new int[SceneDb.MaxObjects];
+        public DoorCacheEntry[] Cache = new DoorCacheEntry[32];
+        public int CacheCount;
     }
 
     private static readonly DoorFadeState _s = new();
@@ -60,19 +82,122 @@ internal static unsafe class DoorFade
         if (!SceneDb.Scenes.Valid(scene) || !SceneDb.SceneIsWorld[scene.Index] || !(dt > 0f)) return;
         DbList? members = SceneDb.SceneObjects[scene.Index];
         if (members == null) return;
+        DoorFadeState st = _s;
+        long objClock = SceneDb.Objects.MarkClock, sceneClock = SceneDb.Scenes.MarkClock;
+        if (!ReferenceEquals(st.Members, members) || st.SceneVal != scene.Value
+            || st.MemberCount != members.Count || st.ObjClock != objClock || st.SceneClock != sceneClock)
+            RebuildDoorList(st, scene, members, objClock, sceneClock);
         float step = dt / FadeSeconds;
-        for (int k = 0; k < members.Count; k++)
+        long partsClockNow = SceneDb.Parts.MarkClock;
+        for (int k = 0; k < st.DoorCount; k++)
         {
-            DbId id = members[k];
+            DbId id = st.DoorIds[k];
             if (!SceneDb.Objects.Valid(id)) continue;
             int o = id.Index;
             if (!SceneDb.ObjVisible[o] || (SceneDb.HitObjClass[o] & HitTest.ClassDoor) == 0) continue;
             // Scene::FadeDoors walks dynamic gobbucket gobs only; tiles/static placeables live in BSP TileData (tno01_m50_11 carries ClassDoor).
             if (SceneDb.HitObjStatic[o] || (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != 0) continue;
-            if (!LocalBounds(o, out Vector3 bmin, out Vector3 bmax, out Vector3 pos, out Quaternion rot)) continue;
+            if (!CachedLocalBounds(st, o, partsClockNow, out Vector3 bmin, out Vector3 bmax, out Vector3 pos, out Quaternion rot, out long oMark))
+                continue;
             bool opaque = Opaque(bmin, bmax, pos, rot, camPos, focus);
             StepDb(id, step, opaque, floor);
+            long afterMark = SceneDb.Objects.MarkAt(o);
+            if (afterMark != oMark)
+            {
+                int ci = st.CacheIdxPlus1[o] - 1;
+                if ((uint)ci < (uint)st.CacheCount)
+                {
+                    st.Cache[ci].ObjMark = afterMark;
+                    st.Cache[ci].PartsMaxMark = MaxPartMark(st.Cache[ci].PartFirst, st.Cache[ci].PartCount);
+                    st.Cache[ci].PartsClockSeen = SceneDb.Parts.MarkClock;
+                }
+            }
         }
+    }
+
+    private static void RebuildDoorList(DoorFadeState st, DbId scene, DbList members, long objClock, long sceneClock)
+    {
+        if (st.SceneVal != scene.Value)
+        {
+            for (int k = 0; k < st.DoorCount; k++)
+            {
+                int prevO = st.DoorIds[k].Index;
+                if ((uint)prevO < (uint)st.CacheIdxPlus1.Length) st.CacheIdxPlus1[prevO] = 0;
+            }
+            st.CacheCount = 0;
+        }
+        int n = 0, mc = members.Count;
+        for (int k = 0; k < mc; k++)
+        {
+            DbId id = members[k];
+            if (!SceneDb.Objects.Valid(id)) continue;
+            int o = id.Index;
+            if ((SceneDb.HitObjClass[o] & HitTest.ClassDoor) == 0) continue;
+            if (SceneDb.HitObjStatic[o] || (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) != 0) continue;
+            if (n == st.DoorIds.Length) Array.Resize(ref st.DoorIds, st.DoorIds.Length * 2);
+            st.DoorIds[n++] = id;
+        }
+        st.DoorCount = n;
+        st.SceneVal = scene.Value;
+        st.Members = members;
+        st.MemberCount = mc;
+        st.ObjClock = objClock;
+        st.SceneClock = sceneClock;
+    }
+
+    private static long MaxPartMark(int first, int count)
+    {
+        long max = 0;
+        for (int p = first; p < first + count; p++)
+        {
+            long pm = SceneDb.Parts.MarkAt(p);
+            if (pm > max) max = pm;
+        }
+        return max;
+    }
+
+    private static bool CachedLocalBounds(DoorFadeState st, int o, long partsClockNow,
+                                          out Vector3 lo, out Vector3 hi, out Vector3 pos, out Quaternion rot, out long oMark)
+    {
+        int ci = st.CacheIdxPlus1[o] - 1;
+        if (ci < 0)
+        {
+            if (st.CacheCount == st.Cache.Length) Array.Resize(ref st.Cache, st.Cache.Length * 2);
+            ci = st.CacheCount++;
+            st.CacheIdxPlus1[o] = ci + 1;
+            st.Cache[ci] = default;
+        }
+        ref DoorCacheEntry c = ref st.Cache[ci];
+        oMark = SceneDb.Objects.MarkAt(o);
+        int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
+        byte lod = SceneDb.ObjLodShown[o];
+        bool partsSame = c.Valid && c.PartFirst == first && c.PartCount == count;
+        if (partsSame && c.PartsClockSeen != partsClockNow)
+        {
+            long pMax = MaxPartMark(first, count);
+            if (pMax <= c.PartsMaxMark) c.PartsClockSeen = partsClockNow;
+            else partsSame = false;
+        }
+        if (partsSame && c.ObjMark == oMark && c.LodShown == lod
+            && c.ObjWorld == SceneDb.ObjWorld[o] && c.ObjPos == SceneDb.ObjPos[o] && c.ObjRot == SceneDb.ObjRot[o])
+        {
+            lo = c.Lo; hi = c.Hi; pos = c.Pos; rot = c.Rot;
+            return c.HasBounds;
+        }
+        bool has = LocalBounds(o, out lo, out hi, out pos, out rot);
+        c.ObjWorld = SceneDb.ObjWorld[o];
+        c.ObjPos = SceneDb.ObjPos[o];
+        c.ObjRot = SceneDb.ObjRot[o];
+        c.Lo = lo; c.Hi = hi; c.Pos = pos; c.Rot = rot;
+        c.ObjMark = oMark;
+        c.PartsMaxMark = MaxPartMark(first, count);
+        c.PartsClockSeen = partsClockNow;
+        c.PartFirst = first;
+        c.PartCount = count;
+        c.LodShown = lod;
+        c.HasBounds = has;
+        c.Valid = true;
+        return has;
     }
 
     /// <summary>Object <paramref name="o"/>'s bounding box in its own unrotated frame (scaled, as

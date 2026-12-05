@@ -796,7 +796,7 @@ internal static partial class GroundMist
         s.Stepped = true;
         if (s.Fx0 > s.Fx1)
         {
-            if (Air(s, dt)) s.Gen++;
+            Air(s, dt);
             s.Any = s.Over = false;
             s.UniformDepth = true;
             return;
@@ -808,6 +808,11 @@ internal static partial class GroundMist
             s.UniformDepth = true;
             return;
         }
+        AirScene.BeginPack(s.Ox, s.Oy, out AirSceneState air, out _, out _);
+        bool skipPureArea = air.Laid && air.Columns == AirLayer.None && !air.Wets
+                         && sources == 0 && !s.Over && !s.Lifted && !s.Air;
+        if (skipPureArea && s.UniformDepth)
+            return;
         if (sources == 0 && s.UniformDepth && s.FlatFloor && (wind == Vector2.Zero || LiesStill() || s.FullOpen) && !s.Air && !s.Lifted)
             return;
 
@@ -882,9 +887,14 @@ internal static partial class GroundMist
         else if (hasSources)
             s.UniformDepth = false;
 
-        moved |= Flow(s, dt);
-        moved |= Drift(s, dt, wind);
-        moved |= Air(s, dt);
+        if (!skipPureArea)
+        {
+            moved |= Flow(s, dt);
+            moved |= Drift(s, dt, wind);
+        }
+        bool liftMoved = s.Lifted;
+        Air(s, dt);
+        moved |= liftMoved;
 
         bool any = false, over = false, uniform = area == 0f || area >= Trace;
         int nx0 = Side, nx1 = -1, ny0 = Side, ny1 = -1, matched = 0;
@@ -912,7 +922,7 @@ internal static partial class GroundMist
         }
         if (uniform && area > 0f) uniform = matched == s.FlooredCount;
         (s.Mx0, s.Mx1, s.My0, s.My1) = (nx0, nx1, ny0, ny1);
-        (s.Any, s.Over) = (any, over);
+        (s.Any, s.Over) = (any, skipPureArea ? false : over);
         s.UniformDepth = uniform;
         if (moved) s.Gen++;
     }
@@ -1329,7 +1339,7 @@ internal static partial class GroundMist
     internal static bool Shows() => AirScene.On() && _s.Any;
 
     /// <summary>A fresh field: the old area's mist and walkmesh go, and its generation runs on, so the next upload always sends.</summary>
-    internal static void Reset() => _s = new GroundMistState { Gen = _s.Gen + 1, Lays = _s.Lays + 1 };
+    internal static void Reset() => _s = new GroundMistState { Gen = _s.Gen + 1, Lays = _s.Lays + 1, ColGen = _s.ColGen + 1, LegacyGen = _s.LegacyGen + 1 };
 
     /// <summary>Whether the mist lies still: at the lowest fog detail, or at Low air detail, no wind, walker or blast moves it.</summary>
     private static bool LiesStill() => CX.Alloy.Air.Still || VolumetricFog.Quality.V == VolumetricFog.Levels[0];
@@ -1360,6 +1370,9 @@ internal sealed class GroundMistState
     /// <summary>Per scene part, whether its water was taken in; and the frame the parts were last looked over for water.</summary>
     public readonly bool[] Watered = new bool[SceneDb.MaxParts];
     public int WaterSeq = int.MinValue;
+    public int WaterHigh = -1, WaterLive = -1, WaterCovSerial = -1, WaterMtrSerial = -1,
+               WaterContentSerial = -1, WaterRecipeHigh = -1, WaterReclassified = -1;
+    public bool WaterBumpyWater;
 
     /// <summary>The field's corner in whole metres, the feet height its floors were laid for, whether they are, and
     /// whether faces came in since.</summary>
@@ -1415,8 +1428,13 @@ internal sealed class GroundMistState
     /// <summary>The area's fog amount as its palette sets it, 0 with the area's fog off.</summary>
     public float Amount;
 
-    /// <summary>The air's upload generation the field last folded into its own.</summary>
-    public int AirGen = int.MinValue;
+    /// <summary>Monotonic pack generations folded from <see cref="Gen"/> and <see cref="AirScene"/>:
+    /// <see cref="ColGen"/> tracks <see cref="AirScene.ColumnGen"/> for Vulkan partial uploads;
+    /// <see cref="LegacyGen"/> tracks <see cref="AirScene.Gen"/> for full-field <see cref="GroundMist.Pack(ref int, Span{byte})"/>.</summary>
+    public int LastGroundColGen = int.MinValue, LastAirColGen = int.MinValue, ColGen;
+    public bool LastDustCol;
+    public int LastGroundLegacyGen = int.MinValue, LastAirLegacyGen = int.MinValue, LegacyGen;
+    public bool LastDustLegacy;
 
     /// <summary>Whether the field has stepped since the area began or the air came back on, and whether any column holds mist.</summary>
     public bool Stepped, Any;

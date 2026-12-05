@@ -231,6 +231,17 @@ internal static partial class AirScene
         glow = (0.65f + 0.35f * Math.Clamp(elapsed / 0.03f, 0f, 1f)) * MathF.Exp(-elapsed / 0.52f);
     }
 
+    /// <summary>Cavity and crest decay envelopes alone, for <see cref="StepWaves"/> expiry without computing front radius or glow.</summary>
+    private static void WaveDecay(float elapsed, float targetR, out float cavity, out float crest)
+    {
+        float rampC = 0.45f + 0.55f * Math.Clamp(elapsed / 0.035f, 0f, 1f);
+        float refillTau = 1.25f + 0.07f * targetR;
+        cavity = rampC * MathF.Exp(-MathF.Max(elapsed - 0.85f, 0f) / refillTau);
+
+        float rampR = 0.40f + 0.60f * Math.Clamp(elapsed / 0.045f, 0f, 1f);
+        crest = rampR * MathF.Exp(-elapsed / (1.05f + 0.04f * targetR));
+    }
+
     /// <summary>Advance all live shockwaves and continuous wake capsules by <paramref name="dt"/> seconds. Hot: allocates nothing.</summary>
     private static void StepWaves(AirSceneState s, float dt)
     {
@@ -240,7 +251,7 @@ internal static partial class AirScene
             w.Reset();
             return;
         }
-        if (dt <= 0f) return;
+        if (dt <= 0f || (!w.AnyWaves && !w.AnyWakes)) return;
 
         if (w.AnyWaves)
         {
@@ -250,7 +261,7 @@ internal static partial class AirScene
                 if (!w.Live[i]) continue;
                 float elapsed = w.Elapsed[i] + dt;
                 w.Elapsed[i] = elapsed;
-                WaveEnvelope(elapsed, w.TargetR[i], out _, out float cavity, out float crest, out _);
+                WaveDecay(elapsed, w.TargetR[i], out float cavity, out float crest);
                 if (cavity < 0.015f && crest < 0.015f) w.Live[i] = false;
                 else any = true;
             }
@@ -307,8 +318,10 @@ internal static partial class AirScene
         {
             if (!w.WakeLive[i]) continue;
             float u = Math.Clamp(w.WakeAge[i] / MathF.Max(w.WakeLife[i], 0.01f), 0f, 1f);
-            float strength = MathF.Pow(1f - u, 1.5f);
-            float glowFade = MathF.Pow(1f - u, 2.2f);
+            float d = 1f - u;
+            float strength = d * MathF.Sqrt(d);
+            float d2 = d * d;
+            float glowFade = d2 * MathF.Sqrt(MathF.Sqrt(d));
             start[n] = new Vector4(w.WakeStart[i], w.WakeRadius[i]);
             end[n] = new Vector4(w.WakeEnd[i], strength);
             tint[n] = new Vector4(w.WakeTint[i] * (glowFade * 0.9f), w.WakeCrest[i]);

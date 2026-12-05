@@ -36,10 +36,9 @@
                                && !CxSnowSlopeZero(up, wxGeoUp, uSnowLook.w);
                 if (wxWantWet || wxWantSnow)
                 {
-                    wxPx = CxWeatherImpactPx(vWorld, V);
-                    float wxLod = CxWxNoiseLod(wxPx);
-                    vec4 wxNz = CxWxNoise(vWorld.xy, wxLod);
-                    float n1 = wxNz.x, n2 = wxNz.y;
+                    float wxLod = 0.0, n1 = 0.5, n2 = 0.5;
+                    vec4 wxNz = vec4(0.5);
+                    bool wxNzDone = false;
                     float wxShelFb = 1.0, wxWetExp = 1.0, wxLum = 0.0, wxRough0 = rough;
                     bool wxKnown = false;
                     if (wxWantWet)
@@ -48,25 +47,54 @@
                         vec4 wxM = CxWetMap(vWorld.xy);
                         bool wxMapped = CxWetMapped(wxM);
                         wxShelFb = wxMapped ? CxWetShelter(wxM, vWorld.z) : 1.0;
-                        wxWetExp = CxWetOpenFast(vWorld, Ng, wxShelFb);
                         // rain wets a face as much as the fall strikes it, relative to open ground: a wall parallel to the
                         // fall stays dry, a windward one takes the lean. The fall is the cover view's axis (it is baked along it).
                         vec3 wxFall = uCoverVp[3][3] == 0.0 ? vec3(0.0, 0.0, -1.0) : normalize(vec3(uCoverVp[0][2], uCoverVp[1][2], uCoverVp[2][2]));
                         if (wxFall.z > 0.0) wxFall = -wxFall;
+                        float wxFallDot = clamp(dot(Ng, -wxFall) / max(-wxFall.z, 0.2), 0.0, 1.0);
                         float wxWetAmt = clamp(wxMapped ? wxM.x * uWxMapXf.w : uWeather.x, 0.0, 1.0);
-                        wxWet = wxWetAmt * wxWetExp * clamp(dot(Ng, -wxFall) / max(-wxFall.z, 0.2), 0.0, 1.0);
+                        if ((wxFallDot <= 0.0 && up <= 0.5) || wxWetAmt <= 0.0)
+                        {
+                            wxWetExp = 0.0;
+                        }
+                        else
+                        {
+                        #ifdef CX_BLENDED_LIT
+                            if (wxMapped)
+                            {
+                                wxWetExp = wxShelFb;
+                            }
+                            else if (uCoverVp[3][3] == 0.0 || uWxEdge.x <= 0.0)
+                            {
+                                wxWetExp = 1.0;
+                            }
+                            else
+                            {
+                                vec4 wxClip = uCoverVp * vec4(vWorld + Ng * CX_WX_EDGE_BIAS_M, 1.0);
+                                vec3 wxNdc = wxClip.xyz / wxClip.w;
+                                wxWetExp = any(greaterThan(abs(wxNdc.xy), vec2(1.0))) || abs(wxNdc.z) > 1.0
+                                         ? wxShelFb
+                                         : texture(uSunShadow, vec4(wxNdc.xy * 0.5 + 0.5, uCoverLayer.x, wxNdc.z * 0.5 + 0.5 - CX_WX_EDGE_EPS));
+                            }
+                        #else
+                            wxWetExp = CxWetOpenFast(vWorld, Ng, wxShelFb);
+                        #endif
+                        }
+                        wxWet = wxWetAmt * wxWetExp * wxFallDot;
                         if (up < CX_WX_WALL_UP && wxWet > 0.0)
                         {
                             // R5: rain does not wet a wall evenly -- it strikes it, then RUNS DOWN, so the wet is streaky,
                             // and the run-off collects in a dark band at the foot.
                             float wxStreak = CxWxEdgeNoise(vec2(dot(vWorld.xy, vec2(3.1, 2.7)), vWorld.z * CX_WX_STREAK_Z));
                             wxWet *= mix(1.0, CX_WX_STREAK_MIN + (1.0 - CX_WX_STREAK_MIN) * 2.0 * wxStreak, uWxRun.x);
+                        #ifndef CX_BLENDED_LIT
                             vec4 wxFoot = CxWetMap(vWorld.xy + Ng.xy * CX_WX_FOOT_M);
                             if (CxWetMapped(wxFoot))
                             {
                                 float wxBand = 1.0 - smoothstep(0.0, CX_WX_FOOT_M, vWorld.z - wxFoot.z);
                                 wxWet = max(wxWet, wxBand * wxWetAmt * wxWetExp * uWxRun.x);
                             }
+                        #endif
                             wxWet = min(wxWet, 1.0);
                         }
                         // What the water does on THIS surface. Its maps or its declaration say how smooth it is
@@ -74,37 +102,57 @@
                         wxKnown = physical || (slots & (CX_SLOT_SPEC | CX_SLOT_ROUGH | CX_SLOT_ENV)) != 0 || d.pbr.x > 0.0 || d.pbr.y > 0.0;
                         wxLum = dot(albedo, CX_WX_SOAK_LUMA);
                         wxPoro = CxWxPoroOf(rough, spec, metal, wxLum, wxKnown);
-                        if (up > 0.5 && wxGeoUp > 0.5)
+                    #ifndef CX_BLENDED_LIT
+                        if (up > 0.5 && wxGeoUp > 0.5 && wxWetExp > 0.0)
                         {
                             float wxFlat = smoothstep(0.9, 0.98, min(up, wxGeoUp));
                             if (wxMapped)
                             {
+                                wxPx = CxWeatherImpactPx(vWorld, V);
+                                wxLod = CxWxNoiseLod(wxPx);
+                                wxNz = CxWxNoise(vWorld.xy, wxLod);
+                                n1 = wxNz.x; n2 = wxNz.y;
+                                wxNzDone = true;
+                                float wxDepth = CxWetDepth(wxM);
                                 float wxFine = n2;
                                 if ((slots & CX_SLOT_HEIGHT) != 0) wxFine = surfH;
-                                else if (!wxKnown && !CxPltOn(vDraw))
+                                else if (!wxKnown && !CxPltOn(vDraw) && wxDepth > 0.0 && wxWetExp > 0.0)
                                 {
                                     wxFine = CxWxFineLum(dot(texel.rgb, CX_WX_SOAK_LUMA),
                                                          dot(textureGrad(uTex, uv, du1 * CX_WX_NEAR_GRAD, du2 * CX_WX_NEAR_GRAD).rgb, CX_WX_SOAK_LUMA));
                                 }
                                 float wxMicro = CxWxMicro(uWxMapP.x, uWxMapP.w, n1, wxFine, wxPoro);
-                                float wxD = CxWetDepth(wxM) - wxMicro;
-                                wxFilm = wxWetExp * wxFlat * CxWxStanding(CxWetDepth(wxM), wxMicro, uWxMapP.y);
+                                float wxD = wxDepth - wxMicro;
+                                wxFilm = wxWetExp * wxFlat * CxWxStanding(wxDepth, wxMicro, uWxMapP.y);
                                 // R5: the SHORELINE.
                                 wxShore = wxWetExp * wxFlat * (1.0 - wxFilm)
                                         * smoothstep(-CX_WX_SHORE * uWxMapP.x, 0.0, wxD) * uWxRun.y;
                             }
                             else if (uWeather.z > 0.0)
                             {
+                                wxPx = CxWeatherImpactPx(vWorld, V);
+                                wxLod = CxWxNoiseLod(wxPx);
+                                wxNz = CxWxNoise(vWorld.xy, wxLod);
+                                n1 = wxNz.x; n2 = wxNz.y;
+                                wxNzDone = true;
                                 float conc = clamp((1.0 - occl) * 1.5 + CxWeatherHollow(vWorld), 0.0, 1.0);
                                 float m = conc * 0.5 + n1 * 0.6 + n2 * 0.15 - 0.2;
                                 wxFilm = uWeather.z * wxFlat * wxWetExp * smoothstep(0.5 - uWeatherLook.z, 0.5 + uWeatherLook.z, m);
                             }
                         }
+                    #endif
                         wxWet = clamp(max(wxWet, wxShore * wxWetAmt), 0.0, 1.0);
                         cxWxStand = wxFilm;
                     }
                     if (wxWantSnow)
                     {
+                        if (!wxNzDone)
+                        {
+                            wxPx = CxWeatherImpactPx(vWorld, V);
+                            wxLod = CxWxNoiseLod(wxPx);
+                            wxNz = CxWxNoise(vWorld.xy, wxLod);
+                            n1 = wxNz.x; n2 = wxNz.y;
+                        }
                         vec4 wxSnowField = CxSnowFieldSample(vWorld, Ng, wxShelFb, uOit == 0, uSnowLook.z > 0.0 && up > 0.72);
                         float wxSnowOpen = wxSnowField.x;
                         if (wxSnowOpen > 0.001)
@@ -170,9 +218,9 @@
                     }
                     if (wxWet > 0.0)
                     {
-                        albedo = CxWetSoak(albedo, uWeatherLook.x * wxPoro * wxWet);
                         rough = max(mix(rough, rough * mix(0.6, CX_WX_PORO_ROUGH, wxPoro), wxWet), min(rough, uLightOcc.y));
                     }
+                #ifndef CX_BLENDED_LIT
                     if (wxFilm > 0.0)
                     {
                         vec3 wxLook = CxWxFilmLook(wxFilm, wxLum, wxRough0, wxKnown, max(uWeatherLook.w, CX_ALPHA_MIN));
@@ -180,13 +228,19 @@
                         wxFilmRough = wxLook.y;
                         wxFilmRough = mix(wxFilmRough, max(wxFilmRough, CX_WX_FILM_FAR_A), smoothstep(CX_WX_FILM_FAR_M.x, CX_WX_FILM_FAR_M.y, vDepth));
                         N = normalize(mix(N, Ng, wxLook.z));
-                        albedo = CxWetSoak(albedo, uWeatherLook.x * wxFilm);
                     }
+                #endif
+                    if (wxWet > 0.0 || wxFilm > 0.0)
+                    {
+                        albedo = CxWetSoak(albedo, uWeatherLook.x * (wxPoro * wxWet + wxFilm));
+                    }
+                #ifndef CX_BLENDED_LIT
                     if (uCoverLayer.w > 0.0 && wxFilm > 0.0 && up > 0.9)
                     {
                         float wxRing, wxAmp = wxWetExp * wxFilm;
                         N = normalize(N + vec3(CxWeatherRipple(vWorld.xy, uCoverLayer.w, wxPx, wxRing) * wxAmp, 0.0));
                         wxFilmRough = CxWeatherRippleRough(wxFilmRough, wxRing, wxAmp, uCoverLayer.w);
                     }
+                #endif
                 }
             }

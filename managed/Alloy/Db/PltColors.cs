@@ -126,6 +126,7 @@ internal static unsafe class PltColors
         if ((uint)part >= (uint)SceneDb.MaxParts || !SceneDb.PartPltOwn[part]) return;
         SceneDb.PartPltOwn[part] = false;
         _colorWrites++;
+        SceneDb.Parts.Mark(part, Dirty.Material);
     }
 
     /// <summary>A piece grafted onto <paramref name="parent"/> takes the parent's rows when it has none. The

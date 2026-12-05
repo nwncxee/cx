@@ -19,12 +19,12 @@ internal static unsafe class SsaoPassVk
     private sealed class SsaoVkState
     {
         public VkBackend? Dev;
-        public PipelineId Prog, ProgBlur, ProgAccum;
+        public PipelineId Prog, ProgBlur, ProgAccum, ProgHalfDepth;
         public ShaderId ProgVs, ProgFs, BlurVs, BlurFs, AccumVs, AccumFs;
         public BufferId Ubo;
-        /// <summary>The raw estimate and the blurred one; the raw stage writes <see cref="Out"/> itself when
-        /// there is no blur, so the next reader finds one name either way.</summary>
-        public ImageId Raw, Out;
+        /// <summary>The raw estimate, blurred estimate and half-resolution depth copy; the raw stage writes
+        /// <see cref="Out"/> itself when there is no blur, so the next reader finds one name either way.</summary>
+        public ImageId Raw, Out, HalfDepth;
         /// <summary>The accumulator's pair, Rg16F (visibility, view distance): <see cref="HistAt"/> names the one
         /// last frame wrote, and this frame writes the other. Neither is aliased -- a later frame reads them.</summary>
         public ImageId Hist0, Hist1;
@@ -63,6 +63,7 @@ internal static unsafe class SsaoPassVk
         vk.Destroy(s.ProgAccum); s.ProgAccum = default;
         vk.Destroy(s.AccumVs); s.AccumVs = default;
         vk.Destroy(s.AccumFs); s.AccumFs = default;
+        vk.Destroy(s.ProgHalfDepth); s.ProgHalfDepth = default;
         s.Failed = false;
     }
 
@@ -83,8 +84,9 @@ internal static unsafe class SsaoPassVk
     /// pass records, since a resize there destroys the target an earlier bind of this frame would hold.</summary>
     internal static bool Live => _s.LiveFrame == AlloyRenderer.FrameSeq;
 
-    /// <summary>...at half the frame's extent, which the lit stage upsamples depth-aware (<c>uSsaoHalf</c>).</summary>
-    internal static bool Half => Live && _s.Half;
+    /// <summary>...at half the frame's extent, which the lit stage upsamples depth-aware (<c>uSsaoHalf</c>) when
+    /// unaccumulated; the accumulated history pair is full resolution and reads with one fetch.</summary>
+    internal static bool Half => Live && _s.Half && !_s.Accumulated;
 
     /// <summary>The target the lit stage samples, null until the pass has run once: the history the accumulator
     /// just wrote (its red channel), or the blurred estimate on a frame that took the frame whole.</summary>
@@ -160,11 +162,22 @@ internal static unsafe class SsaoPassVk
         bool blur = Ao.Blur.V && !s.ProgBlur.IsNull;
         var rect = new Rect(half ? viewport[0] / 2 : viewport[0], half ? viewport[1] / 2 : viewport[1], s.W, s.H);
         ReadOnlySpan<BufferBinding> ubo = [new(UboSlots.Ssao, s.Ubo)];
-        RecordStages(cl, s.Prog, blur ? s.ProgBlur : default, s.Raw, s.Out, depth, rect, ubo);
+        ImageId stageDepth = depth;
+        if (half && !s.ProgHalfDepth.IsNull && !s.HalfDepth.IsNull)
+        {
+            cl.SetPipeline(s.ProgHalfDepth);
+            VkBindTally.Count(VkBindBy.Compute);
+            cl.BindSet(0, new BindSet(default, default, [new(SsaoPass.SlotDepth, depth)], [new(0, s.HalfDepth, default, 0)]));
+            cl.Dispatch((s.W + 7) / 8, (s.H + 7) / 8);
+            cl.ReadImages([s.HalfDepth]);
+            stageDepth = s.HalfDepth;
+        }
+        RecordStages(cl, s.Prog, blur ? s.ProgBlur : default, s.Raw, s.Out, stageDepth, rect, ubo);
         if (accum)
         {
+            var fullRect = new Rect(viewport[0], viewport[1], s.SrcW, s.SrcH);
             ImageId read = s.HistAt == 0 ? s.Hist0 : s.Hist1, write = s.HistAt == 0 ? s.Hist1 : s.Hist0;
-            RecordAccum(cl, s.ProgAccum, write, s.Out, read, depth, s.Linear, rect, ubo);
+            RecordAccum(cl, s.ProgAccum, write, s.Out, read, depth, s.Linear, fullRect, ubo);
             s.HistAt ^= 1;
             s.HistValid = true;
             s.Accumulated = true;
@@ -186,7 +199,7 @@ internal static unsafe class SsaoPassVk
             s.Said = true;
             log.Always($"SsaoPassVk: LIVE -- horizon visibility at {s.W}x{s.H}"
                      + (half ? $" (HALF of {s.SrcW}x{s.SrcH})" : "") + (blur ? ", blurred" : ", unblurred")
-                     + (accum ? $", accumulated over an Rg16F history pair at {SsaoPass.HistoryWeight:F2} "
+                     + (accum ? $", accumulated over a full-res {s.SrcW}x{s.SrcH} Rg16F history pair at {SsaoPass.HistoryWeight:F2} "
                               + "(reprojected through the camera; a mover's own occlusion lags where the depth test keeps it)"
                               : ", single-frame (the accumulator did not build)"));
         }
@@ -242,6 +255,7 @@ internal static unsafe class SsaoPassVk
         }
         s.ProgBlur = Pipeline(vk, SsaoPass.ShdSsaoBlurFs, "vk SSAO blur", log, out s.BlurVs, out s.BlurFs);
         if (s.ProgBlur.IsNull) log.Always("SsaoPassVk: the blur did not build -- visibility ships unblurred (the 4x4 pattern will show)");
+        s.ProgHalfDepth = vk.CreateCompute(HalfDepthCs(), "vk ssao half depth");
         // the reprojected history lands between texels; the depth test beside it fetches a whole one
         if (s.Linear.IsNull) s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
         s.ProgAccum = s.Linear.IsNull ? default : AccumPipeline(vk, log, out s.AccumVs, out s.AccumFs);
@@ -359,27 +373,31 @@ internal static unsafe class SsaoPassVk
     {
         SsaoVkState s = _s;
         int w = half ? (srcW + 1) / 2 : srcW, h = half ? (srcH + 1) / 2 : srcH;
-        if (!s.Out.IsNull && w == s.W && h == s.H) return true;
-        if (w <= 0 || h <= 0) return false;
+        if (!s.Out.IsNull && w == s.W && h == s.H && srcW == s.SrcW && srcH == s.SrcH && half == s.Half) return true;
+        if (w <= 0 || h <= 0 || srcW <= 0 || srcH <= 0) return false;
         s.SrcW = srcW; s.SrcH = srcH;
-        vk.Destroy(s.Raw); vk.Destroy(s.Out); vk.Destroy(s.Hist0); vk.Destroy(s.Hist1);
+        vk.Destroy(s.Raw); vk.Destroy(s.Out); vk.Destroy(s.HalfDepth); vk.Destroy(s.Hist0); vk.Destroy(s.Hist1);
         s.Raw = Target(vk, w, h, "vk ssao raw", AliasLanes.Small);
         s.Out = Target(vk, w, h, "vk ssao out");
-        // the history was accumulated on the other grid, and its pair is read a frame later: no alias lane
-        s.Hist0 = History(vk, w, h, "vk ssao history 0");
-        s.Hist1 = History(vk, w, h, "vk ssao history 1");
+        // half-res raw depth so both cx_ssao_f and cx_ssaoblur_f's textureSize(uDepth, 0) == sz fast path match
+        s.HalfDepth = half ? vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, w, h, 1, 1, 1, 1,
+                                                          ImageUse.Sampled | ImageUse.Storage, "vk ssao half depth"))
+                           : default;
+        // the history is full-res (upsampled here rather than in every lit fragment) and read a frame later: no alias lane
+        s.Hist0 = History(vk, srcW, srcH, "vk ssao history 0");
+        s.Hist1 = History(vk, srcW, srcH, "vk ssao history 1");
         s.HistValid = false;
         s.Accumulated = false;
         if (s.Raw.IsNull || s.Out.IsNull || s.Hist0.IsNull || s.Hist1.IsNull)
         {
             s.Failed = true;
             s.Out = default;
-            log.Always($"SsaoPassVk: a {w}x{h} visibility target was REFUSED (logged above) -- the pass stands down on this device");
+            log.Always($"SsaoPassVk: a {w}x{h} visibility or {srcW}x{srcH} history target was REFUSED (logged above) -- the pass stands down on this device");
             return false;
         }
-        s.W = w; s.H = h;
-        log.Info($"SsaoPassVk: visibility targets {w}x{h} R8"
-               + (half ? $" -- HALF of the {srcW}x{srcH} frame (post.halfres), upsampled in the lit stage" : ""));
+        s.W = w; s.H = h; s.Half = half;
+        log.Info($"SsaoPassVk: visibility targets {w}x{h} R8, history {srcW}x{srcH} Rg16F"
+               + (half ? $" -- HALF of the {srcW}x{srcH} frame (post.halfres), accumulated bilaterally to full resolution" : ""));
         return true;
     }
 
@@ -392,4 +410,19 @@ internal static unsafe class SsaoPassVk
     private static ImageId History(VkBackend vk, int w, int h, string label)
         => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, w, h, 1, 1, 1, 1,
                                        ImageUse.Sampled | ImageUse.ColorTarget, label));
+
+    /// <summary>Downsamples full-resolution prepass depth into the half-resolution depth target so both the SSAO
+    /// horizon pass and the blur's <c>textureGather</c> fast path read aligned half-resolution depth.</summary>
+    private static string HalfDepthCs() =>
+        VkGlsl.Version
+      + "layout(local_size_x = 8, local_size_y = 8) in;\n"
+      + "layout(binding = 0) uniform sampler2D uDepth;\n"
+      + "layout(r32f, binding = 0) uniform writeonly image2D uHalf;\n"
+      + "void main()\n"
+      + "{\n"
+      + "    ivec2 p = ivec2(gl_GlobalInvocationID.xy), sz = imageSize(uHalf);\n"
+      + "    if (any(greaterThanEqual(p, sz))) return;\n"
+      + "    ivec2 q = min(p * 2 + 1, textureSize(uDepth, 0) - 1);\n"
+      + "    imageStore(uHalf, p, vec4(texelFetch(uDepth, q, 0).r, 0.0, 0.0, 0.0));\n"
+      + "}\n";
 }

@@ -45,9 +45,13 @@ public sealed unsafe partial class AlloyRenderer
         TexBudget.BeginPeriod(TexBudget.InputsFrom(Renderer.TexCache.Boot, budget, size, other));
     }
 
+    private const int VramSampleEvery = 60;
+
     private static void SampleVram(VkBackend vk, ExtenderLog? log)
     {
-        vk.DeviceLocalBytes(out long usage, out long budget, out long size, out _);
+        if (_vram.Probed && ++_vram.Skip < VramSampleEvery) return;
+        _vram.Skip = 0;
+        vk.DeviceLocalBudget(out long usage, out long budget, out long size);
         long free = Math.Max(budget - usage, 0) / 1024, total = size / 1024;
         _vram.FreeKib = (int)Math.Min(free, int.MaxValue);
         if (_vram.Probed) return;
@@ -118,6 +122,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool Probed;
         public string? Ext;
         public int TotalKib;
+        public int Skip;
     }
 
     private static VramState _vram = new();

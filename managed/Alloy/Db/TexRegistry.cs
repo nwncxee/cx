@@ -89,6 +89,9 @@ internal static unsafe partial class TexRegistry
     /// pixels on the worker, once, and kept across a context loss: it is a property of the content, not of
     /// the name it was uploaded under.</summary>
     private static readonly TexCoverage[] _cov = new TexCoverage[MaxSlots];
+    /// <summary>Quantized alpha hole (<c>a &lt;= 51</c>) and graded (<c>51 &lt; a &lt; 245</c>) fractions in
+    /// <c>[0, 255]</c>, kept alongside <see cref="_cov"/> across context loss.</summary>
+    private static readonly byte[] _holes = new byte[MaxSlots], _graded = new byte[MaxSlots];
     /// <summary>The layers a PLT uses (<see cref="PltImage.LayerMask"/>), 0 until it is decoded.</summary>
     private static readonly ushort[] _pltLayers = new ushort[MaxSlots];
     /// <summary>Each slot's mean colour as decoded (its own encoding), and whether one was taken: the sky
@@ -134,6 +137,11 @@ internal static unsafe partial class TexRegistry
     private static readonly int[] _depPart = new int[MaxDeps], _depNext = new int[MaxDeps];
     private static int _depFree, _depN;
     private static long _depOverflow, _depRefused;
+
+    /// <summary>Deduplicates live (slot, part) dependent edges while a slot is loading or waiting for a remint.</summary>
+    private sealed class DepDedupState { public readonly HashSet<ulong> Seen = new(); }
+    private static readonly DepDedupState _depDedup = new();
+    private static ulong DepKey(int slot, int part) => ((ulong)(uint)slot << 32) | (uint)part;
 
     // ---- counters: every refusal is a number on the period line ----
     private static long _acquires, _hits, _uploads, _failed, _evicted, _reloads, _marks, _full, _mints;
@@ -334,7 +342,7 @@ internal static unsafe partial class TexRegistry
     {
         _src.Loc[i] = default; _src.LooseStamp[i] = 0;
         _kind[i] = _requestedKind[i];
-        _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _pltLayers[i] = 0;
+        _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _holes[i] = 0; _graded[i] = 0; _pltLayers[i] = 0;
         _bumpyShiny[i] = false; _envMap[i] = false; _txiBlend[i] = 0; _txiDecal[i] = false;
         _cycle[i] = null; _artState.Slots[i] = null; _samplerWish[i] = false;
         if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = false;
@@ -630,6 +638,23 @@ internal static unsafe partial class TexRegistry
     /// told again at arrival, when the landing marks every dependent part. Lock-free, like the other draw reads.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static TexCoverage Coverage(TexId id) => Valid(id) ? _cov[id.Index] : TexCoverage.Unknown;
+
+    /// <summary>Decoded alpha hole (<c>a &lt;= 51</c>) and graded (<c>51 &lt; a &lt; 245</c>) fractions in
+    /// <c>[0, 1]</c> alongside <see cref="Coverage"/>. Returns <c>false</c> while <see cref="TexCoverage.Unknown"/>
+    /// or invalid.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool MaskStats(TexId id, out float holes, out float graded)
+    {
+        if (!Valid(id) || _cov[id.Index] == TexCoverage.Unknown)
+        {
+            holes = 0f; graded = 0f;
+            return false;
+        }
+        int i = id.Index;
+        holes = _holes[i] * (1f / 255f);
+        graded = _graded[i] * (1f / 255f);
+        return true;
+    }
     /// <summary>Did this texture's <c>.txi</c> name a <c>bumpyshinytexture</c>? False until the decode has run,
     /// re-asked at arrival through the same dependent edge as <see cref="Coverage"/>. This is the engine's own
     /// water term: <c>Scene::AddPartsTreeToDrawBuckets</c> @0x460880 tests <c>Material::HasBumpyShinyMap</c>
@@ -662,13 +687,15 @@ internal static unsafe partial class TexRegistry
         }
         lock (_lock)
         {
-            if (!Valid(id) || _state[id.Index] != TexState.Loading) return;
             int i = id.Index;
+            if (!Valid(id) || (_state[i] != TexState.Loading && !(_state[i] == TexState.Resident && _handle[i] == 0 && _samplerWish[i]))) return;
+            if (!_depDedup.Seen.Add(DepKey(i, part))) return;
             int e;
             if (_depFree >= 0) { e = _depFree; _depFree = _depNext[e]; }
             else if (_depN < MaxDeps) e = _depN++;
             else
             {
+                _depDedup.Seen.Remove(DepKey(i, part));
                 _depOverflow++;
                 if (LoudOnce("deps"))
                     _log?.Always($"TexRegistry: the {MaxDeps}-edge dependent pool is FULL -- part {part} will not "
@@ -681,13 +708,14 @@ internal static unsafe partial class TexRegistry
     }
 
     /// <summary>Tell every dependent part and drop the list. Game thread (it writes <see cref="SceneDb"/>);
-    /// caller holds <see cref="_lock"/>. Called once per slot, at arrival or at failure.</summary>
+    /// caller holds <see cref="_lock"/>. Called once per slot, at arrival, remint, or failure.</summary>
     private static void MarkDependents(int i)
     {
         for (int e = _depHead[i]; e >= 0;)
         {
             int next = _depNext[e];
             int part = _depPart[e];
+            _depDedup.Seen.Remove(DepKey(i, part));
             if ((uint)part < SceneDb.MaxParts && SceneDb.Parts.LiveAt(part))
             { SceneDb.Parts.Mark(part, Dirty.Texture); _marks++; }
             _depNext[e] = _depFree; _depFree = e;
@@ -699,7 +727,12 @@ internal static unsafe partial class TexRegistry
     private static void FreeDeps(int i)
     {
         for (int e = _depHead[i]; e >= 0;)
-        { int next = _depNext[e]; _depNext[e] = _depFree; _depFree = e; e = next; }
+        {
+            int next = _depNext[e];
+            _depDedup.Seen.Remove(DepKey(i, _depPart[e]));
+            _depNext[e] = _depFree; _depFree = e;
+            e = next;
+        }
         _depHead[i] = -1;
     }
 

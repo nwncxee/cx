@@ -69,6 +69,7 @@ internal static partial class AirScene
         s.DustAtRest = !dust;
         s.MistAtRest = !wets;
         s.Gen++;
+        s.ColumnGen++;
     }
 
     /// <summary>Move a column set in place by the corner's change (<paramref name="dx"/>, <paramref name="dy"/>): each

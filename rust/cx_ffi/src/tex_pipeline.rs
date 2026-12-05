@@ -110,6 +110,40 @@ pub unsafe extern "C" fn cxrs_tex_cov_bcn(
     bcn::coverage_of_bcn(s, w, h, fmt)
 }
 
+/// Packed coverage verdict (`0..7`), quantized hole fraction (`8..15`), and graded
+/// fraction (`16..23`) for a decoded raster (`stride` bytes per texel).
+///
+/// # Safety
+/// When `px_len > 0`, `px` must be valid for `px_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_cov_stats_raster(
+    px: *const u8,
+    px_len: usize,
+    w: u32,
+    h: u32,
+    stride: u32,
+) -> u32 {
+    let s = unsafe { bytes_from_raw(px, px_len) };
+    tex_coverage::of_raster_stats(s, w, h, stride)
+}
+
+/// Packed coverage verdict (`0..7`), quantized hole fraction (`8..15`), and graded
+/// fraction (`16..23`) for a BCn level 0 (zero heap allocation for every format).
+///
+/// # Safety
+/// When `blocks_len > 0`, `blocks` must be valid for `blocks_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_cov_stats_bcn(
+    blocks: *const u8,
+    blocks_len: usize,
+    w: u32,
+    h: u32,
+    fmt: u8,
+) -> u32 {
+    let s = unsafe { bytes_from_raw(blocks, blocks_len) };
+    bcn::coverage_stats_of_bcn(s, w, h, fmt)
+}
+
 /// RGBA8 byte size of a geometric mip chain (`0` on invalid dimensions).
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_mip_chain_bytes(w: u32, h: u32, mips: u8) -> u64 {
@@ -380,6 +414,11 @@ mod tests {
 
         let cov = unsafe { cxrs_tex_cov_bcn(bc3.as_ptr(), bc3.len(), 4, 4, DdsFmt::Bc3 as u8) };
         assert_eq!(cov, tex_coverage::COV_CUTOUT);
+
+        let r_stats = unsafe { cxrs_tex_cov_stats_raster(rgba.as_ptr(), rgba.len(), 4, 4, 4) };
+        assert_eq!(r_stats, tex_coverage::pack_stats(tex_coverage::COV_CUTOUT, 128, 0));
+        let b_stats = unsafe { cxrs_tex_cov_stats_bcn(bc3.as_ptr(), bc3.len(), 4, 4, DdsFmt::Bc3 as u8) };
+        assert_eq!(b_stats, tex_coverage::pack_stats(tex_coverage::COV_CUTOUT, 128, 0));
 
         let mut ramp = [0u8; 8];
         let mut bits = 0u64;

@@ -42,28 +42,41 @@ void main()
     vec2 uv = vUV + uUnjitter;
     vec4 cur = texture(uMask, uv);
     vec4 lo = cur, hi = cur;
-    ivec2 at = ivec2(uv / ts), last = textureSize(uMask, 0) - 1;
-    vec3 near = vec3(-1.0, 0.0, 0.0);
     for (int y = -1; y <= 1; y++)
         for (int x = -1; x <= 1; x++)
         {
+            if (x == 0 && y == 0) continue;
             vec4 n = texture(uMask, uv + vec2(x, y) * ts);
             lo = min(lo, n);
             hi = max(hi, n);
-            if (uVelOn != 0)
+        }
+    if (all(equal(lo, hi)))
+    {
+        frag = cur;
+        return;
+    }
+    vec2 prev = vUV;
+    if (uVelOn != 0)
+    {
+        ivec2 at = ivec2(uv / ts), last = textureSize(uMask, 0) - 1;
+        vec3 near = vec3(-1.0, 0.0, 0.0);
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
             {
                 ivec2 q = clamp(at + ivec2(x, y), ivec2(0), last);
                 near = CxHlNearer(near, texelFetch(uDepth, q, 0).r, texelFetch(uVel, q, 0).rg);
             }
-        }
-    vec2 prev = vUV;
-    float d = texture(uDepth, uv).r;
-    if (uVelOn != 0) prev = CxHlPrev(vUV, near.yz, ts);
-    else if (d > 0.0)
+        prev = CxHlPrev(vUV, near.yz, ts);
+    }
+    else
     {
-        vec4 w = uInvVP * vec4(vUV * 2.0 - 1.0, d, 1.0);
-        vec4 p = uPrevVP * vec4(w.xyz / w.w, 1.0);
-        if (abs(p.w) > 1e-6) prev = p.xy / p.w * 0.5 + 0.5;
+        float d = texture(uDepth, uv).r;
+        if (d > 0.0)
+        {
+            vec4 w = uInvVP * vec4(vUV * 2.0 - 1.0, d, 1.0);
+            vec4 p = uPrevVP * vec4(w.xyz / w.w, 1.0);
+            if (abs(p.w) > 1e-6) prev = p.xy / p.w * 0.5 + 0.5;
+        }
     }
     bool inside = all(greaterThanEqual(prev, vec2(0.0))) && all(lessThanEqual(prev, vec2(1.0)));
     frag = CxHlResolve(texture(uHist, prev), cur, lo, hi, inside ? uKeep : 0.0);

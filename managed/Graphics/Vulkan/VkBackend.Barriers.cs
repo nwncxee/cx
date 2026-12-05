@@ -49,9 +49,13 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Move <paramref name="img"/> into <paramref name="to"/>, or order it against a write made in that layout.</summary>
     private void Transition(VkImg img, VkImageLayout to, bool writes = true)
     {
+        if (img.Group == null && img.UndoAt == _recording && !_onAsync && img.Layout == to && !img.Written)
+            return;
         Remember(img);
         if (_onAsync) img.AsyncRec = _recording;
         bool claimed = Claim(img, to, writes);
+        if (!claimed && img.Layout == to && !img.Written)
+            return;
         NativeTransitionResult res;
         cxrs_vk_barriers_transition_image(_barriers, img.Image.Handle, (uint)Aspect(img.Desc.Fmt), (uint)img.Layout, (uint)to,
                                           (byte)(img.Written ? 1 : 0), (byte)(img.Window ? 1 : 0), (byte)(claimed ? 1 : 0),

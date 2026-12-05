@@ -42,6 +42,7 @@ public static unsafe partial class DbAnim
             Refilled(check);
             LineModelStep(check);
             Still(check);
+            GuiTailAndTextRecycle(check);
             Census(check);
             ViewGate(check, log);
             SkinTail(check);
@@ -1467,5 +1468,52 @@ public static unsafe partial class DbAnim
         check.Expect(ChooseLod(500f, near, far, 0, true, 0f, h, true) == 0, "a zero LOD scale factor stands down");
         check.Expect(ChooseLod(99f * 99f, near, far, 0, true, 10f, 0f, true) == 0 && ChooseLod(101f * 101f, near, far, 0, true, 10f, 0f, true) == 1,
                      "g_fLODScaleFactor multiplies the switch distance before it is squared");
+    }
+
+    /// <summary>Verifies non-world panel tail composes do not poison <see cref="ComposeIsSettled"/> when an
+    /// object behind the tail cursor moves, and that recycled text slots reset their transform/attach state.</summary>
+    private static void GuiTailAndTextRecycle(Checker check)
+    {
+        SceneDb.Objects.TakeDirty();
+        SceneDb.Parts.TakeDirty();
+        Settle();
+        DbId guiScene = SceneDb.Scenes.Alloc();
+        SceneDb.SceneIsWorld[guiScene.Index] = false;
+
+        DbId txt = TextObjects.Create(guiScene, 1);
+        int o = txt.Index;
+        Animate(guiScene, 0.016f);
+
+        var p1 = new Vector3(12f, 34f, 56f);
+        SceneDb.ObjPos[o] = p1;
+        SceneDb.Touch(txt, Dirty.Xform);
+        Animate(guiScene, 0.016f);
+        check.Expect(!ComposeIsSettled(), "a GUI tail pass past a re-marked object must not mark full compose settled");
+        Settle();
+        check.Expect(NearV(SceneDb.ObjWorld[o].Translation, p1) && ComposeIsSettled(),
+                     "Settle did not re-walk behind the tail cursor to compose moved GUI text");
+
+        TextObjects.Destroy(txt);
+        DbId reuse = TextObjects.Create(guiScene, 1);
+        int ro = reuse.Index;
+        check.Expect(ro == o, "text recycle test did not reuse the freed object slot");
+        check.Expect(SceneDb.ObjWorld[ro] == Matrix4x4.Identity
+                     && SceneDb.ObjPos[ro] == Vector3.Zero
+                     && SceneDb.ObjAttachTo[ro].IsNull
+                     && SceneDb.ObjAttachPart[ro] == -1
+                     && SceneDb.ObjSeamFlags[ro] == 0,
+                     "recycled text object kept previous tenant transform or attach state");
+        var p2 = new Vector3(3f, 4f, 5f);
+        SceneDb.ObjPos[ro] = p2;
+        SceneDb.Touch(reuse, Dirty.Xform);
+        Settle();
+        check.Expect(NearV(SceneDb.ObjWorld[ro].Translation, p2),
+                     "recycled text object did not compose to its new position");
+
+        TextObjects.Destroy(reuse);
+        SceneDb.Scenes.Free(guiScene);
+        SceneDb.Objects.TakeDirty();
+        SceneDb.Parts.TakeDirty();
+        Settle();
     }
 }

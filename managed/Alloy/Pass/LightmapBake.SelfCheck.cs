@@ -88,6 +88,64 @@ internal static unsafe partial class LightmapBake
             _rectN = 0; _byKey.Clear(); _free.Clear(); cxrs_lm_packer_clear(_packer);
             _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
         }
+        if (Baseline > 0 && _rectN == 0)
+        {
+            var unionsWas = _areaUnions.ToArray();
+            Layers = 2; cxrs_lm_packer_clear(_packer);
+            _win = new WindowState { On = true, C = Vector3.Zero };
+            int rb = NewRect(), rf = NewRect();
+            (_owners[rb] ??= new List<int>(2)).Clear();
+            (_owners[rf] ??= new List<int>(2)).Clear();
+            _rects[rb] = new Rect { Key = 10, W = 4000, H = 4080, Tier = Baseline, Page = -1, State = RState.Landed, C = Vector3.Zero, R = Lightmap.Window.V * 2f };
+            _rects[rf] = new Rect { Key = 11, W = 4000, H = 4080, Tier = 0, Page = -1, State = RState.Landed, C = new Vector3(near * 1.5f, 0f, 0f) };
+            _byKey[10] = rb; _byKey[11] = rf;
+            check.Expect(Place(ref _rects[rb]) && Place(ref _rects[rf]), "both classes fill the 2-page latch fixture");
+            bool noFine = false, noBase = false;
+            check.Expect(!PackTryEvict(true, ref noFine, ref noBase) && noFine && !noBase,
+                         "a failed fine eviction latches fine-only refusal");
+            _rects[rf].C = new Vector3(near * 8f, 0f, 0f);
+            check.Expect(!PackTryEvict(true, ref noFine, ref noBase) && _rects[rf].State == RState.Landed,
+                         "once fine eviction latches, subsequent fine rects do not re-scan or evict pages in the same Pack()");
+            _rectN = 0; _byKey.Clear(); _free.Clear(); cxrs_lm_packer_clear(_packer);
+            _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
+        }
+        if (_rectN == 0)
+        {
+            var unionsWas = _areaUnions.ToArray();
+            var planWas2 = _areaPlan; var upWas2 = _areaUp;
+            bool repackedWas = _repacked, holdWas2 = Hold;
+            int pastCapWas = _pastCap, frameWas = _frame, newAtWas = _newAt, areaHalveWas = _areaHalve;
+            Layers = 1; cxrs_lm_packer_clear(_packer);
+            _areaPlan = null; _win = new WindowState { On = true, C = Vector3.Zero };
+            Hold = false; _repacked = true; _areaHalve = 0;
+            int rb = NewRect();
+            (_owners[rb] ??= new List<int>(2)).Clear();
+            _rects[rb] = new Rect { Key = 20, W = 4000, H = 4080, Tier = Baseline, Page = -1, State = RState.Landed, C = Vector3.Zero, R = Lightmap.Window.V * 2f };
+            _byKey[20] = rb;
+            bool placedFull = Place(ref _rects[rb]);
+            bool noFine = false, noBase = false;
+            check.Expect(placedFull && !PackTryEvict(false, ref noFine, ref noBase) && noBase && noFine,
+                         "a failed baseline eviction latches both baseline and fine refusals");
+            for (int m = 0; m < 4; m++)
+            {
+                int rm = NewRect();
+                (_owners[rm] ??= new List<int>(2)).Clear();
+                _rects[rm] = new Rect { Key = (ulong)(30 + m), W = 100, H = 100, Tier = Baseline, Page = -1, State = RState.Packing, S = 0f };
+                _byKey[_rects[rm].Key] = rm;
+                _toPack.Add(rm);
+            }
+            _newAt = 0; _frame = SettleFrames + 1;
+            Pack();
+            check.Expect(_toPack.Count == 0 && _rects[rb].State == RState.Landed && _pastCap == pastCapWas + 4,
+                         "Pack on a full un-evictable page settles queued rects to PastCap without probing or evicting live baseline pages");
+            long hz = Stopwatch.Frequency;
+            check.Expect(!PackOverBudget(0, hz, false) && !PackOverBudget(hz / 1000, hz, false)
+                         && PackOverBudget(hz * 3 / 1000, hz, false) && !PackOverBudget(hz * 3 / 1000, hz, true),
+                         "Pack enforces the 2 ms frame budget outside the loading hold and ignores it during the hold");
+            _rectN = 0; _byKey.Clear(); _free.Clear(); _toPack.Clear(); cxrs_lm_packer_clear(_packer);
+            _areaPlan = planWas2; _areaUp = upWas2; _areaUnions.Clear(); _areaUnions.AddRange(unionsWas);
+            _repacked = repackedWas; Hold = holdWas2; _pastCap = pastCapWas; _frame = frameWas; _newAt = newAtWas; _areaHalve = areaHalveWas;
+        }
         _win = winWas; _placedArea = placedWas;
         Layers = layers; RestorePacker(packerWas);
         // the key
@@ -134,12 +192,12 @@ internal static unsafe partial class LightmapBake
         Hold = holdWas; PhaseReset();
         check.Expect(Halves(100, 12, 107, 0) == 1 && Halves(0, 112, 107, 0) == 1 && Halves(0, 50, 107, 0) == 0 && Halves(0, 1L << 40, 107, 2) == 2,
                      "a 5% overflow halves the area once, not to the floor");
-        // oracle: hand-worked -- 960 / 96 = 10; a 2 GiB card caps at 512 MiB = 5 pages; 1504 MiB free less the
-        // 1024 reserve is 480 = 5 pages; 1500 free on an unknown card is 476 = 4; 100 MiB still holds one page
-        check.Expect(PoolPages(960, 8192, 0) == 10 && PoolPages(960, 2048, 0) == 5 && PoolPages(960, 0, 0) == 10
-                     && PoolPages(960, 8192, 1504) == 5 && PoolPages(960, 0, 1500) == 4
-                     && PoolPages(3072, 0, 0) == 32 && PoolPages(9999, 0, 0) == 32 && PoolPages(100, 0, 0) == 1,
-          "the page pool is not lightmap.vram in 96 MiB pages under a quarter of the card and its free memory");
+        // oracle: hand-worked -- 480 / 48 = 10; a 1 GiB card caps at 256 MiB = 5 pages; 1264 MiB free less the
+        // 1024 reserve is 240 = 5 pages; 1260 free on an unknown card is 236 = 4; 40 MiB still holds one page
+        check.Expect(PoolPages(480, 8192, 0) == 10 && PoolPages(480, 1024, 0) == 5 && PoolPages(480, 0, 0) == 10
+                     && PoolPages(480, 8192, 1264) == 5 && PoolPages(480, 0, 1260) == 4
+                     && PoolPages(1536, 0, 0) == 32 && PoolPages(9999, 0, 0) == 32 && PoolPages(40, 0, 0) == 1,
+          "the page pool is not lightmap.vram in 48 MiB pages under a quarter of the card and its free memory");
         // CX-102: the whole-page readback copies out of the open map in slices and stops at the total
         check.Expect(SliceEnd(0, 100, 30) == 30 && SliceEnd(90, 100, 30) == 100 && SliceEnd(100, 100, 30) == 100 && SliceEnd(0, 10, 30) == 10,
           "a readback slice runs past the bytes it has");
@@ -190,13 +248,13 @@ internal static unsafe partial class LightmapBake
         _areaUp.Done = true;
         check.Expect(AreaUploadsIn, "...and goes on once the upload is in");
         _areaPlan = planWas; _areaUp = upWas;
-        // oracle: hand-worked -- 4 MiB / (4096 texels * 6 B) = 170 rows, down to whole blocks = 168, so a full
-        // page is 24 bands of 168 and one of 64
-        check.Expect(BandRows(4096, 4096, 0) == 168 && BandRows(4096, 4096, 4080) == 16 && BandRows(16, 16, 0) == 16,
+        // oracle: hand-worked -- 4 MiB / (4096 texels * 3 B) = 341 rows, down to whole blocks = 340, so a full
+        // page is 12 bands of 340 and one of 16
+        check.Expect(BandRows(4096, 4096, 0) == 340 && BandRows(4096, 4096, 4080) == 16 && BandRows(16, 16, 0) == 16,
                      "a union band is 4 MiB of whole block rows, clipped to the union");
         int bands = 0;
         for (int row = 0; row < 4096; row += BandRows(4096, 4096, row)) bands++;
-        check.Expect(bands == 25, $"a full page went up in {bands} bands, not 25");
+        check.Expect(bands == 13, $"a full page went up in {bands} bands, not 13");
         log.Info(check.Ok ? "LightmapBake.SelfCheck: passed" : "LightmapBake.SelfCheck: FAILED -- see above");
         return check.Ok;
     }

@@ -29,15 +29,15 @@ internal static class VramLadderFound
 
             VramLadder.Reset(null, 512, 256);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
-            VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, 960);
+            VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, 480);
             check.Expect(VramLadder.Given == VramRung.Textures && VramLadder.PoolCap == -1,
                          $"an area change with only the textures given capped the pool: {VramLadder.Given}, {VramLadder.PoolCap} pages");
 
             VramLadder.Reset(null, 512, 256);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
-            VramLadder.AreaChanged(7500, Ladder.Budget, 960);
-            VramLadder.AreaChanged(7300, Ladder.Budget, 960);
+            VramLadder.AreaChanged(7350, Ladder.Budget, 480);
+            VramLadder.AreaChanged(7250, Ladder.Budget, 480);
             check.Expect(VramLadder.PoolCap == 6, $"a second area change with room for 8 pages moved the pool's cap from 6 to {VramLadder.PoolCap}");
 
             VramLadder.Reset(null, 512, 256);
@@ -49,7 +49,7 @@ internal static class VramLadderFound
             VramLadder.Reset(null, 512, 256);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
-            VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, 960);
+            VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, 480);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             check.Expect(VramLadder.ShadowsLowered && VramLadder.CubeNamed == 512,
                          $"lowered ({VramLadder.ShadowsLowered}), the named cube size reads {VramLadder.CubeNamed}, not 512");

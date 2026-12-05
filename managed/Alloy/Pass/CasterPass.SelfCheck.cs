@@ -260,7 +260,7 @@ public sealed unsafe partial class CasterPass
                     && _liveDyn[0] && !_liveDyn[1];
             Shadows.DynHold.V = hold;
             _frameSeq = 0; _moverCount = _dMoverCount = _sMoverCount = 0; _mvMatrix = 0; _mvAppear = 0;
-            for (int q = 5; q <= 8; q++) { _dynStamp[q] = 0; _liveStamp[q] = 0; }
+            for (int q = 5; q <= 8; q++) { _dynStamp[q] = 0; _liveStamp[q] = 0; _held.MoveHits[q] = 0; }
             _liveDyn[0] = _liveDyn[1] = _liveDyn[2] = false;
             if (!pred)
             { ok = false; log.Info("CasterPass.SelfCheck FAIL: the mover predicate misclassifies a caster (a shadow that stops tracking, or a static page that never re-bakes)"); }
@@ -271,9 +271,9 @@ public sealed unsafe partial class CasterPass
             // visited and the third keeps its verdict, and the refreshall A/B visits all three.
             // Off-device every ownership slot reads skinned (an unenrolled bone slot is 0), so the three
             // sit in the creature half; the visit set is the same question either way.
-            _frameSeq = 12; _collectSeq = 3; _liveCount = 3; _liveCreatures = 3;
+            _frameSeq = 12; _collectSeq = 3; _liveCount = 3;
             for (int q = 0; q < 3; q++)
-            { _liveSlot[q] = 20 + q; _liveVao[q] = 0; _liveIdx[20 + q] = q; _liveIdxSeq[20 + q] = 3; _liveVisit[q] = 0; _liveDyn[q] = false; _liveOff[q] = false; _liveCreature[q] = true; AlloyRenderer.SelfCheckCastOk(20 + q, true); }
+            { _liveSlot[q] = 20 + q; _liveVao[q] = 0; _liveIdx[20 + q] = q; _liveIdxSeq[20 + q] = 3; _liveVisit[q] = 0; _liveDyn[q] = false; _liveOff[q] = false; _liveCreature[q] = true; _liveSkinned[q] = true; AlloyRenderer.SelfCheckCastOk(20 + q, true); }
             AlloyRenderer.ResetCasterTouched(); AlloyRenderer.NoteCasterTouched(21);
             _dPrevIdx[0] = 2; _dPrevCount = 1; _dynStamp[22] = 11;
             long visits = _visitSum, touched = _touchedSum; _visitSum = 0;
@@ -295,10 +295,10 @@ public sealed unsafe partial class CasterPass
             Shadows.RefreshAll.V = true;
             all &= off && on && queued;
             _touchedSum = touched;
-            Shadows.RefreshAll.V = false; _frameSeq = 0; _collectSeq = 0; _liveCount = 0; _liveCreatures = 0; _collectedAt = -1;
+            Shadows.RefreshAll.V = false; _frameSeq = 0; _collectSeq = 0; _liveCount = 0; _collectedAt = -1;
             _dPrevCount = 0; _moverCount = _dMoverCount = _sMoverCount = 0; _mvMatrix = 0; _mvBone = 0; _liveSum = 0; _moverSum = 0; _degenSum = 0;
             _visitSum = visits;
-            for (int q = 0; q < 3; q++) { _dynStamp[20 + q] = 0; _liveStamp[20 + q] = 0; _liveDyn[q] = false; _liveVisit[q] = 0; _liveIdxSeq[20 + q] = 0; _liveOff[q] = false; _liveCreature[q] = false; AlloyRenderer.SelfCheckCastOk(20 + q, false); }
+            for (int q = 0; q < 3; q++) { _dynStamp[20 + q] = 0; _liveStamp[20 + q] = 0; _liveDyn[q] = false; _liveVisit[q] = 0; _liveIdxSeq[20 + q] = 0; _liveOff[q] = false; _liveCreature[q] = false; _liveSkinned[q] = false; AlloyRenderer.SelfCheckCastOk(20 + q, false); }
             _ghostCount = 0;
             AlloyRenderer.ResetCasterTouched();
             // Before any collect (_collectSeq == 0) or after a repack drops the list (_liveCount == 0),
@@ -319,7 +319,7 @@ public sealed unsafe partial class CasterPass
             // #303: the source is an index range, the OWNERSHIP slot (word 3 -- the sphere the dispatch
             // culls and the baseInstance the depth stages read uDraw through) and the batch pair. A slot off
             // by one is a caster baking at another part's matrix, with nothing in the log.
-            _liveCreatures = 1; _liveCount = 2;
+            _liveCount = 2; _liveSkinned[0] = true; _liveSkinned[1] = false;
             for (int i = 0; i < 2; i++)
             {
                 _liveIdxCount[i] = 30 + i; _liveFirst[i] = (uint)(100 + i); _liveBaseVert[i] = (uint)(7 + i);
@@ -353,7 +353,7 @@ public sealed unsafe partial class CasterPass
             // rewrite is what a frame does INSTEAD of re-reading all 37k staged draws, and the population is
             // what lets a view's set skip a batch outright -- both silent when wrong (a caster at another
             // frame's index count, a mover whose batch is never issued into its own page).
-            _liveCreatures = 0; _liveCount = 2;
+            _liveCount = 2; _liveSkinned[0] = false; _liveSkinned[1] = false;
             _gLen[0] = 1; _gLen[1] = 1; _gDynN[0] = 0; _gDynN[1] = 1;
             _liveOff[0] = false; _liveOff[1] = false;
             _liveDyn[0] = false; _liveDyn[1] = true;
@@ -373,7 +373,7 @@ public sealed unsafe partial class CasterPass
                         && !BatchIdle(0, 1 << CasterGather.SetAll) && !BatchIdle(1, 1 << CasterGather.SetAll)
                         && !BatchIdle(1, (1 << CasterGather.SetDynamic) | (1 << CasterGather.SetStatic));
             _gLen[0] = 0; _gLen[1] = 0; _gDynN[0] = 0; _gDynN[1] = 0;
-            _liveCreatures = 0; _liveCount = 0; _liveDyn[0] = false; _liveDyn[1] = false;
+            _liveCount = 0; _liveDyn[0] = false; _liveDyn[1] = false; _liveSkinned[0] = false; _liveSkinned[1] = false;
             if (!pack)
             { ok = false; log.Info("CasterPass.SelfCheck FAIL: the compute gather's staging drifted from the source the dispatch reads"); }
             if (!words)

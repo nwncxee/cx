@@ -9,12 +9,13 @@ using CX.Graphics;
 namespace CX.Alloy;
 
 /// <summary>The lightmap bake and its read. Every charted static instance gets a rectangle on a 4096x4096
-/// page triple -- <b>A</b> irradiance (BC6H), <b>B</b> dominant direction (BC7), <b>C</b> mover shares -- baked page-major,
-/// light-major: per (page, light) the shadow is rendered from the STATIC set into one scratch cube, then each
+/// page triple -- <b>A</b> irradiance (BC6H), <b>B</b> dominant direction (BC7), <b>C</b> mover shares (2048x2048 RGBA8) --
+/// baked page-major, light-major: per (page, light) the shadow is rendered from the STATIC set into one scratch cube, then each
 /// rect it reaches is drawn in UV space with the colour pass's own per-light body.</summary>
 internal static unsafe partial class LightmapBake
 {
     internal const int PageSize = 4096;
+    internal const int PageCSize = PageSize / 2;
     internal const int MaxPages = 32;
     /// <summary>A rect's side is capped at a quarter page: the density scales down past it.</summary>
     private const int MaxRect = PageSize / 2;
@@ -31,8 +32,9 @@ internal static unsafe partial class LightmapBake
     internal const uint BindChart = SsboSlots.Chart;
     internal const uint UnitA = 20, UnitB = 21, UnitC = 22;
     /// <summary>Bytes per page texel over the three planes: A (BC6H irradiance) and B (BC7 direction) at one
-    /// each, C (RGBA8 mover shares, raw: a block would leak one channel's share into another's) at four.</summary>
-    internal const int TexelBytes = 6;
+    /// each, C (RGBA8 mover shares at half resolution 2048x2048, raw: a block would leak one channel's share
+    /// into another's) at one per full-res texel (4 bytes per 2x2).</summary>
+    internal const int TexelBytes = 3;
     /// <summary>One compressed plane's layer, in bytes: 16 a 4x4 block.</summary>
     private const int LayerBlockBytes = PageSize * PageSize;
     /// <summary>The compressed planes' formats.</summary>
@@ -382,7 +384,7 @@ internal static unsafe partial class LightmapBake
         for (int i = 0; i < ReadBufs && b < 0; i++) if (_cache.Busy[i] == 0) b = i;
         if (b < 0) { _uncached += _pendingRead.Count; _pendingRead.Clear(); _uSnap = false; return; }
         // uninitialized: zeroing an array whose every byte is about to be overwritten is pure cost. NOT pinned
-        // -- these grow to 96 MiB and the pinned heap is never compacted, so four of them growing in place
+        // -- these grow to 48 MiB and the pinned heap is never compacted, so four of them growing in place
         // would leave holes there for the session.
         if (_readBufs[b] == null || _readBufs[b]!.Length < total)
             _readBufs[b] = GC.AllocateUninitializedArray<byte>((int)Math.Max(total, 1 << 20));

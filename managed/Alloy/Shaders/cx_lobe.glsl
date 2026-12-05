@@ -65,6 +65,16 @@ float CxSpecLobe(vec3 N, vec3 V, vec3 L, float rough, float spec, float spread)
 }
 float CxSpecLobe(vec3 N, vec3 V, vec3 L, float rough, float spec) { return CxSpecLobe(N, V, L, rough, spec, 0.0); }
 
+/// Precomputed-H variant sharing NdotH and Fresnel term `fv` across lobes inside hot light loops.
+float CxSpecLobeH(float NdotH, float NdotL, float fv, float rough, float spec, float spread)
+{
+    float ap = min(rough + spread, 1.0);
+    float den = 1.0 - NdotH * NdotH * (1.0 - ap * ap);
+    float d = 1.0 / max(den * den, 1e-8);
+    d *= 1.0 / mix(NdotL, 1.0, CxSmithK(rough));
+    return d * mix(spec, 1.0, fv * cxFresnel);
+}
+
 // The half that does not vary per light: alpha^2/4 and the view-side shadowing term. N.V floors at 0, as
 // inc_lighting.shd:436-441 leaves it; the shadowing term's k keeps the divisor off zero.
 // Stock bends a shading normal that faces away from the eye into the view plane before any light reads it;

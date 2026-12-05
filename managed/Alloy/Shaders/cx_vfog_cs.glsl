@@ -14,6 +14,7 @@ vec2 cxClusterXY;
 #define CX_CLUSTER_FRAG
 // cx_lightfrag's slim walk: nothing here is a baked receiver; the loop below calls only its per-light body.
 #define CX_LIGHT_LITE 1
+#define CX_LOCAL_NO_DYN 1
 #include "cx_pass.glsl"
 #include "cx_localshadow.glsl"
 #include "cx_lightfrag.glsl"
@@ -33,7 +34,7 @@ uniform vec3 uVfLocal;      // (point-light strength, 1 = their cube shadows rea
 uniform float uVfPhase;     // forward lobe's anisotropy g
 uniform vec3 uVfJitter;     // this frame's sample offset inside the froxel: xy in [-0.5, 0.5), z in [0, 1)
 uniform mat4 uVfPrevVp;     // last frame's unjittered view-projection
-uniform vec4 uVfPrevZ;      // (last near, 1 / last log(far / near), history weight, 1 = history valid)
+uniform vec4 uVfPrevZ;      // (last near, 1 / last log(far / near), history weight, 0 = invalid, 1 = even frame, 2 = odd frame)
 uniform vec2 uVfRain;       // (share of one whole rain the far veil carries, 1 = this build draws the fog's own haze too)
 uniform sampler2DArrayShadow uCover;   // the sun array; the rain cover map is layer uVfCoverLayer
 uniform mat4 uVfCoverVp;    // world -> the cover view's clip space; zero matrix = no map this frame
@@ -87,16 +88,22 @@ float CxVfPatch(vec3 world)
 {
     if (uVfNoise.x <= 0.0) return 1.0;
     vec3 p = (world - uVfDrift) * uVfNoise.y;
-    float n = 0.65 * CxNoise3D(p) + 0.35 * CxNoise3D(p * 2.03 + vec3(17.1, 3.7, 9.2));
+    float n = uVfMed.x <= 0.0
+        ? CxNoise3D(p)
+        : 0.65 * CxNoise3D(p) + 0.35 * CxNoise3D(p * 2.03 + vec3(17.1, 3.7, 9.2));
     return max(1.0 + uVfNoise.x * n, 0.0);
 }
+
+/// Per-froxel cached patchiness factor so CxVfHaze and lamp scatter evaluate CxVfPatch once.
+float cxVfPatchVal = -1.0;
 
 /// The haze's extinction at `world`: thinning above the floor, dispersed near player/eye, broken into drifting patches.
 float CxVfHaze(vec3 world)
 {
     float h = uVfMed.x * exp(-uVfHeight.y * max(world.z - uVfHeight.x, 0.0));
     if (h <= 0.0) return 0.0;
-    return h * CxVfProx(world, length(world - uVfEye), 0.25) * CxVfPatch(world);
+    if (cxVfPatchVal < 0.0) cxVfPatchVal = CxVfPatch(world);
+    return h * CxVfProx(world, length(world - uVfEye), 0.25) * cxVfPatchVal;
 }
 
 #define CX_VFRAIN_HAZE 1
@@ -159,7 +166,14 @@ vec3 CxVfLamps(vec3 world, vec3 V, float depth, float sigmaLocal)
     uint cl = CxCluster(depth);
     // light.relevance's kept prefix: a lamp too faint to matter to the surfaces in this cluster is too faint here
     uint n = CxListWalk(cl);
+    if (n == 0u) return vec3(0.0);
     float dfade = uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, depth) : 1.0;
+    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+    float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
+    float rMax2 = rMax * rMax;
+    float r2 = uReach > 0.0 ? uReach * uReach : 1e30;
+    float hotY2 = uHot.y * uHot.y;
+    float sigmaClamped = min(sigmaLocal, 0.25);
     vec3 acc = vec3(0.0);
     vec3 peak = vec3(0.0);
     vec3 negAcc = vec3(0.0);
@@ -168,14 +182,34 @@ vec3 CxVfLamps(vec3 world, vec3 V, float depth, float sigmaLocal)
     {
         uint li = CxListIdx(cl, k);
         vec4 pr = uLights[li * 2u];
+        vec3 d = pr.xyz - world;
+        float dd = dot(d, d);
+        float rr = pr.w * pr.w;
+        if (rr <= 0.0 || dd > rr * rMax2) continue;
         vec4 cs = uLights[li * 2u + 1u];
-        vec3 c, L; float att, f2, ndlRaw, ndl;
-        if (!CxPointLight(pr, cs.rgb, world, V, c, L, att, f2, ndlRaw, ndl)) continue;
+        float f2 = dd / rr;
+        float rFade = 1.0 - f2;
+        vec3 c = CxLightLinear(cs.rgb);
+        float rw = min(r2, CxReachCut(abs(c)));
+        if (rw <= 0.0 || (rw < 1e29 && f2 > rw)) continue;
+        float fade = rw < 1e29 ? rFade * clamp((rw - f2) / (rw * 0.3), 0.0, 1.0) : rFade;
+        if (uFalloff.z != 1.0) fade = pow(max(fade, 0.0), uFalloff.z);
+        float att = uFalloff.x * fade / (at.x + at.y * f2);
+        if (uHot.x > 0.0)
+        {
+            float t = max(1.0 - f2 / hotY2, 0.0);
+            att += uHot.x * fade * t * t / at.x;
+        }
+        if (att <= 0.0) continue;
         int slot = CxLightSlot(int(cs.w));
-        float dLight = sqrt(f2) * pr.w;
-        float beer = exp(-min(sigmaLocal, 0.25) * dLight);
+        float luma = dot(abs(c), vec3(0.2126, 0.7152, 0.0722));
+        float invD = inversesqrt(max(dd, 1e-8));
+        float dLight = dd * invD;
+        vec3 L = d * invD;
         if (slot == -2)
         {
+            if (att * luma < 0.002) continue;
+            float beer = exp(-sigmaClamped * dLight);
             vec3 tc = CxVfLampTint(c, dLight, max(pr.w * 0.5, 1.0)) * (att * beer);
             if (min(c.r, min(c.g, c.b)) < 0.0) { negAcc += tc; continue; }
             acc += tc;
@@ -184,7 +218,9 @@ vec3 CxVfLamps(vec3 world, vec3 V, float depth, float sigmaLocal)
             continue;
         }
         float haloR = mix(3.5, clamp(sqrt(max(pr.w, 1.0)) * 1.4, 2.5, 8.0), uVfLocal.z);
-        float confine = 1.0 / (1.0 + (dLight * dLight) / (haloR * haloR));
+        float confine = 1.0 / (1.0 + dd / (haloR * haloR));
+        if (att * confine * luma < 0.002) continue;
+        float beer = exp(-sigmaClamped * dLight);
         float sh = slot >= 0 ? 1.0 : CX_VF_UNSHADOWED_W;
         // `false` is a literal, so the blocker search and both discs fold out of the inlined body
         if (uVfLocal.y > 0.0 && slot >= 0)
@@ -202,12 +238,49 @@ vec3 CxVfLamps(vec3 world, vec3 V, float depth, float sigmaLocal)
     return lamps * uDayDim;
 }
 
+/// Single-tap jittered static sun shadow: temporal history (~0.9) smooths cascade edges across frames.
+float CxVfSunShadow(vec3 world)
+{
+    if (uSunCascades <= 0) return 1.0;
+    for (int i = 0; i < uSunCascades; i++)
+    {
+        vec4 clip = uSunVp[i] * vec4(world, 1.0);
+        vec3 ndc = clip.xyz / clip.w;
+        if (any(greaterThan(abs(ndc.xy), vec2(CX_SUN_BORDER))) || abs(ndc.z) > 1.0) continue;
+        vec2 texel = 1.0 / vec2(textureSize(uSunShadow, 0).xy);
+        vec2 uv = ndc.xy * 0.5 + 0.5 + uVfJitter.xy * texel;
+        float ref = ndc.z * 0.5 + 0.5 - uSunBias[i];
+        return texture(uSunShadow, vec4(uv, float(i), ref));
+    }
+    return 1.0;
+}
+
 void main()
 {
     ivec3 id = ivec3(gl_GlobalInvocationID);
     if (any(greaterThanEqual(id, uVfGrid))) return;
     vec2 grid = vec2(uVfGrid.xy);
     vec2 cuv = (vec2(id.xy) + 0.5) / grid;
+    vec3 cRay = CxVfRay(cuv);
+    vec3 p = vec3(-1.0);
+    bool inFrustum = false;
+    if (uVfPrevZ.w > 0.5)
+    {
+        // the froxel's CENTRE, where last frame's grid stored its own average of this froxel
+        vec3 centre = uVfEye + cRay * CxVfDepth(float(id.z) + 0.5);
+        vec4 c = uVfPrevVp * vec4(centre, 1.0);
+        if (c.w > 0.0)
+        {
+            p = vec3(c.xy / c.w * 0.5 + 0.5, log(max(c.w, uVfPrevZ.x) / uVfPrevZ.x) * uVfPrevZ.y);
+            inFrustum = all(greaterThanEqual(p, vec3(0.0))) && all(lessThanEqual(p, vec3(1.0)));
+        }
+    }
+    // local_size = (8, 8, 1) holds id.z constant across the workgroup so alternating Z-slices skip with zero warp divergence
+    if (inFrustum && id.z >= 4 && (((id.z ^ (uVfPrevZ.w > 1.5 ? 1 : 0)) & 1) != 0))
+    {
+        imageStore(uVfOut, id, texture(uVfHist, p));
+        return;
+    }
     vec2 uv = (vec2(id.xy) + 0.5 + uVfJitter.xy) / grid;
     float depth = CxVfDepth(float(id.z) + uVfJitter.z);
     vec3 world = uVfEye + CxVfRay(uv) * depth;
@@ -218,7 +291,6 @@ void main()
     float open = uVfRain.x > 0.0 ? CxVfOpen(world) : 1.0;
     // rain thins across the bank's top as the wall does, so a ray climbing to the sky leaves the veil behind
     float rain = uVfRain.x * CxVfBank(world);
-    vec3 cRay = CxVfRay(cuv);
     float wall = 0.0;
     if (uVfMed.y > 0.0)
     {
@@ -234,7 +306,7 @@ void main()
     float skyPull = uVfSky.w * clamp(max(smoothstep(2.0, max(uVfTop, 3.0), alt), smoothstep(0.0, 0.22, V.z)), 0.0, 1.0);
     vec3 amb = mix(uVfAmbient, uVfSky.rgb, skyPull);
     vec3 atmo = amb * (1.0 - uVfSun.w);
-    if (uVfSun.w > 0.0) atmo += amb * uVfSun.rgb * (CxVfPhase(uAreaDir, V, uVfPhase) * CxSunShadow(world, uAreaDir, 1.0, 1.0));
+    if (uVfSun.w > 0.0) atmo += amb * uVfSun.rgb * (CxVfPhase(uAreaDir, V, uVfPhase) * CxVfSunShadow(world));
     vec3 lampScatter = vec3(0.0);
     // a rain-only build gathers no lamps at all: uVfLocal.x is 0 there, so the walk folds out here
     if (uVfRain.y > 0.0 && uVfLocal.x > 0.0)
@@ -242,7 +314,8 @@ void main()
         float lampProx = CxVfProx(world, dist, 0.55);
         float hasFog = (uVfMed.y > 0.0 || uVfMed.x > 0.0) ? 1.0 : 0.0;
         float airH = exp(-uVfHeight.y * max(world.z - uVfHeight.x, 0.0));
-        float lampSigma = min(hasFog * CX_VF_LAMP_AIR * airH * CxVfPatch(world) + 0.5 * haze, CX_VF_LAMP_SIGMA_MAX) * lampProx;
+        float patchVal = hasFog > 0.0 ? (cxVfPatchVal >= 0.0 ? cxVfPatchVal : CxVfPatch(world)) : 1.0;
+        float lampSigma = min(hasFog * CX_VF_LAMP_AIR * airH * patchVal + 0.5 * haze, CX_VF_LAMP_SIGMA_MAX) * lampProx;
         if (lampSigma > 1e-5)
         {
             vec3 lamps = uVfLocal.x * CxVfLamps(world, V, depth, sigma);
@@ -253,21 +326,12 @@ void main()
     }
     vec3 scatter = CxLitFloor(CxVfScatter(atmo * sigma, lampScatter, uVfRain.y)) * CxVfSeen(world);
     vec4 v = vec4(min(scatter * CX_VF_PACK, vec3(CX_VF_PACK_MAX)), sigma);
-    if (uVfPrevZ.w > 0.0)
+    if (inFrustum)
     {
-        // the froxel's CENTRE, where last frame's grid stored its own average of this froxel
-        vec3 centre = uVfEye + cRay * CxVfDepth(float(id.z) + 0.5);
-        vec4 c = uVfPrevVp * vec4(centre, 1.0);
-        if (c.w > 0.0)
-        {
-            vec3 p = vec3(c.xy / c.w * 0.5 + 0.5, log(max(c.w, uVfPrevZ.x) / uVfPrevZ.x) * uVfPrevZ.y);
-            if (all(greaterThanEqual(p, vec3(0.0))) && all(lessThanEqual(p, vec3(1.0))))
-            {
-                vec4 hist = texture(uVfHist, p);
-                float drop = clamp((hist.a - v.a) / max(hist.a, 0.01), 0.0, 1.0);
-                v = mix(v, hist, uVfPrevZ.z * (1.0 - 0.85 * drop));
-            }
-        }
+        vec4 hist = texture(uVfHist, p);
+        float drop = clamp((hist.a - v.a) / max(hist.a, 0.01), 0.0, 1.0);
+        float w = id.z >= 4 ? uVfPrevZ.z * uVfPrevZ.z : uVfPrevZ.z;
+        v = mix(v, hist, w * (1.0 - 0.85 * drop));
     }
     imageStore(uVfOut, id, v);
 }

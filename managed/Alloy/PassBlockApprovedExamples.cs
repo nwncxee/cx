@@ -60,9 +60,9 @@ public sealed unsafe partial class AlloyRenderer
         {
             _frameSeq = 3;
             PassBinds2(0, 0, 640, 480, 1);
-            check.Expect(PassStagedBlock()->Tile.Z == 20f, "E12: the full view's block has the wrong tile size");
+            check.Expect(PassStagedBlock()->Tile.Z == 640f / AlloyLights.GridX, "E12: the full view's block has the wrong tile size");
             PassBinds2(0, 0, 320, 240, 1);
-            check.Expect(PassStagedBlock()->Tile.Z == 10f, "E12: a half-size pass took the full view's block");
+            check.Expect(PassStagedBlock()->Tile.Z == 320f / AlloyLights.GridX, "E12: a half-size pass took the full view's block");
             int* viewport = stackalloc int[4] { 0, 0, 320, 240 };
             BindPass(-1, viewport, 2f, 100f);
             check.Expect(PassStagedBlock()->Z.X == 2f, "E12: a pass with its own depth range took another's block");

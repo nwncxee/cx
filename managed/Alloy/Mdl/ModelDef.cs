@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace CX.Alloy.Mdl;
 
@@ -151,6 +153,263 @@ public sealed class ControllerTrack
     public bool Bezier;
     public float[] Times = Array.Empty<float>();
     public float[] Values = Array.Empty<float>();
+    /// <summary>Lazy immutable cache of Hermite slopes (3-col) or SQUAD control quaternions (4-col), matching
+    /// <c>cx_core::anim_curves</c>; published once constructed.</summary>
+    internal PrecomputedCurve? Curves;
+}
+
+/// <summary>Precomputed monotone cubic Hermite tangents (for 3-column non-Bezier tracks) or SQUAD inner control
+/// quaternions (for 4-column orientation tracks) over a <see cref="ControllerTrack"/> of <c>n &gt;= 3</c> keys.
+/// Matches <c>rust/cx_core/src/anim_curves.rs</c> bit-for-bit without per-frame FFI or log/exp work.</summary>
+internal sealed class PrecomputedCurve
+{
+    private const float SameTime = 1e-5f;
+
+    internal readonly Vector3[]? Points;
+    internal readonly Vector3[]? M0;
+    internal readonly Vector3[]? M1;
+    internal readonly Quaternion[]? Keys;
+    internal readonly Quaternion[]? S0;
+    internal readonly Quaternion[]? S1;
+
+    private PrecomputedCurve(Vector3[] points, Vector3[] m0, Vector3[] m1)
+    {
+        Points = points;
+        M0 = m0;
+        M1 = m1;
+    }
+
+    private PrecomputedCurve(Quaternion[] keys, Quaternion[] s0, Quaternion[] s1)
+    {
+        Keys = keys;
+        S0 = s0;
+        S1 = s1;
+    }
+
+    /// <summary>Return the cached precomputed curve for <paramref name="track"/>, building and publishing it
+    /// lazily on first access; returns null if the track is shorter than 3 keys, Bezier, or malformed.</summary>
+    internal static PrecomputedCurve? For(ControllerTrack track)
+    {
+        PrecomputedCurve? c = track.Curves;
+        if (c != null) return c;
+        if (track.Bezier) return null;
+        float[] times = track.Times;
+        float[] values = track.Values;
+        int n = times.Length;
+        if (n < 3) return null;
+        PrecomputedCurve? built = track.Columns switch
+        {
+            3 when values.Length >= n * 3 => BuildPosition(times, MemoryMarshal.Cast<float, Vector3>(values.AsSpan(0, n * 3)), n),
+            4 when values.Length >= n * 4 => BuildTurn(times, MemoryMarshal.Cast<float, Quaternion>(values.AsSpan(0, n * 4)), n),
+            _ => null,
+        };
+        if (built != null) track.Curves = built;
+        return built;
+    }
+
+    private static PrecomputedCurve BuildPosition(float[] times, ReadOnlySpan<Vector3> src, int n)
+    {
+        Vector3[] pts = src.ToArray();
+        bool isLoop = pts[0] == pts[n - 1];
+        var m0 = new Vector3[n - 1];
+        var m1 = new Vector3[n - 1];
+        for (int a = 0; a < n - 1; a++)
+        {
+            float h = times[a + 1] - times[a];
+            if (!(h > 0f)) continue;
+            Vector3 pa = pts[a], pb = pts[a + 1];
+            Vector3 d = (pb - pa) * (1f / h);
+            int bi = a > 0 ? a - 1 : (isLoop ? n - 2 : -1);
+            if (bi >= 0)
+            {
+                float hb = a > 0 ? times[a] - times[bi] : times[n - 1] - times[bi];
+                m0[a] = hb > SameTime ? SlopeVec3((pa - pts[bi]) * (1f / hb), hb, d, h) : d;
+            }
+            else m0[a] = d;
+
+            int b = a + 1;
+            int ai = b + 1 < n ? b + 1 : (isLoop ? 1 : -1);
+            if (ai >= 0)
+            {
+                float ha = b + 1 < n ? times[ai] - times[b] : times[1] - times[0];
+                m1[a] = ha > SameTime ? SlopeVec3(d, h, (pts[ai] - pb) * (1f / ha), ha) : d;
+            }
+            else m1[a] = d;
+        }
+        return new PrecomputedCurve(pts, m0, m1);
+    }
+
+    private static PrecomputedCurve BuildTurn(float[] times, ReadOnlySpan<Quaternion> src, int n)
+    {
+        bool isLoop = MathF.Abs(Quaternion.Dot(src[0], src[n - 1])) >= 1f - 1e-6f;
+        var keys = new Quaternion[n];
+        keys[0] = QNorm(src[0]);
+        for (int k = 1; k < n; k++)
+        {
+            Quaternion q = QNorm(src[k]);
+            if (Quaternion.Dot(keys[k - 1], q) < 0f) q = -q;
+            keys[k] = q;
+        }
+        var s0 = new Quaternion[n - 1];
+        var s1 = new Quaternion[n - 1];
+        for (int a = 0; a < n - 1; a++)
+        {
+            float h = times[a + 1] - times[a];
+            if (!(h > 0f)) continue;
+            Quaternion q0 = keys[a], q1 = keys[a + 1];
+            Quaternion back0 = Quaternion.Conjugate(q0);
+            Quaternion back1 = Quaternion.Conjugate(q1);
+            Vector3 l = QuatLog(back0 * q1);
+
+            Vector3 w0;
+            int bi = a > 0 ? a - 1 : (isLoop ? n - 2 : -1);
+            if (bi >= 0)
+            {
+                float hb = a > 0 ? times[a] - times[bi] : times[n - 1] - times[bi];
+                w0 = hb > SameTime ? SpinVec3(QuatLog(back0 * src[bi]), hb, l, h) : l * (1f / h);
+            }
+            else w0 = l * (1f / h);
+
+            Vector3 w1;
+            int b = a + 1;
+            int ai = b + 1 < n ? b + 1 : (isLoop ? 1 : -1);
+            if (ai >= 0)
+            {
+                float ha = b + 1 < n ? times[ai] - times[b] : times[1] - times[0];
+                w1 = ha > SameTime ? SpinVec3(-l, h, QuatLog(back1 * src[ai]), ha) : l * (1f / h);
+            }
+            else w1 = l * (1f / h);
+
+            s0[a] = q0 * QuatExp((w0 * h - l) * 0.5f);
+            s1[a] = q1 * QuatExp((l - w1 * h) * 0.5f);
+        }
+        return new PrecomputedCurve(keys, s0, s1);
+    }
+
+    /// <summary>Evaluate precomputed monotone cubic Hermite position at <paramref name="t"/>; returns false
+    /// when <paramref name="t"/> lies at or before key 0 or past the last key (matching <c>eval_position</c>).</summary>
+    internal bool EvalPosition(float[] times, float t, out Vector3 v)
+    {
+        int n = times.Length;
+        if (Points == null || M0 == null || M1 == null || n < 3 || !(t > times[0]) || t > times[n - 1])
+        {
+            v = default;
+            return false;
+        }
+        int a = FindSegment(times, n, t);
+        float h = times[a + 1] - times[a];
+        if (!(h > 0f)) { v = default; return false; }
+        float u = (t - times[a]) / h;
+        float u2 = u * u, u3 = u2 * u;
+        v = Points[a] * (2f * u3 - 3f * u2 + 1f)
+          + M0[a] * ((u3 - 2f * u2 + u) * h)
+          + Points[a + 1] * (3f * u2 - 2f * u3)
+          + M1[a] * ((u3 - u2) * h);
+        return true;
+    }
+
+    /// <summary>Evaluate precomputed SQUAD orientation at <paramref name="t"/>; returns false when
+    /// <paramref name="t"/> lies at or before key 0 or past the last key (matching <c>eval_turn</c>).</summary>
+    internal bool EvalQuat(float[] times, float t, out Quaternion q)
+    {
+        int n = times.Length;
+        if (Keys == null || S0 == null || S1 == null || n < 3 || !(t > times[0]) || t > times[n - 1])
+        {
+            q = default;
+            return false;
+        }
+        int a = FindSegment(times, n, t);
+        float h = times[a + 1] - times[a];
+        if (!(h > 0f)) { q = default; return false; }
+        float u = (t - times[a]) / h;
+        Quaternion a1 = QSlerp(Keys[a], Keys[a + 1], u);
+        Quaternion a2 = QSlerp(S0[a], S1[a], u);
+        q = QNorm(QSlerp(a1, a2, 2f * u * (1f - u)));
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int FindSegment(float[] times, int n, float t)
+    {
+        int lo = 1, hi = n - 1;
+        while (lo < hi)
+        {
+            int mid = (int)(((uint)lo + (uint)hi) >> 1);
+            if (times[mid] < t) lo = mid + 1; else hi = mid;
+        }
+        return lo - 1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float SlopeAxis(float d0, float h0, float d1, float h1)
+    {
+        if (d0 * d1 <= 0f) return 0f;
+        float w0 = 2f * h1 + h0;
+        float w1 = h1 + 2f * h0;
+        return (w0 + w1) / (w0 / d0 + w1 / d1);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 SlopeVec3(Vector3 d0, float h0, Vector3 d1, float h1)
+        => new(SlopeAxis(d0.X, h0, d1.X, h1), SlopeAxis(d0.Y, h0, d1.Y, h1), SlopeAxis(d0.Z, h0, d1.Z, h1));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 SpinVec3(Vector3 back, float hb, Vector3 on, float ho)
+    {
+        Vector3 vb = back * (-1f / hb);
+        Vector3 vo = on * (1f / ho);
+        if (Vector3.Dot(vb, vo) <= 0f) return Vector3.Zero;
+        Vector3 w = (vb * ho + vo * hb) * (1f / (hb + ho));
+        float cap = 3f * MathF.Sqrt(MathF.Min(vb.LengthSquared(), vo.LengthSquared()));
+        float len = w.Length();
+        return len > cap ? w * (cap / len) : w;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Quaternion QNorm(Quaternion q)
+    {
+        float lsq = q.LengthSquared();
+        if (lsq <= 0f) return Quaternion.Identity;
+        float inv = 1f / MathF.Sqrt(lsq);
+        return new Quaternion(q.X * inv, q.Y * inv, q.Z * inv, q.W * inv);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 QuatLog(Quaternion q)
+    {
+        if (q.W < 0f) q = -q;
+        var v = new Vector3(q.X, q.Y, q.Z);
+        float s = v.Length();
+        if (s < 1e-7f) return v * 2f;
+        return v * (2f * MathF.Atan2(s, q.W) / s);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Quaternion QuatExp(Vector3 r)
+    {
+        float a = r.Length();
+        if (a < 1e-7f) return QNorm(new Quaternion(0.5f * r.X, 0.5f * r.Y, 0.5f * r.Z, 1f));
+        float half = a * 0.5f;
+        float k = MathF.Sin(half) / a;
+        return new Quaternion(r.X * k, r.Y * k, r.Z * k, MathF.Cos(half));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Quaternion QSlerp(Quaternion a, Quaternion b, float t)
+    {
+        float cosOmega = Quaternion.Dot(a, b);
+        if (cosOmega < 0f) { cosOmega = -cosOmega; b = -b; }
+        float s0, s1;
+        if (cosOmega > 1f - 1e-6f) { s0 = 1f - t; s1 = t; }
+        else
+        {
+            float omega = MathF.Acos(Math.Clamp(cosOmega, -1f, 1f));
+            float invSin = 1f / MathF.Sin(omega);
+            s0 = MathF.Sin((1f - t) * omega) * invSin;
+            s1 = MathF.Sin(t * omega) * invSin;
+        }
+        return new Quaternion(s0 * a.X + s1 * b.X, s0 * a.Y + s1 * b.Y, s0 * a.Z + s1 * b.Z, s0 * a.W + s1 * b.W);
+    }
 }
 
 /// <summary>Render geometry after the post-process: one GPU vertex per (position, normal, uv) combination, a
@@ -334,6 +593,93 @@ public sealed class EmitterDef
     public uint Flags;
     public float DeadSpace, BlastRadius, BlastLength;
     public bool TwoSidedTex, Loop;
+
+    private string? _modeSrc, _renderSrc, _blendSrc;
+    private int _modeCache, _renderCache, _blendCache;
+    private Vector4[]? _ballisticRestSrc;
+    private float _ballisticRestCache;
+    private ModelDef? _mistModel;
+    private string? _mistNode;
+    private bool _isMist;
+
+    /// <summary>Cached update mode ordinal (<c>0=Fountain, 1=Single, 2=Explosion, 3=Lightning</c>), refreshed only if <see cref="Update"/> changes.</summary>
+    internal int UpdateMode => ReferenceEquals(_modeSrc, Update) ? _modeCache : CacheUpdateMode();
+
+    /// <summary>Cached render type ordinal matching <c>PartEmitter::Initialize</c>, refreshed only if <see cref="Render"/> changes.</summary>
+    internal int RenderType => ReferenceEquals(_renderSrc, Render) ? _renderCache : CacheRenderType();
+
+    /// <summary>Cached blend mode ordinal (<c>0=Normal, 1=Punch-Through, 2=Additive</c>), refreshed only if <see cref="Blend"/> changes.</summary>
+    internal int BlendType => ReferenceEquals(_blendSrc, Blend) ? _blendCache : CacheBlendType();
+
+    /// <summary>True when this emitter spawns chunk objects rather than sprites.</summary>
+    internal bool IsChunk => ChunkName.Length > 0;
+
+    /// <summary>Parse an MDL <c>update</c> literal using case-insensitive match matching <c>MdlNodeEmitter::InternalCreateInstance</c>.</summary>
+    internal static int ParseUpdateMode(string update)
+        => string.Equals(update, "Fountain", StringComparison.OrdinalIgnoreCase) ? 0
+         : string.Equals(update, "Explosion", StringComparison.OrdinalIgnoreCase) ? 2
+         : string.Equals(update, "Lightning", StringComparison.OrdinalIgnoreCase) ? 3
+         : 1;
+
+    /// <summary>Parse an MDL <c>render</c> literal using <c>PartEmitter::Initialize</c>'s seven-way ladder.</summary>
+    internal static int ParseRenderType(string render)
+        => string.Equals(render, "Normal", StringComparison.OrdinalIgnoreCase) ? 0
+         : string.Equals(render, "Billboard_to_World_Z", StringComparison.OrdinalIgnoreCase) ? 2
+         : string.Equals(render, "Billboard_to_Local_Z", StringComparison.OrdinalIgnoreCase) ? 1
+         : string.Equals(render, "Linked", StringComparison.OrdinalIgnoreCase) ? 3
+         : string.Equals(render, "Aligned_to_World_Z", StringComparison.OrdinalIgnoreCase) ? 4
+         : string.Equals(render, "Aligned_to_Particle_Dir", StringComparison.OrdinalIgnoreCase) ? 5
+         : string.Equals(render, "Motion_Blur", StringComparison.OrdinalIgnoreCase) ? 6
+         : 0;
+
+    /// <summary>Parse an MDL <c>blend</c> literal (<c>0=Normal, 1=Punch-Through, 2=Additive</c>).</summary>
+    internal static int ParseBlendType(string blend)
+        => string.Equals(blend, "Normal", StringComparison.OrdinalIgnoreCase) ? 0
+         : string.Equals(blend, "Punch-Through", StringComparison.OrdinalIgnoreCase) ? 1
+         : 2;
+
+    private int CacheUpdateMode() { _modeCache = ParseUpdateMode(Update); _modeSrc = Update; return _modeCache; }
+    private int CacheRenderType() { _renderCache = ParseRenderType(Render); _renderSrc = Render; return _renderCache; }
+    private int CacheBlendType() { _blendCache = ParseBlendType(Blend); _blendSrc = Blend; return _blendCache; }
+
+    /// <summary>Retrieve cached un-animated, windless ballistic radius computed from <paramref name="rest"/>.</summary>
+    internal bool TryGetRestBallistic(Vector4[] rest, out float radius)
+    {
+        if (ReferenceEquals(_ballisticRestSrc, rest))
+        {
+            radius = _ballisticRestCache;
+            return true;
+        }
+        radius = 0f;
+        return false;
+    }
+
+    /// <summary>Cache un-animated, windless ballistic radius for <paramref name="rest"/>.</summary>
+    internal void RememberRestBallistic(Vector4[] rest, float radius)
+    {
+        _ballisticRestCache = radius;
+        _ballisticRestSrc = rest;
+    }
+
+    /// <summary>Retrieve cached ground-mist classification for (<paramref name="model"/>, <paramref name="nodeName"/>) observed while <c>AirScene.On()</c>.</summary>
+    internal bool TryGetKnownMist(ModelDef model, string nodeName, out bool isMist)
+    {
+        if (ReferenceEquals(_mistModel, model) && ReferenceEquals(_mistNode, nodeName))
+        {
+            isMist = _isMist;
+            return true;
+        }
+        isMist = false;
+        return false;
+    }
+
+    /// <summary>Record ground-mist classification for (<paramref name="model"/>, <paramref name="nodeName"/>).</summary>
+    internal void RememberMist(ModelDef model, string nodeName, bool isMist)
+    {
+        _isMist = isMist;
+        _mistModel = model;
+        _mistNode = nodeName;
+    }
 }
 
 /// <summary>Reference node: a model attached at this node by name.</summary>

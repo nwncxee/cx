@@ -255,8 +255,11 @@ uniform vec4 uMaterial;
 // by cx_material.glsl from the fragment's own material; only the lit stage defines CX_LIT_MATERIAL.
 vec3 CxLoopSpec(float lobe, vec3 N, vec3 V, vec3 L, float spread);
 #define CX_LOOP_SPEC(lobe, N, V, L, spread) CxLoopSpec(lobe, N, V, L, spread)
+vec3 CxLoopSpecH(float lobe, float NoH, float NoL, float NoV, float VoH, float fv, float spread);
+#define CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread) CxLoopSpecH(lobe, NoH, NoL, NoV, VoH, fv, spread)
 #else
 #define CX_LOOP_SPEC(lobe, N, V, L, spread) vec3(lobe)
+#define CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread) vec3(lobe)
 #endif
 
 // Karis 2013 ("Real Shading in UE4", the sphere-light normalisation): a light is not a point. It is the
@@ -472,16 +475,18 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     uint n = CxListWalk(cl);
     if (n == 0u) return vec3(0.0);
     vec3 acc = vec3(0.0);
+    float NoV = clamp(dot(N, V), 1e-4, 1.0);
     // shadow.cubedist, as above: a far fragment pays no cube fetch at all, the last quarter fades the cut out
     float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
     bool farSh = dfade <= 0.0;
-    // light.relevance, the same reference the full walk takes: a fragment reads the build's floor candidates
-    // alone, a VERTEX stage the whole list. The vertex case stays the whole list on purpose -- the candidate
-    // set changes per froxel and a vertex may sit outside its own, so a candidates-only reference there would
-    // band the blade colour on the cluster grid. The main loop below is the walk that got slimmer.
-    // CX-188 budget: the pre-walk also feeds light.fullmodel, whose cut is a share of the same brightest
+    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+    float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
+    float rMax2 = rMax * rMax;
+    float r2 = uReach > 0.0 ? uReach * uReach : 1e30;
+    float hotY2 = uHot.y * uHot.y;
+    bool rel = uRelevance.x > 0.0 || uFullModel > 0.0;
     float relMax = 0.0;
-    if (uRelevance.x > 0.0 || uFullModel > 0.0)
+    if (rel)
     {
 #ifdef CX_CLUSTER_FRAG
         if (uBounds > 0.5)
@@ -493,36 +498,98 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
 #endif
         for (uint k = 0u, nAll = CxListN(cl); k < nAll; k++) relMax = max(relMax, CxLightImportance(CxListIdx(cl, k), worldPos));
     }
+    float invRelMax = rel ? 1.0 / max(relMax, 1e-8) : 0.0;
+    int capN = !farSh && uLocalCubes > 0 ? (uLocalSoft.w > 0.0 ? min(int(uLocalSoft.w), CxShadowBudget(CX_CAP_MAX)) : CxShadowBudget(CX_CAP_MAX)) : 0;
+    float aLum = CX_RANK_NONE, bLum = CX_RANK_NONE;
+    int aSlot = -1, bSlot = -1;
+    float aNdl = 0.0, bNdl = 0.0;
+    vec3 aLit = vec3(0.0), aSpc = vec3(0.0), bLit = vec3(0.0), bSpc = vec3(0.0);
     for (uint k = 0u; k < n; k++)
     {
         uint li = CxListIdx(cl, k);
-        // this light's share of the pixel's brightest: light.relevance's own quantity, and with it
-        // light.fullmodel's. Continuous in position and in the light set, so neither cut has an edge to draw
-        // and no light can POP as the ordering changes -- the share moves, it does not step.
-        float share = uRelevance.x > 0.0 || uFullModel > 0.0 ? CxLightImportance(li, worldPos) / max(relMax, 1e-8) : 1.0;
-        float relW = uRelevance.x > 0.0 ? smoothstep(uRelevance.x, uRelevance.y, share) : 1.0;
-        if (relW <= 0.0) continue;
-        // ...and the LIGHTING LOD: the full model above uFullModel of the brightest, fading in over the octave
-        // below it, so a light drifting across the cut loses its core, spread and leak gradually.
-        cxLod = uFullModel > 0.0 ? smoothstep(uFullModel * 0.5, uFullModel, share) : 1.0;
         vec4 pr = uLights[li * 2u];
+        vec3 d = pr.xyz - worldPos;
+        float dd = dot(d, d);
+        float rr = pr.w * pr.w;
+        if (rr <= 0.0 || dd > rr * rMax2) continue;
         vec4 cs = uLights[li * 2u + 1u];
+        float f2 = dd / rr;
+        float rFade = 1.0 - f2;
+        float relW = 1.0;
+        cxLod = 1.0;
+        if (rel)
+        {
+            float impFade = uReach > 0.0 ? rFade * clamp((r2 - f2) / (r2 * 0.3), 0.0, 1.0) : rFade;
+            float share = (impFade / (at.x + at.y * f2) * dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114))) * invRelMax;
+            if (uRelevance.x > 0.0)
+            {
+                relW = smoothstep(uRelevance.x, uRelevance.y, share);
+                if (relW <= 0.0) continue;
+            }
+            if (uFullModel > 0.0) cxLod = smoothstep(uFullModel * 0.5, uFullModel, share);
+        }
+        vec3 cLin = CxLightLinear(cs.rgb);
+        float rw = min(r2, CxReachCut(abs(cLin)));
+        if (rw <= 0.0 || (rw < 1e29 && f2 > rw)) continue;
         int slot = CxLightSlot(int(cs.w));
-        vec3 c, L; float att, f2, ndlRaw, ndl;
-        if (!CxPointLight(pr, cs.rgb, worldPos, N, c, L, att, f2, ndlRaw, ndl)) continue;
-        c *= relW;
+        float invD = inversesqrt(max(dd, 1e-8));
+        vec3 L = d * invD;
+        float ndlRaw = dot(N, L);
+        float wWrap = max(uWrap <= 0.0 ? 0.0 : clamp(uWrap * uFalloff.y * invD, 0.0, 1.0), uWrapN);
+        float tWrap = wWrap <= 0.0 ? ndlRaw : (ndlRaw + wWrap) / (1.0 + wWrap);
+        float ndlCut = cxFragNormal ? 0.0 : -CX_SOFTEN;
+        if (tWrap <= ndlCut && slot != -2) continue;
+        float fade = rw < 1e29 ? rFade * clamp((rw - f2) / (rw * 0.3), 0.0, 1.0) : rFade;
+        if (uFalloff.z != 1.0) fade = pow(max(fade, 0.0), uFalloff.z);
+        float att = uFalloff.x * fade / (at.x + at.y * f2);
+        if (uHot.x > 0.0)
+        {
+            float t = max(1.0 - f2 / hotY2, 0.0);
+            att += cxLod * uHot.x * fade * t * t / at.x;
+        }
+        att = max(att, 0.0);
+        vec3 c = cLin * relW;
         if (slot == -2) { acc += c * att; continue; }   // the ambient class: c*att, no N.L, no shadow (vanilla)
+        float ndl = min(smoothstep(0.0, 2.0, tWrap * (1.0 / (1.0 + CX_SOFTEN)) + CX_SOFTEN / (1.0 + CX_SOFTEN)) * 2.0, 1.0) * CxSurfFade(L);
         if (ndl <= 0.0) continue;
         vec3 dif = c * (att * ndl);
-        float spread = CxSrcSpread(sqrt(f2) * pr.w) * cxLod;   // the third refinement (light.fullmodel)
-        float lobe = CxSpecLobe(N, V, L, rough, specularity, spread);
-        vec3 spc = dif * CX_LOOP_SPEC(lobe, N, V, L, spread);
+        float spread = CxSrcSpread(dd * invD) * cxLod;
+        vec3 H = normalize(V + L);
+        float NoH = clamp(dot(N, H), 0.0, 1.0);
+        float VoH = clamp(dot(H, V), 0.0, 1.0);
+        float fv = CxFresnel(VoH);
+        float NoL = clamp(ndlRaw, 0.0, 1.0);
+        float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
+        vec3 spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
         vec3 unsh = CxPointDiffuse(c, att, ndlRaw, ndl);
-        if (slot < 0 || farSh) { acc += unsh; spec += spc; continue; }
-        // `false` is a literal, so the blocker search and both discs fold out of the inlined body
-        float sh = mix(1.0, CxLocalShadowQ(slot, worldPos, N, ndlRaw, onMover, viewDepth, false), dfade);
-        acc += unsh * mix(uLocalFloor, 1.0, mix(1.0, sh, cxDiffShadow));
-        spec += spc * sh;   // floor on diffuse only: a floored highlight is a wrong highlight
+        float lum = dot(abs(cLin), vec3(0.2126, 0.7152, 0.0722));
+        if (slot < 0 || capN <= 0 || att * relW * lum < 0.002) { acc += unsh; spec += spc; continue; }
+        float rank = CxLightRank(att, cLin, f2);
+        if (rank > aLum)
+        {
+            if (capN >= 2) { if (bSlot >= 0) { acc += bLit; spec += bSpc; }
+                             bLum = aLum; bSlot = aSlot; bNdl = aNdl; bLit = aLit; bSpc = aSpc; }
+            else if (aSlot >= 0) { acc += aLit; spec += aSpc; }
+            aLum = rank; aSlot = slot; aNdl = ndlRaw; aLit = unsh; aSpc = spc;
+        }
+        else if (capN >= 2 && rank > bLum)
+        {
+            if (bSlot >= 0) { acc += bLit; spec += bSpc; }
+            bLum = rank; bSlot = slot; bNdl = ndlRaw; bLit = unsh; bSpc = spc;
+        }
+        else { acc += unsh; spec += spc; }
+    }
+    if (aSlot >= 0)
+    {
+        float sh = mix(1.0, CxLocalShadowQ(aSlot, worldPos, N, aNdl, onMover, viewDepth, false), dfade);
+        acc += aLit * mix(uLocalFloor, 1.0, mix(1.0, sh, cxDiffShadow));
+        spec += aSpc * sh;
+    }
+    if (bSlot >= 0)
+    {
+        float sh = mix(1.0, CxLocalShadowQ(bSlot, worldPos, N, bNdl, onMover, viewDepth, false), dfade);
+        acc += bLit * mix(uLocalFloor, 1.0, mix(1.0, sh, cxDiffShadow));
+        spec += bSpc * sh;
     }
     cxLod = 1.0;   // the walk's last light must not shade a later caller of the shared body (cx_material's film)
     spec *= uDayDim;
@@ -530,8 +597,7 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
 }
 #elif defined(CX_BLENDED_LIT)
 // Lean forward walk for blended/OIT surfaces: keeps baked static-light skipping, ambient-class separation
-// (cxAmbWalk) and backlit translucency, while compiling out hot movers, mirror candidates and the 2-slot PCSS
-// cap (using one hardware PCF tap per shadowing light, as CX_LIGHT_LITE does).
+// (cxAmbWalk), backlit translucency, faint-light pruning and 1-slot ranked cube shadow tap to keep VGPR low.
 vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float onMover,
                         float rough, float specularity, float baked, float lmTexel, vec4 lmMover, vec4 lmPick, out vec3 spec, out vec3 lmSub)
 {
@@ -542,48 +608,112 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     cxAmbWalk = vec3(0.0);
     if (n == 0u) return vec3(0.0);
     vec3 acc = vec3(0.0);
+    float NoV = clamp(dot(N, V), 1e-4, 1.0);
     float dfade = (uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, viewDepth) : 1.0) * cxRecvShadow;
     bool farSh = dfade <= 0.0;
+    vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
+    float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
+    float rMax2 = rMax * rMax;
+    float r2 = uReach > 0.0 ? uReach * uReach : 1e30;
+    float hotY2 = uHot.y * uHot.y;
+    bool rel = n > 4u && (uRelevance.x > 0.0 || uFullModel > 0.0);
     float relMax = 0.0;
-    if (uRelevance.x > 0.0 || uFullModel > 0.0)
+    if (rel)
     {
 #ifdef CX_CLUSTER_FRAG
         if (uBounds > 0.5)
         {
-            for (uint k = 0u, e = CxClusterLiveCand(cl); k < e; k++) relMax = max(relMax, CxLightImportance(CxClusterAt(cl, k), worldPos));
-            for (uint k = CxClusterLive(cl), e = CxClusterColdCand(cl); k < e; k++) relMax = max(relMax, CxLightImportance(CxClusterAt(cl, k), worldPos));
+            for (uint k = 0u, e = CxListLiveCand(cl); k < e; k++) relMax = max(relMax, CxLightImportance(CxListIdx(cl, k), worldPos));
+            if (baked <= 0.5)
+                for (uint k = CxListLive(cl), e = CxListColdCand(cl); k < e; k++) relMax = max(relMax, CxLightImportance(CxListIdx(cl, k), worldPos));
         }
         else
 #endif
-        for (uint k = 0u, nAll = CxClusterN(cl); k < nAll; k++) relMax = max(relMax, CxLightImportance(CxClusterAt(cl, k), worldPos));
+        for (uint k = 0u, nAll = baked > 0.5 ? CxListLive(cl) : CxListN(cl); k < nAll; k++)
+            relMax = max(relMax, CxLightImportance(CxListIdx(cl, k), worldPos));
     }
+    float invRelMax = rel ? 1.0 / max(relMax, 1e-8) : 0.0;
+    int capN = !farSh && uLocalCubes > 0 ? (uLocalSoft.w > 0.0 ? min(int(uLocalSoft.w), CxShadowBudget(1)) : CxShadowBudget(1)) : 0;
+    float aLum = CX_RANK_NONE;
+    int aSlot = -1;
+    float aNdl = 0.0;
+    vec3 aLit = vec3(0.0), aSpc = vec3(0.0);
     for (uint k = 0u; k < n; k++)
     {
         uint li = CxListIdx(cl, k);
-        float share = uRelevance.x > 0.0 || uFullModel > 0.0 ? CxLightImportance(li, worldPos) / max(relMax, 1e-8) : 1.0;
-        float relW = uRelevance.x > 0.0 ? smoothstep(uRelevance.x, uRelevance.y, share) : 1.0;
-        if (relW <= 0.0) continue;
-        cxLod = uFullModel > 0.0 ? smoothstep(uFullModel * 0.5, uFullModel, share) : 1.0;
         vec4 pr = uLights[li * 2u];
+        vec3 d = pr.xyz - worldPos;
+        float dd = dot(d, d);
+        float rr = pr.w * pr.w;
+        if (rr <= 0.0 || dd > rr * rMax2) continue;
         vec4 cs = uLights[li * 2u + 1u];
         int w = int(cs.w);
         if (baked > 0.5 && CxLightIsStatic(w)) continue;
+        float f2 = dd / rr;
+        float rFade = 1.0 - f2;
+        float relW = 1.0;
+        cxLod = 1.0;
+        if (rel)
+        {
+            float impFade = uReach > 0.0 ? rFade * clamp((r2 - f2) / (r2 * 0.3), 0.0, 1.0) : rFade;
+            float share = (impFade / (at.x + at.y * f2) * dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114))) * invRelMax;
+            if (uRelevance.x > 0.0)
+            {
+                relW = smoothstep(uRelevance.x, uRelevance.y, share);
+                if (relW <= 0.0) continue;
+            }
+            if (uFullModel > 0.0) cxLod = smoothstep(uFullModel * 0.5, uFullModel, share);
+        }
+        vec3 cLin = CxLightLinear(cs.rgb);
+        float rw = min(r2, CxReachCut(abs(cLin)));
+        if (rw <= 0.0 || (rw < 1e29 && f2 > rw)) continue;
         int slot = CxLightSlot(w);
-        vec3 c, L; float att, f2, ndlRaw, ndl;
-        if (!CxPointLight(pr, cs.rgb, worldPos, N, c, L, att, f2, ndlRaw, ndl)) continue;
-        c *= relW;
+        float invD = inversesqrt(max(dd, 1e-8));
+        vec3 L = d * invD;
+        float ndlRaw = dot(N, L);
+        float wWrap = max(uWrap <= 0.0 ? 0.0 : clamp(uWrap * uFalloff.y * invD, 0.0, 1.0), uWrapN);
+        float tWrap = wWrap <= 0.0 ? ndlRaw : (ndlRaw + wWrap) / (1.0 + wWrap);
+        float ndlCut = cxFragNormal ? 0.0 : -CX_SOFTEN;
+        if (tWrap <= ndlCut && cxTransl <= 0.0 && slot != -2) continue;
+        float fade = rw < 1e29 ? rFade * clamp((rw - f2) / (rw * 0.3), 0.0, 1.0) : rFade;
+        if (uFalloff.z != 1.0) fade = pow(max(fade, 0.0), uFalloff.z);
+        float att = uFalloff.x * fade / (at.x + at.y * f2);
+        if (uHot.x > 0.0)
+        {
+            float t = max(1.0 - f2 / hotY2, 0.0);
+            att += cxLod * uHot.x * fade * t * t / at.x;
+        }
+        att = max(att, 0.0);
+        vec3 c = cLin * relW;
         if (slot == -2) { acc += c * att; cxAmbWalk += c * att; continue; }
         acc += CxTranslucent(c, att, ndlRaw);
+        if (tWrap <= ndlCut) continue;
+        float ndl = min(smoothstep(0.0, 2.0, tWrap * (1.0 / (1.0 + CX_SOFTEN)) + CX_SOFTEN / (1.0 + CX_SOFTEN)) * 2.0, 1.0) * CxSurfFade(L);
         if (ndl <= 0.0) continue;
         vec3 dif = c * (att * ndl);
-        float spread = CxSrcSpread(sqrt(f2) * pr.w) * cxLod;
-        float lobe = CxSpecLobe(N, V, L, rough, specularity, spread);
-        vec3 spc = dif * CX_LOOP_SPEC(lobe, N, V, L, spread);
+        float spread = CxSrcSpread(dd * invD) * cxLod;
+        vec3 H = normalize(V + L);
+        float NoH = clamp(dot(N, H), 0.0, 1.0);
+        float VoH = clamp(dot(H, V), 0.0, 1.0);
+        float fv = CxFresnel(VoH);
+        float NoL = clamp(ndlRaw, 0.0, 1.0);
+        float lobe = CxSpecLobeH(NoH, NoL, fv, rough, specularity, spread);
+        vec3 spc = dif * CX_LOOP_SPEC_H(lobe, NoH, NoL, NoV, VoH, fv, spread);
         vec3 unsh = CxPointDiffuse(c, att, ndlRaw, ndl);
-        if (slot < 0 || farSh) { acc += unsh; spec += spc; continue; }
-        float sh = mix(1.0, CxLocalShadowQ(slot, worldPos, N, ndlRaw, onMover, viewDepth, false), dfade);
-        acc += unsh * mix(uLocalFloor, 1.0, sh);
-        spec += spc * sh;
+        float lum = dot(abs(cLin), vec3(0.2126, 0.7152, 0.0722));
+        if (slot < 0 || capN <= 0 || att * relW * lum < 0.002) { acc += unsh; spec += spc; continue; }
+        float rank = CxLightRank(att, cLin, f2);
+        if (rank > aLum)
+        {
+            if (aSlot >= 0) { acc += aLit; spec += aSpc; }
+            aLum = rank; aSlot = slot; aNdl = ndlRaw; aLit = unsh; aSpc = spc;
+        }
+        else { acc += unsh; spec += spc; }
+    }
+    if (aSlot >= 0)
+    {
+        float sh = mix(1.0, CxLocalShadowQ(aSlot, worldPos, N, aNdl, onMover, viewDepth, false), dfade);
+        acc += aLit * mix(uLocalFloor, 1.0, sh); spec += aSpc * sh;
     }
     cxLod = 1.0;
     spec *= uDayDim;
@@ -863,7 +993,18 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
     // the mirror tap: the strongest lobe's shadow, taken back out of the unshadowed sum it went into. The
     // hardware tap alone -- a highlight has no penumbra worth a blocker search
     if (mSlot >= 0 && mSlot != aSlot && mSlot != bSlot)
+    {
+#ifdef CX_SHADOW_SOURCE
+        bool mHave; float mv = CxShadowFetch(mSlot, mHave);
+#ifdef CX_SH_INLOOP
+        if (!mHave && (cxShMiss > 0.0 || uShBudget <= 0.0))
+            mv = CxLocalShadowQ(mSlot, worldPos, N, mNdl, onMover, viewDepth, false);
+#endif
+        spec -= mSpc * (1.0 - mix(1.0, mv, dfade));
+#else
         spec -= mSpc * (1.0 - mix(1.0, CxLocalShadowQ(mSlot, worldPos, N, mNdl, onMover, viewDepth, false), dfade));
+#endif
+    }
     // a baked shadow keeps uLocalFloor of its light (cx_bake_f), so a mover's takes back only the rest
     // (the channel shares in y were baked without the floor already)
     lmSub.x *= 1.0 - uLocalFloor;

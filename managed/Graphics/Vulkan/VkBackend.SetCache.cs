@@ -10,6 +10,26 @@ internal sealed unsafe partial class VkBackend
     private bool SetsStale => cxrs_vk_set_pool_stale(_setsPool) != 0;
     private void MarkSetsStale() => cxrs_vk_set_pool_mark_stale(_setsPool);
 
+    /// <summary>Invalidate every cached descriptor set referencing buffer or image-view handle <paramref name="handle"/>.</summary>
+    private void InvalidateObject(ulong handle)
+    {
+        if (handle != 0) cxrs_vk_set_pool_invalidate_object(_setsPool, handle);
+    }
+
+    /// <summary>Invalidate every cached descriptor set referencing sampler <paramref name="handle"/>.</summary>
+    private void InvalidateSampler(ulong handle)
+    {
+        if (handle != 0) cxrs_vk_set_pool_invalidate_sampler(_setsPool, handle);
+    }
+
+    /// <summary>Invalidate every cached descriptor set referencing any live view belonging to an image.</summary>
+    private void InvalidateImageViews(VkImageView view, VkImageView[]? mips, VkImageView[]? layers)
+    {
+        if (view.IsNotNull) InvalidateObject(view.Handle);
+        if (mips != null) foreach (VkImageView v in mips) if (v.IsNotNull) InvalidateObject(v.Handle);
+        if (layers != null) foreach (VkImageView v in layers) if (v.IsNotNull) InvalidateObject(v.Handle);
+    }
+
     private VkResult MakeSetPool(out VkDescriptorPool pool)
     {
         VkDescriptorPoolSize* sizes = stackalloc VkDescriptorPoolSize[5]
@@ -76,6 +96,16 @@ internal sealed unsafe partial class VkBackend
         }
 
         public void Clear() => cxrs_vk_set_cache_clear(_h);
+
+        public void InvalidateObject(ulong handle)
+        {
+            if (handle != 0) cxrs_vk_set_cache_invalidate_object(_h, handle);
+        }
+
+        public void InvalidateSampler(ulong handle)
+        {
+            if (handle != 0) cxrs_vk_set_cache_invalidate_sampler(_h, handle);
+        }
 
         public void Dispose()
         {

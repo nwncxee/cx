@@ -26,21 +26,72 @@ const float CX_SSR_DIST = 60.0;
 /// draws a stretched second copy of the object below its reflection.
 const float CX_SSR_THICK = 0.15, CX_SSR_THICKREL = 0.015;
 
+/// Inverse view depth at full-res depth pixel p, matching cx_spd_c's linear depth inversion.
+float CxTraceInvZ(float d)
+{
+    return (uNf.x + d * (uNf.y - uNf.x)) / (uNf.x * uNf.y);
+}
+
+float CxTraceInvZAt(ivec2 p, ivec2 lim)
+{
+    return CxTraceInvZ(texelFetch(uDepth, clamp(p, ivec2(0), lim), 0).r);
+}
+
+float CxTraceSlack(ivec2 p, ivec2 lim, float k)
+{
+    float s = CxDepthStepSlack(k, CxTraceInvZAt(p + ivec2(1, 0), lim),
+                                  CxTraceInvZAt(p - ivec2(1, 0), lim),
+                                  CxTraceInvZAt(p + ivec2(0, 1), lim),
+                                  CxTraceInvZAt(p - ivec2(0, 1), lim));
+    return s / max(k, 1e-12);
+}
+
+bool CxTraceRecNormal(ivec2 p, ivec2 lim, out vec3 n)
+{
+    vec4 r = texelFetch(uRecN, p, 0);
+    n = vec3(0.0);
+    if (!(r.w > 0.0)) return false;
+    float k = CxTraceInvZAt(p, lim);
+    float e = abs(r.w * k - 1.0);
+    if (!(e < CX_SSR_RECORD) && !(e < CX_SSR_RECORD + CxTraceSlack(p, lim, k))) return false;
+    n = CxOctDecode(r.xy);
+    return true;
+}
+
+bool CxTraceReadCapped(ivec2 p, ivec2 lim, out vec3 n, out float rough, out vec3 w, out float d, out float k)
+{
+    vec4 r = texelFetch(uRecN, p, 0);
+    n = vec3(0.0); rough = 1.0; w = vec3(0.0); d = 0.0; k = 0.0;
+    if (!(r.w > 0.0) || !(r.z < uSsr.x)) return false;
+    vec3 cw = texelFetch(uRecW, p, 0).rgb;
+    if (!(max(cw.r, max(cw.g, cw.b)) > CX_SSR_WEIGHT.x)) return false;
+    d = texelFetch(uDepth, p, 0).r;
+    k = CxTraceInvZ(d);
+    float e = abs(r.w * k - 1.0);
+    if (!(e < CX_SSR_RECORD) && !(e < CX_SSR_RECORD + CxTraceSlack(p, lim, k))) return false;
+    n = CxOctDecode(r.xy);
+    rough = r.z;
+    w = cw;
+    return true;
+}
+
 /// A surface the ray meets from behind or edge-on: what the mirror sees is past it, so the walk goes on. Only a
 /// recorded surface knows its normal; an unrecorded one (grass, a hosted draw) is taken as facing.
-bool Behind(ivec2 p, vec3 r)
+bool Behind(ivec2 p, ivec2 lim, vec3 r)
 {
     vec3 n;
-    return CxRecNormal(uRecN, uHiZ, p, n) && dot(mat3(uView) * n, r) >= 0.0;
+    ivec2 cp = clamp(p, ivec2(0), lim);
+    return CxTraceRecNormal(cp, lim, n) && dot(mat3(uView) * n, r) >= 0.0;
 }
 
 /// Where view-space ray r from view position o meets the screen's surface, in pixels; false = it does not.
-bool Trace(vec3 o, vec3 r, vec2 size, out vec2 ph)
+bool Trace(vec3 o, vec3 r, vec2 size, float rough, ivec2 lim, out vec2 ph)
 {
     ph = vec2(0.0);
     float len = r.z > 0.0 ? min(CX_SSR_DIST, (-uNf.x * 1.01 - o.z) / r.z) : CX_SSR_DIST;
-    int top = min(textureQueryLevels(uHiZ) - 1, CX_SSR_TOP);
-    int fine = min(int(uSsr.z), top);
+    int hiShift = int(uSsr.w) >= 1 ? 1 : 0;
+    int top = min(textureQueryLevels(uHiZ) - 1 + hiShift, CX_SSR_TOP);
+    int fine = min(max(int(uSsr.z), hiShift), top);
     if (len <= 0.0) return false;
     vec4 h0 = uProj * vec4(o, 1.0), h1 = uProj * vec4(o + r * len, 1.0);
     float k0 = 1.0 / h0.w, k1 = 1.0 / h1.w;
@@ -56,14 +107,18 @@ bool Trace(vec3 o, vec3 r, vec2 size, out vec2 ph)
     // (1/w is linear in screen space: the ray's inverse depth at t is mix(k0, k1, t))
     vec2 tx = mix(vec2(1e30), (floor(p0) + dirS - p0) * invD, moves);
     float t = min(tx.x, tx.y) + tEps;   // out of the pixel's own texel first
-    int iter = int(uSsr.y), lv = max(fine, 1);
+    float minIter = min(uSsr.y, 40.0);
+    int iter = int(round(mix(uSsr.y, minIter, smoothstep(0.15, 0.50, rough))));
+    int lv = min(max(fine, rough > 0.28 ? 2 : 1), top);
     for (int i = 0; i < iter && t < tEnd; i++)
     {
         float cs = float(1 << lv);
         vec2 cell = floor((p0 + d * t) / cs);
         tx = mix(vec2(1e30), ((cell + dirS) * cs - p0) * invD, moves);
         float tExit = min(min(tx.x, tx.y), tEnd);
-        float kS = texelFetch(uHiZ, ivec2(cell), lv).r;
+        int mip = lv - hiShift;
+        ivec2 cLim = max(textureSize(uHiZ, mip) - 1, ivec2(0));
+        float kS = texelFetch(uHiZ, clamp(ivec2(cell), ivec2(0), cLim), mip).r;
         float kA = mix(k0, k1, t), kB = mix(k0, k1, tExit);
         // in front of the closest surface across the whole cell: skip it, and try a coarser cell next
         if (min(kA, kB) > kS) { t = tExit + tEps; lv = min(lv + 1, top); continue; }
@@ -72,7 +127,7 @@ bool Trace(vec3 o, vec3 r, vec2 size, out vec2 ph)
         if (kA > kS) t = clamp(tc, t, tExit);
         if (lv > fine) { lv--; continue; }
         float ray = 1.0 / mix(k0, k1, t);
-        if (ray - 1.0 / kS < max(CX_SSR_THICK, CX_SSR_THICKREL * ray) && !Behind(ivec2(p0 + d * t), r))
+        if (ray - 1.0 / kS < max(CX_SSR_THICK, CX_SSR_THICKREL * ray) && !Behind(ivec2(p0 + d * t), lim, r))
         {
             ph = p0 + d * t;
             return true;
@@ -86,25 +141,25 @@ void main()
 {
     frag = vec4(0.0);
     int blk = 1 << int(uSsr.w), cells = blk * blk;
-    ivec2 lim = textureSize(uHiZ, 0) - 1, base = ivec2(gl_FragCoord.xy) * blk, px = ivec2(-1);
+    ivec2 lim = textureSize(uDepth, 0) - 1, base = ivec2(gl_FragCoord.xy) * blk, px = ivec2(-1);
     vec2 u = CxSsrNoise(ivec2(gl_FragCoord.xy), uFrame);
     vec3 n = vec3(0.0, 0.0, 1.0);
-    float rough = 1.0;
+    float rough = 1.0, d0 = 0.0, k0 = 0.0;
     // the block's pixels from a drawn start: the first that reflects at all traces
     int first = int(u.x * float(cells));
     for (int j = 0; j < cells; j++)
     {
         int c = (first + j) % cells;
         ivec2 q = min(base + ivec2(c % blk, c / blk), lim);
-        vec3 qn, qw; float qr;
-        if (!CxRecReadCapped(uRecN, uRecW, uHiZ, q, uSsr.x, qn, qr, qw)) continue;
-        if (CxSsrGate(max(qw.r, max(qw.g, qw.b)), qr, uSsr.x) <= 0.0) continue;
-        px = q; n = qn; rough = qr;
+        vec3 qn, qw; float qr, qd, qk;
+        if (!CxTraceReadCapped(q, lim, qn, qr, qw, qd, qk)) continue;
+        if (CxSsrGate(max(qw.r, max(qw.g, qw.b)), qr, uSsr.x) <= 0.03) continue;
+        px = q; n = qn; rough = qr; d0 = qd; k0 = qk;
         break;
     }
     if (px.x < 0) return;
-    vec2 size = vec2(textureSize(uHiZ, 0));
-    vec3 o = CxViewPos(uInvProj, (vec2(px) + 0.5) / size, texelFetch(uDepth, px, 0).r);
+    vec2 size = vec2(lim + 1);
+    vec3 o = CxViewPos(uInvProj, (vec2(px) + 0.5) / size, d0);
     vec3 N = normalize(mat3(uView) * n), V = -normalize(o);
     // a GGX half vector off the lobe (alpha = the record's roughness), its polar draw leaned toward the centre
     float a = max(rough, 1e-3), e = u.y * (1.0 - CX_SSR_BIAS), phi = 6.2831853 * fract(u.x * float(cells));
@@ -116,9 +171,8 @@ void main()
     if (dot(r, N) <= 0.0) { H = N; r = reflect(-V, N); }
     float NoH = max(dot(N, H), 1e-4), VoH = max(dot(V, H), 1e-4);
     float pdf = CxGgxD(NoH, a) * NoH / (4.0 * VoH);
-    float k = texelFetch(uHiZ, px, 0).r;
     vec2 ph;
-    frag = Trace(o, r, size, ph) ? vec4(ph / size, pdf, k) : vec4(0.0, 0.0, 0.0, k);
+    frag = Trace(o, r, size, rough, lim, ph) ? vec4(ph / size, pdf, k0) : vec4(0.0, 0.0, 0.0, k0);
     // a record some other program wrote garbage into can pass the depth test by chance: one NaN here is the
     // whole frame's, through the bloom
     if (any(isnan(frag)) || any(isinf(frag))) frag = vec4(0.0);

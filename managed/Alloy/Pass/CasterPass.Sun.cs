@@ -261,23 +261,28 @@ public sealed unsafe partial class CasterPass
                 }
                 // #336: the layer's content is the dynamic SET, which changes on an EVENT in the fit -- a
                 // mover, a membership flip, a ghost -- and on a fit matrix it was not baked under. A held-
-                // still caster keeps the layer SAMPLED, not re-baked. Grass casts here (its sway is continuous
-                // motion), so a grass cascade has movers by definition and re-bakes every frame.
+                // still caster keeps the layer SAMPLED, not re-baked. Grass casts here (wind sway), throttled
+                // to every 4th frame when grass is the only dynamic trigger on the cascade.
                 hasDyn |= grass;
                 if (!hasDyn || !_sunBaked[i]) _sunDynValid[i] = false;
-                else if (_dynEvents && !invalidate && !_rxForce && !grass && _sunDynValid[i] && _sunDynVp[i] == vp
-                         && !EventInFit(c, dir, radius, margin))
-                    SunDynMask[i] = 1f;
-                // The cadence ladder: a far cascade's dynamic layer holds one frame under the same fit.
-                else if (i >= _sunFull && !invalidate && !_rxForce && _sunDynValid[i] && _sunDynVp[i] == vp && ((_frameSeq + i) & 1) != 0)
-                { SunDynMask[i] = 1f; _sunDynSkipped++; }
-                else if (RenderView(CasterMap.SunDyn, _mapSize, i, &vp, dir, c, radius, margin, point: false,
-                                    set: CasterGather.SetDynamic, receiver: true))
+                else
                 {
-                    SunDynMask[i] = 1f; _sunDynBakedViews++; _sunDynValid[i] = true; _sunDynVp[i] = vp;
-                    if (grass) _vk.GrassDyn |= 1 << i;
+                    bool sameFit = !invalidate && !_rxForce && _sunDynValid[i] && _sunDynVp[i] == vp;
+                    bool noEvent = sameFit && _dynEvents && !EventInFit(c, dir, radius, margin);
+                    if (noEvent && (!grass || (_frameSeq & 3) != 0))
+                    { SunDynMask[i] = 1f; if (grass) _sunDynSkipped++; }
+                    // The cadence ladder: a far cascade's dynamic layer holds one frame under the same fit
+                    // (do not re-skip the 4th-frame grass-only refresh on odd cascades).
+                    else if (i >= _sunFull && sameFit && !(grass && noEvent) && ((_frameSeq + i) & 1) != 0)
+                    { SunDynMask[i] = 1f; _sunDynSkipped++; }
+                    else if (RenderView(CasterMap.SunDyn, _mapSize, i, &vp, dir, c, radius, margin, point: false,
+                                        set: CasterGather.SetDynamic, receiver: true))
+                    {
+                        SunDynMask[i] = 1f; _sunDynBakedViews++; _sunDynValid[i] = true; _sunDynVp[i] = vp;
+                        if (grass) _vk.GrassDyn |= 1 << i;
+                    }
+                    else _sunDynValid[i] = false;
                 }
-                else _sunDynValid[i] = false;
             }
         }
         TraceFit(focus, dir, latched);

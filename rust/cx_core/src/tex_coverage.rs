@@ -9,6 +9,14 @@ pub const CUTOUT_AT: u8 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const OPAQUE_AT: u8 = 253;
 
+/// Alpha at or below this counts as a cutout/shadow hole (`51 / 255 ~= 0.2`, matching `TexScan`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const HOLE_AT: u8 = 51;
+
+/// Alpha strictly below this and above `HOLE_AT` counts as graded alpha (matching `TexScan`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const GRADED_OPAQUE_AT: u8 = 245;
+
 /// Denominator for the soft-alpha floor: a texture is `Blended` once more than
 /// `1 / SOFT_DENOM` (0.5%) of its texels carry fractional alpha.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -44,6 +52,42 @@ verus! {
 
     pub open spec fn spec_alpha_is_in(a: u8) -> bool {
         (a as int) >= 253
+    }
+
+    pub open spec fn spec_alpha_is_hole(a: u8) -> bool {
+        (a as int) <= 51
+    }
+
+    pub open spec fn spec_alpha_is_graded(a: u8) -> bool {
+        51 < (a as int) && (a as int) < 245
+    }
+
+    pub open spec fn spec_quantize_u8(count: int, total: int) -> int {
+        (count * 255 + total / 2) / total
+    }
+
+    pub open spec fn spec_pack_stats(verdict: u8, holes: u8, graded: u8) -> u32 {
+        (verdict as u32) | (((holes as u32) << 8u32) | ((graded as u32) << 16u32))
+    }
+
+    pub open spec fn spec_min(a: int, b: int) -> int {
+        if a <= b { a } else { b }
+    }
+
+    pub open spec fn spec_clip4(limit: int, b: int) -> int {
+        spec_min(4, limit - b * 4)
+    }
+
+    pub open spec fn spec_rows_seen(w: int, h: int, by: int) -> int {
+        spec_min(by * 4, h) * w
+    }
+
+    pub open spec fn spec_cols_seen(w: int, h: int, by: int, bx: int) -> int {
+        spec_clip4(h, by) * spec_min(bx * 4, w)
+    }
+
+    pub open spec fn spec_in_block_seen(t: int, bw: int, bh: int) -> int {
+        spec_min(t / 4, bh) * bw + if t / 4 < bh { spec_min(t % 4, bw) } else { 0 }
     }
 
     pub open spec fn spec_bc3_ramp_entry(a0: u8, a1: u8, i: int) -> u8 {
@@ -88,6 +132,32 @@ verus! {
         exists|j: int| 0 <= j < k && spec_alpha_is_out(#[trigger] px[j * stride + 3])
     }
 
+    /// Count of hole texels (`a <= HOLE_AT`) in prefix `[0, k)` of a strided raster.
+    pub open spec fn spec_raster_holes_prefix(px: Seq<u8>, stride: int, k: int) -> int
+        decreases k,
+    {
+        if k <= 0 {
+            0
+        } else {
+            let prev = spec_raster_holes_prefix(px, stride, k - 1);
+            let a = px[(k - 1) * stride + 3];
+            if spec_alpha_is_hole(a) { prev + 1 } else { prev }
+        }
+    }
+
+    /// Count of graded-alpha texels (`HOLE_AT < a < GRADED_OPAQUE_AT`) in prefix `[0, k)` of a strided raster.
+    pub open spec fn spec_raster_graded_prefix(px: Seq<u8>, stride: int, k: int) -> int
+        decreases k,
+    {
+        if k <= 0 {
+            0
+        } else {
+            let prev = spec_raster_graded_prefix(px, stride, k - 1);
+            let a = px[(k - 1) * stride + 3];
+            if spec_alpha_is_graded(a) { prev + 1 } else { prev }
+        }
+    }
+
     proof fn lemma_bc3_ramp_bounds(a0: u8, a1: u8, i: int)
         requires
             2 <= i < 8,
@@ -123,10 +193,14 @@ verus! {
             (t & 3usize) < 4usize,
             (t >> 2usize) < 4usize,
             (t >> 1usize) < 8usize,
+            (t & 3usize) == (t % 4usize),
+            (t >> 2usize) == (t / 4usize),
     {
         assert((t & 3usize) < 4usize) by (bit_vector) requires t < 16usize;
         assert((t >> 2usize) < 4usize) by (bit_vector) requires t < 16usize;
         assert((t >> 1usize) < 8usize) by (bit_vector) requires t < 16usize;
+        assert((t & 3usize) == (t % 4usize)) by (bit_vector) requires t < 16usize;
+        assert((t >> 2usize) == (t / 4usize)) by (bit_vector) requires t < 16usize;
     }
 
     proof fn lemma_bc3_index_mask(bits: u64, shift: u32)
@@ -159,6 +233,134 @@ verus! {
         if a < b {
             lemma_soft_prefix_monotone(px, stride, a, b - 1);
         }
+    }
+
+    proof fn lemma_in_block_seen_zero(bw: int, bh: int)
+        requires
+            1 <= bw,
+            1 <= bh,
+        ensures
+            spec_in_block_seen(0, bw, bh) == 0,
+    {
+        assert(0int / 4int == 0int && 0int % 4int == 0int);
+        assert(spec_min(0int, bh) == 0int);
+        assert(spec_min(0int, bw) == 0int);
+        assert(0int * bw == 0int) by (nonlinear_arith);
+    }
+
+    proof fn lemma_in_block_seen_step(t: int, bw: int, bh: int)
+        requires
+            0 <= t < 16,
+            1 <= bw <= 4,
+            1 <= bh <= 4,
+        ensures
+            spec_in_block_seen(t + 1, bw, bh)
+                == spec_in_block_seen(t, bw, bh) + if t % 4 < bw && t / 4 < bh { 1int } else { 0int },
+    {
+        if t % 4 < 3 {
+            assert((t + 1) / 4 == t / 4 && (t + 1) % 4 == t % 4 + 1);
+        } else {
+            assert(t % 4 == 3 && (t + 1) / 4 == t / 4 + 1 && (t + 1) % 4 == 0);
+            let r = t / 4;
+            if r < bh {
+                assert(spec_min(r, bh) == r);
+                assert(spec_min(r + 1, bh) == r + 1);
+                assert((r + 1) * bw == r * bw + bw) by (nonlinear_arith);
+            }
+        }
+    }
+
+    proof fn lemma_in_block_seen_end(bw: int, bh: int)
+        requires
+            1 <= bw <= 4,
+            1 <= bh <= 4,
+        ensures
+            spec_in_block_seen(16, bw, bh) == bw * bh,
+    {
+        assert(bw * bh == bh * bw) by (nonlinear_arith);
+    }
+
+    proof fn lemma_in_block_seen_bound(t: int, bw: int, bh: int)
+        requires
+            0 <= t <= 16,
+            1 <= bw <= 4,
+            1 <= bh <= 4,
+        ensures
+            spec_in_block_seen(t, bw, bh) <= bw * bh,
+    {
+        if t / 4 < bh {
+            assert(spec_min(t / 4, bh) <= bh - 1);
+            assert(spec_min(t % 4, bw) <= bw);
+            assert(spec_min(t / 4, bh) * bw + spec_min(t % 4, bw) <= bh * bw) by (nonlinear_arith)
+                requires
+                    spec_min(t / 4, bh) <= bh - 1,
+                    spec_min(t % 4, bw) <= bw,
+                    1 <= bw <= 4,
+                    1 <= bh <= 4;
+        }
+        assert(bh * bw == bw * bh) by (nonlinear_arith);
+    }
+
+    proof fn lemma_cols_seen_step(w: int, h: int, by: int, bx: int)
+        requires
+            w >= 1,
+            h >= 1,
+            0 <= by < (h + 3) / 4,
+            0 <= bx < (w + 3) / 4,
+        ensures
+            1 <= spec_clip4(w, bx) <= 4,
+            1 <= spec_clip4(h, by) <= 4,
+            spec_cols_seen(w, h, by, bx) + spec_clip4(w, bx) * spec_clip4(h, by)
+                == spec_cols_seen(w, h, by, bx + 1),
+            spec_rows_seen(w, h, by) + spec_cols_seen(w, h, by, bx + 1) <= w * h,
+    {
+        let bw_clip = spec_clip4(w, bx);
+        let bh_clip = spec_clip4(h, by);
+        assert(by * 4 < h);
+        assert(bx * 4 < w);
+        assert(spec_min(bx * 4, w) == bx * 4);
+        assert(spec_min((bx + 1) * 4, w) == bx * 4 + bw_clip);
+        assert(spec_min(by * 4, h) == by * 4);
+        assert(bh_clip * (bx * 4) + bw_clip * bh_clip == bh_clip * (bx * 4 + bw_clip)) by (nonlinear_arith);
+        assert((by * 4) * w + bh_clip * (bx * 4 + bw_clip) <= h * w) by (nonlinear_arith)
+            requires
+                by * 4 >= 0,
+                bh_clip >= 1,
+                by * 4 + bh_clip <= h,
+                0 <= bx * 4 + bw_clip <= w;
+        assert(h * w == w * h) by (nonlinear_arith);
+    }
+
+    proof fn lemma_rows_seen_step(w: int, h: int, by: int)
+        requires
+            w >= 1,
+            h >= 1,
+            0 <= by < (h + 3) / 4,
+        ensures
+            spec_rows_seen(w, h, by) + spec_cols_seen(w, h, by, (w + 3) / 4)
+                == spec_rows_seen(w, h, by + 1),
+    {
+        let bw = (w + 3) / 4;
+        let bh_clip = spec_clip4(h, by);
+        assert(by * 4 < h);
+        assert(bw * 4 >= w);
+        assert(spec_min(bw * 4, w) == w);
+        assert(spec_min(by * 4, h) == by * 4);
+        assert(spec_min((by + 1) * 4, h) == by * 4 + bh_clip);
+        assert((by * 4) * w + bh_clip * w == (by * 4 + bh_clip) * w) by (nonlinear_arith);
+    }
+
+    proof fn lemma_rows_seen_end(w: int, h: int)
+        requires
+            w >= 1,
+            h >= 1,
+        ensures
+            spec_rows_seen(w, h, (h + 3) / 4) == w * h,
+    {
+        let bh = (h + 3) / 4;
+        assert(bh * 4 >= h);
+        assert(spec_min(bh * 4, h) == h);
+        assert(h * w == w * h) by (nonlinear_arith);
     }
 }
 
@@ -445,6 +647,183 @@ pub fn of_raster(px: &[u8], w: u32, h: u32, stride: u32) -> u8 {
     if any_out { COV_CUTOUT } else { COV_OPAQUE }
 }
 
+/// Quantizes `count` out of `total` (`count <= total`, `total > 0`) to `[0..=255]` with rounding.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ret =>
+    requires
+        total > 0,
+        count <= total,
+    ensures
+        (ret as int) == spec_quantize_u8(count as int, total as int),
+))]
+#[inline]
+pub fn quantize_u8(count: u64, total: u64) -> u8 {
+    let c = count as u128;
+    let t = total as u128;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((c as int) * 255 <= (u128::MAX as int)) by (nonlinear_arith)
+            requires 0 <= (c as int) <= (t as int), (t as int) <= (u64::MAX as int);
+        assert((c as int) * 255 + (t as int) / 2 <= (u128::MAX as int)) by (nonlinear_arith)
+            requires 0 <= (c as int) <= (t as int), (t as int) <= (u64::MAX as int);
+        assert(0 <= ((c as int) * 255 + (t as int) / 2) / (t as int) <= 255) by (nonlinear_arith)
+            requires 0 <= (c as int) <= (t as int), (t as int) > 0;
+    }
+    ((c * 255u128 + t / 2u128) / t) as u8
+}
+
+/// Packs coverage verdict (`0..7`), hole fraction (`8..15`), and graded fraction (`16..23`) into one `u32`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ret =>
+    ensures
+        ret == spec_pack_stats(verdict, holes, graded),
+        (ret & 0xFFu32) == (verdict as u32),
+        ((ret >> 8u32) & 0xFFu32) == (holes as u32),
+        ((ret >> 16u32) & 0xFFu32) == (graded as u32),
+))]
+#[inline]
+pub fn pack_stats(verdict: u8, holes: u8, graded: u8) -> u32 {
+    let r = (verdict as u32) | (((holes as u32) << 8u32) | ((graded as u32) << 16u32));
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let v = verdict as u32;
+        let h = holes as u32;
+        let g = graded as u32;
+        assert(((v | ((h << 8u32) | (g << 16u32))) & 0xFFu32) == v) by (bit_vector)
+            requires v < 256u32, h < 256u32, g < 256u32;
+        assert((((v | ((h << 8u32) | (g << 16u32))) >> 8u32) & 0xFFu32) == h) by (bit_vector)
+            requires v < 256u32, h < 256u32, g < 256u32;
+        assert((((v | ((h << 8u32) | (g << 16u32))) >> 16u32) & 0xFFu32) == g) by (bit_vector)
+            requires v < 256u32, h < 256u32, g < 256u32;
+    }
+    r
+}
+
+/// Packed coverage verdict (`0..7`) plus quantized hole (`8..15`, `a <= 51`) and graded
+/// (`16..23`, `51 < a < 245`) fractions for an RGBA/BGRA8 raster.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ret =>
+    ensures
+        (ret & 0xFFu32) == (COV_UNKNOWN as u32)
+            || (ret & 0xFFu32) == (COV_OPAQUE as u32)
+            || (ret & 0xFFu32) == (COV_CUTOUT as u32)
+            || (ret & 0xFFu32) == (COV_BLENDED as u32),
+        stride < 4 ==> ret == spec_pack_stats(COV_OPAQUE, 0, 0),
+        (stride >= 4 && (w == 0 || h == 0)) ==> ret == spec_pack_stats(COV_UNKNOWN, 0, 0),
+        (stride >= 4 && w > 0 && h > 0
+            && (w as int) * (h as int) * (stride as int) > (px.len() as int))
+            ==> ret == spec_pack_stats(COV_UNKNOWN, 0, 0),
+        (stride >= 4 && w > 0 && h > 0
+            && (w as int) * (h as int) * (stride as int) <= (px.len() as int))
+            ==> {
+                let n = (w as int) * (h as int);
+                let total_soft = spec_raster_soft_prefix(px@, stride as int, n);
+                let total_holes = spec_raster_holes_prefix(px@, stride as int, n);
+                let total_graded = spec_raster_graded_prefix(px@, stride as int, n);
+                let any_out = spec_raster_any_out_prefix(px@, stride as int, n);
+                let v = if spec_is_soft(total_soft, n) {
+                    COV_BLENDED
+                } else if any_out {
+                    COV_CUTOUT
+                } else {
+                    COV_OPAQUE
+                };
+                &&& ((ret & 0xFFu32) == (v as u32))
+                &&& (((ret >> 8u32) & 0xFFu32) as int == spec_quantize_u8(total_holes, n))
+                &&& (((ret >> 16u32) & 0xFFu32) as int == spec_quantize_u8(total_graded, n))
+            },
+))]
+pub fn of_raster_stats(px: &[u8], w: u32, h: u32, stride: u32) -> u32 {
+    if stride < 4 {
+        return pack_stats(COV_OPAQUE, 0, 0);
+    }
+    if w == 0 || h == 0 {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_mul_u32_fits_u64(w, h);
+    }
+    let n: u64 = (w as u64) * (h as u64);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((n as int) > 0) by (nonlinear_arith)
+            requires (w as int) > 0, (h as int) > 0, (n as int) == (w as int) * (h as int);
+    }
+    let stride64: u64 = stride as u64;
+    let len64: u64 = px.len() as u64;
+    let max_n = len64 / stride64;
+    if n > max_n {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert((n as int) * (stride64 as int) > (len64 as int)) by (nonlinear_arith)
+                requires stride64 >= 4, max_n == len64 / stride64, n > max_n;
+        }
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((n as int) * (stride64 as int) <= (len64 as int)) by (nonlinear_arith)
+            requires stride64 >= 4, max_n == len64 / stride64, n <= max_n;
+    }
+    let limit: u64 = n / SOFT_DENOM;
+    let mut any_out = false;
+    let mut soft: u64 = 0;
+    let mut holes: u64 = 0;
+    let mut graded: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                n == (w as u64) * (h as u64),
+                n > 0,
+                stride >= 4,
+                stride64 == stride as u64,
+                len64 == px.len() as u64,
+                (n as int) * (stride as int) <= (px.len() as int),
+                limit == n / SOFT_DENOM,
+                (soft as int) == spec_raster_soft_prefix(px@, stride as int, i as int),
+                (soft as int) <= (i as int),
+                (holes as int) == spec_raster_holes_prefix(px@, stride as int, i as int),
+                (holes as int) <= (i as int),
+                (graded as int) == spec_raster_graded_prefix(px@, stride as int, i as int),
+                (graded as int) <= (i as int),
+                any_out == spec_raster_any_out_prefix(px@, stride as int, i as int),
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert((i as int) * (stride64 as int) + 3 < (n as int) * (stride64 as int)) by (nonlinear_arith)
+                requires 0 <= (i as int) < (n as int), stride64 >= 4;
+        }
+        let idx = (i * stride64 + 3) as usize;
+        let a = px[idx];
+        if a >= OPAQUE_AT {
+            // opaque
+        } else if a > CUTOUT_AT {
+            soft += 1;
+        } else {
+            any_out = true;
+        }
+        if a <= HOLE_AT {
+            holes += 1;
+        } else if a < GRADED_OPAQUE_AT {
+            graded += 1;
+        }
+        i += 1;
+    }
+    let verdict = if soft > limit {
+        COV_BLENDED
+    } else if any_out {
+        COV_CUTOUT
+    } else {
+        COV_OPAQUE
+    };
+    let h_u8 = quantize_u8(holes, n);
+    let g_u8 = quantize_u8(graded, n);
+    pack_stats(verdict, h_u8, g_u8)
+}
+
 /// Coverage verdict for a BC2 level 0 directly from its 4-bit alpha blocks (zero scratch allocation).
 ///
 /// Each 16-byte BC2 block begins with 8 bytes of 16 little-endian 4-bit alpha nibbles;
@@ -690,6 +1069,433 @@ pub fn of_bc3(blocks: &[u8], w: u32, h: u32) -> u8 {
     if any_out { COV_CUTOUT } else { COV_OPAQUE }
 }
 
+/// Packed coverage verdict (`0..7`) plus quantized hole (`8..15`) and graded (`16..23`)
+/// fractions for a BC2 level 0 directly from its 4-bit alpha blocks.
+#[cfg_attr(not(verus_keep_ghost), allow(unused_variables, unused_assignments))]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ret =>
+    ensures
+        (ret & 0xFFu32) == (COV_UNKNOWN as u32)
+            || (ret & 0xFFu32) == (COV_OPAQUE as u32)
+            || (ret & 0xFFu32) == (COV_CUTOUT as u32)
+            || (ret & 0xFFu32) == (COV_BLENDED as u32),
+        (w == 0 || h == 0) ==> ret == spec_pack_stats(COV_UNKNOWN, 0, 0),
+))]
+pub fn of_bc2_stats(blocks: &[u8], w: u32, h: u32) -> u32 {
+    if w == 0 || h == 0 {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_mul_u32_fits_u64(w, h);
+    }
+    let n: u64 = (w as u64) * (h as u64);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((n as int) > 0) by (nonlinear_arith)
+            requires (w as int) > 0, (h as int) > 0, (n as int) == (w as int) * (h as int);
+    }
+    if n > MAX_RASTER_BYTES / 4 {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    let need = match bcn_level_size(w, h, 16) {
+        Some(v) => v,
+        None => return pack_stats(COV_UNKNOWN, 0, 0),
+    };
+    if blocks.len() < need {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    let bw: u64 = ((w as u64) + 3) / 4;
+    let bh: u64 = ((h as u64) + 3) / 4;
+    let limit: u64 = n / SOFT_DENOM;
+    let mut any_out = false;
+    let mut soft: u64 = 0;
+    let mut holes: u64 = 0;
+    let mut graded: u64 = 0;
+    let mut seen: u64 = 0;
+    let mut by: u64 = 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(spec_rows_seen(w as int, h as int, 0) == 0) by (nonlinear_arith);
+    }
+    while by < bh {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                w >= 1,
+                h >= 1,
+                by <= bh,
+                bw == ((w as u64) + 3) / 4,
+                bh == ((h as u64) + 3) / 4,
+                (bw as int) * (bh as int) * 16 == (need as int),
+                blocks.len() >= need,
+                n == (w as u64) * (h as u64),
+                1 <= n <= MAX_RASTER_BYTES / 4,
+                limit == n / SOFT_DENOM,
+                (seen as int) == spec_rows_seen(w as int, h as int, by as int),
+                seen <= n,
+                soft <= seen,
+                holes <= seen,
+                graded <= seen,
+            ]);
+            verus_builtin::decreases(bh - by);
+        });
+        let mut bx: u64 = 0;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(spec_cols_seen(w as int, h as int, by as int, 0) == 0) by (nonlinear_arith);
+        }
+        while bx < bw {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    w >= 1,
+                    h >= 1,
+                    by < bh,
+                    bx <= bw,
+                    bw == ((w as u64) + 3) / 4,
+                    bh == ((h as u64) + 3) / 4,
+                    (bw as int) * (bh as int) * 16 == (need as int),
+                    blocks.len() >= need,
+                    n == (w as u64) * (h as u64),
+                    1 <= n <= MAX_RASTER_BYTES / 4,
+                    limit == n / SOFT_DENOM,
+                    (seen as int)
+                        == spec_rows_seen(w as int, h as int, by as int)
+                            + spec_cols_seen(w as int, h as int, by as int, bx as int),
+                    seen <= n,
+                    soft <= seen,
+                    holes <= seen,
+                    graded <= seen,
+                ]);
+                verus_builtin::decreases(bw - bx);
+            });
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert((by as int) * (bw as int) + (bx as int) < (bw as int) * (bh as int)) by (nonlinear_arith)
+                    requires 0 <= (by as int) < (bh as int), 0 <= (bx as int) < (bw as int);
+                lemma_cols_seen_step(w as int, h as int, by as int, bx as int);
+                lemma_in_block_seen_zero(spec_clip4(w as int, bx as int), spec_clip4(h as int, by as int));
+            }
+            let block_off = ((by * bw + bx) * 16) as usize;
+            let mut t: usize = 0;
+            while t < 16 {
+                #[cfg(verus_keep_ghost)]
+                verus_builtin_macros::verus_proof_expr!({
+                    verus_builtin::invariant([
+                        w >= 1,
+                        h >= 1,
+                        t <= 16,
+                        bx < bw,
+                        by < bh,
+                        bw == ((w as u64) + 3) / 4,
+                        bh == ((h as u64) + 3) / 4,
+                        block_off + 16 <= blocks.len(),
+                        n == (w as u64) * (h as u64),
+                        1 <= n <= MAX_RASTER_BYTES / 4,
+                        limit == n / SOFT_DENOM,
+                        1 <= spec_clip4(w as int, bx as int) <= 4,
+                        1 <= spec_clip4(h as int, by as int) <= 4,
+                        spec_rows_seen(w as int, h as int, by as int)
+                            + spec_cols_seen(w as int, h as int, by as int, bx as int + 1)
+                            <= (n as int),
+                        (seen as int)
+                            == spec_rows_seen(w as int, h as int, by as int)
+                                + spec_cols_seen(w as int, h as int, by as int, bx as int)
+                                + spec_in_block_seen(
+                                    t as int,
+                                    spec_clip4(w as int, bx as int),
+                                    spec_clip4(h as int, by as int),
+                                ),
+                        seen <= n,
+                        soft <= seen,
+                        holes <= seen,
+                        graded <= seen,
+                    ]);
+                    verus_builtin::decreases(16 - t);
+                });
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    lemma_texel_bits(t);
+                    lemma_cols_seen_step(w as int, h as int, by as int, bx as int);
+                    lemma_in_block_seen_step(
+                        t as int,
+                        spec_clip4(w as int, bx as int),
+                        spec_clip4(h as int, by as int),
+                    );
+                    lemma_in_block_seen_bound(
+                        (t + 1) as int,
+                        spec_clip4(w as int, bx as int),
+                        spec_clip4(h as int, by as int),
+                    );
+                }
+                let tx = (t & 3) as u64;
+                let ty = (t >> 2) as u64;
+                if bx * 4 + tx < (w as u64) && by * 4 + ty < (h as u64) {
+                    seen += 1;
+                    let byte = blocks[block_off + (t >> 1)];
+                    let hi = (t & 1) != 0;
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        lemma_bc2_nibble_scale(byte, hi);
+                    }
+                    let nib: u32 = if hi { (byte >> 4) as u32 } else { (byte & 15u8) as u32 };
+                    let a = (nib * 17u32) as u8;
+                    if a >= OPAQUE_AT {
+                        // opaque
+                    } else if a > CUTOUT_AT {
+                        soft += 1;
+                    } else {
+                        any_out = true;
+                    }
+                    if a <= HOLE_AT {
+                        holes += 1;
+                    } else if a < GRADED_OPAQUE_AT {
+                        graded += 1;
+                    }
+                }
+                t += 1;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                lemma_in_block_seen_end(
+                    spec_clip4(w as int, bx as int),
+                    spec_clip4(h as int, by as int),
+                );
+                lemma_cols_seen_step(w as int, h as int, by as int, bx as int);
+            }
+            bx += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            lemma_rows_seen_step(w as int, h as int, by as int);
+        }
+        by += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_rows_seen_end(w as int, h as int);
+    }
+    let verdict = if soft > limit {
+        COV_BLENDED
+    } else if any_out {
+        COV_CUTOUT
+    } else {
+        COV_OPAQUE
+    };
+    pack_stats(verdict, quantize_u8(holes, n), quantize_u8(graded, n))
+}
+
+/// Packed coverage verdict (`0..7`) plus quantized hole (`8..15`) and graded (`16..23`)
+/// fractions for a BC3 level 0 directly from its alpha blocks.
+#[cfg_attr(not(verus_keep_ghost), allow(unused_variables, unused_assignments))]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ret =>
+    ensures
+        (ret & 0xFFu32) == (COV_UNKNOWN as u32)
+            || (ret & 0xFFu32) == (COV_OPAQUE as u32)
+            || (ret & 0xFFu32) == (COV_CUTOUT as u32)
+            || (ret & 0xFFu32) == (COV_BLENDED as u32),
+        (w == 0 || h == 0) ==> ret == spec_pack_stats(COV_UNKNOWN, 0, 0),
+))]
+pub fn of_bc3_stats(blocks: &[u8], w: u32, h: u32) -> u32 {
+    if w == 0 || h == 0 {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_mul_u32_fits_u64(w, h);
+    }
+    let n: u64 = (w as u64) * (h as u64);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((n as int) > 0) by (nonlinear_arith)
+            requires (w as int) > 0, (h as int) > 0, (n as int) == (w as int) * (h as int);
+    }
+    if n > MAX_RASTER_BYTES / 4 {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    let need = match bcn_level_size(w, h, 16) {
+        Some(v) => v,
+        None => return pack_stats(COV_UNKNOWN, 0, 0),
+    };
+    if blocks.len() < need {
+        return pack_stats(COV_UNKNOWN, 0, 0);
+    }
+    let bw: u64 = ((w as u64) + 3) / 4;
+    let bh: u64 = ((h as u64) + 3) / 4;
+    let limit: u64 = n / SOFT_DENOM;
+    let mut any_out = false;
+    let mut soft: u64 = 0;
+    let mut holes: u64 = 0;
+    let mut graded: u64 = 0;
+    let mut seen: u64 = 0;
+    let mut by: u64 = 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(spec_rows_seen(w as int, h as int, 0) == 0) by (nonlinear_arith);
+    }
+    while by < bh {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                w >= 1,
+                h >= 1,
+                by <= bh,
+                bw == ((w as u64) + 3) / 4,
+                bh == ((h as u64) + 3) / 4,
+                (bw as int) * (bh as int) * 16 == (need as int),
+                blocks.len() >= need,
+                n == (w as u64) * (h as u64),
+                1 <= n <= MAX_RASTER_BYTES / 4,
+                limit == n / SOFT_DENOM,
+                (seen as int) == spec_rows_seen(w as int, h as int, by as int),
+                seen <= n,
+                soft <= seen,
+                holes <= seen,
+                graded <= seen,
+            ]);
+            verus_builtin::decreases(bh - by);
+        });
+        let mut bx: u64 = 0;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(spec_cols_seen(w as int, h as int, by as int, 0) == 0) by (nonlinear_arith);
+        }
+        while bx < bw {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    w >= 1,
+                    h >= 1,
+                    by < bh,
+                    bx <= bw,
+                    bw == ((w as u64) + 3) / 4,
+                    bh == ((h as u64) + 3) / 4,
+                    (bw as int) * (bh as int) * 16 == (need as int),
+                    blocks.len() >= need,
+                    n == (w as u64) * (h as u64),
+                    1 <= n <= MAX_RASTER_BYTES / 4,
+                    limit == n / SOFT_DENOM,
+                    (seen as int)
+                        == spec_rows_seen(w as int, h as int, by as int)
+                            + spec_cols_seen(w as int, h as int, by as int, bx as int),
+                    seen <= n,
+                    soft <= seen,
+                    holes <= seen,
+                    graded <= seen,
+                ]);
+                verus_builtin::decreases(bw - bx);
+            });
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert((by as int) * (bw as int) + (bx as int) < (bw as int) * (bh as int)) by (nonlinear_arith)
+                    requires 0 <= (by as int) < (bh as int), 0 <= (bx as int) < (bw as int);
+                lemma_cols_seen_step(w as int, h as int, by as int, bx as int);
+                lemma_in_block_seen_zero(spec_clip4(w as int, bx as int), spec_clip4(h as int, by as int));
+            }
+            let block_off = ((by * bw + bx) * 16) as usize;
+            let ramp = bc3_alpha_ramp(blocks[block_off], blocks[block_off + 1]);
+            let bits = bc3_alpha_bits(blocks, block_off);
+            let mut t: usize = 0;
+            while t < 16 {
+                #[cfg(verus_keep_ghost)]
+                verus_builtin_macros::verus_proof_expr!({
+                    verus_builtin::invariant([
+                        w >= 1,
+                        h >= 1,
+                        t <= 16,
+                        bx < bw,
+                        by < bh,
+                        bw == ((w as u64) + 3) / 4,
+                        bh == ((h as u64) + 3) / 4,
+                        block_off + 16 <= blocks.len(),
+                        n == (w as u64) * (h as u64),
+                        1 <= n <= MAX_RASTER_BYTES / 4,
+                        limit == n / SOFT_DENOM,
+                        1 <= spec_clip4(w as int, bx as int) <= 4,
+                        1 <= spec_clip4(h as int, by as int) <= 4,
+                        spec_rows_seen(w as int, h as int, by as int)
+                            + spec_cols_seen(w as int, h as int, by as int, bx as int + 1)
+                            <= (n as int),
+                        (seen as int)
+                            == spec_rows_seen(w as int, h as int, by as int)
+                                + spec_cols_seen(w as int, h as int, by as int, bx as int)
+                                + spec_in_block_seen(
+                                    t as int,
+                                    spec_clip4(w as int, bx as int),
+                                    spec_clip4(h as int, by as int),
+                                ),
+                        seen <= n,
+                        soft <= seen,
+                        holes <= seen,
+                        graded <= seen,
+                    ]);
+                    verus_builtin::decreases(16 - t);
+                });
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    lemma_texel_bits(t);
+                    lemma_cols_seen_step(w as int, h as int, by as int, bx as int);
+                    lemma_in_block_seen_step(
+                        t as int,
+                        spec_clip4(w as int, bx as int),
+                        spec_clip4(h as int, by as int),
+                    );
+                    lemma_in_block_seen_bound(
+                        (t + 1) as int,
+                        spec_clip4(w as int, bx as int),
+                        spec_clip4(h as int, by as int),
+                    );
+                }
+                let tx = (t & 3) as u64;
+                let ty = (t >> 2) as u64;
+                if bx * 4 + tx < (w as u64) && by * 4 + ty < (h as u64) {
+                    seen += 1;
+                    let a = bc3_alpha_at(&ramp, bits, t);
+                    if a >= OPAQUE_AT {
+                        // opaque
+                    } else if a > CUTOUT_AT {
+                        soft += 1;
+                    } else {
+                        any_out = true;
+                    }
+                    if a <= HOLE_AT {
+                        holes += 1;
+                    } else if a < GRADED_OPAQUE_AT {
+                        graded += 1;
+                    }
+                }
+                t += 1;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                lemma_in_block_seen_end(
+                    spec_clip4(w as int, bx as int),
+                    spec_clip4(h as int, by as int),
+                );
+                lemma_cols_seen_step(w as int, h as int, by as int, bx as int);
+            }
+            bx += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            lemma_rows_seen_step(w as int, h as int, by as int);
+        }
+        by += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_rows_seen_end(w as int, h as int);
+    }
+    let verdict = if soft > limit {
+        COV_BLENDED
+    } else if any_out {
+        COV_CUTOUT
+    } else {
+        COV_OPAQUE
+    };
+    pack_stats(verdict, quantize_u8(holes, n), quantize_u8(graded, n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -752,5 +1558,75 @@ mod tests {
         bc3[2..8].copy_from_slice(&[0x92, 0x24, 0x49, 0x92, 0x24, 0x49]);
         assert_eq!(of_bc3(&bc3, 4, 4), COV_BLENDED);
         assert_eq!(of_bc3(&[0u8; 4], 4, 4), COV_UNKNOWN);
+    }
+
+    fn unpack_stats(s: u32) -> (u8, u8, u8) {
+        ((s & 0xFF) as u8, ((s >> 8) & 0xFF) as u8, ((s >> 16) & 0xFF) as u8)
+    }
+
+    #[test]
+    fn raster_stats_fractions() {
+        assert_eq!(unpack_stats(of_raster_stats(&[0u8; 12], 2, 2, 3)), (COV_OPAQUE, 0, 0));
+        assert_eq!(unpack_stats(of_raster_stats(&[], 0, 4, 4)), (COV_UNKNOWN, 0, 0));
+        assert_eq!(unpack_stats(of_raster_stats(&rgba_from_alphas(&[255]), 4, 4, 4)), (COV_UNKNOWN, 0, 0));
+
+        assert_eq!(
+            unpack_stats(of_raster_stats(&rgba_from_alphas(&[255, 0, 255, 0]), 2, 2, 4)),
+            (COV_CUTOUT, 128, 0)
+        );
+        assert_eq!(
+            unpack_stats(of_raster_stats(&rgba_from_alphas(&[255, 51, 52, 244]), 2, 2, 4)),
+            (COV_BLENDED, 64, 128)
+        );
+        assert_eq!(
+            unpack_stats(of_raster_stats(&rgba_from_alphas(&[245, 255, 255, 255]), 2, 2, 4)),
+            (COV_BLENDED, 0, 0)
+        );
+        assert_eq!(
+            unpack_stats(of_raster_stats(&rgba_from_alphas(&[128; 16]), 4, 4, 4)),
+            (COV_BLENDED, 0, 255)
+        );
+
+        let mut leaf = vec![255u8; 100];
+        leaf[..25].fill(0);
+        assert_eq!(unpack_stats(of_raster_stats(&rgba_from_alphas(&leaf), 10, 10, 4)), (COV_CUTOUT, 64, 0));
+    }
+
+    #[test]
+    fn bc2_and_bc3_stats() {
+        let mut bc2 = [0u8; 16];
+        bc2[..8].fill(0xFF);
+        assert_eq!(unpack_stats(of_bc2_stats(&bc2, 4, 4)), (COV_OPAQUE, 0, 0));
+        // 8 texels 0 (hole), 8 texels 0xF (opaque).
+        bc2[..4].fill(0x00);
+        assert_eq!(unpack_stats(of_bc2_stats(&bc2, 4, 4)), (COV_CUTOUT, 128, 0));
+        bc2[..8].fill(0x88);
+        assert_eq!(unpack_stats(of_bc2_stats(&bc2, 4, 4)), (COV_BLENDED, 0, 255));
+        bc2[0] = 0x8F;
+        assert_eq!(unpack_stats(of_bc2_stats(&bc2, 1, 1)), (COV_OPAQUE, 0, 0));
+
+        let mut bc3 = [0u8; 16];
+        bc3[0] = 255;
+        bc3[1] = 255;
+        assert_eq!(unpack_stats(of_bc3_stats(&bc3, 4, 4)), (COV_OPAQUE, 0, 0));
+
+        bc3[0] = 255;
+        bc3[1] = 0;
+        let half_zero_bits: u64 = (0..8).fold(0u64, |acc, t| acc | (1u64 << (t * 3)));
+        bc3[2..8].copy_from_slice(&half_zero_bits.to_le_bytes()[..6]);
+        assert_eq!(unpack_stats(of_bc3_stats(&bc3, 4, 4)), (COV_CUTOUT, 128, 0));
+
+        // 3x3 clip: mark row 0 (t=0,1,2) + padded texels (t=3,7,11,12,13,14,15) as holes -> 3/9 = 85.
+        let clip_bits: u64 = [0usize, 1, 2, 3, 7, 11, 12, 13, 14, 15]
+            .into_iter()
+            .fold(0u64, |acc, t| acc | (1u64 << (t * 3)));
+        bc3[2..8].copy_from_slice(&clip_bits.to_le_bytes()[..6]);
+        assert_eq!(unpack_stats(of_bc3_stats(&bc3, 3, 3)), (COV_CUTOUT, 85, 0));
+
+        bc3[0] = 200;
+        bc3[1] = 100;
+        bc3[2..8].fill(0);
+        assert_eq!(unpack_stats(of_bc3_stats(&bc3, 4, 4)), (COV_BLENDED, 0, 255));
+        assert_eq!(unpack_stats(of_bc3_stats(&[0u8; 4], 4, 4)), (COV_UNKNOWN, 0, 0));
     }
 }

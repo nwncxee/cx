@@ -18,10 +18,16 @@ void main()
     vec2 fi = floor(p);
     vec2 f = p - fi;
     vec2 inv = 1.0 / uRenderSize;
-    if (uBlend >= 1.0)
+    vec4 dC = textureGather(uDepth, (fi + 1.0) * inv, 0);
+    vec4 sC = vec4(lessThanEqual(dC, vec4(0.0)));
+    float cur = mix(mix(sC.w, sC.z, f.x), mix(sC.x, sC.y, f.x), f.y);
+    if (uBlend >= 1.0) { frag = cur; return; }
+    // All four centre depth samples > 0 plus two opposite outer corners > 0 means an interior geometry 4x4 block.
+    if (all(greaterThan(dC, vec4(0.0)))
+        && textureLod(uDepth, (fi - 0.5) * inv, 0.0).r > 0.0
+        && textureLod(uDepth, (fi + 2.5) * inv, 0.0).r > 0.0)
     {
-        vec4 sC = vec4(lessThanEqual(textureGather(uDepth, (fi + 1.0) * inv, 0), vec4(0.0)));
-        frag = mix(mix(sC.w, sC.z, f.x), mix(sC.x, sC.y, f.x), f.y);
+        frag = 0.0;
         return;
     }
     vec4 q00 = vec4(lessThanEqual(textureGather(uDepth, fi * inv, 0), vec4(0.0)));
@@ -33,7 +39,6 @@ void main()
     float lo = min(min(mn.x, mn.y), min(mn.z, mn.w));
     float hi = max(max(mx.x, mx.y), max(mx.z, mx.w));
     if (lo == hi) { frag = lo; return; }
-    float cur = mix(mix(q00.y, q10.x, f.x), mix(q01.z, q11.w, f.x), f.y);
     float hist = clamp(texture(uHist, vUV + texture(uVel, vUV).rg * inv).r, lo, hi);
     frag = mix(hist, cur, uBlend);
 }

@@ -256,6 +256,7 @@ internal static partial class AirScene
                 s.HasGap = true;
             }
         s.Gen++;
+        s.ColumnGen++;
     }
 
     /// <summary>Throw the first <paramref name="n"/> grains of <paramref name="g"/> out from a blast at <paramref name="at"/>,

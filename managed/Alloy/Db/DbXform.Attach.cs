@@ -23,17 +23,10 @@ public static unsafe partial class DbAnim
     /// <summary>Text position offsets applied at compose this session.</summary>
     internal static long TextOffsetsApplied => _textOffsets;
 
-    /// <summary>Place <paramref name="i"/> on the part it rides, from whichever of the two edges it has.
-    /// Called at the top of the compose, before the staleness test -- which is what makes a MOVING parent
-    /// recompose the child, since the move is noticed here and reported through <see cref="Moved"/>.</summary>
-    internal static void SnapAttached(int i)
+    /// <summary>Resolve the parent part and constant offset for attached object <paramref name="i"/>.</summary>
+    private static bool ResolveAttachTarget(int i, out int part, out Vector3 offset)
     {
-        // A game-made CAurBehavior already writes this object's placement every animate (its own subclass
-        // offset included), and the solve runs before the pose -- but only once it is actually SOLVING: one merely
-        // installed on an object nothing steps (a GUI panel whose scene never animates) is placed from here.
-        if (BehaviourPlacing(i)) return;
-        Vector3 offset = default;
-        int part;
+        offset = default;
         DbId up = SceneDb.ObjAttachTo[i];
         if (SceneDb.Objects.Valid(up))
         {
@@ -46,27 +39,31 @@ public static unsafe partial class DbAnim
             // fallback for a NULL part name and lands the label on its control; what is still missing is the
             // text BOX that would then centre it there (see the note on the box below).
             if (part < 0 && SceneDb.ObjKindOf[i] == ObjKind.Text) { part = RootPart(up); ReportRooted(i, up); }
-            if (part < 0) { _attachBadPart++; ReportLostAnchor(i, up); return; }
+            if (part < 0) { _attachBadPart++; ReportLostAnchor(i, up); return false; }
             LinkChild(i, up);
+            return true;
         }
-        else if (!ShellAttach(i, out part, out offset)) return;
+        return ShellAttach(i, out part, out offset);
+    }
 
-        byte guard = cxrs_attach_guard_enter(_attachGuard, i);
-        if (guard == EnterCycle) { _attachCycle++; ReportDeep(i, "closes a CYCLE"); return; }
-        if (guard != EnterOk) { _attachDeep++; ReportDeep(i, $"is deeper than {MaxAttachSnap} hops"); return; }
-        DbId owner = SceneDb.PartObj[part];
-        // try/finally, not optimism: a throw that left the flag set would refuse this object's placement
-        // for the rest of the session and report a cycle that is not there.
-        try
-        {
-            if (SceneDb.Objects.Valid(owner)) ComposeAs(ComposeCause.Parent, owner.Index);
-        }
-        finally { cxrs_attach_guard_leave(_attachGuard, i); }
+    /// <summary>True when <paramref name="oi"/> is an unattached root whose matrices are already current for this
+    /// compose generation, so <see cref="ComposeAs"/> on it would be a no-op.</summary>
+    private static bool IsCurrentRoot(int oi)
+        => _composeAt[oi] == _poseGen
+        && (_flags[oi] & ObjAnim.ChildrenDue) == 0
+        && SceneDb.ObjAttachTo[oi].IsNull
+        && (SceneDb.ObjFacade[oi] == 0 || new Gob(SceneDb.ObjFacade[oi]).Attach.Ptr == 0)
+        && !Stale(oi);
+
+    /// <summary>Compute snapped world position and rotation for attached object <paramref name="i"/> riding
+    /// <paramref name="part"/>.</summary>
+    private static void ComputeSnapPose(int i, int part, in Vector3 offset, out Vector3 p, out Quaternion q)
+    {
         Matrix4x4 m = SceneDb.PartWorld[part];
-        var p = new Vector3(m.M41, m.M42, m.M43) + offset;
+        p = new Vector3(m.M41, m.M42, m.M43) + offset;
         byte mode = SceneDb.ObjAttachMode[i];
         // CAurBehaviorAttachNoOrientation::Control @0x4a2bd0 puts the object's own orientation back after the solve.
-        Quaternion q = mode == SceneDb.AttachNoOrientation ? SceneDb.ObjRot[i] : RotOf(m);
+        q = mode == SceneDb.AttachNoOrientation ? SceneDb.ObjRot[i] : RotOf(m);
         if (mode == SceneDb.AttachGuiScale)
         {
             float s = GuiScaleNow();
@@ -75,6 +72,37 @@ public static unsafe partial class DbAnim
         _attachSnaps++;
         _byMode[mode & 7]++;
         p += TextOffset(i, q);
+    }
+
+    /// <summary>Ensure <paramref name="owner"/> is composed ahead of <paramref name="child"/> under the cycle/depth
+    /// guard; returns false if the chain closed a cycle or exceeded <see cref="MaxAttachSnap"/>.</summary>
+    private static bool ComposeParentGuarded(int child, int owner)
+    {
+        if (owner != child && IsCurrentRoot(owner)) return true;
+        byte guard = cxrs_attach_guard_enter(_attachGuard, child);
+        if (guard == EnterCycle) { _attachCycle++; ReportDeep(child, "closes a CYCLE"); return false; }
+        if (guard != EnterOk) { _attachDeep++; ReportDeep(child, $"is deeper than {MaxAttachSnap} hops"); return false; }
+        // try/finally, not optimism: a throw that left the flag set would refuse this object's placement
+        // for the rest of the session and report a cycle that is not there.
+        try { ComposeAs(ComposeCause.Parent, owner); }
+        finally { cxrs_attach_guard_leave(_attachGuard, child); }
+        return true;
+    }
+
+    /// <summary>Place <paramref name="i"/> on the part it rides, from whichever of the two edges it has.
+    /// Called at the top of the compose, before the staleness test -- which is what makes a MOVING parent
+    /// recompose the child, since the move is noticed here and reported through <see cref="Moved"/>.</summary>
+    internal static void SnapAttached(int i)
+    {
+        // A game-made CAurBehavior already writes this object's placement every animate (its own subclass
+        // offset included), and the solve runs before the pose -- but only once it is actually SOLVING: one merely
+        // installed on an object nothing steps (a GUI panel whose scene never animates) is placed from here.
+        if (BehaviourPlacing(i)) return;
+        if (!ResolveAttachTarget(i, out int part, out Vector3 offset)) return;
+
+        DbId owner = SceneDb.PartObj[part];
+        if (SceneDb.Objects.Valid(owner) && !ComposeParentGuarded(i, owner.Index)) return;
+        ComputeSnapPose(i, part, in offset, out Vector3 p, out Quaternion q);
         if (SceneDb.ObjPos[i] == p && SceneDb.ObjRot[i] == q) return;
         // Through the facade, not into the columns alone: Gob::GetPosition answers the SHELL word and the
         // game's own code reads it by interior address, so a snap that moved only the column would be a lie.
@@ -334,6 +362,8 @@ public static unsafe partial class DbAnim
         if (c == 0) return;
         if (_kidDepth >= MaxAttachSnap) { _kidDeep++; return; }
         _kidDepth++;
+        ComposeCause outer = _census.Cause;
+        _census.Cause = ComposeCause.Child;
         try
         {
             // next read BEFORE the compose: that compose may re-link or retire this child.
@@ -348,10 +378,54 @@ public static unsafe partial class DbAnim
                 // every one of them a placement that then happened anyway, and a real cycle lost among them.
                 if (cxrs_attach_guard_in_snap(_attachGuard, c) != 0) continue;
                 _kidPlaced++;
-                ComposeAs(ComposeCause.Child, c);
+                ComposeChild(i, c);
             }
         }
-        finally { _kidDepth--; }
+        finally
+        {
+            _census.Cause = outer;
+            _kidDepth--;
+        }
+    }
+
+    /// <summary>Propagate <paramref name="parent"/>'s already-composed transform to attached child
+    /// <paramref name="c"/> and compose its parts directly without triggering <see cref="SnapAttached"/>'s
+    /// parent re-compose or a <see cref="Dirty.Xform"/> dirty-list storm across all attached children.</summary>
+    private static void ComposeChild(int parent, int c)
+    {
+        bool composed;
+        if (BehaviourPlacing(c) || !ResolveAttachTarget(c, out int part, out Vector3 offset))
+        {
+            composed = ComposeIndexCore(c, placeChildren: true);
+        }
+        else
+        {
+            DbId owner = SceneDb.PartObj[part];
+            if (SceneDb.Objects.Valid(owner) && owner.Index != parent && !ComposeParentGuarded(c, owner.Index)) return;
+            ComputeSnapPose(c, part, in offset, out Vector3 p, out Quaternion q);
+            if (SceneDb.ObjPos[c] != p || SceneDb.ObjRot[c] != q)
+            {
+                SceneDb.ObjPos[c] = p;
+                SceneDb.ObjRot[c] = q;
+                nint shell = SceneDb.ObjFacade[c];
+                if (shell != 0)
+                {
+                    var g = new Gob(shell);
+                    g.Position = p;
+                    g.Rot = q;
+                }
+                _flags[c] |= ObjAnim.Moved;
+                if ((SceneDb.ObjFlags[c] & ObjFlag.Static) != 0) SceneDb.Objects.Mark(c, Dirty.Xform);
+            }
+            composed = ComposeIndexCore(c, placeChildren: true);
+        }
+        if (composed && HitFeed.Armed
+            && (SceneDb.Objects.DirtyAt(c) & (Dirty.Xform | Dirty.Created | Dirty.Tree | Dirty.Text)) == 0
+            && (SceneDb.HitObjClass[c] & HitTest.ClassEffect) == 0
+            && SceneDb.HitObjSphereR[c] > 0f)
+        {
+            HitBounds.Refresh(c);
+        }
     }
 
     /// <summary>Attachment placements this session by edge, and the refusals: a chain that closed on itself,

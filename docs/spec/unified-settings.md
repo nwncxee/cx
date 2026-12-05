@@ -751,7 +751,7 @@ so it adds no submenu content.
 | shadow.cubesize | Point-light shadow resolution | D | 128 / 256 / 512 / 1024 / 2048 · 512 | A | R | Point lights | Per-face size of each light's shadow cube. Ladders on `quality.shadows`. |
 | shadow.cubedist | Point-light shadow distance | S | 0–200 m step 5 · 30 | A | L | Point lights | A light farther than this casts no shadow, and no fragment farther than this reads one; shadows fade over the last quarter. 0 = every light in the budget. Ladders on `quality.shadows`. |
 | shadow.soft | Shadow softness | S | 0–16 step 0.25 · 4 | A | L | Point lights | Widest blur of point-light and sun shadows, in shadow-map texels; the blur narrows toward the caster's contact. 0 is hard-edged and cheapest. Ladders on `quality.shadows`. |
-| shadow.search | Blocker search taps | S | 1–16 step 1 · 16 | C | L | Point lights | How many taps look for what is casting the shadow, which is what lets the blur narrow toward the caster. Fewer is cheaper and guesses the width off less of the map. Ladders on `quality.shadows`. |
+| shadow.search | Blocker search taps | S | 1–16 step 1 · 8 | C | L | Point lights | How many taps look for what is casting the shadow, which is what lets the blur narrow toward the caster. Fewer is cheaper and guesses the width off less of the map. Ladders on `quality.shadows`. |
 | shadow.cascades / floor / dynsize / dyncount / dynmin / sundyn / discpx / taps / cap / perpixel / deferredres / near / csmbias / fade / fadeslots / mask / maskholes / maskgraded / maskdither / focusdist / staticcap / dynhold / dynfull / sunfull / sunlatch / dynranks / casters / stage / gather / receiver / rebake / split / refreshall / dynsrc / dynevents / flipcollect / trace / detail | — | T, S, D | as declared | C | casters / stage / dynsize / dyncount / sundyn R, rest L | — | cascade count, the per-pixel and mover budgets, the cut-out masks, the bake cadence, the bisects |
 | shadow.movers | — | B | — | C | — | — | dump the mover list next frame |
 | ao.radius | Radius | S | 0.1–2 m step 0.05 · 0.6 | U | L | — | How far occlusion reaches: 0.6 darkens corners and feet; larger is a room-wide gloom. Ladders on `quality.ao`. |
@@ -804,7 +804,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | grass.wind | Wind strength | S | 0–4 step 0.1 · 1 | A | L | Wind | How far the blades sway. 0 stands them still. |
 | grass.bladedensity | Blade density | S | 1–32 · 8 | A | L | Detail | Procedural blades per stock grass tuft, on top of Density. Ladders on `quality.grass`. |
 | grass.lod | Full-density radius | S | 5–200 m · 40 | A | L | Detail | Every blade draws inside this. Ladders on `quality.grass`. |
-| grass.bladelod | Full-detail blade radius | S | 5–200 m · 30 | A | L | Detail | Procedural blades inside this are smooth curves; past it each is a single triangle. Ladders on `quality.grass`. |
+| grass.bladelod | Full-detail blade radius | S | 5–200 m · 18 | A | L | Detail | Procedural blades inside this are smooth curves; past it each is a single triangle. Ladders on `quality.grass`. |
 | grass.shade | Full-shading radius | S | 5–200 m · 40 | A | L | Detail | Past this blades skip light and shadow taps. Ladders on `quality.grass`. |
 | grass.snowthin / snowfall / snowlook / windspeed / lodmin / lodwidth / lodheight / castwidth / pushradius / pushextent / cull / cullshrink / cullmax / tuft / edge / rootao / gtint / width / clump / backlight / sheen / vlight / gviz | — | T, S | as declared | C | L | — | the winter look, the far-field ramp, the push field, the object cull, the blade shape and shading (`vlight` ladders on `quality.grass`) |
 | weather.enabled | Weather | T | on | U | L | — | Rain and snow drawn by CX: wind-leaning drops and flakes that stop under cover, and ground that wets, puddles and snows over. Off, the game's own rain and snow sheets fall instead. |
@@ -846,7 +846,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | vfog.noisesize | Patch size | S | 2–64 m step 1 · 16 | A | L | Shape | Size of the haze's patches. |
 | vfog.wind | Drift speed | S | 0–8 m/s step 0.1 · 1.5 | A | L | Shape | How fast the patches drift, along the area's wind. |
 | vfog.top | Fog bank height | S | 2–100 m step 1 · 15 | A | L | Shape | How far above the ground the fog reaches before it thins away: the sky shows above it, and tall things rise out of it. |
-| vfog.temporal / lightshadows | — | S, T | as declared | C | L | — | the share of past frames the volume keeps, and lamps' shadows in the fog |
+| vfog.temporal / lightshadows / async | — | S, T | as declared | C | L | — | the share of past frames the volume keeps, lamps' shadows in the fog, and async-compute queue scheduling |
 | air.enabled | Air | T | off | U | L | — | What hangs in an area's air and how it moves: dust in crypts, mist by night water, motes in lamplight, pollen and leaves outdoors. It drifts on the wind, gusts when the wind changes and parts around walkers and blasts. Draws with Volumetric fog on or off. An area or server hold takes effect at the next area entry; the player's own switch is live. |
 | air.quality | Air detail | D | Low / Medium / High · Medium | A | L | — | How much of the air moves. At Low it drifts slowly, and gusts, blasts and walkers no longer stir it. Ladders on `quality.effects`; the one `air` key an area does not hold unless it names it. |
 | air.dust | Dust | S | 0–2 step 0.05 · 1 | A | L | — | How much dust lies on the floor where an area lays it. 0 lays none. A hold outside 0–2 is refused. |
@@ -1052,9 +1052,9 @@ the preset. Rungs, low / medium / high / ultra:
 **quality.shadows** → `shadow.dist` 60 / 90 / 120 / 200 m · `shadow.size` 512 / 1024 / 2048 /
 4096 · `shadow.cascades` 2 / 3 / 4 / 4 · `shadow.cubes` 8 / 16 / 32 / 48 · `shadow.cubesize`
 128 / 256 / 512 / 1024 · `shadow.cubedist` 15 / 20 / 30 / 50 m · `shadow.soft` 0 / 2 / 4 / 6 ·
-`shadow.sunangle` 0 / 0 / 0.53 / 0.53 deg · `shadow.search` 4 / 8 / 16 / 16.
+`shadow.sunangle` 0 / 0 / 0.53 / 0.53 deg · `shadow.search` 4 / 8 / 8 / 16.
 
-**quality.lighting** → `light.binreach` 0.5 / 0.65 / 0.8 / 1 · `light.bincap` 16 / 24 / 0 / 0
+**quality.lighting** → `light.binreach` 0.5 / 0.6 / 0.65 / 1 · `light.bincap` 16 / 24 / 0 / 0
 (0 = no cap) · `light.relevance` 0.03 / 0.02 / 0.01 / 0.005 · `light.floor` 0.001 / 0.0005 /
 0.0003 / 0.0003.
 
@@ -1070,7 +1070,7 @@ quarter.
 `alloy.lod` 2 / 1.5 / 1 / 0.5 px.
 
 **quality.grass** → `grass.density` 0.75 / 1.25 / 2 / 3 · `grass.bladedensity` 3 / 5 / 8 / 12 ·
-`grass.lod` 15 / 25 / 40 / 60 m · `grass.bladelod` 10 / 20 / 30 / 45 m · `grass.shade` 15 / 25 /
+`grass.lod` 15 / 25 / 40 / 60 m · `grass.bladelod` 8 / 14 / 18 / 28 m · `grass.shade` 15 / 25 /
 40 / 60 m · `grass.vlight` on / on / on / off.
 
 **quality.weather** → `weather.density` 0.5 / 0.8 / 1 / 1.5 ·

@@ -24,23 +24,32 @@ public sealed unsafe partial class AlloyRenderer
         VkWxState s = _vkWx;
         if (!VkWxHeld(vk, s)) return true;
         VkColourState c = _vkc;
+        int* full = stackalloc int[4] { 0, 0, w, h };
+        Matrix4x4 view = s.View, proj = s.Proj;
+        // the resolved frame is unjittered, so the drops draw through the camera with the jitter taken back out
+        proj.M31 -= PostChain.JitterX * proj.M34; proj.M32 -= PostChain.JitterY * proj.M34;
+        VkCopyDepth(cl, c);
+        if (!c.DepthRead.IsNull)
+        {
+            ReadOnlySpan<ImageId> read = [c.DepthRead, c.G3];
+            cl.ReadImages(c.G3Written ? read : read[..1]);
+        }
+        int preN = 0; bool preRan = false;
+        if (s.Splashed && !VkSplashPre(vk, cl, s, c, view, proj, full, near, far, s.Lit, log, out preN, out preRan)) return false;
+        if (!clear && !s.Fell && !s.Dripped && (!s.Splashed || (preRan && preN == 0))) return true;
         s.LateSide ??= new CommandList("vulkan weather after the resolve", 1 << 12, log);
         CommandList side = s.LateSide;
         side.Reset();
         int arena0 = c.ArenaUsed;
         side.SetViewport(0, 0, w, h);
-        int* full = stackalloc int[4] { 0, 0, w, h };
-        Matrix4x4 view = s.View, proj = s.Proj;
-        // the resolved frame is unjittered, so the drops draw through the camera with the jitter taken back out
-        proj.M31 -= PostChain.JitterX * proj.M34; proj.M32 -= PostChain.JitterY * proj.M34;
         int k = s.Kind == 2 ? 1 : 0;
         if (s.Fell && !VkWxLateDraw(vk, side, s, c, k, s.Kind, 0, &view, &proj, full, near, far, log)) return false;
         if (s.Dripped && !VkWxLateDraw(vk, side, s, c, 0, 3, 1, &view, &proj, full, near, far, log)) return false;
         if (s.Splashed && VkWxLatePipe(vk, s, VkSplashProg, log) is { IsNull: false } sp
-            && !VkSplashDraw(side, s, c, view, proj, full, near, far, s.Lit, sp, true)) return false;
+            && !VkSplashDraw(side, s, c, view, proj, full, near, far, s.Lit, sp, true, preN, preRan)) return false;
         ReadOnlySpan<ColorAttachment> colors = [new(into, 0, 0, clear ? LoadOp.Clear : LoadOp.Load, StoreOp.Store, default)];
         cl.BeginLabel("weather late"u8);
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors));
+        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors), writesDepth: false);
         cl.EndLabel();
         // the taa stage samples the overlay inside its own render pass, where no barrier can be placed
         if (clear) cl.ReadImages([into]);

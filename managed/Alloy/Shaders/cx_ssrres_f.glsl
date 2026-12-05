@@ -13,13 +13,13 @@ uniform sampler2D uTrace;    // cx_ssrtrace_f: xy = hit uv, z = pdf (0 = none), 
 uniform sampler2D uDepth;    // the frame depth
 uniform sampler2D uColor;    // the frame so far, linear HDR, mipmapped, its level 0 at level uColShift of the frame
 uniform int uColShift;
-uniform sampler2D uHiZ;      // level 0: 1 / view depth per full-res pixel
 uniform sampler2D uRecN;
 uniform sampler2D uRecW;
 uniform samplerCube uProbe;  // the probe the lit stage added, to be taken back out where the screen answers
 uniform sampler2D uPlanar;   // the opaque set drawn mirrored across uPlane.x, mipped: alpha 1 where it drew
 uniform vec4 uPlane;         // x = the mirror plane's world z, y = 1 when uPlanar holds this frame's
 uniform mat4 uInvProj, uView, uInvView;
+uniform vec2 uNf;            // near, far
 uniform float uCap;          // the roughness cap
 uniform float uProbeMips;    // the probe's mips (0 = no probe)
 uniform int uShift;          // log2 of the trace's block
@@ -48,24 +48,59 @@ const float CX_PLANE_LOD = 4.0;
 
 float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
+float CxResInvZ(float d)
+{
+    return (uNf.x + d * (uNf.y - uNf.x)) / (uNf.x * uNf.y);
+}
+
+float CxResInvZAt(ivec2 p, ivec2 zl)
+{
+    return CxResInvZ(texelFetch(uDepth, clamp(p, ivec2(0), zl), 0).r);
+}
+
+float CxResSlack(ivec2 p, ivec2 zl, float k)
+{
+    float s = CxDepthStepSlack(k, CxResInvZAt(p + ivec2(1, 0), zl),
+                                  CxResInvZAt(p - ivec2(1, 0), zl),
+                                  CxResInvZAt(p + ivec2(0, 1), zl),
+                                  CxResInvZAt(p - ivec2(0, 1), zl));
+    return s / max(k, 1e-12);
+}
+
+bool CxResReadCapped(ivec2 p, ivec2 zl, out vec3 n, out float rough, out vec3 w, out float d, out float k)
+{
+    vec4 r = texelFetch(uRecN, p, 0);
+    n = vec3(0.0); rough = 1.0; w = vec3(0.0); d = 0.0; k = 0.0;
+    if (!(r.w > 0.0) || !(r.z < uCap)) return false;
+    vec3 cw = texelFetch(uRecW, p, 0).rgb;
+    if (!(max(cw.r, max(cw.g, cw.b)) > CX_SSR_WEIGHT.x)) return false;
+    d = texelFetch(uDepth, p, 0).r;
+    k = CxResInvZ(d);
+    float e = abs(r.w * k - 1.0);
+    if (!(e < CX_SSR_RECORD) && !(e < CX_SSR_RECORD + CxResSlack(p, zl, k))) return false;
+    n = CxOctDecode(r.xy);
+    rough = r.z;
+    w = cw;
+    return true;
+}
+
 void main()
 {
     frag = vec4(0.0);
     ivec2 px = ivec2(gl_FragCoord.xy);
-    vec3 n, w; float rough;
-    if (!CxRecReadCapped(uRecN, uRecW, uHiZ, px, uCap, n, rough, w)) return;
+    vec2 size = vec2(textureSize(uDepth, 0)), uv0 = (vec2(px) + 0.5) / size;
+    ivec2 zl = ivec2(size) - 1;
+    vec3 n, w; float rough, d0, k;
+    if (!CxResReadCapped(px, zl, n, rough, w, d0, k)) return;
     float gate = CxSsrGate(max(w.r, max(w.g, w.b)), rough, uCap);
     if (gate <= 0.0) return;
-    vec2 size = vec2(textureSize(uHiZ, 0)), uv0 = (vec2(px) + 0.5) / size;
-    float k = texelFetch(uHiZ, px, 0).r;
     // inverse depth's step per pixel along this pixel's plane: each axis' smaller one-sided step, never a silhouette's
-    ivec2 zl = textureSize(uHiZ, 0) - 1;
-    vec2 g = vec2(CxDepthStepSlack(k, texelFetch(uHiZ, min(px + ivec2(1, 0), zl), 0).r,
-                                      texelFetch(uHiZ, max(px - ivec2(1, 0), ivec2(0)), 0).r, k, k),
-                  CxDepthStepSlack(k, k, k, texelFetch(uHiZ, min(px + ivec2(0, 1), zl), 0).r,
-                                         texelFetch(uHiZ, max(px - ivec2(0, 1), ivec2(0)), 0).r));
+    vec2 g = vec2(CxDepthStepSlack(k, CxResInvZAt(px + ivec2(1, 0), zl),
+                                      CxResInvZAt(px - ivec2(1, 0), zl), k, k),
+                  CxDepthStepSlack(k, k, k, CxResInvZAt(px + ivec2(0, 1), zl),
+                                         CxResInvZAt(px - ivec2(0, 1), zl)));
     int blk = 1 << uShift;
-    vec3 o = CxViewPos(uInvProj, uv0, texelFetch(uDepth, px, 0).r);
+    vec3 o = CxViewPos(uInvProj, uv0, d0);
     vec3 N = normalize(mat3(uView) * n), V = -normalize(o);
     float NoV = max(dot(N, V), 1e-4), a = max(rough, 1e-3), perceptual = sqrt(a);
     // the lobe's cone (Stride's fit, on perceptual roughness): its tangent, times the hit's screen distance, is the
@@ -136,6 +171,7 @@ void main()
         pl.rgb = min(pl.rgb, vec3(CX_SSR_MAX));
     }
     float pa = clamp(pl.a, 0.0, 1.0) * paBase;
+    if (trust <= 0.0 && pa <= 0.0) { frag = vec4(0.0); return; }
     // the lit stage's own fetch, exactly: R in world space, its roughness on the prefilter's mip ladder
     vec3 R = mat3(uInvView) * reflect(-V, N);
     vec3 env = uProbeMips > 0.0 ? CxProbeFetch(uProbe, P, R, perceptual * (uProbeMips - 1.0)) : vec3(0.0);

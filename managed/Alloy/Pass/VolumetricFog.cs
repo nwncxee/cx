@@ -8,7 +8,7 @@ namespace CX.Alloy;
 internal static class VolumetricFog
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, LightShadows;
+    internal static readonly Knob<bool> Enabled, LightShadows, Async;
     internal static readonly Knob<string> Quality;
     internal static readonly Knob<float> Haze, Sun, Lights, Reach, Sky, Aniso, Height, Floor, Noise, NoiseSize, Wind, Top, Temporal;
 
@@ -61,6 +61,8 @@ internal static class VolumetricFog
                             help: "Share of the last frames' fog kept each frame: smooths the shafts, 0 shows each frame's own samples.");
         LightShadows = G.Toggle("lightshadows", "Lamp shadows in fog", true, Tier.ChatOnly,
                                 help: "Lamps cast their shadows through the fog. Off is cheaper.");
+        Async = G.Toggle("async", "Async compute fog", false, Tier.ChatOnly,
+                         help: "Run the volumetric fog compute passes on the async compute queue beside prepass/G-buffer/sky. Off keeps one coalesced graphics submit.");
         ServerPolicy.AllowKnobs(G.Name + ".");
     }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Alloy.Mdl;
 using CX.Framework;
 
 namespace CX.Services.Anim;
@@ -105,7 +106,76 @@ public sealed class KeyCurveService : IExtenderService
 
         check.Expect(!Position(t, p, 2, 0.5f, out _) && !Position(t, p, 5, 0f, out _) && !Position(t, p, 5, 3f, out _),
                      "a track under three keys, and a time at or past an end key, keep the engine's value");
+
+        check.Expect(VerifyPrecomputed(),
+                     "precomputed Hermite/SQUAD curves match Rust KeyCurveService across all test tracks within 1e-4");
         log.Info(check.Ok ? "KeyCurves.SelfCheck: passed" : "KeyCurves.SelfCheck: FAILED");
+    }
+
+    private static bool VerifyPrecomputed()
+    {
+        bool ok = true;
+        ok &= MatchPos([0f, 1f, 2f, 3f], [0f, 1f, 1f, 0f], 0.01f);
+        ok &= MatchPos([0f, 0.3f, 0.5f, 1.4f, 2f], [0f, 2f, 2.1f, 5f, 5.2f], 0.005f);
+        ok &= MatchPosVec([0f, 0.5f, 1f, 1.5f, 2f],
+                          [new(0f, 0f, 0f), new(1f, -2f, 0.5f), new(2f, -4f, 1f), new(3f, -6f, 1.5f), new(4f, -8f, 2f)], 0.01f);
+        ok &= MatchPos([0f, 1f, 2f, 3f, 4f], [0f, 2f, 0f, -1f, 0f], 0.01f);
+
+        ok &= MatchTurn([0f, 1f, 2f, 3f], [0f, 0.5f, 0.5f, 0f], flipOdd: false);
+        ok &= MatchTurn([0f, 0.4f, 0.6f, 1.5f, 2f], [0f, 0.3f, 1.1f, 1.2f, 2f], flipOdd: false);
+        ok &= MatchTurn([0f, 0.4f, 0.6f, 1.5f, 2f], [0f, 0.3f, 1.1f, 1.2f, 2f], flipOdd: true);
+        ok &= MatchTurn([0f, 0.5f, 1f, 1.5f, 2f], [0f, 0.3f, 0.6f, 0.9f, 1.2f], flipOdd: false);
+
+        var shortTrack = new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = [0f, 1f], Values = new float[6] };
+        ok &= PrecomputedCurve.For(shortTrack) == null;
+        return ok;
+    }
+
+    private static bool MatchPos(float[] times, float[] x, float step)
+    {
+        var pts = new Vector3[x.Length];
+        for (int k = 0; k < x.Length; k++) pts[k] = new Vector3(x[k], 0f, 0f);
+        return MatchPosVec(times, pts, step);
+    }
+
+    private static bool MatchPosVec(float[] times, Vector3[] pts, float step)
+    {
+        float[] vals = MemoryMarshal.Cast<Vector3, float>(pts.AsSpan()).ToArray();
+        var track = new ControllerTrack { Type = Ctl.Position, Columns = 3, Times = times, Values = vals };
+        PrecomputedCurve? c = PrecomputedCurve.For(track);
+        if (c == null) return false;
+        int n = times.Length;
+        if (c.EvalPosition(times, times[0], out _) || c.EvalPosition(times, times[n - 1] + 1f, out _)) return false;
+        for (int k = 1; k < n; k++)
+            if (!Position(times, vals, n, times[k], out Vector3 r) || !c.EvalPosition(times, times[k], out Vector3 g)
+                || Vector3.Distance(r, g) > 1e-4f) return false;
+        for (float t = times[0] + step; t < times[n - 1]; t += step)
+            if (!Position(times, vals, n, t, out Vector3 r) || !c.EvalPosition(times, t, out Vector3 g)
+                || Vector3.Distance(r, g) > 1e-4f) return false;
+        return true;
+    }
+
+    private static bool MatchTurn(float[] times, float[] angles, bool flipOdd)
+    {
+        int n = times.Length;
+        var qk = new Quaternion[n];
+        for (int k = 0; k < n; k++)
+        {
+            Quaternion q = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, angles[k]);
+            qk[k] = flipOdd && (k & 1) == 1 ? Quaternion.Negate(q) : q;
+        }
+        float[] vals = MemoryMarshal.Cast<Quaternion, float>(qk.AsSpan()).ToArray();
+        var track = new ControllerTrack { Type = Ctl.Orientation, Columns = 4, Times = times, Values = vals };
+        PrecomputedCurve? c = PrecomputedCurve.For(track);
+        if (c == null) return false;
+        if (c.EvalQuat(times, times[0], out _) || c.EvalQuat(times, times[n - 1] + 1f, out _)) return false;
+        for (int k = 1; k < n; k++)
+            if (!Turn(times, vals, n, times[k], out Quaternion r) || !c.EvalQuat(times, times[k], out Quaternion g)
+                || MathF.Min((r - g).Length(), (r + g).Length()) > 1e-4f) return false;
+        for (float t = times[0] + 0.01f; t < times[n - 1]; t += 0.01f)
+            if (!Turn(times, vals, n, t, out Quaternion r) || !c.EvalQuat(times, t, out Quaternion g)
+                || MathF.Min((r - g).Length(), (r + g).Length()) > 1e-4f) return false;
+        return true;
     }
 
     private static void Keys(Span<float> t, params ReadOnlySpan<float> at) => at.CopyTo(t);

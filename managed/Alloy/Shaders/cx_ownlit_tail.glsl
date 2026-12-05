@@ -33,27 +33,40 @@
         reflW = min(reflF * msc * CxSpecOcclusion(NoV, occl, rough) * coatT * uProbeGain, vec3(1.0));
         if (uProbeMips > 0.0)
         {
-            vec3 env = CxProbeFetch(uProbe, vWorld, R, sqrt(rough) * (uProbeMips - 1.0));
-            // legacy shiny content reflects the LIGHT ARRIVING HERE through its env map's pattern
-            // (inc_lighting.shd:543-582, EnvironmentColor = (Ambient + Diffuse) * envTexel): a torchlit
-            // breastplate shines however dark the area probe is. The probe, normalised by its own mean,
-            // is the pattern -- its LUMINANCE only: the stock env maps are grey, so the tint is the light's,
-            // and the sky's blue carried into the pattern drew silver armour blue.
-            float pat = 1.0;
-            if (!physical && envLevel > 0.0)
+            float reflLocal = CxReflLocal(rough);
+            if ((physical || envLevel <= 0.0) && reflLocal >= 1.0)
             {
-                vec3 mean = CxProbeFetch(uProbe, vWorld, R, uProbeMips - 1.0);
-                float m = dot(mean, vec3(0.2126, 0.7152, 0.0722));
-                pat = m > 1e-5 ? min(dot(env, vec3(0.2126, 0.7152, 0.0722)) / m, CX_ENV_PAT_MAX) : 1.0;
-                envMix = min(envLevel * CX_ENV_SPEC_SCALE, 1.0);
-            }
-            // a matte lobe resolves no image of the probe: its share is the local light too, with no pattern to carry
-            envMix = max(envMix, CxReflLocal(rough));
-            env = mix(env * reflShade, (ambient + diffuse) * pat * CX_ENV_GREY_LIN, envMix);
+                // matte lobe with no legacy env pattern ignores the probe sample completely
+                envMix = 1.0;
 #ifdef CX_DEFERRED
-            gEnvPat = pat;
+                gEnvPat = 1.0;
 #endif
-            specLight += env * reflW;
+                specLight += (ambient + diffuse) * CX_ENV_GREY_LIN * reflW;
+            }
+            else
+            {
+                vec3 env = CxProbeFetch(uProbe, vWorld, R, sqrt(rough) * (uProbeMips - 1.0));
+                // legacy shiny content reflects the LIGHT ARRIVING HERE through its env map's pattern
+                // (inc_lighting.shd:543-582, EnvironmentColor = (Ambient + Diffuse) * envTexel): a torchlit
+                // breastplate shines however dark the area probe is. The probe, normalised by its own mean,
+                // is the pattern -- its LUMINANCE only: the stock env maps are grey, so the tint is the light's,
+                // and the sky's blue carried into the pattern drew silver armour blue.
+                float pat = 1.0;
+                if (!physical && envLevel > 0.0)
+                {
+                    vec3 mean = CxProbeFetch(uProbe, vWorld, R, uProbeMips - 1.0);
+                    float m = dot(mean, vec3(0.2126, 0.7152, 0.0722));
+                    pat = m > 1e-5 ? min(dot(env, vec3(0.2126, 0.7152, 0.0722)) / m, CX_ENV_PAT_MAX) : 1.0;
+                    envMix = min(envLevel * CX_ENV_SPEC_SCALE, 1.0);
+                }
+                // a matte lobe resolves no image of the probe: its share is the local light too, with no pattern to carry
+                envMix = max(envMix, reflLocal);
+                env = mix(env * reflShade, (ambient + diffuse) * pat * CX_ENV_GREY_LIN, envMix);
+#ifdef CX_DEFERRED
+                gEnvPat = pat;
+#endif
+                specLight += env * reflW;
+            }
         }
         if (wxFilm > 0.0 && cxCoat > 0.0)
         {
@@ -133,7 +146,9 @@
     // R4: where the water film dominates, the record carries the FILM's roughness and the film's weight --
     // the screen march must trace the mirror the film is, not the matte bed the base roughness describes.
     CxVFogPrime(vWorld);
+#ifndef CX_BLENDED_LIT
     CxReflOut(N, mix(rough, cxCoatRough, wxFilm), max(reflW * ((1.0 - envMix) * reflShade), reflFilm) * (kh * (1.0 - CxFogFactor(vWorld, vDepth))));
+#endif
 #ifdef CX_DEFERRED
     // CX-188 (ADR 0029): the record the deferred compute pass lights from, written on the uCapture == 0 path
     // alone (the capture and the mirror returned above). It goes LAST because the transfer weights carry the
@@ -172,7 +187,7 @@
         // the way `diffuse` does but through those two instead of matDiffuse and dirOcc
         g.ambT = thru * matAmbient * occl * (albedo * (kd * coatT * wxTransmit) + couple);
         g.lmLum = gLmLum;
-        g.lmMover = baked ? CxLightmapMover(chart.rec, vChart) : vec4(0.0);
+        g.lmMover = baked && uLmMoverOff == 0 ? CxLightmapMover(chart.rec, vChart) : vec4(0.0);
         g.viewDepth = 1.0 / gl_FragCoord.w;
         // L: the baked term's whole contribution -- its diffuse rode `point` into Wd, its lobe rode
         // `pointSpec` into P. The twin left `lm` undebited, so this is exactly what the debt scales back.
@@ -199,5 +214,5 @@
 #ifdef CX_GLOW_WRITE
     outC.rgb = CxDisplay(outC.rgb);
 #endif
-    frag = CxOitOut(outC);
+    frag = CxOitOutDz(outC, cxOitDz);
 }

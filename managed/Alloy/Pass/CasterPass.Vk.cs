@@ -555,7 +555,7 @@ public sealed unsafe partial class CasterPass
     /// <summary>Where the cut sits in the translated push block: every member of <c>VkGlsl.Push</c> is four bytes,
     /// so taking the offset from that table rather than restating it is what keeps the two from drifting. The cut is
     /// the only member a caster depth stage names; the rest stay at the zero no draw here writes.</summary>
-    private static int CutPushAt => Array.FindIndex(VkGlsl.Push, x => x.Name == "uAlphaCut") * sizeof(float);
+    private static readonly int CutPushAt = Array.FindIndex(VkGlsl.Push, static x => x.Name == "uAlphaCut") * sizeof(float);
 
     /// <summary>One program's set 0: the records, bones and handles the vertex stage reads, the chunk's view table,
     /// the cut kind's loose block and the batch's bound mask, each where the program declares it.</summary>

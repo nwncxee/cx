@@ -75,7 +75,8 @@ public sealed unsafe partial class AlloyRenderer
         if (!VkClusterEnsure(vk, cl, log)) return;
         // the records the build bins, uploaded here rather than at the deferred pass: this dispatch is the first
         // reader of them in the frame, and a bind of a buffer that does not exist yet faults the whole recording
-        if (!VkDefLights(vk, cl, System.Runtime.InteropServices.MemoryMarshal.AsBytes(AlloyLights.Staged), log)
+        if (!VkDefLights(vk, cl, System.Runtime.InteropServices.MemoryMarshal.AsBytes(AlloyLights.Staged),
+                         AlloyLights.UploadGen, log)
             || VkDeferredLights().IsNull) return;
         ReadOnlySpan<byte> spheres = System.Runtime.InteropServices.MemoryMarshal.AsBytes(CasterPass.CubeDynSphere.AsSpan());
         if (c.MoversGen != CasterPass.CubeDynSphereGen)

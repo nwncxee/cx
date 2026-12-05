@@ -111,7 +111,7 @@ internal static partial class AirScene
     /// columns hold haze, which each <see cref="Trunk"/> lays; water outdoors holds night mist, whole by night.</summary>
     internal static void Enter(AirLook look, bool night, bool indoors = false)
     {
-        var s = new AirSceneState { Look = look, Night = night, Indoors = indoors, Fresh = true, Gen = _s.Gen + 1, Held = Air.Enabled.Enforced, HeldOn = Air.Enabled.V, Dial = Air.Dust.V };
+        var s = new AirSceneState { Look = look, Night = night, Indoors = indoors, Fresh = true, Gen = _s.Gen + 1, ColumnGen = _s.ColumnGen + 1, Held = Air.Enabled.Enforced, HeldOn = Air.Enabled.V, Dial = Air.Dust.V };
         _s = s;
         if (!GroundMist.Corner(out s.Ox, out s.Oy, out s.Feet)) return;
         s.Laid = true;
@@ -132,10 +132,12 @@ internal static partial class AirScene
             }
         }
         s.DustAtRest = true;
+        s.DustKeep = 1f; s.DustHold = s.Hold;
         s.Wets = (look.Layers(true) & AirLayer.NightMist) != 0;
         s.Dusk = (night || look.Place == AirPlace.Swamp) && s.Wets ? 1f : 0f;
         if (s.Wets) LayMist(s);
         else s.MistAtRest = true;
+        s.MistKeep = 1f; s.MistHold = s.Hold;
         SeedPollen(s, s.Feet);
         SeedAmbient(s, s.Feet);
     }
@@ -246,7 +248,7 @@ internal static partial class AirScene
             Enter(AirPlaces.Resolve(Loaded(interior)), night, interior);
             foreach (Vector2 t in AirArea.Trunks) Trunk(t);
             ExtendHaze(_s, true);
-            if (_s.Columns == AirLayer.Haze) _s.Gen++;
+            if (_s.Columns == AirLayer.Haze) { _s.Gen++; _s.ColumnGen++; }
             s = _s;
         }
         if (night != s.Night) Night(night);
@@ -298,6 +300,7 @@ internal static partial class AirScene
         AddTrunk(s.Leaves, at);
         Haze(s, at, true);
         s.Gen++;
+        s.ColumnGen++;
     }
 
     /// <summary>Lay the haze a trunk at <paramref name="at"/> holds at rest over its columns, and into what they hold
@@ -333,7 +336,9 @@ internal static partial class AirScene
     {
         AirSceneState s = _s;
         if (!s.Laid) return;
-        if (s.Lays != GroundMist.Lays) Recentre(s);
+        int genAtStart = s.Gen, colGenAtStart = s.ColumnGen;
+        bool moved = false;
+        if (s.Lays != GroundMist.Lays) { Recentre(s); moved = true; }
         if (GroundMist.Corner(out _, out _, out Vector2 liveFeet)) s.Feet = liveFeet;
         Dial(s);
         if (!On(s))
@@ -348,7 +353,7 @@ internal static partial class AirScene
         }
         float speed = wind.Length();
         bool still = Air.Still;
-        if (!s.Stepped && !s.Fresh) Settle(s, speed);
+        if (!s.Stepped && !s.Fresh) { Settle(s, speed); moved = true; }
         else if (s.Stepped && !still && MathF.Abs(speed - s.Speed) > Calm) Launch(s, speed - s.Speed, speed > 0f ? wind / speed : s.Dir);
         else if (s.Front.Live && speed > 0f) s.Front = s.Front with { Dir = wind / speed };
         s.Stepped = true;
@@ -365,70 +370,93 @@ internal static partial class AirScene
         StepDrift(s, dt, wind);
         StepRibbons(s, dt, wind);
         Dusk(s, dt);
-        if (still) return;
-        s.Gen++;
+        if (still) { if (moved && s.Gen == genAtStart) s.Gen++; if (moved && s.ColumnGen == colGenAtStart) s.ColumnGen++; return; }
         s.Clock += dt;
         s.Travel = Turn(s.Travel + s.Drift * dt, TravelWrap);
         s.Evolve = Turn(s.Evolve + dt / EvolveSeconds, 1f);
-        Sweep(s, dt);
-        if (s.Fx0 > s.Fx1) return;
-        float fall = MathF.Exp(-dt / LiftTau), back = Refill * s.Hold * dt, off = Scour * speed * dt / s.Hold, close = MathF.Exp(-dt / PartTau);
-        if (s.HasLift)
+        moved |= Sweep(s, dt);
+        if (s.Fx0 <= s.Fx1)
         {
-            bool anyLift = false;
-            for (int y = s.Fy0; y <= s.Fy1; y++)
+            float fall = MathF.Exp(-dt / LiftTau), back = Refill * s.Hold * dt, off = Scour * speed * dt / s.Hold, close = MathF.Exp(-dt / PartTau);
+            if (s.HasLift)
             {
-                int row = y * GroundMist.Side;
-                for (int x = s.Fx0; x <= s.Fx1; x++)
+                bool anyLift = false;
+                for (int y = s.Fy0; y <= s.Fy1; y++)
                 {
-                    float v = s.Lift[row + x] * fall;
-                    if (v < 1e-7f) v = 0f;
-                    else anyLift = true;
-                    s.Lift[row + x] = v;
+                    int row = y * GroundMist.Side;
+                    for (int x = s.Fx0; x <= s.Fx1; x++)
+                    {
+                        float was = s.Lift[row + x];
+                        if (was == 0f) continue;
+                        float v = was * fall;
+                        if (v < 1e-7f) v = 0f;
+                        else anyLift = true;
+                        if (v != was) moved = true;
+                        s.Lift[row + x] = v;
+                    }
                 }
+                s.HasLift = anyLift;
             }
-            s.HasLift = anyLift;
-        }
-        if (s.HasGap)
-        {
-            bool anyGap = false;
-            for (int y = s.Fy0; y <= s.Fy1; y++)
+            if (s.HasGap)
             {
-                int row = y * GroundMist.Side;
-                for (int x = s.Fx0; x <= s.Fx1; x++)
+                bool anyGap = false;
+                for (int y = s.Fy0; y <= s.Fy1; y++)
                 {
-                    float v = s.Gap[row + x] * close;
-                    if (v < 1e-7f) v = 0f;
-                    else anyGap = true;
-                    s.Gap[row + x] = v;
+                    int row = y * GroundMist.Side;
+                    for (int x = s.Fx0; x <= s.Fx1; x++)
+                    {
+                        float was = s.Gap[row + x];
+                        if (was == 0f) continue;
+                        float v = was * close;
+                        if (v < 1e-7f) v = 0f;
+                        else anyGap = true;
+                        if (v != was) moved = true;
+                        s.Gap[row + x] = v;
+                    }
                 }
+                s.HasGap = anyGap;
             }
-            s.HasGap = anyGap;
+            float rate = back + off;
+            float keep = rate > 0f ? back / rate : 1f;
+            if (MathF.Abs(keep - s.DustKeep) > 5e-3f || s.Hold != s.DustHold)
+            {
+                s.DustKeep = keep;
+                s.DustHold = s.Hold;
+                s.DustAtRest = false;
+            }
+            if (MathF.Abs(keep - s.MistKeep) > 5e-3f || s.Hold != s.MistHold)
+            {
+                s.MistKeep = keep;
+                s.MistHold = s.Hold;
+                s.MistAtRest = false;
+            }
+            if (s.Columns != AirLayer.None && s.Dx0 <= s.Dx1 && !s.DustAtRest)
+            {
+                s.DustAtRest = RelaxLayer(s.Dust, s.Rest, s.Dx0, s.Dx1, s.Dy0, s.Dy1, rate, keep, out bool dustMoved);
+                moved |= dustMoved;
+            }
+            if (s.Wets && s.Mx0 <= s.Mx1 && !s.MistAtRest)
+            {
+                s.MistAtRest = RelaxLayer(s.Mist, s.MistRest, s.Mx0, s.Mx1, s.My0, s.My1, rate, keep, out bool mistMoved);
+                moved |= mistMoved;
+            }
+            if (s.Wets && s.Dusk > 0f && s.Drift != Vector2.Zero && s.Mx0 <= s.Mx1)
+            {
+                Carry(s, dt);
+                moved = true;
+            }
         }
-        if (s.Columns != AirLayer.None && s.Dx0 <= s.Dx1 && (off > 0f || !s.DustAtRest))
-            s.DustAtRest = RelaxLayer(s.Dust, s.Rest, s.Dx0, s.Dx1, s.Dy0, s.Dy1, back, off);
-        if (s.Wets && s.Mx0 <= s.Mx1 && (off > 0f || !s.MistAtRest))
-            s.MistAtRest = RelaxLayer(s.Mist, s.MistRest, s.Mx0, s.Mx1, s.My0, s.My1, back, off);
-        Carry(s, dt);
+        if (s.Gen == genAtStart) s.Gen++;
+        if (moved && s.ColumnGen == colGenAtStart) s.ColumnGen++;
     }
 
-    /// <summary>Advance <paramref name="cur"/> toward <paramref name="rest"/> inside [<paramref name="x0"/>..<paramref name="x1"/>,
-    /// <paramref name="y0"/>..<paramref name="y1"/>]; returns true when every column matches <paramref name="rest"/> with no scour.</summary>
-    private static bool RelaxLayer(float[] cur, float[] rest, int x0, int x1, int y0, int y1, float back, float off)
+    /// <summary>Advance <paramref name="cur"/> toward equilibrium <paramref name="rest"/> * <paramref name="keep"/> inside
+    /// [<paramref name="x0"/>..<paramref name="x1"/>, <paramref name="y0"/>..<paramref name="y1"/>]; returns true when every
+    /// column has converged within tolerance. Sets <paramref name="changed"/> when any column value changed.</summary>
+    private static bool RelaxLayer(float[] cur, float[] rest, int x0, int x1, int y0, int y1, float rate, float keep, out bool changed)
     {
-        if (off > 0f)
-        {
-            for (int y = y0; y <= y1; y++)
-            {
-                int row = y * GroundMist.Side;
-                for (int x = x0; x <= x1; x++)
-                {
-                    int c = row + x;
-                    cur[c] += back * (rest[c] - cur[c]) - off * cur[c];
-                }
-            }
-            return false;
-        }
+        changed = false;
+        if (rate <= 0f) return false;
         bool settled = true;
         for (int y = y0; y <= y1; y++)
         {
@@ -436,12 +464,17 @@ internal static partial class AirScene
             for (int x = x0; x <= x1; x++)
             {
                 int c = row + x;
-                float d = cur[c], r = rest[c];
-                if (d == r) continue;
-                float n = d + back * (r - d);
-                if (MathF.Abs(r - n) <= 1e-7f) n = r;
+                float d = cur[c], target = rest[c] * keep;
+                float diff = target - d;
+                if (MathF.Abs(diff) < 1e-4f)
+                {
+                    if (d != target) { cur[c] = target; changed = true; }
+                    continue;
+                }
+                float n = d + rate * diff;
+                if (MathF.Abs(target - n) < 1e-4f) n = target;
                 else settled = false;
-                cur[c] = n;
+                if (n != d) { cur[c] = n; changed = true; }
             }
         }
         return settled;
@@ -454,6 +487,7 @@ internal static partial class AirScene
         if (dial == s.Dial) return;
         s.Dial = dial;
         s.Gen++;
+        s.ColumnGen++;
     }
 
     /// <summary>Lay each column's dust and mist as a steady <paramref name="speed"/> leaves it, where scour and refill balance.</summary>
@@ -468,7 +502,8 @@ internal static partial class AirScene
                 for (int x = s.Dx0; x <= s.Dx1; x++)
                     s.Dust[row + x] = s.Rest[row + x] * keep;
             }
-            s.DustAtRest = speed == 0f;
+            s.DustAtRest = true;
+            s.DustKeep = keep; s.DustHold = s.Hold;
         }
         if (s.Wets && s.Fx0 <= s.Fx1)
         {
@@ -479,7 +514,8 @@ internal static partial class AirScene
                 for (int x = s.Fx0; x <= s.Fx1; x++)
                     s.Mist[row + x] = s.MistRest[row + x] * keep;
             }
-            s.MistAtRest = speed == 0f;
+            s.MistAtRest = true;
+            s.MistKeep = keep; s.MistHold = s.Hold;
         }
     }
 
@@ -507,6 +543,7 @@ internal static partial class AirScene
                 }
         }
         s.Gen++;
+        s.ColumnGen++;
         Stir(s, was, now);
         DeflectRibbonsWalker(s, now);
         AddWake(s, was, now, radius: 0.90f, life: 1.85f, tintSrgb: default, crestBoost: 0.35f, isProjectile: false);
@@ -520,15 +557,16 @@ internal static partial class AirScene
     }
 
     /// <summary>Run the live front on by <paramref name="dt"/>, tearing the dust and mist of each column it crosses and
-    /// lifting the dust.</summary>
-    private static void Sweep(AirSceneState s, float dt)
+    /// lifting the dust. Returns true if any column was modified.</summary>
+    private static bool Sweep(AirSceneState s, float dt)
     {
         AirFront f = s.Front;
-        if (!f.Live) return;
+        if (!f.Live) return false;
         float from = s.Line, to = from + FrontSpeed * dt;
         s.Line = to;
         if (to > FrontReach) s.Front = f with { Live = false };
-        if (s.Fx0 > s.Fx1) return;
+        if (s.Fx0 > s.Fx1) return false;
+        bool tore = false;
         float tear = TearPerSpeed * f.Strength;
         tear /= s.Hold;
         Vector2 across = new(-f.Dir.Y, f.Dir.X);
@@ -550,14 +588,17 @@ internal static partial class AirScene
                     s.Lift[c] += LiftPerTear * torn;
                     s.DustAtRest = false;
                     s.HasLift = true;
+                    tore = true;
                 }
                 if (mist)
                 {
                     s.Mist[c] *= 1f - torn;
                     s.MistAtRest = false;
+                    tore = true;
                 }
             }
         }
+        return tore;
     }
 
     /// <summary>How unevenly a front tears at <paramref name="across"/> metres along its line, from -1 to 1.</summary>
@@ -620,6 +661,8 @@ internal static partial class AirScene
     /// dust stage reads its patches from.</summary>
     internal static Vector2 Travel => _s.Travel;
     internal static float Evolve => _s.Evolve;
+    /// <summary>Continuous stir clock passed to <c>cx_airdust_cs</c> via <c>uAirWind.w</c>.</summary>
+    internal static float Clock => _s.Clock;
 
     /// <summary>The drift the air's travel wraps at, metres: a whole number of both the dust stage's noise tiles
     /// (cx_airdust_cs CX_AIR_BROAD and CX_AIR_FINE), so the wrap never shows.</summary>
@@ -640,8 +683,11 @@ internal static partial class AirScene
 
     private static bool On(AirSceneState s) => s.Held ? s.HeldOn : Air.Enabled.Own;
 
-    /// <summary>Runs on each time the dust's columns change, across areas, so an upload knows to send.</summary>
+    /// <summary>Runs on each time the air steps, across areas, so legacy callers know a frame ran.</summary>
     internal static int Gen => _s.Gen;
+
+    /// <summary>Runs on only when column depths, haze, dial, night mist, or area changes, letting Vulkan skip full-field re-packs when only wind stir advances.</summary>
+    internal static int ColumnGen => _s.ColumnGen;
 
     /// <summary>The dust or haze shown on the column holding world (<paramref name="x"/>, <paramref name="y"/>), metres
     /// of full density, and the height it reaches over its floor; both 0 off the air's floor.</summary>
@@ -687,7 +733,8 @@ internal static partial class AirScene
         else
         {
             bool haze = s.Columns == AirLayer.Haze;
-            dust = (haze ? 1f : s.Dial) * s.Dust[ac] * (1f - s.Gap[ac]) * (1f + StirShare * Stir(wx, wy, s.Clock));
+            // Continuous Stir(wx, wy, Clock) is applied in cx_airdust_cs via uAirWind.w so idle/converged columns stay constant.
+            dust = (haze ? 1f : s.Dial) * s.Dust[ac] * (1f - s.Gap[ac]);
             top = (haze ? HazeHeight : restHeight) + s.Lift[ac];
         }
         mist = (s.Wets && s.Dusk > 0f ? s.Dusk * s.Mist[ac] * (1f - s.Gap[ac]) : 0f)
@@ -737,7 +784,7 @@ internal static partial class AirScene
     internal static Vector2 Motion(float x, float y) => _s.Drift;
 
     /// <summary>Drop the area's air.</summary>
-    internal static void Reset() => _s = new AirSceneState { Gen = _s.Gen + 1 };
+    internal static void Reset() => _s = new AirSceneState { Gen = _s.Gen + 1, ColumnGen = _s.ColumnGen + 1 };
 }
 
 /// <summary>Everything the air holds for one area: its look, its columns over the mist grid and the front crossing it.</summary>
@@ -801,8 +848,9 @@ internal sealed class AirSceneState
     public int Dx0 = GroundMist.Side, Dx1 = -1, Dy0 = GroundMist.Side, Dy1 = -1;
     public int Mx0 = GroundMist.Side, Mx1 = -1, My0 = GroundMist.Side, My1 = -1;
 
-    /// <summary>Dirty/settled flags so <see cref="AirScene.Step"/> skips zeroed or converged buffers.</summary>
+    /// <summary>Dirty/settled flags and last relaxed equilibrium ratios so wind-converged frames skip relaxation.</summary>
     public bool HasLift, HasGap, DustAtRest, MistAtRest;
+    public float DustKeep = 1f, MistKeep = 1f, DustHold = 1f, MistHold = 1f;
 
     /// <summary>The Dust dial the columns show at, as the last step read it.</summary>
     public float Dial = 1f;
@@ -823,9 +871,10 @@ internal sealed class AirSceneState
     public bool Held, HeldOn;
 
     /// <summary>The layer the columns hold, dust or a forest's haze, none in a place with neither; and the upload
-    /// generation its columns are at.</summary>
+    /// generations its steps and columns are at.</summary>
     public AirLayer Columns;
     public int Gen;
+    public int ColumnGen;
 
     /// <summary>How the air drifts over the floor, metres a second.</summary>
     public Vector2 Drift;

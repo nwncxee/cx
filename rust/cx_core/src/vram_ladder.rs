@@ -21,7 +21,7 @@ pub const RUNG_SHADOWS: u8 = 4;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SMALLEST_LOWERED: i32 = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const PAGE_MIB: i64 = 96;
+pub const PAGE_MIB: i64 = 48;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_PAGES: i32 = 32;
 
@@ -366,8 +366,8 @@ mod tests {
         assert_eq!(p2.log_textures, 0);
         assert!(s.half);
 
-        // 7500 of 8000 with 960 pool -> 660 MiB room -> 6 pages
-        let a1 = s.area_changed(7500, 8000, 960);
+        // 7350 of 8000 with 480 pool -> 330 MiB room -> 6 pages
+        let a1 = s.area_changed(7350, 8000, 480);
         assert_eq!(a1.log_pool, 1);
         assert_eq!(a1.pages, 6);
         assert_eq!(s.given, RUNG_POOL);
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(p3.draw_dyn, 256);
         assert!(s.lowered);
 
-        let a2 = s.area_changed(5600, 8000, 960);
+        let a2 = s.area_changed(5600, 8000, 480);
         assert_eq!(a2.took_back, 1);
         assert_eq!(a2.restore_shadows, 1);
         assert_eq!(s.given, RUNG_NONE);
@@ -392,7 +392,7 @@ mod tests {
         let mut s = VramLadderState::new(256, 256);
         s.period(7360, 8000);
         s.period(7360, 8000);
-        s.area_changed(7360, 8000, 960);
+        s.area_changed(7360, 8000, 480);
         let p = s.period(7360, 8000);
         assert_eq!(p.rung, RUNG_NONE);
         assert!(!s.lowered);
