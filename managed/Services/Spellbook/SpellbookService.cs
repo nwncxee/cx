@@ -82,7 +82,7 @@ public sealed class SpellbookService : IExtenderService
         {
             _s.LastMouseX = mx;
             _s.LastMouseY = my;
-            OpenRadialAt(mx, my);
+            OpenRadialAt(mx, my, btn);
             return true;
         }
         if (SpellbookKnobs.QuickcastEnabled.V && _s.QcKeyCode == code && KeyNames.ModsMatch(mods, _s.QcKeyMods))
@@ -133,21 +133,28 @@ public sealed class SpellbookService : IExtenderService
     private static void WireCallbacks()
     {
         _s.Book.LookupSpell = SpellbookNative.GetSpellInfo;
-        _s.Book.OnClose = () => { _s.Book.Open = false; CloseCtxMenu(); SyncKeyboard(); };
+        _s.Book.OnSound = SpellbookNative.PlaySound;
+        _s.Book.OnClose = () => { _s.Book.Open = false; SpellbookNative.PlaySound("gui_close"); CloseCtxMenu(); SyncKeyboard(); };
         _s.Book.OnToggleQuickcast = ToggleQuickcast;
         _s.Book.OnToggleRadial = () => OpenRadialAt(TextRig.ViewportW / 2, TextRig.ViewportH / 2);
         _s.Book.OnMemorize = (mc, sid, slot, dom, meta) => SpellbookNative.SendMemorize(mc, sid, slot, dom, meta);
         _s.Book.OnUnmemorize = (mc, lv, slot) => SpellbookNative.SendUnmemorize(mc, lv, slot);
         _s.Book.OnCast = (sid, ci, dom, meta, sp, forceSelf) =>
+        {
+            SpellbookNative.PlaySound("gui_radial_slect");
             SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, sp, forceSelf: forceSelf);
-        _s.Book.OnExamine = SpellbookNative.ExamineSpell;
+        };
+        _s.Book.OnExamine = sid => { SpellbookNative.PlaySound("gui_button"); SpellbookNative.ExamineSpell(sid); };
         _s.Book.OnContextMenu = OpenSpellbookContextMenu;
         _s.Book.OnDropQuickbar = (x, y, packed) =>
         {
             int slot = QuickbarService.SlotAt((int)x, (int)y);
             if (slot < 0) return false;
             if (QuickbarNative.AssignSpell(slot, packed))
+            {
+                SpellbookNative.PlaySound("gui_quick_add");
                 Notice.Show(_s.Log, $"Spellbook: assigned to quickbar slot {slot + 1}");
+            }
             return true;
         };
         _s.Book.OnSaveMemLoadout = SaveMemLoadout;
@@ -155,6 +162,7 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.OnDeleteMemLoadout = (cv, name) =>
         {
             SpellbookStore.DeleteMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name);
+            SpellbookNative.PlaySound("gui_spell_erase");
             Notice.Show(_s.Log, $"Spellbook: deleted loadout '{name}'");
         };
         _s.Book.OnSaveQbLoadout = SaveQbLoadout;
@@ -162,21 +170,30 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.OnDeleteQbLoadout = name =>
         {
             SpellbookStore.DeleteQbLoadout(_s.Snap.CharacterKey, name);
+            SpellbookNative.PlaySound("gui_quick_erase");
             Notice.Show(_s.Log, $"Quickbar: deleted loadout '{name}'");
         };
         _s.Book.OnMoved = (x, y) => { SpellbookKnobs.X.V = x; SpellbookKnobs.Y.V = y; SpellbookKnobs.Placed.V = true; };
 
-        _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; CloseCtxMenu(); SyncKeyboard(); };
+        _s.Qc.OnSound = SpellbookNative.PlaySound;
+        _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; SpellbookNative.PlaySound("gui_close"); CloseCtxMenu(); SyncKeyboard(); };
         _s.Qc.OnCast = (entry, forceSelf) =>
+        {
+            SpellbookNative.PlaySound("gui_radial_slect");
             SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: forceSelf);
+        };
         _s.Qc.OnSpellContextMenu = OpenQuickcastSpellMenu;
         _s.Qc.OnWindowContextMenu = OpenQuickcastWindowMenu;
         _s.Qc.OnMoved = (x, y) => { SpellbookKnobs.QcX.V = x; SpellbookKnobs.QcY.V = y; SpellbookKnobs.QcPlaced.V = true; };
         _s.Qc.OnResized = (w, h) => { SpellbookKnobs.QcW.V = w; SpellbookKnobs.QcH.V = h; };
 
         _s.Radial.LookupSpell = SpellbookNative.GetSpellInfo;
+        _s.Radial.OnSound = SpellbookNative.PlaySound;
         _s.Radial.OnCast = (sid, ci, dom, meta, forceSelf) =>
+        {
+            SpellbookNative.PlaySound("gui_radial_slect");
             SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, spontaneous: false, forceSelf: forceSelf);
+        };
         _s.Radial.OnWedgeMenu = OpenRadialWedgeMenu;
         _s.Radial.OnFeedback = msg => Notice.Show(_s.Log, msg);
     }
@@ -278,17 +295,28 @@ public sealed class SpellbookService : IExtenderService
     private static void OpenRadialWedgeMenu(float x, float y, byte page, byte wedge, bool assigned, uint assignedSpellId)
     {
         EnsureCharLoaded();
-        var items = new List<CascadeItem>
+        string[] pageNames = _s.Radial.GetPageNames(_s.Snap.CharacterKey);
+        string curName = pageNames[page % SpellbookStore.MaxRadialPages];
+        var items = new List<CascadeItem>();
+        if (wedge == byte.MaxValue)
         {
-            new("Assign Spell", hasChildren: true, tag: "assign_root"),
-        };
-        if (assigned)
-        {
-            items.Add(new CascadeItem("Examine Spell", tag: "examine"));
-            items.Add(new CascadeItem("Clear Slot", tag: "clear"));
+            items.Add(new CascadeItem($"Rename '{curName}'...", tag: "renamepage"));
+            items.Add(new CascadeItem("Auto-Fill Ready Spells", tag: "autofill"));
+            items.Add(new CascadeItem("Clear Page", tag: "clearpage"));
+            items.Add(new CascadeItem("Switch Page", hasChildren: true, tag: "page_root") { RuleAbove = true });
+            items.Add(new CascadeItem("Profile", hasChildren: true, tag: "prof_root"));
         }
-        items.Add(new CascadeItem("Page", hasChildren: true, tag: "page_root") { RuleAbove = true });
-        items.Add(new CascadeItem("Profile", hasChildren: true, tag: "prof_root"));
+        else
+        {
+            items.Add(new CascadeItem("Assign Spell", hasChildren: true, tag: "assign_root"));
+            if (assigned)
+            {
+                items.Add(new CascadeItem("Examine Spell", tag: "examine"));
+                items.Add(new CascadeItem("Clear Slot", tag: "clear"));
+            }
+            items.Add(new CascadeItem("Page", hasChildren: true, tag: "page_root") { RuleAbove = true });
+            items.Add(new CascadeItem("Profile", hasChildren: true, tag: "prof_root"));
+        }
 
         OpenCtxMenu(x, y, items.ToArray(),
             onPick: tag =>
@@ -296,24 +324,31 @@ public sealed class SpellbookService : IExtenderService
                 if (tag is RadialAssignTag at)
                 {
                     _s.Radial.AssignWedge(_s.Snap.CharacterKey, at.Page, at.Wedge, at.SpellId, at.ClassIdx, at.DomainLevel, at.Meta);
+                    SpellbookNative.PlaySound("gui_quick_add");
                 }
                 else if (tag is RadialPageSwitchTag ps)
                 {
                     _s.Radial.ActivePage = ps.Page;
+                    SpellbookNative.PlaySound("gui_scroll");
                 }
                 else if (tag is RadialProfileTag pt)
                 {
                     if (pt.CreateNew) _s.Radial.CreateNewProfile(_s.Snap.CharacterKey);
                     else _s.Radial.SwitchProfile(_s.Snap.CharacterKey, pt.Profile);
+                    SpellbookNative.PlaySound("gui_button");
                 }
                 else if (tag is string s)
                 {
                     switch (s)
                     {
-                        case "examine": SpellbookNative.ExamineSpell(assignedSpellId); break;
-                        case "clear": _s.Radial.ClearWedge(_s.Snap.CharacterKey, page, wedge); break;
-                        case "autofill": _s.Radial.AutoFillPage(_s.Snap.CharacterKey, page, _s.Snap); break;
-                        case "clearpage": _s.Radial.ClearPage(_s.Snap.CharacterKey, page); break;
+                        case "examine": SpellbookNative.PlaySound("gui_button"); SpellbookNative.ExamineSpell(assignedSpellId); break;
+                        case "clear": _s.Radial.ClearWedge(_s.Snap.CharacterKey, page, wedge); SpellbookNative.PlaySound("gui_quick_erase"); break;
+                        case "renamepage":
+                            _s.Radial.StartRename(_s.Snap.CharacterKey, page);
+                            SpellbookNative.StartTextInput();
+                            break;
+                        case "autofill": _s.Radial.AutoFillPage(_s.Snap.CharacterKey, page, _s.Snap); SpellbookNative.PlaySound("gui_learnspell"); break;
+                        case "clearpage": _s.Radial.ClearPage(_s.Snap.CharacterKey, page); SpellbookNative.PlaySound("gui_quick_erase"); break;
                     }
                 }
             },
@@ -327,6 +362,7 @@ public sealed class SpellbookService : IExtenderService
                         string[] names = _s.Radial.GetPageNames(_s.Snap.CharacterKey);
                         var pItems = new List<CascadeItem>
                         {
+                            new($"Rename '{names[page]}'...", tag: "renamepage"),
                             new("Auto-Fill Ready Spells", tag: "autofill"),
                             new("Clear Page", tag: "clearpage"),
                         };
@@ -418,9 +454,8 @@ public sealed class SpellbookService : IExtenderService
         EnsureCharLoaded();
         string[] names = _s.Radial.GetPageNames(_s.Snap.CharacterKey);
         var arr = new CascadeItem[SpellbookStore.MaxRadialPages];
-        arr[0] = new CascadeItem("Top Level (1-Click)", tag: new RadialAddTag(spellId, classIdx, domainLevel, meta, 0));
-        for (byte p = 1; p < SpellbookStore.MaxRadialPages; p++)
-            arr[p] = new CascadeItem(names[p], tag: new RadialAddTag(spellId, classIdx, domainLevel, meta, p));
+        for (byte p = 0; p < SpellbookStore.MaxRadialPages; p++)
+            arr[p] = new CascadeItem($"{p + 1}. {names[p]}", tag: new RadialAddTag(spellId, classIdx, domainLevel, meta, p));
         return arr;
     }
 
@@ -629,9 +664,20 @@ public sealed class SpellbookService : IExtenderService
             return _s.Qc.Open ? "Quickcast opened." : "Quickcast closed.";
         }, "/qc");
 
-        CommandRegistry.Global.Register("/spellradial", "Open the configurable Spell Radial menu", _ =>
+        CommandRegistry.Global.Register("/spellradial", "Open the Spell Radial, or /spellradial rename <1-8> <name>", args =>
         {
             if (!SpellbookKnobs.Enabled.V) return "Enable spellbook.enabled first (/spellbook enabled on)";
+            string trimmed = args.Trim();
+            if (trimmed.StartsWith("rename ", StringComparison.OrdinalIgnoreCase))
+            {
+                string[] parts = trimmed.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 3 || !int.TryParse(parts[1], out int pnum) || pnum < 1 || pnum > SpellbookStore.MaxRadialPages)
+                    return "Usage: /spellradial rename <1-8> <name>";
+                SpellbookNative.FillSnapshot(_s.Snap);
+                EnsureCharLoaded();
+                _s.Radial.RenamePage(_s.Snap.CharacterKey, (byte)(pnum - 1), parts[2]);
+                return "";
+            }
             OpenRadialAt(TextRig.ViewportW / 2, TextRig.ViewportH / 2);
             return "";
         }, "/srad");
@@ -692,10 +738,13 @@ public sealed class SpellbookService : IExtenderService
             _s.LayoutDirty = true;
             SpellbookNative.FillSnapshot(_s.Snap);
             EnsureCharLoaded();
+            _s.Book.NotifyOpened();
+            SpellbookNative.PlaySound("gui_open");
             if (_s.BookWin != null) UiHost.BringToFront(_s.BookWin);
         }
         else
         {
+            SpellbookNative.PlaySound("gui_close");
             CloseCtxMenu();
         }
         SyncKeyboard();
@@ -711,17 +760,24 @@ public sealed class SpellbookService : IExtenderService
             _s.LayoutDirty = true;
             SpellbookNative.FillSnapshot(_s.Snap);
             EnsureCharLoaded();
+            _s.Qc.NotifyOpened();
+            SpellbookNative.PlaySound("gui_open");
+        }
+        else
+        {
+            SpellbookNative.PlaySound("gui_close");
         }
         SyncKeyboard();
     }
 
-    internal static void OpenRadialAt(int x, int y)
+    internal static void OpenRadialAt(int x, int y, int openedByButton = 0)
     {
         if (!_s.Ready || !GameGate.InGame || !SpellbookKnobs.RadialEnabled.V) return;
         CloseCtxMenu();
         if (_s.Radial.Open)
         {
             _s.Radial.Close();
+            SpellbookNative.PlaySound("gui_close");
             if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false;
             SyncKeyboard();
             return;
@@ -731,7 +787,8 @@ public sealed class SpellbookService : IExtenderService
         EnsureCharLoaded();
         int vw = Math.Max(640, TextRig.ViewportW), vh = Math.Max(480, TextRig.ViewportH);
         int cx = x > 0 ? x : vw / 2, cy = y > 0 ? y : vh / 2;
-        _s.Radial.OpenAt(cx, cy, vw, vh, _s.Snap.CharacterKey);
+        _s.Radial.OpenAt(cx, cy, vw, vh, _s.Snap.CharacterKey, openedByButton);
+        SpellbookNative.PlaySound("gui_open");
         if (_s.RadialWin != null)
         {
             _s.RadialWin.SuppressChords = true;
@@ -800,6 +857,7 @@ public sealed class SpellbookService : IExtenderService
             SaveQbLoadout(qbName);
         }
         SpellbookStore.SaveMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf[..n], qbName);
+        SpellbookNative.PlaySound("gui_learnspell");
         Notice.Show(_s.Log, $"Spellbook: saved '{name}' ({n} spells{(linkQb ? " + linked Quickbar" : "")})");
     }
 
@@ -807,7 +865,7 @@ public sealed class SpellbookService : IExtenderService
     {
         Span<CxLoadoutEntry> buf = stackalloc CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
         int n = SpellbookStore.LoadMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf, out string? linkedQb);
-        if (n == 0) { Notice.Show(_s.Log, $"Spellbook: loadout '{name}' is empty or not found"); return; }
+        if (n == 0) { SpellbookNative.PlaySound("gui_empty"); Notice.Show(_s.Log, $"Spellbook: loadout '{name}' is empty or not found"); return; }
         int ops = SpellbookNative.ApplyMemLoadout(cv, _s.Snap, buf[..n]);
         string msg = $"Spellbook: applied '{name}' ({ops} slot changes)";
         if (!string.IsNullOrEmpty(linkedQb))
@@ -815,6 +873,7 @@ public sealed class SpellbookService : IExtenderService
             int qbOps = ApplyQbLoadoutCore(linkedQb);
             msg += $", Quickbar '{linkedQb}' ({qbOps} slots)";
         }
+        SpellbookNative.PlaySound("gui_spell_mem");
         Notice.Show(_s.Log, msg);
     }
 
@@ -823,12 +882,14 @@ public sealed class SpellbookService : IExtenderService
         Span<CxQbSlotEntry> buf = stackalloc CxQbSlotEntry[QuickbarNative.Buttons];
         int n = QuickbarNative.ReadSnapshot(buf);
         SpellbookStore.SaveQbLoadout(_s.Snap.CharacterKey, name, buf[..n]);
+        SpellbookNative.PlaySound("gui_quick_add");
         Notice.Show(_s.Log, $"Quickbar: saved '{name}' ({n} slots)");
     }
 
     private static void ApplyQbLoadout(string name)
     {
         int changed = ApplyQbLoadoutCore(name);
+        SpellbookNative.PlaySound("gui_quick_add");
         Notice.Show(_s.Log, $"Quickbar: applied '{name}' ({changed} slots updated)");
     }
 
@@ -846,6 +907,7 @@ public sealed class SpellbookService : IExtenderService
     private static bool HandleRadialInput(bool handled)
     {
         if (!_s.Radial.Open && _s.RadialWin != null) _s.RadialWin.SuppressChords = false;
+        if (_s.Radial.Open && _s.Radial.Renaming) SpellbookNative.StartTextInput();
         SyncKeyboard();
         return handled;
     }

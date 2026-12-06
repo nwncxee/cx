@@ -173,11 +173,11 @@ public sealed unsafe class KnobPanelService : IExtenderService
     private static bool OnMouseButton(KnobPanel panel, Window window, bool down, int button, int x, int y)
     {
         if (!panel.Open || !Visible) return false;
+        int mods = EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
+        if (down && panel.WaitingAny && panel.KeyButton(-button, mods))
+            return true;
         if (button != 1)
-        {
-            int mods = EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
-            return (down && panel.KeyButton(-button, mods)) || panel.Contains(x, y);
-        }
+            return panel.Contains(x, y);
         if (!down) return panel.MouseUp();
         Refit();
         bool wasEditing = panel.Editing;
@@ -225,6 +225,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (!_panel.Open) return;
         if (left) { Close(); return; }
         if (!Visible) return;
+        if (_panel.WaitingAny && EngineFn.SdlGetModState != null) _panel.PollHeldModifier(EngineFn.SdlGetModState());
         Refit();
         if (_epoch != TextRig.AtlasEpoch)
         {

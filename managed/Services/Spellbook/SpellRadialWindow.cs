@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Text;
 using CX.Engine;
 using CX.Framework;
 using CX.Ui;
@@ -24,13 +26,34 @@ internal sealed class SpellRadialWindow
     private const float HubRadiusDesign = 44f;
     private const float InfiniteOuterR = 100000f;
 
+    private const float BloomStaggerSec = 0.008f;
+    private const float BloomDurationSec = 0.125f;
+    private const float BloomOvershoot = 1.15f;
+    private const float BloomStartFrac = 0.42f;
+    private const float OpenAlphaSec = 0.095f;
+    private const float HoverSpringRate = 26f;
+    private const float HoverScaleBoost = 0.14f;
+    private const float HoverNudgeDesign = 6f;
+    private const float PagePulseSec = 0.11f;
+    private const float PagePulseRadiusDesign = 7f;
+    private const float OuterHudOffsetDesign = 28f;
+    private const float InnerHudOffsetDesign = 5f;
+    private const float OuterHudSpeedRad = 0.18f;
+    private const float InnerHudSpeedRad = -0.25f;
+    private const float MaxDtSec = 0.05f;
+
     private const int MouseLeft = 1;
     private const int MouseRight = 3;
 
+    private const int SdlKBackspace = 8;
     private const int SdlKTab = 9;
+    private const int SdlKReturn = 13;
     private const int SdlKEscape = 27;
+    private const int SdlKKpEnter = 0x40000058; // not-an-offset: SDLK_KP_ENTER
+    private const int SdlKF2 = 0x4000003B;      // not-an-offset: SDLK_F2
     private const int SdlKE = 'e';
     private const int SdlKQ = 'q';
+    private const int MaxPageNameLen = 18;
 
     private static readonly string[] KeyLabels = { "1", "2", "3", "4", "5", "6", "7", "8" };
     private static readonly string[] UsesLabels = CreateUsesLabels(33);
@@ -46,22 +69,33 @@ internal sealed class SpellRadialWindow
     }
 
     public bool Open { get; private set; }
+    public bool Renaming => _renaming;
 
     public byte ActivePage
     {
         get => _activePage;
-        set => _activePage = (byte)(value % PageCount);
+        set
+        {
+            byte next = (byte)(value % PageCount);
+            if (next != _activePage)
+            {
+                _activePage = next;
+                _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
+            }
+        }
     }
 
     public string ActiveProfile { get; private set; } = "default";
 
     public Func<uint, SpellInfo?>? LookupSpell;
+    public Action<string>? OnSound;
     public Action<uint, byte, byte, byte, bool>? OnCast;
     public Action<float, float, byte, byte, bool, uint>? OnWedgeMenu;
     public Action<string>? OnFeedback;
 
     private readonly WedgeSlot[,] _slots = new WedgeSlot[PageCount, WedgeCount];
     private readonly string[] _pageNames = (string[])SpellbookStore.DefaultPageNames.Clone();
+    private readonly float[] _hoverAnim = new float[WedgeCount];
 
     private byte _activePage;
     private string _charKey = "default";
@@ -70,6 +104,17 @@ internal sealed class SpellRadialWindow
     private int _vw = 1280, _vh = 720;
     private float _cx, _cy;
     private int _hoverHit = -1;
+    private int _openBtn;
+    private float _openPressX, _openPressY;
+    private bool _renaming;
+    private byte _renamePage;
+    private readonly StringBuilder _renameBuf = new(24);
+    private string _renameDisplay = "";
+
+    private long _openTick;
+    private long _lastTick;
+    private float _pagePulse;
+    private SpellbookSnapshot? _lastSnap;
 
     private static string[] CreateUsesLabels(int count)
     {
@@ -234,7 +279,7 @@ internal sealed class SpellRadialWindow
         OnFeedback?.Invoke($"Created radial profile: {ActiveProfile}");
     }
 
-    public void OpenAt(float cx, float cy, int vw, int vh, string charKey)
+    public void OpenAt(float cx, float cy, int vw, int vh, string charKey, int openedByButton = 0)
     {
         _vw = Math.Max(1, vw);
         _vh = Math.Max(1, vh);
@@ -242,20 +287,86 @@ internal sealed class SpellRadialWindow
 
         float scale = CurrentScale();
         float ringR = RingRadius(scale);
-        float margin = ringR + TileSizeDesign * 0.5f * scale + 8f * scale;
+        float margin = ringR + TileSizeDesign * 0.5f * scale + 14f * scale;
         float maxCx = MathF.Max(margin, _vw - margin);
         float maxCy = MathF.Max(margin, _vh - margin);
         _cx = Math.Clamp(cx, margin, maxCx);
         _cy = Math.Clamp(cy, margin, maxCy);
 
+        _openBtn = openedByButton;
+        _openPressX = cx;
+        _openPressY = cy;
         _hoverHit = HitTest(cx, cy);
+        _openTick = Stopwatch.GetTimestamp();
+        _lastTick = _openTick;
+        Array.Clear(_hoverAnim);
+        if (!SpellbookKnobs.Anim.V && _hoverHit is >= 0 and < WedgeCount)
+            _hoverAnim[_hoverHit] = 1f;
+        _pagePulse = 0f;
+        _lastSnap = null;
         Open = true;
+    }
+
+    public void StartRename(string charKey, byte page)
+    {
+        EnsureLoaded(charKey);
+        byte p = (byte)(page % PageCount);
+        _activePage = p;
+        _renamePage = p;
+        _renameBuf.Clear();
+        _renameBuf.Append(_pageNames[p]);
+        _renameDisplay = _pageNames[p];
+        _renaming = true;
+        _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
+        OnSound?.Invoke("gui_button");
+    }
+
+    public void RenamePage(string charKey, byte page, string name)
+    {
+        EnsureLoaded(charKey);
+        int p = page % PageCount;
+        string clean = (name ?? "").Replace('|', ' ').Trim();
+        if (clean.Length > MaxPageNameLen) clean = clean[..MaxPageNameLen];
+        _pageNames[p] = clean.Length > 0 ? clean : SpellbookStore.DefaultPageNames[p];
+        SaveProfile();
+        OnFeedback?.Invoke($"Radial page {p + 1} renamed to '{_pageNames[p]}'.");
+    }
+
+    private void CommitRename()
+    {
+        if (!_renaming) return;
+        int p = _renamePage % PageCount;
+        string clean = _renameBuf.ToString().Replace('|', ' ').Trim();
+        if (clean.Length > MaxPageNameLen) clean = clean[..MaxPageNameLen];
+        _pageNames[p] = clean.Length > 0 ? clean : SpellbookStore.DefaultPageNames[p];
+        _renaming = false;
+        _renameBuf.Clear();
+        _renameDisplay = "";
+        SaveProfile();
+        OnSound?.Invoke("gui_button");
+        OnFeedback?.Invoke($"Radial page {p + 1} renamed to '{_pageNames[p]}'.");
+    }
+
+    private void CancelRename()
+    {
+        if (!_renaming) return;
+        _renaming = false;
+        _renameBuf.Clear();
+        _renameDisplay = "";
+        OnSound?.Invoke("gui_close");
     }
 
     public void Close()
     {
         Open = false;
         _hoverHit = -1;
+        _openBtn = 0;
+        _renaming = false;
+        _renameBuf.Clear();
+        _renameDisplay = "";
+        Array.Clear(_hoverAnim);
+        _pagePulse = 0f;
+        _lastSnap = null;
     }
 
     public bool Contains(float px, float py) => Open;
@@ -263,9 +374,37 @@ internal sealed class SpellRadialWindow
     public bool MouseButton(bool down, int button, float x, float y)
     {
         if (!Open) return false;
-        _hoverHit = HitTest(x, y);
+        UpdateHover(x, y, playSound: false);
 
-        if (!down) return true;
+        if (_renaming)
+        {
+            if (down && _hoverHit != -1) CommitRename();
+            return true;
+        }
+
+        if (!down)
+        {
+            if (_openBtn != 0 && button == _openBtn)
+            {
+                _openBtn = 0;
+                float fdx = x - _openPressX, fdy = y - _openPressY;
+                if (fdx * fdx + fdy * fdy >= 400f && _hoverHit is >= 0 and < WedgeCount)
+                {
+                    WedgeSlot fslot = _slots[_activePage, _hoverHit];
+                    if (fslot.Assigned)
+                    {
+                        if (_lastSnap != null && _lastSnap.UsesLeftFor(fslot.SpellId, fslot.ClassIdx, fslot.DomainLevel, fslot.Meta) == 0)
+                        {
+                            OnSound?.Invoke("gui_empty");
+                            return true;
+                        }
+                        Close();
+                        OnCast?.Invoke(fslot.SpellId, fslot.ClassIdx, fslot.DomainLevel, fslot.Meta, false);
+                    }
+                }
+            }
+            return true;
+        }
 
         int hit = _hoverHit;
 
@@ -273,7 +412,10 @@ internal sealed class SpellRadialWindow
         {
             if (hit == -1)
             {
-                _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, 1);
+                if (UiHost.Clicks >= 2)
+                    StartRename(_charKey, _activePage);
+                else
+                    CyclePage(1);
                 return true;
             }
             if (hit is >= 0 and < WedgeCount)
@@ -281,6 +423,11 @@ internal sealed class SpellRadialWindow
                 WedgeSlot slot = _slots[_activePage, hit];
                 if (slot.Assigned)
                 {
+                    if (_lastSnap != null && _lastSnap.UsesLeftFor(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta) == 0)
+                    {
+                        OnSound?.Invoke("gui_empty");
+                        return true;
+                    }
                     Close();
                     OnCast?.Invoke(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta, false);
                 }
@@ -303,6 +450,7 @@ internal sealed class SpellRadialWindow
             if (dx * dx + dy * dy > outerLimit * outerLimit)
             {
                 Close();
+                OnSound?.Invoke("gui_close");
                 return true;
             }
 
@@ -313,7 +461,7 @@ internal sealed class SpellRadialWindow
             }
             else
             {
-                OnWedgeMenu?.Invoke(x, y, _activePage, 0, false, 0);
+                OnWedgeMenu?.Invoke(x, y, _activePage, byte.MaxValue, false, 0);
             }
             return true;
         }
@@ -324,7 +472,7 @@ internal sealed class SpellRadialWindow
     public bool MouseMove(float x, float y)
     {
         if (!Open) return false;
-        _hoverHit = HitTest(x, y);
+        UpdateHover(x, y, playSound: true);
         return true;
     }
 
@@ -334,7 +482,7 @@ internal sealed class SpellRadialWindow
         if (dy != 0f)
         {
             int delta = dy > 0f ? -1 : 1;
-            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, delta);
+            CyclePage(delta);
         }
         return true;
     }
@@ -343,28 +491,59 @@ internal sealed class SpellRadialWindow
     {
         if (!Open) return false;
 
+        if (_renaming)
+        {
+            if (sdlKey == SdlKEscape)
+            {
+                CancelRename();
+                return true;
+            }
+            if (sdlKey is SdlKReturn or SdlKKpEnter)
+            {
+                CommitRename();
+                return true;
+            }
+            if (sdlKey == SdlKBackspace)
+            {
+                if ((sdlMods & SdlKeymod.Ctrl) != 0)
+                    _renameBuf.Clear();
+                else if (_renameBuf.Length > 0)
+                    _renameBuf.Length--;
+                _renameDisplay = _renameBuf.ToString();
+                return true;
+            }
+            return true;
+        }
+
         if (sdlKey == SdlKEscape)
         {
             Close();
+            OnSound?.Invoke("gui_close");
+            return true;
+        }
+
+        if (sdlKey == SdlKF2)
+        {
+            StartRename(_charKey, _activePage);
             return true;
         }
 
         if (sdlKey == SdlKQ)
         {
-            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, -1);
+            CyclePage(-1);
             return true;
         }
 
         if (sdlKey == SdlKE)
         {
-            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, 1);
+            CyclePage(1);
             return true;
         }
 
         if (sdlKey == SdlKTab)
         {
             int delta = (sdlMods & SdlKeymod.Shift) != 0 ? -1 : 1;
-            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, delta);
+            CyclePage(delta);
             return true;
         }
 
@@ -374,12 +553,18 @@ internal sealed class SpellRadialWindow
             WedgeSlot slot = _slots[_activePage, wedge];
             if (slot.Assigned)
             {
+                if (_lastSnap != null && _lastSnap.UsesLeftFor(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta) == 0)
+                {
+                    OnSound?.Invoke("gui_empty");
+                    return true;
+                }
                 bool forceSelf = (sdlMods & SdlKeymod.Shift) != 0;
                 Close();
                 OnCast?.Invoke(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta, forceSelf);
             }
             else
             {
+                OnSound?.Invoke("gui_empty");
                 float scale = CurrentScale();
                 (float ox, float oy) = RustHost.SpellRadialWedgeCenter((byte)wedge, WedgeCount, RingRadius(scale));
                 OnWedgeMenu?.Invoke(_cx + ox, _cy + oy, _activePage, (byte)wedge, false, 0);
@@ -390,20 +575,90 @@ internal sealed class SpellRadialWindow
         return true;
     }
 
-    public void Type(string text) { }
+    public void Type(string text)
+    {
+        if (!_renaming || string.IsNullOrEmpty(text)) return;
+        bool changed = false;
+        for (int i = 0; i < text.Length && _renameBuf.Length < MaxPageNameLen; i++)
+        {
+            char c = text[i];
+            if (c >= ' ' && c != '|')
+            {
+                _renameBuf.Append(c);
+                changed = true;
+            }
+        }
+        if (changed) _renameDisplay = _renameBuf.ToString();
+    }
 
     public void Draw(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg,
                      GlyphAtlas text, GlyphAtlas small, List<SpellIconQuad> icons)
     {
         if (!Open) return;
+        _lastSnap = snap;
+
+        long now = Stopwatch.GetTimestamp();
+        if (_openTick == 0)
+        {
+            _openTick = now;
+            _lastTick = now;
+        }
+
+        double invFreq = 1.0 / Stopwatch.Frequency;
+        float elapsed = MathF.Max(0f, (float)((now - _openTick) * invFreq));
+        float dt = Math.Clamp((float)((now - _lastTick) * invFreq), 0f, MaxDtSec);
+        _lastTick = now;
+
+        bool anim = SpellbookKnobs.Anim.V;
+        float openAlpha = anim
+            ? SpellChrome.EaseOutCubic(Math.Clamp(elapsed / OpenAlphaSec, 0f, 1f))
+            : 1f;
+
+        if (anim)
+        {
+            if (_pagePulse > 0f)
+                _pagePulse = MathF.Max(0f, _pagePulse - dt / PagePulseSec);
+            float hoverLerp = 1f - MathF.Exp(-dt * HoverSpringRate);
+            for (int i = 0; i < WedgeCount; i++)
+            {
+                float target = _hoverHit == i ? 1f : 0f;
+                float next = _hoverAnim[i] + (target - _hoverAnim[i]) * hoverLerp;
+                _hoverAnim[i] = MathF.Abs(next - target) < 0.001f ? target : next;
+            }
+        }
+        else
+        {
+            _pagePulse = 0f;
+            for (int i = 0; i < WedgeCount; i++)
+                _hoverAnim[i] = _hoverHit == i ? 1f : 0f;
+        }
 
         float scale = CurrentScale();
         float ringR = RingRadius(scale);
-        float tileSz = TileSizeDesign * scale;
-        float halfTile = tileSz * 0.5f;
-        float iconSz = IconSizeDesign * scale;
-        float halfIcon = iconSz * 0.5f;
+        float baseTileSz = TileSizeDesign * scale;
+        float baseIconSz = IconSizeDesign * scale;
         float hubR = HubRadiusDesign * scale;
+        float hubW = MathF.Max(hubR * 2.35f, 96f * scale);
+        float hubH = MathF.Max(small.LineHeight + 18f * scale, 40f * scale);
+        float halfHubW = hubW * 0.5f;
+        float halfHubH = hubH * 0.5f;
+
+        float pulse = _pagePulse * _pagePulse;
+        float pulseR = PagePulseRadiusDesign * scale * pulse;
+        float outerPhase = anim ? elapsed * OuterHudSpeedRad : 0f;
+        float innerPhase = anim ? elapsed * InnerHudSpeedRad : 0f;
+
+        float outerRingAlpha = MathF.Min(1f, (0.28f + 0.55f * pulse) * openAlpha);
+        float innerRingAlpha = MathF.Min(1f, (0.45f + 0.45f * pulse) * openAlpha);
+        SpellChrome.DrawHudRing(bg, _cx, _cy, ringR + OuterHudOffsetDesign * scale + pulseR,
+            32, 1.8f * scale, Accent, outerRingAlpha, phaseRad: outerPhase);
+        SpellChrome.DrawHudRing(bg, _cx, _cy, hubR + InnerHudOffsetDesign * scale + pulseR * 0.5f,
+            16, 1.6f * scale, Accent2, innerRingAlpha, phaseRad: innerPhase);
+        if (pulse > 0.01f)
+        {
+            SpellChrome.DrawHudRing(bg, _cx, _cy, ringR + pulseR,
+                32, 2.2f * scale, Accent, 0.65f * pulse * openAlpha, phaseRad: outerPhase * 2f);
+        }
 
         byte ctxMode = SpellbookKnobs.RadialContext.V switch
         {
@@ -416,13 +671,38 @@ internal sealed class SpellRadialWindow
 
         for (int i = 0; i < WedgeCount; i++)
         {
-            (float ox, float oy) = RustHost.SpellRadialWedgeCenter((byte)i, WedgeCount, ringR);
-            float wx = _cx + ox;
-            float wy = _cy + oy;
+            float bloomT = Math.Clamp((elapsed - i * BloomStaggerSec) / BloomDurationSec, 0f, 1f);
+            float bloom = anim ? SpellChrome.EaseOutBack(bloomT, BloomOvershoot) : 1f;
+            float ha = _hoverAnim[i];
+            float wedgeScale = 1f + HoverScaleBoost * ha;
+
+            float tileSz = baseTileSz * wedgeScale;
+            float halfTile = tileSz * 0.5f;
+            float iconSz = baseIconSz * wedgeScale;
+            float halfIcon = iconSz * 0.5f;
+
+            (float ux, float uy) = RustHost.SpellRadialWedgeCenter((byte)i, WedgeCount, 1f);
+            float orbitFrac = BloomStartFrac + (1f - BloomStartFrac) * bloom;
+            float wedgeR = ringR * orbitFrac + HoverNudgeDesign * scale * ha + pulseR;
+            float wx = _cx + ux * wedgeR;
+            float wy = _cy + uy * wedgeR;
             float x0 = wx - halfTile;
             float y0 = wy - halfTile;
             float x1 = wx + halfTile;
             float y1 = wy + halfTile;
+
+            if (ha > 0.01f)
+            {
+                float hubEdgeDist = RayBoxDistance(ux, uy, halfHubW, halfHubH) + 3f * scale;
+                float wedgeEdgeDist = wedgeR - RayBoxDistance(ux, uy, halfTile, halfTile) - 4f * scale;
+                if (wedgeEdgeDist > hubEdgeDist + 4f * scale)
+                {
+                    SpellChrome.DrawTelemetryBeam(bg,
+                        _cx + ux * hubEdgeDist, _cy + uy * hubEdgeDist,
+                        _cx + ux * wedgeEdgeDist, _cy + uy * wedgeEdgeDist,
+                        7, 2.2f * scale, Accent, 0.75f * openAlpha * ha);
+                }
+            }
 
             bool hovered = _hoverHit == i;
             WedgeSlot slot = _slots[_activePage, i];
@@ -440,16 +720,16 @@ internal sealed class SpellRadialWindow
                 bool recommended = ctxMode == 2 && rel == SpellRelevance.Recommended && uses > 0;
                 bool depleted = uses == 0;
 
-                float wedgeAlpha = hovered ? 1f : (incompatible || depleted) ? 0.55f : 0.94f;
-                float iconAlpha = (incompatible || depleted) ? 0.38f : 1f;
+                float wedgeAlpha = (hovered ? 1f : (incompatible || depleted) ? 0.55f : 0.94f) * openAlpha;
+                float iconAlpha = ((incompatible || depleted) ? 0.38f : 1f) * openAlpha;
 
                 SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: hovered, hot: hovered, alpha: wedgeAlpha);
 
                 if (hovered || recommended)
                 {
-                    Outline(fg, x0, y0, x1, y1, Accent, hovered ? 1f : 0.85f);
+                    Outline(fg, x0, y0, x1, y1, Accent, (hovered ? 1f : 0.85f) * openAlpha);
                     if (hovered)
-                        Outline(fg, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Accent, 0.7f);
+                        Outline(fg, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Accent, 0.7f * openAlpha);
                 }
 
                 float ix = wx - halfIcon;
@@ -464,64 +744,99 @@ internal sealed class SpellRadialWindow
                 }
 
                 DrawCornerBadge(fg, small, KeyLabels[i], x0 + 2f * scale, y0 + 2f * scale,
-                    rightAlign: false, bottomAlign: false, x1, y1, hovered ? Accent : Tx2, 0.95f, scale);
+                    rightAlign: false, bottomAlign: false, x1, y1, hovered ? Accent : Tx2, 0.95f * openAlpha, scale);
 
                 string metaLetter = MetaLetter(slot.Meta);
                 if (metaLetter.Length > 0)
                 {
                     DrawCornerBadge(fg, small, metaLetter, x1 - 2f * scale, y0 + 2f * scale,
-                        rightAlign: true, bottomAlign: false, x1, y1, Accent2, depleted ? 0.55f : 1f, scale);
+                        rightAlign: true, bottomAlign: false, x1, y1, Accent2, (depleted ? 0.55f : 1f) * openAlpha, scale);
                 }
 
                 string usesStr = uses < UsesLabels.Length ? UsesLabels[uses] : uses.ToString();
                 DrawCornerBadge(fg, small, usesStr, x1 - 2f * scale, y1 - 2f * scale,
-                    rightAlign: true, bottomAlign: true, x1, y1, depleted ? Tx3 : Tx, depleted ? 0.65f : 1f, scale);
+                    rightAlign: true, bottomAlign: true, x1, y1, depleted ? Tx3 : Tx, (depleted ? 0.65f : 1f) * openAlpha, scale);
 
                 if (hovered)
                     hoveredSpellName = info != null && info.Name.Length > 0 ? info.Name : $"Spell #{slot.SpellId}";
             }
             else
             {
-                float wedgeAlpha = hovered ? 0.92f : 0.62f;
+                float wedgeAlpha = (hovered ? 0.92f : 0.62f) * openAlpha;
                 SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: hovered, hot: hovered, alpha: wedgeAlpha);
                 if (hovered)
-                    Outline(fg, x0, y0, x1, y1, Accent, 0.9f);
+                    Outline(fg, x0, y0, x1, y1, Accent, 0.9f * openAlpha);
 
                 DrawCornerBadge(fg, small, KeyLabels[i], x0 + 2f * scale, y0 + 2f * scale,
-                    rightAlign: false, bottomAlign: false, x1, y1, hovered ? Accent : Tx3, 0.85f, scale);
+                    rightAlign: false, bottomAlign: false, x1, y1, hovered ? Accent : Tx3, 0.85f * openAlpha, scale);
 
                 float pw = UiText.Measure(text, "+");
                 float pBase = y0 + (tileSz - text.LineHeight) * 0.5f + text.Ascent;
-                UiText.Draw(fg, text, "+", wx - pw * 0.5f, pBase, hovered ? Tx : Tx3, x1 - 2f * scale, hovered ? 0.95f : 0.6f);
+                UiText.Draw(fg, text, "+", wx - pw * 0.5f, pBase, hovered ? Tx : Tx3, x1 - 2f * scale, (hovered ? 0.95f : 0.6f) * openAlpha);
+            }
+
+            if (ha > 0.01f)
+            {
+                float pad = 3f * scale;
+                SpellChrome.DrawBrackets(fg, x0 - pad, y0 - pad, x1 + pad, y1 + pad,
+                    9f * scale, 1.5f * scale, Accent, ha * openAlpha);
             }
         }
 
-        DrawCenterHub(skin, bg, fg, small, hubR, scale, hoveredSpellName);
+        DrawCenterHub(skin, bg, fg, small, hubW, hubH, scale, openAlpha, pulse, hoveredSpellName);
     }
 
     private void DrawCenterHub(Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small,
-                               float hubR, float scale, string? hoveredSpellName)
+                               float hubW, float hubH, float scale, float openAlpha, float pulse, string? hoveredSpellName)
     {
+        if (_renaming)
+        {
+            hubW = MathF.Max(hubW, 124f * scale);
+            hubH = MathF.Max(hubH, small.LineHeight * 2.2f + 16f * scale);
+        }
         bool hubHovered = _hoverHit == -1;
-        float hubW = MathF.Max(hubR * 2.35f, 96f * scale);
-        float hubH = MathF.Max(small.LineHeight + 18f * scale, 40f * scale);
         float hx0 = _cx - hubW * 0.5f;
         float hy0 = _cy - hubH * 0.5f;
         float hx1 = _cx + hubW * 0.5f;
         float hy1 = _cy + hubH * 0.5f;
 
-        SpellChrome.DrawFrame(bg, skin, hx0, hy0, hx1, hy1, hubHovered ? 0.98f : 0.92f);
-        if (hubHovered)
-            Outline(fg, hx0, hy0, hx1, hy1, Accent2, 0.8f);
+        SpellChrome.DrawFrame(bg, skin, hx0, hy0, hx1, hy1, (hubHovered || _renaming ? 0.98f : 0.92f) * openAlpha);
+        if (hubHovered || _renaming)
+            Outline(fg, hx0, hy0, hx1, hy1, _renaming ? Accent : Accent2, 0.85f * openAlpha);
+
+        float bracketAlpha = MathF.Min(1f, (0.7f + 0.3f * pulse) * openAlpha);
+        SpellChrome.DrawBrackets(fg, hx0, hy0, hx1, hy1, 8f * scale, 1.5f * scale, Accent, bracketAlpha);
+
+        float pad = 6f * scale;
+        if (_renaming)
+        {
+            float ex0 = hx0 + pad;
+            float ex1 = hx1 - pad;
+            float ey0 = hy0 + 4f * scale;
+            float ey1 = ey0 + small.LineHeight + 6f * scale;
+            SpellChrome.DrawEdit(bg, skin, ex0, ey0, ex1, ey1, focused: true);
+            float tx = ex0 + 4f * scale;
+            float tBase = ey0 + 3f * scale + small.Ascent;
+            UiText.Draw(fg, small, _renameDisplay, tx, tBase, Tx, ex1 - 4f * scale, openAlpha);
+            bool caretOn = ((Stopwatch.GetTimestamp() * 2L) / Stopwatch.Frequency & 1L) == 0;
+            if (caretOn)
+            {
+                float cx = MathF.Min(tx + UiText.Measure(small, _renameDisplay) + 1f, ex1 - 4f * scale);
+                Fill(fg, cx, ey0 + 3f * scale, cx + MathF.Max(1.5f, 1.5f * scale), ey1 - 3f * scale, Accent, openAlpha);
+            }
+            const string hint = "Enter / Esc";
+            float hw = UiText.Measure(small, hint);
+            UiText.Draw(fg, small, hint, _cx - hw * 0.5f, hy1 - 4f * scale - small.LineHeight + small.Ascent, Tx3, hx1 - pad, 0.85f * openAlpha);
+            return;
+        }
 
         string title = hoveredSpellName ?? _pageNames[_activePage];
-        float pad = 6f * scale;
         float availW = MathF.Max(8f, hubW - pad * 2f);
         float tw = UiText.Measure(small, title);
-        float tx = tw <= availW ? _cx - tw * 0.5f : hx0 + pad;
-        float tBase = hy0 + 5f * scale + small.Ascent;
+        float tX = tw <= availW ? _cx - tw * 0.5f : hx0 + pad;
+        float titleBase = hy0 + 5f * scale + small.Ascent;
         ChromeCol titleCol = hoveredSpellName != null ? Tx : Accent;
-        UiText.Draw(fg, small, title, tx, tBase, titleCol, hx1 - pad);
+        UiText.Draw(fg, small, title, tX, titleBase, titleCol, hx1 - pad, openAlpha);
 
         float dotSz = 5f * scale;
         float dotGap = 4f * scale;
@@ -535,7 +850,7 @@ internal sealed class SpellRadialWindow
             bool active = p == _activePage;
             bool nonEmpty = HasAssignedOnPage(p);
             ChromeCol col = active ? Accent : nonEmpty ? Tx2 : Tx3;
-            float alpha = active ? 1f : nonEmpty ? 0.85f : 0.42f;
+            float alpha = (active ? 1f : nonEmpty ? 0.85f : 0.42f) * openAlpha;
             Fill(fg, px0, dy0, px0 + dotSz, dy0 + dotSz, col, alpha);
         }
     }
@@ -560,6 +875,31 @@ internal sealed class SpellRadialWindow
     }
 
     // ---- geometry & hit-testing ----
+
+    private void CyclePage(int delta)
+    {
+        _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, delta);
+        _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
+        OnSound?.Invoke("gui_scroll");
+    }
+
+    private void UpdateHover(float x, float y, bool playSound)
+    {
+        int next = HitTest(x, y);
+        if (next != _hoverHit)
+        {
+            _hoverHit = next;
+            if (playSound && next is >= 0 and < WedgeCount)
+                OnSound?.Invoke("gui_inv_hilite");
+        }
+    }
+
+    private static float RayBoxDistance(float ux, float uy, float halfW, float halfH)
+    {
+        float tx = MathF.Abs(ux) > 0.0001f ? halfW / MathF.Abs(ux) : float.MaxValue;
+        float ty = MathF.Abs(uy) > 0.0001f ? halfH / MathF.Abs(uy) : float.MaxValue;
+        return MathF.Min(tx, ty);
+    }
 
     private static float CurrentScale() => MathF.Max(0.5f, Metrics.Scale * SpellbookKnobs.Size.V);
 

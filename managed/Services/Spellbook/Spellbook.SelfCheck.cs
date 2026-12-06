@@ -1,6 +1,8 @@
 using System;
 using System.Text;
+using CX.Engine;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Spellbook;
 
@@ -91,5 +93,78 @@ internal static class SpellbookSelfCheck
         int rdLen = RustHost.SpellDecodeRadial(wire[..rLen], radOut);
         check.Expect(rdLen == 1 && radOut[0].Page == 2 && radOut[0].Wedge == 5 && radOut[0].SpellId == 58 && radOut[0].Meta == 1,
             "SpellEncodeRadial/DecodeRadial roundtrips cleanly");
+
+        // 8. KeyNames chord parsing/formatting & KnobPanel Shift+Click / Shift+Right-Click / bare-Shift capture
+        KeyNames.ParseChord("Shift+Mouse1", out int c1, out int m1);
+        KeyNames.ParseChord("Shift+Mouse3", out int c3, out int m3);
+        KeyNames.ParseChord("Ctrl+Shift+R", out int cr, out int mr);
+        check.Expect(c1 == -1 && m1 == SdlKeymod.Shift && KeyNames.FormatChord(-1, SdlKeymod.Shift) == "Shift+Mouse1",
+            "KeyNames roundtrips Shift+Mouse1");
+        check.Expect(c3 == -3 && m3 == SdlKeymod.Shift && KeyNames.FormatChord(-3, SdlKeymod.Shift) == "Shift+Mouse3",
+            "KeyNames roundtrips Shift+Mouse3");
+        check.Expect(cr == 'r' && mr == (SdlKeymod.Ctrl | SdlKeymod.Shift) && KeyNames.ModsMatch(SdlKeymod.Shift, SdlKeymod.Shift)
+                  && !KeyNames.ModsMatch(SdlKeymod.Shift | SdlKeymod.Ctrl, SdlKeymod.Shift),
+            "KeyNames parses multi-modifier chords and matches exact modifier masks");
+
+        const uint LeftCtrl = 0x400000E0;  // not-an-offset: SDLK_LCTRL
+        const uint LeftShift = 0x400000E1; // not-an-offset: SDLK_LSHIFT
+        var body = new GlyphAtlas { LineHeight = 20, Ascent = 16, SpaceAdvance = 6f };
+        var small = new GlyphAtlas { LineHeight = 16, Ascent = 13, SpaceAdvance = 5f };
+        for (int cp = 0x20; cp < 0x7f; cp++) { body.SetTestGlyph(cp, 10f); small.SetTestGlyph(cp, 8f); }
+        var tg = new KnobGroup("cx-spellchord-check", "Interface", "Test", null, null, true, Effect.Live, null, null, "", register: false);
+        var tk = tg.KeyBind("rad", "Radial", help: "Open radial.", chords: true);
+        var panel = new KnobPanel { Category = 0 };
+        panel.OpenAt(1280f, 720f, 18f, body, small);
+        panel._subs = new[] { new KnobPanel.SubMenu(tg) };
+        panel.Sub = 0;
+        panel.LayoutRows();
+        KnobPanel.Row? krow = null;
+        foreach (KnobPanel.Row r in panel.Rows)
+            if (r.Kind == KnobPanel.RowKind.Knob && ReferenceEquals(r.K, tk)) { krow = r; break; }
+        check.Expect(krow != null, "chord KeyBind row exists in KnobPanel");
+        if (krow != null)
+        {
+            void StartWait()
+            {
+                panel.BoxRect(krow, panel.List.ToScreen(krow.Top), out float x0, out float x1, out float y0, out float y1);
+                panel.MouseDown((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
+                panel.MouseUp();
+            }
+
+            // Shift held waits (shows "Shift+...") then Left-Click captures "Shift+Mouse1"
+            StartWait();
+            panel.Key(LeftShift);
+            check.Expect(panel.WaitingAny && tk.V == "" && panel.KeyBoxText(krow) == "Shift+...",
+                $"holding Shift on a chord key row waits with 'Shift+...' instead of binding immediately (got '{panel.KeyBoxText(krow)}', val '{tk.V}')");
+            bool tookLmb = panel.KeyButton(-1, 0);
+            check.Expect(tookLmb && !panel.WaitingAny && tk.V == "Shift+Mouse1",
+                $"Shift+Left-Click binds 'Shift+Mouse1' (took={tookLmb}, val='{tk.V}')");
+
+            // Shift held + Right-Click captures "Shift+Mouse3"
+            StartWait();
+            panel.Key(LeftShift);
+            bool tookRmb = panel.KeyButton(-3, 0);
+            check.Expect(tookRmb && !panel.WaitingAny && tk.V == "Shift+Mouse3",
+                $"Shift+Right-Click binds 'Shift+Mouse3' (took={tookRmb}, val='{tk.V}')");
+
+            // Bare Left-Click without modifier is NOT bound
+            StartWait();
+            bool bareLmb = panel.KeyButton(-1, 0);
+            check.Expect(!bareLmb && panel.WaitingAny, "bare Left-Click without modifier is rejected by chord key row");
+
+            // Tapping and releasing bare Shift still binds "Left Shift"
+            panel.Key(LeftShift);
+            panel.PollHeldModifier(0);
+            check.Expect(!panel.WaitingAny && tk.V == "Left Shift",
+                $"releasing bare Shift binds 'Left Shift' (val='{tk.V}')");
+
+            // Ctrl + R binds "Ctrl+R"
+            StartWait();
+            panel.Key(LeftCtrl);
+            panel.Key('r');
+            check.Expect(!panel.WaitingAny && tk.V == "Ctrl+R",
+                $"Ctrl+R binds 'Ctrl+R' (val='{tk.V}')");
+        }
+        panel.Close();
     }
 }

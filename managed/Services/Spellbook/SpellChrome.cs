@@ -121,4 +121,71 @@ internal static class SpellChrome
         float ty0 = y0 + (h - th) * Math.Clamp(top / maxScroll, 0f, 1f);
         Fill(b, x0 + 1f, ty0, x1 - 1f, ty0 + th, hot ? Accent : Frame2);
     }
+
+    // ---- Command-center HUD primitives & easing ----
+
+    public static float EaseOutCubic(float t)
+    {
+        float u = 1f - Math.Clamp(t, 0f, 1f);
+        return 1f - u * u * u;
+    }
+
+    public static float EaseOutBack(float t, float overshoot = 1.35f)
+    {
+        float c = Math.Clamp(t, 0f, 1f) - 1f;
+        return 1f + (overshoot + 1f) * c * c * c + overshoot * c * c;
+    }
+
+    /// <summary>Draw crisp tactical corner brackets around a rect (Jarvis HUD targeting reticle).</summary>
+    public static void DrawBrackets(VertexBatch b, float x0, float y0, float x1, float y1,
+                                    float armLen, float thick, ChromeCol col, float alpha = 1f)
+    {
+        if (alpha <= 0.005f) return;
+        float len = MathF.Min(armLen, MathF.Min(x1 - x0, y1 - y0) * 0.45f);
+        float t = MathF.Max(1f, thick);
+        // Top-left
+        Fill(b, x0, y0, x0 + len, y0 + t, col, alpha);
+        Fill(b, x0, y0, x0 + t, y0 + len, col, alpha);
+        // Top-right
+        Fill(b, x1 - len, y0, x1, y0 + t, col, alpha);
+        Fill(b, x1 - t, y0, x1, y0 + len, col, alpha);
+        // Bottom-left
+        Fill(b, x0, y1 - t, x0 + len, y1, col, alpha);
+        Fill(b, x0, y1 - len, x0 + t, y1, col, alpha);
+        // Bottom-right
+        Fill(b, x1 - len, y1 - t, x1, y1, col, alpha);
+        Fill(b, x1 - t, y1 - len, x1, y1, col, alpha);
+    }
+
+    /// <summary>Draw a segmented thin HUD ring of <paramref name="segments"/> ticks around (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
+    public static void DrawHudRing(VertexBatch b, float cx, float cy, float radius, int segments,
+                                   float dotSize, ChromeCol col, float alpha = 1f, float phaseRad = 0f)
+    {
+        if (alpha <= 0.005f || segments <= 0 || radius <= 1f) return;
+        float half = MathF.Max(1f, dotSize * 0.5f);
+        float step = MathF.Tau / segments;
+        for (int i = 0; i < segments; i++)
+        {
+            float a = phaseRad + i * step;
+            float px = cx + MathF.Sin(a) * radius;
+            float py = cy - MathF.Cos(a) * radius;
+            Fill(b, px - half, py - half, px + half, py + half, col, alpha);
+        }
+    }
+
+    /// <summary>Draw a dotted tactical telemetry beam from (<paramref name="x0"/>, <paramref name="y0"/>) to (<paramref name="x1"/>, <paramref name="y1"/>).</summary>
+    public static void DrawTelemetryBeam(VertexBatch b, float x0, float y0, float x1, float y1,
+                                         int steps, float dotSize, ChromeCol col, float alpha = 1f)
+    {
+        if (alpha <= 0.005f || steps <= 0) return;
+        float half = MathF.Max(1f, dotSize * 0.5f);
+        for (int i = 1; i <= steps; i++)
+        {
+            float f = (float)i / (steps + 1);
+            float px = x0 + (x1 - x0) * f;
+            float py = y0 + (y1 - y0) * f;
+            float a = alpha * (0.35f + 0.65f * f);
+            Fill(b, px - half, py - half, px + half, py + half, col, a);
+        }
+    }
 }

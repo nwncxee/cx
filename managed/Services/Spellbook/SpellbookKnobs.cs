@@ -8,7 +8,7 @@ namespace CX.Services.Spellbook;
 internal static class SpellbookKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, AboveNui, Placed;
+    internal static readonly Knob<bool> Enabled, AboveNui, Placed, Sounds, Anim;
     internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastLocked, QcPlaced, QcOpen;
     internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext;
@@ -33,14 +33,18 @@ internal static class SpellbookKnobs
             help: "Scale over the UI font scale for the spellbook, quickcast, and spell radial.",
             changed: SpellbookService.Relayout);
         AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp);
+        Sounds = G.Toggle("sounds", "UI sound effects", true,
+            help: "Play crisp GUI audio cues on open, hover sweep, page switch, assignment, and cast.");
+        Anim = G.Toggle("anim", "Smooth animations", true,
+            help: "Fast tactile command-center animations for radial bloom, hover spring, and cast pulse.");
 
         G.Section("Quickcast widget");
         QuickcastEnabled = G.Toggle("quickcast", "Enable Quickcast widget", true,
             help: "Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses. Right-click spells to examine, add to radial, or hide.",
             changed: SpellbookService.Relayout);
         QuickcastKey = G.KeyBind("qckey", "Toggle Quickcast",
-            help: "Hotkey to show or hide the Quickcast widget.",
-            changed: SpellbookService.Relayout);
+            help: "Key or modifier+mouse chord to show or hide the Quickcast widget (e.g. Shift+Q, Mouse4).",
+            changed: SpellbookService.Relayout, chords: true);
         QuickcastContext = G.Dropdown("qccontext", "Contextual target filter",
             new[] { ContextOff, ContextDim, ContextHide }, ContextOff,
             new[] { "Off", "Dim incompatible", "Hide incompatible" },
@@ -60,8 +64,8 @@ internal static class SpellbookKnobs
             help: "Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting.",
             changed: SpellbookService.Relayout);
         RadialKey = G.KeyBind("radkey", "Open Spell Radial",
-            help: "Key or modifier+mouse chord to open the Spell Radial at the cursor (e.g. Shift+Mouse3, Mouse4, R).",
-            changed: SpellbookService.Relayout);
+            help: "Key or modifier+mouse chord to open the Spell Radial at the cursor (e.g. Shift+Mouse1, Shift+Mouse3, Mouse4, R).",
+            changed: SpellbookService.Relayout, chords: true);
         RadialContext = G.Dropdown("radcontext", "Radial target awareness",
             new[] { ContextOff, ContextDim, ContextHighlight }, ContextDim,
             new[] { "Off", "Dim incompatible", "Highlight recommended" },

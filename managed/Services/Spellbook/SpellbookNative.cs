@@ -549,6 +549,20 @@ internal static unsafe class SpellbookNative
         }
     }
 
+    /// <summary>Ensure SDL emits text-input events for inline rename / search boxes.</summary>
+    internal static void StartTextInput()
+    {
+        if (EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
+    }
+
+    /// <summary>Play a stock NWN GUI sound effect if <c>spellbook.sounds</c> is enabled.</summary>
+    internal static void PlaySound(string resref)
+    {
+        if (!SpellbookKnobs.Sounds.V || string.IsNullOrEmpty(resref) || EngineFn.PlayGuiSound == null) return;
+        ResRef r = ResRef.Of(resref, lower: true);
+        EngineFn.PlayGuiSound(ResRefArg.Of(&r), 0);
+    }
+
     /// <summary>Open NWN's native <c>CSpellInfoPanel</c> modal examine dialog for <paramref name="spellId"/>.</summary>
     internal static void ExamineSpell(uint spellId)
     {
