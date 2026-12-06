@@ -122,9 +122,9 @@ internal static class AirMistLightRegressions
                   && cs.Contains("shSub", StringComparison.Ordinal)
                   && cs.Contains("CxAirSunShadow(sj)", StringComparison.Ordinal)
                   && cs.Contains("CxAirSunShadow(shP)", StringComparison.Ordinal)
-                  && cs.Contains("CxAirLampVis(", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLampVis(s0, shP", StringComparison.Ordinal)
                   && !cs.Contains("mix(sun0, sun1", StringComparison.Ordinal),
-            "cx_airdust_cs evaluates floor-projected sub-stepped sun shadows and probe-level local lamp visibility");
+            "cx_airdust_cs evaluates floor-projected sub-stepped sun shadows and per-step floor-projected local lamp visibility");
     }
 
     // Given a multi-elevation waterfront quay where uAirSlab spans >= 9 m vertically (harbor bed to upper masonry)
