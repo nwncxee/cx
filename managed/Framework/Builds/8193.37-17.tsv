@@ -1233,3 +1233,69 @@ offset	CSteamInstalledMod	desc	0x28	0x28	# InstalledModDesc
 offset	CSteamInstalledMod	state	0x38	0x38	# InstalledModState
 offset	CSteamInstalledMod	timeUpdated	0x3c	0x3c	# InstalledModTimeUpdated
 offset	CSteamInstalledMod	size	0x40	0x40	# InstalledModSize
+
+# ---- CX Spellbook, Quickcast & Spell Radial ----
+rva	_ZN10CGuiInGame15ToggleSpellBookEv	0x6fc790	# ToggleSpellBook
+rva	_ZN11CNWCMessage31SendPlayerToServerSpellMemorizeEhjhhh	0x9c2630	# SendSpellMemorize
+rva	_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh	0x9c1fc0	# SendSpellUnmemorize
+rva	_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi	0x804d00	# PerformCastSpell
+rva	_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector	0x804e20	# PerformCastSla
+rva	_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh	0x7f7130	# StatsSpellMinAbilityMet
+rva	_ZN21CGuiSpellActionTargetC2Ev	0x704290	# SpellActionTargetCtor
+rva	_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi	0x704500	# SpellActionTargetActivate
+
+offset	CGuiInGame	spellbook	0x98	0x98	# InGameGuiSpellbook
+offset	CGuiInGame	spellMemorization	0xa0	0xa0	# InGameGuiSpellMem
+offset	CGuiSpellActionTarget	sizeof	0x1b0	0x168	# SpellActionTargetSize
+offset	CNWRules	numClasses	0x105	0x105	# RulesNumClasses
+offset	CNWRules	numDomains	0x108	0x108	# RulesNumDomains
+offset	CNWRules	classes	0x110	0x110	# RulesClasses
+offset	CNWRules	domains	0x128	0x128	# RulesDomains
+offset	CNWClass	stride	0x530	0x530	# ClassStride
+offset	CNWClass	name	0x0	0x0	# ClassName
+offset	CNWClass	isSpellCaster	0x4d8	0x4d8	# ClassIsSpellCaster
+offset	CNWClass	memorizesSpells	0x4ec	0x4ec	# ClassMemorizesSpells
+offset	CNWClass	spellbookRestricted	0x4f0	0x4f0	# ClassSpellbookRestricted
+offset	CNWClass	pickDomains	0x4f4	0x4f4	# ClassPickDomains
+offset	CNWClass	pickSchool	0x4f8	0x4f8	# ClassPickSchool
+offset	CNWClass	isArcane	0x500	0x500	# ClassIsArcane
+offset	CNWClass	minCastingLevel	0x51c	0x51c	# ClassMinCastingLevel
+offset	CNWClass	canCastSpontaneously	0x520	0x520	# ClassCanCastSpontaneously
+offset	CNWDomain	stride	0x50	0x50	# DomainStride
+offset	CNWDomain	name	0x0	0x0	# DomainName
+offset	CNWDomain	spells	0x1c	0x1c	# DomainSpells
+offset	CNWSpell	name	0x10	0x10	# SpellName
+offset	CNWSpell	desc	0x14	0x14	# SpellDesc
+offset	CNWSpell	school	0x29	0x29	# SpellSchool
+offset	CNWSpell	rangePtr	0x30	0x30	# SpellRangePtr
+offset	CNWSpell	vsPtr	0x40	0x40	# SpellVsPtr
+offset	CNWSpell	targetType	0x50	0x50	# SpellTargetType
+offset	CNWSpell	innateLevel	0x6f	0x6f	# SpellInnateLevel
+offset	CNWSpell	spontaneouslyCast	0x188	0x188	# SpellSpontaneouslyCast
+offset	CNWSpell	metaMagic	0x18c	0x18c	# SpellMetaMagic
+offset	CNWSpell	hostileSetting	0x194	0x194	# SpellHostileSetting
+offset	CNWCCreatureStats	numMultiClasses	0x69	0x69	# StatsNumMultiClasses
+offset	CNWCCreatureStats	featsPtr	0x118	0x118	# StatsFeatsPtr
+offset	CNWCCreatureStats	featsCount	0x120	0x120	# StatsFeatsCount
+offset	CNWCCreatureStats	bonusFeatsPtr	0x128	0x128	# StatsBonusFeatsPtr
+offset	CNWCCreatureStats	bonusFeatsCount	0x130	0x130	# StatsBonusFeatsCount
+offset	CNWCCreatureStats	classInfo	0x148	0x148	# StatsClassInfo
+offset	CNWCCreatureStats_ClassInfo	stride	0x150	0x150	# ClassInfoStride
+offset	CNWCCreatureStats_ClassInfo	knownLists	0x0	0x0	# ClassInfoKnownLists
+offset	CNWCCreatureStats_ClassInfo	memorizedLists	0xa0	0xa0	# ClassInfoMemorizedLists
+offset	CNWCCreatureStats_ClassInfo	spellsPerDayLeft	0x140	0x140	# ClassInfoSpellsPerDayLeft
+offset	CNWCCreatureStats_ClassInfo	school	0x14a	0x14a	# ClassInfoSchool
+offset	CNWCCreatureStats_ClassInfo	domain1	0x14b	0x14b	# ClassInfoDomain1
+offset	CNWCCreatureStats_ClassInfo	domain2	0x14c	0x14c	# ClassInfoDomain2
+offset	CNWCCreatureStats_ClassInfo	classId	0x14d	0x14d	# ClassInfoClassId
+offset	CNWCCreatureStats_ClassInfo	level	0x14e	0x14e	# ClassInfoLevel
+offset	CExoArrayListUInt	stride	0x10	0x10	# ExoArrayUIntStride
+offset	CExoArrayListUInt	data	0x0	0x0	# ExoArrayUIntData
+offset	CExoArrayListUInt	count	0x8	0x8	# ExoArrayUIntCount
+offset	CExoArrayListPtr	stride	0x10	0x10	# ExoArrayPtrStride
+offset	CExoArrayListPtr	data	0x0	0x0	# ExoArrayPtrData
+offset	CExoArrayListPtr	count	0x8	0x8	# ExoArrayPtrCount
+offset	CNWCStats_Spell	spellId	0x0	0x0	# MemSpellId
+offset	CNWCStats_Spell	readied	0x4	0x4	# MemSpellReadied
+offset	CNWCStats_Spell	metaType	0x8	0x8	# MemSpellMetaType
+offset	CNWCStats_Spell	isDomain	0x10	0x10	# MemSpellIsDomain

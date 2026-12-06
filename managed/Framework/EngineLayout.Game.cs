@@ -756,4 +756,131 @@ public static unsafe partial class EngineLayout
     /// complete-then-deleting; MSVC has one -- so this row is the one slot in the table that is NOT -8, and
     /// MSVC's takes a flags argument Itanium's does not, which is why no signature is declared.</summary>
     public static readonly int GobDeleteSlot = Field("Gob", "vtbl.Delete", Expect.VtblSlot);
+
+    // ---- CX Spellbook, Quickcast & Spell Radial ----
+
+    /// <summary>CGuiInGame -&gt; <c>CPanelSpellbook*</c> (<c>+0x98</c>) and <c>CPanelSpellMemorization*</c>
+    /// (<c>+0xa0</c>) on both Linux and Windows (<c>CGuiInGame::ToggleSpellBook</c>).</summary>
+    public static readonly int InGameGuiSpellbook = Field<IntPtr>("CGuiInGame", "spellbook");
+    /// <inheritdoc cref="InGameGuiSpellbook"/>
+    public static readonly int InGameGuiSpellMem = Field<IntPtr>("CGuiInGame", "spellMemorization");
+
+    /// <summary><c>sizeof(CGuiSpellActionTarget)</c>: <c>0x1b0</c> Linux, <c>0x168</c> Windows.</summary>
+    public static readonly int SpellActionTargetSize = Field("CGuiSpellActionTarget", "sizeof");
+
+    /// <summary>CNWRules: class/domain counts and contiguous arrays (<c>CNWRules::GetDomain</c>,
+    /// <c>CNWSpell::GetSpellLevel</c>; identical on Linux and Windows).</summary>
+    public static readonly int RulesNumClasses = Field<byte>("CNWRules", "numClasses");
+    /// <inheritdoc cref="RulesNumClasses"/>
+    public static readonly int RulesNumDomains = Field<byte>("CNWRules", "numDomains");
+    /// <inheritdoc cref="RulesNumClasses"/>
+    public static readonly int RulesClasses = Field<CX.Engine.CNWClass>("CNWRules", "classes");
+    /// <inheritdoc cref="RulesNumClasses"/>
+    public static readonly int RulesDomains = Field<CX.Engine.CNWDomain>("CNWRules", "domains");
+
+    /// <summary>CNWClass: record stride (<c>0x530</c>) and spellcasting metadata (identical on both builds).</summary>
+    public static readonly int ClassStride = Field("CNWClass", "stride");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassName = Field<uint>("CNWClass", "name");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassIsSpellCaster = Field<int>("CNWClass", "isSpellCaster");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassMemorizesSpells = Field<int>("CNWClass", "memorizesSpells");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassSpellbookRestricted = Field<int>("CNWClass", "spellbookRestricted");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassPickDomains = Field<int>("CNWClass", "pickDomains");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassPickSchool = Field<int>("CNWClass", "pickSchool");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassIsArcane = Field<int>("CNWClass", "isArcane");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassMinCastingLevel = Field<int>("CNWClass", "minCastingLevel");
+    /// <inheritdoc cref="ClassStride"/>
+    public static readonly int ClassCanCastSpontaneously = Field<int>("CNWClass", "canCastSpontaneously");
+
+    /// <summary>CNWDomain: record stride (<c>0x50</c>), TLK name, and 10 per-level spell ids (<c>+0x1c</c>).</summary>
+    public static readonly int DomainStride = Field("CNWDomain", "stride");
+    /// <inheritdoc cref="DomainStride"/>
+    public static readonly int DomainName = Field<uint>("CNWDomain", "name");
+    /// <inheritdoc cref="DomainStride"/>
+    public static readonly int DomainSpells = Field<uint>("CNWDomain", "spells", count: 10);
+
+    /// <summary>CNWSpell: TLK name/desc, school, target bitmask, innate level, allowed metamagic, hostile flag.</summary>
+    public static readonly int SpellName = Field<uint>("CNWSpell", "name");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellDesc = Field<uint>("CNWSpell", "desc");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellSchool = Field<byte>("CNWSpell", "school");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellRangePtr = Field<IntPtr>("CNWSpell", "rangePtr");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellVsPtr = Field<IntPtr>("CNWSpell", "vsPtr");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellTargetType = Field<ushort>("CNWSpell", "targetType");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellInnateLevel = Field<byte>("CNWSpell", "innateLevel");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellSpontaneouslyCast = Field<int>("CNWSpell", "spontaneouslyCast");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellMetaMagic = Field<byte>("CNWSpell", "metaMagic");
+    /// <inheritdoc cref="SpellName"/>
+    public static readonly int SpellHostileSetting = Field<int>("CNWSpell", "hostileSetting");
+
+    /// <summary>CNWCCreatureStats: multiclass count, feat arrays, and 8 embedded <c>CNWCCreatureStats_ClassInfo</c>
+    /// records (<c>+0x148</c>, stride <c>0x150</c>; identical on Linux and Windows).</summary>
+    public static readonly int StatsNumMultiClasses = Field<byte>("CNWCCreatureStats", "numMultiClasses");
+    /// <inheritdoc cref="StatsNumMultiClasses"/>
+    public static readonly int StatsFeatsPtr = Field<IntPtr>("CNWCCreatureStats", "featsPtr");
+    /// <inheritdoc cref="StatsNumMultiClasses"/>
+    public static readonly int StatsFeatsCount = Field<int>("CNWCCreatureStats", "featsCount");
+    /// <inheritdoc cref="StatsNumMultiClasses"/>
+    public static readonly int StatsBonusFeatsPtr = Field<IntPtr>("CNWCCreatureStats", "bonusFeatsPtr");
+    /// <inheritdoc cref="StatsNumMultiClasses"/>
+    public static readonly int StatsBonusFeatsCount = Field<int>("CNWCCreatureStats", "bonusFeatsCount");
+    /// <inheritdoc cref="StatsNumMultiClasses"/>
+    public static readonly int StatsClassInfo = Field<CX.Engine.CNWCCreatureStats_ClassInfo>("CNWCCreatureStats", "classInfo", embedded: true);
+
+    /// <summary>CNWCCreatureStats_ClassInfo: stride <c>0x150</c>, 10 known/memorized spell arrays, spontaneous
+    /// spells-per-day-left, specialist school, domains, class id, and class level.</summary>
+    public static readonly int ClassInfoStride = Field("CNWCCreatureStats_ClassInfo", "stride");
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoKnownLists = Field<CX.Engine.CExoArrayListUInt>("CNWCCreatureStats_ClassInfo", "knownLists", embedded: true);
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoMemorizedLists = Field<CX.Engine.CExoArrayListPtr>("CNWCCreatureStats_ClassInfo", "memorizedLists", embedded: true);
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoSpellsPerDayLeft = Field<byte>("CNWCCreatureStats_ClassInfo", "spellsPerDayLeft", count: 10);
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoSchool = Field<byte>("CNWCCreatureStats_ClassInfo", "school");
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoDomain1 = Field<byte>("CNWCCreatureStats_ClassInfo", "domain1");
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoDomain2 = Field<byte>("CNWCCreatureStats_ClassInfo", "domain2");
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoClassId = Field<byte>("CNWCCreatureStats_ClassInfo", "classId");
+    /// <inheritdoc cref="ClassInfoStride"/>
+    public static readonly int ClassInfoLevel = Field<byte>("CNWCCreatureStats_ClassInfo", "level");
+
+    /// <summary>CExoArrayList&lt;uint&gt; / CExoArrayList&lt;void*&gt; inline record (stride <c>0x10</c>).</summary>
+    public static readonly int ExoArrayUIntStride = Field("CExoArrayListUInt", "stride");
+    /// <inheritdoc cref="ExoArrayUIntStride"/>
+    public static readonly int ExoArrayUIntData = Field<IntPtr>("CExoArrayListUInt", "data");
+    /// <inheritdoc cref="ExoArrayUIntStride"/>
+    public static readonly int ExoArrayUIntCount = Field<int>("CExoArrayListUInt", "count");
+
+    /// <inheritdoc cref="ExoArrayUIntStride"/>
+    public static readonly int ExoArrayPtrStride = Field("CExoArrayListPtr", "stride");
+    /// <inheritdoc cref="ExoArrayUIntStride"/>
+    public static readonly int ExoArrayPtrData = Field<IntPtr>("CExoArrayListPtr", "data");
+    /// <inheritdoc cref="ExoArrayUIntStride"/>
+    public static readonly int ExoArrayPtrCount = Field<int>("CExoArrayListPtr", "count");
+
+    /// <summary>CNWCStats_Spell: memorized slot record (<c>0x14</c> bytes).</summary>
+    public static readonly int MemSpellId = Field<uint>("CNWCStats_Spell", "spellId");
+    /// <inheritdoc cref="MemSpellId"/>
+    public static readonly int MemSpellReadied = Field<int>("CNWCStats_Spell", "readied");
+    /// <inheritdoc cref="MemSpellId"/>
+    public static readonly int MemSpellMetaType = Field<byte>("CNWCStats_Spell", "metaType");
+    /// <inheritdoc cref="MemSpellId"/>
+    public static readonly int MemSpellIsDomain = Field<int>("CNWCStats_Spell", "isDomain");
 }

@@ -370,6 +370,15 @@ global using unsafe RadialActivateInternalFn = delegate* unmanaged<nint, void>;
 global using unsafe RadialCreateSubMenuFn = delegate* unmanaged<nint, int, int>;
 global using unsafe RadialRecursiveAutoDeleteFn = delegate* unmanaged<nint, int>;
 global using unsafe SpellMenuTargetIsValidFn = delegate* unmanaged<nint, uint, ushort>;
+global using unsafe ToggleSpellBookFn = delegate* unmanaged<nint, void>;
+global using unsafe SendSpellMemorizeFn = delegate* unmanaged<nint, byte, uint, byte, byte, byte, int>;
+global using unsafe SendSpellUnmemorizeFn = delegate* unmanaged<nint, byte, byte, byte, int>;
+global using unsafe PerformCastSpellFn = delegate* unmanaged<nint, uint, uint, CX.Engine.VectorArg, byte, byte, byte, int, void>;
+global using unsafe PerformCastSlaFn = delegate* unmanaged<nint, uint, byte, uint, CX.Engine.VectorArg, void>;
+global using unsafe RulesMetaMagicCostFn = delegate* unmanaged<nint, byte, byte>;
+global using unsafe SpellGetLevelFn = delegate* unmanaged<nint, byte, byte>;
+global using unsafe StatsSpellMinAbilityMetFn = delegate* unmanaged<nint, byte, byte, int>;
+global using unsafe SpellActionTargetCtorFn = delegate* unmanaged<nint, nint>;
 global using unsafe AurTextureFindFn = delegate* unmanaged<byte*, byte*, int*, int, byte, nint>;
 global using unsafe GuiIconGetIconModelFn = delegate* unmanaged<nint, nint>;
 global using unsafe ResManAddManifestFn = delegate* unmanaged<nint, nint, uint, int>;
@@ -1159,6 +1168,36 @@ public readonly unsafe partial struct CExoAliasList(IntPtr ptr)
     public void AliasResolveFileName(void* ret, IntPtr name, ushort resType) => EngineFn.AliasResolveFileName(ret, Ptr, name, resType);
 }
 
+/// <summary>Typed view of an engine <c>CExoArrayListPtr*</c>.</summary>
+public readonly unsafe partial struct CExoArrayListPtr(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ExoArrayPtrCount"/>
+    public ref int Count => ref *(int*)(Ptr + EngineLayout.ExoArrayPtrCount);
+    /// <inheritdoc cref="EngineLayout.ExoArrayPtrData"/>
+    public ref IntPtr Data => ref *(IntPtr*)(Ptr + EngineLayout.ExoArrayPtrData);
+    /// <inheritdoc cref="EngineLayout.ExoArrayPtrStride"/>
+    public CExoArrayListPtr this[int i] => new(Ptr + i * EngineLayout.ExoArrayPtrStride);
+}
+
+/// <summary>Typed view of an engine <c>CExoArrayListUInt*</c>.</summary>
+public readonly unsafe partial struct CExoArrayListUInt(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ExoArrayUIntCount"/>
+    public ref int Count => ref *(int*)(Ptr + EngineLayout.ExoArrayUIntCount);
+    /// <inheritdoc cref="EngineLayout.ExoArrayUIntData"/>
+    public ref IntPtr Data => ref *(IntPtr*)(Ptr + EngineLayout.ExoArrayUIntData);
+    /// <inheritdoc cref="EngineLayout.ExoArrayUIntStride"/>
+    public CExoArrayListUInt this[int i] => new(Ptr + i * EngineLayout.ExoArrayUIntStride);
+}
+
 /// <summary>Typed view of an engine <c>CExoBase*</c>.</summary>
 public readonly unsafe partial struct CExoBase(IntPtr ptr)
 {
@@ -1586,6 +1625,12 @@ public readonly unsafe partial struct CGuiInGame(IntPtr ptr)
     public long ShowDialogReplies(int count, IntPtr texts, IntPtr ids, int arg4, uint arg5, int arg6) => EngineFn.ShowDialogReplies(Ptr, count, texts, ids, arg4, arg5, arg6);
     /// <inheritdoc cref="SymbolMap.ShowReplyChosen"/>
     public long ShowReplyChosen(uint arg1, uint arg2, IntPtr text) => EngineFn.ShowReplyChosen(Ptr, arg1, arg2, text);
+    /// <inheritdoc cref="EngineLayout.InGameGuiSpellMem"/>
+    public ref IntPtr SpellMemorization => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiSpellMem);
+    /// <inheritdoc cref="EngineLayout.InGameGuiSpellbook"/>
+    public ref IntPtr Spellbook => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiSpellbook);
+    /// <inheritdoc cref="SymbolMap.ToggleSpellBook"/>
+    public void ToggleSpellBook() => EngineFn.ToggleSpellBook(Ptr);
     /// <inheritdoc cref="EngineLayout.GuiInGameToggledOff"/>
     public ref int ToggledOff => ref *(int*)(Ptr + EngineLayout.GuiInGameToggledOff);
 }
@@ -2152,6 +2197,10 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public ref IntPtr Perception => ref *(IntPtr*)(Ptr + EngineLayout.CreaturePerception);
     /// <inheritdoc cref="EngineLayout.CreaturePerceptionCount"/>
     public ref int PerceptionCount => ref *(int*)(Ptr + EngineLayout.CreaturePerceptionCount);
+    /// <inheritdoc cref="SymbolMap.PerformCastSla"/>
+    public void PerformCastSla(uint spellId, byte casterLevel, uint targetOid, VectorArg pos) => EngineFn.PerformCastSla(Ptr, spellId, casterLevel, targetOid, pos);
+    /// <inheritdoc cref="SymbolMap.PerformCastSpell"/>
+    public void PerformCastSpell(uint spellId, uint targetOid, VectorArg pos, byte classIdx, byte domainLevel, byte metaMagic, int spontaneous) => EngineFn.PerformCastSpell(Ptr, spellId, targetOid, pos, classIdx, domainLevel, metaMagic, spontaneous);
     /// <inheritdoc cref="EngineLayout.CreaturePlated"/>
     public ref int Plated => ref *(int*)(Ptr + EngineLayout.CreaturePlated);
     /// <inheritdoc cref="SymbolMap.PlayFootstep"/>
@@ -2197,8 +2246,18 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.StatsArmorClass"/>
     public ref short ArmorClass => ref *(short*)(Ptr + EngineLayout.StatsArmorClass);
+    /// <inheritdoc cref="EngineLayout.StatsBonusFeatsCount"/>
+    public ref int BonusFeatsCount => ref *(int*)(Ptr + EngineLayout.StatsBonusFeatsCount);
+    /// <inheritdoc cref="EngineLayout.StatsBonusFeatsPtr"/>
+    public ref IntPtr BonusFeatsPtr => ref *(IntPtr*)(Ptr + EngineLayout.StatsBonusFeatsPtr);
+    /// <inheritdoc cref="EngineLayout.StatsClassInfo"/>
+    public CNWCCreatureStats_ClassInfo ClassInfo => new(Ptr + EngineLayout.StatsClassInfo);
     /// <inheritdoc cref="EngineLayout.StatsDamage"/>
     public ref byte Damage => ref *(byte*)(Ptr + EngineLayout.StatsDamage);
+    /// <inheritdoc cref="EngineLayout.StatsFeatsCount"/>
+    public ref int FeatsCount => ref *(int*)(Ptr + EngineLayout.StatsFeatsCount);
+    /// <inheritdoc cref="EngineLayout.StatsFeatsPtr"/>
+    public ref IntPtr FeatsPtr => ref *(IntPtr*)(Ptr + EngineLayout.StatsFeatsPtr);
     /// <inheritdoc cref="EngineLayout.StatsFirstName"/>
     public ref IntPtr FirstName => ref *(IntPtr*)(Ptr + EngineLayout.StatsFirstName);
     /// <inheritdoc cref="EngineLayout.StatsFirstNameLen"/>
@@ -2207,12 +2266,43 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public ref IntPtr LastName => ref *(IntPtr*)(Ptr + EngineLayout.StatsLastName);
     /// <inheritdoc cref="EngineLayout.StatsLastNameLen"/>
     public ref uint LastNameLen => ref *(uint*)(Ptr + EngineLayout.StatsLastNameLen);
+    /// <inheritdoc cref="EngineLayout.StatsNumMultiClasses"/>
+    public ref byte NumMultiClasses => ref *(byte*)(Ptr + EngineLayout.StatsNumMultiClasses);
     /// <inheritdoc cref="EngineLayout.StatsOverrideName"/>
     public ref IntPtr OverrideName => ref *(IntPtr*)(Ptr + EngineLayout.StatsOverrideName);
     /// <inheritdoc cref="EngineLayout.StatsOverrideNameLen"/>
     public ref uint OverrideNameLen => ref *(uint*)(Ptr + EngineLayout.StatsOverrideNameLen);
+    /// <inheritdoc cref="SymbolMap.StatsSpellMinAbilityMet"/>
+    public int StatsSpellMinAbilityMet(byte multiClass, byte level) => EngineFn.StatsSpellMinAbilityMet(Ptr, multiClass, level);
     /// <inheritdoc cref="EngineLayout.StatsStrength"/>
     public ref byte Strength => ref *(byte*)(Ptr + EngineLayout.StatsStrength);
+}
+
+/// <summary>Typed view of an engine <c>CNWCCreatureStats_ClassInfo*</c>.</summary>
+public readonly unsafe partial struct CNWCCreatureStats_ClassInfo(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ClassInfoClassId"/>
+    public ref byte ClassId => ref *(byte*)(Ptr + EngineLayout.ClassInfoClassId);
+    /// <inheritdoc cref="EngineLayout.ClassInfoDomain1"/>
+    public ref byte Domain1 => ref *(byte*)(Ptr + EngineLayout.ClassInfoDomain1);
+    /// <inheritdoc cref="EngineLayout.ClassInfoDomain2"/>
+    public ref byte Domain2 => ref *(byte*)(Ptr + EngineLayout.ClassInfoDomain2);
+    /// <inheritdoc cref="EngineLayout.ClassInfoKnownLists"/>
+    public CExoArrayListUInt KnownLists => new(Ptr + EngineLayout.ClassInfoKnownLists);
+    /// <inheritdoc cref="EngineLayout.ClassInfoLevel"/>
+    public ref byte Level => ref *(byte*)(Ptr + EngineLayout.ClassInfoLevel);
+    /// <inheritdoc cref="EngineLayout.ClassInfoMemorizedLists"/>
+    public CExoArrayListPtr MemorizedLists => new(Ptr + EngineLayout.ClassInfoMemorizedLists);
+    /// <inheritdoc cref="EngineLayout.ClassInfoSchool"/>
+    public ref byte School => ref *(byte*)(Ptr + EngineLayout.ClassInfoSchool);
+    /// <inheritdoc cref="EngineLayout.ClassInfoSpellsPerDayLeft"/>
+    public Span<byte> SpellsPerDayLeft { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.ClassInfoSpellsPerDayLeft), 10); }
+    /// <inheritdoc cref="EngineLayout.ClassInfoStride"/>
+    public CNWCCreatureStats_ClassInfo this[int i] => new(Ptr + i * EngineLayout.ClassInfoStride);
 }
 
 /// <summary>Typed view of an engine <c>CNWCDoor*</c>.</summary>
@@ -2462,6 +2552,23 @@ public readonly unsafe partial struct CNWCPlayer(IntPtr ptr)
     public ref uint PlayerId => ref *(uint*)(Ptr + EngineLayout.PlayerId);
 }
 
+/// <summary>Typed view of an engine <c>CNWCStats_Spell*</c>.</summary>
+public readonly unsafe partial struct CNWCStats_Spell(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.MemSpellIsDomain"/>
+    public ref int IsDomain => ref *(int*)(Ptr + EngineLayout.MemSpellIsDomain);
+    /// <inheritdoc cref="EngineLayout.MemSpellMetaType"/>
+    public ref byte MetaType => ref *(byte*)(Ptr + EngineLayout.MemSpellMetaType);
+    /// <inheritdoc cref="EngineLayout.MemSpellReadied"/>
+    public ref int Readied => ref *(int*)(Ptr + EngineLayout.MemSpellReadied);
+    /// <inheritdoc cref="EngineLayout.MemSpellId"/>
+    public ref uint SpellId => ref *(uint*)(Ptr + EngineLayout.MemSpellId);
+}
+
 /// <summary>Typed view of an engine <c>CNWCTrigger*</c>.</summary>
 public readonly unsafe partial struct CNWCTrigger(IntPtr ptr)
 {
@@ -2498,6 +2605,50 @@ public readonly unsafe ref partial struct CNWCVisualEffectOnObject(IntPtr ptr)
     public ref uint Source => ref *(uint*)(Ptr + EngineLayout.EffectSource);
     /// <inheritdoc cref="EngineLayout.EffectTransform"/>
     public ObjectVisualTransformData Transform => new(Ptr + EngineLayout.EffectTransform);
+}
+
+/// <summary>Typed view of an engine <c>CNWClass*</c>.</summary>
+public readonly unsafe partial struct CNWClass(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ClassCanCastSpontaneously"/>
+    public ref int CanCastSpontaneously => ref *(int*)(Ptr + EngineLayout.ClassCanCastSpontaneously);
+    /// <inheritdoc cref="EngineLayout.ClassIsArcane"/>
+    public ref int IsArcane => ref *(int*)(Ptr + EngineLayout.ClassIsArcane);
+    /// <inheritdoc cref="EngineLayout.ClassIsSpellCaster"/>
+    public ref int IsSpellCaster => ref *(int*)(Ptr + EngineLayout.ClassIsSpellCaster);
+    /// <inheritdoc cref="EngineLayout.ClassMemorizesSpells"/>
+    public ref int MemorizesSpells => ref *(int*)(Ptr + EngineLayout.ClassMemorizesSpells);
+    /// <inheritdoc cref="EngineLayout.ClassMinCastingLevel"/>
+    public ref int MinCastingLevel => ref *(int*)(Ptr + EngineLayout.ClassMinCastingLevel);
+    /// <inheritdoc cref="EngineLayout.ClassName"/>
+    public ref uint Name => ref *(uint*)(Ptr + EngineLayout.ClassName);
+    /// <inheritdoc cref="EngineLayout.ClassPickDomains"/>
+    public ref int PickDomains => ref *(int*)(Ptr + EngineLayout.ClassPickDomains);
+    /// <inheritdoc cref="EngineLayout.ClassPickSchool"/>
+    public ref int PickSchool => ref *(int*)(Ptr + EngineLayout.ClassPickSchool);
+    /// <inheritdoc cref="EngineLayout.ClassSpellbookRestricted"/>
+    public ref int SpellbookRestricted => ref *(int*)(Ptr + EngineLayout.ClassSpellbookRestricted);
+    /// <inheritdoc cref="EngineLayout.ClassStride"/>
+    public CNWClass this[int i] => new(Ptr + i * EngineLayout.ClassStride);
+}
+
+/// <summary>Typed view of an engine <c>CNWDomain*</c>.</summary>
+public readonly unsafe partial struct CNWDomain(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.DomainName"/>
+    public ref uint Name => ref *(uint*)(Ptr + EngineLayout.DomainName);
+    /// <inheritdoc cref="EngineLayout.DomainSpells"/>
+    public Span<uint> Spells { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.DomainSpells), 10); }
+    /// <inheritdoc cref="EngineLayout.DomainStride"/>
+    public CNWDomain this[int i] => new(Ptr + i * EngineLayout.DomainStride);
 }
 
 /// <summary>Typed view of an engine <c>CNWItemProperty*</c>.</summary>
@@ -2539,6 +2690,16 @@ public readonly unsafe partial struct CNWRules(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.RulesBaseItems"/>
     public ref IntPtr BaseItems => ref *(IntPtr*)(Ptr + EngineLayout.RulesBaseItems);
+    /// <inheritdoc cref="EngineLayout.RulesClasses"/>
+    public ref CNWClass Classes => ref *(CNWClass*)(Ptr + EngineLayout.RulesClasses);
+    /// <inheritdoc cref="EngineLayout.RulesDomains"/>
+    public ref CNWDomain Domains => ref *(CNWDomain*)(Ptr + EngineLayout.RulesDomains);
+    /// <inheritdoc cref="EngineLayout.RulesNumClasses"/>
+    public ref byte NumClasses => ref *(byte*)(Ptr + EngineLayout.RulesNumClasses);
+    /// <inheritdoc cref="EngineLayout.RulesNumDomains"/>
+    public ref byte NumDomains => ref *(byte*)(Ptr + EngineLayout.RulesNumDomains);
+    /// <inheritdoc cref="SymbolMap.RulesMetaMagicCost"/>
+    public byte RulesMetaMagicCost(byte meta) => EngineFn.RulesMetaMagicCost(Ptr, meta);
     /// <inheritdoc cref="SymbolMap.RulesetIntEntry"/>
     public int RulesetIntEntry(ulong key, int fallback) => EngineFn.RulesetIntEntry(Ptr, key, fallback);
     /// <inheritdoc cref="EngineLayout.RulesSpellArray"/>
@@ -2554,12 +2715,34 @@ public readonly unsafe partial struct CNWSpell(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SpellDesc"/>
+    public ref uint Desc => ref *(uint*)(Ptr + EngineLayout.SpellDesc);
+    /// <inheritdoc cref="EngineLayout.SpellHostileSetting"/>
+    public ref int HostileSetting => ref *(int*)(Ptr + EngineLayout.SpellHostileSetting);
     /// <inheritdoc cref="EngineLayout.SpellIconResRef"/>
     public Span<byte> IconResRef { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.SpellIconResRef), 16); }
+    /// <inheritdoc cref="EngineLayout.SpellInnateLevel"/>
+    public ref byte InnateLevel => ref *(byte*)(Ptr + EngineLayout.SpellInnateLevel);
+    /// <inheritdoc cref="EngineLayout.SpellMetaMagic"/>
+    public ref byte MetaMagic => ref *(byte*)(Ptr + EngineLayout.SpellMetaMagic);
+    /// <inheritdoc cref="EngineLayout.SpellName"/>
+    public ref uint Name => ref *(uint*)(Ptr + EngineLayout.SpellName);
+    /// <inheritdoc cref="EngineLayout.SpellRangePtr"/>
+    public ref IntPtr RangePtr => ref *(IntPtr*)(Ptr + EngineLayout.SpellRangePtr);
+    /// <inheritdoc cref="EngineLayout.SpellSchool"/>
+    public ref byte School => ref *(byte*)(Ptr + EngineLayout.SpellSchool);
+    /// <inheritdoc cref="SymbolMap.SpellGetLevel"/>
+    public byte SpellGetLevel(byte classId) => EngineFn.SpellGetLevel(Ptr, classId);
+    /// <inheritdoc cref="EngineLayout.SpellSpontaneouslyCast"/>
+    public ref int SpontaneouslyCast => ref *(int*)(Ptr + EngineLayout.SpellSpontaneouslyCast);
     /// <inheritdoc cref="EngineLayout.SpellSubRadialSpellCount"/>
     public ref byte SubRadialSpellCount => ref *(byte*)(Ptr + EngineLayout.SpellSubRadialSpellCount);
     /// <inheritdoc cref="EngineLayout.SpellSubRadialSpells"/>
     public ref IntPtr SubRadialSpells => ref *(IntPtr*)(Ptr + EngineLayout.SpellSubRadialSpells);
+    /// <inheritdoc cref="EngineLayout.SpellTargetType"/>
+    public ref ushort TargetType => ref *(ushort*)(Ptr + EngineLayout.SpellTargetType);
+    /// <inheritdoc cref="EngineLayout.SpellVsPtr"/>
+    public ref IntPtr VsPtr => ref *(IntPtr*)(Ptr + EngineLayout.SpellVsPtr);
     /// <inheritdoc cref="EngineLayout.SpellStride"/>
     public CNWSpell this[int i] => new(Ptr + i * EngineLayout.SpellStride);
 }
@@ -5854,6 +6037,42 @@ public static unsafe class EngineFn
     private static bool _SpellMenuTargetIsValidDone;
     /// <inheritdoc cref="SymbolMap.SpellMenuTargetIsValid"/>
     public static SpellMenuTargetIsValidFn SpellMenuTargetIsValid => (SpellMenuTargetIsValidFn)(_SpellMenuTargetIsValidDone ? _SpellMenuTargetIsValid : Resolve(ref _SpellMenuTargetIsValid, ref _SpellMenuTargetIsValidDone, SymbolMap.SpellMenuTargetIsValid));
+    private static IntPtr _ToggleSpellBook;
+    private static bool _ToggleSpellBookDone;
+    /// <inheritdoc cref="SymbolMap.ToggleSpellBook"/>
+    public static ToggleSpellBookFn ToggleSpellBook => (ToggleSpellBookFn)(_ToggleSpellBookDone ? _ToggleSpellBook : Resolve(ref _ToggleSpellBook, ref _ToggleSpellBookDone, SymbolMap.ToggleSpellBook));
+    private static IntPtr _SendSpellMemorize;
+    private static bool _SendSpellMemorizeDone;
+    /// <inheritdoc cref="SymbolMap.SendSpellMemorize"/>
+    public static SendSpellMemorizeFn SendSpellMemorize => (SendSpellMemorizeFn)(_SendSpellMemorizeDone ? _SendSpellMemorize : Resolve(ref _SendSpellMemorize, ref _SendSpellMemorizeDone, SymbolMap.SendSpellMemorize));
+    private static IntPtr _SendSpellUnmemorize;
+    private static bool _SendSpellUnmemorizeDone;
+    /// <inheritdoc cref="SymbolMap.SendSpellUnmemorize"/>
+    public static SendSpellUnmemorizeFn SendSpellUnmemorize => (SendSpellUnmemorizeFn)(_SendSpellUnmemorizeDone ? _SendSpellUnmemorize : Resolve(ref _SendSpellUnmemorize, ref _SendSpellUnmemorizeDone, SymbolMap.SendSpellUnmemorize));
+    private static IntPtr _PerformCastSpell;
+    private static bool _PerformCastSpellDone;
+    /// <inheritdoc cref="SymbolMap.PerformCastSpell"/>
+    public static PerformCastSpellFn PerformCastSpell => (PerformCastSpellFn)(_PerformCastSpellDone ? _PerformCastSpell : Resolve(ref _PerformCastSpell, ref _PerformCastSpellDone, SymbolMap.PerformCastSpell));
+    private static IntPtr _PerformCastSla;
+    private static bool _PerformCastSlaDone;
+    /// <inheritdoc cref="SymbolMap.PerformCastSla"/>
+    public static PerformCastSlaFn PerformCastSla => (PerformCastSlaFn)(_PerformCastSlaDone ? _PerformCastSla : Resolve(ref _PerformCastSla, ref _PerformCastSlaDone, SymbolMap.PerformCastSla));
+    private static IntPtr _RulesMetaMagicCost;
+    private static bool _RulesMetaMagicCostDone;
+    /// <inheritdoc cref="SymbolMap.RulesMetaMagicCost"/>
+    public static RulesMetaMagicCostFn RulesMetaMagicCost => (RulesMetaMagicCostFn)(_RulesMetaMagicCostDone ? _RulesMetaMagicCost : Resolve(ref _RulesMetaMagicCost, ref _RulesMetaMagicCostDone, SymbolMap.RulesMetaMagicCost));
+    private static IntPtr _SpellGetLevel;
+    private static bool _SpellGetLevelDone;
+    /// <inheritdoc cref="SymbolMap.SpellGetLevel"/>
+    public static SpellGetLevelFn SpellGetLevel => (SpellGetLevelFn)(_SpellGetLevelDone ? _SpellGetLevel : Resolve(ref _SpellGetLevel, ref _SpellGetLevelDone, SymbolMap.SpellGetLevel));
+    private static IntPtr _StatsSpellMinAbilityMet;
+    private static bool _StatsSpellMinAbilityMetDone;
+    /// <inheritdoc cref="SymbolMap.StatsSpellMinAbilityMet"/>
+    public static StatsSpellMinAbilityMetFn StatsSpellMinAbilityMet => (StatsSpellMinAbilityMetFn)(_StatsSpellMinAbilityMetDone ? _StatsSpellMinAbilityMet : Resolve(ref _StatsSpellMinAbilityMet, ref _StatsSpellMinAbilityMetDone, SymbolMap.StatsSpellMinAbilityMet));
+    private static IntPtr _SpellActionTargetCtor;
+    private static bool _SpellActionTargetCtorDone;
+    /// <inheritdoc cref="SymbolMap.SpellActionTargetCtor"/>
+    public static SpellActionTargetCtorFn SpellActionTargetCtor => (SpellActionTargetCtorFn)(_SpellActionTargetCtorDone ? _SpellActionTargetCtor : Resolve(ref _SpellActionTargetCtor, ref _SpellActionTargetCtorDone, SymbolMap.SpellActionTargetCtor));
     private static IntPtr _AurTextureFind;
     private static bool _AurTextureFindDone;
     /// <inheritdoc cref="SymbolMap.AurTextureFind"/>
@@ -8591,6 +8810,60 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SpellMenuTargetIsValid"/>; returns the slot holding the next layer, or null.</summary>
     public static SpellMenuTargetIsValidFn* ChainSpellMenuTargetIsValid(this HookService h, SpellMenuTargetIsValidFn handler, int priority) =>
         (SpellMenuTargetIsValidFn*)h.Chain(SymbolMap.SpellMenuTargetIsValid, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ToggleSpellBook"/>; returns the original, or null.</summary>
+    public static ToggleSpellBookFn InstallToggleSpellBook(this HookService h, ToggleSpellBookFn handler) =>
+        (ToggleSpellBookFn)h.Install(SymbolMap.ToggleSpellBook, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ToggleSpellBook"/>; returns the slot holding the next layer, or null.</summary>
+    public static ToggleSpellBookFn* ChainToggleSpellBook(this HookService h, ToggleSpellBookFn handler, int priority) =>
+        (ToggleSpellBookFn*)h.Chain(SymbolMap.ToggleSpellBook, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SendSpellMemorize"/>; returns the original, or null.</summary>
+    public static SendSpellMemorizeFn InstallSendSpellMemorize(this HookService h, SendSpellMemorizeFn handler) =>
+        (SendSpellMemorizeFn)h.Install(SymbolMap.SendSpellMemorize, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SendSpellMemorize"/>; returns the slot holding the next layer, or null.</summary>
+    public static SendSpellMemorizeFn* ChainSendSpellMemorize(this HookService h, SendSpellMemorizeFn handler, int priority) =>
+        (SendSpellMemorizeFn*)h.Chain(SymbolMap.SendSpellMemorize, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SendSpellUnmemorize"/>; returns the original, or null.</summary>
+    public static SendSpellUnmemorizeFn InstallSendSpellUnmemorize(this HookService h, SendSpellUnmemorizeFn handler) =>
+        (SendSpellUnmemorizeFn)h.Install(SymbolMap.SendSpellUnmemorize, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SendSpellUnmemorize"/>; returns the slot holding the next layer, or null.</summary>
+    public static SendSpellUnmemorizeFn* ChainSendSpellUnmemorize(this HookService h, SendSpellUnmemorizeFn handler, int priority) =>
+        (SendSpellUnmemorizeFn*)h.Chain(SymbolMap.SendSpellUnmemorize, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.PerformCastSpell"/>; returns the original, or null.</summary>
+    public static PerformCastSpellFn InstallPerformCastSpell(this HookService h, PerformCastSpellFn handler) =>
+        (PerformCastSpellFn)h.Install(SymbolMap.PerformCastSpell, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.PerformCastSpell"/>; returns the slot holding the next layer, or null.</summary>
+    public static PerformCastSpellFn* ChainPerformCastSpell(this HookService h, PerformCastSpellFn handler, int priority) =>
+        (PerformCastSpellFn*)h.Chain(SymbolMap.PerformCastSpell, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.PerformCastSla"/>; returns the original, or null.</summary>
+    public static PerformCastSlaFn InstallPerformCastSla(this HookService h, PerformCastSlaFn handler) =>
+        (PerformCastSlaFn)h.Install(SymbolMap.PerformCastSla, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.PerformCastSla"/>; returns the slot holding the next layer, or null.</summary>
+    public static PerformCastSlaFn* ChainPerformCastSla(this HookService h, PerformCastSlaFn handler, int priority) =>
+        (PerformCastSlaFn*)h.Chain(SymbolMap.PerformCastSla, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.RulesMetaMagicCost"/>; returns the original, or null.</summary>
+    public static RulesMetaMagicCostFn InstallRulesMetaMagicCost(this HookService h, RulesMetaMagicCostFn handler) =>
+        (RulesMetaMagicCostFn)h.Install(SymbolMap.RulesMetaMagicCost, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.RulesMetaMagicCost"/>; returns the slot holding the next layer, or null.</summary>
+    public static RulesMetaMagicCostFn* ChainRulesMetaMagicCost(this HookService h, RulesMetaMagicCostFn handler, int priority) =>
+        (RulesMetaMagicCostFn*)h.Chain(SymbolMap.RulesMetaMagicCost, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SpellGetLevel"/>; returns the original, or null.</summary>
+    public static SpellGetLevelFn InstallSpellGetLevel(this HookService h, SpellGetLevelFn handler) =>
+        (SpellGetLevelFn)h.Install(SymbolMap.SpellGetLevel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SpellGetLevel"/>; returns the slot holding the next layer, or null.</summary>
+    public static SpellGetLevelFn* ChainSpellGetLevel(this HookService h, SpellGetLevelFn handler, int priority) =>
+        (SpellGetLevelFn*)h.Chain(SymbolMap.SpellGetLevel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.StatsSpellMinAbilityMet"/>; returns the original, or null.</summary>
+    public static StatsSpellMinAbilityMetFn InstallStatsSpellMinAbilityMet(this HookService h, StatsSpellMinAbilityMetFn handler) =>
+        (StatsSpellMinAbilityMetFn)h.Install(SymbolMap.StatsSpellMinAbilityMet, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.StatsSpellMinAbilityMet"/>; returns the slot holding the next layer, or null.</summary>
+    public static StatsSpellMinAbilityMetFn* ChainStatsSpellMinAbilityMet(this HookService h, StatsSpellMinAbilityMetFn handler, int priority) =>
+        (StatsSpellMinAbilityMetFn*)h.Chain(SymbolMap.StatsSpellMinAbilityMet, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SpellActionTargetCtor"/>; returns the original, or null.</summary>
+    public static SpellActionTargetCtorFn InstallSpellActionTargetCtor(this HookService h, SpellActionTargetCtorFn handler) =>
+        (SpellActionTargetCtorFn)h.Install(SymbolMap.SpellActionTargetCtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SpellActionTargetCtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static SpellActionTargetCtorFn* ChainSpellActionTargetCtor(this HookService h, SpellActionTargetCtorFn handler, int priority) =>
+        (SpellActionTargetCtorFn*)h.Chain(SymbolMap.SpellActionTargetCtor, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AurTextureFind"/>; returns the original, or null.</summary>
     public static AurTextureFindFn InstallAurTextureFind(this HookService h, AurTextureFindFn handler) =>
         (AurTextureFindFn)h.Install(SymbolMap.AurTextureFind, (IntPtr)handler);

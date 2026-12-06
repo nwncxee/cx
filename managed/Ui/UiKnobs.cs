@@ -113,19 +113,19 @@ internal static class UiCategory
     internal static void Declare()
     {
         _ = CX.Services.Chat.Core.ChatKnobs.G; _ = CX.Services.Chat.Core.SnippetKnobs.G; _ = CX.Services.Dialog.DialogKnobs.G; _ = CX.Services.Nameplate.NameplateKnobs.G;
-        _ = CX.Services.CombatText.CombatTextKnobs.G; _ = CX.Services.Inventory.InventoryKnobs.G; _ = CX.Services.Quickbar.QuickbarKnobs.G;
+        _ = CX.Services.CombatText.CombatTextKnobs.G; _ = CX.Services.Inventory.InventoryKnobs.G; _ = CX.Services.Spellbook.SpellbookKnobs.G; _ = CX.Services.Quickbar.QuickbarKnobs.G;
         _ = CX.Services.Radial.RadialKnobs.G; _ = CX.Services.Perf.FpsKnobs.G; _ = CX.Services.Nui.NuiKnobs.G;
         _ = UiKnobs.G;
     }
 
-    /// <summary>Off-device, read-only (a set would arm the writer against the user's real file): the eleven groups
+    /// <summary>Off-device, read-only (a set would arm the writer against the user's real file): the twelve groups
     /// declare in the fixed order above, the typeface row offers the registry's names, the font ladder is 6-32, and
     /// every re-keyed row binds under its current name with its stated default.</summary>
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "UiCategory.SelfCheck");
         Declare();
-        string[] order = { "chat", "snippets", "dialog", "nameplate", "combattext", "inventory", "quickbar", "radial", "fps", "nui", "ui" };
+        string[] order = { "chat", "snippets", "dialog", "nameplate", "combattext", "inventory", "spellbook", "quickbar", "radial", "fps", "nui", "ui" };
         int at = -1;
         var all = KnobGroup.All;
         foreach (string g in order)
