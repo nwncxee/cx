@@ -662,19 +662,19 @@ vec4 CxAirMarch(ivec2 q)
     {
         float tStart = stepData[first].z, tEnd = stepData[last].z, tSpan = max(tEnd - tStart, 0.0);
         vec3 probe[CX_AIR_PROBES];
+        vec3 probeBest[CX_AIR_PROBES];
+        int probeSlot[CX_AIR_PROBES];
         for (int i = 0; i < CX_AIR_PROBES; i++)
         {
-            if (i > 0 && tSpan <= 1e-4) { probe[i] = probe[0]; continue; }
-            vec3 prPos = uEyePos + dir * (tStart + tSpan * float(i) / float(CX_AIR_PROBES - 1));
-            int prSlot;
-            vec3 prBest;
-            vec3 prLamp = CxAirLamps(prPos, prSlot, prBest);
-            if (prSlot >= 0)
+            if (i > 0 && tSpan <= 1e-4)
             {
-                float prViewD = max(-(uView * vec4(prPos, 1.0)).z, 1e-3);
-                prLamp -= prBest * (1.0 - CxAirLampVis(prSlot, prPos, prViewD));
+                probe[i] = probe[0];
+                probeBest[i] = probeBest[0];
+                probeSlot[i] = probeSlot[0];
+                continue;
             }
-            probe[i] = max(prLamp, vec3(0.0));
+            vec3 prPos = uEyePos + dir * (tStart + tSpan * float(i) / float(CX_AIR_PROBES - 1));
+            probe[i] = CxAirLamps(prPos, probeSlot[i], probeBest[i]);
         }
         vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
         vec3 sun = indoors ? vec3(0.0) : uAreaDiffuse * (CX_AIR_SUN_SHARE * CxAirPhase(dir));
@@ -702,7 +702,19 @@ vec4 CxAirMarch(ivec2 q)
             float tFrac = tSpan > 1e-4 ? clamp((sd.z - tStart) / tSpan, 0.0, 1.0) : 0.0;
             float s = tFrac * float(CX_AIR_PROBES - 1);
             int i = min(int(s), CX_AIR_PROBES - 2);
-            vec3 lamp = mix(probe[i], probe[i + 1], s - float(i));
+            float pf = s - float(i);
+            vec3 lamp = mix(probe[i], probe[i + 1], pf);
+            int s0 = probeSlot[i], s1 = probeSlot[i + 1];
+            if (s0 >= 0 && s0 == s1)
+            {
+                lamp -= mix(probeBest[i], probeBest[i + 1], pf) * (1.0 - CxAirLampVis(s0, shP, viewD));
+            }
+            else
+            {
+                if (s0 >= 0) lamp -= probeBest[i] * ((1.0 - pf) * (1.0 - CxAirLampVis(s0, shP, viewD)));
+                if (s1 >= 0) lamp -= probeBest[i + 1] * (pf * (1.0 - CxAirLampVis(s1, shP, viewD)));
+            }
+            lamp = max(lamp, vec3(0.0));
             float shade = indoors ? 0.0 : 1.0;
             if (wantSun)
             {

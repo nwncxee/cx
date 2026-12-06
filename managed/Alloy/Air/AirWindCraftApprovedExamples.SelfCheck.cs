@@ -138,11 +138,17 @@ internal static class AirWindCraftApprovedExamples
                   && dustCs.Contains("subDl", StringComparison.Ordinal),
             "dust march uses deterministic sub-stepped on-ray midpoints and slope-aware height spans without jitter lattice or temporal history");
         string upFs = ShaderSource.Get(AirScene.DustUpFs + ".glsl");
+        int mainAt = upFs.IndexOf("void main()", StringComparison.Ordinal);
+        int depthAt = mainAt >= 0 ? upFs.IndexOf("texelFetch(uGbDepth", mainAt, StringComparison.Ordinal) : -1;
+        int retAt = mainAt >= 0 ? upFs.IndexOf("return;", mainAt, StringComparison.Ordinal) : -1;
         check.Expect(!upFs.Contains("fragReact", StringComparison.Ordinal)
                   && upFs.Contains("CxAirUpBlock", StringComparison.Ordinal)
                   && upFs.Contains("CxAirUp3x3", StringComparison.Ordinal)
+                  && upFs.Contains("for (int dy = -1; dy <= 1; dy++)", StringComparison.Ordinal)
+                  && upFs.Contains("exp(-rb * 40.0)", StringComparison.Ordinal)
+                  && depthAt > mainAt && (retAt < 0 || depthAt < retAt)
                   && !upFs.Contains("uAirIndoors", StringComparison.Ordinal),
-            "dust upsample uses inner 2x2 block depth, 3x3 silhouette fallback, no reactive mask overwrite, and no interior vfog cull");
+            "dust upsample uses inner 2x2 block depth, full 3x3 silhouette fallback, depth-gated fast path, no reactive mask overwrite, and no interior vfog cull");
     }
 
     private static void SteepSlopeAndSheerCliffStability(Checker check)
