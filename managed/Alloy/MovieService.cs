@@ -102,7 +102,7 @@ public sealed unsafe partial class MovieService : IExtenderService
         PendingState p = _pending;
         if (!p.Due) return;
         p.Due = false;
-        if (Renderer.OnVulkan)
+        if (Renderer.OnVulkan && NullGl.Active)
         {
             // the engine's quad is GL, which nothing on Vulkan presents: Vulkan draws the movie or nothing does
             if (!Renderer.Movie.V && !_s.KnobSaid)
@@ -114,7 +114,7 @@ public sealed unsafe partial class MovieService : IExtenderService
             Draw(p.FrameW, p.FrameH, p.TexW, p.TexH);
             return;
         }
-        if (Renderer.Movie.V && Draw(p.FrameW, p.FrameH, p.TexW, p.TexH)) return;
+        if (ScreenOwner.Armed && Renderer.Movie.V && Draw(p.FrameW, p.FrameH, p.TexW, p.TexH)) return;
         // The engine draws this frame, in its own context and over the screen: its quad opens with Clear(1),
         // so ScreenOwner must let that one through.
         ScreenOwner.EngineFrame = true;
