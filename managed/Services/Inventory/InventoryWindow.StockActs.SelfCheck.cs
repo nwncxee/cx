@@ -17,6 +17,7 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.SwapSelfCheck", Swap);
         Suite(log, "InventoryWindow.DoubleClickSelfCheck", DoubleClicks);
         Suite(log, "InventoryWindow.DropsSelfCheck", Drops);
+        Suite(log, "InventoryWindow.LootDropSpillSelfCheck", LootDropSpill);
         Suite(log, "InventoryWindow.BarterSelfCheck", Barter);
         Suite(log, "InventoryWindow.BuySelfCheck", Buy);
         Suite(log, "InventoryWindow.StoreMotionSelfCheck", StoreMotion);
@@ -272,6 +273,104 @@ internal sealed partial class InventoryWindow
         bool qbChest = AssignsQuickbar(new InvAction(InvActKind.Drop, Gem, Other: LootChest), fromItemBag: false);
         check.Expect(qbBagPack && qbWorn && qbItemBag && !qbChest,
                      $"quickbar drops allow backpack, worn slots, and open item bags while refusing placeable containers ({qbBagPack},{qbWorn},{qbItemBag},{qbChest})");
+    }
+
+    private static void LootDropSpill(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        List<InvAction> acts = b.Acts;
+        LootModel l = w.Loot;
+        float Lx(int cx) => w.X + w.W + (6f + 33f * cx + 10f) * w.S;
+        float Ly(int r) => w.Y + (30f + 33f * r + 10f) * w.S;
+
+        // Given an open 2-page placeable chest with an item at (0,0)
+        // When the player drops a backpack item onto an empty cell (2,1)
+        // Then it is placed at exact cell (2,1)
+        l.Reset(LootChest, b.Now); l.Pages = 2; l.Fresh[0] = l.Fresh[1] = true;
+        l.Items[0] = new InvItem { Oid = Gem, X = 0, Y = 0, W = 1, H = 1, BaseId = 30 };
+        l.Count = 1;
+        b.Drag(b.Cx(4), b.Cy(0), Lx(2), Ly(1));
+        check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Put, Potion, X: 2, Y: 1, Other: LootChest),
+                     $"a backpack item dropped on an empty container cell places at (x, y) ({Said(acts)})");
+
+        // Given the same chest
+        // When the player hovers and drops a backpack item onto the occupied cell (0,0)
+        // Then the drag preview is not refused (green) and the drop sends AutoCell so the server spills it
+        w.MouseButton(true, 1, b.Cx(4), b.Cy(0), 0);
+        w.MouseMove(Lx(0), Ly(0));
+        InvAction? preview = w.Drop(w.HitTest(Lx(0), Ly(0)), inside: true, describe: false);
+        acts.Clear();
+        w.MouseButton(false, 1, Lx(0), Ly(0), 0);
+        b.Now += Stopwatch.Frequency;
+        check.Expect(preview == new InvAction(InvActKind.Put, Potion, X: AutoCell, Y: AutoCell, Other: LootChest)
+                     && acts.Count == 1 && acts[0] == new InvAction(InvActKind.Put, Potion, X: AutoCell, Y: AutoCell, Other: LootChest),
+                     $"a backpack item dropped on an occupied chest cell auto-places instead of refusing (preview={preview}, {Said(acts)})");
+        w.MarkPending(acts[0]);
+        check.Expect(l.Fresh[0] && !l.Fresh[1], $"auto-placing into an open container stales non-streamed pages (p0={l.Fresh[0]}, p1={l.Fresh[1]})");
+
+        // Given a 1-page placeable chest whose single page is completely full (35 1x1 items)
+        // When the player drops a backpack item onto an existing item
+        // Then it still sends AutoCell so the server expands the placeable to a new page/frame
+        l.Reset(LootChest, b.Now); l.Pages = 1; l.Fresh[0] = true;
+        int n = 0;
+        for (int cy = 0; cy < LootModel.Rows; cy++)
+            for (int cx = 0; cx < LootModel.Cols; cx++)
+                l.Items[n++] = new InvItem { Oid = 500u + (uint)n, X = cx, Y = cy, W = 1, H = 1, BaseId = 30 };
+        l.Count = n;
+        b.Drag(b.Cx(4), b.Cy(0), Lx(3), Ly(2));
+        check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Put, Potion, X: AutoCell, Y: AutoCell, Other: LootChest),
+                     $"a backpack item dropped onto a full 1-page placeable sends AutoCell to push to a new page ({Said(acts)})");
+
+        // Given a fixed-size item bag with room on page 0
+        // When the player drops a backpack item onto an occupied cell
+        // Then it sends AutoCell so the server spills it to a free cell
+        l.Reset(Bag, b.Now); l.IsItem = true; l.Pages = 1; l.Fresh[0] = true;
+        l.Items[0] = new InvItem { Oid = Gem, X = 0, Y = 0, W = 1, H = 1, BaseId = 30 };
+        l.Count = 1;
+        b.Drag(b.Cx(4), b.Cy(0), Lx(0), Ly(0));
+        check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Put, Potion, X: AutoCell, Y: AutoCell, Other: Bag),
+                     $"a backpack item dropped onto an occupied cell in a non-full item bag auto-places ({Said(acts)})");
+
+        // Given a bag dragged onto an open item bag
+        // Then it is refused (no bag inside a bag)
+        b.Drag(b.Cx(5), b.Cy(0), Lx(2), Ly(2));
+        check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused,
+                     $"a bag dropped into an open item bag is refused ({Said(acts)})");
+
+        // Given a fixed-size item bag that is completely full (all 35 cells occupied)
+        // When the player drops a non-mergeable backpack item onto it
+        // Then it refuses cleanly with "No room there."
+        n = 0;
+        for (int cy = 0; cy < LootModel.Rows; cy++)
+            for (int cx = 0; cx < LootModel.Cols; cx++)
+                l.Items[n++] = new InvItem { Oid = 600u + (uint)n, X = cx, Y = cy, W = 1, H = 1, BaseId = 30 };
+        l.Count = n;
+        b.Drag(b.Cx(4), b.Cy(0), Lx(0), Ly(0));
+        check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused && acts[0].Text == "No room there.",
+                     $"a genuinely full item bag refuses a non-mergeable drop ({Said(acts)})");
+
+        // Given the same full item bag, with a stackable item at (0,0) matching a stackable backpack item
+        // When the player drops the backpack stack onto it
+        // Then it still merges
+        const uint StackBag = 701, StackLoot = 702;
+        w.Model.Items[w.Model.Count++] = new InvItem { Oid = StackBag, X = 8, Y = 0, W = 1, H = 1, BaseId = 20, Stackable = true, Stack = 5 };
+        l.Items[0] = new InvItem { Oid = StackLoot, X = 0, Y = 0, W = 1, H = 1, BaseId = 20, Stackable = true, Stack = 10 };
+        b.Drag(b.Cx(8), b.Cy(0), Lx(0), Ly(0));
+        check.Expect(acts.Count == 1 && acts[0] == new InvAction(InvActKind.Merge, StackLoot, Other: StackBag),
+                     $"a stackable item dropped onto a matching stack in a full container still merges ({Said(acts)})");
+        w.Model.Count--;
+
+        // Given two items inside the same container
+        // When the player drags one onto the other
+        // Then it is refused (same-grid drop does not auto-spill, matching native)
+        l.Reset(LootChest, b.Now); l.Pages = 1; l.Fresh[0] = true;
+        l.Items[0] = new InvItem { Oid = Gem, X = 0, Y = 0, W = 1, H = 1, BaseId = 30 };
+        l.Items[1] = new InvItem { Oid = 203, X = 1, Y = 0, W = 1, H = 1, BaseId = 31 };
+        l.Count = 2;
+        b.Drag(Lx(0), Ly(0), Lx(1), Ly(0));
+        check.Expect(acts.Count == 1 && acts[0].Kind == InvActKind.Refused,
+                     $"rearranging a container item onto another item in the same container is refused ({Said(acts)})");
+        l.Reset(InventoryModel.Invalid, b.Now);
     }
 
     /// <summary>The 'InvM' tag of the other player's side of a trade, a plain <c>CGuiMultiPageMultiInvbox</c>.</summary>
