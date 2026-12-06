@@ -59,9 +59,12 @@ internal static unsafe class ScreenOwner
             log.Always("ScreenOwner: RenderInterface::Clear/SetClearColor did not hook -- the engine keeps its clears");
     }
 
+    /// <summary>Did <see cref="Install"/> hook the clear/swap entry points so Vulkan can take the present?</summary>
+    internal static bool Armed => _origClear != null && _swap != null;
+
     /// <summary>Is the screen Alloy's this frame? Whenever Alloy draws and the window is known: nothing the engine
     /// draws in GL reaches the screen.</summary>
-    internal static bool Owned => _origClear != null && _swap != null && Renderer.On && FramePump.Available;
+    internal static bool Owned => Armed && Renderer.On && FramePump.Available;
 
     [UnmanagedCallersOnly]
     private static void OnClear(uint mask)

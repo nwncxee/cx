@@ -27,6 +27,16 @@ public sealed unsafe partial class NullGl
         c.Expect(Proc("glGetString") != Proc("glNoSuchEntry"), "a named stub has its own entry");
         c.Expect(Proc("glNoSuchEntry") == Proc("glAnotherUnknown"), "every unknown entry is the one no-op");
         c.Expect(Proc("wglGetProcAddress") == Proc("glXGetProcAddressARB"), "both GetProcAddress names are one stub");
+        c.Expect(AlloyPresentRefusal(true, true, true, true) == null,
+                 "when Alloy, GuiPass and ScreenOwner are all armed, NullGl may take GL away");
+        c.Expect(AlloyPresentRefusal(false, true, true, true) != null,
+                 "when Alloy is off, NullGl keeps GL");
+        c.Expect(AlloyPresentRefusal(true, false, true, true) != null,
+                 "when AlloyRenderer never armed, NullGl keeps GL instead of leaving an unpresented Vulkan window");
+        c.Expect(AlloyPresentRefusal(true, true, false, true) != null,
+                 "when GuiPass never armed, NullGl keeps GL instead of leaving an unpresented Vulkan window");
+        c.Expect(AlloyPresentRefusal(true, true, true, false) != null,
+                 "when ScreenOwner never armed, NullGl keeps GL instead of leaving an unpresented Vulkan window");
         if (c.Ok) log.Info("NullGl.SelfCheck: passed");
     }
 }

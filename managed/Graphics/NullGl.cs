@@ -62,18 +62,28 @@ public sealed unsafe partial class NullGl : IExtenderService
         SelfCheckGuard.Run("NullGl.SelfCheck", log, () => SelfCheck(log));
     }
 
-    /// <summary>The one decision: Vulkan with Alloy on and a device that passed the probe takes the engine's GL away.
-    /// Anything else keeps the engine's context, and says why.</summary>
+    /// <summary>Why Alloy cannot own Vulkan presentation for this session, or null when it can. Checked before
+    /// stripping the engine's GL context so an early stand-down in AlloyRenderer/GuiPass/ScreenOwner never leaves
+    /// a Vulkan window with no presenter.</summary>
+    internal static string? AlloyPresentRefusal(bool rendererOn, bool alloyArmed, bool guiArmed, bool screenArmed)
+        => !rendererOn ? "Alloy is off this session (alloy.enabled=0, Vulkan refused, or the scene seam did not install)"
+         : !alloyArmed ? "the Alloy renderer never armed (its hooks did not install)"
+         : !guiArmed ? "the Alloy GUI pass never armed (screen size did not resolve or the RenderSinglePass shim stood down)"
+         : !screenArmed ? "ScreenOwner did not arm (Vulkan cannot take the present from SDL_GL_SwapWindow)"
+         : null;
+
+    /// <summary>The one decision: Vulkan with Alloy armed to present and a device that passed the probe takes the
+    /// engine's GL away. Anything else keeps the engine's context, and says why.</summary>
     private static bool Decide(NullGlState s)
     {
         ExtenderLog log = s.Log!;
         s.Decided = true;
         if (s.OrigContext == null || s.OrigSetInterval == null || s.OrigGetInterval == null || s.OrigDrawable == null)
             return false;
-        if (!CX.Alloy.Renderer.On)
+        if (AlloyPresentRefusal(CX.Alloy.Renderer.On, CX.Alloy.AlloyRenderer.ArmedForFrame,
+                                CX.Alloy.GuiPass.Armed, CX.Alloy.ScreenOwner.Armed) is string whyOff)
         {
-            log.Always("NullGl: Alloy is off this session (alloy.enabled=0, Vulkan refused, or the scene seam did not install) -- "
-                     + "the engine draws, so it keeps its GL context");
+            log.Always($"NullGl: {whyOff} -- the engine keeps its GL context");
             return false;
         }
         if (VkBackend.Refusal(log) is string why)

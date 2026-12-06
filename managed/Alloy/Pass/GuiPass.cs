@@ -26,6 +26,9 @@ internal static unsafe class GuiPass
     private static NkSdlRenderFn* _nkSlot;
     private static long _flushes;
 
+    /// <summary>Did <see cref="Install"/> arm the GUI pass at boot?</summary>
+    internal static bool Armed => _armed;
+
     /// <summary>Is the GUI Alloy's right now? Asked once per scene before it is listed; everything it names exists
     /// by then, so a scene is never listed into a flush that cannot draw it.</summary>
     internal static bool Capturing => _armed && !_failed && Renderer.Gui.V && Renderer.On;
