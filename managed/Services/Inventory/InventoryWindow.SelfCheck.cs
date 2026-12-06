@@ -472,7 +472,7 @@ internal sealed partial class InventoryWindow
                          && Glyphs(blo, loose.X, loose.Y + loose.H / 2f, loose.X + loose.W, loose.Y + loose.H) == 4,
                          "in the loot too: a single item shows no count, a stack of 10 does");
             int lootVerts = blo.VertexCount;
-            l.Fresh[2] = false;
+            l.Unsee(2);
             ClearAll();
             w.Emit(bu, bo, bgu, bgo, blu, blo, null, latlas, latlas, licons);
             check.Expect(blo.VertexCount - lootVerts == LoaderDots * 6, "a loot page not sent yet draws a loader");

@@ -137,7 +137,7 @@ internal sealed partial class InventoryWindow
     /// <summary>The service's batch for <see cref="DrawTip"/>, kept across frames.</summary>
     internal VertexBatch? TipBatch;
     private readonly HashSet<uint> _dim = new();
-    private int _dimEpoch = -1, _dimLootEpoch = -1;
+    private int _dimEpoch = -1, _dimLootEpoch = -1, _lootEpoch = -1;
     private string _dimFor = "";
 
     // ---- open / layout ----
@@ -348,6 +348,12 @@ internal sealed partial class InventoryWindow
         if (!Open) return;
         if (!Loot.Open) _wornSent = true;
         if (Model.BackpackChanged()) Model.Stale();
+        if (Loot.Open)
+        {
+            if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch) Model.Stale();
+            _lootEpoch = Loot.Epoch;
+        }
+        else _lootEpoch = -1;
         TakeAllTick(now);
         LootTick(dt);
         if (!Scrolled) return;
@@ -781,8 +787,9 @@ internal sealed partial class InventoryWindow
 
     /// <summary>The server sends each grid's streamed page only, so an action whose result shows on another page touches that
     /// page (asked for next): a move's or a buy's target, the loot page a take empties, the stack a merge grows, the page a
-    /// use, split, drop or radial changes. An item the server places itself (a Take it picks the cell for, the new half of a
-    /// split, a store's buy) may land on any page, so every other backpack page goes stale.</summary>
+    /// use, split, drop, aim, target or radial changes. An item the server places or removes itself (a Take it picks the cell
+    /// for, the new half of a split, a store's buy, a container use, radial or target script) may touch any page, so every
+    /// other backpack page goes stale.</summary>
     private void Touch(in InvAction a)
     {
         switch (a.Kind)
@@ -794,10 +801,11 @@ internal sealed partial class InventoryWindow
             case InvActKind.Buy when a.X == AutoCell: Model.Stale(); return;
             case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(); return;
             case InvActKind.Move or InvActKind.Unequip: Model.Touch(a.Y / InventoryModel.Rows); return;
-            case InvActKind.Put: Loot.Touch(a.Y / LootModel.Rows); return;
+            case InvActKind.Put: TouchAt(a.Oid); Loot.Touch(a.Y / LootModel.Rows); return;
             case InvActKind.Take: TouchAt(a.Oid); Model.Touch(a.Y / InventoryModel.Rows); return;
-            case InvActKind.Split: TouchAt(a.Oid); Model.Stale(); return;
-            case InvActKind.Merge or InvActKind.Use or InvActKind.Drop or InvActKind.Radial: TouchAt(a.Oid); return;
+            case InvActKind.Split or InvActKind.Merge or InvActKind.Use or InvActKind.Radial or InvActKind.Aim or InvActKind.Target:
+                TouchAt(a.Oid); Model.Stale(); return;
+            case InvActKind.Drop: TouchAt(a.Oid); return;
         }
     }
 
