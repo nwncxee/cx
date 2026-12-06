@@ -25,13 +25,18 @@ public static partial class UiHost
         var saved = new List<Window>(_windows);
         Window? focused = Focused;
         int z = _zCounter, back = _backZ;
+        Window?[] grabs = _grab.Snapshot();
+        uint nuiHeld = UiInputService.SwapNuiHeld(0);
         _windows.Clear();
+        _grab.Clear();
         try { body(); }
         finally
         {
             _windows.Clear(); _windows.AddRange(saved);
             Focused = focused;
             _zCounter = z; _backZ = back;
+            _grab.Restore(grabs);
+            UiInputService.SwapNuiHeld(nuiHeld);
         }
     }
 

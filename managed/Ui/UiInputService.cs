@@ -14,6 +14,36 @@ public sealed unsafe class UiInputService : IExtenderService
 {
     private static ExtenderLog? _log;
 
+    private sealed class PointerState
+    {
+        public uint NuiHeldMask;
+    }
+
+    private static readonly PointerState _pointer = new();
+
+    private static bool HasNuiButtonHeld => _pointer.NuiHeldMask != 0;
+
+    private static void MarkNuiButton(byte btn)
+    {
+        if (btn < 32) _pointer.NuiHeldMask |= 1u << btn;
+    }
+
+    private static bool ClearNuiButton(byte btn)
+    {
+        if (btn >= 32) return false;
+        uint bit = 1u << btn;
+        bool was = (_pointer.NuiHeldMask & bit) != 0;
+        _pointer.NuiHeldMask &= ~bit;
+        return was;
+    }
+
+    internal static uint SwapNuiHeld(uint mask)
+    {
+        uint prev = _pointer.NuiHeldMask;
+        _pointer.NuiHeldMask = mask;
+        return prev;
+    }
+
     internal const byte SdlButtonLeft = 1;  // not-an-offset: SDL_BUTTON_LEFT
     private const uint SdlEscape = 0x1B;   // not-an-offset: SDL key code
     private const int GuiPressMask = 1, GuiWheelMask = 8;
@@ -99,8 +129,9 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         CX.Services.NuiItems.ItemDragService.OnMotion(mx, my);
         CX.Services.NuiItems.ItemMenuService.OnPointer(mx, my);
-        if (UiHost.HoverToFocus) HoverMoved(mx, my, new AtPointer(GuiPressMask));
-        return UiHost.DispatchMouseMotion(mx, my) ? (byte)1 : (byte)0;
+        var under = new AtPointer(GuiPressMask);
+        if (UiHost.HoverToFocus && !HasNuiButtonHeld) HoverMoved(mx, my, under);
+        return RouteMotion(mx, my, under) == PointerOutcome.Taken ? (byte)1 : (byte)0;
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -126,7 +157,7 @@ public sealed unsafe class UiInputService : IExtenderService
             CX.Services.Nui.NuiModelView.OnRelease();
             CX.Services.NuiItems.ItemDragService.OnRelease();
         }
-        return UiHost.DispatchMouseButton(false, btn, mx, my) ? (byte)1 : (byte)0;
+        return RouteRelease(btn, mx, my, new AtPointer(GuiPressMask)) == PointerOutcome.Taken ? (byte)1 : (byte)0;
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -147,9 +178,14 @@ public sealed unsafe class UiInputService : IExtenderService
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void CbFocusChanged(byte _focused, nint exoApp)
+    private static void CbFocusChanged(byte focused, nint exoApp)
     {
         ClientApi.LiveExoApp = exoApp;
+        if (focused == 0)
+        {
+            UiHost.ClearPointerGrabs();
+            _pointer.NuiHeldMask = 0;
+        }
     }
 
     // ---- Shared Arbiter / Esc / Pointer Routing (used directly by SelfChecks too) ----
@@ -237,10 +273,13 @@ public sealed unsafe class UiInputService : IExtenderService
 
     internal static PointerOutcome RoutePress<T>(byte btn, int mx, int my, in T under) where T : struct, IPointerUnder
     {
+        UiHost.TakePointerGrab(btn);
+        ClearNuiButton(btn);
         bool cxOver = UiHost.OverGuiAt(mx, my);
         if (UiHost.DispatchMouseButton(true, btn, mx, my, captureOnly: true)) return PointerOutcome.Taken;
         if (under.Nui && btn == SdlButtonLeft) { CX.Services.Nui.HeldImageService.OnPress(); CX.Services.NuiItems.ItemDragService.OnPress(mx, my); CX.Services.Nui.NuiModelView.OnPress(); }
-        if (under.Nui || (under.Gui && !under.MenuOurs && !cxOver)) { UiHost.Blur(); return PointerOutcome.Engine; }
+        if (under.Nui) { MarkNuiButton(btn); UiHost.Blur(); return PointerOutcome.Engine; }
+        if (under.Gui && !under.MenuOurs && !cxOver) { UiHost.Blur(); return PointerOutcome.Engine; }
         if (under.Gui && !under.MenuOurs)
         {
             if (UiHost.OfferOverGui(true, btn, mx, my)) return PointerOutcome.Taken;
@@ -249,6 +288,29 @@ public sealed unsafe class UiInputService : IExtenderService
         }
         if (!UiHost.HoverToFocus) UiHost.FocusAt(mx, my);
         return UiHost.DispatchMouseButton(true, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
+    }
+
+    internal static PointerOutcome RouteMotion<T>(int mx, int my, in T under) where T : struct, IPointerUnder
+    {
+        if (UiHost.HasPointerGrab)
+            return UiHost.DispatchMouseMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
+        if (HasNuiButtonHeld) return PointerOutcome.Engine;
+        if (under.Nui)
+            return UiHost.DispatchMouseMotion(mx, my, captureOnly: true) ? PointerOutcome.Taken : PointerOutcome.Engine;
+        return UiHost.DispatchMouseMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
+    }
+
+    internal static PointerOutcome RouteRelease<T>(byte btn, int mx, int my, in T under) where T : struct, IPointerUnder
+    {
+        if (UiHost.TakePointerGrab(btn) != null)
+        {
+            ClearNuiButton(btn);
+            return UiHost.DispatchMouseButton(false, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
+        }
+        if (ClearNuiButton(btn)) return PointerOutcome.Engine;
+        if (under.Nui)
+            return UiHost.DispatchMouseButton(false, btn, mx, my, captureOnly: true) ? PointerOutcome.Taken : PointerOutcome.Engine;
+        return UiHost.DispatchMouseButton(false, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
     }
 
     internal static PointerOutcome RouteWheel<T>(int dy, float x, float y, in T under) where T : struct, IPointerUnder
