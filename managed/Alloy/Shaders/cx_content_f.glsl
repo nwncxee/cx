@@ -203,6 +203,8 @@ void CxConFillLights()
 #define invScreenWidth (uPixel.x)
 #define invScreenHeight (uPixel.y)
 #define fAspectRatio (uPixel.z)
+#define fPixelToDistanceCoeffModifier 0.828427
+#define fNDCToView 0.414214
 #define nearClip (clipParams.x)
 #define farClip (clipParams.y)
 #define fDepthToLinearModifier (clipParams.z)
@@ -270,6 +272,15 @@ void ApplyFog(inout vec4 c) { }
 #ifndef CX_CON_HAS_SetupViewToSurfaceNormal
 void SetupViewToSurfaceNormal() { }
 #endif
+// PLT-aware texUnit0 read: on a PLT draw uTex holds the raw pair texture, so content sampling texUnit0 directly
+// resolves through the palette (CxDiffuse / GuiPlt), matching vanilla's baked PLT.
+#ifdef CX_GUI_TWIN
+vec4 CxTexUnit0(vec2 uv) { int f = int(uGui[cxGuiRec + 13].x); return (f & 32) != 0 ? GuiPlt(cxGuiRec, f, uv) : GuiSampleTex(cxGuiRec, f, uv); }
+vec4 CxTexUnit0(vec2 uv, float bias) { return CxTexUnit0(uv); }
+#else
+vec4 CxTexUnit0(vec2 uv) { return CxDiffuse(uTex, uv, uLodBias, vDraw); }
+vec4 CxTexUnit0(vec2 uv, float bias) { return CxDiffuse(uTex, uv, bias, vDraw); }
+#endif
 // inc_material's rebuild of the generated material, for a stage that changes its reflectivity or its colour after the
 // setup call: Alloy's synthesis again, over the reflectivity the stage left and the albedo it passes. A material that
 // declares the modern vocabulary keeps what it declared.
@@ -278,9 +289,10 @@ void SetupSpecularity(vec3 c)
 {
     if (CxHostMat.w > 0.5) return;
     vec4 declared = uDraw[vDraw].pbr;
-    vec3 pbr = CxSynthPbr(declared.xyz, int(declared.w), fEnvMapLevel, CxHostMat.x, CxHostMat.y);
+    int slots = int(declared.w) & CX_CONTENT_SLOT_MASK;
+    vec3 pbr = CxSynthPbr(declared.xyz, slots, fEnvMapLevel, CxHostMat.x, CxHostMat.y);
     fSpecularity = pbr.x; fRoughness = pbr.y; fMetallicness = pbr.z;
-    SpecularColor = CxSpecColor(uDraw[vDraw].spc, c, pbr.z, int(declared.w));
+    SpecularColor = CxSpecColor(uDraw[vDraw].spc, c, pbr.z, slots);
 }
 #endif
 #ifndef CX_CON_HAS_SetupOcclusion
@@ -327,6 +339,9 @@ vec3 SampleEnvironmentMap(vec2 uv, float lod) { return CX_ENV_GREY_LIN; }
 #ifndef CX_CON_HAS_GetFog
 float GetFog(float d) { return 0.0; }
 #endif
+#ifndef CX_CON_HAS_GetFogAlpha
+float GetFogAlpha(float f) { return clamp(f, 0.0, 1.0); }
+#endif
 // Linear view depth off the depth buffer the engine binds as texFBDepth -- only ever bound for its framebuffer
 // effects, so on a world part this reads whatever the scene depth holds, as it does there.
 #ifndef CX_CON_HAS_GetDepth
@@ -338,4 +353,30 @@ float GetFragmentViewZ() { return -vDepth; }
 #endif
 #ifndef CX_CON_HAS_GetViewZFromDepth
 float GetViewZFromDepth(vec2 uv) { return -GetDepth(uv); }
+#endif
+// Camera-centred world position (the content environment's view space) at screen UV uv and linear view depth d.
+#ifndef CX_CON_HAS_GetViewPositionFromDepth
+vec3 GetViewPositionFromDepth(vec2 uv, float d)
+{
+    vec4 w = m_vp_inv * vec4(uv * 2.0 - 1.0, 0.5, 1.0);
+    return (w.xyz - uEyePos * w.w) * d;
+}
+#endif
+// Surface normal in camera-centred world space, reconstructed from the scene depth buffer around screen UV uv.
+#ifndef CX_CON_HAS_GetNormalVector
+vec3 GetNormalVector(vec2 uv)
+{
+    vec3 c = GetViewPositionFromDepth(uv, GetDepth(uv));
+    vec2 dx = vec2(vPixelSize.x, 0.0), dy = vec2(0.0, vPixelSize.y);
+    vec3 rx = GetViewPositionFromDepth(uv + dx, GetDepth(uv + dx)) - c;
+    vec3 lx = c - GetViewPositionFromDepth(uv - dx, GetDepth(uv - dx));
+    vec3 ty = GetViewPositionFromDepth(uv + dy, GetDepth(uv + dy)) - c;
+    vec3 by = c - GetViewPositionFromDepth(uv - dy, GetDepth(uv - dy));
+    vec3 hx = dot(rx, rx) < dot(lx, lx) ? rx : lx;
+    vec3 vy = dot(ty, ty) < dot(by, by) ? ty : by;
+    vec3 n = cross(vy, hx);
+    if (dot(n, c) > 0.0) n = -n;
+    float l = length(n);
+    return l > 1e-6 ? n / l : vec3(0.0, 0.0, 1.0);
+}
 #endif

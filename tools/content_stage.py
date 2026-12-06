@@ -152,6 +152,15 @@ FN_DEF = re.compile(r"^[ \t]*(?:(?:lowp|mediump|highp|const)\s+)*" + GLSL_TYPE +
 GUARD = re.compile(r"^[ \t]*#[ \t]*ifndef[ \t]+(\w+)[ \t]*\r?\n[ \t]*#[ \t]*define[ \t]+\1\b", re.M)
 OWN_COVERAGE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+(?:ENVIRONMENT_MAP|NO_TEXTURE)[ \t]+1\b", re.M)
 ENV_STAGE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+ENVIRONMENT_MAP[ \t]+1\b", re.M)
+MAP_DEFINES = (
+    (1, re.compile(r"^[ \t]*#[ \t]*define[ \t]+NORMAL_MAP[ \t]+(\d+)\b", re.M)),
+    (2, re.compile(r"^[ \t]*#[ \t]*define[ \t]+SPECULAR_MAP[ \t]+(\d+)\b", re.M)),
+    (4, re.compile(r"^[ \t]*#[ \t]*define[ \t]+ROUGHNESS_MAP[ \t]+(\d+)\b", re.M)),
+    (8, re.compile(r"^[ \t]*#[ \t]*define[ \t]+HEIGHT_MAP[ \t]+(\d+)\b", re.M)),
+    (16, re.compile(r"^[ \t]*#[ \t]*define[ \t]+SELF_ILLUMINATION_MAP[ \t]+(\d+)\b", re.M)),
+)
+TEX_UNIT0_READ = re.compile(r"\b(?:texture2D|texture)\s*\(\s*texUnit0\s*,\s*")
+STAGE_TYPE_COND = re.compile(r"^\s*\(?\s*SHADER_TYPE\s*(==|!=)\s*([12])\s*\)?\s*(?://.*|/\*.*)?$")
 KEYHOLE_DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+KEYHOLING[ \t]+(\d+)", re.M)
 ALPHA_WRITE = re.compile(r"\b(?:FragmentColor|gl_FragColor)\s*=\s*vec4\s*\(")
 OPENER_RHS = re.compile(r"\s*1(?:\.0*)?\s*\)")
@@ -222,6 +231,68 @@ def defined_cx(defs):
 ELIF_WORD = re.compile(r"#(\s*)elif\b")
 SELF_ILLUM = "cxSelfIllum"
 SELF_ILLUM_USE = re.compile(r"\b" + SELF_ILLUM + r"\b")
+
+
+def _eval_stage_type(rest, fragment):
+    m = STAGE_TYPE_COND.match(rest)
+    if not m:
+        return None
+    want = int(m.group(2))
+    cur = 2 if fragment else 1
+    return (cur == want) if m.group(1) == "==" else (cur != want)
+
+
+def stage_branch(text, fragment):
+    """Settle conditionals on SHADER_TYPE alone for this stage (1 vertex, 2 fragment), keeping line count."""
+    if "SHADER_TYPE" not in text:
+        return text
+    lines = text.split("\n")
+    stack = []   # [ours, parent, on, taken]
+    for i, line in enumerate(lines):
+        active = not stack or stack[-1][2]
+        d = COND_LINE.match(line)
+        if not d:
+            if not active:
+                lines[i] = ""
+            continue
+        word, rest = d.group(1), d.group(2)
+        if word in ("if", "ifdef", "ifndef"):
+            on = _eval_stage_type(rest, fragment) if word == "if" else None
+            stack.append([True, active, active and on, on] if on is not None else [False, active, active, False])
+            if on is not None or not active:
+                lines[i] = ""
+            continue
+        if not stack:
+            return text
+        c = stack[-1]
+        ours, parent = c[0], c[1]
+        if word == "endif":
+            stack.pop()
+        elif ours and word == "else":
+            c[2], c[3] = parent and not c[3], True
+        elif ours and c[3]:
+            c[2] = False
+        elif ours:
+            on = _eval_stage_type(rest, fragment)
+            if on is not None:
+                c[2], c[3] = parent and on, on
+            else:
+                stack[-1] = [False, parent, parent, False]
+                if parent:
+                    lines[i] = ELIF_WORD.sub(r"#\1if", line, count=1)
+                    continue
+        if ours or not parent:
+            lines[i] = ""
+    return "\n".join(lines) if not stack else text
+
+
+def map_slot_bits(flat):
+    bits = 0
+    for bit, rx in MAP_DEFINES:
+        ms = rx.findall(flat)
+        if ms and ms[-1] == "1":
+            bits |= bit
+    return bits
 
 
 def alloy_branch(text, defined=CX_NAMES):
@@ -787,7 +858,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
     if text is None:
         r.refused = missing
         return r
-    text = DIRECTIVE.sub("", text)
+    text = stage_branch(DIRECTIVE.sub("", text), fragment)
     cx = defined_cx(env + "\n" + (vanilla_defs if vanilla_defs else ahead))
     if fragment:
         text = alloy_branch(text, cx)
@@ -795,7 +866,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         r.refused = f"{resref}.shd has no void main() to run"
         return r
     own_text, _ = resolve(stage, chain, "", [resref.lower()], 0, [0])
-    flat = COMMENTS.sub(" ", own_text or text)
+    flat = stage_branch(COMMENTS.sub(" ", own_text or text), fragment)
     if fragment:
         flat = alloy_branch(flat, cx)
     r.reads_plt = bool(re.search(r"\bPLTscheme\b", flat))
@@ -816,6 +887,8 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
     text = MAIN_FN.sub(f"void {(SKY_MAIN_FN if sky else PRE_FN) if fragment else VERTEX_FN}()", text)
     if fragment:
         text = to_working_colour(text, MAIN_OUT if main_out else None)
+    if fragment and not sky:
+        text = TEX_UNIT0_READ.sub("CxTexUnit0(", text)
     text = PLT_DECL.sub("", text)
     text = indexed(text, PLT_OPEN, "CxPltScheme(vDraw, " if fragment else "CxPltScheme(cxConDraw, ")
     text = BONES_DECL.sub("", text)
@@ -837,15 +910,20 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         text = re.sub(rf"\b{f}\b", OWN_PREFIX + f, text)
     guards = set(GUARD.findall(text))
     own = [n for n in dict.fromkeys(OWN_DEFINE.findall(text)) if n not in guards]
+    own_set = set(own)
+    if own_set:
+        text = OWN_DEFINE.sub(lambda m: f"#undef {m.group(1)}\n{m.group(0)}" if m.group(1) in own_set else m.group(0), text)
     fns = list(dict.fromkeys(FN_DEF.findall(COMMENTS.sub(" ", text))))
     env_defs = list(dict.fromkeys(OWN_DEFINE.findall(env)))
     und = lambda names: "".join(f"#undef {n}\n" for n in names)
     sky_uniforms = "".join(f"uniform vec4 cxSkyP{l};\nuniform int cxSkyOn{l};\n" for l in sorted(sky_lanes)) if sky_lanes else ""
+    slot_mask = f"#define CX_CONTENT_SLOT_MASK (~31 | {map_slot_bits(flat)})\n" if (fragment and not sky) else ""
     host = ((f"// ---- content stage {resref}\n" if fragment else f"// ---- content vertex stage {resref}\n")
             + f"#define BUILD_VERSION {build[0]}\n#define BUILD_REVISION {build[1]}\n"
+            + slot_mask
             + "".join(f"#define CX_CON_HAS_{f}\n" for f in fns)
             + env + ("" if env.endswith("\n") else "\n") + sky_uniforms
-            + und(own + undef) + text + "\n"
+            + und(undef) + text + "\n"
             + ("" if (fragment and sky) else fragment_wrapper(r) if fragment else VERTEX_WRAPPER)
             + und(own) + und(env_defs + macros + [f"CX_CON_HAS_{f}" for f in fns])
             + "#undef BUILD_VERSION\n#undef BUILD_REVISION\n")
@@ -992,6 +1070,15 @@ FIXTURE = {
                    '    if (texture10Bound == 1) col += texture2D(texUnit10, dir.xy).rgb;\n'
                    '    if (texNoiseBound == 1) col *= 0.9 + 0.1 * texture2D(texUnitNoise, dir.xy).r;\n'
                    '    FragmentColor = vec4(col, 1.0);\n    ApplyStandardShader();\n    outSkyCol = FragmentColor;\n}\n'),
+    "cx_fixdualinc": ("#if SHADER_TYPE == 1\nvarying vec3 vDualCol;\nvoid main()\n{\n    ApplyStandardShader();\n    vDualCol = vec3(1.0);\n}\n"
+                      "#else\nvarying vec3 vDualCol;\nuniform float fDualDark;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                      "    SetupStandardShaderInputs();\n    vec4 t = texture2D(texUnit0, vTexCoords);\n    FragmentColor.rgb = t.rgb * vDualCol;\n"
+                      "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n    if (fDualDark > 0.0) gl_FragColor.a = 0.9;\n}\n#endif\n"),
+    "cx_fixdualv": '#define SHADER_TYPE 1\n#include "inc_standard"\n#include "cx_fixdualinc"\n',
+    "cx_fixdualf": '#define SHADER_TYPE 2\n#define NORMAL_MAP 0\n#define SPECULAR_MAP 0\n#include "inc_standard"\n#include "cx_fixdualinc"\n',
+    "cx_fixredef": ('#define SHADER_TYPE 2\n#define NORMAL_MAP 1\n#define SPECULAR_MAP 1\n'
+                    'vec2 HelperUV() { return vVertexTexCoords; }\n#define vVertexTexCoords HelperUV()\n#include "inc_standard"\n'
+                    'void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n'),
 }
 # Content inc_target copies, each with the inc_standard it runs under and the entry points Alloy's adapter must call, in
 # order: the engine's own on the working colour (a comment naming the split must not pick it), and the split pair, with
@@ -1218,4 +1305,20 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
                     or "uniform vec4 cxSkyP0;" not in sky_f.host or "uniform int cxSkyOn1;" not in sky_f.host
                     or "CxContentBody" in sky_f.host or "CxHostSurface" in sky_f.host):
                 bad.append("sky FS translation did not use CxVanMain/CxVanOut or cxSkyP/On loose uniforms, or emitted content wrappers")
+    dual_v = translate("cx_fixdualv", False, FIXTURE.get, env_vs, "", "", std_vs, "", partner="cx_fixdualf")
+    dual_f = translate("cx_fixdualf", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "",
+                       vertex=dual_v if not dual_v.refused else None, partner="cx_fixdualv")
+    if (dual_v.refused or dual_f.refused or dual_v.outputs != {"vDualCol"}
+            or not dual_f.post or not dual_f.alpha_post or dual_f.forward_only()
+            or "void CxContentMain()" not in dual_f.host or "void CxContentPost()" not in dual_f.host
+            or "CxTexUnit0(vTexCoords)" not in dual_f.host
+            or "#define CX_CONTENT_SLOT_MASK (~31 | 0)" not in dual_f.host):
+        bad.append(f"dual-stage SHADER_TYPE include / texUnit0 / slot mask failed: {dual_v.refused or dual_f.refused}")
+    redef = translate("cx_fixredef", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    helper_at = redef.host.find("vec2 HelperUV()")
+    undef_at = redef.host.find("#undef vVertexTexCoords\n#define vVertexTexCoords HelperUV()")
+    if (redef.refused or helper_at < 0 or undef_at <= helper_at
+            or redef.host.find("#undef vVertexTexCoords\n") != undef_at
+            or "#define CX_CONTENT_SLOT_MASK (~31 | 3)" not in redef.host):
+        bad.append(f"mid-file #define vVertexTexCoords or map slot mask failed: {redef.refused}")
     return bad

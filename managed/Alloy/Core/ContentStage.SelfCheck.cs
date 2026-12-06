@@ -124,6 +124,15 @@ internal static partial class ContentStage
                        + "    if (texture10Bound == 1) col += texture2D(texUnit10, dir.xy).rgb;\n"
                        + "    if (texNoiseBound == 1) col *= 0.9 + 0.1 * texture2D(texUnitNoise, dir.xy).r;\n"
                        + "    FragmentColor = vec4(col, 1.0);\n    ApplyStandardShader();\n    outSkyCol = FragmentColor;\n}\n",
+        ["cx_fixdualinc"] = "#if SHADER_TYPE == 1\nvarying vec3 vDualCol;\nvoid main()\n{\n    ApplyStandardShader();\n    vDualCol = vec3(1.0);\n}\n"
+                          + "#else\nvarying vec3 vDualCol;\nuniform float fDualDark;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n"
+                          + "    SetupStandardShaderInputs();\n    vec4 t = texture2D(texUnit0, vTexCoords);\n    FragmentColor.rgb = t.rgb * vDualCol;\n"
+                          + "    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n    if (fDualDark > 0.0) gl_FragColor.a = 0.9;\n}\n#endif\n",
+        ["cx_fixdualv"] = "#define SHADER_TYPE 1\n#include \"inc_standard\"\n#include \"cx_fixdualinc\"\n",
+        ["cx_fixdualf"] = "#define SHADER_TYPE 2\n#define NORMAL_MAP 0\n#define SPECULAR_MAP 0\n#include \"inc_standard\"\n#include \"cx_fixdualinc\"\n",
+        ["cx_fixredef"] = "#define SHADER_TYPE 2\n#define NORMAL_MAP 1\n#define SPECULAR_MAP 1\n"
+                        + "vec2 HelperUV() { return vVertexTexCoords; }\n#define vVertexTexCoords HelperUV()\n#include \"inc_standard\"\n"
+                        + "void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
     };
 
     /// <summary>CX_ALLOY conditionals nested in a dead branch, an <c>#else</c>, an <c>#elif</c> that opens a plain
@@ -335,6 +344,21 @@ internal static partial class ContentStage
                      && skyF.Host.Contains("uniform vec4 cxSkyP0;") && skyF.Host.Contains("uniform int cxSkyOn1;")
                      && !skyF.Host.Contains("CxContentBody") && !skyF.Host.Contains("CxHostSurface"),
                      "sky FS translation did not use CxVanMain/CxVanOut or cxSkyP/On loose uniforms, or emitted content wrappers");
+        Result dualV = Translate("cx_fixdualv", false, FixtureText, AlloyRenderer.ContentEnvVs, "", "", 8193, 37, partner: "cx_fixdualf");
+        Result dualF = Translate("cx_fixdualf", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37,
+                                 dualV.Refused == null ? dualV : null, "cx_fixdualv");
+        check.Expect(dualV.Refused == null && dualF.Refused == null && dualV.Outputs.SetEquals(["vDualCol"])
+                     && dualF.Post && dualF.AlphaPost && !dualF.ForwardOnly
+                     && dualF.Host.Contains("void CxContentMain()") && dualF.Host.Contains("void CxContentPost()")
+                     && dualF.Host.Contains("CxTexUnit0(vTexCoords)") && dualF.Host.Contains("#define CX_CONTENT_SLOT_MASK (~31 | 0)"),
+                     $"dual-stage SHADER_TYPE include / texUnit0 / slot mask failed: {dualV.Refused ?? dualF.Refused}");
+        Result redef = Plain("cx_fixredef");
+        int helperAt = redef.Host.IndexOf("vec2 HelperUV()", System.StringComparison.Ordinal);
+        int undefAt = redef.Host.IndexOf("#undef vVertexTexCoords\n#define vVertexTexCoords HelperUV()", System.StringComparison.Ordinal);
+        check.Expect(redef.Refused == null && helperAt >= 0 && undefAt > helperAt
+                     && redef.Host.IndexOf("#undef vVertexTexCoords\n", System.StringComparison.Ordinal) == undefAt
+                     && redef.Host.Contains("#define CX_CONTENT_SLOT_MASK (~31 | 3)"),
+                     $"mid-file #define vVertexTexCoords or map slot mask failed: {redef.Refused}");
         log.Info(check.Ok ? "ContentStage.SelfCheck: passed" : "ContentStage.SelfCheck: FAILED");
         return check.Ok;
     }
