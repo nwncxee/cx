@@ -76,6 +76,20 @@ public sealed unsafe class SelectableText
         return true;
     }
 
+    /// <summary>Read plain text from the system clipboard (SDL_GetClipboardText). Null when empty or unresolved.</summary>
+    public static string? Paste()
+    {
+        if (EngineFn.SdlGetClipboardText == null) return null;
+        IntPtr p = EngineFn.SdlGetClipboardText();
+        if (p == IntPtr.Zero) return null;
+        byte* s = (byte*)p;
+        int n = 0;
+        while (s[n] != 0) n++;
+        string text = n > 0 ? Encoding.UTF8.GetString(s, n) : "";
+        if (EngineFn.SdlFree != null) EngineFn.SdlFree(p);
+        return text.Length > 0 ? text : null;
+    }
+
     /// <summary>Off-device proof: the edge geometry (cumulative advances + justify), the point-to-rune
     /// hit-test, and the selection-range normalize/clamp/clear. No GL, no device.</summary>
     public static void SelfCheck(ExtenderLog log)

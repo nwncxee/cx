@@ -74,7 +74,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
             OnMouseButton = (down, button, x, y) => OnMouseButton(panel, w, down, button, x, y),
             OnMouseMotion = (x, y) => OnMouseMotion(panel, w, x, y),
             OnMouseWheel = dy => panel.Open && Visible && panel.MouseWheel(dy),
-            OnKey = (sdlKey, _) => OnKey(panel, w, sdlKey),
+            OnKey = (sdlKey, mods) => OnKey(panel, w, sdlKey, mods),
             OnText = payload => OnText(panel, payload),
             HitTestOverride = (px, py) => panel.Open && Visible && panel.Contains(px, py),
             PopupOpen = () => panel.Drop.Open || panel.Tip.Alpha > 0f,
@@ -192,12 +192,12 @@ public sealed unsafe class KnobPanelService : IExtenderService
         return r && panel.Open && Visible;
     }
 
-    /// <summary>While open the window owns the keyboard, so every key lands here. Escape closes; Enter and
-    /// Backspace drive a field edit; typed characters arrive as text.</summary>
-    private static bool OnKey(KnobPanel panel, Window window, uint sdlKey)
+    /// <summary>While open the window owns the keyboard, so every key lands here. Escape closes; Enter,
+    /// Backspace and navigation keys drive a field edit; typed characters arrive as text.</summary>
+    private static bool OnKey(KnobPanel panel, Window window, uint sdlKey, int sdlMods)
     {
         if (!panel.Open) return false;
-        if (!panel.Key(sdlKey)) Close(panel, window);
+        if (!panel.Key(sdlKey, sdlMods)) Close(panel, window);
         return true;
     }
 

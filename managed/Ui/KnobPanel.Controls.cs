@@ -27,11 +27,7 @@ public sealed partial class KnobPanel
             Outline(b, x0, y0, x1, y1, editing ? Accent2 : Frame2, a);
         }
         float tx0 = x0 + 0.4f * em, clip = x1 - 0.3f * em, baseY = (y0 + y1) * 0.5f - body.LineHeight * 0.5f + body.Ascent;
-        if (editing)
-        {
-            float end = UiText.DrawTyped(b, body, _editText, UiText.TailFrom(body, _editText, clip - tx0 - 2f), tx0, baseY, Tx, clip, a);
-            Fill(b, end, y0 + 0.2f * em, end + 1.5f, y1 - 0.2f * em, Hi);
-        }
+        if (editing) DrawEditText(b, body, tx0, clip, y0, y1, baseY, a);
         else if (r.Value.Length > 0) UiText.Draw(b, body, r.Value, tx0, baseY, Tx, clip, a);
         else UiText.Draw(b, body, r.Text, tx0, baseY, Tx3, clip, a);
         if (r.Adds)
@@ -77,13 +73,15 @@ public sealed partial class KnobPanel
             Fill(b, vx0, vy0, vx1, vy1, Input, alpha);
             Outline(b, vx0, vy0, vx1, vy1, editing ? Accent2 : Frame2, alpha);
         }
-        string vtext = editing ? _editText : r.Value;
         float vbase = cy - body.LineHeight * 0.5f + body.Ascent;
-        float vw = UiText.Measure(body, vtext);
-        float vx = editing ? vx0 + 0.3f * em : vx1 - 0.3f * em - vw;
-        if (vx < vx0 + 0.2f * em) vx = vx0 + 0.2f * em;
-        float vend = UiText.Draw(b, body, vtext, vx, vbase, Tx, vx1 - 0.2f * em, alpha);
-        if (editing) Fill(b, vend, vy0 + 0.2f * em, vend + 1.5f, vy1 - 0.2f * em, Hi);
+        if (editing) DrawEditText(b, body, vx0 + 0.3f * em, vx1 - 0.2f * em, vy0, vy1, vbase, alpha);
+        else
+        {
+            float vw = UiText.Measure(body, r.Value);
+            float vx = vx1 - 0.3f * em - vw;
+            if (vx < vx0 + 0.2f * em) vx = vx0 + 0.2f * em;
+            UiText.Draw(b, body, r.Value, vx, vbase, Tx, vx1 - 0.2f * em, alpha);
+        }
         if (unit.Length > 0) UiText.Draw(b, small, unit, vx1 + 0.3f * em, cy - small.LineHeight * 0.5f + small.Ascent, Tx3, vx1 + 0.3f * em + UnitW, alpha);
     }
 

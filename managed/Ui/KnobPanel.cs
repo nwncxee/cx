@@ -43,9 +43,10 @@ public sealed partial class KnobPanel
     /// <summary>Time source for the confirm window and the copied flash; the self-check substitutes a fake clock.
     /// Stopwatch ticks.</summary>
     internal static Func<long> Clock = Stopwatch.GetTimestamp;
-    /// <summary>The clipboard: SDL on both platforms through <see cref="SelectableText.Copy"/>; the self-check
-    /// substitutes a recorder.</summary>
+    /// <summary>The clipboard: SDL on both platforms through <see cref="SelectableText.Copy"/> and
+    /// <see cref="SelectableText.Paste"/>; the self-check substitutes recorders.</summary>
     internal static Func<string, bool> CopyText = SelectableText.Copy;
+    internal static Func<string?> PasteText = SelectableText.Paste;
     /// <summary>A group's parent master; the self-check's throwaway groups are not in the registry, so it
     /// resolves them itself.</summary>
     internal Func<KnobGroup, Knob<bool>?> ResolveParent = g => g.Parent;
@@ -240,6 +241,7 @@ public sealed partial class KnobPanel
     private bool _moving; private float _mgx, _mgy;
     private Row? _grab;
     private Row? _editRow; private string _editText = "";
+    private int _editCaret, _editAnchor, _editScroll;
     private int _hoverCat = -1, _hoverSub = -1;
     private Row? _hoverRow;
     private float _lastMx, _lastMy;
@@ -288,7 +290,7 @@ public sealed partial class KnobPanel
     /// baked at <paramref name="em"/>. Keeps the last category / submenu selection.</summary>
     public void OpenAt(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
-        Open = true; _pressed = Modal; _grab = null; _moving = false; _editRow = null; _editText = ""; Collapsed = false; _keyKnob = null;
+        Open = true; _pressed = Modal; _grab = null; _moving = false; ClearEdit(); Collapsed = false; _keyKnob = null;
         _confirm = null; _copied = null;
         Drop.Close(); Tip.Cut();
         Measure(vpW, vpH, em, body, small);
@@ -338,7 +340,7 @@ public sealed partial class KnobPanel
 
     public void Close()
     {
-        Open = false; _pressed = false; _grab = null; _moving = false; _editRow = null; _editText = ""; _keyKnob = null;
+        Open = false; _pressed = false; _grab = null; _moving = false; ClearEdit(); _keyKnob = null;
         _confirm = null; _copied = null; _hoverRow = null;
         Drop.Close(); Tip.Cut(); Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp();
     }
@@ -534,7 +536,7 @@ public sealed partial class KnobPanel
         List.ContentH = contentY + 1.5f * Em;
         List.Clamp();
         _rows = rows;
-        _grab = null; _editRow = null; _hoverRow = null; _confirm = null;
+        _grab = null; ClearEdit(); _hoverRow = null; _confirm = null;
         Tip.Cut();
     }
 
@@ -900,6 +902,7 @@ public sealed partial class KnobPanel
         Row? armed = _confirm; _confirm = null;
         if (KeyDismissed()) return true;
         Tip.Cut();
+        if (_editRow != null && ClickInEditBox(mx, my)) return true;
         bool moved = _editRow != null && Commit();
         if (OverClose(mx, my)) { Close(); return true; }
         if (OverCollapse(mx, my)) { ToggleCollapse(); return true; }
@@ -1410,11 +1413,9 @@ public sealed partial class KnobPanel
                         Fill(b, bx0, by0, bx1, by1, Input, alpha);
                         Outline(b, bx0, by0, bx1, by1, editing ? Accent2 : Frame2, alpha);
                     }
-                    string t = editing ? _editText : r.Value;
-                    float tx0 = bx0 + 0.4f * em, tclip = bx1 - 0.3f * em;
-                    int from = editing ? UiText.TailFrom(body, t, tclip - tx0 - 2f) : 0;
-                    float tend = UiText.DrawTyped(b, body, t, from, tx0, cy - body.LineHeight * 0.5f + body.Ascent, Tx, tclip, alpha);
-                    if (editing) Fill(b, tend, by0 + 0.2f * em, tend + 1.5f, by1 - 0.2f * em, Hi);
+                    float tx0 = bx0 + 0.4f * em, tclip = bx1 - 0.3f * em, tbase = cy - body.LineHeight * 0.5f + body.Ascent;
+                    if (editing) DrawEditText(b, body, tx0, tclip, by0, by1, tbase, alpha);
+                    else UiText.DrawTyped(b, body, r.Value, 0, tx0, tbase, Tx, tclip, alpha);
                     break;
                 }
                 case KnobKind.Button:

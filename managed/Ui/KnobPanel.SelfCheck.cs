@@ -443,10 +443,11 @@ public sealed partial class KnobPanel
             check.Expect(lst.Parse("p|q\\|r") && lst.V.Count == 2 && lst.V[1] == "q|r" && lst.Format() == "p|q\\|r", $"the cfg / chat form is one | line with escapes ({lst.Format()})");
             p.LayoutRows();
             check.Expect(Count(RowKind.Item) == 3, "a set from outside the panel shows on the next layout");
+            ItemBox(I(0), out float i0x, out float i0y);
             ItemBox(I(2), out float ax, out float ay);
             Press(ax, ay); p.EditInsert("s");
-            Press(ax, ay);
-            check.Expect(lst.V.Count == 3 && lst.V[2] == "s" && !p.Editing, "a press on the add box that just appended is not applied to the entry that slid under it");
+            Press(i0x, i0y);
+            check.Expect(lst.V.Count == 3 && lst.V[2] == "s" && !p.Editing, "a press while the add box appends commits it and does not open the row aimed at");
             lg.Master!.Set(false);
             check.Expect(p.Greyed(I(0)) && p.Greyed(I(3)), "an off master greys the items and the add box");
             Row r0 = I(0); Show(r0); p.RemoveRect(r0, p.List.ToScreen(r0.Top), out lx0, out lx1, out ly0, out ly1);
@@ -462,6 +463,101 @@ public sealed partial class KnobPanel
             long ld = GC.GetAllocatedBytesForCurrentThread() - lb;
             check.Expect(ld == 0, $"100 draws of a list with an item being typed allocate nothing ({ld} bytes)");
             p.CancelEdit(); p.Close();
+
+            // Long key rows (>64 chars), caret/selection editing, click-to-place-caret, clipboard, and function keys
+            // in BindsKey text rows (quickbar keys editing).
+            Func<string?> realPaste = PasteText;
+            string? clip = null;
+            PasteText = () => clip;
+            try
+            {
+                var kg = new KnobGroup("cx-panelkeys", "Controls", "Keys check", "Enable keys", "Keys master.", true,
+                                       Effect.Live, null, null, "", register: false);
+                string plainDefault = "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12";
+                string shiftDefault = "Shift+F1 Shift+F2 Shift+F3 Shift+F4 Shift+F5 Shift+F6 Shift+F7 Shift+F8 Shift+F9 Shift+F10 Shift+F11 Shift+F12";
+                var plainKeys = kg.Text("keys", "Plain keys", plainDefault, keys: (row, code) => false, help: "Plain key row.");
+                var shiftKeys = kg.Text("shiftkeys", "Shift set keys", shiftDefault, keys: (row, code) => false, help: "Shift key row.");
+                var normalText = kg.Text("note", "Note", "hello world", help: "Plain text row.");
+                p.OpenAt(1280f, 720f, FacePx, body, small); p._subs = new[] { new SubMenu(kg) }; p.Sub = 0; p.LayoutRows();
+
+                // 1. Long key row (>64 chars) is not truncated and accepts edits up to EditMax (240).
+                Row skr = R(shiftKeys); PressBox(skr);
+                check.Expect(p.Editing && p.EditText == shiftDefault && p.EditText.Length == 110 && p.EditCaret == 110,
+                             $"Shift key row seeds full 110 chars with caret at end ({p.EditText.Length}, caret {p.EditCaret})");
+                p.Key(KeyHome);
+                check.Expect(p.EditCaret == 0 && p.EditAnchor == 0, "Home moves caret to 0");
+                p.Key(KeyRight, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift);
+                check.Expect(p.EditAnchor == 0 && p.EditCaret == 8, $"Ctrl+Shift+Right selects Shift+F1 (0..{p.EditCaret})");
+                p.EditInsert("Alt+Q");
+                p.Key(KeyReturn);
+                check.Expect(!p.Editing && shiftKeys.V.StartsWith("Alt+Q Shift+F2") && shiftKeys.V.EndsWith("Shift+F12") && shiftKeys.V.Length == 107,
+                             $"editing a 110-char key row at the start keeps the rest intact ({shiftKeys.V.Length} chars)");
+
+                // 2. Exact Discord report scenario: change F1 to ',' in Plain keys without replacing the whole row.
+                Row pkr = R(plainKeys); PressBox(pkr);
+                p.Key(KeyHome);
+                p.Key(KeyDelete); p.Key(KeyDelete);
+                p.EditInsert(",");
+                p.Key(KeyReturn);
+                check.Expect(plainKeys.V == ", F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12",
+                             $"Home + Delete + insert replaces F1 with ',' in place ({plainKeys.V})");
+
+                // 3. Function keys in BindsKey row insert key/chord tokens at caret (or replace selection); normal text ignores them.
+                PressBox(pkr);
+                p.Key(KeyHome);
+                p.Key(KeyRight, CX.Engine.SdlKeymod.Shift); // selects ','
+                p.Key(KeyF1);
+                check.Expect(p.EditText == "F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12", $"pressing F1 replaces selection with F1 ({p.EditText})");
+                p.Key(KeyRight); // past space, before F2
+                p.Key(KeyRight, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift); // selects F2
+                p.Key(KeyF1 + 4, CX.Engine.SdlKeymod.Shift); // Shift+F5
+                check.Expect(p.EditText == "F1 Shift+F5 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12", $"Shift+F5 inserts chord token ({p.EditText})");
+                p.Key(KeyEnd);
+                p.Key(KeyLeft, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift); // selects F12
+                p.Key(KeyF12, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift | CX.Engine.SdlKeymod.LAlt);
+                check.Expect(p.EditText.EndsWith("Ctrl+Shift+Alt+F12"), $"Ctrl+Shift+Alt+F12 inserts full chord ({p.EditText})");
+                p.CancelEdit();
+
+                Row ntr = R(normalText); PressBox(ntr);
+                p.Key(KeyF1); p.Key(KeyF12, CX.Engine.SdlKeymod.Shift);
+                check.Expect(p.EditText == "hello world", "function keys do not insert into normal non-key text fields");
+
+                // 4. Click-to-place-caret inside an active edit box, plus Ctrl+A / Ctrl+C / Ctrl+X / Ctrl+V.
+                Show(ntr); p.BoxRect(ntr, p.List.ToScreen(ntr.Top), out float nbx0, out float nbx1, out float nby0, out float nby1);
+                float ntx0 = nbx0 + 0.4f * p.Em;
+                // Each glyph in body is 11px (space 6px); clicking at 22px lands at index 2 (after "he").
+                Press(ntx0 + 22f, (nby0 + nby1) * 0.5f);
+                check.Expect(p.Editing && p.EditingRow(ntr) && p.EditCaret == 2 && p.EditAnchor == 2,
+                             $"clicking inside active edit box places caret instead of committing (caret {p.EditCaret})");
+                p.EditInsert("!");
+                check.Expect(p.EditText == "he!llo world" && p.EditCaret == 3, $"insert after click inserts at caret ({p.EditText})");
+                p.Key('a', CX.Engine.SdlKeymod.Ctrl);
+                check.Expect(p.EditAnchor == 0 && p.EditCaret == p.EditText.Length, "Ctrl+A selects all");
+                copied = "";
+                p.Key('c', CX.Engine.SdlKeymod.Ctrl);
+                check.Expect(copied == "he!llo world", $"Ctrl+C copies selection ({copied})");
+                p.Key('x', CX.Engine.SdlKeymod.Ctrl);
+                check.Expect(p.EditText == "" && p.EditCaret == 0 && copied == "he!llo world", "Ctrl+X cuts selection");
+                clip = "pasted";
+                p.Key('v', CX.Engine.SdlKeymod.Ctrl);
+                check.Expect(p.EditText == "pasted" && p.EditCaret == 6, $"Ctrl+V pastes clipboard ({p.EditText})");
+                p.Key(KeyReturn);
+                check.Expect(!p.Editing && normalText.V == "pasted", "Enter commits pasted value");
+
+                // 5. Zero-alloc draw with caret in the middle and active selection on a scrolled long key row.
+                PressBox(skr);
+                p.Key(KeyHome);
+                p.Key(KeyRight, CX.Engine.SdlKeymod.Ctrl);
+                p.Key(KeyRight, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift);
+                var kvb = new VertexBatch(body.SolidU, body.SolidV);
+                p.Emit(kvb);
+                long kb0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 100; i++) { kvb.Clear(); p.Emit(kvb); }
+                long kd = GC.GetAllocatedBytesForCurrentThread() - kb0;
+                check.Expect(kd == 0, $"100 draws of an active text edit with selection allocate nothing ({kd} bytes)");
+                p.CancelEdit(); p.Close();
+            }
+            finally { PasteText = realPaste; }
         }
         finally { Clock = realClock; Tooltip.Clock = realTipClock; Tooltip.Timing = realTiming; CopyText = realCopy; }
 
