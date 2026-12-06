@@ -767,6 +767,8 @@ public static unsafe partial class EngineLayout
 
     /// <summary><c>sizeof(CGuiSpellActionTarget)</c>: <c>0x1b0</c> Linux, <c>0x168</c> Windows.</summary>
     public static readonly int SpellActionTargetSize = Field("CGuiSpellActionTarget", "sizeof");
+    /// <summary><c>sizeof(CSpellInfoPanel)</c>: <c>0x758</c> Linux, <c>0x698</c> Windows.</summary>
+    public static readonly int SpellInfoPanelSize = Field("CSpellInfoPanel", "sizeof");
 
     /// <summary>CNWRules: class/domain counts and contiguous arrays (<c>CNWRules::GetDomain</c>,
     /// <c>CNWSpell::GetSpellLevel</c>; identical on Linux and Windows).</summary>

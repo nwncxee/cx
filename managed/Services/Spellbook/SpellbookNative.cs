@@ -28,6 +28,7 @@ internal static unsafe class SpellbookNative
         public IntPtr ActionTargetActivateSym;
         public bool CastReady;
         public bool TargetCursorReady;
+        public bool ExamineReady;
         public bool MemReady;
         public readonly Dictionary<uint, SpellInfo> SpellCache = new(512);
         public readonly Dictionary<byte, string> ClassNameCache = new(32);
@@ -68,6 +69,11 @@ internal static unsafe class SpellbookNative
             _s.OpNewSym = Native.Sym(SymbolMap.OperatorNew);
             _s.ActionTargetActivateSym = Native.Sym(SymbolMap.SpellActionTargetActivate);
         }
+        _s.ExamineReady = SymbolMap.Require(log, "CX spellbook examine",
+            SymbolMap.OperatorNew, SymbolMap.SpellInfoPanelCtor, SymbolMap.ModalPanelActivate)
+            && EngineLayout.Require(log, "CX spellbook examine", "CSpellInfoPanel");
+        if (_s.ExamineReady && _s.OpNewSym == IntPtr.Zero)
+            _s.OpNewSym = Native.Sym(SymbolMap.OperatorNew);
 
         _s.ToggleSpellBook = hooks.InstallToggleSpellBook(&OnToggleSpellBook);
         if (_s.ToggleSpellBook == null)
@@ -541,6 +547,17 @@ internal static unsafe class SpellbookNative
             var actLin = (delegate* unmanaged[Cdecl]<IntPtr, long, CResRefVal, int, void>)_s.ActionTargetActivateSym;
             actLin(mem, packedSpellMenuId, emptyIcon, isSla ? 1 : 0);
         }
+    }
+
+    /// <summary>Open NWN's native <c>CSpellInfoPanel</c> modal examine dialog for <paramref name="spellId"/>.</summary>
+    internal static void ExamineSpell(uint spellId)
+    {
+        if (!_s.ExamineReady || _s.OpNewSym == IntPtr.Zero) return;
+        var opNew = (delegate* unmanaged[Cdecl]<nuint, IntPtr>)_s.OpNewSym;
+        IntPtr mem = opNew((nuint)EngineLayout.SpellInfoPanelSize);
+        if (mem == IntPtr.Zero) return;
+        EngineFn.SpellInfoPanelCtor(mem, spellId);
+        EngineFn.ModalPanelActivate(mem);
     }
 
     /// <summary>Apply a saved memorization loadout for <paramref name="cv"/> using the Verus-verified Rust diff planner.</summary>

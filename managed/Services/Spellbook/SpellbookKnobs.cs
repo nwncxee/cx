@@ -9,10 +9,10 @@ internal static class SpellbookKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, AboveNui, Placed;
-    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QcPlaced, QcOpen;
+    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastLocked, QcPlaced, QcOpen;
     internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext;
-    internal static readonly Knob<float> Size, X, Y, QcX, QcY, RadialRadius;
+    internal static readonly Knob<float> Size, X, Y, QcX, QcY, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
 
     /// <summary>Per-character persisted bags in <c>cx.cfg</c>.</summary>
@@ -36,26 +36,32 @@ internal static class SpellbookKnobs
 
         G.Section("Quickcast widget");
         QuickcastEnabled = G.Toggle("quickcast", "Enable Quickcast widget", true,
-            help: "Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses, search, exclusions, and contextual target filtering.",
+            help: "Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses. Right-click spells to examine, add to radial, or hide.",
             changed: SpellbookService.Relayout);
         QuickcastKey = G.KeyBind("qckey", "Toggle Quickcast",
-            help: "Hotkey to show or hide the Quickcast widget.");
+            help: "Hotkey to show or hide the Quickcast widget.",
+            changed: SpellbookService.Relayout);
         QuickcastContext = G.Dropdown("qccontext", "Contextual target filter",
-            new[] { ContextOff, ContextDim, ContextHide }, ContextDim,
+            new[] { ContextOff, ContextDim, ContextHide }, ContextOff,
             new[] { "Off", "Dim incompatible", "Hide incompatible" },
-            help: "Highlight spells suited to your current hovered or locked target and dim or hide incompatible ones (e.g. hide buffs when targeting a hostile).");
+            help: "Optional: dim or hide spells incompatible with your hovered or locked target.");
         QuickcastReadyOnly = G.Toggle("qcreadyonly", "Ready spells only", true,
             help: "Hide spells with 0 casts remaining in the Quickcast widget.");
         QuickcastCompact = G.Toggle("qccompact", "Compact icon grid", false,
             help: "Show spells as a dense icon grid instead of labelled rows.",
             changed: SpellbookService.Relayout);
+        QuickcastLocked = G.Toggle("qclock", "Lock Quickcast window", false,
+            help: "Prevents accidentally dragging or closing the Quickcast widget.");
+        QuickcastOpacity = G.Slider("qcopacity", "Background opacity", 0f, 1f, 0.05f, 0.90f, "",
+            help: "Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque).");
 
         G.Section("Spell radial");
         RadialEnabled = G.Toggle("radial", "Enable Spell Radial", true,
             help: "Dedicated multi-page spellcasting radial menu with custom categories, fixed wedge positions, and instant 1-8 / Numpad 1-8 keybind casting.",
             changed: SpellbookService.Relayout);
         RadialKey = G.KeyBind("radkey", "Open Spell Radial",
-            help: "Hotkey to open the configurable Spell Radial at the cursor. Press 1-8 (or Numpad 1-8) while open to cast immediately, or scroll/Q/E/Tab to cycle pages.");
+            help: "Hotkey to open the configurable Spell Radial at the cursor. Press 1-8 (or Numpad 1-8) while open to cast immediately, or scroll/Q/E/Tab to cycle pages.",
+            changed: SpellbookService.Relayout);
         RadialContext = G.Dropdown("radcontext", "Radial target awareness",
             new[] { ContextOff, ContextDim, ContextHighlight }, ContextDim,
             new[] { "Off", "Dim incompatible", "Highlight recommended" },

@@ -29,7 +29,6 @@ internal sealed class SpellbookWindow
     private const float WheelRows = 2.5f;
     private const int MaxSearchChars = 48;
     private const int MaxLoadoutChars = 32;
-    private const int MaxTooltipDescChars = 420;
 
     private const int ButtonLeft = 1;
     private const int ButtonRight = 3;
@@ -50,6 +49,7 @@ internal sealed class SpellbookWindow
     public Action<byte, uint, byte, byte, byte>? OnMemorize;
     public Action<byte, byte, byte>? OnUnmemorize;
     public Action<uint, byte, byte, byte, bool, bool>? OnCast;
+    public Action<uint>? OnExamine;
     public Action<int, long>? OnAssignQuickbar;
     public Action<uint, byte, byte, byte>? OnAddToRadial;
     public Action<uint>? OnToggleExclude;
@@ -89,9 +89,11 @@ internal sealed class SpellbookWindow
         MemSlot,
         PopupCast,
         PopupCastSelf,
+        PopupExamine,
         PopupQbSlot,
         PopupRadial,
         PopupExclude,
+        PopupForget,
     }
 
     private readonly record struct HitRect(
@@ -126,6 +128,7 @@ internal sealed class SpellbookWindow
     private int _selectedClassIdx;
     private int _selectedLevel;
     private byte _selectedMeta;
+    private int _confirmClearLevel = -1;
 
     private string _searchText = "";
     private byte[] _searchUtf8 = Array.Empty<byte>();
@@ -144,6 +147,9 @@ internal sealed class SpellbookWindow
     private byte _popupDomainLevel;
     private byte _popupMeta;
     private bool _popupSpontaneous;
+    private bool _popupIsMemSlot;
+    private byte _popupMemSlotIdx;
+    private bool _popupMemReadied;
     private string _popupSpellName = "";
 
     private uint _tipSpellId = uint.MaxValue;
@@ -215,6 +221,7 @@ internal sealed class SpellbookWindow
 
         if (_popupOpen)
         {
+            _confirmClearLevel = -1;
             if (InRect(x, y, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH))
             {
                 if (button == ButtonLeft) HandlePopupClick(x, y);
@@ -228,6 +235,7 @@ internal sealed class SpellbookWindow
         {
             _searchFocused = false;
             _loadoutNameFocused = false;
+            _confirmClearLevel = -1;
             return false;
         }
 
@@ -236,7 +244,10 @@ internal sealed class SpellbookWindow
         if (button == ButtonLeft)
         {
             if (_knownScroll.MouseDown(x, y) || _memScroll.MouseDown(x, y))
+            {
+                _confirmClearLevel = -1;
                 return true;
+            }
         }
 
         for (int i = _hits.Count - 1; i >= 0; i--)
@@ -249,6 +260,7 @@ internal sealed class SpellbookWindow
 
         _searchFocused = false;
         _loadoutNameFocused = false;
+        _confirmClearLevel = -1;
 
         if (button == ButtonLeft && y < Y + TitleHPx * _s)
         {
@@ -314,6 +326,7 @@ internal sealed class SpellbookWindow
             Open = false;
             _popupOpen = false;
             _dragging = false;
+            _confirmClearLevel = -1;
             _tooltip.Cut();
             OnClose?.Invoke();
             return true;
@@ -847,10 +860,14 @@ internal sealed class SpellbookWindow
             if (slots[i].Readied) ready++;
         }
 
-        float clearW = UiText.Measure(small, "Clear Lv") + 10f * _s;
+        if (filled == 0 && _confirmClearLevel == _selectedLevel)
+            _confirmClearLevel = -1;
+        bool confirmClear = _confirmClearLevel == _selectedLevel && filled > 0;
+        string clearLbl = confirmClear ? "Confirm?" : "Clear Lv";
+        float clearW = UiText.Measure(small, clearLbl) + 10f * _s;
         float clearX1 = colX + colW - 3f * _s;
         float clearX0 = clearX1 - clearW;
-        DrawButton(skin, bg, fg, small, clearX0, colY + 2f * _s, clearX1, colY + hdrH - 2f * _s, "Clear Lv", HitKind.ClearLevel, enabled: filled > 0, warn: true);
+        DrawButton(skin, bg, fg, small, clearX0, colY + 2f * _s, clearX1, colY + hdrH - 2f * _s, clearLbl, HitKind.ClearLevel, enabled: filled > 0, warn: true, forceWarn: confirmClear);
 
         float hdrBase = CenterBaseline(colY, hdrH, small);
         UiText.Draw(fg, small, $"Memorized ({ready}/{slots.Count})", colX + 6f * _s, hdrBase, Tx, clearX0 - 4f * _s);
@@ -930,7 +947,7 @@ internal sealed class SpellbookWindow
                 Index: slot.SlotIdx,
                 ByteA: slot.IsDomain ? (byte)_selectedLevel : (byte)0,
                 ByteB: slot.Meta,
-                Flag: slot.IsDomain));
+                Flag: slot.Readied));
 
             if (hov)
             {
@@ -1069,7 +1086,17 @@ internal sealed class SpellbookWindow
 
     // ---- Right-Click Context Popup ----
 
-    private void OpenContextPopup(float x, float y, uint spellId, byte classIdx, byte domainLevel, byte meta, bool spontaneous)
+    private void OpenContextPopup(
+        float x,
+        float y,
+        uint spellId,
+        byte classIdx,
+        byte domainLevel,
+        byte meta,
+        bool spontaneous,
+        bool isMemSlot = false,
+        byte memSlotIdx = 0,
+        bool isReadied = false)
     {
         SpellInfo info = _lastSnap != null ? ResolveSpell(_lastSnap, spellId) : FallbackSpell(spellId);
         _popupOpen = true;
@@ -1078,9 +1105,14 @@ internal sealed class SpellbookWindow
         _popupDomainLevel = domainLevel;
         _popupMeta = meta;
         _popupSpontaneous = spontaneous;
+        _popupIsMemSlot = isMemSlot;
+        _popupMemSlotIdx = memSlotIdx;
+        _popupMemReadied = isReadied;
         _popupSpellName = info.Name;
         _popupW = 196f * _s;
-        _popupH = (22f + 22f * 4f + 46f + 12f) * _s;
+        int itemCount = isMemSlot ? 6 : 5;
+        float sepH = isMemSlot ? 4f : 0f;
+        _popupH = (22f + 22f * itemCount + sepH + 46f + 12f) * _s;
         _popupX = Window.ClampAxis(x, _popupW, _vw);
         _popupY = Window.ClampAxis(y, _popupH, _vh);
         _tooltip.Cut();
@@ -1103,6 +1135,8 @@ internal sealed class SpellbookWindow
         DrawPopupItem(fg, small, "Cast Spell", cy, itemH, pad, HitKind.PopupCast);
         cy += itemH;
         DrawPopupItem(fg, small, "Cast on Self", cy, itemH, pad, HitKind.PopupCastSelf);
+        cy += itemH;
+        DrawPopupItem(fg, small, "Examine Spell", cy, itemH, pad, HitKind.PopupExamine);
         cy += itemH;
 
         // Quickbar F1..F6 & F7..F12 grid
@@ -1136,17 +1170,37 @@ internal sealed class SpellbookWindow
 
         bool isExcluded = exclusions.Contains(_popupSpellId);
         DrawPopupItem(fg, small, isExcluded ? "Un-exclude from Quickcast" : "Exclude from Quickcast", cy, itemH, pad, HitKind.PopupExclude);
-        cy += itemH + pad;
+        cy += itemH;
+
+        if (_popupIsMemSlot)
+        {
+            Fill(fg, _popupX + pad, cy, _popupX + _popupW - pad, cy + 1f, Border);
+            cy += 3f * _s;
+            string forgetLbl = _popupMemReadied ? "Forget Spell (readied!)" : "Forget Spell";
+            DrawPopupItem(fg, small, forgetLbl, cy, itemH, pad, HitKind.PopupForget, warn: _popupMemReadied);
+            cy += itemH;
+        }
+
+        cy += pad;
         _popupH = cy - _popupY;
     }
 
-    private void DrawPopupItem(VertexBatch fg, GlyphAtlas small, string label, float y0, float h, float pad, HitKind kind)
+    private void DrawPopupItem(
+        VertexBatch fg,
+        GlyphAtlas small,
+        string label,
+        float y0,
+        float h,
+        float pad,
+        HitKind kind,
+        bool warn = false)
     {
         float x0 = _popupX + pad;
         float x1 = _popupX + _popupW - pad;
         bool hov = InRect(_mx, _my, x0, y0, x1, y0 + h);
         if (hov) Fill(fg, x0, y0, x1, y0 + h, Selected);
-        UiText.Draw(fg, small, label, x0 + 4f * _s, CenterBaseline(y0, h, small), hov ? Tx : Tx2, x1 - 2f * _s);
+        ChromeCol col = warn ? Warn : hov ? Tx : Tx2;
+        UiText.Draw(fg, small, label, x0 + 4f * _s, CenterBaseline(y0, h, small), col, x1 - 2f * _s);
         _popupHits.Add(new HitRect(kind, x0, y0, x1, y0 + h));
     }
 
@@ -1215,13 +1269,14 @@ internal sealed class SpellbookWindow
         string label,
         HitKind kind,
         bool enabled = true,
-        bool warn = false)
+        bool warn = false,
+        bool forceWarn = false)
     {
         bool hov = enabled && !_popupOpen && InRect(_mx, _my, x0, y0, x1, y1);
         SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: false, hot: hov, alpha: enabled ? 1f : 0.45f);
         float lw = UiText.Measure(small, label);
         float tx = x0 + MathF.Max(4f * _s, (x1 - x0 - lw) * 0.5f);
-        ChromeCol col = !enabled ? Tx3 : (warn && hov) ? Warn : hov ? Tx : Tx2;
+        ChromeCol col = !enabled ? Tx3 : (forceWarn || (warn && hov)) ? Warn : hov ? Tx : Tx2;
         UiText.Draw(fg, small, label, tx, CenterBaseline(y0, y1 - y0, small), col, x1 - 3f * _s);
         if (enabled) _hits.Add(new HitRect(kind, x0, y0, x1, y1));
     }
@@ -1254,6 +1309,8 @@ internal sealed class SpellbookWindow
     {
         _searchFocused = h.Kind == HitKind.SearchBox;
         _loadoutNameFocused = h.Kind == HitKind.LoadoutBox;
+        if (h.Kind != HitKind.ClearLevel)
+            _confirmClearLevel = -1;
 
         if (h.Kind == HitKind.KnownRow)
         {
@@ -1286,11 +1343,10 @@ internal sealed class SpellbookWindow
             if (cv == null) return;
             if (button == ButtonRight)
             {
-                OpenContextPopup(x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, spontaneous: false);
-                return;
+                OpenContextPopup(
+                    x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB,
+                    spontaneous: false, isMemSlot: true, memSlotIdx: (byte)h.Index, isReadied: h.Flag);
             }
-            if (button == ButtonLeft)
-                OnUnmemorize?.Invoke(cv.MultiClassIdx, (byte)_selectedLevel, (byte)h.Index);
             return;
         }
 
@@ -1403,6 +1459,12 @@ internal sealed class SpellbookWindow
                 break;
             case HitKind.ClearLevel:
             {
+                if (_confirmClearLevel != _selectedLevel)
+                {
+                    _confirmClearLevel = _selectedLevel;
+                    break;
+                }
+                _confirmClearLevel = -1;
                 CasterClassView? cv = CurrentClass();
                 if (cv != null)
                 {
@@ -1433,6 +1495,9 @@ internal sealed class SpellbookWindow
                 case HitKind.PopupCastSelf:
                     OnCast?.Invoke(_popupSpellId, _popupClassIdx, _popupDomainLevel, _popupMeta, _popupSpontaneous, true);
                     break;
+                case HitKind.PopupExamine:
+                    OnExamine?.Invoke(_popupSpellId);
+                    break;
                 case HitKind.PopupQbSlot:
                 {
                     long packed = RustHost.SpellPackId(
@@ -1445,6 +1510,9 @@ internal sealed class SpellbookWindow
                     break;
                 case HitKind.PopupExclude:
                     OnToggleExclude?.Invoke(_popupSpellId);
+                    break;
+                case HitKind.PopupForget:
+                    OnUnmemorize?.Invoke(_popupClassIdx, (byte)_selectedLevel, _popupMemSlotIdx);
                     break;
             }
             _popupOpen = false;
@@ -1546,7 +1614,7 @@ internal sealed class SpellbookWindow
 
     private static string FormatTooltip(SpellInfo info, byte meta)
     {
-        var sb = new StringBuilder(256);
+        var sb = new StringBuilder(96);
         sb.Append(info.Name);
         if (meta != 0)
         {
@@ -1555,34 +1623,6 @@ internal sealed class SpellbookWindow
         }
         sb.Append(" | ").Append(MetaMagicDef.SchoolName(info.School));
         sb.Append(" | Lv ").Append(info.InnateLevel);
-        if (!string.IsNullOrWhiteSpace(info.Vs))
-            sb.Append(" | ").Append(info.Vs.Trim());
-        if (!string.IsNullOrWhiteSpace(info.Range))
-            sb.Append(" | Range ").Append(info.Range.Trim());
-        sb.Append(" | ").Append(info.Hostile ? "Hostile" : "Beneficial");
-
-        if (!string.IsNullOrWhiteSpace(info.Desc))
-        {
-            sb.Append(" — ");
-            int count = 0;
-            bool lastSpace = false;
-            for (int i = 0; i < info.Desc.Length && count < MaxTooltipDescChars; i++)
-            {
-                char c = info.Desc[i];
-                if (c is '\r' or '\n' or '\t' or ' ')
-                {
-                    if (!lastSpace) { sb.Append(' '); count++; lastSpace = true; }
-                }
-                else
-                {
-                    sb.Append(c);
-                    count++;
-                    lastSpace = false;
-                }
-            }
-            if (info.Desc.Length > MaxTooltipDescChars)
-                sb.Append("...");
-        }
         return sb.ToString();
     }
 

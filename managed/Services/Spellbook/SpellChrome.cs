@@ -13,6 +13,7 @@ internal static class SpellChrome
 {
     public static void DrawFrame(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 0.97f)
     {
+        if (alpha <= 0.005f) return;
         if (skin != null)
         {
             skin.Draw(NativeChrome.Frame, x0, y0, x1, y1, NativeChrome.White(alpha));
@@ -22,26 +23,28 @@ internal static class SpellChrome
         Outline(b, x0, y0, x1, y1, Border, alpha);
     }
 
-    public static void DrawHeader(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1)
+    public static void DrawHeader(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 1f)
     {
+        if (alpha <= 0.005f) return;
         if (skin != null)
         {
-            skin.Draw(NativeChrome.Header, x0, y0, x1, y1);
+            skin.Draw(NativeChrome.Header, x0, y0, x1, y1, NativeChrome.White(alpha));
             return;
         }
-        Fill(b, x0 + 1f, y0 + 1f, x1 - 1f, y1, HeaderBg);
-        Fill(b, x0 + 1f, y1 - 1f, x1 - 1f, y1, Border);
+        Fill(b, x0 + 1f, y0 + 1f, x1 - 1f, y1, HeaderBg, alpha);
+        Fill(b, x0 + 1f, y1 - 1f, x1 - 1f, y1, Border, alpha);
     }
 
-    public static void DrawPanel(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1)
+    public static void DrawPanel(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 1f)
     {
+        if (alpha <= 0.005f) return;
         if (skin != null)
         {
-            skin.Draw(NativeChrome.Trough, x0, y0, x1, y1);
+            skin.Draw(NativeChrome.Trough, x0, y0, x1, y1, NativeChrome.White(alpha));
             return;
         }
-        Fill(b, x0, y0, x1, y1, ListBg, 0.92f);
-        Outline(b, x0, y0, x1, y1, ColBorder);
+        Fill(b, x0, y0, x1, y1, ListBg, 0.92f * alpha);
+        Outline(b, x0, y0, x1, y1, ColBorder, alpha);
     }
 
     public static void DrawTab(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,

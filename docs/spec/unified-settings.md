@@ -670,6 +670,8 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.qccontext | Contextual target filter | D | Off / Dim incompatible / Hide incompatible · Dim incompatible | U | L | Quickcast widget | Highlight spells suited to your current hovered or locked target and dim or hide incompatible ones. |
 | spellbook.qcreadyonly | Ready spells only | T | on | U | L | Quickcast widget | Hide spells with 0 casts remaining in the Quickcast widget. |
 | spellbook.qccompact | Compact icon grid | T | off | U | L | Quickcast widget | Show spells as a dense icon grid instead of labelled rows. |
+| spellbook.qclock | Lock Quickcast window | T | off | U | L | Quickcast widget | Prevents accidentally dragging or closing the Quickcast widget. |
+| spellbook.qcopacity | Background opacity | S | 0–1 step 0.05 · 0.9 | U | L | Quickcast widget | Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque). |
 | spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated multi-page spellcasting radial menu with custom categories, fixed wedge positions, and instant 1-8 / Numpad 1-8 keybind casting. |
 | spellbook.radkey | Open Spell Radial | K | unbound | U | L | Spell radial | Hotkey to open the configurable Spell Radial at the cursor. |
 | spellbook.radcontext | Radial target awareness | D | Off / Dim incompatible / Highlight recommended · Dim incompatible | U | L | Spell radial | Dim incompatible wedges or highlight recommended ones based on your hovered/locked target. |

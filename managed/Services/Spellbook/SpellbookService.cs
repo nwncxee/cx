@@ -85,11 +85,12 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Book.OnClose = () => { _s.Book.Open = false; SyncKeyboard(); };
         _s.Book.OnToggleQuickcast = ToggleQuickcast;
-        _s.Book.OnToggleRadial = () => OpenRadialAt(_s.LastMouseX, _s.LastMouseY);
+        _s.Book.OnToggleRadial = () => OpenRadialAt(TextRig.ViewportW / 2, TextRig.ViewportH / 2);
         _s.Book.OnMemorize = (mc, sid, slot, dom, meta) => SpellbookNative.SendMemorize(mc, sid, slot, dom, meta);
         _s.Book.OnUnmemorize = (mc, lv, slot) => SpellbookNative.SendUnmemorize(mc, lv, slot);
         _s.Book.OnCast = (sid, ci, dom, meta, sp, forceSelf) =>
             SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, sp, forceSelf: forceSelf);
+        _s.Book.OnExamine = SpellbookNative.ExamineSpell;
         _s.Book.OnAssignQuickbar = (slot, packed) =>
         {
             if (QuickbarNative.AssignSpell(slot, packed))
@@ -121,11 +122,20 @@ public sealed class SpellbookService : IExtenderService
         _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; SyncKeyboard(); };
         _s.Qc.OnCast = (entry, forceSelf) =>
             SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: forceSelf);
+        _s.Qc.OnExamine = SpellbookNative.ExamineSpell;
+        _s.Qc.OnAddToRadial = (sid, ci, dom, meta) =>
+        {
+            EnsureCharLoaded();
+            _s.Radial.AddSpellToCurrentPage(_s.Snap.CharacterKey, sid, ci, dom, meta);
+            Notice.Show(_s.Log, $"Quickcast: added to Spell Radial page {_s.Radial.ActivePage + 1}");
+        };
         _s.Qc.OnToggleExclude = ToggleExclusion;
         _s.Qc.OnMoved = (x, y) => { SpellbookKnobs.QcX.V = x; SpellbookKnobs.QcY.V = y; SpellbookKnobs.QcPlaced.V = true; };
 
+        _s.Radial.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Radial.OnCast = (sid, ci, dom, meta, forceSelf) =>
             SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, spontaneous: false, forceSelf: forceSelf);
+        _s.Radial.OnExamine = SpellbookNative.ExamineSpell;
         _s.Radial.OnFeedback = msg => Notice.Show(_s.Log, msg);
     }
 
@@ -177,6 +187,7 @@ public sealed class SpellbookService : IExtenderService
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && _s.Radial.MouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Radial.MouseWheel(dy),
             OnKey = (k, m) => !Native.ModalPanelUp() && HandleRadialInput(_s.Radial.Key((int)k, m)),
+            OnText = p => { _s.Radial.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
             HitTestOverride = (px, py) => _s.Radial.Contains(px, py) && !Native.ModalPanelUp(),
         };
     }
@@ -279,6 +290,7 @@ public sealed class SpellbookService : IExtenderService
         {
             _s.Radial.Close();
             if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false;
+            SyncKeyboard();
             return;
         }
         SpellbookNative.FillSnapshot(_s.Snap);
@@ -291,6 +303,7 @@ public sealed class SpellbookService : IExtenderService
             _s.RadialWin.SuppressChords = true;
             UiHost.BringToFront(_s.RadialWin);
         }
+        SyncKeyboard();
     }
 
     internal static void CloseAllModals()
@@ -398,13 +411,20 @@ public sealed class SpellbookService : IExtenderService
     private static bool HandleRadialInput(bool handled)
     {
         if (!_s.Radial.Open && _s.RadialWin != null) _s.RadialWin.SuppressChords = false;
+        SyncKeyboard();
         return handled;
     }
 
     private static void SyncKeyboard()
     {
+        if (_s.RadialWin != null && _s.Radial.Open)
+        {
+            UiHost.RequestKeyboard(_s.RadialWin, true);
+            return;
+        }
+        if (_s.RadialWin != null) UiHost.RequestKeyboard(_s.RadialWin, false);
         if (_s.BookWin != null) UiHost.RequestKeyboard(_s.BookWin, _s.Book.Open && _s.Book.WantsKeyboard);
-        if (_s.QcWin != null) UiHost.RequestKeyboard(_s.QcWin, _s.Qc.Open && _s.Qc.WantsKeyboard);
+        if (_s.QcWin != null) UiHost.RequestKeyboard(_s.QcWin, false);
     }
 
     private static void RefreshKeys()

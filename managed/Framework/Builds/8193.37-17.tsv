@@ -1243,10 +1243,13 @@ rva	_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector	0x804e20	# Perform
 rva	_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh	0x7f7130	# StatsSpellMinAbilityMet
 rva	_ZN21CGuiSpellActionTargetC2Ev	0x704290	# SpellActionTargetCtor
 rva	_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi	0x704500	# SpellActionTargetActivate
+rva	_ZN15CSpellInfoPanelC2Ej	0x9c3680	# SpellInfoPanelCtor
+rva	_ZN14CGuiModalPanel8ActivateEv	0x1fbe40	# ModalPanelActivate
 
 offset	CGuiInGame	spellbook	0x98	0x98	# InGameGuiSpellbook
 offset	CGuiInGame	spellMemorization	0xa0	0xa0	# InGameGuiSpellMem
 offset	CGuiSpellActionTarget	sizeof	0x1b0	0x168	# SpellActionTargetSize
+offset	CSpellInfoPanel	sizeof	0x758	0x698	# SpellInfoPanelSize
 offset	CNWRules	numClasses	0x105	0x105	# RulesNumClasses
 offset	CNWRules	numDomains	0x108	0x108	# RulesNumDomains
 offset	CNWRules	classes	0x110	0x110	# RulesClasses

@@ -379,6 +379,8 @@ global using unsafe RulesMetaMagicCostFn = delegate* unmanaged<nint, byte, byte>
 global using unsafe SpellGetLevelFn = delegate* unmanaged<nint, byte, byte>;
 global using unsafe StatsSpellMinAbilityMetFn = delegate* unmanaged<nint, byte, byte, int>;
 global using unsafe SpellActionTargetCtorFn = delegate* unmanaged<nint, nint>;
+global using unsafe SpellInfoPanelCtorFn = delegate* unmanaged<nint, uint, nint>;
+global using unsafe ModalPanelActivateFn = delegate* unmanaged<nint, void>;
 global using unsafe AurTextureFindFn = delegate* unmanaged<byte*, byte*, int*, int, byte, nint>;
 global using unsafe GuiIconGetIconModelFn = delegate* unmanaged<nint, nint>;
 global using unsafe ResManAddManifestFn = delegate* unmanaged<nint, nint, uint, int>;
@@ -6073,6 +6075,14 @@ public static unsafe class EngineFn
     private static bool _SpellActionTargetCtorDone;
     /// <inheritdoc cref="SymbolMap.SpellActionTargetCtor"/>
     public static SpellActionTargetCtorFn SpellActionTargetCtor => (SpellActionTargetCtorFn)(_SpellActionTargetCtorDone ? _SpellActionTargetCtor : Resolve(ref _SpellActionTargetCtor, ref _SpellActionTargetCtorDone, SymbolMap.SpellActionTargetCtor));
+    private static IntPtr _SpellInfoPanelCtor;
+    private static bool _SpellInfoPanelCtorDone;
+    /// <inheritdoc cref="SymbolMap.SpellInfoPanelCtor"/>
+    public static SpellInfoPanelCtorFn SpellInfoPanelCtor => (SpellInfoPanelCtorFn)(_SpellInfoPanelCtorDone ? _SpellInfoPanelCtor : Resolve(ref _SpellInfoPanelCtor, ref _SpellInfoPanelCtorDone, SymbolMap.SpellInfoPanelCtor));
+    private static IntPtr _ModalPanelActivate;
+    private static bool _ModalPanelActivateDone;
+    /// <inheritdoc cref="SymbolMap.ModalPanelActivate"/>
+    public static ModalPanelActivateFn ModalPanelActivate => (ModalPanelActivateFn)(_ModalPanelActivateDone ? _ModalPanelActivate : Resolve(ref _ModalPanelActivate, ref _ModalPanelActivateDone, SymbolMap.ModalPanelActivate));
     private static IntPtr _AurTextureFind;
     private static bool _AurTextureFindDone;
     /// <inheritdoc cref="SymbolMap.AurTextureFind"/>
@@ -8864,6 +8874,18 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SpellActionTargetCtor"/>; returns the slot holding the next layer, or null.</summary>
     public static SpellActionTargetCtorFn* ChainSpellActionTargetCtor(this HookService h, SpellActionTargetCtorFn handler, int priority) =>
         (SpellActionTargetCtorFn*)h.Chain(SymbolMap.SpellActionTargetCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SpellInfoPanelCtor"/>; returns the original, or null.</summary>
+    public static SpellInfoPanelCtorFn InstallSpellInfoPanelCtor(this HookService h, SpellInfoPanelCtorFn handler) =>
+        (SpellInfoPanelCtorFn)h.Install(SymbolMap.SpellInfoPanelCtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SpellInfoPanelCtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static SpellInfoPanelCtorFn* ChainSpellInfoPanelCtor(this HookService h, SpellInfoPanelCtorFn handler, int priority) =>
+        (SpellInfoPanelCtorFn*)h.Chain(SymbolMap.SpellInfoPanelCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ModalPanelActivate"/>; returns the original, or null.</summary>
+    public static ModalPanelActivateFn InstallModalPanelActivate(this HookService h, ModalPanelActivateFn handler) =>
+        (ModalPanelActivateFn)h.Install(SymbolMap.ModalPanelActivate, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ModalPanelActivate"/>; returns the slot holding the next layer, or null.</summary>
+    public static ModalPanelActivateFn* ChainModalPanelActivate(this HookService h, ModalPanelActivateFn handler, int priority) =>
+        (ModalPanelActivateFn*)h.Chain(SymbolMap.ModalPanelActivate, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AurTextureFind"/>; returns the original, or null.</summary>
     public static AurTextureFindFn InstallAurTextureFind(this HookService h, AurTextureFindFn handler) =>
         (AurTextureFindFn)h.Install(SymbolMap.AurTextureFind, (IntPtr)handler);

@@ -268,6 +268,7 @@ pub enum LayoutId {
     InGameGuiSpellbook,
     InGameGuiSpellMem,
     SpellActionTargetSize,
+    SpellInfoPanelSize,
     RulesNumClasses,
     RulesNumDomains,
     RulesClasses,
@@ -997,7 +998,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 969] = [
+pub const LAYOUT_META: [LayoutMeta; 970] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1240,6 +1241,7 @@ pub const LAYOUT_META: [LayoutMeta; 969] = [
     LayoutMeta { row: "InGameGuiSpellbook", class_name: "CGuiInGame", field_name: "spellbook", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InGameGuiSpellMem", class_name: "CGuiInGame", field_name: "spellMemorization", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellActionTargetSize", class_name: "CGuiSpellActionTarget", field_name: "sizeof", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellInfoPanelSize", class_name: "CSpellInfoPanel", field_name: "sizeof", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RulesNumClasses", class_name: "CNWRules", field_name: "numClasses", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RulesNumDomains", class_name: "CNWRules", field_name: "numDomains", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RulesClasses", class_name: "CNWRules", field_name: "classes", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1970,7 +1972,7 @@ pub const LAYOUT_META: [LayoutMeta; 969] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 969;
+    pub const COUNT: usize = 970;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2219,6 +2221,7 @@ impl LayoutId {
             "InGameGuiSpellbook" => Some(Self::InGameGuiSpellbook),
             "InGameGuiSpellMem" => Some(Self::InGameGuiSpellMem),
             "SpellActionTargetSize" => Some(Self::SpellActionTargetSize),
+            "SpellInfoPanelSize" => Some(Self::SpellInfoPanelSize),
             "RulesNumClasses" => Some(Self::RulesNumClasses),
             "RulesNumDomains" => Some(Self::RulesNumDomains),
             "RulesClasses" => Some(Self::RulesClasses),
@@ -3487,6 +3490,8 @@ pub enum SymId {
     StatsSpellMinAbilityMet,
     SpellActionTargetCtor,
     SpellActionTargetActivate,
+    SpellInfoPanelCtor,
+    ModalPanelActivate,
     AurTextureFind,
     VtCLayeredIcon,
     VtCCompositeIcon,
@@ -3628,7 +3633,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 655] = [
+pub const SYM_META: [SymMeta; 657] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4145,6 +4150,8 @@ pub const SYM_META: [SymMeta; 655] = [
     SymMeta { const_name: "StatsSpellMinAbilityMet", linux_name: "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellActionTargetCtor", linux_name: "_ZN21CGuiSpellActionTargetC2Ev", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellActionTargetActivate", linux_name: "_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SpellInfoPanelCtor", linux_name: "_ZN15CSpellInfoPanelC2Ej", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ModalPanelActivate", linux_name: "_ZN14CGuiModalPanel8ActivateEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AurTextureFind", linux_name: "_Z14AurTextureFindPKcS0_Piib", win: WinSpec::Nm("?AurTextureFind@@YAPEAVCAurTexture@@PEBD0PEAHH_N@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "VtCLayeredIcon", linux_name: "_ZTV12CLayeredIcon", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "VtCCompositeIcon", linux_name: "_ZTV14CCompositeIcon", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4287,7 +4294,7 @@ pub const SYM_META: [SymMeta; 655] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 655;
+    pub const COUNT: usize = 657;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4809,6 +4816,8 @@ impl SymId {
             "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh" => Some(Self::StatsSpellMinAbilityMet),
             "_ZN21CGuiSpellActionTargetC2Ev" => Some(Self::SpellActionTargetCtor),
             "_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi" => Some(Self::SpellActionTargetActivate),
+            "_ZN15CSpellInfoPanelC2Ej" => Some(Self::SpellInfoPanelCtor),
+            "_ZN14CGuiModalPanel8ActivateEv" => Some(Self::ModalPanelActivate),
             "_Z14AurTextureFindPKcS0_Piib" => Some(Self::AurTextureFind),
             "_ZTV12CLayeredIcon" => Some(Self::VtCLayeredIcon),
             "_ZTV14CCompositeIcon" => Some(Self::VtCCompositeIcon),
@@ -5468,6 +5477,8 @@ impl SymId {
             "StatsSpellMinAbilityMet" => Some(Self::StatsSpellMinAbilityMet),
             "SpellActionTargetCtor" => Some(Self::SpellActionTargetCtor),
             "SpellActionTargetActivate" => Some(Self::SpellActionTargetActivate),
+            "SpellInfoPanelCtor" => Some(Self::SpellInfoPanelCtor),
+            "ModalPanelActivate" => Some(Self::ModalPanelActivate),
             "AurTextureFind" => Some(Self::AurTextureFind),
             "VtCLayeredIcon" => Some(Self::VtCLayeredIcon),
             "VtCCompositeIcon" => Some(Self::VtCCompositeIcon),
@@ -14073,6 +14084,18 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CSpellInfoPanel {
+        pub ptr: isize,
+    }
+    impl CSpellInfoPanel {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CSteamInstalledMod {
         pub ptr: isize,
     }
@@ -21309,6 +21332,18 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::SpellActionTargetCtor);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SpellActionTargetCtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type SpellInfoPanelCtorFn = unsafe extern "C" fn(isize, u32) -> isize;
+    #[inline]
+    pub fn spell_info_panel_ctor() -> Option<SpellInfoPanelCtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::SpellInfoPanelCtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SpellInfoPanelCtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ModalPanelActivateFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn modal_panel_activate() -> Option<ModalPanelActivateFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ModalPanelActivate);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ModalPanelActivateFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type AurTextureFindFn = unsafe extern "C" fn(*mut u8, *mut u8, *mut i32, i32, u8) -> isize;
     #[inline]
     pub fn aur_texture_find() -> Option<AurTextureFindFn> {
@@ -24719,6 +24754,20 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_spell_action_target_ctor(&mut self, handler: fns::SpellActionTargetCtorFn, priority: i32) -> *mut fns::SpellActionTargetCtorFn {
         self.chain_sym(SymId::SpellActionTargetCtor, handler as *const () as usize as isize, priority) as *mut fns::SpellActionTargetCtorFn
+    }
+    pub unsafe fn install_spell_info_panel_ctor(&mut self, handler: fns::SpellInfoPanelCtorFn) -> Option<fns::SpellInfoPanelCtorFn> {
+        let t = self.install_sym(SymId::SpellInfoPanelCtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpellInfoPanelCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_spell_info_panel_ctor(&mut self, handler: fns::SpellInfoPanelCtorFn, priority: i32) -> *mut fns::SpellInfoPanelCtorFn {
+        self.chain_sym(SymId::SpellInfoPanelCtor, handler as *const () as usize as isize, priority) as *mut fns::SpellInfoPanelCtorFn
+    }
+    pub unsafe fn install_modal_panel_activate(&mut self, handler: fns::ModalPanelActivateFn) -> Option<fns::ModalPanelActivateFn> {
+        let t = self.install_sym(SymId::ModalPanelActivate, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ModalPanelActivateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_modal_panel_activate(&mut self, handler: fns::ModalPanelActivateFn, priority: i32) -> *mut fns::ModalPanelActivateFn {
+        self.chain_sym(SymId::ModalPanelActivate, handler as *const () as usize as isize, priority) as *mut fns::ModalPanelActivateFn
     }
     pub unsafe fn install_aur_texture_find(&mut self, handler: fns::AurTextureFindFn) -> Option<fns::AurTextureFindFn> {
         let t = self.install_sym(SymId::AurTextureFind, handler as *const () as usize as isize);

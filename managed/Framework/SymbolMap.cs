@@ -2219,6 +2219,14 @@ internal static unsafe class SymbolMap
     /// <summary><c>CGuiSpellActionTarget::ActivateActionTarget(long packed, CResRef icon, int isSla)</c>
     /// (Linux nm @0x6e8400, Windows rva 0x704500): enters native spell/AoE targeting cursor.</summary>
     public const string SpellActionTargetActivate = "_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi";
+    /// <summary><c>CSpellInfoPanel::CSpellInfoPanel(uint spellId)</c> (Linux nm @0x988b10, Windows rva 0x9c3680):
+    /// constructs the native spell examine modal panel.</summary>
+    [Fn("IntPtr(IntPtr self, uint spellId)")]
+    public const string SpellInfoPanelCtor = "_ZN15CSpellInfoPanelC2Ej";
+    /// <summary><c>CGuiModalPanel::Activate()</c> (Linux nm @0x587bb0, Windows rva 0x1fbe40):
+    /// activates a modal panel such as <c>CSpellInfoPanel</c>.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string ModalPanelActivate = "_ZN14CGuiModalPanel8ActivateEv";
 
     // --- item-root composite icons. The icon subclasses are told apart by vptr; the PLT layer's texture is
     //     found by the same (name, scheme) hash the engine's own ReplaceTexturePLT keys it under.
@@ -3467,6 +3475,8 @@ internal static unsafe class SymbolMap
         [StatsSpellMinAbilityMet]  = At(),
         [SpellActionTargetCtor]    = At(),
         [SpellActionTargetActivate] = At(),
+        [SpellInfoPanelCtor]       = At(),
+        [ModalPanelActivate]       = At(),
         // --- AurTextureFind is a name export; the icon vftables are MSVC labels (FindSym.java, build 0x68e408bc).
         [AurTextureFind]           = Nm("?AurTextureFind@@YAPEAVCAurTexture@@PEBD0PEAHH_N@Z"),
         [VtCLayeredIcon]           = At(),
