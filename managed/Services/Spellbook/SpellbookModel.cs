@@ -205,6 +205,18 @@ internal readonly record struct TargetSnapshot(uint Oid, byte Kind, string Name,
     };
 }
 
+/// <summary>Context menu request emitted by <see cref="SpellbookWindow"/> for <see cref="SpellbookService"/>
+/// to open in the shared <c>CX.Ui.CascadeMenu</c>.</summary>
+internal readonly record struct SpellContextRequest(
+    uint SpellId,
+    byte MultiClassIdx,
+    byte DomainLevel,
+    byte Meta,
+    bool Spontaneous,
+    bool IsMemSlot,
+    byte MemSlotIdx,
+    bool IsReadied);
+
 /// <summary>One spell icon quad emitted by a pure window layout pass for <see cref="SpellbookService"/> to draw via <c>TextRig.DrawIcon</c>.</summary>
 internal readonly record struct SpellIconQuad(
     string ResRef, float X, float Y, float W, float H, float Alpha,

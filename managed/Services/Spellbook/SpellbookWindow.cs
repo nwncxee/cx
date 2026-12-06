@@ -10,7 +10,7 @@ namespace CX.Services.Spellbook;
 /// <summary>
 /// Pure C# UI window for the CX Spellbook: class tabs, spell-level strip, metamagic bar, live search,
 /// per-character memorization and quickbar loadouts, prepared two-column / spontaneous single-column
-/// spell lists, right-click context popup, and spell tooltips.
+/// spell lists, drag-and-drop, right-click context menu requests, and spell tooltips.
 /// </summary>
 internal sealed class SpellbookWindow
 {
@@ -41,7 +41,7 @@ internal sealed class SpellbookWindow
     public bool Open { get; set; }
     public float X, Y, W, H;
     public bool WantsKeyboard => _searchFocused || _loadoutNameFocused;
-    public bool PopupOpen => _popupOpen;
+    public int SelectedLevel => _selectedLevel;
 
     public Action? OnClose;
     public Action? OnToggleQuickcast;
@@ -50,9 +50,8 @@ internal sealed class SpellbookWindow
     public Action<byte, byte, byte>? OnUnmemorize;
     public Action<uint, byte, byte, byte, bool, bool>? OnCast;
     public Action<uint>? OnExamine;
-    public Action<int, long>? OnAssignQuickbar;
-    public Action<uint, byte, byte, byte>? OnAddToRadial;
-    public Action<uint>? OnToggleExclude;
+    public Action<float, float, SpellContextRequest>? OnContextMenu;
+    public Func<float, float, long, bool>? OnDropQuickbar;
     public Action<CasterClassView, string, bool>? OnSaveMemLoadout;
     public Action<CasterClassView, string>? OnApplyMemLoadout;
     public Action<CasterClassView, string>? OnDeleteMemLoadout;
@@ -87,13 +86,6 @@ internal sealed class SpellbookWindow
         ClearLevel,
         KnownRow,
         MemSlot,
-        PopupCast,
-        PopupCastSelf,
-        PopupExamine,
-        PopupQbSlot,
-        PopupRadial,
-        PopupExclude,
-        PopupForget,
     }
 
     private readonly record struct HitRect(
@@ -108,8 +100,12 @@ internal sealed class SpellbookWindow
         byte ByteB = 0,
         bool Flag = false);
 
+    private readonly record struct ColRect(float X0, float Y0, float X1, float Y1)
+    {
+        public bool Contains(float px, float py) => px >= X0 && px < X1 && py >= Y0 && py < Y1;
+    }
+
     private readonly List<HitRect> _hits = new(128);
-    private readonly List<HitRect> _popupHits = new(20);
     private readonly ScrollColumn _knownScroll = new();
     private readonly ScrollColumn _memScroll = new();
     private readonly Tooltip _tooltip = new();
@@ -125,6 +121,21 @@ internal sealed class SpellbookWindow
     private float _dragOffX, _dragOffY;
     private float _mx, _my;
 
+    private ColRect _knownColRect;
+    private ColRect _memColRect;
+    private bool _dragArmed;
+    private bool _dragActive;
+    private float _dragStartX, _dragStartY;
+    private uint _dragSpellId;
+    private byte _dragClassIdx;
+    private byte _dragDomainLevel;
+    private byte _dragMeta;
+    private bool _dragSpontaneous;
+    private bool _dragIsMemSlot;
+    private byte _dragMemSlotIdx;
+    private bool _dragIsDomain;
+    private string _dragIcon = "";
+
     private int _selectedClassIdx;
     private int _selectedLevel;
     private byte _selectedMeta;
@@ -139,18 +150,6 @@ internal sealed class SpellbookWindow
     private bool _linkQb;
     private int _memLoadoutIdx;
     private int _qbLoadoutIdx;
-
-    private bool _popupOpen;
-    private float _popupX, _popupY, _popupW, _popupH;
-    private uint _popupSpellId;
-    private byte _popupClassIdx;
-    private byte _popupDomainLevel;
-    private byte _popupMeta;
-    private bool _popupSpontaneous;
-    private bool _popupIsMemSlot;
-    private byte _popupMemSlotIdx;
-    private bool _popupMemReadied;
-    private string _popupSpellName = "";
 
     private uint _tipSpellId = uint.MaxValue;
     private byte _tipMeta = byte.MaxValue;
@@ -191,9 +190,19 @@ internal sealed class SpellbookWindow
     public bool Contains(float px, float py)
     {
         if (!Open) return false;
-        if (_popupOpen && InRect(px, py, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH))
-            return true;
         return InRect(px, py, X, Y, X + W, Y + H);
+    }
+
+    public bool DragIcon(out SpellIconQuad quad)
+    {
+        if (Open && _dragActive && !string.IsNullOrEmpty(_dragIcon))
+        {
+            float sz = 28f * _s;
+            quad = new SpellIconQuad(_dragIcon, _mx - sz * 0.5f, _my - sz * 0.5f, sz, sz, 0.92f);
+            return true;
+        }
+        quad = default;
+        return false;
     }
 
     public bool MouseButton(bool down, int button, float x, float y)
@@ -207,6 +216,19 @@ internal sealed class SpellbookWindow
             bool handled = false;
             if (button == ButtonLeft)
             {
+                if (_dragActive)
+                {
+                    _dragArmed = false;
+                    _dragActive = false;
+                    HandleSpellDrop(x, y);
+                    return true;
+                }
+                if (_dragArmed)
+                {
+                    _dragArmed = false;
+                    HandleSpellClick();
+                    return true;
+                }
                 if (_dragging)
                 {
                     _dragging = false;
@@ -217,18 +239,6 @@ internal sealed class SpellbookWindow
                 if (_memScroll.MouseUp()) handled = true;
             }
             return handled || Contains(x, y);
-        }
-
-        if (_popupOpen)
-        {
-            _confirmClearLevel = -1;
-            if (InRect(x, y, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH))
-            {
-                if (button == ButtonLeft) HandlePopupClick(x, y);
-                return true;
-            }
-            _popupOpen = false;
-            return true;
         }
 
         if (!InRect(x, y, X, Y, X + W, Y + H))
@@ -277,6 +287,19 @@ internal sealed class SpellbookWindow
         _my = y;
         if (!Open) return false;
 
+        if (_dragArmed && !_dragActive)
+        {
+            float dx = x - _dragStartX;
+            float dy = y - _dragStartY;
+            float thresh = 5f * _s;
+            if (dx * dx + dy * dy > thresh * thresh)
+            {
+                _dragActive = true;
+                _tooltip.Cut();
+            }
+        }
+        if (_dragActive) return true;
+
         if (_dragging)
         {
             X = Window.ClampAxis(x - _dragOffX, W, _vw);
@@ -293,7 +316,6 @@ internal sealed class SpellbookWindow
     public bool MouseWheel(float dy)
     {
         if (!Open) return false;
-        if (_popupOpen) return true;
         if (!InRect(_mx, _my, X, Y, X + W, Y + H)) return false;
 
         float step = RowHPx * _s * WheelRows;
@@ -316,7 +338,12 @@ internal sealed class SpellbookWindow
 
         if (sdlKey == SdlKEscape)
         {
-            if (_popupOpen) { _popupOpen = false; return true; }
+            if (_dragActive || _dragArmed)
+            {
+                _dragArmed = false;
+                _dragActive = false;
+                return true;
+            }
             if (_searchFocused || _loadoutNameFocused)
             {
                 _searchFocused = false;
@@ -324,8 +351,9 @@ internal sealed class SpellbookWindow
                 return true;
             }
             Open = false;
-            _popupOpen = false;
             _dragging = false;
+            _dragArmed = false;
+            _dragActive = false;
             _confirmClearLevel = -1;
             _tooltip.Cut();
             OnClose?.Invoke();
@@ -402,7 +430,8 @@ internal sealed class SpellbookWindow
 
         _lastSnap = snap;
         _hits.Clear();
-        _popupHits.Clear();
+        _knownColRect = default;
+        _memColRect = default;
         _knownScroll.Native = skin != null;
         _memScroll.Native = skin != null;
 
@@ -470,12 +499,23 @@ internal sealed class SpellbookWindow
             hoveredSpell |= DrawKnownColumn(snap, cv, exclusions, skin, bg, fg, text, small, icons, X + pad, curY, W - 2f * pad, bodyH, prepared: false);
         }
 
-        if (!hoveredSpell || _popupOpen || _dragging)
-            _tooltip.Leave();
+        // Drag-and-drop target highlight
+        if (_dragActive)
+        {
+            if (!_dragIsMemSlot && cv.MemorizesSpells && _memColRect.Contains(_mx, _my))
+            {
+                Fill(fg, _memColRect.X0, _memColRect.Y0, _memColRect.X1, _memColRect.Y1, Accent, 0.08f);
+                Outline(fg, _memColRect.X0, _memColRect.Y0, _memColRect.X1, _memColRect.Y1, Accent, 0.95f);
+            }
+            else if (_dragIsMemSlot && _knownColRect.Contains(_mx, _my))
+            {
+                Fill(fg, _knownColRect.X0, _knownColRect.Y0, _knownColRect.X1, _knownColRect.Y1, Warn, 0.08f);
+                Outline(fg, _knownColRect.X0, _knownColRect.Y0, _knownColRect.X1, _knownColRect.Y1, Warn, 0.95f);
+            }
+        }
 
-        // 7. Inline context popup
-        if (_popupOpen)
-            DrawContextPopup(exclusions, fg, small);
+        if (!hoveredSpell || _dragging || _dragActive)
+            _tooltip.Leave();
     }
 
     public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh)
@@ -497,7 +537,7 @@ internal sealed class SpellbookWindow
         float closeW = 22f * _s;
         float closeX1 = X + W - pad * 0.5f;
         float closeX0 = closeX1 - closeW;
-        bool closeHot = !_popupOpen && InRect(_mx, _my, closeX0, btnY0, closeX1, btnY1);
+        bool closeHot = !_dragActive && InRect(_mx, _my, closeX0, btnY0, closeX1, btnY1);
         SpellChrome.DrawClose(bg, skin, text, closeX0, btnY0, closeX1, btnY1, closeHot);
         _hits.Add(new HitRect(HitKind.Close, closeX0, btnY0, closeX1, btnY1));
 
@@ -531,7 +571,7 @@ internal sealed class SpellbookWindow
             float x1 = MathF.Min(x + pw, maxX);
 
             bool sel = i == _selectedClassIdx;
-            bool hov = !_popupOpen && InRect(_mx, _my, x, y0, x1, y0 + h);
+            bool hov = !_dragActive && InRect(_mx, _my, x, y0, x1, y0 + h);
             SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov);
             UiText.Draw(fg, small, label, x + 7f * _s, baseY, sel ? Tx : Tx2, x1 - 4f * _s);
             _hits.Add(new HitRect(HitKind.ClassTab, x, y0, x1, y0 + h, Index: i));
@@ -561,7 +601,7 @@ internal sealed class SpellbookWindow
             bool available = cv.MinAbilityMet[lv] || total > 0 || knownCount > 0 || left > 0;
 
             bool sel = lv == _selectedLevel;
-            bool hov = !_popupOpen && InRect(_mx, _my, x0, y0, x1, y0 + h);
+            bool hov = !_dragActive && InRect(_mx, _my, x0, y0, x1, y0 + h);
 
             float tabAlpha = available || sel ? 1f : 0.45f;
             SpellChrome.DrawTab(bg, skin, x0, y0, x1, y0 + h, active: sel, hot: hov, alpha: tabAlpha);
@@ -602,7 +642,7 @@ internal sealed class SpellbookWindow
             float x1 = MathF.Min(x + pw, maxX);
 
             bool sel = _selectedMeta == bit;
-            bool hov = canUse && !_popupOpen && InRect(_mx, _my, x, y0, x1, y0 + h);
+            bool hov = canUse && !_dragActive && InRect(_mx, _my, x, y0, x1, y0 + h);
             SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov, alpha: canUse ? 1f : 0.45f);
             UiText.Draw(fg, small, label, x + 6f * _s, baseY, !canUse ? Tx3 : sel ? Tx : Tx2, x1 - 4f * _s);
 
@@ -703,6 +743,7 @@ internal sealed class SpellbookWindow
         float colH,
         bool prepared)
     {
+        _knownColRect = new ColRect(colX, colY, colX + colW, colY + colH);
         float hdrH = ColHdrHPx * _s;
         SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH);
 
@@ -765,7 +806,7 @@ internal sealed class SpellbookWindow
             float rx0 = colX + 1f;
             float rx1 = colX + contentW;
             bool inView = InRect(_mx, _my, rx0, MathF.Max(ry0, listY), rx1, MathF.Min(ry1, listY + listH));
-            bool hov = !_popupOpen && !_dragging && !_knownScroll.Dragging && !_memScroll.Dragging && inView;
+            bool hov = !_dragging && !_dragActive && !_knownScroll.Dragging && !_memScroll.Dragging && inView;
 
             bool excluded = exclusions.Contains(item.SpellId);
             byte relevance = ClassifyRelevance(snap, info);
@@ -819,7 +860,7 @@ internal sealed class SpellbookWindow
         if (_knownScroll.Overflows)
         {
             float sbX0 = colX + colW - _knownScroll.Width;
-            bool sbHot = _knownScroll.Dragging || (!_popupOpen && _knownScroll.OverBar(_mx, _my));
+            bool sbHot = _knownScroll.Dragging || (!_dragActive && _knownScroll.OverBar(_mx, _my));
             SpellChrome.DrawScrollbar(bg, skin, sbX0, listY, colX + colW, listY + listH,
                 _knownScroll.Offset, listH, _knownScroll.ContentH, sbHot);
         }
@@ -848,6 +889,7 @@ internal sealed class SpellbookWindow
         float colW,
         float colH)
     {
+        _memColRect = new ColRect(colX, colY, colX + colW, colY + colH);
         float hdrH = ColHdrHPx * _s;
         SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH);
 
@@ -909,7 +951,7 @@ internal sealed class SpellbookWindow
 
             SpellInfo info = ResolveSpell(snap, slot.SpellId);
             bool inView = InRect(_mx, _my, rx0, MathF.Max(ry0, listY), rx1, MathF.Min(ry1, listY + listH));
-            bool hov = !_popupOpen && !_dragging && !_knownScroll.Dragging && !_memScroll.Dragging && inView;
+            bool hov = !_dragging && !_dragActive && !_knownScroll.Dragging && !_memScroll.Dragging && inView;
             bool searchMatch = _searchUtf8.Length == 0 || RustHost.SpellAsciiContainsCi(info.NameUtf8, _searchUtf8);
 
             float rowAlpha = slot.Readied ? 1f : 0.58f;
@@ -964,7 +1006,7 @@ internal sealed class SpellbookWindow
         if (_memScroll.Overflows)
         {
             float sbX0 = colX + colW - _memScroll.Width;
-            bool sbHot = _memScroll.Dragging || (!_popupOpen && _memScroll.OverBar(_mx, _my));
+            bool sbHot = _memScroll.Dragging || (!_dragActive && _memScroll.OverBar(_mx, _my));
             SpellChrome.DrawScrollbar(bg, skin, sbX0, listY, colX + colW, listY + listH,
                 _memScroll.Offset, listH, _memScroll.ContentH, sbHot);
         }
@@ -997,7 +1039,15 @@ internal sealed class SpellbookWindow
         List<SpellIconQuad> icons)
     {
         float rowH = y1 - y0;
-        Fill(bg, x0 + 1f, y0, x1 - 1f, y1, hovered ? Hi : SubBg, hovered ? 0.9f : 0.55f * alpha);
+        if (hovered)
+        {
+            Fill(bg, x0 + 1f, y0, x1 - 1f, y1, Selected, 0.45f);
+            Outline(bg, x0 + 1f, y0, x1 - 1f, y1, Accent2, 0.6f);
+        }
+        else
+        {
+            Fill(bg, x0 + 1f, y0, x1 - 1f, y1, SubBg, 0.55f * alpha);
+        }
 
         // School accent stripe
         (float sr, float sg, float sb) = MetaMagicDef.SchoolColor(info.School);
@@ -1084,126 +1134,6 @@ internal sealed class SpellbookWindow
         return tx0 - 3f * _s;
     }
 
-    // ---- Right-Click Context Popup ----
-
-    private void OpenContextPopup(
-        float x,
-        float y,
-        uint spellId,
-        byte classIdx,
-        byte domainLevel,
-        byte meta,
-        bool spontaneous,
-        bool isMemSlot = false,
-        byte memSlotIdx = 0,
-        bool isReadied = false)
-    {
-        SpellInfo info = _lastSnap != null ? ResolveSpell(_lastSnap, spellId) : FallbackSpell(spellId);
-        _popupOpen = true;
-        _popupSpellId = spellId;
-        _popupClassIdx = classIdx;
-        _popupDomainLevel = domainLevel;
-        _popupMeta = meta;
-        _popupSpontaneous = spontaneous;
-        _popupIsMemSlot = isMemSlot;
-        _popupMemSlotIdx = memSlotIdx;
-        _popupMemReadied = isReadied;
-        _popupSpellName = info.Name;
-        _popupW = 196f * _s;
-        int itemCount = isMemSlot ? 6 : 5;
-        float sepH = isMemSlot ? 4f : 0f;
-        _popupH = (22f + 22f * itemCount + sepH + 46f + 12f) * _s;
-        _popupX = Window.ClampAxis(x, _popupW, _vw);
-        _popupY = Window.ClampAxis(y, _popupH, _vh);
-        _tooltip.Cut();
-    }
-
-    private void DrawContextPopup(HashSet<uint> exclusions, VertexBatch fg, GlyphAtlas small)
-    {
-        float pad = 5f * _s;
-        float itemH = 22f * _s;
-
-        SpellChrome.DrawFrame(fg, null, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH, 0.98f);
-        Outline(fg, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH, Accent);
-
-        float cy = _popupY + pad;
-        UiText.Draw(fg, small, _popupSpellName, _popupX + pad + 2f * _s, CenterBaseline(cy, itemH, small), Accent, _popupX + _popupW - pad);
-        cy += itemH;
-        Fill(fg, _popupX + pad, cy, _popupX + _popupW - pad, cy + 1f, Border);
-        cy += 3f * _s;
-
-        DrawPopupItem(fg, small, "Cast Spell", cy, itemH, pad, HitKind.PopupCast);
-        cy += itemH;
-        DrawPopupItem(fg, small, "Cast on Self", cy, itemH, pad, HitKind.PopupCastSelf);
-        cy += itemH;
-        DrawPopupItem(fg, small, "Examine Spell", cy, itemH, pad, HitKind.PopupExamine);
-        cy += itemH;
-
-        // Quickbar F1..F6 & F7..F12 grid
-        UiText.Draw(fg, small, "Assign to Quickbar:", _popupX + pad + 2f * _s, cy + small.Ascent, Tx2, _popupX + _popupW - pad);
-        cy += small.LineHeight + 2f * _s;
-        float btnGap = 2f * _s;
-        float btnW = (_popupW - 2f * pad - 5f * btnGap) / 6f;
-        float btnH = 16f * _s;
-        for (int row = 0; row < 2; row++)
-        {
-            for (int col = 0; col < 6; col++)
-            {
-                int slot = row * 6 + col;
-                float bx0 = _popupX + pad + col * (btnW + btnGap);
-                float bx1 = bx0 + btnW;
-                float by0 = cy + row * (btnH + btnGap);
-                float by1 = by0 + btnH;
-                bool hov = InRect(_mx, _my, bx0, by0, bx1, by1);
-                Fill(fg, bx0, by0, bx1, by1, hov ? Selected : SubBg);
-                Outline(fg, bx0, by0, bx1, by1, hov ? Accent : Border);
-                string lbl = $"F{slot + 1}";
-                float lw = UiText.Measure(small, lbl);
-                UiText.Draw(fg, small, lbl, bx0 + (btnW - lw) * 0.5f, CenterBaseline(by0, btnH, small), hov ? Tx : Tx2, bx1);
-                _popupHits.Add(new HitRect(HitKind.PopupQbSlot, bx0, by0, bx1, by1, Index: slot));
-            }
-        }
-        cy += 2f * (btnH + btnGap) + 2f * _s;
-
-        DrawPopupItem(fg, small, "Add to Spell Radial", cy, itemH, pad, HitKind.PopupRadial);
-        cy += itemH;
-
-        bool isExcluded = exclusions.Contains(_popupSpellId);
-        DrawPopupItem(fg, small, isExcluded ? "Un-exclude from Quickcast" : "Exclude from Quickcast", cy, itemH, pad, HitKind.PopupExclude);
-        cy += itemH;
-
-        if (_popupIsMemSlot)
-        {
-            Fill(fg, _popupX + pad, cy, _popupX + _popupW - pad, cy + 1f, Border);
-            cy += 3f * _s;
-            string forgetLbl = _popupMemReadied ? "Forget Spell (readied!)" : "Forget Spell";
-            DrawPopupItem(fg, small, forgetLbl, cy, itemH, pad, HitKind.PopupForget, warn: _popupMemReadied);
-            cy += itemH;
-        }
-
-        cy += pad;
-        _popupH = cy - _popupY;
-    }
-
-    private void DrawPopupItem(
-        VertexBatch fg,
-        GlyphAtlas small,
-        string label,
-        float y0,
-        float h,
-        float pad,
-        HitKind kind,
-        bool warn = false)
-    {
-        float x0 = _popupX + pad;
-        float x1 = _popupX + _popupW - pad;
-        bool hov = InRect(_mx, _my, x0, y0, x1, y0 + h);
-        if (hov) Fill(fg, x0, y0, x1, y0 + h, Selected);
-        ChromeCol col = warn ? Warn : hov ? Tx : Tx2;
-        UiText.Draw(fg, small, label, x0 + 4f * _s, CenterBaseline(y0, h, small), col, x1 - 2f * _s);
-        _popupHits.Add(new HitRect(kind, x0, y0, x1, y0 + h));
-    }
-
     // ---- Shared Widgets ----
 
     private void DrawTextBox(
@@ -1228,8 +1158,12 @@ internal sealed class SpellbookWindow
         {
             float cw = 16f * _s;
             float cx0 = x1 - cw - 2f * _s;
-            bool chov = !_popupOpen && InRect(_mx, _my, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s);
-            if (chov) Fill(fg, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s, Hi);
+            bool chov = !_dragActive && InRect(_mx, _my, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s);
+            if (chov)
+            {
+                Fill(fg, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s, Selected, 0.45f);
+                Outline(fg, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s, Accent2, 0.6f);
+            }
             UiText.Draw(fg, small, "x", cx0 + 4f * _s, CenterBaseline(y0, y1 - y0, small), chov ? Tx : Tx2, x1 - 2f * _s);
             _hits.Add(new HitRect(HitKind.SearchClear, cx0, y0, x1, y1));
             textRight = cx0 - 2f * _s;
@@ -1272,7 +1206,7 @@ internal sealed class SpellbookWindow
         bool warn = false,
         bool forceWarn = false)
     {
-        bool hov = enabled && !_popupOpen && InRect(_mx, _my, x0, y0, x1, y1);
+        bool hov = enabled && !_dragActive && InRect(_mx, _my, x0, y0, x1, y1);
         SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: false, hot: hov, alpha: enabled ? 1f : 0.45f);
         float lw = UiText.Measure(small, label);
         float tx = x0 + MathF.Max(4f * _s, (x1 - x0 - lw) * 0.5f);
@@ -1295,7 +1229,7 @@ internal sealed class SpellbookWindow
         HitKind kind,
         bool enabled = true)
     {
-        bool hov = enabled && !_popupOpen && InRect(_mx, _my, x0, y0, x1, y1);
+        bool hov = enabled && !_dragActive && InRect(_mx, _my, x0, y0, x1, y1);
         SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: on, hot: hov, alpha: enabled ? 1f : 0.45f);
         float lw = UiText.Measure(small, label);
         float tx = x0 + MathF.Max(4f * _s, (x1 - x0 - lw) * 0.5f);
@@ -1318,21 +1252,16 @@ internal sealed class SpellbookWindow
             if (cv == null) return;
             if (button == ButtonRight)
             {
-                OpenContextPopup(x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, !cv.MemorizesSpells);
+                OnContextMenu?.Invoke(x, y, new SpellContextRequest(
+                    h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, !cv.MemorizesSpells,
+                    IsMemSlot: false, MemSlotIdx: 0, IsReadied: false));
                 return;
             }
             if (button == ButtonLeft)
             {
-                if (cv.MemorizesSpells)
-                {
-                    int slotIdx = FindEmptySlot(cv, _selectedLevel, h.Flag);
-                    if (slotIdx >= 0)
-                        OnMemorize?.Invoke(cv.MultiClassIdx, h.SpellId, (byte)slotIdx, h.ByteA, h.ByteB);
-                }
-                else
-                {
-                    OnCast?.Invoke(h.SpellId, cv.MultiClassIdx, 0, h.ByteB, true, false);
-                }
+                ArmSpellDrag(
+                    x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB,
+                    spontaneous: !cv.MemorizesSpells, isMemSlot: false, memSlotIdx: 0, isDomain: h.Flag);
             }
             return;
         }
@@ -1343,9 +1272,16 @@ internal sealed class SpellbookWindow
             if (cv == null) return;
             if (button == ButtonRight)
             {
-                OpenContextPopup(
+                OnContextMenu?.Invoke(x, y, new SpellContextRequest(
+                    h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, !cv.MemorizesSpells,
+                    IsMemSlot: true, MemSlotIdx: (byte)h.Index, IsReadied: h.Flag));
+                return;
+            }
+            if (button == ButtonLeft)
+            {
+                ArmSpellDrag(
                     x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB,
-                    spontaneous: false, isMemSlot: true, memSlotIdx: (byte)h.Index, isReadied: h.Flag);
+                    spontaneous: false, isMemSlot: true, memSlotIdx: (byte)h.Index, isDomain: h.ByteA != 0);
             }
             return;
         }
@@ -1357,10 +1293,11 @@ internal sealed class SpellbookWindow
         {
             case HitKind.Close:
                 Open = false;
-                _popupOpen = false;
                 _searchFocused = false;
                 _loadoutNameFocused = false;
                 _dragging = false;
+                _dragArmed = false;
+                _dragActive = false;
                 _tooltip.Cut();
                 OnClose?.Invoke();
                 break;
@@ -1480,43 +1417,75 @@ internal sealed class SpellbookWindow
         }
     }
 
-    private void HandlePopupClick(float x, float y)
+    private void ArmSpellDrag(
+        float x,
+        float y,
+        uint spellId,
+        byte classIdx,
+        byte domainLevel,
+        byte meta,
+        bool spontaneous,
+        bool isMemSlot,
+        byte memSlotIdx,
+        bool isDomain)
     {
-        for (int i = _popupHits.Count - 1; i >= 0; i--)
-        {
-            HitRect h = _popupHits[i];
-            if (!InRect(x, y, h.X0, h.Y0, h.X1, h.Y1)) continue;
+        _dragArmed = true;
+        _dragActive = false;
+        _dragStartX = x;
+        _dragStartY = y;
+        _dragSpellId = spellId;
+        _dragClassIdx = classIdx;
+        _dragDomainLevel = domainLevel;
+        _dragMeta = meta;
+        _dragSpontaneous = spontaneous;
+        _dragIsMemSlot = isMemSlot;
+        _dragMemSlotIdx = memSlotIdx;
+        _dragIsDomain = isDomain;
+        _dragIcon = _lastSnap != null ? ResolveSpell(_lastSnap, spellId).Icon : "";
+    }
 
-            switch (h.Kind)
-            {
-                case HitKind.PopupCast:
-                    OnCast?.Invoke(_popupSpellId, _popupClassIdx, _popupDomainLevel, _popupMeta, _popupSpontaneous, false);
-                    break;
-                case HitKind.PopupCastSelf:
-                    OnCast?.Invoke(_popupSpellId, _popupClassIdx, _popupDomainLevel, _popupMeta, _popupSpontaneous, true);
-                    break;
-                case HitKind.PopupExamine:
-                    OnExamine?.Invoke(_popupSpellId);
-                    break;
-                case HitKind.PopupQbSlot:
-                {
-                    long packed = RustHost.SpellPackId(
-                        (ushort)_popupSpellId, _popupClassIdx, _popupDomainLevel, _popupMeta, _popupSpontaneous);
-                    OnAssignQuickbar?.Invoke(h.Index, packed);
-                    break;
-                }
-                case HitKind.PopupRadial:
-                    OnAddToRadial?.Invoke(_popupSpellId, _popupClassIdx, _popupDomainLevel, _popupMeta);
-                    break;
-                case HitKind.PopupExclude:
-                    OnToggleExclude?.Invoke(_popupSpellId);
-                    break;
-                case HitKind.PopupForget:
-                    OnUnmemorize?.Invoke(_popupClassIdx, (byte)_selectedLevel, _popupMemSlotIdx);
-                    break;
-            }
-            _popupOpen = false;
+    private void HandleSpellDrop(float x, float y)
+    {
+        long packed = RustHost.SpellPackId(
+            (ushort)_dragSpellId, _dragClassIdx, _dragDomainLevel, _dragMeta, _dragSpontaneous);
+        if (OnDropQuickbar?.Invoke(x, y, packed) == true)
             return;
+
+        if (!_dragIsMemSlot)
+        {
+            if (_memColRect.Contains(x, y))
+            {
+                CasterClassView? cv = CurrentClass();
+                if (cv != null && cv.MemorizesSpells)
+                {
+                    int slotIdx = FindEmptySlot(cv, _selectedLevel, _dragIsDomain);
+                    if (slotIdx >= 0)
+                        OnMemorize?.Invoke(cv.MultiClassIdx, _dragSpellId, (byte)slotIdx, _dragDomainLevel, _dragMeta);
+                }
+            }
+        }
+        else if (_knownColRect.Contains(x, y) || !InRect(x, y, X, Y, X + W, Y + H))
+        {
+            OnUnmemorize?.Invoke(_dragClassIdx, (byte)_selectedLevel, _dragMemSlotIdx);
+        }
+    }
+
+    private void HandleSpellClick()
+    {
+        if (_dragIsMemSlot) return;
+
+        CasterClassView? cv = CurrentClass();
+        if (cv == null) return;
+
+        if (cv.MemorizesSpells)
+        {
+            int slotIdx = FindEmptySlot(cv, _selectedLevel, _dragIsDomain);
+            if (slotIdx >= 0)
+                OnMemorize?.Invoke(cv.MultiClassIdx, _dragSpellId, (byte)slotIdx, _dragDomainLevel, _dragMeta);
+        }
+        else
+        {
+            OnCast?.Invoke(_dragSpellId, _dragClassIdx, 0, _dragMeta, true, false);
         }
     }
 

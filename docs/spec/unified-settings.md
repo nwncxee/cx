@@ -672,12 +672,13 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.qccompact | Compact icon grid | T | off | U | L | Quickcast widget | Show spells as a dense icon grid instead of labelled rows. |
 | spellbook.qclock | Lock Quickcast window | T | off | U | L | Quickcast widget | Prevents accidentally dragging or closing the Quickcast widget. |
 | spellbook.qcopacity | Background opacity | S | 0–1 step 0.05 · 0.9 | U | L | Quickcast widget | Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque). |
-| spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated multi-page spellcasting radial menu with custom categories, fixed wedge positions, and instant 1-8 / Numpad 1-8 keybind casting. |
+| spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated spellcasting cascade menu with custom categories, top-level favorites, instant hover submenus, and 1-9 keybind casting. |
+| spellbook.radshiftrmb | Open with Shift+Right-Click | T | on | U | L | Spell radial | Open the Spell Radial directly at the cursor by Shift+Right-Clicking in the world. |
 | spellbook.radkey | Open Spell Radial | K | unbound | U | L | Spell radial | Hotkey to open the configurable Spell Radial at the cursor. |
 | spellbook.radcontext | Radial target awareness | D | Off / Dim incompatible / Highlight recommended · Dim incompatible | U | L | Spell radial | Dim incompatible wedges or highlight recommended ones based on your hovered/locked target. |
 | spellbook.radradius | Radial radius | S | 90–220 px step 5 · 135 | U | L | Spell radial | Outer radius of the Spell Radial ring in design pixels. |
 | spellbook.typeface / outline | — | D | default · off | C | L | Text | the spellbook's element text rows; its text size follows its own *Size* row |
-| spellbook.x / y / placed / qcx / qcy / qcplaced / qcopen | — | S, T | window state | H | | — | |
+| spellbook.x / y / placed / qcx / qcy / qcw / qch / qcplaced / qcopen | — | S, T | window state | H | | — | |
 | `spellbook.ml<key>.*` | — | memorization loadouts (`KnobBag "ml"`) | | H | | — | per-character saved spellbook spreads |
 | `spellbook.ql<key>.*` | — | quickbar loadouts (`KnobBag "ql"`) | | H | | — | per-character saved 36-slot quickbar snapshots |
 | `spellbook.lq<key>.*` | — | linked quickbar names (`KnobBag "lq"`) | | H | | — | optional quickbar loadout applied with a spellbook loadout |

@@ -7,30 +7,17 @@ using static CX.Ui.PanelChrome;
 namespace CX.Services.Spellbook;
 
 /// <summary>Floating/dockable NWN2-style Quickcast HUD widget with minimal chrome,
-/// list and compact icon grid modes, and right-click context menus.</summary>
+/// resizable width &amp; height when unlocked, titleless locked mode, list and compact icon grid views,
+/// and right-click delegation to CX's shared <see cref="CascadeMenu"/>.</summary>
 internal sealed class QuickcastWindow
 {
-    private const float DesignW = 260f;
-    private const float DesignH = 400f;
+    private const float MinDesignW = 140f;
+    private const float MinDesignH = 100f;
+    private const float ResizeEdgePx = 8f;
+    private const float ResizeCornerPx = 12f;
 
     private const int MouseLeft = 1;
     private const int MouseRight = 3;
-    private const int SdlkEscape = 27;
-
-    private enum CtxAction
-    {
-        Cast,
-        CastSelf,
-        Examine,
-        AddToRadial,
-        ToggleExclude,
-        ToggleLock,
-        ToggleCompact,
-        ToggleReadyOnly,
-        ToggleShowExcluded,
-        CycleOpacity,
-        CloseWindow,
-    }
 
     private readonly record struct Rect(float X0, float Y0, float X1, float Y1)
     {
@@ -42,26 +29,27 @@ internal sealed class QuickcastWindow
     private readonly record struct VisibleItem(ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
     private readonly record struct HitItem(Rect Box, ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
     private readonly record struct TipKey(uint SpellId, byte Meta);
-    private readonly record struct CtxItem(string Label, CtxAction Action, bool Checked = false, bool Danger = false);
 
     public bool Open { get; set; }
     public float X, Y, W, H;
     public bool WantsKeyboard => false;
+    public bool ShowExcluded { get; set; }
 
     public Action? OnClose;
     public Action<ReadySpellEntry, bool>? OnCast;
-    public Action<uint>? OnExamine;
-    public Action<uint, byte, byte, byte>? OnAddToRadial;
-    public Action<uint>? OnToggleExclude;
+    public Action<float, float, ReadySpellEntry, bool>? OnSpellContextMenu;
+    public Action<float, float>? OnWindowContextMenu;
     public Action<float, float>? OnMoved;
+    public Action<float, float>? OnResized;
 
     private int _vw = 1280, _vh = 720;
     private float _scale = 1f;
     private bool _dragging;
     private float _dragOffX, _dragOffY;
+    private bool _resizingW, _resizingH;
+    private float _resizeStartX, _resizeStartY, _resizeStartW, _resizeStartH;
     private float _mouseX = -1f, _mouseY = -1f;
 
-    private bool _showExcluded;
     private float _scroll;
     private float _maxScroll;
 
@@ -70,13 +58,6 @@ internal sealed class QuickcastWindow
     private readonly List<VisibleItem>[] _byLevel = CreateLevelBuckets();
     private readonly List<HitItem> _hits = new(128);
     private int _hoverHitIdx = -1;
-
-    private bool _ctxOpen;
-    private float _ctxAnchorX, _ctxAnchorY;
-    private Rect _ctxRect;
-    private ReadySpellEntry _ctxSpell;
-    private readonly List<CtxItem> _ctxItems = new(8);
-    private readonly List<Rect> _ctxItemRects = new(8);
 
     private readonly Tooltip _tip = new();
     private TipKey _lastTipKey;
@@ -97,8 +78,13 @@ internal sealed class QuickcastWindow
         _vh = Math.Max(1, vh);
         _scale = MathF.Max(0.5f, scale);
 
-        W = MathF.Min(DesignW * _scale, MathF.Max(160f, _vw - 16f));
-        H = MathF.Min(DesignH * _scale, MathF.Max(180f, _vh - 32f));
+        float maxW = MathF.Max(80f, _vw - 16f);
+        float maxH = MathF.Max(80f, _vh - 16f);
+        float minW = MathF.Min(MinDesignW * _scale, maxW);
+        float minH = MathF.Min(MinDesignH * _scale, maxH);
+
+        W = Math.Clamp(SpellbookKnobs.QcW.V, minW, maxW);
+        H = Math.Clamp(SpellbookKnobs.QcH.V, minH, maxH);
 
         if (SpellbookKnobs.QcPlaced.V)
         {
@@ -113,15 +99,10 @@ internal sealed class QuickcastWindow
 
         ClampToViewport();
         ComputeChromeRects();
-        if (_ctxOpen) LayoutContextMenu();
     }
 
     public bool Contains(float px, float py)
-    {
-        if (!Open) return false;
-        if (_ctxOpen && _ctxRect.Contains(px, py)) return true;
-        return px >= X && px <= X + W && py >= Y && py <= Y + H;
-    }
+        => Open && px >= X && px <= X + W && py >= Y && py <= Y + H;
 
     public bool MouseButton(bool down, int button, float x, float y, int mods)
     {
@@ -131,64 +112,68 @@ internal sealed class QuickcastWindow
 
         if (!down)
         {
-            if (_dragging && button == MouseLeft)
+            if (button == MouseLeft)
             {
-                _dragging = false;
-                OnMoved?.Invoke(X, Y);
-                return true;
+                if (_resizingW || _resizingH)
+                {
+                    _resizingW = false;
+                    _resizingH = false;
+                    OnResized?.Invoke(W, H);
+                    return true;
+                }
+                if (_dragging)
+                {
+                    _dragging = false;
+                    OnMoved?.Invoke(X, Y);
+                    return true;
+                }
             }
             return Contains(x, y);
         }
 
-        // Context menu intercepts clicks first
-        if (_ctxOpen)
-        {
-            if (_ctxRect.Contains(x, y))
-            {
-                if (button == MouseLeft)
-                {
-                    for (int i = 0; i < _ctxItemRects.Count && i < _ctxItems.Count; i++)
-                    {
-                        if (_ctxItemRects[i].Contains(x, y))
-                        {
-                            ExecuteContextAction(_ctxItems[i].Action);
-                            CloseContextMenu();
-                            return true;
-                        }
-                    }
-                }
-                CloseContextMenu();
-                return true;
-            }
-
-            CloseContextMenu();
-            if (!WindowContains(x, y))
-                return false;
-        }
-
-        if (!WindowContains(x, y))
+        if (!Contains(x, y))
             return false;
 
         bool locked = SpellbookKnobs.QuickcastLocked.V;
 
-        if (button == MouseLeft && !locked && _closeRect.Contains(x, y))
+        if (!locked && button == MouseLeft && _closeRect.Contains(x, y))
         {
             CloseWindow();
             return true;
         }
 
-        if (_titleRect.Contains(x, y))
+        if (!locked && button == MouseLeft)
+        {
+            bool corner = x >= X + W - ResizeCornerPx && y >= Y + H - ResizeCornerPx;
+            bool rightEdge = x >= X + W - ResizeEdgePx;
+            bool bottomEdge = y >= Y + H - ResizeEdgePx;
+            if (corner || rightEdge || bottomEdge)
+            {
+                _resizingW = corner || rightEdge;
+                _resizingH = corner || bottomEdge;
+                _resizeStartX = x;
+                _resizeStartY = y;
+                _resizeStartW = W;
+                _resizeStartH = H;
+                _tip.Cut();
+                return true;
+            }
+        }
+
+        if (!locked && _titleRect.Contains(x, y))
         {
             if (button == MouseRight)
             {
-                OpenWindowMenu(x, y);
+                _tip.Cut();
+                OnWindowContextMenu?.Invoke(x, y);
                 return true;
             }
-            if (button == MouseLeft && !locked)
+            if (button == MouseLeft)
             {
                 _dragging = true;
                 _dragOffX = x - X;
                 _dragOffY = y - Y;
+                _tip.Cut();
                 return true;
             }
             return true;
@@ -210,20 +195,22 @@ internal sealed class QuickcastWindow
                 if (button == MouseRight)
                 {
                     _tip.Cut();
-                    OpenSpellMenu(x, y, hit.Entry, hit.Excluded);
+                    OnSpellContextMenu?.Invoke(x, y, hit.Entry, hit.Excluded);
                     return true;
                 }
             }
 
             if (button == MouseRight)
             {
-                OpenWindowMenu(x, y);
+                _tip.Cut();
+                OnWindowContextMenu?.Invoke(x, y);
                 return true;
             }
         }
         else if (button == MouseRight)
         {
-            OpenWindowMenu(x, y);
+            _tip.Cut();
+            OnWindowContextMenu?.Invoke(x, y);
             return true;
         }
 
@@ -235,6 +222,30 @@ internal sealed class QuickcastWindow
         if (!Open) return false;
         _mouseX = x;
         _mouseY = y;
+
+        if (_resizingW || _resizingH)
+        {
+            if (SpellbookKnobs.QuickcastLocked.V)
+            {
+                _resizingW = false;
+                _resizingH = false;
+                return true;
+            }
+
+            float maxW = MathF.Max(80f, MathF.Min(_vw - 16f, _vw - X));
+            float maxH = MathF.Max(80f, MathF.Min(_vh - 16f, _vh - Y));
+            float minW = MathF.Min(MinDesignW * _scale, maxW);
+            float minH = MathF.Min(MinDesignH * _scale, maxH);
+
+            if (_resizingW)
+                W = Math.Clamp(_resizeStartW + (x - _resizeStartX), minW, maxW);
+            if (_resizingH)
+                H = Math.Clamp(_resizeStartH + (y - _resizeStartY), minH, maxH);
+
+            ClampToViewport();
+            ComputeChromeRects();
+            return true;
+        }
 
         if (_dragging)
         {
@@ -264,22 +275,12 @@ internal sealed class QuickcastWindow
     {
         if (!Open) return false;
         if (!Contains(_mouseX, _mouseY)) return false;
-        if (_ctxOpen) return true;
         if (_maxScroll > 0f && dy != 0f)
             _scroll = Math.Clamp(_scroll - dy * 34f * _scale, 0f, _maxScroll);
         return true;
     }
 
-    public bool Key(int sdlKey, int sdlMods)
-    {
-        if (!Open) return false;
-        if (_ctxOpen && sdlKey == SdlkEscape)
-        {
-            CloseContextMenu();
-            return true;
-        }
-        return false;
-    }
+    public bool Key(int sdlKey, int sdlMods) => false;
 
     public void Type(string text) { }
 
@@ -301,15 +302,15 @@ internal sealed class QuickcastWindow
         // Outer panel frame
         SpellChrome.DrawFrame(bg, skin, X, Y, X + W, Y + H, bgAlpha);
 
-        // Minimal title bar: "Quickcast" + optional [x] when unlocked
-        SpellChrome.DrawHeader(bg, skin, X, Y, X + W, _titleRect.Y1, bgAlpha);
-        float titleBase = BaselineIn(_titleRect, text);
-        float titleClipX = locked ? _titleRect.X1 - pad : _closeRect.X0 - pad;
-        UiText.Draw(fg, text, "Quickcast", _titleRect.X0 + pad, titleBase, Tx, titleClipX);
-
+        // Title bar only when unlocked
         if (!locked)
         {
-            bool hoverClose = !_ctxOpen && _closeRect.Contains(_mouseX, _mouseY);
+            SpellChrome.DrawHeader(bg, skin, X, Y, X + W, _titleRect.Y1, bgAlpha);
+            float titleBase = BaselineIn(_titleRect, text);
+            float titleClipX = _closeRect.X0 - pad;
+            UiText.Draw(fg, text, "Quickcast", _titleRect.X0 + pad, titleBase, Tx, titleClipX);
+
+            bool hoverClose = _closeRect.Contains(_mouseX, _mouseY);
             SpellChrome.DrawClose(bg, skin, small, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, hoverClose);
         }
 
@@ -334,7 +335,7 @@ internal sealed class QuickcastWindow
             ReadySpellEntry e = snap.ReadySpells[i];
             RustHost.SpellClassifyTarget(snap.Target.Kind, e.Info.TargetType, e.Info.Hostile, out byte rel, out _);
             bool excluded = exclusions.Contains(e.SpellId);
-            byte vis = RustHost.SpellQuickcastVisible(e.UsesLeft, readyOnly, excluded, _showExcluded, rel, ctxMode);
+            byte vis = RustHost.SpellQuickcastVisible(e.UsesLeft, readyOnly, excluded, ShowExcluded, rel, ctxMode);
             if (vis == QcVis.Hidden) continue;
 
             int lv = Math.Clamp((int)e.SpellLevel, 0, SpellbookSnapshot.MaxLevels - 1);
@@ -350,7 +351,7 @@ internal sealed class QuickcastWindow
             _tip.Leave();
             string emptyMsg = snap.ReadySpells.Count == 0 ? "No castable spells" : "No ready spells";
             DrawCentered(fg, small, emptyMsg, _bodyRect, Tx3);
-            if (_ctxOpen) DrawContextMenu(fg, small);
+            if (!locked) DrawResizeGrip(fg);
             return;
         }
 
@@ -408,19 +409,18 @@ internal sealed class QuickcastWindow
             float sbX1 = _bodyRect.X1 - 2f * s;
             float sbY0 = _bodyRect.Y0 + 2f * s;
             float sbY1 = _bodyRect.Y1 - 2f * s;
-            bool sbHot = !_ctxOpen && _mouseX >= sbX0 && _mouseX <= sbX1 && _mouseY >= sbY0 && _mouseY <= sbY1;
+            bool sbHot = _mouseX >= sbX0 && _mouseX <= sbX1 && _mouseY >= sbY0 && _mouseY <= sbY1;
             SpellChrome.DrawScrollbar(bg, skin, sbX0, sbY0, sbX1, sbY1, _scroll, viewH, contentH, sbHot);
         }
 
-        UpdateHoverTooltip();
+        if (!locked) DrawResizeGrip(fg);
 
-        // Draw context menu in fg so it sits above skin, bg, and spell icons
-        if (_ctxOpen) DrawContextMenu(fg, small);
+        UpdateHoverTooltip();
     }
 
     public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh)
     {
-        if (!Open || _ctxOpen) return;
+        if (!Open) return;
         _tip.Draw(batch, small, small.Ascent, C(PanelBg), Tx, vw, vh);
     }
 
@@ -430,7 +430,7 @@ internal sealed class QuickcastWindow
         float s = _scale;
         float rowH = 24f * s;
         float iconSz = 18f * s;
-        bool mouseInBody = !_ctxOpen && _bodyRect.Contains(_mouseX, _mouseY);
+        bool mouseInBody = _bodyRect.Contains(_mouseX, _mouseY);
 
         for (int i = 0; i < list.Count; i++)
         {
@@ -449,12 +449,20 @@ internal sealed class QuickcastWindow
             bool highlighted = item.Visibility == QcVis.Highlighted;
             float alpha = dimmed ? 0.42f : 1f;
 
-            ChromeCol rowBg = hovered ? Hi : highlighted ? Selected : SubBg;
-            Fill(bg, x0, y0, x1, y1, rowBg, dimmed ? 0.65f : 1f);
-            if (highlighted)
+            if (hovered)
+            {
+                Fill(bg, x0, y0, x1, y1, Selected, 0.45f);
+                Outline(bg, x0, y0, x1, y1, highlighted ? Accent : Accent2, highlighted ? 1f : 0.6f);
+            }
+            else if (highlighted)
+            {
+                Fill(bg, x0, y0, x1, y1, Selected, dimmed ? 0.45f : 0.75f);
                 Outline(bg, x0, y0, x1, y1, Accent);
-            else if (hovered)
-                Outline(bg, x0, y0, x1, y1, Frame);
+            }
+            else
+            {
+                Fill(bg, x0, y0, x1, y1, SubBg, dimmed ? 0.65f : 1f);
+            }
 
             float ix = x0 + 3f * s;
             float iy = y0 + (rowH - iconSz) * 0.5f;
@@ -519,7 +527,7 @@ internal sealed class QuickcastWindow
         float tileSz = 32f * s;
         float gap = 4f * s;
         int cols = Math.Max(1, (int)((availW + gap) / (tileSz + gap)));
-        bool mouseInBody = !_ctxOpen && _bodyRect.Contains(_mouseX, _mouseY);
+        bool mouseInBody = _bodyRect.Contains(_mouseX, _mouseY);
 
         for (int i = 0; i < list.Count; i++)
         {
@@ -541,7 +549,10 @@ internal sealed class QuickcastWindow
             bool highlighted = item.Visibility == QcVis.Highlighted;
             float alpha = dimmed ? 0.38f : 1f;
 
-            Fill(bg, tx0, ty0, tx1, ty1, hovered ? Hi : SubBg, dimmed ? 0.65f : 1f);
+            if (hovered)
+                Fill(bg, tx0, ty0, tx1, ty1, Selected, 0.45f);
+            else
+                Fill(bg, tx0, ty0, tx1, ty1, SubBg, dimmed ? 0.65f : 1f);
 
             float inset = 2f * s;
             if (!string.IsNullOrEmpty(item.Entry.Info.Icon))
@@ -554,10 +565,12 @@ internal sealed class QuickcastWindow
 
             if (highlighted)
                 Outline(fg, tx0, ty0, tx1, ty1, Accent);
+            else if (hovered)
+                Outline(fg, tx0, ty0, tx1, ty1, Accent2, 0.6f);
             else if (item.Excluded)
                 Outline(fg, tx0, ty0, tx1, ty1, Warn, 0.75f);
             else
-                Outline(fg, tx0, ty0, tx1, ty1, hovered ? Tx2 : Border);
+                Outline(fg, tx0, ty0, tx1, ty1, Border);
 
             string metaTag = MetaMagicDef.ShortTag(item.Entry.Meta);
             if (metaTag.Length > 0)
@@ -582,153 +595,22 @@ internal sealed class QuickcastWindow
         return curY + totalRows * (tileSz + gap);
     }
 
-    private void OpenSpellMenu(float x, float y, ReadySpellEntry entry, bool excluded)
+    private void DrawResizeGrip(VertexBatch fg)
     {
-        _ctxSpell = entry;
-        _ctxItems.Clear();
-        _ctxItems.Add(new CtxItem("Cast Spell", CtxAction.Cast));
-        _ctxItems.Add(new CtxItem("Cast on Self", CtxAction.CastSelf));
-        _ctxItems.Add(new CtxItem("Examine Spell", CtxAction.Examine));
-        _ctxItems.Add(new CtxItem("Add to Spell Radial", CtxAction.AddToRadial));
-        _ctxItems.Add(new CtxItem(excluded ? "Show in Quickcast" : "Hide from Quickcast", CtxAction.ToggleExclude));
+        bool hot = _resizingW || _resizingH
+            || (Contains(_mouseX, _mouseY) && _mouseX >= X + W - ResizeCornerPx && _mouseY >= Y + H - ResizeCornerPx);
+        ChromeCol col = hot ? Accent2 : Tx3;
+        float a = hot ? 0.85f : 0.45f;
+        float x1 = X + W - 3f;
+        float y1 = Y + H - 3f;
 
-        _ctxAnchorX = x;
-        _ctxAnchorY = y;
-        _ctxOpen = true;
-        _tip.Cut();
-        LayoutContextMenu();
-    }
-
-    private void OpenWindowMenu(float x, float y)
-    {
-        bool locked = SpellbookKnobs.QuickcastLocked.V;
-        bool compact = SpellbookKnobs.QuickcastCompact.V;
-        bool readyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
-
-        _ctxItems.Clear();
-        _ctxItems.Add(new CtxItem(locked ? "Unlock Window" : "Lock Window", CtxAction.ToggleLock, Checked: locked));
-        _ctxItems.Add(new CtxItem(compact ? "List View" : "Compact Icon Grid", CtxAction.ToggleCompact));
-        _ctxItems.Add(new CtxItem("Ready Spells Only", CtxAction.ToggleReadyOnly, Checked: readyOnly));
-        _ctxItems.Add(new CtxItem("Show Hidden Spells", CtxAction.ToggleShowExcluded, Checked: _showExcluded));
-        int pct = (int)MathF.Round(Math.Clamp(SpellbookKnobs.QuickcastOpacity.V, 0f, 1f) * 100f);
-        _ctxItems.Add(new CtxItem($"Background Opacity: {pct}%", CtxAction.CycleOpacity));
-        if (!locked)
-            _ctxItems.Add(new CtxItem("Close Quickcast", CtxAction.CloseWindow, Danger: true));
-
-        _ctxAnchorX = x;
-        _ctxAnchorY = y;
-        _ctxOpen = true;
-        _tip.Cut();
-        LayoutContextMenu();
-    }
-
-    private void CloseContextMenu()
-    {
-        _ctxOpen = false;
-        _ctxItems.Clear();
-        _ctxItemRects.Clear();
-    }
-
-    private void LayoutContextMenu()
-    {
-        float s = _scale;
-        float pad = 4f * s;
-        float itemH = 22f * s;
-        float menuW = 164f * s;
-        float menuH = pad * 2f + _ctxItems.Count * itemH;
-
-        float mx0 = Math.Clamp(_ctxAnchorX, 4f * s, MathF.Max(4f * s, _vw - menuW - 4f * s));
-        float my0 = Math.Clamp(_ctxAnchorY, 4f * s, MathF.Max(4f * s, _vh - menuH - 4f * s));
-        _ctxRect = new Rect(mx0, my0, mx0 + menuW, my0 + menuH);
-
-        _ctxItemRects.Clear();
-        float curY = my0 + pad;
-        for (int i = 0; i < _ctxItems.Count; i++)
+        // Subtle 3-dot diagonal corner grip
+        for (int i = 0; i < 3; i++)
         {
-            _ctxItemRects.Add(new Rect(mx0 + pad, curY, mx0 + menuW - pad, curY + itemH));
-            curY += itemH;
-        }
-    }
-
-    private void DrawContextMenu(VertexBatch fg, GlyphAtlas small)
-    {
-        if (!_ctxOpen || _ctxItems.Count == 0) return;
-        LayoutContextMenu();
-
-        float s = _scale;
-        SpellChrome.DrawFrame(fg, null, _ctxRect.X0, _ctxRect.Y0, _ctxRect.X1, _ctxRect.Y1, 0.98f);
-        Outline(fg, _ctxRect.X0, _ctxRect.Y0, _ctxRect.X1, _ctxRect.Y1, Accent2);
-
-        for (int i = 0; i < _ctxItems.Count && i < _ctxItemRects.Count; i++)
-        {
-            CtxItem item = _ctxItems[i];
-            Rect r = _ctxItemRects[i];
-            bool hover = r.Contains(_mouseX, _mouseY);
-
-            if (hover)
-                Fill(fg, r.X0, r.Y0, r.X1, r.Y1, Hi, 0.95f);
-
-            float textX = r.X0 + 6f * s;
-            float clipX = r.X1 - 6f * s;
-            if (item.Checked)
-            {
-                float dot = 6f * s;
-                float dx0 = r.X1 - dot - 6f * s;
-                float dy0 = r.Y0 + (r.H - dot) * 0.5f;
-                Fill(fg, dx0, dy0, dx0 + dot, dy0 + dot, Accent);
-                clipX = dx0 - 4f * s;
-            }
-
-            ChromeCol col = item.Danger ? Warn : (item.Checked ? Accent : (hover ? Tx : Tx2));
-            UiText.Draw(fg, small, item.Label, textX, BaselineIn(r, small), col, clipX);
-        }
-    }
-
-    private void ExecuteContextAction(CtxAction action)
-    {
-        switch (action)
-        {
-            case CtxAction.Cast:
-                OnCast?.Invoke(_ctxSpell, false);
-                break;
-            case CtxAction.CastSelf:
-                OnCast?.Invoke(_ctxSpell, true);
-                break;
-            case CtxAction.Examine:
-                OnExamine?.Invoke(_ctxSpell.SpellId);
-                break;
-            case CtxAction.AddToRadial:
-                OnAddToRadial?.Invoke(_ctxSpell.SpellId, _ctxSpell.MultiClassIdx, _ctxSpell.DomainLevel, _ctxSpell.Meta);
-                break;
-            case CtxAction.ToggleExclude:
-                OnToggleExclude?.Invoke(_ctxSpell.SpellId);
-                break;
-            case CtxAction.ToggleLock:
-                SpellbookKnobs.QuickcastLocked.Set(!SpellbookKnobs.QuickcastLocked.V);
-                if (SpellbookKnobs.QuickcastLocked.V) _dragging = false;
-                break;
-            case CtxAction.ToggleCompact:
-                SpellbookKnobs.QuickcastCompact.Set(!SpellbookKnobs.QuickcastCompact.V);
-                _scroll = 0f;
-                break;
-            case CtxAction.ToggleReadyOnly:
-                SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V);
-                _scroll = 0f;
-                break;
-            case CtxAction.ToggleShowExcluded:
-                _showExcluded = !_showExcluded;
-                _scroll = 0f;
-                break;
-            case CtxAction.CycleOpacity:
-            {
-                float cur = SpellbookKnobs.QuickcastOpacity.V;
-                float next = cur > 0.875f ? 0.75f : cur > 0.625f ? 0.50f : cur > 0.375f ? 0.25f : cur > 0.125f ? 0f : 1f;
-                SpellbookKnobs.QuickcastOpacity.Set(next);
-                break;
-            }
-            case CtxAction.CloseWindow:
-                if (!SpellbookKnobs.QuickcastLocked.V) CloseWindow();
-                break;
+            float d = i * 3f;
+            Fill(fg, x1 - 2f - d, y1 - 2f, x1 - d, y1, col, a);
+            if (i > 0)
+                Fill(fg, x1 - 2f, y1 - 2f - d, x1, y1 - d, col, a);
         }
     }
 
@@ -736,7 +618,8 @@ internal sealed class QuickcastWindow
     {
         Open = false;
         _dragging = false;
-        CloseContextMenu();
+        _resizingW = false;
+        _resizingH = false;
         _tip.Cut();
         OnClose?.Invoke();
     }
@@ -744,7 +627,7 @@ internal sealed class QuickcastWindow
     private void UpdateHoverTooltip()
     {
         _hoverHitIdx = -1;
-        if (!_ctxOpen && _bodyRect.Contains(_mouseX, _mouseY))
+        if (_bodyRect.Contains(_mouseX, _mouseY))
         {
             for (int i = 0; i < _hits.Count; i++)
             {
@@ -776,9 +659,6 @@ internal sealed class QuickcastWindow
         _tip.Hover(_tipKeyObj, _tipText, hit.Box.X0, hit.Box.Y0, hit.Box.Y1);
     }
 
-    private bool WindowContains(float px, float py)
-        => px >= X && px <= X + W && py >= Y && py <= Y + H;
-
     private void ClampToViewport()
     {
         X = Math.Clamp(X, 0f, MathF.Max(0f, _vw - W));
@@ -789,6 +669,15 @@ internal sealed class QuickcastWindow
     {
         float s = _scale;
         float pad = 6f * s;
+
+        if (SpellbookKnobs.QuickcastLocked.V)
+        {
+            _titleRect = default;
+            _closeRect = default;
+            _bodyRect = new Rect(X + pad, Y + pad, X + W - pad, Y + H - pad);
+            return;
+        }
+
         float titleH = 24f * s;
         float closeSz = 16f * s;
 

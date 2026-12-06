@@ -10,9 +10,9 @@ internal static class SpellbookKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, AboveNui, Placed;
     internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastLocked, QcPlaced, QcOpen;
-    internal static readonly Knob<bool> RadialEnabled;
+    internal static readonly Knob<bool> RadialEnabled, RadialShiftRmb;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext;
-    internal static readonly Knob<float> Size, X, Y, QcX, QcY, QuickcastOpacity, RadialRadius;
+    internal static readonly Knob<float> Size, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
 
     /// <summary>Per-character persisted bags in <c>cx.cfg</c>.</summary>
@@ -57,10 +57,12 @@ internal static class SpellbookKnobs
 
         G.Section("Spell radial");
         RadialEnabled = G.Toggle("radial", "Enable Spell Radial", true,
-            help: "Dedicated multi-page spellcasting radial menu with custom categories, fixed wedge positions, and instant 1-8 / Numpad 1-8 keybind casting.",
+            help: "Dedicated spellcasting cascade menu with custom categories, top-level favorites, instant hover submenus, and 1-9 keybind casting.",
             changed: SpellbookService.Relayout);
+        RadialShiftRmb = G.Toggle("radshiftrmb", "Open with Shift+Right-Click", true,
+            help: "Open the Spell Radial directly at the cursor by Shift+Right-Clicking in the world.");
         RadialKey = G.KeyBind("radkey", "Open Spell Radial",
-            help: "Hotkey to open the configurable Spell Radial at the cursor. Press 1-8 (or Numpad 1-8) while open to cast immediately, or scroll/Q/E/Tab to cycle pages.",
+            help: "Hotkey to open the configurable Spell Radial at the cursor.",
             changed: SpellbookService.Relayout);
         RadialContext = G.Dropdown("radcontext", "Radial target awareness",
             new[] { ContextOff, ContextDim, ContextHighlight }, ContextDim,
@@ -78,6 +80,8 @@ internal static class SpellbookKnobs
         Placed = G.Toggle("placed", "placed", false, Tier.Hidden);
         QcX = G.Slider("qcx", "qcx", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
         QcY = G.Slider("qcy", "qcy", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
+        QcW = G.Slider("qcw", "qcw", 120f, RectMax, 1f, 260f, tier: Tier.Hidden);
+        QcH = G.Slider("qch", "qch", 120f, RectMax, 1f, 400f, tier: Tier.Hidden);
         QcPlaced = G.Toggle("qcplaced", "qcplaced", false, Tier.Hidden);
         QcOpen = G.Toggle("qcopen", "qcopen", false, Tier.Hidden);
 

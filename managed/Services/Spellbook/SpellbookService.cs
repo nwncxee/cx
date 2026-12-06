@@ -1,35 +1,41 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using CX.Engine;
 using CX.Framework;
 using CX.Services.Quickbar;
+using CX.Services.Radial;
 using CX.Ui;
 
 namespace CX.Services.Spellbook;
 
 /// <summary>
-/// Hosts the CX Spellbook window, NWN2-style Quickcast HUD widget, configurable multi-page Spell Radial,
+/// Hosts the CX Spellbook window, NWN2-style Quickcast HUD widget, <see cref="CascadeMenu"/>-based
+/// Spell Radial (Shift+Right-Click or hotkey), shared <see cref="CascadeMenu"/> context menus,
 /// and per-character Spellbook &amp; Quickbar Loadouts.
 /// </summary>
 public sealed class SpellbookService : IExtenderService
 {
     private const string FaceOwner = "spellbook";
     private const float TextPx = 15f, SmallPx = 12f;
+    private const int SdlButtonRight = 3;
 
     private sealed class ServiceState
     {
         public ExtenderLog? Log;
-        public Window? BookWin, QcWin, RadialWin;
+        public Window? BookWin, QcWin, RadialWin, CtxWin;
         public readonly SpellbookWindow Book = new();
         public readonly QuickcastWindow Qc = new();
         public readonly SpellRadialWindow Radial = new();
+        public readonly CascadeMenu CtxMenu = new();
         public readonly SpellbookSnapshot Snap = new();
         public readonly HashSet<uint> Exclusions = new();
         public readonly List<SpellIconQuad> Icons = new(256);
         public readonly Skin BookSkin = NativeChrome.NewSkin();
         public readonly Skin QcSkin = NativeChrome.NewSkin();
         public readonly Skin RadialSkin = NativeChrome.NewSkin();
-        public VertexBatch? Bg, Fg, Tip;
+        public readonly Skin CtxSkin = NativeChrome.NewSkin();
+        public VertexBatch? Bg, Fg, Tip, CtxBatch;
         public GlyphAtlas? Text, Small;
         public float TextPxNow, SmallPxNow, AppliedScale = float.NaN;
         public string Typeface = FontRegistry.DefaultName;
@@ -38,10 +44,54 @@ public sealed class SpellbookService : IExtenderService
         public int QcKeyCode, RadialKeyCode;
         public bool LayoutDirty = true, Ready;
         public int LastMouseX, LastMouseY;
+        public Action<object?>? CtxHandler;
+        public Func<object?, CascadeItem[]?>? CtxChildren;
     }
 
     private static readonly ServiceState _s = new();
     private static readonly IChordConsumer _chord = new SpellbookChord();
+
+    /// <summary>Shared <see cref="ICascadeSink"/> matching <see cref="RadialService"/>'s native skin / flat palette look.</summary>
+    internal struct CascadePainter : ICascadeSink
+    {
+        public Skin? Skin;
+        public readonly void Begin() => Skin?.Begin();
+        public readonly void Paint(VertexBatch b, ReadOnlySpan<IconQuad> icons)
+        {
+            Skin?.Flush();
+            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+            for (int i = 0; i < icons.Length; i++)
+            {
+                IconQuad q = icons[i];
+                if (!string.IsNullOrEmpty(q.Resref))
+                    TextRig.DrawIcon(q.Resref, q.X, q.Y, q.Size, q.Size, q.Alpha);
+            }
+        }
+    }
+
+    /// <summary>Build a <see cref="CascadeStyle"/> matching CX's unified radial menu look.</summary>
+    internal static CascadeStyle BuildCascadeStyle()
+    {
+        CascadeStyle st = CascadeStyle.Current;
+        st.Alpha = RadialKnobs.Opacity.V;
+        st.AnimMs = RadialKnobs.Anim.V ? RadialKnobs.AnimMs.V : 0;
+        st.NowMs = Environment.TickCount64;
+        return st;
+    }
+
+    /// <summary>Called from <see cref="UiInputService"/> on unclaimed mouse-down: opens the Spell Radial on
+    /// <c>Shift+Right-Click</c> in the world before the vanilla radial can fire.</summary>
+    internal static bool TryOpenRadialOnMouseDown(byte btn, int mx, int my, int mods)
+    {
+        if (!_s.Ready || btn != SdlButtonRight) return false;
+        if ((mods & SdlKeymod.Shift) == 0) return false;
+        if (!SpellbookKnobs.Enabled.V || !SpellbookKnobs.RadialEnabled.V || !SpellbookKnobs.RadialShiftRmb.V) return false;
+        if (!GameGate.InGame || Native.ModalPanelUp()) return false;
+        _s.LastMouseX = mx;
+        _s.LastMouseY = my;
+        OpenRadialAt(mx, my);
+        return true;
+    }
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -83,7 +133,7 @@ public sealed class SpellbookService : IExtenderService
     private static void WireCallbacks()
     {
         _s.Book.LookupSpell = SpellbookNative.GetSpellInfo;
-        _s.Book.OnClose = () => { _s.Book.Open = false; SyncKeyboard(); };
+        _s.Book.OnClose = () => { _s.Book.Open = false; CloseCtxMenu(); SyncKeyboard(); };
         _s.Book.OnToggleQuickcast = ToggleQuickcast;
         _s.Book.OnToggleRadial = () => OpenRadialAt(TextRig.ViewportW / 2, TextRig.ViewportH / 2);
         _s.Book.OnMemorize = (mc, sid, slot, dom, meta) => SpellbookNative.SendMemorize(mc, sid, slot, dom, meta);
@@ -91,18 +141,15 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.OnCast = (sid, ci, dom, meta, sp, forceSelf) =>
             SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, sp, forceSelf: forceSelf);
         _s.Book.OnExamine = SpellbookNative.ExamineSpell;
-        _s.Book.OnAssignQuickbar = (slot, packed) =>
+        _s.Book.OnContextMenu = OpenSpellbookContextMenu;
+        _s.Book.OnDropQuickbar = (x, y, packed) =>
         {
+            int slot = QuickbarService.SlotAt((int)x, (int)y);
+            if (slot < 0) return false;
             if (QuickbarNative.AssignSpell(slot, packed))
                 Notice.Show(_s.Log, $"Spellbook: assigned to quickbar slot {slot + 1}");
+            return true;
         };
-        _s.Book.OnAddToRadial = (sid, ci, dom, meta) =>
-        {
-            EnsureCharLoaded();
-            _s.Radial.AddSpellToCurrentPage(_s.Snap.CharacterKey, sid, ci, dom, meta);
-            Notice.Show(_s.Log, $"Spellbook: added to Spell Radial page {_s.Radial.ActivePage + 1}");
-        };
-        _s.Book.OnToggleExclude = ToggleExclusion;
         _s.Book.OnSaveMemLoadout = SaveMemLoadout;
         _s.Book.OnApplyMemLoadout = ApplyMemLoadout;
         _s.Book.OnDeleteMemLoadout = (cv, name) =>
@@ -119,18 +166,13 @@ public sealed class SpellbookService : IExtenderService
         };
         _s.Book.OnMoved = (x, y) => { SpellbookKnobs.X.V = x; SpellbookKnobs.Y.V = y; SpellbookKnobs.Placed.V = true; };
 
-        _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; SyncKeyboard(); };
+        _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; CloseCtxMenu(); SyncKeyboard(); };
         _s.Qc.OnCast = (entry, forceSelf) =>
             SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: forceSelf);
-        _s.Qc.OnExamine = SpellbookNative.ExamineSpell;
-        _s.Qc.OnAddToRadial = (sid, ci, dom, meta) =>
-        {
-            EnsureCharLoaded();
-            _s.Radial.AddSpellToCurrentPage(_s.Snap.CharacterKey, sid, ci, dom, meta);
-            Notice.Show(_s.Log, $"Quickcast: added to Spell Radial page {_s.Radial.ActivePage + 1}");
-        };
-        _s.Qc.OnToggleExclude = ToggleExclusion;
+        _s.Qc.OnSpellContextMenu = OpenQuickcastSpellMenu;
+        _s.Qc.OnWindowContextMenu = OpenQuickcastWindowMenu;
         _s.Qc.OnMoved = (x, y) => { SpellbookKnobs.QcX.V = x; SpellbookKnobs.QcY.V = y; SpellbookKnobs.QcPlaced.V = true; };
+        _s.Qc.OnResized = (w, h) => { SpellbookKnobs.QcW.V = w; SpellbookKnobs.QcH.V = h; };
 
         _s.Radial.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Radial.OnCast = (sid, ci, dom, meta, forceSelf) =>
@@ -148,7 +190,7 @@ public sealed class SpellbookService : IExtenderService
             DropUnderGui = Native.ModalPanelUp,
             RaiseAboveNui = static () => SpellbookKnobs.AboveNui.V,
             DrawContent = DrawBook,
-            DrawOver = DrawBookTip,
+            DrawOver = DrawBookOver,
             OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && HandleBookInput(_s.Book.MouseButton(down, btn, x, y)),
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && _s.Book.MouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Book.MouseWheel(dy),
@@ -170,7 +212,6 @@ public sealed class SpellbookService : IExtenderService
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && _s.Qc.MouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Qc.MouseWheel(dy),
             OnKey = (k, m) => !Native.ModalPanelUp() && HandleQcInput(_s.Qc.Key((int)k, m)),
-            OnText = p => { _s.Qc.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
             HitTestOverride = (px, py) => _s.Qc.Contains(px, py) && !Native.ModalPanelUp(),
         };
         UiHost.SendToBack(_s.QcWin);
@@ -182,7 +223,6 @@ public sealed class SpellbookService : IExtenderService
             CapturesPointer = true,
             DropUnderGui = Native.ModalPanelUp,
             DrawContent = DrawRadial,
-            DrawOver = DrawRadialTip,
             OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && HandleRadialInput(_s.Radial.MouseButton(down, btn, x, y)),
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && _s.Radial.MouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Radial.MouseWheel(dy),
@@ -190,6 +230,254 @@ public sealed class SpellbookService : IExtenderService
             OnText = p => { _s.Radial.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
             HitTestOverride = (px, py) => _s.Radial.Contains(px, py) && !Native.ModalPanelUp(),
         };
+
+        _s.CtxWin = new Window(0, 0, 0, 0)
+        {
+            Layer = UiLayer.Popup,
+            Focusable = false,
+            CapturesPointer = true,
+            DropUnderGui = Native.ModalPanelUp,
+            DrawContent = DrawCtxMenu,
+            OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && OnCtxMouseButton(down, btn, x, y),
+            OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && OnCtxMouseMove(x, y); },
+            OnMouseWheel = dy => !Native.ModalPanelUp() && OnCtxMouseWheel(dy),
+            OnKey = (k, m) => !Native.ModalPanelUp() && OnCtxKey((int)k),
+            HitTestOverride = (px, py) => _s.CtxMenu.Open && !Native.ModalPanelUp(),
+        };
+    }
+
+    // ---- Shared CascadeMenu Context Menus (identical to CX Radial) ----
+
+    private sealed record RadialAddTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, byte Page);
+
+    private static void OpenCtxMenu(float x, float y, CascadeItem[] items, Action<object?> onPick, Func<object?, CascadeItem[]?>? onChildren = null)
+    {
+        if (!EnsureFacesAndLayout() || _s.Text == null) return;
+        _s.CtxMenu.Close();
+        _s.CtxMenu.DragEnabled = false;
+        _s.CtxMenu.OpenAt(items, x, y, _s.Text, Math.Max(640, TextRig.ViewportW), Math.Max(480, TextRig.ViewportH));
+        _s.CtxHandler = onPick;
+        _s.CtxChildren = onChildren;
+        if (_s.CtxWin != null)
+        {
+            _s.CtxWin.SuppressChords = true;
+            UiHost.BringToFront(_s.CtxWin);
+        }
+        SyncKeyboard();
+    }
+
+    private static void CloseCtxMenu()
+    {
+        _s.CtxMenu.Close();
+        _s.CtxHandler = null;
+        _s.CtxChildren = null;
+        if (_s.CtxWin != null) _s.CtxWin.SuppressChords = false;
+        SyncKeyboard();
+    }
+
+    private static CascadeItem[] BuildRadialCategoryItems(uint spellId, byte classIdx, byte domainLevel, byte meta)
+    {
+        EnsureCharLoaded();
+        string[] names = _s.Radial.GetPageNames(_s.Snap.CharacterKey);
+        var arr = new CascadeItem[SpellbookStore.MaxRadialPages];
+        arr[0] = new CascadeItem("Top Level (1-Click)", tag: new RadialAddTag(spellId, classIdx, domainLevel, meta, 0));
+        for (byte p = 1; p < SpellbookStore.MaxRadialPages; p++)
+            arr[p] = new CascadeItem(names[p], tag: new RadialAddTag(spellId, classIdx, domainLevel, meta, p));
+        return arr;
+    }
+
+    private static void OpenSpellbookContextMenu(float x, float y, SpellContextRequest req)
+    {
+        bool excluded = _s.Exclusions.Contains(req.SpellId);
+        var items = new List<CascadeItem>
+        {
+            new("Cast Spell", tag: "cast"),
+            new("Cast on Self", tag: "self"),
+            new("Examine Spell", tag: "examine"),
+            new("Add to Spell Radial", hasChildren: true, tag: "add_radial"),
+            new(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"),
+        };
+        if (req.IsMemSlot)
+        {
+            var forget = new CascadeItem(req.IsReadied ? "Forget Spell (readied!)" : "Forget Spell", tag: "forget") { RuleAbove = true };
+            items.Add(forget);
+        }
+
+        OpenCtxMenu(x, y, items.ToArray(),
+            onPick: tag =>
+            {
+                if (tag is string s)
+                {
+                    switch (s)
+                    {
+                        case "cast": SpellbookNative.CastSpell(_s.Snap, req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, forceSelf: false); break;
+                        case "self": SpellbookNative.CastSpell(_s.Snap, req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, forceSelf: true); break;
+                        case "examine": SpellbookNative.ExamineSpell(req.SpellId); break;
+                        case "exclude": ToggleExclusion(req.SpellId); break;
+                        case "forget":
+                            if (_s.Book.SelectedLevel >= 0)
+                                SpellbookNative.SendUnmemorize(req.MultiClassIdx, (byte)_s.Book.SelectedLevel, req.MemSlotIdx);
+                            break;
+                    }
+                }
+                else if (tag is RadialAddTag rt)
+                {
+                    _s.Radial.AddSpellToPage(_s.Snap.CharacterKey, rt.Page, rt.SpellId, rt.ClassIdx, rt.DomainLevel, rt.Meta);
+                }
+            },
+            onChildren: tag => tag is string s && s == "add_radial"
+                ? BuildRadialCategoryItems(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta)
+                : null);
+    }
+
+    private static void OpenQuickcastSpellMenu(float x, float y, ReadySpellEntry entry, bool excluded)
+    {
+        var items = new CascadeItem[]
+        {
+            new("Cast Spell", tag: "cast"),
+            new("Cast on Self", tag: "self"),
+            new("Examine Spell", tag: "examine"),
+            new("Add to Spell Radial", hasChildren: true, tag: "add_radial"),
+            new(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"),
+        };
+        OpenCtxMenu(x, y, items,
+            onPick: tag =>
+            {
+                if (tag is string s)
+                {
+                    switch (s)
+                    {
+                        case "cast": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: false); break;
+                        case "self": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: true); break;
+                        case "examine": SpellbookNative.ExamineSpell(entry.SpellId); break;
+                        case "exclude": ToggleExclusion(entry.SpellId); break;
+                    }
+                }
+                else if (tag is RadialAddTag rt)
+                {
+                    _s.Radial.AddSpellToPage(_s.Snap.CharacterKey, rt.Page, rt.SpellId, rt.ClassIdx, rt.DomainLevel, rt.Meta);
+                }
+            },
+            onChildren: tag => tag is string s && s == "add_radial"
+                ? BuildRadialCategoryItems(entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta)
+                : null);
+    }
+
+    private static void OpenQuickcastWindowMenu(float x, float y)
+    {
+        bool locked = SpellbookKnobs.QuickcastLocked.V;
+        bool compact = SpellbookKnobs.QuickcastCompact.V;
+        bool readyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
+        int pct = (int)MathF.Round(Math.Clamp(SpellbookKnobs.QuickcastOpacity.V, 0f, 1f) * 100f);
+
+        var items = new List<CascadeItem>
+        {
+            new(locked ? "Unlock Quickcast" : "Lock Quickcast", tag: "lock"),
+            new(compact ? "List View" : "Compact Icon Grid", tag: "compact"),
+            new(readyOnly ? "Show Expended Spells" : "Ready Spells Only", tag: "readyonly"),
+            new(_s.Qc.ShowExcluded ? "Hide Excluded Spells" : "Show Excluded Spells", tag: "showexcl"),
+            new($"Background Opacity: {pct}%", hasChildren: true, tag: "opacity"),
+        };
+        if (!locked)
+            items.Add(new CascadeItem("Close Quickcast", tag: "close") { RuleAbove = true });
+
+        OpenCtxMenu(x, y, items.ToArray(),
+            onPick: tag =>
+            {
+                if (tag is float op) { SpellbookKnobs.QuickcastOpacity.Set(op); return; }
+                if (tag is not string s) return;
+                switch (s)
+                {
+                    case "lock": SpellbookKnobs.QuickcastLocked.Set(!SpellbookKnobs.QuickcastLocked.V); break;
+                    case "compact": SpellbookKnobs.QuickcastCompact.Set(!SpellbookKnobs.QuickcastCompact.V); break;
+                    case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
+                    case "showexcl": _s.Qc.ShowExcluded = !_s.Qc.ShowExcluded; break;
+                    case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; } break;
+                }
+            },
+            onChildren: tag => tag is string s && s == "opacity"
+                ? new CascadeItem[]
+                {
+                    new("100% (Opaque)", tag: 1.0f),
+                    new("75%", tag: 0.75f),
+                    new("50%", tag: 0.50f),
+                    new("25%", tag: 0.25f),
+                    new("0% (Transparent)", tag: 0.0f),
+                }
+                : null);
+    }
+
+    private static bool OnCtxMouseButton(bool down, int btn, float x, float y)
+    {
+        if (!_s.CtxMenu.Open) return false;
+        CascadeAction a = down ? _s.CtxMenu.MouseDown(x, y, btn) : _s.CtxMenu.MouseUp();
+        HandleCtxAction(a);
+        return true;
+    }
+
+    private static bool OnCtxMouseMove(float x, float y)
+    {
+        if (!_s.CtxMenu.Open) return false;
+        _s.CtxMenu.MouseMove(x, y);
+        return true;
+    }
+
+    private static bool OnCtxMouseWheel(float dy)
+    {
+        if (!_s.CtxMenu.Open) return false;
+        _s.CtxMenu.MouseWheel((int)dy);
+        return true;
+    }
+
+    private static bool OnCtxKey(int sdlKey)
+    {
+        if (!_s.CtxMenu.Open) return false;
+        CascadeAction a = _s.CtxMenu.Key((uint)sdlKey);
+        HandleCtxAction(a);
+        return true;
+    }
+
+    private static void HandleCtxAction(CascadeAction a)
+    {
+        switch (a.Kind)
+        {
+            case CascadeActionKind.CloseAll:
+                CloseCtxMenu();
+                break;
+            case CascadeActionKind.RequestChildren:
+                if (a.Level >= 0 && a.Level < _s.CtxMenu.Depth)
+                {
+                    CascadeItem item = _s.CtxMenu.Level(a.Level).Items[a.Row];
+                    CascadeItem[]? kids = _s.CtxChildren?.Invoke(item.Tag);
+                    if (kids != null && kids.Length > 0)
+                        _s.CtxMenu.OpenChild(a.Level, a.Row, kids);
+                }
+                break;
+            case CascadeActionKind.Activate:
+                if (a.Level >= 0 && a.Level < _s.CtxMenu.Depth)
+                {
+                    object? tag = _s.CtxMenu.Level(a.Level).Items[a.Row].Tag;
+                    Action<object?>? handler = _s.CtxHandler;
+                    CloseCtxMenu();
+                    handler?.Invoke(tag);
+                }
+                break;
+        }
+    }
+
+    private static void DrawCtxMenu()
+    {
+        if (!_s.CtxMenu.Open || !EnsureFacesAndLayout() || _s.Text == null) return;
+        CascadeAction tick = _s.CtxMenu.Tick(Environment.TickCount64);
+        if (tick.Kind != CascadeActionKind.None) HandleCtxAction(tick);
+        if (!_s.CtxMenu.Open) return;
+
+        _s.CtxBatch ??= new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
+        _s.CtxBatch.Reset(_s.Text.SolidU, _s.Text.SolidV);
+        _s.CtxBatch.Outline = Halo;
+        CascadeStyle style = BuildCascadeStyle();
+        var paint = new CascadePainter { Skin = Theme.IsNative && _s.CtxSkin.Arm(_s.Log, "") ? _s.CtxSkin : null };
+        _s.CtxMenu.Render(ref paint, _s.CtxBatch, _s.Text, _s.Text.Ascent, in style, paint.Skin);
     }
 
     private static void RegisterCommands()
@@ -266,6 +554,10 @@ public sealed class SpellbookService : IExtenderService
             EnsureCharLoaded();
             if (_s.BookWin != null) UiHost.BringToFront(_s.BookWin);
         }
+        else
+        {
+            CloseCtxMenu();
+        }
         SyncKeyboard();
     }
 
@@ -286,6 +578,7 @@ public sealed class SpellbookService : IExtenderService
     internal static void OpenRadialAt(int x, int y)
     {
         if (!_s.Ready || !GameGate.InGame || !SpellbookKnobs.RadialEnabled.V) return;
+        CloseCtxMenu();
         if (_s.Radial.Open)
         {
             _s.Radial.Close();
@@ -293,11 +586,12 @@ public sealed class SpellbookService : IExtenderService
             SyncKeyboard();
             return;
         }
+        if (!EnsureFacesAndLayout() || _s.Text == null) return;
         SpellbookNative.FillSnapshot(_s.Snap);
         EnsureCharLoaded();
         int vw = Math.Max(640, TextRig.ViewportW), vh = Math.Max(480, TextRig.ViewportH);
         int cx = x > 0 ? x : vw / 2, cy = y > 0 ? y : vh / 2;
-        _s.Radial.OpenAt(cx, cy, vw, vh, _s.Snap.CharacterKey);
+        _s.Radial.OpenAt(cx, cy, vw, vh, _s.Snap, _s.Text);
         if (_s.RadialWin != null)
         {
             _s.RadialWin.SuppressChords = true;
@@ -310,6 +604,7 @@ public sealed class SpellbookService : IExtenderService
     {
         _s.Book.Open = false;
         _s.Radial.Close();
+        CloseCtxMenu();
         if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false;
         SyncKeyboard();
     }
@@ -417,6 +712,13 @@ public sealed class SpellbookService : IExtenderService
 
     private static void SyncKeyboard()
     {
+        if (_s.CtxWin != null && _s.CtxMenu.Open)
+        {
+            UiHost.RequestKeyboard(_s.CtxWin, true);
+            return;
+        }
+        if (_s.CtxWin != null) UiHost.RequestKeyboard(_s.CtxWin, false);
+
         if (_s.RadialWin != null && _s.Radial.Open)
         {
             UiHost.RequestKeyboard(_s.RadialWin, true);
@@ -512,7 +814,6 @@ public sealed class SpellbookService : IExtenderService
             int tid = TextRig.ResolveTid(q.ResRef);
             if (tid == 0) continue;
             float u0 = (x0 - q.X) / q.W, u1 = (x1 - q.X) / q.W;
-            // Engine textures are bottom-up: v = 1 is top, v = 0 is bottom
             float vTop = 1f - (y0 - q.Y) / q.H, vBot = 1f - (y1 - q.Y) / q.H;
             TextRig.DrawIconRegion(tid, x0, y0, x1 - x0, y1 - y0, q.Alpha, u0, vTop, u1, vBot);
         }
@@ -539,9 +840,11 @@ public sealed class SpellbookService : IExtenderService
         TextRig.DrawBatch(_s.Fg.AsSpan(), _s.Fg.VertexCount);
     }
 
-    private static void DrawBookTip()
+    private static void DrawBookOver()
     {
         if (!_s.Book.Open || _s.Tip == null || _s.Small == null) return;
+        if (_s.Book.DragIcon(out SpellIconQuad drag) && !string.IsNullOrEmpty(drag.ResRef))
+            TextRig.DrawIcon(drag.ResRef, drag.X, drag.Y, drag.W, drag.H, drag.Alpha);
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
         _s.Book.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
@@ -581,30 +884,12 @@ public sealed class SpellbookService : IExtenderService
     private static void DrawRadial()
     {
         if (!_s.Radial.Open || !SpellbookKnobs.Enabled.V || !SpellbookKnobs.RadialEnabled.V) return;
-        if (!GameGate.InGame) { _s.Radial.Close(); if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false; return; }
-        if (!EnsureFacesAndLayout()) return;
+        if (!GameGate.InGame) { _s.Radial.Close(); if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false; SyncKeyboard(); return; }
+        if (!EnsureFacesAndLayout() || _s.Text == null) return;
         SpellbookNative.FillSnapshot(_s.Snap);
         EnsureCharLoaded();
 
-        Skin? skin = BeginSkin(_s.RadialSkin);
-        float halo = Halo;
-        _s.Bg!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
-        _s.Fg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
-        _s.Bg.Outline = _s.Fg.Outline = halo;
-        _s.Icons.Clear();
-        _s.Radial.Draw(_s.Snap, skin, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
-        skin?.Flush();
-        TextRig.DrawBatch(_s.Bg.AsSpan(), _s.Bg.VertexCount);
-        DrawIcons(_s.Icons);
-        TextRig.DrawBatch(_s.Fg.AsSpan(), _s.Fg.VertexCount);
-    }
-
-    private static void DrawRadialTip()
-    {
-        if (!_s.Radial.Open || _s.Tip == null || _s.Small == null) return;
-        _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
-        _s.Tip.Outline = Halo;
-        _s.Radial.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
-        if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
+        Skin? skin = Theme.IsNative && _s.RadialSkin.Arm(_s.Log, "") ? _s.RadialSkin : null;
+        _s.Radial.Draw(_s.Snap, skin, _s.Bg!, _s.Text, Halo);
     }
 }
