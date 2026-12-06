@@ -219,7 +219,7 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>Frames the hold's sweep waits for the plan's answer before it mints rects of its own: a rect minted
     /// first refuses the whole plan, and the read began at LoadArea's return, so it is normally in by the edge.</summary>
-    private const int AreaWaitFrames = 30;
+    private const int AreaWaitFrames = 90;
     private static int _areaWantFrame;
     /// <summary>The sweep stands still while the plan's answer is outstanding, hold or not, up to <see cref="AreaWaitFrames"/>.</summary>
     private static bool AreaAwaited => _areaWant && _frame - _areaWantFrame < AreaWaitFrames;

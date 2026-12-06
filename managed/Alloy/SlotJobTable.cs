@@ -14,17 +14,23 @@ internal sealed class SlotJobTable<TJob, TEntry>
 {
     internal readonly Dictionary<long, TEntry> Entries;
     private readonly Queue<TJob> _in = new();
+    private readonly PriorityQueue<TJob, int>? _inPrio;
+    private readonly Func<TJob, int>? _priority;
     private readonly Queue<TJob> _out = new();
     private readonly Stack<TJob> _free = new();
     private readonly object _gate = new();
     private readonly int _maxPending;
     private bool _started;
 
-    internal SlotJobTable(int maxEntries, int maxPending)
+    internal SlotJobTable(int maxEntries, int maxPending, Func<TJob, int>? priority = null)
     {
         Entries = new Dictionary<long, TEntry>(maxEntries);
         _maxPending = maxPending;
+        _priority = priority;
+        if (priority != null) _inPrio = new PriorityQueue<TJob, int>(maxPending);
     }
+
+    private int InCount => _inPrio != null ? _inPrio.Count : _in.Count;
 
     internal static long KeyOf(int slot, int item) => ((long)slot << 32) | (uint)item;
 
@@ -46,8 +52,8 @@ internal sealed class SlotJobTable<TJob, TEntry>
                     TJob j;
                     lock (_gate)
                     {
-                        while (_in.Count == 0) Monitor.Wait(_gate);
-                        j = _in.Dequeue();
+                        while (InCount == 0) Monitor.Wait(_gate);
+                        j = _inPrio != null ? _inPrio.Dequeue() : _in.Dequeue();
                     }
                     body(j);
                     lock (_gate) _out.Enqueue(j);
@@ -56,7 +62,7 @@ internal sealed class SlotJobTable<TJob, TEntry>
     }
 
     /// <summary>The queue IS the pending budget: an offer is refused here, before an entry is claimed.</summary>
-    internal bool QueueHasRoom { get { lock (_gate) return _in.Count < _maxPending; } }
+    internal bool QueueHasRoom { get { lock (_gate) return InCount < _maxPending; } }
 
     internal TJob Rent()
     {
@@ -70,7 +76,12 @@ internal sealed class SlotJobTable<TJob, TEntry>
     {
         TEntry claim = default; claim.Sig = sig;
         Entries[key] = claim;
-        lock (_gate) { _in.Enqueue(j); Monitor.Pulse(_gate); }
+        lock (_gate)
+        {
+            if (_inPrio != null) _inPrio.Enqueue(j, _priority!(j));
+            else _in.Enqueue(j);
+            Monitor.Pulse(_gate);
+        }
     }
 
     /// <summary>One finished job, or false when the worker has nothing more. The caller files it and recycles it.</summary>
@@ -119,6 +130,7 @@ internal sealed class SlotJobTable<TJob, TEntry>
         Entries.Clear();
         lock (_gate)
         {
+            if (_inPrio != null) while (_inPrio.Count > 0) _free.Push(_inPrio.Dequeue());
             while (_in.Count > 0) _free.Push(_in.Dequeue());
             while (_out.Count > 0) _free.Push(_out.Dequeue());
         }

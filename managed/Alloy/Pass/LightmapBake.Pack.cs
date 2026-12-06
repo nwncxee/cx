@@ -371,6 +371,9 @@ internal static unsafe partial class LightmapBake
         // until every union is in; adopting needs _rectN == 0, so no OTHER rect can be inside one.
         if (!AreaUploadsIn) return;
         if (_toPack.Count == 0 || _frame - _newAt < (Hold ? HoldSettleFrames : SettleFrames)) return;
+        // Under the hold, wait for charts still in flight (up to SettleFrames) so FitDensity sees the full
+        // baseline demand at once instead of committing early and triggering a full Repack() on late arrivals.
+        if (Hold && MeshChart.InFlight > 0 && _frame - _newAt < SettleFrames) return;
         if (!FitDensity()) return;
         _toPack.Sort((a, b) => _rects[b].H.CompareTo(_rects[a].H));
         int placedN = 0;

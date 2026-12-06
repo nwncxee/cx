@@ -61,8 +61,9 @@
     // comes back out through lmSub. One specular lobe along the dominant direction with the
     // irradiance as its radiance stands in for the per-light lobes the loop no longer runs.
     vec3 lmIrr, lmDir, lmSub;
+    float lmDirLen;
     CxChart chart = uChart[vDraw];
-    bool baked = CxLightmap(chart.rec, vChart, lmIrr, lmDir);
+    bool baked = CxLightmap(chart.rec, vChart, lmIrr, lmDir, lmDirLen);
     // CX-51: the mirrored draw of the planar reflection skips the loop, its cube shadows and the re-binning they need:
     // the lightmap still brings every static light, and a reflection is the last place a torch's own lobe shows
     vec3 point = vec3(0.0);
@@ -100,7 +101,7 @@
         // the static lights' fade along their dominant direction, as stock fades its vertex static light (:479).
         // The divisor is the normal the BAKE used (cx_bake_f: the unflipped varying), so a back face rebalances
         // against the same value its texel was baked with, not against its own flipped frame.
-        lm = CxLightmapLit(lmIrr, lmDir, N, normalize(vNrm)) * CxSurfFade(lmDir);
+        lm = CxLightmapLit(lmIrr, lmDir, lmDirLen, N, normalize(vNrm)) * CxSurfFade(lmDir);
 #ifdef CX_DEFERRED
         // full strength: the hot-light debt is the compute pass's to take, through lmShare. The denominator
         // is the luminance of the term BEFORE uDayDim -- which is the value the forward line below reads.
@@ -113,7 +114,7 @@
         // a glossy receiver took each static light's own lobe in the loop instead, cross-faded (light.hidden)
         // ...and a film's coat took each one's own image in CxFilmStatics below, so the pages' lobe leaves it out
         float lmLobe = CxSpecLobe(N, V, lmDir, rough, spec);
-        vec3 lmSpec = lm * (1.0 - CxGlossW(rough)) * (wxFilm > 0.0 && cxCoat > 0.0 && uCapture != 2
+        vec3 lmSpec = lm * lmDirLen * (1.0 - CxGlossW(rough)) * (wxFilm > 0.0 && cxCoat > 0.0 && uCapture != 2
                       ? CxLoopSpecBase(lmLobe, N, V, lmDir) : CxLoopSpec(lmLobe, N, V, lmDir));
         pointSpec += lmSpec;
 #ifdef CX_DEFERRED

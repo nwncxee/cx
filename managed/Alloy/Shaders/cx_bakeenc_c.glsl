@@ -32,15 +32,15 @@ const uint CX_P2[32] = uint[32](0xCCCCu, 0x8888u, 0xEEEEu, 0xECC8u, 0xC880u, 0xF
 const uint CX_A2[32] = uint[32](15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u,
                                 15u, 2u, 8u, 2u, 2u, 8u, 8u, 15u, 2u, 8u, 2u, 2u, 8u, 8u, 2u, 2u);
 
-bool Finish(ivec2 p, ivec2 size, out vec3 a, out vec3 d, out vec4 c)
+bool Finish(ivec2 p, ivec2 size, out vec3 a, out vec4 d, out vec4 c)
 {
     vec4 sa = texelFetch(uScrA, p, 0);
     vec4 sb = vec4(0.0), sc = vec4(0.0);
-    a = vec3(0.0); d = vec3(0.0); c = vec4(0.0);
+    a = vec3(0.0); d = vec4(0.0); c = vec4(0.0);
     if (sa.a > 0.0) { sb = texelFetch(uScrB, p, 0); sc = texelFetch(uScrC, p, 0); }
     else
     {
-        float best = 1e9;
+        float best = 1e9, cnt = 0.0;
         for (int dy = -2; dy <= 2; dy++)
             for (int dx = -2; dx <= 2; dx++)
             {
@@ -48,16 +48,21 @@ bool Finish(ivec2 p, ivec2 size, out vec3 a, out vec3 d, out vec4 c)
                 ivec2 q = p + ivec2(dx, dy);
                 if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
                 vec4 s = texelFetch(uScrA, q, 0);
+                if (s.a <= 0.0) continue;
                 float k = float(dx * dx + dy * dy);
-                if (s.a > 0.0 && k < best) { best = k; sa = s; sb = texelFetch(uScrB, q, 0); sc = texelFetch(uScrC, q, 0); }
+                if (k < best) { best = k; sa = s; sb = texelFetch(uScrB, q, 0); sc = texelFetch(uScrC, q, 0); cnt = 1.0; }
+                else if (k == best) { sa += s; sb += texelFetch(uScrB, q, 0); sc += texelFetch(uScrC, q, 0); cnt += 1.0; }
             }
-        if (best > 1e8) return false;
+        if (cnt <= 0.0) return false;
+        float inv = 1.0 / cnt;
+        sa *= inv; sb *= inv; sc *= inv;
     }
     float l = length(sb.xyz);
     vec3 dir = l > 1e-6 ? sb.xyz / l : vec3(0.0, 0.0, 1.0);
+    float lum = max(dot(sa.rgb, CX_LUM), 1e-6);
     a = max(sa.rgb, vec3(0.0));
-    d = dir * 0.5 + 0.5;
-    c = clamp(sc / max(dot(sa.rgb, CX_LUM), 1e-6), 0.0, 1.0);
+    d = vec4(dir * 0.5 + 0.5, clamp(l / lum, 0.0, 1.0));
+    c = clamp(sc / lum, 0.0, 1.0);
     return true;
 }
 
@@ -68,8 +73,9 @@ void Put(inout uvec4 b, uint pos, uint n, uint v)
     if (o + n > 32u) b[i + 1u] |= v >> (32u - o);
 }
 
-// The block's points, per invocation (A in half-bit space, then B in 8-bit space), and two index sets.
+// The block's points, per invocation (A in half-bit space, then B in 8-bit space), alpha for B, and two index sets.
 vec3 gP[16];
+float gA[16];
 uint gIdx[16], gCur[16];
 
 // The masked points' principal axis by power iteration on their covariance, from the box diagonal.
@@ -279,12 +285,28 @@ uvec4 Bc7(uint mask)
     for (int i = 0; i < 16; i++) gCur[i] = 0u;
     Assign(mask, vec3(e0.xyz * 2u + e0.w), vec3(e1.xyz * 2u + e1.w), 4u);
     if (Anchor(0u, 4u, mask)) { uvec4 t = e0; e0 = e1; e1 = t; }
+    // Least-squares fit for alpha endpoints (directionality) along the chosen RGB 4-bit weights, preserving RGB precision.
+    float s00 = 0.0, s01 = 0.0, s11 = 0.0, b0 = 0.0, b1 = 0.0, aSum = 0.0, cnt = 0.0;
+    for (int i = 0; i < 16; i++)
+    {
+        if ((mask & (1u << i)) == 0u) continue;
+        float w = float(CX_W4[gCur[i]]) * (1.0 / 64.0), u = 1.0 - w;
+        s00 += u * u; s01 += u * w; s11 += w * w;
+        b0 += u * gA[i]; b1 += w * gA[i];
+        aSum += gA[i]; cnt += 1.0;
+    }
+    float det = s00 * s11 - s01 * s01;
+    float mean = cnt > 0.0 ? aSum / cnt : 255.0;
+    float fa0 = det > 1e-4 ? (s11 * b0 - s01 * b1) / det : mean;
+    float fa1 = det > 1e-4 ? (s00 * b1 - s01 * b0) / det : mean;
+    uint qa0 = uint(clamp(round((fa0 - float(e0.w)) * 0.5), 0.0, 127.0));
+    uint qa1 = uint(clamp(round((fa1 - float(e1.w)) * 0.5), 0.0, 127.0));
     uvec4 b = uvec4(0u);
     Put(b, 0u, 7u, 64u);   // mode 6
     Put(b, 7u, 7u, e0.x); Put(b, 14u, 7u, e1.x);
     Put(b, 21u, 7u, e0.y); Put(b, 28u, 7u, e1.y);
     Put(b, 35u, 7u, e0.z); Put(b, 42u, 7u, e1.z);
-    Put(b, 49u, 7u, 127u); Put(b, 56u, 7u, 127u);
+    Put(b, 49u, 7u, qa0); Put(b, 56u, 7u, qa1);
     Put(b, 63u, 1u, e0.w); Put(b, 64u, 1u, e1.w);
     Put(b, 65u, 3u, gCur[0]);
     for (uint i = 1u; i < 16u; i++) Put(b, 64u + 4u * i, 4u, gCur[i]);
@@ -298,17 +320,18 @@ void main()
     ivec2 bp = uRegion.xy + g;
     ivec2 size = textureSize(uScrA, 0);
     ivec2 csize = imageSize(uPageC).xy;
-    vec3 db[16];
+    vec4 db[16];
     vec4 qSum[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
     int qCnt[4] = int[4](0, 0, 0, 0);
-    uint mask = 0u;
+    uint mask = 0u, maskB = 0u;
     for (int i = 0; i < 16; i++)
     {
         ivec2 p = bp * 4 + ivec2(i & 3, i >> 2);
-        vec3 a, d; vec4 c;
-        gP[i] = vec3(0.0); db[i] = vec3(0.0); gCur[i] = 0u;
+        vec3 a; vec4 d, c;
+        gP[i] = vec3(0.0); gA[i] = 255.0; db[i] = vec4(0.0); gCur[i] = 0u;
         if (!Finish(p, size, a, d, c)) continue;
         mask |= 1u << i;
+        if (dot(a, CX_LUM) > 1e-6) maskB |= 1u << i;
         uvec2 rg = uvec2(packHalf2x16(min(a.rg, vec2(65504.0))), packHalf2x16(vec2(min(a.b, 65504.0), 0.0)));
         gP[i] = vec3(float(rg.x & 0xFFFFu), float(rg.x >> 16), float(rg.y & 0xFFFFu));
         db[i] = d * 255.0;
@@ -325,6 +348,8 @@ void main()
             imageStore(uPageC, CX_PAGE_C(cp), qSum[q] / float(qCnt[q]));
     }
     imageStore(uBlkA, bp, Bc6h(mask));
-    for (int i = 0; i < 16; i++) gP[i] = db[i];
-    imageStore(uBlkB, bp, Bc7(mask));
+    // Fit BC7 direction/directionality only over lit texels so unlit/black texels in a shadow-straddling
+    // 4x4 block never pull the lit texels' direction toward (0, 0, 1) or dirLen toward 0.
+    for (int i = 0; i < 16; i++) { gP[i] = db[i].xyz; gA[i] = db[i].w; }
+    imageStore(uBlkB, bp, Bc7(maskB != 0u ? maskB : mask));
 }

@@ -761,6 +761,7 @@ so it adds no submenu content.
 | ao.direct / cutout / maxpx / blur / on / map | — | T, S | as declared | C | L | — | the direct term, cutout coverage, the screen-radius cap (ladders on `quality.ao`), the blur, the bypass and the material AO map switch |
 | lightmap.enabled | Baked static lighting | T | on | **C** | L | — | cfg-only: static geometry gets its lights baked into a lightmap as the area loads, and the frame stops re-shading it. Off is the live light loop. |
 | lightmap.density | Lightmap density | S | 2–32 px/m · 8 | A | L | — | Lightmap texels per metre of world. Each instance's rectangle is capped at a quarter page; a change re-bakes the area. |
+| lightmap.gi | Baked indirect bounce | S | 0–1 step 0.05 · 0.35 | A | L | — | Strength of baked 1-bounce indirect fill and static crevice occlusion in shadowed areas. 0 is direct static lighting only; a change re-bakes the area. |
 | lightmap.movers | Creature shadows from baked lights | T | on | A | L | — | A creature standing under a baked light casts its shadow on the baked surface. Off is cheaper. |
 | lightmap.vram / window / near / tiers / hold / movertaps / disk | — | T, S | as declared | C | L | — | the page pool's memory budget, the baked radius round the player, the density tiers, the loading hold, the creature-shadow diagnostic, the chart cache size |
 | effects.halos | Light halos | S | 0–4 step 0.1 · 1 | U | L | — | Brightness of the glow around the lights that flare in vanilla. 1 is vanilla's; 0 draws no halos. Ladders on `quality.effects`. |

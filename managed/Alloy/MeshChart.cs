@@ -14,6 +14,7 @@ internal static class Lightmap
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<int> Density, Disk, Vram, Window, Near, Tiers, HoldSeconds;
+    internal static readonly Knob<float> Gi;
     internal static readonly Knob<bool> Movers, MoverTaps;
 
     static Lightmap()
@@ -26,6 +27,9 @@ internal static class Lightmap
         Density = G.Slider("density", "Lightmap density", 2, 32, 1, 8, "px/m", tier: Tier.Advanced,
                            help: "Lightmap texels per metre of world. Each instance's rectangle is capped at a quarter page; a change re-bakes the area.",
                            changed: LightmapBake.RekeyAll);
+        Gi = G.Slider("gi", "Baked indirect bounce", 0f, 1f, 0.05f, 0.35f, tier: Tier.Advanced,
+                      help: "Strength of baked 1-bounce indirect fill and static crevice occlusion in shadowed areas. 0 is direct static lighting only; a change re-bakes the area.",
+                      changed: LightmapBake.RekeyAll);
         // one page is 48 MiB, so the range is whole pages: 2 to MaxPages
         Vram = G.Slider("vram", "Lightmap memory", 96, 1536, 48, 480, "MiB", tier: Tier.ChatOnly,
                         help: "Video memory the baked lighting holds, whatever the area's size: 4096x4096 pages of 48 MiB, allocated once. At most a quarter of the card is used. Pages farthest from the player make room first; only a window that still overflows bakes at a lower density.");
@@ -105,7 +109,7 @@ internal static unsafe partial class MeshChart
         internal int NV;
     }
 
-    private static readonly SlotJobTable<Job, Entry> _jobs = new(MaxEntries, MaxPending);
+    private static readonly SlotJobTable<Job, Entry> _jobs = new(MaxEntries, MaxPending, static j => -j.IdxCount);
     private static Dictionary<long, Entry> _table => _jobs.Entries;
 
     /// <summary>Bumped by every edit that can change a <see cref="Range"/> answer (file, drop, the
@@ -301,15 +305,20 @@ internal static unsafe partial class MeshChart
     internal static void Chart(Job j, bool useLedger = true)
     {
         j.Content = ContentKey(j);
-        if (useLedger && LedgerLoad(j)) j.Hit = true;
-        else
+        if (useLedger && LedgerLoad(j, out bool hasLods))
         {
-            j.Refused = Unwrap(j);
-            if (j.Refused != Refusal.None) return;
-            if (useLedger) LedgerSave(j);
+            j.Hit = true;
+            if (hasLods) return;
+            Expand(j);
+            Simplify(j);
+            LedgerSave(j);
+            return;
         }
+        j.Refused = Unwrap(j);
+        if (j.Refused != Refusal.None) return;
         Expand(j);
         Simplify(j);
+        if (useLedger) LedgerSave(j);
     }
 
     private static void Rebase(Job j)

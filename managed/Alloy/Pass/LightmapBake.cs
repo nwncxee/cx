@@ -248,15 +248,19 @@ internal static unsafe partial class LightmapBake
         return Mix(h, (long)ShadowLook());
     }
 
+    /// <summary>Bumped whenever the baked texel payload or bake-time shadow filtering changes.</summary>
+    private const long BakeLookVersion = 4;
+
     /// <summary>Every dial the bake stage reads: a change to any of them is a different look, so a different key.</summary>
     private static ulong ShadowLook()
     {
-        ulong h = FnvOffset;
+        ulong h = Mix(FnvOffset, BakeLookVersion);
         h = Mix(h, VramLadder.CubeNamed);
         // the floor KNOB, not AlloyLights.ShadowFloor: that is the knob scaled by the area ambient, which
         // drifts -- keyed at 1e-3 it moved every session's keys off the last one's files (0 of 7426 hit, run 7)
         h = Mix(h, Q(AlloyLights.ShadowSoft, 0.01f)); h = Mix(h, Q(Shadows.Floor.V, 1e-3f));
-        h = Mix(h, Q(AlloyLights.ShadowNearWorld, 0.01f));
+        h = Mix(h, Q(AlloyLights.ShadowNearWorld, 0.01f)); h = Mix(h, Q(AlloyLights.ShadowSource, 1e-3f));
+        h = Mix(h, Q(Lightmap.Gi.V, 1e-2f));
         Vector2 at = AlloyLights.Atten;
         h = Mix(h, Q(at.X, 1e-3f)); h = Mix(h, Q(at.Y, 1e-3f));
         h = Mix(h, Q(Lighting.Gain.V, 1e-3f)); h = Mix(h, Q(Lighting.Radius.V, 1e-3f)); h = Mix(h, Q(Lighting.Falloff.V, 1e-3f));
