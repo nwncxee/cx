@@ -808,7 +808,7 @@ public static unsafe partial class EngineLayout
     /// <inheritdoc cref="DomainStride"/>
     public static readonly int DomainSpells = Field<uint>("CNWDomain", "spells", count: 10);
 
-    /// <summary>CNWSpell: TLK name/desc, school, target bitmask, innate level, allowed metamagic, hostile flag.</summary>
+    /// <summary>CNWSpell: TLK name/desc, school, target bitmask, innate level, master spell, allowed metamagic, hostile flag.</summary>
     public static readonly int SpellName = Field<uint>("CNWSpell", "name");
     /// <inheritdoc cref="SpellName"/>
     public static readonly int SpellDesc = Field<uint>("CNWSpell", "desc");
@@ -822,6 +822,9 @@ public static unsafe partial class EngineLayout
     public static readonly int SpellTargetType = Field<ushort>("CNWSpell", "targetType");
     /// <inheritdoc cref="SpellName"/>
     public static readonly int SpellInnateLevel = Field<byte>("CNWSpell", "innateLevel");
+    /// <summary>CNWSpell master spell ID (<c>+0x178</c> on both builds; equals the spell's own ID when not a sub-radial spell;
+    /// read by <c>CNWCCreatureStats::GetSpellUsesLeft</c> Linux nm @0x748200 / <c>CNWSCreatureStats::GetSpellUsesLeft</c> Windows rva 0x409160).</summary>
+    public static readonly int SpellMasterSpell = Field<uint>("CNWSpell", "masterSpell");
     /// <inheritdoc cref="SpellName"/>
     public static readonly int SpellSpontaneouslyCast = Field<int>("CNWSpell", "spontaneouslyCast");
     /// <inheritdoc cref="SpellName"/>

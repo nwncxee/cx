@@ -293,6 +293,7 @@ pub enum LayoutId {
     SpellVsPtr,
     SpellTargetType,
     SpellInnateLevel,
+    SpellMasterSpell,
     SpellSpontaneouslyCast,
     SpellMetaMagic,
     SpellHostileSetting,
@@ -998,7 +999,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 970] = [
+pub const LAYOUT_META: [LayoutMeta; 971] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1266,6 +1267,7 @@ pub const LAYOUT_META: [LayoutMeta; 970] = [
     LayoutMeta { row: "SpellVsPtr", class_name: "CNWSpell", field_name: "vsPtr", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellTargetType", class_name: "CNWSpell", field_name: "targetType", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellInnateLevel", class_name: "CNWSpell", field_name: "innateLevel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "SpellMasterSpell", class_name: "CNWSpell", field_name: "masterSpell", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellSpontaneouslyCast", class_name: "CNWSpell", field_name: "spontaneouslyCast", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellMetaMagic", class_name: "CNWSpell", field_name: "metaMagic", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellHostileSetting", class_name: "CNWSpell", field_name: "hostileSetting", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1972,7 +1974,7 @@ pub const LAYOUT_META: [LayoutMeta; 970] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 970;
+    pub const COUNT: usize = 971;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2246,6 +2248,7 @@ impl LayoutId {
             "SpellVsPtr" => Some(Self::SpellVsPtr),
             "SpellTargetType" => Some(Self::SpellTargetType),
             "SpellInnateLevel" => Some(Self::SpellInnateLevel),
+            "SpellMasterSpell" => Some(Self::SpellMasterSpell),
             "SpellSpontaneouslyCast" => Some(Self::SpellSpontaneouslyCast),
             "SpellMetaMagic" => Some(Self::SpellMetaMagic),
             "SpellHostileSetting" => Some(Self::SpellHostileSetting),
@@ -11365,7 +11368,7 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsLastNameLen)) as *mut u32, val) };
         }
         #[inline]
-        pub unsafe fn stats_spell_min_ability_met(&self, multi_class: u8, level: u8) -> Option<i32> {
+        pub unsafe fn stats_spell_min_ability_met(&self, multi_class: u8, level: u8) -> Option<u8> {
             super::fns::stats_spell_min_ability_met().map(|f| unsafe { f(self.ptr, multi_class, level) })
         }
     }
@@ -13144,6 +13147,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_innate_level(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellInnateLevel)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn master_spell(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellMasterSpell)) as *const u32) }
+        }
+        #[inline]
+        pub fn master_spell_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::SpellMasterSpell)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_master_spell(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::SpellMasterSpell)) as *mut u32, val) };
         }
         #[inline]
         pub unsafe fn spontaneously_cast(&self) -> i32 {
@@ -21284,13 +21299,13 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::ToggleSpellBook);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ToggleSpellBookFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type SendSpellMemorizeFn = unsafe extern "C" fn(isize, u8, u32, u8, u8, u8) -> i32;
+    pub type SendSpellMemorizeFn = unsafe extern "C" fn(isize, u8, u32, u8, u8, u8) -> ();
     #[inline]
     pub fn send_spell_memorize() -> Option<SendSpellMemorizeFn> {
         let p = crate::symbols::resolve_sym(super::SymId::SendSpellMemorize);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendSpellMemorizeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type SendSpellUnmemorizeFn = unsafe extern "C" fn(isize, u8, u8, u8) -> i32;
+    pub type SendSpellUnmemorizeFn = unsafe extern "C" fn(isize, u8, u8, u8) -> ();
     #[inline]
     pub fn send_spell_unmemorize() -> Option<SendSpellUnmemorizeFn> {
         let p = crate::symbols::resolve_sym(super::SymId::SendSpellUnmemorize);
@@ -21320,7 +21335,7 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::SpellGetLevel);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SpellGetLevelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type StatsSpellMinAbilityMetFn = unsafe extern "C" fn(isize, u8, u8) -> i32;
+    pub type StatsSpellMinAbilityMetFn = unsafe extern "C" fn(isize, u8, u8) -> u8;
     #[inline]
     pub fn stats_spell_min_ability_met() -> Option<StatsSpellMinAbilityMetFn> {
         let p = crate::symbols::resolve_sym(super::SymId::StatsSpellMinAbilityMet);

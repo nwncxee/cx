@@ -2189,13 +2189,13 @@ internal static unsafe class SymbolMap
     /// the stock spellbook + memorization panels. Hooked by CX Spellbook to present the CX window instead.</summary>
     [Fn("void(CGuiInGame this)")]
     public const string ToggleSpellBook = "_ZN10CGuiInGame15ToggleSpellBookEv";
-    /// <summary><c>CNWCMessage::SendPlayerToServerSpellMemorize</c> (Linux nm @0x803b80, Windows rva 0x9c2630):
+    /// <summary><c>CNWCMessage::SendPlayerToServerSpellMemorize</c> (Linux nm @0x803b80, Windows rva 0x7c3870):
     /// major 0x06 minor 0x10.</summary>
-    [Fn("int(IntPtr msg, byte multiClass, uint spellId, byte slotIndex, byte domainLevel, byte metaType)")]
+    [Fn("void(IntPtr msg, byte multiClass, uint spellId, byte slotIndex, byte domainLevel, byte metaType)")]
     public const string SendSpellMemorize = "_ZN11CNWCMessage31SendPlayerToServerSpellMemorizeEhjhhh";
-    /// <summary><c>CNWCMessage::SendPlayerToServerSpellUnMemorize</c> (Linux nm @0x803d30, Windows rva 0x9c1fc0):
+    /// <summary><c>CNWCMessage::SendPlayerToServerSpellUnMemorize</c> (Linux nm @0x803d30, Windows rva 0x7c3960):
     /// major 0x06 minor 0x11.</summary>
-    [Fn("int(IntPtr msg, byte multiClass, byte spellLevel, byte slotIndex)")]
+    [Fn("void(IntPtr msg, byte multiClass, byte spellLevel, byte slotIndex)")]
     public const string SendSpellUnmemorize = "_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh";
     /// <summary><c>CNWCCreature::PerformCastSpell</c> (Linux nm @0x728a90, Windows rva 0x804d00): direct cast at
     /// target/position without entering cursor target mode.</summary>
@@ -2210,8 +2210,8 @@ internal static unsafe class SymbolMap
     /// <summary><c>CNWSpell::GetSpellLevel(uchar classId)</c>: handles custom classes.2da spell table columns.</summary>
     [Fn("byte(CNWSpell this, byte classId)")]
     public const string SpellGetLevel = "_ZN8CNWSpell13GetSpellLevelEh";
-    /// <summary><c>CNWCCreatureStats::GetSpellMinAbilityMet(uchar multiClass, uchar level)</c>.</summary>
-    [Fn("int(CNWCCreatureStats this, byte multiClass, byte level)")]
+    /// <summary><c>CNWCCreatureStats::GetSpellMinAbilityMet(uchar multiClass, uchar level)</c> (returns <c>bool</c>).</summary>
+    [Fn("byte(CNWCCreatureStats this, byte multiClass, byte level)")]
     public const string StatsSpellMinAbilityMet = "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh";
     /// <summary><c>CGuiSpellActionTarget::CGuiSpellActionTarget()</c> (Linux nm @0x6e7e00, Windows rva 0x704290).</summary>
     [Fn("IntPtr(IntPtr self)")]

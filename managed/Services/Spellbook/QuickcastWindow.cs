@@ -42,9 +42,11 @@ internal sealed class QuickcastWindow
     public bool WantsKeyboard => false;
     public bool ShowExcluded { get; set; }
 
+    public Func<uint, SpellInfo?>? LookupSpell;
     public Action? OnClose;
     public Action<string>? OnSound;
     public Action<ReadySpellEntry, bool>? OnCast;
+    public Action<float, float, ReadySpellEntry, bool>? OnSubSpellMenu;
     public Action<float, float, ReadySpellEntry, bool>? OnSpellContextMenu;
     public Action<float, float>? OnWindowContextMenu;
     public Action<float, float>? OnMoved;
@@ -91,6 +93,13 @@ internal sealed class QuickcastWindow
         long now = Stopwatch.GetTimestamp();
         _openTick = now;
         _lastFrameTick = now;
+    }
+
+    public void FlashSpell(uint spellId, byte meta)
+    {
+        _flashSpellId = spellId;
+        _flashMeta = meta;
+        _flashTick = Stopwatch.GetTimestamp();
     }
 
     public void Layout(int vw, int vh, float scale)
@@ -210,9 +219,13 @@ internal sealed class QuickcastWindow
                 if (button == MouseLeft)
                 {
                     _tip.Cut();
-                    _flashSpellId = hit.Entry.SpellId;
-                    _flashMeta = hit.Entry.Meta;
-                    _flashTick = Stopwatch.GetTimestamp();
+                    if (hit.Entry.Info.HasSubSpells)
+                    {
+                        OnSound?.Invoke("gui_button");
+                        OnSubSpellMenu?.Invoke(x, y, hit.Entry, false);
+                        return true;
+                    }
+                    FlashSpell(hit.Entry.SpellId, hit.Entry.Meta);
                     OnCast?.Invoke(hit.Entry, false);
                     return true;
                 }
@@ -416,7 +429,7 @@ internal sealed class QuickcastWindow
         for (int i = 0; i < snap.ReadySpells.Count; i++)
         {
             ReadySpellEntry e = snap.ReadySpells[i];
-            RustHost.SpellClassifyTarget(snap.Target.Kind, e.Info.TargetType, e.Info.Hostile, out byte rel, out _);
+            byte rel = SpellbookSnapshot.ClassifyRelevance(snap.Target.Kind, e.Info, LookupSpell);
             bool excluded = exclusions.Contains(e.SpellId);
             byte vis = RustHost.SpellQuickcastVisible(e.UsesLeft, readyOnly, excluded, ShowExcluded, rel, ctxMode);
             if (vis == QcVis.Hidden) continue;
@@ -577,6 +590,18 @@ internal sealed class QuickcastWindow
 
             float rightLimit = usesX - 4f * s;
 
+            if (item.Entry.Info.HasSubSpells)
+            {
+                const string subMark = ">";
+                float sw = UiText.Measure(small, subMark);
+                float sx = rightLimit - sw;
+                if (sx > ix + iconSz + 18f * s)
+                {
+                    UiText.Draw(fg, small, subMark, sx, baseY, Accent2, rightLimit, alpha);
+                    rightLimit = sx - 3f * s;
+                }
+            }
+
             if (item.Excluded)
             {
                 const string exclTag = "[hidden]";
@@ -713,6 +738,17 @@ internal sealed class QuickcastWindow
             UiText.Draw(fg, small, usesStr, ux0 + 2f * s, uy0 + small.Ascent * 0.9f,
                 item.Entry.UsesLeft == 0 ? Tx3 : Tx, tx1 - 1f, alpha);
 
+            if (item.Entry.Info.HasSubSpells)
+            {
+                const string subMark = ">";
+                float sw = UiText.Measure(small, subMark) + 3f * s;
+                float sh = small.LineHeight * 0.85f;
+                float sx1 = MathF.Min(tx1 - 1f, tx0 + 1f + sw);
+                float sy1 = MathF.Min(ty1 - 1f, ty0 + 1f + sh);
+                Fill(fg, tx0 + 1f, ty0 + 1f, sx1, sy1, PanelBg, 0.85f * openAlpha);
+                UiText.Draw(fg, small, subMark, tx0 + 2.5f * s, ty0 + 1f + small.Ascent * 0.85f, Accent2, sx1, alpha);
+            }
+
             if (flashing)
                 SpellChrome.DrawBrackets(fg, tx0, ty0, tx1, ty1, 8f * s, MathF.Max(1.5f, 2f * s), Accent, flash * openAlpha);
             else if (hovered)
@@ -783,7 +819,8 @@ internal sealed class QuickcastWindow
             _hasTipKey = true;
             _tipKeyObj = new object();
             string meta = MetaMagicDef.ShortTag(e.Meta);
-            _tipText = meta.Length > 0 ? $"{e.Info.Name} ({meta})" : e.Info.Name;
+            string baseName = meta.Length > 0 ? $"{e.Info.Name} ({meta})" : e.Info.Name;
+            _tipText = e.Info.HasSubSpells ? $"{baseName} ({e.Info.SubSpells.Length} sub-spells)" : baseName;
         }
         _tip.Hover(_tipKeyObj, _tipText, hit.Box.X0, hit.Box.Y0, hit.Box.Y1);
     }

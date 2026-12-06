@@ -141,7 +141,6 @@ internal sealed class SpellbookWindow
     private bool _dragSpontaneous;
     private bool _dragIsMemSlot;
     private byte _dragMemSlotIdx;
-    private bool _dragIsDomain;
     private string _dragIcon = "";
 
     private int _selectedClassIdx;
@@ -1478,7 +1477,7 @@ internal sealed class SpellbookWindow
             {
                 ArmSpellDrag(
                     x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB,
-                    spontaneous: !cv.MemorizesSpells, isMemSlot: false, memSlotIdx: 0, isDomain: h.Flag);
+                    spontaneous: !cv.MemorizesSpells, isMemSlot: false, memSlotIdx: 0);
             }
             return;
         }
@@ -1498,7 +1497,7 @@ internal sealed class SpellbookWindow
             {
                 ArmSpellDrag(
                     x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB,
-                    spontaneous: false, isMemSlot: true, memSlotIdx: (byte)h.Index, isDomain: h.ByteA != 0);
+                    spontaneous: false, isMemSlot: true, memSlotIdx: (byte)h.Index);
             }
             return;
         }
@@ -1813,8 +1812,7 @@ internal sealed class SpellbookWindow
         byte meta,
         bool spontaneous,
         bool isMemSlot,
-        byte memSlotIdx,
-        bool isDomain)
+        byte memSlotIdx)
     {
         _dragArmed = true;
         _dragActive = false;
@@ -1827,7 +1825,6 @@ internal sealed class SpellbookWindow
         _dragSpontaneous = spontaneous;
         _dragIsMemSlot = isMemSlot;
         _dragMemSlotIdx = memSlotIdx;
-        _dragIsDomain = isDomain;
         _dragIcon = _lastSnap != null ? ResolveSpell(_lastSnap, spellId).Icon : "";
     }
 
@@ -1845,15 +1842,19 @@ internal sealed class SpellbookWindow
                 CasterClassView? cv = CurrentClass();
                 if (cv != null && cv.MemorizesSpells)
                 {
-                    int slotIdx = FindEmptySlot(cv, _selectedLevel, _dragIsDomain);
+                    int slotIdx = FindEmptySlot(cv, _selectedLevel);
                     if (slotIdx >= 0)
+                    {
                         OnMemorize?.Invoke(cv.MultiClassIdx, _dragSpellId, (byte)slotIdx, _dragDomainLevel, _dragMeta);
+                        OnSound?.Invoke("gui_spell_mem");
+                    }
                 }
             }
         }
         else if (_knownColRect.Contains(x, y) || !InRect(x, y, X, Y, X + W, Y + H))
         {
             OnUnmemorize?.Invoke(_dragClassIdx, (byte)_selectedLevel, _dragMemSlotIdx);
+            OnSound?.Invoke("gui_spell_erase");
         }
     }
 
@@ -1866,9 +1867,12 @@ internal sealed class SpellbookWindow
 
         if (cv.MemorizesSpells)
         {
-            int slotIdx = FindEmptySlot(cv, _selectedLevel, _dragIsDomain);
+            int slotIdx = FindEmptySlot(cv, _selectedLevel);
             if (slotIdx >= 0)
+            {
                 OnMemorize?.Invoke(cv.MultiClassIdx, _dragSpellId, (byte)slotIdx, _dragDomainLevel, _dragMeta);
+                OnSound?.Invoke("gui_spell_mem");
+            }
         }
         else
         {
@@ -1885,12 +1889,12 @@ internal sealed class SpellbookWindow
         return _lastSnap.Classes[_selectedClassIdx];
     }
 
-    private static int FindEmptySlot(CasterClassView cv, int level, bool isDomain)
+    private static int FindEmptySlot(CasterClassView cv, int level)
     {
         List<MemSlotItem> slots = cv.Memorized[level];
         for (int i = 0; i < slots.Count; i++)
         {
-            if (slots[i].IsEmpty && slots[i].IsDomain == isDomain)
+            if (slots[i].IsEmpty)
                 return slots[i].SlotIdx;
         }
         return -1;
@@ -1925,11 +1929,10 @@ internal sealed class SpellbookWindow
         return info;
     }
 
-    private static byte ClassifyRelevance(SpellbookSnapshot snap, SpellInfo info)
+    private byte ClassifyRelevance(SpellbookSnapshot snap, SpellInfo info)
     {
         if (!snap.Target.Valid) return SpellRelevance.Allowed;
-        RustHost.SpellClassifyTarget(snap.Target.Kind, info.TargetType, info.Hostile, out byte relevance, out _);
-        return relevance;
+        return SpellbookSnapshot.ClassifyRelevance(snap.Target.Kind, info, LookupSpell);
     }
 
     private void HoverSpellTooltip(SpellInfo info, byte meta, float x, float top, float bottom)
