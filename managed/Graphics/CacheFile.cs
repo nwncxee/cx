@@ -42,18 +42,111 @@ internal static class CacheFile
     /// (deleted, silently), or it is damaged (deleted, and counted for <see cref="Report"/>). Never throws.</summary>
     internal static byte[]? Read(string path)
     {
-        byte[] file;
-        try { file = File.ReadAllBytes(path); }
+        Verdict v;
+        byte[]? payload = null;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+            long len = fs.Length;
+            if (len > int.MaxValue) v = Verdict.Damaged;
+            else if (len < HeaderBytes)
+            {
+                Span<byte> head = stackalloc byte[HeaderBytes];
+                int got = ReadExact(fs, head[..(int)len]);
+                v = Check(head[..got]);
+            }
+            else
+            {
+                Span<byte> head = stackalloc byte[HeaderBytes];
+                int gotHead = ReadExact(fs, head);
+                v = CheckHeader(head[..gotHead], len);
+                if (v == Verdict.Whole)
+                {
+                    int payloadLen = (int)(len - HeaderBytes);
+                    byte[] buf = payloadLen == 0 ? Array.Empty<byte>() : GC.AllocateUninitializedArray<byte>(payloadLen);
+                    int got = ReadExact(fs, buf);
+                    if (got == payloadLen && BinaryPrimitives.ReadUInt64LittleEndian(head[16..]) == MdlParser.ContentHash(buf))
+                        payload = buf;
+                    else
+                        v = Verdict.Damaged;
+                }
+            }
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-        Verdict v = Check(file);
-        if (v == Verdict.Whole) return file[HeaderBytes..];
+        if (v == Verdict.Whole) return payload;
+        HandleBadFile(path, v);
+        return null;
+    }
+
+    /// <summary>Read and verify the payload at <paramref name="path"/> into a caller-owned reusable
+    /// <paramref name="scratch"/> buffer so repeated large-blob reads avoid LOH churn. On true, the verified payload
+    /// sits at <c>scratch[offset..(offset + length)]</c>. Never throws.</summary>
+    internal static bool ReadInto(string path, ref byte[]? scratch, out int offset, out int length)
+    {
+        offset = 0; length = 0;
+        Verdict v;
+        int got = 0;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+            long len = fs.Length;
+            if (len > int.MaxValue) v = Verdict.Damaged;
+            else if (len == 0) v = Verdict.Damaged;
+            else
+            {
+                int need = (int)len;
+                if (scratch == null || scratch.Length < need)
+                {
+                    int cap = need >= (1 << 16) ? (int)Math.Min(int.MaxValue, (long)need + (need >> 3)) : need;
+                    scratch = GC.AllocateUninitializedArray<byte>(cap);
+                }
+                got = ReadExact(fs, scratch.AsSpan(0, need));
+                v = Check(scratch.AsSpan(0, got));
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        if (v == Verdict.Whole)
+        {
+            offset = HeaderBytes;
+            length = got - HeaderBytes;
+            return true;
+        }
+        HandleBadFile(path, v);
+        return false;
+    }
+
+    private static int ReadExact(FileStream fs, Span<byte> dst)
+    {
+        int got = 0;
+        while (got < dst.Length)
+        {
+            int k = fs.Read(dst[got..]);
+            if (k <= 0) break;
+            got += k;
+        }
+        return got;
+    }
+
+    private static Verdict CheckHeader(ReadOnlySpan<byte> head, long fileLen)
+    {
+        ReadOnlySpan<byte> id = head[..Math.Min(head.Length, IdBytes)];
+        if (id.IndexOfAnyExcept((byte)0) < 0) return Verdict.Damaged;
+        if (id.Length < IdBytes) return id.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(id) == Magic ? Verdict.Damaged : Verdict.Older;
+        if (!Ours(id)) return Verdict.Older;
+        if (head.Length < HeaderBytes || fileLen < HeaderBytes
+            || BinaryPrimitives.ReadUInt64LittleEndian(head[8..]) != (ulong)(fileLen - HeaderBytes))
+            return Verdict.Damaged;
+        return Verdict.Whole;
+    }
+
+    private static void HandleBadFile(string path, Verdict v)
+    {
         try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         if (v == Verdict.Damaged)
         {
             var st = _st;
             lock (st.Damaged) { st.Damaged.Add(Path.GetFileName(path)); st.LastDamage = System.Diagnostics.Stopwatch.GetTimestamp(); }
         }
-        return null;
     }
 
     /// <summary>A file of this format whose length and hash still match its payload is whole. Zeros where the header
@@ -61,11 +154,8 @@ internal static class CacheFile
     /// over the wrong payload is damaged; anything else was written by another release.</summary>
     private static Verdict Check(ReadOnlySpan<byte> file)
     {
-        ReadOnlySpan<byte> head = file[..Math.Min(file.Length, IdBytes)];
-        if (head.IndexOfAnyExcept((byte)0) < 0) return Verdict.Damaged;
-        if (head.Length < IdBytes) return head.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(head) == Magic ? Verdict.Damaged : Verdict.Older;
-        if (!Ours(head)) return Verdict.Older;
-        if (file.Length < HeaderBytes || BinaryPrimitives.ReadUInt64LittleEndian(file[8..]) != (ulong)(file.Length - HeaderBytes)) return Verdict.Damaged;
+        Verdict hv = CheckHeader(file[..Math.Min(file.Length, HeaderBytes)], file.Length);
+        if (hv != Verdict.Whole) return hv;
         return BinaryPrimitives.ReadUInt64LittleEndian(file[16..]) == MdlParser.ContentHash(file[HeaderBytes..]) ? Verdict.Whole : Verdict.Damaged;
     }
 

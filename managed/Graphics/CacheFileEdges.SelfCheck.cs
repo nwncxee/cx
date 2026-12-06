@@ -44,6 +44,28 @@ internal static class CacheFileEdges
             check.Expect(CacheFile.ReportSettled(now + Stopwatch.Frequency * 3)?.Contains("cut.bin", StringComparison.Ordinal) == true,
                 "three seconds after the last damaged file, the report names it");
             check.Expect(CacheFile.ReportSettled(now + Stopwatch.Frequency * 6) == null, "and says it once");
+
+            // ReadInto reuses its caller-owned scratch buffer without second copies and refuses damaged files identically to Read.
+            string good1 = Path.Combine(dir, "good1.bin"), good2 = Path.Combine(dir, "good2.bin");
+            byte[] p1 = new byte[128], p2 = new byte[64];
+            for (int i = 0; i < p1.Length; i++) p1[i] = (byte)(i * 3 + 1);
+            for (int i = 0; i < p2.Length; i++) p2[i] = (byte)(i * 5 + 7);
+            check.Expect(CacheFile.Write(good1, p1) && CacheFile.Write(good2, p2), "two valid cache files write");
+            byte[]? scratch = null;
+            check.Expect(CacheFile.ReadInto(good1, ref scratch, out int off1, out int len1)
+                         && scratch != null && len1 == p1.Length && scratch.AsSpan(off1, len1).SequenceEqual(p1),
+                "ReadInto reads the first payload verbatim into scratch");
+            byte[]? firstBuf = scratch;
+            check.Expect(CacheFile.ReadInto(good2, ref scratch, out int off2, out int len2)
+                         && ReferenceEquals(scratch, firstBuf) && len2 == p2.Length && scratch.AsSpan(off2, len2).SequenceEqual(p2),
+                "ReadInto reuses the same scratch buffer for a second smaller read");
+            byte[]? direct = CacheFile.Read(good1);
+            check.Expect(direct != null && direct.AsSpan().SequenceEqual(p1), "Read still returns the exact payload without double-copy");
+            string badInto = Path.Combine(dir, "badinto.bin");
+            File.WriteAllBytes(badInto, new byte[64]);
+            check.Expect(!CacheFile.ReadInto(badInto, ref scratch, out _, out _) && !File.Exists(badInto)
+                         && CacheFile.Report()?.Contains("badinto.bin", StringComparison.Ordinal) == true,
+                "ReadInto deletes and reports a damaged cache file just like Read");
         }
         finally
         {

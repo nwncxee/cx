@@ -487,7 +487,29 @@ public sealed unsafe partial class AlloyRenderer
               && FeatPrimKeyOf(initCeil + 3, 0, initCeil) == _featSort.Count.Length - PrimTypes
               && FeatPrimKeyOf(500, PrimTypes - 1, 500) == 501 * PrimTypes - 1
               && FeatPrimKeyOf(505, 0, 500) == 500 * PrimTypes
-              && FeatPrimKeyOf(0, -1, initCeil) == 0 && FeatPrimKeyOf(0, 0, initCeil) == 0;
+              && FeatPrimKeyOf(0, -1, initCeil) == 0 && FeatPrimKeyOf(0, 0, initCeil) == 0
+              // Packed 64-bit order-key bit widths cover every valid digit without overlap.
+              && MaxOwned <= (1 << OrderSlotBits) && AlloyClasses.Count <= 8
+              && MaxVdos <= (1 << 12) && MaxMats <= (1 << 14);
+        if (ok)
+        {
+            ulong[] a =
+            [
+                PackOrderKey(12, 2, 3, SortKeyOf(true, true, 4095), 3500, 16383),
+                PackOrderKey(5, 0, 0, SortKeyOf(false, false, 0), 0, 0),
+                PackOrderKey(99, 0, 0, SortKeyOf(false, false, 0), 0, 0),
+                PackOrderKey(7, 1, 2, SortKeyOf(false, true, 2), 14, 900),
+                PackOrderKey(3, 1, 2, SortKeyOf(true, false, 1), 14, 900),
+                PackOrderKey(163839, 4, 1, SortKeyOf(true, true, 2048), 8191, 512),
+                PackOrderKey(42, 0, 1, SortKeyOf(false, true, 0), 7, 12345),
+            ];
+            ulong[] expected = (ulong[])a.Clone();
+            Array.Sort(expected);
+            ulong first = a[0], diff = 0;
+            for (int i = 1; i < a.Length; i++) diff |= a[i] ^ first;
+            ulong[] sorted = RadixSortOrderKeys(a, new ulong[a.Length], a.Length, diff);
+            for (int i = 0; i < expected.Length; i++) ok &= sorted[i] == expected[i];
+        }
         if (!ok) log.Info("AlloyRenderer.CullSortSelfCheck: FAILED -- a radix digit does not fit its " +
                           "buckets, or the cull bit outranks the lit one");
         return ok;

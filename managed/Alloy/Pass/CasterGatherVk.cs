@@ -37,7 +37,7 @@ internal static unsafe partial class CasterGatherVk
         public readonly long[] CmdCap = new long[Rotation], CntCap = new long[Rotation],
                                LyCmdCap = new long[Rotation], LyCntCap = new long[Rotation];
         public int At, LyAt;
-        public int DrawN, Groups, DynDrawN;
+        public int DrawN, Groups, DynDrawN, SrcCount;
         /// <summary>A caller reported changed source bytes that have not reached the buffer yet.</summary>
         public bool SrcDirty = true;
         public GatherBlock Block;
@@ -202,22 +202,80 @@ internal static unsafe partial class CasterGatherVk
     /// <summary>Publish one frame's staging into <paramref name="cl"/>:
     /// the source buffer is persistent and a frame whose caller reports no changed bytes sends nothing.</summary>
     internal static bool Begin(VkBackend vk, CommandList cl, int drawN, int groups, CasterSrcRec* src, bool changed)
+        => Begin(vk, cl, drawN, groups, src, full: changed, ReadOnlySpan<int>.Empty, appendFrom: -1);
+
+    /// <summary>Publish one frame's staging into <paramref name="cl"/>, delta-uploading only coalesced
+    /// <paramref name="dirtyRecs"/> and any appended tail starting at <paramref name="appendFrom"/> when the
+    /// persistent source buffer did not grow and <paramref name="full"/> is false.</summary>
+    internal static bool Begin(VkBackend vk, CommandList cl, int drawN, int groups, CasterSrcRec* src,
+                               bool full, ReadOnlySpan<int> dirtyRecs, int appendFrom)
     {
         var s = _s;
         s.DrawN = 0;
-        s.SrcDirty |= changed;
-        if (drawN <= 0 || groups <= 0) return false;
-        if (!BoundsStanding || s.Cast.IsNull) return false;   // no published generation yet: nothing to cull against
+        bool hasTail = appendFrom >= 0 && appendFrom < drawN;
+        bool anyChange = full || dirtyRecs.Length > 0 || hasTail;
+        if (drawN <= 0 || groups <= 0 || !BoundsStanding || s.Cast.IsNull)
+        {
+            if (anyChange) s.SrcDirty = true;
+            return false;
+        }
         long bytes = (long)drawN * sizeof(CasterSrcRec);
         bool grow = HeldBuffer.Grow(vk, ref s.Src, ref s.SrcCap, bytes, BufferUse.Storage, MemoryKind.Upload, "gather source");
-        if (s.Src.IsNull) return false;
-        if (grow || s.SrcDirty)
+        if (s.Src.IsNull)
+        {
+            if (anyChange) s.SrcDirty = true;
+            s.SrcCount = 0;
+            return false;
+        }
+        bool needFull = grow || full || s.SrcDirty || s.SrcCount == 0
+                        || (appendFrom < 0 && s.SrcCount != drawN)
+                        || (appendFrom >= 0 && (s.SrcCount < appendFrom || appendFrom > drawN))
+                        || dirtyRecs.Length > s.DirtyScratch.Length;
+        if (needFull)
         {
             cl.UpdateBuffer(s.Src, 0, Native.Records(src, drawN));
             s.SrcDirty = false;
+            s.SrcCount = drawN;
             CasterGather.Uploads++;
         }
-        else CasterGather.UploadsSkipped++;
+        else if (!anyChange && s.SrcCount == drawN)
+        {
+            CasterGather.UploadsSkipped++;
+        }
+        else
+        {
+            ReadOnlySpan<byte> srcBytes = Native.Records(src, drawN);
+            int recBytes = sizeof(CasterSrcRec);
+            int limit = appendFrom >= 0 ? Math.Min(appendFrom, s.SrcCount) : s.SrcCount;
+            if (dirtyRecs.Length > 0)
+            {
+                Span<int> idx = s.DirtyScratch.AsSpan(0, dirtyRecs.Length);
+                dirtyRecs.CopyTo(idx);
+                idx.Sort();
+                const int MaxGap = 4;   // <= 176 B gap coalescing
+                int k = 0;
+                while (k < idx.Length)
+                {
+                    int start = idx[k];
+                    if ((uint)start >= (uint)limit) { k++; continue; }
+                    int end = start + 1;
+                    k++;
+                    while (k < idx.Length)
+                    {
+                        int next = idx[k];
+                        if (next < end) { k++; continue; }
+                        if (next < limit && next - end <= MaxGap) { end = next + 1; k++; continue; }
+                        break;
+                    }
+                    cl.UpdateBuffer(s.Src, (long)start * recBytes, srcBytes.Slice(start * recBytes, (end - start) * recBytes));
+                }
+            }
+            if (hasTail)
+                cl.UpdateBuffer(s.Src, (long)appendFrom * recBytes, srcBytes.Slice(appendFrom * recBytes, (drawN - appendFrom) * recBytes));
+            s.SrcDirty = false;
+            s.SrcCount = drawN;
+            CasterGather.Uploads++;
+        }
         const BufferUse Out = BufferUse.Storage | BufferUse.Indirect | BufferUse.CopySrc;
         for (int i = 0; i < Rotation; i++)
         {

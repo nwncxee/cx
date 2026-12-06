@@ -61,14 +61,19 @@ public sealed unsafe partial class AlloyRenderer
         rs.Head[recipe] = slot;
     }
 
-    /// <summary>Separates slot-membership/box edges (requiring <see cref="AreaGrid"/> rebuild) from class-only
-    /// reclassifications (requiring only radix order and visible-set class-range refresh).</summary>
+    /// <summary>Separates static slot-membership/box edges (requiring <see cref="AreaGrid"/> rebuild), mover
+    /// seat/release edges (refreshing only <see cref="_dynList"/> and order ranks), and class-only reclassifications
+    /// (refreshing only radix order and visible-set class ranges).</summary>
     private sealed class GridOrderState
     {
         public int GridGen = 1;
         public int OrderGridGen;
+        public int DynGen = 1;
+        public int OrderDynGen;
         public int VisOrderGen;
         public int VisOrderSeen;
+        public int VisDynGen;
+        public int VisDynSeen;
     }
     private static readonly GridOrderState _gridOrder = new();
 
@@ -248,13 +253,13 @@ public sealed unsafe partial class AlloyRenderer
                 _oBone[held] = -1;
                 DbWriteColumns(held, part, recipe);
                 DbSetGen++;
-                _gridOrder.GridGen++;
+                DbId po = SceneDb.PartObj[part];
+                bool world = !SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0;
+                if (world) _gridOrder.GridGen++; else _gridOrder.DynGen++;
                 if (IsTileOrStaticObj(part)) StaticDbSetGen++;
                 CasterGen++;
                 CasterPass.ListChanged();
-                DbId po = SceneDb.PartObj[part];
-                if (!SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0)
-                    CasterPass.ShadowInvalidate();
+                if (world) CasterPass.ShadowInvalidate();
             }
             return held;
         }
@@ -295,13 +300,13 @@ public sealed unsafe partial class AlloyRenderer
         DbWriteColumns(held, part, recipe);
         DbTexDirty(held);
         DbSetGen++;
-        _gridOrder.GridGen++;
+        DbId po = SceneDb.PartObj[part];
+        bool world = !SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0;
+        if (world) _gridOrder.GridGen++; else _gridOrder.DynGen++;
         if (IsTileOrStaticObj(part)) StaticDbSetGen++;
         CasterGen++;
         CasterPass.ListChanged();
-        DbId po = SceneDb.PartObj[part];
-        if (!SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0)
-            CasterPass.ShadowInvalidate();
+        if (world) CasterPass.ShadowInvalidate();
     }
 
     /// <summary>Release the slot database part <paramref name="part"/> held, if any. The one destruction edge:
@@ -1525,6 +1530,7 @@ public sealed unsafe partial class AlloyRenderer
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
         _dbSeated = 0; _dbReleased = 0; _dbNoRange = 0;
         _gridOrder.GridGen++;
+        _gridOrder.DynGen++;
         ResetSphereDirty();
     }
 
@@ -1550,22 +1556,33 @@ public sealed unsafe partial class AlloyRenderer
     private static void DbSetChanged(bool world = true)
     {
         DbSetGen++;
-        _gridOrder.GridGen++;
-        if (world) CasterPass.ShadowInvalidate();
+        if (world)
+        {
+            _gridOrder.GridGen++;
+            CasterPass.ShadowInvalidate();
+        }
+        else
+        {
+            _gridOrder.DynGen++;
+        }
     }
     private static int _dbOrderGen;
 
-    /// <summary>Rebuild the draw order and (only on membership/box edges) the area index if the slot set has moved
-    /// since the last one; returns the live order count. Class-only reclassifications skip rebuilding
-    /// <see cref="AreaGrid"/> since slot membership and world boxes did not move.</summary>
+    /// <summary>Rebuild the draw order and only the spatial/dynamic index slice affected since the last build;
+    /// returns the live order count. Static membership/box edges rebuild <see cref="AreaGrid"/>, mover seat/release
+    /// edges refresh only <see cref="_dynList"/> and order ranks, and class-only reclassifications refresh order
+    /// ranks alone.</summary>
     internal static int DbOrder()
     {
         if (_dbOrderGen == DbSetGen) return _orderCount;
-        bool needGrid = _gridOrder.OrderGridGen != _gridOrder.GridGen;
+        OrderIndexMode mode = _gridOrder.OrderGridGen != _gridOrder.GridGen ? OrderIndexMode.FullGrid
+                            : _gridOrder.OrderDynGen != _gridOrder.DynGen ? OrderIndexMode.DynOnly
+                            : OrderIndexMode.RankOnly;
         _dbOrderGen = DbSetGen;
         _gridOrder.OrderGridGen = _gridOrder.GridGen;
+        _gridOrder.OrderDynGen = _gridOrder.DynGen;
         long t0 = FrameZones.Now;
-        RebuildOrder(needGrid);
+        RebuildOrder(mode);
         _churn.Rebuilds++; _churn.Ticks += FrameZones.Now - t0;
         return _orderCount;
     }
@@ -1611,6 +1628,15 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(covered == _orderCount, "the class ranges cover the order exactly once over");
         for (int s = 0; s < slots.Length && s < wantCls.Length; s++)
             check.Expect(_oCls[slots[s]] == wantCls[s], $"slot {s} kept the class its recipe gave it");
+
+        // A mover-only edge (DbSetChanged(world: false)) must refresh order ranks and _dynList without
+        // triggering an AreaGrid rebuild (_visIndexGen stays put).
+        int idxGenBefore = _visIndexGen;
+        int dynVisBefore = _gridOrder.VisDynGen;
+        DbSetChanged(world: false);
+        int liveMover = DbOrder();
+        check.Expect(liveMover == slots.Length && _visIndexGen == idxGenBefore && _gridOrder.VisDynGen == dynVisBefore + 1,
+                     "a mover-only order rebuild skips AreaGrid rebuild while advancing the dynamic visible-set generation");
         return check.Ok;
     }
 

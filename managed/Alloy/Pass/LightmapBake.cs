@@ -399,6 +399,7 @@ internal static unsafe partial class LightmapBake
     /// landing allocates its own again.</summary>
     internal static void ReleaseIdleReads()
     {
+        _cache.ReleaseIdle();
         if (_vkb.ReadQueued || _vkb.Draining) return;
         for (int i = 0; i < ReadBufs; i++) if (_cache.Busy[i] == 0) _readBufs[i] = null!;
     }

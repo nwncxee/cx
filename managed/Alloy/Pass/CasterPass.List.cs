@@ -291,7 +291,16 @@ public sealed unsafe partial class CasterPass
                 bool oldSkip = d < 0;
                 long oldKey = d >= 0 ? _gKey[d] : 0;
                 if (newSkip == oldSkip && (newSkip || newKey == oldKey)) continue;
-                restage = true;
+                bool alreadyStaged = _admit.StagedLiveCount < 0 || i < _admit.StagedLiveCount;
+                if (alreadyStaged)
+                {
+                    if (_gCollectSeq == _collectSeq && _gListVer == _listVer)
+                    {
+                        _gInc.NoteMaskMove(i);
+                        if (_gInc.MaskMoveOverflow) restage = true;
+                    }
+                    else restage = true;
+                }
             }
             if (_sMoverCount < _sMoverIdx.Length) _sMoverIdx[_sMoverCount++] = i;
             if (_moverCount < _moverIdx.Length) _moverIdx[_moverCount++] = i;
@@ -314,6 +323,7 @@ public sealed unsafe partial class CasterPass
         if (next != null) next(vdo);
         _liveCount = 0; _liveGen = -1;
         _admit.N = 0; _admit.Overflow = false; _admit.StagedLiveCount = -1;
+        _gInc.ResetFull();
     }
 
     /// <summary>Once per frame, before any view submits: revalidate every caster and resolve its live world
@@ -377,6 +387,7 @@ public sealed unsafe partial class CasterPass
         _visitSum += live;
         _offN = 0; _offOverflow = false;
         _admit.N = 0; _admit.Overflow = false; _admit.StagedLiveCount = -1;
+        _gInc.ResetFull();
         _listVer++;
         VanishSweep();
         ApplyStreamMaskChanges(checkRestage: false);

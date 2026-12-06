@@ -82,9 +82,91 @@ internal static unsafe partial class CasterGatherVk
 
         ok &= ShortGeneration(vk, check, src, cast, cnt, cmd);
 
+        ok &= DeltaAndTail(vk, check, src, cull, cast);
+
         ok &= Layered(vk, check, src, cull, cast, cnt, cmd);
         log.Info(check.Ok ? "CasterGatherVk.DeviceCheck: passed" : "CasterGatherVk.DeviceCheck: FAILED -- see above");
         return check.Ok;
+    }
+
+    /// <summary>Delta-upload of a single mutated source record and tail-append of a newly opened batch group without
+    /// re-uploading untouched records.</summary>
+    private static bool DeltaAndTail(VkBackend vk, Checker check, CasterSrcRec[] baseSrc, Sphere[] baseCull, Sphere[] baseCast)
+    {
+        const int total = FixtureDraws + 1;
+        const int groups = FixtureGroups + 1;
+        var src = new CasterSrcRec[total];
+        var cull = new Sphere[total];
+        var cast = new Sphere[total];
+        Array.Copy(baseSrc, src, FixtureDraws);
+        Array.Copy(baseCull, cull, FixtureDraws);
+        Array.Copy(baseCast, cast, FixtureDraws);
+        // Leave slot 6 empty during pre-size so step 3 genuinely proves tail-append uploads record 6 to the GPU.
+        src[6] = default;
+        cull[6] = new Sphere { Center = new Vector3(0f, 0f, -10f), Radius = 1f };
+        cast[6] = cull[6];
+
+        var cnt = new uint[groups + CasterGather.CountExtra];
+        var cmd = new DrawCmdRec[total];
+
+        // 1. Seed the persistent source buffer with the initial 6 records (reserve capacity for 7 so tail append does not grow).
+        CommandList cl = _s.Cmds!;
+        cl.Reset();
+        if (!CullPassVk.PublishSpheres(vk, cl, cull)) return false;
+        fixed (Sphere* g = cast) RecordSpheres(vk, cl, g, total);
+        bool ok;
+        fixed (CasterSrcRec* s = src)
+        {
+            ok = Begin(vk, cl, total, groups, s, full: true, ReadOnlySpan<int>.Empty, appendFrom: -1);
+            if (!ok) { check.Expect(false, "delta fixture pre-sized source"); return false; }
+            ok = Begin(vk, cl, FixtureDraws, FixtureGroups, s, full: true, ReadOnlySpan<int>.Empty, appendFrom: -1);
+            if (!ok) { check.Expect(false, "delta fixture seeded 6 records"); return false; }
+        }
+        if (!vk.Submit(cl)) return false;
+
+        // 2. Flip caster 4 from dynamic -> static and delta-upload ONLY record 4 (no full upload).
+        src[4].SetFlag = 0u;
+        cl.Reset();
+        ReadOnlySpan<int> dirty = [4];
+        fixed (CasterSrcRec* s = src)
+            ok = Begin(vk, cl, FixtureDraws, FixtureGroups, s, full: false, dirty, appendFrom: -1);
+        check.Expect(ok, "delta Begin accepts a single dirty record");
+        if (!ok) return false;
+        _s.At = (_s.At + 1) % Rotation;
+        CasterGather.View(ref _s.Block, FixtureDraws, FixtureGroups, CullPassVk.PublishedSphereSlots, Vector3.Zero,
+                          new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, 0f, 0f, CasterGather.SetStatic, false, 1);
+        cl.ZeroBuffer(_s.Cnt[_s.At], 0, CountBytes(FixtureGroups));
+        Block(cl);
+        cl.SetPipeline(_s.Prog);
+        Bind(cl, _s.Src, _s.Cmd[_s.At], _s.Cnt[_s.At], default);
+        cl.Dispatch((FixtureDraws + GroupSize - 1) / GroupSize);
+        if (!Read(vk, check, _s.Cnt[_s.At], _s.Cmd[_s.At], cnt, cmd, FixtureDraws)) return false;
+        check.Expect(cnt[0] == 2 && cnt[1] == 2,
+            $"delta upload flipped caster 4 into the static set without re-uploading the whole source (got {cnt[0]}, {cnt[1]})");
+
+        // 3. Populate caster 6 now and append it in new tail group 2 via appendFrom = 6 (no full upload).
+        src[6] = new CasterSrcRec
+        {
+            IndexCount = 24u, FirstIndex = 60u, BaseVertex = 12u, Slot = 6u,
+            Batch = 2u, OutBase = 6u, SetFlag = 0u,
+        };
+        cl.Reset();
+        fixed (CasterSrcRec* s = src)
+            ok = Begin(vk, cl, total, groups, s, full: false, ReadOnlySpan<int>.Empty, appendFrom: FixtureDraws);
+        check.Expect(ok, "tail-append Begin accepts a newly appended batch");
+        if (!ok) return false;
+        _s.At = (_s.At + 1) % Rotation;
+        CasterGather.View(ref _s.Block, total, groups, CullPassVk.PublishedSphereSlots, Vector3.Zero,
+                          new Vector3(0f, 0f, -1f), FixtureReach, FixtureAlong, false, 0f, 0f, CasterGather.SetStatic, false, 1);
+        cl.ZeroBuffer(_s.Cnt[_s.At], 0, CountBytes(groups));
+        Block(cl);
+        cl.SetPipeline(_s.Prog);
+        Bind(cl, _s.Src, _s.Cmd[_s.At], _s.Cnt[_s.At], default);
+        cl.Dispatch((total + GroupSize - 1) / GroupSize);
+        if (!Read(vk, check, _s.Cnt[_s.At], _s.Cmd[_s.At], cnt, cmd, total)) return false;
+        check.Expect(cnt[0] == 2 && cnt[1] == 2 && cnt[2] == 1 && cmd[6].BaseInstance == 6u && cmd[6].Count == 24u,
+            $"tail append uploaded record 6 into batch 2 while keeping earlier records intact (got {cnt[0]}, {cnt[1]}, {cnt[2]})");
+        return true;
     }
 
     /// <summary>One per-view fixture submit: the list staged, one dispatch run with <paramref name="cullOn"/>
