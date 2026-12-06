@@ -432,6 +432,100 @@ internal static unsafe partial class QuickbarNative
         }
     }
 
+    /// <summary>Snapshot all 36 quickbar slots that <see cref="Movable"/> supports into <paramref name="dst"/>.
+    /// Returns the number of entries written.</summary>
+    internal static int ReadSnapshot(Span<CxQbSlotEntry> dst)
+    {
+        IntPtr panel = Panel();
+        if (panel == IntPtr.Zero) return 0;
+        int n = 0;
+        for (int i = 0; i < Buttons && n < dst.Length; i++)
+        {
+            IntPtr p = Button(panel, i);
+            if (p == IntPtr.Zero) continue;
+            Content c = Take(p);
+            if (c.Type == 0 || !Movable(c.Type)) continue;
+            dst[n++] = new CxQbSlotEntry
+            {
+                Slot = (byte)i,
+                Type = c.Type,
+                Item = c.Item,
+                Item2 = c.Item2,
+                Param = c.Param,
+                Target = c.Target,
+                Spell = c.Spell,
+            };
+        }
+        return n;
+    }
+
+    /// <summary>Apply a saved quickbar snapshot atomically using <c>SendGate</c>, clearing slots omitted from the
+    /// snapshot (except non-movable macro/DM slots) and syncing only changed buttons to the server.</summary>
+    internal static int ApplySnapshot(ReadOnlySpan<CxQbSlotEntry> entries)
+    {
+        if (!_s.SwapReady) return 0;
+        IntPtr panel = Panel();
+        if (panel == IntPtr.Zero) return 0;
+
+        Span<Content> target = stackalloc Content[Buttons];
+        for (int i = 0; i < entries.Length; i++)
+        {
+            ref readonly CxQbSlotEntry e = ref entries[i];
+            if (e.Slot < Buttons && Movable(e.Type))
+                target[e.Slot] = new Content(e.Type, e.Item, e.Item2, e.Param, e.Spell, e.Target);
+        }
+
+        Span<bool> changed = stackalloc bool[Buttons];
+        int count = 0;
+        var qp = new CPanelQuickBar(panel);
+        int gate = qp.SendGate;
+        qp.SendGate = 0;
+        try
+        {
+            for (int i = 0; i < Buttons; i++)
+            {
+                IntPtr p = Button(panel, i);
+                if (p == IntPtr.Zero) continue;
+                Content cur = Take(p);
+                if (!Movable(cur.Type)) continue;
+                if (cur == target[i]) continue;
+                Put(panel, i, p, target[i]);
+                changed[i] = true;
+                count++;
+            }
+        }
+        finally { qp.SendGate = gate; }
+
+        for (int i = 0; i < Buttons; i++)
+        {
+            if (!changed[i]) continue;
+            IntPtr p = Button(panel, i);
+            if (p != IntPtr.Zero) EngineFn.QuickbarSendButton(panel, p);
+        }
+        return count;
+    }
+
+    /// <summary>Assign a packed spell (or SLA) directly to quickbar <paramref name="slot"/> and sync to the server.</summary>
+    internal static bool AssignSpell(int slot, long packedSpellId, bool isSla = false)
+    {
+        if (!_s.SwapReady || (uint)slot >= Buttons) return false;
+        IntPtr panel = Panel();
+        IntPtr p = Button(panel, slot);
+        if (panel == IntPtr.Zero || p == IntPtr.Zero) return false;
+        var qp = new CPanelQuickBar(panel);
+        int gate = qp.SendGate;
+        qp.SendGate = 0;
+        try
+        {
+            EngineFn.QuickbarSetEmpty(panel, (byte)slot);
+            if (isSla) EngineFn.QuickButtonSetSla(p, packedSpellId);
+            else EngineFn.QuickButtonSetSpell(p, packedSpellId);
+        }
+        finally { qp.SendGate = gate; }
+        EngineFn.QuickbarSendButton(panel, p);
+        return true;
+    }
+
     /// <summary>The item's inventory size in cells (1x1 when it or its base item is gone).</summary>
     public static void ItemCells(uint oid, out int w, out int h)
     {

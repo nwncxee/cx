@@ -10,6 +10,12 @@ public sealed partial class KnobPanel
 {
     /// <summary>The key row waiting for a key, null when none is. A knob, not a row: a re-layout keeps the wait.</summary>
     private Knob? _keyKnob;
+    /// <summary>Chord modifier bits held while a key row waits (so pressing Shift waits for a click or second key
+    /// instead of immediately binding "Left Shift"; releasing Shift alone binds "Left Shift").</summary>
+    private int _heldModMask, _lastHeldModKey;
+
+    /// <summary>True while any key row is waiting for input.</summary>
+    public bool WaitingAny => _keyKnob != null;
 
     /// <summary>True while <paramref name="r"/> waits for a key.</summary>
     public bool Waiting(Row r) => _keyKnob != null && ReferenceEquals(r.K, _keyKnob);
@@ -17,23 +23,64 @@ public sealed partial class KnobPanel
     /// <summary>What a key row reads with no key bound, and what its box says while it waits.</summary>
     internal const string UnboundText = "Unbound", WaitText = "Press a key";
 
-    /// <summary>The key row's box text: its key, or while it waits the key held behind a warning, else <see cref="WaitText"/>.</summary>
-    internal string KeyBoxText(Row r) => Waiting(r) ? _keyPending ?? WaitText : r.Value;
+    /// <summary>The key row's box text: its key, or while it waits the key held behind a warning, else live held
+    /// modifier chord prompt or <see cref="WaitText"/>.</summary>
+    internal string KeyBoxText(Row r)
+    {
+        if (!Waiting(r)) return r.Value;
+        if (_keyPending != null) return _keyPending;
+        if (_heldModMask != 0) return KeyNames.HeldModPrompt(_heldModMask);
+        return WaitText;
+    }
 
-    /// <summary>A key while a key row waits: Escape keeps the old key, Backspace unbinds, any other key binds.</summary>
-    private void WaitingKey(uint sdlKey)
+    /// <summary>A key while a key row waits: Escape keeps the old key, Backspace unbinds, a chord modifier
+    /// (Shift/Ctrl/Alt) holds for a second key or mouse click (releasing it alone binds the bare modifier),
+    /// and any other key binds immediately with any held modifiers.</summary>
+    private void WaitingKey(uint sdlKey, int sdlMods = 0)
     {
         if (sdlKey == KeyEscape) { StopWaiting(); return; }
         if (_keyWarning != null && sdlKey is KeyReturn or KeyKpEnter) { ConfirmKey(); return; }
         if (sdlKey == KeyBackspace) { Choose(""); return; }
+
+        if (_keyKnob is { AllowChords: true })
+        {
+            int modBit = KeyNames.ModBitOf((int)sdlKey);
+            if (modBit != 0)
+            {
+                _heldModMask |= modBit;
+                _lastHeldModKey = (int)sdlKey;
+                return;
+            }
+            int effMods = (sdlMods | _heldModMask) & KeyNames.ChordModMask;
+            string chord = KeyNames.FormatChord((int)sdlKey, effMods);
+            if (chord.Length > 0) Choose(chord);
+            return;
+        }
+
         string name = KeyNames.Name((int)sdlKey);
         if (name.Length > 0) Choose(name);
+    }
+
+    /// <summary>Called per frame from <see cref="KnobPanelService"/> with live <c>SDL_GetModState()</c>: if the
+    /// player tapped and released a bare modifier key (e.g. Left Shift) without pressing a second key or clicking a
+    /// mouse button, commit that bare modifier key now.</summary>
+    internal void PollHeldModifier(int liveSdlMods)
+    {
+        if (_keyKnob == null || _heldModMask == 0 || _keyWarning != null) return;
+        if ((liveSdlMods & _heldModMask) == 0 && _lastHeldModKey != 0)
+        {
+            string bare = KeyNames.Name(_lastHeldModKey);
+            _heldModMask = 0;
+            _lastHeldModKey = 0;
+            if (bare.Length > 0) Choose(bare);
+        }
     }
 
     /// <summary>The waiting row takes <paramref name="name"/>: at once, or behind a warning when it clashes.</summary>
     private void Choose(string name)
     {
         if (_keyKnob is not Knob<string> ks) return;
+        _heldModMask = 0; _lastHeldModKey = 0;
         string? clash = KeyClash(ks, name);
         if (clash == null) { ks.Set(name); StopWaiting(); return; }
         _keyPending = name; _keyWarning = clash; LayoutRows();
@@ -43,7 +90,7 @@ public sealed partial class KnobPanel
     private void StopWaiting()
     {
         bool warned = _keyWarning != null;
-        _keyKnob = null; _keyPending = null; _keyWarning = null;
+        _keyKnob = null; _keyPending = null; _keyWarning = null; _heldModMask = 0; _lastHeldModKey = 0;
         if (warned) LayoutRows();
     }
 
@@ -85,11 +132,26 @@ public sealed partial class KnobPanel
     /// <summary>The clash the waiting row warns about, null when none is showing.</summary>
     public string? KeyWarning => _keyWarning;
 
-    /// <summary>A mouse button while a key row waits: -4 / -5 for the thumb buttons. True when the row took it.</summary>
-    public bool KeyButton(int code)
+    /// <summary>A mouse button while a key row waits: -4 / -5 (thumb buttons, with or without modifiers), or
+    /// -1 / -2 / -3 (left / middle / right click) when combined with Ctrl/Shift/Alt. True when the row took it.</summary>
+    public bool KeyButton(int code, int sdlMods = 0)
     {
-        if (_keyKnob == null || _keyKnob.KeysOnly || code is not (-4 or -5)) return false;
-        Choose(KeyNames.Name(code));
+        if (_keyKnob == null || _keyKnob.KeysOnly) return false;
+        if (_keyKnob.AllowChords)
+        {
+            int effMods = (sdlMods | _heldModMask) & KeyNames.ChordModMask;
+            bool hasMod = effMods != 0;
+            bool allowed = code is -4 or -5 || (hasMod && code is -1 or -2 or -3);
+            if (!allowed) return false;
+            string chord = KeyNames.FormatChord(code, effMods);
+            if (chord.Length == 0) return false;
+            Choose(chord);
+            return true;
+        }
+        if (code is not (-4 or -5)) return false;
+        string name = KeyNames.Name(code);
+        if (name.Length == 0) return false;
+        Choose(name);
         return true;
     }
 
@@ -107,9 +169,24 @@ public sealed partial class KnobPanel
     /// the game's Key Mapping action that already uses it. Null when nothing does.</summary>
     internal static string? KeyClash(Knob row, string name)
     {
-        int code = KeyNames.Code(name);
+        KeyNames.ParseChord(name, out int code, out int reqMods);
         if (code == 0) return null;
-        if (KnobGroup.KeyHolder(code, row, KeyNames.Code) is { } k) return name + " is already bound to " + k.Label + " in " + k.Group.Title + (k.Group.SwitchedOff ? " (off)." : ".");
+        if (reqMods != 0)
+        {
+            foreach (KnobGroup g in KnobGroup.All)
+            {
+                foreach (Knob k in g.Knobs)
+                {
+                    if (k == row || (row.KeyPeers != null && k.KeyPeers == row.KeyPeers) || k is not Knob<string> s || k.Kind != KnobKind.Key)
+                        continue;
+                    KeyNames.ParseChord(s.V, out int oc, out int om);
+                    if (oc == code && om == reqMods)
+                        return name + " is already bound to " + k.Label + " in " + k.Group.Title + (k.Group.SwitchedOff ? " (off)." : ".");
+                }
+            }
+            return null;
+        }
+        if (KnobGroup.KeyHolder(code, row, KeyNames.Code) is { } hk) return name + " is already bound to " + hk.Label + " in " + hk.Group.Title + (hk.Group.SwitchedOff ? " (off)." : ".");
         return InteractInput.GameKeyAction(code) is { } action ? name + " already does " + action + " in the game's Key Mapping." : null;
     }
 }

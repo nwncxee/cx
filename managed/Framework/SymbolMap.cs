@@ -2183,6 +2183,51 @@ internal static unsafe class SymbolMap
     /// <c>(this, Vector*, target, btn, build)</c>.</summary>
     public const string SpellMenuCtor = "_ZN16CClientSpellMenuC1E6VectorjP15CGuiQuickButtoni";
 
+    // ---- CX Spellbook, Quickcast & Spell Radial ----
+
+    /// <summary><c>CGuiInGame::ToggleSpellBook()</c> (Linux nm @0x671f10, Windows rva 0x6fc790): opens or closes
+    /// the stock spellbook + memorization panels. Hooked by CX Spellbook to present the CX window instead.</summary>
+    [Fn("void(CGuiInGame this)")]
+    public const string ToggleSpellBook = "_ZN10CGuiInGame15ToggleSpellBookEv";
+    /// <summary><c>CNWCMessage::SendPlayerToServerSpellMemorize</c> (Linux nm @0x803b80, Windows rva 0x9c2630):
+    /// major 0x06 minor 0x10.</summary>
+    [Fn("int(IntPtr msg, byte multiClass, uint spellId, byte slotIndex, byte domainLevel, byte metaType)")]
+    public const string SendSpellMemorize = "_ZN11CNWCMessage31SendPlayerToServerSpellMemorizeEhjhhh";
+    /// <summary><c>CNWCMessage::SendPlayerToServerSpellUnMemorize</c> (Linux nm @0x803d30, Windows rva 0x9c1fc0):
+    /// major 0x06 minor 0x11.</summary>
+    [Fn("int(IntPtr msg, byte multiClass, byte spellLevel, byte slotIndex)")]
+    public const string SendSpellUnmemorize = "_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh";
+    /// <summary><c>CNWCCreature::PerformCastSpell</c> (Linux nm @0x728a90, Windows rva 0x804d00): direct cast at
+    /// target/position without entering cursor target mode.</summary>
+    [Fn("void(CNWCCreature this, uint spellId, uint targetOid, VectorArg pos, byte classIdx, byte domainLevel, byte metaMagic, int spontaneous)")]
+    public const string PerformCastSpell = "_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi";
+    /// <summary><c>CNWCCreature::PerformCastSpellLikeAbility</c> (Linux nm @0x728ba0, Windows rva 0x804e20).</summary>
+    [Fn("void(CNWCCreature this, uint spellId, byte casterLevel, uint targetOid, VectorArg pos)")]
+    public const string PerformCastSla = "_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector";
+    /// <summary><c>CNWRules::GetMetaMagicLevelCost(uchar)</c>: live ruleset.2da metamagic slot cost.</summary>
+    [Fn("byte(CNWRules this, byte meta)")]
+    public const string RulesMetaMagicCost = "_ZN8CNWRules21GetMetaMagicLevelCostEh";
+    /// <summary><c>CNWSpell::GetSpellLevel(uchar classId)</c>: handles custom classes.2da spell table columns.</summary>
+    [Fn("byte(CNWSpell this, byte classId)")]
+    public const string SpellGetLevel = "_ZN8CNWSpell13GetSpellLevelEh";
+    /// <summary><c>CNWCCreatureStats::GetSpellMinAbilityMet(uchar multiClass, uchar level)</c>.</summary>
+    [Fn("int(CNWCCreatureStats this, byte multiClass, byte level)")]
+    public const string StatsSpellMinAbilityMet = "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh";
+    /// <summary><c>CGuiSpellActionTarget::CGuiSpellActionTarget()</c> (Linux nm @0x6e7e00, Windows rva 0x704290).</summary>
+    [Fn("IntPtr(IntPtr self)")]
+    public const string SpellActionTargetCtor = "_ZN21CGuiSpellActionTargetC2Ev";
+    /// <summary><c>CGuiSpellActionTarget::ActivateActionTarget(long packed, CResRef icon, int isSla)</c>
+    /// (Linux nm @0x6e8400, Windows rva 0x704500): enters native spell/AoE targeting cursor.</summary>
+    public const string SpellActionTargetActivate = "_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi";
+    /// <summary><c>CSpellInfoPanel::CSpellInfoPanel(uint spellId)</c> (Linux nm @0x988b10, Windows rva 0x9c3680):
+    /// constructs the native spell examine modal panel.</summary>
+    [Fn("IntPtr(IntPtr self, uint spellId)")]
+    public const string SpellInfoPanelCtor = "_ZN15CSpellInfoPanelC2Ej";
+    /// <summary><c>CGuiModalPanel::Activate()</c> (Linux nm @0x587bb0, Windows rva 0x1fbe40):
+    /// activates a modal panel such as <c>CSpellInfoPanel</c>.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string ModalPanelActivate = "_ZN14CGuiModalPanel8ActivateEv";
+
     // --- item-root composite icons. The icon subclasses are told apart by vptr; the PLT layer's texture is
     //     found by the same (name, scheme) hash the engine's own ReplaceTexturePLT keys it under.
     /// <summary><c>AurTextureFind(const char* name, const char* pltName, int* scheme, int count, bool byName)</c>
@@ -3420,6 +3465,18 @@ internal static unsafe class SymbolMap
         [SpellMenuTargetIsValid]   = At(),
         [CreatureMenuCtor]         = At(),
         [SpellMenuCtor]            = At(),
+        [ToggleSpellBook]          = At(),
+        [SendSpellMemorize]        = At(),
+        [SendSpellUnmemorize]      = At(),
+        [PerformCastSpell]         = At(),
+        [PerformCastSla]           = At(),
+        [RulesMetaMagicCost]       = Nm("?GetMetaMagicLevelCost@CNWRules@@QEAAEE@Z"),
+        [SpellGetLevel]            = Nm("?GetSpellLevel@CNWSpell@@QEAAEE@Z"),
+        [StatsSpellMinAbilityMet]  = At(),
+        [SpellActionTargetCtor]    = At(),
+        [SpellActionTargetActivate] = At(),
+        [SpellInfoPanelCtor]       = At(),
+        [ModalPanelActivate]       = At(),
         // --- AurTextureFind is a name export; the icon vftables are MSVC labels (FindSym.java, build 0x68e408bc).
         [AurTextureFind]           = Nm("?AurTextureFind@@YAPEAVCAurTexture@@PEBD0PEAHH_N@Z"),
         [VtCLayeredIcon]           = At(),

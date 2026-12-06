@@ -66,6 +66,9 @@ public abstract class Knob
     internal string? KeyPeers;
     /// <summary>A press-to-bind row that takes keys only: a thumb button leaves it waiting, for a reader that reads no mouse button.</summary>
     internal bool KeysOnly;
+    /// <summary>A press-to-bind row that accepts modifier chords (Ctrl/Shift/Alt + key or Mouse1-5): holding a modifier
+    /// waits for a second key or mouse click; releasing a bare modifier binds the modifier itself.</summary>
+    internal bool AllowChords;
     /// <summary>A row that exists but cannot be edited yet: the panel
     /// greys it and ignores its presses; chat and the file still read it.</summary>
     public bool Disabled;

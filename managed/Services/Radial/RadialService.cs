@@ -287,6 +287,34 @@ public sealed unsafe partial class RadialService : IExtenderService
     /// <summary>The open menu's text outline: its style's outline at the px its face was asked at.</summary>
     private static float MenuHalo() => TextStyle.HaloOf(RadialKnobs.Font.Outline.V, MenuPx(_menu.Scale));
 
+    /// <summary>Configure any CX <see cref="CascadeMenu"/> (context menus, spell radial menus) with the player's
+    /// live <c>radial.*</c> settings (<c>size</c>, <c>mode</c>, <c>dwell</c>, <c>font</c>, <c>typeface</c>,
+    /// <c>outline</c>) so every context menu in CX follows the exact same settings automatically.</summary>
+    internal static GlyphAtlas? ConfigureCascade(CascadeMenu menu, int vpW, int vpH, out float halo)
+    {
+        float want = RadialKnobs.MenuSize.V;
+        GlyphAtlas? baseFace = RadialKnobs.Font.Face(TextRig.Atlas, cold: true);
+        float size = baseFace != null && vpW > 0 && vpH > 0 ? MathF.Min(want, FitSize(baseFace.LineHeight, vpW, vpH)) : want;
+        size = MathF.Max(0.25f, size);
+        menu.Scale = size;
+        menu.DwellMs = RadialKnobs.Dwell.V;
+        menu.Drill = RadialKnobs.Mode.V == RadialKnobs.ModeDrill;
+        float px = MenuPx(size);
+        halo = TextStyle.HaloOf(RadialKnobs.Font.Outline.V, px);
+        return MenuFace(px) ?? baseFace ?? TextRig.Atlas;
+    }
+
+    /// <summary>Build the live <see cref="CascadeStyle"/> from <c>radial.opacity</c>, <c>radial.anim</c>, and
+    /// <c>radial.animms</c> over the current <see cref="Theme"/>.</summary>
+    internal static CascadeStyle BuildCascadeStyle()
+    {
+        CascadeStyle st = CascadeStyle.Current;
+        st.Alpha = RadialKnobs.Opacity.V;
+        st.AnimMs = RadialKnobs.Anim.V ? RadialKnobs.AnimMs.V : 0;
+        st.NowMs = Environment.TickCount64;
+        return st;
+    }
+
     /// <summary>The menu text px at <paramref name="size"/>: its own Text size times the size, inside the sizes a face bakes at.</summary>
     private static float MenuPx(float size) => Math.Clamp(RadialKnobs.Font.Px * size, TextRig.MinFontPx, TextRig.AtlasMaxPx);
 

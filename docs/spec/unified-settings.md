@@ -658,6 +658,33 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | inventory.typeface / outline | — | D | default · off | C | L | Text | the inventory's element text rows; its text size follows its own *Size* row |
 | inventory.x / y / placed | — | S, T | window state | H | | — | |
 
+#### Spellbook (`spellbook`)
+
+| Key | Label | Kind | Values / default | Tier | Live | Section | Help |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| spellbook.enabled | Enable the Spellbook & casting tools | T | **off** | U | L | — | Replaces the stock spellbook with a sharp, globally searchable spellbook with memorization loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial. |
+| spellbook.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale for the spellbook, quickcast, and spell radial. |
+| spellbook.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
+| spellbook.sounds | UI sound effects | T | on | U | L | — | Play crisp GUI audio cues on open, hover sweep, page switch, assignment, and cast. |
+| spellbook.anim | Smooth animations | T | on | U | L | — | Fast tactile command-center animations for radial bloom, hover spring, and cast pulse. |
+| spellbook.quickcast | Enable Quickcast widget | T | on | U | L | Quickcast widget | Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses, search, exclusions, and contextual target filtering. |
+| spellbook.qckey | Toggle Quickcast | K | unbound | U | L | Quickcast widget | Hotkey to show or hide the Quickcast widget. |
+| spellbook.qccontext | Contextual target filter | D | Off / Dim incompatible / Hide incompatible · Dim incompatible | U | L | Quickcast widget | Highlight spells suited to your current hovered or locked target and dim or hide incompatible ones. |
+| spellbook.qcreadyonly | Ready spells only | T | on | U | L | Quickcast widget | Hide spells with 0 casts remaining in the Quickcast widget. |
+| spellbook.qccompact | Compact icon grid | T | on | U | L | Quickcast widget | Show spells as a dense icon grid instead of labelled rows. |
+| spellbook.qclock | Lock Quickcast window | T | off | U | L | Quickcast widget | Prevents accidentally dragging or closing the Quickcast widget. |
+| spellbook.qcopacity | Background opacity | S | 0–1 step 0.05 · 0.9 | U | L | Quickcast widget | Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque). |
+| spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting. |
+| spellbook.radkey | Open Spell Radial | K | unbound | U | L | Spell radial | Key or modifier+mouse chord to open the Spell Radial at the cursor (e.g. Shift+Mouse3, Mouse4, R). |
+| spellbook.radcontext | Radial target awareness | D | Off / Dim incompatible / Highlight recommended · Dim incompatible | U | L | Spell radial | Dim incompatible wedges or highlight recommended ones based on your hovered/locked target. |
+| spellbook.radradius | Radial radius | S | 90–220 px step 5 · 135 | U | L | Spell radial | Outer radius of the Spell Radial ring in design pixels. |
+| spellbook.typeface / outline | — | D | default · off | C | L | Text | the spellbook's element text rows; its text size follows its own *Size* row |
+| spellbook.x / y / placed / qcx / qcy / qcw / qch / qcplaced / qcopen | — | S, T | window state | H | | — | |
+| `spellbook.ml<key>.*` | — | memorization loadouts (`KnobBag "ml"`) | | H | | — | per-(server, character) saved spellbook spreads |
+| `spellbook.rp<key>.*` | — | radial profiles (`KnobBag "rp"`) | | H | | — | per-(server, character) configured multi-page spell radial wedges |
+| `spellbook.rn<key>.*` | — | radial page names (`KnobBag "rn"`) | | H | | — | per-(server, character) custom page names for each radial profile |
+| `spellbook.ex<key>.*` | — | quickcast exclusions (`KnobBag "ex"`) | | H | | — | per-(server, character) excluded spell IDs for Quickcast |
+
 **Units:** "pt" = 1 design px before GUI scale, no DPI maths; the ladder is 6–32 pt everywhere
 (`TextRig.MinFontPx` 6 … `MaxFontPx` 32; the atlas ceiling is 96 px effective). Box sizes and
 distances stay design px.

@@ -246,7 +246,7 @@ public sealed partial class KnobPanel
     public bool Key(uint sdlKey, int sdlMods = 0)
     {
         if (!Open) return false;
-        if (_keyKnob != null) { WaitingKey(sdlKey); return Open; }
+        if (_keyKnob != null) { WaitingKey(sdlKey, sdlMods); return Open; }
         if (sdlKey == KeyEscape)
         {
             if (_editRow != null || Drop.Open) CancelEdit(); else Close();

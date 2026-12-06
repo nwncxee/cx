@@ -161,7 +161,10 @@ public sealed unsafe class UiInputService : IExtenderService
         PointerOutcome press = RoutePress(btn, mx, my, new PressUnder(gui != IntPtr.Zero, ours));
         if (press == PointerOutcome.Taken) return 1;
         if (press == PointerOutcome.Unclaimed && envClear != 0 && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
+        {
+            if (CX.Services.Spellbook.SpellbookService.TryChordMouseDown(btn, mx, my, mods)) return 1;
             UiHost.FireMouseChords(btn, mods);
+        }
         return 0;
     }
 

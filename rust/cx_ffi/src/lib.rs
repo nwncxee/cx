@@ -34,6 +34,7 @@ pub mod services;
 pub mod services_p11;
 pub mod simplify;
 pub mod sound_p13;
+pub mod spellbook;
 pub mod sshsig;
 pub mod tex_budget;
 pub mod tex_pipeline;
