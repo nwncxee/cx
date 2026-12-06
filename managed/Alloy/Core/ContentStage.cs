@@ -119,14 +119,14 @@ internal static partial class ContentStage
         string standard = fragment ? (sky ? AlloyRenderer.VanillaWholeFs : AlloyRenderer.ContentStandardFs) : AlloyRenderer.ContentStandardVs;
         string? text = Resolve(stage, chain, standard, new List<string> { resref.ToLowerInvariant() }, 0, ref count, out string? missing);
         if (text == null) { r.Refused = missing; return r; }
-        text = VanillaShader.GlDepth(Directive.Replace(text, ""));
+        text = StageBranch(VanillaShader.GlDepth(Directive.Replace(text, "")), fragment);
         string[] cx = DefinedCx(env + "\n" + (vanillaDefs.Length > 0 ? vanillaDefs : ahead));
         if (fragment) text = AlloyBranch(text, cx);
         if (!MainFn.IsMatch(text)) { r.Refused = $"{resref}.shd has no void main() to run"; return r; }
         // the stage's OWN text, the stand-in left out and its CX_ALLOY branch taken: what its facts are read off
         count = 0;
-        string flat = Comments.Replace(Resolve(stage, chain, "", new List<string> { resref.ToLowerInvariant() },
-                                               0, ref count, out _) ?? text, " ");
+        string flat = StageBranch(Comments.Replace(Resolve(stage, chain, "", new List<string> { resref.ToLowerInvariant() },
+                                                           0, ref count, out _) ?? text, " "), fragment);
         if (fragment) flat = AlloyBranch(flat, cx);
         r.ReadsPlt = Regex.IsMatch(flat, @"\bPLTscheme\b");
         r.ReadsLights = fragment && LightArrays.IsMatch(flat);
@@ -145,6 +145,7 @@ internal static partial class ContentStage
         bool mainOut = fragment && sky && VanillaShader.HasMainOut(ahead);
         text = MainFn.Replace(text, $"void {(fragment ? (sky ? SkyMainFn : PreFn) : VertexFn)}()");
         if (fragment) text = ToWorkingColour(text, mainOut ? VanillaShader.MainOut : null);
+        if (fragment && !sky) text = TexUnit0Read.Replace(text, "CxTexUnit0(");
         text = VanillaShader.PltSchemeDecl.Replace(text, "");
         text = Indexed(text, PltSchemeOpen, fragment ? "CxPltScheme(vDraw, " : "CxPltScheme(cxConDraw, ");
         text = BonesDecl.Replace(text, "");
@@ -163,19 +164,24 @@ internal static partial class ContentStage
         var guards = Guard.Matches(text).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
         var own = VanillaShader.OwnDefine.Matches(text).Select(m => m.Groups[1].Value)
                                .Where(n => !guards.Contains(n)).Distinct().ToList();
+        var ownSet = own.ToHashSet(StringComparer.Ordinal);
+        if (ownSet.Count > 0)
+            text = VanillaShader.OwnDefine.Replace(text, m => ownSet.Contains(m.Groups[1].Value) ? $"#undef {m.Groups[1].Value}\n{m.Value}" : m.Value);
         var fns = FnDef.Matches(Comments.Replace(text, " ")).Select(m => m.Groups[1].Value).Distinct().ToList();
         var envDefs = VanillaShader.OwnDefine.Matches(env).Select(m => m.Groups[1].Value).Distinct().ToList();
         var sb = new StringBuilder(text.Length + env.Length + 2048);
         sb.Append(fragment ? "// ---- content stage " : "// ---- content vertex stage ").Append(resref).Append('\n');
         sb.Append("#define BUILD_VERSION ").Append(buildVersion).Append('\n');
         sb.Append("#define BUILD_REVISION ").Append(buildRevision).Append('\n');
+        if (fragment && !sky)
+            sb.Append("#define CX_CONTENT_SLOT_MASK (~31 | ").Append(MapSlotBits(flat)).Append(")\n");
         foreach (string f in fns) sb.Append("#define CX_CON_HAS_").Append(f).Append('\n');
         sb.Append(env);
         if (!env.EndsWith('\n')) sb.Append('\n');
         if (skyLanes != null && skyLanes.Count > 0)
             foreach (int l in skyLanes.OrderBy(x => x))
                 sb.Append("uniform vec4 cxSkyP").Append(l).Append(";\nuniform int cxSkyOn").Append(l).Append(";\n");
-        foreach (string n in own.Concat(undef)) sb.Append("#undef ").Append(n).Append('\n');
+        foreach (string n in undef) sb.Append("#undef ").Append(n).Append('\n');
         sb.Append(text).Append('\n');
         if (fragment) { if (!sky) FragmentWrapper(sb, r); } else VertexWrapper(sb);
         foreach (string n in own) sb.Append("#undef ").Append(n).Append('\n');

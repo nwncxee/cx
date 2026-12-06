@@ -123,6 +123,11 @@ void main()
     // CX-273: a decal fragment the layer already folded into the surface under it draws nothing here
     if (uDecal == 2 && CxDecalOn(imageLoad(uDecalSurf, ivec2(gl_FragCoord.xy)).r, vDepth)) discard;
     int slots = int(d.pbr.w);
+#ifdef CX_CONTENT_SLOT_MASK
+    // A content fragment stage only uses texture1..5 as stock PBR maps when it #defines the matching *_MAP 1;
+    // otherwise those units carry custom data (PLT masks, palettes) and must not drive Alloy's map taps.
+    slots &= CX_CONTENT_SLOT_MASK;
+#endif
     cxFragNormal = (slots & CX_SLOT_NORMAL) != 0;
     cxTransl = 1.0 - clamp(d.rot.w, 0.0, 1.0);
     // 22 = normal-map coverage: magenta where the material's map REACHED the shader, grey where it

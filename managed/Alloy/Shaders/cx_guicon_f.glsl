@@ -110,10 +110,14 @@ void main()
     uDraw[0].feat = vec4(float(CX_FEAT_CONTENT0), -1.0, float(uGuiRow), 0.0);
     CxHostTexel = vec4(ApplyColorSpace(t.rgb), t.a);
     CxHostUV = vUv;
-    float specTexel = (uGuiSlots & CX_SLOT_SPEC) != 0 ? texture(uSpecTex, vUv).r : 0.0;
-    float roughTexel = (uGuiSlots & CX_SLOT_ROUGH) != 0 ? texture(uRoughTex, vUv).r : 0.0;
-    vec3 pbr = CxSynthPbr(uDraw[0].pbr.xyz, uGuiSlots, envLevel, specTexel, roughTexel);
-    vec3 specColour = CxSpecColor(uDraw[0].spc, CxHostTexel.rgb, pbr.z, uGuiSlots);
+    int slots = uGuiSlots;
+#ifdef CX_CONTENT_SLOT_MASK
+    slots &= CX_CONTENT_SLOT_MASK;
+#endif
+    float specTexel = (slots & CX_SLOT_SPEC) != 0 ? texture(uSpecTex, vUv).r : 0.0;
+    float roughTexel = (slots & CX_SLOT_ROUGH) != 0 ? texture(uRoughTex, vUv).r : 0.0;
+    vec3 pbr = CxSynthPbr(uDraw[0].pbr.xyz, slots, envLevel, specTexel, roughTexel);
+    vec3 specColour = CxSpecColor(uDraw[0].spc, CxHostTexel.rgb, pbr.z, slots);
     CxHostMat = vec4(specTexel, roughTexel, envLevel, 0.0);
     FragmentColor = vec4(1.0);
     vFragmentNormal = vNrm;
@@ -121,7 +125,7 @@ void main()
     vViewToSurface_n = normalize(vPos);
     fSpecularity = pbr.x; fRoughness = pbr.y; fMetallicness = pbr.z;
     SpecularColor = specColour;
-    cxFresnel = CxBareMaterial(uDraw[0].pbr.xyz, uGuiSlots) ? 0.0 : 1.0;
+    cxFresnel = CxBareMaterial(uDraw[0].pbr.xyz, slots) ? 0.0 : 1.0;
     CxHostSurface(CX_FEAT_CONTENT0);
     envLevel = fEnvMapLevel;
     // the GUI's own shading stays the part's until its stage rebuilds or edits the material it was handed

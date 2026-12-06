@@ -41,6 +41,59 @@ internal static partial class ContentStage
         return sb.ToString();
     }
 
+    /// <summary><paramref name="text"/> with every conditional on <c>SHADER_TYPE</c> alone settled for this stage
+    /// (1 vertex, 2 fragment): the active branch kept, the inactive branch and directives blanked, line count kept.
+    /// Needed for dual-stage includes (<c>#if SHADER_TYPE == 1 ... void main() ... #else ... void main() ... #endif</c>)
+    /// so <c>SplitMain</c> and declaration scans only see the active half.</summary>
+    internal static string StageBranch(string text, bool fragment)
+    {
+        if (!text.Contains("SHADER_TYPE", StringComparison.Ordinal)) return text;
+        string[] lines = text.Split('\n');
+        var stack = new List<Cond>();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            bool active = stack.Count == 0 || stack[^1].On;
+            Match d = CondLine.Match(lines[i]);
+            if (!d.Success) { if (!active) lines[i] = ""; continue; }
+            string word = d.Groups[1].Value, rest = d.Groups[2].Value;
+            if (word is "if" or "ifdef" or "ifndef")
+            {
+                bool? on = word == "if" ? EvalStageType(rest, fragment) : null;
+                stack.Add(on is { } st ? new Cond(true, active, active && st, st) : new Cond(false, active, active, false));
+                if (on != null || !active) lines[i] = "";
+                continue;
+            }
+            if (stack.Count == 0) return text;
+            Cond c = stack[^1];
+            if (word == "endif") stack.RemoveAt(stack.Count - 1);
+            else if (c.Ours && word == "else") stack[^1] = c with { On = c.Parent && !c.Taken, Taken = true };
+            else if (c.Ours && c.Taken) stack[^1] = c with { On = false };
+            else if (c.Ours)
+            {
+                bool? on = EvalStageType(rest, fragment);
+                if (on is { } st) stack[^1] = c with { On = c.Parent && st, Taken = st };
+                else
+                {
+                    stack[^1] = new Cond(false, c.Parent, c.Parent, false);
+                    if (c.Parent) { lines[i] = ElifWord.Replace(lines[i], "#${s}if", 1); continue; }
+                }
+            }
+            if (c.Ours || !c.Parent) lines[i] = "";
+        }
+        return stack.Count == 0 ? string.Join('\n', lines) : text;
+    }
+
+    private static bool? EvalStageType(string rest, bool fragment)
+    {
+        Match m = StageTypeCond.Match(rest);
+        if (!m.Success) return null;
+        int want = m.Groups[2].Value[0] - '0';
+        int cur = fragment ? 2 : 1;
+        return m.Groups[1].Value == "==" ? cur == want : cur != want;
+    }
+
+    private static readonly Regex StageTypeCond = new(@"^\s*\(?\s*SHADER_TYPE\s*(==|!=)\s*([12])\s*\)?\s*(?://.*|/\*.*)?$", RegexOptions.Compiled);
+
     /// <summary><paramref name="text"/> with every conditional on one of <paramref name="defined"/> (all of
     /// <see cref="CxNames"/> when null) alone settled as defined: the CX branch kept, the other branch and the directives
     /// blanked, line count kept. Any other conditional stays, and so does the text whole when they do not balance.</summary>
@@ -349,6 +402,26 @@ internal static partial class ContentStage
         return ms.Count == 0 ? -1 : int.Parse(ms[^1].Groups[1].Value);
     }
 
+    /// <summary>The 5-bit mask of stock PBR map slots (<c>CX_SLOT_NORMAL</c>..<c>CX_SLOT_ILLUM</c>) that the stage
+    /// explicitly enables via <c>#define *_MAP 1</c>. In vanilla <c>inc_common.shd</c>, all five default to 0, so a
+    /// custom stage that leaves a map off may bind custom data (PLT masks, palettes) on that unit.</summary>
+    private static int MapSlotBits(string flat)
+    {
+        int bits = 0;
+        if (DefineOn(NormalMapDefine, flat)) bits |= 1;
+        if (DefineOn(SpecMapDefine, flat)) bits |= 2;
+        if (DefineOn(RoughMapDefine, flat)) bits |= 4;
+        if (DefineOn(HeightMapDefine, flat)) bits |= 8;
+        if (DefineOn(SelfIllumMapDefine, flat)) bits |= 16;
+        return bits;
+    }
+
+    private static bool DefineOn(Regex rx, string flat)
+    {
+        MatchCollection ms = rx.Matches(flat);
+        return ms.Count > 0 && ms[^1].Groups[1].Value == "1";
+    }
+
     /// <summary>Does the stage write the alpha of its colour after the stock opener? A full <c>vec4(...)</c> assignment
     /// other than <c>vec4(1.0)</c> or one that hands the alpha back unchanged, or any write to a swizzle carrying
     /// <c>a</c>/<c>w</c>.</summary>
@@ -465,6 +538,12 @@ internal static partial class ContentStage
     private static readonly Regex OwnCoverage = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+(?:ENVIRONMENT_MAP|NO_TEXTURE)[ \t]+1\b", RegexOptions.Compiled);
     /// <summary>A stage that declares its diffuse alpha an env level, whatever its material says.</summary>
     private static readonly Regex EnvStage = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+ENVIRONMENT_MAP[ \t]+1\b", RegexOptions.Compiled);
+    private static readonly Regex NormalMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+NORMAL_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
+    private static readonly Regex SpecMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+SPECULAR_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
+    private static readonly Regex RoughMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+ROUGHNESS_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
+    private static readonly Regex HeightMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+HEIGHT_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
+    private static readonly Regex SelfIllumMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+SELF_ILLUMINATION_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
+    private static readonly Regex TexUnit0Read = new(@"\b(?:texture2D|texture)\s*\(\s*texUnit0\s*,\s*", RegexOptions.Compiled);
     private static readonly Regex KeyholeDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+KEYHOLING[ \t]+(\d+)", RegexOptions.Compiled);
     private static readonly Regex AlphaWrite = new(@"\b(?:FragmentColor|gl_FragColor)\s*=\s*vec4\s*\(", RegexOptions.Compiled);
     private static readonly Regex OpenerRhs = new(@"\G\s*1(?:\.0*)?\s*\)", RegexOptions.Compiled);
