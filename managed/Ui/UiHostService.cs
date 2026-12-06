@@ -493,7 +493,7 @@ public sealed unsafe class UiHostService : IExtenderService
     private static (IntPtr win, bool opt, bool hud, bool menu, bool options) _gateSig;
 
     /// <summary>Recompute the gate and publish it onto <see cref="GameGate.InGame"/> / <see cref="GameGate.InModule"/> /
-    /// <see cref="GameGate.AtMainMenu"/> / <see cref="GameGate.OptionsOpen"/>.
+    /// <see cref="GameGate.InWorld"/> / <see cref="GameGate.AtMainMenu"/> / <see cref="GameGate.OptionsOpen"/>.
     /// Hot, zero-alloc: guarded pointer reads at each hop; log only on transition. The module-unload edge and
     /// scale reaction are the content's to observe (chat resets its session on the InModule true->false edge).</summary>
     private static void RefreshGate()
@@ -503,12 +503,14 @@ public sealed unsafe class UiHostService : IExtenderService
         IntPtr win = gui.IsNull ? IntPtr.Zero : gui.ChatWindow;
         bool opt = !intern.IsNull && intern.OptionsPanelOpen != 0;   // ESC/game menu up
         bool hud = !gui.IsNull && gui.ToggledOff != 0;               // H: HUD toggled off
-        bool show = win != IntPtr.Zero && !opt && !hud;
+        bool inWorld = win != IntPtr.Zero && !opt;
+        bool show = inWorld && !hud;
         bool menu = win == IntPtr.Zero && !intern.IsNull && intern.MainMenuPanel != IntPtr.Zero;
         bool options = win != IntPtr.Zero && ShownOptionsPanel(gui) != IntPtr.Zero;
 
         GameGate.InGameGui = gui.Ptr;
         GameGate.InModule = win != IntPtr.Zero;
+        GameGate.InWorld = inWorld;
         GameGate.InGame = show;
         GameGate.AtMainMenu = menu;
         GameGate.OptionsOpen = options;

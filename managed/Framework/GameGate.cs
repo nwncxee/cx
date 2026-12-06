@@ -46,6 +46,15 @@ public static class GameGate
         set => RustHost.SetGameGateFlag(3, value);
     }
 
+    /// <summary>A module is loaded and the ESC/options menu (including any Game/Video/Controls sub-panel) is closed.
+    /// Unlike <see cref="InGame"/>, stays true while the HUD is toggled off with <c>H</c> (<c>CGuiInGame::toggledOff</c>).
+    /// Used by world-space camera and hover-plate features that remain active when the HUD is hidden.</summary>
+    public static bool InWorld
+    {
+        get => RustHost.GameGateFlag(4);
+        set => RustHost.SetGameGateFlag(4, value);
+    }
+
     /// <summary>The live <c>CGuiInGame*</c> the frame host already walked to for the gate above, or Zero outside a
     /// module: stashed rather than re-walked, since the walk is four dereferences off <c>g_pAppManager</c>. Valid
     /// only for the frame that wrote it. Backed by an atomic pointer slot in Rust.</summary>
