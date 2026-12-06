@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
 
@@ -79,6 +80,7 @@ public sealed unsafe class NameplateService : IExtenderService
             PlateOptionsApprovedExamples.SelfCheck(log);
             NameplateNative.SelfCheck(log);
             PlateTable.SelfCheck(log);
+            DrawGateSelfCheck(log);
         });
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hooks arm
 
@@ -324,6 +326,40 @@ public sealed unsafe class NameplateService : IExtenderService
     /// <summary>The <c>probe</c> button's press.</summary>
     internal static void ArmProbe() => _probe = true;
 
+    /// <summary>Whether world-anchored plates and bubbles may draw this frame. Vanilla <c>CGuiInGame::ToggleOff</c>
+    /// (<c>H</c>) hides HUD panels without suppressing per-object hover tooltips, so plates stay visible while in-world
+    /// with the HUD hidden, while still yielding to menus, free camera, and cutscenes.</summary>
+    internal static bool ShouldDraw(bool inGame, bool inWorld, bool optionsOpen, bool freeCam, bool cutscene)
+        => (inGame || inWorld) && !optionsOpen && !freeCam && !cutscene;
+
+    internal static void DrawGateSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "NameplateService.DrawGateSelfCheck");
+        check.Expect(ShouldDraw(inGame: true, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false),
+            "draws normally in-game with HUD visible");
+        check.Expect(ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: false),
+            "still draws object hover plates when HUD is hidden via H (inGame=false, inWorld=true)");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: false, optionsOpen: false, freeCam: false, cutscene: false),
+            "hidden on main menu / loading screen / options sub-panels");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: true, freeCam: false, cutscene: false),
+            "hidden while ESC/options panel is open");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: true, cutscene: false),
+            "hidden while free camera is active");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: false, freeCam: false, cutscene: true),
+            "hidden during cutscenes");
+
+        bool prevWorld = GameGate.InWorld;
+        try
+        {
+            GameGate.InWorld = true;
+            check.Expect(GameGate.InWorld, "GameGate.InWorld round-trips true through Rust host");
+            GameGate.InWorld = false;
+            check.Expect(!GameGate.InWorld, "GameGate.InWorld round-trips false through Rust host");
+        }
+        finally { GameGate.InWorld = prevWorld; }
+        log.Info(check.Ok ? "NameplateService.DrawGateSelfCheck: passed" : "NameplateService.DrawGateSelfCheck: FAILED");
+    }
+
     private static void Draw()
     {
         bool inModule = GameGate.InModule;
@@ -341,7 +377,9 @@ public sealed unsafe class NameplateService : IExtenderService
         _table.Drain(queue, animMs);   // BEFORE every early return below: the hook ring is fixed-size
 
         _hitCount[_hitCur ^ 1] = 0;
-        if (!GameGate.InGame) { Publish(0); return; }             // acceptance §11: GUI hidden -> nothing
+        if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen,
+                        FreeCameraService.Active, RustHost.UiCutsceneMode()))
+        { Publish(0); return; }
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || !want) { Publish(0); return; }
 

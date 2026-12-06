@@ -7,6 +7,7 @@ static IN_GAME: AtomicBool = AtomicBool::new(false);
 static IN_MODULE: AtomicBool = AtomicBool::new(false);
 static AT_MAIN_MENU: AtomicBool = AtomicBool::new(false);
 static OPTIONS_OPEN: AtomicBool = AtomicBool::new(false);
+static IN_WORLD: AtomicBool = AtomicBool::new(false);
 static IN_GAME_GUI: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 #[inline]
@@ -50,6 +51,16 @@ pub fn set_options_open(v: bool) {
 }
 
 #[inline]
+pub fn in_world() -> bool {
+    IN_WORLD.load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn set_in_world(v: bool) {
+    IN_WORLD.store(v, Ordering::Release);
+}
+
+#[inline]
 pub fn in_game_gui() -> *mut c_void {
     IN_GAME_GUI.load(Ordering::Acquire)
 }
@@ -71,15 +82,18 @@ mod tests {
         set_in_module(true);
         set_at_main_menu(false);
         set_options_open(true);
+        set_in_world(true);
         set_in_game_gui(gui_ptr);
         assert!(in_game());
         assert!(in_module());
         assert!(!at_main_menu());
         assert!(options_open());
+        assert!(in_world());
         assert_eq!(in_game_gui(), gui_ptr);
         set_in_game(false);
         set_in_module(false);
         set_options_open(false);
+        set_in_world(false);
         set_in_game_gui(core::ptr::null_mut());
     }
 }

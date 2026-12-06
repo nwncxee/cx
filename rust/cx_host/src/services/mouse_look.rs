@@ -285,12 +285,37 @@ pub fn centre() -> (i32, i32) {
 }
 
 #[inline]
+const fn action_gate_open_for(
+    action_allowed: bool,
+    in_game: bool,
+    in_world: bool,
+    options_open: bool,
+    gate_up: bool,
+    free_cam_active: bool,
+    cutscene: bool,
+    keyboard_free: bool,
+) -> bool {
+    action_allowed
+        && (in_game || in_world)
+        && !options_open
+        && !gate_up
+        && !free_cam_active
+        && !cutscene
+        && keyboard_free
+}
+
+#[inline]
 fn action_gate_open() -> bool {
-    mode_action_allowed(mode())
-        && game_gate::in_game()
-        && !gate_up()
-        && !free_cam::active()
-        && keyboard_free()
+    action_gate_open_for(
+        mode_action_allowed(mode()),
+        game_gate::in_game(),
+        game_gate::in_world(),
+        game_gate::options_open(),
+        gate_up(),
+        free_cam::active(),
+        crate::sdl::cutscene_mode(),
+        keyboard_free(),
+    )
 }
 
 pub fn cursor_freed(m: i32) -> bool {
@@ -1378,4 +1403,35 @@ pub fn reset_for_test() {
     ACTION_UPDATE_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     SEND_MSG_NEXT.store(core::ptr::null_mut(), Ordering::Release);
     COVER_CB.store(core::ptr::null_mut(), Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_gate_stays_open_with_hud_hidden_and_yields_to_menus_or_cutscenes() {
+        // Normal gameplay (HUD visible).
+        assert!(action_gate_open_for(true, true, true, false, false, false, false, true));
+        // HUD toggled off via H: in_game is false, in_world stays true -> action camera stays active.
+        assert!(action_gate_open_for(true, false, true, false, false, false, false, true));
+        // Off-device tests setting only in_game=true continue to pass.
+        assert!(action_gate_open_for(true, true, false, false, false, false, false, true));
+
+        // Main menu / loading screen (neither in_game nor in_world).
+        assert!(!action_gate_open_for(true, false, false, false, false, false, false, true));
+        // ESC / Options menu (top-level or sub-panel): in_world=false.
+        assert!(!action_gate_open_for(true, false, false, true, false, false, false, true));
+        assert!(!action_gate_open_for(true, false, true, true, false, false, false, true));
+        // Free camera active.
+        assert!(!action_gate_open_for(true, false, true, false, false, true, false, true));
+        // Cutscene active.
+        assert!(!action_gate_open_for(true, false, true, false, false, false, true, true));
+        // Camera gate up (dialog / cutscene / server lock / etc.).
+        assert!(!action_gate_open_for(true, false, true, false, true, false, false, true));
+        // Chat typing or CX modal UI owns keyboard / suppresses chords.
+        assert!(!action_gate_open_for(true, false, true, false, false, false, false, false));
+        // Action camera disabled for the current mode.
+        assert!(!action_gate_open_for(false, false, true, false, false, false, false, true));
+    }
 }
