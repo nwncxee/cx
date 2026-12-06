@@ -350,7 +350,7 @@ internal sealed class SpellRadialWindow
         return false;
     }
 
-    public void Draw(SpellbookSnapshot snap, VertexBatch bg, VertexBatch fg,
+    public void Draw(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg,
                      GlyphAtlas text, GlyphAtlas small, List<SpellIconQuad> icons)
     {
         _lastSnap = snap;
@@ -396,8 +396,11 @@ internal sealed class SpellRadialWindow
 
             if (!slot.Assigned)
             {
-                Fill(bg, x0, y0, x1, y1, hovered || editingThis ? Hi : SubBg, 0.62f);
-                Outline(bg, x0, y0, x1, y1, editingThis ? Accent : _editMode ? Warn : Border, 0.75f);
+                SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: editingThis, hot: hovered, alpha: 0.62f);
+                if (editingThis)
+                    Outline(bg, x0, y0, x1, y1, Accent, 0.75f);
+                else if (_editMode)
+                    Outline(bg, x0, y0, x1, y1, Warn, 0.75f);
                 DrawKeyCap(bg, fg, small, x0, y0, KeyCaps[i], 0.75f);
                 DrawCentered(fg, small, _editMode ? "+ Assign" : "Empty", rect, Tx3, 0.75f);
                 continue;
@@ -415,8 +418,8 @@ internal sealed class SpellRadialWindow
             bool dimmed = spent || dimCtx;
             float alpha = dimmed ? 0.42f : 1f;
 
-            ChromeCol fillCol = editingThis ? Selected : hovered ? Hi : ListBg;
-            Fill(bg, x0, y0, x1, y1, fillCol, dimmed ? 0.72f : 0.96f);
+            float wedgeAlpha = dimmed ? 0.72f : 0.96f;
+            SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: editingThis || hovered || hiCtx, hot: hovered, alpha: wedgeAlpha);
 
             if (editingThis || hiCtx)
             {
@@ -426,10 +429,6 @@ internal sealed class SpellRadialWindow
             else if (_editMode && hovered)
             {
                 Outline(bg, x0, y0, x1, y1, Warn);
-            }
-            else
-            {
-                Outline(bg, x0, y0, x1, y1, hovered ? Tx2 : Border);
             }
 
             // Keycap badge in top-left
@@ -479,14 +478,14 @@ internal sealed class SpellRadialWindow
             _tip.Leave();
 
         // Center hub
-        DrawCenterHub(snap.Target, page, bg, fg, text, small);
+        DrawCenterHub(snap.Target, page, skin, bg, fg, text, small);
 
         // Bottom page & profile strip
-        DrawBottomStrip(page, bg, fg, small);
+        DrawBottomStrip(page, skin, bg, fg, small);
 
         // Inline wedge picker popup
         if (_pickerOpen)
-            DrawPicker(snap, bg, fg, text, small, icons);
+            DrawPicker(snap, skin, bg, fg, text, small, icons);
     }
 
     public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh)
@@ -495,7 +494,7 @@ internal sealed class SpellRadialWindow
         _tip.Draw(batch, small, small.Ascent, C(PanelBg), Tx, vw, vh);
     }
 
-    private void DrawCenterHub(TargetSnapshot target, int page, VertexBatch bg, VertexBatch fg,
+    private void DrawCenterHub(TargetSnapshot target, int page, Skin? skin, VertexBatch bg, VertexBatch fg,
                                GlyphAtlas text, GlyphAtlas small)
     {
         float s = _scale;
@@ -504,7 +503,7 @@ internal sealed class SpellRadialWindow
         _hubRect = new Rect(_cx - hubW * 0.5f, _cy - hubH * 0.5f, _cx + hubW * 0.5f, _cy + hubH * 0.5f);
 
         bool hubHover = !_pickerOpen && _hoverWedge == -1;
-        Fill(bg, _hubRect.X0, _hubRect.Y0, _hubRect.X1, _hubRect.Y1, hubHover ? Hi : HeaderBg, 0.96f);
+        SpellChrome.DrawFrame(bg, skin, _hubRect.X0, _hubRect.Y0, _hubRect.X1, _hubRect.Y1, hubHover ? 1f : 0.96f);
         Outline(bg, _hubRect.X0, _hubRect.Y0, _hubRect.X1, _hubRect.Y1, _editMode ? Warn : Accent);
 
         float rowH = hubH * 0.25f;
@@ -528,12 +527,13 @@ internal sealed class SpellRadialWindow
         float editH = MathF.Max(15f * s, rowH * 0.82f);
         _editPillRect = new Rect(_cx - editW * 0.5f, _hubRect.Y1 - editH - 3f * s, _cx + editW * 0.5f, _hubRect.Y1 - 3f * s);
         bool editHover = !_pickerOpen && _editPillRect.Contains(_mouseX, _mouseY);
-        Fill(bg, _editPillRect.X0, _editPillRect.Y0, _editPillRect.X1, _editPillRect.Y1, _editMode ? Selected : editHover ? Hi : SubBg);
-        Outline(bg, _editPillRect.X0, _editPillRect.Y0, _editPillRect.X1, _editPillRect.Y1, _editMode ? Warn : Border);
+        SpellChrome.DrawButton(bg, skin, _editPillRect.X0, _editPillRect.Y0, _editPillRect.X1, _editPillRect.Y1, _editMode, editHover);
+        if (_editMode)
+            Outline(bg, _editPillRect.X0, _editPillRect.Y0, _editPillRect.X1, _editPillRect.Y1, Warn);
         DrawCentered(fg, small, _editMode ? "Editing" : "Edit", _editPillRect, _editMode ? Warn : Tx2);
     }
 
-    private void DrawBottomStrip(int page, VertexBatch bg, VertexBatch fg, GlyphAtlas small)
+    private void DrawBottomStrip(int page, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small)
     {
         float s = _scale;
         float pillH = 20f * s;
@@ -548,8 +548,7 @@ internal sealed class SpellRadialWindow
         float sy0 = MathF.Min(_cy + _outerR + 24f * s, MathF.Max(4f * s, _vh - totalH - 6f * s));
         _stripRect = new Rect(sx0, sy0, sx0 + totalW, sy0 + totalH);
 
-        Fill(bg, _stripRect.X0, _stripRect.Y0, _stripRect.X1, _stripRect.Y1, PanelBg, 0.92f);
-        Outline(bg, _stripRect.X0, _stripRect.Y0, _stripRect.X1, _stripRect.Y1, Border);
+        SpellChrome.DrawFrame(bg, skin, _stripRect.X0, _stripRect.Y0, _stripRect.X1, _stripRect.Y1, 0.92f);
 
         // Row 1: 8 page pills
         float py0 = sy0 + stripPad;
@@ -561,8 +560,7 @@ internal sealed class SpellRadialWindow
 
             bool active = i == page;
             bool hover = !_pickerOpen && pr.Contains(_mouseX, _mouseY);
-            Fill(bg, pr.X0, pr.Y0, pr.X1, pr.Y1, active ? Selected : hover ? Hi : SubBg);
-            Outline(bg, pr.X0, pr.Y0, pr.X1, pr.Y1, active ? Accent : Border);
+            SpellChrome.DrawTab(bg, skin, pr.X0, pr.Y0, pr.X1, pr.Y1, active, hover);
 
             string pLabel = $"{i + 1}:{_pageNames[i]}";
             UiText.Draw(fg, small, pLabel, pr.X0 + 3f * s, BaselineIn(pr, small), active ? Tx : Tx2, pr.X1 - 3f * s);
@@ -574,8 +572,7 @@ internal sealed class SpellRadialWindow
         float profW = MathF.Min(totalW * 0.45f, MathF.Max(92f * s, UiText.Measure(small, profLabel) + 12f * s));
         _profilePillRect = new Rect(sx0 + stripPad, row2Y0, sx0 + stripPad + profW, row2Y0 + pillH);
         bool profHover = !_pickerOpen && _profilePillRect.Contains(_mouseX, _mouseY);
-        Fill(bg, _profilePillRect.X0, _profilePillRect.Y0, _profilePillRect.X1, _profilePillRect.Y1, profHover ? Hi : SubBg);
-        Outline(bg, _profilePillRect.X0, _profilePillRect.Y0, _profilePillRect.X1, _profilePillRect.Y1, profHover ? Accent : Border);
+        SpellChrome.DrawButton(bg, skin, _profilePillRect.X0, _profilePillRect.Y0, _profilePillRect.X1, _profilePillRect.Y1, false, profHover);
         DrawCentered(fg, small, profLabel, _profilePillRect, Tx);
 
         float hintX = _profilePillRect.X1 + 8f * s;
@@ -587,7 +584,7 @@ internal sealed class SpellRadialWindow
         }
     }
 
-    private void DrawPicker(SpellbookSnapshot snap, VertexBatch bg, VertexBatch fg,
+    private void DrawPicker(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg,
                             GlyphAtlas text, GlyphAtlas small, List<SpellIconQuad> icons)
     {
         float s = _scale;
@@ -601,22 +598,19 @@ internal sealed class SpellRadialWindow
         float py0 = Math.Clamp(_cy - ph * 0.5f, 6f * s, MathF.Max(6f * s, _vh - ph - 6f * s));
 
         _pickerRect = new Rect(px0, py0, px0 + pw, py0 + ph);
-        Fill(bg, _pickerRect.X0, _pickerRect.Y0, _pickerRect.X1, _pickerRect.Y1, PanelBg);
-        Outline(bg, _pickerRect.X0, _pickerRect.Y0, _pickerRect.X1, _pickerRect.Y1, Accent);
+        SpellChrome.DrawFrame(bg, skin, _pickerRect.X0, _pickerRect.Y0, _pickerRect.X1, _pickerRect.Y1);
 
         float pad = 6f * s;
         float headerH = 24f * s;
         var headerRect = new Rect(px0 + 1f, py0 + 1f, px0 + pw - 1f, py0 + 1f + headerH);
-        Fill(bg, headerRect.X0, headerRect.Y0, headerRect.X1, headerRect.Y1, HeaderBg);
+        SpellChrome.DrawHeader(bg, skin, _pickerRect.X0, _pickerRect.Y0, _pickerRect.X1, headerRect.Y1);
 
         float closeSz = 16f * s;
         _pickerCloseRect = new Rect(px0 + pw - pad - closeSz, py0 + 1f + (headerH - closeSz) * 0.5f,
                                     px0 + pw - pad, py0 + 1f + (headerH + closeSz) * 0.5f);
         UiText.Draw(fg, text, $"Assign Slot {_pickerWedge + 1}", px0 + pad, BaselineIn(headerRect, text), Tx, _pickerCloseRect.X0 - 4f * s);
         bool hoverClose = _pickerCloseRect.Contains(_mouseX, _mouseY);
-        if (hoverClose) Fill(bg, _pickerCloseRect.X0, _pickerCloseRect.Y0, _pickerCloseRect.X1, _pickerCloseRect.Y1, Hi);
-        Outline(bg, _pickerCloseRect.X0, _pickerCloseRect.Y0, _pickerCloseRect.X1, _pickerCloseRect.Y1, Border);
-        DrawCentered(fg, small, "X", _pickerCloseRect, hoverClose ? Tx : Tx2);
+        SpellChrome.DrawClose(bg, skin, small, _pickerCloseRect.X0, _pickerCloseRect.Y0, _pickerCloseRect.X1, _pickerCloseRect.Y1, hoverClose);
 
         // Action bar: [Clear Wedge] [Auto-Fill Page]
         float actY0 = headerRect.Y1 + 4f * s;
@@ -627,20 +621,17 @@ internal sealed class SpellRadialWindow
         _pickerAutoRect = new Rect(_pickerClearRect.X1 + gap, actY0, px0 + pw - pad, actY0 + actH);
 
         bool hoverClear = _pickerClearRect.Contains(_mouseX, _mouseY);
-        Fill(bg, _pickerClearRect.X0, _pickerClearRect.Y0, _pickerClearRect.X1, _pickerClearRect.Y1, hoverClear ? Hi : SubBg);
-        Outline(bg, _pickerClearRect.X0, _pickerClearRect.Y0, _pickerClearRect.X1, _pickerClearRect.Y1, hoverClear ? Warn : Border);
+        SpellChrome.DrawButton(bg, skin, _pickerClearRect.X0, _pickerClearRect.Y0, _pickerClearRect.X1, _pickerClearRect.Y1, false, hoverClear);
         DrawCentered(fg, small, "Clear Wedge", _pickerClearRect, hoverClear ? Warn : Tx2);
 
         bool hoverAuto = _pickerAutoRect.Contains(_mouseX, _mouseY);
-        Fill(bg, _pickerAutoRect.X0, _pickerAutoRect.Y0, _pickerAutoRect.X1, _pickerAutoRect.Y1, hoverAuto ? Hi : SubBg);
-        Outline(bg, _pickerAutoRect.X0, _pickerAutoRect.Y0, _pickerAutoRect.X1, _pickerAutoRect.Y1, hoverAuto ? Accent : Border);
+        SpellChrome.DrawButton(bg, skin, _pickerAutoRect.X0, _pickerAutoRect.Y0, _pickerAutoRect.X1, _pickerAutoRect.Y1, false, hoverAuto);
         DrawCentered(fg, small, "Auto-Fill Page", _pickerAutoRect, hoverAuto ? Tx : Tx2);
 
         // Scrollable spell list
         float bodyY0 = actY0 + actH + 5f * s;
         _pickerBodyRect = new Rect(px0 + pad, bodyY0, px0 + pw - pad, py0 + ph - pad);
-        Fill(bg, _pickerBodyRect.X0, _pickerBodyRect.Y0, _pickerBodyRect.X1, _pickerBodyRect.Y1, ListBg);
-        Outline(bg, _pickerBodyRect.X0, _pickerBodyRect.Y0, _pickerBodyRect.X1, _pickerBodyRect.Y1, ColBorder);
+        SpellChrome.DrawPanel(bg, skin, _pickerBodyRect.X0, _pickerBodyRect.Y0, _pickerBodyRect.X1, _pickerBodyRect.Y1);
 
         _pickerHits.Clear();
         if (snap.ReadySpells.Count == 0)
@@ -729,11 +720,8 @@ internal sealed class SpellRadialWindow
             float sbX1 = _pickerBodyRect.X1 - 2f * s;
             float sbY0 = _pickerBodyRect.Y0 + 2f * s;
             float sbY1 = _pickerBodyRect.Y1 - 2f * s;
-            float trackH = MathF.Max(1f, sbY1 - sbY0);
-            Fill(bg, sbX0, sbY0, sbX1, sbY1, Track);
-            float thumbH = MathF.Max(16f * s, trackH * (viewH / contentH));
-            float thumbY = sbY0 + (trackH - thumbH) * (_pickerScroll / _pickerMaxScroll);
-            Fill(bg, sbX0, thumbY, sbX1, thumbY + thumbH, Grip);
+            bool sbHot = _mouseX >= sbX0 && _mouseX <= sbX1 && _mouseY >= sbY0 && _mouseY <= sbY1;
+            SpellChrome.DrawScrollbar(bg, skin, sbX0, sbY0, sbX1, sbY1, _pickerScroll, viewH, contentH, sbHot);
         }
     }
 

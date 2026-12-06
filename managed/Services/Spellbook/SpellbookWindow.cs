@@ -374,6 +374,7 @@ internal sealed class SpellbookWindow
     public void Draw(
         SpellbookSnapshot snap,
         HashSet<uint> exclusions,
+        Skin? skin,
         VertexBatch bg,
         VertexBatch fg,
         GlyphAtlas text,
@@ -389,17 +390,18 @@ internal sealed class SpellbookWindow
         _lastSnap = snap;
         _hits.Clear();
         _popupHits.Clear();
+        _knownScroll.Native = skin != null;
+        _memScroll.Native = skin != null;
 
         float pad = PadPx * _s;
         float gap = GapPx * _s;
 
         // Window frame
-        Fill(bg, X, Y, X + W, Y + H, PanelBg);
-        Outline(bg, X, Y, X + W, Y + H, Border);
+        SpellChrome.DrawFrame(bg, skin, X, Y, X + W, Y + H);
 
         // 1. Title bar
         float titleH = TitleHPx * _s;
-        DrawTitleBar(bg, fg, text, small, titleH, pad, gap);
+        DrawTitleBar(skin, bg, fg, text, small, titleH, pad, gap);
 
         float curY = Y + titleH + gap;
         if (snap.Classes.Count == 0)
@@ -418,24 +420,24 @@ internal sealed class SpellbookWindow
 
         // 2. Class tabs
         float classH = ClassBarHPx * _s;
-        DrawClassTabs(snap, bg, fg, small, curY, classH, pad, gap);
+        DrawClassTabs(snap, skin, bg, fg, small, curY, classH, pad, gap);
         curY += classH + gap;
 
         // 3. Level strip (0-9)
         float levelH = LevelBarHPx * _s;
-        DrawLevelStrip(cv, bg, fg, small, curY, levelH, pad, gap);
+        DrawLevelStrip(cv, skin, bg, fg, small, curY, levelH, pad, gap);
         curY += levelH + gap;
 
         // 4. Metamagic strip
         float metaH = MetaBarHPx * _s;
-        DrawMetaStrip(snap, bg, fg, small, curY, metaH, pad, gap);
+        DrawMetaStrip(snap, skin, bg, fg, small, curY, metaH, pad, gap);
         curY += metaH + gap;
 
         // 5. Search & Loadouts bar (two rows)
         float rowH = ToolRowHPx * _s;
-        DrawSearchAndLoadoutRow1(cv, bg, fg, small, curY, rowH, pad, gap);
+        DrawSearchAndLoadoutRow1(cv, skin, bg, fg, small, curY, rowH, pad, gap);
         curY += rowH + gap;
-        DrawLoadoutRow2(snap, cv, bg, fg, small, curY, rowH, pad, gap);
+        DrawLoadoutRow2(snap, cv, skin, bg, fg, small, curY, rowH, pad, gap);
         curY += rowH + gap + 2f * _s;
 
         // 6. Body
@@ -446,13 +448,13 @@ internal sealed class SpellbookWindow
             float colW = (W - 2f * pad - gap * 1.5f) * 0.5f;
             float leftX = X + pad;
             float rightX = leftX + colW + gap * 1.5f;
-            hoveredSpell |= DrawKnownColumn(snap, cv, exclusions, bg, fg, text, small, icons, leftX, curY, colW, bodyH, prepared: true);
-            hoveredSpell |= DrawMemorizedColumn(snap, cv, exclusions, bg, fg, text, small, icons, rightX, curY, colW, bodyH);
+            hoveredSpell |= DrawKnownColumn(snap, cv, exclusions, skin, bg, fg, text, small, icons, leftX, curY, colW, bodyH, prepared: true);
+            hoveredSpell |= DrawMemorizedColumn(snap, cv, exclusions, skin, bg, fg, text, small, icons, rightX, curY, colW, bodyH);
         }
         else
         {
             _memScroll.SetRect(0f, 0f, 0f, 0f);
-            hoveredSpell |= DrawKnownColumn(snap, cv, exclusions, bg, fg, text, small, icons, X + pad, curY, W - 2f * pad, bodyH, prepared: false);
+            hoveredSpell |= DrawKnownColumn(snap, cv, exclusions, skin, bg, fg, text, small, icons, X + pad, curY, W - 2f * pad, bodyH, prepared: false);
         }
 
         if (!hoveredSpell || _popupOpen || _dragging)
@@ -460,7 +462,7 @@ internal sealed class SpellbookWindow
 
         // 7. Inline context popup
         if (_popupOpen)
-            DrawContextPopup(exclusions, bg, fg, small);
+            DrawContextPopup(exclusions, fg, small);
     }
 
     public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh)
@@ -471,10 +473,9 @@ internal sealed class SpellbookWindow
 
     // ---- Chrome & Strip Drawing ----
 
-    private void DrawTitleBar(VertexBatch bg, VertexBatch fg, GlyphAtlas text, GlyphAtlas small, float titleH, float pad, float gap)
+    private void DrawTitleBar(Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas text, GlyphAtlas small, float titleH, float pad, float gap)
     {
-        Fill(bg, X + 1f, Y + 1f, X + W - 1f, Y + titleH, HeaderBg);
-        Fill(bg, X + 1f, Y + titleH - 1f, X + W - 1f, Y + titleH, Border);
+        SpellChrome.DrawHeader(bg, skin, X, Y, X + W, Y + titleH);
 
         float btnH = titleH - 6f * _s;
         float btnY0 = Y + 3f * _s;
@@ -483,23 +484,25 @@ internal sealed class SpellbookWindow
         float closeW = 22f * _s;
         float closeX1 = X + W - pad * 0.5f;
         float closeX0 = closeX1 - closeW;
-        DrawButton(bg, fg, small, closeX0, btnY0, closeX1, btnY1, "X", HitKind.Close, warn: false);
+        bool closeHot = !_popupOpen && InRect(_mx, _my, closeX0, btnY0, closeX1, btnY1);
+        SpellChrome.DrawClose(bg, skin, text, closeX0, btnY0, closeX1, btnY1, closeHot);
+        _hits.Add(new HitRect(HitKind.Close, closeX0, btnY0, closeX1, btnY1));
 
         float radW = UiText.Measure(small, "Radial") + 14f * _s;
         float radX1 = closeX0 - gap;
         float radX0 = radX1 - radW;
-        DrawButton(bg, fg, small, radX0, btnY0, radX1, btnY1, "Radial", HitKind.ToggleRadial);
+        DrawButton(skin, bg, fg, small, radX0, btnY0, radX1, btnY1, "Radial", HitKind.ToggleRadial);
 
         float qcW = UiText.Measure(small, "Quickcast") + 14f * _s;
         float qcX1 = radX0 - gap;
         float qcX0 = qcX1 - qcW;
-        DrawButton(bg, fg, small, qcX0, btnY0, qcX1, btnY1, "Quickcast", HitKind.ToggleQuickcast);
+        DrawButton(skin, bg, fg, small, qcX0, btnY0, qcX1, btnY1, "Quickcast", HitKind.ToggleQuickcast);
 
         float baseY = CenterBaseline(Y, titleH, text);
         UiText.Draw(fg, text, "CX Spellbook", X + pad, baseY, Tx, qcX0 - gap);
     }
 
-    private void DrawClassTabs(SpellbookSnapshot snap, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
+    private void DrawClassTabs(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
     {
         float x = X + pad;
         float maxX = X + W - pad;
@@ -516,15 +519,14 @@ internal sealed class SpellbookWindow
 
             bool sel = i == _selectedClassIdx;
             bool hov = !_popupOpen && InRect(_mx, _my, x, y0, x1, y0 + h);
-            Fill(bg, x, y0, x1, y0 + h, sel ? Selected : hov ? Hi : SubBg);
-            Outline(bg, x, y0, x1, y0 + h, sel ? Accent : Border);
+            SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov);
             UiText.Draw(fg, small, label, x + 7f * _s, baseY, sel ? Tx : Tx2, x1 - 4f * _s);
             _hits.Add(new HitRect(HitKind.ClassTab, x, y0, x1, y0 + h, Index: i));
             x = x1 + gap;
         }
     }
 
-    private void DrawLevelStrip(CasterClassView cv, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
+    private void DrawLevelStrip(CasterClassView cv, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
     {
         float innerW = W - 2f * pad;
         float cellW = (innerW - gap * 9f) / 10f;
@@ -548,9 +550,8 @@ internal sealed class SpellbookWindow
             bool sel = lv == _selectedLevel;
             bool hov = !_popupOpen && InRect(_mx, _my, x0, y0, x1, y0 + h);
 
-            float bgAlpha = available || sel ? 1f : 0.45f;
-            Fill(bg, x0, y0, x1, y0 + h, sel ? Selected : hov ? Hi : SubBg, bgAlpha);
-            Outline(bg, x0, y0, x1, y0 + h, sel ? Accent : Border, available || sel ? 1f : 0.55f);
+            float tabAlpha = available || sel ? 1f : 0.45f;
+            SpellChrome.DrawTab(bg, skin, x0, y0, x1, y0 + h, active: sel, hot: hov, alpha: tabAlpha);
 
             string lvStr = lv.ToString();
             float lvW = UiText.Measure(small, lvStr);
@@ -569,7 +570,7 @@ internal sealed class SpellbookWindow
         }
     }
 
-    private void DrawMetaStrip(SpellbookSnapshot snap, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
+    private void DrawMetaStrip(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
     {
         float x = X + pad;
         float maxX = X + W - pad;
@@ -589,8 +590,7 @@ internal sealed class SpellbookWindow
 
             bool sel = _selectedMeta == bit;
             bool hov = canUse && !_popupOpen && InRect(_mx, _my, x, y0, x1, y0 + h);
-            Fill(bg, x, y0, x1, y0 + h, sel ? Selected : hov ? Hi : SubBg, canUse ? 1f : 0.45f);
-            Outline(bg, x, y0, x1, y0 + h, sel ? Accent : Border, canUse ? 1f : 0.5f);
+            SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov, alpha: canUse ? 1f : 0.45f);
             UiText.Draw(fg, small, label, x + 6f * _s, baseY, !canUse ? Tx3 : sel ? Tx : Tx2, x1 - 4f * _s);
 
             if (canUse)
@@ -599,7 +599,7 @@ internal sealed class SpellbookWindow
         }
     }
 
-    private void DrawSearchAndLoadoutRow1(CasterClassView cv, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
+    private void DrawSearchAndLoadoutRow1(CasterClassView cv, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
     {
         float x0 = X + pad;
         float x1 = X + W - pad;
@@ -608,7 +608,7 @@ internal sealed class SpellbookWindow
         // Search box on the left
         float searchW = MathF.Round(innerW * 0.34f);
         float sx1 = x0 + searchW;
-        DrawTextBox(bg, fg, small, x0, y0, sx1, y0 + h, _searchText, "Search spells...", _searchFocused, HitKind.SearchBox, clearButton: true);
+        DrawTextBox(skin, bg, fg, small, x0, y0, sx1, y0 + h, _searchText, "Search spells...", _searchFocused, HitKind.SearchBox, clearButton: true);
 
         // Loadout controls on the right
         float lx = sx1 + gap * 1.5f;
@@ -623,16 +623,16 @@ internal sealed class SpellbookWindow
         float savX0 = appX0 - gap - savW;
         float nameX1 = MathF.Max(lx + 40f * _s, savX0 - gap);
 
-        DrawTextBox(bg, fg, small, lx, y0, nameX1, y0 + h, _loadoutName, "Loadout name", _loadoutNameFocused, HitKind.LoadoutBox, clearButton: false);
+        DrawTextBox(skin, bg, fg, small, lx, y0, nameX1, y0 + h, _loadoutName, "Loadout name", _loadoutNameFocused, HitKind.LoadoutBox, clearButton: false);
 
         bool canMem = cv.MemorizesSpells;
-        DrawButton(bg, fg, small, savX0, y0, savX0 + savW, y0 + h, "Save", HitKind.SaveMem, enabled: canMem);
-        DrawButton(bg, fg, small, appX0, y0, appX0 + appW, y0 + h, "Apply", HitKind.ApplyMem, enabled: canMem);
-        DrawButton(bg, fg, small, delX0, y0, delX0 + delW, y0 + h, "Del", HitKind.DelMem, enabled: canMem, warn: true);
-        DrawToggleButton(bg, fg, small, linkX0, y0, x1, y0 + h, "Link QB", _linkQb, HitKind.LinkQb, enabled: canMem);
+        DrawButton(skin, bg, fg, small, savX0, y0, savX0 + savW, y0 + h, "Save", HitKind.SaveMem, enabled: canMem);
+        DrawButton(skin, bg, fg, small, appX0, y0, appX0 + appW, y0 + h, "Apply", HitKind.ApplyMem, enabled: canMem);
+        DrawButton(skin, bg, fg, small, delX0, y0, delX0 + delW, y0 + h, "Del", HitKind.DelMem, enabled: canMem, warn: true);
+        DrawToggleButton(skin, bg, fg, small, linkX0, y0, x1, y0 + h, "Link QB", _linkQb, HitKind.LinkQb, enabled: canMem);
     }
 
-    private void DrawLoadoutRow2(SpellbookSnapshot snap, CasterClassView cv, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
+    private void DrawLoadoutRow2(SpellbookSnapshot snap, CasterClassView cv, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad, float gap)
     {
         float x0 = X + pad;
         float x1 = X + W - pad;
@@ -664,12 +664,12 @@ internal sealed class SpellbookWindow
         float pillsRight = saveQbX0 - gap * 1.5f;
         float pillW = MathF.Max(60f * _s, (pillsRight - x0 - gap) * 0.5f);
 
-        DrawButton(bg, fg, small, x0, y0, x0 + pillW, y0 + h, memLabel, HitKind.CycleMem, enabled: cv.MemorizesSpells && memNames.Count > 0);
-        DrawButton(bg, fg, small, x0 + pillW + gap, y0, pillsRight, y0 + h, qbLabel, HitKind.CycleQb, enabled: qbNames.Count > 0);
+        DrawButton(skin, bg, fg, small, x0, y0, x0 + pillW, y0 + h, memLabel, HitKind.CycleMem, enabled: cv.MemorizesSpells && memNames.Count > 0);
+        DrawButton(skin, bg, fg, small, x0 + pillW + gap, y0, pillsRight, y0 + h, qbLabel, HitKind.CycleQb, enabled: qbNames.Count > 0);
 
-        DrawButton(bg, fg, small, saveQbX0, y0, saveQbX0 + saveQbW, y0 + h, "Save QB", HitKind.SaveQb);
-        DrawButton(bg, fg, small, loadQbX0, y0, loadQbX0 + loadQbW, y0 + h, "Load QB", HitKind.LoadQb, enabled: qbNames.Count > 0 || !string.IsNullOrWhiteSpace(_loadoutName));
-        DrawButton(bg, fg, small, delQbX0, y0, x1, y0 + h, "Del QB", HitKind.DelQb, enabled: qbNames.Count > 0 || !string.IsNullOrWhiteSpace(_loadoutName), warn: true);
+        DrawButton(skin, bg, fg, small, saveQbX0, y0, saveQbX0 + saveQbW, y0 + h, "Save QB", HitKind.SaveQb);
+        DrawButton(skin, bg, fg, small, loadQbX0, y0, loadQbX0 + loadQbW, y0 + h, "Load QB", HitKind.LoadQb, enabled: qbNames.Count > 0 || !string.IsNullOrWhiteSpace(_loadoutName));
+        DrawButton(skin, bg, fg, small, delQbX0, y0, x1, y0 + h, "Del QB", HitKind.DelQb, enabled: qbNames.Count > 0 || !string.IsNullOrWhiteSpace(_loadoutName), warn: true);
     }
 
     // ---- Body Columns ----
@@ -678,6 +678,7 @@ internal sealed class SpellbookWindow
         SpellbookSnapshot snap,
         CasterClassView cv,
         HashSet<uint> exclusions,
+        Skin? skin,
         VertexBatch bg,
         VertexBatch fg,
         GlyphAtlas text,
@@ -690,8 +691,7 @@ internal sealed class SpellbookWindow
         bool prepared)
     {
         float hdrH = ColHdrHPx * _s;
-        Fill(bg, colX, colY, colX + colW, colY + hdrH, CatBg);
-        Outline(bg, colX, colY, colX + colW, colY + hdrH, ColBorder);
+        SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH);
 
         byte metaCost = _selectedMeta == 0 ? (byte)0 : snap.MetaCost(_selectedMeta);
         int baseLevel = _selectedLevel - metaCost;
@@ -712,8 +712,7 @@ internal sealed class SpellbookWindow
 
         float listY = colY + hdrH;
         float listH = MathF.Max(20f * _s, colH - hdrH);
-        Fill(bg, colX, listY, colX + colW, listY + listH, ListBg);
-        Outline(bg, colX, listY, colX + colW, listY + listH, ColBorder);
+        SpellChrome.DrawPanel(bg, skin, colX, listY, colX + colW, listY + listH);
 
         _knownScroll.SetRect(colX, listY, colW, listH);
 
@@ -804,7 +803,13 @@ internal sealed class SpellbookWindow
 
         _knownScroll.ContentH = curY + 2f * _s;
         _knownScroll.Clamp();
-        _knownScroll.Draw(bg, C(Grip, 0.85f));
+        if (_knownScroll.Overflows)
+        {
+            float sbX0 = colX + colW - _knownScroll.Width;
+            bool sbHot = _knownScroll.Dragging || (!_popupOpen && _knownScroll.OverBar(_mx, _my));
+            SpellChrome.DrawScrollbar(bg, skin, sbX0, listY, colX + colW, listY + listH,
+                _knownScroll.Offset, listH, _knownScroll.ContentH, sbHot);
+        }
 
         if (shown == 0)
         {
@@ -819,6 +824,7 @@ internal sealed class SpellbookWindow
         SpellbookSnapshot snap,
         CasterClassView cv,
         HashSet<uint> exclusions,
+        Skin? skin,
         VertexBatch bg,
         VertexBatch fg,
         GlyphAtlas text,
@@ -830,8 +836,7 @@ internal sealed class SpellbookWindow
         float colH)
     {
         float hdrH = ColHdrHPx * _s;
-        Fill(bg, colX, colY, colX + colW, colY + hdrH, CatBg);
-        Outline(bg, colX, colY, colX + colW, colY + hdrH, ColBorder);
+        SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH);
 
         List<MemSlotItem> slots = cv.Memorized[_selectedLevel];
         int ready = 0, filled = 0;
@@ -845,15 +850,14 @@ internal sealed class SpellbookWindow
         float clearW = UiText.Measure(small, "Clear Lv") + 10f * _s;
         float clearX1 = colX + colW - 3f * _s;
         float clearX0 = clearX1 - clearW;
-        DrawButton(bg, fg, small, clearX0, colY + 2f * _s, clearX1, colY + hdrH - 2f * _s, "Clear Lv", HitKind.ClearLevel, enabled: filled > 0, warn: true);
+        DrawButton(skin, bg, fg, small, clearX0, colY + 2f * _s, clearX1, colY + hdrH - 2f * _s, "Clear Lv", HitKind.ClearLevel, enabled: filled > 0, warn: true);
 
         float hdrBase = CenterBaseline(colY, hdrH, small);
         UiText.Draw(fg, small, $"Memorized ({ready}/{slots.Count})", colX + 6f * _s, hdrBase, Tx, clearX0 - 4f * _s);
 
         float listY = colY + hdrH;
         float listH = MathF.Max(20f * _s, colH - hdrH);
-        Fill(bg, colX, listY, colX + colW, listY + listH, ListBg);
-        Outline(bg, colX, listY, colX + colW, listY + listH, ColBorder);
+        SpellChrome.DrawPanel(bg, skin, colX, listY, colX + colW, listY + listH);
 
         _memScroll.SetRect(colX, listY, colW, listH);
 
@@ -940,7 +944,13 @@ internal sealed class SpellbookWindow
 
         _memScroll.ContentH = curY + 2f * _s;
         _memScroll.Clamp();
-        _memScroll.Draw(bg, C(Grip, 0.85f));
+        if (_memScroll.Overflows)
+        {
+            float sbX0 = colX + colW - _memScroll.Width;
+            bool sbHot = _memScroll.Dragging || (!_popupOpen && _memScroll.OverBar(_mx, _my));
+            SpellChrome.DrawScrollbar(bg, skin, sbX0, listY, colX + colW, listY + listH,
+                _memScroll.Offset, listH, _memScroll.ContentH, sbHot);
+        }
 
         if (slots.Count == 0)
             UiText.Draw(fg, small, "No spell slots at this level.", colX + 8f * _s, listY + 18f * _s, Tx3, colX + colW - 8f * _s);
@@ -1076,23 +1086,23 @@ internal sealed class SpellbookWindow
         _tooltip.Cut();
     }
 
-    private void DrawContextPopup(HashSet<uint> exclusions, VertexBatch bg, VertexBatch fg, GlyphAtlas small)
+    private void DrawContextPopup(HashSet<uint> exclusions, VertexBatch fg, GlyphAtlas small)
     {
         float pad = 5f * _s;
         float itemH = 22f * _s;
 
-        Fill(bg, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH, PanelBg, 0.98f);
-        Outline(bg, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH, Accent);
+        SpellChrome.DrawFrame(fg, null, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH, 0.98f);
+        Outline(fg, _popupX, _popupY, _popupX + _popupW, _popupY + _popupH, Accent);
 
         float cy = _popupY + pad;
         UiText.Draw(fg, small, _popupSpellName, _popupX + pad + 2f * _s, CenterBaseline(cy, itemH, small), Accent, _popupX + _popupW - pad);
         cy += itemH;
-        Fill(bg, _popupX + pad, cy, _popupX + _popupW - pad, cy + 1f, Border);
+        Fill(fg, _popupX + pad, cy, _popupX + _popupW - pad, cy + 1f, Border);
         cy += 3f * _s;
 
-        DrawPopupItem(bg, fg, small, "Cast Spell", cy, itemH, pad, HitKind.PopupCast);
+        DrawPopupItem(fg, small, "Cast Spell", cy, itemH, pad, HitKind.PopupCast);
         cy += itemH;
-        DrawPopupItem(bg, fg, small, "Cast on Self", cy, itemH, pad, HitKind.PopupCastSelf);
+        DrawPopupItem(fg, small, "Cast on Self", cy, itemH, pad, HitKind.PopupCastSelf);
         cy += itemH;
 
         // Quickbar F1..F6 & F7..F12 grid
@@ -1111,8 +1121,8 @@ internal sealed class SpellbookWindow
                 float by0 = cy + row * (btnH + btnGap);
                 float by1 = by0 + btnH;
                 bool hov = InRect(_mx, _my, bx0, by0, bx1, by1);
-                Fill(bg, bx0, by0, bx1, by1, hov ? Selected : SubBg);
-                Outline(bg, bx0, by0, bx1, by1, hov ? Accent : Border);
+                Fill(fg, bx0, by0, bx1, by1, hov ? Selected : SubBg);
+                Outline(fg, bx0, by0, bx1, by1, hov ? Accent : Border);
                 string lbl = $"F{slot + 1}";
                 float lw = UiText.Measure(small, lbl);
                 UiText.Draw(fg, small, lbl, bx0 + (btnW - lw) * 0.5f, CenterBaseline(by0, btnH, small), hov ? Tx : Tx2, bx1);
@@ -1121,21 +1131,21 @@ internal sealed class SpellbookWindow
         }
         cy += 2f * (btnH + btnGap) + 2f * _s;
 
-        DrawPopupItem(bg, fg, small, "Add to Spell Radial", cy, itemH, pad, HitKind.PopupRadial);
+        DrawPopupItem(fg, small, "Add to Spell Radial", cy, itemH, pad, HitKind.PopupRadial);
         cy += itemH;
 
         bool isExcluded = exclusions.Contains(_popupSpellId);
-        DrawPopupItem(bg, fg, small, isExcluded ? "Un-exclude from Quickcast" : "Exclude from Quickcast", cy, itemH, pad, HitKind.PopupExclude);
+        DrawPopupItem(fg, small, isExcluded ? "Un-exclude from Quickcast" : "Exclude from Quickcast", cy, itemH, pad, HitKind.PopupExclude);
         cy += itemH + pad;
         _popupH = cy - _popupY;
     }
 
-    private void DrawPopupItem(VertexBatch bg, VertexBatch fg, GlyphAtlas small, string label, float y0, float h, float pad, HitKind kind)
+    private void DrawPopupItem(VertexBatch fg, GlyphAtlas small, string label, float y0, float h, float pad, HitKind kind)
     {
         float x0 = _popupX + pad;
         float x1 = _popupX + _popupW - pad;
         bool hov = InRect(_mx, _my, x0, y0, x1, y0 + h);
-        if (hov) Fill(bg, x0, y0, x1, y0 + h, Selected);
+        if (hov) Fill(fg, x0, y0, x1, y0 + h, Selected);
         UiText.Draw(fg, small, label, x0 + 4f * _s, CenterBaseline(y0, h, small), hov ? Tx : Tx2, x1 - 2f * _s);
         _popupHits.Add(new HitRect(kind, x0, y0, x1, y0 + h));
     }
@@ -1143,6 +1153,7 @@ internal sealed class SpellbookWindow
     // ---- Shared Widgets ----
 
     private void DrawTextBox(
+        Skin? skin,
         VertexBatch bg,
         VertexBatch fg,
         GlyphAtlas small,
@@ -1156,8 +1167,7 @@ internal sealed class SpellbookWindow
         HitKind kind,
         bool clearButton)
     {
-        Fill(bg, x0, y0, x1, y1, Input);
-        Outline(bg, x0, y0, x1, y1, focused ? Accent : Border);
+        SpellChrome.DrawEdit(bg, skin, x0, y0, x1, y1, focused);
 
         float textRight = x1 - 5f * _s;
         if (clearButton && value.Length > 0)
@@ -1165,7 +1175,7 @@ internal sealed class SpellbookWindow
             float cw = 16f * _s;
             float cx0 = x1 - cw - 2f * _s;
             bool chov = !_popupOpen && InRect(_mx, _my, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s);
-            if (chov) Fill(bg, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s, Hi);
+            if (chov) Fill(fg, cx0, y0 + 2f * _s, x1 - 2f * _s, y1 - 2f * _s, Hi);
             UiText.Draw(fg, small, "x", cx0 + 4f * _s, CenterBaseline(y0, y1 - y0, small), chov ? Tx : Tx2, x1 - 2f * _s);
             _hits.Add(new HitRect(HitKind.SearchClear, cx0, y0, x1, y1));
             textRight = cx0 - 2f * _s;
@@ -1186,7 +1196,7 @@ internal sealed class SpellbookWindow
             if (focused)
             {
                 float cx = MathF.Min(endX + 1f, textRight - 1f);
-                Fill(bg, cx, y0 + 3f * _s, cx + 1.5f * _s, y1 - 3f * _s, Accent);
+                Fill(fg, cx, y0 + 3f * _s, cx + 1.5f * _s, y1 - 3f * _s, Accent);
             }
         }
 
@@ -1194,6 +1204,7 @@ internal sealed class SpellbookWindow
     }
 
     private void DrawButton(
+        Skin? skin,
         VertexBatch bg,
         VertexBatch fg,
         GlyphAtlas small,
@@ -1207,15 +1218,16 @@ internal sealed class SpellbookWindow
         bool warn = false)
     {
         bool hov = enabled && !_popupOpen && InRect(_mx, _my, x0, y0, x1, y1);
-        Fill(bg, x0, y0, x1, y1, hov ? (warn ? Warn : Selected) : SubBg, enabled ? 1f : 0.45f);
-        Outline(bg, x0, y0, x1, y1, hov ? (warn ? Warn : Accent) : Border, enabled ? 1f : 0.5f);
+        SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: false, hot: hov, alpha: enabled ? 1f : 0.45f);
         float lw = UiText.Measure(small, label);
         float tx = x0 + MathF.Max(4f * _s, (x1 - x0 - lw) * 0.5f);
-        UiText.Draw(fg, small, label, tx, CenterBaseline(y0, y1 - y0, small), !enabled ? Tx3 : hov ? Tx : Tx2, x1 - 3f * _s);
+        ChromeCol col = !enabled ? Tx3 : (warn && hov) ? Warn : hov ? Tx : Tx2;
+        UiText.Draw(fg, small, label, tx, CenterBaseline(y0, y1 - y0, small), col, x1 - 3f * _s);
         if (enabled) _hits.Add(new HitRect(kind, x0, y0, x1, y1));
     }
 
     private void DrawToggleButton(
+        Skin? skin,
         VertexBatch bg,
         VertexBatch fg,
         GlyphAtlas small,
@@ -1229,11 +1241,10 @@ internal sealed class SpellbookWindow
         bool enabled = true)
     {
         bool hov = enabled && !_popupOpen && InRect(_mx, _my, x0, y0, x1, y1);
-        Fill(bg, x0, y0, x1, y1, on ? Selected : hov ? Hi : SubBg, enabled ? 1f : 0.45f);
-        Outline(bg, x0, y0, x1, y1, on ? Ok : hov ? Accent : Border, enabled ? 1f : 0.5f);
+        SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: on, hot: hov, alpha: enabled ? 1f : 0.45f);
         float lw = UiText.Measure(small, label);
         float tx = x0 + MathF.Max(4f * _s, (x1 - x0 - lw) * 0.5f);
-        UiText.Draw(fg, small, label, tx, CenterBaseline(y0, y1 - y0, small), !enabled ? Tx3 : on ? Ok : Tx2, x1 - 3f * _s);
+        UiText.Draw(fg, small, label, tx, CenterBaseline(y0, y1 - y0, small), !enabled ? Tx3 : on ? Ok : hov ? Tx : Tx2, x1 - 3f * _s);
         if (enabled) _hits.Add(new HitRect(kind, x0, y0, x1, y1));
     }
 

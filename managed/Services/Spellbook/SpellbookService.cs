@@ -26,6 +26,9 @@ public sealed class SpellbookService : IExtenderService
         public readonly SpellbookSnapshot Snap = new();
         public readonly HashSet<uint> Exclusions = new();
         public readonly List<SpellIconQuad> Icons = new(256);
+        public readonly Skin BookSkin = NativeChrome.NewSkin();
+        public readonly Skin QcSkin = NativeChrome.NewSkin();
+        public readonly Skin RadialSkin = NativeChrome.NewSkin();
         public VertexBatch? Bg, Fg, Tip;
         public GlyphAtlas? Text, Small;
         public float TextPxNow, SmallPxNow, AppliedScale = float.NaN;
@@ -431,6 +434,8 @@ public sealed class SpellbookService : IExtenderService
 
     private static float FacePx(float design, float scale) => Math.Clamp(MathF.Round(design * scale), TextRig.MinFontPx, TextRig.MaxFontPx);
 
+    private static float Halo => TextStyle.HaloOf(SpellbookKnobs.Text.Outline.V, _s.TextPxNow);
+
     private static bool EnsureFacesAndLayout()
     {
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
@@ -442,22 +447,32 @@ public sealed class SpellbookService : IExtenderService
             _s.Book.Layout(vw, vh, scale);
             _s.Qc.Layout(vw, vh, scale);
             float tp = FacePx(TextPx, scale), sp = FacePx(SmallPx, scale);
-            if (tp != _s.TextPxNow || sp != _s.SmallPxNow || _s.Text == null || _s.Small == null)
+            if (tp != _s.TextPxNow || sp != _s.SmallPxNow)
             {
                 _s.TextPxNow = tp; _s.SmallPxNow = sp;
-                _s.Text = TextRig.Face(face, tp, FaceOwner);
-                _s.Small = TextRig.Face(face, sp, FaceOwner);
+                TextRig.DeferFace(face, tp, FaceOwner);
+                TextRig.DeferFace(face, sp, FaceOwner);
+                _s.AtlasEpoch = -1;
             }
         }
-        if (_s.Text == null || _s.Small == null) return false;
-        if (_s.AtlasEpoch != TextRig.AtlasEpoch)
+        if (_s.AtlasEpoch != TextRig.AtlasEpoch || _s.Text == null || _s.Small == null)
         {
             _s.AtlasEpoch = TextRig.AtlasEpoch;
-            _s.Bg = new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
-            _s.Fg = new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
-            _s.Tip = new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
+            _s.Text = TextRig.BakedFace(_s.Typeface, _s.TextPxNow) ?? TextRig.Atlas;
+            _s.Small = TextRig.BakedFace(_s.Typeface, _s.SmallPxNow) ?? _s.Text;
+            if (_s.Text == null || _s.Small == null) return false;
+            _s.Bg ??= new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
+            _s.Fg ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
+            _s.Tip ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
         }
         return _s.Bg != null && _s.Fg != null && _s.Tip != null;
+    }
+
+    private static Skin? BeginSkin(Skin skin)
+    {
+        if (!Theme.IsNative || !skin.Arm(_s.Log, "")) return null;
+        skin.Begin();
+        return skin;
     }
 
     private static void DrawIcons(List<SpellIconQuad> icons)
@@ -491,10 +506,14 @@ public sealed class SpellbookService : IExtenderService
         SpellbookNative.FillSnapshot(_s.Snap);
         EnsureCharLoaded();
 
+        Skin? skin = BeginSkin(_s.BookSkin);
+        float halo = Halo;
         _s.Bg!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
         _s.Fg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
+        _s.Bg.Outline = _s.Fg.Outline = halo;
         _s.Icons.Clear();
-        _s.Book.Draw(_s.Snap, _s.Exclusions, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
+        _s.Book.Draw(_s.Snap, _s.Exclusions, skin, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
+        skin?.Flush();
         TextRig.DrawBatch(_s.Bg.AsSpan(), _s.Bg.VertexCount);
         DrawIcons(_s.Icons);
         TextRig.DrawBatch(_s.Fg.AsSpan(), _s.Fg.VertexCount);
@@ -504,6 +523,7 @@ public sealed class SpellbookService : IExtenderService
     {
         if (!_s.Book.Open || _s.Tip == null || _s.Small == null) return;
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Tip.Outline = Halo;
         _s.Book.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
@@ -516,10 +536,14 @@ public sealed class SpellbookService : IExtenderService
         SpellbookNative.FillSnapshot(_s.Snap);
         EnsureCharLoaded();
 
+        Skin? skin = BeginSkin(_s.QcSkin);
+        float halo = Halo;
         _s.Bg!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
         _s.Fg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
+        _s.Bg.Outline = _s.Fg.Outline = halo;
         _s.Icons.Clear();
-        _s.Qc.Draw(_s.Snap, _s.Exclusions, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
+        _s.Qc.Draw(_s.Snap, _s.Exclusions, skin, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
+        skin?.Flush();
         TextRig.DrawBatch(_s.Bg.AsSpan(), _s.Bg.VertexCount);
         DrawIcons(_s.Icons);
         TextRig.DrawBatch(_s.Fg.AsSpan(), _s.Fg.VertexCount);
@@ -529,6 +553,7 @@ public sealed class SpellbookService : IExtenderService
     {
         if (!_s.Qc.Open || _s.Tip == null || _s.Small == null) return;
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Tip.Outline = Halo;
         _s.Qc.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
@@ -541,10 +566,14 @@ public sealed class SpellbookService : IExtenderService
         SpellbookNative.FillSnapshot(_s.Snap);
         EnsureCharLoaded();
 
+        Skin? skin = BeginSkin(_s.RadialSkin);
+        float halo = Halo;
         _s.Bg!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
         _s.Fg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
+        _s.Bg.Outline = _s.Fg.Outline = halo;
         _s.Icons.Clear();
-        _s.Radial.Draw(_s.Snap, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
+        _s.Radial.Draw(_s.Snap, skin, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
+        skin?.Flush();
         TextRig.DrawBatch(_s.Bg.AsSpan(), _s.Bg.VertexCount);
         DrawIcons(_s.Icons);
         TextRig.DrawBatch(_s.Fg.AsSpan(), _s.Fg.VertexCount);
@@ -554,6 +583,7 @@ public sealed class SpellbookService : IExtenderService
     {
         if (!_s.Radial.Open || _s.Tip == null || _s.Small == null) return;
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Tip.Outline = Halo;
         _s.Radial.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }

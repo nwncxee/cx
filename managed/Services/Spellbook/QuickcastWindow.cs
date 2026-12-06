@@ -282,7 +282,7 @@ internal sealed class QuickcastWindow
             SetSearch(sb.ToString());
     }
 
-    public void Draw(SpellbookSnapshot snap, HashSet<uint> exclusions, VertexBatch bg, VertexBatch fg,
+    public void Draw(SpellbookSnapshot snap, HashSet<uint> exclusions, Skin? skin, VertexBatch bg, VertexBatch fg,
                      GlyphAtlas text, GlyphAtlas small, List<SpellIconQuad> icons)
     {
         if (!Open)
@@ -296,12 +296,10 @@ internal sealed class QuickcastWindow
         float pad = 6f * s;
 
         // Outer panel frame
-        Fill(bg, X, Y, X + W, Y + H, PanelBg);
-        Outline(bg, X, Y, X + W, Y + H, Border);
+        SpellChrome.DrawFrame(bg, skin, X, Y, X + W, Y + H);
 
         // Title bar
-        Fill(bg, _titleRect.X0, _titleRect.Y0, _titleRect.X1, _titleRect.Y1, HeaderBg);
-        Fill(bg, X + 1f, _titleRect.Y1 - 1f, X + W - 1f, _titleRect.Y1, ColBorder);
+        SpellChrome.DrawHeader(bg, skin, X, Y, X + W, _titleRect.Y1);
 
         float titleBase = BaselineIn(_titleRect, text);
         float titleEnd = UiText.Draw(fg, text, "Quickcast", _titleRect.X0 + pad, titleBase, Tx, _closeRect.X0 - pad);
@@ -311,13 +309,10 @@ internal sealed class QuickcastWindow
 
         // Close [X] button
         bool hoverClose = _closeRect.Contains(_mouseX, _mouseY);
-        if (hoverClose) Fill(bg, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, Hi);
-        Outline(bg, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, Border);
-        DrawCentered(fg, small, "X", _closeRect, hoverClose ? Tx : Tx2);
+        SpellChrome.DrawClose(bg, skin, small, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, hoverClose);
 
         // Search box
-        Fill(bg, _searchRect.X0, _searchRect.Y0, _searchRect.X1, _searchRect.Y1, Input);
-        Outline(bg, _searchRect.X0, _searchRect.Y0, _searchRect.X1, _searchRect.Y1, _searchFocused ? Accent : Border);
+        SpellChrome.DrawEdit(bg, skin, _searchRect.X0, _searchRect.Y0, _searchRect.X1, _searchRect.Y1, _searchFocused);
         float searchBase = BaselineIn(_searchRect, small);
         float searchTextClip = _search.Length > 0 ? _searchClearRect.X0 - 3f * s : _searchRect.X1 - 4f * s;
         if (_search.Length > 0)
@@ -343,14 +338,13 @@ internal sealed class QuickcastWindow
             SpellbookKnobs.ContextDim => "Ctx:Dim",
             _ => "Ctx:Off",
         };
-        DrawPill(_pillRects[0], ctxLabel, SpellbookKnobs.QuickcastContext.V != SpellbookKnobs.ContextOff, bg, fg, small);
-        DrawPill(_pillRects[1], "Rdy", SpellbookKnobs.QuickcastReadyOnly.V, bg, fg, small);
-        DrawPill(_pillRects[2], "Grid", SpellbookKnobs.QuickcastCompact.V, bg, fg, small);
-        DrawPill(_pillRects[3], "Excl", _showExcluded, bg, fg, small);
+        DrawPill(_pillRects[0], ctxLabel, SpellbookKnobs.QuickcastContext.V != SpellbookKnobs.ContextOff, skin, bg, fg, small);
+        DrawPill(_pillRects[1], "Rdy", SpellbookKnobs.QuickcastReadyOnly.V, skin, bg, fg, small);
+        DrawPill(_pillRects[2], "Grid", SpellbookKnobs.QuickcastCompact.V, skin, bg, fg, small);
+        DrawPill(_pillRects[3], "Excl", _showExcluded, skin, bg, fg, small);
 
         // Body background
-        Fill(bg, _bodyRect.X0, _bodyRect.Y0, _bodyRect.X1, _bodyRect.Y1, ListBg);
-        Outline(bg, _bodyRect.X0, _bodyRect.Y0, _bodyRect.X1, _bodyRect.Y1, ColBorder);
+        SpellChrome.DrawPanel(bg, skin, _bodyRect.X0, _bodyRect.Y0, _bodyRect.X1, _bodyRect.Y1);
 
         // Filter & bucket spells by level
         for (int lv = 0; lv < _byLevel.Length; lv++) _byLevel[lv].Clear();
@@ -449,11 +443,8 @@ internal sealed class QuickcastWindow
             float sbX1 = _bodyRect.X1 - 2f * s;
             float sbY0 = _bodyRect.Y0 + 2f * s;
             float sbY1 = _bodyRect.Y1 - 2f * s;
-            float trackH = MathF.Max(1f, sbY1 - sbY0);
-            Fill(bg, sbX0, sbY0, sbX1, sbY1, Track);
-            float thumbH = MathF.Max(18f * s, trackH * (viewH / contentH));
-            float thumbY = sbY0 + (trackH - thumbH) * (_scroll / _maxScroll);
-            Fill(bg, sbX0, thumbY, sbX1, thumbY + thumbH, Grip);
+            bool sbHot = _mouseX >= sbX0 && _mouseX <= sbX1 && _mouseY >= sbY0 && _mouseY <= sbY1;
+            SpellChrome.DrawScrollbar(bg, skin, sbX0, sbY0, sbX1, sbY1, _scroll, viewH, contentH, sbHot);
         }
 
         // Hover & tooltip update
@@ -663,11 +654,10 @@ internal sealed class QuickcastWindow
         UiText.Draw(fg, small, label, bx0 + padX, baseY, badgeCol, bx1 - padX);
     }
 
-    private void DrawPill(Rect r, string label, bool active, VertexBatch bg, VertexBatch fg, GlyphAtlas small)
+    private void DrawPill(Rect r, string label, bool active, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small)
     {
         bool hover = r.Contains(_mouseX, _mouseY);
-        Fill(bg, r.X0, r.Y0, r.X1, r.Y1, active ? Selected : hover ? Hi : SubBg);
-        Outline(bg, r.X0, r.Y0, r.X1, r.Y1, active ? Accent : Border);
+        SpellChrome.DrawButton(bg, skin, r.X0, r.Y0, r.X1, r.Y1, active, hover);
         DrawCentered(fg, small, label, r, active ? Tx : Tx2);
     }
 
