@@ -265,6 +265,9 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_workshop_report_text(byte* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_workshop_find_tileset_culprits(byte* tilesetPtr, nuint tilesetLen, byte* outBuf, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_workshop_add_separator(
         byte tier, byte* titlePtr, nuint titleLen, byte color, int insertAt, byte* outUid, nuint cap);
 
@@ -598,6 +601,17 @@ public static unsafe partial class RustHost
 
     internal static string WorkshopReportText()
         => ReadWorkshopText(8192, static (b, c) => cxrs_workshop_report_text(b, c));
+
+    internal static string WorkshopFindTilesetCulprits(string tileset)
+    {
+        if (string.IsNullOrWhiteSpace(tileset)) return "";
+        byte[] tsBytes = Encoding.UTF8.GetBytes(tileset);
+        return ReadWorkshopText(2048, (b, c) =>
+        {
+            fixed (byte* tp = tsBytes)
+                return cxrs_workshop_find_tileset_culprits(tp, (nuint)tsBytes.Length, b, c);
+        });
+    }
 
     internal static WorkshopSnapshotData WorkshopSnapshot()
     {

@@ -809,6 +809,41 @@ pub fn derive_workshop_candidates(
     out
 }
 
+/// True when `exe_dir` lies inside a Steam library (`.../steamapps/...`).
+pub fn is_steam_exe_dir(exe_dir: &str) -> bool {
+    exe_dir
+        .split(['/', '\\'])
+        .any(|seg| seg.eq_ignore_ascii_case("steamapps"))
+}
+
+/// Session-gated Workshop candidate derivation:
+/// - When running a Steam install (or a live Steam session), auto-discovers all Workshop roots as
+///   in [`derive_workshop_candidates`].
+/// - On non-Steam installs (GOG, Beamdog), skips automatic Steam registry/library discovery so
+///   non-Steam installs never silently inherit another install's Steam Workshop subscriptions.
+///   An explicit `workshop.path` still works (priority 0 candidates only).
+pub fn derive_workshop_candidates_for_session(
+    env: &SteamEnv,
+    libraries: &[SteamLibrary],
+    steam_install: bool,
+) -> Vec<WorkshopRootCandidate> {
+    if steam_install {
+        return derive_workshop_candidates(env, libraries);
+    }
+    if env.custom_path.trim().is_empty() {
+        return Vec::new();
+    }
+    let custom_only = SteamEnv {
+        is_windows: env.is_windows,
+        custom_path: env.custom_path.clone(),
+        ..SteamEnv::default()
+    };
+    derive_workshop_candidates(&custom_only, &[])
+        .into_iter()
+        .filter(|c| c.priority == 0)
+        .collect()
+}
+
 /// Precedence mode between local `override/` and enabled Workshop mods.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -5081,6 +5116,45 @@ mod tests {
                 .count()
                 == 1
         );
+    }
+
+    #[test]
+    fn non_steam_session_skips_auto_discovery_unless_custom_path_is_set() {
+        let gog_env = SteamEnv {
+            is_windows: true,
+            custom_path: String::new(),
+            exe_dir: String::from("B:\\GOG Galaxy\\Games\\Neverwinter Nights Enhanced Edition\\bin\\win32"),
+            registry_steam_paths: vec![String::from("C:\\Program Files (x86)\\Steam")],
+            program_files_x86: String::from("C:\\Program Files (x86)"),
+            program_files: String::from("C:\\Program Files"),
+            ..SteamEnv::default()
+        };
+        let libs = vec![SteamLibrary {
+            path: String::from("D:\\SteamLibrary"),
+            has_nwn: true,
+        }];
+
+        // Non-Steam session with no explicit workshop.path must not discover Steam Workshop roots.
+        assert!(!is_steam_exe_dir(&gog_env.exe_dir));
+        assert!(is_steam_exe_dir(
+            "/srv/games/SteamLibrary/steamapps/common/Neverwinter Nights/bin/linux-x86"
+        ));
+        assert!(is_steam_exe_dir(
+            "D:\\SteamLibrary\\steamapps\\common\\Neverwinter Nights\\bin\\win32"
+        ));
+        assert!(derive_workshop_candidates_for_session(&gog_env, &libs, false).is_empty());
+
+        // Steam-connected session discovers normally.
+        let steam_cands = derive_workshop_candidates_for_session(&gog_env, &libs, true);
+        assert!(steam_cands.iter().any(|c| c.source_label == "library-704450"));
+
+        // Non-Steam session with an explicit workshop.path only returns custom (priority 0) roots.
+        let mut custom_env = gog_env;
+        custom_env.custom_path = String::from("E:\\MyWorkshop\\704450");
+        let custom_cands = derive_workshop_candidates_for_session(&custom_env, &libs, false);
+        assert!(!custom_cands.is_empty());
+        assert!(custom_cands.iter().all(|c| c.priority == 0));
+        assert!(!custom_cands.iter().any(|c| c.content_dir.contains("SteamLibrary")));
     }
 
     #[test]

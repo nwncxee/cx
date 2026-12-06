@@ -15,7 +15,7 @@ namespace CX.Alloy;
 internal static unsafe partial class ModelLoad
 {
     private static ExtenderLog? _tileLog;
-    private static TileSetGetTileDataFn _origTileGetData;
+    private static TileSetGetTileDataFn* _tileGetDataSlot;
     private static bool _tileArmed;
 
     /// <summary>The three <c>ReadINT</c>s that open a tile record: id, orientation, height.</summary>
@@ -56,8 +56,8 @@ internal static unsafe partial class ModelLoad
         if (!SymbolMap.Require(log, "ModelLoad.Tiles", SymbolMap.TileSetGetTileData)
             || !EngineLayout.Require(log, "ModelLoad.Tiles", "CNWMessage", "CNWCArea", "CNWTileSet"))
             return;
-        _origTileGetData = hooks.InstallTileSetGetTileData(&OnTileGetData);
-        if (_origTileGetData == null)
+        _tileGetDataSlot = hooks.ChainTileSetGetTileData(&OnTileGetData, 100);
+        if (_tileGetDataSlot == null)
         {
             log.Always("ModelLoad.Tiles: REFUSED -- CNWTileSet::GetTileData did not hook; the engine reads every tile "
                        + "model on the main thread");
@@ -103,7 +103,7 @@ internal static unsafe partial class ModelLoad
     {
         if (_tileArmed && _armed && _tileArea != IntPtr.Zero && tileSet == _tileSet && _tileSet != IntPtr.Zero
             && !_tileBlockOff) TrackTile(id);
-        return _origTileGetData(tileSet, id);
+        return (*_tileGetDataSlot)(tileSet, id);
     }
 
     /// <summary>Peek the grid on the first tile, then hold the engine to what was peeked.</summary>
@@ -196,7 +196,7 @@ internal static unsafe partial class ModelLoad
     {
         if (!_tileKinds.Add(id)) return;
         // the trampoline, not the hooked entry: the read-ahead's own lookups are not records of the loop
-        IntPtr td = _origTileGetData != null ? _origTileGetData(_tileSet, id) : new CNWTileSet(_tileSet).TileSetGetTileData(id);
+        IntPtr td = _tileGetDataSlot != null ? (*_tileGetDataSlot)(_tileSet, id) : new CNWTileSet(_tileSet).TileSetGetTileData(id);
         if (td == IntPtr.Zero) return;
         new CNWTileData(td).TileDataGetModelResRef(resref);
         resref[ResRefChars] = 0;   // a CResRef's 17th byte is its buffered LENGTH, not a terminator

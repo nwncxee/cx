@@ -6,7 +6,8 @@ use cx_host::hooks::HookManager;
 use cx_host::services::workshop::{
     ReloadCallbackFn, WorkshopRustService, activate_mod_at, activate_mod_uid_at_slot,
     add_separator, auto_sort_tier, clear_all_file_pins_host, clear_file_pin_host,
-    configure_ext, create_manifest_uid, encode_snapshot, force_dev_reload,
+    configure_ext, create_manifest_uid, encode_snapshot, find_tileset_culprits_text,
+    force_dev_reload,
     ingest_steam_details_json, link_add, link_remove, missing_meta_ids, move_mod, move_mod_to,
     move_mod_uid_delta, poll_dev_watch, profile_create, profile_delete, profile_export_code,
     profile_import_code, profile_select, remove_separator, report_text, request_reload,
@@ -339,6 +340,18 @@ pub unsafe extern "C" fn cxrs_workshop_status_line(out_buf: *mut u8, cap: usize)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_workshop_report_text(out_buf: *mut u8, cap: usize) -> usize {
     let s = report_text();
+    unsafe { write_out_slice(s.as_bytes(), out_buf, cap) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_workshop_find_tileset_culprits(
+    tileset_ptr: *const u8,
+    tileset_len: usize,
+    out_buf: *mut u8,
+    cap: usize,
+) -> usize {
+    let tileset = unsafe { read_utf8(tileset_ptr, tileset_len) };
+    let s = find_tileset_culprits_text(&tileset);
     unsafe { write_out_slice(s.as_bytes(), out_buf, cap) }
 }
 
