@@ -88,6 +88,14 @@ public static class UiText
         return w;
     }
 
+    /// <summary>Advance width of typed text (no colour-token stripping, matching <see cref="DrawTyped"/>). Zero-alloc.</summary>
+    public static float MeasureTyped(GlyphAtlas atlas, ReadOnlySpan<char> s)
+    {
+        float w = 0f;
+        foreach (Rune ru in s.EnumerateRunes()) w += atlas.AdvanceOf(ru);
+        return w;
+    }
+
     /// <summary>The first UTF-16 index of the longest tail of typed <paramref name="s"/> that fits in
     /// <paramref name="width"/> (0 when all of it fits); never splits a surrogate pair.</summary>
     public static int TailFrom(GlyphAtlas atlas, string s, float width)
@@ -103,6 +111,64 @@ public static class UiText
             w += a; i = j;
         }
         return i;
+    }
+
+    /// <summary>Adjust the first visible UTF-16 index <paramref name="scroll"/> so <paramref name="caret"/> sits inside
+    /// a <paramref name="width"/> px view, pulling back toward 0 when the tail fits with room to spare. Zero-alloc.</summary>
+    public static int ScrollToCaret(GlyphAtlas atlas, string s, int caret, int scroll, float width)
+    {
+        if (caret < 0) caret = 0;
+        else if (caret > s.Length) caret = s.Length;
+        if (scroll < 0) scroll = 0;
+        else if (scroll > caret) scroll = caret;
+        if (scroll > 0 && scroll < s.Length && char.IsLowSurrogate(s[scroll]) && char.IsHighSurrogate(s[scroll - 1])) scroll--;
+        if (MeasureTyped(atlas, s.AsSpan(scroll, caret - scroll)) > width)
+        {
+            float w = 0f;
+            int i = caret;
+            while (i > 0)
+            {
+                int j = i - 1;
+                if (j > 0 && char.IsLowSurrogate(s[j]) && char.IsHighSurrogate(s[j - 1])) j--;
+                float a = Rune.TryGetRuneAt(s, j, out Rune ru) ? atlas.AdvanceOf(ru) : 0f;
+                if (w + a > width) break;
+                w += a; i = j;
+            }
+            scroll = i;
+        }
+        else if (scroll > 0)
+        {
+            float tailW = MeasureTyped(atlas, s.AsSpan(scroll));
+            while (scroll > 0)
+            {
+                int j = scroll - 1;
+                if (j > 0 && char.IsLowSurrogate(s[j]) && char.IsHighSurrogate(s[j - 1])) j--;
+                float a = Rune.TryGetRuneAt(s, j, out Rune ru) ? atlas.AdvanceOf(ru) : 0f;
+                if (tailW + a > width) break;
+                tailW += a; scroll = j;
+            }
+        }
+        return scroll;
+    }
+
+    /// <summary>The UTF-16 caret index in typed <paramref name="s"/> (drawn from <paramref name="from"/>) closest to
+    /// <paramref name="offsetX"/> px from the text start. Zero-alloc.</summary>
+    public static int IndexAt(GlyphAtlas atlas, string s, int from, float offsetX)
+    {
+        if (from < 0) from = 0;
+        else if (from > s.Length) from = s.Length;
+        if (offsetX <= 0f) return from;
+        float pen = 0f;
+        int i = from;
+        while (i < s.Length)
+        {
+            Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int used);
+            float a = atlas.AdvanceOf(ru);
+            if (offsetX < pen + a * 0.5f) return i;
+            pen += a;
+            i += used;
+        }
+        return s.Length;
     }
 
     /// <summary>Advance width of a string (no draw); its colour tokens take no room.</summary>
