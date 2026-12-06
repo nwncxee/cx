@@ -700,7 +700,7 @@ internal sealed class SpellbookWindow
         _hits.Add(new HitRect(HitKind.Close, closeX0, btnY0, closeX1, btnY1));
 
         float baseY = CenterBaseline(Y, titleH, text);
-        UiText.Draw(fg, text, "CX Spellbook", X + pad, baseY, Tx, closeX0 - gap, _openAlpha);
+        UiText.Draw(fg, text, "Spellbook", X + pad, baseY, Tx, closeX0 - gap, _openAlpha);
     }
 
     private void DrawClassAndLoadoutBar(

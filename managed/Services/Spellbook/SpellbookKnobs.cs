@@ -24,8 +24,8 @@ internal static class SpellbookKnobs
     static SpellbookKnobs()
     {
         G = KnobGroup.Declare("spellbook", "Interface", "Spellbook",
-            master: "Enable the CX spellbook & casting tools",
-            masterHelp: "Replaces the stock spellbook with CX's sharp, searchable spellbook with memorization & quickbar loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial.",
+            master: "Enable the Spellbook & casting tools",
+            masterHelp: "Replaces the stock spellbook with a sharp, globally searchable spellbook with memorization loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial.",
             masterDefault: false, masterChanged: SpellbookService.MasterChanged, order: 244, title: "Spellbook");
         Enabled = G.Master!;
 

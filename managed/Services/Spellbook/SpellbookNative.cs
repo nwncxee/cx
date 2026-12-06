@@ -30,6 +30,10 @@ internal static unsafe class SpellbookNative
         public bool TargetCursorReady;
         public bool ExamineReady;
         public bool MemReady;
+        public IntPtr LastRulesPtr;
+        public IntPtr LastSpellArrayPtr;
+        public int LastSpellCount;
+        public string LastServer = "";
         public readonly Dictionary<uint, SpellInfo> SpellCache = new(512);
         public readonly Dictionary<byte, string> ClassNameCache = new(32);
     }
@@ -139,7 +143,25 @@ internal static unsafe class SpellbookNative
     private static CNWRules Rules()
     {
         IntPtr p = _s.RulesSym == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)_s.RulesSym;
-        return new CNWRules(p);
+        var rules = new CNWRules(p);
+        IntPtr spPtr = IntPtr.Zero;
+        int spCount = 0;
+        if (!rules.IsNull)
+        {
+            CNWSpellArray arr = rules.SpellArray;
+            if (!arr.IsNull) { spPtr = arr.Spells.Ptr; spCount = arr.Count; }
+        }
+        string srv = PlayerIdentity.ServerAddress();
+        if (p != _s.LastRulesPtr || spPtr != _s.LastSpellArrayPtr || spCount != _s.LastSpellCount
+            || !string.Equals(srv, _s.LastServer, StringComparison.Ordinal))
+        {
+            ClearCaches();
+            _s.LastRulesPtr = p;
+            _s.LastSpellArrayPtr = spPtr;
+            _s.LastSpellCount = spCount;
+            _s.LastServer = srv;
+        }
+        return rules;
     }
 
     internal static SpellInfo? GetSpellInfo(uint spellId)
@@ -287,11 +309,12 @@ internal static unsafe class SpellbookNative
                     if (memCount > 0 && cv.MinAbilityMet[lv]) cv.MaxDisplayLevel = lv;
                 }
 
-                // Known spells
+                // Known spells (supports all 4 custom-hak combinations of MemorizesSpells x SpellbookRestricted,
+                // plus prestige caster progression where slots exist even below base MinCastingLevel)
                 if (cv.SpellbookRestricted)
                 {
                     CExoArrayListUInt knownList = ci.KnownLists[lv];
-                    int kCount = Math.Clamp(knownList.Count, 0, 512);
+                    int kCount = Math.Clamp(knownList.Count, 0, 2048);
                     uint* ids = (uint*)knownList.Data;
                     for (int k = 0; k < kCount && ids != null; k++)
                     {
@@ -299,12 +322,12 @@ internal static unsafe class SpellbookNative
                         if (sid < (uint)spellCount)
                             cv.Known[lv].Add(new KnownSpellItem(sid, false, lv));
                     }
-                    if (!cv.MemorizesSpells && (kCount > 0 || spdLeft[lv] > 0) && cv.MinAbilityMet[lv])
-                        cv.MaxDisplayLevel = lv;
                 }
-                else if (cv.ClassLevel >= cls.MinCastingLevel)
+                else if (cv.ClassLevel >= cls.MinCastingLevel
+                         || (cv.MemorizesSpells && cv.Memorized[lv].Count > 0)
+                         || spdLeft[lv] > 0)
                 {
-                    // Unrestricted divine caster (Cleric, Druid, Paladin, Ranger): scan spell array + domains
+                    // Unrestricted caster (Cleric, Druid, Paladin, Ranger, or custom hak class): scan spell array + domains
                     for (int sid = 0; sid < spellCount; sid++)
                     {
                         CNWSpell sp = spellArr.SpellAt(sid);
@@ -317,6 +340,9 @@ internal static unsafe class SpellbookNative
                         AddDomainSpell(rules, cv.Domain2, lv, spellCount, cv.Known[lv]);
                     }
                 }
+
+                if (!cv.MemorizesSpells && (cv.Known[lv].Count > 0 || spdLeft[lv] > 0) && cv.MinAbilityMet[lv])
+                    cv.MaxDisplayLevel = lv;
             }
 
             snap.Classes.Add(cv);
@@ -647,6 +673,7 @@ internal static unsafe class SpellbookNative
             for (int i = 0; i < entries.Length && nDes < 32; i++)
             {
                 if (entries[i].Level != lv) continue;
+                if (GetSpellInfo(entries[i].SpellId) is not { Defined: true }) continue;
                 desBuf[nDes++] = new CxDesiredSpell
                 {
                     SpellId = entries[i].SpellId,

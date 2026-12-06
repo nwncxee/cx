@@ -239,7 +239,8 @@ internal sealed class SpellbookSnapshot
     public byte MetaCost(byte meta) => CX.Framework.RustHost.SpellMetaCost(
         meta, MetaCosts[1], MetaCosts[2], MetaCosts[3], MetaCosts[4], MetaCosts[5], MetaCosts[6]);
 
-    /// <summary>Look up live remaining casts for a configured radial wedge or spell entry.</summary>
+    /// <summary>Look up live remaining casts for a configured radial wedge or spell entry, including
+    /// metamagic-adjusted casts for spontaneous casters using live ruleset costs.</summary>
     public byte UsesLeftFor(uint spellId, byte multiClassIdx, byte domainLevel, byte meta)
     {
         for (int i = 0; i < ReadySpells.Count; i++)
@@ -248,6 +249,26 @@ internal sealed class SpellbookSnapshot
             if (e.SpellId == spellId && e.MultiClassIdx == multiClassIdx
                 && e.DomainLevel == domainLevel && e.Meta == meta)
                 return e.UsesLeft;
+        }
+        if (meta != 0 && (OwnedMetaMask & meta) == meta)
+        {
+            byte cost = MetaCost(meta);
+            for (int c = 0; c < Classes.Count; c++)
+            {
+                CasterClassView cv = Classes[c];
+                if (cv.MultiClassIdx != multiClassIdx || cv.MemorizesSpells) continue;
+                for (byte lv = 0; lv < MaxLevels; lv++)
+                {
+                    var known = cv.Known[lv];
+                    for (int k = 0; k < known.Count; k++)
+                    {
+                        if (known[k].SpellId != spellId) continue;
+                        int eff = lv + cost;
+                        if (eff < MaxLevels && cv.MinAbilityMet[eff])
+                            return cv.SpellsPerDayLeft[eff];
+                    }
+                }
+            }
         }
         return 0;
     }

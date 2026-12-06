@@ -662,7 +662,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 
 | Key | Label | Kind | Values / default | Tier | Live | Section | Help |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| spellbook.enabled | Enable the CX spellbook & casting tools | T | **off** | U | L | — | Replaces the stock spellbook with CX's sharp, searchable spellbook with memorization & quickbar loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial. |
+| spellbook.enabled | Enable the Spellbook & casting tools | T | **off** | U | L | — | Replaces the stock spellbook with a sharp, globally searchable spellbook with memorization loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial. |
 | spellbook.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale for the spellbook, quickcast, and spell radial. |
 | spellbook.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | spellbook.sounds | UI sound effects | T | on | U | L | — | Play crisp GUI audio cues on open, hover sweep, page switch, assignment, and cast. |

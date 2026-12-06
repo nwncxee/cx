@@ -274,5 +274,19 @@ internal static class SpellbookSelfCheck
                 TextInput.PasteText = realPaste;
             }
         }
+
+        // 12. Data-driven spontaneous metamagic UsesLeftFor uses live ruleset MetaCosts (not hardcoded +2)
+        {
+            var snap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            snap.MetaCosts[1] = 1; // custom server ruleset: Empower costs +1 instead of +2
+            var sc = new CasterClassView { MultiClassIdx = 0, ClassId = 42, ClassName = "CustomCaster", MemorizesSpells = false };
+            sc.ClearLevels();
+            sc.Known[3].Add(new KnownSpellItem(58, false, 3));
+            sc.MinAbilityMet[4] = true;
+            sc.SpellsPerDayLeft[4] = 5;
+            snap.Classes.Add(sc);
+            check.Expect(snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower) == 5,
+                $"UsesLeftFor computes spontaneous metamagic casts from live ruleset MetaCosts (got {snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower)})");
+        }
     }
 }
