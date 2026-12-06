@@ -127,18 +127,24 @@ internal sealed partial class InventoryWindow
 
     /// <summary>The drop rules over a loot cell, as the stock container grid has them: onto a like stack -> Merge (the grid's
     /// merge ignores the source); a free footprint on a page the server has sent -> Put (<c>CGuiContainer::ProcessItemDrop</c>'s
-    /// <c>RepositoryMove</c> to the container); a worn item is refused (the stock grid ignores an equip slot's drag).</summary>
+    /// <c>RepositoryMove</c> to the container); a backpack item dropped onto an occupied cell -> Put at <see cref="AutoCell"/>
+    /// (matching <c>CGuiMultiInvbox::HandleDragDropAsDest</c>, so the server finds room or expands a placeable to a new page),
+    /// unless the container is fixed-size and known full; a worn item or a bag into an item bag is refused.</summary>
     private InvAction? LootDrop(InvHit h, bool describe)
     {
         uint oid = _dragOid;
         InvItem it = Info(oid);
         if (_dragFromSlot >= 0) return new InvAction(InvActKind.Refused, oid, Text: describe ? "Unequip it first." : "");
+        if (Loot.IsItem && it.Container) return new InvAction(InvActKind.Refused, oid, Text: describe ? "A bag cannot go inside a bag." : "");
         Footprint(h, LootModel.Cols, LootModel.Rows, out int x, out int y);
         int under = Loot.ItemAt(h.X, h.Y);
         if (under >= 0 && Loot.Items[under].Oid != oid && Mergeable(Loot.Items[under], it))
             return new InvAction(InvActKind.Merge, Loot.Items[under].Oid, Other: oid);
         if (Loot.Blank(y / LootModel.Rows)) return new InvAction(InvActKind.Refused, oid, Text: describe ? Loading : "");
-        if (!Loot.Fits(x, y, _dragW, _dragH, oid, Loot.Pages)) return new InvAction(InvActKind.Refused, oid, Text: describe ? "No room there." : "");
+        if (!Loot.Fits(x, y, _dragW, _dragH, oid, Loot.Pages))
+            return _dragFromLoot || LootFull(_dragW, _dragH)
+                ? new InvAction(InvActKind.Refused, oid, Text: describe ? "No room there." : "")
+                : new InvAction(InvActKind.Put, oid, X: AutoCell, Y: AutoCell, Other: Loot.Oid);
         if (_dragFromLoot && it.X == x && it.Y == y) return null;
         return new InvAction(InvActKind.Put, oid, X: x, Y: y, Other: Loot.Oid);
     }
@@ -212,6 +218,17 @@ internal sealed partial class InventoryWindow
     {
         if (Model.FirstFree(w, h, 0, PageLimit, out _, out _)) return false;
         for (int p = 0; p < PageLimit; p++) if (Model.Blank(p)) return false;
+        return true;
+    }
+
+    /// <summary>No container page has room for a <paramref name="w"/>x<paramref name="h"/> item, every page is known,
+    /// and the container cannot add another page (an item bag is fixed-size; a placeable expands up to
+    /// <see cref="LootModel.MaxPages"/>).</summary>
+    private bool LootFull(int w, int h)
+    {
+        if (!Loot.IsItem && Loot.Pages < LootModel.MaxPages) return false;
+        if (Loot.FirstFree(w, h, 0, Loot.Pages, out _, out _)) return false;
+        for (int p = 0; p < Loot.Pages; p++) if (Loot.Blank(p)) return false;
         return true;
     }
 
