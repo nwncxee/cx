@@ -152,8 +152,9 @@ internal static unsafe class SpellbookNative
         CNWSpell sp = arr.SpellAt((int)spellId);
         if (sp.IsNull) return null;
 
-        string name = Native.TlkText(sp.Name);
-        if (string.IsNullOrWhiteSpace(name)) name = $"Spell #{spellId}";
+        string rawName = sp.Name != uint.MaxValue ? Native.TlkText(sp.Name) : "";
+        bool defined = !string.IsNullOrWhiteSpace(rawName);
+        string name = defined ? rawName : $"Spell #{spellId}";
         string desc = sp.Desc != uint.MaxValue ? Native.TlkText(sp.Desc) : "";
         string icon = DecodeResRef(sp.IconResRef);
         string range = ReadCString(sp.RangePtr);
@@ -173,6 +174,7 @@ internal static unsafe class SpellbookNative
             AllowedMeta = sp.MetaMagic,
             Hostile = sp.HostileSetting != 0,
             Spontaneous = sp.SpontaneouslyCast != 0,
+            Defined = defined,
             NameUtf8 = Encoding.UTF8.GetBytes(name),
         };
         _s.SpellCache[spellId] = info;
@@ -190,8 +192,10 @@ internal static unsafe class SpellbookNative
         return resolved;
     }
 
-    /// <summary>Populate <paramref name="snap"/> from the live player creature, stats, rules, and current target.</summary>
-    internal static bool FillSnapshot(SpellbookSnapshot snap)
+    /// <summary>Populate <paramref name="snap"/> from the live player creature, stats, rules, and current target.
+    /// When <paramref name="latchedTargetOid"/> is valid (e.g. captured when opening the Spell Radial before the
+    /// pointer moves onto wedges), it takes precedence over live hover so target awareness never drops.</summary>
+    internal static bool FillSnapshot(SpellbookSnapshot snap, uint latchedTargetOid = TargetSnapshot.Invalid)
     {
         snap.Classes.Clear();
         snap.ReadySpells.Clear();
@@ -225,8 +229,8 @@ internal static unsafe class SpellbookNative
                 snap.OwnedMetaMask |= bit;
         }
 
-        // Target snapshot (prefer TabTargetService.Lock, fall back to HoveredOid)
-        snap.Target = ReadCurrentTarget(app, cre, playerOid);
+        // Target snapshot (prefer latched target, then TabTargetService.Lock, then HoveredOid)
+        snap.Target = ReadCurrentTarget(app, cre, playerOid, latchedTargetOid);
 
         // Caster classes
         CNWSpellArray spellArr = rules.SpellArray;
@@ -379,9 +383,11 @@ internal static unsafe class SpellbookNative
         }
     }
 
-    private static TargetSnapshot ReadCurrentTarget(IntPtr app, CNWCCreature player, uint playerOid)
+    private static TargetSnapshot ReadCurrentTarget(IntPtr app, CNWCCreature player, uint playerOid, uint latchedTargetOid)
     {
-        uint oid = TabTargetService.Lock;
+        uint oid = latchedTargetOid;
+        if (oid == 0 || oid == TargetSnapshot.Invalid)
+            oid = TabTargetService.Lock;
         if (oid == 0 || oid == TargetSnapshot.Invalid)
             oid = player.HoveredOid;
         if (oid == 0 || oid == TargetSnapshot.Invalid)
@@ -390,6 +396,14 @@ internal static unsafe class SpellbookNative
             return new TargetSnapshot(playerOid, SpellTargetKind.Self, "Self", new CNWCObject(player.Ptr).Position);
 
         IntPtr go = EngineFn.GetGameObject(app, oid);
+        if (go == IntPtr.Zero && latchedTargetOid != TargetSnapshot.Invalid)
+        {
+            oid = TabTargetService.Lock;
+            if (oid == 0 || oid == TargetSnapshot.Invalid) oid = player.HoveredOid;
+            if (oid == playerOid)
+                return new TargetSnapshot(playerOid, SpellTargetKind.Self, "Self", new CNWCObject(player.Ptr).Position);
+            go = oid == 0 || oid == TargetSnapshot.Invalid ? IntPtr.Zero : EngineFn.GetGameObject(app, oid);
+        }
         if (go == IntPtr.Zero)
             return new TargetSnapshot(TargetSnapshot.Invalid, SpellTargetKind.None, "", Vector3.Zero);
 
@@ -475,11 +489,20 @@ internal static unsafe class SpellbookNative
         return true;
     }
 
+    private const ushort TargetBitSelf = 1;
+    private const ushort TargetBitCreature = 2;
+    private const ushort TargetBitGround = 4;
+    private const ushort TargetBitItem = 8;
+    private const ushort TargetBitDoor = 16;
+    private const ushort TargetBitPlaceable = 32;
+
     /// <summary>Smart cast: uses Verus-verified contextual dispatch to cast directly on self/target or enter
-    /// NWN's native targeting cursor/AoE decal.</summary>
+    /// NWN's native targeting cursor/AoE decal. When <paramref name="directOnTarget"/> is true (Spell Radial
+    /// opened while highlighting a world object), any spell whose <c>TargetType</c> accepts that object casts
+    /// immediately without prompting for an area click (while still protecting against buffing hostile foes).</summary>
     internal static void CastSpell(
         SpellbookSnapshot snap, uint spellId, byte classIdx, byte domainLevel, byte meta,
-        bool spontaneous, bool forceSelf = false, bool forceCursor = false)
+        bool spontaneous, bool forceSelf = false, bool forceCursor = false, bool directOnTarget = false)
     {
         SpellInfo? info = GetSpellInfo(spellId);
         ushort targetType = info?.TargetType ?? 7;
@@ -488,7 +511,24 @@ internal static unsafe class SpellbookNative
         byte dispatch;
         if (forceSelf) dispatch = SpellDispatch.OnSelf;
         else if (forceCursor) dispatch = SpellDispatch.Cursor;
-        else RustHost.SpellClassifyTarget(snap.Target.Kind, targetType, hostile, out _, out dispatch);
+        else
+        {
+            RustHost.SpellClassifyTarget(snap.Target.Kind, targetType, hostile, out _, out dispatch);
+            if (directOnTarget && dispatch == SpellDispatch.Cursor && snap.Target.Valid)
+            {
+                bool accepts = snap.Target.Kind switch
+                {
+                    SpellTargetKind.Neutral => (targetType & (TargetBitCreature | TargetBitGround)) != 0,
+                    SpellTargetKind.Friend => (targetType & TargetBitCreature) != 0,
+                    SpellTargetKind.Hostile => hostile && (targetType & (TargetBitCreature | TargetBitGround)) != 0,
+                    SpellTargetKind.Door => (targetType & (TargetBitDoor | TargetBitGround)) != 0,
+                    SpellTargetKind.Placeable => (targetType & (TargetBitPlaceable | TargetBitGround)) != 0,
+                    SpellTargetKind.Item => (targetType & TargetBitItem) != 0,
+                    _ => false,
+                };
+                if (accepts) dispatch = SpellDispatch.OnTarget;
+            }
+        }
 
         if (dispatch == SpellDispatch.OnSelf && _s.CastReady && snap.PlayerOid != TargetSnapshot.Invalid)
         {

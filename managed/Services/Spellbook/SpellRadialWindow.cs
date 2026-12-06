@@ -68,8 +68,10 @@ internal sealed class SpellRadialWindow
         public byte IsSla;
     }
 
+    private enum RenameKind : byte { None, Page, Profile }
+
     public bool Open { get; private set; }
-    public bool Renaming => _renaming;
+    public bool Renaming => _renameKind != RenameKind.None;
 
     public byte ActivePage
     {
@@ -106,7 +108,7 @@ internal sealed class SpellRadialWindow
     private int _hoverHit = -1;
     private int _openBtn;
     private float _openPressX, _openPressY;
-    private bool _renaming;
+    private RenameKind _renameKind;
     private byte _renamePage;
     private readonly StringBuilder _renameBuf = new(24);
     private string _renameDisplay = "";
@@ -243,8 +245,9 @@ internal sealed class SpellRadialWindow
     public void SwitchProfile(string charKey, string profile)
     {
         _charKey = SafeCharKey(charKey);
-        ActiveProfile = string.IsNullOrWhiteSpace(profile) ? "default" : profile;
+        ActiveProfile = string.IsNullOrWhiteSpace(profile) ? "default" : SpellbookStore.SafeKey(profile, 24);
         LoadProfile(_charKey, ActiveProfile);
+        if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
         OnFeedback?.Invoke($"Radial profile: {ActiveProfile}");
     }
 
@@ -275,8 +278,229 @@ internal sealed class SpellRadialWindow
         for (int i = 0; i < PageCount; i++)
             _pageNames[i] = SpellbookStore.DefaultPageNames[i];
         SaveProfile();
+        if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
         _profileLoaded = true;
         OnFeedback?.Invoke($"Created radial profile: {ActiveProfile}");
+    }
+
+    public void StartRenameProfile(string charKey)
+    {
+        EnsureLoaded(charKey);
+        _renameBuf.Clear();
+        _renameBuf.Append(ActiveProfile);
+        _renameDisplay = ActiveProfile;
+        _renameKind = RenameKind.Profile;
+        _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
+        OnSound?.Invoke("gui_button");
+    }
+
+    public bool RenameProfile(string charKey, string newName)
+    {
+        EnsureLoaded(charKey);
+        string clean = SpellbookStore.SafeKey((newName ?? "").Trim(), 24);
+        if (string.IsNullOrWhiteSpace(newName) || clean.Length == 0)
+        {
+            OnSound?.Invoke("gui_empty");
+            return false;
+        }
+        if (string.Equals(clean, ActiveProfile, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        List<string> existing = SpellbookStore.ListRadialProfiles(_charKey);
+        for (int i = 0; i < existing.Count; i++)
+        {
+            if (string.Equals(existing[i], clean, StringComparison.OrdinalIgnoreCase))
+            {
+                OnSound?.Invoke("gui_empty");
+                OnFeedback?.Invoke($"Radial profile '{clean}' already exists.");
+                return false;
+            }
+        }
+
+        Span<CxRadialSlotEntry> buf = stackalloc CxRadialSlotEntry[SpellbookStore.MaxRadialSlots];
+        int count = CollectSlots(buf);
+        if (CanPersist(_charKey))
+            SpellbookStore.RenameRadialProfile(_charKey, ActiveProfile, clean, buf[..count], _pageNames);
+        ActiveProfile = clean;
+        OnSound?.Invoke("gui_button");
+        OnFeedback?.Invoke($"Radial profile renamed to '{ActiveProfile}'.");
+        return true;
+    }
+
+    public bool DeleteActiveProfile(string charKey)
+    {
+        EnsureLoaded(charKey);
+        List<string> existing = SpellbookStore.ListRadialProfiles(_charKey);
+        string? next = null;
+        for (int i = 0; i < existing.Count; i++)
+        {
+            if (!string.Equals(existing[i], ActiveProfile, StringComparison.OrdinalIgnoreCase))
+            {
+                next = existing[i];
+                break;
+            }
+        }
+        if (next == null)
+        {
+            OnSound?.Invoke("gui_empty");
+            OnFeedback?.Invoke("Cannot delete the only radial profile.");
+            return false;
+        }
+        string old = ActiveProfile;
+        if (CanPersist(_charKey)) SpellbookStore.DeleteRadialProfile(_charKey, old);
+        ActiveProfile = next;
+        LoadProfile(_charKey, ActiveProfile);
+        if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
+        OnSound?.Invoke("gui_quick_erase");
+        OnFeedback?.Invoke($"Deleted radial profile '{old}', switched to '{ActiveProfile}'.");
+        return true;
+    }
+
+    public void DuplicateActiveProfile(string charKey)
+    {
+        EnsureLoaded(charKey);
+        string candidate = NextFreeProfileName(_charKey, ActiveProfile);
+        ActiveProfile = candidate;
+        SaveProfile();
+        if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
+        OnSound?.Invoke("gui_learnspell");
+        OnFeedback?.Invoke($"Duplicated radial profile as '{ActiveProfile}'.");
+    }
+
+    /// <summary>Clone another character's saved radial profile into a new profile on <paramref name="charKey"/>,
+    /// skipping spells missing from the current module's <c>spells.2da</c> or unknown by this character, and
+    /// remapping <c>ClassIdx</c> / <c>DomainLevel</c> / owned metamagic onto this character's spellbook.</summary>
+    public void CloneProfileFrom(string charKey, string sourceIdentityKey, string sourceProfile,
+                                 string sourceLabel, SpellbookSnapshot snap,
+                                 out int copied, out int skippedMissing, out int skippedUnknown)
+    {
+        EnsureLoaded(charKey);
+        copied = 0;
+        skippedMissing = 0;
+        skippedUnknown = 0;
+
+        Span<CxRadialSlotEntry> src = stackalloc CxRadialSlotEntry[SpellbookStore.MaxRadialSlots];
+        string[] srcPages = new string[PageCount];
+        int srcCount = SpellbookStore.LoadRadialProfileByIdentity(sourceIdentityKey, sourceProfile, src, srcPages);
+
+        string newName = NextFreeProfileName(_charKey, sourceProfile);
+        Array.Clear(_slots);
+        for (int i = 0; i < PageCount; i++)
+            _pageNames[i] = srcPages[i];
+
+        for (int i = 0; i < srcCount; i++)
+        {
+            CxRadialSlotEntry e = src[i];
+            if (e.Page >= PageCount || e.Wedge >= WedgeCount) continue;
+
+            SpellInfo? info = ResolveSpellInfo(snap, e.SpellId);
+            if (info == null || !info.Defined)
+            {
+                skippedMissing++;
+                continue;
+            }
+
+            if (!TryRemapSpellForCharacter(snap, e, out byte newClassIdx, out byte newDomLevel, out byte newMeta))
+            {
+                skippedUnknown++;
+                continue;
+            }
+
+            _slots[e.Page, e.Wedge] = new WedgeSlot
+            {
+                Assigned = true,
+                SpellId = e.SpellId,
+                ClassIdx = newClassIdx,
+                DomainLevel = newDomLevel,
+                Meta = newMeta,
+                IsSla = e.IsSla,
+            };
+            copied++;
+        }
+
+        ActiveProfile = newName;
+        SaveProfile();
+        if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
+        _profileLoaded = true;
+        _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
+        OnSound?.Invoke("gui_learnspell");
+
+        string msg = $"Cloned '{sourceLabel}' -> '{ActiveProfile}': {copied} spell{(copied == 1 ? "" : "s")} copied";
+        if (skippedMissing > 0) msg += $", {skippedMissing} missing in module";
+        if (skippedUnknown > 0) msg += $", {skippedUnknown} not known";
+        OnFeedback?.Invoke(msg + ".");
+    }
+
+    private static string NextFreeProfileName(string charKey, string baseName)
+    {
+        string cleanBase = SpellbookStore.SafeKey(baseName, 20);
+        if (cleanBase.Length == 0) cleanBase = "profile";
+        List<string> existing = SpellbookStore.ListRadialProfiles(charKey);
+        if (!ProfileNameTaken(existing, cleanBase)) return cleanBase;
+        for (int n = 2; n < 1000; n++)
+        {
+            string candidate = $"{cleanBase}_{n}";
+            if (!ProfileNameTaken(existing, candidate)) return candidate;
+        }
+        return cleanBase + "_copy";
+    }
+
+    private static bool ProfileNameTaken(List<string> existing, string candidate)
+    {
+        for (int i = 0; i < existing.Count; i++)
+            if (string.Equals(existing[i], candidate, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
+    private static bool TryRemapSpellForCharacter(SpellbookSnapshot snap, CxRadialSlotEntry e,
+                                                  out byte classIdx, out byte domainLevel, out byte meta)
+    {
+        // 1. Exact match in ready spells (preserving metamagic if already prepared/ready)
+        for (int i = 0; i < snap.ReadySpells.Count; i++)
+        {
+            ReadySpellEntry r = snap.ReadySpells[i];
+            if (r.SpellId == e.SpellId && r.Meta == e.Meta)
+            {
+                classIdx = r.MultiClassIdx;
+                domainLevel = r.DomainLevel;
+                meta = r.Meta;
+                return true;
+            }
+        }
+        // 2. Base spell match in ready spells (keep metamagic only if target character owns those feats)
+        for (int i = 0; i < snap.ReadySpells.Count; i++)
+        {
+            ReadySpellEntry r = snap.ReadySpells[i];
+            if (r.SpellId == e.SpellId)
+            {
+                classIdx = r.MultiClassIdx;
+                domainLevel = r.DomainLevel;
+                meta = (snap.OwnedMetaMask & e.Meta) == e.Meta ? e.Meta : (byte)0;
+                return true;
+            }
+        }
+        // 3. Match across any caster class's known spell list (including domains)
+        for (int c = 0; c < snap.Classes.Count; c++)
+        {
+            CasterClassView cv = snap.Classes[c];
+            for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
+            {
+                var known = cv.Known[lv];
+                for (int k = 0; k < known.Count; k++)
+                {
+                    if (known[k].SpellId != e.SpellId) continue;
+                    classIdx = cv.MultiClassIdx;
+                    domainLevel = known[k].IsDomain ? lv : (byte)0;
+                    meta = (snap.OwnedMetaMask & e.Meta) == e.Meta ? e.Meta : (byte)0;
+                    return true;
+                }
+            }
+        }
+        classIdx = 0;
+        domainLevel = 0;
+        meta = 0;
+        return false;
     }
 
     public void OpenAt(float cx, float cy, int vw, int vh, string charKey, int openedByButton = 0)
@@ -316,7 +540,7 @@ internal sealed class SpellRadialWindow
         _renameBuf.Clear();
         _renameBuf.Append(_pageNames[p]);
         _renameDisplay = _pageNames[p];
-        _renaming = true;
+        _renameKind = RenameKind.Page;
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
         OnSound?.Invoke("gui_button");
     }
@@ -334,14 +558,23 @@ internal sealed class SpellRadialWindow
 
     private void CommitRename()
     {
-        if (!_renaming) return;
-        int p = _renamePage % PageCount;
-        string clean = _renameBuf.ToString().Replace('|', ' ').Trim();
-        if (clean.Length > MaxPageNameLen) clean = clean[..MaxPageNameLen];
-        _pageNames[p] = clean.Length > 0 ? clean : SpellbookStore.DefaultPageNames[p];
-        _renaming = false;
+        if (_renameKind == RenameKind.None) return;
+        RenameKind kind = _renameKind;
+        string raw = _renameBuf.ToString();
+        _renameKind = RenameKind.None;
         _renameBuf.Clear();
         _renameDisplay = "";
+
+        if (kind == RenameKind.Profile)
+        {
+            RenameProfile(_charKey, raw);
+            return;
+        }
+
+        int p = _renamePage % PageCount;
+        string clean = raw.Replace('|', ' ').Trim();
+        if (clean.Length > MaxPageNameLen) clean = clean[..MaxPageNameLen];
+        _pageNames[p] = clean.Length > 0 ? clean : SpellbookStore.DefaultPageNames[p];
         SaveProfile();
         OnSound?.Invoke("gui_button");
         OnFeedback?.Invoke($"Radial page {p + 1} renamed to '{_pageNames[p]}'.");
@@ -349,8 +582,8 @@ internal sealed class SpellRadialWindow
 
     private void CancelRename()
     {
-        if (!_renaming) return;
-        _renaming = false;
+        if (_renameKind == RenameKind.None) return;
+        _renameKind = RenameKind.None;
         _renameBuf.Clear();
         _renameDisplay = "";
         OnSound?.Invoke("gui_close");
@@ -361,7 +594,7 @@ internal sealed class SpellRadialWindow
         Open = false;
         _hoverHit = -1;
         _openBtn = 0;
-        _renaming = false;
+        _renameKind = RenameKind.None;
         _renameBuf.Clear();
         _renameDisplay = "";
         Array.Clear(_hoverAnim);
@@ -376,7 +609,7 @@ internal sealed class SpellRadialWindow
         if (!Open) return false;
         UpdateHover(x, y, playSound: false);
 
-        if (_renaming)
+        if (_renameKind != RenameKind.None)
         {
             if (down && _hoverHit != -1) CommitRename();
             return true;
@@ -491,7 +724,7 @@ internal sealed class SpellRadialWindow
     {
         if (!Open) return false;
 
-        if (_renaming)
+        if (_renameKind != RenameKind.None)
         {
             if (sdlKey == SdlKEscape)
             {
@@ -577,9 +810,10 @@ internal sealed class SpellRadialWindow
 
     public void Type(string text)
     {
-        if (!_renaming || string.IsNullOrEmpty(text)) return;
+        if (_renameKind == RenameKind.None || string.IsNullOrEmpty(text)) return;
+        int maxLen = _renameKind == RenameKind.Profile ? 24 : MaxPageNameLen;
         bool changed = false;
-        for (int i = 0; i < text.Length && _renameBuf.Length < MaxPageNameLen; i++)
+        for (int i = 0; i < text.Length && _renameBuf.Length < maxLen; i++)
         {
             char c = text[i];
             if (c >= ' ' && c != '|')
@@ -716,20 +950,29 @@ internal sealed class SpellRadialWindow
                 if (info != null && ctxMode != 0)
                     RustHost.SpellClassifyTarget(snap.Target.Kind, info.TargetType, info.Hostile, out rel, out _);
 
-                bool incompatible = ctxMode == 1 && rel == SpellRelevance.Incompatible;
+                bool incompatible = ctxMode != 0 && rel == SpellRelevance.Incompatible;
                 bool recommended = ctxMode == 2 && rel == SpellRelevance.Recommended && uses > 0;
                 bool depleted = uses == 0;
+                float recPulse = recommended && anim ? 0.5f + 0.5f * MathF.Sin(elapsed * 5.2f) : 1f;
 
-                float wedgeAlpha = (hovered ? 1f : (incompatible || depleted) ? 0.55f : 0.94f) * openAlpha;
-                float iconAlpha = ((incompatible || depleted) ? 0.38f : 1f) * openAlpha;
+                float wedgeAlpha = (hovered || recommended ? 1f : (incompatible || depleted) ? 0.48f : 0.94f) * openAlpha;
+                float iconAlpha = ((incompatible || depleted) ? 0.36f : 1f) * openAlpha;
 
-                SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: hovered, hot: hovered, alpha: wedgeAlpha);
+                SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: hovered || recommended, hot: hovered, alpha: wedgeAlpha);
 
-                if (hovered || recommended)
+                if (recommended)
                 {
-                    Outline(fg, x0, y0, x1, y1, Accent, (hovered ? 1f : 0.85f) * openAlpha);
-                    if (hovered)
-                        Outline(fg, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Accent, 0.7f * openAlpha);
+                    Fill(fg, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Selected, (0.20f + 0.14f * recPulse) * openAlpha);
+                    Outline(fg, x0, y0, x1, y1, Accent, (0.85f + 0.15f * recPulse) * openAlpha);
+                    Outline(fg, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Accent, (0.60f + 0.30f * recPulse) * openAlpha);
+                    float rpad = 2f * scale;
+                    SpellChrome.DrawBrackets(fg, x0 - rpad, y0 - rpad, x1 + rpad, y1 + rpad,
+                        8f * scale, MathF.Max(1.5f, 1.8f * scale), Accent, (0.72f + 0.28f * recPulse) * openAlpha);
+                }
+                else if (hovered)
+                {
+                    Outline(fg, x0, y0, x1, y1, Accent, openAlpha);
+                    Outline(fg, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Accent, 0.7f * openAlpha);
                 }
 
                 float ix = wx - halfIcon;
@@ -783,16 +1026,23 @@ internal sealed class SpellRadialWindow
             }
         }
 
-        DrawCenterHub(skin, bg, fg, small, hubW, hubH, scale, openAlpha, pulse, hoveredSpellName);
+        DrawCenterHub(skin, bg, fg, small, hubW, hubH, scale, openAlpha, pulse, hoveredSpellName, snap.Target, ctxMode);
     }
 
     private void DrawCenterHub(Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small,
-                               float hubW, float hubH, float scale, float openAlpha, float pulse, string? hoveredSpellName)
+                               float hubW, float hubH, float scale, float openAlpha, float pulse,
+                               string? hoveredSpellName, TargetSnapshot target, byte ctxMode)
     {
-        if (_renaming)
+        bool renaming = _renameKind != RenameKind.None;
+        bool showTarget = !renaming && ctxMode != 0 && target.Valid && !string.IsNullOrEmpty(target.Name);
+        if (renaming)
         {
-            hubW = MathF.Max(hubW, 124f * scale);
+            hubW = MathF.Max(hubW, 134f * scale);
             hubH = MathF.Max(hubH, small.LineHeight * 2.2f + 16f * scale);
+        }
+        else if (showTarget)
+        {
+            hubH = MathF.Max(hubH, small.LineHeight * 2f + 20f * scale);
         }
         bool hubHovered = _hoverHit == -1;
         float hx0 = _cx - hubW * 0.5f;
@@ -800,15 +1050,15 @@ internal sealed class SpellRadialWindow
         float hx1 = _cx + hubW * 0.5f;
         float hy1 = _cy + hubH * 0.5f;
 
-        SpellChrome.DrawFrame(bg, skin, hx0, hy0, hx1, hy1, (hubHovered || _renaming ? 0.98f : 0.92f) * openAlpha);
-        if (hubHovered || _renaming)
-            Outline(fg, hx0, hy0, hx1, hy1, _renaming ? Accent : Accent2, 0.85f * openAlpha);
+        SpellChrome.DrawFrame(bg, skin, hx0, hy0, hx1, hy1, (hubHovered || renaming ? 0.98f : 0.92f) * openAlpha);
+        if (hubHovered || renaming)
+            Outline(fg, hx0, hy0, hx1, hy1, renaming ? Accent : Accent2, 0.85f * openAlpha);
 
         float bracketAlpha = MathF.Min(1f, (0.7f + 0.3f * pulse) * openAlpha);
         SpellChrome.DrawBrackets(fg, hx0, hy0, hx1, hy1, 8f * scale, 1.5f * scale, Accent, bracketAlpha);
 
         float pad = 6f * scale;
-        if (_renaming)
+        if (renaming)
         {
             float ex0 = hx0 + pad;
             float ex1 = hx1 - pad;
@@ -824,7 +1074,7 @@ internal sealed class SpellRadialWindow
                 float cx = MathF.Min(tx + UiText.Measure(small, _renameDisplay) + 1f, ex1 - 4f * scale);
                 Fill(fg, cx, ey0 + 3f * scale, cx + MathF.Max(1.5f, 1.5f * scale), ey1 - 3f * scale, Accent, openAlpha);
             }
-            const string hint = "Enter / Esc";
+            string hint = _renameKind == RenameKind.Profile ? "Profile · Enter/Esc" : "Page · Enter/Esc";
             float hw = UiText.Measure(small, hint);
             UiText.Draw(fg, small, hint, _cx - hw * 0.5f, hy1 - 4f * scale - small.LineHeight + small.Ascent, Tx3, hx1 - pad, 0.85f * openAlpha);
             return;
@@ -837,6 +1087,20 @@ internal sealed class SpellRadialWindow
         float titleBase = hy0 + 5f * scale + small.Ascent;
         ChromeCol titleCol = hoveredSpellName != null ? Tx : Accent;
         UiText.Draw(fg, small, title, tX, titleBase, titleCol, hx1 - pad, openAlpha);
+
+        if (showTarget)
+        {
+            ChromeCol tgtCol = target.Kind switch
+            {
+                SpellTargetKind.Hostile => Warn,
+                SpellTargetKind.Friend or SpellTargetKind.Self => Accent2,
+                _ => Tx2,
+            };
+            float tgtW = UiText.Measure(small, target.Name);
+            float tgtX = tgtW <= availW ? _cx - tgtW * 0.5f : hx0 + pad;
+            float tgtBase = hy0 + 5f * scale + small.LineHeight + 1f * scale + small.Ascent;
+            UiText.Draw(fg, small, target.Name, tgtX, tgtBase, tgtCol, hx1 - pad, 0.9f * openAlpha);
+        }
 
         float dotSz = 5f * scale;
         float dotGap = 4f * scale;
@@ -922,11 +1186,16 @@ internal sealed class SpellRadialWindow
     private static string SafeCharKey(string charKey)
         => string.IsNullOrWhiteSpace(charKey) ? "default" : charKey;
 
+    private static bool CanPersist(string charKey)
+        => !string.IsNullOrWhiteSpace(charKey)
+           && (charKey.IndexOf(PlayerIdentity.Sep, StringComparison.Ordinal) < 0 || PlayerIdentity.HasCharacter(charKey));
+
     private void EnsureLoaded(string charKey)
     {
         string safe = SafeCharKey(charKey);
         if (_profileLoaded && string.Equals(_charKey, safe, StringComparison.Ordinal)) return;
         _charKey = safe;
+        ActiveProfile = SpellbookStore.LoadActiveProfile(_charKey);
         LoadProfile(_charKey, ActiveProfile);
     }
 
@@ -954,9 +1223,8 @@ internal sealed class SpellRadialWindow
         _profileLoaded = true;
     }
 
-    private void SaveProfile()
+    private int CollectSlots(Span<CxRadialSlotEntry> buf)
     {
-        Span<CxRadialSlotEntry> buf = stackalloc CxRadialSlotEntry[SpellbookStore.MaxRadialSlots];
         int count = 0;
         for (int p = 0; p < PageCount; p++)
         {
@@ -976,6 +1244,14 @@ internal sealed class SpellRadialWindow
                 };
             }
         }
+        return count;
+    }
+
+    private void SaveProfile()
+    {
+        if (!CanPersist(_charKey)) return;
+        Span<CxRadialSlotEntry> buf = stackalloc CxRadialSlotEntry[SpellbookStore.MaxRadialSlots];
+        int count = CollectSlots(buf);
         SpellbookStore.SaveRadialProfile(_charKey, ActiveProfile, buf[..count], _pageNames);
     }
 

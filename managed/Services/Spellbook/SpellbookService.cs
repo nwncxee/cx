@@ -44,6 +44,7 @@ public sealed class SpellbookService : IExtenderService
         public int QcKeyCode, QcKeyMods, RadialKeyCode, RadialKeyMods;
         public bool LayoutDirty = true, Ready;
         public int LastMouseX, LastMouseY;
+        public uint RadialTargetOid = TargetSnapshot.Invalid;
         public Action<object?>? CtxHandler;
         public Func<object?, CascadeItem[]?>? CtxChildren;
     }
@@ -191,8 +192,10 @@ public sealed class SpellbookService : IExtenderService
         _s.Radial.OnSound = SpellbookNative.PlaySound;
         _s.Radial.OnCast = (sid, ci, dom, meta, forceSelf) =>
         {
+            SpellbookNative.FillSnapshot(_s.Snap, _s.RadialTargetOid);
+            _s.RadialTargetOid = TargetSnapshot.Invalid;
             SpellbookNative.PlaySound("gui_radial_slect");
-            SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, spontaneous: false, forceSelf: forceSelf);
+            SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, spontaneous: false, forceSelf: forceSelf, directOnTarget: true);
         };
         _s.Radial.OnWedgeMenu = OpenRadialWedgeMenu;
         _s.Radial.OnFeedback = msg => Notice.Show(_s.Log, msg);
@@ -271,6 +274,7 @@ public sealed class SpellbookService : IExtenderService
     private sealed record RadialLevelTag(byte Page, byte Wedge, byte Level);
     private sealed record RadialPageSwitchTag(byte Page);
     private sealed record RadialProfileTag(string Profile, bool CreateNew);
+    private sealed record RadialCloneTag(string IdentityKey, string Profile, string Label);
 
     private static void OpenCtxMenu(float x, float y, CascadeItem[] items, Action<object?> onPick, Func<object?, CascadeItem[]?>? onChildren = null)
     {
@@ -337,6 +341,11 @@ public sealed class SpellbookService : IExtenderService
                     else _s.Radial.SwitchProfile(_s.Snap.CharacterKey, pt.Profile);
                     SpellbookNative.PlaySound("gui_button");
                 }
+                else if (tag is RadialCloneTag ct)
+                {
+                    _s.Radial.CloneProfileFrom(_s.Snap.CharacterKey, ct.IdentityKey, ct.Profile, ct.Label, _s.Snap,
+                        out _, out _, out _);
+                }
                 else if (tag is string s)
                 {
                     switch (s)
@@ -346,6 +355,16 @@ public sealed class SpellbookService : IExtenderService
                         case "renamepage":
                             _s.Radial.StartRename(_s.Snap.CharacterKey, page);
                             SpellbookNative.StartTextInput();
+                            break;
+                        case "renameprof":
+                            _s.Radial.StartRenameProfile(_s.Snap.CharacterKey);
+                            SpellbookNative.StartTextInput();
+                            break;
+                        case "dupprof":
+                            _s.Radial.DuplicateActiveProfile(_s.Snap.CharacterKey);
+                            break;
+                        case "delprof":
+                            _s.Radial.DeleteActiveProfile(_s.Snap.CharacterKey);
                             break;
                         case "autofill": _s.Radial.AutoFillPage(_s.Snap.CharacterKey, page, _s.Snap); SpellbookNative.PlaySound("gui_learnspell"); break;
                         case "clearpage": _s.Radial.ClearPage(_s.Snap.CharacterKey, page); SpellbookNative.PlaySound("gui_quick_erase"); break;
@@ -373,11 +392,33 @@ public sealed class SpellbookService : IExtenderService
                     if (s == "prof_root")
                     {
                         var profs = SpellbookStore.ListRadialProfiles(_s.Snap.CharacterKey);
-                        var list = new List<CascadeItem>(profs.Count + 1);
+                        string active = _s.Radial.ActiveProfile;
+                        var list = new List<CascadeItem>(profs.Count + 5);
                         for (int i = 0; i < profs.Count; i++)
-                            list.Add(new CascadeItem(profs[i], tag: new RadialProfileTag(profs[i], false)));
-                        list.Add(new CascadeItem("+ New Profile", tag: new RadialProfileTag("", true)) { RuleAbove = true });
+                        {
+                            bool isCur = string.Equals(profs[i], active, StringComparison.OrdinalIgnoreCase);
+                            list.Add(new CascadeItem(isCur ? $"• {profs[i]}" : profs[i], tag: new RadialProfileTag(profs[i], false)));
+                        }
+                        list.Add(new CascadeItem($"Rename '{active}'...", tag: "renameprof") { RuleAbove = true });
+                        list.Add(new CascadeItem($"Duplicate '{active}'", tag: "dupprof"));
+                        list.Add(new CascadeItem("+ New Profile", tag: new RadialProfileTag("", true)));
+                        list.Add(new CascadeItem("Clone from Character", hasChildren: true, tag: "clone_root"));
+                        if (profs.Count > 1)
+                            list.Add(new CascadeItem($"Delete '{active}'", tag: "delprof") { RuleAbove = true });
                         return list.ToArray();
+                    }
+                    if (s == "clone_root")
+                    {
+                        var others = SpellbookStore.ListOtherRadialProfiles(_s.Snap.CharacterKey);
+                        if (others.Count == 0)
+                            return new[] { new CascadeItem("(No other characters' profiles)", disabled: true) };
+                        var list = new CascadeItem[others.Count];
+                        for (int i = 0; i < others.Count; i++)
+                        {
+                            var o = others[i];
+                            list[i] = new CascadeItem(o.DisplayLabel, tag: new RadialCloneTag(o.IdentityKey, o.ProfileName, o.DisplayLabel));
+                        }
+                        return list;
                     }
                 }
                 else if (tag is RadialLevelTag lt)
@@ -664,10 +705,19 @@ public sealed class SpellbookService : IExtenderService
             return _s.Qc.Open ? "Quickcast opened." : "Quickcast closed.";
         }, "/qc");
 
-        CommandRegistry.Global.Register("/spellradial", "Open the Spell Radial, or /spellradial rename <1-8> <name>", args =>
+        CommandRegistry.Global.Register("/spellradial", "Open the Spell Radial, or /spellradial rename <1-8> <name> | renameprofile <name>", args =>
         {
             if (!SpellbookKnobs.Enabled.V) return "Enable spellbook.enabled first (/spellbook enabled on)";
             string trimmed = args.Trim();
+            if (trimmed.StartsWith("renameprofile ", StringComparison.OrdinalIgnoreCase))
+            {
+                string newName = trimmed["renameprofile ".Length..].Trim();
+                if (newName.Length == 0) return "Usage: /spellradial renameprofile <name>";
+                SpellbookNative.FillSnapshot(_s.Snap);
+                EnsureCharLoaded();
+                _s.Radial.RenameProfile(_s.Snap.CharacterKey, newName);
+                return "";
+            }
             if (trimmed.StartsWith("rename ", StringComparison.OrdinalIgnoreCase))
             {
                 string[] parts = trimmed.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
@@ -777,6 +827,7 @@ public sealed class SpellbookService : IExtenderService
         if (_s.Radial.Open)
         {
             _s.Radial.Close();
+            _s.RadialTargetOid = TargetSnapshot.Invalid;
             SpellbookNative.PlaySound("gui_close");
             if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false;
             SyncKeyboard();
@@ -784,6 +835,7 @@ public sealed class SpellbookService : IExtenderService
         }
         if (!EnsureFacesAndLayout() || _s.Text == null) return;
         SpellbookNative.FillSnapshot(_s.Snap);
+        _s.RadialTargetOid = _s.Snap.Target.Valid ? _s.Snap.Target.Oid : TargetSnapshot.Invalid;
         EnsureCharLoaded();
         int vw = Math.Max(640, TextRig.ViewportW), vh = Math.Max(480, TextRig.ViewportH);
         int cx = x > 0 ? x : vw / 2, cy = y > 0 ? y : vh / 2;
@@ -801,6 +853,7 @@ public sealed class SpellbookService : IExtenderService
     {
         _s.Book.Open = false;
         _s.Radial.Close();
+        _s.RadialTargetOid = TargetSnapshot.Invalid;
         CloseCtxMenu();
         if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false;
         SyncKeyboard();
@@ -906,7 +959,11 @@ public sealed class SpellbookService : IExtenderService
     private static bool HandleQcInput(bool handled) { SyncKeyboard(); return handled; }
     private static bool HandleRadialInput(bool handled)
     {
-        if (!_s.Radial.Open && _s.RadialWin != null) _s.RadialWin.SuppressChords = false;
+        if (!_s.Radial.Open)
+        {
+            _s.RadialTargetOid = TargetSnapshot.Invalid;
+            if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false;
+        }
         if (_s.Radial.Open && _s.Radial.Renaming) SpellbookNative.StartTextInput();
         SyncKeyboard();
         return handled;
@@ -1088,9 +1145,9 @@ public sealed class SpellbookService : IExtenderService
     private static void DrawRadial()
     {
         if (!_s.Radial.Open || !SpellbookKnobs.Enabled.V || !SpellbookKnobs.RadialEnabled.V) return;
-        if (!GameGate.InGame) { _s.Radial.Close(); if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false; SyncKeyboard(); return; }
+        if (!GameGate.InGame) { _s.Radial.Close(); _s.RadialTargetOid = TargetSnapshot.Invalid; if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false; SyncKeyboard(); return; }
         if (!EnsureFacesAndLayout()) return;
-        SpellbookNative.FillSnapshot(_s.Snap);
+        SpellbookNative.FillSnapshot(_s.Snap, _s.RadialTargetOid);
         EnsureCharLoaded();
 
         Skin? skin = BeginSkin(_s.RadialSkin);

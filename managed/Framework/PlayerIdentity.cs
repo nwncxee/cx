@@ -117,7 +117,7 @@ public static unsafe class PlayerIdentity
     public static string Key() => ServerAddress() + Sep + CharacterName();
     /// <summary>True when a <see cref="Key"/> carries a character (the roster had the local player).</summary>
     public static bool HasCharacter(string key) => !key.EndsWith(Sep, StringComparison.Ordinal);
-    private const string Sep = "|";
+    internal const string Sep = "|";
 
     /// <summary>Engine bytes as chars one-to-one, as the roster and the plate read them.</summary>
     private static string Text(byte* buf, uint len)

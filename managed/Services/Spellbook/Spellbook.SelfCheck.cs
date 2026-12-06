@@ -166,5 +166,61 @@ internal static class SpellbookSelfCheck
                 $"Ctrl+R binds 'Ctrl+R' (val='{tk.V}')");
         }
         panel.Close();
+
+        // 9. Per-(server, character) IdentityKey never collides across servers or long hostnames
+        string idSrvA = SpellbookStore.IdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Elminster");
+        string idSrvB = SpellbookStore.IdentityKey("play.very-long-persistent-world-hostname.example:5121" + PlayerIdentity.Sep + "Drizzt");
+        string idOtherSrv = SpellbookStore.IdentityKey("other.server.example:5121" + PlayerIdentity.Sep + "Elminster");
+        check.Expect(idSrvA != idSrvB && idSrvA != idOtherSrv && idSrvA.Contains("elminster") && idSrvB.Contains("drizzt"),
+            $"SpellbookStore.IdentityKey preserves both server and character without truncation collisions ('{idSrvA}' vs '{idSrvB}' vs '{idOtherSrv}')");
+
+        // 10. Cross-character profile cloning handles missing module spells, unknown spells, ClassIdx remapping & page names
+        string srcChar = "selfcheck_srv_a" + PlayerIdentity.Sep + "SourceMage";
+        string dstChar = "selfcheck_srv_b" + PlayerIdentity.Sep + "TargetMage";
+        string srcId = SpellbookStore.IdentityKey(srcChar);
+        var savedProf = SpellbookKnobs.RadialProfiles.Pairs;
+        var savedPages = SpellbookKnobs.RadialPages.Pairs;
+        try
+        {
+            ReadOnlySpan<CxRadialSlotEntry> srcSlots = stackalloc CxRadialSlotEntry[]
+            {
+                new() { Page = 0, Wedge = 0, SpellId = 58, ClassIdx = 2, DomainLevel = 0, Meta = MetaMagicDef.Empower }, // known by target (remap class 2->0, strip unowned Empower)
+                new() { Page = 0, Wedge = 1, SpellId = 9999, ClassIdx = 2, DomainLevel = 0, Meta = 0 },                  // missing in target module's spells.2da
+                new() { Page = 0, Wedge = 2, SpellId = 107, ClassIdx = 2, DomainLevel = 0, Meta = 0 },                   // defined in module, not known by target
+            };
+            string[] srcNames = { "Blaster", "Control", "Buffs", "Healing", "Utility", "Summons", "Defense", "Custom" };
+            SpellbookStore.SaveRadialProfile(srcChar, "boss", srcSlots, srcNames);
+
+            var snap = new SpellbookSnapshot { CharacterKey = dstChar, OwnedMetaMask = 0 };
+            var cv = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
+            cv.ClearLevels();
+            cv.Known[3].Add(new KnownSpellItem(58, false, 3));
+            snap.Classes.Add(cv);
+
+            var rad = new SpellRadialWindow
+            {
+                LookupSpell = id => id switch
+                {
+                    58 => new SpellInfo { SpellId = 58, Name = "Fireball", Defined = true },
+                    107 => new SpellInfo { SpellId = 107, Name = "Magic Missile", Defined = true },
+                    _ => new SpellInfo { SpellId = id, Name = $"Spell #{id}", Defined = false },
+                },
+            };
+            rad.CloneProfileFrom(dstChar, srcId, "boss", "SourceMage", snap,
+                out int copied, out int skippedMissing, out int skippedUnknown);
+            string[] dstNames = rad.GetPageNames(dstChar);
+            Span<CxRadialSlotEntry> loaded = stackalloc CxRadialSlotEntry[SpellbookStore.MaxRadialSlots];
+            string[] reloadedNames = new string[SpellbookStore.MaxRadialPages];
+            int loadedCount = SpellbookStore.LoadRadialProfile(dstChar, rad.ActiveProfile, loaded, reloadedNames);
+            check.Expect(copied == 1 && skippedMissing == 1 && skippedUnknown == 1
+                      && loadedCount == 1 && loaded[0].SpellId == 58 && loaded[0].ClassIdx == 0 && loaded[0].Meta == 0
+                      && dstNames[0] == "Blaster" && reloadedNames[0] == "Blaster",
+                $"CloneProfileFrom remaps known spells, skips missing/unknown hak spells, and preserves page names (copied={copied}, missing={skippedMissing}, unknown={skippedUnknown})");
+        }
+        finally
+        {
+            SpellbookKnobs.RadialProfiles.Replace(savedProf);
+            SpellbookKnobs.RadialPages.Replace(savedPages);
+        }
     }
 }

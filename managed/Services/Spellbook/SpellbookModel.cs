@@ -122,6 +122,7 @@ internal sealed class SpellInfo
     public byte AllowedMeta;
     public bool Hostile;
     public bool Spontaneous;
+    public bool Defined;
     public byte[] NameUtf8 = Array.Empty<byte>();
 }
 
