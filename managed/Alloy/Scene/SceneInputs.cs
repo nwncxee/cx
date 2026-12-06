@@ -207,7 +207,7 @@ public sealed unsafe partial class SceneInputs : IExtenderService
             // before, and re-emitting it unchanged would spend one frame of the fade standing still.
             float k = (float)_ghostLeft[i] / (FadeFrames + 1);
             var pw = _ghostPosW[i];
-            FrameInputs.RecordAreaLight(_ghostId[i], new Vector3(pw.X, pw.Y, pw.Z), pw.W * k, _ghostCol[i] * k, _ghostAmb[i]);
+            FrameInputs.RecordAreaLight(_ghostId[i], new Vector3(pw.X, pw.Y, pw.Z), pw.W * k, _ghostCol[i] * k, _ghostAmb[i], ghost: true);
         }
     }
     /// <summary>RenderInterface::GetGlobalShaderParamf -- param 0x12 = the engine's light-radius multiplier.</summary>

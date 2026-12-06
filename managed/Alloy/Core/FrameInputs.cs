@@ -153,6 +153,12 @@ public static class FrameInputs
     /// <summary>Point lights snapshotted this walk -- the Alloy path's set. The deferred path has no light
     /// ceiling by design, and neither has the snapshot that feeds it.</summary>
     public static int LightCount { get => _cur.LightCount; set => _cur.LightCount = value; }
+    /// <summary>Live point lights admitted by the walk, before <see cref="SceneInputs"/> appends post-departure
+    /// fadeout ghosts. Focus lighting reads only these so fading ghosts cannot keep an area lit.</summary>
+    public static int LiveLightCount { get => _cur.LiveLightCount; set => _cur.LiveLightCount = value; }
+    /// <summary>Scene handle value (<c>DbId.Value</c>) whose light rig is currently published, or 0 when unset
+    /// (e.g. off-device tests recording lights directly).</summary>
+    public static uint LightScene { get => _cur.LightScene; set => _cur.LightScene = value; }
     /// <summary>World pos (xyz) + lit range (w), packed as one vec4 per light.</summary>
     public static Vector4[] AreaLightPosRange { get => _cur.AreaLightPosRange; set => _cur.AreaLightPosRange = value; }
     /// <summary>Light RGB (sRGB as stored in PartLight; the shader linearizes).</summary>
@@ -185,6 +191,8 @@ public static class FrameInputs
     public static void BeginAreaLights(int expect)
     {
         LightCount = 0;
+        LiveLightCount = 0;
+        LightScene = 0;
         if (expect > AreaLightPosRange.Length) GrowArea(expect);
     }
 
@@ -195,7 +203,7 @@ public static class FrameInputs
         Array.Resize(ref _cur.AreaLightStatic, n); Array.Resize(ref _cur.AreaLightSetIndex, n);
     }
 
-    public static void RecordAreaLight(IntPtr id, Vector3 pos, float range, Vector3 color, bool ambient = false, bool isStatic = false, int setIndex = -1)
+    public static void RecordAreaLight(IntPtr id, Vector3 pos, float range, Vector3 color, bool ambient = false, bool isStatic = false, int setIndex = -1, bool ghost = false)
     {
         if (LightCount == AreaLightPosRange.Length) GrowArea(LightCount * 2);
         AreaLightPosRange[LightCount] = new Vector4(pos, range);
@@ -205,6 +213,7 @@ public static class FrameInputs
         AreaLightStatic[LightCount] = isStatic && !ambient;
         AreaLightSetIndex[LightCount] = setIndex;
         AreaLightSlot[LightCount++] = -1;
+        if (!ghost) LiveLightCount = LightCount;
     }
 
     /// <summary>The frame's inputs as a VALUE the frame owns, in the one instance <see cref="_cur"/> that the
@@ -249,6 +258,8 @@ public static class FrameInputs
         public bool HasFocus;
         public Vector3 Focus;
         public int LightCount;
+        public int LiveLightCount;
+        public uint LightScene;
         public Vector4[] AreaLightPosRange = new Vector4[InitialLights];
         public Vector3[] AreaLightColor = new Vector3[InitialLights];
         public IntPtr[] AreaLightId = new IntPtr[InitialLights];

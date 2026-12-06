@@ -764,15 +764,15 @@ internal static unsafe class SceneSlots
     }
 #endif
 
-    /// <summary>The light at the scene's focus. <b>The engine's own body @0x562aa0 does something else</b>: it
-    /// REGISTERS the object as <c>m_pFocusObject</c> and returns one global <c>focuslighting</c> value for the
-    /// whole scene. CX answers per object instead -- a listed difference from vanilla, and the three callers
-    /// only tint a GUI portrait.</summary>
+    /// <summary>The light at <paramref name="scene"/>'s focus (<see cref="SceneDb.SceneFocus"/>), excluding lights
+    /// belonging to <paramref name="obj"/> (<c>Scene::GetLightingValueAtFocus</c> @0x562aa0 +
+    /// <c>LightManager::GetEmitterLighting</c> @0x5c1970). <c>CNWCArea::GetIsDark</c> @0x805930 passes the player's
+    /// creature-light gob (or null when inactive) so darkvision does not illuminate itself out of darkness.</summary>
     private static Vector3 LightingAtFocus(DbId scene, nint obj)
     {
         if (scene.IsNull) return Vector3.Zero;
-        DbId o = Facade.ObjectId(obj);
-        return SceneFeed.LightingAt(scene, o);
+        DbId exclude = obj != 0 ? Facade.ObjectId(obj) : default;
+        return SceneFeed.LightingAt(scene, exclude);
     }
 
     // ---- debug lines --------------------------------------------------------------------------------

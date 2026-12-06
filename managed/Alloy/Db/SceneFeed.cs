@@ -42,26 +42,100 @@ public static class SceneFeed
         return true;
     }
 
-    /// <summary>The light reaching <paramref name="obj"/>'s position in <paramref name="scene"/> --
-    /// <c>Scene::GetLightingValueAtFocus</c>'s answer: the scene ambient plus every area light whose radius
-    /// reaches it, attenuated linearly as the engine's <c>LightManager</c> sample does; with no object, the
-    /// ambient alone. <para><c>ponytail:</c> a closer falloff port is a measurement away -- the three game callers only tint a GUI portrait.</para></summary>
-    public static Vector3 LightingAt(DbId scene, DbId obj)
+    /// <summary>Zero-distance stand-in, reachless-light falloff and fallback range from
+    /// <c>LightManager::GetEmitterLighting</c> @0x5c1970.</summary>
+    private const float ZeroDistance = 1e-6f, PointAtten = 0.9999f, PointRange = 0.01f;
+    /// <summary>Maximum composed-child hops walked when matching an excluded object's part tree.</summary>
+    private const int MaxComposedHops = 8;
+
+    /// <summary>The light reaching <paramref name="scene"/>'s focus (<see cref="SceneDb.SceneFocus"/>) --
+    /// <c>Scene::GetLightingValueAtFocus</c>'s answer, ported from <c>LightManager::GetEmitterLighting</c>
+    /// @0x5c1970: every live local light except those belonging to <paramref name="exclude"/> attenuated
+    /// linearly over its reach, plus the area directional ambient and diffuse back in display space, clamped to
+    /// 1 per channel. <paramref name="exclude"/> may be null (e.g. when the player has no active creature
+    /// light); a non-world scene returns its <see cref="SceneDb.SceneAmbient"/> without sampling the world rig.</summary>
+    public static Vector3 LightingAt(DbId scene, DbId exclude)
     {
         if (!Ok(scene)) return Vector3.Zero;
-        Vector3 c = SceneDb.SceneAmbient[scene.Index];
-        if (!SceneDb.Objects.Valid(obj)) return c;
-        Vector3 p = SceneDb.ObjPos[obj.Index];
-        for (int k = 0; k < FrameInputs.LightCount; k++)
+        if (!SceneDb.SceneIsWorld[scene.Index]) return SceneDb.SceneAmbient[scene.Index];
+        if (FrameInputs.LightScene != 0 && FrameInputs.LightScene != scene.Value)
+            return SceneDb.SceneAmbient[scene.Index];
+
+        Vector3 focus = SceneDb.SceneFocus[scene.Index];
+        bool hasExclude = SceneDb.Objects.Valid(exclude);
+        int n = Math.Min(FrameInputs.LiveLightCount, FrameInputs.LightCount);
+        Vector4[] posRange = FrameInputs.AreaLightPosRange;
+        Vector3[] colour = FrameInputs.AreaLightColor;
+        IntPtr[] ids = FrameInputs.AreaLightId;
+
+        Vector3 c = Vector3.Zero;
+        for (int k = 0; k < n; k++)
         {
-            Vector4 pr = FrameInputs.AreaLightPosRange[k];
-            float r = pr.W;
-            if (r <= 0f) continue;
-            float d = Vector3.Distance(new Vector3(pr.X, pr.Y, pr.Z), p);
-            if (d >= r) continue;
-            c += FrameInputs.AreaLightColor[k] * (1f - d / r);
+            if (hasExclude && OwnedBy(LightOwner(ids[k]), exclude)) continue;
+            Vector4 pr = posRange[k];
+            float dx = pr.X - focus.X, dy = pr.Y - focus.Y, dz = pr.Z - focus.Z;
+            float d = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+            float r = pr.W, a;
+            if (d == 0f)
+            {
+                if (r != 0f) { a = 1f - ZeroDistance / r; if (a < 0f) continue; }
+                else a = PointAtten;
+            }
+            else
+            {
+                a = 1f - d / (r != 0f ? r : PointRange);
+                if (a < 0f) continue;
+            }
+            c += a * colour[k];
         }
-        return c;
+        if (FrameInputs.HasAreaDiffuse) c += AsStored(FrameInputs.AreaDiffuse);
+        if (FrameInputs.HasAreaAmbient) c += AsStored(FrameInputs.AreaAmbient);
+        return Vector3.Min(c, Vector3.One);
+    }
+
+    /// <summary>The <see cref="SceneDb"/> object owning an <see cref="FrameInputs.AreaLightId"/> entry, or null.</summary>
+    private static DbId LightOwner(IntPtr id)
+    {
+        long raw = (long)id;
+        if (raw >= 1 && raw <= SceneDb.MaxParts)
+        {
+            int p = (int)(raw - 1);
+            return SceneDb.Parts.LiveAt(p) ? SceneDb.PartObj[p] : default;
+        }
+        if (raw > SceneDb.MaxParts)
+        {
+            long lit = raw - (SceneDb.MaxParts + 1L);
+            if ((ulong)lit < (ulong)SceneDb.Lights.Capacity && SceneDb.Lights.LiveAt((int)lit))
+                return SceneDb.LitObj[(int)lit];
+        }
+        return default;
+    }
+
+    /// <summary>True when <paramref name="owner"/> is <paramref name="exclude"/> or a <see cref="SeamFlag.Composed"/>
+    /// piece grafted into its part tree (matching <c>Gob::CollectLights</c> @0x53fa90).</summary>
+    private static bool OwnedBy(DbId owner, DbId exclude)
+    {
+        DbId cur = owner;
+        for (int hop = 0; hop <= MaxComposedHops && SceneDb.Objects.Valid(cur); hop++)
+        {
+            if (cur.Value == exclude.Value) return true;
+            int i = cur.Index;
+            if ((SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Composed) == 0) return false;
+            DbId next = SceneDb.ObjAttachTo[i];
+            if (next.IsNull || next.Value == cur.Value) return false;
+            cur = next;
+        }
+        return false;
+    }
+
+    /// <summary>Invert <see cref="AlloyLights.SrgbGamma"/> back to display space, matching <c>LightManager</c>'s
+    /// authored directional colours.</summary>
+    private static Vector3 AsStored(Vector3 linear)
+    {
+        const float inv = 1f / AlloyLights.SrgbGamma;
+        return new Vector3(MathF.Pow(MathF.Max(linear.X, 0f), inv),
+                           MathF.Pow(MathF.Max(linear.Y, 0f), inv),
+                           MathF.Pow(MathF.Max(linear.Z, 0f), inv));
     }
 
     /// <summary>The same fill from a published <c>RenderSnapshot.ViewRec</c>: the camera AS RECORDED, since
