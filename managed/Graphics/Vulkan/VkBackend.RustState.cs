@@ -118,6 +118,8 @@ internal sealed unsafe partial class VkBackend
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_commit_async(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_plan_transfer(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_commit_transfer(IntPtr t);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_commit_async_transfer(IntPtr t);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_request_transfer_join(IntPtr t, long value);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_wait_frame_value(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern long cxrs_vk_timeline_end_frame(IntPtr t);
     [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_vk_timeline_acquire_slot(IntPtr t);

@@ -129,6 +129,15 @@ public sealed unsafe partial class AlloyRenderer
             }
         // The set of slots changed, so last pass's visible set describes nothing.
         _visIndexGen++;
+        _gridOrder.VisOrderSeen = _gridOrder.VisOrderGen;
+    }
+
+    /// <summary>Class-only order refresh: slot membership and world boxes did not move, so <see cref="AreaGrid"/>
+    /// and <see cref="_dynList"/> stand; only <see cref="_orderRank"/> updates and the visible set re-sorts.</summary>
+    private static void RefreshOrderRank()
+    {
+        for (int k = 0; k < _orderCount; k++) _orderRank[_order[k]] = k;
+        _gridOrder.VisOrderGen++;
     }
 
     /// <summary>Does this slot MOVE -- a non-static object's part, or anything hanging off a gob? A mover is
@@ -161,10 +170,25 @@ public sealed unsafe partial class AlloyRenderer
         bool full = _visEnrollGen != _enrollGen || _visEpoch != _recEpoch || _visIndexSeen != _visIndexGen
                     || _texStalePending;
         int why = VisVerdict(full, VisDrifted());
-        if (why == VisWhyReused) { _visWhy = why; return; }
+        if (why == VisWhyReused)
+        {
+            if (_gridOrder.VisOrderSeen != _gridOrder.VisOrderGen)
+            {
+                _gridOrder.VisOrderSeen = _gridOrder.VisOrderGen;
+                if (_visTotal > 0)
+                {
+                    SortVisibleByOrder(_visTotal);
+                    CutVisibleClasses(_visTotal);
+                    MarkVisibleSet();
+                }
+            }
+            _visWhy = why;
+            return;
+        }
         _visWhy = why;
         _visRebuilds++; FrameZones.Count(FrameZones.Ev.VisRebuild);
         _visBuiltAt = _frameSeq; _visEnrollGen = _enrollGen; _visEpoch = _recEpoch; _visIndexSeen = _visIndexGen;
+        _gridOrder.VisOrderSeen = _gridOrder.VisOrderGen;
         Array.Copy(_passPlanes, _visPlanes, _passPlanes.Length);
         // An enrolment or an epoch bump means some slot has no record to serve and MUST be rebuilt whatever
         // the frustum says, so that ONE rebuild walks the whole order. Every other rebuild is index-driven.

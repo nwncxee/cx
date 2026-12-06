@@ -860,6 +860,7 @@ public sealed unsafe partial class AlloyRenderer
         // CX-188: and the texture memo with it -- a re-tenanted slot's handles and tids describe its
         // predecessor, and this is the one signal that _oDbRecipe may have been re-pointed under them.
         _recTexStamp[i] = 0;
+        ClearStageDepMask(i);
     }
 
     /// <summary>This record moved and has to reach the GPU again. Overflow is not a silent drop -- it promotes
@@ -1082,9 +1083,9 @@ public sealed unsafe partial class AlloyRenderer
             || _recDirtyAll || _ownCount > _recOwnCap
             || c.RecEpoch != _recEpoch || c.DbSetGen != DbSetGen || c.StaticBoxGen != StaticBoxGen
             || c.VisBuiltAt != _visBuiltAt || c.VisIndexGen != _visIndexGen || c.EnrollGen != _enrollGen
-            || c.TexSerial != TexRegistry.TableSerial
+            || c.TexSerial != TexRegistry.InvalidateSerial
             || _texStalePending
-            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.Generation
+            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.MutateGen
             || c.OitOrderFree != OitPass.OrderFree || c.OitDedupes != OitPass.Dedupes
             || c.PrepassFeat != _prepassFeat || c.BlendDepth != _blendDepth || c.Ghost != Renderer.Ghost.V
             || c.Prepass != _depthPrepass || c.DepthEqual != _depthEqual
@@ -1146,7 +1147,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         int chunks = Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1;
         _stageDispatch.Routed = routed; _stageDispatch.Lighting = lightingOn;
-        _stageTexSerial = TexRegistry.TableSerial;
+        _stageTexSerial = TexRegistry.InvalidateSerial;
         _settledAt.Part = SceneDb.Parts.MarkClock; _settledAt.Obj = SceneDb.Objects.MarkClock;
         if (_stageTexSerial != _texSerialWas) { _texSerialMoves++; _texSerialWas = _stageTexSerial; }
         long tStage = FrameZones.Now;
@@ -1155,12 +1156,14 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (parallel && StagePool.Run(chunks, _log))
             {
+                DrainStageDeps();
                 for (int k = 0; k < routed; k++)
                     if (_pkVerdict[k] == Deferred)
                     { FrameZones.Count(FrameZones.Ev.Deferred); _pkVerdict[k] = StagePart(k, slotTid, lightingOn, ref _stageCounters[0], main: true); }
             }
             else
             {
+                DrainStageDeps();
                 if (parallel) { Renderer.Threads.V = 0; _log?.Info("AlloyRenderer: /alloy threads stood down by a StagePool fault; the frame re-staged serially (set /alloy threads again to re-arm)"); }
                 for (int k = 0; k < routed; k++) _pkVerdict[k] = StagePart(k, slotTid, lightingOn, ref _stageCounters[0], main: true);
             }
@@ -1714,7 +1717,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.EnrollGen = _enrollGen;
             cacheSlot.TexSerial = _stageTexSerial;
             cacheSlot.HandlesZeroed = HandlesZeroed;
-            cacheSlot.VkTexGen = VkTextures.Generation;
+            cacheSlot.VkTexGen = VkTextures.MutateGen;
             cacheSlot.OitOrderFree = OitPass.OrderFree;
             cacheSlot.OitDedupes = OitPass.Dedupes;
             cacheSlot.PrepassFeat = _prepassFeat;

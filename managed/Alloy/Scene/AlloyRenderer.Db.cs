@@ -22,6 +22,56 @@ public sealed unsafe partial class AlloyRenderer
     /// <c>Part</c>/<c>MdlNode</c>/<c>Material</c>/<c>VertexPrimitive</c> every frame.</summary>
     internal static readonly int[] _oDbRecipe = Minus1(new int[MaxOwned]);
 
+    /// <summary>Intrusive doubly-linked list from recipe index to seated ownership slots so
+    /// <see cref="DbReclassified(ReadOnlySpan{int})"/> updates only affected slots instead of scanning all owned parts.</summary>
+    private sealed class RecipeSlotListState
+    {
+        public readonly int[] Head = Minus1(new int[DrawRecipe.Max]);
+        public readonly int[] Recipe = Minus1(new int[MaxOwned]);
+        public readonly int[] Prev = Minus1(new int[MaxOwned]);
+        public readonly int[] Next = Minus1(new int[MaxOwned]);
+    }
+    private static readonly RecipeSlotListState _recSlots = new();
+
+    private static void UnlinkSlotRecipe(int slot)
+    {
+        RecipeSlotListState rs = _recSlots;
+        int r = rs.Recipe[slot];
+        if (r < 0) return;
+        int prev = rs.Prev[slot], next = rs.Next[slot];
+        if (prev >= 0) rs.Next[prev] = next;
+        else rs.Head[r] = next;
+        if (next >= 0) rs.Prev[next] = prev;
+        rs.Recipe[slot] = -1;
+        rs.Prev[slot] = -1;
+        rs.Next[slot] = -1;
+    }
+
+    private static void LinkSlotRecipe(int slot, int recipe)
+    {
+        RecipeSlotListState rs = _recSlots;
+        if (rs.Recipe[slot] == recipe) return;
+        UnlinkSlotRecipe(slot);
+        if ((uint)recipe >= (uint)DrawRecipe.Max) return;
+        int head = rs.Head[recipe];
+        rs.Recipe[slot] = recipe;
+        rs.Prev[slot] = -1;
+        rs.Next[slot] = head;
+        if (head >= 0) rs.Prev[head] = slot;
+        rs.Head[recipe] = slot;
+    }
+
+    /// <summary>Separates slot-membership/box edges (requiring <see cref="AreaGrid"/> rebuild) from class-only
+    /// reclassifications (requiring only radix order and visible-set class-range refresh).</summary>
+    private sealed class GridOrderState
+    {
+        public int GridGen = 1;
+        public int OrderGridGen;
+        public int VisOrderGen;
+        public int VisOrderSeen;
+    }
+    private static readonly GridOrderState _gridOrder = new();
+
     private static int[] Minus1(int[] a) { Array.Fill(a, -1); return a; }
 
     /// <summary>Is slot <paramref name="i"/> the database's?</summary>
@@ -198,6 +248,7 @@ public sealed unsafe partial class AlloyRenderer
                 _oBone[held] = -1;
                 DbWriteColumns(held, part, recipe);
                 DbSetGen++;
+                _gridOrder.GridGen++;
                 if (IsTileOrStaticObj(part)) StaticDbSetGen++;
                 CasterGen++;
                 CasterPass.ListChanged();
@@ -244,6 +295,7 @@ public sealed unsafe partial class AlloyRenderer
         DbWriteColumns(held, part, recipe);
         DbTexDirty(held);
         DbSetGen++;
+        _gridOrder.GridGen++;
         if (IsTileOrStaticObj(part)) StaticDbSetGen++;
         CasterGen++;
         CasterPass.ListChanged();
@@ -276,6 +328,7 @@ public sealed unsafe partial class AlloyRenderer
         RecipeFlag rf = DrawRecipe.Flags(recipe);
         ObjFlag of = (uint)o < SceneDb.MaxObjects ? SceneDb.ObjFlags[o] : ObjFlag.None;
         _oDbPart[i] = part; _oDbRecipe[i] = recipe;
+        LinkSlotRecipe(i, recipe);
         _oEntry[i] = -1;
         _oTri[i] = DbTri(part);
         _oNode[i] = IntPtr.Zero;
@@ -476,42 +529,79 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>A recipe's CLASS moves once its diffuse lands (<see cref="DrawRecipe.Reclassify"/>), so every
     /// slot drawing it is told: the class columns are written at the seat and read by the route every pass, so
     /// a part interned before its texture arrived would otherwise keep the conservative cutout guess for ever.
-    /// <para>A whole-table walk, at texture-arrival rate; only a disagreeing slot is rewritten.</para></summary>
+    /// <para>Whole-table walk for global edges (palette/content settle, override refresh); normal texture
+    /// arrivals use <see cref="DbReclassified(ReadOnlySpan{int})"/> to visit only affected slots.</para></summary>
     internal static void DbReclassified()
     {
         int moved = 0;
         bool castListDirty = false;
         for (int i = 0; i < _ownCount; i++)
+            if (DbReclassifySlot(i, ref castListDirty)) moved++;
+        _dbReclassSlots += moved;
+        if (moved > 0) DbSetGen++;   // order-only rebuild: slot membership and world boxes did not move
+        if (castListDirty) { CasterGen++; CasterPass.ListChanged(); }
+    }
+
+    /// <summary>Targeted <see cref="DbReclassified()"/> for normal texture streaming: visits only the ownership
+    /// slots bound to <paramref name="recipes"/> instead of scanning the full ownership table.</summary>
+    internal static void DbReclassified(ReadOnlySpan<int> recipes)
+    {
+        int moved = 0;
+        bool castListDirty = false;
+        RecipeSlotListState rs = _recSlots;
+        for (int k = 0; k < recipes.Length; k++)
         {
-            int recipe = _oDbRecipe[i];
-            if (_oDbPart[i] < 0 || recipe < 0) continue;
-            RecipeFlag rf = DrawRecipe.Flags(recipe);
-            int o = SceneDb.PartObj[_oDbPart[i]].Index;
-            ObjFlag of = (uint)o < (uint)SceneDb.ObjFlags.Length ? SceneDb.ObjFlags[o] : ObjFlag.None;
-            // ...and the two routes the class decides: a wash (see-through and flat) and a ground decal (blended)
-            bool lit = (rf & RecipeFlag.Lit) != 0 && _lighting;
-            int slotFlags = _oParam[i].SlotFlags;
-            DbRouteOf(_oDbPart[i], recipe, rf, of, lit, slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
-            // ...and the texture rotation with it: the bumpy-shiny half of RecipeFlag.RotateTexture latches
-            // when the diffuse's .txi lands, which is after the slot took its columns.
-            float wasCos = _oCos[i], wasSin = _oSin[i];
-            DbWriteTexRot(i, o, recipe, rf);
-            // ...and the .txi's blend pair and fullbright flag, which an offer that waited reads late.
-            bool a2c = (rf & RecipeFlag.Coverage) != 0;
-            if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, slotFlags);
-            if (_oCls[i] == cls && _oDecal[i] == decal && _oWash[i] == wash && _oCos[i] == wasCos && _oSin[i] == wasSin
-                && _oDst[i] == DrawRecipe.Dst(recipe) && _oLit[i] == lit && _oA2c[i] == a2c) continue;
-            bool casterFactsMoved = _oCls[i] != cls || _oA2c[i] != a2c || _oLit[i] != lit;
-            _oCls[i] = cls; _oLit[i] = lit; _oA2c[i] = a2c; _oDecal[i] = decal; _oWash[i] = wash;
-            _oSrc[i] = (byte)DrawRecipe.Src(recipe); _oDst[i] = (byte)DrawRecipe.Dst(recipe);
-            if (casterFactsMoved) { DbSyncCastOk(i); castListDirty = true; }
-            // The slot moves between passes, so its staged record and batch row are both stale.
-            UnstampRecord(i);
-            moved++;
+            int r = recipes[k];
+            if ((uint)r >= (uint)DrawRecipe.Max) continue;
+            for (int i = rs.Head[r]; i >= 0; i = rs.Next[i])
+                if (DbReclassifySlot(i, ref castListDirty)) moved++;
         }
         _dbReclassSlots += moved;
-        if (moved > 0) DbSetGen++;   // the route's own change gate: the pass order is not the same set any more
+        if (moved > 0) DbSetGen++;   // order-only rebuild: slot membership and world boxes did not move
         if (castListDirty) { CasterGen++; CasterPass.ListChanged(); }
+    }
+
+    private static bool DbReclassifySlot(int i, ref bool castListDirty)
+    {
+        int recipe = _oDbRecipe[i];
+        if (_oDbPart[i] < 0 || recipe < 0) return false;
+        RecipeFlag rf = DrawRecipe.Flags(recipe);
+        int o = SceneDb.PartObj[_oDbPart[i]].Index;
+        ObjFlag of = (uint)o < (uint)SceneDb.ObjFlags.Length ? SceneDb.ObjFlags[o] : ObjFlag.None;
+        // ...and the two routes the class decides: a wash (see-through and flat) and a ground decal (blended)
+        bool lit = (rf & RecipeFlag.Lit) != 0 && _lighting;
+        int slotFlags = _oParam[i].SlotFlags;
+        DbRouteOf(_oDbPart[i], recipe, rf, of, lit, slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
+        // ...and the texture rotation with it: the bumpy-shiny half of RecipeFlag.RotateTexture latches
+        // when the diffuse's .txi lands, which is after the slot took its columns.
+        float wasCos = _oCos[i], wasSin = _oSin[i];
+        DbWriteTexRot(i, o, recipe, rf);
+        // ...and the .txi's blend pair and fullbright flag, which an offer that waited reads late.
+        bool a2c = (rf & RecipeFlag.Coverage) != 0;
+        if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, slotFlags);
+        if (_oCls[i] == cls && _oDecal[i] == decal && _oWash[i] == wash && _oCos[i] == wasCos && _oSin[i] == wasSin
+            && _oDst[i] == DrawRecipe.Dst(recipe) && _oLit[i] == lit && _oA2c[i] == a2c) return false;
+        byte oldCls = _oCls[i];
+        bool oldA2c = _oA2c[i];
+        bool oldLit = _oLit[i];
+        bool casterFactsMoved = oldCls != cls || oldA2c != a2c || oldLit != lit;
+        bool oldCastOk = _castOk[i], oldCastFaded = _castFaded[i];
+        bool oldCover = oldCls == (byte)AlloyClass.Cutout && oldA2c;
+        bool newCover = cls == (byte)AlloyClass.Cutout && a2c;
+        bool oldBlended = oldCls == (byte)AlloyClass.Blended;
+        bool newBlended = cls == (byte)AlloyClass.Blended;
+        _oCls[i] = cls; _oLit[i] = lit; _oA2c[i] = a2c; _oDecal[i] = decal; _oWash[i] = wash;
+        _oSrc[i] = (byte)DrawRecipe.Src(recipe); _oDst[i] = (byte)DrawRecipe.Dst(recipe);
+        if (casterFactsMoved)
+        {
+            DbSyncCastOk(i);
+            if (_castOk[i] != oldCastOk || _castFaded[i] != oldCastFaded
+                || oldCover != newCover || oldBlended != newBlended)
+                castListDirty = true;
+        }
+        // The slot moves between passes, so its staged record and batch row are both stale.
+        UnstampRecord(i);
+        return true;
     }
 
     private static int _dbReclassSlots;
@@ -703,12 +793,12 @@ public sealed unsafe partial class AlloyRenderer
     /// <c>[0, 1]</c>, conservative <c>1f</c> until decoded). False = nothing to alpha-test against, and the caster casts solid.
     /// <para>Never through <c>OwnedTextures</c>: database textures skip the engine's upload funnel, so its
     /// tables know none of them.</para></summary>
-    internal static bool DbCasterMask(int slot, out int name, out float holes, out float graded)
+    internal static bool DbCasterMask(int slot, out int name, out float holes, out float graded, bool anyArrival = false)
     {
         name = 0; holes = 0f; graded = 0f;
         TexId id = DbCasterTexId(slot);
         if (id.IsNull) return false;
-        TexRegistry.WatchMask(id);
+        TexRegistry.WatchStreamMask(id, anyArrival);
         if (!TexRegistry.TryDrawable(id, out uint gl, out _)) return false;
         name = (int)gl;
         if ((_oSlots[slot] & EnvSlot) != 0 || DbEnvMapped(_oDbPart[slot], id))
@@ -1429,11 +1519,12 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.OwnCount || _oDbPart[i] >= 0)
-            { _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
+            { UnlinkSlotRecipe(i); ClearStageDepMask(i); _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
         _contentSpill.LastFreeSerial = -1;
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
         _dbSeated = 0; _dbReleased = 0; _dbNoRange = 0;
+        _gridOrder.GridGen++;
         ResetSphereDirty();
     }
 
@@ -1459,20 +1550,22 @@ public sealed unsafe partial class AlloyRenderer
     private static void DbSetChanged(bool world = true)
     {
         DbSetGen++;
+        _gridOrder.GridGen++;
         if (world) CasterPass.ShadowInvalidate();
     }
     private static int _dbOrderGen;
 
-    /// <summary>Rebuild the draw order and the area index if the slot set has moved since the last one;
-    /// returns the live order count. It re-stamps NOTHING: the caster list reads a slot's enrolment stamp as
-    /// the tenancy it collected under, so re-stamping every live slot on a set edge would turn the whole
-    /// standing list off. <see cref="DbSeat"/> is the only place a DB slot changes tenant.</summary>
+    /// <summary>Rebuild the draw order and (only on membership/box edges) the area index if the slot set has moved
+    /// since the last one; returns the live order count. Class-only reclassifications skip rebuilding
+    /// <see cref="AreaGrid"/> since slot membership and world boxes did not move.</summary>
     internal static int DbOrder()
     {
         if (_dbOrderGen == DbSetGen) return _orderCount;
+        bool needGrid = _gridOrder.OrderGridGen != _gridOrder.GridGen;
         _dbOrderGen = DbSetGen;
+        _gridOrder.OrderGridGen = _gridOrder.GridGen;
         long t0 = FrameZones.Now;
-        RebuildOrder();
+        RebuildOrder(needGrid);
         _churn.Rebuilds++; _churn.Ticks += FrameZones.Now - t0;
         return _orderCount;
     }

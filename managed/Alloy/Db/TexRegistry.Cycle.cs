@@ -100,7 +100,9 @@ internal static unsafe partial class TexRegistry
         {
             if (_txiBlend[i] == blend && _txiDecal[i] == decal) return;
             _txiBlend[i] = blend; _txiDecal[i] = decal;
-            CoverageSerial++; TableSerial++;
+            NoteCovChangedLocked(i);
+            TableSerial++;
+            if (_state[i] is TexState.Resident or TexState.Failed) BumpInvalidateLocked();
         }
     }
 

@@ -268,6 +268,88 @@ internal static unsafe partial class DrawRecipe
     /// <summary>How many of <see cref="_texWait"/> are still set. <see cref="Pump"/> skips its whole texture
     /// half while this is zero, so a settled area costs no re-ask at all.</summary>
     private static int _texPending;
+
+    /// <summary>Compact pending texture-wait list and diffuse-slot -&gt; recipe reverse index so <see cref="Pump"/>
+    /// and <see cref="Reclassify"/> touch only affected entries instead of scanning the full recipe table.</summary>
+    private sealed class RecipeIndexState
+    {
+        public readonly List<int> TexWaitList = new(256);
+        public readonly int[] TexWaitPos = FillMinus1(new int[Max * TexSlots]);
+        public readonly int[] DiffHead = FillMinus1(new int[TexRegistry.MaxSlots]);
+        public readonly int[] DiffSlot = FillMinus1(new int[Max]);
+        public readonly int[] DiffPrev = FillMinus1(new int[Max]);
+        public readonly int[] DiffNext = FillMinus1(new int[Max]);
+        public readonly bool[] HintAdditive = new bool[Max];
+        public readonly List<int> CovSlots = new(64);
+        public readonly List<int> Moved = new(64);
+        public bool MovedFull;
+
+        private static int[] FillMinus1(int[] a) { Array.Fill(a, -1); return a; }
+    }
+    private static readonly RecipeIndexState _idx = new();
+
+    private static void AddTexWait(int o)
+    {
+        RecipeIndexState idx = _idx;
+        if (idx.TexWaitPos[o] >= 0) return;
+        idx.TexWaitPos[o] = idx.TexWaitList.Count;
+        idx.TexWaitList.Add(o);
+        _texWait[o] = 1;
+        _texPending++;
+    }
+
+    private static void RemoveTexWait(int o)
+    {
+        RecipeIndexState idx = _idx;
+        int pos = idx.TexWaitPos[o];
+        if (pos < 0) return;
+        int last = idx.TexWaitList.Count - 1;
+        if (pos != last)
+        {
+            int moved = idx.TexWaitList[last];
+            idx.TexWaitList[pos] = moved;
+            idx.TexWaitPos[moved] = pos;
+        }
+        idx.TexWaitList.RemoveAt(last);
+        idx.TexWaitPos[o] = -1;
+        _texWait[o] = 0;
+        _texPending--;
+    }
+
+    private static void UnlinkDiffuse(int r)
+    {
+        RecipeIndexState idx = _idx;
+        int slot = idx.DiffSlot[r];
+        if (slot < 0) return;
+        int prev = idx.DiffPrev[r], next = idx.DiffNext[r];
+        if (prev >= 0) idx.DiffNext[prev] = next;
+        else idx.DiffHead[slot] = next;
+        if (next >= 0) idx.DiffPrev[next] = prev;
+        idx.DiffSlot[r] = -1;
+        idx.DiffPrev[r] = -1;
+        idx.DiffNext[r] = -1;
+    }
+
+    private static void LinkDiffuse(int r, TexId diffuse)
+    {
+        UnlinkDiffuse(r);
+        if (diffuse.IsNull) return;
+        int slot = diffuse.Index;
+        if ((uint)slot >= (uint)TexRegistry.MaxSlots) return;
+        RecipeIndexState idx = _idx;
+        int head = idx.DiffHead[slot];
+        idx.DiffSlot[r] = slot;
+        idx.DiffPrev[r] = -1;
+        idx.DiffNext[r] = head;
+        if (head >= 0) idx.DiffPrev[head] = r;
+        idx.DiffHead[slot] = r;
+    }
+
+    /// <summary>Recipes whose class/flags/blend moved in the last <see cref="Reclassify"/> call.</summary>
+    internal static ReadOnlySpan<int> LastMovedRecipes => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_idx.Moved);
+
+    /// <summary>True when the last <see cref="Reclassify"/> affected too many recipes to pass individually.</summary>
+    internal static bool LastMovedFull => _idx.MovedFull;
     private static readonly Vector4[] _amb = new Vector4[Max], _dif = new Vector4[Max];
     private static readonly float[] _cos = new float[Max], _sin = new float[Max];
     private static readonly Vector3[] _centre = new Vector3[Max];
@@ -348,12 +430,13 @@ internal static unsafe partial class DrawRecipe
         _own.ContentRow[r] = -1;
         _own.Mtr[r] = null;
         _own.FaceTerms[r] = 0;
+        UnlinkDiffuse(r);
         for (int s = 0; s < TexSlots; s++)
         {
             int o = r * TexSlots + s;
             TexRegistry.Release(new TexId(_texId[o]));
             _texId[o] = 0; _tex[o] = "";
-            if (_texWait[o] != 0) { _texWait[o] = 0; _texPending--; }
+            if (_texWait[o] != 0) RemoveTexWait(o);
         }
     }
 
@@ -656,19 +739,16 @@ internal static unsafe partial class DrawRecipe
             }
         }
         if (_texPending == 0) return landed;
-        // The texture half is the registry's own pending gate: a slot that is still Loading has told the
-        // registry which parts depend on it (TexRegistry.AddDependent, from StageDbPart), and the arrival
-        // marks those parts dirty -- so this only has to notice that the WAIT is over.
-        int high = High;
-        for (int r = 0; r < high && _texPending > 0; r++)
-            for (int s = 0; s < TexSlots; s++)
-            {
-                int o = r * TexSlots + s;
-                if (_texWait[o] == 0) continue;
-                TexState st = TexRegistry.StateOf(new TexId(_texId[o]));
-                if (st == TexState.Loading) continue;
-                _texWait[o] = 0; _texPending--; landed++;
-            }
+        // Walk only the compact pending wait list instead of scanning High * TexSlots every frame.
+        List<int> list = _idx.TexWaitList;
+        for (int k = list.Count - 1; k >= 0; k--)
+        {
+            int o = list[k];
+            TexState st = TexRegistry.StateOf(new TexId(_texId[o]));
+            if (st == TexState.Loading) continue;
+            RemoveTexWait(o);
+            landed++;
+        }
         return landed;
     }
 
@@ -723,40 +803,71 @@ internal static unsafe partial class DrawRecipe
         int serial = System.Threading.Volatile.Read(ref TexRegistry.CoverageSerial);
         int landed = System.Threading.Volatile.Read(ref _own.MtrSerial);
         bool material = landed != _own.MtrSeen;
-        if (serial == _classSerial && PartTable.BumpyWaterOn == _classWater && !material) return 0;
+        bool waterMoved = PartTable.BumpyWaterOn != _classWater;
+        if (serial == _classSerial && !waterMoved && !material) return 0;
         _classSerial = serial; _classWater = PartTable.BumpyWaterOn;
         _own.MtrSeen = landed;
-        int moved = 0, high = High;
+        RecipeIndexState idx = _idx;
+        idx.Moved.Clear();
+        idx.MovedFull = false;
+        bool hasCov = TexRegistry.TakeCovChanged(idx.CovSlots, out bool covFull);
+        bool fullWalk = material || waterMoved || covFull || !hasCov;
+        int moved = 0;
+        if (!fullWalk)
+        {
+            for (int c = 0; c < idx.CovSlots.Count; c++)
+            {
+                int texSlot = idx.CovSlots[c];
+                if ((uint)texSlot >= (uint)TexRegistry.MaxSlots) continue;
+                for (int r = idx.DiffHead[texSlot]; r >= 0; r = idx.DiffNext[r])
+                    if (ReclassifyOne(r, material: false))
+                    {
+                        if (idx.Moved.Count < 256) idx.Moved.Add(r);
+                        else idx.MovedFull = true;
+                        moved++;
+                    }
+            }
+            return moved;
+        }
+        int high = High;
         for (int r = 0; r < high; r++)
         {
-            MeshDef? mesh = _mesh[r];
-            if (mesh == null) continue;
-            // A .mtr the resource layer read only after this recipe was interned carries the two terms
-            // Fill took from the material and nothing else re-asks -- so a mode-2 material discovered late
-            // would never reach the coverage layer, and a late sample_framebuffer never the water pass.
-            if (material)
-            {
-                MtrDef? late = _own.MtrOverridden[r]
-                    ? MtrDef.Resolve(_own.MtrOverrideName[r])
-                    : MtrDef.Of(mesh);
-                _coverage[r] = late is { AlphaMode: 2 };
-                _stageBlend[r] = StageBlends(late, _feat[r]);
-                _own.FaceTerms[r] = FacesOf(late);
-                _content[r] = GuiContent.Key(late);
-                _declWater[r] = DeclaredWater(mesh, late);
-            }
-            bool additive = mesh.RenderHint.Equals("additive", StringComparison.OrdinalIgnoreCase);
-            byte wasCls = _cls[r], wasDst = _dst[r];
-            RecipeFlag wasFlags = _flags[r];
-            TxiWords(r, additive, mesh.TransparencyHint > 0);
-            if (TexRegistry.BumpyShiny(new TexId(_texId[r * TexSlots]))) _flags[r] |= RecipeFlag.RotateTexture;
-            if (_cls[r] == wasCls && _flags[r] == wasFlags && _dst[r] == wasDst) continue;
-            if (_cls[r] != wasCls) _own.Counts.Reclassified++;
-            // ...and a content recipe whose state moved names pipeline keys the prewarm has not seen
-            if (ShaderFeatures.IsContent(_feat[r])) System.Threading.Interlocked.Increment(ref _own.ContentSerial);
+            if (!ReclassifyOne(r, material)) continue;
+            if (idx.Moved.Count < 256) idx.Moved.Add(r);
+            else idx.MovedFull = true;
             moved++;
         }
         return moved;
+    }
+
+    private static bool ReclassifyOne(int r, bool material)
+    {
+        MeshDef? mesh = _mesh[r];
+        if (mesh == null) return false;
+        // A .mtr the resource layer read only after this recipe was interned carries the two terms
+        // Fill took from the material and nothing else re-asks -- so a mode-2 material discovered late
+        // would never reach the coverage layer, and a late sample_framebuffer never the water pass.
+        if (material)
+        {
+            MtrDef? late = _own.MtrOverridden[r]
+                ? MtrDef.Resolve(_own.MtrOverrideName[r])
+                : MtrDef.Of(mesh);
+            _coverage[r] = late is { AlphaMode: 2 };
+            _stageBlend[r] = StageBlends(late, _feat[r]);
+            _own.FaceTerms[r] = FacesOf(late);
+            _content[r] = GuiContent.Key(late);
+            _declWater[r] = DeclaredWater(mesh, late);
+        }
+        bool additive = _idx.HintAdditive[r];
+        byte wasCls = _cls[r], wasDst = _dst[r];
+        RecipeFlag wasFlags = _flags[r];
+        TxiWords(r, additive, mesh.TransparencyHint > 0);
+        if (TexRegistry.BumpyShiny(new TexId(_texId[r * TexSlots]))) _flags[r] |= RecipeFlag.RotateTexture;
+        if (_cls[r] == wasCls && _flags[r] == wasFlags && _dst[r] == wasDst) return false;
+        if (_cls[r] != wasCls) _own.Counts.Reclassified++;
+        // ...and a content recipe whose state moved names pipeline keys the prewarm has not seen
+        if (ShaderFeatures.IsContent(_feat[r])) System.Threading.Interlocked.Increment(ref _own.ContentSerial);
+        return true;
     }
 
     /// <summary>The <c>.mtr</c> face terms: <c>twosided</c>, <c>volumetric</c>, and any <c>sample_framebuffer</c>.</summary>
@@ -934,18 +1045,21 @@ internal static unsafe partial class DrawRecipe
             _own.ContentRow[r] = ContentTable.Alloc(r);
             featF[2] = _own.ContentRow[r];
         }
+        _idx.HintAdditive[r] = additive;
         int mask = 0;
         for (int s = 0; s < TexSlots; s++)
         {
             string name = SlotName(s, mtr, mesh, swapped: mtrOverride);
-            _tex[r * TexSlots + s] = name;
+            int o = r * TexSlots + s;
+            _tex[o] = name;
             TexId id = string.IsNullOrEmpty(name) ? default : TexRegistry.Acquire(name, cuts: s == 0 && !additive, priority: s == 0);
-            _texId[r * TexSlots + s] = id.Value;
+            _texId[o] = id.Value;
             bool wait = !id.IsNull && !TexRegistry.Resident(id);
-            _texWait[r * TexSlots + s] = wait ? (byte)1 : (byte)0;
-            if (wait) _texPending++;
+            if (wait) AddTexWait(o);
+            else if (_texWait[o] != 0) RemoveTexWait(o);
             if (!string.IsNullOrEmpty(name)) mask |= MaskBitOf(s, feat);
         }
+        LinkDiffuse(r, new TexId(_texId[r * TexSlots]));
         _slots[r] = mask;
         // The engine's second route into the tile texture rotation, and it LATCHES: SetPartTextureRotate
         // @0x561670 writes `mdlnode+0x2b9 = 1` on a material with a bumpy-shiny map, i.e. it turns the mesh's

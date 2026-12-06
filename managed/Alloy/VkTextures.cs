@@ -64,6 +64,9 @@ internal static class VkTextures
         public long Mirrored, Refused;
         /// <summary>Bumped by every change to a name's mirror or a handle's name, and carried to a new device's state.</summary>
         public long Gen;
+        /// <summary>Bumped only when an existing name's mirror changes (forget, evict, restore, clone, device attach,
+        /// or a non-streaming GL name); brand-new streaming <see cref="NewName"/> arrivals do not bump it.</summary>
+        public long MutateGen;
     }
 
     private static VkTexState _s = new();
@@ -103,7 +106,7 @@ internal static class VkTextures
     private static void Attach(VkBackend? vk)
     {
         if (_s.Dev?.Residents == _s) _s.Dev.Residents = null;
-        _s = new VkTexState { Dev = vk, Gen = _s.Gen + 1 };
+        _s = new VkTexState { Dev = vk, Gen = _s.Gen + 1, MutateGen = _s.MutateGen + 1 };
         if (vk != null) vk.Residents = _s;
     }
 
@@ -132,10 +135,63 @@ internal static class VkTextures
             return default;
         }
         if (img.IsNull) { Refuse($"{label}: the device refused a {f} {w}x{h} image"); return default; }
-        Seat(t, vk, e, img);
+        Seat(t, vk, e, img, mutated: gl < FirstName);
         t.ByName[gl] = e;
         t.Mirrored++;
         return img;
+    }
+
+    /// <summary>Begin an asynchronous transfer-queue texture creation for fresh streaming name <paramref name="gl"/>:
+    /// creates the Vulkan image and resolves its sampler WITHOUT adding it to <c>ByName</c> or writing a bindless
+    /// descriptor yet (so <c>EvictIdle</c> and draws cannot reach it before the transfer finishes). If VRAM is full,
+    /// parks the entry in <c>ByName</c> and sets <paramref name="parked"/> true so the caller can upload to RAM.</summary>
+    internal static ImageId BeginAsync(VkBackend vk, uint gl, Format f, int w, int h, int mips, bool grey,
+                                       in SamplerDesc s, string label, out SamplerId samplerId, out long bytes, out bool parked)
+    {
+        Forget(gl);
+        VkTexState t = _s;
+        parked = false;
+        var e = new Entry { Sampler = s, F = f, W = w, H = h, Mips = mips, Grey = grey, Label = label };
+        bytes = e.Bytes = VkBackend.ImageBytes(DescOf(e));
+        if (!t.Samplers.TryGetValue(s, out samplerId)) t.Samplers[s] = samplerId = vk.CreateSampler(s);
+        e.SamplerId = samplerId;
+        ImageId img = vk.CreateImage(DescOf(e));
+        if (img.IsNull && vk.LastRefusalWasRoom)
+        {
+            t.Refused++;
+            TexRegistry.RefusedForRoom(e.Bytes);
+            e.Texels = new byte[mips][];
+            e.RetryAt = vk.Frame + VkBackend.MoveBackPeriod;
+            t.ByName[gl] = e;
+            t.Parked.Add(e);
+            t.Gen++;
+            parked = true;
+            if (t.Named.Add(label))
+                vk.Log.Always($"VkTextures: {WaitsForRoomTag}: {label} needs {e.Bytes / (1024.0 * 1024.0):0.#} MiB of device memory and none is free "
+                                    + "-- it draws as the stand-in until there is room");
+            return default;
+        }
+        if (img.IsNull) { Refuse($"{label}: the device refused a {f} {w}x{h} image"); return default; }
+        return img;
+    }
+
+    /// <summary>Seat a previously <see cref="BeginAsync"/>'d image into the mirror and mint its bindless index once
+    /// its transfer-queue submit has completed.</summary>
+    internal static bool CompleteAsync(VkBackend vk, uint gl, ImageId img, SamplerId samplerId, Format f, int w, int h,
+                                       int mips, bool grey, in SamplerDesc s, string label, long bytes)
+    {
+        VkTexState t = _s;
+        if (t.Dev != vk) return false;
+        Forget(gl);
+        var e = new Entry
+        {
+            Sampler = s, SamplerId = samplerId, F = f, W = w, H = h, Mips = mips, Grey = grey,
+            Label = label, Bytes = bytes,
+        };
+        Seat(t, vk, e, img, mutated: gl < FirstName);
+        t.ByName[gl] = e;
+        t.Mirrored++;
+        return true;
     }
 
     private static ImageDesc DescOf(Entry e)
@@ -143,12 +199,13 @@ internal static class VkTextures
                ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc | (e.Grey ? ImageUse.Grey : ImageUse.None), e.Label);
 
     /// <summary><paramref name="e"/> on the device as <paramref name="img"/>, with an index of its own.</summary>
-    private static void Seat(VkTexState t, VkBackend vk, Entry e, ImageId img)
+    private static void Seat(VkTexState t, VkBackend vk, Entry e, ImageId img, bool mutated)
     {
         e.Image = img;
         e.Handle = vk.Bindless(img, e.SamplerId);
         t.Refs[img.Value] = 1;
         t.Gen++;
+        if (mutated) t.MutateGen++;
     }
 
     /// <summary>Level <paramref name="level"/> of <paramref name="gl"/>'s texels: onto its image, or kept for when it
@@ -234,6 +291,7 @@ internal static class VkTextures
         }
         vk.Destroy(rb);
         t.Gen++;
+        t.MutateGen++;
         return true;
     }
 
@@ -259,7 +317,7 @@ internal static class VkTextures
                 continue;
             }
             t.Parked.Remove(e);
-            Seat(t, vk, e, img);
+            Seat(t, vk, e, img, mutated: true);
             if (e.GenMips) vk.GenerateMips(img);
             e.Texels = null;
             e.Wanted = false;
@@ -291,6 +349,7 @@ internal static class VkTextures
         t.ByName[gl] = new Entry { Image = e.Image, Handle = t.Dev.Bindless(e.Image, sid), Sampler = s, SamplerId = sid, Bytes = e.Bytes,
                                    F = e.F, W = e.W, H = e.H, Mips = e.Mips, Grey = e.Grey, Label = e.Label };
         t.Gen++;
+        t.MutateGen++;
         t.Refs[e.Image.Value] = t.Refs.GetValueOrDefault(e.Image.Value) + 1;
         return true;
     }
@@ -377,6 +436,10 @@ internal static class VkTextures
     /// <summary>The mirror's generation: unchanged means every handle resolves to the index it did.</summary>
     internal static long Generation => _s.Gen;
 
+    /// <summary>Mutation generation: unchanged means no existing mirrored handle was forgotten, evicted, restored,
+    /// cloned, or replaced (new streaming <see cref="NewName"/> arrivals do not bump it).</summary>
+    internal static long MutateGen => _s.MutateGen;
+
     /// <summary>The bindless index of the mirror behind <see cref="HandleOf"/>'s <paramref name="handle"/>; 0 when it has none.</summary>
     internal static uint IndexOfHandle(ulong handle) => (handle & VkHandle) != 0 ? Index((int)(uint)handle) : 0;
 
@@ -386,6 +449,7 @@ internal static class VkTextures
         VkTexState s = _s;
         if (s.Dev == null || !s.ByName.Remove(gl, out Entry? e)) return;
         s.Gen++;
+        s.MutateGen++;
         if (e.Image.IsNull) { s.Parked.Remove(e); return; }
         s.Dev.Unbind(e.Handle);
         int refs = s.Refs.GetValueOrDefault(e.Image.Value) - 1;

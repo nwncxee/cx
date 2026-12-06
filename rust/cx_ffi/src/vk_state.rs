@@ -243,6 +243,28 @@ pub unsafe extern "C" fn cxrs_vk_timeline_commit_transfer(t: *mut TimelineState)
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_timeline_commit_async_transfer(t: *mut TimelineState) -> i64 {
+    if t.is_null() {
+        return 0;
+    }
+    let st = unsafe { &mut *t };
+    if st.transfer_submits < MAX_TIMELINE {
+        st.commit_async_transfer_submit()
+    } else {
+        st.transfer_submits
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_timeline_request_transfer_join(t: *mut TimelineState, value: i64) -> i64 {
+    if t.is_null() {
+        0
+    } else {
+        unsafe { (*t).request_transfer_join(value) }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_timeline_wait_frame_value(t: *const TimelineState) -> i64 {
     if t.is_null() { 0 } else { unsafe { (*t).wait_frame_value() } }
 }

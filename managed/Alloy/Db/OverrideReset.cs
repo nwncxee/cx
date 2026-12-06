@@ -30,6 +30,8 @@ internal static class OverrideReset
         public readonly Queue<string> Turns = new();
         /// <summary>The names whose <c>.mtr</c> landed after something was built from them, for the next tick.</summary>
         public readonly HashSet<string> Late = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Normal streaming textures whose arrival changed a caster's mask routing this tick.</summary>
+        public readonly List<TexId> StreamMasks = new(32);
         public int Frame;
     }
 
@@ -59,6 +61,7 @@ internal static class OverrideReset
     {
         ResetState s = _s;
         bool landed = TexRegistry.TakeMaskLanded();
+        bool streamMoved = TexRegistry.TakeStreamMaskChanged(s.StreamMasks);
         s.Changed.Clear();
         if (s.Turns.Count > 0 && ++s.Frame % RetryEvery == 0)
             for (int k = Math.Min(RetryPerTick, s.Turns.Count); k > 0; k--)
@@ -72,7 +75,10 @@ internal static class OverrideReset
             foreach (string name in s.Late) s.Changed.Add(name);
             s.Late.Clear();
         }
+        bool full = landed || s.Changed.Count > 0;
         Rederive(s, landed);
+        if (streamMoved && !full) CasterPass.NotifyStreamMasks(s.StreamMasks);
+        s.StreamMasks.Clear();
     }
 
     /// <summary>Read <paramref name="name"/>'s material again: a change goes on <see cref="ResetState.Changed"/>, a

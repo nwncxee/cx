@@ -279,7 +279,8 @@ public sealed unsafe partial class CasterPass
         // space and another coverage memo -- so BOTH questions go there instead (DbCasterMask).
         bool db = AlloyRenderer.DbSlot(_liveSlot[i]);
         int dbTex = 0; float dbHoles = 0f, dbGraded = 0f;
-        if (db && _liveTex[i] != 0 && AlloyRenderer.DbCasterMask(_liveSlot[i], out dbTex, out dbHoles, out dbGraded) && tally)
+        bool anyArrival = _liveBlend[i] || _liveFade[i] || _liveCut[i] == CasterCut.Coverage || _liveContent[i] != 0;
+        if (db && _liveTex[i] != 0 && AlloyRenderer.DbCasterMask(_liveSlot[i], out dbTex, out dbHoles, out dbGraded, anyArrival) && tally)
             TallyDbTexMask(dbTex, dbHoles);
         int drawTex = _liveTex[i] != 0 ? (db ? dbTex : OwnedTextures.Draw(_liveTex[i])) : 0;
         // #363: a translucent diffuse (glass) has no holes at all; it qualifies on its graded fraction

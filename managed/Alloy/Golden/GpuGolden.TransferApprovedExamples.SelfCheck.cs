@@ -29,6 +29,7 @@ internal static partial class GpuGolden
         TransferImage(vk, check, queue, log);
         TransferBuffer(vk, check, queue);
         TransferMips(vk, check, queue, log);
+        TransferAsyncImage(vk, check, queue, log);
     }
 
     /// <summary>The transfer queue sent <paramref name="want"/> copies since <paramref name="before"/>; nothing to hold
@@ -123,6 +124,75 @@ internal static partial class GpuGolden
         finally
         {
             vk.Destroy(rb);
+            vk.Destroy(img);
+        }
+    }
+
+    /// <summary>E4: async transfer-queue multi-mip image upload overlaps graphics submission without blocking,
+    /// completes via non-blocking <see cref="VkBackend.PollAsyncTransfers"/>, acquires onto graphics, and reads
+    /// back every mip intact while leaving <see cref="VkTextures.MutateGen"/> quiet for fresh streaming names.</summary>
+    private static void TransferAsyncImage(VkBackend vk, Checker check, Checker queue, ExtenderLog log)
+    {
+        if (!vk.HasTransfer) return;
+        ImageId img = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, 4, 4, 1, 2, 1, 1,
+            ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "golden async transfer texture"));
+        BufferId rb0 = vk.CreateBuffer(new BufferDesc(64, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden async read m0"));
+        BufferId rb1 = vk.CreateBuffer(new BufferDesc(16, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden async read m1"));
+        try
+        {
+            check.Expect(!img.IsNull && !rb0.IsNull && !rb1.IsNull, "E4: the async texture or its readbacks were refused");
+            if (img.IsNull || rb0.IsNull || rb1.IsNull) return;
+            byte[] m0 = TransferBytes(64, 17), m1 = TransferBytes(16, 83);
+            long beforeShipped = vk.Shipped, beforeBatches = vk.AsyncTransferBatches;
+            const uint tag = 77u;
+            check.Expect(vk.UploadAsync(img, 0, 0, m0) && vk.UploadAsync(img, 1, 0, m1), "E4: async mip staging was refused");
+            vk.TagAsyncUpload(tag);
+            check.Expect(vk.SubmitAsyncTransfers(), "E4: SubmitAsyncTransfers was refused");
+            Ships(vk, queue, beforeShipped, 2, "E4: the async 2-mip texture fill");
+            queue.Expect(vk.AsyncTransferBatches - beforeBatches == 1, "E4: AsyncTransferBatches did not advance by 1");
+            // An independent graphics frame submits cleanly without waiting on the async transfer.
+            check.Expect(vk.Submit(new CommandList("golden async independent frame")), "E4: independent graphics frame was refused");
+            var done = new System.Collections.Generic.List<uint>();
+            long deadline = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency * 2;
+            while (done.Count == 0 && System.Diagnostics.Stopwatch.GetTimestamp() < deadline)
+            {
+                vk.PollAsyncTransfers(done);
+                if (done.Count == 0) System.Threading.Thread.Yield();
+            }
+            check.Expect(done.Count == 1 && done[0] == tag, $"E4: PollAsyncTransfers returned {done.Count} tag(s) instead of tag 0x{tag:x}");
+            var cl = new CommandList("golden async mip readback", 1 << 10, log);
+            cl.CopyImageToBuffer(new CopyToBufferCmd(img, new ImageRegion(0, 0, 0, 0), 4, 4, rb0, 0));
+            cl.CopyImageToBuffer(new CopyToBufferCmd(img, new ImageRegion(1, 0, 0, 0), 2, 2, rb1, 0));
+            var got0 = new byte[64];
+            var got1 = new byte[16];
+            bool read = vk.Submit(cl) && vk.ReadBack(rb0, got0) && vk.ReadBack(rb1, got1);
+            check.Expect(read && got0.AsSpan().SequenceEqual(m0) && got1.AsSpan().SequenceEqual(m1),
+                "E4: async transferred mip 0/1 did not read back the uploaded texels");
+
+            // VkTextures.MutateGen stays quiet on brand-new streaming names and advances when forgotten.
+            VkTextures.DeviceForCheck(vk);
+            try
+            {
+                uint freshName = VkTextures.NewName();
+                long mut0 = VkTextures.MutateGen, gen0 = VkTextures.Generation;
+                var samp = new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat);
+                ImageId aimg = VkTextures.BeginAsync(vk, freshName, Format.Rgba8, 2, 2, 1, false, in samp, "golden async vktex",
+                                                     out SamplerId sid, out long ibytes, out bool parked);
+                check.Expect(!aimg.IsNull && !parked && !VkTextures.Has(freshName),
+                    "E4: BeginAsync did not create an unseated image");
+                check.Expect(VkTextures.CompleteAsync(vk, freshName, aimg, sid, Format.Rgba8, 2, 2, 1, false, in samp, "golden async vktex", ibytes),
+                    "E4: CompleteAsync refused to seat the image");
+                check.Expect(VkTextures.Has(freshName) && VkTextures.Generation != gen0 && VkTextures.MutateGen == mut0,
+                    "E4: fresh streaming CompleteAsync bumped MutateGen (would bust static batch cache)");
+                VkTextures.Forget(freshName);
+                check.Expect(VkTextures.MutateGen != mut0, "E4: VkTextures.Forget did not bump MutateGen");
+            }
+            finally { VkTextures.DeviceForCheck(null); }
+        }
+        finally
+        {
+            vk.Destroy(rb1);
+            vk.Destroy(rb0);
             vk.Destroy(img);
         }
     }

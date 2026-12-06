@@ -20,6 +20,8 @@ public sealed unsafe partial class AlloyRenderer
     private static void FreeSlot(int i)
     {
         // a vacated slot carries no scene-database tenant either, whichever mode freed it.
+        UnlinkSlotRecipe(i);
+        ClearStageDepMask(i);
         _oDbPart[i] = -1; _oDbRecipe[i] = -1;
         _oTri[i] = IntPtr.Zero;
         // PoseSkinned only walks the skinned list, which drops this slot at the next rebuild
@@ -84,7 +86,7 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The five-pass radix over every live slot: texture key, feature/primitive, VAO sort key, wash mode, class.
     /// O(live) integer passes -- cheap enough to re-run after an incremental enrolment too.</summary>
-    private static void RebuildOrder()
+    private static void RebuildOrder(bool rebuildGrid = true)
     {
         int featCount = Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount);
         int featCeiling = featCount - 1;
@@ -135,9 +137,8 @@ public sealed unsafe partial class AlloyRenderer
         for (int k = 0; k < AlloyClasses.Count; k++) _clsEnd[k] = _clsCount[k];
         _orderCount = live;
         long tIdx = FrameZones.Now;
-        // the area index rides the same edge. Enrolment is the only thing that changes which slot holds
-        // which part, so the grid is rebuilt here and never maintained incrementally.
-        BuildIndex();
+        if (rebuildGrid) BuildIndex();
+        else RefreshOrderRank();
         _churn.IndexTicks += FrameZones.Now - tIdx;
     }
 
