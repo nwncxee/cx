@@ -15,6 +15,7 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> Pairs, Complete, Markup, Counter;
     internal static readonly Knob<bool> DelWord, Undo, Mouse, Drafts;
     internal static readonly Knob<bool> HistSearch, HistSave;
+    internal static readonly Knob<bool> StickyShout, StickyWhisper, StickyParty, StickyDM;
     internal static readonly Knob<uint> EmoteCol, SpeechCol, OocCol;
     internal static readonly Knob<int> Voice, VoiceGrow;
     internal static readonly Knob<float> VoiceX, VoiceY, VoiceBottom, VoiceW;
@@ -61,6 +62,16 @@ internal static class ChatKnobs
         Drafts = G.Toggle("drafts", "Keep unsent lines", true,
                           help: "Escape closes the input without losing what you typed; it is back the next time you open chat. Each tab keeps its own unsent line, so you can answer a tell and come back to a half-written post.");
 
+        G.Section("Sticky channels");
+        StickyShout = G.Toggle("stickyshout", "Shout", false,
+                               help: "Stay on Shout after sending a message instead of returning to Talk (or the last sticky channel).");
+        StickyWhisper = G.Toggle("stickywhisper", "Whisper", false,
+                                 help: "Stay on Whisper after sending a message instead of returning to Talk (or the last sticky channel).");
+        StickyParty = G.Toggle("stickyparty", "Party", false,
+                               help: "Stay on Party after sending a message instead of returning to Talk (or the last sticky channel).");
+        StickyDM = G.Toggle("stickydm", "DM", false,
+                            help: "Stay on DM after sending a message instead of returning to Talk (or the last sticky channel).");
+
         G.Section("History");
         HistSearch = G.Toggle("histsearch", "Search history by what you typed", true, Tier.Advanced,
                               help: "With text in the line, Up recalls only earlier lines that start with it. With an empty line, Up walks every line.");
@@ -90,6 +101,18 @@ internal static class ChatKnobs
 
     /// <summary>The tell routing mode <see cref="TellOpen"/> stores.</summary>
     internal static TellAutoOpen TellMode => (TellAutoOpen)TellOpen.V;
+
+    /// <summary>Whether <paramref name="ch"/> stays selected after sending a line. Talk is the default channel
+    /// and always sticks; Tell is ephemeral on unpinned tabs (pinned Tell tabs are clamped to Tell).</summary>
+    internal static bool IsSticky(Channel ch) => ch switch
+    {
+        Channel.Talk    => true,
+        Channel.Shout   => StickyShout.V,
+        Channel.Whisper => StickyWhisper.V,
+        Channel.Party   => StickyParty.V,
+        Channel.DM      => StickyDM.V,
+        _               => false,
+    };
 }
 
 /// <summary>The <c>snippets</c> group: the Shortcuts heading of the Chat submenu. The master switches expansion;

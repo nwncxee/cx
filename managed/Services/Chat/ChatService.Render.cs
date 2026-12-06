@@ -453,7 +453,7 @@ public sealed unsafe partial class ChatService
             for (int wi = 0; wi < wins.Length; wi++)
             {
                 ChatWindow w = wins[wi];
-                var wt = w.Tabs; for (int ti = 0; ti < wt.Count; ti++) { wt[ti].ScrollPx = 0f; wt[ti].SendChannel = null; }
+                var wt = w.Tabs; for (int ti = 0; ti < wt.Count; ti++) { wt[ti].ScrollPx = 0f; wt[ti].SendChannel = null; wt[ti].StickyChannel = Channel.Talk; }
                 w.SendChannel = Channel.Talk;
                 w.ClampSendChannel();
                 w.ChannelListOpen = false;
