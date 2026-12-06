@@ -250,6 +250,51 @@ public sealed partial class ChatWindow
         ClampSendChannel();
     }
 
+    /// <summary>Select <paramref name="ch"/> as the active tab's send channel (dropdown pick or restored channel).
+    /// Records it on <see cref="Tab.StickyChannel"/> when <paramref name="ch"/> is sticky.</summary>
+    public void SelectChannel(Channel ch, System.Func<Channel, bool> isSticky)
+    {
+        SendChannel = ch;
+        if (isSticky(ch)) Active.StickyChannel = ch;
+    }
+
+    /// <summary>Update <see cref="SendChannel"/> after submitting a chat line. <paramref name="used"/> is the
+    /// channel the line was sent on (or the bare slash-command target when <paramref name="sent"/> is false).
+    /// A send on a non-sticky channel reverts to the tab's <see cref="Tab.StickyChannel"/> (falling back to
+    /// <see cref="Channel.Talk"/> if no longer sticky), clamped to what the tab can select. Unpinned Tell is
+    /// always ephemeral.</summary>
+    public void AfterSubmit(Channel used, bool sent, System.Func<Channel, bool> isSticky)
+    {
+        if (used == Channel.Tell && Active.PinnedName.Length == 0)
+        {
+            RevertChannel(isSticky);
+            return;
+        }
+        if (!sent)
+        {
+            SendChannel = used;
+            ClampSendChannel();
+            if (SendChannel == used && isSticky(used)) Active.StickyChannel = used;
+            return;
+        }
+        if (isSticky(used) && CanSelect(used))
+        {
+            SendChannel = used;
+            Active.StickyChannel = used;
+            return;
+        }
+        RevertChannel(isSticky);
+    }
+
+    /// <summary>Return to the active tab's last sticky channel (or <see cref="Channel.Talk"/> if it is no longer
+    /// sticky), clamped to what the tab can select.</summary>
+    private void RevertChannel(System.Func<Channel, bool> isSticky)
+    {
+        Channel target = isSticky(Active.StickyChannel) ? Active.StickyChannel : Channel.Talk;
+        SendChannel = target;
+        ClampSendChannel();
+    }
+
     // Layout metrics: design pixels at Metrics.Scale==1, multiplied by the live scale so the chrome tracks the
     // font size + game UI scale in lockstep (no clipping at larger sizes). ponytail: no per-metric tuning; one
     // uniform scale keeps every text-to-chrome ratio fixed, which is all the clipping fix needs.
@@ -429,6 +474,7 @@ public sealed partial class ChatWindow
         _tabs = (Tab[])tabs.Clone();
         SendChannel = _send;
         ClampSendChannel();
+        if (ChatKnobs.IsSticky(SendChannel)) Active.StickyChannel = SendChannel;
     }
 
     /// <summary>Remove tab <paramref name="index"/>, refusing the last one so a window always keeps &gt;=1 tab;
@@ -588,7 +634,7 @@ public sealed partial class ChatWindow
             if (ChannelListOpen)
             {
                 int item = ChannelItemAt(mx, my);
-                if (item >= 0) SendChannel = SendChannels[item];   // pick a channel
+                if (item >= 0) SelectChannel(SendChannels[item], ChatKnobs.IsSticky);   // pick a channel
                 ChannelListOpen = false;                           // any click closes the list
                 _pressConsumed = true;
                 return true;

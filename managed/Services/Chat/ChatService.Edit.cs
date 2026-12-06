@@ -216,23 +216,20 @@ public sealed unsafe partial class ChatService
             else if (_layout?.Focused is ChatWindow win && !string.IsNullOrEmpty(text))
             {
                 var (switchTo, tellTarget, rest) = ChatCommands.Parse(text);
-                Channel prev = win.SendChannel;
-                if (switchTo is Channel nc) win.SendChannel = nc;
-                if (!string.IsNullOrEmpty(rest))
+                Channel sendCh = switchTo ?? win.SendChannel;
+                bool sent = !string.IsNullOrEmpty(rest);
+                if (sent)
                 {
                     string? tellName = null;
-                    if (win.SendChannel == Channel.Tell)
+                    if (sendCh == Channel.Tell)
                     {
                         tellName = TellTarget.ResolveName(win.Active, tellTarget, _playerResolver);
                         _log?.Info($"[chat] tell resolve: target=\"{tellTarget}\" pin=\"{win.Active.PinnedName}\" name={tellName ?? "(null)"}");
                     }
-                    _log?.Info($"[chat] submit: ch={win.SendChannel} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=\"{win.Active.PinnedName}\" tell={tellName ?? "-"}");
-                    Send(win.SendChannel, tellName, rest);
+                    _log?.Info($"[chat] submit: ch={sendCh} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=\"{win.Active.PinnedName}\" tell={tellName ?? "-"}");
+                    Send(sendCh, tellName, rest);
                 }
-                // Tell is ephemeral on unpinned tabs (each send names its target), so a /t switch never
-                // sticks there; pinned Tell tabs are dedicated to one target and keep it.
-                if (win.SendChannel == Channel.Tell && win.Active.PinnedName.Length == 0)
-                    win.SendChannel = prev == Channel.Tell ? Channel.Talk : prev;
+                win.AfterSubmit(sendCh, sent, ChatKnobs.IsSticky);
             }
         }
         else { ParkDraft(); Edit.Clear(); }

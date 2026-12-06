@@ -24,6 +24,10 @@ public sealed class Tab
     /// tab is first active this session. Session memory: the shell clears it on relog and it is not persisted.</summary>
     public Channel? SendChannel;
 
+    /// <summary>The last sticky channel active on this tab (default <see cref="Channel.Talk"/>): what a non-sticky
+    /// send reverts to. Session memory: the shell clears it on relog and it is not persisted.</summary>
+    public Channel StickyChannel = Channel.Talk;
+
     /// <summary>The unsent input line parked on this tab (<c>chat.drafts</c>): set when chat closes unsent or the
     /// typing moves to another tab, taken back when typing returns here. Session memory, not persisted.</summary>
     public string Draft = "";

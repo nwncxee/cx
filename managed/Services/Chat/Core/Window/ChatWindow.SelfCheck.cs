@@ -395,6 +395,79 @@ public sealed partial class ChatWindow
         check.Expect(sw2.Tabs.Count == 1, "solo ephemeral: close-X does not remove the last tab");
         sw2.MouseUp(0, 0);
 
+        // Sticky channels: default everything non-sticky (Talk is the base channel).
+        check.Expect(!ChatKnobs.StickyShout.V && !ChatKnobs.StickyWhisper.V && !ChatKnobs.StickyParty.V && !ChatKnobs.StickyDM.V,
+            "sticky defaults: all non-Talk channels are off by default");
+        check.Expect(ChatKnobs.IsSticky(Channel.Talk) && !ChatKnobs.IsSticky(Channel.Shout)
+            && !ChatKnobs.IsSticky(Channel.Whisper) && !ChatKnobs.IsSticky(Channel.Party)
+            && !ChatKnobs.IsSticky(Channel.DM) && !ChatKnobs.IsSticky(Channel.Tell),
+            "sticky defaults: IsSticky returns true only for Talk");
+
+        static bool NoneSticky(Channel ch) => ch == Channel.Talk;
+        static bool PartySticky(Channel ch) => ch is Channel.Talk or Channel.Party;
+        static bool ShoutSticky(Channel ch) => ch is Channel.Talk or Channel.Shout;
+
+        // Everything non-sticky: slash-command send and dropdown send both return to Talk.
+        var stk = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Other", 0xffffffff) });
+        stk.AfterSubmit(Channel.Shout, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "non-sticky shout send reverts to Talk");
+        stk.AfterSubmit(Channel.Whisper, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "non-sticky whisper send reverts to Talk");
+        stk.AfterSubmit(Channel.Party, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "non-sticky party send reverts to Talk");
+        stk.AfterSubmit(Channel.DM, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "non-sticky dm send reverts to Talk");
+        stk.AfterSubmit(Channel.Tell, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "unpinned tell send reverts to Talk");
+        // Bare slash switch prepares the next send, then reverts once sent.
+        stk.AfterSubmit(Channel.Whisper, sent: false, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Whisper, "bare /w switches to Whisper for the next line");
+        stk.AfterSubmit(stk.SendChannel, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "sending after bare /w reverts to Talk when Whisper is not sticky");
+        // Dropdown pick on non-sticky channel reverts after sending.
+        stk.SelectChannel(Channel.Party, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Party, "dropdown selects non-sticky Party");
+        stk.AfterSubmit(stk.SendChannel, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "sending after dropdown pick reverts to Talk when Party is not sticky");
+
+        // Selective sticky (Party sticky, others not): Party sticks, one-offs return to Party, Talk switches back.
+        stk.AfterSubmit(Channel.Party, sent: true, PartySticky);
+        check.Expect(stk.SendChannel == Channel.Party && stk.Active.StickyChannel == Channel.Party, "sticky Party stays selected after send");
+        stk.AfterSubmit(Channel.Whisper, sent: true, PartySticky);
+        check.Expect(stk.SendChannel == Channel.Party, "non-sticky Whisper slash send returns to sticky Party");
+        stk.SelectChannel(Channel.Shout, PartySticky);
+        check.Expect(stk.SendChannel == Channel.Shout, "dropdown picks non-sticky Shout while Party is sticky");
+        stk.AfterSubmit(stk.SendChannel, sent: true, PartySticky);
+        check.Expect(stk.SendChannel == Channel.Party, "non-sticky Shout dropdown send returns to sticky Party");
+        stk.AfterSubmit(Channel.Tell, sent: true, PartySticky);
+        check.Expect(stk.SendChannel == Channel.Party, "unpinned Tell send returns to sticky Party");
+        // Per-tab independence: Tab 1 stays on Talk while Tab 0 is on sticky Party.
+        stk.SelectTab(1);
+        check.Expect(stk.SendChannel == Channel.Talk && stk.Active.StickyChannel == Channel.Talk, "tab 1 keeps its own Talk channel");
+        stk.SelectTab(0);
+        check.Expect(stk.SendChannel == Channel.Party && stk.Active.StickyChannel == Channel.Party, "tab 0 restores sticky Party");
+        // Turning Party sticky OFF mid-session: next send reverts to Talk instead of sticking to stale Party.
+        stk.AfterSubmit(Channel.Party, sent: true, NoneSticky);
+        check.Expect(stk.SendChannel == Channel.Talk, "disabling sticky Party reverts to Talk on next send");
+        // Switching back to Talk clears sticky Party.
+        stk.AfterSubmit(Channel.Party, sent: true, PartySticky);
+        stk.AfterSubmit(Channel.Talk, sent: true, PartySticky);
+        check.Expect(stk.SendChannel == Channel.Talk && stk.Active.StickyChannel == Channel.Talk, "Talk send switches back from sticky Party");
+
+        // Narrow tabs: Party-only tab and pinned Tell tab clamp back to their own channel.
+        var partyOnly = new ChatWindow(0, 0, 400, 300, new[] { new Tab("Party", 0x040) });
+        partyOnly.ClampSendChannel();
+        partyOnly.AfterSubmit(Channel.Party, sent: true, NoneSticky);
+        check.Expect(partyOnly.SendChannel == Channel.Party, "Party-only tab clamps back to Party even when not sticky");
+        partyOnly.AfterSubmit(Channel.Shout, sent: true, ShoutSticky);
+        check.Expect(partyOnly.SendChannel == Channel.Party, "Party-only tab does not stick to unselectable Shout");
+        var pinTell = new ChatWindow(0, 0, 400, 300, new[] { new Tab("T:Alice", 0x002) { PinnedName = "Alice" } });
+        pinTell.ClampSendChannel();
+        pinTell.AfterSubmit(Channel.Tell, sent: true, NoneSticky);
+        check.Expect(pinTell.SendChannel == Channel.Tell, "pinned Tell tab stays on Tell");
+        pinTell.AfterSubmit(Channel.Shout, sent: true, ShoutSticky);
+        check.Expect(pinTell.SendChannel == Channel.Tell, "pinned Tell tab reverts to Tell after /s even when Shout is sticky");
+
         log.Info(check.Ok ? "ChatWindow.SelfCheck: passed" : "ChatWindow.SelfCheck: FAILED");
     }
 }

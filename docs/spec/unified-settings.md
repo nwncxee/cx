@@ -423,6 +423,10 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 | chat.markup | Colour emotes, speech and OOC | T | **off** | U | L | Typing | While you type, `*emotes*`, "speech" and ((out of character)) text take their own colours, so a missing closing `*` shows before you send. |
 | chat.mouse | Place the cursor with the mouse | T | on | U | L | Editing | Click in the typing bar to move the cursor, drag to select, double-click to select a word, triple-click for the whole line. Shift+click extends the selection. |
 | chat.drafts | Keep unsent lines | T | on | U | L | Editing | Escape closes the input without losing what you typed; it is back the next time you open chat. Each tab keeps its own unsent line. |
+| chat.stickyshout | Shout | T | off | U | L | Sticky channels | Stay on Shout after sending a message instead of returning to Talk (or the last sticky channel). |
+| chat.stickywhisper | Whisper | T | off | U | L | Sticky channels | Stay on Whisper after sending a message instead of returning to Talk (or the last sticky channel). |
+| chat.stickyparty | Party | T | off | U | L | Sticky channels | Stay on Party after sending a message instead of returning to Talk (or the last sticky channel). |
+| chat.stickydm | DM | T | off | U | L | Sticky channels | Stay on DM after sending a message instead of returning to Talk (or the last sticky channel). |
 | chat.histsave | Remember sent lines between sessions | T | on | U | L | History | Lines you sent stay in the Up-arrow history after a restart, in `cx-chat-history.txt` beside `cx.cfg`; turning this off deletes the file. |
 | chat.pairs | Close brackets and quotes | T | on | A | L | Typing | `(` `[` `"` or `*` adds the closing mark; typing it again steps over it; with text selected the mark wraps it. |
 | chat.counter | Show a character count | T | off | A | L | Typing | A running count of the characters in the line, at the right end of the typing bar. A line holds up to 4000. |
