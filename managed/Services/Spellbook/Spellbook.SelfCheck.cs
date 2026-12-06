@@ -222,5 +222,57 @@ internal static class SpellbookSelfCheck
             SpellbookKnobs.RadialProfiles.Replace(savedProf);
             SpellbookKnobs.RadialPages.Replace(savedPages);
         }
+
+        // 11. Shared CX.Ui.TextInput: Ctrl+A/C/X/V, Shift+Arrow, Ctrl+Shift+Arrow, Home/End, Delete, click-caret, zero-alloc Draw
+        {
+            var realCopy = TextInput.CopyText;
+            var realPaste = TextInput.PasteText;
+            string clip = "";
+            TextInput.CopyText = s => { clip = s; return true; };
+            TextInput.PasteText = () => clip;
+            try
+            {
+                const uint KeyLeft = 0x40000050;  // not-an-offset: SDLK_LEFT
+                const uint KeyRight = 0x4000004F; // not-an-offset: SDLK_RIGHT
+                const uint KeyHome = 0x4000004A;  // not-an-offset: SDLK_HOME
+                const uint KeyDel = 0x7F;         // not-an-offset: SDLK_DELETE
+
+                var ti = new TextInput { MaxLength = 48 };
+                ti.Insert("magic missile");
+                ti.Key('a', SdlKeymod.Ctrl, out _);
+                check.Expect(ti.HasSelection && ti.Anchor == 0 && ti.Caret == 13, "TextInput Ctrl+A selects all");
+                ti.Key('c', SdlKeymod.Ctrl, out _);
+                check.Expect(clip == "magic missile", $"TextInput Ctrl+C copies selection ('{clip}')");
+                ti.Key(KeyHome, 0, out _);
+                ti.Key(KeyRight, SdlKeymod.Ctrl | SdlKeymod.Shift, out _);
+                check.Expect(ti.Anchor == 0 && ti.Caret == 5, $"TextInput Ctrl+Shift+Right selects first word (0..{ti.Caret})");
+                ti.Key('x', SdlKeymod.Ctrl, out bool cutChanged);
+                check.Expect(cutChanged && clip == "magic" && ti.Text == " missile", $"TextInput Ctrl+X cuts word ('{ti.Text}', clip='{clip}')");
+                ti.Key(KeyDel, 0, out _);
+                ti.Key(KeyLeft, SdlKeymod.Shift, out _);
+                ti.Key('v', SdlKeymod.Ctrl, out _);
+                ti.Insert(" ");
+                check.Expect(ti.Text == "magic missile", $"TextInput Ctrl+V + insert restores text ('{ti.Text}')");
+
+                // Click-to-place-caret (each glyph in body is 10px wide -> offset 30px = index 3)
+                ti.MouseDown(body, 100f, 300f, 130f);
+                ti.MouseUp();
+                check.Expect(ti.Caret == 3 && !ti.HasSelection, $"TextInput click places caret at index 3 (got {ti.Caret})");
+
+                // Zero-alloc Draw with active selection
+                ti.Key('a', SdlKeymod.Ctrl, out _);
+                var vb = new VertexBatch(body.SolidU, body.SolidV);
+                ti.Draw(vb, body, 100f, 300f, 10f, 34f, 26f, 1f, focused: true);
+                long b0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 64; i++) { vb.Clear(); ti.Draw(vb, body, 100f, 300f, 10f, 34f, 26f, 1f, focused: true); }
+                long alloc = GC.GetAllocatedBytesForCurrentThread() - b0;
+                check.Expect(alloc == 0, $"TextInput.Draw allocates 0 bytes over 64 draws ({alloc} bytes)");
+            }
+            finally
+            {
+                TextInput.CopyText = realCopy;
+                TextInput.PasteText = realPaste;
+            }
+        }
     }
 }

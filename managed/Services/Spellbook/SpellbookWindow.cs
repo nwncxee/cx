@@ -38,7 +38,6 @@ internal sealed class SpellbookWindow
 
     private const int ButtonLeft = 1;
     private const int ButtonRight = 3;
-    private const int SdlKBackspace = 0x08;     // not-an-offset: SDL keycode
     private const int SdlKReturn = 0x0D;        // not-an-offset: SDL keycode
     private const int SdlKEscape = 0x1B;        // not-an-offset: SDL keycode
     private const int SdlKKpEnter = 0x40000058; // not-an-offset: SDL keycode
@@ -115,9 +114,12 @@ internal sealed class SpellbookWindow
     private readonly Dropdown _loadoutDrop = new();
     private readonly Dictionary<uint, SpellInfo> _fallbackSpells = new();
     private readonly int[] _levelMatches = new int[SpellbookSnapshot.MaxLevels];
-    private readonly StringBuilder _newLoadoutBuf = new(MaxLoadoutChars);
+    private readonly TextInput _searchInput = new() { MaxLength = MaxSearchChars };
+    private readonly TextInput _newLoadoutInput = new() { MaxLength = MaxLoadoutChars };
 
     private SpellbookSnapshot? _lastSnap;
+    private GlyphAtlas? _smallAtlas;
+    private float _searchTx0, _searchTclip;
 
     private int _vw = 1280, _vh = 720;
     private float _s = 1f;
@@ -147,7 +149,6 @@ internal sealed class SpellbookWindow
     private byte _selectedMeta;
     private int _confirmClearLevel = -1;
 
-    private string _searchText = "";
     private byte[] _searchUtf8 = Array.Empty<byte>();
     private bool _searchFocused;
 
@@ -157,7 +158,6 @@ internal sealed class SpellbookWindow
     private byte _loadedClassId = byte.MaxValue;
 
     private bool _newLoadoutModal;
-    private string _newLoadoutDisplay = "";
 
     private uint _tipSpellId = uint.MaxValue;
     private byte _tipMeta = byte.MaxValue;
@@ -185,8 +185,7 @@ internal sealed class SpellbookWindow
         _openTick = Stopwatch.GetTimestamp();
         _loadoutDrop.Close();
         _newLoadoutModal = false;
-        _newLoadoutBuf.Clear();
-        _newLoadoutDisplay = "";
+        _newLoadoutInput.Clear();
         _loadedCharKey = "";
         _loadedClassId = byte.MaxValue;
     }
@@ -250,10 +249,17 @@ internal sealed class SpellbookWindow
 
         if (_newLoadoutModal)
         {
-            if (down && button == ButtonLeft)
+            if (!down)
+            {
+                if (button == ButtonLeft) _newLoadoutInput.MouseUp();
+                return true;
+            }
+            if (button == ButtonLeft)
             {
                 ModalLayout ml = ComputeModalLayout();
-                if (InRect(x, y, ml.CreateX0, ml.CreateY0, ml.CreateX1, ml.CreateY1))
+                if (InRect(x, y, ml.EditX0, ml.EditY0, ml.EditX1, ml.EditY1))
+                    _newLoadoutInput.MouseDown(_smallAtlas, ml.EditX0 + 6f * _s, ml.EditX1 - 6f * _s, x, doubleClick: UiHost.Clicks >= 2);
+                else if (InRect(x, y, ml.CreateX0, ml.CreateY0, ml.CreateX1, ml.CreateY1))
                     CommitNewLoadoutModal();
                 else if (InRect(x, y, ml.CancelX0, ml.CancelY0, ml.CancelX1, ml.CancelY1))
                     CancelNewLoadoutModal();
@@ -319,6 +325,7 @@ internal sealed class SpellbookWindow
                 }
                 if (_knownScroll.MouseUp()) handled = true;
                 if (_memScroll.MouseUp()) handled = true;
+                if (_searchInput.Dragging) { _searchInput.MouseUp(); handled = true; }
             }
             return handled || Contains(x, y);
         }
@@ -367,11 +374,25 @@ internal sealed class SpellbookWindow
         _my = y;
         if (!Open) return false;
 
-        if (_newLoadoutModal) return true;
+        if (_newLoadoutModal)
+        {
+            if (_newLoadoutInput.Dragging)
+            {
+                ModalLayout ml = ComputeModalLayout();
+                _newLoadoutInput.MouseMove(_smallAtlas, ml.EditX0 + 6f * _s, ml.EditX1 - 6f * _s, x);
+            }
+            return true;
+        }
 
         if (_loadoutDrop.Open)
         {
             _loadoutDrop.MouseMove(x, y);
+            return true;
+        }
+
+        if (_searchInput.Dragging)
+        {
+            _searchInput.MouseMove(_smallAtlas, _searchTx0, _searchTclip, x);
             return true;
         }
 
@@ -445,23 +466,7 @@ internal sealed class SpellbookWindow
                 CommitNewLoadoutModal();
                 return true;
             }
-            if (sdlKey == SdlKBackspace)
-            {
-                if ((sdlMods & SdlKeymod.Ctrl) != 0)
-                {
-                    _newLoadoutBuf.Clear();
-                    _newLoadoutDisplay = "";
-                }
-                else if (_newLoadoutBuf.Length > 0)
-                {
-                    int len = _newLoadoutBuf.Length - 1;
-                    if (len > 0 && char.IsLowSurrogate(_newLoadoutBuf[len]) && char.IsHighSurrogate(_newLoadoutBuf[len - 1]))
-                        len--;
-                    _newLoadoutBuf.Length = len;
-                    _newLoadoutDisplay = _newLoadoutBuf.ToString();
-                }
-                return true;
-            }
+            _newLoadoutInput.Key((uint)sdlKey, sdlMods, out _);
             return true;
         }
 
@@ -491,28 +496,13 @@ internal sealed class SpellbookWindow
 
         if (_searchFocused)
         {
-            if (sdlKey == SdlKBackspace)
-            {
-                if ((sdlMods & SdlKeymod.Ctrl) != 0)
-                {
-                    if (_searchText.Length > 0)
-                    {
-                        _searchText = "";
-                        OnSearchChanged();
-                    }
-                }
-                else if (_searchText.Length > 0)
-                {
-                    _searchText = PopLastChar(_searchText);
-                    OnSearchChanged();
-                }
-                return true;
-            }
             if (sdlKey is SdlKReturn or SdlKKpEnter)
             {
                 _searchFocused = false;
                 return true;
             }
+            if (_searchInput.Key((uint)sdlKey, sdlMods, out bool changed) && changed)
+                OnSearchChanged();
             return true;
         }
 
@@ -525,30 +515,12 @@ internal sealed class SpellbookWindow
 
         if (_newLoadoutModal)
         {
-            bool changed = false;
-            for (int i = 0; i < text.Length && _newLoadoutBuf.Length < MaxLoadoutChars; i++)
-            {
-                char c = text[i];
-                if (!char.IsControl(c))
-                {
-                    _newLoadoutBuf.Append(c);
-                    changed = true;
-                }
-            }
-            if (changed)
-                _newLoadoutDisplay = _newLoadoutBuf.ToString();
+            _newLoadoutInput.Insert(text);
             return;
         }
 
-        if (_searchFocused)
-        {
-            string updated = AppendPrintable(_searchText, text, MaxSearchChars);
-            if (!ReferenceEquals(updated, _searchText))
-            {
-                _searchText = updated;
-                OnSearchChanged();
-            }
-        }
+        if (_searchFocused && _searchInput.Insert(text))
+            OnSearchChanged();
     }
 
     public void Draw(
@@ -819,6 +791,7 @@ internal sealed class SpellbookWindow
 
     private void DrawSearchBar(Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float y0, float h, float pad)
     {
+        _smallAtlas = small;
         float x0 = X + pad;
         float x1 = X + W - pad;
         float y1 = y0 + h;
@@ -827,7 +800,7 @@ internal sealed class SpellbookWindow
             SpellChrome.DrawEdit(bg, skin, x0, y0, x1, y1, _searchFocused);
 
         float textRight = x1 - 5f * _s;
-        if (_searchText.Length > 0)
+        if (_searchInput.Length > 0)
         {
             float cw = 16f * _s;
             float cx0 = x1 - cw - 2f * _s;
@@ -844,24 +817,10 @@ internal sealed class SpellbookWindow
 
         float baseY = CenterBaseline(y0, h, small);
         float textX = x0 + 6f * _s;
-        float availW = MathF.Max(10f, textRight - textX);
+        _searchTx0 = textX;
+        _searchTclip = textRight;
 
-        if (_searchText.Length == 0)
-        {
-            UiText.Draw(fg, small, "Search spells...", textX, baseY, Tx3, textRight, _openAlpha);
-            if (_searchFocused && CaretVisible())
-                Fill(fg, textX, y0 + 3f * _s, textX + 1.5f * _s, y1 - 3f * _s, Accent, _openAlpha);
-        }
-        else
-        {
-            int from = UiText.TailFrom(small, _searchText, availW - 4f * _s);
-            float endX = UiText.DrawTyped(fg, small, _searchText, from, textX, baseY, Tx, textRight, _openAlpha);
-            if (_searchFocused && CaretVisible())
-            {
-                float cx = MathF.Min(endX + 1f, textRight - 1f);
-                Fill(fg, cx, y0 + 3f * _s, cx + 1.5f * _s, y1 - 3f * _s, Accent, _openAlpha);
-            }
-        }
+        _searchInput.Draw(fg, small, textX, textRight, y0, y1, baseY, _openAlpha, _searchFocused, "Search spells...");
 
         _hits.Add(new HitRect(HitKind.SearchBox, x0, y0, textRight, y1));
     }
@@ -872,7 +831,7 @@ internal sealed class SpellbookWindow
         float cellW = (innerW - gap * 9f) / 10f;
         float bracketArm = 5f * _s;
         float bracketThick = MathF.Max(1f, 1.25f * _s);
-        bool searching = _searchText.Length > 0;
+        bool searching = _searchInput.Length > 0;
 
         for (int lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
         {
@@ -1031,28 +990,13 @@ internal sealed class SpellbookWindow
         UiText.Draw(b, text, "New Loadout", ml.CardX0 + pad, ml.CardY0 + 10f * _s + text.Ascent, Hi, ml.CardX1 - pad);
 
         SpellChrome.DrawEdit(b, skin, ml.EditX0, ml.EditY0, ml.EditX1, ml.EditY1, focused: true);
+        _smallAtlas = small;
         float textX = ml.EditX0 + 6f * _s;
         float textRight = ml.EditX1 - 6f * _s;
         float editBase = CenterBaseline(ml.EditY0, ml.EditY1 - ml.EditY0, small);
-        float endX = textX;
-        if (_newLoadoutDisplay.Length == 0)
-        {
-            UiText.Draw(b, small, "Enter loadout name...", textX, editBase, Tx3, textRight);
-        }
-        else
-        {
-            float availW = MathF.Max(10f, textRight - textX - 4f * _s);
-            int from = UiText.TailFrom(small, _newLoadoutDisplay, availW);
-            endX = UiText.DrawTyped(b, small, _newLoadoutDisplay, from, textX, editBase, Tx, textRight);
-        }
+        _newLoadoutInput.Draw(b, small, textX, textRight, ml.EditY0, ml.EditY1, editBase, 1f, focused: true, "Enter loadout name...");
 
-        if (CaretVisible())
-        {
-            float cx = MathF.Min(endX + 1f, textRight - 1f);
-            Fill(b, cx, ml.EditY0 + 4f * _s, cx + MathF.Max(1.5f, 1.5f * _s), ml.EditY1 - 4f * _s, Accent);
-        }
-
-        bool hasName = !string.IsNullOrWhiteSpace(_newLoadoutDisplay);
+        bool hasName = !string.IsNullOrWhiteSpace(_newLoadoutInput.Text);
         bool createHot = InRect(_mx, _my, ml.CreateX0, ml.CreateY0, ml.CreateX1, ml.CreateY1);
         bool cancelHot = InRect(_mx, _my, ml.CancelX0, ml.CancelY0, ml.CancelX1, ml.CancelY1);
 
@@ -1576,9 +1520,12 @@ internal sealed class SpellbookWindow
                     _knownScroll.Reset();
                     _memScroll.Reset();
                     _loadedClassId = byte.MaxValue;
-                    if (_searchText.Length > 0) OnSearchChanged();
+                    if (_searchInput.Length > 0) OnSearchChanged();
                     OnSound?.Invoke("gui_button");
                 }
+                break;
+            case HitKind.SearchBox:
+                _searchInput.MouseDown(_smallAtlas, _searchTx0, _searchTclip, x, doubleClick: UiHost.Clicks >= 2);
                 break;
             case HitKind.LoadoutDrop:
                 OpenLoadoutDropdown(h);
@@ -1641,7 +1588,7 @@ internal sealed class SpellbookWindow
                 OnSound?.Invoke("gui_button");
                 break;
             case HitKind.SearchClear:
-                _searchText = "";
+                _searchInput.Clear();
                 OnSearchChanged();
                 break;
             case HitKind.ClearLevel:
@@ -1680,8 +1627,7 @@ internal sealed class SpellbookWindow
         _searchFocused = false;
         _loadoutDrop.Close();
         _newLoadoutModal = false;
-        _newLoadoutBuf.Clear();
-        _newLoadoutDisplay = "";
+        _newLoadoutInput.Clear();
         _dragging = false;
         _dragArmed = false;
         _dragActive = false;
@@ -1726,8 +1672,7 @@ internal sealed class SpellbookWindow
     {
         _loadoutDrop.Close();
         _newLoadoutModal = true;
-        _newLoadoutBuf.Clear();
-        _newLoadoutDisplay = "";
+        _newLoadoutInput.Clear();
         _searchFocused = false;
         _confirmClearLevel = -1;
         _tooltip.Cut();
@@ -1736,7 +1681,7 @@ internal sealed class SpellbookWindow
 
     private void CommitNewLoadoutModal()
     {
-        string clean = _newLoadoutBuf.ToString().Trim();
+        string clean = _newLoadoutInput.Text.Trim();
         if (clean.Length == 0)
         {
             OnSound?.Invoke("gui_empty");
@@ -1744,8 +1689,7 @@ internal sealed class SpellbookWindow
         }
         CasterClassView? cv = CurrentClass();
         _newLoadoutModal = false;
-        _newLoadoutBuf.Clear();
-        _newLoadoutDisplay = "";
+        _newLoadoutInput.Clear();
         if (cv != null && cv.MemorizesSpells)
         {
             OnSaveMemLoadout?.Invoke(cv, clean);
@@ -1756,8 +1700,7 @@ internal sealed class SpellbookWindow
     private void CancelNewLoadoutModal()
     {
         _newLoadoutModal = false;
-        _newLoadoutBuf.Clear();
-        _newLoadoutDisplay = "";
+        _newLoadoutInput.Clear();
         OnSound?.Invoke("gui_close");
     }
 
@@ -1798,7 +1741,8 @@ internal sealed class SpellbookWindow
 
     private void OnSearchChanged()
     {
-        _searchUtf8 = _searchText.Length == 0 ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(_searchText);
+        string s = _searchInput.Text;
+        _searchUtf8 = s.Length == 0 ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(s);
         _knownScroll.Reset();
         _memScroll.Reset();
 
@@ -1806,7 +1750,7 @@ internal sealed class SpellbookWindow
         if (cv != null && _lastSnap != null)
         {
             ComputeLevelMatches(_lastSnap, cv);
-            if (_searchText.Length > 0 && _levelMatches[_selectedLevel] == 0)
+            if (s.Length > 0 && _levelMatches[_selectedLevel] == 0)
             {
                 for (int lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
                 {
@@ -2014,30 +1958,6 @@ internal sealed class SpellbookWindow
         sb.Append(" | ").Append(MetaMagicDef.SchoolName(info.School));
         sb.Append(" | Lv ").Append(info.InnateLevel);
         return sb.ToString();
-    }
-
-    private static bool CaretVisible()
-        => ((Stopwatch.GetTimestamp() * 2L) / Stopwatch.Frequency & 1L) == 0;
-
-    private static string PopLastChar(string s)
-    {
-        if (s.Length == 0) return s;
-        int len = s.Length - 1;
-        if (len > 0 && char.IsLowSurrogate(s[len]) && char.IsHighSurrogate(s[len - 1]))
-            len--;
-        return s[..len];
-    }
-
-    private static string AppendPrintable(string current, string add, int maxLen)
-    {
-        if (current.Length >= maxLen) return current;
-        var sb = new StringBuilder(current, Math.Min(maxLen, current.Length + add.Length));
-        for (int i = 0; i < add.Length && sb.Length < maxLen; i++)
-        {
-            char c = add[i];
-            if (!char.IsControl(c)) sb.Append(c);
-        }
-        return sb.Length == current.Length ? current : sb.ToString();
     }
 
     private static float CenterBaseline(float y0, float h, GlyphAtlas atlas)

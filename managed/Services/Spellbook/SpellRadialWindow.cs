@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Text;
 using CX.Engine;
 using CX.Framework;
 using CX.Ui;
@@ -45,7 +44,6 @@ internal sealed class SpellRadialWindow
     private const int MouseLeft = 1;
     private const int MouseRight = 3;
 
-    private const int SdlKBackspace = 8;
     private const int SdlKTab = 9;
     private const int SdlKReturn = 13;
     private const int SdlKEscape = 27;
@@ -110,8 +108,9 @@ internal sealed class SpellRadialWindow
     private float _openPressX, _openPressY;
     private RenameKind _renameKind;
     private byte _renamePage;
-    private readonly StringBuilder _renameBuf = new(24);
-    private string _renameDisplay = "";
+    private readonly TextInput _renameInput = new() { MaxLength = MaxPageNameLen, AllowChar = static c => c != '|' };
+    private GlyphAtlas? _smallAtlas;
+    private float _renameTx0, _renameTclip;
 
     private long _openTick;
     private long _lastTick;
@@ -286,9 +285,8 @@ internal sealed class SpellRadialWindow
     public void StartRenameProfile(string charKey)
     {
         EnsureLoaded(charKey);
-        _renameBuf.Clear();
-        _renameBuf.Append(ActiveProfile);
-        _renameDisplay = ActiveProfile;
+        _renameInput.MaxLength = 24;
+        _renameInput.Set(ActiveProfile, selectAll: true);
         _renameKind = RenameKind.Profile;
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
         OnSound?.Invoke("gui_button");
@@ -537,9 +535,8 @@ internal sealed class SpellRadialWindow
         byte p = (byte)(page % PageCount);
         _activePage = p;
         _renamePage = p;
-        _renameBuf.Clear();
-        _renameBuf.Append(_pageNames[p]);
-        _renameDisplay = _pageNames[p];
+        _renameInput.MaxLength = MaxPageNameLen;
+        _renameInput.Set(_pageNames[p], selectAll: true);
         _renameKind = RenameKind.Page;
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
         OnSound?.Invoke("gui_button");
@@ -560,10 +557,9 @@ internal sealed class SpellRadialWindow
     {
         if (_renameKind == RenameKind.None) return;
         RenameKind kind = _renameKind;
-        string raw = _renameBuf.ToString();
+        string raw = _renameInput.Text;
         _renameKind = RenameKind.None;
-        _renameBuf.Clear();
-        _renameDisplay = "";
+        _renameInput.Clear();
 
         if (kind == RenameKind.Profile)
         {
@@ -584,8 +580,7 @@ internal sealed class SpellRadialWindow
     {
         if (_renameKind == RenameKind.None) return;
         _renameKind = RenameKind.None;
-        _renameBuf.Clear();
-        _renameDisplay = "";
+        _renameInput.Clear();
         OnSound?.Invoke("gui_close");
     }
 
@@ -595,8 +590,7 @@ internal sealed class SpellRadialWindow
         _hoverHit = -1;
         _openBtn = 0;
         _renameKind = RenameKind.None;
-        _renameBuf.Clear();
-        _renameDisplay = "";
+        _renameInput.Clear();
         Array.Clear(_hoverAnim);
         _pagePulse = 0f;
         _lastSnap = null;
@@ -611,7 +605,15 @@ internal sealed class SpellRadialWindow
 
         if (_renameKind != RenameKind.None)
         {
-            if (down && _hoverHit != -1) CommitRename();
+            if (!down)
+            {
+                if (button == MouseLeft) _renameInput.MouseUp();
+                return true;
+            }
+            if (button == MouseLeft && _hoverHit == -1)
+                _renameInput.MouseDown(_smallAtlas, _renameTx0, _renameTclip, x, doubleClick: UiHost.Clicks >= 2);
+            else if (_hoverHit != -1)
+                CommitRename();
             return true;
         }
 
@@ -702,6 +704,11 @@ internal sealed class SpellRadialWindow
     public bool MouseMove(float x, float y)
     {
         if (!Open) return false;
+        if (_renameKind != RenameKind.None && _renameInput.Dragging)
+        {
+            _renameInput.MouseMove(_smallAtlas, _renameTx0, _renameTclip, x);
+            return true;
+        }
         UpdateHover(x, y, playSound: true);
         return true;
     }
@@ -733,15 +740,7 @@ internal sealed class SpellRadialWindow
                 CommitRename();
                 return true;
             }
-            if (sdlKey == SdlKBackspace)
-            {
-                if ((sdlMods & SdlKeymod.Ctrl) != 0)
-                    _renameBuf.Clear();
-                else if (_renameBuf.Length > 0)
-                    _renameBuf.Length--;
-                _renameDisplay = _renameBuf.ToString();
-                return true;
-            }
+            _renameInput.Key((uint)sdlKey, sdlMods, out _);
             return true;
         }
 
@@ -808,18 +807,7 @@ internal sealed class SpellRadialWindow
     public void Type(string text)
     {
         if (_renameKind == RenameKind.None || string.IsNullOrEmpty(text)) return;
-        int maxLen = _renameKind == RenameKind.Profile ? 24 : MaxPageNameLen;
-        bool changed = false;
-        for (int i = 0; i < text.Length && _renameBuf.Length < maxLen; i++)
-        {
-            char c = text[i];
-            if (c >= ' ' && c != '|')
-            {
-                _renameBuf.Append(c);
-                changed = true;
-            }
-        }
-        if (changed) _renameDisplay = _renameBuf.ToString();
+        _renameInput.Insert(text);
     }
 
     public void Draw(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg,
@@ -1057,20 +1045,18 @@ internal sealed class SpellRadialWindow
         float pad = 6f * scale;
         if (renaming)
         {
+            _smallAtlas = small;
             float ex0 = hx0 + pad;
             float ex1 = hx1 - pad;
             float ey0 = hy0 + 4f * scale;
             float ey1 = ey0 + small.LineHeight + 6f * scale;
             SpellChrome.DrawEdit(bg, skin, ex0, ey0, ex1, ey1, focused: true);
             float tx = ex0 + 4f * scale;
+            float tclip = ex1 - 4f * scale;
+            _renameTx0 = tx;
+            _renameTclip = tclip;
             float tBase = ey0 + 3f * scale + small.Ascent;
-            UiText.Draw(fg, small, _renameDisplay, tx, tBase, Tx, ex1 - 4f * scale, openAlpha);
-            bool caretOn = ((Stopwatch.GetTimestamp() * 2L) / Stopwatch.Frequency & 1L) == 0;
-            if (caretOn)
-            {
-                float cx = MathF.Min(tx + UiText.Measure(small, _renameDisplay) + 1f, ex1 - 4f * scale);
-                Fill(fg, cx, ey0 + 3f * scale, cx + MathF.Max(1.5f, 1.5f * scale), ey1 - 3f * scale, Accent, openAlpha);
-            }
+            _renameInput.Draw(fg, small, tx, tclip, ey0, ey1, tBase, openAlpha, focused: true);
             string hint = _renameKind == RenameKind.Profile ? "Profile · Enter/Esc" : "Page · Enter/Esc";
             float hw = UiText.Measure(small, hint);
             UiText.Draw(fg, small, hint, _cx - hw * 0.5f, hy1 - 4f * scale - small.LineHeight + small.Ascent, Tx3, hx1 - pad, 0.85f * openAlpha);

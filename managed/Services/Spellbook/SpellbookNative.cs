@@ -595,6 +595,10 @@ internal static unsafe class SpellbookNative
         if (EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
     }
 
+    /// <summary>Live SDL modifier state bitmask (0 when off-device).</summary>
+    internal static int GetModState()
+        => EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
+
     /// <summary>Play a stock NWN GUI sound effect if <c>spellbook.sounds</c> is enabled.</summary>
     internal static void PlaySound(string resref)
     {

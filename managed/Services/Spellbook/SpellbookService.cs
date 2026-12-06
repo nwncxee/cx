@@ -234,10 +234,10 @@ public sealed class SpellbookService : IExtenderService
             CapturesPointer = true,
             DropUnderGui = Native.ModalPanelUp,
             DrawContent = DrawRadial,
-            OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && HandleRadialInput(_s.Radial.MouseButton(down, btn, x, y)),
+            OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && OnRadialMouseButton(down, btn, x, y),
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && _s.Radial.MouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Radial.MouseWheel(dy),
-            OnKey = (k, m) => !Native.ModalPanelUp() && HandleRadialInput(_s.Radial.Key((int)k, m)),
+            OnKey = (k, m) => !Native.ModalPanelUp() && OnRadialKey(k, m),
             OnText = p => { _s.Radial.Type(Marshal.PtrToStringUTF8(p) ?? ""); SyncKeyboard(); },
             HitTestOverride = (px, py) => _s.Radial.Contains(px, py) && !Native.ModalPanelUp(),
         };
@@ -900,6 +900,28 @@ public sealed class SpellbookService : IExtenderService
         return handled;
     }
     private static bool HandleQcInput(bool handled) { SyncKeyboard(); return handled; }
+    private static bool OnRadialMouseButton(bool down, int btn, int x, int y)
+    {
+        if (down && _s.Radial.Open && !_s.Radial.Renaming
+            && _s.RadialKeyCode == -btn && KeyNames.ModsMatch(SpellbookNative.GetModState(), _s.RadialKeyMods))
+        {
+            OpenRadialAt(x, y);
+            return true;
+        }
+        return HandleRadialInput(_s.Radial.MouseButton(down, btn, x, y));
+    }
+
+    private static bool OnRadialKey(uint key, int mods)
+    {
+        if (_s.Radial.Open && !_s.Radial.Renaming
+            && _s.RadialKeyCode > 0 && key == (uint)_s.RadialKeyCode && KeyNames.ModsMatch(mods, _s.RadialKeyMods))
+        {
+            OpenRadialAt(0, 0);
+            return true;
+        }
+        return HandleRadialInput(_s.Radial.Key((int)key, mods));
+    }
+
     private static bool HandleRadialInput(bool handled)
     {
         if (!_s.Radial.Open)
