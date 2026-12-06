@@ -19,6 +19,8 @@ internal sealed class QuickcastWindow
     private const int MouseLeft = 1;
     private const int MouseRight = 3;
 
+    private static readonly string[] RomanLevels = { "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX" };
+
     private readonly record struct Rect(float X0, float Y0, float X1, float Y1)
     {
         public float W => X1 - X0;
@@ -378,21 +380,24 @@ internal sealed class QuickcastWindow
             List<VisibleItem> list = _byLevel[lv];
             if (list.Count == 0) continue;
 
-            if (curY + headerH > _bodyRect.Y0 && curY < _bodyRect.Y1)
-            {
-                Fill(bg, contentX0, curY, contentX1, curY + headerH, CatBg);
-                float hBase = curY + (headerH - small.LineHeight) * 0.5f + small.Ascent;
-                string lvLabel = lv == 0 ? "Level 0" : $"Level {lv}";
-                UiText.Draw(fg, small, lvLabel, contentX0 + 4f * s, hBase, Tx2, contentX1 - 4f * s);
-            }
-            curY += headerH + 2f * s;
-
             if (compact)
-                curY = DrawCompactLevel(list, contentX0, availW, curY, bg, fg, small, icons);
+            {
+                curY = DrawCompactLevel(lv, list, contentX0, availW, curY, bgAlpha, bg, fg, small, icons);
+            }
             else
-                curY = DrawListLevel(list, contentX0, contentX1, curY, bg, fg, small, icons);
+            {
+                if (curY + headerH > _bodyRect.Y0 && curY < _bodyRect.Y1)
+                {
+                    Fill(bg, contentX0, curY, contentX1, curY + headerH, CatBg);
+                    float hBase = curY + (headerH - small.LineHeight) * 0.5f + small.Ascent;
+                    string lvLabel = lv == 0 ? "Level 0" : $"Level {lv}";
+                    UiText.Draw(fg, small, lvLabel, contentX0 + 4f * s, hBase, Tx2, contentX1 - 4f * s);
+                }
+                curY += headerH + 2f * s;
 
-            curY += 4f * s;
+                curY = DrawListLevel(list, contentX0, contentX1, curY, bg, fg, small, icons);
+                curY += 4f * s;
+            }
         }
 
         bg.ClearClip();
@@ -520,20 +525,40 @@ internal sealed class QuickcastWindow
         return curY;
     }
 
-    private float DrawCompactLevel(List<VisibleItem> list, float x0, float availW, float curY,
+    private float DrawCompactLevel(int lv, List<VisibleItem> list, float x0, float availW, float curY, float bgAlpha,
                                    VertexBatch bg, VertexBatch fg, GlyphAtlas small, List<SpellIconQuad> icons)
     {
         float s = _scale;
-        float tileSz = 32f * s;
+        float tileSz = 34f * s;
         float gap = 4f * s;
-        int cols = Math.Max(1, (int)((availW + gap) / (tileSz + gap)));
+        float gutterW = 22f * s;
+
+        float gx0 = x0;
+        float gx1 = x0 + gutterW;
+        float iconsX0 = gx1 + gap;
+        float iconsAvailW = MathF.Max(tileSz, availW - gutterW - gap);
+        int cols = Math.Max(1, (int)((iconsAvailW + gap) / (tileSz + gap)));
+        int totalRows = (list.Count + cols - 1) / cols;
+        float levelH = totalRows * tileSz + (totalRows - 1) * gap;
+
+        float gy0 = curY;
+        float gy1 = curY + levelH;
+        if (gy1 > _bodyRect.Y0 && gy0 < _bodyRect.Y1)
+        {
+            float gutterAlpha = bgAlpha > 0.01f ? bgAlpha * 0.9f : 0.65f;
+            Fill(bg, gx0, gy0, gx1, gy1, HeaderBg, gutterAlpha);
+            Outline(bg, gx0, gy0, gx1, gy1, ColBorder);
+            string roman = (uint)lv < (uint)RomanLevels.Length ? RomanLevels[lv] : lv.ToString();
+            DrawCentered(fg, small, roman, new Rect(gx0, gy0, gx1, gy1), Accent);
+        }
+
         bool mouseInBody = _bodyRect.Contains(_mouseX, _mouseY);
 
         for (int i = 0; i < list.Count; i++)
         {
             int col = i % cols;
             int row = i / cols;
-            float tx0 = x0 + col * (tileSz + gap);
+            float tx0 = iconsX0 + col * (tileSz + gap);
             float ty0 = curY + row * (tileSz + gap);
             float tx1 = tx0 + tileSz;
             float ty1 = ty0 + tileSz;
@@ -562,24 +587,19 @@ internal sealed class QuickcastWindow
                     Clipped: true, ClipX0: _bodyRect.X0 + 1f, ClipY0: _bodyRect.Y0 + 1f,
                     ClipX1: _bodyRect.X1 - 1f, ClipY1: _bodyRect.Y1 - 1f));
             }
+            else
+            {
+                Fill(bg, tx0 + inset, ty0 + inset, tx1 - inset, ty1 - inset, Frame, alpha);
+            }
 
-            if (highlighted)
+            if (hovered)
+                Outline(fg, tx0, ty0, tx1, ty1, Accent2);
+            else if (highlighted)
                 Outline(fg, tx0, ty0, tx1, ty1, Accent);
-            else if (hovered)
-                Outline(fg, tx0, ty0, tx1, ty1, Accent2, 0.6f);
             else if (item.Excluded)
                 Outline(fg, tx0, ty0, tx1, ty1, Warn, 0.75f);
             else
                 Outline(fg, tx0, ty0, tx1, ty1, Border);
-
-            string metaTag = MetaMagicDef.ShortTag(item.Entry.Meta);
-            if (metaTag.Length > 0)
-            {
-                float mw = MathF.Min(tileSz - 4f * s, UiText.Measure(small, metaTag) + 3f * s);
-                float mh = small.LineHeight * 0.85f;
-                Fill(fg, tx0 + 1f, ty0 + 1f, tx0 + 1f + mw, ty0 + 1f + mh, PanelBg, 0.85f);
-                UiText.Draw(fg, small, metaTag, tx0 + 2f * s, ty0 + small.Ascent * 0.85f, Accent2, tx1 - 2f * s, alpha);
-            }
 
             string usesStr = item.Entry.UsesLeft.ToString();
             float uw = UiText.Measure(small, usesStr) + 4f * s;
@@ -591,8 +611,7 @@ internal sealed class QuickcastWindow
                 item.Entry.UsesLeft == 0 ? Tx3 : Tx, tx1 - 1f, alpha);
         }
 
-        int totalRows = (list.Count + cols - 1) / cols;
-        return curY + totalRows * (tileSz + gap);
+        return curY + levelH + gap + 2f * s;
     }
 
     private void DrawResizeGrip(VertexBatch fg)

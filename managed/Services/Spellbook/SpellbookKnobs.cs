@@ -10,7 +10,7 @@ internal static class SpellbookKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, AboveNui, Placed;
     internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastLocked, QcPlaced, QcOpen;
-    internal static readonly Knob<bool> RadialEnabled, RadialShiftRmb;
+    internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext;
     internal static readonly Knob<float> Size, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
@@ -57,12 +57,10 @@ internal static class SpellbookKnobs
 
         G.Section("Spell radial");
         RadialEnabled = G.Toggle("radial", "Enable Spell Radial", true,
-            help: "Dedicated spellcasting cascade menu with custom categories, top-level favorites, instant hover submenus, and 1-9 keybind casting.",
+            help: "Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting.",
             changed: SpellbookService.Relayout);
-        RadialShiftRmb = G.Toggle("radshiftrmb", "Open with Shift+Right-Click", true,
-            help: "Open the Spell Radial directly at the cursor by Shift+Right-Clicking in the world.");
         RadialKey = G.KeyBind("radkey", "Open Spell Radial",
-            help: "Hotkey to open the configurable Spell Radial at the cursor.",
+            help: "Key or modifier+mouse chord to open the Spell Radial at the cursor (e.g. Shift+Mouse3, Mouse4, R).",
             changed: SpellbookService.Relayout);
         RadialContext = G.Dropdown("radcontext", "Radial target awareness",
             new[] { ContextOff, ContextDim, ContextHighlight }, ContextDim,

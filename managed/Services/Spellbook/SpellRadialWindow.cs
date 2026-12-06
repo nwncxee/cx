@@ -2,26 +2,38 @@ using System;
 using System.Collections.Generic;
 using CX.Engine;
 using CX.Framework;
-using CX.Services.Radial;
 using CX.Ui;
+using static CX.Ui.PanelChrome;
 
 namespace CX.Services.Spellbook;
 
 /// <summary>
-/// <see cref="CascadeMenu"/>-based Spell Radial popup: top-level favorite spells for 1-click casting,
-/// instant hover-expanded custom categories, automatic out-of-the-box ready-spell grouping when unconfigured,
-/// 1-9 / Numpad 1-9 fast casting, right-click row actions, and multi-profile persistence.
+/// Pure C# Pie/Ring Spell Radial: 8 icon-first wedges arranged on a ring with a compact center hub,
+/// infinite-sector mouse flick casting, 1-8 / Numpad 1-8 instant casting, wheel / Q / E / Tab page cycling,
+/// contextual target awareness, and per-character multi-profile persistence.
 /// </summary>
 internal sealed class SpellRadialWindow
 {
     private const int PageCount = SpellbookStore.MaxRadialPages;
     private const int WedgeCount = SpellbookStore.RadialWedges;
-    private const int DirectReadyThreshold = 10;
 
-    private const int Sdlk1 = 49;
-    private const int Sdlk9 = 57;
-    private const int SdlkKp1 = 1073741913;
-    private const int SdlkKp9 = 1073741921;
+    private const float MinRadiusDesign = 95f;
+    private const float MaxRadiusDesign = 200f;
+    private const float TileSizeDesign = 48f;
+    private const float IconSizeDesign = 40f;
+    private const float HubRadiusDesign = 44f;
+    private const float InfiniteOuterR = 100000f;
+
+    private const int MouseLeft = 1;
+    private const int MouseRight = 3;
+
+    private const int SdlKTab = 9;
+    private const int SdlKEscape = 27;
+    private const int SdlKE = 'e';
+    private const int SdlKQ = 'q';
+
+    private static readonly string[] KeyLabels = { "1", "2", "3", "4", "5", "6", "7", "8" };
+    private static readonly string[] UsesLabels = CreateUsesLabels(33);
 
     private struct WedgeSlot
     {
@@ -33,48 +45,38 @@ internal sealed class SpellRadialWindow
         public byte IsSla;
     }
 
-    private readonly record struct PickerKey(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta);
+    public bool Open { get; private set; }
 
-    private sealed record SpellRowTag(byte Page, byte Wedge, WedgeSlot Slot);
-    private sealed record CategoryTag(byte Page);
-    private sealed record AutoSpellTag(ReadySpellEntry Entry);
-    private sealed record AutoLevelTag(byte Level);
-    private sealed class OrganizeRootTag { public static readonly OrganizeRootTag Instance = new(); }
-    private enum OrganizeAction { AutoFillTop, AddToCategory, SwitchProfile, NewProfile, ClearRadial }
-    private sealed record AddSpellPageTag(byte Page);
-    private sealed record AddSpellPickTag(byte Page, ReadySpellEntry Entry);
-    private sealed record SwitchProfileTag(string Name);
+    public byte ActivePage
+    {
+        get => _activePage;
+        set => _activePage = (byte)(value % PageCount);
+    }
 
-    private sealed record CtxExamineTag(uint SpellId);
-    private sealed record CtxMoveTag(byte FromPage, byte FromWedge, byte ToPage);
-    private sealed record CtxMoveCatMenuTag(byte FromPage, byte FromWedge);
-    private sealed record CtxRemoveTag(byte Page, byte Wedge);
-    private sealed record CtxPinCatMenuTag(ReadySpellEntry Entry);
+    public string ActiveProfile { get; private set; } = "default";
 
-    public bool Open => _menu.Open;
     public Func<uint, SpellInfo?>? LookupSpell;
     public Action<uint, byte, byte, byte, bool>? OnCast;
-    public Action<uint>? OnExamine;
+    public Action<float, float, byte, byte, bool, uint>? OnWedgeMenu;
     public Action<string>? OnFeedback;
-
-    private readonly CascadeMenu _menu = new();
-    private readonly CascadeMenu _ctx = new();
 
     private readonly WedgeSlot[,] _slots = new WedgeSlot[PageCount, WedgeCount];
     private readonly string[] _pageNames = (string[])SpellbookStore.DefaultPageNames.Clone();
 
+    private byte _activePage;
     private string _charKey = "default";
-    private string _activeProfile = "default";
     private bool _profileLoaded;
 
     private int _vw = 1280, _vh = 720;
-    private float _openX, _openY;
-    private float _mouseX, _mouseY;
-    private SpellbookSnapshot? _lastSnap;
-    private GlyphAtlas? _lastAtlas;
+    private float _cx, _cy;
+    private int _hoverHit = -1;
 
-    private readonly List<ReadySpellEntry> _pickerEntries = new(128);
-    private readonly HashSet<PickerKey> _pickerSeen = new();
+    private static string[] CreateUsesLabels(int count)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++) arr[i] = i.ToString();
+        return arr;
+    }
 
     public string[] GetPageNames(string charKey)
     {
@@ -89,14 +91,14 @@ internal sealed class SpellRadialWindow
 
         if (IsAssignedOnPage(p, spellId, classIdx, domainLevel, meta))
         {
-            OnFeedback?.Invoke($"Spell is already on {PageDisplayName(p)}.");
+            OnFeedback?.Invoke($"Spell is already on {_pageNames[p]}.");
             return;
         }
 
         int empty = FindEmptyWedge(p);
         if (empty < 0)
         {
-            OnFeedback?.Invoke($"{PageDisplayName(p)} is full ({WedgeCount}/{WedgeCount} slots).");
+            OnFeedback?.Invoke($"{_pageNames[p]} is full ({WedgeCount}/{WedgeCount} slots).");
             return;
         }
 
@@ -110,615 +112,55 @@ internal sealed class SpellRadialWindow
             IsSla = 0,
         };
         SaveProfile();
-        OnFeedback?.Invoke($"Added spell to {PageDisplayName(p)}.");
-
-        if (_menu.Open)
-            RefreshMenu();
+        OnFeedback?.Invoke($"Added spell to {_pageNames[p]} (slot {empty + 1}).");
     }
 
-    public void OpenAt(float cx, float cy, int vw, int vh, SpellbookSnapshot snap, GlyphAtlas atlas)
+    public void AssignWedge(string charKey, byte page, byte wedge, uint spellId, byte classIdx, byte domainLevel, byte meta)
     {
-        _vw = Math.Max(1, vw);
-        _vh = Math.Max(1, vh);
-        _openX = cx;
-        _openY = cy;
-        _mouseX = cx;
-        _mouseY = cy;
-        _lastSnap = snap;
-        _lastAtlas = atlas;
-
-        EnsureLoaded(snap.CharacterKey);
-        _ctx.Close();
-
-        ConfigureMenu(_menu);
-        ConfigureMenu(_ctx);
-
-        CascadeItem[] root = BuildRootItems(snap);
-        _menu.OpenAt(root, cx, cy, atlas, _vw, _vh);
-    }
-
-    public void Close()
-    {
-        _ctx.Close();
-        _menu.Close();
-    }
-
-    public bool Contains(float px, float py) => Open;
-
-    public bool MouseButton(bool down, int button, float x, float y)
-    {
-        if (!Open) return false;
-        _mouseX = x;
-        _mouseY = y;
-
-        if (_ctx.Open)
-        {
-            CascadeAction ca = down ? _ctx.MouseDown(x, y, button) : _ctx.MouseUp();
-            HandleCtxAction(ca);
-            return true;
-        }
-
-        CascadeAction a = down ? _menu.MouseDown(x, y, button) : _menu.MouseUp();
-        HandleMenuAction(a);
-        return true;
-    }
-
-    public bool MouseMove(float x, float y)
-    {
-        if (!Open) return false;
-        _mouseX = x;
-        _mouseY = y;
-        if (_ctx.Open) _ctx.MouseMove(x, y);
-        else _menu.MouseMove(x, y);
-        return true;
-    }
-
-    public bool MouseWheel(float dy)
-    {
-        if (!Open) return false;
-        if (_ctx.Open) _ctx.MouseWheel((int)dy);
-        else _menu.MouseWheel((int)dy);
-        return true;
-    }
-
-    public bool Key(int sdlKey, int sdlMods)
-    {
-        if (!Open) return false;
-
-        if (_ctx.Open)
-        {
-            CascadeAction ca = _ctx.Key((uint)sdlKey);
-            HandleCtxAction(ca);
-            return true;
-        }
-
-        int numIdx = sdlKey is >= Sdlk1 and <= Sdlk9 ? sdlKey - Sdlk1
-                   : sdlKey is >= SdlkKp1 and <= SdlkKp9 ? sdlKey - SdlkKp1
-                   : -1;
-        if (numIdx >= 0)
-        {
-            if (TryCastNthSpellInDeepestLevel(numIdx, (sdlMods & SdlKeymod.Shift) != 0))
-                return true;
-            return true;
-        }
-
-        CascadeAction a = _menu.Key((uint)sdlKey);
-        HandleMenuAction(a);
-        return true;
-    }
-
-    public void Type(string text) { }
-
-    public void Draw(SpellbookSnapshot snap, Skin? skin, VertexBatch batch, GlyphAtlas atlas, float halo)
-    {
-        _lastSnap = snap;
-        _lastAtlas = atlas;
-        if (!_menu.Open) return;
-
-        long nowMs = Environment.TickCount64;
-        if (_ctx.Open)
-        {
-            CascadeAction ctxTick = _ctx.Tick(nowMs);
-            if (ctxTick.Kind != CascadeActionKind.None)
-                HandleCtxAction(ctxTick);
-        }
-        else
-        {
-            CascadeAction tick = _menu.Tick(nowMs);
-            if (tick.Kind != CascadeActionKind.None)
-                HandleMenuAction(tick);
-        }
-
-        if (!_menu.Open) return;
-
-        CascadeStyle style = SpellbookService.BuildCascadeStyle();
-        batch.Outline = halo;
-        var paint = new SpellbookService.CascadePainter { Skin = skin };
-        _menu.Render(ref paint, batch, atlas, atlas.Ascent, in style, skin);
-        if (_ctx.Open)
-            _ctx.Render(ref paint, batch, atlas, atlas.Ascent, in style, skin);
-    }
-
-    // ---- menu construction ----
-
-    private static void ConfigureMenu(CascadeMenu menu)
-    {
-        menu.DragEnabled = false;
-        menu.Drill = false;
-        menu.DwellMs = RadialKnobs.Dwell.V;
-        menu.Scale = SpellbookKnobs.Size.V;
-    }
-
-    private CascadeItem[] BuildRootItems(SpellbookSnapshot snap)
-    {
-        var items = new List<CascadeItem>(24);
-
-        if (HasAnyAssignedSlot())
-        {
-            // Page 0: Top-Level Favorites directly at root
-            for (int w = 0; w < WedgeCount; w++)
-            {
-                WedgeSlot slot = _slots[0, w];
-                if (!slot.Assigned) continue;
-                items.Add(BuildSpellRowItem(snap, 0, (byte)w, slot));
-            }
-
-            // Pages 1..7: non-empty custom categories as hover submenus
-            for (int p = 1; p < PageCount; p++)
-            {
-                int count = CountAssignedOnPage(p);
-                if (count == 0) continue;
-                items.Add(new CascadeItem(
-                    _pageNames[p],
-                    hasChildren: true,
-                    count: count.ToString(),
-                    tag: new CategoryTag((byte)p)));
-            }
-        }
-        else
-        {
-            // Out-of-the-box mode: show currently ready spells directly or grouped by level
-            var ready = new List<ReadySpellEntry>(snap.ReadySpells.Count);
-            for (int i = 0; i < snap.ReadySpells.Count; i++)
-            {
-                ReadySpellEntry e = snap.ReadySpells[i];
-                if (e.UsesLeft > 0) ready.Add(e);
-            }
-
-            if (ready.Count == 0)
-            {
-                items.Add(new CascadeItem("No ready spells", disabled: true));
-            }
-            else if (ready.Count <= DirectReadyThreshold)
-            {
-                for (int i = 0; i < ready.Count; i++)
-                    items.Add(BuildAutoSpellItem(ready[i]));
-            }
-            else
-            {
-                for (int lv = SpellbookSnapshot.MaxLevels - 1; lv >= 0; lv--)
-                {
-                    int lvCount = 0;
-                    for (int i = 0; i < ready.Count; i++)
-                        if (ready[i].SpellLevel == lv) lvCount++;
-                    if (lvCount == 0) continue;
-
-                    items.Add(new CascadeItem(
-                        $"Level {lv}",
-                        hasChildren: true,
-                        count: lvCount.ToString(),
-                        tag: new AutoLevelTag((byte)lv)));
-                }
-            }
-        }
-
-        items.Add(new CascadeItem("Organize", hasChildren: true, tag: OrganizeRootTag.Instance) { RuleAbove = true });
-        return items.ToArray();
-    }
-
-    private CascadeItem BuildSpellRowItem(SpellbookSnapshot snap, byte page, byte wedge, WedgeSlot slot)
-    {
-        byte uses = snap.UsesLeftFor(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta);
-        SpellInfo? info = ResolveSpellInfo(snap, slot.SpellId);
-        string name = info != null && info.Name.Length > 0 ? info.Name : $"Spell #{slot.SpellId}";
-        string label = FormatSpellLabel(name, slot.Meta);
-        string icon = info?.Icon ?? "";
-        return new CascadeItem(
-            label,
-            icon: icon,
-            disabled: uses == 0,
-            count: uses > 0 ? uses.ToString() : "0",
-            tag: new SpellRowTag(page, wedge, slot));
-    }
-
-    private static CascadeItem BuildAutoSpellItem(ReadySpellEntry e)
-    {
-        string name = e.Info.Name.Length > 0 ? e.Info.Name : $"Spell #{e.SpellId}";
-        return new CascadeItem(
-            FormatSpellLabel(name, e.Meta),
-            icon: e.Info.Icon,
-            disabled: e.UsesLeft == 0,
-            count: e.UsesLeft > 0 ? e.UsesLeft.ToString() : "0",
-            tag: new AutoSpellTag(e));
-    }
-
-    private CascadeItem[] BuildCategoryItems(SpellbookSnapshot snap, byte page)
-    {
-        var items = new List<CascadeItem>(WedgeCount);
+        EnsureLoaded(charKey);
         int p = page % PageCount;
-        for (int w = 0; w < WedgeCount; w++)
+        int w = wedge % WedgeCount;
+
+        _slots[p, w] = new WedgeSlot
         {
-            WedgeSlot slot = _slots[p, w];
-            if (!slot.Assigned) continue;
-            items.Add(BuildSpellRowItem(snap, (byte)p, (byte)w, slot));
-        }
-        return items.ToArray();
+            Assigned = true,
+            SpellId = spellId,
+            ClassIdx = classIdx,
+            DomainLevel = domainLevel,
+            Meta = meta,
+            IsSla = 0,
+        };
+        SaveProfile();
+        OnFeedback?.Invoke($"Assigned slot {w + 1} on {_pageNames[p]}.");
     }
 
-    private static CascadeItem[] BuildAutoLevelItems(SpellbookSnapshot snap, byte level)
+    public void ClearWedge(string charKey, byte page, byte wedge)
     {
-        var items = new List<CascadeItem>(16);
+        EnsureLoaded(charKey);
+        int p = page % PageCount;
+        int w = wedge % WedgeCount;
+
+        _slots[p, w] = default;
+        SaveProfile();
+        OnFeedback?.Invoke($"Cleared slot {w + 1} on {_pageNames[p]}.");
+    }
+
+    public void AutoFillPage(string charKey, byte page, SpellbookSnapshot snap)
+    {
+        EnsureLoaded(charKey);
+        int p = page % PageCount;
+        int added = 0;
+
         for (int i = 0; i < snap.ReadySpells.Count; i++)
         {
             ReadySpellEntry e = snap.ReadySpells[i];
-            if (e.UsesLeft > 0 && e.SpellLevel == level)
-                items.Add(BuildAutoSpellItem(e));
-        }
-        return items.ToArray();
-    }
-
-    private static CascadeItem[] BuildOrganizeItems() => new CascadeItem[]
-    {
-        new("Auto-Fill Top Level (Ready Spells)", tag: OrganizeAction.AutoFillTop),
-        new("Add Spell to Top Level", hasChildren: true, tag: new AddSpellPageTag(0)),
-        new("Add Spell to Category", hasChildren: true, tag: OrganizeAction.AddToCategory),
-        new("Switch Profile", hasChildren: true, tag: OrganizeAction.SwitchProfile),
-        new("Clear Radial", tag: OrganizeAction.ClearRadial) { RuleAbove = true },
-    };
-
-    private CascadeItem[] BuildAddToCategoryList()
-    {
-        var items = new CascadeItem[PageCount - 1];
-        for (int p = 1; p < PageCount; p++)
-        {
-            int count = CountAssignedOnPage(p);
-            items[p - 1] = new CascadeItem(
-                _pageNames[p],
-                hasChildren: true,
-                count: $"{count}/{WedgeCount}",
-                tag: new AddSpellPageTag((byte)p));
-        }
-        return items;
-    }
-
-    private CascadeItem[] BuildAllSpellsPickerItems(SpellbookSnapshot snap, byte targetPage)
-    {
-        CollectPickerSpells(snap, _pickerEntries);
-        if (_pickerEntries.Count == 0)
-            return new[] { new CascadeItem("No known spells", disabled: true) };
-
-        var items = new CascadeItem[_pickerEntries.Count];
-        for (int i = 0; i < _pickerEntries.Count; i++)
-        {
-            ReadySpellEntry e = _pickerEntries[i];
-            string name = e.Info.Name.Length > 0 ? e.Info.Name : $"Spell #{e.SpellId}";
-            items[i] = new CascadeItem(
-                FormatSpellLabel(name, e.Meta),
-                icon: e.Info.Icon,
-                count: e.UsesLeft > 0 ? e.UsesLeft.ToString() : "",
-                tag: new AddSpellPickTag(targetPage, e));
-        }
-        return items;
-    }
-
-    private CascadeItem[] BuildSwitchProfileItems()
-    {
-        List<string> profiles = SpellbookStore.ListRadialProfiles(_charKey);
-        var items = new List<CascadeItem>(profiles.Count + 1);
-        for (int i = 0; i < profiles.Count; i++)
-        {
-            string name = profiles[i];
-            bool active = string.Equals(name, _activeProfile, StringComparison.OrdinalIgnoreCase);
-            items.Add(new CascadeItem(
-                active ? $"{name} (active)" : name,
-                tag: new SwitchProfileTag(name)));
-        }
-        items.Add(new CascadeItem("New Profile", tag: OrganizeAction.NewProfile) { RuleAbove = true });
-        return items.ToArray();
-    }
-
-    // ---- menu action dispatch ----
-
-    private void HandleMenuAction(CascadeAction a)
-    {
-        switch (a.Kind)
-        {
-            case CascadeActionKind.CloseAll:
-                Close();
-                break;
-
-            case CascadeActionKind.RequestChildren:
-                if (a.Level >= 0 && a.Level < _menu.Depth && _lastSnap != null)
-                {
-                    object? tag = _menu.Level(a.Level).Items[a.Row].Tag;
-                    CascadeItem[]? kids = ResolveMenuChildren(_lastSnap, tag);
-                    if (kids != null && kids.Length > 0)
-                        _menu.OpenChild(a.Level, a.Row, kids);
-                }
-                break;
-
-            case CascadeActionKind.Activate:
-                if (a.Level >= 0 && a.Level < _menu.Depth)
-                {
-                    object? tag = _menu.Level(a.Level).Items[a.Row].Tag;
-                    ActivateMenuItem(tag);
-                }
-                break;
-
-            case CascadeActionKind.Context:
-                if (a.Level >= 0 && a.Level < _menu.Depth)
-                {
-                    object? tag = _menu.Level(a.Level).Items[a.Row].Tag;
-                    OpenRowContextMenu(tag);
-                }
-                break;
-        }
-    }
-
-    private CascadeItem[]? ResolveMenuChildren(SpellbookSnapshot snap, object? tag) => tag switch
-    {
-        CategoryTag ct => BuildCategoryItems(snap, ct.Page),
-        AutoLevelTag al => BuildAutoLevelItems(snap, al.Level),
-        OrganizeRootTag => BuildOrganizeItems(),
-        OrganizeAction.AddToCategory => BuildAddToCategoryList(),
-        OrganizeAction.SwitchProfile => BuildSwitchProfileItems(),
-        AddSpellPageTag ap => BuildAllSpellsPickerItems(snap, ap.Page),
-        _ => null,
-    };
-
-    private void ActivateMenuItem(object? tag)
-    {
-        switch (tag)
-        {
-            case SpellRowTag srt:
-                Close();
-                OnCast?.Invoke(srt.Slot.SpellId, srt.Slot.ClassIdx, srt.Slot.DomainLevel, srt.Slot.Meta, false);
-                break;
-
-            case AutoSpellTag ast:
-                Close();
-                OnCast?.Invoke(ast.Entry.SpellId, ast.Entry.MultiClassIdx, ast.Entry.DomainLevel, ast.Entry.Meta, false);
-                break;
-
-            case OrganizeAction.AutoFillTop:
-                AutoFillTopLevel();
-                break;
-
-            case OrganizeAction.NewProfile:
-                CreateNewProfile();
-                RefreshMenu();
-                break;
-
-            case OrganizeAction.ClearRadial:
-                Array.Clear(_slots);
-                SaveProfile();
-                OnFeedback?.Invoke("Cleared Spell Radial.");
-                RefreshMenu();
-                break;
-
-            case AddSpellPickTag pick:
-                AddSpellToPage(_charKey, pick.Page, pick.Entry.SpellId, pick.Entry.MultiClassIdx, pick.Entry.DomainLevel, pick.Entry.Meta);
-                break;
-
-            case SwitchProfileTag sp:
-                _activeProfile = sp.Name;
-                LoadProfile(_charKey, _activeProfile);
-                OnFeedback?.Invoke($"Radial profile: {_activeProfile}");
-                RefreshMenu();
-                break;
-        }
-    }
-
-    // ---- right-click row context menu ----
-
-    private void OpenRowContextMenu(object? tag)
-    {
-        if (_lastAtlas == null) return;
-
-        CascadeItem[]? items = tag switch
-        {
-            SpellRowTag srt => new CascadeItem[]
-            {
-                new("Examine Spell", tag: new CtxExamineTag(srt.Slot.SpellId)),
-                new("Move to Top Level", disabled: srt.Page == 0, tag: new CtxMoveTag(srt.Page, srt.Wedge, 0)),
-                new("Move to Category", hasChildren: true, tag: new CtxMoveCatMenuTag(srt.Page, srt.Wedge)),
-                new("Remove from Radial", tag: new CtxRemoveTag(srt.Page, srt.Wedge)) { RuleAbove = true },
-            },
-            AutoSpellTag ast => new CascadeItem[]
-            {
-                new("Examine Spell", tag: new CtxExamineTag(ast.Entry.SpellId)),
-                new("Pin to Top Level", tag: new AddSpellPickTag(0, ast.Entry)),
-                new("Add to Category", hasChildren: true, tag: new CtxPinCatMenuTag(ast.Entry)),
-            },
-            _ => null,
-        };
-
-        if (items == null) return;
-        ConfigureMenu(_ctx);
-        _ctx.OpenAt(items, _mouseX, _mouseY, _lastAtlas, _vw, _vh);
-    }
-
-    private void HandleCtxAction(CascadeAction a)
-    {
-        switch (a.Kind)
-        {
-            case CascadeActionKind.CloseAll:
-                _ctx.Close();
-                break;
-
-            case CascadeActionKind.RequestChildren:
-                if (a.Level >= 0 && a.Level < _ctx.Depth)
-                {
-                    object? tag = _ctx.Level(a.Level).Items[a.Row].Tag;
-                    CascadeItem[]? kids = ResolveCtxChildren(tag);
-                    if (kids != null && kids.Length > 0)
-                        _ctx.OpenChild(a.Level, a.Row, kids);
-                }
-                break;
-
-            case CascadeActionKind.Activate:
-                if (a.Level >= 0 && a.Level < _ctx.Depth)
-                {
-                    object? tag = _ctx.Level(a.Level).Items[a.Row].Tag;
-                    _ctx.Close();
-                    ActivateCtxItem(tag);
-                }
-                break;
-        }
-    }
-
-    private CascadeItem[]? ResolveCtxChildren(object? tag)
-    {
-        if (tag is CtxMoveCatMenuTag mv)
-        {
-            var items = new CascadeItem[PageCount - 1];
-            for (int p = 1; p < PageCount; p++)
-            {
-                items[p - 1] = new CascadeItem(
-                    _pageNames[p],
-                    disabled: p == mv.FromPage,
-                    tag: new CtxMoveTag(mv.FromPage, mv.FromWedge, (byte)p));
-            }
-            return items;
-        }
-        if (tag is CtxPinCatMenuTag pin)
-        {
-            var items = new CascadeItem[PageCount - 1];
-            for (int p = 1; p < PageCount; p++)
-                items[p - 1] = new CascadeItem(_pageNames[p], tag: new AddSpellPickTag((byte)p, pin.Entry));
-            return items;
-        }
-        return null;
-    }
-
-    private void ActivateCtxItem(object? tag)
-    {
-        switch (tag)
-        {
-            case CtxExamineTag ex:
-                Close();
-                OnExamine?.Invoke(ex.SpellId);
-                break;
-
-            case CtxMoveTag mv:
-                MoveSlot(mv.FromPage, mv.FromWedge, mv.ToPage);
-                break;
-
-            case CtxRemoveTag rm:
-                if (rm.Page < PageCount && rm.Wedge < WedgeCount)
-                {
-                    _slots[rm.Page, rm.Wedge] = default;
-                    SaveProfile();
-                    OnFeedback?.Invoke("Removed spell from Spell Radial.");
-                    RefreshMenu();
-                }
-                break;
-
-            case AddSpellPickTag pick:
-                AddSpellToPage(_charKey, pick.Page, pick.Entry.SpellId, pick.Entry.MultiClassIdx, pick.Entry.DomainLevel, pick.Entry.Meta);
-                break;
-        }
-    }
-
-    // ---- fast 1-9 casting ----
-
-    private bool TryCastNthSpellInDeepestLevel(int targetIdx, bool forceSelf)
-    {
-        if (_menu.Depth <= 0) return false;
-        CascadeLevel lv = _menu.Level(_menu.Depth - 1);
-        int seen = 0;
-        for (int i = 0; i < lv.Items.Length; i++)
-        {
-            ref CascadeItem item = ref lv.Items[i];
-            if (item.Tag is not (SpellRowTag or AutoSpellTag)) continue;
-            if (seen == targetIdx)
-            {
-                if (item.Disabled)
-                {
-                    OnFeedback?.Invoke("No uses remaining.");
-                    return true;
-                }
-                if (item.Tag is SpellRowTag srt)
-                {
-                    Close();
-                    OnCast?.Invoke(srt.Slot.SpellId, srt.Slot.ClassIdx, srt.Slot.DomainLevel, srt.Slot.Meta, forceSelf);
-                    return true;
-                }
-                if (item.Tag is AutoSpellTag ast)
-                {
-                    Close();
-                    OnCast?.Invoke(ast.Entry.SpellId, ast.Entry.MultiClassIdx, ast.Entry.DomainLevel, ast.Entry.Meta, forceSelf);
-                    return true;
-                }
-            }
-            seen++;
-        }
-        return false;
-    }
-
-    // ---- slot mutations & persistence ----
-
-    private void RefreshMenu()
-    {
-        if (_lastSnap == null || _lastAtlas == null) return;
-        _ctx.Close();
-        ConfigureMenu(_menu);
-        _menu.OpenAt(BuildRootItems(_lastSnap), _openX, _openY, _lastAtlas, _vw, _vh);
-    }
-
-    private void MoveSlot(byte fromPage, byte fromWedge, byte toPage)
-    {
-        if (fromPage >= PageCount || fromWedge >= WedgeCount || toPage >= PageCount || fromPage == toPage) return;
-        WedgeSlot slot = _slots[fromPage, fromWedge];
-        if (!slot.Assigned) return;
-
-        if (IsAssignedOnPage(toPage, slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta))
-        {
-            _slots[fromPage, fromWedge] = default;
-            SaveProfile();
-            OnFeedback?.Invoke($"Spell already on {PageDisplayName(toPage)}; removed duplicate.");
-            RefreshMenu();
-            return;
-        }
-
-        int dst = FindEmptyWedge(toPage);
-        if (dst < 0)
-        {
-            OnFeedback?.Invoke($"{PageDisplayName(toPage)} is full ({WedgeCount}/{WedgeCount} slots).");
-            return;
-        }
-
-        _slots[toPage, dst] = slot;
-        _slots[fromPage, fromWedge] = default;
-        SaveProfile();
-        OnFeedback?.Invoke($"Moved spell to {PageDisplayName(toPage)}.");
-        RefreshMenu();
-    }
-
-    private void AutoFillTopLevel()
-    {
-        if (_lastSnap == null) return;
-        int added = 0;
-        for (int i = 0; i < _lastSnap.ReadySpells.Count; i++)
-        {
-            ReadySpellEntry e = _lastSnap.ReadySpells[i];
             if (e.UsesLeft == 0) continue;
-            if (IsAssignedOnPage(0, e.SpellId, e.MultiClassIdx, e.DomainLevel, e.Meta)) continue;
+            if (IsAssignedOnPage(p, e.SpellId, e.MultiClassIdx, e.DomainLevel, e.Meta)) continue;
 
-            int empty = FindEmptyWedge(0);
+            int empty = FindEmptyWedge(p);
             if (empty < 0) break;
 
-            _slots[0, empty] = new WedgeSlot
+            _slots[p, empty] = new WedgeSlot
             {
                 Assigned = true,
                 SpellId = e.SpellId,
@@ -733,17 +175,37 @@ internal sealed class SpellRadialWindow
         if (added > 0)
         {
             SaveProfile();
-            OnFeedback?.Invoke($"Auto-filled {added} spell(s) on Top Level.");
-            RefreshMenu();
+            OnFeedback?.Invoke($"Auto-filled {added} spell(s) on {_pageNames[p]}.");
         }
         else
         {
-            OnFeedback?.Invoke("No empty Top Level slots or ready spells to add.");
+            OnFeedback?.Invoke($"No empty slots or ready spells for {_pageNames[p]}.");
         }
     }
 
-    private void CreateNewProfile()
+    public void ClearPage(string charKey, byte page)
     {
+        EnsureLoaded(charKey);
+        int p = page % PageCount;
+
+        for (int w = 0; w < WedgeCount; w++)
+            _slots[p, w] = default;
+
+        SaveProfile();
+        OnFeedback?.Invoke($"Cleared {_pageNames[p]}.");
+    }
+
+    public void SwitchProfile(string charKey, string profile)
+    {
+        _charKey = SafeCharKey(charKey);
+        ActiveProfile = string.IsNullOrWhiteSpace(profile) ? "default" : profile;
+        LoadProfile(_charKey, ActiveProfile);
+        OnFeedback?.Invoke($"Radial profile: {ActiveProfile}");
+    }
+
+    public void CreateNewProfile(string charKey)
+    {
+        EnsureLoaded(charKey);
         List<string> existing = SpellbookStore.ListRadialProfiles(_charKey);
         int n = 2;
         string candidate;
@@ -763,21 +225,369 @@ internal sealed class SpellRadialWindow
             n++;
         }
 
-        _activeProfile = candidate;
+        ActiveProfile = candidate;
         Array.Clear(_slots);
         for (int i = 0; i < PageCount; i++)
             _pageNames[i] = SpellbookStore.DefaultPageNames[i];
         SaveProfile();
         _profileLoaded = true;
-        OnFeedback?.Invoke($"Created radial profile: {_activeProfile}");
+        OnFeedback?.Invoke($"Created radial profile: {ActiveProfile}");
     }
+
+    public void OpenAt(float cx, float cy, int vw, int vh, string charKey)
+    {
+        _vw = Math.Max(1, vw);
+        _vh = Math.Max(1, vh);
+        EnsureLoaded(charKey);
+
+        float scale = CurrentScale();
+        float ringR = RingRadius(scale);
+        float margin = ringR + TileSizeDesign * 0.5f * scale + 8f * scale;
+        float maxCx = MathF.Max(margin, _vw - margin);
+        float maxCy = MathF.Max(margin, _vh - margin);
+        _cx = Math.Clamp(cx, margin, maxCx);
+        _cy = Math.Clamp(cy, margin, maxCy);
+
+        _hoverHit = HitTest(cx, cy);
+        Open = true;
+    }
+
+    public void Close()
+    {
+        Open = false;
+        _hoverHit = -1;
+    }
+
+    public bool Contains(float px, float py) => Open;
+
+    public bool MouseButton(bool down, int button, float x, float y)
+    {
+        if (!Open) return false;
+        _hoverHit = HitTest(x, y);
+
+        if (!down) return true;
+
+        int hit = _hoverHit;
+
+        if (button == MouseLeft)
+        {
+            if (hit == -1)
+            {
+                _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, 1);
+                return true;
+            }
+            if (hit is >= 0 and < WedgeCount)
+            {
+                WedgeSlot slot = _slots[_activePage, hit];
+                if (slot.Assigned)
+                {
+                    Close();
+                    OnCast?.Invoke(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta, false);
+                }
+                else
+                {
+                    OnWedgeMenu?.Invoke(x, y, _activePage, (byte)hit, false, 0);
+                }
+                return true;
+            }
+            return true;
+        }
+
+        if (button == MouseRight)
+        {
+            float scale = CurrentScale();
+            float outerLimit = RingRadius(scale) + TileSizeDesign * 0.75f * scale;
+            float dx = x - _cx;
+            float dy = y - _cy;
+
+            if (dx * dx + dy * dy > outerLimit * outerLimit)
+            {
+                Close();
+                return true;
+            }
+
+            if (hit is >= 0 and < WedgeCount)
+            {
+                WedgeSlot slot = _slots[_activePage, hit];
+                OnWedgeMenu?.Invoke(x, y, _activePage, (byte)hit, slot.Assigned, slot.Assigned ? slot.SpellId : 0);
+            }
+            else
+            {
+                OnWedgeMenu?.Invoke(x, y, _activePage, 0, false, 0);
+            }
+            return true;
+        }
+
+        return true;
+    }
+
+    public bool MouseMove(float x, float y)
+    {
+        if (!Open) return false;
+        _hoverHit = HitTest(x, y);
+        return true;
+    }
+
+    public bool MouseWheel(float dy)
+    {
+        if (!Open) return false;
+        if (dy != 0f)
+        {
+            int delta = dy > 0f ? -1 : 1;
+            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, delta);
+        }
+        return true;
+    }
+
+    public bool Key(int sdlKey, int sdlMods)
+    {
+        if (!Open) return false;
+
+        if (sdlKey == SdlKEscape)
+        {
+            Close();
+            return true;
+        }
+
+        if (sdlKey == SdlKQ)
+        {
+            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, -1);
+            return true;
+        }
+
+        if (sdlKey == SdlKE)
+        {
+            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, 1);
+            return true;
+        }
+
+        if (sdlKey == SdlKTab)
+        {
+            int delta = (sdlMods & SdlKeymod.Shift) != 0 ? -1 : 1;
+            _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, delta);
+            return true;
+        }
+
+        int wedge = RustHost.SpellRadialKeyToWedge(sdlKey, WedgeCount);
+        if (wedge is >= 0 and < WedgeCount)
+        {
+            WedgeSlot slot = _slots[_activePage, wedge];
+            if (slot.Assigned)
+            {
+                bool forceSelf = (sdlMods & SdlKeymod.Shift) != 0;
+                Close();
+                OnCast?.Invoke(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta, forceSelf);
+            }
+            else
+            {
+                float scale = CurrentScale();
+                (float ox, float oy) = RustHost.SpellRadialWedgeCenter((byte)wedge, WedgeCount, RingRadius(scale));
+                OnWedgeMenu?.Invoke(_cx + ox, _cy + oy, _activePage, (byte)wedge, false, 0);
+            }
+            return true;
+        }
+
+        return true;
+    }
+
+    public void Type(string text) { }
+
+    public void Draw(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg,
+                     GlyphAtlas text, GlyphAtlas small, List<SpellIconQuad> icons)
+    {
+        if (!Open) return;
+
+        float scale = CurrentScale();
+        float ringR = RingRadius(scale);
+        float tileSz = TileSizeDesign * scale;
+        float halfTile = tileSz * 0.5f;
+        float iconSz = IconSizeDesign * scale;
+        float halfIcon = iconSz * 0.5f;
+        float hubR = HubRadiusDesign * scale;
+
+        byte ctxMode = SpellbookKnobs.RadialContext.V switch
+        {
+            SpellbookKnobs.ContextDim => 1,
+            SpellbookKnobs.ContextHighlight => 2,
+            _ => 0,
+        };
+
+        string? hoveredSpellName = null;
+
+        for (int i = 0; i < WedgeCount; i++)
+        {
+            (float ox, float oy) = RustHost.SpellRadialWedgeCenter((byte)i, WedgeCount, ringR);
+            float wx = _cx + ox;
+            float wy = _cy + oy;
+            float x0 = wx - halfTile;
+            float y0 = wy - halfTile;
+            float x1 = wx + halfTile;
+            float y1 = wy + halfTile;
+
+            bool hovered = _hoverHit == i;
+            WedgeSlot slot = _slots[_activePage, i];
+
+            if (slot.Assigned)
+            {
+                SpellInfo? info = ResolveSpellInfo(snap, slot.SpellId);
+                byte uses = snap.UsesLeftFor(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta);
+
+                byte rel = SpellRelevance.Allowed;
+                if (info != null && ctxMode != 0)
+                    RustHost.SpellClassifyTarget(snap.Target.Kind, info.TargetType, info.Hostile, out rel, out _);
+
+                bool incompatible = ctxMode == 1 && rel == SpellRelevance.Incompatible;
+                bool recommended = ctxMode == 2 && rel == SpellRelevance.Recommended && uses > 0;
+                bool depleted = uses == 0;
+
+                float wedgeAlpha = hovered ? 1f : (incompatible || depleted) ? 0.55f : 0.94f;
+                float iconAlpha = (incompatible || depleted) ? 0.38f : 1f;
+
+                SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: hovered, hot: hovered, alpha: wedgeAlpha);
+
+                if (hovered || recommended)
+                {
+                    Outline(fg, x0, y0, x1, y1, Accent, hovered ? 1f : 0.85f);
+                    if (hovered)
+                        Outline(fg, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Accent, 0.7f);
+                }
+
+                float ix = wx - halfIcon;
+                float iy = wy - halfIcon;
+                if (info != null && !string.IsNullOrEmpty(info.Icon))
+                {
+                    icons.Add(new SpellIconQuad(info.Icon, ix, iy, iconSz, iconSz, iconAlpha));
+                }
+                else
+                {
+                    Fill(bg, ix, iy, ix + iconSz, iy + iconSz, Frame, iconAlpha * 0.55f);
+                }
+
+                DrawCornerBadge(fg, small, KeyLabels[i], x0 + 2f * scale, y0 + 2f * scale,
+                    rightAlign: false, bottomAlign: false, x1, y1, hovered ? Accent : Tx2, 0.95f, scale);
+
+                string metaLetter = MetaLetter(slot.Meta);
+                if (metaLetter.Length > 0)
+                {
+                    DrawCornerBadge(fg, small, metaLetter, x1 - 2f * scale, y0 + 2f * scale,
+                        rightAlign: true, bottomAlign: false, x1, y1, Accent2, depleted ? 0.55f : 1f, scale);
+                }
+
+                string usesStr = uses < UsesLabels.Length ? UsesLabels[uses] : uses.ToString();
+                DrawCornerBadge(fg, small, usesStr, x1 - 2f * scale, y1 - 2f * scale,
+                    rightAlign: true, bottomAlign: true, x1, y1, depleted ? Tx3 : Tx, depleted ? 0.65f : 1f, scale);
+
+                if (hovered)
+                    hoveredSpellName = info != null && info.Name.Length > 0 ? info.Name : $"Spell #{slot.SpellId}";
+            }
+            else
+            {
+                float wedgeAlpha = hovered ? 0.92f : 0.62f;
+                SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: hovered, hot: hovered, alpha: wedgeAlpha);
+                if (hovered)
+                    Outline(fg, x0, y0, x1, y1, Accent, 0.9f);
+
+                DrawCornerBadge(fg, small, KeyLabels[i], x0 + 2f * scale, y0 + 2f * scale,
+                    rightAlign: false, bottomAlign: false, x1, y1, hovered ? Accent : Tx3, 0.85f, scale);
+
+                float pw = UiText.Measure(text, "+");
+                float pBase = y0 + (tileSz - text.LineHeight) * 0.5f + text.Ascent;
+                UiText.Draw(fg, text, "+", wx - pw * 0.5f, pBase, hovered ? Tx : Tx3, x1 - 2f * scale, hovered ? 0.95f : 0.6f);
+            }
+        }
+
+        DrawCenterHub(skin, bg, fg, small, hubR, scale, hoveredSpellName);
+    }
+
+    private void DrawCenterHub(Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small,
+                               float hubR, float scale, string? hoveredSpellName)
+    {
+        bool hubHovered = _hoverHit == -1;
+        float hubW = MathF.Max(hubR * 2.35f, 96f * scale);
+        float hubH = MathF.Max(small.LineHeight + 18f * scale, 40f * scale);
+        float hx0 = _cx - hubW * 0.5f;
+        float hy0 = _cy - hubH * 0.5f;
+        float hx1 = _cx + hubW * 0.5f;
+        float hy1 = _cy + hubH * 0.5f;
+
+        SpellChrome.DrawFrame(bg, skin, hx0, hy0, hx1, hy1, hubHovered ? 0.98f : 0.92f);
+        if (hubHovered)
+            Outline(fg, hx0, hy0, hx1, hy1, Accent2, 0.8f);
+
+        string title = hoveredSpellName ?? _pageNames[_activePage];
+        float pad = 6f * scale;
+        float availW = MathF.Max(8f, hubW - pad * 2f);
+        float tw = UiText.Measure(small, title);
+        float tx = tw <= availW ? _cx - tw * 0.5f : hx0 + pad;
+        float tBase = hy0 + 5f * scale + small.Ascent;
+        ChromeCol titleCol = hoveredSpellName != null ? Tx : Accent;
+        UiText.Draw(fg, small, title, tx, tBase, titleCol, hx1 - pad);
+
+        float dotSz = 5f * scale;
+        float dotGap = 4f * scale;
+        float dotsW = PageCount * dotSz + (PageCount - 1) * dotGap;
+        float dx0 = _cx - dotsW * 0.5f;
+        float dy0 = hy1 - dotSz - 6f * scale;
+
+        for (int p = 0; p < PageCount; p++)
+        {
+            float px0 = dx0 + p * (dotSz + dotGap);
+            bool active = p == _activePage;
+            bool nonEmpty = HasAssignedOnPage(p);
+            ChromeCol col = active ? Accent : nonEmpty ? Tx2 : Tx3;
+            float alpha = active ? 1f : nonEmpty ? 0.85f : 0.42f;
+            Fill(fg, px0, dy0, px0 + dotSz, dy0 + dotSz, col, alpha);
+        }
+    }
+
+    private static void DrawCornerBadge(VertexBatch fg, GlyphAtlas small, string label,
+                                        float anchorX, float anchorY, bool rightAlign, bool bottomAlign,
+                                        float clipX, float clipY, ChromeCol col, float alpha, float scale)
+    {
+        float padX = 2.5f * scale;
+        float padY = 1f * scale;
+        float lw = UiText.Measure(small, label);
+        float boxW = lw + padX * 2f;
+        float boxH = small.LineHeight + padY * 2f;
+
+        float bx0 = rightAlign ? anchorX - boxW : anchorX;
+        float by0 = bottomAlign ? anchorY - boxH : anchorY;
+        float bx1 = MathF.Min(bx0 + boxW, clipX);
+        float by1 = MathF.Min(by0 + boxH, clipY);
+
+        Fill(fg, bx0, by0, bx1, by1, PanelBg, 0.72f * alpha);
+        UiText.Draw(fg, small, label, bx0 + padX, by0 + padY + small.Ascent, col, bx1, alpha);
+    }
+
+    // ---- geometry & hit-testing ----
+
+    private static float CurrentScale() => MathF.Max(0.5f, Metrics.Scale * SpellbookKnobs.Size.V);
+
+    private static float RingRadius(float scale)
+        => Math.Clamp(SpellbookKnobs.RadialRadius.V, MinRadiusDesign, MaxRadiusDesign) * scale;
+
+    private int HitTest(float px, float py)
+    {
+        float scale = CurrentScale();
+        float hubR = HubRadiusDesign * scale;
+        float dx = px - _cx;
+        float dy = py - _cy;
+        if (dx * dx + dy * dy < hubR * hubR)
+            return -1;
+        return RustHost.SpellRadialHit(dx, dy, hubR, InfiniteOuterR, WedgeCount);
+    }
+
+    // ---- persistence ----
+
+    private static string SafeCharKey(string charKey)
+        => string.IsNullOrWhiteSpace(charKey) ? "default" : charKey;
 
     private void EnsureLoaded(string charKey)
     {
-        string safe = string.IsNullOrWhiteSpace(charKey) ? "default" : charKey;
+        string safe = SafeCharKey(charKey);
         if (_profileLoaded && string.Equals(_charKey, safe, StringComparison.Ordinal)) return;
         _charKey = safe;
-        LoadProfile(_charKey, _activeProfile);
+        LoadProfile(_charKey, ActiveProfile);
     }
 
     private void LoadProfile(string charKey, string profile)
@@ -826,25 +636,16 @@ internal sealed class SpellRadialWindow
                 };
             }
         }
-        SpellbookStore.SaveRadialProfile(_charKey, _activeProfile, buf[..count], _pageNames);
+        SpellbookStore.SaveRadialProfile(_charKey, ActiveProfile, buf[..count], _pageNames);
     }
 
     // ---- helpers ----
 
-    private bool HasAnyAssignedSlot()
+    private bool HasAssignedOnPage(int page)
     {
-        for (int p = 0; p < PageCount; p++)
-            for (int w = 0; w < WedgeCount; w++)
-                if (_slots[p, w].Assigned) return true;
-        return false;
-    }
-
-    private int CountAssignedOnPage(int page)
-    {
-        int n = 0;
         for (int w = 0; w < WedgeCount; w++)
-            if (_slots[page, w].Assigned) n++;
-        return n;
+            if (_slots[page, w].Assigned) return true;
+        return false;
     }
 
     private int FindEmptyWedge(int page)
@@ -866,13 +667,16 @@ internal sealed class SpellRadialWindow
         return false;
     }
 
-    private string PageDisplayName(int page) => page == 0 ? "Top Level" : _pageNames[page];
-
-    private static string FormatSpellLabel(string name, byte meta)
+    private static string MetaLetter(byte meta) => meta switch
     {
-        string metaTag = MetaMagicDef.ShortTag(meta);
-        return metaTag.Length > 0 ? $"{name} ({metaTag})" : name;
-    }
+        MetaMagicDef.Empower => "E",
+        MetaMagicDef.Extend => "X",
+        MetaMagicDef.Maximize => "M",
+        MetaMagicDef.Quicken => "Q",
+        MetaMagicDef.Silent => "S",
+        MetaMagicDef.Still => "T",
+        _ => "",
+    };
 
     private SpellInfo? ResolveSpellInfo(SpellbookSnapshot snap, uint spellId)
     {
@@ -882,42 +686,5 @@ internal sealed class SpellRadialWindow
                 return snap.ReadySpells[i].Info;
         }
         return LookupSpell?.Invoke(spellId);
-    }
-
-    private void CollectPickerSpells(SpellbookSnapshot snap, List<ReadySpellEntry> dst)
-    {
-        _pickerSeen.Clear();
-        dst.Clear();
-
-        for (int i = 0; i < snap.ReadySpells.Count; i++)
-        {
-            ReadySpellEntry e = snap.ReadySpells[i];
-            var key = new PickerKey(e.SpellId, e.MultiClassIdx, e.DomainLevel, e.Meta);
-            if (_pickerSeen.Add(key))
-                dst.Add(e);
-        }
-
-        for (int ci = 0; ci < snap.Classes.Count; ci++)
-        {
-            CasterClassView cv = snap.Classes[ci];
-            for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
-            {
-                List<KnownSpellItem> known = cv.Known[lv];
-                for (int ki = 0; ki < known.Count; ki++)
-                {
-                    KnownSpellItem k = known[ki];
-                    byte domLv = k.IsDomain ? k.BaseLevel : (byte)0;
-                    var key = new PickerKey(k.SpellId, cv.MultiClassIdx, domLv, 0);
-                    if (!_pickerSeen.Add(key)) continue;
-
-                    SpellInfo? info = ResolveSpellInfo(snap, k.SpellId);
-                    if (info == null) continue;
-                    byte uses = snap.UsesLeftFor(k.SpellId, cv.MultiClassIdx, domLv, 0);
-                    dst.Add(new ReadySpellEntry(
-                        k.SpellId, cv.MultiClassIdx, cv.ClassId, lv, domLv, 0,
-                        !cv.MemorizesSpells, uses, info));
-                }
-            }
-        }
     }
 }

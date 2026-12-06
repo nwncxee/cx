@@ -173,7 +173,11 @@ public sealed unsafe class KnobPanelService : IExtenderService
     private static bool OnMouseButton(KnobPanel panel, Window window, bool down, int button, int x, int y)
     {
         if (!panel.Open || !Visible) return false;
-        if (button != 1) return (down && panel.KeyButton(-button)) || panel.Contains(x, y);
+        if (button != 1)
+        {
+            int mods = EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
+            return (down && panel.KeyButton(-button, mods)) || panel.Contains(x, y);
+        }
         if (!down) return panel.MouseUp();
         Refit();
         bool wasEditing = panel.Editing;

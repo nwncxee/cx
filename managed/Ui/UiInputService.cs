@@ -162,7 +162,7 @@ public sealed unsafe class UiInputService : IExtenderService
         if (press == PointerOutcome.Taken) return 1;
         if (press == PointerOutcome.Unclaimed && envClear != 0 && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
         {
-            if (CX.Services.Spellbook.SpellbookService.TryOpenRadialOnMouseDown(btn, mx, my, mods)) return 1;
+            if (CX.Services.Spellbook.SpellbookService.TryChordMouseDown(btn, mx, my, mods)) return 1;
             UiHost.FireMouseChords(btn, mods);
         }
         return 0;

@@ -20,13 +20,14 @@ public sealed partial class KnobPanel
     /// <summary>The key row's box text: its key, or while it waits the key held behind a warning, else <see cref="WaitText"/>.</summary>
     internal string KeyBoxText(Row r) => Waiting(r) ? _keyPending ?? WaitText : r.Value;
 
-    /// <summary>A key while a key row waits: Escape keeps the old key, Backspace unbinds, any other key binds.</summary>
-    private void WaitingKey(uint sdlKey)
+    /// <summary>A key while a key row waits: Escape keeps the old key, Backspace unbinds, any other key binds
+    /// (with Ctrl/Shift/Alt prefix when held alongside a non-modifier key).</summary>
+    private void WaitingKey(uint sdlKey, int sdlMods = 0)
     {
         if (sdlKey == KeyEscape) { StopWaiting(); return; }
         if (_keyWarning != null && sdlKey is KeyReturn or KeyKpEnter) { ConfirmKey(); return; }
         if (sdlKey == KeyBackspace) { Choose(""); return; }
-        string name = KeyNames.Name((int)sdlKey);
+        string name = KeyNames.FormatChord((int)sdlKey, sdlMods);
         if (name.Length > 0) Choose(name);
     }
 
@@ -85,11 +86,17 @@ public sealed partial class KnobPanel
     /// <summary>The clash the waiting row warns about, null when none is showing.</summary>
     public string? KeyWarning => _keyWarning;
 
-    /// <summary>A mouse button while a key row waits: -4 / -5 for the thumb buttons. True when the row took it.</summary>
-    public bool KeyButton(int code)
+    /// <summary>A mouse button while a key row waits: -4 / -5 (thumb buttons, with or without modifiers), or
+    /// -2 / -3 (middle / right button) when combined with Ctrl/Shift/Alt. True when the row took it.</summary>
+    public bool KeyButton(int code, int sdlMods = 0)
     {
-        if (_keyKnob == null || _keyKnob.KeysOnly || code is not (-4 or -5)) return false;
-        Choose(KeyNames.Name(code));
+        if (_keyKnob == null || _keyKnob.KeysOnly) return false;
+        bool hasMod = (sdlMods & KeyNames.ChordModMask) != 0;
+        bool allowed = code is -4 or -5 || (hasMod && code is -2 or -3);
+        if (!allowed) return false;
+        string name = KeyNames.FormatChord(code, sdlMods);
+        if (name.Length == 0) return false;
+        Choose(name);
         return true;
     }
 

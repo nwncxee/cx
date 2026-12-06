@@ -36,12 +36,12 @@ public sealed class SpellbookService : IExtenderService
         public readonly Skin RadialSkin = NativeChrome.NewSkin();
         public readonly Skin CtxSkin = NativeChrome.NewSkin();
         public VertexBatch? Bg, Fg, Tip, CtxBatch;
-        public GlyphAtlas? Text, Small;
-        public float TextPxNow, SmallPxNow, AppliedScale = float.NaN;
+        public GlyphAtlas? Text, Small, CtxAtlas;
+        public float TextPxNow, SmallPxNow, CtxHalo, AppliedScale = float.NaN;
         public string Typeface = FontRegistry.DefaultName;
         public string LoadedCharKey = "";
         public int AtlasEpoch = -1, Vw, Vh;
-        public int QcKeyCode, RadialKeyCode;
+        public int QcKeyCode, QcKeyMods, RadialKeyCode, RadialKeyMods;
         public bool LayoutDirty = true, Ready;
         public int LastMouseX, LastMouseY;
         public Action<object?>? CtxHandler;
@@ -69,28 +69,28 @@ public sealed class SpellbookService : IExtenderService
         }
     }
 
-    /// <summary>Build a <see cref="CascadeStyle"/> matching CX's unified radial menu look.</summary>
-    internal static CascadeStyle BuildCascadeStyle()
-    {
-        CascadeStyle st = CascadeStyle.Current;
-        st.Alpha = RadialKnobs.Opacity.V;
-        st.AnimMs = RadialKnobs.Anim.V ? RadialKnobs.AnimMs.V : 0;
-        st.NowMs = Environment.TickCount64;
-        return st;
-    }
+    /// <summary>Build a <see cref="CascadeStyle"/> from CX's unified <c>radial.*</c> settings.</summary>
+    internal static CascadeStyle BuildCascadeStyle() => RadialService.BuildCascadeStyle();
 
-    /// <summary>Called from <see cref="UiInputService"/> on unclaimed mouse-down: opens the Spell Radial on
-    /// <c>Shift+Right-Click</c> in the world before the vanilla radial can fire.</summary>
-    internal static bool TryOpenRadialOnMouseDown(byte btn, int mx, int my, int mods)
+    /// <summary>Called from <see cref="UiInputService"/> on unclaimed mouse-down: matches any mouse-button chord
+    /// bound to <c>spellbook.radkey</c> or <c>spellbook.qckey</c> (e.g. <c>Shift+Mouse3</c>, <c>Mouse4</c>).</summary>
+    internal static bool TryChordMouseDown(byte btn, int mx, int my, int mods)
     {
-        if (!_s.Ready || btn != SdlButtonRight) return false;
-        if ((mods & SdlKeymod.Shift) == 0) return false;
-        if (!SpellbookKnobs.Enabled.V || !SpellbookKnobs.RadialEnabled.V || !SpellbookKnobs.RadialShiftRmb.V) return false;
-        if (!GameGate.InGame || Native.ModalPanelUp()) return false;
-        _s.LastMouseX = mx;
-        _s.LastMouseY = my;
-        OpenRadialAt(mx, my);
-        return true;
+        if (!_s.Ready || !SpellbookKnobs.Enabled.V || !GameGate.InGame || Native.ModalPanelUp()) return false;
+        int code = -btn;
+        if (SpellbookKnobs.RadialEnabled.V && _s.RadialKeyCode == code && KeyNames.ModsMatch(mods, _s.RadialKeyMods))
+        {
+            _s.LastMouseX = mx;
+            _s.LastMouseY = my;
+            OpenRadialAt(mx, my);
+            return true;
+        }
+        if (SpellbookKnobs.QuickcastEnabled.V && _s.QcKeyCode == code && KeyNames.ModsMatch(mods, _s.QcKeyMods))
+        {
+            ToggleQuickcast();
+            return true;
+        }
+        return false;
     }
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -177,7 +177,7 @@ public sealed class SpellbookService : IExtenderService
         _s.Radial.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Radial.OnCast = (sid, ci, dom, meta, forceSelf) =>
             SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, spontaneous: false, forceSelf: forceSelf);
-        _s.Radial.OnExamine = SpellbookNative.ExamineSpell;
+        _s.Radial.OnWedgeMenu = OpenRadialWedgeMenu;
         _s.Radial.OnFeedback = msg => Notice.Show(_s.Log, msg);
     }
 
@@ -250,12 +250,21 @@ public sealed class SpellbookService : IExtenderService
 
     private sealed record RadialAddTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, byte Page);
 
+    private sealed record RadialAssignTag(byte Page, byte Wedge, uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta);
+    private sealed record RadialLevelTag(byte Page, byte Wedge, byte Level);
+    private sealed record RadialPageSwitchTag(byte Page);
+    private sealed record RadialProfileTag(string Profile, bool CreateNew);
+
     private static void OpenCtxMenu(float x, float y, CascadeItem[] items, Action<object?> onPick, Func<object?, CascadeItem[]?>? onChildren = null)
     {
-        if (!EnsureFacesAndLayout() || _s.Text == null) return;
+        int vw = Math.Max(640, TextRig.ViewportW), vh = Math.Max(480, TextRig.ViewportH);
+        GlyphAtlas? atlas = RadialService.ConfigureCascade(_s.CtxMenu, vw, vh, out float halo);
+        if (atlas == null) return;
+        _s.CtxAtlas = atlas;
+        _s.CtxHalo = halo;
         _s.CtxMenu.Close();
         _s.CtxMenu.DragEnabled = false;
-        _s.CtxMenu.OpenAt(items, x, y, _s.Text, Math.Max(640, TextRig.ViewportW), Math.Max(480, TextRig.ViewportH));
+        _s.CtxMenu.OpenAt(items, x, y, atlas, vw, vh);
         _s.CtxHandler = onPick;
         _s.CtxChildren = onChildren;
         if (_s.CtxWin != null)
@@ -264,6 +273,135 @@ public sealed class SpellbookService : IExtenderService
             UiHost.BringToFront(_s.CtxWin);
         }
         SyncKeyboard();
+    }
+
+    private static void OpenRadialWedgeMenu(float x, float y, byte page, byte wedge, bool assigned, uint assignedSpellId)
+    {
+        EnsureCharLoaded();
+        var items = new List<CascadeItem>
+        {
+            new("Assign Spell", hasChildren: true, tag: "assign_root"),
+        };
+        if (assigned)
+        {
+            items.Add(new CascadeItem("Examine Spell", tag: "examine"));
+            items.Add(new CascadeItem("Clear Slot", tag: "clear"));
+        }
+        items.Add(new CascadeItem("Page", hasChildren: true, tag: "page_root") { RuleAbove = true });
+        items.Add(new CascadeItem("Profile", hasChildren: true, tag: "prof_root"));
+
+        OpenCtxMenu(x, y, items.ToArray(),
+            onPick: tag =>
+            {
+                if (tag is RadialAssignTag at)
+                {
+                    _s.Radial.AssignWedge(_s.Snap.CharacterKey, at.Page, at.Wedge, at.SpellId, at.ClassIdx, at.DomainLevel, at.Meta);
+                }
+                else if (tag is RadialPageSwitchTag ps)
+                {
+                    _s.Radial.ActivePage = ps.Page;
+                }
+                else if (tag is RadialProfileTag pt)
+                {
+                    if (pt.CreateNew) _s.Radial.CreateNewProfile(_s.Snap.CharacterKey);
+                    else _s.Radial.SwitchProfile(_s.Snap.CharacterKey, pt.Profile);
+                }
+                else if (tag is string s)
+                {
+                    switch (s)
+                    {
+                        case "examine": SpellbookNative.ExamineSpell(assignedSpellId); break;
+                        case "clear": _s.Radial.ClearWedge(_s.Snap.CharacterKey, page, wedge); break;
+                        case "autofill": _s.Radial.AutoFillPage(_s.Snap.CharacterKey, page, _s.Snap); break;
+                        case "clearpage": _s.Radial.ClearPage(_s.Snap.CharacterKey, page); break;
+                    }
+                }
+            },
+            onChildren: tag =>
+            {
+                if (tag is string s)
+                {
+                    if (s == "assign_root") return BuildAssignLevelItems(page, wedge);
+                    if (s == "page_root")
+                    {
+                        string[] names = _s.Radial.GetPageNames(_s.Snap.CharacterKey);
+                        var pItems = new List<CascadeItem>
+                        {
+                            new("Auto-Fill Ready Spells", tag: "autofill"),
+                            new("Clear Page", tag: "clearpage"),
+                        };
+                        for (byte p = 0; p < SpellbookStore.MaxRadialPages; p++)
+                            pItems.Add(new CascadeItem($"{p + 1}. {names[p]}", tag: new RadialPageSwitchTag(p)) { RuleAbove = p == 0 });
+                        return pItems.ToArray();
+                    }
+                    if (s == "prof_root")
+                    {
+                        var profs = SpellbookStore.ListRadialProfiles(_s.Snap.CharacterKey);
+                        var list = new List<CascadeItem>(profs.Count + 1);
+                        for (int i = 0; i < profs.Count; i++)
+                            list.Add(new CascadeItem(profs[i], tag: new RadialProfileTag(profs[i], false)));
+                        list.Add(new CascadeItem("+ New Profile", tag: new RadialProfileTag("", true)) { RuleAbove = true });
+                        return list.ToArray();
+                    }
+                }
+                else if (tag is RadialLevelTag lt)
+                {
+                    return BuildAssignSpellsForLevel(lt.Page, lt.Wedge, lt.Level);
+                }
+                return null;
+            });
+    }
+
+    private static CascadeItem[] BuildAssignLevelItems(byte page, byte wedge)
+    {
+        var list = new List<CascadeItem>();
+        for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
+        {
+            if (!HasAnySpellAtLevel(lv)) continue;
+            list.Add(new CascadeItem($"Level {lv}", hasChildren: true, tag: new RadialLevelTag(page, wedge, lv)));
+        }
+        return list.Count > 0 ? list.ToArray() : new[] { new CascadeItem("(No spells known)", disabled: true) };
+    }
+
+    private static bool HasAnySpellAtLevel(byte lv)
+    {
+        for (int i = 0; i < _s.Snap.ReadySpells.Count; i++)
+            if (_s.Snap.ReadySpells[i].SpellLevel == lv) return true;
+        for (int c = 0; c < _s.Snap.Classes.Count; c++)
+            if (_s.Snap.Classes[c].Known[lv].Count > 0) return true;
+        return false;
+    }
+
+    private static CascadeItem[] BuildAssignSpellsForLevel(byte page, byte wedge, byte lv)
+    {
+        var seen = new HashSet<(uint, byte, byte, byte)>();
+        var list = new List<CascadeItem>();
+        for (int i = 0; i < _s.Snap.ReadySpells.Count; i++)
+        {
+            ReadySpellEntry e = _s.Snap.ReadySpells[i];
+            if (e.SpellLevel != lv) continue;
+            if (!seen.Add((e.SpellId, e.MultiClassIdx, e.DomainLevel, e.Meta))) continue;
+            string meta = MetaMagicDef.ShortTag(e.Meta);
+            string label = meta.Length > 0 ? $"{e.Info.Name} ({meta})" : e.Info.Name;
+            list.Add(new CascadeItem(label, icon: e.Info.Icon, count: e.UsesLeft.ToString(),
+                tag: new RadialAssignTag(page, wedge, e.SpellId, e.MultiClassIdx, e.DomainLevel, e.Meta)));
+        }
+        for (int c = 0; c < _s.Snap.Classes.Count; c++)
+        {
+            CasterClassView cv = _s.Snap.Classes[c];
+            var known = cv.Known[lv];
+            for (int k = 0; k < known.Count; k++)
+            {
+                KnownSpellItem ki = known[k];
+                byte dom = ki.IsDomain ? lv : (byte)0;
+                if (!seen.Add((ki.SpellId, cv.MultiClassIdx, dom, 0))) continue;
+                SpellInfo? info = SpellbookNative.GetSpellInfo(ki.SpellId);
+                string label = info != null ? info.Name : $"Spell #{ki.SpellId}";
+                list.Add(new CascadeItem(label, icon: info?.Icon ?? "",
+                    tag: new RadialAssignTag(page, wedge, ki.SpellId, cv.MultiClassIdx, dom, 0)));
+            }
+        }
+        return list.Count > 0 ? list.ToArray() : new[] { new CascadeItem("(Empty)", disabled: true) };
     }
 
     private static void CloseCtxMenu()
@@ -467,17 +605,19 @@ public sealed class SpellbookService : IExtenderService
 
     private static void DrawCtxMenu()
     {
-        if (!_s.CtxMenu.Open || !EnsureFacesAndLayout() || _s.Text == null) return;
+        if (!_s.CtxMenu.Open) return;
+        GlyphAtlas? atlas = _s.CtxAtlas ?? _s.Text;
+        if (atlas == null) return;
         CascadeAction tick = _s.CtxMenu.Tick(Environment.TickCount64);
         if (tick.Kind != CascadeActionKind.None) HandleCtxAction(tick);
         if (!_s.CtxMenu.Open) return;
 
-        _s.CtxBatch ??= new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
-        _s.CtxBatch.Reset(_s.Text.SolidU, _s.Text.SolidV);
-        _s.CtxBatch.Outline = Halo;
+        _s.CtxBatch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
+        _s.CtxBatch.Reset(atlas.SolidU, atlas.SolidV);
+        _s.CtxBatch.Outline = _s.CtxHalo;
         CascadeStyle style = BuildCascadeStyle();
         var paint = new CascadePainter { Skin = Theme.IsNative && _s.CtxSkin.Arm(_s.Log, "") ? _s.CtxSkin : null };
-        _s.CtxMenu.Render(ref paint, _s.CtxBatch, _s.Text, _s.Text.Ascent, in style, paint.Skin);
+        _s.CtxMenu.Render(ref paint, _s.CtxBatch, atlas, atlas.Ascent, in style, paint.Skin);
     }
 
     private static void RegisterCommands()
@@ -591,7 +731,7 @@ public sealed class SpellbookService : IExtenderService
         EnsureCharLoaded();
         int vw = Math.Max(640, TextRig.ViewportW), vh = Math.Max(480, TextRig.ViewportH);
         int cx = x > 0 ? x : vw / 2, cy = y > 0 ? y : vh / 2;
-        _s.Radial.OpenAt(cx, cy, vw, vh, _s.Snap, _s.Text);
+        _s.Radial.OpenAt(cx, cy, vw, vh, _s.Snap.CharacterKey);
         if (_s.RadialWin != null)
         {
             _s.RadialWin.SuppressChords = true;
@@ -731,8 +871,8 @@ public sealed class SpellbookService : IExtenderService
 
     private static void RefreshKeys()
     {
-        _s.QcKeyCode = KeyNames.Code(SpellbookKnobs.QuickcastKey.V);
-        _s.RadialKeyCode = KeyNames.Code(SpellbookKnobs.RadialKey.V);
+        KeyNames.ParseChord(SpellbookKnobs.QuickcastKey.V, out _s.QcKeyCode, out _s.QcKeyMods);
+        KeyNames.ParseChord(SpellbookKnobs.RadialKey.V, out _s.RadialKeyCode, out _s.RadialKeyMods);
     }
 
     private sealed class SpellbookChord : IChordConsumer
@@ -741,13 +881,15 @@ public sealed class SpellbookService : IExtenderService
         public bool WantsKey(int key)
         {
             if (!_s.Ready || !SpellbookKnobs.Enabled.V || !GameGate.InGame) return false;
-            return (SpellbookKnobs.QuickcastEnabled.V && _s.QcKeyCode != 0 && key == _s.QcKeyCode)
-                || (SpellbookKnobs.RadialEnabled.V && _s.RadialKeyCode != 0 && key == _s.RadialKeyCode);
+            return (SpellbookKnobs.QuickcastEnabled.V && _s.QcKeyCode > 0 && key == _s.QcKeyCode)
+                || (SpellbookKnobs.RadialEnabled.V && _s.RadialKeyCode > 0 && key == _s.RadialKeyCode);
         }
         public void Fire(uint key, int sdlMods)
         {
-            if (key == (uint)_s.QcKeyCode) ToggleQuickcast();
-            else if (key == (uint)_s.RadialKeyCode) OpenRadialAt(_s.LastMouseX, _s.LastMouseY);
+            if (_s.QcKeyCode > 0 && key == (uint)_s.QcKeyCode && KeyNames.ModsMatch(sdlMods, _s.QcKeyMods))
+                ToggleQuickcast();
+            else if (_s.RadialKeyCode > 0 && key == (uint)_s.RadialKeyCode && KeyNames.ModsMatch(sdlMods, _s.RadialKeyMods))
+                OpenRadialAt(_s.LastMouseX, _s.LastMouseY);
         }
         public void FireMouse(int button, int sdlMods) { }
     }
@@ -885,11 +1027,20 @@ public sealed class SpellbookService : IExtenderService
     {
         if (!_s.Radial.Open || !SpellbookKnobs.Enabled.V || !SpellbookKnobs.RadialEnabled.V) return;
         if (!GameGate.InGame) { _s.Radial.Close(); if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false; SyncKeyboard(); return; }
-        if (!EnsureFacesAndLayout() || _s.Text == null) return;
+        if (!EnsureFacesAndLayout()) return;
         SpellbookNative.FillSnapshot(_s.Snap);
         EnsureCharLoaded();
 
-        Skin? skin = Theme.IsNative && _s.RadialSkin.Arm(_s.Log, "") ? _s.RadialSkin : null;
-        _s.Radial.Draw(_s.Snap, skin, _s.Bg!, _s.Text, Halo);
+        Skin? skin = BeginSkin(_s.RadialSkin);
+        float halo = Halo;
+        _s.Bg!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
+        _s.Fg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
+        _s.Bg.Outline = _s.Fg.Outline = halo;
+        _s.Icons.Clear();
+        _s.Radial.Draw(_s.Snap, skin, _s.Bg, _s.Fg, _s.Text, _s.Small, _s.Icons);
+        skin?.Flush();
+        TextRig.DrawBatch(_s.Bg.AsSpan(), _s.Bg.VertexCount);
+        DrawIcons(_s.Icons);
+        TextRig.DrawBatch(_s.Fg.AsSpan(), _s.Fg.VertexCount);
     }
 }
