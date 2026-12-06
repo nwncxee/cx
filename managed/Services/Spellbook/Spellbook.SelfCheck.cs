@@ -288,5 +288,53 @@ internal static class SpellbookSelfCheck
             check.Expect(snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower) == 5,
                 $"UsesLeftFor computes spontaneous metamagic casts from live ruleset MetaCosts (got {snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower)})");
         }
+
+        // 13. SpellbookService.SyncKeyboard never drops vanilla keyboard mode while idle, and keeps the gate up across internal handoffs
+        {
+            Action<bool>? savedGate = UiHost.KeyboardGate;
+            var bookWin = new Window(0, 0, 10, 10) { Focusable = false };
+            var qcWin = new Window(0, 0, 10, 10) { Focusable = false };
+            var radialWin = new Window(0, 0, 10, 10) { Focusable = false };
+            var ctxWin = new Window(0, 0, 10, 10) { Focusable = false };
+            int gateOn = 0, gateOff = 0;
+            UiHost.KeyboardGate = on => { if (on) gateOn++; else gateOff++; };
+            try
+            {
+                // Idle sync (e.g. every key/click while typing in vanilla chatbox): zero gate calls.
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
+                check.Expect(gateOn == 0 && gateOff == 0,
+                    $"idle SyncKeyboard never touches the engine keyboard gate (on={gateOn}, off={gateOff})");
+
+                // Book search claims keyboard once; repeated syncs do not re-fire; handoff to CtxMenu and back never drops the gate.
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, true, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, true, qcWin);
+                check.Expect(gateOn == 1 && gateOff == 0 && bookWin.WantsKeyboard,
+                    $"book search acquires keyboard once (on={gateOn}, off={gateOff})");
+
+                SpellbookService.SyncKeyboard(ctxWin, true, radialWin, false, bookWin, true, qcWin);
+                check.Expect(gateOff == 0 && ctxWin.WantsKeyboard && !bookWin.WantsKeyboard,
+                    $"handoff from book to context menu keeps engine keyboard gate up (off={gateOff})");
+
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, true, qcWin);
+                check.Expect(gateOff == 0 && bookWin.WantsKeyboard && !ctxWin.WantsKeyboard,
+                    $"handoff from context menu back to book keeps engine keyboard gate up (off={gateOff})");
+
+                // Releasing the last owner drops the gate once; further idle syncs stay silent.
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
+                check.Expect(gateOff == 1 && !bookWin.WantsKeyboard && !ctxWin.WantsKeyboard && !radialWin.WantsKeyboard && !qcWin.WantsKeyboard,
+                    $"closing the last Spellbook keyboard owner drops the gate once (off={gateOff})");
+            }
+            finally
+            {
+                UiHost.KeyboardGate = null;
+                UiHost.Unregister(ctxWin);
+                UiHost.Unregister(radialWin);
+                UiHost.Unregister(qcWin);
+                UiHost.Unregister(bookWin);
+                UiHost.KeyboardGate = savedGate;
+            }
+        }
     }
 }

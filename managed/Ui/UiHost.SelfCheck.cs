@@ -331,6 +331,10 @@ public static partial class UiHost
                 check.Expect(gateCalls == 4 && gateLast && upper.WantsKeyboard, "a release while another window owns the keyboard leaves the gate up");
                 RequestKeyboard(upper, false);
                 check.Expect(gateCalls == 5 && !gateLast, "the last owner's release drops the gate");
+                RequestKeyboard(upper, false);
+                RequestKeyboard(lo, false);
+                check.Expect(gateCalls == 5 && !upper.WantsKeyboard && !lo.WantsKeyboard,
+                    "releasing a window that does not own the keyboard never fires KeyboardGate(false) over vanilla text input");
                 KeyboardGate = null;
 
                 // Chord suppression + fall-through fire.
