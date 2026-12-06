@@ -2,7 +2,7 @@
 
 # NWNCX:EE (CX)
 
-This is the _Neverwinter Nights: Enhanced Edition Client Extender_, a free and open-source add-on for the NWN:EE client that gives the game a modern renderer, a proper chatbox, shinier nameplates, and true 3D sound. It only changes your client, so it works on any server you already play on.
+This is the _Neverwinter Nights: Enhanced Edition Client Extender_, a free and open-source add-on for the NWN:EE client that gives the game a modern renderer, a mod manager, a proper chatbox, shinier nameplates, and true 3D sound. It only changes your client, so it works on any server you already play on.
 
 There's more to see in the [gallery](media/README.md).
 
@@ -10,19 +10,24 @@ There's more to see in the [gallery](media/README.md).
 
 ## Features
 
-**Graphics.** NWNCX:EE draws the 3D world with its own Vulkan renderer, which we call Alloy. There are many modern improvements that increase visual fidelity while also helping performance too. Real-time shadows, adaptive fog colouring, HDR with exposure, tone mapping, and bloom. Denser grass and precipitation that actually covers surfaces, improved wind physics, and GPU texture streaming. Alloy needs a Vulkan 1.3 driver; on a machine without one it stands down and the game draws the world the way it always did, with every other feature still running.
+**Graphics.** NWNCX:EE draws the 3D world with its own Vulkan renderer, which we call Alloy. There are many modern improvements that increase visual fidelity while also helping performance too. Real-time shadows, volumetric fog, HDR (+ bloom), air and wind visualisation. Denser and prettier grass, precipitation that actually covers surfaces, improved wind physics, and GPU texture streaming. Alloy is completely optional and can be disabled if you wish to use the classic graphics.
 
-**Animation.** Animation transitions are much less stiff but the animations themselves remain mostly unchanged. Each movement eases into the next and uses simulated inertia; stride length changes with creature speed, so sliding is a thing of the past. Feet actually adjust to the floor so you _walk_ up and down stairs instead of floating over them.
+**Interface.** Stock interface has been faithfully reimplemented to be undistinguishable from stock client, and also includes QoL features such as NUI scroll smoothing or text input enhancements. CX also features optional and modular custom UI elements that allow you to rescale each individually, change fonts, and generally focus on pristine, modern UX.
 
-**Chat.** We've also replaced the stock chat window with something more suited to modern games, all fully customizable. You can split it into multiple windows with tabs, portraits, timestamps, and adjustable colours. Click-and-drag, copy-and-paste, highlightable text, and many more usability improvements you'd expect from a modern GUI.
+Not everything has a custom UI version yet. For now we have a replacers for:
+- Chatbox (incl. voice commands)
+- Quickbar
+- Conversation window
+- Inventory window
+- Various new UIs for CX-specific QoL features
 
-**Interface.** Crisper floating names, speech bubbles, damage numbers, and combat banners. You can choose between a nested dropdown menu or the radial menu. Our own windows can be resized, scrolled, and moved anywhere on the screen, and many NUI improvements have been added like faster refreshes and scrollbars that don't break with long lists. An all new replacement for the quickbar is adjustable and accepts real keybinds.
+**Mod manager.** You can change the load order of items in your override folder by compartmentalizing overrides into subfolders. Steam Workshop integration has been fixed and you have fine control over how they interact with your overrides. Developers get a hot reload feature that lets them instantly see how their assets show up in the game.
 
-**Sound.** Real 3D positional sound with Steam Audio using HRTF. Reverb is traced from an area's own geometry; a cave will actually echo like a real cave, and walls muffle sound that comes from behind them. Loud soundscapes are much less annoying and grating, and music and ambience crossfade.
+**Sound.** Real 3D positional sound with Steam Audio using HRTF. Reverb is traced from an area's own geometry - a cave will actually echo like a real cave, and walls muffle sound that comes from behind them. Loud soundscapes are much less annoying and grating, and music and ambience crossfade.
 
-**Camera.** Improved camera smoothing, field of view and auto-recenter. You can set up the chase or driving camera to play like true 3rd person. There's also a new Action Camera inspired by several popular MMO franchises, and a Free Camera mode.
+**Camera.** Improved camera settings including smoothing, field of view and ability to move the camera's anchor point. You can set up the camera to play like true 3rd person. There's also a new Action Camera inspired by several popular MMO franchises, and a Free Camera mode for screenshots.
 
-There's a lot of other stuff you can also turn on: better inventory with search, MMO-style tab-targeting, and more to come. Everything is accessible in the settings panel by typing `/settings` in chat, or by clicking the gear in the lower-left corner of the main menu.
+CX also features various bug and crash fixes. Everything is modular and accessible in the settings panel by typing `/settings` in chat, or by clicking the gear in the lower-left corner of the main menu.
 
 ## Safe to try
 
