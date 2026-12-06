@@ -28,7 +28,8 @@ use cx_core::workshop::{
     PriorityMode, ScannedFile, ScannedPackage, SteamEnv, SteamItemMeta, SteamLibrary, WorkshopPlan,
     activate_mod_uid_at, add_linked_folder, add_separator as core_add_separator,
     auto_sort_tier as core_auto_sort_tier, clean_steam_description, clear_all_file_pins,
-    clear_file_pin, create_profile, dedup_key, delete_profile, derive_workshop_candidates,
+    clear_file_pin, create_profile, dedup_key, delete_profile,
+    derive_workshop_candidates_for_session,
     export_profile_code, format_mods_cfg, import_profile_code, is_bucket_nwn_resource_ext,
     is_misplaced_root_nwn_file, is_separator_uid, join_path, migrate_legacy_workshop_cfg,
     mod_uid_hash, move_mod_uid, move_mod_uid_to, parse_appworkshop_acf, parse_library_folders,
@@ -106,6 +107,8 @@ static DEV_WATCH_RESET: AtomicBool = AtomicBool::new(false);
 static FORCE_DEV_REFRESH: AtomicBool = AtomicBool::new(false);
 static HAS_KEYTABLE_EXCLUSIONS: AtomicBool = AtomicBool::new(false);
 static HAS_RETIRED_HOT: AtomicBool = AtomicBool::new(false);
+static STEAM_UGC_SEEN: AtomicBool = AtomicBool::new(false);
+static STEAM_SKIP_LOGGED: AtomicBool = AtomicBool::new(false);
 static CFG_WRITE_GEN: AtomicU64 = AtomicU64::new(0);
 static CFG_WRITE_BUSY: AtomicBool = AtomicBool::new(false);
 static ON_RELOAD_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -1760,6 +1763,26 @@ fn collect_local_bucket_files(
     map
 }
 
+fn has_steam_marker_in_dir(exe_dir: &str, is_win: bool) -> bool {
+    if exe_dir.trim().is_empty() {
+        return false;
+    }
+    let markers: &[&str] = if is_win {
+        &["steam_api64.dll", "steam_appid.txt"]
+    } else {
+        &["libsteam_api.so", "libsteam_api64.so", "steam_appid.txt"]
+    };
+    markers
+        .iter()
+        .any(|m| fs_os::path_exists(&join_path(exe_dir, m, is_win)))
+}
+
+fn is_steam_install(exe_dir: &str, is_win: bool) -> bool {
+    STEAM_UGC_SEEN.load(Ordering::Acquire)
+        || cx_core::workshop::is_steam_exe_dir(exe_dir)
+        || has_steam_marker_in_dir(exe_dir, is_win)
+}
+
 fn scan_disk_and_plan_unlocked() {
     let t0 = monotonic_ms();
     let is_win = cfg!(target_os = "windows");
@@ -1789,39 +1812,56 @@ fn scan_disk_and_plan_unlocked() {
             resolve_user_dir_str(exo_base, &cfg_dir)
         };
 
-        let env = SteamEnv {
-            is_windows: is_win,
-            custom_path,
-            exe_dir: fs_os::current_exe_dir().unwrap_or_default(),
-            home: fs_os::get_env("HOME").unwrap_or_default(),
-            xdg_data_home: fs_os::get_env("XDG_DATA_HOME").unwrap_or_default(),
-            program_files_x86: fs_os::get_env("ProgramFiles(x86)").unwrap_or_default(),
-            program_files: fs_os::get_env("ProgramFiles").unwrap_or_default(),
-            registry_steam_paths: if is_win {
-                fs_os::windows_steam_registry_paths()
-            } else {
-                Vec::new()
-            },
-        };
+        let exe_dir = fs_os::current_exe_dir().unwrap_or_default();
+        let steam_install = is_steam_install(&exe_dir, is_win);
+        let has_custom_path = !custom_path.trim().is_empty();
+        let candidates = if steam_install {
+            let env = SteamEnv {
+                is_windows: is_win,
+                custom_path,
+                exe_dir: exe_dir.clone(),
+                home: fs_os::get_env("HOME").unwrap_or_default(),
+                xdg_data_home: fs_os::get_env("XDG_DATA_HOME").unwrap_or_default(),
+                program_files_x86: fs_os::get_env("ProgramFiles(x86)").unwrap_or_default(),
+                program_files: fs_os::get_env("ProgramFiles").unwrap_or_default(),
+                registry_steam_paths: if is_win {
+                    fs_os::windows_steam_registry_paths()
+                } else {
+                    Vec::new()
+                },
+            };
 
-        let steam_roots = cx_core::workshop::candidate_steam_roots(&env);
-        let mut libraries: Vec<SteamLibrary> = Vec::new();
-        let mut lib_seen = BTreeSet::new();
-        for sroot in &steam_roots {
-            for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
-                let vdf_path = join_path(sroot, rel, is_win);
-                if let Some(bytes) = fs_os::read_file_bytes(&vdf_path, MAX_VDF_BYTES) {
-                    for lib in parse_library_folders(&bytes) {
-                        let k = dedup_key(&lib.path, is_win);
-                        if lib_seen.insert(k) {
-                            libraries.push(lib);
+            let steam_roots = cx_core::workshop::candidate_steam_roots(&env);
+            let mut libraries: Vec<SteamLibrary> = Vec::new();
+            let mut lib_seen = BTreeSet::new();
+            for sroot in &steam_roots {
+                for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
+                    let vdf_path = join_path(sroot, rel, is_win);
+                    if let Some(bytes) = fs_os::read_file_bytes(&vdf_path, MAX_VDF_BYTES) {
+                        for lib in parse_library_folders(&bytes) {
+                            let k = dedup_key(&lib.path, is_win);
+                            if lib_seen.insert(k) {
+                                libraries.push(lib);
+                            }
                         }
                     }
                 }
             }
-        }
 
-        let candidates = derive_workshop_candidates(&env, &libraries);
+            derive_workshop_candidates_for_session(&env, &libraries, true)
+        } else if has_custom_path {
+            let env = SteamEnv {
+                is_windows: is_win,
+                custom_path,
+                ..SteamEnv::default()
+            };
+            derive_workshop_candidates_for_session(&env, &[], false)
+        } else {
+            if !STEAM_SKIP_LOGGED.swap(true, Ordering::AcqRel) {
+                global_info("Mods: non-Steam install and workshop.path unset -- skipping Steam Workshop auto-discovery");
+            }
+            Vec::new()
+        };
         let has_custom_steam = candidates
             .iter()
             .any(|c| c.source_label == "custom-steam" && fs_os::is_dir(&c.content_dir));
@@ -2064,7 +2104,7 @@ fn scan_disk_and_plan_unlocked() {
         }
     }
 
-    let (did_harvest, harvested_titles) = if !steam_harvested {
+    let (did_harvest, harvested_titles) = if steam_install && !steam_harvested {
         harvest_steam_titles_unlocked()
     } else {
         (false, Vec::new())
@@ -2108,7 +2148,7 @@ fn scan_disk_and_plan_unlocked() {
     );
     drop(cfg_for_plan);
     let pre_warnings = build_warnings(&pre_plan);
-    let pre_local_bucket_files = collect_local_bucket_files(&user_dir, &env.exe_dir);
+    let pre_local_bucket_files = collect_local_bucket_files(&user_dir, &exe_dir);
 
     let (retry, need_recompute_plan, pre_boot, old_plan, old_warnings) = {
         let mut g = state().lock();
@@ -3424,6 +3464,9 @@ unsafe extern "C" fn on_get_subscribed_items_win64(this: isize, sret: *mut c_voi
 }
 
 unsafe extern "C" fn on_steam_ugc_load(steam_internal: isize) {
+    // CSteamInternal::CSteamInternal only invokes UGCLoad after steam_api64 loads and SteamAPI_Init
+    // succeeds (before SetupDefaultSearchPath), so observing this call proves a live Steam session.
+    STEAM_UGC_SEEN.store(true, Ordering::Release);
     if HOOKS_ACTIVE.load(Ordering::Acquire) && ENABLED_BOOT.load(Ordering::Acquire) {
         return;
     }
@@ -4868,6 +4911,13 @@ pub fn report_text() -> String {
             ));
         }
     }
+    let diag_exe_dir = fs_os::current_exe_dir().unwrap_or_default();
+    let diag_steam = is_steam_install(&diag_exe_dir, cfg!(target_os = "windows"));
+    out.push_str(&format!(
+        "Steam install: {} (ugc_seen={})\n",
+        if diag_steam { "yes" } else { "no" },
+        if STEAM_UGC_SEEN.load(Ordering::Acquire) { "yes" } else { "no" }
+    ));
     if g.discovered_roots.is_empty() {
         out.push_str("Discovered roots: none\n");
     } else {
@@ -4916,6 +4966,90 @@ pub fn report_text() -> String {
         }
     }
     out
+}
+
+fn sanitize_tsv_field(s: &str) -> String {
+    s.replace(['\t', '\r', '\n'], " ")
+}
+
+fn find_tileset_culprits_in_runtime(rt: &WorkshopRuntime, tileset: &str) -> String {
+    let ts = tileset.trim().to_ascii_lowercase();
+    if ts.is_empty() {
+        return String::new();
+    }
+    let set_file = format!("{ts}.set");
+    let prefix = format!("{ts}_");
+
+    let mut set_lines: Vec<String> = Vec::new();
+    let mut asset_lines: Vec<String> = Vec::new();
+
+    if rt.local_dev_files.contains(&set_file) {
+        set_lines.push(format!(
+            "SET\tDEV\tlocal:development\tLocal development/\tprovides {set_file}"
+        ));
+    }
+    if rt.local_override_files.contains(&set_file) {
+        set_lines.push(format!(
+            "SET\tOVR\tlocal:override\tLocal override/\tprovides {set_file}"
+        ));
+    }
+
+    let pkg_by_hash: BTreeMap<u64, &ScannedPackage> =
+        rt.scanned_cache.iter().map(|p| (p.uid_hash, p)).collect();
+
+    for m in &rt.plan.mods {
+        if !m.mounted || m.source_kind == ModSourceKind::Separator {
+            continue;
+        }
+        let Some(pkg) = pkg_by_hash.get(&m.id) else {
+            continue;
+        };
+        let mut has_set = false;
+        let mut asset_count = 0u32;
+        for f in &pkg.files {
+            if f.stem_lower == ts && f.ext_lower == "set" {
+                has_set = true;
+            } else if f.stem_lower == ts || f.stem_lower.starts_with(&prefix) {
+                asset_count = asset_count.saturating_add(1);
+            }
+        }
+        if !has_set && asset_count == 0 {
+            continue;
+        }
+        let badge = sanitize_tsv_field(m.source_kind.badge());
+        let uid = sanitize_tsv_field(&m.uid);
+        let title = sanitize_tsv_field(if m.display_title.trim().is_empty() {
+            &m.uid
+        } else {
+            &m.display_title
+        });
+        if has_set {
+            let detail = if asset_count > 0 {
+                format!("provides {set_file} (+{asset_count} tileset files)")
+            } else {
+                format!("provides {set_file}")
+            };
+            set_lines.push(format!("SET\t{badge}\t{uid}\t{title}\t{detail}"));
+        } else if asset_lines.len() < 8 {
+            asset_lines.push(format!(
+                "ASSET\t{badge}\t{uid}\t{title}\t{asset_count} tileset file(s)"
+            ));
+        }
+    }
+
+    let mut out = String::new();
+    for line in set_lines.into_iter().chain(asset_lines.into_iter()) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Return tab-separated lines describing mounted mods and local folders that provide `<tileset>.set`
+/// (`SET`) or other `<tileset>_*` assets (`ASSET`), in priority order.
+pub fn find_tileset_culprits_text(tileset: &str) -> String {
+    let g = state().lock();
+    find_tileset_culprits_in_runtime(&g, tileset)
 }
 
 fn push_str16(dst: &mut Vec<u8>, s: &str) {
@@ -5284,10 +5418,11 @@ impl RustService for WorkshopRustService {
                 .hooks
                 .install_sym(SymId::SteamUgcLoad, on_steam_ugc_load as *const () as usize as isize);
             if !store_trampoline(&ORIG_STEAM_UGC_LOAD, o) {
-                let msg = "Workshop: SteamUgcLoad hook refused -- standing down";
-                state().lock().last_error = String::from(msg);
-                ctx.log.always(msg);
-                return Err(msg);
+                // On Linux, CSteamInternal::UGCLoad opens with a 6-byte early-return prologue
+                // (mov/test/jne/repz ret) that funchook refuses to patch. UGCLoad only populates
+                // CSteamInternal's internal metadata array and mounts no KeyTables; all actual
+                // Workshop path/file resolution is already intercepted by the hooks above.
+                ctx.log.info("Workshop: SteamUgcLoad hook unavailable -- continuing with ResMan/Steam path hooks");
             }
         }
 
@@ -6027,5 +6162,119 @@ mod tests {
             sorted_bytes,
             alloc::vec![&b"Alpha.tga\0"[..], &b"mid.tga\0"[..], &b"zeta.tga\0"[..]]
         );
+    }
+
+    #[test]
+    fn find_tileset_culprits_reports_set_providers_and_asset_mods() {
+        let mut rt = WorkshopRuntime::default();
+        rt.local_override_files.insert(String::from("tno01.set"));
+
+        let uid_set = String::from("ws:1335795863");
+        let hash_set = mod_uid_hash(&uid_set);
+        let uid_tex = String::from("ws:2222");
+        let hash_tex = mod_uid_hash(&uid_tex);
+
+        let pkg_set = ScannedPackage {
+            uid: uid_set.clone(),
+            uid_hash: hash_set,
+            steam_id: 1335795863,
+            tier: ModTier::Override,
+            source_kind: ModSourceKind::WorkshopAcf,
+            is_archive: false,
+            archive_restype: 0,
+            archive_size_bytes: 0,
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: String::from("/steam/704450/1335795863"),
+            acf_present_for_root: true,
+            acf_installed: Some(InstalledAcfEntry {
+                size: 100,
+                time_updated: 1,
+                manifest: String::new(),
+            }),
+            acf_time_updated: 1,
+            hint_title: String::from("Verdant Wilderness"),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: alloc::vec![
+                ScannedFile {
+                    bucket: AliasBucket::Override,
+                    rel_depth: 0,
+                    stem_lower: String::from("tno01"),
+                    ext_lower: String::from("set"),
+                    exact_disk_path: String::from("/steam/704450/1335795863/override/tno01.set"),
+                    had_uppercase: false,
+                    had_nested_subdir: false,
+                    size_bytes: 100,
+                },
+                ScannedFile {
+                    bucket: AliasBucket::Override,
+                    rel_depth: 0,
+                    stem_lower: String::from("tno01_grass"),
+                    ext_lower: String::from("dds"),
+                    exact_disk_path: String::from("/steam/704450/1335795863/override/tno01_grass.dds"),
+                    had_uppercase: false,
+                    had_nested_subdir: false,
+                    size_bytes: 200,
+                },
+            ],
+            misplaced_root_files: 0,
+        };
+        let pkg_tex = ScannedPackage {
+            uid: uid_tex.clone(),
+            uid_hash: hash_tex,
+            steam_id: 2222,
+            tier: ModTier::Override,
+            source_kind: ModSourceKind::WorkshopAcf,
+            is_archive: false,
+            archive_restype: 0,
+            archive_size_bytes: 0,
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: String::from("/steam/704450/2222"),
+            acf_present_for_root: true,
+            acf_installed: Some(InstalledAcfEntry {
+                size: 50,
+                time_updated: 1,
+                manifest: String::new(),
+            }),
+            acf_time_updated: 1,
+            hint_title: String::from("Rural Retexture"),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: alloc::vec![ScannedFile {
+                bucket: AliasBucket::Override,
+                rel_depth: 0,
+                stem_lower: String::from("tno01_wall01"),
+                ext_lower: String::from("dds"),
+                exact_disk_path: String::from("/steam/704450/2222/override/tno01_wall01.dds"),
+                had_uppercase: false,
+                had_nested_subdir: false,
+                size_bytes: 50,
+            }],
+            misplaced_root_files: 0,
+        };
+
+        let cfg = ModManagerConfig::default();
+        rt.plan = cx_core::workshop::build_mods_plan(
+            &[pkg_set.clone(), pkg_tex.clone()],
+            &cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &rt.local_override_files,
+            &rt.local_dev_files,
+        );
+        rt.scanned_cache = alloc::vec![pkg_set, pkg_tex];
+
+        let out = find_tileset_culprits_in_runtime(&rt, "TNO01");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("SET\tOVR\tlocal:override\t"));
+        assert!(lines[1].starts_with("SET\tWS\tws:1335795863\t"));
+        assert!(lines[1].contains("provides tno01.set (+1 tileset files)"));
+        assert!(lines[2].starts_with("ASSET\tWS\tws:2222\t"));
+        assert!(lines[2].contains("1 tileset file(s)"));
     }
 }
