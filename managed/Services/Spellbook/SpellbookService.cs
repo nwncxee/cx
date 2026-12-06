@@ -32,6 +32,7 @@ public sealed class SpellbookService : IExtenderService
         public readonly HashSet<uint> Exclusions = new();
         public readonly List<SpellIconQuad> Icons = new(256);
         public readonly Skin BookSkin = NativeChrome.NewSkin();
+        public readonly Skin BookOverSkin = NativeChrome.NewSkin();
         public readonly Skin QcSkin = NativeChrome.NewSkin();
         public readonly Skin RadialSkin = NativeChrome.NewSkin();
         public readonly Skin CtxSkin = NativeChrome.NewSkin();
@@ -136,8 +137,6 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Book.OnSound = SpellbookNative.PlaySound;
         _s.Book.OnClose = () => { _s.Book.Open = false; SpellbookNative.PlaySound("gui_close"); CloseCtxMenu(); SyncKeyboard(); };
-        _s.Book.OnToggleQuickcast = ToggleQuickcast;
-        _s.Book.OnToggleRadial = () => OpenRadialAt(TextRig.ViewportW / 2, TextRig.ViewportH / 2);
         _s.Book.OnMemorize = (mc, sid, slot, dom, meta) => SpellbookNative.SendMemorize(mc, sid, slot, dom, meta);
         _s.Book.OnUnmemorize = (mc, lv, slot) => SpellbookNative.SendUnmemorize(mc, lv, slot);
         _s.Book.OnCast = (sid, ci, dom, meta, sp, forceSelf) =>
@@ -165,14 +164,6 @@ public sealed class SpellbookService : IExtenderService
             SpellbookStore.DeleteMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name);
             SpellbookNative.PlaySound("gui_spell_erase");
             Notice.Show(_s.Log, $"Spellbook: deleted loadout '{name}'");
-        };
-        _s.Book.OnSaveQbLoadout = SaveQbLoadout;
-        _s.Book.OnApplyQbLoadout = ApplyQbLoadout;
-        _s.Book.OnDeleteQbLoadout = name =>
-        {
-            SpellbookStore.DeleteQbLoadout(_s.Snap.CharacterKey, name);
-            SpellbookNative.PlaySound("gui_quick_erase");
-            Notice.Show(_s.Log, $"Quickbar: deleted loadout '{name}'");
         };
         _s.Book.OnMoved = (x, y) => { SpellbookKnobs.X.V = x; SpellbookKnobs.Y.V = y; SpellbookKnobs.Placed.V = true; };
 
@@ -553,6 +544,7 @@ public sealed class SpellbookService : IExtenderService
             new("Examine Spell", tag: "examine"),
             new("Add to Spell Radial", hasChildren: true, tag: "add_radial"),
             new(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"),
+            new("Spellbook Settings...", tag: "settings") { RuleAbove = true },
         };
         OpenCtxMenu(x, y, items,
             onPick: tag =>
@@ -565,6 +557,7 @@ public sealed class SpellbookService : IExtenderService
                         case "self": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: true); break;
                         case "examine": SpellbookNative.ExamineSpell(entry.SpellId); break;
                         case "exclude": ToggleExclusion(entry.SpellId); break;
+                        case "settings": SpellbookNative.PlaySound("gui_button"); KnobPanelService.Open(SpellbookKnobs.G); break;
                     }
                 }
                 else if (tag is RadialAddTag rt)
@@ -591,9 +584,10 @@ public sealed class SpellbookService : IExtenderService
             new(readyOnly ? "Show Expended Spells" : "Ready Spells Only", tag: "readyonly"),
             new(_s.Qc.ShowExcluded ? "Hide Excluded Spells" : "Show Excluded Spells", tag: "showexcl"),
             new($"Background Opacity: {pct}%", hasChildren: true, tag: "opacity"),
+            new("Spellbook Settings...", tag: "settings") { RuleAbove = true },
         };
         if (!locked)
-            items.Add(new CascadeItem("Close Quickcast", tag: "close") { RuleAbove = true });
+            items.Add(new CascadeItem("Close Quickcast", tag: "close"));
 
         OpenCtxMenu(x, y, items.ToArray(),
             onPick: tag =>
@@ -606,6 +600,7 @@ public sealed class SpellbookService : IExtenderService
                     case "compact": SpellbookKnobs.QuickcastCompact.Set(!SpellbookKnobs.QuickcastCompact.V); break;
                     case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
                     case "showexcl": _s.Qc.ShowExcluded = !_s.Qc.ShowExcluded; break;
+                    case "settings": SpellbookNative.PlaySound("gui_button"); KnobPanelService.Open(SpellbookKnobs.G); break;
                     case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; } break;
                 }
             },
@@ -731,28 +726,6 @@ public sealed class SpellbookService : IExtenderService
             OpenRadialAt(TextRig.ViewportW / 2, TextRig.ViewportH / 2);
             return "";
         }, "/srad");
-
-        CommandRegistry.Global.Register("/qbloadout", "Save, load, list, or delete Quickbar loadouts: /qbloadout <save|load|list|del> [name]", args =>
-        {
-            string[] parts = args.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 0) return "Usage: /qbloadout <save|load|list|del> [name]";
-            string sub = parts[0].ToLowerInvariant();
-            string name = parts.Length > 1 ? parts[1].Trim() : "default";
-            SpellbookNative.FillSnapshot(_s.Snap);
-            switch (sub)
-            {
-                case "save": SaveQbLoadout(name); return "";
-                case "load": ApplyQbLoadout(name); return "";
-                case "del": case "delete":
-                    SpellbookStore.DeleteQbLoadout(_s.Snap.CharacterKey, name);
-                    return $"Quickbar: deleted loadout '{name}'";
-                case "list":
-                    var list = SpellbookStore.ListQbLoadouts(_s.Snap.CharacterKey);
-                    return list.Count == 0 ? "Quickbar: no saved loadouts" : "Quickbar loadouts: " + string.Join(", ", list);
-                default:
-                    return "Usage: /qbloadout <save|load|list|del> [name]";
-            }
-        }, "/qbl");
     }
 
     // ---- public/internal controls ----
@@ -882,7 +855,7 @@ public sealed class SpellbookService : IExtenderService
         SpellbookStore.SaveExclusions(_s.Snap.CharacterKey, _s.Exclusions);
     }
 
-    private static void SaveMemLoadout(CasterClassView cv, string name, bool linkQb)
+    private static void SaveMemLoadout(CasterClassView cv, string name)
     {
         if (!cv.MemorizesSpells) { Notice.Show(_s.Log, $"{cv.ClassName} is a spontaneous caster (no memorization slots)"); return; }
         Span<CxLoadoutEntry> buf = stackalloc CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
@@ -903,59 +876,29 @@ public sealed class SpellbookService : IExtenderService
                 };
             }
         }
-        string? qbName = null;
-        if (linkQb)
-        {
-            qbName = name;
-            SaveQbLoadout(qbName);
-        }
-        SpellbookStore.SaveMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf[..n], qbName);
+        SpellbookStore.SaveMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf[..n]);
         SpellbookNative.PlaySound("gui_learnspell");
-        Notice.Show(_s.Log, $"Spellbook: saved '{name}' ({n} spells{(linkQb ? " + linked Quickbar" : "")})");
+        Notice.Show(_s.Log, $"Spellbook: saved '{name}' ({n} spells)");
     }
 
     private static void ApplyMemLoadout(CasterClassView cv, string name)
     {
         Span<CxLoadoutEntry> buf = stackalloc CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
-        int n = SpellbookStore.LoadMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf, out string? linkedQb);
+        int n = SpellbookStore.LoadMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf);
         if (n == 0) { SpellbookNative.PlaySound("gui_empty"); Notice.Show(_s.Log, $"Spellbook: loadout '{name}' is empty or not found"); return; }
         int ops = SpellbookNative.ApplyMemLoadout(cv, _s.Snap, buf[..n]);
-        string msg = $"Spellbook: applied '{name}' ({ops} slot changes)";
-        if (!string.IsNullOrEmpty(linkedQb))
-        {
-            int qbOps = ApplyQbLoadoutCore(linkedQb);
-            msg += $", Quickbar '{linkedQb}' ({qbOps} slots)";
-        }
         SpellbookNative.PlaySound("gui_spell_mem");
-        Notice.Show(_s.Log, msg);
-    }
-
-    private static void SaveQbLoadout(string name)
-    {
-        Span<CxQbSlotEntry> buf = stackalloc CxQbSlotEntry[QuickbarNative.Buttons];
-        int n = QuickbarNative.ReadSnapshot(buf);
-        SpellbookStore.SaveQbLoadout(_s.Snap.CharacterKey, name, buf[..n]);
-        SpellbookNative.PlaySound("gui_quick_add");
-        Notice.Show(_s.Log, $"Quickbar: saved '{name}' ({n} slots)");
-    }
-
-    private static void ApplyQbLoadout(string name)
-    {
-        int changed = ApplyQbLoadoutCore(name);
-        SpellbookNative.PlaySound("gui_quick_add");
-        Notice.Show(_s.Log, $"Quickbar: applied '{name}' ({changed} slots updated)");
-    }
-
-    private static int ApplyQbLoadoutCore(string name)
-    {
-        Span<CxQbSlotEntry> buf = stackalloc CxQbSlotEntry[QuickbarNative.Buttons];
-        int n = SpellbookStore.LoadQbLoadout(_s.Snap.CharacterKey, name, buf);
-        return n > 0 ? QuickbarNative.ApplySnapshot(buf[..n]) : 0;
+        Notice.Show(_s.Log, $"Spellbook: applied '{name}' ({ops} slot changes)");
     }
 
     // ---- input & chord handling ----
 
-    private static bool HandleBookInput(bool handled) { SyncKeyboard(); return handled; }
+    private static bool HandleBookInput(bool handled)
+    {
+        if (_s.Book.Open && _s.Book.WantsKeyboard) SpellbookNative.StartTextInput();
+        SyncKeyboard();
+        return handled;
+    }
     private static bool HandleQcInput(bool handled) { SyncKeyboard(); return handled; }
     private static bool HandleRadialInput(bool handled)
     {
@@ -1103,12 +1046,15 @@ public sealed class SpellbookService : IExtenderService
 
     private static void DrawBookOver()
     {
-        if (!_s.Book.Open || _s.Tip == null || _s.Small == null) return;
+        if (!_s.Book.Open || _s.Tip == null || _s.Small == null || _s.Text == null) return;
         if (_s.Book.DragIcon(out SpellIconQuad drag) && !string.IsNullOrEmpty(drag.ResRef))
             TextRig.DrawIcon(drag.ResRef, drag.X, drag.Y, drag.W, drag.H, drag.Alpha);
+        Skin? overSkin = _s.Book.HasOverlay ? BeginSkin(_s.BookOverSkin) : null;
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
+        _s.Book.DrawOverlay(overSkin, _s.Tip, _s.Text, _s.Small, _s.Vw, _s.Vh);
         _s.Book.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
+        overSkin?.Flush();
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
 

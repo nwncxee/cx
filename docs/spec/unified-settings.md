@@ -671,7 +671,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.qckey | Toggle Quickcast | K | unbound | U | L | Quickcast widget | Hotkey to show or hide the Quickcast widget. |
 | spellbook.qccontext | Contextual target filter | D | Off / Dim incompatible / Hide incompatible · Dim incompatible | U | L | Quickcast widget | Highlight spells suited to your current hovered or locked target and dim or hide incompatible ones. |
 | spellbook.qcreadyonly | Ready spells only | T | on | U | L | Quickcast widget | Hide spells with 0 casts remaining in the Quickcast widget. |
-| spellbook.qccompact | Compact icon grid | T | off | U | L | Quickcast widget | Show spells as a dense icon grid instead of labelled rows. |
+| spellbook.qccompact | Compact icon grid | T | on | U | L | Quickcast widget | Show spells as a dense icon grid instead of labelled rows. |
 | spellbook.qclock | Lock Quickcast window | T | off | U | L | Quickcast widget | Prevents accidentally dragging or closing the Quickcast widget. |
 | spellbook.qcopacity | Background opacity | S | 0–1 step 0.05 · 0.9 | U | L | Quickcast widget | Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque). |
 | spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting. |
@@ -680,12 +680,10 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.radradius | Radial radius | S | 90–220 px step 5 · 135 | U | L | Spell radial | Outer radius of the Spell Radial ring in design pixels. |
 | spellbook.typeface / outline | — | D | default · off | C | L | Text | the spellbook's element text rows; its text size follows its own *Size* row |
 | spellbook.x / y / placed / qcx / qcy / qcw / qch / qcplaced / qcopen | — | S, T | window state | H | | — | |
-| `spellbook.ml<key>.*` | — | memorization loadouts (`KnobBag "ml"`) | | H | | — | per-character saved spellbook spreads |
-| `spellbook.ql<key>.*` | — | quickbar loadouts (`KnobBag "ql"`) | | H | | — | per-character saved 36-slot quickbar snapshots |
-| `spellbook.lq<key>.*` | — | linked quickbar names (`KnobBag "lq"`) | | H | | — | optional quickbar loadout applied with a spellbook loadout |
-| `spellbook.rp<key>.*` | — | radial profiles (`KnobBag "rp"`) | | H | | — | per-character configured multi-page spell radial wedges |
-| `spellbook.rn<key>.*` | — | radial page names (`KnobBag "rn"`) | | H | | — | per-character custom page names for each radial profile |
-| `spellbook.ex<key>.*` | — | quickcast exclusions (`KnobBag "ex"`) | | H | | — | per-character excluded spell IDs for Quickcast |
+| `spellbook.ml<key>.*` | — | memorization loadouts (`KnobBag "ml"`) | | H | | — | per-(server, character) saved spellbook spreads |
+| `spellbook.rp<key>.*` | — | radial profiles (`KnobBag "rp"`) | | H | | — | per-(server, character) configured multi-page spell radial wedges |
+| `spellbook.rn<key>.*` | — | radial page names (`KnobBag "rn"`) | | H | | — | per-(server, character) custom page names for each radial profile |
+| `spellbook.ex<key>.*` | — | quickcast exclusions (`KnobBag "ex"`) | | H | | — | per-(server, character) excluded spell IDs for Quickcast |
 
 **Units:** "pt" = 1 design px before GUI scale, no DPI maths; the ladder is 6–32 pt everywhere
 (`TextRig.MinFontPx` 6 … `MaxFontPx` 32; the atlas ceiling is 96 px effective). Box sizes and

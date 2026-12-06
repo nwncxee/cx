@@ -15,8 +15,8 @@ internal static class SpellbookKnobs
     internal static readonly Knob<float> Size, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
 
-    /// <summary>Per-character persisted bags in <c>cx.cfg</c>.</summary>
-    internal static readonly KnobBag MemLoadouts, QbLoadouts, LinkedQb, RadialProfiles, RadialPages, Exclusions;
+    /// <summary>Per-(server, character) persisted bags in <c>cx.cfg</c>.</summary>
+    internal static readonly KnobBag MemLoadouts, RadialProfiles, RadialPages, Exclusions;
 
     internal const string ContextOff = "off", ContextDim = "dim", ContextHide = "hide", ContextHighlight = "highlight";
     private const float RectMax = 16384f;
@@ -51,7 +51,7 @@ internal static class SpellbookKnobs
             help: "Optional: dim or hide spells incompatible with your hovered or locked target.");
         QuickcastReadyOnly = G.Toggle("qcreadyonly", "Ready spells only", true,
             help: "Hide spells with 0 casts remaining in the Quickcast widget.");
-        QuickcastCompact = G.Toggle("qccompact", "Compact icon grid", false,
+        QuickcastCompact = G.Toggle("qccompact", "Compact icon grid", true,
             help: "Show spells as a dense icon grid instead of labelled rows.",
             changed: SpellbookService.Relayout);
         QuickcastLocked = G.Toggle("qclock", "Lock Quickcast window", false,
@@ -88,8 +88,6 @@ internal static class SpellbookKnobs
         QcOpen = G.Toggle("qcopen", "qcopen", false, Tier.Hidden);
 
         MemLoadouts = G.Bag("ml");
-        QbLoadouts = G.Bag("ql");
-        LinkedQb = G.Bag("lq");
         RadialProfiles = G.Bag("rp");
         RadialPages = G.Bag("rn");
         Exclusions = G.Bag("ex");

@@ -645,10 +645,7 @@ internal sealed class SpellRadialWindow
         {
             if (hit == -1)
             {
-                if (UiHost.Clicks >= 2)
-                    StartRename(_charKey, _activePage);
-                else
-                    CyclePage(1);
+                CyclePage(1);
                 return true;
             }
             if (hit is >= 0 and < WedgeCount)

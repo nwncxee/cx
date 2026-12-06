@@ -124,24 +124,19 @@ internal static class SpellbookStore
     // ---- Spellbook Memorization Loadouts ----
 
     internal static List<string> ListMemLoadouts(string charKey, byte classId)
-        => BagSubKeysWithPrefix(SpellbookKnobs.MemLoadouts, $"{SafeKey(charKey)}.c{classId}.");
+        => BagSubKeysWithPrefix(SpellbookKnobs.MemLoadouts, $"{IdentityKey(charKey)}.c{classId}.");
 
-    internal static void SaveMemLoadout(string charKey, byte classId, string name, ReadOnlySpan<CxLoadoutEntry> entries, string? linkedQbName = null)
+    internal static void SaveMemLoadout(string charKey, byte classId, string name, ReadOnlySpan<CxLoadoutEntry> entries)
     {
-        string key = $"{SafeKey(charKey)}.c{classId}.{SafeKey(name)}";
+        string key = $"{IdentityKey(charKey)}.c{classId}.{SafeKey(name)}";
         Span<byte> buf = stackalloc byte[CodecBufSize];
         int n = RustHost.SpellEncodeLoadout(entries, buf);
         BagSet(SpellbookKnobs.MemLoadouts, key, Encoding.ASCII.GetString(buf[..n]));
-        if (!string.IsNullOrWhiteSpace(linkedQbName))
-            BagSet(SpellbookKnobs.LinkedQb, key, SafeKey(linkedQbName));
-        else
-            BagRemove(SpellbookKnobs.LinkedQb, key);
     }
 
-    internal static int LoadMemLoadout(string charKey, byte classId, string name, Span<CxLoadoutEntry> dst, out string? linkedQbName)
+    internal static int LoadMemLoadout(string charKey, byte classId, string name, Span<CxLoadoutEntry> dst)
     {
-        string key = $"{SafeKey(charKey)}.c{classId}.{SafeKey(name)}";
-        linkedQbName = BagGet(SpellbookKnobs.LinkedQb, key);
+        string key = $"{IdentityKey(charKey)}.c{classId}.{SafeKey(name)}";
         string? raw = BagGet(SpellbookKnobs.MemLoadouts, key);
         if (string.IsNullOrEmpty(raw)) return 0;
         byte[] bytes = Encoding.ASCII.GetBytes(raw);
@@ -150,35 +145,9 @@ internal static class SpellbookStore
 
     internal static void DeleteMemLoadout(string charKey, byte classId, string name)
     {
-        string key = $"{SafeKey(charKey)}.c{classId}.{SafeKey(name)}";
+        string key = $"{IdentityKey(charKey)}.c{classId}.{SafeKey(name)}";
         BagRemove(SpellbookKnobs.MemLoadouts, key);
-        BagRemove(SpellbookKnobs.LinkedQb, key);
     }
-
-    // ---- Quickbar Loadouts ----
-
-    internal static List<string> ListQbLoadouts(string charKey)
-        => BagSubKeysWithPrefix(SpellbookKnobs.QbLoadouts, Prefix(charKey));
-
-    internal static void SaveQbLoadout(string charKey, string name, ReadOnlySpan<CxQbSlotEntry> slots)
-    {
-        string key = Prefix(charKey) + SafeKey(name);
-        Span<byte> buf = stackalloc byte[CodecBufSize];
-        int n = RustHost.SpellEncodeQbLoadout(slots, buf);
-        BagSet(SpellbookKnobs.QbLoadouts, key, Encoding.ASCII.GetString(buf[..n]));
-    }
-
-    internal static int LoadQbLoadout(string charKey, string name, Span<CxQbSlotEntry> dst)
-    {
-        string key = Prefix(charKey) + SafeKey(name);
-        string? raw = BagGet(SpellbookKnobs.QbLoadouts, key);
-        if (string.IsNullOrEmpty(raw)) return 0;
-        byte[] bytes = Encoding.ASCII.GetBytes(raw);
-        return RustHost.SpellDecodeQbLoadout(bytes, dst);
-    }
-
-    internal static void DeleteQbLoadout(string charKey, string name)
-        => BagRemove(SpellbookKnobs.QbLoadouts, Prefix(charKey) + SafeKey(name));
 
     // ---- Multi-Page Spell Radial Profiles ----
 

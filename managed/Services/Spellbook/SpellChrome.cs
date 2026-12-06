@@ -53,7 +53,7 @@ internal static class SpellChrome
         if (skin != null)
         {
             int part = active ? (hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn)
-                     : hot ? NativeChrome.ButtonHot : NativeChrome.Tab;
+                     : hot ? NativeChrome.ButtonHot : NativeChrome.Button;
             skin.Draw(part, x0, y0, x1, y1, NativeChrome.White(alpha));
             return;
         }
