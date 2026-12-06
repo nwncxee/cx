@@ -581,7 +581,6 @@ internal sealed class SpellRadialWindow
         if (_renameKind == RenameKind.None) return;
         _renameKind = RenameKind.None;
         _renameInput.Clear();
-        OnSound?.Invoke("gui_close");
     }
 
     public void Close()
@@ -682,7 +681,6 @@ internal sealed class SpellRadialWindow
             if (dx * dx + dy * dy > outerLimit * outerLimit)
             {
                 Close();
-                OnSound?.Invoke("gui_close");
                 return true;
             }
 
@@ -747,7 +745,6 @@ internal sealed class SpellRadialWindow
         if (sdlKey == SdlKEscape)
         {
             Close();
-            OnSound?.Invoke("gui_close");
             return true;
         }
 

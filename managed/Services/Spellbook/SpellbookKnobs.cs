@@ -34,7 +34,7 @@ internal static class SpellbookKnobs
             changed: SpellbookService.Relayout);
         AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp);
         Sounds = G.Toggle("sounds", "UI sound effects", true,
-            help: "Play crisp GUI audio cues on open, hover sweep, page switch, assignment, and cast.");
+            help: "Play crisp GUI audio cues on hover sweep, page switch, assignment, and cast.");
         Anim = G.Toggle("anim", "Smooth animations", true,
             help: "Fast tactile command-center animations for radial bloom, hover spring, and cast pulse.");
 

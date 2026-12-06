@@ -136,7 +136,7 @@ public sealed class SpellbookService : IExtenderService
     {
         _s.Book.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Book.OnSound = SpellbookNative.PlaySound;
-        _s.Book.OnClose = () => { _s.Book.Open = false; SpellbookNative.PlaySound("gui_close"); CloseCtxMenu(); SyncKeyboard(); };
+        _s.Book.OnClose = () => { _s.Book.Open = false; CloseCtxMenu(); SyncKeyboard(); };
         _s.Book.OnMemorize = (mc, sid, slot, dom, meta) => SpellbookNative.SendMemorize(mc, sid, slot, dom, meta);
         _s.Book.OnUnmemorize = (mc, lv, slot) => SpellbookNative.SendUnmemorize(mc, lv, slot);
         _s.Book.OnCast = (sid, ci, dom, meta, sp, forceSelf) =>
@@ -148,7 +148,7 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.OnContextMenu = OpenSpellbookContextMenu;
         _s.Book.OnDropQuickbar = (x, y, packed) =>
         {
-            int slot = QuickbarService.SlotAt((int)x, (int)y);
+            int slot = QuickbarNative.SlotAtScreen((int)x, (int)y);
             if (slot < 0) return false;
             if (QuickbarNative.AssignSpell(slot, packed))
             {
@@ -168,7 +168,7 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.OnMoved = (x, y) => { SpellbookKnobs.X.V = x; SpellbookKnobs.Y.V = y; SpellbookKnobs.Placed.V = true; };
 
         _s.Qc.OnSound = SpellbookNative.PlaySound;
-        _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; SpellbookNative.PlaySound("gui_close"); CloseCtxMenu(); SyncKeyboard(); };
+        _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; CloseCtxMenu(); SyncKeyboard(); };
         _s.Qc.OnCast = (entry, forceSelf) =>
         {
             SpellbookNative.PlaySound("gui_radial_slect");
@@ -762,12 +762,10 @@ public sealed class SpellbookService : IExtenderService
             SpellbookNative.FillSnapshot(_s.Snap);
             EnsureCharLoaded();
             _s.Book.NotifyOpened();
-            SpellbookNative.PlaySound("gui_open");
             if (_s.BookWin != null) UiHost.BringToFront(_s.BookWin);
         }
         else
         {
-            SpellbookNative.PlaySound("gui_close");
             CloseCtxMenu();
         }
         SyncKeyboard();
@@ -784,11 +782,6 @@ public sealed class SpellbookService : IExtenderService
             SpellbookNative.FillSnapshot(_s.Snap);
             EnsureCharLoaded();
             _s.Qc.NotifyOpened();
-            SpellbookNative.PlaySound("gui_open");
-        }
-        else
-        {
-            SpellbookNative.PlaySound("gui_close");
         }
         SyncKeyboard();
     }
@@ -801,7 +794,6 @@ public sealed class SpellbookService : IExtenderService
         {
             _s.Radial.Close();
             _s.RadialTargetOid = TargetSnapshot.Invalid;
-            SpellbookNative.PlaySound("gui_close");
             if (_s.RadialWin != null) _s.RadialWin.SuppressChords = false;
             SyncKeyboard();
             return;
@@ -813,7 +805,6 @@ public sealed class SpellbookService : IExtenderService
         int vw = Math.Max(640, TextRig.ViewportW), vh = Math.Max(480, TextRig.ViewportH);
         int cx = x > 0 ? x : vw / 2, cy = y > 0 ? y : vh / 2;
         _s.Radial.OpenAt(cx, cy, vw, vh, _s.Snap.CharacterKey, openedByButton);
-        SpellbookNative.PlaySound("gui_open");
         if (_s.RadialWin != null)
         {
             _s.RadialWin.SuppressChords = true;

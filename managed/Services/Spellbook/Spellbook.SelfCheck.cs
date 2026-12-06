@@ -336,5 +336,78 @@ internal static class SpellbookSelfCheck
                 UiHost.KeyboardGate = savedGate;
             }
         }
+
+        // 14. SpellbookWindow drag-and-drop: passes motion outside the window (so native quickbar hovers cleanly without flicker),
+        // packs base domain level for metamagic domain spells, and does not unmemorize when OnDropQuickbar accepts the drop
+        {
+            var snap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            var cv = new CasterClassView { MultiClassIdx = 1, ClassId = 2, ClassName = "Cleric", MemorizesSpells = true };
+            cv.ClearLevels();
+            cv.MinAbilityMet[3] = true;
+            // Level 1 domain spell (Cure Light Wounds, spellId 32) prepared with Empower (+2 -> level 3 slot)
+            cv.Memorized[3].Add(new MemSlotItem(SlotIdx: 0, SpellId: 32, Meta: MetaMagicDef.Empower, IsDomain: true, Readied: true));
+            snap.Classes.Add(cv);
+
+            var book = new SpellbookWindow
+            {
+                Open = true,
+                LookupSpell = id => id == 32
+                    ? new SpellInfo { SpellId = 32, Name = "Cure Light Wounds", Icon = "is_curelight", AllowedMeta = MetaMagicDef.Empower, Defined = true }
+                    : null,
+            };
+            book.Layout(1280, 720, 1f);
+            var bg = new VertexBatch(body.SolidU, body.SolidV);
+            var fg = new VertexBatch(small.SolidU, small.SolidV);
+            var icons = new System.Collections.Generic.List<SpellIconQuad>();
+            var excl = new System.Collections.Generic.HashSet<uint>();
+
+            // Draw once at level 0 to populate level pills, then switch to level 3 via level strip click, or directly draw & pick lv 3
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            // Click level 3 pill (4th of 10 pills across W - 16px, located below title(26)+gap(4)+class(24)+gap(4)+search(22)+gap(4) = +84px)
+            float lvPillY = book.Y + 84f + 15f;
+            float lvCellW = (book.W - 16f - 4f * 9f) / 10f;
+            float lv3X = book.X + 8f + 3f * (lvCellW + 4f) + lvCellW * 0.5f;
+            book.MouseButton(true, 1, lv3X, lvPillY);
+            book.MouseButton(false, 1, lv3X, lvPillY);
+            check.Expect(book.SelectedLevel == 3, $"clicked level 3 pill (got level {book.SelectedLevel})");
+
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+
+            // Memorized column is the right half; first row sits below body header (22px) + 2px pad
+            float memRowX = book.X + book.W * 0.75f;
+            float memRowY = book.Y + 26f + 4f + 24f + 4f + 22f + 4f + 30f + 4f + 22f + 6f + 22f + 14f;
+
+            long droppedPacked = 0;
+            float droppedX = -1f, droppedY = -1f;
+            int unmemCount = 0;
+            bool acceptDrop = true;
+            book.OnDropQuickbar = (x, y, packed) => { droppedX = x; droppedY = y; droppedPacked = packed; return acceptDrop; };
+            book.OnUnmemorize = (_, _, _) => unmemCount++;
+
+            // Press memorized slot, drag inside window (consumed), then drag outside over native quickbar (passes through to engine)
+            book.MouseButton(true, 1, memRowX, memRowY);
+            bool insideMove = book.MouseMove(memRowX + 12f, memRowY + 12f);
+            float qbX = 640f, qbY = 700f; // below SpellbookWindow (native quickbar region)
+            bool outsideMove = book.MouseMove(qbX, qbY);
+            bool hasIcon = book.DragIcon(out SpellIconQuad dragQuad);
+            book.MouseButton(false, 1, qbX, qbY);
+
+            RustHost.SpellUnpackId(droppedPacked, out ushort dSid, out byte dCi, out byte dDom, out byte dMeta, out _);
+            check.Expect(insideMove && !outsideMove,
+                $"active spell drag consumes motion inside Spellbook ({insideMove}) and passes through outside ({outsideMove})");
+            check.Expect(hasIcon && dragQuad.ResRef == "is_curelight" && MathF.Abs(dragQuad.X + dragQuad.W * 0.5f - qbX) < 1f,
+                $"dragged spell icon tracks pointer outside Spellbook (has={hasIcon}, icon='{dragQuad.ResRef}')");
+            check.Expect(droppedX == qbX && droppedY == qbY && dSid == 32 && dCi == 1 && dDom == 1 && dMeta == MetaMagicDef.Empower,
+                $"drop onto quickbar packs spellId=32, class=1, base domainLevel=1 (not 3), meta=Empower (got sid={dSid}, ci={dCi}, dom={dDom}, meta={dMeta})");
+            check.Expect(unmemCount == 0, $"accepted quickbar drop does not unmemorize the slot (unmem={unmemCount})");
+
+            // Dropping outside the window onto non-quickbar space still unmemorizes a memorized slot
+            acceptDrop = false;
+            book.MouseButton(true, 1, memRowX, memRowY);
+            book.MouseMove(qbX, qbY);
+            book.MouseButton(false, 1, qbX, qbY);
+            check.Expect(unmemCount == 1, $"non-quickbar drop outside Spellbook still unmemorizes (unmem={unmemCount})");
+        }
     }
 }

@@ -665,7 +665,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.enabled | Enable the Spellbook & casting tools | T | **off** | U | L | — | Replaces the stock spellbook with a sharp, globally searchable spellbook with memorization loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial. |
 | spellbook.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale for the spellbook, quickcast, and spell radial. |
 | spellbook.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
-| spellbook.sounds | UI sound effects | T | on | U | L | — | Play crisp GUI audio cues on open, hover sweep, page switch, assignment, and cast. |
+| spellbook.sounds | UI sound effects | T | on | U | L | — | Play crisp GUI audio cues on hover sweep, page switch, assignment, and cast. |
 | spellbook.anim | Smooth animations | T | on | U | L | — | Fast tactile command-center animations for radial bloom, hover spring, and cast pulse. |
 | spellbook.quickcast | Enable Quickcast widget | T | on | U | L | Quickcast widget | Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses, search, exclusions, and contextual target filtering. |
 | spellbook.qckey | Toggle Quickcast | K | unbound | U | L | Quickcast widget | Hotkey to show or hide the Quickcast widget. |
