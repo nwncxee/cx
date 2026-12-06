@@ -260,20 +260,29 @@ internal sealed class InventoryModel : ItemGrid
     }
 
     /// <summary>Gold, carried weight and the worn ids as last read, odd once read; zero before the first read.</summary>
-    private long _backpackSig;
+    private long _backpackSig, _equipSig;
 
     /// <summary>Whether the server changed the backpack since the last call: gold, weight or a worn item moved. It may have
     /// changed a page it does not stream (a script's stack, a bought item, an item taken off), so the caller stales them.
+    /// <paramref name="equipChanged"/> is true when any worn slot's item id changed (for example, a scripted loadout swap).
     /// The first call only records.</summary>
-    public bool BackpackChanged()
+    public bool BackpackChanged(out bool equipChanged)
     {
-        long sig = Gold * 1_000_003L + WeightTenths;
-        for (int i = 0; i < Equipped.Length; i++) sig = sig * 31 + Equipped[i].Oid;
+        long eq = 1L;
+        for (int i = 0; i < Equipped.Length; i++) eq = eq * 31 + Equipped[i].Oid;
+        eq |= 1L;
+        equipChanged = _equipSig != 0 && eq != _equipSig;
+        _equipSig = eq;
+
+        long sig = (Gold * 1_000_003L + WeightTenths) * 31 + eq;
         sig |= 1L;
         bool changed = _backpackSig != 0 && sig != _backpackSig;
         _backpackSig = sig;
         return changed;
     }
+
+    /// <inheritdoc cref="BackpackChanged(out bool)"/>
+    public bool BackpackChanged() => BackpackChanged(out _);
 
     /// <summary><see cref="ItemGrid.Fits"/> within all six pages.</summary>
     public bool Fits(int x, int y, int w, int h, uint ignore) => Fits(x, y, w, h, ignore, Pages);

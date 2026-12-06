@@ -139,8 +139,52 @@ internal sealed partial class InventoryWindow
         // Explicit-cell Put from page 1 into an open container while page 2 streams touches page 1.
         m.Ask(1, b.Now); m.Arrived(1);
         w.Loot.Reset(LootChest, b.Now);
-        w.Loot.Fresh[0] = true;
+        w.Loot.Pages = 2;
+        w.Loot.Fresh[0] = w.Loot.Fresh[1] = true;
         w.MarkPending(new InvAction(InvActKind.Put, Potion, X: 0, Y: 0, Other: LootChest));
-        check.Expect(m.Focus == 0, $"putting an item from page 1 into a container while page 2 streams touches page 1 (focus {m.Focus})");
+        check.Expect(m.Focus == 0 && !w.Loot.Fresh[1],
+                     $"putting an item onto loot page 1 while bag page 2 streams touches bag page 1 and stales loot page 2 (focus {m.Focus}, loot p2 fresh {w.Loot.Fresh[1]})");
+
+        // Explicit-cell Put onto loot page 2 (while loot page 2 streams) stales loot page 1, and putting onto page 2 while page 1 streams stales page 1 too.
+        w.Loot.Ask(1, b.Now); w.Loot.Arrived(1);
+        w.Loot.Fresh[0] = true;
+        w.MarkPending(new InvAction(InvActKind.Put, Potion, X: 0, Y: LootModel.Rows, Other: LootChest));
+        bool putPage2StalesPage1 = !w.Loot.Fresh[0];
+        w.Loot.Ask(0, b.Now); w.Loot.Arrived(0);
+        w.Loot.Fresh[1] = true;
+        w.MarkPending(new InvAction(InvActKind.Put, Potion, X: 0, Y: LootModel.Rows, Other: LootChest));
+        bool putCrossPageStalesBoth = w.Loot.Focus == 1 && !w.Loot.Fresh[0] && !w.Loot.Fresh[1];
+        check.Expect(putPage2StalesPage1 && putCrossPageStalesBoth,
+                     $"explicit-cell Put into a multi-page shop/container stales the other pages (p2->p1 {putPage2StalesPage1}, cross {putCrossPageStalesBoth})");
+
+        // Both explicit-cell and AutoCell Take stale the other loot pages (e.g. a shop price-check returning the item).
+        w.Loot.Ask(0, b.Now); w.Loot.Arrived(0);
+        w.Loot.Fresh[1] = true;
+        w.MarkPending(new InvAction(InvActKind.Take, Gem, X: 0, Y: 0, Other: LootChest));
+        bool takeExplicitStalesLoot = !w.Loot.Fresh[1];
+        w.Loot.Fresh[1] = true;
+        w.MarkPending(new InvAction(InvActKind.Take, Gem, X: AutoCell, Y: AutoCell, Other: LootChest));
+        bool takeAutoStalesLoot = !w.Loot.Fresh[1];
+        check.Expect(takeExplicitStalesLoot && takeAutoStalesLoot,
+                     $"explicit-cell and AutoCell Take stale other container pages (explicit {takeExplicitStalesLoot}, auto {takeAutoStalesLoot})");
+        w.Loot.Reset(InventoryModel.Invalid, b.Now);
+
+        // Scripted loadout swap while viewing the currently streamed page (page 1): re-asks page 1 once without looping.
+        w.SetPage(0);
+        m.Ask(0, b.Now); m.Arrived(0);
+        server.Settle(b);
+        server.Truth.Add(new InvItem { Oid = WornHelm, X = 7, Y = 4, W = 2, H = 2, SlotMask = 0x1 });   // not-an-offset: slot mask
+        m.Equipped[Slot("head")].Oid = InventoryModel.Invalid;
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        bool streamedLoadout = m.Find(WornHelm) >= 0 && server.Asked.Count == 1 && server.Asked[0] == 0;
+        check.Expect(streamedLoadout,
+                     $"a scripted loadout unequip onto the streamed visible page refreshes it once without looping (found {m.Find(WornHelm) >= 0}, asked [{string.Join(" ", server.Asked)}])");
+
+        // External EquipSeq advance via RefreshBackpackForEquip while page 1 is streamed and visible asks page 1 once.
+        server.Asked.Clear();
+        w.RefreshBackpackForEquip();
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        check.Expect(server.Asked.Count == 1 && server.Asked[0] == 0,
+                     $"RefreshBackpackForEquip re-asks the streamed visible page once (asked [{string.Join(" ", server.Asked)}])");
     }
 }

@@ -345,8 +345,23 @@ internal sealed partial class InventoryWindow
                     w.DrawTip(tip, sa);
                     check.Expect(so.VertexCount == bare && tip.VertexCount > 0,
                         $"a shown item tooltip draws in its own batch, not the window's: over {bare} -> {so.VertexCount}, tip {tip.VertexCount}");
+
+                    // While targeting (use-item / cast-spell cursor), Tick cuts an active tooltip and HoverTip suppresses new ones.
+                    w.Targeting = static () => true;
+                    w.Tick();
+                    tip.Clear();
+                    w.DrawTip(tip, sa);
+                    bool cutOnTarget = !w._tip.Hovering && tip.VertexCount == 0;
+                    w.MouseMove(Cx(2), Cy(0));
+                    t += Stopwatch.Frequency * 5;
+                    tip.Clear();
+                    w.DrawTip(tip, sa);
+                    bool suppressedWhileTargeting = !w._tip.Hovering && tip.VertexCount == 0;
+                    check.Expect(cutOnTarget && suppressedWhileTargeting,
+                        $"targeting cuts an active CX hover tooltip and suppresses new ones (cut {cutOnTarget}, suppressed {suppressedWhileTargeting})");
+                    w.Targeting = static () => false;
                 }
-                finally { Tooltip.Clock = tipClock; w.MouseMove(5000f, 5000f); }
+                finally { Tooltip.Clock = tipClock; w.Targeting = static () => false; w.MouseMove(5000f, 5000f); }
             }
 
             acts.Clear();

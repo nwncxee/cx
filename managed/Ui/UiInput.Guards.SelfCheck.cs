@@ -269,6 +269,84 @@ internal static class UiInputGuardsSelfCheck
                 $"active CX pointer grab keeps motion and release across NUI: press={press} drag={dragOverNui} rel={relOverNui} after={hoverAfter} counts={motion}/{release}");
         });
 
+        // Given an active NUI drag or CX pointer grab when SDL_WINDOWEVENT_FOCUS_LOST (or MINIMIZED / HIDDEN) fires (e.g. Alt-Tab on Windows)
+        // When the window event is delivered
+        // Then both NuiHeldMask and pointer grabs are cleared, while benign window events leave them intact
+        UiHost.Alone(() =>
+        {
+            int motion = 0;
+            _ = new Window(100, 100, 200, 200)
+            {
+                CapturesPointer = true,
+                OnMouseMotion = (_, _) => { motion++; return true; },
+                OnMouseButton = (_, _, _, _) => true,
+            };
+            var bare = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+            var overNui = new UiInputService.PointerUnder(Nui: true, Gui: false, MenuOurs: false);
+
+            // NUI drag cleared by FOCUS_LOST
+            _ = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 150, 150, overNui);
+            UiInputService.OnWindowEvent(3); // SDL_WINDOWEVENT_EXPOSED: must not clear
+            var stillHeld = UiInputService.RouteMotion(150, 150, bare);
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            var afterFocusLost = UiInputService.RouteMotion(150, 150, bare);
+            check.Expect(stillHeld == UiInputService.PointerOutcome.Engine
+                && afterFocusLost == UiInputService.PointerOutcome.Taken
+                && motion == 1,
+                $"SDL_WINDOWEVENT_FOCUS_LOST clears NuiHeldMask: stillHeld={stillHeld} after={afterFocusLost} motion={motion}");
+
+            // CX pointer grab cleared by FOCUS_LOST, MINIMIZED and HIDDEN
+            foreach (byte ev in new[] { UiInputService.SdlWindowFocusLost, UiInputService.SdlWindowMinimized, UiInputService.SdlWindowHidden })
+            {
+                _ = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 150, 150, bare);
+                bool grabbedBefore = UiHost.HasPointerGrab;
+                UiInputService.OnWindowEvent(ev);
+                bool grabbedAfter = UiHost.HasPointerGrab;
+                var overAfter = UiInputService.RouteMotion(150, 150, overNui);
+                check.Expect(grabbedBefore && !grabbedAfter && overAfter == UiInputService.PointerOutcome.Engine,
+                    $"SDL window event {ev} clears pointer grabs: before={grabbedBefore} after={grabbedAfter} overAfter={overAfter}");
+            }
+        });
+
+        // Given a BelowNui CX window holding a pointer grab and an overlapping AboveNui CX window that consumes hover motion and buttons
+        // When the drag passes under the AboveNui window and releases there
+        // Then both motion and release route directly to the grabbing BelowNui window, and hover afterwards returns to AboveNui
+        UiHost.Alone(() =>
+        {
+            int belowMotion = 0, belowRelease = 0, aboveMotion = 0, aboveRelease = 0;
+            _ = new Window(100, 100, 200, 200)
+            {
+                Layer = UiLayer.BelowNui,
+                CapturesPointer = true,
+                OnMouseMotion = (_, _) => { belowMotion++; return true; },
+                OnMouseButton = (down, _, _, _) => { if (!down) belowRelease++; return true; },
+            };
+            _ = new Window(200, 100, 200, 200)
+            {
+                Layer = UiLayer.AboveNui,
+                CapturesPointer = true,
+                OnMouseMotion = (_, _) => { aboveMotion++; return true; },
+                OnMouseButton = (down, _, x, y) =>
+                {
+                    if (x < 200) return false;
+                    if (!down) aboveRelease++;
+                    return true;
+                },
+            };
+            var bare = new UiInputService.PointerUnder(Nui: false, Gui: false, MenuOurs: false);
+            var press = UiInputService.RoutePress(UiInputService.SdlButtonLeft, 120, 150, bare);
+            var dragUnderAbove = UiInputService.RouteMotion(250, 150, bare);
+            var relUnderAbove = UiInputService.RouteRelease(UiInputService.SdlButtonLeft, 250, 150, bare);
+            var hoverAfter = UiInputService.RouteMotion(250, 150, bare);
+            check.Expect(press == UiInputService.PointerOutcome.Taken
+                && dragUnderAbove == UiInputService.PointerOutcome.Taken
+                && relUnderAbove == UiInputService.PointerOutcome.Taken
+                && hoverAfter == UiInputService.PointerOutcome.Taken
+                && belowMotion == 1 && belowRelease == 1
+                && aboveMotion == 1 && aboveRelease == 0,
+                $"grabbing BelowNui window receives motion and release under AboveNui: press={press} drag={dragUnderAbove} rel={relUnderAbove} after={hoverAfter} below={belowMotion}/{belowRelease} above={aboveMotion}/{aboveRelease}");
+        });
+
         if (check.Ok) log.Info("UiInput.Guards.SelfCheck: passed");
     }
 }

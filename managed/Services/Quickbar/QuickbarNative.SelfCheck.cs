@@ -24,6 +24,7 @@ internal static unsafe partial class QuickbarNative
             Counts(check, (IntPtr)mem.Pointer);
             PairedItems(check, (IntPtr)mem.Pointer);
             ItemSpellBackground(check, (IntPtr)mem.Pointer);
+            PressGate(check);
         }
         finally { mem.Free(); _s = keep; }
         log.Info(check.Ok ? "QuickbarNative.SelfCheck: passed" : "QuickbarNative.SelfCheck: FAILED");
@@ -269,6 +270,18 @@ internal static unsafe partial class QuickbarNative
         {
             itemBuf.Free(); propsBuf.Free(); arrBuf.Free(); spellsBuf.Free(); subsBuf.Free(); tableABuf.Free(); tableBBuf.Free();
         }
+    }
+
+    /// <summary>Oracle: <see cref="CanPress"/> matches <c>HandleInputEvent</c>'s quickbar hotkey gate (live button, Options shut,
+    /// commandable or absent player creature; no modal-panel gate).</summary>
+    private static void PressGate(Checker check)
+    {
+        IntPtr live = (IntPtr)1;
+        check.Expect(CanPress(live, optionsOpen: false, hasCreature: true, aiActive: true), "live button with commandable creature and Options shut presses");
+        check.Expect(CanPress(live, optionsOpen: false, hasCreature: false, aiActive: false), "live button with no player creature presses");
+        check.Expect(!CanPress(IntPtr.Zero, optionsOpen: false, hasCreature: true, aiActive: true), "null button does not press");
+        check.Expect(!CanPress(live, optionsOpen: true, hasCreature: true, aiActive: true), "Options open blocks quickbar hotkey press");
+        check.Expect(!CanPress(live, optionsOpen: false, hasCreature: true, aiActive: false), "uncommandable player creature (AiFlags == 0) blocks press");
     }
 
     private static void Put(Span<byte> field, string resref)
