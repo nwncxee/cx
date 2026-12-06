@@ -421,7 +421,8 @@ internal static class RendererContract
                   && AlloyLights.FragmentLib.Contains("const int CX_LIGHT_SET = 512;") && AlloyLights.LightSetStride == 512f
                   && LightmapBake.Channels == 4 && LightmapBake.ChartBufDecl.Contains("struct CxChart { vec4 rec; vec4 pick; };")
                   && LightmapBake.BakeFs.Contains("oC = uBakeChan < 4 ? vec4(equal(ivec4(uBakeChan), ivec4(0, 1, 2, 3)))")
-                  && LightmapBake.EncCs.Contains("c = clamp(sc / max(dot(sa.rgb, CX_LUM), 1e-6), 0.0, 1.0);")
+                  && LightmapBake.EncCs.Contains("float lum = max(dot(sa.rgb, CX_LUM), 1e-6);")
+                  && LightmapBake.EncCs.Contains("c = clamp(sc / lum, 0.0, 1.0);")
                   && LightmapBake.EncCs.Contains("const vec3 CX_LUM = vec3(0.2126, 0.7152, 0.0722);")
                   && LightmapBake.ChartBufDecl.Contains($"layout(binding = {LightmapBake.UnitC}) uniform sampler2DArray uLmC;")
                   && AlloyLights.FragmentLib.Contains("bool inPages = isStatic && baked > 0.5;")
@@ -434,7 +435,7 @@ internal static class RendererContract
                   && AlloyLights.FragmentLib.Contains("CX_LIGHT_STATIC = 256.0;") && AlloyLights.LightStatic == 256f
                   && LightmapBake.BakeFs.Contains("CxPointLight(uBakeLight, uBakeColor, vWorld, N, c, L, att, f2, ndlRaw, ndl)")
                   && LightmapBake.BakeFs.Contains("vec3 unsh = CxPointDiffuse(c, att, ndlRaw, ndl);") && LightmapBake.BakeFs.Contains("vec3 lit = unsh * mix(uLocalFloor, 1.0, sh);")
-                  && OwnedLitFsMain.Contains("bool baked = CxLightmap(chart.rec, vChart, lmIrr, lmDir);")
+                  && OwnedLitFsMain.Contains("bool baked = CxLightmap(chart.rec, vChart, lmIrr, lmDir, lmDirLen);")
                   && OwnedLitFsMain.Contains("lm *= (1.0 - min(lmSub.x / max(dot(lm, vec3(0.2126, 0.7152, 0.0722)), 1e-5) + lmSub.y, 1.0)) * uDayDim;")
                   // the daylight ratio: a loop or baked term that lost it keeps every lamp at night strength at noon
                   && AlloyLights.FragmentLib.Contains("return acc * uDayDim;")

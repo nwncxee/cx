@@ -246,7 +246,6 @@ internal sealed unsafe class BakeCache
 
     private void Work()
     {
-        BuildIndex();
         var batch = new List<Job>();
         while (true)
         {
@@ -263,8 +262,8 @@ internal sealed unsafe class BakeCache
         }
     }
 
-    /// <summary>One drain of the queue: the writes, then the probes grouped by blob -- each blob read and
-    /// inflated once, every rect of it answered off that one union, the union then let go.</summary>
+    /// <summary>One drain of the queue: area prefetches run without waiting for the per-rect index, writes land,
+    /// and probes lazily build the index on first miss and group by blob.</summary>
     private void Serve(List<Job> batch)
     {
         _byFile.Clear();
@@ -272,9 +271,9 @@ internal sealed unsafe class BakeCache
         {
             Job j = batch[k];
             if (j.Retarget) { AnswerGrouped(); _index.Clear(); _files.Clear(); _dir = j.File; _indexed = false; continue; }
-            if (!_indexed) BuildIndex();
             if (j.Area) { if (j.Write) WriteArea(j.Plan!); else ReadArea(j.Key); continue; }
             if (j.Write) { try { WriteBlob(j); } catch (Exception e) { _log?.Info($"LightmapBake: a blob write faulted -- {e.Message}"); } finally { Interlocked.Decrement(ref Outstanding); Interlocked.Decrement(ref Busy[j.Buf]); } continue; }
+            if (!_indexed) BuildIndex();
             if (_index.TryGetValue(j.Key, out var hit) && hit.e.W == j.W && hit.e.H == j.H)
             {
                 // the place is taken NOW: a write later in this batch can re-point the key at another blob
@@ -417,8 +416,8 @@ internal sealed unsafe class BakeCache
         string dir = Dir;
         string file = Path.Combine(dir, j.File!);
         if (!WriteBlobFile(file, j.Page, j.X0, j.Y0, j.Uw, j.Uh, j.Table!, j.Data!)) return;
-        Index(file, j.Table!);
-        if (++_writes % PruneEvery == 0) MeshChart.Prune(dir, (long)Lightmap.Disk.V << 20);
+        if (_indexed) Index(file, j.Table!);
+        if (++_writes % PruneEvery == 0) MeshChart.PruneBakes(dir, (long)Lightmap.Disk.V << 20);
     }
 
     /// <summary>Cache thread: the area plan and every union its page plan names, inflated and held for
@@ -453,24 +452,49 @@ internal sealed unsafe class BakeCache
         lock (_gate) _outArea.Enqueue((key, plan));
     }
 
-    /// <summary>Every union of a plan, read and inflated; null (with <paramref name="why"/> set) the moment one
-    /// blob is gone, refused, or no longer describes the page place the plan recorded.</summary>
+    /// <summary>Every union of a plan, read and inflated in parallel; null (with <paramref name="why"/> set) the
+    /// moment one blob is gone, refused, or no longer describes the page place the plan recorded.</summary>
     private LightmapAreaPlan? Inflate(string dir, LightmapAreaPlan plan, ref string? why)
     {
+        int n = plan.Unions.Length;
         long total = 0;
-        for (int i = 0; i < plan.Unions.Length; i++) total += (long)plan.Unions[i].W * plan.Unions[i].H * LightmapBake.TexelBytes;
+        for (int i = 0; i < n; i++) total += (long)plan.Unions[i].W * plan.Unions[i].H * LightmapBake.TexelBytes;
         if (total > LightmapAreaPlan.MaxUnionBytes) { why = $"{total >> 20} MiB of unions, past the {LightmapAreaPlan.MaxUnionBytes >> 20} MiB the install may hold"; return null; }
-        plan.UnionBytes = new byte[plan.Unions.Length][];
-        plan.UnionTables = new Entry[plan.Unions.Length][];
-        for (int i = 0; i < plan.Unions.Length; i++)
+        plan.UnionBytes = new byte[n][];
+        plan.UnionTables = new Entry[n][];
+        string? fail = null;
+        int next = -1;
+        void LoadOne()
         {
-            ref Union want = ref plan.Unions[i];
-            byte[]? bytes = ReadBlobFile(Path.Combine(dir, want.File), out Union got, out Entry[]? table, _log);
-            if (bytes == null || table == null) { why = $"page blob {want.File} is gone or refused"; return null; }
-            if (got.Page != want.Page || got.X0 != want.X0 || got.Y0 != want.Y0 || got.W != want.W || got.H != want.H)
-            { why = $"page blob {want.File} sits at page {got.Page} ({got.X0},{got.Y0}) {got.W}x{got.H}, the plan says page {want.Page} ({want.X0},{want.Y0}) {want.W}x{want.H}"; return null; }
-            plan.UnionBytes[i] = bytes; plan.UnionTables[i] = table;
+            while (Volatile.Read(ref fail) == null)
+            {
+                int i = Interlocked.Increment(ref next);
+                if (i >= n) return;
+                Union want = plan.Unions[i];
+                byte[]? bytes = ReadBlobFile(Path.Combine(dir, want.File), out Union got, out Entry[]? table, _log);
+                if (bytes == null || table == null) { Interlocked.CompareExchange(ref fail, $"page blob {want.File} is gone or refused", null); return; }
+                if (got.Page != want.Page || got.X0 != want.X0 || got.Y0 != want.Y0 || got.W != want.W || got.H != want.H)
+                {
+                    Interlocked.CompareExchange(ref fail, $"page blob {want.File} sits at page {got.Page} ({got.X0},{got.Y0}) {got.W}x{got.H}, the plan says page {want.Page} ({want.X0},{want.Y0}) {want.W}x{want.H}", null);
+                    return;
+                }
+                plan.UnionBytes[i] = bytes; plan.UnionTables[i] = table;
+            }
         }
+        int helpers = Math.Min(n - 1, Math.Clamp(Environment.ProcessorCount - 2, 0, 3));
+        if (helpers > 0)
+        {
+            var threads = new Thread[helpers];
+            for (int t = 0; t < helpers; t++)
+            {
+                threads[t] = new Thread(LoadOne) { IsBackground = true, Name = $"cx-lminflate-{t}" };
+                threads[t].Start();
+            }
+            LoadOne();
+            for (int t = 0; t < helpers; t++) threads[t].Join();
+        }
+        else LoadOne();
+        if (fail != null) { why = fail; return null; }
         return plan;
     }
 
@@ -492,7 +516,7 @@ internal sealed unsafe class BakeCache
                 string f = Path.Combine(dir, plan.Unions[i].File);
                 try { if (File.Exists(f)) File.SetLastWriteTimeUtc(f, now); } catch (Exception) { }
             }
-            MeshChart.Prune(dir, (long)Lightmap.Disk.V << 20);
+            MeshChart.PruneBakes(dir, (long)Lightmap.Disk.V << 20);
         }
         catch (Exception e) { _log?.Info($"LightmapBake: the area bake cache for {plan.Key:x16} could not be written -- {e.Message}"); }
     }

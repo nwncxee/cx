@@ -36,9 +36,11 @@ internal static partial class MeshChart
             var fresh = Cube(4);
             fresh.Content = ContentKey(fresh);
             check.Expect(Deserialize(Serialize(cube), fresh) == null, "the ledger round trip refused its own bytes");
-            check.Expect(fresh.OutVerts == cube.OutVerts && fresh.Out0N == cube.Out0N && fresh.W == cube.W
-              && fresh.ChartUv.AsSpan(0, fresh.OutVerts * 2).SequenceEqual(cube.ChartUv.AsSpan(0, cube.OutVerts * 2)),
-              "the ledger round trip changed the chart");
+            check.Expect(fresh.OutVerts == cube.OutVerts && fresh.Out0N == cube.Out0N && fresh.Out1N == cube.Out1N && fresh.Out2N == cube.Out2N && fresh.W == cube.W
+              && fresh.ChartUv.AsSpan(0, fresh.OutVerts * 2).SequenceEqual(cube.ChartUv.AsSpan(0, cube.OutVerts * 2))
+              && fresh.Out1.AsSpan(0, fresh.Out1N).SequenceEqual(cube.Out1.AsSpan(0, cube.Out1N))
+              && fresh.Out2.AsSpan(0, fresh.Out2N).SequenceEqual(cube.Out2.AsSpan(0, cube.Out2N)),
+              "the ledger round trip changed the chart or LODs");
             byte[] blob = Serialize(cube);
             byte[] old = (byte[])blob.Clone(); BitConverter.GetBytes(LedgerVersion + 1).CopyTo(old, 4);
             check.Expect(Deserialize(old, fresh) == "version", "an older file is not refused as 'version'");

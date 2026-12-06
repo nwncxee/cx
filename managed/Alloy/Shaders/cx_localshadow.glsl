@@ -106,7 +106,7 @@ float CxCubeDist(float z, float near, float far) { return near / max(1.0 - z * (
 // casters cannot reach this fragment at all. A centre that found nothing keeps the ceiling, which is the
 // only honest bound where no depth is in hand yet.
 float CxPenumbra(samplerCubeArray raw, float layer, vec3 d, vec3 u1, vec3 v1,
-                 float m, float mc, float near, float far, float texel, out bool full)
+                 float m, float mc, float near, float far, float texel, vec3 N, float slope, out bool full)
 {
     full = false;
     float src = uLocalPcss.x;
@@ -121,8 +121,16 @@ float CxPenumbra(samplerCubeArray raw, float layer, vec3 d, vec3 u1, vec3 v1,
     {
         vec2 o = ring * (sqrt(float(k) + 0.5) * dir);
         dir = CxVogelTurn(dir);
-        float mk = CxCubeDist(texture(raw, vec4(d + u1 * o.x + v1 * o.y, layer)).r, near, far);
-        if (mk < m) { sum += mk; n += 1.0; }
+        vec3 dt = d + u1 * o.x + v1 * o.y;
+        float mt = m;
+        if (uLocalSoftWorld > 0.0)
+        {
+            float dn = dot(dt, N);
+            float s = abs(dn) > 1e-4 ? clamp(dot(d, N) / dn, 0.5, 2.0) : 1.0;
+            mt = clamp(max(max(abs(dt.x), abs(dt.y)), abs(dt.z)) * s - CX_LOCAL_BIAS * (1.0 + slope), near, far);
+        }
+        float mk = CxCubeDist(texture(raw, vec4(dt, layer)).r, near, far);
+        if (mk < mt) { sum += mk; n += 1.0; }
     }
     if (n <= 0.0) return 0.0;
     full = n > float(ns);
@@ -199,7 +207,7 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
     // Full occlusion on either map is min()'s answer already: the hardware tap stands. Not in the bake,
     // whose search still reads the receiver's own plane as a blocker next to a floor-level light.
     bool full;
-    float rs = max(CxPenumbra(uLocalShadowRaw, float(slot), d, u1, v1, m, mc, near, far, texel, full),
+    float rs = max(CxPenumbra(uLocalShadowRaw, float(slot), d, u1, v1, m, mc, near, far, texel, N, slope, full),
                    min(uLocalSoftWorld / texel, CX_LOCAL_DISC_WORLD_MAX));
     if (full && uLocalSoftWorld <= 0.0) return mix(1.0, v, uLocalFade[slot]);
     float rd = 0.0, dtex = 0.0;
@@ -207,7 +215,7 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
     {
         dtex = 2.0 * m / float(textureSize(uLocalDynShadow, 0).x);
         float md = uLocalPcss.x > 0.0 ? CxCubeDist(texture(uLocalDynShadowRaw, vec4(d, pg - 1.0)).r, near, far) : m;
-        rd = CxPenumbra(uLocalDynShadowRaw, pg - 1.0, d, u1, v1, m, md, near, far, dtex, full);
+        rd = CxPenumbra(uLocalDynShadowRaw, pg - 1.0, d, u1, v1, m, md, near, far, dtex, N, slope, full);
         if (full && uLocalSoftWorld <= 0.0) return mix(1.0, v, uLocalFade[slot]);
     }
     // #642: a rotated Vogel disc at the estimated radius. The cube fetch is already hardware PCF, so
@@ -390,7 +398,7 @@ float CxLocalShadowFast(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onM
     {
         bool full;
         float mc = CxCubeDist(texture(uLocalShadowRaw, vec4(d, float(slot))).r, near, far);
-        rs = CxPenumbra(uLocalShadowRaw, float(slot), d, u1, v1, m, mc, near, far, texel, full);
+        rs = CxPenumbra(uLocalShadowRaw, float(slot), d, u1, v1, m, mc, near, far, texel, N, slope, full);
         // every search read found a blocker: min()'s answer is the hardware tap's already
         if (full) return mix(1.0, v, uLocalFade[slot]);
     }

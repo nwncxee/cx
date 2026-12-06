@@ -97,8 +97,9 @@ internal static unsafe partial class LightmapBake
     /// leftmost cell on, the static lights reaching any of them, the scratch cleared and their coverage laid down.</summary>
     private static bool BeginPage()
     {
-        // a queued rect is a pending one: with none pending, the scan below is 20-30k rects for nothing, every frame
-        if (_pending == 0 || _frame - _queuedAt < (Hold ? HoldSettleFrames : SettleFrames)) return false;
+        // a queued rect is a pending one: with none pending, the scan below is 20-30k rects for nothing, every frame.
+        // Under the hold, Pack() already settled enrolments, so open the page immediately without a second settle wait.
+        if (_pending == 0 || (!Hold && _frame - _queuedAt < SettleFrames)) return false;
         // the bake renders the STATIC caster set: a caster still waiting out the mover hold (every one on a fresh load)
         // or a freshly admitted caster generation awaiting re-collect is not in the static set yet; cap wait frames so animated props cannot deadlock
         if ((CasterPass.HeldStill > 0 || CasterPass.CollectDue) && _held.Frames < CasterPass.DynHoldFrames + 6)

@@ -247,7 +247,7 @@ internal static unsafe class AlloyLights
         check.Expect(FragmentLib.Contains("if (mirror) { spec += spc; continue; }")
           && FragmentLib.Contains("if (mSlot >= 0 && mSlot != aSlot && mSlot != bSlot)") && FragmentLib.Contains("if (l > mLum) { mLum = l; mSlot = slot; mNdl = ndlRaw; mSpc = spc; }")
           // CX-188 named the term `lmSpec`: the deferred twin carries that same value into lmShare
-          && AlloyRenderer.OwnedLitFsMain.Contains("vec3 lmSpec = lm * (1.0 - CxGlossW(rough)) * (wxFilm")
+          && AlloyRenderer.OwnedLitFsMain.Contains("vec3 lmSpec = lm * lmDirLen * (1.0 - CxGlossW(rough)) * (wxFilm")
           && AlloyRenderer.OwnedLitFsMain.Contains("pointSpec += lmSpec;")
           && AlloyRenderer.OwnedLitFsMain.Contains("float lmLobe = CxSpecLobe(N, V, lmDir, rough, spec);"),
           "a glossy lobe carries its light's shadow whatever the cap says, in the pages' place too");

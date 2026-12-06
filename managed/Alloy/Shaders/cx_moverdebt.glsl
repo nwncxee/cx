@@ -134,7 +134,8 @@ float CxDebtAt(ivec2 p, float z, float viewDepth)
             if (!CxPointLight(uLights[li * 2], cs.rgb, worldPos, g.N, c, L, att, f2, nr, nl) || nl <= 0.0) continue;
             float lum = dot(CxPointDiffuse(c, att, nr, nl), vec3(0.2126, 0.7152, 0.0722));
             int ch = CxPickChan(CxLightSet(int(cs.w)), g.lmPick);
-            CxMoverOwe(slot, ch, lum, nr, ch < 4, worldPos, g.N, dfade, g.lmMover, g.lmTexel, lmSub);
+            if (ch >= 4) continue;
+            CxMoverOwe(slot, ch, lum, nr, true, worldPos, g.N, dfade, g.lmMover, g.lmTexel, lmSub);
         }
     // a baked shadow keeps uLocalFloor of its light (cx_bake_f), so a mover's takes back only the rest; the channel
     // shares in y were baked without the floor already
