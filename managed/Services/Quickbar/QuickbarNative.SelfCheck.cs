@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Quickbar;
 
@@ -25,6 +26,7 @@ internal static unsafe partial class QuickbarNative
             PairedItems(check, (IntPtr)mem.Pointer);
             ItemSpellBackground(check, (IntPtr)mem.Pointer);
             PressGate(check);
+            DropSlotResolution(check, (IntPtr)mem.Pointer, mem.Span);
         }
         finally { mem.Free(); _s = keep; }
         log.Info(check.Ok ? "QuickbarNative.SelfCheck: passed" : "QuickbarNative.SelfCheck: FAILED");
@@ -282,6 +284,42 @@ internal static unsafe partial class QuickbarNative
         check.Expect(!CanPress(IntPtr.Zero, optionsOpen: false, hasCreature: true, aiActive: true), "null button does not press");
         check.Expect(!CanPress(live, optionsOpen: true, hasCreature: true, aiActive: true), "Options open blocks quickbar hotkey press");
         check.Expect(!CanPress(live, optionsOpen: false, hasCreature: true, aiActive: false), "uncommandable player creature (AiFlags == 0) blocks press");
+    }
+
+    /// <summary>Oracle: button pointers at slot 0, 12, 24, 35 map back to those indices while out-of-range/misaligned
+    /// pointers return -1; <see cref="ResolveDropSlot"/> routes native vs CX bar drops and honours modal/window/NUI occlusion.</summary>
+    private static void DropSlotResolution(Checker check, IntPtr panel, Span<byte> panelMem)
+    {
+        foreach (int slot in new[] { 0, 11, 12, 24, 35 })
+            check.Expect(Index(panel, Button(panel, slot)) == slot, $"Index(panel, Button({slot})) == {slot}");
+        check.Expect(Index(panel, IntPtr.Zero) == -1 && Index(IntPtr.Zero, Button(panel, 0)) == -1, "null panel or button maps to -1");
+        check.Expect(Index(panel, panel) == -1, "panel base before buttons maps to -1");
+        fixed (byte* mis = panelMem.Slice(EngineLayout.QuickbarButtons + 1, 1))
+            check.Expect(Index(panel, (IntPtr)mis) == -1, "misaligned pointer inside button maps to -1");
+        var qp = new CPanelQuickBar(panel);
+        check.Expect(Index(panel, qp.Button(-1)) == -1, "pointer before slot 0 maps to -1");
+        check.Expect(Index(panel, qp.Button(Buttons)) == -1, "pointer past slot 35 maps to -1");
+
+        var otherWin = new Window(0, 0, 10, 10) { Focusable = false };
+        try
+        {
+            check.Expect(ResolveDropSlot(false, null, cxShowing: false, cxSlot: -1, nuiCovers: false, nativeSlot: 14) == 14,
+                "native quickbar drop resolves Shift+3 slot when unobstructed");
+            check.Expect(ResolveDropSlot(false, null, cxShowing: false, cxSlot: -1, nuiCovers: true, nativeSlot: 14) == -1,
+                "native quickbar drop is blocked when a NUI window covers the point");
+            check.Expect(ResolveDropSlot(false, otherWin, cxShowing: false, cxSlot: -1, nuiCovers: false, nativeSlot: 14) == -1,
+                "native quickbar drop is blocked when another CX window covers the point");
+            check.Expect(ResolveDropSlot(true, null, cxShowing: false, cxSlot: -1, nuiCovers: false, nativeSlot: 14) == -1,
+                "native quickbar drop is blocked while a modal panel is up");
+            check.Expect(ResolveDropSlot(false, null, cxShowing: true, cxSlot: 7, nuiCovers: false, nativeSlot: 14) == 7,
+                "CX quickbar drop uses cxSlot when the CX bar is showing");
+            check.Expect(ResolveDropSlot(false, otherWin, cxShowing: true, cxSlot: 7, nuiCovers: false, nativeSlot: 14) == -1,
+                "CX quickbar drop is blocked when another CX window covers the point");
+        }
+        finally
+        {
+            UiHost.Unregister(otherWin);
+        }
     }
 
     private static void Put(Span<byte> field, string resref)

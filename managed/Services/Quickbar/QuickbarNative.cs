@@ -181,13 +181,51 @@ internal static unsafe partial class QuickbarNative
     public static IntPtr Button(IntPtr panel, int b)
         => panel == IntPtr.Zero || (uint)b >= Buttons ? IntPtr.Zero : new CPanelQuickBar(panel).Button(b);
 
-    private static int Index(IntPtr button)
+    /// <summary>Slot index (0..35) of <paramref name="button"/> within <paramref name="panel"/>, or -1 when outside it.</summary>
+    internal static int Index(IntPtr panel, IntPtr button)
     {
-        IntPtr panel = Panel();
-        if (panel == IntPtr.Zero) return -1;
+        if (panel == IntPtr.Zero || button == IntPtr.Zero) return -1;
         long off = (long)button - (long)panel - EngineLayout.QuickbarButtons;
         int stride = EngineLayout.QuickbarButtonStride;
         return off < 0 || off % stride != 0 || off / stride >= Buttons ? -1 : (int)(off / stride);
+    }
+
+    private static int Index(IntPtr button) => Index(Panel(), button);
+
+    /// <summary>Pure occlusion and routing decision for dropping onto either the CX quickbar or the native quickbar:
+    /// an engine modal, another CX window covering the point, or (for the native bar) a covering NUI window declines.</summary>
+    internal static int ResolveDropSlot(
+        bool modalUp, Window? over, bool cxShowing, int cxSlot, bool nuiCovers, int nativeSlot)
+    {
+        if (modalUp || (over != null && !QuickbarService.IsBar(over))) return -1;
+        if (cxShowing) return cxSlot;
+        return nuiCovers ? -1 : nativeSlot;
+    }
+
+    /// <summary>Quickbar slot (0..35) under screen point (<paramref name="sx"/>, <paramref name="sy"/>) on either
+    /// the CX quickbar (when shown) or the native quickbar, or -1 when none or occluded by another window/modal.</summary>
+    internal static int SlotAtScreen(int sx, int sy)
+    {
+        bool modalUp = Native.ModalPanelUp();
+        Window? over = UiHost.HitTest(sx, sy);
+        bool cxShowing = QuickbarService.CxShowing;
+        if (modalUp || (over != null && !QuickbarService.IsBar(over))) return -1;
+        int cxSlot = cxShowing ? QuickbarService.SlotAt(sx, sy) : -1;
+        bool nuiCovers = !cxShowing && UiInputService.NuiCovers(sx, sy);
+        int nativeSlot = !cxShowing && !nuiCovers ? NativeSlotAt(sx, sy) : -1;
+        return ResolveDropSlot(modalUp, over, cxShowing, cxSlot, nuiCovers, nativeSlot);
+    }
+
+    private static int NativeSlotAt(int sx, int sy)
+    {
+        if (!EngineLayout.KeyOk || EngineFn.GuiObjectHitCheck == null) return -1;
+        IntPtr gmp = Native.Sym(SymbolMap.GuiMan);
+        IntPtr gm = gmp == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)gmp;
+        IntPtr panel = Panel();
+        if (gm == IntPtr.Zero || panel == IntPtr.Zero) return -1;
+        var man = new CGuiMan(gm);
+        IntPtr obj = man.GuiObjectHitCheck(sx, man.VpHeight - sy, 1, 1);
+        return Index(panel, obj);
     }
 
     internal static bool HasItem(uint oid) => oid != 0 && oid != Inventory.InventoryModel.Invalid;
@@ -505,10 +543,13 @@ internal static unsafe partial class QuickbarNative
         return count;
     }
 
-    /// <summary>Assign a packed spell (or SLA) directly to quickbar <paramref name="slot"/> and sync to the server.</summary>
+    /// <summary>Assign a packed spell (or SLA) directly to quickbar <paramref name="slot"/> and sync to the server.
+    /// Suppresses <c>SendGate</c> around the setter so its internal <c>ClearSlot</c> does not send a separate empty update.</summary>
     internal static bool AssignSpell(int slot, long packedSpellId, bool isSla = false)
     {
-        if (!_s.SwapReady || (uint)slot >= Buttons) return false;
+        if (!EngineLayout.KeyOk || (uint)slot >= Buttons) return false;
+        if (EngineFn.QuickbarSendButton == null) return false;
+        if (isSla ? EngineFn.QuickButtonSetSla == null : EngineFn.QuickButtonSetSpell == null) return false;
         IntPtr panel = Panel();
         IntPtr p = Button(panel, slot);
         if (panel == IntPtr.Zero || p == IntPtr.Zero) return false;
@@ -517,7 +558,6 @@ internal static unsafe partial class QuickbarNative
         qp.SendGate = 0;
         try
         {
-            EngineFn.QuickbarSetEmpty(panel, (byte)slot);
             if (isSla) EngineFn.QuickButtonSetSla(p, packedSpellId);
             else EngineFn.QuickButtonSetSpell(p, packedSpellId);
         }

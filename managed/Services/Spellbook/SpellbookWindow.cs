@@ -407,7 +407,7 @@ internal sealed class SpellbookWindow
                 _tooltip.Cut();
             }
         }
-        if (_dragActive) return true;
+        if (_dragActive) return Contains(x, y);
 
         if (_dragging)
         {
@@ -473,7 +473,6 @@ internal sealed class SpellbookWindow
         if (_loadoutDrop.Open && sdlKey == SdlKEscape)
         {
             _loadoutDrop.Close();
-            OnSound?.Invoke("gui_close");
             return true;
         }
 
@@ -1125,7 +1124,7 @@ internal sealed class SpellbookWindow
                 small: small,
                 icons: icons);
 
-            byte domainLevel = item.IsDomain ? (byte)_selectedLevel : (byte)0;
+            byte domainLevel = item.IsDomain ? item.BaseLevel : (byte)0;
             _hits.Add(new HitRect(
                 HitKind.KnownRow,
                 rx0,
@@ -1280,7 +1279,7 @@ internal sealed class SpellbookWindow
                 MathF.Min(ry1, listY + listH),
                 SpellId: slot.SpellId,
                 Index: slot.SlotIdx,
-                ByteA: slot.IsDomain ? (byte)_selectedLevel : (byte)0,
+                ByteA: slot.IsDomain ? (byte)Math.Max(0, _selectedLevel - snap.MetaCost(slot.Meta)) : (byte)0,
                 ByteB: slot.Meta,
                 Flag: slot.Readied));
 
@@ -1701,7 +1700,6 @@ internal sealed class SpellbookWindow
     {
         _newLoadoutModal = false;
         _newLoadoutInput.Clear();
-        OnSound?.Invoke("gui_close");
     }
 
     private void SyncActiveLoadout(SpellbookSnapshot snap, CasterClassView cv)
