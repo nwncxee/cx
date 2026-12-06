@@ -44,6 +44,54 @@ public static partial class UiHost
     private static readonly List<IChordConsumer> _chords = new();
     private static int _zCounter;
 
+    /// <summary>Per-SDL-button window that consumed a press and owns motion/release until release or focus loss.</summary>
+    private sealed class PointerGrabState
+    {
+        private const int Slots = 8;
+        private readonly Window?[] _byButton = new Window?[Slots];
+
+        public bool Any
+        {
+            get
+            {
+                for (int i = 0; i < Slots; i++) if (_byButton[i] != null) return true;
+                return false;
+            }
+        }
+
+        public void Set(int button, Window w)
+        {
+            if ((uint)button < Slots) _byButton[button] = w;
+        }
+
+        public Window? Take(int button)
+        {
+            if ((uint)button >= Slots) return null;
+            Window? w = _byButton[button];
+            _byButton[button] = null;
+            return w;
+        }
+
+        public void ClearWindow(Window w)
+        {
+            for (int i = 0; i < Slots; i++) if (_byButton[i] == w) _byButton[i] = null;
+        }
+
+        public void Clear() => Array.Clear(_byButton);
+
+        public Window?[] Snapshot() => (Window?[])_byButton.Clone();
+
+        public void Restore(Window?[] saved) => Array.Copy(saved, _byButton, Slots);
+    }
+
+    private static readonly PointerGrabState _grab = new();
+
+    internal static bool HasPointerGrab => _grab.Any;
+
+    internal static Window? TakePointerGrab(int button) => _grab.Take(button);
+
+    internal static void ClearPointerGrabs() => _grab.Clear();
+
     /// <summary>Focus-mode preference: false = click-to-focus (default), true = hover-to-focus. The
     /// <c>ui.hoverfocus</c> knob is the storage; the setter is the SelfCheck's (a plain value write, no set).</summary>
     public static bool HoverToFocus { get => UiKnobs.HoverFocus.V; set => UiKnobs.HoverFocus.V = value; }
@@ -83,6 +131,7 @@ public static partial class UiHost
     public static void Unregister(Window w)
     {
         _windows.Remove(w);
+        _grab.ClearWindow(w);
         if (Focused == w) SetFocused(null);
     }
 
@@ -242,7 +291,10 @@ public static partial class UiHost
     /// <summary>Route a mouse button (press/release) to window content, true at the first window that consumes it.
     /// <paramref name="captureOnly"/> visits only <see cref="Window.CapturesPointer"/> windows: the pump's extra pass BEFORE the engine-GUI yield.</summary>
     public static bool DispatchMouseButton(bool down, int button, int x, int y, bool captureOnly = false)
-        => Route(new ButtonOffer(down, button, x, y), captureOnly, x, y);
+    {
+        if (!down && !captureOnly) _grab.Take(button);
+        return Route(new ButtonOffer(down, button, x, y), captureOnly, x, y);
+    }
 
     /// <summary>What <see cref="Route"/> hands each window it visits. Implemented by readonly structs so the
     /// routing call is constrained to one and a pointer event allocates nothing.</summary>
@@ -250,7 +302,12 @@ public static partial class UiHost
 
     private readonly struct ButtonOffer(bool down, int button, int x, int y) : IOffer
     {
-        public bool Offer(Window w) => w.OnMouseButton != null && w.OnMouseButton(down, button, x, y);
+        public bool Offer(Window w)
+        {
+            if (w.OnMouseButton == null || !w.OnMouseButton(down, button, x, y)) return false;
+            if (down) _grab.Set(button, w);
+            return true;
+        }
     }
 
     private readonly struct WheelOffer(int dy) : IOffer
@@ -285,11 +342,13 @@ public static partial class UiHost
         => RustHost.UiTakesBeforeNui(w.CapturesPointer, w.SuppressChords, (byte)w.Band, w.Hit(x, y));
 
     /// <summary>Route pointer motion to window content, topmost-first; true at the first consumer (a drag owns
-    /// motion until release, so handlers self-gate on their own grab state).</summary>
-    public static bool DispatchMouseMotion(int x, int y)
+    /// motion until release, so handlers self-gate on their own grab state). <paramref name="captureOnly"/> visits
+    /// only windows that take input ahead of NUI (<see cref="TakesBeforeNui"/>).</summary>
+    public static bool DispatchMouseMotion(int x, int y, bool captureOnly = false)
     {
         foreach (Window next in TopmostFirst())
         {
+            if (captureOnly && !TakesBeforeNui(next, x, y)) continue;
             if (next.OnMouseMotion != null && next.OnMouseMotion(x, y)) return true;
         }
         return false;
