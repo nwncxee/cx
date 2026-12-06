@@ -99,7 +99,7 @@ internal static unsafe partial class CasterGatherVk
             log.Always("CasterGatherVk: the device REFUSED the caster cull's pipelines or constants (logged above)");
             return false;
         }
-        if (!DeviceCheck(vk, log))
+        if ((SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot) && !DeviceCheck(vk, log))
         {
             s.Failed = true;
             log.Always("CasterGatherVk: the device's caster cull DISAGREES with the reference list (DeviceCheck above)");

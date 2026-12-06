@@ -413,7 +413,7 @@ internal static unsafe class SsaoPassVk
 
     /// <summary>Downsamples full-resolution prepass depth into the half-resolution depth target so both the SSAO
     /// horizon pass and the blur's <c>textureGather</c> fast path read aligned half-resolution depth.</summary>
-    private static string HalfDepthCs() =>
+    internal static string HalfDepthCs() =>
         VkGlsl.Version
       + "layout(local_size_x = 8, local_size_y = 8) in;\n"
       + "layout(binding = 0) uniform sampler2D uDepth;\n"

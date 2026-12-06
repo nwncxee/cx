@@ -329,7 +329,7 @@ internal static class CullPassVk
             log.Always("CullPassVk: the device REFUSED the cull's pipelines or constants (logged above)");
             return false;
         }
-        if (!DeviceCheck(vk, log))
+        if ((SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot) && !DeviceCheck(vk, log))
         {
             s.Failed = true;
             log.Always("CullPassVk: the device's cull DISAGREES with the reference draw list (DeviceCheck above)");

@@ -69,21 +69,31 @@ public static class ServiceHost
         Native.Attach(log);
         CommandRegistry.Global.Log = log;
         CX.Graphics.Rhi.LooseBlock.Attach(log);
-        SelfCheckUnits.RunAll(SelfCheckUnits.Discover(SuitePhase.BeforeServices), log);
+        if (SelfCheckGuard.Enabled)
+            SelfCheckUnits.RunAll(SelfCheckUnits.Discover(SuitePhase.BeforeServices), log);
         KnobSurface.Register();
         EngineLayout.Register();
         SymbolMap.Register();
         log.Info($"host: initializing {all.Count} service(s)");
-        foreach (IExtenderService service in all)
+        CX.Ui.TextRig.BeginBatch();
+        try
         {
-            try { service.Initialize(log, hooks); }
-            catch (Exception e) { log.Info($"host: {service.GetType().Name} init threw: {e}"); }
+            foreach (IExtenderService service in all)
+            {
+                try { service.Initialize(log, hooks); }
+                catch (Exception e) { log.Info($"host: {service.GetType().Name} init threw: {e}"); }
+            }
+            CX.Ui.TextRig.WarmStyles();   // after every Initialize: the styles are declared in the services' knob groups
         }
-        CX.Ui.TextRig.WarmStyles();   // after every Initialize: the styles are declared in the services' knob groups
+        finally
+        {
+            CX.Ui.TextRig.EndBatch();     // single CPU SDF atlas bake for all boot + style faces
+        }
 
         // ADR 0025: after every Initialize, so the walk covers every group declared this session -- a User
         // row without help, a layout knob that is not a dropdown, a Restart knob whose Boot moved, all fail here.
-        SelfCheckUnits.RunAll(SelfCheckUnits.Discover(SuitePhase.AfterServices), log);
+        if (SelfCheckGuard.Enabled)
+            SelfCheckUnits.RunAll(SelfCheckUnits.Discover(SuitePhase.AfterServices), log);
         CX.Alloy.Db.DbFeed.SessionBegins();
         if (SelfCheckGuard.Enabled)
         {

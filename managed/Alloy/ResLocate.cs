@@ -58,6 +58,7 @@ internal static unsafe class ResLocate
         IntPtr list = EngineFn.ResManGetResOfType(ResMan, resType, 0);
         if (list == IntPtr.Zero) return ids;
         int n = EngineFn.ExoStringListCount(list);
+        var seen = new HashSet<string>(n, StringComparer.Ordinal);
         for (int i = 0; i < n; i++)
         {
             IntPtr str = EngineFn.ExoStringListGet(list, i);
@@ -66,7 +67,7 @@ internal static unsafe class ResLocate
             int len = 0;
             while (len < 16 && text[len] != 0) len++;
             string name = System.Text.Encoding.ASCII.GetString(text, len).ToLowerInvariant();
-            if (!ids.Contains(name)) ids.Add(name);
+            if (seen.Add(name)) ids.Add(name);
         }
         EngineFn.ExoStringListDtor(list);
         EngineFn.OperatorDelete(list);

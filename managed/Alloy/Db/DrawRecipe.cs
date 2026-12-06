@@ -939,7 +939,7 @@ internal static unsafe partial class DrawRecipe
         {
             string name = SlotName(s, mtr, mesh, swapped: mtrOverride);
             _tex[r * TexSlots + s] = name;
-            TexId id = string.IsNullOrEmpty(name) ? default : TexRegistry.Acquire(name, cuts: s == 0 && !additive);
+            TexId id = string.IsNullOrEmpty(name) ? default : TexRegistry.Acquire(name, cuts: s == 0 && !additive, priority: s == 0);
             _texId[r * TexSlots + s] = id.Value;
             bool wait = !id.IsNull && !TexRegistry.Resident(id);
             _texWait[r * TexSlots + s] = wait ? (byte)1 : (byte)0;

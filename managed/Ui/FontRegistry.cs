@@ -65,6 +65,14 @@ public static class FontRegistry
     /// <summary>Every declared name, default first.</summary>
     public static IEnumerable<Entry> All { get { lock (_entries) return _entries.Values.OrderBy(e => e.Name != DefaultName).ThenBy(e => e.Name).ToArray(); } }
 
+    private sealed class ScanState
+    {
+        public Thread? Worker;
+        public bool Started;
+    }
+
+    private static readonly ScanState _scan = new();
+
     /// <summary>The <c>ui.typeface</c> choices: <c>default</c>, then the base game's own families, sorted, then every other
     /// cfg-declared name and family, sorted; a cfg name shadows a family of the same name. Rebuilt whenever the fonts change.</summary>
     public static string[] Names
@@ -79,10 +87,46 @@ public static class FontRegistry
                 if (n.Length > 0 && !n.Equals(DefaultName, StringComparison.OrdinalIgnoreCase) && !n.Equals(EmbeddedName, StringComparison.OrdinalIgnoreCase)
                     && Resolve(path) != null) set.Add(n);   // a declared file that is not there is no choice
             }
-            FontCatalog fonts = Catalog();
+            FontCatalog fonts;
+            if (_catalog == null && !SelfCheckGuard.Enabled)
+            {
+                StartInstalledScan();
+                fonts = _content;
+            }
+            else
+            {
+                fonts = Catalog();
+            }
             foreach (string n in fonts.Families) set.Add(n);
             string[] game = fonts.GameFamilies.Where(set.Remove).ToArray();
             return _names = game.Prepend(DefaultName).Concat(set).ToArray();
+        }
+    }
+
+    private static void StartInstalledScan()
+    {
+        lock (_scan)
+        {
+            if (_scan.Started || _catalog != null) return;
+            _scan.Started = true;
+            var t = new Thread(static () =>
+            {
+                FontCatalog scanned = FontCatalog.Scan(Fontconfig("fc-list", "--format", FcListFormat), FontDirs(), d => _log?.Info($"FontRegistry: {d} not walked"));
+                bool updated = false;
+                lock (_entries)
+                {
+                    if (_catalog == null)
+                    {
+                        _catalog = scanned;
+                        Forget();
+                        updated = true;
+                    }
+                }
+                if (updated) Offer();
+            })
+            { Name = "cx-fonts", IsBackground = true };
+            _scan.Worker = t;
+            t.Start();
         }
     }
 
@@ -107,7 +151,13 @@ public static class FontRegistry
     /// <summary>The installed fonts, read once, cold, on first ask: every font fontconfig lists, or the font folders
     /// walked where there is no fontconfig (Windows, Proton, a bare Linux).</summary>
     private static FontCatalog Installed()
-        => _catalog ??= FontCatalog.Scan(Fontconfig("fc-list", "--format", FcListFormat), FontDirs(), d => _log?.Info($"FontRegistry: {d} not walked"));
+    {
+        if (_catalog != null) return _catalog;
+        Thread? worker;
+        lock (_scan) worker = _scan.Worker;
+        if (worker != null && worker != Thread.CurrentThread) worker.Join();
+        return _catalog ??= FontCatalog.Scan(Fontconfig("fc-list", "--format", FcListFormat), FontDirs(), d => _log?.Info($"FontRegistry: {d} not walked"));
+    }
 
     /// <summary>The fonts a name may draw: the loaded module's content laid over the installed fonts.</summary>
     private static FontCatalog Catalog() => _merged ??= _content.Over(Installed());
@@ -119,6 +169,7 @@ public static class FontRegistry
         lock (_entries)
         {
             if (_entries.TryGetValue(name, out Entry? e) || _faces.TryGetValue(name, out e)) return e;
+            if (name.Equals(MonospaceName, StringComparison.OrdinalIgnoreCase)) return _entries[MonospaceName] = LoadSystemMonospace();
             if (Settings.Raw(Prefix + name) is string declared && name != EmbeddedName) return _entries[name] = Declared(name, declared);
             if (name.StartsWith(DefaultName + KeySep, StringComparison.Ordinal)) return _faces[name] = Shipped(name, name[(DefaultName.Length + 1)..]);
             if (Face(name) is not (FontCatalog.Face face, int weight)) return null;
@@ -168,20 +219,6 @@ public static class FontRegistry
             if (name.Length == 0) continue;
             if (name.Equals(EmbeddedName, StringComparison.OrdinalIgnoreCase)) { log.Info($"FontRegistry: {EmbeddedName} is reserved for the embedded font; {key} ignored"); continue; }
             _entries[name] = Declared(name, path);
-        }
-        if (!_entries.ContainsKey(MonospaceName))
-        {
-            var e = new Entry { Name = MonospaceName, Source = "system monospace" };
-            if (SystemMonospace() is not var (mono, index)) e.Refusal = "none found";
-            else
-            {
-                e.Source = index == 0 ? mono : $"{mono} font {index}";
-                e.Index = index;
-                try { e.Bytes = File.ReadAllBytes(mono); } catch (Exception ex) { e.Refusal = ex.GetType().Name; }
-            }
-            _entries[MonospaceName] = e;
-            log.Info(e.Refusal == null ? $"FontRegistry: {MonospaceName} = {e.Source} ({e.Bytes!.Length} bytes)"
-                                       : $"FontRegistry: {MonospaceName} REFUSED ({e.Refusal}); falls back to {DefaultName}");
         }
         var emb = new Entry { Name = EmbeddedName, Source = "embedded " + EmbeddedResource };
         using (Stream? font = typeof(FontRegistry).Assembly.GetManifestResourceStream(EmbeddedResource))
@@ -255,6 +292,21 @@ public static class FontRegistry
     /// that follows the desktop uses), and on Windows -- which has no such setting -- the console hosts' defaults,
     /// Cascadia Mono then Consolas, then Courier New. Only a single <c>.ttf</c>/<c>.otf</c>: the bake cannot open a
     /// collection. Cold, once, from <see cref="Load"/>.</summary>
+    private static Entry LoadSystemMonospace()
+    {
+        var e = new Entry { Name = MonospaceName, Source = "system monospace" };
+        if (SystemMonospace() is not var (mono, index)) e.Refusal = "none found";
+        else
+        {
+            e.Source = index == 0 ? mono : $"{mono} font {index}";
+            e.Index = index;
+            try { e.Bytes = File.ReadAllBytes(mono); } catch (Exception ex) { e.Refusal = ex.GetType().Name; }
+        }
+        _log?.Info(e.Refusal == null ? $"FontRegistry: {MonospaceName} = {e.Source} ({e.Bytes!.Length} bytes)"
+                                     : $"FontRegistry: {MonospaceName} REFUSED ({e.Refusal}); falls back to {DefaultName}");
+        return e;
+    }
+
     private static (string Path, int Index)? SystemMonospace()
     {
         if (OperatingSystem.IsWindows())

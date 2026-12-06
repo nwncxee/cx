@@ -69,10 +69,19 @@ internal static unsafe partial class TexRegistry
             }
             return null;
         }
-        byte[] px = VkTextures.Pack(j.Data, j.FullW > 0 ? j.FullW : j.W, 0, 0, j.W, j.H, j.Channels, nibbles: false, out Format pf);
         int levels = j.GenMips ? j.Levels : 1;
-        ImageId raw = VkTextures.Create(vk, dst, pf, j.W, j.H, levels, j.Channels == 1, s, label);
-        if (raw.IsNull && !VkTextures.Has(dst)) return Refused(j);
+        if (j.FullW == 0 && j.Channels is 1 or 2 or 4)
+        {
+            Format pf = j.Channels switch { 1 => Format.R8, 2 => Format.Rg8, _ => Format.Rgba8 };
+            ImageId raw = VkTextures.Create(vk, dst, pf, j.W, j.H, levels, j.Channels == 1, s, label);
+            if (raw.IsNull && !VkTextures.Has(dst)) return Refused(j);
+            if (!VkTextures.Upload(vk, dst, 0, Level(j, 0, j.W * j.H * j.Channels))) { VkTextures.Forget(dst); return LevelRefused(j, 0); }
+            if (levels > 1) VkTextures.GenerateMips(vk, dst);
+            return null;
+        }
+        byte[] px = VkTextures.Pack(j.Data, j.FullW > 0 ? j.FullW : j.W, 0, 0, j.W, j.H, j.Channels, nibbles: false, out Format packFmt);
+        ImageId rawPacked = VkTextures.Create(vk, dst, packFmt, j.W, j.H, levels, j.Channels == 1, s, label);
+        if (rawPacked.IsNull && !VkTextures.Has(dst)) return Refused(j);
         if (!VkTextures.Upload(vk, dst, 0, px)) { VkTextures.Forget(dst); return LevelRefused(j, 0); }
         if (levels > 1) VkTextures.GenerateMips(vk, dst);
         return null;

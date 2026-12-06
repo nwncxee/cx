@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Framework;
+using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
 using CX.Ui;
+using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -250,6 +254,19 @@ internal static unsafe partial class GuiPassVk
             ["uTex"] = 0, ["uPal"] = 1, ["uDepth"] = TextureSlots.HiliteDepth,
         };
         string vs = Vk460(TextRig.VertexText);
+        if (!w.Layout.IsNull)
+        {
+            var batch = new List<(string Source, string Name, ShaderKind Kind)>(KindCount * 2);
+            for (int k = 0; k < KindCount; k++)
+            {
+                string label = $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}";
+                VkProgramText t = VkGlsl.Translate(vs, Vk460(TextRig.FragmentText((UiDrawKind)k)), units);
+                if (t.Error != null) continue;
+                batch.Add((VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderKind.VertexShader));
+                batch.Add((VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader));
+            }
+            VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
+        }
         for (int k = 0; k < KindCount && !w.Layout.IsNull; k++)
         {
             var wp = new WinProg();

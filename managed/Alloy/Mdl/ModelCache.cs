@@ -757,11 +757,10 @@ public static unsafe partial class ModelCache
     private static readonly Queue<Job> _queue = new();
     private static readonly Queue<Job> _done = new();
     private static readonly Dictionary<string, Job> _flight = new(StringComparer.Ordinal);
-    /// <summary>One background parse thread for the process's life. Not started and stopped per area: the
-    /// thread is blocked on <see cref="Gate"/> when idle (it costs a stack and nothing else), and a stop/start
-    /// edge per area buys a thread create in exchange for a window where a parse cannot be queued. ponytail: a
-    /// second worker if a profile ever shows the queue is the wait rather than the disk.</summary>
-    private static Thread? _worker;
+    /// <summary>Background parse workers (2..4 threads, scaling with CPU cores) for the process's life. Blocked on
+    /// <see cref="Gate"/> when idle; each worker uses thread-static <see cref="Handles"/>.</summary>
+    private static int WorkerCount => Math.Clamp(Environment.ProcessorCount / 2, 2, 6);
+    private static Thread[]? _workers;
 
     /// <summary>One parse in flight. The token is whatever the source's main-thread half resolved: nothing in
     /// it may point into engine memory, because the worker reads it.</summary>
@@ -806,10 +805,15 @@ public static unsafe partial class ModelCache
         {
             _flight[name] = j;
             _queue.Enqueue(j);
-            if (_worker == null)
+            if (_workers == null)
             {
-                _worker = new Thread(WorkerLoop) { IsBackground = true, Name = "cx-model" };
-                _worker.Start();
+                int n = WorkerCount;
+                _workers = new Thread[n];
+                for (int i = 0; i < n; i++)
+                {
+                    _workers[i] = new Thread(WorkerLoop) { IsBackground = true, Name = $"cx-model-{i}" };
+                    _workers[i].Start();
+                }
             }
             Monitor.PulseAll(Gate);
         }

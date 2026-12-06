@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Threading;
 using CX.Rhi;
 using Vortice.Vulkan;
 using static Vortice.Vulkan.Vulkan;
@@ -85,9 +86,34 @@ internal sealed unsafe partial class VkBackend
         /// backend rings its constants and descriptor sets, so a dispatch rewrites what the one a ring back used.</summary>
         public readonly long[] Ring = new long[cxffx_ring()];
         public long Dispatches;
+        public Thread? WarmThread;
+        public int WarmMaxW, WarmMaxH, WarmDispW, WarmDispH, WarmErr;
+        public nint WarmCtx;
     }
 
     private readonly FsrState _fsr = new();
+
+    /// <summary>Starts <c>cxfsr_create</c> on a background thread once the window's swapchain size is known, so
+    /// AMD FFX's compute pipeline creation overlaps with module loading instead of stalling the first world frame.</summary>
+    internal void PrewarmFsr(int maxW, int maxH, int displayW, int displayH)
+    {
+        if (!OnThread("PrewarmFsr") || maxW <= 0 || maxH <= 0 || displayW <= 0 || displayH <= 0) return;
+        FsrState f = _fsr;
+        if (f.Ctx != 0 || f.Refused != null || f.WarmThread != null) return;
+        FsrDevice dev = FfxDevice();
+        (f.WarmMaxW, f.WarmMaxH, f.WarmDispW, f.WarmDispH) = (maxW, maxH, displayW, displayH);
+        var t = new Thread(() =>
+        {
+            FsrDevice d = dev;
+            nint ctx = 0;
+            int e = cxfsr_create(&d, (uint)maxW, (uint)maxH, (uint)displayW, (uint)displayH, &ctx);
+            f.WarmErr = e;
+            f.WarmCtx = e == 0 ? ctx : 0;
+        })
+        { Name = "cx-fsr", IsBackground = true };
+        f.WarmThread = t;
+        t.Start();
+    }
 
     /// <summary>Is FSR ready on this device for frames up to <paramref name="maxW"/> x <paramref name="maxH"/> upscaled
     /// to <paramref name="displayW"/> x <paramref name="displayH"/>? Null when it is; otherwise why not. A new size
@@ -97,6 +123,23 @@ internal sealed unsafe partial class VkBackend
         FsrState f = _fsr;
         if (f.Refused != null) return f.Refused;
         if (f.Ctx != 0 && f.MaxW == maxW && f.MaxH == maxH && f.DisplayW == displayW && f.DisplayH == displayH) { f.Settle.Clear(); return null; }
+        if (f.WarmThread != null)
+        {
+            f.WarmThread.Join();
+            f.WarmThread = null;
+            nint warm = f.WarmCtx;
+            f.WarmCtx = 0;
+            if (warm != 0)
+            {
+                if (f.Ctx == 0 && f.WarmMaxW == maxW && f.WarmMaxH == maxH && f.WarmDispW == displayW && f.WarmDispH == displayH)
+                {
+                    (f.Ctx, f.MaxW, f.MaxH, f.DisplayW, f.DisplayH) = (warm, maxW, maxH, displayW, displayH);
+                    _log.Always($"VkBackend: FSR 3.1 ready{(Fp16 ? " (FP16)" : "")}, up to {maxW}x{maxH} into {displayW}x{displayH}, {cxfsr_vram(warm) / (1024.0 * 1024.0):F0} MiB of its own");
+                    return null;
+                }
+                cxfsr_destroy(warm);
+            }
+        }
         if (f.Ctx != 0)
         {
             if (!f.Settle.Held((maxW, maxH, displayW, displayH))) return Settling;
@@ -124,6 +167,8 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The device's FSR context goes with it.</summary>
     private void DisposeFsr()
     {
+        if (_fsr.WarmThread != null) { _fsr.WarmThread.Join(); _fsr.WarmThread = null; }
+        if (_fsr.WarmCtx != 0) { cxfsr_destroy(_fsr.WarmCtx); _fsr.WarmCtx = 0; }
         if (_fsr.Ctx != 0) cxfsr_destroy(_fsr.Ctx);
         _fsr.Ctx = 0;
     }

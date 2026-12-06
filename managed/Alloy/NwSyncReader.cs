@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -28,6 +29,7 @@ internal static unsafe class NwSyncReader
     private const string MetaSql =
         "select resref_sha1 from manifest_resrefs where manifest_sha1 = ? and resref = ? and restype = ? limit 1";
     private const string DataSql = "select size, data from resrefs where sha1 = ?";
+    private const string ShardKeysSql = "select sha1 from resrefs";
 
     /// <summary>A SHA-1 as the store spells it: 40 lowercase hex digits.</summary>
     private const int HexLen = 40;
@@ -74,9 +76,15 @@ internal static unsafe class NwSyncReader
     /// <summary>Moves with each new session and each manifest made a search source: a cache of what a resref's file holds starts over then.</summary>
     internal static long ContentEdge => ((long)ServerPolicy.Session << 32) | (uint)_opens;
 
-    /// <summary>One manifest made a search source, as the main thread published it. Immutable, so the worker
-    /// reads the whole thing with one reference load and can tell "still the same store" by identity.</summary>
-    private sealed record Source(string Dir, string Manifest);
+    /// <summary>One manifest made a search source, as the main thread published it. Immutable identity, plus an
+    /// optional background-built <see cref="ShardIndex"/> mapping 64-bit SHA-1 prefix -> shard index for O(1) fetch.</summary>
+    private sealed class Source(string dir, string manifest)
+    {
+        public readonly string Dir = dir;
+        public readonly string Manifest = manifest;
+        public int IndexStarted;
+        public volatile Dictionary<ulong, byte>? ShardIndex;
+    }
 
     /// <summary>The live source, or null when no manifest is a search source. Written by the main thread only.</summary>
     private static volatile Source? _source;
@@ -358,7 +366,60 @@ internal static unsafe class NwSyncReader
         }
         _noteShards = r.Shards;
         _log?.Info($"NwSyncReader: manifest {src.Manifest} open over {r.Shards} shard(s) in {src.Dir} for {Thread.CurrentThread.Name ?? "a reader"}");
+        if (r.Shards > 1 && Interlocked.CompareExchange(ref src.IndexStarted, 1, 0) == 0)
+            StartShardIndex(src, files);
         return true;
+    }
+
+    /// <summary>Scans <c>select sha1 from resrefs</c> across all shards on a background thread once per manifest so
+    /// <see cref="Fetch"/> jumps directly to the owning shard in one SQLite query instead of scanning every shard.</summary>
+    private static void StartShardIndex(Source src, string[] files)
+    {
+        new Thread(() =>
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            var map = new Dictionary<ulong, byte>(32768);
+            for (int i = 0; i < files.Length && ReferenceEquals(_source, src); i++)
+            {
+                if (!OpenDb(files[i], OpenRead, out IntPtr db)) continue;
+                try
+                {
+                    if (!Prepare(db, ShardKeysSql, out IntPtr st)) continue;
+                    try
+                    {
+                        while (EngineFn.Sqlite3Step(st) == SqliteRow)
+                        {
+                            byte* text = EngineFn.Sqlite3ColumnText(st, 0);
+                            int n = EngineFn.Sqlite3ColumnBytes(st, 0);
+                            if (text != null && n >= 16)
+                                map.TryAdd(ShaKey(text), (byte)i);
+                        }
+                    }
+                    finally { EngineFn.Sqlite3Finalize(st); }
+                }
+                finally { EngineFn.Sqlite3CloseV2(db); }
+            }
+            if (ReferenceEquals(_source, src) && map.Count > 0)
+            {
+                src.ShardIndex = map;
+                double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                _log?.Info($"NwSyncReader: indexed {map.Count} SHA-1 keys across {files.Length} shard(s) in {ms:F0} ms");
+            }
+        })
+        { Name = "cx-nwsync-idx", IsBackground = true }.Start();
+    }
+
+    /// <summary>First 16 ASCII hex chars of a 40-char SHA-1 packed into a 64-bit lookup key.</summary>
+    private static ulong ShaKey(byte* sha)
+    {
+        ulong k = 0;
+        for (int i = 0; i < 16; i++)
+        {
+            byte c = sha[i];
+            uint d = (uint)(c <= (byte)'9' ? c - (byte)'0' : (c | 0x20) - (byte)'a' + 10);
+            k = (k << 4) | (d & 0xFu);
+        }
+        return k;
     }
 
     /// <summary>Drop one thread's handles. Safe to call twice, and only ever from the thread that owns them.</summary>
@@ -393,8 +454,28 @@ internal static unsafe class NwSyncReader
         // Never wait: the engine's downloader and housekeeping write these files from its task threads, and a
         // worker blocked on their transaction is worse than a miss.
         EngineFn.Sqlite3BusyTimeout(h, 0);
+        if ((flags & 0x1) != 0)   // SQLITE_OPEN_READONLY: tune page cache & mmap for multi-GB NWSync stores
+        {
+            ExecPragma(h, "PRAGMA query_only = ON");
+            ExecPragma(h, "PRAGMA cache_size = -4096");
+            ExecPragma(h, "PRAGMA mmap_size = 268435456");
+            ExecPragma(h, "PRAGMA temp_store = MEMORY");
+        }
         db = h;
         return true;
+    }
+
+    /// <summary>Best-effort PRAGMA execution using the already-bound prepare/step/finalize symbols.</summary>
+    private static void ExecPragma(IntPtr db, string sql)
+    {
+        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(sql + "\0");
+        IntPtr st;
+        fixed (byte* p = utf8)
+        {
+            if (EngineFn.Sqlite3PrepareV2(db, p, -1, &st, null) != SqliteOk || st == IntPtr.Zero) return;
+        }
+        _ = EngineFn.Sqlite3Step(st);
+        EngineFn.Sqlite3Finalize(st);
     }
 
     private static bool Prepare(IntPtr db, string sql, out IntPtr stmt)
@@ -463,8 +544,13 @@ internal static unsafe class NwSyncReader
         blob = null;
         len = 0;
         bool busy = false;
-        for (int i = 0; i < r.Shards; i++)
+        int start = (uint)r.LastShard < (uint)r.Shards ? r.LastShard : 0;
+        if (r.Bound?.ShardIndex is { } idx && idx.TryGetValue(ShaKey(sha), out byte hinted) && hinted < r.Shards)
+            start = hinted;
+        for (int step = 0; step < r.Shards; step++)
         {
+            int i = start + step;
+            if (i >= r.Shards) i -= r.Shards;
             IntPtr st = r.ShardStmt[i];
             EngineFn.Sqlite3Reset(st);
             EngineFn.Sqlite3BindText(st, 1, sha, HexLen, IntPtr.Zero);

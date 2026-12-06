@@ -40,7 +40,13 @@ internal static class PresentTarget
         s.W = w; s.H = h;
         if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Resize(w, h))
             AlloyGate.Fail($"Vulkan's {w}x{h} screen was refused (logged above)");
-        else if (!s.Announced) { s.Announced = true; _log.Info($"PresentTarget: Vulkan's frame is {w}x{h}, drawn straight into the window's image"); }
+        else if (!s.Announced)
+        {
+            s.Announced = true;
+            _log.Info($"PresentTarget: Vulkan's frame is {w}x{h}, drawn straight into the window's image");
+            if (Fsr.On) vk.PrewarmFsr(PostChain.RenderSize(w), PostChain.RenderSize(h), w, h);
+            AlloyRenderer.PrewarmColdAsync(vk, _log);
+        }
     }
 
     /// <summary>The world frame is about to composite into the image: the GUI flush draws over it as it is.</summary>

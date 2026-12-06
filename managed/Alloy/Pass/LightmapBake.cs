@@ -28,7 +28,7 @@ internal static unsafe partial class LightmapBake
     private const int HoldLightsPerFrame = 32, BackgroundLightsPerFrame = 4;
     /// <summary>Frames the queue must stand still before a page's bake opens: rects enrol as parts do, a
     /// few a frame, and a page finished per trickle is a finish pass and a readback per frame.</summary>
-    private const int SettleFrames = 30, HoldSettleFrames = 4;
+    private const int SettleFrames = 30, HoldSettleFrames = 2;
     internal const uint BindChart = SsboSlots.Chart;
     internal const uint UnitA = 20, UnitB = 21, UnitC = 22;
     /// <summary>Bytes per page texel over the three planes: A (BC6H irradiance) and B (BC7 direction) at one
@@ -480,12 +480,15 @@ internal static unsafe partial class LightmapBake
     /// Hits uploaded per frame, in bytes: 1282 re-keyed rects answered in one frame was a 795 ms frame of
     /// TexSubImage3D (run 21). Under the hold the backdrop hides the hitch, so a page lands in four frames.</summary>
     private const long AdoptBytesPerFrame = 8L << 20, HoldAdoptBytesPerFrame = 32L << 20;
+    private const double AdoptBudgetMs = 2.0;
     private static void Adopt()
     {
         long uploaded = 0, budget = Hold ? HoldAdoptBytesPerFrame : AdoptBytesPerFrame;
         long t0 = Held ? Stopwatch.GetTimestamp() : 0;
+        long deadline = Hold ? long.MaxValue : Stopwatch.GetTimestamp() + (long)(AdoptBudgetMs * Stopwatch.Frequency / 1000.0);
         int adopted = 0;
-        while (uploaded < budget && _cache.TryTake(out int ri, out ulong key, out byte[]? data, out int x, out int y, out int uw, out int uh))
+        while (uploaded < budget && (adopted == 0 || Stopwatch.GetTimestamp() < deadline)
+               && _cache.TryTake(out int ri, out ulong key, out byte[]? data, out int x, out int y, out int uw, out int uh))
         {
             StampProbe();
             // the key guards a stale answer: a Revoke between the probe and the answer re-numbers the rects

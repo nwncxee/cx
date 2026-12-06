@@ -12,7 +12,10 @@ internal sealed unsafe partial class VkBackend
     /// for this driver; and whether a pipeline has been made since the last save.</summary>
     private VkPipelineCache _pipeCache;
     private volatile bool _pipeCacheDirty;
+    private bool _pipeCacheSeeded;
     private string _pipeCachePath = "";
+
+    internal bool PipelineCacheSeeded => _pipeCacheSeeded;
 
     /// <summary>Open the pipeline cache from CX's shader cache folder, under a name carrying the driver's own cache identity
     /// so another GPU or driver never hands this one its data. An unreadable or refused file starts it empty.</summary>
@@ -31,6 +34,7 @@ internal sealed unsafe partial class VkBackend
             if (_vkd.vkCreatePipelineCache(&ci, null, &cache) == VkResult.Success)
             {
                 _pipeCache = cache;
+                _pipeCacheSeeded = seed.Length > 0;
                 _log.Info($"VkBackend: pipeline cache {(seed.Length > 0 ? $"seeded with {seed.Length} bytes from" : "empty, saved to")} {_pipeCachePath}");
                 return;
             }

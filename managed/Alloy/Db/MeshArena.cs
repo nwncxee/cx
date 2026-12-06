@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using CX.Alloy.Mdl;
 using CX.Framework;
 using Vortice.Vulkan;
@@ -380,7 +382,13 @@ public static unsafe partial class MeshArena
             if (r > 0) { Take(r, mesh); return r; }
         }
         ushort[] i0 = Indices16(mesh);
-        CutLods(i0, mesh.Positions, out ushort[]? i1, out int n1, out ushort[]? i2, out int n2);
+        ushort[]? i1 = null, i2 = null;
+        int n1 = 0, n2 = 0;
+        bool asyncLod = !SelfCheckGuard.Enabled && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
+        if (!asyncLod)
+            CutLods(i0, mesh.Positions, out i1, out n1, out i2, out n2);
+        int id;
+        uint gen = 0;
         lock (_gate)
         {
             // a second thread may have filed the same content while this one was simplifying
@@ -390,11 +398,16 @@ public static unsafe partial class MeshArena
                 Take(r, mesh);
                 return r;
             }
-            int id = Build(mesh, skinned ? skin : null, c1, c2, i0, i1, n1, i2, n2);
-            if (id >= 0) _byMesh[mesh] = (id, cxrs_arena_book_gen(_book, id));
+            id = Build(mesh, skinned ? skin : null, c1, c2, i0, i1, n1, i2, n2);
+            if (id >= 0)
+            {
+                gen = cxrs_arena_book_gen(_book, id);
+                _byMesh[mesh] = (id, gen);
+            }
             else mesh.ArenaRefused = _epoch;
-            return id;
         }
+        if (asyncLod && id >= 0) QueueLodCut(id, gen, i0, mesh.Positions);
+        return id;
     }
 
     /// <summary>Does <paramref name="range"/> live in one of the skinned layouts -- the bone slots and weights
@@ -635,6 +648,74 @@ public static unsafe partial class MeshArena
         return MathF.Sqrt(r2);
     }
 
+    private sealed class LodJob(int id, uint gen, ushort[] i0, Vector3[] pos)
+    {
+        public readonly int Id = id;
+        public readonly uint Gen = gen;
+        public readonly ushort[] I0 = i0;
+        public readonly Vector3[] Pos = pos;
+        public ushort[]? I1, I2;
+        public int N1, N2;
+    }
+
+    private sealed class LodState
+    {
+        public readonly object Gate = new();
+        public readonly Queue<LodJob> Pending = new();
+        public readonly ConcurrentQueue<LodJob> Done = new();
+        public bool Started;
+    }
+
+    private static readonly LodState _lod = new();
+
+    private static void QueueLodCut(int id, uint gen, ushort[] i0, Vector3[] pos)
+    {
+        var job = new LodJob(id, gen, i0, pos);
+        lock (_lod.Gate)
+        {
+            if (!_lod.Started)
+            {
+                _lod.Started = true;
+                int workers = Math.Clamp(Environment.ProcessorCount / 4, 2, 4);
+                for (int w = 0; w < workers; w++)
+                {
+                    new Thread(static () =>
+                    {
+                        while (true)
+                        {
+                            LodJob j;
+                            lock (_lod.Gate)
+                            {
+                                while (_lod.Pending.Count == 0) Monitor.Wait(_lod.Gate);
+                                j = _lod.Pending.Dequeue();
+                            }
+                            CutLods(j.I0, j.Pos, out j.I1, out j.N1, out j.I2, out j.N2);
+                            if (j.N1 > 0 || j.N2 > 0) _lod.Done.Enqueue(j);
+                        }
+                    })
+                    { Name = $"cx-lod-{w}", IsBackground = true }.Start();
+                }
+            }
+            _lod.Pending.Enqueue(job);
+            Monitor.Pulse(_lod.Gate);
+        }
+    }
+
+    /// <summary>Installs finished off-thread LOD1/LOD2 index runs under <see cref="_gate"/>.</summary>
+    private static void DrainLodsLocked()
+    {
+        while (_lod.Done.TryDequeue(out LodJob? j))
+        {
+            if (!Alive(j.Id) || cxrs_arena_book_gen(_book, j.Id) != j.Gen) continue;
+            ref Range rr = ref _ranges[j.Id];
+            if (rr.Cnt1 != 0 || rr.Cnt2 != 0) continue;
+            bool any = false;
+            if (j.N1 > 0 && j.I1 != null) any |= PlaceRun(j.I1, j.N1, out rr.Off1, out rr.Cnt1, out rr.IA1);
+            if (j.N2 > 0 && j.I2 != null) any |= PlaceRun(j.I2, j.N2, out rr.Off2, out rr.Cnt2, out rr.IA2);
+            if (any) PublishOne(j.Id);
+        }
+    }
+
     /// <summary><see cref="MeshLod"/>'s two levels, cut ONCE per distinct mesh instead of once per part: the
     /// same targets, the same error budgets, the same "kept only if it saves enough" rule, and the same master
     /// knob (finding 23). Runs OFF <see cref="_gate"/>, on the acquiring thread.</summary>
@@ -814,6 +895,7 @@ public static unsafe partial class MeshArena
         lock (_gate)
         {
             bool changed = false;
+            DrainLodsLocked();
             // CX-120 seam-anim: the dangly and animmesh ranges whose vertices moved on the game thread
             // (MeshArena.Dyn.cs). Inside the same bracket and under the same lock as every other upload.
             PumpVk();
@@ -969,7 +1051,7 @@ public static unsafe partial class MeshArena
     private static void GrowMirror(Section s, int floats, int stride)
     {
         if (s.Mirror.Length >= floats) return;
-        int cap = s.Mirror.Length == 0 ? (1 << 14) * stride : s.Mirror.Length;
+        int cap = s.Mirror.Length == 0 ? (1 << 17) * stride : s.Mirror.Length;
         while (cap < floats) cap *= 2;
         if (cap > MaxVerts * stride) cap = MaxVerts * stride;
         Array.Resize(ref s.Mirror, cap);
@@ -985,7 +1067,7 @@ public static unsafe partial class MeshArena
         if (!Place(_idx, n, out at, out int first)) return false;
         if (_idx.Mirror.Length < first + n)
         {
-            int cap = _idx.Mirror.Length == 0 ? 1 << 16 : _idx.Mirror.Length;
+            int cap = _idx.Mirror.Length == 0 ? 1 << 19 : _idx.Mirror.Length;
             while (cap < first + n) cap *= 2;
             if (cap > MaxIndices) cap = MaxIndices;
             Array.Resize(ref _idx.Mirror, cap);

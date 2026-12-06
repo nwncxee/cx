@@ -97,6 +97,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         public string Device = "";
         /// <summary>The last <see cref="Open"/> enabled VK_EXT_debug_utils on its instance.</summary>
         public bool DebugUtils;
+        public VkPhysicalDevice ExtPhys;
+        public HashSet<string>? ExtSet;
     }
 
     /// <summary>The chosen device's vendor, as GL names it -- what an engine with no GL context is told it runs on.</summary>
@@ -353,14 +355,27 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     private static bool HasExt(VkInstanceApi vki, VkPhysicalDevice d, ReadOnlySpan<byte> name)
     {
-        uint n = 0;
-        vki.vkEnumerateDeviceExtensionProperties(d, null, &n, null);
-        var props = new VkExtensionProperties[n];
-        fixed (VkExtensionProperties* p = props) vki.vkEnumerateDeviceExtensionProperties(d, null, &n, p);
-        for (int i = 0; i < n; i++)
-            fixed (byte* e = props[i].extensionName)
-                if (new ReadOnlySpan<byte>(e, name.Length).SequenceEqual(name)) return true;
-        return false;
+        HashSet<string>? set = _probe.ExtPhys == d ? _probe.ExtSet : null;
+        if (set == null)
+        {
+            uint n = 0;
+            vki.vkEnumerateDeviceExtensionProperties(d, null, &n, null);
+            var props = new VkExtensionProperties[n];
+            fixed (VkExtensionProperties* p = props) vki.vkEnumerateDeviceExtensionProperties(d, null, &n, p);
+            set = new HashSet<string>((int)n, StringComparer.Ordinal);
+            for (int i = 0; i < n; i++)
+                fixed (byte* e = props[i].extensionName)
+                {
+                    int len = 0;
+                    while (len < 256 && e[len] != 0) len++;
+                    set.Add(System.Text.Encoding.ASCII.GetString(e, len));
+                }
+            _probe.ExtPhys = d;
+            _probe.ExtSet = set;
+        }
+        int nlen = name.Length;
+        while (nlen > 0 && name[nlen - 1] == 0) nlen--;
+        return set.Contains(System.Text.Encoding.ASCII.GetString(name[..nlen]));
     }
 
     /// <summary>The driver lists device extension <paramref name="name"/> (NUL-terminated) for this device.</summary>
@@ -900,6 +915,9 @@ internal sealed unsafe partial class VkBackend : IDevice
         var compiled = new HashSet<PipeObj>();
         foreach (VkPipe v in _pipelines.Live())
             if (compiled.Add(v.Obj)) _vkd.vkDestroyPipeline(v.Obj.Handle);
+        foreach (VkPipeline p in _warmCompute.Values) _vkd.vkDestroyPipeline(p);
+        _warmCompute.Clear();
+        MergeWarmComputeCaches();
         foreach (Slot s in _slots)
             if (s.Stage.IsNotNull) Vma.vmaDestroyBuffer(_vma, s.Stage, s.StageAlloc);
         _vkd.vkDestroySemaphore(_timeline);

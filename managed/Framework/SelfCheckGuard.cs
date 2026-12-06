@@ -32,6 +32,10 @@ public static class SelfCheckGuard
         Isolate(name, log, body);
     }
 
+    /// <summary>Runs <paramref name="body"/> only when <see cref="Enabled"/>, returning <c>true</c> when skipped.</summary>
+    public static bool Run(string name, ExtenderLog log, Func<bool> body)
+        => !Enabled || Isolate(name, log, body);
+
     /// <summary>Runs <paramref name="body"/> unconditionally (for boot safety gates), isolated by a config snapshot.</summary>
     public static T Isolate<T>(string name, ExtenderLog log, Func<T> body)
     {
