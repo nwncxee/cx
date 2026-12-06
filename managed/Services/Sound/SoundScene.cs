@@ -53,8 +53,8 @@ internal static unsafe class SoundScene
         string matName = (uint)mat < (uint)MaterialNames.Length ? MaterialNames[mat] : MaterialNames[0];
         _s.Log?.Info($"sound: acoustic scene {(first != 0 ? "sent" : "re-sent")} -- {count} triangles over {MinTriArea} m², "
                   + $"{_s.Verts.Count / 3} vertices from {slots} static slots, {matName}, gathered in {elapsedMs:F1} ms");
-        _s.Verts.Clear(); _s.Verts.TrimExcess();
-        _s.Tris.Clear(); _s.Tris.TrimExcess();
+        _s.Verts.Clear();
+        _s.Tris.Clear();
     }
 
     /// <summary>The area's acoustic material (`Generic=0`, `Masonry=1`, `Cave=2`).</summary>

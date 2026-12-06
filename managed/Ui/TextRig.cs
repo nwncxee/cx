@@ -474,14 +474,19 @@ public static unsafe partial class TextRig
     {
         lock (_bakeLock)
         {
-            if (_sheet == null || _log == null) return;
+            if ((_sheet == null && _batchDepth == 0) || _log == null) return;
             int before = _requests.Count;
             AddEarlyFaces();
+            if (_batchDepth > 0)
+            {
+                if (_requests.Count > before) { _batchDirty = true; _batchFullRebake = true; }
+                return;
+            }
             if (_requests.Count > before) { Rebake(); return; }
             var want = new List<(string Typeface, float Px)>();
             TextStyle.Wanted(want);
             foreach (var (typeface, px) in want)
-                if (!_sheet.TryFace(typeface, px, out _)) { Rebake(); return; }
+                if (!_sheet!.TryFace(typeface, px, out _)) { Rebake(); return; }
         }
     }
 

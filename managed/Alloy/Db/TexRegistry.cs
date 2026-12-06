@@ -221,11 +221,11 @@ internal static unsafe partial class TexRegistry
     /// <summary>The texture named <paramref name="resref"/>, one reference added, loading if it was not
     /// already here. Game thread. Never null-handled quietly: a slot that cannot be allocated logs once and
     /// answers a null <see cref="TexId"/>, which draws the white stand-in and counts on the period line.</summary>
-    internal static TexId Acquire(string resref, TexKind kind = TexKind.Auto, int cell = 0, bool cuts = false)
+    internal static TexId Acquire(string resref, TexKind kind = TexKind.Auto, int cell = 0, bool cuts = false, bool priority = true)
     {
         TexId id = Alloc(resref, kind, cell, out bool offer);
         if (cuts && offer) _cuts[id.Index] = true;
-        if (offer) Enqueue(id.Index);
+        if (offer) Enqueue(id.Index, priority);
         return id;
     }
 

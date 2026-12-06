@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Threading;
 using CX.Engine;
 using CX.Framework;
 
@@ -194,6 +195,7 @@ public sealed unsafe class AtlasSheet
                                      string iconTypeface, ExtenderLog? log, IntPtr[] infos, IntPtr[] fonts,
                                      GlyphAtlas[] faces, List<Box> boxes, List<(int Face, int Cp, int Range, float Advance)> missing)
     {
+        var work = new List<(int Face, int Cp, float Scale, float Advance)>(reqs.Count * 256);
         for (int f = 0; f < reqs.Count; f++)
         {
             FaceRequest r = reqs[f];
@@ -227,14 +229,58 @@ public sealed unsafe class AtlasSheet
                         if (r.IconsOnly) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // no fill source: blank
                         missing.Add((f, cp, ri, advance)); continue;
                     }
-                    int gw = 0, gh = 0, x0 = 0, y0 = 0;
-                    byte* field = EngineFn.StbttGetCodepointSDF(fi, scale, cp, SdfPad, SdfEdge, SdfEdge / (float)SdfPad, &gw, &gh, &x0, &y0);
-                    if (field == null) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // a blank glyph: no box
-                    int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
-                    EngineFn.StbttGetCodepointBitmapBox(fi, cp, scale, scale, &cx0, &cy0, &cx1, &cy1);
-                    boxes.Add(new Box { Face = f, Cp = cp, W = gw, H = gh, X0 = x0, Y0 = y0, Cx0 = cx0, Cy0 = cy0, Cx1 = cx1, Cy1 = cy1,
-                                        Advance = advance, Scale = scale, Field = (IntPtr)field });
+                    work.Add((f, cp, scale, advance));
                 }
+        }
+        int total = work.Count;
+        if (total == 0) return true;
+        var results = new Box[total];
+        int workers = total < 64 ? 1 : Math.Clamp(Environment.ProcessorCount, 1, 8);
+        void RunSlice(int idx)
+        {
+            var item = work[idx];
+            byte* fi = (byte*)infos[item.Face];
+            int gw = 0, gh = 0, x0 = 0, y0 = 0;
+            byte* field = EngineFn.StbttGetCodepointSDF(fi, item.Scale, item.Cp, SdfPad, SdfEdge, SdfEdge / (float)SdfPad, &gw, &gh, &x0, &y0);
+            if (field == null) return;
+            int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
+            EngineFn.StbttGetCodepointBitmapBox(fi, item.Cp, item.Scale, item.Scale, &cx0, &cy0, &cx1, &cy1);
+            results[idx] = new Box
+            {
+                Face = item.Face, Cp = item.Cp, W = gw, H = gh, X0 = x0, Y0 = y0,
+                Cx0 = cx0, Cy0 = cy0, Cx1 = cx1, Cy1 = cy1,
+                Advance = item.Advance, Scale = item.Scale, Field = (IntPtr)field,
+            };
+        }
+        if (workers == 1)
+        {
+            for (int i = 0; i < total; i++) RunSlice(i);
+        }
+        else
+        {
+            int next = -1;
+            var threads = new Thread[workers];
+            for (int w = 0; w < workers; w++)
+            {
+                threads[w] = new Thread(() =>
+                {
+                    while (true)
+                    {
+                        int idx = Interlocked.Increment(ref next);
+                        if (idx >= total) break;
+                        RunSlice(idx);
+                    }
+                })
+                { Name = $"cx-sdf-{w}", IsBackground = true };
+                threads[w].Start();
+            }
+            for (int w = 0; w < workers; w++) threads[w].Join();
+        }
+        for (int i = 0; i < total; i++)
+        {
+            Box b = results[i];
+            if (b.Field == IntPtr.Zero) faces[work[i].Face].Store(work[i].Cp, new Glyph { Advance = work[i].Advance });
+            else boxes.Add(b);
         }
         return true;
     }

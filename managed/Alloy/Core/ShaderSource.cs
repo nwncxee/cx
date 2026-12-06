@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -21,11 +22,24 @@ internal static class ShaderSource
     /// into a log line instead of a hang.</summary>
     private const int MaxDepth = 8;
 
-    /// <summary>One embedded stage or library, its includes spliced. Returns "" (logged) for a name no
-    /// resource answers -- the program built from it then fails to compile, which is the loud failure.
-    /// ponytail: re-reads and re-expands per call, cold by construction; add a cache keyed by name if a
-    /// per-frame caller ever appears.</summary>
-    internal static string Get(string name) => Get(name, 0);
+    private sealed class SourceCache
+    {
+        public readonly ConcurrentDictionary<string, string> Expanded = new(StringComparer.Ordinal);
+    }
+
+    private static readonly SourceCache _cache = new();
+
+    /// <summary>One embedded stage or library, its includes spliced and cached. Returns "" (logged) for a name no
+    /// resource answers -- the program built from it then fails to compile, which is the loud failure.</summary>
+    internal static string Get(string name)
+        => _cache.Expanded.TryGetValue(name, out string? hit) ? hit : GetAndCache(name);
+
+    private static string GetAndCache(string name)
+    {
+        string text = Get(name, 0);
+        if (text.Length > 0) _cache.Expanded.TryAdd(name, text);
+        return text;
+    }
 
     /// <summary>A content override's text with its includes spliced as an embedded stage's are: what
     /// <see cref="ShaderResource.Override"/> hands back, and what a golden standing one in hands over.</summary>

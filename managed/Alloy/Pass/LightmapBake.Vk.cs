@@ -17,9 +17,9 @@ internal static unsafe partial class LightmapBake
     private const int VkCubes = 8;
 
     /// <summary>Everything the Vulkan bake owns on one device, replaced whole with the device.</summary>
-    /// <summary>Frames with no bake or readback before their memory goes back (~0.5 s at 60 fps): long enough to
-    /// cover a frame-to-frame settle without holding hundreds of MiB of scratch after.</summary>
-    private const int ScratchIdleFrames = 30;
+    /// <summary>Frames with no bake or readback before their memory goes back (~5 s at 60 fps): long enough to
+    /// cover walking-around distance refinement without freeing and reallocating hundreds of MiB every few seconds.</summary>
+    private const int ScratchIdleFrames = 300;
 
     /// <summary>Columns the half scratch holds: half the page and the gutters of the largest rect's cell, so every
     /// rect fits one band. Columns, not rows: a device pads an image's height to its tiles, its row pitch far less.</summary>

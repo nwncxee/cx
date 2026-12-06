@@ -23,18 +23,20 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>Loads in flight at once. The queue IS the budget: past it an acquire stays
     /// <see cref="TexState.Loading"/> and is offered on a later <see cref="Drain"/>.</summary>
-    private const int MaxPending = 64;
-    /// <summary>Uploads per bracket. An upload is a driver allocation plus a copy, so a whole area's arrival
-    /// is spread over frames rather than spent in one.</summary>
-    private const int UploadsPerFrame = 8;
+    private const int MaxPending = 128;
+    /// <summary>Uploads per bracket outside the hold, capped by <see cref="UploadBudgetMs"/> so fast DDS transfers
+    /// drain quickly without stalling a frame on slow uncompressed TGAs.</summary>
+    private const int UploadsPerFrame = 32;
+    private const double UploadBudgetMs = 3.0;
     /// <summary>The preview's largest side: the first mip at or under it, and the levels below. A 64 px BC3 level
     /// is 4 KB, so a whole area's previews upload in a few frames.</summary>
     internal const int PreviewSide = 64;
     /// <summary>Fast-queue uploads per bracket, and the bytes they may spend: previews are tiny, but a small texture
-    /// decoded whole on the fast queue (a TGA, a PLT) is not.</summary>
+    /// decoded whole on the fast queue (a TGA, a PLT, or an NWSync DDS) is not.</summary>
     private const int FastUploadsPerFrame = 64;
-    private const long FastBytesPerFrame = 8L << 20;
+    private const long FastBytesPerFrame = 16L << 20;
     private const long OutFastByteCap = 64L << 20;
+    private const long HoldOutFastByteCap = 256L << 20;
 
     private sealed class Job
     {
@@ -45,6 +47,10 @@ internal static unsafe partial class TexRegistry
         public string Resref = "";
         public TexKind Kind;
         public TexLocation Loc;
+        /// <summary>Optional <c>.txi</c> location resolved on the game thread so the worker reads it off the main loop.</summary>
+        public TexLocation TxiLoc;
+        /// <summary>Fallback TGA location when <see cref="TxiLoc"/> turns out to be procedural/grid and prefers TGA over DDS.</summary>
+        public TexLocation RawLoc;
         /// <summary>The decoded bytes, native and owned by the job until the upload or the recycle.</summary>
         public byte* Data;
         /// <summary><see cref="Data"/> is a whole RGBA8 chain from <see cref="MipChain"/>, not one level for the device to mip.</summary>
@@ -148,12 +154,12 @@ internal static unsafe partial class TexRegistry
     [ThreadStatic] private static byte[]? _covScratch;
 
     /// <summary>Offer slot <paramref name="i"/>'s load, or queue it for a later <see cref="Tick"/>. Game thread.</summary>
-    private static void Enqueue(int i)
+    private static void Enqueue(int i, bool priority = true)
     {
         lock (_lock) if (cxrs_tex_get_pend(_tbl, i) != PendNone) return;   // already queued or in flight: one offer per load, ever
         if (!ResLocate.Ready && !ResLocate.Attach(out string? why))
         { Fail(i, $"the resource manager is not attached ({why ?? "no reason given"})"); return; }
-        bool fast = !_preview[i] && Renderer.TexPreview.V;
+        bool fast = priority && !_preview[i] && Renderer.TexPreview.V;
         if (!fast)
         {
             bool room;
@@ -179,22 +185,57 @@ internal static unsafe partial class TexRegistry
         Job j = Rent();
         j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = _kind[i];
         j.Data = null; j.Chained = false; j.Cuts = _cuts[i]; j.Why = null; j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0; j.Fast = fast; j.Tail = false;
-        // The .txi is its own resource, and the only one the engine reads: CAurTextureBasic::Init @0x588940
-        // and Material::Init @0x5c5b90 both take it from AurResGet(name, ".txi"), which reaches the resman's
-        // CResHelper<CResTXI,2022> and nothing else. So it is looked up here, on the thread that may read the
-        // resource tables, and a hak's .txi beats the base game's by the resman's own order.
-        string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
-        TxiSampler(i, txi);
+        j.TxiLoc = default; j.RawLoc = default;
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
-        TxiMaterial(i, txi, j);
-        j.Compressed = false; j.GenMips = false; j.Clamp = _clamp[i]; j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.MeanOk = false;
-        j.Nearest = _nearest[i]; j.Mip = _mipmap[i];
-        j.BumpyShiny = TxiNamesBumpyShiny(txi);
-        j.EnvMap = TxiNamesEnvMap(txi);
-        bool isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
+        j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Arturo = default;
+        j.Compressed = false; j.GenMips = false; j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.MeanOk = false;
+        j.BumpyShiny = false; j.EnvMap = false;
+        bool isRaw = false;
+        // The .txi is its own resource (CResHelper<CResTXI,2022>). Only the in-memory table lookup happens on the
+        // game thread; the file/NWSync read and parse run on cx-tex so streaming textures never stall the main loop.
+        if (_resStandIn.Read != null)
+        {
+            string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
+            TxiSampler(i, txi);
+            TxiMaterial(i, txi, j);
+            j.BumpyShiny = TxiNamesBumpyShiny(txi);
+            j.EnvMap = TxiNamesEnvMap(txi);
+            isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
+        }
+        else if (TryLocateResource(resref, TextFontLoad.ResTxi, out TexLocation txiLoc, out _))
+        {
+            j.TxiLoc = txiLoc;
+        }
+        j.Clamp = _clamp[i]; j.Nearest = _nearest[i]; j.Mip = _mipmap[i];
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
         if (!LocateFor(resref, j.Kind, isRaw, resId, out j.Loc, out TexKind found, out string? why))
         { Recycle(j); lock (_lock) cxrs_tex_set_pend(_tbl, i, PendNone); Fail(i, why ?? "no resource"); return; }
+        if (!j.TxiLoc.IsNull && found != TexKind.Plt && j.Loc.ResType != TgaResType)
+        {
+            if (LocateFor(resref, j.Kind, raw: true, resId, out TexLocation rawLoc, out _, out _) && rawLoc.ResType == TgaResType)
+                j.RawLoc = rawLoc;
+        }
+        // NWSync blobs have no 64 px preview tail (TryTail is skipped to avoid double SQLite+zstd reads), so
+        // putting 1,000+ full-res NWSync textures on _inFast blocks LightmapBake.Hold for 8-15 s after charts
+        // and lightmaps finish. Route them onto the normal streaming queue so cx-tex still loads them during
+        // LoadArea + Hold without stalling the loading screen on distant city textures.
+        if (fast && j.Loc.Kind == KindNwSync)
+        {
+            fast = false;
+            j.Fast = false;
+            bool room;
+            lock (_gate) room = _pending < MaxPending;
+            if (!room)
+            {
+                Recycle(j);
+                lock (_lock)
+                {
+                    cxrs_tex_set_pend(_tbl, i, PendWaiting);
+                    lock (_gate) _waiting.Enqueue(i);
+                }
+                return;
+            }
+        }
         // Auto resolved to whatever the resource tables hold, and that is the slot's kind from here on: a PLT
         // takes the pair decode and the shader resolve, anything else the ordinary one. The slot KEY does not
         // carry the kind, so this cannot split one file across two slots.
@@ -386,9 +427,9 @@ internal static unsafe partial class TexRegistry
         lock (_gate) _pool.Push(j);
     }
 
-    /// <summary>Decode workers: a quarter of the cores, 1..4. Each keeps its own file handles, scratch and NWSync
+    /// <summary>Decode workers: half of the cores, 2..8. Each keeps its own file handles, scratch and NWSync
     /// connection, and nothing else a worker touches is shared.</summary>
-    private static int Workers => Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
+    private static int Workers => Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
 
     private static void StartWorker()
     {
@@ -402,9 +443,10 @@ internal static unsafe partial class TexRegistry
                     Job j;
                     lock (_gate)
                     {
-                        while ((_inFast.Count == 0 || _outFastState.Bytes >= OutFastByteCap) && _in.Count == 0)
+                        long cap = LightmapBake.Hold ? HoldOutFastByteCap : OutFastByteCap;
+                        while ((_inFast.Count == 0 || _outFastState.Bytes >= cap) && _in.Count == 0)
                             Monitor.Wait(_gate);
-                        j = (_inFast.Count > 0 && _outFastState.Bytes < OutFastByteCap) ? _inFast.Dequeue() : _in.Dequeue();
+                        j = (_inFast.Count > 0 && _outFastState.Bytes < cap) ? _inFast.Dequeue() : _in.Dequeue();
                     }
                     try { Work(j); }
                     catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; }
@@ -423,9 +465,55 @@ internal static unsafe partial class TexRegistry
     /// <see cref="NwSyncReader"/> and not through a file handle.</summary>
     private static void Work(Job j)
     {
+        if (!j.TxiLoc.IsNull) ApplyWorkerTxi(j);
         if (j.Loc.Kind == KindNwSync) { NwSyncWork(j); return; }
         if (!(_handles ??= new Handles()).Read(j.Loc, out ReadOnlySpan<byte> raw, out string? why)) { j.Why = why ?? "the read failed"; return; }
         Decode(j, raw);
+    }
+
+    /// <summary>WORKER: read and apply the texture's <c>.txi</c> off the game thread before decoding the pixels.</summary>
+    private static void ApplyWorkerTxi(Job j)
+    {
+        string? txi = null;
+        if (j.TxiLoc.Kind == KindNwSync)
+        {
+            if (NwSyncReader.Armed)
+            {
+                Span<byte> name = stackalloc byte[j.TxiLoc.Path.Length];
+                System.Text.Encoding.ASCII.GetBytes(j.TxiLoc.Path, name);
+                if (NwSyncReader.TryRead(name, j.TxiLoc.ResType, out byte* blob, out int size))
+                {
+                    try { txi = System.Text.Encoding.ASCII.GetString(blob, size); }
+                    finally { NativeMemory.Free(blob); }
+                }
+            }
+        }
+        else if ((_handles ??= new Handles()).Read(j.TxiLoc, out ReadOnlySpan<byte> raw, out _))
+        {
+            txi = System.Text.Encoding.ASCII.GetString(raw);
+        }
+        if (txi == null) return;
+        TxiSampler(j.Slot, txi);
+        TxiMaterial(j.Slot, txi, j);
+        j.BumpyShiny = TxiNamesBumpyShiny(txi);
+        j.EnvMap = TxiNamesEnvMap(txi);
+        bool isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
+        lock (_lock)
+        {
+            if (Valid(j.Id))
+            {
+                j.Clamp = _clamp[j.Slot];
+                j.Nearest = _nearest[j.Slot];
+                j.Mip = _mipmap[j.Slot];
+                if (isRaw && !j.RawLoc.IsNull)
+                {
+                    j.Loc = j.RawLoc;
+                    _src.Loc[j.Slot] = j.Loc;
+                    _src.Raw[j.Slot] = true;
+                    if (j.Loc.Kind == KindLoose) _src.LooseStamp[j.Slot] = LooseStamp(j.Loc.Path);
+                }
+            }
+        }
     }
 
     /// <summary>The NWSync read: <see cref="NwSyncReader"/> hands over a decompressed blob this thread owns,
@@ -444,6 +532,8 @@ internal static unsafe partial class TexRegistry
     /// <summary>Decode the bytes the read produced, whichever container they came from.</summary>
     private static void Decode(Job j, ReadOnlySpan<byte> raw)
     {
+        // Never slice a preview tail for NWSync: SQLite + zstd already read and decompressed the entire file,
+        // so discarding mip 0..N-1 forces a second SQLite fetch + zstd decompress after entering the area.
         if (j.Fast && j.Kind != TexKind.Plt && j.Loc.ResType != TgaResType && j.Loc.Kind != KindNwSync && j.GridX * j.GridY <= 1 && TryTail(j, raw)) return;
         if (j.Kind == TexKind.Plt)
         {
@@ -499,6 +589,28 @@ internal static unsafe partial class TexRegistry
                 j.Data = px = built; j.Chained = true; j.Bytes = chainBytes;
             }
             CutGrid(j);
+            // Widen 3-channel non-grid TGAs to RGBA8 on the worker thread so the main thread uploads directly
+            // without a managed LOH allocation or scalar Pack() loop.
+            if (!j.Chained && j.FullW == 0 && j.Channels == 3)
+            {
+                int pixels = j.W * j.H;
+                int rgbaBytes = pixels * 4;
+                byte* rgba = (byte*)NativeMemory.Alloc((nuint)rgbaBytes);
+                byte* src = j.Data;
+                for (int p = 0; p < pixels; p++)
+                {
+                    int si = p * 3, di = p * 4;
+                    rgba[di] = src[si];
+                    rgba[di + 1] = src[si + 1];
+                    rgba[di + 2] = src[si + 2];
+                    rgba[di + 3] = 255;
+                }
+                NativeMemory.Free(src);
+                j.Data = rgba;
+                j.Channels = 4;
+                j.GlFmt = EngineTokens.RGBA8;
+                j.Bytes = rgbaBytes;
+            }
             HoldRipple(j);
             return;
         }
@@ -590,6 +702,27 @@ internal static unsafe partial class TexRegistry
         set => _resStandIn.Read = value;
     }
 
+    /// <summary>In-memory resource table lookup for a small text resource (<c>.txi</c>), without reading its bytes.</summary>
+    private static bool TryLocateResource(string resref, ushort resType, out TexLocation loc, out string? why)
+    {
+        loc = default;
+        why = null;
+        if (!ResLocate.Ready && !ResLocate.Attach(out why)) return false;
+        Span<byte> name = stackalloc byte[ShaderResource.ResRefBytes + 1];
+        ResRef(resref, name);
+        uint* resId = stackalloc uint[ResLocate.ResIdWords];
+        fixed (byte* p = name)
+        {
+            if (!ResLocate.Find(p, resType, out IntPtr table, out IntPtr entry)) return false;
+            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out _, allowResident: true))
+            {
+                why ??= "cannot locate";
+                return false;
+            }
+            return true;
+        }
+    }
+
     /// <summary>One small text resource (a <c>.txi</c>), read through the same location record and file
     /// handles a texture is. Game thread -- it reads the engine's resource tables -- and cold: the caller
     /// caches by name. Null when there is no such resource, which the caller reports.</summary>
@@ -603,20 +736,7 @@ internal static unsafe partial class TexRegistry
     {
         why = null;
         if (_resStandIn.Read is { } stand) return stand(resref, resType, out why);
-        if (!ResLocate.Ready && !ResLocate.Attach(out why)) return null;
-        Span<byte> name = stackalloc byte[ShaderResource.ResRefBytes + 1];
-        ResRef(resref, name);
-        uint* resId = stackalloc uint[ResLocate.ResIdWords];
-        TexLocation loc;
-        fixed (byte* p = name)
-        {
-            if (!ResLocate.Find(p, resType, out IntPtr table, out IntPtr entry)) return null;
-            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out _, allowResident: true))
-            {
-                why ??= "cannot locate";
-                return null;
-            }
-        }
+        if (!TryLocateResource(resref, resType, out TexLocation loc, out why)) return null;
         if (loc.Kind == KindNwSync)
         {
             if (!NwSyncReader.Armed) { why = "the NWSync reader is not armed"; return null; }
@@ -626,9 +746,9 @@ internal static unsafe partial class TexRegistry
             try { return new ReadOnlySpan<byte>(blob, size).ToArray(); }
             finally { NativeMemory.Free(blob); }
         }
-        // The worker's handles belong to the worker; a game-thread read takes its own, which is what the
-        // engine's own CExoFile-per-resource did.
-        using var h = new Handles(register: false);
+        // Reuse a per-thread Handles set (registered so it closes on module edge) rather than opening/closing
+        // a fresh OS file handle on every .txi/.lod/.mtr/.shd lookup during LoadArea.
+        Handles h = _handles ??= new Handles();
         if (!h.Read(loc, out ReadOnlySpan<byte> raw, out why)) return null;
         return raw.ToArray();
     }
@@ -665,12 +785,15 @@ internal static unsafe partial class TexRegistry
         }
         bool hold = LightmapBake.Hold;
         int fastCap = hold ? 256 : FastUploadsPerFrame;
-        long fastByteCap = hold ? 64L << 20 : FastBytesPerFrame;
+        long fastByteCap = hold ? 128L << 20 : FastBytesPerFrame;
         int fullCap = hold ? 64 : UploadsPerFrame;
         long fastBytes = 0;
         bool wokeFast = false;
+        long drainStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        long drainBudget = hold ? long.MaxValue : (long)(UploadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
         for (int n = 0; n < fastCap && fastBytes < fastByteCap; n++)
         {
+            if (n > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - drainStart >= drainBudget) break;
             Job j;
             lock (_gate)
             {
@@ -686,6 +809,7 @@ internal static unsafe partial class TexRegistry
         if (wokeFast) lock (_gate) Monitor.PulseAll(_gate);
         for (int n = 0; n < fullCap; n++)
         {
+            if (n > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - drainStart >= drainBudget) break;
             Job j;
             lock (_gate) { if (_out.Count == 0) break; j = _out.Dequeue(); _pending--; }
             try { Finish(j); } finally { Recycle(j); }

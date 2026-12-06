@@ -29,9 +29,12 @@ internal static class AlloyDevice
             UserFolders.Settle(log);   // before the pipeline cache opens: it lives in the game's CACHE folder
             s.VkRefused = (s.Vk = VkBackend.TryCreate(log, oneQueue: Renderer.OneQueue.Boot, capMib: Renderer.VramCap.Boot)) == null;
             if (s.Vk != null && !SsboSlots.CheckDevice(s.Vk.Caps, log)) { s.Vk.Dispose(); s.Vk = null; s.VkRefused = true; }
-            // the seam's image copies and the translation counters against fixtures, before the first pass records one
-            s.Vk?.CopyDeviceCheck(log);
-            s.Vk?.TallyDeviceCheck(log);
+            // the seam's image copies and the translation counters against fixtures, when self-checks or GPU debug are on
+            if (SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot)
+            {
+                s.Vk?.CopyDeviceCheck(log);
+                s.Vk?.TallyDeviceCheck(log);
+            }
             if (s.Vk != null) VramLadder.Reset(log, Shadows.CubeSize.Boot, Shadows.DynSize.Boot);
         }
         return s.Vk;
@@ -40,6 +43,7 @@ internal static class AlloyDevice
     /// <summary>Device loss: the backend and the screen's images go with it.</summary>
     internal static void Forget()
     {
+        if (_s.Vk != null) AlloyRenderer.JoinPrewarmCold(_s.Vk);
         _s.Vk?.Dispose();
         _s = new();
     }

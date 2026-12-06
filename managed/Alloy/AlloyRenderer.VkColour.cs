@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using CX.Alloy.Db;
 using CX.Framework;
 using CX.Graphics;
@@ -440,6 +441,7 @@ public sealed unsafe partial class AlloyRenderer
             s.Layouts[f] = vk.CreateVertexLayout(MeshArena.VkLayout((MeshArena.Fmt)f));
             if (s.Layouts[f].IsNull) { log.Always($"AlloyRenderer: the Vulkan device REFUSED arena layout {(MeshArena.Fmt)f}"); return false; }
         }
+        VkWarmupCold(vk, log);
         foreach (VkPrograms.Id id in VkPrograms.All)
         {
             VkProg? p = VkBuild(vk, id, log);
@@ -480,6 +482,133 @@ public sealed unsafe partial class AlloyRenderer
         }
         log.Info($"AlloyRenderer: the Vulkan colour programs are built -- {VkPrograms.All.Length} programs, {MeshArena.Formats} arena layouts");
         return true;
+    }
+
+    private sealed class VkWarmState
+    {
+        public Thread? Worker;
+        public VkBackend? Dev;
+    }
+
+    private static readonly VkWarmState _vkWarm = new();
+
+    /// <summary>Starts cold SPIR-V and compute-pipeline compilation on a background thread when the Vulkan window
+    /// opens (main menu), overlapping cold compilation with module loading and character select. No-op when the
+    /// on-disk pipeline cache is already seeded.</summary>
+    internal static void PrewarmColdAsync(VkBackend vk, ExtenderLog log)
+    {
+        if (vk.PipelineCacheSeeded) return;
+        lock (_vkWarm)
+        {
+            if (_vkWarm.Dev == vk && _vkWarm.Worker != null) return;
+            _vkWarm.Dev = vk;
+            var t = new Thread(() => VkWarmupColdInner(vk, log, embeddedOnly: true, mergeNow: false))
+            { Name = "cx-shaderwarm", IsBackground = true };
+            _vkWarm.Worker = t;
+            t.Start();
+        }
+    }
+
+    /// <summary>Waits for any background cold-shader warmup on <paramref name="vk"/> and merges its compute pipeline
+    /// caches into <see cref="VkBackend"/> on the frame thread.</summary>
+    internal static void JoinPrewarmCold(VkBackend vk)
+    {
+        Thread? worker;
+        lock (_vkWarm)
+        {
+            worker = _vkWarm.Dev == vk ? _vkWarm.Worker : null;
+            if (worker != null) _vkWarm.Worker = null;
+        }
+        worker?.Join();
+        vk.MergeWarmComputeCaches();
+    }
+
+    /// <summary>Translates and parallel-compiles every uncached core colour, optional world, and deferred/compute
+    /// stage in one multi-threaded shaderc batch. No-op when the on-disk SPIR-V cache is warm.</summary>
+    private static void VkWarmupCold(VkBackend vk, ExtenderLog log)
+    {
+        JoinPrewarmCold(vk);
+        VkWarmupColdInner(vk, log, embeddedOnly: false, mergeNow: true);
+    }
+
+    private static void VkWarmupColdInner(VkBackend vk, ExtenderLog log, bool embeddedOnly, bool mergeNow)
+    {
+        var batch = new List<(string Source, string Name, ShaderKind Kind)>(80);
+        ReadOnlySpan<VkPrograms.Id> ids =
+        [
+            VkPrograms.Id.Fullbright, VkPrograms.Id.Lit, VkPrograms.Id.LitDeferred, VkPrograms.Id.LitBlended,
+            VkPrograms.Id.Depth, VkPrograms.Id.DepthKey, VkPrograms.Id.DepthFeat,
+            VkPrograms.Id.FullbrightGlow, VkPrograms.Id.LitGlow, VkPrograms.Id.SkyDome,
+            VkPrograms.Id.Decal, VkPrograms.Id.Water, VkPrograms.Id.HighlightMask, VkPrograms.Id.Motion,
+            VkPrograms.Id.Grass, VkPrograms.Id.GrassBlade, VkPrograms.Id.GrassDepth, VkPrograms.Id.GrassBladeDepth,
+            VkPrograms.Id.GrassMotion, VkPrograms.Id.GrassBladeMotion,
+        ];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            VkProgramText t = VkPrograms.Text(ids[i], log, embeddedOnly);
+            if (t.Error != null) continue;
+            if (!string.IsNullOrEmpty(t.Vs)) batch.Add((VkBackend.Translate(t.Vs), $"vk {ids[i]} vs", ShaderKind.VertexShader));
+            if (!string.IsNullOrEmpty(t.Fs)) batch.Add((VkBackend.Translate(t.Fs), $"vk {ids[i]} fs", ShaderKind.FragmentShader));
+        }
+        void AddDef(string resref, string? define, string label, VkPushTail pushTail = default)
+        {
+            string? over = embeddedOnly ? null : ShaderResource.Override(resref, log);
+            if (VkDefText(resref, define, label, log, over, out _, pushTail) is ({ } t, _) && t.Error == null)
+                batch.Add((VkBackend.Translate(t.Cs), label, ShaderKind.ComputeShader));
+        }
+        AddDef(DeferredShadows.ShdCs, VkDefWaveOr(vk, null), "vk deferred shadow record");
+        AddDef(DeferredLights.ShdCs, null, "vk deferred walk");
+        AddDef(DeferredLights.ShdCs, "CX_FILM_PASS 1", "vk deferred film");
+        if (vk.WaveOps)
+        {
+            AddDef(DeferredLights.ShdCs, VkDefWave, "vk deferred walk with wave lockstep");
+            AddDef(DeferredLights.ShdCs, "CX_FILM_PASS 1\n" + VkDefWave, "vk deferred film with wave lockstep");
+        }
+        AddDef(MoverDebt.ShdCs, VkDefWaveOr(vk, null), "vk mover debt");
+        AddDef(AlloyLights.ShdClusterCs, null, "vk froxel build");
+        AddDef("cx_bakeenc_c", "CX_BAKEENC_LAYER 1", "vk lightmap encoder");
+        AddDef("cx_probe_box_c", null, PipeFeatures.Probe + "box chain");
+        AddDef("cx_probe_ggx", null, PipeFeatures.Probe + "GGX prefilter", VkProbeGgxTail());
+        AddDef("cx_probe_sh", null, PipeFeatures.Probe + "SH9 projection");
+        AddDef(SkyView.Shd, null, "vk sky bake");
+        AddDef(AirScene.ShdCs, VkAirDiv, "vk air dust");
+        AddDef(FogVolume.ShdLightCs, null, "vk vfog light");
+        AddDef(FogVolume.ShdSumCs, null, "vk vfog integrate");
+        AddDef(Weather.ShdWeatherCull, VkDefWaveOr(vk, null), "vk weather cull");
+        AddDef("cx_wx_scat_c", null, "vk weather map scatter");
+        AddDef("cx_wx_int_c", null, "vk weather map integrate");
+        AddDef("cx_wx_shel_c", null, "vk weather shelter cache");
+        AddDef("cx_wx_noise_c", null, "vk weather noise tile");
+        AddDef("cx_wx_ripl_c", null, "vk weather ripple tile");
+        AddDef("cx_wx_snowdn_c", null, "vk weather snow downsample");
+        AddDef("cx_wx_snowblur_c", null, "vk weather snow blur");
+        // Pure embedded compute stages for cull, caster gather and hi-Z.
+        batch.Add((VkBackend.Translate(CullPass.CullCs), "CullPassVk frustum cull", ShaderKind.ComputeShader));
+        batch.Add((VkBackend.Translate(CullPass.SortCs), "CullPassVk back-to-front rank sort", ShaderKind.ComputeShader));
+        string hiz = ShaderSource.Get("cx_hiz_c.glsl");
+        batch.Add((VkBackend.Translate(hiz.Replace(VkGlsl.Version, VkGlsl.Version + "#define CX_HIZ_FIRST\n")), "CullPassVk hi-Z first level", ShaderKind.ComputeShader));
+        batch.Add((VkBackend.Translate(hiz), "CullPassVk hi-Z level", ShaderKind.ComputeShader));
+        batch.Add((VkBackend.Translate(CasterGather.GatherCs), "CasterGatherVk caster cull", ShaderKind.ComputeShader));
+        batch.Add((VkBackend.Translate(CasterGather.LayerCs), "CasterGatherVk layered caster cull", ShaderKind.ComputeShader));
+        batch.Add((VkBackend.Translate(SsaoPassVk.HalfDepthCs()), "vk ssao half depth", ShaderKind.ComputeShader));
+        // SSAO fullscreen stages (embedded).
+        void AddPair(string vsGlsl, string fsGlsl, IReadOnlyDictionary<string, uint> units, string label)
+        {
+            VkProgramText t = VkGlsl.Translate(vsGlsl, fsGlsl, units);
+            if (t.Error != null) return;
+            batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderKind.VertexShader));
+            batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderKind.FragmentShader));
+        }
+        string postVs = ShaderStages.Source(PostChain.ShdPostVs);
+        AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
+        AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units, "vk SSAO blur");
+        AddPair(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units, "vk SSAO accumulate");
+        VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
+        var compSpirvs = new List<byte[]>(32);
+        for (int i = 0; i < batch.Count; i++)
+            if (batch[i].Kind == ShaderKind.ComputeShader && VulkanToolchain.TryGetCached(batch[i].Source, ShaderKind.ComputeShader) is { } spv)
+                compSpirvs.Add(spv);
+        vk.WarmComputePipelines(compSpirvs, mergeNow);
     }
 
     /// <summary>The stand-ins handed over for sampling in the submit the async list waits on: either queue binds them, so

@@ -22,7 +22,7 @@ public static partial class DbFeed
     /// <summary>Chart offers one frame's fold may make: each takes the arena lock and allocates a job's
     /// arrays, and an area's whole tile set would otherwise go in one fold. Under the loading screen nothing
     /// is drawn for the copies to hitch, and at 8 a frame the drip WAS the warm load (2.2 s for 2,143 cache hits).</summary>
-    private static int DbChartOffersPerFrame => LightmapBake.Hold ? 128 : 8;
+    private static int DbChartOffersPerFrame => LightmapBake.Hold ? 512 : 8;
     private static ExtenderLog? _log;
     private static bool _saidNoDraw;
     /// <summary>Inside the off-device self-check: its refusals are being PROVED, not reported.</summary>

@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
+using System.Threading;
 using CX.Rhi;
+using Vortice.ShaderCompiler;
 using Vortice.Vulkan;
 
 namespace CX.Graphics.Rhi;
@@ -28,6 +31,8 @@ internal sealed unsafe partial class VkBackend
     /// The key holds stage handles, whose generation changes when a slot is reused, so a stage made after another was
     /// destroyed never meets its pipelines; an entry goes with the last id naming it.</summary>
     private readonly Dictionary<string, PipeObj> _shared = new();
+    private readonly ConcurrentDictionary<ulong, VkPipeline> _warmCompute = new();
+    private readonly ConcurrentBag<VkPipelineCache> _warmCaches = new();
 
     /// <summary>The device makes blend enable, equation and write mask dynamic; and whether the backend uses it.</summary>
     private readonly bool _canDynBlend;
@@ -128,22 +133,112 @@ internal sealed unsafe partial class VkBackend
     /// override itself, where the defines that reach the text are applied.</summary>
     internal PipelineId CreateCompute(string src, string label)
     {
-        ShaderId cs = CreateShader(new ShaderDesc(ShaderStage.Compute, src, label));
-        if (cs.IsNull) return default;
-        PipelineId pipe = CreatePipeline(new PipelineDesc { Cs = cs, Label = label });
-        Destroy(cs);
-        return pipe;
+        if (!OnThread("CreateCompute")) return default;
+        string text = Translate(src);
+        byte[]? spirv = VulkanToolchain.Compile(text, label, ShaderKind.ComputeShader, out string error);
+        if (spirv == null) return Refused<PipelineId>($"shader {label}: shaderc refused it -- {error}");
+        return CreateCompute(spirv, label);
     }
 
     /// <summary>A compute pipeline over SPIR-V already compiled or loaded; null (logged) when the pipeline is refused.
     /// The module goes once the pipeline holds it, so a caller keeps the pipeline and no shader handle.</summary>
     internal PipelineId CreateCompute(byte[] spirv, string label)
     {
+        if (OnThread("CreateCompute") && _warmCompute.TryRemove(ComputeWarmKey(spirv), out VkPipeline pre))
+        {
+            Name(VkObjectType.Pipeline, pre.Handle, label);
+            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pre, null), true, default, default)));
+        }
         ShaderId cs = CreateShader(ShaderStage.Compute, spirv, label);
         if (cs.IsNull) return default;
         PipelineId pipe = CreatePipeline(new PipelineDesc { Cs = cs, Label = label });
         Destroy(cs);
         return pipe;
+    }
+
+    private ulong ComputeWarmKey(byte[] spirv)
+        => CX.Alloy.Mdl.MdlParser.ContentHash(spirv) ^ ((ulong)_bindlessCap << 32) ^ _specViz;
+
+    /// <summary>Compiles a batch of compute SPIR-V blobs into <see cref="VkPipeline"/> objects in parallel across CPU
+    /// cores using per-worker pipeline caches. Safe to call from a background thread; call
+    /// <see cref="MergeWarmComputeCaches"/> on the frame thread to merge the caches into <see cref="_pipeCache"/>.</summary>
+    internal void WarmComputePipelines(IReadOnlyList<byte[]> spirvs, bool mergeNow = true)
+    {
+        if (_pipeCacheSeeded || spirvs.Count == 0) return;
+        if (mergeNow && !OnThread("WarmComputePipelines")) return;
+        var todo = new List<(ulong Key, byte[] Spirv)>(spirvs.Count);
+        var seen = new HashSet<ulong>();
+        for (int i = 0; i < spirvs.Count; i++)
+        {
+            byte[] b = spirvs[i];
+            if (b.Length == 0) continue;
+            ulong k = ComputeWarmKey(b);
+            if (_warmCompute.ContainsKey(k) || !seen.Add(k)) continue;
+            todo.Add((k, b));
+        }
+        if (todo.Count == 0) return;
+        int workers = Math.Clamp(Math.Min(todo.Count, Environment.ProcessorCount), 1, 8);
+        var caches = new VkPipelineCache[workers];
+        var threads = new Thread[workers];
+        int next = -1;
+        for (int w = 0; w < workers; w++)
+        {
+            int wi = w;
+            threads[w] = new Thread(() =>
+            {
+                VkPipelineCache localCache = VkPipelineCache.Null;
+                var pci = new VkPipelineCacheCreateInfo();
+                _vkd.vkCreatePipelineCache(&pci, &localCache);
+                caches[wi] = localCache;
+                SpecBlock spec;
+                Specialize(&spec);
+                while (true)
+                {
+                    int idx = Interlocked.Increment(ref next);
+                    if (idx >= todo.Count) break;
+                    (ulong key, byte[] bytes) = todo[idx];
+                    VkShaderModule mod;
+                    fixed (byte* p = bytes)
+                    {
+                        var sci = new VkShaderModuleCreateInfo { codeSize = (nuint)bytes.Length, pCode = (uint*)p };
+                        if (_vkd.vkCreateShaderModule(&sci, &mod) != VkResult.Success) continue;
+                    }
+                    VkPipeline pipe;
+                    var ci = new VkComputePipelineCreateInfo
+                    {
+                        stage = Stage(new VkShader(mod, ShaderStage.Compute), &spec.Info),
+                        layout = _pipeLayout,
+                    };
+                    VkResult r = _vkd.vkCreateComputePipelines(localCache, 1, &ci, &pipe);
+                    _vkd.vkDestroyShaderModule(mod);
+                    if (r == VkResult.Success && !_warmCompute.TryAdd(key, pipe))
+                        _vkd.vkDestroyPipeline(pipe);
+                }
+            })
+            { Name = $"cx-vkcomp-{w}", IsBackground = true };
+            threads[w].Start();
+        }
+        for (int w = 0; w < workers; w++) threads[w].Join();
+        for (int w = 0; w < workers; w++)
+            if (caches[w].IsNotNull) _warmCaches.Add(caches[w]);
+        if (mergeNow) MergeWarmComputeCaches();
+    }
+
+    /// <summary>Merges any pending per-worker pipeline caches from <see cref="WarmComputePipelines"/> into
+    /// <see cref="_pipeCache"/> on the frame thread and destroys the temporary caches.</summary>
+    internal void MergeWarmComputeCaches()
+    {
+        var list = new List<VkPipelineCache>();
+        while (_warmCaches.TryTake(out VkPipelineCache c)) list.Add(c);
+        if (list.Count == 0) return;
+        if (_pipeCache.IsNotNull)
+        {
+            VkPipelineCache[] arr = list.ToArray();
+            fixed (VkPipelineCache* p = arr)
+                _vkd.vkMergePipelineCaches(_pipeCache, (uint)arr.Length, p);
+            _pipeCacheDirty = true;
+        }
+        for (int i = 0; i < list.Count; i++) _vkd.vkDestroyPipelineCache(list[i]);
     }
 
     /// <summary>A pipeline on the one shared layout. Graphics pipelines bake the target formats for dynamic rendering

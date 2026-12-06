@@ -303,7 +303,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         };
         // #117: ahead of every stand-down -- a broken pass order is a misrender in BOTH bracket sites, so the
         // one service that happens to host the check must not be able to opt the check out.
-        if (!SelfCheckGuard.Isolate("FrameGraph.SelfCheck", log, () => FrameGraph.SelfCheck(log))) return;
+        if (!SelfCheckGuard.Run("FrameGraph.SelfCheck", log, () => FrameGraph.SelfCheck(log))) return;
         SelfCheckGuard.Run("AlloyRenderer.Advisory", log, () =>
         {
             AlloyClasses.SelfCheck(log);
@@ -335,7 +335,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // #571: the stock-settings reader forges a std::string for the engine; a header packed wrong is a
         // crash on the first world frame, not a misrender, so it joins the gating chain.
         StockConfig.Attach(log);
-        if (!SelfCheckGuard.Isolate("AlloyRenderer.ContractGates", log, () =>
+        if (!SelfCheckGuard.Run("AlloyRenderer.ContractGates", log, () =>
             CutCensusSelfCheck(log) && CasterBoundSelfCheck(log) && RecipeBoneSwapSelfCheck(log) && DbStageCastAdmissionSelfCheck(log) && SortSelfCheck(log) && OitOrderSelfCheck(log) && BatchMergeSelfCheck(log) && CullSortSelfCheck(log) && SplitSelfCheck(log) && GradedPltSelfCheck(log) && MotionSelfCheck(log) && Highlight.SelfCheck(log) && MtrParams.SelfCheck(log) && Db.MapGateApprovedExamples.SelfCheck(log) && PeriodLineSelfCheck(log) && PassBlockSelfCheck(log) && PassBlockEdgesSelfCheck(log) && LooseStagingSelfCheck(log) && ChaseSelfCheck(log) && KeyholeBoxSelfCheck(log) && SphereRectSelfCheck(log)
             && AreaGrid.SelfCheck(log)
             && DbSelfChecks(log)
@@ -349,12 +349,12 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         });
         // #128: same rule. A wrong gob offset draws a creature at the wrong alpha and a leaky refused-gob set
         // half-owns one -- both misrenders, neither of which errors.
-        if (!SelfCheckGuard.Isolate("AlloyCensus.SelfCheck", log, () => AlloyCensus.SelfCheck(log))) return;
+        if (!SelfCheckGuard.Run("AlloyCensus.SelfCheck", log, () => AlloyCensus.SelfCheck(log))) return;
         // CX-89: same rule, and the failure is worse than a misrender -- a wrong door fade freezes Gob+0x10c and
         // Gob::HitCheck then refuses the click. A failed check keeps the engine's own FadeDoors by keeping the
         // whole Alloy path down.
-        if (!SelfCheckGuard.Isolate("DoorFade.SelfCheck", log, () => DoorFade.SelfCheck(log))) return;
-        if (SelfCheckGuard.Isolate("PlaceableHold.SelfCheck", log, () => PlaceableHold.SelfCheck(log))) PlaceableHold.Install(log, hooks);   // failed: placeables fade as vanilla
+        if (!SelfCheckGuard.Run("DoorFade.SelfCheck", log, () => DoorFade.SelfCheck(log))) return;
+        if (SelfCheckGuard.Run("PlaceableHold.SelfCheck", log, () => PlaceableHold.SelfCheck(log))) PlaceableHold.Install(log, hooks);   // failed: placeables fade as vanilla
         log.Info(Db.DrawRecipe.FaultKeysLine);
         _primTable = (uint*)Native.Sym(SymbolMap.PrimTypeTranslationTable);
         _mtxStacks = (byte*)Native.Sym(SymbolMap.MAurMtxStack);

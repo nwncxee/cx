@@ -69,7 +69,7 @@ internal static unsafe partial class MeshChart
     /// <summary>Alloy attribute location of the chart UV stream (0/1/2 pos/uv/nrm, 4/5 tangent/paint, 8/9 bones).</summary>
     internal const uint LocChartUv = 3;
 
-    private const int MaxPending = 256;
+    private const int MaxPending = 512;
     /// <summary>xatlas threads: a job is one mesh on its own atlas, so the meshes of an area chart in parallel.
     /// Two cores stay with the game and render threads.</summary>
     private static int Workers => Math.Clamp(Environment.ProcessorCount - 2, 1, 8);

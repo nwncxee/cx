@@ -172,6 +172,8 @@ internal static unsafe partial class ModelLoad
         // CX-113: the same list is CX's own read-ahead, so a later ModelCache.Acquire is a hit. Behind its own
         // knob because nothing draws from CX's models until CX-120 installs the Aurora seam.
         if (CX.Alloy.Mdl.ModelKnobs.Prefetch.V) CX.Alloy.Mdl.ModelCache.Prefetch(Marshal.PtrToStringAnsi((IntPtr)name) ?? "");
+        // When the Aurora seam owns world models, the engine never calls GetResource for them; skip the duplicate cx-mdl read.
+        if (Renderer.On) return;
         long key = (long)ResLocate.Key(name);
         if (_jobs.Entries.ContainsKey(key)) return;
         _offered++;

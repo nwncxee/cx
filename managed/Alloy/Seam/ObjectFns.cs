@@ -77,6 +77,9 @@ public sealed unsafe class ObjectFns : ISeamProvider
         ParseLod(lodText, out string lod0, out float lodNear, out string lod1, out float lodFar, out string lod2);
         // ponytail: a .lod with no level-0 name keeps the resref (the engine would return NULL)
         if (lod0.Length > 0) resref = lod0;
+        // Prefetch LOD1/LOD2 before acquiring LOD0 so all levels parse concurrently on cx-model workers.
+        if (lod1.Length > 0) ModelCache.Prefetch(lod1);
+        if (lod2.Length > 0) ModelCache.Prefetch(lod2);
         ModelDef? model = ModelCache.Acquire(resref, out string? why);
         if (model == null && ResourcePresent(resref))
         {
