@@ -46,6 +46,9 @@ internal class ItemGrid
     public int Epoch;
     /// <summary>Pages the server has sent since the grid opened.</summary>
     public readonly bool[] Fresh;
+    /// <summary>Pages that have arrived at least once since <see cref="Restart"/>: returning to an already-seen empty page
+    /// re-asks the server without flashing a loader or refusing drops.</summary>
+    private readonly bool[] _seen;
     /// <summary>The page the server streams (the one asked for last), the page asked for and not yet arrived (-1 when
     /// none), and when it was asked (Stopwatch ticks).</summary>
     public int Selected, Awaiting = -1;
@@ -61,13 +64,14 @@ internal class ItemGrid
 
     protected ItemGrid(int cols, int rows, int max, int pages)
     {
-        GridCols = cols; GridRows = rows; Items = new InvItem[max]; Fresh = new bool[pages];
+        GridCols = cols; GridRows = rows; Items = new InvItem[max]; Fresh = new bool[pages]; _seen = new bool[pages];
     }
 
     /// <summary>The grid (re)opened with the server on page <paramref name="selected"/>: nothing is fresh, nothing asked.</summary>
     public void Restart(int selected)
     {
         Array.Clear(Fresh);
+        Array.Clear(_seen);
         Selected = selected; Awaiting = Focus = _again = _viewFirst = _viewLast = -1;
     }
 
@@ -89,25 +93,35 @@ internal class ItemGrid
         _again = Selected;
     }
 
-    /// <summary>Page <paramref name="page"/> was asked for at <paramref name="now"/>; the server streams it from here on.</summary>
+    /// <summary>Reset page <paramref name="page"/> as never sent (tests only).</summary>
+    internal void Unsee(int page)
+    {
+        if ((uint)page < (uint)Fresh.Length) Fresh[page] = _seen[page] = false;
+    }
+
+    /// <summary>Page <paramref name="page"/> was asked for at <paramref name="now"/>; the server streams it from here on.
+    /// A previously streamed page outside the current view stops being fresh.</summary>
     public void Ask(int page, long now)
     {
+        int prev = Selected;
         Selected = Awaiting = page; AskedAt = now;
         if (Focus == page) Focus = -1;
+        if (prev >= 0 && prev != page && _viewFirst >= 0 && (prev < _viewFirst || prev > _viewLast)) Fresh[prev] = false;
     }
 
     /// <summary>Page <paramref name="page"/> arrived whole.</summary>
     public void Arrived(int page)
     {
-        if ((uint)page < (uint)Fresh.Length) Fresh[page] = true;
+        if ((uint)page < (uint)Fresh.Length) Fresh[page] = _seen[page] = true;
         if (page == Awaiting) Awaiting = -1;
     }
 
-    /// <summary>Forget what the server sent of every page but the streamed one: an item went where the server chose, which
-    /// may be a page not streamed.</summary>
+    /// <summary>Forget what the server sent of every page but the streamed one (or all pages when <see cref="Focus"/> is
+    /// about to move the stream away): an item went where the server chose, which may be a page not streamed.</summary>
     public void Stale()
     {
-        for (int p = 0; p < Fresh.Length; p++) if (p != Selected) Fresh[p] = false;
+        bool leaving = Focus >= 0 && Focus != Selected;
+        for (int p = 0; p < Fresh.Length; p++) if (leaving || p != Selected) Fresh[p] = false;
     }
 
     /// <summary>Mark page <paramref name="page"/> for asking next when the server streams another.</summary>
@@ -118,24 +132,31 @@ internal class ItemGrid
 
     /// <summary>The page to ask for now, -1 for none: nothing while a request is in flight; else the page asked for again;
     /// else the touched page; else, once the view has shown pages <paramref name="first"/>..<paramref name="last"/> for
-    /// <paramref name="dwell"/> ticks, the first of them not fresh. A view sweeping past asks for nothing.</summary>
+    /// <paramref name="dwell"/> ticks, the first of them not fresh. Leaving or entering a non-streamed page stales it so
+    /// switching tabs or scrolling back re-asks the server without ping-ponging pages already in view.</summary>
     public int Want(int first, int last, long now, long dwell)
     {
         if (Awaiting >= 0) return -1;
         if (_again >= 0) { int again = _again; _again = -1; return again; }
         if (Focus == Selected) Focus = -1;
         if (Focus >= 0) return Focus;
-        if (first != _viewFirst || last != _viewLast) { _viewFirst = first; _viewLast = last; _restAt = now; }
+        if (first != _viewFirst || last != _viewLast)
+        {
+            if (_viewFirst >= 0)
+                for (int p = 0; p < Fresh.Length; p++)
+                    if (p != Selected && (p < _viewFirst || p > _viewLast || p < first || p > last)) Fresh[p] = false;
+            _viewFirst = first; _viewLast = last; _restAt = now;
+        }
         if (now - _restAt < dwell) return -1;
         for (int p = Math.Max(0, first); p <= last && p < Fresh.Length; p++) if (!Fresh[p]) return p;
         return -1;
     }
 
-    /// <summary>Nothing is known of page <paramref name="page"/>: not sent since the grid opened, and no item remembered on
+    /// <summary>Nothing is known of page <paramref name="page"/>: never sent since the grid opened, and no item remembered on
     /// it. It draws a loader and takes no drop.</summary>
     public bool Blank(int page)
     {
-        if ((uint)page >= (uint)Fresh.Length || Fresh[page]) return false;
+        if ((uint)page >= (uint)Fresh.Length || Fresh[page] || _seen[page]) return false;
         for (int i = 0; i < Count; i++) if (Items[i].Y / GridRows == page) return false;
         return true;
     }

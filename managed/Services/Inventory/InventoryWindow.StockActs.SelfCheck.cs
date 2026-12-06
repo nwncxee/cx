@@ -32,6 +32,9 @@ internal sealed partial class InventoryWindow
         Suite(log, "InventoryWindow.BagRefreshApprovedExamples.DragBuyStack", DragBuyStack);
         Suite(log, "InventoryWindow.BagRefreshApprovedExamples.LoadoutSwap", LoadoutSwap);
         Suite(log, "InventoryWindow.BagRefreshSelfCheck", WeightlessBuy);
+        Suite(log, "InventoryWindow.BagRefreshSelfCheck.CrossTabContainer", CrossTabContainer);
+        Suite(log, "InventoryWindow.BagRefreshSelfCheck.CrossTabScrolled", CrossTabScrolled);
+        Suite(log, "InventoryWindow.BagRefreshSelfCheck.CrossTabSplitAndPut", CrossTabSplitAndPut);
         Suite(log, "InventoryWindow.PageRetrySelfCheck.RefreshButton", RefreshButton);
         Suite(log, "InventoryWindow.PageRetrySelfCheck.ForgetStreamed", ForgetStreamed);
         Suite(log, "InventoryWindow.PageRetrySelfCheck.UnansweredMove", UnansweredMove);

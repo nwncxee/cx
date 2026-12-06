@@ -3,10 +3,12 @@ using CX.Framework;
 
 namespace CX.Services.Inventory;
 
-/// <summary>Found beside the backpack-refresh examples: a bought item that weighs nothing changes only the gold, and it still shows on a
-/// backpack page the server is not streaming.</summary>
+/// <summary>Regression tests for non-streamed backpack pages refreshing across tabs, scroll views, container actions,
+/// stack splits and weightless buys.</summary>
 internal sealed partial class InventoryWindow
 {
+    private const uint SplitHalf = 202, ScrollCase = 203;   // not-an-offset: object ids
+
     private static void WeightlessBuy(Checker check, Bench b)
     {
         InventoryWindow w = b.W;
@@ -18,5 +20,127 @@ internal sealed partial class InventoryWindow
         for (int i = 0; i < 4; i++) server.Frame(b);
         check.Expect(m.Find(Gem) >= 0,
                      $"a weightless gem bought onto page 1 while page 2 streams shows, from the gold change alone (pages asked [{string.Join(" ", server.Asked)}])");
+    }
+
+    /// <summary>Tabbed mode: switching back to a previously visited tab always re-asks the server, so items stored into
+    /// or taken out of a container on another tab (even with zero weight/gold change) update immediately, and an
+    /// already-seen empty tab refreshes without flashing a blank loader.</summary>
+    private static void CrossTabContainer(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        InventoryModel m = w.Model;
+        m.Items[m.Count++] = new InvItem { Oid = ScrollCase, X = 0, Y = InventoryModel.Rows, W = 1, H = 1, BaseId = 66, Container = true };
+        var server = new BagServer(m);
+        m.Restart(-1);
+        w.SetPage(0);
+        server.Settle(b);
+        w.SetPage(1);
+        server.Settle(b);
+
+        // Container on tab 2 stores Potion from tab 1 and spawns Gem onto tab 1 with no weight/gold/worn change.
+        server.Truth.RemoveAll(it => it.Oid == Potion);
+        server.Truth.Add(new InvItem { Oid = Gem, X = 6, Y = 4, W = 1, H = 1, BaseId = 77 });
+        w.SetPage(0);
+        server.Frame(b);
+        int askedAfterSwitch = server.Asked.Count;
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        check.Expect(m.Find(Potion) < 0 && m.Find(Gem) >= 0 && askedAfterSwitch == 1 && server.Asked.Count == 1,
+                     $"returning to tab 1 refreshes items stored/taken by a tab 2 container with no ping-pong (potion {m.Find(Potion)}, gem {m.Find(Gem)}, asked [{string.Join(" ", server.Asked)}])");
+
+        // Visiting an empty tab (page 2), leaving, and returning re-asks it without turning Blank again.
+        w.SetPage(2);
+        server.Settle(b);
+        w.SetPage(0);
+        server.Settle(b);
+        w.SetPage(2);
+        w.BagView(out int f, out int l);
+        int wantEmpty = m.Want(f, l, b.Now, 0);
+        bool staysKnown = !m.Blank(2);
+        check.Expect(wantEmpty == 2 && staysKnown,
+                     $"returning to an already-seen empty tab re-asks it without marking it blank (want {wantEmpty}, staysKnown {staysKnown})");
+    }
+
+    /// <summary>Scrolled mode: scrolling away and back refreshes the returned-to page with zero weight change, and when
+    /// two pages are visible together, container actions or loot-pane changes refresh the non-streamed page.</summary>
+    private static void CrossTabScrolled(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        InventoryModel m = w.Model;
+        m.Items[m.Count++] = new InvItem { Oid = ScrollCase, X = 0, Y = InventoryModel.Rows, W = 1, H = 1, BaseId = 66, Container = true };
+        w.Layout(1f, true, true, 4000, 4000);
+        var server = new BagServer(m);
+        m.Restart(-1);
+        w.Top = w._target = 0f;
+        server.Settle(b);
+        w.Top = w._target = InventoryModel.Rows;
+        server.Settle(b);
+
+        // Scroll away to page 2, mutate page 1 with zero weight change, scroll back to page 1.
+        server.Truth.RemoveAll(it => it.Oid == Potion);
+        server.Truth.Add(new InvItem { Oid = Gem, X = 6, Y = 4, W = 1, H = 1, BaseId = 77 });
+        w.Top = w._target = 0f;
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        check.Expect(m.Find(Potion) < 0 && m.Find(Gem) >= 0 && server.Asked.Count == 1,
+                     $"scrolling back to page 1 refreshes container changes with no ping-pong (potion {m.Find(Potion)}, gem {m.Find(Gem)}, asked [{string.Join(" ", server.Asked)}])");
+
+        // Both page 1 and page 2 visible simultaneously (Top = 3, Selected = 1): using a container on page 2 refreshes page 1.
+        w.Top = w._target = 3f;
+        server.Settle(b);
+        m.Ask(1, b.Now); m.Arrived(1);
+        server.Settle(b);
+        server.Truth.RemoveAll(it => it.Oid == Gem);
+        w.MarkPending(new InvAction(InvActKind.Use, ScrollCase));
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        check.Expect(m.Find(Gem) < 0 && server.Asked.Count == 1,
+                     $"using a container on page 2 while scrolled across pages 1-2 refreshes page 1 (gem {m.Find(Gem)}, asked [{string.Join(" ", server.Asked)}])");
+
+        // Open container (Loot) whose contents change with zero weight change refreshes the non-streamed visible page.
+        m.Ask(1, b.Now); m.Arrived(1);
+        server.Settle(b);
+        w.Loot.Reset(LootChest, b.Now);
+        w.Loot.Fresh[0] = true;
+        server.Frame(b);
+        server.Asked.Clear();
+        server.Truth.Add(new InvItem { Oid = Gem, X = 6, Y = 4, W = 1, H = 1, BaseId = 77 });
+        w.Loot.Epoch++;
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        check.Expect(m.Find(Gem) >= 0 && server.Asked.Count == 1,
+                     $"a loot-pane change with zero weight delta refreshes the non-streamed visible page (gem {m.Find(Gem)}, asked [{string.Join(" ", server.Asked)}])");
+    }
+
+    /// <summary>Cross-tab stack splits (Shift+click and radial) and explicit-cell Put into an open container stale/touch
+    /// the affected backpack pages.</summary>
+    private static void CrossTabSplitAndPut(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        InventoryModel m = w.Model;
+        BagServer server = PotionStack(b);
+        w.SetPage(0);
+        server.Settle(b);
+
+        // Shift+click Split on page 1 while page 2 streams: Focus moves to page 1 AND page 2 goes stale so the split half on page 2 shows.
+        w.MarkPending(new InvAction(InvActKind.Split, Potion, X: 2));
+        server.Stack(Potion, 3);
+        server.Truth.Add(new InvItem { Oid = SplitHalf, X = 0, Y = InventoryModel.Rows, W = 1, H = 1, Stack = 2, Stackable = true, BaseId = 49 });
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        bool page1Updated = StackShown(m, Potion) == 3 && !m.Fresh[1];
+        w.SetPage(1);
+        for (int i = 0; i < 4; i++) server.Frame(b);
+        bool page2Updated = m.Find(SplitHalf) >= 0;
+        check.Expect(page1Updated && page2Updated,
+                     $"splitting a stack on page 1 while page 2 streams updates page 1 and refreshes the split half on page 2 (p1 {page1Updated}, p2 {page2Updated})");
+
+        // Radial menu action on page 2 while page 2 streams stales page 1.
+        m.Ask(1, b.Now); m.Arrived(1);
+        m.Fresh[0] = true;
+        w.MarkPending(new InvAction(InvActKind.Radial, SplitHalf, X: 100, Y: 100));
+        check.Expect(!m.Fresh[0], "a radial action on page 2 stales page 1 so a radial split or container use refreshes it");
+
+        // Explicit-cell Put from page 1 into an open container while page 2 streams touches page 1.
+        m.Ask(1, b.Now); m.Arrived(1);
+        w.Loot.Reset(LootChest, b.Now);
+        w.Loot.Fresh[0] = true;
+        w.MarkPending(new InvAction(InvActKind.Put, Potion, X: 0, Y: 0, Other: LootChest));
+        check.Expect(m.Focus == 0, $"putting an item from page 1 into a container while page 2 streams touches page 1 (focus {m.Focus})");
     }
 }
