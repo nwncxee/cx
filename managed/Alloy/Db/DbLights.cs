@@ -159,6 +159,7 @@ internal static partial class DbLights
         }
 
         FrameInputs.BeginAreaLights(parts + lits);
+        FrameInputs.LightScene = scene.Value;
         FrameInputs.ResetLocalLights(parts + lits);
         _walked = 0; _admitted = 0; _skipped = 0; _static = 0; _areaAmb = 0; _areaDif = 0; _tile = 0; _deduped = 0;
         _skipOff = 0; _skipReach = 0; _skipMul = 0; _skipBlack = 0; _skipAnimated = 0;
@@ -296,6 +297,7 @@ internal static partial class DbLights
         {
             int sa = _cache.StaticOutAreaCount, sl = _cache.StaticOutLocalCount;
             FrameInputs.BeginAreaLights(Math.Max(capacity, sa));
+            FrameInputs.LightScene = scene.Value;
             FrameInputs.ResetLocalLights(Math.Max(capacity, sl));
             if (sa > 0)
             {
@@ -307,6 +309,7 @@ internal static partial class DbLights
                 Array.Copy(_cache.StaticOutSetIdx, FrameInputs.AreaLightSetIndex, sa);
                 Array.Fill(FrameInputs.AreaLightSlot, -1, 0, sa);
                 FrameInputs.LightCount = sa;
+                FrameInputs.LiveLightCount = sa;
             }
             if (sl > 0)
             {
@@ -387,6 +390,7 @@ internal static partial class DbLights
         else
         {
             FrameInputs.BeginAreaLights(capacity);
+            FrameInputs.LightScene = scene.Value;
             FrameInputs.ResetLocalLights(capacity);
             _walked = _cache.StaticWalkedSkip;
             _admitted = 0;
