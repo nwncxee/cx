@@ -934,23 +934,30 @@ public sealed class SpellbookService : IExtenderService
         return handled;
     }
 
-    private static void SyncKeyboard()
+    private static void SetKeyboard(Window? w, bool want)
     {
-        if (_s.CtxWin != null && _s.CtxMenu.Open)
-        {
-            UiHost.RequestKeyboard(_s.CtxWin, true);
-            return;
-        }
-        if (_s.CtxWin != null) UiHost.RequestKeyboard(_s.CtxWin, false);
+        if (w != null && w.WantsKeyboard != want) UiHost.RequestKeyboard(w, want);
+    }
 
-        if (_s.RadialWin != null && _s.Radial.Open)
-        {
-            UiHost.RequestKeyboard(_s.RadialWin, true);
-            return;
-        }
-        if (_s.RadialWin != null) UiHost.RequestKeyboard(_s.RadialWin, false);
-        if (_s.BookWin != null) UiHost.RequestKeyboard(_s.BookWin, _s.Book.Open && _s.Book.WantsKeyboard);
-        if (_s.QcWin != null) UiHost.RequestKeyboard(_s.QcWin, false);
+    private static void SyncKeyboard()
+        => SyncKeyboard(_s.CtxWin, _s.CtxMenu.Open, _s.RadialWin, _s.Radial.Open, _s.BookWin, _s.Book.Open && _s.Book.WantsKeyboard, _s.QcWin);
+
+    /// <summary>Reconcile Spellbook window keyboard claims on edges only, acquiring any new owner before releasing a
+    /// prior one so the engine gate neither drops on idle input nor flickers across internal handoffs.</summary>
+    internal static void SyncKeyboard(Window? ctxWin, bool ctxOpen, Window? radialWin, bool radialOpen, Window? bookWin, bool bookWant, Window? qcWin)
+    {
+        bool ctxWant = ctxOpen;
+        bool radialWant = !ctxWant && radialOpen;
+        bool bookOwn = !ctxWant && !radialWant && bookWant;
+
+        if (ctxWant) SetKeyboard(ctxWin, true);
+        if (radialWant) SetKeyboard(radialWin, true);
+        if (bookOwn) SetKeyboard(bookWin, true);
+
+        if (!ctxWant) SetKeyboard(ctxWin, false);
+        if (!radialWant) SetKeyboard(radialWin, false);
+        if (!bookOwn) SetKeyboard(bookWin, false);
+        SetKeyboard(qcWin, false);
     }
 
     private static void RefreshKeys()

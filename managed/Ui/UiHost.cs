@@ -270,13 +270,16 @@ public static partial class UiHost
     }
 
     /// <summary>Route the keyboard capture on/off for a window: flip its <see cref="Window.WantsKeyboard"/> and drive
-    /// the centralized engine gate through <see cref="KeyboardGate"/>. A release while another window still owns the
-    /// keyboard leaves the gate up. Contract: a window that takes the keyboard MUST wire <see cref="Window.OnKey"/> --
-    /// the owner consumes every key, which is how it withholds gameplay keybinds, so a handler-less owner eats all.</summary>
+    /// the centralized engine gate through <see cref="KeyboardGate"/>. Releasing a window that did not own the
+    /// keyboard is a no-op (never tears down the engine's own keyboard mode for vanilla text fields such as the
+    /// stock chatbox), and a release while another window still owns the keyboard leaves the gate up. Contract: a
+    /// window that takes the keyboard MUST wire <see cref="Window.OnKey"/> -- the owner consumes every key, which is
+    /// how it withholds gameplay keybinds, so a handler-less owner eats all.</summary>
     public static void RequestKeyboard(Window w, bool on)
     {
+        bool was = w.WantsKeyboard;
         w.WantsKeyboard = on;
-        if (!on && AnyKeyboardOwner) return;
+        if (!on && (!was || AnyKeyboardOwner)) return;
         KeyboardGate?.Invoke(on);
     }
 
