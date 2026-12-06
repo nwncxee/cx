@@ -788,7 +788,9 @@ internal sealed partial class InventoryWindow
         switch (a.Kind)
         {
             case InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Put when a.X == AutoCell:
-                TouchAt(a.Oid); Model.Stale(); return;
+                TouchAt(a.Oid); Model.Stale();
+                if (a.Kind == InvActKind.Put && a.Other == Loot.Oid) Loot.Stale();
+                return;
             case InvActKind.Buy when a.X == AutoCell: Model.Stale(); return;
             case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(); return;
             case InvActKind.Move or InvActKind.Unequip: Model.Touch(a.Y / InventoryModel.Rows); return;
