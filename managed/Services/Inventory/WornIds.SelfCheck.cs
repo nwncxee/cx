@@ -29,6 +29,21 @@ internal static class WornIdsCheck
         check.Expect(ids[ring] == Ring && ids[head] == None,
                      $"with every box empty (a container opened first) the creature's own slots still show (ring 0x{ids[ring]:x}, head 0x{ids[head]:x})");
 
+        // Barter tracking: offered items stay hidden from backpack Fill until returned to the bag or cleared.
+        InventoryNative.Clear();
+        check.Expect(!InventoryNative.IsBartered(Helmet), "untracked item is not bartered");
+        InventoryNative.TrackBarterAdd(None);
+        check.Expect(!InventoryNative.IsBartered(None), "TrackBarterAdd ignores Invalid oid");
+        InventoryNative.TrackBarterAdd(Helmet);
+        InventoryNative.TrackBarterAdd(Ring);
+        check.Expect(InventoryNative.IsBartered(Helmet) && InventoryNative.IsBartered(Ring),
+                     "TrackBarterAdd marks offered items as bartered");
+        InventoryNative.TrackBagAdd(Helmet);
+        check.Expect(!InventoryNative.IsBartered(Helmet) && InventoryNative.IsBartered(Ring),
+                     "TrackBagAdd clears only the item returned to the backpack");
+        InventoryNative.Clear();
+        check.Expect(!InventoryNative.IsBartered(Ring), "Clear empties tracked barter offers");
+
         log.Info(check.Ok ? "WornIds.SelfCheck: passed" : "WornIds.SelfCheck: FAILED");
     }
 

@@ -79,6 +79,29 @@ public static partial class UiHost
 
         public void Clear() => Array.Clear(_byButton);
 
+        public bool DispatchMotion(int x, int y)
+        {
+            uint visited = 0;
+            for (int n = 0; n < Slots; n++)
+            {
+                Window? best = null;
+                int bestOrder = int.MinValue;
+                for (int i = 0; i < Slots; i++)
+                {
+                    if ((visited & (1u << i)) != 0) continue;
+                    Window? w = _byButton[i];
+                    if (w == null) continue;
+                    int order = w.Order;
+                    if (best == null || order > bestOrder) { best = w; bestOrder = order; }
+                }
+                if (best == null) return false;
+                for (int i = 0; i < Slots; i++)
+                    if (_byButton[i] == best) visited |= 1u << i;
+                if (best.OnMouseMotion != null && best.OnMouseMotion(x, y)) return true;
+            }
+            return false;
+        }
+
         public Window?[] Snapshot() => (Window?[])_byButton.Clone();
 
         public void Restore(Window?[] saved) => Array.Copy(saved, _byButton, Slots);
@@ -91,6 +114,13 @@ public static partial class UiHost
     internal static Window? TakePointerGrab(int button) => _grab.Take(button);
 
     internal static void ClearPointerGrabs() => _grab.Clear();
+
+    /// <summary>Deliver pointer motion directly to grabbing window(s), topmost-first, without consulting non-grabbing windows.</summary>
+    internal static bool DispatchGrabMotion(int x, int y) => _grab.DispatchMotion(x, y);
+
+    /// <summary>Deliver a button release directly to the window that held that button's pointer grab.</summary>
+    internal static bool DispatchGrabRelease(Window grabbed, int button, int x, int y)
+        => grabbed.OnMouseButton != null && grabbed.OnMouseButton(false, button, x, y);
 
     /// <summary>Focus-mode preference: false = click-to-focus (default), true = hover-to-focus. The
     /// <c>ui.hoverfocus</c> knob is the storage; the setter is the SelfCheck's (a plain value write, no set).</summary>
@@ -292,7 +322,8 @@ public static partial class UiHost
     /// <paramref name="captureOnly"/> visits only <see cref="Window.CapturesPointer"/> windows: the pump's extra pass BEFORE the engine-GUI yield.</summary>
     public static bool DispatchMouseButton(bool down, int button, int x, int y, bool captureOnly = false)
     {
-        if (!down && !captureOnly) _grab.Take(button);
+        if (!down && !captureOnly && _grab.Take(button) is { } grabbed)
+            return DispatchGrabRelease(grabbed, button, x, y);
         return Route(new ButtonOffer(down, button, x, y), captureOnly, x, y);
     }
 

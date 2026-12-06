@@ -34,6 +34,7 @@ internal static unsafe class InventoryNative
         public InvCloseForLevelupFn LevelupOrig;
         public SendPossessFamiliarFn PossessOrig;
         public InvboxAddItemFn* AddSlot;
+        public MultiInvboxAddItemFn* MultiAddSlot;
         public InvContainerPagenumFn PagenumOrig;
         public NwcCreatureEquipFn* EquipSlot;
         public bool KeyDown, LevelingUp;
@@ -49,6 +50,9 @@ internal static unsafe class InventoryNative
     /// <see cref="BagSeq"/> of its last add into the backpack grid (0 for another box's); pruned each frame to what the
     /// player still carries unequipped, and per page by <see cref="PruneBagPage"/>.</summary>
     private static readonly Dictionary<uint, int> _seen = new();
+    /// <summary>Item ids currently offered in a barter grid (<c>CGuiBarterInvBox</c>): still possessed by the player with
+    /// <c>InContainer == 0</c>, so <see cref="Fill"/> hides them until returned to the backpack or traded away.</summary>
+    private static readonly HashSet<uint> _bartered = new();
     private static readonly uint[] _drop = new uint[InventoryModel.MaxItems];
     /// <summary><see cref="Fill"/>'s per-frame slot box ids and the ids the paper doll shows, in <see cref="InventoryModel.Slots"/> order.</summary>
     private static readonly uint[] _boxIds = new uint[InventoryModel.Slots.Length], _wornIds = new uint[InventoryModel.Slots.Length];
@@ -96,6 +100,7 @@ internal static unsafe class InventoryNative
         _hooks.LevelupOrig = hooks.InstallInvCloseForLevelup(&OnCloseForLevelup);
         _hooks.PossessOrig = hooks.InstallSendPossessFamiliar(&OnPossessFamiliar);
         _hooks.AddSlot = hooks.ChainInvboxAddItem(&OnAddItem, 50);
+        _hooks.MultiAddSlot = hooks.ChainMultiInvboxAddItem(&OnMultiInvboxAddItem, 50);
         _hooks.PagenumOrig = hooks.InstallInvContainerPagenum(&OnContainerPagenum);
         _hooks.EquipSlot = hooks.ChainNwcCreatureEquip(&OnEquipToSlot, 50);
         _ready = _hooks.VisibleOrig != null && _hooks.ToggleOrig != null && _hooks.KeyOrig != null && _hooks.LevelupOrig != null
@@ -106,13 +111,13 @@ internal static unsafe class InventoryNative
 
     // ---- hooks ----
 
-    /// <summary>Every slot fill, the server's equip result among them: with the CX inventory on, the item learns its slot
-    /// before the engine wears it. Off, the engine runs as stock.</summary>
+    /// <summary>Every slot fill, the server's equip result among them: the item always learns its slot before the engine
+    /// wears it so toggling <c>inventory.enabled</c> on later never leaves a worn item's slot unstamped.</summary>
     [UnmanagedCallersOnly]
     private static void OnEquipToSlot(IntPtr creature, uint slot, IntPtr item)
     {
         _hooks.EquipSeq++;
-        if (InventoryKnobs.Enabled.V) WornSlot.Stamp(item, slot);
+        WornSlot.Stamp(item, slot);
         (*_hooks.EquipSlot)(creature, slot, item);
     }
 
@@ -208,6 +213,26 @@ internal static unsafe class InventoryNative
     private static int _bagSeq;
     private static readonly int[] _bagPageSeq = new int[InventoryModel.Pages];
 
+    internal static void TrackBarterAdd(uint oid)
+    {
+        if (oid != InventoryModel.Invalid) _bartered.Add(oid);
+    }
+
+    internal static void TrackBagAdd(uint oid) => _bartered.Remove(oid);
+
+    internal static bool IsBartered(uint oid) => _bartered.Contains(oid);
+
+    /// <summary>Clear tracked barter offers (e.g. on module unload or test reset).</summary>
+    internal static void Clear() => _bartered.Clear();
+
+    [UnmanagedCallersOnly]
+    private static void OnMultiInvboxAddItem(IntPtr box, uint oid, int x, int y, int ghost)
+    {
+        if (oid != InventoryModel.Invalid && box != IntPtr.Zero && new CGuiObject(box).GetGuiObjType() == TagBarter)
+            TrackBarterAdd(oid);
+        (*_hooks.MultiAddSlot)(box, oid, x, y, ghost);
+    }
+
     [UnmanagedCallersOnly]
     private static void OnAddItem(IntPtr box, uint oid, int x, int y, int ghost)
     {
@@ -216,7 +241,17 @@ internal static unsafe class InventoryNative
             _log?.Info($"[inv] add oid=0x{oid:x} x={x} y={y} ghost={ghost} stack={StackOf(oid)}");
             IntPtr panel = MyPanel();
             bool bag = panel != IntPtr.Zero && box == new CPanelInventory(panel).BackpackGrid.Ptr;
-            if (bag && (uint)(y / InventoryModel.Rows) < InventoryModel.Pages) _bagPageSeq[y / InventoryModel.Rows] = ++_bagSeq;
+            if (bag)
+            {
+                TrackBagAdd(oid);
+                if ((uint)(y / InventoryModel.Rows) < InventoryModel.Pages) _bagPageSeq[y / InventoryModel.Rows] = ++_bagSeq;
+            }
+            else if (box != IntPtr.Zero && new CGuiObject(box).GetGuiObjType() == TagBarter)
+            {
+                TrackBarterAdd(oid);
+                (*_hooks.AddSlot)(box, oid, x, y, ghost);
+                return;
+            }
             if (_seen.Count < MaxSeen || _seen.ContainsKey(oid))
             {
                 if (bag) _seen[oid] = _bagSeq;
@@ -399,6 +434,7 @@ internal static unsafe class InventoryNative
             if (it == IntPtr.Zero)
             {
                 if (dropped < _drop.Length) _drop[dropped++] = oid;
+                if (_bartered.Count > 0) _bartered.Remove(oid);
                 continue;
             }
             var item = new CNWCItem(it);
@@ -407,7 +443,12 @@ internal static unsafe class InventoryNative
                 if (dropped < _drop.Length) _drop[dropped++] = oid;
                 continue;
             }
-            if (item.Possessor != pid || ((ReadOnlySpan<uint>)_wornIds).Contains(oid)) continue;
+            if (item.Possessor != pid)
+            {
+                if (_bartered.Count > 0) _bartered.Remove(oid);
+                continue;
+            }
+            if (((ReadOnlySpan<uint>)_wornIds).Contains(oid) || IsBartered(oid)) continue;
             if (n >= InventoryModel.MaxItems)
             {
                 if (!_modelFull) { _modelFull = true; Notice.Show(_log, $"inventory: more than {InventoryModel.MaxItems} items carried -- the rest are not shown"); }
@@ -616,8 +657,8 @@ internal static unsafe class InventoryNative
     /// <summary>Mark the cached AC and max-weight labels stale so the next draw re-reads them.</summary>
     public static void InvalidateLabels() => _labels.Invalidate();
 
-    /// <summary>Clear remembered label inputs (e.g. on module unload or relog).</summary>
-    public static void ResetLabels() => _labels.Reset();
+    /// <summary>Clear remembered label inputs and tracked barter offers (e.g. on module unload or relog).</summary>
+    public static void ResetLabels() { _labels.Reset(); _bartered.Clear(); }
 
     /// <summary>Run the stock <c>SetCharacterData</c> on the (never shown) player panel and read back its AC and
     /// max-weight labels -- the engine's own text, TLK and <c>encumbrance.2da</c> included. Cold: on open, refresh,
@@ -847,6 +888,8 @@ internal static unsafe class InventoryNative
 
     /// <summary><c>CGuiStoreInvBox::GetGuiObjType</c>'s tag, an open store's item box, where the stock drag sells.</summary>
     public const int StoreBoxTag = 0x53746f72;   // not-an-offset: 'Stor'
+    /// <summary><c>CGuiBarterInvBox::GetGuiObjType</c>'s tag, a trade window's item grid.</summary>
+    private const int TagBarter = 0x42617274;    // not-an-offset: 'Bart'
 
     /// <summary>The engine GUI object under screen point (<paramref name="sx"/>, <paramref name="sy"/>) and its
     /// <c>GetGuiObjType</c> tag (0 when none); the hit check leaves the point on it in <c>CGuiMan</c>'s hit point.</summary>
@@ -884,6 +927,7 @@ internal static unsafe class InventoryNative
         item.Ghost = 1;
         item.PendingX = (byte)x;
         item.PendingY = (byte)y;
+        TrackBarterAdd(oid);
         EngineFn.MultiInvboxAddItem(box, oid, x, y, 1);
     }
 

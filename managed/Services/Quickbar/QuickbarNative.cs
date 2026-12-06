@@ -339,16 +339,29 @@ internal static unsafe partial class QuickbarNative
         return true;
     }
 
+    /// <summary>Pure gate for <see cref="Press"/> matching <c>CClientExoAppInternal::HandleInputEvent</c>:
+    /// requires a live button, the Options panel shut, and either no player creature or a commandable one
+    /// (<c>AiFlags != 0</c>). <see cref="Native.ModalPanelUp"/> is intentionally omitted so hotkeys like
+    /// Examine work while <c>CGuiExaminePanel</c> is open; typing modals are already filtered by
+    /// <c>keyboard_mode_active</c> before <c>FireChords</c>.</summary>
+    internal static bool CanPress(IntPtr button, bool optionsOpen, bool hasCreature, bool aiActive)
+        => button != IntPtr.Zero && !optionsOpen && (!hasCreature || aiActive);
+
     /// <summary>Press button <paramref name="b"/> as its key would: the stock key's own gates first -- no player creature,
-    /// or one the player commands (<c>HandleInputEvent</c>'s test), and the Options panel shut.</summary>
+    /// or one the player commands (<c>HandleInputEvent</c>'s test), and the Options panel shut.
+    /// <see cref="Native.ModalPanelUp"/> is intentionally omitted here to match <c>CClientExoAppInternal::HandleInputEvent</c>
+    /// (so hotkeys like Examine work while <c>CGuiExaminePanel</c> is open, while typing modals are already filtered by
+    /// <c>keyboard_mode_active</c> before <c>FireChords</c>).</summary>
     public static void Press(int b)
     {
         IntPtr button = Button(b);
-        if (button == IntPtr.Zero || GameGate.OptionsOpen || Native.ModalPanelUp()) return;
+        bool optionsOpen = GameGate.OptionsOpen;
+        if (button == IntPtr.Zero || optionsOpen) return;
         IntPtr app = PlayerIdentity.App();
         uint me = app == IntPtr.Zero ? Inventory.InventoryModel.Invalid : new CClientExoApp(app).Internal.PlayerCreatureId;
         IntPtr cre = me == Inventory.InventoryModel.Invalid ? IntPtr.Zero : EngineFn.GetGameObject(app, me);
-        if (cre != IntPtr.Zero && new CNWCCreature(cre).AiFlags == 0) return;
+        bool aiActive = cre == IntPtr.Zero || new CNWCCreature(cre).AiFlags != 0;
+        if (!CanPress(button, optionsOpen, cre != IntPtr.Zero, aiActive)) return;
         EngineFn.QuickButtonHandleLeftButton(button);
     }
 

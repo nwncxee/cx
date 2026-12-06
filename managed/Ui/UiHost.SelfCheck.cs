@@ -365,6 +365,28 @@ public static partial class UiHost
                 upper.Layer = UiLayer.BelowNui;
                 HoverToFocus = false;
 
+                // Pointer grab: DispatchGrabMotion and release deliver directly to the grabbing BelowNui window even under an AboveNui window.
+                int loGrabMotion = 0, loGrabRel = 0, upGrabMotion = 0, upGrabRel = 0;
+                upper.Layer = UiLayer.AboveNui;
+                lo.OnMouseButton = (d, b, x, y) => { if (!d) loGrabRel++; return true; };
+                lo.OnMouseMotion = (x, y) => { loGrabMotion++; return true; };
+                upper.OnMouseButton = (d, b, x, y) =>
+                {
+                    if (x < 50) return false;
+                    if (!d) upGrabRel++;
+                    return true;
+                };
+                upper.OnMouseMotion = (x, y) => { upGrabMotion++; return true; };
+                ClearPointerGrabs();
+                check.Expect(DispatchMouseButton(true, 1, 10, 10) && HasPointerGrab, "BelowNui window acquires pointer grab on press");
+                check.Expect(DispatchGrabMotion(75, 10) && loGrabMotion == 1 && upGrabMotion == 0,
+                    "DispatchGrabMotion delivers directly to the grabbing BelowNui window under an overlapping AboveNui window");
+                check.Expect(DispatchMouseButton(false, 1, 75, 10) && !HasPointerGrab && loGrabRel == 1 && upGrabRel == 0,
+                    "release delivers directly to the grabbing BelowNui window and clears the grab");
+                check.Expect(DispatchMouseMotion(75, 10) && upGrabMotion == 1 && loGrabMotion == 1,
+                    "after release, motion resumes normal topmost-first dispatch to the AboveNui window");
+                upper.Layer = UiLayer.BelowNui;
+
                 Unregister(lo); created.Remove(lo);
                 Unregister(upper); created.Remove(upper);
                 SetFocused(null);

@@ -338,6 +338,18 @@ internal sealed partial class InventoryWindow
     private void ScrollTo(float py)
         => Top = _target = ScrollAt(py, Sy(_scroll.Y0), Sy(_scroll.Y1), ViewRows, PageLimit * InventoryModel.Rows);
 
+    /// <summary>An equipment change (scripted loadout swap, equip, or unequip) happened: stale off-stream backpack pages,
+    /// and if the currently streamed page is visible and idle, ask for it again once so scripted moves on that page show.</summary>
+    public void RefreshBackpackForEquip()
+    {
+        Model.Stale();
+        if (Model.Awaiting < 0 && Model.Selected >= 0)
+        {
+            BagView(out int first, out int last);
+            if (Model.Selected >= first && Model.Selected <= last) Model.Again(Model.Selected);
+        }
+    }
+
     /// <summary>Per frame, before the emit: the scrolled view glides toward its target and, with <see cref="DragScroll"/>, runs
     /// while a drag hovers its top or bottom edge; the loot pane's view does the same (<see cref="LootTick"/>). Alloc-free.</summary>
     public void Tick()
@@ -346,8 +358,13 @@ internal sealed partial class InventoryWindow
         float dt = _tickAt == 0 ? 0f : Math.Min(0.1f, (now - _tickAt) / (float)Stopwatch.Frequency);
         _tickAt = now;
         if (!Open) return;
+        if (Targeting()) { _tip.Cut(); Hovered(InventoryModel.Invalid); }
         if (!Loot.Open) _wornSent = true;
-        if (Model.BackpackChanged()) Model.Stale();
+        if (Model.BackpackChanged(out bool equipChanged))
+        {
+            if (equipChanged) RefreshBackpackForEquip();
+            else Model.Stale();
+        }
         if (Loot.Open)
         {
             if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch) Model.Stale();
@@ -729,6 +746,7 @@ internal sealed partial class InventoryWindow
 
     private void HoverTip(float px, float py)
     {
+        if (Targeting()) { _tip.Cut(); Hovered(InventoryModel.Invalid); return; }
         InvHit h = HitTest(px, py);
         uint oid = ItemUnder(h);
         Hovered(h.Kind is InvHitKind.Cell or InvHitKind.Slot ? oid : InventoryModel.Invalid);
@@ -796,13 +814,13 @@ internal sealed partial class InventoryWindow
         {
             case InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Put when a.X == AutoCell:
                 TouchAt(a.Oid); Model.Stale();
-                if (a.Kind == InvActKind.Put && a.Other == Loot.Oid) Loot.Stale();
+                if (a.Kind is InvActKind.Take or InvActKind.Put) Loot.Stale();
                 return;
             case InvActKind.Buy when a.X == AutoCell: Model.Stale(); return;
             case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(); return;
             case InvActKind.Move or InvActKind.Unequip: Model.Touch(a.Y / InventoryModel.Rows); return;
-            case InvActKind.Put: TouchAt(a.Oid); Loot.Touch(a.Y / LootModel.Rows); return;
-            case InvActKind.Take: TouchAt(a.Oid); Model.Touch(a.Y / InventoryModel.Rows); return;
+            case InvActKind.Put: TouchAt(a.Oid); Loot.Touch(a.Y / LootModel.Rows); Loot.Stale(); return;
+            case InvActKind.Take: TouchAt(a.Oid); Model.Touch(a.Y / InventoryModel.Rows); Loot.Stale(); return;
             case InvActKind.Split or InvActKind.Merge or InvActKind.Use or InvActKind.Radial or InvActKind.Aim or InvActKind.Target:
                 TouchAt(a.Oid); Model.Stale(); return;
             case InvActKind.Drop: TouchAt(a.Oid); return;

@@ -33,7 +33,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static bool _layoutDirty = true, _ready, _masterOff, _facesMissing;
     private const string FaceOwner = "inventory";
 
-    private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas; }
+    private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas; public int EquipSeq; }
     private static readonly ScaleState _scale = new();
 
     /// <summary>Design px of the window's two faces, × the window scale.</summary>
@@ -173,6 +173,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         InventoryNative.RefreshLabels(_inv.Model, force: true);
         InventoryNative.Status(true);
         _inv.Model.Restart(-1);
+        _scale.EquipSeq = InventoryNative.EquipSeq;
         AskBag(_inv.Page, System.Diagnostics.Stopwatch.GetTimestamp());
     }
 
@@ -423,6 +424,12 @@ public sealed unsafe partial class InventoryService : IExtenderService
         bool lootWas = _inv.LootShown;
         InventoryNative.FillLoot(_inv.Loot, panel, now, Ticks(QuietSec));
         if (lootWas != _inv.LootShown) Layout(vw, vh);
+        int equipSeq = InventoryNative.EquipSeq;
+        if (_inv.Model.Awaiting < 0 && equipSeq != _scale.EquipSeq)
+        {
+            _scale.EquipSeq = equipSeq;
+            _inv.RefreshBackpackForEquip();
+        }
         BagStream(now);
         LootStream(panel, now);
         _inv.ApplyPending();

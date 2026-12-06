@@ -44,8 +44,24 @@ public sealed unsafe class UiInputService : IExtenderService
         return prev;
     }
 
-    internal const byte SdlButtonLeft = 1;  // not-an-offset: SDL_BUTTON_LEFT
-    private const uint SdlEscape = 0x1B;   // not-an-offset: SDL key code
+    private static void ResetPointerState()
+    {
+        UiHost.ClearPointerGrabs();
+        _pointer.NuiHeldMask = 0;
+    }
+
+    /// <summary>Reset pointer-grab and NUI-held state when the window loses focus, minimises or hides (fires on both Linux and Windows).</summary>
+    internal static void OnWindowEvent(byte kind)
+    {
+        if (kind is SdlWindowHidden or SdlWindowMinimized or SdlWindowFocusLost)
+            ResetPointerState();
+    }
+
+    internal const byte SdlButtonLeft = 1;       // not-an-offset: SDL_BUTTON_LEFT
+    internal const byte SdlWindowHidden = 2;     // not-an-offset: SDL_WINDOWEVENT_HIDDEN
+    internal const byte SdlWindowMinimized = 7;  // not-an-offset: SDL_WINDOWEVENT_MINIMIZED
+    internal const byte SdlWindowFocusLost = 13; // not-an-offset: SDL_WINDOWEVENT_FOCUS_LOST
+    private const uint SdlEscape = 0x1B;         // not-an-offset: SDL key code
     private const int GuiPressMask = 1, GuiWheelMask = 8;
     internal const int NoCursor = -1;
 
@@ -113,6 +129,7 @@ public sealed unsafe class UiInputService : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void CbWindowEvent(byte kind)
     {
+        OnWindowEvent(kind);
         if (WindowNotes.Of(kind) is { } note)
             _log?.Always($"window: {note}");
     }
@@ -181,11 +198,7 @@ public sealed unsafe class UiInputService : IExtenderService
     private static void CbFocusChanged(byte focused, nint exoApp)
     {
         ClientApi.LiveExoApp = exoApp;
-        if (focused == 0)
-        {
-            UiHost.ClearPointerGrabs();
-            _pointer.NuiHeldMask = 0;
-        }
+        if (focused == 0) ResetPointerState();
     }
 
     // ---- Shared Arbiter / Esc / Pointer Routing (used directly by SelfChecks too) ----
@@ -293,7 +306,7 @@ public sealed unsafe class UiInputService : IExtenderService
     internal static PointerOutcome RouteMotion<T>(int mx, int my, in T under) where T : struct, IPointerUnder
     {
         if (UiHost.HasPointerGrab)
-            return UiHost.DispatchMouseMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
+            return UiHost.DispatchGrabMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
         if (HasNuiButtonHeld) return PointerOutcome.Engine;
         if (under.Nui)
             return UiHost.DispatchMouseMotion(mx, my, captureOnly: true) ? PointerOutcome.Taken : PointerOutcome.Engine;
@@ -302,10 +315,10 @@ public sealed unsafe class UiInputService : IExtenderService
 
     internal static PointerOutcome RouteRelease<T>(byte btn, int mx, int my, in T under) where T : struct, IPointerUnder
     {
-        if (UiHost.TakePointerGrab(btn) != null)
+        if (UiHost.TakePointerGrab(btn) is { } grabbed)
         {
             ClearNuiButton(btn);
-            return UiHost.DispatchMouseButton(false, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
+            return UiHost.DispatchGrabRelease(grabbed, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
         }
         if (ClearNuiButton(btn)) return PointerOutcome.Engine;
         if (under.Nui)
