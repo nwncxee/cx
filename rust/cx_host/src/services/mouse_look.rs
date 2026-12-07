@@ -344,7 +344,7 @@ pub(crate) const fn hud_cursor_hidden_for(
 #[inline]
 pub fn hud_cursor_hidden() -> bool {
     hud_cursor_hidden_for(
-        HIDE_HUD_CURSOR.bool_or(false),
+        HIDE_HUD_CURSOR.bool_or(true),
         game_gate::in_game(),
         game_gate::in_world(),
         game_gate::options_open(),
@@ -1499,7 +1499,7 @@ mod tests {
 
     #[test]
     fn hud_cursor_hidden_requires_knob_hidden_hud_and_clear_gates() {
-        // Off by default: never hides cursor or crosshair.
+        // When disabled: never hides cursor or crosshair.
         assert!(!hud_cursor_hidden_for(false, false, true, false, false, false, true, true));
 
         // On + HUD toggled off (in_world=true, in_game=false) + clear gates: hides crosshair and cursor.

@@ -286,19 +286,24 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (_closeOrig != null) _closeOrig(self);
     }
 
-    /// <summary>Why CX's window would draw nothing for the node arriving, or null when it can draw it. Cutscene
-    /// mode, the server's cutscene GUI message and the H key all run <c>CGuiInGame::ToggleOff</c>, after which the
-    /// frame host's in-game gate stands every CX window down -- while the engine's own panel, activated after the
-    /// toggle, still shows. Read live off the panel's <c>CGuiInGame</c>: the gate is a frame behind.</summary>
+    /// <summary>Why CX's window would draw nothing for the node arriving, or null when it can draw it.
+    /// <c>CGuiInGame::ToggleOff</c> (the H key or cutscene mode) does NOT block CX's dialog -- just like the
+    /// stock conversation panel, <see cref="Draw"/> stays active while <see cref="GameGate.InWorld"/> is true.
+    /// Read live off the panel's <c>CGuiInGame</c>: the gate is a frame behind.</summary>
     private static string? PaintBlocked(IntPtr self)
     {
         var gui = new CGuiInGame(self);
         if (gui.IsNull) return "no in-game GUI";
-        if (gui.ToggledOff != 0) return "HUD hidden (cutscene mode, free camera or the H key)";
         if (gui.ChatWindow == IntPtr.Zero) return "no module loaded";
         if (TextRig.Atlas == null) return "no glyph sheet baked";
         return null;
     }
+
+    /// <summary>Whether CX's conversation window may draw this frame. Stays active when the HUD is toggled off
+    /// with <c>H</c> (<see cref="GameGate.InWorld"/> stays true), while yielding to the ESC/options menu and
+    /// main-menu / loading boundaries.</summary>
+    internal static bool ShouldDraw(bool inGame, bool inWorld, bool optionsOpen)
+        => (inGame || inWorld) && !optionsOpen;
 
     private static Reply[] MakeReplies(string[] texts, uint[] indices, int numOld)
     {
@@ -822,7 +827,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         // Keep the chord-withhold flag in lockstep with the modal gate each frame (the close paths clear _visible
         // off the render thread); the synchronous set on open covers the first-key race before this runs.
         if (_window != null) _window.SuppressChords = _visible;
-        if (!GameGate.InGame) return;
+        if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen)) return;
         DialogFrame? f = _frame;
         if (f == null) return;
         if (_open && (Metrics.Scale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh))
@@ -1295,7 +1300,7 @@ public sealed unsafe partial class DialogService : IExtenderService
 
         // The handover: a reason string is what OnShowEntry turns into the stock-panel call.
         check.Expect(EngineLayout.GuiInGameToggledOff > 0 && EngineLayout.InGameGuiChatWindow > 0,
-          "the two CGuiInGame rows the handover reads have values on this build");
+          "the two CGuiInGame rows the handover checks have values on this build");
         byte[] fake = new byte[System.Math.Max(EngineLayout.GuiInGameToggledOff, EngineLayout.InGameGuiChatWindow) + sizeof(long)];
         fixed (byte* fp = fake)
         {
@@ -1307,12 +1312,16 @@ public sealed unsafe partial class DialogService : IExtenderService
             string? hudOff = PaintBlocked((IntPtr)fp);
             gui.ToggledOff = 0;
             string? clear = PaintBlocked((IntPtr)fp);
-            check.Expect(hudOff != null && hudOff != clear, "the HUD-hidden word alone sends the node to the stock panel");
+            check.Expect(hudOff == clear, "HUD hidden (ToggledOff=1) keeps the node in CX's conversation window");
             gui.ChatWindow = IntPtr.Zero;
             string? noModule = PaintBlocked((IntPtr)fp);
             check.Expect(noModule != null && noModule != clear, "a null chat window alone sends the node to the stock panel");
         }
         check.Expect(PaintBlocked(IntPtr.Zero) != null, "a node arriving with no in-game GUI goes to the stock panel");
+        check.Expect(ShouldDraw(inGame: true, inWorld: true, optionsOpen: false), "draws normally in-game with HUD visible");
+        check.Expect(ShouldDraw(inGame: false, inWorld: true, optionsOpen: false), "still draws when HUD is hidden via H (inGame=false, inWorld=true)");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: false, optionsOpen: false), "hidden on main menu / loading screen");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: true), "hidden while ESC/options panel is open");
 
         Reply[] end = MakeReplies(System.Array.Empty<string>(), System.Array.Empty<uint>(), 0);
         check.Expect(end.Length == 1 && end[0].Selectable && end[0].Text == EndDialogLabel && end[0].ServerIndex == 0xffffffff,
