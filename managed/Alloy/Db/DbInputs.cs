@@ -329,7 +329,6 @@ internal static partial class DbInputs
     /// own fold, so the side tables move on the same edge the records do.</summary>
     internal static void PartCreated(int p)
     {
-        _lightRev++;
         NodeDef? nd = NodeOf(p);
         if (nd == null) return;
         // R1-22: idempotent. RegisterTileLight routes through here too, so a tile whose light the tiles
@@ -360,6 +359,7 @@ internal static partial class DbInputs
             t.Part[idx] = p;
             t.Def[idx] = nd.Light ?? DefaultLight;
             System.Threading.Volatile.Write(ref t.Count, idx + 1);
+            _lightRev++;
         }
         else if (nd.Kind == NodeKind.Emitter)
         {
@@ -385,7 +385,6 @@ internal static partial class DbInputs
     /// and a walk of them is a walk of what is live.</summary>
     internal static void PartDestroyed(int p)
     {
-        _lightRev++;
         LightTableState t = _lights;
         for (int k = 0; k < t.Count; k++)
             if (t.Part[k] == p)
@@ -394,6 +393,7 @@ internal static partial class DbInputs
                 t.Part[k] = t.Part[last]; t.Def[k] = t.Def[last];
                 t.Def[last] = null;
                 System.Threading.Volatile.Write(ref t.Count, last);
+                _lightRev++;
                 break;
             }
         EmitterTableState em = _emitters;

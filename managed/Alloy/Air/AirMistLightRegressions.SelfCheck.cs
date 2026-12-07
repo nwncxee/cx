@@ -40,6 +40,7 @@ internal static class AirMistLightRegressions
         ShadowEdgeContinuous(check);
         TallSlabShadowAligned(check);
         NightScatterRatioBounded(check);
+        ClusteredLampsOrderIndependent(check);
         FogHidesFarMist(check);
         log.Info(check.Ok ? "AirMistLightRegressions.SelfCheck: passed" : "AirMistLightRegressions.SelfCheck: FAILED");
         return check.Ok;
@@ -174,6 +175,38 @@ internal static class AirMistLightRegressions
         float lit = Luma(f.March(new Vector3(14f, 1f, 3f), new Vector3(14f, 3f, 0f), nightContrast, ReadOnlySpan<AirDustMarch.Point>.Empty, shadow: split).Added);
         check.Expect(dark > 0f && lit > 1.2f * dark && lit <= 3.5f * dark,
             $"high-contrast night mist ratio stays bounded (dark={dark:F5}, lit={lit:F5}, ratio={lit / MathF.Max(dark, 1e-6f):F2})");
+    }
+
+    // Given a dense interior with >32 lights whose global uLights[] ordering alternates between full and partial walks
+    // When cx_airdust_cs marches local lamp scatter
+    // Then it walks the froxel cluster list (not a fixed uLights[0..31] prefix) and shadows multiple cube lights
+    // without popping when flickering lamps cross in luminance.
+    private static void ClusteredLampsOrderIndependent(Checker check)
+    {
+        AirDustMarch.Field f = Quayside(Quay());
+        var at = new Vector3(10f, 0.5f, 0.3f);
+        var nearby = new AirDustMarch.Point(new Vector3(10f, 0.5f, 1.5f), 8f, new Vector3(1f, 0.8f, 0.5f));
+        var far = new AirDustMarch.Point(new Vector3(-100f, -100f, 0f), 4f, new Vector3(1f, 1f, 1f));
+        var first = new AirDustMarch.Point[48];
+        var last = new AirDustMarch.Point[48];
+        Array.Fill(first, far);
+        Array.Fill(last, far);
+        first[0] = nearby;
+        last[47] = nearby;
+        Vector3 lFirst = f.LampsAt(first, at, AirDustMarch.ShippedPair);
+        Vector3 lLast = f.LampsAt(last, at, AirDustMarch.ShippedPair);
+        check.Expect(Luma(lFirst) > 0.01f && Vector3.Distance(lFirst, lLast) < 1e-5f,
+            $"mist lamp scatter is independent of light index past 32 (idx0={Luma(lFirst):F4}, idx47={Luma(lLast):F4})");
+
+        string cs = AirDustMarch.Stage;
+        check.Expect(cs.Contains("#define CX_CLUSTER_FRAG", StringComparison.Ordinal)
+                  && cs.Contains("CxCluster(", StringComparison.Ordinal)
+                  && cs.Contains("CxListWalk(", StringComparison.Ordinal)
+                  && cs.Contains("CxListIdx(", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLampVis(b0, shP", StringComparison.Ordinal)
+                  && !cs.Contains("sLampAt", StringComparison.Ordinal)
+                  && !cs.Contains("CX_AIR_LAMPS", StringComparison.Ordinal),
+            "cx_airdust_cs walks froxel clusters instead of uLights[0..31] and shadows secondary cube lights");
     }
 
     // Given the mist over a lake that lies wholly past the area's fog end

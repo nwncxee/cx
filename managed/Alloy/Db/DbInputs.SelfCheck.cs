@@ -52,7 +52,12 @@ internal static partial class DbInputs
         DbFeed.InitObject(obj.Index);
         SceneDb.ObjVisible[obj.Index] = true;
 
-        PartCreated(pl); PartCreated(pe); PartCreated(pm);
+        uint rev0 = LightRev;
+        PartCreated(pl);
+        uint revAfterLight = LightRev;
+        PartCreated(pe); PartCreated(pm);
+        check.Expect(revAfterLight == rev0 + 1 && LightRev == revAfterLight,
+                     $"LightRev bumps only for light part creation (before={rev0}, afterLight={revAfterLight}, afterNonLight={LightRev})");
         check.Expect(LightCount == 1 && EmitterCount == 1,
                      $"a light files as a light and an emitter as an emitter (lights {LightCount}, emitters {EmitterCount})");
         check.Expect(Light(0, out DbLight l) && l.Part == pl, "the light names its own part");
@@ -70,10 +75,12 @@ internal static partial class DbInputs
         check.Expect(!IsBeam(pm), "a plain mesh is not a beam");
 
         PartDestroyed(pl);
-        check.Expect(LightCount == 0 && EmitterCount == 1,
-                     "a destroyed light leaves the table and takes nothing else with it");
-        PartDestroyed(pe);
-        check.Expect(EmitterCount == 0, "...and so does a destroyed emitter");
+        uint revAfterDrop = LightRev;
+        check.Expect(revAfterDrop == revAfterLight + 1 && LightCount == 0 && EmitterCount == 1,
+                     "a destroyed light leaves the table, bumps LightRev, and takes nothing else with it");
+        PartDestroyed(pe); PartDestroyed(pm);
+        check.Expect(LightRev == revAfterDrop && EmitterCount == 0,
+                     "...and destroying non-light parts leaves LightRev unchanged");
         // A chunk emitter with no spawner registered refuses LOUDLY rather than spawning nothing quietly.
         Func<DbId, string, Matrix4x4, DbId>? spawner = ChunkSpawn;
         ChunkSpawn = null;

@@ -122,7 +122,7 @@ internal static class AirDustMarch
         private readonly byte[] _bytes;
         internal readonly Vector4 Head, Slab, Wind;
         internal readonly float Sigma, Albedo, Step, Drop, Wall, Far, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, ShStep, PhaseG, BackG, BackW;
-        internal readonly int Steps, Probes, Lamps;
+        internal readonly int Steps, Probes;
 
         /// <summary>The field in <paramref name="bytes"/>, its patches thickened by <paramref name="lumps"/> of the
         /// stage's own: 0 lays the air even, to look at the floor it lies on alone.</summary>
@@ -156,11 +156,10 @@ internal static class AirDustMarch
             BackW = Const("CX_AIR_BACK_W");
             Steps = (int)Const("CX_AIR_STEPS");
             Probes = (int)Const("CX_AIR_PROBES");
-            Lamps = (int)Const("CX_AIR_LAMPS");
         }
 
         /// <summary>Does the stage declare every number the march takes?</summary>
-        internal bool Declared => !float.IsNaN(Sigma + Albedo + Step + Drop + Wall + Far + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_PROBES") + Const("CX_AIR_LAMPS"));
+        internal bool Declared => !float.IsNaN(Sigma + Albedo + Step + Drop + Wall + Far + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_PROBES"));
 
         private static float SmoothStep(float e0, float e1, float x)
         {
@@ -332,7 +331,7 @@ internal static class AirDustMarch
         internal Vector3 LampsAt(ReadOnlySpan<Point> lamps, Vector3 at, Vector2 pair = default)
         {
             Vector3 sum = Vector3.Zero;
-            for (int i = 0; i < Math.Min(lamps.Length, Lamps); i++)
+            for (int i = 0; i < lamps.Length; i++)
             {
                 Vector3 c = lamps[i].Colour;
                 sum += new Vector3(Lin(c.X), Lin(c.Y), Lin(c.Z)) * Lamp(lamps[i], at, pair);
