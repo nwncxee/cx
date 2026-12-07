@@ -113,30 +113,33 @@ public sealed class Tooltip
     internal static void DrawMarker(VertexBatch b, GlyphAtlas atlas, float x, float baseline, ChromeCol col)
         => UiText.Draw(b, atlas, Marker, x, baseline, col, float.MaxValue, MarkerAlpha);
 
-    /// <summary>Draw the text box under the anchor at <see cref="Alpha"/>: word-wrapped to <see cref="MaxW"/>, kept
-    /// left of <paramref name="clampRight"/>, flipped above the row past <paramref name="clampBottom"/>;
-    /// <paramref name="baseDrop"/> is the baseline offset from a line's top. With <paramref name="skin"/> the box is
-    /// the game's own window art over black -- NUI has no tooltip part. Zero-alloc.</summary>
+    /// <summary>Draw the text box under the anchor at <see cref="Alpha"/>: word-wrapped to <paramref name="maxW"/>
+    /// (default <see cref="MaxW"/>), kept left of <paramref name="clampRight"/>, flipped above the row past
+    /// <paramref name="clampBottom"/>; <paramref name="baseDrop"/> is the baseline offset from a line's top. With
+    /// <paramref name="skin"/> the box is the game's own window art over black -- NUI has no tooltip part. Zero-alloc.</summary>
     public void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
                      (float r, float g, float b, float a) bg, uint textRgb,
-                     float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null)
-        => Draw(b, atlas, baseDrop, bg, textRgb, 1f, clampRight, clampBottom, skin);
+                     float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null,
+                     float maxW = 0f, bool centered = false)
+        => Draw(b, atlas, baseDrop, bg, textRgb, 1f, clampRight, clampBottom, skin, maxW, centered);
 
     internal void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
                        (float r, float g, float b, float a) bg, ChromeCol text,
-                       float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null)
-        => Draw(b, atlas, baseDrop, bg, text.Rgb, text.A, clampRight, clampBottom, skin);
+                       float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null,
+                       float maxW = 0f, bool centered = false)
+        => Draw(b, atlas, baseDrop, bg, text.Rgb, text.A, clampRight, clampBottom, skin, maxW, centered);
 
     private void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
                       (float r, float g, float b, float a) bg, uint textRgb, float textAlpha,
-                      float clampRight, float clampBottom, Skin? skin)
+                      float clampRight, float clampBottom, Skin? skin, float maxW, bool centered)
     {
         float alpha = Alpha;
         if (alpha <= 0f || _text.Length == 0) return;
         float pad = Pad, lh = atlas.LineHeight;
-        float maxW = clampRight < float.MaxValue ? MathF.Min(MaxW, MathF.Max(40f, clampRight - 2f * pad)) : MaxW;
+        float limit = maxW > 0f ? maxW : MaxW;
+        float wrapW = clampRight < float.MaxValue ? MathF.Min(limit, MathF.Max(40f, clampRight - 2f * pad)) : limit;
         int lines = 0; float widest = 0f;
-        Wrap(atlas, _text, maxW, null, 0f, 0f, 0f, 0, ref lines, ref widest);
+        Wrap(atlas, _text, wrapW, null, 0f, 0f, 0f, 0, ref lines, ref widest);
         if (lines == 0) return;
         float w = widest + 2f * pad, h = lines * lh + 2f * pad;
         float x0 = _x, y0 = _bottom + 2f;
@@ -151,14 +154,14 @@ public sealed class Tooltip
             b.Rect(x0, y0, x0 + w, y0 + h, bg.r, bg.g, bg.b, 0.98f * bg.a * alpha);
         }
         int drawn = 0; float _ = 0f;
-        Wrap(atlas, _text, maxW, b, x0 + pad, y0 + pad + baseDrop, lh, textRgb, ref drawn, ref _, alpha * textAlpha);
+        Wrap(atlas, _text, wrapW, b, x0 + pad, y0 + pad + baseDrop, lh, textRgb, ref drawn, ref _, alpha * textAlpha, widest, centered);
     }
 
     /// <summary>Greedy word wrap: one pass counts lines and the widest line (no batch), the same pass with a
-    /// batch draws them. Breaks at spaces; a word wider than the box is cut at the box. Colour tokens take no room,
-    /// and a colour carries on to the next line.</summary>
+    /// batch draws them. Honours hard breaks (<c>\n</c>, <c>\r</c>, <c>\r\n</c>) including empty lines, breaks soft
+    /// wraps at spaces (a word wider than the box is cut at the box), and carries colour tokens across every break.</summary>
     private static void Wrap(GlyphAtlas atlas, string s, float maxW, VertexBatch? b, float x, float baseline, float lh,
-                             uint rgb, ref int lines, ref float widest, float alpha = 1f)
+                             uint rgb, ref int lines, ref float widest, float alpha = 1f, float boxW = 0f, bool centered = false)
     {
         var pen = new ColorTokens.Pen(stackalloc uint[ColorTokens.MaxDepth], rgb);
         float lineW = 0f, wordW = 0f;
@@ -168,6 +171,17 @@ public sealed class Tooltip
             int token = ColorTokens.At(s, i, out _, out _);
             if (token > 0) { i += token; continue; }
             Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int len);
+            if (ru.Value is '\r' or '\n')
+            {
+                Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, ref pen, alpha, ref widest, lineW + wordW, boxW, centered);
+                lines++;
+                int next = i + len;
+                if (ru.Value == '\r' && next < s.Length && s[next] == '\n') next++;
+                lineStart = wordStart = next;
+                lineW = wordW = 0f;
+                i = next;
+                continue;
+            }
             float adv = atlas.AdvanceOf(ru);
             if (ru.Value == ' ')
             {
@@ -177,13 +191,13 @@ public sealed class Tooltip
             {
                 if (lineW + wordW + adv > maxW && lineW > 0f)
                 {
-                    Emit(atlas, s, lineStart, wordStart, b, x, baseline + lines * lh, ref pen, alpha, ref widest, lineW);
+                    Emit(atlas, s, lineStart, wordStart, b, x, baseline + lines * lh, ref pen, alpha, ref widest, lineW, boxW, centered);
                     lines++;
                     lineStart = wordStart; lineW = 0f;
                 }
                 else if (lineW + wordW + adv > maxW)
                 {
-                    Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, ref pen, alpha, ref widest, wordW);
+                    Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, ref pen, alpha, ref widest, wordW, boxW, centered);
                     lines++;
                     lineStart = i; wordStart = i; wordW = 0f;
                 }
@@ -193,18 +207,19 @@ public sealed class Tooltip
         }
         if (i > lineStart)
         {
-            Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, ref pen, alpha, ref widest, lineW + wordW);
+            Emit(atlas, s, lineStart, i, b, x, baseline + lines * lh, ref pen, alpha, ref widest, lineW + wordW, boxW, centered);
             lines++;
         }
     }
 
     private static void Emit(GlyphAtlas atlas, string s, int from, int to, VertexBatch? b, float x, float baseline,
-                             ref ColorTokens.Pen pen, float a, ref float widest, float w)
+                             ref ColorTokens.Pen pen, float a, ref float widest, float w, float boxW, bool centered)
     {
         while (to > from && s[to - 1] == ' ') { w -= atlas.SpaceAdvance; to--; }
+        if (w < 0f) w = 0f;
         if (w > widest) widest = w;
         if (b == null) return;
-        float px = x;
+        float px = centered ? x + (boxW - w) * 0.5f : x;
         int i = from;
         while (i < to)
         {
@@ -319,6 +334,59 @@ public sealed class Tooltip
                 if (vx < -1.01f || vx > 501.01f || vy < -1.01f || vy > 401.01f) { inside = false; break; }
             }
             check.Expect(inside, "at scale 3x a narrow viewport clamps wrap width and bottom edge cleanly");
+
+            // Hard breaks (\n, \r\n), empty lines, trailing space trimming, colour carry-over, centered alignment, zero-alloc draw.
+            Metrics.Scale = 1f;
+            var boxAtlas = new GlyphAtlas { LineHeight = 20, Ascent = 15, SpaceAdvance = 4f };
+            boxAtlas.SetTestGlyph(' ', 4f);
+            for (char ch = 'a'; ch <= 'z'; ch++) boxAtlas.SetTestGlyph(ch, 10f, 8, 12);
+            int ml = 0; float mw = 0f;
+            Wrap(boxAtlas, "ab   \n\ncd\r\nef", MaxW, null, 0f, 0f, 0f, 0, ref ml, ref mw);
+            check.Expect(ml == 4 && Near(mw, 20f),
+                $"hard breaks (LF + CRLF), empty middle line, and trailing space trim (lines={ml}, widest={mw})");
+
+            // Colour carries across both a hard \n break and a soft wrap.
+            string colText = "<c\u00ff\u0020\u0040>aa bb\ncc dd</c> ee";
+            var colVb = new VertexBatch(boxAtlas.SolidU, boxAtlas.SolidV);
+            t.Hover(a, colText, 100f, 10f, 30f); now += full;
+            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0x112233, 2000f, 1000f, maxW: 30f);
+            int colouredGlyphs = 0, defaultGlyphs = 0;
+            foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(colVb.AsSpan()))
+            {
+                if (q[0].U == q[2].U && q[0].V == q[2].V) continue;
+                if (Near(q[0].R, 1f) && Near(q[0].G, 0x20 / 255f) && Near(q[0].B, 0x40 / 255f)) colouredGlyphs++;
+                else if (Near(q[0].R, 0x11 / 255f) && Near(q[0].G, 0x22 / 255f) && Near(q[0].B, 0x33 / 255f)) defaultGlyphs++;
+            }
+            check.Expect(colouredGlyphs == 8 && defaultGlyphs == 2,
+                $"colour carries across soft wrap and hard newline, then closes (coloured={colouredGlyphs}, default={defaultGlyphs})");
+
+            // Centered lines: "abcd" (40px) widest, "ef" (20px) shifted right by 10px relative to x0 + Pad.
+            string cenText = "abcd\nef";
+            t.Hover(bKey, cenText, 100f, 10f, 30f); now += full;
+            colVb.Clear();
+            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, centered: true);
+            float line0X = -1f, line1X = -1f;
+            foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(colVb.AsSpan()))
+            {
+                if (q[0].U == q[2].U && q[0].V == q[2].V) continue;
+                if (line0X < 0f) line0X = q[0].X;
+                else if (q[0].Y > 32f + Pad + 15f) { line1X = q[0].X; break; }
+            }
+            check.Expect(Near(line0X, 100f + Pad) && Near(line1X, 100f + Pad + 10f),
+                $"centered shorter line shifts by (widest-w)/2 (line0X={line0X}, line1X={line1X})");
+
+            string multiCol = "<c\u0081\u0090\u009d>long title line</c>\nshort\n\n<c\u0020\u00cc\u00ff>detail line wrapping across</c>";
+            t.Hover(c, multiCol, 100f, 10f, 30f); now += full;
+            colVb.Clear();
+            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, maxW: 120f, centered: true);
+            long beforeMulti = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                colVb.Clear();
+                t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, maxW: 120f, centered: true);
+            }
+            long deltaMulti = GC.GetAllocatedBytesForCurrentThread() - beforeMulti;
+            check.Expect(deltaMulti == 0, $"100 multi-line coloured centered tooltip draws allocate nothing ({deltaMulti} bytes)");
             t.Leave();
         }
         finally { Clock = real; Timing = realTiming; Metrics.Scale = savedScale; }

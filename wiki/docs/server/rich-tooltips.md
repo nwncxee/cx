@@ -3,12 +3,15 @@
 !!! info "Good to know first"
     Know how to create an ordinary NUI window and assign an element ID with `NuiId`. Read [Using CX From Your Server](using-from-your-server.md) for how to attach `"cx"` members or send policy lines.
 
-A **card** is a rich hover panel that opens beside a NUI element when the player rests the pointer over it. Use cards for item details, side-by-side gear comparisons, spell descriptions, or active effects. You control every color, border, gap, font size, and placement — CX imposes no visual theme of its own.
+A **card** is a rich hover panel that opens beside a NUI element — or beside an item in stock or CX inventory, container, store, barter, or quickbar windows — when the player rests the pointer over it. Use cards for item details, side-by-side gear comparisons, spell descriptions, or active effects. You control every color, border, gap, font size, and placement — CX imposes no visual theme of its own.
+
+!!! tip "Replacing tooltips on stock & CX game windows"
+    You don't need a custom NUI inventory to use rich cards. For a dedicated NWScript & C# walkthrough of item cards on stock and CX inventory, container, store, barter, and quickbar windows (plus `ui.stocktips`), see [Replacing Game Tooltips](replacing-game-tooltips.md).
 
 ![An item card on a fantasy character sheet](../images/card-solasta.webp)
 
-!!! warning "Fallback for vanilla clients"
-    Check `cx_cap_card` before relying on cards. CX does **not** hide stock NUI tooltips when it draws a card, so attach a card for CX players and a regular `NuiTooltip` for everyone else — never both on the same element.
+!!! tip "Fallback for vanilla clients"
+    Check `cx_cap_card` before relying on cards. Starting with `cx_cap_card >= 10`, CX **automatically suppresses** the underlying NUI tooltip (`NuiTooltip`), stock game-window tooltip bubble, or CX inventory/quickbar tooltip whenever a matching card is active — so you can keep a vanilla fallback tooltip on the same element without double tooltips. (Clients with `cx_cap_card <= 9` did not hide stock NUI tooltips.)
 
 ## Building your first card
 
@@ -26,8 +29,9 @@ card.eq1=[{"width":300,"tab":"Rare","blocks":[{"type":"text","size":1.3,"text":"
 ```
 
 - **Send cards when the window opens** — never wait for a hover event.
+- **Stock & CX item windows (`cx_cap_card >= 10`):** Declare `card.@item:<hex>` (lowercase `ObjectToString` without leading zeros) or a `card.@item:*` fallback to show rich cards when hovering items in stock or CX inventory, containers, stores, barter windows, or quickbars. Through headless `cx_policy`, pass the card JSON object/array (or `cardstyle` object) directly via `JsonObjectSet` without double-stringifying. See [Replacing Game Tooltips](replacing-game-tooltips.md) for full NWScript and C# examples.
 - **Side-by-side comparisons:** Put up to **4 card objects** inside the `[ ... ]` array to draw them next to each other.
-- **Clearing cards:** Send `card.<id>=[]` to remove a card from one element, `card.<id>=` to release the key, or `card.*=` to clear every card.
+- **Clearing cards:** Send `card.<id>=[]` to remove a card from one element (and suppress any matching prefix such as `card.@item:*`), `card.<id>=` (or `null` in `cx_policy`) to release the key, or `card.*=` to clear every card.
 
 ## Content blocks & inline markup
 
@@ -132,4 +136,4 @@ Lines exceeding a hard limit are rejected whole and listed under `/policy` (with
 
 For every field, range, and edge case, see the [Cards section of the UI policy contract](https://github.com/nwncxee/cx/blob/main/docs/ui-policy-contract.md#cards).
 
-Next: add live 3D characters, creatures, and items with [Model Views & Paperdolls](model-views.md).
+Next: replace stock inventory and quickbar tooltips in [Replacing Game Tooltips](replacing-game-tooltips.md), or add live 3D characters, creatures, and items with [Model Views & Paperdolls](model-views.md).

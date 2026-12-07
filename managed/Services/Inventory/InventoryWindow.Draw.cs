@@ -418,8 +418,13 @@ internal sealed partial class InventoryWindow
     }
 
     /// <summary>The item tooltip, into a batch of its own that the service draws in the popup band, over NUI and every window.</summary>
-    public void DrawTip(VertexBatch b, GlyphAtlas small)
-        => _tip.Draw(b, small, small.Ascent, C(SubBg), _tipRgb == Nameplate.PlateLayout.Plain ? Tx : ChromeCol.Opaque(_tipRgb), Math.Max(X + W, LootShown ? LootX + LootW : 0f) + 400f * S, Y + H + 200f * S);
+    public void DrawTip(VertexBatch b, GlyphAtlas small, float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null)
+    {
+        if (_tip.Key is uint oid && SuppressItemTip != null && SuppressItemTip(oid)) { _tip.Cut(); return; }
+        float cr = clampRight < float.MaxValue ? clampRight : Math.Max(X + W, LootShown ? LootX + LootW : 0f) + 400f * S;
+        float cb = clampBottom < float.MaxValue ? clampBottom : Y + H + 200f * S;
+        _tip.Draw(b, small, small.Ascent, C(SubBg), Tx, cr, cb, skin, maxW: MathF.Max(Tooltip.MaxW, 300f * S), centered: true);
+    }
 
     /// <summary>The drag ghost: the dragged item's icon under the pointer, where the grabbed cell was.</summary>
     public bool DragIcon(out InvIcon icon)

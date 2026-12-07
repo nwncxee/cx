@@ -237,6 +237,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_nui_hit_try_get(void* outHit);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_hit_try_get_current(void* outHit);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_nui_hit_watch_top_window();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -308,6 +311,7 @@ public static unsafe partial class RustHost
     internal static bool NuiHitInit(HookService hooks) => cxrs_nui_hit_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
     internal static bool NuiHitArmed => cxrs_nui_hit_armed() != 0;
     internal static bool NuiHitTryGet(void* outHit) => cxrs_nui_hit_try_get(outHit) != 0;
+    internal static bool NuiHitTryGetCurrent(void* outHit) => cxrs_nui_hit_try_get_current(outHit) != 0;
     internal static void NuiHitWatchTopWindow() => cxrs_nui_hit_watch_top_window();
     internal static void NuiHitStopWatching() => cxrs_nui_hit_stop_watching();
     internal static bool NuiHitTakeWindowGone() => cxrs_nui_hit_take_window_gone() != 0;

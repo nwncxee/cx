@@ -682,8 +682,26 @@ fn scalar(plan: &mut CxPlan, key: String, v: &JsonNode, src: &str) {
     );
 }
 
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn is_raw_json_policy_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("cardstyle")
+        || (key.len() > 5 && key.as_bytes()[..5].eq_ignore_ascii_case(b"card."))
+}
+
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn policy_scalar(plan: &mut CxPlan, key: String, v: &JsonNode, src: &str, allow_binds: bool) {
+    if is_raw_json_policy_key(&key) && matches!(v.kind, JsonKind::Obj(_) | JsonKind::Arr(_)) {
+        let is_bind = matches!(&v.kind, JsonKind::Obj(entries) if entries.len() == 1 && entries[0].0 == "bind");
+        if !is_bind {
+            plan.sets.push(CxSet {
+                key,
+                value: String::from(v.raw(src)),
+                bind: None,
+            });
+            return;
+        }
+    }
     let reason = if allow_binds {
         "a policy value is a number, text, bool, null, list of numbers or {\"bind\": name}"
     } else {
@@ -1035,6 +1053,18 @@ pub fn bound_text_from_json(json: &str) -> Option<String> {
     parse_json(json).ok().map(|n| n.bound_text(json))
 }
 
+/// Extract a per-key bound policy value from an update JSON payload.
+/// For raw-JSON card keys (`card.*`, `cardstyle`), JSON objects and arrays preserve their raw JSON
+/// slice; `null` clears/releases the key (`""`); scalars and all other keys use [`JsonNode::bound_text`].
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn bound_policy_value_from_json(key: &str, json: &str) -> Option<String> {
+    let node = parse_json(json).ok()?;
+    if is_raw_json_policy_key(key) && matches!(node.kind, JsonKind::Obj(_) | JsonKind::Arr(_)) {
+        return Some(String::from(node.raw(json)));
+    }
+    Some(node.bound_text(json))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1197,6 +1227,110 @@ mod tests {
 
         let bad_json = translate_policy_update("{bad");
         assert_eq!(bad_json.refused.len(), 1);
+    }
+
+    #[test]
+    fn cx_policy_card_keys_emit_raw_json_objects_and_arrays() {
+        let p = translate(
+            "",
+            r##"{"cx_policy":{
+                "cardstyle":{"bg":"#14171d","border":"#a58a52"},
+                "card.@item:1234":[{"width":260,"blocks":[{"type":"text","text":"Sword"}]}],
+                "card.@item:*":{"width":220,"blocks":[{"type":"loading","text":"Loading..."}]},
+                "card.@item:5678":[],
+                "card.bound":{"bind":"card_b"},
+                "card.@item:9999":null,
+                "card.*":null
+            }}"##,
+        );
+        assert!(p.headless);
+        assert!(p.refused.is_empty(), "refused: {:?}", p.refused);
+        assert_eq!(p.sets[0], CxSet { key: "card.*".into(), value: "".into(), bind: None });
+        assert!(p.sets.contains(&CxSet {
+            key: "cardstyle".into(),
+            value: r##"{"bg":"#14171d","border":"#a58a52"}"##.into(),
+            bind: None,
+        }));
+        assert!(p.sets.contains(&CxSet {
+            key: "card.@item:1234".into(),
+            value: r#"[{"width":260,"blocks":[{"type":"text","text":"Sword"}]}]"#.into(),
+            bind: None,
+        }));
+        assert!(p.sets.contains(&CxSet {
+            key: "card.@item:*".into(),
+            value: r#"{"width":220,"blocks":[{"type":"loading","text":"Loading..."}]}"#.into(),
+            bind: None,
+        }));
+        assert!(p.sets.contains(&CxSet {
+            key: "card.@item:5678".into(),
+            value: "[]".into(),
+            bind: None,
+        }));
+        assert!(p.sets.contains(&CxSet {
+            key: "card.bound".into(),
+            value: String::new(),
+            bind: Some("card_b".into()),
+        }));
+        assert!(p.sets.contains(&CxSet {
+            key: "card.@item:9999".into(),
+            value: String::new(),
+            bind: None,
+        }));
+
+        // Bound policy update also accepts raw JSON objects/arrays for card.* and cardstyle.
+        let upd = translate_policy_update(
+            r#"{"cardstyle":{"pad":8},"card.@item:abcd":[{"blocks":[{"text":"Helm"}]}]}"#,
+        );
+        assert!(upd.refused.is_empty(), "refused: {:?}", upd.refused);
+        assert_eq!(upd.sets.len(), 2);
+        assert_eq!(upd.sets[0].value, r#"{"pad":8}"#);
+        assert_eq!(upd.sets[1].value, r#"[{"blocks":[{"text":"Helm"}]}]"#);
+    }
+
+    #[test]
+    fn bound_policy_value_from_json_preserves_raw_json_for_card_keys() {
+        let arr = r#"[{"width":260,"blocks":[{"type":"text","text":"Sword"}]}]"#;
+        let obj = r#"{"width":220,"blocks":[{"type":"loading","text":"Loading..."}]}"#;
+        let style = r##"{"bg":"#14171d","border":"#a58a52"}"##;
+
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:1234", arr).as_deref(),
+            Some(arr)
+        );
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:*", obj).as_deref(),
+            Some(obj)
+        );
+        assert_eq!(
+            bound_policy_value_from_json("cardstyle", style).as_deref(),
+            Some(style)
+        );
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:5678", "[]").as_deref(),
+            Some("[]")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:5678", "null").as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("cardstyle", "null").as_deref(),
+            Some("")
+        );
+        // Non-card keys keep scalar bound_text behavior.
+        assert_eq!(
+            bound_policy_value_from_json("vfog.haze", "0.25").as_deref(),
+            Some("0.25")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("vfog.enabled", "true").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("vfog.haze", r#"{"x":1}"#).as_deref(),
+            Some("")
+        );
+        assert_eq!(bound_policy_value_from_json("card.@item:1", "{bad"), None);
     }
 
     #[test]

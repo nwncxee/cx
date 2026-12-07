@@ -414,6 +414,23 @@ pub unsafe extern "C" fn cxrs_nui_hit_try_get(out_hit: *mut NuiHit) -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_hit_try_get_current(out_hit: *mut NuiHit) -> u8 {
+    if out_hit.is_null() {
+        return 0;
+    }
+    match unsafe { nui_hit_test::try_get_current() } {
+        Some(h) => {
+            unsafe { *out_hit = h };
+            1
+        }
+        None => {
+            unsafe { *out_hit = NuiHit::zeroed() };
+            0
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_hit_watch_top_window() {
     nui_hit_test::watch_top_window();
 }

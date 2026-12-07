@@ -24,6 +24,8 @@ internal static class UiKnobs
     internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, TextEdit, Streaming, HideHudCursor;
     /// <summary>Every CX tooltip's dwell and fade times, read live by <see cref="Tooltip"/>.</summary>
     internal static readonly Knob<float> TipDelay, TipFadeIn, TipFadeOut;
+    /// <summary>Draw tooltips on stock game windows with CX's own tooltip box instead of the built-in bubble.</summary>
+    internal static readonly Knob<bool> StockTips;
     /// <summary>The one look every CX window follows (<see cref="Theme"/>); a server may hold both.</summary>
     internal static readonly Knob<string> Look, Palette;
     /// <summary>The custom palette's colour per <see cref="Role"/>, index-aligned; editable while <see cref="Palette"/> is custom.</summary>
@@ -96,6 +98,8 @@ internal static class UiKnobs
                  help: "Read palette-file text from the clipboard into the custom colours and switch to Custom.");
         Theme.SetFound(System.Array.Empty<Palette>());
         G.Section("Tooltips");
+        StockTips = G.Toggle("stocktips", "Use CX tooltips for game windows", false,
+                             help: "Draws tooltips on stock game windows (inventory, containers, stores, spellbook, character sheet, quickbar, HUD buttons) with CX's font, colours, look, and fade timings instead of the game's built-in bubble.").AllowServer();
         TipDelay = G.Slider("tipdelay", "Tooltip delay", 0f, 2f, 0.05f, Tooltip.DelaySec, "s", Tier.Advanced,
                             help: "How long the pointer rests on something before its tooltip shows, in every CX window and on the CX quickbar. Moving to a neighbour while one shows skips the wait.").AllowServer();
         TipFadeIn = G.Slider("tipfadein", "Tooltip fade in", 0f, 1f, 0.01f, Tooltip.FadeInSec, "s", Tier.Advanced, help: "How long a tooltip takes to fade in. 0 shows it at once.").AllowServer();
@@ -151,6 +155,8 @@ internal static class UiCategory
         foreach (string dead in new[] { "/np", "/ct", "/qbar", "/compass" }) check.Expect(!live.Knows(dead), $"{dead} is gone");
         check.Expect(KnobGroup.Find("ui.look") is Knob<string> { Default: Theme.LookNative } && KnobGroup.Find("ui.palette") is Knob<string> { Default: "slate" },
           "ui.look and ui.palette bind with their defaults");
+        check.Expect(KnobGroup.Find("ui.stocktips") == UiKnobs.StockTips && !UiKnobs.StockTips.Default && UiKnobs.StockTips.Tier == Tier.User,
+          "ui.stocktips is a User toggle defaulting off");
         Theme.SelfCheck(log);
         PaletteText.SelfCheck(log);
         NativeChrome.SelfCheck(log);

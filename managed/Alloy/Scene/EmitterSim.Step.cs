@@ -221,6 +221,18 @@ internal static unsafe partial class EmitterSim
         Spin(ref slot, ref e, dt);
     }
 
+    /// <summary>Should an Explosion emitter defer its one-shot burst while its custom texture is still actively
+    /// loading? Advances <paramref name="texWait"/> up to <see cref="ExplosionTexWaitMax"/> so short-lived spell
+    /// explosions (e.g. 0.2s–0.4s) do not age out unseen on first cast without stalling the main thread.</summary>
+    internal static bool ShouldDeferExplosionBurst(bool chunk, bool asked, int birthRate, float modeClock,
+                                                   bool texPending, float dt, ref float texWait)
+    {
+        if (chunk || !asked || birthRate <= 0 || modeClock >= 1f) return false;
+        if (!texPending) return false;
+        texWait += MathF.Max(dt, 0f);
+        return texWait < ExplosionTexWaitMax;
+    }
+
     /// <inheritdoc cref="ExplosionAge"/>
     private static void ExplosionBirth(ref Slot slot, ref Emitter e, IntPtr scene, float dt)
     {
@@ -236,6 +248,20 @@ internal static unsafe partial class EmitterSim
 
         int n = (int)e.BirthRate;
         bool asked = e.Detonate;
+        if (asked && n > 0 && e.M.ModeClock < 1f && !slot.Chunk && slot.Part >= 0)
+        {
+            uint texId = TexOf(ref slot, slot.Part);
+            var id = new TexId(texId);
+            bool texPending = !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading
+                              && !TexRegistry.TryDrawable(id, out _, out _);
+            if (ShouldDeferExplosionBurst(slot.Chunk, asked, n, e.M.ModeClock, texPending, dt, ref slot.TexWait))
+            {
+                // Preserve one-frame ChDetonate pulses and keep sleep/idle fast paths awake until texture lands.
+                if ((uint)e.Part < (uint)SceneDb.MaxParts) SceneDb.PartDetonate[e.Part] = 1;
+                return;
+            }
+            slot.TexWait = 0f;
+        }
         float latch = 0f;
         if (asked)
         {

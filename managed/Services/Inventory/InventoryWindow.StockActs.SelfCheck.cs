@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Inventory;
 
@@ -111,10 +112,11 @@ internal sealed partial class InventoryWindow
         InventoryWindow w = b.W;
         // Given an item named <cwwþ>Magical Belt</c>
         // When the player hovers it in the CX inventory
-        // Then the tooltip reads Magical Belt in that colour, with no code visible
+        // Then the tooltip preserves the inline colour token so Tooltip.Draw paints Magical Belt in 0x7777fe
         w.MouseMove(b.Cx(7), b.Cy(0));
-        check.Expect(w._tip.Text == "Magical Belt" && w._tipRgb == 0x7777fe,
-                     $"a coloured name's tooltip shows the name in its colour, no code ('{w._tip.Text}', 0x{w._tipRgb:x})");
+        bool hasCol = ColorTokens.At(w._tip.Text, 0, out bool open, out uint rgb) == 6 && open && rgb == 0x7777fe;  // not-an-offset: colour
+        check.Expect(w._tip.Text == "<cww\u00fe>Magical Belt</c>" && hasCol,
+                     $"a coloured name's tooltip keeps its inline colour token ('{w._tip.Text}', 0x{rgb:x})");
         w.MouseMove(5000f, 5000f);
 
         // Given that item
@@ -129,9 +131,12 @@ internal sealed partial class InventoryWindow
 
         // Given a container with a coloured name
         // When the player opens it
-        // Then the loot pane's title shows no code
+        // Then the loot pane's title keeps its inline colour token for UiText.Draw
         w.Loot.Reset(LootChest, b.Now); w.Loot.Title = "<cÿ×\u0000>Treasure Chest</c>";
-        check.Expect(w.LootTitle() == "Treasure Chest", $"the loot pane's title shows a coloured name without its code ('{w.LootTitle()}')");
+        string title = w.LootTitle();
+        bool titleCol = ColorTokens.At(title, 0, out open, out rgb) == 6 && open && rgb == 0xffd700;  // not-an-offset: colour
+        check.Expect(title == "<c\u00ff\u00d7\u0000>Treasure Chest</c>" && titleCol,
+                     $"the loot pane's title keeps its inline colour token ('{title}', 0x{rgb:x})");
         w.Loot.Reset(InventoryModel.Invalid, b.Now);
     }
 

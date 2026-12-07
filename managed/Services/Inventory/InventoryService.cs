@@ -74,6 +74,8 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
         _inv.Act = OnAction;
         _inv.NameOf = InventoryNative.Name;
+        _inv.TipOf = InventoryNative.ItemTooltip;
+        _inv.SuppressItemTip = Cards.CardService.CoversItem;
         _inv.Targeting = static () => TargetFire.Live() != IntPtr.Zero;
         _inv.HoverItem = InventoryNative.PriceInStore;
         _inv.StoreDrag = InventoryNative.StoreDrag;
@@ -127,6 +129,16 @@ public sealed unsafe partial class InventoryService : IExtenderService
     {
         r = (_inv.X, _inv.Y, _inv.W, _inv.H);
         return _inv.Open;
+    }
+
+    /// <summary>The item currently hovered in the CX inventory or loot pane and its screen rect (for rich cards). Zero-alloc.</summary>
+    internal static bool TryGetHoveredItem(out uint oid, out float x, out float y, out float w, out float h)
+    {
+        oid = InventoryModel.Invalid; x = y = w = h = 0f;
+        if (!GameGate.InGame || Native.ModalPanelUp() || _window == null) return false;
+        if (!RustHost.UiMouseState(out int mx, out int my)) return false;
+        if (UiHost.HitTest(mx, my) != _window || _window.CoveredByNui(UiInputService.NuiCovers(mx, my))) return false;
+        return _inv.TryGetHoveredItem(mx, my, out oid, out x, out y, out w, out h);
     }
 
     /// <summary>The master flipped: an open CX window closes (and tells the server) on its next frame, so the stock panel
@@ -482,10 +494,13 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static void DrawTip()
     {
         if (!_inv.Open || !GameGate.InGame || _text == null || _small == null || Native.ModalPanelUp()) return;
+        Skin? skin = null;
+        if (Theme.IsNative && _skin.Arm(_log, "")) { _skin.Begin(); skin = _skin; }
         VertexBatch b = _inv.TipBatch ??= new VertexBatch(_text.SolidU, _text.SolidV);
         b.Reset(_text.SolidU, _text.SolidV);
         b.Outline = Halo;
-        _inv.DrawTip(b, _small);
+        _inv.DrawTip(b, _small, TextRig.ViewportW, TextRig.ViewportH, skin);
+        skin?.Flush();
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 

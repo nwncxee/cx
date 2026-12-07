@@ -184,7 +184,7 @@ internal static partial class GpuGolden
     /// world's folded projection <paramref name="proj"/> and its frame counter <paramref name="frame"/>; the rest zero.</summary>
     private static BufferId EngineBlockFor(VkBackend vk, in Matrix4x4 proj, int frame, string label)
     {
-        var b = new EngineBlockPacked { Proj = proj };
+        var b = new EngineBlockPacked { Proj = proj, View = Matrix4x4.Identity, ViewInv = Matrix4x4.Identity };
         b.Tail.Frame = frame;
         BufferId u = vk.CreateBuffer(new BufferDesc(AlloyRenderer.EngineBytes, BufferUse.Uniform | BufferUse.CopyDst,
                                                     MemoryKind.Device, label + " engine block"));

@@ -152,7 +152,7 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     /// newer terms at -1.</summary>
     internal struct LitLoc
     {
-        public int Oit, OitDim, OitGob, LightRecOn;
+        public int Oit, OitDim, OitGob, LightRecOn, FbBound;
         public int Decal, DecalZ;   // CX-273: the decal layer's mode and the projection terms its depth test reads
         public int Solid;           // a wash's solid interior (Issue._solidPass)
         public int Tex, Vp, Base, Cut, Viz, Ssao, SsaoOn, SsaoHalf, AoDirect, AoCutout, AoMapOff,

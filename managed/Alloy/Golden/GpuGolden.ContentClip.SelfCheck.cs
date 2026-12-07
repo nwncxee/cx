@@ -17,7 +17,7 @@ internal static partial class GpuGolden
         if (fs.Length == 0 || vs.Length == 0) return;
         System.Numerics.Matrix4x4 proj = WorldDepth.Fold(AlloyCamera.Perspective(45f, 1f, 0.5f, 200f));
         PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(1, 6)
-                                           + $"const mat4 m_proj = {Mat(proj)};\n" + fs + vs
+                                           + $"const mat4 uEngProj = {Mat(proj)};\n" + fs + vs
                                            + "void main() { vec3 f = CxConClip(), v = CxConClipV();\n"
                                            + "  uOut[0] = f.x; uOut[1] = f.y; uOut[2] = f.z; uOut[3] = v.x; uOut[4] = v.y; uOut[5] = v.z; }\n",
                                            "golden content clip");

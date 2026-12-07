@@ -27,8 +27,10 @@ public sealed unsafe partial class AlloyRenderer
         public ImageId Col, Dep;
         public int W, H;
         public bool Failed, Logged, NoiseMissed;
-        /// <summary>The snapshot holds this frame's scene and the water binds may read it.</summary>
+        /// <summary>The snapshot holds this frame's scene and the water / content binds may read it.</summary>
         public bool Ready;
+        /// <summary>Stock <see cref="VkPrograms.Id.Water"/> has both its compiled program and <c>solid_noise</c>.</summary>
+        public bool NoiseReady;
         /// <summary>This frame's env map is on Vulkan, so <c>uEnvOk</c> is honest.</summary>
         public bool EnvLive;
         public SamplerId Snap, Noise;
@@ -92,20 +94,27 @@ public sealed unsafe partial class AlloyRenderer
         VkWaterState s = _vkWater;
         if (s.Dev != vk) _vkWater = s = new VkWaterState { Dev = vk, View = s.View, Proj = s.Proj };
         s.Ready = false;
-        if (s.Failed || !FrameSnapshot.Usable || !_waterArmed) return false;
-        if (!VkWaterEnsure(vk, s, w, h, log)) return false;
-        // the wave field IS the solid_noise texture at four scales, so a stand-in is a different sea rather
-        // than a slightly wrong one: the class sits out instead, named
-        if (FrameSnapshot.Noise == 0)
+        s.NoiseReady = false;
+        if (!FrameSnapshot.Usable || !_waterArmed) return false;
+        bool anyHosted = false, anyStock = false;
+        for (int g = _gBlendEnd; g < _gWaterEnd; g++)
         {
-            if (!s.NoiseMissed)
-            {
-                s.NoiseMissed = true;
-                log.Always("AlloyRenderer: the Vulkan water class sits out -- neither the engine's solid_noise nor "
-                         + "CX's own copy of it is mirrored on Vulkan, and without one the wave field has no amplitude");
-            }
-            return false;
+            if (_gCls[g] != (byte)AlloyClass.Water) continue;
+            if (VkWaterIsHostedContent(_gFeat[g])) anyHosted = true;
+            else anyStock = true;
         }
+        if (anyStock && !s.Failed) VkWaterProgramEnsure(vk, s, log);
+        // the wave field IS the solid_noise texture at four scales, so stock water sits out without it;
+        // custom sample_framebuffer 2 content shaders only need the colour/depth snapshot and proceed regardless.
+        if (anyStock && FrameSnapshot.Noise == 0 && !s.NoiseMissed)
+        {
+            s.NoiseMissed = true;
+            log.Always("AlloyRenderer: the Vulkan water class sits out -- neither the engine's solid_noise nor "
+                     + "CX's own copy of it is mirrored on Vulkan, and without one the wave field has no amplitude");
+        }
+        s.NoiseReady = !s.Failed && s.Prog != null && FrameSnapshot.Noise != 0;
+        if (!anyHosted && !s.NoiseReady) return false;
+        if (!VkWaterTargetsEnsure(vk, s, w, h, log)) return false;
         VkColourState c = _vkc;
         int x0 = 0, y0 = 0, cw = w, ch = h;
         if (s.Proj.M11 > 0f && s.Proj.M22 > 0f)
@@ -129,6 +138,30 @@ public sealed unsafe partial class AlloyRenderer
             s.Logged = true;
             log.Always($"AlloyRenderer: the Vulkan water class is LIVE at {w}x{h} -- the one framebuffer copy, then "
                      + $"screen-space refraction and reflection off it{(s.EnvLive ? "" : " (the scene has no env map)")}");
+        }
+        return true;
+    }
+
+    /// <summary>The snapshot pair and its linear sampler, independent of the stock water stage so custom
+    /// <c>sample_framebuffer 2</c> content shaders still receive the scene copy even if stock water stood down.</summary>
+    private static bool VkWaterTargetsEnsure(VkBackend vk, VkWaterState s, int w, int h, ExtenderLog log)
+    {
+        if (w <= 0 || h <= 0) return false;
+        if (s.Snap.IsNull) s.Snap = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        if (s.Snap.IsNull) return false;
+        if (s.W == w && s.H == h && !s.Col.IsNull && !s.Dep.IsNull) return true;
+        vk.Destroy(s.Col);
+        vk.Destroy(s.Dep);
+        s.Col = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1,
+                                             ImageUse.Sampled | ImageUse.CopyDst, "vk water colour copy", AliasLanes.Wide));
+        s.Dep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, 1,
+                                             ImageUse.Sampled | ImageUse.CopyDst, "vk water depth copy", AliasLanes.Record));
+        s.W = w; s.H = h;
+        if (s.Col.IsNull || s.Dep.IsNull)
+        {
+            log.Always($"AlloyRenderer: the Vulkan water snapshot at {w}x{h} was REFUSED (logged above) -- the water "
+                     + "class is not drawn at this size");
+            return false;
         }
         return true;
     }
@@ -175,29 +208,6 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>The snapshot pair, the stage and its two samplers, made once per device and resized with the view.
-    /// False = the class stood down (logged), for the session when the stage refused.</summary>
-    private static bool VkWaterEnsure(VkBackend vk, VkWaterState s, int w, int h, ExtenderLog log)
-    {
-        if (!VkWaterProgramEnsure(vk, s, log)) return false;
-        if (w <= 0 || h <= 0) return false;
-        if (s.W == w && s.H == h && !s.Col.IsNull) return true;
-        vk.Destroy(s.Col);
-        vk.Destroy(s.Dep);
-        s.Col = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1,
-                                             ImageUse.Sampled | ImageUse.CopyDst, "vk water colour copy", AliasLanes.Wide));
-        s.Dep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, 1,
-                                             ImageUse.Sampled | ImageUse.CopyDst, "vk water depth copy", AliasLanes.Record));
-        s.W = w; s.H = h;
-        if (s.Col.IsNull || s.Dep.IsNull)
-        {
-            log.Always($"AlloyRenderer: the Vulkan water snapshot at {w}x{h} was REFUSED (logged above) -- the water "
-                     + "class is not drawn at this size");
-            return false;
-        }
-        return true;
-    }
-
     /// <summary>Room for the class's binds and draws; a growth is one allocation and one log line.</summary>
     private const int WaterArenaBytes = 1 << 18;
 
@@ -232,14 +242,37 @@ public sealed unsafe partial class AlloyRenderer
         BindPass(s.CubeCount, viewport, near, far);
     }
 
-    /// <summary>The water class into <paramref name="side"/>, as <c>Issue</c> draws it: depth writes on, the
-    /// material's own blend pair, and the stage bound once. False only on a refused bind.</summary>
+    /// <summary>Is <paramref name="feat"/> a hosted custom content shader for <see cref="AlloyClass.Water"/>? True
+    /// whenever the material names a content pair that has not settled onto the plain stock path (regardless of
+    /// <c>RecipeFlag.Lit</c>, so unlit/additive/decal <c>sample_framebuffer 2</c> shaders still host); a pair whose
+    /// halves settled as plain or refused routes back to stock water instead of skipping permanently.</summary>
+    internal static bool VkWaterIsHostedContent(int feat)
+        => ShaderFeatures.IsContent(feat) && !ContentPrograms.IsPlain(feat);
+
+    /// <summary>Whether a hosted <c>sample_framebuffer 2</c> content batch writes depth: additive effects
+    /// (<c>blending additive</c>, dst = <see cref="Issue.AuroraOne"/>) leave depth untouched; non-additive
+    /// refraction/volume shaders write depth (including rewritten <c>gl_FragDepth</c>).</summary>
+    internal static bool VkWaterContentDepthWrite(byte dst) => dst != Issue.AuroraOne;
+
+    /// <summary>The routing verdict for one <see cref="AlloyClass.Water"/> batch: stock water requires both the
+    /// snapshot and <c>solid_noise</c>, whereas custom <c>sample_framebuffer 2</c> content shaders route strictly to
+    /// <see cref="ContentPrograms"/> and skip rather than falling back to stock water while compiling.</summary>
+    internal enum VkWaterRoute : byte { Skip, HostedContent, StockWater }
+
+    /// <inheritdoc cref="VkWaterRoute"/>
+    internal static VkWaterRoute VkWaterRouteFor(bool isContent, bool hostedReady, bool snapshotReady, bool noiseReady)
+        => !snapshotReady ? VkWaterRoute.Skip
+         : isContent ? (hostedReady ? VkWaterRoute.HostedContent : VkWaterRoute.Skip)
+         : noiseReady ? VkWaterRoute.StockWater : VkWaterRoute.Skip;
+
+    /// <summary>The water class into <paramref name="side"/>: hosted <c>sample_framebuffer 2</c> content shaders draw
+    /// through <see cref="ContentPrograms"/>, and plain water draws through <see cref="VkPrograms.Id.Water"/>.</summary>
     private static bool VkWaterIssue(CommandList side, ref VkBound b, int from, int to, in Matrix4x4 vp, int* viewport,
                                      float near, float far, bool indirect)
     {
         VkWaterState s = _vkWater;
         VkColourState c = _vkc;
-        if (!s.Ready || s.Prog == null) return true;
+        if (!s.Ready) return true;
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : c.Slots;
         var push = new VkBatchPush();
         for (int g = from; g < to; g++)
@@ -249,8 +282,28 @@ public sealed unsafe partial class AlloyRenderer
             bool blend = AlloyClasses.Blends(cls);
             int blendKey = blend ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
             push.AlphaCut = AlloyClasses.Discard(cls);
-            if (!VkBatch(side, ref b, s.Prog, g, VkTargets.Forward, blendKey, new DepthState(true, true, WorldDepth.NearerOrEqual),
-                         VkRaster(g), slots, _gTex[g], ref push, vp, viewport, near, far, CullPassVk.PhaseColour, indirect))
+            int feat = _gFeat[g];
+            bool isContent = VkWaterIsHostedContent(feat);
+            VkProg? cp = null;
+            if (isContent && ContentPrograms.AskReady(feat))
+            {
+                cp = VkContent(feat, ContentVariant.Forward);
+                if (cp != null && !c.Dev!.UnderHold)
+                {
+                    int fmt = _gVao[g] & ~DbArenaVaoBit;
+                    if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
+                        || !VkTryPipeline(cp, fmt, VkTargets.Forward, blendKey, out _, asyncOnly: true))
+                        cp = null;
+                }
+            }
+            VkWaterRoute route = VkWaterRouteFor(isContent, cp != null, s.Ready, s.NoiseReady && s.Prog != null);
+            if (route == VkWaterRoute.Skip) { c.Skipped += _gLen[g]; continue; }
+            VkProg prog = route == VkWaterRoute.HostedContent ? cp! : s.Prog!;
+            bool depthWrite = route == VkWaterRoute.HostedContent ? VkWaterContentDepthWrite(_gDst[g]) : true;
+            int tex = route == VkWaterRoute.HostedContent ? (prog.TexBound ? _gTex[g] : 0) : _gTex[g];
+            if (!VkBatch(side, ref b, prog, g, VkTargets.Forward, blendKey,
+                         new DepthState(true, depthWrite, WorldDepth.NearerOrEqual),
+                         VkRaster(g), slots, tex, ref push, vp, viewport, near, far, CullPassVk.PhaseColour, indirect))
                 continue;
             Counters._batches++;
             Counters._draws += _gLen[g];
@@ -260,7 +313,11 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The copy's readers and the class's draw are done: the snapshot is no longer bound.</summary>
-    private static void VkWaterDone() => _vkWater.Ready = false;
+    private static void VkWaterDone()
+    {
+        _vkWater.Ready = false;
+        _vkWater.NoiseReady = false;
+    }
 
     /// <summary>Off-device: the snapshot pair matches the scene targets it is copied from, and the stage reads the
     /// pair with <c>texture()</c>, which is why both samplers filter linearly as GL's copy does. Oracles: the
@@ -286,6 +343,34 @@ public sealed unsafe partial class AlloyRenderer
                   && main.Contains("sunRaw * sunVis")
                   && main.Contains("DiffuseLight = uAreaDiffuse * sunRaw + pointDiffuse;"),
             "water suppresses shallow and visible-bed double shadows on body scatter and env sky reflections using pre-fog transmittance while keeping direct glints shadowed");
+        check.Expect(VkWaterRouteFor(isContent: true, hostedReady: true, snapshotReady: true, noiseReady: false) == VkWaterRoute.HostedContent,
+            "hosted sample_framebuffer 2 content draws when the snapshot is ready even without solid_noise");
+        check.Expect(VkWaterRouteFor(isContent: true, hostedReady: false, snapshotReady: true, noiseReady: true) == VkWaterRoute.Skip,
+            "hosted sample_framebuffer 2 content skips while compiling instead of falling back to stock water");
+        check.Expect(VkWaterRouteFor(isContent: true, hostedReady: true, snapshotReady: false, noiseReady: true) == VkWaterRoute.Skip,
+            "hosted sample_framebuffer 2 content skips when the framebuffer snapshot was not captured");
+        check.Expect(VkWaterRouteFor(isContent: false, hostedReady: false, snapshotReady: true, noiseReady: false) == VkWaterRoute.Skip
+                  && VkWaterRouteFor(isContent: false, hostedReady: false, snapshotReady: true, noiseReady: true) == VkWaterRoute.StockWater,
+            "stock water requires both the snapshot and solid_noise");
+        check.Expect(!VkWaterContentDepthWrite(Issue.AuroraOne) && VkWaterContentDepthWrite(Issue.AuroraOneMinusSrcAlpha),
+            "additive sample_framebuffer 2 content disables depth write while non-additive refraction/volume content writes depth");
+        var waterMtr = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes("customshadervs cx_sc_vkwater_v\ncustomshaderfs cx_sc_vkwater_f\n"), "selfcheck");
+        int wFeat = ContentPrograms.Register(waterMtr);
+        check.Expect(VkWaterIsHostedContent(wFeat) && !ContentPrograms.AskReady(wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), false, snapshotReady: true, noiseReady: true) == VkWaterRoute.Skip,
+            "unsettled sample_framebuffer 2 content pair treats batch as hosted and skips while compiling");
+        ContentPrograms.SelfCheckSettle(wFeat, vsStock: true, cuts: false, setsAlpha: false);
+        check.Expect(VkWaterIsHostedContent(wFeat) && ContentPrograms.AskReady(wFeat) && !Issue.HostedBody(false, wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), ContentPrograms.AskReady(wFeat), snapshotReady: true, noiseReady: false) == VkWaterRoute.HostedContent,
+            "unlit/additive sample_framebuffer 2 content pair hosts via AskReady without requiring RecipeFlag.Lit");
+        ContentPrograms.SelfCheckSettle(wFeat, vsStock: true, cuts: false, setsAlpha: false, plain: true);
+        check.Expect(!VkWaterIsHostedContent(wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), false, snapshotReady: true, noiseReady: true) == VkWaterRoute.StockWater,
+            "a sample_framebuffer 2 pair settled as Plain falls back to StockWater instead of skipping permanently");
+        ContentPrograms.SelfCheckSettle(wFeat, vsStock: true, cuts: false, setsAlpha: false, failed: true);
+        check.Expect(!VkWaterIsHostedContent(wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), false, snapshotReady: true, noiseReady: true) == VkWaterRoute.StockWater,
+            "a sample_framebuffer 2 pair settled as Failed falls back to StockWater instead of skipping permanently");
         log.Info(check.Ok ? "AlloyRenderer.VkWaterSelfCheck: passed" : "AlloyRenderer.VkWaterSelfCheck: FAILED");
     }
 }

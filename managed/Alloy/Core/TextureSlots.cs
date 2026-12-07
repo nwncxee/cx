@@ -170,10 +170,15 @@ internal static class TextureSlots
     /// actively reads count against its 32, and this is the lit stage's 32nd. Declared with <c>layout(binding)</c>.</summary>
     internal const uint VFog = 32;
 
+    /// <summary>The frame snapshot pair as a hosted content fragment stage reads it (<c>cx_content_f.glsl</c>):
+    /// past <see cref="VFog"/> so content stages can read both the scene snapshot and the lit stage's own
+    /// <see cref="Ssao"/> / <see cref="CoverEsm"/> units without a binding collision.</summary>
+    internal const uint ContentFbColor = VFog + 1, ContentFbDepth = VFog + 2;
+
     /// <summary>The images native stages declare (<see cref="StageResources"/>): every half on a unit of its own from
     /// here, past the per-stage budget of 32 every driver Alloy has met reports. A sampler's unit may run up to the
     /// driver's combined count; only the samplers one stage ACTIVELY reads count against its own 32.</summary>
-    internal const uint ResourceBase = VFog + 1;
+    internal const uint ResourceBase = ContentFbDepth + 1;
 
     /// <summary>The sky-visibility map (<see cref="SkyView"/>), read by the lit stage: the highest unit under the
     /// per-stage budget (<see cref="VFog"/> sits past it). Declared behind <c>CX_SKY_VIEW</c>, which <see cref="Programs.WithoutSkyView"/> takes
@@ -334,6 +339,9 @@ internal static class TextureSlots
         check.Expect(ShaderSource.Get("cx_gui_f.glsl").Contains($"layout(binding = {GuiEnv}) uniform sampler2D uEnvMap;"), $"{GuiEnv} uEnvMap (GUI program)");
         check.Expect(FrameSnapshot.FsHead.Contains("uniform sampler2D uFbColor;"), $"{SnapshotColor} uFbColor");
         check.Expect(FrameSnapshot.FsHead.Contains("uniform sampler2D uFbDepth;"), $"{SnapshotDepth} uFbDepth");
+        check.Expect(AlloyRenderer.ContentEnvFs.Contains($"layout(binding = {ContentFbColor}) uniform sampler2D uFbColor;")
+                  && AlloyRenderer.ContentEnvFs.Contains($"layout(binding = {ContentFbDepth}) uniform sampler2D uFbDepth;"),
+            $"{ContentFbColor}/{ContentFbDepth} uFbColor + uFbDepth (content stages)");
         check.Expect(AlloyRenderer.OitOutFs.Contains("uniform sampler2D uOitDepth;"), $"{OitDepth} uOitDepth (blended output)");
         check.Expect(AlloyRenderer.OitOutFs.Contains("uniform ivec2 uOitDim;") && AlloyRenderer.OitOutFs.Contains("uniform int uOitGob;"), "uOitDim/uOitGob are the names the append block declares");
         check.Expect(Particles.ParticleFsHead.Contains("uniform sampler2D uSceneDepth;"), $"{SceneDepth} uSceneDepth");

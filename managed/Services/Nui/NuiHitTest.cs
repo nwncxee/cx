@@ -75,6 +75,14 @@ internal static unsafe class NuiHitTest
         return ok;
     }
 
+    internal static bool TryGetCurrent(out NuiHit hit)
+    {
+        NuiHit tmp = default;
+        bool ok = RustHost.NuiHitTryGetCurrent(&tmp);
+        hit = tmp;
+        return ok;
+    }
+
     internal static bool Pointer(IntPtr ctx, out float x, out float y) => RustHost.NuiHitPointer(ctx, out x, out y);
     internal static bool Contains(float x, float y, float w, float h, float px, float py) => RustHost.NuiHitContains(x, y, w, h, px, py);
     internal static bool OverCurrent(IntPtr ctx) => RustHost.NuiHitOverCurrent(ctx);

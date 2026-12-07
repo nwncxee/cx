@@ -133,6 +133,18 @@ internal static partial class ContentStage
         ["cx_fixredef"] = "#define SHADER_TYPE 2\n#define NORMAL_MAP 1\n#define SPECULAR_MAP 1\n"
                         + "vec2 HelperUV() { return vVertexTexCoords; }\n#define vVertexTexCoords HelperUV()\n#include \"inc_standard\"\n"
                         + "void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n",
+        ["cx_fixfbv"] = "#define SHADER_TYPE 1\n#include \"inc_standard\"\nvarying vec3 vRayOrigin;\nvoid main()\n{\n"
+                      + "    ApplyStandardShader();\n    vRayOrigin = (m_view_inv * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n"
+                      + "    gl_Position.z = -0.9999 * gl_Position.w;\n}\n",
+        ["cx_fixfbf"] = "#define SHADER_TYPE 2\n#include \"inc_standard\"\nvarying vec3 vRayOrigin;\nvoid main()\n{\n"
+                      + "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+                      + "    vec2 uv = gl_FragCoord.xy / vec2(1024.0, 768.0);\n"
+                      + "    vec3 bg = texture2D(texFBColor, uv).rgb + textureLod(texFBColor, uv, 0.0).rgb"
+                      + " + texelFetch(texFBColor, ivec2(gl_FragCoord.xy), 0).rgb;\n"
+                      + "    float d = texture2D(texFBDepth, uv).x;\n"
+                      + "    vec3 nW = mat3(m_view_inv) * vFragmentNormal;\n"
+                      + "    FragmentColor = vec4(bg * max(nW.z, 0.0) + vRayOrigin * 0.0, 1.0);\n"
+                      + "    gl_FragDepth = d;\n    gl_FragColor = FragmentColor;\n}\n",
     };
 
     /// <summary>CX_ALLOY conditionals nested in a dead branch, an <c>#else</c>, an <c>#elif</c> that opens a plain
@@ -340,6 +352,8 @@ internal static partial class ContentStage
         check.Expect(skyV.Outputs.SetEquals(["vSkyDir"]) && skyV.Host.Contains("out mediump vec3 vSkyDir;")
                      && skyF.Host.Contains("in vec3 vSkyDir;"),
                      "sky custom varying vSkyDir did not cross from VS to FS");
+        check.Expect(skyV.Host.Contains("cxConV = CxConView(-uEyePos);") && !skyV.Host.Contains("uCapture == 0 ? uEngView"),
+                     "sky VS half did not stay in camera-centred world space to match cx_skyenv_f");
         check.Expect(skyF.Host.Contains("void CxVanMain()") && skyF.Host.Contains("#define outSkyCol CxVanOut")
                      && skyF.Host.Contains("uniform vec4 cxSkyP0;") && skyF.Host.Contains("uniform int cxSkyOn1;")
                      && !skyF.Host.Contains("CxContentBody") && !skyF.Host.Contains("CxHostSurface"),
@@ -359,6 +373,38 @@ internal static partial class ContentStage
                      && redef.Host.IndexOf("#undef vVertexTexCoords\n", System.StringComparison.Ordinal) == undefAt
                      && redef.Host.Contains("#define CX_CONTENT_SLOT_MASK (~31 | 3)"),
                      $"mid-file #define vVertexTexCoords or map slot mask failed: {redef.Refused}");
+        Result fbV = Translate("cx_fixfbv", false, FixtureText, AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37, partner: "cx_fixfbf");
+        Result fbF = Translate("cx_fixfbf", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37,
+                               fbV.Refused == null ? fbV : null, "cx_fixfbv");
+        check.Expect(fbV.Refused == null && fbF.Refused == null,
+                     $"framebuffer / depth / near-plane fixture pair was refused: {fbV.Refused ?? fbF.Refused}");
+        check.Expect(fbV.Host.Contains("CxConUnfoldVp(") && fbV.Host.Contains("0.5 * (gl_Position.w - gl_Position.z)")
+                     && fbV.Host.Contains("cxConV = "),
+                     "vertex wrapper did not unfold/refold gl_Position.z or establish camera view matrix");
+        check.Expect(fbF.WritesDepth && fbF.ForwardOnly
+                     && fbF.RouteNote.Contains("writes its own depth (forward only)")
+                     && !r.WritesDepth && !r.Host.Contains("CX_CONTENT_FRAGDEPTH"),
+                     "gl_FragDepth write did not mark WritesDepth/ForwardOnly/RouteNote or leaked into non-depth stage");
+        check.Expect(fbF.Host.Contains("CxTexFBColor(uv)") && fbF.Host.Contains("CxTexFBColorLod(uv, 0.0)")
+                     && fbF.Host.Contains("CxTexFBColorFetch(ivec2(gl_FragCoord.xy), 0)")
+                     && fbF.Host.Contains("CxGlDepth(texFBDepth, uv)")
+                     && fbF.Host.Contains("float cxContentFragDepth = -1.0;")
+                     && fbF.Host.Contains("cxContentFragDepth = d;")
+                     && fbF.Host.Contains("#define CX_CONTENT_FRAGDEPTH 1")
+                     && !fbF.Host.Contains("gl_FragDepth")
+                     && fbF.Host.Contains("mat3 cxConViewR = mat3(m_view);")
+                     && fbF.Host.Contains("vFragmentNormal = cxConViewR * vFragmentNormal;")
+                     && fbF.Host.Contains("mat3 cxConViewInvR = mat3(m_view_inv);")
+                     && fbF.Host.Contains("vFragmentNormal = cxConViewInvR * vFragmentNormal;"),
+                     "texFBColor/texFBDepth/gl_FragDepth/view-space normal rewrites failed");
+        string synth = ShaderSource.Get("cx_ownlit_synth.glsl"), tail = ShaderSource.Get("cx_ownlit_tail.glsl");
+        int synthMain = synth.IndexOf("void main()", System.StringComparison.Ordinal);
+        int synthInit = synthMain >= 0 ? synth.IndexOf("gl_FragDepth = gl_FragCoord.z;", synthMain, System.StringComparison.Ordinal) : -1;
+        int firstViz = synthMain >= 0 ? synth.IndexOf("if (uViz ==", synthMain, System.StringComparison.Ordinal) : -1;
+        check.Expect(synthInit > synthMain && synthInit < firstViz
+                     && synth.Contains("clamp(1.0 - cxContentFragDepth, 0.0, 1.0)")
+                     && tail.Contains("clamp(1.0 - cxContentFragDepth, 0.0, 1.0)"),
+                     "CX_CONTENT_FRAGDEPTH must initialize gl_FragDepth before early returns and clamp custom depth writes to [0, 1]");
         log.Info(check.Ok ? "ContentStage.SelfCheck: passed" : "ContentStage.SelfCheck: FAILED");
         return check.Ok;
     }

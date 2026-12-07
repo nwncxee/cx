@@ -7,8 +7,9 @@
 // stage's varyings -- gl_Position, the camera-centred position, the normal, the tangent frame, the texture coords --
 // and a varying of its own reaches the fragment stage by name, as the engine's link does.
 //
-// "View space" is CAMERA-CENTRED WORLD space, as in cx_content_f: world axes, origin at the eye. So m_mv is the model
-// matrix moved by the eye, m_proj the view-projection moved back, and their product the clip position Alloy draws.
+// "View space" is true camera view space (uEngView / uEngViewInv) on main world passes and camera-centred world space
+// on sky stages, captures, and shadow casters, with clip z unfolded to OpenGL [-w, w] during the content vertex stage
+// and refolded back to Alloy's reversed-Z [0, w] on exit.
 
 // ---- the prologue GLRender::LoadAndCompileSingleShader (@0x4d34b0) puts ahead of every content stage
 #define mediump
@@ -45,10 +46,11 @@ uvec2 CxTexHandle(uint i) { return uvec2(i, 0u); }
 
 // ---- what the host region sets before the stage runs: the draw's record and slot, its bone base (-1 unposed), and
 // the derived matrices the macros below name (the row is cx_conbuf's cxConRow)
+uniform int uCapture;
 CxDraw cxConD;
 int cxConDraw;
 int cxConBone;
-mat4 cxConMv, cxConMvp, cxConProj;
+mat4 cxConV, cxConVInv, cxConMv, cxConMvp, cxConProj, cxConVpGl;
 
 // ---- the engine's vertex attributes (GLRender::ConnectShaderData @0x4ce8e0 binds them by name) off the arena's
 #define vPos (vec4(aPos, 1.0))
@@ -90,29 +92,41 @@ vec3 vViewToSurface_n;
 #include "cx_envblk.glsl"
 vec3 CxConClipV()
 {
-    float a = m_proj[2][2], b = m_proj[3][2];
+    float a = uEngProj[2][2], b = uEngProj[3][2];
     float n = b / (a + 1.0), f = b / a;
     return vec3(n, f, 1.0 - n / f);
+}
+mat4 CxConUnfoldVp(mat4 vp)
+{
+#if defined(CX_CAST) || defined(CX_CAST_LAYER)
+    return vp;
+#else
+    vp[0][2] = vp[0][3] - 2.0 * vp[0][2];
+    vp[1][2] = vp[1][3] - 2.0 * vp[1][2];
+    vp[2][2] = vp[2][3] - 2.0 * vp[2][2];
+    vp[3][2] = vp[3][3] - 2.0 * vp[3][2];
+    return vp;
+#endif
 }
 #define clipParams (CxConClipV())
 #define nearClip (clipParams.x)
 #define farClip (clipParams.y)
 #define fDepthToLinearModifier (clipParams.z)
 
-// ---- matrices, in the camera-centred frame
+// ---- matrices, in camera view space (or camera-centred world space on captures / casters)
 #undef m_view
 #undef m_view_inv
 #undef m_proj
 #define m_m (cxConD.model)
-#define m_view (CxConView(-uEyePos))
-#define m_view_inv (CxConView(uEyePos))
+#define m_view cxConV
+#define m_view_inv cxConVInv
 #define m_mv cxConMv
 #define m_mvp cxConMvp
 #define m_proj cxConProj
 #define m_proj_inv (inverse(cxConProj))
-#define m_vp cxVP
-#define m_vp_inv (inverse(cxVP))
-#define m_normal (mat3(cxConD.model))
+#define m_vp cxConVpGl
+#define m_vp_inv (inverse(cxConVpGl))
+#define m_normal (mat3(cxConMv))
 #define m_texture (CxConTexMat(cxConD.rot.xy))
 // m_bones[i] is rewritten to CxConBoneAt(i) by the translator: the palette is the draw's slice of the bone buffer
 #define skinmesh (cxConBone >= 0 ? 1 : 0)
@@ -213,7 +227,7 @@ vec3 CxConClipV()
 #define GammaCorrection 1
 #define lightAreaAmbient uAreaAmbient
 #define lightAreaDiffuse uAreaDiffuse
-#define lightAreaDiffuseDirection uAreaDir
+#define lightAreaDiffuseDirection (mat3(cxConV) * uAreaDir)
 #define lightCutoffRangeMultiplier 1.0
 #define lightFalloffFactor (uAtten.y)
 #define lightMaxIntensityInv (uAtten.x)
@@ -267,7 +281,7 @@ void TransformMainCoordinates()
     vVertexNormal = mat3(m_mv) * n;
     vVertexTangent = mat3(m_mv) * t;
     fTextureHandedness = fHandedness;
-    vPosWorld = vPosView + uEyePos;
+    vPosWorld = (m_view_inv * vec4(vPosView, 1.0)).xyz;
     vVertexTexCoords = mat2(m_texture) * vTcIn;
 }
 #endif

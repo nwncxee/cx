@@ -55,7 +55,7 @@ To apply or release session-scoped policy holds (such as `vfog.*`, `air.*`, `ui.
 - **No window opens:** CX intercepts `cx_policy` at construction, suppresses initialization and rendering completely, and accepts an empty or non-empty `sId` (using a stable id such as `"cx_policy"` is recommended so repeated `NuiCreate` calls replace any prior carrier window server-side).
 - **Session-scoped lifetime:** Holds applied through `cx_policy` behave identically to `PolicySet` (`0x36` / `0x47`) and **survive `NuiDestroy`**, window replacement, and area transitions until released (`null`, `""`, `<prefix>.*`, or `*`) or the next login.
 - **Three payload forms:**
-  - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, or `{"bind": "name"}` for per-key live updates. Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
+  - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, `{"bind": "name"}` for per-key live updates, or raw JSON objects/arrays for `card.*` and `cardstyle` keys (emitted verbatim without double-stringifying; `[]` opts an item/element out of cards while `null`/`""` releases the key). Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
   - **`PolicySet` string:** `{"cx_policy": "vfog.*=\nvfog.enabled=1\nvfog.haze=0.3\n"}`, parsed line-by-line in exact order.
   - **Whole-payload bind:** `{"cx_policy": {"bind": "policy"}}`, registering a persistent carrier so subsequent `NuiSetBind(oPC, nToken, "policy", ...)` calls can push either JSON objects or `PolicySet` strings (or `JsonNull()` as a no-op) without recreating the window.
 - **Refusals:** Invalid keys, unholdable knobs, out-of-range values, or malformed lines/values are recorded in `/policy` and reported back as `refused` NUI events (`element = "cx"`) while the carrier window remains open.
@@ -101,7 +101,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_version` | `major * 1000000 + minor * 1000 + patch`; `0.7.0` is `7000`, `0` for an unversioned build |
 | `cx_cap_itemicon` | `1`: `@item:<hex>` images draw the item's own icon. The server sends a backpack item to the client only while the player's inventory panel is open, so draw a backpack item with `@look:` at any other time |
 | `cx_cap_lookicon` | `1`: `@look:<hex>` images draw a described item (base item, parts, colours). A look whose icon the client cannot compose -- an unknown row, no item built, or icon art it cannot read uncompressed -- draws the base item's own `DefaultIcon` instead, the icon a client without this capability is sent, and the engine's error sprite only when that row names none |
-| `cx_cap_card` | `9`: the client draws the cards declared in `card.<key>` lines (see [Cards](#cards)) and reads the `cardstyle` line and the style fields of [Style](#style), including a role identifier (`@accent`) in place of a colour, `look` for the game's own GUI art, and the glow, diagonal and pulse shape fields. Older values are listed below |
+| `cx_cap_card` | `10`: the client draws the cards declared in `card.<key>` lines (see [Cards](#cards)) on NUI elements and on stock or CX inventory, container, store, barter and quickbar items (`card.@item:<hex>` and `card.@item:*`), automatically hides the underlying NUI, stock or CX tooltip while a card matches, accepts raw JSON objects/arrays for `card.*` and `cardstyle` in `cx_policy`, and reads the `cardstyle` line and the style fields of [Style](#style), including a role identifier (`@accent`) in place of a colour, `look` for the game's own GUI art, and the glow, diagonal and pulse shape fields. Older values are listed below |
 | `cx_cap_palette` | `1`: the client reads `cxpal_<id>.txt` palette files from your content and offers them as `ui.palette` choices (see [Palettes](#palettes)) |
 | `cx_cap_nuirender` | `1`: the `nui.<id>.*` render keys below apply. Live only while Alloy draws NUI, so a client with Alloy off never advertises it |
 | `cx_cap_modelview` | `9`: `@model:<key>` NUI images, cards and the held image draw a live model (see [Model views](#model-views)), live only while Alloy draws and the knobs `nui.enabled` and `nui.modelview` are on, so a client with Alloy off never advertises it. Older values are listed below |
@@ -123,6 +123,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 `cx_cap_card`:
 
+- `9` showed cards on NUI elements only (not stock or CX inventory, container, store, barter or quickbar items), did not match `card.@item:*` prefixes, did not suppress the underlying NUI or stock tooltip when a card matched, and required stringified values for `card.*` / `cardstyle` in `cx_policy`.
 - `8` drew a glow that faded in a straight line over rings 1 px wide, a diagonal gradient whose middle corners were an even mix of its two colours, and a pulse on a sine wave: no `glowfalloff`, `glowstep`, `diagmix` or `pulseshape`. It listed none of its ceilings: it made an item for every distinct `@look:` and baked a face for every text size, without limit, and it cut an icon or image resref over 16 characters to 16 without saying so.
 - `7` had no `look` field: a card was always drawn in flat colour, never in the game's own GUI art, whatever the player's `ui.look`.
 - `6` took no role identifier (`@accent`, `@panelbg/f2`) where a colour goes, and the colours it left alone were fixed: a card drew
@@ -335,22 +336,26 @@ drop, move an item by script, refuse with its own message).
 
 ## Cards
 
-A card is a panel CX draws beside a NUI element while the pointer rests on it: an item's details, a comparison, any
-text and icons the server wants shown. The server declares it once, in a `card.<key>` line of `PolicySet`, when it
-opens the window. Never send one on hover. CX lays out what the line says and adds no design of its own.
+A card is a panel CX draws beside a NUI element — or beside an item in the stock or CX inventory, container, store,
+barter or quickbar windows — while the pointer rests on it: an item's details, a comparison, any text and icons the
+server wants shown. The server declares it once, in a `card.<key>` line of `PolicySet` or `cx_policy`, when the window
+opens or the item is presented. Never send one on hover. CX lays out what the line says and adds no design of its own.
 
-A client that does not advertise `cx_cap_card` draws no cards. CX does not hide a NUI tooltip when it draws a card, so a
-server that sends both gets both.
+A client that does not advertise `cx_cap_card` draws no cards. From `cx_cap_card` `10` on, CX automatically suppresses
+the underlying NUI tooltip (`nk_tooltip`), stock game-window tooltip bubble, or CX inventory/quickbar tooltip whenever a
+non-empty card matches the hovered target, so a server can keep a vanilla fallback tooltip on the same element without
+double tooltips. Older clients (`cx_cap_card` 9 and below) did not hide NUI tooltips under a card.
 
 ### Keys
 
-A card is found by the element the pointer is over. CX tries these keys in order and draws the first card it finds:
+A card is found by the element or item the pointer is over. CX tries these keys in order and draws the first card it finds:
 
 | line | matches |
 |---|---|
 | `card.<id>#<row>` | the element whose JSON `id` is `<id>`, in row `<row>` (counted from 0) of the list that holds it |
 | `card.<id>` | the element whose JSON `id` is `<id>`, in any row |
-| `card.@item:<hex>` | an element that draws that item's `@item:` image |
+| `card.@item:<hex>` | an element drawing that item's `@item:` image, or that item in a stock or CX inventory, container, store, barter or quickbar slot |
+| `card.@item:*` | wildcard/placeholder fallback for any `@item:<hex>` with no exact card (exact `card.@item:<hex>` wins; `card.@item:<hex>=[]` opts an item out) |
 | `card.@look:<hex>` | an element that draws that `@look:` image |
 | `card.<prefix>*` | an element whose JSON `id` starts with `<prefix>`: the longest declared prefix wins. Tried last |
 

@@ -574,6 +574,27 @@ internal static class CardSelfCheck
         NuiHit a = Hit("cellar"), b = Hit("cexx");
         for (int i = 0; i < 200; i++) { q.Update(true, in a); q.Update(true, in b); }
         check.Expect(GC.GetAllocatedBytesForCurrentThread() - before == 0, "a prefix lookup allocates nothing");
+
+        // @item:* wildcard prefix matching, exact @item:<hex> override, [] opt-out, MakeItemHit and HasItemCard.
+        ServerPolicy.Apply("card.@item:*=" + standIn + "\ncard.@item:2a=[]");
+        NuiHit itemWild = CardService.MakeItemHit(0x80000099u, 10f, 20f, 32f, 32f);   // not-an-offset: client item oid
+        NuiHit itemExact = CardService.MakeItemHit(0x8000001fu, 10f, 20f, 32f, 32f);  // not-an-offset: client item oid
+        NuiHit itemNone = CardService.MakeItemHit(0x8000002au, 10f, 20f, 32f, 32f);   // not-an-offset: client item oid
+        check.Expect(itemWild.Image().SequenceEqual("@item:99"u8)
+                     && Pick(itemWild) is { Key: "@item:*" }
+                     && Pick(itemExact) is { Key: "@item:1f" }
+                     && Pick(itemNone) is { Cards.Length: 0 },
+            "@item:* matches items with no exact card, exact @item:<hex> wins, and [] opts out");
+        check.Expect(CardService.HasItemCard(0x80000099u) && CardService.HasItemCard(0x8000001fu) && !CardService.HasItemCard(0x8000002au),  // not-an-offset: client item oids
+            "HasItemCard tracks @item:* and @item:<hex>, returning false for []");
+        long beforeItem = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++)
+        {
+            NuiHit h1 = CardService.MakeItemHit(0x80000099u, 10f, 20f, 32f, 32f);   // not-an-offset: client item oid
+            _ = CardService.HasItemCard(0x80000099u);                                // not-an-offset: client item oid
+            q.Update(true, in h1);
+        }
+        check.Expect(GC.GetAllocatedBytesForCurrentThread() - beforeItem == 0, "MakeItemHit + HasItemCard + @item:* update allocate nothing");
         CardRegistry.Reset();
         ServerPolicy.Clear();
     }

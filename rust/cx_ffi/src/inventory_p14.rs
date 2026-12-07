@@ -621,6 +621,12 @@ pub unsafe extern "C" fn cxrs_inv_item_name(oid: u32, out: *mut u8, cap: usize) 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_item_tooltip(oid: u32, out: *mut u8, cap: usize) -> usize {
+    let buf = unsafe { mut_slice_or_empty(out, cap) };
+    inventory::item_tooltip(oid, buf)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_inv_send_status(visible: u8) {
     inventory::send_status(visible != 0);
 }

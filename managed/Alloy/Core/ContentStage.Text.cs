@@ -544,6 +544,10 @@ internal static partial class ContentStage
     private static readonly Regex HeightMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+HEIGHT_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
     private static readonly Regex SelfIllumMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+SELF_ILLUMINATION_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
     private static readonly Regex TexUnit0Read = new(@"\b(?:texture2D|texture)\s*\(\s*texUnit0\s*,\s*", RegexOptions.Compiled);
+    private static readonly Regex TexFbColorRead = new(@"\b(?:texture2D|texture)\s*\(\s*texFBColor\s*,\s*", RegexOptions.Compiled);
+    private static readonly Regex TexFbColorLodRead = new(@"\btextureLod\s*\(\s*texFBColor\s*,\s*", RegexOptions.Compiled);
+    private static readonly Regex TexFbColorFetchRead = new(@"\btexelFetch\s*\(\s*texFBColor\s*,\s*", RegexOptions.Compiled);
+    private static readonly Regex FragDepthUse = new(@"\bgl_FragDepth\b", RegexOptions.Compiled);
     private static readonly Regex KeyholeDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+KEYHOLING[ \t]+(\d+)", RegexOptions.Compiled);
     private static readonly Regex AlphaWrite = new(@"\b(?:FragmentColor|gl_FragColor)\s*=\s*vec4\s*\(", RegexOptions.Compiled);
     private static readonly Regex OpenerRhs = new(@"\G\s*1(?:\.0*)?\s*\)", RegexOptions.Compiled);

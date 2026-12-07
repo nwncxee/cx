@@ -12,10 +12,10 @@
 // defines its own copy (the flowmaps inline SetupTSB and friends) keeps it: the translator defines
 // CX_CON_HAS_<name> for each function the stage defines.
 //
-// "View space" is CAMERA-CENTRED WORLD space: world axes, origin at the eye. The vanilla environment already reads
-// normals and directions as world-oriented (m_view's rotation is the identity, cx_vanenv_f), and content reads
-// positions both ways -- normalize(vPosView) as the view direction (fs_snowed01) and
-// m_view_inv * vPosView back to a world position (fslit_hair_nm). This frame keeps both true.
+// "View space" is true camera view space (uEngView / uEngViewInv) on main world passes so vPosView.z == -vDepth,
+// mat3(m_view) rotates world directions into camera space, and m_proj * (m_view * worldPos) matches screen clip.
+// On probe/mirror captures (uCapture != 0), shadow casters (CX_CAST), and GUI twins (CX_GUI_TWIN), it falls back to
+// camera-centred world space (world axes, origin at uEyePos) so both transforms remain self-consistent.
 
 // ---- the prologue GLRender::LoadAndCompileSingleShader (@0x4d34b0) puts ahead of every content stage. The
 // build numbers ride the per-program block ContentStage emits; GAMMA_CORRECTION, texture2D and textureCube are
@@ -49,30 +49,32 @@
 #undef vTexCoords
 #define vTexCoords cxConUV
 #define vVertexTexCoords vUV
-#define vVertexNormal (normalize(vNrm))
-#define vPosView (vWorld - uEyePos)
-#define vVertexTangent (vTan.xyz)
+#define vVertexNormal (normalize(mat3(m_view) * vNrm))
+#define vPosView ((m_view * vec4(vWorld, 1.0)).xyz)
+#define vVertexTangent (mat3(m_view) * vTan.xyz)
 #define fTextureHandedness (vTan.w)
 #define fFogFragCoord vDepth
 #define vVertexTexCoordsEnvironment (CxConSphereUV(vFragmentNormal))
-#define vVertexTexCoordsEnvironmentCube (reflect(normalize(vWorld - uEyePos), vFragmentNormal))
+#define vVertexTexCoordsEnvironmentCube (reflect(normalize(vPosView), vFragmentNormal))
 // A varying the stage's own vertex half writes reaches it under its own name (the translator drops the macro); these
 // are what the two names read under a stock vertex half -- the world height every content stage that writes
 // fVertexHeight computes, and the keyhole offset SetupKeyholeFactors would have handed over.
 #define fVertexHeight (vWorld.z)
 #define fFragCamOffset (vDepth - uKeyholeCam.x + (90.0 - uKeyholeCam.y) / 45.0)
 
-// ---- matrices, in the camera-centred frame above
+// ---- matrices, in camera view space (or camera-centred world space on captures / casters / GUI)
 #undef m_view
 #undef m_view_inv
-#define m_view (CxConView(-uEyePos))
-#define m_view_inv (CxConView(uEyePos))
+#undef m_proj
+#define m_view (CxConViewMat())
+#define m_view_inv (CxConViewInvMat())
+#define m_proj (CxConProjMat())
 #define m_m (uDraw[vDraw].model)
-#define m_mv (CxConView(-uEyePos) * uDraw[vDraw].model)
-#define m_mvp (uVP * uDraw[vDraw].model)
-#define m_normal (mat3(uDraw[vDraw].model))
-#define m_vp uVP
-#define m_vp_inv (inverse(uVP))
+#define m_mv (m_view * uDraw[vDraw].model)
+#define m_mvp (CxConUnfoldMat(uVP) * uDraw[vDraw].model)
+#define m_normal (mat3(m_mv))
+#define m_vp (CxConUnfoldMat(uVP))
+#define m_vp_inv (inverse(m_vp))
 #define m_proj_inv (inverse(m_proj))
 #define m_texture (CxConTexMat(uDraw[vDraw].rot.xy))
 
@@ -95,11 +97,22 @@
 #define envMapCube 1
 #define texUnitEnv uTex
 #define texEnvBound 0
-// Units 11/12 are bound only by the engine's framebuffer-effect chain, never for a world part.
+// Framebuffer snapshot units for sample_framebuffer 2 content stages (TextureSlots.ContentFbColor/ContentFbDepth).
+// Depth and GUI twins never read the world framebuffer copy and keep safe fallbacks.
+#if !defined(CX_GUI_TWIN) && !defined(CX_DEPTH_ONLY)
+layout(binding = 33) uniform sampler2D uFbColor;
+layout(binding = 34) uniform sampler2D uFbDepth;
+uniform int uFbBound;
+#define texFBColor uFbColor
+#define texFBDepth uFbDepth
+#define texFBColorBound uFbBound
+#define texFBDepthBound uFbBound
+#else
 #define texFBColor uTex
 #define texFBDepth uSceneDepth
 #define texFBColorBound 0
 #define texFBDepthBound 0
+#endif
 // The engine's solid_noise, the texture its own water samples here, as the handle the CxEngine block carries.
 #ifdef CX_BINDLESS
 // a null handle is a GPU fault on AMD's driver, so a program bound before its handle went up samples the diffuse's
@@ -137,7 +150,7 @@
 #define numLights cxConNumLights
 #define lightAreaAmbient uAreaAmbient
 #define lightAreaDiffuse uAreaDiffuse
-#define lightAreaDiffuseDirection uAreaDir
+#define lightAreaDiffuseDirection (mat3(m_view) * uAreaDir)
 #define staticLighting 0
 #define FragmentLighting 1
 #define GammaCorrection 1
@@ -154,27 +167,6 @@ vec4 cxConLightPos[MAX_NUM_LIGHTS];
 vec4 cxConLightCol[MAX_NUM_LIGHTS];
 vec4 cxConLightAmb[MAX_NUM_LIGHTS];
 float cxConLightAtt[MAX_NUM_LIGHTS];
-void CxConFillLights()
-{
-    // a depth or caster twin draws outside the lit bracket -- the caster's points 8..10 hold the gather's buffers,
-    // not the lights -- so its stage sees none
-#ifdef CX_DEPTH_ONLY
-    cxConNumLights = 0;
-    return;
-#endif
-    uint cl = CxCluster(vDepth);
-    uint n = min(CxClusterWalk(cl), uint(MAX_NUM_LIGHTS));
-    cxConNumLights = int(n);
-    for (uint k = 0u; k < n; k++)
-    {
-        uint li = uClIdx[cl * CX_CLUSTER_CAP + k];
-        vec4 pr = uLights[li * 2u], cs = uLights[li * 2u + 1u];
-        cxConLightPos[k] = vec4(pr.xyz - uEyePos, 1.0);
-        cxConLightCol[k] = vec4(CxLightLinear(cs.rgb), (CxLightSlot(int(cs.w)) == -2 ? -1.0 : 1.0) * pr.w * pr.w);
-        cxConLightAmb[k] = vec4(0.0);
-        cxConLightAtt[k] = 0.0;
-    }
-}
 
 // ---- fog, camera, scene. A constant stand-in carries the type the engine declares the uniform with: content
 // passes these to built-ins, and in GLSL 4.60 an int where a float was declared is an ambiguous overload
@@ -237,22 +229,90 @@ vec3 cxSelfIllum = vec3(0.0);
 
 // ---- helpers the macros above use
 int CxConBound(int bit) { return (int(uDraw[vDraw].pbr.w) & bit) != 0 ? 1 : 0; }
-// (near, far, 1 - near/far) off the projection's own depth terms.
+// (near, far, 1 - near/far) off the folded projection's own depth terms (always uEngProj, never unfolded m_proj).
 vec3 CxConClip()
 {
-    float a = m_proj[2][2], b = m_proj[3][2];
+    float a = uEngProj[2][2], b = uEngProj[3][2];
     float n = b / (a + 1.0), f = b / a;
     return vec3(n, f, 1.0 - n / f);
-}
-vec2 CxConSphereUV(vec3 n)
-{
-    vec3 r = reflect(normalize(vWorld - uEyePos), n);
-    float m = 2.0 * sqrt(r.x * r.x + r.y * r.y + (r.z + 1.0) * (r.z + 1.0));
-    return r.xy / max(m, 1e-4) + 0.5;
 }
 
 // ---- the stock helpers. Colour space: cx_vanenv_f has the vec3 pair; cx_conhelp carries its other overloads.
 #include "cx_conhelp.glsl"
+mat4 CxConViewMat()
+{
+#if !defined(CX_GUI_TWIN) && !defined(CX_CAST)
+    if (uCapture == 0) return uEngView;
+#endif
+    return CxConView(-uEyePos);
+}
+mat4 CxConViewInvMat()
+{
+#if !defined(CX_GUI_TWIN) && !defined(CX_CAST)
+    if (uCapture == 0) return uEngViewInv;
+#endif
+    return CxConView(uEyePos);
+}
+mat4 CxConUnfoldMat(mat4 m)
+{
+#if defined(CX_GUI_TWIN) || defined(CX_CAST)
+    return m;
+#else
+    m[0][2] = m[0][3] - 2.0 * m[0][2];
+    m[1][2] = m[1][3] - 2.0 * m[1][2];
+    m[2][2] = m[2][3] - 2.0 * m[2][2];
+    m[3][2] = m[3][3] - 2.0 * m[3][2];
+    return m;
+#endif
+}
+mat4 CxConProjMat()
+{
+#if defined(CX_GUI_TWIN) || defined(CX_CAST)
+    return uEngProj;
+#else
+    return CxConUnfoldMat(uVP) * CxConViewInvMat();
+#endif
+}
+void CxConFillLights()
+{
+    // a depth or caster twin draws outside the lit bracket -- the caster's points 8..10 hold the gather's buffers,
+    // not the lights -- so its stage sees none
+#ifdef CX_DEPTH_ONLY
+    cxConNumLights = 0;
+    return;
+#endif
+    uint cl = CxCluster(vDepth);
+    uint n = min(CxClusterWalk(cl), uint(MAX_NUM_LIGHTS));
+    cxConNumLights = int(n);
+    for (uint k = 0u; k < n; k++)
+    {
+        uint li = uClIdx[cl * CX_CLUSTER_CAP + k];
+        vec4 pr = uLights[li * 2u], cs = uLights[li * 2u + 1u];
+        cxConLightPos[k] = m_view * vec4(pr.xyz, 1.0);
+        cxConLightCol[k] = vec4(CxLightLinear(cs.rgb), (CxLightSlot(int(cs.w)) == -2 ? -1.0 : 1.0) * pr.w * pr.w);
+        cxConLightAmb[k] = vec4(0.0);
+        cxConLightAtt[k] = 0.0;
+    }
+}
+vec2 CxConSphereUV(vec3 n)
+{
+    vec3 r = reflect(normalize(vPosView), n);
+    float m = 2.0 * sqrt(r.x * r.x + r.y * r.y + (r.z + 1.0) * (r.z + 1.0));
+    return r.xy / max(m, 1e-4) + 0.5;
+}
+// Display-space texFBColor reads: Alloy's scene colour snapshot holds linear HDR, while stock content expects
+// display-space texels (which CxHostPost converts back to linear on exit).
+#if !defined(CX_GUI_TWIN) && !defined(CX_DEPTH_ONLY)
+vec4 CxTexFBColor(vec2 uv) { vec4 c = texture(uFbColor, uv); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
+vec4 CxTexFBColor(vec2 uv, float bias) { vec4 c = texture(uFbColor, uv, bias); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
+vec4 CxTexFBColorLod(vec2 uv, float lod) { vec4 c = textureLod(uFbColor, uv, lod); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
+vec4 CxTexFBColorFetch(ivec2 p, int lod) { vec4 c = texelFetch(uFbColor, p, lod); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
+#else
+vec4 CxTexFBColor(vec2 uv) { return texture(texFBColor, uv); }
+vec4 CxTexFBColor(vec2 uv, float bias) { return texture(texFBColor, uv, bias); }
+vec4 CxTexFBColorLod(vec2 uv, float lod) { return textureLod(texFBColor, uv, lod); }
+vec4 CxTexFBColorFetch(ivec2 p, int lod) { return texelFetch(texFBColor, p, lod); }
+#endif
 // The cut a stock stage makes on the coverage it computed: the batch's own threshold, which is the engine's
 // fAlphaDiscardValue (0.2 on the cutout and blended classes, none on the rest).
 #ifndef CX_CON_HAS_AlphaDiscard
@@ -308,13 +368,15 @@ void SetupOcclusionBase() { }
 #ifndef CX_CON_HAS_SetupOcclusionFromTexture
 void SetupOcclusionFromTexture(vec2 uv, sampler2D height) { }
 #endif
-// The tangent frame in the shading frame: the supplied world tangent where the mesh carries one, else one
-// built off the normal (the same fallback the lit stage's normal mapping takes without a frame).
+// The tangent frame in view space: the supplied tangent rotated by m_view where the mesh carries one, else one
+// built off the view-space normal (the same fallback the lit stage's normal mapping takes without a frame).
 #ifndef CX_CON_HAS_SetupTSB
 mat3 SetupTSB()
 {
-    vec3 n = normalize(gl_FrontFacing ? vNrm : -vNrm);
-    vec3 t = vTan.w != 0.0 ? normalize(vTan.xyz - n * dot(n, vTan.xyz))
+    mat3 vr = mat3(m_view);
+    vec3 n = normalize(vr * (gl_FrontFacing ? vNrm : -vNrm));
+    vec3 tv = vr * vTan.xyz;
+    vec3 t = vTan.w != 0.0 ? normalize(tv - n * dot(n, tv))
            : normalize(abs(n.z) < 0.999 ? cross(vec3(0.0, 0.0, 1.0), n) : vec3(1.0, 0.0, 0.0));
     return mat3(t, cross(n, t) * (vTan.w < 0.0 ? -1.0 : 1.0), n);
 }
@@ -325,10 +387,10 @@ void DisplaceTextureCoords(inout vec2 uv, mat3 tsb) { }
 void DisplaceTextureCoords(inout vec2 uv, sampler2D height, mat3 tsb) { }
 #endif
 #ifndef CX_CON_HAS_CalculateEnvironmentTexCoordsCube
-vec3 CalculateEnvironmentTexCoordsCube(vec3 n) { return reflect(normalize(vWorld - uEyePos), n); }
+vec3 CalculateEnvironmentTexCoordsCube(vec3 n) { return reflect(normalize(vPosView), n); }
 #endif
 #ifndef CX_CON_HAS_SampleEnvironmentMapCube
-vec3 SampleEnvironmentMapCube(vec3 dir, float lod) { return textureLod(uProbe, dir, lod).rgb; }
+vec3 SampleEnvironmentMapCube(vec3 dir, float lod) { return textureLod(uProbe, mat3(m_view_inv) * dir, lod).rgb; }
 #endif
 #ifndef CX_CON_HAS_CalculateEnvironmentTexCoords
 vec2 CalculateEnvironmentTexCoords(vec3 n) { return CxConSphereUV(n); }
@@ -342,10 +404,9 @@ float GetFog(float d) { return 0.0; }
 #ifndef CX_CON_HAS_GetFogAlpha
 float GetFogAlpha(float f) { return clamp(f, 0.0, 1.0); }
 #endif
-// Linear view depth off the depth buffer the engine binds as texFBDepth -- only ever bound for its framebuffer
-// effects, so on a world part this reads whatever the scene depth holds, as it does there.
+// Linear view depth off the depth buffer the engine binds as texFBDepth.
 #ifndef CX_CON_HAS_GetDepth
-float GetDepth(vec2 uv) { return nearClip / max(1.0 - CxGlDepth(uSceneDepth, uv).x * fDepthToLinearModifier, 1e-6); }
+float GetDepth(vec2 uv) { return nearClip / max(1.0 - CxGlDepth(texFBDepth, uv).x * fDepthToLinearModifier, 1e-6); }
 #endif
 // The fragment's own view z, which the newer generation rebuilds from gl_FragCoord: Alloy carries it exactly.
 #ifndef CX_CON_HAS_GetFragmentViewZ
@@ -354,15 +415,15 @@ float GetFragmentViewZ() { return -vDepth; }
 #ifndef CX_CON_HAS_GetViewZFromDepth
 float GetViewZFromDepth(vec2 uv) { return -GetDepth(uv); }
 #endif
-// Camera-centred world position (the content environment's view space) at screen UV uv and linear view depth d.
+// View-space position at screen UV uv and linear view depth d.
 #ifndef CX_CON_HAS_GetViewPositionFromDepth
 vec3 GetViewPositionFromDepth(vec2 uv, float d)
 {
-    vec4 w = m_vp_inv * vec4(uv * 2.0 - 1.0, 0.5, 1.0);
-    return (w.xyz - uEyePos * w.w) * d;
+    vec4 w = inverse(uVP) * vec4(uv * 2.0 - 1.0, 0.5, 1.0);
+    return mat3(m_view) * ((w.xyz - uEyePos * w.w) * d);
 }
 #endif
-// Surface normal in camera-centred world space, reconstructed from the scene depth buffer around screen UV uv.
+// Surface normal in view space, reconstructed from the scene depth buffer around screen UV uv.
 #ifndef CX_CON_HAS_GetNormalVector
 vec3 GetNormalVector(vec2 uv)
 {

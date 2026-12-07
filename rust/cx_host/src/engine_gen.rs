@@ -176,6 +176,7 @@ pub enum LayoutId {
     InvContainerMode,
     InvShownOid,
     InvEquipPanel,
+    InvboxHoveredId,
     InvboxItemId,
     InvboxDraggedId,
     InvMaxWeightLabel,
@@ -675,6 +676,7 @@ pub enum LayoutId {
     GuiManHitPoint,
     GuiManHitObject,
     GuiManCapture,
+    GuiManHiliteObject,
     DragMoveSlot,
     DragSourceLive,
     DragSourceIcon,
@@ -1020,7 +1022,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 992] = [
+pub const LAYOUT_META: [LayoutMeta; 994] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1171,6 +1173,7 @@ pub const LAYOUT_META: [LayoutMeta; 992] = [
     LayoutMeta { row: "InvContainerMode", class_name: "CPanelInventory", field_name: "containerMode", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvShownOid", class_name: "CPanelInventory", field_name: "shownOid", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvEquipPanel", class_name: "CPanelInventory", field_name: "equipPanel", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "InvboxHoveredId", class_name: "CGuiInvbox", field_name: "hoveredId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvboxItemId", class_name: "CGuiInvbox", field_name: "itemId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvboxDraggedId", class_name: "CGuiInvbox", field_name: "draggedId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InvMaxWeightLabel", class_name: "CPanelInventory", field_name: "maxWeightLabel", probe: ProbeKind::None, embedded: true, count: 0 },
@@ -1670,6 +1673,7 @@ pub const LAYOUT_META: [LayoutMeta; 992] = [
     LayoutMeta { row: "GuiManHitPoint", class_name: "CGuiMan", field_name: "hitPoint", probe: ProbeKind::None, embedded: false, count: 3 },
     LayoutMeta { row: "GuiManHitObject", class_name: "CGuiMan", field_name: "hitObject", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManCapture", class_name: "CGuiMan", field_name: "mouseCapture", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GuiManHiliteObject", class_name: "CGuiMan", field_name: "hiliteObject", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "DragMoveSlot", class_name: "CGuiDragSource", field_name: "vtbl.HandleMouseMoveCaptured", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "DragSourceLive", class_name: "CGuiDragSource", field_name: "dragging", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "DragSourceIcon", class_name: "CGuiDragSource", field_name: "icon", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2016,7 +2020,7 @@ pub const LAYOUT_META: [LayoutMeta; 992] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 992;
+    pub const COUNT: usize = 994;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2173,6 +2177,7 @@ impl LayoutId {
             "InvContainerMode" => Some(Self::InvContainerMode),
             "InvShownOid" => Some(Self::InvShownOid),
             "InvEquipPanel" => Some(Self::InvEquipPanel),
+            "InvboxHoveredId" => Some(Self::InvboxHoveredId),
             "InvboxItemId" => Some(Self::InvboxItemId),
             "InvboxDraggedId" => Some(Self::InvboxDraggedId),
             "InvMaxWeightLabel" => Some(Self::InvMaxWeightLabel),
@@ -2672,6 +2677,7 @@ impl LayoutId {
             "GuiManHitPoint" => Some(Self::GuiManHitPoint),
             "GuiManHitObject" => Some(Self::GuiManHitObject),
             "GuiManCapture" => Some(Self::GuiManCapture),
+            "GuiManHiliteObject" => Some(Self::GuiManHiliteObject),
             "DragMoveSlot" => Some(Self::DragMoveSlot),
             "DragSourceLive" => Some(Self::DragSourceLive),
             "DragSourceIcon" => Some(Self::DragSourceIcon),
@@ -3148,6 +3154,7 @@ pub enum SymId {
     MovieShowFrame,
     NkSdlRender,
     NkWindowIsAnyHovered,
+    NkTooltip,
     NkSdlCopyEvent,
     NuiWidgetRender,
     NuiJsonWindowRender,
@@ -3178,6 +3185,7 @@ pub enum SymId {
     GuiObjectHitCheck,
     GuiManHandleGuiTimer,
     GuiManShowTooltipText,
+    GuiManHideTooltipText,
     GuiManHandleKeyPress,
     GuiManHandleMouseMove,
     GuiEditHandleLMouseDown,
@@ -3714,7 +3722,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 672] = [
+pub const SYM_META: [SymMeta; 674] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3823,6 +3831,7 @@ pub const SYM_META: [SymMeta; 672] = [
     SymMeta { const_name: "MovieShowFrame", linux_name: "_ZN23CExoMoviePlayerInternal9ShowFrameEiiii", win: WinSpec::Nm("?ShowFrame@CExoMoviePlayerInternal@@AEAAXHHHH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NkSdlRender", linux_name: "_Z13nk_sdl_renderf", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NkWindowIsAnyHovered", linux_name: "nk_window_is_any_hovered", win: WinSpec::Hole("nuklear is not exported by nwmain.exe"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "NkTooltip", linux_name: "nk_tooltip", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NkSdlCopyEvent", linux_name: "_Z17nk_sdl_copy_eventP9SDL_Event", win: WinSpec::Hole("nuklear is not exported by nwmain.exe"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NuiWidgetRender", linux_name: "_ZN3Nui6Layout6Widget6RenderEP10nk_context", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "NuiJsonWindowRender", linux_name: "_ZN3Nui4JSON10JsonWindow6RenderEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -3853,6 +3862,7 @@ pub const SYM_META: [SymMeta; 672] = [
     SymMeta { const_name: "GuiObjectHitCheck", linux_name: "_ZN7CGuiMan17GuiObjectHitCheckEiiii", win: WinSpec::Nm("?GuiObjectHitCheck@CGuiMan@@QEAAPEAVCGuiObject@@HHHH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManHandleGuiTimer", linux_name: "_ZN7CGuiMan14HandleGuiTimerEi", win: WinSpec::Nm("?HandleGuiTimer@CGuiMan@@QEAAXH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManShowTooltipText", linux_name: "_ZN7CGuiMan15ShowTooltipTextERK10CExoStringi", win: WinSpec::Nm("?ShowTooltipText@CGuiMan@@QEAAXAEBVCExoString@@H@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManHideTooltipText", linux_name: "_ZN7CGuiMan15HideTooltipTextEv", win: WinSpec::Nm("?HideTooltipText@CGuiMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManHandleKeyPress", linux_name: "_ZN7CGuiMan14HandleKeyPressEi", win: WinSpec::Nm("?HandleKeyPress@CGuiMan@@QEAAHH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManHandleMouseMove", linux_name: "_ZN7CGuiMan15HandleMouseMoveEii", win: WinSpec::Nm("?HandleMouseMove@CGuiMan@@QEAAXHH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiEditHandleLMouseDown", linux_name: "_ZN8CGuiEdit16HandleLMouseDownEv", win: WinSpec::Nm("?HandleLMouseDown@CGuiEdit@@MEAAXXZ"), linux_anchored: false, unique_key: true },
@@ -4390,7 +4400,7 @@ pub const SYM_META: [SymMeta; 672] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 672;
+    pub const COUNT: usize = 674;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4505,6 +4515,7 @@ impl SymId {
             "_ZN23CExoMoviePlayerInternal9ShowFrameEiiii" => Some(Self::MovieShowFrame),
             "_Z13nk_sdl_renderf" => Some(Self::NkSdlRender),
             "nk_window_is_any_hovered" => Some(Self::NkWindowIsAnyHovered),
+            "nk_tooltip" => Some(Self::NkTooltip),
             "_Z17nk_sdl_copy_eventP9SDL_Event" => Some(Self::NkSdlCopyEvent),
             "_ZN3Nui6Layout6Widget6RenderEP10nk_context" => Some(Self::NuiWidgetRender),
             "_ZN3Nui4JSON10JsonWindow6RenderEv" => Some(Self::NuiJsonWindowRender),
@@ -4535,6 +4546,7 @@ impl SymId {
             "_ZN7CGuiMan17GuiObjectHitCheckEiiii" => Some(Self::GuiObjectHitCheck),
             "_ZN7CGuiMan14HandleGuiTimerEi" => Some(Self::GuiManHandleGuiTimer),
             "_ZN7CGuiMan15ShowTooltipTextERK10CExoStringi" => Some(Self::GuiManShowTooltipText),
+            "_ZN7CGuiMan15HideTooltipTextEv" => Some(Self::GuiManHideTooltipText),
             "_ZN7CGuiMan14HandleKeyPressEi" => Some(Self::GuiManHandleKeyPress),
             "_ZN7CGuiMan15HandleMouseMoveEii" => Some(Self::GuiManHandleMouseMove),
             "_ZN8CGuiEdit16HandleLMouseDownEv" => Some(Self::GuiEditHandleLMouseDown),
@@ -5180,6 +5192,7 @@ impl SymId {
             "MovieShowFrame" => Some(Self::MovieShowFrame),
             "NkSdlRender" => Some(Self::NkSdlRender),
             "NkWindowIsAnyHovered" => Some(Self::NkWindowIsAnyHovered),
+            "NkTooltip" => Some(Self::NkTooltip),
             "NkSdlCopyEvent" => Some(Self::NkSdlCopyEvent),
             "NuiWidgetRender" => Some(Self::NuiWidgetRender),
             "NuiJsonWindowRender" => Some(Self::NuiJsonWindowRender),
@@ -5210,6 +5223,7 @@ impl SymId {
             "GuiObjectHitCheck" => Some(Self::GuiObjectHitCheck),
             "GuiManHandleGuiTimer" => Some(Self::GuiManHandleGuiTimer),
             "GuiManShowTooltipText" => Some(Self::GuiManShowTooltipText),
+            "GuiManHideTooltipText" => Some(Self::GuiManHideTooltipText),
             "GuiManHandleKeyPress" => Some(Self::GuiManHandleKeyPress),
             "GuiManHandleMouseMove" => Some(Self::GuiManHandleMouseMove),
             "GuiEditHandleLMouseDown" => Some(Self::GuiEditHandleLMouseDown),
@@ -9544,6 +9558,18 @@ pub mod views {
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
         #[inline]
+        pub unsafe fn hovered_id(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InvboxHoveredId)) as *const u32) }
+        }
+        #[inline]
+        pub fn hovered_id_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::InvboxHoveredId)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_hovered_id(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InvboxHoveredId)) as *mut u32, val) };
+        }
+        #[inline]
         pub unsafe fn item_id(&self) -> u32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InvboxItemId)) as *const u32) }
         }
@@ -9750,12 +9776,28 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GuiManCapture)) as *mut isize, val) };
         }
         #[inline]
+        pub unsafe fn hilite_object(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GuiManHiliteObject)) as *const isize) }
+        }
+        #[inline]
+        pub fn hilite_object_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::GuiManHiliteObject)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_hilite_object(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GuiManHiliteObject)) as *mut isize, val) };
+        }
+        #[inline]
         pub unsafe fn gui_update_and_render(&self, dt: f32) -> Option<i64> {
             super::fns::gui_update_and_render().map(|f| unsafe { f(self.ptr, dt) })
         }
         #[inline]
         pub unsafe fn gui_object_hit_check(&self, x: i32, y: i32, fresh: i32, mask: i32) -> Option<isize> {
             super::fns::gui_object_hit_check().map(|f| unsafe { f(self.ptr, x, y, fresh, mask) })
+        }
+        #[inline]
+        pub unsafe fn gui_man_hide_tooltip_text(&self) {
+            if let Some(f) = super::fns::gui_man_hide_tooltip_text() { unsafe { f(self.ptr) } }
         }
     }
 
@@ -20003,6 +20045,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::NkWindowIsAnyHovered);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NkWindowIsAnyHoveredFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type NkTooltipFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn nk_tooltip() -> Option<NkTooltipFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::NkTooltip);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NkTooltipFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type NkSdlCopyEventFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn nk_sdl_copy_event() -> Option<NkSdlCopyEventFn> {
@@ -20148,6 +20196,12 @@ pub mod fns {
     pub fn gui_man_show_tooltip_text() -> Option<GuiManShowTooltipTextFn> {
         let p = crate::symbols::resolve_sym(super::SymId::GuiManShowTooltipText);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManShowTooltipTextFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiManHideTooltipTextFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn gui_man_hide_tooltip_text() -> Option<GuiManHideTooltipTextFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GuiManHideTooltipText);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManHideTooltipTextFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
     pub type GuiManHandleKeyPressFn = unsafe extern "C" fn(isize, i32) -> i32;
     #[inline]
@@ -23274,6 +23328,13 @@ impl crate::hooks::HookManager {
     pub unsafe fn chain_nk_window_is_any_hovered(&mut self, handler: fns::NkWindowIsAnyHoveredFn, priority: i32) -> *mut fns::NkWindowIsAnyHoveredFn {
         self.chain_sym(SymId::NkWindowIsAnyHovered, handler as *const () as usize as isize, priority) as *mut fns::NkWindowIsAnyHoveredFn
     }
+    pub unsafe fn install_nk_tooltip(&mut self, handler: fns::NkTooltipFn) -> Option<fns::NkTooltipFn> {
+        let t = self.install_sym(SymId::NkTooltip, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkTooltipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_nk_tooltip(&mut self, handler: fns::NkTooltipFn, priority: i32) -> *mut fns::NkTooltipFn {
+        self.chain_sym(SymId::NkTooltip, handler as *const () as usize as isize, priority) as *mut fns::NkTooltipFn
+    }
     pub unsafe fn install_nk_sdl_copy_event(&mut self, handler: fns::NkSdlCopyEventFn) -> Option<fns::NkSdlCopyEventFn> {
         let t = self.install_sym(SymId::NkSdlCopyEvent, handler as *const () as usize as isize);
         if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NkSdlCopyEventFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
@@ -23434,6 +23495,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_gui_man_show_tooltip_text(&mut self, handler: fns::GuiManShowTooltipTextFn, priority: i32) -> *mut fns::GuiManShowTooltipTextFn {
         self.chain_sym(SymId::GuiManShowTooltipText, handler as *const () as usize as isize, priority) as *mut fns::GuiManShowTooltipTextFn
+    }
+    pub unsafe fn install_gui_man_hide_tooltip_text(&mut self, handler: fns::GuiManHideTooltipTextFn) -> Option<fns::GuiManHideTooltipTextFn> {
+        let t = self.install_sym(SymId::GuiManHideTooltipText, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManHideTooltipTextFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_hide_tooltip_text(&mut self, handler: fns::GuiManHideTooltipTextFn, priority: i32) -> *mut fns::GuiManHideTooltipTextFn {
+        self.chain_sym(SymId::GuiManHideTooltipText, handler as *const () as usize as isize, priority) as *mut fns::GuiManHideTooltipTextFn
     }
     pub unsafe fn install_gui_man_handle_key_press(&mut self, handler: fns::GuiManHandleKeyPressFn) -> Option<fns::GuiManHandleKeyPressFn> {
         let t = self.install_sym(SymId::GuiManHandleKeyPress, handler as *const () as usize as isize);

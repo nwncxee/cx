@@ -183,6 +183,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             LooseBlock.Set(p.Vp, in vp);
             LooseBlock.Set(p.Viz, _capturing ? 0 : _lightViz);
+            LooseBlock.Set(p.Capture, _capturing ? _planar ? 2 : 1 : 0);
             Vector3 t = _skTint[i];
             LooseBlock.Set(p.Tint, [t.X, t.Y, t.Z]);
             LooseBlock.Set(p.SkyFog, SceneFog.SkyBand);

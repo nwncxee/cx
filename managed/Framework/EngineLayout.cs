@@ -643,6 +643,8 @@ public static unsafe partial class EngineLayout
     public static readonly int GuiManHitObject = Field<IntPtr>("CGuiMan", "hitObject");
     /// <summary>CGuiMan's mouse captor (<c>CaptureMouse</c>/<c>ReleaseMouse</c> write +0x58 on both); a live drag's source.</summary>
     public static readonly int GuiManCapture = Field<IntPtr>("CGuiMan", "mouseCapture");
+    /// <summary>CGuiMan's currently highlighted GUI object under the pointer (null when none; +0x60 on both builds).</summary>
+    public static readonly int GuiManHiliteObject = Field<IntPtr>("CGuiMan", "hiliteObject");
     /// <summary>CGuiDragSource: the <c>HandleMouseMoveCaptured</c> slot, its drag flag past the slop, and the dragged <c>CGuiIcon*</c>.</summary>
     public static readonly int DragMoveSlot = Field("CGuiDragSource", "vtbl.HandleMouseMoveCaptured", Expect.VtblSlot);
     public static readonly int DragSourceLive = Field<int>("CGuiDragSource", "dragging");

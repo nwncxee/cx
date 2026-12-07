@@ -63,8 +63,9 @@ internal static unsafe partial class StageResources
             _gl.Stages[0] = s;
             _gl.Count = 1;
             var u = VkUnits(new Dictionary<string, uint>(), Text, 0, -1, PassImgUnits, out why);
-            check.Expect(u != null && u["cxBand"] == 0 && u["cxHist"] == 33,
-              $"the image a pass writes takes image unit 0 and the one it samples sampled unit 33, not {(u == null ? why : $"{u["cxBand"]} and {u["cxHist"]}")}");
+            // VFog(32) + ContentFbColor(33) + ContentFbDepth(34) -> 35
+            check.Expect(u != null && u["cxBand"] == 0 && u["cxHist"] == 35,
+              $"the image a pass writes takes image unit 0 and the one it samples sampled unit 35, not {(u == null ? why : $"{u["cxBand"]} and {u["cxHist"]}")}");
         }
         finally { _gl = saved; }
     }

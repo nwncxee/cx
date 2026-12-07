@@ -160,6 +160,11 @@ MAP_DEFINES = (
     (16, re.compile(r"^[ \t]*#[ \t]*define[ \t]+SELF_ILLUMINATION_MAP[ \t]+(\d+)\b", re.M)),
 )
 TEX_UNIT0_READ = re.compile(r"\b(?:texture2D|texture)\s*\(\s*texUnit0\s*,\s*")
+TEX_FBCOLOR_READ = re.compile(r"\b(?:texture2D|texture)\s*\(\s*texFBColor\s*,\s*")
+TEX_FBCOLOR_LOD_READ = re.compile(r"\btextureLod\s*\(\s*texFBColor\s*,\s*")
+TEX_FBCOLOR_FETCH_READ = re.compile(r"\btexelFetch\s*\(\s*texFBColor\s*,\s*")
+FB_DEPTH_READ = re.compile(r"\b(texture2D|texture|textureLod|texelFetch)\s*\(\s*texFBDepth\s*,")
+FRAG_DEPTH_USE = re.compile(r"\bgl_FragDepth\b")
 STAGE_TYPE_COND = re.compile(r"^\s*\(?\s*SHADER_TYPE\s*(==|!=)\s*([12])\s*\)?\s*(?://.*|/\*.*)?$")
 KEYHOLE_DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+KEYHOLING[ \t]+(\d+)", re.M)
 ALPHA_WRITE = re.compile(r"\b(?:FragmentColor|gl_FragColor)\s*=\s*vec4\s*\(")
@@ -178,12 +183,12 @@ class Result:
     def __init__(self):
         self.host, self.params, self.notes, self.refused = "", [], [], None
         self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.sets_alpha = self.no_keyhole = False
-        self.self_illum = False
+        self.self_illum = self.writes_depth = False
         self.outputs = set()
 
     def forward_only(self):
         """Mirrors ContentStage.Result.ForwardOnly."""
-        return self.post and not self.alpha_post or self.reads_lights
+        return self.post and not self.alpha_post or self.reads_lights or self.writes_depth
 
 
 def resolve(text, chain, std_text, stack, depth, count, optional=False):
@@ -813,34 +818,75 @@ def stock_shaped(text, fragment):
 
 def fragment_wrapper(r):
     w = ("void CxContentBody()\n{\n    cxConUV = CxHostUV;\n    cxConRow = CxContentRow(vDraw);\n"
+         + ("    cxContentFragDepth = -1.0;\n" if r.writes_depth else "")
          + ("    CxConFillLights();\n" if r.reads_lights else "")
          + (f"    {SELF_ILLUM} = vec3(0.0);\n" if r.self_illum else "")
          + "    fEnvMapLevel = CxHostMat.z;\n    fOcclusion = 1.0;\n"
-         + f"    {PRE_FN}();\n    fSpecularity = MATERIAL_SPECULARITY_VALUE;\n"
+         + "    mat3 cxConViewR = mat3(m_view);\n"
+         + "    vFragmentNormal = cxConViewR * vFragmentNormal;\n"
+         + "    vSurfaceNormal = cxConViewR * vSurfaceNormal;\n"
+         + "    vViewToSurface_n = cxConViewR * vViewToSurface_n;\n"
+         + f"    {PRE_FN}();\n"
+         + "    mat3 cxConViewInvR = mat3(m_view_inv);\n"
+         + "    vFragmentNormal = cxConViewInvR * vFragmentNormal;\n"
+         + "    vSurfaceNormal = cxConViewInvR * vSurfaceNormal;\n"
+         + "    vViewToSurface_n = cxConViewInvR * vViewToSurface_n;\n"
+         + "    fSpecularity = MATERIAL_SPECULARITY_VALUE;\n"
          + "    fRoughness = MATERIAL_ROUGHNESS_VALUE;\n    fMetallicness = MATERIAL_METALLICNESS_VALUE;\n"
          + "    SpecularColor = MATERIAL_SPECULAR_COLOR_VALUE;\n}\n")
     if r.post:
         w += ("vec4 CxHostPost(vec4 c)\n{\n    FragmentColor = vec4(RevertColorSpace(c.rgb), c.a);\n"
-              f"    {POST_FN}();\n    return vec4(ApplyColorSpace(FragmentColor.rgb), FragmentColor.a);\n}}\n")
+              + "    mat3 cxConViewR = mat3(m_view);\n"
+              + "    vFragmentNormal = cxConViewR * vFragmentNormal;\n"
+              + "    vSurfaceNormal = cxConViewR * vSurfaceNormal;\n"
+              + "    vViewToSurface_n = cxConViewR * vViewToSurface_n;\n"
+              + f"    {POST_FN}();\n"
+              + "    mat3 cxConViewInvR = mat3(m_view_inv);\n"
+              + "    vFragmentNormal = cxConViewInvR * vFragmentNormal;\n"
+              + "    vSurfaceNormal = cxConViewInvR * vSurfaceNormal;\n"
+              + "    vViewToSurface_n = cxConViewInvR * vViewToSurface_n;\n"
+              + "    return vec4(ApplyColorSpace(FragmentColor.rgb), FragmentColor.a);\n}\n")
     return w
 
 
-VERTEX_WRAPPER = ("bool CxHostVertex(CxDraw d, int id, int bb)\n{\n"
-                  "    cxConD = d;\n    cxConDraw = id;\n    cxConBone = bb;\n    cxConRow = CxContentRow(id);\n"
-                  "    cxConMv = d.model;\n    cxConMv[3].xyz -= uEyePos;\n"
-                  "    cxConMvp = cxVP * d.model;\n"
-                  "    cxConProj = cxVP;\n    cxConProj[3] += cxVP * vec4(uEyePos, 0.0);\n"
-                  "    vPosView = vWorld - uEyePos;\n    vPosWorld = vWorld;\n"
-                  "    vVertexNormal = vNrm;\n    vVertexTangent = cxTanW;\n    fTextureHandedness = aTangent.w;\n"
-                  "    vVertexTexCoords = vUV;\n"
-                  f"    {VERTEX_FN}();\n"
-                  "    vWorld = vPosView + uEyePos;\n"
-                  "    vNrm = vVertexNormal;\n"
-                  "    vec3 b = cross(vVertexNormal, vVertexTangent) * fTextureHandedness;\n"
-                  "    vTan = vec4(d.rot.x * vVertexTangent - d.rot.y * b, fTextureHandedness);\n"
-                  "    vUV = vVertexTexCoords;\n"
-                  "    vDepth = gl_Position.w;\n"
-                  "    return true;\n}\n")
+def vertex_wrapper(sky=False):
+    view_setup = ("    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n" if sky else
+                  "#if defined(CX_CAST) || defined(CX_CAST_LAYER)\n"
+                  "    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n"
+                  "#else\n"
+                  "    cxConV = uCapture == 0 ? uEngView : CxConView(-uEyePos);\n"
+                  "    cxConVInv = uCapture == 0 ? uEngViewInv : CxConView(uEyePos);\n"
+                  "#endif\n")
+    return ("bool CxHostVertex(CxDraw d, int id, int bb)\n{\n"
+            "    cxConD = d;\n    cxConDraw = id;\n    cxConBone = bb;\n    cxConRow = CxContentRow(id);\n"
+            + view_setup
+            + "    cxConVpGl = CxConUnfoldVp(cxVP);\n"
+            "    cxConMv = cxConV * d.model;\n"
+            "    cxConMvp = cxConVpGl * d.model;\n"
+            "    cxConProj = cxConVpGl * cxConVInv;\n"
+            "    vPosView = (cxConV * vec4(vWorld, 1.0)).xyz;\n    vPosWorld = vWorld;\n"
+            "    vVertexNormal = mat3(cxConV) * vNrm;\n    vVertexTangent = mat3(cxConV) * cxTanW;\n    fTextureHandedness = aTangent.w;\n"
+            "    vVertexTexCoords = vUV;\n"
+            "#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n"
+            "    float cxZBefore = gl_Position.z, cxWBefore = gl_Position.w;\n"
+            "    float cxGlZ = cxWBefore - 2.0 * cxZBefore;\n"
+            "    gl_Position.z = cxGlZ;\n"
+            "#endif\n"
+            f"    {VERTEX_FN}();\n"
+            "#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n"
+            "    if (gl_Position.z != cxGlZ || gl_Position.w != cxWBefore)\n"
+            "        gl_Position.z = 0.5 * (gl_Position.w - gl_Position.z);\n"
+            "    else\n"
+            "        gl_Position.z = cxZBefore;\n"
+            "#endif\n"
+            "    vWorld = (cxConVInv * vec4(vPosView, 1.0)).xyz;\n"
+            "    vNrm = mat3(cxConVInv) * vVertexNormal;\n"
+            "    vec3 tanW = mat3(cxConVInv) * vVertexTangent;\n"
+            "    vec3 b = cross(vNrm, tanW) * fTextureHandedness;\n"
+            "    vTan = vec4(d.rot.x * tanW - d.rot.y * b, fTextureHandedness);\n"
+            "    vUV = vVertexTexCoords;\n"
+            "    vDepth = gl_Position.w;\n"
+            "    return true;\n}\n")
 
 
 # Mirrors ContentStage.OwnPrefix: a function the stage defines that the program already defines ahead of the region.
@@ -858,7 +904,10 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
     if text is None:
         r.refused = missing
         return r
-    text = stage_branch(DIRECTIVE.sub("", text), fragment)
+    text = FB_DEPTH_READ.sub(lambda m: "CxGlDepthLod(texFBDepth," if m.group(1) == "textureLod"
+                             else "CxGlDepthFetch(texFBDepth," if m.group(1) == "texelFetch"
+                             else "CxGlDepth(texFBDepth,", DIRECTIVE.sub("", text))
+    text = stage_branch(text, fragment)
     cx = defined_cx(env + "\n" + (vanilla_defs if vanilla_defs else ahead))
     if fragment:
         text = alloy_branch(text, cx)
@@ -876,6 +925,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         kh = KEYHOLE_DEFINE.findall(flat)
         r.no_keyhole = bool(kh) and int(kh[-1]) == 0
         r.self_illum = bool(SELF_ILLUM_USE.search(flat))
+        r.writes_depth = not sky and bool(FRAG_DEPTH_USE.search(flat))
     supplied = supplied_names(env, vanilla_defs, vanilla_env_fs, ahead)
     undef = []
     if vertex is not None:
@@ -889,6 +939,11 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
         text = to_working_colour(text, MAIN_OUT if main_out else None)
     if fragment and not sky:
         text = TEX_UNIT0_READ.sub("CxTexUnit0(", text)
+        text = TEX_FBCOLOR_READ.sub("CxTexFBColor(", text)
+        text = TEX_FBCOLOR_LOD_READ.sub("CxTexFBColorLod(", text)
+        text = TEX_FBCOLOR_FETCH_READ.sub("CxTexFBColorFetch(", text)
+        if r.writes_depth:
+            text = FRAG_DEPTH_USE.sub("cxContentFragDepth", text)
     text = PLT_DECL.sub("", text)
     text = indexed(text, PLT_OPEN, "CxPltScheme(vDraw, " if fragment else "CxPltScheme(cxConDraw, ")
     text = BONES_DECL.sub("", text)
@@ -917,14 +972,15 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
     env_defs = list(dict.fromkeys(OWN_DEFINE.findall(env)))
     und = lambda names: "".join(f"#undef {n}\n" for n in names)
     sky_uniforms = "".join(f"uniform vec4 cxSkyP{l};\nuniform int cxSkyOn{l};\n" for l in sorted(sky_lanes)) if sky_lanes else ""
+    frag_depth_decl = "float cxContentFragDepth = -1.0;\n" if (fragment and not sky and r.writes_depth) else ""
     slot_mask = f"#define CX_CONTENT_SLOT_MASK (~31 | {map_slot_bits(flat)})\n" if (fragment and not sky) else ""
     host = ((f"// ---- content stage {resref}\n" if fragment else f"// ---- content vertex stage {resref}\n")
             + f"#define BUILD_VERSION {build[0]}\n#define BUILD_REVISION {build[1]}\n"
             + slot_mask
             + "".join(f"#define CX_CON_HAS_{f}\n" for f in fns)
-            + env + ("" if env.endswith("\n") else "\n") + sky_uniforms
+            + env + ("" if env.endswith("\n") else "\n") + sky_uniforms + frag_depth_decl
             + und(undef) + text + "\n"
-            + ("" if (fragment and sky) else fragment_wrapper(r) if fragment else VERTEX_WRAPPER)
+            + ("" if (fragment and sky) else fragment_wrapper(r) if fragment else vertex_wrapper(sky))
             + und(own) + und(env_defs + macros + [f"CX_CON_HAS_{f}" for f in fns])
             + "#undef BUILD_VERSION\n#undef BUILD_REVISION\n")
     if fragment and not sky:
@@ -933,6 +989,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
                  + ("#define CX_CONTENT_ALPHA_POST 1\n" if r.alpha_post else "")
                  + ("#define CX_CONTENT_ENVMAP 1\n" if ENV_STAGE.search(flat) else "")
                  + ("#define CX_CONTENT_SELFILLUM 1\n" if r.self_illum else "")
+                 + ("#define CX_CONTENT_FRAGDEPTH 1\n" if r.writes_depth else "")
                  + "bool CxHostSurface(int feat)\n{\n    if (feat < CX_FEAT_CONTENT0) return false;\n"
                  + "    CxContentBody();\n    return true;\n}\n")
     r.host = host
@@ -1079,6 +1136,18 @@ FIXTURE = {
     "cx_fixredef": ('#define SHADER_TYPE 2\n#define NORMAL_MAP 1\n#define SPECULAR_MAP 1\n'
                     'vec2 HelperUV() { return vVertexTexCoords; }\n#define vVertexTexCoords HelperUV()\n#include "inc_standard"\n'
                     'void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n'),
+    "cx_fixfbv": ('#define SHADER_TYPE 1\n#include "inc_standard"\nvarying vec3 vRayOrigin;\nvoid main()\n{\n'
+                  '    ApplyStandardShader();\n    vRayOrigin = (m_view_inv * vec4(0.0, 0.0, 0.0, 1.0)).xyz;\n'
+                  '    gl_Position.z = -0.9999 * gl_Position.w;\n}\n'),
+    "cx_fixfbf": ('#define SHADER_TYPE 2\n#include "inc_standard"\nvarying vec3 vRayOrigin;\nvoid main()\n{\n'
+                  '    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n'
+                  '    vec2 uv = gl_FragCoord.xy / vec2(1024.0, 768.0);\n'
+                  '    vec3 bg = texture2D(texFBColor, uv).rgb + textureLod(texFBColor, uv, 0.0).rgb'
+                  ' + texelFetch(texFBColor, ivec2(gl_FragCoord.xy), 0).rgb;\n'
+                  '    float d = texture2D(texFBDepth, uv).x;\n'
+                  '    vec3 nW = mat3(m_view_inv) * vFragmentNormal;\n'
+                  '    FragmentColor = vec4(bg * max(nW.z, 0.0) + vRayOrigin * 0.0, 1.0);\n'
+                  '    gl_FragDepth = d;\n    gl_FragColor = FragmentColor;\n}\n'),
 }
 # Content inc_target copies, each with the inc_standard it runs under and the entry points Alloy's adapter must call, in
 # order: the engine's own on the working colour (a comment naming the split must not pick it), and the split pair, with
@@ -1301,6 +1370,8 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
                 bad.append(f"sky lanes do not share fSkyScale / append vSkyTint ({sky_f.params})")
             if sky_v.outputs != {"vSkyDir"} or "out mediump vec3 vSkyDir;" not in sky_v.host or "in vec3 vSkyDir;" not in sky_f.host:
                 bad.append("sky custom varying vSkyDir did not cross from VS to FS")
+            if "cxConV = CxConView(-uEyePos);" not in sky_v.host or "uCapture == 0 ? uEngView" in sky_v.host:
+                bad.append("sky VS half did not stay in camera-centred world space to match cx_skyenv_f")
             if ("void CxVanMain()" not in sky_f.host or "#define outSkyCol CxVanOut" not in sky_f.host
                     or "uniform vec4 cxSkyP0;" not in sky_f.host or "uniform int cxSkyOn1;" not in sky_f.host
                     or "CxContentBody" in sky_f.host or "CxHostSurface" in sky_f.host):
@@ -1321,4 +1392,24 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
             or redef.host.find("#undef vVertexTexCoords\n") != undef_at
             or "#define CX_CONTENT_SLOT_MASK (~31 | 3)" not in redef.host):
         bad.append(f"mid-file #define vVertexTexCoords or map slot mask failed: {redef.refused}")
+    fb_v = translate("cx_fixfbv", False, FIXTURE.get, env_vs, "", "", std_vs, lit_vs, partner="cx_fixfbf")
+    fb_f = translate("cx_fixfbf", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "",
+                     vertex=fb_v if not fb_v.refused else None, partner="cx_fixfbv")
+    if fb_v.refused or fb_f.refused:
+        bad.append(f"framebuffer / depth / near-plane fixture pair was refused: {fb_v.refused or fb_f.refused}")
+    else:
+        if ("CxConUnfoldVp(" not in fb_v.host or "0.5 * (gl_Position.w - gl_Position.z)" not in fb_v.host
+                or "cxConV = " not in fb_v.host):
+            bad.append("vertex wrapper did not unfold/refold gl_Position.z or establish camera view matrix")
+        if not fb_f.writes_depth or not fb_f.forward_only() or r.writes_depth or "CX_CONTENT_FRAGDEPTH" in r.host:
+            bad.append("gl_FragDepth write did not mark writes_depth/forward_only or leaked into non-depth stage")
+        for needle in ("CxTexFBColor(uv)", "CxTexFBColorLod(uv, 0.0)", "CxTexFBColorFetch(ivec2(gl_FragCoord.xy), 0)",
+                       "CxGlDepth(texFBDepth, uv)",
+                       "float cxContentFragDepth = -1.0;", "cxContentFragDepth = d;", "#define CX_CONTENT_FRAGDEPTH 1",
+                       "mat3 cxConViewR = mat3(m_view);", "vFragmentNormal = cxConViewR * vFragmentNormal;",
+                       "mat3 cxConViewInvR = mat3(m_view_inv);", "vFragmentNormal = cxConViewInvR * vFragmentNormal;"):
+            if needle not in fb_f.host:
+                bad.append(f"framebuffer/depth fixture missing {needle!r}")
+        if "gl_FragDepth" in fb_f.host:
+            bad.append("framebuffer/depth fixture left raw gl_FragDepth")
     return bad

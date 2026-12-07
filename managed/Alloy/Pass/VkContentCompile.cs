@@ -59,6 +59,9 @@ internal static class VkContentCompile
     {
         public readonly ConcurrentDictionary<(int Feat, int Variant), CompiledContent> Cache = new();
         public readonly ConcurrentDictionary<(int Feat, int Variant), WorkItem> Pending = new();
+        /// <summary>Priority queue for <see cref="ContentVariant.Forward"/> pairs so first-cast spell VFX
+        /// compile ahead of deferred/depth/caster twin backlogs.</summary>
+        public readonly ConcurrentQueue<WorkItem> HighQueue = new();
         public readonly ConcurrentQueue<WorkItem> Queue = new();
         public readonly AutoResetEvent Wake = new(false);
         public readonly object WorkerLock = new();
@@ -67,6 +70,11 @@ internal static class VkContentCompile
     }
 
     private static readonly CompileState _s = new();
+
+    /// <summary>Kick off background SPIR-V compilation for <paramref name="feat"/> / <paramref name="variant"/>
+    /// without blocking the caller.</summary>
+    internal static void Prequeue(int feat, ContentVariant variant, ExtenderLog? log = null)
+        => TryGetOrQueue(feat, (int)variant, sync: false, out _, log);
 
     /// <summary>Look up compiled CPU artifacts for content pair <paramref name="feat"/> / <paramref name="variant"/>, or
     /// queue background compilation on <c>cx-shaders</c>. Returns true once settled (<paramref name="ready"/> non-null on
@@ -133,16 +141,17 @@ internal static class VkContentCompile
         }
 
         var item = new WorkItem(feat, variant, epoch, na, nb, gen, label, t);
+        ConcurrentQueue<WorkItem> targetQueue = cv == ContentVariant.Forward ? s.HighQueue : s.Queue;
         if (s.Pending.TryAdd(key, item))
         {
-            s.Queue.Enqueue(item);
+            targetQueue.Enqueue(item);
             EnsureWorker(s);
             s.Wake.Set();
         }
         else if (s.Pending.TryGetValue(key, out WorkItem? existing) && existing.Epoch != epoch)
         {
             s.Pending[key] = item;
-            s.Queue.Enqueue(item);
+            targetQueue.Enqueue(item);
             EnsureWorker(s);
             s.Wake.Set();
         }
@@ -155,6 +164,11 @@ internal static class VkContentCompile
     {
         CompileState s = _s;
         Interlocked.Increment(ref s.Generation);
+        while (s.HighQueue.TryDequeue(out WorkItem? dropped))
+        {
+            s.Pending.TryRemove(KeyValuePair.Create((dropped.Feat, dropped.Variant), dropped));
+            lock (dropped) { dropped.Done = true; Monitor.PulseAll(dropped); }
+        }
         while (s.Queue.TryDequeue(out WorkItem? dropped))
         {
             s.Pending.TryRemove(KeyValuePair.Create((dropped.Feat, dropped.Variant), dropped));
@@ -184,7 +198,7 @@ internal static class VkContentCompile
         CompileState s = _s;
         for (;;)
         {
-            while (s.Queue.TryDequeue(out WorkItem? item))
+            while (s.HighQueue.TryDequeue(out WorkItem? item) || s.Queue.TryDequeue(out item))
             {
                 try
                 {

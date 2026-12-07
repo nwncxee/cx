@@ -12,7 +12,7 @@ use cx_core::nui_cx::{
     CX_EVENTS_PER_TICK, CX_EVENT_MAX_TEXT, CX_MAX_BINDS, CX_MAX_WINDOWS, CX_STALE_MS, CxRefusal,
     DEQUE_CAP, DEQUE_GCC_PER_NODE, JSON_MAX_DEPTH, JSON_MAX_NODES, JSON_MAX_TEXT, JSON_VALUE_BYTES,
     JTYPE_ARRAY, JTYPE_BOOL, JTYPE_FLOAT, JTYPE_INT, JTYPE_NULL, JTYPE_OBJECT, JTYPE_STRING,
-    JTYPE_UINT, STD_STRING_BYTES, STD_STRING_INLINE_MAX, StdAbiLayout, bound_text_from_json,
+    JTYPE_UINT, STD_STRING_BYTES, STD_STRING_INLINE_MAX, StdAbiLayout, bound_policy_value_from_json,
     can_queue_outbox, fmt_json_float, json_array_range_valid, msvc_deque_bounded_size,
     msvc_string_is_inline, translate, translate_policy_update, write_json_quoted,
 };
@@ -503,7 +503,7 @@ unsafe fn ingest_bind_updates(
             for (bname, bkey) in binds {
                 if string_is(name_ptr, abi, bname.as_bytes())
                     && let Some(text) = dump_json(json_ptr, abi)
-                    && let Some(val) = bound_text_from_json(&text)
+                    && let Some(val) = bound_policy_value_from_json(bkey, &text)
                 {
                     per_key.push((bkey.clone(), val));
                 }

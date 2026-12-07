@@ -30,7 +30,7 @@ internal static partial class GpuGolden
         log.Info($"GpuGolden: still frame, under FSR: {StillSteps(fsr)}");
         log.Info($"GpuGolden: still frame, under FSR with the sparks laid over unresolved: {StillSteps(raw)}");
         string fsrBad = StillVerdict(fsr, smaa, StillTol), rawBad = StillVerdict(raw, smaa, StillTol);
-        // Given a still view holding a wall, grass, a fireball's glow, a shower of sparks, the sky and an outlined creature, under FSR 3.1 at render scale 0.9, with the camera still
+        // Given a still view holding a wall, grass, a fireball's glow, a shower of sparks, the sky, an outlined creature and a refracting glass panel, under FSR 3.1 at render scale 0.9, with the camera still
         // When the self-checks draw it through every jitter phase
         // Then each frame draws the same pixels as the frame before it, as it does with SMAA
         check.Expect(fsrBad.Length == 0, $"E25: under FSR 3.1 every kind holds still as it does with SMAA ({(fsrBad.Length == 0 ? "it does" : fsrBad)})");

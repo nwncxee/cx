@@ -857,6 +857,7 @@ internal static unsafe partial class DrawRecipe
             _own.FaceTerms[r] = FacesOf(late);
             _content[r] = GuiContent.Key(late);
             _declWater[r] = DeclaredWater(mesh, late);
+            if (_declWater[r] && ShaderFeatures.IsContent(_feat[r])) ContentPrograms.Want(_feat[r]);
         }
         bool additive = _idx.HintAdditive[r];
         byte wasCls = _cls[r], wasDst = _dst[r];
@@ -980,6 +981,9 @@ internal static unsafe partial class DrawRecipe
         _declWater[r] = DeclaredWater(mesh, mtr);
         // any pair the material names runs translated, unless both its halves add nothing to stock
         int feat = ContentPrograms.Register(mtr);
+        // sample_framebuffer 2 VFX shaders (refraction/volume spells) are often short-lived: queue their pair
+        // build at material intern time instead of waiting for their first drawn frame.
+        if (_declWater[r] && ShaderFeatures.IsContent(feat)) ContentPrograms.Want(feat);
         _coverage[r] = mtr is { AlphaMode: 2 };
         _stageBlend[r] = StageBlends(mtr, feat);
         _own.FaceTerms[r] = FacesOf(mtr);

@@ -211,6 +211,14 @@
     // engine: lit, dissolved and fogged, in display space (CxHostPost converts both ways)
     outC = CxHostPost(outC);
 #endif
+#if defined(CX_CONTENT_FRAGDEPTH) && !defined(CX_DEFERRED)
+    if (cxContentFragDepth >= 0.0)
+#ifdef CX_CAST
+        gl_FragDepth = clamp(cxContentFragDepth, 0.0, 1.0);
+#else
+        gl_FragDepth = clamp(1.0 - cxContentFragDepth, 0.0, 1.0);
+#endif
+#endif
 #ifdef CX_GLOW_WRITE
     outC.rgb = CxDisplay(outC.rgb);
 #endif

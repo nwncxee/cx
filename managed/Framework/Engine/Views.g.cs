@@ -97,6 +97,7 @@ global using unsafe SdlGetKeyboardStateFn = delegate* unmanaged<int*, byte*>;
 global using unsafe MovieShowFrameFn = delegate* unmanaged<nint, int, int, int, int, void>;
 global using unsafe NkSdlRenderFn = delegate* unmanaged<float, void>;
 global using unsafe NkWindowIsAnyHoveredFn = delegate* unmanaged<nint, int>;
+global using unsafe NkTooltipFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe NkSdlCopyEventFn = delegate* unmanaged<nint, void>;
 global using unsafe NuiWidgetRenderFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe NuiJsonWindowRenderFn = delegate* unmanaged<nint, void>;
@@ -120,6 +121,7 @@ global using unsafe GetViewPortFn = delegate* unmanaged<float*, void>;
 global using unsafe GuiObjectHitCheckFn = delegate* unmanaged<nint, int, int, int, int, nint>;
 global using unsafe GuiManHandleGuiTimerFn = delegate* unmanaged<nint, int, void>;
 global using unsafe GuiManShowTooltipTextFn = delegate* unmanaged<nint, nint, int, void>;
+global using unsafe GuiManHideTooltipTextFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiManHandleKeyPressFn = delegate* unmanaged<nint, int, int>;
 global using unsafe GuiManHandleMouseMoveFn = delegate* unmanaged<nint, int, int, void>;
 global using unsafe GuiEditHandleLMouseDownFn = delegate* unmanaged<nint, void>;
@@ -1761,6 +1763,8 @@ public readonly unsafe partial struct CGuiInvbox(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.InvboxDraggedId"/>
     public ref uint DraggedId => ref *(uint*)(Ptr + EngineLayout.InvboxDraggedId);
+    /// <inheritdoc cref="EngineLayout.InvboxHoveredId"/>
+    public ref uint HoveredId => ref *(uint*)(Ptr + EngineLayout.InvboxHoveredId);
     /// <inheritdoc cref="EngineLayout.InvboxItemId"/>
     public ref uint ItemId => ref *(uint*)(Ptr + EngineLayout.InvboxItemId);
 }
@@ -1785,10 +1789,14 @@ public readonly unsafe partial struct CGuiMan(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.GuiManDoubleClick"/>
     public ref int DoubleClick => ref *(int*)(Ptr + EngineLayout.GuiManDoubleClick);
+    /// <inheritdoc cref="SymbolMap.GuiManHideTooltipText"/>
+    public void GuiManHideTooltipText() => EngineFn.GuiManHideTooltipText(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiObjectHitCheck"/>
     public IntPtr GuiObjectHitCheck(int x, int y, int fresh, int mask) => EngineFn.GuiObjectHitCheck(Ptr, x, y, fresh, mask);
     /// <inheritdoc cref="SymbolMap.GuiUpdateAndRender"/>
     public long GuiUpdateAndRender(float dt) => EngineFn.GuiUpdateAndRender(Ptr, dt);
+    /// <inheritdoc cref="EngineLayout.GuiManHiliteObject"/>
+    public ref IntPtr HiliteObject => ref *(IntPtr*)(Ptr + EngineLayout.GuiManHiliteObject);
     /// <inheritdoc cref="EngineLayout.GuiManHitObject"/>
     public ref IntPtr HitObject => ref *(IntPtr*)(Ptr + EngineLayout.GuiManHitObject);
     /// <inheritdoc cref="EngineLayout.GuiManHitPoint"/>
@@ -4983,6 +4991,10 @@ public static unsafe class EngineFn
     private static bool _NkWindowIsAnyHoveredDone;
     /// <inheritdoc cref="SymbolMap.NkWindowIsAnyHovered"/>
     public static NkWindowIsAnyHoveredFn NkWindowIsAnyHovered => (NkWindowIsAnyHoveredFn)(_NkWindowIsAnyHoveredDone ? _NkWindowIsAnyHovered : Resolve(ref _NkWindowIsAnyHovered, ref _NkWindowIsAnyHoveredDone, SymbolMap.NkWindowIsAnyHovered));
+    private static IntPtr _NkTooltip;
+    private static bool _NkTooltipDone;
+    /// <inheritdoc cref="SymbolMap.NkTooltip"/>
+    public static NkTooltipFn NkTooltip => (NkTooltipFn)(_NkTooltipDone ? _NkTooltip : Resolve(ref _NkTooltip, ref _NkTooltipDone, SymbolMap.NkTooltip));
     private static IntPtr _NkSdlCopyEvent;
     private static bool _NkSdlCopyEventDone;
     /// <inheritdoc cref="SymbolMap.NkSdlCopyEvent"/>
@@ -5084,6 +5096,10 @@ public static unsafe class EngineFn
     private static bool _GuiManShowTooltipTextDone;
     /// <inheritdoc cref="SymbolMap.GuiManShowTooltipText"/>
     public static GuiManShowTooltipTextFn GuiManShowTooltipText => (GuiManShowTooltipTextFn)(_GuiManShowTooltipTextDone ? _GuiManShowTooltipText : Resolve(ref _GuiManShowTooltipText, ref _GuiManShowTooltipTextDone, SymbolMap.GuiManShowTooltipText));
+    private static IntPtr _GuiManHideTooltipText;
+    private static bool _GuiManHideTooltipTextDone;
+    /// <inheritdoc cref="SymbolMap.GuiManHideTooltipText"/>
+    public static GuiManHideTooltipTextFn GuiManHideTooltipText => (GuiManHideTooltipTextFn)(_GuiManHideTooltipTextDone ? _GuiManHideTooltipText : Resolve(ref _GuiManHideTooltipText, ref _GuiManHideTooltipTextDone, SymbolMap.GuiManHideTooltipText));
     private static IntPtr _GuiManHandleKeyPress;
     private static bool _GuiManHandleKeyPressDone;
     /// <inheritdoc cref="SymbolMap.GuiManHandleKeyPress"/>
@@ -7323,6 +7339,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.NkWindowIsAnyHovered"/>; returns the slot holding the next layer, or null.</summary>
     public static NkWindowIsAnyHoveredFn* ChainNkWindowIsAnyHovered(this HookService h, NkWindowIsAnyHoveredFn handler, int priority) =>
         (NkWindowIsAnyHoveredFn*)h.Chain(SymbolMap.NkWindowIsAnyHovered, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.NkTooltip"/>; returns the original, or null.</summary>
+    public static NkTooltipFn InstallNkTooltip(this HookService h, NkTooltipFn handler) =>
+        (NkTooltipFn)h.Install(SymbolMap.NkTooltip, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.NkTooltip"/>; returns the slot holding the next layer, or null.</summary>
+    public static NkTooltipFn* ChainNkTooltip(this HookService h, NkTooltipFn handler, int priority) =>
+        (NkTooltipFn*)h.Chain(SymbolMap.NkTooltip, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.NkSdlCopyEvent"/>; returns the original, or null.</summary>
     public static NkSdlCopyEventFn InstallNkSdlCopyEvent(this HookService h, NkSdlCopyEventFn handler) =>
         (NkSdlCopyEventFn)h.Install(SymbolMap.NkSdlCopyEvent, (IntPtr)handler);
@@ -7461,6 +7483,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GuiManShowTooltipText"/>; returns the slot holding the next layer, or null.</summary>
     public static GuiManShowTooltipTextFn* ChainGuiManShowTooltipText(this HookService h, GuiManShowTooltipTextFn handler, int priority) =>
         (GuiManShowTooltipTextFn*)h.Chain(SymbolMap.GuiManShowTooltipText, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManHideTooltipText"/>; returns the original, or null.</summary>
+    public static GuiManHideTooltipTextFn InstallGuiManHideTooltipText(this HookService h, GuiManHideTooltipTextFn handler) =>
+        (GuiManHideTooltipTextFn)h.Install(SymbolMap.GuiManHideTooltipText, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManHideTooltipText"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManHideTooltipTextFn* ChainGuiManHideTooltipText(this HookService h, GuiManHideTooltipTextFn handler, int priority) =>
+        (GuiManHideTooltipTextFn*)h.Chain(SymbolMap.GuiManHideTooltipText, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GuiManHandleKeyPress"/>; returns the original, or null.</summary>
     public static GuiManHandleKeyPressFn InstallGuiManHandleKeyPress(this HookService h, GuiManHandleKeyPressFn handler) =>
         (GuiManHandleKeyPressFn)h.Install(SymbolMap.GuiManHandleKeyPress, (IntPtr)handler);

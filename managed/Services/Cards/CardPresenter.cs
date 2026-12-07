@@ -163,7 +163,8 @@ internal sealed class CardPresenter
             {
                 ImageNames.Item.AsSpan().CopyTo(buf);
                 oid.TryFormat(buf[ImageNames.Item.Length..], out int w, "x");
-                byImage = CardRegistry.Find(buf[..(ImageNames.Item.Length + w)]);
+                ReadOnlySpan<char> key = buf[..(ImageNames.Item.Length + w)];
+                byImage = CardRegistry.Find(key) ?? CardRegistry.FindPrefix(key);
             }
             else if (img.StartsWith("@look:"u8))
             {
