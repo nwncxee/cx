@@ -48,6 +48,11 @@ public sealed class SpellbookService : IExtenderService
         public uint RadialTargetOid = TargetSnapshot.Invalid;
         public Action<object?>? CtxHandler;
         public Func<object?, CascadeItem[]?>? CtxChildren;
+        public bool CtxDragArmed, CtxDragActive;
+        public float CtxDragStartX, CtxDragStartY, CtxDragX, CtxDragY;
+        public uint CtxDragSpellId;
+        public byte CtxDragClassIdx, CtxDragDomainLevel, CtxDragMeta;
+        public string CtxDragIcon = "";
     }
 
     private static readonly ServiceState _s = new();
@@ -144,7 +149,7 @@ public sealed class SpellbookService : IExtenderService
             if (info != null && info.HasSubSpells)
             {
                 SpellbookNative.PlaySound("gui_button");
-                byte uses = _s.Snap.UsesLeftFor(sid, ci, dom, meta);
+                byte uses = _s.Snap.UsesLeftFor(sid, ci, dom, meta, info.EffectiveMasterId, info.AllowedMeta);
                 OpenSubSpellCastMenu(_s.LastMouseX, _s.LastMouseY, info, ci, dom, meta, sp, uses, forceSelf, fromQuickcast: false);
                 return;
             }
@@ -153,17 +158,7 @@ public sealed class SpellbookService : IExtenderService
         };
         _s.Book.OnExamine = sid => { SpellbookNative.PlaySound("gui_button"); SpellbookNative.ExamineSpell(sid); };
         _s.Book.OnContextMenu = OpenSpellbookContextMenu;
-        _s.Book.OnDropQuickbar = (x, y, packed) =>
-        {
-            int slot = QuickbarNative.SlotAtScreen((int)x, (int)y);
-            if (slot < 0) return false;
-            if (QuickbarNative.AssignSpell(slot, packed))
-            {
-                SpellbookNative.PlaySound("gui_quick_add");
-                Notice.Show(_s.Log, $"Spellbook: assigned to quickbar slot {slot + 1}");
-            }
-            return true;
-        };
+        _s.Book.OnDropQuickbar = TryDropSpellToQuickbar;
         _s.Book.OnSaveMemLoadout = SaveMemLoadout;
         _s.Book.OnApplyMemLoadout = ApplyMemLoadout;
         _s.Book.OnDeleteMemLoadout = (cv, name) =>
@@ -186,6 +181,7 @@ public sealed class SpellbookService : IExtenderService
             OpenSubSpellCastMenu(x, y, entry.Info, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, entry.UsesLeft, forceSelf, fromQuickcast: true);
         _s.Qc.OnSpellContextMenu = OpenQuickcastSpellMenu;
         _s.Qc.OnWindowContextMenu = OpenQuickcastWindowMenu;
+        _s.Qc.OnDropQuickbar = TryDropSpellToQuickbar;
         _s.Qc.OnMoved = (x, y) => { SpellbookKnobs.QcX.V = x; SpellbookKnobs.QcY.V = y; SpellbookKnobs.QcPlaced.V = true; };
         _s.Qc.OnResized = (w, h) => { SpellbookKnobs.QcW.V = w; SpellbookKnobs.QcH.V = h; };
 
@@ -258,24 +254,146 @@ public sealed class SpellbookService : IExtenderService
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && OnCtxMouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && OnCtxMouseWheel(dy),
             OnKey = (k, m) => !Native.ModalPanelUp() && OnCtxKey((int)k),
-            HitTestOverride = (px, py) => _s.CtxMenu.Open && !Native.ModalPanelUp(),
+            HitTestOverride = (px, py) => _s.CtxMenu.Open && (!_s.CtxDragActive || _s.CtxMenu.Contains(px, py)) && !Native.ModalPanelUp(),
         };
     }
 
     // ---- Shared CascadeMenu Context Menus (identical to CX Radial) ----
 
-    private sealed record RadialAddTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, byte Page);
-    private sealed record RadialAddSubRootTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta);
-    private sealed record RadialAddSubPickTag(uint SubSpellId, byte ClassIdx, byte DomainLevel, byte Meta);
+    internal sealed record RadialAddTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, byte Page);
+    internal sealed record RadialAddSubRootTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta);
+    internal sealed record RadialAddSubPickTag(uint SubSpellId, byte ClassIdx, byte DomainLevel, byte Meta);
+    internal sealed record RadialAddMetaRootTag(uint SpellId, byte ClassIdx, byte DomainLevel);
+    internal sealed record RadialAddMetaPickTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta);
 
-    private sealed record RadialAssignTag(byte Page, byte Wedge, uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta);
-    private sealed record RadialAssignSubRootTag(byte Page, byte Wedge, uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, string Label, string Icon, string Count);
-    private sealed record RadialLevelTag(byte Page, byte Wedge, byte Level);
+    internal sealed record RadialAssignTag(byte Page, byte Wedge, uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta);
+    internal sealed record RadialAssignSubRootTag(byte Page, byte Wedge, uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, string Label, string Icon, string Count);
+    internal sealed record RadialLevelTag(byte Page, byte Wedge, byte Level);
+    internal sealed record RadialMetaRootTag(byte Page, byte Wedge, byte Meta);
+    internal sealed record RadialMetaLevelTag(byte Page, byte Wedge, byte Meta, byte EffectiveLevel);
+    internal sealed record RadialSetMetaTag(byte Page, byte Wedge, byte Meta);
+    internal sealed record QuickcastMetaTag(byte Meta);
+    internal sealed record MetaCastTag(uint SpellId, byte ClassIdx, byte DomainLevel, byte Meta, bool FromQuickcast);
+    internal sealed record MetaSubSpellCastRootTag(SpellInfo ParentInfo, byte ClassIdx, byte DomainLevel, byte Meta, byte UsesLeft, bool FromQuickcast);
+    internal sealed record QuickbarSubAssignTag(int Slot, uint SubSpellId, byte ClassIdx, byte DomainLevel, byte Meta);
     private sealed record RadialPageSwitchTag(byte Page);
     private sealed record RadialProfileTag(string Profile, bool CreateNew);
     private sealed record RadialCloneTag(string IdentityKey, string Profile, string Label);
-    private sealed record SubSpellCastTag(uint SpellId, uint MasterSpellId, byte ClassIdx, byte DomainLevel, byte Meta, bool Spontaneous, bool ForceSelf, bool FromQuickcast);
+    internal sealed record SubSpellCastTag(uint SpellId, uint MasterSpellId, byte ClassIdx, byte DomainLevel, byte Meta, bool Spontaneous, bool ForceSelf, bool FromQuickcast);
     private sealed record SubSpellExamineTag(uint SpellId);
+
+    /// <summary>Route a quickbar spell drop: normal spells and concrete sub-spells assign directly, while a
+    /// master spell with sub-spells opens a sub-spell picker instead of letting <c>SetButtonSpellMenuID</c>
+    /// silently collapse it to sub-spell 0.</summary>
+    internal static bool RouteQuickbarDrop(
+        Func<uint, SpellInfo?> lookup, int slot, long packed,
+        Action<int, long> assignDirect,
+        Action<int, SpellInfo, byte, byte, byte> pickSubSpell)
+    {
+        if (slot < 0) return false;
+        RustHost.SpellUnpackId(packed, out ushort sid, out byte ci, out byte dom, out byte meta, out _);
+        SpellInfo? info = lookup(sid);
+        if (info != null && info.HasSubSpells)
+        {
+            pickSubSpell(slot, info, ci, dom, meta);
+            return true;
+        }
+        assignDirect(slot, packed);
+        return true;
+    }
+
+    internal static CascadeItem[] BuildQuickbarSubSpellItems(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup,
+        int slot, SpellInfo parentInfo, byte classIdx, byte domainLevel, byte meta)
+    {
+        uint[] subs = parentInfo.SubSpells;
+        if (subs.Length == 0)
+            return new[] { new CascadeItem("(No sub-spells)", disabled: true) };
+        byte usesLeft = snap.UsesLeftFor(parentInfo.SpellId, classIdx, domainLevel, meta,
+            parentInfo.EffectiveMasterId, parentInfo.AllowedMeta);
+        string usesStr = usesLeft.ToString();
+        var items = new CascadeItem[subs.Length];
+        for (int i = 0; i < subs.Length; i++)
+        {
+            uint subId = subs[i];
+            SpellInfo? subInfo = lookup(subId);
+            string baseName = subInfo != null ? subInfo.Name : $"Spell #{subId}";
+            string label = MetaMagicDef.FormatSpellName(baseName, meta);
+            items[i] = new CascadeItem(
+                label,
+                icon: subInfo?.Icon ?? "",
+                disabled: false,
+                count: usesStr,
+                tag: new QuickbarSubAssignTag(slot, subId, classIdx, domainLevel, meta));
+        }
+        return items;
+    }
+
+    internal static bool TryExtractDraggableSpell(
+        object? tag, Func<uint, SpellInfo?> lookup,
+        out uint spellId, out byte classIdx, out byte domainLevel, out byte meta, out string icon)
+    {
+        switch (tag)
+        {
+            case SubSpellCastTag st:
+                spellId = st.SpellId; classIdx = st.ClassIdx; domainLevel = st.DomainLevel; meta = st.Meta;
+                icon = lookup(spellId)?.Icon ?? "";
+                return true;
+            case MetaCastTag mc:
+                spellId = mc.SpellId; classIdx = mc.ClassIdx; domainLevel = mc.DomainLevel; meta = mc.Meta;
+                icon = lookup(spellId)?.Icon ?? "";
+                return true;
+            case QuickbarSubAssignTag qa:
+                spellId = qa.SubSpellId; classIdx = qa.ClassIdx; domainLevel = qa.DomainLevel; meta = qa.Meta;
+                icon = lookup(spellId)?.Icon ?? "";
+                return true;
+            case RadialAssignTag ra:
+                spellId = ra.SpellId; classIdx = ra.ClassIdx; domainLevel = ra.DomainLevel; meta = ra.Meta;
+                icon = lookup(spellId)?.Icon ?? "";
+                return true;
+            default:
+                spellId = 0; classIdx = 0; domainLevel = 0; meta = 0; icon = "";
+                return false;
+        }
+    }
+
+    private static bool TryDropSpellToQuickbar(float x, float y, long packed)
+    {
+        int slot = QuickbarNative.SlotAtScreen((int)x, (int)y);
+        return RouteQuickbarDrop(
+            SpellbookNative.GetSpellInfo, slot, packed,
+            assignDirect: static (s, p) =>
+            {
+                if (QuickbarNative.AssignSpell(s, p))
+                {
+                    SpellbookNative.PlaySound("gui_quick_add");
+                    Notice.Show(_s.Log, $"Spellbook: assigned to quickbar slot {s + 1}");
+                }
+            },
+            pickSubSpell: (s, info, ci, dom, meta) =>
+            {
+                SpellbookNative.PlaySound("gui_button");
+                OpenQuickbarSubSpellPickMenu(x, y, s, info, ci, dom, meta);
+            });
+    }
+
+    private static void OpenQuickbarSubSpellPickMenu(
+        float x, float y, int slot, SpellInfo parentInfo, byte classIdx, byte domainLevel, byte meta)
+    {
+        CascadeItem[] items = BuildQuickbarSubSpellItems(_s.Snap, SpellbookNative.GetSpellInfo, slot, parentInfo, classIdx, domainLevel, meta);
+        OpenCtxMenu(x, y, items, onPick: tag =>
+        {
+            if (tag is not QuickbarSubAssignTag qa) return;
+            long subPacked = RustHost.SpellPackId((ushort)qa.SubSpellId, qa.ClassIdx, qa.DomainLevel, qa.Meta, spontaneous: false);
+            if (QuickbarNative.AssignSpell(qa.Slot, subPacked))
+            {
+                SpellbookNative.PlaySound("gui_quick_add");
+                SpellInfo? subInfo = SpellbookNative.GetSpellInfo(qa.SubSpellId);
+                string name = MetaMagicDef.FormatSpellName(subInfo?.Name ?? $"Spell #{qa.SubSpellId}", qa.Meta);
+                Notice.Show(_s.Log, $"Spellbook: assigned {name} to quickbar slot {qa.Slot + 1}");
+            }
+        });
+    }
 
     private static void CastFromRadial(uint sid, byte ci, byte dom, byte meta, bool forceSelf)
     {
@@ -385,6 +503,9 @@ public sealed class SpellbookService : IExtenderService
         _s.CtxAtlas = atlas;
         _s.CtxHalo = halo;
         _s.CtxMenu.Close();
+        ClearCtxDrag();
+        _s.Book.CutTooltip();
+        _s.Qc.CutTooltip();
         _s.CtxMenu.DragEnabled = false;
         _s.CtxMenu.OpenAt(items, x, y, atlas, vw, vh);
         _s.CtxHandler = onPick;
@@ -403,6 +524,14 @@ public sealed class SpellbookService : IExtenderService
         string[] pageNames = _s.Radial.GetPageNames(_s.Snap.CharacterKey);
         string curName = pageNames[page % SpellbookStore.MaxRadialPages];
         var items = new List<CascadeItem>();
+        uint wedgeSpellId = 0;
+        byte wedgeClassIdx = 0, wedgeDomainLevel = 0, wedgeMeta = 0;
+        bool hasWedgeSlot = wedge != byte.MaxValue && assigned
+            && _s.Radial.TryGetWedge(_s.Snap.CharacterKey, page, wedge, out wedgeSpellId, out wedgeClassIdx, out wedgeDomainLevel, out wedgeMeta);
+        bool showWedgeMeta = hasWedgeSlot
+            && (TryFindSpontaneousMetaBase(_s.Snap, SpellbookNative.GetSpellInfo, wedgeSpellId, wedgeClassIdx, wedgeDomainLevel, out _, out _, out _)
+                || (wedgeMeta != 0 && _s.Snap.FindClass(wedgeClassIdx) is { MemorizesSpells: false }));
+
         if (wedge == byte.MaxValue)
         {
             items.Add(new CascadeItem($"Rename '{curName}'...", tag: "renamepage"));
@@ -414,6 +543,8 @@ public sealed class SpellbookService : IExtenderService
         else
         {
             items.Add(new CascadeItem("Assign Spell", hasChildren: true, tag: "assign_root"));
+            if (showWedgeMeta)
+                items.Add(new CascadeItem("Metamagic", hasChildren: true, tag: "wedge_meta"));
             if (assigned)
             {
                 SpellInfo? assignedInfo = SpellbookNative.GetSpellInfo(assignedSpellId);
@@ -432,6 +563,11 @@ public sealed class SpellbookService : IExtenderService
                 {
                     _s.Radial.AssignWedge(_s.Snap.CharacterKey, at.Page, at.Wedge, at.SpellId, at.ClassIdx, at.DomainLevel, at.Meta);
                     SpellbookNative.PlaySound("gui_quick_add");
+                }
+                else if (tag is RadialSetMetaTag smt)
+                {
+                    _s.Radial.SetWedgeMeta(_s.Snap.CharacterKey, smt.Page, smt.Wedge, smt.Meta);
+                    SpellbookNative.PlaySound("gui_button");
                 }
                 else if (tag is SubSpellExamineTag et)
                 {
@@ -483,7 +619,9 @@ public sealed class SpellbookService : IExtenderService
             {
                 if (tag is string s)
                 {
-                    if (s == "assign_root") return BuildAssignLevelItems(page, wedge);
+                    if (s == "assign_root") return BuildAssignLevelItems(_s.Snap, SpellbookNative.GetSpellInfo, page, wedge);
+                    if (s == "wedge_meta" && hasWedgeSlot)
+                        return BuildWedgeMetaItems(_s.Snap, SpellbookNative.GetSpellInfo, page, wedge, wedgeSpellId, wedgeClassIdx, wedgeDomainLevel, wedgeMeta);
                     if (s == "examine" && assigned)
                     {
                         SpellInfo? assignedInfo = SpellbookNative.GetSpellInfo(assignedSpellId);
@@ -537,47 +675,265 @@ public sealed class SpellbookService : IExtenderService
                 }
                 else if (tag is RadialLevelTag lt)
                 {
-                    return BuildAssignSpellsForLevel(lt.Page, lt.Wedge, lt.Level);
+                    return BuildAssignSpellsForLevel(_s.Snap, SpellbookNative.GetSpellInfo, lt.Page, lt.Wedge, lt.Level);
+                }
+                else if (tag is RadialMetaRootTag mr)
+                {
+                    return BuildAssignMetaLevelItems(_s.Snap, SpellbookNative.GetSpellInfo, mr.Page, mr.Wedge, mr.Meta);
+                }
+                else if (tag is RadialMetaLevelTag ml)
+                {
+                    return BuildAssignMetaSpellsForLevel(_s.Snap, SpellbookNative.GetSpellInfo, ml.Page, ml.Wedge, ml.Meta, ml.EffectiveLevel);
                 }
                 else if (tag is RadialAssignSubRootTag sr)
                 {
-                    return BuildAssignSubSpells(sr);
+                    return BuildAssignSubSpells(SpellbookNative.GetSpellInfo, sr);
                 }
                 return null;
             });
     }
 
-    private static CascadeItem[] BuildAssignLevelItems(byte page, byte wedge)
+    internal static bool TryFindSpontaneousMetaBase(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup,
+        uint spellId, byte classIdx, byte domainLevel,
+        out CasterClassView? cv, out byte baseLevel, out byte allowedMeta)
+    {
+        cv = snap.FindClass(classIdx);
+        baseLevel = byte.MaxValue;
+        allowedMeta = 0;
+        if (cv == null || cv.MemorizesSpells || snap.OwnedMetaMask == 0) return false;
+        SpellInfo? info = lookup(spellId);
+        uint masterId = info?.EffectiveMasterId ?? spellId;
+        SpellInfo? masterInfo = masterId != spellId ? lookup(masterId) : info;
+        if (!snap.TryFindKnownLevel(classIdx, spellId, domainLevel, out baseLevel)
+            && (masterId == spellId || !snap.TryFindKnownLevel(classIdx, masterId, domainLevel, out baseLevel)))
+            return false;
+        allowedMeta = masterInfo?.AllowedMeta ?? info?.AllowedMeta ?? (byte)0;
+        for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+        {
+            byte bit = MetaMagicDef.Bits[i];
+            if ((snap.OwnedMetaMask & bit) == 0) continue;
+            if (snap.EffectiveSpellLevel(baseLevel, bit, allowedMeta) < SpellbookSnapshot.MaxLevels)
+                return true;
+        }
+        return false;
+    }
+
+    internal static CascadeItem[] BuildAssignLevelItems(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup, byte page, byte wedge)
     {
         var list = new List<CascadeItem>();
         for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
         {
-            if (!HasAnySpellAtLevel(lv)) continue;
+            if (!HasAnySpellAtLevel(snap, lv)) continue;
             list.Add(new CascadeItem($"Level {lv}", hasChildren: true, tag: new RadialLevelTag(page, wedge, lv)));
+        }
+        if (snap.HasSpontaneousCaster && snap.OwnedMetaMask != 0)
+        {
+            bool firstMeta = true;
+            for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+            {
+                byte bit = MetaMagicDef.Bits[i];
+                if ((snap.OwnedMetaMask & bit) == 0) continue;
+                if (!HasAnySpontaneousMetaSpell(snap, lookup, bit)) continue;
+                list.Add(new CascadeItem(
+                    $"{MetaMagicDef.FullName(bit)} (+{snap.MetaCost(bit)})",
+                    hasChildren: true,
+                    tag: new RadialMetaRootTag(page, wedge, bit))
+                {
+                    RuleAbove = firstMeta && list.Count > 0,
+                });
+                firstMeta = false;
+            }
         }
         return list.Count > 0 ? list.ToArray() : new[] { new CascadeItem("(No spells known)", disabled: true) };
     }
 
-    private static bool HasAnySpellAtLevel(byte lv)
+    private static bool HasAnySpellAtLevel(SpellbookSnapshot snap, byte lv)
     {
-        for (int i = 0; i < _s.Snap.ReadySpells.Count; i++)
-            if (_s.Snap.ReadySpells[i].SpellLevel == lv) return true;
-        for (int c = 0; c < _s.Snap.Classes.Count; c++)
-            if (_s.Snap.Classes[c].Known[lv].Count > 0) return true;
+        for (int i = 0; i < snap.ReadySpells.Count; i++)
+            if (snap.ReadySpells[i].SpellLevel == lv) return true;
+        for (int c = 0; c < snap.Classes.Count; c++)
+            if (snap.Classes[c].Known[lv].Count > 0) return true;
         return false;
     }
 
-    private static CascadeItem[] BuildAssignSpellsForLevel(byte page, byte wedge, byte lv)
+    private static bool HasAnySpontaneousMetaSpell(SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup, byte metaBit)
+    {
+        for (int c = 0; c < snap.Classes.Count; c++)
+        {
+            CasterClassView cv = snap.Classes[c];
+            if (cv.MemorizesSpells) continue;
+            for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
+            {
+                var known = cv.Known[lv];
+                for (int k = 0; k < known.Count; k++)
+                {
+                    SpellInfo? info = lookup(known[k].SpellId);
+                    if (info == null) continue;
+                    if (snap.EffectiveSpellLevel(lv, metaBit, info.AllowedMeta) < SpellbookSnapshot.MaxLevels)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    internal static CascadeItem[] BuildAssignMetaLevelItems(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup, byte page, byte wedge, byte metaBit)
+    {
+        var list = new List<CascadeItem>();
+        for (byte eff = 0; eff < SpellbookSnapshot.MaxLevels; eff++)
+        {
+            bool any = false;
+            byte bestUses = 0;
+            for (int c = 0; c < snap.Classes.Count; c++)
+            {
+                CasterClassView cv = snap.Classes[c];
+                if (cv.MemorizesSpells) continue;
+                bool classHas = false;
+                for (byte baseLv = 0; baseLv <= eff; baseLv++)
+                {
+                    var known = cv.Known[baseLv];
+                    for (int k = 0; k < known.Count; k++)
+                    {
+                        SpellInfo? info = lookup(known[k].SpellId);
+                        if (info == null) continue;
+                        if (snap.EffectiveSpellLevel(baseLv, metaBit, info.AllowedMeta) != eff) continue;
+                        classHas = true;
+                        break;
+                    }
+                    if (classHas) break;
+                }
+                if (!classHas) continue;
+                any = true;
+                byte uses = cv.MinAbilityMet[eff] ? cv.SpellsPerDayLeft[eff] : (byte)0;
+                if (uses > bestUses) bestUses = uses;
+            }
+            if (!any) continue;
+            list.Add(new CascadeItem(
+                $"Level {eff}",
+                hasChildren: true,
+                count: bestUses.ToString(),
+                tag: new RadialMetaLevelTag(page, wedge, metaBit, eff)));
+        }
+        return list.Count > 0 ? list.ToArray() : new[] { new CascadeItem("(No eligible spells)", disabled: true) };
+    }
+
+    internal static CascadeItem[] BuildAssignMetaSpellsForLevel(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup, byte page, byte wedge, byte metaBit, byte effLv)
     {
         var seen = new HashSet<(uint, byte, byte, byte)>();
         var list = new List<CascadeItem>();
-        for (int i = 0; i < _s.Snap.ReadySpells.Count; i++)
+        for (int c = 0; c < snap.Classes.Count; c++)
         {
-            ReadySpellEntry e = _s.Snap.ReadySpells[i];
+            CasterClassView cv = snap.Classes[c];
+            if (cv.MemorizesSpells) continue;
+            byte uses = cv.MinAbilityMet[effLv] ? cv.SpellsPerDayLeft[effLv] : (byte)0;
+            string countStr = uses.ToString();
+            for (byte baseLv = 0; baseLv <= effLv; baseLv++)
+            {
+                var known = cv.Known[baseLv];
+                for (int k = 0; k < known.Count; k++)
+                {
+                    KnownSpellItem ki = known[k];
+                    SpellInfo? info = lookup(ki.SpellId);
+                    if (info == null) continue;
+                    if (snap.EffectiveSpellLevel(baseLv, metaBit, info.AllowedMeta) != effLv) continue;
+                    byte dom = ki.IsDomain ? baseLv : (byte)0;
+                    if (!seen.Add((ki.SpellId, cv.MultiClassIdx, dom, metaBit))) continue;
+                    string label = MetaMagicDef.FormatSpellName(info.Name, metaBit);
+                    if (info.HasSubSpells)
+                    {
+                        list.Add(new CascadeItem(label, icon: info.Icon, hasChildren: true, count: countStr,
+                            tag: new RadialAssignSubRootTag(page, wedge, ki.SpellId, cv.MultiClassIdx, dom, metaBit, label, info.Icon, countStr)));
+                    }
+                    else
+                    {
+                        list.Add(new CascadeItem(label, icon: info.Icon, count: countStr,
+                            tag: new RadialAssignTag(page, wedge, ki.SpellId, cv.MultiClassIdx, dom, metaBit)));
+                    }
+                }
+            }
+        }
+        return list.Count > 0 ? list.ToArray() : new[] { new CascadeItem("(Empty)", disabled: true) };
+    }
+
+    internal static CascadeItem[] BuildWedgeMetaItems(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup,
+        byte page, byte wedge, uint spellId, byte classIdx, byte domainLevel, byte currentMeta)
+    {
+        SpellInfo? info = lookup(spellId);
+        uint masterId = info?.EffectiveMasterId ?? spellId;
+        SpellInfo? masterInfo = masterId != spellId ? lookup(masterId) : info;
+        byte normUses = snap.UsesLeftFor(spellId, classIdx, domainLevel, 0, masterId, masterInfo?.AllowedMeta ?? info?.AllowedMeta ?? (byte)0xff);
+        var list = new List<CascadeItem>(8)
+        {
+            new(currentMeta == 0 ? "• Normal" : "Normal", count: normUses.ToString(), tag: new RadialSetMetaTag(page, wedge, 0)),
+        };
+
+        if (TryFindSpontaneousMetaBase(snap, lookup, spellId, classIdx, domainLevel, out CasterClassView? cv, out byte baseLv, out byte allowedMeta)
+            && cv != null)
+        {
+            for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+            {
+                byte bit = MetaMagicDef.Bits[i];
+                if ((snap.OwnedMetaMask & bit) == 0) continue;
+                byte eff = snap.EffectiveSpellLevel(baseLv, bit, allowedMeta);
+                if (eff >= SpellbookSnapshot.MaxLevels) continue;
+                byte uses = cv.MinAbilityMet[eff] ? cv.SpellsPerDayLeft[eff] : (byte)0;
+                string name = $"{MetaMagicDef.FullName(bit)} (+{snap.MetaCost(bit)}, Lv {eff})";
+                list.Add(new CascadeItem(
+                    currentMeta == bit ? $"• {name}" : name,
+                    count: uses.ToString(),
+                    tag: new RadialSetMetaTag(page, wedge, bit)));
+            }
+        }
+        return list.ToArray();
+    }
+
+    internal static CascadeItem[] BuildSpontaneousMetaCastItems(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup,
+        SpellInfo info, byte classIdx, byte domainLevel, bool fromQuickcast)
+    {
+        if (!TryFindSpontaneousMetaBase(snap, lookup, info.SpellId, classIdx, domainLevel, out CasterClassView? cv, out byte baseLv, out byte allowedMeta)
+            || cv == null)
+            return new[] { new CascadeItem("(No metamagic available)", disabled: true) };
+
+        var list = new List<CascadeItem>(6);
+        for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+        {
+            byte bit = MetaMagicDef.Bits[i];
+            if ((snap.OwnedMetaMask & bit) == 0) continue;
+            byte eff = snap.EffectiveSpellLevel(baseLv, bit, allowedMeta);
+            if (eff >= SpellbookSnapshot.MaxLevels) continue;
+            byte uses = cv.MinAbilityMet[eff] ? cv.SpellsPerDayLeft[eff] : (byte)0;
+            string label = $"{MetaMagicDef.FullName(bit)} (+{snap.MetaCost(bit)}, Lv {eff})";
+            if (info.HasSubSpells)
+            {
+                list.Add(new CascadeItem(label, hasChildren: true, disabled: uses == 0, count: uses.ToString(),
+                    tag: new MetaSubSpellCastRootTag(info, classIdx, domainLevel, bit, uses, fromQuickcast)));
+            }
+            else
+            {
+                list.Add(new CascadeItem(label, disabled: uses == 0, count: uses.ToString(),
+                    tag: new MetaCastTag(info.SpellId, classIdx, domainLevel, bit, fromQuickcast)));
+            }
+        }
+        return list.Count > 0 ? list.ToArray() : new[] { new CascadeItem("(No metamagic available)", disabled: true) };
+    }
+
+    internal static CascadeItem[] BuildAssignSpellsForLevel(
+        SpellbookSnapshot snap, Func<uint, SpellInfo?> lookup, byte page, byte wedge, byte lv)
+    {
+        var seen = new HashSet<(uint, byte, byte, byte)>();
+        var list = new List<CascadeItem>();
+        for (int i = 0; i < snap.ReadySpells.Count; i++)
+        {
+            ReadySpellEntry e = snap.ReadySpells[i];
             if (e.SpellLevel != lv) continue;
             if (!seen.Add((e.SpellId, e.MultiClassIdx, e.DomainLevel, e.Meta))) continue;
-            string meta = MetaMagicDef.ShortTag(e.Meta);
-            string label = meta.Length > 0 ? $"{e.Info.Name} ({meta})" : e.Info.Name;
+            string label = MetaMagicDef.FormatSpellName(e.Info.Name, e.Meta);
             string countStr = e.UsesLeft.ToString();
             if (e.Info.HasSubSpells)
             {
@@ -590,16 +946,16 @@ public sealed class SpellbookService : IExtenderService
                     tag: new RadialAssignTag(page, wedge, e.SpellId, e.MultiClassIdx, e.DomainLevel, e.Meta)));
             }
         }
-        for (int c = 0; c < _s.Snap.Classes.Count; c++)
+        for (int c = 0; c < snap.Classes.Count; c++)
         {
-            CasterClassView cv = _s.Snap.Classes[c];
+            CasterClassView cv = snap.Classes[c];
             var known = cv.Known[lv];
             for (int k = 0; k < known.Count; k++)
             {
                 KnownSpellItem ki = known[k];
                 byte dom = ki.IsDomain ? lv : (byte)0;
                 if (!seen.Add((ki.SpellId, cv.MultiClassIdx, dom, 0))) continue;
-                SpellInfo? info = SpellbookNative.GetSpellInfo(ki.SpellId);
+                SpellInfo? info = lookup(ki.SpellId);
                 string label = info != null ? info.Name : $"Spell #{ki.SpellId}";
                 string icon = info?.Icon ?? "";
                 if (info != null && info.HasSubSpells)
@@ -617,11 +973,10 @@ public sealed class SpellbookService : IExtenderService
         return list.Count > 0 ? list.ToArray() : new[] { new CascadeItem("(Empty)", disabled: true) };
     }
 
-    private static CascadeItem[] BuildAssignSubSpells(RadialAssignSubRootTag sr)
+    internal static CascadeItem[] BuildAssignSubSpells(Func<uint, SpellInfo?> lookup, RadialAssignSubRootTag sr)
     {
-        SpellInfo? parentInfo = SpellbookNative.GetSpellInfo(sr.SpellId);
+        SpellInfo? parentInfo = lookup(sr.SpellId);
         uint[] subs = parentInfo?.SubSpells ?? Array.Empty<uint>();
-        string metaTag = MetaMagicDef.ShortTag(sr.Meta);
         var list = new List<CascadeItem>(subs.Length + 1)
         {
             new($"{sr.Label} (Sub-Menu)", icon: sr.Icon, count: sr.Count,
@@ -630,9 +985,9 @@ public sealed class SpellbookService : IExtenderService
         for (int i = 0; i < subs.Length; i++)
         {
             uint subId = subs[i];
-            SpellInfo? subInfo = SpellbookNative.GetSpellInfo(subId);
+            SpellInfo? subInfo = lookup(subId);
             string baseName = subInfo != null ? subInfo.Name : $"Spell #{subId}";
-            string label = metaTag.Length > 0 ? $"{baseName} ({metaTag})" : baseName;
+            string label = MetaMagicDef.FormatSpellName(baseName, sr.Meta);
             list.Add(new CascadeItem(label, icon: subInfo?.Icon ?? "", count: sr.Count,
                 tag: new RadialAssignTag(sr.Page, sr.Wedge, subId, sr.ClassIdx, sr.DomainLevel, sr.Meta))
             {
@@ -642,8 +997,16 @@ public sealed class SpellbookService : IExtenderService
         return list.ToArray();
     }
 
+    private static void ClearCtxDrag()
+    {
+        _s.CtxDragArmed = false;
+        _s.CtxDragActive = false;
+        _s.CtxDragIcon = "";
+    }
+
     private static void CloseCtxMenu()
     {
+        ClearCtxDrag();
         _s.CtxMenu.Close();
         _s.CtxHandler = null;
         _s.CtxChildren = null;
@@ -651,19 +1014,25 @@ public sealed class SpellbookService : IExtenderService
         SyncKeyboard();
     }
 
-    private static CascadeItem[] BuildRadialCategoryItems(uint spellId, byte classIdx, byte domainLevel, byte meta, bool includeSubSpells = true)
+    private static CascadeItem[] BuildRadialCategoryItems(
+        uint spellId, byte classIdx, byte domainLevel, byte meta, bool includeSubSpells = true, bool includeMeta = true)
     {
         EnsureCharLoaded();
         string[] names = _s.Radial.GetPageNames(_s.Snap.CharacterKey);
         SpellInfo? info = includeSubSpells ? SpellbookNative.GetSpellInfo(spellId) : null;
         bool hasSubs = info is { HasSubSpells: true };
-        var arr = new CascadeItem[SpellbookStore.MaxRadialPages + (hasSubs ? 1 : 0)];
+        bool hasMeta = includeMeta && meta == 0
+            && TryFindSpontaneousMetaBase(_s.Snap, SpellbookNative.GetSpellInfo, spellId, classIdx, domainLevel, out _, out _, out _);
+        var list = new List<CascadeItem>(SpellbookStore.MaxRadialPages + (hasSubs ? 1 : 0) + (hasMeta ? 1 : 0));
         for (byte p = 0; p < SpellbookStore.MaxRadialPages; p++)
-            arr[p] = new CascadeItem($"{p + 1}. {names[p]}", tag: new RadialAddTag(spellId, classIdx, domainLevel, meta, p));
+            list.Add(new CascadeItem($"{p + 1}. {names[p]}", tag: new RadialAddTag(spellId, classIdx, domainLevel, meta, p)));
         if (hasSubs)
-            arr[SpellbookStore.MaxRadialPages] = new CascadeItem("Sub-Spell", hasChildren: true,
-                tag: new RadialAddSubRootTag(spellId, classIdx, domainLevel, meta)) { RuleAbove = true };
-        return arr;
+            list.Add(new CascadeItem("Sub-Spell", hasChildren: true,
+                tag: new RadialAddSubRootTag(spellId, classIdx, domainLevel, meta)) { RuleAbove = true });
+        if (hasMeta)
+            list.Add(new CascadeItem("With Metamagic", hasChildren: true,
+                tag: new RadialAddMetaRootTag(spellId, classIdx, domainLevel)) { RuleAbove = !hasSubs });
+        return list.ToArray();
     }
 
     private static CascadeItem[]? ResolveRadialAddSubChildren(object? tag)
@@ -678,14 +1047,36 @@ public sealed class SpellbookService : IExtenderService
             {
                 uint subId = subs[i];
                 SpellInfo? subInfo = SpellbookNative.GetSpellInfo(subId);
-                string name = subInfo != null ? subInfo.Name : $"Spell #{subId}";
+                string baseName = subInfo != null ? subInfo.Name : $"Spell #{subId}";
+                string name = MetaMagicDef.FormatSpellName(baseName, sr.Meta);
                 items[i] = new CascadeItem(name, icon: subInfo?.Icon ?? "", hasChildren: true,
                     tag: new RadialAddSubPickTag(subId, sr.ClassIdx, sr.DomainLevel, sr.Meta));
             }
             return items;
         }
         if (tag is RadialAddSubPickTag sp)
-            return BuildRadialCategoryItems(sp.SubSpellId, sp.ClassIdx, sp.DomainLevel, sp.Meta, includeSubSpells: false);
+            return BuildRadialCategoryItems(sp.SubSpellId, sp.ClassIdx, sp.DomainLevel, sp.Meta, includeSubSpells: false, includeMeta: false);
+        if (tag is RadialAddMetaRootTag mr)
+        {
+            if (!TryFindSpontaneousMetaBase(_s.Snap, SpellbookNative.GetSpellInfo, mr.SpellId, mr.ClassIdx, mr.DomainLevel,
+                    out _, out byte baseLv, out byte allowedMeta))
+                return null;
+            var items = new List<CascadeItem>(6);
+            for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+            {
+                byte bit = MetaMagicDef.Bits[i];
+                if ((_s.Snap.OwnedMetaMask & bit) == 0) continue;
+                byte eff = _s.Snap.EffectiveSpellLevel(baseLv, bit, allowedMeta);
+                if (eff >= SpellbookSnapshot.MaxLevels) continue;
+                items.Add(new CascadeItem(
+                    $"{MetaMagicDef.FullName(bit)} (+{_s.Snap.MetaCost(bit)}, Lv {eff})",
+                    hasChildren: true,
+                    tag: new RadialAddMetaPickTag(mr.SpellId, mr.ClassIdx, mr.DomainLevel, bit)));
+            }
+            return items.Count > 0 ? items.ToArray() : null;
+        }
+        if (tag is RadialAddMetaPickTag mp)
+            return BuildRadialCategoryItems(mp.SpellId, mp.ClassIdx, mp.DomainLevel, mp.Meta, includeSubSpells: true, includeMeta: false);
         return null;
     }
 
@@ -694,15 +1085,20 @@ public sealed class SpellbookService : IExtenderService
         bool excluded = _s.Exclusions.Contains(req.SpellId);
         SpellInfo? info = SpellbookNative.GetSpellInfo(req.SpellId);
         bool hasSubs = info is { HasSubSpells: true };
-        byte usesLeft = _s.Snap.UsesLeftFor(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta);
+        byte usesLeft = _s.Snap.UsesLeftFor(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta,
+            info?.EffectiveMasterId ?? uint.MaxValue, info?.AllowedMeta ?? (byte)0xff);
+        bool hasSpontMeta = info != null
+            && TryFindSpontaneousMetaBase(_s.Snap, SpellbookNative.GetSpellInfo, req.SpellId, req.MultiClassIdx, req.DomainLevel, out _, out _, out _);
         var items = new List<CascadeItem>
         {
             new("Cast Spell", hasChildren: hasSubs, tag: "cast"),
             new("Cast on Self", hasChildren: hasSubs, tag: "self"),
-            new("Examine Spell", hasChildren: hasSubs, tag: "examine"),
-            new("Add to Spell Radial", hasChildren: true, tag: "add_radial"),
-            new(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"),
         };
+        if (hasSpontMeta)
+            items.Add(new CascadeItem("Cast with Metamagic", hasChildren: true, tag: "cast_meta"));
+        items.Add(new CascadeItem("Examine Spell", hasChildren: hasSubs, tag: "examine"));
+        items.Add(new CascadeItem("Add to Spell Radial", hasChildren: true, tag: "add_radial"));
+        items.Add(new CascadeItem(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"));
         if (req.IsMemSlot)
         {
             var forget = new CascadeItem(req.IsReadied ? "Forget Spell (readied!)" : "Forget Spell", tag: "forget") { RuleAbove = true };
@@ -715,6 +1111,11 @@ public sealed class SpellbookService : IExtenderService
                 if (tag is SubSpellCastTag or SubSpellExamineTag)
                 {
                     HandleSubSpellPick(tag);
+                }
+                else if (tag is MetaCastTag mc)
+                {
+                    SpellbookNative.PlaySound("gui_radial_slect");
+                    SpellbookNative.CastSpell(_s.Snap, mc.SpellId, mc.ClassIdx, mc.DomainLevel, mc.Meta, spontaneous: false, forceSelf: false);
                 }
                 else if (tag is string s)
                 {
@@ -740,12 +1141,19 @@ public sealed class SpellbookService : IExtenderService
                 if (tag is string s)
                 {
                     if (s == "add_radial") return BuildRadialCategoryItems(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta);
+                    if (s == "cast_meta" && info != null)
+                        return BuildSpontaneousMetaCastItems(_s.Snap, SpellbookNative.GetSpellInfo, info, req.MultiClassIdx, req.DomainLevel, fromQuickcast: false);
                     if (hasSubs && info != null)
                     {
                         if (s == "cast") return BuildSubSpellCastItems(info, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, usesLeft, forceSelf: false, fromQuickcast: false);
                         if (s == "self") return BuildSubSpellCastItems(info, req.MultiClassIdx, req.DomainLevel, req.Meta, req.Spontaneous, usesLeft, forceSelf: true, fromQuickcast: false);
                         if (s == "examine") return BuildSubSpellExamineItems(info);
                     }
+                }
+                else if (tag is MetaSubSpellCastRootTag msr)
+                {
+                    return BuildSubSpellCastItems(msr.ParentInfo, msr.ClassIdx, msr.DomainLevel, msr.Meta,
+                        spontaneous: false, msr.UsesLeft, forceSelf: false, fromQuickcast: msr.FromQuickcast);
                 }
                 return ResolveRadialAddSubChildren(tag);
             });
@@ -754,21 +1162,31 @@ public sealed class SpellbookService : IExtenderService
     private static void OpenQuickcastSpellMenu(float x, float y, ReadySpellEntry entry, bool excluded)
     {
         bool hasSubs = entry.Info.HasSubSpells;
-        var items = new CascadeItem[]
+        bool hasSpontMeta = TryFindSpontaneousMetaBase(_s.Snap, SpellbookNative.GetSpellInfo, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, out _, out _, out _);
+        var items = new List<CascadeItem>
         {
             new("Cast Spell", hasChildren: hasSubs, tag: "cast"),
             new("Cast on Self", hasChildren: hasSubs, tag: "self"),
-            new("Examine Spell", hasChildren: hasSubs, tag: "examine"),
-            new("Add to Spell Radial", hasChildren: true, tag: "add_radial"),
-            new(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"),
-            new("Spellbook Settings...", tag: "settings") { RuleAbove = true },
         };
-        OpenCtxMenu(x, y, items,
+        if (hasSpontMeta)
+            items.Add(new CascadeItem("Cast with Metamagic", hasChildren: true, tag: "cast_meta"));
+        items.Add(new CascadeItem("Examine Spell", hasChildren: hasSubs, tag: "examine"));
+        items.Add(new CascadeItem("Add to Spell Radial", hasChildren: true, tag: "add_radial"));
+        items.Add(new CascadeItem(excluded ? "Show in Quickcast" : "Hide from Quickcast", tag: "exclude"));
+        items.Add(new CascadeItem("Spellbook Settings...", tag: "settings") { RuleAbove = true });
+
+        OpenCtxMenu(x, y, items.ToArray(),
             onPick: tag =>
             {
                 if (tag is SubSpellCastTag or SubSpellExamineTag)
                 {
                     HandleSubSpellPick(tag);
+                }
+                else if (tag is MetaCastTag mc)
+                {
+                    SpellbookNative.PlaySound("gui_radial_slect");
+                    if (mc.FromQuickcast) _s.Qc.FlashSpell(mc.SpellId, mc.Meta);
+                    SpellbookNative.CastSpell(_s.Snap, mc.SpellId, mc.ClassIdx, mc.DomainLevel, mc.Meta, spontaneous: false, forceSelf: false);
                 }
                 else if (tag is string s)
                 {
@@ -791,12 +1209,19 @@ public sealed class SpellbookService : IExtenderService
                 if (tag is string s)
                 {
                     if (s == "add_radial") return BuildRadialCategoryItems(entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta);
+                    if (s == "cast_meta")
+                        return BuildSpontaneousMetaCastItems(_s.Snap, SpellbookNative.GetSpellInfo, entry.Info, entry.MultiClassIdx, entry.DomainLevel, fromQuickcast: true);
                     if (hasSubs)
                     {
                         if (s == "cast") return BuildSubSpellCastItems(entry.Info, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, entry.UsesLeft, forceSelf: false, fromQuickcast: true);
                         if (s == "self") return BuildSubSpellCastItems(entry.Info, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, entry.UsesLeft, forceSelf: true, fromQuickcast: true);
                         if (s == "examine") return BuildSubSpellExamineItems(entry.Info);
                     }
+                }
+                else if (tag is MetaSubSpellCastRootTag msr)
+                {
+                    return BuildSubSpellCastItems(msr.ParentInfo, msr.ClassIdx, msr.DomainLevel, msr.Meta,
+                        spontaneous: false, msr.UsesLeft, forceSelf: false, fromQuickcast: msr.FromQuickcast);
                 }
                 return ResolveRadialAddSubChildren(tag);
             });
@@ -808,6 +1233,7 @@ public sealed class SpellbookService : IExtenderService
         bool compact = SpellbookKnobs.QuickcastCompact.V;
         bool readyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
         int pct = (int)MathF.Round(Math.Clamp(SpellbookKnobs.QuickcastOpacity.V, 0f, 1f) * 100f);
+        bool showQcMeta = _s.Snap.HasSpontaneousCaster && _s.Snap.OwnedMetaMask != 0;
 
         var items = new List<CascadeItem>
         {
@@ -815,9 +1241,18 @@ public sealed class SpellbookService : IExtenderService
             new(compact ? "List View" : "Compact Icon Grid", tag: "compact"),
             new(readyOnly ? "Show Expended Spells" : "Ready Spells Only", tag: "readyonly"),
             new(_s.Qc.ShowExcluded ? "Hide Excluded Spells" : "Show Excluded Spells", tag: "showexcl"),
-            new($"Background Opacity: {pct}%", hasChildren: true, tag: "opacity"),
-            new("Spellbook Settings...", tag: "settings") { RuleAbove = true },
         };
+        if (showQcMeta)
+        {
+            string activeMetaLabel = _s.Qc.ActiveMeta == 0
+                ? "Normal"
+                : _s.Qc.ActiveMeta == QuickcastWindow.MetaAll
+                    ? "All"
+                    : MetaMagicDef.FullName(_s.Qc.ActiveMeta);
+            items.Add(new CascadeItem($"Metamagic: {activeMetaLabel}", hasChildren: true, tag: "qc_meta"));
+        }
+        items.Add(new CascadeItem($"Background Opacity: {pct}%", hasChildren: true, tag: "opacity"));
+        items.Add(new CascadeItem("Spellbook Settings...", tag: "settings") { RuleAbove = true });
         if (!locked)
             items.Add(new CascadeItem("Close Quickcast", tag: "close"));
 
@@ -825,6 +1260,7 @@ public sealed class SpellbookService : IExtenderService
             onPick: tag =>
             {
                 if (tag is float op) { SpellbookKnobs.QuickcastOpacity.Set(op); return; }
+                if (tag is QuickcastMetaTag mt) { _s.Qc.ActiveMeta = mt.Meta; SpellbookNative.PlaySound("gui_button"); return; }
                 if (tag is not string s) return;
                 switch (s)
                 {
@@ -836,21 +1272,86 @@ public sealed class SpellbookService : IExtenderService
                     case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; } break;
                 }
             },
-            onChildren: tag => tag is string s && s == "opacity"
-                ? new CascadeItem[]
+            onChildren: tag =>
+            {
+                if (tag is not string s) return null;
+                if (s == "qc_meta")
                 {
-                    new("100% (Opaque)", tag: 1.0f),
-                    new("75%", tag: 0.75f),
-                    new("50%", tag: 0.50f),
-                    new("25%", tag: 0.25f),
-                    new("0% (Transparent)", tag: 0.0f),
+                    byte cur = _s.Qc.ActiveMeta;
+                    var list = new List<CascadeItem>(8)
+                    {
+                        new(cur == 0 ? "• Normal" : "Normal", tag: new QuickcastMetaTag(0)),
+                    };
+                    for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+                    {
+                        byte bit = MetaMagicDef.Bits[i];
+                        if ((_s.Snap.OwnedMetaMask & bit) == 0) continue;
+                        string name = $"{MetaMagicDef.FullName(bit)} (+{_s.Snap.MetaCost(bit)})";
+                        list.Add(new CascadeItem(cur == bit ? $"• {name}" : name, tag: new QuickcastMetaTag(bit)));
+                    }
+                    list.Add(new CascadeItem(cur == QuickcastWindow.MetaAll ? "• All" : "All", tag: new QuickcastMetaTag(QuickcastWindow.MetaAll)) { RuleAbove = true });
+                    return list.ToArray();
                 }
-                : null);
+                if (s == "opacity")
+                {
+                    return new CascadeItem[]
+                    {
+                        new("100% (Opaque)", tag: 1.0f),
+                        new("75%", tag: 0.75f),
+                        new("50%", tag: 0.50f),
+                        new("25%", tag: 0.25f),
+                        new("0% (Transparent)", tag: 0.0f),
+                    };
+                }
+                return null;
+            });
     }
 
     private static bool OnCtxMouseButton(bool down, int btn, float x, float y)
     {
         if (!_s.CtxMenu.Open) return false;
+        if (down && btn == 1)
+        {
+            ClearCtxDrag();
+            int lv = _s.CtxMenu.LevelAt(x, y);
+            int row = lv >= 0 ? _s.CtxMenu.ItemAt(lv, x, y) : -1;
+            if (lv >= 0 && row >= 0)
+            {
+                CascadeItem it = _s.CtxMenu.Level(lv).Items[row];
+                if (!it.HasChildren && TryExtractDraggableSpell(
+                        it.Tag, SpellbookNative.GetSpellInfo,
+                        out uint sid, out byte ci, out byte dom, out byte meta, out string icon))
+                {
+                    _s.CtxDragArmed = true;
+                    _s.CtxDragActive = false;
+                    _s.CtxDragStartX = _s.CtxDragX = x;
+                    _s.CtxDragStartY = _s.CtxDragY = y;
+                    _s.CtxDragSpellId = sid;
+                    _s.CtxDragClassIdx = ci;
+                    _s.CtxDragDomainLevel = dom;
+                    _s.CtxDragMeta = meta;
+                    _s.CtxDragIcon = icon;
+                }
+            }
+        }
+        else if (!down && btn == 1 && _s.CtxDragActive)
+        {
+            uint sid = _s.CtxDragSpellId;
+            byte ci = _s.CtxDragClassIdx, dom = _s.CtxDragDomainLevel, meta = _s.CtxDragMeta;
+            CloseCtxMenu();
+            long packed = RustHost.SpellPackId((ushort)sid, ci, dom, meta, spontaneous: false);
+            TryDropSpellToQuickbar(x, y, packed);
+            return true;
+        }
+        else if (!down && btn == 1 && _s.CtxDragArmed)
+        {
+            ClearCtxDrag();
+        }
+        else if (down)
+        {
+            ClearCtxDrag();
+        }
+
         CascadeAction a = down ? _s.CtxMenu.MouseDown(x, y, btn) : _s.CtxMenu.MouseUp();
         HandleCtxAction(a);
         return true;
@@ -859,6 +1360,17 @@ public sealed class SpellbookService : IExtenderService
     private static bool OnCtxMouseMove(float x, float y)
     {
         if (!_s.CtxMenu.Open) return false;
+        _s.CtxDragX = x;
+        _s.CtxDragY = y;
+        if (_s.CtxDragArmed && !_s.CtxDragActive)
+        {
+            float dx = x - _s.CtxDragStartX;
+            float dy = y - _s.CtxDragStartY;
+            float thresh = 5f * MathF.Max(0.5f, Metrics.Scale * SpellbookKnobs.Size.V);
+            if (dx * dx + dy * dy > thresh * thresh)
+                _s.CtxDragActive = true;
+        }
+        if (_s.CtxDragActive) return _s.CtxMenu.Contains(x, y);
         _s.CtxMenu.MouseMove(x, y);
         return true;
     }
@@ -873,6 +1385,11 @@ public sealed class SpellbookService : IExtenderService
     private static bool OnCtxKey(int sdlKey)
     {
         if (!_s.CtxMenu.Open) return false;
+        if (sdlKey == 0x1B && (_s.CtxDragActive || _s.CtxDragArmed)) // not-an-offset: SDLK_ESCAPE
+        {
+            ClearCtxDrag();
+            return true;
+        }
         CascadeAction a = _s.CtxMenu.Key((uint)sdlKey);
         HandleCtxAction(a);
         return true;
@@ -921,6 +1438,38 @@ public sealed class SpellbookService : IExtenderService
         CascadeStyle style = BuildCascadeStyle();
         var paint = new CascadePainter { Skin = Theme.IsNative && _s.CtxSkin.Arm(_s.Log, "") ? _s.CtxSkin : null };
         _s.CtxMenu.Render(ref paint, _s.CtxBatch, atlas, atlas.Ascent, in style, paint.Skin);
+
+        if (_s.CtxDragActive && !string.IsNullOrEmpty(_s.CtxDragIcon))
+        {
+            float scale = MathF.Max(0.5f, Metrics.Scale * SpellbookKnobs.Size.V);
+            float sz = 28f * scale;
+            var drag = new SpellIconQuad(_s.CtxDragIcon, _s.CtxDragX - sz * 0.5f, _s.CtxDragY - sz * 0.5f, sz, sz, 0.92f, Meta: _s.CtxDragMeta);
+            TextRig.DrawIcon(drag.ResRef, drag.X, drag.Y, drag.W, drag.H, drag.Alpha);
+            if (drag.Meta != 0)
+            {
+                GlyphAtlas badgeAtlas = _s.Small ?? atlas;
+                _s.CtxBatch.Reset(badgeAtlas.SolidU, badgeAtlas.SolidV);
+                _s.CtxBatch.Outline = Halo;
+                DrawDraggedSpellBadge(_s.CtxBatch, badgeAtlas, drag);
+                if (_s.CtxBatch.VertexCount > 0)
+                    TextRig.DrawBatch(_s.CtxBatch.AsSpan(), _s.CtxBatch.VertexCount);
+            }
+        }
+    }
+
+    private static void DrawDraggedSpellBadge(VertexBatch b, GlyphAtlas small, in SpellIconQuad drag)
+    {
+        string letter = MetaMagicDef.ShortLetter(drag.Meta);
+        if (letter.Length == 0) return;
+        float s = MathF.Max(0.5f, Metrics.Scale * SpellbookKnobs.Size.V);
+        float mw = UiText.Measure(small, letter) + 3.5f * s;
+        float mh = small.LineHeight * 0.9f;
+        float x1 = drag.X + drag.W;
+        float x0 = MathF.Max(drag.X, x1 - mw);
+        float y0 = drag.Y;
+        float y1 = MathF.Min(drag.Y + drag.H, y0 + mh);
+        PanelChrome.Fill(b, x0, y0, x1, y1, PanelChrome.PanelBg, 0.88f * drag.Alpha);
+        UiText.Draw(b, small, letter, x0 + 1.75f * s, y0 + small.Ascent * 0.9f, PanelChrome.Accent2, x1, drag.Alpha);
     }
 
     private static void RegisterCommands()
@@ -1299,13 +1848,17 @@ public sealed class SpellbookService : IExtenderService
     private static void DrawBookOver()
     {
         if (!_s.Book.Open || _s.Tip == null || _s.Small == null || _s.Text == null) return;
-        if (_s.Book.DragIcon(out SpellIconQuad drag) && !string.IsNullOrEmpty(drag.ResRef))
+        bool hasDrag = _s.Book.DragIcon(out SpellIconQuad drag) && !string.IsNullOrEmpty(drag.ResRef);
+        if (hasDrag)
             TextRig.DrawIcon(drag.ResRef, drag.X, drag.Y, drag.W, drag.H, drag.Alpha);
         Skin? overSkin = _s.Book.HasOverlay ? BeginSkin(_s.BookOverSkin) : null;
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
+        if (hasDrag && drag.Meta != 0)
+            DrawDraggedSpellBadge(_s.Tip, _s.Small, in drag);
         _s.Book.DrawOverlay(overSkin, _s.Tip, _s.Text, _s.Small, _s.Vw, _s.Vh);
-        _s.Book.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
+        if (!_s.CtxMenu.Open)
+            _s.Book.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
         overSkin?.Flush();
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
@@ -1334,9 +1887,15 @@ public sealed class SpellbookService : IExtenderService
     private static void DrawQuickcastTip()
     {
         if (!_s.Qc.Open || _s.Tip == null || _s.Small == null) return;
+        bool hasDrag = _s.Qc.DragIcon(out SpellIconQuad drag) && !string.IsNullOrEmpty(drag.ResRef);
+        if (hasDrag)
+            TextRig.DrawIcon(drag.ResRef, drag.X, drag.Y, drag.W, drag.H, drag.Alpha);
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
-        _s.Qc.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
+        if (hasDrag && drag.Meta != 0)
+            DrawDraggedSpellBadge(_s.Tip, _s.Small, in drag);
+        if (!_s.CtxMenu.Open)
+            _s.Qc.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
 

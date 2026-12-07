@@ -58,6 +58,10 @@ internal static class MetaMagicDef
     public static readonly ushort[] FeatIds = { 0, 11, 12, 25, 29, 33, 37 };
     public static readonly string[] Names = { "Normal", "Empower", "Extend", "Maximize", "Quicken", "Silent", "Still" };
     public static readonly string[] ShortTags = { "", "Emp", "Ext", "Max", "Qck", "Sil", "Stl" };
+    public static readonly string[] ShortLetters = { "", "E", "X", "M", "Q", "S", "T" };
+
+    /// <summary>True when <paramref name="meta"/> is 0 (normal) or a single NWN metamagic bit.</summary>
+    public static bool IsValidSingle(byte meta) => CX.Framework.RustHost.SpellMetaValidSingle(meta);
 
     public static string ShortTag(byte meta)
     {
@@ -65,6 +69,32 @@ internal static class MetaMagicDef
         for (int i = 1; i < Bits.Length; i++)
             if (Bits[i] == meta) return ShortTags[i];
         return "Meta";
+    }
+
+    /// <summary>Single-character metamagic badge matching stock NWN spell icons (E/X/M/Q/S/T).</summary>
+    public static string ShortLetter(byte meta)
+    {
+        if (meta == 0) return "";
+        for (int i = 1; i < Bits.Length; i++)
+            if (Bits[i] == meta) return ShortLetters[i];
+        return "";
+    }
+
+    /// <summary>Full metamagic name ("Empower", "Extend", ...), or empty for normal/invalid masks.</summary>
+    public static string FullName(byte meta)
+    {
+        if (meta == 0) return "";
+        for (int i = 1; i < Bits.Length; i++)
+            if (Bits[i] == meta) return Names[i];
+        return "";
+    }
+
+    /// <summary>Append a short metamagic tag such as <c>" (Ext)"</c> when <paramref name="meta"/> is a valid metamagic bit.</summary>
+    public static string FormatSpellName(string name, byte meta)
+    {
+        if (meta == 0 || !IsValidSingle(meta)) return name;
+        string tag = ShortTag(meta);
+        return tag.Length > 0 ? $"{name} ({tag})" : name;
     }
 
     public static string SchoolName(byte school) => school switch
@@ -230,7 +260,8 @@ internal readonly record struct SpellContextRequest(
 /// <summary>One spell icon quad emitted by a pure window layout pass for <see cref="SpellbookService"/> to draw via <c>TextRig.DrawIcon</c>.</summary>
 internal readonly record struct SpellIconQuad(
     string ResRef, float X, float Y, float W, float H, float Alpha,
-    bool Clipped = false, float ClipX0 = 0f, float ClipY0 = 0f, float ClipX1 = 0f, float ClipY1 = 0f);
+    bool Clipped = false, float ClipX0 = 0f, float ClipY0 = 0f, float ClipX1 = 0f, float ClipY1 = 0f,
+    byte Meta = 0);
 
 /// <summary>Complete live snapshot of the player's spellbook, ready casts, metamagic feats, and target.</summary>
 internal sealed class SpellbookSnapshot
@@ -248,19 +279,72 @@ internal sealed class SpellbookSnapshot
     public byte MetaCost(byte meta) => CX.Framework.RustHost.SpellMetaCost(
         meta, MetaCosts[1], MetaCosts[2], MetaCosts[3], MetaCosts[4], MetaCosts[5], MetaCosts[6]);
 
+    public bool HasSpontaneousCaster
+    {
+        get
+        {
+            for (int i = 0; i < Classes.Count; i++)
+                if (!Classes[i].MemorizesSpells) return true;
+            return false;
+        }
+    }
+
+    public CasterClassView? FindClass(byte multiClassIdx)
+    {
+        for (int i = 0; i < Classes.Count; i++)
+            if (Classes[i].MultiClassIdx == multiClassIdx) return Classes[i];
+        return null;
+    }
+
+    /// <summary>Effective spell slot level (0..9) for a spell at <paramref name="baseLevel"/> cast with
+    /// <paramref name="meta"/>, or <c>byte.MaxValue</c> if invalid, unowned, disallowed by
+    /// <paramref name="allowedMeta"/>, or above level 9.</summary>
+    public byte EffectiveSpellLevel(byte baseLevel, byte meta, byte allowedMeta)
+        => CX.Framework.RustHost.SpellEffectiveLevel(
+            baseLevel, meta, OwnedMetaMask, allowedMeta,
+            MetaCosts[1], MetaCosts[2], MetaCosts[3], MetaCosts[4], MetaCosts[5], MetaCosts[6]);
+
+    /// <summary>Find the base spell level at which class <paramref name="multiClassIdx"/> knows
+    /// <paramref name="spellId"/> matching <paramref name="domainLevel"/>.</summary>
+    public bool TryFindKnownLevel(byte multiClassIdx, uint spellId, byte domainLevel, out byte baseLevel)
+    {
+        CasterClassView? cv = FindClass(multiClassIdx);
+        if (cv != null)
+        {
+            for (byte lv = 0; lv < MaxLevels; lv++)
+            {
+                var known = cv.Known[lv];
+                for (int k = 0; k < known.Count; k++)
+                {
+                    if (known[k].SpellId != spellId) continue;
+                    byte dom = known[k].IsDomain ? lv : (byte)0;
+                    if (dom != domainLevel) continue;
+                    baseLevel = lv;
+                    return true;
+                }
+            }
+        }
+        baseLevel = byte.MaxValue;
+        return false;
+    }
+
     /// <summary>Look up live remaining casts for a configured radial wedge or spell entry, including
     /// metamagic-adjusted casts for spontaneous casters using live ruleset costs and master-spell fallback
     /// for directly assigned sub-radial spells.</summary>
-    public byte UsesLeftFor(uint spellId, byte multiClassIdx, byte domainLevel, byte meta, uint masterSpellId = uint.MaxValue)
+    public byte UsesLeftFor(
+        uint spellId, byte multiClassIdx, byte domainLevel, byte meta,
+        uint masterSpellId = uint.MaxValue, byte allowedMeta = 0xff)
     {
-        byte direct = UsesLeftDirect(spellId, multiClassIdx, domainLevel, meta);
+        if (!MetaMagicDef.IsValidSingle(meta)) return 0;
+        byte direct = UsesLeftDirect(spellId, multiClassIdx, domainLevel, meta, allowedMeta);
         if (direct > 0 || masterSpellId == uint.MaxValue || masterSpellId == spellId)
             return direct;
-        return UsesLeftDirect(masterSpellId, multiClassIdx, domainLevel, meta);
+        return UsesLeftDirect(masterSpellId, multiClassIdx, domainLevel, meta, allowedMeta);
     }
 
-    private byte UsesLeftDirect(uint spellId, byte multiClassIdx, byte domainLevel, byte meta)
+    private byte UsesLeftDirect(uint spellId, byte multiClassIdx, byte domainLevel, byte meta, byte allowedMeta)
     {
+        if (!MetaMagicDef.IsValidSingle(meta)) return 0;
         for (int i = 0; i < ReadySpells.Count; i++)
         {
             ReadySpellEntry e = ReadySpells[i];
@@ -268,23 +352,21 @@ internal sealed class SpellbookSnapshot
                 && e.DomainLevel == domainLevel && e.Meta == meta)
                 return e.UsesLeft;
         }
-        if (meta != 0 && (OwnedMetaMask & meta) == meta)
+        for (int c = 0; c < Classes.Count; c++)
         {
-            byte cost = MetaCost(meta);
-            for (int c = 0; c < Classes.Count; c++)
+            CasterClassView cv = Classes[c];
+            if (cv.MultiClassIdx != multiClassIdx || cv.MemorizesSpells) continue;
+            for (byte lv = 0; lv < MaxLevels; lv++)
             {
-                CasterClassView cv = Classes[c];
-                if (cv.MultiClassIdx != multiClassIdx || cv.MemorizesSpells) continue;
-                for (byte lv = 0; lv < MaxLevels; lv++)
+                var known = cv.Known[lv];
+                for (int k = 0; k < known.Count; k++)
                 {
-                    var known = cv.Known[lv];
-                    for (int k = 0; k < known.Count; k++)
-                    {
-                        if (known[k].SpellId != spellId) continue;
-                        int eff = lv + cost;
-                        if (eff < MaxLevels && cv.MinAbilityMet[eff])
-                            return cv.SpellsPerDayLeft[eff];
-                    }
+                    if (known[k].SpellId != spellId) continue;
+                    byte dom = known[k].IsDomain ? lv : (byte)0;
+                    if (dom != domainLevel) continue;
+                    byte eff = EffectiveSpellLevel(lv, meta, allowedMeta);
+                    if (eff < MaxLevels && cv.MinAbilityMet[eff])
+                        return cv.SpellsPerDayLeft[eff];
                 }
             }
         }

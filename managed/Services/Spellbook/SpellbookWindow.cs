@@ -50,6 +50,8 @@ internal sealed class SpellbookWindow
     public bool WantsKeyboard => _searchFocused || _newLoadoutModal;
     public bool HasOverlay => _loadoutDrop.Open || _newLoadoutModal;
     public int SelectedLevel => _selectedLevel;
+    public byte SelectedMeta => _selectedMeta;
+    public void CutTooltip() => _tooltip.Cut();
 
     public Action? OnClose;
     public Action<string>? OnSound;
@@ -233,7 +235,7 @@ internal sealed class SpellbookWindow
         if (Open && _dragActive && !string.IsNullOrEmpty(_dragIcon))
         {
             float sz = 28f * _s;
-            quad = new SpellIconQuad(_dragIcon, _mx - sz * 0.5f, _my - sz * 0.5f, sz, sz, 0.92f);
+            quad = new SpellIconQuad(_dragIcon, _mx - sz * 0.5f, _my - sz * 0.5f, sz, sz, 0.92f, Meta: _dragMeta);
             return true;
         }
         quad = default;
@@ -585,6 +587,8 @@ internal sealed class SpellbookWindow
             _selectedClassIdx = 0;
         CasterClassView cv = snap.Classes[_selectedClassIdx];
         _selectedLevel = Math.Clamp(_selectedLevel, 0, SpellbookSnapshot.MaxLevels - 1);
+        if (_selectedMeta != 0 && (!MetaMagicDef.IsValidSingle(_selectedMeta) || (snap.OwnedMetaMask & _selectedMeta) == 0))
+            _selectedMeta = 0;
 
         SyncActiveLoadout(snap, cv);
         if (!cv.MemorizesSpells && _loadoutDrop.Open)
@@ -838,13 +842,16 @@ internal sealed class SpellbookWindow
 
             int total = cv.Memorized[lv].Count;
             int ready = 0;
-            for (int i = 0; i < total; i++)
+            if (cv.MinAbilityMet[lv])
             {
-                MemSlotItem slot = cv.Memorized[lv][i];
-                if (!slot.IsEmpty && slot.Readied) ready++;
+                for (int i = 0; i < total; i++)
+                {
+                    MemSlotItem slot = cv.Memorized[lv][i];
+                    if (!slot.IsEmpty && slot.Readied) ready++;
+                }
             }
             int knownCount = cv.Known[lv].Count;
-            byte left = cv.SpellsPerDayLeft[lv];
+            byte left = cv.MinAbilityMet[lv] ? cv.SpellsPerDayLeft[lv] : (byte)0;
             bool hasSlots = cv.MinAbilityMet[lv] || total > 0 || knownCount > 0 || left > 0;
 
             int matches = searching ? _levelMatches[lv] : 0;
@@ -882,7 +889,7 @@ internal sealed class SpellbookWindow
                 ? FormatHitCount(matches)
                 : cv.MemorizesSpells
                     ? (total > 0 ? $"{ready}/{total}" : "-")
-                    : (left > 0 || knownCount > 0 ? left.ToString() : "-");
+                    : (cv.MinAbilityMet[lv] && (left > 0 || knownCount > 0) ? left.ToString() : "-");
             float subW = UiText.Measure(small, sub);
             float botBase = y0 + h - 3f * _s;
             ChromeCol subCol = sel
@@ -918,14 +925,14 @@ internal sealed class SpellbookWindow
             float x1 = MathF.Min(x + pw, maxX);
 
             bool sel = _selectedMeta == bit;
-            bool hov = canUse && !_dragActive && !HasOverlay && InRect(_mx, _my, x, y0, x1, y0 + h);
+            bool hov = (canUse || sel) && !_dragActive && !HasOverlay && InRect(_mx, _my, x, y0, x1, y0 + h);
             SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov, alpha: (sel || canUse ? 1f : 0.45f) * _openAlpha);
             if (sel)
                 SpellChrome.DrawBrackets(fg, x, y0, x1, y0 + h, bracketArm, bracketThick, Accent, 0.85f * _openAlpha);
             ChromeCol metaCol = sel ? Hi : !canUse ? Tx3 : hov ? Tx : Tx2;
             UiText.Draw(fg, small, label, x + 6f * _s, baseY, metaCol, x1 - 4f * _s, _openAlpha);
 
-            if (canUse)
+            if (canUse || sel)
                 _hits.Add(new HitRect(HitKind.MetaPill, x, y0, x1, y0 + h, ByteA: bit));
             x = x1 + gap;
         }
@@ -1049,7 +1056,7 @@ internal sealed class SpellbookWindow
 
         if (!prepared)
         {
-            byte left = cv.SpellsPerDayLeft[_selectedLevel];
+            byte left = cv.MinAbilityMet[_selectedLevel] ? cv.SpellsPerDayLeft[_selectedLevel] : (byte)0;
             string badge = $"{left} casts left";
             float bw = UiText.Measure(small, badge);
             UiText.Draw(fg, small, badge, colX + colW - bw - 6f * _s, hdrBase, left > 0 ? Ok : Tx3, colX + colW - 4f * _s, _openAlpha);
@@ -1084,7 +1091,7 @@ internal sealed class SpellbookWindow
         {
             KnownSpellItem item = known[i];
             SpellInfo info = ResolveSpell(snap, item.SpellId);
-            if (_selectedMeta != 0 && (info.AllowedMeta & _selectedMeta) == 0) continue;
+            if (snap.EffectiveSpellLevel((byte)baseLevel, _selectedMeta, info.AllowedMeta) != _selectedLevel) continue;
             if (!MatchesSearch(info)) continue;
 
             float ry0 = _knownScroll.ToScreen(curY);
@@ -1372,6 +1379,11 @@ internal sealed class SpellbookWindow
             rightX -= dot + 4f * _s;
         }
 
+        if (info.HasSubSpells)
+        {
+            rightX = DrawRightTag(bg, fg, small, ">", rightX, y0, rowH, tagBase, Accent2, alpha);
+        }
+
         if (isDomain)
         {
             rightX = DrawRightTag(bg, fg, small, "D", rightX, y0, rowH, tagBase, Warn, alpha);
@@ -1468,8 +1480,9 @@ internal sealed class SpellbookWindow
             if (cv == null) return;
             if (button == ButtonRight)
             {
+                // Spontaneous bit (0x04 / bit 37) is Cleric/Druid spontaneous conversion only, never Sorcerer/Bard.
                 OnContextMenu?.Invoke(x, y, new SpellContextRequest(
-                    h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, !cv.MemorizesSpells,
+                    h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, Spontaneous: false,
                     IsMemSlot: false, MemSlotIdx: 0, IsReadied: false));
                 return;
             }
@@ -1477,7 +1490,7 @@ internal sealed class SpellbookWindow
             {
                 ArmSpellDrag(
                     x, y, h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB,
-                    spontaneous: !cv.MemorizesSpells, isMemSlot: false, memSlotIdx: 0);
+                    spontaneous: false, isMemSlot: false, memSlotIdx: 0);
             }
             return;
         }
@@ -1489,7 +1502,7 @@ internal sealed class SpellbookWindow
             if (button == ButtonRight)
             {
                 OnContextMenu?.Invoke(x, y, new SpellContextRequest(
-                    h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, !cv.MemorizesSpells,
+                    h.SpellId, cv.MultiClassIdx, h.ByteA, h.ByteB, Spontaneous: false,
                     IsMemSlot: true, MemSlotIdx: (byte)h.Index, IsReadied: h.Flag));
                 return;
             }
@@ -1575,6 +1588,8 @@ internal sealed class SpellbookWindow
                 if (_selectedLevel != h.Index)
                 {
                     _selectedLevel = h.Index;
+                    if (_selectedMeta != 0 && _lastSnap != null && _selectedLevel < _lastSnap.MetaCost(_selectedMeta))
+                        _selectedMeta = 0;
                     _knownScroll.Reset();
                     _memScroll.Reset();
                     OnSound?.Invoke("gui_button");
@@ -1784,7 +1799,7 @@ internal sealed class SpellbookWindow
                 for (int i = 0; i < known.Count; i++)
                 {
                     SpellInfo info = ResolveSpell(snap, known[i].SpellId);
-                    if (_selectedMeta != 0 && (info.AllowedMeta & _selectedMeta) == 0) continue;
+                    if (snap.EffectiveSpellLevel((byte)baseLevel, _selectedMeta, info.AllowedMeta) != lv) continue;
                     if (MatchesSearch(info)) count++;
                 }
             }
@@ -1860,7 +1875,16 @@ internal sealed class SpellbookWindow
 
     private void HandleSpellClick()
     {
-        if (_dragIsMemSlot) return;
+        if (_dragIsMemSlot)
+        {
+            if (_lastSnap != null)
+            {
+                SpellInfo memInfo = ResolveSpell(_lastSnap, _dragSpellId);
+                if (memInfo.HasSubSpells)
+                    OnCast?.Invoke(_dragSpellId, _dragClassIdx, _dragDomainLevel, _dragMeta, false, false);
+            }
+            return;
+        }
 
         CasterClassView? cv = CurrentClass();
         if (cv == null) return;
@@ -1876,7 +1900,19 @@ internal sealed class SpellbookWindow
         }
         else
         {
-            OnCast?.Invoke(_dragSpellId, _dragClassIdx, 0, _dragMeta, true, false);
+            if (_lastSnap != null)
+            {
+                SpellInfo info = ResolveSpell(_lastSnap, _dragSpellId);
+                byte uses = _lastSnap.UsesLeftFor(
+                    _dragSpellId, _dragClassIdx, _dragDomainLevel, _dragMeta,
+                    info.EffectiveMasterId, info.AllowedMeta);
+                if (uses == 0)
+                {
+                    OnSound?.Invoke("gui_empty");
+                    return;
+                }
+            }
+            OnCast?.Invoke(_dragSpellId, _dragClassIdx, _dragDomainLevel, _dragMeta, false, false);
         }
     }
 

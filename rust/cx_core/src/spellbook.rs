@@ -18,6 +18,8 @@ pub const MAX_RADIAL_WEDGES: usize = 8;
 pub const MAX_LEVEL_SLOTS: usize = 32;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const EMPTY_SPELL: u32 = u32::MAX;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const INVALID_SPELL_LEVEL: u8 = u8::MAX;
 
 // TargetType bitmask flags
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -391,6 +393,73 @@ verus! {
         }
     }
 
+    pub open spec fn spec_is_valid_single_meta(meta: u8) -> bool {
+        meta == 0u8
+            || meta == 0x01u8
+            || meta == 0x02u8
+            || meta == 0x04u8
+            || meta == 0x08u8
+            || meta == 0x10u8
+            || meta == 0x20u8
+    }
+
+    pub open spec fn spec_single_meta_cost(
+        meta: u8,
+        c_emp: u8,
+        c_ext: u8,
+        c_max: u8,
+        c_qck: u8,
+        c_sil: u8,
+        c_stl: u8,
+    ) -> u8 {
+        if meta == 0x01u8 {
+            c_emp
+        } else if meta == 0x02u8 {
+            c_ext
+        } else if meta == 0x04u8 {
+            c_max
+        } else if meta == 0x08u8 {
+            c_qck
+        } else if meta == 0x10u8 {
+            c_sil
+        } else if meta == 0x20u8 {
+            c_stl
+        } else {
+            0u8
+        }
+    }
+
+    pub open spec fn spec_effective_spell_level(
+        base_level: u8,
+        meta: u8,
+        owned_mask: u8,
+        allowed_mask: u8,
+        c_emp: u8,
+        c_ext: u8,
+        c_max: u8,
+        c_qck: u8,
+        c_sil: u8,
+        c_stl: u8,
+    ) -> u8 {
+        if base_level >= MAX_SPELL_LEVELS as u8 {
+            INVALID_SPELL_LEVEL
+        } else if meta == 0u8 {
+            base_level
+        } else if !spec_is_valid_single_meta(meta)
+            || (owned_mask & meta) == 0u8
+            || (allowed_mask & meta) == 0u8
+        {
+            INVALID_SPELL_LEVEL
+        } else {
+            let cost = spec_single_meta_cost(meta, c_emp, c_ext, c_max, c_qck, c_sil, c_stl);
+            if (base_level as int) + (cost as int) < MAX_SPELL_LEVELS as int {
+                ((base_level as int) + (cost as int)) as u8
+            } else {
+                INVALID_SPELL_LEVEL
+            }
+        }
+    }
+
     pub open spec fn spec_ascii_lower(b: u8) -> u8 {
         if b'A' <= b && b <= b'Z' {
             (b + 32) as u8
@@ -546,6 +615,94 @@ pub const fn meta_level_cost(
         total = sat_add_u8(total, c_stl);
     }
     total
+}
+
+/// True iff `meta` is `0` (unmodified) or one of the six single NWN metamagic bits (`0x01`..`0x20`).
+/// Matches `CNWRules::GetMetaMagicLevelCost` and `CNWSCreatureStats::GetMetamagicPrerequisitesMet`,
+/// which reject combined metamagic masks.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == spec_is_valid_single_meta(meta),
+))]
+pub const fn is_valid_single_meta(meta: u8) -> bool {
+    meta == 0
+        || meta == 0x01
+        || meta == 0x02
+        || meta == 0x04
+        || meta == 0x08
+        || meta == 0x10
+        || meta == 0x20
+}
+
+/// Compute the effective spell slot level (`0..=9`) for casting a `base_level` spell with `meta`,
+/// enforcing NWN's single-bit metamagic rule, character feat ownership (`owned_mask`), `spells.2da`
+/// allowance (`allowed_mask`), and live `ruleset.2da` costs. Returns `INVALID_SPELL_LEVEL` (`0xff`)
+/// whenever the combination is ineligible or overflows level 9.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == spec_effective_spell_level(
+            base_level,
+            meta,
+            owned_mask,
+            allowed_mask,
+            c_emp,
+            c_ext,
+            c_max,
+            c_qck,
+            c_sil,
+            c_stl,
+        ),
+        r < MAX_SPELL_LEVELS as u8 || r == INVALID_SPELL_LEVEL,
+        r != INVALID_SPELL_LEVEL ==> (
+            base_level < MAX_SPELL_LEVELS as u8 && spec_is_valid_single_meta(meta)
+        ),
+        (meta != 0u8 && r != INVALID_SPELL_LEVEL) ==> (
+            (owned_mask & meta) != 0u8 && (allowed_mask & meta) != 0u8
+        ),
+        (meta == 0u8 && base_level < MAX_SPELL_LEVELS as u8) ==> r == base_level,
+))]
+pub const fn effective_spell_level(
+    base_level: u8,
+    meta: u8,
+    owned_mask: u8,
+    allowed_mask: u8,
+    c_emp: u8,
+    c_ext: u8,
+    c_max: u8,
+    c_qck: u8,
+    c_sil: u8,
+    c_stl: u8,
+) -> u8 {
+    if base_level >= MAX_SPELL_LEVELS as u8 {
+        return INVALID_SPELL_LEVEL;
+    }
+    if meta == 0 {
+        return base_level;
+    }
+    if !is_valid_single_meta(meta) || (owned_mask & meta) == 0 || (allowed_mask & meta) == 0 {
+        return INVALID_SPELL_LEVEL;
+    }
+    let cost: u8 = if meta == 0x01 {
+        c_emp
+    } else if meta == 0x02 {
+        c_ext
+    } else if meta == 0x04 {
+        c_max
+    } else if meta == 0x08 {
+        c_qck
+    } else if meta == 0x10 {
+        c_sil
+    } else {
+        c_stl
+    };
+    let eff = (base_level as u16) + (cost as u16);
+    if eff < MAX_SPELL_LEVELS as u16 {
+        eff as u8
+    } else {
+        INVALID_SPELL_LEVEL
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1960,6 +2117,33 @@ mod tests {
         assert_eq!(meta_level_cost(0x01 | 0x08, 2, 1, 3, 4, 1, 1), 6);
         assert_eq!(meta_level_cost(0x3f, 2, 1, 3, 4, 1, 1), 12);
         assert_eq!(meta_level_cost(0x3f, 100, 100, 100, 0, 0, 0), 255);
+    }
+
+    #[test]
+    fn single_meta_validation_and_effective_level() {
+        for m in 0u8..=255 {
+            let expected = matches!(m, 0 | 1 | 2 | 4 | 8 | 16 | 32);
+            assert_eq!(is_valid_single_meta(m), expected, "meta={m}");
+        }
+        // Unmodified spell passes regardless of owned/allowed masks if base_level < 10
+        assert_eq!(effective_spell_level(0, 0, 0, 0, 2, 1, 3, 4, 1, 1), 0);
+        assert_eq!(effective_spell_level(9, 0, 0, 0, 2, 1, 3, 4, 1, 1), 9);
+        assert_eq!(effective_spell_level(10, 0, 0x3f, 0x3f, 2, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+
+        // Empower (+2) and Extend (+1) on Sorcerer spells, including cantrips (base 0)
+        assert_eq!(effective_spell_level(0, 0x02, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), 1);
+        assert_eq!(effective_spell_level(3, 0x01, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), 5);
+        assert_eq!(effective_spell_level(7, 0x01, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), 9);
+        assert_eq!(effective_spell_level(8, 0x01, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+
+        // Custom ruleset cost 0 and high cost (no u8 wrap)
+        assert_eq!(effective_spell_level(9, 0x10, 0x10, 0x10, 2, 1, 3, 4, 0, 1), 9);
+        assert_eq!(effective_spell_level(1, 0x01, 0x01, 0x01, 255, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+
+        // Rejects multi-bit mask, unowned feat, or disallowed spell bit
+        assert_eq!(effective_spell_level(2, 0x03, 0x3f, 0x3f, 2, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+        assert_eq!(effective_spell_level(2, 0x04, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+        assert_eq!(effective_spell_level(2, 0x01, 0x03, 0x02, 2, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
     }
 
     #[test]

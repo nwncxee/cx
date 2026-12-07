@@ -350,6 +350,7 @@ internal static unsafe class SpellbookNative
             var counts = new Dictionary<(uint SpellId, byte Level, byte Meta, byte Dom), (byte Ready, byte Total)>();
             for (byte lv = 0; lv < 10; lv++)
             {
+                bool canCastLv = cv.MinAbilityMet[lv];
                 var slots = cv.Memorized[lv];
                 for (int i = 0; i < slots.Count; i++)
                 {
@@ -358,7 +359,7 @@ internal static unsafe class SpellbookNative
                     byte dom = m.IsDomain ? (byte)Math.Max(0, lv - snap.MetaCost(m.Meta)) : (byte)0;
                     var key = (m.SpellId, lv, m.Meta, dom);
                     counts.TryGetValue(key, out var c);
-                    byte r = m.Readied && c.Ready < 255 ? (byte)(c.Ready + 1) : c.Ready;
+                    byte r = canCastLv && m.Readied && c.Ready < 255 ? (byte)(c.Ready + 1) : c.Ready;
                     byte t = c.Total < 255 ? (byte)(c.Total + 1) : c.Total;
                     counts[key] = (r, t);
                 }
@@ -374,18 +375,20 @@ internal static unsafe class SpellbookNative
         }
         else
         {
-            // Spontaneous caster (Sorcerer / Bard): each known spell has SpellsPerDayLeft[lv] uses
+            // Spontaneous caster (Sorcerer / Bard): each known spell has SpellsPerDayLeft[lv] uses when MinAbilityMet[lv].
+            // Keep base entries even at 0 uses so Quickcast can project metamagic variants into higher levels that still have slots.
             for (byte lv = 0; lv < 10; lv++)
             {
-                byte left = cv.SpellsPerDayLeft[lv];
+                byte left = cv.MinAbilityMet[lv] ? cv.SpellsPerDayLeft[lv] : (byte)0;
                 var known = cv.Known[lv];
                 for (int i = 0; i < known.Count; i++)
                 {
                     SpellInfo? info = GetSpellInfo(known[i].SpellId);
                     if (info == null) continue;
+                    byte dom = known[i].IsDomain ? lv : (byte)0;
                     snap.ReadySpells.Add(new ReadySpellEntry(
                         known[i].SpellId, cv.MultiClassIdx, cv.ClassId, lv,
-                        0, 0, false, left, info));
+                        dom, 0, false, left, info));
                 }
             }
         }
@@ -476,7 +479,7 @@ internal static unsafe class SpellbookNative
     /// <summary>Send memorize request (Major 0x06, Minor 0x10).</summary>
     internal static bool SendMemorize(byte multiClass, uint spellId, byte slotIndex, byte domainLevel, byte metaType)
     {
-        if (!_s.MemReady) return false;
+        if (!_s.MemReady || !MetaMagicDef.IsValidSingle(metaType)) return false;
         IntPtr app = PlayerIdentity.App();
         if (app == IntPtr.Zero) return false;
         IntPtr msg = EngineFn.GetNWCMessage(app);
@@ -505,13 +508,16 @@ internal static unsafe class SpellbookNative
     private const ushort TargetBitPlaceable = 32;
 
     /// <summary>Smart cast: uses Verus-verified contextual dispatch to cast directly on self/target or enter
-    /// NWN's native targeting cursor/AoE decal. When <paramref name="directOnTarget"/> is true (Spell Radial
-    /// opened while highlighting a world object), any spell whose <c>TargetType</c> accepts that object casts
-    /// immediately without prompting for an area click (while still protecting against buffing hostile foes).</summary>
+    /// NWN's native targeting cursor/AoE decal. <paramref name="spontaneous"/> is NWN's Cleric/Druid spontaneous
+    /// conversion flag (bit 37 / wire flag 0x04), not spontaneous-caster classes such as Sorcerer or Bard.
+    /// When <paramref name="directOnTarget"/> is true (Spell Radial opened while highlighting a world object),
+    /// any spell whose <c>TargetType</c> accepts that object casts immediately without prompting for an area click
+    /// (while still protecting against buffing hostile foes).</summary>
     internal static void CastSpell(
         SpellbookSnapshot snap, uint spellId, byte classIdx, byte domainLevel, byte meta,
         bool spontaneous, bool forceSelf = false, bool forceCursor = false, bool directOnTarget = false)
     {
+        if (!MetaMagicDef.IsValidSingle(meta)) return;
         SpellInfo? info = GetSpellInfo(spellId);
         ushort targetType = info?.TargetType ?? 7;
         bool hostile = info?.Hostile ?? false;

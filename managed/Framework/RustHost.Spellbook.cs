@@ -92,6 +92,14 @@ public static unsafe partial class RustHost
         byte meta, byte cEmp, byte cExt, byte cMax, byte cQck, byte cSil, byte cStl);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_meta_valid_single(byte meta);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_effective_level(
+        byte baseLevel, byte meta, byte ownedMask, byte allowedMask,
+        byte cEmp, byte cExt, byte cMax, byte cQck, byte cSil, byte cStl);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_spell_classify_target(
         byte targetKind, ushort spellTargetType, byte hostileSetting, byte* outRelevance, byte* outDispatch);
 
@@ -153,6 +161,16 @@ public static unsafe partial class RustHost
     /// <summary>Compute the total metamagic level adjustment from live ruleset costs.</summary>
     internal static byte SpellMetaCost(byte meta, byte cEmp, byte cExt, byte cMax, byte cQck, byte cSil, byte cStl)
         => cxrs_spell_meta_cost(meta, cEmp, cExt, cMax, cQck, cSil, cStl);
+
+    /// <summary>True iff <paramref name="meta"/> is 0 or one of NWN's six single metamagic bits.</summary>
+    internal static bool SpellMetaValidSingle(byte meta) => cxrs_spell_meta_valid_single(meta) != 0;
+
+    /// <summary>Compute the effective slot level (<c>0..9</c>) for casting a spell with <paramref name="meta"/>,
+    /// or <see cref="byte.MaxValue"/> when invalid, unowned, disallowed by <c>spells.2da</c>, or above level 9.</summary>
+    internal static byte SpellEffectiveLevel(
+        byte baseLevel, byte meta, byte ownedMask, byte allowedMask,
+        byte cEmp, byte cExt, byte cMax, byte cQck, byte cSil, byte cStl)
+        => cxrs_spell_effective_level(baseLevel, meta, ownedMask, allowedMask, cEmp, cExt, cMax, cQck, cSil, cStl);
 
     /// <summary>Classify a spell's relevance and dispatch mode for the current target.</summary>
     internal static void SpellClassifyTarget(
