@@ -267,6 +267,7 @@ internal static class SpellbookSelfCheck
                 ti.Key('a', SdlKeymod.Ctrl, out _);
                 var vb = new VertexBatch(body.SolidU, body.SolidV);
                 ti.Draw(vb, body, 100f, 300f, 10f, 34f, 26f, 1f, focused: true);
+                FlushAllocContext();
                 long b0 = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 64; i++) { vb.Clear(); ti.Draw(vb, body, 100f, 300f, 10f, 34f, 26f, 1f, focused: true); }
                 long alloc = GC.GetAllocatedBytesForCurrentThread() - b0;
@@ -1008,6 +1009,7 @@ internal static class SpellbookSelfCheck
                 qBg.Clear(); qFg.Clear(); qIcons.Clear();
                 qc.Draw(snap, excl, null, qBg, qFg, body, small, qIcons);
                 int iconCountAll = qIcons.Count; // Shadow(lv2) + MM Ext(lv2) + Shadow Ext(lv3) + MM Emp(lv3) = 4 icons
+                FlushAllocContext();
                 long b0 = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 64; i++)
                 {
@@ -1484,6 +1486,7 @@ internal static class SpellbookSelfCheck
             var pIcons = new List<SpellIconQuad>(32);
             var pExcl = new HashSet<uint>();
             perfBook.Draw(poolSnap, pExcl, null, pBg, pFg, body, small, pIcons);
+            FlushAllocContext();
             long sb0 = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 64; i++)
             {
@@ -1685,6 +1688,12 @@ internal static class SpellbookSelfCheck
 
         log.Info(check.Ok ? "Spellbook.SelfCheck: passed" : "Spellbook.SelfCheck: FAILED");
     }
+
+    /// <summary>Drain any in-flight background Gen 2 GC and empty this thread's SOH allocation context before
+    /// measuring <see cref="GC.GetAllocatedBytesForCurrentThread"/>. Without this, a concurrent BGC finishing its
+    /// mark phase mid-loop voids the active allocation quantum without refunding its unused tail (up to 8 KiB),
+    /// reporting spurious positive deltas for a zero-alloc loop (dotnet/runtime#134724).</summary>
+    private static void FlushAllocContext() => GC.Collect(0, GCCollectionMode.Forced, blocking: true);
 
     private static SpellbookSnapshot SnapWithCosts(byte ownedMetaMask, string charKey = "")
     {
