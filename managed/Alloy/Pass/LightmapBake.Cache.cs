@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Framework;
@@ -51,24 +52,56 @@ internal sealed unsafe class BakeCache
     internal struct Union { internal string File; internal int Page, X0, Y0, W, H; }
     /// <summary>One probe request queued in batch by <see cref="ProbeBatch"/>.</summary>
     internal readonly record struct ProbeReq(int Rect, ulong Key, int W, int H);
+
+    /// <summary>Ref-counted handle to a pooled inflated union buffer. <see cref="_blobLru"/> and each queued
+    /// <see cref="_out"/> answer hold one reference; when the last reference drops, the backing array returns to
+    /// <see cref="_unionPool"/> instead of churning 48 MiB LOH allocations during fine-tier refinement.</summary>
+    internal sealed class UnionBuf
+    {
+        private readonly BakeCache _owner;
+        private int _refs;
+        internal byte[] Data;
+        internal readonly int Length;
+
+        internal UnionBuf(BakeCache owner, byte[] data, int length)
+        {
+            _owner = owner;
+            Data = data;
+            Length = length;
+            _refs = 1;
+        }
+
+        internal ReadOnlySpan<byte> Span => Data.AsSpan(0, Length);
+        internal void AddRef() => Interlocked.Increment(ref _refs);
+
+        internal void Release()
+        {
+            if (Interlocked.Decrement(ref _refs) != 0) return;
+            byte[] buf = Data;
+            Data = Array.Empty<byte>();
+            _owner.ReturnRawBuffer(buf);
+        }
+    }
+
     private sealed class BlobCacheEntry
     {
         public int File;
         public Union Union;
-        public byte[] Data = Array.Empty<byte>();
+        public UnionBuf Buf = null!;
     }
-    /// <summary>Bounds on the cache thread's in-memory inflated-blob LRU: walking refinement waves probe the same
-    /// few fine-tier page blobs across consecutive frames, so holding up to four recent unions eliminates repeated
-    /// 48 MiB LOH allocations while <see cref="IdleReleaseMs"/> drops them as soon as probes go quiet.</summary>
+    /// <summary>Bounds on the cache thread's in-memory inflated-blob LRU and backing buffer pool: walking refinement
+    /// waves probe many fine-tier page blobs across consecutive frames, so pooling the backing arrays eliminates
+    /// repeated 48 MiB LOH allocations while <see cref="IdleReleaseMs"/> drops them as soon as probes go quiet.</summary>
     private const int BlobCacheMaxEntries = 4;
+    private const int UnionPoolMax = BlobCacheMaxEntries + 2;
     private const long BlobCacheMaxBytes = 192L << 20;
     private const int IdleReleaseMs = 2000;
-    /// <summary>A probe (Rect &gt;= 0), its answer (Data = the union or null, X/Y/Uw/Uh place the rect in it),
+    /// <summary>A probe (Rect &gt;= 0), its answer (Union = the pooled union or null, X/Y/Uw/Uh place the rect in it),
     /// a write (Data = the union readback, Table = its rects), or an area-plan read/write (Area).</summary>
     private struct Job
     {
         internal int Rect; internal ulong Key; internal int W, H;
-        internal byte[]? Data; internal int X, Y, Uw, Uh; internal Entry[]? Table; internal bool Write; internal int Buf;
+        internal byte[]? Data; internal UnionBuf? Union; internal int X, Y, Uw, Uh; internal Entry[]? Table; internal bool Write; internal int Buf;
         internal string? File; internal int Page, X0, Y0;
         internal bool Area; internal LightmapAreaPlan? Plan; internal bool Retarget;
     }
@@ -77,6 +110,8 @@ internal sealed unsafe class BakeCache
     /// <summary>Area-plan answers, their own queue so a plan never queues behind a page of probes.</summary>
     private readonly Queue<(ulong Key, LightmapAreaPlan? Plan)> _outArea = new();
     private readonly object _gate = new();
+    private readonly object _poolGate = new();
+    private readonly List<byte[]> _unionPool = new(UnionPoolMax);
     private Thread? _thread;
     private ExtenderLog? _log;
     private int _writes;
@@ -122,7 +157,7 @@ internal sealed unsafe class BakeCache
     {
         lock (_gate)
         {
-            if (_thread == null) { _dir = dir; _indexed = false; return; }
+            if (_thread == null) { ReleaseRetainedCache(); _index.Clear(); _files.Clear(); _dir = dir; _indexed = false; return; }
             _in.Enqueue(new Job { Rect = -1, Retarget = true, File = dir });
             Monitor.Pulse(_gate);
         }
@@ -199,13 +234,13 @@ internal sealed unsafe class BakeCache
         }
     }
 
-    internal bool TryTake(out int rect, out ulong key, out byte[]? data, out int x, out int y, out int uw, out int uh)
+    internal bool TryTake(out int rect, out ulong key, out UnionBuf? union, out int x, out int y, out int uw, out int uh)
     {
         lock (_gate)
         {
-            if (_out.Count == 0) { rect = -1; key = 0; data = null; x = y = uw = uh = 0; return false; }
+            if (_out.Count == 0) { rect = -1; key = 0; union = null; x = y = uw = uh = 0; return false; }
             Job j = _out.Dequeue();
-            rect = j.Rect; key = j.Key; data = j.Data; x = j.X; y = j.Y; uw = j.Uw; uh = j.Uh;
+            rect = j.Rect; key = j.Key; union = j.Union; x = j.X; y = j.Y; uw = j.Uw; uh = j.Uh;
             return true;
         }
     }
@@ -220,16 +255,19 @@ internal sealed unsafe class BakeCache
             var keep = new Queue<Job>();
             while (_in.Count > 0) { Job j = _in.Dequeue(); if (j.Write || j.Area || j.Retarget) keep.Enqueue(j); }
             while (keep.Count > 0) _in.Enqueue(keep.Dequeue());
-            _out.Clear();
+            while (_out.Count > 0) _out.Dequeue().Union?.Release();
             _clearCacheRequested = true;
             Monitor.Pulse(_gate);
         }
     }
 
+    private readonly record struct IndexFile(string FullPath, long Length, long LastWriteTicks, bool IsOld);
+
     /// <summary>Once, when the thread starts: every blob's table into the index (oldest first, so a later bake
     /// of a key wins), then the dead weight out -- blobs of another format version and the per-rect files of
     /// the old scheme (<c>.lmr</c>), which the prune counted against the budget and never deleted on its own.
-    /// The index comes first: on a cold box the delete of 18k files is seconds, and the probes queue behind it.</summary>
+    /// Scans the cache folder in a single <see cref="FileSystemEnumerable{TResult}"/> pass so tens of thousands
+    /// of <c>.bin</c> mesh charts are skipped without <c>stat()</c>.</summary>
     private void BuildIndex()
     {
         _indexed = true;
@@ -237,17 +275,61 @@ internal sealed unsafe class BakeCache
         {
             string dir = Dir;
             if (!Directory.Exists(dir)) return;
-            var blobs = new DirectoryInfo(dir).GetFiles("*" + Ext);
-            Array.Sort(blobs, (a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
-            int stale = 0; long staleBytes = 0;
-            foreach (var f in blobs)
+            var blobs = new List<IndexFile>();
+            var oldFiles = new List<IndexFile>();
+            bool scanGated = !LightmapBake.Hold;
+            if (scanGated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+            try
             {
-                Entry[]? table = ReadTable(f.FullName);
-                if (table == null) { staleBytes += f.Length; f.Delete(); stale++; continue; }
-                Index(f.FullName, table);
+                var enumerator = new FileSystemEnumerable<IndexFile>(
+                    dir,
+                    static (ref FileSystemEntry entry) => new IndexFile(
+                        entry.ToFullPath(),
+                        entry.Length,
+                        entry.LastWriteTimeUtc.UtcTicks,
+                        entry.FileName.EndsWith(".lmr", StringComparison.OrdinalIgnoreCase)),
+                    new EnumerationOptions { IgnoreInaccessible = true, ReturnSpecialDirectories = false })
+                {
+                    ShouldIncludePredicate = static (ref FileSystemEntry e) =>
+                        !e.IsDirectory && (e.FileName.EndsWith(Ext, StringComparison.OrdinalIgnoreCase)
+                                        || e.FileName.EndsWith(".lmr", StringComparison.OrdinalIgnoreCase)),
+                };
+                foreach (IndexFile f in enumerator)
+                {
+                    if (f.IsOld) oldFiles.Add(f);
+                    else blobs.Add(f);
+                }
+            }
+            finally { if (scanGated) NwSyncReader.ReleaseBackgroundIo(); }
+
+            blobs.Sort(static (a, b) => a.LastWriteTicks.CompareTo(b.LastWriteTicks));
+            byte[]? tableScratch = null;
+            int stale = 0; long staleBytes = 0;
+            for (int i = 0; i < blobs.Count; i++)
+            {
+                IndexFile f = blobs[i];
+                Entry[]? table;
+                bool gated = !LightmapBake.Hold;
+                if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+                try { table = ReadTable(f.FullPath, ref tableScratch); }
+                finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
+                if (table == null)
+                {
+                    staleBytes += f.Length;
+                    try { File.Delete(f.FullPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    stale++;
+                    continue;
+                }
+                Index(f.FullPath, table);
             }
             int old = 0; long oldBytes = 0;
-            foreach (var f in new DirectoryInfo(dir).GetFiles("*.lmr")) { oldBytes += f.Length; f.Delete(); old++; }
+            for (int i = 0; i < oldFiles.Count; i++)
+            {
+                IndexFile f = oldFiles[i];
+                oldBytes += f.Length;
+                try { File.Delete(f.FullPath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                old++;
+            }
             _log?.Info($"LightmapBake: bake cache indexed -- {_index.Count} rects in {_files.Count} page blobs"
                        + (stale > 0 ? $", {stale} blobs of older formats swept ({staleBytes >> 20} MiB)" : "")
                        + (old > 0 ? $", {old} per-rect files of the old scheme swept ({oldBytes >> 20} MiB)" : ""));
@@ -261,25 +343,42 @@ internal sealed unsafe class BakeCache
         for (int i = 0; i < table.Length; i++) _index[table[i].Key] = (id, table[i]);
     }
 
-    /// <summary>The blob's table alone (the header, no inflate); null = not a blob of this version.</summary>
-    private static Entry[]? ReadTable(string file)
+    /// <summary>The blob's table alone (the header, no inflate), reusing <paramref name="scratch"/> across files;
+    /// null = not a blob of this version.</summary>
+    private static Entry[]? ReadTable(string file, ref byte[]? scratch)
     {
         try
         {
-            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
             if (!CacheFile.Framed(fs)) return null;
-            var hdr = new byte[BakeCacheNative.HeaderBytes];
+            if (scratch == null || scratch.Length < BakeCacheNative.HeaderBytes)
+                scratch = GC.AllocateUninitializedArray<byte>(Math.Max(4096, BakeCacheNative.HeaderBytes));
             int got = 0;
-            while (got < hdr.Length) { int k = fs.Read(hdr, got, hdr.Length - got); if (k <= 0) return null; got += k; }
-            int n = BitConverter.ToInt32(hdr, 28);
+            while (got < BakeCacheNative.HeaderBytes)
+            {
+                int k = fs.Read(scratch, got, BakeCacheNative.HeaderBytes - got);
+                if (k <= 0) return null;
+                got += k;
+            }
+            int n = BitConverter.ToInt32(scratch, 28);
             if (n <= 0 || n > 1 << 20) return null;
-            var buf = new byte[BakeCacheNative.HeaderBytes + n * BakeCacheNative.EntryBytes];
-            Buffer.BlockCopy(hdr, 0, buf, 0, hdr.Length);
-            while (got < buf.Length) { int k = fs.Read(buf, got, buf.Length - got); if (k <= 0) return null; got += k; }
+            int need = BakeCacheNative.HeaderBytes + n * BakeCacheNative.EntryBytes;
+            if (scratch.Length < need)
+            {
+                byte[] grown = GC.AllocateUninitializedArray<byte>(need + (need >> 2));
+                Buffer.BlockCopy(scratch, 0, grown, 0, BakeCacheNative.HeaderBytes);
+                scratch = grown;
+            }
+            while (got < need)
+            {
+                int k = fs.Read(scratch, got, need - got);
+                if (k <= 0) return null;
+                got += k;
+            }
             IntPtr vec;
             BakeCacheNative.NativeHeader nh;
-            fixed (byte* p = buf)
-                vec = BakeCacheNative.cxrs_bake_parse_cxlp(p, (nuint)buf.Length, 0, out nh);
+            fixed (byte* p = scratch)
+                vec = BakeCacheNative.cxrs_bake_parse_cxlp(p, (nuint)need, 0, out nh);
             if (vec == IntPtr.Zero || nh.Err != BakeCacheNative.ErrOk) return null;
             try
             {
@@ -293,17 +392,69 @@ internal sealed unsafe class BakeCache
         catch (Exception) { return null; }
     }
 
-    private bool HasRetainedCache() => _blobLru.Count > 0 || _readScratch != null || _writeScratch != null;
+    private bool HasRetainedCache()
+    {
+        if (_blobLru.Count > 0 || _readScratch != null || _writeScratch != null) return true;
+        lock (_poolGate) return _unionPool.Count > 0;
+    }
 
     private void ReleaseRetainedCache()
     {
+        for (int i = 0; i < _blobLru.Count; i++) _blobLru[i].Buf.Release();
         _blobLru.Clear();
         _blobLruBytes = 0;
+        lock (_poolGate) _unionPool.Clear();
         _readScratch = null;
         _writeScratch = null;
     }
 
-    private bool TryGetCachedBlob(int file, out byte[] data, out Union u)
+    private byte[]? TryPopPool(int minBytes)
+    {
+        lock (_poolGate)
+        {
+            int best = -1;
+            for (int i = 0; i < _unionPool.Count; i++)
+            {
+                int len = _unionPool[i].Length;
+                if (len < minBytes) continue;
+                if (best < 0 || len < _unionPool[best].Length) best = i;
+            }
+            if (best < 0) return null;
+            byte[] buf = _unionPool[best];
+            _unionPool.RemoveAt(best);
+            return buf;
+        }
+    }
+
+    private byte[] RentUnionBuffer(int needBytes)
+    {
+        if (needBytes == 0) return Array.Empty<byte>();
+        if (TryPopPool(needBytes) is { } pooled) return pooled;
+        while (_blobLru.Count > 0 && (_blobLru.Count >= BlobCacheMaxEntries || _blobLruBytes + needBytes > BlobCacheMaxBytes))
+        {
+            BlobCacheEntry victim = _blobLru[0];
+            _blobLruBytes -= victim.Buf.Data.Length;
+            _blobLru.RemoveAt(0);
+            victim.Buf.Release();
+            if (TryPopPool(needBytes) is { } recycled) return recycled;
+        }
+        return GC.AllocateUninitializedArray<byte>(needBytes);
+    }
+
+    private void ReturnRawBuffer(byte[] buf)
+    {
+        if (buf.Length == 0) return;
+        lock (_poolGate)
+        {
+            if (_unionPool.Count < UnionPoolMax) { _unionPool.Add(buf); return; }
+            int smallest = 0;
+            for (int i = 1; i < _unionPool.Count; i++)
+                if (_unionPool[i].Length < _unionPool[smallest].Length) smallest = i;
+            if (buf.Length > _unionPool[smallest].Length) _unionPool[smallest] = buf;
+        }
+    }
+
+    private bool TryGetCachedBlob(int file, out UnionBuf buf, out Union u)
     {
         for (int i = 0; i < _blobLru.Count; i++)
         {
@@ -314,32 +465,39 @@ internal sealed unsafe class BakeCache
                 _blobLru.RemoveAt(i);
                 _blobLru.Add(e);
             }
-            data = e.Data;
+            e.Buf.AddRef();
+            buf = e.Buf;
             u = e.Union;
             return true;
         }
-        data = null!;
+        buf = null!;
         u = default;
         return false;
     }
 
-    private void CacheBlob(int file, in Union u, byte[] data)
+    private void CacheBlob(int file, in Union u, UnionBuf buf)
     {
-        if (data.Length > BlobCacheMaxBytes) return;
+        int cap = buf.Data.Length;
+        if (cap > BlobCacheMaxBytes) return;
         for (int i = 0; i < _blobLru.Count; i++)
         {
             if (_blobLru[i].File != file) continue;
-            _blobLruBytes -= _blobLru[i].Data.Length;
+            BlobCacheEntry old = _blobLru[i];
+            _blobLruBytes -= old.Buf.Data.Length;
             _blobLru.RemoveAt(i);
+            old.Buf.Release();
             break;
         }
-        while (_blobLru.Count > 0 && (_blobLru.Count >= BlobCacheMaxEntries || _blobLruBytes + data.Length > BlobCacheMaxBytes))
+        while (_blobLru.Count > 0 && (_blobLru.Count >= BlobCacheMaxEntries || _blobLruBytes + cap > BlobCacheMaxBytes))
         {
-            _blobLruBytes -= _blobLru[0].Data.Length;
+            BlobCacheEntry victim = _blobLru[0];
+            _blobLruBytes -= victim.Buf.Data.Length;
             _blobLru.RemoveAt(0);
+            victim.Buf.Release();
         }
-        _blobLru.Add(new BlobCacheEntry { File = file, Union = u, Data = data });
-        _blobLruBytes += data.Length;
+        buf.AddRef();
+        _blobLru.Add(new BlobCacheEntry { File = file, Union = u, Buf = buf });
+        _blobLruBytes += cap;
     }
 
     private void EvictCachedFile(int file)
@@ -347,8 +505,10 @@ internal sealed unsafe class BakeCache
         for (int i = 0; i < _blobLru.Count; i++)
         {
             if (_blobLru[i].File != file) continue;
-            _blobLruBytes -= _blobLru[i].Data.Length;
+            BlobCacheEntry old = _blobLru[i];
+            _blobLruBytes -= old.Buf.Data.Length;
             _blobLru.RemoveAt(i);
+            old.Buf.Release();
             return;
         }
     }
@@ -411,30 +571,38 @@ internal sealed unsafe class BakeCache
     }
 
     /// <summary>The probes grouped so far, each blob read and inflated at most once (reusing recent unions from
-    /// <see cref="_blobLru"/>) and every rect of it answered under a single lock.</summary>
+    /// <see cref="_blobLru"/> and backing buffers from <see cref="_unionPool"/>) and every rect of it answered
+    /// under a single lock.</summary>
     private void AnswerGrouped()
     {
         foreach (var (file, jobs) in _byFile)
         {
-            byte[]? union;
+            UnionBuf? union = null;
             Union u;
-            if (!TryGetCachedBlob(file, out union, out u))
+            try
             {
-                union = ReadBlobFile(_files[file], ref _readScratch, out u, out _, _log, needTable: false);
-                if (union == null) Forget(file);
-                else { Interlocked.Increment(ref Inflates); CacheBlob(file, in u, union); }
-            }
-            lock (_gate)
-            {
-                for (int k = 0; k < jobs.Count; k++)
+                if (!TryGetCachedBlob(file, out union, out u))
                 {
-                    Job j = jobs[k];
-                    if (union != null) { j.Data = union; j.Uw = u.W; j.Uh = u.H; }
-                    _out.Enqueue(j);
+                    union = ReadBlobFilePooled(_files[file], out u);
+                    if (union == null) Forget(file);
+                    else { Interlocked.Increment(ref Inflates); CacheBlob(file, in u, union); }
+                }
+                lock (_gate)
+                {
+                    for (int k = 0; k < jobs.Count; k++)
+                    {
+                        Job j = jobs[k];
+                        if (union != null) { union.AddRef(); j.Union = union; j.Uw = u.W; j.Uh = u.H; }
+                        _out.Enqueue(j);
+                    }
                 }
             }
-            jobs.Clear();
-            _jobListPool.Push(jobs);
+            finally
+            {
+                union?.Release();
+                jobs.Clear();
+                _jobListPool.Push(jobs);
+            }
         }
         _byFile.Clear();
     }
@@ -494,11 +662,13 @@ internal sealed unsafe class BakeCache
         catch (Exception) { why = "truncation"; return null; }
     }
 
-    /// <summary>Zero-copy deserialize directly from a verified slice of <paramref name="raw"/>, allocating the
-    /// inflated union uninitialized and skipping the entry-table copy when <paramref name="needTable"/> is false.</summary>
-    private static byte[]? Deserialize(byte[] raw, int rawOff, int rawLen, out Union u, out Entry[]? table, out string? why, bool needTable)
+    /// <summary>Zero-copy deserialize directly from a verified slice of <paramref name="raw"/>, optionally renting
+    /// the inflated union buffer from <paramref name="rent"/> so cache-thread probes avoid LOH churn.</summary>
+    private static byte[]? Deserialize(byte[] raw, int rawOff, int rawLen, out Union u, out Entry[]? table, out string? why,
+                                       bool needTable, Func<int, byte[]>? rent, Action<byte[]>? onFail, out int unionLen)
     {
-        why = null; u = default; table = null;
+        why = null; u = default; table = null; unionLen = 0;
+        byte[]? rented = null;
         try
         {
             IntPtr vec;
@@ -522,15 +692,60 @@ internal sealed unsafe class BakeCache
             }
             finally { BakeCacheNative.cxrs_bake_entries_free(vec); }
             int bytes = nh.UnionBytes;
-            byte[] union = bytes == 0 ? Array.Empty<byte>() : GC.AllocateUninitializedArray<byte>(bytes);
+            byte[] union = bytes == 0 ? Array.Empty<byte>()
+                         : rent != null ? (rented = rent(bytes))
+                         : GC.AllocateUninitializedArray<byte>(bytes);
             using var payload = new MemoryStream(raw, rawOff + nh.PayloadOff, rawLen - nh.PayloadOff, writable: false);
             using var z = new DeflateStream(payload, CompressionMode.Decompress, leaveOpen: true);
             int got = 0;
             while (got < bytes) { int k = z.Read(union, got, bytes - got); if (k <= 0) break; got += k; }
-            if (got != bytes) { why = "truncation"; return null; }
+            if (got != bytes)
+            {
+                if (rented != null) onFail?.Invoke(rented);
+                why = "truncation";
+                return null;
+            }
+            unionLen = bytes;
             return union;
         }
-        catch (Exception) { why = "truncation"; return null; }
+        catch (Exception)
+        {
+            if (rented != null) onFail?.Invoke(rented);
+            why = "truncation";
+            return null;
+        }
+    }
+
+    private static byte[]? Deserialize(byte[] raw, int rawOff, int rawLen, out Union u, out Entry[]? table, out string? why, bool needTable)
+        => Deserialize(raw, rawOff, rawLen, out u, out table, out why, needTable, null, null, out _);
+
+    /// <summary>Cache-thread pooled read of a single page blob, yielding disk I/O to foreground reads outside Hold.</summary>
+    private UnionBuf? ReadBlobFilePooled(string file, out Union u)
+    {
+        u = default;
+        try
+        {
+            bool ok;
+            int off, len;
+            bool gated = !LightmapBake.Hold;
+            if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+            try { ok = CacheFile.ReadInto(file, ref _readScratch, out off, out len); }
+            finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
+            if (!ok) return null;
+            byte[]? raw = Deserialize(_readScratch!, off, len, out u, out _, out string? why, needTable: false,
+                                      RentUnionBuffer, ReturnRawBuffer, out int unionLen);
+            if (raw == null)
+            {
+                _log?.Info($"LightmapBake: blob {Path.GetFileName(file)} refused ({why}) -- its page re-bakes");
+                return null;
+            }
+            return new UnionBuf(this, raw, unionLen);
+        }
+        catch (Exception e)
+        {
+            _log?.Info($"LightmapBake: blob {Path.GetFileName(file)} unreadable ({e.Message}) -- its page re-bakes");
+            return null;
+        }
     }
 
     /// <summary>The union and table of the page blob at <paramref name="file"/>, or null (said on
@@ -583,9 +798,15 @@ internal sealed unsafe class BakeCache
     {
         string dir = Dir;
         string file = Path.Combine(dir, j.File!);
-        if (!WriteSerializedCached(file, s => SerializeTo(s, j.Page, j.X0, j.Y0, j.Uw, j.Uh, j.Table!, j.Data!))) return;
-        if (_indexed) Index(file, j.Table!);
-        if (++_writes % PruneEvery == 0) MeshChart.PruneBakes(dir, (long)Lightmap.Disk.V << 20);
+        bool gated = !LightmapBake.Hold;
+        if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+        try
+        {
+            if (!WriteSerializedCached(file, s => SerializeTo(s, j.Page, j.X0, j.Y0, j.Uw, j.Uh, j.Table!, j.Data!))) return;
+            if (_indexed) Index(file, j.Table!);
+            if (++_writes % PruneEvery == 0) MeshChart.PruneBakes(dir, (long)Lightmap.Disk.V << 20);
+        }
+        finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
     }
 
     /// <summary>Cache thread: the area plan and every union its page plan names, inflated and held for
@@ -671,6 +892,8 @@ internal sealed unsafe class BakeCache
     /// the prune ages them together rather than leaving a plan pointing at files it outlived.</summary>
     private void WriteArea(LightmapAreaPlan plan)
     {
+        bool gated = !LightmapBake.Hold;
+        if (gated) NwSyncReader.WaitBackgroundIo(acquirePermit: true);
         try
         {
             string dir = Dir;
@@ -688,6 +911,7 @@ internal sealed unsafe class BakeCache
             MeshChart.PruneBakes(dir, (long)Lightmap.Disk.V << 20);
         }
         catch (Exception e) { _log?.Info($"LightmapBake: the area bake cache for {plan.Key:x16} could not be written -- {e.Message}"); }
+        finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
     }
 
     /// <summary>Headless: the round trip of a two-rect union and the refusals.</summary>
@@ -728,24 +952,53 @@ internal sealed unsafe class BakeCache
             cache.Retarget(lruDir);
             cache.ProbeBatch([new ProbeReq(10, 0x1234, 16, 8)]);
             cache.DrainBatchForCheck();
-            bool got1 = cache.TryTake(out int r1, out ulong k1, out byte[]? d1, out int x1, out int y1, out int uw1, out int uh1);
+            bool got1 = cache.TryTake(out int r1, out ulong k1, out UnionBuf? u1, out int x1, out int y1, out int uw1, out int uh1);
+            byte[]? d1 = u1?.Data;
             check.Expect(got1 && r1 == 10 && k1 == 0x1234 && x1 == 8 && y1 == 4 && uw1 == uw && uh1 == uh
-                         && d1 != null && d1.AsSpan().SequenceEqual(union) && cache.Inflates == 1,
+                         && u1 != null && u1.Span.SequenceEqual(union) && cache.Inflates == 1,
                 "first probe inflates the page blob once and returns the rect's placement");
+            u1?.Release();
 
             cache.ProbeBatch([new ProbeReq(11, 0x5678, 32, 4)]);
             cache.DrainBatchForCheck();
-            bool got2 = cache.TryTake(out int r2, out ulong k2, out byte[]? d2, out int x2, out int y2, out int uw2, out int uh2);
+            bool got2 = cache.TryTake(out int r2, out ulong k2, out UnionBuf? u2, out int x2, out int y2, out int uw2, out int uh2);
             check.Expect(got2 && r2 == 11 && k2 == 0x5678 && x2 == 0 && y2 == 12 && uw2 == uw && uh2 == uh
-                         && ReferenceEquals(d1, d2) && cache.Inflates == 1,
+                         && u2 != null && ReferenceEquals(d1, u2.Data) && cache.Inflates == 1,
                 "a subsequent probe into the same blob hits the bounded LRU with zero re-inflate");
+            u2?.Release();
+
+            // Fill past BlobCacheMaxEntries: the 5th distinct blob evicts the 1st and immediately reuses its backing array
+            for (int b = 2; b <= BlobCacheMaxEntries + 1; b++)
+            {
+                ulong bKey = 0x10000UL + (ulong)b;
+                var bTable = new[] { new Entry { Key = bKey, X = 0, Y = 0, W = 16, H = 8 } };
+                string p = Path.Combine(lruDir, $"{b:D4}{Ext}");
+                check.Expect(WriteBlobFile(p, 0, 0, 0, uw, uh, bTable, union), $"extra blob {b} writes for pool reuse check");
+            }
+            cache.Retarget(lruDir);
+            byte[]? firstArr = null;
+            byte[]? fifthArr = null;
+            for (int b = 1; b <= BlobCacheMaxEntries + 1; b++)
+            {
+                ulong bKey = b == 1 ? 0x1234UL : 0x10000UL + (ulong)b;
+                cache.ProbeBatch([new ProbeReq(20 + b, bKey, 16, 8)]);
+                cache.DrainBatchForCheck();
+                bool okB = cache.TryTake(out _, out _, out UnionBuf? ub, out _, out _, out _, out _);
+                if (b == 1) firstArr = ub?.Data;
+                if (b == BlobCacheMaxEntries + 1) fifthArr = ub?.Data;
+                check.Expect(okB && ub != null && ub.Span.SequenceEqual(union), $"pooled probe {b} returned valid union bytes");
+                ub?.Release();
+            }
+            check.Expect(firstArr != null && ReferenceEquals(firstArr, fifthArr),
+                "evicting the oldest LRU union recycles its backing array into the next inflate with zero LOH allocation");
 
             cache.Drain();
             cache.ProbeBatch([new ProbeReq(12, 0x1234, 16, 8)]);
             cache.DrainBatchForCheck();
-            bool got3 = cache.TryTake(out int r3, out _, out byte[]? d3, out _, out _, out _, out _);
-            check.Expect(got3 && r3 == 12 && d3 != null && !ReferenceEquals(d1, d3) && cache.Inflates == 2,
-                "Drain clears the retained LRU so stale area blobs do not stay resident");
+            bool got3 = cache.TryTake(out int r3, out _, out UnionBuf? u3, out _, out _, out _, out _);
+            check.Expect(got3 && r3 == 12 && u3 != null && !ReferenceEquals(firstArr, u3.Data),
+                "Drain clears both the LRU and the buffer pool so stale area arrays do not stay resident");
+            u3?.Release();
         }
         finally
         {

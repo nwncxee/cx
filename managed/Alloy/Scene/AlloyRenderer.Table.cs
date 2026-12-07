@@ -209,6 +209,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             _recTexStamp[slot] = 0;
             ClearStageDepMask(slot);
+            if (_oDbPart[slot] >= 0 && _oDbRecipe[slot] >= 0)
+                SyncPltSlotTrack(slot, _oDbPart[slot], _oDbRecipe[slot]);
         }
     }
     /// <summary>Only the records that minted on the retired name go stale -- the global generation this

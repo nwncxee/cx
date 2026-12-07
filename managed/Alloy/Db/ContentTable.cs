@@ -20,7 +20,7 @@ internal static unsafe class ContentTable
     internal const uint Binding = SsboSlots.Content;
 
     /// <summary>Initial row capacity (64-row bitset multiple), soft limit triggering idle-model eviction, and sanity ceiling.</summary>
-    internal const int InitialRows = 256, SoftRowLimit = 4096, MaxRows = 1 << 20;
+    internal const int InitialRows = 256, SoftRowLimit = 32768, MaxRows = 1 << 20;
 
     /// <summary>16-byte <c>uConHdr</c> (<c>rowCount, laneBase, 0, 0</c>) leading <c>CxContentBuf</c>, and uvec4 words per row.</summary>
     internal const int BlockHeaderBytes = 16;

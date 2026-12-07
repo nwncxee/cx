@@ -87,24 +87,46 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>Gather <paramref name="w"/> for <paramref name="part"/> at <paramref name="world"/>: every collider
-    /// object of its scene whose sphere reaches the part's reach offers its faces there.</summary>
+    /// object of its scene whose sphere reaches the part's reach offers its faces there. Queries <see cref="DbGrid"/>
+    /// with the reach AABB whenever the spatial index is populated (live world scenes), avoiding an O(scene) walk.</summary>
     private static void GatherWalls(int part, DanglyRig rig, MeshDef mesh, in Matrix4x4 world, DbId scene,
                                     DanglyWall w, long now)
     {
         DanglyState d = _dangly;
         DanglyGather g = d.Gather;
-        // ponytail: one member-list walk per gather; a spatial index once gathers run in the thousands a second
-        DbList? members = g.Begin(rig, world, mesh.Positions) ? SceneDb.SceneObjects[scene.Index] : null;
-        for (int k = 0; members != null && k < members.Count; k++)
+        if (g.Begin(rig, world, mesh.Positions))
         {
-            DbId id = members[k];
-            if (!SceneDb.Objects.Valid(id) || !WallSource(id.Index)) continue;
-            int o = id.Index;
-            Vector4 sph = SceneDb.ObjSphere[o];
-            if (!(sph.W > 0f) || !SphereTouches(sph, g.Lo, g.Hi)) continue;
-            int first = SceneDb.ObjPartFirst[o];
-            for (int p = first; p < first + SceneDb.ObjPartCount[o]; p++)
-                if (p != part) WallFaces(g, p, d.WallScratch);
+            if (DbGrid.Filed + DbGrid.Movers + DbGrid.Unboxed > 0)
+            {
+                Span<CullPlane> boxPlanes = stackalloc CullPlane[6];
+                boxPlanes[0] = new CullPlane(Vector3.UnitX, -g.Lo.X);
+                boxPlanes[1] = new CullPlane(-Vector3.UnitX, g.Hi.X);
+                boxPlanes[2] = new CullPlane(Vector3.UnitY, -g.Lo.Y);
+                boxPlanes[3] = new CullPlane(-Vector3.UnitY, g.Hi.Y);
+                boxPlanes[4] = new CullPlane(Vector3.UnitZ, -g.Lo.Z);
+                boxPlanes[5] = new CullPlane(-Vector3.UnitZ, g.Hi.Z);
+                int n = DbGrid.Query(boxPlanes, 0f, d.WallCandidates, 0);
+                if (n >= d.WallCandidates.Length && d.WallCandidates.Length < SceneDb.MaxObjects)
+                {
+                    d.WallCandidates = new int[SceneDb.MaxObjects];
+                    n = DbGrid.Query(boxPlanes, 0f, d.WallCandidates, 0);
+                }
+                for (int k = 0; k < n; k++)
+                {
+                    int o = d.WallCandidates[k];
+                    if (!SceneDb.Objects.LiveAt(o) || SceneDb.ObjScene[o].Value != scene.Value || !WallSource(o)) continue;
+                    GatherWallObject(g, part, o, d.WallScratch);
+                }
+            }
+            else if (SceneDb.SceneObjects[scene.Index] is { } members)
+            {
+                for (int k = 0; k < members.Count; k++)
+                {
+                    DbId id = members[k];
+                    if (!SceneDb.Objects.Valid(id) || !WallSource(id.Index)) continue;
+                    GatherWallObject(g, part, id.Index, d.WallScratch);
+                }
+            }
         }
         g.Finish(w.Faces);
         w.Ready = true;
@@ -115,6 +137,15 @@ public static unsafe partial class DbAnim
         d.Gathers++;
         d.GatheredFaces += w.Faces.Faces;
         d.WallDropped += g.Dropped;
+    }
+
+    private static void GatherWallObject(DanglyGather g, int part, int o, int[] scratch)
+    {
+        Vector4 sph = SceneDb.ObjSphere[o];
+        if (!(sph.W > 0f) || !SphereTouches(sph, g.Lo, g.Hi)) return;
+        int first = SceneDb.ObjPartFirst[o];
+        for (int p = first; p < first + SceneDb.ObjPartCount[o]; p++)
+            if (p != part) WallFaces(g, p, scratch);
     }
 
     /// <summary>Is object <paramref name="o"/> geometry a hanging part can rest against: a visible model that

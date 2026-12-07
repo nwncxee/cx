@@ -58,6 +58,18 @@ internal static unsafe partial class FacadeSelfCheck
         ObjectFns.ParseLod(null, out m0, out d1, out _, out _, out _);
         check.Expect(m0 == "" && d1 == 99999f, "no .lod: no names, never switch");
 
+        check.Expect(ObjectFns.TryTwinBodyPart("pmh0_footl001", out string twin) && twin == "pmh0_footr001",
+            "twin body part maps left foot to right foot");
+        check.Expect(ObjectFns.TryTwinBodyPart("PFH0_BICEPL015", out twin) && twin == "PFH0_BICEPR015",
+            "twin body part preserves case on uppercase resrefs");
+        check.Expect(ObjectFns.TryTwinBodyPart("pme0_forearml003", out twin) && twin == "pme0_forearmr003",
+            "twin body part maps forearm left to right");
+        check.Expect(!ObjectFns.TryTwinBodyPart("pmh0_footr001", out _)
+                     && !ObjectFns.TryTwinBodyPart("pmh0_chest001", out _)
+                     && !ObjectFns.TryTwinBodyPart("pmh0_footlabc", out _)
+                     && !ObjectFns.TryTwinBodyPart("plc_tree", out _),
+            "twin body part rejects right parts, non-paired parts, non-digit suffixes, and placeables");
+
         static ModelDef Dummies(string name, int n)
         {
             var m = new ModelDef { Name = name };

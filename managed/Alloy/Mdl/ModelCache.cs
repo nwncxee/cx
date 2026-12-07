@@ -458,7 +458,7 @@ public static unsafe partial class ModelCache
     /// <summary>Read-ahead from the area message, where <c>ModelLoad</c> already has the tile and static
     /// placeable lists before the engine does: queue the parse now so the later <see cref="Acquire"/> is a hit.
     /// Never waits.</summary>
-    public static void Prefetch(string resref)
+    public static void Prefetch(string resref, bool urgent = false)
     {
         string? n = Norm(resref);
         if (n == null || _source == null) return;
@@ -466,7 +466,7 @@ public static unsafe partial class ModelCache
         // because that IS the cache's perf claim -- a tile grid offers the same model once per placement, and
         // a second area (or a re-entry) offers it again.
         if (BinarySearchModel(n, 0, Resident - 1) >= 0) { _offerHits++; return; }
-        if (Start(n, out _) != null) _prefetched++;
+        if (Start(n, out _, urgent: urgent) != null) _prefetched++;
     }
 
     /// <summary>File every parse the worker finished, read ahead for the supermodels they named, retire the

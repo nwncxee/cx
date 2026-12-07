@@ -21,6 +21,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         // a vacated slot carries no scene-database tenant either, whichever mode freed it.
         UnlinkSlotRecipe(i);
+        _pltSlots.Set(i, false);
         ClearStageDepMask(i);
         _oDbPart[i] = -1; _oDbRecipe[i] = -1;
         _oTri[i] = IntPtr.Zero;

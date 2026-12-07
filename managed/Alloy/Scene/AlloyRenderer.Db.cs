@@ -334,6 +334,7 @@ public sealed unsafe partial class AlloyRenderer
         ObjFlag of = (uint)o < SceneDb.MaxObjects ? SceneDb.ObjFlags[o] : ObjFlag.None;
         _oDbPart[i] = part; _oDbRecipe[i] = recipe;
         LinkSlotRecipe(i, recipe);
+        SyncPltSlotTrack(i, part, recipe);
         _oEntry[i] = -1;
         _oTri[i] = DbTri(part);
         _oNode[i] = IntPtr.Zero;
@@ -566,10 +567,36 @@ public sealed unsafe partial class AlloyRenderer
         if (castListDirty) { CasterGen++; CasterPass.ListChanged(); }
     }
 
+    /// <summary>Targeted <see cref="DbReclassified()"/> for PLT palette/colour writes: visits only seated slots
+    /// whose diffuse texture is <see cref="TexKind.Plt"/> or unresolved <see cref="TexKind.Auto"/>.</summary>
+    internal static void DbReclassifiedPlt()
+    {
+        if (_pltSlots.Count == 0) return;
+        int moved = 0;
+        bool castListDirty = false;
+        for (int k = _pltSlots.Count - 1; k >= 0; k--)
+        {
+            int i = _pltSlots.Slots[k];
+            if (_oDbPart[i] < 0 || _oDbRecipe[i] < 0) { _pltSlots.Set(i, false); continue; }
+            if (DbReclassifySlot(i, ref castListDirty)) moved++;
+        }
+        _dbReclassSlots += moved;
+        if (moved > 0) DbSetGen++;   // order-only rebuild: slot membership and world boxes did not move
+        if (castListDirty) { CasterGen++; CasterPass.ListChanged(); }
+    }
+
+    private static void SyncPltSlotTrack(int slot, int part, int recipe)
+    {
+        TexId diffuse = DbTexOf(part, recipe, 0);
+        bool track = !diffuse.IsNull && TexRegistry.KindOf(diffuse) != TexKind.Plain;
+        _pltSlots.Set(slot, track);
+    }
+
     private static bool DbReclassifySlot(int i, ref bool castListDirty)
     {
         int recipe = _oDbRecipe[i];
         if (_oDbPart[i] < 0 || recipe < 0) return false;
+        SyncPltSlotTrack(i, _oDbPart[i], recipe);
         RecipeFlag rf = DrawRecipe.Flags(recipe);
         int o = SceneDb.PartObj[_oDbPart[i]].Index;
         ObjFlag of = (uint)o < (uint)SceneDb.ObjFlags.Length ? SceneDb.ObjFlags[o] : ObjFlag.None;
@@ -1653,6 +1680,33 @@ public sealed unsafe partial class AlloyRenderer
 
     private static readonly OrderChurnState _churn = new();
     private static readonly ContentSpillState _contentSpill = new();
+    private static readonly PltSlotSetState _pltSlots = new();
+
+    /// <summary>Compact dense set of seated DB slots whose diffuse texture is <see cref="TexKind.Plt"/> or still
+    /// <see cref="TexKind.Auto"/>, so PLT colour/palette writes never walk non-PLT world geometry.</summary>
+    private sealed class PltSlotSetState
+    {
+        public readonly int[] Index = Minus1(new int[MaxOwned]);
+        public readonly int[] Slots = new int[MaxOwned];
+        public int Count;
+
+        public void Set(int slot, bool track)
+        {
+            int idx = Index[slot];
+            if (track)
+            {
+                if (idx >= 0) return;
+                Index[slot] = Count;
+                Slots[Count++] = slot;
+            }
+            else if (idx >= 0)
+            {
+                int last = Slots[--Count];
+                if (idx != Count) { Slots[idx] = last; Index[last] = idx; }
+                Index[slot] = -1;
+            }
+        }
+    }
 
     /// <summary>Seated DB slots whose <see cref="ContentTable"/> allocation spilled, recovered once space frees.</summary>
     private sealed class ContentSpillState

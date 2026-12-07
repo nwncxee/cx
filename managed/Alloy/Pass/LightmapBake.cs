@@ -493,18 +493,22 @@ internal static unsafe partial class LightmapBake
         long deadline = Hold ? long.MaxValue : Stopwatch.GetTimestamp() + (long)(AdoptBudgetMs * Stopwatch.Frequency / 1000.0);
         int adopted = 0;
         while (uploaded < budget && (adopted == 0 || Stopwatch.GetTimestamp() < deadline)
-               && _cache.TryTake(out int ri, out ulong key, out byte[]? data, out int x, out int y, out int uw, out int uh))
+               && _cache.TryTake(out int ri, out ulong key, out BakeCache.UnionBuf? union, out int x, out int y, out int uw, out int uh))
         {
-            StampProbe();
-            // the key guards a stale answer: a Revoke between the probe and the answer re-numbers the rects
-            if (ri >= _rectN || _rects[ri].State != RState.Probing || _rects[ri].Key != key) continue;
-            ref Rect r = ref _rects[ri];
-            if (data == null) { r.State = RState.Queued; _queuedAt = _frame; continue; }
-            CellOf(r, out int cx, out int cy, out int cw, out int ch);
-            int ux = x - Gutter, uy = y - Gutter;
-            uploaded += (long)cw * ch * TexelBytes;
-            VkUpload(data, r.Page, cx, cy, cw, ch, ux, uy, uw, uh);
-            Land(ri, true); _pending--; adopted++;
+            try
+            {
+                StampProbe();
+                // the key guards a stale answer: a Revoke between the probe and the answer re-numbers the rects
+                if (ri >= _rectN || _rects[ri].State != RState.Probing || _rects[ri].Key != key) continue;
+                ref Rect r = ref _rects[ri];
+                if (union == null) { r.State = RState.Queued; _queuedAt = _frame; continue; }
+                CellOf(r, out int cx, out int cy, out int cw, out int ch);
+                int ux = x - Gutter, uy = y - Gutter;
+                uploaded += (long)cw * ch * TexelBytes;
+                VkUpload(union.Data, r.Page, cx, cy, cw, ch, ux, uy, uw, uh);
+                Land(ri, true); _pending--; adopted++;
+            }
+            finally { union?.Release(); }
         }
         if (t0 != 0) StampAdopt(Stopwatch.GetTimestamp() - t0, adopted, uploaded, uploaded >= budget);
     }

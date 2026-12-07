@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 using CX.Alloy.Mdl;
 
@@ -23,6 +24,10 @@ public static unsafe partial class DbAnim
     /// part-pair key can address, so every collected part is counted before any of them is read.</summary>
     private const int MaxStitchVerts = 1 << 16, MaxStitchParts = 32;
 
+    /// <summary>Per-frame wall-clock budget for boundary stitching (at least one creature always completes per frame;
+    /// bursts of newly spawned creatures spread across consecutive frames instead of spiking a single frame).</summary>
+    private const double StitchBudgetMs = 2.0;
+
     /// <summary>The stitch's own state: which creatures owe one, what each stitched part was given, and the
     /// numbers the period line and the one diagnostic reports.</summary>
     private sealed class StitchState
@@ -34,11 +39,23 @@ public static unsafe partial class DbAnim
         /// <summary>Per stitched part, the private recipe and its hand-out generation (the arena range is the
         /// recipe's own, released with it).</summary>
         public readonly Dictionary<int, (int Recipe, uint Gen)> Held = new();
-        public long Creatures, Vertices, Refused;
+        public long Creatures, Vertices, Refused, Deferred;
         public int Said;
+        public bool BudgetActive;
+        public int FrameCount;
+        public long FrameTicks;
     }
 
     private static readonly StitchState _stitch = new();
+
+    private static void StitchBeginFrame(bool world)
+    {
+        _stitch.BudgetActive = world;
+        _stitch.FrameCount = 0;
+        _stitch.FrameTicks = 0;
+    }
+
+    private static void StitchEndFrame() => _stitch.BudgetActive = false;
 
     /// <summary>The stitched skin of <paramref name="part"/>, or null: what the palette reads in place of the
     /// model's own table, because the stitch unified the weights and rebuilt the bone table by name.</summary>
@@ -49,17 +66,38 @@ public static unsafe partial class DbAnim
     /// ROOT, because the boundary is between parts of the whole creature, not of one appended piece.</summary>
     private static void StitchDue(DbId obj)
     {
-        if (SceneDb.Objects.Valid(obj)) _stitch.Due[TreeRoot(obj).Index] = true;
+        if (!SceneDb.Objects.Valid(obj)) return;
+        int root = TreeRoot(obj).Index;
+        _stitch.Due[root] = true;
+        ActiveAdd(root);
     }
 
-    /// <summary>Run the stitch if this creature owes one. From the step's tail, so every piece the frame
-    /// grafted is seated -- and never per frame: a clean creature costs one bool read.</summary>
+    /// <summary>Run the stitch if this creature owes one, respecting the per-frame <see cref="StitchBudgetMs"/>
+    /// cap during world <see cref="Animate"/> after the first creature of the frame so multi-creature spawn bursts
+    /// spread cleanly across frames.</summary>
     private static void StitchIfDue(DbId obj)
     {
         int i = obj.Index;
         if (!_stitch.Due[i]) return;
+        if (_stitch.BudgetActive)
+        {
+            long budget = (long)(StitchBudgetMs * Stopwatch.Frequency / 1000.0);
+            if (_stitch.FrameCount > 0 && _stitch.FrameTicks >= budget)
+            {
+                _stitch.Deferred++;
+                _flags[i] |= ObjAnim.SkinDue;
+                ActiveAdd(i);
+                return;
+            }
+        }
         _stitch.Due[i] = false;
+        long t0 = _stitch.BudgetActive ? Stopwatch.GetTimestamp() : 0;
         Stitch(obj);
+        if (_stitch.BudgetActive)
+        {
+            _stitch.FrameTicks += Stopwatch.GetTimestamp() - t0;
+            _stitch.FrameCount++;
+        }
     }
 
     /// <summary>Give back everything the stitch gave <paramref name="obj"/>'s own part range: the private

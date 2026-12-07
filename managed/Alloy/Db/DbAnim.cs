@@ -302,21 +302,26 @@ public static unsafe partial class DbAnim
         if (world) _census.WorldAnimates++; else _census.PanelAnimates++;
         ActivePollDirty();
         RateBegin(si);
-        ActiveObjState active = _active;
-        for (int k = active.Count - 1; k >= 0; k--)
+        StitchBeginFrame(world);
+        try
         {
-            if (k >= active.Count) continue;
-            int i = active.Objects[k];
-            if (!SceneDb.Objects.LiveAt(i)) { ActiveRemoveAt(k); continue; }
-            if (SceneDb.ObjScene[i].Value != scene.Value) continue;
-            DbId obj = SceneDb.Objects.IdAt(i);
-            bool alive = StepObject(obj, dt, 0);
-            if (!alive || !SceneDb.Objects.Valid(obj) || !NeedsActive(i))
+            ActiveObjState active = _active;
+            for (int k = active.Count - 1; k >= 0; k--)
             {
-                if (k < active.Count && active.Objects[k] == i) ActiveRemoveAt(k);
-                else ActiveRemove(i);
+                if (k >= active.Count) continue;
+                int i = active.Objects[k];
+                if (!SceneDb.Objects.LiveAt(i)) { ActiveRemoveAt(k); continue; }
+                if (SceneDb.ObjScene[i].Value != scene.Value) continue;
+                DbId obj = SceneDb.Objects.IdAt(i);
+                bool alive = StepObject(obj, dt, 0);
+                if (!alive || !SceneDb.Objects.Valid(obj) || !NeedsActive(i))
+                {
+                    if (k < active.Count && active.Objects[k] == i) ActiveRemoveAt(k);
+                    else ActiveRemove(i);
+                }
             }
         }
+        finally { StitchEndFrame(); }
         if (!world)
         {
             DbList? members = SceneDb.SceneObjects[si];
@@ -496,7 +501,7 @@ public static unsafe partial class DbAnim
     private static bool Idle(int i)
         => _runN[i] == 0 && _behavior[i] == 0 && !_lookAt[i].Active
         && _speedRate[i] <= 0f && _visScaleRate[i] <= 0f && !_vtLerp[i]
-        && !_hasDangly[i] && !_hasSkin[i];
+        && !_hasDangly[i] && !_hasSkin[i] && !_stitch.Due[i];
 
     private static int _idle;
 

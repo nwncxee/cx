@@ -153,11 +153,15 @@ public static partial class DbFeed
         t = FrameZones.Now;
         DrawRecipe.Pump();
         int recMoved = DrawRecipe.Reclassify();
-        bool globalMove = PltClassMoved() | ContentSettledMoved();
-        if (globalMove || (recMoved > 0 && DrawRecipe.LastMovedFull))
+        bool contentMoved = ContentSettledMoved();
+        bool pltMoved = PltClassMoved();
+        if (contentMoved || (recMoved > 0 && DrawRecipe.LastMovedFull))
             AlloyRenderer.DbReclassified();
-        else if (recMoved > 0)
-            AlloyRenderer.DbReclassified(DrawRecipe.LastMovedRecipes);
+        else
+        {
+            if (recMoved > 0) AlloyRenderer.DbReclassified(DrawRecipe.LastMovedRecipes);
+            if (pltMoved) AlloyRenderer.DbReclassifiedPlt();
+        }
         FrameZones.Add(FrameZones.Zone.RecipePump, t);
     }
 

@@ -77,9 +77,13 @@ public sealed unsafe class ObjectFns : ISeamProvider
         ParseLod(lodText, out string lod0, out float lodNear, out string lod1, out float lodFar, out string lod2);
         // ponytail: a .lod with no level-0 name keeps the resref (the engine would return NULL)
         if (lod0.Length > 0) resref = lod0;
-        // Prefetch LOD1/LOD2 before acquiring LOD0 so all levels parse concurrently on cx-model workers.
-        if (lod1.Length > 0) ModelCache.Prefetch(lod1);
-        if (lod2.Length > 0) ModelCache.Prefetch(lod2);
+        // Prefetch LOD1/LOD2 and any symmetric right-hand body part before acquiring LOD0 so parallel cx-model
+        // workers fetch/parse them while this call waits on LOD0.
+        if (lod1.Length > 0) ModelCache.Prefetch(lod1, urgent: true);
+        if (lod2.Length > 0) ModelCache.Prefetch(lod2, urgent: true);
+        if (ModelCache.FindModel(resref) == null && TryTwinBodyPart(resref, out string twin)
+            && ModelCache.FindModel(twin) == null && ResourcePresent(twin))
+            ModelCache.Prefetch(twin, urgent: true);
         ModelDef? model = ModelCache.Acquire(resref, out string? why);
         if (model == null && ResourcePresent(resref))
         {
@@ -187,6 +191,36 @@ public sealed unsafe class ObjectFns : ISeamProvider
 
     /// <summary>The <c>.lod</c> resource type <c>NewCAurObject</c> asks <c>CExoResMan</c> for.</summary>
     internal const ushort LodResType = 0x81e;   // not-an-offset: a resource type id
+
+    private static readonly string[] LeftBodyTokens = ["_footl", "_shinl", "_legl", "_bicepl", "_forearml", "_handl", "_shol"];
+
+    /// <summary>Map a left-side humanoid body part resref (e.g. <c>pmh0_footl001</c>) to its symmetric right-side twin
+    /// (<c>pmh0_footr001</c>) so <c>CreateBodyParts</c> overlaps right-part fetching with left-part parsing.</summary>
+    internal static bool TryTwinBodyPart(string resref, out string twin)
+    {
+        twin = "";
+        int u = resref.LastIndexOf('_');
+        if (u <= 0) return false;
+        ReadOnlySpan<char> tail = resref.AsSpan(u);
+        for (int i = 0; i < LeftBodyTokens.Length; i++)
+        {
+            string tok = LeftBodyTokens[i];
+            if (tail.Length <= tok.Length || !tail.StartsWith(tok.AsSpan(), StringComparison.OrdinalIgnoreCase)) continue;
+            bool digits = true;
+            for (int k = tok.Length; k < tail.Length; k++)
+                if ((uint)(tail[k] - '0') > 9u) { digits = false; break; }
+            if (!digits) return false;
+            int sideIdx = u + tok.Length - 1;
+            char rep = resref[sideIdx] == 'L' ? 'R' : 'r';
+            twin = string.Create(resref.Length, (resref, sideIdx, rep), static (dst, st) =>
+            {
+                st.resref.AsSpan().CopyTo(dst);
+                dst[st.sideIdx] = st.rep;
+            });
+            return true;
+        }
+        return false;
+    }
 
     /// <summary><c>NewCAurObject</c>'s <c>sscanf("%63s\n%f%63s\n%f%63s")</c> over a <c>.lod</c>: level-0 model,
     /// near distance, level-1 model, far distance, level-2 model, stopping at the first field that does not

@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Engine;
 using CX.Framework;
+using CX.Graphics;
 
 namespace CX.Alloy;
 
@@ -115,6 +116,35 @@ internal static unsafe class NwSyncReader
         public byte* ManifestUtf8;
         /// <summary>The shard <see cref="Fetch"/> last answered from: whose statement still owns the blob.</summary>
         public int LastShard;
+        /// <summary>Reusable read buffer for <see cref="CachePack"/> hits (zero per-hit allocation).</summary>
+        public byte[]? PackScratch;
+    }
+
+    private const ushort ResTypeMdl = 2002, ResTypeMtr = 2072;
+
+    /// <summary>Persistent content-addressed pack cache for foreground <c>.mdl</c> / <c>.mtr</c> blobs so repeat
+    /// creature/placeable loads avoid random 4 KiB overflow-page chains across multi-GB SQLite shards.</summary>
+    private sealed class PackState
+    {
+        public readonly object Gate = new();
+        public CachePack? Pack;
+        public long Hits, Queued;
+    }
+
+    private static readonly PackState _pack = new();
+
+    private static void EnsurePack()
+    {
+        if (_pack.Pack != null) return;
+        lock (_pack.Gate)
+        {
+            if (_pack.Pack != null) return;
+            string path = Path.Combine(UserFolders.Cache, "nwsync-pack.bin");
+            _pack.Pack = CachePack.Open(path,
+                shouldPause: static () => LightmapBake.Hold,
+                beforeIo: static () => WaitBackgroundIo(acquirePermit: true),
+                afterIo: ReleaseBackgroundIo);
+        }
     }
 
     [ThreadStatic] private static Reader? _tls;
@@ -220,6 +250,7 @@ internal static unsafe class NwSyncReader
         }
         _source = new Source(dir, _manifests[0]);
         _opens++;
+        if (dirOverride == null) EnsurePack();
     }
 
     /// <summary>The store directory the engine itself opens: its <c>NWSYNC</c> alias, else the default under the
@@ -254,7 +285,7 @@ internal static unsafe class NwSyncReader
             Bump(ref _closedMiss);
             return false;
         }
-        if (!ReferenceEquals(src, r.Bound)) r.Ok = Rebind(r, src);
+        if (!ReferenceEquals(src, r.Bound)) r.Ok = Rebind(r, src, background);
         if (!r.Ok) { Bump(ref _closedMiss); return false; }
 
         if (resref.Length is 0 or > ResRefMax) { Bump(ref _metaMiss); return false; }
@@ -270,23 +301,68 @@ internal static unsafe class NwSyncReader
         byte* sha = stackalloc byte[HexLen + 1];
         void* blob = null;
         int blobLen = 0;
-        bool gotBlob;
+        bool packable = !background && restype is ResTypeMdl or ResTypeMtr;
+        CachePack? pack = packable ? _pack.Pack : null;
+        CachePack.PackKey packKey = default;
+        bool hasPackKey = false;
+        bool packHit = false;
+        int packOff = 0, packLen = 0;
+        bool gotBlob = false;
         if (background) WaitBackgroundIo(acquirePermit: true);
         else BeginForeground();
         try
         {
-            gotBlob = MetaLookup(r, rr, rn, restype, sha) && Fetch(r, sha, out blob, out blobLen);
+            if (MetaLookup(r, rr, rn, restype, sha))
+            {
+                if (pack != null && TryParsePackKey(sha, out packKey))
+                {
+                    hasPackKey = true;
+                    packHit = pack.TryRead(packKey, ref r.PackScratch, out packOff, out packLen);
+                }
+                if (!packHit)
+                    gotBlob = Fetch(r, sha, out blob, out blobLen);
+            }
         }
         finally
         {
             if (background) ReleaseBackgroundIo();
             else EndForeground();
         }
-        if (!gotBlob) return false;
-        bool ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
-        // The blob belongs to the statement, so it must be let go before anything else steps it.
-        EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
-        if (!ok) return false;
+        bool ok;
+        if (packHit)
+        {
+            fixed (byte* p = r.PackScratch!.AsSpan(packOff, packLen))
+                ok = Unframe(r, p, packLen, out data, out size);
+            if (ok)
+            {
+                Interlocked.Increment(ref _pack.Hits);
+            }
+            else
+            {
+                // Verified pack payload failed NSYC framing: fall back cleanly to SQLite.
+                BeginForeground();
+                try { gotBlob = Fetch(r, sha, out blob, out blobLen); }
+                finally { EndForeground(); }
+                if (!gotBlob) return false;
+                ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
+                EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
+                if (!ok) return false;
+            }
+        }
+        else
+        {
+            if (!gotBlob) return false;
+            if (hasPackKey && pack != null && blobLen is > 0 and <= CachePack.MaxRecordBytes)
+            {
+                byte[] copy = GC.AllocateUninitializedArray<byte>(blobLen);
+                fixed (byte* dst = copy) Buffer.MemoryCopy(blob, dst, blobLen, blobLen);
+                if (pack.EnqueueOwned(packKey, copy)) Interlocked.Increment(ref _pack.Queued);
+            }
+            ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
+            // The blob belongs to the statement, so it must be let go before anything else steps it.
+            EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
+            if (!ok) return false;
+        }
 
         if (!ReferenceEquals(_source, src))
         {
@@ -309,20 +385,24 @@ internal static unsafe class NwSyncReader
         if (_tls != null) Unbind(_tls);
     }
 
-    /// <summary>I/O priority scheduler: bounds concurrent background shard fetches to <see cref="DefaultBgCap"/>
-    /// (measured peak throughput without starving random-read latency on multi-GB SQLite stores) and yields
-    /// background streaming reads whenever foreground model/material/engine demands are active.</summary>
+    /// <summary>I/O priority scheduler: bounds concurrent background disk reads (<see cref="HoldBgCap"/> during the
+    /// loading hold, <see cref="PlayBgCap"/> during live gameplay so at most one background SSD read is ever in flight
+    /// when a foreground model/network read arrives) and yields background readers while foreground I/O is active.</summary>
     private sealed class IoPriorityState
     {
         public readonly object Gate = new();
         public int FgActive;
         public int BgActive;
-        public int BgCap = DefaultBgCap;
+        public int BgCapOverride;
         public long BgYields;
         public Func<bool>? ExternalForeground;
+
+        public int EffectiveBgCap => BgCapOverride > 0 ? BgCapOverride : (LightmapBake.Hold ? HoldBgCap : PlayBgCap);
     }
 
-    private const int DefaultBgCap = 2;
+    private const int HoldBgCap = 2;
+    private const int PlayBgCap = 1;
+    private const int DefaultBgCap = HoldBgCap;
     private static readonly IoPriorityState _io = new();
 
     private static bool IsExternalForeground()
@@ -358,7 +438,7 @@ internal static unsafe class NwSyncReader
             {
                 bool ext = IsExternalForeground();
                 bool fg = io.FgActive > 0 || ext;
-                bool full = acquirePermit && io.BgActive >= io.BgCap;
+                bool full = acquirePermit && io.BgActive >= io.EffectiveBgCap;
                 if (!fg && !full) break;
                 if (!yielded) { io.BgYields++; yielded = true; }
                 Monitor.Wait(io.Gate, ext && io.FgActive == 0 && !full ? 4 : 16);
@@ -386,17 +466,20 @@ internal static unsafe class NwSyncReader
         long ms = Stopwatch.Frequency / 1000;
         long bgYields;
         lock (_io.Gate) bgYields = _io.BgYields;
+        long packHits = Volatile.Read(ref _pack.Hits);
+        long packQueued = Volatile.Read(ref _pack.Queued);
         return $", nwsyncread {state} ({_noteShards} shard(s), {_opens} manifest edge(s)): {_calls} call(s), {_hits} hit, " +
                $"{_metaTicks / ms} ms lookup, {_fetchTicks / ms} ms fetch, {_zstdTicks / ms} ms unzip, " +
                $"{_metaMiss} unknown resref, {_dataMiss} no blob, {_closedMiss} closed, {_busyMiss} locked, " +
                $"{_staleMiss} stale, {_ambiguous} ambiguous, {_errors} error(s)" +
-               (bgYields > 0 ? $", {bgYields} bg yield(s)" : "");
+               (bgYields > 0 ? $", {bgYields} bg yield(s)" : "") +
+               (packHits > 0 || packQueued > 0 ? $", pack {packHits} hit / {packQueued} cached" : "");
     }
 
     // ---------------------------------------------------------------- reader internals
 
     /// <summary>Tear one thread's handles down and build them again for <paramref name="src"/>.</summary>
-    private static bool Rebind(Reader r, Source src)
+    private static bool Rebind(Reader r, Source src, bool background)
     {
         Unbind(r);
         r.Bound = src;   // latched ahead of every failure path, so a bad store is not re-diagnosed per read
@@ -429,9 +512,10 @@ internal static unsafe class NwSyncReader
             Fail("shardcap", ref _errors, $"{files.Length} shard files under {src.Dir}, past the {MaxShards} this reader carries");
             return false;
         }
+        int shardCacheKiB = background ? 1024 : 4096;
         for (int i = 0; i < files.Length; i++)
         {
-            if (!OpenDb(files[i], OpenRead, out IntPtr db, isShard: true)) return false;
+            if (!OpenDb(files[i], OpenRead, out IntPtr db, isShard: true, shardCacheKiB: shardCacheKiB)) return false;
             if (!Prepare(db, DataSql, out IntPtr st)) { EngineFn.Sqlite3CloseV2(db); return false; }
             r.ShardDb[r.Shards] = db;
             r.ShardStmt[r.Shards] = st;
@@ -507,6 +591,27 @@ internal static unsafe class NwSyncReader
         return k;
     }
 
+    /// <summary>Parse all 40 ASCII hex digits of a SHA-1 into a 160-bit <see cref="CachePack.PackKey"/>.</summary>
+    private static bool TryParsePackKey(byte* sha, out CachePack.PackKey key)
+    {
+        ulong a = 0, b = 0;
+        uint c = 0;
+        for (int i = 0; i < HexLen; i++)
+        {
+            byte ch = sha[i];
+            uint d;
+            if (ch is >= (byte)'0' and <= (byte)'9') d = (uint)(ch - '0');
+            else if (ch is >= (byte)'a' and <= (byte)'f') d = (uint)(ch - 'a' + 10);
+            else if (ch is >= (byte)'A' and <= (byte)'F') d = (uint)(ch - 'A' + 10);
+            else { key = default; return false; }
+            if (i < 16) a = (a << 4) | d;
+            else if (i < 32) b = (b << 4) | d;
+            else c = (c << 4) | d;
+        }
+        key = new CachePack.PackKey(a, b, c);
+        return true;
+    }
+
     /// <summary>Drop one thread's handles. Safe to call twice, and only ever from the thread that owns them.</summary>
     private static void Unbind(Reader r)
     {
@@ -524,7 +629,7 @@ internal static unsafe class NwSyncReader
         r.Bound = null;
     }
 
-    private static bool OpenDb(string path, int flags, out IntPtr db, bool isShard = false)
+    private static bool OpenDb(string path, int flags, out IntPtr db, bool isShard = false, int shardCacheKiB = 1024)
     {
         db = IntPtr.Zero;
         byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(path + "\0");
@@ -542,7 +647,7 @@ internal static unsafe class NwSyncReader
         if ((flags & 0x1) != 0)   // SQLITE_OPEN_READONLY: keep meta index mapped, avoid redundant 256 MiB mmaps/caches per thread on multi-GB shards
         {
             ExecPragma(h, "PRAGMA query_only = ON");
-            ExecPragma(h, isShard ? "PRAGMA cache_size = -1024" : "PRAGMA cache_size = -4096");
+            ExecPragma(h, isShard ? $"PRAGMA cache_size = -{shardCacheKiB}" : "PRAGMA cache_size = -4096");
             ExecPragma(h, isShard ? "PRAGMA mmap_size = 0" : "PRAGMA mmap_size = 268435456");
             ExecPragma(h, "PRAGMA temp_store = MEMORY");
         }
@@ -761,8 +866,8 @@ internal static unsafe class NwSyncReader
         {
             savedExt = _io.ExternalForeground;
             savedYields = _io.BgYields;
-            savedCap = _io.BgCap;
-            _io.BgCap = DefaultBgCap;
+            savedCap = _io.BgCapOverride;
+            _io.BgCapOverride = DefaultBgCap;
             _io.ExternalForeground = static () => false;
         }
         try
@@ -838,6 +943,22 @@ internal static unsafe class NwSyncReader
             long afterYields;
             lock (_io.Gate) afterYields = _io.BgYields;
             check.Expect(afterYields > savedYields, "priority-gate counted background yields");
+
+            // 4. Dynamic cap uses PlayBgCap (1) outside Hold and HoldBgCap (2) during Hold.
+            bool prevHold = LightmapBake.Hold;
+            try
+            {
+                lock (_io.Gate) _io.BgCapOverride = 0;
+                LightmapBake.Hold = false;
+                int playCap;
+                lock (_io.Gate) playCap = _io.EffectiveBgCap;
+                LightmapBake.Hold = true;
+                int holdCap;
+                lock (_io.Gate) holdCap = _io.EffectiveBgCap;
+                check.Expect(playCap == PlayBgCap && holdCap == HoldBgCap,
+                             $"dynamic background cap should be {PlayBgCap} in play and {HoldBgCap} in hold (got {playCap}/{holdCap})");
+            }
+            finally { LightmapBake.Hold = prevHold; }
         }
         finally
         {
@@ -845,11 +966,79 @@ internal static unsafe class NwSyncReader
             {
                 _io.ExternalForeground = savedExt;
                 _io.BgYields = savedYields;
-                _io.BgCap = savedCap;
+                _io.BgCapOverride = savedCap;
                 _io.FgActive = 0;
                 _io.BgActive = 0;
                 Monitor.PulseAll(_io.Gate);
             }
+        }
+    }
+
+    /// <summary>Off-device check of <see cref="CachePack"/>: persistence across reopen, corruption rejection, and
+    /// two-slot generation rotation past the per-slot cap.</summary>
+    private static void PackCacheSelfCheck(Checker check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"cx-pack-selfcheck-{Environment.ProcessId}");
+        string basePath = Path.Combine(dir, "test.pack");
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            Directory.CreateDirectory(dir);
+            var k1 = new CachePack.PackKey(0x1111_2222_3333_4444UL, 0x5555_6666_7777_8888UL, 0x99AA_BBCCu);
+            var k2 = new CachePack.PackKey(0xAAAA_BBBB_CCCC_DDDDUL, 0x1234_5678_9ABC_DEF0UL, 0x0F1E_2D3Cu);
+            var k3 = new CachePack.PackKey(0xCAFE_BABE_DEAD_BEEFUL, 0x0102_0304_0506_0708UL, 0x1357_2468u);
+            byte[] p1 = new byte[120];
+            byte[] p2 = new byte[120];
+            byte[] p3 = new byte[120];
+            for (int i = 0; i < 120; i++) { p1[i] = (byte)(i * 3 + 1); p2[i] = (byte)(i * 5 + 7); p3[i] = (byte)(i * 11 + 3); }
+
+            // 1. Write two records to slot 0 (sized so 2 records hit the rotation threshold on reopen).
+            const long smallSlot = 360;
+            using (var pack = CachePack.Open(basePath, slotMaxBytes: smallSlot))
+            {
+                check.Expect(pack.FlushForCheck(3000), "pack startup scan finished");
+                check.Expect(pack.EnqueueOwned(k1, (byte[])p1.Clone()), "pack accepted first record");
+                check.Expect(pack.EnqueueOwned(k2, (byte[])p2.Clone()), "pack accepted second record");
+                check.Expect(pack.FlushForCheck(3000), "pack flushed writes to disk");
+                byte[]? scratch = null;
+                check.Expect(pack.TryRead(k1, ref scratch, out int o1, out int l1) && l1 == p1.Length
+                             && scratch.AsSpan(o1, l1).SequenceEqual(p1), "pack read back first record in-session");
+                check.Expect(!pack.EnqueueOwned(k1, (byte[])p1.Clone()), "pack ignored duplicate enqueue for indexed key");
+            }
+
+            // 2. Reopen: slot 0 exceeded 87.5% of smallSlot, so slot 1 becomes active while slot 0 stays readable.
+            using (var pack2 = CachePack.Open(basePath, slotMaxBytes: smallSlot))
+            {
+                check.Expect(pack2.FlushForCheck(3000), "reopened pack indexed and rotated cleanly");
+                byte[]? scratch = null;
+                check.Expect(pack2.TryRead(k1, ref scratch, out int o1, out int l1) && l1 == p1.Length
+                             && scratch.AsSpan(o1, l1).SequenceEqual(p1), "slot 0 record remained readable after rotation");
+                check.Expect(pack2.TryRead(k2, ref scratch, out int o2, out int l2) && l2 == p2.Length
+                             && scratch.AsSpan(o2, l2).SequenceEqual(p2), "slot 0 second record remained readable after rotation");
+                check.Expect(pack2.EnqueueOwned(k3, (byte[])p3.Clone()) && pack2.FlushForCheck(3000),
+                             "rotated slot 1 accepted new record");
+                check.Expect(pack2.TryRead(k3, ref scratch, out int o3, out int l3) && l3 == p3.Length
+                             && scratch.AsSpan(o3, l3).SequenceEqual(p3), "slot 1 record read back intact");
+            }
+
+            // 3. Flip a payload byte on disk in slot 0 and verify corruption is rejected as a clean miss.
+            CachePack.FlipByteForCheck(basePath + ".0", 16 + CachePack.RecHeaderBytes + 5);
+            using (var pack3 = CachePack.Open(basePath, slotMaxBytes: smallSlot))
+            {
+                check.Expect(pack3.FlushForCheck(3000), "reopened pack with corrupted record indexed");
+                byte[]? scratch = null;
+                check.Expect(!pack3.TryRead(k1, ref scratch, out _, out _),
+                             "corrupted pack record failed hash check and returned a clean miss");
+                check.Expect(pack3.TryRead(k2, ref scratch, out int o2, out int l2) && l2 == p2.Length
+                             && scratch.AsSpan(o2, l2).SequenceEqual(p2), "sibling record in slot 0 stayed intact");
+                check.Expect(pack3.TryRead(k3, ref scratch, out int o3, out int l3) && l3 == p3.Length
+                             && scratch.AsSpan(o3, l3).SequenceEqual(p3), "slot 1 record stayed intact across reopen");
+            }
+        }
+        catch (Exception e) { check.Expect(false, $"PackCacheSelfCheck threw ({e.Message})"); }
+        finally
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -858,9 +1047,10 @@ internal static unsafe class NwSyncReader
         _log ??= log;
         var check = new Checker(log, "NwSyncReader.SelfCheck");
         PriorityGateSelfCheck(check);
+        PackCacheSelfCheck(check);
         if (!check.Ok)
         {
-            log.Always("NwSyncReader.SelfCheck: FAILED -- I/O priority gate invariant broke");
+            log.Always("NwSyncReader.SelfCheck: FAILED -- I/O priority gate or pack cache invariant broke");
             return false;
         }
         if (EngineFn.Sqlite3OpenV2 == null || EngineFn.Sqlite3Exec == null || EngineFn.ZstdDecompressDCtx == null)
