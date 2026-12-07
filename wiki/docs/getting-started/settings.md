@@ -1,0 +1,55 @@
+# Settings and First Tour
+
+!!! info "Good to know first"
+    Have CX installed and running. If you haven't set it up yet, start with [Install and Set Up](install.md).
+
+Every CX feature is modular and controlled from one place. You can explore everything visually before touching a config file or typing a chat command.
+
+## Opening settings
+
+- **Main menu:** Click the **gear icon** in the lower-left corner.
+- **In-game:** Type `/settings` in chat (or open the Options menu).
+
+Most changes apply immediately; settings that need a client restart are clearly marked in the panel.
+
+## Settings, knobs, and `cx.cfg`
+
+You'll see three related terms across this wiki:
+
+- **Settings panel:** The visual menu you open with `/settings`. This is the easiest way to configure CX.
+- **Knob:** CX's internal name for a single configuration value (for example `air.enabled` or `vfog.haze`).
+- **`cx.cfg`:** The plain text file (in your NWN user folder next to `nwn.ini`) where CX saves your choices. You never have to edit it by hand, though power users and module testers can.
+
+## Useful chat commands
+
+| Command | What it does |
+| --- | --- |
+| `/settings` | Opens the CX settings panel. Works even when chat commands are disabled. |
+| `/mods` | Opens the [Mod & Asset Manager](../assets/mod-manager.md). Also works even when chat commands are disabled. |
+| `/quickcast` (`/qc`) | Toggles the NWN2-style [Quickcast widget](spellbook.md#nwn2-style-quickcast-widget) when `spellbook.enabled` is on. |
+| `/spellradial` (`/srad`) | Opens the [Spell Radial](spellbook.md#configurable-spell-radial) (also supports `rename` and `renameprofile`). |
+| `/policy` | Lists any settings currently held by the server or current area, plus any rejected lines. |
+| `/knobs` | Lists every available setting key, its allowed range, and whether it requires a restart. |
+
+!!! note "Enabling chat commands"
+    Diagnostic and per-knob commands (like `/policy`, `/knobs`, and `/alloy`) require **Enable chat commands** (`general.commands`) to be turned on under **General** in `/settings`. `/settings` and `/mods` always work regardless.
+
+## A good first test
+
+Change one visible option at a time in a familiar area so you can clearly see what each feature does:
+
+1. Try a quick UI or camera tweak (for example, the custom chatbox or camera smoothing).
+2. If you want to see what **Alloy** changes, compare the same area with Alloy on versus off.
+3. Experiment with lighting, shadows, or [Air and Ground Mist](../assets/air-and-ground-mist.md) once you have a feel for the baseline scene.
+
+## When a setting is greyed out
+
+A multiplayer server — or a single-player module's area variables — can temporarily lock certain Graphics, Interface, or Controls settings for the current area or play session (such as setting area fog or disabling free camera for balance).
+
+When that happens:
+
+- Those rows appear greyed out in `/settings`.
+- Your personal settings in `cx.cfg` are **never overwritten** — they come right back as soon as you leave the area or log out.
+- Typing `/policy` shows exactly what is being held alongside your own saved value.
+
+Players can stop here and explore! If you manage mods or build game assets, continue to the [Mod & Asset Manager](../assets/mod-manager.md).

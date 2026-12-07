@@ -1,0 +1,60 @@
+# Holdable Settings Reference
+
+This reference applies to both [Server Settings (NWScript)](server-settings-nwscript.md) (`cx_policy`) and [Server Settings (C# / Anvil)](server-settings-anvil.md) (`PolicySet`), as well as single-player area local variables (`cx.<key>`).
+
+In-game, `/knobs` prints every key with its type, `[restart]` status, and allowed range; `/policy` lists all active server holds and any refused keys.
+
+## What servers can hold
+
+Servers can lock or override almost any **live** setting in **Graphics**, **Interface**, or **Controls**:
+
+- **Graphics:** volumetric fog (`vfog.*`), air & ground mist (`air.*`), fog (`fog.*`), grass (`grass.*`), live weather settings (`weather.*`), shadows (`shadow.*`), lighting (`light.*`), post-processing (`post.*`), ambient occlusion (`ao.*`), depth of field (`dof.*`), particles (`particles.*`), water (`water.*`), animations (`anim.*`), selection highlight & invisibility thickness (`alloy.highlight`, `alloy.ghost`, `alloy.lod`, etc.), and out-of-sight silhouettes (`silhouette.enabled`).
+- **Interface:** look, palette, and fonts (`ui.look`, `ui.palette`, `ui.typeface`, `ui.weight`, `ui.style`, `<group>.typeface` / `weight` / `style`), inventory (`inventory.*`), spellbook (`spellbook.*`), dialog (`dialog.*`), chat/snippets (`chat.*`, `snippets.*`), quickbar (`quickbar.*`), nameplates (`nameplate.*`), combat text (`combattext.*`), radial menu (`radial.*`), FPS readout (`fps.*`), NUI (`nui.*`), plus component policy keys (`*.skin.*`, `daynight.server`).
+- **Controls:** server hotkeys (`hotkeys.enabled=0` only — see below), free camera (`free.enabled=0` / `free.*`), Interact (`interact.*`), Tab-target (`tabtarget.*`), camera modes (`chase.*`, `topdown.*`, `driving.*`), and `actioncam.*`.
+
+## What stays the player's own
+
+Servers cannot override:
+
+- **General** and **Audio** settings (`general.*`, `sound.*`).
+- **Restart-only (`[restart]`)** settings, hardware quality ladders (`quality.*`, `mdl.*`, `models.*`, `dbtiles.*`), saved window coordinates/state (`*.x`, `*.y`, `*.placed`), and local diagnostic keys (`nui.cardfile`, `ui.customname`, `hotkeys.keydiag`, etc.).
+- **Forcing hotkeys on (`hotkeys.enabled=1`):** A server can turn `hotkeys.enabled` **off (`0`)** or release it, never force player hotkey consent on.
+
+## Volumetric fog (`vfog.*`)
+
+| Key | Type & range | Default | What it sets |
+| --- | --- | --- | --- |
+| `vfog.enabled` | bool (`0` / `1`) | `0` | Enables volumetric fog (replaces classic fog ramp) |
+| `vfog.haze` | float `0`–`0.9` | `0` | Near-air haze catching sun shafts and lamp glow |
+| `vfog.sun` | float `0`–`1` | `0.5` | Contrast of sunlight shafts through the fog |
+| `vfog.lights` | float `0`–`4` | `0.15` | Brightness of point lights and torches in fog |
+| `vfog.reach` | float `0`–`1` | `0.1` | Reach-based light intensity falloff weighting |
+| `vfog.sky` | float `0`–`1` | `0.5` | Mix from area fog color (`0`) toward sky color (`1`) |
+| `vfog.aniso` | float `0`–`0.9` | `0.4` | Forward scattering toward light sources |
+| `vfog.height` | float `0`–`0.2` | `0.08` | Vertical density falloff (`/m`) |
+| `vfog.floor` | float `-20`–`50` | `0` | Height relative to player feet where haze begins thinning (`m`) |
+| `vfog.noise` | float `0`–`1` | `0.6` | Patchiness of fog density |
+| `vfog.noisesize` | float `2`–`64` | `16` | Patch scale (`m`) |
+| `vfog.wind` | float `0`–`8` | `1.5` | Drift speed along area wind (`m/s`) |
+| `vfog.top` | float `2`–`100` | `15` | Top height above camera where fog thins into sky (`m`) |
+| `vfog.temporal` | float `0`–`0.98` | `0.9` | Temporal smoothing blend factor |
+| `vfog.lightshadows` | bool (`0` / `1`) | `1` | Lamp shadow casting through volumetric fog |
+| `vfog.quality` | `low` / `medium` / `high` / `ultra` | `medium` | Grid resolution (usually best left to the player's hardware) |
+
+## Air & ground mist (`air.*`)
+
+| Key | Type & range | Default | What it sets |
+| --- | --- | --- | --- |
+| `air.enabled` | bool (`0` / `1`) | `0` | Enables Air particles and ground mist |
+| `air.place` | `auto`, `none`, `crypt`, `city`, `forest`, `meadow`, `desert`, `frost`, `ash`, `swamp`, `coastal` | `auto` | Atmospheric preset for the area |
+| `air.dust` | float `0`–`2` | `1` | Floor dust density multiplier |
+| `air.quality` | `low` / `medium` / `high` | `medium` | Particle and wind detail level (usually left to the player) |
+
+!!! note "When server-held `air.*` takes effect"
+    Server-held `air.*` changes apply on the **next area entry**, while the player's own `air.enabled` toggle acts immediately. See [Air and Ground Mist](../assets/air-and-ground-mist.md).
+
+## Component properties
+
+Alongside knobs, both `cx_policy` and `PolicySet` accept UI component properties such as `inventory.gold.visible=0`, `inventory.readonly=1`, `card.<key>=...`, custom component skins (`*.skin.*`), and `daynight.server`.
+
+For the exhaustive protocol spec and every component property, see [`docs/ui-policy-contract.md`](https://github.com/nwncxee/cx/blob/main/docs/ui-policy-contract.md).

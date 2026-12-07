@@ -27,3 +27,5 @@ tools/*/obj/
 local.env
 *.spv
 .grepai/
+wiki/site/
+wiki/.cache/
