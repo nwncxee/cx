@@ -300,7 +300,7 @@ internal static unsafe partial class LightmapBake
             _slotRect[i] = -1;
             Disown(ri, i);
             if (!AlloyRenderer.SlotPlacement(i, out int vao, out int item, out _)) continue;
-            Enrol(i, vao, item, Math.Min(_rects[ri].Tier, Baseline));   // at its tier: a static light toggled is no reason to drop to the baseline
+            Enrol(i, vao, item, Math.Min(_rects[ri].Tier, Baseline), coarsenNew: true);   // unchanged keys keep their tier; far changed keys re-bake at distance tier
             // outside the window or refused: no rect will land to replace the old record, and nothing now evicts it for this slot
             if (_slotRect[i] < 0) { SetRecord(i, -1f, 0f, 0f, 0f, Pick.None); continue; }
             // an unchanged key keeps its page and its record; a changed one keeps the OLD record until the

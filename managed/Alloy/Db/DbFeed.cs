@@ -237,6 +237,7 @@ public static partial class DbFeed
         var (tRetired, tHeld) = TexRegistry.ModuleEdge();
         MtrDef.Forget();
         MtrFeed.ModuleEdge();
+        WaveAsync.ModuleEdge();
         CX.Alloy.Seam.TexSeam.ModuleEdge();
         ResLocate.ClearPaths();
         log?.Info($"dbfeed: module edge -- models {mEvicted} evicted, {mHeld} still held (dropped from lookup); "

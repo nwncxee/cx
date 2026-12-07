@@ -261,6 +261,7 @@ internal static partial class AirScene
     /// <summary>Carry forest haze from open perimeter ground outward across floored border columns beyond the area grid.</summary>
     private static void ExtendHaze(AirSceneState s, bool now)
     {
+        s.HazeBorderDirty = false;
         if (s.Columns != AirLayer.Haze || !GroundMist.AreaBounds(out int aw, out int ah) || s.Fx0 > s.Fx1) return;
         const int n = GroundMist.Side;
         for (int y = s.Fy0; y <= s.Fy1; y++)
@@ -299,6 +300,9 @@ internal static partial class AirScene
         if (!s.Laid || s.Columns != AirLayer.Haze) return;
         AddTrunk(s.Leaves, at);
         Haze(s, at, true);
+        if (GroundMist.AreaBounds(out int aw, out int ah)
+            && (at.X <= HazeReach || at.X >= aw - HazeReach || at.Y <= HazeReach || at.Y >= ah - HazeReach))
+            s.HazeBorderDirty = true;
         s.Gen++;
         s.ColumnGen++;
     }
@@ -339,6 +343,7 @@ internal static partial class AirScene
         int genAtStart = s.Gen, colGenAtStart = s.ColumnGen;
         bool moved = false;
         if (s.Lays != GroundMist.Lays) { Recentre(s); moved = true; }
+        if (s.HazeBorderDirty) { ExtendHaze(s, true); moved = true; }
         if (GroundMist.Corner(out _, out _, out Vector2 liveFeet)) s.Feet = liveFeet;
         Dial(s);
         if (!On(s))
@@ -849,7 +854,7 @@ internal sealed class AirSceneState
     public int Mx0 = GroundMist.Side, Mx1 = -1, My0 = GroundMist.Side, My1 = -1;
 
     /// <summary>Dirty/settled flags and last relaxed equilibrium ratios so wind-converged frames skip relaxation.</summary>
-    public bool HasLift, HasGap, DustAtRest, MistAtRest;
+    public bool HasLift, HasGap, DustAtRest, MistAtRest, HazeBorderDirty;
     public float DustKeep = 1f, MistKeep = 1f, DustHold = 1f, MistHold = 1f;
 
     /// <summary>The Dust dial the columns show at, as the last step read it.</summary>

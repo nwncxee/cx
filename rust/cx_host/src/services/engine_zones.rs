@@ -18,12 +18,13 @@ use crate::service::HostContext;
 use crate::services::{read_slot, read_trampoline};
 
 const IMAGE_PRIORITY: i32 = 100;
+const DEMAND_PRIORITY: i32 = 100;
 
 static NET_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static RES_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static AI_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static GUI_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static DEMAND_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static DEMAND_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static IMAGE_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static DEMAND_DEPTH: AtomicI32 = AtomicI32::new(0);
@@ -142,9 +143,10 @@ pub fn init(ctx: &mut HostContext<'_>, boot_enabled: bool) {
         SymId::GuiUpdateAndRender,
         on_gui as *const () as usize as isize,
     );
-    let dem = ctx.hooks.install_sym(
+    let dem = ctx.hooks.chain_sym(
         SymId::ResManDemand,
         on_demand as *const () as usize as isize,
+        DEMAND_PRIORITY,
     );
     let img = ctx.hooks.chain_sym(
         SymId::AurGetImageWrapper,
@@ -155,7 +157,7 @@ pub fn init(ctx: &mut HostContext<'_>, boot_enabled: bool) {
     RES_ORIG.store(core::ptr::with_exposed_provenance_mut(res as usize), Ordering::Release);
     AI_ORIG.store(core::ptr::with_exposed_provenance_mut(ai as usize), Ordering::Release);
     GUI_ORIG.store(core::ptr::with_exposed_provenance_mut(gui as usize), Ordering::Release);
-    DEMAND_ORIG.store(core::ptr::with_exposed_provenance_mut(dem as usize), Ordering::Release);
+    DEMAND_SLOT.store(dem.cast::<c_void>(), Ordering::Release);
     IMAGE_SLOT.store(img.cast::<c_void>(), Ordering::Release);
     ctx.log.info(
         "EngineZones: timing the engine loop's net / resman / AI / GUI steps and resource demands into [zones] (config alloy.enginezones=0 disables)",
@@ -187,8 +189,8 @@ unsafe extern "C" fn on_demand(self_ptr: isize, res: isize) -> i64 {
     let prev = DEMAND_DEPTH.fetch_add(1, Ordering::AcqRel);
     let t = if prev == 0 { frame_zones::now() } else { 0 };
 
-    let r = if let Some(orig) = unsafe { read_trampoline::<fns::ResManDemandFn>(&DEMAND_ORIG) } {
-        unsafe { orig(self_ptr, res) }
+    let r = if let Some(next) = unsafe { read_slot::<fns::ResManDemandFn>(&DEMAND_SLOT) } {
+        unsafe { next(self_ptr, res) }
     } else {
         0
     };

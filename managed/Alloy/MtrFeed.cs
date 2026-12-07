@@ -45,6 +45,7 @@ internal static unsafe class MtrFeed
     {
         public int Gen;
         public readonly Queue<string> Late = new();
+        public readonly ThreadLocal<Dictionary<string, int>?> Hints = new();
     }
     private static readonly WorkerMtrState _worker = new();
     private static readonly Queue<string> _want = new();
@@ -80,10 +81,33 @@ internal static unsafe class MtrFeed
         }
     }
 
-    /// <summary>Worker thread (<c>cx-model</c>): ingest a pre-located <c>.mtr</c>'s bytes before <c>MdlParser.Parse</c>
-    /// runs so the render hint and tangent frame are built off the main thread. Materials declaring custom shaders
-    /// publish only their hint here and defer full shader resolution to game-thread <see cref="Warm"/>.</summary>
-    internal static void AcceptWorkerBytes(string name, byte[]? data, int gen)
+    /// <summary>Worker thread (<c>cx-model</c>): install a per-thread speculative render-hint map for the duration
+    /// of one model's <c>MdlPost.Run</c> so tangents build off-thread before main-thread container validation.</summary>
+    internal static void SetWorkerHints(Dictionary<string, int>? hints) => _worker.Hints.Value = hints;
+
+    /// <summary>Main thread (validated): cache a content shader text read off-thread on a <c>cx-model</c> worker.</summary>
+    internal static void AcceptWorkerShader(string name, string? text, int gen)
+    {
+        if (!_armed || name.Length == 0) return;
+        lock (Gate)
+        {
+            if (gen != _worker.Gen || _shd.ContainsKey(name)) return;
+            _shd[name] = text;
+        }
+    }
+
+    /// <summary>True when <paramref name="name"/> already has a cached shader entry (present or absent).</summary>
+    internal static bool IsShaderKnown(string name)
+    {
+        if (!_armed || name.Length == 0) return true;
+        lock (Gate) return _shd.ContainsKey(name);
+    }
+
+    /// <summary>Worker or validated main thread: ingest a pre-located <c>.mtr</c>'s bytes so the render hint and
+    /// tangent frame are built off the main thread. Materials declaring custom shaders file into <see cref="_bytes"/>
+    /// here only when <paramref name="allowWithCachedShaders"/> is true and every referenced shader half is already
+    /// cached; otherwise they publish only their hint and defer full shader resolution to game-thread <see cref="Warm"/>.</summary>
+    internal static void AcceptWorkerBytes(string name, byte[]? data, int gen, bool allowWithCachedShaders = false)
     {
         if (!_armed || name.Length == 0) return;
         if (data is null or { Length: 0 })
@@ -105,10 +129,16 @@ internal static unsafe class MtrFeed
         {
             if (gen != _worker.Gen || _bytes.ContainsKey(name)) return;
             _hint[name] = m.RenderHint;
-            if (!hasCustomShaders)
+            bool shadersReady = !hasCustomShaders
+                || (allowWithCachedShaders
+                    && _shd.ContainsKey(m.ShaderVs) && _shd.ContainsKey(m.ShaderFs)
+                    && (!StageResources.Fits(m.ShaderVs) || _shd.ContainsKey(StageResources.Prefix + m.ShaderVs))
+                    && (!StageResources.Fits(m.ShaderFs) || _shd.ContainsKey(StageResources.Prefix + m.ShaderFs)));
+            if (shadersReady)
             {
                 _bytes[name] = data;
-                _matShaders.ByMat.Remove(name);
+                if (hasCustomShaders) _matShaders.ByMat[name] = (m.ShaderVs, m.ShaderFs);
+                else _matShaders.ByMat.Remove(name);
                 _loaded++;
                 if (_early.Remove(name)) _worker.Late.Enqueue(name);
                 filed = true;
@@ -180,6 +210,12 @@ internal static unsafe class MtrFeed
     private static int Hint(string name)
     {
         if (name.Length == 0) return 0;
+        lock (Gate)
+        {
+            if (_hint.TryGetValue(name, out int h)) return h;
+        }
+        Dictionary<string, int>? workerHints = _worker.Hints.Value;
+        if (workerHints != null && workerHints.TryGetValue(name, out int wh)) return wh;
         lock (Gate)
         {
             if (_hint.TryGetValue(name, out int h)) return h;

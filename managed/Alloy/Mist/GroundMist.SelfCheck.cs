@@ -57,6 +57,32 @@ internal static partial class GroundMistSelfCheck
         Lay(cellar, new Vector3(2f, 2f, 0f), false, 0f);
         float over = GroundMist.FloorAt(2.5f, 2.5f);
         check.Expect(over == 0f, $"over a cellar 3 m down the floor is {over} (want the ground, 0)");
+
+        // Climbing on a single-level ramp with no overlapping decks must not re-lay floors on every 1 m Z step.
+        Lay(Ground(40f, 2f, (x, _) => x * 0.25f, (_, _) => Stone), new Vector3(0f, 0f, 0f), false, 0f);
+        int laysBefore = GroundMist.Lays;
+        for (int z = 1; z <= 6; z++)
+            GroundMist.Follow(new Vector3(2f, 2f, z));
+        check.Expect(GroundMist.Lays == laysBefore,
+            $"climbing 6 m on a single-level slope triggered {GroundMist.Lays - laysBefore} redundant floor lays (want 0)");
+
+        // Pre-baked visual backing survives horizontal recentring and still prunes unbacked floating walkmesh columns.
+        var chasm = new List<Tile>();
+        Deck(chasm, 0f, 0f, 4f, 4f, 0f, Stone);
+        Deck(chasm, 10f, 0f, 14f, 4f, 0f, Stone);
+        GroundMist.Reset();
+        foreach (Tile t in chasm) GroundMist.TakeWalk(t.Mesh, t.World);
+        var visMesh = new MeshDef
+        {
+            Positions = new[] { new Vector3(0f, 0f, 0f), new Vector3(4f, 0f, 0f), new Vector3(4f, 4f, 0f), new Vector3(0f, 4f, 0f) },
+            Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
+        };
+        GroundMist.TakeVisual(visMesh, Matrix4x4.Identity);
+        GroundMist.Follow(new Vector3(2f, 2f, 0f));
+        GroundMist.Follow(new Vector3(20f, 2f, 0f)); // force horizontal snap recentre
+        float backed = GroundMist.FloorAt(2.5f, 2.5f), floating = GroundMist.FloorAt(12.5f, 2.5f);
+        check.Expect(backed == 0f && float.IsNaN(floating),
+            $"after visual-chunk recentre backed floor is {backed} and unbacked floating floor is {floating} (want 0, then NaN)");
     }
 
     /// <summary>A column floors only where its centre falls inside a face.</summary>

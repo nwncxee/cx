@@ -342,6 +342,15 @@ internal static class RenderPasses
             Stats = _ => NwSyncReader.Note(),
         }, log);
 
+        r.Register(new PassLifecycle
+        {
+            Name = "waveasync",
+            Attach = WaveAsync.Attach,
+            Install = WaveAsync.Install,
+            SelfCheck = l => WaveAsync.SelfCheck(l),
+            Stats = _ => WaveAsync.Note(),
+        }, log);
+
         // CX-109/CX-110: not a draw pass -- the per-view camera step, the wind clock and the environment-map
         // choice. Registered here for the same reason ownedtex is: what they need IS a pass lifecycle (a boot
         // gate, engine hooks, off-device checks, a world edge and a line on the period report). Their

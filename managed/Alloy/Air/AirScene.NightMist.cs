@@ -130,24 +130,30 @@ internal static partial class AirScene
         Vector2 by = s.Drift * dt;
         if (!s.Wets || by == Vector2.Zero || s.Fx0 > s.Fx1 || s.Mx0 > s.Mx1) return;
         const int n = GroundMist.Side;
-        float[] from = s.Mist, to = s.Spare;
-        int fx0 = s.Fx0, fx1 = s.Fx1, fy0 = s.Fy0, fy1 = s.Fy1;
+        float[] from = s.Mist, to = s.Spare, floor = s.Floor;
+        int dx0 = (int)MathF.Floor(-by.X), dy0 = (int)MathF.Floor(-by.Y);
+        float fx = -by.X - dx0, fy = -by.Y - dy0;
+        int cx0 = Math.Max(s.Fx0, s.Mx0 - dx0 - 1), cx1 = Math.Min(s.Fx1, s.Mx1 - dx0);
+        int cy0 = Math.Max(s.Fy0, s.My0 - dy0 - 1), cy1 = Math.Min(s.Fy1, s.My1 - dy0);
         int nx0 = n, nx1 = -1, ny0 = n, ny1 = -1;
-        for (int y = fy0; y <= fy1; y++)
+        for (int y = cy0; y <= cy1; y++)
         {
             int row = y * n;
-            float sy = y - by.Y;
-            int y0 = (int)MathF.Floor(sy);
-            float fy = sy - y0;
-            for (int x = fx0; x <= fx1; x++)
+            int y0 = y + dy0;
+            bool y0In = (uint)y0 < n, y1In = (uint)(y0 + 1) < n;
+            int r0 = y0 * n, r1 = (y0 + 1) * n;
+            for (int x = cx0; x <= cx1; x++)
             {
                 int c = row + x;
-                if (float.IsNaN(s.Floor[c])) { to[c] = 0f; continue; }
-                float sx = x - by.X;
-                int x0 = (int)MathF.Floor(sx);
-                float fx = sx - x0;
-                float low = Held(s, from, x0, y0) + fx * (Held(s, from, x0 + 1, y0) - Held(s, from, x0, y0));
-                float high = Held(s, from, x0, y0 + 1) + fx * (Held(s, from, x0 + 1, y0 + 1) - Held(s, from, x0, y0 + 1));
+                if (float.IsNaN(floor[c])) { to[c] = 0f; continue; }
+                int x0 = x + dx0;
+                bool x0In = (uint)x0 < n, x1In = (uint)(x0 + 1) < n;
+                float a00 = y0In && x0In ? from[r0 + x0] : 0f;
+                float a10 = y0In && x1In ? from[r0 + x0 + 1] : 0f;
+                float a01 = y1In && x0In ? from[r1 + x0] : 0f;
+                float a11 = y1In && x1In ? from[r1 + x0 + 1] : 0f;
+                float low = a00 + fx * (a10 - a00);
+                float high = a01 + fx * (a11 - a01);
                 float v = low + fy * (high - low);
                 to[c] = v;
                 if (v > 0f) ExpandBox(ref nx0, ref nx1, ref ny0, ref ny1, x, y);
@@ -157,12 +163,6 @@ internal static partial class AirScene
         ClearBox(s.Spare, s.Mx0, s.Mx1, s.My0, s.My1);
         (s.Mx0, s.Mx1, s.My0, s.My1) = (nx0, nx1, ny0, ny1);
         s.MistAtRest = false;
-    }
-
-    /// <summary>The mist column (<paramref name="x"/>, <paramref name="y"/>) holds, none off the grid or off the floor.</summary>
-    private static float Held(AirSceneState s, float[] mist, int x, int y)
-    {
-        return (uint)x >= GroundMist.Side || (uint)y >= GroundMist.Side ? 0f : mist[y * GroundMist.Side + x];
     }
 
     /// <summary>The mist shown on column <paramref name="c"/> at world (<paramref name="x"/>, <paramref name="y"/>), metres of

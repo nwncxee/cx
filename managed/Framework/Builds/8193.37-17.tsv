@@ -315,6 +315,8 @@ offset	CRes	data	0x20	0x20	# CResData
 offset	CRes	size	0x30	0x30	# CResSize
 offset	CRes	keyEntry	0x28	0x28	# CResKeyEntry
 offset	CRes	status	0x1c	0x1c	# CResStatus
+offset	CRes	demands	0x8	0x8	# CResDemands
+offset	CResWave	compressed	0x60	0x60	# CResWaveCompressed
 offset	CRes	vtbl.OnResourceServiced	0x28	0x20	# CResOnResourceServicedSlot
 offset	CRes	sourceKind	0xc	0xc	# CResSourceKind
 offset	CKeyTableEntry	resType	0x32	0x32	# KeyEntryResType
@@ -560,6 +562,16 @@ offset	CExoSoundSourceInternal	farDist	0x68	0x68	# SoundSrcFar
 offset	CExoSoundSourceInternal	sampleOffset	0x84	0x84	# SoundSrcOffset
 offset	C3DVoice	source	0x8	0x8	# Voice3DSource
 offset	CExoSoundSourceInternal	voice2d	0x58	0x58	# SoundSrcVoice2D
+offset	CExoSoundSourceInternal	res	0x8	0x8	# SoundSrcRes
+offset	CExoSoundSourceInternal	length	0x24	0x28	# SoundSrcLength
+offset	CExoSoundSourceInternal	looping	0x28	0x2c	# SoundSrcLooping
+offset	CExoSoundSourceInternal	is3d	0x2c	0x30	# SoundSrcIs3D
+offset	CExoSoundSourceInternal	oneShot	0x60	0x60	# SoundSrcOneShot
+offset	CExoSoundSourceInternal	soundEngine	0x70	0x70	# SoundSrcEngine
+offset	CExoSoundSourceInternal	list	0x80	0x80	# SoundSrcList
+offset	CExoSoundSourceInternal	demanded	0x90	0x90	# SoundSrcDemanded
+offset	CExoSoundSource	internal	0x8	0x8	# SoundSourceInternal
+offset	CExoSoundInternal	enabled	0x48	0x48	# SoundEngineEnabled
 offset	CNWCArea	ambientSound	0x2d8	0x2d8	# AreaAmbientSound
 offset	CNWCArea	nightAmbient	0x164	0x164	# AreaNightAmbient
 offset	CNWCArea	nightDiffuse	0x170	0x170	# AreaNightDiffuse

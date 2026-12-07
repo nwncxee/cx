@@ -21,9 +21,11 @@ internal static unsafe partial class LightmapBake
     private const int HoldEncodeBands = PageSize / EncodeRows;
 
     /// <summary>Everything the Vulkan bake owns on one device, replaced whole with the device.</summary>
-    /// <summary>Frames with no bake or readback before their memory goes back (~5 s at 60 fps): long enough to
-    /// cover walking-around distance refinement without freeing and reallocating hundreds of MiB every few seconds.</summary>
-    private const int ScratchIdleFrames = 300;
+    /// <summary>Frames with no bake, pending queue, or readback before their memory goes back (~30-60 s at
+    /// 60-120 fps): keeps scratch resident across walking distance refinement and AOI light re-bakes instead of
+    /// freeing and reallocating ~480 MiB every few seconds; <see cref="VramLadder"/> still frees idle scratch
+    /// immediately under VRAM pressure and <see cref="ReleaseIdle"/> frees it at the main menu.</summary>
+    private const int ScratchIdleFrames = 3600;
 
     /// <summary>Columns the half scratch holds: half the page and the gutters of the largest rect's cell, so every
     /// rect fits one band. Columns, not rows: a device pads an image's height to its tiles, its row pitch far less.</summary>
@@ -137,7 +139,8 @@ internal static unsafe partial class LightmapBake
         try
         {
             RunInner(frame);
-            if (_bakePage >= 0 || _vkb.ReadQueued || _vkb.Draining) _vkb.ScratchIdle = 0;
+            if (_bakePage >= 0 || _pending > 0 || _toPack.Count > 0 || _rekeyPending || _vkb.ReadQueued || _vkb.Draining)
+                _vkb.ScratchIdle = 0;
             else if (++_vkb.ScratchIdle >= ScratchIdleFrames) VkFreeScratch();
             // the pages leave this slot readable: a lit bind inside the colour pass cannot place their barrier
             BakeVkState s = _vkb;

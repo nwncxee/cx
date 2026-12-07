@@ -2358,6 +2358,46 @@ internal static unsafe class SymbolMap
     /// over 8 bytes, so a caller-made copy the callee destroys) -- forwarded untouched, never read.</summary>
     [Fn("int(IntPtr sound, IntPtr provider, byte n2d, byte n3d)")]
     public const string SoundInitialize = "_ZN17CExoSoundInternal10InitializeE10CExoStringhh";
+    /// <summary><c>CExoSoundSourceInternal::Play(int, int)</c> (Linux @0x579590, Windows rva 0x1df2e0) -- demands the
+    /// wave resource and starts voice playback; hooked by <c>WaveAsync</c> to defer looping/out-of-range BMU MP3
+    /// sources until background decoding completes.</summary>
+    [Fn("uint(IntPtr src, int fromList, int resume)")]
+    public const string SoundSrcInternalPlay = "_ZN23CExoSoundSourceInternal4PlayEii";
+    /// <summary><c>CExoSoundSourceInternal::GetWithinRangeOfListener()</c> (Linux @0x5766f0, Windows rva 0x1dc500).</summary>
+    [Fn("int(IntPtr src)")]
+    public const string SoundSrcInternalWithinRange = "_ZN23CExoSoundSourceInternal24GetWithinRangeOfListenerEv";
+    /// <summary><c>CExoSoundInternal::AddToNonPlayingLoopingList(CExoSoundSourceInternal*)</c> (Linux @0x578e50, Windows rva 0x1db2d0).</summary>
+    [Fn("void(IntPtr sound, IntPtr src)")]
+    public const string SoundAddNonPlayingLooping = "_ZN17CExoSoundInternal26AddToNonPlayingLoopingListEP23CExoSoundSourceInternal";
+    /// <summary><c>CExoSoundSource::SetResRef(CResRef const&amp;, int)</c> (Linux @0x575000, Windows rva 0x1da1c0) --
+    /// binds a wave resref to a sound source; hooked by <c>WaveAsync</c> to start background BMU MP3 prefetching.</summary>
+    [Fn("void(IntPtr src, ResRef* resref, int setAuto)")]
+    public const string SoundSourceSetResRef = "_ZN15CExoSoundSource9SetResRefERK7CResRefi";
+    /// <summary>Stateless OpenMP3 decoder routines exported by both clients, invoked on <c>WaveAsync</c>'s worker
+    /// thread to decode <c>BMU V1.0</c> MP3 audio into standard RIFF/WAVE PCM off the main thread.</summary>
+    [Fn("void(IntPtr lib)")]
+    public const string OpenMp3LibCtor = "_ZN15OpenMP3_LibraryC1Ev";
+    /// <inheritdoc cref="OpenMp3LibCtor"/>
+    [Fn("void(IntPtr iter, IntPtr lib, byte* data, uint size)")]
+    public const string OpenMp3IterCtor = "_ZN16OpenMP3_IteratorC1ERK15OpenMP3_LibraryPKhj";
+    /// <inheritdoc cref="OpenMp3LibCtor"/>
+    [Fn("byte(IntPtr iter, IntPtr frame)")]
+    public const string OpenMp3IterGetNext = "_ZN16OpenMP3_Iterator7GetNextER13OpenMP3_Frame";
+    /// <inheritdoc cref="OpenMp3LibCtor"/>
+    [Fn("void(IntPtr dec, IntPtr lib)")]
+    public const string OpenMp3DecCtor = "_ZN15OpenMP3_DecoderC1ERK15OpenMP3_Library";
+    /// <inheritdoc cref="OpenMp3LibCtor"/>
+    [Fn("uint(IntPtr dec, IntPtr frame, float* samples)")]
+    public const string OpenMp3DecProcess = "_ZN15OpenMP3_Decoder12ProcessFrameERK13OpenMP3_FramePA1152_f";
+    /// <inheritdoc cref="OpenMp3LibCtor"/>
+    [Fn("void(IntPtr frame)")]
+    public const string OpenMp3FrameCtor = "_ZN13OpenMP3_FrameC1Ev";
+    /// <inheritdoc cref="OpenMp3LibCtor"/>
+    [Fn("uint(IntPtr frame)")]
+    public const string OpenMp3FrameGetMode = "_ZNK13OpenMP3_Frame7GetModeEv";
+    /// <inheritdoc cref="OpenMp3LibCtor"/>
+    [Fn("uint(IntPtr frame)")]
+    public const string OpenMp3FrameGetSampleRate = "_ZNK13OpenMP3_Frame13GetSampleRateEv";
     /// <summary><c>CExoStreamingSoundSource::FadeAndStop(unsigned int ms)</c> @0x574450 -- every music/ambient track
     /// change goes through it (PlayMusic(0), PlayAmbientSound(0), battle, truncated, day/night): the fade-out that the
     /// next track waits on, since <c>PlayX(1)</c> only starts once <c>IsPlaying()</c> is 0. Main thread.</summary>
@@ -3527,6 +3567,18 @@ internal static unsafe class SymbolMap
         [SoundSourceSetPosition] = Nm("?SetPosition@CExoSoundSourceInternal@@QEAAXVVector@@@Z"),
         [SoundSetEnvironment]    = Nm("?SetEnvironment@CExoSound@@QEAAXE@Z"),
         [SoundInitialize]        = Nm("?Initialize@CExoSoundInternal@@QEAAHVCExoString@@EE@Z"),
+        [SoundSrcInternalPlay]   = Nm("?Play@CExoSoundSourceInternal@@QEAAIHH@Z"),
+        [SoundSrcInternalWithinRange] = Nm("?GetWithinRangeOfListener@CExoSoundSourceInternal@@QEAAHXZ"),
+        [SoundAddNonPlayingLooping]   = Nm("?AddToNonPlayingLoopingList@CExoSoundInternal@@QEAAXPEAVCExoSoundSourceInternal@@@Z"),
+        [SoundSourceSetResRef]        = Nm("?SetResRef@CExoSoundSource@@QEAAXAEBVCResRef@@H@Z"),
+        [OpenMp3LibCtor]              = Nm("??0OpenMP3_Library@@QEAA@XZ"),
+        [OpenMp3IterCtor]             = Nm("??0OpenMP3_Iterator@@QEAA@AEBVOpenMP3_Library@@PEBEI@Z"),
+        [OpenMp3IterGetNext]          = Nm("?GetNext@OpenMP3_Iterator@@QEAA_NAEAVOpenMP3_Frame@@@Z"),
+        [OpenMp3DecCtor]              = Nm("??0OpenMP3_Decoder@@QEAA@AEBVOpenMP3_Library@@@Z"),
+        [OpenMp3DecProcess]           = Nm("?ProcessFrame@OpenMP3_Decoder@@QEAAIAEBVOpenMP3_Frame@@QEAY0EIA@M@Z"),
+        [OpenMp3FrameCtor]            = Nm("??0OpenMP3_Frame@@QEAA@XZ"),
+        [OpenMp3FrameGetMode]         = Nm("?GetMode@OpenMP3_Frame@@QEBA?AW4OpenMP3_Mode@@XZ"),
+        [OpenMp3FrameGetSampleRate]   = Nm("?GetSampleRate@OpenMP3_Frame@@QEBAIXZ"),
         [StreamFadeAndStop]      = Nm("?FadeAndStop@CExoStreamingSoundSource@@QEAAXI@Z"),
         [StreamCtor]             = Nm("??0CExoStreamingSoundSource@@QEAA@W4Type@0@@Z"),
         [StreamReset]            = Nm("?Reset@CExoStreamingSoundSource@@QEAAXW4Type@1@@Z"),

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Engine;
 using CX.Framework;
@@ -71,6 +73,12 @@ internal static unsafe class ModelFeed
         /// worker reads it and builds tangents off the main thread before <see cref="MtrFeed.Warm"/> runs.</summary>
         public TexLocation MtrLoc;
         public int MtrGen;
+        /// <summary>Speculative per-mesh <c>.mtr</c> and <c>.shd</c> payloads read off-thread from NWSync during
+        /// <see cref="Source.Build"/>, validated against engine resource precedence on the game thread in
+        /// <see cref="Source.StillValid"/> before committing into <see cref="MtrFeed"/>.</summary>
+        public List<(string Name, byte[] Data)>? WorkerMtrs;
+        public List<(string Name, string? Text)>? WorkerShds;
+        public List<string>? WorkerAbsentMtrs;
         /// <summary>The <c>RESID</c> the location was taken from. <see cref="Source.StillValid"/> re-proves it
         /// on the main thread before the parsed model is filed, so a resref aliased or a key table rebuilt
         /// mid-read costs a counted miss and not stale bytes under the right name.</summary>
@@ -107,17 +115,14 @@ internal static unsafe class ModelFeed
                 return null;
             }
             TexLocation mtrLoc = default;
-            int mtrGen = 0;
+            int mtrGen = type == MdlResType && MtrFeed.Armed ? MtrFeed.Generation : 0;
             if (type == MdlResType && MtrFeed.Armed && !MtrFeed.IsKnown(resref))
             {
                 if (ResLocate.Find(&name, MtrFeed.MtrResType, out IntPtr mtrTable, out IntPtr mtrEntry))
                 {
                     uint* mtrId = stackalloc uint[ResLocate.ResIdWords];
                     if (ResLocate.Locate(mtrTable, mtrEntry, mtrId, out TexLocation foundMtr, out _, out _, allowResident: true))
-                    {
                         mtrLoc = foundMtr;
-                        mtrGen = MtrFeed.Generation;
-                    }
                 }
                 else
                 {
@@ -130,15 +135,62 @@ internal static unsafe class ModelFeed
 
         /// <summary>Game thread, at the publish: ask the engine's lookup again and compare the <c>RESID</c>.
         /// <see cref="ResLocate.StillAt"/> is that comparison, and it is what turns a resref aliased under us
-        /// (or a key table rebuilt) into a miss rather than the wrong model under the right name.</summary>
+        /// (or a key table rebuilt) into a miss rather than the wrong model under the right name. Also validates
+        /// and commits any speculative worker-read per-mesh <c>.mtr</c>/<c>.shd</c> files whose winning container
+        /// in the engine's resource chain is NWSync.</summary>
         public bool StillValid(object token, out string? why)
         {
             var t = (Token)token;
             ResRef name = t.Ref;
-            if (ResLocate.StillAt(&name, t.Type, t.R0, t.R1, t.R2, t.R3)) { why = null; return true; }
-            _moved++;
-            why = "the resource lookup no longer lands on the RESID it was read from";
-            return false;
+            if (!ResLocate.StillAt(&name, t.Type, t.R0, t.R1, t.R2, t.R3))
+            {
+                t.WorkerMtrs = null;
+                t.WorkerShds = null;
+                t.WorkerAbsentMtrs = null;
+                _moved++;
+                why = "the resource lookup no longer lands on the RESID it was read from";
+                return false;
+            }
+            CommitWorkerMtrs(t);
+            why = null;
+            return true;
+        }
+
+        private static void CommitWorkerMtrs(Token t)
+        {
+            if (t.WorkerShds != null)
+            {
+                for (int i = 0; i < t.WorkerShds.Count; i++)
+                {
+                    var (shdName, text) = t.WorkerShds[i];
+                    if (MtrFeed.IsShaderKnown(shdName)) continue;
+                    byte kind = ResLocate.WinningKind(shdName, ShaderResource.ResTypeShd);
+                    if (text != null ? kind == KindNwSync : kind == 0)
+                        MtrFeed.AcceptWorkerShader(shdName, text, t.MtrGen);
+                }
+                t.WorkerShds = null;
+            }
+            if (t.WorkerMtrs != null)
+            {
+                for (int i = 0; i < t.WorkerMtrs.Count; i++)
+                {
+                    var (matName, data) = t.WorkerMtrs[i];
+                    if (MtrFeed.IsKnown(matName)) continue;
+                    if (ResLocate.WinningKind(matName, MtrFeed.MtrResType) == KindNwSync)
+                        MtrFeed.AcceptWorkerBytes(matName, data, t.MtrGen, allowWithCachedShaders: true);
+                }
+                t.WorkerMtrs = null;
+            }
+            if (t.WorkerAbsentMtrs != null)
+            {
+                for (int i = 0; i < t.WorkerAbsentMtrs.Count; i++)
+                {
+                    string matName = t.WorkerAbsentMtrs[i];
+                    if (!MtrFeed.IsKnown(matName) && ResLocate.WinningKind(matName, MtrFeed.MtrResType) == 0)
+                        MtrFeed.NoteAbsent(matName);
+                }
+                t.WorkerAbsentMtrs = null;
+            }
         }
 
         /// <summary>Worker: read, parse. Touches no engine memory
@@ -203,7 +255,92 @@ internal static unsafe class ModelFeed
             // The name is NOT set here: the cache files the model under the resref it was asked for and
             // counts a file whose internal name disagrees (its Publish), so overwriting it here would hide
             // exactly the case the engine logs as "Model Names Differ".
-            return MdlParser.Parse(raw, t.Name, out why);
+            bool specMtr = t.Type == MdlResType && MtrFeed.Armed && NwSyncReader.Armed;
+            if (!specMtr)
+                return MdlParser.Parse(raw, t.Name, out why);
+            try
+            {
+                return MdlParser.Parse(raw, t.Name, out why, m => SpeculativeReadMeshMtrs(t, m));
+            }
+            finally
+            {
+                MtrFeed.SetWorkerHints(null);
+            }
+        }
+
+        private static void SpeculativeReadMeshMtrs(Token t, ModelDef model)
+        {
+            Dictionary<string, int>? hints = null;
+            HashSet<string>? seen = null;
+            foreach (NodeDef n in model.Nodes)
+            {
+                string matName = n.Mesh != null
+                    ? (n.Mesh.MaterialName.Length > 0 ? n.Mesh.MaterialName : n.Mesh.Textures[0])
+                    : (n.Emitter?.Texture ?? "");
+                if (matName.Length == 0 || matName.Length > ShaderResource.ResRefBytes) continue;
+                if (MtrFeed.IsKnown(matName)) continue;
+                seen ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (!seen.Add(matName)) continue;
+
+                Span<byte> ascii = stackalloc byte[matName.Length];
+                System.Text.Encoding.ASCII.GetBytes(matName, ascii);
+                if (!NwSyncReader.TryRead(ascii, MtrFeed.MtrResType, out byte* blob, out int size, background: false))
+                {
+                    (t.WorkerAbsentMtrs ??= new List<string>(4)).Add(matName);
+                    continue;
+                }
+                byte[] copy;
+                try
+                {
+                    if (size <= 0)
+                    {
+                        (t.WorkerAbsentMtrs ??= new List<string>(4)).Add(matName);
+                        continue;
+                    }
+                    copy = new byte[size];
+                    Marshal.Copy((IntPtr)blob, copy, 0, size);
+                }
+                finally { NativeMemory.Free(blob); }
+
+                MtrDef parsed = MtrDef.Parse(copy, matName);
+                (hints ??= new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase))[matName] = parsed.RenderHint;
+                (t.WorkerMtrs ??= new List<(string, byte[])>(4)).Add((matName, copy));
+
+                if (parsed.ShaderVs.Length > 0 && parsed.ShaderFs.Length > 0)
+                {
+                    SpeculativeReadShader(t, parsed.ShaderVs, seen);
+                    SpeculativeReadShader(t, parsed.ShaderFs, seen);
+                }
+            }
+            if (hints != null) MtrFeed.SetWorkerHints(hints);
+        }
+
+        private static void SpeculativeReadShader(Token t, string half, HashSet<string> seen)
+        {
+            if (StageResources.Fits(half))
+                SpeculativeReadOneShader(t, StageResources.Prefix + half, seen);
+            SpeculativeReadOneShader(t, half, seen);
+        }
+
+        private static void SpeculativeReadOneShader(Token t, string name, HashSet<string> seen)
+        {
+            if (name.Length == 0 || name.Length > ShaderResource.ResRefBytes || MtrFeed.IsShaderKnown(name)) return;
+            if (!seen.Add("shd:" + name)) return;
+            Span<byte> ascii = stackalloc byte[name.Length];
+            System.Text.Encoding.ASCII.GetBytes(name, ascii);
+            if (!NwSyncReader.TryRead(ascii, ShaderResource.ResTypeShd, out byte* blob, out int size, background: false))
+            {
+                (t.WorkerShds ??= new List<(string, string?)>(4)).Add((name, null));
+                return;
+            }
+            string? text = null;
+            try
+            {
+                if (size > 0)
+                    text = System.Text.Encoding.UTF8.GetString(blob, size).TrimStart('\uFEFF');
+            }
+            finally { NativeMemory.Free(blob); }
+            (t.WorkerShds ??= new List<(string, string?)>(4)).Add((name, text));
         }
 
         private static bool Ascii(ReadOnlySpan<byte> d)
