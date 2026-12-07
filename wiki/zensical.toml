@@ -29,6 +29,7 @@ nav = [
     { "Server NUI Primitives" = "server/nui-primitives.md" },
     { "Using CX From Your Server" = "server/using-from-your-server.md" },
     { "Rich Tooltips" = "server/rich-tooltips.md" },
+    { "Replacing Game Tooltips" = "server/replacing-game-tooltips.md" },
     { "Model Views & Paperdolls" = "server/model-views.md" },
     { "Example: Character Creator" = "server/character-creator-example.md" },
     { "Server Settings (NWScript)" = "server/server-settings-nwscript.md" },

@@ -100,7 +100,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int g = _gBlendEnd; g < _gWaterEnd; g++)
         {
             if (_gCls[g] != (byte)AlloyClass.Water) continue;
-            if (ShaderFeatures.IsContent(_gFeat[g])) anyHosted = true;
+            if (VkWaterIsHostedContent(_gFeat[g])) anyHosted = true;
             else anyStock = true;
         }
         if (anyStock && !s.Failed) VkWaterProgramEnsure(vk, s, log);
@@ -242,6 +242,13 @@ public sealed unsafe partial class AlloyRenderer
         BindPass(s.CubeCount, viewport, near, far);
     }
 
+    /// <summary>Is <paramref name="feat"/> a hosted custom content shader for <see cref="AlloyClass.Water"/>? True
+    /// whenever the material names a content pair that has not settled onto the plain stock path (regardless of
+    /// <c>RecipeFlag.Lit</c>, so unlit/additive/decal <c>sample_framebuffer 2</c> shaders still host); a pair whose
+    /// halves settled as plain or refused routes back to stock water instead of skipping permanently.</summary>
+    internal static bool VkWaterIsHostedContent(int feat)
+        => ShaderFeatures.IsContent(feat) && !ContentPrograms.IsPlain(feat);
+
     /// <summary>Whether a hosted <c>sample_framebuffer 2</c> content batch writes depth: additive effects
     /// (<c>blending additive</c>, dst = <see cref="Issue.AuroraOne"/>) leave depth untouched; non-additive
     /// refraction/volume shaders write depth (including rewritten <c>gl_FragDepth</c>).</summary>
@@ -276,9 +283,9 @@ public sealed unsafe partial class AlloyRenderer
             int blendKey = blend ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
             push.AlphaCut = AlloyClasses.Discard(cls);
             int feat = _gFeat[g];
-            bool isContent = ShaderFeatures.IsContent(feat);
+            bool isContent = VkWaterIsHostedContent(feat);
             VkProg? cp = null;
-            if (isContent && Issue.HostedBody(_gLit[g], feat))
+            if (isContent && ContentPrograms.AskReady(feat))
             {
                 cp = VkContent(feat, ContentVariant.Forward);
                 if (cp != null && !c.Dev!.UnderHold)
@@ -347,6 +354,23 @@ public sealed unsafe partial class AlloyRenderer
             "stock water requires both the snapshot and solid_noise");
         check.Expect(!VkWaterContentDepthWrite(Issue.AuroraOne) && VkWaterContentDepthWrite(Issue.AuroraOneMinusSrcAlpha),
             "additive sample_framebuffer 2 content disables depth write while non-additive refraction/volume content writes depth");
+        var waterMtr = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes("customshadervs cx_sc_vkwater_v\ncustomshaderfs cx_sc_vkwater_f\n"), "selfcheck");
+        int wFeat = ContentPrograms.Register(waterMtr);
+        check.Expect(VkWaterIsHostedContent(wFeat) && !ContentPrograms.AskReady(wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), false, snapshotReady: true, noiseReady: true) == VkWaterRoute.Skip,
+            "unsettled sample_framebuffer 2 content pair treats batch as hosted and skips while compiling");
+        ContentPrograms.SelfCheckSettle(wFeat, vsStock: true, cuts: false, setsAlpha: false);
+        check.Expect(VkWaterIsHostedContent(wFeat) && ContentPrograms.AskReady(wFeat) && !Issue.HostedBody(false, wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), ContentPrograms.AskReady(wFeat), snapshotReady: true, noiseReady: false) == VkWaterRoute.HostedContent,
+            "unlit/additive sample_framebuffer 2 content pair hosts via AskReady without requiring RecipeFlag.Lit");
+        ContentPrograms.SelfCheckSettle(wFeat, vsStock: true, cuts: false, setsAlpha: false, plain: true);
+        check.Expect(!VkWaterIsHostedContent(wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), false, snapshotReady: true, noiseReady: true) == VkWaterRoute.StockWater,
+            "a sample_framebuffer 2 pair settled as Plain falls back to StockWater instead of skipping permanently");
+        ContentPrograms.SelfCheckSettle(wFeat, vsStock: true, cuts: false, setsAlpha: false, failed: true);
+        check.Expect(!VkWaterIsHostedContent(wFeat)
+                  && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), false, snapshotReady: true, noiseReady: true) == VkWaterRoute.StockWater,
+            "a sample_framebuffer 2 pair settled as Failed falls back to StockWater instead of skipping permanently");
         log.Info(check.Ok ? "AlloyRenderer.VkWaterSelfCheck: passed" : "AlloyRenderer.VkWaterSelfCheck: FAILED");
     }
 }

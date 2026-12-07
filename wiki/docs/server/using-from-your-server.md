@@ -85,7 +85,7 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 Start by building an ordinary NUI window that works on the stock client. Because stock clients ignore `"cx"` JSON members, you only need per-player branching for three things:
 
 1. **Special image names (`@model:`, `@item:`, `@look:`):** Stock clients show a missing-texture placeholder for `@model:` names. Give non-CX clients a normal portrait or item icon instead.
-2. **Tooltips:** CX does not suppress stock NUI tooltips when drawing a card. Attach a card for CX clients and `NuiTooltip` for everyone else so players never see both at once.
+2. **Tooltips:** Starting with `cx_cap_card >= 10`, CX **automatically suppresses** `NuiTooltip` whenever a matching card is active, so you can attach both a card and a vanilla `NuiTooltip` to the same element without double tooltips. Only omit `NuiTooltip` if you also want to avoid double tooltips on older CX clients (`cx_cap_card <= 9`). To replace tooltips directly on stock or CX inventory, container, store, barter, and quickbar items without a custom NUI window, see [Replacing Game Tooltips](replacing-game-tooltips.md).
 3. **Policy lines:** Only send `PolicySet` or `cx_policy` to clients that advertise support.
 
 ```c
@@ -112,7 +112,15 @@ json DollOrPortrait(object oPC)
 
 json CardOrTooltip(object oPC, json jElement, json jCard, string sTooltip)
 {
-    if (CxDraws(oPC, "cx_cap_card", 9))
+    int nCap = GetPlayerDeviceProperty(oPC, "cx_cap_card");
+    if (nCap >= 10)
+    {
+        // CX 10+ suppresses NuiTooltip automatically while a card matches; vanilla ignores "cx".
+        jElement = NuiTooltip(jElement, JsonString(sTooltip));
+        return JsonObjectSet(jElement, "cx", JsonObjectSet(JsonObject(), "card", jCard));
+    }
+    if (nCap >= 1)
+        // Older CX clients (<= 9) do not hide NuiTooltip under a card.
         return JsonObjectSet(jElement, "cx", JsonObjectSet(JsonObject(), "card", jCard));
     return NuiTooltip(jElement, JsonString(sTooltip));
 }
@@ -172,4 +180,4 @@ Policy lines sent over `PolicySet` are fire-and-forget. To see why a line didn't
 
 The `refused:` block at the bottom lists up to 64 rejected entries with the exact key, value, and reason (for example an unparseable hex color, a malformed `zoom` range, or a non-holdable setting). Once you send a valid value for that key, the refusal disappears. Note that model and card settings are parsed when a window actually reads them, so bad model lines appear after the image loads.
 
-Next: dive into [Rich Tooltips](rich-tooltips.md) or [Model Views & Paperdolls](model-views.md).
+Next: dive into [Rich Tooltips](rich-tooltips.md), [Replacing Game Tooltips](replacing-game-tooltips.md), or [Model Views & Paperdolls](model-views.md).

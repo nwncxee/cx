@@ -286,7 +286,7 @@ unsafe extern "C" fn on_widget_render(self_ptr: isize, ctx: isize) {
         if let Some(ref hb) = hit_box
             && unsafe { super::nui_hit_test::inside(ctx, hb) }
         {
-            super::nui_hit_test::begin();
+            super::nui_hit_test::begin_widget(self_ptr, hb);
             unsafe { orig(self_ptr, ctx) };
             unsafe { super::nui_hit_test::record(self_ptr, hb) };
             return;

@@ -55,24 +55,33 @@ public sealed unsafe class StockTooltipService : IExtenderService
         log.Info($"StockTooltipService: armed (ui.stocktips={(UiKnobs.StockTips.V ? "on" : "off")})");
     }
 
-    [UnmanagedCallersOnly]
-    private static void OnShow(nint gm, nint textPtr, int instant)
+    private static bool Active => UiKnobs.StockTips.V && GameGate.InGame && !LoadScreen.PanelUp && TextRig.Atlas != null;
+
+    private static void HideVanillaBubble(nint gm)
     {
-        if (CardService.SuppressesStockTooltip)
-        {
-            _s.Tip.Cut();
-            return;
-        }
-        if (!UiKnobs.StockTips.V)
-        {
-            if (_s.ShowNext != null && *_s.ShowNext != null) (*_s.ShowNext)(gm, textPtr, instant);
-            return;
-        }
         if (gm != 0 && EngineLayout.GuiManTipBubble != 0 && new CGuiMan(gm).TooltipBubble != IntPtr.Zero
             && _s.HideNext != null && *_s.HideNext != null)
         {
             (*_s.HideNext)(gm);
         }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void OnShow(nint gm, nint textPtr, int instant)
+    {
+        if (CardService.SuppressesStockTooltip)
+        {
+            HideVanillaBubble(gm);
+            _s.Tip.Cut();
+            return;
+        }
+        if (!Active)
+        {
+            if (_s.Tip.Hovering || _s.Tip.Alpha > 0f) _s.Tip.Cut();
+            if (_s.ShowNext != null && *_s.ShowNext != null) (*_s.ShowNext)(gm, textPtr, instant);
+            return;
+        }
+        HideVanillaBubble(gm);
         string decoded = ColorTokens.DecodeEngineText(Native.ReadExo(textPtr)).Trim();
         if (string.IsNullOrWhiteSpace(decoded))
         {
@@ -81,7 +90,7 @@ public sealed unsafe class StockTooltipService : IExtenderService
         }
         float scale = Metrics.Scale;
         float sx = 0f, sy = 0f;
-        if (gm != 0)
+        if (gm != 0 && EngineLayout.GuiManMouseX != 0 && EngineLayout.GuiManMouseY != 0 && EngineLayout.GuiManVpH != 0)
         {
             var man = new CGuiMan(gm);
             sx = man.MouseX;
@@ -103,10 +112,15 @@ public sealed unsafe class StockTooltipService : IExtenderService
 
     private static void Draw()
     {
-        if (!GameGate.InGame || LoadScreen.PanelUp || CardService.SuppressesStockTooltip || !UiKnobs.StockTips.V)
+        if (!Active || CardService.SuppressesStockTooltip)
         {
             if (_s.Tip.Hovering || _s.Tip.Alpha > 0f) _s.Tip.Cut();
             return;
+        }
+        if (_s.Tip.Hovering && RustHost.UiMouseState(out int mx, out int my)
+            && (UiHost.HitTest(mx, my) != null || UiInputService.NuiCovers(mx, my)))
+        {
+            _s.Tip.Leave();
         }
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || _s.Tip.Alpha <= 0f) return;

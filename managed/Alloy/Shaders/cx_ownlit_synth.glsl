@@ -75,6 +75,10 @@ void main()
 {
     // every /alloy viz view returns ahead of CxOitOut, and an output left unwritten is garbage on Vulkan
     oReveal = 1.0;
+#if defined(CX_CONTENT_FRAGDEPTH) && !defined(CX_DEFERRED)
+    // GLSL 4.60 §7.1.5: any stage that statically writes gl_FragDepth must write it on every non-discard path
+    gl_FragDepth = gl_FragCoord.z;
+#endif
     if (uCapture == 2 && vWorld.z < uMirrorZ) discard;
     // inc_standard.shd:182-183: a back face's frame, march and lighting all take the flipped normal
     vec3 N = CxFaceNormal(vNrm, gl_FrontFacing);
@@ -477,10 +481,11 @@ void main()
     CxHostPost(FragmentColor);
 #endif
 #ifdef CX_CONTENT_FRAGDEPTH
+    if (cxContentFragDepth >= 0.0)
 #ifdef CX_CAST
-    gl_FragDepth = cxContentFragDepth >= 0.0 ? cxContentFragDepth : gl_FragCoord.z;
+        gl_FragDepth = clamp(cxContentFragDepth, 0.0, 1.0);
 #else
-    gl_FragDepth = cxContentFragDepth >= 0.0 ? (1.0 - cxContentFragDepth) : gl_FragCoord.z;
+        gl_FragDepth = clamp(1.0 - cxContentFragDepth, 0.0, 1.0);
 #endif
 #endif
     oVisId = CxVisId(vDraw, gl_PrimitiveID);

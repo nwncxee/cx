@@ -742,13 +742,13 @@ internal sealed partial class InventoryWindow
         return i >= 0 ? Loot.Items[i] : default;
     }
 
-    /// <summary>The item currently under the pointer and its screen rectangle (for rich cards). Zero-alloc.</summary>
-    public bool TryGetHoveredItem(out uint oid, out float x, out float y, out float w, out float h)
+    /// <summary>The item currently under (<paramref name="px"/>, <paramref name="py"/>) and its screen rectangle (for rich cards). Zero-alloc.</summary>
+    public bool TryGetHoveredItem(float px, float py, out uint oid, out float x, out float y, out float w, out float h)
     {
         oid = InventoryModel.Invalid; x = y = w = h = 0f;
-        if (!Open || _drag || _moving || _scrolling || _lootScrolling || Targeting() || EngineDragging() || !Contains(_mx, _my))
+        if (!Open || _drag || _moving || _scrolling || _lootScrolling || Targeting() || EngineDragging() || !Contains(px, py))
             return false;
-        InvHit hit = HitTest(_mx, _my);
+        InvHit hit = HitTest(px, py);
         if (hit.Kind == InvHitKind.Cell && Model.ItemAt(hit.X, hit.Y) is int i and >= 0)
         {
             ref InvItem it = ref Model.Items[i];
@@ -776,8 +776,15 @@ internal sealed partial class InventoryWindow
     /// <summary>Insert <c> (stack)</c> at the end of the first line (before the first newline) when <paramref name="stack"/> &gt; 1.</summary>
     internal static string InsertStack(string text, int stack)
     {
-        if (stack <= 1) return text;
-        int nl = text.IndexOfAny('\r', '\n');
+        if (stack <= 1 || text.Length == 0) return text;
+        int nl = -1;
+        for (int i = 0; i < text.Length;)
+        {
+            int tok = ColorTokens.At(text, i, out _, out _);
+            if (tok > 0) { i += tok; continue; }
+            if (text[i] is '\r' or '\n') { nl = i; break; }
+            i++;
+        }
         return nl < 0 ? $"{text} ({stack})" : $"{text[..nl]} ({stack}){text[nl..]}";
     }
 

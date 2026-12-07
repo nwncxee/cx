@@ -67,7 +67,9 @@ internal static partial class ContentStage
         /// <summary>Does the pair have to draw forward, with no deferred twin?</summary>
         public bool ForwardOnly => Post && !AlphaPost || ReadsLights || WritesDepth;
         /// <summary>What the pair's log line says about its route.</summary>
-        public string RouteNote => (!Post ? "" : AlphaPost ? ", sets its alpha after the lighting call" : ", edits on the lit colour (forward only)") + (ReadsLights ? ", lights itself (forward only)" : "");
+        public string RouteNote => (!Post ? "" : AlphaPost ? ", sets its alpha after the lighting call" : ", edits on the lit colour (forward only)")
+                                 + (ReadsLights ? ", lights itself (forward only)" : "")
+                                 + (WritesDepth ? ", writes its own depth (forward only)" : "");
         /// <summary>Does the fragment half name <see cref="ContentStage.SelfIllumName"/>? Only then does its program zero and add it,
         /// so an environment override that predates the term still compiles every stage that never sets it.</summary>
         public bool SelfIllum;
@@ -153,6 +155,7 @@ internal static partial class ContentStage
             text = TexUnit0Read.Replace(text, "CxTexUnit0(");
             text = TexFbColorRead.Replace(text, "CxTexFBColor(");
             text = TexFbColorLodRead.Replace(text, "CxTexFBColorLod(");
+            text = TexFbColorFetchRead.Replace(text, "CxTexFBColorFetch(");
             if (r.WritesDepth) text = FragDepthUse.Replace(text, "cxContentFragDepth");
         }
         text = VanillaShader.PltSchemeDecl.Replace(text, "");
@@ -194,7 +197,7 @@ internal static partial class ContentStage
             sb.Append("float cxContentFragDepth = -1.0;\n");
         foreach (string n in undef) sb.Append("#undef ").Append(n).Append('\n');
         sb.Append(text).Append('\n');
-        if (fragment) { if (!sky) FragmentWrapper(sb, r); } else VertexWrapper(sb);
+        if (fragment) { if (!sky) FragmentWrapper(sb, r); } else VertexWrapper(sb, sky);
         foreach (string n in own) sb.Append("#undef ").Append(n).Append('\n');
         foreach (string n in envDefs.Concat(macros).Concat(fns.Select(f => "CX_CON_HAS_" + f)))
             sb.Append("#undef ").Append(n).Append('\n');
@@ -259,44 +262,50 @@ internal static partial class ContentStage
           .Append("    return vec4(ApplyColorSpace(FragmentColor.rgb), FragmentColor.a);\n}\n");
     }
 
-    /// <summary>The vertex half's wrapper: the stock outputs seeded from Alloy's own in view space and OpenGL clip z,
-    /// the stage run, and what it left converted back into Alloy's world varyings and reversed-Z clip space.</summary>
-    private static void VertexWrapper(StringBuilder sb)
-        => sb.Append("bool CxHostVertex(CxDraw d, int id, int bb)\n{\n")
-             .Append("    cxConD = d;\n    cxConDraw = id;\n    cxConBone = bb;\n    cxConRow = CxContentRow(id);\n")
-             .Append("#if defined(CX_CAST) || defined(CX_CAST_LAYER)\n")
-             .Append("    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n")
-             .Append("#else\n")
-             .Append("    cxConV = uCapture == 0 ? uEngView : CxConView(-uEyePos);\n")
-             .Append("    cxConVInv = uCapture == 0 ? uEngViewInv : CxConView(uEyePos);\n")
-             .Append("#endif\n")
-             .Append("    cxConVpGl = CxConUnfoldVp(cxVP);\n")
-             .Append("    cxConMv = cxConV * d.model;\n")
-             .Append("    cxConMvp = cxConVpGl * d.model;\n")
-             .Append("    cxConProj = cxConVpGl * cxConVInv;\n")
-             .Append("    vPosView = (cxConV * vec4(vWorld, 1.0)).xyz;\n    vPosWorld = vWorld;\n")
-             .Append("    vVertexNormal = mat3(cxConV) * vNrm;\n    vVertexTangent = mat3(cxConV) * cxTanW;\n    fTextureHandedness = aTangent.w;\n")
-             .Append("    vVertexTexCoords = vUV;\n")
-             .Append("#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n")
-             .Append("    float cxZBefore = gl_Position.z, cxWBefore = gl_Position.w;\n")
-             .Append("    float cxGlZ = cxWBefore - 2.0 * cxZBefore;\n")
-             .Append("    gl_Position.z = cxGlZ;\n")
-             .Append("#endif\n")
-             .Append("    ").Append(VertexFn).Append("();\n")
-             .Append("#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n")
-             .Append("    if (gl_Position.z != cxGlZ || gl_Position.w != cxWBefore)\n")
-             .Append("        gl_Position.z = 0.5 * (gl_Position.w - gl_Position.z);\n")
-             .Append("    else\n")
-             .Append("        gl_Position.z = cxZBefore;\n")
-             .Append("#endif\n")
-             .Append("    vWorld = (cxConVInv * vec4(vPosView, 1.0)).xyz;\n")
-             .Append("    vNrm = mat3(cxConVInv) * vVertexNormal;\n")
-             .Append("    vec3 tanW = mat3(cxConVInv) * vVertexTangent;\n")
-             .Append("    vec3 b = cross(vNrm, tanW) * fTextureHandedness;\n")
-             .Append("    vTan = vec4(d.rot.x * tanW - d.rot.y * b, fTextureHandedness);\n")
-             .Append("    vUV = vVertexTexCoords;\n")
-             .Append("    vDepth = gl_Position.w;\n")
-             .Append("    return true;\n}\n");
+    /// <summary>The vertex half's wrapper: the stock outputs seeded from Alloy's own in view space (or camera-centred
+    /// world space for sky stages, captures, and shadow casters) and OpenGL clip z, the stage run, and what it left
+    /// converted back into Alloy's world varyings and reversed-Z clip space.</summary>
+    private static void VertexWrapper(StringBuilder sb, bool sky)
+    {
+        sb.Append("bool CxHostVertex(CxDraw d, int id, int bb)\n{\n")
+          .Append("    cxConD = d;\n    cxConDraw = id;\n    cxConBone = bb;\n    cxConRow = CxContentRow(id);\n");
+        if (sky)
+            sb.Append("    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n");
+        else
+            sb.Append("#if defined(CX_CAST) || defined(CX_CAST_LAYER)\n")
+              .Append("    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n")
+              .Append("#else\n")
+              .Append("    cxConV = uCapture == 0 ? uEngView : CxConView(-uEyePos);\n")
+              .Append("    cxConVInv = uCapture == 0 ? uEngViewInv : CxConView(uEyePos);\n")
+              .Append("#endif\n");
+        sb.Append("    cxConVpGl = CxConUnfoldVp(cxVP);\n")
+          .Append("    cxConMv = cxConV * d.model;\n")
+          .Append("    cxConMvp = cxConVpGl * d.model;\n")
+          .Append("    cxConProj = cxConVpGl * cxConVInv;\n")
+          .Append("    vPosView = (cxConV * vec4(vWorld, 1.0)).xyz;\n    vPosWorld = vWorld;\n")
+          .Append("    vVertexNormal = mat3(cxConV) * vNrm;\n    vVertexTangent = mat3(cxConV) * cxTanW;\n    fTextureHandedness = aTangent.w;\n")
+          .Append("    vVertexTexCoords = vUV;\n")
+          .Append("#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n")
+          .Append("    float cxZBefore = gl_Position.z, cxWBefore = gl_Position.w;\n")
+          .Append("    float cxGlZ = cxWBefore - 2.0 * cxZBefore;\n")
+          .Append("    gl_Position.z = cxGlZ;\n")
+          .Append("#endif\n")
+          .Append("    ").Append(VertexFn).Append("();\n")
+          .Append("#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n")
+          .Append("    if (gl_Position.z != cxGlZ || gl_Position.w != cxWBefore)\n")
+          .Append("        gl_Position.z = 0.5 * (gl_Position.w - gl_Position.z);\n")
+          .Append("    else\n")
+          .Append("        gl_Position.z = cxZBefore;\n")
+          .Append("#endif\n")
+          .Append("    vWorld = (cxConVInv * vec4(vPosView, 1.0)).xyz;\n")
+          .Append("    vNrm = mat3(cxConVInv) * vVertexNormal;\n")
+          .Append("    vec3 tanW = mat3(cxConVInv) * vVertexTangent;\n")
+          .Append("    vec3 b = cross(vNrm, tanW) * fTextureHandedness;\n")
+          .Append("    vTan = vec4(d.rot.x * tanW - d.rot.y * b, fTextureHandedness);\n")
+          .Append("    vUV = vVertexTexCoords;\n")
+          .Append("    vDepth = gl_Position.w;\n")
+          .Append("    return true;\n}\n");
+    }
 
     /// <summary>The environment libraries' resrefs, bracketed in the region so a hak's <c>cx_content_f.shd</c>,
     /// <c>cx_content_v.shd</c> or <c>cx_skyenv_f.shd</c> replaces one like any other Alloy library.</summary>

@@ -135,7 +135,10 @@ public sealed unsafe partial class InventoryService : IExtenderService
     internal static bool TryGetHoveredItem(out uint oid, out float x, out float y, out float w, out float h)
     {
         oid = InventoryModel.Invalid; x = y = w = h = 0f;
-        return GameGate.InGame && !Native.ModalPanelUp() && _inv.TryGetHoveredItem(out oid, out x, out y, out w, out h);
+        if (!GameGate.InGame || Native.ModalPanelUp() || _window == null) return false;
+        if (!RustHost.UiMouseState(out int mx, out int my)) return false;
+        if (UiHost.HitTest(mx, my) != _window || _window.CoveredByNui(UiInputService.NuiCovers(mx, my))) return false;
+        return _inv.TryGetHoveredItem(mx, my, out oid, out x, out y, out w, out h);
     }
 
     /// <summary>The master flipped: an open CX window closes (and tells the server) on its next frame, so the stock panel

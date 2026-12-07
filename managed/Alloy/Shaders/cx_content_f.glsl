@@ -306,10 +306,12 @@ vec2 CxConSphereUV(vec3 n)
 vec4 CxTexFBColor(vec2 uv) { vec4 c = texture(uFbColor, uv); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
 vec4 CxTexFBColor(vec2 uv, float bias) { vec4 c = texture(uFbColor, uv, bias); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
 vec4 CxTexFBColorLod(vec2 uv, float lod) { vec4 c = textureLod(uFbColor, uv, lod); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
+vec4 CxTexFBColorFetch(ivec2 p, int lod) { vec4 c = texelFetch(uFbColor, p, lod); return vec4(RevertColorSpace(max(c.rgb, vec3(0.0))), c.a); }
 #else
 vec4 CxTexFBColor(vec2 uv) { return texture(texFBColor, uv); }
 vec4 CxTexFBColor(vec2 uv, float bias) { return texture(texFBColor, uv, bias); }
 vec4 CxTexFBColorLod(vec2 uv, float lod) { return textureLod(texFBColor, uv, lod); }
+vec4 CxTexFBColorFetch(ivec2 p, int lod) { return texelFetch(texFBColor, p, lod); }
 #endif
 // The cut a stock stage makes on the coverage it computed: the batch's own threshold, which is the engine's
 // fAlphaDiscardValue (0.2 on the cutout and blended classes, none on the rest).
@@ -421,7 +423,7 @@ vec3 GetViewPositionFromDepth(vec2 uv, float d)
     return mat3(m_view) * ((w.xyz - uEyePos * w.w) * d);
 }
 #endif
-// Surface normal in camera-centred world space, reconstructed from the scene depth buffer around screen UV uv.
+// Surface normal in view space, reconstructed from the scene depth buffer around screen UV uv.
 #ifndef CX_CON_HAS_GetNormalVector
 vec3 GetNormalVector(vec2 uv)
 {

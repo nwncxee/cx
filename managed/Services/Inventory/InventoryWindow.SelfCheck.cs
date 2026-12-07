@@ -370,9 +370,28 @@ internal sealed partial class InventoryWindow
                     w.MouseMove(Cx(2), Cy(0));
                     check.Expect(w._tip.Text == "<c\u00ff\u0080\u0000>Arrows</c> (20)\r\n+1d6 Fire\nWeight: 0.1",
                         $"multi-line coloured tooltip keeps tokens and puts stack on line 1 ('{w._tip.Text}')");
-                    check.Expect(w.TryGetHoveredItem(out uint hOid, out float hx, out float hy, out float hw, out float hh)
+                    check.Expect(w.TryGetHoveredItem(Cx(2), Cy(0), out uint hOid, out float hx, out float hy, out float hw, out float hh)
                         && hOid == 102 && hw > 0f && hh > 0f,
                         "TryGetHoveredItem reports the hovered item and its rect");
+                    check.Expect(!w.TryGetHoveredItem(5000f, 5000f, out _, out _, out _, out _, out _),
+                        "TryGetHoveredItem returns false for coordinates outside the window");
+
+                    // Colour tags containing 0x0A/0x0D bytes are skipped when placing the stack count, and empty names get no stack suffix.
+                    w.TipOf = oid => oid == 102 ? "<c\u00ff\u000a\u0000>Arrows</c>\n+1 Fire" : w.NameOf(oid);
+                    w.MouseMove(5000f, 5000f);
+                    w.MouseMove(Cx(2), Cy(0));
+                    check.Expect(w._tip.Text == "<c\u00ff\u000a\u0000>Arrows</c> (20)\n+1 Fire",
+                        $"InsertStack skips 0x0A byte inside colour tag ('{w._tip.Text}')");
+                    check.Expect(InsertStack("<c\u00ff\u000d\u000a>Bolts</c>", 10) == "<c\u00ff\u000d\u000a>Bolts</c> (10)",
+                        "InsertStack skips 0x0D/0x0A bytes inside colour tag when no newline follows");
+                    w.TipOf = oid => oid == 102 ? "" : w.NameOf(oid);
+                    w.MouseMove(5000f, 5000f);
+                    w.MouseMove(Cx(2), Cy(0));
+                    check.Expect(w._tip.Text == "",
+                        $"empty item name does not get a stack suffix ('{w._tip.Text}')");
+                    w.TipOf = oid => oid == 102 ? "<c\u00ff\u0080\u0000>Arrows</c>\r\n+1d6 Fire\nWeight: 0.1" : w.NameOf(oid);
+                    w.MouseMove(5000f, 5000f);
+                    w.MouseMove(Cx(2), Cy(0));
 
                     // Search still matches plain text across colour tags.
                     w.Search = "longsword";

@@ -8,8 +8,8 @@
 // and a varying of its own reaches the fragment stage by name, as the engine's link does.
 //
 // "View space" is true camera view space (uEngView / uEngViewInv) on main world passes and camera-centred world space
-// on captures / shadow casters, with clip z unfolded to OpenGL [-w, w] during the content vertex stage and refolded
-// back to Alloy's reversed-Z [0, w] on exit.
+// on sky stages, captures, and shadow casters, with clip z unfolded to OpenGL [-w, w] during the content vertex stage
+// and refolded back to Alloy's reversed-Z [0, w] on exit.
 
 // ---- the prologue GLRender::LoadAndCompileSingleShader (@0x4d34b0) puts ahead of every content stage
 #define mediump

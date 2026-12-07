@@ -37,8 +37,6 @@ public sealed unsafe class CardService : IExtenderService
         public int FileGen = -1;
         public long LoadedAt;
         public bool LateDone;
-        public HoverSource ActiveSource;
-        public bool ActiveMatched;
         public NkTooltipFn NkTooltipOrig;
         public ExtenderLog? Log;
     }
@@ -123,7 +121,7 @@ public sealed unsafe class CardService : IExtenderService
         {
             var s = _s;
             if (!s.Ready || !NuiKnobs.Enabled.V || !NuiKnobs.Cards.V || CardRegistry.Count == 0) return false;
-            return NuiHitTest.TryGet(out NuiHit hit) && CardPresenter.Lookup(in hit) is { Cards.Length: > 0 };
+            return NuiHitTest.TryGetCurrent(out NuiHit hit) && CardPresenter.Lookup(in hit) is { Cards.Length: > 0 };
         }
     }
 
@@ -144,9 +142,10 @@ public sealed unsafe class CardService : IExtenderService
     private static bool TryResolveStockGuiItem(out uint oid, out int mx, out int my)
     {
         oid = InventoryModel.Invalid; mx = my = 0;
-        if (!GameGate.InGame) return false;
+        if (!GameGate.InGame || Native.ModalPanelUp()) return false;
         IntPtr gmPtr = GuiManSym == IntPtr.Zero ? IntPtr.Zero : *(IntPtr*)GuiManSym;
-        if (gmPtr == IntPtr.Zero || EngineLayout.GuiManHiliteObject == 0 || EngineLayout.GuiManCapture == 0 || EngineLayout.GuiObjTypeSlot == 0)
+        if (gmPtr == IntPtr.Zero || EngineLayout.GuiManHiliteObject == 0 || EngineLayout.GuiManCapture == 0 || EngineLayout.GuiObjTypeSlot == 0
+            || EngineLayout.GuiManMouseX == 0 || EngineLayout.GuiManMouseY == 0 || EngineLayout.GuiManVpH == 0)
             return false;
         var gm = new CGuiMan(gmPtr);
         mx = gm.MouseX;
@@ -160,7 +159,8 @@ public sealed unsafe class CardService : IExtenderService
             oid = EngineLayout.InvboxItemId != 0 ? new CGuiInvbox(hilite).ItemId : InventoryModel.Invalid;
         else if (tag is TagInvM or TagInvR or TagCtnr or TagStor or TagBart)
             oid = EngineLayout.InvboxHoveredId != 0 ? new CGuiInvbox(hilite).HoveredId : InventoryModel.Invalid;
-        else
+        else if (EngineLayout.QuickbarButtons != 0 && EngineLayout.QuickbarButtonStride != 0
+                 && EngineLayout.QuickButtonType != 0 && EngineLayout.QuickButtonItem != 0)
         {
             IntPtr qbPanel = QuickbarNative.Panel();
             if (QuickbarNative.Index(qbPanel, hilite) >= 0)
@@ -260,8 +260,6 @@ public sealed unsafe class CardService : IExtenderService
         var s = _s;
         if (!NuiKnobs.Enabled.V || !NuiKnobs.Cards.V)
         {
-            s.ActiveSource = HoverSource.None;
-            s.ActiveMatched = false;
             if (s.Presenter.Alpha > 0f) s.Presenter.Cut();
             return;
         }
@@ -270,9 +268,7 @@ public sealed unsafe class CardService : IExtenderService
         CardLooks.Sync(s.Log);
         bool has = TryResolveHover(s, out NuiHit hit, out HoverSource source);
         s.Presenter.Update(has, in hit);
-        s.ActiveSource = has ? source : HoverSource.None;
-        s.ActiveMatched = s.Presenter.Hovering;
-        if (s.ActiveSource == HoverSource.StockGui && s.ActiveMatched) HideVanillaTooltipIfLive();
+        if (has && source == HoverSource.StockGui && s.Presenter.Hovering) HideVanillaTooltipIfLive();
         bool armed = s.Presenter.WantsNative(Theme.IsNative) && s.Skin.Arm(s.Log, "");
         if (!s.Presenter.Prepare(TextRig.ViewportW, TextRig.ViewportH, armed)) return;
         float a = s.Presenter.Alpha;

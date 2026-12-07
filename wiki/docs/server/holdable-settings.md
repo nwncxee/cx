@@ -9,7 +9,7 @@ In-game, `/knobs` prints every key with its type, `[restart]` status, and allowe
 Servers can lock or override almost any **live** setting in **Graphics**, **Interface**, or **Controls**:
 
 - **Graphics:** volumetric fog (`vfog.*`), air & ground mist (`air.*`), fog (`fog.*`), grass (`grass.*`), live weather settings (`weather.*`), shadows (`shadow.*`), lighting (`light.*`), post-processing (`post.*`), ambient occlusion (`ao.*`), depth of field (`dof.*`), particles (`particles.*`), water (`water.*`), animations (`anim.*`), selection highlight & invisibility thickness (`alloy.highlight`, `alloy.ghost`, `alloy.lod`, etc.), and out-of-sight silhouettes (`silhouette.enabled`).
-- **Interface:** look, palette, and fonts (`ui.look`, `ui.palette`, `ui.typeface`, `ui.weight`, `ui.style`, `<group>.typeface` / `weight` / `style`), inventory (`inventory.*`), spellbook (`spellbook.*`), dialog (`dialog.*`), chat/snippets (`chat.*`, `snippets.*`), quickbar (`quickbar.*`), nameplates (`nameplate.*`), combat text (`combattext.*`), radial menu (`radial.*`), FPS readout (`fps.*`), NUI (`nui.*`), plus component policy keys (`*.skin.*`, `daynight.server`).
+- **Interface:** look, palette, fonts, and tooltips (`ui.look`, `ui.palette`, `ui.typeface`, `ui.weight`, `ui.style`, `ui.stocktips`, `ui.tipdelay`, `ui.tipfadein`, `ui.tipfadeout`, `<group>.typeface` / `weight` / `style`), inventory (`inventory.*`), spellbook (`spellbook.*`), dialog (`dialog.*`), chat/snippets (`chat.*`, `snippets.*`), quickbar (`quickbar.*`), nameplates (`nameplate.*`), combat text (`combattext.*`), radial menu (`radial.*`), FPS readout (`fps.*`), NUI (`nui.*`), plus component policy keys (`*.skin.*`, `daynight.server`).
 - **Controls:** server hotkeys (`hotkeys.enabled=0` only — see below), free camera (`free.enabled=0` / `free.*`), Interact (`interact.*`), Tab-target (`tabtarget.*`), camera modes (`chase.*`, `topdown.*`, `driving.*`), and `actioncam.*`.
 
 ## What stays the player's own
@@ -52,6 +52,15 @@ Servers cannot override:
 
 !!! note "When server-held `air.*` takes effect"
     Server-held `air.*` changes apply on the **next area entry**, while the player's own `air.enabled` toggle acts immediately. See [Air and Ground Mist](../assets/air-and-ground-mist.md).
+
+## UI & tooltips (`ui.*`)
+
+| Key | Type & range | Default | What it sets |
+| --- | --- | --- | --- |
+| `ui.stocktips` | bool (`0` / `1`) | `0` | Draws tooltips on stock game windows (inventory, containers, stores, spellbook, character sheet, quickbar, HUD buttons) with CX's font, inline `<cRGB>` colours, look, and fade timings instead of the game's built-in bubble |
+| `ui.tipdelay` | float `0`–`2` | `0.45` | Seconds the pointer rests on an element before a CX tooltip shows |
+| `ui.tipfadein` | float `0`–`1` | `0.12` | Seconds a CX tooltip takes to fade in (`0` is instant) |
+| `ui.tipfadeout` | float `0`–`1` | `0.15` | Seconds a CX tooltip takes to fade out after the pointer leaves (`0` is instant) |
 
 ## Component properties
 

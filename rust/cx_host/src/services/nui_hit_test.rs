@@ -27,6 +27,28 @@ use super::nui_widget::{WidgetBox, end_row, read_clip, start_row};
 
 const FLUSH_PRIORITY: i32 = 1000;
 const CMD_IMAGE: i32 = 17;
+const ACTIVE_STACK_CAP: usize = 32;
+
+#[derive(Copy, Clone)]
+struct ActiveWidget {
+    element: isize,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl ActiveWidget {
+    const fn zeroed() -> Self {
+        Self {
+            element: 0,
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        }
+    }
+}
 
 static K_HIT_DEBUG: KnobRef = KnobRef::new(b"nui.hitdebug");
 
@@ -51,6 +73,8 @@ static TOO_LONG_COUNT: AtomicI64 = AtomicI64::new(0);
 struct HitWorkState {
     depth: HitDepthState,
     cap: [u8; IMAGE_CAP],
+    active: [ActiveWidget; ACTIVE_STACK_CAP],
+    active_len: usize,
     pending: NuiHit,
     logged: NuiHit,
     watch_name: [u8; NK_WINDOW_NAME_BYTES],
@@ -61,6 +85,8 @@ impl HitWorkState {
         Self {
             depth: HitDepthState::new(),
             cap: [0; IMAGE_CAP],
+            active: [ActiveWidget::zeroed(); ACTIVE_STACK_CAP],
+            active_len: 0,
             pending: NuiHit::zeroed(),
             logged: NuiHit::zeroed(),
             watch_name: [0; NK_WINDOW_NAME_BYTES],
@@ -241,11 +267,30 @@ unsafe extern "C" fn on_flush(aa: f32) {
     }
 }
 
+/// Begin hit candidate capture before a hovered leaf widget renders, tracking the active widget
+/// so hooks invoked during `Widget::Render` (such as `nk_tooltip`) can query the live hit.
+#[inline]
+pub fn begin_widget(element: isize, b: &WidgetBox) {
+    let can_cap = !IMAGE_ORIG.load(Ordering::Acquire).is_null();
+    let mut w = work_lock().lock();
+    w.depth.begin(can_cap);
+    let idx = w.active_len;
+    if idx < ACTIVE_STACK_CAP {
+        w.active[idx] = ActiveWidget {
+            element,
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+        };
+    }
+    w.active_len = idx.saturating_add(1);
+}
+
 /// Begin hit candidate capture before a hovered leaf widget renders.
 #[inline]
 pub fn begin() {
-    let can_cap = !IMAGE_ORIG.load(Ordering::Acquire).is_null();
-    work_lock().lock().depth.begin(can_cap);
+    begin_widget(0, &WidgetBox::default());
 }
 
 /// Record a rendered widget candidate; deepest widget wins, then latest sibling.
@@ -262,6 +307,7 @@ pub unsafe fn record(element: isize, b: &WidgetBox) {
     };
 
     let mut w = work_lock().lock();
+    w.active_len = w.active_len.saturating_sub(1);
     if !w.depth.finish_record() {
         return;
     }
@@ -301,6 +347,7 @@ pub unsafe fn record(element: isize, b: &WidgetBox) {
 pub fn publish() {
     let mut w = work_lock().lock();
     let (changed, pub_now) = w.depth.publish();
+    w.active_len = 0;
     if !changed {
         return;
     }
@@ -338,6 +385,68 @@ pub fn try_get() -> Option<NuiHit> {
     } else {
         None
     }
+}
+
+/// Thread-safe read of the currently-rendering hovered widget hit (inside `begin_widget`..`record`,
+/// before `publish()`), falling back to the latest published frame hit outside `Widget::Render`.
+///
+/// # Safety
+/// Current `ARRAY_INDEX` and `CUR_WINDOW` / `ids_head` pointers must be valid if non-null.
+pub unsafe fn try_get_current() -> Option<NuiHit> {
+    let active_snap = {
+        let w = work_lock().lock();
+        if w.active_len > 0 && w.active_len <= ACTIVE_STACK_CAP {
+            let top = w.active[w.active_len - 1];
+            if top.element != 0 {
+                let cap_len = if w.depth.capturing {
+                    w.depth.cap_len.min(IMAGE_CAP)
+                } else {
+                    0
+                };
+                let mut cap = [0u8; IMAGE_CAP];
+                if cap_len > 0 {
+                    cap[..cap_len].copy_from_slice(&w.cap[..cap_len]);
+                }
+                Some((top, cap, cap_len))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    let Some((top, cap, cap_len)) = active_snap else {
+        return try_get();
+    };
+    let cur_win = CUR_WINDOW.load(Ordering::Acquire);
+    let arr_ptr = ARRAY_INDEX.load(Ordering::Acquire);
+    let row = if arr_ptr.is_null() {
+        -1
+    } else {
+        unsafe { core::ptr::read_unaligned(arr_ptr) }
+    };
+    let mut hit = NuiHit {
+        window: cur_win,
+        element: top.element,
+        row,
+        x: top.x,
+        y: top.y,
+        w: top.w,
+        h: top.h,
+        token_len: 0,
+        image_len: cap_len as i32,
+        token_bytes: [0; 64],
+        image_bytes: cap,
+    };
+    let tok_res = if cur_win == 0 {
+        0
+    } else {
+        unsafe { resolve_id(cur_win, top.element, &mut hit.token_bytes, cfg!(target_os = "windows")) }
+    };
+    if tok_res >= 0 {
+        hit.token_len = tok_res;
+    }
+    Some(hit)
 }
 
 /// Pointer coordinates inside Nuklear layout space.
@@ -787,6 +896,8 @@ pub struct HitSelfCheckSnapshot {
     hits: i64,
     too_long: i64,
     work_depth: HitDepthState,
+    work_active: [ActiveWidget; ACTIVE_STACK_CAP],
+    work_active_len: usize,
     work_pending: NuiHit,
     work_watch_name: [u8; NK_WINDOW_NAME_BYTES],
     has_published: bool,
@@ -813,12 +924,16 @@ pub unsafe fn begin_selfcheck(window_map: isize, array_index: *mut i32, ctx_slot
             hits: HITS_COUNT.swap(0, Ordering::AcqRel),
             too_long: TOO_LONG_COUNT.swap(0, Ordering::AcqRel),
             work_depth: w.depth,
+            work_active: w.active,
+            work_active_len: w.active_len,
             work_pending: w.pending,
             work_watch_name: w.watch_name,
             has_published: g.has_published,
             published: g.published,
         };
         w.depth = HitDepthState::new();
+        w.active = [ActiveWidget::zeroed(); ACTIVE_STACK_CAP];
+        w.active_len = 0;
         w.pending = NuiHit::zeroed();
         w.watch_name = [0; NK_WINDOW_NAME_BYTES];
         g.has_published = false;
@@ -850,6 +965,8 @@ pub unsafe fn end_selfcheck(snap: *mut HitSelfCheckSnapshot) {
     HITS_COUNT.store(saved.hits, Ordering::Release);
     TOO_LONG_COUNT.store(saved.too_long, Ordering::Release);
     w.depth = saved.work_depth;
+    w.active = saved.work_active;
+    w.active_len = saved.work_active_len;
     w.pending = saved.work_pending;
     w.watch_name = saved.work_watch_name;
     g.has_published = saved.has_published;
@@ -871,4 +988,89 @@ pub fn stats() -> (i64, i64) {
         HITS_COUNT.load(Ordering::Relaxed),
         TOO_LONG_COUNT.load(Ordering::Relaxed),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn try_get_current_returns_live_widget_before_publish_and_falls_back_outside() {
+        let mut row = 3i32;
+        let row_ptr = core::ptr::addr_of_mut!(row);
+        let mut ctx_cell = 0isize;
+        let snap = unsafe { begin_selfcheck(0, row_ptr, &mut ctx_cell) };
+
+        let b1 = WidgetBox {
+            x: 10.0,
+            y: 20.0,
+            w: 100.0,
+            h: 24.0,
+            ..WidgetBox::default()
+        };
+        let b2 = WidgetBox {
+            x: 40.0,
+            y: 50.0,
+            w: 64.0,
+            h: 64.0,
+            ..WidgetBox::default()
+        };
+        let b3 = WidgetBox {
+            x: 44.0,
+            y: 54.0,
+            w: 32.0,
+            h: 32.0,
+            ..WidgetBox::default()
+        };
+
+        // Frame N-1: publish widget 0x1111 at row 3.
+        begin_widget(0x1111, &b1);
+        unsafe { record(0x1111, &b1) };
+        publish();
+        assert_eq!(try_get().map(|h| (h.element, h.row)), Some((0x1111, 3)));
+        assert_eq!(
+            unsafe { try_get_current() }.map(|h| (h.element, h.row)),
+            Some((0x1111, 3))
+        );
+
+        // Frame N: enter widget 0x2222 at row 7 before record/publish; simulate captured image key.
+        unsafe { *row_ptr = 7 };
+        begin_widget(0x2222, &b2);
+        {
+            let mut w = work_lock().lock();
+            let img = b"@item:1234";
+            w.cap[..img.len()].copy_from_slice(img);
+            w.depth.capturing = true;
+            w.depth.cap_len = img.len();
+        }
+        // Published hit is still frame N-1's widget, while try_get_current returns the live widget.
+        assert_eq!(try_get().map(|h| h.element), Some(0x1111));
+        let live = unsafe { try_get_current() }.expect("live hit during render");
+        assert_eq!(live.element, 0x2222);
+        assert_eq!(live.row, 7);
+        assert_eq!((live.x, live.y, live.w, live.h), (40.0, 50.0, 64.0, 64.0));
+        assert_eq!(&live.image_bytes[..live.image_len as usize], b"@item:1234");
+
+        // Nested child widget 0x3333 takes over as current, then pops back to parent 0x2222.
+        begin_widget(0x3333, &b3);
+        let child = unsafe { try_get_current() }.expect("nested child live hit");
+        assert_eq!(child.element, 0x3333);
+        assert_eq!((child.x, child.y, child.w, child.h), (44.0, 54.0, 32.0, 32.0));
+        unsafe { record(0x3333, &b3) };
+
+        let back_to_parent = unsafe { try_get_current() }.expect("parent live hit after child record");
+        assert_eq!(back_to_parent.element, 0x2222);
+        assert_eq!(back_to_parent.image_len, 0);
+
+        // After parent finishes rendering (before publish), try_get_current falls back to published frame N-1.
+        unsafe { record(0x2222, &b2) };
+        assert_eq!(unsafe { try_get_current() }.map(|h| h.element), Some(0x1111));
+
+        // After publish, deepest child 0x3333 is published.
+        publish();
+        assert_eq!(try_get().map(|h| h.element), Some(0x3333));
+        assert_eq!(unsafe { try_get_current() }.map(|h| h.element), Some(0x3333));
+
+        unsafe { end_selfcheck(snap) };
+    }
 }

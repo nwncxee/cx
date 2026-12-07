@@ -1053,6 +1053,18 @@ pub fn bound_text_from_json(json: &str) -> Option<String> {
     parse_json(json).ok().map(|n| n.bound_text(json))
 }
 
+/// Extract a per-key bound policy value from an update JSON payload.
+/// For raw-JSON card keys (`card.*`, `cardstyle`), JSON objects and arrays preserve their raw JSON
+/// slice; `null` clears/releases the key (`""`); scalars and all other keys use [`JsonNode::bound_text`].
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn bound_policy_value_from_json(key: &str, json: &str) -> Option<String> {
+    let node = parse_json(json).ok()?;
+    if is_raw_json_policy_key(key) && matches!(node.kind, JsonKind::Obj(_) | JsonKind::Arr(_)) {
+        return Some(String::from(node.raw(json)));
+    }
+    Some(node.bound_text(json))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1273,6 +1285,52 @@ mod tests {
         assert_eq!(upd.sets.len(), 2);
         assert_eq!(upd.sets[0].value, r#"{"pad":8}"#);
         assert_eq!(upd.sets[1].value, r#"[{"blocks":[{"text":"Helm"}]}]"#);
+    }
+
+    #[test]
+    fn bound_policy_value_from_json_preserves_raw_json_for_card_keys() {
+        let arr = r#"[{"width":260,"blocks":[{"type":"text","text":"Sword"}]}]"#;
+        let obj = r#"{"width":220,"blocks":[{"type":"loading","text":"Loading..."}]}"#;
+        let style = r##"{"bg":"#14171d","border":"#a58a52"}"##;
+
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:1234", arr).as_deref(),
+            Some(arr)
+        );
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:*", obj).as_deref(),
+            Some(obj)
+        );
+        assert_eq!(
+            bound_policy_value_from_json("cardstyle", style).as_deref(),
+            Some(style)
+        );
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:5678", "[]").as_deref(),
+            Some("[]")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("card.@item:5678", "null").as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("cardstyle", "null").as_deref(),
+            Some("")
+        );
+        // Non-card keys keep scalar bound_text behavior.
+        assert_eq!(
+            bound_policy_value_from_json("vfog.haze", "0.25").as_deref(),
+            Some("0.25")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("vfog.enabled", "true").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            bound_policy_value_from_json("vfog.haze", r#"{"x":1}"#).as_deref(),
+            Some("")
+        );
+        assert_eq!(bound_policy_value_from_json("card.@item:1", "{bad"), None);
     }
 
     #[test]

@@ -44,7 +44,7 @@ internal static unsafe class ContentPrograms
         /// <summary>Both halves add nothing to their stock counterparts: the pair IS the plain lit path, and no program
         /// is built for it.</summary>
         public bool Plain;
-        public bool Cuts, Moves, ReadsPlt, ForwardOnly, NoKeyhole, SetsAlpha;
+        public bool Cuts, Moves, WritesDepth, ReadsPlt, ForwardOnly, NoKeyhole, SetsAlpha;
         /// <summary>Is the vertex half known to add nothing to stock -- off the feed's text at registration, then the
         /// chain's at the build? A pair not known so may move its vertices, so its parts never frustum-cull.</summary>
         public bool VsStock;
@@ -209,6 +209,10 @@ internal static unsafe class ContentPrograms
     /// Until then its pipeline keys are not knowable: the twins come off its translation.</summary>
     internal static bool Settled(int feat) => Of(feat) is { } s && Settled(s);
 
+    /// <summary>Has this content pair settled onto the plain stock path (both halves stock-shaped, or refused/failed
+    /// to build for this module)? Non-content ids also read plain; an unsettled or running pair reads false.</summary>
+    internal static bool IsPlain(int feat) => Of(feat) is null or { Plain: true } or { Failed: true };
+
     /// <summary>The GL program behind one of a pair's five variants, or 0 when the pair does not carry it.</summary>
     internal static uint ProgramOf(int feat, ContentVariant v)
     {
@@ -257,13 +261,15 @@ internal static unsafe class ContentPrograms
         => Of(feat) is { } s && (!Settled(s) || (s.P.Fwd != 0 && (s.Cuts || s.SetsAlpha)));
 
     /// <summary>Off-device only: settle a registered content pair with explicit facts for self-checks.</summary>
-    internal static void SelfCheckSettle(int feat, bool vsStock, bool cuts, bool setsAlpha, bool plain = false, bool failed = false)
+    internal static void SelfCheckSettle(int feat, bool vsStock, bool cuts, bool setsAlpha, bool plain = false, bool failed = false,
+                                         bool writesDepth = false)
     {
         if (Of(feat) is not { } s) return;
         s.VsStock = vsStock;
         s.Plain = plain;
         s.Failed = failed;
         s.Cuts = cuts;
+        s.WritesDepth = writesDepth;
         s.SetsAlpha = setsAlpha;
         s.P = plain || failed ? new ProgramSet() : new ProgramSet { Fwd = VkReady };
         s.Epoch++;
@@ -271,8 +277,8 @@ internal static unsafe class ContentPrograms
     }
 
     /// <summary>Is the depth this pair's parts write its OWN -- its vertex half places them, or its fragment half cuts
-    /// them -- so the plain prepass and casters cannot stand in for it?</summary>
-    internal static bool OwnDepth(int feat) => Of(feat) is { P.Fwd: not 0 } s && (s.Cuts || s.Moves);
+    /// them or writes <c>gl_FragDepth</c> -- so the plain prepass and casters cannot stand in for it?</summary>
+    internal static bool OwnDepth(int feat) => Of(feat) is { P.Fwd: not 0 } s && (s.Cuts || s.Moves || s.WritesDepth);
 
     /// <summary>Does the pair read the engine's PLT scheme feed? Its records then carry the wearer's palette rows.</summary>
     internal static bool ReadsPlt(int feat) => Of(feat) is { FactsRead: true, ReadsPlt: true };
@@ -385,6 +391,7 @@ internal static unsafe class ContentPrograms
         if (refused != null) return false;
         s.Moves = !vsStock;
         s.Cuts = f?.Cuts ?? false;
+        s.WritesDepth = f?.WritesDepth ?? false;
         s.SetsAlpha = f?.SetsAlpha ?? false;
         s.ReadsPlt = (f?.ReadsPlt ?? false) || (v?.ReadsPlt ?? false);
         s.ForwardOnly = f?.ForwardOnly ?? false;
@@ -399,7 +406,7 @@ internal static unsafe class ContentPrograms
     /// <summary>The twins the pair's facts call for, beside its forward program: the deferred one unless it must draw forward
     /// (<see cref="ContentStage.Result.ForwardOnly"/>), and the depth and caster ones when its parts' depth is its own.</summary>
     private static List<(string What, string Vs, string Fs, int Slot)> Twins(Stage s)
-        => Twins(s.VsSrc!, s.FsSrc!, s.ForwardOnly, s.Cuts || s.Moves);
+        => Twins(s.VsSrc!, s.FsSrc!, s.ForwardOnly, s.Cuts || s.Moves || s.WritesDepth);
 
     /// <summary>The twins of forward texts <paramref name="vs"/>/<paramref name="fs"/>, by slot: 1 deferred, 2 depth,
     /// 3 caster, 4 layered caster; the last three only when the pair's depth is its own.</summary>
@@ -437,7 +444,7 @@ internal static unsafe class ContentPrograms
                        + (f?.RouteNote ?? "")
                        + (s.NoKeyhole ? ", never dissolves" : "")
                        + (built.Count == 0 ? "" : "; " + string.Join(", ", built))
-                       + (s.Cuts || s.Moves ? (p.Depth == 0 ? "; NO depth twin, so its parts stay out of the prepass" : "")
+                       + (s.Cuts || s.Moves || s.WritesDepth ? (p.Depth == 0 ? "; NO depth twin, so its parts stay out of the prepass" : "")
                                               + (p.Cast == 0 ? "; NO caster twin, so its shadows cast off the diffuse alpha, unmoved" : "") : "")
                        + (notes.Count == 0 ? "" : "; it " + string.Join("; it ", notes)));
     }
@@ -470,7 +477,7 @@ internal static unsafe class ContentPrograms
     {
         bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
-        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.Wanted = false; s.FactsRead = false;
+        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.FactsRead = false;
         s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
         s.VsSrc = null; s.FsSrc = null;
         s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
@@ -610,19 +617,23 @@ internal static unsafe class ContentPrograms
             check.Expect(!StockPair("vslit_nm", "fslit_nm", ContentStage.Stock.Vs, null),
                          "a half the chain has not answered for reads as stock, which would shade one pair two ways");
             check.Expect(!MayAlterAlpha(0) && !MayAlterAlpha(1), "plain and skin features never read as content alpha modifiers");
-            check.Expect(!Settled(a) && MayAlterAlpha(a), "an unsettled content pair reads as potentially altering alpha");
+            check.Expect(!Settled(a) && MayAlterAlpha(a) && !IsPlain(a) && IsPlain(0) && IsPlain(1),
+                         "an unsettled content pair reads as potentially altering alpha and not plain");
             int s0 = SettledSerial;
             SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true);
-            check.Expect(Settled(a) && MayAlterAlpha(a) && SettledSerial > s0,
+            check.Expect(Settled(a) && MayAlterAlpha(a) && !IsPlain(a) && SettledSerial > s0,
                          "a settled content pair with Cuts/SetsAlpha still reports MayAlterAlpha and bumps SettledSerial");
             int s1 = SettledSerial;
+            SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, writesDepth: true);
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && OwnDepth(a) && SettledSerial > s1,
+                         "a settled content pair that writes gl_FragDepth reports OwnDepth");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false);
-            check.Expect(Settled(a) && !MayAlterAlpha(a) && SettledSerial > s1,
-                         "a settled content pair that alters neither alpha nor coverage stops blocking DecalLayer");
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && !OwnDepth(a),
+                         "a settled content pair that alters neither alpha nor coverage nor depth stops blocking DecalLayer/prepass");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, plain: true);
-            check.Expect(Settled(a) && !MayAlterAlpha(a), "a pair resolved as plain is settled and does not alter alpha");
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a), "a pair resolved as plain is settled, plain, and does not alter alpha");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, failed: true);
-            check.Expect(Settled(a) && !MayAlterAlpha(a), "a failed pair is settled and draws the plain path");
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a), "a failed pair is settled, plain, and draws the plain path");
             int lastId = 0;
             for (int i = 0; i < 198; i++)
                 lastId = Register(Mtr($"customshadervs cx_sc_v{i}\ncustomshaderfs cx_sc_f{i}\n"));

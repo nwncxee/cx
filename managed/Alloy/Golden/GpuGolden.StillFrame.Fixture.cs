@@ -2,8 +2,10 @@ using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Framework;
+using CX.Graphics;
 using CX.Graphics.Rhi;
 using CX.Rhi;
+using Vortice.ShaderCompiler;
 
 namespace CX.Alloy;
 
@@ -20,12 +22,59 @@ internal static partial class GpuGolden
     /// <summary>Where the fireball hangs, and its radius, in display pixels.</summary>
     private const float StillFireX = 60f, StillFireY = 100f, StillFireR = 12f;
 
+    /// <summary>The refracting <c>sample_framebuffer 2</c> glass panel's bounds in display pixels: sits over the
+    /// bottom-middle floor between the wall and the grass, clear of the creature above.</summary>
+    private const float StillFbX0 = 124f, StillFbY0 = 120f, StillFbX1 = 196f, StillFbY1 = 176f;
+
+    /// <summary>Push constants for the hosted <c>sample_framebuffer 2</c> content stand-in: the jittered NDC rect of
+    /// the glass panel and the render target's inverse size.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StillFbPush { public Vector4 Rect, InvSize; }
+
+    private const string StillFbVs = Version + """
+        layout(push_constant) uniform StillFbPc { vec4 uRect; vec4 uInvSize; };
+        layout(location = 0) out vec2 vLocal;
+        void main()
+        {
+            const vec2 c[6] = vec2[](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
+                                     vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
+            vec2 q = c[gl_VertexIndex];
+            vLocal = q;
+            gl_Position = vec4(mix(uRect.xy, uRect.zw, q), 0.55, 1.0);
+        }
+        """;
+
+    private const string StillFbFs = Version + """
+        layout(push_constant) uniform StillFbPc { vec4 uRect; vec4 uInvSize; };
+        layout(location = 0) in vec2 vLocal;
+        layout(location = 0) out vec4 oCol;
+        layout(set = 0, binding = 0) uniform sampler2D uFbColor;
+        layout(set = 0, binding = 1) uniform sampler2D uFbDepth;
+        vec3 ApplyColorSpace(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+        vec3 RevertColorSpace(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
+        vec4 CxTexFBColor(vec2 uv) { vec4 c = texture(uFbColor, uv); return vec4(RevertColorSpace(c.rgb), c.a); }
+        vec4 CxGlDepth(sampler2D s, vec2 uv) { return vec4(1.0) - texture(s, uv); }
+        void main()
+        {
+            gl_FragDepth = gl_FragCoord.z;
+            vec2 uv = gl_FragCoord.xy * uInvSize.xy;
+            vec2 refractOff = vec2(sin(vLocal.y * 6.2831853), cos(vLocal.x * 6.2831853)) * vec2(2.5 / 320.0, 2.5 / 180.0);
+            vec2 suv = clamp(uv + refractOff, uInvSize.xy * 0.5, vec2(1.0) - uInvSize.xy * 0.5);
+            vec3 bg = CxTexFBColor(suv).rgb;
+            float glBgDepth = CxGlDepth(uFbDepth, suv).x;
+            float cxContentFragDepth = mix(0.45, glBgDepth, 0.25);
+            vec3 tinted = mix(bg, vec3(0.18, 0.62, 0.78), 0.35);
+            oCol = vec4(ApplyColorSpace(tinted), 1.0);
+            gl_FragDepth = clamp(1.0 - cxContentFragDepth, 0.0, 1.0);
+        }
+        """;
+
     /// <summary>The kinds of content the view holds, each with a stand-in and the part of the screen it is judged on.</summary>
-    internal enum StillKind { Wall, Grass, Glow, Sparks, Sky, Creature }
+    internal enum StillKind { Wall, Grass, Glow, Sparks, Sky, Creature, FbContent }
 
     /// <summary>Each kind as a failure names it.</summary>
     private static readonly string[] StillNames =
-        ["the wall", "the grass", "the fireball's glow", "the shower of sparks", "the sky", "the outlined creature"];
+        ["the wall", "the grass", "the fireball's glow", "the shower of sparks", "the sky", "the outlined creature", "the refracting glass"];
 
     /// <summary>The sparks' centres, in display pixels: each a point too small for one render texel, as a spark is.</summary>
     private static readonly Vector2[] StillSparks =
@@ -69,6 +118,11 @@ internal static partial class GpuGolden
             float blade = x / 3.3f + 0.15f * MathF.Sin(y * 0.4f);
             return (blade - MathF.Floor(blade) < 0.4f ? new Vector3(0.12f, 0.45f, 0.08f) : new Vector3(0.03f, 0.12f, 0.02f), 0.6f);
         }
+        if (x >= 120f && x < 200f && y >= 120f)
+        {
+            bool tile = (((int)((x - 120f) / 10f) + (int)((y - 120f) / 10f)) & 1) == 0;
+            return (tile ? new Vector3(0.52f, 0.44f, 0.30f) : new Vector3(0.22f, 0.18f, 0.14f), 0.3f);
+        }
         return (new Vector3(0.32f, 0.28f, 0.22f), 0.3f);
     }
 
@@ -111,7 +165,8 @@ internal static partial class GpuGolden
             StillKind.Glow => fire,
             StillKind.Sparks => px >= 212f && px < 296f && py >= 58f && py < 112f,
             StillKind.Sky => py >= 2f && py < 46f && (px < 136f || px >= 184f),
-            _ => px >= 136f && px < 184f && py >= 28f && py < 112f,
+            StillKind.Creature => px >= 136f && px < 184f && py >= 28f && py < 112f,
+            _ => px >= 132f && px < 188f && py >= 128f && py < 168f,
         };
     }
 
@@ -128,14 +183,35 @@ internal static partial class GpuGolden
         Post.Aa.V = aa; Post.Scale.V = scale;
         int rw = PostChain.RenderSize(StillDw), rh = PostChain.RenderSize(StillDh);
         ImageId hdr = PostImage(vk, Format.Rgba16F, rw, rh, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.ColorTarget | ImageUse.Storage | ImageUse.CopySrc, "golden still colour");
-        ImageId depth = PostImage(vk, Format.R32F, rw, rh, ImageUse.Sampled | ImageUse.CopyDst, "golden still depth");
+        ImageId depth = PostImage(vk, Format.D32F, rw, rh, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc | ImageUse.DepthTarget, "golden still depth");
+        ImageId fbCol = PostImage(vk, Format.Rgba16F, rw, rh, ImageUse.Sampled | ImageUse.CopyDst, "golden still fb colour");
+        ImageId fbDep = PostImage(vk, Format.D32F, rw, rh, ImageUse.Sampled | ImageUse.CopyDst, "golden still fb depth");
+        SamplerId fbSamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        byte[]? fbVsSpv = VulkanToolchain.Compile(StillFbVs, "golden still fb vs", ShaderKind.VertexShader, out string fbVsErr);
+        byte[]? fbFsSpv = VulkanToolchain.Compile(StillFbFs, "golden still fb fs", ShaderKind.FragmentShader, out string fbFsErr);
+        if (fbVsSpv == null || fbFsSpv == null) log.Always($"GpuGolden: still frame fb stage did not compile -- {(fbVsSpv == null ? fbVsErr : fbFsErr)}");
+        ShaderId fbVs = fbVsSpv == null ? default : vk.CreateShader(ShaderStage.Vertex, fbVsSpv, "golden still fb vs");
+        ShaderId fbFs = fbFsSpv == null ? default : vk.CreateShader(ShaderStage.Fragment, fbFsSpv, "golden still fb fs");
+        PipelineId fbPipe = default;
+        if (!fbVs.IsNull && !fbFs.IsNull)
+        {
+            var pd = new PipelineDesc
+            {
+                Vs = fbVs, Fs = fbFs, Topo = Topology.Triangles, Raster = new RasterState(CullMode.None),
+                Depth = new DepthState(true, true, WorldDepth.NearerOrEqual), Label = "golden still fb content",
+            };
+            pd.Targets.ColorCount = 1; pd.Targets.Colors[0] = Format.Rgba16F; pd.Targets.Depth = Format.D32F; pd.Targets.Samples = 1;
+            pd.Blend[0] = new AttachmentBlend(false, BlendFactor.One, BlendFactor.Zero, BlendFactor.One, BlendFactor.Zero);
+            fbPipe = vk.CreatePipeline(in pd);
+        }
         BufferId rb = vk.CreateBuffer(new BufferDesc(StillDw * StillDh * 4, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden still read"));
         try
         {
             PostStack.StockGettersFixture(true);
             string? why = Fsr.On ? FsrReadyHeld(vk, rw, rh, StillDw, StillDh) : null;
             bool made = why == null && vk.Resize(StillDw, StillDh) && AlloyRenderer.VkFixtureEnsure(vk, rw, rh, log)
-                        && !hdr.IsNull && !depth.IsNull && !rb.IsNull;
+                        && !hdr.IsNull && !depth.IsNull && !fbCol.IsNull && !fbDep.IsNull
+                        && !fbSamp.IsNull && !fbPipe.IsNull && !rb.IsNull;
             check.Expect(made, $"still frame ({aa} at {scale}): {(why ?? "the golden's images and screen were made")} (logged above)");
             if (!made) return null;
             Fsr.Revoke();
@@ -144,6 +220,8 @@ internal static partial class GpuGolden
             Matrix4x4 view = Matrix4x4.Identity;
             int* viewport = stackalloc int[4] { 0, 0, rw, rh };
             int* display = stackalloc int[4] { 0, 0, StillDw, StillDh };
+            Span<ColorAttachment> fbCols = stackalloc ColorAttachment[1];
+            fbCols[0] = new ColorAttachment(hdr, 0, 0, LoadOp.Load, StoreOp.Store, default);
             float sx = (float)StillDw / rw, sy = (float)StillDh / rh;
             var colour = new Half[rw * rh * 4];
             var depths = new float[rw * rh];
@@ -187,6 +265,25 @@ internal static partial class GpuGolden
                 projJ.M31 += jx * proj.M34; projJ.M32 += jy * proj.M34;
                 Matrix4x4 vpJ = view * projJ, vpC = view * proj;
                 var cl = new CommandList("golden still", 1 << 14, log);
+                var copyReg = new ImageRegion(0, 0, 0, 0);
+                cl.CopyImage(new CopyImageCmd(hdr, copyReg, fbCol, copyReg, rw, rh, 1));
+                cl.CopyImage(new CopyImageCmd(depth, copyReg, fbDep, copyReg, rw, rh, 1));
+                cl.ReadImages([fbCol, fbDep]);
+                cl.BeginRenderPass(new RenderPassDesc(fbCols, new DepthAttachment(depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
+                cl.SetViewport(0, 0, rw, rh);
+                cl.SetScissor(0, 0, rw, rh);
+                cl.SetPipeline(fbPipe);
+                cl.BindSet(0, new BindSet(default, default, [new ImageBinding(0, fbCol, fbSamp), new ImageBinding(1, fbDep, fbSamp)], default));
+                var fbPush = new StillFbPush
+                {
+                    Rect = new Vector4(2f * StillFbX0 / StillDw - 1f + jx, 2f * StillFbY0 / StillDh - 1f + jy,
+                                       2f * StillFbX1 / StillDw - 1f + jx, 2f * StillFbY1 / StillDh - 1f + jy),
+                    InvSize = new Vector4(1f / rw, 1f / rh, 0f, 0f),
+                };
+                cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<StillFbPush>(in fbPush)));
+                cl.Draw(6);
+                cl.EndRenderPass();
+                cl.ReadImages([hdr, depth]);
                 if (!AlloyRenderer.VkPostTail(vk, cl, hdr, depth, vk.Screen(), &vpJ, &vpC, view, projJ, viewport, display, 0.5f, 200f, log)
                     || !vk.Submit(cl)) { check.Expect(false, "still frame: the post tail was refused (logged above)"); return null; }
                 byte[]? got = PostRead(vk, log, vk.Screen(), StillDw, StillDh, 4, rb);
@@ -225,7 +322,9 @@ internal static partial class GpuGolden
             PostStack.StockGettersFixture(false);
             AlloyRenderer.VkMaskFixture(vk, 0, 0, default, log);
             if (keepScreen.W > 0) vk.Resize(keepScreen.W, keepScreen.H);
-            vk.Destroy(rb); vk.Destroy(depth); vk.Destroy(hdr);
+            vk.Destroy(rb); vk.Destroy(fbPipe); vk.Destroy(fbVs); vk.Destroy(fbFs);
+            vk.Destroy(fbSamp); vk.Destroy(fbDep); vk.Destroy(fbCol);
+            vk.Destroy(depth); vk.Destroy(hdr);
             Post.Aa.V = keepAa; Post.Scale.V = keepScale;
             PostChain.JitterX = keepJx; PostChain.JitterY = keepJy;
         }

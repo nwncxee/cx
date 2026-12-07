@@ -32,6 +32,8 @@ internal static partial class GpuGolden
         CxGoldRec uDraw[1];
         int vDraw;
         vec4 FragmentColor; vec3 vFragmentNormal;
+        vec3 vSurfaceNormal = vec3(0.0, 0.0, 1.0), vViewToSurface_n = vec3(0.0, 0.0, -1.0);
+        const mat4 m_view = mat4(1.0), m_view_inv = mat4(1.0);
         float fSpecularity, fRoughness, fMetallicness; vec3 SpecularColor;
         #define MATERIAL_SPECULARITY_VALUE fSpecularity
         #define MATERIAL_ROUGHNESS_VALUE fRoughness

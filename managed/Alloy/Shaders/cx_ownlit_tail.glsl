@@ -127,9 +127,6 @@
     {
         // both targets get mipped: one non-finite or blown texel becomes a whole coarse block of the reflection
         lit = any(isnan(lit)) || any(isinf(lit)) ? vec3(0.0) : min(lit, vec3(CX_SSR_MAX));
-#if defined(CX_CONTENT_FRAGDEPTH) && !defined(CX_DEFERRED)
-        gl_FragDepth = gl_FragCoord.z;
-#endif
         // CX-51: the mirrored draw keeps everything, creatures included; alpha 1 = something is mirrored here
         if (uCapture == 2) { frag = vec4(lit, 1.0); return; }
         if (CxSkinned(d.feat) || d.feat.w < 0.0) discard;
@@ -215,10 +212,11 @@
     outC = CxHostPost(outC);
 #endif
 #if defined(CX_CONTENT_FRAGDEPTH) && !defined(CX_DEFERRED)
+    if (cxContentFragDepth >= 0.0)
 #ifdef CX_CAST
-    gl_FragDepth = cxContentFragDepth >= 0.0 ? cxContentFragDepth : gl_FragCoord.z;
+        gl_FragDepth = clamp(cxContentFragDepth, 0.0, 1.0);
 #else
-    gl_FragDepth = cxContentFragDepth >= 0.0 ? (1.0 - cxContentFragDepth) : gl_FragCoord.z;
+        gl_FragDepth = clamp(1.0 - cxContentFragDepth, 0.0, 1.0);
 #endif
 #endif
 #ifdef CX_GLOW_WRITE
