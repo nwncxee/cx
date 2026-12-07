@@ -41,6 +41,7 @@ internal static class AirMistLightRegressions
         TallSlabShadowAligned(check);
         NightScatterRatioBounded(check);
         ClusteredLampsOrderIndependent(check);
+        ChasmBackgroundContinuity(check);
         FogHidesFarMist(check);
         log.Info(check.Ok ? "AirMistLightRegressions.SelfCheck: passed" : "AirMistLightRegressions.SelfCheck: FAILED");
         return check.Ok;
@@ -123,7 +124,8 @@ internal static class AirMistLightRegressions
                   && cs.Contains("shSub", StringComparison.Ordinal)
                   && cs.Contains("CxAirSunShadow(sj)", StringComparison.Ordinal)
                   && cs.Contains("CxAirSunShadow(shP)", StringComparison.Ordinal)
-                  && cs.Contains("CxAirLampVis(s0, shP", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLamps(p, shP, viewD)", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLampVis(slot, shAt, viewD)", StringComparison.Ordinal)
                   && !cs.Contains("mix(sun0, sun1", StringComparison.Ordinal),
             "cx_airdust_cs evaluates floor-projected sub-stepped sun shadows and per-step floor-projected local lamp visibility");
     }
@@ -203,10 +205,47 @@ internal static class AirMistLightRegressions
                   && cs.Contains("CxCluster(", StringComparison.Ordinal)
                   && cs.Contains("CxListWalk(", StringComparison.Ordinal)
                   && cs.Contains("CxListIdx(", StringComparison.Ordinal)
-                  && cs.Contains("CxAirLampVis(b0, shP", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLamps(p, shP, viewD)", StringComparison.Ordinal)
                   && !cs.Contains("sLampAt", StringComparison.Ordinal)
-                  && !cs.Contains("CX_AIR_LAMPS", StringComparison.Ordinal),
-            "cx_airdust_cs walks froxel clusters instead of uLights[0..31] and shadows secondary cube lights");
+                  && !cs.Contains("CX_AIR_LAMPS", StringComparison.Ordinal)
+                  && !cs.Contains("probe[", StringComparison.Ordinal)
+                  && !cs.Contains("steepDown", StringComparison.Ordinal),
+            "cx_airdust_cs walks froxel clusters per active step without uLights[0..31], probe stretching, or steepDown drop holes");
+    }
+
+    // Given a mist-covered walkway/rim overlooking a deep chasm with a far mist ledge behind it
+    // When rays cross the foreground mist lip onto the deep chasm (dir.z < -0.4) or across the chasm onto far mist
+    // Then foreground mist keeps both its opacity (no CX_AIR_DROP hole) and its foreground lamp lighting (no probe stretch).
+    private static void ChasmBackgroundContinuity(Checker check)
+    {
+        List<Tile> chasm = Ground(40f, 1f, (_, _) => -6f, (x, _) => x < -20f ? Stone : Nonwalk);
+        Deck(chasm, -14f, -18f, 2f, 18f, 0f, MistFixture.Water);
+        Deck(chasm, 24f, -18f, 34f, 18f, 0f, MistFixture.Water);
+        Enter(WetMeadow, chasm, 0f, true);
+        Go(Gather, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var f = new AirDustMarch.Field(Sent, lumps: 0f);
+
+        // 1. Steep downward ray (dir.z < -0.4) over the walkway rim into the nearby chasm pit (-6 m).
+        var eyeSteep = new Vector3(-2.5f, 0.5f, 2.4f);
+        var surfRim = new Vector3(1.5f, 0.5f, 0.05f);
+        Vector3 dirSteep = Vector3.Normalize(surfRim - eyeSteep);
+        var surfPit = eyeSteep + dirSteep * ((eyeSteep.Z - (-6f)) / -dirSteep.Z);
+        float keepRim = f.March(eyeSteep, surfRim, Moon, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+        float keepPit = f.March(eyeSteep, surfPit, Moon, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+        check.Expect(dirSteep.Z < -0.4f && keepRim < 0.95f && keepPit <= keepRim + 0.02f,
+            $"steep downward chasm ray keeps foreground rim mist without drop hole (dirZ={dirSteep.Z:F2}, rim={keepRim:P1}, pit={keepPit:P1})");
+
+        // 2. Low ray through lamp-lit foreground mist crossing a 22 m empty chasm to a dark far mist ledge.
+        var eyeLow = new Vector3(-12f, 0.5f, 0.6f);
+        var nearLamp = new AirDustMarch.Point(new Vector3(-4f, 0.5f, 1.0f), 6f, new Vector3(1f, 0.85f, 0.6f));
+        ReadOnlySpan<AirDustMarch.Point> lamps = [nearLamp];
+        var darkAmb = new AirDustMarch.Shine(new Vector3(0.005f, 0.005f, 0.01f), Vector3.Zero);
+        (_, Vector3 addNear) = f.March(eyeLow, new Vector3(1f, 0.5f, 0.6f), darkAmb, lamps);
+        (_, Vector3 addAcross) = f.March(eyeLow, new Vector3(32f, 0.5f, 0.6f), darkAmb, lamps);
+        check.Expect(Luma(addNear) > 0.02f && Luma(addAcross) >= 0.80f * Luma(addNear),
+            $"foreground lamp-lit mist stays lit when ray reaches far mist across chasm (near={Luma(addNear):F4}, across={Luma(addAcross):F4})");
     }
 
     // Given the mist over a lake that lies wholly past the area's fog end
