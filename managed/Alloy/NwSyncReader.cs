@@ -416,6 +416,14 @@ internal static unsafe class NwSyncReader
         return user == null ? null : Path.Combine(user, DirName);
     }
 
+    /// <summary>Outcome of a single <see cref="TryRead(ReadOnlySpan{byte}, ushort, out byte*, out int, out ReadStatus)"/>
+    /// call, distinguishing transient SQLite lock / manifest-edge contention from a genuine missing row.</summary>
+    internal enum ReadStatus : byte { Hit, Miss, Busy, Closed, Error }
+
+    /// <summary>Bounded SQLite busy timeout on read-only NWSync handles so brief engine download/checkpoint locks
+    /// resolve in place instead of failing textures onto permanent white stand-ins.</summary>
+    private const int BusyTimeoutMs = 50;
+
     /// <summary>
     /// The resource's bytes, decompressed, or false. Any thread: the caller's own handles are built on its first
     /// call and rebound when the manifest changes under it. <paramref name="resref"/> is extensionless and
@@ -423,9 +431,14 @@ internal static unsafe class NwSyncReader
     /// <paramref name="data"/> is <c>NativeMemory.Alloc</c>ed and the CALLER frees it; every miss is counted.
     /// </summary>
     internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size, bool background = false)
+        => TryRead(resref, restype, out data, out size, out _, background);
+
+    /// <inheritdoc cref="TryRead(ReadOnlySpan{byte}, ushort, out byte*, out int, bool)"/>
+    internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size, out ReadStatus status, bool background = false)
     {
         data = null;
         size = 0;
+        status = ReadStatus.Closed;
         if (!_armed) return false;
         Bump(ref _calls);
 
@@ -441,7 +454,7 @@ internal static unsafe class NwSyncReader
         if (!ReferenceEquals(src, r.Bound)) r.Ok = Rebind(r, src, background);
         if (!r.Ok) { Bump(ref _closedMiss); return false; }
 
-        if (resref.Length is 0 or > ResRefMax) { Bump(ref _metaMiss); return false; }
+        if (resref.Length is 0 or > ResRefMax) { Bump(ref _metaMiss); status = ReadStatus.Miss; return false; }
         byte* rr = stackalloc byte[ResRefMax];
         int rn = 0;
         for (int i = 0; i < resref.Length && resref[i] != 0; i++)
@@ -449,7 +462,7 @@ internal static unsafe class NwSyncReader
             byte c = resref[i];
             rr[rn++] = (byte)(c is >= (byte)'A' and <= (byte)'Z' ? c + ('a' - 'A') : c);
         }
-        if (rn == 0) { Bump(ref _metaMiss); return false; }
+        if (rn == 0) { Bump(ref _metaMiss); status = ReadStatus.Miss; return false; }
 
         byte* sha = stackalloc byte[HexLen + 1];
         void* blob = null;
@@ -460,12 +473,13 @@ internal static unsafe class NwSyncReader
         bool hasPackKey = false;
         bool packHit = false;
         int packOff = 0, packLen = 0;
-        bool gotBlob = false;
+        bool metaOk = false, metaBusy = false, gotBlob = false, fetchBusy = false;
         if (background) WaitBackgroundIo(acquirePermit: true);
         else BeginForeground();
         try
         {
-            if (MetaLookup(r, rr, rn, restype, sha))
+            metaOk = MetaLookup(r, rr, rn, restype, sha, out metaBusy);
+            if (metaOk)
             {
                 if (pack != null && TryParsePackKey(sha, out packKey))
                 {
@@ -473,7 +487,7 @@ internal static unsafe class NwSyncReader
                     packHit = pack.TryRead(packKey, ref r.PackScratch, out packOff, out packLen);
                 }
                 if (!packHit)
-                    gotBlob = Fetch(r, sha, out blob, out blobLen);
+                    gotBlob = Fetch(r, sha, out blob, out blobLen, out fetchBusy);
             }
         }
         finally
@@ -494,17 +508,18 @@ internal static unsafe class NwSyncReader
             {
                 // Verified pack payload failed NSYC framing: fall back cleanly to SQLite.
                 BeginForeground();
-                try { gotBlob = Fetch(r, sha, out blob, out blobLen); }
+                try { gotBlob = Fetch(r, sha, out blob, out blobLen, out fetchBusy); }
                 finally { EndForeground(); }
-                if (!gotBlob) return false;
+                if (!gotBlob) { status = fetchBusy ? ReadStatus.Busy : ReadStatus.Miss; return false; }
                 ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
                 EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
-                if (!ok) return false;
+                if (!ok) { status = ReadStatus.Error; return false; }
             }
         }
         else
         {
-            if (!gotBlob) return false;
+            if (!metaOk) { status = metaBusy ? ReadStatus.Busy : ReadStatus.Miss; return false; }
+            if (!gotBlob) { status = fetchBusy ? ReadStatus.Busy : ReadStatus.Miss; return false; }
             if (hasPackKey && pack != null && ShouldEnqueuePack(restype, blobLen, background))
             {
                 byte[] copy = GC.AllocateUninitializedArray<byte>(blobLen);
@@ -514,7 +529,7 @@ internal static unsafe class NwSyncReader
             ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
             // The blob belongs to the statement, so it must be let go before anything else steps it.
             EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
-            if (!ok) return false;
+            if (!ok) { status = ReadStatus.Error; return false; }
         }
 
         if (!ReferenceEquals(_source, src))
@@ -525,9 +540,11 @@ internal static unsafe class NwSyncReader
             data = null;
             size = 0;
             Bump(ref _staleMiss);
+            status = ReadStatus.Busy;
             return false;
         }
         Bump(ref _hits);
+        status = ReadStatus.Hit;
         return true;
     }
 
@@ -808,9 +825,9 @@ internal static unsafe class NwSyncReader
             Fail("open", ref _errors, $"cannot open {path}: {why}");
             return false;
         }
-        // Never wait: the engine's downloader and housekeeping write these files from its task threads, and a
-        // worker blocked on their transaction is worse than a miss.
-        EngineFn.Sqlite3BusyTimeout(h, 0);
+        // Short bounded wait: brief engine checkpoints/writes clear cleanly without stranding textures, while a
+        // longer lock still returns SQLITE_BUSY so callers can retry instead of stalling indefinitely.
+        EngineFn.Sqlite3BusyTimeout(h, BusyTimeoutMs);
         if ((flags & 0x1) != 0)   // SQLITE_OPEN_READONLY: keep meta index mapped, avoid redundant 256 MiB mmaps/caches per thread on multi-GB shards
         {
             ExecPragma(h, "PRAGMA query_only = ON");
@@ -857,9 +874,10 @@ internal static unsafe class NwSyncReader
 
     /// <summary>manifest + resref + restype -&gt; the resource's own SHA-1 hex, written NUL-terminated into
     /// <paramref name="sha"/> (41 bytes).</summary>
-    private static bool MetaLookup(Reader r, byte* resref, int rn, ushort restype, byte* sha)
+    private static bool MetaLookup(Reader r, byte* resref, int rn, ushort restype, byte* sha, out bool busy)
     {
         long t0 = Stopwatch.GetTimestamp();
+        busy = false;
         IntPtr st = r.MetaStmt;
         EngineFn.Sqlite3Reset(st);
         // SQLITE_STATIC (a null destructor): both buffers stay put until the reset below.
@@ -870,7 +888,7 @@ internal static unsafe class NwSyncReader
         bool got = false;
         if (rc != SqliteRow)
         {
-            if (Busy(rc)) Bump(ref _busyMiss); else Bump(ref _metaMiss);
+            if (Busy(rc)) { busy = true; Bump(ref _busyMiss); } else Bump(ref _metaMiss);
         }
         else
         {
@@ -895,12 +913,12 @@ internal static unsafe class NwSyncReader
     /// <summary>The stored blob for a SHA-1: every shard is queried in name order and the first row wins (the
     /// engine's own shard-to-hash set lives in its heap, so there is nothing to ask). The pointer is the
     /// statement's and is live only until that statement is reset -- the caller does that.</summary>
-    private static bool Fetch(Reader r, byte* sha, out void* blob, out int len)
+    private static bool Fetch(Reader r, byte* sha, out void* blob, out int len, out bool busy)
     {
         long t0 = Stopwatch.GetTimestamp();
         blob = null;
         len = 0;
-        bool busy = false;
+        busy = false;
         int start = (uint)r.LastShard < (uint)r.Shards ? r.LastShard : 0;
         if (r.Bound?.ShardIndex is { } idx && idx.TryGetValue(ShaKey(sha), out byte hinted) && hinted < r.Shards)
             start = hinted;
@@ -1286,11 +1304,11 @@ internal static unsafe class NwSyncReader
             _manifests.Clear();
             CloseThread();
             lock (_said) _said.Clear();
-            ok &= !TryRead("cx_check"u8, FixtureResType, out _, out _);        // closed: refused, not read
+            ok &= !TryRead("cx_check"u8, FixtureResType, out _, out _, out ReadStatus stClosed) && stClosed == ReadStatus.Closed;        // closed: refused, not read
 
             Open(manifest, dir);
             ok &= _source != null;
-            ok &= TryRead("cx_check"u8, FixtureResType, out byte* got, out int n) && n == plain.Length;
+            ok &= TryRead("cx_check"u8, FixtureResType, out byte* got, out int n, out ReadStatus stHit) && stHit == ReadStatus.Hit && n == plain.Length;
             if (ok)
             {
                 ok &= new ReadOnlySpan<byte>(got, n).SequenceEqual(plain);
@@ -1299,8 +1317,22 @@ internal static unsafe class NwSyncReader
             // The store is binary-collated and the engine writes lowercase, so an upper-case resref must still hit.
             ok &= TryRead("CX_CHECK"u8, FixtureResType, out byte* up, out int un) && un == plain.Length;
             if (up != null) NativeMemory.Free(up);
-            ok &= !TryRead("cx_nope"u8, FixtureResType, out _, out _);         // unknown resref
-            ok &= !TryRead("cx_check"u8, 1, out _, out _);                     // right resref, wrong restype
+            ok &= !TryRead("cx_nope"u8, FixtureResType, out _, out _, out ReadStatus stMiss) && stMiss == ReadStatus.Miss;         // unknown resref
+            ok &= !TryRead("cx_check"u8, 1, out _, out _, out ReadStatus stType) && stType == ReadStatus.Miss;                     // right resref, wrong restype
+            // Exclusive lock on the meta DB: reader must surface ReadStatus.Busy instead of conflating with a missing row.
+            if (OpenDb(Path.Combine(dir, MetaFile), OpenWrite, out IntPtr lockDb))
+            {
+                byte[] beginSql = System.Text.Encoding.UTF8.GetBytes("BEGIN EXCLUSIVE;\0");
+                byte[] endSql = System.Text.Encoding.UTF8.GetBytes("ROLLBACK;\0");
+                int lockRc;
+                fixed (byte* p = beginSql) lockRc = EngineFn.Sqlite3Exec(lockDb, p, IntPtr.Zero, IntPtr.Zero, null);
+                if (lockRc == SqliteOk)
+                {
+                    ok &= !TryRead("cx_check"u8, FixtureResType, out _, out _, out ReadStatus stBusy) && stBusy == ReadStatus.Busy;
+                    fixed (byte* p = endSql) _ = EngineFn.Sqlite3Exec(lockDb, p, IntPtr.Zero, IntPtr.Zero, null);
+                }
+                EngineFn.Sqlite3CloseV2(lockDb);
+            }
             ok &= _tls is { Shards: 1 } && _errors == 0;
             ok &= Concurrent(log, plain);
 

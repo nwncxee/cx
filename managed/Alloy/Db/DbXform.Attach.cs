@@ -1,4 +1,6 @@
+using System;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using CX.Alloy.Seam;
 using CX.Engine;
 
@@ -107,6 +109,7 @@ public static unsafe partial class DbAnim
         // Through the facade, not into the columns alone: Gob::GetPosition answers the SHELL word and the
         // game's own code reads it by interior address, so a snap that moved only the column would be a lie.
         Facade.SetXform(SceneDb.Objects.IdAt(i), SceneDb.ObjFacade[i], p, q);
+        RecordChildXform(i, in p, in q);
         Moved(i);
     }
 
@@ -339,11 +342,42 @@ public static unsafe partial class DbAnim
         _kidNext[child] = 0;
     }
 
+    /// <summary>Maximum world-unit drift a non-static attached child may travel before <see cref="ComposeChild"/>
+    /// marks <see cref="Dirty.Xform"/> to refresh its cull and caster spheres; well below <c>RouteSlackUnits</c>
+    /// (3 u) so off-frustum or teleporting children never strand their spheres while idle breathing stays free.</summary>
+    private const float ChildXformDrift = 0.5f;
+    private const float ChildXformDriftSq = ChildXformDrift * ChildXformDrift;
+    /// <summary>Minimum quaternion dot magnitude (~30 deg) before a rotating non-static child refreshes its spheres.</summary>
+    private const float ChildXformRotDot = 0.9659258f;
+
+    private sealed class ChildXformState
+    {
+        public readonly Vector3[] Pos = new Vector3[SceneDb.MaxObjects];
+        public readonly Quaternion[] Rot = new Quaternion[SceneDb.MaxObjects];
+        public readonly bool[] Has = new bool[SceneDb.MaxObjects];
+    }
+    private static readonly ChildXformState _childXform = new();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RecordChildXform(int c, in Vector3 p, in Quaternion q)
+    {
+        _childXform.Pos[c] = p;
+        _childXform.Rot[c] = q;
+        _childXform.Has[c] = true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool ChildXformDrifted(int c, in Vector3 p, in Quaternion q)
+        => !_childXform.Has[c]
+        || Vector3.DistanceSquared(p, _childXform.Pos[c]) > ChildXformDriftSq
+        || MathF.Abs(Quaternion.Dot(q, _childXform.Rot[c])) < ChildXformRotDot;
+
     /// <summary>Every column this file keeps for <paramref name="i"/>, for a RECYCLED record: the link to its
     /// old parent, and the children that were riding the record's previous tenant.</summary>
     internal static void ForgetKids(int i)
     {
         UnlinkChild(i);
+        _childXform.Has[i] = false;
         for (int c = _kidHead[i]; c != 0; )
         {
             int next = _kidNext[c];
@@ -415,7 +449,11 @@ public static unsafe partial class DbAnim
                     g.Rot = q;
                 }
                 _flags[c] |= ObjAnim.Moved;
-                if ((SceneDb.ObjFlags[c] & ObjFlag.Static) != 0) SceneDb.Objects.Mark(c, Dirty.Xform);
+                if ((SceneDb.ObjFlags[c] & ObjFlag.Static) != 0 || ChildXformDrifted(c, in p, in q))
+                {
+                    RecordChildXform(c, in p, in q);
+                    SceneDb.Objects.Mark(c, Dirty.Xform);
+                }
             }
             composed = ComposeIndexCore(c, placeChildren: true);
         }
