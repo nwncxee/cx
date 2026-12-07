@@ -19,6 +19,7 @@ uniform float uAlphaCut;
 // skyfade gob is. A uniform rather than a per-draw record field because the whole unlit class shares
 // one value and the sky changes it at most once per role.
 uniform vec3 uTint;
+uniform int uDisplayBlend;
 layout(location = 0) out vec4 frag;
 #ifndef CX_GLOW_WRITE
 #define CX_GLOW_WRITE 0
@@ -37,7 +38,7 @@ void main()
     if (uViz == 4) { frag = vec4(1.0, 0.0, 1.0, 1.0); return; }
     vec4 t = texture(uTex, vUV, uLodBias);
     if (uAlphaCut >= 0.0 && t.a <= uAlphaCut) discard;
-    vec3 rgb = CxOwnedAlbedo(t.rgb * uTint, CX_GLOW_WRITE != 0);
+    vec3 rgb = CxOwnedAlbedo(t.rgb * uTint, CX_GLOW_WRITE != 0 || uDisplayBlend != 0);
     // the sky's horizon band only -- an unlit PART is never fogged (vanilla compiles it FOG 0)
     if (uSkyFog > 0.0) rgb = CxFogSky(rgb, vWorld, uSkyFog);
     frag = CxOitOut(vec4(rgb, t.a * vAlpha));

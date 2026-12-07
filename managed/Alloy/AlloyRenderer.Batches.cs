@@ -592,7 +592,8 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary><see cref="Issue.SitsOitOut"/> off slot <paramref name="i"/>'s columns.</summary>
-    private static bool SlotSitsOitOut(int i) => Issue.SitsOitOut(_oSrc[i], _oDst[i]);
+    private static bool SlotSitsOitOut(int i)
+        => Issue.SitsOitOut(Issue.BlendedAlphaHost(_oLit[i], (int)_oFeat[i * 4]), _oSrc[i], _oDst[i]);
 
     /// <summary>One sort word: the rank, then the back-to-front position (unique, so the sort is stable), then the
     /// keyhole bit, which rides below the position and so never orders anything.</summary>

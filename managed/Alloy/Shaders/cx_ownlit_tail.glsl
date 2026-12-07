@@ -221,6 +221,8 @@
 #endif
 #ifdef CX_GLOW_WRITE
     outC.rgb = CxDisplay(outC.rgb);
+#elif !defined(CX_DEFERRED)
+    if (uDisplayBlend != 0) outC.rgb = CxDisplay(outC.rgb);
 #endif
     frag = CxOitOutDz(outC, cxOitDz);
 }

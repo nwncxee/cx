@@ -186,7 +186,7 @@ public sealed unsafe partial class AlloyRenderer
             for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
             {
                 if (!BlendLaysDepth(g)) continue;
-                if (Issue.SitsOitOut(_gSrc[g], _gDst[g])) continue;
+                if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g])) continue;
                 if (!any)
                 {
                     cl.CopyImage(new CopyImageCmd(s.Depth, new ImageRegion(0, 0, 0, 0), o.FrontDepth, new ImageRegion(0, 0, 0, 0), w, h, 1));

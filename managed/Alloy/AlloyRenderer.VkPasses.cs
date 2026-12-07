@@ -245,17 +245,33 @@ public sealed unsafe partial class AlloyRenderer
         var fwd = new VkRange(false, true, false, washes, VkTargets.Forward, false, VkDecalSkip);
         // the layer's readers are done with the blended range: additive takes it as GL does after DecalLayer.End
         VkRange add = fwd with { DepthMask = false, Decal = DecalLayer.ModeNone };
+        bool disp = false;
+        bool wantDisp = !_capturing && viz == 0 && _gOpaqueEnd < _gBlendEnd && VkHdrSpaceReady(vk, log);
         if (oit)
         {
+            bool oitDisp = wantDisp && OitPass.Viz == 0;
+            long oitBefore = s.Drawn;
             s.Oit = true;
             s.OitOut = 0;
+            s.DisplayBlend = oitDisp;
             ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd with { DepthMask = false, Targets = VkTargets.Oit, Oit = VkOitPart.Accum },
                           vp, viewport, near, far, indirect);
             s.Oit = false;
+            s.DisplayBlend = false;
+            s.LightRec = false;
+            b.Prog = null;
             if (!ok) return false;
+            bool oitDrew = s.Drawn > oitBefore;
             cl.BeginLabel("oit accum"u8);
             VkOitFlush(cl, side, s, arena0);
             cl.EndLabel();
+            disp = oitDisp && (oitDrew || s.OitOut > 0);
+            if (disp)
+            {
+                cl.BeginLabel("hdr to display"u8);
+                VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
+                cl.EndLabel();
+            }
             cl.BeginLabel("oit resolve"u8);
             if (!VkOitResolve(cl, side, s, w, h, log)) return false;
             cl.EndLabel();
@@ -263,11 +279,26 @@ public sealed unsafe partial class AlloyRenderer
             arena0 = s.ArenaUsed;
             b = new VkBound { Fmt = -1, Tex = -1 };
             VkPassStart(side, w, h);
-            // what the accumulation stepped over (non-SrcAlpha/OneMinusSrcAlpha blends), then the class's alpha-tested depth
-            if (s.OitOut > 0) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd with { DepthMask = false, Oit = VkOitPart.Hosted }, vp, viewport, near, far, indirect);
+            // what the accumulation stepped over (non-SrcAlpha/OneMinusSrcAlpha blends and alpha-altering custom
+            // shaders like fs_plt_hair), then the class's alpha-tested depth
+            if (s.OitOut > 0)
+            {
+                s.DisplayBlend = disp;
+                ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd with { DepthMask = false, Oit = VkOitPart.Hosted }, vp, viewport, near, far, indirect);
+                s.DisplayBlend = false;
+                b.Prog = null;
+            }
             VkBlendDepth(side, ref b, vp, viewport, near, far, indirect);
         }
-        else ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd, vp, viewport, near, far, indirect);
+        else
+        {
+            long before = s.Drawn;
+            s.DisplayBlend = wantDisp;
+            ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd, vp, viewport, near, far, indirect);
+            s.DisplayBlend = false;
+            b.Prog = null;
+            disp = wantDisp && s.Drawn > before;
+        }
         // the record is the blended class's alone: every later lit bind uploads the gate off again
         s.LightRec = false;
         b.Prog = null;
@@ -278,9 +309,21 @@ public sealed unsafe partial class AlloyRenderer
         if (!ok) return false;
         colors[0] = new ColorAttachment(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default);
         var forward = new RenderPassDesc(colors[..1], new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear));
+        if (disp && !oit)
+        {
+            cl.BeginLabel("hdr to display"u8);
+            VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: true);
+            cl.EndLabel();
+        }
         cl.BeginLabel("hosted and depth"u8);
         VkFlushPass(cl, side, arena0, in forward);
         cl.EndLabel();
+        if (disp)
+        {
+            cl.BeginLabel("hdr to linear"u8);
+            VkHdrSpaceDispatch(cl, s.HdrSpace, s.HdrSpaceGroup, s.Hdr, w, h, toDisplay: false);
+            cl.EndLabel();
+        }
         cl.EndLabel();
         if (water)
         {
@@ -362,12 +405,68 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary><c>cx_hdrspace_cs</c>'s push block: non-zero encodes linear HDR to display space, zero decodes back.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct VkHdrSpacePush { public int ToDisplay; }
+
+    private const int HdrSpaceGroupWide = 16, HdrSpaceGroupNarrow = 8;
+
+    /// <summary>Square workgroup side for <c>cx_hdrspace_cs</c> that stays within the device's invocation limit.</summary>
+    internal static int VkHdrSpaceGroupFor(int maxInvocations)
+        => maxInvocations >= HdrSpaceGroupWide * HdrSpaceGroupWide ? HdrSpaceGroupWide : HdrSpaceGroupNarrow;
+
+    /// <summary>Compile the in-place HDR colour-space bracket stage for <paramref name="vk"/>.</summary>
+    internal static PipelineId VkBuildHdrSpace(VkBackend vk, out int group)
+    {
+        group = VkHdrSpaceGroupFor(vk.Caps.MaxComputeInvocations);
+        string src = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_hdrspace_cs.glsl")),
+                                             $"CX_HDRSPACE_GROUP {group}");
+        return vk.CreateCompute(src, "vk hdr space bracket");
+    }
+
+    private static bool VkHdrSpaceReady(VkBackend vk, ExtenderLog log)
+    {
+        VkColourState s = _vkc;
+        if (!s.HdrSpaceTried)
+        {
+            s.HdrSpaceTried = true;
+            s.HdrSpace = VkBuildHdrSpace(vk, out s.HdrSpaceGroup);
+            if (s.HdrSpace.IsNull)
+                log.Always("AlloyRenderer: the Vulkan HDR colour-space bracket was REFUSED (logged above) -- "
+                         + "hosted blended passes blend linearly this session");
+        }
+        return !s.HdrSpace.IsNull;
+    }
+
+    /// <summary>Convert <paramref name="hdr"/> in place between linear HDR and display-encoded values.</summary>
+    internal static void VkHdrSpaceDispatch(CommandList cl, PipelineId pipe, int group, ImageId hdr, int w, int h, bool toDisplay)
+    {
+        ReadOnlySpan<ImageBinding> storage = [new(0, hdr)];
+        var push = new VkHdrSpacePush { ToDisplay = toDisplay ? 1 : 0 };
+        cl.SetPipeline(pipe);
+        VkBindTally.Count(VkBindBy.Post);
+        cl.BindSet(0, new BindSet(default, default, default, storage));
+        cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkHdrSpacePush>(in push)));
+        cl.Dispatch((w + group - 1) / group, (h + group - 1) / group);
+    }
+
     /// <summary>Viewport and index buffer for a pass recorded aside.</summary>
     private static void VkPassStart(CommandList side, int w, int h)
     {
         side.SetViewport(0, 0, w, h);
         if (!MeshArena.VkEbo.IsNull) side.BindIndexBuffer(MeshArena.VkEbo, IndexType.U16, 0);
     }
+
+    /// <summary>Only unfurled ground decals may borrow the deferred pass's surface lighting record when the decal
+    /// fold layer is unavailable; independent blended meshes (hair, glass, veils) evaluate their own lighting.</summary>
+    private static bool VkFallbackDecalRecord
+        => _vkdef.Wrote && Lighting.LightRec.V && !_capturing && !_vkDecals.Live
+           && _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd];
+
+    /// <summary>Per-batch eligibility for sampling <c>uLightRec</c>: fallback ground-decal batches drawn blended
+    /// through Alloy's plain lit stage, never hosted content shaders or independent transparent meshes.</summary>
+    internal static bool BatchUsesLightRec(bool fallbackDecalRecord, bool blend, bool decal, bool content, bool inBlendedRange)
+        => fallbackDecalRecord && blend && decal && !content && inBlendedRange;
 
     /// <summary>Hand over every image an earlier pass of this frame WROTE and the draws here read, OUTSIDE the pass:
     /// a bind inside a begun render pass cannot move an image into its read layout, and which program of the pass
@@ -376,8 +475,8 @@ public sealed unsafe partial class AlloyRenderer
     {
         Span<ImageId> arm = stackalloc ImageId[3];
         int n = 0;
-        s.LightRec = _vkdef.Wrote && !_capturing && Lighting.LightRec.V;
-        if (s.LightRec) arm[n++] = _vkdef.LightRec;
+        s.LightRec = false;
+        if (VkFallbackDecalRecord) arm[n++] = _vkdef.LightRec;
         if (SsaoPassVk.Live) arm[n++] = SsaoPassVk.Visibility;
         if (s.Snapshot.Filled) arm[n++] = s.DepthRead;
         cl.ReadImages(arm[..n]);
@@ -705,29 +804,32 @@ public sealed unsafe partial class AlloyRenderer
         BufferId slots = indirect ? CullPassVk.Slots(phase) : s.Slots;
         var push = new VkBatchPush { Solid = r.Interior ? 1 : 0 };
         float pull = WorldDepth.Pull(near, far);
+        bool decalRecord = VkFallbackDecalRecord;
         for (int g = from; g < to; g++)
         {
             byte cls = _gCls[g];
             if (cls == (byte)AlloyClass.Water) { s.Skipped += _gLen[g]; continue; }
             bool lit = _gLit[g];
             bool content = Issue.HostedBody(lit, _gFeat[g]);
-            bool oitOut = Issue.SitsOitOut(_gSrc[g], _gDst[g]);
+            bool altersAlpha = content && ContentPrograms.MayAlterAlpha(_gFeat[g]);
+            bool oitOut = Issue.SitsOitOut(altersAlpha, _gSrc[g], _gDst[g]);
             if (r.Oit == VkOitPart.Accum && oitOut) { s.OitOut++; continue; }
             if (r.Oit == VkOitPart.Hosted && !oitOut) continue;
             bool twin = content && s.GbufWritten && !_capturing && g >= _gOpaqueEnd && _gWash[g] == 0
                         && VkContent(_gFeat[g], ContentVariant.Deferred) != null;
             bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _gWash[g], twin, decal: _gDecal[g], _gSrc[g], _gDst[g]);
             if (r.Interior && !split) continue;
-            if (!r.Gbuf && !r.Interior && Issue.SkipPlainBlendedFallback(content, ContentPrograms.MayAlterAlpha(_gFeat[g]),
-                                                                         ContentPrograms.MayMove(_gFeat[g]), split && r.SplitRan))
-                continue;
             bool deferred = lit && r.Gbuf && (viz == 0 || viz == VizLightFrom)
                             && !_capturing && (g < _gOpaqueEnd || r.Interior);
             bool blend = AlloyClasses.Blends(cls) && !r.Interior;
             // ponytail: a content pair's additive batch writes its linear colour into the glow layer; a glow variant of the pair is the upgrade
             int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
-            // World passes never run custom shaders in forward stage -- only the deferred G-buffer binds a content twin.
-            VkProg? contentProg = Issue.WorldContentVariant(deferred, content) is { } variant ? VkContent(_gFeat[g], variant) : null;
+            // World passes keep custom shaders deferred except blended alpha-altering pairs (e.g. fs_plt_hair), whose
+            // soft < 0.99 fringe runs through the lean forward variant.
+            bool blendForward = blend && r.Targets == VkTargets.Forward && !_capturing;
+            ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha);
+            if (variant == ContentVariant.Forward) ContentPrograms.WantBlended(_gFeat[g]);
+            VkProg? contentProg = variant is { } v ? VkContent(_gFeat[g], v) : null;
             if (contentProg != null && !s.Dev!.UnderHold)
             {
                 int fmt = _gVao[g] & ~DbArenaVaoBit;
@@ -735,6 +837,9 @@ public sealed unsafe partial class AlloyRenderer
                     && !VkTryPipeline(contentProg, fmt, r.Targets, blendKey, out _, asyncOnly: true))
                     contentProg = null;
             }
+            if (!r.Gbuf && !r.Interior && contentProg == null
+                && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(_gFeat[g]), split && r.SplitRan))
+                continue;
             VkProg p = contentProg
                        ?? s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!;
             bool equal = r.MatchDepth && _gPrepassed[g] && !(ShaderFeatures.OutOfPrepass(_gFeat[g]) && contentProg == null);
@@ -748,6 +853,8 @@ public sealed unsafe partial class AlloyRenderer
             push.AoDirect = push.SsaoOn > 0 ? SsaoPass.Direct : 0f;
             // CX-273: fold the layer (a surface pass), or drop a decal batch's fragments it already took
             push.Decal = r.Decal == DecalLayer.ModeSkip && !_gDecal[g] ? DecalLayer.ModeNone : r.Decal;
+            bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content, g >= _gOpaqueEnd && g < _gBlendEnd);
+            if (s.LightRec != inherit) { s.LightRec = inherit; b.Prog = null; }
             push.Pull = wash ? pull : 0f;
             if (!VkBatch(side, ref b, p, g, r.Targets, blendKey, depth, VkRaster(g), slots, p.TexBound ? _gTex[g] : 0, ref push,
                          vp, viewport, near, far, phase, indirect)) continue;

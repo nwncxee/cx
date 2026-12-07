@@ -82,8 +82,8 @@ internal static class Lighting
         // On a device whose subgroups offer ballot, 1 has a wave read each light index once and broadcast it, and reduce the
         // tile's depth slab before one atomic. Chat-only; VkDefPick falls back automatically when wave ops are absent.
         DeferredWave = G.Toggle("deferredwave", "deferredwave", true, Tier.ChatOnly).AllowServer();
-        // CX-188: the light record's A/B -- off, every blended lit fragment walks the lights again, even one lying on
-        // a surface the deferred pass already lit (a floor decal). Chat-only, a bench question like the one above.
+        // CX-188: the fallback light record's A/B -- allows unfurled ground decals to inherit the deferred pass's
+        // surface lighting when the decal fold layer is unavailable; independent blended meshes always walk lights.
         LightRec = G.Toggle("lightrec", "lightrec", true, Tier.ChatOnly).AllowServer();
         G.Section("Reflections");
         Probe = G.Toggle("probe", "Reflections from the scene", true,

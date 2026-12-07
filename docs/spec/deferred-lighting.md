@@ -18,20 +18,23 @@ Forward, unchanged by this contract:
 - `/alloy viz` modes (any `uViz != 0` draws with the forward program, so every debug view stays truthful);
 - `light.deferred 0`, the A/B.
 
-### The light record: blended fragments lying on a deferred surface
+### The light record: fallback ground decals on a deferred surface
 
 The deferred walk also stores its own answer per pixel -- `point` and `pointSpec` before the transfer weights,
 the record's view depth (negative on a baked receiver) and the share of its baked term the movers took back --
 in `GBuffer.TexLight` (`CxLightRecPack`, cx_gbuf.glsl). `cx_deferred_cs` writes every pixel of the rect (zero
-where no walk ran) and `cx_moverapply` adds its debt. During the blended pass only, a forward lit fragment whose
-own view depth matches the record's (`CX_GB_RECORD`) and whose baked state is the record's takes that answer
-instead of walking the lights: a floor decal (`tts02_splotch01` cost 1.2 ms of a 1.6 ms blended pass walking
-the same lights the floor beneath it had just taken). Anything off a surface -- glass, a veil, smoke -- fails
-the depth test and walks as before.
+where no walk ran) and `cx_moverapply` adds its debt.
 
-The deviation: the decal's specular lobe is the surface's (rough, specularity and the specular colour scale
-the record was walked with), and the decal takes no film highlights of its own -- the surface's show through
-it at `1 - alpha`.
+Independent transparent meshes (hair cards, glass, veils, hosted content shaders) always evaluate local lights
+with their own position, normal and material, even when their view depth sits near an opaque surface. Ground
+decals normally fold into the underlying surface's albedo via `DecalLayer` before deferred lighting; only when
+that fold layer is unavailable may a classified plain-lit ground-decal batch sample `uLightRec`, where depth
+proximity (`CX_GB_RECORD`) and matching baked state decide whether the decal fragment reuses the surface's
+record.
+
+The deviation: a fallback decal's specular lobe is the surface's (rough, specularity and the specular colour
+scale the record was walked with), and it takes no film highlights of its own -- the surface's show through it
+at `1 - alpha`.
 
 ### Ground decals fold into the surface (`DecalLayer`, CX-273)
 
