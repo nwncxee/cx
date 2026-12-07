@@ -40,6 +40,7 @@ internal sealed unsafe partial class VkBackend
         public readonly Dictionary<string, VkPipeline> Libs = new();
         public readonly Dictionary<uint, List<string>> ByShader = new();
         public readonly List<VkPipeline> Grave = new();
+        public readonly List<VkShaderModule> ShaderGrave = new();
         public readonly ConcurrentQueue<LinkJob> Jobs = new(), Done = new();
         public readonly AutoResetEvent Wake = new(false);
         /// <summary>Dedicated pipeline cache written exclusively by <c>LinkWorker</c>, merged into <c>_pipeCache</c>
@@ -241,6 +242,37 @@ internal sealed unsafe partial class VkBackend
             l.Grave.Clear();
             Later(() => { foreach (VkPipeline p in dead) _vkd.vkDestroyPipeline(p); });
         }
+        if (l.InFlight == 0 && l.ShaderGrave.Count > 0)
+        {
+            foreach (VkShaderModule m in l.ShaderGrave) _vkd.vkDestroyShaderModule(m);
+            l.ShaderGrave.Clear();
+        }
+    }
+
+    /// <summary>Retire a shader module safely: when <c>LinkWorker</c> has jobs in flight, defer destruction until
+    /// <see cref="LibraryState.InFlight"/> drains to zero and cancel any pending whole-pipeline entry naming it.</summary>
+    private void RetireShaderModule(ShaderId s, VkShaderModule module)
+    {
+        LibraryState l = _lib;
+        if (l.InFlight > 0)
+        {
+            List<string>? deadKeys = null;
+            foreach (KeyValuePair<string, PipeObj> kv in _shared)
+            {
+                PipeObj o = kv.Value;
+                if (o.Handle.IsNotNull) continue;
+                if (o.Desc.Vs == s || o.Desc.Fs == s || o.Desc.Gs == s || o.Desc.Ts == s || o.Desc.Ms == s)
+                {
+                    o.Dead = true;
+                    (deadKeys ??= new List<string>()).Add(kv.Key);
+                }
+            }
+            if (deadKeys != null)
+                foreach (string k in deadKeys) _shared.Remove(k);
+            l.ShaderGrave.Add(module);
+            return;
+        }
+        _vkd.vkDestroyShaderModule(module);
     }
 
     /// <summary>The worker's optimised pipeline is the one <paramref name="p"/> draws with.</summary>
@@ -278,8 +310,10 @@ internal sealed unsafe partial class VkBackend
         }
         foreach (VkPipeline p in l.Libs.Values) _vkd.vkDestroyPipeline(p);
         foreach (VkPipeline p in l.Grave) _vkd.vkDestroyPipeline(p);
+        foreach (VkShaderModule m in l.ShaderGrave) _vkd.vkDestroyShaderModule(m);
         l.Libs.Clear();
         l.Grave.Clear();
+        l.ShaderGrave.Clear();
         l.Wake.Dispose();
     }
 }

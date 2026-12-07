@@ -48,6 +48,7 @@ internal static unsafe class Programs
         SkyStage.DropPrograms();
         ContentPrograms.DropSpliced(keepWanted);
         VkContentCompile.Clear();
+        VanillaShader.ClearCache();
         _log?.Info("AlloyRenderer: module changed (or alloy.native was edited) -- the spliced programs (lit, content pairs, "
                  + "water, grass, post, sky) and the native stages' images and passes are dropped and rebuild from this "
                  + "module's resource chain");

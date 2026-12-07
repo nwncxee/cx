@@ -310,6 +310,73 @@ internal static unsafe class VanillaShader
         return sb.ToString();
     }
 
+    /// <summary>Per-content-edge cache of engine-chain <c>.shd</c> texts so splicing a new content pair's
+    /// Forward/Deferred/Depth variants does not synchronously re-read <c>inc_target.shd</c> and the content stage
+    /// from multi-GB NWSync SQLite four times on the main thread.</summary>
+    private sealed class EngineTextCacheState
+    {
+        public readonly object Gate = new();
+        public long Edge = long.MinValue;
+        public readonly Dictionary<string, string?> Map = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static readonly EngineTextCacheState _textCache = new();
+
+    /// <summary>Drop cached engine-chain shader texts (called on module/shader reload edges).</summary>
+    internal static void ClearCache()
+    {
+        lock (_textCache.Gate)
+        {
+            _textCache.Map.Clear();
+            _textCache.Edge = long.MinValue;
+        }
+    }
+
+    /// <summary>Lookup or populate <see cref="_textCache"/> for <paramref name="edge"/> via <paramref name="load"/>.</summary>
+    internal static string? GetCachedEngineText(string resref, long edge, Func<string, string?> load)
+    {
+        lock (_textCache.Gate)
+        {
+            if (_textCache.Edge != edge) { _textCache.Map.Clear(); _textCache.Edge = edge; }
+            if (_textCache.Map.TryGetValue(resref, out string? cached)) return cached;
+        }
+        string? text = load(resref);
+        lock (_textCache.Gate)
+        {
+            if (_textCache.Edge == edge) _textCache.Map[resref] = text;
+        }
+        return text;
+    }
+
+    /// <summary>Off-device self-check verifying per-content-edge caching, negative-result caching, edge invalidation,
+    /// and explicit <see cref="ClearCache"/>.</summary>
+    internal static void SelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "VanillaShader.SelfCheck");
+        ClearCache();
+        try
+        {
+            int loads = 0;
+            string? Loader(string name) { loads++; return name == "inc_target" ? "// target" : null; }
+
+            string? a = GetCachedEngineText("inc_target", 10, Loader);
+            string? b = GetCachedEngineText("INC_TARGET", 10, Loader);
+            string? miss1 = GetCachedEngineText("absent_shd", 10, Loader);
+            string? miss2 = GetCachedEngineText("absent_shd", 10, Loader);
+            check.Expect(a == "// target" && b == "// target" && miss1 == null && miss2 == null && loads == 2,
+                         "engine-text cache serves repeat and case-insensitive hits (including misses) without re-reading");
+
+            _ = GetCachedEngineText("inc_target", 11, Loader);
+            check.Expect(loads == 3, "a new ContentEdge invalidates cached shader texts");
+
+            ClearCache();
+            _ = GetCachedEngineText("inc_target", 11, Loader);
+            check.Expect(loads == 4, "ClearCache drops cached texts for reload edges");
+        }
+        finally { ClearCache(); }
+        if (check.Ok) log.Info("VanillaShader.SelfCheck: passed");
+    }
+
     /// <summary>The engine's own text for a stock <c>.shd</c>, read through the engine's own entry points.
     /// Not <see cref="ShaderResource.Override"/>: that makes a bare <c>CRes</c> where none exists, and the
     /// engine reads a <c>.shd</c> back as a typed <c>CResSHD</c>, storing a back-pointer 8 bytes before the
@@ -325,8 +392,11 @@ internal static unsafe class VanillaShader
             log?.Info("VanillaShader: AurResGet/AurResGetData/AurResFree unresolved -- no text to splice");
             return null;
         }
-        byte[]? bytes = CX.Alloy.ResLocate.EngineRead(resref, ".shd");
-        return bytes == null ? null : Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        return GetCachedEngineText(resref, CX.Alloy.NwSyncReader.ContentEdge, static rr =>
+        {
+            byte[]? bytes = CX.Alloy.ResLocate.EngineRead(rr, ".shd");
+            return bytes == null ? null : Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        });
     }
 
     /// <summary>The resource chain's text for <paramref name="resref"/><c>.shd</c>, or null -- also when the bridge is

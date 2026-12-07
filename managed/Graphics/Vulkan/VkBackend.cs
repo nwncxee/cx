@@ -858,7 +858,7 @@ internal sealed unsafe partial class VkBackend : IDevice
     {
         if (!OnThread("Destroy") || !_shaders.Remove(s.Value, out VkShader v)) return;
         DropLibraries(s);
-        _vkd.vkDestroyShaderModule(v.Module);
+        RetireShaderModule(s, v.Module);
     }
 
     public void Destroy(PipelineId p)
