@@ -20,6 +20,7 @@ use crate::engine_gen::views::{
 };
 use crate::engine_gen::{SymId, fns};
 use crate::game_gate;
+use crate::knobs::KnobRef;
 use crate::sdl::{
     SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_EVENT_SIZE, SDL_KEYDOWN, SDL_KEYUP,
     SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP, SDL_MOUSEMOTION, SDL_WINDOW_FOCUS_LOST,
@@ -131,6 +132,7 @@ impl MouseLookState {
 }
 
 static STATE: SpinMutex<MouseLookState> = SpinMutex::new(MouseLookState::new());
+static HIDE_HUD_CURSOR: KnobRef = KnobRef::new(b"actioncam.hidehudcursor");
 
 static ACTION_HELD: AtomicBool = AtomicBool::new(false);
 static CROSSHAIR_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -213,7 +215,7 @@ pub fn action_held() -> bool {
 
 #[inline]
 pub fn crosshair_visible() -> bool {
-    CROSSHAIR_VISIBLE.load(Ordering::Acquire)
+    CROSSHAIR_VISIBLE.load(Ordering::Acquire) && !hud_cursor_hidden()
 }
 
 #[inline]
@@ -316,6 +318,50 @@ fn action_gate_open() -> bool {
         crate::sdl::cutscene_mode(),
         keyboard_free(),
     )
+}
+
+#[inline]
+pub(crate) const fn hud_cursor_hidden_for(
+    enabled: bool,
+    in_game: bool,
+    in_world: bool,
+    options_open: bool,
+    cutscene: bool,
+    native_dialog: bool,
+    keyboard_free: bool,
+    focused: bool,
+) -> bool {
+    enabled
+        && in_world
+        && !in_game
+        && !options_open
+        && !cutscene
+        && !native_dialog
+        && keyboard_free
+        && focused
+}
+
+#[inline]
+pub fn hud_cursor_hidden() -> bool {
+    hud_cursor_hidden_for(
+        HIDE_HUD_CURSOR.bool_or(false),
+        game_gate::in_game(),
+        game_gate::in_world(),
+        game_gate::options_open(),
+        crate::sdl::cutscene_mode(),
+        crate::sdl::native_dialog_open(),
+        keyboard_free(),
+        crate::services::ui_input::focused(),
+    )
+}
+
+#[inline]
+pub fn sync_hud_cursor() {
+    pointer_capture::set_hud_hidden(hud_cursor_hidden());
+}
+
+unsafe extern "C" fn on_hud_cursor_tick(_ctx: usize) {
+    sync_hud_cursor();
 }
 
 pub fn cursor_freed(m: i32) -> bool {
@@ -423,6 +469,7 @@ pub fn sync_action() {
         reset_cursor_keys();
         set_action(false);
     }
+    sync_hud_cursor();
 }
 
 pub fn action_changed() {
@@ -518,6 +565,14 @@ fn on_action_event(ev: isize) -> i32 {
 pub unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
     if ev == 0 {
         return unsafe { forward_win(ev) };
+    }
+    let raw_pre = SdlRawEvent::new(ev);
+    let lost_focus = unsafe { raw_pre.ev_type() } == SDL_WINDOWEVENT
+        && unsafe { raw_pre.window_kind() } == SDL_WINDOW_FOCUS_LOST;
+    if lost_focus {
+        pointer_capture::set_hud_hidden(false);
+    } else {
+        sync_hud_cursor();
     }
     let m = mode();
     if !mode_mouse_look(m) {
@@ -1333,6 +1388,13 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
         ctx.log.info("MouseLook: standing down (WinMessageHandler chain refused)");
         return false;
     }
+    let _ = ctx.frames.register_native(
+        PHASE_POST_PRESENT,
+        61,
+        on_hud_cursor_tick,
+        0,
+        "MouseLook.hudCursor",
+    );
     true
 }
 
@@ -1433,5 +1495,31 @@ mod tests {
         assert!(!action_gate_open_for(true, false, true, false, false, false, false, false));
         // Action camera disabled for the current mode.
         assert!(!action_gate_open_for(false, false, true, false, false, false, false, true));
+    }
+
+    #[test]
+    fn hud_cursor_hidden_requires_knob_hidden_hud_and_clear_gates() {
+        // Off by default: never hides cursor or crosshair.
+        assert!(!hud_cursor_hidden_for(false, false, true, false, false, false, true, true));
+
+        // On + HUD toggled off (in_world=true, in_game=false) + clear gates: hides crosshair and cursor.
+        assert!(hud_cursor_hidden_for(true, false, true, false, false, false, true, true));
+
+        // HUD visible: does not hide.
+        assert!(!hud_cursor_hidden_for(true, true, true, false, false, false, true, true));
+        // Main menu / loading screen: does not hide.
+        assert!(!hud_cursor_hidden_for(true, false, false, false, false, false, true, true));
+        // Off-device tests with only in_game=true: does not hide.
+        assert!(!hud_cursor_hidden_for(true, true, false, false, false, false, true, true));
+        // ESC / Options menu open: cursor must be visible.
+        assert!(!hud_cursor_hidden_for(true, false, true, true, false, false, true, true));
+        // Cutscene active: leave cutscene cursor alone.
+        assert!(!hud_cursor_hidden_for(true, false, true, false, true, false, true, true));
+        // Native dialog open: cursor must be visible.
+        assert!(!hud_cursor_hidden_for(true, false, true, false, false, true, true, true));
+        // CX modal / chat typing owns keyboard: cursor must be visible.
+        assert!(!hud_cursor_hidden_for(true, false, true, false, false, false, false, true));
+        // Window unfocused: cursor must not be held hidden.
+        assert!(!hud_cursor_hidden_for(true, false, true, false, false, false, true, false));
     }
 }

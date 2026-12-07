@@ -66,6 +66,9 @@ internal static class CameraKnobs
           && CameraModes.Chase.LagZoom.Tier == Tier.ChatOnly && CameraModes.Chase.LagZoom.Default == 0.02f,
           "Smoothing is lagpos, the one row; rotation and zoom lag are cfg-only and the zoom keeps its stock step");
         check.Expect(CameraModes.Chase.G.PanelStatus != null, "the live-mode line is the panel's");
+        check.Expect(KnobGroup.Find("actioncam.hidehudcursor") == ActionCam.HideHudCursor && !ActionCam.HideHudCursor.Default
+          && ActionCam.HideHudCursor.Tier == Tier.User && ActionCam.HideHudCursor.Changed == MouseLookService.SyncAction,
+          "actioncam.hidehudcursor is a User toggle defaulting off that syncs cursor visibility on change");
         check.Expect(KnobGroup.Find("walk.enabled") == null, "the step guard has no off switch: it is not a preference");
         log.Info(check.Ok ? "CameraKnobs.SelfCheck: passed" : "CameraKnobs.SelfCheck: FAILED");
     }
@@ -223,6 +226,7 @@ internal static class ActionCam
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<string> Key;
+    internal static readonly Knob<bool> HideHudCursor;
     /// <summary>Hidden: set once <see cref="Migrate"/> has run, so a key the player clears stays cleared.</summary>
     internal static readonly Knob<bool> Migrated;
 
@@ -237,6 +241,8 @@ internal static class ActionCam
         G = KnobGroup.Declare("actioncam", "Controls", "Camera", order: 513, title: "Action camera");
         Key = G.KeyBind("key", "Action camera toggle key", changed: MouseLookService.ActionKeyChanged,
                         help: "Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. Unbound at first; Backspace while it waits clears it.");
+        HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor when HUD is hidden", false, changed: MouseLookService.SyncAction,
+                                 help: "While the HUD is toggled off with H, hides the action-camera crosshair and the mouse cursor (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally.");
         Migrated = G.Toggle("migrated", "migrated", false, Tier.Hidden);
         Migrate(Settings.Existed);
     }

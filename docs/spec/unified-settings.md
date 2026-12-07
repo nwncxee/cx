@@ -995,11 +995,12 @@ mode's master is on. Mouse-look is a per-mode toggle, not a group of its own.
 
 `Leave()` restores FOV when `free.fov` was set.
 
-The same submenu holds group `actioncam` (513, *Action camera*), no master: the one toggle key for every camera mode. It flips the live mode's `<mode>.action` and binds nothing in a mode whose `<mode>.enabled` is off, where that mode's action camera stays off too.
+The same submenu holds group `actioncam` (513, *Action camera*), no master: the one toggle key for every camera mode, plus the HUD-hidden cursor option. The toggle key flips the live mode's `<mode>.action` and binds nothing in a mode whose `<mode>.enabled` is off, where that mode's action camera stays off too.
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | actioncam.key | Action camera toggle key | K | Unbound | U | L | — | Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. A key or Mouse4 / Mouse5. An upgrade keeps the key the old per-mode `actionkey` held (Top Down's, else Chase Cam's, else Driving's, else `]`), once. |
+| actioncam.hidehudcursor | Hide cursor when HUD is hidden | T | off | U | L | — | While the HUD is toggled off with H, hides the action-camera crosshair and the mouse cursor (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally. |
 | actioncam.migrated | — | T | off | H | L | — | Set once that upgrade has run, so a key the player clears stays cleared. |
 
 **Targeting** — group `tabtarget` (520). Master = the whole mode; off = stock Tab and stock
