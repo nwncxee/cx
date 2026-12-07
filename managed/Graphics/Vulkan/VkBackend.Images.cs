@@ -62,8 +62,10 @@ internal sealed unsafe partial class VkBackend
     /// uploads so far go in a submit of their own and their staging is waited out and reused, so an area load (one long
     /// frame) stays inside it.</summary>
     private const ulong StagingBudget = 256ul << 20;
-    /// <summary>Submits a spare block sits unused before it is freed; the pool's own floor block stays.</summary>
-    private const long StagingIdleSubmits = 1000;
+    /// <summary>Submits a spare staging block sits unused before <see cref="TrimStaging"/> returns it to the OS
+    /// (the pool's floor block stays): ~2-4 s in play so LoadArea's 200+ MiB upload burst does not stay pinned
+    /// in host-visible RAM while walking.</summary>
+    private const long StagingIdleSubmits = 120;
     /// <summary>Each staged copy starts on this boundary: a BC block, a texel of every format, and the device's
     /// optimalBufferCopyOffsetAlignment floor.</summary>
     private const ulong UploadAlign = 16;

@@ -238,7 +238,7 @@ internal static unsafe class NwSyncReader
     /// lowercased before binding -- binary collation, and the store holds only lowercase. On true
     /// <paramref name="data"/> is <c>NativeMemory.Alloc</c>ed and the CALLER frees it; every miss is counted.
     /// </summary>
-    internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size)
+    internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size, bool background = false)
     {
         data = null;
         size = 0;
@@ -268,8 +268,21 @@ internal static unsafe class NwSyncReader
         if (rn == 0) { Bump(ref _metaMiss); return false; }
 
         byte* sha = stackalloc byte[HexLen + 1];
-        if (!MetaLookup(r, rr, rn, restype, sha)) return false;
-        if (!Fetch(r, sha, out void* blob, out int blobLen)) return false;
+        void* blob = null;
+        int blobLen = 0;
+        bool gotBlob;
+        if (background) WaitBackgroundIo(acquirePermit: true);
+        else BeginForeground();
+        try
+        {
+            gotBlob = MetaLookup(r, rr, rn, restype, sha) && Fetch(r, sha, out blob, out blobLen);
+        }
+        finally
+        {
+            if (background) ReleaseBackgroundIo();
+            else EndForeground();
+        }
+        if (!gotBlob) return false;
         bool ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
         // The blob belongs to the statement, so it must be let go before anything else steps it.
         EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
@@ -296,16 +309,88 @@ internal static unsafe class NwSyncReader
         if (_tls != null) Unbind(_tls);
     }
 
+    /// <summary>I/O priority scheduler: bounds concurrent background shard fetches to <see cref="DefaultBgCap"/>
+    /// (measured peak throughput without starving random-read latency on multi-GB SQLite stores) and yields
+    /// background streaming reads whenever foreground model/material/engine demands are active.</summary>
+    private sealed class IoPriorityState
+    {
+        public readonly object Gate = new();
+        public int FgActive;
+        public int BgActive;
+        public int BgCap = DefaultBgCap;
+        public long BgYields;
+        public Func<bool>? ExternalForeground;
+    }
+
+    private const int DefaultBgCap = 2;
+    private static readonly IoPriorityState _io = new();
+
+    private static bool IsExternalForeground()
+        => _io.ExternalForeground is { } fn ? fn() : RustHost.EngineZonesForegroundIoActive;
+
+    /// <summary>Mark a foreground resource read active so background streaming readers yield disk queue depth.</summary>
+    internal static void BeginForeground()
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate) io.FgActive++;
+    }
+
+    /// <summary>Release a foreground resource read mark and wake yielded background streaming readers.</summary>
+    internal static void EndForeground()
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate)
+        {
+            if (io.FgActive > 0 && --io.FgActive == 0)
+                Monitor.PulseAll(io.Gate);
+        }
+    }
+
+    /// <summary>Yield a background streaming reader while foreground I/O is active, and optionally acquire one of
+    /// the <see cref="DefaultBgCap"/> background disk-fetch permits.</summary>
+    internal static void WaitBackgroundIo(bool acquirePermit)
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate)
+        {
+            bool yielded = false;
+            while (true)
+            {
+                bool ext = IsExternalForeground();
+                bool fg = io.FgActive > 0 || ext;
+                bool full = acquirePermit && io.BgActive >= io.BgCap;
+                if (!fg && !full) break;
+                if (!yielded) { io.BgYields++; yielded = true; }
+                Monitor.Wait(io.Gate, ext && io.FgActive == 0 && !full ? 4 : 16);
+            }
+            if (acquirePermit) io.BgActive++;
+        }
+    }
+
+    /// <summary>Release a background I/O permit acquired by <see cref="WaitBackgroundIo"/>.</summary>
+    internal static void ReleaseBackgroundIo()
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate)
+        {
+            if (io.BgActive > 0) io.BgActive--;
+            Monitor.PulseAll(io.Gate);
+        }
+    }
+
     /// <summary>The period line's clause.</summary>
     internal static string Note()
     {
         if (!_armed) return "";
         string state = _source == null ? "closed" : "open";
         long ms = Stopwatch.Frequency / 1000;
+        long bgYields;
+        lock (_io.Gate) bgYields = _io.BgYields;
         return $", nwsyncread {state} ({_noteShards} shard(s), {_opens} manifest edge(s)): {_calls} call(s), {_hits} hit, " +
                $"{_metaTicks / ms} ms lookup, {_fetchTicks / ms} ms fetch, {_zstdTicks / ms} ms unzip, " +
                $"{_metaMiss} unknown resref, {_dataMiss} no blob, {_closedMiss} closed, {_busyMiss} locked, " +
-               $"{_staleMiss} stale, {_ambiguous} ambiguous, {_errors} error(s)";
+               $"{_staleMiss} stale, {_ambiguous} ambiguous, {_errors} error(s)" +
+               (bgYields > 0 ? $", {bgYields} bg yield(s)" : "");
     }
 
     // ---------------------------------------------------------------- reader internals
@@ -330,7 +415,7 @@ internal static unsafe class NwSyncReader
             Fail("nometa", ref _errors, $"no {MetaFile} under {src.Dir} -- a manifest is a search source with no store behind it");
             return false;
         }
-        if (!OpenDb(meta, OpenRead, out r.Meta) || !Prepare(r.Meta, MetaSql, out r.MetaStmt)) return false;
+        if (!OpenDb(meta, OpenRead, out r.Meta, isShard: false) || !Prepare(r.Meta, MetaSql, out r.MetaStmt)) return false;
 
         string[] files;
         try { files = Directory.GetFiles(src.Dir, ShardGlob); }
@@ -346,7 +431,7 @@ internal static unsafe class NwSyncReader
         }
         for (int i = 0; i < files.Length; i++)
         {
-            if (!OpenDb(files[i], OpenRead, out IntPtr db)) return false;
+            if (!OpenDb(files[i], OpenRead, out IntPtr db, isShard: true)) return false;
             if (!Prepare(db, DataSql, out IntPtr st)) { EngineFn.Sqlite3CloseV2(db); return false; }
             r.ShardDb[r.Shards] = db;
             r.ShardStmt[r.Shards] = st;
@@ -381,7 +466,7 @@ internal static unsafe class NwSyncReader
             var map = new Dictionary<ulong, byte>(32768);
             for (int i = 0; i < files.Length && ReferenceEquals(_source, src); i++)
             {
-                if (!OpenDb(files[i], OpenRead, out IntPtr db)) continue;
+                if (!OpenDb(files[i], OpenRead, out IntPtr db, isShard: true)) continue;
                 try
                 {
                     if (!Prepare(db, ShardKeysSql, out IntPtr st)) continue;
@@ -406,7 +491,7 @@ internal static unsafe class NwSyncReader
                 _log?.Info($"NwSyncReader: indexed {map.Count} SHA-1 keys across {files.Length} shard(s) in {ms:F0} ms");
             }
         })
-        { Name = "cx-nwsync-idx", IsBackground = true }.Start();
+        { Name = "cx-nwsync-idx", IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
     }
 
     /// <summary>First 16 ASCII hex chars of a 40-char SHA-1 packed into a 64-bit lookup key.</summary>
@@ -439,7 +524,7 @@ internal static unsafe class NwSyncReader
         r.Bound = null;
     }
 
-    private static bool OpenDb(string path, int flags, out IntPtr db)
+    private static bool OpenDb(string path, int flags, out IntPtr db, bool isShard = false)
     {
         db = IntPtr.Zero;
         byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(path + "\0");
@@ -454,11 +539,11 @@ internal static unsafe class NwSyncReader
         // Never wait: the engine's downloader and housekeeping write these files from its task threads, and a
         // worker blocked on their transaction is worse than a miss.
         EngineFn.Sqlite3BusyTimeout(h, 0);
-        if ((flags & 0x1) != 0)   // SQLITE_OPEN_READONLY: tune page cache & mmap for multi-GB NWSync stores
+        if ((flags & 0x1) != 0)   // SQLITE_OPEN_READONLY: keep meta index mapped, avoid redundant 256 MiB mmaps/caches per thread on multi-GB shards
         {
             ExecPragma(h, "PRAGMA query_only = ON");
-            ExecPragma(h, "PRAGMA cache_size = -4096");
-            ExecPragma(h, "PRAGMA mmap_size = 268435456");
+            ExecPragma(h, isShard ? "PRAGMA cache_size = -1024" : "PRAGMA cache_size = -4096");
+            ExecPragma(h, isShard ? "PRAGMA mmap_size = 0" : "PRAGMA mmap_size = 268435456");
             ExecPragma(h, "PRAGMA temp_store = MEMORY");
         }
         db = h;
@@ -664,10 +749,120 @@ internal static unsafe class NwSyncReader
     /// (unknown resref, unknown restype, closed reader) and two threads reading at once. Skips LOUDLY where the
     /// host exports no sqlite3, because a check that quietly passes on an empty host is worse than no check.
     /// </summary>
+    /// <summary>Off-device check of <see cref="IoPriorityState"/>: foreground marks and external engine foreground
+    /// activity pause background permits until released, and <see cref="DefaultBgCap"/> bounds concurrent background
+    /// fetches across worker threads without deadlock.</summary>
+    private static void PriorityGateSelfCheck(Checker check)
+    {
+        Func<bool>? savedExt;
+        long savedYields;
+        int savedCap;
+        lock (_io.Gate)
+        {
+            savedExt = _io.ExternalForeground;
+            savedYields = _io.BgYields;
+            savedCap = _io.BgCap;
+            _io.BgCap = DefaultBgCap;
+            _io.ExternalForeground = static () => false;
+        }
+        try
+        {
+            // 1. Explicit BeginForeground / EndForeground holds a background permit until released.
+            BeginForeground();
+            using var entered = new ManualResetEventSlim(false);
+            using var acquired = new ManualResetEventSlim(false);
+            var tFg = new Thread(() =>
+            {
+                entered.Set();
+                WaitBackgroundIo(acquirePermit: true);
+                acquired.Set();
+                ReleaseBackgroundIo();
+            }) { IsBackground = true, Name = "cx-nwsync-fgcheck" };
+            tFg.Start();
+            check.Expect(entered.Wait(2000), "priority-gate fg worker started");
+            check.Expect(!acquired.Wait(40), "background permit stayed yielded while BeginForeground was held");
+            EndForeground();
+            check.Expect(acquired.Wait(2000), "background permit woke immediately on EndForeground");
+            tFg.Join(2000);
+
+            // 2. External foreground predicate (CExoResMan::Demand / NetProcessReceivedFrames) also yields background I/O.
+            int extFlag = 1;
+            lock (_io.Gate) _io.ExternalForeground = () => Volatile.Read(ref extFlag) != 0;
+            using var extEntered = new ManualResetEventSlim(false);
+            using var extAcquired = new ManualResetEventSlim(false);
+            var tExt = new Thread(() =>
+            {
+                extEntered.Set();
+                WaitBackgroundIo(acquirePermit: false);
+                extAcquired.Set();
+            }) { IsBackground = true, Name = "cx-nwsync-extcheck" };
+            tExt.Start();
+            check.Expect(extEntered.Wait(2000), "priority-gate external-fg worker started");
+            check.Expect(!extAcquired.Wait(40), "background read stayed yielded while ExternalForeground was active");
+            Volatile.Write(ref extFlag, 0);
+            check.Expect(extAcquired.Wait(2000), "background read resumed once ExternalForeground cleared");
+            tExt.Join(2000);
+
+            // 3. Concurrency cap bounds active background permits to DefaultBgCap across 4 workers.
+            lock (_io.Gate) _io.ExternalForeground = static () => false;
+            int active = 0, peak = 0;
+            using var holdGate = new ManualResetEventSlim(false);
+            using var twoIn = new ManualResetEventSlim(false);
+            var workers = new Thread[4];
+            for (int k = 0; k < workers.Length; k++)
+            {
+                workers[k] = new Thread(() =>
+                {
+                    WaitBackgroundIo(acquirePermit: true);
+                    try
+                    {
+                        int now = Interlocked.Increment(ref active);
+                        int cur;
+                        while (now > (cur = Volatile.Read(ref peak))
+                               && Interlocked.CompareExchange(ref peak, now, cur) != cur) { }
+                        if (now >= DefaultBgCap) twoIn.Set();
+                        holdGate.Wait(2000);
+                        Interlocked.Decrement(ref active);
+                    }
+                    finally { ReleaseBackgroundIo(); }
+                }) { IsBackground = true, Name = $"cx-nwsync-capcheck-{k}" };
+                workers[k].Start();
+            }
+            check.Expect(twoIn.Wait(2000), "two background workers reached the concurrency cap");
+            BlockingWait.Sleep(30, "self-check: verify third and fourth workers stay queued past the background cap");
+            int peakWhileHeld = Volatile.Read(ref peak);
+            holdGate.Set();
+            foreach (Thread w in workers) w.Join(2000);
+            check.Expect(peakWhileHeld == DefaultBgCap && Volatile.Read(ref peak) <= DefaultBgCap,
+                         $"background permit peak stayed capped at {DefaultBgCap} (saw {peakWhileHeld}/{peak})");
+            long afterYields;
+            lock (_io.Gate) afterYields = _io.BgYields;
+            check.Expect(afterYields > savedYields, "priority-gate counted background yields");
+        }
+        finally
+        {
+            lock (_io.Gate)
+            {
+                _io.ExternalForeground = savedExt;
+                _io.BgYields = savedYields;
+                _io.BgCap = savedCap;
+                _io.FgActive = 0;
+                _io.BgActive = 0;
+                Monitor.PulseAll(_io.Gate);
+            }
+        }
+    }
+
     internal static bool SelfCheck(ExtenderLog log)
     {
         _log ??= log;
         var check = new Checker(log, "NwSyncReader.SelfCheck");
+        PriorityGateSelfCheck(check);
+        if (!check.Ok)
+        {
+            log.Always("NwSyncReader.SelfCheck: FAILED -- I/O priority gate invariant broke");
+            return false;
+        }
         if (EngineFn.Sqlite3OpenV2 == null || EngineFn.Sqlite3Exec == null || EngineFn.ZstdDecompressDCtx == null)
             return check.Skip("this host exports no sqlite3/zstd, so the store cannot be built or read");
         if (EngineFn.Sqlite3ThreadSafe != null && EngineFn.Sqlite3ThreadSafe() == 0)

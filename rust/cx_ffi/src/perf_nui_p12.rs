@@ -236,6 +236,11 @@ pub extern "C" fn cxrs_engine_zones_demand_tex_ticks() -> i64 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_engine_zones_foreground_io_active() -> u8 {
+    u8::from(engine_zones::foreground_io_active())
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_res_sources_bucket(kind: i32) -> i32 {
     res_source_bucket(kind) as i32
 }

@@ -33,6 +33,7 @@ internal static partial class DbSelfCheck
             UnreadableRetriesTakeTurns(check);
             LateMaterialReachesRecipe(check);
             SnowCoverOverrideReachesSeatedRecord(check);
+            WorkerPreReadMtrPopulatesCacheAndRespectsGen(check);
         }
         finally
         {
@@ -496,5 +497,35 @@ internal static partial class DbSelfCheck
             AlloyRenderer.DbTableRestore(snap);
             DbFeed._inSelfCheck = wasInCheck;
         }
+    }
+
+    /// <summary>Worker-thread <see cref="MtrFeed.AcceptWorkerBytes"/> caches plain materials with their render hint
+    /// so <see cref="MtrFeed.Warm"/> needs no main-thread read, drops stale-generation reads after
+    /// <see cref="MtrFeed.ModuleEdge"/>, and defers custom-shader materials to game-thread <see cref="MtrFeed.Warm"/>.</summary>
+    private static void WorkerPreReadMtrPopulatesCacheAndRespectsGen(Checker check)
+    {
+        using var files = new StandInFiles();
+        int gen = MtrFeed.Generation;
+        byte[] plainMtr = System.Text.Encoding.ASCII.GetBytes("renderhint NormalAndSpecMapped\ntexture0 cx_wk_tex\n");
+        MtrFeed.AcceptWorkerBytes("cx_wk_plain", plainMtr, gen);
+        check.Expect(MtrFeed.IsKnown("cx_wk_plain") && MtrDef.Bytes("cx_wk_plain") != null,
+                     "AcceptWorkerBytes caches plain .mtr bytes off-thread");
+
+        // Stale generation (module edge raced the worker): must be dropped rather than polluting the new module.
+        MtrFeed.AcceptWorkerBytes("cx_wk_stale", plainMtr, gen - 1);
+        check.Expect(!MtrFeed.IsKnown("cx_wk_stale"),
+                     "AcceptWorkerBytes drops stale-generation material bytes");
+
+        // Custom shader material: hint may be known, but _bytes stays unset until game-thread Warm reads shaders in order.
+        byte[] shdMtr = System.Text.Encoding.ASCII.GetBytes(
+            "renderhint NormalAndSpecMapped\ncustomshadervs vs_wk_test\ncustomshaderfs fs_wk_test\ntexture0 cx_wk_shd\n");
+        MtrFeed.AcceptWorkerBytes("cx_wk_shdmat", shdMtr, gen);
+        check.Expect(!MtrFeed.IsKnown("cx_wk_shdmat"),
+                     "AcceptWorkerBytes defers custom-shader .mtr caching to game-thread Warm");
+
+        // NoteAbsent marks missing .mtr once so Warm skips re-probing.
+        MtrFeed.NoteAbsent("cx_wk_none");
+        check.Expect(MtrFeed.IsKnown("cx_wk_none") && MtrDef.Bytes("cx_wk_none") == null,
+                     "NoteAbsent marks absent .mtr known with null bytes");
     }
 }

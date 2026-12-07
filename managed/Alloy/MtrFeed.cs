@@ -40,6 +40,13 @@ internal static unsafe class MtrFeed
     }
 
     private static readonly MatShaderState _matShaders = new();
+    /// <summary>Module-edge generation and game-thread handback queue for materials read on <c>cx-model</c> workers.</summary>
+    private sealed class WorkerMtrState
+    {
+        public int Gen;
+        public readonly Queue<string> Late = new();
+    }
+    private static readonly WorkerMtrState _worker = new();
     private static readonly Queue<string> _want = new();
     private static readonly HashSet<string> _queued = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Names <see cref="Cached"/> answered "not read yet": something was built without the material, so its
@@ -48,6 +55,79 @@ internal static unsafe class MtrFeed
 
     private static ExtenderLog? _log;
     private static bool _armed;
+    internal static bool Armed => _armed;
+    internal static int Generation { get { lock (Gate) return _worker.Gen; } }
+
+    /// <summary>True when <paramref name="name"/> is already cached (present or confirmed absent).</summary>
+    internal static bool IsKnown(string name)
+    {
+        if (!_armed || name.Length == 0) return true;
+        lock (Gate) return _bytes.ContainsKey(name);
+    }
+
+    /// <summary>Game thread: record that no <c>.mtr</c> resource exists for <paramref name="name"/> so neither
+    /// the parse worker nor <see cref="Warm"/> re-probes the engine's resource table.</summary>
+    internal static void NoteAbsent(string name)
+    {
+        if (!_armed || name.Length == 0) return;
+        lock (Gate)
+        {
+            if (_bytes.ContainsKey(name)) return;
+            _hint[name] = 0;
+            _bytes[name] = null;
+            _early.Remove(name);
+            _absent++;
+        }
+    }
+
+    /// <summary>Worker thread (<c>cx-model</c>): ingest a pre-located <c>.mtr</c>'s bytes before <c>MdlParser.Parse</c>
+    /// runs so the render hint and tangent frame are built off the main thread. Materials declaring custom shaders
+    /// publish only their hint here and defer full shader resolution to game-thread <see cref="Warm"/>.</summary>
+    internal static void AcceptWorkerBytes(string name, byte[]? data, int gen)
+    {
+        if (!_armed || name.Length == 0) return;
+        if (data is null or { Length: 0 })
+        {
+            lock (Gate)
+            {
+                if (gen != _worker.Gen || _bytes.ContainsKey(name)) return;
+                _hint[name] = 0;
+                _bytes[name] = null;
+                _early.Remove(name);
+                _absent++;
+            }
+            return;
+        }
+        MtrDef m = MtrDef.Parse(data, name);
+        bool hasCustomShaders = m.ShaderVs.Length > 0 && m.ShaderFs.Length > 0;
+        bool filed = false;
+        lock (Gate)
+        {
+            if (gen != _worker.Gen || _bytes.ContainsKey(name)) return;
+            _hint[name] = m.RenderHint;
+            if (!hasCustomShaders)
+            {
+                _bytes[name] = data;
+                _matShaders.ByMat.Remove(name);
+                _loaded++;
+                if (_early.Remove(name)) _worker.Late.Enqueue(name);
+                filed = true;
+            }
+        }
+        if (filed) DrawRecipe.MaterialLanded();
+    }
+
+    /// <summary>Game thread: deliver any late-material override resets queued by worker pre-reads.</summary>
+    private static void DrainWorkerSideEffects()
+    {
+        while (true)
+        {
+            string? late;
+            lock (Gate) late = _worker.Late.Count > 0 ? _worker.Late.Dequeue() : null;
+            if (late == null) return;
+            OverrideReset.Landed(late);
+        }
+    }
     private static int _misses, _loaded, _absent, _dropped;
     /// <summary>Materials that exist but could not be read: their meshes draw the bitmap as a texture, so this
     /// is said loudly rather than counted alone.</summary>
@@ -131,6 +211,7 @@ internal static unsafe class MtrFeed
     internal static void Pump(int budget)
     {
         if (!_armed) return;
+        DrainWorkerSideEffects();
         for (int i = 0; i < budget; i++)
         {
             string? name;
@@ -139,7 +220,7 @@ internal static unsafe class MtrFeed
                 if (_want.Count == 0) return;
                 name = _want.Dequeue();
                 _queued.Remove(name);
-                if (_hint.ContainsKey(name)) continue;
+                if (_bytes.ContainsKey(name)) continue;
             }
             Read(name);
         }
@@ -151,6 +232,7 @@ internal static unsafe class MtrFeed
     internal static void Warm(ModelDef model)
     {
         if (!_armed) return;
+        DrainWorkerSideEffects();
         foreach (NodeDef n in model.Nodes)
         {
             string name = n.Mesh != null ? MaterialOf(n.Mesh) : n.Emitter?.Texture ?? "";
@@ -167,6 +249,7 @@ internal static unsafe class MtrFeed
     internal static void WarmOne(string name)
     {
         if (!_armed || name.Length == 0) return;
+        DrainWorkerSideEffects();
         bool known;
         lock (Gate) known = _bytes.ContainsKey(name);
         if (!known) Read(name);
@@ -235,7 +318,6 @@ internal static unsafe class MtrFeed
             hint = m.RenderHint;
             matVs = m.ShaderVs;
             matFs = m.ShaderFs;
-            _loaded++;
             if (m.ShaderVs.Length > 0 && m.ShaderFs.Length > 0)
             {
                 // Each half's native stage FIRST: once the plain halves are known, whether either has one is too, and the
@@ -244,10 +326,10 @@ internal static unsafe class MtrFeed
                 ReadShader(m.ShaderVs); ReadShader(m.ShaderFs);
             }
         }
-        else _absent++;
         bool late;
         lock (Gate)
         {
+            if (data != null) _loaded++; else _absent++;
             _hint[name] = hint;
             _bytes[name] = data;
             if (matVs.Length > 0 || matFs.Length > 0) _matShaders.ByMat[name] = (matVs, matFs);
@@ -345,6 +427,8 @@ internal static unsafe class MtrFeed
     {
         lock (Gate)
         {
+            _worker.Gen++;
+            _worker.Late.Clear();
             _hint.Clear();
             _bytes.Clear();
             _shd.Clear();

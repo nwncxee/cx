@@ -94,6 +94,18 @@ public static unsafe partial class ModelCache
     private sealed class RecoveryState { public long Count; }
     private static RecoveryState _recovery = new();
 
+    /// <summary>Optional foreground I/O priority callbacks bracketed around synchronous <see cref="Load"/> waits
+    /// so <c>Alloy/Mdl/</c> stays engine-free while signaling background texture streams to yield disk queue depth.</summary>
+    private sealed class SyncWaitHooks { public Action? Enter, Exit; }
+    private static readonly SyncWaitHooks _syncWait = new();
+
+    /// <summary>Wire foreground I/O priority callbacks for synchronous <see cref="Acquire"/> misses.</summary>
+    internal static void SetSyncWaitHooks(Action? enter, Action? exit)
+    {
+        _syncWait.Enter = enter;
+        _syncWait.Exit = exit;
+    }
+
     // ---- lifecycle ----
 
     /// <summary>Take the log and read the knobs. Called FIRST and unconditionally, before any source is
@@ -152,6 +164,7 @@ public static unsafe partial class ModelCache
         ClearResidentMeshes();
         lock (Gate)
         {
+            _urgent.Urgent.Clear();
             _queue.Clear();
             _flight.Clear();
             _done.Clear();
@@ -183,6 +196,7 @@ public static unsafe partial class ModelCache
         }
         lock (Gate)
         {
+            _urgent.Urgent.Clear();
             _queue.Clear();
             _flight.Clear();
             _done.Clear();
@@ -206,6 +220,16 @@ public static unsafe partial class ModelCache
                 fj.Cancelled = true;
                 _flight.Remove(n);
                 removedFlight = true;
+            }
+            if (_urgent.Urgent.Count > 0)
+            {
+                int uCount = _urgent.Urgent.Count;
+                for (int k = 0; k < uCount; k++)
+                {
+                    Job job = _urgent.Urgent.Dequeue();
+                    if (!string.Equals(job.Name, n, StringComparison.Ordinal)) _urgent.Urgent.Enqueue(job);
+                    else { job.Cancelled = true; removedFlight = true; }
+                }
             }
             if (_queue.Count > 0)
             {
@@ -540,22 +564,27 @@ public static unsafe partial class ModelCache
             Say("nosource", "ModelCache: no model source installed -- nothing can be parsed");
             return false;
         }
-        Job? j = Start(name, out why);
+        Job? j = Start(name, out why, urgent: true);
         if (j == null) return false;
         if (j.Queued) _prefetchHits++;
         long t0 = Stopwatch.GetTimestamp();
         bool ok;
-        lock (Gate)
+        _syncWait.Enter?.Invoke();
+        try
         {
-            long deadline = Environment.TickCount64 + WaitMs;
-            while (!j.Finished)
+            lock (Gate)
             {
-                int left = (int)(deadline - Environment.TickCount64);
-                if (left <= 0) break;
-                Monitor.Wait(Gate, left);
+                long deadline = Environment.TickCount64 + WaitMs;
+                while (!j.Finished)
+                {
+                    int left = (int)(deadline - Environment.TickCount64);
+                    if (left <= 0) break;
+                    Monitor.Wait(Gate, left);
+                }
+                ok = j.Finished;
             }
-            ok = j.Finished;
         }
+        finally { _syncWait.Exit?.Invoke(); }
         _waitTicks += Stopwatch.GetTimestamp() - t0;
         if (!ok)
         {
@@ -754,6 +783,8 @@ public static unsafe partial class ModelCache
     // ---- the worker ----
 
     private static readonly object Gate = new();
+    private sealed class UrgentQueueState { public readonly Queue<Job> Urgent = new(); }
+    private static readonly UrgentQueueState _urgent = new();
     private static readonly Queue<Job> _queue = new();
     private static readonly Queue<Job> _done = new();
     private static readonly Dictionary<string, Job> _flight = new(StringComparer.Ordinal);
@@ -780,16 +811,32 @@ public static unsafe partial class ModelCache
         /// <summary>The worker is done with it. Guarded by <see cref="Gate"/> and announced with a pulse, so a
         /// waiter needs no per-job event to dispose (and none to leak).</summary>
         public bool Finished;
+        /// <summary>Set under <see cref="Gate"/> once a worker dequeues the job so urgent promotion of an already
+        /// queued prefetch never parses the same job twice.</summary>
+        public bool Claimed;
         /// <summary>Set by <see cref="Invalidate"/> so an in-flight parse cannot overwrite a fresh reload.</summary>
         public volatile bool Cancelled;
     }
 
     /// <summary>Locate on this thread (the half that may touch the engine), then queue. Returns the job already
-    /// in flight for the same name rather than queueing a second read of the same file.</summary>
-    private static Job? Start(string name, out string? why)
+    /// in flight for the same name rather than queueing a second read of the same file. Synchronous acquires pass
+    /// <paramref name="urgent"/> so they jump ahead of background prefetches.</summary>
+    private static Job? Start(string name, out string? why, bool urgent = false)
     {
         why = null;
-        lock (Gate) if (_flight.TryGetValue(name, out Job? already)) { already.Queued = true; return already; }
+        lock (Gate)
+        {
+            if (_flight.TryGetValue(name, out Job? already))
+            {
+                already.Queued = true;
+                if (urgent && !already.Claimed && !already.Finished)
+                {
+                    _urgent.Urgent.Enqueue(already);
+                    Monitor.PulseAll(Gate);
+                }
+                return already;
+            }
+        }
         object? token;
         try { token = _source!.Locate(name, out why); }
         catch (Exception e) { token = null; why = e.Message; }
@@ -804,7 +851,8 @@ public static unsafe partial class ModelCache
         lock (Gate)
         {
             _flight[name] = j;
-            _queue.Enqueue(j);
+            if (urgent) _urgent.Urgent.Enqueue(j);
+            else _queue.Enqueue(j);
             if (_workers == null)
             {
                 int n = WorkerCount;
@@ -829,8 +877,14 @@ public static unsafe partial class ModelCache
             Job j;
             lock (Gate)
             {
-                while (_queue.Count == 0) Monitor.Wait(Gate);
-                j = _queue.Dequeue();
+                while (true)
+                {
+                    while (_urgent.Urgent.Count == 0 && _queue.Count == 0) Monitor.Wait(Gate);
+                    j = _urgent.Urgent.Count > 0 ? _urgent.Urgent.Dequeue() : _queue.Dequeue();
+                    if (j.Claimed) continue;
+                    j.Claimed = true;
+                    break;
+                }
             }
             IModelSource? src = _source;
             try

@@ -27,6 +27,7 @@ static DEMAND_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static IMAGE_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static DEMAND_DEPTH: AtomicI32 = AtomicI32::new(0);
+static NET_DEPTH: AtomicI32 = AtomicI32::new(0);
 static IMAGE_DEPTH: AtomicI32 = AtomicI32::new(0);
 
 static DEMAND_TICKS: AtomicI64 = AtomicI64::new(0);
@@ -79,6 +80,11 @@ pub fn demand_calls() -> i64 {
 #[inline]
 pub fn demand_tex_ticks() -> i64 {
     DEMAND_TEX_TICKS.load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn foreground_io_active() -> bool {
+    DEMAND_DEPTH.load(Ordering::Acquire) > 0 || NET_DEPTH.load(Ordering::Acquire) > 0
 }
 
 #[inline]
@@ -246,6 +252,7 @@ unsafe extern "C" fn on_image(
 }
 
 unsafe extern "C" fn on_net(self_ptr: isize, a: i32) -> i64 {
+    NET_DEPTH.fetch_add(1, Ordering::AcqRel);
     let t = frame_zones::now();
     let r = if let Some(orig) =
         unsafe { read_trampoline::<fns::NetProcessReceivedFramesFn>(&NET_ORIG) }
@@ -255,6 +262,7 @@ unsafe extern "C" fn on_net(self_ptr: isize, a: i32) -> i64 {
         0
     };
     frame_zones::add(ZONE_NET, t, 0);
+    NET_DEPTH.fetch_sub(1, Ordering::AcqRel);
     r
 }
 

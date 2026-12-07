@@ -56,6 +56,7 @@ internal static unsafe class ModelFeed
         }
         _source ??= new Source();
         ModelCache.SetSource(_source);
+        ModelCache.SetSyncWaitHooks(NwSyncReader.BeginForeground, NwSyncReader.EndForeground);
     }
 
     /// <summary>What <see cref="Source.Locate"/> hands the worker: a value record by construction, exactly as
@@ -66,6 +67,10 @@ internal static unsafe class ModelFeed
         public ushort Type;
         public string Name = "";
         public TexLocation Loc;
+        /// <summary>Optional matching <c>&lt;resref&gt;.mtr</c> located on the game thread so the <c>cx-model</c>
+        /// worker reads it and builds tangents off the main thread before <see cref="MtrFeed.Warm"/> runs.</summary>
+        public TexLocation MtrLoc;
+        public int MtrGen;
         /// <summary>The <c>RESID</c> the location was taken from. <see cref="Source.StillValid"/> re-proves it
         /// on the main thread before the parsed model is filed, so a resref aliased or a key table rebuilt
         /// mid-read costs a counted miss and not stale bytes under the right name.</summary>
@@ -101,7 +106,26 @@ internal static unsafe class ModelFeed
                 else { _refused++; why = w ?? "cannot locate"; }
                 return null;
             }
-            return new Token { Name = resref, Ref = name, Type = type, Loc = loc, R0 = resId[0], R1 = resId[1], R2 = resId[2], R3 = resId[3] };
+            TexLocation mtrLoc = default;
+            int mtrGen = 0;
+            if (type == MdlResType && MtrFeed.Armed && !MtrFeed.IsKnown(resref))
+            {
+                if (ResLocate.Find(&name, MtrFeed.MtrResType, out IntPtr mtrTable, out IntPtr mtrEntry))
+                {
+                    uint* mtrId = stackalloc uint[ResLocate.ResIdWords];
+                    if (ResLocate.Locate(mtrTable, mtrEntry, mtrId, out TexLocation foundMtr, out _, out _, allowResident: true))
+                    {
+                        mtrLoc = foundMtr;
+                        mtrGen = MtrFeed.Generation;
+                    }
+                }
+                else
+                {
+                    MtrFeed.NoteAbsent(resref);
+                }
+            }
+            return new Token { Name = resref, Ref = name, Type = type, Loc = loc, MtrLoc = mtrLoc, MtrGen = mtrGen,
+                               R0 = resId[0], R1 = resId[1], R2 = resId[2], R3 = resId[3] };
         }
 
         /// <summary>Game thread, at the publish: ask the engine's lookup again and compare the <c>RESID</c>.
@@ -125,17 +149,37 @@ internal static unsafe class ModelFeed
             var t = (Token)token;
             ReadOnlySpan<byte> raw;
             if (t.EngineOnly) { why = "the NWSync reader is down"; return null; }
+            if (!t.MtrLoc.IsNull && !MtrFeed.IsKnown(t.Name))
+                LoadWorkerMtr(t);
             if (t.Loc.Kind == KindNwSync)
             {
                 Span<byte> nm = stackalloc byte[t.Loc.Path.Length];
                 System.Text.Encoding.ASCII.GetBytes(t.Loc.Path, nm);
-                if (!NwSyncReader.TryRead(nm, t.Type, out byte* data, out int size))
+                if (!NwSyncReader.TryRead(nm, t.Type, out byte* data, out int size, background: false))
                 { why = "NWSync: no row"; return null; }
                 try { return Build(t, new ReadOnlySpan<byte>(data, size), out why); }
                 finally { NativeMemory.Free(data); }
             }
             if (!(_handles ??= new Handles()).Read(t.Loc, out raw, out why)) return null;
             return Build(t, raw, out why);
+        }
+
+        private static void LoadWorkerMtr(Token t)
+        {
+            if (t.MtrLoc.Kind == KindNwSync)
+            {
+                if (!NwSyncReader.Armed) return;
+                Span<byte> nm = stackalloc byte[t.MtrLoc.Path.Length];
+                System.Text.Encoding.ASCII.GetBytes(t.MtrLoc.Path, nm);
+                if (!NwSyncReader.TryRead(nm, t.MtrLoc.ResType, out byte* blob, out int size, background: false)) return;
+                byte[] copy = new byte[size];
+                try { Marshal.Copy((IntPtr)blob, copy, 0, size); }
+                finally { NativeMemory.Free(blob); }
+                MtrFeed.AcceptWorkerBytes(t.Name, copy, t.MtrGen);
+                return;
+            }
+            if ((_handles ??= new Handles()).Read(t.MtrLoc, out ReadOnlySpan<byte> raw, out _))
+                MtrFeed.AcceptWorkerBytes(t.Name, raw.ToArray(), t.MtrGen);
         }
 
         /// <summary>Game thread: the engine's own model read, for a model the worker could not read -- an NWSync

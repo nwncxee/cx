@@ -41,6 +41,10 @@ internal static unsafe partial class TexRegistry
     private const long TotalBytesPerFrame = 16L << 20;
     private const long OutFastByteCap = 64L << 20;
     private const long HoldOutFastByteCap = 256L << 20;
+    /// <summary>Decoded payload byte ceiling for <see cref="_out"/> outside the hold (2 frames of upload lookahead):
+    /// prevents cx-tex workers from buffering hundreds of MiB of native texture blobs ahead of GPU consumption.</summary>
+    private const long OutByteCap = 32L << 20;
+    private const long HoldOutByteCap = 128L << 20;
 
     private sealed class Job
     {
@@ -133,6 +137,9 @@ internal static unsafe partial class TexRegistry
     /// <summary>Total decoded payload bytes waiting in <see cref="_outFast"/> for upload throttling.</summary>
     private sealed class FastOutState { public long Bytes; }
     private static readonly FastOutState _outFastState = new();
+    /// <summary>Total decoded payload bytes waiting in <see cref="_out"/> for native RAM backpressure.</summary>
+    private sealed class FullOutState { public long Bytes; }
+    private static readonly FullOutState _outState = new();
     private static long _previews;
     private static readonly Stack<Job> _pool = new();
     private static readonly Queue<int> _waiting = new();
@@ -467,20 +474,27 @@ internal static unsafe partial class TexRegistry
                     Job j;
                     lock (_gate)
                     {
-                        long cap = LightmapBake.Hold ? HoldOutFastByteCap : OutFastByteCap;
-                        while ((_inFast.Count == 0 || _outFastState.Bytes >= cap) && _in.Count == 0)
+                        while (true)
+                        {
+                            bool hold = LightmapBake.Hold;
+                            long fastCap = hold ? HoldOutFastByteCap : OutFastByteCap;
+                            long fullCap = hold ? HoldOutByteCap : OutByteCap;
+                            bool canFast = _inFast.Count > 0 && _outFastState.Bytes < fastCap;
+                            bool canFull = _in.Count > 0 && _outState.Bytes < fullCap;
+                            if (canFast) { j = _inFast.Dequeue(); break; }
+                            if (canFull) { j = _in.Dequeue(); break; }
                             Monitor.Wait(_gate);
-                        j = (_inFast.Count > 0 && _outFastState.Bytes < cap) ? _inFast.Dequeue() : _in.Dequeue();
+                        }
                     }
                     try { Work(j); }
                     catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; }
                     lock (_gate)
                     {
                         if (j.Fast) { _outFast.Enqueue(j); _outFastState.Bytes += j.Bytes; }
-                        else _out.Enqueue(j);
+                        else { _out.Enqueue(j); _outState.Bytes += j.Bytes; }
                     }
                 }
-            }) { IsBackground = true, Name = w == 0 ? "cx-tex" : $"cx-tex-{w}" }.Start();
+            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = w == 0 ? "cx-tex" : $"cx-tex-{w}" }.Start();
     }
 
     /// <summary>The worker: read and decode. No GL, no engine memory -- everything it reads was copied for it
@@ -489,14 +503,16 @@ internal static unsafe partial class TexRegistry
     /// <see cref="NwSyncReader"/> and not through a file handle.</summary>
     private static void Work(Job j)
     {
-        if (!j.TxiLoc.IsNull) ApplyWorkerTxi(j);
-        if (j.Loc.Kind == KindNwSync) { NwSyncWork(j); return; }
+        bool bg = !LightmapBake.Hold;
+        if (!j.TxiLoc.IsNull) ApplyWorkerTxi(j, bg);
+        if (j.Loc.Kind == KindNwSync) { NwSyncWork(j, bg); return; }
+        if (bg) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
         if (!(_handles ??= new Handles()).Read(j.Loc, out ReadOnlySpan<byte> raw, out string? why)) { j.Why = why ?? "the read failed"; return; }
         Decode(j, raw);
     }
 
     /// <summary>WORKER: read and apply the texture's <c>.txi</c> off the game thread before decoding the pixels.</summary>
-    private static void ApplyWorkerTxi(Job j)
+    private static void ApplyWorkerTxi(Job j, bool background)
     {
         string? txi = null;
         if (j.TxiLoc.Kind == KindNwSync)
@@ -505,16 +521,18 @@ internal static unsafe partial class TexRegistry
             {
                 Span<byte> name = stackalloc byte[j.TxiLoc.Path.Length];
                 System.Text.Encoding.ASCII.GetBytes(j.TxiLoc.Path, name);
-                if (NwSyncReader.TryRead(name, j.TxiLoc.ResType, out byte* blob, out int size))
+                if (NwSyncReader.TryRead(name, j.TxiLoc.ResType, out byte* blob, out int size, background: background))
                 {
                     try { txi = System.Text.Encoding.ASCII.GetString(blob, size); }
                     finally { NativeMemory.Free(blob); }
                 }
             }
         }
-        else if ((_handles ??= new Handles()).Read(j.TxiLoc, out ReadOnlySpan<byte> raw, out _))
+        else
         {
-            txi = System.Text.Encoding.ASCII.GetString(raw);
+            if (background) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
+            if ((_handles ??= new Handles()).Read(j.TxiLoc, out ReadOnlySpan<byte> raw, out _))
+                txi = System.Text.Encoding.ASCII.GetString(raw);
         }
         if (txi == null) return;
         TxiSampler(j.Slot, txi);
@@ -542,12 +560,12 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>The NWSync read: <see cref="NwSyncReader"/> hands over a decompressed blob this thread owns,
     /// so the decode runs inside the lifetime and the blob is freed on every path out.</summary>
-    private static void NwSyncWork(Job j)
+    private static void NwSyncWork(Job j, bool background)
     {
         if (!NwSyncReader.Armed) { j.Why = "NWSync is not armed, and the location has no container path"; return; }
         Span<byte> name = stackalloc byte[j.Loc.Path.Length];
         System.Text.Encoding.ASCII.GetBytes(j.Loc.Path, name);
-        if (!NwSyncReader.TryRead(name, j.Loc.ResType, out byte* data, out int size))
+        if (!NwSyncReader.TryRead(name, j.Loc.ResType, out byte* data, out int size, background: background))
         { j.Why = "NWSync has no row for it (counted on the nwsync note)"; return; }
         try { Decode(j, new ReadOnlySpan<byte>(data, size)); }
         finally { NativeMemory.Free(data); }
@@ -790,9 +808,14 @@ internal static unsafe partial class TexRegistry
         }
         // Reuse a per-thread Handles set (registered so it closes on module edge) rather than opening/closing
         // a fresh OS file handle on every .txi/.lod/.mtr/.shd lookup during LoadArea.
-        Handles h = _handles ??= new Handles();
-        if (!h.Read(loc, out ReadOnlySpan<byte> raw, out why)) return null;
-        return raw.ToArray();
+        NwSyncReader.BeginForeground();
+        try
+        {
+            Handles h = _handles ??= new Handles();
+            if (!h.Read(loc, out ReadOnlySpan<byte> raw, out why)) return null;
+            return raw.ToArray();
+        }
+        finally { NwSyncReader.EndForeground(); }
     }
 
     /// <summary>Levels of the geometric chain down to 1x1.</summary>
@@ -835,7 +858,7 @@ internal static unsafe partial class TexRegistry
         long fullByteCap = hold ? 128L << 20 : FullBytesPerFrame;
         long totalByteCap = hold ? 256L << 20 : TotalBytesPerFrame;
         long fastBytes = 0, fullBytes = 0, totalBytes = 0;
-        bool wokeFast = false;
+        bool wokeFast = false, wokeFull = false;
         long drainStart = System.Diagnostics.Stopwatch.GetTimestamp();
         long drainBudget = hold ? long.MaxValue : (long)(UploadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
         for (int n = 0; n < fastCap && fastBytes < fastByteCap && totalBytes < totalByteCap; n++)
@@ -855,7 +878,6 @@ internal static unsafe partial class TexRegistry
             totalBytes += j.Bytes;
             try { Finish(j, useAsync ? vk : null); } finally { Recycle(j); }
         }
-        if (wokeFast) lock (_gate) Monitor.PulseAll(_gate);
         for (int n = 0; n < fullCap && fullBytes < fullByteCap && totalBytes < totalByteCap; n++)
         {
             if (n > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - drainStart >= drainBudget) break;
@@ -866,11 +888,14 @@ internal static unsafe partial class TexRegistry
                 if (useAsync && (n > 0 || _async.Count > 0) && !vk!.HasAsyncStagingRoom(_out.Peek().Bytes)) break;
                 j = _out.Dequeue();
                 _pending--;
+                _outState.Bytes = Math.Max(0, _outState.Bytes - j.Bytes);
+                wokeFull = true;
             }
             fullBytes += j.Bytes;
             totalBytes += j.Bytes;
             try { Finish(j, useAsync ? vk : null); } finally { Recycle(j); }
         }
+        if (wokeFast || wokeFull) lock (_gate) Monitor.PulseAll(_gate);
         if (useAsync)
         {
             _async.DoneTags.Clear();
