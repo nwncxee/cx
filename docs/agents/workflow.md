@@ -6,7 +6,7 @@
 | --- | --- |
 | Private internal planning, `CX-<n>` work items, research notes | Plane, project `CX` (`bin/plane`) |
 | External user bug reports & feature threads | GitHub Issues on `nwncxee/cx` and Discord `#bug-reports` |
-| Player, server-owner, and contributor documentation | GitHub wiki (`https://github.com/nwncxee/cx/wiki`) |
+| Player, server-owner, and contributor documentation | Zensical wiki in `wiki/docs/` (published to `https://nwncxee.github.io/cx/`) |
 | Code, pull requests, releases, `GLOSSARY.md`, `docs/adr/`, `docs/post-mortems/` | GitHub repository (`nwncxee/cx`) |
 
 Never copy private Plane notes onto public GitHub Issues, `docs/`, or Discord.

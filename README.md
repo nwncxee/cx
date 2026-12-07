@@ -4,7 +4,7 @@
 
 This is the _Neverwinter Nights: Enhanced Edition Client Extender_, a free and open-source add-on for the NWN:EE client that gives the game a modern renderer, a mod manager, a proper chatbox, shinier nameplates, and true 3D sound. It only changes your client, so it works on any server you already play on.
 
-There's more to see in the [gallery](media/README.md).
+There's more to see in the [gallery](media/README.md), and guides for players, modders, and server builders live on the [NWNCX:EE Wiki](https://nwncxee.github.io/cx/).
 
 **[Download the latest release](https://github.com/nwncxee/cx/releases/latest)** for Windows or Linux.
 
