@@ -386,6 +386,7 @@ offset	CTwoDimArrays	visualEffects	0x280	0x280	# TwoDimVisualEffects
 offset	CTwoDimArrays	cloakModel	0x1d8	0x1d8	# TwoDimCloakModel
 offset	CTwoDimArrays	itemVisualEffects	0x260	0x260	# TwoDimItemVisualEffects
 offset	CTwoDimArrays	damageLevels	0x238	0x238	# TwoDimDamageLevels
+offset	CTwoDimArrays	actions	0x1e8	0x1e8	# TwoDimActions
 offset	C2DA	rows	0x50	0x50	# TwoDaRows
 offset	CNWCObject	areaPtr	0x30	0x30	# ObjAreaPtr
 offset	CNWCObject	footstepSkip	0x108	0x108	# ObjFootstepSkip
@@ -407,10 +408,15 @@ offset	CNWCObject	vtbl.MouseOff	0x118	0x110	# ObjMouseOffSlot
 offset	CGameObject	vtbl.AsNWCObject	0x20	0x18	# GameObjAsNWCObjectSlot
 offset	CGameObject	vtbl.AsNWCPlaceable	0xa8	0xa0	# GameObjAsNWCPlaceableSlot
 offset	CGuiInGame	actionQueuePanel	0xa8	0xa8	# GuiInGameActionQueue
+offset	CGuiInGame	partyBarPanel	0x58	0x58	# GuiInGamePartyBar
+offset	CPanelPartyBar	members	0x1320	0x1190	# PartyBarMembers
+offset	CPanelPartyBar	memberCount	0x1328	0x1198	# PartyBarMemberCount
+offset	CPanelPartyMember	objectId	0x330	0x328	# PartyMemberObjectId
 offset	CPanelActionQueue	current	0x158	0x150	# ActionQueueCurrent
 offset	CPanelActionQueue	queuedItems	0xf8	0xf0	# ActionQueueQueued
 offset	CPanelActionQueue	queuedCount	0x100	0xf8	# ActionQueueCount
 offset	CPanelActionQueueButton	targetId	0x104	0xe4	# ActionQueueBtnTarget
+offset	CPanelActionQueueButton	isSpecialAttack	0x108	0xe8	# ActionQueueBtnSpecialAttack
 offset	CPanelActionQueueButton	actionType	0x10c	0xec	# ActionQueueBtnType
 offset	CPanelActionQueueButton	groupId	0x10e	0xee	# ActionQueueBtnGroup
 offset	CNWCCreature	aiState	0x39e	0x37e	# CreatureAiState
@@ -998,6 +1004,8 @@ rva	_ZN11CNWCMessage33SendPlayerToServerInput_UseObjectEjii	0x7c07c0	# SendInput
 rva	_ZN11CNWCMessage33SendPlayerToServerInput_SplitItemEji	0x7c0050	# SendInputSplitItem (6/23)
 rva	_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj	0x7bfd90	# SendInputMergeItem (6/22)
 rva	_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt	0x7bf390	# SendInputCancelAction (6/20)
+rva	_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj	0x7bf180	# SendInputAttack (6/2)
+rva	_ZN17CPanelPartyMember19HandlePortraitClickEv	0x852390	# PartyMemberPortraitClick
 rva	_ZN3Nui6Layout6Widget6RenderEP10nk_context	0x9528e0	# NuiWidgetRender
 rva	_ZN3Nui4JSON10JsonWindow6RenderEv	0x74b810	# NuiJsonWindowRender
 rva	_ZN3Nui6Window17GetImageWithCacheERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEESt8functionIFSt10shared_ptrI7NkImageEvEE	0x6c24b0	# NuiGetImageWithCache

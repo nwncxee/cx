@@ -9,8 +9,8 @@ use cx_core::pointer_track::{
     CursorHoldState, PointerFeedResult, PointerTrackState, cursor_hold_new, pointer_track_new,
 };
 use cx_core::tab_target::{
-    Candidate, CastEvent, CastMode, FrameRects, click, cycle, decide, idle_remaining, layout_frame,
-    passes, should_drop,
+    Candidate, CastEvent, CastMode, FrameRects, TargetFilter, cancel_mask_add_label, click, cycle,
+    decide, idle_remaining, layout_frame, passes, should_cancel_queued_action, should_drop,
 };
 use cx_host::sync::{LazyGlobal, SpinMutex};
 
@@ -190,19 +190,23 @@ pub extern "C" fn cxrs_tab_target_click(
     kind: u8,
     dead: u8,
     hostile: u8,
-    hostile_only: u8,
+    party: u8,
+    filter: u8,
     objects: u8,
     already_locked: u8,
     action_held: u8,
+    click_attack: u8,
 ) -> u8 {
     click(
         kind,
         dead != 0,
         hostile != 0,
-        hostile_only != 0,
+        party != 0,
+        TargetFilter::from_u8(filter),
         objects != 0,
         already_locked != 0,
         action_held != 0,
+        click_attack != 0,
     ) as u8
 }
 
@@ -211,8 +215,10 @@ pub extern "C" fn cxrs_tab_target_should_drop(
     kind: u8,
     dead: u8,
     hostile: u8,
-    hostile_only: u8,
+    party: u8,
+    filter: u8,
     in_view: u8,
+    allow_offscreen: u8,
     in_combat: u8,
     idle_ms: i64,
     clear_after_sec: f32,
@@ -221,12 +227,41 @@ pub extern "C" fn cxrs_tab_target_should_drop(
         kind,
         dead != 0,
         hostile != 0,
-        hostile_only != 0,
+        party != 0,
+        TargetFilter::from_u8(filter),
         in_view != 0,
+        allow_offscreen != 0,
         in_combat != 0,
         idle_ms,
         clear_after_sec,
     ) as u8
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tab_target_cancel_mask_add(
+    mask: u64,
+    row: u16,
+    label_ptr: *const u8,
+    label_len: usize,
+) -> u64 {
+    cancel_mask_add_label(mask, row, unsafe { slice_or_empty(label_ptr, label_len) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tab_target_should_cancel_action(
+    action_type: u16,
+    is_special_attack: u8,
+    cancel_mask: u64,
+    target_id: u32,
+    invalid_target_id: u32,
+) -> u8 {
+    u8::from(should_cancel_queued_action(
+        action_type,
+        is_special_attack != 0,
+        cancel_mask,
+        target_id,
+        invalid_target_id,
+    ))
 }
 
 #[unsafe(no_mangle)]
@@ -267,7 +302,14 @@ pub unsafe extern "C" fn cxrs_tab_target_layout_frame(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_tab_target_decide(mode: u8, has_lock: u8, takes_object: u8, ev: u8) -> u8 {
+pub extern "C" fn cxrs_tab_target_decide(
+    mode: u8,
+    has_lock: u8,
+    takes_object: u8,
+    allows_ground: u8,
+    manual_area: u8,
+    ev: u8,
+) -> u8 {
     let m = match mode {
         1 => CastMode::Quick,
         2 => CastMode::Preview,
@@ -278,27 +320,27 @@ pub extern "C" fn cxrs_tab_target_decide(mode: u8, has_lock: u8, takes_object: u
         2 => CastEvent::Cancel,
         _ => CastEvent::Open,
     };
-    decide(m, has_lock != 0, takes_object != 0, e) as u8
+    decide(m, has_lock != 0, takes_object != 0, allows_ground != 0, manual_area != 0, e) as u8
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_tab_target_passes(
     c: *const Candidate,
-    hostile_only: u8,
+    filter: u8,
     objects: u8,
     max_range: f32,
 ) -> u8 {
     if c.is_null() {
         return 0;
     }
-    u8::from(passes(unsafe { &*c }, hostile_only != 0, objects != 0, max_range))
+    u8::from(passes(unsafe { &*c }, TargetFilter::from_u8(filter), objects != 0, max_range))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_tab_target_cycle(
     live_ptr: *const Candidate,
     live_len: usize,
-    hostile_only: u8,
+    filter: u8,
     objects: u8,
     max_range: f32,
     held: u32,
@@ -315,7 +357,7 @@ pub unsafe extern "C" fn cxrs_tab_target_cycle(
     let mut rc = unsafe { (*ring_count).max(0) as usize };
     let next = cycle(
         live,
-        hostile_only != 0,
+        TargetFilter::from_u8(filter),
         objects != 0,
         max_range,
         held,
@@ -515,25 +557,33 @@ mod tests {
             cxrs_cursor_key_reset(&mut ck);
             assert_eq!(cxrs_cursor_key_freed(&ck, 1, 1), 0);
 
-            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 1, 0, 0, 1), 2);
-            assert_eq!(cxrs_tab_target_should_drop(TYPE_CREATURE, 1, 1, 1, 1, 1, 0, 5.0), 1);
+            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 1, 0), 2);
+            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 0, 1), 2);
+            assert_eq!(cxrs_tab_target_should_drop(TYPE_CREATURE, 1, 1, 0, 0, 1, 0, 1, 0, 5.0), 1);
+            let mut cmask = cxrs_tab_target_cancel_mask_add(0, 4, b"CastSpell".as_ptr(), 9);
+            cmask = cxrs_tab_target_cancel_mask_add(cmask, 35, b"Follow".as_ptr(), 6);
+            assert_eq!(cxrs_tab_target_cancel_mask_add(cmask, 0, core::ptr::null(), 0), cmask);
+            assert_eq!(cxrs_tab_target_should_cancel_action(4, 0, cmask, 42, 42), 1);
+            assert_eq!(cxrs_tab_target_should_cancel_action(20, 1, 0, 42, 42), 1);
+            assert_eq!(cxrs_tab_target_should_cancel_action(35, 0, cmask, 42, 42), 0);
             assert!((cxrs_tab_target_idle_remaining(0, 2500, 5.0) - 0.5).abs() < 1e-5);
             cxrs_tab_target_layout_frame(1920.0, 1080.0, 1.0, 0, 0.0, 0.0, 1, 0.64, core::ptr::null_mut());
             let mut fr = FrameRects::default();
             cxrs_tab_target_layout_frame(1920.0, 1080.0, 1.0, 0, 0.0, 0.0, 1, 0.64, &mut fr);
             assert_eq!((fr.x, fr.y, fr.w, fr.h), (840.0, 24.0, 240.0, 58.0));
-            assert_eq!(cxrs_tab_target_decide(1, 1, 1, 0), 1);
-            assert_eq!(cxrs_tab_target_passes(core::ptr::null(), 1, 0, 10.0), 0);
+            assert_eq!(cxrs_tab_target_decide(1, 1, 1, 0, 0, 0), 1);
+            assert_eq!(cxrs_tab_target_decide(1, 1, 1, 1, 1, 0), 0);
+            assert_eq!(cxrs_tab_target_passes(core::ptr::null(), 0, 0, 10.0), 0);
             let cands = [
-                Candidate { id: 10, screen_dist: 10.0, range: 5.0, hostile: 1, kind: TYPE_CREATURE },
-                Candidate { id: 20, screen_dist: 20.0, range: 5.0, hostile: 1, kind: TYPE_CREATURE },
+                Candidate { id: 10, screen_dist: 10.0, range: 5.0, hostile: 1, kind: TYPE_CREATURE, party: 0 },
+                Candidate { id: 20, screen_dist: 20.0, range: 5.0, hostile: 1, kind: TYPE_CREATURE, party: 0 },
             ];
-            assert_eq!(cxrs_tab_target_passes(&cands[0], 1, 0, 10.0), 1);
+            assert_eq!(cxrs_tab_target_passes(&cands[0], 0, 0, 10.0), 1);
             let mut ring = [0u32; 8];
             let mut rc = 0i32;
-            assert_eq!(cxrs_tab_target_cycle(core::ptr::null(), 0, 1, 0, 10.0, 5, 0, core::ptr::null_mut(), 0, core::ptr::null_mut()), 5);
-            assert_eq!(cxrs_tab_target_cycle(cands.as_ptr(), cands.len(), 1, 0, 50.0, 0, 0, ring.as_mut_ptr(), ring.len(), &mut rc), 10);
-            assert_eq!(cxrs_tab_target_cycle(cands.as_ptr(), cands.len(), 1, 0, 50.0, 10, 0, ring.as_mut_ptr(), ring.len(), &mut rc), 20);
+            assert_eq!(cxrs_tab_target_cycle(core::ptr::null(), 0, 0, 0, 10.0, 5, 0, core::ptr::null_mut(), 0, core::ptr::null_mut()), 5);
+            assert_eq!(cxrs_tab_target_cycle(cands.as_ptr(), cands.len(), 0, 0, 50.0, 0, 0, ring.as_mut_ptr(), ring.len(), &mut rc), 10);
+            assert_eq!(cxrs_tab_target_cycle(cands.as_ptr(), cands.len(), 0, 0, 50.0, 10, 0, ring.as_mut_ptr(), ring.len(), &mut rc), 20);
 
             cxrs_interact_reset();
             assert_eq!(cxrs_interact_key_down_gate(b'F' as i32, 0), 0);

@@ -56,10 +56,12 @@ internal static class CameraKnobs
           "head tracking is on by default and neither arc can ask for more than the engine's 89");
         check.Expect(CameraModes.Driving.Hz.Default == 10f && CameraModes.Driving.Turn.Default == 540f && CameraModes.TopDown.KeyTurn.Default == 180f, "drive defaults are the #540 values, in every mode");
         check.Expect(KnobGroup.Find("topdown.rate") is Knob<float> && KnobGroup.Find("move.rate") == null, "movement tuning is per mode; the move group is gone");
-        check.Expect(!TabTarget.Enabled.Default && TabTarget.Cast.Default == (int)TabTargetCore.CastMode.Quick && TabTarget.CycleKey.Default == "Tab"
-          && TabTarget.Filter.Default == 0 && !TabTarget.Objects.Default && TabTarget.Camera.Default == 1 && TabTarget.LockKey.Default == "F" && TabTarget.Tilt.Default == 12f
+        check.Expect(!TabTarget.Enabled.Default && TabTarget.Cast.Default == (int)TabTargetCore.CastMode.Quick && TabTarget.ClickAttack.Default
+          && !TabTarget.ManualArea.Default && TabTarget.CycleKey.Default == "Tab" && TabTarget.AllyKey.Default == "" && TabTarget.AttackKey.Default == ""
+          && TabTarget.Filter.Default == 0 && TabTarget.Filter.Choices.Length == 4 && TabTarget.PartyLock.Default
+          && !TabTarget.Objects.Default && TabTarget.Camera.Default == 1 && TabTarget.LockKey.Default == "F" && TabTarget.Tilt.Default == 12f
           && TabTarget.ClearAfter.Default == 5f && TabTarget.Frame.Default,
-          "tab-target is off by default, casts Quick, cycles on Tab, hostiles only, turns the camera, locks on F, clears out of combat after 5s, and shows its target frame");
+          "tab-target is off by default, casts Quick, click-attacks hostiles, manual-area off, cycles on Tab, ally/attack keys unbound, hostiles only (4 filters), party-bar click locks, turns the camera, locks on F, clears out of combat after 5s, and shows its target frame");
         check.Expect(KnobGroup.Find("camera.occlude") == null && KnobGroup.Find("mouselook_sens") == null, "the retired flat keys are not declared");
         check.Expect(CameraModes.Chase.Smooth == CameraModes.Chase.LagPos && CameraModes.Chase.Smooth.Default == 0f && CameraModes.Chase.Smooth.Tier == Tier.User
           && CameraModes.Chase.LagRot.Tier == Tier.ChatOnly
@@ -330,42 +332,53 @@ internal static class MouseLook
     internal static Knob<int> AssistPx => M.AssistPx;
 }
 
-/// <summary>The <c>tabtarget</c> group: one master, the cast mode, the two keys and the candidate
+/// <summary>The <c>tabtarget</c> group: one master, the cast mode, the targeting keys and the candidate
 /// filter. Off by default -- installing CX changes nothing until the player opts in. Every knob is read live by
 /// <see cref="TabTargetService"/>; the master's off edge drops the lock (<see cref="TabTargetService.MasterChanged"/>).</summary>
 internal static class TabTarget
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Objects, Frame, FramePlaced;
+    internal static readonly Knob<bool> Enabled, ClickAttack, ManualArea, PartyLock, Objects, Frame, FramePlaced;
     /// <summary><see cref="Cast"/> is the <see cref="TabTargetCore.CastMode"/> ordinal (0 Normal, 1 Quick, 2 Quick
-    /// with preview); <see cref="Camera"/> is 0 nothing, 1 turn to the target once, 2 lock on until the lock key.</summary>
+    /// with preview); <see cref="Filter"/> is <see cref="TabTargetCore.TargetFilter"/> (0 Hostile, 1 All, 2 Party,
+    /// 3 Friendly &amp; neutral); <see cref="Camera"/> is 0 nothing, 1 turn to the target once, 2 lock on until the lock key.</summary>
     internal static readonly Knob<int> Cast, Filter, Camera;
     internal static readonly Knob<float> Range, Tilt, ClearAfter, FrameX, FrameY;
-    internal static readonly Knob<string> CycleKey, ClearKey, LockKey;
+    internal static readonly Knob<string> CycleKey, AllyKey, AttackKey, ClearKey, LockKey;
 
     private const float FrameRectMax = 16384f;
 
     static TabTarget()
     {
         G = KnobGroup.Declare("tabtarget", "Controls", "Targeting", order: 520, master: "Enable tab-target mode",
-            masterHelp: "MMO-style targeting: pick one target with Tab or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones.",
+            masterHelp: "MMO-style targeting: pick one target with Tab, an ally key, a party portrait, or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones.",
             masterDefault: false, masterChanged: TabTargetService.MasterChanged,
-            header: "Clicking a matching target picks it without sending its default action; under the Hostile filter friendly and neutral NPCs still open dialogue on a left-click (and under All creatures or Objects, a second click on the locked target acts on it). Empty ground keeps your target. The lock drops when the target dies, leaves the area or screen, stops matching the filter, or after you leave combat. With the action camera held, the crosshair wins and the lock waits.");
+            header: "Left-clicking a hostile creature locks it and (when Left-click attacks enemy is on) also attacks it as in the stock game; turn that off for pure casters so clicks only lock. Under Hostile creatures, friendly and neutral NPCs still open dialogue on a left-click (and under All/Party/Friendly or Objects, a second click on the locked target acts on it). Switching targets preserves your action queue; if a locked target dies or becomes invalid, queued single-target spells and abilities on it are cancelled automatically. With the action camera held, the crosshair wins and the lock waits.");
         Enabled = G.Master!.AllowServer();
         Cast = G.Dropdown("cast", "Cast mode", new[] { 0, 1, 2 }, (int)TabTargetCore.CastMode.Quick, new[] { "Normal", "Quick", "Quick with preview" },
-                          help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-targeted spell, the normal targeting cursor stays up. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.").AllowServer();
+                          help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-only spell (or any area spell when Manual aim for area spells is on), the normal targeting cursor stays up. Quick with preview: hold the quickbar key to keep the targeting reticle up -- left-click to place manually, right-click or Escape to cancel, or release the key to fire at your locked target (or at the cursor when manual/ground-targeted).").AllowServer();
+        ClickAttack = G.Toggle("clickattack", "Left-click attacks enemy", true,
+                               help: "Left-clicking a hostile creature selects it as your target and starts attacking, matching stock left-click parity. Turn off for pure casters so clicking an enemy locks them without entering melee (you can still attack via the radial menu or Attack button).").AllowServer();
+        ManualArea = G.Toggle("manualarea", "Manual aim for area spells", false,
+                              help: "Spells, feats and items that can target the ground (such as Fireball, Grease or Web) always keep manual targeting up so you can place them without hitting allies. Pure single-target spells and abilities still quick-cast at your locked target.").AllowServer();
         CycleKey = G.KeyBind("cyclekey", "Cycle key", changed: TabTargetService.KeysChanged, def: "Tab", buttons: false,
-                             help: "Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back.").AllowServer();
+                             help: "Locks the candidate nearest the centre of the screen matching Target filter, then steps through the others. Shift with it steps back.").AllowServer();
+        AllyKey = G.KeyBind("allykey", "Cycle ally key", changed: TabTargetService.KeysChanged, def: "", buttons: false,
+                            help: "Cycles through party members (or non-hostile creatures when solo) without changing Target filter. Shift with it steps back. Locked allies stay locked even off-camera.").AllowServer();
+        AttackKey = G.KeyBind("attackkey", "Attack target key", changed: TabTargetService.KeysChanged, def: "", buttons: false,
+                              help: "Starts attacking your locked hostile target (or bashable object) with no mouse click. With no target locked, locks and attacks the nearest hostile creature.").AllowServer();
         ClearKey = G.KeyBind("clearkey", "Clear key", changed: TabTargetService.KeysChanged, def: "Backspace", buttons: false,
                              help: "Drops the lock.").AllowServer();
         Camera = G.Dropdown("camera", "After picking a target", new[] { 0, 1, 2 }, 1, new[] { "Nothing", "Turn the camera to it", "Lock the camera on it" },
                             help: "Turn: the camera swings once to look at the new target (in tilt too, when the target sits off the middle of the view). Lock on: it keeps looking at the target as you both move, until you press the lock key (or pick nothing); the mouse cannot pull it off, and the turn and strafe keys run you sideways around the target instead of orbiting or strafing.").AllowServer();
         LockKey = G.KeyBind("lockkey", "Lock-on key", changed: TabTargetService.KeysChanged, def: "F", buttons: false,
-                            help: "Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go.").AllowServer();
+                            help: "Locks the camera on your current target (hostile or ally), or picks the candidate nearest the middle of the screen if nothing is locked; pressed while locked on, lets go.").AllowServer();
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
                         help: "The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it the camera tilts just enough to bring it back -- flatter for a far or raised target, steeper for one below. 0 always puts the target dead centre.").AllowServer();
-        Filter = G.Dropdown("filter", "Target filter", new[] { 0, 1 }, 0, new[] { "Hostile creatures", "All creatures" },
-                            help: "Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; all creatures lets you lock an ally for a heal.").AllowServer();
+        Filter = G.Dropdown("filter", "Target filter", new[] { 0, 1, 2, 3 }, 0, new[] { "Hostile creatures", "All creatures", "Party members", "Friendly & neutral" },
+                            help: "Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; All creatures locks any creature; Party members locks only creatures on your party bar; Friendly & neutral locks non-hostile creatures.").AllowServer();
+        PartyLock = G.Toggle("partylock", "Party bar click locks target", true,
+                             help: "Left-clicking a party member's portrait on the party bar locks them as your target instead of opening a /tell prompt, so healers can hold focus on a tank without losing keyboard control. Locked party members stay locked even off-camera. Ctrl+click and right-click keep their stock actions.").AllowServer();
         Objects = G.Toggle("objects", "Include placeables and doors", false,
                            help: "Tab and clicks can also lock a lever, chest or door.").AllowServer();
         Range = G.Slider("range", "Maximum range", 5f, 80f, 1f, 30f, "m", help: "Tab ignores anything farther from you than this.").AllowServer();

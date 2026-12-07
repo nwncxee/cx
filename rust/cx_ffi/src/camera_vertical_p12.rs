@@ -759,8 +759,14 @@ pub extern "C" fn cxrs_tab_target_vanilla_default_action(self_ptr: isize, obj_pt
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_tab_target_set_keys(cycle: i32, clear: i32, lock: i32) {
-    tab_target::set_keys(cycle, clear, lock);
+pub extern "C" fn cxrs_tab_target_set_keys(
+    cycle: i32,
+    ally: i32,
+    attack: i32,
+    clear: i32,
+    lock: i32,
+) {
+    tab_target::set_keys(cycle, ally, attack, clear, lock);
 }
 
 #[unsafe(no_mangle)]
