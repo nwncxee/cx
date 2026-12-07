@@ -122,7 +122,7 @@ internal static class AirDustMarch
         private readonly byte[] _bytes;
         internal readonly Vector4 Head, Slab, Wind;
         internal readonly float Sigma, Albedo, Step, Drop, Wall, Far, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, ShStep, PhaseG, BackG, BackW;
-        internal readonly int Steps, Probes, Lamps;
+        internal readonly int Steps;
 
         /// <summary>The field in <paramref name="bytes"/>, its patches thickened by <paramref name="lumps"/> of the
         /// stage's own: 0 lays the air even, to look at the floor it lies on alone.</summary>
@@ -155,12 +155,10 @@ internal static class AirDustMarch
             BackG = Const("CX_AIR_BACK_G");
             BackW = Const("CX_AIR_BACK_W");
             Steps = (int)Const("CX_AIR_STEPS");
-            Probes = (int)Const("CX_AIR_PROBES");
-            Lamps = (int)Const("CX_AIR_LAMPS");
         }
 
         /// <summary>Does the stage declare every number the march takes?</summary>
-        internal bool Declared => !float.IsNaN(Sigma + Albedo + Step + Drop + Wall + Far + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_PROBES") + Const("CX_AIR_LAMPS"));
+        internal bool Declared => !float.IsNaN(Sigma + Albedo + Step + Drop + Wall + Far + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + PhaseG + BackG + BackW + Const("CX_AIR_STEPS"));
 
         private static float SmoothStep(float e0, float e1, float x)
         {
@@ -332,7 +330,7 @@ internal static class AirDustMarch
         internal Vector3 LampsAt(ReadOnlySpan<Point> lamps, Vector3 at, Vector2 pair = default)
         {
             Vector3 sum = Vector3.Zero;
-            for (int i = 0; i < Math.Min(lamps.Length, Lamps); i++)
+            for (int i = 0; i < lamps.Length; i++)
             {
                 Vector3 c = lamps[i].Colour;
                 sum += new Vector3(Lin(c.X), Lin(c.Y), Lin(c.Z)) * Lamp(lamps[i], at, pair);
@@ -407,7 +405,7 @@ internal static class AirDustMarch
             else if (eye.Z < Slab.X || eye.Z > Slab.Y) return (1f, Vector3.Zero);
             if (t1 <= t0) return (1f, Vector3.Zero);
             float dl = (t1 - t0) / Steps;
-            bool steepDown = !sky && dir.Z < -0.4f;
+            bool pitDown = !sky && dir.Z < -0.85f;
             int baseSub = Math.Clamp((int)MathF.Ceiling(dl), 1, 4);
             Span<float> rd = stackalloc float[Steps], rm = stackalloc float[Steps], midT = stackalloc float[Steps];
             Span<float> floorAt = stackalloc float[Steps], stepT0 = stackalloc float[Steps], stepT1 = stackalloc float[Steps], tallAt = stackalloc float[Steps];
@@ -423,7 +421,7 @@ internal static class AirDustMarch
                     float tMid = tBase + subDl * (s + 0.5f);
                     Vector3 pm = eye + dir * tMid;
                     float dxSurf = surf.X - pm.X, dySurf = surf.Y - pm.Y;
-                    float stepEndZ = steepDown && dxSurf * dxSurf + dySurf * dySurf < 144f ? surf.Z : 1e9f;
+                    float stepEndZ = pitDown && dxSurf * dxSurf + dySurf * dySurf < 0.25f ? surf.Z : 1e9f;
                     (float d, float m) = AtCore(pm, dir, subDl, stepEndZ, pm.Z, 0f, slopeAware: true, allowSplit: !refined && subDl > 0.8f, out bool split, out float fz, out float th);
                     if (split)
                     {
@@ -469,10 +467,6 @@ internal static class AirDustMarch
                 last = k;
             }
             if (first < 0) return (1f, Vector3.Zero);
-            float tStart = midT[first], tEnd = midT[last], tSpan = MathF.Max(tEnd - tStart, 0f);
-            Span<Vector3> probe = stackalloc Vector3[Probes];
-            for (int i = 0; i < Probes; i++)
-                probe[i] = LampsAt(lamps, eye + dir * (tStart + tSpan * i / (Probes - 1)), pair);
             bool indoors = Slab.Z > 0.5f;
             Vector3 dusty = room.Ambient, added = Vector3.Zero;
             Vector3 sun = indoors ? Vector3.Zero : room.Diffuse * (SunShare * Phase(Vector3.Dot(room.Dir, dir)));
@@ -488,12 +482,9 @@ internal static class AirDustMarch
             {
                 float tau = rd[k] + rm[k];
                 if (tau <= 0f) continue;
-                float tFrac = tSpan > 1e-4f ? Math.Clamp((midT[k] - tStart) / tSpan, 0f, 1f) : 0f;
-                float s = tFrac * (Probes - 1);
-                int i = Math.Min((int)s, Probes - 2);
-                Vector3 lamp = Vector3.Lerp(probe[i], probe[i + 1], s - i);
                 float a = 1f - MathF.Exp(-tau);
                 Vector3 p = eye + dir * midT[k];
+                Vector3 lamp = LampsAt(lamps, p, pair);
                 float estFloor = floorAt[k], tall = tallAt[k];
                 float shade = 0f;
                 if (!indoors && (rm[k] > 0f || tall > 0f))
@@ -530,6 +521,7 @@ internal static class AirDustMarch
                 Vector3 l = (rd[k] * Albedo * (dusty + lamp) + rm[k] * (indoors ? Albedo : 1f) * (skyCol + lamp)) / tau;
                 added += keep * a * (fog?.Invoke(l, p) ?? l);
                 keep *= MathF.Exp(-tau);
+                if (keep < 0.005f) break;
             }
             return (keep, added);
         }

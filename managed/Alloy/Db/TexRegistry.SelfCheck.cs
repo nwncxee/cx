@@ -485,6 +485,7 @@ internal static unsafe partial class TexRegistry
         ok &= RuntimeOverrideCheck(log);
         ok &= SamplerOverrideCheck(log);
         ok &= DependentDedupAndRemintCheck(log);
+        ok &= BusyRetryAndWorkerTxiCheck(log);
 
         // a handle to an evicted slot resolves to nothing: the whole reason no holder needs a death notice
         Retire(a.Index);
@@ -674,6 +675,58 @@ internal static unsafe partial class TexRegistry
             foreach (int q in queued) _samplerQ.Enqueue(q);
         }
         log.Info(check.Ok ? "TexRegistry.DependentDedupAndRemint.SelfCheck: passed" : "TexRegistry.DependentDedupAndRemint.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    /// <summary>Transient NWSync <c>SQLITE_BUSY</c> failures stay in <see cref="TexState.Loading"/> with bounded
+    /// backoff instead of permanently stranding on the white stand-in, and stale worker <c>.txi</c> parses do not
+    /// overwrite a reset slot's sampler or material state.</summary>
+    private static bool BusyRetryAndWorkerTxiCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck");
+        Clock wasClk = UseRetryClock(Clock.Stepped());
+        var savedBusy = _busyRetry.Pending.ToArray();
+        var savedWaiting = _waiting.ToArray();
+        _busyRetry.Pending.Clear();
+        TexId t = Insert("cx_busy_retry", TexKind.Plain);
+        int i = t.Index;
+        try
+        {
+            uint rev = cxrs_tex_slot_revision(_tbl, i);
+            for (int attempt = 1; attempt <= MaxBusyRetries; attempt++)
+            {
+                lock (_lock) cxrs_tex_set_pend(_tbl, i, PendFlight);
+                FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, false, false,
+                                       "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
+                check.Expect(StateOf(t) == TexState.Loading && _busyRetry.Pending.Count == 1,
+                             $"busy attempt {attempt} should keep slot Loading and queue backoff retry");
+                _busyRetry.Pending.Clear();
+            }
+            lock (_lock) cxrs_tex_set_pend(_tbl, i, PendFlight);
+            FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, false, false,
+                                   "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
+            check.Expect(StateOf(t) == TexState.Failed && _busyRetry.Attempts[i] == 0,
+                         "exhausted busy retries should transition to Failed (retryable on Acquire)");
+
+            // Stale worker .txi parse after an override reset must not overwrite the new revision's sampler/material.
+            QueueReset("cx_busy_retry");
+            ApplyResets();
+            var staleJob = new Job { Slot = i, Gen = t.Gen, Revision = rev };
+            ApplyWorkerTxiText(staleJob, "clamp 3\nmipmap 0\nblending additive\ndecal 1\n");
+            check.Expect(!_clamp[i] && _mipmap[i] && _txiBlend[i] == 0 && !_txiDecal[i],
+                         "a stale worker .txi write corrupted a reset slot's sampler or material state");
+        }
+        finally
+        {
+            _busyRetry.Attempts[i] = 0;
+            _busyRetry.Pending.Clear();
+            foreach (BusyRetryEntry e in savedBusy) _busyRetry.Pending.Add(e);
+            _waiting.Clear();
+            foreach (int w in savedWaiting) _waiting.Enqueue(w);
+            if (Valid(t)) Retire(i);
+            UseRetryClock(wasClk);
+        }
+        log.Info(check.Ok ? "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck: passed" : "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck: FAILED");
         return check.Ok;
     }
 }

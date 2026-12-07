@@ -10,6 +10,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #include "cx_fog.glsl"
 vec2 cxClusterXY = vec2(0.0);
 #define CX_CLUSTER_XY cxClusterXY
+#define CX_CLUSTER_FRAG
 #define CX_LIGHT_LITE 1
 #include "cx_localshadow.glsl"
 #include "cx_lightfrag.glsl"
@@ -83,16 +84,9 @@ const float CX_AIR_SH_LIFT = 0.12;
 /// Maximum ray span (m) per sun-shadow sub-tap inside an active march step so tall multi-level slabs keep smooth
 /// mist shadow transitions while bounding sub-stepped taps to at most four per step.
 const float CX_AIR_SH_STEP = 0.5;
-/// Points along the air a ray crosses where the lamps' light is taken, and lamps of the rig each walks.
-const int CX_AIR_PROBES = 4;
-const int CX_AIR_LAMPS = 32;
 #ifndef CX_AIR_DIV
 #define CX_AIR_DIV 4
 #endif
-
-shared vec4 sLampAt[CX_AIR_LAMPS];
-shared vec3 sLampLin[CX_AIR_LAMPS];
-shared int sLampSlot[CX_AIR_LAMPS];
 
 vec4 CxAirCell(ivec2 c)
 {
@@ -434,41 +428,38 @@ float CxAirLamp(vec4 pr, vec3 at)
     return uFalloff.x * fade / (pair.x + pair.y * f2);
 }
 
-vec3 CxAirLamps(vec3 at, out int bestSlot, out vec3 bestLight)
-{
-    vec3 lamps = vec3(0.0);
-    bestSlot = -1;
-    float bestLum = 0.0;
-    bestLight = vec3(0.0);
-    int n = min(uLightCount, CX_AIR_LAMPS);
-    for (int i = 0; i < n; i++)
-    {
-        float att = CxAirLamp(sLampAt[i], at);
-        if (att <= 1e-4) continue;
-        vec3 contrib = sLampLin[i] * att;
-        lamps += contrib;
-        int slot = sLampSlot[i];
-        if (slot >= 0 && slot < uLocalCubes)
-        {
-            float lum = dot(contrib, vec3(0.2126, 0.7152, 0.0722));
-            if (lum > bestLum)
-            {
-                bestLum = lum;
-                bestSlot = slot;
-                bestLight = contrib;
-            }
-        }
-    }
-    bestLight *= uDayDim;
-    return lamps * uDayDim;
-}
-
 float CxAirLampVis(int slot, vec3 at, float viewDepth)
 {
     vec3 d = uLocalLight[slot].xyz - at;
     float l = length(d);
     vec3 L = l > 1e-4 ? d / l : vec3(0.0, 0.0, 1.0);
     return mix(uLocalFloor, 1.0, CxLocalShadowQ(slot, at, L, 1.0, 0.0, viewDepth, false));
+}
+
+/// Clustered point-light scatter at `at` (view depth `viewD`): walks the froxel's relevance-kept list so every
+/// visible lamp lights the air regardless of global light-table ordering or count, and shadows every cube-shadowed
+/// lamp directly at floor-projected `shAt` so neither chasm probe-stretching nor multi-lamp rank swaps can pop.
+vec3 CxAirLamps(vec3 at, vec3 shAt, float viewD)
+{
+    if (uLightCount <= 0 || uGrid.x <= 0 || uGrid.y <= 0 || uGrid.z <= 0) return vec3(0.0);
+    uint cl = CxCluster(viewD);
+    uint n = CxListWalk(cl);
+    if (n == 0u) return vec3(0.0);
+    vec3 lamps = vec3(0.0);
+    for (uint k = 0u; k < n; k++)
+    {
+        uint li = CxListIdx(cl, k);
+        vec4 pr = uLights[li * 2u];
+        float att = CxAirLamp(pr, at);
+        if (att <= 1e-4) continue;
+        vec4 cc = uLights[li * 2u + 1u];
+        vec3 contrib = CxLinear(cc.rgb) * att;
+        int slot = CxLightSlot(int(cc.w));
+        if (slot >= 0 && slot < uLocalCubes)
+            contrib *= CxAirLampVis(slot, shAt, viewD);
+        lamps += contrib;
+    }
+    return max(lamps, vec3(0.0)) * uDayDim;
 }
 
 float CxAirHg(float c, float g)
@@ -588,7 +579,7 @@ vec4 CxAirMarch(ivec2 q)
     if (t1 <= t0) return vec4(0.0, 0.0, 0.0, 1.0);
 
     float dl = (t1 - t0) / float(CX_AIR_STEPS);
-    bool steepDown = d > 0.0 && dir.z < -0.4;
+    bool pitDown = d > 0.0 && dir.z < -0.85;
     int baseSub = clamp(int(ceil(dl)), 1, 4);
     // stepData: .xy = tau, .z = midT, .w = floorAt; stepSpan: .x = stepT0, .y = stepT1, .z = tallAt
     vec4 stepData[CX_AIR_STEPS];
@@ -612,7 +603,7 @@ vec4 CxAirMarch(ivec2 q)
             float tMid = tBase + subDl * (float(s) + 0.5);
             vec3 pAt = uEyePos + dir * tMid;
             vec2 toSurf = surf.xy - pAt.xy;
-            float stepEndZ = (steepDown && dot(toSurf, toSurf) < 144.0) ? surf.z : 1e9;
+            float stepEndZ = (pitDown && dot(toSurf, toSurf) < 0.25) ? surf.z : 1e9;
             bool split = false;
             float fz, th;
             vec2 dAt = CxAirAt(pAt, dir, subDl, stepEndZ, !refined && subDl > 0.8, split, fz, th);
@@ -660,22 +651,7 @@ vec4 CxAirMarch(ivec2 q)
     vec4 res = vec4(0.0, 0.0, 0.0, 1.0);
     if (first >= 0)
     {
-        float tStart = stepData[first].z, tEnd = stepData[last].z, tSpan = max(tEnd - tStart, 0.0);
-        vec3 probe[CX_AIR_PROBES];
-        vec3 probeBest[CX_AIR_PROBES];
-        int probeSlot[CX_AIR_PROBES];
-        for (int i = 0; i < CX_AIR_PROBES; i++)
-        {
-            if (i > 0 && tSpan <= 1e-4)
-            {
-                probe[i] = probe[0];
-                probeBest[i] = probeBest[0];
-                probeSlot[i] = probeSlot[0];
-                continue;
-            }
-            vec3 prPos = uEyePos + dir * (tStart + tSpan * float(i) / float(CX_AIR_PROBES - 1));
-            probe[i] = CxAirLamps(prPos, probeSlot[i], probeBest[i]);
-        }
+        cxClusterXY = (vec2(px) + 0.5 - uTile.xy) / max(uTile.zw, vec2(1.0));
         vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
         vec3 sun = indoors ? vec3(0.0) : uAreaDiffuse * (CX_AIR_SUN_SHARE * CxAirPhase(dir));
         float ambLum = max(dot(uAreaAmbient, vec3(0.2126, 0.7152, 0.0722)), CX_AIR_AMB_FLOOR);
@@ -699,22 +675,7 @@ vec4 CxAirMarch(ivec2 q)
             float tall = ss.z;
             vec3 shP = vec3(p.xy, mix(min(p.z, estFloor + CX_AIR_SH_LIFT), p.z, tall));
             float viewD = max(-(uView * vec4(p, 1.0)).z, 1e-3);
-            float tFrac = tSpan > 1e-4 ? clamp((sd.z - tStart) / tSpan, 0.0, 1.0) : 0.0;
-            float s = tFrac * float(CX_AIR_PROBES - 1);
-            int i = min(int(s), CX_AIR_PROBES - 2);
-            float pf = s - float(i);
-            vec3 lamp = mix(probe[i], probe[i + 1], pf);
-            int s0 = probeSlot[i], s1 = probeSlot[i + 1];
-            if (s0 >= 0 && s0 == s1)
-            {
-                lamp -= mix(probeBest[i], probeBest[i + 1], pf) * (1.0 - CxAirLampVis(s0, shP, viewD));
-            }
-            else
-            {
-                if (s0 >= 0) lamp -= probeBest[i] * ((1.0 - pf) * (1.0 - CxAirLampVis(s0, shP, viewD)));
-                if (s1 >= 0) lamp -= probeBest[i + 1] * (pf * (1.0 - CxAirLampVis(s1, shP, viewD)));
-            }
-            lamp = max(lamp, vec3(0.0));
+            vec3 lamp = CxAirLamps(p, shP, viewD);
             float shade = indoors ? 0.0 : 1.0;
             if (wantSun)
             {
@@ -760,6 +721,7 @@ vec4 CxAirMarch(ivec2 q)
             vec3 l = (sd.x * CX_AIR_ALBEDO * dustLit + sd.y * mistAlbedo * mistLit) / all;
             lit += keep * (1.0 - exp(-all)) * CxFog(l, p, viewD);
             keep *= exp(-all);
+            if (keep < 0.005) break;
         }
         res = vec4(lit, clamp(keep, 0.0, 1.0));
     }
@@ -769,15 +731,6 @@ vec4 CxAirMarch(ivec2 q)
 
 void main()
 {
-    uint l = gl_LocalInvocationIndex;
-    if (int(l) < min(uLightCount, CX_AIR_LAMPS))
-    {
-        sLampAt[l] = uLights[l * 2u];
-        vec4 cc = uLights[l * 2u + 1u];
-        sLampLin[l] = pow(max(cc.rgb, vec3(0.0)), vec3($SRGB$));
-        sLampSlot[l] = CxLightSlot(int(cc.w));
-    }
-    barrier();
     ivec2 q = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(q, imageSize(uAirOut)))) return;
     imageStore(uAirOut, q, CxAirMarch(q));

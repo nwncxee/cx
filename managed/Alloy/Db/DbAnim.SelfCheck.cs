@@ -124,6 +124,7 @@ public static unsafe partial class DbAnim
         SceneDb.ObjPos[o] = Vector3.Zero;
         SceneDb.ObjRot[o] = Quaternion.Identity;
         SceneDb.ObjScale[o] = 1f;
+        SceneDb.ObjFlags[o] = ObjFlag.None;
         SceneDb.ObjVisible[o] = true;
         SceneDb.ObjAttachTo[o] = default;
         SceneDb.ObjAttachPart[o] = -1;
@@ -490,6 +491,33 @@ public static unsafe partial class DbAnim
 
         // The sphere the visible-set index files on must exist and must grow with the scale.
         check.Expect(SceneDb.ObjSphere[o].W > 0f, "the transform step writes the object's cull sphere");
+
+        // Non-static attached child carried by ComposeChild: small idle sway must not mark Dirty.Xform every
+        // frame, while a same-area teleport or accumulated off-frustum travel past ChildXformDrift MUST mark
+        // Dirty.Xform so DbStage refreshes the child's cull sphere instead of stranding it off-frustum.
+        SceneDb.Objects.TakeDirty();
+        SceneDb.ObjPos[o] = new Vector3(10.05f, 0f, 0f);
+        Moved(o);
+        ComposeObject(obj);
+        check.Expect((SceneDb.Objects.DirtyAt(child.Index) & Dirty.Xform) == 0,
+                     "idle micro-sway on a non-static attached child must not storm Dirty.Xform");
+
+        SceneDb.Objects.TakeDirty();
+        SceneDb.ObjPos[o] = new Vector3(10.05f, -25.5f, 0f);
+        Moved(o);
+        ComposeObject(obj);
+        check.Expect((SceneDb.Objects.DirtyAt(child.Index) & Dirty.Xform) != 0,
+                     "a same-area teleport on the parent must mark Dirty.Xform on non-static attached children");
+
+        SceneDb.Objects.TakeDirty();
+        for (int step = 1; step <= 6; step++)
+        {
+            SceneDb.ObjPos[o] = new Vector3(10.05f + step * 0.1f, -25.5f, 0f);
+            Moved(o);
+            ComposeObject(obj);
+        }
+        check.Expect((SceneDb.Objects.DirtyAt(child.Index) & Dirty.Xform) != 0,
+                     "incremental off-frustum travel past the drift slack must mark Dirty.Xform on attached children");
 
         Drop(child);
         Drop(obj);

@@ -94,6 +94,10 @@ internal static unsafe partial class TexRegistry
         public bool EnvMap;
         public long Bytes;
         public string? Why;
+        /// <summary>Failure was transient (e.g. NWSync SQLITE_BUSY) and should retry rather than sticking on the white stand-in.</summary>
+        public bool Retry;
+        /// <summary>Transient lock failure that <see cref="Tick"/> re-enqueues automatically for already-held slots.</summary>
+        public bool AutoRetry;
         /// <summary>Came off the fast queue: a preview pass, which a texture needing no preview finishes whole.</summary>
         public bool Fast;
         /// <summary><see cref="Data"/> is a preview tail (native, from <see cref="TryTail"/>) rather than the full chain.</summary>
@@ -126,7 +130,7 @@ internal static unsafe partial class TexRegistry
     private readonly record struct Landed(TexId Id, uint Revision, uint Name, ulong Handle, long Bytes,
                                          TexCoverage Cov, bool BumpyShiny, bool EnvMap, string? Why,
                                          bool Preview = false, string? CovWhy = null, bool Retry = false, ushort PltLayers = 0,
-                                         byte Holes = 0, byte Graded = 0);
+                                         byte Holes = 0, byte Graded = 0, bool AutoRetry = false);
 
     private static readonly Queue<Job> _in = new(), _out = new();
     /// <summary>The fast queue: every new load's first pass, ahead of every full one (<see cref="Job.Fast"/>).
@@ -140,6 +144,18 @@ internal static unsafe partial class TexRegistry
     /// <summary>Total decoded payload bytes waiting in <see cref="_out"/> for native RAM backpressure.</summary>
     private sealed class FullOutState { public long Bytes; }
     private static readonly FullOutState _outState = new();
+
+    /// <summary>Automatic bounded backoff retries for transient NWSync lock failures (<c>SQLITE_BUSY</c>) so
+    /// already-acquired tile and placeable textures recover without waiting for a fresh <c>Acquire</c>.</summary>
+    private const int MaxBusyRetries = 5;
+    private const long BusyRetryDelayMs = 100;
+    private struct BusyRetryEntry { public TexId Id; public uint Revision; public long DueMs; }
+    private sealed class BusyRetryState
+    {
+        public readonly List<BusyRetryEntry> Pending = new();
+        public readonly byte[] Attempts = new byte[MaxSlots];
+    }
+    private static readonly BusyRetryState _busyRetry = new();
     private static long _previews;
     private static readonly Stack<Job> _pool = new();
     private static readonly Queue<int> _waiting = new();
@@ -215,7 +231,7 @@ internal static unsafe partial class TexRegistry
         lock (_lock) { gen = _gen[i]; rev = cxrs_tex_slot_revision(_tbl, i); }
         Job j = Rent();
         j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = _kind[i];
-        j.Data = null; j.Chained = false; j.Cuts = _cuts[i]; j.Why = null; j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0; j.Fast = fast; j.Tail = false;
+        j.Data = null; j.Chained = false; j.Cuts = _cuts[i]; j.Why = null; j.Retry = false; j.AutoRetry = false; j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0; j.Fast = fast; j.Tail = false;
         j.TxiLoc = default; j.RawLoc = default;
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
         j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Arturo = default;
@@ -448,6 +464,9 @@ internal static unsafe partial class TexRegistry
     private static void Recycle(Job j)
     {
         j.Revision = 0;
+        j.Why = null;
+        j.Retry = false;
+        j.AutoRetry = false;
         if (j.Data != null)
         {
             if (j.Tail) NativeMemory.Free(j.Data);
@@ -504,15 +523,16 @@ internal static unsafe partial class TexRegistry
     private static void Work(Job j)
     {
         bool bg = !LightmapBake.Hold;
-        if (!j.TxiLoc.IsNull) ApplyWorkerTxi(j, bg);
+        if (!j.TxiLoc.IsNull && !ApplyWorkerTxi(j, bg)) return;
         if (j.Loc.Kind == KindNwSync) { NwSyncWork(j, bg); return; }
         if (bg) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
         if (!(_handles ??= new Handles()).Read(j.Loc, out ReadOnlySpan<byte> raw, out string? why)) { j.Why = why ?? "the read failed"; return; }
         Decode(j, raw);
     }
 
-    /// <summary>WORKER: read and apply the texture's <c>.txi</c> off the game thread before decoding the pixels.</summary>
-    private static void ApplyWorkerTxi(Job j, bool background)
+    /// <summary>WORKER: read and apply the texture's <c>.txi</c> off the game thread before decoding the pixels.
+    /// Returns false when a transient NWSync lock aborts the job for retry.</summary>
+    private static bool ApplyWorkerTxi(Job j, bool background)
     {
         string? txi = null;
         if (j.TxiLoc.Kind == KindNwSync)
@@ -521,10 +541,17 @@ internal static unsafe partial class TexRegistry
             {
                 Span<byte> name = stackalloc byte[j.TxiLoc.Path.Length];
                 System.Text.Encoding.ASCII.GetBytes(j.TxiLoc.Path, name);
-                if (NwSyncReader.TryRead(name, j.TxiLoc.ResType, out byte* blob, out int size, background: background))
+                if (NwSyncReader.TryRead(name, j.TxiLoc.ResType, out byte* blob, out int size, out NwSyncReader.ReadStatus st, background: background))
                 {
                     try { txi = System.Text.Encoding.ASCII.GetString(blob, size); }
                     finally { NativeMemory.Free(blob); }
+                }
+                else if (st == NwSyncReader.ReadStatus.Busy)
+                {
+                    j.Why = "NWSync store was locked reading .txi (SQLITE_BUSY)";
+                    j.Retry = true;
+                    j.AutoRetry = true;
+                    return false;
                 }
             }
         }
@@ -534,26 +561,45 @@ internal static unsafe partial class TexRegistry
             if ((_handles ??= new Handles()).Read(j.TxiLoc, out ReadOnlySpan<byte> raw, out _))
                 txi = System.Text.Encoding.ASCII.GetString(raw);
         }
-        if (txi == null) return;
-        TxiSampler(j.Slot, txi);
-        TxiMaterial(j.Slot, txi, j);
+        if (txi == null) return true;
+        ApplyWorkerTxiText(j, txi);
+        return true;
+    }
+
+    /// <summary>Parse <paramref name="txi"/> and apply its sampler/material words to <paramref name="j"/>'s slot
+    /// only if the slot still holds the same image revision (guards against slot recycle or override reset).</summary>
+    private static void ApplyWorkerTxiText(Job j, string txi)
+    {
+        ParseTxi(txi, out byte blend, out bool decal, out j.GridX, out j.GridY, out j.Cycle, out j.Fps, out j.DataTexture);
+        ParseArturo(txi, out j.Arturo);
         j.BumpyShiny = TxiNamesBumpyShiny(txi);
         j.EnvMap = TxiNamesEnvMap(txi);
         bool isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
+        int i = j.Slot;
         lock (_lock)
         {
-            if (Valid(j.Id))
+            if (!CurrentImage(j.Id, j.Revision)) return;
+            bool clamp = _clamp[i], nearest = _nearest[i], mip = _mipmap[i];
+            TxiSamplerWords(txi, ref clamp, ref nearest, ref mip);
+            if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = clamp;
+            if ((_samplerOverrides[i] & SamplerOverrides.Nearest) == 0) _nearest[i] = nearest;
+            if ((_samplerOverrides[i] & SamplerOverrides.Mipmap) == 0) _mipmap[i] = mip;
+            if (_txiBlend[i] != blend || _txiDecal[i] != decal)
             {
-                j.Clamp = _clamp[j.Slot];
-                j.Nearest = _nearest[j.Slot];
-                j.Mip = _mipmap[j.Slot];
-                if (isRaw && !j.RawLoc.IsNull)
-                {
-                    j.Loc = j.RawLoc;
-                    _src.Loc[j.Slot] = j.Loc;
-                    _src.Raw[j.Slot] = true;
-                    if (j.Loc.Kind == KindLoose) _src.LooseStamp[j.Slot] = LooseStamp(j.Loc.Path);
-                }
+                _txiBlend[i] = blend;
+                _txiDecal[i] = decal;
+                CoverageSerial++;
+                TableSerial++;
+            }
+            j.Clamp = _clamp[i];
+            j.Nearest = _nearest[i];
+            j.Mip = _mipmap[i];
+            if (isRaw && !j.RawLoc.IsNull)
+            {
+                j.Loc = j.RawLoc;
+                _src.Loc[i] = j.Loc;
+                _src.Raw[i] = true;
+                if (j.Loc.Kind == KindLoose) _src.LooseStamp[i] = LooseStamp(j.Loc.Path);
             }
         }
     }
@@ -565,8 +611,20 @@ internal static unsafe partial class TexRegistry
         if (!NwSyncReader.Armed) { j.Why = "NWSync is not armed, and the location has no container path"; return; }
         Span<byte> name = stackalloc byte[j.Loc.Path.Length];
         System.Text.Encoding.ASCII.GetBytes(j.Loc.Path, name);
-        if (!NwSyncReader.TryRead(name, j.Loc.ResType, out byte* data, out int size, background: background))
-        { j.Why = "NWSync has no row for it (counted on the nwsync note)"; return; }
+        if (!NwSyncReader.TryRead(name, j.Loc.ResType, out byte* data, out int size, out NwSyncReader.ReadStatus st, background: background))
+        {
+            if (st == NwSyncReader.ReadStatus.Busy)
+            {
+                j.Why = "NWSync store was locked (SQLITE_BUSY)";
+                j.Retry = true;
+                j.AutoRetry = true;
+            }
+            else
+            {
+                j.Why = "NWSync has no row for it (counted on the nwsync note)";
+            }
+            return;
+        }
         try { Decode(j, new ReadOnlySpan<byte>(data, size)); }
         finally { NativeMemory.Free(data); }
     }
@@ -1041,7 +1099,7 @@ internal static unsafe partial class TexRegistry
         if ((uint)i >= MaxSlots) return;
         TexId id = j.Id;
         lock (_lock) if (!CurrentImage(id, j.Revision)) return;
-        if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, j.Why)); return; }
+        if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, j.Why, Retry: j.Retry, AutoRetry: j.AutoRetry)); return; }
         if (asyncVk != null && AsyncTransferEligible(j))
         {
             uint dst = VkTextures.NewName();
@@ -1104,9 +1162,53 @@ internal static unsafe partial class TexRegistry
                 return;
             }
         }
-        if (l.Why != null) Fail(id.Index, l.Why, l.Retry);
-        else if (l.Preview) { LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded); Enqueue(id.Index); }
-        else Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded);
+        if (l.Why != null)
+        {
+            if (l.AutoRetry && ScheduleBusyRetry(id, l.Revision)) return;
+            _busyRetry.Attempts[id.Index] = 0;
+            Fail(id.Index, l.Why, l.Retry);
+        }
+        else if (l.Preview) { _busyRetry.Attempts[id.Index] = 0; LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded); Enqueue(id.Index); }
+        else { _busyRetry.Attempts[id.Index] = 0; Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded); }
+    }
+
+    /// <summary>Defer a transient NWSync lock failure for automatic re-enqueue in <see cref="Tick"/> while keeping
+    /// the slot in <see cref="TexState.Loading"/>, up to <see cref="MaxBusyRetries"/> attempts.</summary>
+    private static bool ScheduleBusyRetry(TexId id, uint revision)
+    {
+        int i = id.Index;
+        byte attempts = _busyRetry.Attempts[i];
+        if (attempts >= MaxBusyRetries) return false;
+        lock (_lock)
+        {
+            if (!CurrentImage(id, revision) || _state[i] != TexState.Loading) return false;
+            cxrs_tex_set_pend(_tbl, i, PendNone);
+        }
+        attempts++;
+        _busyRetry.Attempts[i] = attempts;
+        _busyRetry.Pending.Add(new BusyRetryEntry { Id = id, Revision = revision, DueMs = _clk.Clock.NowMs + BusyRetryDelayMs * attempts });
+        return true;
+    }
+
+    /// <summary>Re-enqueue any transient NWSync busy retries whose backoff has elapsed. Game thread.</summary>
+    private static void DrainBusyRetries()
+    {
+        List<BusyRetryEntry> list = _busyRetry.Pending;
+        if (list.Count == 0) return;
+        long now = _clk.Clock.NowMs;
+        for (int k = list.Count - 1; k >= 0; k--)
+        {
+            BusyRetryEntry e = list[k];
+            if (now < e.DueMs) continue;
+            int last = list.Count - 1;
+            list[k] = list[last];
+            list.RemoveAt(last);
+            bool stillLoading;
+            lock (_lock)
+                stillLoading = CurrentImage(e.Id, e.Revision) && _state[e.Id.Index] == TexState.Loading;
+            if (!stillLoading) { _busyRetry.Attempts[e.Id.Index] = 0; continue; }
+            Enqueue(e.Id.Index, priority: false);
+        }
     }
 
     // ---- the game thread's half ----
@@ -1132,6 +1234,7 @@ internal static unsafe partial class TexRegistry
             lock (_gate) { if (_landed.Count == 0) break; l = _landed.Dequeue(); }
             FileArrival(l);
         }
+        DrainBusyRetries();
         // After draining arrivals so a mask landing on this tick moves CasterPass on this tick rather than a frame late.
         OverrideReset.Tick();
         while (true)
