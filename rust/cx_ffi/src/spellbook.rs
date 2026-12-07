@@ -67,13 +67,13 @@ pub unsafe extern "C" fn cxrs_spell_unpack_id(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_spell_meta_cost(
     meta: u8,
-    c_emp: u8,
-    c_ext: u8,
-    c_max: u8,
-    c_qck: u8,
-    c_sil: u8,
-    c_stl: u8,
-) -> u8 {
+    c_emp: i8,
+    c_ext: i8,
+    c_max: i8,
+    c_qck: i8,
+    c_sil: i8,
+    c_stl: i8,
+) -> i8 {
     meta_level_cost(meta, c_emp, c_ext, c_max, c_qck, c_sil, c_stl)
 }
 
@@ -88,12 +88,12 @@ pub unsafe extern "C" fn cxrs_spell_effective_level(
     meta: u8,
     owned_mask: u8,
     allowed_mask: u8,
-    c_emp: u8,
-    c_ext: u8,
-    c_max: u8,
-    c_qck: u8,
-    c_sil: u8,
-    c_stl: u8,
+    c_emp: i8,
+    c_ext: i8,
+    c_max: i8,
+    c_qck: i8,
+    c_sil: i8,
+    c_stl: i8,
 ) -> u8 {
     effective_spell_level(
         base_level,
@@ -315,10 +315,14 @@ mod tests {
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
             );
-            assert_eq!(cxrs_spell_meta_cost(0x03, 2, 1, 3, 4, 1, 1), 3);
+            assert_eq!(cxrs_spell_meta_cost(0x01, 2, 1, 3, 4, 1, 1), 2);
+            assert_eq!(cxrs_spell_meta_cost(0x01, -1, 1, 3, 4, 1, 1), -1);
+            assert_eq!(cxrs_spell_meta_cost(0x03, 2, 1, 3, 4, 1, 1), 0);
             assert_eq!(cxrs_spell_meta_valid_single(0x02), 1);
             assert_eq!(cxrs_spell_meta_valid_single(0x03), 0);
             assert_eq!(cxrs_spell_effective_level(3, 0x01, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), 5);
+            assert_eq!(cxrs_spell_effective_level(3, 0x01, 0x03, 0x3f, -1, 1, 3, 4, 1, 1), 2);
+            assert_eq!(cxrs_spell_effective_level(0, 0x01, 0x03, 0x3f, -1, 1, 3, 4, 1, 1), u8::MAX);
             assert_eq!(cxrs_spell_effective_level(3, 0x03, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), u8::MAX);
         }
     }

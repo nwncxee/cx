@@ -381,8 +381,10 @@ global using unsafe SendSpellUnmemorizeFn = delegate* unmanaged<nint, byte, byte
 global using unsafe PerformCastSpellFn = delegate* unmanaged<nint, uint, uint, CX.Engine.VectorArg, byte, byte, byte, int, void>;
 global using unsafe PerformCastSlaFn = delegate* unmanaged<nint, uint, byte, uint, CX.Engine.VectorArg, void>;
 global using unsafe RulesMetaMagicCostFn = delegate* unmanaged<nint, byte, byte>;
+global using unsafe RulesGetFeatFn = delegate* unmanaged<nint, ushort, nint>;
 global using unsafe SpellGetLevelFn = delegate* unmanaged<nint, byte, byte>;
 global using unsafe StatsSpellMinAbilityMetFn = delegate* unmanaged<nint, byte, byte, byte>;
+global using unsafe StatsSpellGainWithBonusFn = delegate* unmanaged<nint, byte, byte, byte>;
 global using unsafe SpellActionTargetCtorFn = delegate* unmanaged<nint, nint>;
 global using unsafe SpellInfoPanelCtorFn = delegate* unmanaged<nint, uint, nint>;
 global using unsafe ModalPanelActivateFn = delegate* unmanaged<nint, void>;
@@ -2344,6 +2346,8 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public ref IntPtr OverrideName => ref *(IntPtr*)(Ptr + EngineLayout.StatsOverrideName);
     /// <inheritdoc cref="EngineLayout.StatsOverrideNameLen"/>
     public ref uint OverrideNameLen => ref *(uint*)(Ptr + EngineLayout.StatsOverrideNameLen);
+    /// <inheritdoc cref="SymbolMap.StatsSpellGainWithBonus"/>
+    public byte StatsSpellGainWithBonus(byte multiClass, byte level) => EngineFn.StatsSpellGainWithBonus(Ptr, multiClass, level);
     /// <inheritdoc cref="SymbolMap.StatsSpellMinAbilityMet"/>
     public byte StatsSpellMinAbilityMet(byte multiClass, byte level) => EngineFn.StatsSpellMinAbilityMet(Ptr, multiClass, level);
     /// <inheritdoc cref="EngineLayout.StatsStrength"/>
@@ -2725,6 +2729,17 @@ public readonly unsafe partial struct CNWDomain(IntPtr ptr)
     public CNWDomain this[int i] => new(Ptr + i * EngineLayout.DomainStride);
 }
 
+/// <summary>Typed view of an engine <c>CNWFeat*</c>.</summary>
+public readonly unsafe partial struct CNWFeat(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.FeatName"/>
+    public ref uint Name => ref *(uint*)(Ptr + EngineLayout.FeatName);
+}
+
 /// <summary>Typed view of an engine <c>CNWItemProperty*</c>.</summary>
 public readonly unsafe partial struct CNWItemProperty(IntPtr ptr)
 {
@@ -2772,6 +2787,8 @@ public readonly unsafe partial struct CNWRules(IntPtr ptr)
     public ref byte NumClasses => ref *(byte*)(Ptr + EngineLayout.RulesNumClasses);
     /// <inheritdoc cref="EngineLayout.RulesNumDomains"/>
     public ref byte NumDomains => ref *(byte*)(Ptr + EngineLayout.RulesNumDomains);
+    /// <inheritdoc cref="SymbolMap.RulesGetFeat"/>
+    public IntPtr RulesGetFeat(ushort featId) => EngineFn.RulesGetFeat(Ptr, featId);
     /// <inheritdoc cref="SymbolMap.RulesMetaMagicCost"/>
     public byte RulesMetaMagicCost(byte meta) => EngineFn.RulesMetaMagicCost(Ptr, meta);
     /// <inheritdoc cref="SymbolMap.RulesetIntEntry"/>
@@ -3246,6 +3263,8 @@ public readonly unsafe partial struct CTwoDimArrays(IntPtr ptr)
     public ref IntPtr Keymap => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimKeymap);
     /// <inheritdoc cref="EngineLayout.TwoDimPlaceables"/>
     public ref IntPtr Placeables => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPlaceables);
+    /// <inheritdoc cref="EngineLayout.TwoDimSpellSchools"/>
+    public ref IntPtr SpellSchools => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimSpellSchools);
     /// <inheritdoc cref="EngineLayout.TwoDimVisualEffects"/>
     public ref IntPtr VisualEffects => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimVisualEffects);
 }
@@ -6206,6 +6225,10 @@ public static unsafe class EngineFn
     private static bool _RulesMetaMagicCostDone;
     /// <inheritdoc cref="SymbolMap.RulesMetaMagicCost"/>
     public static RulesMetaMagicCostFn RulesMetaMagicCost => (RulesMetaMagicCostFn)(_RulesMetaMagicCostDone ? _RulesMetaMagicCost : Resolve(ref _RulesMetaMagicCost, ref _RulesMetaMagicCostDone, SymbolMap.RulesMetaMagicCost));
+    private static IntPtr _RulesGetFeat;
+    private static bool _RulesGetFeatDone;
+    /// <inheritdoc cref="SymbolMap.RulesGetFeat"/>
+    public static RulesGetFeatFn RulesGetFeat => (RulesGetFeatFn)(_RulesGetFeatDone ? _RulesGetFeat : Resolve(ref _RulesGetFeat, ref _RulesGetFeatDone, SymbolMap.RulesGetFeat));
     private static IntPtr _SpellGetLevel;
     private static bool _SpellGetLevelDone;
     /// <inheritdoc cref="SymbolMap.SpellGetLevel"/>
@@ -6214,6 +6237,10 @@ public static unsafe class EngineFn
     private static bool _StatsSpellMinAbilityMetDone;
     /// <inheritdoc cref="SymbolMap.StatsSpellMinAbilityMet"/>
     public static StatsSpellMinAbilityMetFn StatsSpellMinAbilityMet => (StatsSpellMinAbilityMetFn)(_StatsSpellMinAbilityMetDone ? _StatsSpellMinAbilityMet : Resolve(ref _StatsSpellMinAbilityMet, ref _StatsSpellMinAbilityMetDone, SymbolMap.StatsSpellMinAbilityMet));
+    private static IntPtr _StatsSpellGainWithBonus;
+    private static bool _StatsSpellGainWithBonusDone;
+    /// <inheritdoc cref="SymbolMap.StatsSpellGainWithBonus"/>
+    public static StatsSpellGainWithBonusFn StatsSpellGainWithBonus => (StatsSpellGainWithBonusFn)(_StatsSpellGainWithBonusDone ? _StatsSpellGainWithBonus : Resolve(ref _StatsSpellGainWithBonus, ref _StatsSpellGainWithBonusDone, SymbolMap.StatsSpellGainWithBonus));
     private static IntPtr _SpellActionTargetCtor;
     private static bool _SpellActionTargetCtorDone;
     /// <inheritdoc cref="SymbolMap.SpellActionTargetCtor"/>
@@ -9085,6 +9112,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.RulesMetaMagicCost"/>; returns the slot holding the next layer, or null.</summary>
     public static RulesMetaMagicCostFn* ChainRulesMetaMagicCost(this HookService h, RulesMetaMagicCostFn handler, int priority) =>
         (RulesMetaMagicCostFn*)h.Chain(SymbolMap.RulesMetaMagicCost, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.RulesGetFeat"/>; returns the original, or null.</summary>
+    public static RulesGetFeatFn InstallRulesGetFeat(this HookService h, RulesGetFeatFn handler) =>
+        (RulesGetFeatFn)h.Install(SymbolMap.RulesGetFeat, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.RulesGetFeat"/>; returns the slot holding the next layer, or null.</summary>
+    public static RulesGetFeatFn* ChainRulesGetFeat(this HookService h, RulesGetFeatFn handler, int priority) =>
+        (RulesGetFeatFn*)h.Chain(SymbolMap.RulesGetFeat, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SpellGetLevel"/>; returns the original, or null.</summary>
     public static SpellGetLevelFn InstallSpellGetLevel(this HookService h, SpellGetLevelFn handler) =>
         (SpellGetLevelFn)h.Install(SymbolMap.SpellGetLevel, (IntPtr)handler);
@@ -9097,6 +9130,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.StatsSpellMinAbilityMet"/>; returns the slot holding the next layer, or null.</summary>
     public static StatsSpellMinAbilityMetFn* ChainStatsSpellMinAbilityMet(this HookService h, StatsSpellMinAbilityMetFn handler, int priority) =>
         (StatsSpellMinAbilityMetFn*)h.Chain(SymbolMap.StatsSpellMinAbilityMet, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.StatsSpellGainWithBonus"/>; returns the original, or null.</summary>
+    public static StatsSpellGainWithBonusFn InstallStatsSpellGainWithBonus(this HookService h, StatsSpellGainWithBonusFn handler) =>
+        (StatsSpellGainWithBonusFn)h.Install(SymbolMap.StatsSpellGainWithBonus, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.StatsSpellGainWithBonus"/>; returns the slot holding the next layer, or null.</summary>
+    public static StatsSpellGainWithBonusFn* ChainStatsSpellGainWithBonus(this HookService h, StatsSpellGainWithBonusFn handler, int priority) =>
+        (StatsSpellGainWithBonusFn*)h.Chain(SymbolMap.StatsSpellGainWithBonus, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SpellActionTargetCtor"/>; returns the original, or null.</summary>
     public static SpellActionTargetCtorFn InstallSpellActionTargetCtor(this HookService h, SpellActionTargetCtorFn handler) =>
         (SpellActionTargetCtorFn)h.Install(SymbolMap.SpellActionTargetCtor, (IntPtr)handler);

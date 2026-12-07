@@ -15,7 +15,7 @@ pub const MAX_RADIAL_PAGES: usize = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_RADIAL_WEDGES: usize = 8;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MAX_LEVEL_SLOTS: usize = 32;
+pub const MAX_LEVEL_SLOTS: usize = 255;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const EMPTY_SPELL: u32 = u32::MAX;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -385,14 +385,6 @@ verus! {
             requires lo <= 3u64, hi <= 1u64;
     }
 
-    pub open spec fn spec_sat_add_u8(a: u8, b: u8) -> u8 {
-        if (a as int) + (b as int) > 255 {
-            255u8
-        } else {
-            ((a as int) + (b as int)) as u8
-        }
-    }
-
     pub open spec fn spec_is_valid_single_meta(meta: u8) -> bool {
         meta == 0u8
             || meta == 0x01u8
@@ -405,13 +397,13 @@ verus! {
 
     pub open spec fn spec_single_meta_cost(
         meta: u8,
-        c_emp: u8,
-        c_ext: u8,
-        c_max: u8,
-        c_qck: u8,
-        c_sil: u8,
-        c_stl: u8,
-    ) -> u8 {
+        c_emp: i8,
+        c_ext: i8,
+        c_max: i8,
+        c_qck: i8,
+        c_sil: i8,
+        c_stl: i8,
+    ) -> i8 {
         if meta == 0x01u8 {
             c_emp
         } else if meta == 0x02u8 {
@@ -425,7 +417,7 @@ verus! {
         } else if meta == 0x20u8 {
             c_stl
         } else {
-            0u8
+            0i8
         }
     }
 
@@ -434,12 +426,12 @@ verus! {
         meta: u8,
         owned_mask: u8,
         allowed_mask: u8,
-        c_emp: u8,
-        c_ext: u8,
-        c_max: u8,
-        c_qck: u8,
-        c_sil: u8,
-        c_stl: u8,
+        c_emp: i8,
+        c_ext: i8,
+        c_max: i8,
+        c_qck: i8,
+        c_sil: i8,
+        c_stl: i8,
     ) -> u8 {
         if base_level >= MAX_SPELL_LEVELS as u8 {
             INVALID_SPELL_LEVEL
@@ -452,8 +444,9 @@ verus! {
             INVALID_SPELL_LEVEL
         } else {
             let cost = spec_single_meta_cost(meta, c_emp, c_ext, c_max, c_qck, c_sil, c_stl);
-            if (base_level as int) + (cost as int) < MAX_SPELL_LEVELS as int {
-                ((base_level as int) + (cost as int)) as u8
+            let eff = (base_level as int) + (cost as int);
+            if 0 <= eff && eff < MAX_SPELL_LEVELS as int {
+                eff as u8
             } else {
                 INVALID_SPELL_LEVEL
             }
@@ -560,61 +553,40 @@ pub fn unpack_spell_id(packed: u64) -> UnpackedSpellId {
     }
 }
 
+/// Signed metamagic level adjustment for a single NWN metamagic bit (`0x01`=emp, `0x02`=ext,
+/// `0x04`=max, `0x08`=qck, `0x10`=sil, `0x20`=stl), matching `CNWRules::GetMetaMagicLevelCost`
+/// (returns `0` for unmodified or invalid multi-bit masks).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == spec_sat_add_u8(a, b),
-        r <= 255u8,
-))]
-const fn sat_add_u8(a: u8, b: u8) -> u8 {
-    let sum = (a as u16) + (b as u16);
-    if sum > 255 {
-        255
-    } else {
-        sum as u8
-    }
-}
-
-/// Saturating sum of active metamagic bit costs (`0x01`=emp, `0x02`=ext, `0x04`=max,
-/// `0x08`=qck, `0x10`=sil, `0x20`=stl).
-#[inline]
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-    ensures
-        r <= 255u8,
-        meta == 0u8 ==> r == 0u8,
+        r == spec_single_meta_cost(meta, c_emp, c_ext, c_max, c_qck, c_sil, c_stl),
+        meta == 0u8 ==> r == 0i8,
+        !spec_is_valid_single_meta(meta) ==> r == 0i8,
 ))]
 pub const fn meta_level_cost(
     meta: u8,
-    c_emp: u8,
-    c_ext: u8,
-    c_max: u8,
-    c_qck: u8,
-    c_sil: u8,
-    c_stl: u8,
-) -> u8 {
-    if meta == 0 {
-        return 0;
+    c_emp: i8,
+    c_ext: i8,
+    c_max: i8,
+    c_qck: i8,
+    c_sil: i8,
+    c_stl: i8,
+) -> i8 {
+    if meta == 0x01 {
+        c_emp
+    } else if meta == 0x02 {
+        c_ext
+    } else if meta == 0x04 {
+        c_max
+    } else if meta == 0x08 {
+        c_qck
+    } else if meta == 0x10 {
+        c_sil
+    } else if meta == 0x20 {
+        c_stl
+    } else {
+        0
     }
-    let mut total: u8 = 0;
-    if (meta & 0x01) != 0 {
-        total = sat_add_u8(total, c_emp);
-    }
-    if (meta & 0x02) != 0 {
-        total = sat_add_u8(total, c_ext);
-    }
-    if (meta & 0x04) != 0 {
-        total = sat_add_u8(total, c_max);
-    }
-    if (meta & 0x08) != 0 {
-        total = sat_add_u8(total, c_qck);
-    }
-    if (meta & 0x10) != 0 {
-        total = sat_add_u8(total, c_sil);
-    }
-    if (meta & 0x20) != 0 {
-        total = sat_add_u8(total, c_stl);
-    }
-    total
 }
 
 /// True iff `meta` is `0` (unmodified) or one of the six single NWN metamagic bits (`0x01`..`0x20`).
@@ -637,8 +609,9 @@ pub const fn is_valid_single_meta(meta: u8) -> bool {
 
 /// Compute the effective spell slot level (`0..=9`) for casting a `base_level` spell with `meta`,
 /// enforcing NWN's single-bit metamagic rule, character feat ownership (`owned_mask`), `spells.2da`
-/// allowance (`allowed_mask`), and live `ruleset.2da` costs. Returns `INVALID_SPELL_LEVEL` (`0xff`)
-/// whenever the combination is ineligible or overflows level 9.
+/// allowance (`allowed_mask`), and signed live `ruleset.2da` costs (supporting positive, zero, and
+/// negative level adjustments). Returns `INVALID_SPELL_LEVEL` (`0xff`) whenever the combination is
+/// ineligible or falls outside `0..=9`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -668,12 +641,12 @@ pub const fn effective_spell_level(
     meta: u8,
     owned_mask: u8,
     allowed_mask: u8,
-    c_emp: u8,
-    c_ext: u8,
-    c_max: u8,
-    c_qck: u8,
-    c_sil: u8,
-    c_stl: u8,
+    c_emp: i8,
+    c_ext: i8,
+    c_max: i8,
+    c_qck: i8,
+    c_sil: i8,
+    c_stl: i8,
 ) -> u8 {
     if base_level >= MAX_SPELL_LEVELS as u8 {
         return INVALID_SPELL_LEVEL;
@@ -684,21 +657,9 @@ pub const fn effective_spell_level(
     if !is_valid_single_meta(meta) || (owned_mask & meta) == 0 || (allowed_mask & meta) == 0 {
         return INVALID_SPELL_LEVEL;
     }
-    let cost: u8 = if meta == 0x01 {
-        c_emp
-    } else if meta == 0x02 {
-        c_ext
-    } else if meta == 0x04 {
-        c_max
-    } else if meta == 0x08 {
-        c_qck
-    } else if meta == 0x10 {
-        c_sil
-    } else {
-        c_stl
-    };
-    let eff = (base_level as u16) + (cost as u16);
-    if eff < MAX_SPELL_LEVELS as u16 {
+    let cost: i8 = meta_level_cost(meta, c_emp, c_ext, c_max, c_qck, c_sil, c_stl);
+    let eff: i16 = (base_level as i16) + (cost as i16);
+    if eff >= 0 && eff < MAX_SPELL_LEVELS as i16 {
         eff as u8
     } else {
         INVALID_SPELL_LEVEL
@@ -2112,11 +2073,14 @@ mod tests {
     }
 
     #[test]
-    fn meta_cost_sum_and_saturation() {
+    fn meta_cost_single_bit_and_signed() {
         assert_eq!(meta_level_cost(0, 2, 1, 3, 4, 1, 1), 0);
-        assert_eq!(meta_level_cost(0x01 | 0x08, 2, 1, 3, 4, 1, 1), 6);
-        assert_eq!(meta_level_cost(0x3f, 2, 1, 3, 4, 1, 1), 12);
-        assert_eq!(meta_level_cost(0x3f, 100, 100, 100, 0, 0, 0), 255);
+        assert_eq!(meta_level_cost(0x01, 2, 1, 3, 4, 1, 1), 2);
+        assert_eq!(meta_level_cost(0x08, 2, 1, 3, -1, 0, 1), -1);
+        assert_eq!(meta_level_cost(0x10, 2, 1, 3, -1, 0, 1), 0);
+        // Combined masks are rejected as 0 matching CNWRules::GetMetaMagicLevelCost
+        assert_eq!(meta_level_cost(0x01 | 0x08, 2, 1, 3, 4, 1, 1), 0);
+        assert_eq!(meta_level_cost(0x3f, 2, 1, 3, 4, 1, 1), 0);
     }
 
     #[test]
@@ -2136,9 +2100,12 @@ mod tests {
         assert_eq!(effective_spell_level(7, 0x01, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), 9);
         assert_eq!(effective_spell_level(8, 0x01, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
 
-        // Custom ruleset cost 0 and high cost (no u8 wrap)
+        // Custom ruleset: 0 cost, negative cost (-1), underflow below 0, and extreme i8 bounds
         assert_eq!(effective_spell_level(9, 0x10, 0x10, 0x10, 2, 1, 3, 4, 0, 1), 9);
-        assert_eq!(effective_spell_level(1, 0x01, 0x01, 0x01, 255, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+        assert_eq!(effective_spell_level(3, 0x01, 0x01, 0x01, -1, 1, 3, 4, 1, 1), 2);
+        assert_eq!(effective_spell_level(0, 0x01, 0x01, 0x01, -1, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+        assert_eq!(effective_spell_level(1, 0x01, 0x01, 0x01, i8::MAX, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
+        assert_eq!(effective_spell_level(9, 0x01, 0x01, 0x01, i8::MIN, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
 
         // Rejects multi-bit mask, unowned feat, or disallowed spell bit
         assert_eq!(effective_spell_level(2, 0x03, 0x3f, 0x3f, 2, 1, 3, 4, 1, 1), INVALID_SPELL_LEVEL);
@@ -2225,6 +2192,20 @@ mod tests {
         assert_eq!(ops[2].slot_idx, 0);
         assert_eq!(ops[2].spell_id, 30);
         assert_eq!(ops[2].meta, 1);
+
+        // High-slot custom modules (>32 slots per level, up to MAX_LEVEL_SLOTS = 255)
+        let mut big_cur = [MemSlot { spell_id: EMPTY_SPELL, meta: 0, is_domain: 0, readied: 0, _pad: 0 }; 64];
+        big_cur[40] = MemSlot { spell_id: 58, meta: 0, is_domain: 0, readied: 1, _pad: 0 };
+        let big_des = [
+            DesiredSpell { spell_id: 58, meta: 0, is_domain: 0, _pad0: 0, _pad1: 0 },
+            DesiredSpell { spell_id: 107, meta: 0, is_domain: 0, _pad0: 0, _pad1: 0 },
+        ];
+        let mut big_ops = [MemOp::default(); 128];
+        let bn = plan_level_diff(&big_cur, &big_des, &mut big_ops);
+        assert_eq!(bn, 1);
+        assert_eq!(big_ops[0].kind, MEM_OP_MEMORIZE);
+        assert_eq!(big_ops[0].slot_idx, 0);
+        assert_eq!(big_ops[0].spell_id, 107);
     }
 
     #[test]

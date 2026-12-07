@@ -162,8 +162,41 @@ internal sealed class SpellbookWindow
 
     private uint _tipSpellId = uint.MaxValue;
     private byte _tipMeta = byte.MaxValue;
+    private int _tipClassLevel = -1;
+    private int _tipLabelVer = -1;
     private object _tipKey = new();
     private string _tipText = "";
+
+    // Per-frame zero-alloc display caches (rebuilt only on value/label change)
+    private readonly string[] _classTabCache = new string[8];
+    private readonly string[] _classTabName = new string[8];
+    private readonly byte[] _classTabLevel = new byte[8];
+    private readonly bool[] _classTabMem = new bool[8];
+
+    private readonly string[] _levelSubCache = new string[SpellbookSnapshot.MaxLevels];
+    private readonly int[] _levelSubA = new int[SpellbookSnapshot.MaxLevels];
+    private readonly int[] _levelSubB = new int[SpellbookSnapshot.MaxLevels];
+    private readonly byte[] _levelSubKind = new byte[SpellbookSnapshot.MaxLevels];
+
+    private readonly string[] _metaPillCache = new string[7];
+    private readonly sbyte[] _metaPillCost = new sbyte[7];
+    private int _metaPillLabelVer = -1;
+
+    private string _knownHdrCache = "";
+    private int _knownHdrLv = -1;
+    private byte _knownHdrMeta = byte.MaxValue;
+    private int _knownHdrBase = int.MinValue;
+    private int _knownHdrLabelVer = -1;
+
+    private string _castsLeftCache = "";
+    private int _castsLeftVal = -1;
+
+    private string _knownRangeMsgCache = "";
+    private int _knownRangeMsgCost = int.MinValue;
+
+    private string _memHdrCache = "";
+    private int _memHdrReady = -1;
+    private int _memHdrTotal = -1;
 
     private long _openTick;
     private float _openAlpha = 1f;
@@ -289,7 +322,7 @@ internal sealed class SpellbookWindow
                     else
                     {
                         _activeLoadout = _dropChoices[picked];
-                        OnSound?.Invoke("gui_button");
+                        OnSound?.Invoke(SpellSounds.Button);
                     }
                 }
             }
@@ -773,8 +806,7 @@ internal sealed class SpellbookWindow
         for (int i = 0; i < snap.Classes.Count; i++)
         {
             CasterClassView cv = snap.Classes[i];
-            string kind = cv.MemorizesSpells ? "Prepared" : "Spont";
-            string label = $"{cv.ClassName} {cv.ClassLevel} ({kind})";
+            string label = FormatClassTab(i, cv);
             float pw = UiText.Measure(small, label) + 14f * _s;
             if (x + pw > tabsMaxX && i > 0) break;
             float x1 = MathF.Min(x + pw, tabsMaxX);
@@ -888,8 +920,8 @@ internal sealed class SpellbookWindow
             string sub = searchHit
                 ? FormatHitCount(matches)
                 : cv.MemorizesSpells
-                    ? (total > 0 ? $"{ready}/{total}" : "-")
-                    : (cv.MinAbilityMet[lv] && (left > 0 || knownCount > 0) ? left.ToString() : "-");
+                    ? (total > 0 ? FormatLevelMemSub(lv, ready, total) : "-")
+                    : (cv.MinAbilityMet[lv] && (left > 0 || knownCount > 0) ? FormatLevelSpontSub(lv, left) : "-");
             float subW = UiText.Measure(small, sub);
             float botBase = y0 + h - 3f * _s;
             ChromeCol subCol = sel
@@ -917,9 +949,10 @@ internal sealed class SpellbookWindow
             byte bit = MetaMagicDef.Bits[i];
             if (i > 0 && (snap.OwnedMetaMask & bit) == 0) continue;
 
-            byte cost = i == 0 ? (byte)0 : snap.MetaCosts[i];
-            bool canUse = _selectedLevel >= cost;
-            string label = i == 0 ? MetaMagicDef.Names[0] : $"{MetaMagicDef.Names[i]} +{cost}";
+            sbyte cost = i == 0 ? (sbyte)0 : snap.MetaCosts[i];
+            int reqBase = _selectedLevel - cost;
+            bool canUse = reqBase >= 0 && reqBase < SpellbookSnapshot.MaxLevels;
+            string label = FormatMetaPill(i, cost);
             float pw = UiText.Measure(small, label) + 12f * _s;
             if (x + pw > maxX && i > 0) break;
             float x1 = MathF.Min(x + pw, maxX);
@@ -1045,19 +1078,17 @@ internal sealed class SpellbookWindow
         float hdrH = ColHdrHPx * _s;
         SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH, _openAlpha);
 
-        byte metaCost = _selectedMeta == 0 ? (byte)0 : snap.MetaCost(_selectedMeta);
+        sbyte metaCost = _selectedMeta == 0 ? (sbyte)0 : snap.MetaCost(_selectedMeta);
         int baseLevel = _selectedLevel - metaCost;
 
-        string hdrTitle = _selectedMeta == 0
-            ? $"Known Spells (Lv {_selectedLevel})"
-            : $"Known (Base Lv {baseLevel} + {MetaMagicDef.ShortTag(_selectedMeta)})";
+        string hdrTitle = FormatKnownHeader(_selectedLevel, _selectedMeta, baseLevel);
         float hdrBase = CenterBaseline(colY, hdrH, small);
         UiText.Draw(fg, small, hdrTitle, colX + 6f * _s, hdrBase, Tx, colX + colW - 80f * _s, _openAlpha);
 
         if (!prepared)
         {
             byte left = cv.MinAbilityMet[_selectedLevel] ? cv.SpellsPerDayLeft[_selectedLevel] : (byte)0;
-            string badge = $"{left} casts left";
+            string badge = FormatCastsLeft(left);
             float bw = UiText.Measure(small, badge);
             UiText.Draw(fg, small, badge, colX + colW - bw - 6f * _s, hdrBase, left > 0 ? Ok : Tx3, colX + colW - 4f * _s, _openAlpha);
         }
@@ -1072,7 +1103,7 @@ internal sealed class SpellbookWindow
         {
             _knownScroll.ContentH = 0f;
             _knownScroll.Clamp();
-            string msg = $"Requires spell level >= {metaCost}.";
+            string msg = FormatKnownRangeMsg(metaCost);
             UiText.Draw(fg, small, msg, colX + 8f * _s, listY + 18f * _s, Tx3, colX + colW - 8f * _s, _openAlpha);
             return false;
         }
@@ -1145,7 +1176,7 @@ internal sealed class SpellbookWindow
 
             if (hov)
             {
-                HoverSpellTooltip(info, _selectedMeta, rx0, ry0, ry1);
+                HoverSpellTooltip(info, _selectedMeta, baseLevel, rx0, ry0, ry1);
                 hoveredAny = true;
             }
         }
@@ -1210,7 +1241,7 @@ internal sealed class SpellbookWindow
         DrawButton(skin, bg, fg, small, clearX0, colY + 2f * _s, clearX1, colY + hdrH - 2f * _s, clearLbl, HitKind.ClearLevel, enabled: filled > 0, warn: true, forceWarn: confirmClear);
 
         float hdrBase = CenterBaseline(colY, hdrH, small);
-        UiText.Draw(fg, small, $"Memorized ({ready}/{slots.Count})", colX + 6f * _s, hdrBase, Tx, clearX0 - 4f * _s, _openAlpha);
+        UiText.Draw(fg, small, FormatMemHeader(ready, slots.Count), colX + 6f * _s, hdrBase, Tx, clearX0 - 4f * _s, _openAlpha);
 
         float listY = colY + hdrH;
         float listH = MathF.Max(20f * _s, colH - hdrH);
@@ -1277,6 +1308,8 @@ internal sealed class SpellbookWindow
                 small: small,
                 icons: icons);
 
+            int slotBase = _selectedLevel - snap.MetaCost(slot.Meta);
+            byte slotDomLv = slot.IsDomain && slotBase is >= 0 and < SpellbookSnapshot.MaxLevels ? (byte)slotBase : (byte)0;
             _hits.Add(new HitRect(
                 HitKind.MemSlot,
                 rx0,
@@ -1285,13 +1318,14 @@ internal sealed class SpellbookWindow
                 MathF.Min(ry1, listY + listH),
                 SpellId: slot.SpellId,
                 Index: slot.SlotIdx,
-                ByteA: slot.IsDomain ? (byte)Math.Max(0, _selectedLevel - snap.MetaCost(slot.Meta)) : (byte)0,
+                ByteA: slotDomLv,
                 ByteB: slot.Meta,
                 Flag: slot.Readied));
 
             if (hov)
             {
-                HoverSpellTooltip(info, slot.Meta, rx0, ry0, ry1);
+                int tipLv = slotBase is >= 0 and < SpellbookSnapshot.MaxLevels ? slotBase : _selectedLevel;
+                HoverSpellTooltip(info, slot.Meta, tipLv, rx0, ry0, ry1);
                 hoveredAny = true;
             }
         }
@@ -1532,7 +1566,7 @@ internal sealed class SpellbookWindow
                     _memScroll.Reset();
                     _loadedClassId = byte.MaxValue;
                     if (_searchInput.Length > 0) OnSearchChanged();
-                    OnSound?.Invoke("gui_button");
+                    OnSound?.Invoke(SpellSounds.Button);
                 }
                 break;
             case HitKind.SearchBox:
@@ -1561,7 +1595,7 @@ internal sealed class SpellbookWindow
                     if (_activeLoadout.Length > 0)
                         OnApplyMemLoadout?.Invoke(cv, _activeLoadout);
                     else
-                        OnSound?.Invoke("gui_empty");
+                        OnSound?.Invoke(SpellSounds.Empty);
                 }
                 break;
             }
@@ -1579,7 +1613,7 @@ internal sealed class SpellbookWindow
                     }
                     else
                     {
-                        OnSound?.Invoke("gui_empty");
+                        OnSound?.Invoke(SpellSounds.Empty);
                     }
                 }
                 break;
@@ -1588,17 +1622,21 @@ internal sealed class SpellbookWindow
                 if (_selectedLevel != h.Index)
                 {
                     _selectedLevel = h.Index;
-                    if (_selectedMeta != 0 && _lastSnap != null && _selectedLevel < _lastSnap.MetaCost(_selectedMeta))
-                        _selectedMeta = 0;
+                    if (_selectedMeta != 0 && _lastSnap != null)
+                    {
+                        int b = _selectedLevel - _lastSnap.MetaCost(_selectedMeta);
+                        if (b < 0 || b >= SpellbookSnapshot.MaxLevels)
+                            _selectedMeta = 0;
+                    }
                     _knownScroll.Reset();
                     _memScroll.Reset();
-                    OnSound?.Invoke("gui_button");
+                    OnSound?.Invoke(SpellSounds.Button);
                 }
                 break;
             case HitKind.MetaPill:
                 _selectedMeta = _selectedMeta == h.ByteA ? (byte)0 : h.ByteA;
                 _knownScroll.Reset();
-                OnSound?.Invoke("gui_button");
+                OnSound?.Invoke(SpellSounds.Button);
                 break;
             case HitKind.SearchClear:
                 _searchInput.Clear();
@@ -1609,7 +1647,7 @@ internal sealed class SpellbookWindow
                 if (_confirmClearLevel != _selectedLevel)
                 {
                     _confirmClearLevel = _selectedLevel;
-                    OnSound?.Invoke("gui_button");
+                    OnSound?.Invoke(SpellSounds.Button);
                     break;
                 }
                 _confirmClearLevel = -1;
@@ -1627,7 +1665,7 @@ internal sealed class SpellbookWindow
                         }
                     }
                     if (clearedAny)
-                        OnSound?.Invoke("gui_spell_erase");
+                        OnSound?.Invoke(SpellSounds.SpellErase);
                 }
                 break;
             }
@@ -1678,7 +1716,7 @@ internal sealed class SpellbookWindow
         _loadoutDrop.List.Scale = _s;
         _loadoutDrop.OpenAt(_dropChoices, selectedIdx, null, dropX, anchor.Y0, anchor.Y1, dropW, itemH, _vh - 8f);
         _tooltip.Cut();
-        OnSound?.Invoke("gui_button");
+        OnSound?.Invoke(SpellSounds.Button);
     }
 
     private void OpenNewLoadoutModal()
@@ -1689,7 +1727,7 @@ internal sealed class SpellbookWindow
         _searchFocused = false;
         _confirmClearLevel = -1;
         _tooltip.Cut();
-        OnSound?.Invoke("gui_button");
+        OnSound?.Invoke(SpellSounds.Button);
     }
 
     private void CommitNewLoadoutModal()
@@ -1697,7 +1735,7 @@ internal sealed class SpellbookWindow
         string clean = _newLoadoutInput.Text.Trim();
         if (clean.Length == 0)
         {
-            OnSound?.Invoke("gui_empty");
+            OnSound?.Invoke(SpellSounds.Empty);
             return;
         }
         CasterClassView? cv = CurrentClass();
@@ -1788,7 +1826,7 @@ internal sealed class SpellbookWindow
         Array.Clear(_levelMatches);
         if (_searchUtf8.Length == 0) return;
 
-        byte metaCost = _selectedMeta == 0 ? (byte)0 : snap.MetaCost(_selectedMeta);
+        sbyte metaCost = _selectedMeta == 0 ? (sbyte)0 : snap.MetaCost(_selectedMeta);
         for (int lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
         {
             int count = 0;
@@ -1861,7 +1899,7 @@ internal sealed class SpellbookWindow
                     if (slotIdx >= 0)
                     {
                         OnMemorize?.Invoke(cv.MultiClassIdx, _dragSpellId, (byte)slotIdx, _dragDomainLevel, _dragMeta);
-                        OnSound?.Invoke("gui_spell_mem");
+                        OnSound?.Invoke(SpellSounds.SpellMem);
                     }
                 }
             }
@@ -1869,7 +1907,7 @@ internal sealed class SpellbookWindow
         else if (_knownColRect.Contains(x, y) || !InRect(x, y, X, Y, X + W, Y + H))
         {
             OnUnmemorize?.Invoke(_dragClassIdx, (byte)_selectedLevel, _dragMemSlotIdx);
-            OnSound?.Invoke("gui_spell_erase");
+            OnSound?.Invoke(SpellSounds.SpellErase);
         }
     }
 
@@ -1895,7 +1933,7 @@ internal sealed class SpellbookWindow
             if (slotIdx >= 0)
             {
                 OnMemorize?.Invoke(cv.MultiClassIdx, _dragSpellId, (byte)slotIdx, _dragDomainLevel, _dragMeta);
-                OnSound?.Invoke("gui_spell_mem");
+                OnSound?.Invoke(SpellSounds.SpellMem);
             }
         }
         else
@@ -1908,7 +1946,7 @@ internal sealed class SpellbookWindow
                     info.EffectiveMasterId, info.AllowedMeta);
                 if (uses == 0)
                 {
-                    OnSound?.Invoke("gui_empty");
+                    OnSound?.Invoke(SpellSounds.Empty);
                     return;
                 }
             }
@@ -1971,19 +2009,22 @@ internal sealed class SpellbookWindow
         return SpellbookSnapshot.ClassifyRelevance(snap.Target.Kind, info, LookupSpell);
     }
 
-    private void HoverSpellTooltip(SpellInfo info, byte meta, float x, float top, float bottom)
+    private void HoverSpellTooltip(SpellInfo info, byte meta, int classSpellLevel, float x, float top, float bottom)
     {
-        if (_tipSpellId != info.SpellId || _tipMeta != meta)
+        int labelVer = MetaMagicDef.LabelVersion;
+        if (_tipSpellId != info.SpellId || _tipMeta != meta || _tipClassLevel != classSpellLevel || _tipLabelVer != labelVer)
         {
             _tipSpellId = info.SpellId;
             _tipMeta = meta;
+            _tipClassLevel = classSpellLevel;
+            _tipLabelVer = labelVer;
             _tipKey = new object();
-            _tipText = FormatTooltip(info, meta);
+            _tipText = FormatTooltip(info, meta, classSpellLevel);
         }
         _tooltip.Hover(_tipKey, _tipText, x, top, bottom);
     }
 
-    private static string FormatTooltip(SpellInfo info, byte meta)
+    internal static string FormatTooltip(SpellInfo info, byte meta, int classSpellLevel)
     {
         var sb = new StringBuilder(96);
         sb.Append(info.Name);
@@ -1993,8 +2034,115 @@ internal sealed class SpellbookWindow
             if (tag.Length > 0) sb.Append(" [").Append(tag).Append(']');
         }
         sb.Append(" | ").Append(MetaMagicDef.SchoolName(info.School));
-        sb.Append(" | Lv ").Append(info.InnateLevel);
+        int lv = classSpellLevel >= 0 ? classSpellLevel : info.InnateLevel;
+        sb.Append(" | Lv ").Append(lv);
         return sb.ToString();
+    }
+
+    private string FormatClassTab(int idx, CasterClassView cv)
+    {
+        if ((uint)idx >= (uint)_classTabCache.Length)
+            return $"{cv.ClassName} {cv.ClassLevel} ({(cv.MemorizesSpells ? "Prepared" : "Spont")})";
+        if (_classTabCache[idx] == null
+            || _classTabLevel[idx] != cv.ClassLevel
+            || _classTabMem[idx] != cv.MemorizesSpells
+            || !string.Equals(_classTabName[idx], cv.ClassName, StringComparison.Ordinal))
+        {
+            _classTabName[idx] = cv.ClassName;
+            _classTabLevel[idx] = cv.ClassLevel;
+            _classTabMem[idx] = cv.MemorizesSpells;
+            _classTabCache[idx] = $"{cv.ClassName} {cv.ClassLevel} ({(cv.MemorizesSpells ? "Prepared" : "Spont")})";
+        }
+        return _classTabCache[idx];
+    }
+
+    private string FormatLevelMemSub(int lv, int ready, int total)
+    {
+        if (_levelSubCache[lv] == null || _levelSubKind[lv] != 1 || _levelSubA[lv] != ready || _levelSubB[lv] != total)
+        {
+            _levelSubKind[lv] = 1;
+            _levelSubA[lv] = ready;
+            _levelSubB[lv] = total;
+            _levelSubCache[lv] = $"{ready}/{total}";
+        }
+        return _levelSubCache[lv];
+    }
+
+    private string FormatLevelSpontSub(int lv, int left)
+    {
+        if (_levelSubCache[lv] == null || _levelSubKind[lv] != 2 || _levelSubA[lv] != left)
+        {
+            _levelSubKind[lv] = 2;
+            _levelSubA[lv] = left;
+            _levelSubCache[lv] = left.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return _levelSubCache[lv];
+    }
+
+    private string FormatMetaPill(int idx, sbyte cost)
+    {
+        int ver = MetaMagicDef.LabelVersion;
+        if (_metaPillLabelVer != ver)
+        {
+            Array.Clear(_metaPillCache);
+            _metaPillLabelVer = ver;
+        }
+        if (idx == 0) return MetaMagicDef.Names[0];
+        if (_metaPillCache[idx] == null || _metaPillCost[idx] != cost)
+        {
+            _metaPillCost[idx] = cost;
+            _metaPillCache[idx] = $"{MetaMagicDef.Names[idx]} {MetaMagicDef.FormatCost(cost)}";
+        }
+        return _metaPillCache[idx];
+    }
+
+    private string FormatKnownHeader(int selLv, byte selMeta, int baseLv)
+    {
+        int ver = MetaMagicDef.LabelVersion;
+        if (_knownHdrLv != selLv || _knownHdrMeta != selMeta || _knownHdrBase != baseLv || _knownHdrLabelVer != ver)
+        {
+            _knownHdrLv = selLv;
+            _knownHdrMeta = selMeta;
+            _knownHdrBase = baseLv;
+            _knownHdrLabelVer = ver;
+            _knownHdrCache = selMeta == 0
+                ? $"Known Spells (Lv {selLv})"
+                : $"Known (Base Lv {baseLv} + {MetaMagicDef.ShortTag(selMeta)})";
+        }
+        return _knownHdrCache;
+    }
+
+    private string FormatCastsLeft(byte left)
+    {
+        if (_castsLeftVal != left)
+        {
+            _castsLeftVal = left;
+            _castsLeftCache = $"{left} casts left";
+        }
+        return _castsLeftCache;
+    }
+
+    private string FormatKnownRangeMsg(sbyte metaCost)
+    {
+        if (_knownRangeMsgCost != metaCost)
+        {
+            _knownRangeMsgCost = metaCost;
+            _knownRangeMsgCache = metaCost >= 0
+                ? $"Requires spell level >= {metaCost}."
+                : $"Exceeds maximum spell level with {MetaMagicDef.FormatCost(metaCost)}.";
+        }
+        return _knownRangeMsgCache;
+    }
+
+    private string FormatMemHeader(int ready, int total)
+    {
+        if (_memHdrReady != ready || _memHdrTotal != total)
+        {
+            _memHdrReady = ready;
+            _memHdrTotal = total;
+            _memHdrCache = $"Memorized ({ready}/{total})";
+        }
+        return _memHdrCache;
     }
 
     private static float CenterBaseline(float y0, float h, GlyphAtlas atlas)

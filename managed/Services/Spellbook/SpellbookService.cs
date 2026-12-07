@@ -148,15 +148,15 @@ public sealed class SpellbookService : IExtenderService
             SpellInfo? info = SpellbookNative.GetSpellInfo(sid);
             if (info != null && info.HasSubSpells)
             {
-                SpellbookNative.PlaySound("gui_button");
+                SpellbookNative.PlaySound(SpellSounds.Button);
                 byte uses = _s.Snap.UsesLeftFor(sid, ci, dom, meta, info.EffectiveMasterId, info.AllowedMeta);
                 OpenSubSpellCastMenu(_s.LastMouseX, _s.LastMouseY, info, ci, dom, meta, sp, uses, forceSelf, fromQuickcast: false);
                 return;
             }
-            SpellbookNative.PlaySound("gui_radial_slect");
+            SpellbookNative.PlaySound(SpellSounds.Cast);
             SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, sp, forceSelf: forceSelf);
         };
-        _s.Book.OnExamine = sid => { SpellbookNative.PlaySound("gui_button"); SpellbookNative.ExamineSpell(sid); };
+        _s.Book.OnExamine = sid => { SpellbookNative.PlaySound(SpellSounds.Button); SpellbookNative.ExamineSpell(sid); };
         _s.Book.OnContextMenu = OpenSpellbookContextMenu;
         _s.Book.OnDropQuickbar = TryDropSpellToQuickbar;
         _s.Book.OnSaveMemLoadout = SaveMemLoadout;
@@ -164,7 +164,7 @@ public sealed class SpellbookService : IExtenderService
         _s.Book.OnDeleteMemLoadout = (cv, name) =>
         {
             SpellbookStore.DeleteMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name);
-            SpellbookNative.PlaySound("gui_spell_erase");
+            SpellbookNative.PlaySound(SpellSounds.SpellErase);
             Notice.Show(_s.Log, $"Spellbook: deleted loadout '{name}'");
         };
         _s.Book.OnMoved = (x, y) => { SpellbookKnobs.X.V = x; SpellbookKnobs.Y.V = y; SpellbookKnobs.Placed.V = true; };
@@ -174,7 +174,7 @@ public sealed class SpellbookService : IExtenderService
         _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; CloseCtxMenu(); SyncKeyboard(); };
         _s.Qc.OnCast = (entry, forceSelf) =>
         {
-            SpellbookNative.PlaySound("gui_radial_slect");
+            SpellbookNative.PlaySound(SpellSounds.Cast);
             SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: forceSelf);
         };
         _s.Qc.OnSubSpellMenu = (x, y, entry, forceSelf) =>
@@ -366,13 +366,13 @@ public sealed class SpellbookService : IExtenderService
             {
                 if (QuickbarNative.AssignSpell(s, p))
                 {
-                    SpellbookNative.PlaySound("gui_quick_add");
+                    SpellbookNative.PlaySound(SpellSounds.QuickAdd);
                     Notice.Show(_s.Log, $"Spellbook: assigned to quickbar slot {s + 1}");
                 }
             },
             pickSubSpell: (s, info, ci, dom, meta) =>
             {
-                SpellbookNative.PlaySound("gui_button");
+                SpellbookNative.PlaySound(SpellSounds.Button);
                 OpenQuickbarSubSpellPickMenu(x, y, s, info, ci, dom, meta);
             });
     }
@@ -387,7 +387,7 @@ public sealed class SpellbookService : IExtenderService
             long subPacked = RustHost.SpellPackId((ushort)qa.SubSpellId, qa.ClassIdx, qa.DomainLevel, qa.Meta, spontaneous: false);
             if (QuickbarNative.AssignSpell(qa.Slot, subPacked))
             {
-                SpellbookNative.PlaySound("gui_quick_add");
+                SpellbookNative.PlaySound(SpellSounds.QuickAdd);
                 SpellInfo? subInfo = SpellbookNative.GetSpellInfo(qa.SubSpellId);
                 string name = MetaMagicDef.FormatSpellName(subInfo?.Name ?? $"Spell #{qa.SubSpellId}", qa.Meta);
                 Notice.Show(_s.Log, $"Spellbook: assigned {name} to quickbar slot {qa.Slot + 1}");
@@ -402,7 +402,7 @@ public sealed class SpellbookService : IExtenderService
         SpellbookNative.FillSnapshot(_s.Snap, _s.RadialTargetOid);
         _s.RadialTargetOid = TargetSnapshot.Invalid;
         SyncKeyboard();
-        SpellbookNative.PlaySound("gui_radial_slect");
+        SpellbookNative.PlaySound(SpellSounds.Cast);
         SpellbookNative.CastSpell(_s.Snap, sid, ci, dom, meta, spontaneous: false, forceSelf: forceSelf, directOnTarget: true);
     }
 
@@ -462,13 +462,13 @@ public sealed class SpellbookService : IExtenderService
     {
         if (tag is SubSpellCastTag st)
         {
-            SpellbookNative.PlaySound("gui_radial_slect");
+            SpellbookNative.PlaySound(SpellSounds.Cast);
             if (st.FromQuickcast) _s.Qc.FlashSpell(st.MasterSpellId, st.Meta);
             SpellbookNative.CastSpell(_s.Snap, st.SpellId, st.ClassIdx, st.DomainLevel, st.Meta, st.Spontaneous, forceSelf: st.ForceSelf);
         }
         else if (tag is SubSpellExamineTag et)
         {
-            SpellbookNative.PlaySound("gui_button");
+            SpellbookNative.PlaySound(SpellSounds.Button);
             SpellbookNative.ExamineSpell(et.SpellId);
         }
     }
@@ -489,7 +489,7 @@ public sealed class SpellbookService : IExtenderService
             {
                 case "cast": CastFromRadial(subSpellId, classIdx, domainLevel, meta, forceSelf: false); break;
                 case "self": CastFromRadial(subSpellId, classIdx, domainLevel, meta, forceSelf: true); break;
-                case "examine": SpellbookNative.PlaySound("gui_button"); SpellbookNative.ExamineSpell(subSpellId); break;
+                case "examine": SpellbookNative.PlaySound(SpellSounds.Button); SpellbookNative.ExamineSpell(subSpellId); break;
                 case "back": _s.Radial.ExitSubMenu(); break;
             }
         });
@@ -562,28 +562,28 @@ public sealed class SpellbookService : IExtenderService
                 if (tag is RadialAssignTag at)
                 {
                     _s.Radial.AssignWedge(_s.Snap.CharacterKey, at.Page, at.Wedge, at.SpellId, at.ClassIdx, at.DomainLevel, at.Meta);
-                    SpellbookNative.PlaySound("gui_quick_add");
+                    SpellbookNative.PlaySound(SpellSounds.QuickAdd);
                 }
                 else if (tag is RadialSetMetaTag smt)
                 {
                     _s.Radial.SetWedgeMeta(_s.Snap.CharacterKey, smt.Page, smt.Wedge, smt.Meta);
-                    SpellbookNative.PlaySound("gui_button");
+                    SpellbookNative.PlaySound(SpellSounds.Button);
                 }
                 else if (tag is SubSpellExamineTag et)
                 {
-                    SpellbookNative.PlaySound("gui_button");
+                    SpellbookNative.PlaySound(SpellSounds.Button);
                     SpellbookNative.ExamineSpell(et.SpellId);
                 }
                 else if (tag is RadialPageSwitchTag ps)
                 {
                     _s.Radial.ActivePage = ps.Page;
-                    SpellbookNative.PlaySound("gui_scroll");
+                    SpellbookNative.PlaySound(SpellSounds.Scroll);
                 }
                 else if (tag is RadialProfileTag pt)
                 {
                     if (pt.CreateNew) _s.Radial.CreateNewProfile(_s.Snap.CharacterKey);
                     else _s.Radial.SwitchProfile(_s.Snap.CharacterKey, pt.Profile);
-                    SpellbookNative.PlaySound("gui_button");
+                    SpellbookNative.PlaySound(SpellSounds.Button);
                 }
                 else if (tag is RadialCloneTag ct)
                 {
@@ -594,8 +594,8 @@ public sealed class SpellbookService : IExtenderService
                 {
                     switch (s)
                     {
-                        case "examine": SpellbookNative.PlaySound("gui_button"); SpellbookNative.ExamineSpell(assignedSpellId); break;
-                        case "clear": _s.Radial.ClearWedge(_s.Snap.CharacterKey, page, wedge); SpellbookNative.PlaySound("gui_quick_erase"); break;
+                        case "examine": SpellbookNative.PlaySound(SpellSounds.Button); SpellbookNative.ExamineSpell(assignedSpellId); break;
+                        case "clear": _s.Radial.ClearWedge(_s.Snap.CharacterKey, page, wedge); SpellbookNative.PlaySound(SpellSounds.QuickErase); break;
                         case "renamepage":
                             _s.Radial.StartRename(_s.Snap.CharacterKey, page);
                             SpellbookNative.StartTextInput();
@@ -610,8 +610,8 @@ public sealed class SpellbookService : IExtenderService
                         case "delprof":
                             _s.Radial.DeleteActiveProfile(_s.Snap.CharacterKey);
                             break;
-                        case "autofill": _s.Radial.AutoFillPage(_s.Snap.CharacterKey, page, _s.Snap); SpellbookNative.PlaySound("gui_learnspell"); break;
-                        case "clearpage": _s.Radial.ClearPage(_s.Snap.CharacterKey, page); SpellbookNative.PlaySound("gui_quick_erase"); break;
+                        case "autofill": _s.Radial.AutoFillPage(_s.Snap.CharacterKey, page, _s.Snap); SpellbookNative.PlaySound(SpellSounds.LearnSpell); break;
+                        case "clearpage": _s.Radial.ClearPage(_s.Snap.CharacterKey, page); SpellbookNative.PlaySound(SpellSounds.QuickErase); break;
                     }
                 }
             },
@@ -737,7 +737,7 @@ public sealed class SpellbookService : IExtenderService
                 if ((snap.OwnedMetaMask & bit) == 0) continue;
                 if (!HasAnySpontaneousMetaSpell(snap, lookup, bit)) continue;
                 list.Add(new CascadeItem(
-                    $"{MetaMagicDef.FullName(bit)} (+{snap.MetaCost(bit)})",
+                    $"{MetaMagicDef.FullName(bit)} ({MetaMagicDef.FormatCost(snap.MetaCost(bit))})",
                     hasChildren: true,
                     tag: new RadialMetaRootTag(page, wedge, bit))
                 {
@@ -792,7 +792,7 @@ public sealed class SpellbookService : IExtenderService
                 CasterClassView cv = snap.Classes[c];
                 if (cv.MemorizesSpells) continue;
                 bool classHas = false;
-                for (byte baseLv = 0; baseLv <= eff; baseLv++)
+                for (byte baseLv = 0; baseLv < SpellbookSnapshot.MaxLevels; baseLv++)
                 {
                     var known = cv.Known[baseLv];
                     for (int k = 0; k < known.Count; k++)
@@ -831,7 +831,7 @@ public sealed class SpellbookService : IExtenderService
             if (cv.MemorizesSpells) continue;
             byte uses = cv.MinAbilityMet[effLv] ? cv.SpellsPerDayLeft[effLv] : (byte)0;
             string countStr = uses.ToString();
-            for (byte baseLv = 0; baseLv <= effLv; baseLv++)
+            for (byte baseLv = 0; baseLv < SpellbookSnapshot.MaxLevels; baseLv++)
             {
                 var known = cv.Known[baseLv];
                 for (int k = 0; k < known.Count; k++)
@@ -866,10 +866,10 @@ public sealed class SpellbookService : IExtenderService
         SpellInfo? info = lookup(spellId);
         uint masterId = info?.EffectiveMasterId ?? spellId;
         SpellInfo? masterInfo = masterId != spellId ? lookup(masterId) : info;
-        byte normUses = snap.UsesLeftFor(spellId, classIdx, domainLevel, 0, masterId, masterInfo?.AllowedMeta ?? info?.AllowedMeta ?? (byte)0xff);
+        byte normUses = snap.UsesLeftFor(spellId, classIdx, domainLevel, 0, masterId, masterInfo?.AllowedMeta ?? info?.AllowedMeta ?? (byte)0);
         var list = new List<CascadeItem>(8)
         {
-            new(currentMeta == 0 ? "• Normal" : "Normal", count: normUses.ToString(), tag: new RadialSetMetaTag(page, wedge, 0)),
+            new(currentMeta == 0 ? $"• {MetaMagicDef.Names[0]}" : MetaMagicDef.Names[0], count: normUses.ToString(), tag: new RadialSetMetaTag(page, wedge, 0)),
         };
 
         if (TryFindSpontaneousMetaBase(snap, lookup, spellId, classIdx, domainLevel, out CasterClassView? cv, out byte baseLv, out byte allowedMeta)
@@ -882,7 +882,7 @@ public sealed class SpellbookService : IExtenderService
                 byte eff = snap.EffectiveSpellLevel(baseLv, bit, allowedMeta);
                 if (eff >= SpellbookSnapshot.MaxLevels) continue;
                 byte uses = cv.MinAbilityMet[eff] ? cv.SpellsPerDayLeft[eff] : (byte)0;
-                string name = $"{MetaMagicDef.FullName(bit)} (+{snap.MetaCost(bit)}, Lv {eff})";
+                string name = $"{MetaMagicDef.FullName(bit)} ({MetaMagicDef.FormatCost(snap.MetaCost(bit))}, Lv {eff})";
                 list.Add(new CascadeItem(
                     currentMeta == bit ? $"• {name}" : name,
                     count: uses.ToString(),
@@ -908,7 +908,7 @@ public sealed class SpellbookService : IExtenderService
             byte eff = snap.EffectiveSpellLevel(baseLv, bit, allowedMeta);
             if (eff >= SpellbookSnapshot.MaxLevels) continue;
             byte uses = cv.MinAbilityMet[eff] ? cv.SpellsPerDayLeft[eff] : (byte)0;
-            string label = $"{MetaMagicDef.FullName(bit)} (+{snap.MetaCost(bit)}, Lv {eff})";
+            string label = $"{MetaMagicDef.FullName(bit)} ({MetaMagicDef.FormatCost(snap.MetaCost(bit))}, Lv {eff})";
             if (info.HasSubSpells)
             {
                 list.Add(new CascadeItem(label, hasChildren: true, disabled: uses == 0, count: uses.ToString(),
@@ -1069,7 +1069,7 @@ public sealed class SpellbookService : IExtenderService
                 byte eff = _s.Snap.EffectiveSpellLevel(baseLv, bit, allowedMeta);
                 if (eff >= SpellbookSnapshot.MaxLevels) continue;
                 items.Add(new CascadeItem(
-                    $"{MetaMagicDef.FullName(bit)} (+{_s.Snap.MetaCost(bit)}, Lv {eff})",
+                    $"{MetaMagicDef.FullName(bit)} ({MetaMagicDef.FormatCost(_s.Snap.MetaCost(bit))}, Lv {eff})",
                     hasChildren: true,
                     tag: new RadialAddMetaPickTag(mr.SpellId, mr.ClassIdx, mr.DomainLevel, bit)));
             }
@@ -1086,7 +1086,7 @@ public sealed class SpellbookService : IExtenderService
         SpellInfo? info = SpellbookNative.GetSpellInfo(req.SpellId);
         bool hasSubs = info is { HasSubSpells: true };
         byte usesLeft = _s.Snap.UsesLeftFor(req.SpellId, req.MultiClassIdx, req.DomainLevel, req.Meta,
-            info?.EffectiveMasterId ?? uint.MaxValue, info?.AllowedMeta ?? (byte)0xff);
+            info?.EffectiveMasterId ?? uint.MaxValue, info?.AllowedMeta ?? (byte)0);
         bool hasSpontMeta = info != null
             && TryFindSpontaneousMetaBase(_s.Snap, SpellbookNative.GetSpellInfo, req.SpellId, req.MultiClassIdx, req.DomainLevel, out _, out _, out _);
         var items = new List<CascadeItem>
@@ -1114,7 +1114,7 @@ public sealed class SpellbookService : IExtenderService
                 }
                 else if (tag is MetaCastTag mc)
                 {
-                    SpellbookNative.PlaySound("gui_radial_slect");
+                    SpellbookNative.PlaySound(SpellSounds.Cast);
                     SpellbookNative.CastSpell(_s.Snap, mc.SpellId, mc.ClassIdx, mc.DomainLevel, mc.Meta, spontaneous: false, forceSelf: false);
                 }
                 else if (tag is string s)
@@ -1127,7 +1127,7 @@ public sealed class SpellbookService : IExtenderService
                         case "exclude": ToggleExclusion(req.SpellId); break;
                         case "forget":
                             if (_s.Book.SelectedLevel >= 0 && SpellbookNative.SendUnmemorize(req.MultiClassIdx, (byte)_s.Book.SelectedLevel, req.MemSlotIdx))
-                                SpellbookNative.PlaySound("gui_spell_erase");
+                                SpellbookNative.PlaySound(SpellSounds.SpellErase);
                             break;
                     }
                 }
@@ -1184,7 +1184,7 @@ public sealed class SpellbookService : IExtenderService
                 }
                 else if (tag is MetaCastTag mc)
                 {
-                    SpellbookNative.PlaySound("gui_radial_slect");
+                    SpellbookNative.PlaySound(SpellSounds.Cast);
                     if (mc.FromQuickcast) _s.Qc.FlashSpell(mc.SpellId, mc.Meta);
                     SpellbookNative.CastSpell(_s.Snap, mc.SpellId, mc.ClassIdx, mc.DomainLevel, mc.Meta, spontaneous: false, forceSelf: false);
                 }
@@ -1196,7 +1196,7 @@ public sealed class SpellbookService : IExtenderService
                         case "self": SpellbookNative.CastSpell(_s.Snap, entry.SpellId, entry.MultiClassIdx, entry.DomainLevel, entry.Meta, entry.Spontaneous, forceSelf: true); break;
                         case "examine": SpellbookNative.ExamineSpell(entry.SpellId); break;
                         case "exclude": ToggleExclusion(entry.SpellId); break;
-                        case "settings": SpellbookNative.PlaySound("gui_button"); KnobPanelService.Open(SpellbookKnobs.G); break;
+                        case "settings": SpellbookNative.PlaySound(SpellSounds.Button); KnobPanelService.Open(SpellbookKnobs.G); break;
                     }
                 }
                 else if (tag is RadialAddTag rt)
@@ -1260,7 +1260,7 @@ public sealed class SpellbookService : IExtenderService
             onPick: tag =>
             {
                 if (tag is float op) { SpellbookKnobs.QuickcastOpacity.Set(op); return; }
-                if (tag is QuickcastMetaTag mt) { _s.Qc.ActiveMeta = mt.Meta; SpellbookNative.PlaySound("gui_button"); return; }
+                if (tag is QuickcastMetaTag mt) { _s.Qc.ActiveMeta = mt.Meta; SpellbookNative.PlaySound(SpellSounds.Button); return; }
                 if (tag is not string s) return;
                 switch (s)
                 {
@@ -1268,7 +1268,7 @@ public sealed class SpellbookService : IExtenderService
                     case "compact": SpellbookKnobs.QuickcastCompact.Set(!SpellbookKnobs.QuickcastCompact.V); break;
                     case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
                     case "showexcl": _s.Qc.ShowExcluded = !_s.Qc.ShowExcluded; break;
-                    case "settings": SpellbookNative.PlaySound("gui_button"); KnobPanelService.Open(SpellbookKnobs.G); break;
+                    case "settings": SpellbookNative.PlaySound(SpellSounds.Button); KnobPanelService.Open(SpellbookKnobs.G); break;
                     case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; } break;
                 }
             },
@@ -1630,9 +1630,9 @@ public sealed class SpellbookService : IExtenderService
     private static void SaveMemLoadout(CasterClassView cv, string name)
     {
         if (!cv.MemorizesSpells) { Notice.Show(_s.Log, $"{cv.ClassName} is a spontaneous caster (no memorization slots)"); return; }
-        Span<CxLoadoutEntry> buf = stackalloc CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
+        var buf = new CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
         int n = 0;
-        for (byte lv = 0; lv < 10; lv++)
+        for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
         {
             var slots = cv.Memorized[lv];
             for (int i = 0; i < slots.Count && n < buf.Length; i++)
@@ -1648,18 +1648,18 @@ public sealed class SpellbookService : IExtenderService
                 };
             }
         }
-        SpellbookStore.SaveMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf[..n]);
-        SpellbookNative.PlaySound("gui_learnspell");
+        SpellbookStore.SaveMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf.AsSpan(0, n));
+        SpellbookNative.PlaySound(SpellSounds.LearnSpell);
         Notice.Show(_s.Log, $"Spellbook: saved '{name}' ({n} spells)");
     }
 
     private static void ApplyMemLoadout(CasterClassView cv, string name)
     {
-        Span<CxLoadoutEntry> buf = stackalloc CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
+        var buf = new CxLoadoutEntry[SpellbookStore.MaxLoadoutEntries];
         int n = SpellbookStore.LoadMemLoadout(_s.Snap.CharacterKey, cv.ClassId, name, buf);
-        if (n == 0) { SpellbookNative.PlaySound("gui_empty"); Notice.Show(_s.Log, $"Spellbook: loadout '{name}' is empty or not found"); return; }
-        int ops = SpellbookNative.ApplyMemLoadout(cv, _s.Snap, buf[..n]);
-        SpellbookNative.PlaySound("gui_spell_mem");
+        if (n == 0) { SpellbookNative.PlaySound(SpellSounds.Empty); Notice.Show(_s.Log, $"Spellbook: loadout '{name}' is empty or not found"); return; }
+        int ops = SpellbookNative.ApplyMemLoadout(cv, _s.Snap, buf.AsSpan(0, n));
+        SpellbookNative.PlaySound(SpellSounds.SpellMem);
         Notice.Show(_s.Log, $"Spellbook: applied '{name}' ({ops} slot changes)");
     }
 

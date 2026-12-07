@@ -26,8 +26,6 @@ internal sealed class QuickcastWindow
 
     private static readonly string[] RomanLevels = { "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX" };
     private static readonly string[] LevelHeaders = { "Level 0", "Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6", "Level 7", "Level 8", "Level 9" };
-    private static readonly string[] MetaPillLong = { "Norm", "Emp", "Ext", "Max", "Qck", "Sil", "Stl" };
-    private static readonly string[] MetaPillShort = { "N", "E", "X", "M", "Q", "S", "T" };
     private static readonly string[] UsesLabels = CreateUsesLabels(33, prefix: "");
     private static readonly string[] ListUsesLabels = CreateUsesLabels(33, prefix: "x");
 
@@ -43,8 +41,8 @@ internal sealed class QuickcastWindow
 
     private readonly record struct VisibleItem(ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
     private readonly record struct HitItem(Rect Box, ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
-    private readonly record struct MetaHitItem(Rect Box, byte Meta, byte Cost);
-    private readonly record struct TipKey(uint SpellId, byte Meta, bool IsMetaBar);
+    private readonly record struct MetaHitItem(Rect Box, byte Meta, sbyte Cost);
+    private readonly record struct TipKey(uint Id, byte Meta, bool IsMetaBar, int LabelVer);
 
     public bool Open { get; set; }
     public float X, Y, W, H;
@@ -211,7 +209,7 @@ internal sealed class QuickcastWindow
                     _tip.Cut();
                     if (entry.Info.HasSubSpells)
                     {
-                        OnSound?.Invoke("gui_button");
+                        OnSound?.Invoke(SpellSounds.Button);
                         OnSubSpellMenu?.Invoke(x, y, entry, false);
                     }
                     else
@@ -295,7 +293,7 @@ internal sealed class QuickcastWindow
                     MetaHitItem mh = _metaHits[i];
                     if (!mh.Box.Contains(x, y)) continue;
                     ActiveMeta = _activeMeta == mh.Meta ? (byte)0 : mh.Meta;
-                    OnSound?.Invoke("gui_button");
+                    OnSound?.Invoke(SpellSounds.Button);
                     return true;
                 }
             }
@@ -994,11 +992,11 @@ internal sealed class QuickcastWindow
     {
         float gap = 3f * s;
         float padX = 8f * s;
-        float sum = UiText.Measure(small, MetaPillLong[0]) + padX + gap + UiText.Measure(small, "All") + padX;
+        float sum = UiText.Measure(small, MetaMagicDef.PillLong(0)) + padX + gap + UiText.Measure(small, "All") + padX;
         for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
         {
             if ((snap.OwnedMetaMask & MetaMagicDef.Bits[i]) == 0) continue;
-            sum += UiText.Measure(small, MetaPillLong[i]) + padX + gap;
+            sum += UiText.Measure(small, MetaMagicDef.PillLong(i)) + padX + gap;
         }
         return sum > availW;
     }
@@ -1023,11 +1021,11 @@ internal sealed class QuickcastWindow
             curX += pw + gap;
         }
 
-        Place(useShort ? MetaPillShort[0] : MetaPillLong[0]);
+        Place(useShort ? MetaMagicDef.PillShort(0) : MetaMagicDef.PillLong(0));
         for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
         {
             if ((snap.OwnedMetaMask & MetaMagicDef.Bits[i]) == 0) continue;
-            Place(useShort ? MetaPillShort[i] : MetaPillLong[i]);
+            Place(useShort ? MetaMagicDef.PillShort(i) : MetaMagicDef.PillLong(i));
         }
         Place("All");
         return rows * rowH + (rows - 1) * gap;
@@ -1045,7 +1043,7 @@ internal sealed class QuickcastWindow
         float y = _metaBarRect.Y0;
         float maxX = _metaBarRect.X1;
 
-        void DrawPill(string label, byte metaVal, byte cost)
+        void DrawPill(string label, byte metaVal, sbyte cost)
         {
             float pw = MathF.Min(UiText.Measure(small, label) + padX, availW);
             if (x > _metaBarRect.X0 && x + pw > maxX + 0.5f)
@@ -1066,12 +1064,12 @@ internal sealed class QuickcastWindow
             x = box.X1 + gap;
         }
 
-        DrawPill(useShort ? MetaPillShort[0] : MetaPillLong[0], 0, 0);
+        DrawPill(useShort ? MetaMagicDef.PillShort(0) : MetaMagicDef.PillLong(0), 0, 0);
         for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
         {
             byte bit = MetaMagicDef.Bits[i];
             if ((snap.OwnedMetaMask & bit) == 0) continue;
-            DrawPill(useShort ? MetaPillShort[i] : MetaPillLong[i], bit, snap.MetaCosts[i]);
+            DrawPill(useShort ? MetaMagicDef.PillShort(i) : MetaMagicDef.PillLong(i), bit, snap.MetaCosts[i]);
         }
         DrawPill("All", MetaAll, 0);
     }
@@ -1101,7 +1099,7 @@ internal sealed class QuickcastWindow
         {
             _hoverHitIdx = -1;
             MetaHitItem mh = _metaHits[_hoverMetaIdx];
-            var mkey = new TipKey(mh.Cost, mh.Meta, IsMetaBar: true);
+            var mkey = new TipKey(unchecked((byte)mh.Cost), mh.Meta, IsMetaBar: true, MetaMagicDef.LabelVersion);
             if (!_hasTipKey || mkey != _lastTipKey)
             {
                 _lastTipKey = mkey;
@@ -1111,7 +1109,7 @@ internal sealed class QuickcastWindow
                     ? "Normal spells (no metamagic)"
                     : mh.Meta == MetaAll
                         ? "All spells (Normal + owned metamagic)"
-                        : $"{MetaMagicDef.FullName(mh.Meta)} (+{mh.Cost} lv)";
+                        : $"{MetaMagicDef.FullName(mh.Meta)} ({MetaMagicDef.FormatCost(mh.Cost)} lv)";
             }
             _tip.Hover(_tipKeyObj, _tipText, mh.Box.X0, mh.Box.Y0, mh.Box.Y1);
             return;
@@ -1138,7 +1136,7 @@ internal sealed class QuickcastWindow
 
         HitItem hit = _hits[_hoverHitIdx];
         ReadySpellEntry e = hit.Entry;
-        var key = new TipKey(e.SpellId, e.Meta, IsMetaBar: false);
+        var key = new TipKey(e.SpellId, e.Meta, IsMetaBar: false, MetaMagicDef.LabelVersion);
         if (!_hasTipKey || key != _lastTipKey)
         {
             _lastTipKey = key;

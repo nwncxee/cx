@@ -21,9 +21,12 @@ internal static class SpellbookSelfCheck
         check.Expect(sid == 58 && ci == 5 && dl == 3 && meta == MetaMagicDef.Maximize && sp,
             "SpellPackId/UnpackId roundtrips bit-38 class index, domain level, metamagic, and spontaneous flag");
 
-        // 2. Metamagic level cost
-        byte cost = RustHost.SpellMetaCost((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), 2, 1, 3, 4, 1, 1);
-        check.Expect(cost == 3, "SpellMetaCost sums Empower (2) + Extend (1) = 3");
+        // 2. Signed single-bit metamagic level cost (matches CNWRules::GetMetaMagicLevelCost)
+        sbyte empCost = RustHost.SpellMetaCost(MetaMagicDef.Empower, 2, 1, 3, 4, 1, 1);
+        sbyte negCost = RustHost.SpellMetaCost(MetaMagicDef.Empower, -1, 1, 3, 4, 0, 1);
+        sbyte multiCost = RustHost.SpellMetaCost((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), 2, 1, 3, 4, 1, 1);
+        check.Expect(empCost == 2 && negCost == -1 && multiCost == 0,
+            $"SpellMetaCost returns signed single-bit costs and 0 for combined masks (emp={empCost}, neg={negCost}, multi={multiCost})");
 
         // 3. Contextual target relevance (oracle: hostile spells never recommended on friend; buffs never on hostile)
         RustHost.SpellClassifyTarget(SpellTargetKind.Hostile, 2, hostileSetting: false, out byte relBuffOnHostile, out byte dispBuffOnHostile);
@@ -277,6 +280,7 @@ internal static class SpellbookSelfCheck
         }
 
         // 12. Data-driven spontaneous metamagic UsesLeftFor uses live ruleset MetaCosts (not hardcoded +2)
+        //     and defaults allowedMeta to 0 when omitted so unknown spells never pretend to allow metamagic
         {
             var snap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
             snap.MetaCosts[1] = 1; // custom server ruleset: Empower costs +1 instead of +2
@@ -286,8 +290,10 @@ internal static class SpellbookSelfCheck
             sc.MinAbilityMet[4] = true;
             sc.SpellsPerDayLeft[4] = 5;
             snap.Classes.Add(sc);
-            check.Expect(snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower) == 5,
-                $"UsesLeftFor computes spontaneous metamagic casts from live ruleset MetaCosts (got {snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower)})");
+            byte usesAllowed = snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower, 58, MetaMagicDef.Empower);
+            byte usesDefaultDenied = snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower);
+            check.Expect(usesAllowed == 5 && usesDefaultDenied == 0,
+                $"UsesLeftFor uses live ruleset MetaCosts (got {usesAllowed}) and denies metamagic when allowedMeta is omitted (got {usesDefaultDenied})");
         }
 
         // 13. SpellbookService.SyncKeyboard never drops vanilla keyboard mode while idle, and keeps the gate up across internal handoffs
@@ -341,7 +347,7 @@ internal static class SpellbookSelfCheck
         // 14. SpellbookWindow drag-and-drop: passes motion outside the window (so native quickbar hovers cleanly without flicker),
         // packs base domain level for metamagic domain spells, and does not unmemorize when OnDropQuickbar accepts the drop
         {
-            var snap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            var snap = SnapWithCosts(MetaMagicDef.Empower);
             var cv = new CasterClassView { MultiClassIdx = 1, ClassId = 2, ClassName = "Cleric", MemorizesSpells = true };
             cv.ClearLevels();
             cv.MinAbilityMet[3] = true;
@@ -707,7 +713,7 @@ internal static class SpellbookSelfCheck
                       && MetaMagicDef.ShortLetter((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend)) == "",
                 "combined or out-of-range metamagic masks are rejected by IsValidSingle and ShortLetter");
 
-            var snap = new SpellbookSnapshot { OwnedMetaMask = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend | MetaMagicDef.Silent) };
+            var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend | MetaMagicDef.Silent));
             snap.MetaCosts[5] = 0; // custom ruleset: Silent Spell costs +0
             check.Expect(snap.EffectiveSpellLevel(0, MetaMagicDef.Extend, MetaMagicDef.Extend) == 1,
                 "cantrip (lv 0) + Extend (+1) computes effective level 1");
@@ -760,7 +766,7 @@ internal static class SpellbookSelfCheck
                 AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend),
                 Defined = true,
             };
-            var snap = new SpellbookSnapshot { OwnedMetaMask = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend) };
+            var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
             var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
             sorc.ClearLevels();
             sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
@@ -905,7 +911,7 @@ internal static class SpellbookSelfCheck
                 };
                 SpellInfo? QcLookup(uint id) => id switch { 107 => mmInfo, 358 => shadowInfo, 362 => subMissile, _ => null };
 
-                var snap = new SpellbookSnapshot { OwnedMetaMask = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend) };
+                var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
                 var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
                 sorc.ClearLevels();
                 sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
@@ -1025,7 +1031,7 @@ internal static class SpellbookSelfCheck
                 SpellInfo? RadLookup(uint id) => id switch { 107 => mmInfo, 184 => tsInfo, 358 => shadowInfo, 362 => subMissile, _ => null };
 
                 string charKey = "selfcheck_sorc_rad";
-                var snap = new SpellbookSnapshot { CharacterKey = charKey, OwnedMetaMask = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend) };
+                var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), charKey);
                 var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
                 sorc.ClearLevels();
                 sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
@@ -1110,7 +1116,7 @@ internal static class SpellbookSelfCheck
             };
             SpellInfo? MenuLookup(uint id) => id switch { 107 => mmInfo, 358 => shadowInfo, 362 => subMissile, _ => null };
 
-            var snap = new SpellbookSnapshot { OwnedMetaMask = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend) };
+            var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
             var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
             sorc.ClearLevels();
             sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
@@ -1262,7 +1268,7 @@ internal static class SpellbookSelfCheck
                 SpellbookKnobs.QuickcastReadyOnly.Set(true);
                 SpellbookKnobs.QuickcastContext.Set(SpellbookKnobs.ContextOff);
 
-                var qSnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Extend };
+                var qSnap = SnapWithCosts(MetaMagicDef.Extend);
                 var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
                 sorc.ClearLevels();
                 sorc.Known[2].Add(new KnownSpellItem(358, false, 2));
@@ -1312,7 +1318,7 @@ internal static class SpellbookSelfCheck
             }
 
             // 23e. SpellbookWindow memorized sub-spell slot: click opens sub-spell cast menu, drag-drop to quickbar does not unmemorize
-            var wizSnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            var wizSnap = SnapWithCosts(MetaMagicDef.Empower);
             var wiz = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
             wiz.ClearLevels();
             wiz.MinAbilityMet[6] = true;
@@ -1356,6 +1362,126 @@ internal static class SpellbookSelfCheck
                 $"dragging memorized sub-spell parent to quickbar opens sub-spell picker without unmemorizing (slot={memPickSlot}, parent={memPickParent}, unmem={memUnmem})");
         }
 
+        // 24. Data-driven completeness: negative ruleset costs, dynamic TLK/2DA labels, class-level tooltip,
+        //     >32 memorized slots & >256 loadout entries, pooled snapshots, and zero-alloc SpellbookWindow.Draw
+        {
+            // 24a. Signed negative ruleset.2da metamagic cost (-1) across EffectiveSpellLevel & SpellbookService builders
+            var negSnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            negSnap.MetaCosts[1] = -1; // custom module reduces slot level by 1
+            var sp3 = new SpellInfo { SpellId = 58, MasterSpellId = 58, Name = "Fireball", AllowedMeta = MetaMagicDef.Empower, Defined = true, InnateLevel = 3 };
+            var sp0 = new SpellInfo { SpellId = 416, MasterSpellId = 416, Name = "Ray of Frost", AllowedMeta = MetaMagicDef.Empower, Defined = true, InnateLevel = 0 };
+            SpellInfo? NegLookup(uint id) => id switch { 58 => sp3, 416 => sp0, _ => null };
+            var customCv = negSnap.AcquireClassView();
+            customCv.MultiClassIdx = 0; customCv.ClassId = 42; customCv.ClassName = "Arcanist"; customCv.MemorizesSpells = false;
+            customCv.Known[0].Add(new KnownSpellItem(416, false, 0));
+            customCv.Known[3].Add(new KnownSpellItem(58, false, 3));
+            customCv.MinAbilityMet[2] = true; customCv.SpellsPerDayLeft[2] = 7;
+
+            byte negEff3 = negSnap.EffectiveSpellLevel(3, MetaMagicDef.Empower, MetaMagicDef.Empower);
+            byte negEff0 = negSnap.EffectiveSpellLevel(0, MetaMagicDef.Empower, MetaMagicDef.Empower);
+            CascadeItem[] negLevels = SpellbookService.BuildAssignMetaLevelItems(negSnap, NegLookup, 0, 0, MetaMagicDef.Empower);
+            CascadeItem[] negSpells = SpellbookService.BuildAssignMetaSpellsForLevel(negSnap, NegLookup, 0, 0, MetaMagicDef.Empower, 2);
+            check.Expect(negEff3 == 2 && negEff0 == byte.MaxValue
+                      && MetaMagicDef.FormatCost(-1) == "-1" && MetaMagicDef.FormatCost(0) == "+0" && MetaMagicDef.FormatCost(2) == "+2"
+                      && negLevels.Length == 1 && negLevels[0].Tag is SpellbookService.RadialMetaLevelTag nml && nml.EffectiveLevel == 2 && negLevels[0].Count == "7"
+                      && negSpells.Length == 1 && negSpells[0].Tag is SpellbookService.RadialAssignTag nat && nat.SpellId == 58,
+                $"negative ruleset metamagic cost (-1) projects base lv 3->2, rejects lv 0->-1, and populates radial assign menus (eff3={negEff3}, eff0={negEff0}, levels={negLevels.Length}, spells={negSpells.Length})");
+
+            // 24b. Dynamic TLK / feat.2da / SpellSchools.2DA label tables + class-level tooltip
+            try
+            {
+                MetaMagicDef.SetMetaLabels(new[] { "Base", "Verstaerken", "Verlaengern", "Maximieren", "Schnell", "Lautlos", "Bewegungslos" });
+                MetaMagicDef.SetSchoolLabels(new[] { "Allgemein", "Bannmagie", "Beschwoerung" }, new[] { "U", "A", "C" });
+                var uniqueLetters = new HashSet<string>();
+                for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+                    uniqueLetters.Add(MetaMagicDef.ShortLetter(MetaMagicDef.Bits[i]));
+                var customSchoolSpell = new SpellInfo { SpellId = 500, Name = "Custom Ward", School = 1, InnateLevel = 4, Defined = true };
+                string tipClassLv = SpellbookWindow.FormatTooltip(customSchoolSpell, MetaMagicDef.Empower, classSpellLevel: 2);
+                check.Expect(MetaMagicDef.FullName(MetaMagicDef.Empower) == "Verstaerken"
+                          && MetaMagicDef.SchoolName(1) == "Bannmagie"
+                          && uniqueLetters.Count == 6
+                          && tipClassLv.Contains("Bannmagie", StringComparison.Ordinal)
+                          && tipClassLv.Contains("Lv 2", StringComparison.Ordinal)
+                          && !tipClassLv.Contains("Lv 4", StringComparison.Ordinal),
+                    $"dynamic metamagic/school labels and class-level tooltip override stock English defaults (letters={uniqueLetters.Count}, tip='{tipClassLv}')");
+            }
+            finally
+            {
+                MetaMagicDef.ResetLabels();
+            }
+
+            // 24c. High-slot custom modules (>32 slots per level, >256 loadout entries)
+            var bigCur = new CxMemSlot[64];
+            for (int i = 0; i < bigCur.Length; i++)
+                bigCur[i] = new CxMemSlot { SpellId = uint.MaxValue };
+            bigCur[50] = new CxMemSlot { SpellId = 58, Meta = 0, IsDomain = 0, Readied = 1 };
+            var bigDes = new CxDesiredSpell[]
+            {
+                new() { SpellId = 58, Meta = 0, IsDomain = 0 },
+                new() { SpellId = 107, Meta = 0, IsDomain = 0 },
+            };
+            var bigOps = new CxMemOp[128];
+            int bigNOps = RustHost.SpellPlanLevelDiff(bigCur, bigDes, bigOps);
+            var bigLoadIn = new CxLoadoutEntry[300];
+            for (int i = 0; i < bigLoadIn.Length; i++)
+                bigLoadIn[i] = new CxLoadoutEntry { Level = (byte)(i % 10), SpellId = (uint)(100 + i), Meta = 0, IsDomain = 0 };
+            var bigWire = new byte[bigLoadIn.Length * 20];
+            int bigWLen = RustHost.SpellEncodeLoadout(bigLoadIn, bigWire);
+            var bigLoadOut = new CxLoadoutEntry[bigLoadIn.Length];
+            int bigDLen = RustHost.SpellDecodeLoadout(bigWire.AsSpan(0, bigWLen), bigLoadOut);
+            check.Expect(bigNOps == 1 && bigOps[0].Kind == 1 && bigOps[0].SlotIdx == 0 && bigOps[0].SpellId == 107
+                      && bigDLen == 300 && bigLoadOut[299].SpellId == 399,
+                $"supports >32 slots/level diff (nOps={bigNOps}) and >256 loadout entries (decoded={bigDLen})");
+
+            // 24d. Pooled CasterClassView reuse & zero-alloc SpellbookWindow.Draw in steady state
+            var poolSnap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
+            CasterClassView firstCv = poolSnap.AcquireClassView();
+            firstCv.MultiClassIdx = 0; firstCv.ClassId = 10; firstCv.ClassName = "Wizard"; firstCv.ClassLevel = 7; firstCv.MemorizesSpells = true;
+            firstCv.MinAbilityMet[0] = true;
+            firstCv.Known[0].Add(new KnownSpellItem(58, false, 0));
+            firstCv.Memorized[0].Add(new MemSlotItem(0, 58, 0, false, true));
+            poolSnap.Classes.Clear();
+            CasterClassView reusedCv = poolSnap.AcquireClassView();
+            bool sameInstance = ReferenceEquals(firstCv, reusedCv);
+            reusedCv.MultiClassIdx = 0; reusedCv.ClassId = 10; reusedCv.ClassName = "Wizard"; reusedCv.ClassLevel = 7; reusedCv.MemorizesSpells = true;
+            reusedCv.MinAbilityMet[0] = true;
+            reusedCv.Known[0].Add(new KnownSpellItem(58, false, 0));
+            reusedCv.Memorized[0].Add(new MemSlotItem(0, 58, 0, false, true));
+
+            var perfBook = new SpellbookWindow
+            {
+                Open = true,
+                LookupSpell = id => id == 58 ? sp3 : null,
+            };
+            perfBook.Layout(1280, 720, 1f);
+            var pBg = new VertexBatch(body.SolidU, body.SolidV);
+            var pFg = new VertexBatch(small.SolidU, small.SolidV);
+            var pIcons = new List<SpellIconQuad>(32);
+            var pExcl = new HashSet<uint>();
+            perfBook.Draw(poolSnap, pExcl, null, pBg, pFg, body, small, pIcons);
+            long sb0 = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 64; i++)
+            {
+                pBg.Clear(); pFg.Clear(); pIcons.Clear();
+                perfBook.Draw(poolSnap, pExcl, null, pBg, pFg, body, small, pIcons);
+            }
+            long bookAlloc = GC.GetAllocatedBytesForCurrentThread() - sb0;
+            check.Expect(sameInstance && bookAlloc == 0,
+                $"SpellbookSnapshot pools CasterClassView (reused={sameInstance}) and SpellbookWindow.Draw allocates 0 bytes over 64 draws ({bookAlloc} bytes)");
+        }
+
         log.Info(check.Ok ? "Spellbook.SelfCheck: passed" : "Spellbook.SelfCheck: FAILED");
+    }
+
+    private static SpellbookSnapshot SnapWithCosts(byte ownedMetaMask, string charKey = "")
+    {
+        var snap = new SpellbookSnapshot { OwnedMetaMask = ownedMetaMask, CharacterKey = charKey };
+        snap.MetaCosts[1] = 2;
+        snap.MetaCosts[2] = 1;
+        snap.MetaCosts[3] = 3;
+        snap.MetaCosts[4] = 4;
+        snap.MetaCosts[5] = 1;
+        snap.MetaCosts[6] = 1;
+        return snap;
     }
 }

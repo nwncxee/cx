@@ -2228,15 +2228,22 @@ internal static unsafe class SymbolMap
     /// <summary><c>CNWCCreature::PerformCastSpellLikeAbility</c> (Linux nm @0x728ba0, Windows rva 0x804e20).</summary>
     [Fn("void(CNWCCreature this, uint spellId, byte casterLevel, uint targetOid, VectorArg pos)")]
     public const string PerformCastSla = "_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector";
-    /// <summary><c>CNWRules::GetMetaMagicLevelCost(uchar)</c>: live ruleset.2da metamagic slot cost.</summary>
+    /// <summary><c>CNWRules::GetMetaMagicLevelCost(uchar)</c>: live ruleset.2da metamagic slot cost (signed byte).</summary>
     [Fn("byte(CNWRules this, byte meta)")]
     public const string RulesMetaMagicCost = "_ZN8CNWRules21GetMetaMagicLevelCostEh";
+    /// <summary><c>CNWRules::GetFeat(ushort featId)</c>: returns live <c>CNWFeat*</c> from <c>feat.2da</c> or null (Linux nm @0x11af4d0, Windows export rva 0x2a3bd0).</summary>
+    [Fn("IntPtr(CNWRules this, ushort featId)")]
+    public const string RulesGetFeat = "_ZN8CNWRules7GetFeatEt";
     /// <summary><c>CNWSpell::GetSpellLevel(uchar classId)</c>: handles custom classes.2da spell table columns.</summary>
     [Fn("byte(CNWSpell this, byte classId)")]
     public const string SpellGetLevel = "_ZN8CNWSpell13GetSpellLevelEh";
     /// <summary><c>CNWCCreatureStats::GetSpellMinAbilityMet(uchar multiClass, uchar level)</c> (returns <c>bool</c>).</summary>
     [Fn("byte(CNWCCreatureStats this, byte multiClass, byte level)")]
     public const string StatsSpellMinAbilityMet = "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh";
+    /// <summary><c>CNWCCreatureStats::GetSpellGainWithBonus(uchar multiClass, uchar level)</c> (Linux nm @0x749930,
+    /// Windows rva 0x7f6b20): live spell gain including <c>cls_spgn_*.2da</c>, prestige caster progression, and bonuses.</summary>
+    [Fn("byte(CNWCCreatureStats this, byte multiClass, byte level)")]
+    public const string StatsSpellGainWithBonus = "_ZN17CNWCCreatureStats21GetSpellGainWithBonusEhh";
     /// <summary><c>CGuiSpellActionTarget::CGuiSpellActionTarget()</c> (Linux nm @0x6e7e00, Windows rva 0x704290).</summary>
     [Fn("IntPtr(IntPtr self)")]
     public const string SpellActionTargetCtor = "_ZN21CGuiSpellActionTargetC2Ev";
@@ -3548,8 +3555,10 @@ internal static unsafe class SymbolMap
         [PerformCastSpell]         = At(),
         [PerformCastSla]           = At(),
         [RulesMetaMagicCost]       = Nm("?GetMetaMagicLevelCost@CNWRules@@QEAAEE@Z"),
+        [RulesGetFeat]             = Nm("?GetFeat@CNWRules@@QEAAPEAVCNWFeat@@G@Z"),
         [SpellGetLevel]            = Nm("?GetSpellLevel@CNWSpell@@QEAAEE@Z"),
         [StatsSpellMinAbilityMet]  = At(),
+        [StatsSpellGainWithBonus]  = At(),
         [SpellActionTargetCtor]    = At(),
         [SpellActionTargetActivate] = At(),
         [SpellInfoPanelCtor]       = At(),
