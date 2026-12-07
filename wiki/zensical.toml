@@ -1,0 +1,111 @@
+[project]
+site_name = "NWNCX:EE Wiki"
+site_url = "https://nwncxee.github.io/cx/"
+site_description = "Guides and documentation for NWNCX:EE (CX), the optional client extender for Neverwinter Nights: Enhanced Edition."
+
+repo_url = "https://github.com/nwncxee/cx"
+repo_name = "nwncxee/cx"
+edit_uri = "edit/main/wiki/docs/"
+
+docs_dir = "docs"
+site_dir = "site"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting Started" = [
+    { "What CX Does" = "getting-started/what-cx-does.md" },
+    { "Install and Set Up" = "getting-started/install.md" },
+    { "Settings and First Tour" = "getting-started/settings.md" },
+    { "Spellbook, Quickcast & Spell Radial" = "getting-started/spellbook.md" },
+  ] },
+  { "Mods, Assets & Graphics" = [
+    { "Mod & Asset Manager" = "assets/mod-manager.md" },
+    { "Live Hot-Reload & Manifests" = "assets/live-hot-reload.md" },
+    { "Alloy and Vulkan" = "assets/alloy-and-vulkan.md" },
+    { "Air and Ground Mist" = "assets/air-and-ground-mist.md" },
+    { "MTR Additions" = "assets/mtr-additions.md" },
+  ] },
+  { "Server & NUI" = [
+    { "Server NUI Primitives" = "server/nui-primitives.md" },
+    { "Using CX From Your Server" = "server/using-from-your-server.md" },
+    { "Rich Tooltips" = "server/rich-tooltips.md" },
+    { "Model Views & Paperdolls" = "server/model-views.md" },
+    { "Example: Character Creator" = "server/character-creator-example.md" },
+    { "Server Settings (NWScript)" = "server/server-settings-nwscript.md" },
+    { "Server Settings (C# / Anvil)" = "server/server-settings-anvil.md" },
+    { "Holdable Settings Reference" = "server/holdable-settings.md" },
+  ] },
+  { "Custom Shaders" = [
+    { "Overview & Stock Shaders" = "shaders/index.md" },
+    { "Native Shaders & Shims" = "shaders/native-shaders.md" },
+    { "Replacing Alloy's Shaders" = "shaders/replacing-alloy-shaders.md" },
+  ] },
+  { "Reference" = [
+    { "Technical Reference & Glossary" = "reference/index.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.action.view",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.magiclink = {}
+pymdownx.mark = {}
+pymdownx.smartsymbols = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true
+pymdownx.tasklist.custom_checkbox = true
+pymdownx.tilde = {}
