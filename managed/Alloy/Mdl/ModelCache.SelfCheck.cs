@@ -95,7 +95,8 @@ public static partial class ModelCache
         IModelSource? had = _source;
         long? hadBudget = BudgetOverride;
         Action<ModelDef>? hadEvict = Evicting;
-        try { Run(check, log, hadEvict); }
+        Action<ModelDef>? hadEvictAfter = EvictingAfter;
+        try { Run(check, log, hadEvict, hadEvictAfter); }
         catch (Exception e) { check.Expect(false, $"threw -- {e}"); }
         finally
         {
@@ -103,6 +104,7 @@ public static partial class ModelCache
             ResetCensus();
             ResetCounters();
             Evicting = hadEvict;
+            EvictingAfter = hadEvictAfter;
             BudgetOverride = hadBudget;
             _source = had;
         }
@@ -110,7 +112,7 @@ public static partial class ModelCache
         return check.Ok;
     }
 
-    private static void Run(Checker check, ExtenderLog log, Action<ModelDef>? hadEvict)
+    private static void Run(Checker check, ExtenderLog log, Action<ModelDef>? hadEvict, Action<ModelDef>? hadEvictAfter)
     {
         // ---- the name gate FindModel @0x44c2a0 applies before it looks anything up ----
         Clear(); ResetCensus(); ResetCounters();
@@ -421,6 +423,7 @@ public static partial class ModelCache
 
         var evicted = new List<string>();
         Evicting = m => evicted.Add(m.Name);
+        EvictingAfter = null;
         BudgetOverride = 0;
         Trim();
         check.Expect(Resident == 0, $"{Resident} models survived a zero budget");
@@ -428,9 +431,10 @@ public static partial class ModelCache
                      $"eviction fired for [{string.Join(",", evicted)}], not both models");
         check.Expect(Bindings == 0, "the bindings of an evicted model were kept");
         check.Expect(Evictions >= 2, "the evictions were not counted");
-        // Restore, never null: other streams subscribe at their own Attach (CX-114 points this at
-        // MeshArena.Forget), and nulling it here dropped their subscription for the session.
+        // Restore, never null: other streams subscribe at their own Attach (CX-114 points EvictingAfter at
+        // MeshArena.Forget), and nulling either here dropped their subscription for the session.
         Evicting = hadEvict;
+        EvictingAfter = hadEvictAfter;
 
         // The supermodel's reference is dropped by the EVICTION, not by the child reaching zero: the child's
         // own bindings and arena ranges are still valid while it is idle.

@@ -857,7 +857,8 @@ internal static unsafe partial class DrawRecipe
             _own.FaceTerms[r] = FacesOf(late);
             _content[r] = GuiContent.Key(late);
             _declWater[r] = DeclaredWater(mesh, late);
-            if (_declWater[r] && ShaderFeatures.IsContent(_feat[r])) ContentPrograms.Want(_feat[r]);
+            if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater } && ShaderFeatures.IsContent(_feat[r]))
+                ContentPrograms.WantWater(_feat[r]);
         }
         bool additive = _idx.HintAdditive[r];
         byte wasCls = _cls[r], wasDst = _dst[r];
@@ -982,8 +983,10 @@ internal static unsafe partial class DrawRecipe
         // any pair the material names runs translated, unless both its halves add nothing to stock
         int feat = ContentPrograms.Register(mtr);
         // sample_framebuffer 2 VFX shaders (refraction/volume spells) are often short-lived: queue their pair
-        // build at material intern time instead of waiting for their first drawn frame.
-        if (_declWater[r] && ShaderFeatures.IsContent(feat)) ContentPrograms.Want(feat);
+        // build at material intern time instead of waiting for their first drawn frame. Regular water planes
+        // (renderhint water / bumpyshinytexture) stay on stock water and never run custom shaders forward.
+        if (mtr is { SampleFramebuffer: AlloyCensus.SampleFbWater } && ShaderFeatures.IsContent(feat))
+            ContentPrograms.WantWater(feat);
         _coverage[r] = mtr is { AlphaMode: 2 };
         _stageBlend[r] = StageBlends(mtr, feat);
         _own.FaceTerms[r] = FacesOf(mtr);
@@ -1117,12 +1120,12 @@ internal static unsafe partial class DrawRecipe
     private const int RoomPerFrame = 16;
 
     /// <summary>Evict idle models, least recently used first, until a sixteenth of the table, the texture slots,
-    /// and <see cref="ContentTable"/> are free (at least one recipe), at most <see cref="RoomPerFrame"/> a frame. A model
-    /// an area draws is never idle. Game thread.</summary>
+    /// <see cref="ContentTable"/>, and <see cref="MeshArena"/> are free (at least one recipe), at most
+    /// <see cref="RoomPerFrame"/> a frame. A model an area draws is never idle. Game thread.</summary>
     private static void MakeRoom()
     {
         int want = Math.Max(1, Cap / RoomShare);
-        for (int k = 0; k < RoomPerFrame && (Cap - Count < want || TexRegistry.SlotsShort(TexRegistry.MaxSlots / RoomShare) || ContentTable.Short(RoomShare)); k++)
+        for (int k = 0; k < RoomPerFrame && (Cap - Count < want || TexRegistry.SlotsShort(TexRegistry.MaxSlots / RoomShare) || ContentTable.Short(RoomShare) || MeshArena.Short(RoomShare)); k++)
             if (!EvictForRoom()) return;
     }
 
@@ -1152,13 +1155,18 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The boot line naming every recipe fault key, so a grader reads the keys from the session it grades.</summary>
     internal const string FaultKeysLine = "dbfeed: recipe fault keys: " + SpilledKey + "|" + EvictedKey + "|" + InUseKey + "|" + TwiceKey;
 
+    /// <summary>The share of <see cref="MeshArena"/> left occupied across an area edge: at most half, keeping
+    /// reusable tiles warm across area hops while preventing unbounded element/vertex growth.</summary>
+    private const int ArenaAreaKeepShare = 2;
+
     /// <summary>The area change: the model cache's own edge, then idle models evicted, least recently used first,
-    /// until at most a quarter of the table and <see cref="ContentTable"/> are in use. Runs behind the loading screen.</summary>
+    /// until at most a quarter of the recipe/<see cref="ContentTable"/> tables and half of <see cref="MeshArena"/>
+    /// are in use. Runs behind the loading screen.</summary>
     internal static void AreaEdge()
     {
         ModelCache.AreaEdge();
         int rowTarget = (ContentTable.CapOverride ?? ContentTable.SoftRowLimit) / AreaKeepShare;
-        while ((Count > Cap / AreaKeepShare || ContentTable.Used > rowTarget) && EvictForRoom()) { }
+        while ((Count > Cap / AreaKeepShare || ContentTable.Used > rowTarget || MeshArena.AboveShare(ArenaAreaKeepShare)) && EvictForRoom()) { }
     }
 
     /// <summary>Models evicted this period to make room in the table.</summary>

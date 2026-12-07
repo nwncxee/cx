@@ -985,7 +985,9 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
             + "#undef BUILD_VERSION\n#undef BUILD_REVISION\n")
     if fragment and not sky:
         host += (vanilla_defs + ("" if vanilla_defs.endswith("\n") else "\n")
-                 + "#define CX_CONTENT_PROGRAM 1\n" + ("#define CX_CONTENT_POST 1\n" if r.post else "")
+                 + "#define CX_CONTENT_PROGRAM 1\n"
+                 + ("#define CX_CONTENT_OWN_ALPHA 1\n" if (r.cuts or r.sets_alpha) else "")
+                 + ("#define CX_CONTENT_POST 1\n" if r.post else "")
                  + ("#define CX_CONTENT_ALPHA_POST 1\n" if r.alpha_post else "")
                  + ("#define CX_CONTENT_ENVMAP 1\n" if ENV_STAGE.search(flat) else "")
                  + ("#define CX_CONTENT_SELFILLUM 1\n" if r.self_illum else "")
@@ -1258,6 +1260,13 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     whole = translate("cx_fixwhole", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
     if whole.refused or not whole.post or whole.cuts or whole.sets_alpha or "void CxContentMain()\n{\n}" not in whole.host:
         bad.append("a whole stage is not all post body")
+    if "#define CX_CONTENT_OWN_ALPHA 1" not in r.host \
+       or "#define CX_CONTENT_OWN_ALPHA 1" not in cut.host \
+       or "#define CX_CONTENT_OWN_ALPHA 1" not in alpha.host \
+       or "#define CX_CONTENT_OWN_ALPHA 1" not in post_alpha.host \
+       or "CX_CONTENT_OWN_ALPHA" in post.host \
+       or "CX_CONTENT_OWN_ALPHA" in whole.host:
+        bad.append("CX_CONTENT_OWN_ALPHA define does not match cuts || sets_alpha")
     mine = translate("cx_fixown", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "vec3 ApplyColorSpace(vec3 c) { return c; }\n")
     if mine.refused or "vec3 CxConOwn_ApplyColorSpace(vec3 c) { return c * c; }" not in mine.host \
        or "vec4(CxConOwn_ApplyColorSpace(vec3(0.5)), 1.0)" not in mine.host or "{ return c * c; }" in mine.host.replace("CxConOwn_ApplyColorSpace(vec3 c) { return c * c; }", ""):

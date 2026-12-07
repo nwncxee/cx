@@ -41,14 +41,15 @@ public sealed unsafe partial class CasterPass
                                   && _sky.Area == FrameInputs.AreaPtr && !FrameInputs.Interior;
 
     /// <summary>The shadow bracket's sky slot. <paramref name="sun"/> is the cascades' exterior gate: an
-    /// interior has no sky, so the term is off there and the area ambient stands as the author wrote it.</summary>
-    private static void SkyPass(bool sun)
+    /// interior has no sky, so the term is off there and the area ambient stands as the author wrote it. True
+    /// when the pass evaluated and either held or rendered the sky view.</summary>
+    private static bool SkyPass(bool sun)
     {
         // Every early-out here LEAVES the held map alone; SkyFresh is what decides whether the lit stage may
         // read it, so nothing below can cost a frame its term.
-        if (!sun || !SkyView.Wanted) return;
+        if (!sun || !SkyView.Wanted) return false;
         SkyFit fit = SkyMath.Fit(FrameInputs.AreaExtent, SkyView.MapSize);
-        if (fit.IsNone) return;
+        if (fit.IsNone) return false;
         // The static set grows as parts enrol, so the caster generation IS "the geometry changed" -- and the
         // settle is what keeps an area load to one render instead of one per enrolment.
         int gen = AlloyRenderer.CasterGen;
@@ -57,8 +58,8 @@ public sealed unsafe partial class CasterPass
         // ponytail: a tile fade turns its caster off, so a re-render landing while the camera has faded a
         // roof away misses it and the space under it brightens until the next one. The settle makes that
         // coincidence rare; the upgrade is a submit that ignores the fade for this view alone.
-        bool stale = !SkyFresh || !fit.Vp.Equals(_sky.Key.Vp) || (gen != _sky.KeyGen && settled);
-        if (!stale) { _sky.Held++; return; }
+        bool stale = _frameInvalidate || !SkyFresh || !fit.Vp.Equals(_sky.Key.Vp) || (gen != _sky.KeyGen && settled);
+        if (!stale) { _sky.Held++; return true; }
         Matrix4x4 vp = fit.Vp;
         // Full detail and the STATIC set, for the cover map's reason: this is read as geometry, not as a
         // shadow, and a simplified roof edge moves the boundary a whole alley's ambient turns on.
@@ -67,7 +68,9 @@ public sealed unsafe partial class CasterPass
         {
             _sky.Baked = true; _sky.Key = fit; _sky.KeyGen = gen; _sky.Pending = true;
             _sky.Fit = fit; _sky.Area = FrameInputs.AreaPtr; _sky.Bakes++;
+            return true;
         }
+        return false;
     }
 
 

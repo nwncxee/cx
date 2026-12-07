@@ -414,7 +414,7 @@ public sealed unsafe partial class AlloyRenderer
         VkWxState w = s;
         LooseBlock.Resolve(s.SplashPre.Names, () =>
         {
-            w.SpPre = Weather.VkSplashLocs();
+            w.SpPre = Weather.VkSplashLocs("uWxViz");
             w.SpPreCrownsLoc = LooseBlock.Loc("uSplashCrowns");
         });
         Weather.SetSplashStandingFromMap(true);

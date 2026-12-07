@@ -486,6 +486,24 @@ public static unsafe partial class DbAnim
         ComposeObject(graft);
         check.Expect(Math.Abs(ScaleOf(SceneDb.ObjWorld[graft.Index]) - 2f) < 1e-4f && GraftRoot(graft.Index) == o,
                      "a grafted piece takes its anchor part's world scale and belongs to its creature");
+
+        // Headwear attached to a part on a grafted head (ObjAttachTo = body, ObjAttachPart = head_g on graft)
+        // must link onto the grafted head's carry list so moving/turning the head carries the helmet in lockstep.
+        DbId helmet = Subject(m, scene, out int hFirst);
+        SceneDb.ObjAttachTo[helmet.Index] = obj;
+        SceneDb.ObjAttachPart[helmet.Index] = gFirst + 2;
+        Moved(helmet.Index);
+        ComposeObject(helmet);
+        Vector3 helmetBefore = Translation(SceneDb.ObjWorld[helmet.Index]);
+        SceneDb.PartPos[gFirst + 2] += new Vector3(0f, 1.5f, 0f);
+        Moved(graft.Index);
+        ComposeObject(graft);
+        Vector3 helmetAfter = Translation(SceneDb.ObjWorld[helmet.Index]);
+        Vector3 headAnchor = Translation(SceneDb.PartWorld[gFirst + 2]);
+        check.Expect(NearV(helmetAfter, headAnchor) && Vector3.Distance(helmetAfter, helmetBefore) > 1f,
+                     "headwear riding a grafted head's anchor did not move in lockstep when the head composed");
+        Drop(helmet);
+
         SceneDb.ObjSeamFlags[graft.Index] &= ~(uint)SeamFlag.Composed;
         Drop(graft);
 

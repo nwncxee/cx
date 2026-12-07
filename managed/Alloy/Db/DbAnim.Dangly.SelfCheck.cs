@@ -230,6 +230,14 @@ public static unsafe partial class DbAnim
         DanglyForget(obj);
         check.Expect(SceneDb.PartBoneBase[part] == -1 && DynRange(part) < 0 && _danglyBones.Cell[part] == 0,
                      "forgetting the object leaves neither a bone range nor a vertex range behind");
+        // Conservative rotated-AABB reject used ahead of WallFaces's matrix invert + MeshBvh.Overlap.
+        Matrix4x4 rot45 = Matrix4x4.CreateRotationZ(MathF.PI * 0.25f) * Matrix4x4.CreateTranslation(10f, 0f, 0f);
+        check.Expect(PartBoxTouches(new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f), in rot45,
+                                    new Vector3(11.2f, -0.5f, -0.5f), new Vector3(12f, 0.5f, 0.5f)),
+                     "a rotated part's world AABB must overlap a box touching its rotated corner (~1.414 m out)");
+        check.Expect(!PartBoxTouches(new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f), in rot45,
+                                     new Vector3(12f, -0.5f, -0.5f), new Vector3(13f, 0.5f, 0.5f)),
+                     "a rotated part's world AABB must reject a box well clear of its extents");
         DropDangly(obj, part, 1);
     }
 

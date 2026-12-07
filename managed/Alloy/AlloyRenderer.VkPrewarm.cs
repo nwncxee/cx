@@ -19,8 +19,8 @@ public sealed unsafe partial class AlloyRenderer
     /// Water and grass are not on it: their pipelines count among the line's others.</summary>
     private static ReadOnlySpan<VkTargets> VkPrewarmSets(VkProg p) => (p.Feat == 0, p.Id, p.Variant) switch
     {
-        (true, VkPrograms.Id.Lit or VkPrograms.Id.Fullbright, _) or (false, _, ContentVariant.Forward) =>
-            LitSets,
+        (true, VkPrograms.Id.Lit or VkPrograms.Id.Fullbright, _) => LitSets,
+        (false, _, ContentVariant.Forward) => WaterForwardSets,
         (true, VkPrograms.Id.LitDeferred, _) or (false, _, ContentVariant.Deferred) => GbufSets,
         (true, VkPrograms.Id.LitBlended, _) => BlendedLitSets,
         (true, VkPrograms.Id.FullbrightGlow or VkPrograms.Id.LitGlow, _) => GlowSets,
@@ -36,8 +36,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The sets, made once: the switch above runs every frame the hold is up.</summary>
     private static readonly VkTargets[] LitSets =
         [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry, VkTargets.Forward, VkTargets.Oit, VkTargets.Cover, VkTargets.Probe],
+        WaterForwardSets = [VkTargets.Forward],
         GbufSets = [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry], BlendedLitSets = [VkTargets.Oit, VkTargets.Forward],
-        PrepassSets = [VkTargets.Prepass],
+        PrepassSets = [VkTargets.Prepass, VkTargets.OitDepth],
         ContentDepthSets = [VkTargets.Prepass, VkTargets.Mask],
         FeatDepthSets = [VkTargets.Prepass, VkTargets.ForwardDepth, VkTargets.OitDepth], DecalSets = [VkTargets.Decal], MaskSets = [VkTargets.Mask],
         VelocitySets = [VkTargets.Velocity], GlowSets = [VkTargets.Glow];
@@ -75,13 +76,14 @@ public sealed unsafe partial class AlloyRenderer
         int first = (int)ShaderFeature.Content0, top = ContentPrograms.FeatureCount;
         ReadOnlySpan<ContentVariant> variants =
         [
-            ContentVariant.Forward, ContentVariant.Deferred, ContentVariant.Depth, ContentVariant.Caster, ContentVariant.CasterLayer,
+            ContentVariant.Deferred, ContentVariant.Depth, ContentVariant.Caster, ContentVariant.CasterLayer, ContentVariant.Forward,
         ];
         for (int feat = first; feat < top; feat++)
         {
             if (!ContentPrograms.Settled(feat)) continue;
             foreach (ContentVariant v in variants)
             {
+                if (v == ContentVariant.Forward && !ContentPrograms.IsWaterWanted(feat)) continue;
                 if (ContentPrograms.ProgramOf(feat, v) == 0) continue;
                 int key = VkContentKey(feat, v), epoch = ContentPrograms.Epoch(feat);
                 if (s.Content.TryGetValue(key, out VkProg? have)

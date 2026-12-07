@@ -38,11 +38,12 @@ public sealed unsafe partial class CasterPass
     private static bool _coverUpX;
 
     /// <summary>The shadow bracket's cover slot: bake or hold. <paramref name="sun"/> is the cascades' own
-    /// exterior gate -- the array only exists past it, and an interior has no sky to fall from.</summary>
-    private static void CoverPass(Vector3 focus, bool sun)
+    /// exterior gate -- the array only exists past it, and an interior has no sky to fall from. True when the
+    /// pass evaluated and either held or rendered the cover map.</summary>
+    private static bool CoverPass(Vector3 focus, bool sun)
     {
         // what arrived while no weather wanted the map was never noted, so the next want bakes afresh
-        if (!sun || !Weather.CoverWanted || !VkArmed) { CoverVp = default; _coverBaked = false; return; }
+        if (!sun || !Weather.CoverWanted || !VkArmed) { CoverVp = default; _coverBaked = false; return false; }
         Vector3 dir = Weather.CoverDir;
         float radius = Weather.CoverRange.V, margin = radius;
         float slack = radius * CoverSlack;
@@ -53,7 +54,7 @@ public sealed unsafe partial class CasterPass
         CasterVkState st = _vk;
         st.CoverArrived = st.CoverArrived || AnyInFit(_sMoverIdx, _sMoverCount, c, dir, radius, margin);
         bool stale = CoverRebakes(_frameInvalidate, _coverBaked, vp != _coverKeyVp, st.CoverArrived, _frameSeq - st.CoverBakedAt);
-        if (!stale) { CoverHeld++; CoverVp = vp; _coverStamp = _frameSeq; return; }
+        if (!stale) { CoverHeld++; CoverVp = vp; _coverStamp = _frameSeq; return true; }
         // CX-50: full detail, like the lightmap's scratch cube. This map is not a shadow -- the weather
         // reads it as geometry, for where rain and snow stop, where a puddle may form and whether a grass
         // blade is sheltered -- and a simplified roof edge moves all three. Its fit is the whole
@@ -61,12 +62,23 @@ public sealed unsafe partial class CasterPass
         if (RenderView(CasterMap.SunStatic, _mapSize, CoverLayer, &vp, dir, c, radius, margin, point: false,
                        set: CasterGather.SetStatic, detail: false))
         {
-            st.CoverArrived = false; st.CoverBakedAt = _frameSeq;
+            st.CoverArrived = false; st.CoverBakedAt = _frameSeq; st.CoverWaterPending = true;
             _coverBaked = true; _coverKeyVp = vp; _coverC = c; _coverCValid = true; _coverNew = true;
             CoverVp = vp; _coverStamp = _frameSeq; CoverBakes++;
+            return true;
         }
-        else CoverVp = default;
+        CoverVp = default;
+        _coverBaked = false;
+        return false;
     }
+
+    /// <summary>May the shadow bracket consume <c>_invalidate</c> after a flush? True once the flush succeeded,
+    /// at least one shadow-bracket pass evaluated (including cover/sky at night with zero local lights), and
+    /// every sun/cube pass that ran finished its scan.</summary>
+    internal static bool ShouldConsumeInvalidate(bool flushed, bool sunRan, bool sunScanned, bool cubeRan,
+                                                 bool cubeScanned, bool coverRan, bool skyRan)
+        => flushed && (sunRan || cubeRan || coverRan || skyRan)
+           && (!sunRan || sunScanned) && (!cubeRan || cubeScanned);
 
     /// <summary>Must the cover map bake this frame? When its view changed, or a still caster reached the view since the last
     /// bake, at most once per <see cref="CoverArrivalHold"/> frames: an area's ground arrives over many frames, and ground the
@@ -76,7 +88,7 @@ public sealed unsafe partial class CasterPass
 
     private static void CoverRelease()
     {
-        _vk.CoverArrived = false; _vk.CoverBakedAt = 0;
+        _vk.CoverArrived = false; _vk.CoverBakedAt = 0; _vk.CoverWaterPending = false;
         _coverBaked = false; _coverCValid = false; _coverNew = false; CoverVp = default; Weather.EsmRelease();
         _vk.CoverReadGen++; _vk.CoverReadVp = default;
     }

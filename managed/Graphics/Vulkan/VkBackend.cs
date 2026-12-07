@@ -155,6 +155,7 @@ internal sealed unsafe partial class VkBackend : IDevice
     private readonly VkPipelineLayout _pipeLayout;
     private readonly VkSampler _nearest;
     private readonly bool _depthClamp;
+    internal bool HasDepthClamp => _depthClamp;
 
     private readonly HandleTable<VkBuf> _buffers = new();
     private readonly HandleTable<VkImg> _images = new();

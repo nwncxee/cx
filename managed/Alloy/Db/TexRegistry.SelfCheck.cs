@@ -218,6 +218,10 @@ internal static unsafe partial class TexRegistry
         ulong[] sv_handle;
         bool[] sv_preview;
         string?[] sv_resref;
+        int[] sv_depHead;
+        int[] sv_depPart;
+        int[] sv_depNext;
+        int sv_depFree, sv_depUsed;
         List<ulong> sv_depSeen;
         int sv_mints = (int)_mints;
         lock (_lock)
@@ -230,6 +234,11 @@ internal static unsafe partial class TexRegistry
             sv_handle = (ulong[])_handle.Clone();
             sv_preview = (bool[])_preview.Clone();
             sv_resref = (string?[])_resref.Clone();
+            sv_depHead = (int[])_depHead.Clone();
+            sv_depPart = (int[])_depDedup.Part.Clone();
+            sv_depNext = (int[])_depDedup.Next.Clone();
+            sv_depFree = _depDedup.Free;
+            sv_depUsed = _depDedup.Used;
             sv_depSeen = new List<ulong>(_depDedup.Seen);
         }
         var sv_grave = new List<uint>(_graveyard);
@@ -505,6 +514,11 @@ internal static unsafe partial class TexRegistry
             sv_handle.CopyTo(_handle, 0);
             sv_preview.CopyTo(_preview, 0);
             sv_resref.CopyTo(_resref, 0);
+            sv_depHead.CopyTo(_depHead, 0);
+            _depDedup.Part = sv_depPart;
+            _depDedup.Next = sv_depNext;
+            _depDedup.Free = sv_depFree;
+            _depDedup.Used = sv_depUsed;
             _depDedup.Seen.Clear();
             foreach (ulong k in sv_depSeen) _depDedup.Seen.Add(k);
             SyncTableLocked();
@@ -638,7 +652,7 @@ internal static unsafe partial class TexRegistry
         TexId loading = Insert("cx_dep_dedup", TexKind.Plain);
         for (int k = 0; k < 100; k++) AddDependent(loading, p);
         int edges = 0;
-        lock (_lock) for (int e = _depHead[loading.Index]; e >= 0; e = _depNext[e]) edges++;
+        lock (_lock) for (int e = _depHead[loading.Index]; e >= 0; e = _depDedup.Next[e]) edges++;
         check.Expect(edges == 1 && _depOverflow == over0,
             $"duplicate dependent edges did not deduplicate (edges {edges}, overflow {_depOverflow - over0})");
         Land(loading, 0xB1u, 64);
@@ -656,12 +670,34 @@ internal static unsafe partial class TexRegistry
         AddDependent(again, p);
         AddDependent(again, p);
         edges = 0;
-        lock (_lock) for (int e = _depHead[again.Index]; e >= 0; e = _depNext[e]) edges++;
+        lock (_lock) for (int e = _depHead[again.Index]; e >= 0; e = _depDedup.Next[e]) edges++;
         check.Expect(edges == 1, $"remint-pending dependent did not record once (edges {edges})");
         lock (_lock) MarkDependents(again.Index);
         check.Expect(_depHead[again.Index] == -1 && !_depDedup.Seen.Contains(DepKey(again.Index, p))
                      && (SceneDb.Parts.DirtyAt(p) & Dirty.Texture) != 0,
             "remint completion did not mark its dependent part Dirty.Texture or free its edge");
+
+        // Pool growth past InitialDeps (65,536 edges) during large area transitions must not lose dependents.
+        TexId growA = Insert("cx_dep_grow_a", TexKind.Plain);
+        TexId growB = Insert("cx_dep_grow_b", TexKind.Plain);
+        long overGrow = _depOverflow;
+        const int PerTex = (InitialDeps / 2) + 128;
+        for (int k = 0; k < PerTex; k++)
+        {
+            AddDependent(growA, k);
+            AddDependent(growB, k);
+        }
+        int edgesA = 0, edgesB = 0;
+        lock (_lock)
+        {
+            for (int e = _depHead[growA.Index]; e >= 0; e = _depDedup.Next[e]) edgesA++;
+            for (int e = _depHead[growB.Index]; e >= 0; e = _depDedup.Next[e]) edgesB++;
+        }
+        check.Expect(edgesA == PerTex && edgesB == PerTex && _depOverflow == overGrow && _depDedup.Part.Length > InitialDeps,
+            $"dependent pool did not grow past {InitialDeps} edges cleanly (edges {edgesA}+{edgesB}, cap {_depDedup.Part.Length}, overflow {_depOverflow - overGrow})");
+        lock (_lock) { FreeDeps(growA.Index); FreeDeps(growB.Index); }
+        if (Valid(growA)) Retire(growA.Index);
+        if (Valid(growB)) Retire(growB.Index);
 
         SceneDb.Parts.TakeDirty();
         SceneDb.Parts.Free(SceneDb.Parts.IdAt(p));

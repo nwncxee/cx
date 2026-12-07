@@ -785,7 +785,7 @@ public static partial class SceneDb
     /// <see cref="TileFadeBoxStride"/>. <c>CheckFadePlane</c> @0x47bf30 tests the parts one at a time and
     /// fades the tile when ANY is not entirely beyond the plane -- not the union's question, whose empty
     /// corners straddle planes every real part is clear of (the stock inn: 3 roof tiles faded, not 1).</summary>
-    public const int TileFadeBoxStride = 4;
+    public const int TileFadeBoxStride = 16;
     public static readonly Vector3[] TileFadeBoxLo = new Vector3[MaxTiles * TileFadeBoxStride];
     /// <inheritdoc cref="TileFadeBoxLo"/>
     public static readonly Vector3[] TileFadeBoxHi = new Vector3[MaxTiles * TileFadeBoxStride];

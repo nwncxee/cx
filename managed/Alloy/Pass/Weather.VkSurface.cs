@@ -17,7 +17,7 @@ internal static unsafe partial class Weather
     /// <summary>What the Vulkan maps hold, replaced whole with the device.</summary>
     private sealed class WeatherVkState
     {
-        public bool EsmValid, ShelValid, NoiseDone, MapFailed, RoofSaid, MapWetted;
+        public bool EsmValid, ShelValid, NoiseDone, MapFailed, MapWetted;
         /// <summary>The wetness map's side as made; 0 = none.</summary>
         public int MapSize;
         /// <summary>The cover bake the filtered copy holds, and the edge knob it was filtered at.</summary>
@@ -83,12 +83,6 @@ internal static unsafe partial class Weather
     {
         size = CasterPass.CoverMapSize; layer = CasterPass.CoverLayer;
         if (!Cover.V || !CasterPass.CoverFresh || size <= 0) return -1;
-        if (WaterRoof.V && !_vks.RoofSaid)
-        {
-            _vks.RoofSaid = true;
-            _log?.Always("Weather: water does NOT shed snow on Vulkan -- the cover bake has no water roofs there, so the bed "
-                       + "under a pond wets and snows (weather.waterroof)");
-        }
         int bake = CasterPass.CoverBakes;
         return bake != _vks.FilteredBake || CoverSoft.V != _vks.FilteredSoft || CoverRange.V != _vks.FilteredRange ? bake : -1;
     }

@@ -42,7 +42,11 @@ public static unsafe partial class DbAnim
             // text BOX that would then centre it there (see the note on the box below).
             if (part < 0 && SceneDb.ObjKindOf[i] == ObjKind.Text) { part = RootPart(up); ReportRooted(i, up); }
             if (part < 0) { _attachBadPart++; ReportLostAnchor(i, up); return false; }
-            LinkChild(i, up);
+            // Link under the part's owning object (e.g. a grafted head for headwear attached to head_g on the
+            // creature body) so animating/turning that piece immediately carries its riders in lockstep.
+            DbId owner = SceneDb.PartObj[part];
+            DbId carry = SceneDb.Objects.Valid(owner) ? owner : up;
+            LinkChild(i, carry);
             return true;
         }
         return ShellAttach(i, out part, out offset);
@@ -343,12 +347,12 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>Maximum world-unit drift a non-static attached child may travel before <see cref="ComposeChild"/>
-    /// marks <see cref="Dirty.Xform"/> to refresh its cull and caster spheres; well below <c>RouteSlackUnits</c>
-    /// (3 u) so off-frustum or teleporting children never strand their spheres while idle breathing stays free.</summary>
-    private const float ChildXformDrift = 0.5f;
+    /// marks <see cref="Dirty.Xform"/> to refresh its cull and caster spheres; tight enough for small headwear
+    /// while keeping idle breathing free.</summary>
+    private const float ChildXformDrift = 0.2f;
     private const float ChildXformDriftSq = ChildXformDrift * ChildXformDrift;
-    /// <summary>Minimum quaternion dot magnitude (~30 deg) before a rotating non-static child refreshes its spheres.</summary>
-    private const float ChildXformRotDot = 0.9659258f;
+    /// <summary>Minimum quaternion dot magnitude (~15 deg) before a rotating non-static child refreshes its spheres.</summary>
+    private const float ChildXformRotDot = 0.9914449f;
 
     private sealed class ChildXformState
     {

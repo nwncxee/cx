@@ -59,8 +59,8 @@ internal static class VkContentCompile
     {
         public readonly ConcurrentDictionary<(int Feat, int Variant), CompiledContent> Cache = new();
         public readonly ConcurrentDictionary<(int Feat, int Variant), WorkItem> Pending = new();
-        /// <summary>Priority queue for <see cref="ContentVariant.Forward"/> pairs so first-cast spell VFX
-        /// compile ahead of deferred/depth/caster twin backlogs.</summary>
+        /// <summary>Priority queue for <see cref="ContentVariant.Deferred"/> pairs (and water-class forward
+        /// refraction pairs) so primary shaders compile ahead of depth/caster twin backlogs.</summary>
         public readonly ConcurrentQueue<WorkItem> HighQueue = new();
         public readonly ConcurrentQueue<WorkItem> Queue = new();
         public readonly AutoResetEvent Wake = new(false);
@@ -141,7 +141,7 @@ internal static class VkContentCompile
         }
 
         var item = new WorkItem(feat, variant, epoch, na, nb, gen, label, t);
-        ConcurrentQueue<WorkItem> targetQueue = cv == ContentVariant.Forward ? s.HighQueue : s.Queue;
+        ConcurrentQueue<WorkItem> targetQueue = cv is ContentVariant.Deferred or ContentVariant.Forward ? s.HighQueue : s.Queue;
         if (s.Pending.TryAdd(key, item))
         {
             targetQueue.Enqueue(item);

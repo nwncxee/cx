@@ -16,7 +16,7 @@ uniform sampler2D uCoverDepth;
 uniform mat4 uCoverVp;
 uniform mat4 uCoverVpInv;
 uniform sampler2D uSceneDepth;
-uniform int uViz;
+uniform int uWxViz;
 uniform int uSplashRain;
 uniform int uSplashCrowns;
 const int CX_FOOT_MAX = 16;
@@ -80,7 +80,7 @@ void main()
         v0k = mix(CX_FOOT_V0.x, CX_FOOT_V0.y, pool);
         ringM = CX_SPLASH_RING_M * mix(CX_FOOT_RING.x, CX_FOOT_RING.y, pool);
         gain = uFootW.y * smoothstep(CX_FOOT_WET.x, CX_FOOT_WET.y, wet);
-        alive = age >= 0.0 && age < 1.0 && gain > 0.0 && uViz != CX_SPLASH_FATE_VIZ;
+        alive = age >= 0.0 && age < 1.0 && gain > 0.0 && uWxViz != CX_SPLASH_FATE_VIZ;
         age = clamp(age, 0.0, 1.0);
     }
     else
@@ -93,7 +93,7 @@ void main()
         L = CxSplashLand(xy, up, ok);
         float edge = 1.0 - smoothstep(0.75, 1.0, rad / max(uSplashP.z, 1e-3));
         bool inRange = fract(hp.z * 91.7) <= edge;
-        if (uViz == CX_SPLASH_FATE_VIZ)
+        if (uWxViz == CX_SPLASH_FATE_VIZ)
         {
             alive = inRange;
             if (cxLandFate == CX_FATE_DRAWN && !CxSplashSeen(L)) cxLandFate = CX_FATE_UNSEEN;
@@ -115,7 +115,7 @@ void main()
     {
         gain = 0.0;
     }
-    else if (uViz == CX_SPLASH_FATE_VIZ)
+    else if (uWxViz == CX_SPLASH_FATE_VIZ)
     {
         lamps = cxLandFate;
     }

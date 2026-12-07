@@ -132,14 +132,19 @@ internal static unsafe partial class TexRegistry
     /// <see cref="TexState.Loading"/>: once it has arrived (or failed) there is nothing left to tell.</summary>
     private static readonly int[] _depHead = new int[MaxSlots];
 
-    // ---- dependents: an intrusive edge pool, so arrival is a walk and not a scan of every part ----
-    private const int MaxDeps = 1 << 16;
-    private static readonly int[] _depPart = new int[MaxDeps], _depNext = new int[MaxDeps];
-    private static int _depFree, _depN;
+    // ---- dependents: an intrusive growable edge pool, so arrival is a walk and not a scan of every part ----
+    private const int InitialDeps = 1 << 16, MaxDeps = 1 << 20;
     private static long _depOverflow, _depRefused;
 
-    /// <summary>Deduplicates live (slot, part) dependent edges while a slot is loading or waiting for a remint.</summary>
-    private sealed class DepDedupState { public readonly HashSet<ulong> Seen = new(); }
+    /// <summary>Intrusive dependent-edge pool and deduplication set while a slot is loading or waiting for a remint.</summary>
+    private sealed class DepDedupState
+    {
+        public int[] Part = new int[InitialDeps];
+        public int[] Next = new int[InitialDeps];
+        public int Free = -1;
+        public int Used;
+        public readonly HashSet<ulong> Seen = new();
+    }
     private static readonly DepDedupState _depDedup = new();
     private static ulong DepKey(int slot, int part) => ((ulong)(uint)slot << 32) | (uint)part;
 
@@ -155,7 +160,7 @@ internal static unsafe partial class TexRegistry
         if (_attached) return;
         _attached = true;
         Array.Fill(_depHead, -1);
-        _depFree = -1;
+        _depDedup.Free = -1;
         PltPalettes.Attach(log);
         // The game thread's half of the pipeline: the offers (which read the engine's resource manager) and
         // the filing of what the bracket uploaded (which writes SceneDb's dirty lists). Both are the game
@@ -816,21 +821,31 @@ internal static unsafe partial class TexRegistry
         {
             int i = id.Index;
             if (!Valid(id) || (_state[i] != TexState.Loading && !(_state[i] == TexState.Resident && _handle[i] == 0 && _samplerWish[i]))) return;
-            if (!_depDedup.Seen.Add(DepKey(i, part))) return;
+            DepDedupState d = _depDedup;
+            if (!d.Seen.Add(DepKey(i, part))) return;
             int e;
-            if (_depFree >= 0) { e = _depFree; _depFree = _depNext[e]; }
-            else if (_depN < MaxDeps) e = _depN++;
+            if (d.Free >= 0) { e = d.Free; d.Free = d.Next[e]; }
             else
             {
-                _depDedup.Seen.Remove(DepKey(i, part));
-                _depOverflow++;
-                if (LoudOnce("deps"))
-                    _log?.Always($"TexRegistry: the {MaxDeps}-edge dependent pool is FULL -- part {part} will not "
-                        + "be told when its texture arrives and keeps the white stand-in until something else "
-                        + "dirties it");
-                return;
+                if (d.Used >= d.Part.Length)
+                {
+                    if (d.Part.Length >= MaxDeps)
+                    {
+                        d.Seen.Remove(DepKey(i, part));
+                        _depOverflow++;
+                        if (LoudOnce("deps"))
+                            _log?.Always($"TexRegistry: the {MaxDeps}-edge dependent pool is FULL -- part {part} will not "
+                                + "be told when its texture arrives and keeps the white stand-in until something else "
+                                + "dirties it");
+                        return;
+                    }
+                    int grown = Math.Min(d.Part.Length * 2, MaxDeps);
+                    Array.Resize(ref d.Part, grown);
+                    Array.Resize(ref d.Next, grown);
+                }
+                e = d.Used++;
             }
-            _depPart[e] = part; _depNext[e] = _depHead[i]; _depHead[i] = e;
+            d.Part[e] = part; d.Next[e] = _depHead[i]; _depHead[i] = e;
         }
     }
 
@@ -838,14 +853,15 @@ internal static unsafe partial class TexRegistry
     /// caller holds <see cref="_lock"/>. Called once per slot, at arrival, remint, or failure.</summary>
     private static void MarkDependents(int i)
     {
+        DepDedupState d = _depDedup;
         for (int e = _depHead[i]; e >= 0;)
         {
-            int next = _depNext[e];
-            int part = _depPart[e];
-            _depDedup.Seen.Remove(DepKey(i, part));
+            int next = d.Next[e];
+            int part = d.Part[e];
+            d.Seen.Remove(DepKey(i, part));
             if ((uint)part < SceneDb.MaxParts && SceneDb.Parts.LiveAt(part))
             { SceneDb.Parts.Mark(part, Dirty.Texture); _marks++; }
-            _depNext[e] = _depFree; _depFree = e;
+            d.Next[e] = d.Free; d.Free = e;
             e = next;
         }
         _depHead[i] = -1;
@@ -853,11 +869,12 @@ internal static unsafe partial class TexRegistry
 
     private static void FreeDeps(int i)
     {
+        DepDedupState d = _depDedup;
         for (int e = _depHead[i]; e >= 0;)
         {
-            int next = _depNext[e];
-            _depDedup.Seen.Remove(DepKey(i, _depPart[e]));
-            _depNext[e] = _depFree; _depFree = e;
+            int next = d.Next[e];
+            d.Seen.Remove(DepKey(i, d.Part[e]));
+            d.Next[e] = d.Free; d.Free = e;
             e = next;
         }
         _depHead[i] = -1;

@@ -35,9 +35,9 @@ public static partial class PartTree
     {
         _log = log;
         // CX-113's contract: EVICTION is the edge at which a model's meshes stop being addressable, not
-        // refcount zero -- a model at zero references is still resident and still drawable. Multicast, so a
-        // second Attach must not subscribe twice.
-        if (!_subscribed) { ModelCache.Evicting += MeshArena.Forget; _subscribed = true; }
+        // refcount zero -- a model at zero references is still resident and still drawable. Runs on the
+        // post-evict phase so TileBuild.Forget and DrawRecipe.Forget release their arena refs first.
+        if (!_subscribed) { ModelCache.EvictingAfter += MeshArena.Forget; _subscribed = true; }
     }
 
     /// <summary>The log this builder names its refusals on; settable so the off-device suite can silence it.</summary>

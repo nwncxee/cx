@@ -207,6 +207,13 @@ public sealed unsafe partial class CasterPass
         if (ok && !(CoverRebakes(false, true, false, true, CoverArrivalHold) && !CoverRebakes(false, true, false, true, CoverArrivalHold - 1)
                     && !CoverRebakes(false, true, false, false, 1000) && CoverRebakes(false, true, true, false, 0) && CoverRebakes(false, false, false, false, 0)))
         { ok = false; log.Info("CasterPass.SelfCheck FAIL: ground that reaches the cover view after its bake stays out of the wetness map"); }
+        if (ok && !(ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
+                    && ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: false, skyRan: true)
+                    && !ShouldConsumeInvalidate(flushed: false, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
+                    && !ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: false, skyRan: false)
+                    && !ShouldConsumeInvalidate(flushed: true, sunRan: true, sunScanned: false, cubeRan: false, cubeScanned: false, coverRan: true, skyRan: false)
+                    && !ShouldConsumeInvalidate(flushed: true, sunRan: false, sunScanned: false, cubeRan: true, cubeScanned: false, coverRan: true, skyRan: false)))
+        { ok = false; log.Info("CasterPass.SelfCheck FAIL: night cover/sky flush leaves _invalidate stuck true or consumes it without a clean flush"); }
         if (ok && !(DegradeCounts(false, false, true) && DegradeCounts(false, true, false) && !DegradeCounts(false, false, false)))
         { ok = false; log.Info("CasterPass.SelfCheck FAIL: the sun degrade window counts a walking creature as a stale static half (far cascades stay combined)"); }
         if (ok)

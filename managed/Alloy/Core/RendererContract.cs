@@ -249,8 +249,8 @@ internal static class RendererContract
                   // coverage is the diffuse alpha the caster samples too
                   && !ShaderFeatures.OutOfPrepass((int)ShaderFeature.Content0)
                   && CoverageLayer.HasCoverageSource((int)ShaderFeature.Content0)
-                  // ...a content program skips Alloy's own coverage cut for the stand-in's, and takes the body's alpha
-                  && OwnedLitFsMain.Contains("#ifndef CX_CONTENT_PROGRAM\n    if (CxCoverCut(coverage, d.rot.w)) discard;")
+                  // ...a content program that alters coverage or alpha skips Alloy's own coverage cut for its own, while one that does not cuts early
+                  && OwnedLitFsMain.Contains("#ifndef CX_CONTENT_OWN_ALPHA\n    if (CxCoverCut(coverage, d.rot.w)) discard;")
                   && OwnedLitFsMain.Contains("        coverage = FragmentColor.a;\n")
                   && ContentStandardFs.Contains("void SetupStandardShaderInputs()")
                   && ContentStandardFs.Contains("#if ENVIRONMENT_MAP != 1 && NO_TEXTURE != 1")

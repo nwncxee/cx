@@ -137,7 +137,7 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>The splash draw's members of the loose block being resolved.</summary>
-    internal static SpLoc VkSplashLocs() => new()
+    internal static SpLoc VkSplashLocs(string vizName = "uViz") => new()
     {
         View = LooseBlock.Loc("uView"), Proj = LooseBlock.Loc("uProj"), Eye = LooseBlock.Loc("uEye"),
         Lit = LooseBlock.Loc("uLit"), P = LooseBlock.Loc("uSplashP"), C = LooseBlock.Loc("uSplashC"),
@@ -145,7 +145,7 @@ internal static unsafe partial class Weather
         Tint = LooseBlock.Loc("uTint"), Alpha = LooseBlock.Loc("uAlpha"), Rain = LooseBlock.Loc("uSplashRain"),
         Foot = LooseBlock.Loc("uFoot"), FootW = LooseBlock.Loc("uFootW"),
         WxMapXf = LooseBlock.Loc("uWxMapXf"), WxMapP = LooseBlock.Loc("uWxMapP"),
-        Late = LooseBlock.Loc("uLate"), Screen = LooseBlock.Loc("uScreen"), StandOn = LooseBlock.Loc("uStandOn"), Viz = LooseBlock.Loc("uViz"),
+        Late = LooseBlock.Loc("uLate"), Screen = LooseBlock.Loc("uScreen"), StandOn = LooseBlock.Loc("uStandOn"), Viz = LooseBlock.Loc(vizName),
     };
 
     /// <summary>Logs the rain crowns' gates each time one flips while rain wants crowns: whether impacts can show, and
