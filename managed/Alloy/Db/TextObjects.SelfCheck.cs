@@ -99,6 +99,7 @@ public static class TextObjectsSelfCheck
         LineModel(check);
         Reviewed(check);
         ContentEdgeFontSwap(check);
+        BaselinePixelSnap(check);
 
         TextObjects.SetGuiToPixel(grid);
         TextMarkup.ResetStack();
@@ -1145,6 +1146,59 @@ public static class TextObjectsSelfCheck
             TextFontBake.ResetContentStateForCheck();
             SceneDb.Parts.TakeDirty();
         }
+    }
+
+    /// <summary>#524: per-line Y pixel snapping in <see cref="TextQuads.Build"/> and axis-aligned ortho MVP
+    /// snapping in <see cref="TextQuads.SnapOrtho"/> so glyphs on the same line never straddle a nearest-filter
+    /// texel boundary.</summary>
+    private static void BaselinePixelSnap(Checker c)
+    {
+        // 1. Fractional AlignV and fractional GUI scale (1.25 -> 0.008 GUI/px) snap every line top to the pixel grid.
+        TextObjects.SetGuiToPixel(0.008f);
+        TextFont f = Synthetic(advance: 0.08f);
+        f.FontHeight = 0.17f;      // 21.25 physical px per line at scale 1.25
+        f.BaselineHeight = 0.136f; // 17 physical px
+        var d = Doc(f, 0f, 1.00f);
+        d.AlignV = 0.5f;
+        for (int i = 0; i < 4; i++) Put(d, "a");
+        TextObjects.Relayout(d);
+        TextQuads.Build(d);
+        for (int li = 0; li < 4; li++)
+        {
+            float yTop = d.Quads[(li * TextQuads.VertsPerGlyph + 2) * TextQuads.VertFloats + 1];
+            float px = yTop / TextObjects.GuiToPixel;
+            c.Expect(MathF.Abs(px - MathF.Round(px)) < 1e-3f,
+                $"#524: line {li} top {yTop:F5} ({px:F3} px) did not snap to the physical pixel grid");
+        }
+        TextObjects.SetGuiToPixel(0.01f);
+
+        // 2. SnapOrtho places axis-aligned ortho text at (int - 0.25, int + 0.25) px, flips bias when M22 < 0,
+        // and leaves rotated or perspective transforms untouched.
+        const int W = 512, H = 160;
+        Matrix4x4 proj = AlloyCamera.Ortho(0f, W * 0.01f, 0f, H * 0.01f, 1f, 100f);
+        Matrix4x4 view = AlloyCamera.ViewOf(new Vector3(0f, 0f, 50f), Quaternion.Identity, 1f, 1f);
+        Matrix4x4 vp = view * proj;
+
+        Matrix4x4 raw = Matrix4x4.CreateTranslation(0.205f, 1.199f, 0f) * vp;
+        Matrix4x4 snapped = TextQuads.SnapOrtho(in raw, W, H);
+        float sx = (snapped.M41 * 0.5f + 0.5f) * W;
+        float sy = (snapped.M42 * 0.5f + 0.5f) * H;
+        c.Expect(MathF.Abs(sx - 20.75f) < 1e-4f && MathF.Abs(sy - 120.25f) < 1e-4f,
+            $"#524: SnapOrtho placed (20.5, 119.9) at ({sx:F3}, {sy:F3}), expected (20.75, 120.25)");
+
+        Matrix4x4 flipped = raw * Matrix4x4.CreateScale(1f, -1f, 1f);
+        Matrix4x4 snappedFlip = TextQuads.SnapOrtho(in flipped, W, H);
+        float syFlip = (snappedFlip.M42 * 0.5f + 0.5f) * H;
+        c.Expect(MathF.Abs(syFlip - (MathF.Floor(((flipped.M42 * 0.5f + 0.5f) * H) + 0.5f) - 0.25f)) < 1e-4f,
+            $"#524: SnapOrtho with M22 < 0 placed Y at {syFlip:F3} instead of int - 0.25");
+
+        Matrix4x4 rotated = Matrix4x4.CreateRotationZ(0.2f) * vp;
+        c.Expect(TextQuads.SnapOrtho(in rotated, W, H) == rotated,
+            "#524: SnapOrtho must leave rotated text transforms untouched");
+
+        Matrix4x4 persp = AlloyCamera.Perspective(45f, 16f / 9f, 0.1f, 100f);
+        c.Expect(TextQuads.SnapOrtho(in persp, W, H) == persp,
+            "#524: SnapOrtho must leave perspective transforms untouched");
     }
 
     private static string Line(TextDoc d, int i)
