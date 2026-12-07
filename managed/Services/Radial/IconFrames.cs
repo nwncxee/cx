@@ -26,11 +26,6 @@ internal static unsafe partial class IconFrames
 
     /// <summary>Texels of one inventory cell on a stock icon sheet.</summary>
     internal const int CellPx = 32;
-    /// <summary>An alpha (or, with no alpha channel, a brightest channel) at or under this is background.</summary>
-    private const byte Faint = 8;
-    /// <summary>The PLT intensity every icon palette's skin and leather rows leave transparent: the background value of
-    /// every stock icon PLT.</summary>
-    private const byte PltClear = 255;
     private const ushort TgaResType = 3, PltResType = 6, DdsResType = 0x7f1;   // not-an-offset: restype ids
     /// <summary>Keeps a PLT and a plain texture of one name apart in the cache.</summary>
     private const ulong PltSalt = 0x9e3779b97f4a7c15UL;   // not-an-offset: hash salt
@@ -134,9 +129,15 @@ internal static unsafe partial class IconFrames
         return default;
     }
 
+    private static RustIconFrame ToRust(in Frame f) => new() { Tw = f.Tw, Th = f.Th, Cw = f.Cw, Ch = f.Ch };
+    private static Frame FromRust(in RustIconFrame f) => new(f.Tw, f.Th, f.Cw, f.Ch);
+
     /// <summary>The formats to read, in turn, for a name whose race went to <paramref name="winner"/> (0 = unknown).</summary>
-    internal static ReadOnlySpan<ushort> ReadOrder(ushort winner) =>
-        winner == TgaResType ? [TgaResType, DdsResType] : [DdsResType, TgaResType];
+    internal static ReadOnlySpan<ushort> ReadOrder(ushort winner)
+    {
+        RustHost.RadialIconReadOrder(winner, out ushort first, out _);
+        return first == TgaResType ? [TgaResType, DdsResType] : [DdsResType, TgaResType];
+    }
 
     private static Frame FromDds(byte[] dds, out string? why)
     {
@@ -160,82 +161,27 @@ internal static unsafe partial class IconFrames
 
     /// <summary>The frame of RGB or RGBA texels in file order, rows bottom-up as the engine uploads them.</summary>
     internal static Frame ScanRaster(ReadOnlySpan<byte> px, int w, int h, int bpp)
-    {
-        int right = 0, low = h;
-        for (int row = 0; row < h; row++)
-            for (int x = 0; x < w; x++)
-            {
-                ReadOnlySpan<byte> p = px.Slice((row * w + x) * bpp, bpp);
-                bool seen = bpp == 4 ? p[3] > Faint : Math.Max(p[0], Math.Max(p[1], p[2])) > Faint;
-                if (!seen) continue;
-                if (x + 1 > right) right = x + 1;
-                if (row < low) low = row;
-            }
-        return FromExtent(w, h, right, low);
-    }
+        => FromRust(RustHost.RadialIconScanRaster(px, w, h, bpp));
 
     /// <summary>The frame of a PLT's (intensity, layer) pairs, rows bottom-up; <see cref="PltClear"/> is background.</summary>
     internal static Frame ScanPlt(ReadOnlySpan<byte> pairs, int w, int h)
-    {
-        int right = 0, low = h;
-        for (int row = 0; row < h; row++)
-            for (int x = 0; x < w; x++)
-            {
-                if (pairs[(row * w + x) * 2] == PltClear) continue;
-                if (x + 1 > right) right = x + 1;
-                if (row < low) low = row;
-            }
-        return FromExtent(w, h, right, low);
-    }
+        => FromRust(RustHost.RadialIconScanPlt(pairs, w, h));
 
     /// <summary>A <paramref name="w"/> x <paramref name="h"/> sheet whose visible texels end at column <paramref name="right"/>
     /// and reach down to bottom-up row <paramref name="low"/>: the cells from the top-left that hold them, or the
     /// whole axis when non-power-of-two.</summary>
     internal static Frame FromExtent(int w, int h, int right, int low)
-    {
-        if (right <= 0 || low >= h) return default;
-        int cw = IsPow2(w) ? Math.Min(w, Snap(right)) : w;
-        int ch = IsPow2(h) ? Math.Min(h, Snap(h - low)) : h;
-        return new Frame(w, h, cw, ch);
-    }
-
-    private static bool IsPow2(int v) => v >= CellPx && (v & (v - 1)) == 0;
-
-    private static int Snap(int texels) => (texels + CellPx - 1) / CellPx * CellPx;
-
-    private static int ScaleCeil(int c, int dst, int src) => (int)(((long)c * dst + src - 1) / src);
+        => FromRust(RustHost.RadialIconFromExtent(w, h, right, low));
 
     /// <summary>Two layers' frames as one; same-aspect layers at different HD/SD scales normalize into the finer
     /// sheet, while sheets of another aspect ratio are left out.</summary>
     internal static Frame Union(Frame a, Frame b)
-    {
-        if (!a.Known) return b;
-        if (!b.Known) return a;
-        if (a.Tw == b.Tw && a.Th == b.Th) return new Frame(a.Tw, a.Th, Math.Max(a.Cw, b.Cw), Math.Max(a.Ch, b.Ch));
-        if ((long)a.Tw * b.Th != (long)b.Tw * a.Th) return a;
-        int tw = a.Tw >= b.Tw ? a.Tw : b.Tw, th = a.Tw >= b.Tw ? a.Th : b.Th;
-        int cw = Math.Min(tw, Math.Max(ScaleCeil(a.Cw, tw, a.Tw), ScaleCeil(b.Cw, tw, b.Tw)));
-        int ch = Math.Min(th, Math.Max(ScaleCeil(a.Ch, th, a.Th), ScaleCeil(b.Ch, th, b.Th)));
-        return new Frame(tw, th, cw, ch);
-    }
+        => FromRust(RustHost.RadialIconUnion(ToRust(a), ToRust(b)));
 
     /// <summary>Align an HD-scaled sheet's frame to its scaled cell grid when its art extends past the 1x cell footprint;
     /// <paramref name="scale"/> is the integer HD scale (1 for stock sheets or oversized sheets holding 1x art).</summary>
     internal static Frame SnapToCells(in Frame f, int cellsW, int cellsH, out int scale)
-    {
-        scale = 1;
-        if (!f.Known || cellsW <= 0 || cellsH <= 0) return f;
-        int baseW = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(cellsW * CellPx));
-        int baseH = (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)(cellsH * CellPx));
-        if (f.Tw <= baseW || f.Th <= baseH || f.Tw % baseW != 0 || f.Th % baseH != 0) return f;
-        int sx = f.Tw / baseW, sy = f.Th / baseH;
-        if (sx != sy || (f.Cw <= cellsW * CellPx && f.Ch <= cellsH * CellPx)) return f;
-        scale = sx;
-        int step = CellPx * scale;
-        int cw = Math.Min(f.Tw, (f.Cw + step - 1) / step * step);
-        int ch = Math.Min(f.Th, (f.Ch + step - 1) / step * step);
-        return new Frame(f.Tw, f.Th, cw, ch);
-    }
+        => FromRust(RustHost.RadialIconSnapToCells(ToRust(f), cellsW, cellsH, out scale));
 
     /// <summary>The size of <paramref name="icon"/> drawn at <paramref name="cellPx"/> pixels a cell: the cells its art fills, or
     /// <paramref name="cellsW"/> x <paramref name="cellsH"/> when the frame is unknown.</summary>
@@ -249,15 +195,7 @@ internal static unsafe partial class IconFrames
     /// <summary>The frame's art in the box at its own proportions, centred, and the UVs that crop the sheet to it
     /// (engine textures are bottom-up, so the art's top-left is v = 1). An unknown frame fills the box with the whole sheet.</summary>
     internal static void Fit(in Frame f, ref float x, ref float y, ref float w, ref float h, out float u1, out float v0, bool rotate = false)
-    {
-        u1 = 1f; v0 = 0f;
-        if (!f.Known || w <= 0f || h <= 0f) return;
-        float aw = rotate ? f.Ch : f.Cw, ah = rotate ? f.Cw : f.Ch;
-        float scale = Math.Min(w / aw, h / ah), fw = aw * scale, fh = ah * scale;
-        x += (w - fw) / 2f; y += (h - fh) / 2f; w = fw; h = fh;
-        u1 = f.Cw / (float)f.Tw;
-        v0 = 1f - f.Ch / (float)f.Th;
-    }
+        => RustHost.RadialIconFit(ToRust(f), ref x, ref y, ref w, ref h, out u1, out v0, rotate);
 
     /// <summary>Oracle: hand-built sheets and hand-computed rectangles, measured off the stock Large Shield (64x128, art
     /// in its top 64x96) and a 1x2 sheet.</summary>

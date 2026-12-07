@@ -22,28 +22,25 @@ internal sealed class GoldPrompt
     private const uint KeyUp = 0x40000052, KeyDown = 0x40000051, KeyPageUp = 0x4000004B, KeyPageDown = 0x4000004E;   // not-an-offset: SDL keycodes
     private const uint KeyHome = 0x4000004A, KeyEnd = 0x4000004D, KeyKpEnter = 0x40000058;                          // not-an-offset: SDL keycodes
     private const uint KeyKp1 = 0x40000059, KeyKp0 = 0x40000062;                                                    // not-an-offset: SDL keycodes
-    /// <summary>The amount box holds at most this many digits (the wire's gold is an int).</summary>
-    private const int MaxDigits = 9;
     /// <summary>The window art's border, drawn 1:1: what a part inside the frame insets by.</summary>
     private const float Inset = InventoryWindow.FrameInset;
     /// <summary>The slider's bar in design px: the thin rail its cursor floats over, as NUI's own slider has.</summary>
     private const float BarH = 6f;
 
     /// <summary>The chips: a fixed amount, or (negative) half / all of <see cref="Max"/>.</summary>
-    private static readonly int[] ChipValue = { 1, 10, 100, 1000, -2, -1 };
     private static readonly string[] ChipText = { "1", "10", "100", "1000", "Half", "All" };
 
     public bool Open { get; private set; }
-    public int Max { get; private set; }
-    public int Amount { get; private set; }
+    public int Max => _core.Max;
+    public int Amount => _core.Amount;
     public float X, Y, S = 1f;
     public float W => WDesign * S;
     public float H => HDesign * S;
     /// <summary>Drop pressed with <see cref="Amount"/> ≥ 1.</summary>
     public Action<int>? Confirm;
 
-    /// <summary>The next typed digit replaces the amount (the box opens "selected").</summary>
-    private bool _replace;
+    /// <summary>Numeric state backed by <c>cx_core::inventory_core::GoldPromptCore</c>.</summary>
+    private RustInvGoldCore _core;
     private bool _sliding, _moving;
     private float _moveDx, _moveDy, _mx = -1f, _my = -1f;
     private string _amountText = "", _maxText = "";
@@ -58,8 +55,10 @@ internal sealed class GoldPrompt
     /// screen.</summary>
     public void Show(int max, float scale, float cx, float cy, float vw, float vh)
     {
-        Max = Math.Max(0, max); Amount = Max; S = scale;
-        Open = true; _replace = true; _sliding = _moving = false;
+        int clamped = Math.Max(0, max);
+        _core = new RustInvGoldCore { Max = clamped, Amount = clamped, Replace = 1 };
+        S = scale;
+        Open = true; _sliding = _moving = false;
         _cancel = Native.TlkText(CancelStrRef); _drop = Native.TlkText(DropStrRef);
         X = cx - W / 2f; Y = cy - H / 2f;
         Clamp(vw, vh);
@@ -70,9 +69,9 @@ internal sealed class GoldPrompt
     /// <summary>The purse moved under an open prompt (gold arrived or left): keep the amount inside it.</summary>
     public void SetMax(int max)
     {
-        if (max == Max) return;
-        Max = Math.Max(0, max);
-        Amount = Math.Min(Amount, Max);
+        if (max == _core.Max) return;
+        _core.Max = Math.Max(0, max);
+        _core.Amount = Math.Min(_core.Amount, _core.Max);
     }
 
     public void Clamp(float vw, float vh)
@@ -83,7 +82,7 @@ internal sealed class GoldPrompt
 
     public bool Contains(float px, float py) => Open && px >= X && py >= Y && px < X + W && py < Y + H;
 
-    private void Set(int v) { Amount = Math.Clamp(v, Max > 0 ? 1 : 0, Max); _replace = false; }
+    private void Set(int v) { _core.Amount = RustHost.InvGoldClampSet(_core.Max, v); _core.Replace = 0; }
 
     // ---- geometry (design px from the prompt's top-left) ----
 
@@ -96,10 +95,10 @@ internal sealed class GoldPrompt
     private const float MinusX0 = Pad, MinusX1 = Pad + Btn, PlusX0 = WDesign - Pad - Btn, PlusX1 = WDesign - Pad;
     private const float TrackX0 = MinusX1 + 10f, TrackX1 = PlusX0 - 10f;
     private const float DropX1 = WDesign - Pad, DropX0 = DropX1 - ActionW, CancelX1 = DropX0 - 8f, CancelX0 = CancelX1 - ActionW;
-    private static float ChipW => (WDesign - 2f * Pad - (ChipValue.Length - 1) * ChipGap) / ChipValue.Length;
+    private static float ChipW => (WDesign - 2f * Pad - (ChipText.Length - 1) * ChipGap) / ChipText.Length;
     private static float ChipX0(int i) => Pad + i * (ChipW + ChipGap);
 
-    private int ChipAmount(int i) => ChipValue[i] switch { -1 => Max, -2 => Math.Max(1, Max / 2), var v => v };
+    private int ChipAmount(int i) => RustHost.InvGoldChipAmount(i, _core.Max);
 
     private float Frac => Max <= 1 ? 1f : (Amount - 1f) / (Max - 1f);
 
@@ -109,7 +108,7 @@ internal sealed class GoldPrompt
         Set(Max <= 1 ? Max : 1 + (int)MathF.Round(t * (Max - 1)));
     }
 
-    private static int Step(int mods) => (mods & SdlKeymod.Ctrl) != 0 ? 100 : (mods & SdlKeymod.Shift) != 0 ? 10 : 1;
+    private static int Step(int mods) => RustHost.InvGoldStepMods(mods);
 
     // ---- input ----
 
@@ -125,7 +124,7 @@ internal sealed class GoldPrompt
         if (In(MinusX0, SliderY, MinusX1, SliderY + Btn, px, py)) { Set(Amount - Step(mods)); return true; }
         if (In(PlusX0, SliderY, PlusX1, SliderY + Btn, px, py)) { Set(Amount + Step(mods)); return true; }
         if (In(TrackX0 - 6f, SliderY, TrackX1 + 6f, SliderY + Btn, px, py) && Max > 0) { _sliding = true; SlideTo(px); return true; }
-        for (int i = 0; i < ChipValue.Length; i++)
+        for (int i = 0; i < ChipText.Length; i++)
             if (In(ChipX0(i), ChipY, ChipX0(i) + ChipW, ChipY + Row, px, py)) { if (ChipAmount(i) <= Max) Set(ChipAmount(i)); return true; }
         if (In(CancelX0, ActionY, CancelX1, ActionY + Row, px, py)) { Hide(); return true; }
         if (In(DropX0, ActionY, DropX1, ActionY + Row, px, py)) { Commit(); return true; }
@@ -156,17 +155,15 @@ internal sealed class GoldPrompt
         int digit = key >= '0' && key <= '9' ? (int)(key - '0') : key >= KeyKp1 && key < KeyKp0 ? (int)(key - KeyKp1) + 1 : key == KeyKp0 ? 0 : -1;
         if (digit >= 0)
         {
-            long v = _replace ? digit : Amount * 10L + digit;
-            _replace = false;
-            if (v.ToString(CultureInfo.InvariantCulture).Length <= MaxDigits) Amount = (int)Math.Min(v, Max);
+            RustHost.InvGoldApplyDigit(ref _core, digit);
             return true;
         }
         switch (key)
         {
             case KeyEscape: Hide(); break;
             case KeyReturn or KeyKpEnter: Commit(); break;
-            case KeyBackspace: Amount = _replace ? 0 : Amount / 10; _replace = false; break;
-            case KeyDelete: Amount = 0; _replace = false; break;
+            case KeyBackspace: RustHost.InvGoldApplyBackspace(ref _core); break;
+            case KeyDelete: _core.Amount = 0; _core.Replace = 0; break;
             case KeyUp: Set(Amount + Step(mods)); break;
             case KeyDown: Set(Amount - Step(mods)); break;
             case KeyPageUp: Set(Amount + Math.Max(1, Max / 10)); break;
@@ -216,9 +213,9 @@ internal sealed class GoldPrompt
         else { Fill(under, bx0, by0, bx1, by1, Input); Outline(under, bx0, by0, bx1, by1, Accent2); }
         float aw = UiText.Measure(text, _amountText);
         float ax = bx1 - 8f * s - aw, abase = by0 + (by1 - by0 - lh) / 2f + text.Ascent;
-        if (_replace && Amount > 0) Fill(under, ax - 2f * s, abase - text.Ascent, bx1 - 6f * s, abase - text.Ascent + lh, Selected, 0.7f);
+        if (_core.Replace != 0 && Amount > 0) Fill(under, ax - 2f * s, abase - text.Ascent, bx1 - 6f * s, abase - text.Ascent + lh, Selected, 0.7f);
         UiText.Draw(under, text, _amountText, ax, abase, Warn, float.MaxValue);
-        if (!_replace) Fill(under, bx1 - 7f * s, abase - text.Ascent, bx1 - 6f * s, abase - text.Ascent + lh, Hi);
+        if (_core.Replace == 0) Fill(under, bx1 - 7f * s, abase - text.Ascent, bx1 - 6f * s, abase - text.Ascent + lh, Hi);
         UiText.Draw(under, small, _maxText, bx0 + 6f * s, abase - text.Ascent + (lh - slh) / 2f + small.Ascent, Tx3, ax - 6f * s);
 
         // slider: − bar +, the cursor floating on it as NUI's own slider draws it
@@ -235,7 +232,7 @@ internal sealed class GoldPrompt
         else Fill(under, kx - kw, tcy - kh, kx + kw, tcy + kh, knobHot ? Accent2 : Accent);
 
         // chips
-        for (int i = 0; i < ChipValue.Length; i++)
+        for (int i = 0; i < ChipText.Length; i++)
         {
             int v = ChipAmount(i);
             bool on = Max > 0 && v == Amount, off = v > Max || Max == 0;

@@ -17,35 +17,21 @@ internal static class CardPlacer
     /// </summary>
     public static void Place(PanelView[] views, float ex, float ey, float ew, float eh, float vw, float vh, float scale, PanelStyle place, Span<float> xs, Span<float> ys)
     {
-        float gap = place.CardGap * scale, off = place.Offset * scale, total = 0f, maxH = 0f, tab = 0f;
-        for (int i = 0; i < views.Length; i++)
+        int n = views.Length;
+        if (n <= 0) return;
+        Span<RustCardSize> sizes = n <= PanelLimits.MaxPanels ? stackalloc RustCardSize[n] : new RustCardSize[n];
+        for (int i = 0; i < n; i++) sizes[i] = new RustCardSize { W = views[i].W, H = views[i].H, TabH = views[i].TabH };
+        var style = new RustCardPlaceStyle
         {
-            total += views[i].W + (i > 0 ? gap : 0f);
-            maxH = Math.Max(maxH, views[i].H);
-            tab = Math.Max(tab, views[i].TabH);
-        }
-        float x0, y0;
-        if (place.Side is Side.Right or Side.Left)
-        {
-            x0 = place.Side == Side.Right ? ex + ew + off : ex - off - total;
-            bool out_ = place.Side == Side.Right ? x0 + total > vw : x0 < 0f;
-            if (out_ && place.Flip) x0 = place.Side == Side.Right ? ex - off - total : ex + ew + off;
-            y0 = place.Align switch { Align.Center => ey + eh / 2f - maxH / 2f, Align.End => ey + eh - maxH, _ => ey };
-        }
-        else
-        {
-            y0 = place.Side == Side.Above ? ey - off - maxH : ey + eh + off;
-            bool out_ = place.Side == Side.Above ? y0 - tab < 0f : y0 + maxH > vh;
-            if (out_ && place.Flip) y0 = place.Side == Side.Above ? ey + eh + off : ey - off - maxH;
-            x0 = place.Align switch { Align.Center => ex + ew / 2f - total / 2f, Align.End => ex + ew - total, _ => ex };
-        }
-        x0 = Window.ClampAxis(x0 + place.Dx * scale, total, vw);
-        y0 = Window.ClampAxis(y0 - tab + place.Dy * scale, maxH + tab, vh) + tab;
-        for (int i = 0; i < views.Length; i++)
-        {
-            xs[i] = x0; ys[i] = y0;
-            x0 += views[i].W + gap;
-        }
+            CardGap = place.CardGap,
+            Offset = place.Offset,
+            Dx = place.Dx,
+            Dy = place.Dy,
+            Side = (byte)place.Side,
+            Align = (byte)place.Align,
+            Flip = place.Flip ? (byte)1 : (byte)0,
+        };
+        RustHost.CardsPlace(sizes, ex, ey, ew, eh, vw, vh, scale, style, xs, ys);
     }
 }
 
@@ -131,7 +117,7 @@ internal sealed class CardPresenter
         float scale = Metrics.Scale;
         int epoch = TextRig.AtlasEpoch, theme = Theme.Epoch;
         bool playerNative = Theme.IsNative, native = armed && WantsNative(playerNative);
-        if (_tip.Tick() || _rebuild || set.Views == null || set.ViewEpoch != epoch || set.ViewScale != scale || set.ViewTheme != theme || set.ViewNative != native)
+        if (RustHost.CardsNeedsViewRebuild(_tip.Tick(), _rebuild, set.Views != null, set.ViewEpoch, epoch, set.ViewScale == scale, set.ViewTheme, theme, set.ViewNative, native))
         {
             var views = new PanelView[set.Cards.Length];
             for (int i = 0; i < views.Length; i++)
@@ -151,12 +137,7 @@ internal sealed class CardPresenter
         return true;
     }
 
-    private static int Hash(ReadOnlySpan<byte> s)
-    {
-        int h = 17;
-        foreach (byte b in s) h = h * 31 + b;
-        return h;
-    }
+    private static int Hash(ReadOnlySpan<byte> s) => RustHost.CardsHashBytes(s);
 
     /// <summary>Matches in order: <c>token#row</c>, <c>token</c>, the image the element drew (<c>@item:hex</c>, <c>@look:...</c>), then the longest declared <c>prefix*</c> of the token. A key declared with no cards ends the search and is returned as it is.</summary>
     internal static CardSet? Lookup(in NuiHit hit)

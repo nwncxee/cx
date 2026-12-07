@@ -17,47 +17,39 @@ public static class TypingSignal
     /// <summary>OBJECT_INVALID: vanilla passes it as the event's object id at every chat-bar site.</summary>
     public const uint ObjectInvalid = 0x7f000000;  // not-an-offset: the invalid object id
 
-    // volatile to match ChatService.IsTyping: Open/CloseChat run on the input thread while the session
-    // edge (Reset) can fire from the frame thread's gate read.
-    private static volatile bool _focused;
-
     /// <summary>True while the latch believes the server has been told we are typing.</summary>
-    public static bool Focused => _focused;
+    public static bool Focused => RustHost.ChatTypingFocused();
 
     /// <summary>The entry opened. Returns true exactly once per open -- a repeat while already focused
     /// is suppressed.</summary>
-    public static bool Focus()
-    {
-        if (_focused) return false;
-        _focused = true;
-        return true;
-    }
+    public static bool Focus() => RustHost.ChatTypingFocus();
 
     /// <summary>The entry closed. Returns true exactly once per close -- an unfocus while not focused
     /// is suppressed.</summary>
-    public static bool Unfocus()
-    {
-        if (!_focused) return false;
-        _focused = false;
-        return true;
-    }
+    public static bool Unfocus() => RustHost.ChatTypingUnfocus();
 
     /// <summary>Drop the latch WITHOUT deciding to send. For the session edge (module unload /
     /// disconnect), where the connection that owned the "typing" state is already gone.</summary>
-    public static void Reset() => _focused = false;
+    public static void Reset() => RustHost.ChatTypingReset();
 
     /// <summary>Vanilla chat-prompt mode for a channel, as the event's integer payload. Read off the
     /// <c>ParseChatString</c> dispatch on <c>prompt+0x940</c>: 1 Whisper, 2 Shout, 3 Party, 4 DM, and
     /// anything else Talk. Tell has no mode of its own -- vanilla reaches it by typing "/tell" in Talk
     /// mode (<c>PrepChatPromptForTell</c> only prefills the text), so it reports Talk.</summary>
-    public static int ModeOf(Channel ch) => ch switch
+    public static int ModeOf(Channel ch)
     {
-        Channel.Whisper => 1,
-        Channel.Shout   => 2,
-        Channel.Party   => 3,
-        Channel.DM      => 4,
-        _               => 0,
-    };
+        int tag = ch switch
+        {
+            Channel.Talk    => 0,
+            Channel.Whisper => 1,
+            Channel.Shout   => 2,
+            Channel.Party   => 3,
+            Channel.DM      => 4,
+            Channel.Tell    => 5,
+            _               => 0,
+        };
+        return RustHost.ChatTypingModeOf(tag);
+    }
 
     /// <summary>Off-device proof of the latch's state machine and the channel-to-mode map.</summary>
     public static void SelfCheck(ExtenderLog log)

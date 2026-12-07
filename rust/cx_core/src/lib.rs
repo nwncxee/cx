@@ -86,3 +86,15 @@ pub mod erf_index;
 pub mod mod_manifest;
 #[cfg(not(verus_keep_ghost))]
 pub mod workshop;
+pub mod cards_core;
+pub mod chat_core;
+pub mod chat_voice;
+pub mod combat_text_core;
+pub mod dialog_core;
+pub mod inventory_core;
+pub mod nameplate_core;
+pub mod nui_items_core;
+pub mod nui_tails_core;
+pub mod panels_core;
+pub mod quickbar_core;
+pub mod radial_core;

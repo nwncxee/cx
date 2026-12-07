@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 using CX.Ui;
 
 namespace CX.Services.Panels;
@@ -69,15 +70,10 @@ internal sealed class PanelStyle
 
     /// <summary>True when this panel asks for the game's GUI art: its own choice, or the player's under
     /// <see cref="CardLook.Auto"/>. The owner still stands it down when the skin is not whole.</summary>
-    public bool WantsNative(bool playerNative) => Look switch { CardLook.Native => true, CardLook.Flat => false, _ => playerNative };
+    public bool WantsNative(bool playerNative) => RustHost.PanelStyleWantsNative((byte)Look, playerNative);
 
     /// <summary>The nearest step of <see cref="Sizes"/> to <paramref name="v"/>.</summary>
-    public float Snap(float v)
-    {
-        float best = Sizes[0];
-        foreach (float s in Sizes) if (Math.Abs(s - v) < Math.Abs(best - v)) best = s;
-        return best;
-    }
+    public float Snap(float v) => RustHost.PanelStyleSnap(Sizes, v);
 
     /// <summary>A copy a card's own fields can then change.</summary>
     public PanelStyle Clone() => (PanelStyle)MemberwiseClone();

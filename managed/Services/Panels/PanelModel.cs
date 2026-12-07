@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 
 namespace CX.Services.Panels;
 
@@ -85,6 +86,6 @@ internal static class PanelLimits
     public const int MaxSizes = 12;
 
     /// <summary>True when <paramref name="name"/> is an <c>@item:</c>, <c>@look:</c> or <c>@model:</c> name, or a resref that fits.</summary>
-    public static bool NameOk(string name) => name.StartsWith('@') || name.Length <= MaxResref;
+    public static bool NameOk(string name) => RustHost.PanelLimitsNameOk(name);
     public const float MinSize = 0.25f, MaxSize = 6f;
 }

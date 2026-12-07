@@ -154,7 +154,7 @@ internal static unsafe partial class RadialPins
     public static RadialPin AddFolder(RootKind root, string name, int at)
     {
         var pin = new RadialPin { Root = root, Folder = name, At = at, Who = Who };
-        foreach (RadialPin p in _rows) if (p.Claims(pin) && p.At >= at) p.At++;
+        foreach (RadialPin p in _rows) if (p.Claims(pin)) p.At = RustHost.RadialShiftAtAdd(p.At, at);
         _rows.Add(pin);
         return pin;
     }
@@ -167,7 +167,7 @@ internal static unsafe partial class RadialPins
         if (pin.IsFolder || pin.Hidden || pin.Path.Length > 1 && !pin.IsHoist) return;
         Remove(pin);
         pin.In = @in; pin.At = at;
-        foreach (RadialPin p in _rows) if (p.Claims(pin) && p.At >= at) p.At++;
+        foreach (RadialPin p in _rows) if (p.Claims(pin)) p.At = RustHost.RadialShiftAtAdd(p.At, at);
         _rows.Add(pin);
     }
 
@@ -204,7 +204,7 @@ internal static unsafe partial class RadialPins
     public static RadialPin AddAt(RootKind root, int[] path, string fn, long param, string label, int at, string @in = "", string icon = "")
     {
         var pin = new RadialPin { Root = root, Path = path, Fn = fn, Param = param, At = at, Label = label, Who = Who, In = @in, Icon = icon };
-        foreach (RadialPin p in _rows) if (p.Claims(pin) && p.At >= at) p.At++;
+        foreach (RadialPin p in _rows) if (p.Claims(pin)) p.At = RustHost.RadialShiftAtAdd(p.At, at);
         _rows.Add(pin);
         return pin;
     }
@@ -218,7 +218,7 @@ internal static unsafe partial class RadialPins
     public static void Remove(RadialPin pin)
     {
         if (!_rows.Remove(pin) || pin.Hidden) return;
-        foreach (RadialPin p in _rows) if (p.Claims(pin) && p.At > pin.At) p.At--;
+        foreach (RadialPin p in _rows) if (p.Claims(pin)) p.At = RustHost.RadialShiftAtRemove(p.At, pin.At);
     }
 
     /// <summary>Move the row at <paramref name="from"/> (a slot-row index in its list) to <paramref name="to"/>: the
@@ -231,8 +231,7 @@ internal static unsafe partial class RadialPins
         foreach (RadialPin p in _rows)
         {
             if (p == moved || !p.Claims(moved)) continue;
-            if (from < to && p.At > from && p.At <= to) p.At--;
-            else if (to < from && p.At >= to && p.At < from) p.At++;
+            p.At = RustHost.RadialShiftAtMove(p.At, from, to);
         }
         moved.At = to;
     }
@@ -288,18 +287,18 @@ internal static unsafe partial class RadialPins
         var result = new CascadeItem[lead + n];
         Array.Copy(vanilla, result, lead);
         var taken = new bool[n];
-        var order = new int[fixedRows.Count];
-        for (int i = 0; i < order.Length; i++) order[i] = i;
-        Array.Sort(order, (a, b) => fixedRows[a].Pin.At != fixedRows[b].Pin.At ? fixedRows[a].Pin.At.CompareTo(fixedRows[b].Pin.At) : a.CompareTo(b));
-        foreach (int i in order)
+        if (fixedRows.Count > 0)
         {
-            var (pin, item) = fixedRows[i];
-            int t = Math.Clamp(pin.At, 0, n - 1), k = t;
-            while (k < n && taken[k]) k++;
-            if (k >= n) { k = t; while (taken[k]) k--; }
-            taken[k] = true;
-            result[lead + k] = item;
-            pin.At = k;
+            int[] req = new int[fixedRows.Count], got = new int[fixedRows.Count];
+            for (int i = 0; i < fixedRows.Count; i++) req[i] = fixedRows[i].Pin.At;
+            RustHost.RadialComposePositions(flow.Count, req, got);
+            for (int i = 0; i < fixedRows.Count; i++)
+            {
+                int k = got[i];
+                taken[k] = true;
+                result[lead + k] = fixedRows[i].Item;
+                fixedRows[i].Pin.At = k;
+            }
         }
         for (int k = 0, f = 0; k < n; k++) if (!taken[k]) result[lead + k] = flow[f++];
         return result;
@@ -314,7 +313,7 @@ internal static unsafe partial class RadialPins
     /// and the handler is the same function: both params are read raw from a slot, so equality is exact.</summary>
     public static bool Validate(RadialPin pin, in RadialSlot s)
     {
-        if (!pin.IsHoist || (s.Param & ~TransientBit) != (pin.Param & ~TransientBit)) return false;
+        if (!pin.IsHoist || !RustHost.RadialParamsMatch(pin.Param, s.Param)) return false;
         string fn = pin.Fn;
         if (fn.StartsWith(SubToken, StringComparison.Ordinal))
         {
@@ -425,8 +424,7 @@ internal static unsafe partial class RadialPins
             bool okParam = !f.TryGetValue("param", out string? prm) || TryHex(prm, out param);
             bool hidden = f.TryGetValue("hide", out string? hs) && hs.Trim() == "1";
             bool self = fn.StartsWith(SelfActions.Prefix, StringComparison.Ordinal);   // a self pin is never walked, so a one-step source path is fine
-            if (!okPath || !okParam || (fn.Length > 0 && !self && path.Length < 2) || (hidden && fn.Length > 0)
-                || (folder.Length > 0 && (path.Length > 0 || fn.Length > 0 || hidden)) || (@in.Length > 0 && (hidden || folder.Length > 0 || fn.Length == 0 && path.Length > 1))) { bad++; continue; }
+            if (!okPath || !okParam || !RustHost.RadialPinRowValid(folder.Length > 0, @in.Length > 0, fn.Length > 0, self, hidden, path.Length)) { bad++; continue; }
             rows.Add(new RadialPin { Root = kind, Path = path, Fn = fn, Param = param, At = at, Hidden = hidden, Label = f.TryGetValue("label", out string? l) ? l : "",
                                      Who = f.TryGetValue("who", out string? w) ? w : "", Folder = folder, In = @in, Icon = f.TryGetValue("icon", out string? ic) ? ic.Trim() : "" });
         }

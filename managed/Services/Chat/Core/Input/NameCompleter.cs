@@ -34,7 +34,7 @@ public sealed class NameCompleter
     public (int Start, int End, string With)? Step(bool back)
     {
         if (!Active) return null;
-        _idx = (_idx + (back ? _matches.Length - 1 : 1)) % _matches.Length;
+        _idx = RustHost.ChatCompleterStepIndex(_idx, _matches.Length, back);
         return Emit();
     }
 
@@ -51,65 +51,20 @@ public sealed class NameCompleter
     /// it is the run of characters back to whitespace or a markup mark (<c>*nods to Ae|</c> gives <c>Ae</c>).</summary>
     internal static bool Token(string text, int caret, out int start, out int end, out string suffix)
     {
-        start = end = caret; suffix = "";
-        if (caret < 0 || caret > text.Length) return false;
-        int q = TellQuote(text);
-        int close = q < 0 ? -1 : text.IndexOf('"', q + 1);
-        if (q >= 0 && caret > q && (close < 0 || close >= caret))
-        {
-            start = q + 1;
-            end = close == caret ? caret + 1 : caret;
-            suffix = "\" ";
-            return caret > start;
-        }
-        while (start > 0 && !Stop(text[start - 1])) start--;
-        return start < caret;
-    }
-
-    private static bool Stop(char c) => char.IsWhiteSpace(c) || c is '*' or '"' or '(' or '[' or '/';
-
-    /// <summary>Index of the opening quote of a tell command's target (<c>/t "</c>, <c>/tell "</c>, <c>/tp "</c>,
-    /// <c>/tellplayer "</c>), or -1.</summary>
-    private static int TellQuote(string text)
-    {
-        if (text.Length < 4 || text[0] != '/') return -1;
-        int sp = text.IndexOf(' ');
-        if (sp < 0 || sp + 1 >= text.Length || text[sp + 1] != '"') return -1;
-        string cmd = text.Substring(1, sp - 1).ToLowerInvariant();
-        return cmd is "t" or "tell" or "tp" or "tellplayer" ? sp + 1 : -1;
+        RustCompletionToken tok = RustHost.ChatCompleterToken(text, caret);
+        start = tok.Start;
+        end = tok.End;
+        suffix = tok.IsTellQuote != 0 ? "\" " : "";
+        return tok.Found != 0;
     }
 
     /// <summary>Candidates whose name starts with <paramref name="prefix"/>, then those with a later word that does,
     /// each in the caller's order, case-insensitive, duplicates and colour tags dropped.</summary>
     internal static string[] Matches(string prefix, IReadOnlyList<string> candidates)
-    {
-        var whole = new List<string>();
-        var word = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < candidates.Count; i++)
-        {
-            string n = Clean(candidates[i]);
-            if (n.Length == 0 || !seen.Add(n)) continue;
-            if (n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) whole.Add(n);
-            else if (n.Contains(" " + prefix, StringComparison.OrdinalIgnoreCase)) word.Add(n);
-        }
-        whole.AddRange(word);
-        return whole.ToArray();
-    }
+        => RustHost.ChatCompleterMatch(prefix, candidates);
 
     /// <summary>A name with its <c>&lt;cRGB&gt;</c> / <c>&lt;/c&gt;</c> colour tags removed and spaces trimmed.</summary>
-    internal static string Clean(string name)
-    {
-        if (name.IndexOf('<') < 0) return name.Trim();
-        var sb = new System.Text.StringBuilder(name.Length);
-        for (int i = 0; i < name.Length; i++)
-        {
-            if (name[i] == '<' && i + 5 < name.Length && name[i + 1] == 'c' && name[i + 5] == '>') { i += 5; continue; }
-            if (string.CompareOrdinal(name, i, "</c>", 0, 4) == 0) { i += 3; continue; }
-            sb.Append(name[i]);
-        }
-        return sb.ToString().Trim();
-    }
+    internal static string Clean(string name) => RustHost.ChatCompleterClean(name);
 
     /// <summary>Off-device proof of the token rules, matching order, cycling and the tell-target quote.</summary>
     public static void SelfCheck(ExtenderLog log)

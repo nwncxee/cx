@@ -18,14 +18,11 @@ public static class SpeechNotify
     /// <summary>A line notifies when another player's creature spoke it on a speech channel while the game window
     /// is in the background. <paramref name="localId"/> is our own playerId, whose echoes never notify.</summary>
     public static bool ShouldNotify(uint channel, uint playerId, uint? localId, bool background)
-        => background && (channel & Speech) != 0 && playerId != NoPlayer && playerId != localId;
+        => RustHost.ChatShouldNotify(channel, playerId, localId, background);
 
     /// <summary>The line as it reads in chat, without colours, cut to <see cref="MaxChars"/>.</summary>
     public static string Text(ColorRun[] runs)
-    {
-        string s = string.Concat(runs.Select(r => r.Text)).Trim();
-        return s.Length <= MaxChars ? s : s[..(MaxChars - 1)] + "…";
-    }
+        => RustHost.ChatTruncateNotify(string.Concat(runs.Select(r => r.Text)));
 
     /// <summary>Hand-written oracle: the channel flags and the no-player sentinel <c>HandleServerToPlayerChat</c>
     /// passes the ingest tap, as read in the decompile and seen in a live log.</summary>

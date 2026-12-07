@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
+using CX.Framework;
 
 namespace CX.Services.NuiItems;
 
@@ -67,7 +69,7 @@ internal sealed class ItemMenuModel
     public bool AtPointer { get; private set; }
 
     /// <summary>Where the menu opens: the pointer's pixel when it opened at the pointer, otherwise the server's point.</summary>
-    public (int X, int Y) At(int pointerX, int pointerY) => AtPointer ? (pointerX, pointerY) : (X, Y);
+    public (int X, int Y) At(int pointerX, int pointerY) => RustHost.NuiItemsOpenPoint(AtPointer, X, Y, pointerX, pointerY);
     /// <summary>Bumps on every change, so a draw that showed one menu can tell the next one apart.</summary>
     public int Gen { get; private set; }
     public int RowCount => _rows.Count;
@@ -111,7 +113,7 @@ internal sealed class ItemMenuModel
             if (_rows.Remove(order)) Gen++;
             return null;
         }
-        if (_rows.Count >= MaxRows && !_rows.ContainsKey(order)) return $"a menu carries at most {MaxRows} rows";
+        if (!RustHost.NuiItemsRowLimitOk(_rows.Count, _rows.ContainsKey(order))) return $"a menu carries at most {MaxRows} rows";
         string[] f = value.Split(';');
         if (f.Length < 2 || f[0].Length == 0) return "a row takes <id>;<label>;<icon>;<enabled>";
         string label = f[1].Length > MaxLabel ? f[1][..MaxLabel] : f[1];
@@ -152,7 +154,7 @@ internal sealed class ItemMenuModel
     private string? SetRowHeight(string value)
     {
         if (value.Length == 0) { Look.RowHeight = 0f; Gen++; return null; }
-        if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float h) || !(h > 0f) || h > MaxRowHeight)
+        if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float h) || !RustHost.NuiItemsRowHeightValid(h))
             return $"rowheight takes a number of NUI units above 0, at most {MaxRowHeight}";
         Look.RowHeight = h;
         Gen++;
@@ -168,7 +170,7 @@ internal sealed class ItemMenuModel
         if (f.Length != 5) return "layout takes five NUI-unit numbers: stripe;lead;icon inset;label gap;trail";
         Span<float> n = stackalloc float[5];
         for (int i = 0; i < 5; i++)
-            if (!float.TryParse(f[i], NumberStyles.Float, CultureInfo.InvariantCulture, out n[i]) || !(n[i] >= 0f) || n[i] > MaxRowHeight)
+            if (!float.TryParse(f[i], NumberStyles.Float, CultureInfo.InvariantCulture, out n[i]) || !RustHost.NuiItemsLayoutUnitValid(n[i]))
                 return $"'{f[i]}' is not a number of NUI units from 0 to {MaxRowHeight}";
         Look.Layout = new CX.Ui.CascadeRowLayout(n[0], n[1], n[2], n[3], n[4]);
         Gen++;
@@ -179,11 +181,10 @@ internal sealed class ItemMenuModel
     internal static bool TryColour(string s, out uint rgba)
     {
         rgba = 0;
-        if (s.Length is not (7 or 9) || s[0] != '#'
-            || !uint.TryParse(s.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint v))
-            return false;
-        rgba = s.Length == 7 ? (v << 8) | 0xFF : v;
-        return true;
+        if (s.Length is not (7 or 9)) return false;
+        Span<byte> buf = stackalloc byte[16];
+        if (!Encoding.UTF8.TryGetBytes(s, buf, out int n)) return false;
+        return RustHost.NuiItemsTryColour(buf[..n], out rgba);
     }
 
     /// <summary>Everything the server declared is gone: the menu is closed and holds no row.</summary>

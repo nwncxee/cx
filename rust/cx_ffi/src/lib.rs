@@ -46,6 +46,11 @@ pub mod var_font;
 pub mod vk_state;
 pub mod vram_ladder;
 pub mod workshop;
+pub mod chat_p14;
+pub mod inventory_p14;
+pub mod overlays_p14;
+pub mod radial_quickbar_p14;
+pub mod service_tails_p14;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {

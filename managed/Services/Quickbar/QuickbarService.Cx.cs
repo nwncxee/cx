@@ -137,6 +137,7 @@ public sealed unsafe partial class QuickbarService
         _cx.Window = NewWindow();
         FrameRegistry.Global.Register(FramePhase.Start, 51, BuildModels, "Quickbar.models", log);
         _cx.Armed = true;
+        RustHost.QuickbarSetCxArmed(true);
         log.Info($"QuickbarService: CX quickbar armed ({(QuickbarKnobs.Cx ? "drawing the quickbar" : "off -- quickbar.replace")})");
     }
 
@@ -477,15 +478,7 @@ public sealed unsafe partial class QuickbarService
     /// weapons split slightly so the upper blade does not obscure the lower one.</summary>
     internal static void DualSlotBands(float y0, float y1, bool rot1, bool rot2,
                                        out float a0, out float a1, out float b0, out float b1)
-    {
-        if (rot1 && rot2)
-        {
-            float h = y1 - y0;
-            a0 = y0; a1 = y0 + h * 0.65f;
-            b0 = y0 + h * 0.35f; b1 = y1;
-        }
-        else { a0 = b0 = y0; a1 = b1 = y1; }
-    }
+        => RustHost.QuickbarDualSlotBands(y0, y1, rot1, rot2, out a0, out a1, out b0, out b1);
 
     private static void DrawItemSlot(in QuickSlot q, float x0, float y0, float x1, float y1, float alpha)
     {

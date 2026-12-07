@@ -44,7 +44,7 @@ internal static unsafe class RadialIcons
     internal static ReadOnlySpan<byte> DefaultArmorResRef => "ipm_chest001\0"u8;
 
     /// <summary>Use the default armour icon only when every declared layer is confirmed absent, never while one is loading.</summary>
-    internal static bool ArmorShouldFallback(int foundLayers, bool anyLoading) => foundLayers == 0 && !anyLoading;
+    internal static bool ArmorShouldFallback(int foundLayers, bool anyLoading) => RustHost.RadialArmorShouldFallback(foundLayers, anyLoading);
 
     private static AurTextureFindFn _find;
     private static AurTextureGetFn _get;
@@ -158,15 +158,8 @@ internal static unsafe class RadialIcons
         for (int i = 0; i < n; i++) DrawLayer(i, tids[i], x, y, w, h, alpha, u1, v0, clip, cx, cy, cw, ch, rotate);
     }
 
-    /// <summary>Texels of one inventory cell on a stock icon sheet.</summary>
-    private const int IconCellPx = 32;
-
     /// <summary>The share of a power-of-two padded sheet <paramref name="cells"/> cells fill.</summary>
-    internal static float ContentFrac(int cells)
-    {
-        int px = Math.Max(1, cells) * IconCellPx;
-        return px / (float)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)px);
-    }
+    internal static float ContentFrac(int cells) => RustHost.RadialIconContentFrac(cells);
 
     /// <summary><see cref="Draw(IntPtr, float, float, float, float)"/> into a <paramref name="w"/>×<paramref name="h"/> rect: the
     /// art's own frame at its proportions, centred, or the whole sheet when the frame is unknown.</summary>

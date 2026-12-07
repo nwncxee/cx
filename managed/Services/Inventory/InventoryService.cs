@@ -93,6 +93,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
             _textPx = tp; _smallPx = sp; _typeface = face;
         }
         _ready = true;
+        RustHost.InvSetArmed(true);
         log.Info($"InventoryService: armed ({(InventoryKnobs.Enabled.V ? "replacing the stock panel" : "off -- inventory.enabled")})");
     }
 
@@ -139,10 +140,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// open is one of these (the container message shows the panel before it turns container mode on). Anything else is
     /// the stock panel's.</summary>
     internal static bool Ours(IntPtr panel, int show, uint oid)
-    {
-        if (!_ready || !InventoryNative.IsMyPanel(panel)) return false;
-        return InventoryKnobs.Enabled.V && (oid == InventoryModel.Invalid || oid == InventoryNative.PlayerId());
-    }
+        => _ready && RustHost.InvOurs(panel, show, oid);
 
     /// <summary><c>SetInventoryVisible(show, notify, oid)</c> on the player's panel. A player-initiated open (notify set)
     /// while the CX window is up is the key pressed again -- <c>ToggleDisplay</c> reads the stock panel's visible flag,
@@ -368,10 +366,10 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.LootView(out int first, out int last);
         int want = m.Want(first, last, now, Ticks(DwellSec));
         if (want < 0) return;
-        int fwd = ((want - m.EnginePage) % m.Pages + m.Pages) % m.Pages, back = m.Pages - fwd;
+        RustHost.InvLootStepPlan(m.EnginePage, want, m.Pages, out bool bounce, out bool forward, out int steps);
         _log?.Info($"[inv] loot page {m.EnginePage} -> {want}");
-        if (fwd == 0) { InventoryNative.LootStep(panel, true); InventoryNative.LootStep(panel, false); }
-        else for (int i = Math.Min(fwd, back); i > 0; i--) InventoryNative.LootStep(panel, fwd <= back);
+        if (bounce) { InventoryNative.LootStep(panel, true); InventoryNative.LootStep(panel, false); }
+        else for (int i = 0; i < steps; i++) InventoryNative.LootStep(panel, forward);
         m.Ask(want, now);
     }
 

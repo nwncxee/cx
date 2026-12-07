@@ -37,10 +37,6 @@ internal static unsafe class NuiModelVfx
         public ExtenderLog? Log;
         public IntPtr Identity;
         public bool Ready, Said, SoundReady;
-        /// <summary>The managed thread inside <see cref="Wear"/> with the sounds muted, or 0.</summary>
-        public int MuteThread;
-        public ExoSoundPlay3DOneShotFn OrigOneShot;
-        public ExoSoundSourcePlayFn OrigPlay;
     }
 
     private static readonly VfxState _v = new();
@@ -53,51 +49,27 @@ internal static unsafe class NuiModelVfx
                    && SymbolMap.Resolve(SymbolMap.ObjKillAllVisualEffects, log) != IntPtr.Zero
                    && (!OperatingSystem.IsWindows() || SymbolMap.Resolve(SymbolMap.TransformCopy, log) != IntPtr.Zero);
         if (!_v.Ready) { log.Always("NuiModelVfx: the engine's effect calls did not resolve -- dolls wear no effects"); return; }
-        _v.OrigOneShot = hooks.InstallExoSoundPlay3DOneShot(&OnOneShot);
-        _v.OrigPlay = hooks.InstallExoSoundSourcePlay(&OnPlay);
-        _v.SoundReady = _v.OrigOneShot != null && _v.OrigPlay != null;
+        _v.SoundReady = RustHost.NuiVfxSoundInit(hooks);
         if (!_v.SoundReady) log.Always("NuiModelVfx: the engine's sound calls did not hook -- vfxmute is ignored");
     }
 
-    [UnmanagedCallersOnly]
-    private static IntPtr OnOneShot(IntPtr self, IntPtr resref, VectorArg at, float volume, byte group, uint a, byte b)
-        => _v.MuteThread == Environment.CurrentManagedThreadId ? IntPtr.Zero : _v.OrigOneShot(self, resref, at, volume, group, a, b);
-
-    [UnmanagedCallersOnly]
-    private static IntPtr OnPlay(IntPtr self)
-        => _v.MuteThread == Environment.CurrentManagedThreadId ? IntPtr.Zero : _v.OrigPlay(self);
-
     /// <summary>A <c>vfx</c> value, <c>row[:part],row[:part],...</c>, as its effects. Text that is not a row, a part past 255 and anything past
     /// <see cref="MaxRows"/> is skipped, and a row named twice on one part is worn once.</summary>
-    internal static VfxRow[] Parse(string value) =>
-        value.Split(',').Select(One).Where(e => e.Row >= 0).Distinct().Take(MaxRows).Select(e => new VfxRow((ushort)e.Row, (byte)e.Part)).ToArray();
+    internal static VfxRow[] Parse(string value)
+    {
+        Span<RustVfxRow> raw = stackalloc RustVfxRow[MaxRows];
+        int n = RustHost.NuiVfxParse(value, raw);
+        if (n == 0) return Array.Empty<VfxRow>();
+        var rows = new VfxRow[n];
+        for (int i = 0; i < n; i++) rows[i] = new VfxRow(raw[i].Row, raw[i].Part);
+        return rows;
+    }
 
     /// <summary>The first part of a <c>vfx</c> value the client will not wear, with why: text that is not <c>row[:part]</c>, a row past the
     /// <paramref name="table"/> rows of <c>visualeffects.2da</c> (a table below zero is unread and refuses nothing), or the effect past <see cref="MaxRows"/>.
     /// False when every part is worn. <c>all</c> and an empty value have none.</summary>
     internal static bool Problem(string value, int table, out string part, out string why)
-    {
-        part = why = "";
-        if (IsAll(value)) return false;
-        var seen = new HashSet<(int, int)>();
-        foreach (string text in value.Split(','))
-        {
-            if (text.Trim().Length == 0) continue;
-            (int row, int on) = One(text);
-            if (row < 0) { part = text.Trim(); why = "not an effect row: a row 0-65535, then ':' and a part 0-255 if wanted"; return true; }
-            if (!NuiModelGuard.RowInTable(row, table)) { part = text.Trim(); why = $"past the {table} rows of the client's visualeffects.2da"; return true; }
-            if (seen.Add((row, on)) && seen.Count > MaxRows) { part = text.Trim(); why = $"more than {MaxRows} effects; the rest are not worn"; return true; }
-        }
-        return false;
-    }
-
-    private static (int Row, int Part) One(string text)
-    {
-        string[] bits = text.Split(':');
-        if (bits.Length > 2 || !ushort.TryParse(bits[0].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out ushort row)) return (-1, 0);
-        if (bits.Length == 1) return (row, 0);
-        return byte.TryParse(bits[1].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out byte part) ? (row, part) : (-1, 0);
-    }
+        => RustHost.NuiVfxProblem(value, table, out part, out why);
 
     /// <summary>The doll wears exactly <paramref name="rows"/>: every effect it had is ended first. With <paramref name="mute"/> the engine's
     /// sounds for the new effects (their impact one-shot and looping source) are not started.</summary>
@@ -117,7 +89,7 @@ internal static unsafe class NuiModelVfx
         if (from == 0) EngineFn.ObjKillAllVisualEffects(doll);
         Vec3 zero = default;
         byte* scratch = stackalloc byte[TransformBytes];
-        if (mute && _v.SoundReady) _v.MuteThread = Environment.CurrentManagedThreadId;
+        if (mute && _v.SoundReady) RustHost.NuiVfxSetMute(true);
         try
         {
             int table = NuiModelTarget.VisualEffectRows();
@@ -134,7 +106,7 @@ internal static unsafe class NuiModelVfx
                     _v.Log?.Always($"NuiModelVfx: the engine would not load effect row {e.Row}");
             }
         }
-        finally { _v.MuteThread = 0; }
+        finally { if (mute && _v.SoundReady) RustHost.NuiVfxSetMute(false); }
         if (count > 0) _v.Log?.Always($"NuiModelVfx: the doll wears effect rows {string.Join(',', rows.Take(count).Select(e => $"{e.Row}:{e.Part}"))}{(mute ? ", sounds muted" : "")}");
     }
 
@@ -158,23 +130,20 @@ internal static unsafe class NuiModelVfx
     internal enum Step { None, Append, Rewear }
 
     /// <summary>Does this <c>vfx</c> value ask for the target's own effects? The word <c>all</c> alone, whatever its case or spacing.</summary>
-    internal static bool IsAll(string value) => value.AsSpan().Trim().Equals(AllValue, StringComparison.OrdinalIgnoreCase);
+    internal static bool IsAll(string value) => RustHost.NuiVfxIsAll(value);
 
     /// <summary>The body part a node name stands for: <c>handconjure</c> 0, <c>impact</c> 1, <c>monster0</c>-<c>monster9</c> 2-11, anything else the root.</summary>
-    internal static byte PartOfNode(ReadOnlySpan<byte> name)
-    {
-        if (name.SequenceEqual("handconjure"u8)) return 0;
-        if (name.SequenceEqual("impact"u8)) return 1;
-        if (name.Length == 8 && name[..7].SequenceEqual("monster"u8) && name[7] is >= (byte)'0' and <= (byte)'9') return (byte)(2 + name[7] - '0');
-        return RootPart;
-    }
+    internal static byte PartOfNode(ReadOnlySpan<byte> name) => RustHost.NuiVfxPartOfNode(name);
 
     /// <summary>How the doll's worn effects become the target's. The engine's list only grows at its end, so rows that start with the worn
     /// ones are added to them; any other change, a transform fingerprint included, puts the whole set on again.</summary>
     internal static Step Plan(VfxRow[] worn, int wornCount, VfxRow[] seen, int seenCount)
     {
-        if (!seen.AsSpan(0, seenCount).StartsWith(worn.AsSpan(0, wornCount))) return Step.Rewear;
-        return seenCount == wornCount ? Step.None : Step.Append;
+        Span<RustVfxRow> w = stackalloc RustVfxRow[wornCount];
+        for (int i = 0; i < wornCount; i++) w[i] = new RustVfxRow { Transform = worn[i].Transform, Row = worn[i].Row, Part = worn[i].Part };
+        Span<RustVfxRow> s = stackalloc RustVfxRow[seenCount];
+        for (int i = 0; i < seenCount; i++) s[i] = new RustVfxRow { Transform = seen[i].Transform, Row = seen[i].Row, Part = seen[i].Part };
+        return (Step)RustHost.NuiVfxPlan(w, s);
     }
 
     /// <summary>The effects <paramref name="creature"/> shows now, in the order the engine added them, into <paramref name="into"/>: those the client has

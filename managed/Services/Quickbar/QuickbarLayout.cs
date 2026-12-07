@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 
 namespace CX.Services.Quickbar;
 
@@ -27,70 +28,44 @@ internal sealed partial class QuickbarLayout
     /// <summary>Slots drawn: every strip's twelve.</summary>
     public int Count => Strips * Slots;
 
-    private float StepX => CellPx + GapX;
-    private float StepY => CellPx + GapY;
-    private float StripW => Slots * CellPx + (Slots - 1) * GapX;
+    private RustQuickbarLayoutState ToRust() => new()
+    {
+        X = X, Y = Y, W = W, H = H, S = S, Grip = Grip, GapX = GapX, GapY = GapY,
+        Strips = Strips, SideBySide = SideBySide ? (byte)1 : (byte)0,
+    };
 
     /// <summary>Size the bar for Size <paramref name="s"/>, <paramref name="strips"/> sets shown (clamped 1..3), their
     /// arrangement, whether it has a grip (none while locked), spacing and optional viewport caps.</summary>
     public void Layout(float s, int strips, bool sideBySide, bool grip = true, float gapX = GapPx, float gapY = GapPx,
                        float maxW = 0f, float maxH = 0f)
     {
-        GapX = Math.Max(0f, gapX); GapY = Math.Max(0f, gapY);
-        Grip = grip ? GripPx : 0f;
-        Strips = Math.Clamp(strips, 1, Sets);
-        SideBySide = sideBySide;
-        int across = sideBySide ? Strips : 1, down = sideBySide ? 1 : Strips;
-        float dw = PadPx * 2 + Grip + across * StripW + (across - 1) * StripGapPx;
-        float dh = PadPx * 2 + down * CellPx + (down - 1) * GapY;
-        float rawS = s * BaseScale;
-        if (maxW > 0f && dw > 0f) rawS = MathF.Min(rawS, maxW / dw);
-        if (maxH > 0f && dh > 0f) rawS = MathF.Min(rawS, maxH / dh);
-        S = MathF.Max(0.25f, rawS);
-        W = dw * S;
-        H = dh * S;
+        RustQuickbarLayoutState st = ToRust();
+        RustHost.QuickbarLayoutCompute(ref st, s, strips, sideBySide, grip, gapX, gapY, maxW, maxH);
+        W = st.W; H = st.H; S = st.S; Grip = st.Grip; GapX = st.GapX; GapY = st.GapY;
+        Strips = st.Strips; SideBySide = st.SideBySide != 0;
     }
 
     /// <summary>The set strip <paramref name="k"/> shows while <paramref name="held"/> is the modifier set held: each strip
     /// its fixed set, except that the plain strip shows a held set no strip shows, as vanilla's one row does.</summary>
-    public int SetOfStrip(int k, int held)
-    {
-        int set = SideBySide ? k : Strips - 1 - k;
-        return set == 0 && held >= Strips ? held : set;
-    }
+    public int SetOfStrip(int k, int held) => RustHost.QuickbarSetOfStrip(k, Strips, SideBySide, held);
 
     /// <summary>Engine button index of set <paramref name="set"/>, column <paramref name="col"/>.</summary>
     public static int Button(int set, int col) => set * Slots + col;
 
     /// <summary>The engine button drawn in slot <paramref name="i"/> (0..<see cref="Count"/>-1).</summary>
-    public int ButtonOf(int i, int held) => Button(SetOfStrip(i / Slots, held), i % Slots);
+    public int ButtonOf(int i, int held) => RustHost.QuickbarButtonOf(i, Strips, SideBySide, held);
 
     public void SlotRect(int i, out float x0, out float y0, out float x1, out float y1)
-    {
-        int k = i / Slots, col = i % Slots;
-        float lx = PadPx + Grip + col * StepX + (SideBySide ? k * (StripW + StripGapPx) : 0f);
-        float ly = PadPx + (SideBySide ? 0f : k * StepY);
-        x0 = X + lx * S; y0 = Y + ly * S;
-        x1 = x0 + Cell; y1 = y0 + Cell;
-    }
+        => RustHost.QuickbarSlotRect(ToRust(), i, out x0, out y0, out x1, out y1);
 
     /// <summary>The engine button (0..35) nearest the point, or -1 off the bar: a drop on the frame, a gap (split at its
     /// middle) or the grip still lands on a button, as the stock bar's background takes it, rather than on the ground.</summary>
-    public int SlotAt(float px, float py, int held)
-    {
-        if (!Contains(px, py)) return -1;
-        float lx = (px - X) / S - PadPx - Grip, ly = (py - Y) / S - PadPx;
-        int k = SideBySide ? Math.Clamp((int)((lx + StripGapPx / 2f) / (StripW + StripGapPx)), 0, Strips - 1)
-                           : Math.Clamp((int)((ly + GapY / 2f) / StepY), 0, Strips - 1);
-        if (SideBySide) lx -= k * (StripW + StripGapPx);
-        int col = Math.Clamp((int)((lx + GapX / 2f) / StepX), 0, Slots - 1);
-        return Button(SetOfStrip(k, held), col);
-    }
+    public int SlotAt(float px, float py, int held) => RustHost.QuickbarSlotAt(ToRust(), px, py, held);
 
-    public bool Contains(float px, float py) => px >= X && px < X + W && py >= Y && py < Y + H;
+    public bool Contains(float px, float py) => RustHost.QuickbarContains(ToRust(), px, py);
 
     /// <summary>The move grip: the strip left of the first column.</summary>
-    public bool GripAt(float px, float py) => Grip > 0f && Contains(px, py) && px < X + (PadPx + Grip) * S;
+    public bool GripAt(float px, float py) => RustHost.QuickbarGripAt(ToRust(), px, py);
 }
 
 /// <summary>The bar's key bindings, one chord per engine button: a set's row is twelve space-separated chords

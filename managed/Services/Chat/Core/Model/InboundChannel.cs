@@ -20,10 +20,7 @@ public static class InboundChannel
     public const int NoMinor = -1;
 
     /// <summary>The flag CX files a line under; every line keeps the engine's but a DM-channel one and a DM's tell.</summary>
-    public static uint Filed(uint flag, int minor) =>
-        flag == Shout && (minor == DmChannel || minor == DmChannelFromDm) ? Dm
-        : flag == Dm && minor == TellFromDm ? Dm | Tell
-        : flag;
+    public static uint Filed(uint flag, int minor) => RustHost.ChatFiledChannel(flag, minor);
 
     /// <summary>Hand-written oracle: the minors and flags read from HandleServerToPlayerChat's switch, Linux and Windows.</summary>
     public static void SelfCheck(ExtenderLog log)

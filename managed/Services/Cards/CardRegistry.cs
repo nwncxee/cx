@@ -101,7 +101,7 @@ internal static class CardRegistry
         {
             if (!PanelParser.TryParse(old.Raw, out PanelDecl[] cards, out _, _s.Style)) return null;
             HashSet<float> used = SizesUsed(cards);
-            if (sizes.Union(used).Count() > PanelFonts.MaxFaces)
+            if (!RustHost.CardsFacesWithinLimit(sizes.Union(used).Count(), PanelFonts.MaxFaces))
             {
                 PolicyRefusals.Add(RefusalKind.Card, Prefix + old.Key, old.Raw, FacesWhy);
                 return null;
@@ -180,7 +180,7 @@ internal static class CardRegistry
         foreach (CardSet set in Index.Values)
             if (!string.Equals(set.Key, key, StringComparison.OrdinalIgnoreCase))
                 foreach (PanelDecl c in set.Cards) CardLooks.Collect(c, looks);
-        return looks.Count > CardLimits.MaxLooks;
+        return !RustHost.CardsLooksWithinLimit(looks.Count);
     }
 
     /// <summary>Drops every key whose full policy key (<c>card.&lt;key&gt;</c>) starts with <paramref name="prefix"/>; an empty prefix drops all.</summary>

@@ -140,22 +140,18 @@ internal sealed class PanelLayout
     }
 
     /// <summary>Each channel of <paramref name="a"/> moved <paramref name="t"/> of the way to <paramref name="b"/>.</summary>
-    internal static uint Mix(uint a, uint b, float t)
-    {
-        uint Ch(int sh) => (uint)(((a >> sh) & 0xFF) * (1f - t) + ((b >> sh) & 0xFF) * t) << sh;
-        return Ch(24) | Ch(16) | Ch(8) | Ch(0);
-    }
+    internal static uint Mix(uint a, uint b, float t) => RustHost.PanelLayoutMix(a, b, t);
 
     /// <summary>Soft light round the panel: frames spread outward, each fainter than the one inside it.</summary>
     private void Glow(float w, float h)
     {
         float step = St.GlowStep;
-        int steps = Math.Max(1, (int)MathF.Ceiling(St.GlowSpread * _s / step));
+        int steps = RustHost.PanelLayoutGlowSteps(St.GlowSpread, _s, step);
         uint glow = St.Glow;
         uint rgb = glow & 0xFFFFFF00, a0 = glow & 0xFF;
         for (int n = 1; n <= steps; n++)
         {
-            uint a = (uint)(a0 * MathF.Pow(1f - (n - 1f) / steps, St.GlowFalloff) * St.GlowAlpha);
+            uint a = RustHost.PanelLayoutGlowAlpha(a0, n, steps, St.GlowFalloff, St.GlowAlpha);
             float i = n * step;
             Rect(-i, -i, w + i, -i + step, rgb | a); Rect(-i, h + i - step, w + i, h + i, rgb | a);
             Rect(-i, -i + step, -i + step, h + i - step, rgb | a); Rect(w + i - step, -i + step, w + i, h + i - step, rgb | a);
@@ -187,8 +183,7 @@ internal sealed class PanelLayout
     private void Image(PanelImage i)
     {
         float w = i.W * _s, h = i.H * _s;
-        float x = i.At switch { Anchor.TopRight or Anchor.BottomRight or Anchor.Right => _v.W - w, Anchor.Top or Anchor.Bottom or Anchor.Center => (_v.W - w) / 2f, _ => 0f };
-        float y = i.At switch { Anchor.BottomLeft or Anchor.BottomRight or Anchor.Bottom => _v.H - h, Anchor.Left or Anchor.Right or Anchor.Center => (_v.H - h) / 2f, _ => 0f };
+        RustHost.PanelLayoutAnchorPos(_v.W, _v.H, w, h, (byte)i.At, out float x, out float y);
         AddIcon(Expand(i.Src), x + i.Dx * _s, y + i.Dy * _s, w, h, i.Alpha, i.Crop);
     }
 
@@ -355,11 +350,11 @@ internal sealed class PanelLayout
         foreach (Atom a in _line) { asc = Math.Max(asc, a.Asc); desc = Math.Max(desc, a.Desc); width = Math.Max(width, a.X + a.W); }
         if (emit)
         {
-            float shift = align == 1 ? w - width : align == 2 ? (w - width) / 2f : 0f;
+            float shift = RustHost.PanelLayoutAlignShift(align, w, width);
             float baseline = top + asc;
             foreach (Atom a in _line)
             {
-                float px = x + Math.Max(0f, shift) + a.X;
+                float px = x + shift + a.X;
                 if (a.Icon != null) AddIcon(a.Icon, px, baseline - a.Asc, a.Px, a.Px);
                 else Words(a.Text, px, baseline, a.A, a.K, a.Rgba, a.Italic, a.From, a.To);
             }
@@ -407,23 +402,22 @@ internal sealed class PanelLayout
 
     private void AddIcon(string src, float x, float y, float w, float h, float alpha = 1f, CropRect crop = default)
     {
-        uint item = 0;
-        if (src.StartsWith(ImageNames.Item, StringComparison.Ordinal))
+        byte kind = RustHost.PanelLayoutClassifyIcon(src, out uint item);
+        switch (kind)
         {
-            if (!ImageNames.TryItem(src, out item)) return;
+            case 1:
+                _v.Icons.Add(new IconDraw { Src = src, X = x, Y = y, W = w, H = h, Alpha = alpha, Crop = crop });
+                break;
+            case 2:
+                _v.Icons.Add(new IconDraw { Src = "", Item = item, X = x, Y = y, W = w, H = h, Alpha = alpha, Crop = crop });
+                break;
+            case 3:
+                _v.Icons.Add(new IconDraw { Src = "", Look = src, X = x, Y = y, W = w, H = h, Alpha = alpha });
+                break;
+            case 4:
+                _v.Icons.Add(new IconDraw { Src = "", Model = src[ImageNames.Model.Length..], X = x, Y = y, W = w, H = h, Alpha = alpha });
+                break;
         }
-        else if (src.StartsWith(ImageNames.Look, StringComparison.Ordinal))
-        {
-            _v.Icons.Add(new IconDraw { Src = "", Look = src, X = x, Y = y, W = w, H = h, Alpha = alpha });
-            return;
-        }
-        else if (ImageNames.ModelKey(src) is { } model)
-        {
-            _v.Icons.Add(new IconDraw { Src = "", Model = model, X = x, Y = y, W = w, H = h, Alpha = alpha });
-            return;
-        }
-        else if (src.StartsWith('@')) return;
-        _v.Icons.Add(new IconDraw { Src = item == 0 ? src : "", Item = item, X = x, Y = y, W = w, H = h, Alpha = alpha, Crop = crop });
     }
 
     private void Rect(float x0, float y0, float x1, float y1, uint rgba)
@@ -434,13 +428,11 @@ internal sealed class PanelLayout
 
     private void Frame(float x0, float y0, float x1, float y1, uint rgba, float width, string sides)
     {
-        float t = Math.Max(1f, width * _s);
-        bool top = sides.Contains('t'), bot = sides.Contains('b'), left = sides.Contains('l'), right = sides.Contains('r');
-        if (top) Rect(x0, y0, x1, y0 + t, rgba);
-        if (bot) Rect(x0, y1 - t, x1, y1, rgba);
-        float ya = top ? y0 + t : y0, yb = bot ? y1 - t : y1;
-        if (left) Rect(x0, ya, x0 + t, yb, rgba);
-        if (right) Rect(x1 - t, ya, x1, yb, rgba);
+        Span<float> raw = stackalloc float[16];
+        int n = RustHost.PanelLayoutFrameRects(x0, y0, x1, y1, width, _s, sides, raw);
+        var rects = System.Runtime.InteropServices.MemoryMarshal.Cast<float, System.Numerics.Vector4>(raw);
+        for (int i = 0; i < n; i++)
+            Rect(rects[i].X, rects[i].Y, rects[i].Z, rects[i].W, rgba);
     }
 
     /// <summary>The channels of <paramref name="rgba"/> as 0-1 floats.</summary>
@@ -455,8 +447,5 @@ internal sealed class PanelLayout
         => _v.Back.GradientRect(x0, y0, x1, y1, C(tl), C(tr), C(br), C(bl));
 
     private string Expand(string s)
-    {
-        if (s.IndexOf('{') < 0) return s;
-        return s.Replace("{item.name}", _subject.Name, StringComparison.Ordinal).Replace("{item.stack}", _subject.Stack, StringComparison.Ordinal);
-    }
+        => s.IndexOf('{') < 0 ? s : RustHost.PanelLayoutExpand(s, _subject.Name, _subject.Stack);
 }

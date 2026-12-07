@@ -28,7 +28,8 @@ internal static unsafe class KiwiOptimizeHook
         IntPtr thunk = cx_optimize_thunk(S.Before, S.After);
         if (S.Tried) return S.Hooked;
         S.Tried = true;
-        KiwiOptimizeFn orig = hooks.InstallKiwiOptimize((KiwiOptimizeFn)thunk);
+        nint origPtr = RustHost.NuiKiwiOptimizeAdd(hooks, thunk);
+        KiwiOptimizeFn orig = (KiwiOptimizeFn)origPtr;
         cx_optimize_set_orig(orig);
         return S.Hooked = orig != null;
     }

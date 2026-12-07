@@ -22,28 +22,32 @@ public static class TellRouter
     /// <summary>Decide what to do with an incoming Tell from <paramref name="senderName"/>.</summary>
     public static Decision Route(TellAutoOpen mode, ChatWindow[] windows, int focusedIndex, string senderName)
     {
-        if (mode == TellAutoOpen.Off) return new(TellRoute.None);
-
-        // AC3: a Tell from a player with an existing pinned tab routes there — no duplicate.
-        for (int i = 0; i < windows.Length; i++)
+        int modeTag = mode switch
+        {
+            TellAutoOpen.Off => 0,
+            TellAutoOpen.NewTab => 1,
+            _ => 2,
+        };
+        int existingWin = -1, existingTab = 0;
+        for (int i = 0; i < windows.Length && existingWin < 0; i++)
         {
             var tabs = windows[i].Tabs;
             for (int j = 0; j < tabs.Count; j++)
-                if (tabs[j].PinnedName == senderName) return new(TellRoute.Exists, i, j);
+                if (tabs[j].PinnedName == senderName) { existingWin = i; existingTab = j; break; }
         }
-
-        // AC2: target = first TellsHere window, else focused.
-        int target = focusedIndex;
+        int firstTellsHere = -1;
         for (int i = 0; i < windows.Length; i++)
-            if (windows[i].TellsHere) { target = i; break; }
+            if (windows[i].TellsHere) { firstTellsHere = i; break; }
 
-        if (mode == TellAutoOpen.NewTab)
-            return new(TellRoute.NewTab, target);
-
-        // NewWindow: fall back to new-tab when at the cap.
-        if (windows.Length >= ChatLayout.MaxWindows)
-            return new(TellRoute.NewTab, target);
-        return new(TellRoute.NewWindow, target);
+        RustTellDecision d = RustHost.ChatRouteTell(modeTag, focusedIndex, windows.Length, firstTellsHere, existingWin, existingTab);
+        TellRoute action = d.Action switch
+        {
+            1 => TellRoute.Exists,
+            2 => TellRoute.NewTab,
+            3 => TellRoute.NewWindow,
+            _ => TellRoute.None,
+        };
+        return new(action, d.WindowIndex, d.TabIndex);
     }
 
     /// <summary>Off-device proof of the four ACs + edge cases.</summary>

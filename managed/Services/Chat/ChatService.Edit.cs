@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -13,8 +14,9 @@ namespace CX.Services.Chat;
 /// submit, key + text routing, clipboard, and the keyboard-ownership handshake with the arbiter.</summary>
 public sealed unsafe partial class ChatService
 {
-    /// <summary>Wires the edit buffer, typing state, history file and focus suppression.</summary>
-    private static void InitEditControl(ExtenderLog log, HookService hooks)
+    /// <summary>Wires the edit buffer, typing state, history file and player resolver.
+    /// The vanilla opener hooks live in <c>cx_host::services::chat</c>.</summary>
+    private static void InitEditControl(ExtenderLog log)
     {
         RegisterCommands();            // chat's own commands go on the shared registry like anyone's
         _histPath = HistoryFile.PathBeside(Settings.Path);
@@ -32,14 +34,6 @@ public sealed unsafe partial class ChatService
             _playerResolver = new NativePlayerResolver(getByName, getByCreature);
             log.Info("ChatService: player roster resolver installed (creature-name first, player-name fallback)");
         }
-
-        // Own the three chat openers with skip-original handlers: install the hook but never call
-        // through the trampoline, so the vanilla focus slot stays null and never grabs the keyboard.
-        // Whichever opener the Enter path enters is patched at its entry, so all three flip IsTyping.
-        _ = hooks.InstallSetFocusChatPrompt(&OnOpenFocus);
-        _ = hooks.InstallShowChatPrompt(&OnOpenShow);
-        _ = hooks.InstallPrepChatPromptForTell(&OnOpenTell);
-        _ = hooks.InstallChatPromptSetFocus(&OnOpenSetFocus);
     }
 
     /// <summary>The one chat input line; the native shell drives it, all logic is in Core.</summary>
@@ -65,23 +59,17 @@ public sealed unsafe partial class ChatService
     /// <summary>SDL_TextInputEvent.text is char[32]; scan the null-terminated UTF-8 within it.</summary>
     private const int SdlTextMax = 31;
 
-    // Skip-original openers: never call the trampoline (suppress vanilla focus), just take the keyboard.
-    [UnmanagedCallersOnly] private static void OnOpenFocus(IntPtr self) => Open();
-    [UnmanagedCallersOnly] private static void OnOpenShow(IntPtr self) => Open();
-    [UnmanagedCallersOnly] private static void OnOpenTell(IntPtr self, IntPtr player)
+    // Managed callbacks invoked from cx_host::services::chat skip-original opener hooks.
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void OnRustOpen() => Open();
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustOpenTell(byte* namePtr, nuint nameLen, uint playerId)
     {
-        if (player != IntPtr.Zero)
+        string name = RustHost.ReadLatin1Bytes(namePtr, nameLen);
+        if (name.Length > 0)
         {
-            var plr = new CNWCPlayer(player);
-            IntPtr buf = plr.CreatureName;
-            uint len = plr.CreatureNameLen;
-            if (buf != IntPtr.Zero && len > 0 && len <= 128)
-            {
-                string name = Encoding.Latin1.GetString(new ReadOnlySpan<byte>((void*)buf, (int)len));
-                uint ingestId = plr.PlayerId;
-                StartTellTo(name, ingestId);
-                return;
-            }
+            StartTellTo(name, playerId);
+            return;
         }
         Open();
     }
@@ -89,19 +77,10 @@ public sealed unsafe partial class ChatService
     /// <summary>Skip-original CGuiInGameChatPrompt::SetFocus(CExoString): the player-list "Tell Player"
     /// button (and friends) open the vanilla prompt with a prefill. '/t "Name" ' / '/tp "Name" ' route
     /// into the Tell-tab flow; any other prefill opens the box with the text inserted.</summary>
-    [UnmanagedCallersOnly] private static void OnOpenSetFocus(IntPtr self, IntPtr exo)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustOpenSetFocus(byte* textPtr, nuint textLen)
     {
-        string text = "";
-        if (exo != IntPtr.Zero)
-        {
-            IntPtr buf = *(IntPtr*)exo;
-            uint len = ((ExoStringRec*)exo)->Len;
-            if (buf != IntPtr.Zero && len > 0 && len <= 256)
-            {
-                text = Encoding.Latin1.GetString(new ReadOnlySpan<byte>((void*)buf, (int)len));
-            }
-            if (OperatingSystem.IsWindows()) Native.DestroyExoString(exo);   // Win64: the callee owns the copy
-        }
+        string text = RustHost.ReadLatin1Bytes(textPtr, textLen);
         var (ch, tellTarget, _) = ChatCommands.Parse(text.TrimEnd());
         if (ch == Channel.Tell && !string.IsNullOrEmpty(tellTarget))
         {

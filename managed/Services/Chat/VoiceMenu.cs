@@ -13,13 +13,12 @@ namespace CX.Services.Chat;
 /// <see cref="VoicePanel"/> shows the current category's rows and sends a click to <c>HandleGuiMouseSelection</c>.</summary>
 internal static unsafe class VoiceMenu
 {
-    /// <summary>The menu's lifetime state: the panel, the category its rows were read from, the hooks' originals and the seams.</summary>
+    /// <summary>The menu's lifetime state: the panel, the category its rows were read from, and the seams.
+    /// Engine hooks (<c>CQuickChat::Activate</c>, <c>UnHide</c>) live in <c>cx_host::services::voice_menu</c>.</summary>
     private sealed class VoiceMenuState
     {
         public readonly VoicePanel Panel = new();
         public IntPtr Category, Qc;
-        public QuickChatActivateFn ActivateOrig;
-        public QuickChatUnHideFn UnHideOrig;
         public Window? Window;
         public Func<uint, string> Text = Native.TlkText;
         public Action<IntPtr, int> Select = static (qc, i) => new CQuickChat(qc).QuickChatMouseSelect(i);
@@ -31,17 +30,12 @@ internal static unsafe class VoiceMenu
     /// <summary>The panel, for the chat's self-checks.</summary>
     internal static VoicePanel Panel => S.Panel;
 
-    /// <summary>Hooks the menu's open and unhide and registers its window. Unresolved, the stock panel runs.</summary>
+    /// <summary>Hooks the menu's open and unhide in <c>cx_host::services::voice_menu</c> and registers its window.
+    /// Unresolved, the stock panel runs.</summary>
     internal static void Init(ExtenderLog log, HookService hooks)
     {
-        if (!SymbolMap.Require(log, "Voice command menu", SymbolMap.QuickChatActivate, SymbolMap.QuickChatUnHide,
-                               SymbolMap.QuickChatMouseSelect, SymbolMap.GuiPanelHide)) return;
-        if (!EngineLayout.Require(log, "Voice command menu", "CQuickChat", "CQuickChat_Category")) return;
-        S.ActivateOrig = hooks.InstallQuickChatActivate(&OnActivate);
-        if (S.ActivateOrig == null) return;
-        S.UnHideOrig = hooks.InstallQuickChatUnHide(&OnUnHide);
+        if (!RustHost.VoiceMenuInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<nint, void>)&OnRustOpened)) return;
         S.Window = NewWindow();
-        log.Info("ChatService: the voice command menu draws in the chatbox; the stock panel stays hidden");
     }
 
     /// <summary>The menu's framework Window: drawn after the chat surfaces, so it is above the main chat window.</summary>
@@ -71,22 +65,12 @@ internal static unsafe class VoiceMenu
     /// walked before it, leave such a press or notch to it.</summary>
     internal static bool Covers(float x, float y) => S.Panel.Dragging || S.Panel.Resizing || S.Panel.Hit(x, y);
 
-    [UnmanagedCallersOnly]
-    private static void OnActivate(nint self)
-    {
-        S.ActivateOrig(self);
-        Opened(self);
-    }
-
-    [UnmanagedCallersOnly]
-    private static void OnUnHide(nint self)
-    {
-        if (S.UnHideOrig != null) S.UnHideOrig(self);
-        Opened(self);
-    }
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustOpened(nint qc) => S.Qc = qc;
 
     /// <summary>The engine opened or showed its menu on <paramref name="qc"/>: when active, detach the stock panel's
-    /// model and clear the hidden bit so <c>CQuickChat::UnHide</c> never mistakes our hide for a toggled-off menu.</summary>
+    /// model and clear the hidden bit so <c>CQuickChat::UnHide</c> never mistakes our hide for a toggled-off menu.
+    /// Kept as an internal seam for <c>VoiceMenuRegressions.SelfCheck</c>; live hooks run in <c>cx_host</c>.</summary>
     internal static void Opened(IntPtr qc)
     {
         if (qc == IntPtr.Zero) return;
@@ -161,6 +145,7 @@ internal static unsafe class VoiceMenu
     /// <summary>Forget the open menu, for a self-check's clean start.</summary>
     internal static void Reset()
     {
+        RustHost.VoiceMenuReset();
         S.Category = S.Qc = IntPtr.Zero;
         S.Panel.Open = false;
         S.Panel.CancelGrab();

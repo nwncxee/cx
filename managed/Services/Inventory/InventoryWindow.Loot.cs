@@ -196,12 +196,7 @@ internal sealed partial class InventoryWindow
             _taken++; _takeOid = InventoryModel.Invalid;
         }
         if (now < _takeNext) return;
-        int next = -1;
-        for (int i = 0; i < Loot.Count; i++)
-        {
-            ref InvItem it = ref Loot.Items[i];
-            if (next < 0 || it.Y < Loot.Items[next].Y || it.Y == Loot.Items[next].Y && it.X < Loot.Items[next].X) next = i;
-        }
+        int next = RustHost.InvPickReadingOrder(Loot.FillRects());
         if (next < 0)
         {
             for (int p = 0; p < Loot.Pages; p++) if (Loot.Blank(p)) { Loot.Touch(p); return; }
