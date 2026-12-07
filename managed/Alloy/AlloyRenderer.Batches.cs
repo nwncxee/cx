@@ -1505,7 +1505,7 @@ public sealed unsafe partial class AlloyRenderer
             long tCachedRestage = FrameZones.Now;
             _gCutoutStart = _gOpaqueEnd = _gBlendEnd = _gWaterEnd = _gA2cStart = 0;
             _mvN = 0; _mvSkinned = false; _mvDangly = false;
-            if (_ownCount > _recOwnCap) { _recOwnCap = _ownCount; _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
+            if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
             BeginCasterTouched();
             StageSelectedRange(dynRouted, slotTid, lightingOn);
 
@@ -1596,9 +1596,9 @@ public sealed unsafe partial class AlloyRenderer
         long tRestage = FrameZones.Now;
         _gCutoutStart = _gOpaqueEnd = _gBlendEnd = _gWaterEnd = _gA2cStart = 0;
         _mvN = 0; _mvSkinned = false; _mvDangly = false;   // #392: this pass's mover list, whether or not a velocity pass consumes it
-        // #242: the persistent buffer grows to the high-water ownership count and never shrinks. A growth
-        // reallocates it, so everything in it goes back up on this frame rather than only the movers.
-        if (_ownCount > _recOwnCap) { _recOwnCap = _ownCount; _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
+        // #242: the persistent buffer grows in chunks to the high-water ownership count and never shrinks.
+        // Chunked growth avoids reallocating and re-uploading the whole SSBO on every single streaming arrival.
+        if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
         BeginCasterTouched();
         StageSelectedRange(routed, slotTid, lightingOn);
         // BW2: on a cadence (and every frame under /alloy poll 1), rebuild every staged row the way the cut

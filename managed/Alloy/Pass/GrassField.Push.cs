@@ -79,6 +79,13 @@ internal static unsafe partial class GrassField
 
     private static readonly PushCullState _pushCull = new();
 
+    /// <summary>Reusable spatial-query candidate buffer for <see cref="WalkPushers"/>.</summary>
+    private sealed class PushQueryState
+    {
+        public int[] Candidates = new int[4096];
+    }
+    private static readonly PushQueryState _pushQuery = new();
+
     /// <summary>Generation bumped only when the static cull mask (<c>A</c> channel / window) changes.</summary>
     internal static long VkPushCullGen => _pushCull.CullGen;
 
@@ -147,8 +154,8 @@ internal static unsafe partial class GrassField
 
     /// <summary>Walk the push population once: in <paramref name="collect"/> mode nothing is written and each
     /// accepted object's contribution lands in <see cref="_pushNow"/>; otherwise each is written straight into
-    /// the field. True = the list overflowed <see cref="MaxPushers"/>. A creature bends the grass, anything
-    /// else also clears it under its world box, and an attached object rides its root's push.</summary>
+    /// the field. True = the list overflowed <see cref="MaxPushers"/>. Uses <see cref="DbGrid"/> over the push
+    /// window XY bounds whenever populated so large areas do not scan thousands of far-away objects every frame.</summary>
     private static bool WalkPushers(bool collect)
     {
         if (collect) { _pushNowN = 0; _pushCull.NowN = 0; }
@@ -157,61 +164,93 @@ internal static unsafe partial class GrassField
         bool over = false, cullOn = Grass.Cull.V;
         float shrink = Grass.CullShrink.V, cap = Grass.CullMax.V;
         float rTex = Grass.Push.V > 0f ? Grass.PushRadius.V * _pushPerUnit : 0f;
-        int high = SceneDb.Objects.High;
-        for (int i = 1; i < high; i++)
+        bool useGrid = (DbGrid.Filed + DbGrid.Movers + DbGrid.Unboxed) > 0
+                    && DbGrid.Refused == 0
+                    && !(cullOn && shrink > 1f && !(cap > 0f));
+        if (useGrid)
         {
-            if (!SceneDb.Objects.LiveAt(i) || SceneDb.ObjScene[i].Value != scene.Value) continue;
-            if (collect) _pushWalkedNow++;
-            ObjFlag of = SceneDb.ObjFlags[i];
-            if (SceneDb.ObjKindOf[i] != ObjKind.Model || !SceneDb.ObjVisible[i]
-                || (of & (ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui)) != 0
-                || SceneDb.Objects.Valid(SceneDb.ObjAttachTo[i]))
-            { if (collect) _pushNoGeom++; continue; }
-            if (SceneDb.HitObjClass[i] == ModelClassEffect) { if (collect) _reticles++; continue; }
-            Vector3 lo = SceneDb.HitObjBMin[i], hi = SceneDb.HitObjBMax[i];
-            if (lo.X > hi.X) { if (collect) _pushNoGeom++; continue; }
-            bool creature = (of & ObjFlag.Creature) != 0;
-            Vector3 c = creature ? SceneDb.ObjPos[i] : (lo + hi) * 0.5f;
-            float hx = 0f, hy = 0f;
-            if (cullOn && !creature)
+            float extent = PushRes / _pushPerUnit;
+            float slack = MathF.Max(Grass.Push.V > 0f ? Grass.PushRadius.V : 0f,
+                                    cullOn && shrink > 1f ? cap : 0f) + 1f;
+            Span<CullPlane> boxPlanes = stackalloc CullPlane[6];
+            boxPlanes[0] = new CullPlane(Vector3.UnitX, -_pushOriginX);
+            boxPlanes[1] = new CullPlane(-Vector3.UnitX, _pushOriginX + extent);
+            boxPlanes[2] = new CullPlane(Vector3.UnitY, -_pushOriginY);
+            boxPlanes[3] = new CullPlane(-Vector3.UnitY, _pushOriginY + extent);
+            boxPlanes[4] = CullPlane.KeepsEverything;
+            boxPlanes[5] = CullPlane.KeepsEverything;
+            PushQueryState pq = _pushQuery;
+            int n = DbGrid.Query(boxPlanes, slack, pq.Candidates, 0);
+            if (n >= pq.Candidates.Length && pq.Candidates.Length < SceneDb.MaxObjects)
             {
-                hx = (hi.X - lo.X) * 0.5f * shrink;
-                hy = (hi.Y - lo.Y) * 0.5f * shrink;
-                if (cap > 0f) { hx = MathF.Min(hx, cap); hy = MathF.Min(hy, cap); }
-                if (!(hx > 0.01f) || !(hy > 0.01f) || hx > 500f || hy > 500f) { hx = 0f; hy = 0f; }
+                pq.Candidates = new int[SceneDb.MaxObjects];
+                n = DbGrid.Query(boxPlanes, slack, pq.Candidates, 0);
             }
-            float px = (c.X - _pushOriginX) * _pushPerUnit, py = (c.Y - _pushOriginY) * _pushPerUnit;
-            if (creature) { px = MathF.Round(px); py = MathF.Round(py); }
-            Pusher p = new() { X = px, Y = py, R = rTex, Hx = hx * _pushPerUnit, Hy = hy * _pushPerUnit };
-            bool splat = SplatBounds(p.X, p.Y, p.R, out int sx0, out int sy0, out int sx1, out int sy1);
-            bool cull = CullBounds(p.X, p.Y, p.Hx, p.Hy, out int cx0, out int cy0, out int cx1, out int cy1);
-            bool hasSplat = splat && OnGrass(sx0, sy0, sx1, sy1);
-            bool hasCull = cull && OnGrass(cx0, cy0, cx1, cy1);
-            if (!hasSplat && !hasCull)
-            { if (collect) _pushOut++; continue; }
-            if (!collect) { WritePusher(in p); continue; }
-            _pushers++;
-            if (hasCull)
-            {
-                _cullers++;
-                if (_pushCull.NowN < MaxPushers) _pushCull.Now[_pushCull.NowN++] = new Pusher { X = p.X, Y = p.Y, Hx = p.Hx, Hy = p.Hy };
-            }
-            if (_pushNowN < MaxPushers) _pushNow[_pushNowN++] = p;
-            else if (!over)
-            {
-                over = true;
-                _pushOver++;
-                if (!_pushOverSaid)
-                {
-                    _pushOverSaid = true;
-                    _log?.Always($"GrassField: more than {MaxPushers} objects displace the grass at once -- the push "
-                               + "field is rebuilt whole every such frame (nothing is dropped, it is just not "
-                               + "incremental). Census the area and raise MaxPushers.");
-                }
-            }
+            for (int k = 0; k < n; k++)
+                VisitPusherObject(pq.Candidates[k], scene, collect, cullOn, shrink, cap, rTex, ref over);
+        }
+        else
+        {
+            int high = SceneDb.Objects.High;
+            for (int i = 1; i < high; i++)
+                VisitPusherObject(i, scene, collect, cullOn, shrink, cap, rTex, ref over);
         }
         if (collect) _pushWalked += _pushWalkedNow;
         return over;
+    }
+
+    private static void VisitPusherObject(int i, DbId scene, bool collect, bool cullOn, float shrink, float cap,
+                                          float rTex, ref bool over)
+    {
+        if (!SceneDb.Objects.LiveAt(i) || SceneDb.ObjScene[i].Value != scene.Value) return;
+        if (collect) _pushWalkedNow++;
+        ObjFlag of = SceneDb.ObjFlags[i];
+        if (SceneDb.ObjKindOf[i] != ObjKind.Model || !SceneDb.ObjVisible[i]
+            || (of & (ObjFlag.Tile | ObjFlag.Sky | ObjFlag.Gui)) != 0
+            || SceneDb.Objects.Valid(SceneDb.ObjAttachTo[i]))
+        { if (collect) _pushNoGeom++; return; }
+        if (SceneDb.HitObjClass[i] == ModelClassEffect) { if (collect) _reticles++; return; }
+        Vector3 lo = SceneDb.HitObjBMin[i], hi = SceneDb.HitObjBMax[i];
+        if (lo.X > hi.X) { if (collect) _pushNoGeom++; return; }
+        bool creature = (of & ObjFlag.Creature) != 0;
+        Vector3 c = creature ? SceneDb.ObjPos[i] : (lo + hi) * 0.5f;
+        float hx = 0f, hy = 0f;
+        if (cullOn && !creature)
+        {
+            hx = (hi.X - lo.X) * 0.5f * shrink;
+            hy = (hi.Y - lo.Y) * 0.5f * shrink;
+            if (cap > 0f) { hx = MathF.Min(hx, cap); hy = MathF.Min(hy, cap); }
+            if (!(hx > 0.01f) || !(hy > 0.01f) || hx > 500f || hy > 500f) { hx = 0f; hy = 0f; }
+        }
+        float px = (c.X - _pushOriginX) * _pushPerUnit, py = (c.Y - _pushOriginY) * _pushPerUnit;
+        if (creature) { px = MathF.Round(px); py = MathF.Round(py); }
+        Pusher p = new() { X = px, Y = py, R = rTex, Hx = hx * _pushPerUnit, Hy = hy * _pushPerUnit };
+        bool splat = SplatBounds(p.X, p.Y, p.R, out int sx0, out int sy0, out int sx1, out int sy1);
+        bool cull = CullBounds(p.X, p.Y, p.Hx, p.Hy, out int cx0, out int cy0, out int cx1, out int cy1);
+        bool hasSplat = splat && OnGrass(sx0, sy0, sx1, sy1);
+        bool hasCull = cull && OnGrass(cx0, cy0, cx1, cy1);
+        if (!hasSplat && !hasCull)
+        { if (collect) _pushOut++; return; }
+        if (!collect) { WritePusher(in p); return; }
+        _pushers++;
+        if (hasCull)
+        {
+            _cullers++;
+            if (_pushCull.NowN < MaxPushers) _pushCull.Now[_pushCull.NowN++] = new Pusher { X = p.X, Y = p.Y, Hx = p.Hx, Hy = p.Hy };
+        }
+        if (_pushNowN < MaxPushers) _pushNow[_pushNowN++] = p;
+        else if (!over)
+        {
+            over = true;
+            _pushOver++;
+            if (!_pushOverSaid)
+            {
+                _pushOverSaid = true;
+                _log?.Always($"GrassField: more than {MaxPushers} objects displace the grass at once -- the push "
+                           + "field is rebuilt whole every such frame (nothing is dropped, it is just not "
+                           + "incremental). Census the area and raise MaxPushers.");
+            }
+        }
     }
 
     /// <summary>One collected pusher into the field, growing <see cref="_pushRx0"/>..<see cref="_pushRy1"/> by

@@ -333,6 +333,7 @@ public sealed unsafe partial class AlloyRenderer
         RecipeFlag rf = DrawRecipe.Flags(recipe);
         ObjFlag of = (uint)o < SceneDb.MaxObjects ? SceneDb.ObjFlags[o] : ObjFlag.None;
         _oDbPart[i] = part; _oDbRecipe[i] = recipe;
+        _moverSlots.Set(i, (of & ObjFlag.Static) == 0);
         LinkSlotRecipe(i, recipe);
         SyncPltSlotTrack(i, part, recipe);
         _oEntry[i] = -1;
@@ -424,6 +425,7 @@ public sealed unsafe partial class AlloyRenderer
                 _oDecal[i] = decal; _oCls[i] = cls; _oWash[i] = wash;
                 if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags);
                 if (clsMoved) { DbSyncCastOk(i); CasterGen++; CasterPass.ListChanged(); }
+                if (!IsMover(i)) InvalidateStaticOrder();
                 DbSetGen++;
                 routeMoved = true;
             }
@@ -623,6 +625,7 @@ public sealed unsafe partial class AlloyRenderer
         bool oldBlended = oldCls == (byte)AlloyClass.Blended;
         bool newBlended = cls == (byte)AlloyClass.Blended;
         _oCls[i] = cls; _oLit[i] = lit; _oA2c[i] = a2c; _oDecal[i] = decal; _oWash[i] = wash;
+        if (!IsMover(i)) InvalidateStaticOrder();
         _oSrc[i] = (byte)DrawRecipe.Src(recipe); _oDst[i] = (byte)DrawRecipe.Dst(recipe);
         if (casterFactsMoved)
         {
@@ -1551,11 +1554,12 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.OwnCount || _oDbPart[i] >= 0)
-            { UnlinkSlotRecipe(i); ClearStageDepMask(i); _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
+            { UnlinkSlotRecipe(i); _moverSlots.Set(i, false); ClearStageDepMask(i); _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
         _contentSpill.LastFreeSerial = -1;
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
         _dbSeated = 0; _dbReleased = 0; _dbNoRange = 0;
+        InvalidateStaticOrder();
         _gridOrder.GridGen++;
         _gridOrder.DynGen++;
         ResetSphereDirty();
@@ -1656,14 +1660,49 @@ public sealed unsafe partial class AlloyRenderer
         for (int s = 0; s < slots.Length && s < wantCls.Length; s++)
             check.Expect(_oCls[slots[s]] == wantCls[s], $"slot {s} kept the class its recipe gave it");
 
-        // A mover-only edge (DbSetChanged(world: false)) must refresh order ranks and _dynList without
-        // triggering an AreaGrid rebuild (_visIndexGen stays put).
+        // Chunked persistent-buffer growth avoids reallocating on every incremental slot arrival.
+        check.Expect(NextRecordOwnCap(0, 0) == 0
+                     && NextRecordOwnCap(1, 0) == RecOwnCapChunk
+                     && NextRecordOwnCap(RecOwnCapChunk, RecOwnCapChunk) == RecOwnCapChunk
+                     && NextRecordOwnCap(RecOwnCapChunk + 1, RecOwnCapChunk) == RecOwnCapChunk * 2
+                     && NextRecordOwnCap(MaxOwned, MaxOwned - 10) == MaxOwned,
+                     "NextRecordOwnCap grows in fixed chunks and clamps at MaxOwned");
+
+        // Snapshot full radix output, then run a DynOnly incremental merge rebuild and verify bit-for-bit parity.
+        int[] fullOrder = new int[_orderCount];
+        int[] fullRank = new int[slots.Length];
+        int[] fullStart = new int[AlloyClasses.Count];
+        int[] fullEnd = new int[AlloyClasses.Count];
+        int fullLit = _litCount;
+        int fullSkin = _skinCount;
+        Array.Copy(_order, fullOrder, _orderCount);
+        for (int s = 0; s < slots.Length; s++) fullRank[s] = _orderRank[slots[s]];
+        Array.Copy(_clsStart, fullStart, AlloyClasses.Count);
+        Array.Copy(_clsEnd, fullEnd, AlloyClasses.Count);
+
+        // A mover-only edge (DbSetChanged(world: false)) must hit the cached-static merge path and refresh order
+        // ranks and _dynList without triggering an AreaGrid rebuild (_visIndexGen stays put).
         int idxGenBefore = _visIndexGen;
         int dynVisBefore = _gridOrder.VisDynGen;
+        long fastBefore = _orderSort.DynFastRebuilds;
         DbSetChanged(world: false);
         int liveMover = DbOrder();
-        check.Expect(liveMover == slots.Length && _visIndexGen == idxGenBefore && _gridOrder.VisDynGen == dynVisBefore + 1,
-                     "a mover-only order rebuild skips AreaGrid rebuild while advancing the dynamic visible-set generation");
+        bool orderParity = liveMover == fullOrder.Length && _litCount == fullLit && _skinCount == fullSkin;
+        for (int k = 0; orderParity && k < liveMover; k++) orderParity &= _order[k] == fullOrder[k];
+        for (int s = 0; orderParity && s < slots.Length; s++) orderParity &= _orderRank[slots[s]] == fullRank[s];
+        for (int c = 0; orderParity && c < AlloyClasses.Count; c++)
+            orderParity &= _clsStart[c] == fullStart[c] && _clsEnd[c] == fullEnd[c];
+        check.Expect(liveMover == slots.Length && _visIndexGen == idxGenBefore && _gridOrder.VisDynGen == dynVisBefore + 1
+                     && _orderSort.DynFastRebuilds == fastBefore + 1 && orderParity,
+                     "a mover-only order rebuild uses the cached-static linear merge with exact parity and skips AreaGrid rebuild");
+
+        // Invalidating static order keys forces a fresh static cache build rather than reusing stale static keys.
+        long fastBeforeInval = _orderSort.DynFastRebuilds;
+        InvalidateStaticOrder();
+        DbSetChanged(world: false);
+        int liveAfterInval = DbOrder();
+        check.Expect(liveAfterInval == slots.Length && _orderSort.DynFastRebuilds == fastBeforeInval && _orderSort.StaticValid,
+                     "InvalidateStaticOrder bypasses the cached-static fast path and refreshes the static cache");
         return check.Ok;
     }
 
@@ -1681,6 +1720,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly OrderChurnState _churn = new();
     private static readonly ContentSpillState _contentSpill = new();
     private static readonly PltSlotSetState _pltSlots = new();
+    private static readonly PltSlotSetState _moverSlots = new();
 
     /// <summary>Compact dense set of seated DB slots whose diffuse texture is <see cref="TexKind.Plt"/> or still
     /// <see cref="TexKind.Auto"/>, so PLT colour/palette writes never walk non-PLT world geometry.</summary>
@@ -1705,6 +1745,12 @@ public sealed unsafe partial class AlloyRenderer
                 if (idx != Count) { Slots[idx] = last; Index[last] = idx; }
                 Index[slot] = -1;
             }
+        }
+
+        public void Clear()
+        {
+            for (int k = 0; k < Count; k++) Index[Slots[k]] = -1;
+            Count = 0;
         }
     }
 
