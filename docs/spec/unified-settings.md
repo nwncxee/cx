@@ -371,6 +371,7 @@ copy.
 | ui.edgesnap | Snap to screen edges | T | on | U | L | — | Dragged windows stick to the screen edge and to each other. |
 | ui.textedit | Modern editing in game text boxes | T | on | U | L | — | The game's own text boxes get selection (mouse drag, double-click, Shift+arrows, Ctrl+A), Ctrl+C/X/V, and Ctrl+arrow/Backspace/Delete by word. Needs the Alloy renderer. |
 | ui.streaming | Show streaming progress | T | on | U | L | — | A thin bar at the top of the screen while the area is still arriving after the load screen: textures, geometry and light charts. You can play meanwhile; it hides once everything has landed. Needs the Alloy renderer. |
+| ui.hidehudcursor | Hide cursor when HUD is hidden | T | **off** | U | L | — | Hides the mouse cursor while the HUD is toggled off with H in any camera mode. Camera movement and clicking still work normally; the cursor reappears for dialogs, menus, and when the window loses focus. |
 | ui.hoverfocus | Focus a window by hovering | T | off | A | L | — | A CX window takes the keyboard when the pointer rests on it, without a click. |
 | ui.snap | Snap windows to a grid | T | off | A | L | — | Dragged windows land on grid points. |
 | ui.gridpx | Grid size | D | 25 / 50 / 75 / 100 / 150 / 200 px · 50 | A | L | — | Spacing of the grid points, in screen px. |
@@ -1000,7 +1001,7 @@ The same submenu holds group `actioncam` (513, *Action camera*), no master: the 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | actioncam.key | Action camera toggle key | K | Unbound | U | L | — | Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. A key or Mouse4 / Mouse5. An upgrade keeps the key the old per-mode `actionkey` held (Top Down's, else Chase Cam's, else Driving's, else `]`), once. |
-| actioncam.hidehudcursor | Hide cursor when HUD is hidden | T | **on** | U | L | — | Under the action camera, hides the crosshair and the mouse cursor while the HUD is toggled off with H (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally; outside the action camera the cursor stays visible. |
+| actioncam.hidehudcursor | Hide cursor when HUD is hidden | T | **on** | U | L | — | Under the action camera, hides the crosshair and the mouse cursor while the HUD is toggled off with H (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally. To hide the cursor outside the action camera too, enable Interface » Windows & text » Hide cursor when HUD is hidden. |
 | actioncam.migrated | — | T | off | H | L | — | Set once that upgrade has run, so a key the player clears stays cleared. |
 
 **Targeting** — group `tabtarget` (520). Master = the whole mode; off = stock Tab and stock

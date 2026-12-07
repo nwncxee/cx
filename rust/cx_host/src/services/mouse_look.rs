@@ -133,6 +133,7 @@ impl MouseLookState {
 
 static STATE: SpinMutex<MouseLookState> = SpinMutex::new(MouseLookState::new());
 static HIDE_HUD_CURSOR: KnobRef = KnobRef::new(b"actioncam.hidehudcursor");
+static UI_HIDE_HUD_CURSOR: KnobRef = KnobRef::new(b"ui.hidehudcursor");
 
 static ACTION_HELD: AtomicBool = AtomicBool::new(false);
 static CROSSHAIR_VISIBLE: AtomicBool = AtomicBool::new(false);
@@ -350,7 +351,7 @@ pub(crate) const fn hud_crosshair_hidden_for(
 #[inline]
 pub fn hud_crosshair_hidden() -> bool {
     hud_crosshair_hidden_for(
-        HIDE_HUD_CURSOR.bool_or(true),
+        HIDE_HUD_CURSOR.bool_or(true) || UI_HIDE_HUD_CURSOR.bool_or(false),
         game_gate::in_game(),
         game_gate::in_world(),
         game_gate::options_open(),
@@ -361,7 +362,8 @@ pub fn hud_crosshair_hidden() -> bool {
 
 #[inline]
 pub(crate) const fn hud_cursor_hidden_for(
-    enabled: bool,
+    hide_in_action_cam: bool,
+    hide_always: bool,
     action_allowed: bool,
     in_game: bool,
     in_world: bool,
@@ -371,8 +373,7 @@ pub(crate) const fn hud_cursor_hidden_for(
     keyboard_free: bool,
     focused: bool,
 ) -> bool {
-    enabled
-        && action_allowed
+    (hide_always || (hide_in_action_cam && action_allowed))
         && in_world
         && !in_game
         && !options_open
@@ -386,6 +387,7 @@ pub(crate) const fn hud_cursor_hidden_for(
 pub fn hud_cursor_hidden() -> bool {
     hud_cursor_hidden_for(
         HIDE_HUD_CURSOR.bool_or(true),
+        UI_HIDE_HUD_CURSOR.bool_or(false),
         mode_action_allowed(mode()),
         game_gate::in_game(),
         game_gate::in_world(),
@@ -1557,31 +1559,33 @@ mod tests {
 
     #[test]
     fn hud_cursor_hidden_requires_knob_hidden_hud_and_clear_gates() {
-        // When disabled: never hides cursor or crosshair.
-        assert!(!hud_cursor_hidden_for(false, true, false, true, false, false, false, true, true));
+        // Both toggles off: never hides cursor.
+        assert!(!hud_cursor_hidden_for(false, false, true, false, true, false, false, false, true, true));
 
-        // Outside Action Camera (action_allowed=false): hiding GUI must NOT hide the OS cursor.
-        assert!(!hud_cursor_hidden_for(true, false, false, true, false, false, false, true, true));
+        // Default (actioncam=on, ui=off): hides in Action Camera, stays visible outside Action Camera.
+        assert!(hud_cursor_hidden_for(true, false, true, false, true, false, false, false, true, true));
+        assert!(!hud_cursor_hidden_for(true, false, false, false, true, false, false, false, true, true));
 
-        // On + Action Camera enabled + HUD toggled off (in_world=true, in_game=false) + clear gates: hides cursor.
-        assert!(hud_cursor_hidden_for(true, true, false, true, false, false, false, true, true));
+        // Global toggle on (ui.hidehudcursor=on): hides even outside Action Camera.
+        assert!(hud_cursor_hidden_for(false, true, false, false, true, false, false, false, true, true));
+        assert!(hud_cursor_hidden_for(true, true, false, false, true, false, false, false, true, true));
 
         // HUD visible: does not hide.
-        assert!(!hud_cursor_hidden_for(true, true, true, true, false, false, false, true, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, true, true, false, false, false, true, true));
         // Main menu / loading screen: does not hide.
-        assert!(!hud_cursor_hidden_for(true, true, false, false, false, false, false, true, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, false, false, false, false, false, true, true));
         // Off-device tests with only in_game=true: does not hide.
-        assert!(!hud_cursor_hidden_for(true, true, true, false, false, false, false, true, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, true, false, false, false, false, true, true));
         // ESC / Options menu open: cursor must be visible.
-        assert!(!hud_cursor_hidden_for(true, true, false, true, true, false, false, true, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, false, true, true, false, false, true, true));
         // Cutscene active: leave cutscene cursor alone.
-        assert!(!hud_cursor_hidden_for(true, true, false, true, false, true, false, true, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, false, true, false, true, false, true, true));
         // Native dialog open: cursor must be visible.
-        assert!(!hud_cursor_hidden_for(true, true, false, true, false, false, true, true, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, false, true, false, false, true, true, true));
         // CX modal / chat typing owns keyboard: cursor must be visible.
-        assert!(!hud_cursor_hidden_for(true, true, false, true, false, false, false, false, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, false, true, false, false, false, false, true));
         // Window unfocused: cursor must not be held hidden.
-        assert!(!hud_cursor_hidden_for(true, true, false, true, false, false, false, true, false));
+        assert!(!hud_cursor_hidden_for(true, true, true, false, true, false, false, false, true, false));
     }
 
     #[test]
@@ -1601,7 +1605,7 @@ mod tests {
         // HUD hidden during CX dialog (keyboard_free=false): crosshair stays hidden, OS cursor is NOT held hidden
         // so unlocking with Alt shows the cursor to click dialogue options.
         assert!(hud_crosshair_hidden_for(true, false, true, false, false, true));
-        assert!(!hud_cursor_hidden_for(true, true, false, true, false, false, false, false, true));
+        assert!(!hud_cursor_hidden_for(true, true, true, false, true, false, false, false, false, true));
         // HUD visible or knob off: crosshair is not hidden.
         assert!(!hud_crosshair_hidden_for(false, false, true, false, false, true));
         assert!(!hud_crosshair_hidden_for(true, true, true, false, false, true));

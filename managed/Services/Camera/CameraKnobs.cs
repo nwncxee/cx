@@ -242,7 +242,7 @@ internal static class ActionCam
         Key = G.KeyBind("key", "Action camera toggle key", changed: MouseLookService.ActionKeyChanged,
                         help: "Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. Unbound at first; Backspace while it waits clears it.");
         HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor when HUD is hidden", true, changed: MouseLookService.SyncAction,
-                                 help: "Under the action camera, hides the crosshair and the mouse cursor while the HUD is toggled off with H (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally; outside the action camera the cursor stays visible.");
+                                 help: "Under the action camera, hides the crosshair and the mouse cursor while the HUD is toggled off with H (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally. To hide the cursor outside the action camera too, enable Interface » Windows & text » Hide cursor when HUD is hidden.");
         Migrated = G.Toggle("migrated", "migrated", false, Tier.Hidden);
         Migrate(Settings.Existed);
     }
