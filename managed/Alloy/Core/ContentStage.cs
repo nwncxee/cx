@@ -62,8 +62,10 @@ internal static partial class ContentStage
         /// <summary>Does the post body write the fragment's alpha (whether alpha-only or alongside colour edits), so a
         /// <c>Transparency 1</c> material blends off what the stage writes?</summary>
         public bool SetsAlpha;
+        /// <summary>Does the fragment half write <c>gl_FragDepth</c> (in OpenGL <c>[0, 1]</c> window depth)?</summary>
+        public bool WritesDepth;
         /// <summary>Does the pair have to draw forward, with no deferred twin?</summary>
-        public bool ForwardOnly => Post && !AlphaPost || ReadsLights;
+        public bool ForwardOnly => Post && !AlphaPost || ReadsLights || WritesDepth;
         /// <summary>What the pair's log line says about its route.</summary>
         public string RouteNote => (!Post ? "" : AlphaPost ? ", sets its alpha after the lighting call" : ", edits on the lit colour (forward only)") + (ReadsLights ? ", lights itself (forward only)" : "");
         /// <summary>Does the fragment half name <see cref="ContentStage.SelfIllumName"/>? Only then does its program zero and add it,
@@ -135,6 +137,7 @@ internal static partial class ContentStage
             r.Cuts = Regex.IsMatch(flat, @"\bdiscard\b|\bAlphaDiscard\s*\(") || WritesAlpha(flat) || OwnCoverage.IsMatch(flat);
             r.NoKeyhole = Keyholing(flat) == 0;
             r.SelfIllum = SelfIllumUse.IsMatch(flat);
+            r.WritesDepth = !sky && FragDepthUse.IsMatch(flat);
         }
 
         var supplied = Supplied(env, vanillaDefs, ahead);
@@ -145,7 +148,13 @@ internal static partial class ContentStage
         bool mainOut = fragment && sky && VanillaShader.HasMainOut(ahead);
         text = MainFn.Replace(text, $"void {(fragment ? (sky ? SkyMainFn : PreFn) : VertexFn)}()");
         if (fragment) text = ToWorkingColour(text, mainOut ? VanillaShader.MainOut : null);
-        if (fragment && !sky) text = TexUnit0Read.Replace(text, "CxTexUnit0(");
+        if (fragment && !sky)
+        {
+            text = TexUnit0Read.Replace(text, "CxTexUnit0(");
+            text = TexFbColorRead.Replace(text, "CxTexFBColor(");
+            text = TexFbColorLodRead.Replace(text, "CxTexFBColorLod(");
+            if (r.WritesDepth) text = FragDepthUse.Replace(text, "cxContentFragDepth");
+        }
         text = VanillaShader.PltSchemeDecl.Replace(text, "");
         text = Indexed(text, PltSchemeOpen, fragment ? "CxPltScheme(vDraw, " : "CxPltScheme(cxConDraw, ");
         text = BonesDecl.Replace(text, "");
@@ -181,6 +190,8 @@ internal static partial class ContentStage
         if (skyLanes != null && skyLanes.Count > 0)
             foreach (int l in skyLanes.OrderBy(x => x))
                 sb.Append("uniform vec4 cxSkyP").Append(l).Append(";\nuniform int cxSkyOn").Append(l).Append(";\n");
+        if (fragment && !sky && r.WritesDepth)
+            sb.Append("float cxContentFragDepth = -1.0;\n");
         foreach (string n in undef) sb.Append("#undef ").Append(n).Append('\n');
         sb.Append(text).Append('\n');
         if (fragment) { if (!sky) FragmentWrapper(sb, r); } else VertexWrapper(sb);
@@ -197,6 +208,7 @@ internal static partial class ContentStage
             if (r.AlphaPost) sb.Append("#define CX_CONTENT_ALPHA_POST 1\n");
             if (EnvStage.IsMatch(flat)) sb.Append("#define CX_CONTENT_ENVMAP 1\n");
             if (r.SelfIllum) sb.Append("#define CX_CONTENT_SELFILLUM 1\n");
+            if (r.WritesDepth) sb.Append("#define CX_CONTENT_FRAGDEPTH 1\n");
             sb.Append("bool CxHostSurface(int feat)\n{\n")
               .Append("    if (feat < CX_FEAT_CONTENT0) return false;\n")
               .Append("    CxContentBody();\n")
@@ -213,11 +225,20 @@ internal static partial class ContentStage
         sb.Append("void CxContentBody()\n{\n")
           .Append("    cxConUV = CxHostUV;\n")
           .Append("    cxConRow = CxContentRow(vDraw);\n");
+        if (r.WritesDepth) sb.Append("    cxContentFragDepth = -1.0;\n");
         if (r.ReadsLights) sb.Append("    CxConFillLights();\n");
         if (r.SelfIllum) sb.Append("    ").Append(SelfIllumName).Append(" = vec3(0.0);\n");
         sb.Append("    fEnvMapLevel = CxHostMat.z;\n")
           .Append("    fOcclusion = 1.0;\n")
+          .Append("    mat3 cxConViewR = mat3(m_view);\n")
+          .Append("    vFragmentNormal = cxConViewR * vFragmentNormal;\n")
+          .Append("    vSurfaceNormal = cxConViewR * vSurfaceNormal;\n")
+          .Append("    vViewToSurface_n = cxConViewR * vViewToSurface_n;\n")
           .Append("    ").Append(PreFn).Append("();\n")
+          .Append("    mat3 cxConViewInvR = mat3(m_view_inv);\n")
+          .Append("    vFragmentNormal = cxConViewInvR * vFragmentNormal;\n")
+          .Append("    vSurfaceNormal = cxConViewInvR * vSurfaceNormal;\n")
+          .Append("    vViewToSurface_n = cxConViewInvR * vViewToSurface_n;\n")
           .Append("    fSpecularity = MATERIAL_SPECULARITY_VALUE;\n")
           .Append("    fRoughness = MATERIAL_ROUGHNESS_VALUE;\n")
           .Append("    fMetallicness = MATERIAL_METALLICNESS_VALUE;\n")
@@ -226,26 +247,53 @@ internal static partial class ContentStage
         // the engine hands the post body the colour ApplyStandardShader leaves: display space, and back again
         sb.Append("vec4 CxHostPost(vec4 c)\n{\n")
           .Append("    FragmentColor = vec4(RevertColorSpace(c.rgb), c.a);\n")
+          .Append("    mat3 cxConViewR = mat3(m_view);\n")
+          .Append("    vFragmentNormal = cxConViewR * vFragmentNormal;\n")
+          .Append("    vSurfaceNormal = cxConViewR * vSurfaceNormal;\n")
+          .Append("    vViewToSurface_n = cxConViewR * vViewToSurface_n;\n")
           .Append("    ").Append(PostFn).Append("();\n")
+          .Append("    mat3 cxConViewInvR = mat3(m_view_inv);\n")
+          .Append("    vFragmentNormal = cxConViewInvR * vFragmentNormal;\n")
+          .Append("    vSurfaceNormal = cxConViewInvR * vSurfaceNormal;\n")
+          .Append("    vViewToSurface_n = cxConViewInvR * vViewToSurface_n;\n")
           .Append("    return vec4(ApplyColorSpace(FragmentColor.rgb), FragmentColor.a);\n}\n");
     }
 
-    /// <summary>The vertex half's wrapper: the stock outputs seeded from Alloy's own, the stage run, and what it left read
-    /// back into the lit stage's varyings -- the tangent turned by the record's UV rotation as Alloy's own is.</summary>
+    /// <summary>The vertex half's wrapper: the stock outputs seeded from Alloy's own in view space and OpenGL clip z,
+    /// the stage run, and what it left converted back into Alloy's world varyings and reversed-Z clip space.</summary>
     private static void VertexWrapper(StringBuilder sb)
         => sb.Append("bool CxHostVertex(CxDraw d, int id, int bb)\n{\n")
              .Append("    cxConD = d;\n    cxConDraw = id;\n    cxConBone = bb;\n    cxConRow = CxContentRow(id);\n")
-             .Append("    cxConMv = d.model;\n    cxConMv[3].xyz -= uEyePos;\n")
-             .Append("    cxConMvp = cxVP * d.model;\n")
-             .Append("    cxConProj = cxVP;\n    cxConProj[3] += cxVP * vec4(uEyePos, 0.0);\n")
-             .Append("    vPosView = vWorld - uEyePos;\n    vPosWorld = vWorld;\n")
-             .Append("    vVertexNormal = vNrm;\n    vVertexTangent = cxTanW;\n    fTextureHandedness = aTangent.w;\n")
+             .Append("#if defined(CX_CAST) || defined(CX_CAST_LAYER)\n")
+             .Append("    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n")
+             .Append("#else\n")
+             .Append("    cxConV = uCapture == 0 ? uEngView : CxConView(-uEyePos);\n")
+             .Append("    cxConVInv = uCapture == 0 ? uEngViewInv : CxConView(uEyePos);\n")
+             .Append("#endif\n")
+             .Append("    cxConVpGl = CxConUnfoldVp(cxVP);\n")
+             .Append("    cxConMv = cxConV * d.model;\n")
+             .Append("    cxConMvp = cxConVpGl * d.model;\n")
+             .Append("    cxConProj = cxConVpGl * cxConVInv;\n")
+             .Append("    vPosView = (cxConV * vec4(vWorld, 1.0)).xyz;\n    vPosWorld = vWorld;\n")
+             .Append("    vVertexNormal = mat3(cxConV) * vNrm;\n    vVertexTangent = mat3(cxConV) * cxTanW;\n    fTextureHandedness = aTangent.w;\n")
              .Append("    vVertexTexCoords = vUV;\n")
+             .Append("#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n")
+             .Append("    float cxZBefore = gl_Position.z, cxWBefore = gl_Position.w;\n")
+             .Append("    float cxGlZ = cxWBefore - 2.0 * cxZBefore;\n")
+             .Append("    gl_Position.z = cxGlZ;\n")
+             .Append("#endif\n")
              .Append("    ").Append(VertexFn).Append("();\n")
-             .Append("    vWorld = vPosView + uEyePos;\n")
-             .Append("    vNrm = vVertexNormal;\n")
-             .Append("    vec3 b = cross(vVertexNormal, vVertexTangent) * fTextureHandedness;\n")
-             .Append("    vTan = vec4(d.rot.x * vVertexTangent - d.rot.y * b, fTextureHandedness);\n")
+             .Append("#if !defined(CX_CAST) && !defined(CX_CAST_LAYER)\n")
+             .Append("    if (gl_Position.z != cxGlZ || gl_Position.w != cxWBefore)\n")
+             .Append("        gl_Position.z = 0.5 * (gl_Position.w - gl_Position.z);\n")
+             .Append("    else\n")
+             .Append("        gl_Position.z = cxZBefore;\n")
+             .Append("#endif\n")
+             .Append("    vWorld = (cxConVInv * vec4(vPosView, 1.0)).xyz;\n")
+             .Append("    vNrm = mat3(cxConVInv) * vVertexNormal;\n")
+             .Append("    vec3 tanW = mat3(cxConVInv) * vVertexTangent;\n")
+             .Append("    vec3 b = cross(vNrm, tanW) * fTextureHandedness;\n")
+             .Append("    vTan = vec4(d.rot.x * tanW - d.rot.y * b, fTextureHandedness);\n")
              .Append("    vUV = vVertexTexCoords;\n")
              .Append("    vDepth = gl_Position.w;\n")
              .Append("    return true;\n}\n");

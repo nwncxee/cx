@@ -73,7 +73,7 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 | --- | --- | --- |
 | `cx_cap_itemicon` | `1` | `@item:<hex>` images |
 | `cx_cap_lookicon` | `1` | `@look:<hex>` images |
-| `cx_cap_card` | `9` | Rich tooltip cards and `cardstyle` (`9` adds `glowfalloff`, `glowstep`, `diagmix`, `pulseshape`) |
+| `cx_cap_card` | `10` | Rich tooltip cards and `cardstyle` (`10` adds stock/CX item cards via `@item:<hex>`/`@item:*`, automatic tooltip suppression, and raw JSON card values in `cx_policy`) |
 | `cx_cap_nuirender` | `1` | Per-window `nui.<id>.*` render keys (only advertised while Alloy is drawing NUI) |
 | `cx_cap_modelview` | `9` | `@model:<key>` 3D views (`8` adds hex colors; `9` adds `vfx=all`) |
 | `cx_cap_heldimage` | `3` | `held.image` |

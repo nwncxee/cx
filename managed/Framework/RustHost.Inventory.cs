@@ -445,6 +445,9 @@ public static unsafe partial class RustHost
     private static extern nuint cxrs_inv_item_name(uint oid, byte* outBuf, nuint cap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_inv_item_tooltip(uint oid, byte* outBuf, nuint cap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_inv_send_status(byte visible);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -606,11 +609,20 @@ public static unsafe partial class RustHost
         return true;
     }
 
+    private const int ItemTextCap = 4096;
+
     internal static string InvItemName(uint oid)
     {
-        byte* buf = stackalloc byte[512];
-        nuint len = cxrs_inv_item_name(oid, buf, 512);
-        return len > 0 ? Encoding.Latin1.GetString(buf, (int)Math.Min(len, (nuint)512)) : "";
+        byte* buf = stackalloc byte[ItemTextCap];
+        nuint len = cxrs_inv_item_name(oid, buf, ItemTextCap);
+        return len > 0 ? Encoding.Latin1.GetString(buf, (int)Math.Min(len, (nuint)ItemTextCap)) : "";
+    }
+
+    internal static string InvItemTooltip(uint oid)
+    {
+        byte* buf = stackalloc byte[ItemTextCap];
+        nuint len = cxrs_inv_item_tooltip(oid, buf, ItemTextCap);
+        return len > 0 ? Encoding.Latin1.GetString(buf, (int)Math.Min(len, (nuint)ItemTextCap)) : "";
     }
 
     internal static void InvSendStatus(bool visible) => cxrs_inv_send_status(visible ? (byte)1 : (byte)0);

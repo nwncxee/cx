@@ -408,6 +408,10 @@ internal static unsafe class SymbolMap
     /// above. NUI draws over our below-NUI windows, so it must get the click too.</summary>
     [Fn("int(IntPtr ctx)")]
     public const string NkWindowIsAnyHovered = "nk_window_is_any_hovered";
+    /// <summary><c>void nk_tooltip(nk_context*, const char*)</c> @0xe01b00 (Windows rva 0xa91180) -- nuklear's tooltip
+    /// entry point. Hooked by <c>CardService</c> so stock NUI tooltips stand down while a rich card covers the element.</summary>
+    [Fn("void(IntPtr ctx, IntPtr text)")]
+    public const string NkTooltip = "nk_tooltip";
     /// <summary><c>void nk_sdl_copy_event(SDL_Event*)</c> -- nuklear's own event feed, normally reached via
     /// <c>CExoInput::AddEvent</c>. Swallowing an event at <c>WinMessageHandler</c> starves it, so a swallowed
     /// pointer motion is handed here directly to keep <see cref="NkWindowIsAnyHovered"/> answering live.</summary>
@@ -546,6 +550,9 @@ internal static unsafe class SymbolMap
     /// text bubble's text, positions it by the mouse and activates it. alloy.hitcheck's tooltip probe chains it.</summary>
     [Fn("void(IntPtr self, IntPtr text, int instant)")]
     public const string GuiManShowTooltipText = "_ZN7CGuiMan15ShowTooltipTextERK10CExoStringi";
+    /// <summary><c>CGuiMan::HideTooltipText()</c>: hides the live tooltip text bubble.</summary>
+    [Fn("void(CGuiMan this)")]
+    public const string GuiManHideTooltipText = "_ZN7CGuiMan15HideTooltipTextEv";
     /// <summary><c>CGuiMan::HandleKeyPress(int)</c> @0x57e060: hands an engine key code to the keyboard-capture
     /// object's own <c>HandleKeyPress</c> virtual. <see cref="CX.Alloy.Db.EditSelect"/> deletes a selection through it,
     /// one backspace at a time, so every edit subclass's own key handling runs.</summary>
@@ -3040,6 +3047,7 @@ internal static unsafe class SymbolMap
         [GuiObjectHitCheck] = Nm("?GuiObjectHitCheck@CGuiMan@@QEAAPEAVCGuiObject@@HHHH@Z"),
         [GuiManHandleGuiTimer] = Nm("?HandleGuiTimer@CGuiMan@@QEAAXH@Z"),
         [GuiManShowTooltipText] = Nm("?ShowTooltipText@CGuiMan@@QEAAXAEBVCExoString@@H@Z"),
+        [GuiManHideTooltipText] = Nm("?HideTooltipText@CGuiMan@@QEAAXXZ"),
         [AurPartTriggerCreate] = Nm("?AurPartTriggerCreate@@YAPEAVPartTrigger@@PEAVCAurScene@@PEAVVector@@HHPEAMPEAX@Z"),
         [AurPartTriggerDelete] = Nm("?AurPartTriggerDelete@@YAXPEAVCAurScene@@PEAVPartTrigger@@@Z"),
         [AurPartTriggerReleaseMemory] = Nm("?AurPartTriggerReleaseMemory@@YAXPEAVPartTrigger@@@Z"),
@@ -3351,6 +3359,7 @@ internal static unsafe class SymbolMap
         [NuiArrayIndex] = At(),           // DATA: the global the inlined Set/GetArrayIndex touch; the list draw at rva 0x73e9d0 writes first+i, then -1
         [NkTexNull] = At(),               // DATA: the `movaps xmm0,[rip]` into the convert config at +0x18
         [NkWindowIsAnyHovered] = Hole("nuklear is not exported by nwmain.exe"),
+        [NkTooltip] = At(),
         [NuiStatefulWidgetVtbl] = At(),   // RTTI type descriptor -> COL -> vftable
         [NuiWidgetRender] = At(),         // Widget / StatefulWidget RTTI vftable slot 4 (docs/windows-symbols.md)
         [Nuklear] = At(),                 // DATA: the `mov rax,[rip]` whose +0x5088 takes the frame's delta time

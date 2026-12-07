@@ -169,6 +169,7 @@ offset	CGuiMan	doubleClick	0xb0	0xb0	# GuiManDoubleClick
 offset	CGuiMan	hitPoint	0x108	0x108	# GuiManHitPoint
 offset	CGuiMan	hitObject	0x78	0x78	# GuiManHitObject
 offset	CGuiMan	mouseCapture	0x58	0x58	# GuiManCapture
+offset	CGuiMan	hiliteObject	0x60	0x60	# GuiManHiliteObject
 offset	CGuiDragSource	vtbl.HandleMouseMoveCaptured	0x90	0x88	# DragMoveSlot
 offset	CGuiQuickButton	vtbl.HandleTriggerTooltip	0xd8	0xd0	# QuickButtonTipSlot
 offset	CGuiDragSource	dragging	0x120	0x118	# DragSourceLive
@@ -663,6 +664,7 @@ offset	CNWSpell	subRadialSpellCount	0x170	0x170	# SpellSubRadialSpellCount
 offset	CPanelInventory	containerMode	0x319c	0x2f64	# InvContainerMode
 offset	CPanelInventory	shownOid	0x31a0	0x2f68	# InvShownOid
 offset	CPanelInventory	equipPanel	0x368	0x308	# InvEquipPanel
+offset	CGuiInvbox	hoveredId	0x180	0x170	# InvboxHoveredId
 offset	CGuiInvbox	itemId	0x184	0x174	# InvboxItemId
 offset	CGuiInvbox	draggedId	0x170	0x160	# InvboxDraggedId
 offset	CPanelInventory	maxWeightLabel	0x1ed0	0x1d80	# InvMaxWeightLabel
@@ -1027,6 +1029,7 @@ rva	nk_sdl.ogl.tex_null	0x1429a50	# NkTexNull (DATA)
 rva	nk_font_text_width	0xa6ba50	# NkFontTextWidth
 rva	nk_draw_list_add_text	0xa7de20	# NkDrawListAddText
 rva	nk_edit_buffer	0xa817d0	# NkEditBuffer
+rva	nk_tooltip	0xa91180	# NkTooltip
 rva	Nui::Layout::Widgets::text::draw	0x9584c0	# NuiTextWidgetDraw
 
 # lva	static function	linux nm address	# SymbolMap.LinuxAnchored constant

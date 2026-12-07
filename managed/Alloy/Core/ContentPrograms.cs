@@ -302,13 +302,13 @@ internal static unsafe class ContentPrograms
         Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
         int n = Math.Min(count, byId.Length);
         for (int i = 0; i < n; i++)
-            if (byId[i] is { Wanted: true } s) StartVk(s);
+            if (byId[i] is { Wanted: true } s) StartVk((int)ShaderFeature.Content0 + i, s);
     }
 
     /// <summary>A Vulkan session's build: the pair's texts spliced from the lit stage Vulkan compiles, its halves
     /// translated here for the facts, and each variant marked ready for <see cref="Texts"/>. The Vulkan colour pass
     /// compiles each variant the first time a batch draws it.</summary>
-    private static void StartVk(Stage s)
+    private static void StartVk(int feat, Stage s)
     {
         if (!ReadHalves(s)) return;
         string what = What(s);
@@ -328,6 +328,7 @@ internal static unsafe class ContentPrograms
         s.P = p;
         s.Epoch++;
         NoteSettled();
+        if (Renderer.OnVulkan) VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
         // a recipe's class reads SetsAlpha, known only now
         if (s.SetsAlpha) Db.DrawRecipe.MaterialLanded();
         Say(s, what, built);

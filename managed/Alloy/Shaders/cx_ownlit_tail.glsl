@@ -127,6 +127,9 @@
     {
         // both targets get mipped: one non-finite or blown texel becomes a whole coarse block of the reflection
         lit = any(isnan(lit)) || any(isinf(lit)) ? vec3(0.0) : min(lit, vec3(CX_SSR_MAX));
+#if defined(CX_CONTENT_FRAGDEPTH) && !defined(CX_DEFERRED)
+        gl_FragDepth = gl_FragCoord.z;
+#endif
         // CX-51: the mirrored draw keeps everything, creatures included; alpha 1 = something is mirrored here
         if (uCapture == 2) { frag = vec4(lit, 1.0); return; }
         if (CxSkinned(d.feat) || d.feat.w < 0.0) discard;
@@ -210,6 +213,13 @@
     // CX-303: what a content stage does after its ApplyStandardShader, on the colour that call hands back in the
     // engine: lit, dissolved and fogged, in display space (CxHostPost converts both ways)
     outC = CxHostPost(outC);
+#endif
+#if defined(CX_CONTENT_FRAGDEPTH) && !defined(CX_DEFERRED)
+#ifdef CX_CAST
+    gl_FragDepth = cxContentFragDepth >= 0.0 ? cxContentFragDepth : gl_FragCoord.z;
+#else
+    gl_FragDepth = cxContentFragDepth >= 0.0 ? (1.0 - cxContentFragDepth) : gl_FragCoord.z;
+#endif
 #endif
 #ifdef CX_GLOW_WRITE
     outC.rgb = CxDisplay(outC.rgb);

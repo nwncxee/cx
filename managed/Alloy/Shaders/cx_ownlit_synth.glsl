@@ -476,6 +476,13 @@ void main()
 #ifdef CX_CONTENT_POST
     CxHostPost(FragmentColor);
 #endif
+#ifdef CX_CONTENT_FRAGDEPTH
+#ifdef CX_CAST
+    gl_FragDepth = cxContentFragDepth >= 0.0 ? cxContentFragDepth : gl_FragCoord.z;
+#else
+    gl_FragDepth = cxContentFragDepth >= 0.0 ? (1.0 - cxContentFragDepth) : gl_FragCoord.z;
+#endif
+#endif
     oVisId = CxVisId(vDraw, gl_PrimitiveID);
 #ifndef CX_CAST
     frag = vec4(uHlColor, 1.0);

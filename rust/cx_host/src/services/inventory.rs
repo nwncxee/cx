@@ -1514,6 +1514,75 @@ pub fn item_name(oid: u32, out: &mut [u8]) -> usize {
     n
 }
 
+/// Combine an item's base name and its `CNWCObject` text-bubble override matching
+/// `CGuiInvbox::ShowInvItemToolTip`: mode 1 replaces, mode 2 prepends (`override + name`),
+/// mode 3 appends (`name + override`), anything else keeps `name`.
+pub fn compose_item_tooltip(name: &[u8], mode: i32, ov: &[u8], out: &mut [u8]) -> usize {
+    match mode {
+        1 => write_raw_buf(ov.trim_ascii(), out),
+        2 => {
+            let mut combined = Vec::with_capacity(ov.len().saturating_add(name.len()));
+            combined.extend_from_slice(ov);
+            combined.extend_from_slice(name);
+            write_raw_buf(combined.trim_ascii(), out)
+        }
+        3 => {
+            let mut combined = Vec::with_capacity(name.len().saturating_add(ov.len()));
+            combined.extend_from_slice(name);
+            combined.extend_from_slice(ov);
+            write_raw_buf(combined.trim_ascii(), out)
+        }
+        _ => write_raw_buf(name.trim_ascii(), out),
+    }
+}
+
+/// Read an item's tooltip text matching `CGuiInvbox::ShowInvItemToolTip`: `CNWCItem::GetName(1)`
+/// combined with any `CNWCObject` text-bubble override (`override_mode` 1=replace, 2=prepend, 3=append).
+/// Keeps raw Latin-1 engine bytes so `<cRGB>` colour tokens stay intact.
+pub fn item_tooltip(oid: u32, out: &mut [u8]) -> usize {
+    let app = app_ptr();
+    let it = item_ptr(app, oid);
+    if it == 0 || out.is_empty() {
+        return 0;
+    }
+    let obj = item_nwc_object(oid);
+    let mode = if obj != 0 {
+        unsafe { CNWCObject::new(obj).override_mode() }
+    } else {
+        0
+    };
+    let ov: &[u8] = if obj != 0 && matches!(mode, 1..=3) {
+        let o = CNWCObject::new(obj);
+        let ptr = unsafe { o.override_text() };
+        let len = unsafe { o.override_len() };
+        if ptr != 0 && len > 0 && (len as usize) <= MAX_EXO_LEN {
+            unsafe {
+                core::slice::from_raw_parts(
+                    core::ptr::with_exposed_provenance::<u8>(ptr as usize),
+                    len as usize,
+                )
+            }
+        } else {
+            &[]
+        }
+    } else {
+        &[]
+    };
+    if mode == 1 {
+        return compose_item_tooltip(&[], 1, ov, out);
+    }
+    #[repr(C, align(8))]
+    struct ExoBuf([u8; 16]);
+    let mut exo = ExoBuf([0u8; 16]);
+    unsafe {
+        CNWCItem::new(it).item_get_name(exo.0.as_mut_ptr().cast::<c_void>(), 1);
+    }
+    let (raw, _) = unsafe { read_exo_bytes(exo.0.as_ptr(), MAX_EXO_LEN) };
+    let n = compose_item_tooltip(raw, mode, ov, out);
+    unsafe { destroy_exo_string(exo.0.as_mut_ptr().cast::<c_void>()) };
+    n
+}
+
 // ---- senders ----
 
 pub fn send_status(visible: bool) {
@@ -2077,5 +2146,18 @@ mod tests {
         let none = WorldHitData::default();
         assert_eq!(drop_verb(0x10, false, &none), VERB_NONE);
         assert!(!gold_target(&none, &mut target));
+    }
+
+    #[test]
+    fn compose_item_tooltip_matches_override_modes() {
+        let mut buf = [0u8; 128];
+        let n0 = compose_item_tooltip(b" Sword ", 0, b"Ignored", &mut buf);
+        assert_eq!(&buf[..n0], b"Sword");
+        let n1 = compose_item_tooltip(b"Sword", 1, b"<c\x81\x90\x9d>Relic</c>\n+2", &mut buf);
+        assert_eq!(&buf[..n1], b"<c\x81\x90\x9d>Relic</c>\n+2");
+        let n2 = compose_item_tooltip(b"Sword", 2, b"[Rare]\n", &mut buf);
+        assert_eq!(&buf[..n2], b"[Rare]\nSword");
+        let n3 = compose_item_tooltip(b"Sword", 3, b"\n+1d6 Fire", &mut buf);
+        assert_eq!(&buf[..n3], b"Sword\n+1d6 Fire");
     }
 }

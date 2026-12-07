@@ -377,6 +377,7 @@ copy.
 | ui.gridpx | Grid size | D | 25 / 50 / 75 / 100 / 150 / 200 px · 50 | A | L | — | Spacing of the grid points, in screen px. |
 | ui.consolescale | Console text size | S | 1–3 × step 0.25 · 1.5 | A | L | — | Size of the ~ console and the other text the game prints on screen, over the game's own 14 px grid. Needs the Alloy renderer. |
 | ui.consoleoutline | Console text outline | D | Off / Thin / Thick · Thin | A | L | — | A dark edge around the letters of the ~ console and the other text the game prints on screen, so they read over a bright scene. Needs the Alloy renderer. |
+| ui.stocktips | Use CX tooltips for game windows | T | **off** | U | L | Tooltips | Draws tooltips on stock game windows (inventory, containers, stores, spellbook, character sheet, quickbar, HUD buttons) with CX's font, colours, look, and fade timings instead of the game's built-in bubble. |
 | ui.tipdelay | Tooltip delay | S | 0–2 s step 0.05 · `Tooltip.DelaySec` | A | L | Tooltips | How long the pointer rests on something before its tooltip shows, in every CX window and on the CX quickbar. Moving to a neighbour while one shows skips the wait. |
 | ui.tipfadein / tipfadeout | Tooltip fade in / Tooltip fade out | S | 0–1 s step 0.01 · `Tooltip.FadeInSec` / `Tooltip.FadeOutSec` | A | L | Tooltips | How long a tooltip takes to fade in, and to fade out once the pointer leaves. 0 is instant. |
 | fps.enabled | Show FPS and ping | T | **off** | U | L | — | Frame rate, frame time and server round-trip in the top-right corner. |

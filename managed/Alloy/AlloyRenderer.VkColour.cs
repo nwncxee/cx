@@ -57,7 +57,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool TexBound;
         public LitLoc L;
         public FeatLoc F;
-        public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1, LmMoverOff = -1;
+        public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1, LmMoverOff = -1, Capture = -1;
         /// <summary>The sky wrapper's terms: inverse view, globalColor, unit mask, noise bound, and <c>.mtr</c> param lanes.</summary>
         public int ViewInv = -1, Global = -1, SkyTexMask = -1, SkyNoiseBound = -1;
         public ContentStage.Param[] SkyParams = [];
@@ -82,7 +82,7 @@ public sealed unsafe partial class AlloyRenderer
     private readonly record struct VkLooseKey(
         Matrix4x4 Vp, int VpX, int VpY, int VpW, int VpH, float Near, float Far,
         int Viz, bool Capturing, bool Planar, float MirrorZ, bool LightRec, bool Oit,
-        bool GbufWritten, bool MoverDebt, long PassStamp, long FogEpoch, Vector3 TwinColour);
+        bool GbufWritten, bool MoverDebt, bool FbBound, long PassStamp, long FogEpoch, Vector3 TwinColour);
 
     /// <summary>Changes of a loose block inside one frame named in the period line, per device.</summary>
     private const int VkLooseChangeNames = 1;
@@ -774,6 +774,7 @@ public sealed unsafe partial class AlloyRenderer
                 p.Vp = LooseBlock.Loc("uVP"); p.Tex = LooseBlock.Loc("uTex"); p.Viz = LooseBlock.Loc("uViz");
                 p.Tint = LooseBlock.Loc("uTint");
                 p.SkyFog = LooseBlock.Loc("uSkyFog"); p.Oit = LooseBlock.Loc("uOit"); p.OitDim = LooseBlock.Loc("uOitDim");
+                p.Capture = LooseBlock.Loc("uCapture");
                 p.ViewInv = LooseBlock.Loc("uViewInv"); p.Global = LooseBlock.Loc("globalColor");
                 p.SkyTexMask = LooseBlock.Loc("uSkyTexMask"); p.SkyNoiseBound = LooseBlock.Loc("uSkyNoiseBound");
                 p.F = Programs.FeatLocs();
@@ -810,7 +811,7 @@ public sealed unsafe partial class AlloyRenderer
         long stamp = passed ? _ps.Stamp : 0L;
         var key = new VkLooseKey(vp, viewport[0], viewport[1], viewport[2], viewport[3], near, far,
                                  viz, _capturing, _planar, _mirrorZ, s.LightRec, s.Oit,
-                                 s.GbufWritten, s.MoverDebt, stamp, FogVolume.Epoch,
+                                 s.GbufWritten, s.MoverDebt, _vkWater.Ready, stamp, FogVolume.Epoch,
                                  p.Variant == ContentVariant.Depth ? _vkHl.TwinColour : default);
         bool cacheable = p.Id != VkPrograms.Id.Water && p.StageA < 0 && p.StageB < 0 && (_frameSeq & 63) != 0;
         int loose;
@@ -891,6 +892,7 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(L.SsaoHalf, SsaoPassVk.Half ? 1 : 0);
                 LooseBlock.Set(L.MirrorZ, _mirrorZ);
                 LooseBlock.Set(L.LightRecOn, s.LightRec ? 1 : 0);
+                LooseBlock.Set(L.FbBound, _vkWater.Ready ? 1 : 0);
                 LooseBlock.Set(L.Oit, s.Oit ? 1 : 0);
                 LooseBlock.Set(L.Capture, _capturing ? _planar ? 2 : 1 : 0);
                 UploadFeatureTerms(L.Feat, viewport);
@@ -1391,6 +1393,8 @@ public sealed unsafe partial class AlloyRenderer
                 break;
             case VkSampledKind.WaterFbDepth:
                 if (_vkWater.Ready && !_vkWater.Dep.IsNull) return new ImageBinding(e.Binding, _vkWater.Dep, _vkWater.Snap);
+                if (!VkDecalDepth.IsNull) return new ImageBinding(e.Binding, VkDecalDepth, s.Linear);
+                if (!_capturing && s.Snapshot.Filled) return new ImageBinding(e.Binding, s.DepthRead, s.Linear);
                 break;
             case VkSampledKind.WaterNoise:
                 if (_vkWater.Ready && VkTextures.Image(FrameSnapshot.Noise) is { IsNull: false } wn)

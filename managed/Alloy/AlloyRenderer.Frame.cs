@@ -158,6 +158,7 @@ public sealed unsafe partial class AlloyRenderer
         // the GL pair stays for CPU geometry (frusta, light bins); the world's draws and depth readers take the fold
         Matrix4x4 projZ = WorldDepth.Fold(proj);
         _projMtx = projZ;   // #347: what a spliced stock file reads as m_proj
+        SetEngineView(in view);
         Matrix4x4 vp = view * proj;
         // every froxel input comes off THIS pass's projection, never the capture side (see TryPerspective)
         bool perspective = AlloyLights.TryPerspective(proj, out float p00, out float p11,
@@ -374,15 +375,21 @@ public sealed unsafe partial class AlloyRenderer
         float vw = viewport[2], vh = viewport[3];
         float minx = vw, miny = vh, maxx = 0f, maxy = 0f;
         for (int g = _gBlendEnd; g < _gWaterEnd; g++)
-                for (int d = _gStart[g], e = d + _gLen[g]; d < e; d++)
-                {
-                    ref Sphere s = ref _dSph[_dSlot[d]];
-                    if (s.Radius >= NeverCull || !SphereRect(vp, vw, vh, p00, p11, s.Center.X, s.Center.Y, s.Center.Z, s.Radius,
-                                                          out float ax, out float ay, out float bx, out float by))
-                        return false;
-                    minx = MathF.Min(minx, ax); maxx = MathF.Max(maxx, bx);
-                    miny = MathF.Min(miny, ay); maxy = MathF.Max(maxy, by);
-                }
+        {
+            // Hosted sample_framebuffer 2 shaders can pin proxy volumes to the near plane or refract off-bounds;
+            // fall back to a full-frame snapshot so edge reads never sample stale regions of Col/Dep.
+            if (ShaderFeatures.IsContent(_gFeat[g]) || ContentPrograms.MayMove(_gFeat[g]))
+                return false;
+            for (int d = _gStart[g], e = d + _gLen[g]; d < e; d++)
+            {
+                ref Sphere s = ref _dSph[_dSlot[d]];
+                if (s.Radius >= NeverCull || !SphereRect(vp, vw, vh, p00, p11, s.Center.X, s.Center.Y, s.Center.Z, s.Radius,
+                                                      out float ax, out float ay, out float bx, out float by))
+                    return false;
+                minx = MathF.Min(minx, ax); maxx = MathF.Max(maxx, bx);
+                miny = MathF.Min(miny, ay); maxy = MathF.Max(maxy, by);
+            }
+        }
         // the refraction reads a few pixels around the surface; a texel past the margin is last frame's
         float m = vh * FrameSnapshot.RectMargin;
         x0 = Math.Max((int)(minx - m), 0); y0 = Math.Max((int)(miny - m), 0);

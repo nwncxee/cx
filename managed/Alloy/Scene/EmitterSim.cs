@@ -52,6 +52,10 @@ internal static unsafe partial class EmitterSim
     // ---- the mover, as PartEmitter::Initialize @0x4aaaa0 picks it ----
     private const int MoveStandard = 0, MoveBezier = 1, MoveGrav = 2;
 
+    /// <summary>Maximum seconds an Explosion emitter defers its one-shot burst while its texture is actively
+    /// loading from <see cref="TexRegistry"/>, so short-lived spell explosions do not age out unseen on first cast.</summary>
+    internal const float ExplosionTexWaitMax = 0.5f;
+
     /// <summary>The <c>MdlNodeEmitter</c> flag bits, each one an <c>Is*</c> accessor in the binary
     /// (<c>MdlNodeEmitter</c>'s flag word lists them). Read as a word once per emitter per frame
     /// instead of through eleven virtual calls.</summary>
@@ -78,6 +82,9 @@ internal static unsafe partial class EmitterSim
         /// <summary>DB mode: the emitter texture, acquired when the slot opens and released when it closes.
         /// </summary>
         public uint Tex;
+        /// <summary>Seconds spent deferring a pending Explosion detonation while <see cref="Tex"/> is actively
+        /// loading, bounded by <see cref="ExplosionTexWaitMax"/>.</summary>
+        public float TexWait;
         /// <summary>This emitter's block: <see cref="Base"/> records in the pool and the same number of
         /// entries in the pointer table, <see cref="Live"/> of them live and in order.</summary>
         public int Base, Cap, Live;
@@ -1246,6 +1253,8 @@ internal static unsafe partial class EmitterSim
         slot.Mover = (e.Flags & FP2P) == 0 ? MoveStandard
                    : (e.Flags & FP2PSel) != 0 ? MoveBezier : MoveGrav;
         slot.Chunk = e.Chunk;
+        // Start async texture decode as soon as the slot opens rather than waiting until after the first spawn.
+        if (!slot.Chunk && slot.Part >= 0) TexOf(ref slot, slot.Part);
         // A chunk emitter with no part behind it has nothing to simulate from; the pool runs the rest.
         if (slot.Chunk && slot.Part < 0) return true;
         // dt 0: the steady-state size. Advance grows again with the frame's own dt before the first birth,

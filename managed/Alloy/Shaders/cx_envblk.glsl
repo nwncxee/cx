@@ -25,6 +25,8 @@ const int MAX_WINDS = 128;
 layout(CX_ENGBLK, binding = 2) uniform CxEngine
 {
     mat4 uEngProj;
+    mat4 uEngView;
+    mat4 uEngViewInv;
     // The engine's five PARALLEL arrays, each indexable under its own name, as its own shaders read them.
     vec3 uWindPos[128];
     float uWindRadius[128];

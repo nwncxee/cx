@@ -95,8 +95,8 @@ internal static unsafe partial class QuickbarNative
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustCatchTip(IntPtr text) => _s.Caught = Native.ReadExo(text);
 
-    /// <summary>Button <paramref name="b"/>'s tooltip as the engine words it (its own <c>HandleTriggerTooltip</c>), colour
-    /// tokens dropped; "" when it has none. Allocates: call on a hover change, not per frame.</summary>
+    /// <summary>Button <paramref name="b"/>'s tooltip as the engine words it (its own <c>HandleTriggerTooltip</c>),
+    /// decoded with inline colour tokens and newlines intact; "" when it has none. Allocates: call on a hover change, not per frame.</summary>
     public static string TipText(int b)
     {
         IntPtr p = Button(b);
@@ -104,10 +104,7 @@ internal static unsafe partial class QuickbarNative
         _s.Caught = ""; RustHost.QuickbarSetCatchingTip(true);
         try { new CGuiQuickButton(p).HandleTriggerTooltip(); }
         finally { RustHost.QuickbarSetCatchingTip(false); }
-        if (_s.Caught.Length == 0) return "";
-        var sb = new System.Text.StringBuilder();
-        foreach (var run in Chat.Core.ColorRunParser.Parse(_s.Caught)) sb.Append(run.Text);
-        return sb.ToString().Trim();
+        return _s.Caught.Length == 0 ? "" : ColorTokens.DecodeEngineText(_s.Caught).Trim();
     }
 
     // ---- reads ----

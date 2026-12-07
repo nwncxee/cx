@@ -50,7 +50,7 @@ internal struct EngineTail
 /// handle. A device without scalar block layout reads the block from here.</summary>
 internal struct EngineBlock
 {
-    public Matrix4x4 Proj;
+    public Matrix4x4 Proj, View, ViewInv;
     public WindPadLane Pos, Radius, Duration, Intensity, Remaining;
     public EngineTail Tail;
 }
@@ -59,7 +59,7 @@ internal struct EngineBlock
 /// lanes hold 512 B of data each instead of 2 KB, and the block is about 3.7 KB rather than 10.3 KB.</summary>
 internal struct EngineBlockPacked
 {
-    public Matrix4x4 Proj;
+    public Matrix4x4 Proj, View, ViewInv;
     public WindPosLane Pos;
     public WindLane Radius, Duration, Intensity, Remaining;
     public EngineTail Tail;
@@ -69,6 +69,8 @@ internal struct EngineBlockPacked
     internal static void ToStd140(in EngineBlockPacked src, ref EngineBlock dst)
     {
         dst.Proj = src.Proj;
+        dst.View = src.View;
+        dst.ViewInv = src.ViewInv;
         for (int i = 0; i < AlloyRenderer.MaxWindUniforms; i++)
         {
             dst.Pos[i] = new Vector4(src.Pos[i], 0f);
@@ -90,6 +92,8 @@ internal struct EngineBlockPacked
         Std140.Pin(check, src, "CxEngine", UboSlots.Engine, Unsafe.SizeOf<EngineBlockPacked>(),
         [
             ("uEngProj", Std140.At(ref b, ref b.Proj)),
+            ("uEngView", Std140.At(ref b, ref b.View)),
+            ("uEngViewInv", Std140.At(ref b, ref b.ViewInv)),
             ("uWindPos", Std140.At(ref b, ref b.Pos)), ("uWindRadius", Std140.At(ref b, ref b.Radius)),
             ("uWindDuration", Std140.At(ref b, ref b.Duration)), ("uWindIntensity", Std140.At(ref b, ref b.Intensity)),
             ("uWindRemain", Std140.At(ref b, ref b.Remaining)),
@@ -99,6 +103,8 @@ internal struct EngineBlockPacked
         Std140.Pin(check, src, "CxEngine", UboSlots.Engine, Unsafe.SizeOf<EngineBlock>(),
         [
             ("uEngProj", Std140.At(ref p, ref p.Proj)),
+            ("uEngView", Std140.At(ref p, ref p.View)),
+            ("uEngViewInv", Std140.At(ref p, ref p.ViewInv)),
             ("uWindPos", Std140.At(ref p, ref p.Pos)), ("uWindRadius", Std140.At(ref p, ref p.Radius)),
             ("uWindDuration", Std140.At(ref p, ref p.Duration)), ("uWindIntensity", Std140.At(ref p, ref p.Intensity)),
             ("uWindRemain", Std140.At(ref p, ref p.Remaining)),
@@ -137,12 +143,15 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Where the std140 expansion is staged, taken on the first stage for a device without scalar
         /// block layout and never on one that offers it, the block being 10 KB of padding to hold.</summary>
         public UniformBlock<EngineBlock>? Pad;
-        public Matrix4x4 Proj;
+        public Matrix4x4 Proj, View, CurView;
         public ulong Noise;
         public int Frame = -1, Count;
     }
 
     private static EngineNamedState _engineU = new();
+
+    /// <summary>Latch the current frame's camera view matrix for <c>CxEngine.uEngView</c>/<c>uEngViewInv</c>.</summary>
+    internal static void SetEngineView(in Matrix4x4 view) => _engineU.CurView = view;
 
     /// <summary>Device loss: the staged block describes a frame that is gone, and so does the stamp saying it
     /// holds that frame's terms. The owner is replaced whole, as every other block's is.</summary>
@@ -162,6 +171,22 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(!ReferenceEquals(_engineU.Blk, was.Blk), "...or it kept the block object inside it");
         check.Expect(_engineU.Frame == -1 && _engineU.Count == 0,
                      "the replacement owner's fill stamp is not clear, so the first fill after a loss would be skipped");
+        Matrix4x4 cam = Matrix4x4.CreateLookAt(new Vector3(3f, -4f, 5f), new Vector3(1f, 2f, 0f), Vector3.UnitZ);
+        SetEngineView(in cam);
+        ref EngineBlockPacked staged = ref EngineBlockStaged();
+        Matrix4x4 prod = staged.View * staged.ViewInv;
+        float err = MathF.Abs(prod.M11 - 1f) + MathF.Abs(prod.M22 - 1f) + MathF.Abs(prod.M33 - 1f) + MathF.Abs(prod.M44 - 1f)
+                  + MathF.Abs(prod.M12) + MathF.Abs(prod.M13) + MathF.Abs(prod.M14) + MathF.Abs(prod.M21)
+                  + MathF.Abs(prod.M23) + MathF.Abs(prod.M24) + MathF.Abs(prod.M31) + MathF.Abs(prod.M32)
+                  + MathF.Abs(prod.M34) + MathF.Abs(prod.M41) + MathF.Abs(prod.M42) + MathF.Abs(prod.M43);
+        check.Expect(staged.View == cam && err < 1e-4f,
+                     $"SetEngineView stages camera view and its inverse into CxEngine (err={err})");
+        Matrix4x4 singular = default;
+        SetEngineView(in singular);
+        ref EngineBlockPacked fallback = ref EngineBlockStaged();
+        check.Expect(fallback.View == Matrix4x4.Identity && fallback.ViewInv == Matrix4x4.Identity,
+                     "singular camera view falls back to identity for both View and ViewInv");
+        EngineBlockContextLost();
         log.Info(check.Ok ? "AlloyRenderer.EngineBlockSelfCheck: passed (the CxEngine owner goes with the context)"
                           : "AlloyRenderer.EngineBlockSelfCheck: FAILED");
         return check.Ok;
@@ -201,12 +226,20 @@ public sealed unsafe partial class AlloyRenderer
     {
         EngineNamedState e = _engineU;
         ulong h = HandleFor(FrameSnapshot.OwnNoise());
-        if (e.Frame == _frameSeq && e.Proj == _projMtx && e.Noise == h) return true;
+        Matrix4x4 view = e.CurView;
+        if (!Matrix4x4.Invert(view, out Matrix4x4 viewInv))
+        {
+            view = Matrix4x4.Identity;
+            viewInv = Matrix4x4.Identity;
+        }
+        if (e.Frame == _frameSeq && e.Proj == _projMtx && e.View == view && e.Noise == h) return true;
         bool fresh = e.Frame != _frameSeq;
-        e.Frame = _frameSeq; e.Proj = _projMtx; e.Noise = h;
+        e.Frame = _frameSeq; e.Proj = _projMtx; e.View = view; e.Noise = h;
         ref EngineBlockPacked b = ref e.Blk.Stage;
         ref EngineTail t = ref b.Tail;
         b.Proj = _projMtx;
+        b.View = view;
+        b.ViewInv = viewInv;
         t.Frame = _frameSeq;
         t.Noise = new UInt2((uint)h, (uint)(h >> 32));
         if (_runtime != null)

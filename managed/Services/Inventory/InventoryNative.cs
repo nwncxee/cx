@@ -223,6 +223,9 @@ internal static unsafe class InventoryNative
     /// <summary>The item's display name as the stock panel builds it (<c>CNWCItem::GetName(1)</c>).</summary>
     public static string Name(uint oid) => RustHost.InvItemName(oid);
 
+    /// <summary>The item's tooltip text matching <c>CGuiInvbox::ShowInvItemToolTip</c> (name plus any text-bubble override).</summary>
+    public static string ItemTooltip(uint oid) => RustHost.InvItemTooltip(oid);
+
     // ---- senders ----
 
     public static void Status(bool visible) => RustHost.InvSendStatus(visible);
