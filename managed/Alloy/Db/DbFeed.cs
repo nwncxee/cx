@@ -152,7 +152,16 @@ public static partial class DbFeed
         FrameZones.Add(FrameZones.Zone.ChartDrip, t);
         t = FrameZones.Now;
         DrawRecipe.Pump();
-        if (DrawRecipe.Reclassify() > 0 | PltClassMoved() | ContentSettledMoved()) AlloyRenderer.DbReclassified();
+        int recMoved = DrawRecipe.Reclassify();
+        bool contentMoved = ContentSettledMoved();
+        bool pltMoved = PltClassMoved();
+        if (contentMoved || (recMoved > 0 && DrawRecipe.LastMovedFull))
+            AlloyRenderer.DbReclassified();
+        else
+        {
+            if (recMoved > 0) AlloyRenderer.DbReclassified(DrawRecipe.LastMovedRecipes);
+            if (pltMoved) AlloyRenderer.DbReclassifiedPlt();
+        }
         FrameZones.Add(FrameZones.Zone.RecipePump, t);
     }
 
@@ -228,6 +237,7 @@ public static partial class DbFeed
         var (tRetired, tHeld) = TexRegistry.ModuleEdge();
         MtrDef.Forget();
         MtrFeed.ModuleEdge();
+        WaveAsync.ModuleEdge();
         CX.Alloy.Seam.TexSeam.ModuleEdge();
         ResLocate.ClearPaths();
         log?.Info($"dbfeed: module edge -- models {mEvicted} evicted, {mHeld} still held (dropped from lookup); "

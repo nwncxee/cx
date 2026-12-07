@@ -553,6 +553,43 @@ impl TimelineState {
         self.transfer_submits
     }
 
+    /// Commit an asynchronous transfer submit whose copies will be joined by a future graphics submit
+    /// only after the transfer timeline has passed (via `request_transfer_join`).
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        requires
+            timeline_wf(old(self)),
+            old(self).transfer_submits < MAX_TIMELINE,
+        ensures
+            timeline_wf(final(self)),
+            r == final(self).transfer_submits,
+            final(self).transfer_submits == old(self).transfer_submits + 1,
+            final(self).shipped_join == old(self).shipped_join,
+    ))]
+    pub fn commit_async_transfer_submit(&mut self) -> i64 {
+        self.transfer_submits += 1;
+        self.transfer_submits
+    }
+
+    /// Schedule the next graphics submit to join the transfer timeline up to `value`
+    /// (for queue-family ownership acquire barriers on already-completed async transfers).
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        requires
+            timeline_wf(old(self)),
+        ensures
+            timeline_wf(final(self)),
+            r == final(self).shipped_join,
+            (0 < value && value <= old(self).transfer_submits && value > old(self).shipped_join)
+                ==> final(self).shipped_join == value,
+            !(0 < value && value <= old(self).transfer_submits && value > old(self).shipped_join)
+                ==> final(self).shipped_join == old(self).shipped_join,
+    ))]
+    pub fn request_transfer_join(&mut self, value: i64) -> i64 {
+        if value > 0 && value <= self.transfer_submits && value > self.shipped_join {
+            self.shipped_join = value;
+        }
+        self.shipped_join
+    }
+
     /// Timeline value of the frame `FRAMES_IN_FLIGHT` back to wait on before present.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
@@ -826,5 +863,41 @@ mod tests {
             pick_transfer_family(&[g, c, QUEUE_TRANSFER_BIT], &[2, 2, 2], &[1, 1, 1], &[1, 1, 1], &[1, 1, 1]),
             2
         );
+    }
+
+    #[test]
+    fn timeline_async_transfer_submit_and_deferred_join() {
+        let mut t = TimelineState::new();
+
+        // Async transfer submits advance transfer_submits without forcing shipped_join
+        assert_eq!(t.plan_transfer_submit(), 1);
+        assert_eq!(t.commit_async_transfer_submit(), 1);
+        assert_eq!(t.transfer_submits, 1);
+        assert_eq!(t.shipped_join, 0);
+
+        // Next graphics submit does NOT stall waiting on the in-flight async transfer
+        let gp1 = t.plan_graphics_submit(true, true, false);
+        assert_eq!(gp1.join_transfer, 0);
+        t.commit_graphics_submit(gp1);
+
+        // Second async transfer submitted while first is still completing
+        assert_eq!(t.commit_async_transfer_submit(), 2);
+        assert_eq!(t.shipped_join, 0);
+
+        // Once batch 1 completes, requesting a join schedules it for the next graphics submit
+        assert_eq!(t.request_transfer_join(1), 1);
+        assert_eq!(t.request_transfer_join(0), 1);
+        assert_eq!(t.request_transfer_join(99), 1);
+        let gp2 = t.plan_graphics_submit(true, true, false);
+        assert_eq!(gp2.join_transfer, 1);
+        t.commit_graphics_submit(gp2);
+        assert_eq!(t.shipped_join, 0);
+
+        // Batch 2 completes later and joins cleanly
+        assert_eq!(t.request_transfer_join(2), 2);
+        let gp3 = t.plan_graphics_submit(true, true, false);
+        assert_eq!(gp3.join_transfer, 2);
+        t.commit_graphics_submit(gp3);
+        assert_eq!(t.shipped_join, 0);
     }
 }

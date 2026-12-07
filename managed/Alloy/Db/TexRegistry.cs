@@ -256,7 +256,7 @@ internal static unsafe partial class TexRegistry
                 { _samplerWish[hit] = true; _samplerQ.Enqueue(hit); }
                 if (ah.Offer != 0) offer = true;
                 SyncSlotLocked(hit);
-                if (ah.SerialBumped != 0) SyncTableLocked();
+                if (ah.SerialBumped != 0) { SyncTableLocked(); BumpInvalidateLocked(); }
                 return new TexId(ah.TexId);
             }
             NativeAcquireNew acq = default;
@@ -278,7 +278,6 @@ internal static unsafe partial class TexRegistry
             _src.Loc[i] = default; _src.LooseStamp[i] = 0;
             ResetImageProperties(i);
             SyncSlotLocked(i);
-            CoverageSerial++;
             SyncTableLocked();
             offer = true;
             return new TexId(acq.TexId);
@@ -369,11 +368,13 @@ internal static unsafe partial class TexRegistry
                 if (_handle[i] != 0) { _dyingHandles.Enqueue(_handle[i]); _handle[i] = 0; }
                 if (_name[i] != 0) { _graveyard.Enqueue(_name[i]); _name[i] = 0; }
                 _preview[i] = false;
+                _streamMask.Watch[i] = 0;
                 ResetImageProperties(i);
                 SyncSlotLocked(i);
                 if (o.EnqueueWaiting != 0) lock (_gate) _waiting.Enqueue(i);
-                CoverageSerial++;
+                NoteCovChangedLocked(i);
                 SyncTableLocked();
+                BumpInvalidateLocked();
                 MarkDependents(i);
                 _maskWatch[i] = true;
                 reloaded = true;
@@ -418,6 +419,123 @@ internal static unsafe partial class TexRegistry
         _maskLanded.Landed = true;
     }
 
+    /// <summary>Normal streaming shadow-caster mask watches (separate from explicit runtime override resets):
+    /// mode 1 notifies only when the texture brings alpha/coverage changes or replaces a preview; mode 2 notifies
+    /// on any arrival (blended, faded, coverage, or content casters).</summary>
+    private sealed class StreamMaskState
+    {
+        public readonly byte[] Watch = new byte[MaxSlots];
+        public readonly List<TexId> Changed = new(32);
+        public readonly HashSet<uint> Dedup = new();
+    }
+    private static readonly StreamMaskState _streamMask = new();
+
+    /// <summary>Watch loading slot <paramref name="id"/> for normal streaming shadow mask arrival without forcing
+    /// blanket shadow invalidations when an opaque texture lands. No-op once already resident.</summary>
+    internal static void WatchStreamMask(TexId id, bool anyArrival = false)
+    {
+        if (id.IsNull || Resident(id)) return;
+        byte mode = anyArrival ? (byte)2 : (byte)1;
+        lock (_lock)
+        {
+            if (!Valid(id)) return;
+            int i = id.Index;
+            if (_name[i] != 0 && !_preview[i]) return;
+            if (_streamMask.Watch[i] < mode) _streamMask.Watch[i] = mode;
+        }
+    }
+
+    /// <summary>Drain streaming texture arrivals whose shadow mask routing changed into <paramref name="dst"/>.</summary>
+    internal static bool TakeStreamMaskChanged(List<TexId> dst)
+    {
+        dst.Clear();
+        lock (_lock)
+        {
+            List<TexId> src = _streamMask.Changed;
+            if (src.Count == 0) return false;
+            dst.AddRange(src);
+            src.Clear();
+            _streamMask.Dedup.Clear();
+            return true;
+        }
+    }
+
+    private static void StreamMaskNoteLocked(TexId id)
+    {
+        if (id.Value != 0 && _streamMask.Dedup.Add(id.Value))
+            _streamMask.Changed.Add(id);
+    }
+
+    private static void StreamMaskLandedLocked(int i, TexId id, bool hadPreview, TexCoverage cov, bool envMap)
+    {
+        byte w = _streamMask.Watch[i];
+        if (w == 0) return;
+        _streamMask.Watch[i] = 0;
+        if (w == 2 || hadPreview || (cov != TexCoverage.Opaque && !envMap))
+            StreamMaskNoteLocked(id);
+    }
+
+    private static void StreamMaskPreviewLocked(int i, TexId id, TexCoverage cov)
+    {
+        byte w = _streamMask.Watch[i];
+        if (w == 0) return;
+        if (w == 2 || cov != TexCoverage.Opaque)
+            StreamMaskNoteLocked(id);
+    }
+
+    private static void StreamMaskFailedLocked(int i, TexId id, bool hadPreview)
+    {
+        byte w = _streamMask.Watch[i];
+        if (w == 0) return;
+        _streamMask.Watch[i] = 0;
+        if (hadPreview) StreamMaskNoteLocked(id);
+    }
+
+    /// <summary>Per-slot coverage/txi change list drained by <see cref="DrawRecipe.Reclassify"/> so normal streaming
+    /// visits only recipes bound to changed diffuse slots instead of scanning the entire recipe table.</summary>
+    private sealed class CovChangeState
+    {
+        public const int Cap = 256;
+        public readonly List<int> Slots = new(64);
+        public readonly HashSet<int> Dedup = new();
+        public bool Full;
+    }
+    private static readonly CovChangeState _covState = new();
+
+    private static void NoteCovChangedLocked(int slot)
+    {
+        CoverageSerial++;
+        CovChangeState c = _covState;
+        if (c.Full) return;
+        if (c.Slots.Count >= CovChangeState.Cap) { c.Full = true; c.Slots.Clear(); c.Dedup.Clear(); return; }
+        if (c.Dedup.Add(slot)) c.Slots.Add(slot);
+    }
+
+    /// <summary>Drain slots whose coverage or txi classification fields moved since the last ask.</summary>
+    internal static bool TakeCovChanged(List<int> dst, out bool full)
+    {
+        dst.Clear();
+        lock (_lock)
+        {
+            CovChangeState c = _covState;
+            full = c.Full;
+            if (full) { c.Full = false; c.Slots.Clear(); c.Dedup.Clear(); return true; }
+            if (c.Slots.Count == 0) return false;
+            dst.AddRange(c.Slots);
+            c.Slots.Clear();
+            c.Dedup.Clear();
+            return true;
+        }
+    }
+
+    /// <summary>Bumped only when an already-settled (Resident/Failed) slot's handle or validity can change globally
+    /// (reset, retire, idle release, drop handle, clone, context loss, or retry resurrection). New allocations and
+    /// loading arrivals never bump it because waiting records carry stamp 0 and receive <see cref="MarkDependents"/>.</summary>
+    private sealed class InvalidateSerialState { public int Value = 1; }
+    private static readonly InvalidateSerialState _invalidSerial = new();
+    internal static int InvalidateSerial => System.Threading.Volatile.Read(ref _invalidSerial.Value);
+    private static void BumpInvalidateLocked() => System.Threading.Interlocked.Increment(ref _invalidSerial.Value);
+
     /// <summary>Slots no texture has taken yet: what <see cref="SlotsShort"/> answers from without walking the table.</summary>
     internal static int NeverUsed => MaxSlots - System.Threading.Volatile.Read(ref _highCache);
 
@@ -449,6 +567,7 @@ internal static unsafe partial class TexRegistry
                 if (_handle[o.Slot] != 0) { _dyingHandles.Enqueue(_handle[o.Slot]); _handle[o.Slot] = 0; }
                 SyncSlotLocked(o.Slot);
                 SyncTableLocked();
+                BumpInvalidateLocked();
             }
         }
     }
@@ -531,18 +650,26 @@ internal static unsafe partial class TexRegistry
     internal static long HandlesDropped => _handlesDropped;
     private static long _handlesDropped;
 
+    /// <summary>Reusable batch scratch for <see cref="ZeroDyingHandles"/> so multi-handle drains scan the
+    /// ownership record table once instead of once per dying handle.</summary>
+    private sealed class DyingBatchState { public readonly List<ulong> Batch = new(64); }
+    private static readonly DyingBatchState _dyingBatch = new();
+
     /// <summary>Make every queued dying handle non-resident and clear it out of the renderer's record blocks.
     /// From <see cref="Drain"/> only, in Alloy's context: the one context the handle is resident in, and
-    /// <see cref="AlloyRenderer.ZeroHandle"/> must not run on the game thread beside a staging.</summary>
+    /// <see cref="AlloyRenderer.ZeroHandles"/> must not run on the game thread beside a staging.</summary>
     private static void ZeroDyingHandles()
     {
-        while (true)
+        List<ulong> batch = _dyingBatch.Batch;
+        batch.Clear();
+        lock (_lock)
         {
-            ulong v;
-            lock (_lock) { if (_dyingHandles.Count == 0) break; v = _dyingHandles.Dequeue(); }
-            AlloyRenderer.ZeroHandle(v);
-            _handlesDropped++;
+            while (_dyingHandles.Count > 0) batch.Add(_dyingHandles.Dequeue());
         }
+        if (batch.Count == 0) return;
+        AlloyRenderer.ZeroHandles(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(batch));
+        _handlesDropped += batch.Count;
+        batch.Clear();
     }
 
     // ---- what a draw reads (lock-free; see the class remarks) ----

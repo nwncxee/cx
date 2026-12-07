@@ -14,6 +14,7 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Null on a device with no copy-only family: every upload then rides the graphics submit's head.</summary>
     private readonly QueueLane? _transfer;
     private long _shipped;
+    private long _asyncBatches;
 
     /// <summary>The first copy-only family of <paramref name="families"/> with 1x1x1 transfer granularity; or -1.</summary>
     internal static int TransferFamily(ReadOnlySpan<VkQueueFamilyProperties> families)
@@ -38,8 +39,339 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The device has a transfer queue the first fills go out on.</summary>
     internal bool HasTransfer => _transfer != null;
 
+    /// <summary>Soft cap on async transfer staging in flight at once, well inside <see cref="StagingBudget"/> so
+    /// streaming textures never exhaust staging or trigger a blocking <see cref="WaitFor"/>.</summary>
+    private const ulong AsyncStagingSoftCap = 64ul << 20;
+
+    private sealed class AsyncBatch
+    {
+        public long TransferAt;
+        public ulong BlockBytes;
+        public readonly List<UploadBlock> Blocks = new();
+        public readonly List<ImageId> Images = new();
+        public readonly List<uint> Tags = new();
+    }
+
+    private sealed class AsyncUploadState
+    {
+        public readonly List<UploadBlock> Blocks = new();
+        public readonly List<UploadBlock> Spare = new();
+        public readonly List<PendingCopy> Copies = new();
+        public readonly HashSet<uint> Seen = new();
+        public readonly List<(ImageId Id, VkImg Img)> Images = new();
+        public readonly List<uint> Tags = new();
+        public readonly List<AsyncBatch> InFlight = new();
+        public readonly Stack<AsyncBatch> BatchPool = new();
+        public VkImageMemoryBarrier2[] Bars = new VkImageMemoryBarrier2[16];
+        public ulong OpenBytes;
+        public ulong InFlightBytes;
+    }
+
+    private readonly AsyncUploadState _asyncUpload = new();
+
     /// <summary>Copies sent on the transfer queue so far.</summary>
     internal long Shipped => _shipped;
+
+    /// <summary>Async streaming transfer batches submitted so far.</summary>
+    internal long AsyncTransferBatches => _asyncBatches;
+
+    /// <summary>True when the async transfer staging lane can accept <paramref name="bytes"/> without blocking.</summary>
+    internal bool HasAsyncStagingRoom(long bytes)
+    {
+        if (_transfer == null) return false;
+        AsyncUploadState a = _asyncUpload;
+        if (a.InFlight.Count == 0 && a.Blocks.Count == 0) return true;
+        ulong want = bytes > 0 ? (ulong)bytes : 0ul;
+        return Bounds.Inside(a.InFlightBytes + a.OpenBytes, want, AsyncStagingSoftCap);
+    }
+
+    /// <summary>Stage one mip level into the asynchronous transfer lane without blocking the graphics queue or
+    /// waiting on staging. Returns false cleanly when staging room is currently full so the caller may defer.</summary>
+    internal bool UploadAsync(ImageId i, int mip, int layer, ReadOnlySpan<byte> bytes)
+    {
+        if (!OnThread("UploadAsync") || _transfer == null) return false;
+        if (!_images.TryGet(i.Value, out VkImg img)) return Fault("UploadAsync: stale image");
+        if (img.Group != null || (img.Desc.Use & ImageUse.Async) != 0 || img.Desc.Fmt.IsDepth()
+            || img.Layout != VkImageLayout.Undefined)
+            return false;
+        if (CopyMissing(img.Desc.Use, false) is { } why) return Fault($"UploadAsync into {img.Desc.Label}: it {why}");
+        if (mip < 0 || mip >= img.Desc.Mips || bytes.Length != LevelBytes(img.Desc, mip))
+            return Fault($"UploadAsync into {img.Desc.Label}: {bytes.Length} bytes for mip {mip}, which holds {LevelBytes(img.Desc, Math.Clamp(mip, 0, img.Desc.Mips - 1))}");
+        if (!StageAsync(bytes, out VkBuffer src, out ulong at)) return false;
+        _asyncUpload.Copies.Add(new PendingCopy(i, default, mip, layer, 0, src, at, (ulong)bytes.Length, false));
+        if (_asyncUpload.Seen.Add(i.Value)) _asyncUpload.Images.Add((i, img));
+        return true;
+    }
+
+    /// <summary>Record caller tag <paramref name="tag"/> for the image whose levels were just staged into the
+    /// current async batch; returned by <see cref="PollAsyncTransfers"/> once the transfer timeline completes.</summary>
+    internal void TagAsyncUpload(uint tag)
+    {
+        if (!OnThread("TagAsyncUpload")) return;
+        _asyncUpload.Tags.Add(tag);
+    }
+
+    /// <summary>Drop any uncommitted async copies for <paramref name="i"/> when a multi-mip upload aborted mid-chain.</summary>
+    internal void CancelAsyncImage(ImageId i)
+    {
+        if (!OnThread("CancelAsyncImage")) return;
+        AsyncUploadState a = _asyncUpload;
+        if (!a.Seen.Remove(i.Value)) return;
+        for (int k = a.Copies.Count - 1; k >= 0; k--)
+            if (a.Copies[k].Image.Value == i.Value) a.Copies.RemoveAt(k);
+        for (int k = a.Images.Count - 1; k >= 0; k--)
+            if (a.Images[k].Id.Value == i.Value) a.Images.RemoveAt(k);
+    }
+
+    private bool StageAsync(ReadOnlySpan<byte> bytes, out VkBuffer src, out ulong at)
+    {
+        src = default; at = 0;
+        ulong len = (ulong)bytes.Length;
+        AsyncUploadState a = _asyncUpload;
+        UploadBlock? b = a.Blocks.Count > 0 ? a.Blocks[^1] : null;
+        if (b == null || !Bounds.Inside(b.Used, len, b.Size))
+        {
+            b = OpenAsync(len);
+            if (b == null) return false;
+            b.Used = 0;
+            a.Blocks.Add(b);
+            a.OpenBytes += b.Size;
+        }
+        src = b.Buffer; at = b.Used;
+        if (!CopyIntoUploadBlock(b, at, bytes)) return false;
+        b.Used = (at + len + UploadAlign - 1) & ~(UploadAlign - 1);
+        return true;
+    }
+
+    /// <summary>Non-blocking staging block acquisition for the async transfer lane: checks already-completed async
+    /// spares, then passed sync spares, then a fresh block within <see cref="StagingBudget"/>; never calls
+    /// <see cref="WaitFor"/>.</summary>
+    private UploadBlock? OpenAsync(ulong len)
+    {
+        AsyncUploadState a = _asyncUpload;
+        for (int k = a.Spare.Count - 1; k >= 0; k--)
+        {
+            if (a.Spare[k].Size < len) continue;
+            UploadBlock got = a.Spare[k];
+            a.Spare.RemoveAt(k);
+            return got;
+        }
+        UploadBlock? syncSpare = Reuse(len, wait: false);
+        if (syncSpare != null) return syncSpare;
+        UploadBlock? fresh = Make(len);
+        if (fresh != null) return fresh;
+        // Try giving up idle spares (async first, then passed sync) without blocking.
+        while (GiveUpAsync() || GiveUp())
+        {
+            fresh = Make(len);
+            if (fresh != null) return fresh;
+        }
+        return null;
+    }
+
+    private bool GiveUpAsync()
+    {
+        List<UploadBlock> spare = _asyncUpload.Spare;
+        if (spare.Count == 0) return false;
+        UploadBlock oldest = spare[0];
+        spare.RemoveAt(0);
+        Vma.vmaDestroyBuffer(_vma, oldest.Buffer, oldest.Alloc);
+        return true;
+    }
+
+    private void TrimAsyncStaging()
+    {
+        List<UploadBlock> spare = _asyncUpload.Spare;
+        for (int k = spare.Count - 1; k >= 0; k--)
+        {
+            if (_submits - spare[k].At < StagingIdleSubmits) continue;
+            Vma.vmaDestroyBuffer(_vma, spare[k].Buffer, spare[k].Alloc);
+            spare.RemoveAt(k);
+        }
+    }
+
+    private void AddAsyncOwnStaging(ref int blocks, ref ulong bytes)
+    {
+        AsyncUploadState a = _asyncUpload;
+        foreach (UploadBlock b in a.Blocks) if (b.Own) { blocks++; bytes += b.Size; }
+        foreach (UploadBlock b in a.Spare) if (b.Own) { blocks++; bytes += b.Size; }
+        foreach (AsyncBatch batch in a.InFlight)
+            foreach (UploadBlock b in batch.Blocks) if (b.Own) { blocks++; bytes += b.Size; }
+    }
+
+    private void DisposeAsyncUploads()
+    {
+        AsyncUploadState a = _asyncUpload;
+        foreach (UploadBlock b in a.Blocks) Vma.vmaDestroyBuffer(_vma, b.Buffer, b.Alloc);
+        foreach (UploadBlock b in a.Spare) Vma.vmaDestroyBuffer(_vma, b.Buffer, b.Alloc);
+        foreach (AsyncBatch batch in a.InFlight)
+        {
+            foreach (UploadBlock b in batch.Blocks) Vma.vmaDestroyBuffer(_vma, b.Buffer, b.Alloc);
+            batch.Blocks.Clear();
+            batch.Images.Clear();
+            batch.Tags.Clear();
+        }
+        a.Blocks.Clear();
+        a.Spare.Clear();
+        a.InFlight.Clear();
+        a.Copies.Clear();
+        a.Seen.Clear();
+        a.Images.Clear();
+        a.Tags.Clear();
+        a.OpenBytes = 0;
+        a.InFlightBytes = 0;
+    }
+
+    /// <summary>Submit every async texture copy staged this frame on the dedicated transfer queue without stalling
+    /// the current graphics frame. If submission fails, any staged tags are appended to <paramref name="failedTags"/>.</summary>
+    internal bool SubmitAsyncTransfers(List<uint>? failedTags = null)
+    {
+        if (!OnThread("SubmitAsyncTransfers")) return false;
+        AsyncUploadState a = _asyncUpload;
+        if (_transfer is not QueueLane t || a.Copies.Count == 0)
+        {
+            if (a.Blocks.Count > 0)
+            {
+                foreach (UploadBlock b in a.Blocks) { b.At = _submits; a.Spare.Add(b); }
+                a.Blocks.Clear();
+                a.OpenBytes = 0;
+            }
+            a.Images.Clear();
+            a.Seen.Clear();
+            a.Tags.Clear();
+            return false;
+        }
+        if (TakeSlot(TimelineLane.Transfer, t.Slots, t.SlotLane, t.Pool, t.Timeline) is not Slot s)
+        {
+            AbortPendingAsyncBatch(a, failedTags);
+            return false;
+        }
+        VkCommandBuffer cb = s.Cmd;
+        _vkd.vkResetCommandBuffer(cb, 0);
+        var bi = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
+        _vkd.vkBeginCommandBuffer(cb, &bi);
+        AsyncBarriers(cb, release: false);
+        foreach (PendingCopy p in a.Copies)
+        {
+            if (!_images.TryGet(p.Image.Value, out VkImg img)) continue;
+            VkBufferImageCopy r = Region(p, img);
+            _vkd.vkCmdCopyBufferToImage(cb, p.Src, img.Image, VkImageLayout.TransferDstOptimal, 1, &r);
+        }
+        AsyncBarriers(cb, release: true);
+        _vkd.vkEndCommandBuffer(cb);
+
+        VkResult sent = AsyncTransferSubmit(t, cb, out long signalled);
+        if (sent != VkResult.Success)
+        {
+            Fault($"the transfer queue refused an async texture batch ({sent})");
+            AbortPendingAsyncBatch(a, failedTags);
+            return false;
+        }
+        cxrs_vk_slot_lane_mark_done(t.SlotLane, (uint)s.Index, signalled);
+        _shipped += a.Copies.Count;
+        _asyncBatches++;
+
+        AsyncBatch batch = a.BatchPool.Count > 0 ? a.BatchPool.Pop() : new AsyncBatch();
+        batch.TransferAt = signalled;
+        batch.BlockBytes = a.OpenBytes;
+        batch.Blocks.AddRange(a.Blocks);
+        foreach ((ImageId id, VkImg img) in a.Images)
+        {
+            img.Layout = VkImageLayout.TransferDstOptimal;
+            img.Written = false;
+            img.TransferAt = signalled;
+            batch.Images.Add(id);
+        }
+        batch.Tags.AddRange(a.Tags);
+        a.InFlight.Add(batch);
+        a.InFlightBytes += a.OpenBytes;
+
+        a.Blocks.Clear();
+        a.Copies.Clear();
+        a.Seen.Clear();
+        a.Images.Clear();
+        a.Tags.Clear();
+        a.OpenBytes = 0;
+        return true;
+    }
+
+    private void AbortPendingAsyncBatch(AsyncUploadState a, List<uint>? failedTags)
+    {
+        if (failedTags != null) failedTags.AddRange(a.Tags);
+        foreach (UploadBlock b in a.Blocks) { b.At = _submits; a.Spare.Add(b); }
+        a.Blocks.Clear();
+        a.Copies.Clear();
+        a.Seen.Clear();
+        a.Images.Clear();
+        a.Tags.Clear();
+        a.OpenBytes = 0;
+    }
+
+    /// <summary>Non-blocking poll of completed async transfer batches: recycles their staging blocks, queues
+    /// queue-family acquire barriers + zero-wait transfer join on the next graphics submit, and appends completed
+    /// tags to <paramref name="completedTags"/>.</summary>
+    internal int PollAsyncTransfers(List<uint> completedTags)
+    {
+        if (!OnThread("PollAsyncTransfers")) return 0;
+        AsyncUploadState a = _asyncUpload;
+        if (_transfer is not QueueLane t) return 0;
+        int added = 0;
+        if (a.InFlight.Count > 0)
+        {
+            long done = RefreshLane(TimelineLane.Transfer, t.Timeline);
+            int finished = 0;
+            while (finished < a.InFlight.Count && a.InFlight[finished].TransferAt <= done)
+            {
+                AsyncBatch batch = a.InFlight[finished++];
+                foreach (UploadBlock b in batch.Blocks) { b.At = _submits; a.Spare.Add(b); }
+                a.InFlightBytes = a.InFlightBytes >= batch.BlockBytes ? a.InFlightBytes - batch.BlockBytes : 0;
+                bool anyLive = false;
+                foreach (ImageId id in batch.Images)
+                {
+                    if (!_images.TryGet(id.Value, out _)) continue;
+                    _upload.Acquire.Add(id);
+                    anyLive = true;
+                }
+                if (anyLive) cxrs_vk_timeline_request_transfer_join(_tl, batch.TransferAt);
+                foreach (uint tag in batch.Tags) { completedTags.Add(tag); added++; }
+                batch.Blocks.Clear();
+                batch.Images.Clear();
+                batch.Tags.Clear();
+                batch.BlockBytes = 0;
+                batch.TransferAt = 0;
+                a.BatchPool.Push(batch);
+            }
+            if (finished > 0) a.InFlight.RemoveRange(0, finished);
+        }
+        TrimAsyncStaging();
+        return added;
+    }
+
+    private void AsyncBarriers(VkCommandBuffer cb, bool release)
+    {
+        AsyncUploadState a = _asyncUpload;
+        if (a.Images.Count == 0) return;
+        if (a.Bars.Length < a.Images.Count) a.Bars = new VkImageMemoryBarrier2[a.Images.Count * 2];
+        int n = 0;
+        for (int i = 0; i < a.Images.Count; i++)
+        {
+            if (!_images.TryGet(a.Images[i].Id.Value, out VkImg img)) continue;
+            if (release) { a.Bars[n++] = Handover(img, acquire: false); continue; }
+            VkImageMemoryBarrier2 bar = Whole(img);
+            bar.dstStageMask = VkPipelineStageFlags2.AllTransfer;
+            bar.dstAccessMask = VkAccessFlags2.TransferWrite;
+            bar.oldLayout = VkImageLayout.Undefined;
+            bar.newLayout = VkImageLayout.TransferDstOptimal;
+            a.Bars[n++] = bar;
+        }
+        if (n == 0) return;
+        fixed (VkImageMemoryBarrier2* ib = a.Bars)
+        {
+            var di = new VkDependencyInfo { imageMemoryBarrierCount = (uint)n, pImageMemoryBarriers = ib };
+            _vkd.vkCmdPipelineBarrier2(cb, &di);
+        }
+        _barrierN++;
+    }
 
     /// <summary>Send the pending first fills on the transfer queue ahead of the graphics submit being recorded.</summary>
     private void Ship()

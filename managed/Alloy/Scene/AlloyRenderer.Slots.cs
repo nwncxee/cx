@@ -20,6 +20,11 @@ public sealed unsafe partial class AlloyRenderer
     private static void FreeSlot(int i)
     {
         // a vacated slot carries no scene-database tenant either, whichever mode freed it.
+        if (!IsMover(i)) InvalidateStaticOrder();
+        _moverSlots.Set(i, false);
+        UnlinkSlotRecipe(i);
+        _pltSlots.Set(i, false);
+        ClearStageDepMask(i);
         _oDbPart[i] = -1; _oDbRecipe[i] = -1;
         _oTri[i] = IntPtr.Zero;
         // PoseSkinned only walks the skinned list, which drops this slot at the next rebuild
@@ -82,23 +87,284 @@ public sealed unsafe partial class AlloyRenderer
         if (_ownCount > 0) _dbRevokeAll++;
     }
 
-    /// <summary>The five-pass radix over every live slot: texture key, feature/primitive, VAO sort key, wash mode, class.
-    /// O(live) integer passes -- cheap enough to re-run after an incremental enrolment too.</summary>
-    private static void RebuildOrder()
+    /// <summary>Chunk size for persistent per-draw SSBO capacity growth so incremental arrivals do not trigger
+    /// a whole-buffer reallocation and upload on every single slot increment.</summary>
+    internal const int RecOwnCapChunk = 4096;
+
+    /// <summary>Grow the persistent per-draw SSBO ownership capacity in <see cref="RecOwnCapChunk"/>-slot chunks
+    /// (clamped to <see cref="MaxOwned"/>).</summary>
+    internal static int NextRecordOwnCap(int ownCount, int currentCap)
+    {
+        if (ownCount <= currentCap) return currentCap;
+        int rounded = ((ownCount + RecOwnCapChunk - 1) / RecOwnCapChunk) * RecOwnCapChunk;
+        int minGrow = currentCap + RecOwnCapChunk;
+        return Math.Min(MaxOwned, Math.Max(rounded, minGrow));
+    }
+
+    private enum OrderIndexMode : byte { RankOnly, DynOnly, FullGrid }
+
+    /// <summary>Contiguous packed-key ping-pong buffers and cached static-slot order keys so mover-only
+    /// <see cref="OrderIndexMode.DynOnly"/> rebuilds sort only movers and linear-merge against cached static keys.</summary>
+    private sealed class OrderSortState
+    {
+        public readonly ulong[] KeysA = new ulong[MaxOwned];
+        public readonly ulong[] KeysB = new ulong[MaxOwned];
+        public readonly ulong[] StaticKeys = new ulong[MaxOwned];
+        public readonly int[] StaticClsCount = new int[AlloyClasses.Count];
+        public readonly int[] StaticSkinOrder = new int[MaxOwned];
+        public readonly uint[] IsMoverMask = new uint[(MaxOwned + 31) >> 5];
+        public int StaticCount;
+        public int StaticLitCount;
+        public int StaticSkinCount;
+        public int StaticFeatCount;
+        public int StaticKeyGen = 1;
+        public int StaticKeyGenBuilt;
+        public bool StaticValid;
+        public long DynFastRebuilds;
+    }
+    private static readonly OrderSortState _orderSort = new();
+
+    /// <summary>Invalidate cached static order keys when any static slot changes class, wash, lighting, or membership.</summary>
+    private static void InvalidateStaticOrder()
+    {
+        _orderSort.StaticKeyGen++;
+        _orderSort.StaticValid = false;
+    }
+
+    private const int OrderSlotBits = 18;
+    private const ulong OrderSlotMask = (1ul << OrderSlotBits) - 1;
+    private const int OrderTexShift = 18, OrderFeatShift = 32, OrderSortShift = 45, OrderWashShift = 59, OrderClsShift = 61;
+    private const int OrderMaxFeatPrim = 1 << 13;
+
+    /// <summary>Pack all five order radix digits and the slot index (tie-breaker, matching ascending scan stability)
+    /// into one 64-bit word: cls(3) | wash(2) | sortKey(14) | featPrim(13) | texKey(14) | slot(18).</summary>
+    private static ulong PackOrderKey(int slot, byte cls, int wash, int sortKey, int featPrim, int texKey)
+        => ((ulong)cls << OrderClsShift) | ((ulong)wash << OrderWashShift) | ((ulong)sortKey << OrderSortShift)
+           | ((ulong)featPrim << OrderFeatShift) | ((ulong)texKey << OrderTexShift) | (uint)slot;
+
+    private static void RadixPassOrderKeys(ref ulong[] src, ref ulong[] dst, int live, ulong diff,
+                                           int shift, int bits, Span<int> scratch)
+    {
+        ulong mask = (1ul << bits) - 1;
+        if (((diff >> shift) & mask) == 0) return;
+        int buckets = 1 << bits;
+        Span<int> c = scratch[..buckets];
+        c.Clear();
+        for (int k = 0; k < live; k++) c[(int)((src[k] >> shift) & mask)]++;
+        int at = 0;
+        for (int b = 0; b < buckets; b++) { int n = c[b]; c[b] = at; at += n; }
+        for (int k = 0; k < live; k++)
+        {
+            ulong v = src[k];
+            dst[c[(int)((v >> shift) & mask)]++] = v;
+        }
+        (src, dst) = (dst, src);
+    }
+
+    /// <summary>Sort packed 64-bit order keys over bits 18..63 in contiguous L2-cache passes (when input is already
+    /// in ascending slot order), skipping slices whose bits do not vary.</summary>
+    private static ulong[] RadixSortOrderKeys(ulong[] a, ulong[] b, int live, ulong diff)
+    {
+        Span<int> scratch = stackalloc int[2048];
+        ulong[] src = a, dst = b;
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 18, 9, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 27, 9, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 36, 11, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 47, 10, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 57, 7, scratch);
+        return src;
+    }
+
+    /// <summary>Sort packed 64-bit order keys over all 64 bits (including slot tie-breaker bits 0..17) so mover keys
+    /// gathered from an unordered dense set merge identically to a full ascending-slot radix sort.</summary>
+    private static ulong[] RadixSortOrderKeysFull(ulong[] a, ulong[] b, int live, ulong diff)
+    {
+        Span<int> scratch = stackalloc int[2048];
+        ulong[] src = a, dst = b;
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 0, 9, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 9, 9, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 18, 9, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 27, 9, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 36, 11, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 47, 10, scratch);
+        RadixPassOrderKeys(ref src, ref dst, live, diff, 57, 7, scratch);
+        return src;
+    }
+
+    /// <summary>The five-digit radix over every live slot: texture key, feature/primitive, VAO sort key, wash mode, class.
+    /// When <paramref name="mode"/> is <see cref="OrderIndexMode.DynOnly"/> and cached static keys remain valid,
+    /// packs and sorts only mover slots and linear-merges them with the cached static keys for identical output.</summary>
+    private static void RebuildOrder(OrderIndexMode mode = OrderIndexMode.FullGrid)
     {
         int featCount = Math.Max((int)ShaderFeature.Content0, ContentPrograms.FeatureCount);
         int featCeiling = featCount - 1;
         int featPrimKeys = featCount * PrimTypes;
+        _litCount = 0; _skinCount = 0;
+        Array.Clear(_clsCount); Array.Clear(_clsStart); Array.Clear(_clsEnd);
+
+        if (featPrimKeys <= OrderMaxFeatPrim)
+        {
+            OrderSortState os = _orderSort;
+            if (mode == OrderIndexMode.DynOnly && os.StaticValid
+                && os.StaticKeyGenBuilt == os.StaticKeyGen && os.StaticFeatCount == featCount)
+            {
+                Array.Copy(os.StaticClsCount, _clsCount, AlloyClasses.Count);
+                _litCount = os.StaticLitCount;
+                _skinCount = os.StaticSkinCount;
+                if (_skinCount > 0) Array.Copy(os.StaticSkinOrder, _skinOrder, _skinCount);
+
+                ulong[] dynA = os.KeysA;
+                int dynLive = 0;
+                ulong dynFirst = 0, dynDiff = 0;
+                for (int m = _moverSlots.Count - 1; m >= 0; m--)
+                {
+                    int i = _moverSlots.Slots[m];
+                    if (_oTri[i] == IntPtr.Zero || !IsMover(i)) { _moverSlots.Set(i, false); continue; }
+                    byte cls = _oCls[i];
+                    int wash = Math.Min((int)_oWash[i], 3);
+                    int sortKey = SortKey(i);
+                    int featPrim = FeatPrimKey(i, featCeiling);
+                    int texKey = _oTexKey[i];
+                    ulong key = PackOrderKey(i, cls, wash, sortKey, featPrim, texKey);
+                    if (dynLive == 0) dynFirst = key;
+                    else dynDiff |= key ^ dynFirst;
+                    dynA[dynLive++] = key;
+                    _clsCount[cls]++;
+                    if (_oLit[i]) _litCount++;
+                    if (_oDbPart[i] >= 0 && (DrawRecipe.Flags(_oDbRecipe[i]) & RecipeFlag.Skinned) != 0)
+                        _skinOrder[_skinCount++] = i;
+                }
+                ulong[] sortedDyn = dynLive > 1 ? RadixSortOrderKeysFull(dynA, os.KeysB, dynLive, dynDiff) : dynA;
+                ulong[] staticKeys = os.StaticKeys;
+                int staticN = os.StaticCount;
+                _dynN = 0;
+                int si = 0, di = 0, outK = 0;
+                while (si < staticN && di < dynLive)
+                {
+                    ulong sk = staticKeys[si];
+                    ulong dk = sortedDyn[di];
+                    if (sk < dk)
+                    {
+                        int slot = (int)(sk & OrderSlotMask);
+                        _order[outK] = slot;
+                        _orderRank[slot] = outK++;
+                        si++;
+                    }
+                    else
+                    {
+                        int slot = (int)(dk & OrderSlotMask);
+                        _order[outK] = slot;
+                        _orderRank[slot] = outK++;
+                        _dynList[_dynN++] = slot;
+                        di++;
+                    }
+                }
+                while (si < staticN)
+                {
+                    int slot = (int)(staticKeys[si++] & OrderSlotMask);
+                    _order[outK] = slot;
+                    _orderRank[slot] = outK++;
+                }
+                while (di < dynLive)
+                {
+                    int slot = (int)(sortedDyn[di++] & OrderSlotMask);
+                    _order[outK] = slot;
+                    _orderRank[slot] = outK++;
+                    _dynList[_dynN++] = slot;
+                }
+                int atDyn = 0;
+                for (int c = 0; c < AlloyClasses.Count; c++) { _clsStart[c] = atDyn; atDyn += _clsCount[c]; _clsEnd[c] = atDyn; }
+                _orderCount = outK;
+                os.DynFastRebuilds++;
+                long tDynIdx = FrameZones.Now;
+                MarkDynOrderMoved();
+                _churn.IndexTicks += FrameZones.Now - tDynIdx;
+                return;
+            }
+
+            ulong[] keysA = os.KeysA;
+            int live = 0;
+            ulong first = 0, diff = 0;
+            bool collectDyn = mode == OrderIndexMode.DynOnly;
+            if (collectDyn) _dynN = 0;
+            _moverSlots.Clear();
+            Array.Clear(os.StaticClsCount);
+            os.StaticLitCount = 0;
+            os.StaticSkinCount = 0;
+            int maskWords = (_ownCount + 31) >> 5;
+            if (maskWords > 0) Array.Clear(os.IsMoverMask, 0, maskWords);
+            for (int i = 0; i < _ownCount; i++)
+            {
+                if (_oTri[i] == IntPtr.Zero) continue;
+                byte cls = _oCls[i];
+                int wash = Math.Min((int)_oWash[i], 3);
+                int sortKey = SortKey(i);
+                int featPrim = FeatPrimKey(i, featCeiling);
+                int texKey = _oTexKey[i];
+                ulong key = PackOrderKey(i, cls, wash, sortKey, featPrim, texKey);
+                if (live == 0) first = key;
+                else diff |= key ^ first;
+                keysA[live++] = key;
+                _clsCount[cls]++;
+                bool lit = _oLit[i];
+                if (lit) _litCount++;
+                bool skinned = _oDbPart[i] >= 0 && (DrawRecipe.Flags(_oDbRecipe[i]) & RecipeFlag.Skinned) != 0;
+                if (skinned) _skinOrder[_skinCount++] = i;
+                if (IsMover(i))
+                {
+                    os.IsMoverMask[i >> 5] |= 1u << (i & 31);
+                    _moverSlots.Set(i, true);
+                }
+                else
+                {
+                    os.StaticClsCount[cls]++;
+                    if (lit) os.StaticLitCount++;
+                    if (skinned) os.StaticSkinOrder[os.StaticSkinCount++] = i;
+                }
+            }
+            int staticOut = 0;
+            if (live > 0)
+            {
+                ulong[] sorted = RadixSortOrderKeys(keysA, os.KeysB, live, diff);
+                ulong[] staticKeys = os.StaticKeys;
+                uint[] moverMask = os.IsMoverMask;
+                for (int k = 0; k < live; k++)
+                {
+                    ulong key = sorted[k];
+                    int slot = (int)(key & OrderSlotMask);
+                    _order[k] = slot;
+                    _orderRank[slot] = k;
+                    if ((moverMask[slot >> 5] & (1u << (slot & 31))) == 0)
+                        staticKeys[staticOut++] = key;
+                    else if (collectDyn)
+                        _dynList[_dynN++] = slot;
+                }
+            }
+            os.StaticCount = staticOut;
+            os.StaticFeatCount = featCount;
+            os.StaticKeyGenBuilt = os.StaticKeyGen;
+            os.StaticValid = true;
+            int at = 0;
+            for (int c = 0; c < AlloyClasses.Count; c++) { _clsStart[c] = at; at += _clsCount[c]; _clsEnd[c] = at; }
+            _orderCount = live;
+            long tIdx = FrameZones.Now;
+            if (mode == OrderIndexMode.FullGrid) BuildIndex();
+            else if (mode == OrderIndexMode.DynOnly) MarkDynOrderMoved();
+            else MarkOrderRankMoved();
+            _churn.IndexTicks += FrameZones.Now - tIdx;
+            return;
+        }
+
+        _orderSort.StaticValid = false;
+
         if (_featSort.Count.Length < featPrimKeys)
             _featSort.Count = new int[Math.Max(featPrimKeys, _featSort.Count.Length * 2)];
         int[] featPrimCount = _featSort.Count;
         Span<int> washCount = stackalloc int[4];
         washCount.Clear();
-        _litCount = 0; _skinCount = 0;
         Array.Clear(_sortCount, 0, MaxVdos * 4);
         Array.Clear(_texSortCount, 0, MaxMats);
         Array.Clear(featPrimCount, 0, featPrimKeys);
-        Array.Clear(_clsCount); Array.Clear(_clsStart); Array.Clear(_clsEnd);
         for (int i = 0; i < _ownCount; i++)
         {
             if (_oTri[i] == IntPtr.Zero) continue;
@@ -111,34 +377,29 @@ public sealed unsafe partial class AlloyRenderer
             if (DbSlot(i) && (DrawRecipe.Flags(_oDbRecipe[i]) & RecipeFlag.Skinned) != 0)
                 _skinOrder[_skinCount++] = i;
         }
-        // Five-digit LSD radix into _order, every digit counting-sorted (stable): texture, then
-        // (feature, primitive), then (lit, no-cull bit, VDO), then wash mode (0..3), then class. The result walks
-        // grouped by CLASS -- so each pass owns a contiguous batch range -- and inside a class by wash mode and
-        // (lit, cull, VDO, feature, primitive) with equal textures contiguous, which cuts blended wash splits.
-        int at = 0;
-        for (int k = 0; k < MaxMats; k++) { int n = _texSortCount[k]; _texSortCount[k] = at; at += n; }
+        int at2 = 0;
+        for (int k = 0; k < MaxMats; k++) { int n = _texSortCount[k]; _texSortCount[k] = at2; at2 += n; }
         for (int i = 0; i < _ownCount; i++) if (_oTri[i] != IntPtr.Zero) _order[_texSortCount[_oTexKey[i]]++] = i;
-        int live = at;
-        at = 0;
-        for (int k = 0; k < featPrimKeys; k++) { int n = featPrimCount[k]; featPrimCount[k] = at; at += n; }
-        for (int k = 0; k < live; k++) { int i = _order[k]; _orderTmp[featPrimCount[FeatPrimKey(i, featCeiling)]++] = i; }
-        at = 0;
-        for (int k = 0; k < MaxVdos * 4; k++) { int n = _sortCount[k]; _sortCount[k] = at; at += n; }
-        for (int k = 0; k < live; k++) { int i = _orderTmp[k]; _order[_sortCount[SortKey(i)]++] = i; }
-        at = 0;
-        for (int k = 0; k < 4; k++) { int n = washCount[k]; washCount[k] = at; at += n; }
-        for (int k = 0; k < live; k++) { int i = _order[k]; _orderTmp[washCount[Math.Min((int)_oWash[i], 3)]++] = i; }
-        at = 0;
-        for (int k = 0; k < AlloyClasses.Count; k++) { int n = _clsCount[k]; _clsStart[k] = at; _clsCount[k] = at; at += n; }
-        for (int k = 0; k < live; k++) { int i = _orderTmp[k]; _order[_clsCount[_oCls[i]]++] = i; }
-        // ...and the cursor each class's fill left behind IS its end index.
+        int live2 = at2;
+        at2 = 0;
+        for (int k = 0; k < featPrimKeys; k++) { int n = featPrimCount[k]; featPrimCount[k] = at2; at2 += n; }
+        for (int k = 0; k < live2; k++) { int i = _order[k]; _orderTmp[featPrimCount[FeatPrimKey(i, featCeiling)]++] = i; }
+        at2 = 0;
+        for (int k = 0; k < MaxVdos * 4; k++) { int n = _sortCount[k]; _sortCount[k] = at2; at2 += n; }
+        for (int k = 0; k < live2; k++) { int i = _orderTmp[k]; _order[_sortCount[SortKey(i)]++] = i; }
+        at2 = 0;
+        for (int k = 0; k < 4; k++) { int n = washCount[k]; washCount[k] = at2; at2 += n; }
+        for (int k = 0; k < live2; k++) { int i = _order[k]; _orderTmp[washCount[Math.Min((int)_oWash[i], 3)]++] = i; }
+        at2 = 0;
+        for (int k = 0; k < AlloyClasses.Count; k++) { int n = _clsCount[k]; _clsStart[k] = at2; _clsCount[k] = at2; at2 += n; }
+        for (int k = 0; k < live2; k++) { int i = _orderTmp[k]; _order[_clsCount[_oCls[i]]++] = i; }
         for (int k = 0; k < AlloyClasses.Count; k++) _clsEnd[k] = _clsCount[k];
-        _orderCount = live;
-        long tIdx = FrameZones.Now;
-        // the area index rides the same edge. Enrolment is the only thing that changes which slot holds
-        // which part, so the grid is rebuilt here and never maintained incrementally.
-        BuildIndex();
-        _churn.IndexTicks += FrameZones.Now - tIdx;
+        _orderCount = live2;
+        long tIdx2 = FrameZones.Now;
+        if (mode == OrderIndexMode.FullGrid) BuildIndex();
+        else if (mode == OrderIndexMode.DynOnly) RefreshOrderAndDyn();
+        else RefreshOrderRank();
+        _churn.IndexTicks += FrameZones.Now - tIdx2;
     }
 
     /// <summary>The middle radix digit: (lit, no-cull, VDO). The cull bit sits UNDER the lit one -- see

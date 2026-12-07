@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Engine;
 using CX.Framework;
+using CX.Graphics;
 
 namespace CX.Alloy;
 
@@ -115,6 +116,115 @@ internal static unsafe class NwSyncReader
         public byte* ManifestUtf8;
         /// <summary>The shard <see cref="Fetch"/> last answered from: whose statement still owns the blob.</summary>
         public int LastShard;
+        /// <summary>Reusable read buffer for <see cref="CachePack"/> hits (zero per-hit allocation).</summary>
+        public byte[]? PackScratch;
+    }
+
+    private const ushort ResTypeTga = 3, ResTypeWav = 4, ResTypePlt = 6,
+                         ResTypeMdl = 2002, ResTypeWok = 2016, ResType2da = 2017, ResTypeTxi = 2022,
+                         ResTypeDwk = 2052, ResTypePwk = 2053, ResTypeSsf = 2060,
+                         ResTypeShd = 2069, ResTypeMtr = 2072, ResTypeLod = 2078;
+    /// <summary>Compressed blob cap for foreground media (<c>.wav</c>/<c>.tga</c>/<c>.plt</c>) entering
+    /// <see cref="CachePack"/> so portraits, footsteps, and PLT skins stay contiguous without letting multi-MiB
+    /// ambient tracks churn hot models and walkmeshes.</summary>
+    private const int MaxSmallMediaPackBytes = 2 << 20;
+
+    /// <summary>Whether a foreground NWSync read of <paramref name="restype"/> should probe <see cref="CachePack"/>.
+    /// Background world-texture streaming never enters the pack so tens of GiB of DDS tiles cannot evict hot
+    /// models, walkmeshes, shaders, portraits, and sounds.</summary>
+    internal static bool IsPackableResType(ushort restype, bool background)
+        => !background && restype is ResTypeMdl or ResTypeMtr or ResTypeWok or ResTypeDwk or ResTypePwk
+                                  or ResTypeShd or ResTypeTxi or ResType2da or ResTypeSsf or ResTypeLod
+                                  or ResTypeWav or ResTypeTga or ResTypePlt;
+
+    /// <summary>Whether a fetched NWSync blob should be queued into <see cref="CachePack"/>.</summary>
+    internal static bool ShouldEnqueuePack(ushort restype, int blobLen, bool background)
+    {
+        if (blobLen <= 0 || blobLen > CachePack.MaxRecordBytes || !IsPackableResType(restype, background))
+            return false;
+        if (restype is ResTypeWav or ResTypeTga or ResTypePlt && blobLen > MaxSmallMediaPackBytes)
+            return false;
+        return true;
+    }
+
+    /// <summary>Persistent content-addressed pack cache for foreground NWSync blobs so repeat creature, placeable,
+    /// walkmesh, shader, portrait, and sound loads avoid random 4 KiB overflow-page chains across multi-GB SQLite shards.</summary>
+    private sealed class PackState
+    {
+        public readonly object Gate = new();
+        public CachePack? Pack;
+        public long Hits, Queued;
+    }
+
+    private static readonly PackState _pack = new();
+
+    /// <summary>Engine manifest, SQLite, and <c>CExoResMan::ServiceFromManifest</c> hook state.</summary>
+    private sealed class EngineHookState
+    {
+        public ResManAddManifestFn OrigAdd;
+        public ResManRemoveManifestFn OrigRemove;
+        public ResManServiceFromManifestFn OrigServiceFromManifest;
+        public Sqlite3OpenV2Fn OrigSqliteOpen;
+        public long ManifestServed;
+        public long EngineDbTuned;
+    }
+
+    private static readonly EngineHookState _engineHooks = new();
+    [ThreadStatic] private static bool _inOwnOpen;
+
+    /// <summary>Classification of an engine <c>sqlite3_open_v2</c> path for read-cache tuning.</summary>
+    internal enum EngineDbKind { None, Meta, Shard }
+
+    /// <summary>Identify <c>nwsyncmeta.sqlite3</c> and <c>nwsyncdata_*.sqlite3</c> filenames without allocating.</summary>
+    internal static EngineDbKind ClassifySqlitePath(ReadOnlySpan<byte> utf8Path)
+    {
+        int start = 0;
+        for (int i = utf8Path.Length - 1; i >= 0; i--)
+        {
+            byte c = utf8Path[i];
+            if (c == (byte)'/' || c == (byte)'\\') { start = i + 1; break; }
+        }
+        ReadOnlySpan<byte> name = utf8Path[start..];
+        if (EqualsAsciiIgnoreCase(name, "nwsyncmeta.sqlite3"u8)) return EngineDbKind.Meta;
+        ReadOnlySpan<byte> prefix = "nwsyncdata_"u8;
+        ReadOnlySpan<byte> suffix = ".sqlite3"u8;
+        if (name.Length > prefix.Length + suffix.Length
+            && EqualsAsciiIgnoreCase(name[..prefix.Length], prefix)
+            && EqualsAsciiIgnoreCase(name[^suffix.Length..], suffix))
+        {
+            ReadOnlySpan<byte> mid = name[prefix.Length..^suffix.Length];
+            for (int i = 0; i < mid.Length; i++)
+                if (mid[i] is < (byte)'0' or > (byte)'9') return EngineDbKind.None;
+            return EngineDbKind.Shard;
+        }
+        return EngineDbKind.None;
+    }
+
+    private static bool EqualsAsciiIgnoreCase(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            byte ca = a[i], cb = b[i];
+            if (ca is >= (byte)'A' and <= (byte)'Z') ca = (byte)(ca + ('a' - 'A'));
+            if (cb is >= (byte)'A' and <= (byte)'Z') cb = (byte)(cb + ('a' - 'A'));
+            if (ca != cb) return false;
+        }
+        return true;
+    }
+
+    private static void EnsurePack()
+    {
+        if (_pack.Pack != null) return;
+        lock (_pack.Gate)
+        {
+            if (_pack.Pack != null) return;
+            string path = Path.Combine(UserFolders.Cache, "nwsync-pack.bin");
+            _pack.Pack = CachePack.Open(path,
+                shouldPause: static () => LightmapBake.Hold,
+                beforeIo: static () => WaitBackgroundIo(acquirePermit: true),
+                afterIo: ReleaseBackgroundIo);
+        }
     }
 
     [ThreadStatic] private static Reader? _tls;
@@ -139,26 +249,99 @@ internal static unsafe class NwSyncReader
     }
 
     /// <summary>Hook the two manifest edges, so <see cref="Open"/>/<see cref="Close"/> track the engine's own
-    /// notion of which NWSync manifest is a search source.</summary>
+    /// notion of which NWSync manifest is a search source, plus <c>sqlite3_open_v2</c> and
+    /// <c>CExoResMan::ServiceFromManifest</c> so engine-side NWSync demands benefit from tuned caches and
+    /// <see cref="CachePack"/>.</summary>
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         if (!_armed) return;
-        _origAdd = hooks.InstallResManAddManifest(&OnAddManifest);
-        _origRemove = hooks.InstallResManRemoveManifest(&OnRemoveManifest);
-        if (_origAdd == null || _origRemove == null)
+        _engineHooks.OrigAdd = hooks.InstallResManAddManifest(&OnAddManifest);
+        _engineHooks.OrigRemove = hooks.InstallResManRemoveManifest(&OnRemoveManifest);
+        if (_engineHooks.OrigAdd == null || _engineHooks.OrigRemove == null)
         {
             _armed = false;
             log.Always("NwSyncReader: the manifest edges did not hook -- the reader stands down (nothing to open it)");
+            return;
         }
+        _engineHooks.OrigSqliteOpen = hooks.InstallSqlite3OpenV2(&OnSqlite3OpenV2);
+        if (_engineHooks.OrigSqliteOpen == null)
+            log.Info("NwSyncReader: sqlite3_open_v2 did not hook -- engine SQLite connections keep default page cache");
+        _engineHooks.OrigServiceFromManifest = hooks.InstallResManServiceFromManifest(&OnServiceFromManifest);
+        if (_engineHooks.OrigServiceFromManifest == null)
+            log.Info("NwSyncReader: CExoResMan::ServiceFromManifest did not hook -- engine manifest demands stay on stock SQLite");
     }
 
-    private static ResManAddManifestFn _origAdd;
-    private static ResManRemoveManifestFn _origRemove;
+    /// <summary>Tune engine-opened NWSync SQLite handles with larger page caches so B-tree interior/index pages
+    /// of multi-GB shards stay resident instead of thrashing SQLite's 2 MiB default cache.</summary>
+    [UnmanagedCallersOnly]
+    private static int OnSqlite3OpenV2(byte* path, IntPtr* db, int flags, byte* vfs)
+    {
+        int rc = _engineHooks.OrigSqliteOpen(path, db, flags, vfs);
+        if (rc != SqliteOk || _inOwnOpen || path == null || db == null || *db == IntPtr.Zero
+            || EngineFn.Sqlite3PrepareV2 == null || EngineFn.Sqlite3Step == null || EngineFn.Sqlite3Finalize == null)
+            return rc;
+        int len = 0;
+        while (len < 4096 && path[len] != 0) len++;
+        Span<byte> buf = stackalloc byte[len <= 256 ? len : 256];
+        int copyStart = len > buf.Length ? len - buf.Length : 0;
+        for (int i = 0; i < buf.Length; i++) buf[i] = path[copyStart + i];
+        EngineDbKind kind = ClassifySqlitePath(buf);
+        if (kind == EngineDbKind.Meta)
+        {
+            ExecPragma(*db, "PRAGMA cache_size = -16384");
+            ExecPragma(*db, "PRAGMA temp_store = MEMORY");
+            if ((flags & 0x1) != 0) ExecPragma(*db, "PRAGMA mmap_size = 268435456");
+            Interlocked.Increment(ref _engineHooks.EngineDbTuned);
+        }
+        else if (kind == EngineDbKind.Shard)
+        {
+            ExecPragma(*db, "PRAGMA cache_size = -32768");
+            ExecPragma(*db, "PRAGMA temp_store = MEMORY");
+            Interlocked.Increment(ref _engineHooks.EngineDbTuned);
+        }
+        return rc;
+    }
+
+    /// <summary>Serve engine <c>CExoResMan::ServiceFromManifest</c> demands through <see cref="TryRead"/> and
+    /// <see cref="CachePack"/> when a single manifest is active, falling back cleanly to the engine on any guard or miss.</summary>
+    [UnmanagedCallersOnly]
+    private static int OnServiceFromManifest(IntPtr resman, IntPtr res)
+    {
+        if (!_armed || _source == null || resman == IntPtr.Zero || res == IntPtr.Zero || EngineFn.ResManMalloc == null)
+            return _engineHooks.OrigServiceFromManifest(resman, res);
+        var r = new CRes(res);
+        if ((r.Status & 4u) != 0 || r.KeyEntry == IntPtr.Zero)
+            return _engineHooks.OrigServiceFromManifest(resman, res);
+        var ke = new CKeyTableEntry(r.KeyEntry);
+        if (!TryRead(ke.ResRef, ke.ResType, out byte* data, out int size, background: false))
+            return _engineHooks.OrigServiceFromManifest(resman, res);
+        int mallocOk;
+        try
+        {
+            r.Size = size;
+            mallocOk = EngineFn.ResManMalloc(resman, res);
+            if (mallocOk != 0)
+            {
+                IntPtr dst = r.Data;
+                if (dst == IntPtr.Zero) mallocOk = 0;
+                else Buffer.MemoryCopy(data, (void*)dst, size, size);
+            }
+        }
+        finally
+        {
+            NativeMemory.Free(data);
+        }
+        if (mallocOk == 0) return 0;
+        int ok = r.OnResourceServiced();
+        r.Status = (r.Status & ~4u) | (ok != 0 ? 4u : 0u);
+        Interlocked.Increment(ref _engineHooks.ManifestServed);
+        return ok;
+    }
 
     [UnmanagedCallersOnly]
     private static int OnAddManifest(IntPtr resman, IntPtr sha1, uint priority)
     {
-        int ok = _origAdd(resman, sha1, priority);
+        int ok = _engineHooks.OrigAdd(resman, sha1, priority);
         // AddKeyTable @0x53b490 returns 1 only when BuildNewTable succeeded AND the table was inserted; a 0
         // means no kind-5 table exists, so there is nothing for this reader to answer for.
         if (ok != 0) Open(ReadHex(sha1));
@@ -169,7 +352,7 @@ internal static unsafe class NwSyncReader
     private static int OnRemoveManifest(IntPtr resman, IntPtr sha1)
     {
         string? hex = ReadHex(sha1);
-        int r = _origRemove(resman, sha1);
+        int r = _engineHooks.OrigRemove(resman, sha1);
         if (hex != null) Close(hex);
         return r;
     }
@@ -220,6 +403,7 @@ internal static unsafe class NwSyncReader
         }
         _source = new Source(dir, _manifests[0]);
         _opens++;
+        if (dirOverride == null) EnsurePack();
     }
 
     /// <summary>The store directory the engine itself opens: its <c>NWSYNC</c> alias, else the default under the
@@ -238,7 +422,7 @@ internal static unsafe class NwSyncReader
     /// lowercased before binding -- binary collation, and the store holds only lowercase. On true
     /// <paramref name="data"/> is <c>NativeMemory.Alloc</c>ed and the CALLER frees it; every miss is counted.
     /// </summary>
-    internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size)
+    internal static bool TryRead(ReadOnlySpan<byte> resref, ushort restype, out byte* data, out int size, bool background = false)
     {
         data = null;
         size = 0;
@@ -254,7 +438,7 @@ internal static unsafe class NwSyncReader
             Bump(ref _closedMiss);
             return false;
         }
-        if (!ReferenceEquals(src, r.Bound)) r.Ok = Rebind(r, src);
+        if (!ReferenceEquals(src, r.Bound)) r.Ok = Rebind(r, src, background);
         if (!r.Ok) { Bump(ref _closedMiss); return false; }
 
         if (resref.Length is 0 or > ResRefMax) { Bump(ref _metaMiss); return false; }
@@ -268,12 +452,70 @@ internal static unsafe class NwSyncReader
         if (rn == 0) { Bump(ref _metaMiss); return false; }
 
         byte* sha = stackalloc byte[HexLen + 1];
-        if (!MetaLookup(r, rr, rn, restype, sha)) return false;
-        if (!Fetch(r, sha, out void* blob, out int blobLen)) return false;
-        bool ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
-        // The blob belongs to the statement, so it must be let go before anything else steps it.
-        EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
-        if (!ok) return false;
+        void* blob = null;
+        int blobLen = 0;
+        bool packable = IsPackableResType(restype, background);
+        CachePack? pack = packable ? _pack.Pack : null;
+        CachePack.PackKey packKey = default;
+        bool hasPackKey = false;
+        bool packHit = false;
+        int packOff = 0, packLen = 0;
+        bool gotBlob = false;
+        if (background) WaitBackgroundIo(acquirePermit: true);
+        else BeginForeground();
+        try
+        {
+            if (MetaLookup(r, rr, rn, restype, sha))
+            {
+                if (pack != null && TryParsePackKey(sha, out packKey))
+                {
+                    hasPackKey = true;
+                    packHit = pack.TryRead(packKey, ref r.PackScratch, out packOff, out packLen);
+                }
+                if (!packHit)
+                    gotBlob = Fetch(r, sha, out blob, out blobLen);
+            }
+        }
+        finally
+        {
+            if (background) ReleaseBackgroundIo();
+            else EndForeground();
+        }
+        bool ok;
+        if (packHit)
+        {
+            fixed (byte* p = r.PackScratch!.AsSpan(packOff, packLen))
+                ok = Unframe(r, p, packLen, out data, out size);
+            if (ok)
+            {
+                Interlocked.Increment(ref _pack.Hits);
+            }
+            else
+            {
+                // Verified pack payload failed NSYC framing: fall back cleanly to SQLite.
+                BeginForeground();
+                try { gotBlob = Fetch(r, sha, out blob, out blobLen); }
+                finally { EndForeground(); }
+                if (!gotBlob) return false;
+                ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
+                EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
+                if (!ok) return false;
+            }
+        }
+        else
+        {
+            if (!gotBlob) return false;
+            if (hasPackKey && pack != null && ShouldEnqueuePack(restype, blobLen, background))
+            {
+                byte[] copy = GC.AllocateUninitializedArray<byte>(blobLen);
+                fixed (byte* dst = copy) Buffer.MemoryCopy(blob, dst, blobLen, blobLen);
+                if (pack.EnqueueOwned(packKey, copy)) Interlocked.Increment(ref _pack.Queued);
+            }
+            ok = Unframe(r, (byte*)blob, blobLen, out data, out size);
+            // The blob belongs to the statement, so it must be let go before anything else steps it.
+            EngineFn.Sqlite3Reset(r.ShardStmt[r.LastShard]);
+            if (!ok) return false;
+        }
 
         if (!ReferenceEquals(_source, src))
         {
@@ -296,22 +538,105 @@ internal static unsafe class NwSyncReader
         if (_tls != null) Unbind(_tls);
     }
 
+    /// <summary>I/O priority scheduler: bounds concurrent background disk reads (<see cref="HoldBgCap"/> during the
+    /// loading hold, <see cref="PlayBgCap"/> during live gameplay so at most one background SSD read is ever in flight
+    /// when a foreground model/network read arrives) and yields background readers while foreground I/O is active.</summary>
+    private sealed class IoPriorityState
+    {
+        public readonly object Gate = new();
+        public int FgActive;
+        public int BgActive;
+        public int BgCapOverride;
+        public long BgYields;
+        public Func<bool>? ExternalForeground;
+
+        public int EffectiveBgCap => BgCapOverride > 0 ? BgCapOverride : (LightmapBake.Hold ? HoldBgCap : PlayBgCap);
+    }
+
+    private const int HoldBgCap = 2;
+    private const int PlayBgCap = 1;
+    private const int DefaultBgCap = HoldBgCap;
+    private static readonly IoPriorityState _io = new();
+
+    private static bool IsExternalForeground()
+        => _io.ExternalForeground is { } fn ? fn() : RustHost.EngineZonesForegroundIoActive;
+
+    /// <summary>Mark a foreground resource read active so background streaming readers yield disk queue depth.</summary>
+    internal static void BeginForeground()
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate) io.FgActive++;
+    }
+
+    /// <summary>Release a foreground resource read mark and wake yielded background streaming readers.</summary>
+    internal static void EndForeground()
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate)
+        {
+            if (io.FgActive > 0 && --io.FgActive == 0)
+                Monitor.PulseAll(io.Gate);
+        }
+    }
+
+    /// <summary>Yield a background streaming reader while foreground I/O is active, and optionally acquire one of
+    /// the <see cref="DefaultBgCap"/> background disk-fetch permits.</summary>
+    internal static void WaitBackgroundIo(bool acquirePermit)
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate)
+        {
+            bool yielded = false;
+            while (true)
+            {
+                bool ext = IsExternalForeground();
+                bool fg = io.FgActive > 0 || ext;
+                bool full = acquirePermit && io.BgActive >= io.EffectiveBgCap;
+                if (!fg && !full) break;
+                if (!yielded) { io.BgYields++; yielded = true; }
+                Monitor.Wait(io.Gate, ext && io.FgActive == 0 && !full ? 4 : 16);
+            }
+            if (acquirePermit) io.BgActive++;
+        }
+    }
+
+    /// <summary>Release a background I/O permit acquired by <see cref="WaitBackgroundIo"/>.</summary>
+    internal static void ReleaseBackgroundIo()
+    {
+        IoPriorityState io = _io;
+        lock (io.Gate)
+        {
+            if (io.BgActive > 0) io.BgActive--;
+            Monitor.PulseAll(io.Gate);
+        }
+    }
+
     /// <summary>The period line's clause.</summary>
     internal static string Note()
     {
         if (!_armed) return "";
         string state = _source == null ? "closed" : "open";
         long ms = Stopwatch.Frequency / 1000;
+        long bgYields;
+        lock (_io.Gate) bgYields = _io.BgYields;
+        long packHits = Volatile.Read(ref _pack.Hits);
+        long packQueued = Volatile.Read(ref _pack.Queued);
+        long manifestServed = Volatile.Read(ref _engineHooks.ManifestServed);
+        long engineTuned = Volatile.Read(ref _engineHooks.EngineDbTuned);
         return $", nwsyncread {state} ({_noteShards} shard(s), {_opens} manifest edge(s)): {_calls} call(s), {_hits} hit, " +
                $"{_metaTicks / ms} ms lookup, {_fetchTicks / ms} ms fetch, {_zstdTicks / ms} ms unzip, " +
                $"{_metaMiss} unknown resref, {_dataMiss} no blob, {_closedMiss} closed, {_busyMiss} locked, " +
-               $"{_staleMiss} stale, {_ambiguous} ambiguous, {_errors} error(s)";
+               $"{_staleMiss} stale, {_ambiguous} ambiguous, {_errors} error(s)" +
+               (bgYields > 0 ? $", {bgYields} bg yield(s)" : "") +
+               (packHits > 0 || packQueued > 0 ? $", pack {packHits} hit / {packQueued} cached" : "") +
+               (manifestServed > 0 ? $", manifest {manifestServed} served" : "") +
+               (engineTuned > 0 ? $", tuned {engineTuned} engine db(s)" : "");
     }
 
     // ---------------------------------------------------------------- reader internals
 
     /// <summary>Tear one thread's handles down and build them again for <paramref name="src"/>.</summary>
-    private static bool Rebind(Reader r, Source src)
+    private static bool Rebind(Reader r, Source src, bool background)
     {
         Unbind(r);
         r.Bound = src;   // latched ahead of every failure path, so a bad store is not re-diagnosed per read
@@ -330,7 +655,7 @@ internal static unsafe class NwSyncReader
             Fail("nometa", ref _errors, $"no {MetaFile} under {src.Dir} -- a manifest is a search source with no store behind it");
             return false;
         }
-        if (!OpenDb(meta, OpenRead, out r.Meta) || !Prepare(r.Meta, MetaSql, out r.MetaStmt)) return false;
+        if (!OpenDb(meta, OpenRead, out r.Meta, isShard: false) || !Prepare(r.Meta, MetaSql, out r.MetaStmt)) return false;
 
         string[] files;
         try { files = Directory.GetFiles(src.Dir, ShardGlob); }
@@ -344,9 +669,10 @@ internal static unsafe class NwSyncReader
             Fail("shardcap", ref _errors, $"{files.Length} shard files under {src.Dir}, past the {MaxShards} this reader carries");
             return false;
         }
+        int shardCacheKiB = background ? 1024 : 8192;
         for (int i = 0; i < files.Length; i++)
         {
-            if (!OpenDb(files[i], OpenRead, out IntPtr db)) return false;
+            if (!OpenDb(files[i], OpenRead, out IntPtr db, isShard: true, shardCacheKiB: shardCacheKiB)) return false;
             if (!Prepare(db, DataSql, out IntPtr st)) { EngineFn.Sqlite3CloseV2(db); return false; }
             r.ShardDb[r.Shards] = db;
             r.ShardStmt[r.Shards] = st;
@@ -381,7 +707,7 @@ internal static unsafe class NwSyncReader
             var map = new Dictionary<ulong, byte>(32768);
             for (int i = 0; i < files.Length && ReferenceEquals(_source, src); i++)
             {
-                if (!OpenDb(files[i], OpenRead, out IntPtr db)) continue;
+                if (!OpenDb(files[i], OpenRead, out IntPtr db, isShard: true)) continue;
                 try
                 {
                     if (!Prepare(db, ShardKeysSql, out IntPtr st)) continue;
@@ -406,7 +732,7 @@ internal static unsafe class NwSyncReader
                 _log?.Info($"NwSyncReader: indexed {map.Count} SHA-1 keys across {files.Length} shard(s) in {ms:F0} ms");
             }
         })
-        { Name = "cx-nwsync-idx", IsBackground = true }.Start();
+        { Name = "cx-nwsync-idx", IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
     }
 
     /// <summary>First 16 ASCII hex chars of a 40-char SHA-1 packed into a 64-bit lookup key.</summary>
@@ -420,6 +746,27 @@ internal static unsafe class NwSyncReader
             k = (k << 4) | (d & 0xFu);
         }
         return k;
+    }
+
+    /// <summary>Parse all 40 ASCII hex digits of a SHA-1 into a 160-bit <see cref="CachePack.PackKey"/>.</summary>
+    private static bool TryParsePackKey(byte* sha, out CachePack.PackKey key)
+    {
+        ulong a = 0, b = 0;
+        uint c = 0;
+        for (int i = 0; i < HexLen; i++)
+        {
+            byte ch = sha[i];
+            uint d;
+            if (ch is >= (byte)'0' and <= (byte)'9') d = (uint)(ch - '0');
+            else if (ch is >= (byte)'a' and <= (byte)'f') d = (uint)(ch - 'a' + 10);
+            else if (ch is >= (byte)'A' and <= (byte)'F') d = (uint)(ch - 'A' + 10);
+            else { key = default; return false; }
+            if (i < 16) a = (a << 4) | d;
+            else if (i < 32) b = (b << 4) | d;
+            else c = (c << 4) | d;
+        }
+        key = new CachePack.PackKey(a, b, c);
+        return true;
     }
 
     /// <summary>Drop one thread's handles. Safe to call twice, and only ever from the thread that owns them.</summary>
@@ -439,12 +786,22 @@ internal static unsafe class NwSyncReader
         r.Bound = null;
     }
 
-    private static bool OpenDb(string path, int flags, out IntPtr db)
+    private static bool OpenDb(string path, int flags, out IntPtr db, bool isShard = false, int shardCacheKiB = 1024)
     {
         db = IntPtr.Zero;
         byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(path + "\0");
         IntPtr h;
-        fixed (byte* p = utf8) if (EngineFn.Sqlite3OpenV2(p, &h, flags, null) != SqliteOk)
+        int openRc;
+        _inOwnOpen = true;
+        try
+        {
+            fixed (byte* p = utf8)
+                openRc = _engineHooks.OrigSqliteOpen != null
+                    ? _engineHooks.OrigSqliteOpen(p, &h, flags, null)
+                    : EngineFn.Sqlite3OpenV2(p, &h, flags, null);
+        }
+        finally { _inOwnOpen = false; }
+        if (openRc != SqliteOk)
         {
             string why = h == IntPtr.Zero ? "out of memory" : Msg(h);
             if (h != IntPtr.Zero) EngineFn.Sqlite3CloseV2(h);
@@ -454,11 +811,11 @@ internal static unsafe class NwSyncReader
         // Never wait: the engine's downloader and housekeeping write these files from its task threads, and a
         // worker blocked on their transaction is worse than a miss.
         EngineFn.Sqlite3BusyTimeout(h, 0);
-        if ((flags & 0x1) != 0)   // SQLITE_OPEN_READONLY: tune page cache & mmap for multi-GB NWSync stores
+        if ((flags & 0x1) != 0)   // SQLITE_OPEN_READONLY: keep meta index mapped, avoid redundant 256 MiB mmaps/caches per thread on multi-GB shards
         {
             ExecPragma(h, "PRAGMA query_only = ON");
-            ExecPragma(h, "PRAGMA cache_size = -4096");
-            ExecPragma(h, "PRAGMA mmap_size = 268435456");
+            ExecPragma(h, isShard ? $"PRAGMA cache_size = -{shardCacheKiB}" : "PRAGMA cache_size = -4096");
+            ExecPragma(h, isShard ? "PRAGMA mmap_size = 0" : "PRAGMA mmap_size = 268435456");
             ExecPragma(h, "PRAGMA temp_store = MEMORY");
         }
         db = h;
@@ -664,10 +1021,230 @@ internal static unsafe class NwSyncReader
     /// (unknown resref, unknown restype, closed reader) and two threads reading at once. Skips LOUDLY where the
     /// host exports no sqlite3, because a check that quietly passes on an empty host is worse than no check.
     /// </summary>
+    /// <summary>Off-device check of <see cref="IoPriorityState"/>: foreground marks and external engine foreground
+    /// activity pause background permits until released, and <see cref="DefaultBgCap"/> bounds concurrent background
+    /// fetches across worker threads without deadlock.</summary>
+    private static void PriorityGateSelfCheck(Checker check)
+    {
+        Func<bool>? savedExt;
+        long savedYields;
+        int savedCap;
+        lock (_io.Gate)
+        {
+            savedExt = _io.ExternalForeground;
+            savedYields = _io.BgYields;
+            savedCap = _io.BgCapOverride;
+            _io.BgCapOverride = DefaultBgCap;
+            _io.ExternalForeground = static () => false;
+        }
+        try
+        {
+            // 1. Explicit BeginForeground / EndForeground holds a background permit until released.
+            BeginForeground();
+            using var entered = new ManualResetEventSlim(false);
+            using var acquired = new ManualResetEventSlim(false);
+            var tFg = new Thread(() =>
+            {
+                entered.Set();
+                WaitBackgroundIo(acquirePermit: true);
+                acquired.Set();
+                ReleaseBackgroundIo();
+            }) { IsBackground = true, Name = "cx-nwsync-fgcheck" };
+            tFg.Start();
+            check.Expect(entered.Wait(2000), "priority-gate fg worker started");
+            check.Expect(!acquired.Wait(40), "background permit stayed yielded while BeginForeground was held");
+            EndForeground();
+            check.Expect(acquired.Wait(2000), "background permit woke immediately on EndForeground");
+            tFg.Join(2000);
+
+            // 2. External foreground predicate (CExoResMan::Demand / NetProcessReceivedFrames) also yields background I/O.
+            int extFlag = 1;
+            lock (_io.Gate) _io.ExternalForeground = () => Volatile.Read(ref extFlag) != 0;
+            using var extEntered = new ManualResetEventSlim(false);
+            using var extAcquired = new ManualResetEventSlim(false);
+            var tExt = new Thread(() =>
+            {
+                extEntered.Set();
+                WaitBackgroundIo(acquirePermit: false);
+                extAcquired.Set();
+            }) { IsBackground = true, Name = "cx-nwsync-extcheck" };
+            tExt.Start();
+            check.Expect(extEntered.Wait(2000), "priority-gate external-fg worker started");
+            check.Expect(!extAcquired.Wait(40), "background read stayed yielded while ExternalForeground was active");
+            Volatile.Write(ref extFlag, 0);
+            check.Expect(extAcquired.Wait(2000), "background read resumed once ExternalForeground cleared");
+            tExt.Join(2000);
+
+            // 3. Concurrency cap bounds active background permits to DefaultBgCap across 4 workers.
+            lock (_io.Gate) _io.ExternalForeground = static () => false;
+            int active = 0, peak = 0;
+            using var holdGate = new ManualResetEventSlim(false);
+            using var twoIn = new ManualResetEventSlim(false);
+            var workers = new Thread[4];
+            for (int k = 0; k < workers.Length; k++)
+            {
+                workers[k] = new Thread(() =>
+                {
+                    WaitBackgroundIo(acquirePermit: true);
+                    try
+                    {
+                        int now = Interlocked.Increment(ref active);
+                        int cur;
+                        while (now > (cur = Volatile.Read(ref peak))
+                               && Interlocked.CompareExchange(ref peak, now, cur) != cur) { }
+                        if (now >= DefaultBgCap) twoIn.Set();
+                        holdGate.Wait(2000);
+                        Interlocked.Decrement(ref active);
+                    }
+                    finally { ReleaseBackgroundIo(); }
+                }) { IsBackground = true, Name = $"cx-nwsync-capcheck-{k}" };
+                workers[k].Start();
+            }
+            check.Expect(twoIn.Wait(2000), "two background workers reached the concurrency cap");
+            BlockingWait.Sleep(30, "self-check: verify third and fourth workers stay queued past the background cap");
+            int peakWhileHeld = Volatile.Read(ref peak);
+            holdGate.Set();
+            foreach (Thread w in workers) w.Join(2000);
+            check.Expect(peakWhileHeld == DefaultBgCap && Volatile.Read(ref peak) <= DefaultBgCap,
+                         $"background permit peak stayed capped at {DefaultBgCap} (saw {peakWhileHeld}/{peak})");
+            long afterYields;
+            lock (_io.Gate) afterYields = _io.BgYields;
+            check.Expect(afterYields > savedYields, "priority-gate counted background yields");
+
+            // 4. Dynamic cap uses PlayBgCap (1) outside Hold and HoldBgCap (2) during Hold.
+            bool prevHold = LightmapBake.Hold;
+            try
+            {
+                lock (_io.Gate) _io.BgCapOverride = 0;
+                LightmapBake.Hold = false;
+                int playCap;
+                lock (_io.Gate) playCap = _io.EffectiveBgCap;
+                LightmapBake.Hold = true;
+                int holdCap;
+                lock (_io.Gate) holdCap = _io.EffectiveBgCap;
+                check.Expect(playCap == PlayBgCap && holdCap == HoldBgCap,
+                             $"dynamic background cap should be {PlayBgCap} in play and {HoldBgCap} in hold (got {playCap}/{holdCap})");
+            }
+            finally { LightmapBake.Hold = prevHold; }
+        }
+        finally
+        {
+            lock (_io.Gate)
+            {
+                _io.ExternalForeground = savedExt;
+                _io.BgYields = savedYields;
+                _io.BgCapOverride = savedCap;
+                _io.FgActive = 0;
+                _io.BgActive = 0;
+                Monitor.PulseAll(_io.Gate);
+            }
+        }
+    }
+
+    /// <summary>Off-device check of <see cref="CachePack"/>: persistence across reopen, corruption rejection, and
+    /// two-slot generation rotation past the per-slot cap.</summary>
+    private static void PackCacheSelfCheck(Checker check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"cx-pack-selfcheck-{Environment.ProcessId}");
+        string basePath = Path.Combine(dir, "test.pack");
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            Directory.CreateDirectory(dir);
+            var k1 = new CachePack.PackKey(0x1111_2222_3333_4444UL, 0x5555_6666_7777_8888UL, 0x99AA_BBCCu);
+            var k2 = new CachePack.PackKey(0xAAAA_BBBB_CCCC_DDDDUL, 0x1234_5678_9ABC_DEF0UL, 0x0F1E_2D3Cu);
+            var k3 = new CachePack.PackKey(0xCAFE_BABE_DEAD_BEEFUL, 0x0102_0304_0506_0708UL, 0x1357_2468u);
+            byte[] p1 = new byte[120];
+            byte[] p2 = new byte[120];
+            byte[] p3 = new byte[120];
+            for (int i = 0; i < 120; i++) { p1[i] = (byte)(i * 3 + 1); p2[i] = (byte)(i * 5 + 7); p3[i] = (byte)(i * 11 + 3); }
+
+            // 1. Write two records to slot 0 (sized so 2 records hit the rotation threshold on reopen).
+            const long smallSlot = 360;
+            using (var pack = CachePack.Open(basePath, slotMaxBytes: smallSlot))
+            {
+                check.Expect(pack.FlushForCheck(3000), "pack startup scan finished");
+                check.Expect(pack.EnqueueOwned(k1, (byte[])p1.Clone()), "pack accepted first record");
+                check.Expect(pack.EnqueueOwned(k2, (byte[])p2.Clone()), "pack accepted second record");
+                check.Expect(pack.FlushForCheck(3000), "pack flushed writes to disk");
+                byte[]? scratch = null;
+                check.Expect(pack.TryRead(k1, ref scratch, out int o1, out int l1) && l1 == p1.Length
+                             && scratch.AsSpan(o1, l1).SequenceEqual(p1), "pack read back first record in-session");
+                check.Expect(!pack.EnqueueOwned(k1, (byte[])p1.Clone()), "pack ignored duplicate enqueue for indexed key");
+            }
+
+            // 2. Reopen: slot 0 exceeded 87.5% of smallSlot, so slot 1 becomes active while slot 0 stays readable.
+            using (var pack2 = CachePack.Open(basePath, slotMaxBytes: smallSlot))
+            {
+                check.Expect(pack2.FlushForCheck(3000), "reopened pack indexed and rotated cleanly");
+                byte[]? scratch = null;
+                check.Expect(pack2.TryRead(k1, ref scratch, out int o1, out int l1) && l1 == p1.Length
+                             && scratch.AsSpan(o1, l1).SequenceEqual(p1), "slot 0 record remained readable after rotation");
+                check.Expect(pack2.TryRead(k2, ref scratch, out int o2, out int l2) && l2 == p2.Length
+                             && scratch.AsSpan(o2, l2).SequenceEqual(p2), "slot 0 second record remained readable after rotation");
+                check.Expect(pack2.EnqueueOwned(k3, (byte[])p3.Clone()) && pack2.FlushForCheck(3000),
+                             "rotated slot 1 accepted new record");
+                check.Expect(pack2.TryRead(k3, ref scratch, out int o3, out int l3) && l3 == p3.Length
+                             && scratch.AsSpan(o3, l3).SequenceEqual(p3), "slot 1 record read back intact");
+            }
+
+            // 3. Flip a payload byte on disk in slot 0 and verify corruption is rejected as a clean miss.
+            CachePack.FlipByteForCheck(basePath + ".0", 16 + CachePack.RecHeaderBytes + 5);
+            using (var pack3 = CachePack.Open(basePath, slotMaxBytes: smallSlot))
+            {
+                check.Expect(pack3.FlushForCheck(3000), "reopened pack with corrupted record indexed");
+                byte[]? scratch = null;
+                check.Expect(!pack3.TryRead(k1, ref scratch, out _, out _),
+                             "corrupted pack record failed hash check and returned a clean miss");
+                check.Expect(pack3.TryRead(k2, ref scratch, out int o2, out int l2) && l2 == p2.Length
+                             && scratch.AsSpan(o2, l2).SequenceEqual(p2), "sibling record in slot 0 stayed intact");
+                check.Expect(pack3.TryRead(k3, ref scratch, out int o3, out int l3) && l3 == p3.Length
+                             && scratch.AsSpan(o3, l3).SequenceEqual(p3), "slot 1 record stayed intact across reopen");
+            }
+        }
+        catch (Exception e) { check.Expect(false, $"PackCacheSelfCheck threw ({e.Message})"); }
+        finally
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
     internal static bool SelfCheck(ExtenderLog log)
     {
         _log ??= log;
         var check = new Checker(log, "NwSyncReader.SelfCheck");
+        PriorityGateSelfCheck(check);
+        PackCacheSelfCheck(check);
+        // Foreground pack classification: hot models/walkmeshes/shaders/2da/sounds/portraits pack; world background never packs.
+        check.Expect(IsPackableResType(ResTypeMdl, background: false)
+                     && IsPackableResType(ResTypeWok, background: false)
+                     && IsPackableResType(ResTypeDwk, background: false)
+                     && IsPackableResType(ResTypePwk, background: false)
+                     && IsPackableResType(ResTypeShd, background: false)
+                     && IsPackableResType(ResTypeSsf, background: false)
+                     && IsPackableResType(ResType2da, background: false)
+                     && !IsPackableResType(ResTypeMdl, background: true)
+                     && !IsPackableResType(2033, background: false),
+                     "foreground packability includes models/walkmeshes/shaders/2da/ssf and excludes background and DDS");
+        check.Expect(ShouldEnqueuePack(ResTypeWav, 256 << 10, background: false)
+                     && ShouldEnqueuePack(ResTypeTga, 512 << 10, background: false)
+                     && ShouldEnqueuePack(ResTypePlt, 128 << 10, background: false)
+                     && !ShouldEnqueuePack(ResTypeWav, (4 << 20), background: false)
+                     && ShouldEnqueuePack(ResTypeMdl, (4 << 20), background: false)
+                     && !ShouldEnqueuePack(ResTypeMdl, 1024, background: true),
+                     "media pack cap bounds wav/tga/plt to 2 MiB while allowing larger models and blocking background blobs");
+        check.Expect(ClassifySqlitePath("/var/nwn/nwsync/nwsyncmeta.sqlite3"u8) == EngineDbKind.Meta
+                     && ClassifySqlitePath("D:\\nwn\\nwsync\\NWSYNCMETA.SQLITE3"u8) == EngineDbKind.Meta
+                     && ClassifySqlitePath("/tmp/nwsync/nwsyncdata_0.sqlite3"u8) == EngineDbKind.Shard
+                     && ClassifySqlitePath("D:\\nwsync\\nwsyncdata_12.sqlite3"u8) == EngineDbKind.Shard
+                     && ClassifySqlitePath("/tmp/nwsync/nwsyncdata_0.sqlite3-wal"u8) == EngineDbKind.None
+                     && ClassifySqlitePath("/tmp/nwsync/writecheck.sqlite3"u8) == EngineDbKind.None,
+                     "engine SQLite path classifier identifies meta and shard files on Linux and Windows without matching journals");
+        if (!check.Ok)
+        {
+            log.Always("NwSyncReader.SelfCheck: FAILED -- I/O priority gate or pack cache invariant broke");
+            return false;
+        }
         if (EngineFn.Sqlite3OpenV2 == null || EngineFn.Sqlite3Exec == null || EngineFn.ZstdDecompressDCtx == null)
             return check.Skip("this host exports no sqlite3/zstd, so the store cannot be built or read");
         if (EngineFn.Sqlite3ThreadSafe != null && EngineFn.Sqlite3ThreadSafe() == 0)

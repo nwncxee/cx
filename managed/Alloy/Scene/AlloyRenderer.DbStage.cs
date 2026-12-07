@@ -68,13 +68,50 @@ public sealed unsafe partial class AlloyRenderer
         return sb.ToString();
     }
 
+    /// <summary>Per-slot registration bitmap and lock-free worker queue for <see cref="TexRegistry.AddDependent"/>:
+    /// prevents stage workers from deferring visible parts on every frame while their textures stream.</summary>
+    private sealed class StageDepState
+    {
+        public const int Cap = 8192;
+        public readonly byte[] RegMask = new byte[MaxOwned];
+        public readonly uint[] TexVal = new uint[Cap];
+        public readonly int[] Part = new int[Cap];
+        public int Count;
+    }
+
+    private static readonly StageDepState _stageDep = new();
+
+    private static void ClearStageDepMask(int slot)
+    {
+        if ((uint)slot < (uint)_stageDep.RegMask.Length) _stageDep.RegMask[slot] = 0;
+    }
+
+    private static bool QueueStageDep(TexId id, int part)
+    {
+        int idx = System.Threading.Interlocked.Increment(ref _stageDep.Count) - 1;
+        if ((uint)idx >= (uint)_stageDep.TexVal.Length) return false;
+        _stageDep.TexVal[idx] = id.Value;
+        _stageDep.Part[idx] = part;
+        return true;
+    }
+
+    private static void DrainStageDeps()
+    {
+        StageDepState d = _stageDep;
+        int n = Math.Min(d.Count, d.TexVal.Length);
+        d.Count = 0;
+        for (int k = 0; k < n; k++)
+            TexRegistry.AddDependent(new TexId(d.TexVal[k]), d.Part[k]);
+    }
+
     /// <summary>The part's eight material handles onto its record, the only way a lit stage reaches its textures: an
     /// empty diffuse draws the white stand-in. <paramref name="slots"/> loses each map with no handle, which draws
-    /// unbound. False when a worker met what only the main thread may do: register an arrival, or mint the stand-in.</summary>
-    private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, ref StageCounters c)
+    /// unbound. False when a worker met what only the main thread may do: register an arrival on overflow, or mint the stand-in.</summary>
+    private static bool DbStageHandles(int i, int part, int recipe, int tid, bool main, ref int slots, ref bool settled, ref StageCounters c, bool registerDeps = true)
     {
         ref TexHandles hh = ref _dTexH[i];
         bool moved = false;
+        byte regMask = _stageDep.RegMask[i];
         for (int s = 0; s < TexHandles.MaterialSlots; s++)
         {
             TexId id = DbTexOf(part, recipe, s);
@@ -84,25 +121,42 @@ public sealed unsafe partial class AlloyRenderer
             // ...and a slot still LOADING with a handle is drawing its preview: the full chain is on its way.
             if (!id.IsNull && (h == 0 || TexRegistry.StateOf(id) == TexState.Loading))
             {
-                // Registering a dependent mutates the registry's own list; the main thread re-runs
-                // this part. Steady state is every texture resident, so this is the arrival window
-                // only -- not every frame.
-                if (!main) return false;
-                TexRegistry.AddDependent(id, part);
-                // ...and a map slot that has FAILED is final too: AddDependent no-ops on a
-                // non-loading slot, so nothing would ever come to repair the memo.
-                if (!TexRegistry.Final(id)) settled = false;
+                if (!TexRegistry.Final(id))
+                {
+                    settled = false;
+                    byte bit = (byte)(1 << s);
+                    if (registerDeps && (regMask & bit) == 0)
+                    {
+                        if (main)
+                        {
+                            TexRegistry.AddDependent(id, part);
+                            regMask |= bit;
+                        }
+                        else if (QueueStageDep(id, part))
+                        {
+                            regMask |= bit;
+                        }
+                        else
+                        {
+                            _stageDep.RegMask[i] = regMask;
+                            return false;
+                        }
+                    }
+                }
             }
             if (s == 0 && h == 0)
             {
                 h = Handle(tid, main);
-                if (h == 0 && !main) return false;
+                if (h == 0 && !main && Renderer.OnVulkan && tid != 0 && (!OwnedTextures.Armed || OwnedTextures.IsOwned(tid)))
+                    h = VkTextures.HandleOf((uint)tid);
+                if (h == 0 && !main) { _stageDep.RegMask[i] = regMask; return false; }
                 if (h == 0) settled = false;
             }
             // stock's texture{N}Bound is enabled AND bound: a map with no handle (failed, loading) is unbound, not a 0 texel
             if (h == 0) slots &= ~DrawRecipe.MaskBitOf(s, (int)DrawRecipe.FeatF(recipe, 0));
             if (hh[s] != (uint)h) { hh[s] = (uint)h; moved = true; }
         }
+        if (registerDeps) _stageDep.RegMask[i] = regMask;
         // only a moved handle dirties the table, and its slot goes on the list: a static part is on no other
         if (moved) { _texHDirty = true; MarkRecordDirty(i, ref c); }
         if (main)   // diagnostics: shared statics, main only
@@ -125,7 +179,7 @@ public sealed unsafe partial class AlloyRenderer
         int slots = 0;
         bool settled = true;
         var c = default(StageCounters);
-        uint h = DbStageHandles(Slot, part, SceneDb.PartRecipe[part], 0, false, ref slots, ref settled, ref c) ? _dTexH[Slot][0] : 0;
+        uint h = DbStageHandles(Slot, part, SceneDb.PartRecipe[part], 0, false, ref slots, ref settled, ref c, registerDeps: false) ? _dTexH[Slot][0] : 0;
         _dTexH[Slot] = saved;
         _recDirtyN = dirtyN;
         _texHDirty = texDirty;
@@ -212,10 +266,10 @@ public sealed unsafe partial class AlloyRenderer
             }
             // main only: the route is shared, and a slot that is or was a PLT never stages on a worker (refused above)
             byte slotCls = main ? DbClsOf(part, recipe, WashPulls(_oWash[i]), _oDecal[i] != 0) : _oCls[i];
-            if (slotCls != _oCls[i]) { _oCls[i] = slotCls; attrRewrote = true; DbSetGen++; }
+            if (slotCls != _oCls[i]) { _oCls[i] = slotCls; attrRewrote = true; if (!IsMover(i)) InvalidateStaticOrder(); DbSetGen++; }
             // ...and the split mode with it, both for a palette body and a flat wash whose diffuse reclassified to blended
             byte slotWash = main ? DbWashOf(part, recipe, WashPulls(_oWash[i]), _oCls[i], _oDecal[i] != 0) : _oWash[i];
-            if (slotWash != _oWash[i]) { _oWash[i] = slotWash; attrRewrote = true; DbSetGen++; }
+            if (slotWash != _oWash[i]) { _oWash[i] = slotWash; attrRewrote = true; if (!IsMover(i)) InvalidateStaticOrder(); DbSetGen++; }
             // the owned name, not the registry id: `tid` is the batch sort key AND what the bind path binds
             TexRegistry.TryDrawable(diffuse, out uint diffuseName, out _);
             tid = (int)diffuseName;

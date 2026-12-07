@@ -188,24 +188,63 @@ public sealed unsafe partial class CasterPass
         return $"{b} masked bound";
     }
 
-    /// <summary>Scratch buffers and standing group keys for incremental <see cref="GatherStage"/> batch appends.</summary>
+    /// <summary>Scratch buffers, standing group keys, dirty record list and pending streaming mask moves for
+    /// incremental <see cref="GatherStage"/> updates without shifting existing records or re-uploading the full buffer.</summary>
     private sealed class StageIncState
     {
-        public readonly long[] GroupKey = new long[MaxCasters];
-        public readonly int[] AddCount = new int[MaxCasters];
-        public readonly int[] Shift = new int[MaxCasters];
-        public int[] NewGroup = new int[256];
-        public long[] NewKey = new long[256];
-        public bool[] NewMasked = new bool[256];
+        public const int MaxTailGroups = 32;
+        public const int MaxTombstones = 512;
+        public const int MaxDirtyTrack = 512;
+        public const int MaxMaskMoves = 64;
 
-        public void EnsureNewCap(int need)
+        public readonly long[] GroupKey = new long[MaxCasters];
+        public int TailGroups;
+        public int Tombstones;
+        public readonly int[] DirtyRecs = new int[MaxDirtyTrack];
+        public int DirtyRecN;
+        public bool DirtyOverflow;
+        public readonly int[] MaskMoveLive = new int[MaxMaskMoves];
+        public int MaskMoveN;
+        public bool MaskMoveOverflow;
+        public readonly int[] MoveLive = new int[MaxMaskMoves];
+        public readonly int[] MoveOldD = new int[MaxMaskMoves];
+        public readonly long[] MoveNewKey = new long[MaxMaskMoves];
+        public readonly bool[] MoveNewSkip = new bool[MaxMaskMoves];
+        public int[] AddLive = new int[256];
+        public long[] AddKey = new long[256];
+
+        public void EnsureAddCap(int need)
         {
-            if (need <= NewGroup.Length) return;
-            int cap = NewGroup.Length;
+            if (need <= AddLive.Length) return;
+            int cap = AddLive.Length;
             while (cap < need) cap *= 2;
-            NewGroup = new int[cap];
-            NewKey = new long[cap];
-            NewMasked = new bool[cap];
+            AddLive = new int[cap];
+            AddKey = new long[cap];
+        }
+
+        public void NoteDirtyRec(int d)
+        {
+            if (DirtyOverflow) return;
+            if (DirtyRecN < DirtyRecs.Length) DirtyRecs[DirtyRecN++] = d;
+            else DirtyOverflow = true;
+        }
+
+        public void NoteMaskMove(int liveIdx)
+        {
+            if (MaskMoveOverflow) return;
+            for (int k = 0; k < MaskMoveN; k++) if (MaskMoveLive[k] == liveIdx) return;
+            if (MaskMoveN < MaskMoveLive.Length) MaskMoveLive[MaskMoveN++] = liveIdx;
+            else MaskMoveOverflow = true;
+        }
+
+        public void ResetFull()
+        {
+            TailGroups = 0;
+            Tombstones = 0;
+            DirtyRecN = 0;
+            DirtyOverflow = false;
+            MaskMoveN = 0;
+            MaskMoveOverflow = false;
         }
     }
     private static readonly StageIncState _gInc = new();
@@ -279,7 +318,8 @@ public sealed unsafe partial class CasterPass
         // space and another coverage memo -- so BOTH questions go there instead (DbCasterMask).
         bool db = AlloyRenderer.DbSlot(_liveSlot[i]);
         int dbTex = 0; float dbHoles = 0f, dbGraded = 0f;
-        if (db && _liveTex[i] != 0 && AlloyRenderer.DbCasterMask(_liveSlot[i], out dbTex, out dbHoles, out dbGraded) && tally)
+        bool anyArrival = _liveBlend[i] || _liveFade[i] || _liveCut[i] == CasterCut.Coverage || _liveContent[i] != 0;
+        if (db && _liveTex[i] != 0 && AlloyRenderer.DbCasterMask(_liveSlot[i], out dbTex, out dbHoles, out dbGraded, anyArrival) && tally)
             TallyDbTexMask(dbTex, dbHoles);
         int drawTex = _liveTex[i] != 0 ? (db ? dbTex : OwnedTextures.Draw(_liveTex[i])) : 0;
         // #363: a translucent diffuse (glass) has no holes at all; it qualifies on its graded fraction
@@ -304,86 +344,150 @@ public sealed unsafe partial class CasterPass
         key = BatchKey(masked, (int)_liveCut[i], _liveVao[i], _livePrim[i]);
     }
 
-    /// <summary>Append newly admitted live entries <c>[from..to)</c> into existing <see cref="_gGroups"/> batches
-    /// without re-resolving or sorting existing entries. False when a brand-new batch key is required.</summary>
-    private static bool TryStageAppend(CasterSrcRec* src, int from, int to, ref bool changed)
+    /// <summary>Sort <c>_gInc.AddKey/AddLive[0..addCount)</c> and append them onto the staging tail without shifting
+    /// any existing batch, extending the last group when its key matches or opening bounded tail groups. Returns
+    /// false when tail-group or capacity limits ask for a compact full rebuild.</summary>
+    private static bool AppendSortedTail(CasterSrcRec* src, int addCount, ref int appendFrom)
+    {
+        if (addCount <= 0) return true;
+        if (_gN + addCount > MaxCasters) return false;
+        if (addCount > 1) Array.Sort(_gInc.AddKey, _gInc.AddLive, 0, addCount);
+        int newGroups = 0;
+        long lastKey = _gGroups > 0 ? _gInc.GroupKey[_gGroups - 1] : -1L;
+        for (int a = 0; a < addCount; a++)
+        {
+            long k = _gInc.AddKey[a];
+            if (a == 0 ? (_gGroups == 0 || k != lastKey) : k != _gInc.AddKey[a - 1]) newGroups++;
+        }
+        if (_gGroups + newGroups > MaxCasters || _gInc.TailGroups + newGroups > StageIncState.MaxTailGroups)
+            return false;
+        int oldGN = _gN;
+        if (appendFrom < 0) appendFrom = oldGN;
+        int g = _gGroups - 1;
+        for (int a = 0; a < addCount; a++)
+        {
+            int i = _gInc.AddLive[a];
+            long k = _gInc.AddKey[a];
+            int d = _gN++;
+            if (g < 0 || _gInc.GroupKey[g] != k)
+            {
+                g = _gGroups++;
+                _gStart[g] = d;
+                _gLen[g] = 0;
+                _gVao[g] = _liveVao[i];
+                _gPrim[g] = _livePrim[i];
+                _gTex[g] = (int)(k & 0xffffffffL);   // not-an-offset: low 32 bits hold mask tex
+                _gTexId[g] = _gTex[g] != 0 && AlloyRenderer.DbSlot(_liveSlot[i]) ? AlloyRenderer.DbCasterTexId(_liveSlot[i]) : default;
+                _gCut[g] = _gTex[g] == 0 ? CasterCut.Cutout : _liveCut[i];
+                _gDynN[g] = 0;
+                _gInc.GroupKey[g] = k;
+                _gInc.TailGroups++;
+            }
+            _gLen[g]++;
+            _gLive[d] = i;
+            _gKey[d] = k;
+            _gAt[i] = d;
+            _gDirtyMark[i] = false;
+            if (_liveDyn[i]) _gDynN[g]++;
+            if (_gTex[g] != 0) _gMasked++;
+            if (_liveSkinned[i]) _gCreatures++;
+            StageOne(src, d, i, g, _gStart[g]);
+        }
+        return true;
+    }
+
+    /// <summary>Append newly admitted live entries <c>[from..to)</c> onto the staging tail without shifting existing
+    /// batches or re-uploading unchanged records. False when tail-group or capacity limits ask for a full rebuild.</summary>
+    private static bool TryStageTailAppend(CasterSrcRec* src, int from, int to, ref int appendFrom)
     {
         if (_gN <= 0 || _gGroups <= 0 || to > MaxCasters) return false;
         int kCount = to - from;
         if (kCount <= 0) { _admit.StagedLiveCount = to; return true; }
-        _gInc.EnsureNewCap(kCount);
-        Array.Clear(_gInc.AddCount, 0, _gGroups);
-        int added = 0, addedMasked = 0, addedCreatures = 0;
+        _gInc.EnsureAddCap(kCount);
+        int added = 0;
         for (int idx = 0; idx < kCount; idx++)
         {
             int i = from + idx;
-            StageEntryKey(i, tally: true, out long key, out bool isMasked, out bool skip);
-            if (skip) { _gInc.NewGroup[idx] = -1; continue; }
-            int found = -1;
-            for (int g = 0; g < _gGroups; g++)
-                if (_gInc.GroupKey[g] == key) { found = g; break; }
-            if (found < 0) return false;
-            _gInc.NewGroup[idx] = found;
-            _gInc.NewKey[idx] = key;
-            _gInc.NewMasked[idx] = isMasked;
-            _gInc.AddCount[found]++;
-            added++;
-            if (isMasked) addedMasked++;
-            if (_liveSkinned[i]) addedCreatures++;
-        }
-        if (_gN + added > MaxCasters) return false;
-        if (added == 0)
-        {
-            for (int idx = 0; idx < kCount; idx++)
+            StageEntryKey(i, tally: true, out long key, out _, out bool skip);
+            if (skip)
             {
-                int i = from + idx;
                 _gAt[i] = -1;
                 _gDirtyMark[i] = false;
+                continue;
             }
-            _admit.StagedLiveCount = to;
-            return true;
+            _gInc.AddLive[added] = i;
+            _gInc.AddKey[added] = key;
+            added++;
         }
-        int acc = 0;
-        for (int g = 0; g < _gGroups; g++) { _gInc.Shift[g] = acc; acc += _gInc.AddCount[g]; }
-        for (int g = _gGroups - 1; g >= 0; g--)
-        {
-            int oldStart = _gStart[g], len = _gLen[g], sh = _gInc.Shift[g], add = _gInc.AddCount[g];
-            int newStart = oldStart + sh;
-            if (sh > 0)
-            {
-                for (int x = len - 1; x >= 0; x--)
-                {
-                    int dst = newStart + x, sIdx = oldStart + x;
-                    src[dst] = src[sIdx];
-                    src[dst].OutBase = (uint)newStart;
-                    _gKey[dst] = _gKey[sIdx];
-                    int liveIdx = _gLive[sIdx];
-                    _gLive[dst] = liveIdx;
-                    _gAt[liveIdx] = dst;
-                }
-                _gStart[g] = newStart;
-            }
-            if (add > 0) _gLen[g] = len + add;
-            _gInc.Shift[g] = newStart + len;
-        }
-        for (int idx = 0; idx < kCount; idx++)
-        {
-            int i = from + idx;
-            _gDirtyMark[i] = false;
-            int g = _gInc.NewGroup[idx];
-            if (g < 0) { _gAt[i] = -1; continue; }
-            int d = _gInc.Shift[g]++;
-            _gLive[d] = i;
-            _gKey[d] = _gInc.NewKey[idx];
-            _gAt[i] = d;
-            if (_liveDyn[i]) _gDynN[g]++;
-            StageOne(src, d, i, g, _gStart[g]);
-        }
-        _gN += added;
-        _gMasked += addedMasked;
-        _gCreatures += addedCreatures;
+        if (added > 0 && !AppendSortedTail(src, added, ref appendFrom)) return false;
         _admit.StagedLiveCount = to;
-        changed = true;
+        return true;
+    }
+
+    /// <summary>Apply small streaming mask-routing changes in place by tombstoning each moved caster's old staged
+    /// slot and appending its updated record onto the staging tail. Returns false when tombstone or tail-group
+    /// budgets ask for a compact full rebuild.</summary>
+    private static bool TryStageMaskMoves(CasterSrcRec* src, ref int appendFrom)
+    {
+        if (_gN <= 0 || _gGroups <= 0) return false;
+        int limit = _admit.StagedLiveCount >= 0 ? Math.Min(_admit.StagedLiveCount, _liveCount) : _liveCount;
+        int moveN = 0, tombN = 0, addN = 0;
+        for (int m = 0; m < _gInc.MaskMoveN; m++)
+        {
+            int i = _gInc.MaskMoveLive[m];
+            if ((uint)i >= (uint)limit) continue;
+            StageEntryKey(i, tally: true, out long newKey, out _, out bool newSkip);
+            int oldD = _gAt[i];
+            bool oldSkip = oldD < 0;
+            long oldKey = oldD >= 0 ? _gKey[oldD] : 0;
+            if (newSkip == oldSkip && (newSkip || newKey == oldKey)) continue;
+            _gInc.MoveLive[moveN] = i;
+            _gInc.MoveOldD[moveN] = oldD;
+            _gInc.MoveNewKey[moveN] = newKey;
+            _gInc.MoveNewSkip[moveN] = newSkip;
+            moveN++;
+            if (oldD >= 0) tombN++;
+            if (!newSkip) addN++;
+        }
+        if (moveN == 0) { _gInc.MaskMoveN = 0; return true; }
+        if (_gInc.Tombstones + tombN > StageIncState.MaxTombstones || _gN + addN > MaxCasters) return false;
+        _gInc.EnsureAddCap(addN);
+        int ai = 0;
+        for (int k = 0; k < moveN; k++)
+        {
+            if (_gInc.MoveNewSkip[k]) continue;
+            _gInc.AddLive[ai] = _gInc.MoveLive[k];
+            _gInc.AddKey[ai] = _gInc.MoveNewKey[k];
+            ai++;
+        }
+        if (addN > 1) Array.Sort(_gInc.AddKey, _gInc.AddLive, 0, addN);
+        int newGroups = 0;
+        long lastKey = _gInc.GroupKey[_gGroups - 1];
+        for (int a = 0; a < addN; a++)
+        {
+            long k = _gInc.AddKey[a];
+            if (a == 0 ? k != lastKey : k != _gInc.AddKey[a - 1]) newGroups++;
+        }
+        if (_gGroups + newGroups > MaxCasters || _gInc.TailGroups + newGroups > StageIncState.MaxTailGroups)
+            return false;
+        for (int k = 0; k < moveN; k++)
+        {
+            int oldD = _gInc.MoveOldD[k];
+            if (oldD < 0) continue;
+            int i = _gInc.MoveLive[k];
+            ref CasterSrcRec r = ref src[oldD];
+            if (r.SetFlag != 0u) _gDynN[(int)r.Batch]--;
+            if ((_gKey[oldD] & 0xffffffffL) != 0) _gMasked--;   // not-an-offset: low 32 bits hold mask tex
+            if (_liveSkinned[i]) _gCreatures--;
+            r.IndexCount = 0u;
+            r.SetFlag = 0u;
+            _gLive[oldD] = -1;
+            _gAt[i] = -1;
+            _gInc.Tombstones++;
+            _gInc.NoteDirtyRec(oldD);
+        }
+        if (addN > 0 && !AppendSortedTail(src, addN, ref appendFrom)) return false;
+        _gInc.MaskMoveN = 0;
         return true;
     }
 
@@ -391,11 +495,14 @@ public sealed unsafe partial class CasterPass
     {
         if (_gCollectSeq == _collectSeq && _gListVer == _listVer)
         {   // #328: the list stood, so the staging stands. The set flag is the one word that moves per frame
-            // (a caster starting or stopping); the gather skips the upload when nothing did.
+            // (a caster starting or stopping); the gather skips the upload when nothing did, and delta-uploads
+            // only changed records and appended tail batches when small updates arrive.
             bool rebuilt = false;
             fixed (CasterSrcRec* src = _gSrc)
             {
-                bool changed = false;
+                _gInc.DirtyRecN = 0;
+                _gInc.DirtyOverflow = false;
+                int appendFrom = -1;
                 // SL1: the CHANGED entries, not all of them. r[0] follows _liveOff and _liveIdxCount and
                 // r[SetFlagWord] follows _liveDyn; all three move only for an entry the refresh visited (a
                 // collect or an append bumps the list version and re-stages instead), and the visited set is
@@ -406,7 +513,7 @@ public sealed unsafe partial class CasterPass
                     _gDirtyMark[i] = false;
                     int d = _gAt[i];
                     if (d < 0) continue;   // this entry is not in the staging at all
-                    if (WriteStagedWords(src, d, i)) changed = true;
+                    if (WriteStagedWords(src, d, i)) _gInc.NoteDirtyRec(d);
                 }
                 _gDirtyN = 0;
                 if (_refreshAll || (_frameSeq & (StageAuditEvery - 1)) == 0)
@@ -414,16 +521,30 @@ public sealed unsafe partial class CasterPass
                     // wrong half of the split, so the full walk still runs -- one frame in 64.
                     _gAudits++;
                     for (int d = 0; d < _gN; d++)
-                        if (WriteStagedWords(src, d, _gLive[d])) { _gStaleWords++; changed = true; }
+                    {
+                        int liveIdx = _gLive[d];
+                        if (liveIdx < 0) continue;   // tombstoned by an incremental mask move
+                        if (WriteStagedWords(src, d, liveIdx)) { _gStaleWords++; _gInc.NoteDirtyRec(d); }
+                    }
                 }
-                if (_admit.StagedLiveCount >= 0 && _liveCount > _admit.StagedLiveCount
-                    && !TryStageAppend(src, _admit.StagedLiveCount, _liveCount, ref changed))
+                if (_gInc.MaskMoveOverflow)
+                {
+                    rebuilt = true;
+                }
+                else if (_gInc.MaskMoveN > 0 && !TryStageMaskMoves(src, ref appendFrom))
+                {
+                    rebuilt = true;
+                }
+                if (!rebuilt && _admit.StagedLiveCount >= 0 && _liveCount > _admit.StagedLiveCount
+                    && !TryStageTailAppend(src, _admit.StagedLiveCount, _liveCount, ref appendFrom))
                 {
                     rebuilt = true;
                 }
                 if (!rebuilt)
                 {
-                    bool stood = _gN == 0 || VkGatherBegin(_gN, src, changed);
+                    bool stood = _gN == 0
+                                 || VkGatherBegin(_gN, src, _gInc.DirtyOverflow,
+                                                  _gInc.DirtyRecs.AsSpan(0, _gInc.DirtyRecN), appendFrom);
                     _gDrawN = stood ? _gN : 0;
                     if (stood) { _submitMasked += _gMasked; StageDynamicSource(); }
                     else StandDynamicSource();
@@ -433,6 +554,7 @@ public sealed unsafe partial class CasterPass
         }
         int n = 0, creatures = 0, maskedN = 0;
         _gCollectSeq = _collectSeq; _gListVer = _listVer; _gN = 0; _gMasked = 0;
+        _gInc.ResetFull();
         // SL1: the staging is being rebuilt, so every entry's words are about to be correct and the standing
         // changed set is spent. Live indices mean something different after a collect, so the marks go too.
         for (int q = 0; q < _gDirtyN; q++) _gDirtyMark[_gDirty[q]] = false;
@@ -475,7 +597,7 @@ public sealed unsafe partial class CasterPass
         bool ok;
         fixed (CasterSrcRec* src = _gSrc)
         {
-            ok = VkGatherBegin(n, src, true);
+            ok = VkGatherBegin(n, src, full: true, ReadOnlySpan<int>.Empty, appendFrom: -1);
         }
         if (ok) { _gDrawN = n; _submitMasked += maskedN; StageDynamicSource(); }
         else StandDynamicSource();

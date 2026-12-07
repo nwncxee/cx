@@ -28,6 +28,9 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Has the timeline reached <paramref name="value"/>, as last read? Conservative between reads.</summary>
     private bool Passed(long value) => cxrs_vk_timeline_passed(_tl, value) != 0;
 
+    /// <summary>Has the transfer timeline reached <paramref name="value"/>, as last read?</summary>
+    private bool TransferPassed(long value) => value <= 0 || value <= CachedCompleted(TimelineLane.Transfer);
+
     /// <summary>Has the timeline reached <paramref name="value"/>, reading the counter when the last read says no?</summary>
     private bool PassedNow(long value) => Passed(value) || value <= Refresh();
 
@@ -193,6 +196,19 @@ internal sealed unsafe partial class VkBackend
         var si = new VkSubmitInfo2 { commandBufferInfoCount = 1, pCommandBufferInfos = &cbi, signalSemaphoreInfoCount = 1, pSignalSemaphoreInfos = &sig };
         VkResult r = _vkd.vkQueueSubmit2(t.Queue, 1, &si, default);
         signalled = r == VkResult.Success ? cxrs_vk_timeline_commit_transfer(_tl) : 0;
+        return r;
+    }
+
+    /// <summary>An asynchronous streaming copy batch on the transfer queue <paramref name="t"/>; does not force
+    /// the current graphics frame to wait on it (joined once completed via <see cref="PollAsyncTransfers"/>).</summary>
+    private VkResult AsyncTransferSubmit(QueueLane t, VkCommandBuffer cb, out long signalled)
+    {
+        long sigVal = cxrs_vk_timeline_plan_transfer(_tl);
+        var cbi = new VkCommandBufferSubmitInfo { commandBuffer = cb };
+        var sig = new VkSemaphoreSubmitInfo { semaphore = t.Timeline, value = (ulong)sigVal, stageMask = VkPipelineStageFlags2.AllCommands };
+        var si = new VkSubmitInfo2 { commandBufferInfoCount = 1, pCommandBufferInfos = &cbi, signalSemaphoreInfoCount = 1, pSignalSemaphoreInfos = &sig };
+        VkResult r = _vkd.vkQueueSubmit2(t.Queue, 1, &si, default);
+        signalled = r == VkResult.Success ? cxrs_vk_timeline_commit_async_transfer(_tl) : 0;
         return r;
     }
 

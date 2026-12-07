@@ -231,10 +231,10 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
-    /// <summary>Stage the frame's caster source for the Vulkan gather: the
-    /// GL's. Called from the one staging walk, so both backends select out of the same records.</summary>
-    private static bool VkGatherBegin(int drawN, CasterSrcRec* src, bool changed)
-        => _vk.Cmds != null && _vk.Dev is VkBackend vk && CasterGatherVk.Begin(vk, _vk.Cmds, drawN, _gGroups, src, changed);
+    /// <summary>Stage the frame's caster source for the Vulkan gather, delta-uploading only modified records and
+    /// newly appended tail records when the standing staging stayed intact.</summary>
+    private static bool VkGatherBegin(int drawN, CasterSrcRec* src, bool full, ReadOnlySpan<int> dirtyRecs, int appendFrom)
+        => _vk.Cmds != null && _vk.Dev is VkBackend vk && CasterGatherVk.Begin(vk, _vk.Cmds, drawN, _gGroups, src, full, dirtyRecs, appendFrom);
 
     /// <summary>The frame's dynamic source.</summary>
     private static bool VkDynamicSource(int m, CasterSrcRec* dst)

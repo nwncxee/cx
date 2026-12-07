@@ -272,6 +272,7 @@ internal sealed unsafe partial class VkBackend
     internal void DestroyNow(ImageId i, BindlessHandle h)
     {
         if (!OnThread("DestroyNow") || !WaitSubmitted() || !_images.Remove(i.Value, out VkImg g)) return;
+        if (g.TransferAt > 0 && _transfer is QueueLane tr) WaitForLane(TimelineLane.Transfer, tr.Timeline, g.TransferAt);
         InvalidateImageViews(g.View, g.MipViews, g.LayerViews);
         if (h.Value != 0 && h.Value < _bindlessCap)
         {

@@ -511,6 +511,7 @@ public sealed unsafe partial class CasterPass
         ok &= PcssCheck(log);
         ok &= KeySafe(log);
         ok &= ClearRunsSafe(log);
+        ok &= TailAppendSafe(log);
 
         log.Info(ok
             ? "CasterPass.SelfCheck: passed"
@@ -586,5 +587,89 @@ public sealed unsafe partial class CasterPass
         if (!ok) log.Info("CasterPass.SelfCheck FAIL: a caster batch key field is written and not decoded, or decoded "
                         + "and not written -- the draw loop would pick a stage no key can name");
         return ok;
+    }
+
+    /// <summary>Incremental tail appends open new batches without shifting earlier records, extend the last group
+    /// when keys match, and respect tombstone / tail-group bounds while keeping dynamic-source audits exact.</summary>
+    private static bool TailAppendSafe(ExtenderLog log)
+    {
+        int prevLive = _liveCount, prevGN = _gN, prevGroups = _gGroups, prevMasked = _gMasked, prevCreatures = _gCreatures;
+        long prevMiss = _dSrcMiss, prevExtra = _dSrcExtra, prevAudits = _dSrcAudits;
+        int prevDynCount = _dMoverCount;
+        try
+        {
+            _gInc.ResetFull();
+            CasterSrcRec* recs = stackalloc CasterSrcRec[8];
+            CasterSrcRec* dynRecs = stackalloc CasterSrcRec[8];
+            long keyA = BatchKey(0, (int)CasterCut.Cutout, AlloyRenderer.DbVaoBase, 0);
+            long keyB = BatchKey(123, (int)CasterCut.Cutout, AlloyRenderer.DbVaoBase, 0);
+            long keyC = BatchKey(456, (int)CasterCut.Cutout, AlloyRenderer.DbVaoBase, 0);
+
+            // Seed one standing group (group 0: 1 static solid caster at d=0).
+            _liveCount = 4;
+            for (int i = 0; i < 4; i++)
+            {
+                _liveSlot[i] = 100 + i;
+                _liveIdxCount[i] = 30 + i * 3;
+                _liveFirst[i] = (uint)(10 * i);
+                _liveBaseVert[i] = (uint)i;
+                _liveVao[i] = AlloyRenderer.DbVaoBase;
+                _livePrim[i] = 0;
+                _liveCut[i] = CasterCut.Cutout;
+                _liveOff[i] = false;
+                _liveDyn[i] = i == 1 || i == 3;
+                _liveSkinned[i] = i == 1;
+                _gAt[i] = -1;
+                _gDirtyMark[i] = false;
+            }
+            _gN = 1; _gGroups = 1; _gMasked = 0; _gCreatures = 0;
+            _gStart[0] = 0; _gLen[0] = 1; _gDynN[0] = 0;
+            _gVao[0] = AlloyRenderer.DbVaoBase; _gPrim[0] = 0; _gTex[0] = 0; _gTexId[0] = default;
+            _gCut[0] = CasterCut.Cutout; _gInc.GroupKey[0] = keyA;
+            _gLive[0] = 0; _gKey[0] = keyA; _gAt[0] = 0;
+            StageOne(recs, 0, 0, 0, 0);
+
+            // Append two entries: live 1 with brand-new masked keyB, live 2 matching standing group 0's keyA (becomes
+            // a tail group after keyB because AddKey sorts keyA < keyB -> keyA extends group 0 in place, then keyB opens group 1!).
+            _gInc.EnsureAddCap(2);
+            _gInc.AddLive[0] = 1; _gInc.AddKey[0] = keyB;
+            _gInc.AddLive[1] = 2; _gInc.AddKey[1] = keyA;
+            int appendFrom = -1;
+            bool ok = AppendSortedTail(recs, 2, ref appendFrom)
+                      && appendFrom == 1 && _gN == 3 && _gGroups == 2
+                      && _gStart[0] == 0 && _gLen[0] == 2 && _gStart[1] == 2 && _gLen[1] == 1
+                      && _gAt[0] == 0 && _gAt[2] == 1 && _gAt[1] == 2
+                      && _gDynN[0] == 0 && _gDynN[1] == 1 && _gMasked == 1 && _gCreatures == 1
+                      && _gInc.TailGroups == 1 && recs[0].Slot == 100u && recs[2].Batch == 1u && recs[2].OutBase == 2u;
+
+            // Tombstone live 1 at d=2 and append live 3 with new masked keyC: dynamic audit must see live 3 alone.
+            recs[2].IndexCount = 0u; recs[2].SetFlag = 0u; _gLive[2] = -1; _gAt[1] = -1; _gDynN[1]--; _gMasked--; _gCreatures--;
+            _gInc.Tombstones++;
+            _gInc.AddLive[0] = 3; _gInc.AddKey[0] = keyC;
+            ok &= AppendSortedTail(recs, 1, ref appendFrom)
+                  && appendFrom == 1 && _gN == 4 && _gGroups == 3 && _gAt[3] == 3
+                  && _gStart[2] == 3 && _gLen[2] == 1 && _gDynN[2] == 1 && _gMasked == 1;
+
+            _dMoverIdx[0] = 3; _dMoverCount = 1;
+            int dm = CopyDynamicSource(recs, dynRecs);
+            long m0 = _dSrcMiss;
+            AuditDynamicSource(recs, dynRecs, dm);
+            ok &= dm == 1 && _dSrcMiss == m0 && dynRecs[0].Slot == 103u && dynRecs[0].Batch == 2u;
+
+            if (!ok) log.Info("CasterPass.SelfCheck FAIL: incremental tail append or tombstone drifted from staging layout");
+            return ok;
+        }
+        finally
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                _gAt[i] = 0; _gLive[i] = 0; _gKey[i] = 0; _gLen[i] = 0; _gStart[i] = 0; _gDynN[i] = 0;
+                _gTex[i] = 0; _gTexId[i] = default; _liveDyn[i] = false; _liveSkinned[i] = false; _liveOff[i] = false;
+            }
+            _gInc.ResetFull();
+            _liveCount = prevLive; _gN = prevGN; _gGroups = prevGroups; _gMasked = prevMasked; _gCreatures = prevCreatures;
+            _dMoverCount = prevDynCount;
+            _dSrcMiss = prevMiss; _dSrcExtra = prevExtra; _dSrcAudits = prevAudits;
+        }
     }
 }

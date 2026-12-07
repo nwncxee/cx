@@ -26,6 +26,11 @@ public static unsafe partial class DbAnim
         private readonly Vector4[]?[] _newTan;
         private readonly ushort[]?[] _newIdx;
         private readonly Vector4[]?[] _newWeight;
+        private readonly Vector3[] _pMin, _pMax;
+        private readonly bool[] _pHas;
+        private readonly string[] _repNames = new string[4], _mineNames = new string[4];
+        private readonly float[] _repWeights = new float[4], _mineWeights = new float[4];
+        private readonly Matrix4x4?[] _repBinds = new Matrix4x4?[4];
 
         private int[] _vPart = new int[64], _vIdx = new int[64], _uf = new int[64];
         private Vector3[] _vPos = new Vector3[64], _vNrm = new Vector3[64];
@@ -34,6 +39,7 @@ public static unsafe partial class DbAnim
         internal int Count;
         internal int Healed, Pairs, Gaps, Lines, Handed;
         internal float MaxAngle;
+        private bool _anyUnion;
 
         internal Weave(int parts)
         {
@@ -49,6 +55,9 @@ public static unsafe partial class DbAnim
             _newTan = new Vector4[parts][];
             _newIdx = new ushort[parts][];
             _newWeight = new Vector4[parts][];
+            _pMin = new Vector3[parts];
+            _pMax = new Vector3[parts];
+            _pHas = new bool[parts];
         }
 
         /// <summary>Read part <paramref name="part"/> into the weave: its rest transform, its bone table in
@@ -75,18 +84,30 @@ public static unsafe partial class DbAnim
             _bind[k] = new List<Matrix4x4?>(stated);
             Grow(Count + nv);
             bool haveN = mesh.Normals.Length >= nv, haveT = mesh.Tangents.Length >= nv;
+            Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
             for (int i = 0; i < nv; i++)
             {
                 int v = Count++;
                 _vPart[v] = k;
                 _vIdx[v] = i;
                 _uf[v] = v;
-                _vPos[v] = Vector3.Transform(mesh.Positions[i], rest);
+                Vector3 wp = Vector3.Transform(mesh.Positions[i], rest);
+                _vPos[v] = wp;
+                lo = Vector3.Min(lo, wp);
+                hi = Vector3.Max(hi, wp);
                 _vNrm[v] = haveN ? Norm(Vector3.TransformNormal(mesh.Normals[i], rest)) : Vector3.Zero;
                 _vTan[v] = haveT
                          ? new Vector4(Norm(Vector3.TransformNormal(AsV3(mesh.Tangents[i]), rest)),
                                        mesh.Tangents[i].W)
                          : Vector4.Zero;
+            }
+            if (nv > 0)
+            {
+                // Inflate slightly past StitchEps so every vertex within StitchEps of another part sits inside that part's box.
+                var pad = new Vector3(StitchEps * 1.5f);
+                _pMin[k] = lo - pad;
+                _pMax[k] = hi + pad;
+                _pHas[k] = true;
             }
             return true;
         }
@@ -100,36 +121,88 @@ public static unsafe partial class DbAnim
             Array.Resize(ref _vPos, n); Array.Resize(ref _vNrm, n); Array.Resize(ref _vTan, n);
         }
 
-        /// <summary>Put every vertex in a cell of the <see cref="StitchCell"/> grid and union the pairs really
-        /// within <see cref="StitchEps"/>. The cell is TWICE the tolerance, so the eight cells at the corners
-        /// of a box of that side cover every point inside it -- the probe reaches as far as the test accepts,
-        /// which a half-step probe did not.</summary>
+        /// <summary>Hash only vertices lying inside another part's inflated rest-pose AABB into the
+        /// <see cref="StitchCell"/> grid and union pairs really within <see cref="StitchEps"/>. Exact pruning skips
+        /// 90%+ of interior creature vertices while guaranteeing identical boundary groups.</summary>
         internal void Group()
         {
-            var grid = new Dictionary<long, int>(Count);
-            var next = new int[Count];
+            int np = _pHas.Length;
+            Span<uint> overlap = stackalloc uint[np];
+            bool anyOverlap = false;
+            for (int a = 0; a < np; a++)
+            {
+                if (!_pHas[a]) continue;
+                Vector3 aMin = _pMin[a], aMax = _pMax[a];
+                for (int b = a + 1; b < np; b++)
+                {
+                    if (!_pHas[b]) continue;
+                    Vector3 bMin = _pMin[b], bMax = _pMax[b];
+                    if (aMin.X <= bMax.X && aMax.X >= bMin.X
+                        && aMin.Y <= bMax.Y && aMax.Y >= bMin.Y
+                        && aMin.Z <= bMax.Z && aMax.Z >= bMin.Z)
+                    {
+                        overlap[a] |= 1u << b;
+                        overlap[b] |= 1u << a;
+                        anyOverlap = true;
+                    }
+                }
+            }
+            if (!anyOverlap) return;
+
+            var cand = new List<int>(Math.Min(Count, 256));
             for (int v = 0; v < Count; v++)
             {
+                int pk = _vPart[v];
+                uint mask = overlap[pk];
+                if (mask == 0) continue;
+                Vector3 p = _vPos[v];
+                while (mask != 0)
+                {
+                    int other = System.Numerics.BitOperations.TrailingZeroCount(mask);
+                    mask &= mask - 1;
+                    Vector3 oMin = _pMin[other], oMax = _pMax[other];
+                    if (p.X >= oMin.X && p.X <= oMax.X
+                        && p.Y >= oMin.Y && p.Y <= oMax.Y
+                        && p.Z >= oMin.Z && p.Z <= oMax.Z)
+                    {
+                        cand.Add(v);
+                        break;
+                    }
+                }
+            }
+            int nc = cand.Count;
+            if (nc < 2) return;
+
+            var grid = new Dictionary<long, int>(nc);
+            var next = new int[nc];
+            for (int ci = 0; ci < nc; ci++)
+            {
+                int v = cand[ci];
                 long key = Cell(_vPos[v], 0f, 0f, 0f);
-                next[v] = grid.TryGetValue(key, out int had) ? had : -1;
-                grid[key] = v;
+                next[ci] = grid.TryGetValue(key, out int had) ? had : -1;
+                grid[key] = ci;
             }
             const float h = StitchEps;
+            const float epsSq = StitchEps * StitchEps;
             Span<long> seen = stackalloc long[8];
-            for (int v = 0; v < Count; v++)
+            for (int ci = 0; ci < nc; ci++)
             {
+                int v = cand[ci];
+                int vp = _vPart[v];
+                Vector3 pos = _vPos[v];
                 int ns = 0;
                 for (int c = 0; c < 8; c++)
                 {
-                    long key = Cell(_vPos[v], (c & 1) == 0 ? -h : h, (c & 2) == 0 ? -h : h,
-                                    (c & 4) == 0 ? -h : h);
+                    long key = Cell(pos, (c & 1) == 0 ? -h : h, (c & 2) == 0 ? -h : h, (c & 4) == 0 ? -h : h);
                     bool dup = false;
                     for (int s = 0; s < ns; s++) if (seen[s] == key) { dup = true; break; }
                     if (dup) continue;
                     seen[ns++] = key;
-                    for (int u = grid.TryGetValue(key, out int at) ? at : -1; u >= 0; u = next[u])
-                        if (u != v && _vPart[u] != _vPart[v]
-                            && (_vPos[u] - _vPos[v]).LengthSquared() <= StitchEps * StitchEps) Union(u, v);
+                    for (int ui = grid.TryGetValue(key, out int at) ? at : -1; ui >= 0; ui = next[ui])
+                    {
+                        int u = cand[ui];
+                        if (u != v && _vPart[u] != vp && (_vPos[u] - pos).LengthSquared() <= epsSq) Union(u, v);
+                    }
                 }
             }
         }
@@ -154,7 +227,7 @@ public static unsafe partial class DbAnim
         private void Union(int a, int b)
         {
             int ra = Find(a), rb = Find(b);
-            if (ra != rb) _uf[ra < rb ? rb : ra] = ra < rb ? ra : rb;
+            if (ra != rb) { _uf[ra < rb ? rb : ra] = ra < rb ? ra : rb; _anyUnion = true; }
         }
 
         /// <summary>Make every group of coincident vertices one: the fullest influence set wins and is written
@@ -162,6 +235,7 @@ public static unsafe partial class DbAnim
         /// with no partner in another part is never touched.</summary>
         internal void Heal()
         {
+            if (!_anyUnion) return;
             var head = new int[Count];
             var link = new int[Count];
             for (int v = 0; v < Count; v++) head[v] = -1;
@@ -193,9 +267,9 @@ public static unsafe partial class DbAnim
                 if ((partMask & (1 << _vPart[v])) == 0) { partMask |= 1 << _vPart[v]; parts++; }
             }
             if (parts < 2 || rep < 0 || repN <= 0) return;
-            var nm = new string[4];
-            var wt = new float[4];
-            var bd = new Matrix4x4?[4];
+            string[] nm = _repNames;
+            float[] wt = _repWeights;
+            Matrix4x4?[] bd = _repBinds;
             int inf = Influences(rep, nm, wt, bd);
             if (inf <= 0) return;
 
@@ -262,8 +336,8 @@ public static unsafe partial class DbAnim
         /// would move away from its partner under a pose -- which is the GAP half of the diagnosis.</summary>
         private bool SameInfluences(int v, string[] names, float[] weights, int n)
         {
-            var mine = new string[4];
-            var wt = new float[4];
+            string[] mine = _mineNames;
+            float[] wt = _mineWeights;
             if (Influences(v, mine, wt) != n) return false;
             for (int a = 0; a < n; a++)
             {

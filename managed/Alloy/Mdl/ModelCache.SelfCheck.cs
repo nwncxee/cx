@@ -514,6 +514,31 @@ public static partial class ModelCache
         BudgetOverride = long.MaxValue;
         Release(t2);
 
+        // ---- foreground wait hooks and urgent acquire promotion (without double-parse) ----
+        Clear(); ResetCounters();
+        fx = new Fixture();
+        _source = fx;
+        BudgetOverride = long.MaxValue;
+        fx.Models["u_sync"] = Fix("u_sync", "", 1f, []);
+        fx.Models["u_urgent"] = Fix("u_urgent", "", 1f, []);
+        int enters = 0, exits = 0;
+        Action? hadEnter = _syncWait.Enter, hadExit = _syncWait.Exit;
+        SetSyncWaitHooks(() => enters++, () => exits++);
+        try
+        {
+            ModelDef? sy = Acquire("u_sync");
+            check.Expect(sy != null && enters == 1 && exits == 1 && fx.Parses == 1,
+                         $"cold acquire balanced wait hooks ({enters}/{exits}) and parsed once ({fx.Parses})");
+            if (sy != null) Release(sy);
+
+            Prefetch("u_urgent");
+            ModelDef? ug = Acquire("u_urgent");
+            check.Expect(ug != null && enters == exits && fx.Parses == 2,
+                         $"prefetch+acquire kept balanced wait hooks ({enters}/{exits}) and never double-parsed ({fx.Parses})");
+            if (ug != null) Release(ug);
+        }
+        finally { SetSyncWaitHooks(hadEnter, hadExit); }
+
         // ---- the source seam: no source is a counted refusal, never a main-thread parse ----
         Clear(); ResetCounters();
         _source = null;

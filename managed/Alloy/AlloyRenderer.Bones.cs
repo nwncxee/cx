@@ -188,8 +188,14 @@ public sealed unsafe partial class AlloyRenderer
                       ? SceneDb.PartBoneBase[_oDbPart[i]] : -1;
             // Both are ABSOLUTE bone indices: the slot they name is what a reclaim could free, and a DB slot
             // refuses that by owner anyway (it is seam-anim's to release).
-            if (given < 0) { Counters._skinNoPose++; if (prev >= 0) FreeBoneSlot(prev / BoneCount); continue; }
+            if (given < 0)
+            {
+                Counters._skinNoPose++;
+                if (prev >= 0) { FreeBoneSlot(prev / BoneCount); if (!IsMover(i)) InvalidateStaticOrder(); }
+                continue;
+            }
             if (prev >= 0 && prev != given) FreeBoneSlot(prev / BoneCount);
+            if (prev < 0 && !IsMover(i)) InvalidateStaticOrder();
             _oBone[i] = given;
             Counters._skinDrawn++;
         }

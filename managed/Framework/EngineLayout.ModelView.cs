@@ -39,12 +39,19 @@ public static unsafe partial class EngineLayout
     public static readonly int ItemColors = Field<byte>("CNWCItem", "colors", count: 6);
     public static readonly int ItemGender = Field<byte>("CNWCItem", "gender");
 
+    public static readonly int AppearArmorParts = Field<ushort>("CCAppearanceInfo", "armorParts", count: 19);
     public static readonly int AppearBodyParts = Field<ushort>("CCAppearanceInfo", "bodyParts", count: 19);
     public static readonly int AppearColors = Field<byte>("CCAppearanceInfo", "colors", count: 6);
     public static readonly int AppearPartColors = Field<byte>("CCAppearanceInfo", "partColors", count: 114);
     /// <summary>The helmet's game-object id (the invalid id when none), the flag that makes the body use <c>armorParts</c> (zero uses
-    /// <c>bodyParts</c>), and the cloak's model and six colours (as words).</summary>
+    /// <c>bodyParts</c>), the appearance/head/gender/phenotype/tail/wing selectors, and the cloak's model and six colours (as words).</summary>
     public static readonly int AppearArmorWorn = Field<int>("CCAppearanceInfo", "armorWorn");
+    public static readonly int AppearType = Field<ushort>("CCAppearanceInfo", "appearanceType");
+    public static readonly int AppearHead = Field<ushort>("CCAppearanceInfo", "headVariation");
+    public static readonly int AppearGender = Field<byte>("CCAppearanceInfo", "gender");
+    public static readonly int AppearPheno = Field<byte>("CCAppearanceInfo", "phenoType");
+    public static readonly int AppearTail = Field<uint>("CCAppearanceInfo", "tailVariation");
+    public static readonly int AppearWing = Field<uint>("CCAppearanceInfo", "wingVariation");
     public static readonly int AppearCloakColors = Field<ushort>("CCAppearanceInfo", "cloakColors", count: 6);
     public static readonly int AppearCloakModel = Field<ushort>("CCAppearanceInfo", "cloakModel");
 

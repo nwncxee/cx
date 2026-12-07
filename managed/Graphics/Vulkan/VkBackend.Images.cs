@@ -14,6 +14,8 @@ internal sealed unsafe partial class VkBackend
     {
         public VkBuffer Buffer;
         public VmaAllocation Alloc;
+        public nint Mapped;
+        public bool Coherent;
         public ulong Size, Used;
         /// <summary>The timeline value of the submit that last copied out of it; reusable once the timeline passes it.</summary>
         public long At;
@@ -60,8 +62,10 @@ internal sealed unsafe partial class VkBackend
     /// uploads so far go in a submit of their own and their staging is waited out and reused, so an area load (one long
     /// frame) stays inside it.</summary>
     private const ulong StagingBudget = 256ul << 20;
-    /// <summary>Submits a spare block sits unused before it is freed; the pool's own floor block stays.</summary>
-    private const long StagingIdleSubmits = 1000;
+    /// <summary>Submits a spare staging block sits unused before <see cref="TrimStaging"/> returns it to the OS
+    /// (the pool's floor block stays): ~2-4 s in play so LoadArea's 200+ MiB upload burst does not stay pinned
+    /// in host-visible RAM while walking.</summary>
+    private const long StagingIdleSubmits = 120;
     /// <summary>Each staged copy starts on this boundary: a BC block, a texel of every format, and the device's
     /// optimalBufferCopyOffsetAlignment floor.</summary>
     private const ulong UploadAlign = 16;
@@ -448,10 +452,21 @@ internal sealed unsafe partial class VkBackend
             _upload.Blocks.Add(b);
         }
         src = b.Buffer; at = b.Used;
-        fixed (byte* p = bytes)
-            if (Vma.vmaCopyMemoryToAllocation(_vma, p, b.Alloc, at, len) != VkResult.Success)
-                return Fault("upload staging: the copy into the mapped allocation was refused");
+        if (!CopyIntoUploadBlock(b, at, bytes)) return false;
         b.Used = (at + len + UploadAlign - 1) & ~(UploadAlign - 1);
+        return true;
+    }
+
+    private bool CopyIntoUploadBlock(UploadBlock b, ulong at, ReadOnlySpan<byte> bytes)
+    {
+        ulong len = (ulong)bytes.Length;
+        fixed (byte* p = bytes)
+        {
+            if (b.Mapped != 0 && b.Coherent)
+                Buffer.MemoryCopy(p, (void*)((nuint)b.Mapped + (nuint)at), len, len);
+            else if (Vma.vmaCopyMemoryToAllocation(_vma, p, b.Alloc, at, len) != VkResult.Success)
+                return Fault("upload staging: the copy into the mapped allocation was refused");
+        }
         return true;
     }
 
@@ -478,8 +493,8 @@ internal sealed unsafe partial class VkBackend
         if (!Bounds.Inside(Staging.Bytes, size, StagingBudget)) return null;
         var b = new UploadBlock { Size = size };
         bool made = b.Own
-                  ? HostBuffer(size, VkBufferUsageFlags.TransferSrc, VmaAllocationCreateFlags.HostAccessSequentialWrite | VmaAllocationCreateFlags.Mapped, out b.Buffer, out b.Alloc)
-                  : PoolBlock(out b.Buffer, out b.Alloc);
+                  ? HostBuffer(size, VkBufferUsageFlags.TransferSrc, VmaAllocationCreateFlags.HostAccessSequentialWrite | VmaAllocationCreateFlags.Mapped, out b.Buffer, out b.Alloc, out b.Mapped, out b.Coherent)
+                  : PoolBlock(out b.Buffer, out b.Alloc, out b.Mapped, out b.Coherent);
         if (made) { Vma.vmaSetAllocationName(_vma, b.Alloc, "upload staging"); return b; }
         Fault($"upload staging: VMA refused {size >> 20} MiB");
         return null;
@@ -487,7 +502,7 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>One block of the pool as a buffer over the whole of it, so a block costs one Vulkan buffer however many
     /// uploads it carries; false when the device refused the memory.</summary>
-    private bool PoolBlock(out VkBuffer b, out VmaAllocation a)
+    private bool PoolBlock(out VkBuffer b, out VmaAllocation a, out nint mapped, out bool coherent)
     {
         VkBufferCreateInfo bci = StageInfo();
         var aci = new VmaAllocationCreateInfo
@@ -497,9 +512,12 @@ internal sealed unsafe partial class VkBackend
         };
         VkBuffer nb;
         VmaAllocation na;
-        bool ok = Vma.vmaCreateBuffer(_vma, &bci, &aci, &nb, &na, null) == VkResult.Success;
+        VmaAllocationInfo info;
+        bool ok = Vma.vmaCreateBuffer(_vma, &bci, &aci, &nb, &na, &info) == VkResult.Success;
         b = ok ? nb : default;
         a = ok ? na : default;
+        mapped = ok ? (nint)info.pMappedData : 0;
+        coherent = ok && IsHostCoherent(info.memoryType);
         return ok;
     }
 
@@ -549,6 +567,7 @@ internal sealed unsafe partial class VkBackend
             Vma.vmaDestroyBuffer(_vma, spare[k].Buffer, spare[k].Alloc);
             spare.RemoveAt(k);
         }
+        TrimAsyncStaging();
     }
 
     /// <summary>The staging blocks held and their bytes: the pool's blocks as VMA counts them, plus the allocations of
@@ -562,6 +581,7 @@ internal sealed unsafe partial class VkBackend
             ulong bytes = s.blockBytes;
             foreach (UploadBlock b in _upload.Blocks) if (b.Own) { blocks++; bytes += b.Size; }
             foreach (UploadBlock b in _upload.Spare) if (b.Own) { blocks++; bytes += b.Size; }
+            AddAsyncOwnStaging(ref blocks, ref bytes);
             return (blocks, bytes);
         }
     }
@@ -808,12 +828,30 @@ internal sealed unsafe partial class VkBackend
     {
         BindlessState t = _bindless;
         int n = 0;
-        while (n < t.Dying.Count && Passed(t.Dying[n].At))
+        while (n < t.Dying.Count && Passed(t.Dying[n].At)) n++;
+        if (n > 0)
         {
-            WriteBindless(t.Dying[n].Index, t.Zero, _nearest);
-            t.Free.Push(t.Dying[n++].Index);
+            var info = new VkDescriptorImageInfo { sampler = _nearest, imageView = t.Zero, imageLayout = VkImageLayout.ShaderReadOnlyOptimal };
+            const int Chunk = 64;
+            VkWriteDescriptorSet* writes = stackalloc VkWriteDescriptorSet[Chunk];
+            for (int at = 0; at < n;)
+            {
+                int batch = Math.Min(Chunk, n - at);
+                for (int k = 0; k < batch; k++)
+                {
+                    uint index = t.Dying[at + k].Index;
+                    writes[k] = new VkWriteDescriptorSet
+                    {
+                        dstSet = _bindlessSet, dstBinding = 0, dstArrayElement = index, descriptorCount = 1,
+                        descriptorType = VkDescriptorType.CombinedImageSampler, pImageInfo = &info,
+                    };
+                    t.Free.Push(index);
+                }
+                _vkd.vkUpdateDescriptorSets((uint)batch, writes, 0, null);
+                at += batch;
+            }
+            t.Dying.RemoveRange(0, n);
         }
-        if (n > 0) t.Dying.RemoveRange(0, n);
         n = 0;
         while (n < t.Behind.Count && Passed(t.Behind[n].At)) Later(t.Behind[n++].Free);
         if (n > 0) t.Behind.RemoveRange(0, n);

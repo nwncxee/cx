@@ -101,7 +101,9 @@ public sealed unsafe partial class AlloyRenderer
             if ((uint)f >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)f).IsNull) continue;
             VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
             if (p == null) continue;
-            PipelineId pipe = VkPipeline(p, f, VkTargets.Mask, 0);
+            PipelineId pipe = p.Feat != 0 && !c.Dev!.UnderHold
+                ? (VkTryPipeline(p, f, VkTargets.Mask, 0, out PipelineId ready, asyncOnly: true) ? ready : default)
+                : VkPipeline(p, f, VkTargets.Mask, 0);
             if (pipe.IsNull) continue;
             if (f != fmt || p != prog)
             {

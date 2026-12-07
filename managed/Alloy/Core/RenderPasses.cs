@@ -342,6 +342,15 @@ internal static class RenderPasses
             Stats = _ => NwSyncReader.Note(),
         }, log);
 
+        r.Register(new PassLifecycle
+        {
+            Name = "waveasync",
+            Attach = WaveAsync.Attach,
+            Install = WaveAsync.Install,
+            SelfCheck = l => WaveAsync.SelfCheck(l),
+            Stats = _ => WaveAsync.Note(),
+        }, log);
+
         // CX-109/CX-110: not a draw pass -- the per-view camera step, the wind clock and the environment-map
         // choice. Registered here for the same reason ownedtex is: what they need IS a pass lifecycle (a boot
         // gate, engine hooks, off-device checks, a world edge and a line on the period report). Their
@@ -432,7 +441,7 @@ internal static class RenderPasses
         {
             Name = "content",
             Attach = ContentPrograms.Attach,
-            SelfCheck = l => { ContentStage.SelfCheck(l); ContentStageApprovedExamples.SelfCheck(l); ContentPrograms.SelfCheck(l); Db.ContentRows.SelfCheck(l); },
+            SelfCheck = l => { VanillaShader.SelfCheck(l); ContentStage.SelfCheck(l); ContentStageApprovedExamples.SelfCheck(l); ContentPrograms.SelfCheck(l); Db.ContentRows.SelfCheck(l); },
             ContextLost = ContentPrograms.ContextLost,
             Stats = _ => ContentPrograms.Note(),
         }, log);
@@ -446,9 +455,10 @@ internal static class RenderPasses
         {
             Name = "modelcache",
             Attach = l => { ModelFeed.Attach(l); ModelVerify.Attach(l); MtrFeed.Attach(l); },
-            SelfCheck = l => { CX.Alloy.Mdl.ModelCache.SelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsSelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsFoundSelfCheck(l); },
+            Install = Seam.CreaturePrefetch.Install,
+            SelfCheck = l => { CX.Alloy.Mdl.ModelCache.SelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsSelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsFoundSelfCheck(l); Seam.CreaturePrefetch.SelfCheck(l); },
             Revoke = CX.Alloy.Db.DrawRecipe.AreaEdge,
-            Stats = f => Join(Join(CX.Alloy.Mdl.ModelCache.Stats(f), ModelFeed.Note()), MtrFeed.Stats()),
+            Stats = f => Join(Join(Join(CX.Alloy.Mdl.ModelCache.Stats(f), ModelFeed.Note()), MtrFeed.Stats()), Seam.CreaturePrefetch.Stats()),
         }, log);
 
         // CX-120 seam-anim: the animation runtime, the behaviour solve, the dangly and skin poses and the

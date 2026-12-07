@@ -255,6 +255,60 @@ public sealed unsafe partial class CasterPass
     /// <summary>A mask dial moved: the caster list's per-record mask routing is stale.</summary>
     internal static void ListChanged() => _listVer++;
 
+    /// <summary>Normal streaming textures whose arrival changed a caster's shadow mask routing, processed
+    /// incrementally on the next collect/refresh to re-bake only views overlapping the affected casters.</summary>
+    private sealed class StreamMaskState
+    {
+        public readonly System.Collections.Generic.HashSet<uint> Pending = new();
+    }
+    private static readonly StreamMaskState _streamMask = new();
+
+    /// <summary>Queue streaming texture arrivals whose shadow mask routing changed for localized caster refresh
+    /// without triggering a blanket <see cref="ShadowInvalidate"/> across unrelated views.</summary>
+    internal static void NotifyStreamMasks(System.Collections.Generic.List<TexId> ids)
+    {
+        for (int k = 0; k < ids.Count; k++)
+            if (ids[k].Value != 0) _streamMask.Pending.Add(ids[k].Value);
+    }
+
+    /// <summary>Apply pending streaming mask arrivals to the standing live list: updates only live casters using
+    /// those textures, emitting localized static-set events instead of blanket shadow invalidation.</summary>
+    private static bool ApplyStreamMaskChanges(bool checkRestage)
+    {
+        if (_streamMask.Pending.Count == 0) return false;
+        bool restage = false;
+        for (int i = 0; i < _liveCount; i++)
+        {
+            if (_liveOff[i]) continue;
+            int slot = _liveSlot[i];
+            if (!AlloyRenderer.DbSlot(slot)) continue;
+            uint tv = AlloyRenderer.DbCasterTexId(slot).Value;
+            if (tv == 0 || !_streamMask.Pending.Contains(tv)) continue;
+            if (checkRestage)
+            {
+                StageEntryKey(i, tally: false, out long newKey, out _, out bool newSkip);
+                int d = _gAt[i];
+                bool oldSkip = d < 0;
+                long oldKey = d >= 0 ? _gKey[d] : 0;
+                if (newSkip == oldSkip && (newSkip || newKey == oldKey)) continue;
+                bool alreadyStaged = _admit.StagedLiveCount < 0 || i < _admit.StagedLiveCount;
+                if (alreadyStaged)
+                {
+                    if (_gCollectSeq == _collectSeq && _gListVer == _listVer)
+                    {
+                        _gInc.NoteMaskMove(i);
+                        if (_gInc.MaskMoveOverflow) restage = true;
+                    }
+                    else restage = true;
+                }
+            }
+            if (_sMoverCount < _sMoverIdx.Length) _sMoverIdx[_sMoverCount++] = i;
+            if (_moverCount < _moverIdx.Length) _moverIdx[_moverCount++] = i;
+        }
+        _streamMask.Pending.Clear();
+        return restage;
+    }
+
     /// <summary>Chain priority on Repack: invalidation order among observers doesn't matter.</summary>
     private const int RepackPriority = 20;
     private static VdoRepackFn* _repackSlot;
@@ -269,6 +323,7 @@ public sealed unsafe partial class CasterPass
         if (next != null) next(vdo);
         _liveCount = 0; _liveGen = -1;
         _admit.N = 0; _admit.Overflow = false; _admit.StagedLiveCount = -1;
+        _gInc.ResetFull();
     }
 
     /// <summary>Once per frame, before any view submits: revalidate every caster and resolve its live world
@@ -332,8 +387,10 @@ public sealed unsafe partial class CasterPass
         _visitSum += live;
         _offN = 0; _offOverflow = false;
         _admit.N = 0; _admit.Overflow = false; _admit.StagedLiveCount = -1;
+        _gInc.ResetFull();
         _listVer++;
         VanishSweep();
+        ApplyStreamMaskChanges(checkRestage: false);
         _noRecordSum += AlloyRenderer.CasterNoRecord;
         AlloyRenderer.CasterNoRecord = 0;
         RecordProbe();
@@ -367,7 +424,7 @@ public sealed unsafe partial class CasterPass
         }
         for (int q = 0; q < _dPrevCount; q++) if (!Mark(_dPrevIdx[q])) return false;
         for (int q = 0; q < _offN; q++) if (!Mark(_offQ[q])) return false;
-        if (rawAdmit == 0 && _visitN == 0) return false;
+        if (rawAdmit == 0 && _visitN == 0 && _streamMask.Pending.Count == 0) return false;
 
         _offN = 0;
         _moverCount = 0; _ghostCount = 0; _dMoverCount = 0; _sMoverCount = 0; _held.N = 0;
@@ -437,6 +494,7 @@ public sealed unsafe partial class CasterPass
         _prevCount = live;
         _visitSum += live - oldLive;
         _admit.N = 0; _admit.Overflow = false;
+        if (ApplyStreamMaskChanges(checkRestage: true)) restage = true;
         if (restage) { _listVer++; _admit.StagedLiveCount = -1; }
         else if (_admit.StagedLiveCount < 0) _admit.StagedLiveCount = oldLive;
         _noRecordSum += AlloyRenderer.CasterNoRecord;
@@ -584,6 +642,11 @@ public sealed unsafe partial class CasterPass
             AlloyRenderer.MoverSphere(slot, out _liveCx[i], out _liveCy[i], out _liveCz[i], out _liveR[i]);
             Admit(i, slot, _liveSkinned[i], appeared: back, AlloyRenderer.SlotRecMoved(slot),
                   AlloyRenderer.SlotDangly(slot), _liveCreature[i]);
+        }
+        if (ApplyStreamMaskChanges(checkRestage: true))
+        {
+            _listVer++;
+            _admit.StagedLiveCount = -1;
         }
         Account();
         return true;

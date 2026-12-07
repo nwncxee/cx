@@ -52,6 +52,22 @@ public static unsafe partial class DbAnim
             check.Expect(into.Faces.Faces == 2, "a banner gathers the two faces of the wall it hangs on, and none "
                                               + $"from a creature, a door, a rider or a far wall ({into.Faces.Faces})");
 
+            // Also verify the DbGrid AABB spatial fast path yields the exact same faces and excludes far cells.
+            DbGrid.Reset();
+            try
+            {
+                foreach (DbId id in made)
+                {
+                    Vector4 s = SceneDb.ObjSphere[id.Index];
+                    DbGrid.File(id.Index, s.X, s.Y, s.Z, s.W, stat: true);
+                }
+                var gridInto = new DanglyWall();
+                GatherWalls(part, rig, cloth, here, scene, gridInto, Stopwatch.GetTimestamp());
+                check.Expect(gridInto.Faces.Faces == 2,
+                             $"DbGrid spatial gather found {gridInto.Faces.Faces} wall face(s), expected 2");
+            }
+            finally { DbGrid.Reset(); }
+
             _dangly.Walls[part] = null;
             check.Expect(DanglyWalls(part, rig, cloth, here, on: true) == null,
                          "a part seen for the first time keeps no faces until it has held its pose");

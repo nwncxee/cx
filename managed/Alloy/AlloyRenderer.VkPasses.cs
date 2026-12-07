@@ -659,6 +659,13 @@ public sealed unsafe partial class AlloyRenderer
                 if (!(solid || FeatPrepassable(g)) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
                 VkProg? p = ContentPrograms.OwnDepth(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
                 if (p == null) continue;
+                if (p.Feat != 0 && !s.Dev!.UnderHold)
+                {
+                    int fmt = _gVao[g] & ~DbArenaVaoBit;
+                    if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
+                        || !VkTryPipeline(p, fmt, VkTargets.Prepass, 0, out _, asyncOnly: true))
+                        continue;
+                }
                 push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_gCls[g]);
                 if (!VkBatch(side, ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, ref push, vp,
                              viewport, near, far, phase, indirect)) continue;
@@ -714,9 +721,17 @@ public sealed unsafe partial class AlloyRenderer
                             && !_capturing && (g < _gOpaqueEnd || r.Interior);
             bool blend = AlloyClasses.Blends(cls) && !r.Interior;
             // ponytail: a content pair's additive batch writes its linear colour into the glow layer; a glow variant of the pair is the upgrade
-            VkProg p = (content ? VkContent(_gFeat[g], deferred ? ContentVariant.Deferred : ContentVariant.Forward) : null)
-                       ?? s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!;
             int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
+            VkProg? contentProg = content ? VkContent(_gFeat[g], deferred ? ContentVariant.Deferred : ContentVariant.Forward) : null;
+            if (contentProg != null && !s.Dev!.UnderHold)
+            {
+                int fmt = _gVao[g] & ~DbArenaVaoBit;
+                if ((uint)fmt < MeshArena.Formats && !MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
+                    && !VkTryPipeline(contentProg, fmt, r.Targets, blendKey, out _, asyncOnly: true))
+                    contentProg = null;
+            }
+            VkProg p = contentProg
+                       ?? s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!;
             bool equal = r.MatchDepth && _gPrepassed[g];
             bool wash = WashPulls(_gWash[g]) && !equal;
             CompareOp func = equal ? CompareOp.Equal : split && r.SplitRan && !r.Interior ? WorldDepth.Nearer : WorldDepth.NearerOrEqual;

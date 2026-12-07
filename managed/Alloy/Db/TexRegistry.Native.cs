@@ -126,6 +126,7 @@ internal static unsafe partial class TexRegistry
     private static void CleanupRetiredSlotLocked(int i, bool queueResources)
     {
         MaskSettled(i);
+        _streamMask.Watch[i] = 0;
         if (queueResources)
         {
             if (_handle[i] != 0) _dyingHandles.Enqueue(_handle[i]);
@@ -146,8 +147,9 @@ internal static unsafe partial class TexRegistry
         _cycle[i] = null;
         _artState.Slots[i] = null;
         SyncSlotLocked(i);
-        CoverageSerial++;
+        NoteCovChangedLocked(i);
         SyncTableLocked();
+        BumpInvalidateLocked();
         _evicted++;
     }
 }

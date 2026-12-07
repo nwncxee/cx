@@ -1433,10 +1433,17 @@ public sealed unsafe partial class AlloyRenderer
     /// <paramref name="targets"/> under blend <paramref name="blend"/> (0 = off, else 1 + src * 8 + dst over the engine's
     /// blend-mode indices), made on first ask. Null id when the device refused it.</summary>
     private static PipelineId VkPipeline(VkProg p, int fmt, VkTargets targets, int blend)
+        => VkTryPipeline(p, fmt, targets, blend, out PipelineId id, asyncOnly: false) ? id : default;
+
+    /// <summary>Resolve or build the pipeline for <paramref name="p"/>. When <paramref name="asyncOnly"/> is true
+    /// (content programs outside the loading hold), queues a background whole-pipeline compile on <c>LinkWorker</c>
+    /// and returns false while compilation is in flight so the caller falls back to the prewarmed plain program
+    /// without stalling the frame thread.</summary>
+    private static bool VkTryPipeline(VkProg p, int fmt, VkTargets targets, int blend, out PipelineId id, bool asyncOnly)
     {
         int samples = targets == VkTargets.Cover ? _vkCover.Samples : 1;
         long key = fmt | (long)targets << 4 | (long)blend << 8 | (long)samples << 24;
-        if (p.Pipes.TryGetValue(key, out PipelineId id)) return id;
+        if (p.Pipes.TryGetValue(key, out id)) return !id.IsNull;
         VkColourState s = _vkc;
         var d = new PipelineDesc
         {
@@ -1502,9 +1509,26 @@ public sealed unsafe partial class AlloyRenderer
             BlendFactor src = VkFactor((blend - 1) >> 3), dst = VkFactor((blend - 1) & 7);
             d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
         }
+        if (asyncOnly)
+        {
+            if (!s.Dev!.CreatePipelineAsync(in d, out PipelineId ready))
+            {
+                p.Pipes[key] = default;
+                id = default;
+                return false;
+            }
+            if (ready.IsNull)
+            {
+                id = default;
+                return false;
+            }
+            p.Pipes[key] = ready;
+            id = ready;
+            return true;
+        }
         id = s.Dev!.CreatePipeline(in d);
         p.Pipes[key] = id;
-        return id;
+        return !id.IsNull;
     }
 
     /// <summary>An <c>Aurora::AuroraBlendModes</c> index as the seam's factor -- <see cref="Issue.BlendGl"/>'s table.</summary>

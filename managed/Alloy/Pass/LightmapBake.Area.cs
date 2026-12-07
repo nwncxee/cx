@@ -397,15 +397,17 @@ internal static unsafe partial class LightmapBake
         if (up.Next < plan.Unions.Length) return;
         up.Done = true;
         int probed = 0;
+        _probes.Pending.Clear();
         for (int ri = 0; ri < _rectN; ri++)
         {
             ref Rect r = ref _rects[ri];
             if (!r.Adopted || r.State != RState.Probing) continue;
             // no union of the plan covers it: the per-rect index may still hold its key from another area's
             // page blob, and a miss there queues it for the bake exactly as a newcomer's probe does
-            _cache.Probe(ri, r.Key, r.W, r.H);
+            _probes.Pending.Add(new BakeCache.ProbeReq(ri, r.Key, r.W, r.H));
             probed++;
         }
+        FlushProbeBatch();
         _areaProbed = probed;
         _log?.Info($"LightmapBake: area bake cache uploaded -- {plan.Unions.Length} union(s) on {plan.Layers} pages, {_landed} rects landed"
                  + (probed > 0 ? $", {probed} rect(s) no union covered are probed per rect" : "")

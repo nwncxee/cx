@@ -182,6 +182,10 @@ internal static unsafe partial class GrassField
         Array.Copy(cells0, _mask.Cell, cells0.Length);
         _mask.OriginX = float.NaN;
 
+        // Spatial query parity: with DbGrid populated, WalkPushers accepts the exact same near static + creature
+        // pushers as the full scan while skipping far-away static objects.
+        PushGridParitySelfCheck(check);
+
         // ---- the toggle (#180). _off is the resolution latch and Grass.Enabled is the player's dial; they are
         // two flags on purpose, because /grass enabled 1 on a client whose grass globals never came up would
         // run the pass over null pointers. Direct field writes, not sets: a set arms the cx.cfg writer, and
@@ -209,5 +213,83 @@ internal static unsafe partial class GrassField
           "the previous position rides this frame's widening, push and width: the sway term is what moves");
 
         log.Info(check.Ok ? "GrassField.SelfCheck: passed" : "GrassField.SelfCheck: FAILED");
+    }
+
+    private static void PushGridParitySelfCheck(Checker check)
+    {
+        CX.Alloy.Db.DbId savedScene = AlloyRenderer._dbPassScene;
+        float savedOx = _pushOriginX, savedOy = _pushOriginY, savedPer = _pushPerUnit;
+        int savedPushers = _pushers, savedCullers = _cullers, savedReticles = _reticles, savedNowN = _pushNowN;
+        int savedOut = _pushOut, savedNoGeom = _pushNoGeom, savedWalkedNow = _pushWalkedNow;
+        long savedWalked = _pushWalked;
+        bool[] savedMask = (bool[])_mask.Cell.Clone();
+        CX.Alloy.Db.DbId sc = CX.Alloy.Db.SceneDb.Scenes.Alloc();
+        CX.Alloy.Db.DbId nearStatic = default, farStatic = default, creature = default;
+        try
+        {
+            nearStatic = CX.Alloy.Db.SceneDb.Objects.Alloc();
+            farStatic = CX.Alloy.Db.SceneDb.Objects.Alloc();
+            creature = CX.Alloy.Db.SceneDb.Objects.Alloc();
+            void SeedObj(CX.Alloy.Db.DbId id, Vector3 pos, float half, CX.Alloy.Db.ObjFlag flags)
+            {
+                int i = id.Index;
+                CX.Alloy.Db.SceneDb.ObjScene[i] = sc;
+                CX.Alloy.Db.SceneDb.ObjKindOf[i] = CX.Alloy.Db.ObjKind.Model;
+                CX.Alloy.Db.SceneDb.ObjVisible[i] = true;
+                CX.Alloy.Db.SceneDb.ObjFlags[i] = flags;
+                CX.Alloy.Db.SceneDb.ObjAttachTo[i] = default;
+                CX.Alloy.Db.SceneDb.HitObjClass[i] = 0;
+                CX.Alloy.Db.SceneDb.ObjPos[i] = pos;
+                CX.Alloy.Db.SceneDb.HitObjBMin[i] = pos - new Vector3(half);
+                CX.Alloy.Db.SceneDb.HitObjBMax[i] = pos + new Vector3(half);
+            }
+            SeedObj(nearStatic, new Vector3(16f, 16f, 0f), 1.5f, CX.Alloy.Db.ObjFlag.Static);
+            SeedObj(farStatic, new Vector3(240f, 240f, 0f), 1.5f, CX.Alloy.Db.ObjFlag.Static);
+            SeedObj(creature, new Vector3(24f, 24f, 0f), 0.5f, CX.Alloy.Db.ObjFlag.Creature);
+
+            AlloyRenderer._dbPassScene = sc;
+            _pushOriginX = 0f; _pushOriginY = 0f; _pushPerUnit = PushRes / 64f;
+            Array.Fill(_mask.Cell, true);
+
+            // 1. Empty DbGrid -> full scan visits all 3 objects and accepts nearStatic + creature.
+            CX.Alloy.Db.DbGrid.Reset();
+            _pushers = 0; _cullers = 0; _pushOut = 0; _pushNoGeom = 0; _pushWalkedNow = 0;
+            WalkPushers(collect: true);
+            int fullPushers = _pushers, fullCullers = _cullers, fullWalked = _pushWalkedNow, fullCount = _pushNowN;
+            Pusher[] fullList = new Pusher[fullCount];
+            Array.Copy(_pushNow, fullList, fullCount);
+
+            // 2. Populated DbGrid -> visits only nearStatic + creature (skips farStatic) with identical pushers.
+            CX.Alloy.Db.DbGrid.File(nearStatic.Index, 16f, 16f, 0f, 2.6f, stat: true);
+            CX.Alloy.Db.DbGrid.File(farStatic.Index, 240f, 240f, 0f, 2.6f, stat: true);
+            CX.Alloy.Db.DbGrid.File(creature.Index, 24f, 24f, 0f, 1.0f, stat: false);
+            _pushers = 0; _cullers = 0; _pushOut = 0; _pushNoGeom = 0; _pushWalkedNow = 0;
+            WalkPushers(collect: true);
+            bool sameSet = _pushers == fullPushers && _cullers == fullCullers && _pushNowN == fullCount;
+            for (int a = 0; sameSet && a < fullCount; a++)
+            {
+                bool found = false;
+                for (int b = 0; b < _pushNowN; b++)
+                    if (_pushNow[b].Same(in fullList[a])) { found = true; break; }
+                sameSet &= found;
+            }
+            check.Expect(fullPushers == 2 && fullCullers == 1 && sameSet && _pushWalkedNow == 2 && fullWalked >= 3,
+                         $"DbGrid push query matched full scan ({_pushers}/{fullPushers} pushers, {_cullers}/{fullCullers} cullers) while walking {_pushWalkedNow} vs {fullWalked} objects");
+        }
+        finally
+        {
+            CX.Alloy.Db.DbGrid.Reset();
+            if (!nearStatic.IsNull) CX.Alloy.Db.SceneDb.Objects.Free(nearStatic);
+            if (!farStatic.IsNull) CX.Alloy.Db.SceneDb.Objects.Free(farStatic);
+            if (!creature.IsNull) CX.Alloy.Db.SceneDb.Objects.Free(creature);
+            if (!sc.IsNull) CX.Alloy.Db.SceneDb.Scenes.Free(sc);
+            AlloyRenderer._dbPassScene = savedScene;
+            _pushOriginX = savedOx; _pushOriginY = savedOy; _pushPerUnit = savedPer;
+            _pushers = savedPushers; _cullers = savedCullers; _reticles = savedReticles; _pushNowN = savedNowN;
+            _pushOut = savedOut; _pushNoGeom = savedNoGeom; _pushWalkedNow = savedWalkedNow;
+            _pushWalked = savedWalked;
+            Array.Copy(savedMask, _mask.Cell, savedMask.Length);
+            _mask.OriginX = float.NaN;
+        }
     }
 }

@@ -22,8 +22,10 @@ public static class MdlParser
     public static int MaterialHintMisses;
 
     /// <summary>Parse <paramref name="data"/> as the model <paramref name="name"/>; null with
-    /// <paramref name="error"/> set when the file is not a model this parser accepts.</summary>
-    public static ModelDef? Parse(ReadOnlySpan<byte> data, string name, out string? error)
+    /// <paramref name="error"/> set when the file is not a model this parser accepts. Optional
+    /// <paramref name="beforePost"/> runs on the parsed tree right before <see cref="MdlPost.Run"/> so a worker
+    /// host can pre-read referenced <c>.mtr</c> files before tangent generation.</summary>
+    public static ModelDef? Parse(ReadOnlySpan<byte> data, string name, out string? error, Action<ModelDef>? beforePost = null)
     {
         error = null;
         if (data.Length < 12) { error = "shorter than a model header"; return null; }
@@ -37,6 +39,7 @@ public static class MdlParser
             if (m == null) return null;
             m.FromAscii = !binary;
             m.ContentHash = ContentHash(data);
+            beforePost?.Invoke(m);
             // Inside the try: the post-process is where a hostile file's arithmetic lands, and Parse's
             // contract is a refusal, never a throw out of the worker.
             MdlPost.Run(m);

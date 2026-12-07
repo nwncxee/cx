@@ -55,6 +55,7 @@ public static unsafe partial class DbAnim
         internal readonly DanglyWall?[] Walls = new DanglyWall?[SceneDb.MaxParts];
         internal readonly DanglyGather Gather = new();
         internal readonly int[] WallScratch = new int[WallMeshFaces];
+        internal int[] WallCandidates = new int[1024];
         internal long WallWindowAt, WallSpent, GatherTicks;
         internal int WallParts, Gathers, GatheredFaces, WallDropped, WallTruncated;
         /// <summary>Per worn strand, its wearer's body, refilled every frame; and the period's counters.</summary>

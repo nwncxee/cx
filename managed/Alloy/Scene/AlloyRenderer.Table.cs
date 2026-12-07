@@ -204,7 +204,15 @@ public sealed unsafe partial class AlloyRenderer
     /// see -- its part's own override column. Called from the record fold for every part carrying
     /// <c>Dirty.Texture</c> (or a create/tree/material mark, which can re-point the recipe under it).</summary>
     internal static void DbTexDirty(int slot)
-    { if ((uint)slot < (uint)_recTexStamp.Length) _recTexStamp[slot] = 0; }
+    {
+        if ((uint)slot < (uint)_recTexStamp.Length)
+        {
+            _recTexStamp[slot] = 0;
+            ClearStageDepMask(slot);
+            if (_oDbPart[slot] >= 0 && _oDbRecipe[slot] >= 0)
+                SyncPltSlotTrack(slot, _oDbPart[slot], _oDbRecipe[slot]);
+        }
+    }
     /// <summary>Only the records that minted on the retired name go stale -- the global generation this
     /// replaced re-staged the whole world per drip frame.</summary>
     internal static void SelfCheckNameRetired(ExtenderLog log)
@@ -235,7 +243,7 @@ public sealed unsafe partial class AlloyRenderer
         // clear with them -- so a retire that marks without resetting the stamp binds the retired name,
         // keeps the zeroed handle and force-routes the slot for the rest of the session. None of these three
         // paths is a registry event, so the serial cannot catch it: MarkTexStale is the one funnel.
-        _stageTexSerial = TexRegistry.TableSerial;
+        _stageTexSerial = TexRegistry.InvalidateSerial;
         for (int i = 0; i < 4; i++) { _gate[i].TexStale = false; _recTexStamp[i] = _stageTexSerial; }
         NoteOwnedNameRetired(77);
         ok &= _gate[1].TexStale && _recTexStamp[1] == 0 && _gate[3].TexStale && _recTexStamp[3] == 0
@@ -258,14 +266,30 @@ public sealed unsafe partial class AlloyRenderer
         _recTid[2] = 78; _recTidS[3 * MapSlots + 4] = 0;
         // ZeroHandle's own funnel: the dying VALUE is matched in the handle block, so the slot it sits in is
         // marked AND un-memoised -- a zeroed handle that is never re-resolved is the radeonsi page fault.
-        const ulong fakeDying = 0xD1E1A5E0u;   // not-an-offset: a stand-in handle value, never dereferenced
+        const ulong fakeDying = 0xD1E1A5E0u, fakeDying2 = 0xD1E1A5E1u, fakeUnmatched = 0xD1E1A5FFu;   // not-an-offset: stand-in handle values, never dereferenced
         for (int i = 0; i < 4; i++) { _gate[i].TexStale = false; _recTexStamp[i] = _stageTexSerial; }
-        uint svH = _dTexH[2][3]; long svZeroed = HandlesZeroed;
+        uint svH = _dTexH[2][3], svH0 = _dTexH[0][1]; long svZeroed = HandlesZeroed;
+        bool svStalePending = _texStalePending;
+        _texStalePending = false;
+        ZeroHandle(fakeUnmatched);
+        ok &= !_texStalePending && HandlesZeroed == svZeroed;
         _dTexH[2][3] = (uint)fakeDying;
         ZeroHandle(fakeDying);
-        ok &= _gate[2].TexStale && _recTexStamp[2] == 0 && _dTexH[2][3] == 0
+        ok &= _texStalePending && _gate[2].TexStale && _recTexStamp[2] == 0 && _dTexH[2][3] == 0
               && !_gate[1].TexStale && _recTexStamp[1] == _stageTexSerial;
-        _dTexH[2][3] = svH; HandlesZeroed = svZeroed;
+        // Batched ZeroHandles clears multiple handles in one pass and stays quiet when none match.
+        for (int i = 0; i < 4; i++) { _gate[i].TexStale = false; _recTexStamp[i] = _stageTexSerial; }
+        _texStalePending = false;
+        ReadOnlySpan<ulong> missBatch = [fakeUnmatched, fakeUnmatched + 1];
+        ZeroHandles(missBatch);
+        ok &= !_texStalePending;
+        _dTexH[0][1] = (uint)fakeDying; _dTexH[2][3] = (uint)fakeDying2;
+        ReadOnlySpan<ulong> hitBatch = [fakeDying, fakeDying2];
+        ZeroHandles(hitBatch);
+        ok &= _texStalePending && _gate[0].TexStale && _recTexStamp[0] == 0 && _dTexH[0][1] == 0
+              && _gate[2].TexStale && _recTexStamp[2] == 0 && _dTexH[2][3] == 0
+              && !_gate[1].TexStale && _recTexStamp[1] == _stageTexSerial;
+        _dTexH[0][1] = svH0; _dTexH[2][3] = svH; HandlesZeroed = svZeroed; _texStalePending = svStalePending;
         _recTid[1] = 77; _recTidS[3 * MapSlots + 2] = 77; _recTid[2] = 78;
         for (int i = 0; i < 4; i++) _gate[i].TexStale = i == 1 || i == 3;
 
@@ -383,7 +407,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (v == 0) return;
         uint name = (uint)v;   // the record block carries the handle's low word, which is the owned name
-        NoteTexStalePending();
+        bool matched = false;
         for (int j = 0; j < _ownCount; j++)
             for (int s = 0; s < TexHandles.MaterialSlots; s++)
             {
@@ -394,7 +418,36 @@ public sealed unsafe partial class AlloyRenderer
                 MarkRecordDirty(j);
                 _texHDirty = true;
                 HandlesZeroed++;
+                matched = true;
             }
+        if (matched) NoteTexStalePending();
+    }
+
+    /// <summary>Batched <see cref="ZeroHandle"/>: clears every handle in <paramref name="handles"/> in a single scan
+    /// over the ownership table and only marks texture staleness pending if at least one live record matched.</summary>
+    internal static void ZeroHandles(ReadOnlySpan<ulong> handles)
+    {
+        if (handles.Length == 0) return;
+        if (handles.Length == 1) { ZeroHandle(handles[0]); return; }
+        _nameMark.Clear();
+        for (int k = 0; k < handles.Length; k++)
+            if (handles[k] != 0) _nameMark.Add((int)(uint)handles[k]);
+        if (_nameMark.Count == 0) return;
+        bool matched = false;
+        for (int j = 0; j < _ownCount; j++)
+            for (int s = 0; s < TexHandles.MaterialSlots; s++)
+            {
+                uint h = _dTexH[j][s];
+                if (h == 0 || !_nameMark.Contains((int)h)) continue;
+                _dTexH[j][s] = 0;
+                MarkTexStale(j);
+                MarkRecordDirty(j);
+                _texHDirty = true;
+                HandlesZeroed++;
+                matched = true;
+            }
+        _nameMark.Clear();
+        if (matched) NoteTexStalePending();
     }
     /// <summary>Every owned texture name a live record's handle block holds, marked drawn this frame: a record resolves its
     /// indices only when it is staged, so the textures it draws are not idle however long ago that was. Cold: an eviction's.</summary>

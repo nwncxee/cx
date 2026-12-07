@@ -54,6 +54,8 @@ internal static unsafe partial class LightmapBake
     private static int _rectN;
     private static readonly Dictionary<ulong, int> _byKey = new();
     private static readonly List<int> _toPack = new();
+    private sealed class ProbeBatchState { public readonly List<BakeCache.ProbeReq> Pending = new(); }
+    private static readonly ProbeBatchState _probes = new();
 
     [InlineArray(MaxPages)]
     private struct Int32x32 { private int _e0; }
@@ -298,7 +300,7 @@ internal static unsafe partial class LightmapBake
             _slotRect[i] = -1;
             Disown(ri, i);
             if (!AlloyRenderer.SlotPlacement(i, out int vao, out int item, out _)) continue;
-            Enrol(i, vao, item, Math.Min(_rects[ri].Tier, Baseline));   // at its tier: a static light toggled is no reason to drop to the baseline
+            Enrol(i, vao, item, Math.Min(_rects[ri].Tier, Baseline), coarsenNew: true);   // unchanged keys keep their tier; far changed keys re-bake at distance tier
             // outside the window or refused: no rect will land to replace the old record, and nothing now evicts it for this slot
             if (_slotRect[i] < 0) { SetRecord(i, -1f, 0f, 0f, 0f, Pick.None); continue; }
             // an unchanged key keeps its page and its record; a changed one keeps the OLD record until the
@@ -378,11 +380,13 @@ internal static unsafe partial class LightmapBake
         _toPack.Sort((a, b) => _rects[b].H.CompareTo(_rects[a].H));
         int placedN = 0;
         bool noEvictFine = false, noEvictBase = false;
+        _probes.Pending.Clear();
         long t0 = Stopwatch.GetTimestamp();
         for (int k = 0; k < _toPack.Count; k++)
         {
             if ((k & 31) == 0 && k > 0 && PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold))
             {
+                FlushProbeBatch();
                 StampPack(placedN);
                 _toPack.RemoveRange(0, k);
                 return;
@@ -395,7 +399,7 @@ internal static unsafe partial class LightmapBake
                 if (r.Tier < Baseline) { Drop(ri, queued: false); _refineAt = _frame + RefuseBackoffFrames; continue; }
                 // the pages are full of re-key orphans (a shelf cannot free): repack everything from nothing
                 // once, and only then refuse. The slots re-enrol next frame and adopt their files from the cache.
-                if (_rectN > _toPack.Count && !_repacked) { _repacked = true; Repack(); return; }
+                if (_rectN > _toPack.Count && !_repacked) { _probes.Pending.Clear(); _repacked = true; Repack(); return; }
                 // past the cap: half the density rather than no bake, down to a quarter (its own key: the file
                 // is a different size). ponytail: the LAST rects packed halve, not the largest
                 if (r.S > 0f && r.W > 4 && r.H > 4 && r.Halved - r.Tier < 2)
@@ -414,10 +418,18 @@ internal static unsafe partial class LightmapBake
             _repacked = false;
             _placedArea += Area(r);
             r.State = RState.Probing; _pending++; placedN++;
-            _cache.Probe(ri, r.Key, r.W, r.H);
+            _probes.Pending.Add(new BakeCache.ProbeReq(ri, r.Key, r.W, r.H));
         }
+        FlushProbeBatch();
         StampPack(placedN);
         _toPack.Clear();
+    }
+
+    private static void FlushProbeBatch()
+    {
+        if (_probes.Pending.Count == 0) return;
+        _cache.ProbeBatch(CollectionsMarshal.AsSpan(_probes.Pending));
+        _probes.Pending.Clear();
     }
 
     /// <summary>The newcomers' texel demand against the pages left: over it, the area's density halves until

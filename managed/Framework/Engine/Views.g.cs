@@ -279,6 +279,8 @@ global using unsafe ResManExistsFn = delegate* unmanaged<nint, CX.Engine.ResRef*
 global using unsafe ResManGetResObjectFn = delegate* unmanaged<nint, CX.Engine.ResRef*, ushort, nint>;
 global using unsafe ResManSetResObjectFn = delegate* unmanaged<nint, CX.Engine.ResRef*, ushort, nint, void>;
 global using unsafe ResManDemandFn = delegate* unmanaged<nint, nint, long>;
+global using unsafe ResManServiceFromManifestFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe ResManMallocFn = delegate* unmanaged<nint, nint, int>;
 global using unsafe ResManGetKeyEntryFn = delegate* unmanaged<nint, CX.Engine.ResRef*, ushort, nint*, nint*, byte, int>;
 global using unsafe ResManGetResOfTypeFn = delegate* unmanaged<nint, ushort, int, nint>;
 global using unsafe ExoStringListCountFn = delegate* unmanaged<nint, int>;
@@ -407,6 +409,18 @@ global using unsafe SoundPlayOn2DVoiceFn = delegate* unmanaged<nint, nint, nint,
 global using unsafe SoundSourceSetPositionFn = delegate* unmanaged<nint, CX.Engine.VectorArg, void>;
 global using unsafe SoundSetEnvironmentFn = delegate* unmanaged<nint, byte, void>;
 global using unsafe SoundInitializeFn = delegate* unmanaged<nint, nint, byte, byte, int>;
+global using unsafe SoundSrcInternalPlayFn = delegate* unmanaged<nint, int, int, uint>;
+global using unsafe SoundSrcInternalWithinRangeFn = delegate* unmanaged<nint, int>;
+global using unsafe SoundAddNonPlayingLoopingFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe SoundSourceSetResRefFn = delegate* unmanaged<nint, CX.Engine.ResRef*, int, void>;
+global using unsafe OpenMp3LibCtorFn = delegate* unmanaged<nint, void>;
+global using unsafe OpenMp3IterCtorFn = delegate* unmanaged<nint, nint, byte*, uint, void>;
+global using unsafe OpenMp3IterGetNextFn = delegate* unmanaged<nint, nint, byte>;
+global using unsafe OpenMp3DecCtorFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe OpenMp3DecProcessFn = delegate* unmanaged<nint, nint, float*, uint>;
+global using unsafe OpenMp3FrameCtorFn = delegate* unmanaged<nint, void>;
+global using unsafe OpenMp3FrameGetModeFn = delegate* unmanaged<nint, uint>;
+global using unsafe OpenMp3FrameGetSampleRateFn = delegate* unmanaged<nint, uint>;
 global using unsafe StreamFadeAndStopFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe StreamCtorFn = delegate* unmanaged<nint, int, void>;
 global using unsafe StreamResetFn = delegate* unmanaged<nint, int, void>;
@@ -995,6 +1009,10 @@ public readonly unsafe partial struct CCAppearanceInfo(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.AppearType"/>
+    public ref ushort AppearanceType => ref *(ushort*)(Ptr + EngineLayout.AppearType);
+    /// <inheritdoc cref="EngineLayout.AppearArmorParts"/>
+    public Span<ushort> ArmorParts { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearArmorParts), 19); }
     /// <inheritdoc cref="EngineLayout.AppearArmorWorn"/>
     public ref int ArmorWorn => ref *(int*)(Ptr + EngineLayout.AppearArmorWorn);
     /// <inheritdoc cref="EngineLayout.AppearBodyParts"/>
@@ -1005,10 +1023,20 @@ public readonly unsafe partial struct CCAppearanceInfo(IntPtr ptr)
     public ref ushort CloakModel => ref *(ushort*)(Ptr + EngineLayout.AppearCloakModel);
     /// <inheritdoc cref="EngineLayout.AppearColors"/>
     public Span<byte> Colors { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearColors), 6); }
+    /// <inheritdoc cref="EngineLayout.AppearGender"/>
+    public ref byte Gender => ref *(byte*)(Ptr + EngineLayout.AppearGender);
+    /// <inheritdoc cref="EngineLayout.AppearHead"/>
+    public ref ushort HeadVariation => ref *(ushort*)(Ptr + EngineLayout.AppearHead);
     /// <inheritdoc cref="EngineLayout.AppearanceHelmId"/>
     public ref uint HelmId => ref *(uint*)(Ptr + EngineLayout.AppearanceHelmId);
     /// <inheritdoc cref="EngineLayout.AppearPartColors"/>
     public Span<byte> PartColors { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearPartColors), 114); }
+    /// <inheritdoc cref="EngineLayout.AppearPheno"/>
+    public ref byte PhenoType => ref *(byte*)(Ptr + EngineLayout.AppearPheno);
+    /// <inheritdoc cref="EngineLayout.AppearTail"/>
+    public ref uint TailVariation => ref *(uint*)(Ptr + EngineLayout.AppearTail);
+    /// <inheritdoc cref="EngineLayout.AppearWing"/>
+    public ref uint WingVariation => ref *(uint*)(Ptr + EngineLayout.AppearWing);
 }
 
 /// <summary>Typed view of an engine <c>CCachedMouseCursorManager*</c>.</summary>
@@ -1375,12 +1403,25 @@ public readonly unsafe partial struct CExoSoundInternal(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SoundEngineEnabled"/>
+    public ref int Enabled => ref *(int*)(Ptr + EngineLayout.SoundEngineEnabled);
     /// <inheritdoc cref="SymbolMap.SoundPlayOn2DVoice"/>
     public void SoundPlayOn2DVoice(CExoSoundSourceInternal source, C2DVoice voice) => EngineFn.SoundPlayOn2DVoice(Ptr, source.Ptr, voice.Ptr);
     /// <inheritdoc cref="SymbolMap.SoundPlayOn3DVoice"/>
     public void SoundPlayOn3DVoice(CExoSoundSourceInternal source, C3DVoice voice) => EngineFn.SoundPlayOn3DVoice(Ptr, source.Ptr, voice.Ptr);
     /// <inheritdoc cref="SymbolMap.SoundShutDown"/>
     public void SoundShutDown() => EngineFn.SoundShutDown(Ptr);
+}
+
+/// <summary>Typed view of an engine <c>CExoSoundSource*</c>.</summary>
+public readonly unsafe partial struct CExoSoundSource(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SoundSourceInternal"/>
+    public ref CExoSoundSourceInternal Internal => ref *(CExoSoundSourceInternal*)(Ptr + EngineLayout.SoundSourceInternal);
 }
 
 /// <summary>Typed view of an engine <c>CExoSoundSourceInternal*</c>.</summary>
@@ -1390,16 +1431,32 @@ public readonly unsafe partial struct CExoSoundSourceInternal(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.SoundSrcDemanded"/>
+    public ref int Demanded => ref *(int*)(Ptr + EngineLayout.SoundSrcDemanded);
     /// <inheritdoc cref="EngineLayout.SoundSrcFar"/>
     public ref float FarDist => ref *(float*)(Ptr + EngineLayout.SoundSrcFar);
     /// <inheritdoc cref="EngineLayout.SoundSrcGroup"/>
     public ref byte Group => ref *(byte*)(Ptr + EngineLayout.SoundSrcGroup);
+    /// <inheritdoc cref="EngineLayout.SoundSrcIs3D"/>
+    public ref int Is3d => ref *(int*)(Ptr + EngineLayout.SoundSrcIs3D);
+    /// <inheritdoc cref="EngineLayout.SoundSrcLength"/>
+    public ref uint Length => ref *(uint*)(Ptr + EngineLayout.SoundSrcLength);
+    /// <inheritdoc cref="EngineLayout.SoundSrcList"/>
+    public ref byte List => ref *(byte*)(Ptr + EngineLayout.SoundSrcList);
+    /// <inheritdoc cref="EngineLayout.SoundSrcLooping"/>
+    public ref int Looping => ref *(int*)(Ptr + EngineLayout.SoundSrcLooping);
     /// <inheritdoc cref="EngineLayout.SoundSrcNear"/>
     public ref float NearDist => ref *(float*)(Ptr + EngineLayout.SoundSrcNear);
+    /// <inheritdoc cref="EngineLayout.SoundSrcOneShot"/>
+    public ref int OneShot => ref *(int*)(Ptr + EngineLayout.SoundSrcOneShot);
     /// <inheritdoc cref="EngineLayout.SoundSrcPosition"/>
     public ref Vec3 Position => ref *(Vec3*)(Ptr + EngineLayout.SoundSrcPosition);
+    /// <inheritdoc cref="EngineLayout.SoundSrcRes"/>
+    public ref CRes Res => ref *(CRes*)(Ptr + EngineLayout.SoundSrcRes);
     /// <inheritdoc cref="EngineLayout.SoundSrcOffset"/>
     public ref int SampleOffset => ref *(int*)(Ptr + EngineLayout.SoundSrcOffset);
+    /// <inheritdoc cref="EngineLayout.SoundSrcEngine"/>
+    public ref CExoSoundInternal SoundEngine => ref *(CExoSoundInternal*)(Ptr + EngineLayout.SoundSrcEngine);
     /// <inheritdoc cref="SymbolMap.SoundSourceSetPosition"/>
     public void SoundSourceSetPosition(VectorArg pos) => EngineFn.SoundSourceSetPosition(Ptr, pos);
     /// <inheritdoc cref="EngineLayout.SoundSrcVariance"/>
@@ -3031,12 +3088,20 @@ public readonly unsafe partial struct CRes(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.CResData"/>
     public ref IntPtr Data => ref *(IntPtr*)(Ptr + EngineLayout.CResData);
+    /// <inheritdoc cref="EngineLayout.CResDemands"/>
+    public ref ushort Demands => ref *(ushort*)(Ptr + EngineLayout.CResDemands);
     /// <inheritdoc cref="EngineLayout.CResKeyEntry"/>
     public ref IntPtr KeyEntry => ref *(IntPtr*)(Ptr + EngineLayout.CResKeyEntry);
+    /// <inheritdoc cref="EngineLayout.CResOnResourceServicedSlot"/>
+    public int OnResourceServiced() => ((delegate* unmanaged<IntPtr, int>)OnResourceServicedFn)(Ptr);
+    /// <inheritdoc cref="EngineLayout.CResOnResourceServicedSlot"/>
+    public IntPtr OnResourceServicedFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.CResOnResourceServicedSlot);
     /// <inheritdoc cref="EngineLayout.CResSize"/>
     public ref int Size => ref *(int*)(Ptr + EngineLayout.CResSize);
     /// <inheritdoc cref="EngineLayout.CResSourceKind"/>
     public ref int SourceKind => ref *(int*)(Ptr + EngineLayout.CResSourceKind);
+    /// <inheritdoc cref="EngineLayout.CResStatus"/>
+    public ref uint Status => ref *(uint*)(Ptr + EngineLayout.CResStatus);
 }
 
 /// <summary>Typed view of an engine <c>CResTGA*</c>.</summary>
@@ -3064,6 +3129,17 @@ public readonly unsafe partial struct CResTGA(IntPtr ptr)
     public ref int Size => ref *(int*)(Ptr + EngineLayout.TgaSize);
     /// <inheritdoc cref="EngineLayout.TgaSrcSize"/>
     public ref int SrcSize => ref *(int*)(Ptr + EngineLayout.TgaSrcSize);
+}
+
+/// <summary>Typed view of an engine <c>CResWave*</c>.</summary>
+public readonly unsafe partial struct CResWave(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.CResWaveCompressed"/>
+    public ref int Compressed => ref *(int*)(Ptr + EngineLayout.CResWaveCompressed);
 }
 
 /// <summary>Typed view of an engine <c>CSteamInstalledMod*</c>.</summary>
@@ -5641,6 +5717,14 @@ public static unsafe class EngineFn
     private static bool _ResManDemandDone;
     /// <inheritdoc cref="SymbolMap.ResManDemand"/>
     public static ResManDemandFn ResManDemand => (ResManDemandFn)(_ResManDemandDone ? _ResManDemand : Resolve(ref _ResManDemand, ref _ResManDemandDone, SymbolMap.ResManDemand));
+    private static IntPtr _ResManServiceFromManifest;
+    private static bool _ResManServiceFromManifestDone;
+    /// <inheritdoc cref="SymbolMap.ResManServiceFromManifest"/>
+    public static ResManServiceFromManifestFn ResManServiceFromManifest => (ResManServiceFromManifestFn)(_ResManServiceFromManifestDone ? _ResManServiceFromManifest : Resolve(ref _ResManServiceFromManifest, ref _ResManServiceFromManifestDone, SymbolMap.ResManServiceFromManifest));
+    private static IntPtr _ResManMalloc;
+    private static bool _ResManMallocDone;
+    /// <inheritdoc cref="SymbolMap.ResManMalloc"/>
+    public static ResManMallocFn ResManMalloc => (ResManMallocFn)(_ResManMallocDone ? _ResManMalloc : Resolve(ref _ResManMalloc, ref _ResManMallocDone, SymbolMap.ResManMalloc));
     private static IntPtr _ResManGetKeyEntry;
     private static bool _ResManGetKeyEntryDone;
     /// <inheritdoc cref="SymbolMap.ResManGetKeyEntry"/>
@@ -6189,6 +6273,54 @@ public static unsafe class EngineFn
     private static bool _SoundInitializeDone;
     /// <inheritdoc cref="SymbolMap.SoundInitialize"/>
     public static SoundInitializeFn SoundInitialize => (SoundInitializeFn)(_SoundInitializeDone ? _SoundInitialize : Resolve(ref _SoundInitialize, ref _SoundInitializeDone, SymbolMap.SoundInitialize));
+    private static IntPtr _SoundSrcInternalPlay;
+    private static bool _SoundSrcInternalPlayDone;
+    /// <inheritdoc cref="SymbolMap.SoundSrcInternalPlay"/>
+    public static SoundSrcInternalPlayFn SoundSrcInternalPlay => (SoundSrcInternalPlayFn)(_SoundSrcInternalPlayDone ? _SoundSrcInternalPlay : Resolve(ref _SoundSrcInternalPlay, ref _SoundSrcInternalPlayDone, SymbolMap.SoundSrcInternalPlay));
+    private static IntPtr _SoundSrcInternalWithinRange;
+    private static bool _SoundSrcInternalWithinRangeDone;
+    /// <inheritdoc cref="SymbolMap.SoundSrcInternalWithinRange"/>
+    public static SoundSrcInternalWithinRangeFn SoundSrcInternalWithinRange => (SoundSrcInternalWithinRangeFn)(_SoundSrcInternalWithinRangeDone ? _SoundSrcInternalWithinRange : Resolve(ref _SoundSrcInternalWithinRange, ref _SoundSrcInternalWithinRangeDone, SymbolMap.SoundSrcInternalWithinRange));
+    private static IntPtr _SoundAddNonPlayingLooping;
+    private static bool _SoundAddNonPlayingLoopingDone;
+    /// <inheritdoc cref="SymbolMap.SoundAddNonPlayingLooping"/>
+    public static SoundAddNonPlayingLoopingFn SoundAddNonPlayingLooping => (SoundAddNonPlayingLoopingFn)(_SoundAddNonPlayingLoopingDone ? _SoundAddNonPlayingLooping : Resolve(ref _SoundAddNonPlayingLooping, ref _SoundAddNonPlayingLoopingDone, SymbolMap.SoundAddNonPlayingLooping));
+    private static IntPtr _SoundSourceSetResRef;
+    private static bool _SoundSourceSetResRefDone;
+    /// <inheritdoc cref="SymbolMap.SoundSourceSetResRef"/>
+    public static SoundSourceSetResRefFn SoundSourceSetResRef => (SoundSourceSetResRefFn)(_SoundSourceSetResRefDone ? _SoundSourceSetResRef : Resolve(ref _SoundSourceSetResRef, ref _SoundSourceSetResRefDone, SymbolMap.SoundSourceSetResRef));
+    private static IntPtr _OpenMp3LibCtor;
+    private static bool _OpenMp3LibCtorDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3LibCtor"/>
+    public static OpenMp3LibCtorFn OpenMp3LibCtor => (OpenMp3LibCtorFn)(_OpenMp3LibCtorDone ? _OpenMp3LibCtor : Resolve(ref _OpenMp3LibCtor, ref _OpenMp3LibCtorDone, SymbolMap.OpenMp3LibCtor));
+    private static IntPtr _OpenMp3IterCtor;
+    private static bool _OpenMp3IterCtorDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3IterCtor"/>
+    public static OpenMp3IterCtorFn OpenMp3IterCtor => (OpenMp3IterCtorFn)(_OpenMp3IterCtorDone ? _OpenMp3IterCtor : Resolve(ref _OpenMp3IterCtor, ref _OpenMp3IterCtorDone, SymbolMap.OpenMp3IterCtor));
+    private static IntPtr _OpenMp3IterGetNext;
+    private static bool _OpenMp3IterGetNextDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3IterGetNext"/>
+    public static OpenMp3IterGetNextFn OpenMp3IterGetNext => (OpenMp3IterGetNextFn)(_OpenMp3IterGetNextDone ? _OpenMp3IterGetNext : Resolve(ref _OpenMp3IterGetNext, ref _OpenMp3IterGetNextDone, SymbolMap.OpenMp3IterGetNext));
+    private static IntPtr _OpenMp3DecCtor;
+    private static bool _OpenMp3DecCtorDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3DecCtor"/>
+    public static OpenMp3DecCtorFn OpenMp3DecCtor => (OpenMp3DecCtorFn)(_OpenMp3DecCtorDone ? _OpenMp3DecCtor : Resolve(ref _OpenMp3DecCtor, ref _OpenMp3DecCtorDone, SymbolMap.OpenMp3DecCtor));
+    private static IntPtr _OpenMp3DecProcess;
+    private static bool _OpenMp3DecProcessDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3DecProcess"/>
+    public static OpenMp3DecProcessFn OpenMp3DecProcess => (OpenMp3DecProcessFn)(_OpenMp3DecProcessDone ? _OpenMp3DecProcess : Resolve(ref _OpenMp3DecProcess, ref _OpenMp3DecProcessDone, SymbolMap.OpenMp3DecProcess));
+    private static IntPtr _OpenMp3FrameCtor;
+    private static bool _OpenMp3FrameCtorDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3FrameCtor"/>
+    public static OpenMp3FrameCtorFn OpenMp3FrameCtor => (OpenMp3FrameCtorFn)(_OpenMp3FrameCtorDone ? _OpenMp3FrameCtor : Resolve(ref _OpenMp3FrameCtor, ref _OpenMp3FrameCtorDone, SymbolMap.OpenMp3FrameCtor));
+    private static IntPtr _OpenMp3FrameGetMode;
+    private static bool _OpenMp3FrameGetModeDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3FrameGetMode"/>
+    public static OpenMp3FrameGetModeFn OpenMp3FrameGetMode => (OpenMp3FrameGetModeFn)(_OpenMp3FrameGetModeDone ? _OpenMp3FrameGetMode : Resolve(ref _OpenMp3FrameGetMode, ref _OpenMp3FrameGetModeDone, SymbolMap.OpenMp3FrameGetMode));
+    private static IntPtr _OpenMp3FrameGetSampleRate;
+    private static bool _OpenMp3FrameGetSampleRateDone;
+    /// <inheritdoc cref="SymbolMap.OpenMp3FrameGetSampleRate"/>
+    public static OpenMp3FrameGetSampleRateFn OpenMp3FrameGetSampleRate => (OpenMp3FrameGetSampleRateFn)(_OpenMp3FrameGetSampleRateDone ? _OpenMp3FrameGetSampleRate : Resolve(ref _OpenMp3FrameGetSampleRate, ref _OpenMp3FrameGetSampleRateDone, SymbolMap.OpenMp3FrameGetSampleRate));
     private static IntPtr _StreamFadeAndStop;
     private static bool _StreamFadeAndStopDone;
     /// <inheritdoc cref="SymbolMap.StreamFadeAndStop"/>
@@ -8276,6 +8408,18 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.ResManDemand"/>; returns the slot holding the next layer, or null.</summary>
     public static ResManDemandFn* ChainResManDemand(this HookService h, ResManDemandFn handler, int priority) =>
         (ResManDemandFn*)h.Chain(SymbolMap.ResManDemand, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManServiceFromManifest"/>; returns the original, or null.</summary>
+    public static ResManServiceFromManifestFn InstallResManServiceFromManifest(this HookService h, ResManServiceFromManifestFn handler) =>
+        (ResManServiceFromManifestFn)h.Install(SymbolMap.ResManServiceFromManifest, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManServiceFromManifest"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManServiceFromManifestFn* ChainResManServiceFromManifest(this HookService h, ResManServiceFromManifestFn handler, int priority) =>
+        (ResManServiceFromManifestFn*)h.Chain(SymbolMap.ResManServiceFromManifest, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManMalloc"/>; returns the original, or null.</summary>
+    public static ResManMallocFn InstallResManMalloc(this HookService h, ResManMallocFn handler) =>
+        (ResManMallocFn)h.Install(SymbolMap.ResManMalloc, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManMalloc"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManMallocFn* ChainResManMalloc(this HookService h, ResManMallocFn handler, int priority) =>
+        (ResManMallocFn*)h.Chain(SymbolMap.ResManMalloc, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ResManGetKeyEntry"/>; returns the original, or null.</summary>
     public static ResManGetKeyEntryFn InstallResManGetKeyEntry(this HookService h, ResManGetKeyEntryFn handler) =>
         (ResManGetKeyEntryFn)h.Install(SymbolMap.ResManGetKeyEntry, (IntPtr)handler);
@@ -9044,6 +9188,78 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SoundInitialize"/>; returns the slot holding the next layer, or null.</summary>
     public static SoundInitializeFn* ChainSoundInitialize(this HookService h, SoundInitializeFn handler, int priority) =>
         (SoundInitializeFn*)h.Chain(SymbolMap.SoundInitialize, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SoundSrcInternalPlay"/>; returns the original, or null.</summary>
+    public static SoundSrcInternalPlayFn InstallSoundSrcInternalPlay(this HookService h, SoundSrcInternalPlayFn handler) =>
+        (SoundSrcInternalPlayFn)h.Install(SymbolMap.SoundSrcInternalPlay, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SoundSrcInternalPlay"/>; returns the slot holding the next layer, or null.</summary>
+    public static SoundSrcInternalPlayFn* ChainSoundSrcInternalPlay(this HookService h, SoundSrcInternalPlayFn handler, int priority) =>
+        (SoundSrcInternalPlayFn*)h.Chain(SymbolMap.SoundSrcInternalPlay, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SoundSrcInternalWithinRange"/>; returns the original, or null.</summary>
+    public static SoundSrcInternalWithinRangeFn InstallSoundSrcInternalWithinRange(this HookService h, SoundSrcInternalWithinRangeFn handler) =>
+        (SoundSrcInternalWithinRangeFn)h.Install(SymbolMap.SoundSrcInternalWithinRange, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SoundSrcInternalWithinRange"/>; returns the slot holding the next layer, or null.</summary>
+    public static SoundSrcInternalWithinRangeFn* ChainSoundSrcInternalWithinRange(this HookService h, SoundSrcInternalWithinRangeFn handler, int priority) =>
+        (SoundSrcInternalWithinRangeFn*)h.Chain(SymbolMap.SoundSrcInternalWithinRange, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SoundAddNonPlayingLooping"/>; returns the original, or null.</summary>
+    public static SoundAddNonPlayingLoopingFn InstallSoundAddNonPlayingLooping(this HookService h, SoundAddNonPlayingLoopingFn handler) =>
+        (SoundAddNonPlayingLoopingFn)h.Install(SymbolMap.SoundAddNonPlayingLooping, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SoundAddNonPlayingLooping"/>; returns the slot holding the next layer, or null.</summary>
+    public static SoundAddNonPlayingLoopingFn* ChainSoundAddNonPlayingLooping(this HookService h, SoundAddNonPlayingLoopingFn handler, int priority) =>
+        (SoundAddNonPlayingLoopingFn*)h.Chain(SymbolMap.SoundAddNonPlayingLooping, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SoundSourceSetResRef"/>; returns the original, or null.</summary>
+    public static SoundSourceSetResRefFn InstallSoundSourceSetResRef(this HookService h, SoundSourceSetResRefFn handler) =>
+        (SoundSourceSetResRefFn)h.Install(SymbolMap.SoundSourceSetResRef, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SoundSourceSetResRef"/>; returns the slot holding the next layer, or null.</summary>
+    public static SoundSourceSetResRefFn* ChainSoundSourceSetResRef(this HookService h, SoundSourceSetResRefFn handler, int priority) =>
+        (SoundSourceSetResRefFn*)h.Chain(SymbolMap.SoundSourceSetResRef, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3LibCtor"/>; returns the original, or null.</summary>
+    public static OpenMp3LibCtorFn InstallOpenMp3LibCtor(this HookService h, OpenMp3LibCtorFn handler) =>
+        (OpenMp3LibCtorFn)h.Install(SymbolMap.OpenMp3LibCtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3LibCtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3LibCtorFn* ChainOpenMp3LibCtor(this HookService h, OpenMp3LibCtorFn handler, int priority) =>
+        (OpenMp3LibCtorFn*)h.Chain(SymbolMap.OpenMp3LibCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3IterCtor"/>; returns the original, or null.</summary>
+    public static OpenMp3IterCtorFn InstallOpenMp3IterCtor(this HookService h, OpenMp3IterCtorFn handler) =>
+        (OpenMp3IterCtorFn)h.Install(SymbolMap.OpenMp3IterCtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3IterCtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3IterCtorFn* ChainOpenMp3IterCtor(this HookService h, OpenMp3IterCtorFn handler, int priority) =>
+        (OpenMp3IterCtorFn*)h.Chain(SymbolMap.OpenMp3IterCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3IterGetNext"/>; returns the original, or null.</summary>
+    public static OpenMp3IterGetNextFn InstallOpenMp3IterGetNext(this HookService h, OpenMp3IterGetNextFn handler) =>
+        (OpenMp3IterGetNextFn)h.Install(SymbolMap.OpenMp3IterGetNext, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3IterGetNext"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3IterGetNextFn* ChainOpenMp3IterGetNext(this HookService h, OpenMp3IterGetNextFn handler, int priority) =>
+        (OpenMp3IterGetNextFn*)h.Chain(SymbolMap.OpenMp3IterGetNext, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3DecCtor"/>; returns the original, or null.</summary>
+    public static OpenMp3DecCtorFn InstallOpenMp3DecCtor(this HookService h, OpenMp3DecCtorFn handler) =>
+        (OpenMp3DecCtorFn)h.Install(SymbolMap.OpenMp3DecCtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3DecCtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3DecCtorFn* ChainOpenMp3DecCtor(this HookService h, OpenMp3DecCtorFn handler, int priority) =>
+        (OpenMp3DecCtorFn*)h.Chain(SymbolMap.OpenMp3DecCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3DecProcess"/>; returns the original, or null.</summary>
+    public static OpenMp3DecProcessFn InstallOpenMp3DecProcess(this HookService h, OpenMp3DecProcessFn handler) =>
+        (OpenMp3DecProcessFn)h.Install(SymbolMap.OpenMp3DecProcess, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3DecProcess"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3DecProcessFn* ChainOpenMp3DecProcess(this HookService h, OpenMp3DecProcessFn handler, int priority) =>
+        (OpenMp3DecProcessFn*)h.Chain(SymbolMap.OpenMp3DecProcess, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3FrameCtor"/>; returns the original, or null.</summary>
+    public static OpenMp3FrameCtorFn InstallOpenMp3FrameCtor(this HookService h, OpenMp3FrameCtorFn handler) =>
+        (OpenMp3FrameCtorFn)h.Install(SymbolMap.OpenMp3FrameCtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3FrameCtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3FrameCtorFn* ChainOpenMp3FrameCtor(this HookService h, OpenMp3FrameCtorFn handler, int priority) =>
+        (OpenMp3FrameCtorFn*)h.Chain(SymbolMap.OpenMp3FrameCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3FrameGetMode"/>; returns the original, or null.</summary>
+    public static OpenMp3FrameGetModeFn InstallOpenMp3FrameGetMode(this HookService h, OpenMp3FrameGetModeFn handler) =>
+        (OpenMp3FrameGetModeFn)h.Install(SymbolMap.OpenMp3FrameGetMode, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3FrameGetMode"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3FrameGetModeFn* ChainOpenMp3FrameGetMode(this HookService h, OpenMp3FrameGetModeFn handler, int priority) =>
+        (OpenMp3FrameGetModeFn*)h.Chain(SymbolMap.OpenMp3FrameGetMode, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.OpenMp3FrameGetSampleRate"/>; returns the original, or null.</summary>
+    public static OpenMp3FrameGetSampleRateFn InstallOpenMp3FrameGetSampleRate(this HookService h, OpenMp3FrameGetSampleRateFn handler) =>
+        (OpenMp3FrameGetSampleRateFn)h.Install(SymbolMap.OpenMp3FrameGetSampleRate, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.OpenMp3FrameGetSampleRate"/>; returns the slot holding the next layer, or null.</summary>
+    public static OpenMp3FrameGetSampleRateFn* ChainOpenMp3FrameGetSampleRate(this HookService h, OpenMp3FrameGetSampleRateFn handler, int priority) =>
+        (OpenMp3FrameGetSampleRateFn*)h.Chain(SymbolMap.OpenMp3FrameGetSampleRate, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.StreamFadeAndStop"/>; returns the original, or null.</summary>
     public static StreamFadeAndStopFn InstallStreamFadeAndStop(this HookService h, StreamFadeAndStopFn handler) =>
         (StreamFadeAndStopFn)h.Install(SymbolMap.StreamFadeAndStop, (IntPtr)handler);

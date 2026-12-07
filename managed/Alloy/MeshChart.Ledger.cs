@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.IO.Enumeration;
+using System.Threading;
 using CX.Framework;
 using CX.Graphics;
 
@@ -7,8 +10,9 @@ namespace CX.Alloy;
 
 /// <summary>The chart LEDGER: one file per mesh content under <c>charts/</c> in CX's cache folder -- versioned
 /// header, content key, per-vertex source index + chart UV in atlas texel units, the split index run, atlas size.
-/// Nothing Alloy-internal, so a toolset could ship these in a module. Worker threads only, several of them: every
-/// tally and prune takes <c>_diskGate</c>, and a hit touches the file's write time so a live chart never ages out.</summary>
+/// Nothing Alloy-internal, so a toolset could ship these in a module. Worker threads only write and touch files;
+/// directory byte tallies and oldest-first pruning run off-thread on a single coalesced background worker so a cold
+/// cache directory never stalls charting during area loads.</summary>
 internal static partial class MeshChart
 {
     /// <summary>"CXCH" little-endian.</summary>
@@ -22,13 +26,29 @@ internal static partial class MeshChart
     private const long ChartBudgetPercent = 25;
     /// <summary>Minimum age before a chart cache hit refreshes its write time, avoiding per-hit metadata writes.</summary>
     private static readonly TimeSpan TouchInterval = TimeSpan.FromHours(24);
+    /// <summary>Poll cadence while <see cref="LightmapBake.Hold"/> is active so chart pruning never competes with area-load I/O.</summary>
+    private const int PruneHoldWaitMs = 250;
 
-    private static long _diskBytes = -1;
-    /// <summary>The byte tally and the prune are shared by every <c>cx-chart</c> worker.</summary>
-    private static readonly object _diskGate = new();
+    private readonly record struct DiskFile(string FullPath, long Length, long LastWriteTicks);
+
+    /// <summary>Coalesced background state for tallying and pruning <c>.bin</c> chart files without blocking <c>cx-chart</c> workers.</summary>
+    private sealed class LedgerPruneState
+    {
+        public readonly object Gate = new();
+        public long DiskBytes = -1;
+        public long AddedDuringScan;
+        public string? PendingDir;
+        public long PendingBudget;
+        public bool Pending;
+        public bool Scanning;
+        public Thread? Worker;
+    }
+
+    private static readonly LedgerPruneState _prune = new();
 
     internal static string LedgerDir() => Path.Combine(UserFolders.Cache, "charts");
     private static string LedgerFile(ulong key) => Path.Combine(LedgerDir(), $"{key:x16}.bin");
+    private static long ChartBudgetBytes() => Math.Max(((long)Lightmap.Disk.V << 20) * ChartBudgetPercent / 100, 16L << 20);
 
     /// <summary>Serialize a charted job (including cached LOD1/LOD2 runs). Pure, so the self-check proves the round trip with no disk.</summary>
     internal static byte[] Serialize(Job j)
@@ -123,7 +143,7 @@ internal static partial class MeshChart
             }
             j.Stale = true;   // counted in Pump: the tallies are the render thread's
             File.Delete(f);
-            lock (_diskGate) _diskBytes = -1;
+            lock (_prune.Gate) _prune.DiskBytes = -1;
             return false;
         }
         catch (Exception e) { _log?.Info($"MeshChart: the chart cache could not be read -- {e.Message}"); return false; }
@@ -136,51 +156,138 @@ internal static partial class MeshChart
             string dir = LedgerDir();
             byte[] blob = Serialize(j);
             if (!CacheFile.Write(LedgerFile(j.Content), blob)) return;
-            lock (_diskGate)
-            {
-                if (_diskBytes < 0) _diskBytes = Tally(dir, "*.bin");
-                else _diskBytes += blob.Length;
-                long budget = Math.Max(((long)Lightmap.Disk.V << 20) * ChartBudgetPercent / 100, 16L << 20);
-                if (_diskBytes > budget) _diskBytes = PrunePattern(dir, budget, "*.bin");
-            }
+            QueueLedgerPrune(dir, blob.Length);
         }
         catch (Exception e) { _log?.Info($"MeshChart: the chart cache could not be written -- {e.Message}"); }
     }
 
-    private static long Tally(string dir, string pattern)
+    /// <summary>Account for a newly written chart file and wake the background prune thread when the byte tally is
+    /// cold or past budget. Never blocks on directory enumeration.</summary>
+    internal static void QueueLedgerPrune(string dir, long writtenBytes, long? budgetOverride = null)
     {
-        long sum = 0;
-        foreach (var f in new DirectoryInfo(dir).GetFiles(pattern)) sum += f.Length;
-        return sum;
+        long budget = budgetOverride ?? ChartBudgetBytes();
+        lock (_prune.Gate)
+        {
+            if (_prune.Scanning) _prune.AddedDuringScan += writtenBytes;
+            else if (_prune.DiskBytes >= 0) _prune.DiskBytes += writtenBytes;
+            if (_prune.DiskBytes >= 0 && _prune.DiskBytes <= budget) return;
+            _prune.PendingDir = dir;
+            _prune.PendingBudget = budget;
+            _prune.Pending = true;
+            if (_prune.Worker == null)
+            {
+                _prune.Worker = new Thread(PruneWorker)
+                {
+                    IsBackground = true,
+                    Name = "cx-chart-prune",
+                    Priority = ThreadPriority.BelowNormal,
+                };
+                _prune.Worker.Start();
+            }
+            Monitor.PulseAll(_prune.Gate);
+        }
+    }
+
+    private static void PruneWorker()
+    {
+        while (true)
+        {
+            string dir;
+            long budget;
+            lock (_prune.Gate)
+            {
+                while (!_prune.Pending || LightmapBake.Hold)
+                {
+                    if (_prune.Pending && LightmapBake.Hold) Monitor.Wait(_prune.Gate, PruneHoldWaitMs);
+                    else Monitor.Wait(_prune.Gate);
+                }
+                dir = _prune.PendingDir!;
+                budget = _prune.PendingBudget;
+                _prune.Pending = false;
+                _prune.Scanning = true;
+                _prune.AddedDuringScan = 0;
+            }
+            long left = -1;
+            NwSyncReader.WaitBackgroundIo(acquirePermit: true);
+            try { left = PruneCharts(dir, budget); }
+            catch (Exception e) { _log?.Info($"MeshChart: background chart prune faulted -- {e.Message}"); }
+            finally { NwSyncReader.ReleaseBackgroundIo(); }
+            lock (_prune.Gate)
+            {
+                _prune.Scanning = false;
+                if (left >= 0) _prune.DiskBytes = left + _prune.AddedDuringScan;
+                _prune.AddedDuringScan = 0;
+                Monitor.PulseAll(_prune.Gate);
+            }
+        }
+    }
+
+    /// <summary>Wait for any scheduled background chart prune to finish, then reset the cached tally. Self-check only.</summary>
+    internal static bool WaitPruneIdleForCheck(int timeoutMs)
+    {
+        long deadline = Environment.TickCount64 + timeoutMs;
+        lock (_prune.Gate)
+        {
+            while (_prune.Pending || _prune.Scanning)
+            {
+                int left = (int)(deadline - Environment.TickCount64);
+                if (left <= 0) return false;
+                Monitor.Wait(_prune.Gate, Math.Min(left, 50));
+            }
+            _prune.DiskBytes = -1;
+            return true;
+        }
     }
 
     /// <summary>Delete oldest-first until the directory fits <paramref name="budget"/>; returns what is left.</summary>
-    internal static long Prune(string dir, long budget) => PrunePattern(dir, budget, "*");
+    internal static long Prune(string dir, long budget)
+        => PruneMatching(dir, budget, static (ref FileSystemEntry e) => !e.IsDirectory);
+
+    /// <summary>Prune <c>.bin</c> mesh charts oldest-first under <paramref name="budget"/> in a single directory pass.</summary>
+    internal static long PruneCharts(string dir, long budget)
+        => PruneMatching(dir, budget, static (ref FileSystemEntry e) =>
+            !e.IsDirectory && e.FileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Prune bake artifacts (<c>.lmp</c>, <c>.lma</c>) under their dedicated share of <see cref="Lightmap.Disk"/>
     /// so charting new meshes never evicts an area's live page blobs.</summary>
     internal static long PruneBakes(string dir, long totalBudget)
-    {
-        long budget = Math.Max(totalBudget * (100 - ChartBudgetPercent) / 100, 48L << 20);
-        var info = new DirectoryInfo(dir);
-        var lmp = info.GetFiles("*" + BakeCache.Ext);
-        var lma = info.GetFiles("*" + BakeCache.AreaExt);
-        var files = new FileInfo[lmp.Length + lma.Length];
-        Array.Copy(lmp, 0, files, 0, lmp.Length);
-        Array.Copy(lma, 0, files, lmp.Length, lma.Length);
-        return PruneFiles(files, budget);
-    }
+        => PruneBakeBudget(dir, Math.Max(totalBudget * (100 - ChartBudgetPercent) / 100, 48L << 20));
 
-    private static long PrunePattern(string dir, long budget, string pattern)
-        => PruneFiles(new DirectoryInfo(dir).GetFiles(pattern), budget);
+    /// <summary>Single-pass oldest-first prune of <c>.lmp</c> and <c>.lma</c> files under <paramref name="budget"/>,
+    /// filtering by filename before <c>stat()</c> so tens of thousands of <c>.bin</c> charts are skipped cheaply.</summary>
+    internal static long PruneBakeBudget(string dir, long budget)
+        => PruneMatching(dir, budget, static (ref FileSystemEntry e) =>
+            !e.IsDirectory && (e.FileName.EndsWith(BakeCache.Ext, StringComparison.OrdinalIgnoreCase)
+                            || e.FileName.EndsWith(BakeCache.AreaExt, StringComparison.OrdinalIgnoreCase)));
 
-    private static long PruneFiles(FileInfo[] files, long budget)
+    private static long PruneMatching(string dir, long budget, FileSystemEnumerable<DiskFile>.FindPredicate predicate)
     {
+        if (!Directory.Exists(dir)) return 0;
+        var files = new List<DiskFile>();
         long sum = 0;
-        foreach (var f in files) sum += f.Length;
+        var enumerator = new FileSystemEnumerable<DiskFile>(
+            dir,
+            static (ref FileSystemEntry entry) => new DiskFile(entry.ToFullPath(), entry.Length, entry.LastWriteTimeUtc.UtcTicks),
+            new EnumerationOptions { IgnoreInaccessible = true, ReturnSpecialDirectories = false })
+        {
+            ShouldIncludePredicate = predicate,
+        };
+        foreach (DiskFile f in enumerator)
+        {
+            files.Add(f);
+            sum += f.Length;
+        }
         if (sum <= budget) return sum;
-        Array.Sort(files, (a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
-        for (int i = 0; i < files.Length && sum > budget; i++) { sum -= files[i].Length; files[i].Delete(); }
+        files.Sort(static (a, b) => a.LastWriteTicks.CompareTo(b.LastWriteTicks));
+        for (int i = 0; i < files.Count && sum > budget; i++)
+        {
+            try
+            {
+                File.Delete(files[i].FullPath);
+                sum -= files[i].Length;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
         return sum;
     }
 }

@@ -487,7 +487,29 @@ public sealed unsafe partial class AlloyRenderer
               && FeatPrimKeyOf(initCeil + 3, 0, initCeil) == _featSort.Count.Length - PrimTypes
               && FeatPrimKeyOf(500, PrimTypes - 1, 500) == 501 * PrimTypes - 1
               && FeatPrimKeyOf(505, 0, 500) == 500 * PrimTypes
-              && FeatPrimKeyOf(0, -1, initCeil) == 0 && FeatPrimKeyOf(0, 0, initCeil) == 0;
+              && FeatPrimKeyOf(0, -1, initCeil) == 0 && FeatPrimKeyOf(0, 0, initCeil) == 0
+              // Packed 64-bit order-key bit widths cover every valid digit without overlap.
+              && MaxOwned <= (1 << OrderSlotBits) && AlloyClasses.Count <= 8
+              && MaxVdos <= (1 << 12) && MaxMats <= (1 << 14);
+        if (ok)
+        {
+            ulong[] a =
+            [
+                PackOrderKey(12, 2, 3, SortKeyOf(true, true, 4095), 3500, 16383),
+                PackOrderKey(5, 0, 0, SortKeyOf(false, false, 0), 0, 0),
+                PackOrderKey(99, 0, 0, SortKeyOf(false, false, 0), 0, 0),
+                PackOrderKey(7, 1, 2, SortKeyOf(false, true, 2), 14, 900),
+                PackOrderKey(3, 1, 2, SortKeyOf(true, false, 1), 14, 900),
+                PackOrderKey(163839, 4, 1, SortKeyOf(true, true, 2048), 8191, 512),
+                PackOrderKey(42, 0, 1, SortKeyOf(false, true, 0), 7, 12345),
+            ];
+            ulong[] expected = (ulong[])a.Clone();
+            Array.Sort(expected);
+            ulong first = a[0], diff = 0;
+            for (int i = 1; i < a.Length; i++) diff |= a[i] ^ first;
+            ulong[] sorted = RadixSortOrderKeys(a, new ulong[a.Length], a.Length, diff);
+            for (int i = 0; i < expected.Length; i++) ok &= sorted[i] == expected[i];
+        }
         if (!ok) log.Info("AlloyRenderer.CullSortSelfCheck: FAILED -- a radix digit does not fit its " +
                           "buckets, or the cull bit outranks the lit one");
         return ok;
@@ -860,6 +882,7 @@ public sealed unsafe partial class AlloyRenderer
         // CX-188: and the texture memo with it -- a re-tenanted slot's handles and tids describe its
         // predecessor, and this is the one signal that _oDbRecipe may have been re-pointed under them.
         _recTexStamp[i] = 0;
+        ClearStageDepMask(i);
     }
 
     /// <summary>This record moved and has to reach the GPU again. Overflow is not a silent drop -- it promotes
@@ -1082,9 +1105,9 @@ public sealed unsafe partial class AlloyRenderer
             || _recDirtyAll || _ownCount > _recOwnCap
             || c.RecEpoch != _recEpoch || c.DbSetGen != DbSetGen || c.StaticBoxGen != StaticBoxGen
             || c.VisBuiltAt != _visBuiltAt || c.VisIndexGen != _visIndexGen || c.EnrollGen != _enrollGen
-            || c.TexSerial != TexRegistry.TableSerial
+            || c.TexSerial != TexRegistry.InvalidateSerial
             || _texStalePending
-            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.Generation
+            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.MutateGen
             || c.OitOrderFree != OitPass.OrderFree || c.OitDedupes != OitPass.Dedupes
             || c.PrepassFeat != _prepassFeat || c.BlendDepth != _blendDepth || c.Ghost != Renderer.Ghost.V
             || c.Prepass != _depthPrepass || c.DepthEqual != _depthEqual
@@ -1146,7 +1169,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         int chunks = Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1;
         _stageDispatch.Routed = routed; _stageDispatch.Lighting = lightingOn;
-        _stageTexSerial = TexRegistry.TableSerial;
+        _stageTexSerial = TexRegistry.InvalidateSerial;
         _settledAt.Part = SceneDb.Parts.MarkClock; _settledAt.Obj = SceneDb.Objects.MarkClock;
         if (_stageTexSerial != _texSerialWas) { _texSerialMoves++; _texSerialWas = _stageTexSerial; }
         long tStage = FrameZones.Now;
@@ -1155,12 +1178,14 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (parallel && StagePool.Run(chunks, _log))
             {
+                DrainStageDeps();
                 for (int k = 0; k < routed; k++)
                     if (_pkVerdict[k] == Deferred)
                     { FrameZones.Count(FrameZones.Ev.Deferred); _pkVerdict[k] = StagePart(k, slotTid, lightingOn, ref _stageCounters[0], main: true); }
             }
             else
             {
+                DrainStageDeps();
                 if (parallel) { Renderer.Threads.V = 0; _log?.Info("AlloyRenderer: /alloy threads stood down by a StagePool fault; the frame re-staged serially (set /alloy threads again to re-arm)"); }
                 for (int k = 0; k < routed; k++) _pkVerdict[k] = StagePart(k, slotTid, lightingOn, ref _stageCounters[0], main: true);
             }
@@ -1480,7 +1505,7 @@ public sealed unsafe partial class AlloyRenderer
             long tCachedRestage = FrameZones.Now;
             _gCutoutStart = _gOpaqueEnd = _gBlendEnd = _gWaterEnd = _gA2cStart = 0;
             _mvN = 0; _mvSkinned = false; _mvDangly = false;
-            if (_ownCount > _recOwnCap) { _recOwnCap = _ownCount; _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
+            if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
             BeginCasterTouched();
             StageSelectedRange(dynRouted, slotTid, lightingOn);
 
@@ -1571,9 +1596,9 @@ public sealed unsafe partial class AlloyRenderer
         long tRestage = FrameZones.Now;
         _gCutoutStart = _gOpaqueEnd = _gBlendEnd = _gWaterEnd = _gA2cStart = 0;
         _mvN = 0; _mvSkinned = false; _mvDangly = false;   // #392: this pass's mover list, whether or not a velocity pass consumes it
-        // #242: the persistent buffer grows to the high-water ownership count and never shrinks. A growth
-        // reallocates it, so everything in it goes back up on this frame rather than only the movers.
-        if (_ownCount > _recOwnCap) { _recOwnCap = _ownCount; _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
+        // #242: the persistent buffer grows in chunks to the high-water ownership count and never shrinks.
+        // Chunked growth avoids reallocating and re-uploading the whole SSBO on every single streaming arrival.
+        if (_ownCount > _recOwnCap) { _recOwnCap = NextRecordOwnCap(_ownCount, _recOwnCap); _recDirtyAll = true; RecordUploads.Claim(RecordWhole.Owners); }
         BeginCasterTouched();
         StageSelectedRange(routed, slotTid, lightingOn);
         // BW2: on a cadence (and every frame under /alloy poll 1), rebuild every staged row the way the cut
@@ -1714,7 +1739,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.EnrollGen = _enrollGen;
             cacheSlot.TexSerial = _stageTexSerial;
             cacheSlot.HandlesZeroed = HandlesZeroed;
-            cacheSlot.VkTexGen = VkTextures.Generation;
+            cacheSlot.VkTexGen = VkTextures.MutateGen;
             cacheSlot.OitOrderFree = OitPass.OrderFree;
             cacheSlot.OitDedupes = OitPass.Dedupes;
             cacheSlot.PrepassFeat = _prepassFeat;

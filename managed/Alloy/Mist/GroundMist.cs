@@ -127,26 +127,46 @@ internal static partial class GroundMist
     }
 
     /// <summary>The minimum |Z| share of a visual triangle's normal to count as floor/slope rather than a sheer wall,
-    /// and the vertical tolerance between a column's walkmesh floor and its backing visual mesh, metres.</summary>
-    private const float VisMinUp = 0.35f, VisTol = 1f;
+    /// the vertical tolerance between a column's walkmesh floor and its backing visual mesh (metres), and the minimum
+    /// vertical separation between overlapping walkmesh faces that creates a headroom-dependent multi-level split.</summary>
+    private const float VisMinUp = 0.35f, VisTol = 1f, OverlapSep = 0.1f;
 
-    /// <summary>Take in one tile or static part's rendered visual mesh under <paramref name="world"/> so
-    /// <see cref="PruneFloating"/> can reject floating chasm walkmesh faces that have no visual floor beneath them.</summary>
+    /// <summary>Maximum world-space span (metres) of a single visual triangle accepted into the backing grid,
+    /// guarding against malformed/unbounded sky meshes.</summary>
+    private const int VisMaxTriSpan = 4096;
+
+    /// <summary>Take in one tile or static part's rendered visual mesh under <paramref name="world"/>, rasterizing its
+    /// floor-facing triangles once into the world-space backing grid so <see cref="PruneFloating"/> does O(1) column
+    /// lookups instead of re-transforming every visual mesh on each follow.</summary>
     internal static void TakeVisual(MeshDef mesh, Matrix4x4 world)
     {
         Vector3[] pos = mesh.Positions;
         if (pos.Length == 0 || (mesh.Indices.Length < 3 && mesh.Faces.Length == 0)) return;
-        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
-        for (int i = 0; i < pos.Length; i++)
-        {
-            Vector3 w = Vector3.Transform(pos[i], world);
-            minX = MathF.Min(minX, w.X);
-            minY = MathF.Min(minY, w.Y);
-            maxX = MathF.Max(maxX, w.X);
-            maxY = MathF.Max(maxY, w.Y);
-        }
         GroundMistState s = _s;
-        s.Vis.Add(new VisPart(mesh, world, new Vector2(minX, minY), new Vector2(maxX, maxY)));
+        if (s.VisScratch.Length < pos.Length) s.VisScratch = new Vector3[Math.Max(pos.Length, s.VisScratch.Length * 2)];
+        Vector3[] wpos = s.VisScratch;
+        for (int i = 0; i < pos.Length; i++)
+            wpos[i] = Vector3.Transform(pos[i], world);
+
+        uint[] ix = mesh.Indices;
+        if (ix.Length >= 3)
+        {
+            for (int i = 0; i + 2 < ix.Length; i += 3)
+            {
+                uint i0 = ix[i], i1 = ix[i + 1], i2 = ix[i + 2];
+                if (i0 >= (uint)pos.Length || i1 >= (uint)pos.Length || i2 >= (uint)pos.Length) continue;
+                BakeVisualTri(s, wpos[i0], wpos[i1], wpos[i2]);
+            }
+        }
+        else
+        {
+            foreach (FaceDef f in mesh.Faces)
+            {
+                if ((uint)f.V0 >= (uint)pos.Length || (uint)f.V1 >= (uint)pos.Length || (uint)f.V2 >= (uint)pos.Length) continue;
+                BakeVisualTri(s, wpos[f.V0], wpos[f.V1], wpos[f.V2]);
+            }
+        }
+        s.HasVis = true;
         s.Stale = true;
     }
 
@@ -156,7 +176,9 @@ internal static partial class GroundMist
         GroundMistState s = _s;
         s.Player = new Vector2(feet.X, feet.Y);
         int ox = CornerFor(feet.X), oy = CornerFor(feet.Y);
-        if (s.Laid && !s.Stale && ox == s.Ox && oy == s.Oy && MathF.Abs(feet.Z - s.FeetZ) < Relay) return;
+        float top = feet.Z + Headroom;
+        bool zCrossed = MathF.Abs(feet.Z - s.FeetZ) >= Relay && (top < s.SplitBelow || top >= s.SplitAbove);
+        if (s.Laid && !s.Stale && ox == s.Ox && oy == s.Oy && !zCrossed) return;
         int oldX = s.Ox, oldY = s.Oy;
         bool had = s.Laid;
         s.Ox = ox; s.Oy = oy; s.FeetZ = feet.Z; s.Laid = true; s.Stale = false;
@@ -286,6 +308,8 @@ internal static partial class GroundMist
     private static void Lay(GroundMistState s)
     {
         Array.Fill(s.Fine, float.NaN);
+        s.SplitBelow = float.NegativeInfinity;
+        s.SplitAbove = float.PositiveInfinity;
         float top = s.FeetZ + Headroom;
         float ox = s.Ox, oxMax = s.Ox + Side, oy = s.Oy, oyMax = s.Oy + Side;
         ReadOnlySpan<MistFace> tris = CollectionsMarshal.AsSpan(s.Tri);
@@ -313,10 +337,34 @@ internal static partial class GroundMist
     /// walkable stone floating in mid-air above a deep visual pit). No-op when no visual meshes were supplied.</summary>
     private static void PruneFloating(GroundMistState s)
     {
-        if (s.Vis.Count == 0) return;
+        if (!s.HasVis) return;
         Array.Clear(s.Backed);
-        foreach (VisPart vp in s.Vis)
-            ScanVisualPart(s, vp);
+        Dictionary<long, VisChunk> chunks = s.VisChunks;
+        if (chunks.Count > 0)
+        {
+            int ox = s.Ox, oy = s.Oy;
+            long lastKey = long.MinValue;
+            VisChunk? lastChunk = null;
+            for (int y = 0; y < Side; y++)
+            {
+                int wy = oy + y, cy = wy >> 4, ly = (wy & 15) << 4, row = y * Side;
+                for (int x = 0; x < Side; x++)
+                {
+                    int c = row + x;
+                    float floor = s.Floor[c];
+                    if (float.IsNaN(floor)) continue;
+                    int wx = ox + x;
+                    long key = VisChunkKey(wx >> 4, cy);
+                    if (key != lastKey)
+                    {
+                        lastKey = key;
+                        chunks.TryGetValue(key, out lastChunk);
+                    }
+                    if (lastChunk != null && lastChunk.IsBacked(ly | (wx & 15), floor, s.Wet[c]))
+                        s.Backed[c] = true;
+                }
+            }
+        }
 
         if (++s.Stamp == int.MaxValue) { Array.Clear(s.Mark); s.Stamp = 1; }
         int stamp = s.Stamp;
@@ -350,78 +398,58 @@ internal static partial class GroundMist
         }
     }
 
-    /// <summary>Rasterize one visual part's floor-facing triangles into <see cref="GroundMistState.Backed"/> when its
-    /// world bounds overlap any unbacked floored column.</summary>
-    private static void ScanVisualPart(GroundMistState s, in VisPart vp)
-    {
-        int bx0 = Math.Max((int)MathF.Floor(vp.Min.X) - s.Ox, 0);
-        int bx1 = Math.Min((int)MathF.Ceiling(vp.Max.X) - s.Ox, Side - 1);
-        int by0 = Math.Max((int)MathF.Floor(vp.Min.Y) - s.Oy, 0);
-        int by1 = Math.Min((int)MathF.Ceiling(vp.Max.Y) - s.Oy, Side - 1);
-        if (!NeedsBacking(s, bx0, bx1, by0, by1)) return;
+    private static long VisChunkKey(int cx, int cy) => ((long)cx << 32) | (uint)cy;
 
-        Vector3[] pos = vp.Mesh.Positions;
-        uint[] ix = vp.Mesh.Indices;
-        if (ix.Length >= 3)
-        {
-            for (int i = 0; i + 2 < ix.Length; i += 3)
-            {
-                uint i0 = ix[i], i1 = ix[i + 1], i2 = ix[i + 2];
-                if (i0 >= (uint)pos.Length || i1 >= (uint)pos.Length || i2 >= (uint)pos.Length) continue;
-                MarkVisualTri(s, Vector3.Transform(pos[i0], vp.World), Vector3.Transform(pos[i1], vp.World),
-                              Vector3.Transform(pos[i2], vp.World));
-            }
-            return;
-        }
-        foreach (FaceDef f in vp.Mesh.Faces)
-        {
-            if ((uint)f.V0 >= (uint)pos.Length || (uint)f.V1 >= (uint)pos.Length || (uint)f.V2 >= (uint)pos.Length) continue;
-            MarkVisualTri(s, Vector3.Transform(pos[f.V0], vp.World), Vector3.Transform(pos[f.V1], vp.World),
-                          Vector3.Transform(pos[f.V2], vp.World));
-        }
-    }
-
-    /// <summary>True when at least one floored column in the clamped rectangle is not yet visually backed.</summary>
-    private static bool NeedsBacking(GroundMistState s, int bx0, int bx1, int by0, int by1)
+    /// <summary>Rasterize one world-space visual triangle into <see cref="GroundMistState.VisChunks"/> once at intake.</summary>
+    private static void BakeVisualTri(GroundMistState s, Vector3 a, Vector3 b, Vector3 c)
     {
-        for (int y = by0; y <= by1; y++)
-            for (int x = bx0; x <= bx1; x++)
-            {
-                int c = y * Side + x;
-                if (!s.Backed[c] && !float.IsNaN(s.Floor[c])) return true;
-            }
-        return false;
-    }
-
-    /// <summary>Mark every floored column under non-sheer visual triangle a, b, c whose floor lies within
-    /// <see cref="VisTol"/> of the triangle (or below an overhead water surface when the column is wet).</summary>
-    private static void MarkVisualTri(GroundMistState s, Vector3 a, Vector3 b, Vector3 c)
-    {
-        Vector3 up = Vector3.Cross(b - a, c - a);
-        float len = up.Length();
-        if (len < 1e-8f || MathF.Abs(up.Z) < VisMinUp * len) return;
-        float det = (b.X - a.X) * (c.Y - a.Y) - (c.X - a.X) * (b.Y - a.Y);
+        float e1x = b.X - a.X, e1y = b.Y - a.Y, e1z = b.Z - a.Z;
+        float e2x = c.X - a.X, e2y = c.Y - a.Y, e2z = c.Z - a.Z;
+        float upX = e1y * e2z - e1z * e2y;
+        float upY = e1z * e2x - e1x * e2z;
+        float upZ = e1x * e2y - e1y * e2x;
+        float lenSq = upX * upX + upY * upY + upZ * upZ;
+        if (lenSq < 1e-16f || upZ * upZ < VisMinUp * VisMinUp * lenSq) return;
+        float det = upZ;
         if (MathF.Abs(det) < 1e-8f) return;
         float inv = 1f / det;
-        int x0 = Math.Max((int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)) - s.Ox), 0);
-        int x1 = Math.Min((int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)) - s.Ox), Side - 1);
-        int y0 = Math.Max((int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)) - s.Oy), 0);
-        int y1 = Math.Min((int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)) - s.Oy), Side - 1);
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
+        int wx0 = (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X)));
+        int wx1 = (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X)));
+        int wy0 = (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y)));
+        int wy1 = (int)MathF.Ceiling(MathF.Max(a.Y, MathF.Max(b.Y, c.Y)));
+        if (wx1 - wx0 > VisMaxTriSpan || wy1 - wy0 > VisMaxTriSpan) return;
+
+        float px0 = wx0 + 0.5f - a.X;
+        float duDx = e2y * inv, dvDx = -e1y * inv;
+        Dictionary<long, VisChunk> chunks = s.VisChunks;
+        long lastKey = long.MinValue;
+        VisChunk? lastChunk = null;
+        const float Edge = -1e-4f;
+        for (int wy = wy0; wy <= wy1; wy++)
+        {
+            float py = wy + 0.5f - a.Y;
+            float u0 = (px0 * e2y - e2x * py) * inv;
+            float v0 = (e1x * py - px0 * e1y) * inv;
+            int cy = wy >> 4, ly = (wy & 15) << 4;
+            for (int wx = wx0; wx <= wx1; wx++)
             {
-                int at = y * Side + x;
-                if (s.Backed[at]) continue;
-                float floor = s.Floor[at];
-                if (float.IsNaN(floor)) continue;
-                float px = s.Ox + x + 0.5f - a.X, py = s.Oy + y + 0.5f - a.Y;
-                float u = (px * (c.Y - a.Y) - (c.X - a.X) * py) * inv;
-                float v = ((b.X - a.X) * py - px * (b.Y - a.Y)) * inv;
-                const float Edge = -1e-4f;
+                int k = wx - wx0;
+                float u = u0 + k * duDx, v = v0 + k * dvDx;
                 if (u < Edge || v < Edge || u + v > 1f - Edge) continue;
-                float z = a.Z + u * (b.Z - a.Z) + v * (c.Z - a.Z);
-                if (MathF.Abs(z - floor) <= VisTol || (s.Wet[at] && z >= floor - VisTol)) s.Backed[at] = true;
+                float z = a.Z + u * e1z + v * e2z;
+                long key = VisChunkKey(wx >> 4, cy);
+                if (key != lastKey)
+                {
+                    lastKey = key;
+                    if (!chunks.TryGetValue(key, out lastChunk))
+                    {
+                        lastChunk = new VisChunk();
+                        chunks[key] = lastChunk;
+                    }
+                }
+                lastChunk!.Add(ly | (wx & 15), z);
             }
+        }
     }
 
     /// <summary>Clear one pruned column and its four half-metre quarters back to unfloored.</summary>
@@ -514,14 +542,37 @@ internal static partial class GroundMist
                 int at = row + x;
                 if (per == 2)
                 {
-                    if (!surface || !float.IsNaN(s.Fine[at])) Raise(ref s.Fine[at], z, top, surface);
+                    float prevFine = s.Fine[at];
+                    if (surface && float.IsNaN(prevFine)) continue;
+                    if (!float.IsNaN(prevFine) && MathF.Abs(z - prevFine) > OverlapSep)
+                    {
+                        RecordSplit(s, prevFine, top);
+                        RecordSplit(s, z, top);
+                    }
+                    Raise(ref s.Fine[at], z, top, surface);
                     continue;
                 }
-                if ((surface && float.IsNaN(s.Floor[at])) || !Raise(ref s.Floor[at], z, top, surface)) continue;
+                float prevFloor = s.Floor[at];
+                if (surface && float.IsNaN(prevFloor)) continue;
+                if (!float.IsNaN(prevFloor) && MathF.Abs(z - prevFloor) > OverlapSep)
+                {
+                    RecordSplit(s, prevFloor, top);
+                    RecordSplit(s, z, top);
+                }
+                if (!Raise(ref s.Floor[at], z, top, surface)) continue;
                 s.Wet[at] = f.Wet;
                 (s.Gx[at], s.Gy[at]) = (f.Slope.X, f.Slope.Y);
             }
         }
+    }
+
+    /// <summary>Tighten the multi-level headroom bracket around <paramref name="top"/> for an overlapping face height
+    /// <paramref name="h"/> so <see cref="Follow"/> skips vertical rebuilds until <c>feet.Z + Headroom</c> crosses a
+    /// real multi-level threshold.</summary>
+    private static void RecordSplit(GroundMistState s, float h, float top)
+    {
+        if (h <= top) { if (h > s.SplitBelow) s.SplitBelow = h; }
+        else { if (h < s.SplitAbove) s.SplitAbove = h; }
     }
 
     /// <summary>Fit column <paramref name="c"/>'s plane to the floors over its four quarters when all four are ground
@@ -1361,8 +1412,15 @@ internal sealed class GroundMistState
     /// <summary>The area's floor faces and its water's surface faces, in world space.</summary>
     public readonly List<MistFace> Tri = new(1024), Pool = new(256);
 
-    /// <summary>Rendered visual tile/static meshes with world-XY bounds, used to verify walkmesh floors.</summary>
-    public readonly List<VisPart> Vis = new(256);
+    /// <summary>World-space 16x16 m visual-backing height chunks baked once at <see cref="GroundMist.TakeVisual"/>,
+    /// plus whether any visual mesh has been taken in and a reusable transform scratch buffer.</summary>
+    public readonly Dictionary<long, VisChunk> VisChunks = new(256);
+    public Vector3[] VisScratch = Array.Empty<Vector3>();
+    public bool HasVis;
+
+    /// <summary>Tightest multi-level overlap bracket around the last laid headroom ceiling (<c>FeetZ + Headroom</c>);
+    /// infinity when no overlapping multi-level faces exist in the window.</summary>
+    public float SplitBelow = float.NegativeInfinity, SplitAbove = float.PositiveInfinity;
 
     /// <summary>Per column, whether a visual mesh backs its walkmesh floor.</summary>
     public readonly bool[] Backed = new bool[GroundMist.Side * GroundMist.Side];
@@ -1476,5 +1534,65 @@ internal sealed class GroundMistState
 internal readonly record struct MistFace(Vector3 A, Vector3 B, Vector3 C, float Inv, Vector2 Slope,
                                          float MinX, float MaxX, float MinY, float MaxY, bool Wet);
 
-/// <summary>One rendered visual mesh part and its cached world-space XY bounds.</summary>
-internal readonly record struct VisPart(MeshDef Mesh, Matrix4x4 World, Vector2 Min, Vector2 Max);
+/// <summary>World-space 16x16 m chunk of pre-rasterized visual floor heights for O(1) column backing tests.</summary>
+internal sealed class VisChunk
+{
+    private const int Cells = 16 * 16;
+    private const float DupEps = 1e-3f;
+    private const int MaxExtra = 16;
+    private const float Tol = 1f;
+
+    public readonly float[] Z0 = new float[Cells];
+    public readonly float[] Z1 = new float[Cells];
+    public readonly float[] MaxZ = new float[Cells];
+    public Dictionary<int, List<float>>? Extra;
+
+    public VisChunk()
+    {
+        Array.Fill(Z0, float.NaN);
+        Array.Fill(Z1, float.NaN);
+        Array.Fill(MaxZ, float.NaN);
+    }
+
+    public void Add(int ci, float z)
+    {
+        float m = MaxZ[ci];
+        MaxZ[ci] = float.IsNaN(m) || z > m ? z : m;
+        float z0 = Z0[ci];
+        if (float.IsNaN(z0)) { Z0[ci] = z; return; }
+        if (MathF.Abs(z - z0) <= DupEps) return;
+        float z1 = Z1[ci];
+        if (float.IsNaN(z1)) { Z1[ci] = z; return; }
+        if (MathF.Abs(z - z1) <= DupEps) return;
+        Dictionary<int, List<float>> extra = Extra ??= new Dictionary<int, List<float>>(4);
+        if (!extra.TryGetValue(ci, out List<float>? list))
+        {
+            list = new List<float>(4) { z };
+            extra[ci] = list;
+            return;
+        }
+        if (list.Count >= MaxExtra) return;
+        for (int i = 0; i < list.Count; i++)
+            if (MathF.Abs(z - list[i]) <= DupEps) return;
+        list.Add(z);
+    }
+
+    public bool IsBacked(int ci, float floor, bool wet)
+    {
+        if (wet)
+        {
+            float m = MaxZ[ci];
+            if (!float.IsNaN(m) && m >= floor - Tol) return true;
+        }
+        float z0 = Z0[ci];
+        if (!float.IsNaN(z0) && MathF.Abs(z0 - floor) <= Tol) return true;
+        float z1 = Z1[ci];
+        if (!float.IsNaN(z1) && MathF.Abs(z1 - floor) <= Tol) return true;
+        if (Extra != null && Extra.TryGetValue(ci, out List<float>? list))
+        {
+            for (int i = 0; i < list.Count; i++)
+                if (MathF.Abs(list[i] - floor) <= Tol) return true;
+        }
+        return false;
+    }
+}

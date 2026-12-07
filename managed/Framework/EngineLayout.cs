@@ -312,6 +312,26 @@ public static unsafe partial class EngineLayout
     public static readonly int SoundSrcOffset = Field<int>("CExoSoundSourceInternal", "sampleOffset");
     /// <summary>CExoSoundSourceInternal: the 2D voice while one is bound (<c>PlaySourceOn2DVoice</c> sets it).</summary>
     public static readonly int SoundSrcVoice2D = Field<CX.Engine.C2DVoice>("CExoSoundSourceInternal", "voice2d");
+    /// <summary>CExoSoundSourceInternal: underlying <c>CResWave*</c> (inherited from <c>CResHelper</c> at +0x8 on both builds).</summary>
+    public static readonly int SoundSrcRes = Field<CX.Engine.CRes>("CExoSoundSourceInternal", "res");
+    /// <summary>CExoSoundSourceInternal: cached waveform duration in ms (Linux +0x24, Windows +0x28; read off <c>Play</c>).</summary>
+    public static readonly int SoundSrcLength = Field<uint>("CExoSoundSourceInternal", "length");
+    /// <summary>CExoSoundSourceInternal: non-zero when the source loops (Linux +0x28, Windows +0x2c; read off <c>SetLooping</c>).</summary>
+    public static readonly int SoundSrcLooping = Field<int>("CExoSoundSourceInternal", "looping");
+    /// <summary>CExoSoundSourceInternal: non-zero for 3D positional sources (Linux +0x2c, Windows +0x30; read off <c>GetWithinRangeOfListener</c>).</summary>
+    public static readonly int SoundSrcIs3D = Field<int>("CExoSoundSourceInternal", "is3d");
+    /// <summary>CExoSoundSourceInternal: non-zero for fire-and-forget one-shot sources (+0x60 on both builds).</summary>
+    public static readonly int SoundSrcOneShot = Field<int>("CExoSoundSourceInternal", "oneShot");
+    /// <summary>CExoSoundSourceInternal: owning <c>CExoSoundInternal*</c> (+0x70 on both builds).</summary>
+    public static readonly int SoundSrcEngine = Field<CX.Engine.CExoSoundInternal>("CExoSoundSourceInternal", "soundEngine");
+    /// <summary>CExoSoundSourceInternal: active list tag (0 none, 1 playing, 2 non-playing looping, 3 delayed one-shot; +0x80 on both builds).</summary>
+    public static readonly int SoundSrcList = Field<byte>("CExoSoundSourceInternal", "list");
+    /// <summary>CExoSoundSourceInternal: non-zero when this source currently holds a demand reference on its <c>CRes</c> (+0x90 on both builds).</summary>
+    public static readonly int SoundSrcDemanded = Field<int>("CExoSoundSourceInternal", "demanded");
+    /// <summary>CExoSoundSource: owning <c>CExoSoundSourceInternal*</c> (+0x8 on both builds; read off <c>SetResRef</c> and <c>Play</c>).</summary>
+    public static readonly int SoundSourceInternal = Field<CX.Engine.CExoSoundSourceInternal>("CExoSoundSource", "internal");
+    /// <summary>CExoSoundInternal: non-zero when audio output is initialized (+0x48 on both builds; tested at <c>Play</c> entry).</summary>
+    public static readonly int SoundEngineEnabled = Field<int>("CExoSoundInternal", "enabled");
     /// <summary>C3DVoice: <c>{ owner; ALuint source; ALuint buffer; }</c> -- the AL source name.</summary>
     public static readonly int Voice3DSource = Field<uint>("C3DVoice", "source");
     /// <summary>C2DVoice: the same 16-byte slot as <see cref="Voice3DSource"/>'s.</summary>
@@ -1117,6 +1137,17 @@ public static unsafe partial class EngineLayout
     /// <summary><c>CRes</c> carries no restype of its own; it points at its key-table entry, whose
     /// restype is a ushort (<c>CExoKeyTable::FindKey</c>, entry stride 0x38). Same offsets on both builds.</summary>
     public static readonly int CResKeyEntry = Field<IntPtr>("CRes", "keyEntry");
+    /// <summary><c>CRes</c> status flags word; bit 2 (<c>0x04</c>) marks the resource serviced after
+    /// <see cref="CResOnResourceServicedSlot"/> succeeds. Identical displacement on Linux and Windows.</summary>
+    public static readonly int CResStatus = Field<uint>("CRes", "status");
+    /// <summary><c>CRes</c> demand reference count (<c>CRes::GetDemands</c> reads <c>*(ushort*)(this + 0x8)</c> on both builds).</summary>
+    public static readonly int CResDemands = Field<ushort>("CRes", "demands");
+    /// <summary><c>CResWave</c> compressed flag (<c>CResWave::IsCompressed</c> reads <c>*(int*)(this + 0x60)</c> on both builds:
+    /// set to 1 by <c>OnResourceServiced</c> after decoding a <c>BMU V1.0</c> MP3 payload into RIFF/WAVE PCM).</summary>
+    public static readonly int CResWaveCompressed = Field<int>("CResWave", "compressed");
+    /// <summary>Virtual slot of <c>CRes::OnResourceServiced()</c>: Linux +0x28 (two destructor slots), Windows +0x20
+    /// (one destructor slot). Measured off both <c>CExoResMan::ServiceFromManifest</c> bodies.</summary>
+    public static readonly int CResOnResourceServicedSlot = Field("CRes", "vtbl.OnResourceServiced", Expect.VtblSlot, sig: "int()");
     /// <summary>The first int of the 16-byte <c>RESID</c> a <c>CRes</c> carries -- the container the
     /// resource is read from. <c>CExoResMan::Demand</c> (Linux @0x53ae70 / Windows rva 0x18ef90) dispatches
     /// on it: 0 nowhere, 1 KEY/BIF, 2 ERF/hak/mod, 3 loose, 5 NWSync. NOT the table kind, which
