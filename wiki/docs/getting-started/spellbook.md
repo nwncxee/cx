@@ -46,11 +46,12 @@ The **Spell Radial** is a dedicated 8-wedge × 8-page pie ring that pops open ri
 - **Chat command:** Type `/spellradial` (or `/srad`) in chat.
 - **Mouse-flick casting:** Move the cursor outward into any wedge's sector and click (or release if opened with a mouse button). Sectors extend infinitely outward, so fast flicks stay accurate.
 - **Keyboard casting:** Press **`1`–`8`** (or **Numpad `1`–`8`**) to cast the corresponding wedge immediately. Hold **`Shift`** while pressing `1`–`8` to force-cast on yourself.
-- **Sub-spells:** Wedges assigned to a parent spell with sub-spells open a sub-radial ring. Press **`Backspace`** or **`Left Arrow`** to step back out, or **`Esc`** to close.
+- **Sub-spells:** Wedges assigned to a parent spell with sub-spells open a sub-radial ring. Press **`Backspace`** (or click the center hub) to step back out, or **`Esc`** to close.
+- **Move while open:** WASD, `Q`/`E` strafe, and arrow keys pass straight through to the game while the Spell Radial (or its context menu) is open, except while actively typing an inline page or profile rename.
 
 ### Pages, profiles & organizing wedges
 
-- **Cycle pages:** Scroll the mouse wheel, or press **`Q`** / **`E`** or **`Tab`** / **`Shift+Tab`** to flip through your 8 pages.
+- **Cycle pages:** Scroll the mouse wheel, click the center hub, or press **`Tab`** / **`Shift+Tab`** to flip through your 8 pages.
 - **Assign or edit wedges:** Right-click any wedge (or click an empty wedge) to assign a spell, clear the slot, switch profiles, or rename/clone profiles.
 - **Rename pages:** Press **`F2`** while the Spell Radial is open to rename the active page inline, or run `/spellradial rename <1-8> <name>` (and `/spellradial renameprofile <name>` for profiles).
 - **Target awareness:** With **Radial target awareness** (`spellbook.radcontext`, defaults to *Dim incompatible*), wedges automatically dim when incompatible with your hovered/locked target — or switch it to *Highlight recommended* to spotlight matching spells.
