@@ -368,10 +368,17 @@ pub enum LayoutId {
     ItemModels,
     ItemColors,
     ItemGender,
+    AppearArmorParts,
     AppearBodyParts,
     AppearColors,
     AppearPartColors,
     AppearArmorWorn,
+    AppearType,
+    AppearHead,
+    AppearGender,
+    AppearPheno,
+    AppearTail,
+    AppearWing,
     AppearCloakColors,
     AppearCloakModel,
     TwoDimVisualEffects,
@@ -795,6 +802,8 @@ pub enum LayoutId {
     CResData,
     CResSize,
     CResKeyEntry,
+    CResStatus,
+    CResOnResourceServicedSlot,
     CResSourceKind,
     KeyEntryResType,
     KeyEntryResRef,
@@ -999,7 +1008,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 971] = [
+pub const LAYOUT_META: [LayoutMeta; 980] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1342,10 +1351,17 @@ pub const LAYOUT_META: [LayoutMeta; 971] = [
     LayoutMeta { row: "ItemModels", class_name: "CNWCItem", field_name: "models", probe: ProbeKind::None, embedded: false, count: 19 },
     LayoutMeta { row: "ItemColors", class_name: "CNWCItem", field_name: "colors", probe: ProbeKind::None, embedded: false, count: 6 },
     LayoutMeta { row: "ItemGender", class_name: "CNWCItem", field_name: "gender", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearArmorParts", class_name: "CCAppearanceInfo", field_name: "armorParts", probe: ProbeKind::None, embedded: false, count: 19 },
     LayoutMeta { row: "AppearBodyParts", class_name: "CCAppearanceInfo", field_name: "bodyParts", probe: ProbeKind::None, embedded: false, count: 19 },
     LayoutMeta { row: "AppearColors", class_name: "CCAppearanceInfo", field_name: "colors", probe: ProbeKind::None, embedded: false, count: 6 },
     LayoutMeta { row: "AppearPartColors", class_name: "CCAppearanceInfo", field_name: "partColors", probe: ProbeKind::None, embedded: false, count: 114 },
     LayoutMeta { row: "AppearArmorWorn", class_name: "CCAppearanceInfo", field_name: "armorWorn", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearType", class_name: "CCAppearanceInfo", field_name: "appearanceType", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearHead", class_name: "CCAppearanceInfo", field_name: "headVariation", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearGender", class_name: "CCAppearanceInfo", field_name: "gender", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearPheno", class_name: "CCAppearanceInfo", field_name: "phenoType", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearTail", class_name: "CCAppearanceInfo", field_name: "tailVariation", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AppearWing", class_name: "CCAppearanceInfo", field_name: "wingVariation", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AppearCloakColors", class_name: "CCAppearanceInfo", field_name: "cloakColors", probe: ProbeKind::None, embedded: false, count: 6 },
     LayoutMeta { row: "AppearCloakModel", class_name: "CCAppearanceInfo", field_name: "cloakModel", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimVisualEffects", class_name: "CTwoDimArrays", field_name: "visualEffects", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1769,6 +1785,8 @@ pub const LAYOUT_META: [LayoutMeta; 971] = [
     LayoutMeta { row: "CResData", class_name: "CRes", field_name: "data", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CResSize", class_name: "CRes", field_name: "size", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CResKeyEntry", class_name: "CRes", field_name: "keyEntry", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "CResStatus", class_name: "CRes", field_name: "status", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "CResOnResourceServicedSlot", class_name: "CRes", field_name: "vtbl.OnResourceServiced", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "CResSourceKind", class_name: "CRes", field_name: "sourceKind", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KeyEntryResType", class_name: "CKeyTableEntry", field_name: "resType", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KeyEntryResRef", class_name: "CKeyTableEntry", field_name: "resRef", probe: ProbeKind::None, embedded: false, count: 16 },
@@ -1974,7 +1992,7 @@ pub const LAYOUT_META: [LayoutMeta; 971] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 971;
+    pub const COUNT: usize = 980;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2323,10 +2341,17 @@ impl LayoutId {
             "ItemModels" => Some(Self::ItemModels),
             "ItemColors" => Some(Self::ItemColors),
             "ItemGender" => Some(Self::ItemGender),
+            "AppearArmorParts" => Some(Self::AppearArmorParts),
             "AppearBodyParts" => Some(Self::AppearBodyParts),
             "AppearColors" => Some(Self::AppearColors),
             "AppearPartColors" => Some(Self::AppearPartColors),
             "AppearArmorWorn" => Some(Self::AppearArmorWorn),
+            "AppearType" => Some(Self::AppearType),
+            "AppearHead" => Some(Self::AppearHead),
+            "AppearGender" => Some(Self::AppearGender),
+            "AppearPheno" => Some(Self::AppearPheno),
+            "AppearTail" => Some(Self::AppearTail),
+            "AppearWing" => Some(Self::AppearWing),
             "AppearCloakColors" => Some(Self::AppearCloakColors),
             "AppearCloakModel" => Some(Self::AppearCloakModel),
             "TwoDimVisualEffects" => Some(Self::TwoDimVisualEffects),
@@ -2750,6 +2775,8 @@ impl LayoutId {
             "CResData" => Some(Self::CResData),
             "CResSize" => Some(Self::CResSize),
             "CResKeyEntry" => Some(Self::CResKeyEntry),
+            "CResStatus" => Some(Self::CResStatus),
+            "CResOnResourceServicedSlot" => Some(Self::CResOnResourceServicedSlot),
             "CResSourceKind" => Some(Self::CResSourceKind),
             "KeyEntryResType" => Some(Self::KeyEntryResType),
             "KeyEntryResRef" => Some(Self::KeyEntryResRef),
@@ -3339,6 +3366,8 @@ pub enum SymId {
     ResManGetResObject,
     ResManSetResObject,
     ResManDemand,
+    ResManServiceFromManifest,
+    ResManMalloc,
     ResManGetKeyEntry,
     ResManGetResOfType,
     ExoStringListCount,
@@ -3636,7 +3665,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 657] = [
+pub const SYM_META: [SymMeta; 659] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3999,6 +4028,8 @@ pub const SYM_META: [SymMeta; 657] = [
     SymMeta { const_name: "ResManGetResObject", linux_name: "_ZN10CExoResMan12GetResObjectERK7CResReft", win: WinSpec::Nm("?GetResObject@CExoResMan@@QEAAPEAVCRes@@AEBVCResRef@@G@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManSetResObject", linux_name: "_ZN10CExoResMan12SetResObjectERK7CResReftP4CRes", win: WinSpec::Nm("?SetResObject@CExoResMan@@QEAAXAEBVCResRef@@GPEAVCRes@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManDemand", linux_name: "_ZN10CExoResMan6DemandEP4CRes", win: WinSpec::Nm("?Demand@CExoResMan@@QEAAPEAXPEAVCRes@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResManServiceFromManifest", linux_name: "_ZN10CExoResMan19ServiceFromManifestEP4CRes", win: WinSpec::Nm("?ServiceFromManifest@CExoResMan@@AEAAHPEAVCRes@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResManMalloc", linux_name: "_ZN10CExoResMan6MallocEP4CRes", win: WinSpec::Nm("?Malloc@CExoResMan@@AEAAHPEAVCRes@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManGetKeyEntry", linux_name: "_ZN10CExoResMan11GetKeyEntryERK7CResReftPP12CExoKeyTablePP14CKeyTableEntryb", win: WinSpec::Nm("?GetKeyEntry@CExoResMan@@QEAAHAEBVCResRef@@GPEAPEAVCExoKeyTable@@PEAPEAVCKeyTableEntry@@_N@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ResManGetResOfType", linux_name: "_ZN10CExoResMan12GetResOfTypeEti", win: WinSpec::Nm("?GetResOfType@CExoResMan@@QEAAPEAVCExoStringList@@GH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ExoStringListCount", linux_name: "_ZN14CExoStringList8GetCountEv", win: WinSpec::Nm("?GetCount@CExoStringList@@QEAAHXZ"), linux_anchored: false, unique_key: true },
@@ -4297,7 +4328,7 @@ pub const SYM_META: [SymMeta; 657] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 657;
+    pub const COUNT: usize = 659;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4666,6 +4697,8 @@ impl SymId {
             "_ZN10CExoResMan12GetResObjectERK7CResReft" => Some(Self::ResManGetResObject),
             "_ZN10CExoResMan12SetResObjectERK7CResReftP4CRes" => Some(Self::ResManSetResObject),
             "_ZN10CExoResMan6DemandEP4CRes" => Some(Self::ResManDemand),
+            "_ZN10CExoResMan19ServiceFromManifestEP4CRes" => Some(Self::ResManServiceFromManifest),
+            "_ZN10CExoResMan6MallocEP4CRes" => Some(Self::ResManMalloc),
             "_ZN10CExoResMan11GetKeyEntryERK7CResReftPP12CExoKeyTablePP14CKeyTableEntryb" => Some(Self::ResManGetKeyEntry),
             "_ZN10CExoResMan12GetResOfTypeEti" => Some(Self::ResManGetResOfType),
             "_ZN14CExoStringList8GetCountEv" => Some(Self::ExoStringListCount),
@@ -5326,6 +5359,8 @@ impl SymId {
             "ResManGetResObject" => Some(Self::ResManGetResObject),
             "ResManSetResObject" => Some(Self::ResManSetResObject),
             "ResManDemand" => Some(Self::ResManDemand),
+            "ResManServiceFromManifest" => Some(Self::ResManServiceFromManifest),
+            "ResManMalloc" => Some(Self::ResManMalloc),
             "ResManGetKeyEntry" => Some(Self::ResManGetKeyEntry),
             "ResManGetResOfType" => Some(Self::ResManGetResOfType),
             "ExoStringListCount" => Some(Self::ExoStringListCount),
@@ -7321,6 +7356,11 @@ pub mod views {
         pub unsafe fn set_helm_id(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearanceHelmId)) as *mut u32, val) };
         }
+        pub const ARMOR_PARTS_COUNT: usize = 19;
+        #[inline]
+        pub fn armor_parts_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AppearArmorParts)) as *mut u16
+        }
         pub const BODY_PARTS_COUNT: usize = 19;
         #[inline]
         pub fn body_parts_ptr(&self) -> *mut u16 {
@@ -7347,6 +7387,78 @@ pub mod views {
         #[inline]
         pub unsafe fn set_armor_worn(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearArmorWorn)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn appearance_type(&self) -> u16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearType)) as *const u16) }
+        }
+        #[inline]
+        pub fn appearance_type_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AppearType)) as *mut u16
+        }
+        #[inline]
+        pub unsafe fn set_appearance_type(&self, val: u16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearType)) as *mut u16, val) };
+        }
+        #[inline]
+        pub unsafe fn head_variation(&self) -> u16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearHead)) as *const u16) }
+        }
+        #[inline]
+        pub fn head_variation_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AppearHead)) as *mut u16
+        }
+        #[inline]
+        pub unsafe fn set_head_variation(&self, val: u16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearHead)) as *mut u16, val) };
+        }
+        #[inline]
+        pub unsafe fn gender(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearGender)) as *const u8) }
+        }
+        #[inline]
+        pub fn gender_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AppearGender)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_gender(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearGender)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn pheno_type(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearPheno)) as *const u8) }
+        }
+        #[inline]
+        pub fn pheno_type_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AppearPheno)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_pheno_type(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearPheno)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn tail_variation(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearTail)) as *const u32) }
+        }
+        #[inline]
+        pub fn tail_variation_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AppearTail)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_tail_variation(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearTail)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn wing_variation(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearWing)) as *const u32) }
+        }
+        #[inline]
+        pub fn wing_variation_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AppearWing)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_wing_variation(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AppearWing)) as *mut u32, val) };
         }
         pub const CLOAK_COLORS_COUNT: usize = 6;
         #[inline]
@@ -13964,6 +14076,24 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CResKeyEntry)) as *mut isize, val) };
         }
         #[inline]
+        pub unsafe fn status(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CResStatus)) as *const u32) }
+        }
+        #[inline]
+        pub fn status_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::CResStatus)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_status(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CResStatus)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn on_resource_serviced_fn(&self) -> isize {
+            let off = crate::builds::offset(super::LayoutId::CResOnResourceServicedSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
+        #[inline]
         pub unsafe fn source_kind(&self) -> i32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CResSourceKind)) as *const i32) }
         }
@@ -13974,6 +14104,13 @@ pub mod views {
         #[inline]
         pub unsafe fn set_source_kind(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CResSourceKind)) as *mut i32, val) };
+        }
+        pub unsafe fn on_resource_serviced(&self) -> i32 {
+            let off = crate::builds::offset(super::LayoutId::CResOnResourceServicedSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            let fp = unsafe { *((vtbl + off) as *const isize) };
+            let f: unsafe extern "C" fn(isize) -> i32 = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
+            unsafe { f(self.ptr) }
         }
     }
 
@@ -20715,6 +20852,18 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::ResManDemand);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManDemandFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type ResManServiceFromManifestFn = unsafe extern "C" fn(isize, isize) -> i32;
+    #[inline]
+    pub fn res_man_service_from_manifest() -> Option<ResManServiceFromManifestFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResManServiceFromManifest);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManServiceFromManifestFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResManMallocFn = unsafe extern "C" fn(isize, isize) -> i32;
+    #[inline]
+    pub fn res_man_malloc() -> Option<ResManMallocFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResManMalloc);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManMallocFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type ResManGetKeyEntryFn = unsafe extern "C" fn(isize, *mut crate::abi::ResRef, u16, *mut isize, *mut isize, u8) -> i32;
     #[inline]
     pub fn res_man_get_key_entry() -> Option<ResManGetKeyEntryFn> {
@@ -24069,6 +24218,20 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_res_man_demand(&mut self, handler: fns::ResManDemandFn, priority: i32) -> *mut fns::ResManDemandFn {
         self.chain_sym(SymId::ResManDemand, handler as *const () as usize as isize, priority) as *mut fns::ResManDemandFn
+    }
+    pub unsafe fn install_res_man_service_from_manifest(&mut self, handler: fns::ResManServiceFromManifestFn) -> Option<fns::ResManServiceFromManifestFn> {
+        let t = self.install_sym(SymId::ResManServiceFromManifest, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManServiceFromManifestFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_man_service_from_manifest(&mut self, handler: fns::ResManServiceFromManifestFn, priority: i32) -> *mut fns::ResManServiceFromManifestFn {
+        self.chain_sym(SymId::ResManServiceFromManifest, handler as *const () as usize as isize, priority) as *mut fns::ResManServiceFromManifestFn
+    }
+    pub unsafe fn install_res_man_malloc(&mut self, handler: fns::ResManMallocFn) -> Option<fns::ResManMallocFn> {
+        let t = self.install_sym(SymId::ResManMalloc, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManMallocFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_man_malloc(&mut self, handler: fns::ResManMallocFn, priority: i32) -> *mut fns::ResManMallocFn {
+        self.chain_sym(SymId::ResManMalloc, handler as *const () as usize as isize, priority) as *mut fns::ResManMallocFn
     }
     pub unsafe fn install_res_man_get_key_entry(&mut self, handler: fns::ResManGetKeyEntryFn) -> Option<fns::ResManGetKeyEntryFn> {
         let t = self.install_sym(SymId::ResManGetKeyEntry, handler as *const () as usize as isize);

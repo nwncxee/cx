@@ -1640,6 +1640,17 @@ internal static unsafe class SymbolMap
     public const string ResManSetResObject = "_ZN10CExoResMan12SetResObjectERK7CResReftP4CRes";
     [Fn("long(IntPtr resman, IntPtr res)")]
     public const string ResManDemand       = "_ZN10CExoResMan6DemandEP4CRes";
+    /// <summary><c>CExoResMan::ServiceFromManifest(CRes*)</c> (Linux @0x63a640, Windows name-exported) -- reads
+    /// a manifest resource through the engine's own SQLite handle, calls <see cref="ResManMalloc"/>, copies the
+    /// bytes into <see cref="EngineLayout.CResData"/>, runs <c>CRes::OnResourceServiced</c>, and updates bit 2 of
+    /// <see cref="EngineLayout.CResStatus"/>. Hooked by <c>NwSyncReader</c> to serve foreground demands through its
+    /// tuned handles and <c>CachePack</c>, falling back to the engine on any guard or miss.</summary>
+    [Fn("int(IntPtr resman, IntPtr res)")]
+    public const string ResManServiceFromManifest = "_ZN10CExoResMan19ServiceFromManifestEP4CRes";
+    /// <summary><c>CExoResMan::Malloc(CRes*)</c> -- allocates <see cref="EngineLayout.CResSize"/> bytes into
+    /// <see cref="EngineLayout.CResData"/> under the engine's own allocator and budget tracking.</summary>
+    [Fn("int(IntPtr resman, IntPtr res)")]
+    public const string ResManMalloc       = "_ZN10CExoResMan6MallocEP4CRes";
     /// <summary>The one PURE lookup -- "where does this resref live", with no I/O, no allocation and no <c>CRes</c>. It
     /// applies the server's <c>GetOverride</c> alias itself (so the RAW resref goes in), walks the priority-sorted
     /// tables skipping any mid-rebuild, and hands back the winning table and key entry; <c>logMissing: false</c> makes
@@ -3318,6 +3329,8 @@ internal static unsafe class SymbolMap
         [RenderDrawBucket] = Nm("?RenderDrawBucket@Scene@@QEAAXH@Z"),
         [ComputeStaticLighting] = Nm("?ComputeStaticLighting@CAurScene@@UEAAXXZ"),
         [ResManDemand] = Nm("?Demand@CExoResMan@@QEAAPEAXPEAVCRes@@@Z"),
+        [ResManServiceFromManifest] = Nm("?ServiceFromManifest@CExoResMan@@AEAAHPEAVCRes@@@Z"),
+        [ResManMalloc] = Nm("?Malloc@CExoResMan@@AEAAHPEAVCRes@@@Z"),
         [AurGetCompressedImage] = Nm("?AurGetCompressedImage@@3P6APEAEPEBDPEAH1111PEAM@ZEA"),
         [AurReleaseRaster] = Nm("?AurReleaseRaster@@3P6AXPEAXHHHHH@ZEA"),
         [AurGetRaster] = Nm("?AurGetRaster@@3P6APEAEPEBDPEAH11@ZEA"),

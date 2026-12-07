@@ -245,8 +245,8 @@ internal sealed class CachePack : IDisposable
     private const uint Format = 1;
     private const int FileHeaderBytes = 16;
     internal const int RecHeaderBytes = 40;
-    /// <summary>Default per-slot ceiling (128 MiB x 2 slots = 256 MiB total).</summary>
-    internal const long DefaultSlotMaxBytes = 128L << 20;
+    /// <summary>Default per-slot ceiling (256 MiB x 2 slots = 512 MiB total).</summary>
+    internal const long DefaultSlotMaxBytes = 256L << 20;
     /// <summary>Maximum payload size accepted into the pack.</summary>
     internal const int MaxRecordBytes = 32 << 20;
     private const long MaxQueuedBytes = 16L << 20;

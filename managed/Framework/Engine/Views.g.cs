@@ -279,6 +279,8 @@ global using unsafe ResManExistsFn = delegate* unmanaged<nint, CX.Engine.ResRef*
 global using unsafe ResManGetResObjectFn = delegate* unmanaged<nint, CX.Engine.ResRef*, ushort, nint>;
 global using unsafe ResManSetResObjectFn = delegate* unmanaged<nint, CX.Engine.ResRef*, ushort, nint, void>;
 global using unsafe ResManDemandFn = delegate* unmanaged<nint, nint, long>;
+global using unsafe ResManServiceFromManifestFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe ResManMallocFn = delegate* unmanaged<nint, nint, int>;
 global using unsafe ResManGetKeyEntryFn = delegate* unmanaged<nint, CX.Engine.ResRef*, ushort, nint*, nint*, byte, int>;
 global using unsafe ResManGetResOfTypeFn = delegate* unmanaged<nint, ushort, int, nint>;
 global using unsafe ExoStringListCountFn = delegate* unmanaged<nint, int>;
@@ -995,6 +997,10 @@ public readonly unsafe partial struct CCAppearanceInfo(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.AppearType"/>
+    public ref ushort AppearanceType => ref *(ushort*)(Ptr + EngineLayout.AppearType);
+    /// <inheritdoc cref="EngineLayout.AppearArmorParts"/>
+    public Span<ushort> ArmorParts { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearArmorParts), 19); }
     /// <inheritdoc cref="EngineLayout.AppearArmorWorn"/>
     public ref int ArmorWorn => ref *(int*)(Ptr + EngineLayout.AppearArmorWorn);
     /// <inheritdoc cref="EngineLayout.AppearBodyParts"/>
@@ -1005,10 +1011,20 @@ public readonly unsafe partial struct CCAppearanceInfo(IntPtr ptr)
     public ref ushort CloakModel => ref *(ushort*)(Ptr + EngineLayout.AppearCloakModel);
     /// <inheritdoc cref="EngineLayout.AppearColors"/>
     public Span<byte> Colors { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearColors), 6); }
+    /// <inheritdoc cref="EngineLayout.AppearGender"/>
+    public ref byte Gender => ref *(byte*)(Ptr + EngineLayout.AppearGender);
+    /// <inheritdoc cref="EngineLayout.AppearHead"/>
+    public ref ushort HeadVariation => ref *(ushort*)(Ptr + EngineLayout.AppearHead);
     /// <inheritdoc cref="EngineLayout.AppearanceHelmId"/>
     public ref uint HelmId => ref *(uint*)(Ptr + EngineLayout.AppearanceHelmId);
     /// <inheritdoc cref="EngineLayout.AppearPartColors"/>
     public Span<byte> PartColors { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AppearPartColors), 114); }
+    /// <inheritdoc cref="EngineLayout.AppearPheno"/>
+    public ref byte PhenoType => ref *(byte*)(Ptr + EngineLayout.AppearPheno);
+    /// <inheritdoc cref="EngineLayout.AppearTail"/>
+    public ref uint TailVariation => ref *(uint*)(Ptr + EngineLayout.AppearTail);
+    /// <inheritdoc cref="EngineLayout.AppearWing"/>
+    public ref uint WingVariation => ref *(uint*)(Ptr + EngineLayout.AppearWing);
 }
 
 /// <summary>Typed view of an engine <c>CCachedMouseCursorManager*</c>.</summary>
@@ -3033,10 +3049,16 @@ public readonly unsafe partial struct CRes(IntPtr ptr)
     public ref IntPtr Data => ref *(IntPtr*)(Ptr + EngineLayout.CResData);
     /// <inheritdoc cref="EngineLayout.CResKeyEntry"/>
     public ref IntPtr KeyEntry => ref *(IntPtr*)(Ptr + EngineLayout.CResKeyEntry);
+    /// <inheritdoc cref="EngineLayout.CResOnResourceServicedSlot"/>
+    public int OnResourceServiced() => ((delegate* unmanaged<IntPtr, int>)OnResourceServicedFn)(Ptr);
+    /// <inheritdoc cref="EngineLayout.CResOnResourceServicedSlot"/>
+    public IntPtr OnResourceServicedFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.CResOnResourceServicedSlot);
     /// <inheritdoc cref="EngineLayout.CResSize"/>
     public ref int Size => ref *(int*)(Ptr + EngineLayout.CResSize);
     /// <inheritdoc cref="EngineLayout.CResSourceKind"/>
     public ref int SourceKind => ref *(int*)(Ptr + EngineLayout.CResSourceKind);
+    /// <inheritdoc cref="EngineLayout.CResStatus"/>
+    public ref uint Status => ref *(uint*)(Ptr + EngineLayout.CResStatus);
 }
 
 /// <summary>Typed view of an engine <c>CResTGA*</c>.</summary>
@@ -5641,6 +5663,14 @@ public static unsafe class EngineFn
     private static bool _ResManDemandDone;
     /// <inheritdoc cref="SymbolMap.ResManDemand"/>
     public static ResManDemandFn ResManDemand => (ResManDemandFn)(_ResManDemandDone ? _ResManDemand : Resolve(ref _ResManDemand, ref _ResManDemandDone, SymbolMap.ResManDemand));
+    private static IntPtr _ResManServiceFromManifest;
+    private static bool _ResManServiceFromManifestDone;
+    /// <inheritdoc cref="SymbolMap.ResManServiceFromManifest"/>
+    public static ResManServiceFromManifestFn ResManServiceFromManifest => (ResManServiceFromManifestFn)(_ResManServiceFromManifestDone ? _ResManServiceFromManifest : Resolve(ref _ResManServiceFromManifest, ref _ResManServiceFromManifestDone, SymbolMap.ResManServiceFromManifest));
+    private static IntPtr _ResManMalloc;
+    private static bool _ResManMallocDone;
+    /// <inheritdoc cref="SymbolMap.ResManMalloc"/>
+    public static ResManMallocFn ResManMalloc => (ResManMallocFn)(_ResManMallocDone ? _ResManMalloc : Resolve(ref _ResManMalloc, ref _ResManMallocDone, SymbolMap.ResManMalloc));
     private static IntPtr _ResManGetKeyEntry;
     private static bool _ResManGetKeyEntryDone;
     /// <inheritdoc cref="SymbolMap.ResManGetKeyEntry"/>
@@ -8276,6 +8306,18 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.ResManDemand"/>; returns the slot holding the next layer, or null.</summary>
     public static ResManDemandFn* ChainResManDemand(this HookService h, ResManDemandFn handler, int priority) =>
         (ResManDemandFn*)h.Chain(SymbolMap.ResManDemand, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManServiceFromManifest"/>; returns the original, or null.</summary>
+    public static ResManServiceFromManifestFn InstallResManServiceFromManifest(this HookService h, ResManServiceFromManifestFn handler) =>
+        (ResManServiceFromManifestFn)h.Install(SymbolMap.ResManServiceFromManifest, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManServiceFromManifest"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManServiceFromManifestFn* ChainResManServiceFromManifest(this HookService h, ResManServiceFromManifestFn handler, int priority) =>
+        (ResManServiceFromManifestFn*)h.Chain(SymbolMap.ResManServiceFromManifest, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManMalloc"/>; returns the original, or null.</summary>
+    public static ResManMallocFn InstallResManMalloc(this HookService h, ResManMallocFn handler) =>
+        (ResManMallocFn)h.Install(SymbolMap.ResManMalloc, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManMalloc"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManMallocFn* ChainResManMalloc(this HookService h, ResManMallocFn handler, int priority) =>
+        (ResManMallocFn*)h.Chain(SymbolMap.ResManMalloc, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ResManGetKeyEntry"/>; returns the original, or null.</summary>
     public static ResManGetKeyEntryFn InstallResManGetKeyEntry(this HookService h, ResManGetKeyEntryFn handler) =>
         (ResManGetKeyEntryFn)h.Install(SymbolMap.ResManGetKeyEntry, (IntPtr)handler);

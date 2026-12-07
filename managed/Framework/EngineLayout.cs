@@ -1117,6 +1117,12 @@ public static unsafe partial class EngineLayout
     /// <summary><c>CRes</c> carries no restype of its own; it points at its key-table entry, whose
     /// restype is a ushort (<c>CExoKeyTable::FindKey</c>, entry stride 0x38). Same offsets on both builds.</summary>
     public static readonly int CResKeyEntry = Field<IntPtr>("CRes", "keyEntry");
+    /// <summary><c>CRes</c> status flags word; bit 2 (<c>0x04</c>) marks the resource serviced after
+    /// <see cref="CResOnResourceServicedSlot"/> succeeds. Identical displacement on Linux and Windows.</summary>
+    public static readonly int CResStatus = Field<uint>("CRes", "status");
+    /// <summary>Virtual slot of <c>CRes::OnResourceServiced()</c>: Linux +0x28 (two destructor slots), Windows +0x20
+    /// (one destructor slot). Measured off both <c>CExoResMan::ServiceFromManifest</c> bodies.</summary>
+    public static readonly int CResOnResourceServicedSlot = Field("CRes", "vtbl.OnResourceServiced", Expect.VtblSlot, sig: "int()");
     /// <summary>The first int of the 16-byte <c>RESID</c> a <c>CRes</c> carries -- the container the
     /// resource is read from. <c>CExoResMan::Demand</c> (Linux @0x53ae70 / Windows rva 0x18ef90) dispatches
     /// on it: 0 nowhere, 1 KEY/BIF, 2 ERF/hak/mod, 3 loose, 5 NWSync. NOT the table kind, which

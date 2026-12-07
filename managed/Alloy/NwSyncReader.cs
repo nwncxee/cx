@@ -120,10 +120,35 @@ internal static unsafe class NwSyncReader
         public byte[]? PackScratch;
     }
 
-    private const ushort ResTypeMdl = 2002, ResTypeMtr = 2072;
+    private const ushort ResTypeTga = 3, ResTypeWav = 4, ResTypePlt = 6,
+                         ResTypeMdl = 2002, ResTypeWok = 2016, ResType2da = 2017, ResTypeTxi = 2022,
+                         ResTypeDwk = 2052, ResTypePwk = 2053, ResTypeSsf = 2060,
+                         ResTypeShd = 2069, ResTypeMtr = 2072, ResTypeLod = 2078;
+    /// <summary>Compressed blob cap for foreground media (<c>.wav</c>/<c>.tga</c>/<c>.plt</c>) entering
+    /// <see cref="CachePack"/> so portraits, footsteps, and PLT skins stay contiguous without letting multi-MiB
+    /// ambient tracks churn hot models and walkmeshes.</summary>
+    private const int MaxSmallMediaPackBytes = 2 << 20;
 
-    /// <summary>Persistent content-addressed pack cache for foreground <c>.mdl</c> / <c>.mtr</c> blobs so repeat
-    /// creature/placeable loads avoid random 4 KiB overflow-page chains across multi-GB SQLite shards.</summary>
+    /// <summary>Whether a foreground NWSync read of <paramref name="restype"/> should probe <see cref="CachePack"/>.
+    /// Background world-texture streaming never enters the pack so tens of GiB of DDS tiles cannot evict hot
+    /// models, walkmeshes, shaders, portraits, and sounds.</summary>
+    internal static bool IsPackableResType(ushort restype, bool background)
+        => !background && restype is ResTypeMdl or ResTypeMtr or ResTypeWok or ResTypeDwk or ResTypePwk
+                                  or ResTypeShd or ResTypeTxi or ResType2da or ResTypeSsf or ResTypeLod
+                                  or ResTypeWav or ResTypeTga or ResTypePlt;
+
+    /// <summary>Whether a fetched NWSync blob should be queued into <see cref="CachePack"/>.</summary>
+    internal static bool ShouldEnqueuePack(ushort restype, int blobLen, bool background)
+    {
+        if (blobLen <= 0 || blobLen > CachePack.MaxRecordBytes || !IsPackableResType(restype, background))
+            return false;
+        if (restype is ResTypeWav or ResTypeTga or ResTypePlt && blobLen > MaxSmallMediaPackBytes)
+            return false;
+        return true;
+    }
+
+    /// <summary>Persistent content-addressed pack cache for foreground NWSync blobs so repeat creature, placeable,
+    /// walkmesh, shader, portrait, and sound loads avoid random 4 KiB overflow-page chains across multi-GB SQLite shards.</summary>
     private sealed class PackState
     {
         public readonly object Gate = new();
@@ -132,6 +157,61 @@ internal static unsafe class NwSyncReader
     }
 
     private static readonly PackState _pack = new();
+
+    /// <summary>Engine manifest, SQLite, and <c>CExoResMan::ServiceFromManifest</c> hook state.</summary>
+    private sealed class EngineHookState
+    {
+        public ResManAddManifestFn OrigAdd;
+        public ResManRemoveManifestFn OrigRemove;
+        public ResManServiceFromManifestFn OrigServiceFromManifest;
+        public Sqlite3OpenV2Fn OrigSqliteOpen;
+        public long ManifestServed;
+        public long EngineDbTuned;
+    }
+
+    private static readonly EngineHookState _engineHooks = new();
+    [ThreadStatic] private static bool _inOwnOpen;
+
+    /// <summary>Classification of an engine <c>sqlite3_open_v2</c> path for read-cache tuning.</summary>
+    internal enum EngineDbKind { None, Meta, Shard }
+
+    /// <summary>Identify <c>nwsyncmeta.sqlite3</c> and <c>nwsyncdata_*.sqlite3</c> filenames without allocating.</summary>
+    internal static EngineDbKind ClassifySqlitePath(ReadOnlySpan<byte> utf8Path)
+    {
+        int start = 0;
+        for (int i = utf8Path.Length - 1; i >= 0; i--)
+        {
+            byte c = utf8Path[i];
+            if (c == (byte)'/' || c == (byte)'\\') { start = i + 1; break; }
+        }
+        ReadOnlySpan<byte> name = utf8Path[start..];
+        if (EqualsAsciiIgnoreCase(name, "nwsyncmeta.sqlite3"u8)) return EngineDbKind.Meta;
+        ReadOnlySpan<byte> prefix = "nwsyncdata_"u8;
+        ReadOnlySpan<byte> suffix = ".sqlite3"u8;
+        if (name.Length > prefix.Length + suffix.Length
+            && EqualsAsciiIgnoreCase(name[..prefix.Length], prefix)
+            && EqualsAsciiIgnoreCase(name[^suffix.Length..], suffix))
+        {
+            ReadOnlySpan<byte> mid = name[prefix.Length..^suffix.Length];
+            for (int i = 0; i < mid.Length; i++)
+                if (mid[i] is < (byte)'0' or > (byte)'9') return EngineDbKind.None;
+            return EngineDbKind.Shard;
+        }
+        return EngineDbKind.None;
+    }
+
+    private static bool EqualsAsciiIgnoreCase(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            byte ca = a[i], cb = b[i];
+            if (ca is >= (byte)'A' and <= (byte)'Z') ca = (byte)(ca + ('a' - 'A'));
+            if (cb is >= (byte)'A' and <= (byte)'Z') cb = (byte)(cb + ('a' - 'A'));
+            if (ca != cb) return false;
+        }
+        return true;
+    }
 
     private static void EnsurePack()
     {
@@ -169,26 +249,99 @@ internal static unsafe class NwSyncReader
     }
 
     /// <summary>Hook the two manifest edges, so <see cref="Open"/>/<see cref="Close"/> track the engine's own
-    /// notion of which NWSync manifest is a search source.</summary>
+    /// notion of which NWSync manifest is a search source, plus <c>sqlite3_open_v2</c> and
+    /// <c>CExoResMan::ServiceFromManifest</c> so engine-side NWSync demands benefit from tuned caches and
+    /// <see cref="CachePack"/>.</summary>
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         if (!_armed) return;
-        _origAdd = hooks.InstallResManAddManifest(&OnAddManifest);
-        _origRemove = hooks.InstallResManRemoveManifest(&OnRemoveManifest);
-        if (_origAdd == null || _origRemove == null)
+        _engineHooks.OrigAdd = hooks.InstallResManAddManifest(&OnAddManifest);
+        _engineHooks.OrigRemove = hooks.InstallResManRemoveManifest(&OnRemoveManifest);
+        if (_engineHooks.OrigAdd == null || _engineHooks.OrigRemove == null)
         {
             _armed = false;
             log.Always("NwSyncReader: the manifest edges did not hook -- the reader stands down (nothing to open it)");
+            return;
         }
+        _engineHooks.OrigSqliteOpen = hooks.InstallSqlite3OpenV2(&OnSqlite3OpenV2);
+        if (_engineHooks.OrigSqliteOpen == null)
+            log.Info("NwSyncReader: sqlite3_open_v2 did not hook -- engine SQLite connections keep default page cache");
+        _engineHooks.OrigServiceFromManifest = hooks.InstallResManServiceFromManifest(&OnServiceFromManifest);
+        if (_engineHooks.OrigServiceFromManifest == null)
+            log.Info("NwSyncReader: CExoResMan::ServiceFromManifest did not hook -- engine manifest demands stay on stock SQLite");
     }
 
-    private static ResManAddManifestFn _origAdd;
-    private static ResManRemoveManifestFn _origRemove;
+    /// <summary>Tune engine-opened NWSync SQLite handles with larger page caches so B-tree interior/index pages
+    /// of multi-GB shards stay resident instead of thrashing SQLite's 2 MiB default cache.</summary>
+    [UnmanagedCallersOnly]
+    private static int OnSqlite3OpenV2(byte* path, IntPtr* db, int flags, byte* vfs)
+    {
+        int rc = _engineHooks.OrigSqliteOpen(path, db, flags, vfs);
+        if (rc != SqliteOk || _inOwnOpen || path == null || db == null || *db == IntPtr.Zero
+            || EngineFn.Sqlite3PrepareV2 == null || EngineFn.Sqlite3Step == null || EngineFn.Sqlite3Finalize == null)
+            return rc;
+        int len = 0;
+        while (len < 4096 && path[len] != 0) len++;
+        Span<byte> buf = stackalloc byte[len <= 256 ? len : 256];
+        int copyStart = len > buf.Length ? len - buf.Length : 0;
+        for (int i = 0; i < buf.Length; i++) buf[i] = path[copyStart + i];
+        EngineDbKind kind = ClassifySqlitePath(buf);
+        if (kind == EngineDbKind.Meta)
+        {
+            ExecPragma(*db, "PRAGMA cache_size = -16384");
+            ExecPragma(*db, "PRAGMA temp_store = MEMORY");
+            if ((flags & 0x1) != 0) ExecPragma(*db, "PRAGMA mmap_size = 268435456");
+            Interlocked.Increment(ref _engineHooks.EngineDbTuned);
+        }
+        else if (kind == EngineDbKind.Shard)
+        {
+            ExecPragma(*db, "PRAGMA cache_size = -32768");
+            ExecPragma(*db, "PRAGMA temp_store = MEMORY");
+            Interlocked.Increment(ref _engineHooks.EngineDbTuned);
+        }
+        return rc;
+    }
+
+    /// <summary>Serve engine <c>CExoResMan::ServiceFromManifest</c> demands through <see cref="TryRead"/> and
+    /// <see cref="CachePack"/> when a single manifest is active, falling back cleanly to the engine on any guard or miss.</summary>
+    [UnmanagedCallersOnly]
+    private static int OnServiceFromManifest(IntPtr resman, IntPtr res)
+    {
+        if (!_armed || _source == null || resman == IntPtr.Zero || res == IntPtr.Zero || EngineFn.ResManMalloc == null)
+            return _engineHooks.OrigServiceFromManifest(resman, res);
+        var r = new CRes(res);
+        if ((r.Status & 4u) != 0 || r.KeyEntry == IntPtr.Zero)
+            return _engineHooks.OrigServiceFromManifest(resman, res);
+        var ke = new CKeyTableEntry(r.KeyEntry);
+        if (!TryRead(ke.ResRef, ke.ResType, out byte* data, out int size, background: false))
+            return _engineHooks.OrigServiceFromManifest(resman, res);
+        int mallocOk;
+        try
+        {
+            r.Size = size;
+            mallocOk = EngineFn.ResManMalloc(resman, res);
+            if (mallocOk != 0)
+            {
+                IntPtr dst = r.Data;
+                if (dst == IntPtr.Zero) mallocOk = 0;
+                else Buffer.MemoryCopy(data, (void*)dst, size, size);
+            }
+        }
+        finally
+        {
+            NativeMemory.Free(data);
+        }
+        if (mallocOk == 0) return 0;
+        int ok = r.OnResourceServiced();
+        r.Status = (r.Status & ~4u) | (ok != 0 ? 4u : 0u);
+        Interlocked.Increment(ref _engineHooks.ManifestServed);
+        return ok;
+    }
 
     [UnmanagedCallersOnly]
     private static int OnAddManifest(IntPtr resman, IntPtr sha1, uint priority)
     {
-        int ok = _origAdd(resman, sha1, priority);
+        int ok = _engineHooks.OrigAdd(resman, sha1, priority);
         // AddKeyTable @0x53b490 returns 1 only when BuildNewTable succeeded AND the table was inserted; a 0
         // means no kind-5 table exists, so there is nothing for this reader to answer for.
         if (ok != 0) Open(ReadHex(sha1));
@@ -199,7 +352,7 @@ internal static unsafe class NwSyncReader
     private static int OnRemoveManifest(IntPtr resman, IntPtr sha1)
     {
         string? hex = ReadHex(sha1);
-        int r = _origRemove(resman, sha1);
+        int r = _engineHooks.OrigRemove(resman, sha1);
         if (hex != null) Close(hex);
         return r;
     }
@@ -301,7 +454,7 @@ internal static unsafe class NwSyncReader
         byte* sha = stackalloc byte[HexLen + 1];
         void* blob = null;
         int blobLen = 0;
-        bool packable = !background && restype is ResTypeMdl or ResTypeMtr;
+        bool packable = IsPackableResType(restype, background);
         CachePack? pack = packable ? _pack.Pack : null;
         CachePack.PackKey packKey = default;
         bool hasPackKey = false;
@@ -352,7 +505,7 @@ internal static unsafe class NwSyncReader
         else
         {
             if (!gotBlob) return false;
-            if (hasPackKey && pack != null && blobLen is > 0 and <= CachePack.MaxRecordBytes)
+            if (hasPackKey && pack != null && ShouldEnqueuePack(restype, blobLen, background))
             {
                 byte[] copy = GC.AllocateUninitializedArray<byte>(blobLen);
                 fixed (byte* dst = copy) Buffer.MemoryCopy(blob, dst, blobLen, blobLen);
@@ -468,12 +621,16 @@ internal static unsafe class NwSyncReader
         lock (_io.Gate) bgYields = _io.BgYields;
         long packHits = Volatile.Read(ref _pack.Hits);
         long packQueued = Volatile.Read(ref _pack.Queued);
+        long manifestServed = Volatile.Read(ref _engineHooks.ManifestServed);
+        long engineTuned = Volatile.Read(ref _engineHooks.EngineDbTuned);
         return $", nwsyncread {state} ({_noteShards} shard(s), {_opens} manifest edge(s)): {_calls} call(s), {_hits} hit, " +
                $"{_metaTicks / ms} ms lookup, {_fetchTicks / ms} ms fetch, {_zstdTicks / ms} ms unzip, " +
                $"{_metaMiss} unknown resref, {_dataMiss} no blob, {_closedMiss} closed, {_busyMiss} locked, " +
                $"{_staleMiss} stale, {_ambiguous} ambiguous, {_errors} error(s)" +
                (bgYields > 0 ? $", {bgYields} bg yield(s)" : "") +
-               (packHits > 0 || packQueued > 0 ? $", pack {packHits} hit / {packQueued} cached" : "");
+               (packHits > 0 || packQueued > 0 ? $", pack {packHits} hit / {packQueued} cached" : "") +
+               (manifestServed > 0 ? $", manifest {manifestServed} served" : "") +
+               (engineTuned > 0 ? $", tuned {engineTuned} engine db(s)" : "");
     }
 
     // ---------------------------------------------------------------- reader internals
@@ -512,7 +669,7 @@ internal static unsafe class NwSyncReader
             Fail("shardcap", ref _errors, $"{files.Length} shard files under {src.Dir}, past the {MaxShards} this reader carries");
             return false;
         }
-        int shardCacheKiB = background ? 1024 : 4096;
+        int shardCacheKiB = background ? 1024 : 8192;
         for (int i = 0; i < files.Length; i++)
         {
             if (!OpenDb(files[i], OpenRead, out IntPtr db, isShard: true, shardCacheKiB: shardCacheKiB)) return false;
@@ -634,7 +791,17 @@ internal static unsafe class NwSyncReader
         db = IntPtr.Zero;
         byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(path + "\0");
         IntPtr h;
-        fixed (byte* p = utf8) if (EngineFn.Sqlite3OpenV2(p, &h, flags, null) != SqliteOk)
+        int openRc;
+        _inOwnOpen = true;
+        try
+        {
+            fixed (byte* p = utf8)
+                openRc = _engineHooks.OrigSqliteOpen != null
+                    ? _engineHooks.OrigSqliteOpen(p, &h, flags, null)
+                    : EngineFn.Sqlite3OpenV2(p, &h, flags, null);
+        }
+        finally { _inOwnOpen = false; }
+        if (openRc != SqliteOk)
         {
             string why = h == IntPtr.Zero ? "out of memory" : Msg(h);
             if (h != IntPtr.Zero) EngineFn.Sqlite3CloseV2(h);
@@ -1048,6 +1215,31 @@ internal static unsafe class NwSyncReader
         var check = new Checker(log, "NwSyncReader.SelfCheck");
         PriorityGateSelfCheck(check);
         PackCacheSelfCheck(check);
+        // Foreground pack classification: hot models/walkmeshes/shaders/2da/sounds/portraits pack; world background never packs.
+        check.Expect(IsPackableResType(ResTypeMdl, background: false)
+                     && IsPackableResType(ResTypeWok, background: false)
+                     && IsPackableResType(ResTypeDwk, background: false)
+                     && IsPackableResType(ResTypePwk, background: false)
+                     && IsPackableResType(ResTypeShd, background: false)
+                     && IsPackableResType(ResTypeSsf, background: false)
+                     && IsPackableResType(ResType2da, background: false)
+                     && !IsPackableResType(ResTypeMdl, background: true)
+                     && !IsPackableResType(2033, background: false),
+                     "foreground packability includes models/walkmeshes/shaders/2da/ssf and excludes background and DDS");
+        check.Expect(ShouldEnqueuePack(ResTypeWav, 256 << 10, background: false)
+                     && ShouldEnqueuePack(ResTypeTga, 512 << 10, background: false)
+                     && ShouldEnqueuePack(ResTypePlt, 128 << 10, background: false)
+                     && !ShouldEnqueuePack(ResTypeWav, (4 << 20), background: false)
+                     && ShouldEnqueuePack(ResTypeMdl, (4 << 20), background: false)
+                     && !ShouldEnqueuePack(ResTypeMdl, 1024, background: true),
+                     "media pack cap bounds wav/tga/plt to 2 MiB while allowing larger models and blocking background blobs");
+        check.Expect(ClassifySqlitePath("/var/nwn/nwsync/nwsyncmeta.sqlite3"u8) == EngineDbKind.Meta
+                     && ClassifySqlitePath("D:\\nwn\\nwsync\\NWSYNCMETA.SQLITE3"u8) == EngineDbKind.Meta
+                     && ClassifySqlitePath("/tmp/nwsync/nwsyncdata_0.sqlite3"u8) == EngineDbKind.Shard
+                     && ClassifySqlitePath("D:\\nwsync\\nwsyncdata_12.sqlite3"u8) == EngineDbKind.Shard
+                     && ClassifySqlitePath("/tmp/nwsync/nwsyncdata_0.sqlite3-wal"u8) == EngineDbKind.None
+                     && ClassifySqlitePath("/tmp/nwsync/writecheck.sqlite3"u8) == EngineDbKind.None,
+                     "engine SQLite path classifier identifies meta and shard files on Linux and Windows without matching journals");
         if (!check.Ok)
         {
             log.Always("NwSyncReader.SelfCheck: FAILED -- I/O priority gate or pack cache invariant broke");
