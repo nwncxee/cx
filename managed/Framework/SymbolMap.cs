@@ -1488,6 +1488,12 @@ internal static unsafe class SymbolMap
     /// <inheritdoc cref="TurnCamera"/>
     [Fn("void(CNWCModule this, float deg, int impulse)")]
     public const string TiltCamera = "_ZN10CNWCModule10TiltCameraEfi";
+    /// <summary><c>CNWCModule::SetDialogCamera(uchar state, uint speaker)</c> @0x7da240 (Windows rva 0x7cfa90) --
+    /// enters (state=1), exits (state=2), or clears (state=0) the engine's dialog framing camera
+    /// (<see cref="EngineLayout.ModuleDialogCamera"/>). Hooked by MouseLook so Action Camera stays in player control
+    /// instead of snapping into dialogue camera mode.</summary>
+    [Fn("void(CNWCModule this, byte state, uint speaker)")]
+    public const string SetDialogCamera = "_ZN10CNWCModule15SetDialogCameraEhj";
     /// <summary><c>CClientExoAppInternal::UpdateDriveMode()</c> @0x65f780 -- the per-frame drive step: the key
     /// booleans at +0x1b8.. and the "input changed" latch at +0x1b0, the wire heading off the player creature's
     /// orientation (<c>round(atan2 * 10)</c>), <c>DriveControl</c> on the latch or the 500 ms keep-alive, then the
@@ -3236,6 +3242,7 @@ internal static unsafe class SymbolMap
         // +0x280) with tools/ghidra/ScanOffsets.java -- bodies decompile identical to Linux, vtable slots -8.
         [TurnCamera] = At(),
         [TiltCamera] = At(),
+        [SetDialogCamera] = At(),   // dialog message handler (0x7962f0) callee; writes CNWCModule+0x258 (docs/engine-layout.md)
         [UpdateDriveMode] = At(),   // the one function carrying both 499999 and 250000 (ScanOffsets)
         [WalkUpdateLocation] = At(),   // the one function with both "RUNDIST" and "WALKDIST" (StringRefs)
         [TestDirectLine] = At(),       // WalkPlayerToPoint's 7-slot line-test callee (docs/windows-symbols.md)

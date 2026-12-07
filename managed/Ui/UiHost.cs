@@ -294,6 +294,19 @@ public static partial class UiHost
         }
     }
 
+    /// <summary>True while any registered chord-suppressing window also blocks the action camera (menus, settings,
+    /// modals). Windows with <see cref="Window.AllowsActionCamera"/> (such as CX's conversation window) are excluded
+    /// so the player retains camera control during dialogue.</summary>
+    public static bool AnyBlocksActionCamera
+    {
+        get
+        {
+            for (int i = 0; i < _windows.Count; i++)
+                if (_windows[i].SuppressChords && !_windows[i].AllowsActionCamera) return true;
+            return false;
+        }
+    }
+
     /// <summary>True while a window is the full keyboard owner (chat typing). The pump-level swallow is gated on
     /// its negation -- an owner already suppresses engine keybinds via the keyboard-mode gate, so no swallow.</summary>
     public static bool AnyKeyboardOwner

@@ -893,6 +893,7 @@ rva	_ZN8CNWCArea6SetFogEi6Vector	0x7e5850	# AreaSetFog
 rva	_ZN11CNWCMessage24HandleServerToPlayerAreaEh	0x76d910	# HandleServerToPlayerArea
 rva	_ZN10CNWCModule10TurnCameraEfi	0x7cfe60	# TurnCamera
 rva	_ZN10CNWCModule10TiltCameraEfi	0x7cfdb0	# TiltCamera
+rva	_ZN10CNWCModule15SetDialogCameraEhj	0x7cfa90	# SetDialogCamera
 rva	_ZN21CClientExoAppInternal15UpdateDriveModeEv	0x6f1e40	# UpdateDriveMode
 rva	_ZN12CNWCCreature18WalkUpdateLocationEv	0x8114d0	# WalkUpdateLocation
 rva	_ZN8CNWCArea14TestDirectLineEP12CNWCCreature6VectorS2_ffi	0x7e6a20	# TestDirectLine

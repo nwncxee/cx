@@ -21,7 +21,7 @@ internal static class UiKnobs
     internal static readonly Knob<int> FontWeight, FontStyle;
     /// <summary><see cref="HoverFocus"/> is read by <see cref="UiHost"/>; the two snapping toggles and
     /// <see cref="GridPx"/> are applied to <c>ChatWindow</c>'s snap statics by the quickbar tick.</summary>
-    internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, TextEdit, Streaming;
+    internal static readonly Knob<bool> HoverFocus, Snap, EdgeSnap, TextEdit, Streaming, HideHudCursor;
     /// <summary>Every CX tooltip's dwell and fade times, read live by <see cref="Tooltip"/>.</summary>
     internal static readonly Knob<float> TipDelay, TipFadeIn, TipFadeOut;
     /// <summary>The one look every CX window follows (<see cref="Theme"/>); a server may hold both.</summary>
@@ -67,6 +67,8 @@ internal static class UiKnobs
                             help: "The game's own text boxes get selection (mouse drag, double-click, Shift+arrows, Ctrl+A), Ctrl+C/X/V, and Ctrl+arrow/Backspace/Delete by word. Needs the Alloy renderer.");
         Streaming = G.Toggle("streaming", "Show streaming progress", true,
                              help: "A thin bar at the top of the screen while the area is still arriving after the load screen: textures, geometry and light charts. You can play meanwhile; it hides once everything has landed. Needs the Alloy renderer.");
+        HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor when HUD is hidden", false, changed: RustHost.MouseLookSyncAction,
+                                 help: "Hides the mouse cursor while the HUD is toggled off with H in any camera mode. Camera movement and clicking still work normally; the cursor reappears for dialogs, menus, and when the window loses focus.");
         G.Section("Look");
         Look = G.Dropdown("look", "Look", new[] { Theme.LookNative, Theme.LookFlat }, Theme.LookNative, new[] { "Game art", "Flat colour" },
                           help: "Every CX window, chat included: Game art wears NWN's own GUI textures and colours (a server may re-skin them or hold this choice); Flat colour draws plain panels in the palette below.",
@@ -140,6 +142,9 @@ internal static class UiCategory
         check.Expect(UiKnobs.Font.Values[0] == TextRig.MinFontPx && UiKnobs.Font.Values[^1] == TextRig.MaxFontPx && UiKnobs.Font.Layout, "ui.font is the 6-32 layout ladder");
         check.Expect(KnobGroup.Find("ui.hoverfocus") == UiKnobs.HoverFocus && !UiKnobs.HoverFocus.Default && UiKnobs.GridPx.Default == 50 && UiKnobs.EdgeSnap.Default,
           "hoverfocus / gridpx / edgesnap carry the cx-ui / cx-quickbar defaults");
+        check.Expect(KnobGroup.Find("ui.hidehudcursor") == UiKnobs.HideHudCursor && !UiKnobs.HideHudCursor.Default
+          && UiKnobs.HideHudCursor.Tier == Tier.User && UiKnobs.HideHudCursor.Changed == RustHost.MouseLookSyncAction,
+          "ui.hidehudcursor is a User toggle defaulting off that syncs cursor visibility on change");
         check.Expect(KnobGroup.Find("fps.enabled") is Knob<bool> fe && fe.Persisted && !fe.Default, "fps.enabled persists and ships off");
         check.Expect(KnobGroup.Find("nameplate.probe") is KnobButton { Tier: Tier.ChatOnly } && KnobGroup.Find("nameplate.mode") == null, "nameplate.probe is the Chat-only button; mode is gone");
         check.Expect(KnobGroup.Find("dialog.placed") is Knob<bool> { Tier: Tier.Hidden } && KnobGroup.Find("dialog.x") is Knob<float> { Tier: Tier.Hidden }, "the dialog rect is Hidden state");

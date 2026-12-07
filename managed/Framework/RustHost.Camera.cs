@@ -10,6 +10,7 @@ internal struct RustCameraUiBridgeConfig
     public nuint HitTestCb;
     public nuint AnyKbOwnerCb;
     public nuint AnySuppressCb;
+    public nuint AnyBlocksActionCamCb;
     public nuint ChatWantsKeyCb;
     public nuint CameraCutCb;
     public nuint DbFacadeCb;

@@ -253,6 +253,7 @@ global using unsafe CameraFollowControlFn = delegate* unmanaged<nint, float, int
 global using unsafe CameraFollowCtorFn = delegate* unmanaged<nint, nint, nint, void>;
 global using unsafe TurnCameraFn = delegate* unmanaged<nint, float, int, void>;
 global using unsafe TiltCameraFn = delegate* unmanaged<nint, float, int, void>;
+global using unsafe SetDialogCameraFn = delegate* unmanaged<nint, byte, uint, void>;
 global using unsafe UpdateDriveModeFn = delegate* unmanaged<nint, void>;
 global using unsafe WalkUpdateLocationFn = delegate* unmanaged<nint, int>;
 global using unsafe TestDirectLineFn = delegate* unmanaged<nint, nint, CX.Engine.VectorArg, CX.Engine.VectorArg, float, float, int, int>;
@@ -2477,6 +2478,8 @@ public readonly unsafe partial struct CNWCModule(IntPtr ptr)
     public ref float PredictPitchImpulse => ref *(float*)(Ptr + EngineLayout.ModulePredictPitchImpulse);
     /// <inheritdoc cref="EngineLayout.ModulePredictYawImpulse"/>
     public ref float PredictYawImpulse => ref *(float*)(Ptr + EngineLayout.ModulePredictYawImpulse);
+    /// <inheritdoc cref="SymbolMap.SetDialogCamera"/>
+    public void SetDialogCamera(byte state, uint speaker) => EngineFn.SetDialogCamera(Ptr, state, speaker);
     /// <inheritdoc cref="SymbolMap.TiltCamera"/>
     public void TiltCamera(float deg, int impulse) => EngineFn.TiltCamera(Ptr, deg, impulse);
     /// <inheritdoc cref="EngineLayout.ModuleTransitionElapsed"/>
@@ -5613,6 +5616,10 @@ public static unsafe class EngineFn
     private static bool _TiltCameraDone;
     /// <inheritdoc cref="SymbolMap.TiltCamera"/>
     public static TiltCameraFn TiltCamera => (TiltCameraFn)(_TiltCameraDone ? _TiltCamera : Resolve(ref _TiltCamera, ref _TiltCameraDone, SymbolMap.TiltCamera));
+    private static IntPtr _SetDialogCamera;
+    private static bool _SetDialogCameraDone;
+    /// <inheritdoc cref="SymbolMap.SetDialogCamera"/>
+    public static SetDialogCameraFn SetDialogCamera => (SetDialogCameraFn)(_SetDialogCameraDone ? _SetDialogCamera : Resolve(ref _SetDialogCamera, ref _SetDialogCameraDone, SymbolMap.SetDialogCamera));
     private static IntPtr _UpdateDriveMode;
     private static bool _UpdateDriveModeDone;
     /// <inheritdoc cref="SymbolMap.UpdateDriveMode"/>
@@ -8252,6 +8259,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.TiltCamera"/>; returns the slot holding the next layer, or null.</summary>
     public static TiltCameraFn* ChainTiltCamera(this HookService h, TiltCameraFn handler, int priority) =>
         (TiltCameraFn*)h.Chain(SymbolMap.TiltCamera, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SetDialogCamera"/>; returns the original, or null.</summary>
+    public static SetDialogCameraFn InstallSetDialogCamera(this HookService h, SetDialogCameraFn handler) =>
+        (SetDialogCameraFn)h.Install(SymbolMap.SetDialogCamera, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SetDialogCamera"/>; returns the slot holding the next layer, or null.</summary>
+    public static SetDialogCameraFn* ChainSetDialogCamera(this HookService h, SetDialogCameraFn handler, int priority) =>
+        (SetDialogCameraFn*)h.Chain(SymbolMap.SetDialogCamera, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.UpdateDriveMode"/>; returns the original, or null.</summary>
     public static UpdateDriveModeFn InstallUpdateDriveMode(this HookService h, UpdateDriveModeFn handler) =>
         (UpdateDriveModeFn)h.Install(SymbolMap.UpdateDriveMode, (IntPtr)handler);

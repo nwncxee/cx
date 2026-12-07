@@ -146,6 +146,11 @@ pub fn win_msg_hooked() -> bool {
 }
 
 #[inline]
+pub fn focused() -> bool {
+    FOCUSED.load(Ordering::Acquire)
+}
+
+#[inline]
 pub fn chord_gate_clear(any_owner: bool, any_suppress: bool) -> bool {
     cx_core::ui_arbiter::chord_gate_clear(
         FOCUSED.load(Ordering::Acquire),

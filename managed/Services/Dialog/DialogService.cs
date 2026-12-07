@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
 using CX.Services.Chat.Render;
@@ -28,6 +29,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     internal static Window NewWindow() => new(0, 0, 0, 0)
     {
         Focusable = false,
+        AllowsActionCamera = true,
         CapturesPointer = true,
         RaiseAboveNui = static () => DialogKnobs.AboveNui.V,
         DrawContent = Draw,
@@ -286,19 +288,24 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (_closeOrig != null) _closeOrig(self);
     }
 
-    /// <summary>Why CX's window would draw nothing for the node arriving, or null when it can draw it. Cutscene
-    /// mode, the server's cutscene GUI message and the H key all run <c>CGuiInGame::ToggleOff</c>, after which the
-    /// frame host's in-game gate stands every CX window down -- while the engine's own panel, activated after the
-    /// toggle, still shows. Read live off the panel's <c>CGuiInGame</c>: the gate is a frame behind.</summary>
+    /// <summary>Why CX's window would draw nothing for the node arriving, or null when it can draw it.
+    /// <c>CGuiInGame::ToggleOff</c> (the H key or cutscene mode) does NOT block CX's dialog -- just like the
+    /// stock conversation panel, <see cref="Draw"/> stays active while <see cref="GameGate.InWorld"/> is true.
+    /// Read live off the panel's <c>CGuiInGame</c>: the gate is a frame behind.</summary>
     private static string? PaintBlocked(IntPtr self)
     {
         var gui = new CGuiInGame(self);
         if (gui.IsNull) return "no in-game GUI";
-        if (gui.ToggledOff != 0) return "HUD hidden (cutscene mode, free camera or the H key)";
         if (gui.ChatWindow == IntPtr.Zero) return "no module loaded";
         if (TextRig.Atlas == null) return "no glyph sheet baked";
         return null;
     }
+
+    /// <summary>Whether CX's conversation window may draw this frame. Stays active when the HUD is toggled off
+    /// with <c>H</c> (<see cref="GameGate.InWorld"/> stays true), while yielding to the ESC/options menu and
+    /// main-menu / loading boundaries.</summary>
+    internal static bool ShouldDraw(bool inGame, bool inWorld, bool optionsOpen)
+        => (inGame || inWorld) && !optionsOpen;
 
     private static Reply[] MakeReplies(string[] texts, uint[] indices, int numOld)
     {
@@ -320,6 +327,11 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         _lastMx = x; _lastMy = y;
         if (!_open) return false;
+        if (MouseLookService.ActionHeld)
+        {
+            if (_hover != -1) { _hover = -1; Rebuild(); }
+            return false;
+        }
         switch (_grab)
         {
             case Grab.Move:
@@ -406,6 +418,12 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// <see cref="_pressConsumed"/> so a matching up is never dropped; a finished move/resize is the rect's set.</summary>
     public static bool OnMouseButton(bool down, int button, int x, int y)
     {
+        if (MouseLookService.ActionHeld)
+        {
+            if (!down && _pressConsumed) { _pressConsumed = false; return true; }
+            if (down && button == 1 && _visible) { _pressConsumed = true; return true; }
+            return false;
+        }
         if (!_open || button != 1)
         {
             // Await-node gap (window still visible + opaque after a pick): swallow left clicks that land ON the
@@ -472,7 +490,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// panel and there is something to scroll.</summary>
     public static bool OnMouseWheel(int dy)
     {
-        if (!_open) return false;
+        if (!_open || MouseLookService.ActionHeld) return false;
         DialogFrame? f = _frame;
         if (f == null) return false;
         float bodyTop = f.PanelY + f.TitleH;
@@ -506,7 +524,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// so the framework cursor fold shows the UI pointer and click routing reaches us.</summary>
     public static bool MouseOverUi(int x, int y)
     {
-        if (!_visible) return false;   // modal gate incl. the await-node gap; false during fade-out
+        if (!_visible || MouseLookService.ActionHeld) return false;   // modal gate incl. the await-node gap; false during fade-out or action-cam look
         DialogFrame? f = _frame;
         if (f == null) return false;
         return In(f.PanelX, f.PanelY, f.PanelW, f.TitleH + _bodyHPub, x, y);
@@ -822,7 +840,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         // Keep the chord-withhold flag in lockstep with the modal gate each frame (the close paths clear _visible
         // off the render thread); the synchronous set on open covers the first-key race before this runs.
         if (_window != null) _window.SuppressChords = _visible;
-        if (!GameGate.InGame) return;
+        if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen)) return;
         DialogFrame? f = _frame;
         if (f == null) return;
         if (_open && (Metrics.Scale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh))
@@ -1295,7 +1313,7 @@ public sealed unsafe partial class DialogService : IExtenderService
 
         // The handover: a reason string is what OnShowEntry turns into the stock-panel call.
         check.Expect(EngineLayout.GuiInGameToggledOff > 0 && EngineLayout.InGameGuiChatWindow > 0,
-          "the two CGuiInGame rows the handover reads have values on this build");
+          "the two CGuiInGame rows the handover checks have values on this build");
         byte[] fake = new byte[System.Math.Max(EngineLayout.GuiInGameToggledOff, EngineLayout.InGameGuiChatWindow) + sizeof(long)];
         fixed (byte* fp = fake)
         {
@@ -1307,12 +1325,34 @@ public sealed unsafe partial class DialogService : IExtenderService
             string? hudOff = PaintBlocked((IntPtr)fp);
             gui.ToggledOff = 0;
             string? clear = PaintBlocked((IntPtr)fp);
-            check.Expect(hudOff != null && hudOff != clear, "the HUD-hidden word alone sends the node to the stock panel");
+            check.Expect(hudOff == clear, "HUD hidden (ToggledOff=1) keeps the node in CX's conversation window");
             gui.ChatWindow = IntPtr.Zero;
             string? noModule = PaintBlocked((IntPtr)fp);
             check.Expect(noModule != null && noModule != clear, "a null chat window alone sends the node to the stock panel");
         }
         check.Expect(PaintBlocked(IntPtr.Zero) != null, "a node arriving with no in-game GUI goes to the stock panel");
+        check.Expect(ShouldDraw(inGame: true, inWorld: true, optionsOpen: false), "draws normally in-game with HUD visible");
+        check.Expect(ShouldDraw(inGame: false, inWorld: true, optionsOpen: false), "still draws when HUD is hidden via H (inGame=false, inWorld=true)");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: false, optionsOpen: false), "hidden on main menu / loading screen");
+        check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: true), "hidden while ESC/options panel is open");
+
+        // Dialog suppresses hotkey chords while still allowing Action Camera to stay active; other modals block both.
+        Window dlgWin = NewWindow();
+        Window modalWin = new(0, 0, 0, 0) { Focusable = false };
+        try
+        {
+            dlgWin.SuppressChords = true;
+            check.Expect(dlgWin.AllowsActionCamera && UiHost.AnySuppressChords && !UiHost.AnyBlocksActionCamera,
+                "dialog window suppresses chords without blocking action camera");
+            modalWin.SuppressChords = true;
+            check.Expect(UiHost.AnySuppressChords && UiHost.AnyBlocksActionCamera,
+                "ordinary modal window blocks both chords and action camera");
+        }
+        finally
+        {
+            UiHost.Unregister(modalWin);
+            UiHost.Unregister(dlgWin);
+        }
 
         Reply[] end = MakeReplies(System.Array.Empty<string>(), System.Array.Empty<uint>(), 0);
         check.Expect(end.Length == 1 && end[0].Selectable && end[0].Text == EndDialogLabel && end[0].ServerIndex == 0xffffffff,
