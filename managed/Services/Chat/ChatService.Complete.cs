@@ -8,17 +8,44 @@ using CX.Services.Nameplate;
 
 namespace CX.Services.Chat;
 
-/// <summary>Tab name completion in the input line (<c>chat.complete</c>): the one <see cref="NameCompleter"/> and the
-/// names it offers, read from the engine on the first Tab of a cycle.</summary>
+/// <summary>Outcome of a Tab keypress in the chat typing bar.</summary>
+internal enum TabOutcome
+{
+    None,
+    Completed,
+    CycledChannel,
+}
+
+/// <summary>Tab key handling in the input line (<c>chat.tab</c>): mutually exclusive name completion via the one
+/// <see cref="NameCompleter"/> (read from the engine on the first Tab of a cycle) or chat channel cycling.</summary>
 public sealed unsafe partial class ChatService
 {
     private static readonly NameCompleter _completer = new();
+    private static readonly Func<IReadOnlyList<string>> CompletionNamesFn = CompletionNames;
 
-    /// <summary>Tab / Shift+Tab: start a completion at the caret, or step the running one.</summary>
-    private static void Complete(bool back)
+    /// <summary>Tab / Shift+Tab in the typing bar. Ignores Ctrl/Alt chords (so Alt+Tab never switches channel or
+    /// completes). Dispatches strictly by <paramref name="tabMode"/> (<see cref="ChatKnobs.TabOff"/>,
+    /// <see cref="ChatKnobs.TabComplete"/>, or <see cref="ChatKnobs.TabChannel"/>).</summary>
+    internal static TabOutcome HandleTab(ChatWindow? win, EditBuffer edit, NameCompleter completer, bool shift, int mods,
+                                         int tabMode, Func<IReadOnlyList<string>> candidates)
     {
-        var r = _completer.Active ? _completer.Step(back) : _completer.Begin(Edit.Text, Edit.Cursor, CompletionNames());
-        if (r is var (start, end, with)) Edit.ReplaceRange(start, end, with);
+        if ((mods & (SdlKeymod.Ctrl | SdlKeymod.LAlt | SdlKeymod.RAlt)) != 0) return TabOutcome.None;
+        if (tabMode == ChatKnobs.TabComplete)
+        {
+            var r = completer.Active ? completer.Step(shift) : completer.Begin(edit.Text, edit.Cursor, candidates());
+            if (r is var (start, end, with))
+            {
+                edit.ReplaceRange(start, end, with);
+                return TabOutcome.Completed;
+            }
+            return TabOutcome.None;
+        }
+        if (tabMode == ChatKnobs.TabChannel && win != null && win.CycleChannel(shift))
+        {
+            win.Dirty = true;
+            return TabOutcome.CycledChannel;
+        }
+        return TabOutcome.None;
     }
 
     /// <summary>What Tab offers: the visible creatures of the current area, nearest first (the tab-target walk's

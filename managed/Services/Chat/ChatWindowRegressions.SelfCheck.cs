@@ -245,6 +245,80 @@ internal static class ChatWindowRegressions
             check.Expect(loaded.Windows[1].Tabs.Count == 1 && loaded.Windows[1].Tabs[0].Label == "Party", "loading preserves real windows past a dropped Tell window");
         }
 
+        // Tab dispatch: mutually exclusive modes (off / complete names / cycle chat channel) and Alt/Ctrl chord guard.
+        {
+            string[] roster = { "Aelar Galanodel", "Aeris", "Borin" };
+            var win = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
+            var edit = new EditBuffer();
+            var comp = new NameCompleter();
+
+            // TabChannel mode: Tab cycles Talk -> Shout -> Whisper (Shift+Tab steps back) on empty line AND mid-word,
+            // never completing names.
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabChannel, () => roster) == TabOutcome.CycledChannel
+                && win.SendChannel == Channel.Shout, "TabChannel: Tab on empty line cycles Talk -> Shout");
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabChannel, () => roster) == TabOutcome.CycledChannel
+                && win.SendChannel == Channel.Whisper, "TabChannel: second Tab cycles Shout -> Whisper");
+            check.Expect(ChatService.HandleTab(win, edit, comp, true, CX.Engine.SdlKeymod.Shift, ChatKnobs.TabChannel, () => roster) == TabOutcome.CycledChannel
+                && win.SendChannel == Channel.Shout, "TabChannel: Shift+Tab steps back Whisper -> Shout");
+            win.SendChannel = Channel.Talk;
+            edit.Load("*nods to Ae");
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabChannel, () => roster) == TabOutcome.CycledChannel
+                && win.SendChannel == Channel.Shout && edit.Text == "*nods to Ae" && !comp.Active,
+                "TabChannel: Tab mid-word cycles channel instead of completing a name");
+            win.SendChannel = Channel.Talk;
+
+            // Alt+Tab and Ctrl+Tab never cycle channel or complete names.
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, CX.Engine.SdlKeymod.LAlt, ChatKnobs.TabChannel, () => roster) == TabOutcome.None
+                && win.SendChannel == Channel.Talk, "Alt+Tab leaves chat channel untouched");
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, CX.Engine.SdlKeymod.Ctrl, ChatKnobs.TabChannel, () => roster) == TabOutcome.None
+                && win.SendChannel == Channel.Talk, "Ctrl+Tab leaves chat channel untouched");
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, CX.Engine.SdlKeymod.LAlt, ChatKnobs.TabComplete, () => roster) == TabOutcome.None
+                && edit.Text == "*nods to Ae", "Alt+Tab does not trigger name completion");
+
+            // TabComplete mode: completes and steps names; empty line or failed match NEVER switches channel.
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabComplete, () => roster) == TabOutcome.Completed
+                && edit.Text == "*nods to Aelar Galanodel" && win.SendChannel == Channel.Talk,
+                "TabComplete: Tab on partial word completes name without changing channel");
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabComplete, () => roster) == TabOutcome.Completed
+                && edit.Text == "*nods to Aeris" && win.SendChannel == Channel.Talk,
+                "TabComplete: repeated Tab steps active name completion");
+            comp.Reset();
+            edit.Clear();
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabComplete, () => roster) == TabOutcome.None
+                && win.SendChannel == Channel.Talk, "TabComplete: Tab on empty line does not cycle channel");
+            edit.Load("*nods to Xyz");
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabComplete, () => roster) == TabOutcome.None
+                && win.SendChannel == Channel.Talk && edit.Text == "*nods to Xyz",
+                "TabComplete: failed match leaves channel untouched");
+
+            // TabOff mode: Tab does nothing regardless of line contents.
+            edit.Load("*nods to Ae");
+            check.Expect(ChatService.HandleTab(win, edit, comp, false, 0, ChatKnobs.TabOff, () => roster) == TabOutcome.None
+                && win.SendChannel == Channel.Talk && edit.Text == "*nods to Ae",
+                "TabOff: Tab neither completes names nor cycles channel");
+
+            // Retired chat.complete migrates cleanly into chat.tab (0 -> off, explicit chat.tab wins).
+            string? oldComplete = Settings.Retired("chat.complete"), oldTab = Settings.Raw("chat.tab");
+            try
+            {
+                Settings.Forget("chat.complete"); Settings.Forget("chat.tab");
+                Settings.Read("chat.complete=0\n");
+                check.Expect(KnobGroup.Find("chat.complete") == null && Settings.Raw("chat.complete") == null
+                    && Settings.Raw("chat.tab") == "0",
+                    "retired chat.complete=0 migrates to chat.tab=0 and is dropped from live settings");
+
+                Settings.Forget("chat.complete"); Settings.Forget("chat.tab");
+                Settings.Read("chat.complete=0\nchat.tab=2\n");
+                check.Expect(Settings.Raw("chat.tab") == "2", "an explicit chat.tab=2 overrides retired chat.complete=0");
+            }
+            finally
+            {
+                Settings.Forget("chat.complete"); Settings.Forget("chat.tab");
+                if (oldComplete != null) Settings.Read($"chat.complete={oldComplete}\n");
+                if (oldTab != null) Settings.Read($"chat.tab={oldTab}\n");
+            }
+        }
+
         if (check.Ok) log.Info("ChatWindowRegressions.SelfCheck: passed");
     }
 }

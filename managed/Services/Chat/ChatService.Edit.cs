@@ -337,7 +337,7 @@ public sealed unsafe partial class ChatService
             case KeyEnd:       Edit.End(shift); break;
             case KeyUp:        ArrowKey(Edit, -1); break;
             case KeyDown:      ArrowKey(Edit, 1); break;
-            case KeyTab:       if (ChatKnobs.Complete.V) Complete(shift); break;
+            case KeyTab:       HandleTab(_focused, Edit, _completer, shift, mods, ChatKnobs.Tab.V, CompletionNamesFn); break;
         }
         Rebuild();   // caret move / edit / history recall all change the footer
     }

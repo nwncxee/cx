@@ -365,6 +365,7 @@ pub fn is_retired_key(key: &[u8]) -> bool {
         || ascii_eq_ignore_case(key, b"walls.floor")
         || ascii_eq_ignore_case(key, b"walls.radius")
         || ascii_eq_ignore_case(key, b"vfog.mist")
+        || ascii_eq_ignore_case(key, b"chat.complete")
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r => ensures true))]
@@ -523,6 +524,7 @@ mod tests {
         assert!(text_list_parse(b"|||").is_empty());
 
         assert!(is_retired_key(b"Walls.Radius"));
+        assert!(is_retired_key(b"Chat.Complete"));
         assert!(!is_retired_key(b"walls.other"));
 
         let mut km = knob_model_new(1, 1, true);
