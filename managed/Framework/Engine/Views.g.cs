@@ -371,13 +371,13 @@ global using unsafe RadialCreateSubMenuFn = delegate* unmanaged<nint, int, int>;
 global using unsafe RadialRecursiveAutoDeleteFn = delegate* unmanaged<nint, int>;
 global using unsafe SpellMenuTargetIsValidFn = delegate* unmanaged<nint, uint, ushort>;
 global using unsafe ToggleSpellBookFn = delegate* unmanaged<nint, void>;
-global using unsafe SendSpellMemorizeFn = delegate* unmanaged<nint, byte, uint, byte, byte, byte, int>;
-global using unsafe SendSpellUnmemorizeFn = delegate* unmanaged<nint, byte, byte, byte, int>;
+global using unsafe SendSpellMemorizeFn = delegate* unmanaged<nint, byte, uint, byte, byte, byte, void>;
+global using unsafe SendSpellUnmemorizeFn = delegate* unmanaged<nint, byte, byte, byte, void>;
 global using unsafe PerformCastSpellFn = delegate* unmanaged<nint, uint, uint, CX.Engine.VectorArg, byte, byte, byte, int, void>;
 global using unsafe PerformCastSlaFn = delegate* unmanaged<nint, uint, byte, uint, CX.Engine.VectorArg, void>;
 global using unsafe RulesMetaMagicCostFn = delegate* unmanaged<nint, byte, byte>;
 global using unsafe SpellGetLevelFn = delegate* unmanaged<nint, byte, byte>;
-global using unsafe StatsSpellMinAbilityMetFn = delegate* unmanaged<nint, byte, byte, int>;
+global using unsafe StatsSpellMinAbilityMetFn = delegate* unmanaged<nint, byte, byte, byte>;
 global using unsafe SpellActionTargetCtorFn = delegate* unmanaged<nint, nint>;
 global using unsafe SpellInfoPanelCtorFn = delegate* unmanaged<nint, uint, nint>;
 global using unsafe ModalPanelActivateFn = delegate* unmanaged<nint, void>;
@@ -2275,7 +2275,7 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     /// <inheritdoc cref="EngineLayout.StatsOverrideNameLen"/>
     public ref uint OverrideNameLen => ref *(uint*)(Ptr + EngineLayout.StatsOverrideNameLen);
     /// <inheritdoc cref="SymbolMap.StatsSpellMinAbilityMet"/>
-    public int StatsSpellMinAbilityMet(byte multiClass, byte level) => EngineFn.StatsSpellMinAbilityMet(Ptr, multiClass, level);
+    public byte StatsSpellMinAbilityMet(byte multiClass, byte level) => EngineFn.StatsSpellMinAbilityMet(Ptr, multiClass, level);
     /// <inheritdoc cref="EngineLayout.StatsStrength"/>
     public ref byte Strength => ref *(byte*)(Ptr + EngineLayout.StatsStrength);
 }
@@ -2725,6 +2725,8 @@ public readonly unsafe partial struct CNWSpell(IntPtr ptr)
     public Span<byte> IconResRef { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.SpellIconResRef), 16); }
     /// <inheritdoc cref="EngineLayout.SpellInnateLevel"/>
     public ref byte InnateLevel => ref *(byte*)(Ptr + EngineLayout.SpellInnateLevel);
+    /// <inheritdoc cref="EngineLayout.SpellMasterSpell"/>
+    public ref uint MasterSpell => ref *(uint*)(Ptr + EngineLayout.SpellMasterSpell);
     /// <inheritdoc cref="EngineLayout.SpellMetaMagic"/>
     public ref byte MetaMagic => ref *(byte*)(Ptr + EngineLayout.SpellMetaMagic);
     /// <inheritdoc cref="EngineLayout.SpellName"/>

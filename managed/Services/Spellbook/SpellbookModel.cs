@@ -123,7 +123,16 @@ internal sealed class SpellInfo
     public bool Hostile;
     public bool Spontaneous;
     public bool Defined;
+    /// <summary>Master spell ID from <c>CNWSpell::m_nMasterSpell</c> (<c>uint.MaxValue</c> when unset in tests, meaning self).</summary>
+    public uint MasterSpellId = uint.MaxValue;
+    /// <summary>Data-driven sub-radial spell IDs from <c>CNWSpell::m_pSubRadialSpell</c> (<c>SubRadSpell1..8</c>).</summary>
+    public uint[] SubSpells = Array.Empty<uint>();
     public byte[] NameUtf8 = Array.Empty<byte>();
+
+    /// <summary>Effective master spell ID (equals <see cref="SpellId"/> for non-sub-radial spells).</summary>
+    public uint EffectiveMasterId => MasterSpellId == uint.MaxValue ? SpellId : MasterSpellId;
+    /// <summary>True when <c>spells.2da</c> defines one or more sub-radial spell selections for this spell.</summary>
+    public bool HasSubSpells => SubSpells.Length > 0;
 }
 
 /// <summary>One known spell entry for a class &amp; level (may be a domain spell).</summary>
@@ -240,8 +249,17 @@ internal sealed class SpellbookSnapshot
         meta, MetaCosts[1], MetaCosts[2], MetaCosts[3], MetaCosts[4], MetaCosts[5], MetaCosts[6]);
 
     /// <summary>Look up live remaining casts for a configured radial wedge or spell entry, including
-    /// metamagic-adjusted casts for spontaneous casters using live ruleset costs.</summary>
-    public byte UsesLeftFor(uint spellId, byte multiClassIdx, byte domainLevel, byte meta)
+    /// metamagic-adjusted casts for spontaneous casters using live ruleset costs and master-spell fallback
+    /// for directly assigned sub-radial spells.</summary>
+    public byte UsesLeftFor(uint spellId, byte multiClassIdx, byte domainLevel, byte meta, uint masterSpellId = uint.MaxValue)
+    {
+        byte direct = UsesLeftDirect(spellId, multiClassIdx, domainLevel, meta);
+        if (direct > 0 || masterSpellId == uint.MaxValue || masterSpellId == spellId)
+            return direct;
+        return UsesLeftDirect(masterSpellId, multiClassIdx, domainLevel, meta);
+    }
+
+    private byte UsesLeftDirect(uint spellId, byte multiClassIdx, byte domainLevel, byte meta)
     {
         for (int i = 0; i < ReadySpells.Count; i++)
         {
@@ -271,5 +289,28 @@ internal sealed class SpellbookSnapshot
             }
         }
         return 0;
+    }
+
+    /// <summary>Compute contextual target relevance for <paramref name="info"/>, evaluating its data-driven
+    /// sub-spells when present so multi-purpose parent spells inherit the highest relevance of their sub-selections.</summary>
+    internal static byte ClassifyRelevance(byte targetKind, SpellInfo info, Func<uint, SpellInfo?>? lookup)
+    {
+        if (info.HasSubSpells && lookup != null)
+        {
+            byte best = SpellRelevance.Incompatible;
+            bool anySub = false;
+            for (int i = 0; i < info.SubSpells.Length; i++)
+            {
+                SpellInfo? sub = lookup(info.SubSpells[i]);
+                if (sub == null) continue;
+                anySub = true;
+                CX.Framework.RustHost.SpellClassifyTarget(targetKind, sub.TargetType, sub.Hostile, out byte subRel, out _);
+                if (subRel > best) best = subRel;
+                if (best == SpellRelevance.Recommended) return best;
+            }
+            if (anySub) return best;
+        }
+        CX.Framework.RustHost.SpellClassifyTarget(targetKind, info.TargetType, info.Hostile, out byte rel, out _);
+        return rel;
     }
 }

@@ -1236,8 +1236,8 @@ offset	CSteamInstalledMod	size	0x40	0x40	# InstalledModSize
 
 # ---- CX Spellbook, Quickcast & Spell Radial ----
 rva	_ZN10CGuiInGame15ToggleSpellBookEv	0x6fc790	# ToggleSpellBook
-rva	_ZN11CNWCMessage31SendPlayerToServerSpellMemorizeEhjhhh	0x9c2630	# SendSpellMemorize
-rva	_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh	0x9c1fc0	# SendSpellUnmemorize
+rva	_ZN11CNWCMessage31SendPlayerToServerSpellMemorizeEhjhhh	0x7c3870	# SendSpellMemorize
+rva	_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh	0x7c3960	# SendSpellUnmemorize
 rva	_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi	0x804d00	# PerformCastSpell
 rva	_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector	0x804e20	# PerformCastSla
 rva	_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh	0x7f7130	# StatsSpellMinAbilityMet
@@ -1274,6 +1274,7 @@ offset	CNWSpell	rangePtr	0x30	0x30	# SpellRangePtr
 offset	CNWSpell	vsPtr	0x40	0x40	# SpellVsPtr
 offset	CNWSpell	targetType	0x50	0x50	# SpellTargetType
 offset	CNWSpell	innateLevel	0x6f	0x6f	# SpellInnateLevel
+offset	CNWSpell	masterSpell	0x178	0x178	# SpellMasterSpell
 offset	CNWSpell	spontaneouslyCast	0x188	0x188	# SpellSpontaneouslyCast
 offset	CNWSpell	metaMagic	0x18c	0x18c	# SpellMetaMagic
 offset	CNWSpell	hostileSetting	0x194	0x194	# SpellHostileSetting

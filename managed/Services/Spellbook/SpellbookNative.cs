@@ -181,6 +181,10 @@ internal static unsafe class SpellbookNative
         string icon = DecodeResRef(sp.IconResRef);
         string range = ReadCString(sp.RangePtr);
         string vs = ReadCString(sp.VsPtr);
+        uint spellCount = (uint)arr.Count;
+        uint master = sp.MasterSpell;
+        if (master >= spellCount) master = spellId;
+        uint[] subSpells = ReadValidSubSpells(sp, spellId, spellCount);
 
         var info = new SpellInfo
         {
@@ -197,6 +201,8 @@ internal static unsafe class SpellbookNative
             Hostile = sp.HostileSetting != 0,
             Spontaneous = sp.SpontaneouslyCast != 0,
             Defined = defined,
+            MasterSpellId = master,
+            SubSpells = subSpells,
             NameUtf8 = Encoding.UTF8.GetBytes(name),
         };
         _s.SpellCache[spellId] = info;
@@ -701,6 +707,27 @@ internal static unsafe class SpellbookNative
     }
 
     // ---- helpers ----
+
+    internal static uint[] ReadValidSubSpells(CNWSpell sp, uint spellId, uint spellCount)
+    {
+        ReadOnlySpan<uint> rawSubs = sp.SubRadialList;
+        if (rawSubs.IsEmpty) return Array.Empty<uint>();
+        int valid = 0;
+        for (int i = 0; i < rawSubs.Length; i++)
+        {
+            uint sid = rawSubs[i];
+            if (sid < spellCount && sid != spellId) valid++;
+        }
+        if (valid == 0) return Array.Empty<uint>();
+        var result = new uint[valid];
+        int w = 0;
+        for (int i = 0; i < rawSubs.Length; i++)
+        {
+            uint sid = rawSubs[i];
+            if (sid < spellCount && sid != spellId) result[w++] = sid;
+        }
+        return result;
+    }
 
     private static string DecodeResRef(Span<byte> raw)
     {

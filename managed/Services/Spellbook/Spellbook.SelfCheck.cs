@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
@@ -408,6 +409,285 @@ internal static class SpellbookSelfCheck
             book.MouseMove(qbX, qbY);
             book.MouseButton(false, 1, qbX, qbY);
             check.Expect(unmemCount == 1, $"non-quickbar drop outside Spellbook still unmemorizes (unmem={unmemCount})");
+        }
+
+        // 15. Data-driven CNWSpell sub-radial & masterSpell view reads filter self-cycles and out-of-range sentinels
+        unsafe
+        {
+            var spellsBuf = new NativeBuffer<byte>();
+            var subsBuf = new NativeBuffer<uint>();
+            try
+            {
+                int stride = Math.Max(EngineLayout.SpellStride,
+                    Math.Max(EngineLayout.SpellMasterSpell + sizeof(uint),
+                        Math.Max(EngineLayout.SpellSubRadialSpellCount + 1,
+                            EngineLayout.SpellSubRadialSpells + IntPtr.Size)));
+                check.Expect(spellsBuf.Take(3 * stride) && subsBuf.Take(4), "stand-in CNWSpell buffers allocate");
+                subsBuf.Span[0] = 1u;           // valid sub-spell
+                subsBuf.Span[1] = 0u;           // self-cycle -> filtered
+                subsBuf.Span[2] = uint.MaxValue;// sentinel -> filtered
+                subsBuf.Span[3] = 2u;           // valid sub-spell
+                var spells = new CNWSpell((IntPtr)spellsBuf.Pointer);
+                spells[0].MasterSpell = 0u;
+                spells[0].SubRadialSpellCount = 4;
+                spells[0].SubRadialSpells = (IntPtr)subsBuf.Pointer;
+                spells[1].MasterSpell = 0u;
+                spells[2].MasterSpell = 0u;
+                uint[] filtered = SpellbookNative.ReadValidSubSpells(spells[0], 0u, 3u);
+                check.Expect(filtered.Length == 2 && filtered[0] == 1u && filtered[1] == 2u && spells[1].MasterSpell == 0u,
+                    $"ReadValidSubSpells reads CNWSpell.SubRadialList and filters invalid IDs (got len={filtered.Length})");
+            }
+            finally
+            {
+                spellsBuf.Free();
+                subsBuf.Free();
+            }
+        }
+
+        // 16. Sub-spell uses fallback, contextual relevance, Quickcast sub-menu trigger, Spell Radial sub-ring & cloning
+        {
+            var subDarkness = new SpellInfo { SpellId = 359, MasterSpellId = 358, Name = "Shadow Conjuration: Darkness", TargetType = 4, Hostile = true, Defined = true };
+            var subInvis = new SpellInfo { SpellId = 360, MasterSpellId = 358, Name = "Shadow Conjuration: Invisibility", TargetType = 3, Hostile = false, Defined = true };
+            var subArmor = new SpellInfo { SpellId = 361, MasterSpellId = 358, Name = "Shadow Conjuration: Mage Armor", TargetType = 3, Hostile = false, Defined = true };
+            var subMissile = new SpellInfo { SpellId = 362, MasterSpellId = 358, Name = "Shadow Conjuration: Magic Missile", TargetType = 2, Hostile = true, Defined = true };
+            var subSummon = new SpellInfo { SpellId = 363, MasterSpellId = 358, Name = "Shadow Conjuration: Summon Shadow", TargetType = 4, Hostile = false, Defined = true };
+            var parentShadow = new SpellInfo
+            {
+                SpellId = 358,
+                MasterSpellId = 358,
+                Name = "Shadow Conjuration",
+                TargetType = 1,
+                Hostile = false,
+                Defined = true,
+                SubSpells = new uint[] { 359, 360, 361, 362, 363 },
+            };
+            var normalSpell = new SpellInfo { SpellId = 107, MasterSpellId = 107, Name = "Magic Missile", TargetType = 2, Hostile = true, Defined = true };
+            var manySubs = new SpellInfo
+            {
+                SpellId = 900,
+                MasterSpellId = 900,
+                Name = "Custom 10-Sub Spell",
+                TargetType = 2,
+                Hostile = true,
+                Defined = true,
+                SubSpells = new uint[] { 901, 902, 903, 904, 905, 906, 907, 908, 909, 910 },
+            };
+
+            SpellInfo? Lookup(uint id) => id switch
+            {
+                358 => parentShadow,
+                359 => subDarkness,
+                360 => subInvis,
+                361 => subArmor,
+                362 => subMissile,
+                363 => subSummon,
+                107 => normalSpell,
+                900 => manySubs,
+                >= 901 and <= 910 => new SpellInfo { SpellId = id, MasterSpellId = 900, Name = $"Custom Sub {id - 900}", TargetType = 2, Hostile = true, Defined = true },
+                _ => null,
+            };
+
+            // 15a. Master-spell UsesLeftFor fallback for directly-assigned sub-spell
+            var snap = new SpellbookSnapshot { CharacterKey = "selfcheck_sub_char", OwnedMetaMask = MetaMagicDef.Empower };
+            snap.ReadySpells.Add(new ReadySpellEntry(358, 0, 10, 4, 0, MetaMagicDef.Empower, false, 3, parentShadow));
+            snap.ReadySpells.Add(new ReadySpellEntry(107, 0, 10, 1, 0, 0, false, 2, normalSpell));
+            snap.ReadySpells.Add(new ReadySpellEntry(900, 0, 10, 5, 0, 0, false, 1, manySubs));
+            byte subUsesEmp = snap.UsesLeftFor(362, 0, 0, MetaMagicDef.Empower, subMissile.EffectiveMasterId);
+            byte subUsesNorm = snap.UsesLeftFor(362, 0, 0, 0, subMissile.EffectiveMasterId);
+            check.Expect(subUsesEmp == 3 && subUsesNorm == 0,
+                $"UsesLeftFor resolves sub-spell casts via MasterSpellId (emp={subUsesEmp}, norm={subUsesNorm})");
+
+            // 15b. Contextual target relevance inherits best relevance across sub-spells
+            byte relHostile = SpellbookSnapshot.ClassifyRelevance(SpellTargetKind.Hostile, parentShadow, Lookup);
+            byte relFriend = SpellbookSnapshot.ClassifyRelevance(SpellTargetKind.Friend, parentShadow, Lookup);
+            byte relDoor = SpellbookSnapshot.ClassifyRelevance(SpellTargetKind.Door, parentShadow, Lookup);
+            check.Expect(relHostile == SpellRelevance.Recommended && relFriend == SpellRelevance.Recommended && relDoor == SpellRelevance.Incompatible,
+                $"ClassifyRelevance evaluates sub-spells for parent spell (hostile={relHostile}, friend={relFriend}, door={relDoor})");
+
+            // 15c. Quickcast opens sub-menu on left-click for parent spell, casts directly for normal spell
+            bool savedCompact = SpellbookKnobs.QuickcastCompact.V;
+            bool savedLocked = SpellbookKnobs.QuickcastLocked.V;
+            bool savedReadyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
+            string savedCtx = SpellbookKnobs.QuickcastContext.V;
+            try
+            {
+                SpellbookKnobs.QuickcastCompact.Set(false);
+                SpellbookKnobs.QuickcastLocked.Set(true);
+                SpellbookKnobs.QuickcastReadyOnly.Set(true);
+                SpellbookKnobs.QuickcastContext.Set(SpellbookKnobs.ContextOff);
+                var qc = new QuickcastWindow { Open = true, LookupSpell = Lookup };
+                uint qcCastId = 0, qcSubId = 0;
+                qc.OnCast = (e, _) => qcCastId = e.SpellId;
+                qc.OnSubSpellMenu = (_, _, e, _) => qcSubId = e.SpellId;
+                qc.Layout(1280, 720, 1f);
+                var qcBg = new VertexBatch(body.SolidU, body.SolidV);
+                var qcFg = new VertexBatch(small.SolidU, small.SolidV);
+                var qcIcons = new List<SpellIconQuad>();
+                var qcSnap = new SpellbookSnapshot();
+                qcSnap.ReadySpells.Add(new ReadySpellEntry(358, 0, 10, 4, 0, 0, false, 3, parentShadow));
+                qcSnap.ReadySpells.Add(new ReadySpellEntry(107, 0, 10, 1, 0, 0, false, 2, normalSpell));
+                qc.Draw(qcSnap, new HashSet<uint>(), null, qcBg, qcFg, body, small, qcIcons);
+                // Level 4 header + first row (358) is at top of body, level 1 header + row (107) below it
+                float clickX = qc.X + 40f;
+                float parentRowY = qc.Y + 6f + 4f + 18f + 2f + 12f;
+                float normalRowY = parentRowY + 24f + 2f + 4f + 18f + 2f;
+                qc.MouseButton(true, 1, clickX, parentRowY, 0);
+                check.Expect(qcSubId == 358 && qcCastId == 0,
+                    $"Quickcast left-click on sub-spell parent opens sub-menu instead of casting master (sub={qcSubId}, cast={qcCastId})");
+                qcSubId = 0;
+                qc.MouseButton(true, 1, clickX, normalRowY, 0);
+                check.Expect(qcCastId == 107 && qcSubId == 0,
+                    $"Quickcast left-click on normal spell casts directly (cast={qcCastId}, sub={qcSubId})");
+            }
+            finally
+            {
+                SpellbookKnobs.QuickcastCompact.Set(savedCompact);
+                SpellbookKnobs.QuickcastLocked.Set(savedLocked);
+                SpellbookKnobs.QuickcastReadyOnly.Set(savedReadyOnly);
+                SpellbookKnobs.QuickcastContext.Set(savedCtx);
+            }
+
+            // 15d. Spell Radial enters sub-spell ring on key/click/flick, casts chosen sub-spell with parent meta/class, and supports >8 sub-spell paging
+            var savedProf2 = SpellbookKnobs.RadialProfiles.Pairs;
+            var savedPages2 = SpellbookKnobs.RadialPages.Pairs;
+            try
+            {
+                var rad = new SpellRadialWindow { LookupSpell = Lookup };
+                uint castId = 0;
+                byte castClass = 255, castMeta = 255;
+                bool castSelf = false;
+                rad.OnCast = (sid, ci, _, meta, self) => { castId = sid; castClass = ci; castMeta = meta; castSelf = self; };
+
+                rad.AssignWedge("selfcheck_sub_char", 0, 0, 358, 0, 0, MetaMagicDef.Empower);
+                rad.AssignWedge("selfcheck_sub_char", 0, 1, 900, 0, 0, 0);
+                rad.OpenAt(640f, 360f, 1280, 720, "selfcheck_sub_char", openedByButton: 3);
+                var rBg = new VertexBatch(body.SolidU, body.SolidV);
+                var rFg = new VertexBatch(small.SolidU, small.SolidV);
+                rad.Draw(snap, null, rBg, rFg, body, small, new List<SpellIconQuad>());
+
+                // Flick-release North onto wedge 0 (Shadow Conjuration) opens sub-menu instead of casting master
+                rad.MouseButton(false, 3, 640f, 220f);
+                check.Expect(rad.Open && rad.InSubMenu && rad.ActiveWedgeCount == 5 && castId == 0,
+                    $"Spell Radial flick-release on parent spell opens 5-wedge sub-menu (open={rad.Open}, sub={rad.InSubMenu}, n={rad.ActiveWedgeCount}, cast={castId})");
+
+                // Out-of-range key '6' in 5-sub-spell ring is ignored
+                rad.Key('6', 0);
+                check.Expect(rad.Open && rad.InSubMenu && castId == 0,
+                    "out-of-range number key in sub-spell ring does not cast or close");
+
+                // Backspace exits sub-menu back to main 8-wedge ring
+                rad.Key(8, 0);
+                check.Expect(rad.Open && !rad.InSubMenu && rad.ActiveWedgeCount == 8,
+                    $"Backspace exits sub-spell ring back to main page (open={rad.Open}, sub={rad.InSubMenu}, n={rad.ActiveWedgeCount})");
+
+                // Key '1' enters sub-menu; Shift+'4' casts 4th sub-spell (Magic Missile = 362) with Empower + forceSelf
+                rad.Key('1', 0);
+                check.Expect(rad.Open && rad.InSubMenu && rad.ActiveWedgeCount == 5, "key '1' enters sub-spell ring");
+                rad.Key('4', SdlKeymod.Shift);
+                check.Expect(!rad.Open && !rad.InSubMenu && castId == 362 && castClass == 0 && castMeta == MetaMagicDef.Empower && castSelf,
+                    $"Shift+'4' in sub-spell ring casts sub-spell 362 with parent Empower+self (cast={castId}, meta={castMeta}, self={castSelf})");
+
+                // >8 sub-spell pagination: wedge 1 has 10 sub-spells (page 0 = 8, page 1 = 2)
+                castId = 0;
+                rad.OpenAt(640f, 360f, 1280, 720, "selfcheck_sub_char");
+                rad.Draw(snap, null, rBg, rFg, body, small, new List<SpellIconQuad>());
+                rad.Key('2', 0);
+                check.Expect(rad.InSubMenu && rad.ActiveWedgeCount == 8, $"10-sub spell page 0 shows 8 wedges (got {rad.ActiveWedgeCount})");
+                rad.Key('e', 0);
+                check.Expect(rad.InSubMenu && rad.ActiveWedgeCount == 2, $"10-sub spell page 1 shows 2 wedges (got {rad.ActiveWedgeCount})");
+                rad.Key('2', 0);
+                check.Expect(!rad.Open && castId == 910, $"key '2' on sub-page 1 casts 10th sub-spell 910 (got {castId})");
+
+                // 15e. Cross-character clone remaps directly-assigned sub-spell via MasterSpellId
+                string subSrc = "selfcheck_srv_sub" + PlayerIdentity.Sep + "IllusionistA";
+                string subDst = "selfcheck_srv_sub" + PlayerIdentity.Sep + "IllusionistB";
+                ReadOnlySpan<CxRadialSlotEntry> subSlots = stackalloc CxRadialSlotEntry[]
+                {
+                    new() { Page = 0, Wedge = 0, SpellId = 362, ClassIdx = 1, DomainLevel = 0, Meta = 0 },
+                };
+                SpellbookStore.SaveRadialProfile(subSrc, "illusion", subSlots, SpellbookStore.DefaultPageNames);
+                var dstSnap = new SpellbookSnapshot { CharacterKey = subDst };
+                var dstCv = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
+                dstCv.ClearLevels();
+                dstCv.Known[4].Add(new KnownSpellItem(358, false, 4)); // knows master 358, not sub 362 directly
+                dstSnap.Classes.Add(dstCv);
+                rad.CloneProfileFrom(subDst, SpellbookStore.IdentityKey(subSrc), "illusion", "IllusionistA", dstSnap,
+                    out int subCopied, out int subMissing, out int subUnknown);
+                Span<CxRadialSlotEntry> subLoaded = stackalloc CxRadialSlotEntry[SpellbookStore.MaxRadialSlots];
+                int subLoadedCount = SpellbookStore.LoadRadialProfile(subDst, rad.ActiveProfile, subLoaded, new string[SpellbookStore.MaxRadialPages]);
+                check.Expect(subCopied == 1 && subMissing == 0 && subUnknown == 0
+                          && subLoadedCount == 1 && subLoaded[0].SpellId == 362 && subLoaded[0].ClassIdx == 0,
+                    $"CloneProfileFrom remaps directly-assigned sub-spell 362 via master 358 (copied={subCopied}, id={subLoaded[0].SpellId}, ci={subLoaded[0].ClassIdx})");
+            }
+            finally
+            {
+                SpellbookKnobs.RadialProfiles.Replace(savedProf2);
+                SpellbookKnobs.RadialPages.Replace(savedPages2);
+            }
+        }
+
+        // 17. SpellbookWindow domain spell memorization uses any empty slot (IsDomain=false when empty) and Clear Lv two-click confirms unmemorize
+        {
+            var snap = new SpellbookSnapshot();
+            var cv = new CasterClassView { MultiClassIdx = 0, ClassId = 2, ClassName = "Cleric", MemorizesSpells = true, PickDomains = true };
+            cv.ClearLevels();
+            cv.MinAbilityMet[1] = true;
+            cv.Known[1].Add(new KnownSpellItem(32, IsDomain: true, BaseLevel: 1));
+            cv.Memorized[1].Add(new MemSlotItem(SlotIdx: 0, SpellId: 58, Meta: 0, IsDomain: false, Readied: true));
+            cv.Memorized[1].Add(new MemSlotItem(SlotIdx: 1, SpellId: uint.MaxValue, Meta: 0, IsDomain: false, Readied: false));
+            snap.Classes.Add(cv);
+
+            var book = new SpellbookWindow
+            {
+                Open = true,
+                LookupSpell = id => id switch
+                {
+                    32 => new SpellInfo { SpellId = 32, Name = "Cure Light Wounds", Defined = true },
+                    58 => new SpellInfo { SpellId = 58, Name = "Bless", Defined = true },
+                    _ => null,
+                },
+            };
+            book.Layout(1280, 720, 1f);
+            var bg = new VertexBatch(body.SolidU, body.SolidV);
+            var fg = new VertexBatch(small.SolidU, small.SolidV);
+            var icons = new List<SpellIconQuad>();
+            var excl = new HashSet<uint>();
+
+            // Draw level 0, click level 1 pill
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            float lvPillY = book.Y + 84f + 15f;
+            float lvCellW = (book.W - 16f - 4f * 9f) / 10f;
+            float lv1X = book.X + 8f + 1f * (lvCellW + 4f) + lvCellW * 0.5f;
+            book.MouseButton(true, 1, lv1X, lvPillY);
+            book.MouseButton(false, 1, lv1X, lvPillY);
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+
+            uint memSid = 0; byte memSlot = 255, memDom = 255;
+            book.OnMemorize = (_, sid, slot, dom, _) => { memSid = sid; memSlot = slot; memDom = dom; };
+            int unmemCount = 0; byte unmemLv = 255, unmemSlot = 255;
+            book.OnUnmemorize = (_, lv, slot) => { unmemCount++; unmemLv = lv; unmemSlot = slot; };
+
+            // Click known domain spell in left column -> memorizes into empty slot 1 with domainLevel=1
+            float knownRowX = book.X + book.W * 0.25f;
+            float firstRowY = book.Y + 26f + 4f + 24f + 4f + 22f + 4f + 30f + 4f + 22f + 6f + 22f + 14f;
+            book.MouseButton(true, 1, knownRowX, firstRowY);
+            book.MouseButton(false, 1, knownRowX, firstRowY);
+            check.Expect(memSid == 32 && memSlot == 1 && memDom == 1,
+                $"clicking known domain spell memorizes into empty slot 1 with domainLevel=1 (sid={memSid}, slot={memSlot}, dom={memDom})");
+
+            // Click Clear Lv once (arms confirmation, 0 unmemorizes), click again (unmemorizes slot 0)
+            float clearX = book.X + book.W - 24f;
+            float clearY = book.Y + 26f + 4f + 24f + 4f + 22f + 4f + 30f + 4f + 22f + 6f + 11f;
+            book.MouseButton(true, 1, clearX, clearY);
+            book.MouseButton(false, 1, clearX, clearY);
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            check.Expect(unmemCount == 0, $"first Clear Lv click asks for confirmation without unmemorizing (count={unmemCount})");
+            book.MouseButton(true, 1, clearX, clearY);
+            book.MouseButton(false, 1, clearX, clearY);
+            check.Expect(unmemCount == 1 && unmemLv == 1 && unmemSlot == 0,
+                $"second Clear Lv click unmemorizes slot 0 at level 1 (count={unmemCount}, lv={unmemLv}, slot={unmemSlot})");
         }
     }
 }
