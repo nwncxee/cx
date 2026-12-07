@@ -1007,19 +1007,23 @@ The same submenu holds group `actioncam` (513, *Action camera*), no master: the 
 
 **Targeting** — group `tabtarget` (520). Master = the whole mode; off = stock Tab and stock
 clicks, the lock and any pending preview cast dropped on the off edge. With it on, its cast
-mode supersedes the mode's `autotarget`. Header: "Clicking a matching target picks it without
-sending its default action; under the Hostile filter friendly and neutral NPCs still open
-dialogue on a left-click…"
+mode supersedes the mode's `autotarget`. Header: "Left-clicking a hostile creature locks it and
+(when Left-click attacks enemy is on) also attacks it as in the stock game…"
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
-| tabtarget.enabled | Enable tab-target mode | T | **off** | U | L | — | MMO-style targeting: pick one target with Tab or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones. |
-| tabtarget.cast | Cast mode | D | Normal / Quick / Quick with preview · Quick | U | L | — | Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-targeted spell, the normal targeting cursor stays up. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels. |
-| tabtarget.cyclekey | Cycle key | K | Tab | U | L | — | Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back. Keys only, no thumb button. |
+| tabtarget.enabled | Enable tab-target mode | T | **off** | U | L | — | MMO-style targeting: pick one target with Tab, an ally key, a party portrait, or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones. |
+| tabtarget.cast | Cast mode | D | Normal / Quick / Quick with preview · Quick | U | L | — | Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-only spell (or any area spell when Manual aim for area spells is on), the normal targeting cursor stays up. Quick with preview: hold the quickbar key to keep the targeting reticle up -- left-click to place manually, right-click or Escape to cancel, or release the key to fire at your locked target (or at the cursor when manual/ground-targeted). |
+| tabtarget.clickattack | Left-click attacks enemy | T | **on** | U | L | — | Left-clicking a hostile creature selects it as your target and starts attacking, matching stock left-click parity. Turn off for pure casters so clicking an enemy locks them without entering melee. |
+| tabtarget.manualarea | Manual aim for area spells | T | **off** | U | L | — | Spells, feats and items that can target the ground (such as Fireball, Grease or Web) always keep manual targeting up so you can place them without hitting allies. Pure single-target spells and abilities still quick-cast at your locked target. |
+| tabtarget.cyclekey | Cycle key | K | Tab | U | L | — | Locks the candidate nearest the centre of the screen matching Target filter, then steps through the others. Shift with it steps back. Keys only, no thumb button. |
+| tabtarget.allykey | Cycle ally key | K | Unbound | U | L | — | Cycles through party members (or non-hostile creatures when solo) without changing Target filter. Shift with it steps back. Locked allies stay locked even off-camera. Keys only. |
+| tabtarget.attackkey | Attack target key | K | Unbound | U | L | — | Starts attacking your locked hostile target (or bashable object) with no mouse click. With no target locked, locks and attacks the nearest hostile creature. Keys only. |
 | tabtarget.clearkey | Clear key | K | Backspace | U | L | — | Drops the lock. Keys only. |
 | tabtarget.camera | After picking a target | D | Nothing / Turn the camera to it / Lock the camera on it · Turn | U | L | — | Turn: the camera swings once to look at the new target. Lock on: it keeps looking at the target as you both move, until you press the lock key; the turn and strafe keys then run you sideways around the target. |
-| tabtarget.lockkey | Lock-on key | K | F | U | L | — | Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go. Keys only. |
-| tabtarget.filter | Target filter | D | Hostile creatures / All creatures · Hostile creatures | U | L | — | Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; all creatures lets you lock an ally for a heal. |
+| tabtarget.lockkey | Lock-on key | K | F | U | L | — | Locks the camera on your current target (hostile or ally), or picks the candidate nearest the middle of the screen if nothing is locked; pressed while locked on, lets go. Keys only. |
+| tabtarget.filter | Target filter | D | Hostile creatures / All creatures / Party members / Friendly & neutral · Hostile creatures | U | L | — | Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; All creatures locks any creature; Party members locks only creatures on your party bar; Friendly & neutral locks non-hostile creatures. |
+| tabtarget.partylock | Party bar click locks target | T | **on** | U | L | — | Left-clicking a party member's portrait on the party bar locks them as your target instead of opening a /tell prompt, so healers can hold focus on a tank without losing keyboard control. Locked party members stay locked even off-camera. Ctrl+click and right-click keep their stock actions. |
 | tabtarget.objects | Include placeables and doors | T | off | U | L | — | Tab and clicks can also lock a lever, chest or door. |
 | tabtarget.range | Maximum range | S | 5–80 m step 1 · 30 | U | L | — | Tab ignores anything farther from you than this. |
 | tabtarget.tilt | Target within | S | 0–25 ° of the centre step 1 · 12 | A | L | — | The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it it tilts just enough to bring it back. 0 always puts the target dead centre. |

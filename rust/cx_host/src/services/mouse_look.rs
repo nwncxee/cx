@@ -892,6 +892,25 @@ pub fn takes_an_object(self_ptr: isize) -> bool {
 }
 
 #[inline]
+pub fn allows_ground(self_ptr: isize) -> bool {
+    if self_ptr == 0 {
+        return false;
+    }
+    let at = CActionTarget::new(self_ptr);
+    let n = unsafe { at.allowed_count() };
+    let a = unsafe { at.allowed() as *const i32 };
+    if a.is_null() || n <= 0 {
+        return false;
+    }
+    for i in 0..(n as usize) {
+        if unsafe { *a.add(i * 2) } == GROUND_TARGET_TYPE {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
 fn hovered_oid() -> u32 {
     let cre = player_creature();
     if cre == 0 {

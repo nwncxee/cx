@@ -19,7 +19,7 @@ public sealed unsafe partial class MouseLookService
         foreach (KnobGroup g in KnobGroup.All)
             foreach (Knob k in g.Knobs)
                 if (k.Label == Label && k is Knob<string> s) keyRows.Add(s);
-        var rows = new List<Knob>(keyRows) { ActionCam.Migrated, TabTarget.Enabled, TabTarget.CycleKey, TabTarget.ClearKey, TabTarget.LockKey };
+        var rows = new List<Knob>(keyRows) { ActionCam.Migrated, TabTarget.Enabled, TabTarget.CycleKey, TabTarget.AllyKey, TabTarget.AttackKey, TabTarget.ClearKey, TabTarget.LockKey };
         foreach (CameraModeKnobs m in CameraModes.ByMode) { rows.Add(m.Enabled); rows.Add(m.Action); }
         Knob[] touched = rows.ToArray();
         string[] stored = Array.ConvertAll(touched, k => k.FormatStored());
@@ -61,10 +61,10 @@ public sealed unsafe partial class MouseLookService
                 check.Expect(topDown, "E3 control: Top Down, whose CX camera is on, keeps its action camera and its ] toggle");
             }
 
-            // Given the action camera toggle key row, or a targeting key row (Cycle, Clear, Lock-on)
+            // Given the action camera toggle key row, or a targeting key row (Cycle, Ally, Attack, Clear, Lock-on)
             // When the player clicks it, presses #, then clicks it again and presses Backspace
             // Then the row waits for a key like the Interact rows, binds #, and Backspace leaves it binding nothing
-            var rowsToBind = new List<Knob<string>>(keyRows) { TabTarget.CycleKey, TabTarget.ClearKey, TabTarget.LockKey };
+            var rowsToBind = new List<Knob<string>>(keyRows) { TabTarget.CycleKey, TabTarget.AllyKey, TabTarget.AttackKey, TabTarget.ClearKey, TabTarget.LockKey };
             foreach (Knob<string> key in rowsToBind)
             {
                 Fresh();
@@ -79,7 +79,7 @@ public sealed unsafe partial class MouseLookService
                 p.Key(0x08);
                 check.Expect(waited && bound && waitedAgain && key.V == "",
                     $"E4 the {key.Key} row waits for a key ({waited}, again {waitedAgain}), binds # ({bound}) and Backspace clears it ('{key.V}')");
-                if (key != TabTarget.CycleKey && key != TabTarget.ClearKey && key != TabTarget.LockKey)
+                if (key != TabTarget.CycleKey && key != TabTarget.AllyKey && key != TabTarget.AttackKey && key != TabTarget.ClearKey && key != TabTarget.LockKey)
                     check.Expect(ToggleCodeIn(1) == 0, $"E4 a cleared toggle key binds nothing: top-down toggle {ToggleCodeIn(1)}");
             }
 

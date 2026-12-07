@@ -2710,6 +2710,14 @@ internal static unsafe class SymbolMap
     /// What <c>CPanelActionQueue::HandleActionClick</c> sends when a player cancels an action-queue icon.</summary>
     [Fn("void(IntPtr msg, ushort actionType, ushort groupId)")]
     public const string SendInputCancelAction = "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt";
+    /// <summary><c>..._Attack(uint oid)</c> @0x7ff5f0 (rva 0x7bf180), major 6 minor 2. What
+    /// <c>CNWCCreature::PerformAttack</c> and <c>PerformDefaultActionOnCreature</c> send to attack a target.</summary>
+    [Fn("void(IntPtr msg, uint oid)")]
+    public const string SendInputAttack = "_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj";
+    /// <summary><c>CPanelPartyMember::HandlePortraitClick()</c> @0x699820 (rva 0x852390) -- left-click callback on a
+    /// party bar portrait; without Ctrl notifies the server and opens a /tell prompt for PCs.</summary>
+    [Fn("void(CPanelPartyMember this)")]
+    public const string PartyMemberPortraitClick = "_ZN17CPanelPartyMember19HandlePortraitClickEv";
 
     // ---- the engine's debug string layer ----
     /// <summary><c>AurPrintString(const char* text, int col, int row, float r, float g, float b, float a, const char*
@@ -3683,6 +3691,8 @@ internal static unsafe class SymbolMap
         [SendInputSplitItem]     = At(),   // 6 / 23
         [SendInputMergeItem]     = At(),   // 6 / 22
         [SendInputCancelAction]  = At(),   // 6 / 20
+        [SendInputAttack]        = At(),   // 6 / 2
+        [PartyMemberPortraitClick] = At(), // PB_PNL_MEMBER ctor +0x120 callback; member oid at +0x328
 
         // ---- the camera seam ---- both name-exported (Camera and CNWTileSet are in nwmain.exe's export table,
         // confirmed against it: ?RenderScene@Camera@@UEAAXXZ and ?GetEnvMapResRef@CNWTileSet@@QEAA?AVCResRef@@XZ).

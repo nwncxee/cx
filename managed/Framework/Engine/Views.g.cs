@@ -494,6 +494,8 @@ global using unsafe SendInputUseObjectFn = delegate* unmanaged<nint, uint, int, 
 global using unsafe SendInputSplitItemFn = delegate* unmanaged<nint, uint, int, void>;
 global using unsafe SendInputMergeItemFn = delegate* unmanaged<nint, uint, uint, void>;
 global using unsafe SendInputCancelActionFn = delegate* unmanaged<nint, ushort, ushort, void>;
+global using unsafe SendInputAttackFn = delegate* unmanaged<nint, uint, void>;
+global using unsafe PartyMemberPortraitClickFn = delegate* unmanaged<nint, void>;
 global using unsafe AurPrintStringFn = delegate* unmanaged<byte*, int, int, float, float, float, float, byte*, void>;
 global using unsafe CameraRenderSceneFn = delegate* unmanaged<nint, void>;
 global using unsafe CameraUpscaleViewportFn = delegate* unmanaged<nint, float*, float*, float*, byte>;
@@ -1671,6 +1673,8 @@ public readonly unsafe partial struct CGuiInGame(IntPtr ptr)
     public void InvHandleInvButton() => EngineFn.InvHandleInvButton(Ptr);
     /// <inheritdoc cref="EngineLayout.InGameGuiOptionsPanel"/>
     public ref IntPtr OptionsPanel => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiOptionsPanel);
+    /// <inheritdoc cref="EngineLayout.GuiInGamePartyBar"/>
+    public ref CPanelPartyBar PartyBarPanel => ref *(CPanelPartyBar*)(Ptr + EngineLayout.GuiInGamePartyBar);
     /// <inheritdoc cref="SymbolMap.PrepChatPromptForTell"/>
     public void PrepChatPromptForTell(IntPtr player) => EngineFn.PrepChatPromptForTell(Ptr, player);
     /// <inheritdoc cref="EngineLayout.InGameGuiQuickbar"/>
@@ -2929,6 +2933,8 @@ public readonly unsafe partial struct CPanelActionQueueButton(IntPtr ptr)
     public ref ushort ActionType => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnType);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnGroup"/>
     public ref ushort GroupId => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnGroup);
+    /// <inheritdoc cref="EngineLayout.ActionQueueBtnSpecialAttack"/>
+    public ref int IsSpecialAttack => ref *(int*)(Ptr + EngineLayout.ActionQueueBtnSpecialAttack);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnTarget"/>
     public ref uint TargetId => ref *(uint*)(Ptr + EngineLayout.ActionQueueBtnTarget);
 }
@@ -2987,6 +2993,32 @@ public readonly unsafe partial struct CPanelInventory(IntPtr ptr)
     public CGuiLabel MaxWeightLabel => new(Ptr + EngineLayout.InvMaxWeightLabel);
     /// <inheritdoc cref="EngineLayout.InvShownOid"/>
     public ref uint ShownOid => ref *(uint*)(Ptr + EngineLayout.InvShownOid);
+}
+
+/// <summary>Typed view of an engine <c>CPanelPartyBar*</c>.</summary>
+public readonly unsafe partial struct CPanelPartyBar(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.PartyBarMemberCount"/>
+    public ref int MemberCount => ref *(int*)(Ptr + EngineLayout.PartyBarMemberCount);
+    /// <inheritdoc cref="EngineLayout.PartyBarMembers"/>
+    public ref IntPtr Members => ref *(IntPtr*)(Ptr + EngineLayout.PartyBarMembers);
+}
+
+/// <summary>Typed view of an engine <c>CPanelPartyMember*</c>.</summary>
+public readonly unsafe partial struct CPanelPartyMember(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.PartyMemberObjectId"/>
+    public ref uint ObjectId => ref *(uint*)(Ptr + EngineLayout.PartyMemberObjectId);
+    /// <inheritdoc cref="SymbolMap.PartyMemberPortraitClick"/>
+    public void PartyMemberPortraitClick() => EngineFn.PartyMemberPortraitClick(Ptr);
 }
 
 /// <summary>Typed view of an engine <c>CPanelQuickBar*</c>.</summary>
@@ -3196,6 +3228,8 @@ public readonly unsafe partial struct CTwoDimArrays(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.TwoDimActions"/>
+    public ref IntPtr Actions => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimActions);
     /// <inheritdoc cref="EngineLayout.TwoDimAppearance"/>
     public ref IntPtr Appearance => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimAppearance);
     /// <inheritdoc cref="EngineLayout.TwoDimCloakModel"/>
@@ -6633,6 +6667,14 @@ public static unsafe class EngineFn
     private static bool _SendInputCancelActionDone;
     /// <inheritdoc cref="SymbolMap.SendInputCancelAction"/>
     public static SendInputCancelActionFn SendInputCancelAction => (SendInputCancelActionFn)(_SendInputCancelActionDone ? _SendInputCancelAction : Resolve(ref _SendInputCancelAction, ref _SendInputCancelActionDone, SymbolMap.SendInputCancelAction));
+    private static IntPtr _SendInputAttack;
+    private static bool _SendInputAttackDone;
+    /// <inheritdoc cref="SymbolMap.SendInputAttack"/>
+    public static SendInputAttackFn SendInputAttack => (SendInputAttackFn)(_SendInputAttackDone ? _SendInputAttack : Resolve(ref _SendInputAttack, ref _SendInputAttackDone, SymbolMap.SendInputAttack));
+    private static IntPtr _PartyMemberPortraitClick;
+    private static bool _PartyMemberPortraitClickDone;
+    /// <inheritdoc cref="SymbolMap.PartyMemberPortraitClick"/>
+    public static PartyMemberPortraitClickFn PartyMemberPortraitClick => (PartyMemberPortraitClickFn)(_PartyMemberPortraitClickDone ? _PartyMemberPortraitClick : Resolve(ref _PartyMemberPortraitClick, ref _PartyMemberPortraitClickDone, SymbolMap.PartyMemberPortraitClick));
     private static IntPtr _AurPrintString;
     private static bool _AurPrintStringDone;
     /// <inheritdoc cref="SymbolMap.AurPrintString"/>
@@ -9721,6 +9763,18 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendInputCancelAction"/>; returns the slot holding the next layer, or null.</summary>
     public static SendInputCancelActionFn* ChainSendInputCancelAction(this HookService h, SendInputCancelActionFn handler, int priority) =>
         (SendInputCancelActionFn*)h.Chain(SymbolMap.SendInputCancelAction, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SendInputAttack"/>; returns the original, or null.</summary>
+    public static SendInputAttackFn InstallSendInputAttack(this HookService h, SendInputAttackFn handler) =>
+        (SendInputAttackFn)h.Install(SymbolMap.SendInputAttack, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SendInputAttack"/>; returns the slot holding the next layer, or null.</summary>
+    public static SendInputAttackFn* ChainSendInputAttack(this HookService h, SendInputAttackFn handler, int priority) =>
+        (SendInputAttackFn*)h.Chain(SymbolMap.SendInputAttack, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.PartyMemberPortraitClick"/>; returns the original, or null.</summary>
+    public static PartyMemberPortraitClickFn InstallPartyMemberPortraitClick(this HookService h, PartyMemberPortraitClickFn handler) =>
+        (PartyMemberPortraitClickFn)h.Install(SymbolMap.PartyMemberPortraitClick, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.PartyMemberPortraitClick"/>; returns the slot holding the next layer, or null.</summary>
+    public static PartyMemberPortraitClickFn* ChainPartyMemberPortraitClick(this HookService h, PartyMemberPortraitClickFn handler, int priority) =>
+        (PartyMemberPortraitClickFn*)h.Chain(SymbolMap.PartyMemberPortraitClick, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AurPrintString"/>; returns the original, or null.</summary>
     public static AurPrintStringFn InstallAurPrintString(this HookService h, AurPrintStringFn handler) =>
         (AurPrintStringFn)h.Install(SymbolMap.AurPrintString, (IntPtr)handler);

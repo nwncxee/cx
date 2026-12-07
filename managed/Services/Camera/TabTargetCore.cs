@@ -5,8 +5,8 @@ namespace CX.Services.Camera;
 
 /// <summary>
 /// The tab-target mode's pure decisions: candidate cycling, cast verdicts, click-to-lock filtering, out-of-combat
-/// lock expiry, and target-frame geometry. No native reads; <see cref="TabTargetService"/> and
-/// <see cref="TabTargetFrame"/> act on the verdicts, and nothing here allocates.
+/// lock expiry, invalidated-target action queue cleanup, and target-frame geometry. No native reads;
+/// <see cref="TabTargetService"/> and <see cref="TabTargetFrame"/> act on the verdicts, and nothing here allocates.
 /// </summary>
 internal static class TabTargetCore
 {
@@ -24,10 +24,13 @@ internal static class TabTargetCore
         public bool Hostile;
         /// <summary>The engine object type byte: 5 creature, 9 placeable, 0xa door.</summary>
         public byte Type;
+        public bool Party;
     }
 
     internal const byte TypeCreature = 5, TypeItem = 6, TypeTrigger = 7, TypePlaceable = 9, TypeDoor = 0xa;  // not-an-offset: an object type enum, the trigger's from the CNWCTrigger ctor
+    internal const uint ObjectInvalid = 0x7f000000u;  // not-an-offset: engine OBJECT_INVALID sentinel
 
+    internal enum TargetFilter : byte { Hostile = 0, All = 1, Party = 2, Friendly = 3 }
     internal enum CastMode { Normal, Quick, Preview }
     internal enum CastEvent { Open, Release, Cancel }
     internal enum CastVerdict { LeaveUp, FireAtLock, FireAtCursor, Cancel }
@@ -62,21 +65,33 @@ internal static class TabTargetCore
     internal const float FrameBaseW = 240f, FrameBaseH = 58f, FrameDefaultTop = 24f;
     internal const float FramePad = 7f, FrameAccentW = 3f, FrameCloseBase = 18f, FramePortraitBaseH = 44f;
 
-    /// <summary>What a left-click on an object does: non-hostile creatures under Hostile-only keep their vanilla action
-    /// (dialogue), and a second click on an already-locked ally or object acts on it so nothing is permanently blocked.</summary>
-    internal static ClickVerdict Click(byte kind, bool dead, bool hostile, bool hostileOnly, bool objects,
-                                       bool alreadyLocked, bool actionHeld)
-        => (ClickVerdict)RustHost.TabTargetClick(kind, dead, hostile, hostileOnly, objects, alreadyLocked, actionHeld);
+    /// <summary>What a left-click on an object does: hostile creatures lock-and-attack when <paramref name="clickAttack"/>
+    /// or <paramref name="actionHeld"/> is set, non-matching creatures keep vanilla actions, and a second click on an
+    /// already-locked ally or object acts on it so nothing is permanently blocked.</summary>
+    internal static ClickVerdict Click(byte kind, bool dead, bool hostile, bool party, TargetFilter filter, bool objects,
+                                       bool alreadyLocked, bool actionHeld, bool clickAttack)
+        => (ClickVerdict)RustHost.TabTargetClick(kind, dead, hostile, party, (byte)filter, objects, alreadyLocked, actionHeld, clickAttack);
 
-    /// <summary>Whether the held lock should drop on this tick: dead creature, creature no longer matching the hostile
-    /// filter, off-screen target, or idle out of combat past <paramref name="clearAfterSec"/>.</summary>
-    internal static bool ShouldDrop(byte kind, bool dead, bool hostile, bool hostileOnly, bool inView,
-                                    bool inCombat, long idleMs, float clearAfterSec, out DropReason reason)
+    /// <summary>Whether the held lock should drop on this tick: dead creature, creature no longer matching its filter,
+    /// off-screen target (unless <paramref name="allowOffscreen"/> is set for locked allies), or idle out of combat
+    /// past <paramref name="clearAfterSec"/>.</summary>
+    internal static bool ShouldDrop(byte kind, bool dead, bool hostile, bool party, TargetFilter filter, bool inView,
+                                    bool allowOffscreen, bool inCombat, long idleMs, float clearAfterSec, out DropReason reason)
     {
         reason = (DropReason)RustHost.TabTargetShouldDrop(
-            kind, dead, hostile, hostileOnly, inView, inCombat, idleMs, clearAfterSec);
+            kind, dead, hostile, party, (byte)filter, inView, allowOffscreen, inCombat, idleMs, clearAfterSec);
         return reason != DropReason.None;
     }
+
+    /// <summary>Fold one <c>actions.2da</c> row's <c>LABEL</c> into the data-driven cancel bitmask.</summary>
+    internal static ulong CancelMaskAdd(ulong mask, ushort row, string label)
+        => RustHost.TabTargetCancelMaskAdd(mask, row, label);
+
+    /// <summary>Whether a queued action targeting <paramref name="targetId"/> should be cancelled when
+    /// <paramref name="invalidTargetId"/> dies or becomes invalid.</summary>
+    internal static bool ShouldCancelQueuedAction(
+        ushort actionType, bool isSpecialAttack, ulong cancelMask, uint targetId, uint invalidTargetId)
+        => RustHost.TabTargetShouldCancelAction(actionType, isSpecialAttack, cancelMask, targetId, invalidTargetId);
 
     /// <summary>Fraction of the out-of-combat lock grace remaining (1 in combat or with auto-clear off, draining to 0).</summary>
     internal static float IdleRemaining(bool inCombat, long idleMs, float clearAfterSec)
@@ -96,14 +111,15 @@ internal static class TabTargetCore
     }
 
     /// <summary>What a target mode does at <paramref name="ev"/>. Normal never fires for us; Quick fires on
-    /// open at the lock when one is held and the mode takes an object, else leaves the target cursor up for normal
-    /// aiming; Preview leaves the mode up on open and fires on release (at the lock when held, else at the cursor).</summary>
-    internal static CastVerdict Decide(CastMode mode, bool hasLock, bool takesObject, CastEvent ev)
-        => (CastVerdict)RustHost.TabTargetDecide((byte)mode, hasLock, takesObject, (byte)ev);
+    /// open at the lock when one is held and the mode fires at an object (respecting <paramref name="manualArea"/>
+    /// for ground-capable spells), else leaves the target cursor up; Preview leaves the mode up on open and fires on
+    /// release (at the lock when held and firing at an object, else at the cursor).</summary>
+    internal static CastVerdict Decide(CastMode mode, bool hasLock, bool takesObject, bool allowsGround, bool manualArea, CastEvent ev)
+        => (CastVerdict)RustHost.TabTargetDecide((byte)mode, hasLock, takesObject, allowsGround, manualArea, (byte)ev);
 
-    /// <summary>Does <paramref name="c"/> pass the knobs? Creatures always by type; placeables and doors only
-    /// with <paramref name="objects"/>; the hostility filter applies to creatures alone.</summary>
-    internal static bool Passes(in Candidate c, bool hostileOnly, bool objects, float maxRange)
+    /// <summary>Does <paramref name="c"/> pass the knobs? Creatures by <paramref name="filter"/>; placeables and doors
+    /// only with <paramref name="objects"/>.</summary>
+    internal static bool Passes(in Candidate c, TargetFilter filter, bool objects, float maxRange)
         => RustHost.TabTargetPasses(new RustTabCandidate
         {
             Id = c.Id,
@@ -111,12 +127,13 @@ internal static class TabTargetCore
             Range = c.Range,
             Hostile = c.Hostile ? (byte)1 : (byte)0,
             Kind = c.Type,
-        }, hostileOnly, objects, maxRange);
+            Party = c.Party ? (byte)1 : (byte)0,
+        }, (byte)filter, objects, maxRange);
 
     /// <summary>The next lock. <paramref name="ring"/> / <paramref name="ringCount"/> are the persistent cycle
     /// order (see the class summary). Returns <paramref name="held"/> unchanged when nothing passes the filter
     /// or nothing else on the ring is live.</summary>
-    internal static uint Cycle(ReadOnlySpan<Candidate> live, bool hostileOnly, bool objects, float maxRange,
+    internal static uint Cycle(ReadOnlySpan<Candidate> live, TargetFilter filter, bool objects, float maxRange,
                                uint held, bool reverse, Span<uint> ring, ref int ringCount)
     {
         int count = live.Length;
@@ -132,23 +149,24 @@ internal static class TabTargetCore
                 Range = c.Range,
                 Hostile = c.Hostile ? (byte)1 : (byte)0,
                 Kind = c.Type,
+                Party = c.Party ? (byte)1 : (byte)0,
             };
         }
-        return RustHost.TabTargetCycle(buf, hostileOnly, objects, maxRange, held, reverse, ring, ref ringCount);
+        return RustHost.TabTargetCycle(buf, (byte)filter, objects, maxRange, held, reverse, ring, ref ringCount);
     }
 
-    /// <summary>The cycle and cast-verdict cases off-device, run from the service's Initialize.</summary>
+    /// <summary>The cycle, click-attack, cast-verdict, queue-cleanup, and layout cases off-device, run from Initialize.</summary>
     public static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
-        Candidate C(uint id, float px, float m = 5f, bool hostile = true, byte type = TypeCreature)
-            => new() { Id = id, ScreenDist = px, Range = m, Hostile = hostile, Type = type };
+        Candidate C(uint id, float px, float m = 5f, bool hostile = true, byte type = TypeCreature, bool party = false)
+            => new() { Id = id, ScreenDist = px, Range = m, Hostile = hostile, Type = type, Party = party };
 
         uint[] ring = new uint[MaxCandidates];
         int rc = 0;
         Candidate[] live = { C(30, 300f), C(10, 100f), C(20, 200f) };
-        uint Next(uint held, bool rev = false, bool hostileOnly = true, bool objects = false, float range = 100f)
-            => Cycle(live, hostileOnly, objects, range, held, rev, ring, ref rc);
+        uint Next(uint held, bool rev = false, TargetFilter filter = TargetFilter.Hostile, bool objects = false, float range = 100f)
+            => Cycle(live, filter, objects, range, held, rev, ring, ref rc);
 
         check.Expect(Next(0) == 10, "no lock: the candidate nearest the screen centre wins");
         check.Expect(Next(10) == 20 && Next(20) == 30, "lock present: the next in ring order");
@@ -166,10 +184,16 @@ internal static class TabTargetCore
         check.Expect(Next(10) == 10 && Next(0) == 0, "an empty list leaves the lock unchanged");
 
         rc = 0;
-        live = new[] { C(1, 10f, hostile: false), C(2, 20f) };
-        check.Expect(Next(0) == 2, "hostile-only drops the non-hostile creature");
+        live = new[] { C(1, 10f, hostile: false), C(2, 20f), C(3, 30f, hostile: false, party: true) };
+        check.Expect(Next(0, filter: TargetFilter.Hostile) == 2, "Hostile filter drops non-hostiles");
         rc = 0;
-        check.Expect(Next(0, hostileOnly: false) == 1, "the wide filter keeps it");
+        check.Expect(Next(0, filter: TargetFilter.All) == 1, "All filter keeps every creature");
+        rc = 0;
+        check.Expect(Next(0, filter: TargetFilter.Party) == 3, "Party filter picks only non-hostile party members");
+        rc = 0;
+        check.Expect(Next(0, filter: TargetFilter.Friendly) == 1 && Next(1, filter: TargetFilter.Friendly) == 3,
+            "Friendly filter cycles non-hostiles and skips hostiles");
+
         rc = 0;
         live = new[] { C(1, 10f, m: 50f), C(2, 20f, m: 5f) };
         check.Expect(Next(0, range: 30f) == 2, "an out-of-range candidate is dropped");
@@ -182,62 +206,111 @@ internal static class TabTargetCore
         live = new[] { C(1, 10f, hostile: false, type: TypePlaceable) };
         check.Expect(Next(0, objects: true) == 1, "the hostility filter does not apply to a placeable");
 
-        check.Expect(Decide(CastMode.Normal, true, true, CastEvent.Open) == CastVerdict.LeaveUp
-          && Decide(CastMode.Normal, false, false, CastEvent.Open) == CastVerdict.LeaveUp, "Normal leaves every mode up");
-        check.Expect(Decide(CastMode.Quick, true, true, CastEvent.Open) == CastVerdict.FireAtLock, "Quick + lock + object mode fires at the lock");
-        check.Expect(Decide(CastMode.Quick, false, true, CastEvent.Open) == CastVerdict.LeaveUp, "Quick without a lock leaves normal targeting up");
-        check.Expect(Decide(CastMode.Quick, true, false, CastEvent.Open) == CastVerdict.LeaveUp, "Quick + ground-only mode leaves normal targeting up even with a lock");
-        check.Expect(Decide(CastMode.Quick, false, false, CastEvent.Open) == CastVerdict.LeaveUp, "Quick + ground-only without a lock leaves normal targeting up");
-        check.Expect(Decide(CastMode.Preview, true, true, CastEvent.Open) == CastVerdict.LeaveUp, "Preview leaves the mode up on open");
-        check.Expect(Decide(CastMode.Preview, true, true, CastEvent.Release) == CastVerdict.FireAtLock, "Preview fires at the lock on release");
-        check.Expect(Decide(CastMode.Preview, false, false, CastEvent.Release) == CastVerdict.FireAtCursor, "Preview + ground mode fires at the cursor on release");
-        check.Expect(Decide(CastMode.Preview, true, true, CastEvent.Cancel) == CastVerdict.Cancel, "a cancel before release cancels");
-        check.Expect(Decide(CastMode.Quick, true, true, CastEvent.Release) == CastVerdict.LeaveUp, "a stray release under Quick does nothing");
+        // Cast verdicts including hybrid ground+object area spells
+        check.Expect(Decide(CastMode.Normal, true, true, false, false, CastEvent.Open) == CastVerdict.LeaveUp
+          && Decide(CastMode.Normal, false, false, true, false, CastEvent.Open) == CastVerdict.LeaveUp, "Normal leaves every mode up");
+        check.Expect(Decide(CastMode.Quick, true, true, false, false, CastEvent.Open) == CastVerdict.FireAtLock, "Quick + lock + object mode fires at the lock");
+        check.Expect(Decide(CastMode.Quick, true, true, true, false, CastEvent.Open) == CastVerdict.FireAtLock, "Quick + hybrid AoE fires at the lock when manualArea is off");
+        check.Expect(Decide(CastMode.Quick, true, true, true, true, CastEvent.Open) == CastVerdict.LeaveUp, "Quick + hybrid AoE leaves manual targeting up when manualArea is on");
+        check.Expect(Decide(CastMode.Quick, true, true, false, true, CastEvent.Open) == CastVerdict.FireAtLock, "Quick + pure single-target still fires at the lock when manualArea is on");
+        check.Expect(Decide(CastMode.Quick, false, true, false, false, CastEvent.Open) == CastVerdict.LeaveUp, "Quick without a lock leaves normal targeting up");
+        check.Expect(Decide(CastMode.Quick, true, false, true, false, CastEvent.Open) == CastVerdict.LeaveUp, "Quick + ground-only mode leaves normal targeting up even with a lock");
+        check.Expect(Decide(CastMode.Preview, true, true, false, false, CastEvent.Open) == CastVerdict.LeaveUp, "Preview leaves the mode up on open");
+        check.Expect(Decide(CastMode.Preview, true, true, false, false, CastEvent.Release) == CastVerdict.FireAtLock, "Preview fires at the lock on release");
+        check.Expect(Decide(CastMode.Preview, true, true, true, true, CastEvent.Release) == CastVerdict.FireAtCursor, "Preview + hybrid AoE + manualArea fires at the cursor on release");
+        check.Expect(Decide(CastMode.Preview, false, false, true, false, CastEvent.Release) == CastVerdict.FireAtCursor, "Preview + ground mode fires at the cursor on release");
+        check.Expect(Decide(CastMode.Preview, true, true, false, false, CastEvent.Cancel) == CastVerdict.Cancel, "a cancel before release cancels");
+        check.Expect(Decide(CastMode.Quick, true, true, false, false, CastEvent.Release) == CastVerdict.LeaveUp, "a stray release under Quick does nothing");
 
-        // Click-to-lock: independent oracle for friendly dialogue, hostile lock, re-click action, and action camera.
-        check.Expect(Click(TypeCreature, dead: false, hostile: false, hostileOnly: true, objects: false, alreadyLocked: false, actionHeld: false) == ClickVerdict.Vanilla,
+        // Click-to-lock + click-attack parity: independent oracle for native parity vs pure-caster lock-only
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "Hostile filter leaves friendly NPC clicks to vanilla dialogue");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, hostileOnly: true, objects: false, alreadyLocked: false, actionHeld: false) == ClickVerdict.LockOnly,
-            "Hostile filter locks a living hostile creature without attacking");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, hostileOnly: true, objects: false, alreadyLocked: true, actionHeld: false) == ClickVerdict.LockOnly,
-            "re-clicking an already-locked hostile still does not send a melee attack");
-        check.Expect(Click(TypeCreature, dead: true, hostile: true, hostileOnly: true, objects: false, alreadyLocked: false, actionHeld: false) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockAndVanilla,
+            "clickAttack on locks a living hostile creature AND runs vanilla attack (native parity)");
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: true, actionHeld: false, clickAttack: true) == ClickVerdict.LockAndVanilla,
+            "re-clicking an already-locked hostile with clickAttack on still attacks");
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: false) == ClickVerdict.LockOnly,
+            "clickAttack off (pure caster) locks a living hostile creature without attacking");
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: true, actionHeld: false, clickAttack: false) == ClickVerdict.LockOnly,
+            "re-clicking an already-locked hostile with clickAttack off still does not send a melee attack");
+        check.Expect(Click(TypeCreature, dead: true, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "a dead creature is loot, never click-locked");
-        check.Expect(Click(TypeCreature, dead: false, hostile: false, hostileOnly: false, objects: false, alreadyLocked: false, actionHeld: false) == ClickVerdict.LockOnly,
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.All, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
             "All-creatures filter locks a friendly creature on first click");
-        check.Expect(Click(TypeCreature, dead: false, hostile: false, hostileOnly: false, objects: false, alreadyLocked: true, actionHeld: false) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.All, objects: false, alreadyLocked: true, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "All-creatures filter lets a second click on an already-locked friendly open dialogue");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, hostileOnly: true, objects: false, alreadyLocked: false, actionHeld: true) == ClickVerdict.LockAndVanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: true, TargetFilter.Party, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
+            "Party filter locks a party member on first click");
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Party, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+            "Party filter leaves hostile clicks to vanilla attack without clobbering the party lock");
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: true, clickAttack: false) == ClickVerdict.LockAndVanilla,
             "action camera held keeps the vanilla click alongside the lock");
-        check.Expect(Click(TypePlaceable, dead: false, hostile: false, hostileOnly: true, objects: false, alreadyLocked: false, actionHeld: false) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypePlaceable, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "placeables keep vanilla click when Objects is off");
-        check.Expect(Click(TypeDoor, dead: false, hostile: false, hostileOnly: true, objects: true, alreadyLocked: false, actionHeld: false) == ClickVerdict.LockOnly,
+        check.Expect(Click(TypeDoor, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: true, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
             "doors lock on first click when Objects is on");
-        check.Expect(Click(TypeDoor, dead: false, hostile: false, hostileOnly: true, objects: true, alreadyLocked: true, actionHeld: false) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeDoor, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: true, alreadyLocked: true, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "a second click on an already-locked door opens it");
-        check.Expect(Click(TypeItem, dead: false, hostile: false, hostileOnly: false, objects: true, alreadyLocked: false, actionHeld: false) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeItem, dead: false, hostile: false, party: false, TargetFilter.All, objects: true, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "loose items never click-lock");
 
-        // Lock drop + out-of-combat countdown: independent hand-worked timings and reasons.
-        check.Expect(ShouldDrop(TypeCreature, dead: true, hostile: true, hostileOnly: true, inView: true, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r0) && r0 == DropReason.Dead,
+        // Lock drop + off-camera ally retention + out-of-combat countdown
+        check.Expect(ShouldDrop(TypeCreature, dead: true, hostile: true, party: false, TargetFilter.Hostile, inView: true, allowOffscreen: false, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r0) && r0 == DropReason.Dead,
             "a dead creature drops immediately even in combat");
-        check.Expect(ShouldDrop(TypeCreature, dead: false, hostile: false, hostileOnly: true, inView: true, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r1) && r1 == DropReason.Filter,
+        check.Expect(ShouldDrop(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.Hostile, inView: true, allowOffscreen: false, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r1) && r1 == DropReason.Filter,
             "a creature that turns non-hostile under Hostile-only drops immediately");
-        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: false, hostileOnly: false, inView: true, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r2) && r2 == DropReason.None,
-            "a friendly creature stays locked in combat under All-creatures");
-        check.Expect(ShouldDrop(TypeCreature, dead: false, hostile: true, hostileOnly: true, inView: false, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r3) && r3 == DropReason.OffScreen,
-            "an off-screen target drops");
-        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: true, hostileOnly: true, inView: true, inCombat: true, idleMs: 10000, clearAfterSec: 5f, out _),
+        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: false, party: true, TargetFilter.Party, inView: false, allowOffscreen: true, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r2) && r2 == DropReason.None,
+            "a locked party ally stays locked even off-camera");
+        check.Expect(ShouldDrop(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, inView: false, allowOffscreen: false, inCombat: true, idleMs: 0, clearAfterSec: 5f, out DropReason r3) && r3 == DropReason.OffScreen,
+            "an off-screen hostile target drops");
+        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, inView: true, allowOffscreen: false, inCombat: true, idleMs: 10000, clearAfterSec: 5f, out _),
             "in combat never times out");
-        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: true, hostileOnly: true, inView: true, inCombat: false, idleMs: 4999, clearAfterSec: 5f, out _),
+        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, inView: true, allowOffscreen: false, inCombat: false, idleMs: 4999, clearAfterSec: 5f, out _),
             "out of combat stays locked before the grace period elapses");
-        check.Expect(ShouldDrop(TypeCreature, dead: false, hostile: true, hostileOnly: true, inView: true, inCombat: false, idleMs: 5000, clearAfterSec: 5f, out DropReason r4) && r4 == DropReason.OutOfCombat,
+        check.Expect(ShouldDrop(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, inView: true, allowOffscreen: false, inCombat: false, idleMs: 5000, clearAfterSec: 5f, out DropReason r4) && r4 == DropReason.OutOfCombat,
             "out of combat drops once the grace period elapses");
-        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: true, hostileOnly: true, inView: true, inCombat: false, idleMs: 99999, clearAfterSec: 0f, out _),
+        check.Expect(!ShouldDrop(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, inView: true, allowOffscreen: false, inCombat: false, idleMs: 99999, clearAfterSec: 0f, out _),
             "clearAfter = 0 disables out-of-combat auto-clear");
         check.Expect(IdleRemaining(inCombat: true, idleMs: 4000, clearAfterSec: 5f) == 1f, "in combat reports full bar");
         check.Expect(IdleRemaining(inCombat: false, idleMs: 2500, clearAfterSec: 5f) is > 0.49f and < 0.51f, "halfway through grace reports 0.5");
         check.Expect(IdleRemaining(inCombat: false, idleMs: 8000, clearAfterSec: 5f) == 0f, "past grace clamps to 0");
+
+        // Data-driven action queue cleanup: mask built from actions.2da LABEL entries + engine isSpecialAttack flag
+        ulong cancelMask = 0;
+        (ushort row, string label)[] actionRows =
+        {
+            (0, "MoveToPoint"), (3, "AttackObject"), (4, "CastSpell"), (7, "DialogObject"),
+            (15, "UseObject"), (16, "AnimalEmpathy"), (18, "Taunt"), (19, "ItemCastSpell"),
+            (31, "CounterSpell"), (33, "Heal"), (34, "PickPocket"), (35, "Follow"),
+            (38, "Barter"), (42, "DefensiveStance"), (43, "RandomWalk"), (55, "CastSpell"),
+        };
+        foreach ((ushort row, string label) in actionRows) cancelMask = CancelMaskAdd(cancelMask, row, label);
+
+        check.Expect(ShouldCancelQueuedAction(3, false, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(4, false, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(16, false, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(18, false, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(19, false, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(31, false, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(33, false, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(55, false, cancelMask, 42u, 42u),
+            "actions.2da combat/ability rows cancel by label regardless of row index");
+        check.Expect(ShouldCancelQueuedAction(20, true, 0ul, 42u, 42u)
+            && ShouldCancelQueuedAction(99, true, 0ul, 42u, 42u),
+            "engine isSpecialAttack flag cancels any special attack without hardcoded row numbers");
+        check.Expect(!ShouldCancelQueuedAction(4, false, cancelMask, 99u, 42u)
+            && !ShouldCancelQueuedAction(20, true, cancelMask, 99u, 42u)
+            && !ShouldCancelQueuedAction(4, false, cancelMask, ObjectInvalid, ObjectInvalid),
+            "actions targeting another still-valid creature or ground location are preserved");
+        check.Expect(!ShouldCancelQueuedAction(0, false, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(7, false, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(15, false, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(34, false, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(35, false, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(38, false, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(42, false, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(43, false, cancelMask, 42u, 42u),
+            "movement, dialogue, use-object, pickpocket, follow, barter, stance, and random-walk actions are never cancelled");
 
         // Target frame geometry: hand-calculated 1920x1080 at scale 1 (240x58 -> X = 840, Y = 24).
         FrameRects def = LayoutFrame(1920f, 1080f, 1f, placed: false, savedX: 0f, savedY: 0f, hasPortrait: true, portraitAspect: 0.64f);

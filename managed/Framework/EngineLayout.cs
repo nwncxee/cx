@@ -1448,6 +1448,19 @@ public static unsafe partial class EngineLayout
     /// <c>GetInGameGui()+0xa8</c> and hand exactly that to <c>ClearAllActions</c> / <c>AddAction</c>.</summary>
     public static readonly int GuiInGameActionQueue = Field<CX.Engine.CPanelActionQueue>("CGuiInGame", "actionQueuePanel");
 
+    /// <summary>CGuiInGame -&gt; CPanelPartyBar*, the party portrait bar panel allocated during
+    /// <c>CGuiInGame::Initialize</c> (Linux +0x58, Windows +0x58).</summary>
+    public static readonly int GuiInGamePartyBar = Field<CX.Engine.CPanelPartyBar>("CGuiInGame", "partyBarPanel");
+    /// <summary>CPanelPartyBar -&gt; <c>CPanelPartyMember**</c> array holding every party member and associate panel
+    /// (Linux +0x1320, Windows +0x1190, verified in <c>FindMemberPanel</c> and <c>AddPartyMember</c>).</summary>
+    public static readonly int PartyBarMembers = Field<IntPtr>("CPanelPartyBar", "members");
+    /// <summary>CPanelPartyBar -&gt; member panel count (int), 8 bytes after <see cref="PartyBarMembers"/>
+    /// (Linux +0x1328, Windows +0x1198).</summary>
+    public static readonly int PartyBarMemberCount = Field<int>("CPanelPartyBar", "memberCount");
+    /// <summary>CPanelPartyMember -&gt; member creature object id (uint), written in <c>AddPartyMember</c> and read in
+    /// <c>HandlePortraitClick</c> and <c>FindMemberPanel</c> (Linux +0x330, Windows +0x328).</summary>
+    public static readonly int PartyMemberObjectId = Field<uint>("CPanelPartyMember", "objectId");
+
     /// <summary>CPanelActionQueue -&gt; the "Current" button slot (<c>CPanelActionQueueButton*</c>, null = idle).
     /// <c>AddAction</c> fills it first and only overflows into the queued list, so "an action is pending" is this
     /// plus <see cref="ActionQueueCount"/>. Linux @0x7761b0 stores to <c>+0x158</c>, Windows rva 0x873df0 to

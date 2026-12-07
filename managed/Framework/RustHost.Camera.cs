@@ -111,7 +111,7 @@ internal struct RustTabTargetStats
     public int CastMode;
     public uint Lock;
     public float IdleRemaining;
-    public int Cycles, Clicks, Clears, Drops, OutOfCombatDrops, LockFires, CursorFires, ReleaseFires;
+    public int Cycles, Clicks, PartyLocks, AttackKeys, Clears, Drops, OutOfCombatDrops, LockFires, CursorFires, ReleaseFires, QueueCancels;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -404,7 +404,7 @@ public static unsafe partial class RustHost
     private static extern int cxrs_tab_target_vanilla_default_action(nint selfPtr, nint objPtr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_tab_target_set_keys(int cycle, int clear, int lockCode);
+    private static extern void cxrs_tab_target_set_keys(int cycle, int ally, int attack, int clear, int lockCode);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_tab_target_master_changed();
@@ -746,7 +746,8 @@ public static unsafe partial class RustHost
     internal static bool TabTargetDead(nint obj) => cxrs_tab_target_dead(obj) != 0;
     internal static bool TabTargetOnActivate(nint selfPtr) => cxrs_tab_target_on_activate(selfPtr) != 0;
     internal static int TabTargetVanillaDefaultAction(nint selfPtr, nint objPtr) => cxrs_tab_target_vanilla_default_action(selfPtr, objPtr);
-    internal static void TabTargetSetKeys(int cycle, int clear, int lockCode) => cxrs_tab_target_set_keys(cycle, clear, lockCode);
+    internal static void TabTargetSetKeys(int cycle, int ally, int attack, int clear, int lockCode)
+        => cxrs_tab_target_set_keys(cycle, ally, attack, clear, lockCode);
     internal static void TabTargetMasterChanged() => cxrs_tab_target_master_changed();
     internal static void TabTargetSetFrameDragging(bool dragging) => cxrs_tab_target_set_frame_dragging(dragging ? (byte)1 : (byte)0);
 

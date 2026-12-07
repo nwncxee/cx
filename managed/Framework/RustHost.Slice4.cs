@@ -41,6 +41,7 @@ internal struct RustTabCandidate
     internal float Range;
     internal byte Hostile;
     internal byte Kind;
+    internal byte Party;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -129,11 +130,18 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_click(
-        byte kind, byte dead, byte hostile, byte hostileOnly, byte objects, byte alreadyLocked, byte actionHeld);
+        byte kind, byte dead, byte hostile, byte party, byte filter, byte objects, byte alreadyLocked, byte actionHeld, byte clickAttack);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_should_drop(
-        byte kind, byte dead, byte hostile, byte hostileOnly, byte inView, byte inCombat, long idleMs, float clearAfterSec);
+        byte kind, byte dead, byte hostile, byte party, byte filter, byte inView, byte allowOffscreen, byte inCombat, long idleMs, float clearAfterSec);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern ulong cxrs_tab_target_cancel_mask_add(ulong mask, ushort row, byte* labelPtr, nuint labelLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_tab_target_should_cancel_action(
+        ushort actionType, byte isSpecialAttack, ulong cancelMask, uint targetId, uint invalidTargetId);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_tab_target_idle_remaining(byte inCombat, long idleMs, float clearAfterSec);
@@ -144,15 +152,15 @@ public static unsafe partial class RustHost
         byte hasPortrait, float portraitAspect, RustTabFrameRects* @out);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_tab_target_decide(byte mode, byte hasLock, byte takesObject, byte ev);
+    private static extern byte cxrs_tab_target_decide(byte mode, byte hasLock, byte takesObject, byte allowsGround, byte manualArea, byte ev);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_passes(
-        RustTabCandidate* c, byte hostileOnly, byte objects, float maxRange);
+        RustTabCandidate* c, byte filter, byte objects, float maxRange);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_tab_target_cycle(
-        RustTabCandidate* livePtr, nuint liveLen, byte hostileOnly, byte objects, float maxRange,
+        RustTabCandidate* livePtr, nuint liveLen, byte filter, byte objects, float maxRange,
         uint held, byte reverse, uint* ringPtr, nuint ringCap, int* ringCount);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -281,18 +289,31 @@ public static unsafe partial class RustHost
     }
 
     internal static byte TabTargetClick(
-        byte kind, bool dead, bool hostile, bool hostileOnly, bool objects, bool alreadyLocked, bool actionHeld)
+        byte kind, bool dead, bool hostile, bool party, byte filter, bool objects, bool alreadyLocked, bool actionHeld, bool clickAttack)
         => cxrs_tab_target_click(
                kind, dead ? (byte)1 : (byte)0, hostile ? (byte)1 : (byte)0,
-               hostileOnly ? (byte)1 : (byte)0, objects ? (byte)1 : (byte)0,
-               alreadyLocked ? (byte)1 : (byte)0, actionHeld ? (byte)1 : (byte)0);
+               party ? (byte)1 : (byte)0, filter, objects ? (byte)1 : (byte)0,
+               alreadyLocked ? (byte)1 : (byte)0, actionHeld ? (byte)1 : (byte)0,
+               clickAttack ? (byte)1 : (byte)0);
 
     internal static byte TabTargetShouldDrop(
-        byte kind, bool dead, bool hostile, bool hostileOnly, bool inView, bool inCombat, long idleMs, float clearAfterSec)
+        byte kind, bool dead, bool hostile, bool party, byte filter, bool inView, bool allowOffscreen, bool inCombat, long idleMs, float clearAfterSec)
         => cxrs_tab_target_should_drop(
                kind, dead ? (byte)1 : (byte)0, hostile ? (byte)1 : (byte)0,
-               hostileOnly ? (byte)1 : (byte)0, inView ? (byte)1 : (byte)0,
-               inCombat ? (byte)1 : (byte)0, idleMs, clearAfterSec);
+               party ? (byte)1 : (byte)0, filter, inView ? (byte)1 : (byte)0,
+               allowOffscreen ? (byte)1 : (byte)0, inCombat ? (byte)1 : (byte)0, idleMs, clearAfterSec);
+
+    internal static ulong TabTargetCancelMaskAdd(ulong mask, ushort row, string label)
+    {
+        if (label.Length == 0) return mask;
+        byte[] b = Encoding.UTF8.GetBytes(label);
+        fixed (byte* p = b) return cxrs_tab_target_cancel_mask_add(mask, row, p, (nuint)b.Length);
+    }
+
+    internal static bool TabTargetShouldCancelAction(
+        ushort actionType, bool isSpecialAttack, ulong cancelMask, uint targetId, uint invalidTargetId)
+        => cxrs_tab_target_should_cancel_action(
+               actionType, isSpecialAttack ? (byte)1 : (byte)0, cancelMask, targetId, invalidTargetId) != 0;
 
     internal static float TabTargetIdleRemaining(bool inCombat, long idleMs, float clearAfterSec)
         => cxrs_tab_target_idle_remaining(inCombat ? (byte)1 : (byte)0, idleMs, clearAfterSec);
@@ -307,14 +328,16 @@ public static unsafe partial class RustHost
         return r;
     }
 
-    internal static byte TabTargetDecide(byte mode, bool hasLock, bool takesObject, byte ev)
-        => cxrs_tab_target_decide(mode, hasLock ? (byte)1 : (byte)0, takesObject ? (byte)1 : (byte)0, ev);
+    internal static byte TabTargetDecide(byte mode, bool hasLock, bool takesObject, bool allowsGround, bool manualArea, byte ev)
+        => cxrs_tab_target_decide(
+               mode, hasLock ? (byte)1 : (byte)0, takesObject ? (byte)1 : (byte)0,
+               allowsGround ? (byte)1 : (byte)0, manualArea ? (byte)1 : (byte)0, ev);
 
-    internal static bool TabTargetPasses(RustTabCandidate c, bool hostileOnly, bool objects, float maxRange)
-        => cxrs_tab_target_passes(&c, hostileOnly ? (byte)1 : (byte)0, objects ? (byte)1 : (byte)0, maxRange) != 0;
+    internal static bool TabTargetPasses(RustTabCandidate c, byte filter, bool objects, float maxRange)
+        => cxrs_tab_target_passes(&c, filter, objects ? (byte)1 : (byte)0, maxRange) != 0;
 
     internal static uint TabTargetCycle(
-        ReadOnlySpan<RustTabCandidate> live, bool hostileOnly, bool objects, float maxRange,
+        ReadOnlySpan<RustTabCandidate> live, byte filter, bool objects, float maxRange,
         uint held, bool reverse, Span<uint> ring, ref int ringCount)
     {
         int rc = ringCount;
@@ -323,7 +346,7 @@ public static unsafe partial class RustHost
         {
             uint next = cxrs_tab_target_cycle(
                 lp, (nuint)live.Length,
-                hostileOnly ? (byte)1 : (byte)0,
+                filter,
                 objects ? (byte)1 : (byte)0,
                 maxRange, held,
                 reverse ? (byte)1 : (byte)0,

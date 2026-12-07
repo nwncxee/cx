@@ -1,4 +1,5 @@
-//! Verified tab-target candidate filtering, stable ring cycle, cast verdicts, and layout geometry (`TabTargetCore.cs`).
+//! Verified tab-target candidate filtering, stable ring cycle, cast verdicts, queue cleanup,
+//! and layout geometry (`TabTargetCore.cs`).
 
 use crate::camera_drive::{clamp_f32, max_f32, round_ties_even_f32};
 
@@ -7,6 +8,8 @@ use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_CANDIDATES: usize = 64;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBJECT_INVALID: u32 = 0x7f00_0000;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TYPE_CREATURE: u8 = 5;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -18,6 +21,11 @@ pub const TYPE_PLACEABLE: u8 = 9;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TYPE_DOOR: u8 = 10;
 
+/// Bitmask width covering `actions.2da` rows `0..64` (stock table has 44 rows; special attacks
+/// bypass the mask via `CPanelActionQueueButton::isSpecialAttack`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CANCEL_MASK_BITS: u16 = 64;
+
 pub const FRAME_BASE_W: f32 = 240.0;
 pub const FRAME_BASE_H: f32 = 58.0;
 pub const FRAME_DEFAULT_TOP: f32 = 24.0;
@@ -25,6 +33,37 @@ pub const FRAME_PAD: f32 = 7.0;
 pub const FRAME_ACCENT_W: f32 = 3.0;
 pub const FRAME_CLOSE_BASE: f32 = 18.0;
 pub const FRAME_PORTRAIT_BASE_H: f32 = 44.0;
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetFilter {
+    Hostile = 0,
+    All = 1,
+    Party = 2,
+    Friendly = 3,
+}
+
+impl TargetFilter {
+    #[inline]
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::All,
+            2 => Self::Party,
+            3 => Self::Friendly,
+            _ => Self::Hostile,
+        }
+    }
+
+    #[inline]
+    pub const fn from_i32(v: i32) -> Self {
+        match v {
+            1 => Self::All,
+            2 => Self::Party,
+            3 => Self::Friendly,
+            _ => Self::Hostile,
+        }
+    }
+}
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +116,7 @@ pub struct Candidate {
     pub range: f32,
     pub hostile: u8,
     pub kind: u8,
+    pub party: u8,
 }
 
 #[repr(C)]
@@ -104,6 +144,9 @@ pub struct FrameRects {
 verus! {
 
 #[verifier::external_type_specification]
+pub struct ExTargetFilter(TargetFilter);
+
+#[verifier::external_type_specification]
 pub struct ExCastMode(CastMode);
 
 #[verifier::external_type_specification]
@@ -128,24 +171,72 @@ pub struct ExFrameRects(FrameRects);
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
+        filter == TargetFilter::Hostile ==> (r <==> hostile),
+        filter == TargetFilter::All ==> r,
+        filter == TargetFilter::Party ==> (r <==> (party && !hostile)),
+        filter == TargetFilter::Friendly ==> (r <==> !hostile),
+))]
+pub const fn passes_creature_filter(hostile: bool, party: bool, filter: TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Hostile => hostile,
+        TargetFilter::All => true,
+        TargetFilter::Party => party && !hostile,
+        TargetFilter::Friendly => !hostile,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
         kind == TYPE_CREATURE && dead ==> r == ClickVerdict::Vanilla,
-        kind == TYPE_CREATURE && !dead && hostile_only && !hostile ==> r == ClickVerdict::Vanilla,
-        kind == TYPE_CREATURE && !dead && !(hostile_only && !hostile) && !hostile && already_locked ==> r == ClickVerdict::Vanilla,
-        (kind == TYPE_PLACEABLE || kind == TYPE_DOOR) && (!objects || already_locked) ==> r == ClickVerdict::Vanilla,
+        kind == TYPE_CREATURE && !dead && filter == TargetFilter::Hostile && !hostile ==> r == ClickVerdict::Vanilla,
+        kind == TYPE_CREATURE && !dead && filter == TargetFilter::Party && (!party || hostile) ==> r == ClickVerdict::Vanilla,
+        kind == TYPE_CREATURE && !dead && filter == TargetFilter::Friendly && hostile ==> r == ClickVerdict::Vanilla,
+        kind == TYPE_CREATURE && !dead && hostile && (filter == TargetFilter::Hostile || filter == TargetFilter::All) ==> (
+            r == if action_held || click_attack { ClickVerdict::LockAndVanilla } else { ClickVerdict::LockOnly }
+        ),
+        kind == TYPE_CREATURE && !dead && !hostile && (filter == TargetFilter::All || filter == TargetFilter::Friendly || (filter == TargetFilter::Party && party)) ==> (
+            r == if already_locked {
+                ClickVerdict::Vanilla
+            } else if action_held {
+                ClickVerdict::LockAndVanilla
+            } else {
+                ClickVerdict::LockOnly
+            }
+        ),
+        (kind == TYPE_PLACEABLE || kind == TYPE_DOOR) ==> (
+            r == if !objects || already_locked {
+                ClickVerdict::Vanilla
+            } else if action_held {
+                ClickVerdict::LockAndVanilla
+            } else {
+                ClickVerdict::LockOnly
+            }
+        ),
         (kind != TYPE_CREATURE && kind != TYPE_PLACEABLE && kind != TYPE_DOOR) ==> r == ClickVerdict::Vanilla,
-        r != ClickVerdict::Vanilla ==> (r == if action_held { ClickVerdict::LockAndVanilla } else { ClickVerdict::LockOnly }),
 ))]
 pub const fn click(
     kind: u8,
     dead: bool,
     hostile: bool,
-    hostile_only: bool,
+    party: bool,
+    filter: TargetFilter,
     objects: bool,
     already_locked: bool,
     action_held: bool,
+    click_attack: bool,
 ) -> ClickVerdict {
     if kind == TYPE_CREATURE {
-        if dead || (hostile_only && !hostile) || (!hostile && already_locked) {
+        if dead || !passes_creature_filter(hostile, party, filter) {
+            return ClickVerdict::Vanilla;
+        }
+        if hostile {
+            return if action_held || click_attack {
+                ClickVerdict::LockAndVanilla
+            } else {
+                ClickVerdict::LockOnly
+            };
+        }
+        if already_locked {
             return ClickVerdict::Vanilla;
         }
         return if action_held {
@@ -172,11 +263,19 @@ pub const fn click(
         ev == CastEvent::Cancel ==> r == CastVerdict::Cancel,
         ev != CastEvent::Cancel && mode == CastMode::Normal ==> r == CastVerdict::LeaveUp,
         ev != CastEvent::Cancel && mode == CastMode::Quick ==> (
-            r == if ev == CastEvent::Open && has_lock && takes_object { CastVerdict::FireAtLock } else { CastVerdict::LeaveUp }
+            r == if ev == CastEvent::Open && has_lock && takes_object && !(manual_area && allows_ground) {
+                CastVerdict::FireAtLock
+            } else {
+                CastVerdict::LeaveUp
+            }
         ),
         ev != CastEvent::Cancel && mode == CastMode::Preview ==> (
             r == if ev == CastEvent::Release {
-                if has_lock && takes_object { CastVerdict::FireAtLock } else { CastVerdict::FireAtCursor }
+                if has_lock && takes_object && !(manual_area && allows_ground) {
+                    CastVerdict::FireAtLock
+                } else {
+                    CastVerdict::FireAtCursor
+                }
             } else {
                 CastVerdict::LeaveUp
             }
@@ -186,17 +285,20 @@ pub const fn decide(
     mode: CastMode,
     has_lock: bool,
     takes_object: bool,
+    allows_ground: bool,
+    manual_area: bool,
     ev: CastEvent,
 ) -> CastVerdict {
+    let fire_object = takes_object && !(manual_area && allows_ground);
     match ev {
         CastEvent::Cancel => CastVerdict::Cancel,
         _ => match mode {
             CastMode::Quick => match ev {
-                CastEvent::Open if has_lock && takes_object => CastVerdict::FireAtLock,
+                CastEvent::Open if has_lock && fire_object => CastVerdict::FireAtLock,
                 _ => CastVerdict::LeaveUp,
             },
             CastMode::Preview => match ev {
-                CastEvent::Release if has_lock && takes_object => CastVerdict::FireAtLock,
+                CastEvent::Release if has_lock && fire_object => CastVerdict::FireAtLock,
                 CastEvent::Release => CastVerdict::FireAtCursor,
                 _ => CastVerdict::LeaveUp,
             },
@@ -208,25 +310,36 @@ pub const fn decide(
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         kind == TYPE_CREATURE && dead ==> r == DropReason::Dead,
-        !(kind == TYPE_CREATURE && dead) && kind == TYPE_CREATURE && hostile_only && !hostile ==> r == DropReason::Filter,
-        !(kind == TYPE_CREATURE && (dead || (hostile_only && !hostile))) && !in_view ==> r == DropReason::OffScreen,
-        (r == DropReason::None) <==> (!(kind == TYPE_CREATURE && dead) && !(kind == TYPE_CREATURE && hostile_only && !hostile) && in_view && !timed_out),
+        kind == TYPE_CREATURE && !dead && filter == TargetFilter::Hostile && !hostile ==> r == DropReason::Filter,
+        kind == TYPE_CREATURE && !dead && filter == TargetFilter::Party && (!party || hostile) ==> r == DropReason::Filter,
+        kind == TYPE_CREATURE && !dead && filter == TargetFilter::Friendly && hostile ==> r == DropReason::Filter,
+        allow_offscreen ==> r != DropReason::OffScreen,
+        !allow_offscreen && !in_view && !(kind == TYPE_CREATURE && dead) && !(kind == TYPE_CREATURE && ((filter == TargetFilter::Hostile && !hostile) || (filter == TargetFilter::Party && (!party || hostile)) || (filter == TargetFilter::Friendly && hostile))) ==> r == DropReason::OffScreen,
+        (allow_offscreen || in_view) && timed_out && !(kind == TYPE_CREATURE && dead) && !(kind == TYPE_CREATURE && ((filter == TargetFilter::Hostile && !hostile) || (filter == TargetFilter::Party && (!party || hostile)) || (filter == TargetFilter::Friendly && hostile))) ==> r == DropReason::OutOfCombat,
+        (r == DropReason::None) <==> (
+            !(kind == TYPE_CREATURE && dead)
+                && !(kind == TYPE_CREATURE && ((filter == TargetFilter::Hostile && !hostile) || (filter == TargetFilter::Party && (!party || hostile)) || (filter == TargetFilter::Friendly && hostile)))
+                && (allow_offscreen || in_view)
+                && !timed_out
+        ),
 ))]
 pub const fn should_drop_with_timeout(
     kind: u8,
     dead: bool,
     hostile: bool,
-    hostile_only: bool,
+    party: bool,
+    filter: TargetFilter,
     in_view: bool,
+    allow_offscreen: bool,
     timed_out: bool,
 ) -> DropReason {
     if kind == TYPE_CREATURE && dead {
         return DropReason::Dead;
     }
-    if kind == TYPE_CREATURE && hostile_only && !hostile {
+    if kind == TYPE_CREATURE && !passes_creature_filter(hostile, party, filter) {
         return DropReason::Filter;
     }
-    if !in_view {
+    if !allow_offscreen && !in_view {
         return DropReason::OffScreen;
     }
     if timed_out {
@@ -241,42 +354,116 @@ pub fn should_drop(
     kind: u8,
     dead: bool,
     hostile: bool,
-    hostile_only: bool,
+    party: bool,
+    filter: TargetFilter,
     in_view: bool,
+    allow_offscreen: bool,
     in_combat: bool,
     idle_ms: i64,
     clear_after_sec: f32,
 ) -> DropReason {
     let timed_out = !in_combat && clear_after_sec > 0.0 && idle_ms >= (clear_after_sec * 1000.0) as i64;
-    should_drop_with_timeout(kind, dead, hostile, hostile_only, in_view, timed_out)
+    should_drop_with_timeout(kind, dead, hostile, party, filter, in_view, allow_offscreen, timed_out)
+}
+
+/// Data-driven classification of `actions.2da` `LABEL` entries for non-special-attack rows.
+/// Special attacks (Disarm, Knockdown, Sap, Smite, etc.) are flagged directly by the engine on
+/// `CPanelActionQueueButton::isSpecialAttack` and do not depend on row numbers or labels.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn is_cancelable_action_label(label: &[u8]) -> bool {
+    const CANCELABLE_LABELS: [&[u8]; 7] = [
+        b"AttackObject",
+        b"CastSpell",
+        b"AnimalEmpathy",
+        b"Taunt",
+        b"ItemCastSpell",
+        b"CounterSpell",
+        b"Heal",
+    ];
+    let mut i = 0usize;
+    while i < CANCELABLE_LABELS.len() {
+        if label.eq_ignore_ascii_case(CANCELABLE_LABELS[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        (!cancelable || row >= CANCEL_MASK_BITS) ==> r == mask,
+        (cancelable && row < CANCEL_MASK_BITS) ==> r == (mask | (1u64 << (row as u64))),
+))]
+pub const fn cancel_mask_with_row(mask: u64, row: u16, cancelable: bool) -> u64 {
+    if cancelable && row < CANCEL_MASK_BITS {
+        mask | (1u64 << (row as u64))
+    } else {
+        mask
+    }
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn cancel_mask_add_label(mask: u64, row: u16, label: &[u8]) -> u64 {
+    cancel_mask_with_row(mask, row, is_cancelable_action_label(label))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        invalid_target_id == 0 || invalid_target_id == OBJECT_INVALID ==> !r,
+        target_id != invalid_target_id ==> !r,
+        (invalid_target_id != 0 && invalid_target_id != OBJECT_INVALID && target_id == invalid_target_id) ==> (
+            r <==> (
+                is_special_attack
+                    || (action_type < CANCEL_MASK_BITS && ((cancel_mask >> (action_type as u64)) & 1u64) != 0)
+            )
+        ),
+))]
+pub const fn should_cancel_queued_action(
+    action_type: u16,
+    is_special_attack: bool,
+    cancel_mask: u64,
+    target_id: u32,
+    invalid_target_id: u32,
+) -> bool {
+    if invalid_target_id == 0 || invalid_target_id == OBJECT_INVALID || target_id != invalid_target_id {
+        return false;
+    }
+    is_special_attack
+        || (action_type < CANCEL_MASK_BITS && ((cancel_mask >> (action_type as u64)) & 1u64) != 0)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         id == 0 ==> !r,
-        id != 0 && kind == TYPE_CREATURE ==> (r <==> (!hostile_only || hostile)),
+        id != 0 && kind == TYPE_CREATURE && filter == TargetFilter::Hostile ==> (r <==> hostile),
+        id != 0 && kind == TYPE_CREATURE && filter == TargetFilter::All ==> r,
+        id != 0 && kind == TYPE_CREATURE && filter == TargetFilter::Party ==> (r <==> (party && !hostile)),
+        id != 0 && kind == TYPE_CREATURE && filter == TargetFilter::Friendly ==> (r <==> !hostile),
         id != 0 && kind != TYPE_CREATURE ==> (r <==> (objects && (kind == TYPE_PLACEABLE || kind == TYPE_DOOR))),
 ))]
 pub const fn passes_kind(
     id: u32,
     kind: u8,
     hostile: bool,
-    hostile_only: bool,
+    party: bool,
+    filter: TargetFilter,
     objects: bool,
 ) -> bool {
     if id == 0 {
         return false;
     }
     if kind == TYPE_CREATURE {
-        return !hostile_only || hostile;
+        return passes_creature_filter(hostile, party, filter);
     }
     objects && (kind == TYPE_PLACEABLE || kind == TYPE_DOOR)
 }
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-pub fn passes(c: &Candidate, hostile_only: bool, objects: bool, max_range: f32) -> bool {
-    c.range <= max_range && passes_kind(c.id, c.kind, c.hostile != 0, hostile_only, objects)
+pub fn passes(c: &Candidate, filter: TargetFilter, objects: bool, max_range: f32) -> bool {
+    c.range <= max_range && passes_kind(c.id, c.kind, c.hostile != 0, c.party != 0, filter, objects)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -318,7 +505,7 @@ pub fn index_of_ring(ring: &[u32], count: usize, id: u32) -> i32 {
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn cycle(
     live: &[Candidate],
-    hostile_only: bool,
+    filter: TargetFilter,
     objects: bool,
     max_range: f32,
     held: u32,
@@ -330,7 +517,7 @@ pub fn cycle(
     let mut n: usize = 0;
     let mut i: usize = 0;
     while i < live.len() && n < MAX_CANDIDATES {
-        if passes(&live[i], hostile_only, objects, max_range) {
+        if passes(&live[i], filter, objects, max_range) {
             ok[n] = live[i];
             n += 1;
         }
@@ -479,13 +666,14 @@ pub fn layout_frame(
 mod tests {
     use super::*;
 
-    fn c(id: u32, px: f32, range: f32, hostile: bool, kind: u8) -> Candidate {
+    fn c(id: u32, px: f32, range: f32, hostile: bool, kind: u8, party: bool) -> Candidate {
         Candidate {
             id,
             screen_dist: px,
             range,
             hostile: u8::from(hostile),
             kind,
+            party: u8::from(party),
         }
     }
 
@@ -494,39 +682,116 @@ mod tests {
         let mut ring = [0u32; MAX_CANDIDATES];
         let mut rc = 0usize;
         let live1 = [
-            c(30, 300.0, 5.0, true, TYPE_CREATURE),
-            c(10, 100.0, 5.0, true, TYPE_CREATURE),
-            c(20, 200.0, 5.0, true, TYPE_CREATURE),
+            c(30, 300.0, 5.0, true, TYPE_CREATURE, false),
+            c(10, 100.0, 5.0, true, TYPE_CREATURE, false),
+            c(20, 200.0, 5.0, true, TYPE_CREATURE, false),
         ];
-        assert_eq!(cycle(&live1, true, false, 100.0, 0, false, &mut ring, &mut rc), 10);
-        assert_eq!(cycle(&live1, true, false, 100.0, 10, false, &mut ring, &mut rc), 20);
-        assert_eq!(cycle(&live1, true, false, 100.0, 20, false, &mut ring, &mut rc), 30);
-        assert_eq!(cycle(&live1, true, false, 100.0, 30, false, &mut ring, &mut rc), 10);
-        assert_eq!(cycle(&live1, true, false, 100.0, 10, true, &mut ring, &mut rc), 30);
+        assert_eq!(cycle(&live1, TargetFilter::Hostile, false, 100.0, 0, false, &mut ring, &mut rc), 10);
+        assert_eq!(cycle(&live1, TargetFilter::Hostile, false, 100.0, 10, false, &mut ring, &mut rc), 20);
+        assert_eq!(cycle(&live1, TargetFilter::Hostile, false, 100.0, 20, false, &mut ring, &mut rc), 30);
+        assert_eq!(cycle(&live1, TargetFilter::Hostile, false, 100.0, 30, false, &mut ring, &mut rc), 10);
+        assert_eq!(cycle(&live1, TargetFilter::Hostile, false, 100.0, 10, true, &mut ring, &mut rc), 30);
 
         let live2 = [
-            c(20, 50.0, 5.0, true, TYPE_CREATURE),
-            c(30, 300.0, 5.0, true, TYPE_CREATURE),
-            c(10, 100.0, 5.0, true, TYPE_CREATURE),
-            c(40, 20.0, 5.0, true, TYPE_CREATURE),
+            c(20, 50.0, 5.0, true, TYPE_CREATURE, false),
+            c(30, 300.0, 5.0, true, TYPE_CREATURE, false),
+            c(10, 100.0, 5.0, true, TYPE_CREATURE, false),
+            c(40, 20.0, 5.0, true, TYPE_CREATURE, false),
         ];
-        assert_eq!(cycle(&live2, true, false, 100.0, 30, false, &mut ring, &mut rc), 40);
-        assert_eq!(cycle(&live2, true, false, 100.0, 40, false, &mut ring, &mut rc), 10);
-        assert_eq!(cycle(&[], true, false, 100.0, 10, false, &mut ring, &mut rc), 10);
+        assert_eq!(cycle(&live2, TargetFilter::Hostile, false, 100.0, 30, false, &mut ring, &mut rc), 40);
+        assert_eq!(cycle(&live2, TargetFilter::Hostile, false, 100.0, 40, false, &mut ring, &mut rc), 10);
+        assert_eq!(cycle(&[], TargetFilter::Hostile, false, 100.0, 10, false, &mut ring, &mut rc), 10);
 
-        assert_eq!(decide(CastMode::Normal, true, true, CastEvent::Open), CastVerdict::LeaveUp);
-        assert_eq!(decide(CastMode::Quick, true, true, CastEvent::Open), CastVerdict::FireAtLock);
-        assert_eq!(decide(CastMode::Preview, false, false, CastEvent::Release), CastVerdict::FireAtCursor);
-        assert_eq!(decide(CastMode::Preview, true, true, CastEvent::Cancel), CastVerdict::Cancel);
+        // Party and Friendly filter cycling
+        let mixed = [
+            c(1, 10.0, 5.0, true, TYPE_CREATURE, false),
+            c(2, 20.0, 5.0, false, TYPE_CREATURE, false),
+            c(3, 30.0, 5.0, false, TYPE_CREATURE, true),
+            c(4, 40.0, 5.0, true, TYPE_CREATURE, true),
+        ];
+        rc = 0;
+        assert_eq!(cycle(&mixed, TargetFilter::Party, false, 100.0, 0, false, &mut ring, &mut rc), 3);
+        rc = 0;
+        assert_eq!(cycle(&mixed, TargetFilter::Friendly, false, 100.0, 0, false, &mut ring, &mut rc), 2);
+        assert_eq!(cycle(&mixed, TargetFilter::Friendly, false, 100.0, 2, false, &mut ring, &mut rc), 3);
+        assert_eq!(cycle(&mixed, TargetFilter::Friendly, false, 100.0, 3, false, &mut ring, &mut rc), 2);
 
-        assert_eq!(click(TYPE_CREATURE, false, false, true, false, false, false), ClickVerdict::Vanilla);
-        assert_eq!(click(TYPE_CREATURE, false, true, true, false, false, true), ClickVerdict::LockAndVanilla);
-        assert_eq!(click(TYPE_DOOR, false, false, true, true, false, false), ClickVerdict::LockOnly);
-        assert_eq!(click(TYPE_DOOR, false, false, true, true, true, false), ClickVerdict::Vanilla);
+        // Cast verdicts including hybrid ground+object AoE spells
+        assert_eq!(decide(CastMode::Normal, true, true, false, false, CastEvent::Open), CastVerdict::LeaveUp);
+        assert_eq!(decide(CastMode::Quick, true, true, false, false, CastEvent::Open), CastVerdict::FireAtLock);
+        assert_eq!(decide(CastMode::Quick, true, true, true, false, CastEvent::Open), CastVerdict::FireAtLock);
+        assert_eq!(decide(CastMode::Quick, true, true, true, true, CastEvent::Open), CastVerdict::LeaveUp);
+        assert_eq!(decide(CastMode::Quick, true, true, false, true, CastEvent::Open), CastVerdict::FireAtLock);
+        assert_eq!(decide(CastMode::Preview, false, false, true, false, CastEvent::Release), CastVerdict::FireAtCursor);
+        assert_eq!(decide(CastMode::Preview, true, true, true, true, CastEvent::Release), CastVerdict::FireAtCursor);
+        assert_eq!(decide(CastMode::Preview, true, true, false, true, CastEvent::Release), CastVerdict::FireAtLock);
+        assert_eq!(decide(CastMode::Preview, true, true, false, false, CastEvent::Cancel), CastVerdict::Cancel);
 
-        assert_eq!(should_drop(TYPE_CREATURE, true, true, true, true, true, 0, 5.0), DropReason::Dead);
-        assert_eq!(should_drop(TYPE_CREATURE, false, true, true, true, false, 5000, 5.0), DropReason::OutOfCombat);
+        // Click verdicts: click-attack native parity vs pure-caster lock-only
+        assert_eq!(click(TYPE_CREATURE, false, false, false, TargetFilter::Hostile, false, false, false, true), ClickVerdict::Vanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, false, true), ClickVerdict::LockAndVanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, true, false, true), ClickVerdict::LockAndVanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, false, false), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, true, false, false), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, true, false), ClickVerdict::LockAndVanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Party, false, false, false, true), ClickVerdict::Vanilla);
+        assert_eq!(click(TYPE_CREATURE, false, false, true, TargetFilter::Party, false, false, false, true), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_CREATURE, false, false, true, TargetFilter::Party, false, true, false, true), ClickVerdict::Vanilla);
+        assert_eq!(click(TYPE_DOOR, false, false, false, TargetFilter::Hostile, true, false, false, true), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_DOOR, false, false, false, TargetFilter::Hostile, true, true, false, true), ClickVerdict::Vanilla);
+
+        // Drop reasons including off-screen allowance for locked allies
+        assert_eq!(should_drop(TYPE_CREATURE, true, true, false, TargetFilter::Hostile, true, false, true, 0, 5.0), DropReason::Dead);
+        assert_eq!(should_drop(TYPE_CREATURE, false, false, true, TargetFilter::Party, false, true, true, 0, 5.0), DropReason::None);
+        assert_eq!(should_drop(TYPE_CREATURE, false, true, true, TargetFilter::Party, true, true, true, 0, 5.0), DropReason::Filter);
+        assert_eq!(should_drop(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, true, 0, 5.0), DropReason::OffScreen);
+        assert_eq!(should_drop(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, true, false, false, 5000, 5.0), DropReason::OutOfCombat);
         assert!((idle_remaining(false, 2500, 5.0) - 0.5).abs() < 1e-5);
+
+        // Data-driven action queue cleanup: mask derived from actions.2da labels + isSpecialAttack flag
+        let mut mask = 0u64;
+        for &(row, label) in &[
+            (0u16, b"MoveToPoint" as &[u8]),
+            (3, b"AttackObject"),
+            (4, b"CastSpell"),
+            (7, b"DialogObject"),
+            (15, b"UseObject"),
+            (16, b"AnimalEmpathy"),
+            (18, b"Taunt"),
+            (19, b"ItemCastSpell"),
+            (31, b"counterspell"), // case-insensitive
+            (33, b"Heal"),
+            (34, b"PickPocket"),
+            (35, b"Follow"),
+            (38, b"Barter"),
+            (42, b"DefensiveStance"),
+            (43, b"RandomWalk"),
+            (55, b"CastSpell"), // arbitrary remapped row index proves no hardcoded row numbers
+        ] {
+            mask = cancel_mask_add_label(mask, row, label);
+        }
+        assert!(should_cancel_queued_action(3, false, mask, 42, 42));
+        assert!(should_cancel_queued_action(4, false, mask, 42, 42));
+        assert!(should_cancel_queued_action(19, false, mask, 42, 42));
+        assert!(should_cancel_queued_action(31, false, mask, 42, 42));
+        assert!(should_cancel_queued_action(33, false, mask, 42, 42));
+        assert!(should_cancel_queued_action(55, false, mask, 42, 42));
+        // Any special attack cancels via engine isSpecialAttack flag regardless of row id or mask
+        assert!(should_cancel_queued_action(20, true, 0, 42, 42));
+        assert!(should_cancel_queued_action(99, true, 0, 42, 42));
+        // Different target or ground target preserved even for special attack
+        assert!(!should_cancel_queued_action(4, false, mask, 43, 42));
+        assert!(!should_cancel_queued_action(20, true, mask, 43, 42));
+        assert!(!should_cancel_queued_action(4, false, mask, OBJECT_INVALID, OBJECT_INVALID));
+        // Non-combat actions from actions.2da are never cancelled
+        assert!(!should_cancel_queued_action(0, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(7, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(15, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(34, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(35, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(38, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(42, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(43, false, mask, 42, 42));
 
         let def = layout_frame(1920.0, 1080.0, 1.0, false, 0.0, 0.0, true, 0.64);
         assert_eq!((def.x, def.y, def.w, def.h, def.portrait_w, def.portrait_h), (840.0, 24.0, 240.0, 58.0, 28.0, 44.0));
