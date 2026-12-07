@@ -27,17 +27,14 @@ internal static unsafe partial class NuiItemIcons
     private static ExtenderLog? _log;
     private static Knob<bool>? _enabled, _on;
     private static bool _ready;
-    private static NkLoadImgFn _loadOrig;
-    private static IntPtr _getOrig;
     private static AurGetLayeredRasterWrapperFn _getPlt;
     private static AurGetImageWrapperFn _getImage;
-    private static DataBlockFromBase64Fn _fromBase64;
     private static IntPtr* _releasePlt, _releaseRaster;
     private static byte** _palette;
     private static int* _paletteRows;
     private static IntPtr _rules;
     /// <summary>The synthetic resref (NUL-padded) and base64 TGA of the one nk_loadimg call in flight: set by
-    /// <see cref="OnLoadImg"/>, answered by the Get it makes, synchronously, then cleared.</summary>
+    /// <see cref="OnPrepareFromRust"/>, answered by the Get it makes, synchronously, then cleared.</summary>
     private static byte* _ref;
     private static byte[]? _tga, _b64;
     private static int _b64Len;
@@ -67,7 +64,6 @@ internal static unsafe partial class NuiItemIcons
         }
         _getPlt = EngineFn.AurGetLayeredRasterWrapper;
         _getImage = EngineFn.AurGetImageWrapper;
-        _fromBase64 = EngineFn.DataBlockFromBase64;
         _releasePlt = (IntPtr*)Native.Sym(SymbolMap.AurReleaseLayeredRaster);
         _releaseRaster = (IntPtr*)Native.Sym(SymbolMap.AurReleaseRaster);
         _palette = (byte**)Native.Sym(SymbolMap.PaletteImage);
@@ -80,11 +76,10 @@ internal static unsafe partial class NuiItemIcons
         }
         else Notice.Show(log, "NUI @look: icons are off: CNWCMessage::CreateItem did not resolve (store stock shows stand-ins)");
         _ref = (byte*)NativeMemory.AllocZeroed(RefLen + 1);
-        _getOrig = OperatingSystem.IsWindows()
-            ? hooks.Install(SymbolMap.ExoResManGet, (IntPtr)(delegate* unmanaged<IntPtr, IntPtr, byte*, ushort, IntPtr>)&OnGetWin64)
-            : hooks.Install(SymbolMap.ExoResManGet, (IntPtr)(delegate* unmanaged<IntPtr, IntPtr, byte*, ushort, IntPtr>)&OnGetItanium);
-        _loadOrig = hooks.InstallNkLoadImg(&OnLoadImg);
-        _ready = _getOrig != IntPtr.Zero && _loadOrig != null;
+        _ready = RustHost.NuiItemIconsInit(
+            hooks,
+            (nuint)(delegate* unmanaged[Cdecl]<byte*, ushort*, byte>)&OnPrepareFromRust,
+            (nuint)(delegate* unmanaged[Cdecl]<byte*, IntPtr, void>)&OnModelLoadedFromRust);
         if (!_ready) Fail("nk_loadimg or CExoResMan::Get did not hook");
     }
 
@@ -94,53 +89,28 @@ internal static unsafe partial class NuiItemIcons
         Notice.Show(_log, "NUI @item: icons are off: " + why);
     }
 
-    [UnmanagedCallersOnly]
-    private static IntPtr OnLoadImg(IntPtr ret, byte* resref, ushort type)
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte OnPrepareFromRust(byte* resref, ushort* outType)
     {
-        if (_ready && resref != null && resref[0] == (byte)'@' && NuiModelView.IsModelName(resref))
-        {
-            if (!NuiModelView.Prepare(resref)) return _loadOrig(ret, resref, type);
-            IntPtr m = _loadOrig(ret, _ref, ResTypes.Tga);
-            _b64Len = 0;
-            NuiModelView.Loaded(resref, ret);
-            return m;
-        }
-        if (!_ready || resref == null || resref[0] != (byte)'@' || !_enabled!.V || !_on!.V || !Prepare(resref, out ushort t))
-            return _loadOrig(ret, resref, type);
-        IntPtr r = _loadOrig(ret, _ref, t);
         _b64Len = 0;
-        return r;
-    }
-
-    /// <summary>Itanium order for a member returning by value: (ret, this, resref, type).</summary>
-    [UnmanagedCallersOnly]
-    private static IntPtr OnGetItanium(IntPtr ret, IntPtr self, byte* resref, ushort type) =>
-        Ours(resref, type) ? Answer(ret) : ((delegate* unmanaged<IntPtr, IntPtr, byte*, ushort, IntPtr>)_getOrig)(ret, self, resref, type);
-
-    /// <summary>Win64 order for a member returning by value: (this, ret, resref, type).</summary>
-    [UnmanagedCallersOnly]
-    private static IntPtr OnGetWin64(IntPtr self, IntPtr ret, byte* resref, ushort type) =>
-        Ours(resref, type) ? Answer(ret) : ((delegate* unmanaged<IntPtr, IntPtr, byte*, ushort, IntPtr>)_getOrig)(self, ret, resref, type);
-
-    private static bool Ours(byte* resref, ushort type)
-    {
-        if (_b64Len == 0 || type != ResTypes.Tga || resref == null) return false;
-        for (int i = 0; i < RefLen; i++) if (resref[i] != _ref[i]) return false;
-        return true;
-    }
-
-    /// <summary>The pending TGA as the <c>shared_ptr&lt;DataBlock&gt;</c> the engine asked for, through the engine's own
-    /// <c>FromBase64</c> (which adopts its decode, so the block frees itself). The string header only points at ours.</summary>
-    private static IntPtr Answer(IntPtr ret)
-    {
-        byte* str = stackalloc byte[NuiStdString.Bytes];
-        NativeMemory.Clear(str, NuiStdString.Bytes);
-        fixed (byte* b = _b64)
+        if (NuiModelView.IsModelName(resref))
         {
-            new NuiStdString(str).Borrow(b, (ulong)_b64Len);
-            return _fromBase64(ret, (IntPtr)str);
+            if (!NuiModelView.Prepare(resref)) return 0;
+            *outType = ResTypes.Tga;
+            RustHost.NuiItemIconsSetPending(_ref, RefLen, _b64, _b64Len);
+            _b64Len = 0;
+            return 2;
         }
+        if (!_enabled!.V || !_on!.V || !Prepare(resref, out ushort t)) return 0;
+        *outType = t;
+        RustHost.NuiItemIconsSetPending(_ref, RefLen, _b64, _b64Len);
+        _b64Len = 0;
+        return 1;
     }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnModelLoadedFromRust(byte* resref, IntPtr ret)
+        => NuiModelView.Loaded(resref, ret);
 
     /// <summary>Resolve <paramref name="s"/> into what the original nk_loadimg should load, left in <see cref="_ref"/>: a
     /// synthetic resref with its TGA pending (type TGA), or a plain unpadded icon's own resref (type ANY, the engine's
@@ -209,12 +179,7 @@ internal static unsafe partial class NuiItemIcons
     /// underscores. False, with <paramref name="resref"/> empty, for a blank or unreadable cell and for text that is no
     /// resref.</summary>
     internal static bool StandIn(string? cell, out string resref)
-    {
-        resref = (cell ?? "").Trim().ToLowerInvariant();
-        if (NuiModelTarget.ValidResRef(resref)) return true;
-        resref = "";
-        return false;
-    }
+        => RustHost.NuiItemIconsStandIn(cell, out resref);
 
     /// <summary>The composite of <paramref name="icon"/> cut to its art's own frame (the icon of <paramref name="item"/>, whose
     /// base item gives the cells when the frame is unknown), or a plain icon's own resref when its art fills the sheet.
@@ -318,46 +283,12 @@ internal static unsafe partial class NuiItemIcons
     /// </summary>
     private static bool ParseLook(byte* s, Look* look)
     {
-        ReadOnlySpan<byte> prefix = "@look:"u8, text = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(s);
-        for (int i = 0; i < prefix.Length; i++) if (i >= text.Length || text[i] != prefix[i]) return false;
-        int p = prefix.Length;
-        if (!Hex(text, ref p, 4, out uint v)) return false;
-        look->BaseItem = v;
-        if (!Hex(text, ref p, 2, out v)) return false;
-        look->Gender = (byte)v;
-        if (!Hex(text, ref p, 2, out v)) return false;
-        look->VisualEffect = (byte)v;
-        for (int i = 0; i < LookModels; i++)
-        {
-            if (!Hex(text, ref p, 4, out v)) return false;
-            look->Models[i] = (ushort)v;
-        }
-        for (int i = 0; i < LookColors; i++)
-        {
-            if (!Hex(text, ref p, 2, out v)) return false;
-            look->Colors[i] = (byte)v;
-        }
-        bool parts = At(text, p) != 0;
-        for (int i = 0; i < LookPartColors; i++)
-        {
-            if (parts && !Hex(text, ref p, 2, out v)) return false;
-            look->PartColors[i] = parts ? (byte)v : (byte)0xff;
-        }
-        return At(text, p) == 0;
-    }
-
-    private static byte At(ReadOnlySpan<byte> text, int p) => p < text.Length ? text[p] : (byte)0;
-
-    private static bool Hex(ReadOnlySpan<byte> text, ref int p, int digits, out uint value)
-    {
-        value = 0;
-        for (int i = 0; i < digits; i++, p++)
-        {
-            int c = At(text, p);
-            int d = c is >= '0' and <= '9' ? c - '0' : (c | 0x20) is >= 'a' and <= 'f' ? (c | 0x20) - 'a' + 10 : -1;
-            if (d < 0) return false;
-            value = value << 4 | (uint)d;
-        }
+        ReadOnlySpan<byte> text = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(s);
+        if (!RustHost.NuiItemIconsParseLook(text, out RustLookData r)) return false;
+        look->BaseItem = r.BaseItem;
+        look->Gender = r.Gender;
+        look->VisualEffect = r.VisualEffect;
+        r.CopyArraysTo(look->Models, look->Colors, look->PartColors);
         return true;
     }
 
@@ -569,8 +500,7 @@ internal static unsafe partial class NuiItemIcons
             fixed (byte* m = master)
             {
                 uint* pal = PaletteFor(m, (uint*)*_palette, *_paletteRows, out int rows);
-                uint[] dst = _layer!;
-                for (int i = 0; i < w * h; i++) dst[i] = Texel(pal, rows, scheme, first, count, px[2 * i], px[2 * i + 1]);
+                RustHost.NuiItemIconsDecodePltLayer(pal, rows, scheme, first, count, px, _layer!, w * h);
             }
             Blend(w * h);
         }
@@ -591,10 +521,7 @@ internal static unsafe partial class NuiItemIcons
     /// Transparent where there is no palette, the layer is past the scheme or the row is past the palette, where the engine
     /// would read stale memory.</summary>
     internal static uint Texel(uint* palette, int rows, ushort* scheme, int first, int count, byte index, byte layer)
-    {
-        int row = layer < count ? scheme[first + layer] : -1;
-        return palette != null && (uint)row < (uint)rows ? palette[(row << (PaletteRowShift - 2)) + index] : 0;
-    }
+        => RustHost.NuiItemIconsPltTexel(palette, rows, scheme, first, count, index, layer);
 
     /// <summary>One plain layer: from its DDS when the race gives the name to a DDS, since the engine's uncompressed reader
     /// skips a DDS and would hand back the TGA beside it, a 1x1 stub for a replacement item icon; else uncompressed through
@@ -669,21 +596,7 @@ internal static unsafe partial class NuiItemIcons
 
     /// <summary>Straight-alpha source-over of <see cref="_layer"/> onto <see cref="_canvas"/> (RGBA, R in the low byte) --
     /// the engine's stacked quads under <c>GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA</c>.</summary>
-    internal static void Blend(int n)
-    {
-        uint[] src = _layer!, dst = _canvas!;
-        for (int i = 0; i < n; i++)
-        {
-            uint s = src[i], sa = s >> 24;
-            if (sa == 0) continue;
-            uint d = dst[i], da = d >> 24;
-            if (sa == 255 || da == 0) { dst[i] = s; continue; }
-            uint keep = da * (255 - sa) / 255, oa = sa + keep, o = oa << 24;
-            for (int sh = 0; sh < 24; sh += 8)
-                o |= ((((s >> sh) & 255) * sa + ((d >> sh) & 255) * keep) / oa) << sh;
-            dst[i] = o;
-        }
-    }
+    internal static void Blend(int n) => RustHost.NuiItemIconsBlend(_layer!, _canvas!, n);
 
     /// <summary>The canvas cropped to its top-left <paramref name="cw"/>x<paramref name="ch"/> (the content of a
     /// power-of-two padded sheet: the first columns, and the LAST rows of a bottom-up raster) as a 32-bit bottom-up
@@ -692,42 +605,20 @@ internal static unsafe partial class NuiItemIcons
     {
         int n = TgaHeader + cw * ch * 4;
         if (_tga == null || _tga.Length < n) _tga = new byte[n];
-        Span<byte> t = _tga.AsSpan(0, n);
-        t[..TgaHeader].Clear();
-        t[2] = 2;
-        t[12] = (byte)cw; t[13] = (byte)(cw >> 8);
-        t[14] = (byte)ch; t[15] = (byte)(ch >> 8);
-        t[16] = 32;
-        t[17] = 8;
-        int o = TgaHeader;
-        for (int y = _h - ch; y < _h; y++)
-            for (int x = 0; x < cw; x++, o += 4)
-            {
-                uint p = _canvas![y * _w + x];
-                t[o] = (byte)(p >> 16); t[o + 1] = (byte)(p >> 8); t[o + 2] = (byte)p; t[o + 3] = (byte)(p >> 24);
-            }
-        int max = Base64.GetMaxEncodedToUtf8Length(n);
+        int written = RustHost.NuiItemIconsEmitTga(_canvas!, _w, _h, cw, ch, _tga);
+        Span<byte> t = _tga.AsSpan(0, written);
+        int max = Base64.GetMaxEncodedToUtf8Length(written);
         if (_b64 == null || _b64.Length < max + 1) _b64 = new byte[max + 1];
         Base64.EncodeToUtf8(t, _b64, out _, out _b64Len);
         _b64[_b64Len] = 0;
     }
 
     /// <summary>FNV-1a over the emitted TGA: a re-dye is a new synthetic resref, so it misses nk_loadimg's cache.</summary>
-    private static uint Hash()
-    {
-        uint h = 2166136261;
-        foreach (byte b in _b64.AsSpan(0, _b64Len)) h = (h ^ b) * 16777619;
-        return h;
-    }
+    private static uint Hash() => RustHost.NuiItemIconsFnv1a(_b64.AsSpan(0, _b64Len));
 
     /// <summary>A model view's synthetic resref: its TGA hash mixed with its key, so two views of one size and stand-in do not share
     /// nk_loadimg's cached image (and so one texture).</summary>
-    internal static string ModelRef(uint tgaHash, string key)
-    {
-        uint h = tgaHash;
-        foreach (char c in key) h = (h ^ c) * 16777619;
-        return $"cx{h:x8}";
-    }
+    internal static string ModelRef(uint tgaHash, string key) => $"cx{RustHost.NuiItemIconsModelRefHash(tgaHash, key):x8}";
 
     private static void SetRef(string name)
     {

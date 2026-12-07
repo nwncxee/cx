@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -17,19 +18,10 @@ namespace CX.Services.Radial;
 public sealed unsafe partial class RadialService : IExtenderService
 {
     private static ExtenderLog? _log;
-    private static RadialActivateInternalFn _orig;
-    private static StartLoadBarFn* _loadBarSlot;
-    private static IntPtr _guiMan;
-    /// <summary>The one-shot layout probe ran (first open).</summary>
-    private static bool _probed;
-    /// <summary>Rot latch: the probe failed or a hook threw -- every open forwards to vanilla for the session.</summary>
-    private static bool _vanilla;
     /// <summary>The root CX currently holds: from the hook until the close that tears it down.</summary>
     private static IntPtr _held;
     private static int _ctorAtLastOpen = -1;
-    private static bool _depthWarned, _nullChildWarned;
-    /// <summary>A leaf or entry callback is on the stack: an open arriving now is the handler's own, forwarded.</summary>
-    private static bool _inInvoke;
+    private static bool _nullChildWarned;
 
     /// <summary>The cascade's window: rect-less, never focusable, registered only after the unit gates pass so a
     /// stood-down service leaves nothing in the roll-call. <see cref="Window.SuppressChords"/> is set at open and
@@ -127,15 +119,14 @@ public sealed unsafe partial class RadialService : IExtenderService
         if (!EngineLayout.Require(log, "RadialService", "CRadialMenu", "CGuiCallback", "CClientSpellMenu", "CGuiCreatureMenu", "CGuiIcon", "CGuiTextBubble", "StringGob", "CGuiMan")) return;
         if (!RadialTree.Init(log)) { log.Always("RadialService: standing down -- RadialTree.Init could not resolve its unit"); return; }
         if (!SelfActions.Init(log)) log.Info("RadialService: self pins unavailable (SelfActions unit unresolved); rows grey, Show everywhere not offered");
-        _guiMan = Native.Sym(SymbolMap.GuiMan);
 
         _window = NewWindow();
         FrameRegistry.Global.Register(FramePhase.PostPresent, ServicePriority, Service, "Radial.service", log);
 
-        _orig = hooks.InstallRadialActivateInternal(&OnActivateInternal);
-        _loadBarSlot = hooks.ChainStartLoadBar(&OnStartLoadBar, LoadBarPriority);
-        log.Info($"RadialService: ActivateInternal hooked (radial.enabled={(RadialKnobs.Enabled.V ? "on" : "off")}, cascade window registered); " +
-                 $"StartLoadBar chained={(_loadBarSlot != null ? "yes" : "no")}");
+        byte wired = RustHost.RadialInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<IntPtr, byte>)&OnRustRadialOpen,
+            (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustAreaEdge);
+        log.Info($"RadialService: ActivateInternal hooked={((wired & 1) != 0 ? "yes" : "no")} (radial.enabled={(RadialKnobs.Enabled.V ? "on" : "off")}, cascade window registered); " +
+                 $"StartLoadBar chained={((wired & 2) != 0 ? "yes" : "no")}");
     }
 
     /// <summary>The cascade's window, registered with the UI host on creation; the self-checks build one of their own.</summary>
@@ -156,88 +147,53 @@ public sealed unsafe partial class RadialService : IExtenderService
 
     /// <summary>A screen point (SDL px) the next root opens at instead of the engine's last mouse position, set around a
     /// synchronous <c>ActivateRadialMenu</c> by a CX window the engine does not see the pointer over (the inventory).</summary>
-    internal static (int X, int Y)? OpenAt;
-
-    /// <summary>The seam. Anything this cannot own forwards to vanilla intact: the master off, the rot latch, a hook
-    /// that threw, an open from INSIDE a leaf handler (the tree on the stack must not be torn down under it) and an
-    /// open with <c>static_nMenuDepth != 0</c> (an engine menu's descent, whose child must not be freed under a live
-    /// parent). A second open while a tree is held closes the cascade and releases that root first.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnActivateInternal(IntPtr menu)
+    internal static (int X, int Y)? OpenAt
     {
-        if (OpenAt is var (ax, ay) && menu != IntPtr.Zero)
+        get => RustHost.RadialGetOpenAt(out int x, out int y) ? (x, y) : null;
+        set
         {
-            IntPtr gm = _guiMan != IntPtr.Zero ? *(IntPtr*)_guiMan : IntPtr.Zero;
-            var m = new CRadialMenu(menu);
-            m.MenuX = ax;
-            m.MenuY = (gm != IntPtr.Zero ? new CGuiMan(gm).VpHeight : TextRig.ViewportH) - ay;
+            if (value is var (ax, ay)) RustHost.RadialSetOpenAt(true, ax, ay, TextRig.ViewportH);
+            else RustHost.RadialSetOpenAt(false, 0, 0, TextRig.ViewportH);
         }
-        if (!RadialKnobs.Enabled.V || _vanilla || menu == IntPtr.Zero || _inInvoke) { Forward(menu); return; }
-        int depth = RadialTree.MenuDepth;
-        if (depth != 0)
-        {
-            if (!_depthWarned) { _depthWarned = true; _log?.Info($"[radial] static_nMenuDepth={depth} at open -- an engine menu is live, forwarding"); }
-            Forward(menu);
-            return;
-        }
+    }
+
+    /// <summary>Managed open callback invoked by the Rust <c>CRadialMenu::ActivateInternal</c> hook after knob,
+    /// depth, reentrancy, and first-open layout probe checks pass. Returns 1 when CX holds <paramref name="menu"/>,
+    /// or 0 so Rust forwards to vanilla.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte OnRustRadialOpen(IntPtr menu)
+    {
         try
         {
-            if (!_probed)
-            {
-                _probed = true;
-                if (!RootLooksRight(menu))
-                {
-                    _vanilla = true;
-                    _log?.Always("[radial] layout probe FAILED on the first root (m_bAutoDelete != 1, or parent/refcount " +
-                                 "non-zero on a fresh root) -- vanilla for this session");
-                    Forward(menu);
-                    return;
-                }
-            }
             Close(CloseReenter);
             _held = menu;
             LogTree(menu);
             if (!OpenCascade(menu))
             {
                 _held = IntPtr.Zero;   // nothing to show it with (no window / atlas, or an empty ring): vanilla draws this one
-                Forward(menu);
+                return 0;
             }
+            return 1;
         }
         catch (Exception e)
         {
-            _vanilla = true;
+            RustHost.RadialSetVanilla(true);
             _log?.Always($"[radial] hook threw, vanilla for this session: {e.GetType().Name}: {e.Message}");
             _menu.Close(); DropModal();
             if (_held == menu) _held = IntPtr.Zero;
-            Forward(menu);   // intact on every throw path above: the engine draws this one
+            return 0;   // intact on every throw path above: the engine draws this one
         }
     }
 
-    /// <summary>Area edge: a held tree must not outlive the area whose objects its handlers point at. Not while a
-    /// leaf handler is on the stack (its <c>this</c> may be the root): <see cref="Leaf"/> closes the moment it returns.
-    /// Returns the engine's <c>CGuiAreaLoadscreen*</c>: callers deref it (<c>ContentIndex::Play</c> -> <c>+0x2d0</c>).</summary>
-    [UnmanagedCallersOnly]
-    private static IntPtr OnStartLoadBar(IntPtr app, int state, IntPtr image, int rebuild)
+    /// <summary>Area-edge callback invoked by the Rust <c>StartLoadBar</c> hook when not inside a leaf invoke.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustAreaEdge()
     {
-        if ((_held != IntPtr.Zero || _menu.Open) && !_inInvoke)
+        if (_held != IntPtr.Zero || _menu.Open)
         {
             _log?.Info("[radial] area edge with a held tree -- releasing");
             Close(CloseArea);
         }
-        StartLoadBarFn next = *_loadBarSlot;
-        return next != null ? next(app, state, image, rebuild) : IntPtr.Zero;
-    }
-
-    private static void Forward(IntPtr menu) { if (_orig != null) _orig(menu); }
-
-    /// <summary>The first-open layout latch. No <c>CRadialMenu</c> row carries an <c>Expect</c>, so
-    /// <c>EngineLayout.Probe</c> would pass vacuously; assert what a fresh root must hold instead: <c>m_bAutoDelete =
-    /// 1</c> before <c>Activate</c>, with <c>m_pParent</c> (+0x358) and the refcount (+0x874) zeroed by the ctor
-    /// @0x583460 and written only by <c>HandleMenuAction</c> / <c>CreateSubMenu</c> on a descent.</summary>
-    private static bool RootLooksRight(IntPtr menu)
-    {
-        var m = new CRadialMenu(menu);
-        return m.AutoDelete == 1 && m.Parent == IntPtr.Zero && m.RefCount == 0;
     }
 
     // ---- open / close ---------------------------------------------------------------------------
@@ -255,9 +211,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         CascadeItem[] items = ItemsFor(menu, Array.Empty<int>());
         if (items.Length == 0) { Array.Clear(_levelMenu); Array.Clear(_levelFolder); return false; }
         var (mx, my) = RadialTree.Position(menu);
-        int vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
-        IntPtr gm = _guiMan != IntPtr.Zero ? *(IntPtr*)_guiMan : IntPtr.Zero;
-        if (gm != IntPtr.Zero) { vpW = new CGuiMan(gm).VpWidth; vpH = new CGuiMan(gm).VpHeight; }
+        RustHost.RadialGuiViewport(out int vpW, out int vpH);
+        if (vpW <= 0 || vpH <= 0) { vpW = TextRig.ViewportW; vpH = TextRig.ViewportH; }
         return OpenRows(items, mx, vpH - my, vpW, vpH, MenuFace);
     }
 
@@ -316,15 +271,12 @@ public sealed unsafe partial class RadialService : IExtenderService
     }
 
     /// <summary>The menu text px at <paramref name="size"/>: its own Text size times the size, inside the sizes a face bakes at.</summary>
-    private static float MenuPx(float size) => Math.Clamp(RadialKnobs.Font.Px * size, TextRig.MinFontPx, TextRig.AtlasMaxPx);
+    private static float MenuPx(float size) => RustHost.RadialMenuPx(RadialKnobs.Font.Px, size, TextRig.MinFontPx, TextRig.AtlasMaxPx);
 
     /// <summary>The largest size at which a full level (its most rows, its widest) fits a <paramref name="vpW"/>×<paramref name="vpH"/>
     /// viewport with a margin, for a face whose line height is <paramref name="lineH"/> per unit of size; the inventory fits the same way.</summary>
     private static float FitSize(float lineH, int vpW, int vpH)
-    {
-        float rowH = lineH + 2f * 4f * Metrics.Scale, wideW = 360f * Metrics.Scale;   // CascadeMenu's row and widest level at size 1
-        return MathF.Min((vpH - FitMarginPx) / (CascadeMenu.MaxVisible * rowH), (vpW - FitMarginPx) / wideW);
-    }
+        => RustHost.RadialFitSize(lineH, vpW, vpH, Metrics.Scale, CascadeMenu.MaxVisible);
 
     /// <summary>The menu face at <paramref name="px"/>: its own text style's at its own px, else that typeface baked at
     /// <paramref name="px"/> here, releasing the previous custom height under <see cref="FaceOwner"/>. Cold.</summary>
@@ -519,8 +471,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         if (h != null && h.Pin.IsFolder) { Descend(level, row); return; }
         if (h != null && h.Pin.IsSelf)
         {
-            _inInvoke = true;
-            try { SelfActions.Fire(h.Pin); } finally { _inInvoke = false; }
+            RustHost.RadialSetInInvoke(true);
+            try { SelfActions.Fire(h.Pin); } finally { RustHost.RadialSetInInvoke(false); }
             Close(CloseLeaf);
             return;
         }
@@ -539,9 +491,9 @@ public sealed unsafe partial class RadialService : IExtenderService
             if (s.Fn != IntPtr.Zero)
                 _log.Info($"[radial] invoke level={level} slot={slot} \"{label}\" fn=0x{(long)s.Fn:x} param=0x{s.Param:x}");
         }
-        _inInvoke = true;
+        RustHost.RadialSetInInvoke(true);
         try { return RadialTree.Invoke(m, slot); }
-        finally { _inInvoke = false; }
+        finally { RustHost.RadialSetInInvoke(false); }
     }
 
     /// <summary>A submenu row (click, Enter/Right, or the served dwell): materialize the child through the engine's
@@ -928,23 +880,18 @@ public sealed unsafe partial class RadialService : IExtenderService
     {
         NameEdit? n = _naming;
         if (n == null) return;
-        switch (key)
+        switch (RustHost.RadialNameKey(key, mods, n.Buf.Length, out byte ch))
         {
-            case KeyEscape: CloseCtx(); return;
-            case KeyReturn:
-            case KeyKpEnter:
+            case 1: CloseCtx(); return;
+            case 2:
                 string name = n.Buf.ToString().Trim();
                 _naming = null; _ctx.Close();
                 if (name.Length > 0) n.Commit(name);   // reads _ctxLevel/_ctxRow, so they fall after it
                 _ctxLevel = _ctxRow = -1;
                 return;
-            case KeyBackspace: if (n.Buf.Length > 0) n.Buf.Length--; break;
-            default:
-                if (key < 0x20 || key > 0x7E || n.Buf.Length >= NameMax) return;
-                char c = (char)key;
-                if (c >= 'a' && c <= 'z' && ((mods & ModShift) != 0) != ((mods & ModCaps) != 0)) c = (char)(c - 32);
-                n.Buf.Append(c);
-                break;
+            case 3: n.Buf.Length--; break;
+            case 4: n.Buf.Append((char)ch); break;
+            default: return;
         }
         ShowName();
     }

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -17,19 +18,12 @@ public sealed unsafe partial class QuickbarService : IExtenderService
 {
     private static ExtenderLog? _log;
 
-    private static readonly IntPtr _guiMan = Native.Sym(SymbolMap.GuiMan);
     private static readonly IntPtr _appMgr = Native.Sym(SymbolMap.AppManager);
 
-    private const int QuickbarModelW = 800;
-    private const int QuickbarBaseH = 36;
-
-    private static volatile int _vpW, _vpH;
     private static float _guiScale = 1f;
     /// <summary>The snapping values the chrome was last built for (the grid overlay draws them).</summary>
     private static bool _gridOn;
     private static int _gridPx;
-
-    private static volatile bool _dirty = true;
 
     // Compass hide/show engine calls.
     private static bool _compassApplied = true;
@@ -41,7 +35,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
 
     /// <summary>A layout knob moved (the master, align, bars, hidden): the next in-game tick repositions the
     /// quickbar and rebuilds the chrome. Cold, the setter's thread; the tick is the one place engine pointers are walked.</summary>
-    internal static void LayoutChanged() => _dirty = true;
+    internal static void LayoutChanged() => RustHost.QuickbarMarkDirty();
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -56,11 +50,11 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         // Stand down as a UNIT: every knob here ends in one of these three symbols, so a build
         // that resolves none of them would offer rows whose every control silently does nothing.
         // Not OS-gated -- gated on the symbols, so the Windows anchors landing is all it takes to switch on.
-        QuickbarRepositionFn tramp = hooks.InstallQuickbarReposition(&OnReposition);
-        if (tramp == null || _setPosScreen == null)
+        byte wired = RustHost.QuickbarInitReposition(hooks, (nuint)(delegate* unmanaged[Cdecl]<float>)&OnRustGameUiScale);
+        if (wired != 3)
         {
-            string missing = (tramp == null ? "CPanelQuickBar::Reposition " : "")
-                           + (_setPosScreen == null ? "CGuiPanel::SetPositionScreen " : "");
+            string missing = ((wired & 1) == 0 ? "CPanelQuickBar::Reposition " : "")
+                           + ((wired & 2) == 0 ? "CGuiPanel::SetPositionScreen " : "");
             log.Always($"QuickbarService: standing down as a unit -- no anchor for {missing}" +
                        "(docs/windows-symbols.md); the quickbar rows answer instead of acting");
             QuickbarKnobs.G.Status = () => $"unavailable on this client: no anchor for {missing.Trim()}";
@@ -83,72 +77,30 @@ public sealed unsafe partial class QuickbarService : IExtenderService
 
     private static Window? _window;
 
-    private static readonly SetPositionScreenFn _setPosScreen = EngineFn.SetPositionScreen;
-
-    [UnmanagedCallersOnly]
-    private static void OnReposition(IntPtr self)
-    {
-        int vpW = 0;
-        if (_guiMan != IntPtr.Zero)
-        {
-            IntPtr gm = *(IntPtr*)_guiMan;
-            if (gm != IntPtr.Zero) { var man = new CGuiMan(gm); vpW = man.VpWidth; _vpH = man.VpHeight; }
-        }
-        _vpW = vpW;
-
-        if (_setPosScreen == null) return;
-        Place(self, vpW);
-        _dirty = true;
-    }
-
-    /// <summary>The one position rule: the stock centre when the master is off, off-screen when hidden or the CX bar
-    /// stands in for it, else the aligned x at the bottom edge (compensated for GUI scaling).</summary>
-    private static void Place(IntPtr qbar, int vpW)
-    {
-        if (QuickbarKnobs.Enabled.V && (QuickbarKnobs.Hidden.V || CxActive)) { _setPosScreen(qbar, -9999, -9999); return; }
-        _setPosScreen(qbar, AlignedGuiX(vpW, Metrics.GameUiScale, QuickbarKnobs.Enabled.V, QuickbarKnobs.Alignment), 0);
-    }
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static float OnRustGameUiScale() => Metrics.GameUiScale;
 
     internal static float EffectiveScale(float guiScale)
-        => System.MathF.Abs(guiScale - 1f) < 0.09f || guiScale <= 0f ? 1f : guiScale;
+        => RustHost.QuickbarEffectiveScale(guiScale);
 
     internal static int AlignedGuiX(int vpW, float guiScale, bool enabled, QbarAlign align)
-    {
-        if (!enabled || align == QbarAlign.Center) return (vpW - QuickbarModelW) / 2;
-        float s = EffectiveScale(guiScale);
-        float off = vpW * (1f - 1f / s) * 0.5f;
-        return align == QbarAlign.Left
-            ? (int)System.MathF.Round(off)
-            : (int)System.MathF.Round(vpW - off - QuickbarModelW);
-    }
+        => RustHost.QuickbarAlignedGuiX(vpW, guiScale, enabled, (int)align);
 
     internal static (float X, float Y, float W, float H) ScreenRect(int vpW, int vpH, float guiScale, bool enabled, QbarAlign align)
-    {
-        float s = EffectiveScale(guiScale);
-        float off = vpW * (1f - 1f / s) * 0.5f;
-        int gx = AlignedGuiX(vpW, guiScale, enabled, align);
-        float sw = QuickbarModelW * s, sh = QuickbarBaseH * s;
-        return ((gx - off) * s, vpH - sh, sw, sh);
-    }
+        => RustHost.QuickbarScreenRect(vpW, vpH, guiScale, enabled, (int)align);
 
     /// <summary>The in-game frame tick (this window's content-draw): refresh viewport, apply the snapping knobs,
     /// the compass, and -- when a knob or the viewport moved -- reposition the quickbar and rebuild the chrome.</summary>
     private static void Tick(float guiScale)
     {
-        int vpW = 0, vpH = 0;
-        if (_guiMan != IntPtr.Zero)
-        {
-            IntPtr gm = *(IntPtr*)_guiMan;
-            if (gm != IntPtr.Zero) { var man = new CGuiMan(gm); vpW = man.VpWidth; vpH = man.VpHeight; }
-        }
-        if (vpW != _vpW || vpH != _vpH) { _vpW = vpW; _vpH = vpH; _dirty = true; }
+        RustHost.QuickbarRefreshViewport(out int vpW, out int vpH);
 
-        if (System.Math.Abs(guiScale - _guiScale) > 0.001f) { _guiScale = guiScale; _dirty = true; }
+        if (System.Math.Abs(guiScale - _guiScale) > 0.001f) { _guiScale = guiScale; RustHost.QuickbarMarkDirty(); }
 
         ApplyCompass();
 
         bool gridOn = GridShown; int gridPx = UiKnobs.GridPx.V;
-        if (gridOn != _gridOn || gridPx != _gridPx) { _gridOn = gridOn; _gridPx = gridPx; _dirty = true; }
+        if (gridOn != _gridOn || gridPx != _gridPx) { _gridOn = gridOn; _gridPx = gridPx; RustHost.QuickbarMarkDirty(); }
         if (UiKnobs.Snap.V && gridPx > 0)
         {
             Chat.Core.ChatWindow.SnapPx = gridPx;
@@ -171,7 +123,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
             Chat.Core.ChatWindow.EdgeThresh = 0;
         }
 
-        if (_dirty) { _dirty = false; RepositionQuickbar(); RebuildChrome(); ChatService.RequestRebuild(); }
+        if (RustHost.QuickbarTakeDirty()) { RepositionQuickbar(); RebuildChrome(); ChatService.RequestRebuild(); }
     }
 
     /// <summary>True when the snap grid draws over the screen.</summary>
@@ -193,7 +145,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     public static bool SnapRectOut(out (float X, float Y, float W, float H) r)
     {
         if (CxActive) return CxRect(out r);
-        int vpW = _vpW, vpH = _vpH;
+        RustHost.QuickbarViewport(out int vpW, out int vpH);
         if ((QuickbarKnobs.Enabled.V && QuickbarKnobs.Hidden.V) || vpW <= 0 || vpH <= 0) { r = default; return false; }
         r = ScreenRect(vpW, vpH, Metrics.GameUiScale, QuickbarKnobs.Enabled.V, QuickbarKnobs.Alignment);
         return true;
@@ -217,13 +169,13 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     private static void RebuildChrome()
     {
         GlyphAtlas? atlas = TextRig.Atlas;
-        if (atlas == null || _vpW <= 0 || _vpH <= 0)
+        RustHost.QuickbarViewport(out int vpW, out int vpH);
+        if (atlas == null || vpW <= 0 || vpH <= 0)
         {
             _extraFrames = Array.Empty<RenderFrame>();
             return;
         }
 
-        int vpW = _vpW, vpH = _vpH;
         VertexBatch b = _bandBatch ??= new VertexBatch(0, 0);
         b.Reset(atlas.SolidU, atlas.SolidV);
 
@@ -261,18 +213,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
     }
 
     private static void RepositionQuickbar()
-    {
-        IntPtr qbar = LiveQuickbar();
-        if (qbar == IntPtr.Zero || _setPosScreen == null) return;
-        Place(qbar, _vpW);
-    }
-
-    private static IntPtr LiveQuickbar()
-    {
-        CGuiInGame gui = LiveGuiInGame();
-        if (gui.IsNull) return IntPtr.Zero;
-        return gui.Quickbar;
-    }
+        => RustHost.QuickbarRepositionLive(Metrics.GameUiScale);
 
     /// <summary>Walk to CGuiInGame* (the in-game GUI container). Used for quickbar + compass.</summary>
     private static CGuiInGame LiveGuiInGame()

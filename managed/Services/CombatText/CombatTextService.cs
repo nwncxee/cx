@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -19,16 +20,10 @@ namespace CX.Services.CombatText;
 public sealed unsafe class CombatTextService : IExtenderService
 {
     private static ExtenderLog? _log;
-    private static bool _armed, _wasInModule;
+    private static bool _wasInModule;
 
     private static readonly FloatyTable _table = new();
     private static Window? _window;
-
-    private static ShowFloatyTextFn _origShowFloaty;
-
-    /// <summary>The ShowFloatyText unit: the funnel itself. Nameplates are a runtime prerequisite
-    /// (checked per call, not here).</summary>
-    private static readonly string[] RequiredSymbols = { SymbolMap.ShowFloatyText, SymbolMap.ExoStringDtor };
 
     /// <summary>Glyph height of the face the animation samples: the largest an element ever gets --
     /// the resting px (<c>combattext.font</c>, else the UI's) × the spawn pop × the banner multiplier -- so every
@@ -55,7 +50,7 @@ public sealed unsafe class CombatTextService : IExtenderService
     /// ceiling ever tried. Runs at arm time, on a <c>combattext.bannersize</c> or text-row set, and after a UI font change.</summary>
     internal static void RequestPeakFace()
     {
-        if (!_armed) return;
+        if (!RustHost.CombatTextArmed()) return;
         float px = PeakPx();
         string face = CombatTextKnobs.Text.Typeface.V;
         if (px == _peakPx && face == _peakFace && TextRig.BakedFace(face, px) != null) return;
@@ -95,65 +90,31 @@ public sealed unsafe class CombatTextService : IExtenderService
         });
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hook arms
 
-        if (!SymbolMap.Require(log, "CombatTextService", RequiredSymbols)) return;   // whole or nothing
-
-        _origShowFloaty = hooks.InstallShowFloatyText(&OnShowFloatyText);
-        if (_origShowFloaty == null)
-        {
-            log.Info("CombatTextService: standing down (ShowFloatyText unresolved) -- vanilla damage numbers "
-                   + "and combat text draw as they always did");
+        if (!RustHost.CombatTextInit(
+                hooks,
+                (nuint)(delegate* unmanaged[Cdecl]<uint, byte, byte*, nuint, float, float, float, void>)&OnRustNoteFloaty))
             return;
-        }
 
         _window = NewWindow();
 
         CombatTextKnobs.G.Status = Status;
         TextRig.FontChanged += RequestPeakFace;
-        _armed = true;
         RequestPeakFace();
-        log.Info("CombatTextService: armed (vanilla floaty text swallowed at ShowFloatyText)");
     }
 
-    // ---- the hook ----------------------------------------------------------------------------
+    // ---- Rust hook callback ------------------------------------------------------------------
 
-    /// <summary>The one seam. COLD -- the message-handling thread, once per damage number or banner -- so
-    /// resolving strings and parsing colour runs here is fine; the render thread sees only the parsed result.
-    /// Anything we cannot draw better is handed straight back to the original, which is both the opt-out and
-    /// what keeps an element we could not anchor from being lost between the two renderers.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnShowFloatyText(IntPtr self, IntPtr text, VectorArg colourArg, IntPtr font, int background)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustNoteFloaty(uint objId, byte kind, byte* bodyPtr, nuint bodyLen, float r, float g, float b)
     {
-        Vec3 colour = colourArg.Value;   // Win64: read before the original, which owns the caller-made copy
-        // Hand back to vanilla unless we can actually draw this one BETTER. Swallowing an element we then
-        // fail to place would lose it outright, so every reason it might not reach the screen is tested here,
-        // on the cold path, and not in the draw:
-        //   - the master is off
-        //   - the nameplate feature is stood down, so nothing keeps the object's screen anchor fresh
-        //   - the object owns no chat bubble, so it has no anchor at all (a placeable or door taking damage:
-        //     only creatures get one, via CNWCCreature::SetName)
-        if (!_armed || !CombatTextKnobs.Enabled.V || self == IntPtr.Zero
-            || !NameplateService.Suppressing || NameplateNative.Bubble(self).IsNull)
-        {
-            if (_origShowFloaty != null) _origShowFloaty(self, text, colourArg, font, background);
-            return;
-        }
-
         try
         {
-            NameplateNative.UnfreezeAnchor(self);   // a bubble that idled under vanilla has a frozen anchor
-            string body = Native.ReadExo(text);
-            string fontName = Native.ReadExo(font);
-            if (OperatingSystem.IsWindows()) { Native.DestroyExoString(text); Native.DestroyExoString(font); }   // Win64: the swallowed callee owned both copies
-            if (body.Length == 0) return;                 // an empty floaty draws nothing in either renderer
-
-            FloatyKind kind = CombatTextNative.IsDamageFont(fontName) ? FloatyKind.Damage : FloatyKind.Banner;
-            _table.Note(NameplateNative.IdOf(self), kind, ColorRunParser.Parse(body),
-                        colour.X, colour.Y, colour.Z);
+            string body = RustHost.DecodeLatin1Bytes(bodyPtr, bodyLen);
+            if (body.Length == 0) return;
+            _table.Note(objId, (FloatyKind)kind, ColorRunParser.Parse(body), r, g, b);
         }
         catch (Exception e)
         {
-            // A managed throw must never unwind into the engine's C++ frame. Losing one number is nothing;
-            // losing the client is not.
             _log?.Info($"[combattext] capture failed: {e.GetType().Name}");
         }
     }
@@ -170,7 +131,7 @@ public sealed unsafe class CombatTextService : IExtenderService
 
     private static void Draw()
     {
-        if (!_armed) return;
+        if (!RustHost.CombatTextArmed()) return;
 
         // Session reset: object ids are only unique within a module, so a number carried across an unload
         // would land on whatever inherits the id.

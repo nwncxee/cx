@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 
 namespace CX.Services.NuiItems;
 
@@ -49,55 +50,50 @@ internal sealed class ItemDragModel
     /// <summary>The element the press went down on, empty when no gesture is under way.</summary>
     public string Pressed { get; private set; } = "";
     /// <summary>True once the pointer has travelled past the slop: the image is being carried.</summary>
-    public bool Dragging { get; private set; }
+    public bool Dragging => _sm.Dragging != 0;
 
-    private int _x, _y;
+    private RustDragStateMachine _sm = new() { SlopPx = DefaultSlopPx };
 
     /// <summary>True while a press is held, moved or not.</summary>
-    public bool Armed => Pressed.Length != 0;
+    public bool Armed => _sm.Armed != 0;
 
     /// <summary>A press went down on <paramref name="id"/> at <paramref name="x"/>, <paramref name="y"/>. False when the id is
     /// empty, which is a press on no element and arms nothing.</summary>
     public bool Press(string id, int x, int y)
     {
+        _sm.SlopPx = SlopPx;
         Pressed = id;
-        Dragging = false;
-        _x = x; _y = y;
-        return Armed;
+        return RustHost.NuiItemsDragPress(ref _sm, id.Length != 0, x, y);
     }
 
     /// <summary>The pointer moved. True on the frame the gesture becomes a drag, so the caller shows the image once.</summary>
     public bool Motion(int x, int y)
     {
-        if (!Armed || Dragging) return false;
-        if (Math.Abs(x - _x) < SlopPx && Math.Abs(y - _y) < SlopPx) return false;
-        Dragging = true;
-        return true;
+        _sm.SlopPx = SlopPx;
+        return RustHost.NuiItemsDragMotion(ref _sm, x, y);
     }
 
     /// <summary>The button came up over the element <paramref name="overId"/>, empty when over no NUI element.</summary>
     public DragOutcome Release(string overId)
     {
-        if (!Armed) return DragOutcome.None;
         string pressed = Pressed;
-        bool dragged = Dragging;
-        Forget();
-        if (!dragged) return DragOutcome.Click(pressed);
-        return overId.Length == 0 ? DragOutcome.Cancel(pressed) : DragOutcome.Drop(pressed, overId);
+        byte kind = RustHost.NuiItemsDragRelease(ref _sm, overId.Length != 0);
+        Pressed = "";
+        return (DragOutcomeKind)kind switch
+        {
+            DragOutcomeKind.Click => DragOutcome.Click(pressed),
+            DragOutcomeKind.Drop => DragOutcome.Drop(pressed, overId),
+            DragOutcomeKind.Cancel => DragOutcome.Cancel(pressed),
+            _ => DragOutcome.None,
+        };
     }
 
     /// <summary>Escape, or anything else that abandons the gesture. The release that follows finds nothing armed.</summary>
     public DragOutcome Cancel()
     {
-        if (!Armed) return DragOutcome.None;
         string pressed = Pressed;
-        Forget();
-        return DragOutcome.Cancel(pressed);
-    }
-
-    private void Forget()
-    {
+        byte kind = RustHost.NuiItemsDragCancel(ref _sm);
         Pressed = "";
-        Dragging = false;
+        return (DragOutcomeKind)kind == DragOutcomeKind.Cancel ? DragOutcome.Cancel(pressed) : DragOutcome.None;
     }
 }

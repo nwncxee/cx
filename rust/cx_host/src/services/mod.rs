@@ -47,6 +47,17 @@ pub mod step_guard;
 pub mod tab_target;
 pub mod ui_input;
 pub mod workshop;
+pub mod chat;
+pub mod combat_text;
+pub mod dialog;
+pub mod inventory;
+pub mod nameplate;
+pub mod nui_tails;
+pub mod quickbar;
+pub mod radial;
+pub mod spellbook_hooks;
+pub mod tileset_guard;
+pub mod voice_menu;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
 ///

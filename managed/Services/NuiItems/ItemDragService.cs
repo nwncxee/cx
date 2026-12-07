@@ -33,7 +33,7 @@ internal static class ItemDragService
     /// both have to be on, and the element under the pointer has to be knowable: without the hit test a drop could not name
     /// where it landed, so the server is better told nothing and left to its click-to-pick, click-to-place.
     /// </summary>
-    internal static bool Live(bool armed) => armed && NuiKnobs.Enabled.V && NuiKnobs.Drag.V;
+    internal static bool Live(bool armed) => RustHost.NuiItemsDragLive(armed, NuiKnobs.Enabled.V, NuiKnobs.Drag.V);
 
     /// <summary>True while the player, the server and the hooks all allow a drag.</summary>
     private static bool On => Live(NuiHitTest.Armed) && ItemDragPolicy.Count != 0;

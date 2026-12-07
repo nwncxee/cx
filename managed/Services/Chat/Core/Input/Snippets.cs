@@ -10,22 +10,16 @@ public static class Snippets
     /// <summary>Split one entry into its abbreviation and expansion, or null for an empty or one-word entry.</summary>
     public static (string Abbr, string Expansion)? Parse(string slot)
     {
-        string s = slot.Trim();
-        int sp = s.IndexOf(' ');
-        if (sp <= 0) return null;
-        string exp = s.Substring(sp + 1).TrimStart();
-        return exp.Length == 0 ? null : (s.Substring(0, sp), exp);
+        if (string.IsNullOrEmpty(slot) || !RustHost.ChatParseSnippet(slot, out RustSnippetSpan sp)) return null;
+        return (slot.Substring((int)sp.AbbrStart, (int)sp.AbbrLen), slot.Substring((int)sp.ExpStart, (int)sp.ExpLen));
     }
 
     /// <summary>The expansion of <paramref name="token"/> among <paramref name="slots"/> (case-insensitive, first entry
     /// wins), or null.</summary>
     public static string? Lookup(string token, IReadOnlyList<string> slots)
     {
-        if (token.Length == 0) return null;
-        for (int i = 0; i < slots.Count; i++)
-            if (Parse(slots[i]) is var (abbr, exp) && string.Equals(abbr, token, StringComparison.OrdinalIgnoreCase))
-                return exp;
-        return null;
+        if (!RustHost.ChatLookupSnippet(token, slots, out int idx, out RustSnippetSpan sp)) return null;
+        return slots[idx].Substring((int)sp.ExpStart, (int)sp.ExpLen);
     }
 
     /// <summary>The live list's expansion of <paramref name="token"/>, or null when the submenu's master is off.</summary>

@@ -21,33 +21,18 @@ public static class TextWrapper
     /// </summary>
     public static List<LineSpan> WrapRunes(IReadOnlyList<Rune> runes, float maxWidth, Func<Rune, float> advanceOf)
     {
-        var spans = new List<LineSpan>();
         int n = runes.Count;
-        int lineStart = 0, lastSpace = -1;
-        float curW = 0;
-        int i = 0;
-        while (i < n)
+        uint[] cps = n == 0 ? System.Array.Empty<uint>() : new uint[n];
+        float[] advs = n == 0 ? System.Array.Empty<float>() : new float[n];
+        for (int i = 0; i < n; i++)
         {
             Rune r = runes[i];
-            if (r.Value == '\n')
-            {
-                spans.Add(new LineSpan(lineStart, i));
-                lineStart = i + 1; lastSpace = -1; curW = 0; i++;
-                continue;
-            }
-            float aw = advanceOf(r);
-            if (curW + aw > maxWidth && i > lineStart)
-            {
-                if (lastSpace > lineStart) { spans.Add(new LineSpan(lineStart, lastSpace)); lineStart = lastSpace + 1; }
-                else                       { spans.Add(new LineSpan(lineStart, i));         lineStart = i; }
-                lastSpace = -1; curW = 0; i = lineStart;   // reprocess the new line from its start
-                continue;
-            }
-            curW += aw;
-            if (r.Value == ' ') lastSpace = i;
-            i++;
+            cps[i] = (uint)r.Value;
+            advs[i] = r.Value == '\n' ? 0f : advanceOf(r);
         }
-        spans.Add(new LineSpan(lineStart, n));
+        RustLineSpan[] raw = RustHost.ChatWrapRunes(cps, advs, maxWidth);
+        var spans = new List<LineSpan>(raw.Length);
+        for (int i = 0; i < raw.Length; i++) spans.Add(new LineSpan(raw[i].Start, raw[i].End));
         return spans;
     }
 

@@ -1,5 +1,5 @@
 using System;
-using CX.Engine;
+using CX.Framework;
 
 namespace CX.Services.Inventory;
 
@@ -10,7 +10,5 @@ internal static class WornSlot
     /// <summary>Record on <paramref name="item"/> that it is now worn in <paramref name="slot"/> (a slot mask); a null item,
     /// which empties a slot, records nothing.</summary>
     public static void Stamp(IntPtr item, uint slot)
-    {
-        if (item != IntPtr.Zero) new CNWCItem(item).EquipSlot = slot;
-    }
+        => RustHost.InvStampWornSlot(item, slot);
 }

@@ -21,11 +21,8 @@ public sealed class ChatStore
     private readonly record struct Kept(ChatLine Line, long Mark);
 
     private readonly ChatLine[] _ring = new ChatLine[Capacity];
-    private int _next;   // next write slot
-    private int _size;   // valid entries, <= Capacity
-    private long _written;   // lines the ring has ever taken
+    private RustStoreRingState _state;
     private Kept[] _tells = new Kept[FirstTellRoom];
-    private int _tellCount;
     private volatile int _version;
     private readonly List<Action<ChatLine>> _observers = new();
 
@@ -43,12 +40,11 @@ public sealed class ChatStore
         if ((line.Channel & InboundChannel.Tell) != 0) KeepTell(line);
         else
         {
-            _ring[_next] = line;
-            _next = (_next + 1) % Capacity;
-            if (_size < Capacity) _size++;
-            _written++;
+            int slot = (int)_state.Next;
+            _ring[slot] = line;
+            _ = RustHost.ChatStoreAdvanceRing(ref _state);
         }
-        _version++;
+        _version = _state.Version;
         for (int i = 0; i < _observers.Count; i++) _observers[i](line);
     }
 
@@ -56,26 +52,25 @@ public sealed class ChatStore
     /// concurrent <see cref="View(uint,uint?,ChatLine[],int,string?)"/> never reads a slot not yet written.</summary>
     private void KeepTell(ChatLine line)
     {
+        int slot = (int)_state.TellCount;
         Kept[] tells = _tells;
-        if (_tellCount == tells.Length) Array.Resize(ref tells, tells.Length * 2);
-        tells[_tellCount] = new Kept(line, _written);
+        if (slot == tells.Length) Array.Resize(ref tells, tells.Length * 2);
+        tells[slot] = new Kept(line, _state.Written);
         _tells = tells;
-        _tellCount++;
+        _ = RustHost.ChatStoreAddTell(ref _state);
     }
 
     /// <summary>Number of lines currently retained, tells included.</summary>
-    public int Count => _size + _tellCount;
+    public int Count => (int)_state.Size + (int)_state.TellCount;
 
     /// <summary>Drop all retained lines (a session boundary). Zero-alloc; drops the ChatLine refs so
     /// the GC can reclaim the prior session's lines.</summary>
     public void Clear()
     {
         Array.Clear(_ring, 0, _ring.Length);
-        _next = 0;
-        _size = 0;
-        _tellCount = 0;
+        RustHost.ChatStoreClear(ref _state);
         Array.Clear(_tells, 0, _tells.Length);  // only lets the GC take the last session's tells
-        _version++;
+        _version = _state.Version;
     }
 
     /// <summary>
@@ -97,22 +92,28 @@ public sealed class ChatStore
         int n = 0, skipped = 0;
         bool hasPin = tellPinName != null && tellPinName.Length > 0;
         Kept[] tells = _tells;
-        int t = Math.Min(_tellCount, tells.Length) - 1;  // a list grown after the read above is longer still
+        RustStoreRingState snap = _state;
+        int t = Math.Min((int)snap.TellCount, tells.Length) - 1;  // a list grown after the read above is longer still
         int seen = 0;
+        int next = (int)snap.Next;
+        int size = (int)snap.Size;
+        long written = snap.Written;
+        bool hasPid = playerId.HasValue;
+        uint filterPid = playerId ?? 0u;
         while (n < dest.Length)
         {
-            int idx = (_next - 1 - seen) % Capacity;
-            if (idx < 0) idx += Capacity;
-            bool ring = seen < _size;
+            long mark = t >= 0 ? tells[t].Mark : 0L;
+            int src = RustHost.ChatStoreChooseSource(t, mark, seen, size, written);
             ChatLine line;
-            if (t >= 0 && (!ring || tells[t].Mark > _written - 1 - seen)) line = tells[t--].Line;
-            else if (ring) { line = _ring[idx]; seen++; }
+            if (src == 1) line = tells[t--].Line;
+            else if (src == 2) { line = _ring[RustHost.ChatStoreRingSlotBack(next, seen)]; seen++; }
             else break;
             if (line is null) continue;  // only a Clear racing ingest leaves a counted slot empty
 
-            if ((channelMask & line.Channel) == 0) continue;
-            if (playerId.HasValue && line.PlayerId != playerId.Value
-                && !(hasPin && (line.TellRecipient == tellPinName || line.SenderName == tellPinName)))
+            bool needPin = hasPin && (channelMask & line.Channel) != 0 && hasPid && line.PlayerId != filterPid;
+            bool recipMatch = needPin && line.TellRecipient == tellPinName;
+            bool senderMatch = needPin && !recipMatch && line.SenderName == tellPinName;
+            if (!RustHost.ChatStoreLineMatches(channelMask, line.Channel, hasPid, filterPid, line.PlayerId, hasPin, recipMatch, senderMatch))
                 continue;
 
             if (skipped < skip) { skipped++; continue; }

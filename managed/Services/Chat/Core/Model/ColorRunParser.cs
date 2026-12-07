@@ -1,3 +1,4 @@
+using System;
 using System.Text;
 using CX.Framework;
 using CX.Ui;
@@ -23,39 +24,32 @@ public static class ColorRunParser
     {
         if (string.IsNullOrEmpty(s)) return System.Array.Empty<ColorRun>();
 
-        var runs = new List<ColorRun>(4);
-        var sb = new StringBuilder(s.Length);
-        Span<(float r, float g, float b)> stack = stackalloc (float, float, float)[MaxDepth];
-        int depth = 0;
-        float cr = DefaultR, cg = DefaultG, cb = DefaultB;
-
-        void Flush()
+        bool hasHigh = false;
+        if (s.Contains("<c", StringComparison.Ordinal))
         {
-            if (sb.Length == 0) return;
-            runs.Add(new ColorRun(engine ? Native.EngineText(sb.ToString()) : sb.ToString(), cr, cg, cb));
-            sb.Clear();
+            for (int i = 0; i < s.Length; i++)
+                if (s[i] > 0xff) { hasHigh = true; break; }
         }
 
-        int i = 0, len = s.Length;
-        while (i < len)
+        Span<ushort> cpTable = hasHigh ? stackalloc ushort[128] : default;
+        if (hasHigh)
+            for (int k = 0; k < 128; k++) cpTable[k] = (ushort)Native.Codepoint((byte)(0x80 + k));
+
+        RustColorRunSpan[] spans = RustHost.ChatParseColorRuns(s, cpTable);
+        if (spans.Length == 0) return System.Array.Empty<ColorRun>();
+
+        var runs = new ColorRun[spans.Length];
+        for (int i = 0; i < spans.Length; i++)
         {
-            int token = ColorTokens.At(s, i, out bool open, out uint rgb);
-            if (token == 0) { sb.Append(s[i]); i++; continue; }
-            Flush();
-            if (open)
-            {
-                float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, b = (rgb & 0xFF) / 255f;
-                if (depth < MaxDepth) { stack[depth++] = (r, g, b); cr = r; cg = g; cb = b; }
-            }
-            else
-            {
-                if (depth > 0) depth--;
-                (cr, cg, cb) = depth > 0 ? stack[depth - 1] : (DefaultR, DefaultG, DefaultB);
-            }
-            i += token;
+            RustColorRunSpan sp = spans[i];
+            string text = s.Substring((int)sp.Start, (int)sp.Len);
+            if (engine) text = Native.EngineText(text);
+            float r = ((sp.Rgb >> 16) & 0xFF) / 255f;
+            float g = ((sp.Rgb >> 8) & 0xFF) / 255f;
+            float b = (sp.Rgb & 0xFF) / 255f;
+            runs[i] = new ColorRun(text, r, g, b);
         }
-        Flush();
-        return runs.ToArray();
+        return runs;
     }
 
     /// <summary>Runnable self-check: parses the spec example bytes + a nested case and asserts runs/RGB.</summary>

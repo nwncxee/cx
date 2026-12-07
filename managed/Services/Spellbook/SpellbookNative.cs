@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -20,9 +21,6 @@ internal static unsafe class SpellbookNative
 {
     private sealed class NativeState
     {
-        public ToggleSpellBookFn ToggleSpellBook;
-        public InvCloseForLevelupFn* CloseForLevelup;
-        public StartLoadBarFn* LoadBar;
         public IntPtr RulesSym;
         public IntPtr OpNewSym;
         public IntPtr ActionTargetActivateSym;
@@ -79,17 +77,11 @@ internal static unsafe class SpellbookNative
         if (_s.ExamineReady && _s.OpNewSym == IntPtr.Zero)
             _s.OpNewSym = Native.Sym(SymbolMap.OperatorNew);
 
-        _s.ToggleSpellBook = hooks.InstallToggleSpellBook(&OnToggleSpellBook);
-        if (_s.ToggleSpellBook == null)
-        {
-            log.Always("SpellbookService: ToggleSpellBook hook refused -- stock spellbook runs");
-            return false;
-        }
-        if (SymbolMap.Resolve(SymbolMap.InvCloseForLevelup, null) != IntPtr.Zero)
-            _s.CloseForLevelup = hooks.ChainInvCloseForLevelup(&OnCloseForLevelup, 20);
-        if (SymbolMap.Resolve(SymbolMap.StartLoadBar, null) != IntPtr.Zero)
-            _s.LoadBar = hooks.ChainStartLoadBar(&OnLoadBar, 20);
-        return true;
+        return RustHost.SpellbookHooksAttach(
+            hooks,
+            (nuint)(delegate* unmanaged[Cdecl]<void>)&OnToggleFromRust,
+            (nuint)(delegate* unmanaged[Cdecl]<void>)&OnCloseModalsFromRust,
+            (nuint)(delegate* unmanaged[Cdecl]<void>)&OnAreaTransitionFromRust);
     }
 
     internal static bool MemReady => _s.MemReady;
@@ -101,41 +93,25 @@ internal static unsafe class SpellbookNative
         _s.ClassNameCache.Clear();
     }
 
-    // ---- hooks ----
+    // ---- Rust hook callbacks ----
 
-    [UnmanagedCallersOnly]
-    private static void OnToggleSpellBook(IntPtr gui)
-    {
-        if (SpellbookKnobs.Enabled.V)
-        {
-            SpellbookService.ToggleSpellbook();
-            return;
-        }
-        _s.ToggleSpellBook(gui);
-    }
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnToggleFromRust() => SpellbookService.ToggleSpellbook();
 
-    [UnmanagedCallersOnly]
-    private static void OnCloseForLevelup(IntPtr gui)
-    {
-        SpellbookService.CloseAllModals();
-        if (_s.CloseForLevelup != null) (*_s.CloseForLevelup)(gui);
-    }
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnCloseModalsFromRust() => SpellbookService.CloseAllModals();
 
-    [UnmanagedCallersOnly]
-    private static IntPtr OnLoadBar(IntPtr gui, int a, IntPtr label, int show)
-    {
-        SpellbookService.OnAreaTransition();
-        return _s.LoadBar != null ? (*_s.LoadBar)(gui, a, label, show) : IntPtr.Zero;
-    }
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnAreaTransitionFromRust() => SpellbookService.OnAreaTransition();
 
     /// <summary>Close the stock spellbook if it is open when the user switches CX Spellbook on.</summary>
     internal static void CloseStockIfOpen()
     {
         IntPtr app = PlayerIdentity.App();
-        if (app == IntPtr.Zero || _s.ToggleSpellBook == null) return;
+        if (app == IntPtr.Zero) return;
         CGuiInGame gui = new CClientExoApp(app).Internal.InGameGui;
         if (!gui.IsNull && gui.Spellbook != IntPtr.Zero)
-            _s.ToggleSpellBook(gui.Ptr);
+            RustHost.SpellbookCallOrigToggle(gui.Ptr);
     }
 
     // ---- spell & creature reading ----

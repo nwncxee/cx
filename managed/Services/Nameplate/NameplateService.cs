@@ -1,6 +1,7 @@
 using System.Numerics;
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -22,52 +23,24 @@ namespace CX.Services.Nameplate;
 public sealed unsafe class NameplateService : IExtenderService
 {
     private static ExtenderLog? _log;
-    private static bool _armed, _wasInModule;
-    /// <summary>The engine is at text-bubble mode 0 by our hand. Written on the frame at the master's edge, read by the cold
-    /// hooks (forward 0 or the real mode; bank or not; clear the latch or not) and by <see cref="Suppressing"/>.</summary>
-    private static volatile bool _suppressed;
-    /// <summary>False when the chat handler did not hook: per-channel styling then degrades to one style
-    /// whatever <c>nameplate.channelstyle</c> says.</summary>
-    private static bool _chatHooked;
+    private static bool _wasInModule;
 
     /// <summary>Whether the vanilla text-bubble mode-0 suppression is in force. While it is -- and only while
     /// it is -- the engine refreshes every bubble-owning object's projected screen anchor every tick, which is the
     /// anchor <c>CombatTextService</c> reads. It checks this before swallowing anything, so a stood-down OR
     /// switched-off nameplate feature stands the combat text down with it.</summary>
-    public static bool Suppressing => _suppressed;
+    public static bool Suppressing => RustHost.NameplateSuppressing();
+
+    /// <summary>The engine's own text-bubble mode as last requested (the ini bind, then the options screen),
+    /// never applied while suppressed.</summary>
+    internal static int EngineMode
+    {
+        get => RustHost.NameplateEngineMode();
+        set => RustHost.NameplateSetEngineMode(value);
+    }
 
     private static readonly PlateTable _table = new();
     private static Window? _plates;
-
-    // ---- trampolines -------------------------------------------------------------------------
-    private static SetChatBubbleModeFn _origSetMode;
-    private static CreatureShowFeedbackBubbleTextFn _origCreaturePlate;
-    private static PlaceableShowFeedbackBubbleTextFn _origPlaceablePlate;
-    private static ItemShowFeedbackBubbleTextFn _origItemPlate;
-    private static SetPopUpBubbleTextFn _origBubbleText;
-    private static HandleServerToPlayerChatFn* _origChat;
-
-    /// <summary>Above the chat window's latch; both only read the byte, so the order is free.</summary>
-    private const int ChatLatchPriority = 20;
-
-    /// <summary>Nesting depth of a <c>ShowFeedbackBubbleText</c> in flight on this thread. The bubble-text
-    /// sink is shared: non-zero means the string arriving there is the plate's own, not chat.</summary>
-    private static int _inPlate;
-
-    /// <summary>Channel byte of the chat line currently being handled, or -1. A sentinel rather than 0
-    /// because <c>HandleServerToPlayerQuickChat</c> reaches the same sink without passing through the chat
-    /// handler, and a stale byte would mis-style it.</summary>
-    private static int _channel = -1;
-
-    /// <summary>The nameplate unit: every symbol the plates cannot run without. Optional and NOT listed:
-    /// HandleServerToPlayerChat (per-channel styling degrades to one style), GetViewPort (falls back to the
-    /// camera rect), GetObjectName (names fall back to the creature stats read).</summary>
-    private static readonly string[] RequiredSymbols =
-    {
-        SymbolMap.SetChatBubbleMode, SymbolMap.SetPopUpBubbleText, SymbolMap.CreatureShowFeedbackBubbleText,
-        SymbolMap.PlaceableShowFeedbackBubbleText, SymbolMap.ItemShowFeedbackBubbleText,
-        SymbolMap.AppManager, SymbolMap.GetGameObject, SymbolMap.GetModule, SymbolMap.ExoStringDtor,
-    };
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -84,38 +57,17 @@ public sealed unsafe class NameplateService : IExtenderService
         });
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hooks arm
 
-        if (!SymbolMap.Require(log, "NameplateService", RequiredSymbols)) return;   // whole or nothing
-        if (!EngineLayout.Require(log, "NameplateService", "CNWCObject", "CNWCCreature", "CNWCPlaceable",   // same, for offsets
-                                  "CNWCCreatureStats", "CGuiInGamePopUpBubble", "CNWCModule", "CNWCArea",
-                                  "CClientExoApp", "CClientExoAppInternal", "Camera")) return;
-
-        // ORDER: the two critical symbols first, so nothing else installs if either refuses.
-        _origSetMode = hooks.InstallSetChatBubbleMode(&OnSetChatBubbleMode);
-        _origBubbleText = hooks.InstallSetPopUpBubbleText(&OnSetPopUpBubbleText);
-        if (_origBubbleText == null || _origSetMode == null)
-        {
-            log.Info("NameplateService: standing down (mode="
-                   + (_origSetMode != null ? "hooked" : "unresolved") + " text="
-                   + (_origBubbleText != null ? "hooked" : "unresolved")
-                   + ") -- suppression never arms, vanilla plates and bubbles draw as they always did");
+        if (!RustHost.NameplateInit(
+                hooks,
+                (nuint)(delegate* unmanaged[Cdecl]<nint, byte, void>)&OnRustNotePlate,
+                (nuint)(delegate* unmanaged[Cdecl]<nint, byte, byte*, nuint, float, int, void>)&OnRustNoteBubble))
             return;
-        }
 
-        _origCreaturePlate = hooks.InstallCreatureShowFeedbackBubbleText(&OnCreaturePlate);
-        _origPlaceablePlate = hooks.InstallPlaceableShowFeedbackBubbleText(&OnPlaceablePlate);
-        _origItemPlate = hooks.InstallItemShowFeedbackBubbleText(&OnItemPlate);
-        _origChat = hooks.ChainHandleServerToPlayerChat(&OnServerChat, ChatLatchPriority);
-
-        if (!BandWords.Install(hooks)) log.Info("NameplateService: a TLK or rules hook did not install -- band captions may lag a server's TLK or 2da change");
-
-        _chatHooked = _origChat != null;
-        if (!_chatHooked) log.Info("NameplateService: channel styling disabled (chat handler unhooked)");
+        if (!BandWords.Install(hooks))
+            log.Info("NameplateService: a TLK or rules hook did not install -- band captions may lag a server's TLK or 2da change");
 
         _plates = NewWindow();
-
         NameplateKnobs.G.Status = Status;
-        _armed = true;
-        log.Info("NameplateService: armed (vanilla bubbles suppressed via text-bubble mode 0 while nameplate.enabled)");
     }
 
     /// <summary>The one window every plate and chat bubble draws in, under the game's panels and every CX window.
@@ -133,94 +85,25 @@ public sealed unsafe class NameplateService : IExtenderService
         return w;
     }
 
-    // ---- hooks -------------------------------------------------------------------------------
+    // ---- Rust hook callbacks -----------------------------------------------------------------
 
-    /// <summary>Hook 1. <c>CGuiInGamePopUpBubble::SetChatBubbleMode(int)</c> is static and is the suppression:
-    /// whatever the options screen or the ini bind asks for, the engine is left at 0 while
-    /// <see cref="_suppressed"/>, and the requested value is kept in <see cref="EngineMode"/> for the off edge.
-    /// Unarmed or off it passes through untouched; this handler is live from <c>Commit</c> either way. Cold.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnSetChatBubbleMode(int mode)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustNotePlate(nint obj, byte type)
     {
-        if (!_armed) { if (_origSetMode != null) _origSetMode(mode); return; }
-        _log?.Info($"[nameplate] text-bubble-mode {mode} requested");
-        EngineMode = mode;
-        if (_origSetMode != null) _origSetMode(_suppressed ? 0 : mode);
+        try { _table.Note(obj, type); }
+        catch (Exception e) { _log?.Info($"[nameplate] plate note fault: {e.GetType().Name}"); }
     }
 
-    /// <summary>The engine's own text-bubble mode as last requested (the ini bind, then the options screen),
-    /// never applied while suppressed.</summary>
-    internal static volatile int EngineMode = -1;
-
-    /// <summary>The user's mode when none was ever requested through the hook: 2 (Full), the config bind's
-    /// default. Not expected on the LD_PRELOAD / proxy-DLL load path, where the hook is live before the ini
-    /// bind runs.</summary>
-    private const int DefaultEngineMode = 2;
-
-    /// <summary>Hook 2 (x3). Flag the plate's own text so the shared sink below can tell it from chat, then
-    /// let the original run -- it sets the per-class "plate is up" flag we poll every frame and drives the
-    /// vanilla state machine. Nothing is read off <c>this</c> here on purpose: <c>CNWCItem</c> is multiply
-    /// inherited, so only the sink's <c>CNWCObject*</c> is layout-safe for every class.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnCreaturePlate(IntPtr self)
-    { _inPlate++; if (_origCreaturePlate != null) _origCreaturePlate(self); _inPlate--; }
-
-    [UnmanagedCallersOnly]
-    private static void OnPlaceablePlate(IntPtr self)
-    { _inPlate++; if (_origPlaceablePlate != null) _origPlaceablePlate(self); _inPlate--; }
-
-    [UnmanagedCallersOnly]
-    private static void OnItemPlate(IntPtr self)
-    { _inPlate++; if (_origItemPlate != null) _origItemPlate(self); _inPlate--; }
-
-    /// <summary>Hook 3. The one sink both elements pass through, and the only place the object is a clean
-    /// <c>CNWCObject*</c>. After the original runs, a plate's own text is recorded as a plate candidate and
-    /// anything else is queued as a chat line with the engine's decay. The <c>+0x14c</c> reset at the tail is
-    /// load-bearing: under text-bubble mode 0 nothing else clears it and <c>MouseOver</c> then never builds a plate.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnSetPopUpBubbleText(IntPtr self, IntPtr exo, int forceShow, float perChar, float fixedSec)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustNoteBubble(nint obj, byte type, byte* textPtr, nuint textLen, float decaySec, int channel)
     {
-        bool live = _suppressed && self != IntPtr.Zero;
-        bool bank = live && NameplateKnobs.Enabled.V;
-        // BEFORE the forward: the Win64 callee destroys its by-value CExoString and the caller sees it zeroed
-        // on return (docs/windows-symbols.md), so a read afterwards yields "" and no line is ever banked --
-        // which is bubbles working on Linux, where the CALLER owns the copy, and silently dead on Windows.
-        string text = bank && _inPlate == 0 ? Native.ReadExo(exo) : "";
-
-        if (_origBubbleText != null) _origBubbleText(self, exo, forceShow, perChar, fixedSec);
-        if (!live) return;
-        NameplateNative.UnfreezeAnchor(self);
-        if (!bank) { NameplateNative.ClearLiveTextLatch(self); return; }
-
-        byte type = NameplateNative.TypeOf(self);
-        if (_inPlate > 0)
-            _table.Note(self, type);
-        else if (text.Length != 0)
-            _table.NoteBubble(self, type, text, NameplateNative.Decay(text.Length, perChar, fixedSec),
-                              _channel, Environment.TickCount64);
-        // One line, first chat bubble only: the decision tree for "no bubbles" is exactly len and decay, and
-        // its ABSENCE says the hook never ran for chat at all. Cold (one call per spoken line).
-        if (_inPlate == 0 && !_bubbleSeen)
+        try
         {
-            _bubbleSeen = true;
-            _log?.Info($"[nameplate] first bubble: type={type} len={text.Length} " +
-                       $"decay={NameplateNative.Decay(text.Length, perChar, fixedSec)} ch={_channel} " +
-                       $"perChar={perChar} fixed={fixedSec}");
+            string text = RustHost.DecodeLatin1Bytes(textPtr, textLen);
+            if (text.Length != 0)
+                _table.NoteBubble(obj, type, text, decaySec, channel, Environment.TickCount64);
         }
-        NameplateNative.ClearLiveTextLatch(self);
-    }
-
-    private static bool _bubbleSeen;
-
-    /// <summary>Hook 4 (optional). Latch the channel byte for the <c>SetPopUpBubbleText</c> that runs on the
-    /// same stack, and drop it again on return so a quick-chat line cannot inherit it.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnServerChat(IntPtr self, byte channel)
-    {
-        int prev = _channel;
-        _channel = channel;
-        if (_origChat != null) (*_origChat)(self, channel);
-        _channel = prev;
+        catch (Exception e) { _log?.Info($"[nameplate] bubble note fault: {e.GetType().Name}"); }
     }
 
     // ---- the per-frame draw ------------------------------------------------------------------
@@ -330,7 +213,7 @@ public sealed unsafe class NameplateService : IExtenderService
     /// (<c>H</c>) hides HUD panels without suppressing per-object hover tooltips, so plates stay visible while in-world
     /// with the HUD hidden, while still yielding to menus, free camera, and cutscenes.</summary>
     internal static bool ShouldDraw(bool inGame, bool inWorld, bool optionsOpen, bool freeCam, bool cutscene)
-        => (inGame || inWorld) && !optionsOpen && !freeCam && !cutscene;
+        => RustHost.NameplateShouldDraw(inGame, inWorld, optionsOpen, freeCam, cutscene);
 
     internal static void DrawGateSelfCheck(ExtenderLog log)
     {
@@ -367,9 +250,9 @@ public sealed unsafe class NameplateService : IExtenderService
         if (_wasInModule != inModule) BandWords.Stale();
         _wasInModule = inModule;
 
-        if (!_armed) return;
+        if (!RustHost.NameplateArmed()) return;
         bool want = NameplateKnobs.Enabled.V;
-        if (want != _suppressed) ApplyMaster(want);
+        if (want != RustHost.NameplateSuppressing()) ApplyMaster(want);
         BandWords.Refresh();
 
         int queue = NameplateKnobs.Queue.V; float animMs = NameplateKnobs.Anim.V;
@@ -517,11 +400,8 @@ public sealed unsafe class NameplateService : IExtenderService
     /// its entries' anchors fresh.</summary>
     private static void ApplyMaster(bool on)
     {
-        _suppressed = on;
+        RustHost.NameplateApplyMaster(on);
         _table.Clear();
-        int mode = on ? 0 : (EngineMode >= 0 ? EngineMode : DefaultEngineMode);
-        if (_origSetMode != null) _origSetMode(mode);
-        _log?.Info($"[nameplate] master {(on ? "on: engine at text-bubble mode 0" : $"off: engine bubble mode {mode} restored")}");
     }
 
     /// <summary>COLD, one shot per probe press: every term of the anchor conversion, so a residual
@@ -1137,23 +1017,10 @@ public sealed unsafe class NameplateService : IExtenderService
         public ChannelStyle(uint rgb, float alpha, float shear) { Rgb = rgb; Alpha = alpha; Shear = shear; }
     }
 
-    private static readonly ChannelStyle Neutral = new(0u, 1f, 0f);
-
-    /// <summary>Channel values are the standard NWN message channels read out of
-    /// <c>HandleServerToPlayerChat</c>'s switch: talk 1, shout 2, whisper 3, tell 4, party 6, DM 7, and the
-    /// DM variants 8..0x0e / 0x11..0x1e of the same. Off (or unlatched) is one neutral style.</summary>
     private static ChannelStyle StyleOf(int channel)
     {
-        if (!_chatHooked || !NameplateKnobs.ChannelStyle.V || channel < 0) return Neutral;
-        return channel switch
-        {
-            0x02 or 0x09 or 0x12 => new ChannelStyle(0xffd28cu, 1f, 0f),      // shout
-            0x03 or 0x0a or 0x13 => new ChannelStyle(0xa8b0bcu, 0.75f, 0.2f),// whisper: dim + italic
-            0x04 or 0x14 => new ChannelStyle(0xe8a8ffu, 1f, 0f),             // tell
-            0x06 or 0x16 => new ChannelStyle(0x9ce0a0u, 1f, 0f),             // party
-            0x07 or 0x0e or 0x1e => new ChannelStyle(0xffb060u, 1f, 0f),     // DM
-            _ => Neutral,
-        };
+        RustChannelStyleSpec st = RustHost.NameplateChannelStyle(RustHost.NameplateChatHooked(), NameplateKnobs.ChannelStyle.V, channel);
+        return new ChannelStyle(st.Rgb, st.Alpha, st.Shear);
     }
 
     // ---- portraits ---------------------------------------------------------------------------

@@ -29,27 +29,28 @@ internal enum HeldKind
 internal sealed class HeldImageModel
 {
     /// <summary>How long NUI may draw nothing under an unanswered pick before it is dropped; 0 never drops it. The server's <c>held.grace</c>.</summary>
-    internal int GraceMs = DefaultGraceMs;
+    internal int GraceMs { get => _st.GraceMs; set => _st.GraceMs = value; }
     internal const int DefaultGraceMs = 500;
-    private const int ResrefMax = 16;
 
-    public HeldKind Kind { get; private set; }
+    private RustHeldModelState _st;
+
+    public HeldImageModel() => RustHost.HeldModelInit(ref _st);
+
+    public HeldKind Kind => (HeldKind)_st.Kind;
     /// <summary>The value as sent.</summary>
     public string Name { get; private set; } = "";
     /// <summary>The item id for <see cref="HeldKind.Item"/>, as the server's <c>ObjectToString</c> reads.</summary>
-    public uint Oid { get; private set; }
+    public uint Oid => _st.Oid;
     /// <summary>The model view's key for <see cref="HeldKind.Model"/>, else empty.</summary>
     public string ModelKey { get; private set; } = "";
-    public bool Active => Kind != HeldKind.None;
+    public bool Active => _st.Kind != 0;
     /// <summary>True while the shown image is a pick the server has not answered.</summary>
-    public bool Pending { get; private set; }
-
-    private int _epoch = -1, _pickStamp;
-    private bool _enabled = true;
-    private long _drawn, _drawnAt, _pickAt, _confirmMs;
+    public bool Pending => _st.Pending != 0;
+    /// <summary>True while a gesture the client owns, a drag, carries the image: only <see cref="Release"/> ends it.</summary>
+    public bool Carried => _st.Carried != 0;
 
     /// <summary>True when the policy epoch or the knob moved since the last <see cref="Update"/> that read the value.</summary>
-    public bool Stale(int epoch, bool enabled) => epoch != _epoch || enabled != _enabled;
+    public bool Stale(int epoch, bool enabled) => RustHost.HeldModelStale(_st, epoch, enabled);
 
     /// <summary>
     /// One frame. <paramref name="value"/> is the key's value when <see cref="Stale"/> said so, else null.
@@ -58,30 +59,9 @@ internal sealed class HeldImageModel
     /// </summary>
     public bool Update(int epoch, bool enabled, string? value, long drawn, bool counting, long nowMs, int stamp = 0)
     {
-        if (Carried)
-        {
-            if (enabled) return false;
-            Release();
-            return true;
-        }
-        if (value != null)
-        {
-            _epoch = epoch;
-            if (Pending && enabled && _enabled && stamp == _pickStamp) return false;
-            _enabled = enabled;
-            Pending = false;
-            bool changed = Set(enabled ? value : "");
-            _drawn = drawn;
-            _drawnAt = nowMs;
-            return changed;
-        }
-        if (Pending && nowMs - _pickAt >= _confirmMs) { Pending = false; Set(""); return true; }
-        if (!Active || !counting) return false;
-        if (drawn != _drawn) { _drawn = drawn; _drawnAt = nowMs; return false; }
-        if (!Pending || GraceMs <= 0 || nowMs - _drawnAt < GraceMs) return false;
-        Pending = false;
-        Set("");
-        return true;
+        bool changed = RustHost.HeldModelUpdate(ref _st, epoch, enabled, Name, value, drawn, counting, nowMs, stamp);
+        if (changed) SyncName(value ?? "");
+        return changed;
     }
 
     /// <summary>
@@ -90,67 +70,40 @@ internal sealed class HeldImageModel
     /// </summary>
     public bool Pick(string image, long nowMs, int confirmMs, int stamp, long drawn)
     {
-        bool changed = Set(image);
-        Carried = false;
-        Pending = Active;
-        _pickAt = nowMs; _confirmMs = confirmMs; _pickStamp = stamp;
-        _drawn = drawn; _drawnAt = nowMs;
+        bool changed = RustHost.HeldModelPick(ref _st, Name, image, nowMs, confirmMs, stamp, drawn);
+        SyncName(image);
         return changed;
     }
-
-    /// <summary>True while a gesture the client owns, a drag, carries the image: only <see cref="Release"/> ends it.</summary>
-    public bool Carried { get; private set; }
 
     /// <summary>A drag started: carry <paramref name="image"/> at full strength until <see cref="Release"/>. True when what is held changed.</summary>
     public bool Carry(string image)
     {
-        bool changed = Set(image);
-        Pending = false;
-        Carried = Active;
+        bool changed = RustHost.HeldModelCarry(ref _st, Name, image);
+        SyncName(image);
         return changed;
     }
 
     /// <summary>The window the hold came from is gone, or the drag that carried it ended: drop it now. True when something was held.</summary>
     public bool Release()
     {
-        bool was = Active;
-        if (Carried) _epoch = -1;
-        Carried = false;
-        Pending = false;
-        Set("");
+        bool was = RustHost.HeldModelRelease(ref _st);
+        Name = "";
+        ModelKey = "";
         return was;
     }
 
-    private bool Set(string value)
+    private void SyncName(string value)
     {
-        HeldKind kind = Classify(value, out uint oid);
-        bool changed = kind != Kind || value != Name;
-        Kind = kind;
-        Name = kind == HeldKind.None ? "" : value;
-        Oid = oid;
-        ModelKey = kind == HeldKind.Model ? value[ImageNames.Model.Length..] : "";
-        return changed;
+        Name = Kind == HeldKind.None ? "" : value;
+        ModelKey = Kind == HeldKind.Model ? value[ImageNames.Model.Length..] : "";
     }
 
     /// <summary>The kind of <paramref name="value"/>, and the item id when it is an <c>@item:</c>.</summary>
     internal static HeldKind Classify(string value, out uint oid)
-    {
-        oid = 0;
-        if (value.Length == 0) return HeldKind.None;
-        if (value.StartsWith(ImageNames.Item, StringComparison.Ordinal)) return ImageNames.TryItem(value, out oid) ? HeldKind.Item : HeldKind.Other;
-        if (value.StartsWith(ImageNames.Look, StringComparison.Ordinal)) return HeldKind.Look;
-        if (value.StartsWith(ImageNames.Model, StringComparison.Ordinal)) return value.Length > ImageNames.Model.Length ? HeldKind.Model : HeldKind.Other;
-        if (value.Length > ResrefMax) return HeldKind.Other;
-        foreach (char c in value)
-            if (!(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')) return HeldKind.Other;
-        return HeldKind.Resref;
-    }
+        => (HeldKind)RustHost.HeldModelClassify(value, out oid);
 
     /// <summary>Why <see cref="Classify"/> drew nothing for <paramref name="value"/>, for <c>/policy</c>.</summary>
-    internal static string WhyOther(string value)
-        => value.StartsWith('@') ? "an @item: id is up to eight hex digits, and @model: needs a key"
-         : value.Length > ResrefMax ? $"a resref is at most {ResrefMax} characters"
-         : "a resref is letters, digits and _";
+    internal static string WhyOther(string value) => RustHost.HeldModelWhyOther(value);
 
     /// <summary>Oracle: hand-written names and values, and a hand-driven clock and draw counter.</summary>
     internal static void SelfCheck(ExtenderLog log)

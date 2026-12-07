@@ -41,7 +41,7 @@ public sealed class CardService : IExtenderService
         CardRegistry.Init(log);
         SelfCheckGuard.Run("CardSelfCheck", log, () => CardSelfCheck.Run(log));
         s.Presenter.SubjectOf = Subject;
-        Capabilities.Register("card", 9, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.Cards.V && NuiHitTest.Armed);
+        Capabilities.Register("card", 9, static () => RustHost.CardsCapabilityLive(_s.Ready, NuiKnobs.Enabled.V, NuiKnobs.Cards.V, NuiHitTest.Armed));
         NuiKnobs.Enabled.Changed += Capabilities.Refresh;
         NuiKnobs.Cards.Changed += Capabilities.Refresh;
         TextRig.FontChanged += PanelFonts.WantAll;
@@ -65,8 +65,7 @@ public sealed class CardService : IExtenderService
     private static void ApplyLate(CardServiceState s)
     {
         string path = NuiKnobs.CardLateFile.V.Trim();
-        if (s.LateDone || s.LoadedAt == 0 || path.Length == 0) return;
-        if (Environment.TickCount64 - s.LoadedAt < NuiKnobs.CardLateSec.V * 1000L) return;
+        if (!RustHost.CardsLateFileReady(s.LateDone, s.LoadedAt, Environment.TickCount64, NuiKnobs.CardLateSec.V, path.Length > 0)) return;
         s.LateDone = true;
         if (ReadFile(s, "nui.cardlatefile", path) is { } text) s.Log?.Always($"Cards: nui.cardlatefile applied {ServerPolicy.Apply(text)} line(s)");
     }

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using CX.Framework;
 
@@ -14,11 +13,12 @@ public static class TellTarget
     /// null (= drop).</summary>
     public static uint? Resolve(Tab tab, string? typedName, IPlayerResolver? roster)
     {
-        if (!string.IsNullOrEmpty(typedName))
-            return roster?.Resolve(typedName);
-        if (tab.PinnedName.Length > 0)
-            return roster?.Resolve(tab.PinnedName);
-        return null;
+        return RustHost.ChatTellTargetKind(!string.IsNullOrEmpty(typedName), tab.PinnedName.Length > 0) switch
+        {
+            1 => roster?.Resolve(typedName!),
+            2 => roster?.Resolve(tab.PinnedName),
+            _ => null,
+        };
     }
 
     /// <summary>Same precedence as <see cref="Resolve"/> but returns the effective player name
@@ -26,8 +26,12 @@ public static class TellTarget
     /// so stale tabs and cross-area players are not silently dropped.</summary>
     public static string? ResolveName(Tab tab, string? typedName, IPlayerResolver? roster)
     {
-        return !string.IsNullOrEmpty(typedName) ? typedName
-            : tab.PinnedName.Length > 0 ? tab.PinnedName : null;
+        return RustHost.ChatTellTargetKind(!string.IsNullOrEmpty(typedName), tab.PinnedName.Length > 0) switch
+        {
+            1 => typedName,
+            2 => tab.PinnedName,
+            _ => null,
+        };
     }
 
     /// <summary>Who a click on a chat line's portrait tells: the speaker the line named when it arrived, under
@@ -40,34 +44,17 @@ public static class TellTarget
         return (name, name != null ? linePlayerId : null);
     }
 
-    /// <summary>Outbound tells awaiting their server echo, oldest first: (canonical recipient, text).</summary>
-    private static readonly ConcurrentQueue<(string Name, string Text)> _pending = new();
-    private const int MaxPending = 8;
-
     /// <summary>Record a tell about to go out so its echo can be tagged with the recipient. The echo the
     /// server returns is a plain tell from yourself; nothing in it names who it went to. <paramref name="wire"/>
     /// is the line in the engine's own byte space (one char per wire byte, <c>Native.EngineBytes</c> read Latin1),
     /// which is how ingest reads the echo back.</summary>
-    public static void Sent(string recipient, string wire)
-    {
-        _pending.Enqueue((recipient, wire));
-        while (_pending.Count > MaxPending) _pending.TryDequeue(out _);
-    }
+    public static void Sent(string recipient, string wire) => RustHost.ChatTellSent(recipient, wire);
 
     /// <summary>Recipient for an arriving self-tell line, or "" when none is pending. Matches by text so a
     /// dropped echo (target gone before the server fanned out) cannot shift every later echo onto the
     /// wrong pin; entries older than the match are discarded as dropped.</summary>
     // ponytail: identical texts to two targets in flight resolve oldest-first; fine for humans typing.
-    public static string TakeEcho(string raw)
-    {
-        foreach (var e in _pending)
-            if (raw.Contains(e.Text, StringComparison.Ordinal))
-            {
-                while (_pending.TryDequeue(out var d)) if (d.Equals(e)) return e.Name;
-                break;
-            }
-        return "";
-    }
+    public static string TakeEcho(string raw) => RustHost.ChatTellTakeEcho(raw);
 
     /// <summary>Off-device proof of the three AC cases + edge cases. Oracle: hand-written names and ids
     /// against a fake roster.</summary>
@@ -76,7 +63,7 @@ public static class TellTarget
         var check = new Checker(log);
 
         // Echo ledger: text-matched, oldest dropped entries discarded, nothing pending = "".
-        while (_pending.TryDequeue(out _)) { }
+        RustHost.ChatTellClear();
         check.Expect(TakeEcho("Me: [Tell] hi") == "", "no pending echo = empty");
         Sent("Alice", "hi"); Sent("Bob", "yo"); Sent("Carol", "sup");
         check.Expect(TakeEcho("<cRGB>Me</c>: [Tell] yo") == "Bob", "echo matched by text, not by order");
@@ -142,10 +129,10 @@ public static class TellTarget
         check.Expect(OfLine("", 7u, relog) == (null, null), "a line with no name and a dead id names nobody");
         check.Expect(OfLine("Alice", 42u, null) == ("Alice", null), "no roster still names the speaker");
 
-        while (_pending.TryDequeue(out _)) { }
+        RustHost.ChatTellClear();
         for (int i = 0; i < 8; i++) Sent("Pal", $"echo-{(char)('a' + i)}");
         check.Expect(TakeEcho("Me: [Tell] echo-a") == "Pal", "MaxPending: eight sends keep the first one's echo");
-        while (_pending.TryDequeue(out _)) { }
+        RustHost.ChatTellClear();
 
         log.Info(check.Ok ? "TellTarget.SelfCheck: passed" : "TellTarget.SelfCheck: FAILED");
     }

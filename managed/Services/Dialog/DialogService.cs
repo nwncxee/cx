@@ -44,7 +44,13 @@ public sealed unsafe partial class DialogService : IExtenderService
     private const string EndDialogLabel = "[End Dialog]";
 
     // ---- captured content (written cold in the hooks, read cold in Rebuild) ----
+    private static bool _engineOwns
+    {
+        get => RustHost.DialogEngineOwns();
+        set => RustHost.DialogSetEngineOwns(value);
+    }
     private static volatile bool _open;                 // input-modal: keys/clicks captured while true
+
     private static uint _dialogId, _pageId;
     private static NodeKind _node;
 
@@ -52,8 +58,6 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// close (End Dialog, which has no reply to send).</summary>
     private enum NodeKind { Replies, Continue, EndDialog }
 
-    /// <summary>The reply index the stock panel sends with the abort byte when Escape leaves a conversation.</summary>
-    private const uint AbortReply = 0xFFFFFFFF;  // not-an-offset: a reply index
     private static string _npcText = "";
     private static string _speakerName = "";            // creature/object name for the title band ("" = none)
     private static string _portraitResref = "";
@@ -132,15 +136,17 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// <summary>The window's art for the native look; one window, one skin.</summary>
     private static readonly Skin _skin = NativeChrome.NewSkin();
 
-    private static CloseDialogFn _closeOrig;
-    private static ShowDialogEntryFn _entryOrig;
-    private static ShowDialogRepliesFn _repliesOrig;
-    private static ShowReplyChosenFn _chosenOrig;
-    private static ForceDialogVisibleFn _forceOrig;
-    /// <summary>The current node is the stock panel's: decided at <see cref="OnShowEntry"/> from
-    /// <c>dialog.enabled</c>, followed by the replies / chosen / force hooks until the next entry.</summary>
-    private static volatile bool _engineOwns;
     private static Window? _window;   // the framework Window Dialog draws through
+
+    private static RustDialogCallbacks MakeCallbacks() => new()
+    {
+        OnConvOpened = (nuint)(delegate* unmanaged[Cdecl]<uint, void>)&OnRustConvOpened,
+        HasAtlas = (nuint)(delegate* unmanaged[Cdecl]<byte>)&OnRustHasAtlas,
+        IsVisible = (nuint)(delegate* unmanaged[Cdecl]<byte>)&OnRustIsVisible,
+        OnSoftClose = (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustSoftClose,
+        OnEntry = (nuint)(delegate* unmanaged[Cdecl]<nint, byte*, nuint, uint, uint, void>)&OnRustShowEntry,
+        OnReplies = (nuint)(delegate* unmanaged[Cdecl]<nint, int, nint, nint, int, uint, int, void>)&OnRustShowReplies,
+    };
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -152,57 +158,51 @@ public sealed unsafe partial class DialogService : IExtenderService
         });
         UiCategory.Declare();   // the UI groups declare in panel order whether or not the hooks arm
 
-        if (!SymbolMap.Require(log, "DialogService", RequiredSymbols)) return;   // whole or nothing
-        if (!EngineLayout.Require(log, "DialogService", "CNWCObject", "CGuiInGame")) return;   // the portrait slot + the stock panel slot
+        RustDialogCallbacks cbs = MakeCallbacks();
+        if (!RustHost.DialogInit(hooks, in cbs)) return;
 
-        // Second UiHost consumer: Dialog draws through the same z-ordered roll-call ChatService does,
-        // as a rect-less window (Focusable=false) whose content-draw IS Draw and whose input delegates ARE its
-        // existing modal handlers. It never owns the keyboard (no text entry) but withholds chords while visible
-        // (SuppressChords, kept in sync with _visible) so reply digits / ESC / Ctrl+C never leak to gameplay or a
-        // hotkey. z is assigned on register, and discovery is name-sorted (Chat < Dialog), so Dialog registers
-        // second and paints over chat + is hit-tested before it.
         _window = NewWindow();
-
         TextRig.Rebaked += Rebuild;   // any re-bake moved every UV: the open window re-lays out on the new sheet (cold, the baking thread)
-
-        _entryOrig = hooks.InstallShowDialogEntry(&OnShowEntry);
-        _repliesOrig = hooks.InstallShowDialogReplies(&OnShowReplies);
-        _chosenOrig = hooks.InstallShowReplyChosen(&OnReplyChosen);
-        _closeOrig = hooks.InstallCloseDialog(&OnCloseDialog);
-        _forceOrig = hooks.InstallForceDialogVisible(&OnForceVisible);
-
-        log.Info(EngineFn.SendDialogReply != null
-            ? "DialogService: hooks installed (Entry/Replies capture, ReplyChosen skip, CloseDialog call-through)"
-            : "DialogService: hooks attempted but reply sender unresolved (run-demo / non-Linux) -- render only");
     }
 
-    // ---- hooks (cold: the message thread) -----------------------------------------------------
-
-    /// <summary>The ownership boundary. Off, or CX's window cannot paint this node: the node is the stock panel's
-    /// -- CX's window fades if it was up and the engine call runs, making its panel at <c>+0x70</c> if it has none.
-    /// On: CX's; a stock panel still up from an off interlude is torn down first through the engine's own
-    /// <c>CloseDialog</c>. Either way the dialog's owner, <paramref name="dialogId"/>, opened a conversation for Interact.</summary>
+    // Direct entry points kept for off-device EscapeSelfCheck/DialogApprovedExamples (no C# hook installed).
     [UnmanagedCallersOnly]
     private static long OnShowEntry(IntPtr self, IntPtr text, uint dialogId, uint speakerId)
+        => RustHost.DialogDispatchShowEntry(self, text, dialogId, speakerId);
+
+    [UnmanagedCallersOnly]
+    private static long OnShowReplies(IntPtr self, int numReplies, IntPtr replies, IntPtr indices,
+                                      int numOldReplies, uint pageId, int continueFlag)
+        => RustHost.DialogDispatchShowReplies(self, numReplies, replies, indices, numOldReplies, pageId, continueFlag);
+
+    // ---- Rust hook callbacks (cold: the message thread) --------------------------------------
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustConvOpened(uint dialogId)
     {
-        InteractInput.ConversationOpened(dialogId);
-        string? blocked = DialogKnobs.Enabled.V ? PaintBlocked(self) : null;
-        if (!DialogKnobs.Enabled.V || blocked != null)
-        {
-            if (blocked != null)
-                _log?.Info($"[dialog] stock panel takes this node -- {blocked} (dlg={dialogId} spk={speakerId})");
-            _engineOwns = true;
-            if (_visible) SoftClose();
-            return _entryOrig != null ? _entryOrig(self, text, dialogId, speakerId) : 0;
-        }
-        if (_engineOwns)
-        {
-            _engineOwns = false;
-            if (new CGuiInGame(self).Dialog != IntPtr.Zero && _closeOrig != null) _closeOrig(self);
-        }
+        try { InteractInput.ConversationOpened(dialogId); }
+        catch (System.Exception e) { _log?.Info($"[dialog] conv-opened fault: {e.Message}"); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte OnRustHasAtlas() => TextRig.Atlas != null ? (byte)1 : (byte)0;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte OnRustIsVisible() => _visible ? (byte)1 : (byte)0;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustSoftClose()
+    {
+        try { SoftClose(); }
+        catch (System.Exception e) { _log?.Info($"[dialog] soft-close fault: {e.Message}"); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustShowEntry(nint self, byte* textPtr, nuint textLen, uint dialogId, uint speakerId)
+    {
         try
         {
-            _npcText = Native.ReadExo(text);
+            _npcText = RustHost.DecodeLatin1Bytes(textPtr, textLen);
             _dialogId = dialogId;
             _portraitResref = ResolvePortrait(speakerId);   // same thread ShowDialogEntry ran on -> safe
             _speakerName = Native.EngineText(Native.ObjectName(speakerId));   // message thread, as the hook ran on
@@ -223,29 +223,21 @@ public sealed unsafe partial class DialogService : IExtenderService
             Rebuild();
         }
         catch (System.Exception e) { _log?.Info($"[dialog] entry hook fault: {e.Message}"); }
-        return 0;
     }
 
-    [UnmanagedCallersOnly]
-    private static long OnShowReplies(IntPtr self, int numReplies, IntPtr replies, IntPtr indices,
-                                      int numOldReplies, uint pageId, int continueFlag)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustShowReplies(nint self, int numReplies, nint replies, nint indices,
+                                          int numOldReplies, uint pageId, int continueFlag)
     {
-        if (_engineOwns)
-            return _repliesOrig != null ? _repliesOrig(self, numReplies, replies, indices, numOldReplies, pageId, continueFlag) : 0;
         try
         {
             int n = numReplies < 0 ? 0 : numReplies;
             var texts = new string[n];
             var idx = new uint[n];
-            uint* ip = (uint*)indices;
-            Span<ExoStringRec> recs = new((void*)replies, n);
             for (int i = 0; i < n; i++)
-            {
-                texts[i] = recs[i].Text;
-                idx[i] = ip != null ? ip[i] : 0xffffffff;
-            }
+                RustHost.DialogReadReply(replies, indices, i, out texts[i], out idx[i]);
             _replies = MakeReplies(texts, idx, numOldReplies);
-            _node = n == 0 ? NodeKind.EndDialog : continueFlag == 1 ? NodeKind.Continue : NodeKind.Replies;
+            _node = (NodeKind)RustHost.DialogClassifyNode(n, continueFlag);
             _pageId = pageId;
             _hover = -1;
             _open = true;
@@ -256,66 +248,33 @@ public sealed unsafe partial class DialogService : IExtenderService
             Rebuild();
         }
         catch (System.Exception e) { _log?.Info($"[dialog] replies hook fault: {e.Message}"); }
-        return 0;
-    }
-
-    /// <summary>The dialog unit. Optional and NOT listed: ForceDialogVisible (an empty body on both
-    /// builds, no Windows anchor), GetObjectName + GetGameObject (title band falls back to no name/portrait).</summary>
-    private static readonly string[] RequiredSymbols =
-    {
-        SymbolMap.ShowDialogEntry, SymbolMap.ShowDialogReplies, SymbolMap.ShowReplyChosen, SymbolMap.CloseDialog,
-        SymbolMap.SendDialogReply, SymbolMap.AppManager, SymbolMap.ExoStringDtor,
-    };
-
-    [UnmanagedCallersOnly]
-    private static long OnReplyChosen(IntPtr self, uint a, uint b, IntPtr exo)
-    {
-        if (_engineOwns && _chosenOrig != null) return _chosenOrig(self, a, b, exo);   // the callee destroys the copy
-        if (OperatingSystem.IsWindows()) Native.DestroyExoString(exo);   // Win64: the skipped callee owned the copy
-        return 0;
-    }
-
-    [UnmanagedCallersOnly]
-    private static long OnForceVisible(IntPtr self, float duration)
-        => _engineOwns && _forceOrig != null ? _forceOrig(self, duration) : 0;
-
-    /// <summary>Call-through on both paths: the engine deletes its panel (a no-op on null) and resets its modal
-    /// state (<c>ResetGuiState(0x298)</c>); CX's window fades if it was up.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnCloseDialog(IntPtr self)
-    {
-        SoftClose();
-        if (_closeOrig != null) _closeOrig(self);
     }
 
     /// <summary>Why CX's window would draw nothing for the node arriving, or null when it can draw it.
     /// <c>CGuiInGame::ToggleOff</c> (the H key or cutscene mode) does NOT block CX's dialog -- just like the
     /// stock conversation panel, <see cref="Draw"/> stays active while <see cref="GameGate.InWorld"/> is true.
     /// Read live off the panel's <c>CGuiInGame</c>: the gate is a frame behind.</summary>
-    private static string? PaintBlocked(IntPtr self)
+    private static string? PaintBlocked(IntPtr self) => RustHost.DialogPaintBlocked(self, TextRig.Atlas != null) switch
     {
-        var gui = new CGuiInGame(self);
-        if (gui.IsNull) return "no in-game GUI";
-        if (gui.ChatWindow == IntPtr.Zero) return "no module loaded";
-        if (TextRig.Atlas == null) return "no glyph sheet baked";
-        return null;
-    }
+        1 => "no in-game GUI",
+        2 => "no module loaded",
+        3 => "no glyph sheet baked",
+        _ => null,
+    };
 
     /// <summary>Whether CX's conversation window may draw this frame. Stays active when the HUD is toggled off
     /// with <c>H</c> (<see cref="GameGate.InWorld"/> stays true), while yielding to the ESC/options menu and
     /// main-menu / loading boundaries.</summary>
     internal static bool ShouldDraw(bool inGame, bool inWorld, bool optionsOpen)
         => (inGame || inWorld) && !optionsOpen;
-
     private static Reply[] MakeReplies(string[] texts, uint[] indices, int numOld)
     {
         int n = texts.Length;
-        if (n == 0) return new[] { new Reply(EndDialogLabel, 0xffffffff, true) };
-        int fresh = n - (numOld < 0 ? 0 : numOld);
-        if (fresh < 0) fresh = 0;
+        if (n == 0) return new[] { new Reply(EndDialogLabel, uint.MaxValue, true) };
+        int fresh = RustHost.DialogSelectableReplyCount(n, numOld);
         var reps = new Reply[n];
         for (int i = 0; i < n; i++)
-            reps[i] = new Reply(texts[i], i < indices.Length ? indices[i] : 0xffffffff, i < fresh);
+            reps[i] = new Reply(texts[i], i < indices.Length ? indices[i] : uint.MaxValue, i < fresh);
         return reps;
     }
 
@@ -511,13 +470,15 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// true when consumed. Called before the gameplay-hotkey path.</summary>
     public static bool HandleKey(uint sdlKey, int mods)
     {
-        if (!_visible) return false;
-        if (sdlKey == EscapeKey) { if (_open) SendEscape(); SoftClose(); return true; }
-        if ((mods & SdlKeymod.Ctrl) != 0 && sdlKey == 0x63) { Copy(); return true; }   // Ctrl+C: selection, else whole node text
-        if (!_open) return true;                                  // await-node gap: swallow digits (no selection yet)
-        if (sdlKey == 0x30) { Select(9); return true; }
-        if (sdlKey >= 0x31 && sdlKey <= 0x39) { Select((int)sdlKey - 0x31); return true; }
-        return false;
+        RustDialogKeyAction act = RustHost.DialogClassifyKey(_visible, _open, sdlKey, (mods & SdlKeymod.Ctrl) != 0);
+        switch (act.Kind)
+        {
+            case 1: if (_open) SendEscape(); SoftClose(); return true;
+            case 2: Copy(); return true;
+            case 3: return true;
+            case 4: Select(act.ReplyDisplayIndex); return true;
+            default: return false;
+        }
     }
 
     /// <summary>True when the pointer is over the dialog window. Wired as the window's hit-test override
@@ -740,8 +701,9 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// sends nothing, as the server has already ended the conversation.</summary>
     private static void SendEscape()
     {
-        if (_node == NodeKind.Continue) SendReply(_dialogId, _replies[0].ServerIndex, 0, _pageId);
-        else if (_node == NodeKind.Replies) SendReply(_dialogId, AbortReply, 1, _pageId);
+        Reply[] reps = _replies;
+        RustDialogEscapeAction act = RustHost.DialogEscapeAction((byte)_node, reps.Length > 0, reps.Length > 0 ? reps[0].ServerIndex : 0u);
+        if (act.Send != 0) SendReply(_dialogId, act.ReplyIndex, act.IsAbort, _pageId);
     }
 
     /// <summary>Send a reply on the live <c>CNWCMessage</c> as <c>this</c> (major 0x14 / minor 0x03); refuses
@@ -749,10 +711,9 @@ public sealed unsafe partial class DialogService : IExtenderService
     private static void SendReply(uint dialogId, uint replyIndex, byte isAbort, uint pageId)
     {
         string reply = $"reply dlg={dialogId} idx={replyIndex} abort={isAbort} page={pageId}";
-        if (EngineFn.SendDialogReply == null) { _log?.Info($"[dialog] {reply}: sender unresolved; not sending"); return; }
-        IntPtr msg = ClientApi.Message();
-        if (msg == IntPtr.Zero) { _log?.Info($"[dialog] {reply}: no live CNWCMessage; not sending"); return; }
-        EngineFn.SendDialogReply(msg, dialogId, replyIndex, isAbort, pageId);
+        int rc = RustHost.DialogSendReply(dialogId, replyIndex, isAbort, pageId);
+        if (rc == -1) { _log?.Info($"[dialog] {reply}: sender unresolved; not sending"); return; }
+        if (rc == -2) { _log?.Info($"[dialog] {reply}: no live CNWCMessage; not sending"); return; }
         _log?.Info($"[dialog] sent {reply}");
     }
 
@@ -794,39 +755,28 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// Anim disabled -> everything snaps. Hot-thread only; volatile inputs are set by cold threads.</summary>
     private static void AdvanceAnim(long nowMs, float bodyTarget)
     {
-        int og = _openGen; if (og != _lastOpenGen) { _lastOpenGen = og; _windowAlpha = 0f; _bodyH = 0f; _animPrimed = false; }
-        int cg = _contentGen; if (cg != _lastContentGen) { _lastContentGen = cg; _contentAlpha = 0f; }
-
-        float winTarget = _winAlphaTarget;
-        float contentTarget = _contentAlphaTarget;
-        if (!DialogKnobs.Anim.V)
+        var st = new RustDialogAnimState
         {
-            _windowAlpha = winTarget; _contentAlpha = contentTarget; _bodyH = bodyTarget; _animPrimed = false;
-            _bodyHPub = _bodyH; return;
-        }
-        if (!_animPrimed) { _animPrimed = true; _animClockMs = nowMs; _bodyHPub = _bodyH; return; }
-
-        long dtMs = nowMs - _animClockMs; _animClockMs = nowMs;
-        if (dtMs > 0)
-        {
-            float fadeIn = DialogKnobs.FadeIn.V, fadeOut = DialogKnobs.FadeOut.V;
-            float sIn = fadeIn > 1f ? dtMs / fadeIn : 1f;
-            float sOut = fadeOut > 1f ? dtMs / fadeOut : 1f;
-            MoveToward(ref _windowAlpha, winTarget, winTarget >= _windowAlpha ? sIn : sOut);
-            MoveToward(ref _contentAlpha, contentTarget, contentTarget >= _contentAlpha ? sIn : sOut);
-            // Body height eases exponentially (smoother for size changes) with a tau tied to the fade-in knob.
-            float tau = System.Math.Max(20f, fadeIn * 0.4f);
-            float k = 1f - (float)System.Math.Exp(-dtMs / tau);
-            _bodyH += (bodyTarget - _bodyH) * k;
-            if (System.Math.Abs(bodyTarget - _bodyH) < 0.5f) _bodyH = bodyTarget;
-        }
+            AnimClockMs = _animClockMs,
+            WindowAlpha = _windowAlpha,
+            ContentAlpha = _contentAlpha,
+            BodyH = _bodyH,
+            LastOpenGen = _lastOpenGen,
+            LastContentGen = _lastContentGen,
+            AnimPrimed = _animPrimed ? (byte)1 : (byte)0,
+        };
+        RustHost.DialogAdvanceAnim(
+            ref st, nowMs, bodyTarget, _openGen, _contentGen,
+            _winAlphaTarget, _contentAlphaTarget, DialogKnobs.Anim.V,
+            DialogKnobs.FadeIn.V, DialogKnobs.FadeOut.V);
+        _animClockMs = st.AnimClockMs;
+        _windowAlpha = st.WindowAlpha;
+        _contentAlpha = st.ContentAlpha;
+        _bodyH = st.BodyH;
+        _lastOpenGen = st.LastOpenGen;
+        _lastContentGen = st.LastContentGen;
+        _animPrimed = st.AnimPrimed != 0;
         _bodyHPub = _bodyH;
-    }
-
-    private static void MoveToward(ref float v, float target, float step)
-    {
-        if (v < target) { v += step; if (v > target) v = target; }
-        else if (v > target) { v -= step; if (v < target) v = target; }
     }
 
     // ---- render (Rebuild cold; Draw hot) ------------------------------------------------------
@@ -1274,34 +1224,8 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     private static string Trunc(string s) => s.Length <= 60 ? s : s.Substring(0, 60) + "...";
 
-    private static readonly IntPtr _appMgr = Native.Sym(SymbolMap.AppManager);
-    private static readonly GetGameObjectFn _getGameObject = EngineFn.GetGameObject;
-
-    private const byte PortraitSizeMedium = 3;
-
-    /// <summary>Resolve a speaker object id to its portrait resref (with size suffix), or "" for a speaker with
-    /// no portrait -- in which case we draw NO portrait and reclaim the reading width, unlike vanilla which pads
-    /// a generic placeholder. Runs on the message thread from inside the ShowDialogEntry hook.</summary>
     private static string ResolvePortrait(uint speakerId)
-    {
-        if (_appMgr == IntPtr.Zero || _getGameObject == null) return "";
-        IntPtr mgr = *(IntPtr*)_appMgr; if (mgr == IntPtr.Zero) return "";
-        IntPtr app = *(IntPtr*)mgr;     if (app == IntPtr.Zero) return "";
-        IntPtr obj = _getGameObject(app, speakerId);
-        if (obj == IntPtr.Zero) return "";
-        IntPtr vtbl = *(IntPtr*)obj;
-        if (vtbl == IntPtr.Zero) return "";
-
-        var o = new CNWCObject(obj);
-        if (o.GetPortraitFn == IntPtr.Zero) return "";
-        // CResRef is 17 bytes (char[16] + a length byte at +0x10); a 16-byte buffer smashes the stack canary
-        // (the SIGABRT that once crashed the client). Over-allocate to 32.
-        byte* buf = stackalloc byte[32];
-        for (int i = 0; i < 32; i++) buf[i] = 0;
-        o.GetPortrait(buf, PortraitSizeMedium);
-        int n = 0; while (n < 16 && buf[n] != 0) n++;
-        return n == 0 ? "" : Encoding.ASCII.GetString(buf, n);
-    }
+        => RustHost.DialogResolvePortrait(speakerId);
 
     /// <summary>Off-device proof: reply gating (from the MVP), the animation scalars -- window fade open/close,
     /// per-node content cross-fade restart, body-height ease + snap -- and the stock-panel handover over a
@@ -1309,6 +1233,8 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// <see cref="EngineLayout"/> rows the hook reads.</summary>
     public static void SelfCheck(ExtenderLog log)
     {
+        RustDialogCallbacks cbs = MakeCallbacks();
+        RustHost.DialogRegisterCallbacks(in cbs);
         var check = new Checker(log);
 
         // The handover: a reason string is what OnShowEntry turns into the stock-panel call.

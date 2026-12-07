@@ -10,55 +10,22 @@ internal enum WarmupAction { None, Start, Finish, Cancel, CancelAndClose }
 /// machine so the self-check can drive every transition without a live server.</summary>
 internal sealed class WornWarmup
 {
-    private enum Phase { Idle, InFlight, Done }
-
-    private Phase _phase;
-    private long _startedAt;
+    private RustInvWarmupState _s;
 
     /// <summary>Sequence counters captured when the warm-up request went out.</summary>
-    public int EquipSeqAt, BagSeqAt;
+    public int EquipSeqAt { get => _s.EquipSeqAt; set => _s.EquipSeqAt = value; }
+    public int BagSeqAt { get => _s.BagSeqAt; set => _s.BagSeqAt = value; }
 
     /// <summary>Module unloaded or server transition: warm up again on the next entry.</summary>
-    public void Reset() { _phase = Phase.Idle; _startedAt = 0; }
+    public void Reset() => RustHost.InvWarmupReset(ref _s);
 
     /// <summary>The player opened the inventory while a warm-up was in flight: yield ownership without sending close.</summary>
-    public void Abort() { if (_phase == Phase.InFlight) _phase = Phase.Idle; }
+    public void Abort() => RustHost.InvWarmupAbort(ref _s);
 
     /// <summary>Advance one frame and return the action to run.</summary>
     public WarmupAction Step(bool canStart, bool inGame, bool invOpen, bool containerOpen, bool wornSent,
                              bool arrived, long now, long timeoutTicks)
-    {
-        if (wornSent)
-        {
-            bool wasInFlight = _phase == Phase.InFlight;
-            _phase = Phase.Done;
-            return wasInFlight && inGame && !invOpen && !containerOpen ? WarmupAction.CancelAndClose : WarmupAction.None;
-        }
-        if (_phase == Phase.Done) return WarmupAction.None;
-        if (_phase == Phase.Idle)
-        {
-            if (!canStart || !inGame || invOpen || containerOpen) return WarmupAction.None;
-            _phase = Phase.InFlight;
-            _startedAt = now;
-            return WarmupAction.Start;
-        }
-        if (invOpen || containerOpen || !inGame)
-        {
-            _phase = Phase.Idle;
-            return WarmupAction.Cancel;
-        }
-        if (!canStart)
-        {
-            _phase = Phase.Idle;
-            return WarmupAction.CancelAndClose;
-        }
-        if (arrived || now - _startedAt >= timeoutTicks)
-        {
-            _phase = Phase.Done;
-            return WarmupAction.Finish;
-        }
-        return WarmupAction.None;
-    }
+        => (WarmupAction)RustHost.InvWarmupStep(ref _s, canStart, inGame, invOpen, containerOpen, wornSent, arrived, now, timeoutTicks);
 
     /// <summary>Off-device state transitions. Oracle: the expected <see cref="WarmupAction"/> values written here.</summary>
     public static void SelfCheck(ExtenderLog log)

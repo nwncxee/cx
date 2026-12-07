@@ -17,41 +17,41 @@ internal readonly record struct InventoryLabelKey(
 /// stats and combat modes or an explicit refresh request.</summary>
 internal sealed class InventoryLabelState
 {
-    private InventoryLabelKey _last;
-    private bool _hasLast;
+    private RustInvLabelState _s = new() { Stale = 1 };
 
     /// <summary>True when the cached labels need re-reading from <c>SetCharacterData</c>.</summary>
-    public bool Stale { get; private set; } = true;
+    public bool Stale => _s.Stale != 0;
+
+    private static RustInvLabelKey ToRust(in InventoryLabelKey key) => new()
+    {
+        CreatureId = key.CreatureId,
+        HasStats = key.HasStats ? (byte)1 : (byte)0,
+        Strength = key.Strength,
+        ArmorClass = key.ArmorClass,
+        Expertise = key.Expertise ? (byte)1 : (byte)0,
+        ImprovedExpertise = key.ImprovedExpertise ? (byte)1 : (byte)0,
+    };
 
     /// <summary>Observe the current label inputs. Returns true when an input changed since the last observation
     /// or sync; leaves <see cref="Stale"/> intact when unchanged so an explicit <see cref="Invalidate"/> is kept.</summary>
     public bool Observe(in InventoryLabelKey key)
     {
-        if (_hasLast && _last == key) return false;
-        _last = key;
-        _hasLast = true;
-        Stale = true;
-        return true;
+        RustInvLabelKey rk = ToRust(in key);
+        return RustHost.InvLabelObserve(ref _s, in rk);
     }
 
     /// <summary>Mark the cached labels stale (e.g. on an explicit refresh or forced update).</summary>
-    public void Invalidate() => Stale = true;
+    public void Invalidate() => RustHost.InvLabelInvalidate(ref _s);
 
     /// <summary>Record that the labels were just read for <paramref name="key"/>.</summary>
     public void Synced(in InventoryLabelKey key)
     {
-        _last = key;
-        _hasLast = true;
-        Stale = false;
+        RustInvLabelKey rk = ToRust(in key);
+        RustHost.InvLabelSynced(ref _s, in rk);
     }
 
     /// <summary>Forget the last observed inputs (e.g. on module unload or relog).</summary>
-    public void Reset()
-    {
-        _last = default;
-        _hasLast = false;
-        Stale = true;
-    }
+    public void Reset() => RustHost.InvLabelReset(ref _s);
 
     /// <summary>Off-device: verify AC, combat mode, Strength, creature, refresh invalidation, reset, and
     /// zero-allocation observation against hand-written <see cref="InventoryLabelKey"/> fixtures.</summary>

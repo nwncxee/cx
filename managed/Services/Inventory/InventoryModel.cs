@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 
 namespace CX.Services.Inventory;
 
@@ -61,10 +62,24 @@ internal class ItemGrid
     private int _again = -1;
     private int _viewFirst = -1, _viewLast = -1;
     private long _restAt;
+    private readonly RustInvRect[] _rects;
+    private readonly byte[] _blanks;
 
     protected ItemGrid(int cols, int rows, int max, int pages)
     {
         GridCols = cols; GridRows = rows; Items = new InvItem[max]; Fresh = new bool[pages]; _seen = new bool[pages];
+        _rects = new RustInvRect[max]; _blanks = new byte[pages];
+    }
+
+    internal ReadOnlySpan<RustInvRect> FillRects()
+    {
+        int n = Math.Min(Count, _rects.Length);
+        for (int i = 0; i < n; i++)
+        {
+            ref InvItem it = ref Items[i];
+            _rects[i] = new RustInvRect { Oid = it.Oid, X = it.X, Y = it.Y, W = it.W, H = it.H };
+        }
+        return _rects.AsSpan(0, n);
     }
 
     /// <summary>The grid (re)opened with the server on page <paramref name="selected"/>: nothing is fresh, nothing asked.</summary>
@@ -164,7 +179,7 @@ internal class ItemGrid
     /// <summary>A <paramref name="h"/>-row footprint's top display row from its wire row, and back (an involution): the stock
     /// <c>CGuiMultiInvbox::RepositionModel</c> places wire row <c>y</c> at <c>+y*33</c> up the y-up GUI, so wire row 0 is
     /// each <paramref name="rows"/>-row page's bottom.</summary>
-    public static int Flip(int y, int h, int rows) => y / rows * rows + rows - y % rows - h;
+    public static int Flip(int y, int h, int rows) => RustHost.InvFlipRow(y, h, rows);
 
     /// <summary>Index of the item covering cell (<paramref name="x"/>, global <paramref name="y"/>), -1 when free.</summary>
     public int ItemAt(int x, int y)
@@ -188,15 +203,8 @@ internal class ItemGrid
     /// fit inside one of the first <paramref name="pages"/> pages and overlap nothing but <paramref name="ignore"/>?</summary>
     public bool Fits(int x, int y, int w, int h, uint ignore, int pages)
     {
-        int local = y % GridRows;
-        if (x < 0 || y < 0 || x + w > GridCols || local + h > GridRows || y / GridRows >= pages) return false;
-        for (int i = 0; i < Count; i++)
-        {
-            ref InvItem it = ref Items[i];
-            if (it.Oid == ignore) continue;
-            if (x < it.X + it.W && x + w > it.X && y < it.Y + it.H && y + h > it.Y) return false;
-        }
-        return true;
+        if (x < 0 || y < 0 || x + w > GridCols || (y % GridRows) + h > GridRows || y / GridRows >= pages) return false;
+        return RustHost.InvFitsGrid(FillRects(), x, y, w, h, ignore, GridCols, GridRows, pages);
     }
 
     /// <summary>The first cell a <paramref name="w"/>×<paramref name="h"/> item fits among the first <paramref name="pages"/>
@@ -204,16 +212,10 @@ internal class ItemGrid
     /// stock <c>CGuiMultiInvbox::FindEmptyIconPosition</c> walks.</summary>
     public bool FirstFree(int w, int h, int fromPage, int pages, out int x, out int y)
     {
-        for (int p = 0; p < pages; p++)
-        {
-            int page = (fromPage + p) % pages;
-            if (Blank(page)) continue;
-            for (int cx = 0; cx + w <= GridCols; cx++)
-                for (int ly = GridRows - h; ly >= 0; ly--)
-                    if (Fits(cx, page * GridRows + ly, w, h, InventoryModel.Invalid, pages)) { x = cx; y = page * GridRows + ly; return true; }
-        }
-        x = y = -1;
-        return false;
+        if (pages <= 0) { x = y = -1; return false; }
+        int n = Math.Min(pages, _blanks.Length);
+        for (int p = 0; p < n; p++) _blanks[p] = Blank(p) ? (byte)1 : (byte)0;
+        return RustHost.InvFirstFreeCell(FillRects(), _blanks.AsSpan(0, n), w, h, fromPage, GridCols, GridRows, n, out x, out y);
     }
 }
 

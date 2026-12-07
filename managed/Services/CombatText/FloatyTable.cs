@@ -28,33 +28,16 @@ public static class FloatyAnim
     public const float HoldFraction = 0.6f;
 
     /// <summary>Normalised age, clamped to 0..1. A non-positive life is "already over".</summary>
-    public static float T(long ageMs, float lifeMs)
-    {
-        if (!(lifeMs > 0f)) return 1f;
-        float t = ageMs / lifeMs;
-        return t < 0f ? 0f : t > 1f ? 1f : t;
-    }
+    public static float T(long ageMs, float lifeMs) => RustHost.FloatyAnimT(ageMs, lifeMs);
 
-    /// <summary>Ease-out cubic: fast off the mark, settling at the top. What makes the scroll read as a
-    /// release rather than a constant crawl.</summary>
-    public static float EaseOut(float t) { float u = 1f - t; return 1f - u * u * u; }
+    /// <summary>Ease-out cubic: fast off the mark, settling at the top.</summary>
+    public static float EaseOut(float t) => RustHost.FloatyAnimEaseOut(t);
 
     /// <summary>Opacity: full for <see cref="HoldFraction"/> of the life, then linear to zero.</summary>
-    public static float Fade(float t)
-    {
-        if (t <= HoldFraction) return 1f;
-        float u = (1f - t) / (1f - HoldFraction);
-        return u < 0f ? 0f : u > 1f ? 1f : u;
-    }
+    public static float Fade(float t) => RustHost.FloatyAnimFade(t);
 
-    /// <summary>Spawn punch as a multiplier on the resting size: <see cref="PopFrom"/> at age 0, easing to 1
-    /// by <see cref="PopMs"/>. Never below 1, so it only ever overshoots outward.</summary>
-    public static float Pop(long ageMs)
-    {
-        if (ageMs >= PopMs || !(PopMs > 0f)) return 1f;
-        float u = ageMs < 0 ? 0f : ageMs / PopMs;
-        return 1f + (PopFrom - 1f) * (1f - EaseOut(u));
-    }
+    /// <summary>Spawn punch as a multiplier on the resting size.</summary>
+    public static float Pop(long ageMs) => RustHost.FloatyAnimPop(ageMs);
 
 
     public static void SelfCheck(ExtenderLog log)
@@ -126,6 +109,13 @@ public sealed class FloatyTable
     private readonly Slot[] _slots = new Slot[MaxSlots];
     private readonly Slot[] _live = new Slot[MaxSlots];
     private int _liveCount;
+
+    // Preallocated render-thread scratch buffers for RustHost.FloatyChooseAdmitSlot (avoids per-iteration stackalloc).
+    private readonly byte[] _admitUsed = new byte[MaxSlots];
+    private readonly uint[] _admitIds = new uint[MaxSlots];
+    private readonly byte[] _admitKinds = new byte[MaxSlots];
+    private readonly long[] _admitSeqs = new long[MaxSlots];
+    private readonly int[] _admitStacks = new int[MaxSlots];
 
     private readonly Pending[] _ring = new Pending[Ring];
     private int _head, _tail;
@@ -224,35 +214,32 @@ public sealed class FloatyTable
     /// <paramref name="bannerMs"/> a banner's.</summary>
     private void Admit(in Pending p, long nowMs, int max, float lifeMs, float bannerMs)
     {
-        bool number = p.Kind is FloatyKind.Damage;
-        int onTarget = 0;
-        Slot? oldest = null;
-        Slot? free = null;
-
         for (int i = 0; i < MaxSlots; i++)
         {
             Slot s = _slots[i];
-            if (!s.Used) { free ??= s; continue; }
-            if (s.Id != p.Id) continue;
-            if (number != (s.Kind is FloatyKind.Damage)) continue;
-            onTarget++;
-            if (oldest == null || s.Seq < oldest.Seq) oldest = s;
+            _admitUsed[i] = s.Used ? (byte)1 : (byte)0;
+            _admitIds[i] = s.Id;
+            _admitKinds[i] = (byte)s.Kind;
+            _admitSeqs[i] = s.Seq;
+            _admitStacks[i] = s.Stack;
         }
 
-        // The cap is per target and per class: a burst of damage types never buries the banner that explains it.
-        Slot? slot = free;
-        if (onTarget >= max) slot = oldest;       // at the cap the oldest gives way, newest always wins
-        if (slot == null) { System.Threading.Interlocked.Increment(ref _overflow); return; }     // the whole array is full of OTHER targets' text
+        RustFloatyAdmitDecision dec = RustHost.FloatyChooseAdmitSlot(
+            _admitUsed, _admitIds, _admitKinds, _admitSeqs, _admitStacks, p.Id, (byte)p.Kind, max);
+        if (dec.Accepted == 0)
+        {
+            System.Threading.Interlocked.Increment(ref _overflow);
+            return;
+        }
 
+        Slot slot = _slots[dec.SlotIndex];
         slot.Used = true;
         slot.Id = p.Id;
         slot.Kind = p.Kind;
         slot.SpawnMs = nowMs;
         slot.Seq = _seq++;
         slot.LifeMs = p.Kind == FloatyKind.Banner ? bannerMs : lifeMs;
-        // At the cap the evicted slot's row is INHERITED, not pinned to the last one: pinning it puts every
-        // survivor of a long fight on the same line and they pile back up.
-        slot.Stack = onTarget >= max ? slot.Stack : onTarget;
+        slot.Stack = dec.Stack;
         slot.Runs = p.Runs;
         slot.BaseR = p.R; slot.BaseG = p.G; slot.BaseB = p.B;
         slot.MeasuredW = -1f;

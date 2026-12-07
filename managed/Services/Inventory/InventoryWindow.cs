@@ -406,11 +406,11 @@ internal sealed partial class InventoryWindow
 
     /// <summary>One axis of the cell a drop lands in, as <c>CGuiMultiInvbox::CalculateDropPosition</c> works it in single
     /// precision: the <paramref name="size"/>-cell item centred on the hit, 33-pixel cells of 0.01 GUI units, kept inside.</summary>
-    internal static int DropCell(float hit, float origin, int size, int count) => CentredCell((hit - origin) / 0.01f, size, count);
+    internal static int DropCell(float hit, float origin, int size, int count) => RustHost.InvDropCell(hit, origin, size, count);
 
     /// <summary>The first cell of a <paramref name="size"/>-cell footprint centred on a point <paramref name="px"/> pixels into a
     /// line of <paramref name="count"/> 33-pixel cells, rounded and kept inside, as <c>CalculateDropPosition</c> works it.</summary>
-    private static int CentredCell(float px, int size, int count) => Math.Clamp((int)((px - size * 16) / Cell + 0.5f), 0, count - size);
+    private static int CentredCell(float px, int size, int count) => RustHost.InvCentredCell(px, size, count);
 
     /// <summary>The stock grid's double-click on a backpack item: a bag is used, a cast-spell item raises its target
     /// cursor, anything else does nothing. The worn slots have no double-click in the stock panel.</summary>
@@ -682,11 +682,7 @@ internal sealed partial class InventoryWindow
     /// <paramref name="cols"/>-wide grid of <paramref name="rows"/>-row pages: the grabbed cell under the pointer, clamped
     /// into the pointer's page as the stock <c>CalculateDropPosition</c> clamps into the grid.</summary>
     private void Footprint(InvHit h, int cols, int rows, out int x, out int y)
-    {
-        int page = h.Y / rows;
-        x = Math.Clamp(h.X - _grabCx, 0, Math.Max(0, cols - _dragW));
-        y = page * rows + Math.Clamp(h.Y % rows - _grabCy, 0, Math.Max(0, rows - _dragH));
-    }
+        => RustHost.InvFootprintClamp(h.X, h.Y, _grabCx, _grabCy, _dragW, _dragH, cols, rows, out x, out y);
 
     private static bool Mergeable(in InvItem dst, in InvItem src)
         => dst.Stackable && src.Stackable && dst.BaseId == src.BaseId && dst.Oid != src.Oid;

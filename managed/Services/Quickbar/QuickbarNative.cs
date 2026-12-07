@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -21,11 +22,6 @@ internal static unsafe partial class QuickbarNative
     /// <summary>The trampolines and each button's icon and count as last decoded, one lifetime: the session.</summary>
     private sealed class QuickbarNativeState
     {
-        public QuickbarClickButtonFn Click;
-        public GuiObjectHitCheckFn* Hit;
-        public GuiManShowTooltipTextFn* Show;
-        /// <summary>Set around CX's own <c>HandleTriggerTooltip</c> call: the text is caught here, not shown.</summary>
-        public bool Catching;
         /// <summary>Every setter a slot swap calls resolved; off, the bar works and its buttons stay put.</summary>
         public bool SwapReady;
         /// <summary>Item cast-spell background icon layout and symbols resolved; off, item slots draw the item alone.</summary>
@@ -46,10 +42,6 @@ internal static unsafe partial class QuickbarNative
     private static QuickbarNativeState _s = new();
 
     internal const int Buttons = EngineLayout.QuickbarButtonCount;
-    /// <summary>Below tab-target's layer (50), which hides the GUI from a fire at the lock.</summary>
-    private const int HitPriority = 10;
-    /// <summary>The interactivity mask <c>CGuiMan::HandleMouseWheel</c> hit-tests with.</summary>
-    private const int WheelMask = 8;
     /// <summary>The disabled bit of <see cref="EngineLayout.GuiObjectFlags"/>.</summary>
     private const uint FlagDisabled = 1;
     /// <summary><see cref="QuickSlot.Type"/> of an item button (<c>HandleLeftButton</c>'s case 1).</summary>
@@ -65,10 +57,7 @@ internal static unsafe partial class QuickbarNative
     private static ReadOnlySpan<byte> AnimEquip => "qbEquip\0"u8;
     private static ReadOnlySpan<byte> AnimMode => "qbMode\0"u8;
 
-    /// <summary>Outside alloy.hitcheck's tooltip probe (0): a bubble swallowed here never shows, so the probe has nothing to track.</summary>
-    private const int ShowPriority = 10;
-
-    /// <summary>Arm the three hooks; false (and a logged reason) leaves the stock bar the only one.</summary>
+    /// <summary>Arm the three hooks in Rust; false (and a logged reason) leaves the stock bar the only one.</summary>
     public static bool Attach(ExtenderLog log, HookService hooks)
     {
         if (!SymbolMap.Require(log, "CX quickbar", SymbolMap.QuickbarClickButton,
@@ -87,47 +76,24 @@ internal static unsafe partial class QuickbarNative
                       && EngineLayout.Require(log, "CX quickbar item spell background",
                                               "CNWRules", "CTwoDimArrays", "CNWCItem", "CNWItemProperty",
                                               "CNWSpellArray", "CNWSpell", "CGameObject");
-        _s.Click = hooks.InstallQuickbarClickButton(&OnClick);
-        _s.Hit = hooks.ChainGuiObjectHitCheck(&OnHit, HitPriority);
-        _s.Show = hooks.ChainGuiManShowTooltipText(&OnShowTip, ShowPriority);
-        if (_s.Click != null && _s.Hit != null && _s.Show != null) return true;
+        if (RustHost.QuickbarInitNative(hooks,
+            (nuint)(delegate* unmanaged[Cdecl]<int, int, int>)&OnRustHit,
+            (nuint)(delegate* unmanaged[Cdecl]<IntPtr, void>)&OnRustCatchTip)) return true;
         log.Always("QuickbarService: the CX quickbar stands down -- a hook was refused (see the hook: lines above)");
         return false;
     }
 
-    // ---- the hooks ----
+    // ---- Rust hook callbacks ----
 
-    /// <summary>The game's own quickbar keys stand down while the CX bar shows: its bindings replace them.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnClick(IntPtr panel, byte slot)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static int OnRustHit(int x, int sy)
     {
-        if (QuickbarService.CxActive) return;
-        _s.Click(panel, slot);
+        if (QuickbarService.SlotDragging) return QuickbarService.OverBar(x, sy) ? -2 : -1;
+        return QuickbarService.SlotAt(x, sy);
     }
 
-    /// <summary>A point over the CX bar is its nearest slot's engine button (nothing while CX drags one slot onto another, so the
-    /// pressed button sees no release over itself and does not fire), whatever the engine found there (the CX bar draws
-    /// over the stock GUI); the wheel (mask 8) is left alone so it still zooms. GUI coordinates are y-up.</summary>
-    [UnmanagedCallersOnly]
-    private static IntPtr OnHit(IntPtr self, int x, int y, int fresh, int mask)
-    {
-        IntPtr hit = (*_s.Hit)(self, x, y, fresh, mask);
-        if (!QuickbarService.CxShowing || self == IntPtr.Zero || mask == WheelMask) return hit;
-        if (QuickbarService.SlotDragging) return QuickbarService.OverBar(x, new CGuiMan(self).VpHeight - y) ? IntPtr.Zero : hit;
-        int b = QuickbarService.SlotAt(x, new CGuiMan(self).VpHeight - y);
-        IntPtr button = b < 0 ? IntPtr.Zero : Button(b);
-        return button != IntPtr.Zero ? button : hit;
-    }
-
-    /// <summary>The engine's bubble for a quick button stands down while the CX bar shows (CX draws its own), and the text of
-    /// CX's own trigger is caught instead of shown. <c>TriggerToolTip</c> stores the hit object at +0x68 before it calls.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnShowTip(IntPtr self, IntPtr text, int instant)
-    {
-        if (_s.Catching) { _s.Caught = Native.ReadExo(text); return; }
-        if (QuickbarService.CxShowing && self != IntPtr.Zero && Index(new CGuiMan(self).TooltipObject) >= 0) return;
-        (*_s.Show)(self, text, instant);
-    }
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustCatchTip(IntPtr text) => _s.Caught = Native.ReadExo(text);
 
     /// <summary>Button <paramref name="b"/>'s tooltip as the engine words it (its own <c>HandleTriggerTooltip</c>), colour
     /// tokens dropped; "" when it has none. Allocates: call on a hover change, not per frame.</summary>
@@ -135,9 +101,9 @@ internal static unsafe partial class QuickbarNative
     {
         IntPtr p = Button(b);
         if (p == IntPtr.Zero) return "";
-        _s.Caught = ""; _s.Catching = true;
+        _s.Caught = ""; RustHost.QuickbarSetCatchingTip(true);
         try { new CGuiQuickButton(p).HandleTriggerTooltip(); }
-        finally { _s.Catching = false; }
+        finally { RustHost.QuickbarSetCatchingTip(false); }
         if (_s.Caught.Length == 0) return "";
         var sb = new System.Text.StringBuilder();
         foreach (var run in Chat.Core.ColorRunParser.Parse(_s.Caught)) sb.Append(run.Text);
@@ -186,21 +152,14 @@ internal static unsafe partial class QuickbarNative
     {
         if (panel == IntPtr.Zero || button == IntPtr.Zero) return -1;
         long off = (long)button - (long)panel - EngineLayout.QuickbarButtons;
-        int stride = EngineLayout.QuickbarButtonStride;
-        return off < 0 || off % stride != 0 || off / stride >= Buttons ? -1 : (int)(off / stride);
+        return RustHost.QuickbarButtonIndexFromOffset(off, EngineLayout.QuickbarButtonStride);
     }
-
-    private static int Index(IntPtr button) => Index(Panel(), button);
 
     /// <summary>Pure occlusion and routing decision for dropping onto either the CX quickbar or the native quickbar:
     /// an engine modal, another CX window covering the point, or (for the native bar) a covering NUI window declines.</summary>
     internal static int ResolveDropSlot(
         bool modalUp, Window? over, bool cxShowing, int cxSlot, bool nuiCovers, int nativeSlot)
-    {
-        if (modalUp || (over != null && !QuickbarService.IsBar(over))) return -1;
-        if (cxShowing) return cxSlot;
-        return nuiCovers ? -1 : nativeSlot;
-    }
+        => RustHost.QuickbarResolveDropSlot(modalUp, over != null && !QuickbarService.IsBar(over), cxShowing, cxSlot, nuiCovers, nativeSlot);
 
     /// <summary>Quickbar slot (0..35) under screen point (<paramref name="sx"/>, <paramref name="sy"/>) on either
     /// the CX quickbar (when shown) or the native quickbar, or -1 when none or occluded by another window/modal.</summary>
@@ -268,22 +227,22 @@ internal static unsafe partial class QuickbarNative
     }
 
     /// <summary>Base item types for which vanilla <c>SetButtonItem</c> suppresses the spell background icon (bits in <c>0x80000004000021</c> from base 49, including spell scrolls at 75).</summary>
-    internal static bool SuppressesSpellBackground(int baseItem) => baseItem is 49 or 54 or 75 or 104;
+    internal static bool SuppressesSpellBackground(int baseItem) => RustHost.QuickbarSuppressesSpellBg(baseItem);
 
     /// <summary>Unpack an assigned cast-spell property subtype and optional sub-radial index from an item quickbutton's <c>param</c>.</summary>
     internal static bool TryReadCastSpellProp(CNWCItem item, int param, out ushort subType, out byte subRadial)
     {
         subType = 0; subRadial = NoSubRadial;
         if (item.IsNull || SuppressesSpellBackground(item.BaseItem)) return false;
-        int propIndex = param & NoProperty;
-        if (propIndex == NoProperty) return false;
+        int propIndex = RustHost.QuickbarUnpackCastSpellParam(param, out byte sr);
+        if (propIndex < 0) return false;
         int count = item.ActivePropertyCount;
         CNWItemProperty props = item.ActiveProperties;
         if (props.IsNull || propIndex >= count) return false;
         CNWItemProperty prop = props[propIndex];
         if (prop.PropertyName != PropertyCastSpell) return false;
         subType = prop.SubType;
-        subRadial = (byte)((uint)param >> 16);
+        subRadial = sr;
         return true;
     }
 
@@ -383,7 +342,7 @@ internal static unsafe partial class QuickbarNative
     /// Examine work while <c>CGuiExaminePanel</c> is open; typing modals are already filtered by
     /// <c>keyboard_mode_active</c> before <c>FireChords</c>.</summary>
     internal static bool CanPress(IntPtr button, bool optionsOpen, bool hasCreature, bool aiActive)
-        => button != IntPtr.Zero && !optionsOpen && (!hasCreature || aiActive);
+        => RustHost.QuickbarCanPress(button != IntPtr.Zero, optionsOpen, hasCreature, aiActive);
 
     /// <summary>Press button <paramref name="b"/> as its key would: the stock key's own gates first -- no player creature,
     /// or one the player commands (<c>HandleInputEvent</c>'s test), and the Options panel shut.
@@ -417,7 +376,7 @@ internal static unsafe partial class QuickbarNative
     /// <summary>The types a swap re-sets through their own setter: empty, item, spell, skill, feat, dialog, attack, emote,
     /// mode, roll, familiar, associate, examine, barter, quick chat, cancel polymorph, spell-like ability. ponytail: the
     /// command line (two owned strings) and the DM buttons stay put; copy their strings first to move them.</summary>
-    public static bool Movable(byte type) => type is 0 or 1 or 2 or 3 or 4 or 6 or 7 or 8 or 0xa or 0x25 or 0x26 or 0x27 or 0x28 or 0x29 or 0x2a or 0x2b or 0x2c;
+    public static bool Movable(byte type) => RustHost.QuickbarMovable(type);
 
     public static bool SwapReady => _s.SwapReady;
 

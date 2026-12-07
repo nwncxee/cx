@@ -55,98 +55,36 @@ public readonly record struct BandCaption(string Text, uint[]? Colours);
 /// resolve, on the hook thread) and is documented as such.</summary>
 public static partial class PlateLayout
 {
-    /// <summary>Inner padding around the plate content, design px.</summary>
-    private const float PadPx = 4f;
-    /// <summary>Gap between the portrait and the text column, design px. Wider than <see cref="PadPx"/>: a
-    /// portrait is a picture butting against a centred text column, and 4px reads as the two touching.</summary>
-    private const float PortraitGapPx = 8f;
-    /// <summary>NWN portrait aspect (w:h). Mirrors <see cref="TextRig.PortraitAspect"/>; duplicated as a local
-    /// const so this file stays pure math and self-checks with no UI state.</summary>
-    private const float PortraitAspect = 0.64f;
-
     /// <summary>The vanilla health bands, 0..5, the rows the engine's HP thresholds land in. A server can set a
     /// creature to any later <c>damagelevels.2da</c> row; those take their caption from that row alone.</summary>
     public const int BandCount = 6;
 
-    /// <summary>Band colours as flat 0..255 (r,g,b) triplets in band order; normalised by
-    /// <see cref="BandColor"/>.</summary>
-    private static readonly float[] BandRgb =
-    {
-        128f, 255f, 128f,
-        200f, 255f,   1f,
-        255f, 200f,   1f,
-        255f, 100f,   1f,
-        255f,  80f,  64f,
-        128f, 128f, 128f,
-    };
-
-    /// <summary>How far <c>|guiScale - 1|</c> must stray before <c>Camera::MapToScreen</c> shrinks its viewport
-    /// by the GUI scale: the double at <c>.rodata 0x12eeed0</c> (<c>67666676 3d0ab73f</c> = 0.09), compared
-    /// <c>ucomisd; ja &lt;skip&gt;</c> at @0x4a3e14. Inside the band the engine leaves the rect alone, so
-    /// un-shrinking there would introduce an offset that was never applied.</summary>
-    private const float GuiScaleEpsilon = 0.09f;
-
     /// <summary>
     /// Turn the engine's stored bubble anchor (<see cref="NameplateNative.AnchorRaw"/>) into the pixels a
     /// <c>Window</c> draws in: top-left origin, y down. Three terms -- undo the GUI-scale shrink about the camera
-    /// rect's centre (only outside the engine's own <see cref="GuiScaleEpsilon"/> dead band), rebase and rescale
+    /// rect's centre (only outside the engine's own 0.09 dead band), rebase and rescale
     /// onto the draw viewport, then flip y. A non-positive camera extent is "unknown": that axis passes through.
     /// </summary>
     public static void ToDrawSpace(float ex, float ey, float vpX, float vpY, float vpW, float vpH,
                                    float guiScale, float drawW, float drawH, out float x, out float y)
-    {
-        if (guiScale > 0f && (guiScale > 1f + GuiScaleEpsilon || guiScale < 1f - GuiScaleEpsilon)
-            && vpW > 0f && vpH > 0f)
-        {
-            float cx = vpX + vpW * 0.5f, cy = vpY + vpH * 0.5f;
-            ex = cx + (ex - cx) * guiScale;
-            ey = cy + (ey - cy) * guiScale;
-        }
-
-        if (vpW > 0f && drawW > 0f) x = (ex - vpX) * (drawW / vpW);
-        else x = ex;
-
-        if (vpH > 0f && drawH > 0f) y = (vpY + vpH - ey) * (drawH / vpH);
-        else y = drawH > 0f ? drawH - ey : -ey;
-    }
+        => RustHost.PlateToDrawSpace(ex, ey, vpX, vpY, vpW, vpH, guiScale, drawW, drawH, out x, out y);
 
     /// <summary>Linear step for a fade that takes <paramref name="animMs"/> to cross 0..1, from a monotonic
     /// delta. A <paramref name="dtMs"/> of zero or less -- two draws inside one tick, or a clock that ran
     /// backwards -- is no step at all; an interval of a millisecond or less snaps.</summary>
     public static float FadeStep(long dtMs, float animMs)
-    {
-        if (dtMs <= 0) return 0f;
-        if (!(animMs > 1f)) return 1f;      // NaN-safe: an unparseable knob snaps rather than freezing
-        float s = dtMs / animMs;
-        return s > 1f ? 1f : s;
-    }
+        => RustHost.PlateFadeStep(dtMs, animMs);
 
     /// <summary>Walk <paramref name="v"/> at most <paramref name="step"/> toward <paramref name="target"/>,
     /// never past it. The Dialog panel's shape (<c>DialogService.MoveToward</c>), reused verbatim.</summary>
     public static void MoveToward(ref float v, float target, float step)
-    {
-        if (v < target) { v += step; if (v > target) v = target; }
-        else if (v > target) { v -= step; if (v < target) v = target; }
-    }
+        => v = RustHost.PlateMoveToward(v, target, step);
 
     /// <summary>Ease a pixel offset toward zero: the exponential residual the dialog body uses,
     /// <c>tau = max(20, animMs * 0.4)</c>, with a half-pixel snap so it lands instead of asymptoting. A
     /// non-positive <paramref name="dtMs"/> leaves it exactly where it was.</summary>
     public static void SettleOffset(ref float v, long dtMs, float animMs)
-    {
-        if (v == 0f) return;
-        if (dtMs <= 0) return;
-        if (!(animMs > 0f)) { v = 0f; return; }   // "no animation" means no slide either, not a 20ms one
-        float tau = animMs * 0.4f;
-        if (!(tau > MinTauMs)) tau = MinTauMs;
-        v -= v * (1f - System.MathF.Exp(-dtMs / tau));
-        if (v < SnapPx && v > -SnapPx) v = 0f;
-    }
-
-    /// <summary>Floor on the ease time constant, ms: below this a slide is a jump at any sane frame rate.</summary>
-    private const float MinTauMs = 20f;
-    /// <summary>Offset residual under which a slide is finished, px.</summary>
-    private const float SnapPx = 0.5f;
+        => v = RustHost.PlateSettleOffset(v, dtMs, animMs);
 
     /// <summary>Top-left the caller should draw a (<paramref name="w"/>×<paramref name="h"/>) plate at, given the
     /// engine's projected screen anchor: centred horizontally, sitting directly above the anchor, clamped into
@@ -154,22 +92,7 @@ public static partial class PlateLayout
     /// unclamped.</summary>
     public static void Place(float anchorX, float anchorY, float w, float h, float vpW, float vpH,
                              out float x, out float y)
-    {
-        x = anchorX - w * 0.5f;
-        y = anchorY - h;
-        if (vpW > 0f)
-        {
-            float maxX = vpW - w;
-            if (x > maxX) x = maxX;
-            if (x < 0f) x = 0f;
-        }
-        if (vpH > 0f)
-        {
-            float maxY = vpH - h;
-            if (y > maxY) y = maxY;
-            if (y < 0f) y = 0f;
-        }
-    }
+        => RustHost.PlatePlace(anchorX, anchorY, w, h, vpW, vpH, out x, out y);
 
     /// <summary>Lay out portrait, name and health band into one plate box, with a single-line name. Kept as the
     /// one-line door so every caller that has no line count reads unchanged.</summary>
@@ -190,42 +113,9 @@ public static partial class PlateLayout
     public static PlateMetrics Measure(float nameW, int nameLines, float bandW, bool portrait, bool band,
                                        float lineH, float scale, int preLines, int postLines, float extraW)
     {
-        float pad = PadPx * scale, pgap = PortraitGapPx * scale;
-        if (preLines < 0) preLines = 0;
-        if (postLines < 0) postLines = 0;
-        if (nameLines < 1 && preLines + postLines == 0) nameLines = 1;
-        if (nameLines < 0) nameLines = 0;
-
-        float textW = nameW;
-        if (band && bandW > textW) textW = bandW;
-        if (extraW > textW) textW = extraW;
-        if (textW < 0f) textW = 0f;
-
-        float preH = lineH * preLines, postH = lineH * postLines;
-        float nameH = lineH * nameLines;
-        float below = band ? lineH : 0f;
-        float contentH = preH + nameH + below + postH;
-
-        // The portrait tracks the NAME lines; in replace mode there are none, so the override lines stand in.
-        int spanLines = nameLines > 0 ? nameLines : preLines;
-        if (spanLines < 1) spanLines = 1;
-        int portraitLines = spanLines < PortraitMaxLines ? spanLines : PortraitMaxLines;
-        float portraitSize = portrait ? portraitLines * lineH + below : 0f;
-        float portraitW = portraitSize * PortraitAspect;
-        float colX = pad + (portrait ? portraitW + pgap : 0f);
-
-        float w = colX + textW + pad;
-        float h = contentH + pad * 2f;
-
-        float nameY = pad + preH;
-        float bandY = nameY + nameH;
-        float postY = nameY + nameH + below;
-
-        return new PlateMetrics(w, h,
-            pad, PortraitTop(pad, contentH, portraitSize), portraitSize,
-            colX, nameY,
-            colX, bandY, textW,
-            pad, postY);
+        RustPlateMetrics m = RustHost.PlateMeasure(nameW, nameLines, bandW, portrait, band, lineH, scale, preLines, postLines, extraW);
+        return new PlateMetrics(m.W, m.H, m.PortraitX, m.PortraitY, m.PortraitSize,
+                                m.NameX, m.NameY, m.BandX, m.BandY, m.TextW, m.PreY, m.PostY);
     }
 
     /// <summary>Lay out a speech card: portrait left, <paramref name="nameLines"/> of header, then the body. The portrait
@@ -234,17 +124,9 @@ public static partial class PlateLayout
     public static CardMetrics MeasureCard(float textW, float bodyH, int nameLines, int portraitLines, float lineH,
                                           float pad, float scale)
     {
-        float ph = portraitLines > 0 ? portraitLines * lineH : 0f;
-        float pw = ph * PortraitAspect;
-        float colX = pad + (ph > 0f ? pw + PortraitGapPx * scale : 0f);
-        float headH = nameLines > 0 ? nameLines * lineH + NameGapPx * scale : 0f;
-        float contentH = headH + (bodyH > 0f ? bodyH : 0f);
-        if (ph > contentH) contentH = ph;
-        return new CardMetrics(colX + (textW > 0f ? textW : 0f) + pad, contentH + pad * 2f, pw, ph, colX, pad + headH);
+        RustCardMetrics m = RustHost.PlateMeasureCard(textW, bodyH, nameLines, portraitLines, lineH, pad, scale);
+        return new CardMetrics(m.W, m.H, m.PortraitW, m.PortraitH, m.ColX, m.BodyY);
     }
-
-    /// <summary>Gap between a card's name header and what was said, design px.</summary>
-    private const float NameGapPx = 2f;
 
     /// <summary>The speech card's parts from <c>nameplate.speaker</c>'s mask and what the
     /// speaker has. A plate <paramref name="stacked"/> under the bubble takes over the name, and the portrait when
@@ -252,9 +134,10 @@ public static partial class PlateLayout
     public static bool CardParts(int speaker, bool stacked, bool platePortrait, bool hasName, bool hasPortrait,
                                  out bool name, out bool portrait)
     {
-        name = !stacked && (speaker & NameplateKnobs.SpeakerName) != 0 && hasName;
-        portrait = !(stacked && platePortrait) && (speaker & NameplateKnobs.SpeakerPortrait) != 0 && hasPortrait;
-        return name || portrait;
+        RustCardPartsResult r = RustHost.PlateCardParts(speaker, stacked, platePortrait, hasName, hasPortrait);
+        name = r.Name != 0;
+        portrait = r.Portrait != 0;
+        return r.IsCard != 0;
     }
 
     /// <summary>Runes of the <c>"[speaker]: "</c> prefix the engine glues onto a placeable's or door's chat line
@@ -263,35 +146,26 @@ public static partial class PlateLayout
     /// would draw an empty line. Pure, cold (once per line, on the drain).</summary>
     public static int SpeakerPrefixLen(System.Collections.Generic.IReadOnlyList<System.Text.Rune> r)
     {
-        if (r.Count == 0 || r[0].Value != '[') return 0;
-        for (int i = 1; i + 3 < r.Count; i++)
-            if (r[i].Value == ']' && r[i + 1].Value == ':' && r[i + 2].Value == ' ') return i + 3;
-        return 0;
+        int n = r.Count;
+        if (n < 5 || r[0].Value != '[') return 0;
+        uint[]? heap = n > 256 ? new uint[n] : null;
+        System.Span<uint> buf = heap != null ? heap : stackalloc uint[n];
+        for (int i = 0; i < n; i++) buf[i] = (uint)r[i].Value;
+        return RustHost.PlateSpeakerPrefixLen(buf);
     }
 
     /// <summary>NAME lines a portrait may grow with (the band is always added on top). Past this a
     /// longer name grows the box downward and the portrait, capped, centres against the taller column.</summary>
     public const int PortraitMaxLines = 2;
 
-    /// <summary>Top edge of the portrait: vertically centred against the content column, never above the pad. The
-    /// clamp is defensive -- the size rule (<see cref="PortraitMaxLines"/> name lines plus the same band term
-    /// the content carries) cannot exceed <paramref name="contentH"/> today, and where the two are equal this is
-    /// exactly <paramref name="pad"/>.</summary>
+    /// <summary>Top edge of the portrait: vertically centred against the content column, never above the pad.</summary>
     public static float PortraitTop(float pad, float contentH, float portraitSize)
-    {
-        float slack = contentH - portraitSize;
-        return slack > 0f ? pad + slack * 0.5f : pad;
-    }
+        => RustHost.PlatePortraitTop(pad, contentH, portraitSize);
 
     /// <summary>Left edge of one text line inside a column of <paramref name="textW"/> starting at
-    /// <paramref name="colX"/>: centred in the column, as vanilla centres every plate line. The column, never
-    /// the whole box -- centring in the box would slide the text under the portrait. A line wider than the
-    /// column pins to the start rather than hanging off the left.</summary>
+    /// <paramref name="colX"/>: centred in the column, as vanilla centres every plate line.</summary>
     public static float LineX(float colX, float textW, float lineW)
-    {
-        float slack = textW - lineW;
-        return slack > 0f ? colX + slack * 0.5f : colX;
-    }
+        => RustHost.PlateLineX(colX, textW, lineW);
 
     /// <summary>
     /// Normalise every line break a builder can express in a name down to one LF: a real LF/CR/CRLF, the literal
@@ -432,197 +306,75 @@ public static partial class PlateLayout
     /// <paramref name="max"/> lines the remainder is dropped, the last kept line ending at its own break.</summary>
     /// <returns>the number of lines written; 0 for an empty string.</returns>
     public static int SplitLines(string s, int[] start, int[] len, int max)
-    {
-        if (s.Length == 0 || max < 1) return 0;
-        int n = 0, from = 0;
-        for (int i = 0; i <= s.Length; i++)
-        {
-            if (i != s.Length && s[i] != '\n') continue;
-            start[n] = from; len[n] = i - from; n++;
-            from = i + 1;
-            if (n >= max) break;
-        }
-        return n;
-    }
+        => RustHost.PlateSplitLines(s, start, len, max);
 
     /// <summary>Split an <c>ObjectTextBubbleOverride</c> payload into segments on a real LF / CR / CRLF and
     /// nothing else -- NOT <see cref="BreakName"/>, whose trim and collapse would corrupt a server-composed wire
     /// format. Empty segments are preserved (one states that nothing joins the plate's text), bar trailing ones.</summary>
     /// <param name="max">segment ceiling; a longer override keeps the first <paramref name="max"/>.</param>
     public static int SplitOverride(string s, int[] start, int[] len, int max)
-    {
-        if (s.Length == 0 || max < 1) return 0;
-        int n = 0, from = 0;
-        for (int i = 0; i <= s.Length; i++)
-        {
-            if (i != s.Length && s[i] != '\n' && s[i] != '\r') continue;
-            start[n] = from; len[n] = i - from; n++;
-            if (i + 1 < s.Length && s[i] == '\r' && s[i + 1] == '\n') i++;   // CRLF is one break, not two
-            from = i + 1;
-            if (n >= max) break;
-        }
-        while (n > 1 && len[n - 1] == 0) n--;
-        return n;
-    }
+        => RustHost.PlateSplitOverride(s, start, len, max);
 
     /// <summary>Whether a plate has anything to show: a name, a health band to colour, or the server's override
     /// text. A plate with none of them draws no box, the portrait included.</summary>
     public static bool HasContent(bool name, bool band, int overrideMode, int paraCount)
-        => name || band || (overrideMode != 0 && paraCount != 0);
+        => RustHost.PlateHasContent(name, band, overrideMode, paraCount);
 
     /// <summary>The mode-to-placement half of the <c>ObjectTextBubbleOverride</c> rule: which segment continues
-    /// an existing line and which stand alone. The engine builds ONE string, <c>name\nband</c>, and joins the
-    /// override to its head or tail -- so append's FIRST segment continues the last line, prepend's LAST runs
-    /// into the first, and replace makes the segments the whole plate.</summary>
+    /// an existing line and which stand alone.</summary>
     public static PlateSplice PlaceOverride(int mode, int paraCount, int nameLines, bool band,
                                             out bool showName, out bool showBand, out int spliceIdx,
                                             out int preFrom, out int preTo, out int postFrom, out int postTo)
     {
-        showName = true; showBand = band;
-        spliceIdx = -1;
-        preFrom = 0; preTo = 0; postFrom = 0; postTo = 0;
-        if (mode is < 1 or > 3 || paraCount < 1) return PlateSplice.None;
-
-        if (mode == 1)   // replace: name and band are the server's to discard
-        {
-            showName = false; showBand = false;
-            preTo = paraCount;
-            return PlateSplice.None;
-        }
-
-        if (mode == 2)   // prepend: override + text
-        {
-            PlateSplice t = nameLines > 0 ? PlateSplice.NameFirst
-                          : band ? PlateSplice.BandFirst : PlateSplice.None;
-            if (t == PlateSplice.None) { preTo = paraCount; return t; }
-            spliceIdx = paraCount - 1; preTo = paraCount - 1;
-            return t;
-        }
-
-        // 3, append: text + override
-        PlateSplice a = band ? PlateSplice.BandLast
-                      : nameLines > 0 ? PlateSplice.NameLast : PlateSplice.None;
-        if (a == PlateSplice.None) { postTo = paraCount; return a; }
-        spliceIdx = 0; postFrom = 1; postTo = paraCount;
-        return a;
+        RustOverridePlacement p = RustHost.PlatePlaceOverride(mode, paraCount, nameLines, band);
+        showName = p.ShowName != 0;
+        showBand = p.ShowBand != 0;
+        spliceIdx = p.SpliceIdx;
+        preFrom = p.PreFrom;
+        preTo = p.PreTo;
+        postFrom = p.PostFrom;
+        postTo = p.PostTo;
+        return (PlateSplice)p.Splice;
     }
 
     /// <summary>1.0 nearer than <c>maxDist - fadeDist</c>, linear to 0.0 at <paramref name="maxDist"/>.
     /// <paramref name="maxDist"/> &lt;= 0 means unlimited. 0 =&gt; cull.</summary>
     public static float DistanceFade(float dist, float maxDist, float fadeDist)
-    {
-        if (maxDist <= 0f) return 1f;
-        if (dist >= maxDist) return 0f;
-        if (fadeDist <= 0f) return 1f;
-        if (fadeDist > maxDist) fadeDist = maxDist;   // else the band starts behind the camera and nothing is ever opaque
-        float start = maxDist - fadeDist;
-        if (dist <= start) return 1f;
-        return (maxDist - dist) / fadeDist;
-    }
+        => RustHost.PlateDistanceFade(dist, maxDist, fadeDist);
 
     /// <summary>Hold at 1 for <paramref name="holdSec"/> then linear to 0 over <paramref name="fadeSec"/>
     /// (the <c>ChatAnim.FadeAlpha</c> shape, on a monotonic ms clock).</summary>
     public static float BubbleAlpha(long nowMs, long postedMs, float holdSec, float fadeSec)
-    {
-        float age = (nowMs - postedMs) / 1000f;
-        if (age <= holdSec) return 1f;
-        if (fadeSec <= 0f) return 0f;
-        if (age >= holdSec + fadeSec) return 0f;
-        return 1f - (age - holdSec) / fadeSec;
-    }
+        => RustHost.PlateBubbleAlpha(nowMs, postedMs, holdSec, fadeSec);
 
-    /// <summary>Where a speech-bubble tail hangs off the bottom of its box: the tip tracks the ANCHOR, not the box
-    /// centre (<see cref="Place"/> and <see cref="Separate"/> both move the box), the base stays inside the box
-    /// inset by <paramref name="inset"/>, and a box narrower than the tail drops the inset then the width.</summary>
-    /// <param name="baseL">left end of the tail's base along the box's bottom edge; <paramref name="baseR"/> the right.</param>
+    /// <summary>Where a speech-bubble tail hangs off the bottom of its box.</summary>
     public static void TailPoints(float anchorX, float boxX, float boxW, float tailW, float inset,
                                   out float baseL, out float baseR, out float tipX)
-    {
-        float avail = boxW - inset * 2f;
-        if (avail < tailW) { inset = 0f; avail = boxW; }
-        if (avail < tailW) tailW = avail > 0f ? avail : 0f;
+        => RustHost.PlateTailPoints(anchorX, boxX, boxW, tailW, inset, out baseL, out baseR, out tipX);
 
-        float half = tailW * 0.5f;
-        float lo = boxX + inset + half, hi = boxX + boxW - inset - half;
-        if (hi < lo) lo = hi = boxX + boxW * 0.5f;
-
-        float cx = anchorX < lo ? lo : (anchorX > hi ? hi : anchorX);
-        baseL = cx - half; baseR = cx + half;
-        tipX = anchorX < boxX ? boxX : (anchorX > boxX + boxW ? boxX + boxW : anchorX);
-    }
-
-    /// <summary>Our replacement for the engine's <c>BumpAllBubbles</c>, which text-bubble mode 0 disables: one pass
-    /// pushing every box that still overlaps an already-placed one above it, then re-clamping into the viewport
-    /// (<paramref name="vpH"/> &lt;= 0 means unknown, so unclamped). Hot: in place, no allocation. ponytail: one
-    /// pass, vertical only, and the clamp can re-introduce an overlap in a crowd; a fixed point is the upgrade.</summary>
+    /// <summary>Our replacement for the engine's <c>BumpAllBubbles</c>, which text-bubble mode 0 disables.</summary>
     public static void Separate(float[] x, float[] y, float[] w, float[] h, int count, float gap, float vpH)
         => Separate(x, y, w, h, null, count, gap, vpH);
 
-    /// <summary>The ordered form: <paramref name="order"/> names which boxes take part and in what sequence, and
-    /// <paramref name="count"/> is its length, not the box count. The FIRST index visited keeps its placed position
-    /// and every later one is pushed clear ABOVE it; an absent index takes no part, which is how a fading box stops
-    /// shoving live ones. <c>null</c> means every box in array order; <paramref name="vpH"/> as above.</summary>
+    /// <summary>The ordered form of <see cref="Separate(float[], float[], float[], float[], int, float, float)"/>.</summary>
     public static void Separate(float[] x, float[] y, float[] w, float[] h, int[]? order, int count,
                                 float gap, float vpH)
-    {
-        for (int oi = 1; oi < count; oi++)
-        {
-            int i = order == null ? oi : order[oi];
-            for (int oj = 0; oj < oi; oj++)
-            {
-                int j = order == null ? oj : order[oj];
-                if (x[i] + w[i] <= x[j] || x[j] + w[j] <= x[i]) continue;
-                if (y[i] + h[i] <= y[j] || y[j] + h[j] <= y[i]) continue;
-                y[i] = y[j] - h[i] - gap;
-            }
-            if (vpH <= 0f) continue;
-            float maxY = vpH - h[i];
-            if (y[i] > maxY) y[i] = maxY;
-            if (y[i] < 0f) y[i] = 0f;
-        }
-    }
+        => RustHost.PlateSeparate(x, y, w, h, order, count, gap, vpH);
 
-    /// <summary>Whether a box takes part in <see cref="Separate"/>: never while it fades out, a chat bubble
-    /// always, and a plate only when <paramref name="apart"/> -- otherwise it stays over its creature.</summary>
-    public static bool TakesPart(bool fadingOut, bool bubble, bool apart) => !fadingOut && (bubble || apart);
+    /// <summary>Whether a box takes part in <see cref="Separate"/>.</summary>
+    public static bool TakesPart(bool fadingOut, bool bubble, bool apart)
+        => RustHost.PlateTakesPart(fadingOut, bubble, apart);
 
-    /// <summary>Where plate <paramref name="span"/>'s portraits end in the frame's portrait queue, reading on from
-    /// <paramref name="from"/>. Portraits are queued in plate order, so each plate's are one run.</summary>
+    /// <summary>Where plate <paramref name="span"/>'s portraits end in the frame's portrait queue.</summary>
     public static int PortraitEnd(int[] plateOf, int count, int from, int span)
-    {
-        while (from < count && plateOf[from] <= span) from++;
-        return from;
-    }
+        => RustHost.PlatePortraitEnd(plateOf, count, from, span);
 
     /// <summary>Fill <paramref name="order"/> with the included box indices, newest <paramref name="postedMs"/>
-    /// first, so <see cref="Separate"/> stacks a conversation chronologically. Ties break on the ascending unique
-    /// object <paramref name="ids"/>, so the sequence is a total order and cannot flicker. Hot, no allocation.</summary>
-    /// <returns>how many indices were written -- the <c>count</c> to hand <see cref="Separate"/>.</returns>
+    /// first, breaking ties on ascending object id.</summary>
     public static int OrderByRecency(int[] order, long[] postedMs, uint[] ids, bool[] include, int count)
-    {
-        int n = 0;
-        for (int i = 0; i < count; i++) if (include[i]) order[n++] = i;
-        for (int i = 1; i < n; i++)
-        {
-            int v = order[i];
-            long kp = postedMs[v]; uint kid = ids[v];
-            int j = i - 1;
-            while (j >= 0 && SortsAfter(postedMs[order[j]], ids[order[j]], kp, kid))
-            { order[j + 1] = order[j]; j--; }
-            order[j + 1] = v;
-        }
-        return n;
-    }
+        => RustHost.PlateOrderByRecency(order, postedMs, ids, include, count);
 
-    /// <summary>True when (<paramref name="ap"/>, <paramref name="aid"/>) belongs BEHIND (<paramref name="bp"/>,
-    /// <paramref name="bid"/>): older, or the same instant with a larger id.</summary>
-    private static bool SortsAfter(long ap, uint aid, long bp, uint bid)
-        => ap < bp || (ap == bp && aid > bid);
-
-    /// <summary>Absorb a change in a box's separation push into its slide residual, so a box that changes stack
-    /// slot eases to the new one instead of teleporting. Draw at <c>placed + push + yOff</c>: the residual is set
-    /// so that expression is unchanged on the frame the push moves, and <see cref="SettleOffset"/> then closes
-    /// it. Pure book-keeping -- it never touches the placement itself.</summary>
+    /// <summary>Absorb a change in a box's separation push into its slide residual.</summary>
     public static void AbsorbPush(ref float yOff, ref float lastPush, float push)
     {
         yOff += lastPush - push;
@@ -631,11 +383,7 @@ public static partial class PlateLayout
 
     /// <summary>Health-band colour, 0..1. Out-of-range indices clamp to the nearest band.</summary>
     public static (float r, float g, float b) BandColor(int band)
-    {
-        int i = band < 0 ? 0 : band >= BandCount ? BandCount - 1 : band;
-        int o = i * 3;
-        return (BandRgb[o] / 255f, BandRgb[o + 1] / 255f, BandRgb[o + 2] / 255f);
-    }
+        => RustHost.PlateBandColor(band);
 
     /// <summary>Sentinel colour meaning a band-caption char carried no <c>&lt;cRGB&gt;</c> tag and should use
     /// <see cref="BandColor"/>. Distinct from explicit white (<c>0x00ffffff</c>).</summary>
@@ -706,10 +454,6 @@ public static partial class PlateLayout
 
     /// <summary>Name colour by reaction byte (<c>CNWCCreature + 0x3a8</c>): 1 friend green, 2 enemy red,
     /// anything else neutral blue. 0..1.</summary>
-    public static (float r, float g, float b) ReactionColor(byte reaction) => reaction switch
-    {
-        1 => (128f / 255f, 255f / 255f, 128f / 255f),
-        2 => (255f / 255f, 80f / 255f, 64f / 255f),
-        _ => (128f / 255f, 128f / 255f, 255f / 255f),
-    };
+    public static (float r, float g, float b) ReactionColor(byte reaction)
+        => RustHost.PlateReactionColor(reaction);
 }

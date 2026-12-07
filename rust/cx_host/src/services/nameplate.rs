@@ -1,0 +1,1142 @@
+//! Pure-Rust overhead nameplate, chat bubble, and damage-band word hooks plus
+//! engine object/camera/viewport/portrait memory reads
+//! (`managed/Services/Nameplate/BandWords.cs`, `NameplateService.cs`, `NameplateNative.cs`).
+
+use alloc::format;
+use alloc::vec::Vec;
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
+
+use cx_core::nameplate_core::{
+    BAND_WORDS_MAX_ROWS, BandGenTracker, TYPE_CREATURE, TYPE_ITEM, TYPE_PLACEABLE, decay,
+    effective_bubble_mode, restore_bubble_mode,
+};
+
+use crate::abi::Vec3;
+use crate::builds;
+use crate::engine_gen::SymId;
+use crate::engine_gen::fns::{
+    CreatureShowFeedbackBubbleTextFn, HandleServerToPlayerChatFn, ItemShowFeedbackBubbleTextFn,
+    PlaceableShowFeedbackBubbleTextFn, RulesReloadAllFn, SetChatBubbleModeFn, SetPopUpBubbleTextFn,
+    TlkClearOverridesFn, TlkCloseFileAlternateFn, TlkOpenFileAlternateFn, TlkReloadFn,
+    TlkSetOverrideFn,
+};
+use crate::engine_gen::views::{
+    C2DA, CClientExoApp, CGuiInGamePopUpBubble, CNWCCreature, CNWCModule, CNWCObject,
+    CNWCPlaceable, CNWRules, CTwoDimArrays, Camera,
+};
+use crate::knobs::KnobRef;
+use crate::native::{MAX_EXO_LEN, read_exo_bytes};
+use crate::service::HostContext;
+use crate::services::{
+    live_exo_app, live_internal, live_module, read_slot, read_trampoline, require_classes,
+    require_syms, store_opt_fn, store_trampoline,
+};
+use crate::symbols;
+
+/// Priority for the chained `HandleServerToPlayerChat` latch (`NameplateService.ChatLatchPriority`).
+pub const CHAT_LATCH_PRIORITY: i32 = 20;
+
+/// Portrait size byte for plates (`NameplateNative.PortraitSizePlate`: 3 = MEDIUM 64x100).
+pub const PORTRAIT_SIZE_PLATE: u8 = 3;
+
+/// Longest override payload copied from `CNWCObject` (`NameplateNative.MaxOverrideLen`).
+pub const MAX_OVERRIDE_LEN: usize = 1024;
+
+/// Longest name copied from stats / placeable (`NameplateNative.MaxNameLen`).
+pub const MAX_NAME_LEN: usize = 256;
+
+/// Managed callback recording a plate candidate (`_table.Note(self, type)`).
+pub type NotePlateCb = unsafe extern "C" fn(obj: isize, obj_type: u8);
+
+/// Managed callback recording a spoken chat bubble line (`_table.NoteBubble(...)`).
+pub type NoteBubbleCb = unsafe extern "C" fn(
+    obj: isize,
+    obj_type: u8,
+    text_ptr: *const u8,
+    text_len: usize,
+    decay_sec: f32,
+    channel: i32,
+);
+
+static K_ENABLED: KnobRef = KnobRef::new(b"nameplate.enabled");
+
+// ---- BandWords state & trampolines (6 hooks) ---------------------------------------------
+
+static BAND_GEN: AtomicI32 = AtomicI32::new(0);
+
+static ORIG_TLK_SET_OVERRIDE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_TLK_CLEAR_OVERRIDES: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_TLK_OPEN_ALT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_TLK_CLOSE_ALT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_TLK_RELOAD: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_RULES_RELOAD: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+// ---- NameplateService state & trampolines (6 hooks) --------------------------------------
+
+static APP_MGR_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+static ARMED: AtomicBool = AtomicBool::new(false);
+static SUPPRESSED: AtomicBool = AtomicBool::new(false);
+static CHAT_HOOKED: AtomicBool = AtomicBool::new(false);
+static BUBBLE_SEEN: AtomicBool = AtomicBool::new(false);
+static PROBED: AtomicBool = AtomicBool::new(false);
+static LAYOUT_ROT: AtomicBool = AtomicBool::new(false);
+
+static ENGINE_MODE: AtomicI32 = AtomicI32::new(-1);
+static IN_PLATE: AtomicI32 = AtomicI32::new(0);
+static CHANNEL: AtomicI32 = AtomicI32::new(-1);
+
+static ORIG_SET_MODE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_BUBBLE_TEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_CREATURE_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_PLACEABLE_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_ITEM_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CHAT_NEXT_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+static NOTE_PLATE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static NOTE_BUBBLE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+const REQUIRED_SYMS: &[SymId] = &[
+    SymId::SetChatBubbleMode,
+    SymId::SetPopUpBubbleText,
+    SymId::CreatureShowFeedbackBubbleText,
+    SymId::PlaceableShowFeedbackBubbleText,
+    SymId::ItemShowFeedbackBubbleText,
+    SymId::AppManager,
+    SymId::GetGameObject,
+    SymId::GetModule,
+    SymId::ExoStringDtor,
+];
+
+const REQUIRED_CLASSES: &[&str] = &[
+    "CNWCObject",
+    "CNWCCreature",
+    "CNWCPlaceable",
+    "CNWCCreatureStats",
+    "CGuiInGamePopUpBubble",
+    "CNWCModule",
+    "CNWCArea",
+    "CClientExoApp",
+    "CClientExoAppInternal",
+    "Camera",
+];
+
+// ---------------------------------------------------------------------------
+// BandWords (6 TLK / rules invalidation hooks + 2DA strref reader)
+// ---------------------------------------------------------------------------
+
+/// Mark cached damage-band captions stale (`BandWords.Stale`).
+#[inline]
+pub fn band_words_stale() {
+    let _ = BAND_GEN.fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+        let mut tracker = BandGenTracker {
+            generation: cur,
+            seen_generation: -1,
+        };
+        tracker.mark_stale();
+        Some(tracker.generation)
+    });
+}
+
+/// Current invalidation generation counter for `BandWords`.
+#[inline]
+pub fn band_words_generation() -> i32 {
+    BAND_GEN.load(Ordering::Acquire)
+}
+
+/// Install all 6 `BandWords` invalidation hooks. Returns `true` when every hook installed.
+pub fn band_words_install(ctx: &mut HostContext<'_>) -> bool {
+    let ok1 = store_trampoline(
+        &ORIG_TLK_SET_OVERRIDE,
+        ctx.hooks.install_sym(
+            SymId::TlkSetOverride,
+            on_tlk_set_override as *const () as usize as isize,
+        ),
+    );
+    let ok2 = store_trampoline(
+        &ORIG_TLK_CLEAR_OVERRIDES,
+        ctx.hooks.install_sym(
+            SymId::TlkClearOverrides,
+            on_tlk_clear_overrides as *const () as usize as isize,
+        ),
+    );
+    let ok3 = store_trampoline(
+        &ORIG_TLK_OPEN_ALT,
+        ctx.hooks.install_sym(
+            SymId::TlkOpenFileAlternate,
+            on_tlk_open_alt as *const () as usize as isize,
+        ),
+    );
+    let ok4 = store_trampoline(
+        &ORIG_TLK_CLOSE_ALT,
+        ctx.hooks.install_sym(
+            SymId::TlkCloseFileAlternate,
+            on_tlk_close_alt as *const () as usize as isize,
+        ),
+    );
+    let ok5 = store_trampoline(
+        &ORIG_TLK_RELOAD,
+        ctx.hooks
+            .install_sym(SymId::TlkReload, on_tlk_reload as *const () as usize as isize),
+    );
+    let ok6 = store_trampoline(
+        &ORIG_RULES_RELOAD,
+        ctx.hooks.install_sym(
+            SymId::RulesReloadAll,
+            on_rules_reload as *const () as usize as isize,
+        ),
+    );
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6
+}
+
+unsafe extern "C" fn on_tlk_set_override(self_ptr: isize, strref: u32, text: isize) {
+    if let Some(orig) = unsafe { read_trampoline::<TlkSetOverrideFn>(&ORIG_TLK_SET_OVERRIDE) } {
+        unsafe { orig(self_ptr, strref, text) };
+    }
+    band_words_stale();
+}
+
+unsafe extern "C" fn on_tlk_clear_overrides(self_ptr: isize) {
+    if let Some(orig) = unsafe { read_trampoline::<TlkClearOverridesFn>(&ORIG_TLK_CLEAR_OVERRIDES) }
+    {
+        unsafe { orig(self_ptr) };
+    }
+    band_words_stale();
+}
+
+unsafe extern "C" fn on_tlk_open_alt(self_ptr: isize, file: isize) -> i32 {
+    let r = if let Some(orig) =
+        unsafe { read_trampoline::<TlkOpenFileAlternateFn>(&ORIG_TLK_OPEN_ALT) }
+    {
+        unsafe { orig(self_ptr, file) }
+    } else {
+        0
+    };
+    band_words_stale();
+    r
+}
+
+unsafe extern "C" fn on_tlk_close_alt(self_ptr: isize) {
+    if let Some(orig) =
+        unsafe { read_trampoline::<TlkCloseFileAlternateFn>(&ORIG_TLK_CLOSE_ALT) }
+    {
+        unsafe { orig(self_ptr) };
+    }
+    band_words_stale();
+}
+
+unsafe extern "C" fn on_tlk_reload(self_ptr: isize) -> i32 {
+    let r = if let Some(orig) = unsafe { read_trampoline::<TlkReloadFn>(&ORIG_TLK_RELOAD) } {
+        unsafe { orig(self_ptr) }
+    } else {
+        0
+    };
+    band_words_stale();
+    r
+}
+
+unsafe extern "C" fn on_rules_reload(self_ptr: isize) {
+    if let Some(orig) = unsafe { read_trampoline::<RulesReloadAllFn>(&ORIG_RULES_RELOAD) } {
+        unsafe { orig(self_ptr) };
+    }
+    band_words_stale();
+}
+
+/// Read `STRING_REF` integers for every row of `damagelevels.2da` into `out`.
+///
+/// Returns `-1` when rules, TLK, or the 2DA table are not reachable yet; otherwise returns the
+/// number of rows written (`0..=min(out.len(), 256)`), with `-1` in slots whose cell failed to parse.
+pub fn band_words_read_strrefs(out: &mut [i32]) -> i32 {
+    let rules_sym = symbols::resolve_sym(SymId::Rules);
+    let tlk_sym = symbols::resolve_sym(SymId::TlkTable);
+    if rules_sym <= 0 || tlk_sym <= 0 {
+        return -1;
+    }
+    let rules = unsafe {
+        core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(rules_sym as usize))
+    };
+    let tlk = unsafe {
+        core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(tlk_sym as usize))
+    };
+    if rules == 0 || tlk == 0 {
+        return -1;
+    }
+    let arrays = unsafe { CNWRules::new(rules).two_dim_arrays() };
+    if arrays == 0 {
+        return -1;
+    }
+    let table = unsafe { CTwoDimArrays::new(arrays).damage_levels() };
+    if table == 0 {
+        return -1;
+    }
+    let Some(get_int) = crate::engine_gen::fns::c2_da_get_int_entry() else {
+        return -1;
+    };
+    let Some(exo_init) = crate::engine_gen::fns::exo_string_init() else {
+        return -1;
+    };
+    let Some(exo_dtor) = crate::engine_gen::fns::exo_string_dtor() else {
+        return -1;
+    };
+
+    let raw_rows = unsafe { C2DA::new(table).rows() };
+    let count = if raw_rows <= 0 {
+        0
+    } else {
+        (raw_rows as usize).min(BAND_WORDS_MAX_ROWS).min(out.len())
+    };
+
+    #[repr(C, align(8))]
+    struct AlignedExo([u8; 32]);
+    let mut col_buf = AlignedExo([0u8; 32]);
+    let mut col_name = *b"STRING_REF\0";
+    let col_ptr = col_buf.0.as_mut_ptr() as usize as isize;
+    unsafe { exo_init(col_ptr, col_name.as_mut_ptr(), u32::MAX) };
+
+    for (row, slot) in out.iter_mut().take(count).enumerate() {
+        let mut strref: i32 = -1;
+        let ok = unsafe { get_int(table, row as i32, col_ptr, &mut strref) };
+        *slot = if ok != 0 && strref != -1 { strref } else { -1 };
+    }
+
+    unsafe { exo_dtor(col_ptr) };
+    count as i32
+}
+
+// ---------------------------------------------------------------------------
+// NameplateService (6 hooks + suppression master)
+// ---------------------------------------------------------------------------
+
+/// Ensure `APP_MGR_SYM` is populated lazily even before `init()` (matches `NameplateNative.Ready`).
+#[inline]
+fn ensure_app_mgr_sym() -> isize {
+    let cur = APP_MGR_SYM.load(Ordering::Acquire);
+    if !cur.is_null() {
+        return cur as usize as isize;
+    }
+    let sym = symbols::resolve_sym(SymId::AppManager);
+    if sym > 0 {
+        APP_MGR_SYM.store(
+            core::ptr::with_exposed_provenance_mut(sym as usize),
+            Ordering::Release,
+        );
+    }
+    sym
+}
+
+/// Install the 6 nameplate/bubble hooks (`SetChatBubbleMode`, `SetPopUpBubbleText`,
+/// 3 `ShowFeedbackBubbleText` hooks, and optional chained `HandleServerToPlayerChat`).
+pub fn init(
+    ctx: &mut HostContext<'_>,
+    note_plate_cb: Option<NotePlateCb>,
+    note_bubble_cb: Option<NoteBubbleCb>,
+) -> bool {
+    store_opt_fn(&NOTE_PLATE_CB, note_plate_cb);
+    store_opt_fn(&NOTE_BUBBLE_CB, note_bubble_cb);
+
+    if !require_syms(ctx, REQUIRED_SYMS, "NameplateService") {
+        return false;
+    }
+    if !require_classes(ctx, REQUIRED_CLASSES, "NameplateService") {
+        return false;
+    }
+
+    let app_mgr = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
+    if app_mgr > 0 {
+        APP_MGR_SYM.store(
+            core::ptr::with_exposed_provenance_mut(app_mgr as usize),
+            Ordering::Release,
+        );
+    }
+
+    // Critical pair first: neither arms unless both take.
+    let mode_ok = store_trampoline(
+        &ORIG_SET_MODE,
+        ctx.hooks.install_sym(
+            SymId::SetChatBubbleMode,
+            on_set_chat_bubble_mode as *const () as usize as isize,
+        ),
+    );
+    let text_ok = store_trampoline(
+        &ORIG_BUBBLE_TEXT,
+        ctx.hooks.install_sym(
+            SymId::SetPopUpBubbleText,
+            on_set_pop_up_bubble_text as *const () as usize as isize,
+        ),
+    );
+    if !mode_ok || !text_ok {
+        let mode_s = if mode_ok { "hooked" } else { "unresolved" };
+        let text_s = if text_ok { "hooked" } else { "unresolved" };
+        ctx.log.info(&format!(
+            "NameplateService: standing down (mode={mode_s} text={text_s}) -- suppression never arms, vanilla plates and bubbles draw as they always did"
+        ));
+        return false;
+    }
+
+    let _ = store_trampoline(
+        &ORIG_CREATURE_PLATE,
+        ctx.hooks.install_sym(
+            SymId::CreatureShowFeedbackBubbleText,
+            on_creature_plate as *const () as usize as isize,
+        ),
+    );
+    let _ = store_trampoline(
+        &ORIG_PLACEABLE_PLATE,
+        ctx.hooks.install_sym(
+            SymId::PlaceableShowFeedbackBubbleText,
+            on_placeable_plate as *const () as usize as isize,
+        ),
+    );
+    let _ = store_trampoline(
+        &ORIG_ITEM_PLATE,
+        ctx.hooks.install_sym(
+            SymId::ItemShowFeedbackBubbleText,
+            on_item_plate as *const () as usize as isize,
+        ),
+    );
+
+    let chat_slot = ctx.hooks.chain_sym(
+        SymId::HandleServerToPlayerChat,
+        on_server_chat as *const () as usize as isize,
+        CHAT_LATCH_PRIORITY,
+    );
+    if !chat_slot.is_null() {
+        CHAT_NEXT_SLOT.store(chat_slot.cast::<c_void>(), Ordering::Release);
+        CHAT_HOOKED.store(true, Ordering::Release);
+    } else {
+        CHAT_NEXT_SLOT.store(core::ptr::null_mut(), Ordering::Release);
+        CHAT_HOOKED.store(false, Ordering::Release);
+        ctx.log
+            .info("NameplateService: channel styling disabled (chat handler unhooked)");
+    }
+
+    ARMED.store(true, Ordering::Release);
+    ctx.log.info(
+        "NameplateService: armed (vanilla bubbles suppressed via text-bubble mode 0 while nameplate.enabled)",
+    );
+    true
+}
+
+/// Whether nameplate hooks armed successfully.
+#[inline]
+pub fn armed() -> bool {
+    ARMED.load(Ordering::Acquire)
+}
+
+/// Whether vanilla text-bubble mode-0 suppression is currently active (`NameplateService.Suppressing`).
+#[inline]
+pub fn suppressing() -> bool {
+    SUPPRESSED.load(Ordering::Acquire)
+}
+
+/// Whether the optional `HandleServerToPlayerChat` chain hook is live.
+#[inline]
+pub fn chat_hooked() -> bool {
+    CHAT_HOOKED.load(Ordering::Acquire)
+}
+
+/// Last text-bubble mode requested by the engine (`NameplateService.EngineMode`).
+#[inline]
+pub fn engine_mode() -> i32 {
+    ENGINE_MODE.load(Ordering::Acquire)
+}
+
+/// Set `ENGINE_MODE` (for tests or compatibility).
+#[inline]
+pub fn set_engine_mode(mode: i32) {
+    ENGINE_MODE.store(mode, Ordering::Release);
+}
+
+/// Toggle vanilla text-bubble mode-0 suppression on the frame edge (`NameplateService.ApplyMaster`).
+pub fn apply_master(on: bool) {
+    SUPPRESSED.store(on, Ordering::Release);
+    let mode = if on {
+        0
+    } else {
+        restore_bubble_mode(ENGINE_MODE.load(Ordering::Acquire))
+    };
+    if let Some(orig) = unsafe { read_trampoline::<SetChatBubbleModeFn>(&ORIG_SET_MODE) } {
+        unsafe { orig(mode) };
+    }
+    if on {
+        crate::log::global_info("[nameplate] master on: engine at text-bubble mode 0");
+    } else {
+        crate::log::global_info(&format!(
+            "[nameplate] master off: engine bubble mode {mode} restored"
+        ));
+    }
+}
+
+unsafe extern "C" fn on_set_chat_bubble_mode(mode: i32) {
+    let orig = unsafe { read_trampoline::<SetChatBubbleModeFn>(&ORIG_SET_MODE) };
+    if !ARMED.load(Ordering::Acquire) {
+        if let Some(f) = orig {
+            unsafe { f(mode) };
+        }
+        return;
+    }
+    crate::log::global_info(&format!("[nameplate] text-bubble-mode {mode} requested"));
+    ENGINE_MODE.store(mode, Ordering::Release);
+    let forwarded = effective_bubble_mode(SUPPRESSED.load(Ordering::Acquire), mode);
+    if let Some(f) = orig {
+        unsafe { f(forwarded) };
+    }
+}
+
+unsafe extern "C" fn on_creature_plate(self_ptr: isize) {
+    IN_PLATE.fetch_add(1, Ordering::Relaxed);
+    if let Some(orig) =
+        unsafe { read_trampoline::<CreatureShowFeedbackBubbleTextFn>(&ORIG_CREATURE_PLATE) }
+    {
+        unsafe { orig(self_ptr) };
+    }
+    IN_PLATE.fetch_sub(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn on_placeable_plate(self_ptr: isize) {
+    IN_PLATE.fetch_add(1, Ordering::Relaxed);
+    if let Some(orig) =
+        unsafe { read_trampoline::<PlaceableShowFeedbackBubbleTextFn>(&ORIG_PLACEABLE_PLATE) }
+    {
+        unsafe { orig(self_ptr) };
+    }
+    IN_PLATE.fetch_sub(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn on_item_plate(self_ptr: isize) {
+    IN_PLATE.fetch_add(1, Ordering::Relaxed);
+    if let Some(orig) = unsafe { read_trampoline::<ItemShowFeedbackBubbleTextFn>(&ORIG_ITEM_PLATE) }
+    {
+        unsafe { orig(self_ptr) };
+    }
+    IN_PLATE.fetch_sub(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn on_set_pop_up_bubble_text(
+    self_ptr: isize,
+    exo: isize,
+    force_show: i32,
+    per_char: f32,
+    fixed_sec: f32,
+) {
+    let live = SUPPRESSED.load(Ordering::Acquire) && self_ptr != 0;
+    let bank = live && K_ENABLED.bool_or(true);
+    let in_plate = IN_PLATE.load(Ordering::Relaxed);
+
+    // CRITICAL Win64 ABI: by-value `CExoString` at `exo` is destroyed by the callee, so we MUST
+    // copy the bytes out BEFORE forwarding to `ORIG_BUBBLE_TEXT` or Windows sees an empty/freed buffer.
+    const INLINE_BUBBLE_CAP: usize = 1024;
+    let mut stack_buf = [0u8; INLINE_BUBBLE_CAP];
+    let mut stack_len: usize = 0;
+    let mut heap_buf: Vec<u8> = Vec::new();
+    if bank && in_plate == 0 && exo != 0 {
+        let (bytes, _) = unsafe {
+            read_exo_bytes(
+                core::ptr::with_exposed_provenance::<u8>(exo as usize),
+                MAX_EXO_LEN,
+            )
+        };
+        if bytes.len() <= INLINE_BUBBLE_CAP {
+            stack_buf[..bytes.len()].copy_from_slice(bytes);
+            stack_len = bytes.len();
+        } else {
+            heap_buf = Vec::from(bytes);
+        }
+    }
+    let copied_text: &[u8] = if !heap_buf.is_empty() {
+        &heap_buf
+    } else {
+        &stack_buf[..stack_len]
+    };
+
+    if let Some(orig) = unsafe { read_trampoline::<SetPopUpBubbleTextFn>(&ORIG_BUBBLE_TEXT) } {
+        unsafe { orig(self_ptr, exo, force_show, per_char, fixed_sec) };
+    }
+    if !live {
+        return;
+    }
+
+    unfreeze_anchor(self_ptr);
+    if !bank {
+        clear_live_text_latch(self_ptr);
+        return;
+    }
+
+    let obj_type = type_of(self_ptr);
+    let ch = CHANNEL.load(Ordering::Relaxed);
+    if in_plate > 0 {
+        if let Some(cb) = unsafe { read_trampoline::<NotePlateCb>(&NOTE_PLATE_CB) } {
+            unsafe { cb(self_ptr, obj_type) };
+        }
+    } else if !copied_text.is_empty() {
+        let dec = decay(copied_text.len() as i32, per_char, fixed_sec);
+        if let Some(cb) = unsafe { read_trampoline::<NoteBubbleCb>(&NOTE_BUBBLE_CB) } {
+            unsafe {
+                cb(
+                    self_ptr,
+                    obj_type,
+                    copied_text.as_ptr(),
+                    copied_text.len(),
+                    dec,
+                    ch,
+                )
+            };
+        }
+    }
+
+    if in_plate == 0 && !BUBBLE_SEEN.swap(true, Ordering::AcqRel) {
+        let dec = decay(copied_text.len() as i32, per_char, fixed_sec);
+        crate::log::global_info(&format!(
+            "[nameplate] first bubble: type={obj_type} len={} decay={dec} ch={ch} perChar={per_char} fixed={fixed_sec}",
+            copied_text.len()
+        ));
+    }
+
+    clear_live_text_latch(self_ptr);
+}
+
+unsafe extern "C" fn on_server_chat(self_ptr: isize, channel: u8) {
+    let prev = CHANNEL.swap(channel as i32, Ordering::Relaxed);
+    if let Some(next) = unsafe { read_slot::<HandleServerToPlayerChatFn>(&CHAT_NEXT_SLOT) } {
+        unsafe { next(self_ptr, channel) };
+    }
+    CHANNEL.store(prev, Ordering::Relaxed);
+}
+
+// ---------------------------------------------------------------------------
+// NameplateNative engine memory reads
+// ---------------------------------------------------------------------------
+
+/// Whether the `AppManager -> GetGameObject` chain is resolved (`NameplateNative.Ready`).
+#[inline]
+pub fn ready() -> bool {
+    ensure_app_mgr_sym() > 0 && crate::engine_gen::fns::get_game_object().is_some()
+}
+
+/// Resolve a live `CNWCObject*` from an object id, or `0` (`NameplateNative.GameObject`).
+#[inline]
+pub fn game_object(id: u32) -> isize {
+    if ensure_app_mgr_sym() <= 0 {
+        return 0;
+    }
+    let app = unsafe { live_exo_app(&APP_MGR_SYM) };
+    if app == 0 {
+        return 0;
+    }
+    unsafe { CClientExoApp::new(app).get_game_object(id) }
+        .map(|o| o.ptr)
+        .unwrap_or(0)
+}
+
+#[inline]
+pub fn id_of(obj: isize) -> u32 {
+    if obj == 0 {
+        0
+    } else {
+        unsafe { CNWCObject::new(obj).id() }
+    }
+}
+
+#[inline]
+pub fn type_of(obj: isize) -> u8 {
+    if obj == 0 {
+        0
+    } else {
+        unsafe { CNWCObject::new(obj).r#type() }
+    }
+}
+
+#[inline]
+pub fn retired(obj: isize) -> bool {
+    obj != 0 && unsafe { CNWCObject::new(obj).retired() } == 1
+}
+
+#[inline]
+pub fn bubble_ptr(obj: isize) -> isize {
+    if obj == 0 {
+        0
+    } else {
+        unsafe { CNWCObject::new(obj).bubble().ptr }
+    }
+}
+
+/// Read the raw GL-window bubble anchor `(x, y)` (`NameplateNative.AnchorRaw`).
+#[inline]
+pub fn anchor_raw(obj: isize) -> Option<(f32, f32)> {
+    let bp = bubble_ptr(obj);
+    if bp == 0 {
+        return None;
+    }
+    let b = CGuiInGamePopUpBubble::new(bp);
+    Some(unsafe { (b.anchor_x(), b.anchor_y()) })
+}
+
+/// Clear the bubble's live-text latch (`NameplateNative.ClearLiveTextLatch`).
+#[inline]
+pub fn clear_live_text_latch(obj: isize) {
+    let bp = bubble_ptr(obj);
+    if bp != 0 {
+        unsafe { CGuiInGamePopUpBubble::new(bp).set_live_text(0) };
+    }
+}
+
+/// Un-toggle-off the object's bubble panel so its projected anchor refreshes (`NameplateNative.UnfreezeAnchor`).
+#[inline]
+pub fn unfreeze_anchor(obj: isize) {
+    let bp = bubble_ptr(obj);
+    if bp != 0
+        && let Some(un_toggle) = crate::engine_gen::fns::gui_panel_un_toggle_off()
+    {
+        unsafe { un_toggle(bp) };
+    }
+}
+
+/// Poll whether the engine's per-class feedback plate is up (`NameplateNative.Plated`).
+pub fn plated(obj: isize, obj_type: u8) -> bool {
+    if obj == 0 {
+        return false;
+    }
+    if !PROBED.load(Ordering::Acquire) && obj_type == TYPE_CREATURE {
+        if !PROBED.swap(true, Ordering::AcqRel) {
+            let reg = builds::global();
+            let ok_c = unsafe { reg.probe_class("CNWCCreature", obj as usize) };
+            let ok_o = unsafe { reg.probe_class("CNWCObject", obj as usize) };
+            if !ok_c || !ok_o {
+                LAYOUT_ROT.store(true, Ordering::Release);
+                crate::log::global_always(
+                    "nameplate: standing down as a unit -- engine layout probe failed on this build",
+                );
+            }
+        }
+    }
+    if LAYOUT_ROT.load(Ordering::Acquire) {
+        return false;
+    }
+    match obj_type {
+        TYPE_CREATURE => unsafe { CNWCCreature::new(obj).plated() != 0 },
+        TYPE_PLACEABLE => unsafe { CNWCPlaceable::new(obj).plated() != 0 },
+        TYPE_ITEM => unsafe { CNWCObject::new(obj).item_plated() != 0 },
+        _ => false,
+    }
+}
+
+/// Read `ObjectTextBubbleOverride` mode (`1`, `2`, `3`, or `0`) (`NameplateNative.OverrideMode`).
+#[inline]
+pub fn override_mode(obj: isize) -> i32 {
+    if obj == 0 {
+        return 0;
+    }
+    let m = unsafe { CNWCObject::new(obj).override_mode() };
+    if matches!(m, 1..=3) { m } else { 0 }
+}
+
+/// Compare the engine's Latin1 override bytes against a UTF-16 C# string without allocating
+/// (`NameplateNative.OverrideTextIs`).
+pub fn override_text_eq_u16(obj: isize, cached_u16: &[u16]) -> bool {
+    if obj == 0 {
+        return cached_u16.is_empty();
+    }
+    let o = CNWCObject::new(obj);
+    let ptr = unsafe { o.override_text() };
+    let len = unsafe { o.override_len() };
+    if ptr == 0 || len <= 0 || (len as usize) > MAX_OVERRIDE_LEN {
+        return cached_u16.is_empty();
+    }
+    let ulen = len as usize;
+    if cached_u16.len() != ulen {
+        return false;
+    }
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::with_exposed_provenance::<u8>(ptr as usize),
+            ulen,
+        )
+    };
+    for i in 0..ulen {
+        if cached_u16[i] != bytes[i] as u16 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Copy raw Latin1 override bytes verbatim into `out` (`NameplateNative.OverrideText`).
+pub fn override_text_bytes(obj: isize, out: &mut [u8]) -> usize {
+    if obj == 0 || out.is_empty() {
+        return 0;
+    }
+    let o = CNWCObject::new(obj);
+    let ptr = unsafe { o.override_text() };
+    let len = unsafe { o.override_len() };
+    if ptr == 0 || len <= 0 || (len as usize) > MAX_OVERRIDE_LEN {
+        return 0;
+    }
+    let n = (len as usize).min(out.len());
+    let src = unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::with_exposed_provenance::<u8>(ptr as usize),
+            n,
+        )
+    };
+    out[..n].copy_from_slice(src);
+    n
+}
+
+/// Object world position (`NameplateNative.Position`).
+#[inline]
+pub fn position(obj: isize) -> Vec3 {
+    if obj == 0 {
+        Vec3::default()
+    } else {
+        unsafe { CNWCObject::new(obj).position() }
+    }
+}
+
+#[inline]
+fn module_camera() -> Camera {
+    if ensure_app_mgr_sym() <= 0 {
+        return Camera::new(0);
+    }
+    let module: CNWCModule = unsafe { live_module(&APP_MGR_SYM) };
+    if module.is_null() {
+        Camera::new(0)
+    } else {
+        unsafe { module.camera() }
+    }
+}
+
+/// Live game camera world position (`NameplateNative.CameraPosition`).
+pub fn camera_position() -> Option<Vec3> {
+    let cam = module_camera();
+    if cam.is_null() {
+        None
+    } else {
+        Some(unsafe { cam.pos() })
+    }
+}
+
+/// Live game camera forward axis (`NameplateNative.CameraForward`).
+pub fn camera_forward() -> Option<Vec3> {
+    let cam = module_camera();
+    if cam.is_null() {
+        return None;
+    }
+    let q = unsafe { cam.rot() };
+    let (qw, qx, qy, qz) = (q.w, q.x, q.y, q.z);
+    Some(Vec3 {
+        x: -2.0 * (qx * qz + qw * qy),
+        y: -2.0 * (qy * qz - qw * qx),
+        z: -(1.0 - 2.0 * (qx * qx + qy * qy)),
+    })
+}
+
+/// Camera viewport rect `[x, y, w, h]` unfiltered (`NameplateNative.CameraViewportRect`).
+pub fn camera_viewport_rect() -> Option<[f32; 4]> {
+    let cam = module_camera();
+    if cam.is_null() {
+        return None;
+    }
+    Some(unsafe { [cam.view_x(), cam.view_y(), cam.view_w(), cam.view_h()] })
+}
+
+/// GL viewport rect `[x, y, w, h]` via `GetViewPort` (`NameplateNative.GlViewportRect`).
+pub fn gl_viewport_rect() -> Option<[f32; 4]> {
+    let get_vp = crate::engine_gen::fns::get_view_port()?;
+    let mut buf = [0.0f32; 4];
+    unsafe { get_vp(buf.as_mut_ptr()) };
+    if buf[2] > 0.0 && buf[3] > 0.0 {
+        Some(buf)
+    } else {
+        None
+    }
+}
+
+/// Effective viewport rect: camera's own if both extents are non-zero, else GL viewport
+/// (`NameplateNative.ViewportRect`).
+pub fn viewport_rect() -> Option<[f32; 4]> {
+    if let Some(r) = camera_viewport_rect()
+        && r[2] != 0.0
+        && r[3] != 0.0
+    {
+        return Some(r);
+    }
+    gl_viewport_rect()
+}
+
+/// Player's current area id (`NameplateNative.PlayerAreaId`).
+pub fn player_area_id() -> u32 {
+    if ensure_app_mgr_sym() <= 0 {
+        return 0;
+    }
+    let module = unsafe { live_module(&APP_MGR_SYM) };
+    if module.is_null() {
+        return 0;
+    }
+    let area = unsafe { module.current_area() };
+    if area.is_null() {
+        0
+    } else {
+        unsafe { area.id() }
+    }
+}
+
+/// Creature's area id (`NameplateNative.CreatureAreaId`).
+#[inline]
+pub fn creature_area_id(obj: isize, obj_type: u8) -> u32 {
+    if obj != 0 && obj_type == TYPE_CREATURE {
+        unsafe { CNWCCreature::new(obj).area() }
+    } else {
+        0
+    }
+}
+
+/// Mouse-over feedback option word (`NameplateNative.FeedbackWord`).
+pub fn feedback_word() -> i32 {
+    if ensure_app_mgr_sym() <= 0 {
+        return 0;
+    }
+    let intern = unsafe { live_internal(&APP_MGR_SYM) };
+    if intern.is_null() {
+        0
+    } else {
+        unsafe { intern.feedback_word() }
+    }
+}
+
+/// Creature's damage level row, or `-1` (`NameplateNative.DamageLevel`).
+#[inline]
+pub fn damage_level(obj: isize, obj_type: u8) -> i32 {
+    if obj == 0 || obj_type != TYPE_CREATURE {
+        return -1;
+    }
+    let stats = unsafe { CNWCCreature::new(obj).stats() };
+    if stats.is_null() {
+        -1
+    } else {
+        unsafe { stats.damage() as i32 }
+    }
+}
+
+/// Creature reaction byte (`NameplateNative.Reaction`).
+#[inline]
+pub fn reaction(obj: isize, obj_type: u8) -> u8 {
+    if obj != 0 && obj_type == TYPE_CREATURE {
+        unsafe { CNWCCreature::new(obj).attitude() }
+    } else {
+        0
+    }
+}
+
+#[inline]
+fn is_latin1_ws(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, 0x0b | 0x85 | 0xa0)
+}
+
+#[inline]
+fn trim_latin1_ws(s: &[u8]) -> &[u8] {
+    let mut start = 0;
+    let mut end = s.len();
+    while start < end && is_latin1_ws(s[start]) {
+        start += 1;
+    }
+    while end > start && is_latin1_ws(s[end - 1]) {
+        end -= 1;
+    }
+    &s[start..end]
+}
+
+#[inline]
+unsafe fn bounded_latin1<'a>(ptr: isize, len: u32, max_len: usize) -> &'a [u8] {
+    let ulen = len as usize;
+    if ptr == 0 || ulen == 0 || ulen > max_len {
+        return &[];
+    }
+    unsafe {
+        core::slice::from_raw_parts(
+            core::ptr::with_exposed_provenance::<u8>(ptr as usize),
+            ulen,
+        )
+    }
+}
+
+/// Copy creature's trimmed Latin1 display name (`override` else `first last`) into `out`
+/// (`NameplateNative.CreatureName`).
+pub fn creature_name_bytes(obj: isize, obj_type: u8, out: &mut [u8]) -> usize {
+    if obj == 0 || obj_type != TYPE_CREATURE || out.is_empty() {
+        return 0;
+    }
+    let stats = unsafe { CNWCCreature::new(obj).stats() };
+    if stats.is_null() {
+        return 0;
+    }
+    let over = trim_latin1_ws(unsafe {
+        bounded_latin1(stats.override_name(), stats.override_name_len(), MAX_NAME_LEN)
+    });
+    if !over.is_empty() {
+        let n = over.len().min(out.len());
+        out[..n].copy_from_slice(&over[..n]);
+        return n;
+    }
+    let first = trim_latin1_ws(unsafe {
+        bounded_latin1(stats.first_name(), stats.first_name_len(), MAX_NAME_LEN)
+    });
+    let last = trim_latin1_ws(unsafe {
+        bounded_latin1(stats.last_name(), stats.last_name_len(), MAX_NAME_LEN)
+    });
+    if first.is_empty() {
+        let n = last.len().min(out.len());
+        out[..n].copy_from_slice(&last[..n]);
+        return n;
+    }
+    if last.is_empty() {
+        let n = first.len().min(out.len());
+        out[..n].copy_from_slice(&first[..n]);
+        return n;
+    }
+    let mut pos = first.len().min(out.len());
+    out[..pos].copy_from_slice(&first[..pos]);
+    if pos < out.len() {
+        out[pos] = b' ';
+        pos += 1;
+    }
+    let rem = (out.len() - pos).min(last.len());
+    out[pos..pos + rem].copy_from_slice(&last[..rem]);
+    pos + rem
+}
+
+/// Copy placeable's trimmed Latin1 name into `out` (`NameplateNative.PlaceableName`).
+pub fn placeable_name_bytes(obj: isize, out: &mut [u8]) -> usize {
+    if obj == 0 || out.is_empty() {
+        return 0;
+    }
+    let p = CNWCPlaceable::new(obj);
+    let name = trim_latin1_ws(unsafe { bounded_latin1(p.name(), p.name_len(), MAX_NAME_LEN) });
+    let n = name.len().min(out.len());
+    out[..n].copy_from_slice(&name[..n]);
+    n
+}
+
+/// Read object's portrait resref into `out` via `CNWCObject::GetPortrait` (`NameplateNative.Portrait`).
+pub fn portrait_bytes(obj: isize, size: u8, out: &mut [u8]) -> usize {
+    if obj == 0 || out.is_empty() || LAYOUT_ROT.load(Ordering::Acquire) {
+        return 0;
+    }
+    let vtbl = unsafe {
+        core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(obj as usize))
+    };
+    if vtbl == 0 {
+        return 0;
+    }
+    let o = CNWCObject::new(obj);
+    if unsafe { o.get_portrait_fn() } == 0 {
+        return 0;
+    }
+    // CResRef is 17 bytes (char[16] + length byte); 32-byte zeroed scratch prevents stack smash.
+    let mut buf = [0u8; 32];
+    unsafe { o.get_portrait(buf.as_mut_ptr().cast::<c_void>(), size) };
+    let mut n = 0usize;
+    while n < 16 && buf[n] != 0 {
+        n += 1;
+    }
+    let copy = n.min(out.len());
+    out[..copy].copy_from_slice(&buf[..copy]);
+    copy
+}
+
+/// Reset module statics for deterministic testing.
+#[cfg(test)]
+pub fn reset_for_test() {
+    ARMED.store(false, Ordering::Release);
+    SUPPRESSED.store(false, Ordering::Release);
+    CHAT_HOOKED.store(false, Ordering::Release);
+    BUBBLE_SEEN.store(false, Ordering::Release);
+    PROBED.store(false, Ordering::Release);
+    LAYOUT_ROT.store(false, Ordering::Release);
+    ENGINE_MODE.store(-1, Ordering::Release);
+    IN_PLATE.store(0, Ordering::Release);
+    CHANNEL.store(-1, Ordering::Release);
+    BAND_GEN.store(0, Ordering::Release);
+    ORIG_SET_MODE.store(core::ptr::null_mut(), Ordering::Release);
+    ORIG_BUBBLE_TEXT.store(core::ptr::null_mut(), Ordering::Release);
+    ORIG_CREATURE_PLATE.store(core::ptr::null_mut(), Ordering::Release);
+    ORIG_PLACEABLE_PLATE.store(core::ptr::null_mut(), Ordering::Release);
+    ORIG_ITEM_PLATE.store(core::ptr::null_mut(), Ordering::Release);
+    CHAT_NEXT_SLOT.store(core::ptr::null_mut(), Ordering::Release);
+    NOTE_PLATE_CB.store(core::ptr::null_mut(), Ordering::Release);
+    NOTE_BUBBLE_CB.store(core::ptr::null_mut(), Ordering::Release);
+    APP_MGR_SYM.store(core::ptr::null_mut(), Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static MODE_LOG: AtomicI32 = AtomicI32::new(-99);
+
+    unsafe extern "C" fn fake_set_mode(mode: i32) {
+        MODE_LOG.store(mode, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn band_words_generation_and_null_guards() {
+        reset_for_test();
+        assert_eq!(band_words_generation(), 0);
+        band_words_stale();
+        assert_eq!(band_words_generation(), 1);
+        BAND_GEN.store(i32::MAX, Ordering::Release);
+        band_words_stale();
+        assert_eq!(band_words_generation(), 0);
+        assert_eq!(trim_latin1_ws(b"\x0b\x85\xa0 \tHi\xa0\x85\x0b\r\n"), b"Hi");
+        assert_eq!(id_of(0), 0);
+        assert_eq!(type_of(0), 0);
+        assert!(!retired(0));
+        assert_eq!(bubble_ptr(0), 0);
+        assert!(anchor_raw(0).is_none());
+        assert!(!plated(0, TYPE_CREATURE));
+        assert_eq!(override_mode(0), 0);
+        assert!(override_text_eq_u16(0, &[]));
+        assert!(!override_text_eq_u16(0, &[b'a' as u16]));
+        assert_eq!(damage_level(0, TYPE_CREATURE), -1);
+        assert_eq!(reaction(0, TYPE_CREATURE), 0);
+        let mut buf = [0u8; 32];
+        assert_eq!(creature_name_bytes(0, TYPE_CREATURE, &mut buf), 0);
+        assert_eq!(placeable_name_bytes(0, &mut buf), 0);
+        assert_eq!(portrait_bytes(0, PORTRAIT_SIZE_PLATE, &mut buf), 0);
+    }
+
+    #[test]
+    fn set_chat_bubble_mode_hook_suppression_and_restore() {
+        reset_for_test();
+        MODE_LOG.store(-99, Ordering::SeqCst);
+        ORIG_SET_MODE.store(fake_set_mode as *const () as *mut c_void, Ordering::Release);
+
+        // Unarmed: passes through without updating ENGINE_MODE.
+        unsafe { on_set_chat_bubble_mode(1) };
+        assert_eq!(MODE_LOG.load(Ordering::SeqCst), 1);
+        assert_eq!(engine_mode(), -1);
+
+        // Armed + suppressed: records ENGINE_MODE and forwards 0.
+        ARMED.store(true, Ordering::Release);
+        apply_master(true);
+        assert!(suppressing());
+        assert_eq!(MODE_LOG.load(Ordering::SeqCst), 0);
+
+        unsafe { on_set_chat_bubble_mode(2) };
+        assert_eq!(engine_mode(), 2);
+        assert_eq!(MODE_LOG.load(Ordering::SeqCst), 0);
+
+        // Disabling master restores recorded ENGINE_MODE.
+        apply_master(false);
+        assert!(!suppressing());
+        assert_eq!(MODE_LOG.load(Ordering::SeqCst), 2);
+
+        // Unset engine mode falls back to DEFAULT_ENGINE_MODE.
+        set_engine_mode(-1);
+        apply_master(false);
+        assert_eq!(
+            MODE_LOG.load(Ordering::SeqCst),
+            cx_core::nameplate_core::DEFAULT_ENGINE_MODE
+        );
+    }
+}

@@ -1,206 +1,118 @@
+using System;
+using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using CX.Framework;
 
 namespace CX.Services.Chat.Core;
 
 /// <summary>
-/// The chat input line as pure Unicode state: text, a caret, an optional selection anchor, an undo/redo
-/// history and an input-history ring. No native/engine references — the native shell (HotkeyInputService /
-/// ChatService) reads SDL and drives these methods, so the class is unit-testable off-device via
-/// <see cref="SelfCheck"/>. Feature toggles arrive as parameters; this class never reads a knob.
+/// The chat input line as pure Unicode state backed by <c>cx_core::chat_core::RustEditBuffer</c>: text,
+/// a caret, an optional selection anchor, an undo/redo history and an input-history ring. Feature toggles
+/// arrive as parameters; this class never reads a knob.
 /// </summary>
-public sealed class EditBuffer
+public sealed class EditBuffer : IDisposable
 {
     /// <summary>Max input lines kept for up/down recall.</summary>
     private const int HistoryCap = 100;
-
-    /// <summary>Max undo (and redo) steps; the oldest is dropped past it.</summary>
-    private const int UndoCap = 200;
 
     /// <summary>Max input length. ponytail: vanilla's chat edit is unbounded (its edit max-length is -1);
     /// this is CX's own runaway-paste guard, set far above any real chat line, not a vanilla-parity value.</summary>
     public const int MaxLength = 4000;
 
-    /// <summary>An auto-inserted opener/closer pair tracked at its live UTF-16 indices in <see cref="_text"/>.</summary>
-    private readonly record struct AutoPair(int Open, int Close);
+    private nint _handle = RustHost.ChatEditNew();
 
-    /// <summary>One undo/redo step: the whole line, caret, selection anchor, and live auto-inserted pairs.</summary>
-    private readonly record struct Snapshot(string Text, int Cursor, int Anchor, AutoPair[] Pairs);
+    ~EditBuffer()
+    {
+        nint h = Interlocked.Exchange(ref _handle, 0);
+        if (h != 0) RustHost.ChatEditFree(h);
+    }
 
-    /// <summary>What the open undo group accepts as a continuation. <c>None</c> never continues.</summary>
-    private enum Group { None, Type, Back, Del, Expand }
-
-    private readonly StringBuilder _text = new();
-    private int _cursor;
-    private int _anchor = -1;                 // selection start; -1 = no selection
-    private readonly List<AutoPair> _pairs = new();   // live auto-inserted pairs; indices shift with every text edit
-    private readonly List<string> _history = new();
-    private int _histIdx;                     // == _history.Count means "current (unsaved) line"
-    private string _draft = string.Empty;     // the line as it was when history browsing started
-    private string _prefix = string.Empty;    // the prefix the current browse searches for ("" = every entry)
-    private readonly List<Snapshot> _undo = new();
-    private readonly List<Snapshot> _redo = new();
-    private Group _group;
-    private int _groupCaret = -1;             // caret after the group's last mutation; a mismatch ends the group
+    public void Dispose()
+    {
+        nint h = Interlocked.Exchange(ref _handle, 0);
+        if (h != 0) RustHost.ChatEditFree(h);
+        GC.SuppressFinalize(this);
+    }
 
     /// <summary>Current caret position, clamped to [0, length].</summary>
-    public int Cursor => _cursor;
+    public int Cursor { get { try { return RustHost.ChatEditCursor(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The full edit text.</summary>
-    public string Text => _text.ToString();
+    public string Text { get { try { return RustHost.ChatEditText(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The line's length in UTF-16 units (like <see cref="Cursor"/>).</summary>
-    public int Length => _text.Length;
+    public int Length { get { try { return RustHost.ChatEditLength(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>True while a selection range is active.</summary>
-    public bool HasSelection => _anchor >= 0 && _anchor != _cursor;
+    public bool HasSelection { get { try { return RustHost.ChatEditHasSelection(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>Normalized selection bounds [start, end) in UTF-16 indices (like <see cref="Cursor"/>),
     /// or null when nothing is selected. The renderer highlights this range.</summary>
-    public (int start, int end)? Selection =>
-        HasSelection ? (Math.Min(_anchor, _cursor), Math.Max(_anchor, _cursor)) : null;
+    public (int start, int end)? Selection { get { try { return RustHost.ChatEditSelection(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The currently selected substring (empty when nothing is selected).</summary>
-    public string SelectedText
-    {
-        get
-        {
-            if (!HasSelection) return string.Empty;
-            int a = Math.Min(_anchor, _cursor), b = Math.Max(_anchor, _cursor);
-            return _text.ToString(a, b - a);
-        }
-    }
+    public string SelectedText { get { try { return RustHost.ChatEditSelectedText(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The recall ring, oldest first. A snapshot copy — cold, read only to persist the ring.</summary>
-    public IReadOnlyList<string> History => _history.ToArray();
+    public IReadOnlyList<string> History { get { try { return RustHost.ChatEditHistory(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>Decode finished UTF-8 codepoints and insert at the caret (the paste/programmatic path).</summary>
     public void InsertUtf8(ReadOnlySpan<byte> utf8) => Insert(Encoding.UTF8.GetString(utf8));
 
     /// <summary>Insert text at the caret, replacing any active selection first. The paste/programmatic
     /// path: one undo step of its own and never pairs; surrounding auto-pairs shift with it.</summary>
-    public void Insert(string s)
-    {
-        if (string.IsNullOrEmpty(s)) return;
-        Begin(Group.None);
-        Put(s);
-        _groupCaret = _cursor;
-    }
+    public void Insert(string s) { try { RustHost.ChatEditInsert(_handle, s); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// The typing path (SDL_TEXTINPUT): insert at the caret, coalescing consecutive chars into one undo
     /// step per word. With <paramref name="pairs"/> a lone bracket/quote/asterisk wraps the selection,
     /// auto-closes, or steps over a matching auto-inserted or balanced closing mark.
     /// </summary>
-    public void Type(string s, bool pairs)
-    {
-        if (string.IsNullOrEmpty(s)) return;
-        if (pairs && s.Length == 1 && TypePair(s[0])) return;
-        TypeText(s);
-    }
+    public void Type(string s, bool pairs) { try { RustHost.ChatEditType(_handle, s, pairs); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Delete the char before the caret, the selection if there is one, or — between an empty
     /// auto-inserted pair — both marks as one.</summary>
-    public void Backspace()
-    {
-        if (HasSelection)
-        {
-            Begin(Group.None);
-            DeleteSelection();
-            _groupCaret = _cursor;
-            return;
-        }
-        if (HasEmptyAutoPairAtCaret())
-        {
-            Begin(Group.Back);
-            TextRemove(_cursor - 1, 2);
-            _cursor--;
-            _groupCaret = _cursor;
-            return;
-        }
-        if (_cursor == 0) return;
-        Begin(Group.Back);
-        TextRemove(--_cursor, 1);
-        _groupCaret = _cursor;
-    }
+    public void Backspace() { try { RustHost.ChatEditBackspace(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Delete the char at the caret, or the selection if there is one.</summary>
-    public void Delete()
-    {
-        if (HasSelection)
-        {
-            Begin(Group.None);
-            DeleteSelection();
-            _groupCaret = _cursor;
-            return;
-        }
-        if (_cursor >= _text.Length) return;
-        Begin(Group.Del);
-        TextRemove(_cursor, 1);
-        _groupCaret = _cursor;
-    }
+    public void Delete() { try { RustHost.ChatEditDelete(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Ctrl+Backspace: delete the selection if there is one, else back to the previous word stop.</summary>
-    public void DeleteWordLeft() => DeleteTo(WordLeft(_cursor));
+    public void DeleteWordLeft() { try { RustHost.ChatEditDeleteWordLeft(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Ctrl+Delete: delete the selection if there is one, else forward to the next word stop.</summary>
-    public void DeleteWordRight() => DeleteTo(WordRight(_cursor));
+    public void DeleteWordRight() { try { RustHost.ChatEditDeleteWordRight(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Move the caret left; <paramref name="extend"/> grows/starts a selection.</summary>
-    public void MoveLeft(bool extend) => MoveTo(_cursor - 1, extend);
+    public void MoveLeft(bool extend) { try { RustHost.ChatEditMoveLeft(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret right; <paramref name="extend"/> grows/starts a selection.</summary>
-    public void MoveRight(bool extend) => MoveTo(_cursor + 1, extend);
+    public void MoveRight(bool extend) { try { RustHost.ChatEditMoveRight(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret one word left (Ctrl+Left); <paramref name="extend"/> grows/starts a selection.
     /// A word stop skips any whitespace to the left, then the run of non-whitespace before it.</summary>
-    public void MoveWordLeft(bool extend) => MoveTo(WordLeft(_cursor), extend);
+    public void MoveWordLeft(bool extend) { try { RustHost.ChatEditMoveWordLeft(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret one word right (Ctrl+Right); <paramref name="extend"/> grows/starts a selection.</summary>
-    public void MoveWordRight(bool extend) => MoveTo(WordRight(_cursor), extend);
+    public void MoveWordRight(bool extend) { try { RustHost.ChatEditMoveWordRight(_handle, extend); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Put the caret at <paramref name="pos"/> (mouse click, row navigation), clamped to the line and
     /// snapped left off the middle of a surrogate pair; <paramref name="extend"/> grows/starts a selection.</summary>
-    public void SetCaret(int pos, bool extend)
-    {
-        pos = Math.Clamp(pos, 0, _text.Length);
-        if (pos > 0 && pos < _text.Length && char.IsLowSurrogate(_text[pos])) pos--;
-        MoveTo(pos, extend);
-    }
+    public void SetCaret(int pos, bool extend) { try { RustHost.ChatEditSetCaret(_handle, pos, extend); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Double-click: select the run holding the char at <paramref name="index"/> (at the line end, the
     /// char before it). A run is whitespace or non-whitespace, the classes the word stops use.</summary>
-    public void SelectWordAt(int index)
-    {
-        EndGroup();
-        if (_text.Length == 0) { _anchor = -1; _cursor = 0; return; }
-        int i = Math.Clamp(index, 0, _text.Length - 1);
-        bool ws = char.IsWhiteSpace(_text[i]);
-        int a = i, b = i + 1;
-        while (a > 0 && char.IsWhiteSpace(_text[a - 1]) == ws) a--;
-        while (b < _text.Length && char.IsWhiteSpace(_text[b]) == ws) b++;
-        _anchor = a;
-        _cursor = b;
-    }
+    public void SelectWordAt(int index) { try { RustHost.ChatEditSelectWordAt(_handle, index); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Select the whole line (Ctrl+A). No-op appearance on an empty line (anchor==cursor).</summary>
-    public void SelectAll() { _anchor = 0; _cursor = _text.Length; EndGroup(); }
+    public void SelectAll() { try { RustHost.ChatEditSelectAll(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Move the caret to line start.</summary>
-    public void Home(bool extend) => MoveTo(0, extend);
+    public void Home(bool extend) { try { RustHost.ChatEditHome(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret to line end.</summary>
-    public void End(bool extend) => MoveTo(_text.Length, extend);
+    public void End(bool extend) { try { RustHost.ChatEditEnd(_handle, extend); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Replace [<paramref name="start"/>, <paramref name="end"/>) with <paramref name="with"/> as one
     /// undo step (Tab completion): bounds are clamped, the caret lands after the replacement, selection clears.</summary>
-    public void ReplaceRange(int start, int end, string with)
-    {
-        start = Math.Clamp(start, 0, _text.Length);
-        end = Math.Clamp(end, start, _text.Length);
-        Begin(Group.None);
-        TextRemove(start, end - start);
-        _cursor = start;
-        _anchor = -1;
-        Put(with);
-        _groupCaret = _cursor;
-    }
+    public void ReplaceRange(int start, int end, string with) { try { RustHost.ChatEditReplaceRange(_handle, start, end, with); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// Chat shortcuts: if the maximal non-whitespace run ending exactly at the caret has an expansion, swap it in
@@ -208,449 +120,49 @@ public sealed class EditBuffer
     /// </summary>
     public bool ExpandBeforeCaret(Func<string, string?> lookup)
     {
-        if (HasSelection) return false;
-        if (_cursor < _text.Length && !char.IsWhiteSpace(_text[_cursor])) return false;
-        int a = _cursor;
-        while (a > 0 && !char.IsWhiteSpace(_text[a - 1])) a--;
-        if (a == _cursor) return false;
-        string? exp = lookup(_text.ToString(a, _cursor - a));
-        if (exp == null) return false;
-        Begin(Group.Expand, fresh: true);
-        TextRemove(a, _cursor - a);
-        _cursor = a;
-        Put(exp);
-        _groupCaret = _cursor;
-        return true;
+        try
+        {
+            if (!RustHost.ChatEditExpandRange(_handle, out int a, out int b)) return false;
+            string word = Text.Substring(a, b - a);
+            string? exp = lookup(word);
+            if (exp == null) return false;
+            return RustHost.ChatEditCommitExpand(_handle, a, exp);
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>Undo one step (Ctrl+Z); false when there is nothing left to undo.</summary>
-    public bool Undo()
-    {
-        if (_undo.Count == 0) return false;
-        Push(_redo);
-        Restore(Pop(_undo));
-        return true;
-    }
+    public bool Undo() { try { return RustHost.ChatEditUndo(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Redo one undone step (Ctrl+Y / Ctrl+Shift+Z); false when there is nothing to redo.</summary>
-    public bool Redo()
-    {
-        if (_redo.Count == 0) return false;
-        Push(_undo);
-        Restore(Pop(_redo));
-        return true;
-    }
+    public bool Redo() { try { return RustHost.ChatEditRedo(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// Recall the previous (older) history entry into the edit line, keeping the in-progress line as the draft to
     /// come back to. With <paramref name="prefixSearch"/> only entries starting with that draft are visited.
     /// </summary>
-    public void HistoryPrev(bool prefixSearch)
-    {
-        if (_histIdx >= _history.Count)
-        {
-            _draft = _text.ToString();
-            _prefix = prefixSearch ? _draft : string.Empty;
-        }
-        string shown = _text.ToString();
-        for (int i = _histIdx - 1; i >= 0; i--)
-        {
-            if (!Matches(_history[i]) || _history[i] == shown) continue;
-            _histIdx = i;
-            Recall(_history[i]);
-            return;
-        }
-    }
+    public void HistoryPrev(bool prefixSearch) { try { RustHost.ChatEditHistoryPrev(_handle, prefixSearch); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Recall the next (newer) history entry matching the prefix the browse started with, or -- past the
     /// newest -- the saved draft.</summary>
-    public void HistoryNext()
-    {
-        if (_histIdx >= _history.Count) return;
-        for (int i = _histIdx + 1; i < _history.Count; i++)
-        {
-            if (!Matches(_history[i])) continue;
-            _histIdx = i;
-            Recall(_history[i]);
-            return;
-        }
-        _histIdx = _history.Count;
-        Recall(_draft);
-    }
+    public void HistoryNext() { try { RustHost.ChatEditHistoryNext(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Replace the recall ring (oldest first), keeping the newest <see cref="HistoryCap"/> non-empty
     /// lines and resetting browsing to the live line.</summary>
-    public void LoadHistory(IEnumerable<string> lines)
-    {
-        _history.Clear();
-        foreach (string s in lines)
-        {
-            if (string.IsNullOrEmpty(s)) continue;
-            _history.Add(s);
-            if (_history.Count > HistoryCap) _history.RemoveAt(0);
-        }
-        _histIdx = _history.Count;
-        _draft = string.Empty;
-        _prefix = string.Empty;
-    }
+    public void LoadHistory(IEnumerable<string> lines) { try { RustHost.ChatEditLoadHistory(_handle, lines); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// Take the current text, push it onto the history ring, and clear the line.
     /// Returns the submitted text (empty submits, and a repeat of the newest entry, are not recorded).
     /// </summary>
-    public string Submit()
-    {
-        string s = _text.ToString();
-        if (s.Length > 0 && (_history.Count == 0 || _history[^1] != s))
-        {
-            _history.Add(s);
-            if (_history.Count > HistoryCap) _history.RemoveAt(0);
-        }
-        Clear();
-        return s;
-    }
+    public string Submit() { try { return RustHost.ChatEditSubmit(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Replace the whole line (draft restore): caret at the end, no selection, and undo, pair and
     /// history-browsing state all reset. History entries are kept.</summary>
-    public void Load(string text)
-    {
-        Set(text);
-        _undo.Clear();
-        _redo.Clear();
-        EndGroup();
-        _histIdx = _history.Count;
-        _draft = string.Empty;
-        _prefix = string.Empty;
-    }
+    public void Load(string text) { try { RustHost.ChatEditLoad(_handle, text); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Reset the line to empty, keeping the history entries.</summary>
-    public void Clear() => Load(string.Empty);
-
-    private int WordLeft(int p)
-    {
-        while (p > 0 && char.IsWhiteSpace(_text[p - 1])) p--;
-        while (p > 0 && !char.IsWhiteSpace(_text[p - 1])) p--;
-        return p;
-    }
-
-    private int WordRight(int p)
-    {
-        while (p < _text.Length && char.IsWhiteSpace(_text[p])) p++;
-        while (p < _text.Length && !char.IsWhiteSpace(_text[p])) p++;
-        return p;
-    }
-
-    /// <summary>The auto-inserted closer for <paramref name="c"/>, or '\0' when it pairs nothing. Never for
-    /// <c>'</c>: an apostrophe is a letter in "don't", not a quote.</summary>
-    private static char Closer(char c) => c switch
-    {
-        '(' => ')',
-        '[' => ']',
-        '"' => '"',
-        '*' => '*',
-        _ => '\0',
-    };
-
-    /// <summary>True for a char that can close a pair, so typing it may step over an auto-inserted one.</summary>
-    private static bool IsCloser(char c) => c is ')' or ']' or '"' or '*';
-
-    /// <summary>Handle one char as a pair operation (wrap, type-over or auto-close); false to type it plainly.</summary>
-    private bool TypePair(char c)
-    {
-        char close = Closer(c);
-        if (HasSelection)
-        {
-            if (close == '\0') return false;
-            WrapSelection(c, close);
-            return true;
-        }
-        if (IsCloser(c) && _cursor < _text.Length && _text[_cursor] == c && TryStepOverCloser(c))
-        {
-            _cursor++;
-            EndGroup();
-            return true;
-        }
-        if (close == '\0') return false;
-        if (_cursor < _text.Length && !char.IsWhiteSpace(_text[_cursor]) && !IsCloser(_text[_cursor])) return false;
-        if (c == close && !OpensHere(c)) return false;
-        if (_text.Length + 2 > MaxLength) return false;
-        Begin(Group.None);
-        int open = _cursor;
-        TextInsert(_cursor, close);
-        TextInsert(_cursor, c);
-        _pairs.Add(new AutoPair(open, open + 1));
-        _cursor++;
-        _groupCaret = _cursor;
-        return true;
-    }
-
-    /// <summary>True where a symmetric pair char (<c>"</c>, <c>*</c>) reads as an opener: at the line start, after
-    /// whitespace or a bracket, or after the other symmetric char, so <c>*"</c> nests but <c>**</c> does not re-pair.</summary>
-    private bool OpensHere(char c)
-    {
-        if (_cursor == 0) return true;
-        char p = _text[_cursor - 1];
-        return char.IsWhiteSpace(p) || p is '(' or '[' || p == (c == '"' ? '*' : '"');
-    }
-
-    /// <summary>Put <paramref name="open"/>/<paramref name="close"/> around the selection, leaving the inner text
-    /// selected so a second press nests (<c>**text**</c>).</summary>
-    private void WrapSelection(char open, char close)
-    {
-        if (_text.Length + 2 > MaxLength) return;
-        int a = Math.Min(_anchor, _cursor), b = Math.Max(_anchor, _cursor);
-        Begin(Group.None);
-        TextInsert(b, close);
-        TextInsert(a, open);
-        _pairs.Add(new AutoPair(a, b + 1));
-        _anchor = a + 1;
-        _cursor = b + 1;
-        _groupCaret = _cursor;
-    }
-
-    /// <summary>True when the caret sits directly between an auto-inserted empty pair's opener and closer.</summary>
-    private bool HasEmptyAutoPairAtCaret()
-    {
-        if (_cursor <= 0 || _cursor >= _text.Length) return false;
-        if (Closer(_text[_cursor - 1]) != _text[_cursor]) return false;
-        for (int i = 0; i < _pairs.Count; i++)
-            if (_pairs[i].Open == _cursor - 1 && _pairs[i].Close == _cursor) return true;
-        return false;
-    }
-
-    /// <summary>True when typing closer <paramref name="c"/> at <see cref="_cursor"/> should step over the matching
-    /// closer already there: either it is a live auto-inserted closer (which is consumed) or the surrounding line
-    /// already has a balanced pair closed by this character.</summary>
-    private bool TryStepOverCloser(char c)
-    {
-        for (int i = _pairs.Count - 1; i >= 0; i--)
-        {
-            if (_pairs[i].Close == _cursor)
-            {
-                _pairs.RemoveAt(i);
-                return true;
-            }
-        }
-        return CanSkipCloser(c);
-    }
-
-    /// <summary>True when <paramref name="c"/> at <see cref="_cursor"/> closes an already-balanced pair on the line
-    /// (covering history recall, restored drafts, pasted text, and re-entered pairs after stepping out).</summary>
-    private bool CanSkipCloser(char c)
-    {
-        if (c is '"' or '*')
-        {
-            int before = 0, total = 0;
-            for (int i = 0; i < _text.Length; i++)
-            {
-                if (_text[i] != c) continue;
-                if (i < _cursor) before++;
-                total++;
-            }
-            return (before & 1) == 1 && (total & 1) == 0;
-        }
-        char open = c switch
-        {
-            ')' => '(',
-            ']' => '[',
-            _ => '\0',
-        };
-        if (open == '\0') return false;
-        int depth = 0;
-        for (int i = 0; i < _cursor; i++)
-        {
-            if (_text[i] == open) depth++;
-            else if (_text[i] == c && depth > 0) depth--;
-        }
-        if (depth == 0) return false;
-        for (int i = _cursor; i < _text.Length; i++)
-        {
-            if (_text[i] == open) depth++;
-            else if (_text[i] == c)
-            {
-                depth--;
-                if (depth == 0) return true;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>Insert <paramref name="s"/> at <paramref name="pos"/> and shift tracked auto-pair indices past it.</summary>
-    private void TextInsert(int pos, string s)
-    {
-        _text.Insert(pos, s);
-        ShiftPairsInsert(pos, s.Length);
-    }
-
-    /// <summary>Insert <paramref name="c"/> at <paramref name="pos"/> and shift tracked auto-pair indices past it.</summary>
-    private void TextInsert(int pos, char c)
-    {
-        _text.Insert(pos, c);
-        ShiftPairsInsert(pos, 1);
-    }
-
-    private void ShiftPairsInsert(int pos, int count)
-    {
-        for (int i = 0; i < _pairs.Count; i++)
-        {
-            AutoPair p = _pairs[i];
-            int open = p.Open >= pos ? p.Open + count : p.Open;
-            int close = p.Close >= pos ? p.Close + count : p.Close;
-            _pairs[i] = new AutoPair(open, close);
-        }
-    }
-
-    /// <summary>Remove [<paramref name="pos"/>, <paramref name="pos"/> + <paramref name="count"/>), dropping any
-    /// auto-pair whose opener or closer fell inside the removed range and shifting the rest left.</summary>
-    private void TextRemove(int pos, int count)
-    {
-        _text.Remove(pos, count);
-        int end = pos + count;
-        for (int i = _pairs.Count - 1; i >= 0; i--)
-        {
-            AutoPair p = _pairs[i];
-            if ((p.Open >= pos && p.Open < end) || (p.Close >= pos && p.Close < end))
-            {
-                _pairs.RemoveAt(i);
-                continue;
-            }
-            int open = p.Open >= end ? p.Open - count : p.Open;
-            int close = p.Close >= end ? p.Close - count : p.Close;
-            _pairs[i] = new AutoPair(open, close);
-        }
-    }
-
-    /// <summary>Insert typed text at the caret, continuing the typing group until the caret moves or a word ends.</summary>
-    private void TypeText(string s)
-    {
-        bool selection = HasSelection;
-        bool breaksWord = char.IsWhiteSpace(s[0]) && _cursor > 0 && !char.IsWhiteSpace(_text[_cursor - 1]);
-        if (!selection && breaksWord && _group == Group.Expand && _groupCaret == _cursor)
-            Begin(Group.Expand);
-        else
-            Begin(Group.Type, fresh: selection || breaksWord);
-        Put(s);
-        _groupCaret = _cursor;
-    }
-
-    /// <summary>Delete from the caret to <paramref name="to"/>, or the selection when there is one, as one step.</summary>
-    private void DeleteTo(int to)
-    {
-        if (HasSelection)
-        {
-            Begin(Group.None);
-            DeleteSelection();
-        }
-        else
-        {
-            int a = Math.Min(to, _cursor), b = Math.Max(to, _cursor);
-            if (a == b) return;
-            Begin(Group.None);
-            TextRemove(a, b - a);
-            _cursor = a;
-        }
-        _groupCaret = _cursor;
-    }
-
-    /// <summary>Insert at the caret, replacing any selection and truncating at <see cref="MaxLength"/>.
-    /// The raw edit: no undo step, no pair handling.</summary>
-    private void Put(string s)
-    {
-        DeleteSelection();
-        if (s.Length == 0) return;
-        int room = MaxLength - _text.Length;
-        if (room <= 0) return;
-        if (s.Length > room)
-        {
-            if (char.IsHighSurrogate(s[room - 1])) room--;   // don't split a surrogate pair at the cap
-            s = s.Substring(0, room);
-            if (s.Length == 0) return;
-        }
-        TextInsert(_cursor, s);
-        _cursor += s.Length;
-    }
-
-    /// <summary>Open an undo step: snapshot the pre-mutation line unless <paramref name="kind"/> continues the open
-    /// group, and any snapshot drops the redo stack. <c>Group.None</c> and <paramref name="fresh"/> never continue.</summary>
-    private void Begin(Group kind, bool fresh = false)
-    {
-        if (fresh || kind == Group.None || kind != _group || _groupCaret != _cursor)
-        {
-            Push(_undo);
-            _redo.Clear();
-        }
-        _group = kind;
-    }
-
-    /// <summary>Close the open undo group, so the next mutation starts a fresh one.</summary>
-    private void EndGroup() { _group = Group.None; _groupCaret = -1; }
-
-    private void Push(List<Snapshot> stack)
-    {
-        AutoPair[] pairs = _pairs.Count == 0 ? Array.Empty<AutoPair>() : _pairs.ToArray();
-        stack.Add(new Snapshot(_text.ToString(), _cursor, _anchor, pairs));
-        if (stack.Count > UndoCap) stack.RemoveAt(0);
-    }
-
-    private static Snapshot Pop(List<Snapshot> stack)
-    {
-        Snapshot s = stack[^1];
-        stack.RemoveAt(stack.Count - 1);
-        return s;
-    }
-
-    private void Restore(Snapshot s)
-    {
-        _text.Clear();
-        _text.Append(s.Text);
-        _cursor = s.Cursor;
-        _anchor = s.Anchor;
-        _pairs.Clear();
-        _pairs.AddRange(s.Pairs);
-        EndGroup();
-    }
-
-    /// <summary>True when a history entry satisfies the browse's prefix search.</summary>
-    private bool Matches(string entry) =>
-        _prefix.Length == 0 || entry.StartsWith(_prefix, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Show a recalled line: undo history belongs to the line being edited, so it starts over.</summary>
-    private void Recall(string s)
-    {
-        Set(s);
-        _undo.Clear();
-        _redo.Clear();
-        EndGroup();
-    }
-
-    private void Set(string s)
-    {
-        _text.Clear();
-        _text.Append(s);
-        _cursor = _text.Length;
-        _anchor = -1;
-        _pairs.Clear();
-    }
-
-    private void MoveTo(int pos, bool extend)
-    {
-        pos = Math.Clamp(pos, 0, _text.Length);
-        if (extend) { if (_anchor < 0) _anchor = _cursor; }
-        else _anchor = -1;
-        _cursor = pos;
-        EndGroup();
-    }
-
-    /// <summary>Remove the selection if one exists; returns whether anything was removed.</summary>
-    private bool DeleteSelection()
-    {
-        if (!HasSelection) return false;
-        int a = Math.Min(_anchor, _cursor), b = Math.Max(_anchor, _cursor);
-        TextRemove(a, b - a);
-        _cursor = a;
-        _anchor = -1;
-        return true;
-    }
+    public void Clear() { try { RustHost.ChatEditClear(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Feed a string one char at a time, the way SDL_TEXTINPUT delivers it.</summary>
     private static void TypeEach(EditBuffer e, string s, bool pairs)
