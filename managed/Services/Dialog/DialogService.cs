@@ -51,8 +51,6 @@ public sealed unsafe partial class DialogService : IExtenderService
     }
     private static volatile bool _open;                 // input-modal: keys/clicks captured while true
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ExoStringRec { public byte* Buf; public uint Len; }
     private static uint _dialogId, _pageId;
     private static NodeKind _node;
 
@@ -142,12 +140,12 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     private static RustDialogCallbacks MakeCallbacks() => new()
     {
-        OnConvOpened = (nuint)(delegate* unmanaged<uint, void>)&OnRustConvOpened,
-        HasAtlas = (nuint)(delegate* unmanaged<byte>)&OnRustHasAtlas,
-        IsVisible = (nuint)(delegate* unmanaged<byte>)&OnRustIsVisible,
-        OnSoftClose = (nuint)(delegate* unmanaged<void>)&OnRustSoftClose,
-        OnEntry = (nuint)(delegate* unmanaged<nint, byte*, nuint, uint, uint, void>)&OnRustShowEntry,
-        OnReplies = (nuint)(delegate* unmanaged<nint, int, nint, nint, int, uint, int, void>)&OnRustShowReplies,
+        OnConvOpened = (nuint)(delegate* unmanaged[Cdecl]<uint, void>)&OnRustConvOpened,
+        HasAtlas = (nuint)(delegate* unmanaged[Cdecl]<byte>)&OnRustHasAtlas,
+        IsVisible = (nuint)(delegate* unmanaged[Cdecl]<byte>)&OnRustIsVisible,
+        OnSoftClose = (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustSoftClose,
+        OnEntry = (nuint)(delegate* unmanaged[Cdecl]<nint, byte*, nuint, uint, uint, void>)&OnRustShowEntry,
+        OnReplies = (nuint)(delegate* unmanaged[Cdecl]<nint, int, nint, nint, int, uint, int, void>)&OnRustShowReplies,
     };
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -179,27 +177,27 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     // ---- Rust hook callbacks (cold: the message thread) --------------------------------------
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustConvOpened(uint dialogId)
     {
         try { InteractInput.ConversationOpened(dialogId); }
         catch (System.Exception e) { _log?.Info($"[dialog] conv-opened fault: {e.Message}"); }
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte OnRustHasAtlas() => TextRig.Atlas != null ? (byte)1 : (byte)0;
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte OnRustIsVisible() => _visible ? (byte)1 : (byte)0;
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustSoftClose()
     {
         try { SoftClose(); }
         catch (System.Exception e) { _log?.Info($"[dialog] soft-close fault: {e.Message}"); }
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustShowEntry(nint self, byte* textPtr, nuint textLen, uint dialogId, uint speakerId)
     {
         try
@@ -227,7 +225,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         catch (System.Exception e) { _log?.Info($"[dialog] entry hook fault: {e.Message}"); }
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustShowReplies(nint self, int numReplies, nint replies, nint indices,
                                           int numOldReplies, uint pageId, int continueFlag)
     {

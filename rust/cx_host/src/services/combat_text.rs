@@ -1,7 +1,6 @@
 //! Pure-Rust `CNWCObject::ShowFloatyText` hook capturing damage numbers and
 //! combat-text banners into `CombatTextService` (`managed/Services/CombatText/CombatTextService.cs`).
 
-use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
@@ -116,42 +115,47 @@ unsafe extern "C" fn on_show_floaty_text(
         (&[][..], false)
     };
 
-    let body_copy = Vec::from(body_slice);
     let kind = if is_damage_font(font_slice) {
         FloatyKind::Damage as u8
     } else {
         FloatyKind::Banner as u8
     };
 
+    if !body_slice.is_empty() {
+        let obj_id = nameplate::id_of(self_ptr);
+        if let Some(cb) = unsafe { read_trampoline::<NoteFloatyCb>(&NOTE_FLOATY_CB) } {
+            unsafe {
+                cb(
+                    obj_id,
+                    kind,
+                    body_slice.as_ptr(),
+                    body_slice.len(),
+                    colour.x,
+                    colour.y,
+                    colour.z,
+                )
+            };
+        }
+    }
+
     // CRITICAL Win64 ABI: when swallowing `ShowFloatyText`, the skipped callee owned both by-value
     // `CExoString` copies (`text` and `font`) and must run their destructors.
     #[cfg(target_os = "windows")]
-    if let Some(dtor) = crate::engine_gen::fns::exo_string_dtor() {
+    {
         if text != 0 {
-            unsafe { dtor(text) };
+            unsafe {
+                crate::native::destroy_exo_string(core::ptr::with_exposed_provenance_mut(
+                    text as usize,
+                ))
+            };
         }
         if font != 0 {
-            unsafe { dtor(font) };
+            unsafe {
+                crate::native::destroy_exo_string(core::ptr::with_exposed_provenance_mut(
+                    font as usize,
+                ))
+            };
         }
-    }
-
-    if body_copy.is_empty() {
-        return;
-    }
-
-    let obj_id = nameplate::id_of(self_ptr);
-    if let Some(cb) = unsafe { read_trampoline::<NoteFloatyCb>(&NOTE_FLOATY_CB) } {
-        unsafe {
-            cb(
-                obj_id,
-                kind,
-                body_copy.as_ptr(),
-                body_copy.len(),
-                colour.x,
-                colour.y,
-                colour.z,
-            )
-        };
     }
 }
 

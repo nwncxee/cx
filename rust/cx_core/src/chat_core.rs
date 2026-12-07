@@ -1023,7 +1023,7 @@ pub fn chat_fade_alpha(
     } else {
         last_scroll_ticks
     };
-    let age = ((now_ticks - from) as f64) / 10_000_000.0;
+    let age = (now_ticks.saturating_sub(from) as f64) / 10_000_000.0;
     if age <= hold_sec {
         return 1.0;
     }

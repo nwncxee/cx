@@ -11,7 +11,7 @@ namespace CX.Services.Chat.Core;
 /// a caret, an optional selection anchor, an undo/redo history and an input-history ring. Feature toggles
 /// arrive as parameters; this class never reads a knob.
 /// </summary>
-public sealed class EditBuffer
+public sealed class EditBuffer : IDisposable
 {
     /// <summary>Max input lines kept for up/down recall.</summary>
     private const int HistoryCap = 100;
@@ -28,84 +28,91 @@ public sealed class EditBuffer
         if (h != 0) RustHost.ChatEditFree(h);
     }
 
+    public void Dispose()
+    {
+        nint h = Interlocked.Exchange(ref _handle, 0);
+        if (h != 0) RustHost.ChatEditFree(h);
+        GC.SuppressFinalize(this);
+    }
+
     /// <summary>Current caret position, clamped to [0, length].</summary>
-    public int Cursor => RustHost.ChatEditCursor(_handle);
+    public int Cursor { get { try { return RustHost.ChatEditCursor(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The full edit text.</summary>
-    public string Text => RustHost.ChatEditText(_handle);
+    public string Text { get { try { return RustHost.ChatEditText(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The line's length in UTF-16 units (like <see cref="Cursor"/>).</summary>
-    public int Length => RustHost.ChatEditLength(_handle);
+    public int Length { get { try { return RustHost.ChatEditLength(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>True while a selection range is active.</summary>
-    public bool HasSelection => RustHost.ChatEditHasSelection(_handle);
+    public bool HasSelection { get { try { return RustHost.ChatEditHasSelection(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>Normalized selection bounds [start, end) in UTF-16 indices (like <see cref="Cursor"/>),
     /// or null when nothing is selected. The renderer highlights this range.</summary>
-    public (int start, int end)? Selection => RustHost.ChatEditSelection(_handle);
+    public (int start, int end)? Selection { get { try { return RustHost.ChatEditSelection(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The currently selected substring (empty when nothing is selected).</summary>
-    public string SelectedText => RustHost.ChatEditSelectedText(_handle);
+    public string SelectedText { get { try { return RustHost.ChatEditSelectedText(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>The recall ring, oldest first. A snapshot copy — cold, read only to persist the ring.</summary>
-    public IReadOnlyList<string> History => RustHost.ChatEditHistory(_handle);
+    public IReadOnlyList<string> History { get { try { return RustHost.ChatEditHistory(_handle); } finally { GC.KeepAlive(this); } } }
 
     /// <summary>Decode finished UTF-8 codepoints and insert at the caret (the paste/programmatic path).</summary>
     public void InsertUtf8(ReadOnlySpan<byte> utf8) => Insert(Encoding.UTF8.GetString(utf8));
 
     /// <summary>Insert text at the caret, replacing any active selection first. The paste/programmatic
     /// path: one undo step of its own and never pairs; surrounding auto-pairs shift with it.</summary>
-    public void Insert(string s) => RustHost.ChatEditInsert(_handle, s);
+    public void Insert(string s) { try { RustHost.ChatEditInsert(_handle, s); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// The typing path (SDL_TEXTINPUT): insert at the caret, coalescing consecutive chars into one undo
     /// step per word. With <paramref name="pairs"/> a lone bracket/quote/asterisk wraps the selection,
     /// auto-closes, or steps over a matching auto-inserted or balanced closing mark.
     /// </summary>
-    public void Type(string s, bool pairs) => RustHost.ChatEditType(_handle, s, pairs);
+    public void Type(string s, bool pairs) { try { RustHost.ChatEditType(_handle, s, pairs); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Delete the char before the caret, the selection if there is one, or — between an empty
     /// auto-inserted pair — both marks as one.</summary>
-    public void Backspace() => RustHost.ChatEditBackspace(_handle);
+    public void Backspace() { try { RustHost.ChatEditBackspace(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Delete the char at the caret, or the selection if there is one.</summary>
-    public void Delete() => RustHost.ChatEditDelete(_handle);
+    public void Delete() { try { RustHost.ChatEditDelete(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Ctrl+Backspace: delete the selection if there is one, else back to the previous word stop.</summary>
-    public void DeleteWordLeft() => RustHost.ChatEditDeleteWordLeft(_handle);
+    public void DeleteWordLeft() { try { RustHost.ChatEditDeleteWordLeft(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Ctrl+Delete: delete the selection if there is one, else forward to the next word stop.</summary>
-    public void DeleteWordRight() => RustHost.ChatEditDeleteWordRight(_handle);
+    public void DeleteWordRight() { try { RustHost.ChatEditDeleteWordRight(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Move the caret left; <paramref name="extend"/> grows/starts a selection.</summary>
-    public void MoveLeft(bool extend) => RustHost.ChatEditMoveLeft(_handle, extend);
+    public void MoveLeft(bool extend) { try { RustHost.ChatEditMoveLeft(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret right; <paramref name="extend"/> grows/starts a selection.</summary>
-    public void MoveRight(bool extend) => RustHost.ChatEditMoveRight(_handle, extend);
+    public void MoveRight(bool extend) { try { RustHost.ChatEditMoveRight(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret one word left (Ctrl+Left); <paramref name="extend"/> grows/starts a selection.
     /// A word stop skips any whitespace to the left, then the run of non-whitespace before it.</summary>
-    public void MoveWordLeft(bool extend) => RustHost.ChatEditMoveWordLeft(_handle, extend);
+    public void MoveWordLeft(bool extend) { try { RustHost.ChatEditMoveWordLeft(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret one word right (Ctrl+Right); <paramref name="extend"/> grows/starts a selection.</summary>
-    public void MoveWordRight(bool extend) => RustHost.ChatEditMoveWordRight(_handle, extend);
+    public void MoveWordRight(bool extend) { try { RustHost.ChatEditMoveWordRight(_handle, extend); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Put the caret at <paramref name="pos"/> (mouse click, row navigation), clamped to the line and
     /// snapped left off the middle of a surrogate pair; <paramref name="extend"/> grows/starts a selection.</summary>
-    public void SetCaret(int pos, bool extend) => RustHost.ChatEditSetCaret(_handle, pos, extend);
+    public void SetCaret(int pos, bool extend) { try { RustHost.ChatEditSetCaret(_handle, pos, extend); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Double-click: select the run holding the char at <paramref name="index"/> (at the line end, the
     /// char before it). A run is whitespace or non-whitespace, the classes the word stops use.</summary>
-    public void SelectWordAt(int index) => RustHost.ChatEditSelectWordAt(_handle, index);
+    public void SelectWordAt(int index) { try { RustHost.ChatEditSelectWordAt(_handle, index); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Select the whole line (Ctrl+A). No-op appearance on an empty line (anchor==cursor).</summary>
-    public void SelectAll() => RustHost.ChatEditSelectAll(_handle);
+    public void SelectAll() { try { RustHost.ChatEditSelectAll(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Move the caret to line start.</summary>
-    public void Home(bool extend) => RustHost.ChatEditHome(_handle, extend);
+    public void Home(bool extend) { try { RustHost.ChatEditHome(_handle, extend); } finally { GC.KeepAlive(this); } }
     /// <summary>Move the caret to line end.</summary>
-    public void End(bool extend) => RustHost.ChatEditEnd(_handle, extend);
+    public void End(bool extend) { try { RustHost.ChatEditEnd(_handle, extend); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Replace [<paramref name="start"/>, <paramref name="end"/>) with <paramref name="with"/> as one
     /// undo step (Tab completion): bounds are clamped, the caret lands after the replacement, selection clears.</summary>
-    public void ReplaceRange(int start, int end, string with) => RustHost.ChatEditReplaceRange(_handle, start, end, with);
+    public void ReplaceRange(int start, int end, string with) { try { RustHost.ChatEditReplaceRange(_handle, start, end, with); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// Chat shortcuts: if the maximal non-whitespace run ending exactly at the caret has an expansion, swap it in
@@ -113,45 +120,49 @@ public sealed class EditBuffer
     /// </summary>
     public bool ExpandBeforeCaret(Func<string, string?> lookup)
     {
-        if (!RustHost.ChatEditExpandRange(_handle, out int a, out int b)) return false;
-        string word = Text.Substring(a, b - a);
-        string? exp = lookup(word);
-        if (exp == null) return false;
-        return RustHost.ChatEditCommitExpand(_handle, a, exp);
+        try
+        {
+            if (!RustHost.ChatEditExpandRange(_handle, out int a, out int b)) return false;
+            string word = Text.Substring(a, b - a);
+            string? exp = lookup(word);
+            if (exp == null) return false;
+            return RustHost.ChatEditCommitExpand(_handle, a, exp);
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>Undo one step (Ctrl+Z); false when there is nothing left to undo.</summary>
-    public bool Undo() => RustHost.ChatEditUndo(_handle);
+    public bool Undo() { try { return RustHost.ChatEditUndo(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Redo one undone step (Ctrl+Y / Ctrl+Shift+Z); false when there is nothing to redo.</summary>
-    public bool Redo() => RustHost.ChatEditRedo(_handle);
+    public bool Redo() { try { return RustHost.ChatEditRedo(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// Recall the previous (older) history entry into the edit line, keeping the in-progress line as the draft to
     /// come back to. With <paramref name="prefixSearch"/> only entries starting with that draft are visited.
     /// </summary>
-    public void HistoryPrev(bool prefixSearch) => RustHost.ChatEditHistoryPrev(_handle, prefixSearch);
+    public void HistoryPrev(bool prefixSearch) { try { RustHost.ChatEditHistoryPrev(_handle, prefixSearch); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Recall the next (newer) history entry matching the prefix the browse started with, or -- past the
     /// newest -- the saved draft.</summary>
-    public void HistoryNext() => RustHost.ChatEditHistoryNext(_handle);
+    public void HistoryNext() { try { RustHost.ChatEditHistoryNext(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Replace the recall ring (oldest first), keeping the newest <see cref="HistoryCap"/> non-empty
     /// lines and resetting browsing to the live line.</summary>
-    public void LoadHistory(IEnumerable<string> lines) => RustHost.ChatEditLoadHistory(_handle, lines);
+    public void LoadHistory(IEnumerable<string> lines) { try { RustHost.ChatEditLoadHistory(_handle, lines); } finally { GC.KeepAlive(this); } }
 
     /// <summary>
     /// Take the current text, push it onto the history ring, and clear the line.
     /// Returns the submitted text (empty submits, and a repeat of the newest entry, are not recorded).
     /// </summary>
-    public string Submit() => RustHost.ChatEditSubmit(_handle);
+    public string Submit() { try { return RustHost.ChatEditSubmit(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Replace the whole line (draft restore): caret at the end, no selection, and undo, pair and
     /// history-browsing state all reset. History entries are kept.</summary>
-    public void Load(string text) => RustHost.ChatEditLoad(_handle, text);
+    public void Load(string text) { try { RustHost.ChatEditLoad(_handle, text); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Reset the line to empty, keeping the history entries.</summary>
-    public void Clear() => RustHost.ChatEditClear(_handle);
+    public void Clear() { try { RustHost.ChatEditClear(_handle); } finally { GC.KeepAlive(this); } }
 
     /// <summary>Feed a string one char at a time, the way SDL_TEXTINPUT delivers it.</summary>
     private static void TypeEach(EditBuffer e, string s, bool pairs)

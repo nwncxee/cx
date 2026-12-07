@@ -808,6 +808,8 @@ pub fn prune_bag_page(page: i32, since: i32) {
         return;
     }
     let dropped_count = {
+        // Non-reentrancy invariant: `item_ptr` (`GetGameObject` + `AsNWCItem`) is an unhooked,
+        // non-reentrant engine lookup that never re-enters `inventory` hooks or acquires `STATE`.
         let mut guard = state().lock();
         let st = &mut *guard;
         let mut n = 0usize;
@@ -852,21 +854,12 @@ pub fn clear_bartered() {
     state().lock().bartered.clear();
 }
 
-/// Stamp a worn item's equip slot field (`WornSlot.Stamp`).
-/// When `offset_override >= 0`, writes at that exact byte offset (used by off-device self-checks);
-/// otherwise uses `LayoutId::ItemEquipSlot`.
-pub unsafe fn stamp_worn_slot(item: isize, slot: u32, offset_override: isize) {
+/// Stamp a worn item's equip slot field (`WornSlot.Stamp`) via `LayoutId::ItemEquipSlot`.
+pub unsafe fn stamp_worn_slot(item: isize, slot: u32) {
     if item == 0 {
         return;
     }
-    if offset_override >= 0 {
-        let addr = (item as usize).wrapping_add(offset_override as usize);
-        unsafe {
-            core::ptr::write_unaligned(core::ptr::with_exposed_provenance_mut::<u32>(addr), slot);
-        }
-    } else {
-        unsafe { CNWCItem::new(item).set_equip_slot(slot) };
-    }
+    unsafe { CNWCItem::new(item).set_equip_slot(slot) };
 }
 
 pub fn mods() -> i32 {
@@ -1020,6 +1013,9 @@ pub fn fill_backpack(
     let mut label_changed = false;
     let mut notify_model_full = false;
     let (count, epoch_bumped) = {
+        // Non-reentrancy invariant: `item_ptr` (`GetGameObject` + `AsNWCItem`) and `read_item`
+        // (`GetBaseItem`) are unhooked, non-reentrant engine lookups that never re-enter
+        // `inventory` hooks or acquire `STATE`.
         let mut guard = state().lock();
         let st = &mut *guard;
         if sig != st.stat_sig {
@@ -1191,19 +1187,19 @@ pub fn fill_loot(
             st.loot_sig = 0;
         }
         res.reset = 1;
-        res.epoch_bumped = 1;
         if oid == INVALID_OID {
             return res;
         }
         eff_opened_at = now;
         eff_is_item = unsafe { p.container_is_item() } != 0;
         res.is_item = u8::from(eff_is_item);
-        let title = read_label_text(p.container_title());
-        res.title_len = write_utf8_buf(&title, title_out) as u32;
+        let title_raw = read_label_raw(p.container_title());
+        res.title_len = write_raw_buf(&title_raw, title_out) as u32;
         res.pages = loot_pages_of(eff_is_item, p);
         eff_awaiting = if res.pages > 1 { 0 } else { -1 };
         let raw_pages = unsafe { p.container_pages() };
-        open_log = Some((oid, title, raw_pages, eff_is_item));
+        let title_log = decode_engine_bytes_to_utf8(&title_raw);
+        open_log = Some((oid, title_log, raw_pages, eff_is_item));
     }
 
     if let Some((oid, title, raw_pages, bag)) = open_log {
@@ -1249,6 +1245,9 @@ pub fn fill_loot(
 
     let mut notify_full = false;
     {
+        // Non-reentrancy invariant: `item_ptr` (`GetGameObject` + `AsNWCItem`) and `read_item`
+        // (`GetBaseItem`) are unhooked, non-reentrant engine lookups that never re-enter
+        // `inventory` hooks or acquire `STATE`.
         let mut guard = state().lock();
         let st = &mut *guard;
         if st.arrivals != st.arrivals_seen {
@@ -1386,13 +1385,13 @@ pub fn close_container(panel: isize) {
 
 // ---- labels & item names ----
 
-fn read_aur_string(s: CAurString, max_lines: i32) -> String {
+fn read_aur_string_raw(s: CAurString, max_lines: i32) -> Vec<u8> {
     if s.is_null() {
-        return String::new();
+        return Vec::new();
     }
     let count = unsafe { s.get_text_line_count() }.min(max_lines);
     if count <= 0 {
-        return String::new();
+        return Vec::new();
     }
     let mut raw = Vec::new();
     for k in 0..count {
@@ -1403,8 +1402,24 @@ fn read_aur_string(s: CAurString, max_lines: i32) -> String {
         let (bytes, _) = unsafe { c_chars(core::ptr::with_exposed_provenance(line_ptr as usize), 4096) };
         raw.extend_from_slice(bytes);
     }
+    raw.trim_ascii().to_vec()
+}
+
+fn read_aur_string(s: CAurString, max_lines: i32) -> String {
+    let raw = read_aur_string_raw(s, max_lines);
+    if raw.is_empty() {
+        return String::new();
+    }
     let decoded = decode_engine_bytes_to_utf8(&raw);
     String::from(decoded.trim())
+}
+
+fn read_label_raw(label: CGuiLabel) -> Vec<u8> {
+    if label.is_null() {
+        return Vec::new();
+    }
+    let s = unsafe { label.string() };
+    read_aur_string_raw(s, MAX_LABEL_LINES)
 }
 
 fn read_label_text(label: CGuiLabel) -> String {
@@ -1413,6 +1428,15 @@ fn read_label_text(label: CGuiLabel) -> String {
     }
     let s = unsafe { label.string() };
     read_aur_string(s, MAX_LABEL_LINES)
+}
+
+fn write_raw_buf(bytes: &[u8], out: &mut [u8]) -> usize {
+    if out.is_empty() || bytes.is_empty() {
+        return 0;
+    }
+    let n = bytes.len().min(out.len());
+    out[..n].copy_from_slice(&bytes[..n]);
+    n
 }
 
 fn write_utf8_buf(s: &str, out: &mut [u8]) -> usize {
@@ -1471,6 +1495,7 @@ pub fn refresh_labels(
 }
 
 /// Read an item's display name via `CNWCItem::GetName(1)` (handles Linux vs Win64 `sret`).
+/// Copies ASCII-trimmed raw engine bytes so NWN `<cRGB>` colour tokens stay intact in Latin-1 space.
 pub fn item_name(oid: u32, out: &mut [u8]) -> usize {
     let app = app_ptr();
     let it = item_ptr(app, oid);
@@ -1484,9 +1509,9 @@ pub fn item_name(oid: u32, out: &mut [u8]) -> usize {
         CNWCItem::new(it).item_get_name(exo.0.as_mut_ptr().cast::<c_void>(), 1);
     }
     let (raw, _) = unsafe { read_exo_bytes(exo.0.as_ptr(), MAX_EXO_LEN) };
-    let decoded = decode_engine_bytes_to_utf8(raw);
+    let n = write_raw_buf(raw.trim_ascii(), out);
     unsafe { destroy_exo_string(exo.0.as_mut_ptr().cast::<c_void>()) };
-    write_utf8_buf(decoded.trim(), out)
+    n
 }
 
 // ---- senders ----
@@ -1997,19 +2022,30 @@ mod tests {
         assert!(!is_bartered(0x99));
     }
 
+    unsafe fn stamp_worn_slot_at_offset(item: isize, slot: u32, offset: usize) {
+        if item == 0 {
+            return;
+        }
+        let addr = (item as usize).wrapping_add(offset);
+        unsafe {
+            core::ptr::write_unaligned(core::ptr::with_exposed_provenance_mut::<u32>(addr), slot);
+        }
+    }
+
     #[test]
     fn stamp_worn_slot_writes_exact_offset_only() {
         let mut buf = [0xffu8; 32];
         let base = buf.as_mut_ptr().expose_provenance() as isize;
-        unsafe { stamp_worn_slot(base, 0x40, 12) };
+        unsafe { stamp_worn_slot_at_offset(base, 0x40, 12) };
         assert_eq!(u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]), 0x40);
         for (i, &b) in buf.iter().enumerate() {
             if !(12..16).contains(&i) {
                 assert_eq!(b, 0xff);
             }
         }
-        unsafe { stamp_worn_slot(0, 0x2000, 12) };
+        unsafe { stamp_worn_slot_at_offset(0, 0x2000, 12) };
         assert_eq!(u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]), 0x40);
+        unsafe { stamp_worn_slot(0, 0x2000) };
     }
 
     #[test]

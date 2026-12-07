@@ -634,7 +634,7 @@ pub const fn rects_overlap(
             && 0 <= items[k].w <= 1000
             && 0 <= items[k].h <= 1000,
     ensures
-        ok ==> (
+        ok <==> (
             x >= 0 && y >= 0
             && x + w <= cols
             && (y % rows) + h <= rows
@@ -642,7 +642,7 @@ pub const fn rects_overlap(
             && forall|k: int| 0 <= k < items.len() && items[k].oid != ignore ==>
                 !rects_overlap_spec(
                     x as int, y as int, w as int, h as int,
-                    items[k].x as int, items[k].y as int, items[k].w as int, items[k].h as int
+                    (#[trigger] items[k]).x as int, items[k].y as int, items[k].w as int, items[k].h as int
                 )
         ),
 ))]
@@ -674,6 +674,12 @@ pub fn fits_grid(
                 0 <= y <= 100_000,
                 1 <= w <= 64,
                 1 <= h <= 64,
+                1 <= cols <= 64,
+                1 <= rows <= 64,
+                0 <= pages <= 255,
+                x + w <= cols,
+                (y % rows) + h <= rows,
+                y / rows < pages,
                 forall|k: int| 0 <= k < items.len() ==>
                     -100_000 <= (#[trigger] items@[k]).x <= 100_000
                     && -100_000 <= items@[k].y <= 100_000
@@ -682,13 +688,21 @@ pub fn fits_grid(
                 forall|k: int| 0 <= k < i && items@[k].oid != ignore ==>
                     !rects_overlap_spec(
                         x as int, y as int, w as int, h as int,
-                        items@[k].x as int, items@[k].y as int, items@[k].w as int, items@[k].h as int
+                        (#[trigger] items@[k]).x as int, items@[k].y as int, items@[k].w as int, items@[k].h as int
                     ),
             ]);
             verus_builtin::decreases(items.len() - i);
         });
         let it = items[i];
         if it.oid != ignore && rects_overlap(x, y, w, h, it.x, it.y, it.w, it.h) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(items@[i as int].oid != ignore && rects_overlap_spec(
+                    x as int, y as int, w as int, h as int,
+                    items@[i as int].x as int, items@[i as int].y as int,
+                    items@[i as int].w as int, items@[i as int].h as int,
+                ));
+            }
             return false;
         }
         i += 1;
@@ -719,6 +733,11 @@ pub fn fits_grid(
             && 0 <= res.2 && res.2 / rows < pages
             && (res.2 % rows) + h <= rows
             && blank_pages[(res.2 / rows) as int] == 0
+            && forall|k: int| 0 <= k < items.len() && items[k].oid != INVALID_OID ==>
+                !rects_overlap_spec(
+                    res.1 as int, res.2 as int, w as int, h as int,
+                    (#[trigger] items[k]).x as int, items[k].y as int, items[k].w as int, items[k].h as int
+                )
         ),
         !res.0 ==> (res.1 == -1 && res.2 == -1),
 ))]

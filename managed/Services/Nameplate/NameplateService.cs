@@ -1,6 +1,7 @@
 using System.Numerics;
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -58,8 +59,8 @@ public sealed unsafe class NameplateService : IExtenderService
 
         if (!RustHost.NameplateInit(
                 hooks,
-                (nuint)(delegate* unmanaged<nint, byte, void>)&OnRustNotePlate,
-                (nuint)(delegate* unmanaged<nint, byte, byte*, nuint, float, int, void>)&OnRustNoteBubble))
+                (nuint)(delegate* unmanaged[Cdecl]<nint, byte, void>)&OnRustNotePlate,
+                (nuint)(delegate* unmanaged[Cdecl]<nint, byte, byte*, nuint, float, int, void>)&OnRustNoteBubble))
             return;
 
         if (!BandWords.Install(hooks))
@@ -86,14 +87,14 @@ public sealed unsafe class NameplateService : IExtenderService
 
     // ---- Rust hook callbacks -----------------------------------------------------------------
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustNotePlate(nint obj, byte type)
     {
         try { _table.Note(obj, type); }
         catch (Exception e) { _log?.Info($"[nameplate] plate note fault: {e.GetType().Name}"); }
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustNoteBubble(nint obj, byte type, byte* textPtr, nuint textLen, float decaySec, int channel)
     {
         try
@@ -399,8 +400,8 @@ public sealed unsafe class NameplateService : IExtenderService
     /// its entries' anchors fresh.</summary>
     private static void ApplyMaster(bool on)
     {
-        _table.Clear();
         RustHost.NameplateApplyMaster(on);
+        _table.Clear();
     }
 
     /// <summary>COLD, one shot per probe press: every term of the anchor conversion, so a residual

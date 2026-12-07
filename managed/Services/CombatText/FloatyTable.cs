@@ -110,6 +110,13 @@ public sealed class FloatyTable
     private readonly Slot[] _live = new Slot[MaxSlots];
     private int _liveCount;
 
+    // Preallocated render-thread scratch buffers for RustHost.FloatyChooseAdmitSlot (avoids per-iteration stackalloc).
+    private readonly byte[] _admitUsed = new byte[MaxSlots];
+    private readonly uint[] _admitIds = new uint[MaxSlots];
+    private readonly byte[] _admitKinds = new byte[MaxSlots];
+    private readonly long[] _admitSeqs = new long[MaxSlots];
+    private readonly int[] _admitStacks = new int[MaxSlots];
+
     private readonly Pending[] _ring = new Pending[Ring];
     private int _head, _tail;
     private long _seq;
@@ -207,23 +214,18 @@ public sealed class FloatyTable
     /// <paramref name="bannerMs"/> a banner's.</summary>
     private void Admit(in Pending p, long nowMs, int max, float lifeMs, float bannerMs)
     {
-        Span<byte> used = stackalloc byte[MaxSlots];
-        Span<uint> ids = stackalloc uint[MaxSlots];
-        Span<byte> kinds = stackalloc byte[MaxSlots];
-        Span<long> seqs = stackalloc long[MaxSlots];
-        Span<int> stacks = stackalloc int[MaxSlots];
         for (int i = 0; i < MaxSlots; i++)
         {
             Slot s = _slots[i];
-            used[i] = s.Used ? (byte)1 : (byte)0;
-            ids[i] = s.Id;
-            kinds[i] = (byte)s.Kind;
-            seqs[i] = s.Seq;
-            stacks[i] = s.Stack;
+            _admitUsed[i] = s.Used ? (byte)1 : (byte)0;
+            _admitIds[i] = s.Id;
+            _admitKinds[i] = (byte)s.Kind;
+            _admitSeqs[i] = s.Seq;
+            _admitStacks[i] = s.Stack;
         }
 
         RustFloatyAdmitDecision dec = RustHost.FloatyChooseAdmitSlot(
-            used, ids, kinds, seqs, stacks, p.Id, (byte)p.Kind, max);
+            _admitUsed, _admitIds, _admitKinds, _admitSeqs, _admitStacks, p.Id, (byte)p.Kind, max);
         if (dec.Accepted == 0)
         {
             System.Threading.Interlocked.Increment(ref _overflow);

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -91,7 +92,7 @@ public sealed unsafe class CombatTextService : IExtenderService
 
         if (!RustHost.CombatTextInit(
                 hooks,
-                (nuint)(delegate* unmanaged<uint, byte, byte*, nuint, float, float, float, void>)&OnRustNoteFloaty))
+                (nuint)(delegate* unmanaged[Cdecl]<uint, byte, byte*, nuint, float, float, float, void>)&OnRustNoteFloaty))
             return;
 
         _window = NewWindow();
@@ -103,7 +104,7 @@ public sealed unsafe class CombatTextService : IExtenderService
 
     // ---- Rust hook callback ------------------------------------------------------------------
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustNoteFloaty(uint objId, byte kind, byte* bodyPtr, nuint bodyLen, float r, float g, float b)
     {
         try

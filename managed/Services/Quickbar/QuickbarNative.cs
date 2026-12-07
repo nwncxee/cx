@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
@@ -76,22 +77,22 @@ internal static unsafe partial class QuickbarNative
                                               "CNWRules", "CTwoDimArrays", "CNWCItem", "CNWItemProperty",
                                               "CNWSpellArray", "CNWSpell", "CGameObject");
         if (RustHost.QuickbarInitNative(hooks,
-            (nuint)(delegate* unmanaged<int, int, int>)&OnRustHit,
-            (nuint)(delegate* unmanaged<IntPtr, void>)&OnRustCatchTip)) return true;
+            (nuint)(delegate* unmanaged[Cdecl]<int, int, int>)&OnRustHit,
+            (nuint)(delegate* unmanaged[Cdecl]<IntPtr, void>)&OnRustCatchTip)) return true;
         log.Always("QuickbarService: the CX quickbar stands down -- a hook was refused (see the hook: lines above)");
         return false;
     }
 
     // ---- Rust hook callbacks ----
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static int OnRustHit(int x, int sy)
     {
         if (QuickbarService.SlotDragging) return QuickbarService.OverBar(x, sy) ? -2 : -1;
         return QuickbarService.SlotAt(x, sy);
     }
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustCatchTip(IntPtr text) => _s.Caught = Native.ReadExo(text);
 
     /// <summary>Button <paramref name="b"/>'s tooltip as the engine words it (its own <c>HandleTriggerTooltip</c>), colour

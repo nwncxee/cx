@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::chat_core::{
     ChatAnimState, NO_MINOR, TellEchoLedger, TypingLatch, filed_channel,
@@ -83,24 +83,21 @@ static TYPING_LATCH: SpinMutex<TypingLatch> = SpinMutex::new(TypingLatch::new())
 static CHAT_ANIM: SpinMutex<ChatAnimState> = SpinMutex::new(ChatAnimState::new());
 static TELL_LEDGER: SpinMutex<TellEchoLedger> = SpinMutex::new(TellEchoLedger::new());
 
+static TRUNCATED_LOGGED: AtomicBool = AtomicBool::new(false);
+
 /// Read raw bytes from a `CExoString*` (`{ char* buf @ 0; uint len @ 8 }`).
 unsafe fn read_exo_raw(exo: isize, cap: usize) -> Vec<u8> {
     if exo == 0 {
         return Vec::new();
     }
     let p = core::ptr::with_exposed_provenance::<u8>(exo as usize);
-    let buf = unsafe { core::ptr::read_unaligned(p.cast::<*const u8>()) };
-    let mut len = unsafe { core::ptr::read_unaligned(p.add(8).cast::<u32>()) } as usize;
-    if buf.is_null() || len == 0 {
-        return Vec::new();
-    }
-    if len > cap {
+    let (bytes, was_cut) = unsafe { crate::native::read_exo_bytes(p, cap) };
+    if was_cut && !TRUNCATED_LOGGED.swap(true, Ordering::AcqRel) {
         crate::log::global_info(&format!(
-            "[chat] truncated an engine string of {len} bytes to {cap}"
+            "[chat] truncated an engine string to {cap} bytes"
         ));
-        len = cap;
     }
-    unsafe { core::slice::from_raw_parts(buf, len) }.to_vec()
+    bytes.to_vec()
 }
 
 fn resref_len(bytes: &[u8; 16]) -> usize {

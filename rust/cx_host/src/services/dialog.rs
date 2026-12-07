@@ -467,10 +467,10 @@ unsafe extern "C" fn on_reply_chosen(self_ptr: isize, a: u32, b: u32, exo: isize
     }
     // CRITICAL Win64 ABI: when skipping `ShowReplyChosen`, the skipped callee owned the by-value `CExoString` copy.
     #[cfg(target_os = "windows")]
-    if exo != 0
-        && let Some(dtor) = crate::engine_gen::fns::exo_string_dtor()
-    {
-        unsafe { dtor(exo) };
+    if exo != 0 {
+        unsafe {
+            crate::native::destroy_exo_string(core::ptr::with_exposed_provenance_mut(exo as usize))
+        };
     }
     0
 }

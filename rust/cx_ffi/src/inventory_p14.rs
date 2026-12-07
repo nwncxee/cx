@@ -39,13 +39,41 @@ unsafe fn const_slice_or_empty<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
     }
 }
 
+#[inline]
+unsafe fn checked_inv_rects<'a>(ptr: *const InvRect, count: usize) -> Option<&'a [InvRect]> {
+    if count == 0 {
+        return Some(&[]);
+    }
+    if ptr.is_null()
+        || !ptr.is_aligned()
+        || count > (isize::MAX as usize) / core::mem::size_of::<InvRect>()
+    {
+        return None;
+    }
+    let s = unsafe { slice::from_raw_parts(ptr, count) };
+    for it in s {
+        if !(-100_000..=100_000).contains(&it.x)
+            || !(-100_000..=100_000).contains(&it.y)
+            || !(0..=1000).contains(&it.w)
+            || !(0..=1000).contains(&it.h)
+        {
+            return None;
+        }
+    }
+    Some(s)
+}
+
 // ---------------------------------------------------------------------------
 // Pure cx_core::inventory_core exports
 // ---------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_inv_flip_row(y: i32, h: i32, rows: i32) -> i32 {
-    if rows <= 0 {
+    if !(0..=100_000).contains(&y)
+        || !(1..=64).contains(&rows)
+        || !(1..=rows).contains(&h)
+        || (y % rows) + h > rows
+    {
         return y;
     }
     flip_row(y, h, rows)
@@ -64,7 +92,15 @@ pub unsafe extern "C" fn cxrs_inv_footprint_clamp(
     out_x: *mut i32,
     out_y: *mut i32,
 ) {
-    let (x, y) = if cols > 0 && rows > 0 && w >= 1 && h >= 1 && hy >= 0 {
+    let (x, y) = if (0..=1000).contains(&hx)
+        && (0..=100_000).contains(&hy)
+        && (-64..=64).contains(&grab_cx)
+        && (-64..=64).contains(&grab_cy)
+        && (1..=64).contains(&cols)
+        && (1..=64).contains(&rows)
+        && (1..=cols).contains(&w)
+        && (1..=rows).contains(&h)
+    {
         footprint_clamp(hx, hy, grab_cx, grab_cy, w, h, cols, rows)
     } else {
         (0, 0)
@@ -90,10 +126,19 @@ pub unsafe extern "C" fn cxrs_inv_fits_grid(
     rows: i32,
     pages: i32,
 ) -> u8 {
-    if cols <= 0 || rows <= 0 || pages <= 0 || w < 1 || h < 1 {
+    if !(1..=64).contains(&cols)
+        || !(1..=64).contains(&rows)
+        || !(0..=255).contains(&pages)
+        || !(1..=64).contains(&w)
+        || !(1..=64).contains(&h)
+        || !(-100_000..=100_000).contains(&x)
+        || !(-100_000..=100_000).contains(&y)
+    {
         return 0;
     }
-    let slice = unsafe { const_slice_or_empty(items, count) };
+    let Some(slice) = (unsafe { checked_inv_rects(items, count) }) else {
+        return 0;
+    };
     u8::from(fits_grid(slice, x, y, w, h, ignore, cols, rows, pages))
 }
 
@@ -118,22 +163,24 @@ pub unsafe extern "C" fn cxrs_inv_first_free_cell(
     if !out_y.is_null() {
         unsafe { *out_y = -1 };
     }
-    if cols <= 0
-        || rows <= 0
-        || pages <= 0
-        || w < 1
-        || h < 1
-        || w > cols
-        || h > rows
+    if !(1..=64).contains(&cols)
+        || !(1..=64).contains(&rows)
+        || !(1..=255).contains(&pages)
+        || from_page < 0
+        || !(1..=64).contains(&w)
+        || !(1..=64).contains(&h)
         || blanks.is_null()
         || blanks_len < pages as usize
+        || blanks_len > isize::MAX as usize
     {
         return 0;
     }
-    let items_slice = unsafe { const_slice_or_empty(items, count) };
+    let Some(items_slice) = (unsafe { checked_inv_rects(items, count) }) else {
+        return 0;
+    };
     let blanks_slice = unsafe { slice_or_empty(blanks, blanks_len) };
-    let fp = from_page.rem_euclid(pages);
-    let (found, x, y) = first_free_cell(items_slice, blanks_slice, w, h, fp, cols, rows, pages);
+    let start_page = from_page % pages;
+    let (found, x, y) = first_free_cell(items_slice, blanks_slice, w, h, start_page, cols, rows, pages);
     if !out_x.is_null() {
         unsafe { *out_x = x };
     }
@@ -428,12 +475,8 @@ pub extern "C" fn cxrs_inv_clear_bartered() {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_inv_stamp_worn_slot(
-    item: isize,
-    slot: u32,
-    offset_override: isize,
-) {
-    unsafe { inventory::stamp_worn_slot(item, slot, offset_override) };
+pub unsafe extern "C" fn cxrs_inv_stamp_worn_slot(item: isize, slot: u32) {
+    unsafe { inventory::stamp_worn_slot(item, slot) };
 }
 
 #[unsafe(no_mangle)]
@@ -866,7 +909,114 @@ mod tests {
             cxrs_inv_send_drop_on(VERB_DROP, 1, ptr::null());
             assert_eq!(cxrs_inv_gold_target(ptr::null(), ptr::null_mut()), 0);
             cxrs_inv_send_gold(INVALID_OID, 10, ptr::null());
+            cxrs_inv_stamp_worn_slot(0, 0x40);
             cxrs_inv_gui_sound(ptr::null(), 0);
+        }
+    }
+
+    #[test]
+    fn out_of_bounds_inputs_are_guarded() {
+        // flip_row falls back to returning y on precondition violations.
+        assert_eq!(cxrs_inv_flip_row(-1, 1, 6), -1);
+        assert_eq!(cxrs_inv_flip_row(100_001, 1, 6), 100_001);
+        assert_eq!(cxrs_inv_flip_row(0, 1, 0), 0);
+        assert_eq!(cxrs_inv_flip_row(0, 1, 65), 0);
+        assert_eq!(cxrs_inv_flip_row(0, 0, 6), 0);
+        assert_eq!(cxrs_inv_flip_row(0, 7, 6), 0);
+        assert_eq!(cxrs_inv_flip_row(5, 2, 6), 5);
+
+        // footprint_clamp returns (0, 0) on precondition violations.
+        let (mut ox, mut oy) = (99, 99);
+        unsafe {
+            cxrs_inv_footprint_clamp(-1, 0, 0, 0, 1, 1, 10, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+            cxrs_inv_footprint_clamp(1001, 0, 0, 0, 1, 1, 10, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+            cxrs_inv_footprint_clamp(0, 100_001, 0, 0, 1, 1, 10, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+            cxrs_inv_footprint_clamp(0, 0, 65, 0, 1, 1, 10, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+            cxrs_inv_footprint_clamp(0, 0, 0, -65, 1, 1, 10, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+            cxrs_inv_footprint_clamp(0, 0, 0, 0, 11, 1, 10, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+            cxrs_inv_footprint_clamp(0, 0, 0, 0, 1, 7, 10, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+            cxrs_inv_footprint_clamp(0, 0, 0, 0, 1, 1, 65, 6, &mut ox, &mut oy);
+            assert_eq!((ox, oy), (0, 0));
+        }
+
+        // fits_grid guards scalar bounds, pointer alignment, count overflow, and item bounds.
+        let bad_item = [InvRect {
+            oid: 1,
+            x: 100_001,
+            y: 0,
+            w: 1,
+            h: 1,
+        }];
+        let bad_size_item = [InvRect {
+            oid: 1,
+            x: 0,
+            y: 0,
+            w: 1001,
+            h: 1,
+        }];
+        let aligned_words = [0u32; 16];
+        let unaligned_ptr = aligned_words.as_ptr().cast::<u8>().wrapping_add(1).cast::<InvRect>();
+        assert!(!unaligned_ptr.is_aligned());
+        let huge_count = (isize::MAX as usize) / size_of::<InvRect>() + 1;
+        unsafe {
+            assert_eq!(cxrs_inv_fits_grid(ptr::null(), 0, 0, 0, 1, 1, INVALID_OID, 65, 6, 6), 0);
+            assert_eq!(cxrs_inv_fits_grid(ptr::null(), 0, 0, 0, 1, 1, INVALID_OID, 10, 65, 6), 0);
+            assert_eq!(cxrs_inv_fits_grid(ptr::null(), 0, 0, 0, 1, 1, INVALID_OID, 10, 6, 256), 0);
+            assert_eq!(cxrs_inv_fits_grid(ptr::null(), 0, 0, 0, 1, 1, INVALID_OID, 10, 6, 0), 0);
+            assert_eq!(cxrs_inv_fits_grid(ptr::null(), 0, 100_001, 0, 1, 1, INVALID_OID, 10, 6, 6), 0);
+            assert_eq!(cxrs_inv_fits_grid(ptr::null(), 1, 0, 0, 1, 1, INVALID_OID, 10, 6, 6), 0);
+            assert_eq!(cxrs_inv_fits_grid(unaligned_ptr, 1, 0, 0, 1, 1, INVALID_OID, 10, 6, 6), 0);
+            assert_eq!(cxrs_inv_fits_grid(bad_item.as_ptr(), huge_count, 0, 0, 1, 1, INVALID_OID, 10, 6, 6), 0);
+            assert_eq!(cxrs_inv_fits_grid(bad_item.as_ptr(), 1, 0, 0, 1, 1, INVALID_OID, 10, 6, 6), 0);
+            assert_eq!(cxrs_inv_fits_grid(bad_size_item.as_ptr(), 1, 0, 0, 1, 1, INVALID_OID, 10, 6, 6), 0);
+        }
+
+        // first_free_cell guards scalar bounds, from_page range, blanks, alignment, and item bounds.
+        let blanks = [0u8; BAG_PAGES as usize];
+        let (mut fx, mut fy) = (5, 5);
+        unsafe {
+            assert_eq!(
+                cxrs_inv_first_free_cell(ptr::null(), 0, blanks.as_ptr(), blanks.len(), 1, 1, -1, 10, 6, 6, &mut fx, &mut fy),
+                0
+            );
+            assert_eq!((fx, fy), (-1, -1));
+            assert_eq!(
+                cxrs_inv_first_free_cell(ptr::null(), 0, blanks.as_ptr(), blanks.len(), 1, 1, 6, 10, 6, 6, &mut fx, &mut fy),
+                1
+            );
+            assert_eq!((fx, fy), (0, 5));
+            assert_eq!(
+                cxrs_inv_first_free_cell(ptr::null(), 0, blanks.as_ptr(), 5, 1, 1, 0, 10, 6, 6, &mut fx, &mut fy),
+                0
+            );
+            assert_eq!((fx, fy), (-1, -1));
+            assert_eq!(
+                cxrs_inv_first_free_cell(ptr::null(), 0, blanks.as_ptr(), blanks.len(), 1, 1, 0, 65, 6, 6, &mut fx, &mut fy),
+                0
+            );
+            assert_eq!((fx, fy), (-1, -1));
+            assert_eq!(
+                cxrs_inv_first_free_cell(bad_item.as_ptr(), 1, blanks.as_ptr(), blanks.len(), 1, 1, 0, 10, 6, 6, &mut fx, &mut fy),
+                0
+            );
+            assert_eq!((fx, fy), (-1, -1));
+            assert_eq!(
+                cxrs_inv_first_free_cell(unaligned_ptr, 1, blanks.as_ptr(), blanks.len(), 1, 1, 0, 10, 6, 6, &mut fx, &mut fy),
+                0
+            );
+            assert_eq!((fx, fy), (-1, -1));
+            assert_eq!(
+                cxrs_inv_first_free_cell(bad_item.as_ptr(), huge_count, blanks.as_ptr(), blanks.len(), 1, 1, 0, 10, 6, 6, &mut fx, &mut fy),
+                0
+            );
+            assert_eq!((fx, fy), (-1, -1));
         }
     }
 

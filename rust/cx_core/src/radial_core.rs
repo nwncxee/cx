@@ -121,8 +121,7 @@ impl IconFrame {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r ==> v >= CELL_PX,
-        v < CELL_PX ==> !r,
+        r <==> (v >= CELL_PX && (v & ((v - 1) as i32)) == 0),
 ))]
 pub const fn is_pow2_cell(v: i32) -> bool {
     v >= CELL_PX && (v & (v - 1)) == 0
@@ -542,7 +541,7 @@ pub fn snap_to_cells(f: IconFrame, cells_w: i32, cells_h: i32) -> (IconFrame, i3
 /// Scan bottom-up RGB (`bpp == 3`) or RGBA (`bpp == 4`) texels and return their snapped [`IconFrame`].
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn scan_raster(px: &[u8], w: i32, h: i32, bpp: i32) -> IconFrame {
-    if w <= 0 || h <= 0 || (bpp != 3 && bpp != 4) {
+    if w <= 0 || h <= 0 || w > 16_384 || h > 16_384 || (bpp != 3 && bpp != 4) {
         return IconFrame::default();
     }
     let wu = w as usize;
@@ -583,7 +582,7 @@ pub fn scan_raster(px: &[u8], w: i32, h: i32, bpp: i32) -> IconFrame {
 /// Scan bottom-up PLT `(intensity, layer)` byte pairs; `PLT_CLEAR` (255) is background.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn scan_plt(pairs: &[u8], w: i32, h: i32) -> IconFrame {
-    if w <= 0 || h <= 0 {
+    if w <= 0 || h <= 0 || w > 16_384 || h > 16_384 {
         return IconFrame::default();
     }
     let wu = w as usize;
@@ -660,7 +659,12 @@ pub fn content_frac(cells: i32) -> f32 {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn compose_positions(flow_count: usize, fixed_at: &[i32], out_at: &mut [i32]) -> usize {
     let m = fixed_at.len().min(out_at.len());
-    let n = flow_count + m;
+    let Some(n) = flow_count.checked_add(m) else {
+        return 0;
+    };
+    if n > i32::MAX as usize {
+        return 0;
+    }
     if n == 0 || m == 0 {
         return n;
     }
@@ -708,6 +712,8 @@ mod tests {
 
         let empty = scan_raster(&vec![0u8; 32 * 32 * 4], 32, 32, 4);
         assert!(!empty.known());
+        assert!(!scan_raster(&[], 16_385, 1, 4).known());
+        assert!(!scan_plt(&[], 1, 16_385).known());
 
         let mut pairs = vec![PLT_CLEAR; 64 * 64 * 2];
         pairs[(40 * 64 + 20) * 2] = 100;
@@ -771,6 +777,8 @@ mod tests {
         let total = compose_positions(2, &fixed, &mut out);
         assert_eq!(total, 4);
         assert_eq!(out, [3, 2]);
+        assert_eq!(compose_positions(usize::MAX, &fixed, &mut out), 0);
+        assert_eq!(compose_positions(i32::MAX as usize, &fixed, &mut out), 0);
 
         assert_eq!(name_key_action(KEY_ESCAPE, 0, 0), (NAME_ACT_CANCEL, 0));
         assert_eq!(name_key_action(KEY_RETURN, 0, 0), (NAME_ACT_COMMIT, 0));

@@ -9,8 +9,9 @@ use core::mem::{ManuallyDrop, size_of};
 
 use cx_core::nui_tails_core::{
     HeldModelState, ITEM_REF_LEN, LookData, VFX_MAX_ROWS, VfxRow, blend_over, classify_held,
-    emit_tga_cropped, fnv1a_32, format_winning_source, is_vfx_all, model_ref_hash_u16, parse_look,
-    parse_stand_in, parse_vfx_list, part_of_node, plan_vfx, plt_texel, vfx_problem, why_other,
+    decode_plt_layer, emit_tga_cropped, fnv1a_32, format_winning_source, is_vfx_all,
+    model_ref_hash_u16, parse_look, parse_stand_in, parse_vfx_list, part_of_node, plan_vfx,
+    plt_texel, vfx_problem, why_other,
 };
 use cx_core::panels_core::{
     PanelStyleData, align_shift, anchor_pos, classify_icon_src, decode_style, encode_cards,
@@ -73,6 +74,34 @@ unsafe fn opt_fn<T: Copy>(addr: usize) -> Option<T> {
 #[inline]
 unsafe fn utf8_or_empty<'a>(ptr: *const u8, len: usize) -> &'a str {
     core::str::from_utf8(unsafe { bytes_from_raw(ptr, len) }).unwrap_or("")
+}
+
+/// Checked immutable slice construction for FFI pointers: verifies non-null, alignment,
+/// and `len * size_of::<T>() <= isize::MAX` before calling `from_raw_parts`.
+#[inline]
+unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> Option<&'a [T]> {
+    if len == 0 {
+        return Some(&[]);
+    }
+    let elem = size_of::<T>();
+    if ptr.is_null() || !ptr.is_aligned() || elem == 0 || len > (isize::MAX as usize) / elem {
+        return None;
+    }
+    Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+}
+
+/// Checked mutable slice construction for FFI pointers: verifies non-null, alignment,
+/// and `len * size_of::<T>() <= isize::MAX` before calling `from_raw_parts_mut`.
+#[inline]
+unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [T]> {
+    if len == 0 {
+        return Some(&mut []);
+    }
+    let elem = size_of::<T>();
+    if ptr.is_null() || !ptr.is_aligned() || elem == 0 || len > (isize::MAX as usize) / elem {
+        return None;
+    }
+    Some(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
 }
 
 #[unsafe(no_mangle)]
@@ -166,11 +195,29 @@ pub unsafe extern "C" fn cxrs_nui_item_icons_blend(
     dst: *mut u32,
     n: usize,
 ) {
-    if n == 0 || src.is_null() || dst.is_null() {
+    if n == 0 || src.is_null() || dst.is_null() || src == dst.cast_const() {
         return;
     }
-    let s = unsafe { core::slice::from_raw_parts(src, n) };
-    let d = unsafe { core::slice::from_raw_parts_mut(dst, n) };
+    let Some(byte_len) = n.checked_mul(size_of::<u32>()) else {
+        return;
+    };
+    if byte_len > isize::MAX as usize {
+        return;
+    }
+    let s_addr = src as usize;
+    let d_addr = dst as usize;
+    let (Some(s_end), Some(d_end)) = (s_addr.checked_add(byte_len), d_addr.checked_add(byte_len)) else {
+        return;
+    };
+    if s_addr < d_end && d_addr < s_end {
+        return;
+    }
+    let (Some(s), Some(d)) = (
+        unsafe { slice_from_raw(src, n) },
+        unsafe { slice_from_raw_mut(dst, n) },
+    ) else {
+        return;
+    };
     blend_over(s, d, n);
 }
 
@@ -188,8 +235,12 @@ pub unsafe extern "C" fn cxrs_nui_item_icons_emit_tga(
     if canvas.is_null() || out.is_null() || canvas_len == 0 || out_cap == 0 {
         return 0;
     }
-    let c = unsafe { core::slice::from_raw_parts(canvas, canvas_len) };
-    let o = unsafe { core::slice::from_raw_parts_mut(out, out_cap) };
+    let (Some(c), Some(o)) = (
+        unsafe { slice_from_raw(canvas, canvas_len) },
+        unsafe { slice_from_raw_mut(out, out_cap) },
+    ) else {
+        return 0;
+    };
     emit_tga_cropped(c, w, h, cw, ch, o)
 }
 
@@ -207,7 +258,10 @@ pub unsafe extern "C" fn cxrs_nui_item_icons_model_ref_hash(
     let slice = if key_len == 0 || key_u16.is_null() {
         &[]
     } else {
-        unsafe { core::slice::from_raw_parts(key_u16, key_len) }
+        let Some(s) = (unsafe { slice_from_raw(key_u16, key_len) }) else {
+            return tga_hash;
+        };
+        s
     };
     model_ref_hash_u16(tga_hash, slice)
 }
@@ -231,9 +285,64 @@ pub unsafe extern "C" fn cxrs_nui_item_icons_plt_texel(
     let Some(scheme_len) = first.checked_add(count) else {
         return 0;
     };
-    let p_slice = unsafe { core::slice::from_raw_parts(pal, pal_len) };
-    let s_slice = unsafe { core::slice::from_raw_parts(scheme, scheme_len) };
+    let (Some(p_slice), Some(s_slice)) = (
+        unsafe { slice_from_raw(pal, pal_len) },
+        unsafe { slice_from_raw(scheme, scheme_len) },
+    ) else {
+        return 0;
+    };
     plt_texel(p_slice, rows, s_slice, first, count, index, layer)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_nui_item_icons_decode_plt_layer(
+    pal: *const u32,
+    rows: usize,
+    scheme: *const u16,
+    first: usize,
+    count: usize,
+    px: *const u8,
+    dst: *mut u32,
+    n: usize,
+) {
+    if n == 0 || dst.is_null() {
+        return;
+    }
+    let Some(dst_slice) = (unsafe { slice_from_raw_mut(dst, n) }) else {
+        return;
+    };
+    let Some(px_bytes) = n.checked_mul(2) else {
+        dst_slice.fill(0);
+        return;
+    };
+    let Some(px_slice) = (unsafe { slice_from_raw(px, px_bytes) }) else {
+        dst_slice.fill(0);
+        return;
+    };
+    let p_slice = if pal.is_null() || rows == 0 {
+        &[]
+    } else {
+        match rows
+            .checked_mul(256)
+            .and_then(|len| unsafe { slice_from_raw(pal, len) })
+        {
+            Some(s) => s,
+            None => &[],
+        }
+    };
+    let s_slice = if scheme.is_null() || count == 0 {
+        &[]
+    } else {
+        match first
+            .checked_add(count)
+            .and_then(|len| unsafe { slice_from_raw(scheme, len) })
+        {
+            Some(s) => s,
+            None => &[],
+        }
+    };
+    decode_plt_layer(p_slice, rows, s_slice, first, count, px_slice, dst_slice, n);
 }
 
 // ---------------------------------------------------------------------------
@@ -275,12 +384,18 @@ pub unsafe extern "C" fn cxrs_nui_vfx_plan(
     let w = if worn_count == 0 || worn.is_null() {
         &[]
     } else {
-        unsafe { core::slice::from_raw_parts(worn, worn_count) }
+        let Some(slice) = (unsafe { slice_from_raw(worn, worn_count) }) else {
+            return 0;
+        };
+        slice
     };
     let s = if seen_count == 0 || seen.is_null() {
         &[]
     } else {
-        unsafe { core::slice::from_raw_parts(seen, seen_count) }
+        let Some(slice) = (unsafe { slice_from_raw(seen, seen_count) }) else {
+            return 0;
+        };
+        slice
     };
     plan_vfx(w, w.len(), s, s.len())
 }
@@ -296,7 +411,9 @@ pub unsafe extern "C" fn cxrs_nui_vfx_parse(
         return 0;
     }
     let val = unsafe { bytes_from_raw(ptr, len) };
-    let dst = unsafe { core::slice::from_raw_parts_mut(out, out_cap) };
+    let Some(dst) = (unsafe { slice_from_raw_mut(out, out_cap) }) else {
+        return 0;
+    };
     parse_vfx_list(val, dst)
 }
 
@@ -594,7 +711,10 @@ pub unsafe extern "C" fn cxrs_panel_style_snap(sizes: *const f32, len: usize, v:
     if sizes.is_null() || len == 0 {
         return v;
     }
-    snap_size(unsafe { core::slice::from_raw_parts(sizes, len) }, v)
+    let Some(s) = (unsafe { slice_from_raw(sizes, len) }) else {
+        return v;
+    };
+    snap_size(s, v)
 }
 
 #[unsafe(no_mangle)]
@@ -623,7 +743,11 @@ pub unsafe extern "C" fn cxrs_panel_markup_parse(
     let sz_slice = if sizes.is_null() || sizes_len == 0 {
         &default_sizes[..]
     } else {
-        unsafe { core::slice::from_raw_parts(sizes, sizes_len) }
+        let Some(s) = (unsafe { slice_from_raw(sizes, sizes_len) }) else {
+            unsafe { *out = P14ByteBuf::default() };
+            return 0;
+        };
+        s
     };
     match parse_markup(text, sz_slice) {
         Ok(runs) => {
@@ -752,15 +876,19 @@ pub unsafe extern "C" fn cxrs_panel_layout_frame_rects(
     sides_ptr: *const u8,
     sides_len: usize,
     out_rects: *mut f32,
+    out_cap: usize,
 ) -> i32 {
-    if out_rects.is_null() {
+    if out_rects.is_null() || out_cap < 16 || !out_rects.is_aligned() {
         return 0;
     }
+    let Some(dst) = (unsafe { slice_from_raw_mut(out_rects, out_cap) }) else {
+        return 0;
+    };
     let sides = unsafe { bytes_from_raw(sides_ptr, sides_len) };
     let (n, rects) = frame_edge_rects(x0, y0, x1, y1, width, scale, sides);
     for (i, r) in rects.iter().take(n).enumerate() {
         for (j, &val) in r.iter().enumerate() {
-            unsafe { *out_rects.add(i * 4 + j) = val };
+            dst[i * 4 + j] = val;
         }
     }
     n as i32
@@ -885,6 +1013,41 @@ mod tests {
             let got = core::str::from_utf8(core::slice::from_raw_parts(fmt_buf.ptr, fmt_buf.len)).unwrap();
             assert_eq!(got, "Local override/ (tno01.set)");
             cxrs_p14_buf_free(fmt_buf.ptr, fmt_buf.len, fmt_buf.cap);
+
+            // Blend aliasing guard + PLT bulk decode + frame_rects out_cap guard
+            let mut overlap = [0xff0000ffu32, 0x8000ff00, 0x80123456];
+            let base = overlap.as_mut_ptr();
+            cxrs_nui_item_icons_blend(base.cast_const(), base, 3);
+            cxrs_nui_item_icons_blend(base.cast_const(), base.add(1), 2);
+            assert_eq!(overlap, [0xff0000ffu32, 0x8000ff00, 0x80123456]);
+
+            let mut pal = alloc::vec![0u32; 2 * 256];
+            pal[256 + 5] = 0xff112233;
+            let scheme = [0u16, 1];
+            let px = [5u8, 1, 5, 9];
+            let mut decoded = [0xDEAD_BEEFu32; 2];
+            cxrs_nui_item_icons_decode_plt_layer(
+                pal.as_ptr(),
+                2,
+                scheme.as_ptr(),
+                0,
+                2,
+                px.as_ptr(),
+                decoded.as_mut_ptr(),
+                2,
+            );
+            assert_eq!(decoded, [0xff112233, 0]);
+
+            let mut rects = [0.0f32; 16];
+            let sides = b"trbl";
+            assert_eq!(
+                cxrs_panel_layout_frame_rects(0.0, 0.0, 100.0, 50.0, 2.0, 1.0, sides.as_ptr(), sides.len(), rects.as_mut_ptr(), 15),
+                0
+            );
+            assert_eq!(
+                cxrs_panel_layout_frame_rects(0.0, 0.0, 100.0, 50.0, 2.0, 1.0, sides.as_ptr(), sides.len(), rects.as_mut_ptr(), 16),
+                4
+            );
         }
     }
 }

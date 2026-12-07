@@ -542,8 +542,10 @@ public static unsafe partial class RustHost
     internal static void PlateSeparate(
         float[] x, float[] y, float[] w, float[] h, int[]? order, int count, float gap, float vpH)
     {
+        if (order != null) count = Math.Min(count, order.Length);
         if (count < 2) return;
         int boxLen = Math.Min(Math.Min(x.Length, y.Length), Math.Min(w.Length, h.Length));
+        if (boxLen == 0) return;
         fixed (float* px = x, py = y, pw = w, ph = h)
         fixed (int* po = order)
             cxrs_plate_separate(px, py, pw, ph, (nuint)boxLen, po, (nuint)count, gap, vpH);
@@ -670,12 +672,13 @@ public static unsafe partial class RustHost
         ReadOnlySpan<long> seqs, ReadOnlySpan<int> stacks,
         uint targetId, byte kind, int maxPerTarget)
     {
+        int len = Math.Min(used.Length, Math.Min(ids.Length, Math.Min(kinds.Length, Math.Min(seqs.Length, stacks.Length))));
         RustFloatyAdmitDecision dec = default;
         fixed (byte* pu = used, pk = kinds)
         fixed (uint* pid = ids)
         fixed (long* psq = seqs)
         fixed (int* pst = stacks)
-            cxrs_floaty_choose_admit_slot(pu, pid, pk, psq, pst, (nuint)used.Length, targetId, kind, maxPerTarget, &dec);
+            cxrs_floaty_choose_admit_slot(pu, pid, pk, psq, pst, (nuint)len, targetId, kind, maxPerTarget, &dec);
         return dec;
     }
 

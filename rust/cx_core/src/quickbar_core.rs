@@ -1,4 +1,4 @@
-//! Verus-verified quickbar layout geometry, stock HUD alignment math, key-chord table,
+//! Verus-verified quickbar layout geometry, stock HUD alignment math,
 //! button slot gating, and drop routing
 //! (`managed/Services/Quickbar/QuickbarLayout.cs`, `QuickbarService.cs`, `QuickbarNative.cs`, `QuickbarService.Cx.cs`).
 
@@ -12,8 +12,6 @@ pub const SLOTS: i32 = 12;
 pub const SETS: i32 = 3;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const BUTTONS: i32 = 36;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const BUTTONS_USIZE: usize = 36;
 
 /// Stock quickbar model width and base height in GUI units.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -28,14 +26,6 @@ pub const ALIGN_LEFT: i32 = 0;
 pub const ALIGN_CENTER: i32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const ALIGN_RIGHT: i32 = 2;
-
-/// Key-chord modifier bits (`QuickbarKeys`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MOD_CTRL: i32 = 1;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MOD_SHIFT: i32 = 2;
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MOD_ALT: i32 = 4;
 
 /// Cast-spell item property constants (`QuickbarNative`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -86,146 +76,6 @@ impl Default for QuickbarLayoutState {
             side_by_side: 0,
             _pad: [0; 3],
         }
-    }
-}
-
-/// Fixed 36-button key-chord binding table (`QuickbarKeys` core).
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct QuickbarKeyTable {
-    pub keys: [i32; BUTTONS_USIZE],
-    pub mods: [i32; BUTTONS_USIZE],
-}
-
-#[cfg(verus_keep_ghost)]
-verus! {
-
-#[verifier::external_type_specification]
-pub struct ExQuickbarKeyTable(QuickbarKeyTable);
-
-} // verus!
-
-impl QuickbarKeyTable {
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub const fn new() -> Self {
-        Self {
-            keys: [0; BUTTONS_USIZE],
-            mods: [0; BUTTONS_USIZE],
-        }
-    }
-
-    #[inline]
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-        requires
-            slot < BUTTONS_USIZE,
-        ensures
-            final(self).keys[slot as int] == 0,
-            final(self).mods[slot as int] == 0,
-            forall|k: int| 0 <= k < BUTTONS_USIZE && k != slot ==>
-                (final(self).keys[k] == old(self).keys[k] && final(self).mods[k] == old(self).mods[k]),
-    ))]
-    pub fn clear(&mut self, slot: usize) {
-        self.keys[slot] = 0;
-        self.mods[slot] = 0;
-    }
-
-    /// Return the first button bound to `(key, mods)` when `key != 0`, or `-1`.
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        ensures
-            key == 0 ==> r == -1,
-            r >= 0 ==> (r < BUTTONS && self.keys[r as int] == key && self.mods[r as int] == mods && key != 0),
-            r == -1 ==> (key == 0 || forall|k: int| 0 <= k < BUTTONS_USIZE ==> !(self.keys[k] == key && self.mods[k] == mods)),
-    ))]
-    pub fn match_chord(&self, key: i32, mods: i32) -> i32 {
-        if key == 0 {
-            return -1;
-        }
-        let mut i: usize = 0;
-        while i < BUTTONS_USIZE {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    0 <= i <= BUTTONS_USIZE,
-                    key != 0,
-                    forall|k: int| 0 <= k < i ==> !(self.keys@[k] == key && self.mods@[k] == mods),
-                ]);
-                verus_builtin::decreases(BUTTONS_USIZE - i);
-            });
-            if self.keys[i] == key && self.mods[i] == mods {
-                return i as i32;
-            }
-            i += 1;
-        }
-        -1
-    }
-
-    /// True when `key != 0` is bound on any button regardless of modifiers.
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
-        ensures
-            key == 0 ==> !r,
-            r <==> (key != 0 && exists|k: int| 0 <= k < BUTTONS_USIZE && self.keys[k] == key),
-    ))]
-    pub fn wants(&self, key: i32) -> bool {
-        if key == 0 {
-            return false;
-        }
-        let mut i: usize = 0;
-        while i < BUTTONS_USIZE {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    0 <= i <= BUTTONS_USIZE,
-                    key != 0,
-                    forall|k: int| 0 <= k < i ==> self.keys@[k] != key,
-                ]);
-                verus_builtin::decreases(BUTTONS_USIZE - i);
-            });
-            if self.keys[i] == key {
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
-
-    /// Bind `slot` to `(key, mods)`, clearing any other slot that previously held the exact same chord.
-    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
-        requires
-            slot < BUTTONS_USIZE,
-        ensures
-            final(self).keys[slot as int] == key,
-            final(self).mods[slot as int] == mods,
-            key != 0 ==> forall|k: int| 0 <= k < BUTTONS_USIZE && k != slot ==>
-                !(final(self).keys[k] == key && final(self).mods[k] == mods),
-    ))]
-    pub fn bind(&mut self, slot: usize, key: i32, mods: i32) {
-        if key != 0 {
-            let mut i: usize = 0;
-            while i < BUTTONS_USIZE {
-                #[cfg(verus_keep_ghost)]
-                verus_builtin_macros::verus_proof_expr!({
-                    verus_builtin::invariant([
-                        0 <= i <= BUTTONS_USIZE,
-                        key != 0,
-                        forall|k: int| 0 <= k < i ==> !(self.keys@[k] == key && self.mods@[k] == mods),
-                    ]);
-                    verus_builtin::decreases(BUTTONS_USIZE - i);
-                });
-                if self.keys[i] == key && self.mods[i] == mods {
-                    self.keys[i] = 0;
-                    self.mods[i] = 0;
-                }
-                i += 1;
-            }
-        }
-        self.keys[slot] = key;
-        self.mods[slot] = mods;
-    }
-}
-
-impl Default for QuickbarKeyTable {
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -627,18 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn key_table_gating_and_slot_helpers() {
-        let mut kt = QuickbarKeyTable::new();
-        kt.bind(0, 100, MOD_SHIFT);
-        assert_eq!(kt.match_chord(100, MOD_SHIFT), 0);
-        assert!(kt.wants(100));
-        assert!(!kt.wants(0));
-        kt.bind(5, 100, MOD_SHIFT);
-        assert_eq!(kt.keys[0], 0);
-        assert_eq!(kt.match_chord(100, MOD_SHIFT), 5);
-        kt.clear(5);
-        assert_eq!(kt.match_chord(100, MOD_SHIFT), -1);
-
+    fn gating_and_slot_helpers() {
         assert!(movable_slot_type(0));
         assert!(movable_slot_type(0x2c));
         assert!(!movable_slot_type(5));

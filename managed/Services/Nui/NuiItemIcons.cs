@@ -34,7 +34,7 @@ internal static unsafe partial class NuiItemIcons
     private static int* _paletteRows;
     private static IntPtr _rules;
     /// <summary>The synthetic resref (NUL-padded) and base64 TGA of the one nk_loadimg call in flight: set by
-    /// <see cref="OnLoadImg"/>, answered by the Get it makes, synchronously, then cleared.</summary>
+    /// <see cref="OnPrepareFromRust"/>, answered by the Get it makes, synchronously, then cleared.</summary>
     private static byte* _ref;
     private static byte[]? _tga, _b64;
     private static int _b64Len;
@@ -500,8 +500,7 @@ internal static unsafe partial class NuiItemIcons
             fixed (byte* m = master)
             {
                 uint* pal = PaletteFor(m, (uint*)*_palette, *_paletteRows, out int rows);
-                uint[] dst = _layer!;
-                for (int i = 0; i < w * h; i++) dst[i] = Texel(pal, rows, scheme, first, count, px[2 * i], px[2 * i + 1]);
+                RustHost.NuiItemIconsDecodePltLayer(pal, rows, scheme, first, count, px, _layer!, w * h);
             }
             Blend(w * h);
         }

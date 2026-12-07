@@ -180,6 +180,20 @@ pub extern "C" fn cxrs_radial_shift_at_move(cur_at: i32, from: i32, to: i32) -> 
     }
 }
 
+#[inline]
+fn ranges_overlap(a_start: usize, a_bytes: usize, b_start: usize, b_bytes: usize) -> bool {
+    if a_bytes == 0 || b_bytes == 0 {
+        return false;
+    }
+    let Some(a_end) = a_start.checked_add(a_bytes) else {
+        return true;
+    };
+    let Some(b_end) = b_start.checked_add(b_bytes) else {
+        return true;
+    };
+    a_start < b_end && b_start < a_end
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_radial_compose_positions(
     flow_count: i32,
@@ -193,10 +207,22 @@ pub unsafe extern "C" fn cxrs_radial_compose_positions(
     if count == 0 || fixed_at.is_null() || out_at.is_null() {
         return flow_count;
     }
+    let fc = flow_count as usize;
     let m = count as usize;
+    if !fixed_at.is_aligned()
+        || !out_at.is_aligned()
+        || m > (isize::MAX as usize) / size_of::<i32>()
+        || !fc.checked_add(m).is_some_and(|n| n <= i32::MAX as usize)
+    {
+        return 0;
+    }
+    let bytes = m * size_of::<i32>();
+    if ranges_overlap(fixed_at.addr(), bytes, out_at.addr(), bytes) {
+        return 0;
+    }
     let src = unsafe { core::slice::from_raw_parts(fixed_at, m) };
     let dst = unsafe { core::slice::from_raw_parts_mut(out_at, m) };
-    compose_positions(flow_count as usize, src, dst) as i32
+    compose_positions(fc, src, dst) as i32
 }
 
 #[unsafe(no_mangle)]
@@ -873,6 +899,24 @@ pub unsafe extern "C" fn cxrs_cards_place(
         return 0;
     }
     let n = count as usize;
+    if !sizes.is_aligned()
+        || !out_xs.is_aligned()
+        || !out_ys.is_aligned()
+        || n > (isize::MAX as usize) / size_of::<CardSize>()
+    {
+        return 0;
+    }
+    let sz_bytes = n * size_of::<CardSize>();
+    let out_bytes = n * size_of::<f32>();
+    let s_addr = sizes.addr();
+    let x_addr = out_xs.addr();
+    let y_addr = out_ys.addr();
+    if ranges_overlap(s_addr, sz_bytes, x_addr, out_bytes)
+        || ranges_overlap(s_addr, sz_bytes, y_addr, out_bytes)
+        || ranges_overlap(x_addr, out_bytes, y_addr, out_bytes)
+    {
+        return 0;
+    }
     let sz = unsafe { core::slice::from_raw_parts(sizes, n) };
     let st = unsafe { core::ptr::read_unaligned(style) };
     let xs = unsafe { core::slice::from_raw_parts_mut(out_xs, n) };
@@ -1059,6 +1103,55 @@ mod tests {
             assert!((xs[0] - 46.0).abs() < 1e-4);
             assert!((ys[0] - 20.0).abs() < 1e-4);
             assert_eq!(cxrs_cards_hash_bytes(core::ptr::null(), 0), 17);
+        }
+    }
+
+    #[test]
+    fn phase14_track4_ffi_overlap_alignment_and_overflow_guards() {
+        unsafe {
+            // cxrs_radial_compose_positions: exact/partial overlap rejected safely.
+            let mut buf = [0i32, 1, 2];
+            let bp = buf.as_mut_ptr();
+            assert_eq!(cxrs_radial_compose_positions(1, bp.cast_const(), 2, bp), 0);
+            assert_eq!(cxrs_radial_compose_positions(1, bp.cast_const(), 2, bp.add(1)), 0);
+            assert_eq!(cxrs_radial_compose_positions(1, bp.add(1).cast_const(), 2, bp), 0);
+            assert_eq!(buf, [0, 1, 2]);
+
+            // cxrs_radial_compose_positions: flow_count + count > i32::MAX rejected safely.
+            let fixed = [0i32, 1];
+            let mut out = [9i32, 9];
+            assert_eq!(cxrs_radial_compose_positions(i32::MAX, fixed.as_ptr(), 2, out.as_mut_ptr()), 0);
+            assert_eq!(out, [9, 9]);
+
+            // cxrs_radial_compose_positions: unaligned pointers rejected safely.
+            let raw = [0u8; 16];
+            let unaligned_src = raw.as_ptr().add(1).cast::<i32>();
+            assert_eq!(cxrs_radial_compose_positions(1, unaligned_src, 2, out.as_mut_ptr()), 0);
+            assert_eq!(out, [9, 9]);
+
+            // cxrs_cards_place: overlapping out_xs/out_ys rejected safely.
+            let sz = [
+                CardSize { w: 100.0, h: 50.0, tab_h: 0.0 },
+                CardSize { w: 100.0, h: 50.0, tab_h: 0.0 },
+            ];
+            let st = CardPlaceStyle { card_gap: 4.0, offset: 6.0, dx: 0.0, dy: 0.0, side: 0, align: 0, flip: 1, _pad: 0 };
+            let mut xy = [0.0f32; 3];
+            let xyp = xy.as_mut_ptr();
+            assert_eq!(cxrs_cards_place(sz.as_ptr(), 2, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, xyp, xyp), 0);
+            assert_eq!(cxrs_cards_place(sz.as_ptr(), 2, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, xyp, xyp.add(1)), 0);
+
+            // cxrs_cards_place: sizes overlapping out_xs or out_ys rejected safely.
+            let mut sz_alias = [CardSize { w: 100.0, h: 50.0, tab_h: 0.0 }];
+            let base = sz_alias.as_mut_ptr();
+            let mut ys = [0.0f32; 1];
+            assert_eq!(cxrs_cards_place(base.cast_const(), 1, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, base.cast::<f32>(), ys.as_mut_ptr()), 0);
+            assert_eq!(cxrs_cards_place(base.cast_const(), 1, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, ys.as_mut_ptr(), base.cast::<f32>()), 0);
+
+            // cxrs_cards_place: unaligned pointer rejected safely.
+            let raw_sz = [0u8; 32];
+            let unaligned_sz = raw_sz.as_ptr().add(1).cast::<CardSize>();
+            let mut xs = [0.0f32; 1];
+            assert_eq!(cxrs_cards_place(unaligned_sz, 1, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, xs.as_mut_ptr(), ys.as_mut_ptr()), 0);
         }
     }
 }

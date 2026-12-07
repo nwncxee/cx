@@ -131,12 +131,12 @@ pub fn is_vanilla() -> bool {
     VANILLA.load(Ordering::Acquire)
 }
 
-/// Read `CRadialMenu::static_nMenuDepth`, or `0` if unresolved.
+/// Read `CRadialMenu::static_nMenuDepth`, or `-1` if unresolved.
 #[inline]
 pub unsafe fn menu_depth() -> i32 {
     let p = MENU_DEPTH_SYM.load(Ordering::Acquire);
     if p.is_null() {
-        0
+        -1
     } else {
         unsafe { core::ptr::read_unaligned(p.cast::<i32>()) }
     }
@@ -276,7 +276,7 @@ mod tests {
 
         unsafe {
             assert!(!root_looks_right(0));
-            assert_eq!(menu_depth(), 0);
+            assert_eq!(menu_depth(), -1);
             assert_eq!(gui_viewport(), (0, 0));
             forward(0);
         }

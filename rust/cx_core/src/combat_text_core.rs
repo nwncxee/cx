@@ -58,12 +58,51 @@ pub struct ExFloatyKind(FloatyKind);
 #[verifier::external_type_specification]
 pub struct ExAdmitDecision(AdmitDecision);
 
+pub open spec fn spec_ascii_lower(b: u8) -> u8 {
+    if b'A' <= b && b <= b'Z' { (b + 32) as u8 } else { b }
+}
+
+pub open spec fn spec_damage_font_byte(k: int) -> u8 {
+    if k == 0 {
+        b'f'
+    } else if k == 1 {
+        b'n'
+    } else if k == 2 {
+        b't'
+    } else if k == 3 {
+        b'_'
+    } else if k == 4 {
+        b'f'
+    } else if k == 5 {
+        b'l'
+    } else if k == 6 {
+        b'o'
+    } else if k == 7 {
+        b'a'
+    } else if k == 8 {
+        b't'
+    } else if k == 9 {
+        b'y'
+    } else if k == 10 {
+        b'_'
+    } else if k == 11 {
+        b's'
+    } else if k == 12 {
+        b'm'
+    } else if k == 13 {
+        b'a'
+    } else {
+        b'l'
+    }
+}
+
 } // verus!
 
 /// Lowercase one ASCII byte (`A..=Z` -> `a..=z`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
+        r == spec_ascii_lower(b),
         (b >= b'A' && b <= b'Z') ==> r == b + 32,
         !(b >= b'A' && b <= b'Z') ==> r == b,
 ))]
@@ -71,19 +110,57 @@ pub const fn ascii_lower(b: u8) -> u8 {
     if b >= b'A' && b <= b'Z' { b + 32 } else { b }
 }
 
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        i < 15,
+    ensures
+        r == spec_damage_font_byte(i as int),
+))]
+const fn damage_font_byte(i: usize) -> u8 {
+    if i == 0 {
+        b'f'
+    } else if i == 1 {
+        b'n'
+    } else if i == 2 {
+        b't'
+    } else if i == 3 {
+        b'_'
+    } else if i == 4 {
+        b'f'
+    } else if i == 5 {
+        b'l'
+    } else if i == 6 {
+        b'o'
+    } else if i == 7 {
+        b'a'
+    } else if i == 8 {
+        b't'
+    } else if i == 9 {
+        b'y'
+    } else if i == 10 {
+        b'_'
+    } else if i == 11 {
+        b's'
+    } else if i == 12 {
+        b'm'
+    } else if i == 13 {
+        b'a'
+    } else {
+        b'l'
+    }
+}
+
 /// Whether `font` ASCII-case-insensitively equals `fnt_floaty_smal` (`CombatTextNative.IsDamageFont`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        font.len() != 15 ==> !r,
-        r ==> font.len() == 15,
+        r <==> (font.len() == 15
+            && forall|k: int| 0 <= k < 15 ==> spec_ascii_lower(#[trigger] font@[k]) == spec_damage_font_byte(k)),
 ))]
 pub fn is_damage_font(font: &[u8]) -> bool {
     if font.len() != 15 {
         return false;
     }
-    let expected: [u8; 15] = [
-        b'f', b'n', b't', b'_', b'f', b'l', b'o', b'a', b't', b'y', b'_', b's', b'm', b'a', b'l',
-    ];
     let mut i: usize = 0;
     while i < 15 {
         #[cfg(verus_keep_ghost)]
@@ -91,10 +168,11 @@ pub fn is_damage_font(font: &[u8]) -> bool {
             verus_builtin::invariant([
                 i <= 15,
                 font@.len() == 15,
+                forall|k: int| 0 <= k < (i as int) ==> spec_ascii_lower(#[trigger] font@[k]) == spec_damage_font_byte(k),
             ]);
             verus_builtin::decreases(15 - i);
         });
-        if ascii_lower(font[i]) != expected[i] {
+        if ascii_lower(font[i]) != damage_font_byte(i) {
             return false;
         }
         i += 1;

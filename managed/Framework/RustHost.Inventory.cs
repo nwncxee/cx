@@ -390,7 +390,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_inv_clear_bartered();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_inv_stamp_worn_slot(nint item, uint slot, nint offsetOverride);
+    private static extern void cxrs_inv_stamp_worn_slot(nint item, uint slot);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_inv_player_id();
@@ -539,8 +539,8 @@ public static unsafe partial class RustHost
     internal static void InvTrackBagAdd(uint oid) => cxrs_inv_track_bag_add(oid);
     internal static bool InvIsBartered(uint oid) => cxrs_inv_is_bartered(oid) != 0;
     internal static void InvClearBartered() => cxrs_inv_clear_bartered();
-    internal static void InvStampWornSlot(nint item, uint slot, nint offsetOverride)
-        => cxrs_inv_stamp_worn_slot(item, slot, offsetOverride);
+    internal static void InvStampWornSlot(nint item, uint slot)
+        => cxrs_inv_stamp_worn_slot(item, slot);
     internal static uint InvPlayerId() => cxrs_inv_player_id();
     internal static nint InvMyPanel() => cxrs_inv_my_panel();
     internal static bool InvIsMyPanel(nint panel) => cxrs_inv_is_my_panel(panel) != 0;
@@ -576,7 +576,7 @@ public static unsafe partial class RustHost
                 &res);
         }
         resetTitle = res.Reset != 0 && res.Open != 0
-            ? (res.TitleLen > 0 ? Encoding.UTF8.GetString(titleBuf, (int)Math.Min(res.TitleLen, 512u)) : "")
+            ? (res.TitleLen > 0 ? Encoding.Latin1.GetString(titleBuf, (int)Math.Min(res.TitleLen, 512u)) : "")
             : null;
         return res;
     }
@@ -610,7 +610,7 @@ public static unsafe partial class RustHost
     {
         byte* buf = stackalloc byte[512];
         nuint len = cxrs_inv_item_name(oid, buf, 512);
-        return len > 0 ? Encoding.UTF8.GetString(buf, (int)Math.Min(len, (nuint)512)) : "";
+        return len > 0 ? Encoding.Latin1.GetString(buf, (int)Math.Min(len, (nuint)512)) : "";
     }
 
     internal static void InvSendStatus(bool visible) => cxrs_inv_send_status(visible ? (byte)1 : (byte)0);

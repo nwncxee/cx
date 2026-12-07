@@ -10,5 +10,5 @@ internal static class WornSlot
     /// <summary>Record on <paramref name="item"/> that it is now worn in <paramref name="slot"/> (a slot mask); a null item,
     /// which empties a slot, records nothing.</summary>
     public static void Stamp(IntPtr item, uint slot)
-        => RustHost.InvStampWornSlot(item, slot, EngineLayout.ItemEquipSlot);
+        => RustHost.InvStampWornSlot(item, slot);
 }

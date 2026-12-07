@@ -202,7 +202,10 @@ internal class ItemGrid
     /// <summary>Does a <paramref name="w"/>×<paramref name="h"/> footprint at (<paramref name="x"/>, global <paramref name="y"/>)
     /// fit inside one of the first <paramref name="pages"/> pages and overlap nothing but <paramref name="ignore"/>?</summary>
     public bool Fits(int x, int y, int w, int h, uint ignore, int pages)
-        => RustHost.InvFitsGrid(FillRects(), x, y, w, h, ignore, GridCols, GridRows, pages);
+    {
+        if (x < 0 || y < 0 || x + w > GridCols || (y % GridRows) + h > GridRows || y / GridRows >= pages) return false;
+        return RustHost.InvFitsGrid(FillRects(), x, y, w, h, ignore, GridCols, GridRows, pages);
+    }
 
     /// <summary>The first cell a <paramref name="w"/>×<paramref name="h"/> item fits among the first <paramref name="pages"/>
     /// pages, page <paramref name="fromPage"/> first, skipping a <see cref="Blank"/> one; false when they are full. Column by column, bottom row up, as the

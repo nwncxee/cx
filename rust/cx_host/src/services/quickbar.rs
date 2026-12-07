@@ -156,7 +156,9 @@ pub fn init_native(
         SymId::QuickbarClickButton,
         on_click_button as *const () as usize as isize,
     );
-    let click_ok = store_trampoline(&CLICK_ORIG, click_orig);
+    if !store_trampoline(&CLICK_ORIG, click_orig) {
+        return false;
+    }
 
     let hit_slot = ctx.hooks.chain_sym(
         SymId::GuiObjectHitCheck,
@@ -164,6 +166,9 @@ pub fn init_native(
         HIT_PRIORITY,
     );
     HIT_SLOT.store(hit_slot.cast::<c_void>(), Ordering::Release);
+    if hit_slot.is_null() {
+        return false;
+    }
 
     let show_slot = ctx.hooks.chain_sym(
         SymId::GuiManShowTooltipText,
@@ -171,8 +176,7 @@ pub fn init_native(
         SHOW_TIP_PRIORITY,
     );
     SHOW_TIP_SLOT.store(show_slot.cast::<c_void>(), Ordering::Release);
-
-    click_ok && !hit_slot.is_null() && !show_slot.is_null()
+    !show_slot.is_null()
 }
 
 /// True when CX owns the quickbar (armed, master on, `quickbar.replace` on).

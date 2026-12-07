@@ -121,6 +121,8 @@ pub fn item_icons_init(
 }
 
 /// Set the pending synthetic resref (zero-padded to 16+1 bytes) and optional base64 TGA payload.
+/// Stores a trailing NUL byte after non-empty payloads so `build_borrowed_std_string` satisfies
+/// C++11 `std::string`'s `data[size] == '\0'` invariant.
 pub fn item_icons_set_pending(resref: &[u8], b64: &[u8]) {
     let mut g = pending_icon().lock();
     g.resref = [0u8; ITEM_REF_LEN + 1];
@@ -128,7 +130,9 @@ pub fn item_icons_set_pending(resref: &[u8], b64: &[u8]) {
     g.resref[..n].copy_from_slice(&resref[..n]);
     g.b64.clear();
     if !b64.is_empty() {
+        g.b64.reserve(b64.len() + 1);
         g.b64.extend_from_slice(b64);
+        g.b64.push(0u8);
     }
 }
 
@@ -138,6 +142,7 @@ pub fn item_icons_clear_pending() {
 }
 
 /// Build a borrowed `std::string` header pointing at `(data, len)` for `DataBlock::FromBase64`.
+/// `data` must be NUL-terminated at `data[len] == 0` (C++11 `std::string` invariant).
 ///
 /// - libstdc++ (Linux): `[0] = ptr`, `[1] = size`
 /// - MSVC (Windows): `[0] = ptr`, `[2] = size`, `[3] = max(size, 16)` (forces heap/pointer mode)
@@ -153,7 +158,8 @@ pub fn build_borrowed_std_string(buf: &mut [u64; 4], data: *const u8, len: usize
     }
 }
 
-/// Check if `(resref, res_type)` matches the in-flight synthetic TGA, cloning its base64 payload if so.
+/// Check if `(resref, res_type)` matches the in-flight synthetic TGA, cloning its NUL-terminated
+/// base64 payload if so.
 fn take_matching_b64(resref: *mut u8, res_type: u16) -> Option<Vec<u8>> {
     if res_type != RES_TYPE_TGA || resref.is_null() {
         return None;
@@ -170,12 +176,18 @@ fn take_matching_b64(resref: *mut u8, res_type: u16) -> Option<Vec<u8>> {
 }
 
 /// Construct `shared_ptr<DataBlock>` in `ret` via the engine's `DataBlock::FromBase64`.
+/// `b64` must include a trailing NUL terminator byte (`b64[b64.len() - 1] == 0`).
 unsafe fn answer_from_base64(ret: isize, b64: &[u8]) -> isize {
     let Some(from_b64) = data_block_from_base64() else {
         return ret;
     };
+    if b64.is_empty() {
+        return ret;
+    }
+    let len = b64.len() - 1;
+    debug_assert_eq!(b64[len], 0);
     let mut str_buf = [0u64; 4];
-    build_borrowed_std_string(&mut str_buf, b64.as_ptr(), b64.len(), cfg!(target_os = "windows"));
+    build_borrowed_std_string(&mut str_buf, b64.as_ptr(), len, cfg!(target_os = "windows"));
     unsafe { from_b64(ret, str_buf.as_mut_ptr() as isize) }
 }
 
@@ -361,20 +373,23 @@ mod tests {
 
     #[test]
     fn borrowed_std_string_matches_gcc_and_msvc() {
-        let payload = b"AAAA";
+        let payload = b"AAAA\0";
+        let len = payload.len() - 1;
         let mut gcc = [0u64; 4];
-        build_borrowed_std_string(&mut gcc, payload.as_ptr(), payload.len(), false);
+        build_borrowed_std_string(&mut gcc, payload.as_ptr(), len, false);
         assert_eq!(gcc[0], payload.as_ptr() as usize as u64);
         assert_eq!(gcc[1], 4);
         assert_eq!(gcc[2], 0);
         assert_eq!(gcc[3], 0);
+        assert_eq!(payload[gcc[1] as usize], 0);
 
         let mut msvc_small = [0u64; 4];
-        build_borrowed_std_string(&mut msvc_small, payload.as_ptr(), payload.len(), true);
+        build_borrowed_std_string(&mut msvc_small, payload.as_ptr(), len, true);
         assert_eq!(msvc_small[0], payload.as_ptr() as usize as u64);
         assert_eq!(msvc_small[1], 0);
         assert_eq!(msvc_small[2], 4);
         assert_eq!(msvc_small[3], 16);
+        assert_eq!(payload[msvc_small[2] as usize], 0);
 
         let mut msvc_big = [0u64; 4];
         build_borrowed_std_string(&mut msvc_big, payload.as_ptr(), 100, true);
@@ -387,8 +402,15 @@ mod tests {
         item_icons_set_pending(b"cx12345678", b"AQID");
         let mut rr = [0u8; ITEM_REF_LEN];
         rr[..10].copy_from_slice(b"cx12345678");
-        let got = take_matching_b64(rr.as_mut_ptr(), RES_TYPE_TGA);
-        assert_eq!(got.as_deref(), Some(b"AQID".as_slice()));
+        let got = take_matching_b64(rr.as_mut_ptr(), RES_TYPE_TGA).unwrap();
+        let len = got.len() - 1;
+        assert_eq!(&got[..len], b"AQID");
+        assert_eq!(got[len], 0);
+        let mut str_buf = [0u64; 4];
+        build_borrowed_std_string(&mut str_buf, got.as_ptr(), len, false);
+        assert_eq!(str_buf[0], got.as_ptr() as usize as u64);
+        assert_eq!(str_buf[1], 4);
+        assert_eq!(got[str_buf[1] as usize], 0);
         // Wrong ResType does not match
         assert!(take_matching_b64(rr.as_mut_ptr(), 0xFFFF).is_none());
         // Different resref does not match

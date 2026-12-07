@@ -151,6 +151,10 @@ public static unsafe partial class RustHost
     private static extern uint cxrs_nui_item_icons_plt_texel(
         uint* pal, nuint rows, ushort* scheme, nuint first, nuint count, byte index, byte layer);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nui_item_icons_decode_plt_layer(
+        uint* pal, nuint rows, ushort* scheme, nuint first, nuint count, byte* px, uint* dst, nuint n);
+
     internal static bool NuiItemIconsInit(HookService hooks, nuint prepareCb, nuint modelLoadedCb)
         => cxrs_nui_item_icons_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, prepareCb, modelLoadedCb) != 0;
 
@@ -193,7 +197,7 @@ public static unsafe partial class RustHost
 
     internal static void NuiItemIconsBlend(uint[] src, uint[] dst, int n)
     {
-        if (n <= 0) return;
+        if (n <= 0 || n > src.Length || n > dst.Length || ReferenceEquals(src, dst)) return;
         fixed (uint* sp = src)
         fixed (uint* dp = dst)
             cxrs_nui_item_icons_blend(sp, dp, (nuint)n);
@@ -225,6 +229,20 @@ public static unsafe partial class RustHost
     {
         if (pal == null || scheme == null || rows <= 0 || first < 0 || count <= 0) return 0;
         return cxrs_nui_item_icons_plt_texel(pal, (nuint)rows, scheme, (nuint)first, (nuint)count, index, layer);
+    }
+
+    internal static void NuiItemIconsDecodePltLayer(
+        uint* pal, int rows, ushort* scheme, int first, int count, byte* px, uint[] dst, int n)
+    {
+        if (n <= 0 || n > dst.Length) return;
+        if (pal == null || scheme == null || px == null || rows <= 0 || first < 0 || count <= 0)
+        {
+            Array.Clear(dst, 0, n);
+            return;
+        }
+        fixed (uint* dp = dst)
+            cxrs_nui_item_icons_decode_plt_layer(
+                pal, (nuint)rows, scheme, (nuint)first, (nuint)count, px, dp, (nuint)n);
     }
 
     // ---- 3. NuiModelVfx ----
@@ -288,12 +306,21 @@ public static unsafe partial class RustHost
     {
         byte[] bytes = Encoding.UTF8.GetBytes(value);
         RustP14ByteBuf pb = default, wb = default;
+        byte bad;
         fixed (byte* p = bytes)
+            bad = cxrs_nui_vfx_problem(p, (nuint)bytes.Length, tableRows, &pb, &wb);
+        bool wbTaken = false;
+        try
         {
-            byte bad = cxrs_nui_vfx_problem(p, (nuint)bytes.Length, tableRows, &pb, &wb);
             part = TakeP14String(pb);
+            wbTaken = true;
             why = TakeP14String(wb);
             return bad != 0;
+        }
+        finally
+        {
+            if (!wbTaken)
+                cxrs_p14_buf_free(wb.Ptr, wb.Len, wb.Cap);
         }
     }
 
@@ -337,8 +364,8 @@ public static unsafe partial class RustHost
 
     internal static bool HeldModelStale(in RustHeldModelState st, int epoch, bool enabled)
     {
-        RustHeldModelState copy = st;
-        return cxrs_held_model_stale(&copy, epoch, enabled ? (byte)1 : (byte)0) != 0;
+        fixed (RustHeldModelState* p = &st)
+            return cxrs_held_model_stale(p, epoch, enabled ? (byte)1 : (byte)0) != 0;
     }
 
     internal static byte HeldModelClassify(string value, out uint oid)
@@ -369,14 +396,28 @@ public static unsafe partial class RustHost
         ref RustHeldModelState st, int epoch, bool enabled, string curName, string? value,
         long drawn, bool counting, long nowMs, int stamp)
     {
-        byte[] curB = Encoding.UTF8.GetBytes(curName);
-        byte[] valB = value != null ? Encoding.UTF8.GetBytes(value) : [];
+        if (value == null)
+        {
+            fixed (RustHeldModelState* sp = &st)
+                return cxrs_held_model_update(
+                    sp, epoch, enabled ? (byte)1 : (byte)0, 0,
+                    null, 0, null, 0,
+                    drawn, counting ? (byte)1 : (byte)0, nowMs, stamp) != 0;
+        }
+        int maxCur = Encoding.UTF8.GetMaxByteCount(curName.Length);
+        Span<byte> curBuf = maxCur <= 256 ? stackalloc byte[256] : new byte[maxCur];
+        int curLen = Encoding.UTF8.GetBytes(curName, curBuf);
+
+        int maxVal = Encoding.UTF8.GetMaxByteCount(value.Length);
+        Span<byte> valBuf = maxVal <= 256 ? stackalloc byte[256] : new byte[maxVal];
+        int valLen = Encoding.UTF8.GetBytes(value, valBuf);
+
         fixed (RustHeldModelState* sp = &st)
-        fixed (byte* cp = curB)
-        fixed (byte* vp = valB)
+        fixed (byte* cp = curBuf)
+        fixed (byte* vp = valBuf)
             return cxrs_held_model_update(
-                sp, epoch, enabled ? (byte)1 : (byte)0, value != null ? (byte)1 : (byte)0,
-                cp, (nuint)curB.Length, vp, (nuint)valB.Length,
+                sp, epoch, enabled ? (byte)1 : (byte)0, 1,
+                cp, (nuint)curLen, vp, (nuint)valLen,
                 drawn, counting ? (byte)1 : (byte)0, nowMs, stamp) != 0;
     }
 
@@ -555,7 +596,7 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_panel_layout_frame_rects(
         float x0, float y0, float x1, float y1, float width, float scale,
-        byte* sidesPtr, nuint sidesLen, float* outRects);
+        byte* sidesPtr, nuint sidesLen, float* outRects, nuint outCap);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_panel_layout_classify_icon(byte* srcPtr, nuint srcLen, uint* outOid);
@@ -654,7 +695,8 @@ public static unsafe partial class RustHost
         byte[] sb = Encoding.UTF8.GetBytes(sides ?? "");
         fixed (byte* sp = sb)
         fixed (float* rp = outRects)
-            return cxrs_panel_layout_frame_rects(x0, y0, x1, y1, width, scale, sp, (nuint)sb.Length, rp);
+            return cxrs_panel_layout_frame_rects(
+                x0, y0, x1, y1, width, scale, sp, (nuint)sb.Length, rp, (nuint)outRects.Length);
     }
 
     internal static byte PanelLayoutClassifyIcon(string src, out uint oid)

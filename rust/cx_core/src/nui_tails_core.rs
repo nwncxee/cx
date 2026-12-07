@@ -236,7 +236,10 @@ pub fn ascii_lower(b: u8) -> u8 {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        true,
+        r <==> ((b >= b'a' && b <= b'z')
+            || (b >= b'A' && b <= b'Z')
+            || (b >= b'0' && b <= b'9')
+            || b == b'_'),
 ))]
 pub fn is_resref_byte(b: u8) -> bool {
     (b >= b'a' && b <= b'z')
@@ -247,7 +250,7 @@ pub fn is_resref_byte(b: u8) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r ==> (a.len() == b.len()),
+        r <==> (a.len() == b.len() && (forall|k: int| 0 <= k < a.len() ==> a[k] == b[k])),
 ))]
 pub fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
@@ -262,6 +265,7 @@ pub fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
                 0 <= i <= n,
                 n == a.len(),
                 n == b.len(),
+                forall|k: int| 0 <= k < i as int ==> a[k] == b[k],
             ]);
             verus_builtin::decreases(n - i);
         });
@@ -275,7 +279,7 @@ pub fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r ==> s.len() >= prefix.len(),
+        r <==> (s.len() >= prefix.len() && (forall|k: int| 0 <= k < prefix.len() ==> s[k] == prefix[k])),
 ))]
 pub fn starts_with_bytes(s: &[u8], prefix: &[u8]) -> bool {
     let pl = prefix.len();
@@ -290,6 +294,7 @@ pub fn starts_with_bytes(s: &[u8], prefix: &[u8]) -> bool {
                 0 <= i <= pl,
                 pl == prefix.len(),
                 s.len() >= pl,
+                forall|k: int| 0 <= k < i as int ==> s[k] == prefix[k],
             ]);
             verus_builtin::decreases(pl - i);
         });
@@ -952,6 +957,8 @@ pub fn parse_stand_in(cell: &[u8], out: &mut [u8]) -> usize {
     requires
         src.len() >= n,
         dst.len() >= n,
+    ensures
+        final(dst).len() == old(dst).len(),
 ))]
 pub fn blend_over(src: &[u32], dst: &mut [u32], n: usize) {
     let mut i: usize = 0;
@@ -961,6 +968,7 @@ pub fn blend_over(src: &[u32], dst: &mut [u32], n: usize) {
             verus_builtin::invariant([
                 0 <= i <= n,
                 src.len() >= n,
+                dst.len() == old(dst).len(),
                 dst.len() >= n,
             ]);
             verus_builtin::decreases(n - i);
@@ -1125,7 +1133,7 @@ pub fn model_ref_hash_u16(tga_hash: u32, key_utf16: &[u16]) -> u32 {
         a.len() >= ITEM_REF_LEN,
         b.len() >= ITEM_REF_LEN,
     ensures
-        true,
+        r <==> (forall|k: int| 0 <= k < ITEM_REF_LEN ==> a[k] == b[k]),
 ))]
 pub fn matches_resref_16(a: &[u8], b: &[u8]) -> bool {
     let mut i: usize = 0;
@@ -1136,6 +1144,7 @@ pub fn matches_resref_16(a: &[u8], b: &[u8]) -> bool {
                 0 <= i <= ITEM_REF_LEN,
                 a.len() >= ITEM_REF_LEN,
                 b.len() >= ITEM_REF_LEN,
+                forall|k: int| 0 <= k < i as int ==> a[k] == b[k],
             ]);
             verus_builtin::decreases(ITEM_REF_LEN - i);
         });
@@ -1151,7 +1160,17 @@ pub fn matches_resref_16(a: &[u8], b: &[u8]) -> bool {
 /// Returns `0` (transparent) when out of bounds.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        true,
+        ((layer as usize) >= count || (first as int) + (layer as int) >= (scheme.len() as int)) ==> r == 0,
+        ((layer as usize) < count
+            && (first as int) + (layer as int) < (scheme.len() as int)
+            && ((scheme[(first as int) + (layer as int)] as usize) >= rows
+                || (scheme[(first as int) + (layer as int)] as int) * 256 + (index as int) >= (palette.len() as int)))
+            ==> r == 0,
+        ((layer as usize) < count
+            && (first as int) + (layer as int) < (scheme.len() as int)
+            && (scheme[(first as int) + (layer as int)] as usize) < rows
+            && (scheme[(first as int) + (layer as int)] as int) * 256 + (index as int) < (palette.len() as int))
+            ==> r == palette[(scheme[(first as int) + (layer as int)] as int) * 256 + (index as int)],
 ))]
 pub fn plt_texel(
     palette: &[u32],
@@ -1184,6 +1203,43 @@ pub fn plt_texel(
         return 0;
     }
     palette[p_idx]
+}
+
+/// Bulk-decode `n` PLT `(index, layer)` byte pairs from `px` (`2 * n` bytes) into `dst` (`n` RGBA texels).
+/// Out-of-bounds layers, palette rows, or palette entries decode to `0` (transparent).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    requires
+        px.len() >= 2 * n,
+        dst.len() >= n,
+    ensures
+        final(dst).len() == old(dst).len(),
+))]
+pub fn decode_plt_layer(
+    palette: &[u32],
+    rows: usize,
+    scheme: &[u16],
+    first: usize,
+    count: usize,
+    px: &[u8],
+    dst: &mut [u32],
+    n: usize,
+) {
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                0 <= i <= n,
+                px.len() >= 2 * n,
+                dst.len() == old(dst).len(),
+                dst.len() >= n,
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        let off = i * 2;
+        dst[i] = plt_texel(palette, rows, scheme, first, count, px[off], px[off + 1]);
+        i += 1;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1294,7 +1350,7 @@ pub fn plan_vfx(worn: &[VfxRow], worn_count: usize, seen: &[VfxRow], seen_count:
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r.is_some() ==> r.unwrap() <= 65535,
+        r.is_some() ==> (r.unwrap() <= 65535 && bytes.len() > 0),
 ))]
 fn parse_u16_dec_trimmed(bytes: &[u8]) -> Option<u32> {
     let n = bytes.len();
@@ -1353,7 +1409,9 @@ fn parse_u16_dec_trimmed(bytes: &[u8]) -> Option<u32> {
 /// Parse one `row[:part]` token (matching `NuiModelVfx.One`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        true,
+        r.is_some() ==> token.len() > 0,
+        (r.is_some() && (forall|k: int| 0 <= k < token.len() ==> token[k] != b':')) ==> r.unwrap().1 == 0,
+        (exists|a: int, b: int| 0 <= a < b < token.len() && token[a] == b':' && token[b] == b':') ==> r.is_none(),
 ))]
 pub fn parse_vfx_one(token: &[u8]) -> Option<(u16, u8)> {
     let n = token.len();
@@ -1366,6 +1424,9 @@ pub fn parse_vfx_one(token: &[u8]) -> Option<(u16, u8)> {
                 0 <= i <= n,
                 n == token.len(),
                 colon <= n,
+                colon == n ==> (forall|k: int| 0 <= k < i as int ==> token[k] != b':'),
+                colon < n ==> (colon < i && token[colon as int] == b':'
+                    && (forall|k: int| 0 <= k < i as int && k != colon as int ==> token[k] != b':')),
             ]);
             verus_builtin::decreases(n - i);
         });
@@ -1798,6 +1859,11 @@ mod tests {
         assert_eq!(plt_texel(&pal, 4, &scheme, 0, 3, 7, 1), 0xff332211);
         assert_eq!(plt_texel(&pal, 4, &scheme, 0, 3, 7, 2), 0);
         assert_eq!(plt_texel(&pal, 4, &scheme, 0, 3, 7, 3), 0);
+
+        let px = [7u8, 1, 7, 2, 7, 3];
+        let mut layer_dst = [0xDEAD_BEEFu32; 3];
+        decode_plt_layer(&pal, 4, &scheme, 0, 3, &px, &mut layer_dst, 3);
+        assert_eq!(layer_dst, [0xff332211, 0, 0]);
     }
 
     #[test]

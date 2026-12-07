@@ -5,7 +5,7 @@ namespace CX.Services.Nui;
 
 /// <summary>
 /// The images a server declared for a press on a NUI element (<c>held.pick.&lt;id&gt;=&lt;image&gt;</c> policy lines), by element id.
-/// A key ending in <c>*</c> is a prefix. The index is replaced whole, so the input thread reads one reference.
+/// A key ending in <c>*</c> is a prefix. Backed by the synchronized Rust <c>HeldPickStore</c>.
 /// </summary>
 internal static class HeldPicks
 {

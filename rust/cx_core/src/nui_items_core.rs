@@ -222,21 +222,26 @@ pub fn try_parse_colour(s: &[u8]) -> Option<u32> {
                 n == s@.len(),
                 n == 7 || n == 9,
                 1 <= i <= n,
-                val <= 0xFFFF_FFFFu64,
+                (i == 1) ==> (val == 0),
+                (i == 2) ==> (val <= 0xFu64),
+                (i == 3) ==> (val <= 0xFFu64),
+                (i == 4) ==> (val <= 0xFFFu64),
+                (i == 5) ==> (val <= 0xFFFFu64),
+                (i == 6) ==> (val <= 0xF_FFFFu64),
+                (i == 7) ==> (val <= 0xFF_FFFFu64),
+                (i == 8) ==> (val <= 0xFFF_FFFFu64),
+                (i == 9) ==> (val <= 0xFFFF_FFFFu64),
             ]);
             verus_builtin::decreases(n - i);
         });
         let d = hex_nibble(s[i]);
-        if d < 0 || val > 0x0FFF_FFFFu64 {
+        if d < 0 {
             return None;
         }
         val = val * 16 + (d as u64);
         i += 1;
     }
     if n == 7 {
-        if val > 0x00FF_FFFFu64 {
-            return None;
-        }
         Some((val * 256 + 255) as u32)
     } else {
         Some(val as u32)
@@ -331,7 +336,11 @@ fn trim_ascii(mut s: &[u8]) -> &[u8] {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn parse_f32_ascii(b: &[u8]) -> Option<f32> {
-    core::str::from_utf8(b).ok()?.parse::<f32>().ok()
+    core::str::from_utf8(b)
+        .ok()?
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
 }
 
 /// Parse the first `[[fonts]]` section of `nui_skin.tml`, extracting lowercase `resref`,
@@ -385,9 +394,7 @@ pub fn parse_skin_font(skin: &[u8]) -> SkinFontInfo {
                 }
             }
         } else if key == b"spacing_h" {
-            if let Some(sp) = parse_f32_ascii(val) {
-                info.spacing_h = sp;
-            }
+            info.spacing_h = parse_f32_ascii(val).unwrap_or(0.0);
         } else if key == b"pixel_snap" {
             info.pixel_snap = u8::from(val == b"true");
         }
@@ -465,5 +472,11 @@ mod tests {
         let binfo = parse_skin_font(bad);
         assert_eq!(binfo.font_ok, 0);
         assert_eq!(binfo.has_any, 1);
+
+        let nonfinite = b"[[fonts]]\nresref = \"f\"\nfont_size = inf\nspacing_h = 2.5\nspacing_h = NaN\n";
+        let nfinfo = parse_skin_font(nonfinite);
+        assert_eq!(nfinfo.font_ok, 0);
+        assert_eq!(nfinfo.font_size, 0.0);
+        assert_eq!(nfinfo.spacing_h, 0.0);
     }
 }

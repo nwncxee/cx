@@ -1,3 +1,4 @@
+using System;
 using System.Text;
 using CX.Framework;
 using CX.Ui;
@@ -24,8 +25,11 @@ public static class ColorRunParser
         if (string.IsNullOrEmpty(s)) return System.Array.Empty<ColorRun>();
 
         bool hasHigh = false;
-        for (int i = 0; i < s.Length; i++)
-            if (s[i] > 0xff) { hasHigh = true; break; }
+        if (s.Contains("<c", StringComparison.Ordinal))
+        {
+            for (int i = 0; i < s.Length; i++)
+                if (s[i] > 0xff) { hasHigh = true; break; }
+        }
 
         Span<ushort> cpTable = hasHigh ? stackalloc ushort[128] : default;
         if (hasHigh)

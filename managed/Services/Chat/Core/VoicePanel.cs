@@ -10,7 +10,7 @@ internal readonly record struct VoiceEntry(int Index, char Key, string Text);
 
 /// <summary>The voice command menu the chatbox draws in place of the stock panel: layout, fade, scroll and pointer
 /// state live in <c>cx_core::chat_voice::VoicePanelCore</c>; this shell measures glyphs and emits quads.</summary>
-internal sealed class VoicePanel
+internal sealed class VoicePanel : IDisposable
 {
     internal const float Pad = 6f, KeyGap = 8f, MinW = 180f, EdgeW = 6f, FadeInMs = 180f, FadeOutMs = 140f;
     /// <summary>The share of the main chat window's width and height the menu takes over it, and the dimming's alpha there.</summary>
@@ -28,14 +28,21 @@ internal sealed class VoicePanel
         if (h != 0) RustHost.VoicePanelFree(h);
     }
 
+    public void Dispose()
+    {
+        nint h = Interlocked.Exchange(ref _handle, 0);
+        if (h != 0) RustHost.VoicePanelFree(h);
+        GC.SuppressFinalize(this);
+    }
+
     /// <summary>The rows the menu shows now, the stock menu's order.</summary>
     public VoiceEntry[] Entries { get; private set; } = [];
     /// <summary>The engine's menu is open.</summary>
-    public bool Open { get => _open; set { _open = value; SyncFlags(); } }
+    public bool Open { get => _open; set { if (_open == value) return; _open = value; SyncFlags(); } }
     /// <summary>The interface is hidden (H, a cutscene): nothing draws or takes the pointer, the menu stays open.</summary>
-    public bool Hidden { get => _hidden; set { _hidden = value; SyncFlags(); } }
+    public bool Hidden { get => _hidden; set { if (_hidden == value) return; _hidden = value; SyncFlags(); } }
     /// <summary>In its own window, with a title to drag it by; otherwise over the main chat window.</summary>
-    public bool Floating { get => _floating; set { _floating = value; SyncFlags(); } }
+    public bool Floating { get => _floating; set { if (_floating == value) return; _floating = value; SyncFlags(); } }
     /// <summary>The floating window's title.</summary>
     public string Title = "Voice commands";
     /// <summary>Where a click on a row goes: the row's child index.</summary>
@@ -60,19 +67,31 @@ internal sealed class VoicePanel
 
     private void SyncFlags()
     {
-        RustHost.VoicePanelSetFlags(_handle, _open, _hidden, _floating);
-        Refresh();
+        try
+        {
+            RustHost.VoicePanelSetFlags(_handle, _open, _hidden, _floating);
+            Refresh();
+        }
+        finally { GC.KeepAlive(this); }
     }
 
-    private void Refresh() => _snap = RustHost.VoicePanelSnapshot(_handle);
+    private void Refresh()
+    {
+        try { _snap = RustHost.VoicePanelSnapshot(_handle); }
+        finally { GC.KeepAlive(this); }
+    }
 
     /// <summary>Show <paramref name="entries"/> in place of the current rows.</summary>
     public void Show(VoiceEntry[] entries)
     {
-        Entries = entries;
-        _measured = false;
-        RustHost.VoicePanelShow(_handle, entries.Length);
-        Refresh();
+        try
+        {
+            Entries = entries;
+            _measured = false;
+            RustHost.VoicePanelShow(_handle, entries.Length);
+            Refresh();
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>The height of the floating window's title band; none over the chat window.</summary>
@@ -81,15 +100,24 @@ internal sealed class VoicePanel
     /// <summary>Drop any active title drag or edge resize, as when the menu closes or hides mid-drag.</summary>
     public void CancelGrab()
     {
-        RustHost.VoicePanelCancelGrab(_handle);
-        Refresh();
+        if (!Dragging && !Resizing) return;
+        try
+        {
+            RustHost.VoicePanelCancelGrab(_handle);
+            Refresh();
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>Advance the fade to <paramref name="nowMs"/>: toward shown while open, toward gone after; hidden, it is gone at once.</summary>
     public void Step(long nowMs)
     {
-        RustHost.VoicePanelStep(_handle, nowMs);
-        Refresh();
+        try
+        {
+            RustHost.VoicePanelStep(_handle, nowMs);
+            Refresh();
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>Lay the menu out: centred on the main chat window <paramref name="chat"/> at <see cref="Share"/> of its size, or in
@@ -99,13 +127,17 @@ internal sealed class VoicePanel
     public void Layout(GlyphAtlas atlas, (float X, float Y, float W, float H) chat, (float X, float Y, float Bottom)? spot,
                        float userW, bool growUp, float vpW, float vpH)
     {
-        Measure(atlas);
-        float titleW = _floating ? UiText.Measure(atlas, Title) : 0f;
-        bool hasSpot = spot.HasValue;
-        (float sx, float sy, float sb) = spot ?? default;
-        RustHost.VoicePanelLayout(_handle, _lineH, _keyW, _textW, titleW,
-            chat.X, chat.Y, chat.W, chat.H, hasSpot, sx, sy, sb, userW, growUp, vpW, vpH);
-        Refresh();
+        try
+        {
+            Measure(atlas);
+            float titleW = _floating ? UiText.Measure(atlas, Title) : 0f;
+            bool hasSpot = spot.HasValue;
+            (float sx, float sy, float sb) = spot ?? default;
+            RustHost.VoicePanelLayout(_handle, _lineH, _keyW, _textW, titleW,
+                chat.X, chat.Y, chat.W, chat.H, hasSpot, sx, sy, sb, userW, growUp, vpW, vpH);
+            Refresh();
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     private void Measure(GlyphAtlas atlas)
@@ -125,48 +157,64 @@ internal sealed class VoicePanel
     private static string KeyLabel(char key) => key + ":";
 
     /// <summary>The menu shows at all and takes the pointer at (<paramref name="x"/>, <paramref name="y"/>).</summary>
-    public bool Hit(float x, float y) => RustHost.VoicePanelHit(_handle, x, y);
+    public bool Hit(float x, float y) { try { return RustHost.VoicePanelHit(_handle, x, y); } finally { GC.KeepAlive(this); } }
 
     /// <summary>The row under <paramref name="y"/>, or -1.</summary>
-    public int RowAt(float y) => RustHost.VoicePanelRowAt(_handle, y);
+    public int RowAt(float y) { try { return RustHost.VoicePanelRowAt(_handle, y); } finally { GC.KeepAlive(this); } }
 
     /// <summary>A press: on the floating title it starts a drag, on its right edge a resize, on a row it selects it. True when the menu took it.</summary>
     public bool Press(float x, float y)
     {
-        RustVoicePressResult res = RustHost.VoicePanelPress(_handle, x, y);
-        Refresh();
-        if (res.Handled == 0) return false;
-        if (res.SelectRow >= 0 && res.SelectRow < Entries.Length)
-            Select?.Invoke(Entries[res.SelectRow].Index);
-        return true;
+        try
+        {
+            RustVoicePressResult res = RustHost.VoicePanelPress(_handle, x, y);
+            Refresh();
+            if (res.Handled == 0) return false;
+            if (res.SelectRow >= 0 && res.SelectRow < Entries.Length)
+                Select?.Invoke(Entries[res.SelectRow].Index);
+            return true;
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>The pointer moved: a drag or a resize follows it, otherwise the row under it lights. True when the menu took it.</summary>
     public bool Motion(float x, float y)
     {
-        bool taken = RustHost.VoicePanelMotion(_handle, x, y);
-        Refresh();
-        return taken;
+        try
+        {
+            bool taken = RustHost.VoicePanelMotion(_handle, x, y);
+            Refresh();
+            return taken;
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>The wheel turned <paramref name="dy"/> notches, up when positive: over the menu, a list taller than it scrolls a
     /// line a notch, kept between its first and last line. True when the pointer is over the menu.</summary>
     public bool Wheel(int dy)
     {
-        bool taken = RustHost.VoicePanelWheel(_handle, dy);
-        Refresh();
-        return taken;
+        try
+        {
+            bool taken = RustHost.VoicePanelWheel(_handle, dy);
+            Refresh();
+            return taken;
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>A release: a drag ends and its spot goes to <see cref="Placed"/>, a resize and its width to <see cref="Resized"/>.
     /// True when the menu took it.</summary>
     public bool Release(float x, float y)
     {
-        RustVoiceReleaseResult res = RustHost.VoicePanelRelease(_handle, x, y);
-        Refresh();
-        if (res.EmitResized != 0) Resized?.Invoke(res.ResizedW);
-        if (res.EmitPlaced != 0) Placed?.Invoke(res.PlacedX, res.PlacedY, res.PlacedBottom);
-        return res.Handled != 0;
+        try
+        {
+            RustVoiceReleaseResult res = RustHost.VoicePanelRelease(_handle, x, y);
+            Refresh();
+            if (res.EmitResized != 0) Resized?.Invoke(res.ResizedW);
+            if (res.EmitPlaced != 0) Placed?.Invoke(res.PlacedX, res.PlacedY, res.PlacedBottom);
+            return res.Handled != 0;
+        }
+        finally { GC.KeepAlive(this); }
     }
 
     /// <summary>The menu's quads for this frame, in a batch reused frame to frame; valid until the next build. Over the chat

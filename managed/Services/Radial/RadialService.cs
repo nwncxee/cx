@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -122,8 +123,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         _window = NewWindow();
         FrameRegistry.Global.Register(FramePhase.PostPresent, ServicePriority, Service, "Radial.service", log);
 
-        byte wired = RustHost.RadialInit(hooks, (nuint)(delegate* unmanaged<IntPtr, byte>)&OnRustRadialOpen,
-            (nuint)(delegate* unmanaged<void>)&OnRustAreaEdge);
+        byte wired = RustHost.RadialInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<IntPtr, byte>)&OnRustRadialOpen,
+            (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustAreaEdge);
         log.Info($"RadialService: ActivateInternal hooked={((wired & 1) != 0 ? "yes" : "no")} (radial.enabled={(RadialKnobs.Enabled.V ? "on" : "off")}, cascade window registered); " +
                  $"StartLoadBar chained={((wired & 2) != 0 ? "yes" : "no")}");
     }
@@ -159,7 +160,7 @@ public sealed unsafe partial class RadialService : IExtenderService
     /// <summary>Managed open callback invoked by the Rust <c>CRadialMenu::ActivateInternal</c> hook after knob,
     /// depth, reentrancy, and first-open layout probe checks pass. Returns 1 when CX holds <paramref name="menu"/>,
     /// or 0 so Rust forwards to vanilla.</summary>
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte OnRustRadialOpen(IntPtr menu)
     {
         try
@@ -185,7 +186,7 @@ public sealed unsafe partial class RadialService : IExtenderService
     }
 
     /// <summary>Area-edge callback invoked by the Rust <c>StartLoadBar</c> hook when not inside a leaf invoke.</summary>
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnRustAreaEdge()
     {
         if (_held != IntPtr.Zero || _menu.Open)

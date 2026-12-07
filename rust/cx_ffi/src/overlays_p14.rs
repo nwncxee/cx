@@ -680,6 +680,16 @@ pub unsafe extern "C" fn cxrs_plate_tail_points(
     }
 }
 
+#[inline]
+fn ranges_overlap(a_start: usize, a_bytes: usize, b_start: usize, b_bytes: usize) -> bool {
+    if a_bytes == 0 || b_bytes == 0 {
+        return false;
+    }
+    let a_end = a_start.saturating_add(a_bytes);
+    let b_end = b_start.saturating_add(b_bytes);
+    a_start < b_end && b_start < a_end
+}
+
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn cxrs_plate_separate(
@@ -693,7 +703,43 @@ pub unsafe extern "C" fn cxrs_plate_separate(
     gap: f32,
     vp_h: f32,
 ) {
-    if x.is_null() || y.is_null() || w.is_null() || h.is_null() || box_len == 0 || count < 2 {
+    if x.is_null()
+        || y.is_null()
+        || w.is_null()
+        || h.is_null()
+        || !x.is_aligned()
+        || !y.is_aligned()
+        || !w.is_aligned()
+        || !h.is_aligned()
+        || (!order.is_null() && !order.is_aligned())
+        || box_len == 0
+        || count < 2
+    {
+        return;
+    }
+    let Some(box_bytes) = box_len
+        .checked_mul(size_of::<f32>())
+        .filter(|&n| n <= isize::MAX as usize)
+    else {
+        return;
+    };
+    let order_bytes = if order.is_null() {
+        0
+    } else {
+        match count
+            .checked_mul(size_of::<i32>())
+            .filter(|&n| n <= isize::MAX as usize)
+        {
+            Some(n) => n,
+            None => return,
+        }
+    };
+    let y_addr = y.addr();
+    if ranges_overlap(y_addr, box_bytes, x.addr(), box_bytes)
+        || ranges_overlap(y_addr, box_bytes, w.addr(), box_bytes)
+        || ranges_overlap(y_addr, box_bytes, h.addr(), box_bytes)
+        || (!order.is_null() && ranges_overlap(y_addr, box_bytes, order.addr(), order_bytes))
+    {
         return;
     }
     let xs = unsafe { core::slice::from_raw_parts(x, box_len) };
@@ -906,7 +952,7 @@ pub unsafe extern "C" fn cxrs_floaty_choose_admit_slot(
     max_per_target: i32,
     out: *mut AdmitDecision,
 ) -> u8 {
-    if out.is_null() {
+    if out.is_null() || !out.is_aligned() {
         return 0;
     }
     if used.is_null()
@@ -914,6 +960,9 @@ pub unsafe extern "C" fn cxrs_floaty_choose_admit_slot(
         || kinds.is_null()
         || seqs.is_null()
         || stacks.is_null()
+        || !ids.is_aligned()
+        || !seqs.is_aligned()
+        || !stacks.is_aligned()
         || len != FLOATY_MAX_SLOTS
     {
         unsafe { *out = AdmitDecision::default() };

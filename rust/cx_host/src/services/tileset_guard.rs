@@ -107,7 +107,16 @@ pub fn init(ctx: &mut HostContext<'_>, present_cb: Option<PresentMismatchCb>) ->
             on_get_tileset as *const () as usize as isize,
             TILE_SET_GET_PRIORITY,
         );
+        if ts_slot.is_null() {
+            ctx.log.info(
+                "TilesetGuard: optional TileSetGet hook chain refused -- mismatched tilesets will report as 'unknown'",
+            );
+        }
         TILE_SET_GET_SLOT.store(ts_slot.cast(), Ordering::Release);
+    } else {
+        ctx.log.info(
+            "TilesetGuard: optional symbol TileSetGet did not resolve -- mismatched tilesets will report as 'unknown'",
+        );
     }
 
     GET_TILE_DATA_SLOT.store(get_tile_slot.cast(), Ordering::Release);

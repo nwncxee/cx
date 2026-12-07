@@ -339,7 +339,7 @@ pub fn parse_weight_bytes(s: &[u8]) -> Option<i32> {
 /// True iff every byte in `sides` is one of `t`, `r`, `b`, `l`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        true,
+        r <==> (forall|k: int| 0 <= k < sides.len() ==> (sides[k] == b't' || sides[k] == b'r' || sides[k] == b'b' || sides[k] == b'l')),
 ))]
 pub fn sides_valid(sides: &[u8]) -> bool {
     let n = sides.len();
@@ -347,7 +347,11 @@ pub fn sides_valid(sides: &[u8]) -> bool {
     while i < n {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([0 <= i <= n, n == sides.len()]);
+            verus_builtin::invariant([
+                0 <= i <= n,
+                n == sides.len(),
+                forall|k: int| 0 <= k < i as int ==> (sides[k] == b't' || sides[k] == b'r' || sides[k] == b'b' || sides[k] == b'l'),
+            ]);
             verus_builtin::decreases(n - i);
         });
         let c = sides[i];
@@ -1180,6 +1184,7 @@ impl JsonVal {
 }
 
 struct JsonParser<'a> {
+    src: &'a str,
     s: &'a [u8],
     p: usize,
     max_depth: usize,
@@ -1393,11 +1398,15 @@ impl<'a> JsonParser<'a> {
                     _ => return Err(String::from("not JSON: invalid escape")),
                 }
             } else {
-                let rest = core::str::from_utf8(&self.s[self.p..])
-                    .map_err(|_| String::from("not JSON: invalid UTF-8"))?;
-                let ch = rest.chars().next().unwrap();
-                out.push(ch);
-                self.p += ch.len_utf8();
+                let chunk_start = self.p;
+                while self.p < self.s.len() {
+                    let c = self.s[self.p];
+                    if c == b'"' || c == b'\\' || c < 0x20 {
+                        break;
+                    }
+                    self.p += 1;
+                }
+                out.push_str(&self.src[chunk_start..self.p]);
             }
         }
         Err(String::from("not JSON: unterminated string"))
@@ -1457,6 +1466,7 @@ fn parse_json(json: &str, max_depth: usize) -> Result<JsonVal, String> {
         return Err(format!("over {MAX_JSON_BYTES} bytes"));
     }
     let mut parser = JsonParser {
+        src: json,
         s: json.as_bytes(),
         p: 0,
         max_depth,

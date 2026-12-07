@@ -110,8 +110,9 @@ public sealed class ChatStore
             else break;
             if (line is null) continue;  // only a Clear racing ingest leaves a counted slot empty
 
-            bool recipMatch = hasPin && line.TellRecipient == tellPinName;
-            bool senderMatch = hasPin && line.SenderName == tellPinName;
+            bool needPin = hasPin && (channelMask & line.Channel) != 0 && hasPid && line.PlayerId != filterPid;
+            bool recipMatch = needPin && line.TellRecipient == tellPinName;
+            bool senderMatch = needPin && !recipMatch && line.SenderName == tellPinName;
             if (!RustHost.ChatStoreLineMatches(channelMask, line.Channel, hasPid, filterPid, line.PlayerId, hasPin, recipMatch, senderMatch))
                 continue;
 

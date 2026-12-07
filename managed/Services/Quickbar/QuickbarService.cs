@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -49,7 +50,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         // Stand down as a UNIT: every knob here ends in one of these three symbols, so a build
         // that resolves none of them would offer rows whose every control silently does nothing.
         // Not OS-gated -- gated on the symbols, so the Windows anchors landing is all it takes to switch on.
-        byte wired = RustHost.QuickbarInitReposition(hooks, (nuint)(delegate* unmanaged<float>)&OnRustGameUiScale);
+        byte wired = RustHost.QuickbarInitReposition(hooks, (nuint)(delegate* unmanaged[Cdecl]<float>)&OnRustGameUiScale);
         if (wired != 3)
         {
             string missing = ((wired & 1) == 0 ? "CPanelQuickBar::Reposition " : "")
@@ -76,7 +77,7 @@ public sealed unsafe partial class QuickbarService : IExtenderService
 
     private static Window? _window;
 
-    [UnmanagedCallersOnly]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static float OnRustGameUiScale() => Metrics.GameUiScale;
 
     internal static float EffectiveScale(float guiScale)

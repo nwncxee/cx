@@ -143,17 +143,27 @@ public sealed unsafe class TilesetGuardService : IExtenderService
         return list;
     }
 
+    private static void AppendTsvField(StringBuilder sb, string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        for (int i = 0; i < value.Length; i++)
+        {
+            char ch = value[i];
+            sb.Append(ch is '\t' or '\r' or '\n' ? ' ' : ch);
+        }
+    }
+
     internal static string FormatWinningSource(string rawKeyTable, List<TilesetCulprit> culprits, string tileset)
     {
         var sb = new StringBuilder(culprits.Count * 64);
         for (int i = 0; i < culprits.Count; i++)
         {
             TilesetCulprit c = culprits[i];
-            sb.Append(c.ProvidesSet ? "SET\t" : "ASSET\t")
-              .Append(c.Badge).Append('\t')
-              .Append(c.Uid).Append('\t')
-              .Append(c.Title).Append('\t')
-              .Append(c.Detail).Append('\n');
+            sb.Append(c.ProvidesSet ? "SET\t" : "ASSET\t");
+            AppendTsvField(sb, c.Badge); sb.Append('\t');
+            AppendTsvField(sb, c.Uid); sb.Append('\t');
+            AppendTsvField(sb, c.Title); sb.Append('\t');
+            AppendTsvField(sb, c.Detail); sb.Append('\n');
         }
         return RustHost.TilesetGuardFormatSource(rawKeyTable, sb.ToString(), tileset);
     }

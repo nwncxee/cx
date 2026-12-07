@@ -8,7 +8,7 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::nameplate_core::{
-    BAND_WORDS_MAX_ROWS, TYPE_CREATURE, TYPE_ITEM, TYPE_PLACEABLE, decay,
+    BAND_WORDS_MAX_ROWS, BandGenTracker, TYPE_CREATURE, TYPE_ITEM, TYPE_PLACEABLE, decay,
     effective_bubble_mode, restore_bubble_mode,
 };
 
@@ -129,7 +129,14 @@ const REQUIRED_CLASSES: &[&str] = &[
 /// Mark cached damage-band captions stale (`BandWords.Stale`).
 #[inline]
 pub fn band_words_stale() {
-    BAND_GEN.fetch_add(1, Ordering::AcqRel);
+    let _ = BAND_GEN.fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+        let mut tracker = BandGenTracker {
+            generation: cur,
+            seen_generation: -1,
+        };
+        tracker.mark_stale();
+        Some(tracker.generation)
+    });
 }
 
 /// Current invalidation generation counter for `BandWords`.
@@ -280,9 +287,11 @@ pub fn band_words_read_strrefs(out: &mut [i32]) -> i32 {
         (raw_rows as usize).min(BAND_WORDS_MAX_ROWS).min(out.len())
     };
 
-    let mut col_buf = [0u8; 32];
+    #[repr(C, align(8))]
+    struct AlignedExo([u8; 32]);
+    let mut col_buf = AlignedExo([0u8; 32]);
     let mut col_name = *b"STRING_REF\0";
-    let col_ptr = col_buf.as_mut_ptr() as usize as isize;
+    let col_ptr = col_buf.0.as_mut_ptr() as usize as isize;
     unsafe { exo_init(col_ptr, col_name.as_mut_ptr(), u32::MAX) };
 
     for (row, slot) in out.iter_mut().take(count).enumerate() {
@@ -517,16 +526,28 @@ unsafe extern "C" fn on_set_pop_up_bubble_text(
 
     // CRITICAL Win64 ABI: by-value `CExoString` at `exo` is destroyed by the callee, so we MUST
     // copy the bytes out BEFORE forwarding to `ORIG_BUBBLE_TEXT` or Windows sees an empty/freed buffer.
-    let copied_text: Vec<u8> = if bank && in_plate == 0 && exo != 0 {
+    const INLINE_BUBBLE_CAP: usize = 1024;
+    let mut stack_buf = [0u8; INLINE_BUBBLE_CAP];
+    let mut stack_len: usize = 0;
+    let mut heap_buf: Vec<u8> = Vec::new();
+    if bank && in_plate == 0 && exo != 0 {
         let (bytes, _) = unsafe {
             read_exo_bytes(
                 core::ptr::with_exposed_provenance::<u8>(exo as usize),
                 MAX_EXO_LEN,
             )
         };
-        Vec::from(bytes)
+        if bytes.len() <= INLINE_BUBBLE_CAP {
+            stack_buf[..bytes.len()].copy_from_slice(bytes);
+            stack_len = bytes.len();
+        } else {
+            heap_buf = Vec::from(bytes);
+        }
+    }
+    let copied_text: &[u8] = if !heap_buf.is_empty() {
+        &heap_buf
     } else {
-        Vec::new()
+        &stack_buf[..stack_len]
     };
 
     if let Some(orig) = unsafe { read_trampoline::<SetPopUpBubbleTextFn>(&ORIG_BUBBLE_TEXT) } {
@@ -908,13 +929,18 @@ pub fn reaction(obj: isize, obj_type: u8) -> u8 {
 }
 
 #[inline]
-fn trim_ascii_ws(s: &[u8]) -> &[u8] {
+fn is_latin1_ws(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, 0x0b | 0x85 | 0xa0)
+}
+
+#[inline]
+fn trim_latin1_ws(s: &[u8]) -> &[u8] {
     let mut start = 0;
     let mut end = s.len();
-    while start < end && s[start].is_ascii_whitespace() {
+    while start < end && is_latin1_ws(s[start]) {
         start += 1;
     }
-    while end > start && s[end - 1].is_ascii_whitespace() {
+    while end > start && is_latin1_ws(s[end - 1]) {
         end -= 1;
     }
     &s[start..end]
@@ -944,7 +970,7 @@ pub fn creature_name_bytes(obj: isize, obj_type: u8, out: &mut [u8]) -> usize {
     if stats.is_null() {
         return 0;
     }
-    let over = trim_ascii_ws(unsafe {
+    let over = trim_latin1_ws(unsafe {
         bounded_latin1(stats.override_name(), stats.override_name_len(), MAX_NAME_LEN)
     });
     if !over.is_empty() {
@@ -952,10 +978,10 @@ pub fn creature_name_bytes(obj: isize, obj_type: u8, out: &mut [u8]) -> usize {
         out[..n].copy_from_slice(&over[..n]);
         return n;
     }
-    let first = trim_ascii_ws(unsafe {
+    let first = trim_latin1_ws(unsafe {
         bounded_latin1(stats.first_name(), stats.first_name_len(), MAX_NAME_LEN)
     });
-    let last = trim_ascii_ws(unsafe {
+    let last = trim_latin1_ws(unsafe {
         bounded_latin1(stats.last_name(), stats.last_name_len(), MAX_NAME_LEN)
     });
     if first.is_empty() {
@@ -985,7 +1011,7 @@ pub fn placeable_name_bytes(obj: isize, out: &mut [u8]) -> usize {
         return 0;
     }
     let p = CNWCPlaceable::new(obj);
-    let name = trim_ascii_ws(unsafe { bounded_latin1(p.name(), p.name_len(), MAX_NAME_LEN) });
+    let name = trim_latin1_ws(unsafe { bounded_latin1(p.name(), p.name_len(), MAX_NAME_LEN) });
     let n = name.len().min(out.len());
     out[..n].copy_from_slice(&name[..n]);
     n
@@ -1058,6 +1084,10 @@ mod tests {
         assert_eq!(band_words_generation(), 0);
         band_words_stale();
         assert_eq!(band_words_generation(), 1);
+        BAND_GEN.store(i32::MAX, Ordering::Release);
+        band_words_stale();
+        assert_eq!(band_words_generation(), 0);
+        assert_eq!(trim_latin1_ws(b"\x0b\x85\xa0 \tHi\xa0\x85\x0b\r\n"), b"Hi");
         assert_eq!(id_of(0), 0);
         assert_eq!(type_of(0), 0);
         assert!(!retired(0));
