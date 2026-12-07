@@ -60,11 +60,12 @@ public static class Settings
     }
 
     /// <summary>Keys an older CX wrote for a setting that is gone: dropped on read, so the next write leaves them out.</summary>
-    internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius", "vfog.mist"];
+    internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius", "vfog.mist", "chat.complete"];
 
     /// <summary>Retired keys whose value carries on in a live key: an older cx.cfg's ground mist switch is the Air
-    /// switch now. A file that also sets the live key keeps its own value.</summary>
-    private static readonly (string From, string To)[] RetiredInto = [("vfog.mist", "air.enabled")];
+    /// switch now, and <c>chat.complete</c> (0/1) maps into <c>chat.tab</c> (off/complete names). A file that also
+    /// sets the live key keeps its own value.</summary>
+    private static readonly (string From, string To)[] RetiredInto = [("vfog.mist", "air.enabled"), ("chat.complete", "chat.tab")];
 
     /// <summary>Take every pair of <paramref name="text"/>, in <c>cx.cfg</c>'s own format, into the loaded table,
     /// less the <see cref="RetiredKeys"/>, which go aside for <see cref="Retired"/>.</summary>

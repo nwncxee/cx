@@ -468,6 +468,48 @@ public sealed partial class ChatWindow
         pinTell.AfterSubmit(Channel.Shout, sent: true, ShoutSticky);
         check.Expect(pinTell.SendChannel == Channel.Tell, "pinned Tell tab reverts to Tell after /s even when Shout is sticky");
 
+        // Tab channel cycling: forward/backward order, wrapping, Tell skipped, narrow/single tabs, sticky safety.
+        check.Expect(ChatKnobs.Tab.Kind == KnobKind.Dropdown && ChatKnobs.Tab.Default == ChatKnobs.TabChannel
+            && ChatKnobs.Tab.Choices.Length == 3,
+            "chat.tab is a mutually-exclusive 3-choice dropdown defaulting to cycle chat channel");
+        var cyc = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), new Tab("Other", 0xffffffff) });
+        check.Expect(cyc.CycleChannel() && cyc.SendChannel == Channel.Shout, "cycle forward: Talk -> Shout");
+        check.Expect(cyc.CycleChannel() && cyc.SendChannel == Channel.Whisper, "cycle forward: Shout -> Whisper");
+        check.Expect(cyc.CycleChannel() && cyc.SendChannel == Channel.Party, "cycle forward: Whisper -> Party (Tell skipped)");
+        check.Expect(cyc.CycleChannel() && cyc.SendChannel == Channel.DM, "cycle forward: Party -> DM");
+        check.Expect(cyc.CycleChannel() && cyc.SendChannel == Channel.Talk, "cycle forward: DM wraps to Talk");
+        check.Expect(cyc.CycleChannel(back: true) && cyc.SendChannel == Channel.DM, "cycle backward: Talk wraps to DM");
+        check.Expect(cyc.CycleChannel(back: true) && cyc.SendChannel == Channel.Party, "cycle backward: DM -> Party");
+        check.Expect(cyc.CycleChannel(back: true) && cyc.SendChannel == Channel.Whisper, "cycle backward: Party -> Whisper (Tell skipped)");
+        check.Expect(cyc.CycleChannel(back: true) && cyc.SendChannel == Channel.Shout, "cycle backward: Whisper -> Shout");
+        check.Expect(cyc.CycleChannel(back: true) && cyc.SendChannel == Channel.Talk, "cycle backward: Shout -> Talk");
+
+        // Per-tab independence: cycling on tab 0 leaves tab 1 untouched.
+        cyc.CycleChannel();
+        check.Expect(cyc.SendChannel == Channel.Shout && cyc.Tabs[1].SendChannel == null, "cycle updates active tab without touching other tabs");
+        cyc.SelectTab(0); cyc.SendChannel = Channel.Talk;
+
+        // Stepping past a sticky channel does not poison StickyChannel; sending on a sticky channel still sticks.
+        cyc.Active.StickyChannel = Channel.Talk;
+        cyc.CycleChannel(); cyc.CycleChannel(); // Talk -> Shout (sticky) -> Whisper (non-sticky)
+        check.Expect(cyc.SendChannel == Channel.Whisper && cyc.Active.StickyChannel == Channel.Talk,
+            "stepping past sticky Shout does not overwrite StickyChannel");
+        cyc.AfterSubmit(cyc.SendChannel, sent: true, ShoutSticky);
+        check.Expect(cyc.SendChannel == Channel.Talk, "sending non-sticky Whisper after stepping past sticky Shout reverts to Talk");
+        cyc.CycleChannel(); cyc.CycleChannel(); cyc.CycleChannel(); // Talk -> Shout -> Whisper -> Party
+        cyc.AfterSubmit(cyc.SendChannel, sent: true, PartySticky);
+        check.Expect(cyc.SendChannel == Channel.Party && cyc.Active.StickyChannel == Channel.Party,
+            "sending after cycling to sticky Party sticks on Party");
+
+        // Narrow, single-channel, pinned Tell, and receive-only tabs.
+        var narrowCyc = new ChatWindow(0, 0, 400, 300, new[] { new Tab("TalkDM", 0x001 | 0x400) });
+        check.Expect(narrowCyc.CycleChannel() && narrowCyc.SendChannel == Channel.DM, "narrow tab: Talk -> DM");
+        check.Expect(narrowCyc.CycleChannel() && narrowCyc.SendChannel == Channel.Talk, "narrow tab: DM -> Talk");
+        check.Expect(narrowCyc.CycleChannel(back: true) && narrowCyc.SendChannel == Channel.DM, "narrow tab backward: Talk -> DM");
+        check.Expect(!partyOnly.CycleChannel() && partyOnly.SendChannel == Channel.Party, "single-channel Party tab does not change on cycle");
+        check.Expect(!pinTell.CycleChannel() && pinTell.SendChannel == Channel.Tell, "pinned Tell tab does not change on cycle");
+        check.Expect(!ro.CycleChannel(), "receive-only tab returns false on cycle");
+
         log.Info(check.Ok ? "ChatWindow.SelfCheck: passed" : "ChatWindow.SelfCheck: FAILED");
     }
 }

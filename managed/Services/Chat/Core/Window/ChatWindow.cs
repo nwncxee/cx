@@ -258,6 +258,27 @@ public sealed partial class ChatWindow
         if (isSticky(ch)) Active.StickyChannel = ch;
     }
 
+    /// <summary>Advance <see cref="SendChannel"/> to the next selectable channel in <see cref="SendChannels"/> order
+    /// (<paramref name="back"/>: previous), wrapping around. Leaves <see cref="Tab.StickyChannel"/> untouched so
+    /// stepping past a sticky channel never alters what a non-sticky send reverts to. Returns true when the channel
+    /// changed.</summary>
+    public bool CycleChannel(bool back = false)
+    {
+        int n = SendChannels.Length;
+        int cur = System.Array.IndexOf(SendChannels, SendChannel);
+        int idx = cur >= 0 ? cur : (back ? 0 : n - 1);
+        for (int k = 0; k < n; k++)
+        {
+            idx = back ? (idx == 0 ? n - 1 : idx - 1) : (idx + 1 == n ? 0 : idx + 1);
+            Channel cand = SendChannels[idx];
+            if (!CanSelect(cand)) continue;
+            if (cand == SendChannel) return false;
+            SendChannel = cand;
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>Update <see cref="SendChannel"/> after submitting a chat line. <paramref name="used"/> is the
     /// channel the line was sent on (or the bare slash-command target when <paramref name="sent"/> is false).
     /// A send on a non-sticky channel reverts to the tab's <see cref="Tab.StickyChannel"/> (falling back to

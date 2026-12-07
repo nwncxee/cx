@@ -12,7 +12,8 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> Enabled;
     internal static readonly Knob<int> TellOpen;
     internal static readonly Knob<bool> Notify;
-    internal static readonly Knob<bool> Pairs, Complete, Markup, Counter;
+    internal static readonly Knob<bool> Pairs, Markup, Counter;
+    internal static readonly Knob<int> Tab;
     internal static readonly Knob<bool> DelWord, Undo, Mouse, Drafts;
     internal static readonly Knob<bool> HistSearch, HistSave;
     internal static readonly Knob<bool> StickyShout, StickyWhisper, StickyParty, StickyDM;
@@ -45,8 +46,9 @@ internal static class ChatKnobs
         G.Section("Typing");
         Pairs = G.Toggle("pairs", "Close brackets and quotes", true, Tier.Advanced,
                          help: "Typing ( [ \" or * adds the closing mark after the cursor, and typing it again steps over it. Backspace between an empty pair removes both. With text selected, the mark wraps it: select a few words, press * and they become *a few words*.").AllowServer();
-        Complete = G.Toggle("complete", "Complete names with Tab", true,
-                            help: "Tab finishes the name you started typing: the people and creatures around you, nearest first, then everyone online. Press Tab again for the next match, Shift+Tab for the one before.").AllowServer();
+        Tab = G.Dropdown("tab", "Tab key", new[] { TabOff, TabComplete, TabChannel }, TabChannel,
+                         new[] { "off", "complete names", "cycle chat channel" },
+                         help: "What Tab does while typing in chat: nothing, finish a name at the cursor (nearest people and creatures first, then everyone online; Shift+Tab steps back), or cycle the active chat channel (Shift+Tab goes backward).").AllowServer();
         Markup = G.Toggle("markup", "Colour emotes, speech and OOC", false,
                           help: "While you type, *emotes*, \"speech\" and ((out of character)) text take their own colours, so a missing closing * shows before you send.").AllowServer();
         Counter = G.Toggle("counter", "Show a character count", false, Tier.Advanced,
@@ -92,6 +94,8 @@ internal static class ChatKnobs
         Windows = G.Bag("w");
     }
 
+    /// <summary>The values <see cref="Tab"/> stores: nothing, name completion, or channel cycling.</summary>
+    internal const int TabOff = 0, TabComplete = 1, TabChannel = 2;
     /// <summary>The values <see cref="Voice"/> stores: the menu over the main chat window, or in its own window.</summary>
     internal const int VoiceOverlay = 0, VoiceFloating = 1;
     /// <summary>The values <see cref="VoiceGrow"/> stores: the floating menu keeps its top edge, or its bottom edge.</summary>
